@@ -12,7 +12,8 @@
 import type { BatchScope } from './batch.ts'
 import {
   ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_CHARS, ASSISTANT_ATTACHMENT_MAX_FILES,
-  assistantImageMime, attachmentPlaceholderOf, type AssistantAttachment, type AssistantAttachmentKind,
+  assistantImageMime, attachmentPlaceholderOf, attachmentTextPreview,
+  type AssistantAttachment, type AssistantAttachmentKind,
 } from './assistant-attachments.ts'
 import { normalizeAssistantPermissionMode, type AssistantPermissionMode } from './assistant-permission.ts'
 import type { AssistantMaterialRef } from './assistant-material.ts'
@@ -24,6 +25,16 @@ import {
 } from './stream.ts'
 import { normalizePersistedAiQuestionCards, type AiQuestionCard } from './question.ts'
 import { normalizeAiOutputSpeed, type AiOutputSpeed } from './output-speed.ts'
+import {
+  normalizeNativeSessionBindings, type AssistantNativeSessionBinding,
+} from './native-sessions.ts'
+import {
+  assistantEndpointAgentKey, assistantModelEndpointValue,
+  normalizeAssistantContextHandoffNotice, normalizeAssistantModelEndpoint,
+  normalizeAssistantModelSwitchNotice,
+  type AssistantContextHandoffNotice, type AssistantModelEndpoint, type AssistantModelSwitchNotice,
+} from './assistant-model-memory.ts'
+import { normalizeAiSubagents, type AiSubagentInfo } from './subagents.ts'
 
 export const ASSISTANT_SESSION_MAX = 50
 export const ASSISTANT_SESSION_DRAFT_MAX = 20000
@@ -51,6 +62,8 @@ export interface AssistantSessionMessageAttachment {
   kind: AssistantAttachmentKind
   size: number
   placeholder: string
+  /** Optional short excerpt for text-like attachments (not persisted for images). */
+  preview?: string
   mime?: string
   dataUrl?: string
 }
@@ -58,13 +71,27 @@ export interface AssistantSessionMessageAttachment {
 export interface AssistantSessionMessage {
   question: string
   text: string
+  /** 该轮模型运行的 runId（仅供迟到子代理结果归属原轮，旧数据缺省） */
+  runId?: string
   sources: AssistantSessionSource[]
   mentions?: AssistantSessionMention[]
   attachments?: AssistantSessionMessageAttachment[]
   /** 模型真实给出的思考过程（没有则缺省，不补造） */
   reasoning?: string
+  /** 本轮模型真实模型名（用于子代理面板等历史展示；旧会话缺省不补造） */
+  model?: string
+  /** 该轮实际成功使用的提供方实例与模型端点（旧会话缺省，用于从最后成功轮恢复） */
+  usedEndpoint?: AssistantModelEndpoint
+  /** 同提供方切模型的可见提示（只记在本轮成功落定后；旧会话缺省） */
+  modelSwitch?: AssistantModelSwitchNotice
+  /** 跨提供方/Agent 实际上下文交接的可见提示（与 modelSwitch 至多一个；旧会话缺省） */
+  contextHandoff?: AssistantContextHandoffNotice
   /** 本轮真实工具调用摘要（名称/参数/状态/输出摘要/耗时） */
   tools?: AiToolInfo[]
+  /** 本轮提供方原生子代理的真实进度与回复（只有状态时无正文） */
+  subagents?: AiSubagentInfo[]
+  /** 发送时原库 id（旧会话缺省不推断；跨库交接/子代理上下文均据此隔离） */
+  libraryId?: string
   /** 本轮真实耗时（毫秒）；旧会话缺省 */
   workMs?: number
   /** 用户消息真实发送时刻（毫秒）；旧会话缺省 */
@@ -79,11 +106,48 @@ export interface AssistantSessionMessage {
   quotes?: AssistantQuote[]
   /** 同一轮内引导过的用户消息与中断记录（可选；旧会话缺省不补写） */
   steers?: AssistantSteerRecord[]
+  /** 重启恢复的中断轮次：未知结果不算成功，正文留空且不送模型上下文 */
+  interrupted?: true
 }
 
 export type AssistantSessionMaterials =
   | { kind: 'page'; pageId: string; name: string; scope: BatchScope; refs?: AssistantMaterialRef[] }
   | { kind: 'explicit'; scope: BatchScope; refs?: AssistantMaterialRef[] }
+
+export type AssistantChildThreadSource = 'delegated' | 'native' | 'tool'
+export type AssistantChildThreadMode = 'native' | 'local'
+export type AssistantChildThreadStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+
+/** 子智能体独立续聊的元信息（随设备态会话持久化，不含凭据）。 */
+export interface AssistantChildThreadMeta {
+  parentSessionId: string
+  libraryId: string
+  source: AssistantChildThreadSource
+  /** 面板行稳定键（`<source>:<id>`） */
+  sourceKey: string
+  /** 稳定子任务 id（委派为 taskId，原生/工具为 provider/tool id） */
+  sourceId: string
+  /** 委派任务 taskId（仅 source === 'delegated'） */
+  taskId?: string
+  /** 委派任务稳定的 childSessionId（仅 source === 'delegated'） */
+  childSessionId?: string
+  /** 已验证且无冲突的原生子会话 id（未验证/本地续聊不填） */
+  nativeId?: string
+  /** native = 真实原生续接；local = 带原任务和结果的本地继续对话 */
+  mode: AssistantChildThreadMode
+  task?: string
+  initialResult?: string
+  initialError?: string
+  initialStatus?: AssistantChildThreadStatus
+  /** 原任务权限上限：缺省按只读保守封顶，绝不升权 */
+  permissionCap?: 'read' | 'write'
+  proposalCap?: boolean
+  model?: string
+  provider?: string
+  providerInstance?: string
+  startedAt?: number
+  completedAt?: number
+}
 
 export interface AssistantSessionRecord {
   id: string
@@ -97,6 +161,10 @@ export interface AssistantSessionRecord {
   attachments: AssistantAttachment[]
   /** `configId:model`；空串＝跟随设备默认 */
   selectedModel: string
+  /** 显式选定的 Agent 提供方实例（`cli:<id>` / `acp:<instanceId>`）；空串＝沿用模型配置 */
+  selectedAgent?: string
+  /** 该 Agent 的原生模式意图（仅真实声明的模式）；空串/缺省＝跟随 Agent 当前模式 */
+  selectedAgentMode?: string
   permission: AssistantPermissionMode
   reasoningTarget: string
   reasoningSelected: string
@@ -104,6 +172,37 @@ export interface AssistantSessionRecord {
   favorite?: boolean
   /** 待发引用（可选；缺省＝无，旧会话数据不用补字段） */
   quotes?: AssistantQuote[]
+  /** 最近一次成功实际使用的提供方实例与模型（只在成功轮后写；旧数据缺省时首次成功再固定） */
+  lastUsed?: AssistantModelEndpoint
+  /** 原生提供方续接绑定（设备态；按 provider 实例+库+稳定工作目录隔离，不含凭据） */
+  nativeSessions?: AssistantNativeSessionBinding[]
+  /** 在途轮次标记（设备态；发出前落盘，正常结算时清除，重启按接受态恢复） */
+  pendingRun?: AssistantPendingRun
+  /** 若为子智能体独立续聊会话，记录其父会话、来源与续接方式；普通主会话缺省 */
+  childThread?: AssistantChildThreadMeta
+}
+
+export interface AssistantPendingRun {
+  runId: string
+  question: string
+  askedAt: number
+  /** 是否收到过提供方真实输出事件/提问（仅此才算已接受） */
+  accepted: boolean
+  /** 发送时所在库 id；中断恢复写回历史时沿用，不从当前库推断 */
+  libraryId?: string
+  /** 发送时的实例/目标守卫快照 */
+  targetKey?: string
+  provider?: string
+  providerInstance?: string
+}
+
+/** 新轮次消息统一创建入口：libraryId 必传（发送时原库），缺省不能靠调用方手填。 */
+export function createAssistantSessionTurnMessage(
+  input: Omit<AssistantSessionMessage, 'libraryId'> & { libraryId: string },
+): AssistantSessionMessage {
+  const { libraryId: raw, ...message } = input
+  const libraryId = raw.trim().slice(0, 200)
+  return { ...message, ...(libraryId !== '' ? { libraryId } : {}) }
 }
 
 export interface AssistantSessionsState {
@@ -261,8 +360,12 @@ function normalizeMessageAttachments(raw: unknown): AssistantSessionMessageAttac
         ...(validDataUrl ? { dataUrl } : {}),
       })
     } else {
+      const preview = attachmentTextPreview(text(o.preview), 160)
       seen.add(id)
-      out.push({ id, name, kind: kind as AssistantAttachmentKind, size, placeholder })
+      out.push({
+        id, name, kind: kind as AssistantAttachmentKind, size, placeholder,
+        ...(preview !== '' ? { preview } : {}),
+      })
     }
     if (out.length >= ASSISTANT_ATTACHMENT_MAX_FILES) break
   }
@@ -309,6 +412,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     if (!o) continue
     const question = text(o.question)
     const answer = text(o.text)
+    const runId = text(o.runId).trim().slice(0, 200)
     if (question.trim() === '' || typeof o.text !== 'string') continue
     const sources: AssistantSessionSource[] = []
     const seenSources = new Set<string>()
@@ -327,7 +431,13 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const mentions = normalizeMentions(o.mentions)
     const attachments = normalizeMessageAttachments(o.attachments)
     const reasoning = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, AI_STREAM_REASONING_MAX) : ''
+    const model = typeof o.model === 'string' ? o.model.trim().slice(0, 240) : ''
+    const usedEndpoint = normalizeAssistantModelEndpoint(o.usedEndpoint)
+    const contextHandoff = normalizeAssistantContextHandoffNotice(o.contextHandoff)
+    const modelSwitch = contextHandoff ? undefined : normalizeAssistantModelSwitchNotice(o.modelSwitch)
     const tools = normalizeMessageTools(o.tools)
+    const subagents = normalizeAiSubagents(o.subagents)
+    const libraryId = text(o.libraryId).trim().slice(0, 200)
     const workMs = typeof o.workMs === 'number' && Number.isFinite(o.workMs) && o.workMs >= 0
       ? Math.floor(o.workMs) : undefined
     const askedAt = finiteTime(o.askedAt)
@@ -336,12 +446,19 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const questions = normalizePersistedAiQuestionCards(o.questions)
     const quotes = normalizeAssistantQuotes(o.quotes)
     const steers = normalizeAssistantSteers(o.steers)
+    const interrupted = o.interrupted === true
     out.push({
       question, text: answer, sources,
+      ...(runId !== '' ? { runId } : {}),
       ...(mentions.length ? { mentions } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(reasoning !== '' ? { reasoning } : {}),
+      ...(model !== '' ? { model } : {}),
+      ...(usedEndpoint ? { usedEndpoint } : {}),
+      ...(contextHandoff ? { contextHandoff } : modelSwitch ? { modelSwitch } : {}),
       ...(tools.length ? { tools } : {}),
+      ...(subagents.length ? { subagents } : {}),
+      ...(libraryId !== '' ? { libraryId } : {}),
       ...(workMs !== undefined ? { workMs } : {}),
       ...(askedAt !== null ? { askedAt } : {}),
       ...(answeredAt !== null ? { answeredAt } : {}),
@@ -349,6 +466,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(questions.length ? { questions } : {}),
       ...(quotes.length ? { quotes } : {}),
       ...(steers.length ? { steers } : {}),
+      ...(interrupted ? { interrupted: true as const } : {}),
     })
     if (out.length >= ASSISTANT_SESSION_MESSAGE_MAX) break
   }
@@ -394,6 +512,116 @@ function normalizeAttachments(raw: unknown): AssistantAttachment[] {
   return out
 }
 
+function normalizePendingRun(raw: unknown): AssistantPendingRun | undefined {
+  const o = rawObject(raw)
+  if (!o) return undefined
+  const runId = text(o.runId).trim().slice(0, 200)
+  const question = text(o.question).slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+  if (runId === '' || question.trim() === '') return undefined
+  const askedAt = finiteTime(o.askedAt) ?? 0
+  const libraryId = text(o.libraryId).trim().slice(0, 200)
+  const targetKey = text(o.targetKey).trim().slice(0, 1000)
+  const provider = text(o.provider).trim().slice(0, 200)
+  const providerInstance = text(o.providerInstance).trim().slice(0, 200)
+  return {
+    runId,
+    question,
+    askedAt,
+    accepted: o.accepted === true,
+    ...(libraryId !== '' ? { libraryId } : {}),
+    ...(targetKey !== '' ? { targetKey } : {}),
+    ...(provider !== '' ? { provider } : {}),
+    ...(providerInstance !== '' ? { providerInstance } : {}),
+  }
+}
+
+const CHILD_SOURCES: readonly AssistantChildThreadSource[] = ['delegated', 'native', 'tool']
+const CHILD_STATUSES: readonly AssistantChildThreadStatus[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted']
+const SAFE_CHILD_ID = /^[A-Za-z0-9._:-]{1,200}$/
+
+function childThreadHash(input: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < input.length; i += 1) {
+    const c = input.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+}
+
+/** 确定性子对话 id：同一父会话+库+来源+任务恒映射到同一个对话。 */
+export function childThreadSessionId(input: {
+  libraryId: string
+  parentSessionId: string
+  source: AssistantChildThreadSource
+  sourceId: string
+  childSessionId?: string
+}): string {
+  if (input.source === 'delegated' && typeof input.childSessionId === 'string' && SAFE_CHILD_ID.test(input.childSessionId)) {
+    return input.childSessionId
+  }
+  const digest = childThreadHash(`${input.libraryId}\0${input.parentSessionId}\0${input.source}\0${input.sourceId}`)
+  return `ct-${input.source}-${digest}`
+}
+
+export function isChildThreadSession(record: Pick<AssistantSessionRecord, 'childThread'> | null | undefined): boolean {
+  return record?.childThread !== undefined
+}
+
+export function normalizeAssistantChildThread(raw: unknown): AssistantChildThreadMeta | undefined {
+  const o = rawObject(raw)
+  if (!o) return undefined
+  const parentSessionId = text(o.parentSessionId).trim().slice(0, 200)
+  const libraryId = text(o.libraryId).trim().slice(0, 200)
+  const source = typeof o.source === 'string' && (CHILD_SOURCES as readonly string[]).includes(o.source)
+    ? o.source as AssistantChildThreadSource
+    : null
+  const sourceId = text(o.sourceId).trim().slice(0, 200)
+  if (!parentSessionId || !libraryId || !source || !sourceId) return undefined
+  const sourceKeyRaw = text(o.sourceKey).trim().slice(0, 240)
+  const sourceKey = sourceKeyRaw || `${source}:${sourceId}`
+  const mode: AssistantChildThreadMode = o.mode === 'native' ? 'native' : 'local'
+  const taskId = text(o.taskId).trim().slice(0, 120)
+  const childSessionId = text(o.childSessionId).trim().slice(0, 120)
+  const nativeId = text(o.nativeId).trim().slice(0, 512)
+  const task = text(o.task).slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+  const initialResult = text(o.initialResult).slice(0, 50_000)
+  const initialError = text(o.initialError).slice(0, 2_000)
+  const initialStatus = typeof o.initialStatus === 'string' && (CHILD_STATUSES as readonly string[]).includes(o.initialStatus)
+    ? o.initialStatus as AssistantChildThreadStatus
+    : undefined
+  const permissionCap = o.permissionCap === 'write' ? 'write' : o.permissionCap === 'read' ? 'read' : undefined
+  const proposalCap = typeof o.proposalCap === 'boolean' ? o.proposalCap : undefined
+  const model = text(o.model).trim().slice(0, 240)
+  const provider = text(o.provider).trim().slice(0, 200)
+  const providerInstance = text(o.providerInstance).trim().slice(0, 200)
+  const startedAt = finiteTime(o.startedAt)
+  const completedAt = finiteTime(o.completedAt)
+  return {
+    parentSessionId,
+    libraryId,
+    source,
+    sourceKey,
+    sourceId,
+    ...(taskId !== '' ? { taskId } : {}),
+    ...(childSessionId !== '' ? { childSessionId } : {}),
+    ...(mode === 'native' && nativeId !== '' ? { nativeId } : {}),
+    mode: mode === 'native' && nativeId !== '' ? 'native' : 'local',
+    ...(task !== '' ? { task } : {}),
+    ...(initialResult !== '' ? { initialResult } : {}),
+    ...(initialError !== '' ? { initialError } : {}),
+    ...(initialStatus !== undefined ? { initialStatus } : {}),
+    ...(permissionCap !== undefined ? { permissionCap } : {}),
+    ...(proposalCap !== undefined ? { proposalCap } : {}),
+    ...(model !== '' ? { model } : {}),
+    ...(provider !== '' ? { provider } : {}),
+    ...(providerInstance !== '' ? { providerInstance } : {}),
+    ...(startedAt !== null ? { startedAt } : {}),
+    ...(completedAt !== null ? { completedAt } : {}),
+  }
+}
+
 function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const o = rawObject(raw)
   if (!o) return null
@@ -403,6 +631,17 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const updatedAt = finiteTime(o.updatedAt) ?? createdAt
   const permission: AssistantPermissionMode = normalizeAssistantPermissionMode(o.permission)
   const quotes = normalizeAssistantQuotes(o.quotes)
+  const nativeSessions = normalizeNativeSessionBindings(o.nativeSessions)
+  const pendingRun = normalizePendingRun(o.pendingRun)
+  const childThread = normalizeAssistantChildThread(o.childThread)
+  const lastUsed = normalizeAssistantModelEndpoint(o.lastUsed)
+  const rawSelectedAgent = text(o.selectedAgent).trim().slice(0, 160)
+  const rawSelectedAgentMode = text(o.selectedAgentMode).trim().slice(0, 120)
+  // 已有实际使用记录时，旧版本可能把未发送选择写进了选择字段；读路径统一回正到实际目标。
+  const selectedAgent = lastUsed ? assistantEndpointAgentKey(lastUsed) : rawSelectedAgent
+  const selectedAgentMode = lastUsed
+    ? (rawSelectedAgent === lastUsed.providerKey ? rawSelectedAgentMode : '')
+    : rawSelectedAgentMode
   return {
     id,
     title: text(o.title).trim().slice(0, TITLE_MAX),
@@ -412,12 +651,20 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     messages: normalizeMessages(o.messages),
     materials: normalizeMaterials(o.materials),
     attachments: normalizeAttachments(o.attachments),
-    selectedModel: text(o.selectedModel).slice(0, 240),
+    selectedModel: lastUsed
+      ? assistantModelEndpointValue(lastUsed)
+      : text(o.selectedModel).slice(0, 240),
+    ...(selectedAgent !== '' ? { selectedAgent } : {}),
+    ...(selectedAgentMode !== '' ? { selectedAgentMode } : {}),
     permission,
     reasoningTarget: text(o.reasoningTarget).slice(0, 240),
     reasoningSelected: text(o.reasoningSelected).slice(0, 120),
     ...(o.favorite === true ? { favorite: true } : {}),
     ...(quotes.length ? { quotes } : {}),
+    ...(lastUsed ? { lastUsed } : {}),
+    ...(nativeSessions.length ? { nativeSessions } : {}),
+    ...(pendingRun ? { pendingRun } : {}),
+    ...(childThread ? { childThread } : {}),
   }
 }
 
@@ -447,6 +694,103 @@ export function normalizeAssistantSessions(raw: unknown): AssistantSessionsState
   const activeRaw = typeof o.activeId === 'string' ? o.activeId : null
   const activeId = activeRaw && sorted.some((s) => s.id === activeRaw) ? activeRaw : (sorted[0]?.id ?? null)
   return { activeId, sessions: sorted }
+}
+
+export interface AssistantRecoveryRecord {
+  sessionId: string
+  runId: string
+  question: string
+  accepted: boolean
+  outcome: 'unaccepted' | 'interrupted'
+}
+
+export interface AssistantSessionsRecovery {
+  state: AssistantSessionsState
+  recovered: AssistantRecoveryRecord[]
+}
+
+/**
+ * 重启时按真实接受态恢复在途轮次（对齐 T3 ProviderRuntimeRecoveryService）：
+ * - 未收到提供方证据（未接受）：不标成功、不重发；问题放回草稿区等待用户决定；
+ * - 已接受但无终态：写成 interrupted 历史（无正文、无 answeredAt，不算成功）；
+ * - 已保存历史原样保留，不被清空或重排。
+ */
+function closeStaleRunningSubagents(
+  messages: readonly AssistantSessionMessage[],
+): { messages: AssistantSessionMessage[]; changed: boolean } {
+  let changed = false
+  const next = messages.map(message => {
+    if (!message.subagents?.some(item => item.status === 'running')) return message
+    const at = message.answeredAt ?? message.askedAt
+    const subagents = message.subagents.map(item => {
+      if (item.status !== 'running') return item
+      changed = true
+      return {
+        ...item,
+        status: 'cancelled' as const,
+        ...(at !== undefined && item.completedAt === undefined ? { completedAt: at } : {}),
+      }
+    })
+    return { ...message, subagents }
+  })
+  return { messages: changed ? next : messages as AssistantSessionMessage[], changed }
+}
+
+export function recoverInterruptedAssistantSessions(state: AssistantSessionsState): AssistantSessionsRecovery {
+  const recovered: AssistantRecoveryRecord[] = []
+  let changed = false
+  const sessions = state.sessions.map(session => {
+    const pending = session.pendingRun
+    let nextSession = session
+    if (pending) {
+      changed = true
+      recovered.push({
+        sessionId: session.id,
+        runId: pending.runId,
+        question: pending.question,
+        accepted: pending.accepted,
+        outcome: pending.accepted ? 'interrupted' : 'unaccepted',
+      })
+      const { pendingRun: _drop, ...rest } = session
+      const restoreDraft = (): AssistantSessionRecord => {
+        const question = pending.question.trim()
+        const draft = (session.draft.trim() === '' ? question : `${question}\n${session.draft}`)
+          .slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+        return { ...rest, draft }
+      }
+      if (pending.accepted) {
+        // 已到消息上限时不再追加挤掉旧历史；把问题放回草稿区，既不丢历史也不假成功。
+        if (session.messages.length >= ASSISTANT_SESSION_MESSAGE_MAX) nextSession = restoreDraft()
+        else {
+          const message: AssistantSessionMessage = {
+            question: pending.question,
+            text: '',
+            sources: [],
+            askedAt: pending.askedAt,
+            interrupted: true,
+            ...(pending.libraryId !== undefined ? { libraryId: pending.libraryId } : {}),
+          }
+          nextSession = {
+            ...rest,
+            messages: [...session.messages, message],
+          }
+        }
+      } else {
+        nextSession = restoreDraft()
+      }
+    }
+    // 重启后没有提供方进程能再回报旧轮里仍在运行的子代理：统一收为已取消，不假运行也不假成功。
+    const stale = closeStaleRunningSubagents(nextSession.messages)
+    if (stale.changed) {
+      changed = true
+      nextSession = { ...nextSession, messages: stale.messages }
+    }
+    return nextSession
+  })
+  return {
+    state: changed ? { ...state, sessions } : state,
+    recovered,
+  }
 }
 
 export interface CreateAssistantSessionInput {

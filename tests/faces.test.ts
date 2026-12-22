@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   colorOf,
+  explicitFaceOf,
   faceOf,
   iconOf,
   mkTagBlock,
@@ -78,6 +79,19 @@ test('faceOf：特异性排序——自己显式的 > 结构旗 > 借形 > 圆�
   assert.equal(faceOf(block({ _icon: 'lucide:star', _tags: [withIcon.id] }), byId), 'lucide:star')
   // 没给标签表就不走借形档（逐行渲染没建表的调用方回落圆点；要借走 faceOfByFind）
   assert.equal(faceOf(block({ _tags: [withIcon.id] })), undefined)
+})
+
+test('explicitFaceOf：只认用户显式图标（含借主标签的显式脸），不吃结构旗默认', () => {
+  assert.equal(explicitFaceOf(mkTagBlock('默认标签')), undefined, '无自定义图标的解读作圆点，不按标签身份回落 #')
+  const custom = mkTagBlock('自定义标签')
+  custom.props = { ...(custom.props ?? {}), _icon: 'lucide:target' }
+  assert.equal(explicitFaceOf(custom), 'lucide:target', '用户显式图标保留')
+  assert.equal(explicitFaceOf(block({ _query: { where: { all: [] } } })), undefined, '查询块不按结构旗画漏斗')
+  const plain = mkTagBlock('普通标签')
+  const byId = tagsById([custom, plain])
+  assert.equal(explicitFaceOf(block({ _tags: [custom.id] }), byId), 'lucide:target', '借主标签的显式脸保留')
+  assert.equal(explicitFaceOf(block({ _tags: [plain.id, custom.id] }), byId), undefined, '主标签没显式脸就不向后借')
+  assert.equal(explicitFaceOf(block({ _icon: 'lucide:star', _tags: [custom.id] }), byId), 'lucide:star', '自己显式最优先')
 })
 
 test('iconOf：全角色默认——标签/日记/页/查询/定义各有一档', () => {

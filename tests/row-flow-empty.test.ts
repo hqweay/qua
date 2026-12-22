@@ -31,7 +31,7 @@ test('删空后找回 .tx 壳：readRunsOf 与 reclaimCaret 都先收回，且�
   )
   assert.match(
     src,
-    /const tags = flow\.querySelector<HTMLElement>\(':scope > \.blk-tags'\)[\s\S]*?if \(c === tags \|\| c === meta\) continue\s*\n\s*tx\.appendChild\(c\)/,
+    /const tags = flow\.querySelector<HTMLElement>\(':scope > \.blk-tags'\)[\s\S]*?c === tags[\s\S]*?c === meta[\s\S]*?continue[\s\S]*?tx\.appendChild\(c\)/,
     '标签/徽章槽留在流里，正文与 <br> 收回 .tx',
   )
   assert.match(

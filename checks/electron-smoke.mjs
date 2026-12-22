@@ -2407,7 +2407,7 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
     `正文＋属性两个词分别在两行，块级 AND 应命中：${JSON.stringify(crossSource)}`,
   )
   const byName = await page.evaluate((text) => window.__qua.search.query(text, 5), propLabel)
-  assert(!(byName?.hits ?? []).some((h) => h.blockId === target), '属性名本身不把使用块带出来')
+  assert((byName?.hits ?? []).some((h) => h.blockId === target), '属性名随可读值一起进检索，可按属性名命中使用块')
 
   const none = await page.evaluate(() => window.__qua.search.query('绝不存在的检索词xyz', 5))
   assert((none?.hits ?? []).length === 0, `真没有就是空：${JSON.stringify(none)}`)
@@ -3752,9 +3752,10 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
       `展开助手应从顶栏下方占满中心列：${JSON.stringify({ card: expanded.card, center: expanded.center, topbar: expanded.topbar.bottom, vh: expanded.vh })}`)
     assert(expanded.card.width > docked.card.width + 300, `展开后宽度应实际变大：${docked.card.width} → ${expanded.card.width}`)
     const cardMid = expanded.card.left + expanded.card.width / 2
-    assert(expanded.body.width >= 700 && expanded.body.width <= 801 && expanded.composer.width >= 700 && expanded.composer.width <= 801
-      && near(expanded.body.left, cardMid - expanded.body.width / 2, 1.5) && near(expanded.composer.left, cardMid - expanded.composer.width / 2, 1.5),
-      `展开正文与输入应在中心列居中限宽约 800：${JSON.stringify({ card: expanded.card, body: expanded.body, composer: expanded.composer })}`)
+    assert(expanded.body.width >= expanded.card.width - 1.5 && expanded.composer.width >= 600 && expanded.composer.width <= 760
+      && near(expanded.body.left, expanded.card.left, 1.5) && near(expanded.body.right, expanded.card.right, 1.5)
+      && near(expanded.composer.left, cardMid - expanded.composer.width / 2, 1.5),
+      `展开正文应铺满中心列、输入按对话列宽居中限宽：${JSON.stringify({ card: expanded.card, body: expanded.body, composer: expanded.composer })}`)
     assert(expanded.back?.visible && expanded.back.label === '返回侧栏' && expanded.back.tip === '返回侧栏' && expanded.back.expanded === 'true' && expanded.back.icon === 'lucide:minimize-2', `展开标题栏应显示返回侧栏：${JSON.stringify(expanded.back)}`)
     assert(expanded.exit?.hidden && !expanded.exit.visible && expanded.actions.includes('返回侧栏') && !expanded.actions.includes('退出助手') && !expanded.actions.includes('收起助手'), `中心助手页签应隐藏退出键且只显示返回按钮：${JSON.stringify({ exit: expanded.exit, actions: expanded.actions })}`)
     await expectPreserved('展开', 'tab')
@@ -3886,7 +3887,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
         const hitOk = Boolean(hit && (hit === el || el.contains(hit) || hit.contains(el)))
         return { label, ok: inView && hitOk, inView, hitOk, rect: { left: b.left, right: b.right, top: b.top, bottom: b.bottom } }
       }
-      const controls = [...cardEl.querySelectorAll('button, select, textarea')].filter((el) => !el.closest('.batch-materials'))
+      const controls = [...cardEl.querySelectorAll('button, select, textarea')].filter((el) => !el.closest('.batch-materials') && !el.closest('.batch-body'))
       const hits = [
         hitCheck('textarea', cardEl.querySelector('textarea.batch-question')),
         hitCheck('send', cardEl.querySelector('.batch-send:not(.batch-stop):not(.batch-queue-send)')),

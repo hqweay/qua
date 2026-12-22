@@ -34,6 +34,8 @@ export interface CliAgentPref {
 }
 
 import { CLI_AGENT_IDS, isCliAgentId, type CliAgentId } from './agent-defs.ts'
+import { isAcpInstanceId, normalizeAcpRegistry, sanitizeAcpCapabilities, type AcpCapabilities, type AcpRegistryInstance } from './acp-registry.ts'
+import { ACP_CONFIG_MODEL, acpConfigId } from './acp-route.ts'
 import { normalizeAgentSkillsPrefs, type AgentSkillsPrefs } from './skills.ts'
 import { normalizeExternalMcpServersPrefs, type ExternalMcpServer } from './mcp-servers.ts'
 import { normalizeWebPrefs, type AiWebPrefs } from './web.ts'
@@ -43,8 +45,16 @@ import { isHttpUrl, parseStrictHttpUrl } from '../infra/url.ts'
 export { CLI_AGENT_IDS, isCliAgentId }
 export type { CliAgentId }
 export type { AgentSkillsPrefs } from './skills.ts'
+export type { AcpRegistryInstance } from './acp-registry.ts'
+export type { AcpCapabilities } from './acp-registry.ts'
 export type { ExternalMcpServer } from './mcp-servers.ts'
 export type { AiWebPrefs } from './web.ts'
+
+/** 一次真实能力探测的留档：按实例指纹绑定，改命令/参数后旧结果不生效 */
+export interface AcpCapabilityRecord {
+  fingerprint: string
+  capabilities: AcpCapabilities
+}
 
 /** 一条模型配置（设备态；钥匙不在这里，按 `id` 住系统钥匙串） */
 export interface AiConfig {
@@ -65,6 +75,8 @@ export interface AiConfig {
    * 这种配置只由实时检测生成，不信任落盘副本（见 normalizeAiPrefs）。
    */
   agent?: CliAgentId
+  /** 通用 ACP 实例后端：由用户手动启用的本机实例执行；派生配置不信任落盘副本 */
+  acpInstanceId?: string
   /**
    * CLI Agent 的逐模型思考变体（OpenCode `/api/model` 的 `variants[].id`，
    * 空数组＝该模型确实没有变体）。同样只由实时检测生成，不落盘。
@@ -72,6 +84,35 @@ export interface AiConfig {
   modelVariants?: Record<string, string[]>
 }
 
+/** 是否 CLI Agent 生成的配置（提供商编辑页只编辑 HTTP 提供商） */
+export function isAiAgentConfig(cfg: Pick<AiConfig, 'agent'>): boolean {
+  return cfg.agent !== undefined
+}
+
+export function isAcpAgentConfig(cfg: Pick<AiConfig, 'acpInstanceId'>): boolean {
+  return cfg.acpInstanceId !== undefined
+}
+
+/** 本地 Agent 后端（官方 CLI 或手动启用的 ACP 实例）：不走 HTTP/keychain */
+export function isAgentBackedConfig(cfg: Pick<AiConfig, 'agent' | 'acpInstanceId'>): boolean {
+  return cfg.agent !== undefined || cfg.acpInstanceId !== undefined
+}
+
+/** 从已注册实例派生模型配置：禁用实例仍留一条停用配置，显式选中时 fail-closed 不回落 */
+export function syncAcpConfigs(ai: AiPrefs): AiPrefs {
+  const instances = ai.acpInstances ?? []
+  const nonAcp = ai.configs.filter((cfg) => cfg.acpInstanceId === undefined)
+  const acpConfigs: AiConfig[] = instances.map((instance) => ({
+    id: acpConfigId(instance.id),
+    name: instance.name,
+    baseUrl: 'acp://local',
+    models: [ACP_CONFIG_MODEL],
+    defaultModel: ACP_CONFIG_MODEL,
+    enabled: instance.enabled,
+    acpInstanceId: instance.id,
+  }))
+  return { ...ai, configs: [...nonAcp, ...acpConfigs] }
+}
 /** 一条「配置 × 模型」的选择（设备态，与配置同层） */
 export interface AiModelPick {
   /** 指向 `AiConfig.id`；悬空 ⇒ 回落第一条配置 */
@@ -95,6 +136,12 @@ export interface AiPrefs {
   authMode: 'ask' | 'off'
   /** 本机 CLI Agent 的手动路径/命令覆盖（设备态，不含凭据） */
   cliAgents?: Partial<Record<CliAgentId, CliAgentPref>>
+  /** 用户手动注册的通用 ACP Agent 实例（设备态；默认不启用，不从内容生成） */
+  acpInstances?: AcpRegistryInstance[]
+  /** 选中的 ACP 实例 id（只指向现有实例；未接通会话前仅保存选择） */
+  acpSelectedId?: string
+  /** 通用 ACP 实例的真实能力探测留档（设备态；模式/模型只从真实声明的这里来） */
+  acpCapabilities?: Record<string, AcpCapabilityRecord>
   /** 助手模型选择器里收藏的模型（`configId:model` 稳定值，设备态） */
   favoriteModels?: string[]
   /** 最近选用过的模型（`configId:model` 稳定值，最新在前；设备态） */
@@ -107,6 +154,8 @@ export interface AiPrefs {
   web?: AiWebPrefs
   /** 全局系统提示词（设备态；每次模型调用的 system 最前面都会注入；缺省空串） */
   globalSystemPrompt?: string
+  /** 用户显式启用助手委派子任务与父会话自动续跑；缺省 false（不擅发） */
+  delegation?: boolean
 }
 
 export const EMPTY_AI_PREFS: AiPrefs = { configs: [], authMode: 'ask' }
@@ -252,8 +301,8 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue
       const o = item as Record<string, unknown>
       if (!isAiConfigId(o.id) || seen.has(o.id)) continue
-      // CLI Agent 配置只在本次会话里由实时检测生成；旧落盘副本不信任，免得未登录也显示可用
-      if (isCliAgentId(o.agent)) continue
+      // CLI Agent 与 ACP 配置只在本次会话里由实时状态/实例注册生成；旧落盘副本不信任
+      if (isCliAgentId(o.agent) || typeof o.acpInstanceId === 'string') continue
       const baseUrl = normalizeBaseUrl(typeof o.baseUrl === 'string' ? o.baseUrl : '')
       if (baseUrl === '' || !isHttpUrl(baseUrl)) continue
       const models = Array.isArray(o.models)
@@ -317,19 +366,44 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
   const mcpServers = normalizeExternalMcpServersPrefs(bag.mcpServers)
   const web = normalizeWebPrefs(bag.web)
   const globalSystemPrompt = normalizeGlobalSystemPrompt(bag.globalSystemPrompt)
-  return {
+  const acpInstances = normalizeAcpRegistry(bag.acpInstances)
+  const rawAcpSelected = typeof bag.acpSelectedId === 'string' ? bag.acpSelectedId.trim() : ''
+  const acpSelectedId = isAcpInstanceId(rawAcpSelected) ? rawAcpSelected : ''
+  const acpCapabilities: Record<string, AcpCapabilityRecord> = {}
+  const rawCaps = bag.acpCapabilities && typeof bag.acpCapabilities === 'object' && !Array.isArray(bag.acpCapabilities)
+    ? (bag.acpCapabilities as Record<string, unknown>)
+    : null
+  if (rawCaps) {
+    for (const instance of acpInstances) {
+      const raw = rawCaps[instance.id]
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const r = raw as Record<string, unknown>
+      const fingerprint = typeof r.fingerprint === 'string' && r.fingerprint.length <= 12000 ? r.fingerprint : ''
+      if (fingerprint === '') continue
+      const capabilities = sanitizeAcpCapabilities(r.capabilities)
+      if (capabilities.protocolVersion <= 0 && capabilities.agent === null
+        && capabilities.modes.available.length === 0 && (capabilities.models?.available.length ?? 0) === 0) continue
+      acpCapabilities[instance.id] = { fingerprint, capabilities }
+    }
+  }
+  const normalized: AiPrefs = {
     configs,
     ...(defaultModel ? { defaultModel } : {}),
     ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
     authMode: bag.authMode === 'off' ? 'off' : 'ask',
     ...(Object.keys(cliAgents).length > 0 ? { cliAgents } : {}),
+    ...(acpInstances.length > 0 ? { acpInstances } : {}),
+    ...(acpSelectedId !== '' ? { acpSelectedId } : {}),
+    ...(Object.keys(acpCapabilities).length > 0 ? { acpCapabilities } : {}),
     ...(favoriteModels.length > 0 ? { favoriteModels } : {}),
     ...(recentModels.length > 0 ? { recentModels } : {}),
     ...(skills ? { skills } : {}),
     ...(mcpServers ? { mcpServers } : {}),
     ...(web ? { web } : {}),
     ...(globalSystemPrompt !== '' ? { globalSystemPrompt } : {}),
+    ...(bag.delegation === true ? { delegation: true } : {}),
   }
+  return syncAcpConfigs(normalized)
 }
 
 /* ------------------------------------------------------------ 解析 */

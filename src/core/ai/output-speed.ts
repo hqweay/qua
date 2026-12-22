@@ -8,11 +8,16 @@
  */
 import type { CliAgentId } from './config.ts'
 import type { AiStreamEvent } from './stream.ts'
+import {
+  normalizeTokenUsageContext,
+  normalizeTokenUsageDetail,
+  type AiUsageExtra,
+  type AiUsageTokens,
+  type TokenUsageProvider,
+  type TokenUsageStatus,
+} from './token-usage.ts'
 
-export interface AiUsageTokens {
-  input?: number
-  output?: number
-}
+export type { AiUsageTokens }
 
 export interface AiOutputSpeed {
   /** 提供商报告的 output/completion tokens（不含输入 tokens） */
@@ -43,16 +48,50 @@ function cleanSource(value: unknown): string {
   return source !== '' && source.length <= SOURCE_MAX ? source : ''
 }
 
-/** 归一枚举/序列化后的 usage 形状：只留可验证的非负整数 tokens。 */
+const VALID_USAGE_PROVIDERS = new Set<TokenUsageProvider>([
+  'http', 'opencode', 'opencode-acp', 'acp', 'claude', 'codex', 'pi', 'oh-my-pi', 'deepseek-harness', 'unknown',
+])
+const VALID_USAGE_STATUS = new Set<TokenUsageStatus>(['complete', 'partial', 'unavailable'])
+
+function normalizeUsageExtra(raw: unknown): AiUsageExtra | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const o = raw as Record<string, unknown>
+  const semantics = o.semantics === 'snapshot' ? 'snapshot' : o.semantics === 'turn' ? 'turn' : null
+  const status = typeof o.status === 'string' && VALID_USAGE_STATUS.has(o.status as TokenUsageStatus)
+    ? (o.status as TokenUsageStatus) : null
+  const provider = typeof o.provider === 'string' && VALID_USAGE_PROVIDERS.has(o.provider as TokenUsageProvider)
+    ? (o.provider as TokenUsageProvider) : 'unknown'
+  const source = cleanSource(o.source) || provider
+  if (!semantics || !status) return undefined
+  const detail = normalizeTokenUsageDetail(o.detail)
+  const context = normalizeTokenUsageContext(o.context)
+  const cost = typeof o.reportedCostUsd === 'number' && Number.isFinite(o.reportedCostUsd) && o.reportedCostUsd > 0
+    ? o.reportedCostUsd : undefined
+  return {
+    semantics,
+    status,
+    provider,
+    source,
+    detail,
+    ...(context ? { context } : {}),
+    ...(cost !== undefined ? { reportedCostUsd: cost } : {}),
+  }
+}
+
+/** 归一枚举/序列化后的 usage 形状：只留可验证的非负整数 tokens，并透传有效 `extra`/`context`。 */
 export function normalizeAiUsage(raw: unknown): AiUsageTokens | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const o = raw as Record<string, unknown>
   const input = nonNegativeInteger(o.input) ?? nonNegativeInteger(o.input_tokens) ?? nonNegativeInteger(o.prompt_tokens)
   const output = nonNegativeInteger(o.output) ?? nonNegativeInteger(o.output_tokens) ?? nonNegativeInteger(o.completion_tokens)
-  if (input === null && output === null) return undefined
+  const extra = normalizeUsageExtra(o.extra)
+  const context = normalizeTokenUsageContext(o.context)
+  if (input === null && output === null && !extra && !context) return undefined
   return {
     ...(input !== null ? { input } : {}),
     ...(output !== null ? { output } : {}),
+    ...(extra ? { extra } : {}),
+    ...(context ? { context } : {}),
   }
 }
 

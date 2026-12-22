@@ -29,7 +29,7 @@ import { walkForest } from '../model/walk.ts'
  * | `property` | 用户属性定义 `kind:'ref'` 的值 | 哪个属性指向我 |
  * | `embed` | `_embed.block` | 谁把我露在别处 |
  * | `tag` | `_tags` | 谁归我管 |
- * | `tagMention` | 正文里 `flavor:'#'` 且目标仍是标签类的 ref run | 谁在正文里用行内标签指向我 |
+ * | `tagMention` | 正文里 `flavor:'tag'` 的显式行内标签（不看目标身份）或 `flavor:'#'` 且目标是标签类的 ref run | 谁在正文里用行内标签指向我 |
  * | `belongsTo` | `_belongsTo` | 谁归在谁下面 |
  * | `annotates` | `_annotates`（备注块的指向槽） | 谁在评论我的一段 |
  * | `cites` | `_cite.block`（摘录块的出处槽） | 谁把我摘出来／引用了 |
@@ -113,7 +113,7 @@ export function relationEdgesOfBlock(
   const tagMention = new Map<string, number>()
   for (const r of refRunsOf(block.content)) {
     if (!r.to) continue
-    if (r.flavor === '#' && tagClass.has(r.to)) {
+    if (r.flavor === 'tag' || (r.flavor === '#' && tagClass.has(r.to))) {
       tagMention.set(r.to, (tagMention.get(r.to) ?? 0) + 1)
       continue
     }

@@ -28,15 +28,20 @@ import {
   refSourcesOf,
   statusIconOf,
   displayDeriveOf,
+  displayNameOf,
   liveRollupFace,
   rowStyleMetaOf,
   listDepthAt,
   blockLabel,
+  primaryAliasOf,
   tagIdsOf,
   makeDyeResolver,
   resolveRef,
   resolveEmbed,
   isEmbedBlock,
+  autoMirrorRef,
+  isAutoMirrorAliasRoot,
+  isDeleted,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -77,7 +82,8 @@ import {
 } from './journal-section.ts'
 import { appendRowMeta, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
@@ -87,7 +93,7 @@ import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { KeyedNodes, syncChildren } from '../reconcile.ts'
-import { tagHasFields, tagChipColor } from './field-affordance.ts'
+import { tagHasFields, tagChipColor, tagChipIcon, makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
 
 /**
  * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
@@ -213,7 +219,7 @@ export class RenderOps {
     return key
   }
 
-  /** 行尾标签 chip 的派生外观（名字／字段三角／配色）：标签块改了这些，宿主行要重建。 */
+  /** 行尾标签 chip 的派生外观（名字／字段三角／配色／自定义图标）：标签块改了这些，宿主行要重建。 */
   private tagChipsKey(block: Block): string {
     const ids = tagIdsOf(block)
     if (ids.length === 0) return ''
@@ -221,7 +227,7 @@ export class RenderOps {
     return ids.map((id) => {
       const tag = find(id)
       if (!tag) return id
-      return `${id}:${blockLabel(tag, find)}:${tagHasFields(tag) ? 1 : 0}:${tagChipColor(tag) ?? ''}`
+      return `${id}:${blockLabel(tag, find)}:${tagHasFields(tag) ? 1 : 0}:${tagChipColor(tag) ?? ''}:${tagChipIcon(tag) ?? ''}`
     }).join('|')
   }
 
@@ -243,7 +249,15 @@ export class RenderOps {
     }
     if (isEmbedBlock(block)) {
       const res = resolveEmbed(block, find)
-      parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}:${blockLabel(res.target, find)}` : ''}`)
+      parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}` : ''}`)
+    } else {
+      const auto = autoMirrorRef(block)
+      if (auto) {
+        const target = find(auto.block)
+        // 活跃镜像宿主行的 .tx 为空，标题由岛内 .mirror-title 自行订阅刷新；
+        // 不把目标名编进 key：否则目标改名会触发整行替换、拆掉正在编辑/持有的镜像岛
+        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}:${isAutoMirrorAliasRoot(target) ? 1 : 0}`)
+      }
     }
     const cite = citeChipOf(block, this.ed.store.index)
     if (cite) parts.push(`c:${cite.blockId}:${cite.label}:${cite.context}:${cite.dangling ? 1 : 0}`)
@@ -262,6 +276,13 @@ export class RenderOps {
    * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位／
    * 折叠态／上下文与来源说明／跨块派生外观）。内容与 props 引用另记在 `rowRefs`。
    */
+  /** 自动镜像页根行只在原子态（收起或无子块）画成紧凑单行；展开后按普通块行渲染 */
+  private mirrorAliasCompact(r: VisibleRow): boolean {
+    if (!this.ed.autoMirrorAliasRoot || r.depth !== 0 || !isAutoMirrorAliasRoot(r.block)) return false
+    if (!r.hasChildren) return true
+    return foldStateOf(this.ed.doc)[r.block.id] === true
+  }
+
   private rowKey(r: VisibleRow): string {
     const id = r.block.id
     const doc = this.ed.doc
@@ -287,6 +308,8 @@ export class RenderOps {
       // `data-tail-row` 不进 key：它只是行的可覆写属性，`syncTailRowAttr` 就地改；
       // 放进 key 会让「在新尾块后面建一块」把旧尾块整行重建（`.sec-mount` 也被搬走）。
       this.isSubjectRoot(r) ? 1 : 0,
+      this.mirrorAliasCompact(r) ? 1 : 0,
+      this.ed.mirrorIsland && r.depth === 0 ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
       contextBack ? 1 : 0,
@@ -1803,7 +1826,131 @@ export class RenderOps {
     //    等于每窗两次强制布局。
   }
 
-  renderBlock(id: string, keepGutter = false): void {
+  /**
+   * **显示名变更的即时传播**：只换显示名依赖它的已挂载行，不扫全库、不换活动/镜像岛行。
+   * 活动行与镜像根行（含 `.mirror-title-slot`/`.mirror-tail-slot`）走原地补丁——
+   * 不摘编辑器 DOM / 岛屿焦点；非活动普通行直接重画整行（与属性写入后的重画同路）。
+   */
+  patchLabels(ids: readonly string[]): void {
+    if (ids.length === 0 || this.ed.deferWhileComposing()) return
+    for (const id of new Set(ids)) {
+      const el = this.ed.ownRowEl(id)
+      if (!el) continue
+      const block = this.ed.store.find(id)
+      if (!block) continue
+      // 露面宿主行（镜像/投影）的可见内容在身体里的岛编辑器/视图宿主；换宿主行会拆岛
+      if (el.dataset.embed === '1') continue
+      const row = this.ed.rowOf(id)
+      if (!row) continue
+      const active = document.activeElement
+      const activeInRow = active !== null && el.contains(active)
+      const sel = document.getSelection()
+      const selInRow = Boolean(
+        sel &&
+          sel.rangeCount > 0 &&
+          ((sel.anchorNode !== null && el.contains(sel.anchorNode)) ||
+            (sel.focusNode !== null && el.contains(sel.focusNode))),
+      )
+      const mirrorRow = el.querySelector(':scope > .blk-flow > .mirror-title-slot, :scope > .blk-flow > .mirror-tail-slot') !== null
+      if (activeInRow || selInRow || mirrorRow) {
+        this.patchRowLabelsInPlace(el, block)
+        el.dataset.rev = String(this.ed.store.revision)
+        this.noteRowMeta(row)
+        continue
+      }
+      this.renderBlock(id)
+    }
+  }
+
+  /** 原地补丁：只改标签/引用/标签槽的 DOM，保留活动选区、镜像标题槽与岛内焦点 */
+  private patchRowLabelsInPlace(el: HTMLElement, block: Block): void {
+    const find = (id: string) => this.ed.store.find(id)
+    const swap = (old: HTMLElement, next: HTMLElement): void => {
+      for (const a of [...old.attributes]) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name)
+      for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value)
+      old.replaceChildren(...Array.from(next.childNodes))
+    }
+    const aliasName = el.querySelector<HTMLElement>(':scope > .blk-alias > .blk-alias-name')
+    if (aliasName) {
+      const name = displayNameOf(block)
+      if (aliasName.textContent !== name) aliasName.textContent = name
+      const tip = t('ui.alias.fullName', { name: primaryAliasOf(block) })
+      if (aliasName.dataset.tip !== tip) aliasName.dataset.tip = tip
+    }
+    // 标签槽：有则逐枚更新（保留 chip 节点与拖拽监听），无而有则补挂
+    const tagIds = [...tagIdsOf(block)].filter((tagId) => find(tagId))
+    const oldTags = rowTagsEl(el)
+    if (oldTags) {
+      const byId = new Map<string, HTMLElement>()
+      for (const chip of oldTags.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]')) {
+        const tid = chip.dataset.tagId ?? ''
+        if (!tagIds.includes(tid)) chip.remove()
+        else byId.set(tid, chip)
+      }
+      const ordered: HTMLElement[] = []
+      for (const tid of tagIds) {
+        const tag = find(tid)!
+        const name = blockLabel(tag, find)
+        let chip = byId.get(tid)
+        if (!chip) {
+          chip = makeTaggedChip(block.id, tag, name)
+          wireTagChipDrag(chip, block.id, tid, name)
+        } else {
+          swap(chip, makeTaggedChip(block.id, tag, name))
+        }
+        applyTagChipColor(chip, tagChipColor(tag))
+        ordered.push(chip)
+      }
+      syncChildren(oldTags, ordered)
+      if (ordered.length === 0) oldTags.remove()
+    } else if (tagIds.length > 0) {
+      const fresh = makeTagsEl(block, find, (ordered) => this.ed.reorderTags(block.id, ordered))
+      if (fresh) {
+        const flow = el.querySelector<HTMLElement>(':scope > .blk-flow')
+        if (flow) {
+          const tail = flow.querySelector<HTMLElement>(':scope > .mirror-tail-slot, :scope > .mirror-tail')
+          flow.insertBefore(fresh, tail)
+        } else {
+          const alias = el.querySelector<HTMLElement>(':scope > .blk-alias')
+          if (alias) alias.appendChild(fresh)
+          else el.appendChild(fresh)
+        }
+      }
+    }
+    // 行内引用原子：按当前模型重算目标名/种类/色/字段入口（atom 节点身份保留，选区不丢）
+    const tx = rowTxEl(el)
+    if (tx) {
+      const runById = new Map<string, Block['content'][number]>()
+      for (const r of block.content) {
+        if (r.t === 'ref' && 'id' in r && typeof r.id === 'string') runById.set(r.id, r)
+      }
+      for (const atom of tx.querySelectorAll<HTMLElement>('.atom[data-atom-id]')) {
+        const run = runById.get(atom.dataset.atomId ?? '')
+        if (!run || run.t !== 'ref' || !run.to) continue
+        const base = resolveRef(find, run)
+        const meta = base.state === 'resolved' ? this.refMetaOf(run.to) : undefined
+        const view = meta ? { ...base, ...meta } : base
+        swap(atom, makeRunEl(run, view))
+      }
+    }
+    // 面包屑/来源说明里的祖先名
+    for (const cell of el.querySelectorAll<HTMLElement>(':scope > .blk-context [data-crumb-for]')) {
+      const id = cell.dataset.crumbFor ?? ''
+      const b = find(id)
+      const label = cell.querySelector<HTMLElement>('.crumb-label')
+      if (b && label) label.textContent = blockLabel(b, find)
+    }
+    for (const cell of el.querySelectorAll<HTMLElement>(':scope > .blk-context [data-note-host]')) {
+      const host = find(cell.dataset.noteHost ?? '')
+      if (host) {
+        const label = blockLabel(host, find)
+        const tip = t('ui.note.sourceTip', { label })
+        if (cell.dataset.tip !== tip) cell.dataset.tip = tip
+      }
+    }
+  }
+
+  renderBlock(id: string, keepGutter = false, live = false): void {
     this.probe.renderBlockCalls++
     /**
      * 找块用 **store 的索引**（O(1)），不用 `locate(doc, id)`（全树 DFS）。
@@ -1825,7 +1972,7 @@ export class RenderOps {
      *    以及 `syncFromDom` 的收尾都会调到它，而它们**都不看组合期**。
      *    它换的是 `.tx` 所在的那一行 ⇒ 输入法正持有的文本节点被换掉，预编辑串当场落成正文。
      */
-    if (this.ed.deferWhileComposing()) return
+    if (!live && this.ed.deferWhileComposing()) return
     /**
      * 行不在这一拍的可见行里时回落到 `depthOf(doc, id)`。但**块根本不在本编辑器的
      * 装载里**（`depthOf` 返 `-1`）时绝不能硬画：`--depth = -1` 会把 padding-left 算成
@@ -1926,8 +2073,8 @@ export class RenderOps {
    * 返回 `false` 表示这一种渲染模型（虚拟化窗口／重复行 id 的投影）还没接这条
    * 原语，调用方退回旧的全量挂载。
    */
-  reconcileRows(): boolean {
-    if (this.ed.deferWhileComposing()) return true
+  reconcileRows(live = false): boolean {
+    if (!live && this.ed.deferWhileComposing()) return true
     this.markRenderSettling()
     const rows = this.ed.rows()
     const rowsAll = this.ed.rowsAll()
@@ -2213,7 +2360,8 @@ export class RenderOps {
       delete tx.dataset.ph
       delete tx.dataset.phReadonly
     }
-    const meta = rowMarkerMetaOf(b, r, this.ed.headingOffset, find)
+    const mirrorRoot = (this.ed.mirrorIsland && r.depth === 0) || this.mirrorAliasCompact(r)
+    const meta = rowMarkerMetaOf(b, r, this.ed.headingOffset, find, mirrorRoot)
     if (meta.markerQuiet) el.dataset.markerQuiet = '1'
     else delete el.dataset.markerQuiet
     return true
@@ -2504,6 +2652,10 @@ export class RenderOps {
         contextBack: Boolean(this.ed.onContextBack) && r.depth === 0 && (this.ed.doc.expandedRoots?.has(r.block.id) ?? false),
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
+        autoMirror: this.ed.embedBodiesAllowed,
+        autoMirrorAliasRoot: this.mirrorAliasCompact(r),
+        mirrorRoot: this.ed.mirrorIsland && r.depth === 0,
+        ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
       codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),
       /**
@@ -2586,6 +2738,7 @@ export class RenderOps {
     this.caretMarks = ''
     this.markCaret()
     this.ed.bsel.paintBlockSel()
+    this.ed.paintMirrorSelection()
   }
 
   /** 供协作对象（块选区）在收掉模型选区时同步重打光标标记 */

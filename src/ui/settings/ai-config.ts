@@ -42,6 +42,8 @@ import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
 import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
 import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import { AgentDetectionStore } from './agent-detection.ts'
+import { AiAcpView, type AiAcpBridge } from './ai-acp.ts'
 import { AiQuotaView } from './ai-quota.ts'
 import {
   AiMcpView,
@@ -99,7 +101,7 @@ function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLEle
 }
 
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
-export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
+export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge, AiAcpBridge {
   /** 这个宿主能不能调模型（web 没有桥） */
   available?: () => boolean
   /** 现在的自定义配方（内置配方由 allAiRecipes 并入） */
@@ -128,6 +130,7 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
   /** Agent Skills / 外部 MCP / 网页工具三页的桥（装配层给） */
   skills?: () => AgentSkillsSnapshot
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
+  loadSkillBody?: (skill: import('../../core/ai/skills.ts').AgentSkill) => Promise<import('../../core/ai/skills.ts').SkillBodyResult | null> | import('../../core/ai/skills.ts').SkillBodyResult | null
   locateBlock?: (id: string) => void
   mcpProbe?: (server: ExternalMcpServer) => Promise<McpProbeView>
   webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
@@ -150,7 +153,9 @@ export class AiConfigPanel {
   readonly root: HTMLElement
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
+  private readonly agentStore: AgentDetectionStore
   private readonly agents: AiAgentsView
+  private readonly acp: AiAcpView
   private readonly quota: AiQuotaView
   private readonly skillsView: AiSkillsView
   private readonly mcpView: AiMcpView
@@ -168,7 +173,9 @@ export class AiConfigPanel {
   constructor(deps: AiConfigDeps) {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
-    this.agents = new AiAgentsView(deps)
+    this.agentStore = new AgentDetectionStore(deps)
+    this.agents = new AiAgentsView(deps, this.agentStore)
+    this.acp = new AiAcpView(deps)
     this.quota = new AiQuotaView(deps)
     const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
     this.skillsView = new AiSkillsView(capDeps)
@@ -203,6 +210,8 @@ export class AiConfigPanel {
     this.closeModelPicker()
     this.providers.dispose()
     this.agents.dispose()
+    this.agentStore.dispose()
+    this.acp.dispose()
     this.quota.dispose()
     this.skillsView.dispose()
     this.mcpView.dispose()
@@ -281,6 +290,7 @@ export class AiConfigPanel {
     this.paintTabs()
     this.renderBody()
     void this.providers.refreshSecrets(true)
+    void this.agentStore.ensure()
   }
 
   private renderBody(): void {
@@ -293,7 +303,7 @@ export class AiConfigPanel {
         sec.className = 'settings-sec ai-providers-sec'
         sec.dataset.settings = 'ai-configs'
         // 全局系统提示词放在提供商列表之前：每次对话/Agent 调用都从 system 最前面注入
-        sec.append(this.globalPromptCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
+        sec.append(this.globalPromptCard(), this.delegationCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
         const host = document.createElement('div')
         host.className = 'ai-providers-host'
         sec.append(host)
@@ -311,11 +321,14 @@ export class AiConfigPanel {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-agents-sec'
         sec.dataset.settings = 'ai-agents'
-        const host = document.createElement('div')
-        host.className = 'ai-agents-host'
-        sec.append(host)
+        const agentsHost = document.createElement('div')
+        agentsHost.className = 'ai-agents-host'
+        const acpHost = document.createElement('div')
+        acpHost.className = 'ai-acp-host'
+        sec.append(agentsHost, acpHost)
         this.bodyEl.replaceChildren(sec)
-        this.agents.mount(host)
+        this.agents.mount(agentsHost)
+        this.acp.mount(acpHost)
         break
       }
       case 'quota': {
@@ -430,6 +443,47 @@ export class AiConfigPanel {
     })
     actions.append(save)
     card.append(title, hint, fieldRow, meta, actions)
+    return card
+  }
+
+  private delegationCard(): HTMLElement {
+    const enabled = this.deps.ai().delegation === true
+    const card = document.createElement('section')
+    card.className = 'ai-cap-card ai-delegation-card'
+    card.dataset.aiDelegationCard = ''
+    const title = document.createElement('h3')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.ai.delegation.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.ai.delegation.hint')
+    const row = document.createElement('div')
+    row.className = 'sync-row'
+    const label = document.createElement('span')
+    label.className = 'settings-label'
+    label.textContent = t('ui.ai.delegation.toggleLabel')
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'ui-switch'
+    toggle.dataset.aiDelegationToggle = ''
+    toggle.setAttribute('role', 'switch')
+    const paint = (on: boolean): void => {
+      toggle.setAttribute('aria-checked', String(on))
+      const tip = `${t(on ? 'ui.ai.skills.toggleOff' : 'ui.ai.skills.toggleOn')} · ${t('ui.ai.delegation.toggleLabel')}`
+      toggle.setAttribute('aria-label', tip)
+      toggle.dataset.tip = tip
+    }
+    paint(enabled)
+    toggle.addEventListener('click', () => {
+      const on = this.deps.ai().delegation === true
+      const next: AiPrefs = { ...this.deps.ai() }
+      if (on) delete next.delegation
+      else next.delegation = true
+      this.deps.saveAi(next)
+      paint(!on)
+    })
+    row.append(label, toggle)
+    card.append(title, hint, row)
     return card
   }
 

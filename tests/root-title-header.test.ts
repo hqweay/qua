@@ -204,7 +204,7 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
   )
   assert.match(
     css,
-    /#editor\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\]:not\(\[data-root-desc-hidden='1'\]\) > \.left\s*\{[^}]*margin-left:\s*0;[^}]*left:\s*calc\(-1 \* \(var\(--ui-marker-slot\) \+ var\(--ui-gap-4\)\)\);/,
+    /#editor\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\]:not\(\[data-root-desc-hidden='1'\]\) > \.left\s*\{[^}]*margin-left:\s*0;[^}]*left:\s*calc\(-1 \* \(var\(--ui-marker-slot\) \+ var\(--ui-gap-4\) \+ var\(--ui-gutter-shift\)\)\);/,
     '文档模式副标题行：块标悬挂不把标题挤出行',
   )
   // 非根普通行仍走原有小头；标签槽在正文流里 inline（不再吃行宽）

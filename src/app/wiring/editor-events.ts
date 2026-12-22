@@ -13,7 +13,7 @@ import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
-import { remeasureBlockInLiveEditors, type BlockEditor, type RowBodyOverrides, type ViewEvents } from '../../view/editor/editor.ts'
+import { remeasureBlockInLiveEditors, type BlockEditor, type RowBodyOverrides, type Run, type ViewEvents } from '../../view/editor/editor.ts'
 import { assetViewOf, formatBytesOf, sourceViewOf } from '../../view/asset-views.ts'
 import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
 import {
@@ -44,6 +44,18 @@ import {
   planManageFields,
   prop,
   readEmbed,
+  autoMirrorRef,
+  isAutoMirrorAliasRoot,
+  mirrorRenamedPrimaryAlias,
+  primaryAliasOf,
+  normalizeAlias,
+  writeRename,
+  prependMirrorHeadContent,
+  appendMirrorTailContent,
+  plainLen,
+  writeBlockContent,
+  withMirrorFolded,
+  sameFoldState,
   removableBySplice,
   resolveEmbed,
   singleValueOf,
@@ -55,6 +67,7 @@ import {
   type CtxKeys,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
 import { codeWrapsOf, readingFractionOf } from '../../core/storage/prefs.ts'
@@ -69,6 +82,7 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
+import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
 import { automationName, readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
 import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
 import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
@@ -76,13 +90,14 @@ import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
 import { BLOCK_MENU_WIDTH, Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
+import type { MirrorTriggerRequest } from '../../app/wiring/retrieval.ts'
 
 export interface EditorEventsDeps {
   setEd: (e: BlockEditor) => void
   getRegistry: () => Registry
   layers: Layers
   blocks: import('../../core/model/store.ts').BlockStore
-  run: <R>(fn: (tx: import('../../core/kb/types.ts').Tx) => R) => R
+  run: Run
   kb: MemoryKb
   kbGet: (id: string) => Block | undefined
   assets: ReturnType<typeof import('../../app/wiring/assets.ts').setupAssets>
@@ -94,11 +109,27 @@ export interface EditorEventsDeps {
   }
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
-  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string) => void
+  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
+  refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
+  /** 镜像标题/尾部 `#`/`##`：复用正文同一份触发选择器，只换写入落点 */
+  openMirrorTrigger: (req: MirrorTriggerRequest) => void
+  closeMirrorTrigger: () => void
   refreshSelectionBar: () => void
   showMenu: (req: MenuRequest) => void
   triggerState: import('../../app/wiring/retrieval.ts').TriggerState
-  triggers: { get(ch: TriggerChar): { source(query: string): Row[]; title: string; emptyText: string } | undefined }
+  triggers: {
+    get(ch: TriggerChar):
+      | {
+          source(query: string): Row[]
+          result?(
+            query: string,
+            opts?: { instanceOnly?: boolean; complete?: boolean },
+          ): { rows: Row[]; shown: number; total: number; complete?: boolean }
+          title: string
+          emptyText: string
+        }
+      | undefined
+  }
   openPropsLineMenu: (blockId: string, anchor: DOMRect) => void
   propsLineModeOf: (blockId: string) => { effective: 'summary' | 'list'; covered: boolean }
   /** 主体行下管理档的「待填」展开了没有（会话态；与 `propsLineModeOf` 是两条轴） */
@@ -139,7 +170,7 @@ export interface EditorEventsDeps {
 const RUN_PICK_ROWS = 50
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, openMirrorTrigger, closeMirrorTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
   /**
    * **块下属性行的唯一渲染器**：编辑器（正文／编辑岛）与读态卡片共用这一份。
@@ -807,6 +838,8 @@ function viewEvents(
    */
   /** 已经为「这张露面 → 这个目标」请求过子树读（失败不重试；成功由标记判） */
   const embedSubtreeLoads = new Set<string>()
+  /** 自动镜像目标未在工作集时请求过补装（同一宿主→目标只发一次） */
+  const mirrorTargetLoads = new Set<string>()
   const embedBodyCache = createRowBodyCache(
     (block, into) => {
       /**
@@ -814,7 +847,7 @@ function viewEvents(
        * 直接挂镜像就只剩根行。先补子树，装完重画这一行让身体按完整树重建。
        * 失败（目标读不到）不重试：否则每次重画都发一批同样的请求。
        */
-      const pointer = readEmbed(block)
+      const pointer = readEmbed(block) ?? autoMirrorRef(block)
       const targetId = pointer?.block
       // 快照里软删的块已不在可见索引（`find` 返回 undefined）——别把它当成「还没加载」去补读
       const targetAll = targetId ? blocks.index.all.get(targetId) : undefined
@@ -844,6 +877,8 @@ function viewEvents(
       const dispose = mountEmbedBody(block, holder, {
         store: blocks,
         run,
+        getEditor: active,
+        keysBlocked: () => layers.anyOpen() && !layers.allowsEditorKeys(),
         // 岛里的菜单要够到壳：把「装载这份身体的编辑器」一起递进去（见 viewEvents 的 owner）
         wire: (ed2, change2) => wireViewEditor(ed2, change2, via, false, active()),
         onFocus: (next) => {
@@ -861,12 +896,139 @@ function viewEvents(
         // 判据翻转（镜像 ⇄ 投影）只能靠重画那一行：身体是这一行的 DOM
         repaint: (id) => repaintBlock(id),
         invoke: (name, args, v) => void getRegistry().invoke(name, args, v ?? via),
+        // 镜像首次继承源折叠态（含子树）；之后每宿主独立持久化在外层视图折叠表的前缀键里
+        sourceFoldedOf: () => ({ ...(active().doc.folded ?? {}) }),
+        mirrorFolds: {
+          save: (hostId, folded) => {
+            const ed = active()
+            const cur = ed.doc.folded ?? {}
+            const next = withMirrorFolded(cur, hostId, folded)
+            if (sameFoldState(cur, next)) return
+            ed.doc.folded = next
+          },
+        },
+        prependMirrorHead: (hostId, text) => {
+          const ed = active()
+          const b = blocks.find(hostId)
+          if (!ed || !b || !autoMirrorRef(b) || text === '') return false
+          ed.beginUndoEntry()
+          try {
+            ed.write((tx) => {
+              tx.patch(hostId, (live) => {
+                writeBlockContent(live, prependMirrorHeadContent(live.content, text))
+              })
+            })
+            ed.finishUndoEntry('insert')
+          } catch (e) {
+            ed.abortUndoEntry()
+            throw e
+          }
+          ed.renderBlock(hostId)
+          ed.placeCaretAndFocus(hostId, text.length)
+          ed.emitChange('text', [hostId])
+          return true
+        },
+        appendMirrorTail: (hostId, text) => {
+          const ed = active()
+          const b = blocks.find(hostId)
+          if (!ed || !b || !autoMirrorRef(b) || text === '') return false
+          ed.beginUndoEntry()
+          try {
+            ed.write((tx) => {
+              tx.patch(hostId, (live) => {
+                writeBlockContent(live, appendMirrorTailContent(live.content, text))
+              })
+            })
+            ed.finishUndoEntry('insert')
+          } catch (e) {
+            ed.abortUndoEntry()
+            throw e
+          }
+          ed.renderBlock(hostId)
+          const after = blocks.find(hostId)
+          ed.placeCaretAndFocus(hostId, after ? plainLen(after.content) : 0)
+          ed.emitChange('text', [hostId])
+          return true
+        },
+        enterMirrorHostChild: (hostId) => {
+          const ed = active()
+          const b = blocks.find(hostId)
+          if (!ed || !b || !autoMirrorRef(b)) return false
+          return ed.insert.insertChild(hostId) !== null
+        },
+        renameMirrorTarget: (hostId, targetId, nextLeaf) => {
+          const ed = active()
+          const host = blocks.find(hostId)
+          const target = blocks.find(targetId)
+          if (!ed || !host || !target || autoMirrorRef(host)?.block !== targetId || !isAutoMirrorAliasRoot(target)) {
+            return false
+          }
+          const oldPrimary = primaryAliasOf(target)
+          const nextFull = mirrorRenamedPrimaryAlias(oldPrimary, nextLeaf)
+          if (nextFull === '' || normalizeAlias(nextFull) === normalizeAlias(oldPrimary)) return false
+          const runRename = (): boolean => {
+            const liveEd = active()
+            const liveHost = blocks.find(hostId)
+            const liveTarget = blocks.find(targetId)
+            if (
+              !liveEd ||
+              !liveHost ||
+              !liveTarget ||
+              autoMirrorRef(liveHost)?.block !== targetId ||
+              !isAutoMirrorAliasRoot(liveTarget)
+            ) {
+              return false
+            }
+            const curPrimary = primaryAliasOf(liveTarget)
+            const state = blocks.aliasState(nextFull)
+            if (state.kind === 'owned' && state.id !== liveTarget.id) {
+              const holder = state.loaded ? blocks.find(state.id) : undefined
+              if (holder) {
+                getApp().toast(t('ui.toast.nameTaken', { name: nextFull, where: takenWhere(holder) }), 'warn')
+              } else {
+                getApp().toast(t('ui.toast.aliasUnloaded'), 'warn')
+              }
+              return false
+            }
+            liveEd.beginUndoEntry()
+            try {
+              liveEd.write((tx) => {
+                tx.patch(targetId, (b) => writeRename(b, curPrimary, nextFull))
+              })
+              liveEd.finishUndoEntry('other')
+            } catch (e) {
+              liveEd.abortUndoEntry()
+              throw e
+            }
+            liveEd.renderBlock(targetId)
+            liveEd.emitChange('text', [targetId])
+            return true
+          }
+          if (deferAliasGate(blocks, nextFull, () => void runRename())) return true
+          return runRename()
+        },
+        openMirrorTrigger: (req) => {
+          const rowEd = active()
+          openMirrorTrigger({
+            ...req,
+            apply: (ch, pick) => {
+              // 别名模式只允许 `#` 把标签写到源块：不接受行内引用或往别名插任何 run
+              if (req.surface === 'title') {
+                const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
+                if (ch !== '#' || !assign) return false
+              }
+              return rowEd.acceptMirrorHashPick(req.hostId, req.targetId, pick)
+            },
+          })
+        },
+        closeMirrorTrigger: () => closeMirrorTrigger(),
+        dismissMenus: () => layers.closeMenu(),
       })
       return { root: holder, dispose }
     },
     (block) => {
       const find = (id: string) => blocks.find(id)
-      const pointer = readEmbed(block)
+      const pointer = readEmbed(block) ?? autoMirrorRef(block)
       const target = pointer ? find(pointer.block) : undefined
       const status = resolveEmbed(block, find).status
       const kind = embedBodyOf(block, find)
@@ -877,8 +1039,12 @@ function viewEvents(
        * **不许**进键。两个方向都写错一次才看得见，理由留在这里。
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
+      const derived = readEmbed(block) ? 'e' : autoMirrorRef(block) ? 'm' : 'x'
+      const autoPage = derived === 'm' && isAutoMirrorAliasRoot(target) ? 'p' : 'n'
       return [
         block.id,
+        derived,
+        autoPage,
         status,
         target && isDeleted(target) ? 'deleted' : '',
         kind,
@@ -955,32 +1121,52 @@ function viewEvents(
         triggerState.dismissed = null
         if (triggerState.triggerCh) {
           triggerState.triggerCh = null
+          triggerState.lastInstanceOnly = false
           layers.closeMenu()
         }
         return
       }
       triggerState.lastHit = hit
       const d = triggerState.dismissed
-      if (d && d.blockId === hit.blockId && d.ch === hit.ch && d.from === hit.from) {
+      if (
+        d &&
+        d.blockId === hit.blockId &&
+        d.ch === hit.ch &&
+        d.from === hit.from &&
+        Boolean(d.instanceOnly) === Boolean(hit.instanceOnly)
+      ) {
         // 被否掉的这一次（Esc／点外关掉、字留着当纯文本）：继续打字不复活浮层
         if (triggerState.triggerCh) {
           triggerState.triggerCh = null
+          triggerState.lastInstanceOnly = false
           layers.closeMenu()
         }
         return
       }
-      // 另起了一次触发（不同块／不同字符／不同位置）：旧否决不再有效
+      // 另起了一次触发（不同块／不同字符／不同位置／`#`↔`##` 模式切换）：旧否决不再有效
       triggerState.dismissed = null
       const trigger = triggers.get(hit.ch)
       if (!trigger) return
+      const nextInstanceOnly = hit.ch === '#' && hit.instanceOnly === true
       if (triggerState.triggerCh === hit.ch && layers.open) {
-        if (hit.query !== triggerState.lastQuery) {
-          triggerState.lastQuery = hit.query
-          layers.setRows(trigger.source(hit.query))
+        if (hit.query !== triggerState.lastQuery || nextInstanceOnly !== triggerState.lastInstanceOnly) {
+          if (refreshTrigger) {
+            refreshTrigger(hit.ch, hit.query, nextInstanceOnly)
+          } else {
+            triggerState.lastQuery = hit.query
+            triggerState.lastInstanceOnly = nextInstanceOnly
+            const res = trigger.result ? trigger.result(hit.query, { instanceOnly: nextInstanceOnly }) : undefined
+            layers.setRows(res ? res.rows : trigger.source(hit.query))
+            if (hit.ch === '#') {
+              layers.setTitle(nextInstanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+              layers.setEmptyText(nextInstanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
+              layers.setFooter(resultCountFooter(res))
+            }
+          }
         }
         return
       }
-      openTrigger(hit.ch, hit.query, rect)
+      openTrigger(hit.ch, hit.query, rect, undefined, nextInstanceOnly)
     },
     refClick: (ref, mods, el) => getPopovers().handleRefClick(ref, mods, el),
     refFields: (runId, el) => getPopovers().handleRefFields(runId, el),
@@ -1187,6 +1373,18 @@ function viewEvents(
     // **左键点块标 ＝ 聚焦/zoom**。与面包屑那一格同一条命令，
     // 所以「点块标进去」与「点面包屑出来」共用一套语义，没有第二种入口。
     focusBlock: (blockId) => void getRegistry().invoke('core.block/focus-block', { blockId }, via),
+    /** 自动镜像目标未装载：按宿主去重补装，装完重画宿主行让它从普通引用变成镜像 */
+    mirrorTargetLoad: (hostId, targetId) => {
+      if (!blocks.partial) return
+      if (blocks.isLoaded(targetId) && blocks.childrenKnown(targetId)) return
+      const key = `${hostId}\u0000${targetId}`
+      if (mirrorTargetLoads.has(key)) return
+      mirrorTargetLoads.add(key)
+      deps.loadDocThen([targetId], () => {
+        if (blocks.isLoaded(targetId) && blocks.childrenKnown(targetId)) mirrorTargetLoads.delete(key)
+        repaintBlock(hostId)
+      })
+    },
     /** 右键点普通 select 的 gutter 图标：总是开取值菜单 */
     pickChoice: (blockId, propId, anchor) => openGutterMenu(blockId, propId, anchor),
     /** 左键点普通 select 的 gutter 图标：先让唯一点击自动化处理，没命中才开菜单 */
@@ -1302,6 +1500,14 @@ function viewEvents(
       // 菜单开在这一台身上 ⇒ 命令也作用在这一台（右键不产生焦点，不能等 onFocus）
       adoptEditor()
       const ed = active()
+      const appearanceBlock = appearanceHost ? blocks.find(appearanceHost) : undefined
+      const appearanceTargetId = appearanceBlock
+        ? (readEmbed(appearanceBlock)?.block ?? autoMirrorRef(appearanceBlock)?.block ?? '')
+        : ''
+      /** 右键落在宿主行本身／岛根行：删除块打的是本处宿主；更深子块仍按子块自己删 */
+      const appearanceRoot = Boolean(
+        appearanceHost && (blockId === appearanceHost || (appearanceTargetId !== '' && blockId === appearanceTargetId)),
+      )
       /**
        * **选区在场时不清它**：同一张菜单的「复制 / 删除 / 缩进」在选区态要多作用于整组——
        * 选区就是这次调用的目标集，清掉它等于把用户刚选的三块悄悄换成一块。
@@ -1340,12 +1546,11 @@ function viewEvents(
         ...(trigger ? { trigger } : {}),
         triggerKey: `block:${blockId}`,
         // 右键落在露面行上（投影行的绑源块标／镜像岛里的源行）：菜单开在源上，
-        // 附**这一次露面自己的两件事**——露面块 id 只有打开这一刻才知道，走现算追加项。
+        // 附**这一次露面自己的入口**——露面块 id 只有打开这一刻才知道，走现算追加项。
         // 「看法」必须有：镜像行没有任何别的路径够到指针菜单（跟随源／固定大纲／命名视图），
         // 而菜单里那个「视图…」是**源块**的视图菜单——从镜像行切它改的是源，不是这一次露面。
-        // 两条都显式给 group：看法是配置（归视图组），移除是删除（归删除组）——
-        // 无 group 的尾随行会继承上一组标题，正是「看法掉进删除组」的成因。
-        // 删除块行在露面面收起：它会删源；删除只留命名准确的「移除这次露面」。
+        // 删除块走普通块那一行（同一文案与一步体验）：宿主行/岛根行的目标在 onPick 里改判到壳，
+        // 子块仍删子块自己；不再另摆「移除这次露面」——同一个删除动作不出现两种说法。
         // 聚焦的唯一内容根另有一档：删完会退出聚焦到父块，行上预告后果——
         // 不弹确认框（代价按连带算，空块零连带），但点在删除前就知道屏幕上会发生什么。
         // 一天的最后一个块是第三档：删了写入漏斗会当场补一块空块（日期行不接光标），
@@ -1358,7 +1563,7 @@ function viewEvents(
                * （块标绑源），而源可能是森林顶层的块 ⇒ 落点退成「给源加子块」，
                * 与字面不符。下面两条显式项把目标改成**壳**。
                */
-              omitCommands: ['core.block/delete', 'core.editor/insert-block', 'core.editor/insert-block-before'],
+              omitCommands: ['core.editor/insert-block', 'core.editor/insert-block-before'],
               extraRows: [
                 /**
                  * **在这一次露面这一行的上下建块**（2026-11-26）。
@@ -1400,15 +1605,6 @@ function viewEvents(
                   // 这一行的级联子层要认**露面壳**（指针在壳上）；不写就只有 `blockId`
                   // 默认的源块，子层会去改源。`onPick` 仍留给「没有子层时」的旧口径。
                   args: { blockId: appearanceHost },
-                },
-                {
-                  id: 'appearance-remove',
-                  label: t('ui.embed.remove'),
-                  hint: t('ui.embed.removeHint'),
-                  group: 'block/6-delete',
-                  command: 'core.embed/remove',
-                  args: { blockId: appearanceHost },
-                  danger: true,
                 },
               ],
             }
@@ -1470,6 +1666,10 @@ function viewEvents(
           }
           if (!row.command) return
           const args = (row.args as Record<string, unknown> | undefined) ?? {}
+          if (appearanceRoot && row.command === 'core.block/delete') {
+            void getRegistry().invoke(row.command, { ...args, blockId: appearanceHost! }, 'menu')
+            return
+          }
           void getRegistry().invoke(row.command, args, 'menu')
         },
       })

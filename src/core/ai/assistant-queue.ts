@@ -14,14 +14,24 @@ import { cloneAssistantQuotes, normalizeAssistantQuotes, type AssistantQuote } f
 import { BatchIssue } from './batch.ts'
 import { cloneAiQuestionCard, normalizePersistedAiQuestionCards, type AiQuestionCard } from './question.ts'
 import { sanitizeToolText, type AiToolInfo, type AiToolStatus } from './stream.ts'
+import type { DelegatedTaskTarget } from './delegation.ts'
 
 /* ------------------------------------------------------------ 发送队列状态机 */
+
+export interface AssistantQueueDelegationWake {
+  deliveryId: string
+  taskIds: string[]
+  /** 原实例身份（执行前再校验仍有效，变则拒绝，不静默换模型） */
+  target?: DelegatedTaskTarget
+}
 
 export interface AssistantQueueItem {
   id: string
   text: string
   /** 入队时从 composer 摘出的待发引用快照；旧条目可缺省 */
   quotes?: AssistantQuote[]
+  /** 由主进程委派完成事件生成的自动唤醒（仅在模型实际接收时确认） */
+  delegation?: AssistantQueueDelegationWake
 }
 
 export type AssistantQueuePauseReason =
@@ -58,6 +68,15 @@ export function cloneAssistantQueueItem(item: AssistantQueueItem): AssistantQueu
     id: item.id,
     text: item.text,
     ...(quotes.length ? { quotes } : {}),
+    ...(item.delegation
+      ? {
+          delegation: {
+            deliveryId: item.delegation.deliveryId,
+            taskIds: [...item.delegation.taskIds],
+            ...(item.delegation.target ? { target: { ...item.delegation.target } } : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -80,6 +99,40 @@ export function assistantQueueEnqueue(state: AssistantQueueState, item: Assistan
     return { items: next, status: 'paused', pause: 'confirm', confirming: state.confirming }
   }
   return { items: next, status: 'armed' }
+}
+
+/** 自动唤醒入队：不把已暂停（用户停止/失败/待确认）的队列重新 arm，避免擅自发送。 */
+export function assistantQueueEnqueueWake(state: AssistantQueueState, item: AssistantQueueItem): AssistantQueueState {
+  const paused = state.status === 'paused'
+  const next = assistantQueueEnqueue(state, item)
+  if (next === state || !paused) return next
+  return {
+    items: next.items,
+    status: 'paused',
+    ...(state.pause !== undefined ? { pause: state.pause } : {}),
+    ...(state.confirming !== undefined ? { confirming: state.confirming } : {}),
+  }
+}
+
+/** 同 deliveryId 的补充唤醒就地合并为新 taskIds（保持队列位置与暂停态）。 */
+export function assistantQueueUpsertWake(state: AssistantQueueState, item: AssistantQueueItem): AssistantQueueState {
+  if (!state.items.some(entry => entry.id === item.id)) return assistantQueueEnqueueWake(state, item)
+  return {
+    ...state,
+    items: state.items.map(entry => entry.id === item.id ? cloneAssistantQueueItem(item) : entry),
+  }
+}
+
+export function assistantQueueRemoveDelegationWakes(
+  state: AssistantQueueState,
+  deliveryId?: string,
+): { state: AssistantQueueState; removed: AssistantQueueItem[] } {
+  const removed = state.items.filter(item =>
+    item.delegation !== undefined && (deliveryId === undefined || item.delegation.deliveryId === deliveryId))
+  if (removed.length === 0) return { state, removed: [] }
+  let next = state
+  for (const item of removed) next = assistantQueueRemove(next, item.id)
+  return { state: next, removed }
 }
 
 export function assistantQueueRemove(state: AssistantQueueState, id: string): AssistantQueueState {
@@ -412,7 +465,7 @@ export type AssistantSteerPromptMode = 'chat' | 'edit' | 'qa' | 'batch'
 
 function assistantSteerSystemLines(mode: AssistantSteerPromptMode): string[] {
   const lines = [
-    'The user sent steer guidance while an earlier attempt of this same request was still running; see the steer field (guidance in order). The original request remains the task: apply the guidance to it rather than treating guidance as a replacement.',
+    'The user sent steer guidance while an earlier attempt of this same request was still running; see the steer field (guidance in order) in the supplied context. The original request remains the task: apply the guidance to it rather than treating guidance as a replacement.',
     'Any interrupted.partialAnswer is incomplete text from the stopped attempt and was never delivered as a final answer; do not treat it as complete or verified.',
     'interrupted.toolCalls lists only the tool status observed when the attempt was interrupted: calls marked success already ran and must not be repeated; calls still running or awaiting-approval were interrupted and may or may not have taken effect, so verify current state before retrying; failed or denied calls did not succeed. Never claim a change succeeded unless confirmed by tool results.',
   ]
@@ -430,7 +483,20 @@ function assistantSteerSystemLines(mode: AssistantSteerPromptMode): string[] {
  * 把 steer 字段合入三路 prompt 的 JSON user 与 system 说明。
  * 超字节上限抛 BatchIssue('limit')，由调用方回到安全输入态并保留草稿/队列。
  */
-export function withAssistantSteerPrompt<T extends { prompt: { system: string; user: string } }>(
+function mergeSteerIntoContext(current: string | undefined, payload: AssistantSteerPayload): string {
+  if (current === undefined || current.trim() === '') return JSON.stringify({ steer: payload })
+  try {
+    const raw: unknown = JSON.parse(current)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return JSON.stringify({ ...(raw as Record<string, unknown>), steer: payload })
+    }
+  } catch {
+    /* 非 JSON 上下文保留原值，与引导一起放进结构化上下文 */
+  }
+  return JSON.stringify({ context: current, steer: payload })
+}
+
+export function withAssistantSteerPrompt<T extends { prompt: { system: string; user: string; context?: string } }>(
   prompt: T,
   steers: readonly AssistantSteerRecord[] | undefined,
   mode: AssistantSteerPromptMode,
@@ -439,6 +505,13 @@ export function withAssistantSteerPrompt<T extends { prompt: { system: string; u
   if (!steers?.length) return prompt
   const payload = assistantSteerPayload(steers)
   if (!payload.guidance.length) return prompt
+  const system = `${prompt.prompt.system} ${assistantSteerSystemLines(mode).join(' ')}`
+  if (mode === 'chat' || mode === 'edit') {
+    const context = mergeSteerIntoContext(prompt.prompt.context, payload)
+    const bytes = new TextEncoder().encode(system + prompt.prompt.user + context).length
+    if (bytes > maxBytes) throw new BatchIssue('limit')
+    return { ...prompt, prompt: { ...prompt.prompt, system, context } }
+  }
   let parsed: Record<string, unknown>
   try {
     const raw: unknown = JSON.parse(prompt.prompt.user)
@@ -450,9 +523,9 @@ export function withAssistantSteerPrompt<T extends { prompt: { system: string; u
   }
   parsed.steer = payload
   const user = JSON.stringify(parsed)
-  const system = `${prompt.prompt.system} ${assistantSteerSystemLines(mode).join(' ')}`
-  if (new TextEncoder().encode(system + user).length > maxBytes) throw new BatchIssue('limit')
-  return { ...prompt, prompt: { system, user } }
+  const context = prompt.prompt.context ?? ''
+  if (new TextEncoder().encode(system + user + context).length > maxBytes) throw new BatchIssue('limit')
+  return { ...prompt, prompt: { ...prompt.prompt, system, user } }
 }
 
 /** 引导续轮的自由聊天/工具编辑 prompt：超出总字节时从最旧历史开始丢，再不行报 limit。 */

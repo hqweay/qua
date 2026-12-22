@@ -32,6 +32,25 @@ export function defaultAssistantPermission(): AssistantPermissionState {
   return { mode: DEFAULT_ASSISTANT_PERMISSION_MODE, revision: 0 }
 }
 
+/** 子对话可继承的权限上限：缺省 cap 按只读保守封顶，绝不升权。 */
+export function childPermissionLimit(
+  child: { permissionCap?: 'read' | 'write'; proposalCap?: boolean } | undefined,
+): AssistantPermissionMode {
+  if (!child) return 'full'
+  if (child.permissionCap === 'write') return child.proposalCap === true ? 'approval' : 'full'
+  return 'read'
+}
+
+export function clampChildPermission(
+  mode: AssistantPermissionMode,
+  child: { permissionCap?: 'read' | 'write'; proposalCap?: boolean } | undefined,
+): AssistantPermissionMode {
+  const cap = childPermissionLimit(child)
+  if (cap === 'read') return 'read'
+  if (cap === 'approval' && mode === 'full') return 'approval'
+  return mode
+}
+
 /** 同模式重复选择不推进修订号；切换模式必推进。 */
 export function assistantPermissionSwitch(
   state: AssistantPermissionState,

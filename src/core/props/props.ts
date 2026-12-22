@@ -33,7 +33,7 @@ import { plainText, textRuns } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { derivedId, pad, uuidv7Hex } from '../model/ids.ts'
 import { todayISO } from '../identity/journal.ts'
-import { allTags, resolveTagIds, tagIdsOf, tagsById } from '../identity/tags.ts'
+import { allTags, resolveTagIds, tagIdsOf, tagTargetsById } from '../identity/tags.ts'
 import { t } from '../infra/msg.ts'
 import { sameValue } from '../infra/same-value.ts'
 import { checkExternalUrl } from '../relations/link.ts'
@@ -1549,7 +1549,8 @@ export interface ChildPropsLookup extends RefLookup {
  * ⚠️ blocks 表必须**递归全库**（`walkForest`），不是顶层一遍——传递目标常是
  * 嵌在子树里的普通块，只建顶层会让「引用目标=非顶层块」的透传静默查空
  * （真机踩过：目标页在顶层命中、目标普通块嵌在子树查空，表现为「引用页生效、
- * 引用块不生效」）。`tagsById` 自带全库递归，不用另处理。 */
+ * 引用块不生效」）。`tags` 与 `blocks` 共用同一张全库表：`_tags` 按 id 归属，
+ * 无 tag 露面的实例被选作块标签时也要能解析到声明。 */
 export function childPropsLookupOf(
   forest: readonly Block[],
   /**
@@ -1568,7 +1569,7 @@ export function childPropsLookupOf(
       blocks.set(b.id, b)
     })
   }
-  return { tags: tagsById(forest), blocks, get: (id) => blocks.get(id) }
+  return { tags: blocks, blocks, get: (id) => blocks.get(id) }
 }
 
 export function childDisplayPropsResolved(
@@ -1865,7 +1866,7 @@ export function clearValue(block: Block, propId: string, opts: { keepField?: boo
 export function cleanableValues(block: Block, removedTag: Block, forest: readonly Block[]): string[] {
   const declared = declaredFieldIds(removedTag)
   if (declared.length === 0) return []
-  const remaining = resolveTagIds(block, tagsById(forest)).filter((t) => t.id !== removedTag.id)
+  const remaining = resolveTagIds(block, tagTargetsById(forest)).filter((t) => t.id !== removedTag.id)
   const stillDeclared = new Set(remaining.flatMap((t) => declaredFieldIds(t)))
   const own = new Set(ownPropIds(block))
   return declared.filter((pid) => hasValue(block, pid) && !stillDeclared.has(pid) && !own.has(pid))

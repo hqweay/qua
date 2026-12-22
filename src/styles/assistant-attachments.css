@@ -153,9 +153,139 @@
 }
 .ai-batch .batch-cite-attachment .batch-cite-tag {
   flex: 0 1 auto;
-  max-width: 50%;
+  max-width: 70%;
 }
 .ai-batch .batch-cite-attachment:hover {
   background: var(--ui-surface);
   color: var(--ui-text-secondary);
+}
+
+/* T3 附件条：图片为 64px 方形缩略图，文件为单行行；删除键悬停/聚焦才浮出。 */
+.ai-batch .batch-composer .assistant-attachments {
+  gap: var(--ui-gap-4);
+}
+.ai-batch .batch-composer .assistant-attachments-list:empty {
+  display: none;
+}
+.ai-batch .batch-composer .assistant-attachments-media {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: calc(var(--ui-gap-3) + var(--ui-gap-1));
+  padding: 0;
+}
+.ai-batch .batch-composer .assistant-attachments-files {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ui-gap-1);
+  padding: 0;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']) {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: var(--ui-row-h);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  gap: var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']):hover {
+  background: var(--ui-bg-hover);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']) .assistant-attachment-media {
+  width: var(--ui-icon-md);
+  height: var(--ui-icon-md);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-text-tertiary);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']) .assistant-attachment-info {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  max-width: none;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']) .assistant-attachment-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-normal);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']) .assistant-attachment-meta {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip:not([data-kind='image']) .assistant-attachment-placeholder {
+  display: none;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip .batch-chip-remove {
+  align-self: center;
+  width: calc(var(--ui-btn-h) - var(--ui-gap-2));
+  height: calc(var(--ui-btn-h) - var(--ui-gap-2));
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-tertiary);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip .batch-chip-remove:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 0;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface-sunken);
+  overflow: hidden;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image']:hover {
+  background: var(--ui-surface-sunken);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] .assistant-attachment-media {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: var(--ui-surface-sunken);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] .assistant-attachment-info {
+  display: none;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] .batch-chip-remove {
+  position: absolute;
+  top: var(--ui-gap-1);
+  right: var(--ui-gap-1);
+  z-index: var(--ui-z-plate);
+  width: calc(var(--ui-btn-h) - var(--ui-gap-2));
+  height: calc(var(--ui-btn-h) - var(--ui-gap-2));
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  box-shadow: var(--ui-shadow-low);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out), background-color var(--ui-dur-1) var(--ui-ease-out);
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image']:hover .batch-chip-remove,
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image']:focus-within .batch-chip-remove {
+  opacity: 1;
+}
+.ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] .batch-chip-remove:hover:not(:disabled) {
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+}
+@media (hover: none) {
+  .ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] .batch-chip-remove {
+    opacity: 1;
+  }
 }

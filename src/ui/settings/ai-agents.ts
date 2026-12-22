@@ -10,8 +10,6 @@ import {
   agentDefinition,
   agentDetectionUsable,
   reduceAgentAction,
-  sanitizeAgentDetections,
-  syncAgentConfigs,
   type AgentActionState,
   type AgentDetection,
   type AgentErrorCode,
@@ -19,18 +17,15 @@ import {
 } from '../../core/ai/agents.ts'
 import type { AiPrefs, CliAgentId } from '../../core/ai/config.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
-import { sameValue } from '../../core/infra/same-value.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { renderAgentMark } from '../agent-icons.ts'
+import {
+  AgentDetectionStore,
+  type AgentDetectionRefreshKind,
+  type AiAgentsBridge,
+} from './agent-detection.ts'
 
-export interface AiAgentsBridge {
-  detectAgents?: (
-    overrides?: Partial<Record<CliAgentId, string>>,
-    options?: { force?: boolean },
-  ) => Promise<AgentDetection[]>
-  loginAgent?: (id: CliAgentId, command?: string) => Promise<AgentLoginResult>
-  agentsSupported?: () => boolean
-}
+export type { AiAgentsBridge } from './agent-detection.ts'
 
 export interface AiAgentsViewDeps extends AiAgentsBridge {
   ai: () => AiPrefs
@@ -101,28 +96,16 @@ function loginMethodText(det: AgentDetection): string {
   }
 }
 
-function unknownDetection(id: CliAgentId, error?: AgentErrorCode): AgentDetection {
-  const def = CLI_AGENTS.find((d) => d.id === id) ?? CLI_AGENTS[0]
-  return {
-    id,
-    install: error ? 'error' : 'missing',
-    command: def.command,
-    login: 'unknown',
-    models: [],
-    configFound: false,
-    ...(error ? { error } : {}),
-  }
-}
 
 export class AiAgentsView {
   private readonly deps: AiAgentsViewDeps
-  private readonly detections = new Map<CliAgentId, AgentDetection>()
+  private readonly store: AgentDetectionStore
+  private readonly ownsStore: boolean
   private readonly actions = new Map<CliAgentId, AgentActionState>()
   private readonly cards = new Map<CliAgentId, AgentCardRefs>()
+  private unsubscribe: (() => void) | null = null
   private host: HTMLElement | null = null
   private headStatus: HTMLElement | null = null
-  private refreshing: Promise<void> | null = null
-  private loaded = false
   private disposed = false
 
   private readonly onWindowFocus = (): void => {
@@ -131,37 +114,40 @@ export class AiAgentsView {
     if ([...this.actions.values()].some((a) => a.phase === 'waiting')) void this.refreshAll('silent', true)
   }
 
-  constructor(deps: AiAgentsViewDeps) {
+  constructor(deps: AiAgentsViewDeps, store?: AgentDetectionStore) {
     this.deps = deps
+    this.store = store ?? new AgentDetectionStore(deps)
+    this.ownsStore = store === undefined
+    this.unsubscribe = this.store.subscribe((kind) => {
+      this.onDetection(kind)
+    })
   }
 
   mount(host: HTMLElement): void {
     this.host = host
     this.cards.clear()
-    this.loaded = false
     for (const def of CLI_AGENTS) {
       const cur = this.actions.get(def.id)
       if (cur?.phase === 'success') this.actions.delete(def.id)
     }
     this.build()
+    window.removeEventListener('focus', this.onWindowFocus)
     window.addEventListener('focus', this.onWindowFocus)
-    if (!this.supported()) {
-      this.loaded = true
-      this.deps.saveAi(syncAgentConfigs(this.deps.ai(), []))
-      return
-    }
-    void this.refreshAll('silent')
+    void this.store.ensure()
   }
 
   dispose(): void {
     this.disposed = true
+    this.unsubscribe?.()
+    this.unsubscribe = null
     window.removeEventListener('focus', this.onWindowFocus)
     this.host = null
     this.cards.clear()
+    if (this.ownsStore) this.store.dispose()
   }
 
   private supported(): boolean {
-    return this.deps.agentsSupported ? this.deps.agentsSupported() : this.deps.detectAgents !== undefined
+    return this.store.supported()
   }
 
   private action(id: CliAgentId): AgentActionState {
@@ -439,15 +425,6 @@ export class AiAgentsView {
     void this.refreshAll('silent')
   }
 
-  private overrides(): Partial<Record<CliAgentId, string>> {
-    const out: Partial<Record<CliAgentId, string>> = {}
-    for (const def of CLI_AGENTS) {
-      const cmd = this.deps.ai().cliAgents?.[def.id]?.command?.trim()
-      if (cmd) out[def.id] = cmd
-    }
-    return out
-  }
-
   private setHeadStatus(text: string | null): void {
     const el = this.headStatus
     if (!el) return
@@ -460,27 +437,29 @@ export class AiAgentsView {
     el.textContent = text
   }
 
-  private setDetections(detections: readonly AgentDetection[]): void {
-    const map = new Map<CliAgentId, AgentDetection>()
+  private onDetection(kind: AgentDetectionRefreshKind): void {
+    if (this.disposed) return
+    this.setHeadStatus(null)
     for (const def of CLI_AGENTS) {
-      const found = detections.find((d) => d.id === def.id)
-      map.set(def.id, found ?? unknownDetection(def.id))
-    }
-    for (const def of CLI_AGENTS) this.detections.set(def.id, map.get(def.id)!)
-    this.loaded = true
-    const next = syncAgentConfigs(this.deps.ai(), [...map.values()])
-    if (!sameValue(next.configs, this.deps.ai().configs)) {
-      this.deps.saveAi(next)
+      const det = this.store.detection(def.id)
+      const current = this.action(def.id)
+      let next = current
+      if (kind === 'silent') {
+        if (current.phase === 'waiting' || current.phase === 'checking') {
+          next = reduceAgentAction(current, { type: 'detection', detection: det })
+        } else if (current.phase === 'success' && !agentDetectionUsable(det)) {
+          next = reduceAgentAction(current, { type: 'detection', detection: det })
+        }
+      } else {
+        next = reduceAgentAction(current, { type: 'detection', detection: det })
+      }
+      this.actions.set(def.id, next)
+      this.paintCard(def.id)
     }
   }
 
   /** silent：不把初始检测算成「刚登录成功」；只推进等待/检查中的动作。force 绕过模型发现缓存。 */
   private async refreshAll(mode: 'silent' | 'all' | CliAgentId, force = false): Promise<void> {
-    if (this.disposed || !this.supported()) return
-    if (this.refreshing) {
-      if (mode === 'silent') return this.refreshing
-      await this.refreshing
-    }
     if (this.disposed || !this.supported()) return
     if (mode !== 'silent') {
       const ids: CliAgentId[] = mode === 'all' ? CLI_AGENTS.map((d) => d.id) : [mode]
@@ -490,44 +469,7 @@ export class AiAgentsView {
         this.paintCard(id)
       }
     }
-    const overrides = this.overrides()
-    const detect = this.deps.detectAgents
-    const task = (async () => {
-      let detections: AgentDetection[]
-      try {
-        detections = detect
-          ? sanitizeAgentDetections(await detect(
-              Object.keys(overrides).length > 0 ? overrides : undefined,
-              mode !== 'silent' || force ? { force: true } : undefined,
-            ))
-          : []
-      } catch {
-        detections = CLI_AGENTS.map((def) => unknownDetection(def.id, 'spawn-failed'))
-      }
-      if (this.disposed) return
-      this.setDetections(detections)
-      this.setHeadStatus(null)
-      for (const def of CLI_AGENTS) {
-        const det = this.detections.get(def.id)!
-        const current = this.action(def.id)
-        let next = current
-        if (mode === 'silent') {
-          if (current.phase === 'waiting' || current.phase === 'checking') {
-            next = reduceAgentAction(current, { type: 'detection', detection: det })
-          } else if (current.phase === 'success' && !agentDetectionUsable(det)) {
-            next = reduceAgentAction(current, { type: 'detection', detection: det })
-          }
-        } else {
-          next = reduceAgentAction(current, { type: 'detection', detection: det })
-        }
-        this.actions.set(def.id, next)
-        this.paintCard(def.id)
-      }
-    })().finally(() => {
-      this.refreshing = null
-    })
-    this.refreshing = task
-    await task
+    await this.store.refresh(mode === 'silent' ? 'silent' : 'explicit', force)
   }
 
   private async startLogin(id: CliAgentId): Promise<void> {
@@ -554,7 +496,7 @@ export class AiAgentsView {
     const refs = this.cards.get(id)
     if (!refs) return
     const def = agentDefinition(id)
-    if (!this.loaded) {
+    if (!this.store.isLoaded()) {
       refs.installBadge.dataset.state = 'loading'
       refs.installBadge.textContent = t('ui.ai.agents.checking')
       refs.loginBadge.dataset.state = 'unknown'
@@ -572,7 +514,7 @@ export class AiAgentsView {
       refs.action.hidden = true
       return
     }
-    const det = this.detections.get(id) ?? unknownDetection(id)
+    const det = this.store.detection(id)
     const usable = agentDetectionUsable(det)
     const action = this.action(id)
     refs.card.dataset.install = det.install
@@ -643,7 +585,10 @@ export class AiAgentsView {
     // 未安装/错误提示
     if (det.install === 'missing') {
       refs.hint.hidden = false
-      refs.hint.textContent = `${t('ui.ai.agents.notInstalledHint')} ${t(def.install)}`
+      const manual = refs.commandInput.value.trim()
+      refs.hint.textContent = manual !== ''
+        ? `${t('ui.ai.builtin.status.configuredUnavailable')} · ${t(def.install)}`
+        : `${t('ui.ai.agents.notInstalledHint')} ${t(def.install)}`
     } else if (det.install === 'error' || det.login === 'error') {
       refs.hint.hidden = false
       refs.hint.textContent = errorText(det.error)

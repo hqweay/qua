@@ -11,7 +11,7 @@ import { collatorLocale } from '../infra/locale.ts'
  * 与 `view.ts` 的两条类型引用（`Source`／调用方拿 `ViewRecord`）编译期擦除，
  * 运行时依赖单向（records → view 的列词汇，再 → 各读路径模块）。
  */
-import { hasList, isDeleted, liveChildren, blockTypeOf, type Block, type BlockProps } from '../model/model.ts'
+import { isDeleted, liveChildren, blockTypeOf, type Block, type BlockProps } from '../model/model.ts'
 import { displayNameOf } from '../identity/alias.ts'
 import { journalDateInChain } from '../identity/journal.ts'
 import { tagIdsOf } from '../identity/tags.ts'
@@ -74,16 +74,16 @@ export interface ViewRecord {
  * `kb.tagsOf` 每次都会建一张全库标签表（`tagsById`）；表格/卡片是「每行一条记录」，
  * 按行调用就是 O(行 × 库)。这里只按这一行实际带的几个 id 走读门面的 O(1) 取块，
  * 成本回到 O(行 × 该行标签数)。顺序仍是用户打的先后，重复 id 只算一次；
- * 未装载/已删/已摘标签身份的块跳过（与 `tagsOf` 同一条可见性口径）。
+ * 未装载/已删跳过；按 id 归属的目标不必带 `tag` 露面（与 `tagsOf` 同一条口径）。
  */
 function rowTagsOf(block: Block, kb: KbClient): Block[] {
   const out: Block[] = []
   const seen = new Set<string>()
-  for (const id of tagIdsOf(block)) {
-    if (seen.has(id)) continue
-    seen.add(id)
-    const tag = kb.get(id)
-    if (tag && hasList(tag, 'tag')) out.push(tag)
+  for (const tagId of tagIdsOf(block)) {
+    if (seen.has(tagId)) continue
+    seen.add(tagId)
+    const tag = kb.get(tagId)
+    if (tag) out.push(tag)
   }
   return out
 }

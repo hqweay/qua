@@ -11,9 +11,10 @@ import type { FtsSource } from '../../core/search/sources.ts'
 import { META_KEYS } from '../../core/identity/library.ts'
 import type { TokenizedText } from '../../core/search/tokenizer.ts'
 import { addDependentIndex, bodiesOf, buildFtsWrites, choiceIdsOf, ftsAssetHashes, ftsSourceTexts, ftsTargets, type FtsTargets } from '../../core/search/rows.ts'
-import { ALIASES_PROP } from '../../core/model/model.ts'
+import { ALIASES_PROP, isPropDefBlock } from '../../core/model/model.ts'
 import { CHOICES_PROP } from '../../core/props/choices.ts'
 import { ftsRowKey, parseFtsRowKey } from '../../core/search/sources.ts'
+import { probeOf } from '../../core/storage/db-rows.ts'
 
 /** `pending`／`building` 时查询降级扫描；只有 `ready` 才相信索引 */
 export type FtsState = 'pending' | 'building' | 'ready'
@@ -243,6 +244,7 @@ export class SearchIndexer implements FtsCommitSource {
      */
     if (this.dependentsOf && this.loadBlocks) {
       const depTargets = new Set<string>()
+      const contentOps = new Set<string>()
       for (const op of ops) {
         if (op.e === 'block' && op.op === 'exist' && op.state === 'purged') depTargets.add(op.id)
         else if (op.e === 'prop' && op.name === ALIASES_PROP) depTargets.add(op.block)
@@ -253,6 +255,15 @@ export class SearchIndexer implements FtsCommitSource {
          */
         else if (op.e === 'prop' && op.name === CHOICES_PROP) {
           for (const id of choiceIdsOf(ws, new Set([op.block]))) depTargets.add(id)
+        } else if (op.e === 'block' && op.op === 'upsert' && op.value.content !== undefined) {
+          contentOps.add(op.id)
+        }
+      }
+      if (contentOps.size > 0) {
+        const look = probeOf(ws.blocks, contentOps)
+        for (const id of contentOps) {
+          const b = look.get(id)
+          if (b && isPropDefBlock(b)) depTargets.add(id)
         }
       }
       if (depTargets.size > 0) {

@@ -6,15 +6,15 @@
  * 的换算与落点的一笔事务。
  */
 import {
+  appendMirrorTailRuns,
+  autoMirrorRef,
   createObjRecordInTx,
   detectTrigger,
-  displayNameOf,
   ensurePageInTx,
   canWriteText,
   hasList,
   locate,
   mkBlock,
-  primaryAliasOf,
   tagIdsOf,
   uuidv7Hex,
   writeBlockContent,
@@ -22,8 +22,8 @@ import {
   type TriggerChar,
   type TriggerHit,
 } from '../../core/index.ts'
-import { fromProjection, plainText, projectOff, spliceRuns, type RefRun } from '../../core/model/runs.ts'
-import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
+import { fromProjection, plainLen, plainText, projectOff, spliceRuns, type RefRun } from '../../core/model/runs.ts'
+import { ensureTagAppearanceInTx, ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
 import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import type { Tx } from '../../core/kb/types.ts'
@@ -50,7 +50,13 @@ export class TriggerOps {
     const text = plainText(loc.block.content).slice(0, projectOff(loc.block.content, off))
     const hit = detectTrigger(text, { composing: this.ed.probe.isComposing })
     if (!hit) return null
-    return { ch: hit.ch, query: hit.query, from: fromProjection(loc.block.content, hit.from), to: off }
+    return {
+      ch: hit.ch,
+      query: hit.query,
+      from: fromProjection(loc.block.content, hit.from),
+      to: off,
+      ...(hit.instanceOnly ? { instanceOnly: true } : {}),
+    }
   }
 
   /** 上报「在敲什么」（`null` ＝ 这一段已经结束，浮层该关） */
@@ -61,7 +67,16 @@ export class TriggerOps {
       this.ed.events.triggerQuery(null, new DOMRect())
       return
     }
-    this.ed.events.triggerQuery({ ch: hit.ch, query: hit.query, blockId: id, from: hit.from }, this.ed.caretRect() ?? new DOMRect())
+    this.ed.events.triggerQuery(
+      {
+        ch: hit.ch,
+        query: hit.query,
+        blockId: id,
+        from: hit.from,
+        ...(hit.instanceOnly ? { instanceOnly: true } : {}),
+      },
+      this.ed.caretRect() ?? new DOMRect(),
+    )
   }
 
   /**
@@ -92,6 +107,93 @@ export class TriggerOps {
    * 为什么只有 `tag`／`newObj` 才建标签块：`ref` 指向的目标已经存在（浮层刚列出它），
    * 再 `ensureTag` 一遍等于用名字重新解析一次，反而会把别名/同名页的口径再走一道。
    */
+  /**
+   * 把一种 `AcceptPick` 在事务内物化成「标签归属 / 新块 / 要插的 run」。
+   * 正文落点与镜像尾部落点共用这一份，差别只在 `inserted` 写进哪一格、归类写谁的 `_tags`。
+   */
+  private materializePick(
+    tx: Tx,
+    pick: AcceptPick,
+    tagHost: Block,
+    loc: ReturnType<typeof locate> | null,
+  ): { ok: boolean; inserted: RefRun[]; createdBlock: boolean; assignedTagId: string | null } {
+    let createdBlock = false
+    let assignedTagId: string | null = null
+    let tagId: string | null = null
+    let recordId: string | null = null
+    let pageId: string | null = null
+    let newBlockId: string | null = null
+    const fail = () => ({ ok: false, inserted: [] as RefRun[], createdBlock, assignedTagId })
+
+    const needTag = pick.kind === 'tag' || pick.kind === 'newTag'
+    if (needTag) {
+      if (pick.kind === 'tag' && pick.id) {
+        const target = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.id))
+        if (!target) return fail()
+        tagId = target.id
+      } else if (pick.kind === 'tag' || pick.kind === 'newTag') {
+        const tag = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.name, tx)
+        if (!tag) return fail()
+        tagId = tag.id
+      }
+    }
+    if (pick.kind === 'newObj') {
+      const tagBlock = this.ed.store.find(pick.tagId)
+      if (!tagBlock) return fail()
+      if (!hasList(tagBlock, 'tag')) {
+        const promoted = ensureTagAppearanceInTx(tx, tagBlock)
+        if (!promoted || promoted.id !== pick.tagId) return fail()
+      }
+      tagId = tagBlock.id
+    }
+    if (pick.kind === 'newPage') {
+      const page = ensurePageInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.name, tx)
+      if (!page) return fail()
+      pageId = page.id
+      createdBlock = true
+    }
+    if (pick.kind === 'newBlock') {
+      if (!loc) return fail()
+      const made = mkBlock(pick.name)
+      tx.insert(made, loc.parent?.id ?? null, loc.index + 1)
+      newBlockId = made.id
+      createdBlock = true
+    }
+    if (pick.kind === 'newObj' || (pick.kind === 'newTag' && pick.action === 'instance')) {
+      const record = createObjRecordInTx(tx, this.ed.store.blocks, pick.name, tagId!)
+      recordId = record.id
+      createdBlock = true
+    }
+
+    let inserted: RefRun[] = []
+    if (pick.kind === 'ref') {
+      inserted = [
+        {
+          id: uuidv7Hex(),
+          t: 'ref',
+          to: pick.to,
+          ...(pick.flavor ? { flavor: pick.flavor } : {}),
+          ...(pick.anchor ? { anchor: pick.anchor } : {}),
+          label: pick.label,
+        },
+      ]
+    } else if (pick.kind === 'newPage') {
+      inserted = [{ id: uuidv7Hex(), t: 'ref', to: pageId!, label: pick.name }]
+    } else if (pick.kind === 'newBlock') {
+      inserted = [{ id: uuidv7Hex(), t: 'ref', to: newBlockId!, label: pick.name }]
+    } else if (pick.kind === 'newObj') {
+      inserted = [{ id: uuidv7Hex(), t: 'ref', to: recordId!, flavor: '#', label: pick.name }]
+    } else if (pick.kind === 'newTag' && pick.action !== 'assign') {
+      const to = pick.action === 'instance' ? recordId! : tagId!
+      inserted = [{ id: uuidv7Hex(), t: 'ref', to, flavor: pick.action === 'inline' ? 'tag' : '#', label: pick.name }]
+    }
+    if (pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')) {
+      tx.setTags(tagHost.id, [...tagIdsOf(tagHost), tagId!])
+      assignedTagId = tagId
+    }
+    return { ok: true, inserted, createdBlock, assignedTagId }
+  }
+
   acceptTrigger(opts: { ch: TriggerChar; pick: AcceptPick }): boolean {
     const hit = this.triggerAt()
     if (!hit || hit.ch !== opts.ch) return false
@@ -105,11 +207,9 @@ export class TriggerOps {
      * 触发词还在正文里 ⇒ 重放时 `triggerAt` 仍能找到落点。问不到就落空（触发词留成纯文本）。
      */
     const named =
-      pick.kind === 'newTag' || pick.kind === 'newPage' || pick.kind === 'tag'
+      pick.kind === 'newTag' || pick.kind === 'newPage' || (pick.kind === 'tag' && !pick.id)
         ? pick.name
-        : pick.kind === 'ref' && pick.promoteTag
-          ? pick.promoteTag
-          : null
+        : null
     if (named !== null) {
       // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
       if (deferAliasGate(this.ed.store, named, () => this.acceptTrigger(opts))) return true
@@ -118,114 +218,23 @@ export class TriggerOps {
     this.ed.beginUndoEntry()
     /** 这次是否往树上插了新块（记录）——真插了就整片重画（索引／块数要跟上） */
     let createdBlock = false
+    /** 归类落点刚挂上的标签 id：渲染后给新 chip 挂入场动效（只此一次） */
+    let assignedTagId: string | null = null
     /** 归类落点：抹词+写宿主 `_tags`，不插 run（光标要落回原位，不是 `hit.from + 1`） */
     const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
-
-    const apply = (tx: Tx, block: Block): boolean => {
-      let tagId: string | null = null
-      let recordId: string | null = null
-      let pageId: string | null = null
-      let newBlockId: string | null = null
-
-      const needTag = pick.kind === 'tag' || pick.kind === 'newTag'
-      if (needTag) {
-        const tag = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.name, tx)
-        if (!tag) return false
-        tagId = tag.id
-      }
-      if (pick.kind === 'ref' && pick.promoteTag) {
-        // `#` 域引用纯页面＝当类别用：落点同笔补 `tag` 面，边才生为 `tagMention` 而不是带 `#` 的普通引用
-        const promoted = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.promoteTag, tx)
-        if (!promoted || promoted.id !== pick.to) return false
-        tagId = promoted.id
-      }
-      if (pick.kind === 'newObj') {
-        /**
-         * 新实例的标签由**浮层打开那一刻的 tagId** 给（第二段成员搜索锚定的就是它），
-         * 不再按名字重解析：实例名与标签名是两个名字，按名解析会把实例名当成标签名。
-         * 打开到按下之间标签可能被摘身份 ⇒ 找不回就整体不做，不猜一个落点。
-         * 锚点只是纯页面（`#⇧` 对页面行进来）⇒ 同笔补 `tag` 面再建记录，不在第二段打开时提前改它。
-         */
-        const tagBlock = this.ed.store.find(pick.tagId)
-        if (!tagBlock) return false
-        if (!hasList(tagBlock, 'tag')) {
-          const promoted = ensureTagInTx(
-            tagLookupOf(this.ed.store.blocks, this.ed.store),
-            primaryAliasOf(tagBlock) || displayNameOf(tagBlock),
-            tx,
-          )
-          if (!promoted || promoted.id !== pick.tagId) return false
-        }
-        tagId = tagBlock.id
-      }
-
-      if (pick.kind === 'newPage') {
-        const page = ensurePageInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.name, tx)
-        if (!page) return false
-        pageId = page.id
-        // 页落在森林顶层，可能不在当前视图里；整片重画一次，让索引/页数跟上
-        createdBlock = true
-      }
-
-      /**
-       * 以查询词造一个**普通块**：不进地址空间、没有 page 露面（与划选转引用的
-       * 「⌥↵ 强制建块」同一形状——同一动作两个入口必须同形）。落点是宿主的
-       * 下一兄弟位：这段内容多半属于当前上下文，不是档案柜里的新条目。
-       * `locate` 给的下标是模型 children 数组的口径，与 `Tx.insert` 同一空间。
-       */
-      if (pick.kind === 'newBlock') {
-        const made = mkBlock(pick.name)
-        tx.insert(made, loc.parent?.id ?? null, loc.index + 1)
-        newBlockId = made.id
-        createdBlock = true
-      }
-
-      /**
-       * 记录是**内容块**，住森林顶层（与页块、标签块同一条口径）。它没有地址：
-       * 正文就是键入的名字（作描述），身份由「哪条引用指向它」给出。
-       */
-      if (pick.kind === 'newObj' || (pick.kind === 'newTag' && pick.action === 'instance')) {
-        const record = createObjRecordInTx(tx, this.ed.store.blocks, pick.name, tagId!)
-        recordId = record.id
-        createdBlock = true
-      }
-
-      /** 一次落点只插**一枚** run；块标签是归类，不插 run。 */
-      let inserted: RefRun[] = []
-      if (pick.kind === 'ref') {
-        inserted = [
-          {
-            id: uuidv7Hex(),
-            t: 'ref',
-            to: pick.to,
-            ...(pick.flavor ? { flavor: pick.flavor } : {}),
-            // 别名点名 ⇒ 这一处就读点名的字（覆盖层）；缺席时显示仍现算，改名跟随
-            ...(pick.anchor ? { anchor: pick.anchor } : {}),
-            label: pick.label,
-          },
-        ]
-      } else if (pick.kind === 'newPage') {
-        // 页引用不加 `#` 风味：它是页面，不是标签
-        inserted = [{ id: uuidv7Hex(), t: 'ref', to: pageId!, label: pick.name }]
-      } else if (pick.kind === 'newBlock') {
-        inserted = [{ id: uuidv7Hex(), t: 'ref', to: newBlockId!, label: pick.name }]
-      } else if (pick.kind === 'newObj') {
-        inserted = [{ id: uuidv7Hex(), t: 'ref', to: recordId!, flavor: '#', label: pick.name }]
-      } else if (pick.kind === 'newTag' && pick.action !== 'assign') {
-        const to = pick.action === 'instance' ? recordId! : tagId!
-        inserted = [{ id: uuidv7Hex(), t: 'ref', to, flavor: '#', label: pick.name }]
-      }
-
-      const next = spliceRuns(block.content, hit.from, hit.to, inserted)
-      tx.patch(id, (b) => writeBlockContent(b, next))
-      if (assign) tx.setTags(id, [...tagIdsOf(block), tagId!])
-      return true
-    }
 
     // 落点改的是「正在打字的这一行」的正文（抹触发词＋插 run），与打字同档
     let ok = false
     try {
-      ok = this.ed.write((tx) => apply(tx, loc.block))
+      ok = this.ed.write((tx) => {
+        const materialized = this.materializePick(tx, pick, loc.block, loc)
+        if (!materialized.ok) return false
+        const next = spliceRuns(loc.block.content, hit.from, hit.to, materialized.inserted)
+        tx.patch(id, (b) => writeBlockContent(b, next))
+        createdBlock = materialized.createdBlock
+        assignedTagId = materialized.assignedTagId
+        return true
+      })
     } catch (e) {
       // 失败也要收口（本方法在 `write` 之前已经 `beginUndoEntry`）：
       // begin/finish 不配对会让此后所有编辑都记不进撤销栈
@@ -250,9 +259,95 @@ export class TriggerOps {
     // 插了新块 ⇒ 整片重画（索引／块数要跟上）；只改这一行时仍走单行
     if (createdBlock) this.ed.renderAll()
     else this.ed.renderBlock(id)
+    if (assignedTagId) this.ed.tagNav.markAdded(id, assignedTagId)
     // 光标：插了露面的落在它之后（1 格）；只归类的那一格已经没了，落在原处
     this.ed.placeCaret(id, hit.from + (assign ? 0 : 1))
     this.ed.emitChange(createdBlock ? 'struct' : 'text', [id])
+    return true
+  }
+
+  /**
+   * 镜像尾部 `#`/`##` 选择的落点：与正文 `acceptTrigger` 共用 `materializePick` 的语义，
+   * 只换写入位置——归类写**源块** `_tags`（绝不写源正文），行内内容追加在**宿主引用之后**
+   * （宿主退回普通引用，同一笔撤销恢复镜像）。宿主不再指向该源就整笔不做。
+   */
+  acceptMirrorHashPick(hostId: string, targetId: string, pick: AcceptPick): boolean {
+    const host = this.ed.store.find(hostId)
+    if (!host || autoMirrorRef(host)?.block !== targetId) return false
+    const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
+    const inline =
+      pick.kind === 'ref' || pick.kind === 'newObj' || (pick.kind === 'newTag' && pick.action !== 'assign')
+    if (!assign && !inline) return false
+    const named =
+      pick.kind === 'newTag' || (pick.kind === 'tag' && !pick.id) ? pick.name : null
+    if (named !== null) {
+      if (
+        deferAliasGate(this.ed.store, named, () => {
+          this.acceptMirrorHashPick(hostId, targetId, pick)
+        })
+      ) {
+        return true
+      }
+      if (
+        deferUnloadedAlias(
+          this.ed.store,
+          named,
+          () => {
+            this.acceptMirrorHashPick(hostId, targetId, pick)
+          },
+          { light: true },
+        )
+      ) {
+        return true
+      }
+    }
+    this.ed.beginUndoEntry()
+    let ok = false
+    let createdBlock = false
+    let assignedTagId: string | null = null
+    try {
+      ok = this.ed.write((tx) => {
+        const liveHost = this.ed.store.find(hostId)
+        if (!liveHost || autoMirrorRef(liveHost)?.block !== targetId) return false
+        const tagHost = assign ? this.ed.store.find(targetId) : liveHost
+        if (!tagHost) return false
+        const materialized = this.materializePick(tx, pick, tagHost, null)
+        if (!materialized.ok) return false
+        if (inline) {
+          if (materialized.inserted.length === 0) return false
+          tx.patch(hostId, (b) => {
+            writeBlockContent(b, appendMirrorTailRuns(b.content, materialized.inserted))
+          })
+        }
+        createdBlock = materialized.createdBlock
+        assignedTagId = materialized.assignedTagId
+        return true
+      })
+    } catch (e) {
+      this.ed.finishUndoEntry('other')
+      if (e instanceof AliasClaimError) {
+        console.warn(`[trigger] "${e.aliasName}" exists on an unloaded block; pick cancelled`)
+        return false
+      }
+      throw e
+    }
+    if (!ok) {
+      this.ed.finishUndoEntry('other')
+      return false
+    }
+    this.ed.finishUndoEntry('other')
+    if (assign) {
+      if (createdBlock) this.ed.renderAll()
+      else if (this.ed.blockEl(targetId)) this.ed.renderBlock(targetId)
+      if (assignedTagId && this.ed.blockEl(targetId)) this.ed.tagNav.markAdded(targetId, assignedTagId)
+      this.ed.emitChange(createdBlock ? 'struct' : 'text', [targetId])
+      return true
+    }
+    if (createdBlock) this.ed.renderAll()
+    else this.ed.renderBlock(hostId)
+    const after = this.ed.store.find(hostId)
+    this.ed.placeCaretAndFocus(hostId, after ? plainLen(after.content) : 0)
+    this.ed.emitChange(createdBlock ? 'struct' : 'text', [hostId])
     return true
   }
 }

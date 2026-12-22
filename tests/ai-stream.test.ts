@@ -52,10 +52,11 @@ test('SSE 解码：跨 chunk 拆行、正文与思考分离、结束与截断判
     { type: 'text', delta: '**标' },
     { type: 'text', delta: '签**' },
   ])
-  assert.deepEqual(decoder.result(), {
-    text: '**标签**',
-    usage: { input: 3, output: 4 },
-  })
+  const sseResult = decoder.result()
+  assert.equal(sseResult.text, '**标签**')
+  assert.equal(sseResult.usage?.input, 3)
+  assert.equal(sseResult.usage?.output, 4)
+  assert.equal(sseResult.usage?.extra?.provider, 'http')
   const truncated = createChatSseDecoder()
   truncated.push('data: {"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}\n\n')
   truncated.end()

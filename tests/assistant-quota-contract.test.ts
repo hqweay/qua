@@ -56,7 +56,7 @@ test('额度弹窗：汇总全部提供商、不按模型过滤、分组独立�
   assert.match(popover, /setInterval\(\(\) => this\.tick\(\), COUNTDOWN_TICK_MS\)/, '打开时倒计时更新')
   assert.match(popover, /pointerdown', this\.onDocPointerDown/, '点击外部关闭')
   assert.match(popover, /e\.key !== 'Escape'[\s\S]*?this\.close\(true\)/, 'Esc 关闭并回焦')
-  assert.match(popover, /resolveAssistantPickerPosition\(/, '锚定几何避边')
+  assert.match(popover, /closeBtn\.addEventListener\('click', \(\) => this\.close\(true\)\)/, '关闭按钮回焦入口')
   assert.match(popover, /noProviders/, '空配置空态')
 })
 
@@ -75,7 +75,7 @@ test('设置页额度与助手弹窗共用展示格式化、进度条与短提�
 
 test('弹窗样式：标题固定、限高滚动、分组与当前组、窄屏避边', () => {
   const css = read('src/styles/assistant-quota.css')
-  assert.match(css, /\.ai-quota-popover\s*\{[\s\S]*?position: fixed/, '固定定位锚定')
+  assert.match(css, /\.ai-quota-popover\s*\{[\s\S]*?position: fixed;[\s\S]*?margin: auto;[\s\S]*?max-height: 88dvh/, '总览居中并按视口限高')
   assert.match(css, /max-width: calc\(100vw - 16px\)/, '窄视口夹在边内')
   assert.match(css, /\.ai-quota-popover\s*\{[\s\S]*?overflow: hidden/, '外框裁剪')
   assert.match(css, /\.ai-quota-pop-body\s*\{[\s\S]*?overflow-y: auto/, '内容区限高滚动')

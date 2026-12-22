@@ -48,7 +48,7 @@ function inlineRunOf(raw: unknown): Run | null {
       if (o.to !== '') ref.to = o.to
     }
     if (o.date !== undefined) ref.date = o.date
-    if (o.flavor !== undefined) ref.flavor = '#'
+    if (o.flavor !== undefined) ref.flavor = o.flavor
     if (long(o.anchor) || long(o.label)) return null
     if (o.anchor !== undefined && o.anchor !== '') ref.anchor = o.anchor
     if (o.label !== undefined) ref.label = o.label

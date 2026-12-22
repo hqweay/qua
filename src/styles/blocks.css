@@ -260,21 +260,26 @@
    */
   height: 1lh;
   user-select: none;
-  /* 折叠三角的定位锚：三角要贴**这一行自己的块标**，不能贴整行的最左 */
+  /* 行首整组左移；右侧 margin 同量补回，保证正文与身体列一像素不动 */
+  margin-left: calc(-1 * var(--ui-gutter-shift));
+  margin-right: var(--ui-gutter-shift);
+  /* 折叠三角盒的定位锚：三角要贴**这一行自己的块标**，不能贴整行的最左 */
   position: relative;
 }
 
 /* 查询大纲的行首选择列：只在接了批量面的视图里让出 20px；块标/导轨的 x
-   随同一个 --ui-blk-gutter 平移，行首几何仍只有一条来源。 */
+   随同一个 --ui-blk-gutter 平移，行首几何仍只有一条来源。
+   选择列右缘之外先让折叠钮热区（caret-out）再回补行首左移：depth 0 的折叠钮
+   左缘 = gutter - shift - caret-out 必须 ≥ 选择列宽，否则压进选框 2px。 */
 .queryview-editor[data-sel='1'],
 .mount-editor[data-sel='1'] {
-  --ui-blk-gutter: calc(var(--ui-blk-gutter-base) + var(--ui-select-w));
+  --ui-blk-gutter: calc(var(--ui-select-w) + var(--ui-caret-out) + var(--ui-gutter-shift));
 }
 .blk-sel {
   position: absolute;
   /* 行首选择列在整个 indent 之外（与表格的选择列同一位置）：深度不改变它，
      也不会盖住祖先导轨。 */
-  left: calc(-1 * (var(--ui-blk-gutter) + var(--depth, 0) * var(--ui-indent)));
+  left: calc(var(--ui-gutter-shift) - var(--ui-blk-gutter) - var(--depth, 0) * var(--ui-indent));
   top: 0;
   height: 100%;
   width: var(--ui-select-w);
@@ -305,8 +310,8 @@
 
    · `.rails` 绝对定位、`pointer-events:none`，只有 `.rail` 自己 `auto`
      —— 否则这一层会挡住整行的文本选择；
-   · 命中宽 `--ui-rail-hit`（8px）比视觉线（1px）宽 ⇒ 好点，且**不与三角打架**
-     （三角起于 `26 + 24k`，导轨命中结束于 `26 + 24k`，几何上刚好相邻）；
+   · 命中宽 `--ui-rail-hit`（10px）比视觉线（1px）宽 ⇒ 好点，且**不与折叠钮打架**
+     （三角左缘与最内层导轨命中右缘几何上刚好相邻）；
    · `.ph` 占位不画假线（它没有 `.rails` 子节点，天然满足）。
    ══════════════════════════════════════════════════════════════════ */
 .blk .rails {
@@ -322,9 +327,10 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  /* x = 块标中心 − 命中宽/2（块标中心 = gutter + k*indent + marker-slot/2） */
+  /* x = 块标槽中心 − 命中宽/2（槽中心 = gutter + k*indent + marker-slot/2 − gutter-shift） */
   left: calc(
-    var(--ui-blk-gutter) + var(--rail-depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-rail-hit) / 2
+    var(--ui-blk-gutter) + var(--rail-depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) -
+      var(--ui-rail-hit) / 2
   );
   width: var(--ui-rail-hit);
   pointer-events: auto;
@@ -336,15 +342,15 @@
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 1px;
-  transform: translateX(-0.5px);
+  width: var(--ui-rail-w);
+  transform: translateX(-50%);
   background: var(--ui-rail);
-  transition: width 120ms ease, background-color 120ms ease;
 }
-/* 悬停/活动：加粗 ＋ 染色（线宽 1→3px） */
+/* 悬停/按下/选中（跨段 hot）：明显加粗，围绕中线两侧对称扩展 */
 .blk .rail:hover::before,
+.blk .rail:active::before,
 .blk .rail.hot::before {
-  width: 2px;
+  width: var(--ui-rail-w-hot);
   background: var(--ui-rail-hot);
 }
 
@@ -359,7 +365,7 @@
  *    这个是「这一行**自己**的」。两者形状相同、语义不同，故不复用那个 class
  *    （按 `.rail` 数段数的断言不该把这一条算进去）。
  *
- * 几何：挂在 `.blk` 上（不在 `.rails` 里），`left` 直接用 `--ui-marker-slot`，
+ * 几何：挂在 `.blk` 上（不在 `.rails` 里），`left` 用块标盒中心（含左移），
  * 与「自己那颗块标」同源。
  *
  * ⚠️ **纵向范围 ＝ 整个行首（`.left` 的顶）到行底**，与 `.rail` 完全同一条口径。
@@ -378,7 +384,10 @@
   position: absolute;
   top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
-  left: calc(var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-rail-hit) / 2);
+  left: calc(
+    var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) -
+      var(--ui-rail-hit) / 2
+  );
   width: var(--ui-rail-hit);
   cursor: pointer;
 }
@@ -406,23 +415,18 @@
   content: '';
   position: absolute;
   left: 50%;
-  width: 1px;
-  transform: translateX(-0.5px);
+  width: var(--ui-rail-w);
+  transform: translateX(-50%);
   background: var(--ui-rail);
   top: calc(1lh / 2 + var(--ui-rail-gap));
   bottom: 0;
-  transition: width 120ms ease, background-color 120ms ease;
 }
-/* 悬停/活动：与祖先段同一套反馈（同一条线，同一处可点） */
+/* 悬停/按下/选中：与祖先段同一套反馈（同一条线，同一处可点） */
 .blk .rail-self:hover::after,
+.blk .rail-self:active::after,
 .blk .rail-self.hot::after {
-  width: 2px;
+  width: var(--ui-rail-w-hot);
   background: var(--ui-rail-hot);
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk .rail-self::after {
-    transition: none;
-  }
 }
 /*
  * 折叠态不生成节点（`hasChildren && !folded` 是唯一准入）；主题若显式隐藏也认这个口径。
@@ -430,11 +434,6 @@
  */
 .blk[data-collapsed='1'] .rail-self {
   display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk .rail::before {
-    transition: none;
-  }
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -446,16 +445,13 @@
 /*
  * 折叠三角：**绝对定位、不占位**。
  * 旧形状里它常驻 12px 槽 ＋ 0.45 透明度，正文因此右移 —— 这是「丑」的结构性原因之一。
- * 现在静止态完全看不到（`opacity:0`），行悬停才淡入；折叠态靠**块标的环**自明。
+ * 静息态不可见（`opacity:0`），行悬停 / 热区悬停 / 键盘焦点时显形；折叠态不自带
+ * 常驻样式（镜像展开后同一套悬浮路径）。
  *
- * ⚠️ **定位锚是 `.left`，不是 `.blk`**（2026-10-20 用户：折叠图标都在最左侧不优雅）。
- *    锚在 `.blk` 上时，`left: -caret-out` 相对的是「整行的左缘」⇒ 所有深度的三角都挤在
- *    最左边那一列，与它自己的块标离得老远、还会压到祖先的导轨。
- *    锚在 `.left` 上时，`.left` 本身已经落在 `gutter + depth × indent`（块标所在列）
- *    ⇒ 三角恒在**自己那颗块标**左侧 10px，几何上正好接在导轨命中区的右缘（不打架）。
+ * ⚠️ **定位锚是 `.left`，不是 `.blk`**：锚在 `.left` 上时三角恒在**自己那颗块标**
+ *    左侧，几何上接在导轨命中区右缘（不打架）。
  *
- * ⚠️ **高度跟 `.left` 一致**（`100%`，不写 `--ui-line-h`）：三角是 `align-items:center` 的
- *    一行盒子，它与块标必须**同一个居中基准**，否则三角会比块标低／高半个笔画。
+ * ⚠️ **高度跟 `.left` 一致**（`100%`）：三角与块标同一个居中基准。
  */
 .blk .fold {
   position: absolute;
@@ -465,6 +461,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   cursor: pointer;
@@ -472,21 +469,14 @@
   transition: opacity 120ms ease;
   z-index: var(--ui-z-rail);
 }
-/*
- * 折叠态：三角**常驻**（0.55）。
- *
- * 收起之后块标只多一层很淡的底盘（见下面 `.marker::after`），光靠它说明
- * 「这里有一堆东西、还能展回来」太轻；三角是静息态唯一把「可展开」说出口的件。
- * 它绝对定位、不占位，常驻也不会把正文挤走（旧形状的丑来自「占位的槽」＋「常驻的 45% 淡影」，
- * 不是来自「常驻」本身）。
- * 悬停仍由下一条抬到 0.9 —— 顺序不能反：同特异性下后者赢，反过来悬停就抬不亮了。
- */
-.blk[data-collapsed='1'] > .left > .fold {
-  opacity: var(--ui-quiet);
-}
-/* 只认这一行自己的 hover：` .blk:hover .fold` 会把外层块的 hover 漏进嵌套的
-   卡片/视图身体里的每一枚三角（整片一起显形，外层行一重挂就一起闪） */
-.blk:hover > .left > .fold {
+/* 只认自己这一行（含镜像宿主整行）/ 热区 / 键盘焦点；不把外层 hover 漏进嵌套行 */
+.blk:hover > .left > .fold,
+.blk:focus-within > .left > .fold,
+.blk > .left > .fold:hover,
+.blk > .left > .fold:active,
+.blk > .left > .fold:focus-visible,
+.blk[data-embed='1']:hover > .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .fold,
+.blk[data-embed='1']:focus-within > .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .fold {
   opacity: var(--ui-soft);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -494,8 +484,9 @@
     transition: none;
   }
 }
-/* 折叠三角始终是 `chevron-down`，收起时旋转 90°（省一个图标名，也留出过渡） */
+/* 折叠三角始终是 `chevron-down`（轻描边），收起时旋转 90° */
 .blk .fold .ico {
+  stroke-width: 1.75;
   transition: transform 120ms ease;
 }
 .blk[data-collapsed='1'] > .left > .fold .ico {
@@ -520,7 +511,8 @@
 .marker {
   position: relative;
   flex: 0 0 auto;
-  width: var(--ui-marker-slot);
+  width: var(--ui-marker-box);
+  margin-inline: calc((var(--ui-marker-slot) - var(--ui-marker-box)) / 2);
   /* 跟 `.left` 同高（＝正文首行行盒），见 `.left` 上的说明 */
   height: 100%;
   display: inline-flex;
@@ -671,9 +663,15 @@
   opacity: 0;
   transition: opacity 120ms ease;
 }
-.blk[data-collapsed='1'] .marker::after,
+.blk[data-collapsed='1'] > .left > .marker::after,
+.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after,
 .marker:hover::after {
   opacity: 1;
+}
+/* 折叠态块标柔和阴影环：包裹常规/图标/文字/投影/镜像岛底盘，展开即恢复 */
+.blk[data-collapsed='1'] > .left > .marker::after,
+.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after {
+  box-shadow: var(--ui-marker-fold-shadow);
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {
@@ -1196,7 +1194,7 @@
   content: '+';
 }
 .blk[data-title-gap='1'] > .blk-insert {
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift));
   bottom: 8px;
   transform: translate(-50%, 50%);
 }
@@ -4294,7 +4292,7 @@
   position: relative;
 }
 #editor > .sec > .sec-mount > .blk-insert {
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift));
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
 }
@@ -4315,7 +4313,7 @@
   /* 左缘落在块标列（见上），右缘**不缩**：正文换行在 editor 内容右缘（.blk 无右内距），
      卡片若也内缩，正文就比卡片右缘多出一截——读者把面板当这一区的容器脸，
      正文越过它读作「溢出」。左右各贴各的竖线，不对称是对的。 */
-  margin-inline: var(--ui-blk-gutter) 0;
+  margin-inline: calc(var(--ui-blk-gutter) - var(--ui-gutter-shift)) 0;
   padding: var(--ui-gap-3);
   background: var(--ui-surface-sunken);
   container: mount / inline-size;
@@ -5081,8 +5079,91 @@
 .tag-chip:hover {
   /* 未配色时加深到正文级；配色时保持它自己的色（`--chip-c` 已写进行上） */
   color: var(--chip-c, var(--ui-text));
+}
+.tag-chip:hover > .tag-chip-label {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/*
+ * **块标签方向键选中**：方向键把焦点逐枚挪进 `.blk-tags`，选中态画在 chip 上（不搬 DOM 焦点）；
+ * 行标 `data-tag-nav` 同时藏掉正文 caret，免得同时看见两处焦点。
+ * 只做 opacity/transform 的入场环，时长取状态切换档 `--ui-dur-1`。
+ */
+.tag-chip[data-tag-selected='1'] {
+  color: var(--ui-text);
+  text-decoration: none;
+}
+.tag-chip[data-tag-selected='1'] > .tag-chip-label {
+  text-decoration: none;
+}
+.tag-chip[data-tag-selected='1']::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--ui-radius-md);
+  border: 2px solid var(--ui-accent);
+  pointer-events: none;
+  animation: tag-selected-in var(--ui-dur-1) var(--ui-ease-out) both;
+}
+.atom[data-atom-selected='1'] {
+  position: relative;
+  text-decoration: none;
+}
+.atom[data-atom-selected='1']::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--ui-radius-md);
+  border: 2px solid var(--ui-accent);
+  pointer-events: none;
+  animation: tag-selected-in var(--ui-dur-1) var(--ui-ease-out) both;
+}
+@keyframes tag-selected-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.blk[data-tag-nav='1'] .tx {
+  caret-color: transparent;
+}
+/*
+ * **添加标签入场**：只在 `markAdded` 给刚挂上的那枚 chip 打标记时播一次（不让每次重画重播）。
+ * 200ms 状态切换档、只动 opacity/transform；reduced-motion 只保留 opacity 淡入。
+ */
+.tag-chip[data-tag-enter='1'] {
+  animation: tag-chip-in var(--ui-dur-2) var(--ui-ease-out) both;
+}
+@keyframes tag-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tag-chip[data-tag-selected='1']::after,
+  .tag-chip[data-tag-enter='1'] {
+    animation: tag-chip-fade var(--ui-dur-1) linear both;
+  }
+  .atom[data-atom-selected='1']::after {
+    animation: tag-chip-fade var(--ui-dur-1) linear both;
+  }
+}
+@keyframes tag-chip-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 /* 行尾元数据徽章与标签不同族：无描边、更小、保持旧密度（标签才是分类 token）；
    它们自身是图标/数字组（gap 与居中），保留 inline-flex，不并入标签的 inline-block 基线排法 */
@@ -5102,11 +5183,6 @@
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
   border-radius: var(--ui-radius-sm);
-}
-/* 有字段三角的 chip：三角绝对定位在框内左侧、按 padding box 中线居中；
-   文字从固定起点开始，有/无三角的框高与基线都不变 */
-.tag-chip:has(> .tag-chip-caret) {
-  padding-inline-start: calc(var(--ui-gap-2) + var(--ui-icon-sm));
 }
 /*
   **冲突徽章**：与引用数同槽（`.blk-meta`），走 `.tag-chip` 的几何，只换颜色与手感。
@@ -5133,28 +5209,40 @@
 }
 
 /*
-  **块标签 chip 的字段三角**：chip 内的 0-cell 披露件，不占正文 ⇒ 常驻。
-  chip 本体仍走 109 打开标签类；三角是内部独立命中区，开宿主块在这枚标签下的字段卡。
-  只有标签声明了字段时才生成（没有 body 就没有披露）。
+  **块标签 chip 三槽布局**：流式顺序排布（展开三角 → 可选自定义图标 → 名称），
+  各自独立占宽留缝，不依赖绝对定位与容器 padding 覆写，从结构上杜绝重叠。
+  chip 本体仍走导航打开标签类；三角是内部独立命中区，开宿主块在这枚标签下的字段卡。
 */
-.tag-chip-caret {
-  position: absolute;
-  inset-inline-start: var(--ui-gap-2);
-  top: 50%;
-  transform: translateY(-50%);
+.tag-chip-caret,
+.tag-chip-ico {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  vertical-align: middle;
+  color: inherit;
+  flex: 0 0 auto;
+}
+.tag-chip-caret {
   inline-size: var(--ui-icon-sm);
   block-size: var(--ui-icon-sm);
-  color: inherit;
+  margin-inline-start: calc(-1 * var(--ui-gap-1));
+  margin-inline-end: var(--ui-gap-1);
   cursor: pointer;
 }
-.tag-chip-caret .ico {
+.tag-chip-ico {
+  min-inline-size: 1em;
+  block-size: 1em;
+  margin-inline-end: var(--ui-gap-1);
+  font-size: 1em;
+  line-height: 1;
+}
+.tag-chip-caret .ico,
+.tag-chip-ico .ico {
   inline-size: 1em;
   block-size: 1em;
-  /* 开合状态：字段卡打开时 `›` 转到 `⌄`。三角在名字右侧，「面板/更多」的语法位，
-     不冒充左侧的树折叠；状态由 `aria-expanded` 带过来（浮层开→true，关→false）。 */
+}
+.tag-chip-caret .ico {
+  /* 开合状态：字段卡打开时 `›` 转到 `⌄`；状态由 `aria-expanded` 带过来。 */
   transition: transform 120ms ease;
 }
 .tag-chip-caret[aria-expanded='true'] .ico {
@@ -5181,6 +5269,10 @@
 .blk[data-blocksel='1'] {
   background: var(--ui-accent-soft);
   border-radius: var(--ui-radius-sm);
+}
+/* 自动镜像单块选中：改由岛首行贴合内容的细蓝圆角框表达，不叠整行淡蓝底 */
+.blk[data-mirror='auto'][data-blocksel-single='1'] {
+  background: transparent;
 }
 /* 行选择 checkbox（查询/派生栏的批量面）：与块选区同一套语义色，左侧 accent 短线区分"勾了框" */
 .blk[data-row-selected='1'] {
@@ -5412,6 +5504,9 @@
 .blk-embed-body[data-embed-body='mirror'] {
   margin-left: calc(-1 * var(--ui-blk-gutter));
 }
+.embed-mirror:focus {
+  outline: none;
+}
 /*
  * **岛首行与宿主行同一字号**：深度判据是岛内的相对深度（源在岛里是根），
  * 字号得跟着宿主行走——镜像嵌在子块里时首行不该放大成顶层字。
@@ -5447,31 +5542,213 @@
   opacity: 0;
 }
 /*
- * 镜像：宿主行没有 gutter，岛首行的块标就是这一行的块标——同一枚徽章画在这颗上。
- * 它在身体里（不是宿主行的直接子代），所以选择器另写一份；判据只有一条：
- * 「露面行的块标＝虚线圆＋源的脸」。
- *
- * ⚠️ 悬停整颗让位给抓手——但**必须在这里重声明**（见下一条）：上面这条有 7 个选择器单元，
- *    它的 `opacity: 1` 会压掉基线的 `.marker:hover::before { opacity: 0 }`（3 个单元）。
- *    不补那条，徽章在悬停时不让位，抓手直接叠在环上。
+ * **镜像根行的块标＝普通块标 ＋ 唯一附加的外层虚线圈**：点、自定义图标、尺寸与折叠
+ * 底盘阴影全部沿用普通块标（悬停照旧让位抓手、点击照旧跳源），不改写 ::before/::after。
+ * 虚线圈挂在 `.left::after`（绝对定位、不占位），不碰 gutter／折叠／导轨坐标。
  */
-.blk[data-embed='1'] .blk-embed-body .blk[data-depth='0'] > .left .marker::before {
+:is(
+  .blk[data-mirror='auto'] > .left,
+  .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left,
+  .blk[data-mirror-page-root='1'] > .left
+)::after {
   content: '';
-  width: 16px;
-  height: 16px;
-  background: transparent;
-  border: 1px dashed var(--ui-text-tertiary);
-  /* 普通点在静息态是半透明的待命件（--ui-quiet）；徽章是身份，读满强度 */
+  position: absolute;
+  left: calc(var(--ui-marker-slot) / 2);
+  top: 50%;
+  width: calc(var(--ui-marker-halo-size) + var(--ui-gap-1));
+  height: calc(var(--ui-marker-halo-size) + var(--ui-gap-1));
+  transform: translate(-50%, -50%);
+  border: 1px dashed var(--identity-c, var(--ui-text-tertiary));
+  border-radius: var(--ui-radius-pill);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: var(--ui-z-rail);
+}
+/* 镜像引用前的宿主头部落点：与尾格对称的可编辑小格，源正文之外；空时也留一格可落光标 */
+.blk .blk-flow > .mirror-head-slot {
+  display: contents;
+}
+.blk .blk-flow .mirror-head {
+  display: inline-block;
+  min-width: 1ch;
+  outline: none;
+  white-space: pre-wrap;
+  vertical-align: baseline;
+  caret-color: var(--ui-text);
+}
+.blk .blk-flow .mirror-head:empty {
+  min-width: 0.8ch;
+  /* 空首格不占正文起点：命中区仍保留，正文照普通行的列起笔 */
+  margin-inline-end: -0.8ch;
+  pointer-events: none;
+}
+/* 镜像引用后的宿主尾部落点：真实可编辑小格，源正文之外；空时也留一格可落光标 */
+.blk .blk-flow > .mirror-tail-slot {
+  display: contents;
+}
+.blk .blk-flow .mirror-tail {
+  display: inline-block;
+  min-width: 1ch;
+  outline: none;
+  white-space: pre-wrap;
+  vertical-align: baseline;
+  caret-color: var(--ui-text);
+}
+.blk .blk-flow .mirror-tail:empty {
+  min-width: 0.8ch;
+}
+/*
+ * **自动镜像页根行**：默认紧凑单行（虚线镜像块标＋正文同号同字重页名＋紧凑
+ * 有色标签芯片，无默认 `#`），无重复页头/常驻工具按钮/属性摘要/额外容器留白；窄屏自然折行。
+ * 细蓝圆角框仅贴合「块标＋页名＋标签」，原位编辑标题时切为整行浅色边界并短暂弹出
+ * 黄色笔形「正在同步编辑 N 处」胶囊（绝对定位，不参与布局、零抖动）。
+ */
+.blk[data-mirror-page-root='1'] {
+  padding-block: 0;
+  padding-inline-end: var(--ui-gap-2);
+  margin-block: 0;
+  border-radius: var(--ui-radius-md);
+}
+.blk[data-mirror-page-root='1'] > .blk-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1) var(--ui-gap-2);
+  min-width: 0;
+  line-height: inherit;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .tx {
+  display: none;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-head-slot > .mirror-head:empty {
+  /* flex 列缝也一并抵掉：空首格零推进，页名与普通行正文同一列起笔 */
+  margin-inline-end: calc(-0.8ch - var(--ui-gap-2));
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-title-slot {
+  display: contents;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-title-slot > .mirror-title {
+  display: inline;
+  min-width: 1ch;
+  font-size: inherit;
+  font-weight: var(--ui-fw-normal);
+  line-height: inherit;
+  color: var(--ui-text);
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.blk[data-mirror-page-root='1'][data-tag-nav='1'] > .blk-flow > .mirror-title-slot > .mirror-title {
+  caret-color: transparent;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .blk-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: var(--ui-gap-1) var(--ui-gap-2);
+  margin-inline-start: 0;
+  line-height: var(--ui-lh-tight);
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .blk-tags > .tag-chip {
+  padding: 1px var(--ui-gap-2);
+  margin-inline-start: 0;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  border-radius: var(--ui-radius-md);
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-tail-slot > .mirror-tail {
+  min-height: 1lh;
+  line-height: inherit;
+}
+/*
+ * **镜像贴合内容的细蓝圆角框（一份实现）**：页镜像与普通块引用镜像共用同一套几何与视觉。
+ * 只在宿主单元素框选态（收起或无子块）出现；悬停/失焦/首尾落点/编辑态都不再重画框，
+ * 避免旧框靠 hover/focus 复现或与光标并存。
+ */
+:is(
+  .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
+  .blk[data-mirror-page-root='1']
+) > .mirror-hug-ring {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 1.5px solid var(--ui-identity-blue);
+  border-radius: var(--ui-radius-md);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+  z-index: var(--ui-z-plate);
+}
+:is(
+  .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
+  .blk[data-mirror-page-root='1']
+):is([data-mirror-state='selected']:not([data-has-children='1']), [data-mirror-state='selected'][data-collapsed='1']) > .mirror-hug-ring {
   opacity: 1;
 }
-/* 环里的脸降一档到 sm：md（16px）会顶满 16px 的环（投影那份由 `marker.ts` 直接给 sm） */
-.blk[data-embed='1'] .blk-embed-body .blk[data-depth='0'] > .left .marker .marker-ico .ico {
-  inline-size: var(--ui-icon-sm);
-  block-size: var(--ui-icon-sm);
+/* 单元素框选态不允许把正文/标签拖选进内部；编辑态只走既有别名/源编辑器信号 */
+.blk[data-mirror-state='selected'] {
+  user-select: none;
+  -webkit-user-select: none;
 }
-/* 悬停＝让位：与基线同一条口径，只是特异性要压过上面那条（否则徽章与抓手叠影） */
-.blk[data-embed='1'] .blk-embed-body .blk[data-depth='0'] > .left .marker:hover::before {
+.blk[data-mirror-state='editing'] > .mirror-hug-ring {
   opacity: 0;
+}
+.blk[data-mirror-page-root='1'][data-mirror-state='editing']::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--ui-blk-gutter) - 5px);
+  right: 0;
+  top: 0;
+  bottom: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  pointer-events: none;
+  z-index: var(--ui-z-plate);
+}
+.blk[data-mirror-page-root='1'] > .mirror-sync-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-identity-yellow);
+  color: var(--ui-surface);
+  font-size: var(--ui-fs-2xs);
+  font-weight: 500;
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: var(--ui-z-find-reveal);
+  box-shadow: var(--ui-shadow-low);
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+}
+.blk[data-mirror-page-root='1'] > .mirror-sync-badge[data-visible='1'] {
+  opacity: 1;
+}
+.blk[data-mirror-page-root='1'] > .mirror-sync-badge .ico {
+  inline-size: var(--ui-fs-2xs);
+  block-size: var(--ui-fs-2xs);
+  flex: 0 0 auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
+    .blk[data-mirror-page-root='1']
+  ) > .mirror-hug-ring,
+  .blk[data-mirror-page-root='1'] > .mirror-sync-badge {
+    transition: none;
+  }
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-head-slot > .mirror-head {
+  min-height: 1lh;
+  line-height: inherit;
 }
 /*
  * **镜身里的竖线是虚线，并且抬一档色**：外边的大纲导轨是实线（结构本身就在那里），
@@ -5487,8 +5764,10 @@
   background: repeating-linear-gradient(to bottom, var(--ui-border) 0 3px, transparent 3px 6px);
 }
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail:hover::before,
+.blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail:active::before,
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail.hot::before,
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail-self:hover::after,
+.blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail-self:active::after,
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail-self.hot::after {
   background: repeating-linear-gradient(to bottom, var(--ui-text-tertiary) 0 3px, transparent 3px 6px);
 }
@@ -5506,6 +5785,7 @@
  */
 .marker .marker-ico {
   position: absolute;
+  z-index: var(--ui-z-rail);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5537,6 +5817,26 @@
 .marker.marker-schema:hover .marker-ico,
 .marker.marker-face:hover .marker-ico {
   opacity: 0;
+}
+/*
+ * **折叠态块标只留默认圆点**：脸（自定义 `_icon`／借标签图标／结构默认图标）只在展开态
+ * 回答「这是哪一个」；收起后这一行只报「里面还有东西」，与普通折叠点同一形态。
+ * 底盘与阴影由 `.marker::after` 出，镜像外层虚线圈在 `.left::after`，都不动本组。
+ * 选择器直取本行 `.marker`（`> .left > .marker`），折叠行里镜像源的后代块标不跟着变。
+ * 悬停仍让位抓手：`:not(:hover)` 撤销后，基础 `.marker.marker-face::before { opacity: 0 }` 接回。
+ */
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker:is(.marker-face, .marker-query, .marker-schema):not(:hover)::before {
+  opacity: var(--ui-quiet);
+}
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker > .marker-ico {
+  opacity: 0;
+  visibility: hidden;
 }
 /* 投影（源的结果视图）：高度与正文行内体同一条口径——**自然高**（紧凑性归折叠）。
    折叠只藏不卸，而且**只藏面板**：`data-folded` 收起的是「下一层」（结果），
@@ -6349,7 +6649,7 @@ button.blk-auto-chip {
   background: var(--ui-bg-hover);
   opacity: 1;
 }
-/* 身体收起时这颗按钮常驻（收起态不能只靠悬停件自明，与左侧三角同一条口径） */
+/* 身体收起时这颗按钮常驻（收起态不能只靠悬停件自明） */
 .blk[data-body-collapsed='1'] > .blk-acts,
 .blk[data-collapsed='1'] > .blk-acts {
   opacity: var(--ui-quiet);
@@ -6638,10 +6938,12 @@ button.blk-auto-chip {
 .blk[data-asset='1'] > .blk-asset-body::before {
   content: '';
   position: absolute;
-  left: calc(-1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4)));
+  left: calc(
+    -1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4) + var(--ui-gutter-shift))
+  );
   top: 0;
   bottom: calc(-1 * var(--asset-bottom-gap));
-  width: 1px;
+  width: var(--ui-rail-w);
   background: var(--ui-rail);
   pointer-events: none;
 }
@@ -6930,7 +7232,7 @@ button.blk-auto-chip {
 }
 /* 块标列整体悬挂在文字列左侧：圆点/编号/抓手/折叠三角都在左侧留白里，正文不右移 */
 #editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
-  margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+  margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 
 /* 聚焦根是这一屏的标题（H1）：普通块用正文，有别名用别名 */
@@ -6970,10 +7272,10 @@ button.blk-auto-chip {
    起笔列；隐藏正文行（标题行内含块标）仍走上面的序规则。 */
 #editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
   margin-left: 0;
-  left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+  left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
-  margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+  margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
   opacity: 0;

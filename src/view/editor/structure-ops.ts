@@ -11,6 +11,7 @@ import {
   canWriteText,
   blankLineAfterLabelPlan,
   clearChecklistState,
+  descendants,
   emptyLabelSelfBackspacePlan,
   isChecklistBlock,
   setChecklistState,
@@ -64,6 +65,7 @@ import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
 import { isReadonlyBlock } from './block-dom.ts'
 import { tryDividerMarker, tryFenceMarker } from './input-rules.ts'
+import { captureIndentMotion, type IndentMotion } from './indent-motion.ts'
 
 /**
  * 这一块能不能接住删除后的光标：日期只读投影没有可编辑正文，代码／露面的正文在
@@ -385,6 +387,14 @@ export class StructOps {
     const r = normSel(this.ed.doc, s)
     if (r.startBlock !== r.endBlock) return false
     if (s.aOff !== 0 || s.hOff !== 0) return false
+    return this.backspaceBlockStart(s.aBlock)
+  }
+
+  /**
+   * 行首退格（指定块）：块首合并到上一块；根块/首块吞掉。
+   * 镜像宿主首格的「普通行首语义」与文本行首退格共用这一份落点。
+   */
+  backspaceBlockStart(id: string): boolean {
     /**
      * **根块的行首退格没有「上一块」**：`doc.roots` 是这一屏的边界，不是整片森林。
      * 放它进 `mergeBack` 会让「第 2 个结果行」并进「第 1 个结果行的最后一个后代」——
@@ -393,10 +403,10 @@ export class StructOps {
      * 判据是「这一块在**本视图**里是不是根」，不是「它在森林里有没有上一块」：
      * 镜像的源块、查询命中、feed 里第二天，都在本视图里是根，退格只该吃掉。
      */
-    const loc = locate(this.ed.doc, s.aBlock)
+    const loc = locate(this.ed.doc, id)
     if (!loc || loc.parent === null) return true
     const all = flatten(this.ed.doc)
-    const i = all.findIndex((x) => x.id === s.aBlock)
+    const i = all.findIndex((x) => x.id === id)
     /**
      * **块首但没有上一块可并（首块）⇒ 这次退格没有语义，必须吃掉它。**
      *
@@ -407,8 +417,28 @@ export class StructOps {
      * ⇒ 判据是「这一下有没有事可做」：有事就自己做，没事就吞掉，绝不交给浏览器。
      */
     if (i <= 0) return true
-    this.mergeBack(s.aBlock)
+    this.mergeBack(id)
     return true
+  }
+
+  /** 缩进/反缩进的影响行：被搬块 ＋ 它的整棵子树（不管当前折没折，量不到的行自然跳过） */
+  private indentMotionOf(ids: readonly string[]): IndentMotion {
+    const affected: string[] = []
+    const seen = new Set<string>()
+    for (const id of ids) {
+      const loc = locate(this.ed.doc, id)
+      if (!loc) continue
+      if (!seen.has(id)) {
+        seen.add(id)
+        affected.push(id)
+      }
+      for (const d of descendants(loc.block)) {
+        if (seen.has(d.id)) continue
+        seen.add(d.id)
+        affected.push(d.id)
+      }
+    }
+    return captureIndentMotion(this.ed, affected)
   }
 
   indent(id: string): void {
@@ -419,11 +449,18 @@ export class StructOps {
       if (prev && styleOf(prev) === 'p' && this.ed.requestParagraphParent(prev, () => this.indent(id))) return
     }
     const plan = indentMove(this.ed.doc, id)
-    this.structuralMove(id, plan, { unfoldId: plan?.parentId ?? null })
+    if (!plan || !this.scopeAllowsMove(id, plan)) return
+    const motion = this.indentMotionOf([id])
+    this.structuralMove(id, plan, { unfoldId: plan.parentId })
+    motion.finish()
   }
 
   outdent(id: string): void {
-    this.structuralMove(id, outdentMove(this.ed.doc, id))
+    const plan = outdentMove(this.ed.doc, id)
+    if (!plan || !this.scopeAllowsMove(id, plan)) return
+    const motion = this.indentMotionOf([id])
+    this.structuralMove(id, plan)
+    motion.finish()
   }
 
   /**
@@ -459,6 +496,7 @@ export class StructOps {
       appendedTo.set(plan.parentId, (appendedTo.get(plan.parentId) ?? 0) + 1)
     }
     if (plans.length === 0) return false
+    const motion = this.indentMotionOf(plans.map((p) => p.id))
     this.ed.beginUndoEntry()
     /**
      * ⚠️ **改前落点要专门记**。撤销恢复走 `prev`（前兄弟 id），而实移会改掉后面
@@ -482,12 +520,14 @@ export class StructOps {
         }
       })
     } catch (e) {
+      motion.abort()
       this.ed.abortUndoEntry()
       throw e
     }
     // 刚搬进去的那一层必须看得见（与单块缩进同一条纪律）
     if (firstTarget) unfoldBlock(this.ed.doc, firstTarget)
     this.ed.structTail()
+    motion.finish()
     return true
   }
 
@@ -510,6 +550,7 @@ export class StructOps {
       appendedTo.set(plan.parentId, (appendedTo.get(plan.parentId) ?? 0) + 1)
     }
     if (plans.length === 0) return false
+    const motion = this.indentMotionOf(plans.map((p) => p.id))
     this.ed.beginUndoEntry()
     // 同 indentMany：实移前先原位 no-op 记下真·改前落点；全部装进一笔事务
     try {
@@ -524,10 +565,12 @@ export class StructOps {
         }
       })
     } catch (e) {
+      motion.abort()
       this.ed.abortUndoEntry()
       throw e
     }
     this.ed.structTail()
+    motion.finish()
     return true
   }
 

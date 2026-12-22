@@ -26,7 +26,9 @@ const common = {
   outExtension: { '.js': '.cjs' },
 }
 
-const entries = [`${root}electron/main.ts`, `${root}electron/preload.ts`]
+// `qua-cli.ts` 进同一个 bundle，安装包里的 `dist-electron/qua-cli.cjs` 可由
+// `ELECTRON_RUN_AS_NODE=1` 直接执行终端 CLI（见 docs/机器接口-API.md）。
+const entries = [`${root}electron/main.ts`, `${root}electron/preload.ts`, `${root}electron/qua-cli.ts`]
 
 if (watch) {
   const { context } = await import('esbuild')

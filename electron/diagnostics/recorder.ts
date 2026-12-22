@@ -89,7 +89,7 @@ export type SlowWhere = 'boot' | 'open-library' | 'migrate' | 'fts-rebuild' | 'l
 export const AI_RUN_SURFACES = ['http', 'cli'] as const
 export type AiRunSurface = (typeof AI_RUN_SURFACES)[number]
 
-export const AI_RUN_AGENTS = ['codex', 'claude', 'opencode', 'deepseek-harness', 'pi', 'oh-my-pi', 'none'] as const
+export const AI_RUN_AGENTS = ['codex', 'claude', 'opencode', 'deepseek-harness', 'pi', 'oh-my-pi', 'acp', 'none'] as const
 export type AiRunAgent = (typeof AI_RUN_AGENTS)[number]
 
 export const AI_RUN_OUTCOMES = [
@@ -107,6 +107,8 @@ export const AI_RUN_OUTCOMES = [
   'no-config',
   'no-key',
   'reasoning-rejected',
+  'mode-unavailable',
+  'mode-rejected',
   'other',
 ] as const
 export type AiRunOutcome = (typeof AI_RUN_OUTCOMES)[number]

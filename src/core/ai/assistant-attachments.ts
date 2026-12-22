@@ -217,6 +217,19 @@ export function formatAttachmentBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(2)} MB`
 }
 
+/** Short single-line preview for a text attachment card; never includes paths or markup. */
+export function attachmentTextPreview(text: string, maxChars = 120): string {
+  const compact = String(text).replace(/\s+/g, ' ').trim()
+  if (compact === '') return ''
+  const limit = Math.max(1, Math.floor(maxChars))
+  if (compact.length <= limit) return compact
+  let cut = limit - 1
+  const last = compact.charCodeAt(cut - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut -= 1
+  if (cut <= 0) return '…'
+  return compact.slice(0, cut).replace(/\s+$/, '') + '…'
+}
+
 export function attachmentMaterialKey(attachments: readonly AssistantAttachment[]): string {
   return JSON.stringify(attachments.map(({ id, name, kind, size, text, placeholder, mime, dataUrl }) =>
     kind === 'image'

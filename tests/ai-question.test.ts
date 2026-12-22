@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   AI_QUESTION_CUSTOM_MAX, AI_QUESTION_MAX, AI_QUESTION_OPTIONS_MAX, AI_QUESTION_TEXT_MAX,
-  cloneAiQuestionCard, normalizeAiQuestionAnswers, normalizeAiQuestionCard, normalizeAiQuestionRequest,
+  cloneAiQuestionCard, formatAiQuestionAnsweredText, normalizeAiQuestionAnswers, normalizeAiQuestionCard, normalizeAiQuestionRequest,
   normalizeAiQuestionResponse, normalizePersistedAiQuestionCards,
   type AiQuestionItem, type AiQuestionRequest,
 } from '../src/core/ai/question.ts'
@@ -59,6 +59,18 @@ test('schema：questions 数组归一默认值；顶层便捷 question/options �
   const html = normalizeAiQuestionRequest({ question: '  \u0007<img src=x onerror=alert(1)>  ' })
   assert.ok(html.ok)
   assert.equal(html.value.questions[0]!.question, '<img src=x onerror=alert(1)>')
+})
+
+test('纯文本文问答格式：每题问题+回答，多题空行分隔，选中与自填都保留', () => {
+  const questions: AiQuestionItem[] = [
+    { question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }], multiple: false, custom: true },
+    { header: '补充', question: '还有什么要说的？', options: [], multiple: false, custom: true },
+  ]
+  const text = formatAiQuestionAnsweredText(questions, [
+    { index: 0, selected: ['B', 'A'], custom: '' },
+    { index: 1, selected: [], custom: '  保留 <b>纯文本</b>  ' },
+  ])
+  assert.equal(text, '选哪个？\nB · A\n\n还有什么要说的？\n保留 <b>纯文本</b>')
 })
 
 test('schema：非法输入返回清晰错误（条数/选项数/长度/重名/类型/必答）', () => {

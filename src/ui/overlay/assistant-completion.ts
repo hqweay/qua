@@ -18,11 +18,13 @@ export interface AssistantCompletionOptions {
   source: (ch: AssistantTriggerChar, query: string) => Row[]
 }
 
-let activeDismiss: (() => void) | null = null
+let activeDismiss: ((clearSuppressed: boolean) => void) | null = null
 
-/** 收起当前候补浮层（切会话/切视图/隐藏输入框时由外层调用；不抹掉已完成引用的抑制态）。 */
-export function dismissAssistantCompletion(): void {
-  activeDismiss?.()
+/** 收起当前候补浮层（切视图/隐藏输入框时由外层调用；缺省保留已完成引用抑制态，clearSuppressed 用于换草稿/换会话） */
+export function dismissAssistantCompletion(): void
+export function dismissAssistantCompletion(clearSuppressed: boolean): void
+export function dismissAssistantCompletion(clearSuppressed = false): void {
+  activeDismiss?.(clearSuppressed)
 }
 
 type Rect = { left: number; top: number; right: number; bottom: number }
@@ -135,6 +137,11 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
   } | null = null
   let suppressInput: HTMLTextAreaElement | null = null
   const composing = new WeakSet<HTMLTextAreaElement>()
+
+  const dismissActive = (clearSuppressed: boolean): void => {
+    if (clearSuppressed) dismissed = null
+    closePopup()
+  }
 
   function closePopup(): void {
     current = null
@@ -396,12 +403,12 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
       return
     }
     if (dismissed) {
-      const rest = el.value.slice(trigger.from)
+      const token = el.value.slice(trigger.from, trigger.to)
       const sameCh = dismissed.el === el && dismissed.ch === trigger.ch
-      const fullToken = sameCh && el.value.startsWith(dismissed.prefix, trigger.from)
-      const partialToken = sameCh && trigger.from === dismissed.from
-        && rest.length < dismissed.prefix.length && dismissed.prefix.startsWith(rest)
-      if (fullToken || partialToken) {
+      const exactOrDeleting = sameCh
+        && trigger.from === dismissed.from
+        && (token === dismissed.prefix || dismissed.prefix.startsWith(token))
+      if (exactOrDeleting) {
         closePopup()
         return
       }
@@ -560,7 +567,7 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
   window.addEventListener('resize', onResize)
   window.addEventListener('blur', onWindowBlur)
 
-  activeDismiss = closePopup
+  activeDismiss = dismissActive
   return () => {
     document.removeEventListener('input', onInput, true)
     document.removeEventListener('keydown', onKeydown, true)
@@ -575,7 +582,7 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     document.removeEventListener('scroll', onScroll, true)
     window.removeEventListener('resize', onResize)
     window.removeEventListener('blur', onWindowBlur)
-    if (activeDismiss === closePopup) activeDismiss = null
+    if (activeDismiss === dismissActive) activeDismiss = null
     closePopup()
     popup.remove()
     dismissed = null

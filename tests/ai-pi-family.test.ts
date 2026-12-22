@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  AGENT_MCP_UNAVAILABLE_NOTE,
   agentChatArgs,
   agentConfigId,
   agentLoginArgs,
@@ -444,10 +445,11 @@ test('runAgentChat：Pi 临时扩展与 OMP 工作目录 MCP 配置写入、toke
   assert.ok(piExtIdx >= 0)
   assert.deepEqual(piCall.args.slice(piExtIdx, piExtIdx + 4), ['-e', 'builtin:mcp', '-e', '/tmp/qua-pi-mcp-1.ts'])
   assert.equal(piCall.args.includes('--thinking'), true)
-  assert.equal(pi.tempLog.length, 1)
-  assert.equal(pi.tempLog[0]!.removed, true)
-  assert.equal(pi.tempLog[0]!.content.includes(QUA_TOKEN), false)
-  assert.equal(pi.tempLog[0]!.content.includes('registerMcpServer'), true)
+  assert.equal(pi.tempLog.length, 2)
+  assert.ok(pi.tempLog.every(entry => entry.removed))
+  const piExtension = pi.tempLog.find(entry => entry.content.includes('registerMcpServer'))
+  assert.ok(piExtension)
+  assert.equal(pi.tempLog.some(entry => entry.content.includes(QUA_TOKEN)), false)
 
   const omp = makeOps({
     execs: { 'oh-my-pi': '/opt/omp' },
@@ -496,6 +498,11 @@ test('runAgentChat：Pi 临时扩展与 OMP 工作目录 MCP 配置写入、toke
   assert.equal(failedPiCall.args.includes('builtin:mcp'), false)
   assert.equal(failedPiCall.args.includes('-e'), false)
   assert.equal(failedPiCall.opts.env, undefined)
+  assert.equal(failedPiCall.opts.input, 'hi')
+  const piSystemIdx = failedPiCall.args.indexOf('--append-system-prompt')
+  assert.ok(piSystemIdx >= 0)
+  assert.equal(failedPiCall.args[piSystemIdx + 1], AGENT_MCP_UNAVAILABLE_NOTE)
+  assert.equal(failedPiCall.args.join(' ').includes(QUA_TOKEN), false, '降级提示不含 token')
 
   // 工作目录 MCP 文件写失败：不传 token env；--only-mcp 仍过滤掉用户其他服务器
   const failedWork = makeOps({
@@ -512,6 +519,13 @@ test('runAgentChat：Pi 临时扩展与 OMP 工作目录 MCP 配置写入、toke
   assert.deepEqual(degradedOmp, { ok: true, text: 'OMP' })
   assert.deepEqual(failedWork.runLog[0]!.opts.env, { PI_AUTO_QA: '0' })
   assert.ok(failedWork.runLog[0]!.args.includes('--only-mcp=qua'))
+  assert.equal(failedWork.runLog[0]!.opts.input, 'hi')
+  const ompSystemIdx = failedWork.runLog[0]!.args.indexOf('--append-system-prompt')
+  assert.ok(ompSystemIdx >= 0)
+  const ompSystemValue = failedWork.runLog[0]!.args[ompSystemIdx + 1] ?? ''
+  assert.equal(ompSystemValue, failedWork.tempLog.at(-1)!.path, '系统提示走临时文件参数')
+  assert.ok(failedWork.tempLog.at(-1)!.content.includes(AGENT_MCP_UNAVAILABLE_NOTE))
+  assert.equal(failedWork.runLog[0]!.args.join(' ').includes(QUA_TOKEN), false, '降级提示不含 token')
 })
 
 test('Pi/OMP 流解码：text/thinking 增量、最终答案、工具事件、错误与重试恢复、纯文本回退', () => {

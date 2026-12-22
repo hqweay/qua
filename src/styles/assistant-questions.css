@@ -1,114 +1,153 @@
 /*
- * AI 提问卡片（qua_ask_user / 历史只读卡片）：照思源 Agent question 卡片的轻量形态，
- * 只用 --ui-* token，340 窄槽不横溢。状态挂在 [data-status] 上，禁用态由原生 disabled 表达。
+ * AI 提问：输入框上方的内联作答面板（单题呈现、选项/Alt 数字、自填复用 composer），
+ * 以及提交后/历史里的纯文本问答。只用 --ui-* token；窄栏下压缩边距并让长文本换行。
  */
-.batch-questions,
-.batch-msg-questions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
+.batch-question-host {
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 100%;
-  margin: 0 0 var(--ui-gap-2);
+  margin: 0 var(--ui-gap-4) var(--ui-gap-2);
 }
 
-.batch-questions[hidden] {
+.batch-question-host[hidden] {
   display: none;
 }
 
-.batch-question-card {
+.ai-batch[data-view='tab'] .batch-question-host {
+  width: min(var(--assistant-col-w), calc(100% - var(--ui-gap-5) * 2));
+  margin-inline: auto;
+}
+
+.batch-question-panel {
   display: flex;
   flex-direction: column;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   border: var(--ui-sep) solid var(--ui-border);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-low);
+}
+
+.batch-question-panel[data-collapsed='1'] .batch-question-panel-body {
+  display: none;
 }
 
 .batch-question-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
   min-width: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3) 0;
-  background: transparent;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
-  line-height: var(--ui-lh-tight);
+  padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-3);
 }
 
-.batch-question-head-ico {
-  display: inline-flex;
-  flex: none;
-  color: var(--ui-accent);
+.batch-question-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-1);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  text-align: start;
+  cursor: pointer;
+}
+
+.batch-question-toggle:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
+}
+
+.batch-question-toggle:focus-visible,
+.batch-question-cancel:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 0;
 }
 
 .batch-question-head-title {
-  flex: 1 1 auto;
+  flex: none;
   min-width: 0;
   font-weight: var(--ui-fw-medium);
   overflow-wrap: anywhere;
 }
 
-.batch-question-status {
-  display: inline-flex;
+.batch-question-collapsed-text {
+  flex: 1 1 auto;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.batch-question-collapsed-text[hidden] {
+  display: none;
+}
+
+.batch-question-count {
   flex: none;
-  align-items: center;
-  gap: var(--ui-gap-1);
+  margin-inline-start: auto;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
-  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.batch-question-status[data-status='pending'] {
-  color: var(--ui-accent);
+.batch-question-count[hidden] {
+  display: none;
 }
 
-.batch-question-status[data-status='pending']::before {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent);
-  animation: 1.2s ease-in-out infinite assistant-thinking-pulse;
-}
-
-.batch-question-status[data-status='answered'] {
-  color: var(--ui-ok);
-}
-
-.batch-question-status[data-status='cancelled'],
-.batch-question-status[data-status='expired'] {
+.batch-question-chev {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   color: var(--ui-text-tertiary);
+  transition: transform var(--ui-dur-1) var(--ui-ease-out);
 }
 
-.batch-question-items {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.batch-question-panel[data-collapsed='1'] .batch-question-chev {
+  transform: rotate(-90deg);
 }
 
-.batch-question-item {
+.batch-question-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: calc(var(--ui-btn-h) - var(--ui-gap-1));
+  height: calc(var(--ui-btn-h) - var(--ui-gap-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-1) var(--ui-ease-out),
+    color var(--ui-dur-1) var(--ui-ease-out);
+}
+
+.batch-question-cancel:hover:not(:disabled) {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+
+.batch-question-cancel:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+
+.batch-question-panel-body {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-1);
   min-width: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-3);
-}
-
-.batch-question-item + .batch-question-item {
-  border-top: var(--ui-sep) solid var(--ui-border-subtle);
-}
-
-.batch-question-item-header {
-  color: var(--ui-text);
-  font-size: var(--ui-fs-xs);
-  font-weight: var(--ui-fw-medium);
-  line-height: var(--ui-lh-tight);
-  overflow-wrap: anywhere;
+  padding: var(--ui-gap-1) var(--ui-gap-3) var(--ui-gap-3);
 }
 
 .batch-question-text {
@@ -141,7 +180,7 @@
   transition: background-color var(--ui-dur-1) var(--ui-ease-out);
 }
 
-.batch-question-card[data-status='pending'] .batch-question-option:hover {
+.batch-question-panel[data-status='pending'] .batch-question-option:hover {
   background: var(--ui-bg-hover);
 }
 
@@ -156,14 +195,13 @@
   accent-color: var(--ui-accent);
 }
 
-.batch-question-option input:focus-visible,
-.batch-question-custom:focus-visible,
-.batch-question-submit:focus-visible {
+.batch-question-option input:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 1px;
 }
 
-.batch-question-option:has(input:disabled) {
+.batch-question-panel[data-submitting='1'] .batch-question-option {
+  opacity: var(--ui-soft);
   cursor: default;
 }
 
@@ -196,149 +234,78 @@
   color: var(--ui-text-secondary);
 }
 
+.batch-question-shortcut {
+  flex: none;
+  align-self: flex-start;
+  margin: 1px 0 0;
+  padding: 1px var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-normal);
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+}
+
 .batch-question-multiple-hint {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
   line-height: var(--ui-lh-tight);
 }
 
-.batch-question-custom {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 30px;
-  margin-top: 2px;
-  padding: 4px var(--ui-gap-2);
-  border: var(--ui-sep) solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
-  outline: none;
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  font: inherit;
-  font-size: var(--ui-fs-sm);
-  line-height: var(--ui-lh-normal);
-  transition: border-color var(--ui-dur-1) var(--ui-ease-out);
-}
-
-.batch-question-custom::placeholder {
-  color: var(--ui-text-tertiary);
-}
-
-.batch-question-custom:focus {
-  border-color: var(--ui-accent);
-}
-
-.batch-question-custom:disabled {
-  background: var(--ui-surface-sunken);
-  color: var(--ui-text-secondary);
-  opacity: 1;
-}
-
-.batch-question-answers {
+/* 历史/引导中断记录中的纯文本问答。 */
+.batch-msg-questions,
+.batch-msg-questions-plain {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-1);
   min-width: 0;
-  margin: 0 var(--ui-gap-3) var(--ui-gap-3);
-  padding: var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
+  max-width: 100%;
 }
 
-.batch-question-answers[hidden] {
-  display: none;
-}
-
-.batch-question-answers-head {
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
-  font-weight: var(--ui-fw-medium);
-  line-height: var(--ui-lh-tight);
-}
-
-.batch-question-answer-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-1) var(--ui-gap-2);
-  align-items: baseline;
+.batch-question-plain {
   min-width: 0;
-  font-size: var(--ui-fs-xs);
-  line-height: var(--ui-lh-normal);
-}
-
-.batch-question-answer-q {
-  flex: none;
   color: var(--ui-text-secondary);
-}
-
-.batch-question-answer-v {
-  min-width: 0;
-  color: var(--ui-text);
-  overflow-wrap: anywhere;
-}
-
-.batch-question-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-  border-top: var(--ui-sep) solid var(--ui-border-subtle);
-}
-
-.batch-question-foot[hidden] {
-  display: none;
-}
-
-.batch-question-detail {
-  flex: 1 1 120px;
-  min-width: 0;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
-  line-height: var(--ui-lh-normal);
-  overflow-wrap: anywhere;
-}
-
-.batch-question-detail[hidden] {
-  display: none;
-}
-
-/* 思源式文本主按钮：轻量、无实底，不再用大块紫色填充压住整张卡 */
-.batch-question-submit {
-  flex: none;
-  min-height: 28px;
-  padding: 0 var(--ui-gap-3);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-accent);
-  font: inherit;
   font-size: var(--ui-fs-xs);
-  font-weight: var(--ui-fw-medium);
-  line-height: var(--ui-lh-tight);
-  cursor: pointer;
-  transition:
-    background-color var(--ui-dur-1) var(--ui-ease-out),
-    color var(--ui-dur-1) var(--ui-ease-out);
+  line-height: var(--ui-lh-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.batch-question-submit:hover:not(:disabled) {
-  background: var(--ui-accent-soft);
+.batch-live-question-answers {
+  display: contents;
 }
 
-.batch-question-submit:disabled {
-  color: var(--ui-text-tertiary);
-  cursor: default;
+.ai-batch .batch-msg-question-answer .batch-user-bubble {
+  max-width: min(92%, 48rem);
 }
 
-.batch-question-submit[hidden] {
-  display: none;
+@container assistant-main (width < 460px) {
+  .batch-question-head {
+    padding-inline-start: var(--ui-gap-2);
+  }
+
+  .batch-question-panel-body {
+    padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-2);
+  }
+
+  .batch-question-option {
+    gap: var(--ui-gap-1);
+    padding-inline: var(--ui-gap-1);
+  }
+}
+
+@container assistant-main (width < 340px) {
+  .batch-question-shortcut {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .batch-question-status[data-status='pending']::before {
-    animation: none;
+  .batch-question-chev {
+    transition: none;
   }
 }

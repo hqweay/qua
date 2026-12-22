@@ -539,7 +539,7 @@ function runLeaf(r: Run, ctx: WriteCtx): MdInline {
   if (r.t === 'ref') {
     const view = ctx.find ? resolveRef(ctx.find, r, 1) : null
     const name = view?.label ?? r.anchor ?? r.label ?? ''
-    const withFlavor = r.flavor === '#' && view?.kind !== 'obj' ? `#${name}` : name
+    const withFlavor = r.flavor === 'tag' || (r.flavor === '#' && view?.kind !== 'obj') ? `#${name}` : name
     return { type: 'text', value: withFlavor }
   }
   if (r.t === 'link') {

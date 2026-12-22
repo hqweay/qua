@@ -9,7 +9,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { processMcpPayload, type McpScope, type McpWebToolkit } from './mcp.ts'
+import { processMcpPayload, type McpDelegationToolkit, type McpScope, type McpWebToolkit } from './mcp.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { apiCommandOpForHttp, apiHttpCommandOps } from '../src/core/api/contract.ts'
 import { MAX_IMAGE_BYTES } from '../src/core/infra/assets.ts'
@@ -36,8 +36,10 @@ export interface ApiServerDeps {
   putAsset?: (bytes: Uint8Array, mime: string, name?: string) => Promise<ApiReplyLike | null>
   /** 当前 token（主进程设备态持有；设置面可看/轮换）——全量权限，含 `/v1/invoke` 与 `/mcp` */
   token: () => string
-  /** CLI Agent 单次 run 的临时 MCP token：作用域与该轮的撤销动作 id；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
-  mcpToken?: (token: string) => { scope: McpScope; action?: string; proposal?: boolean } | null
+  /** CLI Agent 单次 run 的临时 MCP token：作用域、该轮撤销动作 id 与受控当轮上下文；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
+  mcpToken?: (token: string) => { scope: McpScope; action?: string; proposal?: boolean; turnContext?: string } | null
+  /** 显式允许委派的助手请求 token 才返回工具桥；全局 token 永不接入 */
+  mcpDelegation?: (token: string) => McpDelegationToolkit | null
   /** 按请求 token 解析网页工具配置（单次 CLI run token 用 run 时配置；全局 token 用设备当前配置） */
   webTools?: (token: string | undefined) => McpWebToolkit | null
   /** 交互提问：按请求 token 找绑定的 Qua chat 窗口；全局 token/无窗口返回 unavailable（mcp 折成 renderer-unavailable） */
@@ -215,6 +217,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     let mcpScope: McpScope = 'write'
     let mcpAction: string | undefined
     let mcpProposal = false
+    let mcpTurnContext: string | undefined
     if (globalToken) {
       mcpScope = 'write'
     } else if (isMcp && bearer) {
@@ -227,6 +230,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       mcpScope = info.scope
       mcpAction = typeof info.action === 'string' && info.action !== '' ? info.action : undefined
       mcpProposal = info.proposal === true
+      mcpTurnContext = typeof info.turnContext === 'string' && info.turnContext !== '' ? info.turnContext : undefined
     } else {
       audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
       sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
@@ -317,12 +321,16 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       try {
         // 只有全局设备 token（外部 /mcp 客户端）能拿到网页工具；CLI Agent 的 per-run token 一律隐藏并拒绝
         const web = globalToken ? deps.webTools?.(bearer) ?? null : null
+        // 委派工具只给显式允许的助手请求 token；全局设备 token 永不接入
+        const delegation = !globalToken && bearer ? deps.mcpDelegation?.(bearer) ?? null : null
         result = await processMcpPayload(envelope, {
           forward: deps.forward,
           scope: mcpScope,
           ...(mcpAction !== undefined ? { undoAction: mcpAction } : {}),
           ...(mcpProposal ? { proposal: true } : {}),
+          ...(mcpTurnContext !== undefined ? { turnContext: mcpTurnContext } : {}),
           allowWeb: globalToken,
+          ...(delegation ? { delegation } : {}),
           ...(deps.askMcpQuestion
             ? { askUser: (request: AiQuestionRequest) => Promise.resolve(deps.askMcpQuestion!(bearer, request)) }
             : {}),

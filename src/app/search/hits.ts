@@ -130,6 +130,13 @@ export function describeHit(
       if (shown.length > 0) contextParts.push(shown.map((name) => `#${name}`).join(' '))
       continue
     }
+    if (m.source === 'prop') {
+      // 属性源把属性名与可读值并成一行；命中行只附含未解释词的那几段，避免把属性名重复成噪声
+      const tokens = m.text.trim().split(/\s+/)
+      const matched = tokens.filter((tok) => unexplained.some((t) => termMatchesText(tok, t)))
+      if (matched.length > 0) contextParts.push(matched.join(' '))
+      continue
+    }
     if (m.text.trim() !== '') contextParts.push(m.text.trim())
   }
   /** 相邻同标态片段并成一段：分来源打的标在行上仍读作一句 */

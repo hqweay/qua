@@ -53,7 +53,7 @@ process.on('exit', () => {
 
 /* ------------------------------------------------------------ 夹具 */
 
-const refRun = (to: string, label: string, flavor?: '#') => ({
+const refRun = (to: string, label: string, flavor?: '#' | 'tag' | 'obj') => ({
   id: uuidv7Hex(),
   t: 'ref' as const,
   to,
@@ -167,6 +167,17 @@ test('tag：行内 #名 的提及也进 tag 行（不写 _tags）；改名跟着
   await h.commit(h.kb.tx((tx) => tx.setAliases(tag.id, ['待办'])).ops)
   assert.ok(hitsOf(h.db, '待办').includes(`${member.id}|tag`), '改名后行内提及的标签行跟着新名')
   assert.ok(!hitsOf(h.db, '任务').includes(`${member.id}|tag`), '旧名不再经这一块命中')
+})
+
+test('tag/link：显式 flavor:obj 胶囊进 link 行，不当标签提及', async () => {
+  const h = harness()
+  const target = mkBlock('实例一')
+  const holder = mkBlock('')
+  h.store.blocks.push(target, holder)
+
+  await h.commit(h.kb.tx((tx) => tx.patch(holder.id, (b) => { b.content = [refRun(target.id, '实例一', 'obj')] })).ops)
+  assert.ok(hitsOf(h.db, '实例一').includes(`${holder.id}|link`), '显式实例胶囊按引用名进 link 行')
+  assert.ok(!hitsOf(h.db, '实例一').includes(`${holder.id}|tag`), '显式实例胶囊不是标签提及')
 })
 
 test('prop：写字符串值与选项值 ⇒ 可搜；清值 ⇒ 不可搜（选项值索引选项名，不是 id）', async () => {

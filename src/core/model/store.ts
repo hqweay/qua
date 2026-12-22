@@ -16,12 +16,12 @@
  */
 import { UndoStack, type DeviceUndoStep, type UndoKind } from './undo.ts'
 import type { Block } from './model.ts'
-import { ALIASES_PROP, DELETED_AT_PROP, isDeleted } from './model.ts'
+import { ALIASES_PROP, DELETED_AT_PROP, isDeleted, primaryAliasOf } from './model.ts'
 import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '../relations/relations.ts'
 import type { Sel } from './selection.ts'
-import { applyOps as patchIndex, blockIdByAlias, cloneIndex, indexInsertedSubtrees, lookupBlock, rebuild, type Index } from '../infra/index-port.ts'
-import { normalizeAlias } from '../identity/alias.ts'
-import { journalDate, journalDateRefsOf, journalFeedEntriesOf, journalHasContent, type JournalFeedEntry } from '../identity/journal.ts'
+import { applyOps as patchIndex, blockIdByAlias, cloneIndex, indexInsertedSubtrees, lookupBlock, rebuild, relationsTo, type Index } from '../infra/index-port.ts'
+import { aliasLeaf, normalizeAlias } from '../identity/alias.ts'
+import { isJournal, journalDate, journalDateRefsOf, journalFeedEntriesOf, journalHasContent, type JournalFeedEntry } from '../identity/journal.ts'
 import { applyOps } from '../kb/diff.ts'
 import type { UndoCapture } from '../kb/scoped.ts'
 import { scopedOps } from '../kb/scoped.ts'
@@ -146,6 +146,66 @@ export interface RelationDelta {
   sources: readonly string[]
   /** 关系表被整体重算：任何缓存的全库引用计数都不可信 */
   reset: boolean
+  /** 显示名/呈现可能变了的块（改名、属性、存在性，或无别名块的正文） */
+  labelTargets?: readonly string[]
+  /** 显示名依赖 labelTargets 的已装载源块（引用、行内标签、实例、块标签、摘录、属性/露面） */
+  labelSources?: readonly string[]
+}
+
+/** 在行上显示目标名字的关系边（只走已装载索引的入向表，不扫全库） */
+const LABEL_EDGE_KINDS = new Set<RelationEdge['kind']>([
+  'inline',
+  'tagMention',
+  'tag',
+  'cites',
+  'property',
+  'embed',
+  'annotates',
+  'belongsTo',
+])
+
+/** 这块的显示名是否由正文派生（有主名叶子或日记日期就不是） */
+function labelDerivesFromContent(b: Block | undefined): boolean {
+  if (!b) return true
+  if (isJournal(b)) return false
+  return aliasLeaf(primaryAliasOf(b)) === ''
+}
+
+function collectSubtreeIds(root: Block | undefined, out: Set<string>): void {
+  if (!root) return
+  walkSubtree(root, (b) => {
+    out.add(b.id)
+  })
+}
+
+/**
+ * 沿现有入向关系边收集依赖 labelTargets 显示名的已装载源块（最多两跳，匹配 summaryText 的默认预算）。
+ * 只读索引表：无入边时 O(1)，打字改有主名块的正文时 labelTargets 为空。
+ */
+function labelSourceIdsOf(index: Index, labelTargets: readonly string[]): string[] {
+  if (labelTargets.length === 0) return []
+  const sources = new Set<string>()
+  const queued = new Set<string>(labelTargets)
+  let frontier: Array<{ id: string; depth: number }> = labelTargets.map((id) => ({ id, depth: 0 }))
+  while (frontier.length > 0) {
+    const next: Array<{ id: string; depth: number }> = []
+    for (const item of frontier) {
+      for (const e of relationsTo(index, item.id)) {
+        if (!LABEL_EDGE_KINDS.has(e.kind)) continue
+        if (e.from === item.id) continue
+        sources.add(e.from)
+        if (item.depth === 0 && !queued.has(e.from)) {
+          const fromBlock = index.blocks.get(e.from)
+          if (fromBlock && labelDerivesFromContent(fromBlock)) {
+            queued.add(e.from)
+            next.push({ id: e.from, depth: 1 })
+          }
+        }
+      }
+    }
+    frontier = next
+  }
+  return [...sources]
 }
 
 export type StoreSubscriber = (
@@ -384,6 +444,20 @@ export class BlockStore {
     this.throughRefsLoader = fn
   }
 
+  /** 索引重建后清「穷尽」登记：下一次渲染按新表重新补装，不把旧子集继续当齐 */
+  resetDerivedLoads(): void {
+    if (
+      this.refsSettledIds.size === 0 &&
+      this.derivedSettledIds.size === 0 &&
+      this.throughRefsSettledIds.size === 0
+    ) {
+      return
+    }
+    this.refsSettledIds.clear()
+    this.derivedSettledIds.clear()
+    this.throughRefsSettledIds.clear()
+  }
+
   kickThroughRefsLoad(id: string): void {
     this.throughRefsLoader?.(id)
   }
@@ -520,10 +594,34 @@ export class BlockStore {
     const sources = ops.length > 0 ? relationSourceIdsOf(index, ops) : new Set<string>()
     const before = new Map<string, readonly RelationEdge[] | undefined>()
     for (const id of sources) before.set(id, index.outgoing.get(id))
+    /** 删除/恢复/清除只在根上发一条 exist；显示名解析看得到整棵子树的退场/回场 ⇒ 改前先把子树 id 收好 */
+    const existLabelIds = new Set<string>()
+    for (const op of ops) {
+      if (op.e !== 'block' || op.op !== 'exist') continue
+      existLabelIds.add(op.id)
+      collectSubtreeIds(index.all.get(op.id), existLabelIds)
+    }
     const resetBefore = index.relationsResetRevision
     patchIndex(index, ops, this.blocks)
-    const relations =
+    const baseRelations =
       ops.length > 0 ? relationDeltaOf(index, sources, before, index.relationsResetRevision !== resetBefore) : undefined
+    const labelTargets = new Set<string>(existLabelIds)
+    for (const op of ops) {
+      if (op.e === 'prop') {
+        // 属性低频（非打字）：任何一格都可能改显示名/身份色/图标/类型兜底或状态图标
+        labelTargets.add(op.block)
+        continue
+      }
+      if (op.e !== 'block' || op.op !== 'upsert' || op.value.content === undefined) continue
+      const b = index.blocks.get(op.id) ?? index.all.get(op.id)
+      if (labelDerivesFromContent(b)) labelTargets.add(op.id)
+    }
+    const targetIds = [...labelTargets]
+    const relations: RelationDelta | undefined = baseRelations
+      ? targetIds.length > 0
+        ? { ...baseRelations, labelTargets: targetIds, labelSources: labelSourceIdsOf(index, targetIds) }
+        : baseRelations
+      : undefined
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
     this.syncAliasFacts(ops)
     this.syncCatalogJournals(ids, ops)

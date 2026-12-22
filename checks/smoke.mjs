@@ -4388,7 +4388,7 @@ await check(
 
 /* ------------------------------------------------- ：块标 / 折叠 / 导轨 */
 
-await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋三角常驻', async () => {
+await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋箭头悬浮显形', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   const r = await page.evaluate(() => {
@@ -4414,12 +4414,12 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
     ['bullet', 'handle', 'marker'].every((c) => r.markerClasses.split(' ').includes(c)),
     `块标应带 bullet+handle+marker 契约 class：${r.markerClasses}`,
   )
-  assert(r.markerW === '20px', `块标槽应收到 20px（D4），实际 ${r.markerW}`)
+  assert(r.markerW === '18px', `块标盒应收到 18px（槽 20 留 2px 给折叠钮命中区），实际 ${r.markerW}`)
   // D2：三角绝对定位、不占位；静止态不可见
   assert(r.foldPosition === 'absolute', `三角应绝对定位不占位（D2），实际 ${r.foldPosition}`)
   assert(Number(r.foldOpacity) < 0.05, `静止态三角应不可见（D2），实际 opacity=${r.foldOpacity}`)
   assert(Number(r.gripOpacity) < 0.05, `静止态抓手应不可见（hover 才换 grip），实际 opacity=${r.gripOpacity}`)
-  assert(r.bulletSize === '5px' && r.caretSize === '11px', `token 取值应对齐设计稿（5px / 11px）：${r.bulletSize}/${r.caretSize}`)
+  assert(r.bulletSize === '5px' && r.caretSize === '10px', `token 取值应对齐设计稿（5px / 10px）：${r.bulletSize}/${r.caretSize}`)
 
   // R2：**既无子块也无身体**的行不生成 `.fold` 节点（不是 visibility:hidden）。
   //
@@ -4470,9 +4470,11 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
     `露面行不画行头按钮（它的 .tx 是 display:none，挂上去会被挤到块标右边）：${foldOnLeaf.embedWithActs}/${foldOnLeaf.embedCount}`,
   )
 
-  // 折叠态：**块标浮起一块淡底盘 ＋ 三角常驻**（折叠态不能只靠悬停件自明）
+  // 折叠态：块标浮起淡底盘；折叠箭头也只在悬浮行/热区或键盘焦点时才显形
   // ⚠️ 用「第一颗左侧三角」而不是「第一行的三角」：左侧三角现在只属于有子块的行。
   await page.locator('#editor .fold').first().click({ force: true })
+  await page.mouse.move(10, 600)
+  await page.waitForTimeout(220)
   const collapsed = await page.evaluate(() => {
     const blk = document.querySelector('#editor .blk[data-collapsed="1"]')
     const marker = blk.querySelector('.marker')
@@ -4494,7 +4496,7 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
     collapsed.haloBg !== 'rgba(0, 0, 0, 0)' && collapsed.haloBg !== 'transparent',
     `底盘要有底色，实际 ${collapsed.haloBg}`,
   )
-  assert(collapsed.foldOpacity > 0.4, `折叠态三角应常驻（静息态的可展开提示），实际 opacity=${collapsed.foldOpacity}`)
+  assert(collapsed.foldOpacity < 0.05, `折叠箭头静息也应隐藏（悬浮才显形），实际 opacity=${collapsed.foldOpacity}`)
 
   /*
    * 悬停折叠块：**点让位给抓手**，底盘留着。
@@ -4504,20 +4506,23 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
   await page.locator('#editor .blk[data-collapsed="1"] .marker').first().hover()
   await page.waitForTimeout(220) // 让 120ms 的淡入淡出走完
   const hovered = await page.evaluate(() => {
-    const marker = document.querySelector('#editor .blk[data-collapsed="1"] .marker')
+    const blk = document.querySelector('#editor .blk[data-collapsed="1"]')
+    const marker = blk.querySelector('.marker')
     const num = (v) => Number.parseFloat(v) || 0
     return {
       halo: num(getComputedStyle(marker, '::after').opacity),
       dot: num(getComputedStyle(marker, '::before').opacity),
       grip: num(getComputedStyle(marker.querySelector('.grip')).opacity),
+      fold: num(getComputedStyle(blk.querySelector('.fold')).opacity),
     }
   })
   assert(hovered.halo > 0.9, `悬停时底盘应保持（它不与抓手抢像素），实际 opacity=${hovered.halo}`)
   assert(hovered.dot < 0.05, `悬停时那颗点要退场（它与抓手同中心，会变成重影），实际 opacity=${hovered.dot}`)
   assert(hovered.grip > 0.5, `悬停折叠块时应露出抓手（一个悬停语言），实际 opacity=${hovered.grip}`)
+  assert(hovered.fold > 0.4, `悬停折叠块时折叠箭头应显形，实际 opacity=${hovered.fold}`)
 
   await ctx.close()
-  return `marker=${r.markerClasses}（${r.markerW}）｜三角 absolute/opacity ${r.foldOpacity}｜无子块不生成 .fold（${foldOnLeaf.leafCount} 行）｜折叠态底盘 ${collapsed.haloW}px/${collapsed.haloBg}＋三角常驻 ${collapsed.foldOpacity}｜悬停让位 点${hovered.dot}→抓手${hovered.grip}（底盘 ${hovered.halo}）`
+  return `marker=${r.markerClasses}（${r.markerW}）｜三角 absolute/opacity ${r.foldOpacity}｜无子块不生成 .fold（${foldOnLeaf.leafCount} 行）｜折叠态底盘 ${collapsed.haloW}px/${collapsed.haloBg}＋箭头悬浮 ${hovered.fold}｜悬停让位 点${hovered.dot}→抓手${hovered.grip}（底盘 ${hovered.halo}）`
 })
 
 await check('T24 可点导轨：深度 d 行有 d 段、点第 k 段折该祖先的直接子块（不折自己）、再点展开', async () => {
@@ -5580,7 +5585,7 @@ await check('T11 主题三档 = 真 token 切换（DOM 形状不变；皮肤已�
   assert(light.theme === 'light' && dark.theme === 'dark' && dark.bg !== light.bg, '亮/暗没生效')
   // 首版取值：缩进 24、块标槽 20
   assert(a.indent === '24px', `缩进应是 24px（设计稿取值），实际 ${a.indent}`)
-  assert(a.markerW === '20px', `块标槽应是 20px（D4 合并后），实际 ${a.markerW}`)
+  assert(a.markerW === '18px', `块标盒应是 18px（槽 20 同源），实际 ${a.markerW}`)
 
   // ——三档里的「跟随系统」的缺口）：**不做 JS 切类**，颜色由 CSS 的
   //    `prefers-color-scheme` ＋ `light-dark()` 决定。用 Playwright 真改媒体查询（真 Chrome）断言：
@@ -8279,7 +8284,7 @@ await check('T17 今日 journal：冷启动落在它、一天一个（幂等）�
   return `冷启动在 ${boot.date}（首行占位「${boot.title}」）；回今日 ×3 块数恒 ${n0}；翻日 ${boot.date}→${prev.date}→${back.date}`
 })
 
-await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/块尾同级）、段尾＋建子块、点空白不建块、只读行不落光标、折叠图标贴自己的块标', async () => {
+await check('T26 Enter 分支（段中拆/空块反缩进/块尾子块/块尾同级）、段尾＋建子块、点空白不建块、只读行不落光标、折叠图标贴自己的块标', async () => {
   // ④ 要「最后一行下方的空白」是**真空白**：内容高度一旦顶满视口就没有可点的地方。
   // 给高一点的视口（与产品行为无关，只为让这条几何前置成立）。
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1600 } })
@@ -8333,8 +8338,8 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   const after = t2.find((r) => r.text === '叶子后')
   assert(after && after.depth === leafDepth, `无子块时块尾 Enter 应建**同级**：叶 ${leafDepth}，新块 ${after?.depth}`)
 
-  // ⑤ 块中 Enter ⇒ **同级拆**：
-  //    左半进**上方新块**；原块保 id/右半/子树；光标留原块 0 位
+  // ⑤ 段中 Enter ⇒ 左半留原块（id/子树/折叠不动），右半进新块；
+  //    原块展开且有活子块 ⇒ 新块是**首个子块**；光标落新块 0 位
   const splitCase = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const rootId = ed.doc.roots[0].id
@@ -8342,7 +8347,7 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
     const sid = ed.insert.insertBlockAfter(base.id, '甲乙丙')
     const kid = ed.insert.insertBlockAfter(sid, '子')
     ed.struct.indent(kid)
-    return { sid }
+    return { sid, kid }
   })
   const sidDepth = await page.evaluate(
     (id) => Number(document.querySelector(`.blk[data-block-id="${id}"]`).dataset.depth),
@@ -8350,20 +8355,37 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   )
   await page.evaluate((id) => window.__qua.focusBlock(id, 1), splitCase.sid)
   await page.keyboard.press('Enter')
-  const t4 = await rows()
-  const keptRow = await page.evaluate((id) => {
-    const b = window.__qua.blocks().find((x) => x.id === id)
-    return { text: b.text, kids: b.children, sel: window.__qua.snapshot().selection }
+  const mid = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const plain = (b) => b.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
+    const b = ed.store.find(id)
+    const sel = window.__qua.snapshot().selection
+    const selNode = sel?.aBlock ? ed.store.find(sel.aBlock) : null
+    const selEl = sel?.aBlock ? document.querySelector(`.blk[data-block-id="${sel.aBlock}"]`) : null
+    return {
+      text: plain(b),
+      childIds: b.children.map((k) => k.id),
+      firstKidText: b.children[0] ? plain(b.children[0]) : null,
+      sel,
+      selText: selNode ? plain(selNode) : null,
+      selDepth: selEl ? Number(selEl.dataset.depth) : -1,
+    }
   }, splitCase.sid)
-  assert(keptRow.text === '乙丙', `块中 Enter 应让原块保留右半：${JSON.stringify(keptRow.text)}`)
-  assert(keptRow.kids === 1, `子树应留在原块：本地块数 ${keptRow.kids}`)
-  const leftRow = t4.find((r) => r.text === '甲')
-  assert(leftRow, `左半应在新块：${JSON.stringify(t4.map((r) => r.text))}`)
-  assert(leftRow.depth === sidDepth, `新块应与原块**同级**：原 ${sidDepth}，新 ${leftRow.depth}`)
-  assert(keptRow.sel.aBlock === splitCase.sid && keptRow.sel.aOff === 0, `光标应留在原块 0 位：${JSON.stringify(keptRow.sel)}`)
+  assert(mid.text === '甲', `段中 Enter 应让原块保留左半：${JSON.stringify(mid.text)}`)
+  assert(mid.childIds.length === 2, `原块子树保留且新块为首个子块：${JSON.stringify(mid.childIds)}`)
+  assert(mid.childIds[1] === splitCase.kid, `既有子块应保留在原块：${JSON.stringify(mid.childIds)}`)
+  assert(mid.firstKidText === '乙丙', `右半应进首个子块：${JSON.stringify(mid.firstKidText)}`)
+  assert(mid.sel && mid.sel.aBlock === mid.childIds[0] && mid.sel.aOff === 0, `光标应落在新块 0 位：${JSON.stringify(mid.sel)}`)
+  assert(mid.selDepth === sidDepth + 1, `新块应是原块的首个子块：原 ${sidDepth}，新 ${mid.selDepth}`)
   await page.keyboard.type('X')
-  const keptText = await page.evaluate((id) => window.__qua.blocks().find((b) => b.id === id).text, splitCase.sid)
-  assert(keptText === 'X乙丙', `打字应落回原块（不是新块）：${JSON.stringify(keptText)}`)
+  const midText = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const plain = (b) => b.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
+    const b = ed.store.find(id)
+    return { left: plain(b), firstKid: plain(b.children[0]) }
+  }, splitCase.sid)
+  assert(midText.firstKid === 'X乙丙', `打字应落在新块开头：${JSON.stringify(midText)}`)
+  assert(midText.left === '甲', `原块左半应保持不动：${JSON.stringify(midText)}`)
 
   // ⑥ 空块（缩进 ≥ 2 层）Enter ⇒ **反缩进**（退化成反缩进，不建新块）：
   //    不建块，只升一层；到顶层后再 Enter 才建同级
@@ -8696,10 +8718,14 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   }
   const read = () =>
     page.evaluate((id) => {
-      const b = window.__qua.blocks().find((x) => x.id === id)
+      const all = window.__qua.blocks()
+      const b = all.find((x) => x.id === id)
+      const i = all.findIndex((x) => x.id === id)
+      const next = i >= 0 ? all[i + 1] : null
       return {
         text: b?.text,
-        rows: window.__qua.blocks().map((r) => r.text),
+        rows: all.map((r) => r.text),
+        next: next ? { id: next.id, text: next.text } : null,
         sel: window.__qua.snapshot().selection,
         n: window.__qua.snapshot().totalBlocks,
       }
@@ -8709,10 +8735,10 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   await select(2, 'ArrowRight', 4)
   await page.keyboard.press('Enter')
   const fwd = await read()
-  assert(fwd.text === 'ghij', `原块应保选区之后的右半：${JSON.stringify(fwd.text)}`)
-  assert(fwd.rows.includes('ab'), `选区之前的左半应在上方新块：${JSON.stringify(fwd.rows)}`)
+  assert(fwd.text === 'ab', `原块应保留选区之前的左半：${JSON.stringify(fwd.text)}`)
+  assert(fwd.next?.text === 'ghij', `选区之后的右半应进下一同级新块：${JSON.stringify(fwd.next)}`)
   assert(!fwd.rows.some((t) => t.includes('cdef')), `选区文本应被删除：${JSON.stringify(fwd.rows)}`)
-  assert(fwd.sel.aBlock === id && fwd.sel.aOff === 0, `光标应在原块 0 位：${JSON.stringify(fwd.sel)}`)
+  assert(fwd.sel.aBlock === fwd.next?.id && fwd.sel.aOff === 0, `光标应落在新块 0 位：${JSON.stringify(fwd.sel)}`)
   assert(fwd.n === n0 + 1, `应只多一块：${n0} → ${fwd.n}`)
 
   // ② 一次撤销复原（删除 + 拆分是一笔）
@@ -8724,11 +8750,11 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   await select(6, 'ArrowLeft', 4)
   await page.keyboard.press('Enter')
   const bwd = await read()
-  assert(bwd.text === 'ghij' && bwd.rows.includes('ab'), `反向选区结果应一致：${JSON.stringify(bwd)}`)
+  assert(bwd.text === 'ab' && bwd.next?.text === 'ghij', `反向选区结果应一致：${JSON.stringify(bwd)}`)
   assert(!bwd.rows.some((t) => t.includes('cdef')), `反向选区文本也应删除：${JSON.stringify(bwd.rows)}`)
 
   await ctx.close()
-  return `正向/反向选 cdef + Enter ⇒ ab / ghij；一次撤销复原`
+  return `正向/反向选 cdef + Enter ⇒ ab（原块）/ ghij（下一同级新块）；光标新块；一次撤销复原`
 })
 
 await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块菜单删除 + 一次撤销', async () => {
@@ -13158,7 +13184,7 @@ await check(
 )
 
 await check(
-  'T66 块中 Enter（split 支）走一笔事务：恰好 2 条 op（左半 upsert{parent,index} ＋ 原块 upsert{content}），一次撤销回得去',
+  'T66 段中 Enter（split 支）走一笔事务：恰好 2 条 op（原块 upsert{content} 左半 ＋ 新块 upsert{parent,index} 右半），一次撤销回得去',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -13195,6 +13221,7 @@ await check(
             !x.children.length &&
             !(x.props?._tags?.length) &&
             parentOf(x.id) !== null &&
+            !(x.annos?.length) &&
             !marks.some((m) => m.blockId === x.id) &&
             !atoms.some((a) => a.blockId === x.id),
         )
@@ -13212,11 +13239,6 @@ await check(
         text: b ? plain(b) : '',
         parentId: parent?.id ?? '',
         index: parent ? parent.children.findIndex((k) => k.id === b.id) : -1,
-        // 原块的前兄弟 id（op 记的是它，不是下标）
-        prevId: (() => {
-          const i = parent ? parent.children.findIndex((k) => k.id === b.id) : -1
-          return i <= 0 ? null : (parent.children[i - 1]?.id ?? null)
-        })(),
         before,
       }
     })
@@ -13224,7 +13246,7 @@ await check(
     assert(target.parentId !== '' && target.index >= 0, `前置：应能读出它的父块与下标：${JSON.stringify(target)}`)
     await page.waitForTimeout(120)
 
-    // 光标落在块中（offset 2 ⇒ 无同块选区 ⇒ 走 `split` 支，不是 forcedSplit）
+    // 光标落在块中（offset 2 ⇒ 无同块选区 ⇒ 走拆分支，不是 forcedSplit）
     await page.evaluate((id) => window.__qua.focusBlock(id, 2), target.id)
     await page.keyboard.press('Enter')
     await page.waitForTimeout(200)
@@ -13266,37 +13288,49 @@ await check(
 
     const textOps = after.ops.filter((o) => o.e === 'block' && o.op === 'upsert' && o.text !== undefined && o.parent === undefined)
     const structOps = after.ops.filter((o) => o.e === 'block' && o.op === 'upsert' && o.parent !== undefined)
-    assert(after.ops.length === 2, `块中 Enter 只该产 2 条 op（内容一半 ＋ 结构一块）：${JSON.stringify(after.ops)}`)
+    assert(after.ops.length === 2, `段中 Enter 只该产 2 条 op（内容一半 ＋ 结构一块）：${JSON.stringify(after.ops)}`)
     assert(textOps.length === 1, `应恰有 1 条 upsert{content}：${JSON.stringify(after.ops)}`)
     assert(textOps[0].id === target.id, `内容那一条应指向原块（它保 id）：${JSON.stringify(textOps[0])}`)
     assert(
-      textOps[0].text === target.text.slice(2),
-      `原块应只留右半：期望「${target.text.slice(2)}」，实际「${textOps[0].text}」`,
+      textOps[0].text === target.text.slice(0, 2),
+      `原块应只留左半：期望「${target.text.slice(0, 2)}」，实际「${textOps[0].text}」`,
     )
     assert(structOps.length === 1, `应恰有 1 条 upsert{parent,index}：${JSON.stringify(after.ops)}`)
-    assert(structOps[0].id !== target.id, '结构那一条应指向左半新块')
+    assert(structOps[0].id !== target.id, '结构那一条应指向右半新块')
     assert(
       structOps[0].parent === target.parentId,
-      `左半的父应是「${target.parentId}」，实际「${structOps[0].parent}」`,
+      `右半新块的父应是「${target.parentId}」，实际「${structOps[0].parent}」`,
     )
     assert(
-      structOps[0].prev === target.prevId,
-      `左半的前兄弟应是原块前面那一块：实际 ${JSON.stringify(structOps[0].prev)}`,
+      structOps[0].prev === target.id,
+      `右半新块的前兄弟应是原块：实际 ${JSON.stringify(structOps[0].prev)}`,
+    )
+    assert(
+      structOps[0].text === target.text.slice(2),
+      `右半新块的正文应是「${target.text.slice(2)}」：${JSON.stringify(structOps[0])}`,
     )
 
-    // 模型：原块 = 右半；新块 = 左半；新块在原位上方
-    assert(after.text === target.text.slice(2), `模型里原块应是右半：${JSON.stringify(after.text)}`)
+    // 模型：原块 = 左半（保留原位）；新块 = 右半（紧跟在原块之后的同级位）
+    assert(after.text === target.text.slice(0, 2), `模型里原块应是左半：${JSON.stringify(after.text)}`)
     assert(
-      after.kids[target.index]?.id === structOps[0].id,
-      `左半新块应占原块的位置：${JSON.stringify(after.kids)}`,
+      after.kids[target.index]?.id === target.id,
+      `原块应留在原位：${JSON.stringify(after.kids)}`,
     )
     assert(
       after.kids[target.index]?.text === target.text.slice(0, 2),
-      `左半新块的正文应是「${target.text.slice(0, 2)}」：${JSON.stringify(after.kids)}`,
+      `原块正文应是左半「${target.text.slice(0, 2)}」：${JSON.stringify(after.kids)}`,
+    )
+    assert(
+      after.kids[target.index + 1]?.id === structOps[0].id,
+      `右半新块应紧跟原块之后的同级位：${JSON.stringify(after.kids)}`,
+    )
+    assert(
+      after.kids[target.index + 1]?.text === target.text.slice(2),
+      `右半新块的正文应是「${target.text.slice(2)}」：${JSON.stringify(after.kids)}`,
     )
     assert(after.total === target.before + 1, `块数应 +1：${target.before} → ${after.total}`)
     assert(
-      after.rows.some((r) => r.id === structOps[0].id && r.text === target.text.slice(0, 2)),
+      after.rows.some((r) => r.id === structOps[0].id && r.text === target.text.slice(2)),
       `装载窗口（doc）里应看得见新块：${JSON.stringify(after.rows)}`,
     )
     assert(after.domText.includes(target.text.slice(0, 2)), `DOM 应重渲染出左半：${JSON.stringify(after.domText.slice(0, 6))}`)
@@ -13312,7 +13346,7 @@ await check(
       const walk = (list) => {
         for (const b of list) {
           total++
-          if (b.id === t.leftId) gone = false
+          if (b.id === t.newId) gone = false
           walk(b.children)
         }
       }
@@ -13320,13 +13354,13 @@ await check(
       const live = ed.store.find(t.id)
       const plain = (b) => (b ? b.content.filter((r) => r.t === 'text').map((r) => r.v).join('') : null)
       return { text: plain(live), gone, total }
-    }, { id: target.id, leftId: structOps[0].id })
+    }, { id: target.id, newId: structOps[0].id })
     assert(back.text === target.text, `一次撤销应回到整块原文「${target.text}」：${JSON.stringify(back)}`)
-    assert(back.gone, '一次撤销后左半新块应不在模型里')
+    assert(back.gone, '一次撤销后右半新块应不在模型里')
     assert(back.total === target.before, `一次撤销块数应回原样：${target.before}，实际 ${back.total}`)
 
     await ctx.close()
-    return `块中 Enter ⇒ ops=[upsert{parent,index}, upsert{text}]（2 条）；原块=右半、左半占原位；⌘Z 回原样`
+    return `段中 Enter ⇒ ops=[upsert{text}, upsert{parent,index}]（2 条）；原块=左半，右半成下一同级新块；⌘Z 回原样`
   },
 )
 
@@ -14288,7 +14322,7 @@ await check(
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
-    /** 挑一个非根、正文 ≥ 8 字、无锚点的内容块（选区删除会动锚点，先避开） */
+    /** 挑一个非根、正文 ≥ 8 字、无锚点、无子块的内容块（选区删除会动锚点，先避开；无子块保新块落在下一同级） */
     const pick = await page.evaluate(() => {
       const ed = window.__qua.__editor
       const marks = window.__qua.marks()
@@ -14306,6 +14340,7 @@ await check(
         const b = r.block
         if (!r.parentId || plain(b).length < 8) continue
         if (b.props?._lists?.length || b.props?._aliases?.length) continue
+        if (b.children.length || b.annos?.length) continue
         if (marks.some((m) => m.blockId === b.id) || atoms.some((a) => a.blockId === b.id)) continue
         return { id: b.id, parentId: r.parentId, text: plain(b), kidsBefore: 0 }
       }
@@ -14331,6 +14366,7 @@ await check(
       const r = ed.store.find(t.id)
       const parent = ed.store.find(t.parentId)
       const i = parent?.children.findIndex((b) => b.id === t.id) ?? -1
+      const next = i >= 0 ? parent?.children[i + 1] : null
       return {
         ops: window.__qua.lastOps().map((o) => ({
           e: o.e,
@@ -14343,7 +14379,7 @@ await check(
           prev: o.value?.prev,
         })),
         text: plain(r),
-        sibling: i > 0 ? plain(parent?.children[i - 1]) : null,
+        next: next ? { id: next.id, text: plain(next) } : null,
         dom: [...document.querySelectorAll('.blk .tx')].map((el) => el.textContent ?? ''),
       }
     }, pick)
@@ -14353,13 +14389,14 @@ await check(
     assert(after.ops.length === 2, `删选区 + 拆应合成 2 条 op（没有单独的删除 op）：${JSON.stringify(after.ops)}`)
     assert(textOps.length === 1 && textOps[0].id === pick.id, `原块应只写一次内容：${JSON.stringify(textOps)}`)
     assert(
-      textOps[0].text === pick.text.slice(4),
-      `原块应保选区之后的右半「${pick.text.slice(4)}」：${JSON.stringify(textOps[0].text)}`,
+      textOps[0].text === pick.text.slice(0, 2),
+      `原块应保选区之前的左半「${pick.text.slice(0, 2)}」：${JSON.stringify(textOps[0].text)}`,
     )
-    assert(insertOps.length === 1, `左半应是一条插入：${JSON.stringify(insertOps)}`)
-    assert(insertOps[0].parent === pick.parentId, '左半应与原块同级')
-    assert(after.text === pick.text.slice(4), '模型里原块应是右半')
-    assert(after.sibling === pick.text.slice(0, 2), `左半应是选区之前那截「${pick.text.slice(0, 2)}」：${JSON.stringify(after.sibling)}`)
+    assert(insertOps.length === 1, `右半应是一条插入：${JSON.stringify(insertOps)}`)
+    assert(insertOps[0].parent === pick.parentId, '右半新块应与原块同级')
+    assert(insertOps[0].prev === pick.id, `右半新块应紧跟原块之后：${JSON.stringify(insertOps[0])}`)
+    assert(after.text === pick.text.slice(0, 2), '模型里原块应是左半')
+    assert(after.next?.id === insertOps[0].id && after.next?.text === pick.text.slice(4), `右半应在下一同级新块「${pick.text.slice(4)}」：${JSON.stringify(after.next)}`)
     assert(after.dom.includes(pick.text.slice(0, 2)), 'DOM 应重画出左半')
     assert(after.dom.includes(pick.text.slice(4)), 'DOM 应重画出右半')
 
@@ -14376,7 +14413,7 @@ await check(
     assert(back.kids === pick.kidsBefore, `块数应复原：${pick.kidsBefore} → ${back.kids}`)
 
     await ctx.close()
-    return `选区 [2,4) + Enter ⇒ ops=[插入左半, 正文右半]（2 条，无单独删除）；⌘Z 回原文`
+    return `选区 [2,4) + Enter ⇒ ops=[正文左半, 插入右半新块]（2 条，无单独删除）；原块留 ab、右半进下一同级；⌘Z 回原文`
   },
 )
 
@@ -17743,18 +17780,12 @@ await check(
 )
 
 await check(
-  'T113 `#` 浮层的实例行：选已有记录 ⇒ 指向那条记录（不新建）；删正文里那枚只摘引用，记录还在',
+  'T113 `#` 只检索标签与页面；`##` 独立检索成员并按原 id 插入实例胶囊引用（不改目标/宿主、不建页、重开胶囊仍在）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
-    /**
-     * 「实例」是**这个标签的一次出现**：同一条记录可以被提及很多次，每次插入的都是一枚
-     * 指向**同一条记录**的 `ref` run。所以这一条要能回答两件事：
-     *   ① 实例行排在标签类之前（有实例时，默认 Enter 是提及那条记录，不是引用类）；
-     *   ② 选实例**不新建**记录/标签，删掉正文里那一枚也**不删记录**（对象库心智）。
-     */
     const target = await page.evaluate(() => {
       const ed = window.__qua.__editor
       const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
@@ -17764,7 +17795,6 @@ await check(
     await page.waitForTimeout(80)
     await page.keyboard.type('#检索丙')
     await page.waitForTimeout(200)
-    // 首次是「新建标签 ＋ 新实例」：⇧↵；之后有实例行时 ↵ 才是「引用已有记录」
     await page.keyboard.press('Shift+Enter')
     await page.waitForTimeout(220)
 
@@ -17773,66 +17803,232 @@ await check(
       const tag = window.__qua.allBlocks().find((x) => x.roles?.includes('tag') && x.text === '检索丙')
       const atom = window.__qua.atoms().filter((a) => a.blockId === id)[0]
       const count = (list) => list.reduce((n, k) => n + 1 + count(k.children), 0)
-      return {
-        tagId: tag?.id ?? '',
-        recordId: atom?.target?.id ?? '',
-        total: count(ed.store.blocks),
-        tags: ed.store.blocks.filter((x) => (x.props?._lists ?? []).includes('tag')).length,
-        records: window.__qua.allBlocks().filter((x) => !x.roles?.length && x.text === '检索丙').length,
-      }
+      return { tagId: tag?.id ?? '', recordId: atom?.target?.id ?? '', total: count(ed.store.blocks) }
     }, target)
     assert(made.tagId !== '' && made.recordId !== '', `前置：应已建出标签与记录：${JSON.stringify(made)}`)
-    assert(made.recordId !== made.tagId, `露面应指向记录，不是标签类：${JSON.stringify(made)}`)
 
-    // 再提一次：有实例时实例行排在标签类之前、且带按键徽标
+    // `#检索丙`：只列标签，不因成员身份列普通实例记录
     await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
     await page.keyboard.type(' #检索丙')
     await page.waitForTimeout(220)
-    const rows = await layerRows(page)
-    const sameLabel = rows.filter((r) => r.label === '#检索丙')
-    assert(sameLabel.length === 2, `候选里应有「实例」与「标签类」两行：${JSON.stringify(rows.slice(0, 6))}`)
+    const hashRows = await layerRows(page)
     assert(
-      rows[0].label === '#检索丙' && rows[0].hint.includes('#检索丙') && rows[0].key !== '',
-      `第一行应是实例（hint 标明标签、带按键徽标）：${JSON.stringify(rows.slice(0, 3))}`,
+      hashRows.length === 1 && hashRows[0].label === '#检索丙' && !hashRows[0].hint.includes('#检索丙'),
+      `# 只列标签，不列仅成员身份的普通块：${JSON.stringify(hashRows)}`,
     )
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
 
+    // `#` 的 Enter 给宿主加块标签（原 id）
+    const chipHost = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('#检索丙')
+    await page.waitForTimeout(200)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(200)
+    const chip = await page.evaluate((id) => {
+      const b = window.__qua.__editor.store.find(id)
+      return {
+        hostTags: b?.props?._tags ?? [],
+        chipTexts: [...document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip`)].map((e) => e.textContent ?? ''),
+      }
+    }, chipHost)
+    assert(chip.hostTags.length === 1 && chip.hostTags[0] === made.tagId, `# Enter 按原 id 写宿主块标签：${JSON.stringify(chip)}`)
+    assert(chip.chipTexts[0] === '检索丙', `# Enter 行尾出 chip：${JSON.stringify(chip.chipTexts)}`)
+
+    // `##检索丙`：成员行可搜；Enter 插入实例胶囊引用（不给宿主加块标签、不改目标身份、不建页）
+    const capsHost = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('##检索丙')
+    await page.waitForTimeout(220)
+    const memberRows = await layerRows(page)
+    assert(
+      memberRows.length === 1 && memberRows[0].label === '#检索丙' && memberRows[0].hint.includes('#检索丙'),
+      `## 应搜回成员：${JSON.stringify(memberRows)}`,
+    )
     await page.keyboard.press('Enter')
     await page.waitForTimeout(220)
 
-    const after = await page.evaluate((t) => {
+    const cap = await page.evaluate((t) => {
       const ed = window.__qua.__editor
+      const host = ed.store.find(t.id)
+      const record = ed.store.find(t.recordId)
       const atoms = window.__qua.atoms().filter((a) => a.blockId === t.id)
-      const count = (list) => list.reduce((n, k) => n + 1 + count(k.children), 0)
+      const tx = document.querySelector(`.blk[data-block-id="${t.id}"]`)
       return {
-        atoms: atoms.map((a) => ({ id: a.id, target: a.target?.id ?? '' })),
-        total: count(ed.store.blocks),
-        tags: ed.store.blocks.filter((x) => (x.props?._lists ?? []).includes('tag')).length,
-        records: window.__qua.allBlocks().filter((x) => !x.roles?.length && x.text === '检索丙').length,
-        recordAlive: ed.store.find(t.recordId) !== undefined,
+        text: window.__qua.allBlocks().find((x) => x.id === t.id)?.text ?? '',
+        hostTags: host?.props?._tags ?? [],
+        recordAlive: record !== undefined,
+        recordTags: record?.props?._tags ?? [],
+        recordLists: record?.props?._lists ?? [],
+        recordAliases: record?.props?._aliases ?? null,
+        recordDisplay: record?.props?._display ?? null,
+        recordText: record ? record.content.filter((r) => r.t === 'text').map((r) => r.v).join('') : null,
+        atoms: atoms.map((a) => ({ id: a.id, target: a.target?.id ?? '', label: a.label ?? '' })),
+        dom: { tag: tx?.querySelectorAll('.atom-tag').length ?? -1, obj: tx?.querySelectorAll('.atom-obj').length ?? -1 },
+        atomText: tx?.querySelector('.atom-obj')?.textContent ?? '',
+        total: ed.store.blocks.reduce((n, k) => n + 1 + (k.children?.length ?? 0), 0),
       }
-    }, { id: target, recordId: made.recordId })
+    }, { id: capsHost, recordId: made.recordId })
+    assert(!cap.text.includes('#'), `选中后不应残留 # 或 ##：${JSON.stringify(cap.text)}`)
+    assert(cap.atoms.length === 1 && cap.atoms[0].target === made.recordId, `## Enter 应插指向成员的引用：${JSON.stringify(cap.atoms)}`)
+    assert(cap.dom.obj === 1 && cap.dom.tag === 0, `## Enter 无论目标身份都呈实例胶囊：${JSON.stringify(cap.dom)}`)
+    assert(cap.atomText === '检索丙', `胶囊只显示名字：${JSON.stringify(cap.atomText)}`)
+    assert(cap.hostTags.length === 0, `## Enter 不给宿主加块标签：${JSON.stringify(cap.hostTags)}`)
+    assert(
+      cap.recordAlive && cap.recordAliases === null && cap.recordDisplay === null && !cap.recordLists.includes('tag'),
+      `## Enter 不改目标身份/不建页：${JSON.stringify(cap)}`,
+    )
+    assert(
+      cap.recordTags.length === 1 && cap.recordTags[0] === made.tagId && cap.recordText === '检索丙',
+      `目标原归属/正文保留：${JSON.stringify(cap)}`,
+    )
 
-    assert(after.atoms.length === 2, `两次提及应各插一枚露面：${JSON.stringify(after.atoms)}`)
-    assert(after.atoms.every((a) => a.target === made.recordId), `两枚都该指向同一条记录（实体语义）：${JSON.stringify(after.atoms)}`)
-    assert(after.total === made.total, `选实例不该新建块：${made.total} → ${after.total}`)
-    assert(after.tags === made.tags, `选实例不该新建标签：${made.tags} → ${after.tags}`)
-    assert(after.records === made.records, `选实例不该新建记录：${made.records} → ${after.records}`)
-
-    // 删正文里那一枚 = 摘引用，**不删记录**（删记录本体是另一件事）
-    await page.evaluate((atomId) => window.__qua.__editor.removeRun(atomId), after.atoms[1].id)
-    await page.waitForTimeout(160)
-    const removed = await page.evaluate((t) => {
+    // 重开：显式胶囊引用仍在且仍呈空心胶囊（不因目标身份变化退化）
+    await page.waitForTimeout(600)
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15000 })
+    await openFirstPage(page)
+    await page.waitForTimeout(320)
+    const persisted = await page.evaluate((t) => {
       const ed = window.__qua.__editor
+      const tx = document.querySelector(`.blk[data-block-id="${t.id}"]`)
+      const record = ed.store.find(t.recordId)
       return {
-        atoms: window.__qua.atoms().filter((a) => a.blockId === t.id).length,
-        recordAlive: ed.store.find(t.recordId) !== undefined,
+        atoms: window.__qua.atoms().filter((a) => a.blockId === t.id).map((a) => a.target?.id ?? ''),
+        dom: { tag: tx?.querySelectorAll('.atom-tag').length ?? -1, obj: tx?.querySelectorAll('.atom-obj').length ?? -1 },
+        hostTags: ed.store.find(t.id)?.props?._tags ?? [],
+        recordAlive: record !== undefined,
+        recordTags: record?.props?._tags ?? [],
+        recordLists: record?.props?._lists ?? [],
       }
-    }, { id: target, recordId: made.recordId })
-    assert(removed.atoms === 1, `删一枚只该少一枚：${JSON.stringify(removed)}`)
-    assert(removed.recordAlive, '删引用不该删记录（对象库心智）')
+    }, { id: capsHost, recordId: made.recordId })
+    assert(persisted.atoms.length === 1 && persisted.atoms[0] === made.recordId, `重开后引用目标仍在：${JSON.stringify(persisted)}`)
+    assert(persisted.dom.obj === 1 && persisted.dom.tag === 0, `重开后胶囊保持：${JSON.stringify(persisted.dom)}`)
+    assert(
+      persisted.hostTags.length === 0 && persisted.recordAlive && persisted.recordTags[0] === made.tagId && !persisted.recordLists.includes('tag'),
+      `重开后归属/目标身份保持：${JSON.stringify(persisted)}`,
+    )
+
+    // 删除这枚引用只删引用不删记录
+    await page.evaluate((atomId) => window.__qua.__editor.removeRun(atomId), cap.atoms[0].id)
+    await page.waitForTimeout(160)
+    const removed = await page.evaluate((t) => ({
+      atoms: window.__qua.atoms().filter((a) => a.blockId === t.id).length,
+      recordAlive: window.__qua.__editor.store.find(t.recordId) !== undefined,
+      hostTags: window.__qua.__editor.store.find(t.id)?.props?._tags ?? [],
+    }), { id: capsHost, recordId: made.recordId })
+    assert(removed.atoms === 0 && removed.recordAlive && removed.hostTags.length === 0, `删引用不删记录/不动宿主标签：${JSON.stringify(removed)}`)
 
     await ctx.close()
-    return `实例行先于标签类；选它 ⇒ 两枚露面都指向同一条记录、零新建；删一枚 ⇒ 记录仍在`
+    return `# 只列标签/页面、Enter 写块标签；## 搜回成员并按原 id 插入实例胶囊（宿主/目标身份不变、无新建、重开胶囊仍在）`
+  },
+)
+
+await check(
+  'T113b `##` 成员模式与行首 `## ` 标题快捷输入互不干扰',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+
+    const target = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('#检索丁')
+    await page.waitForTimeout(200)
+    await page.keyboard.press('Shift+Enter')
+    await page.waitForTimeout(220)
+    const dingRecordId = await page.evaluate((id) => {
+      return window.__qua.atoms().filter((a) => a.blockId === id)[0]?.target?.id ?? ''
+    }, target)
+    assert(dingRecordId !== '', '前置：应已建出无别名实例记录')
+
+    // `##检索丁`：只列打了块标签的成员，不列标签/页面/新建行；退格删一个 `#` 回普通搜索；选中时消费两个 `#` 与查询词
+    await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
+    await page.keyboard.type(' ##检索丁')
+    await page.waitForTimeout(220)
+    const onlyRows = await layerRows(page)
+    assert(onlyRows.length === 1 && onlyRows[0].label === '#检索丁' && onlyRows[0].hint.includes('#检索丁'), `## 仅列成员：${JSON.stringify(onlyRows)}`)
+
+    // 退格一个 `#` 回普通 `#` 模式（标签行重现）
+    const backId = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('##')
+    await page.waitForTimeout(160)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(160)
+    const normalRows = await layerRows(page)
+    assert(normalRows.some((r) => r.label === '#检索丁' && !r.hint.includes('#检索丁')), `退格一个 # 应回普通标签列表：${JSON.stringify(normalRows.slice(0, 5))}`)
+
+    // 回到 `##检索丁` 并 Enter：完整消费两个 `#` 与查询词，不残留 `#`
+    await page.evaluate((id) => window.__qua.focusBlock(id, 9999), backId)
+    await page.keyboard.type('#检索丁')
+    await page.waitForTimeout(200)
+    const beforePick = await layerRows(page)
+    assert(beforePick.length === 1 && beforePick[0].hint.includes('#检索丁'), `重输第二个 # 应回到成员模式：${JSON.stringify(beforePick)}`)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(200)
+    const picked = await page.evaluate((id) => {
+      const ed = window.__qua.__editor
+      const b = ed.store.find(id)
+      const atoms = window.__qua.atoms().filter((a) => a.blockId === id)
+      const tx = document.querySelector(`.blk[data-block-id="${id}"]`)
+      return {
+        text: window.__qua.allBlocks().find((x) => x.id === id)?.text ?? '',
+        hostTags: b?.props?._tags ?? [],
+        atoms: atoms.map((a) => a.target?.id ?? ''),
+        dom: { tag: tx?.querySelectorAll('.atom-tag').length ?? -1, obj: tx?.querySelectorAll('.atom-obj').length ?? -1 },
+      }
+    }, backId)
+    assert(!picked.text.includes('#'), `选中后不应残留 # 或 ##：${JSON.stringify(picked.text)}`)
+    assert(picked.hostTags.length === 0, `## Enter 不给宿主加块标签：${JSON.stringify(picked)}`)
+    assert(picked.atoms.length === 1 && picked.atoms[0] === dingRecordId, `## Enter 应插指向成员原 id 的实例胶囊引用：${JSON.stringify(picked.atoms)}`)
+    assert(picked.dom.obj === 1 && picked.dom.tag === 0, `## Enter 必须呈实例胶囊：${JSON.stringify(picked.dom)}`)
+    const dingRecord = await page.evaluate((rid) => {
+      const r = window.__qua.__editor.store.find(rid)
+      return { lists: r?.props?._lists ?? [], aliases: r?.props?._aliases ?? null, display: r?.props?._display ?? null }
+    }, dingRecordId)
+    assert(!dingRecord.lists.includes('tag'), `## Enter 不给无别名实例写非法 tag 露面：${JSON.stringify(dingRecord)}`)
+    assert(dingRecord.aliases === null && dingRecord.display === null, `## Enter 不造别名/不改 _display：${JSON.stringify(dingRecord)}`)
+
+    // 行首 `## ` 仍正常转换为标题
+    const headId = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('## 标题测试')
+    await page.waitForTimeout(200)
+    const head = await page.evaluate((id) => {
+      const b = window.__qua.allBlocks().find((x) => x.id === id)
+      return { style: b?.props?._style ?? '', text: b?.text ?? '' }
+    }, headId)
+    assert(head.style === 'h' && head.text === '标题测试', `行首 ## 空格仍应转为标题：${JSON.stringify(head)}`)
+
+    await ctx.close()
+    return `## 只列成员并完整消费、Enter 插实例胶囊且不写宿主标签、退格回普通 #、行首 ## 空格仍转标题`
   },
 )
 
@@ -17846,9 +18042,9 @@ await check(
     /**
      * 标签行的三种落点由行与按键共同决定：
      *   · `↵`   ⇒ 块标签（默认）：写宿主 `_tags`，正文里不多出原子；
-     *   · `⌥↵` ⇒ 行内标签：正文里那一格指向标签类，宿主不被归类；
+     *   · `⌥↵` ⇒ 显式行内标签：正文里那一格指向目标，宿主不被归类；
      *   · `⇧↵` ⇒ 进成员搜索（第二段）；新实例由第二段的「新建实例」行落——名字＝输入文本。
-     * 实例行与纯页面行保留既有语义，不在这条里改。
+     * `#` 只列标签与页面（不列成员实例）；`##` 成员行的实例胶囊在 T113 验证。
      */
     const tagName = '快捷键甲'
     const tagId = await seedTag(page, tagName)
@@ -29867,12 +30063,12 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
 
 /* ---------------------------------------------------------------- T269 */
 
-await check('T269 露面行的菜单归位与删除语义：看法归视图组、删除组只有「移除这次露面」（无「删除块」）、点了源不动不谎报', async () => {
+await check('T269 露面行的菜单归位与删除语义：看法归视图组、删除组用普通「删除」一步删宿主、源不动', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await buildListTree(page)
 
-  /* ── 菜单归位：镜像一个普通块 ⇒ 露面行菜单里「删除块」收起，看法归视图组、移除归删除组 ── */
+  /* ── 菜单归位：镜像一个普通块 ⇒ 露面行菜单用普通删除行（同文案），看法归视图组、删除归删除组 ── */
   await page.evaluate(
     ({ rid, sid }) => window.__qua.invoke('core.embed/insert', { blockId: rid, targetId: sid, view: 'mirror' }),
     { rid: fx.root, sid: fx.rows[1] },
@@ -29901,22 +30097,25 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
       }
       return ''
     }
+    const labels = [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent ?? '')
     return {
-      labels: [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent ?? ''),
-      hasDeleteBlock: [...document.querySelectorAll('.layer-item .layer-label')].some((r) => r.textContent?.includes('删除块')),
+      labels,
+      hasDeleteRow: labels.some((r) => r === '删除'),
+      hasOldRemove: labels.some((r) => r?.includes('移除这次露面')),
       viewsGroup: groupOf('appearance-views'),
-      removeGroup: groupOf('appearance-remove'),
+      deleteGroup: groupOf('core.block/delete|block/6-delete|null'),
     }
   })
-  assert(!menuShape.hasDeleteBlock, `露面行不该有「删除块」（它会删源）：${JSON.stringify(menuShape.labels)}`)
+  assert(menuShape.hasDeleteRow, `露面宿主行用普通「删除」行：${JSON.stringify(menuShape.labels)}`)
+  assert(!menuShape.hasOldRemove, `不再摆「移除这次露面」：${JSON.stringify(menuShape.labels)}`)
   assert(
-    menuShape.viewsGroup === '视图与导航' && menuShape.removeGroup === '删除',
-    `看法归视图组、移除归删除组：${JSON.stringify({ views: menuShape.viewsGroup, remove: menuShape.removeGroup })}`,
+    menuShape.viewsGroup === '视图与导航' && menuShape.deleteGroup === '删除',
+    `看法归视图组、删除归删除组：${JSON.stringify({ views: menuShape.viewsGroup, delete: menuShape.deleteGroup })}`,
   )
 
-  // 点「移除这次露面」⇒ 只摘露面，源一个字节不动、不说「已删除」
+  // 点普通「删除」⇒ 一步删本处宿主，源一个字节不动
   await page.evaluate(() => {
-    const item = document.querySelector('.layer-item[data-id="appearance-remove"]')
+    const item = document.querySelector('.layer-item[data-id="core.block/delete|block/6-delete|null"]')
     item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
   })
   await page.waitForTimeout(350)
@@ -29930,11 +30129,7 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
     { sid: fx.rows[1], eid: embedId2 },
   )
   assert(after.srcIntact, `源块一个字节不动：${JSON.stringify(after)}`)
-  assert(after.embedGone, `「移除这次露面」＝露面没了：${JSON.stringify(after)}`)
-  assert(
-    !after.toasts.some((t) => t?.includes('已删除')),
-    `不说「已删除」（删的是露面，不是源）：${JSON.stringify(after.toasts)}`,
-  )
+  assert(after.embedGone, `删除宿主行＝露面没了：${JSON.stringify(after)}`)
 
 
   /* ── 镜像行：源行菜单带指针入口，点开是三格（跟随源／固定大纲／命名视图） ── */
@@ -29956,7 +30151,8 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
     menu.some((t) => t?.includes('这一次露面的看法')),
     `源行菜单要带露面指针入口：${JSON.stringify(menu)}`,
   )
-  assert(menu.some((t) => t?.includes('移除这次露面')), `移除入口还在：${JSON.stringify(menu)}`)
+  assert(menu.some((t) => t?.includes('删除')), `普通删除入口还在：${JSON.stringify(menu)}`)
+  assert(!menu.some((t) => t?.includes('移除这次露面')), `不再出现旧文案：${JSON.stringify(menu)}`)
   await page.waitForTimeout(150)
   await page.evaluate(() => {
     const item = [...document.querySelectorAll('.layer-item')].find((r) =>
@@ -29976,7 +30172,7 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
   await page.waitForTimeout(200)
 
   await ctx.close()
-  return `露面行菜单：看法归视图组、删除组只有「移除这次露面」（无「删除块」）；点了源不动、不谎报`
+  return `露面行菜单：看法归视图组、删除组用普通删除行一步删宿主；源不动`
 })
 
 await check('T197 全部收起／全部展开：一个按钮、文案随状态变；只作用于顶层行；非大纲视图下隐藏', async () => {
@@ -30357,7 +30553,7 @@ await check('T199 关联型引用默认折叠、传递型默认摊开：引用�
 
 await check(
   'T200 露面行的块标回左边且绑源：镜像＝岛首行顶到块标列（宿主行无 chrome）；投影＝画绑源块标；'
-  + '右键露面身体里任意一行菜单都带「移除这次露面」；查询块块标是漏斗',
+  + '右键露面身体里任意一行菜单都走普通删除行（宿主行删宿主）；查询块块标是漏斗',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -30399,7 +30595,7 @@ await check(
     }, fx.host)
     assert(align !== null && align.dx <= 2, `岛首行块标与普通行块标同一列：dx=${align?.dx}`)
 
-    /* ── 右键岛里的任意一行（源行或深层行）⇒ 菜单都带露面段（整格身体都是这次露面） ── */
+    /* ── 右键岛里的任意一行 ⇒ 源行删宿主、深层行仍删子块；不再出现旧文案 ── */
     const ctxMenu = (sid, inIsland) =>
       page.evaluate(
         ({ sid, inIsland }) => {
@@ -30412,23 +30608,28 @@ await check(
         { sid, inIsland },
       )
     const srcMenu = await ctxMenu(fx.src, true)
-    assert(srcMenu.some((t) => t?.includes('移除这次露面')), `右键源行菜单应含「移除这次露面」：${JSON.stringify(srcMenu)}`)
+    assert(srcMenu.some((t) => t === '删除'), `右键源行菜单应含普通删除行：${JSON.stringify(srcMenu)}`)
+    assert(!srcMenu.some((t) => t?.includes('移除这次露面')), `不再出现旧文案：${JSON.stringify(srcMenu)}`)
     await page.keyboard.press('Escape')
+    // 展开镜像根行才渲染出源子树深层行；右键深层行仍按子块自己用普通删除行
+    const mirrorRoot = page.locator('.blk-embed-body .blk[data-depth="0"]').first()
+    if ((await mirrorRoot.getAttribute('data-collapsed')) === '1') {
+      await mirrorRoot.locator(':scope > .left > .fold').click()
+      await page.waitForTimeout(350)
+    }
     const deepMenu = await ctxMenu(fx.c1, true)
     assert(
-      deepMenu.some((t) => t?.includes('移除这次露面')),
-      `右键岛内深层行同样在这一次露面的身体里 ⇒ 菜单也带露面段：${JSON.stringify(deepMenu)}`,
+      deepMenu.some((t) => t === '删除') && !deepMenu.some((t) => t?.includes('移除这次露面')),
+      `右键岛内深层行也有普通删除行、不再有旧文案：${JSON.stringify(deepMenu)}`,
     )
     await page.keyboard.press('Escape')
 
-    // 点「移除这次露面」：只摘露面，源与子树一个字节不动
+    // 点普通删除：删本处宿主行，源与子树一个字节不动
     const embedId = await page.evaluate(() => document.querySelector('.blk[data-embed="1"]')?.dataset.blockId ?? '')
     await ctxMenu(fx.src, true)
     await page.waitForTimeout(150)
     const mirrorRemoved = await page.evaluate((eid) => {
-      const item = [...document.querySelectorAll('.layer-item')].find((r) =>
-        r.querySelector('.layer-label')?.textContent?.includes('移除这次露面'),
-      )
+      const item = document.querySelector('.layer-item[data-id="core.block/delete|block/6-delete|null"]')
       item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
       const find = (b) => (b.id === eid ? b : b.children.map(find).find(Boolean) || null)
       return {
@@ -30478,14 +30679,12 @@ await check(
       return [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent)
     })
     assert(
-      projMenu.some((t) => t?.includes('移除这次露面')),
-      `右键投影行绑源块标 ⇒ 菜单带露面段：${JSON.stringify(projMenu)}`,
+      projMenu.some((t) => t === '删除') && !projMenu.some((t) => t?.includes('移除这次露面')),
+      `右键投影行绑源块标 ⇒ 菜单用普通删除行、不再有旧文案：${JSON.stringify(projMenu)}`,
     )
     await page.waitForTimeout(150)
     const projRemoved = await page.evaluate((eid) => {
-      const item = [...document.querySelectorAll('.layer-item')].find((r) =>
-        r.querySelector('.layer-label')?.textContent?.includes('移除这次露面'),
-      )
+      const item = document.querySelector('.layer-item[data-id="core.block/delete|block/6-delete|null"]')
       item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
       const find = (b) => (b.id === eid ? b : b.children.map(find).find(Boolean) || null)
       return {
@@ -30510,7 +30709,7 @@ await check(
     )
 
     await ctx.close()
-    return `镜像无宿主 chrome、岛首行块标同列绑源；投影 chrome 在身体前、绑源；两种露面右键都带「移除这次露面」；查询块标漏斗`
+    return `镜像无宿主 chrome、岛首行块标同列绑源；投影 chrome 在身体前、绑源；两种露面右键都用普通删除行删宿主；查询块标漏斗`
   },
 )
 
@@ -41278,8 +41477,8 @@ await check('T302 块标＝脸位：标签行块标画 hash 且行无第二枚�
     }
   }, tagInfo)
   assert(follow.markerIcon === 'lucide:target', `块标应换成显式图标（脸赢过结构旗）：${JSON.stringify(follow)}`)
-  // chip 是归属的标记，不画标签的脸：有脸的 chip 也只显名（脸的舞台是块标/选择器/标签页）
-  assert(follow.chipIcon === '' && follow.chipText === '脸位标签', `chip 不画标签的脸（只显名）：${JSON.stringify(follow)}`)
+  // chip 展示用户显式自定义图标（不回落默认 hash）：有脸的 chip 应在名称前画出 .tag-chip-ico
+  assert(follow.chipIcon === 'lucide:target' && follow.chipText === '脸位标签', `chip 应显示显式自定义图标且保留名称：${JSON.stringify(follow)}`)
 
   // 候选行跟随：打开标签选择器，那一行的图标也是 target
   await page.evaluate(() => {
@@ -46770,7 +46969,7 @@ await check('T343 露面卡片成员实时刷新：给源块新增子块，投�
   return `源加子块 ⇒ 投影卡片 2→3 当场刷新（无聚焦/重开/手动刷新）`
 })
 
-await check('T344 镜像岛里按 ⌘⇧D＝删聚焦的源块，露面不动；移除露面仍走命名命令', async () => {
+await check('T344 镜像岛根行按删除块快捷键＝删本处宿主，源不动；源自己的位置仍删源', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await buildListTree(page)
@@ -46786,25 +46985,38 @@ await check('T344 镜像岛里按 ⌘⇧D＝删聚焦的源块，露面不动；
   )
   assert(embedId !== '', `前置：镜像已插入：${embedId}`)
 
-  // 真点击把光标放进岛里的源行，再按 ⌘⇧D。读活动编辑器的光标：镜像岛是另一台编辑器
+  // 展开镜像根行（首次默认收起），再真点击把光标放进岛里的源根行；读活动编辑器的光标：镜像岛是另一台编辑器
+  const rootRow = page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"]`).first()
+  if ((await rootRow.getAttribute('data-collapsed')) === '1') {
+    await rootRow.locator(':scope > .left > .fold').click()
+    await page.waitForTimeout(350)
+  }
   await page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(150)
   const focused = await page.evaluate(() => window.__qua.snapshot().activeSelection?.aBlock ?? '')
   assert(focused === fx.rows[1], `前置：光标在镜像岛的源行上：${focused}`)
-  await page.keyboard.press('Meta+Shift+D')
+  await page.keyboard.press(kbd('mod+shift+d'))
   await page.waitForTimeout(350)
   const after = await page.evaluate(
     ({ sid, eid }) => ({
-      srcGone: !window.__qua.__editor.store.find(sid),
-      embedIntact: Boolean(window.__qua.__editor.store.find(eid)),
+      srcIntact: Boolean(window.__qua.__editor.store.find(sid)),
+      embedGone: !window.__qua.__editor.store.find(eid),
     }),
     { sid: fx.rows[1], eid: embedId },
   )
-  assert(after.srcGone, `⌘⇧D 在镜像岛里删的是聚焦的源行：${JSON.stringify(after)}`)
-  assert(after.embedIntact, `删源不连坐露面块（摘露面是另一个动作）：${JSON.stringify(after)}`)
+  assert(after.srcIntact, `镜像岛根行按删除块不删源：${JSON.stringify(after)}`)
+  assert(after.embedGone, `删的是本处宿主行：${JSON.stringify(after)}`)
+
+  // 反向：从正文里源自己的那一行按删除块快捷键，仍要能删源（不因宿主判据丢能力）
+  await page.evaluate((sid) => window.__qua.focusBlock(sid, 0), fx.rows[2])
+  await page.waitForTimeout(150)
+  await page.keyboard.press(kbd('mod+shift+d'))
+  await page.waitForTimeout(350)
+  const srcGone = await page.evaluate((sid) => !window.__qua.__editor.store.find(sid), fx.rows[2])
+  assert(srcGone, `正文里对自己的块按删除块快捷键仍删源（正常删除能力没丢）`)
 
   await ctx.close()
-  return `镜像岛里 ⌘⇧D＝删聚焦的源行，露面块不动；摘露面仍由命名命令承担`
+  return `镜像岛根行删除块快捷键＝删本处宿主、源不动；正文对自己仍删源`
 })
 
 await check('T345 定义投影：定义块名字下面画值配置；标签声明非空才画；正文身体与抽屉同写径', async () => {

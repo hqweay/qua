@@ -35,10 +35,14 @@ import {
   displayNameOf,
   codeTextOf,
   embedBodyOf,
+  explicitFaceOfByFind,
   faceOfByFind,
   identityTags,
   isJournal,
   isEmbedBlock,
+  isAutoMirrorBlock,
+  autoMirrorRef,
+  isDeleted,
   isMathBlock,
   isPropDefBlock,
   isQuietMarkerRow,
@@ -374,7 +378,7 @@ export function visibleRowHeight(
  * ⚠️ 镜像（那棵子树）**不是**这里的一种：它的高度是内容高，没有「一档」可言。
  */
 export function rowHasEmbedViewBody(b: Block, find: FindBlock): boolean {
-  return isEmbedBlock(b) && embedBodyOf(b, find) === 'view'
+  return (isEmbedBlock(b) || isAutoMirrorBlock(b)) && embedBodyOf(b, find) === 'view'
 }
 
 /**
@@ -704,6 +708,8 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
+  'mirror-hug-ring',
+  'mirror-sync-badge',
   // 块选区态盖在正文上的透明拖拽薄片（选区漆层的一部分）：它是渲染层放的，不是浏览器
   // 塞进来的游离节点。漏登记时 mousedown 的第一次 `reclaimCaret` 就把它删掉——
   // 真实鼠标的拖拽连 `dragstart` 都到不了（合成事件反而看不出来）。
@@ -962,6 +968,7 @@ export function rowMarkerMetaOf(
   r: Pick<VisibleRow, 'style' | 'headingLevel' | 'listNumber'>,
   headingOffset: number | undefined,
   find?: FindBlock,
+  mirrorRoot = false,
 ): { headingLevel: number; listNumber: number | undefined; markerText: string | undefined; markerQuiet: boolean } {
   const rowStyle = r.style ?? styleOf(b)
   const rawHeadingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
@@ -970,7 +977,8 @@ export function rowMarkerMetaOf(
     : Math.min(6, rawHeadingLevel + (headingOffset ?? 1))
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
-  const markerQuiet = isQuietMarkerRow(b, { markerText }) && faceOfByFind(b, find) === undefined
+  const markerFace = mirrorRoot ? explicitFaceOfByFind(b, find) : faceOfByFind(b, find)
+  const markerQuiet = isQuietMarkerRow(b, { markerText }) && markerFace === undefined
   return { headingLevel, listNumber, markerText, markerQuiet }
 }
 
@@ -1038,6 +1046,14 @@ export function makeBlockEl(
      * 不传 ⇒ 只画抬头，身体留空——看得见地缺，不退化成一行普通文字。
      */
     embedBody?: (b: Block, into: HTMLElement) => void
+    /** 自动镜像是否在这一层生效（深度 1 的镜像岛传 false，防递归/环） */
+    autoMirror?: boolean
+    /** 这一行是不是「自动镜像的页根行」：紧凑单行、无重复页头/工具按钮/属性摘要 */
+    autoMirrorAliasRoot?: boolean
+    /** 这一行是不是自动镜像的根行（普通块镜像岛 depth=0）：块标只画显式图标或圆点 */
+    mirrorRoot?: boolean
+    /** 自动镜像目标未在工作集时请求补装（已装/整库无动作） */
+    mirrorTargetLoad?: (hostId: string, targetId: string) => void
     /**
      * **查询块自己的身体**（贴在这一行下面，而不是等「打开」）。
      *
@@ -1173,13 +1189,15 @@ export function makeBlockEl(
    * 按屏幕偏移从 H2 起。级别在渲染前定好，CSS 只认级别、不再按模式重映射字号——
    * 菜单/提示读同一份派生（见 `presentedHeadingLevelAt`）。
    */
-  const markerMeta = rowMarkerMetaOf(b, r, opts.headingOffset, opts.find)
+  const mirrorRootRow = opts.mirrorRoot === true || opts.autoMirrorAliasRoot === true
+  const markerMeta = rowMarkerMetaOf(b, r, opts.headingOffset, opts.find, mirrorRootRow)
   const headingLevel = markerMeta.headingLevel
   const listPath = rowStyle === 'ol' ? r.listPath : undefined
   // 空行只藏默认圆点：有脸（用户图标／借标签图标）或行样式图例的块标仍回答「这是谁／哪类」
   const markerText = markerMeta.markerText
   const markerQuiet = markerMeta.markerQuiet
   const folded = opts.folded?.[b.id] === true
+  // 自动镜像宿主行：标一个属性供样式/镜像块标识别（只有真正解析出目标才呈镜像）
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
    *
@@ -1202,8 +1220,19 @@ export function makeBlockEl(
    *   · 镜像行＝`island`：宿主行**不画** gutter——岛首行（源自己那一行）的块标、
    *     折叠三角、导轨就是这一行的 chrome，身体左移一个 gutter 对齐块标列（CSS）。
    */
-  const embedRes = isEmbedBlock(b) ? resolveEmbed(b, opts.find ?? (() => undefined)) : null
-  const embedKind = embedRes ? embedBodyOf(b, opts.find ?? (() => undefined)) : null
+  const find = opts.find
+  const autoRef = opts.autoMirror !== false ? autoMirrorRef(b) : null
+  const autoTarget = autoRef && find ? find(autoRef.block) : undefined
+  const autoActive = Boolean(
+    autoRef && opts.embedBody && autoTarget && autoTarget.id !== b.id && !isDeleted(autoTarget),
+  )
+  if (autoRef && !autoTarget && opts.mirrorTargetLoad) opts.mirrorTargetLoad(b.id, autoRef.block)
+  const embedRes = isEmbedBlock(b)
+    ? resolveEmbed(b, find ?? (() => undefined))
+    : autoActive
+      ? { status: 'ok' as const, target: autoTarget!, view: autoRef!.view }
+      : null
+  const embedKind = embedRes ? embedBodyOf(b, find ?? (() => undefined)) : null
   const embedChrome: 'own' | 'sourceMarker' | 'island' =
     !embedRes ? 'own' : embedKind === 'view' ? 'sourceMarker' : 'island'
   const markerTargetId = embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? embedRes.target.id : b.id
@@ -1235,14 +1264,18 @@ export function makeBlockEl(
    */
   const bodyKind = bodyKindOf(b)
   const bodyFoldable =
-    bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) && (bodyKind !== 'embed' || embedKind === 'view')
+    bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) &&
+    (bodyKind !== 'embed' || embedKind === 'view' || (autoActive && embedKind === 'mirror'))
   const foldable = r.hasChildren || bodyFoldable
   const subjectRootRow = opts.subjectRoot === true
+  const mirrorPageRootRow = opts.autoMirrorAliasRoot === true
   const el = document.createElement('div')
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
   if (opts.rowSelection?.has(b.id)) el.dataset.rowSelected = '1'
+  if (autoActive) el.dataset.mirror = 'auto'
+  if (mirrorPageRootRow) el.dataset.mirrorPageRoot = '1'
   if (subjectRootRow) el.dataset.subjectRoot = '1'
   if (markerQuiet) el.dataset.markerQuiet = '1'
   if (opts.tailRow === true) el.dataset.tailRow = '1'
@@ -1433,7 +1466,8 @@ export function makeBlockEl(
    *    view 层不认识浮层，也不该向上调用 app。
    */
   const aliasNames = aliasesOf(b)
-  const aliasShown = aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text'
+  // 自动镜像页根行不画重复页头与常驻工具按钮；页名由行内 `.mirror-title` 承担并安全写回主别名
+  const aliasShown = !mirrorPageRootRow && aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text'
   let aliasHead: HTMLElement | null = null
   let aliasActs: HTMLElement | null = null
   if (aliasShown) {
@@ -1632,9 +1666,13 @@ export function makeBlockEl(
     const fold = document.createElement('span')
     fold.className = 'fold'
     fold.dataset.foldFor = b.id
+    fold.setAttribute('role', 'button')
     // 始终画 `chevron-down`：收起态由 CSS 旋转（`.blk[data-collapsed] .fold .ico`）
     fold.appendChild(createIcon('chevron-down', 'sm'))
-    fold.dataset.tip = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
+    const foldLabel = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
+    fold.dataset.tip = foldLabel
+    fold.setAttribute('aria-label', foldLabel)
+    fold.setAttribute('aria-expanded', folded ? 'false' : 'true')
     left.appendChild(fold)
   }
 
@@ -1658,6 +1696,7 @@ export function makeBlockEl(
       find: opts.find,
       targetId: markerTargetId,
       handle: true,
+      ...(mirrorRootRow ? { mirrorRoot: true } : {}),
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
@@ -1801,7 +1840,7 @@ export function makeBlockEl(
   /** 引述变体：图标进 gutter 的属性图标格、标签进正文列（装配层接了「换变体」才画） */
   let calloutIcon: HTMLElement | null = null
   let calloutLabel: HTMLElement | null = null
-  if (isEmbedBlock(b)) {
+  if (isEmbedBlock(b) || autoActive) {
     /**
      * **露面块**：正文槽空着（它没有用户写的字），身体是另一个编辑宿主。
      *
@@ -2212,6 +2251,7 @@ export function makeBlockEl(
    *    在这里掉链子就是静默消失。行数估高走 `belowFieldsRows` 同一份判据。
    */
   if (
+    !mirrorPageRootRow &&
     !opts.manageProps &&
     opts.below &&
     (opts.below.rows.length > 0 || opts.below.pendingRows.length > 0) &&

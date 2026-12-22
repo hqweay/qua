@@ -728,6 +728,14 @@ class QueryCandidateStream implements PagedRowStream<string> {
   dispose(): void {}
 }
 
+/** 活着的视图宿主：索引重建完成后由装配层逐个静默重取，不靠页面刷新 */
+const liveViewHosts = new Set<ViewHost>()
+
+/** 重建索引后刷新当前所有活着的查询/派生视图（静默：不逐条报“已刷新 N 条”） */
+export function refreshLiveQueryViews(): void {
+  for (const host of [...liveViewHosts]) host.refresh({ silent: true })
+}
+
 export class ViewHost {
   private readonly els: ViewHostEls
   private readonly deps: ViewHostDeps
@@ -944,6 +952,8 @@ export class ViewHost {
   private pendingRefresh: FrozenResult | null = null
   /** 静默重验（挂载时从缓存接手答案后的后台重算）：不弹成功提示、结果未变不重画 */
   private refreshSilent = false
+  /** 手动索引重建触发的静默刷新：只省吐司，不省重取与重画 */
+  private quietRefresh = false
   /** 滚动容器（滚近底 ⇒ 再取一页）；只绑一次 */
   private scroller: HTMLElement | null = null
   /**
@@ -985,6 +995,7 @@ export class ViewHost {
   constructor(els: ViewHostEls, deps: ViewHostDeps) {
     this.els = els
     this.deps = deps
+    liveViewHosts.add(this)
     if (deps.derived || this.source.kind === 'query') {
       this.selection = new ViewSelection(() => this.paintSelection())
     }
@@ -1139,10 +1150,37 @@ export class ViewHost {
 
     // ⚠️ 只点亮 stale，不重排列表（「不自动重算」）。
     // 拿不到「动过哪些块」就先不点亮：宁可少提示，也不要因为刷新顺带的重渲染误报。
-    this.offStale = deps.store.subscribe((source, ids, structural) => {
+    this.offStale = deps.store.subscribe((source, ids, structural, relations) => {
       // 粘贴叠加的列跟着定义走：撤销摘掉定义后，这一屏的列也当场消失
       if (this.pastedProps.length > 0) {
         this.pastedProps = this.pastedProps.filter((id) => deps.kb.propDefs().some((d) => d.id === id))
+      }
+      const labelSources = relations?.labelSources ?? []
+      const labelTargets = relations?.labelTargets ?? []
+      const labelIds =
+        labelSources.length > 0 || labelTargets.length > 0
+          ? [...new Set([...labelSources, ...labelTargets])]
+          : []
+      const syncLabelViews = (targetIds: readonly string[], isStructural = false): void => {
+        if (targetIds.length === 0) return
+        if (this.table) this.table.sync(targetIds)
+        if (this.listTable) this.listTable.render(targetIds)
+        if (this.cards) {
+          this.cards.sync(targetIds, isStructural)
+          // 卡的子块增减会改变「收起」有没有可见效果（首个子块／删到空）：按钮要跟着出现/消失
+          this.syncFoldAll()
+        }
+        // 页签：成员数变了重建切换条；已有页签的正文变了就地改文案（重建会搬身体编辑器）
+        if (this.tabs) this.tabs.sync(targetIds)
+        // 导图：碰到这棵树里的块才重铺（节点文字没有可局部改的格子）
+        if (this.mindmap) this.mindmap.sync(targetIds)
+        if (this.grouped) this.grouped.render()
+        if (this.calendar) {
+          const hit = new Set(targetIds)
+          if (this.records().some((r) => hit.has(r.block.id)) && !this.calendar.root.contains(document.activeElement)) {
+            this.calendar.render()
+          }
+        }
       }
       /**
        * **自己的编辑器发起的编辑**：正文行已经局部重画，这里不再整片重排。
@@ -1157,6 +1195,8 @@ export class ViewHost {
         const spec = this.effective
         if (spec && frozenStale(this.frozen, spec, this.evalContext(spec), this.viewKey)) {
           this.sync()
+        } else if (labelIds.length > 0) {
+          syncLabelViews(labelIds)
         }
         return
       }
@@ -1165,6 +1205,7 @@ export class ViewHost {
        * 只按 id 修补已有行不够 ⇒ 防抖整片重算（不冻结、不标 stale）。
        */
       if (this.deps.derived) {
+        if (labelIds.length > 0) syncLabelViews(labelIds)
         // 只换计时器：重算语义不动（整片重算，不冻结、不标 stale）
         this.derivedFlush.arm()
         return
@@ -1174,14 +1215,17 @@ export class ViewHost {
        * （源块的名字），屏幕上已经是对的 —— 再 `sync()` 一次只会把身体那份结果
        * 整片重装一遍（每个字一次）。条件/视图的改动走命令层，`source` 不是它。
        */
-      if (this.title && isOwnEdit(source, this.title.editor())) return
+      if (this.title && isOwnEdit(source, this.title.editor())) {
+        if (labelIds.length > 0) syncLabelViews(labelIds)
+        return
+      }
       if (ids === undefined) {
         // **整库通知**（换库／诊断面的森林替换）：没有 id 集 ⇒ 全量重读。
         // 只认 id 的修补在这里收不到任何行——森林内容变了而身体还挂着旧的那份。
         this.sync()
         return
       }
-      if (ids.length > 0) {
+      if (ids.length > 0 || labelIds.length > 0) {
         /**
          * **拥有者自己的配置变了**（`_query`／`_views`／`_activeView`／名字）⇒ 重读重画。
          *
@@ -1201,23 +1245,14 @@ export class ViewHost {
           this.sync()
           return
         }
-        this.noteTouched(ids)
+        // 只把真实改动的 ids 记进 stale 提示，不把纯显示名依赖源误标为结果过期
+        if (ids.length > 0) this.noteTouched(ids)
+        const patchIds = labelIds.length > 0 ? [...new Set([...ids, ...labelIds])] : ids
         // ⚠️ 每种视图种类在这里占一行：漏接不报错——配置写进去了、屏幕不动（「点了没生效」）。
         // 修补粒度按「重建会不会搬动编辑器 DOM」分：表格按行 patch；页签只认成员 id 签名
         // （切换条重建会搬身体编辑器，不能跟打字节奏走）。
         // children/items 源是活的：子块的正文/属性变了，那一行要跟着变（按 blockId 局部修补）
-        if (this.table) this.table.sync(ids)
-        if (this.listTable) this.listTable.render(ids)
-        // 卡片按 blockId 局部修补：整片重画会把正在编辑的那张卡的锚点摘掉
-        if (this.cards) {
-          this.cards.sync(ids, structural === true)
-          // 卡的子块增减会改变「收起」有没有可见效果（首个子块／删到空）：按钮要跟着出现/消失
-          this.syncFoldAll()
-        }
-        // 页签：成员数变了重建切换条；已有页签的正文变了就地改文案（重建会搬身体编辑器）
-        if (this.tabs) this.tabs.sync(ids)
-        // 导图：碰到这棵树里的块才重铺（节点文字没有可局部改的格子）
-        if (this.mindmap) this.mindmap.sync(ids)
+        syncLabelViews(patchIds, structural === true)
       }
       // 删除/移出结果集之后把选中集里的死人摘掉；勾选态跟着重画（不重排内容）
       this.reconcileSelection()
@@ -1348,6 +1383,7 @@ export class ViewHost {
   }
 
   dispose(): void {
+    liveViewHosts.delete(this)
     this.offContextMenu()
     this.offMarkerClick()
     this.offStale()
@@ -2000,12 +2036,16 @@ export class ViewHost {
    * 候选流照旧逐页重算（喂早停判据），只是不逐页画；流停后 `finishRefresh`
    * 求值一次、报一次、画一次。「不在中途画」的判据与带排序的补页同一条，推广到显式刷新。
    */
-  refresh(): void {
+  refresh(opts?: { silent?: boolean }): void {
     this.els.refresh.disabled = true
+    this.quietRefresh = opts?.silent === true
     try {
       this.rerollRandom()
       const spec = this.effective
-      if (!spec) return
+      if (!spec) {
+        this.quietRefresh = false
+        return
+      }
       /**
        * **候选流也从头**：新块可能还没被任一页装载过，只按旧求值域过滤会把
        * 新命中原样滤掉——「点刷新没反应」。求值挪到收口（`finishRefresh`）：
@@ -2023,6 +2063,7 @@ export class ViewHost {
       if (this.deps.loadCandidateWindow) void this.fillPages()
       else this.finishRefresh()
     } catch (e) {
+      this.quietRefresh = false
       this.pendingRefresh = null
       // 保留旧结果 + 明确告知（不静默清空）
       this.deps.toast?.(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
@@ -2038,7 +2079,9 @@ export class ViewHost {
   private finishRefresh(): void {
     const old = this.pendingRefresh
     const silent = this.refreshSilent
+    const quiet = this.quietRefresh
     this.refreshSilent = false
+    this.quietRefresh = false
     this.pendingRefresh = null
     const spec = this.effective
     if (!spec) return
@@ -2052,9 +2095,9 @@ export class ViewHost {
     }
     if (old) {
       const dropped = droppedFrom(old.hits, this.frozen.hits)
-      if (dropped.length > 0) this.deps.toast?.(t('ui.query.dropped', { count: dropped.length }), 'info')
+      if (!quiet && dropped.length > 0) this.deps.toast?.(t('ui.query.dropped', { count: dropped.length }), 'info')
     }
-    this.deps.toast?.(t('ui.query.refreshed', { count: this.rowCount() }), 'ok')
+    if (!quiet) this.deps.toast?.(t('ui.query.refreshed', { count: this.rowCount() }), 'ok')
     this.deps.onChange()
     this.sync(true)
   }

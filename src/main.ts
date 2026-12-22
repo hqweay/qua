@@ -21,11 +21,13 @@ import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
+import './styles/assistant-subagents.css'
 import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
+import './styles/assistant-usage.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, autoMirrorRef, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -39,7 +41,6 @@ import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from
 import type { Op, Tx, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
-import { META_KEYS } from './core/identity/library.ts'
 import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
@@ -74,6 +75,7 @@ import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
+import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
@@ -123,16 +125,24 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
 import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
-import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, type AiConfig } from './core/ai/config.ts'
+import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfigs, type AiConfig } from './core/ai/config.ts'
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
+import { sanitizeAcpProbeResult } from './core/ai/acp-probe.ts'
+import { withAcpCapabilities, type AssistantAgentIntent } from './core/ai/assistant-agent.ts'
+import { normalizeNativeSessionBinding, type AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
-  EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
-  type AgentSkillFileScanResult, type AgentSkillsSnapshot,
+  upsertTokenUsageRecord,
+  type TokenUsageRecord,
+} from './core/ai/token-usage.ts'
+import {
+  EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillSource, agentSkillsSnapshot, blockSkillBody, builtinSkillBody,
+  type AgentSkill, type AgentSkillFileScanResult, type AgentSkillsSnapshot, type SkillBodyResult,
 } from './core/ai/skills.ts'
-import { sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
+import { sanitizeAgentSkillBodyRead, sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
 import { buildIconRetryPrompt, composePromptText, parseIconProposals, PROMPT_CHILD_LIMIT } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
@@ -267,6 +277,7 @@ import { loadWorksetBoot, type WorksetBootResult } from './app/boot/workset-boot
 import { loadFeedWindow, pickFeedEntriesWindow, type FeedGeometry } from './app/feed-window.ts'
 import { finishDocWindows, pendingOf, readFirstWindows, withAncestors } from './app/boot/doc-windows.ts'
 import { rebuildDerivedTables } from './app/boot/derived-rebuild.ts'
+import { rebuildAllIndexes } from './app/boot/rebuild-indexes.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
 import { createDerivedRowStream } from './app/boot/derived-stream.ts'
 import { countDerivedByScan } from './app/wiring/derived-count.ts'
@@ -274,6 +285,7 @@ import { DerivedRowWindow } from './core/views/row-stream.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
+import { refreshLiveQueryViews } from './ui/query/query-view.ts'
 import { rebuildFtsStreaming } from './app/boot/fts-rebuild.ts'
 import { FTS_TOKENIZER_VERSION } from './core/search/tokenizer.ts'
 import type { QueryContext, QueryNode, QuerySpec } from './core/query/query.ts'
@@ -597,7 +609,8 @@ let derivedReady =
   worksetBoot?.catalog.meta.derivedState === 'ready' &&
   worksetBoot.catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION
 /** 手动重建与启动重建共用同一张表；同一时刻只跑一次，避免两批前缀改写互相踩。 */
-let reindexing = false
+let indexRebuildBusy = false
+let indexBackfillTimer: number | null = null
 /** 无引用资产清理（扫描/删除）同一时刻只跑一次 */
 let assetGcBusy = false
 
@@ -642,10 +655,24 @@ if (worksetBoot && LIBRARY_BRIDGE) {
     worksetBoot.catalog.meta.ftsState !== 'ready' ||
     worksetBoot.catalog.meta.ftsTokenizer !== FTS_TOKENIZER_VERSION
   if (needDerived || needFts) {
-    setTimeout(() => {
+    indexBackfillTimer = window.setTimeout(() => {
+      indexBackfillTimer = null
+      if (indexRebuildBusy) return
+      const client = libraryClient
+      const bridge = LIBRARY_BRIDGE
+      if (!client || !bridge) return
+      const swapAt = blocks.swapCount
+      const sameLibrary = (): boolean => libraryClient === client && LIBRARY_BRIDGE === bridge && blocks.swapCount === swapAt
+      indexRebuildBusy = true
       void (async () => {
         if (needDerived) {
-          const r = await rebuildDerivedTables({ client: libraryClient!, store })
+          const r = await rebuildDerivedTables({
+            client,
+            store,
+            revision: () => blocks.revision,
+            shouldCancel: () => !sameLibrary(),
+          })
+          if (!sameLibrary()) return
           if (r.ok) {
             derivedReady = true
             // 派生表刚可用：清旧口径并让所有活编辑器当场重查，别等下一次渲染
@@ -653,12 +680,16 @@ if (worksetBoot && LIBRARY_BRIDGE) {
           }
           console.info(`[derived] rebuild ${r.ok ? 'done' : 'incomplete'}: ${r.done}/${r.total} roots, failed=${r.failed}`)
         }
-        if (needFts) {
+        if (needFts && sameLibrary()) {
           // setTimeout 里才跑：那时 search 已装配完（赋值在本块之后、模块顶层之内）
-          const r = await rebuildFtsStreaming({ client: libraryClient!, store, indexer: search!.indexer })
+          const r = await rebuildFtsStreaming({ client, store, indexer: search!.indexer, shouldCancel: () => !sameLibrary() })
           console.info(`[fts] backfill ${r.ok ? 'done' : 'incomplete'}: ${r.done}/${r.total} roots, failed=${r.failed}`)
         }
-      })().catch((e) => console.warn('[boot] backfill failed:', e))
+      })()
+        .catch((e) => console.warn('[boot] backfill failed:', e))
+        .finally(() => {
+          indexRebuildBusy = false
+        })
     }, 3000)
   }
 }
@@ -1612,7 +1643,7 @@ function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
   return null
 }
 
-const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
   assistantPanel: () => {
     const entry = assistantHolder.current
     if (!entry || !LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return null
@@ -2291,16 +2322,29 @@ async function readQuotaForConfig(cfg: AiConfig): Promise<QuotaSnapshot> {
   return normalizeQuotaSnapshot(raw) ?? quotaFallback(nowIso(), 'probeFailed', 'unexpected')
 }
 
+function syncDelegationPreference(wasEnabled: boolean, enabled: boolean): void {
+  if (wasEnabled === enabled) return
+  if (!enabled && desktopLibraryId !== '') {
+    void LIBRARY_BRIDGE?.aiDelegationDisable?.({ libraryId: desktopLibraryId }).catch(() => null)
+  }
+  assistantHolder.current?.delegationPreferenceChanged()
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
-    prefs().ai = next
+    const wasDelegation = prefs().ai.delegation === true
+    const synced = syncAcpConfigs(next)
+    prefs().ai = synced
     scheduleDeviceSave()
     assistantHolder.current?.refresh()
-    LIBRARY_BRIDGE?.aiWebConfig?.(next.web)
+    LIBRARY_BRIDGE?.aiWebConfig?.(synced.web)
+    syncAcpRegistryToMain()
+    syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   skills: () => skillsSnapshotNow(),
   refreshSkills: () => refreshFileSkillScan(),
+  loadSkillBody: (skill) => loadSkillBodyFor(skill),
   locateBlock: (id) => {
     app.openBlock(id, 'center')
   },
@@ -2416,6 +2460,19 @@ const aiConfigBase = (): AiConfigDeps => ({
     const raw = await bridge.aiAgentLogin(id, command).catch(() => null)
     return sanitizeAgentLoginResult(raw)
   },
+  probeAcpInstance: async (instance) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAcpProbe) return sanitizeAcpProbeResult(null)
+    const raw = await bridge.aiAcpProbe(instance).catch(() => null)
+    const result = sanitizeAcpProbeResult(raw)
+    const next = withAcpCapabilities(prefs().ai, instance, result.ok ? result.capabilities : null)
+    if (next !== prefs().ai) {
+      prefs().ai = next
+      scheduleDeviceSave()
+      assistantHolder.current?.refresh()
+    }
+    return result
+  },
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
@@ -2424,6 +2481,12 @@ const aiConfigBase = (): AiConfigDeps => ({
   pickIcon: (anchor, current, onPick, trigger) =>
     panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
 })
+function syncAcpRegistryToMain(): void {
+  const instances = prefs().ai.acpInstances ?? []
+  const pending = LIBRARY_BRIDGE?.aiAcpRegistrySync?.(instances)
+  if (pending) void pending.catch(() => null)
+}
+
 let cliAgentBootSynced = false
 /** 启动后后台检测一次 CLI Agent，让助手与默认模型立即看到已登录的 Agent；失败只会清掉旧配置 */
 async function syncCliAgentsOnBoot(): Promise<void> {
@@ -2537,13 +2600,14 @@ function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system
 }
 
 type AiChatFn = NonNullable<LibraryBridge['aiChat']>
-type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
+type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
 
 /** 问模型一次并收成统一形状：步骤管道要 JSON、文本管道要原文，差别只在 `json` 这一个开关 */
 function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
   runId?: string,
+  intent?: AssistantAgentIntent,
 ): (
   system: string,
   user: string,
@@ -2553,8 +2617,12 @@ function makeAiChat(
   images?: readonly { mime: string; dataUrl: string }[],
   stream?: boolean,
   proposal?: boolean,
+  nativeSession?: AgentNativeSessionRequest,
+  carryover?: { libraryId: string; conversationId: string },
+  delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
+  context?: string,
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream, proposal) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation, context) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2564,11 +2632,29 @@ function makeAiChat(
       model: target.model,
       system: prependGlobalSystemPrompt(ai.globalSystemPrompt, system),
       user,
+      ...(context !== undefined && context !== '' ? { context } : {}),
       json,
       ...(reasoning ? { reasoning } : {}),
+      ...(intent?.mode ? { mode: intent.mode } : {}),
       ...(mcpScope ? { mcpScope } : {}),
       ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
+      ...(nativeSession !== undefined ? { nativeSession } : {}),
+      ...(carryover !== undefined ? { carryover } : {}),
+      ...(delegation !== undefined
+        ? {
+            libraryId: delegation.libraryId,
+            assistantSessionId: delegation.sessionId,
+            ...(delegation.allow ? { delegation: true } : {}),
+            ...(delegation.parentSessionId !== undefined && delegation.parentSessionId !== delegation.sessionId
+              ? {
+                  parentSessionId: delegation.parentSessionId,
+                  ...(delegation.parentTaskId !== undefined ? { parentTaskId: delegation.parentTaskId } : {}),
+                }
+              : {}),
+          }
+        : {}),
+      ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
         ? { command: ai.cliAgents[target.config.agent]!.command }
@@ -2577,19 +2663,21 @@ function makeAiChat(
       ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
-    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown }
+    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown; session?: unknown }
     const usage = normalizeAiUsage(r.usage)
     return {
       ok: typeof r.ok === 'boolean' ? r.ok : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
       reason: typeof r.reason === 'string' ? r.reason : undefined,
       ...(usage ? { usage } : {}),
+      ...(r.session !== undefined ? { session: r.session } : {}),
     }
   }
 }
 
 let fileSkillScan: AgentSkillFileScanResult = EMPTY_AGENT_SKILL_FILE_SCAN
-let fileSkillScanInflight: Promise<void> | null = null
+let fileSkillScanInflight: { libraryId: string; promise: Promise<void> } | null = null
+let fileSkillScanSeq = 0
 
 /** 实时技能快照：笔记块技能＋本机约定目录扫描缓存；偏好与库变更现读。 */
 function skillsSnapshotNow(): AgentSkillsSnapshot {
@@ -2600,19 +2688,44 @@ function skillsSnapshotNow(): AgentSkillsSnapshot {
 async function refreshFileSkillScan(): Promise<AgentSkillsSnapshot> {
   const bridge = LIBRARY_BRIDGE
   if (bridge?.aiScanSkills) {
-    if (!fileSkillScanInflight) {
-      fileSkillScanInflight = bridge.aiScanSkills()
+    const libraryId = desktopLibraryId
+    if (!fileSkillScanInflight || fileSkillScanInflight.libraryId !== libraryId) {
+      const seq = ++fileSkillScanSeq
+      let promise!: Promise<void>
+      promise = bridge.aiScanSkills({ libraryId })
         .then((raw) => {
+          if (seq !== fileSkillScanSeq || libraryId !== desktopLibraryId) return
           fileSkillScan = sanitizeAgentSkillFileScan(raw)
         })
         .catch(() => {})
         .finally(() => {
-          fileSkillScanInflight = null
+          if (fileSkillScanInflight?.promise === promise) fileSkillScanInflight = null
         })
+      fileSkillScanInflight = { libraryId, promise }
     }
-    await fileSkillScanInflight
+    await fileSkillScanInflight.promise
   }
   return skillsSnapshotNow()
+}
+
+/** 按需读取当前库块技能/内置技能正文；文件技能经主进程按 id 校验来源与路径后读取 */
+async function loadSkillBodyFor(skill: AgentSkill): Promise<SkillBodyResult | null> {
+  const source = agentSkillSource(skill)
+  const current = () => skillsSnapshotNow().skills.find((item) => item.id === skill.id && agentSkillSource(item) === source)
+  if (source === 'builtin') return current() ? builtinSkillBody(skill) : null
+  if (source === 'block') {
+    const entry = current()
+    return entry ? blockSkillBody(ws.blocks, entry) : null
+  }
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.aiReadSkillBody) return null
+  if (!current()) return null
+  const libraryId = desktopLibraryId
+  const scan = fileSkillScan
+  const raw = await bridge.aiReadSkillBody({ source, id: skill.id, libraryId }).catch(() => null)
+  if (libraryId !== desktopLibraryId || scan !== fileSkillScan) return null
+  if (!current()) return null
+  return sanitizeAgentSkillBodyRead(raw, { source, id: skill.id })
 }
 
 /**
@@ -2705,6 +2818,10 @@ function aiReasonText(code: string | undefined): string {
       return t('ui.ai.errBadArgs')
     case 'reasoning-rejected':
       return t('ui.ai.errReasoningRejected')
+    case 'mode-unavailable':
+      return t('ui.ai.errModeUnavailable')
+    case 'mode-rejected':
+      return t('ui.ai.errModeRejected')
     default:
       return t('ui.ai.errIncomplete')
   }
@@ -4205,6 +4322,9 @@ const {
   showMenu,
   openAutomationMenu,
   openTrigger,
+  refreshTrigger,
+  openMirrorTrigger,
+  closeMirrorTrigger,
   openPagePicker,
   refreshSelectionBar,
   dismissSelectionBar,
@@ -4225,6 +4345,10 @@ const {
   scheduleDeviceSave,
   // 视图菜单晚于本片装配：右键菜单里那两行改成级联，行/表单都经闭包现取
   decorateBlockMenuRows: (rows) => viewMenus.decorateBlockViewRows(rows),
+  // 工作集部分装载：# / ## / Shift+Enter 走候选流分页按需补全，Web 单库不传
+  ...(workset ? { queryLoad: { client: libraryClient, workset, store: blocks } } : {}),
+  libraryKey: () => `${desktopLibraryId}:${blocks.swapCount}`,
+  isComposing: () => ed.probe.isComposing,
 })
 
 /**
@@ -5449,6 +5573,9 @@ const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = 
   },
   loadDocThen: (ids, then) => ensureDocsLoaded(ids, then),
   openTrigger,
+  refreshTrigger,
+  openMirrorTrigger,
+  closeMirrorTrigger,
   refreshSelectionBar,
   triggers,
   getPanels: () => panels,
@@ -5579,6 +5706,8 @@ const runProposalInbox = createRunProposalInbox({
   },
 })
 
+let webTokenUsageRecords: TokenUsageRecord[] = []
+
  const assistant = batchEntry({
    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
    loadReadable: (ids) => (readSubtreesComplete(ids) ? undefined : loadSubtreesForExport(ids).then(() => undefined)),
@@ -5610,16 +5739,125 @@ const runProposalInbox = createRunProposalInbox({
   send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
   ai: () => prefs().ai,
   saveAi: next => {
-    prefs().ai = next
+    const wasDelegation = prefs().ai.delegation === true
+    const synced = syncAcpConfigs(next)
+    prefs().ai = synced
     scheduleDeviceSave()
+    syncAcpRegistryToMain()
+    syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   readQuota: readQuotaForConfig,
+  listTokenUsage: async lib => {
+    try {
+      const bridge = LIBRARY_BRIDGE
+      if (bridge?.aiUsageList) {
+        const raw = await bridge.aiUsageList({ libraryId: lib })
+        if (raw && typeof raw === 'object' && Array.isArray((raw as { records?: unknown }).records)) {
+          return (raw as { records: TokenUsageRecord[] }).records
+        }
+        return []
+      }
+      return webTokenUsageRecords.filter(r => r.libraryId === lib)
+    } catch {
+      return []
+    }
+  },
+  clearTokenUsage: async lib => {
+    try {
+      const bridge = LIBRARY_BRIDGE
+      if (bridge?.aiUsageClear) {
+        await bridge.aiUsageClear({ libraryId: lib })
+        return
+      }
+      webTokenUsageRecords = webTokenUsageRecords.filter(r => r.libraryId !== lib)
+    } catch {
+      /* ignore */
+    }
+  },
+  recordTokenUsage: rec => {
+    if (LIBRARY_BRIDGE?.aiUsageList) return
+    const next = upsertTokenUsageRecord(webTokenUsageRecords, rec)
+    if (next.changed) webTokenUsageRecords = next.records
+  },
+  bindDelegation: info => {
+    void LIBRARY_BRIDGE?.aiDelegationBind?.(info).catch(() => null)
+  },
+  acceptDelegation: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationAccept?.(info)
+      return raw !== null && typeof raw === 'object' && (raw as { ok?: unknown }).ok === true
+    } catch {
+      return false
+    }
+  },
+  rejectDelegation: info => {
+    void LIBRARY_BRIDGE?.aiDelegationReject?.(info).catch(() => null)
+  },
+  listDelegatedTasks: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationList?.(info)
+      if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) return []
+      const list = (raw as { result?: { tasks?: unknown } }).result?.tasks
+      if (!Array.isArray(list)) return []
+      const out: DelegatedTaskStatusView[] = []
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const t = item as Record<string, unknown>
+        if (typeof t.taskId !== 'string' || t.taskId === '') continue
+        if (typeof t.status !== 'string' || !['running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(t.status)) continue
+        out.push({
+          taskId: t.taskId,
+          childSessionId: typeof t.childSessionId === 'string' ? t.childSessionId : `child-${t.taskId}`,
+          title: typeof t.title === 'string' ? t.title : '',
+          ...(typeof t.task === 'string' && t.task !== '' ? { task: t.task } : {}),
+          ...(typeof t.model === 'string' && t.model !== '' ? { model: t.model } : {}),
+          status: t.status as DelegatedTaskStatusView['status'],
+          workState: t.workState === 'result_available' ? 'result_available' : 'working',
+          summary: typeof t.summary === 'string' ? t.summary : null,
+          error: typeof t.error === 'string' ? t.error : null,
+          createdAt: typeof t.createdAt === 'number' ? t.createdAt : 0,
+          startedAt: typeof t.startedAt === 'number' ? t.startedAt : null,
+          completedAt: typeof t.completedAt === 'number' ? t.completedAt : null,
+          hasPendingChildRuns: false,
+          hasPendingQuestion: false,
+          pendingApproval: null,
+          waitTimedOut: false,
+          ...(typeof t.parentRunId === 'string' && t.parentRunId !== '' ? { parentRunId: t.parentRunId } : {}),
+          ...(typeof t.provider === 'string' && t.provider !== '' ? { provider: t.provider } : {}),
+          ...(t.scope === 'read' || t.scope === 'write' ? { scope: t.scope } : {}),
+          ...(typeof t.proposal === 'boolean' ? { proposal: t.proposal } : {}),
+          ...(() => {
+            const nativeSession = normalizeNativeSessionBinding(t.nativeSession)
+            return nativeSession && nativeSession.libraryId === info.libraryId ? { nativeSession } : {}
+          })(),
+          ...(() => {
+            const usage = normalizeAiUsage(t.usage)
+            return usage ? { usage } : {}
+          })(),
+        })
+      }
+      return out
+    } catch {
+      return []
+    }
+  },
+  cancelDelegatedTask: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationCancel?.(info)
+      if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) return false
+      const status = (raw as { result?: { status?: unknown } }).result?.status
+      return typeof status === 'string' && status !== ''
+    } catch {
+      return false
+    }
+  },
   sessions: () => prefs().assistantSessions,
   saveSessions: state => {
     prefs().assistantSessions = state
     scheduleDeviceSave()
   },
   skillsSnapshot: () => skillsSnapshotNow(),
+  loadSkillBody: (skill) => loadSkillBodyFor(skill),
   confirm: o => layers.confirm(o),
   respondQuestion: (id, response) => LIBRARY_BRIDGE?.respondAiQuestion?.(id, response),
   readAttachmentPath: async path => {
@@ -5662,12 +5900,19 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal) =>
-    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover, delegation, context) =>
+    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover, delegation, context,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
+  releaseSubagents: req => LIBRARY_BRIDGE?.aiReleaseSubagents?.(req),
+  onLateSubagent: listener => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.onAiSubagentLate) return () => {}
+    const off = bridge.onAiSubagentLate(listener)
+    return typeof off === 'function' ? off : () => {}
+  },
   failure: aiReasonText, warn: message => app.toast(message, 'warn'),
   configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
   locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
@@ -5681,6 +5926,9 @@ const runProposalInbox = createRunProposalInbox({
 })
 
 assistantHolder.current = assistant
+window.addEventListener('pagehide', () => {
+  LIBRARY_BRIDGE?.aiReleaseSubagents?.({ all: true, reason: 'session-deleted' })
+})
 blocks.subscribe(() => assistant.blocksChanged())
 syncAiWebConfig()
 configureLinkFavicons({
@@ -5694,6 +5942,7 @@ configureLinkFavicons({
   },
 })
 void syncCliAgentsOnBoot()
+syncAcpRegistryToMain()
 
 const app: App = {
   enterStyle: () => prefs().enterStyle,
@@ -5714,6 +5963,47 @@ const app: App = {
       mainEd.blockEl(hostId)?.scrollIntoView({ block: 'nearest' })
     }
     return ok
+  },
+  editMirrorTitle: (hostId) => {
+    const cur = ed
+    const hostEl = cur?.blockEl(hostId) ?? mainEd.blockEl(hostId)
+    if (!hostEl) return false
+    cur?.clearMirrorSelection()
+    const title = hostEl.querySelector<HTMLElement>('.mirror-title')
+    if (title) {
+      title.focus({ preventScroll: true })
+      const sel = document.getSelection()
+      if (sel) {
+        const r = document.createRange()
+        r.selectNodeContents(title)
+        r.collapse(false)
+        sel.removeAllRanges()
+        sel.addRange(r)
+      }
+      return true
+    }
+    // 普通块镜像：直接进岛里的普通编辑器（复用同一套富文本/缩进/格式/触发器）
+    return focusMirrorSourceIn(hostEl)
+  },
+  openMirrorTarget: (hostId, place) => {
+    const host = blocks.find(hostId)
+    const targetId = autoMirrorRef(host)?.block
+    if (!targetId) return false
+    ed?.clearMirrorSelection()
+    app.openBlock(targetId, place === 'tab' ? 'tab' : 'center')
+    return true
+  },
+  enterMirrorEdge: (hostId, edge) => {
+    const cur = ed
+    const hostEl = cur?.blockEl(hostId) ?? mainEd.blockEl(hostId)
+    if (!hostEl) return false
+    cur?.clearMirrorSelection()
+    return edge === 'head' ? focusMirrorHeadIn(hostEl) : focusMirrorTailIn(hostEl)
+  },
+  toggleMirrorCollapse: (hostId) => {
+    const hostEl = ed?.blockEl(hostId)
+    if (!hostEl) return false
+    return toggleMirrorFoldIn(hostEl)
   },
   leaveCodeIsland: (dir) => {
     // 只有**真的落到了外层**才交还焦点：`stop`（岛在屏幕边界，没有相邻行）留在岛里，
@@ -5847,40 +6137,114 @@ const app: App = {
     })
   },
 
-  /** 命令面发起的派生表重建：先落 pending，再复用启动那条流式重建，成功后恢复角标口径。 */
-  reindexDerived: () => {
-    if (reindexing) {
-      app.toast(t('ui.toast.reindexBusy'), 'warn')
+  /** 命令面／设置维护入口：重建当前库的全部派生索引（检索＋位置/关系/日期引用）。 */
+  rebuildIndexes: () => {
+    if (indexRebuildBusy) {
+      app.toast(t('ui.toast.rebuildIndexesBusy'), 'warn')
       return
     }
-    if (!libraryClient || !worksetBoot) {
-      app.toast(t('ui.toast.reindexUnavailable'), 'warn')
+    if (bootState.readOnly || !libraryClient) {
+      app.toast(t('ui.toast.rebuildIndexesUnavailable'), 'warn')
       return
     }
-    reindexing = true
-    derivedReady = false
-    app.toast(t('ui.toast.reindexStarted'))
+    const client = libraryClient
+    const bridge = LIBRARY_BRIDGE
+    const swapAt = blocks.swapCount
+    const sameLibrary = (): boolean =>
+      libraryClient === client && LIBRARY_BRIDGE === bridge && blocks.swapCount === swapAt
+    indexRebuildBusy = true
+    if (indexBackfillTimer !== null) {
+      window.clearTimeout(indexBackfillTimer)
+      indexBackfillTimer = null
+    }
+    app.toast(t('ui.toast.rebuildIndexesStarted'))
     void (async () => {
-      const saved = await store.commitRaw([
-        { table: 'meta', op: 'upsert', key: { key: META_KEYS.derivedState }, values: { value: 'pending' } },
-      ])
-      if (!saved.ok) throw saved.error
-      const r = await rebuildDerivedTables({ client: libraryClient!, store })
-      if (r.ok) {
-        derivedReady = true
-        refreshRefBadges()
-        app.toast(t('ui.toast.reindexDone', { done: String(r.done), total: String(r.total) }))
-      } else {
-        app.toast(t('ui.toast.reindexFailed', { done: String(r.done), failed: String(r.failed) }), 'warn')
+      let paused = false
+      try {
+        const flushed = await flushSave()
+        if (!flushed) {
+          if (sameLibrary()) app.toast(t('ui.toast.rebuildIndexesSaveFailed'), 'warn')
+          return
+        }
+        if (!sameLibrary()) {
+          app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
+          return
+        }
+        ocrTextCache.clear()
+        /** 浏览器单库没有持久索引：只刷内存缓存与当前视图，不冒充重建了数据库索引 */
+        if (bridge === null) {
+          refreshAfterIndexRebuild()
+          app.toast(t('ui.toast.rebuildIndexesDoneBrowser'))
+          return
+        }
+        if (!search) throw new Error('search service unavailable')
+        paused = true
+        await search.pauseAuto()
+        if (!sameLibrary()) {
+          app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
+          return
+        }
+        derivedReady = false
+        const r = await rebuildAllIndexes({
+          persistent: true,
+          client,
+          store,
+          indexer: search.indexer,
+          revision: () => blocks.revision,
+          shouldCancel: () => !sameLibrary(),
+        })
+        if (r.reason === 'cancelled' || !sameLibrary()) {
+          app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
+          return
+        }
+        if (r.derived) derivedReady = r.derived.ok
+        if (r.reason === 'error') {
+          refreshAfterIndexRebuild()
+          app.toast(
+            t('ui.toast.rebuildIndexesError', { message: r.error ?? 'unknown' }),
+            'warn',
+          )
+          return
+        }
+        refreshAfterIndexRebuild()
+        if (r.ok && r.derived && r.fts) {
+          app.toast(
+            t('ui.toast.rebuildIndexesDone', {
+              derived: String(r.derived.done),
+              fts: String(r.fts.done),
+            }),
+          )
+        } else {
+          const stageKey: MsgId = !r.derived?.ok
+            ? 'ui.toast.rebuildIndexesStage.derived'
+            : 'ui.toast.rebuildIndexesStage.search'
+          const part = !r.derived?.ok ? r.derived : r.fts
+          if (part?.reason === 'dirty') {
+            app.toast(t('ui.toast.rebuildIndexesDirty'), 'warn')
+          } else {
+            app.toast(
+              t('ui.toast.rebuildIndexesFailed', {
+                stage: t(stageKey),
+                done: String(part?.done ?? 0),
+                total: String(part?.total ?? 0),
+                failed: String(part?.failed ?? 0),
+              }),
+              'warn',
+            )
+          }
+        }
+      } catch (e) {
+        console.warn('[indexes] manual rebuild failed:', e)
+        if (sameLibrary()) {
+          derivedReady = false
+          refreshAfterIndexRebuild()
+          app.toast(t('ui.toast.rebuildIndexesError', { message: errText(e) }), 'warn')
+        }
+      } finally {
+        if (paused) search?.resumeAuto()
+        indexRebuildBusy = false
       }
     })()
-      .catch((e) => {
-        console.warn('[derived] manual rebuild failed:', e)
-        app.toast(t('ui.toast.reindexFailed', { done: '0', failed: '1' }), 'warn')
-      })
-      .finally(() => {
-        reindexing = false
-      })
   },
 
   /**
@@ -7454,11 +7818,37 @@ function scheduleDerivedSurfaces(): void {
     syncCrumbs()
   }, 60)
 }
+
+/**
+ * 索引重建后的当前视图刷新：清角标/查询缓存并让开着的视图按新索引重取。
+ * 不等下一次偶然的 store 变化，也不重建内容模型。
+ */
+function refreshAfterIndexRebuild(): void {
+  blocks.discardIndex()
+  blocks.resetDerivedLoads()
+  refreshRefBadges()
+  panels?.renderMounts()
+  refreshLiveQueryViews()
+  renderDocks()
+  surface.refreshSearchIfShown()
+  scheduleDerivedSurfaces()
+}
 blocks.subscribe(() => {
   scheduleDerivedSurfaces()
   // 别名改动（加／改名／拖到首位）走 store 写路径，不过编辑器的 change；
   // tab 标题是 blockLabel 的派生投影，由同一宣布者这里补一次去抖刷新。
   scheduleTabs()
+})
+blocks.subscribe((_source, _ids, _structural, relations) => {
+  const targets = relations?.labelTargets
+  const sources = relations?.labelSources
+  if ((!targets || targets.length === 0) && (!sources || sources.length === 0)) return
+  const changed = new Set<string>([...(targets ?? []), ...(sources ?? [])])
+  // 显示名已变：路径/目录/页签等派生位置同步跟上（不等去抖，也不触发整库扫）
+  syncCrumbs()
+  relabelDocks(changed)
+  const tabs = listTabs()
+  if (tabs.some((tab) => tab.blockId !== null && changed.has(tab.blockId))) refreshTabs()
 })
 
 ed.events = viewEvents(
@@ -8335,7 +8725,17 @@ setupAssistantCompletion({
   forest: () => ws.blocks,
   recentIds: () => prefs().recentMentions ?? [],
   refCount: id => inboundRefCount(ed.store.index, id),
+  skills: () => skillsSnapshotNow().skills,
 })
+LIBRARY_BRIDGE?.onLibraryChanged?.((info) => {
+  if (info.id === desktopLibraryId) return
+  desktopLibraryId = info.id
+  fileSkillScanSeq += 1
+  fileSkillScan = EMPTY_AGENT_SKILL_FILE_SCAN
+  fileSkillScanInflight = null
+  void refreshFileSkillScan()
+})
+void refreshFileSkillScan()
 installTooltips()
 applyChrome()
 chrome.renderDebugState()
@@ -8416,6 +8816,9 @@ LIBRARY_BRIDGE?.onAiQuestionRequest?.((request) => {
 })
 LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
   assistant.questionResolved(event.id, event.status, event.reason)
+})
+LIBRARY_BRIDGE?.onAiDelegation?.((raw) => {
+  assistant.delegatedWake(raw)
 })
 
 // 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）

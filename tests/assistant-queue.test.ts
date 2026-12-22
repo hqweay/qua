@@ -144,8 +144,10 @@ test('跨会话隔离：每个 runtime 持有独立的队列状态，操作互�
   assert.match(wiring, /queue: \(\) => queueSnapshot\(\),/, 'runtime 暴露只读快照')
   assert.match(wiring, /queue: \(\) => activeRuntime\(\)\?\.queue\(\) \?\? createAssistantQueue\(\),/, '主视图只读当前会话 runtime 队列')
   assert.match(wiring, /queue: \(\) => runtime\.queue\(\),/, '侧聊读取自己的 runtime 队列')
-  const stableBlock = wiring.match(/stable: \(\) => \(\{[\s\S]*?\}\),\n\s*phase:/)
-  assert.ok(stableBlock && !stableBlock[0].includes('queue'), '队列只驻内存，不写入持久化稳定快照')
+  const stableStart = wiring.indexOf('stable: () => {')
+  const stableEnd = wiring.indexOf('applyToCard:', stableStart)
+  const stableBlock = stableStart >= 0 && stableEnd > stableStart ? wiring.slice(stableStart, stableEnd) : ''
+  assert.ok(stableBlock.includes('draft:') && !stableBlock.includes('queue'), '队列只驻内存，不写入持久化稳定快照')
 })
 
 test('引导上下文：原问题不变、引导顺序与引用保留，部分输出/工具状态如实进入提示且超限可回退历史', () => {
@@ -169,16 +171,16 @@ test('引导上下文：原问题不变、引导顺序与引用保留，部分�
   const chat = buildAssistantSteeredChatInput('原问题', history, context, steers)
   assert.equal(chat.question, '原问题')
   assert.deepEqual(chat.history, history)
-  const user = JSON.parse(chat.prompt.user) as {
-    question: string
+  assert.equal(chat.prompt.user, '原问题', '用户消息只保留原问题')
+  const ctx = JSON.parse(chat.prompt.context ?? '{}') as {
     history: unknown[]
     quotes: unknown[]
     steer: { guidance: { text: string; interrupted?: { partialAnswer?: string; toolCalls?: { name: string; status: string }[] } }[] }
   }
-  assert.equal(user.question, '原问题', '原问题不被引导文本顶替')
-  assert.deepEqual(user.history, history)
-  assert.deepEqual(user.quotes, [{ id: 'q0', text: '原问题引用' }])
-  assert.deepEqual(user.steer.guidance.map(g => g.text), ['先只回答第二点', '再简短一点'])
+  assert.deepEqual(ctx.history, history)
+  assert.deepEqual(ctx.quotes, [{ id: 'q0', text: '原问题引用' }])
+  assert.deepEqual(ctx.steer.guidance.map(g => g.text), ['先只回答第二点', '再简短一点'])
+  const user = ctx
   assert.equal(user.steer.guidance[0]?.interrupted?.partialAnswer, '已写了一半')
   assert.deepEqual(user.steer.guidance[0]?.interrupted?.toolCalls, [
     { name: 'qua_update', status: 'success', args: '{"id":"b1"}', output: 'updated' },
@@ -195,11 +197,11 @@ test('引导上下文：原问题不变、引导顺序与引用保留，部分�
 
   const huge = Array.from({ length: 8 }, (_, i) => ({ question: 'q' + i, text: 'x'.repeat(9000) }))
   const trimmed = buildAssistantSteeredChatInput('原问题', huge, {}, [{ text: '继续', partial: 'x'.repeat(ASSISTANT_STEER_PARTIAL_MAX + 100) }])
-  const trimmedUser = JSON.parse(trimmed.prompt.user) as { question: string; steer: { guidance: { interrupted?: { partialAnswer?: string } }[] } }
-  assert.equal(trimmedUser.question, '原问题')
+  assert.equal(trimmed.prompt.user, '原问题')
+  const trimmedCtx = JSON.parse(trimmed.prompt.context ?? '{}') as { steer: { guidance: { interrupted?: { partialAnswer?: string } }[] } }
   assert.ok(trimmed.history.length < huge.length, '字节超限时从最旧历史开始丢')
-  assert.ok(new TextEncoder().encode(trimmed.prompt.system + trimmed.prompt.user).length <= 65536)
-  assert.ok((trimmedUser.steer.guidance[0]?.interrupted?.partialAnswer ?? '').length <= ASSISTANT_STEER_PARTIAL_MAX)
+  assert.ok(new TextEncoder().encode(trimmed.prompt.system + trimmed.prompt.user + (trimmed.prompt.context ?? '')).length <= 65536)
+  assert.ok((trimmedCtx.steer.guidance[0]?.interrupted?.partialAnswer ?? '').length <= ASSISTANT_STEER_PARTIAL_MAX)
   assert.ok((assistantSteerPayload([{ text: 'x'.repeat(ASSISTANT_STEER_TEXT_MAX + 20) }]).guidance[0]?.text ?? '').length <= ASSISTANT_STEER_TEXT_MAX)
 })
 

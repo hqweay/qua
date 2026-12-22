@@ -16,7 +16,7 @@
  *    `ui/view-*.ts` 才决定画成表还是卡片。
  */
 import { ACTIVE_VIEW_PROP, VIEWS_PROP, isQueryBlock, type Block } from '../model/model.ts'
-import { OUTLINE_VIEW, readEmbed } from './embed.ts'
+import { OUTLINE_VIEW, presentationEmbedRef, readEmbed } from './embed.ts'
 import { t } from '../infra/msg.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import type { KbClient } from '../kb/types.ts'
@@ -772,7 +772,7 @@ export type Source =
  */
 export function sourceOf(b: Block, find?: (id: string) => Block | undefined): Source {
   if (isQueryBlock(b)) return { kind: 'query', spec: (b.props?._query ?? { where: { any: [] } }) as QuerySpec }
-  const embed = readEmbed(b)
+  const embed = presentationEmbedRef(b)
   if (embed && embed.block !== b.id && find) {
     const target = find(embed.block)
     /**
@@ -781,7 +781,7 @@ export function sourceOf(b: Block, find?: (id: string) => Block | undefined): So
      * 不是 visited 集合 —— 露面体里不再展开露面是**形状上的决定**
      * （一层镜像够了，再套一层没有任何新的信息），不是防环的补丁。
      */
-    if (target && readEmbed(target) === null) return sourceOf(target, find)
+    if (target && presentationEmbedRef(target) === null) return sourceOf(target, find)
   }
   // 露面块自己没有 `_views`（看法住在源块上），所以这一支只在「这次露面指向谁」
   // 这件事上被用到；解析不到目标 ⇒ 一片空 children（由渲染层给一句实话）。
@@ -805,7 +805,7 @@ export function sourceOf(b: Block, find?: (id: string) => Block | undefined): So
 export type EmbedBodyKind = 'mirror' | 'view'
 
 export function embedBodyOf(host: Block, find: (id: string) => Block | undefined): EmbedBodyKind {
-  const ref = readEmbed(host)
+  const ref = presentationEmbedRef(host)
   const target = ref ? find(ref.block) : undefined
   // 指针坏了／源没了：身体是一句实话（不是视图），按一行算
   if (!ref || !target) return 'mirror'

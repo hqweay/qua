@@ -43,6 +43,8 @@ import { rowsToWorkspace, type RawLibraryRows, type RowWrite } from './db-rows.t
 import { derivedPruneWrites, type BlockDateRefRow, type BlockRelationRow } from './derived-rows.ts'
 import { relationEdgesOfBlock } from '../relations/relations.ts'
 import { journalDateRefsOfBlock } from '../identity/journal.ts'
+import { TAGS_PROP } from '../identity/tags.ts'
+import { BELONGS_TO_PROP } from '../relations/hierarchy.ts'
 
 type Row = Record<string, unknown>
 
@@ -427,6 +429,15 @@ function collectValueIds(v: unknown, out: Set<string>): void {
   }
 }
 
+/** 结构化归属槽存的就是块 id（不依赖 32 位形状；旧夹具/派生 id 也要装回名字） */
+function collectIdRefs(v: unknown, out: Set<string>): void {
+  if (typeof v === 'string') {
+    if (v !== '') out.add(v)
+    return
+  }
+  if (Array.isArray(v)) for (const x of v) collectIdRefs(x, out)
+}
+
 /**
  * **装载闭包**：要让这一片工作集**显示正确**还缺哪些块。
  *
@@ -447,7 +458,15 @@ export function worksetClosureIds(blocks: readonly Block[], extra: readonly stri
         if (r.t === 'ref' && typeof r.to === 'string' && r.to !== '') out.add(r.to)
       }
       if (b.props) {
-        for (const v of Object.values(b.props)) collectValueIds(v, out)
+        for (const [key, v] of Object.entries(b.props)) {
+          if (key === TAGS_PROP || key === BELONGS_TO_PROP) {
+            collectIdRefs(v, out)
+            continue
+          }
+          // 属性键是字段定义块 id：属性名/可读值投影都要解析定义（含 select 选项名）
+          if (!key.startsWith('_')) out.add(key)
+          collectValueIds(v, out)
+        }
       }
     },
     { includeDeleted: true },

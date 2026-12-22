@@ -31,24 +31,143 @@
 import {
   embedBodyOf,
   hasLiveChildren,
+  inheritedMirrorFolded,
+  isAutoMirrorBlock,
+  isAutoMirrorAliasRoot,
   isDeleted,
+  isFolded,
+  mirrorSubtreeIds,
+  plainLen,
   resolveEmbed,
   type Block,
   type BlockStore,
+  type FoldState,
 } from '../../core/index.ts'
-import type { Tx } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { BlockEditor, MirrorFocus, Run } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
+import { offsetAtPoint } from '../../view/editor/hit-paint.ts'
 import { EditableBlock } from './editable-block.ts'
+import { mountMirrorHugRing, type MirrorHugRingHandle } from './mirror-hug-ring.ts'
+import { mountMirrorHead } from './mirror-head.ts'
+import { mountMirrorTail } from './mirror-tail.ts'
+import { mountMirrorTitle } from './mirror-title.ts'
+
+/** 宿主身体容器 → 进入尾格句柄（不往 DOM 挂私属性，保持 view ← ui 分层） */
+const mirrorTailFocusers = new WeakMap<HTMLElement, () => void>()
+/** 宿主身体容器 → 进入首格句柄（与尾格对称） */
+const mirrorHeadFocusers = new WeakMap<HTMLElement, () => void>()
+/** 宿主身体容器 → 进入源块真实编辑器的句柄（普通块镜像 Enter/点击走这里） */
+const mirrorSourceFocusers = new WeakMap<HTMLElement, () => boolean>()
+/** 宿主身体容器 → 折/展当前镜像岛内的源根（外层镜像框选态折叠快捷键） */
+const mirrorFoldTogglers = new WeakMap<HTMLElement, () => boolean>()
+
+/** 缓存根（`.blk-embed-holder`）跨行重画搬家，外壳 `.blk-embed-body` 每次重建 ⇒ 焦点表按缓存根记 */
+function mirrorHolderIn(hostEl: HTMLElement | null): HTMLElement | null {
+  return (
+    hostEl?.querySelector<HTMLElement>(
+      ':scope > .blk-embed-body[data-embed-body="mirror"] > .blk-embed-holder',
+    ) ?? null
+  )
+}
+
+/** 按原光标横坐标落到某块首/末可见行的偏移（跨编辑岛出入时保持与普通块一致的水平位置） */
+function offsetAtRowEdge(ed: BlockEditor, id: string, edge: 'first' | 'last', x: number | undefined): number | null {
+  if (x === undefined || !Number.isFinite(x)) return null
+  const tx = ed.txEl(id)
+  if (!tx) return null
+  const range = document.createRange()
+  range.selectNodeContents(tx)
+  const rects = [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
+  const lineRect =
+    rects.length > 0
+      ? edge === 'first'
+        ? rects.reduce((a, b) => (b.top < a.top ? b : a))
+        : rects.reduce((a, b) => (b.bottom > a.bottom ? b : a))
+      : (() => {
+          const r = tx.getBoundingClientRect()
+          return r.width > 0 || r.height > 0 ? r : null
+        })()
+  if (!lineRect) return null
+  const y = (lineRect.top + lineRect.bottom) / 2
+  const cx = Math.min(Math.max(x, lineRect.left), Math.max(lineRect.left + 1, lineRect.right))
+  return offsetAtPoint(tx, cx, y)
+}
+
+export function hasMirrorTailIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  return Boolean(holder && mirrorTailFocusers.has(holder))
+}
+
+export function focusMirrorTailIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const focus = holder ? mirrorTailFocusers.get(holder) : undefined
+  if (!focus) return false
+  focus()
+  return true
+}
+
+export function focusMirrorHeadIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const focus = holder ? mirrorHeadFocusers.get(holder) : undefined
+  if (!focus) return false
+  focus()
+  return true
+}
+
+export function focusMirrorSourceIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const focus = holder ? mirrorSourceFocusers.get(holder) : undefined
+  if (!focus) return false
+  return focus()
+}
+
+export function toggleMirrorFoldIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const toggle = holder ? mirrorFoldTogglers.get(holder) : undefined
+  if (!toggle) return false
+  return toggle()
+}
 
 export interface EmbedBodyDeps {
   store: BlockStore
-  /** 命令层的事务入口（撤销条目与重画归装配层） */
-  run: <R>(fn: (tx: Tx) => R) => R
+  /** 命令层的事务入口（撤销条目与重画归装配层；source/capture 必须原样透传，岛内动作才可撤销） */
+  run: Run
   wire: (ed: BlockEditor, change: (kind: string) => void) => void
   onFocus: (ed: BlockEditor) => void
   onChange: (kind: string) => void
+  /** 外层（宿主行所在）编辑器当前的折叠表：镜像首次装载继承源折叠态含子项用 */
+  sourceFoldedOf?: () => FoldState
+  /** 镜像自己的折叠态（按宿主块 id 存储，不写源块） */
+  mirrorFolds?: {
+    save: (hostId: string, folded: FoldState) => void
+  }
+  /** 镜像开头输入其他正文：给宿主内容前置文本（退回普通引用）；返回是否成功 */
+  prependMirrorHead?: (hostId: string, text: string) => boolean
+  /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
+  appendMirrorTail?: (hostId: string, text: string) => boolean
+  /** 自动镜像尾格按 Enter：在宿主建第一个空子块、落光标、退回普通引用 */
+  enterMirrorHostChild?: (hostId: string) => boolean
+  /** 宿主行所在的外层编辑器（可选；自动镜像首格导航与选中态归它） */
+  getEditor?: () => BlockEditor | null
+  /** 覆盖层（菜单/抽屉等）打开时按键归覆盖层，与 dispatch 的 layerOpen 同口径 */
+  keysBlocked?: () => boolean
+  /** 自动镜像别名根行原位改名：安全写源主别名叶子（保留层级、唯一性校验、撤销） */
+  renameMirrorTarget?: (hostId: string, targetId: string, nextLeaf: string) => boolean
+  /** 镜像标题/尾部触发选择：与正文共用 `#`/`##` 触发、查询、键盘与取消；`restore` 关菜单后归还输入面 */
+  openMirrorTrigger?: (req: {
+    hostId: string
+    targetId: string
+    ch: '#'
+    anchor: DOMRect
+    query: string
+    instanceOnly: boolean
+    surface: 'tail' | 'title'
+    restore: () => void
+  }) => void
+  closeMirrorTrigger?: () => void
+  /** 点入镜像尾部/空白时先关掉开着的一次性菜单（岛内 mousedown 在捕获层被截，不能等 document 冒泡关） */
+  dismissMenus?: () => void
   /**
    * 画**投影**：由装配层给一台 `ViewHost`（`surface: 'embed'`，绑定点是这一次露面）。
    * 这一层不认识视图配置，也不该认识 —— 认识一次就会长出第二份判据。
@@ -102,7 +221,15 @@ export function mountEmbedBody(host: Block, into: HTMLElement, deps: EmbedBodyDe
     if (ids && ids.length > 0 && !ids.includes(target.id)) return
     const now = deps.store.find(host.id)
     if (!now) return
-    if (embedBodyOf(now, find) !== kind) deps.repaint(host.id)
+    const resNow = resolveEmbed(now, find)
+    if (
+      resNow.status !== 'ok' ||
+      resNow.target.id !== target.id ||
+      isDeleted(resNow.target) ||
+      embedBodyOf(now, find) !== kind
+    ) {
+      deps.repaint(host.id)
+    }
   })
   return () => {
     off()
@@ -156,48 +283,545 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
-  /**
-   * **外层折了这一面镜子 ⇒ 岛里的源行折着进来**：折的落点是「源那一行的下一层」，
-   * 源行自己留着（有块标、有名字，折起来还认得出是哪一块）。
-   *
-   * 为什么要在装载这里接：镜像岛是**另一个编辑世界**，折叠表是每台编辑器一份
-   * （`ed.doc.folded`）；外层写在宿主行上的折叠态传不进去，两层之间只有这一次装载。
-   *
-   * ⚠️ `into` 是**实例缓存的搬家托盘**（`.blk-embed-holder`），折叠标志写在它外面那层
-   *    身体（`.blk-embed-body`）上 —— 读错层级就永远是 `undefined`（实测踩过）。
-   * ⚠️ 只在源**真有子块**时带：叶子源没有下一层可藏，带进去会画出一颗
-   *    「这里收着东西」的空环，点开什么都没有（`writeFold` 拒绝记的就是这件事）。
-   */
+  const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
+  /** 宿主行操作一律落回外层那台编辑器；先把活动编辑器切过去 */
+  const withHostEditor = (fn: (ed: BlockEditor) => boolean): boolean => {
+    const outer = hostEditor()
+    if (!outer) return false
+    deps.onFocus(outer)
+    return fn(outer)
+  }
+  let rootFolded = false
+  let titleHandle: ReturnType<typeof mountMirrorTitle> | null = null
+  /** 首次没有该宿主的镜像折叠记录 ⇒ 源根默认收起、源内部子项折叠照旧继承；有则用上次独立结果 */
+  const inheritedFolded = (): FoldState =>
+    inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target), target.id)
   const bodyEl = into.closest<HTMLElement>('.blk-embed-body')
+  const mountHostEditor = hostEditor()
   const collapseRoot = bodyEl?.dataset.folded === '1' && hasLiveChildren(target)
+  let island: EditableBlock | null = null
   const load = (ed: BlockEditor | null): void => {
     if (!ed) return
-    ed.loadPage({
-      roots: [target],
-      folded: collapseRoot ? { ...ed.doc.folded, [target.id]: true } : ed.doc.folded,
-    })
+    const folded: FoldState = collapseRoot
+      ? { ...(ed.doc.folded ?? {}), [target.id]: true }
+      : (ed.doc.folded ?? {})
+    ed.loadPage({ roots: [target], folded })
+    rootFolded = isFolded(ed.doc, target.id)
   }
-  const island = new EditableBlock({
+  const auto = isAutoMirrorBlock(host)
+  const autoPage = auto && isAutoMirrorAliasRoot(target)
+  const mirrorCollapsed = (): boolean => {
+    const ed = island?.ed
+    return ed ? isFolded(ed.doc, target.id) : true
+  }
+  function focusSourceEditor(edge: 'start' | 'end', x?: number): boolean {
+    const ed = island?.ed
+    if (!ed) return false
+    hostEditor()?.clearMirrorSelection()
+    if (titleHandle) {
+      const focused = edge === 'start' ? titleHandle.focusStart(false) : titleHandle.focusEnd(false)
+      if (focused) return true
+    }
+    const b = deps.store.find(target.id)
+    const fallback = edge === 'start' ? 0 : b ? plainLen(b.content) : 0
+    const off = offsetAtRowEdge(ed, target.id, edge === 'start' ? 'first' : 'last', x) ?? fallback
+    ed.focusSelf({ preventScroll: true })
+    ed.focusAt(target.id, off)
+    return true
+  }
+  function restoreMirrorSelection(): void {
+    const outer = hostEditor()
+    if (!outer || !outer.container.isConnected || !outer.blockEl(host.id)) return
+    outer.focusSelf({ preventScroll: true })
+    outer.selectMirrorElement(host.id)
+  }
+  function enterMirrorFrom(dir: -1 | 1, x?: number): boolean {
+    const ed = island?.ed
+    if (!ed) return false
+    const colX = x ?? hostEditor()?.caretRect()?.left
+    hostEditor()?.clearMirrorSelection()
+    if (dir > 0) return focusSourceEditor('start', colX)
+    const rows = ed.rows()
+    const last = rows[rows.length - 1]?.block
+    if (!last) return false
+    if (last.id === target.id && titleHandle?.focusEnd(false)) return true
+    const b = ed.store.find(last.id) ?? last
+    const fallback = plainLen(b.content)
+    const off = offsetAtRowEdge(ed, last.id, 'last', colX) ?? fallback
+    ed.focusSelf({ preventScroll: true })
+    ed.focusAt(last.id, off)
+    return true
+  }
+  function leaveMirrorIsland(dir: -1 | 1): boolean {
+    const outer = hostEditor()
+    const ed = island?.ed
+    if (!outer || !ed || mirrorCollapsed()) return false
+    if (!outer.container.isConnected) return true
+    const rows = outer.rows()
+    const at = rows.findIndex((r) => r.block.id === host.id)
+    if (at < 0) return false
+    const next = rows[at + dir]?.block
+    if (!next) return true
+    const colX = ed.caretRect()?.left
+    const placement = outer.mirrorPlacementOf(next.id)
+    if (placement && !placement.isCollapsed()) {
+      placement.enterFrom(dir, colX)
+      return true
+    }
+    if (outer.isLiveAutoMirrorRow(next.id)) {
+      outer.focusSelf({ preventScroll: true })
+      outer.selectMirrorElement(next.id)
+      return true
+    }
+    outer.focusSelf({ preventScroll: true })
+    const nb = outer.store.find(next.id) ?? next
+    const fallback = dir > 0 ? 0 : plainLen(nb.content)
+    const off = offsetAtRowEdge(outer, next.id, dir > 0 ? 'first' : 'last', colX) ?? fallback
+    outer.placeCaret(next.id, off)
+    return true
+  }
+  island = new EditableBlock({
     host: hostEl,
     store: deps.store,
-    write: (fn) => deps.run(fn),
+    write: deps.run,
     initialRoots: [target],
-    // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，删除判据认它
+    initialFolded: inheritedFolded(),
+    // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，宿主操作判据认它
     embedHostId: host.id,
+    ...(mountHostEditor ? { embedOwner: mountHostEditor } : {}),
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
+    liveMirror: true,
+    ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
+    ...(auto ? { mirrorIsland: true } : {}),
+    mirrorBody: true,
+    ...(auto ? { returnEmbedMirror: () => returnToHostMirror() } : {}),
+    leaveEmbedEdge: leaveMirrorIsland,
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',
     load,
     wire: deps.wire,
-    onChange: deps.onChange,
+    onChange: (kind) => {
+      if (kind === 'view' && island?.ed) deps.mirrorFolds?.save(host.id, island.ed.doc.folded ?? {})
+      deps.onChange(kind)
+      if (kind === 'view' && island?.ed) {
+        const next = isFolded(island.ed.doc, target.id)
+        if (next !== rootFolded) {
+          rootFolded = next
+          if (next) restoreMirrorSelection()
+          else focusSourceEditor('end')
+        }
+      }
+    },
     onFocus: deps.onFocus,
     area: into,
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
+  /** 自动镜像此刻是否是宿主中的单个元素（收起或无子块）；显式露面没有元素框选态 */
+  const mirrorAtomic = (): boolean => {
+    if (!auto) return false
+    const ed = island?.ed
+    const b = deps.store.find(target.id)
+    if (!ed || !b) return false
+    return !hasLiveChildren(b) || isFolded(ed.doc, target.id)
+  }
+  const selectHostMirror = (): boolean => {
+    const outer = hostEditor()
+    if (!outer) return false
+    outer.focusSelf({ preventScroll: true })
+    return outer.selectMirrorElement(host.id)
+  }
+  /** 折叠态 Esc 才交回同一宿主蓝框；展开态保持普通编辑退出，不误选 */
+  const returnToHostMirror = (): boolean => (auto && mirrorAtomic() ? selectHostMirror() : false)
+  /** 已经按 Enter/展开进入下一层编辑时，内层编辑面接管点击 */
+  const editingInner = (): boolean => {
+    const active = document.activeElement as HTMLElement | null
+    if (!active || !island) return false
+    if (active === island.ed?.container) return true
+    const title = island.root.querySelector<HTMLElement>('.mirror-title')
+    return Boolean(title && (active === title || title.contains(active)))
+  }
+  const MIRROR_INTERACTIVE_SELECTOR = [
+    'a[href]',
+    'button',
+    'input',
+    'select',
+    'textarea',
+    'summary',
+    '.mirror-head',
+    '.mirror-head-slot',
+    '.mirror-title',
+    '.mirror-title-slot',
+    '.mirror-tail',
+    '.mirror-tail-slot',
+    '.marker',
+    '.fold',
+    '.rail',
+    '.rail-self',
+    '[data-focus-for]',
+    '[data-fold-for]',
+    '[data-fold-line-for]',
+    '[data-drag-for]',
+    '[data-check-for]',
+    '[data-prop-for]',
+    '[data-ref-to]',
+    '[data-ref-count-for]',
+    '[data-tag-id]',
+    '[data-atom-id]',
+    '.atom',
+    '.tag-chip',
+    '.prop-mark',
+    '.check-box',
+    '[draggable="true"]',
+  ].join(', ')
+  const atomicTarget = (e: Event): HTMLElement | null => {
+    const el = e.target instanceof Element ? e.target : null
+    if (el?.closest(MIRROR_INTERACTIVE_SELECTOR)) return null
+    return el instanceof HTMLElement ? el : null
+  }
+  const onAtomicPointer = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest(MIRROR_INTERACTIVE_SELECTOR)) {
+      hostEditor()?.clearMirrorSelection()
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    deps.dismissMenus?.()
+    const outer = hostEditor()
+    if (!outer) return
+    if (e.shiftKey && outer.bsel.hasBlockSelection()) {
+      outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, true, true)
+      return
+    }
+    outer.focusSelf({ preventScroll: true })
+    outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, e.shiftKey, true)
+    outer.selectMirrorElement(host.id)
+  }
+  const onClickAtomic = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (atomicTarget(e) === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (hostEditor()?.bsel.hasBlockSelection()) return
+    selectHostMirror()
+  }
+  const onAtomicClickGuard = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (atomicTarget(e) === null) return
+    if (!hostEditor()?.bsel.hasBlockSelection()) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const onDragAtomic = (e: DragEvent): void => {
+    if (e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (!atomicTarget(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  // 先于首尾格挂监听：原子态按住空白也走跨块拖选；单笔单击仍由后挂的首尾 click 落首／尾格
+  island.root.addEventListener('mousedown', onAtomicPointer, true)
+  island.root.addEventListener('click', onAtomicClickGuard, true)
+  island.root.addEventListener('dragstart', onDragAtomic, true)
+  const toggleFold = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    ed.toggleCollapse(target.id)
+    return true
+  }
+  const moveMirrorBoundary = (dir: -1 | 1): void => {
+    const ed = hostEditor()
+    if (!ed) return
+    const before = document.activeElement
+    if (ed.bsel.moveFromMirrorBoundary(host.id, dir) !== 'moved') return
+    if (document.activeElement === before) ed.focusSelf({ preventScroll: true })
+  }
+  let hugHandle: MirrorHugRingHandle | null = null
+  const tailHandle =
+    auto && deps.appendMirrorTail && deps.openMirrorTrigger
+      ? mountMirrorTail({
+          hostId: host.id,
+          targetId: target.id,
+          islandRoot: island.root,
+          getEditor: () => island?.ed ?? null,
+          getTarget: () => deps.store.find(target.id),
+          appendTail: deps.appendMirrorTail,
+          onRemoveReference: () => withHostEditor((ed) => ed.removeMirrorReference(host.id)),
+          enterHostChild: deps.enterMirrorHostChild ? () => deps.enterMirrorHostChild!(host.id) : undefined,
+          openHash: (req) =>
+            deps.openMirrorTrigger!({
+              ...req,
+              hostId: host.id,
+              targetId: target.id,
+              ch: '#',
+              surface: 'tail',
+            }),
+          closeHash: deps.closeMirrorTrigger ?? (() => {}),
+          dismissMenus: deps.dismissMenus,
+          focusTitleEnd: () => {
+            if (!titleHandle?.hasTitle()) return false
+            const ed = island?.ed ?? null
+            if (ed && ed.tagNav.enterEdge(target.id, 'last')) {
+              return titleHandle.focusEnd(true)
+            }
+            return titleHandle.focusEnd(false)
+          },
+          onExitLeft: () => (mirrorAtomic() ? selectHostMirror() : false),
+          onTailFocusChange: (focused) => {
+            titleHandle?.setTailFocused(focused)
+            hugHandle?.setTailFocused(focused)
+            if (focused) hostEditor()?.clearMirrorSelection()
+          },
+          onMoveVertical: moveMirrorBoundary,
+          onToggleCollapse: toggleFold,
+          ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
+          isActive: () => mirrorAtomic(),
+        })
+      : null
+  const headHandle =
+    auto && deps.prependMirrorHead
+      ? mountMirrorHead({
+          hostId: host.id,
+          targetId: target.id,
+          islandRoot: island.root,
+          prependHead: deps.prependMirrorHead,
+          onSelectHost: () => {
+            const ed = hostEditor()
+            if (!ed) return
+            ed.focusSelf({ preventScroll: true })
+            ed.selectMirrorElement(host.id)
+          },
+          onMoveVertical: moveMirrorBoundary,
+          onToggleCollapse: toggleFold,
+          ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
+          onBackspaceStart: () => withHostEditor((ed) => ed.struct.backspaceBlockStart(host.id)),
+          getEditor: () => island?.ed ?? null,
+          onHeadFocusChange: (focused) => {
+            if (focused) hostEditor()?.clearMirrorSelection()
+          },
+          dismissMenus: deps.dismissMenus,
+          isActive: () => mirrorAtomic(),
+        })
+      : null
+  if (autoPage && deps.renameMirrorTarget) {
+    titleHandle = mountMirrorTitle({
+      hostId: host.id,
+      targetId: target.id,
+      islandRoot: island.root,
+      getEditor: () => island?.ed ?? null,
+      getTarget: () => deps.store.find(target.id),
+      renameTarget: deps.renameMirrorTarget,
+      openTrigger: deps.openMirrorTrigger
+        ? (req) =>
+            deps.openMirrorTrigger!({
+              ...req,
+              hostId: host.id,
+              targetId: target.id,
+              surface: 'title',
+            })
+        : undefined,
+      closeTrigger: deps.closeMirrorTrigger,
+      onEnterTail: () => {
+        tailHandle?.focus()
+      },
+      onExitToHost: returnToHostMirror,
+      onActivateEditor: () => {
+        if (island?.ed) deps.onFocus(island.ed)
+      },
+      dismissMenus: deps.dismissMenus,
+    })
+  } else if (auto) {
+    hugHandle = mountMirrorHugRing({
+      targetId: target.id,
+      islandRoot: island.root,
+    })
+  }
+  // 内容单击仍框选宿主镜像；空白单击先让首／尾格 capture 处理（保留宿主两端落点）
+  island.root.addEventListener('click', onClickAtomic, true)
+  const focusTail = (): void => {
+    tailHandle?.focus()
+  }
+  const focusHead = (): void => {
+    headHandle?.focus()
+  }
+  const focusSource = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    const targetBlock = deps.store.find(target.id)
+    if (!targetBlock) return false
+    ed.focusSelf({ preventScroll: true })
+    ed.focusAt(target.id, plainLen(targetBlock.content))
+    return true
+  }
+  /** 刚失焦时暂存的焦点快照：点页签/表面会先 blur 再 click，靠它带过那一下 */
+  let remembered: MirrorFocus | null = null
+  const sourceFocusOf = (ed: BlockEditor): MirrorFocus | null => {
+    if (!ed.sel) return null
+    const state = ed.captureViewState()
+    if (!state.sel) return null
+    return {
+      kind: 'source',
+      targetId: target.id,
+      sel: { ...state.sel },
+      ...(state.selBackward ? { selBackward: true } : {}),
+      ...(state.tagNav ? { tagNav: state.tagNav } : {}),
+    }
+  }
+  const liveMirrorFocus = (): MirrorFocus | null => {
+    const active = document.activeElement as HTMLElement | null
+    const targetId = target.id
+    const headEl = island?.root.querySelector<HTMLElement>('.mirror-head')
+    if (active && headEl && (active === headEl || headEl.contains(active))) return { kind: 'head', targetId }
+    const tailEl = island?.root.querySelector<HTMLElement>('.mirror-tail')
+    if (active && tailEl && (active === tailEl || tailEl.contains(active))) return { kind: 'tail', targetId }
+    if (titleHandle?.isEditing()) {
+      const offset = titleHandle.captureOffset()
+      if (offset !== null) {
+        const tn = island?.ed?.tagNav.current()
+        return { kind: 'title', targetId, offset, ...(tn && tn.blockId === targetId ? { tagNav: tn } : {}) }
+      }
+    }
+    const ed = island?.ed
+    if (ed && ed.ownsCaretSurface()) {
+      const source = sourceFocusOf(ed)
+      if (source) return source
+    }
+    if (hostEditor()?.mirrorHostSelected(host.id)) return { kind: 'element', targetId }
+    return null
+  }
+  const snapshotFromFocusOut = (evTarget: EventTarget | null): MirrorFocus | null => {
+    const targetEl = evTarget instanceof Element ? evTarget : null
+    if (!targetEl) return null
+    const targetId = target.id
+    const headEl = island?.root.querySelector<HTMLElement>('.mirror-head')
+    if (headEl && (targetEl === headEl || headEl.contains(targetEl)) && headHandle?.isFocused()) {
+      return { kind: 'head', targetId }
+    }
+    const tailEl = island?.root.querySelector<HTMLElement>('.mirror-tail')
+    if (tailEl && (targetEl === tailEl || tailEl.contains(targetEl)) && tailHandle?.isFocused()) {
+      return { kind: 'tail', targetId }
+    }
+    const titleEl = island?.root.querySelector<HTMLElement>('.mirror-title')
+    if (titleEl && (targetEl === titleEl || titleEl.contains(targetEl)) && titleHandle?.isEditing()) {
+      const offset = titleHandle.captureOffset()
+      if (offset !== null) {
+        const tn = island?.ed?.tagNav.captureSnapshot()
+        return { kind: 'title', targetId, offset, ...(tn && tn.blockId === targetId ? { tagNav: tn } : {}) }
+      }
+    }
+    const ed = island?.ed
+    if (ed && (targetEl === ed.container || ed.container.contains(targetEl))) {
+      const source = sourceFocusOf(ed)
+      if (source) return source
+    }
+    return null
+  }
+  const captureMirrorFocus = (): MirrorFocus | null => liveMirrorFocus() ?? remembered
+  const onIslandBlur = (e: FocusEvent): void => {
+    remembered = snapshotFromFocusOut(e.target)
+  }
+  const forgetRemembered = (): void => {
+    remembered = null
+  }
+  island.root.addEventListener('blur', onIslandBlur, true)
+  document.addEventListener('pointerdown', forgetRemembered, true)
+  document.addEventListener('keydown', forgetRemembered, true)
+  const targetStillValid = (focus: MirrorFocus): boolean => {
+    if (focus.targetId && focus.targetId !== target.id) return false
+    const live = deps.store.find(target.id)
+    return Boolean(live && !isDeleted(live))
+  }
+  const restoreMirrorFocus = (focus: MirrorFocus, opts: { focus: boolean }): boolean => {
+    if (!targetStillValid(focus)) return false
+    if (focus.kind === 'element') {
+      const outer = hostEditor()
+      if (!outer || !outer.container.isConnected || !outer.blockEl(host.id)) return false
+      if (!outer.isMirrorAtomicRow(host.id)) return false
+      if (opts.focus) outer.focusSelf({ preventScroll: true })
+      return outer.selectMirrorElement(host.id)
+    }
+    if (focus.kind === 'head') {
+      if (!opts.focus || !headHandle) return false
+      return headHandle.focus()
+    }
+    if (focus.kind === 'tail') {
+      if (!opts.focus || !tailHandle) return false
+      return tailHandle.focus()
+    }
+    if (focus.kind === 'title') {
+      if (!opts.focus || !titleHandle?.hasTitle()) return false
+      if (!Number.isFinite(focus.offset)) return false
+      const ed = island?.ed
+      const restoredTagNav = Boolean(ed && focus.tagNav && ed.tagNav.restore(focus.tagNav))
+      const ok = titleHandle.restoreFocus(focus.offset, { keepTagNav: restoredTagNav })
+      if (!ok) ed?.tagNav.clear()
+      return ok
+    }
+    const ed = island?.ed
+    if (!ed) return false
+    const sel = { ...focus.sel }
+    if (!ed.selectionRestorable(sel)) return false
+    ed.restoreViewState(
+      {
+        scroll: null,
+        sel,
+        ...(focus.selBackward ? { selBackward: true } : {}),
+        ...(focus.tagNav ? { tagNav: focus.tagNav } : {}),
+      },
+      { focus: opts.focus, fallbackCaret: false },
+    )
+    if (opts.focus) {
+      if (!ed.ownsCaretSurface() || (!ed.caretInWritableTx() && !ed.tagNav.active)) {
+        ed.exitMirrorEditing()
+        return false
+      }
+      deps.onFocus(ed)
+    }
+    return true
+  }
+  const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {
+    isCollapsed: mirrorCollapsed,
+    enterFrom: enterMirrorFrom,
+    captureFocus: captureMirrorFocus,
+    restoreFocus: restoreMirrorFocus,
+    forgetFocus: forgetRemembered,
+    suspendVisual: () => {
+      remembered = null
+      island?.ed?.tagNav.clear()
+      const outer = hostEditor()
+      if (outer?.mirrorSel === host.id) outer.clearMirrorSelection()
+      titleHandle?.refreshVisual()
+      hugHandle?.refreshVisual()
+    },
+  })
+  if (tailHandle) mirrorTailFocusers.set(into, focusTail)
+  if (headHandle) mirrorHeadFocusers.set(into, focusHead)
+  mirrorSourceFocusers.set(into, focusSource)
+  mirrorFoldTogglers.set(into, toggleFold)
   return () => {
-    island.dispose()
-    island.root.remove()
+    unregisterPlacement?.()
+    if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
+    if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
+    if (mirrorSourceFocusers.get(into) === focusSource) mirrorSourceFocusers.delete(into)
+    if (mirrorFoldTogglers.get(into) === toggleFold) mirrorFoldTogglers.delete(into)
+    titleHandle?.dispose()
+    hugHandle?.dispose()
+    headHandle?.dispose()
+    tailHandle?.dispose()
+    island?.root.removeEventListener('mousedown', onAtomicPointer, true)
+    island?.root.removeEventListener('click', onAtomicClickGuard, true)
+    island?.root.removeEventListener('click', onClickAtomic, true)
+    island?.root.removeEventListener('dragstart', onDragAtomic, true)
+    island?.root.removeEventListener('blur', onIslandBlur, true)
+    document.removeEventListener('pointerdown', forgetRemembered, true)
+    document.removeEventListener('keydown', forgetRemembered, true)
+    island?.dispose()
+    island?.root.remove()
   }
 }

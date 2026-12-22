@@ -136,9 +136,15 @@ test('选中映射：块/页/标签产出事件 detail；明确标签动作只�
   assert.deepEqual(assistantPickAction(slashTrigger, {
     id: 'assistant/skill/codex:ego-browser', label: 'ego-browser', description: '浏览器', badge: 'Codex',
   }), { kind: 'complete-skill', replacement: '/ego-browser ' })
+  assert.deepEqual(assistantPickAction(slashTrigger, {
+    id: 'assistant/skill/codex:review', label: 'review', slash: 'codex:review', description: '审查', badge: 'Codex',
+  }), { kind: 'complete-skill', replacement: '/codex:review ' }, '同名跨来源用带来源前缀的命令落地')
   assert.deepEqual(assistantCommit('/eg 打开页面', slashTrigger, {
     id: 'assistant/skill/codex:ego-browser', label: 'ego-browser',
   }, true), { value: '/ego-browser  打开页面', caret: '/ego-browser '.length })
+  assert.deepEqual(assistantCommit('/rev', triggerOf('/rev'), {
+    id: 'assistant/skill/codex:review', label: 'review', slash: 'codex:review',
+  }, true), { value: '/codex:review ', caret: '/codex:review '.length }, '选中后文本实际写入并可被发送路径解析')
 })
 
 test('清除触发串保留其它输入；事件未 preventDefault 不改文本；标签动作直接插入#名', () => {
@@ -216,6 +222,17 @@ test('@ 选中候选项：在原位置保留可读 @名称引用，供退格删�
   assert.equal(assistantCommit('前文 @空', triggerOf('前文 @空'), blockRow, false), null, '事件未被接收不改文本')
 })
 
+test('补全抑制只在同位置生效：退格保留，换位置/重新输入/换草稿不吞第一次', () => {
+  const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+  const completion = read('src/ui/overlay/assistant-completion.ts')
+  const ui = read('src/ui/overlay/ai-batch.ts')
+  assert.match(completion, /const sameCh = dismissed\.el === el && dismissed\.ch === trigger\.ch/, '同元素同触发字符作前置条件')
+  assert.match(completion, /exactOrDeleting = sameCh\s*&&\s*trigger\.from === dismissed\.from/, '换位置首次输入不被旧 dismissed 吞掉')
+  assert.match(completion, /token === dismissed\.prefix \|\| dismissed\.prefix\.startsWith\(token\)/, '同位置退格/原文保持抑制')
+  assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(true\)/, '草稿切换清掉旧草稿抑制态')
+  assert.match(ui, /if \(sessionChange\) dismissAssistantCompletion\(true\)/, '会话切换清掉旧会话抑制态')
+})
+
 test('补全浮层收起：选中先关闭再派发添加；外点/空格/失焦/切视图收起，已完成引用不复发', () => {
   const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const completion = read('src/ui/overlay/assistant-completion.ts')
@@ -240,9 +257,20 @@ test('补全浮层收起：选中先关闭再派发添加；外点/空格/失焦
   assert.ok(dismissCalls.length >= 6, `隐藏/切会话/切视图/移除要调用统一收起入口，实际 ${dismissCalls.length}`)
   assert.match(ui, /parkHidden\(\)[\s\S]*?dismissAssistantCompletion\(\)/, '停车隐藏收起')
   assert.match(ui, /showPlace\(view: 'dock' \| 'tab'\) \{\s*dismissAssistantCompletion\(\)/, '切视图收起')
-  assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(\)/, '会话草稿同步收起')
+  assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(true\)/, '会话草稿同步收起并清掉旧草稿抑制态')
   assert.match(ui, /compose\(chips:[\s\S]*?dismissAssistantCompletion\(\)/, '会话切换/重绘收起')
-  assert.match(completion, /dismissed\.prefix\.startsWith\(rest\)/, '已完成的 @引用按前缀保持抑制')
+  assert.match(ui, /if \(sessionChange\) dismissAssistantCompletion\(true\)/, '会话切换清掉旧会话抑制态')
+  assert.match(completion, /exactOrDeleting = sameCh\s*&&\s*trigger\.from === dismissed\.from\s*&&\s*\(token === dismissed\.prefix \|\| dismissed\.prefix\.startsWith\(token\)\)/, '已完成的 token 按同位置/当前 token 保持抑制；换位与 Esc 后继续输入重新筛选')
+  const main = read('src/main.ts')
+  assert.match(main, /setupAssistantCompletion\(\{[\s\S]*?skills: \(\) => skillsSnapshotNow\(\)\.skills,/, '主装配把实时技能快照喂给斜杠补全（单独敲 / 也弹候选）')
+  assert.match(main, /void refreshFileSkillScan\(\)/, '启动时扫描本机技能目录，不等设置页刷新')
+  assert.match(main, /bridge\.aiScanSkills\(\{ libraryId \}\)/, '主进程扫描带当前库归属（不接受渲染层路径）')
+  assert.match(main, /aiReadSkillBody\(\{ source, id: skill\.id, libraryId \}\)/, '按需读正文同样带库归属，旧库请求可被拒绝')
+  assert.match(main, /if \(seq !== fileSkillScanSeq \|\| libraryId !== desktopLibraryId\) return/, '迟到/旧库扫描结果不落缓存')
+  assert.match(main, /LIBRARY_BRIDGE\?\.onLibraryChanged\?\.\(\s*\(info\) => \{[\s\S]*?void refreshFileSkillScan\(\)/, '切库后清空技能缓存并重扫')
+  assert.match(main, /loadSkillBody: \(skill\) => loadSkillBodyFor\(skill\)/, '主装配提供按需技能正文读取')
+  const batchLogic = read('src/app/wiring/ai-batch.ts')
+  assert.match(batchLogic, /hydrateSelectedAgentSkills\(question, skills, d\.loadSkillBody\)/, '发送前只 hydrate 本轮选中的技能正文')
 })
 
 test('消息内 @ 引用是点击/键盘可达跳转按钮；无 id 降级不可点，复制文本不变', () => {
@@ -265,4 +293,35 @@ test('消息内 @ 引用是点击/键盘可达跳转按钮；无 id 降级不可
   assert.match(css, /\.batch-msg-inline-token-mention\.batch-msg-mention-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '链接有焦点可见样式')
   assert.ok(zh.includes("'ui.ai.mention.jump'"), '中文跳转提示存在')
   assert.ok(en.includes("'ui.ai.mention.jump'"), '英文跳转提示存在')
+})
+
+test('聊天来源小块契约：编辑/已发 @ 跳转、出处圆点预览与跨库闸、附件预览', () => {
+  const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+  const ui = read('src/ui/overlay/ai-batch.ts')
+  const css = read('src/styles/overlays.css')
+  const chat = read('src/styles/assistant-chat.css')
+  const wiring = read('src/app/wiring/ai-batch.ts')
+  const sessions = read('src/core/ai/assistant-sessions.ts')
+  const zh = read('src/core/infra/msg.ts')
+  const en = read('src/core/infra/msg-en-4.ts')
+
+  assert.match(ui, /token\.dataset\.mentionId = segment\.id/, 'composer 镜像的 @ token 携带 id')
+  assert.match(ui, /const token = this\.mentionTokenAtPoint\(e\.clientX, e\.clientY\)[\s\S]*?this\.locate\(token\.id\)/, 'composer 点击 @ token 跳转原文而不改草稿')
+  assert.match(ui, /const missingMentions = \(turn\.mentions \?\? \[\]\)\.filter\(item => item\.id !== '' && !usedMentions\.has\(item\.id\)\)/, '已发消息为未内联的材料引用补 chip')
+  assert.match(ui, /private renderMessageMentionChip\(item: AssistantSessionMention, turn: AssistantTurn\)/, '材料引用 chip 走统一跳转')
+  assert.match(ui, /assistantCitationLocatable\(source, turn\.libraryId, this\.controls\?\.libraryId\?\.\(\)\)/, '出处按已校验来源与当前库决定可点')
+  assert.match(ui, /batch-cite-dot/, '出处小块带编号圆点')
+  assert.match(ui, /showSourcePreview\(button, source, sourceNumber\)[\s\S]*?addEventListener\('focus'/, '悬停与键盘聚焦都预览来源')
+  assert.match(ui, /this\.sourcePreviewEl && !this\.sourcePreviewEl\.hidden[\s\S]*?this\.hideSourcePreview\(\)/, 'Esc 先关来源预览')
+  assert.match(ui, /if \(!leftovers\.length && !missingMentions\.length\) \{\s*\n\s*bubble\.append\(content, this\.messageActions/, '无剩余材料/附件时保持原有消息操作栏拼装')
+  assert.match(css, /\.batch-source-preview\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*var\(--ui-z-tip\);/, '来源预览浮在视口层')
+  assert.match(css, /\.ai-batch \.batch-cite-dot\s*\{[^}]*border-radius:\s*var\(--ui-radius-pill\);/, '来源圆点为圆形'
+  )
+  assert.match(chat, /\.batch-msg-user-refs\s*\{[^}]*display:\s*flex;/, '已发消息材料 chip 行样式存在')
+  assert.match(wiring, /const sentAttachments: AssistantSessionMessageAttachment\[\] = noContext \? \[\] : attachments\.map\(item => \{/, '发送时快照附件')
+  assert.match(wiring, /attachmentTextPreview\(item\.text\)/, '文本附件快照带短预览')
+  assert.match(sessions, /preview\?: string/, '附件预览是可选持久字段')
+  assert.match(sessions, /attachmentTextPreview\(text\(o\.preview\), 160\)/, '旧附件无 preview 不补造')
+  assert.ok(zh.includes("'ui.ai.assistant.sourceOtherLibrary'") && en.includes("'ui.ai.assistant.sourceOtherLibrary'"), '跨库出处提示双语齐全')
+  assert.ok(zh.includes("'ui.ai.mention.otherLibrary'") && en.includes("'ui.ai.mention.otherLibrary'"), '跨库引用提示双语齐全')
 })

@@ -63,6 +63,8 @@ export interface Binding {
 
 /* ------------------------------------------------------------ 绑定表 */
 
+export const REF_NAV_OPEN_COMMAND = 'core.ref/open-selected'
+
 export const BINDINGS: Binding[] = [
   /* ================= 键位（打字键不绑：未绑定 ⇒ 文本输入） ================= */
   { command: 'core.editor/split-block', kind: 'keymap', key: 'enter', when: 'editorTextFocus', layer: 'core' },
@@ -159,6 +161,19 @@ export const BINDINGS: Binding[] = [
   { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core', args: { dir: 1 } },
   { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'blockSelectionKeys', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'blockSelectionKeys', layer: 'core', args: { dir: 1 } },
+  /* ================= 自动镜像元素框选 =================
+     镜像是宿主中的单个元素，不是整行块选区；放在文本/块选区绑定之后（反向解析优先命中）。
+     镜像内单独选中的标签由后声明的 `refNavSelected` 组接管（打开/新页优先于改名）。 */
+  { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'mirrorElementSelected', layer: 'core', args: { dir: -1 } },
+  { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'mirrorElementSelected', layer: 'core', args: { dir: 1 } },
+  { command: 'core.mirror/edit-title', kind: 'keymap', key: 'enter', when: 'mirrorElementSelected', layer: 'core' },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'space', when: 'mirrorElementSelected', layer: 'core', args: { place: 'center' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'mod+enter', when: 'mirrorElementSelected', layer: 'core', args: { place: 'center' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'ctrl+enter', when: 'mirrorElementSelected', layer: 'core', args: { place: 'center' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'mod+space', when: 'mirrorElementSelected', layer: 'core', args: { place: 'tab' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'ctrl+space', when: 'mirrorElementSelected', layer: 'core', args: { place: 'tab' } },
+  { command: 'core.mirror/enter-edge', kind: 'keymap', key: 'left', when: 'mirrorElementSelected', layer: 'core', args: { edge: 'head' } },
+  { command: 'core.mirror/enter-edge', kind: 'keymap', key: 'right', when: 'mirrorElementSelected', layer: 'core', args: { edge: 'tail' } },
   // Esc：光标折叠（没划选文字）⇒ 选中当前块（块选区的键盘入口；跨块拖拽、块尾 ⇧↑/⇧↓ 之外的第三条路）。
   // 划选文字时不接：那是「取消文本选区」的直觉，不能反手变成选中整块。
   // 块选区态由上面那条「清空」接。
@@ -233,6 +248,16 @@ export const BINDINGS: Binding[] = [
   { command: 'core.reader/cancel-region', kind: 'keymap', key: 'escape', when: 'readerFace && readerRegion', layer: 'core' },
   // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）
   { command: 'core.reader/dock-book', kind: 'keymap', key: 'mod+shift+b', when: 'readerFace', layer: 'core' },
+
+  /* ================= 引用/标签原子选中 =================
+     仅在 `refNavSelected`（TagNav 持有单枚行内引用或块标签）为真时接管：
+     Enter / Space 当前打开目标，Ctrl+Enter / Ctrl+Space（Mac 含 Cmd+）新标签页打开。 */
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'enter', when: 'refNavSelected', layer: 'core' },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'space', when: 'refNavSelected', layer: 'core' },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'ctrl+enter', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'mod+enter', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'ctrl+space', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'mod+space', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
 
   /* ================= 块菜单（悬停左侧拖动把手 / 圆点或右键） =================
      顶层只留「对这一块做什么」的骨架动作；同一件事的多种做法收进**子菜单**
@@ -679,8 +704,16 @@ function keymapBindings(): Binding[] {
   const extra: Binding[] = actions
     .filter((a) => !staticIds.has(a.id))
     // 额外动作也要带默认键：槽位这类库态规则没有静态行，默认键只能从 KeyAction 来。
-    // 用户覆盖仍由 `effectiveKey` 先查覆盖表，再回落到这里。
-    .map((a) => ({ command: a.command, args: a.args, kind: 'keymap', layer: 'user', when: '', ...(a.defaultKey ? { key: a.defaultKey } : {}) }))
+    // 用户覆盖仍由 `effectiveKey` 先查覆盖表，再回落到这里；自动化按键在原子引用选中态让位。
+    // 镜像元素框选是宿主内单个元素的焦点态：用户/库配键不得在这里劫持方向/Enter/Space
+    .map((a) => ({
+      command: a.command,
+      args: a.args,
+      kind: 'keymap',
+      layer: 'user',
+      when: a.command === 'core.automation/run' ? '!refNavSelected && !mirrorElementSelected' : '!mirrorElementSelected',
+      ...(a.defaultKey ? { key: a.defaultKey } : {}),
+    }))
   return [...staticRows, ...extra]
 }
 
@@ -957,6 +990,12 @@ export function resolveKey(e: KeyboardEvent, ctx: CtxKeys, isMac: boolean): KeyR
     if (ok && !hit) hit = b
   }
   return { hit, attempts, id }
+}
+
+/** 当前按键在引用/标签原子选中态下是否解析为打开目标命令（单源，供事件层放行给 dispatch） */
+export function isRefNavOpenKey(e: KeyboardEvent, isMac: boolean): boolean {
+  if (e.isComposing) return false
+  return resolveKey(e, { editorTextFocus: true, refNavSelected: true }, isMac).hit?.command === REF_NAV_OPEN_COMMAND
 }
 
 /** 绑定表里出现过的全部键位（速查表用；用户覆盖生效后的样子） */

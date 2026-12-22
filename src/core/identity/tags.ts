@@ -7,7 +7,7 @@
  * ⚠️ **「归到这块」与「正文里提到它」是两个动作，写两处，互不代替**：
  *   · **归属**（块级，`props._tags`）：无位点，渲染成正文之后的 chip。这是**唯一**
  *     让块成为标签成员、拿到标签声明字段的入口（`fieldRows`／`tagMembers` 只读它）。
- *   · **行内 `#名`**：正文里的一枚 ref run（带 `flavor: '#'`，占 1 格，见 `core/runs.ts`），
+ *   · **行内 `#名`**：正文里的一枚 ref run（带 `flavor: '#'` 普通提及或 `'tag'` 显式行内标签，占 1 格，见 `core/runs.ts`），
  *     指向一个标签类或一条实例。它是一次**提及**，**不写** `_tags` ⇒ 提及不会让宿主变成实例、
  *     也不会给宿主长出字段。
  *   · 两个事实可同屏：正文提它是「这句话提到」，chip 是「整块归属它」——
@@ -109,11 +109,8 @@ export function ensureTag(
   // 同名块已存在（有地址、但还没有 tag 列表）⇒ 复用它，不建第二个同名的块
   const existing = findByAlias(forest, name)
   if (existing) {
+    // 只补 tag 露面，绝不改 `_display`／别名／原归属
     addList(existing, 'tag')
-    // 第一次成为标签 ⇒ 行头默认显示名字（叶子）；已有显式显示模式的不动
-    if (prop(existing, DISPLAY_PROP) === undefined) {
-      existing.props = { ...(existing.props ?? {}), [DISPLAY_PROP]: 'alias' }
-    }
     return { block: existing, created: false, reused: true }
   }
   const block = mkTagBlock(name.trim())
@@ -133,6 +130,30 @@ export function allTags(forest: readonly Block[]): Block[] {
 /** 标签块 id → 块（**一次扫描**：整屏渲染别按块调 `tagsOf`，那会退化成 O(n²)） */
 export function tagsById(forest: readonly Block[]): Map<string, Block> {
   return new Map(allTags(forest).map((t) => [t.id, t]))
+}
+
+/**
+ * 全库块 id → 块（`_tags` 归属按 id 解析用）。
+ *
+ * 与 `tagsById` 分开：后者是标签目录（只收 `_lists:['tag']`），
+ * 而 `_tags` 存的是块 id —— 无别名的实例被宿主按原 id 选作块标签时，
+ * 目标不写非法 `tag` 露面，仍应按 id 解析成同一条归属、同一份字段。
+ */
+export function tagTargetsById(forest: readonly Block[]): Map<string, Block> {
+  const out = new Map<string, Block>()
+  walkForest(forest, (b) => {
+    out.set(b.id, b)
+  })
+  return out
+}
+
+/** 被某块 `_tags` 按 id 点名的目标 id 集（派生；不等于标签目录） */
+export function referencedTagIds(forest: readonly Block[]): Set<string> {
+  const out = new Set<string>()
+  walkForest(forest, (b) => {
+    for (const id of tagIdsOf(b)) out.add(id)
+  })
+  return out
 }
 
 /**
@@ -210,18 +231,18 @@ export function mergeTagOrder(current: readonly string[], orderedSubset: readonl
 /**
  * 一个块当前带着哪些标签块（**活引用**，顺序＝打的先后）。
  *
- * ⚠️ 返回标签块本身，不是名字 —— 要 id 取 `.id`，要显示名走 `blockLabel`（会跟着改名）。
+ * ⚠️ 返回目标块本身，不是名字 —— 要 id 取 `.id`，要显示名走 `blockLabel`（会跟着改名）。
  * ⚠️ 目标块不在了（标签块被删）⇒ 那一格跳过：悬空归属由 tag 面板的清理入口处理，
  *    这里不替它造一个假目标。
- * ⚠️ 逐块调用要扫一遍森林找标签块；整屏渲染先用 `tagsById` 建一次表，
+ * ⚠️ 逐块调用要扫一遍森林；整屏渲染先用 `tagTargetsById` 建一次表，
  *    再按 `tagIdsOf` 取。
  */
 export function tagsOf(block: Block, forest: readonly Block[]): Block[] {
-  const byId = tagsById(forest)
+  const byId = tagTargetsById(forest)
   return resolveTagIds(block, byId)
 }
 
-/** `tagsOf` 的批量版：标签表已经建好时用它，省掉「每块扫一遍全库」 */
+/** `tagsOf` 的批量版：目标表已经建好时用它，省掉「每块扫一遍全库」 */
 export function resolveTagIds(block: Block, byId: ReadonlyMap<string, Block>): Block[] {
   const out: Block[] = []
   const seen = new Set<string>()

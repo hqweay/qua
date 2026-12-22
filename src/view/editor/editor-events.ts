@@ -134,8 +134,10 @@ export interface TriggerQuery {
   ch: TriggerChar
   query: string
   blockId: string
-  /** 触发字符在这块正文投影里的 plain 偏移 */
+  /** 触发字符在这块正文投影里的 plain 偏移（`##` 时指向第一个 `#`） */
   from: number
+  /** 连续两个半角 `#` 切到的成员模式 */
+  instanceOnly?: boolean
 }
 
 /**
@@ -161,6 +163,24 @@ export interface EditorBridge {
   dragFoldSnapshot?: () => FoldSnapshot | null
   /** 从 DOM 选区刷新模型选区 */
   syncSel: () => void
+  /** 块标签方向键导航（→/←逐个选中与回正文、⌫ 摘标签）；true = 已接管，要 preventDefault */
+  tagNavKey: (e: KeyboardEvent) => boolean
+  /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入）；remember ⇒ 失焦暂存待页签切换捕获 */
+  clearTagNav: (remember?: boolean) => void
+  /** 真实窗口失焦：暂存标签/引用原子选中，等窗口重新激活再校验恢复 */
+  stashTagNavForWindow: () => void
+  /** 窗口重新激活：恢复暂存的标签/引用原子选中（不抢别的输入焦点，目标失效不复活） */
+  restoreTagNavForWindow: () => void
+  /** 焦点回到本编辑器正文：旧标签选中失焦快照不再作数 */
+  forgetTagNavRemembered: () => void
+  /** 清掉自动镜像单元素框选（点别行/失焦/首尾落点等离开当前框选时；幂等） */
+  clearMirrorSelection: (remember?: boolean) => void
+  /** 焦点回到本编辑器正文：旧镜像失焦快照不再作数 */
+  forgetMirrorRemembers: () => void
+  /** 真实窗口失焦：暂存蓝色元素框选，等窗口重新激活再校验恢复 */
+  stashMirrorForWindow: () => void
+  /** 窗口重新激活：恢复暂存的蓝色元素框选（不抢别的输入焦点，目标失效不复活） */
+  restoreMirrorForWindow: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
   caretBlock: () => string | null
   /**
@@ -572,15 +592,25 @@ export interface EditorBridge {
   onFocusChanged: () => void
 }
 
+/** 容器（或其祖先）所在的那座编辑岛；主编辑器不在岛里 ⇒ null。 */
+function ownIslandOf(el: Element): Element | null {
+  return el.closest(`[${EDIT_ISLAND_ATTR}]`)
+}
+
 /**
  * 给同一个祖先的**所有**导轨段点亮/熄灭（④）。
  *
  * 为什么不能只靠 `:hover`：一条父块的线被切成 d 段、分散在 d 行上，
  * 鼠标从第 k 段移到第 k-1 段会经过**别的行**——单段 `:hover` 会在跨行时闪烁。
  * 同 id 全段一起亮，看起来才是「一整条线在响应」。
+ *
+ * ⚠️ 只认**当前摆放**（同一座编辑岛）内的段：镜像岛与源同屏时两边挂着相同的块 id，
+ *    不筛掉岛里的段，悬停源块的线会把下方镜像的线一起加粗（反之亦然）。
  */
 function setHotRail(root: HTMLElement, ancestorId: string, on: boolean): void {
+  const own = ownIslandOf(root)
   for (const el of root.querySelectorAll<HTMLElement>(`[data-fold-line-for="${ancestorId}"]`)) {
+    if (ownIslandOf(el) !== own) continue
     el.classList.toggle('hot', on)
   }
 }
@@ -707,6 +737,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 不自己算）。其余方向从锚出发本来就是干净的一步；Shift 扩选保持原生节奏。
    */
   on(c, 'keydown', (e: KeyboardEvent) => {
+    if (br.tagNavKey(e)) {
+      e.preventDefault()
+      return
+    }
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
     if (br.composing()) return
@@ -731,6 +765,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
 
   // 焦点离开编辑区时也要把选区同步一次：否则"最后一次点的地方"会丢
   on(c, 'beforeinput', (e: InputEvent) => {
+    br.clearTagNav()
     /**
      * **跨块文本选区上的删除：在原生动手之前收进模型**。
      *
@@ -836,6 +871,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   const blockExtendClaim = createClickClaim()
   on(c, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
+    // 点到本编辑器自己的行（非别家编辑岛）＝ 换行/离开旧框选；镜像岛内的点击归岛捕获处理
+    br.clearMirrorSelection()
+    br.clearTagNav()
     const target = e.target as HTMLElement
     const tx = target.closest<HTMLElement>('.tx')
     if (!tx || tx.closest('[data-readonly]')) return
@@ -899,7 +937,34 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     void e // 按键命中追踪在 dispatch 层，这里只需要"松手后同步"
     br.onChange()
   })
+  /**
+   * 只认发在 window 本身的失焦/回归（真实窗口切换）；不能带 capture，否则会截到
+   * 页内元素（页签/按钮）的 blur/focus，把正在暂存的镜像框选提前清掉。
+   */
+  const onWindow = (type: 'blur' | 'focus', fn: () => void): void => {
+    const listener = (e: Event): void => {
+      if (e.target === window) fn()
+    }
+    window.addEventListener(type, listener)
+    off.push(() => window.removeEventListener(type, listener))
+  }
+  onWindow('blur', () => {
+    br.stashMirrorForWindow()
+    br.stashTagNavForWindow()
+  })
+  onWindow('focus', () => {
+    br.restoreMirrorForWindow()
+    br.restoreTagNavForWindow()
+  })
+  on(c, 'blur', () => {
+    br.clearMirrorSelection(true)
+  })
   on(c, 'focus', () => {
+    // 窗口重新激活时浏览器先把焦点还给容器；这里再试一次兜住不发 window focus 的平台
+    br.restoreMirrorForWindow()
+    br.restoreTagNavForWindow()
+    br.forgetMirrorRemembers()
+    br.forgetTagNavRemembered()
     br.syncSel()
     br.onChange()
     br.onFocusChanged()
@@ -913,6 +978,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    *    不算离开，否则在块中间点一下就把编辑提前结了。
    */
   on(c, 'focusout', (e: FocusEvent) => {
+    if (!(e.relatedTarget instanceof Node) || !c.contains(e.relatedTarget)) br.clearTagNav(true)
     const from = br.caretBlock()
     if (!from) return
     const to = e.relatedTarget instanceof Node ? br.blockOf(e.relatedTarget) : null
@@ -1007,6 +1073,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   let compositionBase: { id: string; content: Content } | null = null
 
   on(c, 'compositionstart', () => {
+    br.clearTagNav()
     // 空内容上有的输入法会连发两次 compositionstart（实测）：分组只开一次
     if (!imeUndoOpen) {
       br.beginCompositionUndo()
@@ -1276,12 +1343,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    */
   on(br.blankArea, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
+    const path = e.composedPath()
+    if (!path.some((n) => n instanceof HTMLElement && n.classList.contains('blk'))) br.clearMirrorSelection()
     /**
      * 只接**空白**：面包屑、按钮、链接、原子都是别的控件的可点面，按下不能被
      * 「落到纵向对应行」吞掉（否则点面包屑会先把光标挪到别的行，再导航）。
      */
     if (e.target instanceof Element && e.target.closest('button, a, input, select, textarea, .marker, .grip, .atom, [data-ref-to]')) return
-    const path = e.composedPath()
     if (path.some((n) => n instanceof HTMLElement && n.closest?.('.tx'))) return
     if (path.some((n) => n instanceof HTMLElement && n.classList.contains('blk'))) return
     const nestedRoot = path.find(
@@ -1391,6 +1459,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       e.preventDefault()
       return
     }
+
+    /**
+     * **岛界**：只有主编辑面自己的外壳（空天格子、`.sec-mount` 里的段边 ＋）归这一层。
+     * 下面每一支都是「行／引用／字段／上下文 chrome」语义，归事件路径上**最里层**那台
+     * 编辑器：镜像与嵌套编辑器里的同一枚元素会先由里层处理器接住；外层再跑一遍就会
+     * 把 `inspect` 的开关拨两次（开完当场关，表现为右侧面板闪一下即消失），也会让
+     * 普通点击在两层各导航一次。`.sec-mount` 自身带岛标记，所以 ＋ 必须在这道判据
+     * 之前接掉；其余元素在别人的地盘上，本层一律让路。
+     */
+    if (inForeignIsland(e)) return
 
     /**
      * **「收起上下文」**：收掉这一层展开，露出下一层（退完就是原始命中行）。
@@ -1590,13 +1668,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       zoomOrOpen(marker.dataset.focusFor)
     }
 
-    /**
-     * 下面的「点标题＝落首个子块」与「点行侧空白＝落光标」只解释本视图自己的行。
-     * 身体岛里的点击虽然路径上也有 `.blk`（宿主行），命中的却是别人的地盘：
-     * 不放行的话，刚聚焦的输入框会被 `placeCaretAtEdge` 抢回正文空块。
-     * 上面那些外层 chrome（`.sec-mount` 里的 ＋、面包屑等）先于这道判据分派，照旧。
-     */
-    if (inForeignIsland(e)) return
+    /** 标题行与行侧空白只解释本视图自己的行（岛里的点击已由上面的岛界让路）。 */
     /**
      * 标题行统一走模型身份：journal 日期＝那一天的标题；属性定义名＝定义名。
      * 两者都是只读投影——journal 点它打开那一天，属性定义有子内容就落第一条内容，
@@ -2028,10 +2100,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   })
   on(c, 'pointerout', (e: MouseEvent) => {
     const rail = (e.target as HTMLElement).closest<HTMLElement>('[data-fold-line-for]')
-    if (!rail?.dataset.foldLineFor) return
+    const id = rail?.dataset.foldLineFor
+    if (!id) return
     const next = e.relatedTarget as HTMLElement | null
-    if (next?.closest(`[data-fold-line-for="${rail.dataset.foldLineFor}"]`)) return
-    setHotRail(br.container, rail.dataset.foldLineFor, false)
+    const nextRail = next?.closest<HTMLElement>(`[data-fold-line-for="${id}"]`)
+    // 移到同摆放的相邻段不清（否则跨行闪）；移进镜像/别的岛必须清掉本摆放的高亮
+    if (nextRail && ownIslandOf(nextRail) === ownIslandOf(br.container)) return
+    setHotRail(br.container, id, false)
   })
 
   /* ── 拖拽重排（HTML5 DnD，三区判定）────────────────── */

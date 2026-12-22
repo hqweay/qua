@@ -124,6 +124,35 @@ export function faceOfByFind(b: Block, find?: FindBlock): string | undefined {
 }
 
 /**
+ * **只认用户显式配的图标**（自己 `_icon` ?? 第一枚标签的 `_icon`），不吃结构旗回落。
+ * 自动镜像根行的块标用这一链：无自定义图标时中心保持普通圆点（虚线圈已表达镜像身份，
+ * 再叠标签默认 `#` 是同一格里的第二个声音）；用户显式配的脸照旧优先。
+ */
+export function explicitFaceOf(b: Block, byId?: ReadonlyMap<string, Block>): string | undefined {
+  const explicit = prop<string>(b, ICON_PROP)
+  if (explicit !== undefined && explicit.trim() !== '') return explicit
+  if (byId) {
+    const first = resolveTagIds(b, byId)[0]
+    if (first) {
+      const ico = prop<string>(first, ICON_PROP)
+      if (ico !== undefined && ico.trim() !== '') return ico
+    }
+  }
+  return undefined
+}
+
+/** `explicitFaceOf` 的逐行渲染形状（同上，借形档按标签块现查） */
+export function explicitFaceOfByFind(b: Block, find?: FindBlock): string | undefined {
+  if (!find) return explicitFaceOf(b)
+  const byId = new Map<string, Block>()
+  for (const id of tagIdsOf(b)) {
+    const t = find(id)
+    if (t) byId.set(id, t)
+  }
+  return explicitFaceOf(b, byId)
+}
+
+/**
  * **指位的图标**：入口行/候选行/菜单行上画什么。显式 `_icon` 优先；
  * 缺省回落到全角色默认；代码块是**类型**没有角色，给同一枚结构旗；
  * 普通块 ⇒ `undefined`（调用方留白但占位）。

@@ -1,7 +1,7 @@
 /**
  * **改指计划**：把「指向某块的一枚指针」改指到另一块。
  *
- * 一个块上持有六种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor '#'）、
+ * 一个块上持有六种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor '#'/'tag'）、
  * 属性引用（props[propId]）、露面指针（_embed.block）、块标签（_tags 里的标签 id）、
  * 摘录出处（_cite.block）。它们都由 `relationEdgesOfBlock` 收进同一张派生边表 ——
  * 所以「谁指向 from」有唯一读面，按 kind 分派写回各自的槽即可。

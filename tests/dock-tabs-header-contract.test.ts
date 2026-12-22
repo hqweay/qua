@@ -216,7 +216,7 @@ test('助手头部精简：左上角退出接管、无设置按钮、标题无 s
   assert.doesNotMatch(ui, /panel-right-close/, '旧方框带箭头图标移除')
   assert.doesNotMatch(ui, /this\.settingsBtn|iconButton\('settings', t\('ui\.ai\.assistant\.settings'\)/, '头部不再渲染/绑定设置齿轮')
   assert.doesNotMatch(ui, /batch-title-ico|titleIco/, '移除标题前 sparkles 图标节点')
-  assert.match(ui, /actions\.append\(this\.sessionsToggleBtn, this\.newChatBtn, this\.expandBtn\)/, '头部动作顺序：会话列表、新对话、展开')
+  assert.match(ui, /actions\.append\(this\.sessionsToggleBtn, this\.newChatBtn, this\.subagentsToggleBtn, this\.expandBtn\)/, '头部动作顺序：会话列表、新对话、子智能体、展开')
   assert.doesNotMatch(ui, /private toggle:|this\.toggle\b/, '头部不再保留减号收起按钮')
   assert.doesNotMatch(ui, /detailsBtn|detailsPane|batch-details/, '中心标签页不再有工作详情按钮/面板')
   assert.match(ui, /head\.append\(this\.exitBtn, this\.titleText, actions\)/, '退出键住头部最左，标题随后，动作组靠右')

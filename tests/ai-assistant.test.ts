@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ASSISTANT_CHAT_HISTORY_MAX, ASSISTANT_CHAT_MAX_BYTES, ASSISTANT_MAX_QUOTE, assistantChatInput,
-  assistantConfigs, assistantDefaultTarget, assistantInput, assistantIntent, assistantKind, assistantMaterialKey,
+  assistantCitationLocatable, assistantConfigs, assistantDefaultTarget, assistantInput, assistantIntent,
+  assistantKind, assistantLocateAllowed, assistantMaterialKey,
   assistantModelChoices, assistantModelValue, assistantPreviousRound, assistantRefs, assistantResolveTarget,
   assistantSelectedValue, assistantSourceIssue, assistantTargetKey, noteRecentModel, parseAssistant, parseAssistantChat,
   parseAssistantModelValue, toggleFavoriteModel, withRecentModel, type AssistantPrompt, type AssistantRound,
@@ -251,9 +252,12 @@ test('编辑工具提示要求先读 schema/read、一次批量写并如实汇�
   for (const [tools, permission] of scopes) {
     const chat = assistantChatInput(question, [], { references, tools })
     const system = chat.prompt.system
-    for (const tool of ['qua_find_blocks', 'qua_get_block', 'qua_ensure_property', 'qua_update_block', 'qua_insert_markdown']) {
+    for (const tool of ['qua_get_block', 'qua_update_block', 'qua_insert_markdown', 'qua_ask_user']) {
       assert.match(system, new RegExp(tool))
     }
+    assert.doesNotMatch(system, /qua_find_blocks|qua_ensure_property|qua_create_page|qua_rename_property/, '文本提示不再枚举全量工具清单')
+    assert.doesNotMatch(system, /inputSchema|"properties"/, '文本提示不内嵌工具 schema')
+    assert.ok(new TextEncoder().encode(system).length < 3000, '编辑 system 提示精简到 3KB 内')
     assert.match(system, /declaredFields/)
     assert.match(system, /tagFields/)
     assert.match(system, /action request/i)
@@ -269,9 +273,9 @@ test('编辑工具提示要求先读 schema/read、一次批量写并如实汇�
     assert.match(system, permission)
     assert.doesNotMatch(system, /do not use tools/i)
     assert.doesNotMatch(system, /Answer only from the provided sources/i)
-    const user = JSON.parse(chat.prompt.user) as { references: unknown[]; question: string }
-    assert.deepEqual(user.references, references)
-    assert.equal(user.question, question)
+    assert.equal(chat.prompt.user, question, '用户消息只保留原文')
+    const ctx = JSON.parse(chat.prompt.context ?? '{}') as { references: unknown[] }
+    assert.deepEqual(ctx.references, references)
   }
   const noTools = assistantChatInput('你好', [])
   assert.match(noTools.prompt.system, /no tool-calling loop/i)
@@ -408,22 +412,22 @@ test('自由聊天不带来源，可直接构造 prompt 并保留最近历史与
   assert.match(chat.prompt.system, /permission/i)
   assert.match(chat.prompt.system, /Markdown/)
   assert.doesNotMatch(chat.prompt.system, /JSON only/)
-  const user = JSON.parse(chat.prompt.user) as { question: string; history?: unknown; sources?: unknown }
-  assert.deepEqual(user, { question: '你好，帮我写一段 Markdown 总结' })
-  assert.equal('sources' in user, false)
+  assert.equal(chat.prompt.user, '你好，帮我写一段 Markdown 总结')
+  assert.equal(chat.prompt.context, undefined)
 
   const history = Array.from({ length: ASSISTANT_CHAT_HISTORY_MAX + 3 }, (_, i) => ({ question: '问' + i, text: '答' + i }))
   const withHistory = assistantChatInput('继续', history)
   assert.equal(withHistory.history.length, ASSISTANT_CHAT_HISTORY_MAX)
   assert.equal(withHistory.history[0]!.question, '问3')
   assert.equal(withHistory.history.at(-1)!.question, '问' + (ASSISTANT_CHAT_HISTORY_MAX + 2))
-  const userHistory = JSON.parse(withHistory.prompt.user) as { history: { question: string; text: string }[] }
-  assert.equal(userHistory.history.at(-1)!.text, '答' + (ASSISTANT_CHAT_HISTORY_MAX + 2))
+  assert.equal(withHistory.prompt.user, '继续')
+  const contextHistory = JSON.parse(withHistory.prompt.context ?? '{}') as { history: { question: string; text: string }[] }
+  assert.equal(contextHistory.history.at(-1)!.text, '答' + (ASSISTANT_CHAT_HISTORY_MAX + 2))
 
   const huge = Array.from({ length: 10 }, (_, i) => ({ question: 'q' + i, text: 'x'.repeat(10000) }))
   const trimmed = assistantChatInput('现在的问题', huge)
   assert.ok(trimmed.history.length < huge.length, '总字节超过上限时截掉最旧历史')
-  assert.ok(new TextEncoder().encode(trimmed.prompt.system + trimmed.prompt.user).length <= ASSISTANT_CHAT_MAX_BYTES)
+  assert.ok(new TextEncoder().encode(trimmed.prompt.system + trimmed.prompt.user + (trimmed.prompt.context ?? '')).length <= ASSISTANT_CHAT_MAX_BYTES)
   assert.equal(trimmed.history.at(-1)!.question, 'q9', '保留最近历史')
   assert.throws(() => assistantChatInput('问'.repeat(70000)), (e: unknown) => e instanceof BatchIssue && e.code === 'limit')
   assert.throws(() => assistantChatInput('   '), (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
@@ -435,17 +439,17 @@ test('自由聊天可带引用/笔记/附件名称上下文；问答输入可带
     notes: [{ name: 'notes.md', text: '正文' }],
     attachments: ['shot.png', 'notes.md', 'shot.png'],
   })
-  const user = JSON.parse(chat.prompt.user) as {
-    question: string
+  assert.equal(chat.prompt.user, '这页还没写？')
+  const ctx = JSON.parse(chat.prompt.context ?? '{}') as {
     history: unknown[]
     references: unknown[]
     notes: unknown[]
     attachments: string[]
   }
-  assert.deepEqual(user.references, [{ id: 'p1', kind: 'page', name: '空页' }, { id: 'b1', kind: 'block', name: '空镜' }])
-  assert.deepEqual(user.notes, [{ name: 'notes.md', text: '正文' }])
-  assert.deepEqual(user.attachments, ['shot.png', 'notes.md'])
-  assert.equal(user.history.length, 1)
+  assert.deepEqual(ctx.references, [{ id: 'p1', kind: 'page', name: '空页' }, { id: 'b1', kind: 'block', name: '空镜' }])
+  assert.deepEqual(ctx.notes, [{ name: 'notes.md', text: '正文' }])
+  assert.deepEqual(ctx.attachments, ['shot.png', 'notes.md'])
+  assert.equal(ctx.history.length, 1)
   assert.match(chat.prompt.system, /references/i)
   assert.match(chat.prompt.system, /Attached images/i)
 
@@ -463,4 +467,37 @@ test('自由聊天解析直接返回 trim 后的普通文本，不把花括号�
   for (const raw of ['', '   \n\t ']) {
     assert.throws(() => parseAssistantChat(raw), (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
   }
+})
+
+test('自由聊天空白解析：默认拒绝；工具轮有进度时显式允许空正文', () => {
+  assert.equal(parseAssistantChat('', { allowEmpty: true }), '')
+  assert.equal(parseAssistantChat('   ', { allowEmpty: true }), '')
+  assert.throws(() => parseAssistantChat('', { allowEmpty: false }),
+    (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
+})
+
+test('跨库与伪造来源定位闸：同库才可跳，附件伪来源/空引文不可点', () => {
+  assert.equal(assistantLocateAllowed(undefined, 'lib-a'), true, '旧消息无库记录保持可跳')
+  assert.equal(assistantLocateAllowed('lib-a', undefined), true)
+  assert.equal(assistantLocateAllowed('lib-a', 'lib-a'), true)
+  assert.equal(assistantLocateAllowed('lib-a', 'lib-b'), false, '换库后不按原 id 跳转')
+  assert.equal(assistantCitationLocatable({ id: 'b1', text: '原文' }, 'lib-a', 'lib-a'), true)
+  assert.equal(assistantCitationLocatable({ id: 'b1', text: '原文' }, 'lib-a', 'lib-b'), false)
+  assert.equal(assistantCitationLocatable({ id: 'attachment:a1', text: '附件原文' }, 'lib-a', 'lib-a'), false, '附件伪来源不可定位')
+  assert.equal(assistantCitationLocatable({ id: '', text: '原文' }), false, '空 id 不可点')
+  assert.equal(assistantCitationLocatable({ id: 'b1', text: '   ' }), false, '空引文不可点')
+})
+
+test('引用名称随已校验来源返回但不进提示词；伪造引文仍被丢弃', () => {
+  const prompt = assistantInput([
+    { ref: '1', id: 'p1', text: '原文', name: '页面/块' },
+    { ref: '2', id: 'b2', text: '另一段' },
+  ], '问题')
+  const user = JSON.parse(prompt.prompt.user) as { sources: unknown[] }
+  assert.deepEqual(user.sources, [{ ref: '1', text: '原文' }, { ref: '2', text: '另一段' }], '笔记名称不进入提示词数据')
+  const reply = parseAssistant(prompt, JSON.stringify({
+    answer: '答案',
+    citations: [{ ref: '1', quote: '原文' }, { ref: '9', quote: '原文' }],
+  }))
+  assert.deepEqual(reply.sources, [{ id: 'p1', text: '原文', name: '页面/块' }], '只保留已校验引用并带上显示名')
 })

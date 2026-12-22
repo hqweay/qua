@@ -31,7 +31,7 @@ export type BatchInput = {
   /** 目标块按统一读取投影（含子树/标签/属性/显式截断）得到的文本与节点 */
   readTexts: Map<string, string>
   readNodes: Map<string, ReadNode>
-  prompt: { system: string; user: string }
+  prompt: { system: string; user: string; context?: string }
 }
 export type Cell = { def: Block } & (
   | { kind: 'keep'; value: unknown }

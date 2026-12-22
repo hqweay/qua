@@ -30,7 +30,7 @@ import { dayStartMs, isJournal, journalDate, shiftISO, todayISO } from '../ident
 import { displayTextOf } from '../identity/alias.ts'
 import { sameValue } from '../infra/same-value.ts'
 import { hasList, primaryAliasOf, prop, type Block } from '../model/model.ts'
-import { tagIdsOf } from '../identity/tags.ts'
+import { referencedTagIds, tagIdsOf } from '../identity/tags.ts'
 import { ENGINE_CREATED } from '../props/fields.ts'
 import { isChildPropsValue, isPropDef } from '../props/props.ts'
 import { descendantTagIds } from '../identity/tag-tree.ts'
@@ -533,7 +533,7 @@ export function derivedSpecOf(host: Block, forest: readonly Block[], source: Der
  */
 function memberSpecOf(host: Block, forest: readonly Block[]): QuerySpec | null {
   const nodes: QueryNode[] = []
-  if (hasList(host, 'tag')) {
+  if (hasList(host, 'tag') || referencedTagIds(forest).has(host.id)) {
     for (const id of descendantTagIds(host.id, forest)) nodes.push({ tag: id })
   }
   if (forest.some((b) => prop<string[]>(b, BELONGS_TO_PROP)?.includes(host.id))) {

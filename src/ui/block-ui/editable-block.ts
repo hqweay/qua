@@ -134,9 +134,11 @@ export interface EditableBlockDeps {
   debounceMs?: number
   /**
    * 这一份装载是「某次露面的岛」时填**露面宿主块 id**：透传给编辑器，
-   * 删除判据据此把「删岛里的源」改判成「摘这一次露面」（键位路径没有菜单上下文）。
+   * 镜像宿主行操作按它认宿主；普通子块仍按源子树块操作。
    */
   embedHostId?: string
+  /** 镜像岛所属的外层编辑器（宿主行住在那台 doc 里） */
+  embedOwner?: BlockEditor
   /**
    * **这份装载里要不要展开露面块的身体**。默认 `true`。
    *
@@ -144,6 +146,23 @@ export interface EditableBlockDeps {
    * 否则「A 的子树里嵌了 A」会递归渲染。
    */
   embedBodies?: boolean
+  /**
+   * 自动镜像岛指向别名根行（页面/标签）：只收紧该根行并隐藏重复页头、工具按钮与属性摘要。
+   */
+  autoMirrorAliasRoot?: boolean
+  /** 自动镜像岛：depth=0 源行块标只画用户显式图标，无则普通圆点（不叠标签默认 #） */
+  mirrorIsland?: boolean
+  /**
+   * 镜像岛：源块在其他编辑器里写入时，按改动 id 直接刷新本岛已挂载行，不等防抖重载。
+   * 本岛自己有焦点/组合/指针按下（活动草稿）时让路，仍由既有重载策略兜底。
+   */
+  liveMirror?: boolean
+  /** 露面镜像岛（镜像源块身体）：Esc 正常退出时清选中而不造块选区 */
+  mirrorBody?: boolean
+  /** 折叠镜像源块内 Esc：交回外层同一宿主的元素框选（展开态返回 false） */
+  returnEmbedMirror?: () => boolean
+  /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
+  leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
   onExpandContext?: (ancestorId: string, rowId: string) => void
   onContextBack?: (rootId: string) => void
@@ -213,8 +232,33 @@ export class EditableBlock {
      *    过滤就把它判成「与己无关」，槽里那台就停在旧层级（真踩过：正文反缩进
      *    一个窗口卡里的子块，窗口还画着它）。正文键入照旧按 id 便宜重画。
      */
-    this.offStore = deps.store.subscribe((source, ids, structural) => {
-      this.reloader.touch(isOwnEdit(source, this.editor) || structural === true ? undefined : ids)
+    this.offStore = deps.store.subscribe((source, ids, structural, relations) => {
+      const labelSources = relations?.labelSources
+      const labelTargets = relations?.labelTargets
+      const ed = this.editor
+      const own = ed ? isOwnEdit(source, ed) : false
+      /**
+       * 镜像岛：源在别的编辑器（同屏正文／左右面板）逐字写入时，按改动 id 直接刷新
+       * 已挂载行，不等防抖重载；显式别名块不产生 labelTargets，不能借改名传播带过。
+       * 本岛在输入/组合/指针按下时让路（活动草稿与独立折叠保持原样）。
+       */
+      const liveHandled = ed && !own && deps.liveMirror === true ? this.liveMirror(ids, structural === true) : null
+      // EditableBlock 关闭了编辑器 autoReload：改名传播必须在此同步重画已挂载依赖行
+      if (ed) {
+        const handled = liveHandled?.handled
+        const rest = (list: readonly string[]): readonly string[] =>
+          handled && handled.size > 0 ? list.filter((id) => !handled.has(id)) : list
+        if (labelSources && labelSources.length > 0) {
+          const next = rest(labelSources)
+          if (next.length > 0) ed.renderLabelSources(next)
+        }
+        if (labelTargets && labelTargets.length > 0 && (!own || this.reloader.frozen())) {
+          const next = rest(labelTargets)
+          if (next.length > 0) ed.renderLabelTargets(next)
+        }
+      }
+      if (liveHandled?.complete === true) return
+      this.reloader.touch(own || structural === true ? undefined : ids)
     })
 
     /**
@@ -245,6 +289,29 @@ export class EditableBlock {
   /** 编辑器实例（懒建时还没有）。装配层判「活动编辑器」、取写事务 source 都用它 */
   get ed(): BlockEditor | null {
     return this.editor
+  }
+
+  /**
+   * 镜像岛的源写入点射刷新：本岛在输入/组合/指针按下时返回 `null`（交给重载策略保留草稿）；
+   * `complete` 为真表示这批改动已全部处理，不再排防抖重载。
+   */
+  private liveMirror(
+    ids: readonly string[] | undefined,
+    structural: boolean,
+  ): { handled: Set<string>; complete: boolean } | null {
+    const ed = this.editor
+    if (!ed) return null
+    if (
+      this.reloader.pointerDownNow() ||
+      ed.probe.isComposing ||
+      inputSession.editor === ed ||
+      inputSession.isAnchorInside(this.area)
+    ) {
+      return null
+    }
+    const active = document.activeElement
+    if (active instanceof Node && this.area.contains(active)) return null
+    return ed.refreshMirrorLive(ids, structural)
   }
 
   /**
@@ -293,7 +360,13 @@ export class EditableBlock {
         ...(this.deps.displayProps !== undefined ? { displayProps: [...this.deps.displayProps] } : {}),
       },
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
+      ...(this.deps.autoMirrorAliasRoot === true ? { autoMirrorAliasRoot: true } : {}),
+      ...(this.deps.mirrorIsland === true ? { mirrorIsland: true } : {}),
+      ...(this.deps.mirrorBody === true ? { mirrorBody: true } : {}),
+      ...(this.deps.returnEmbedMirror ? { returnEmbedMirror: this.deps.returnEmbedMirror } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
+      ...(this.deps.embedOwner ? { embedOwner: this.deps.embedOwner } : {}),
+      ...(this.deps.leaveEmbedEdge ? { leaveEmbedEdge: this.deps.leaveEmbedEdge } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
       ...(this.deps.noStructure ? { noStructure: true } : {}),
       ...(this.deps.emptyPlaceholder !== undefined ? { emptyPlaceholder: this.deps.emptyPlaceholder } : {}),
@@ -333,7 +406,11 @@ export class EditableBlock {
      * 岛是**按需**建的（一格/一张卡一台），多画一帧不改变量级。
      */
     ed.renderAll()
-    this.host.addEventListener('focusin', () => {
+    this.host.addEventListener('focusin', (e) => {
+      const target = e.target instanceof Element ? e.target : null
+      const island = target?.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null
+      // 焦点进里层编辑岛时，焦点事件继续冒泡到外层宿主；活动编辑器归最里层那一台
+      if (island && island !== this.root) return
       inputSession.start(ed)
       this.deps.onFocus(ed)
     })

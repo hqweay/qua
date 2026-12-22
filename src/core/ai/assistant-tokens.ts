@@ -1,4 +1,5 @@
 import type { AssistantAttachmentKind } from './assistant-attachments.ts'
+import { skillSlashEntries, type SlashSkillInput } from './skill-slash.ts'
 
 /**
  * Readable inline tokens shared by the composer highlight mirror and sent user messages.
@@ -19,7 +20,7 @@ export interface AssistantInlineAttachment {
   placeholder?: string
 }
 
-export interface AssistantInlineSkill {
+export interface AssistantInlineSkill extends SlashSkillInput {
   id?: string
   name: string
 }
@@ -110,8 +111,9 @@ export function splitAssistantInlineSegments(
       placeholder: fallbackPlaceholder(item),
     }))
     .sort((a, b) => b.placeholder.length - a.placeholder.length)
-  const skills = (context.skills ?? [])
-    .map(item => ({ id: item.id, name: item.name.trim().replace(/\s+/g, ' ') }))
+  const skills = skillSlashEntries(context.skills ?? [])
+    .flatMap(entry => (entry.qualified !== entry.command ? [entry.command, entry.qualified] : [entry.command])
+      .map(name => ({ id: entry.skill.id, name })))
     .filter(item => item.name !== '')
     .sort((a, b) => b.name.length - a.name.length)
 

@@ -48,6 +48,16 @@ export function assistantAttachmentMeta(kind: AssistantAttachmentKind, size: num
   return `${assistantAttachmentKindLabel(kind)} · ${formatAttachmentBytes(size)}`
 }
 
+/** 图标只做类型提示，文件类型文字仍由 assistantAttachmentMeta 给出。 */
+export function assistantAttachmentIcon(kind: AssistantAttachmentKind): 'file-text' | 'table' | 'file-json' | 'image' {
+  switch (kind) {
+    case 'image': return 'image'
+    case 'csv': return 'table'
+    case 'json': return 'file-json'
+    default: return 'file-text'
+  }
+}
+
 /** Read user-selected or pasted local files into attachment raw records; no filesystem path leaves here. */
 export async function readAssistantAttachmentFiles(files: readonly File[]): Promise<AssistantAttachmentRawFile[]> {
   const raw: AssistantAttachmentRawFile[] = []
@@ -96,14 +106,17 @@ export function mountAssistantAttachments(
 
   const root = document.createElement('div')
   root.className = 'assistant-attachments'
-  const list = document.createElement('div')
-  list.className = 'assistant-attachments-list'
-  list.setAttribute('role', 'group')
+  const mediaList = document.createElement('div')
+  mediaList.className = 'assistant-attachments-list assistant-attachments-media'
+  mediaList.setAttribute('role', 'group')
+  const fileList = document.createElement('div')
+  fileList.className = 'assistant-attachments-list assistant-attachments-files'
+  fileList.setAttribute('role', 'group')
   const error = document.createElement('div')
   error.className = 'assistant-attachments-error'
   error.setAttribute('role', 'alert')
   error.hidden = true
-  root.append(list, error)
+  root.append(mediaList, fileList, error)
   const materials = childWithClass(composer, 'batch-materials')
   if (materials) materials.after(root)
   else composer.prepend(root)
@@ -203,9 +216,12 @@ export function mountAssistantAttachments(
   const paint = (state: AssistantAttachmentsViewState, disabled: boolean): void => {
     const off = disabled || reading
     addBtn.disabled = off
-    list.replaceChildren()
+    mediaList.replaceChildren()
+    fileList.replaceChildren()
     if (state.items.length) {
-      list.setAttribute('aria-label', t('ui.ai.attachments.list', { n: state.items.length }))
+      const label = t('ui.ai.attachments.list', { n: state.items.length })
+      mediaList.setAttribute('aria-label', label)
+      fileList.setAttribute('aria-label', label)
       for (const item of state.items) {
         const chip = document.createElement('div')
         chip.className = 'batch-chip assistant-attachment-chip'
@@ -217,13 +233,13 @@ export function mountAssistantAttachments(
           const thumb = document.createElement('img')
           thumb.className = 'assistant-attachment-thumb'
           thumb.src = item.dataUrl
-          thumb.alt = ''
+          thumb.alt = item.name
           thumb.draggable = false
           media.append(thumb)
         } else {
+          const iconName = assistantAttachmentIcon(item.kind)
           media.className += ' assistant-attachment-ico'
-          renderIcon(media, item.kind === 'image' ? 'lucide:image' : 'lucide:file-text',
-            item.kind === 'image' ? 'image' : 'file-text', 'sm')
+          renderIcon(media, `lucide:${iconName}`, iconName, 'sm')
         }
         const info = document.createElement('span')
         info.className = 'assistant-attachment-info'
@@ -249,7 +265,7 @@ export function mountAssistantAttachments(
           if (!remove.disabled) source.remove(item.id)
         }
         chip.append(media, info, remove)
-        list.append(chip)
+        ;(item.kind === 'image' ? mediaList : fileList).append(chip)
       }
     }
     error.textContent = state.error

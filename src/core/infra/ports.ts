@@ -305,6 +305,14 @@ export interface App {
   runGroup<T>(fn: () => T, kind?: UndoKind): T
   /** 焦点在露面岛里向上越界时，把活动编辑器交回外层并整块选中这次露面的宿主 */
   selectEmbedHost(hostId: string): boolean
+  /** 自动镜像元素框选态 Enter：普通块进源块真实编辑器；页面/标签进别名编辑 */
+  editMirrorTitle(hostId: string): boolean
+  /** 自动镜像元素框选态打开源块（当前页签或新页签） */
+  openMirrorTarget(hostId: string, place: 'center' | 'tab'): boolean
+  /** 自动镜像元素框选态 ←/→ 进入宿主引用前/后边界格（不进入源标题或标签） */
+  enterMirrorEdge(hostId: string, edge: 'head' | 'tail'): boolean
+  /** 自动镜像元素框选态折叠快捷键：折/展当前镜像岛内源块自己的子树（只改这一宿主的折叠快照） */
+  toggleMirrorCollapse(hostId: string): boolean
   /** 代码岛纵向越界交回外层；没有相邻行时返回 false，光标留在岛内 */
   leaveCodeIsland(dir: -1 | 1): boolean
   /** 当前 Enter 拆块风格（设备偏好；默认档） */
@@ -359,10 +367,10 @@ export interface App {
    */
   purgeTrash(ids: readonly string[]): void
   /**
-   * **重新生成派生索引**：内容一行不碰，按顶层根流式重铺 `BlockIndex`／`BlockRelation`；
-   * 先把状态标成 pending，全部成功才回到 ready。完成是异步的，handler 只发起，结果由提示回报。
+   * **重建当前库的全部派生索引**：位置／关系／日期引用与全文检索，内容/属性/用户状态一行不碰；
+   * 先等未保存编辑落盘，全部成功才报完成，失败/取消保持降级态。异步完成，结果由提示回报。
    */
-  reindexDerived(): void
+  rebuildIndexes(): void
   /**
    * **清理无引用的库内资源**：扫描全库（含回收站）＋资产索引，确认后删除无引用的库内资产。
    * 异步完成；扫描与确认框归装配层，handler 只发起。

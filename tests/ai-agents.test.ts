@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  AGENT_MCP_UNAVAILABLE_NOTE,
   agentChatArgs,
   agentConfigId,
   agentLoginArgs,
@@ -439,10 +440,11 @@ test('对话后端：固定参数、模型 token 白名单、提示不拼 shell�
   })
   const ok = await runAgentChat({ agent: 'codex', model: 'gpt-5', system: 'SYS', user: 'USER' }, ops)
   assert.deepEqual(ok, { ok: true, text: 'answer' })
-  assert.ok(seen && seen.file === '/opt/codex' && seen.opts.input === 'SYS\n\nUSER')
+  assert.ok(seen && seen.file === '/opt/codex' && seen.opts.input === 'USER', 'Codex 用户输入只含原文')
+  assert.ok(seen!.args.join('\n').includes('developer_instructions='), 'Codex 系统提示走 developer_instructions')
+  assert.ok(seen!.args.some(arg => arg.includes('SYS')))
   assert.equal(seen!.opts.timeoutMs, CLI_CHAT_TIMEOUT_MS)
   assert.ok(CLI_CHAT_TIMEOUT_MS > 180_000, 'CLI 对话不再受旧 180 秒总时限截断')
-  assert.equal(seen!.args.includes('SYS'), false)
 
   const opencode = await runAgentChat({ agent: 'opencode', model: 'default', user: 'hello' }, ops)
   assert.deepEqual(opencode, { ok: true, text: 'answer' })
@@ -1085,8 +1087,11 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   assert.ok(seen[0]!.args.includes('--effort'))
   const claudeCfgIdx = seen[0]!.args.indexOf('--mcp-config')
   assert.ok(claudeCfgIdx >= 0)
-  assert.equal(seen[0]!.args[claudeCfgIdx + 1], '/tmp/qua-claude-mcp-1.json')
-  assert.deepEqual(seen[0]!.args.slice(-2), ['--allowedTools', 'mcp__qua__*'])
+  const claudeCfgPath = seen[0]!.args[claudeCfgIdx + 1]!
+  assert.match(claudeCfgPath, /^\/tmp\/qua-claude-mcp-\d+\.json$/)
+  const allowedIdx = seen[0]!.args.indexOf('--allowedTools')
+  assert.ok(allowedIdx >= 0)
+  assert.equal(seen[0]!.args[allowedIdx + 1], 'mcp__qua__*')
   assert.equal(seen[0]!.args[claudeCfgIdx + 1]!.includes('{'), false)
   assert.equal(seen[0]!.args.some((a) => a.includes('secret-tok')), false)
   assert.equal(seen[0]!.opts.input, 'hi')
@@ -1110,16 +1115,20 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   }, ops)
   assert.deepEqual(dsh, { ok: true, text: 'ok' })
   const dshCall = seen[2]!
-  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--json', '--patch', '/tmp/qua-dsh-mcp-2.yml', 'hi'])
+  const dshPatchIdx = dshCall.args.indexOf('--patch')
+  assert.ok(dshPatchIdx >= 0)
+  const dshPatchPath = dshCall.args[dshPatchIdx + 1]!
+  assert.match(dshPatchPath, /^\/tmp\/qua-dsh-mcp-\d+\.yml$/)
+  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--patch', dshPatchPath, '--json', 'hi'])
   assert.deepEqual(dshCall.opts.env, { QUA_API_TOKEN: 'secret-tok' })
   assert.equal(dshCall.args.some((a) => a.includes('secret-tok')), false)
-  assert.deepEqual(tempLog.map((e) => ({ op: e.op, path: e.path })), [
-    { op: 'write', path: '/tmp/qua-claude-mcp-1.json' },
-    { op: 'remove', path: '/tmp/qua-claude-mcp-1.json' },
-    { op: 'write', path: '/tmp/qua-dsh-mcp-2.yml' },
-    { op: 'remove', path: '/tmp/qua-dsh-mcp-2.yml' },
-  ])
-  const claudeWrite = tempLog[0]!
+  assert.ok(tempLog.some(e => e.op === 'write' && e.path === claudeCfgPath))
+  assert.ok(tempLog.some(e => e.op === 'remove' && e.path === claudeCfgPath))
+  assert.ok(tempLog.some(e => e.op === 'write' && e.path === dshPatchPath))
+  assert.ok(tempLog.some(e => e.op === 'remove' && e.path === dshPatchPath))
+  const transientWrites = tempLog.filter(e => e.op === 'write' && e.prefix !== 'qua-opencode-system')
+  assert.equal(transientWrites.every(w => tempLog.some(r => r.op === 'remove' && r.path === w.path)), true)
+  const claudeWrite = tempLog.find(e => e.op === 'write' && e.prefix === 'qua-claude-mcp')!
   assert.equal(claudeWrite.prefix, 'qua-claude-mcp')
   assert.equal((claudeWrite.content ?? '').includes('secret-tok'), false)
   const savedClaudeCfg = JSON.parse(claudeWrite.content ?? '{}') as {
@@ -1185,7 +1194,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, degrade.ops)
   assert.deepEqual(degraded, { ok: true, text: 'answer' })
-  assert.deepEqual(degrade.runLog[0]!.args, ['--profile', 'headless', '--json', 'hi'])
+  assert.deepEqual(degrade.runLog[0]!.args, ['--profile', 'headless', '--json', `${AGENT_MCP_UNAVAILABLE_NOTE}\n\nUser message:\nhi`])
+  assert.equal(degrade.runLog[0]!.args.join(' ').includes('secret-tok'), false, '降级提示不含 token')
   assert.equal(degrade.runLog[0]!.opts.env, undefined)
   assert.deepEqual(degrade.tempLog, [])
 
@@ -1203,9 +1213,10 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, degradeClaude.ops)
   assert.deepEqual(degradedClaude, { ok: true, text: 'answer' })
-  assert.deepEqual(degradeClaude.runLog[0]!.args, claudeArgs('--strict-mcp-config'))
+  assert.deepEqual(degradeClaude.runLog[0]!.args, claudeArgs('--strict-mcp-config', '--append-system-prompt', AGENT_MCP_UNAVAILABLE_NOTE))
   assert.equal(degradeClaude.runLog[0]!.opts.env, undefined)
   assert.equal(degradeClaude.runLog[0]!.opts.input, 'hi')
+  assert.equal(degradeClaude.runLog[0]!.args.join(' ').includes('secret-tok'), false, '降级提示不含 token')
   assert.deepEqual(degradeClaude.tempLog, [])
 
   // ops 未提供临时文件 helper：同样降级不阻断聊天
@@ -1223,7 +1234,7 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, noTempOps)
   assert.deepEqual(noHelper, { ok: true, text: 'answer' })
-  assert.deepEqual(noHelperBase.runLog[0]!.args, claudeArgs('--strict-mcp-config'))
+  assert.deepEqual(noHelperBase.runLog[0]!.args, claudeArgs('--strict-mcp-config', '--append-system-prompt', AGENT_MCP_UNAVAILABLE_NOTE))
   assert.equal(noHelperBase.runLog[0]!.opts.env, undefined)
 
   // 子进程失败/超时也要清理临时文件
@@ -1245,9 +1256,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, failing.ops)
   assert.deepEqual(failedClaude, { ok: false, reason: 'bad-response' })
-  assert.deepEqual(failing.tempLog.map((e) => e.op), ['write', 'remove', 'write', 'remove'])
-  assert.equal(failing.tempLog[0]!.path, failing.tempLog[1]!.path)
-  assert.equal(failing.tempLog[2]!.path, failing.tempLog[3]!.path)
+  assert.ok(failing.tempLog.filter(e => e.op === 'write').length >= 2)
+  assert.equal(failing.tempLog.filter(e => e.op === 'write').every(w => failing.tempLog.some(r => r.op === 'remove' && r.path === w.path)), true)
 
   const timeoutClaude = makeOps({
     execs: { claude: '/opt/claude' },
@@ -1259,7 +1269,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     user: 'hi',
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, timeoutClaude.ops), { ok: false, reason: 'timeout' })
-  assert.deepEqual(timeoutClaude.tempLog.map((e) => e.op), ['write', 'remove'])
+  assert.ok(timeoutClaude.tempLog.filter(e => e.op === 'write').length >= 1)
+  assert.equal(timeoutClaude.tempLog.filter(e => e.op === 'write').every(w => timeoutClaude.tempLog.some(r => r.op === 'remove' && r.path === w.path)), true)
 })
 
 test('runAgentChat：CLI 在空临时工作目录运行并在成功/失败后清理，未提供宿主目录助手时不传 cwd', async () => {
@@ -1466,4 +1477,48 @@ test('CLI 自动重连：已出现工具事件（含无流订阅）不重试；�
   }, aborted.ops)
   assert.deepEqual(result, { ok: false, reason: 'cancelled' })
   assert.equal(aborted.runLog.length, 1, '取消后不再发起第二次尝试')
+})
+
+test('OpenCode CLI 兼容路径：仅结构化工具事件 + 正常退出成功空正文；stderr/stdout 错误与无事件空输出仍失败', async () => {
+  const toolLine = JSON.stringify({
+    type: 'tool_use',
+    part: { id: 'p1', tool: 'delegate_task', state: { status: 'completed' } },
+  }) + '\n'
+  const toolOnly = makeOps({
+    execs: { opencode: '/opt/opencode' },
+    runs: () => ({ ok: true, code: 0, stderr: '', stdout: toolLine }),
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: 'hi',
+  }, toolOnly.ops), { ok: true, text: '' })
+
+  for (const [stderr, reason] of [
+    ['401 Unauthorized: invalid api key', 'auth'],
+    ['429 too many requests', 'rate-limited'],
+    ['insufficient quota', 'quota'],
+  ] as const) {
+    const failed = makeOps({
+      execs: { opencode: '/opt/opencode' },
+      runs: () => ({ ok: true, code: 0, stderr, stdout: toolLine }),
+    })
+    assert.deepEqual(await runAgentChat({
+      agent: 'opencode', model: 'default', user: 'hi',
+    }, failed.ops), { ok: false, reason }, `工具事件后 stderr 错误保留 ${reason}`)
+  }
+
+  const strayError = makeOps({
+    execs: { opencode: '/opt/opencode' },
+    runs: () => ({ ok: true, code: 0, stderr: '', stdout: `${toolLine}Error: 429 too many requests\n` }),
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: 'hi',
+  }, strayError.ops), { ok: false, reason: 'rate-limited' }, '工具事件后 stdout 纯文本错误不得当空正文成功')
+
+  const empty = makeOps({
+    execs: { opencode: '/opt/opencode' },
+    runs: () => ({ ok: true, code: 0, stdout: '', stderr: '' }),
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: 'hi',
+  }, empty.ops), { ok: false, reason: 'bad-response' })
 })

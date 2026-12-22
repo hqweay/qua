@@ -215,10 +215,11 @@ export const LIBRARY_READS = {
       where json_extract(j.value,'$.t') = 'ref' and json_extract(j.value,'$.to') = ?1
     )
     union all
-    select p.block as id, 'tag' as kind from ${P} p where p.name = '_tags' and p.value = ?2
+    select p.block as id, 'tag' as kind from ${P} p
+      where (p.name = '_tags' or p.name = '_belongsTo') and p.value = ?2
     union all
     select p.block as id, 'prop' as kind from ${P} p
-      where p.name not like '\\_%' escape '\\' and p.value = ?2`,
+      where p.name not like '\\_%' escape '\\' and (p.value = ?2 or p.name = ?1)`,
 
   /**
    * **入向关系按目标批查**（引用角标的全库计数；派生表 ready 后才可读）。
@@ -666,9 +667,9 @@ function propExistsPredicate(name: string): { sql: string; params: (string | num
   }
 }
 
-/** `{tagged}` 的行本地谓词：一条露面行（`BlockList` 的 PK 是 `(block, list)`，逐块是索引探针） */
+/** `{tagged}` 的行本地谓词：块身上存在 `_tags` 行（与 `candidatePlanSql` 的 `tagged` 分支同集） */
 function taggedPredicate(): string {
-  return `exists (select 1 from ${L} l where l.block = b.id)`
+  return `exists (select 1 from ${P} p where p.block = b.id and p.name = '_tags')`
 }
 
 /** `{aliased}` 的行本地谓词：一条地址行（`block` 有索引） */
@@ -874,8 +875,13 @@ export function candidatePlanSql(
             )
             select distinct m.block as id from ${P} m
               join tags on m.name = '_tags' and m.value = '"' || tags.id || '"'
-              join ${L} l on l.block = tags.id and l.list = 'tag'
-              join ${B} b on b.id = m.block and ${visible('b')}`,
+              join ${B} tb on tb.id = tags.id and ${visible('tb')}
+              join ${B} b on b.id = m.block and ${visible('b')}
+             where exists (select 1 from ${L} l where l.block = tags.id and l.list = 'tag')
+                or exists (
+                  select 1 from ${P} mp join ${B} mb on mb.id = mp.block and ${visible('mb')}
+                   where mp.name = '_tags' and mp.value = '"' || tags.id || '"'
+                )`,
             [JSON.stringify(plan.ids)],
           )
         : wrap(
@@ -883,8 +889,8 @@ export function candidatePlanSql(
               join ${B} b on b.id = m.block and ${visible('b')}
              where m.name = '_tags'
                and m.value in (
-                 select '"' || l.block || '"' from ${L} l
-                  where l.list = 'tag' and l.block in (select value from json_each(?))
+                 select '"' || tb.id || '"' from ${B} tb
+                  where tb.id in (select value from json_each(?)) and ${visible('tb')}
                )`,
             [JSON.stringify(plan.ids)],
           )
@@ -1099,9 +1105,10 @@ export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
     case 'visible':
       return false
     /**
-     * 直接成员＝matcher 的口径（`tagMemberIds`）。展开支现在也同解：下级标签按 `_belongsTo`
-     * 递归（与 `descendantTagIds` 同一条边）、成员只收带 `tag` 露面的下级——由
-     * `query-candidates` 的「候选 == 命中」断言钉住（≥3 层、含一个不在上级内容树里的下级）。
+     * 直接成员＝matcher 的口径（`tagMemberIds`）；无别名的实例被 `_tags` 按 id
+     * 引用时没有 `tag` 露面，但按 id 仍是一个标签目标。展开支同样：下级标签按
+     * `_belongsTo` 递归（与 `descendantTagIds` 同一条边），收带 `tag` 露面或
+     * 被 `_tags` 按 id 引用的下级——由 `query-candidates` 的「候选 == 命中」断言钉住。
      */
     case 'tags':
       return plan.expand ? plan.allDesc : true
