@@ -903,10 +903,15 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
     lastCommand: window.__qua.snapshot().lastCommand?.name ?? '',
   }))
   await page.keyboard.press('Escape')
-  await new Promise((r) => setTimeout(r, 120))
+  await page.waitForFunction(() => !document.querySelector('.popover.search-overlay'))
 
-  // ⌘A（渐进全选的第一档：当前块正文）
-  await page.evaluate(() => window.__qua.focus())
+  // ⌘A（渐进全选的第一档：当前块正文）。先落定一个可写块的光标，
+  // 不让「搜索浮层关闭后的焦点归还时机」决定 ⌘A 有没有当前块。
+  await page.evaluate(() => {
+    const b = window.__qua.blocks().find((x) => x.text !== '' && x.roles.length === 0)
+    if (b) window.__qua.focusBlock(b.id, 0)
+  })
+  await page.waitForFunction(() => Boolean(window.__qua.snapshot().selection))
   const logBeforeA = await page.evaluate(() => window.__qua.commandLog().length)
   await page.keyboard.press('Meta+a')
   await new Promise((r) => setTimeout(r, 250))
