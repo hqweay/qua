@@ -22,6 +22,7 @@ import { captureFocus, type FocusReturn } from './focus-return.ts'
 import { placeBeside, placeNear } from '../../view/place.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 import { firstEnabledIndex, menuKeyAction, stepEnabledIndex } from './menu-key.ts'
+import { scrollHintState } from './menu-scroll.ts'
 import { groupTitle } from './group-titles.ts'
 import { QueryGate } from './query-gate.ts'
 import { anySurfaceOpen } from '../surface/surface.ts'
@@ -219,6 +220,11 @@ export interface MenuOpts {
   width?: number | MenuWidthTier
   /** `compact`＝无分组标题的单一紧凑列表（`#`/`##` 检索浮层用；其余菜单不变） */
   layout?: 'compact'
+  /**
+   * 按可用视口定高（块菜单这类「这一对象的全部动作」）：内容装得下就整张展开，
+   * 不套 44vh 的短清单口径；只有整屏都装不下才滚动。
+   */
+  fitViewport?: boolean
   searchable?: boolean
   /** 斜杠菜单要保持编辑器焦点（打字继续过滤）⇒ false */
   focusSearch?: boolean
@@ -309,6 +315,8 @@ export interface ChildFormOpts {
  */
 interface MenuLevel {
   el: HTMLElement
+  /** 行列表的滚动视口外壳：箭头与渐隐挂在它身上，只随列表区出现 */
+  wrapEl: HTMLElement | null
   listEl: HTMLElement
   inputEl: HTMLInputElement | null
   rows: Row[]
@@ -797,6 +805,7 @@ export class Layers {
       sub: false,
       footer: o.footer,
       compact: o.layout === 'compact',
+      fitViewport: o.fitViewport === true,
       initialQuery: o.initialQuery,
       animate: !replacing,
       placeholder: o.placeholder,
@@ -871,6 +880,7 @@ export class Layers {
     if (!title) {
       root.headEl?.remove()
       root.headEl = undefined
+      this.syncScrollHints(root)
       return
     }
     if (!root.headEl) {
@@ -880,6 +890,7 @@ export class Layers {
       root.headEl = head
     }
     root.headEl.textContent = title
+    this.syncScrollHints(root)
   }
 
   /** 动态更新根菜单页脚（如截断总量提示；传 `undefined` 收起） */
@@ -889,6 +900,7 @@ export class Layers {
     if (!text) {
       root.footEl?.remove()
       root.footEl = undefined
+      this.syncScrollHints(root)
       return
     }
     if (!root.footEl) {
@@ -898,6 +910,7 @@ export class Layers {
       root.footEl = foot
     }
     root.footEl.textContent = text
+    this.syncScrollHints(root)
   }
 
   /**
@@ -924,6 +937,7 @@ export class Layers {
     sub: boolean
     footer?: string
     compact?: boolean
+    fitViewport?: boolean
     initialQuery?: string
     animate?: boolean
     placeholder?: string
@@ -940,6 +954,7 @@ export class Layers {
     if (o.panel) box.classList.add('layer-panel')
     if (o.form) box.classList.add('layer-form')
     if (o.compact) box.classList.add('layer-compact')
+    if (o.fitViewport) box.classList.add('layer-fit')
     if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
     box.setAttribute('role', 'dialog')
     box.style.width = `${o.width}px`
@@ -964,7 +979,15 @@ export class Layers {
     if (!o.form) list.setAttribute('role', 'listbox')
     // 没搜索框的子面板要能把键盘焦点收进来（防止打字漏回编辑器）
     list.tabIndex = -1
-    box.appendChild(list)
+    let wrapEl: HTMLElement | null = null
+    if (o.form) {
+      box.appendChild(list)
+    } else {
+      wrapEl = document.createElement('div')
+      wrapEl.className = 'layer-list-wrap'
+      wrapEl.appendChild(list)
+      box.appendChild(wrapEl)
+    }
     let footEl: HTMLElement | undefined
     if (o.footer) {
       footEl = document.createElement('div')
@@ -974,6 +997,7 @@ export class Layers {
     }
     const level: MenuLevel = {
       el: box,
+      wrapEl,
       listEl: list,
       inputEl: input,
       rows: o.rows,
@@ -1012,6 +1036,7 @@ export class Layers {
      */
     box.addEventListener('mouseenter', () => this.clearHoverTimers())
     box.addEventListener('mouseleave', () => this.onPanelLeave(level))
+    if (wrapEl) list.addEventListener('scroll', () => this.syncScrollHints(level), { passive: true })
     if (o.animate === false) box.style.animation = 'none'
     document.body.appendChild(box)
     registerOverlayRoot(box)
@@ -1176,6 +1201,15 @@ export class Layers {
       level.listEl.appendChild(item)
     })
     this.scrollActiveIntoView(level)
+    this.syncScrollHints(level)
+  }
+
+  private syncScrollHints(level: MenuLevel): void {
+    const wrap = level.wrapEl
+    if (!wrap) return
+    const { above, below } = scrollHintState(level.listEl.scrollTop, level.listEl.clientHeight, level.listEl.scrollHeight)
+    wrap.toggleAttribute('data-more-above', above)
+    wrap.toggleAttribute('data-more-below', below)
   }
 
   private renderActive(level: MenuLevel): void {
@@ -1188,6 +1222,7 @@ export class Layers {
   private scrollActiveIntoView(level: MenuLevel): void {
     const el = level.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${level.active}"]`)
     el?.scrollIntoView({ block: 'nearest' })
+    this.syncScrollHints(level)
   }
 
   private move(delta: number): void {
@@ -1540,10 +1575,7 @@ export class Layers {
   private placeSub(box: HTMLElement, rowEl: HTMLElement): void {
     const pad = 8
     const viewportCap = Math.max(0, window.innerHeight - pad * 2)
-    if (box.offsetHeight > viewportCap && viewportCap > 0) {
-      box.style.maxHeight = `${viewportCap}px`
-      box.style.overflowY = 'auto'
-    }
+    if (box.offsetHeight > viewportCap && viewportCap > 0) box.style.maxHeight = `${viewportCap}px`
     const rowRect = rowEl.getBoundingClientRect()
     const at = placeBeside({
       boxW: box.offsetWidth,
@@ -1558,6 +1590,7 @@ export class Layers {
     })
     box.style.left = `${at.left}px`
     box.style.top = `${at.top}px`
+    for (const l of this.levels) if (l.el === box) this.syncScrollHints(l)
     /**
      * **安全楔**：去子菜单的斜线会切过父面板的下一行，那一行会抢走 hover、开错子菜单。
      * 楔子挂在**子菜单自己**身上（属于它的命中区），CSS 削成「父行中线 → 子菜单边缘」的
@@ -1582,22 +1615,19 @@ export class Layers {
     const w = Math.min(Number.parseFloat(box.style.width) || resolveMenuWidth(this.opts?.width), window.innerWidth - pad * 2)
     box.style.width = `${w}px`
     let boxH = box.offsetHeight
-    if (anchor) {
-      // 两侧都放不下这块浮层时把浮层本身夹短到较大的一侧（内部滚动），
-      // 宁可短一点也不要盖住触发它的那颗按钮——盖住 = 点它收不回、自动化也点不到，
-      // 只剩 Esc 一条路。视口本身比菜单还矮时也要夹（否则会溢出下缘），
-      // 正常落位一个字节不改。
-      const gap = 6
-      const viewportCap = Math.max(0, window.innerHeight - pad * 2)
+    // 菜单的高度边界是**视口**，不是某个比例：整屏装得下就全展开，装不下才滚。
+    // fitViewport 的动作菜单按这个口径；紧凑菜单保持旧口径（尽量不盖住触发钮，
+    // 两侧都放不下时夹到较大的一侧，内部滚动）。
+    const gap = 6
+    const viewportCap = Math.max(0, window.innerHeight - pad * 2)
+    let cap = viewportCap
+    if (anchor && this.opts?.fitViewport !== true) {
       const sideCap = Math.max(window.innerHeight - anchor.bottom - gap - pad, anchor.top - gap - pad)
-      const cap = Math.min(viewportCap, sideCap > 0 ? sideCap : viewportCap)
-      if (boxH > cap && cap > 0) {
-        box.style.maxHeight = `${cap}px`
-        // 与浮层同一条：夹短 ⇔ 内容比盒子高，必须能滚到（`.layer` 的 overflow
-        // 是 hidden，不放开就只有「画不出来也够不着」的那几行）
-        box.style.overflowY = 'auto'
-        boxH = box.offsetHeight
-      }
+      cap = Math.min(viewportCap, sideCap > 0 ? sideCap : viewportCap)
+    }
+    if (boxH > cap && cap > 0) {
+      box.style.maxHeight = `${cap}px`
+      boxH = box.offsetHeight
     }
     const at = placeNear({
       boxW: w,
@@ -1612,6 +1642,8 @@ export class Layers {
     })
     box.style.left = `${at.left}px`
     box.style.top = `${at.top}px`
+    // 夹高之后才量得出真正的溢出方向：刚 append 时还没受 maxHeight 约束
+    for (const l of this.levels) this.syncScrollHints(l)
   }
 
   /* -------------------------------------------------------- 划选气泡 */

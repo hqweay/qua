@@ -50,6 +50,10 @@
 .layer {
   position: fixed;
   z-index: var(--ui-z-menu);
+  /* 纵向三段（头/列表/脚）按内容排；高度上限由 Layers.place 写进 maxHeight，
+     超出的部分由中间那层列表自己滚——头尾不跟着滚走。 */
+  display: flex;
+  flex-direction: column;
   background: var(--ui-surface-raised);
   /*
     菜单也是「临时面」：**一种分离手段** —— 影（三层，内描边代替实边框）。
@@ -83,6 +87,7 @@
   z-index: var(--ui-z-over-host);
 }
 .layer-head {
+  flex: none;
   padding: var(--ui-gap-3) var(--ui-gap-4);
   border-bottom: 1px solid var(--ui-border);
   color: var(--ui-text-tertiary);
@@ -90,6 +95,7 @@
   /* 中文标题不加字距：原生应用不给 CJK 加 tracking（与 .layer-group 同一条判据） */
 }
 .layer-input {
+  flex: none;
   width: 100%;
   border: 0;
   border-bottom: 1px solid var(--ui-border-subtle);
@@ -103,18 +109,64 @@
 .layer-input:focus {
   border-bottom-color: var(--ui-accent);
 }
+.layer-list-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .layer-list {
+  /* 默认短清单：44vh 上限；块菜单等 fitViewport 菜单由 .layer-fit 放开，按视口夹高。
+     放在 flex 行里是为了被夹高时只缩列表、不缩头尾。 */
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 44vh;
   overflow: auto;
   /* 菜单体嵌在页面滚动之上：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
   padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-3);
-  /* 浮层里滚动是**键盘/滚轮动作**不是视觉定位：条不画（`*` 的 thin 覆盖到这里也藏掉）。
-     键盘可达性由 ↑↓＋scrollActiveIntoView 承担，可见的滚动条是多余的 chrome。 */
+  /* 滚轮与 ↑↓ 是输入；系统滚动条不画（原生菜单也不画系统条）。
+     还有内容的那一侧由边缘渐隐＋小箭头提示（Layers.syncScrollHints 只点亮溢出侧）。 */
   scrollbar-width: none;
 }
 .layer-list::-webkit-scrollbar {
   display: none;
+}
+.layer-fit .layer-list {
+  max-height: none;
+}
+.layer-list-wrap[data-more-above]::before,
+.layer-list-wrap[data-more-below]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+}
+.layer-list-wrap[data-more-above]::before {
+  top: 3px;
+  border-left: 1.5px solid var(--ui-text-tertiary);
+  border-top: 1.5px solid var(--ui-text-tertiary);
+  transform: translateX(-50%) rotate(45deg);
+}
+.layer-list-wrap[data-more-below]::after {
+  bottom: 3px;
+  border-right: 1.5px solid var(--ui-text-tertiary);
+  border-bottom: 1.5px solid var(--ui-text-tertiary);
+  transform: translateX(-50%) rotate(45deg);
+}
+.layer-list-wrap[data-more-above] > .layer-list {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--ui-text) 18px);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--ui-text) 18px);
+}
+.layer-list-wrap[data-more-below] > .layer-list {
+  -webkit-mask-image: linear-gradient(to bottom, var(--ui-text) calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, var(--ui-text) calc(100% - 18px), transparent 100%);
+}
+.layer-list-wrap[data-more-above][data-more-below] > .layer-list {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--ui-text) 18px, var(--ui-text) calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--ui-text) 18px, var(--ui-text) calc(100% - 18px), transparent 100%);
 }
 /* 键盘焦点可以落在列表本身（无搜索框的子面板）：列表不是控件，不画焦点框 */
 .layer-list:focus {
@@ -246,6 +298,7 @@
 }
 /* 列表底部的一行键位提示：与列表同宽、小字、压一条上分隔线（不抢候选行） */
 .layer-foot {
+  flex: none;
   padding: var(--ui-gap-2) var(--ui-gap-4);
   border-top: 1px solid var(--ui-border);
   color: var(--ui-text-tertiary);

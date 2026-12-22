@@ -1177,6 +1177,9 @@ function showMenu(req: MenuRequest): void {
       ...(req.triggerKey ? { triggerKey: req.triggerKey } : {}),
       width: req.width,
       title: req.title,
+      // 块菜单是「这一块的全部动作」（含删除与 AI 尾组）：按可用视口定高，
+      // 常见窗口整张可见；短清单仍走 44vh 口径。
+      fitViewport: req.prefix === 'block/',
       // 搜索框只给点名的长清单（见 `MenuRequest.searchable`）：搜索框抢焦点，
       // 短菜单多它一次就是「弹出来先得按 Esc 才能用方向键」
       searchable: req.searchable === true,
