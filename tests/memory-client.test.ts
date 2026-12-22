@@ -24,8 +24,8 @@ import { rowsToWorkspace } from '../src/core/storage/db-rows.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import type { Block } from '../src/core/model/model.ts'
 import { createMemoryLibraryClient } from '../src/core/storage/memory-client.ts'
-import { applyRowWrites, openLibraryDb } from '../electron/library/sqlite.ts'
-import { readAliasTargets, readBlockRows, readBlockTreeRows, readCatalogRows, readDependents, readDocRows, readIdentityRows, readRootIds } from '../electron/library/reads.ts'
+import { applyRowWrites, openLibraryDb } from '../src/kernel/library/sqlite.ts'
+import { readAliasTargets, readBlockRows, readBlockTreeRows, readCatalogRows, readDependents, readDocRows, readIdentityRows, readRootIds } from '../src/kernel/library/reads.ts'
 import { normalizeAlias } from '../src/core/identity/address-key.ts'
 
 const dirs: string[] = []

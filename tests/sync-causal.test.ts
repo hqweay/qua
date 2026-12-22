@@ -20,8 +20,8 @@ import type { CellValue } from '../src/core/sync/cells.ts'
 import { cellsOfBlock } from '../src/core/sync/pack.ts'
 import { mergeCells } from '../src/core/sync/merge.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
-import { openLibraryDb, type Db } from '../electron/library/sqlite.ts'
-import { packCtxLookup, writeClock, writePackCtx } from '../electron/library/sync-store.ts'
+import { openLibraryDb, type Db } from '../src/kernel/library/sqlite.ts'
+import { packCtxLookup, writeClock, writePackCtx } from '../src/kernel/library/sync-store.ts'
 
 const dirs: string[] = []
 function tmpDb(): string {

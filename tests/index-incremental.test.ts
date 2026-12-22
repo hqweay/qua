@@ -32,8 +32,8 @@ import {
   openLibraryDb,
   readContentRows,
   replaceContentRows,
-} from '../electron/library/sqlite.ts'
-import { readIndexChildren, readIndexFollowing, readIndexRankTaken, readIndexRows } from '../electron/library/reads.ts'
+} from '../src/kernel/library/sqlite.ts'
+import { readIndexChildren, readIndexFollowing, readIndexRankTaken, readIndexRows } from '../src/kernel/library/reads.ts'
 import { rowWritesFor, workspaceToRowWrites, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
 import {
   derivedFingerprint,

@@ -34,7 +34,7 @@
 import { copyFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, judgeDbVersion } from '../../src/core/identity/library.ts'
+import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, judgeDbVersion } from '../../core/identity/library.ts'
 import { openLibraryDb, readUserVersion, snapshotLibrary } from './sqlite.ts'
 
 export interface BackupEntry {

@@ -75,6 +75,8 @@ export interface CommitBatch {
   snapshotAll?: boolean
   /** 跟这批一起记的自描述时间（落盘形状的一部分，见 `parseWorkspace`） */
   savedAt: number
+  /** OCR 完成标记（与这批 FTS 行同事务；桌面宿主消费） */
+  ocr?: readonly { hash: string; text: string; rev: number }[]
 }
 
 /* ------------------------------------------------------------ 读的结果 */

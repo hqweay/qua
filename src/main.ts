@@ -43,7 +43,7 @@ import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
-import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
+import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
@@ -85,6 +85,7 @@ import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
+import { createKernelClient, type KernelClient, type KernelLinkLike } from './app/kernel-client.ts'
 import { batchEntry, type AssistantEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
 import { setupAssistantDrop } from './ui/overlay/assistant-drop.ts'
 import { setupAssistantCompletion } from './app/wiring/assistant-completion.ts'
@@ -164,6 +165,7 @@ import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
 import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps, diff } from './core/kb/diff.ts'
+import type { KernelUndo } from './core/kernel/protocol.ts'
 import { scopedOps } from './core/kb/scoped.ts'
 import { ProposalBook, createProposalKb } from './app/wiring/proposal.ts'
 import type { ProposalApplyResult } from './core/ai/proposal.ts'
@@ -195,7 +197,6 @@ import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
-import { createApiDispatcher } from './app/api-dispatch.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
@@ -231,9 +232,9 @@ import { ExportImageTooLarge, rasterizeExportSurface } from './ui/export/raster.
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
 import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, isVideoMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
-import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
+import type { LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
-import type { FtsCommitSource } from './core/storage/fts-port.ts'
+import type { FtsCommitSource, FtsState } from './core/storage/fts-port.ts'
 import { createSearchService, type SearchService, type SearchSnapshot } from './app/search/service.ts'
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from './core/search/sources.ts'
 import { describeHit, type HitView } from './app/search/hits.ts'
@@ -257,6 +258,7 @@ import {
   STORAGE_KEY,
   type Prefs,
   type Workspace,
+  type WorkspaceStore,
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
 import { readingFractionOf } from './core/storage/prefs.ts'
@@ -281,7 +283,6 @@ import { rebuildAllIndexes } from './app/boot/rebuild-indexes.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
 import { createDerivedRowStream } from './app/boot/derived-stream.ts'
 import { countDerivedByScan } from './app/wiring/derived-count.ts'
-import { DerivedRowWindow } from './core/views/row-stream.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
@@ -323,9 +324,30 @@ const ICON_CATALOG: IconCatalog = { has: hasIconName, search: searchIconNames }
  * 判据是 `window.qua` 在不在（preload 暴露的库面），**不是** `userAgent`——
  * 后者会被插件/代理改写，而 preload 面是壳给的事实。
  */
+type KernelWindow = {
+  kb?: { kernel?: { attach?: () => Promise<KernelLinkLike> } }
+  qua?: LibraryBridge
+}
+const kernelWindow = window as unknown as KernelWindow
+const kernelLink: KernelLinkLike | null =
+  typeof kernelWindow.kb?.kernel?.attach === 'function'
+    ? await Promise.race([
+        kernelWindow.kb.kernel.attach().catch(() => null),
+        new Promise<null>((resolve) => {
+          setTimeout(() => resolve(null), 8000)
+        }),
+      ])
+    : null
+const kernelClient: KernelClient | null = kernelLink ? createKernelClient(kernelLink) : null
+const DESKTOP_LIBRARY = kernelClient !== null
+const QUA_BRIDGE: LibraryBridge | null =
+  typeof window !== 'undefined' && typeof kernelWindow.qua === 'object' ? kernelWindow.qua : null
+const shellBridge: Partial<LibraryBridge> = QUA_BRIDGE ? { ...QUA_BRIDGE } : {}
+delete shellBridge.save
+delete shellBridge.saveReviewed
 const LIBRARY_BRIDGE: LibraryBridge | null =
-  typeof window !== 'undefined' && typeof (window as unknown as { qua?: LibraryBridge }).qua === 'object'
-    ? (window as unknown as { qua: LibraryBridge }).qua
+  QUA_BRIDGE || kernelClient
+    ? ({ ...shellBridge, ...(kernelClient?.bridge ?? {}) } as unknown as LibraryBridge)
     : null
 
 /**
@@ -399,20 +421,18 @@ const ftsSource: FtsCommitSource = {
   },
 }
 
-const store = createWorkspaceStore(
-  LIBRARY_BRIDGE ? createIpcAdapter(LIBRARY_BRIDGE) : createLocalStorageAdapter(STORAGE_KEY),
-  ftsSource,
-  {
-    // 派生关系行（层 2 第一片）：与行写入同一批。workset 在启动段才建——闭包现取，
-    // commit 只发生在装载之后
-    relationWrites: (ops, staged) => workset?.relationWritesFor(ops, staged) ?? [],
-    // 派生位置行（root/path/hidden）：同一批、同一事务。它要读库里的存量段（中点/后继），
-    // 所以是异步的——读在 store 的串行队列里，看到的是上一批已落盘的状态。
-    // 没有读面的宿主（web 单库）整条不接。
-    indexWrites: async (ops) =>
-      indexReads ? indexWritesOf(blocks.index, ops, indexReads) : { writes: [], plans: [], incomplete: false },
-  },
-)
+const store = kernelClient
+  ? null
+  : createWorkspaceStore(
+      createLocalStorageAdapter(STORAGE_KEY),
+      ftsSource,
+      {
+        // web 单库：派生关系行与位置行的读面都在内存实现（没有独立内核库）
+        relationWrites: (ops, staged) => workset?.relationWritesFor(ops, staged) ?? [],
+        indexWrites: async (ops) =>
+          indexReads ? indexWritesOf(blocks.index, ops, indexReads) : { writes: [], plans: [], incomplete: false },
+      },
+    )
 /**
  * **设备状态**（偏好）走它自己的键与端口实例：库作废不连累它。
  * 两个端口各自持有一份写队列 —— 它们的字节落在两个键上，没有共同的写入顺序。
@@ -472,6 +492,79 @@ const assetKindOfFor = (hash: string) => {
   return view.state === 'ready' ? assetKindOf(view.mime) : null
 }
 kb.setAssetKindOf(assetKindOfFor)
+let afterKernelOps: ((ops: readonly Op[], changed: readonly string[]) => void) | null = null
+const deviceUndoSteps = new Map<string, { undo(): void; redo(): void }>()
+let remoteUndoSeq = 0
+let remoteDeviceSeq = 0
+let derivedReady = false
+let kernelTxDone: () => Promise<void> = () => Promise.resolve()
+
+function applyOpsToView(ops: readonly Op[]): void {
+  if (ops.length === 0) return
+  const lookup = blocks.undoLookup()
+  const created: string[] = []
+  for (const op of ops) {
+    if (op.e === 'block' && op.op === 'upsert' && op.value.parent !== undefined && !lookup.get(op.id)) created.push(op.id)
+  }
+  applyOps(blocks.blocks, ops, lookup)
+  blocks.apply(ops)
+  if (created.length > 0) blocks.markCreated(created)
+  const changed = [...new Set(ops.map((op) => (op.e === 'block' ? op.id : op.block)))]
+  afterKernelOps?.(ops, changed)
+}
+
+if (kernelClient) {
+  setRemoteUndoBackend({
+    begin: () => `u-${Date.now().toString(36)}-${++remoteUndoSeq}`,
+    finish: (action, kind) => {
+      void kernelTxDone()
+        .then(() => kernelClient.actionFinish(action, kind, Date.now()))
+        .catch((e) => console.warn('[kernel] action finish failed', e))
+    },
+    abort: (action) => {
+      void kernelTxDone()
+        .then(() => kernelClient.actionAbort(action))
+        .catch((e) => console.warn('[kernel] action abort failed', e))
+    },
+    step: (dir, sel, done) => {
+      const req = kernelTxDone().then(() => (dir === 'undo' ? kernelClient.undo(sel) : kernelClient.redo(sel)))
+      void req
+        .then((res) => {
+          if (res.deviceToken) {
+            const step = deviceUndoSteps.get(res.deviceToken)
+            if (step) {
+              if (dir === 'undo') step.undo()
+              else step.redo()
+            }
+            done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}), deviceToken: res.deviceToken })
+            return
+          }
+          if (res.ops.length > 0) applyOpsToView(res.ops)
+          done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}) })
+        })
+        .catch((e) => console.warn('[kernel] undo/redo failed', e))
+    },
+  })
+  kernelClient.onEvent((ev) => {
+    if (ev.event === 'change') {
+      applyOpsToView(ev.body.ops)
+      return
+    }
+    if (ev.event === 'automation-ai-hit') {
+      queueAiRecipeHit({ ruleId: ev.body.ruleId, recipeId: ev.body.recipeId, targetIds: [...ev.body.targetIds] })
+      return
+    }
+    if (ev.event === 'invalidate') {
+      if (ev.body.topics.includes('search')) {
+        void search?.start()
+      }
+      if (ev.body.topics.includes('derived')) {
+        derivedReady = true
+        refreshRefBadges()
+      }
+    }
+  })
+}
 const aiRecipeHitQueue: { ruleId: string; recipeId: string; targetIds: string[] }[] = []
 let aiRecipeHitTimer: number | null = null
 /**
@@ -487,7 +580,7 @@ const automationEngine = createAutomationEngine({
   },
   onAiRecipeHit: (hit) => queueAiRecipeHit(hit),
 })
-kb.setReactor((ctx) => automationEngine.react(ctx))
+if (!kernelClient) kb.setReactor((ctx) => automationEngine.react(ctx))
 /**
  * **库读端口的窄面**：只把工作集读面（doc/blocks/catalog）交出去——
  * `LibraryBridge` 的 `doc` 是可选格（测试可以造瘦桥），工作集装载只认**三个都在**的桥。
@@ -593,7 +686,7 @@ let boot: LoadedWorkspace
     boot = { status: 'storage-error', error: new Error('library info unavailable') }
   } else {
     // 没有库面（web 单库）：字节装载路（小数据全量进内存，注册过的非对称）
-    boot = await store.load()
+    boot = store ? await store.load() : { status: 'storage-error', error: new Error('web store unavailable') }
   }
 }
 if (worksetBoot) kb.setCatalog(worksetBoot.catalog)
@@ -605,9 +698,13 @@ if (worksetBoot) kb.setCatalog(worksetBoot.catalog)
  * 存量库的状态是 `ready`、路径却是坏的（顶层根同段）——那种表在重建完成前
  * 一件都不能信，所以「状态 ready ＋ 版本一致」才算可信。
  */
-let derivedReady =
+derivedReady =
   worksetBoot?.catalog.meta.derivedState === 'ready' &&
   worksetBoot.catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION
+if (kernelClient && worksetBoot && !derivedReady) {
+  const r = (await kernelClient.call('derivedStatus')) as { status?: unknown; ready?: unknown } | null
+  if (r?.ready === true) derivedReady = true
+}
 /** 手动重建与启动重建共用同一张表；同一时刻只跑一次，避免两批前缀改写互相踩。 */
 let indexRebuildBusy = false
 let indexBackfillTimer: number | null = null
@@ -647,7 +744,7 @@ setRefBadgeSource(async (ids) => {
  * 两者都逐根一个小事务，与用户输入在同一队列里交错；派生重建先跑完再回填 FTS，
  * 不让两个逐根读者并发抢同一个库。
  */
-if (worksetBoot && LIBRARY_BRIDGE) {
+if (worksetBoot && LIBRARY_BRIDGE && !kernelClient && store) {
   const needDerived =
     worksetBoot.catalog.meta.derivedState !== 'ready' ||
     worksetBoot.catalog.meta.derivedPathVersion !== DERIVED_PATH_VERSION
@@ -829,6 +926,19 @@ search = createSearchService({
   bridge: LIBRARY_BRIDGE,
   forest: () => ws.blocks,
   snapshot: searchSnapshot,
+  ...(kernelClient
+    ? {
+        remote: {
+          status: async (): Promise<FtsState> => {
+            const r = (await kernelClient.call('ftsStatus')) as { status?: FtsState } | null
+            return r?.status ?? 'pending'
+          },
+          rebuild: async () => {
+            await kernelClient.callLong('ftsRebuild', [], 120_000)
+          },
+        },
+      }
+    : {}),
   identityBlocks: () => [...kb.pages(), ...kb.tags()],
   isPartial: () => blocks.partial,
   loadBlocks: loadBlocksById,
@@ -878,6 +988,7 @@ search = createSearchService({
  * 提交时把资产行标记与这批 FTS 行放进同一次 save（同事务）。
  */
 const ocrCommit = createOcrCommit({
+  ...(kernelClient ? { kernel: kernelClient } : {}),
   save: LIBRARY_BRIDGE?.save
     ? (writes, opts) => LIBRARY_BRIDGE!.save(writes, opts as Parameters<LibraryBridge['save']>[1])
     : null,
@@ -888,7 +999,7 @@ const ocrCommit = createOcrCommit({
   plan: async (ids) => (search ? search.indexer.planOcrTexts(ws, ids) : null),
   cache: ocrTextCache,
 })
-const ocrManager: OcrManager | null = LIBRARY_BRIDGE?.save
+const ocrManager: OcrManager | null = LIBRARY_BRIDGE?.save || kernelClient
   ? createOcrManager({
       port: createOcrClient(),
       store: ocrStore,
@@ -1646,7 +1757,7 @@ function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
 const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
   assistantPanel: () => {
     const entry = assistantHolder.current
-    if (!entry || !LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return null
+    if (!entry || !(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return null
     return {
       active: entry.state().sideOpen,
       open: () => entry.openSide(),
@@ -4284,11 +4395,14 @@ const {
   scheduleDeviceSave,
   txRun,
   run,
+  kernelDone,
   getLastOps,
   clearPendingOps,
   addOps,
 } = setupPersistence({
   store,
+  kernel: kernelClient,
+  applyKernelOps: (ops) => applyOpsToView(ops),
   deviceStore,
   device,
   blocks,
@@ -4308,6 +4422,7 @@ const {
   getChrome: () => chrome,
   isQuiet: () => quiet,
 })
+kernelTxDone = kernelDone
 
 /** 装载期迁移的出口：与普通编辑同一笔队列，防抖落盘带走。 */
 enqueueLoadedMathOps = (ops) => {
@@ -4494,11 +4609,21 @@ const {
   scheduleDrawer: () => panels.scheduleDrawer(),
   getEd: () => ed,
   getMainEd: () => mainEd,
+  remoteUndo: DESKTOP_LIBRARY,
   toast: (text, kind) => app.toast(text, kind),
   openBlockConfig: (id, opts) => app.openBlockConfig(id, opts),
   setPropsLineMode: (id, mode) => app.setPropsLineMode(id, mode),
   shortId,
 })
+
+afterKernelOps = (ops, changed) => {
+  if (!mainEd) return
+  if (structuralOf(ops)) mainEd.reloadFromStore(true, undefined, true)
+  else for (const id of changed) repaintBlock(id)
+  repaintRollupDependents(changed)
+  scheduleBadge()
+  panels?.scheduleDrawer()
+}
 
 /**
  * 主进程选一个本机文件 → 外部引用描述。渲染层不拿绝对路径；坏形状/失败一律
@@ -4887,8 +5012,18 @@ function runTxPolicy<R>(
   opts?: { repaint?: boolean },
 ): { ops: readonly Op[]; result: R } {
   const sel = ed.sel
-  const r = txRun(fn, mainEd, { origin })
-  if (r.ops.length > 0) {
+  const groupedAction = mainEd?.groupedRemoteAction?.() ?? null
+  const undo: KernelUndo | undefined = kernelClient
+    ? trail === 'entry'
+      ? groupedAction
+        ? { mode: 'action', action: groupedAction }
+        : { mode: 'entry', kind: 'other', ...(sel ? { sel } : {}) }
+      : trail === 'none'
+        ? { mode: 'none' }
+        : { mode: 'action', action: trail.action }
+    : undefined
+  const r = txRun(fn, mainEd, { origin, ...(undo ? { undo } : {}) })
+  if (r.ops.length > 0 && !kernelClient) {
     if (trail === 'entry') {
       if (!ed.absorbGroupedCapture(r.undo)) blocks.record(r.undo, sel, 'other', Date.now())
     } else if (trail !== 'none') {
@@ -4917,15 +5052,6 @@ const runTx: TxRun = (fn, opts) => runTxPolicy('user', 'entry', fn, opts)
  * 只在 `registry.invoke` 外围设，invoke 内部同步，所以并发请求不会串扰。
  */
 let apiAction: string | null = null
-const withApiAction = <T>(action: string | null, fn: () => T): T => {
-  const prev = apiAction
-  apiAction = action
-  try {
-    return fn()
-  } finally {
-    apiAction = prev
-  }
-}
 /** 需同意档的提案簿：写工具在草稿分叉上执行，结束时审阅后一次应用（不直接落主库）。 */
 const proposalBook = new ProposalBook({ store: blocks, kb, assetKindOf: assetKindOfFor, now: () => Date.now() })
 /** API 命令的按轮读面：提案轮在草稿存在后读草稿，其余读主库。 */
@@ -4951,24 +5077,53 @@ async function applyProposalRun(runId: string): Promise<ProposalApplyResult> {
   const ops = plan.ops
   const capture = plan.capture
   const lookup = blocks.undoLookup()
+  const repaintApplied = (applied: readonly Op[]): void => {
+    if (structuralOf(applied)) {
+      mainEd.reloadFromStore(true, undefined, true)
+    } else {
+      const changed: string[] = []
+      for (const op of applied) {
+        const id = op.e === 'block' ? op.id : op.block
+        if (!changed.includes(id)) changed.push(id)
+      }
+      for (const id of changed) repaintBlock(id)
+      repaintRollupDependents(changed)
+    }
+    scheduleDrawer()
+    scheduleBadge()
+  }
+  if (kernelClient) {
+    await kernelClient.tx(ops, { origin: 'machine', undo: { mode: 'entry', kind: 'other', standalone: true } }).catch((e) => {
+      proposalBook.discard(runId)
+      throw e
+    })
+    applyOps(blocks.blocks, ops, lookup)
+    blocks.apply(ops, mainEd)
+    scheduleSave()
+    repaintApplied(ops)
+    proposalBook.discard(runId)
+    const ids = plan.ids ?? []
+    return {
+      status: 'applied',
+      count: ids.length,
+      ids,
+      undo: async () => {
+        const r = await kernelClient.undo(mainEd.sel)
+        if (!r || r.ops.length === 0) return false
+        applyOps(blocks.blocks, r.ops, blocks.undoLookup())
+        blocks.apply(r.ops, mainEd)
+        scheduleSave()
+        repaintApplied(r.ops)
+        return true
+      },
+    }
+  }
   applyOps(blocks.blocks, ops, lookup)
   blocks.apply(ops, mainEd)
   blocks.record(capture, null, 'other', Date.now(), { standalone: true })
   addOps(ops)
   scheduleSave()
-  if (structuralOf(ops)) {
-    mainEd.reloadFromStore(true, undefined, true)
-  } else {
-    const changed: string[] = []
-    for (const op of ops) {
-      const id = op.e === 'block' ? op.id : op.block
-      if (!changed.includes(id)) changed.push(id)
-    }
-    for (const id of changed) repaintBlock(id)
-    repaintRollupDependents(changed)
-  }
-  scheduleDrawer()
-  scheduleBadge()
+  repaintApplied(ops)
   proposalBook.discard(runId)
   const ids = plan.ids ?? []
   return {
@@ -5424,7 +5579,13 @@ const owners = setupOwners({
   scheduleDeviceSave: () => scheduleDeviceSave(),
   scheduleSave: () => scheduleSave(),
   recordDevice: (step) => {
-    blocks.recordDevice(step)
+    if (kernelClient) {
+      const token = `d-${Date.now().toString(36)}-${++remoteDeviceSeq}`
+      deviceUndoSteps.set(token, step)
+      void kernelClient.deviceRecord(token).catch((e) => console.warn('[kernel] device undo record failed', e))
+    } else {
+      blocks.recordDevice(step)
+    }
   },
   onChange: () => {
     panels?.renderMounts()
@@ -5709,7 +5870,7 @@ const runProposalInbox = createRunProposalInbox({
 let webTokenUsageRecords: TokenUsageRecord[] = []
 
  const assistant = batchEntry({
-   blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+   blocks, kb, store: store as WorkspaceStore, kernel: kernelClient ?? undefined, finishAction: kernelClient ? (action: string) => { void kernelTxDone().then(() => kernelClient.actionFinish(action, 'other', Date.now())).catch((e) => console.warn('[kernel] action finish failed', e)) } : undefined, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
    loadReadable: (ids) => (readSubtreesComplete(ids) ? undefined : loadSubtreesForExport(ids).then(() => undefined)),
    proposals: {
      begin: (runId) => proposalBook.begin(runId),
@@ -6185,14 +6346,24 @@ const app: App = {
           return
         }
         derivedReady = false
-        const r = await rebuildAllIndexes({
-          persistent: true,
-          client,
-          store,
-          indexer: search.indexer,
-          revision: () => blocks.revision,
-          shouldCancel: () => !sameLibrary(),
-        })
+        const r = kernelClient
+          ? ((await kernelClient.callLong('rebuildAllIndexes', [], 180_000)) as {
+              ok: boolean
+              skipped: boolean
+              derived?: { ok: boolean; done: number; total: number; failed: number; reason?: string }
+              fts?: { ok: boolean; done: number; total: number; failed: number; reason?: string }
+              reason?: string
+              error?: string
+            } | null)
+          : await rebuildAllIndexes({
+              persistent: true,
+              client,
+              store: store as WorkspaceStore,
+              indexer: search.indexer,
+              revision: () => blocks.revision,
+              shouldCancel: () => !sameLibrary(),
+            })
+        if (!r) throw new Error('rebuild failed: no reply')
         if (r.reason === 'cancelled' || !sameLibrary()) {
           app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
           return
@@ -7576,7 +7747,12 @@ async function backupBeforeReplace(failMsg: MsgId): Promise<string | null | fals
     // ⚠️ 同关窗握手：`saveNow()` 后 `store.settle()` 抓的是旧队列，刚启动的批次还没进门
     // 就去备份，拿到的快照会少最后一笔还自称成功。等 `flushSave` 的在途循环。
     await flushSave()
-    return await store.backup()
+    if (kernelClient) {
+      const r = (await kernelClient.call('backupLibrary', ['before-reset'])) as { status?: unknown; path?: unknown; error?: unknown } | null
+      if (r?.status === 'ok' && typeof r.path === 'string') return r.path
+      throw new Error(typeof r?.error === 'string' ? r.error : 'library backup failed')
+    }
+    return await (store as WorkspaceStore).backup()
   } catch (e) {
     app.toast(t(failMsg, { message: errText(e) }), 'warn')
     return false
@@ -7914,38 +8090,6 @@ ed.events.undoOps = (ops) => {
 }
 
 
-/**
- * **显式引用穷尽装载（机器接口导出前）**：只有真正要读完整反链域的导出动作调用；
- * 面板与 hover 都走各自的行流，不再在这里预热。
- */
-const refsCompleteInflight = new Map<string, Promise<void>>()
-function loadRefsCompleteForExport(hostId: string, host: Block): Promise<void> {
-  if (blocks.refsSettled(hostId)) return Promise.resolve()
-  const existing = refsCompleteInflight.get(hostId)
-  if (existing) return existing
-  const run = (async (): Promise<void> => {
-    const win = new DerivedRowWindow(
-      createDerivedRowStream({ client: libraryClient, workset, store: blocks, kb }, host, 'refs', { refKind: 'all' }),
-      400,
-    )
-    try {
-      await win.open()
-      while (!win.snapshot().complete) await win.more()
-      const snap = win.snapshot()
-      if (snap.failed) throw new Error(snap.error ?? 'derived stream failed')
-      const ids = snap.rows.map((r) => r.block.id)
-      for (let start = 0; start < ids.length; start += 400) {
-        await win.children(ids.slice(start, start + 400))
-      }
-      if (blocks.partial) blocks.markRefsSettled(hostId)
-    } finally {
-      win.dispose()
-      refsCompleteInflight.delete(hostId)
-    }
-  })()
-  refsCompleteInflight.set(hostId, run)
-  return run
-}
 
 /**
  * **`throughRefs` 汇总的定向补装**：只按关系表找正文透传门（inline 引用），
@@ -8325,129 +8469,11 @@ registry = new Registry(
   // dev.* 的声明与处理器都在各自文件里按编译期判据分叉（见 handlers.ts 与
   // decls.ts 的注释）：产品构建里 ALL_COMMANDS 就是基表、dev 处理器被摇出
   // 产物——这里只管把装配面那一份交出去，不再自己过滤一遍。
-  LIBRARY_BRIDGE?.saveReviewed && desktopLibraryId
+  (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId
     ? ALL_COMMANDS
     : ALL_COMMANDS.filter(d => d.name !== 'core.ai/batch' && d.name !== 'core.ai/batch-tab'),
 )
 
-/**
- * **本机 HTTP 的渲染层一端**：主进程基座把信封经内核端口投进来，这里先等库口径定下来
- * （幂等键的命名空间），再走 dispatcher（白名/幂等/prepare/invoke），回执按 id 沿同一
- * 端口回去。web 宿主没有这条端口 ⇒ 不装；没接上也不假装（主进程侧回 503）。
- */
-let apiLibraryId = 'unknown'
-const apiLibraryReady = currentLogicalLibraryId().then((v) => {
-  if (v) apiLibraryId = v
-})
-const apiDispatch = createApiDispatcher({
-  invoke: (name, args, via, action) => {
-    const proposalAction = action !== undefined && proposalBook.has(action) ? action : null
-    const checkpoint = proposalAction !== null ? proposalBook.checkpoint(proposalAction) : null
-    const r = withApiAction(action ?? null, () => registry.invoke(name, args, via))
-    const failedReply = r.ok && typeof r.result === 'object' && r.result !== null
-      && 'ok' in r.result && r.result.ok === false
-    if (proposalAction !== null && (!r.ok || failedReply)) proposalBook.restore(proposalAction, checkpoint)
-    return r
-  },
-  libraryId: () => apiLibraryId,
-  idempotency: () => prefs().apiIdempotency,
-  saveIdempotency: (entries) => {
-    prefs().apiIdempotency = entries
-    scheduleDeviceSave()
-  },
-  prepare: async ({ names, ids, backlinkTargets }, action) => {
-    const proposalAction = action !== undefined && proposalBook.has(action) ? action : null
-    if (names.length > 0) {
-      await kb.prepareAlias(names)
-      if (proposalAction !== null) await proposalBook.prepareAlias(proposalAction, names)
-    }
-    if (ids.length > 0) await loadSubtreesForExport(ids)
-    if (backlinkTargets?.length) {
-      const targets = new Set<string>()
-      for (const target of backlinkTargets) {
-        const id = kb.get(target) ? target : kb.resolveAlias(target)?.id
-        if (id) targets.add(id)
-      }
-      for (const id of targets) {
-        const host = kb.get(id)
-        if (host) await loadRefsCompleteForExport(id, host).catch(() => false)
-      }
-    }
-    if (proposalAction !== null) proposalBook.syncLoaded(proposalAction)
-  },
-})
-interface KernelLinkLike {
-  onMessage: (cb: (data: unknown) => void) => void
-  post: (message: unknown) => void
-}
-type ApiReply = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }
-
-/**
- * 机器接口资产上传（`POST /v1/assets` → 主进程 → 本渲染层）：走与编辑器导入同一个
- * `assetStore.put`（hash / 嗅探 / 尺寸 / 像素炸弹守卫一份），但不做 AVIF 压缩——字节原样入库，
- * hash 就是上传字节的 SHA-256。入库后登记视图索引、交给 OCR、触发导入同步。
- */
-async function importAssetFromApi(msg: { bytes?: unknown; mime?: unknown; name?: unknown }): Promise<ApiReply> {
-  try {
-    const raw = msg.bytes instanceof ArrayBuffer ? new Uint8Array(msg.bytes) : null
-    if (!raw || raw.byteLength === 0) return { ok: false, error: { code: 'bad-args', message: 'empty asset body' } }
-    const mime = typeof msg.mime === 'string' ? msg.mime : ''
-    const name = typeof msg.name === 'string' ? msg.name : ''
-    const blob = name !== '' ? new File([raw], name, { type: mime }) : new Blob([raw], { type: mime })
-    // 与编辑器导入同一条入库路径（含设置里的 AVIF 压缩决策）；返回的 hash 是最终入库字节的 hash
-    const outcome = await assets.ingestAssetBlob(blob)
-    if (!outcome.ok) {
-      const failure = outcome.failure
-      if (failure.kind === 'unavailable') {
-        return { ok: false, error: { code: 'renderer-unavailable', message: 'asset store is not available' } }
-      }
-      if (failure.kind === 'too-large') {
-        return { ok: false, error: { code: 'payload-too-large', message: `asset exceeds the ${failure.limitMb} MB limit` } }
-      }
-      if (failure.kind === 'markdown-invalid') {
-        return { ok: false, error: { code: 'invalid-value', message: 'markdown file is not valid UTF-8' } }
-      }
-      return {
-        ok: false,
-        error: { code: 'invalid-value', message: failure.error instanceof Error ? failure.error.message : String(failure.error) },
-      }
-    }
-    const meta = outcome.meta
-    return {
-      ok: true,
-      result: {
-        hash: meta.hash,
-        mime: meta.mime,
-        size: meta.size,
-        ...(meta.w !== undefined ? { w: meta.w } : {}),
-        ...(meta.h !== undefined ? { h: meta.h } : {}),
-        url: assetUrl(meta.hash),
-      },
-    }
-  } catch (e) {
-    return { ok: false, error: { code: 'invoke-failed', message: e instanceof Error ? e.message : String(e) } }
-  }
-}
-const kernelBridge = (
-  window as unknown as { kb?: { kernel?: { attach: () => Promise<KernelLinkLike> } } }
-).kb?.kernel
-void kernelBridge
-  ?.attach()
-  .then(async (link) => {
-    await apiLibraryReady
-    link.onMessage((data) => {
-      if (!data || typeof data !== 'object') return
-      const m = data as { type?: unknown; id?: unknown; envelope?: unknown; action?: unknown; bytes?: unknown; mime?: unknown; name?: unknown }
-      if (m.type === 'qua/api/asset-put' && typeof m.id === 'string') {
-        void importAssetFromApi(m).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
-        return
-      }
-      if (m.type !== 'qua/api/invoke' || typeof m.id !== 'string') return
-      const action = typeof m.action === 'string' && m.action !== '' ? m.action : undefined
-      void apiDispatch(m.envelope, action).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
-    })
-  })
-  .catch(() => {})
 
 /**
  * 可配键动作表——按键解析、速查、设置面共用这一份（不存在「配了但按不动」）。
@@ -8514,7 +8540,7 @@ ed.events.mounted = (rootIds) => {
 
 /** 桌面助手入口：住第二行编辑器抬头右端（紧贴过滤按钮左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
 function mountAssistantToggle(): void {
-  if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
+  if (!(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return
   const head = chrome.centerHeadEl
   const toggle = document.createElement('button')
   toggle.type = 'button'

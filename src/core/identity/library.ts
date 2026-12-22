@@ -709,3 +709,16 @@ export function judgeDbVersion(found: number, target: number = DB_SCHEMA_VERSION
   if (found < target) return { status: 'migrate', found }
   return { status: 'ok' }
 }
+
+
+/** 打开一个库目录失败的结构化原因（内核宿主与壳共用；不依赖块模型） */
+export type OpenFailure =
+  | { reason: 'not-a-library'; dir: string }
+  | { reason: 'missing'; dir: string; copies: number }
+  | { reason: 'bad-manifest'; dir: string; detail: 'parse' | 'kind' | 'format' | 'id' }
+  | { reason: 'identity-conflict'; dir: string; manifestId: string; dirId?: string; metaId?: string }
+  | { reason: 'too-new'; dir: string; version: number }
+  | { reason: 'corrupt'; dir: string; version: number }
+  | { reason: 'migrate-failed'; dir: string; detail: string }
+  | { reason: 'path-too-deep'; dir: string }
+  | { reason: 'io'; dir: string; detail: string }

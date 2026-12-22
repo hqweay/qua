@@ -20,9 +20,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, META_KEYS } from '../src/core/identity/library.ts'
-import { openSession } from '../electron/library/session.ts'
-import { restoreFromBackup, listBackups } from '../electron/library/restore.ts'
-import { readMeta } from '../electron/library/meta.ts'
+import { openSession } from '../src/kernel/library/session.ts'
+import { restoreFromBackup, listBackups } from '../src/kernel/library/restore.ts'
+import { readMeta } from '../src/kernel/library/meta.ts'
 
 const dirs: string[] = []
 function tmpRoot(): string {

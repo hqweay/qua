@@ -29,9 +29,9 @@ import {
   replaceContentRows,
   searchFts,
   type RowWrite,
-} from '../../electron/library/sqlite.ts'
-import { MIGRATIONS, type Migration } from '../../electron/library/migrations.ts'
-import { readMeta, writeMeta } from '../../electron/library/meta.ts'
+} from '../../src/kernel/library/sqlite.ts'
+import { MIGRATIONS, type Migration } from '../../src/kernel/library/migrations.ts'
+import { readMeta, writeMeta } from '../../src/kernel/library/meta.ts'
 
 const dirs: string[] = []
 function tmpDb(): string {

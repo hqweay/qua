@@ -386,7 +386,7 @@ export interface AssetSyncDeps {
    * **把已拼好的临时文件落进本地库**（含远端带来的尺寸），返回**落库后的那一行**。
    * 消费 `tmpPath`（成功 rename／冲突删除／校验失败删除都不留）；尺寸缺格时落库侧从文件头补。
    */
-  writeFile: (hash: string, tmpPath: string, mime: string, dims?: { w?: number; h?: number }) => AssetMeta
+  writeFile: (hash: string, tmpPath: string, mime: string, dims?: { w?: number; h?: number }) => AssetMeta | Promise<AssetMeta>
   /** 下载拼装的临时文件路径（同步层自己删除用不着的残件；落库成功的已 consume） */
   scratchPath: () => string
   /**
@@ -548,7 +548,7 @@ export async function syncAssets(args: {
       }
     }
     try {
-      fetched.push(deps.writeFile(hash, tmpPath, manifest.mime, dims))
+      fetched.push(await deps.writeFile(hash, tmpPath, manifest.mime, dims))
     } finally {
       rmSync(tmpPath, { force: true })
     }

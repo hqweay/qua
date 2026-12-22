@@ -59,10 +59,8 @@ ipcRenderer.on('kb:kernel/port', (event) => {
 
 const kernel = {
   /**
-   * 请求一条内核通道。
-   *
-   * 现在主干**还没有内核进程** ⇒ 对面是一个明标 `stub:true` 的回声（见 `main.ts` 的 `attachKernel`）。
-   * 接上内核后**这个函数一行都不用改**：变的只是 `main.ts` 里那条 `TODO(kernel)`。
+   * 请求一条库宿主通道：主进程只创建 MessageChannel 并把两端交给窗口与对应库宿主，
+   * 消息不经过主进程解释。每次 attach 都是一条独立通道。
    */
   attach(): Promise<KernelLink> {
     return new Promise<KernelLink>((resolve) => {

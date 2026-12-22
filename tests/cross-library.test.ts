@@ -34,7 +34,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDeviceStore, createLocalStorageAdapter, DEFAULT_DOCK, DEFAULT_PREFS, DEVICE_KEY, LIBRARY_STATE_KEY, type LibrarySettingsPort } from '../src/core/infra/workspace.ts'
-import { openLibraryDb, readSetting, writeSetting } from '../electron/library/sqlite.ts'
+import { openLibraryDb, readSetting, writeSetting } from '../src/kernel/library/sqlite.ts'
 import { installMemoryLocalStorage, resetMemoryLocalStorage } from './storage/test-local-storage.ts'
 
 installMemoryLocalStorage()

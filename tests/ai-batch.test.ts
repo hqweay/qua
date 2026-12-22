@@ -17,8 +17,8 @@ import { workspaceToRowWrites, rowWritesFor, rowsToWorkspace } from '../src/core
 import { createWorkspaceStore } from '../src/core/storage/index.ts'
 import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import type { ReviewedWrite } from '../src/core/storage/library-reads.ts'
-import { openSession, saveContent, readBlocks } from '../electron/library/session.ts'
-import { commitReviewed, reviewedReceipt, REVIEWED_RECEIPT_KEEP } from '../electron/library/reviewed.ts'
+import { openSession, saveContent, readBlocks } from '../src/kernel/library/session.ts'
+import { commitReviewed, reviewedReceipt, REVIEWED_RECEIPT_KEEP } from '../src/kernel/library/reviewed.ts'
 
 function sample(n = 30) {
   const tag = mkTagBlock('镜头')

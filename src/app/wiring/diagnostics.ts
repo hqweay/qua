@@ -80,7 +80,7 @@ function dockEntryKey(e: DockEntry): string | { tray: string; title: string | nu
 const DEV_SURFACE = __QUA_DEV_SURFACE__
 
 export type DiagnosticsDeps = {
-  store: WorkspaceStore
+  store: WorkspaceStore | null
   boot: LoadedWorkspace
   /** 只读门面：探针的属性区与属性面板同一口径（含 `_childProps` 声明链） */
   kb: {
@@ -573,7 +573,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
         hasLocalStorage: boot.status !== 'storage-error',
         readOnly: getReadOnly(),
         bootNotice: getBootNotice(),
-        storageKind: store.kind,
+        storageKind: store?.kind ?? 'kernel',
         /**
          * **资产库**：`available` 与 `keys` 是两个不同的事实。
          * 「图显示不出来」的两种原因（字节不在库／库打不开）在 DOM 上长得一样，
@@ -912,7 +912,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
      * 演示状态切换不再调它：`loadState` 换库后会经由 `scheduleSave` 覆盖写，
      * 「先清后写」在异步批次下会多一次无谓的写序（曾是同步全量 save 时代的口径）。
      */
-    clearStorage: () => void store.clear(),
+    clearStorage: () => void store?.clear(),
     /**
      * 自检用：**最近一次事务**产出的 op（诊断面板不用它，只为「一次动作几条 op」留证据）。
      * 只读副本：调用方改数组不该影响这里记着的那一份。

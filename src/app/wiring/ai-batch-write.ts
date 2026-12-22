@@ -1,6 +1,7 @@
 import { batchPlan, batchSnapshot, changedInputs, type BatchReview } from '../../core/ai/batch.ts'
 import { runStepsInTx, stepContextOf } from '../../core/automation/run.ts'
 import { applyOps } from '../../core/kb/diff.ts'
+import type { Op } from '../../core/kb/types.ts'
 import { scopedOps } from '../../core/kb/scoped.ts'
 import { TAGS_PROP, tagIdsOf } from '../../core/identity/tags.ts'
 import { MemoryKb } from '../../core/kb/memory.ts'
@@ -13,6 +14,7 @@ import { snapshotRootsOfOps } from '../../core/sync/snapshot-roots.ts'
 import { sendReviewed, type LibraryBridge } from '../../core/storage/ipc-adapter.ts'
 import type { ReviewedResult, ReviewedWrite } from '../../core/storage/library-reads.ts'
 import { propValueIssue } from '../commands/props.ts'
+import type { KernelClient } from '../kernel-client.ts'
 
 export interface BatchWriter {
   blocks: BlockStore
@@ -20,16 +22,21 @@ export interface BatchWriter {
   store: WorkspaceStore
   workspace: () => Workspace
   flush: () => Promise<boolean>
-  send: NonNullable<LibraryBridge['saveReviewed']>
+  send?: NonNullable<LibraryBridge['saveReviewed']>
   selection: () => Sel | null
   undo: () => void
   repaint: (ids: string[]) => void
+  /** 内核模式：审阅应用整批交给库宿主执行（宿主是唯一写者与撤销账本持有者） */
+  kernel?: KernelClient
+  /** 内核模式：动作边界收口发给宿主账本（缺省落本地 store 的撤销栈） */
+  finishAction?: (action: string) => void
 }
 
 export type ApplyResult = Exclude<ReviewedResult, { status: 'committed' }> | {
   status: 'applied'
   ids: string[]
   undo: () => Promise<boolean>
+  ops?: readonly Op[]
 }
 
 function collectRows(rows: ReturnType<typeof batchSnapshot>[]): ReviewedWrite['before'] {
@@ -60,6 +67,31 @@ export async function applyBatch(
   const changed = verify()
   if (changed.length) return { status: 'conflict', ids: changed }
 
+  if (d.kernel) {
+    const reply = (await d.kernel.call('aiBatchApply', review, [...excluded], libraryId, key)) as
+      | { status: 'applied'; ids: string[]; ops?: Op[] }
+      | { status: 'conflict'; ids: string[] }
+      | { status: 'failed' | 'unknown' }
+      | null
+    if (!reply || reply.status !== 'applied') return (reply ?? { status: 'failed' }) as ApplyResult
+    const ops = reply.ops ?? []
+    return {
+      status: 'applied',
+      ids: reply.ids,
+      ops,
+      async undo() {
+        const r = await d.kernel!.undo(d.selection())
+        if (!r || r.ops.length === 0) return false
+        applyOps(d.blocks.blocks, r.ops, d.blocks.undoLookup())
+        d.blocks.apply(r.ops)
+        d.repaint([...new Set(r.ops.map(op => op.e === 'block' ? op.id : op.block))])
+        return true
+      },
+    }
+  }
+
+  const send = d.send
+  if (!send) return { status: 'failed' }
   // 只在选中块的副本上跑原子步骤。正式库的反应规则不能扩展已经批准的写集。
   const members = input.targets.filter(b => plan.ids.has(b.id))
   const draft = new MemoryKb(new BlockStore(structuredClone([...members, input.tag, ...input.defs])))
@@ -104,7 +136,7 @@ export async function applyBatch(
       commit(batch) {
         const changed = verify()
         if (changed.length) return result = { status: 'conflict', ids: changed }
-        const receipt = sendReviewed(d.send, {
+        const receipt = sendReviewed(send, {
           key, libraryId, before, after, writes: batch.writes ?? [],
           snapshotRoots: [...roots.roots],
         })
@@ -118,7 +150,7 @@ export async function applyBatch(
         d.blocks.record(tx.undo, d.selection(), 'other', Date.now(), { standalone: true })
         d.repaint(ids)
         result = {
-          status: 'applied', ids,
+          status: 'applied', ids, ops: tx.ops,
           async undo() {
             if (!authorized() || !d.blocks.undoStack.isLatest(tx.undo)) return false
             if (scopedOps(d.blocks.undoLookup(), tx.undo.after).length) return false

@@ -94,6 +94,7 @@ import {
   type VisibleRow,
 } from '../../core/index.ts'
 import { indexPathOf } from '../../core/infra/index-port.ts'
+import type { KernelUndo } from '../../core/kernel/protocol.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
@@ -287,6 +288,8 @@ export type Run = <R>(
      * 收集器（一次动作可能拆成多笔写）也不必知道 `Run` 的形状。
      */
     capture?: (undo: UndoCapture) => void
+    /** 库宿主的撤销归属（内核模式下由宿主账本记；web 本地模式不传） */
+    undo?: KernelUndo
   },
 ) => R
 
@@ -300,6 +303,25 @@ export type Run = <R>(
  * 此时仍退回工作集口径（半表不可信）。
  */
 type RefBadgeSource = (ids: readonly string[]) => Promise<Map<string, readonly RelationEdge[]> | null>
+
+export interface RemoteUndoResult {
+  sel?: unknown
+  kind?: string
+  deviceToken?: string
+}
+
+export interface RemoteUndoBackend {
+  begin(): string
+  finish(action: string, kind: UndoKind, sel: Sel | null, opts: { standalone?: boolean }): void
+  abort(action: string): void
+  step(dir: 'undo' | 'redo', sel: Sel | null, done: (res: RemoteUndoResult | null) => void): void
+}
+
+let remoteUndoBackend: RemoteUndoBackend | null = null
+
+export function setRemoteUndoBackend(backend: RemoteUndoBackend | null): void {
+  remoteUndoBackend = backend
+}
 let refBadgeSource: RefBadgeSource | null = null
 const refBadgeCache = new Map<string, readonly RelationEdge[]>()
 /** 当前运行里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
@@ -1247,6 +1269,8 @@ export class BlockEditor {
    * 此后所有编辑都记不进撤销栈（⌘Z 看着还能用，只是停在旧条目上）。
    */
   private entryGroupDepth = 0
+  /** 内核模式下当前动作在宿主账本里的 action id（无则 null） */
+  private remoteAction: string | null = null
   private relationsPending = false
   private relationsTimer: number | null = null
   /** store 订阅与事件绑定的卸载函数（`dispose` 用；视图被移除后不该继续收通知） */
@@ -1276,8 +1300,14 @@ export class BlockEditor {
         return r
       }
       try {
+        const undo: KernelUndo | undefined = remoteUndoBackend
+          ? this.remoteAction
+            ? { mode: 'action', action: this.remoteAction }
+            : { mode: 'entry', kind: 'other', ...(this.sel ? { sel: this.sel } : {}) }
+          : undefined
         const r = o.write(task, source ?? this, {
           ...opts,
+          ...(undo ? { undo } : {}),
           /**
            * 事务出口的捕获并进**当前动作**的袋子：一次结构动作可能拆成几笔写，
            * 而撤销要把它们当成一步（`mergeCapture`：before 留第一次、after 用最后一次）。
@@ -1508,6 +1538,7 @@ export class BlockEditor {
     this.entryCap = null
     // 块选区态动作前 `this.sel` 为空（没有文本光标）：调用方可显式给撤销后该还原的落点。
     this.entrySel = entrySel !== undefined ? entrySel : this.sel
+    this.remoteAction = remoteUndoBackend ? remoteUndoBackend.begin() : null
   }
 
   /**
@@ -1565,6 +1596,11 @@ export class BlockEditor {
     if (this.entryDepth === 0) return
     this.entryDepth--
     if (this.entryDepth > 0) return
+    if (remoteUndoBackend && this.remoteAction) {
+      const action = this.remoteAction
+      this.remoteAction = null
+      remoteUndoBackend.abort(action)
+    }
     this.entryCap = null
     this.entrySel = null
   }
@@ -1584,6 +1620,15 @@ export class BlockEditor {
     if (this.entryDepth > 0) {
       this.entryDepth--
       if (this.entryDepth > 0) return
+    }
+    if (remoteUndoBackend && this.remoteAction) {
+      const action = this.remoteAction
+      const sel = this.entrySel
+      this.remoteAction = null
+      this.entryCap = null
+      this.entrySel = null
+      remoteUndoBackend.finish(action, kind, sel, opts)
+      return
     }
     this.undo.record(this.entryCap, this.entrySel, kind, at, opts)
     this.entryCap = null
@@ -3631,35 +3676,52 @@ export class BlockEditor {
     this.editBase = null
     const prevCaretId = this.caretBlock()
     const prevParentId = prevCaretId ? (locate(this.doc, prevCaretId)?.parent?.id ?? null) : null
+    const applyResult = (selResult: Sel | null | undefined): void => {
+      /**
+       * 撤销改的是**模型**，不该顺手把块选区换成光标：选区是这次动作的主人（删了哪几块、
+       * 缩进哪几块都按它记的），换掉等于把用户的选中态撤没了。两个选区不能同时活着 ⇒
+       * 选区在场时只丢光标，不投影。
+       */
+      const nextSel = selResult ?? null
+      this.sel = this.bsel.hasBlockSelection() ? null : nextSel
+      this.reloadFromStore(false)
+      const mirrorTarget =
+        nextSel?.aBlock ??
+        (prevCaretId && this.isLiveAutoMirrorRow(prevCaretId)
+          ? prevCaretId
+          : prevParentId && this.isLiveAutoMirrorRow(prevParentId)
+            ? prevParentId
+            : null)
+      // 焦点在里层编辑岛（镜像标题/尾格）时撤销只刷数据，不把光标抢回宿主
+      if (!this.nestedEditorActive()) {
+        if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
+          if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
+          else this.restoreSel()
+        } else {
+          this.restoreSel()
+        }
+      }
+      // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
+      this.events.selChange?.()
+      this.emitChange('struct')
+    }
+    const backend = remoteUndoBackend
+    if (backend) {
+      backend.step(dir, this.sel, (res) => {
+        if (!res) return
+        applyResult((res.sel as Sel | null | undefined) ?? null)
+      })
+      return
+    }
     const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
     if (!r) return
     this.events.undoOps?.(r.ops)
-    /**
-     * 撤销改的是**模型**，不该顺手把块选区换成光标：选区是这次动作的主人（删了哪几块、
-     * 缩进哪几块都按它记的），换掉等于把用户的选中态撤没了。两个选区不能同时活着 ⇒
-     * 选区在场时只丢光标，不投影。
-     */
-    this.sel = this.bsel.hasBlockSelection() ? null : r.sel
-    this.reloadFromStore(false)
-    const mirrorTarget =
-      r.sel?.aBlock ??
-      (prevCaretId && this.isLiveAutoMirrorRow(prevCaretId)
-        ? prevCaretId
-        : prevParentId && this.isLiveAutoMirrorRow(prevParentId)
-          ? prevParentId
-          : null)
-    // 焦点在里层编辑岛（镜像标题/尾格）时撤销只刷数据，不把光标抢回宿主
-    if (!this.nestedEditorActive()) {
-      if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
-        if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
-        else this.restoreSel()
-      } else {
-        this.restoreSel()
-      }
-    }
-    // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
-    this.events.selChange?.()
-    this.emitChange('struct')
+    applyResult(r.sel)
+  }
+
+  /** 当前显式分组在宿主账本里的 action id（内核模式下供外部事务并入同一条撤销） */
+  groupedRemoteAction(): string | null {
+    return this.entryGroupDepth > 0 ? this.remoteAction : null
   }
 
   /** 登记/注销本编辑器的镜像摆放控制器（返回清理函数；清理只摘自己那一份） */

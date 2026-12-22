@@ -145,7 +145,7 @@ function manifestOf(remote: MemoryStore, rootKey: Uint8Array, name: string) {
 
 /**
  * 内存簿记：**形状与真实现一致**（`load` 整份读、`flush` 增量写回）。
- * 真实现落 SQLite（`electron/library/sync-store.ts`），这里只是同一份语义的内存版。
+ * 真实现落 SQLite（`src/kernel/library/sync-store.ts`），这里只是同一份语义的内存版。
  */
 class MemoryBook implements SyncBookkeeping {
   private readonly start = new Map<string, number>()

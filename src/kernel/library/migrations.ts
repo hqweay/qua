@@ -13,10 +13,10 @@ import {
   DB_CONTENT_TABLES,
   DB_TABLES,
   META_KEYS,
-} from '../../src/core/identity/library.ts'
-import { normalizeAlias } from '../../src/core/identity/address-key.ts'
-import { ordKeysForSiblings } from '../../src/core/storage/ord-keys.ts'
-import { mergeLegacyRefFlavor } from '../../src/core/migrations/ref-flavor-legacy.ts'
+} from '../../core/identity/library.ts'
+import { normalizeAlias } from '../../core/identity/address-key.ts'
+import { ordKeysForSiblings } from '../../core/storage/ord-keys.ts'
+import { mergeLegacyRefFlavor } from '../../core/migrations/ref-flavor-legacy.ts'
 import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { writeMeta } from './meta.ts'
 
@@ -71,7 +71,7 @@ export const MIGRATIONS: Migration[] = [
        *
        * 为什么这一步**不**像 v2/v3 那样丢内容：内容形状没变（`AssetRun` 的地址仍然是
        * hash），变的只是元信息住哪。旧资产由 `reindex()` 从目录重建行
-       * （`electron/library/assets.ts`）—— 那正是「导入／修复」那条通用入口，
+       * （`src/kernel/library/assets.ts`）—— 那正是「导入／修复」那条通用入口，
        * 顺手把它真跑一遍，等于免费验收。
        */
       db.exec(BASE_DDL)

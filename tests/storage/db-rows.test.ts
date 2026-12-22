@@ -18,7 +18,7 @@ import {
   rowsToWorkspace,
   workspaceToRowWrites,
 } from '../../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, readContentRows, replaceContentRows } from '../../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, readContentRows, replaceContentRows } from '../../src/kernel/library/sqlite.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

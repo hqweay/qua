@@ -5,7 +5,7 @@
  * 而 `sqlite.ts` 又要 import 迁移表——把「形状」放成零依赖叶子，两边都只向下依赖它。
  * 这里只有 SQL；执行、事务、版本号在 `sqlite.ts`。
  */
-import { DB_TABLES } from '../../src/core/identity/library.ts'
+import { DB_TABLES } from '../../core/identity/library.ts'
 
 /**
  * 内容表的 DDL —— **v2 起的形状**：块拆成行，写成本只与「这次动过几块」有关。

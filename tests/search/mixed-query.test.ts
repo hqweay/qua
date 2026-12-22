@@ -28,7 +28,7 @@ import { createSearchService, type SearchBridge } from '../../src/app/search/ser
 import { describeHit } from '../../src/app/search/hits.ts'
 import type { KbClient } from '../../src/core/kb/types.ts'
 import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../../src/kernel/library/sqlite.ts'
 
 const tokenize = (text: string): TokenizedText => tokenizeText(text, cut, pinyinPro as never)
 

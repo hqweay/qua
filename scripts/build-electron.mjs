@@ -8,6 +8,7 @@
  * ⚠️ `electron` 必须 external —— 它不是要打包进 bundle 的库，是运行时本体。
  */
 import { build } from 'esbuild'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -28,13 +29,24 @@ const common = {
 
 // `qua-cli.ts` 进同一个 bundle，安装包里的 `dist-electron/qua-cli.cjs` 可由
 // `ELECTRON_RUN_AS_NODE=1` 直接执行终端 CLI（见 docs/机器接口-API.md）。
-const entries = [`${root}electron/main.ts`, `${root}electron/preload.ts`, `${root}electron/qua-cli.ts`]
+const entries = [`${root}electron/main.ts`, `${root}electron/preload.ts`, `${root}electron/qua-cli.ts`, `${root}electron/kernel.ts`]
+
+/** jieba 的 node wasm 与 kernel.cjs 同目录（`__dirname` 查找）；不随 bundle 内联。 */
+const wasmCopy = [
+  [`${root}node_modules/jieba-wasm/pkg/nodejs/jieba_rs_wasm_bg.wasm`, `${root}dist-electron/jieba_rs_wasm_bg.wasm`],
+]
+function copyKernelAssets() {
+  mkdirSync(`${root}dist-electron`, { recursive: true })
+  for (const [from, to] of wasmCopy) copyFileSync(from, to)
+}
 
 if (watch) {
   const { context } = await import('esbuild')
+  copyKernelAssets()
   const ctx = await context({ ...common, entryPoints: entries })
   await ctx.watch()
   console.log('[build:electron] watching electron/*.ts（改了要手动重启 electron）')
 } else {
   await build({ ...common, entryPoints: entries })
+  copyKernelAssets()
 }

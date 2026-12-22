@@ -15,47 +15,23 @@
  * 所以每个 handler 都先判形状，不合法就返回 `{ok:false}` 而不是抛——
  * 渲染层拿到的是「这次调用失败」，不是一个未捕获的拒绝。
  */
-import type { Db } from '../library/sqlite.ts'
+import type { Db } from '../../src/kernel/library/sqlite.ts'
 import type { LibraryKeyState } from './keys.ts'
 import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './envelope.ts'
 import type { S3Store } from './s3-store.ts'
+import { packCtxLookup, readClock, writeClock } from '../../src/kernel/library/sync-store.ts'
 import {
-  cellVersionStore,
-  markPurgePacks,
-  markPurged,
-  markPurgedPushed,
-  packCtxLookup,
-  packCtxOf,
-  pendingPurged,
-  prunePackCtx,
-  purgedIds,
-  purgedPacks,
-  readCursors,
-  readClock,
-  readOwnSeq,
-  writeClock,
-  writeOwnSeq,
-  writePackCtx,
-  writeStartCursors,
-} from '../library/sync-store.ts'
-import {
-  ackDirty,
-  advanceFull,
-  beginFull,
-  clearSnapshotDirty,
-  finishFull,
-  hashesOfBlocks,
-  orphanHashes,
-  readDirtyState,
-  readSnapshotAll,
-  stateHashes,
-  takeDirty,
-  takeSnapshotRoots,
-  versionsOf,
-  writeLogBytes,
-} from '../library/dirty.ts'
-import type { BookkeepingDelta } from '../../src/core/sync/engine.ts'
-import type { PackCtx } from '../../src/core/sync/merge.ts'
+  beginFullBook,
+  bookCtxs,
+  bookFlush,
+  bookLoad,
+  changesTake,
+  hashes,
+  orphanHashesRead,
+  snapshotState,
+  stateHashesRead,
+  versions,
+} from '../../src/kernel/library/sync-book.ts'
 
 /** handler 的依赖（每会话一份） */
 export interface SyncIpcDeps {
@@ -262,194 +238,35 @@ export async function handleStoreDeleteMany(deps: SyncIpcDeps, namesRaw: unknown
 
 /* ------------------------------------------------------------ 簿记 */
 
-/**
- * **读簿记的「小半份」**：包游标向量、水位、HLC、自上次快照以来的包字节。
- *
- * 格版本与值哈希**不再整表读**：push 按块取（`hashesOfBlocks`），pull 按包取
- * （`versionsOf`）。整表读在 10 万块时是 60 万行、约 200MB 堆——这是读面换掉的第一件事。
- */
 export function handleBookLoad(deps: SyncIpcDeps): unknown {
-  // 包游标不进这份读面：合并按 carrier 惰性取（`handleBookCtxs`），
-  // 整表读会让「一轮同步的成本」随收到的包数线性增长。
-  return {
-    ok: true,
-    cursors: readCursors(deps.db),
-    ownSeq: readOwnSeq(deps.db),
-    hlc: readClock(deps.db),
-    logBytes: readDirtyState(deps.db).logBytes,
-    // purge 墓碑：全量（合并过滤/快照）、待发（push）、含墓碑的包坐标（截断保留集）
-    purged: purgedIds(deps.db),
-    pendingPurged: pendingPurged(deps.db),
-    purgePacks: purgedPacks(deps.db),
-  }
+  return bookLoad(deps.db)
 }
-
-/**
- * **一批 carrier 的包游标**（合并前按包取）：`(dev, seq)` 主键点查。
- *
- * 上限 20,000：一页快照 ~4000 格、每个格一个 carrier 去重后通常只有几十个；
- * 取到几万说明调用方没去重，宁可拒绝也不做 O(格数) 的往返。
- */
 export function handleBookCtxs(deps: SyncIpcDeps, pairsRaw: unknown): unknown {
-  if (!Array.isArray(pairsRaw) || pairsRaw.length > 20_000) return { ok: false, error: 'bad-args' }
-  const pairs: { dev: string; seq: number }[] = []
-  for (const p of pairsRaw) {
-    if (p === null || typeof p !== 'object') return { ok: false, error: 'bad-args' }
-    const o = p as Record<string, unknown>
-    if (typeof o.dev !== 'string' || typeof o.seq !== 'number') return { ok: false, error: 'bad-args' }
-    pairs.push({ dev: o.dev, seq: o.seq })
-  }
-  return { ok: true, rows: packCtxOf(deps.db, pairs) }
+  return bookCtxs(deps.db, pairsRaw)
 }
-
-/** **拍照那一刻的快照增量状态**（现读；脏 root ＋ 必须全量） */
 export function handleSnapshotState(deps: SyncIpcDeps): unknown {
-  return { ok: true, roots: takeSnapshotRoots(deps.db), all: readSnapshotAll(deps.db) }
+  return snapshotState(deps.db)
 }
-
-/**
- * **本轮的脏块**（push 的读面）：块 id ＋ 水位 ＋ 全量开关/游标。
- *
- * 全量开关打开时 `ids` 为空——渲染层走分页扫描（`syncOrder` 的父先于子序），
- * 不把整库 id 一次搬过去。
- */
 export function handleChangesTake(deps: SyncIpcDeps): unknown {
-  return { ok: true, ...takeDirty(deps.db) }
+  return changesTake(deps.db)
 }
-
-/** **开始一轮全量**：记下起始水位（返回它）；下一次 take 会带 `fullAfter=''` */
 export function handleBeginFull(deps: SyncIpcDeps): unknown {
-  return { ok: true, start: beginFull(deps.db) }
+  return beginFullBook(deps.db)
 }
-
-/** **按块取值哈希**（push 的删除判据；每块一次主键范围查询） */
 export function handleHashes(deps: SyncIpcDeps, idsRaw: unknown): unknown {
-  if (!Array.isArray(idsRaw) || !idsRaw.every((x) => typeof x === 'string')) return { ok: false, error: 'bad-args' }
-  return { ok: true, rows: hashesOfBlocks(deps.db, idsRaw as string[]) }
+  return hashes(deps.db, idsRaw)
 }
-
-/** **库编排格的旧值哈希**（push 的跳过与删除判据） */
 export function handleStateHashes(deps: SyncIpcDeps): unknown {
-  return { ok: true, rows: stateHashes(deps.db) }
+  return stateHashesRead(deps.db)
 }
-
-/** **按包取本地格版本**（合并前一次批量；`cell_key` 主键点查） */
 export function handleVersions(deps: SyncIpcDeps, keysRaw: unknown): unknown {
-  if (!Array.isArray(keysRaw) || !keysRaw.every((x) => typeof x === 'string')) return { ok: false, error: 'bad-args' }
-  return { ok: true, rows: versionsOf(deps.db, keysRaw as string[]) }
+  return versions(deps.db, keysRaw)
 }
-
-/** **全量收尾的孤儿哈希**：格簿记里有、`Block` 里已经没有的块（扫描前就被清除的） */
 export function handleOrphanHashes(deps: SyncIpcDeps): unknown {
-  const r = orphanHashes(deps.db)
-  return { ok: true, ids: r.ids, rows: r.rows }
+  return orphanHashesRead(deps.db)
 }
-
-/**
- * **写回增量**（一轮同步一次事务）。
- *
- * 为什么增量而不是整份覆盖：整份覆盖会重写几万行没变的格；
- * 而增量天然幂等（同一批写两次结果相同），所以中途崩了重来一轮即可。
- *
- * 读面的推进也在这个事务里：`dirtyAck`（删已推送的脏行）、`fullAfter`（全量断点）、
- * `finishFull`（关全量并清扫描前的脏行）、`logBytes`（快照判据的输入）。分开写会留下
- * 「包发出去了、脏行没删」或「全量关了、断点没落」的半状态。
- */
 export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
-  if (deltaRaw === null || typeof deltaRaw !== 'object') return { ok: false, error: 'bad-args' }
-  const delta = deltaRaw as Partial<BookkeepingDelta>
-  const packs = Array.isArray(delta.packs) ? delta.packs : []
-  const versions = Array.isArray(delta.versions) ? delta.versions : []
-  const valueHashes = Array.isArray(delta.valueHashes) ? delta.valueHashes : []
-  const ownSeq = typeof delta.ownSeq === 'number' && Number.isInteger(delta.ownSeq) && delta.ownSeq >= 0 ? delta.ownSeq : null
-  const hlcRaw = delta.hlc
-  const hlc = hlcRaw !== null && typeof hlcRaw === 'object' && typeof hlcRaw.wall === 'number' && typeof hlcRaw.counter === 'number'
-    ? { wall: hlcRaw.wall, counter: hlcRaw.counter }
-    : null
-  const dirtyAck =
-    typeof delta.dirtyAck === 'number' && Number.isInteger(delta.dirtyAck) && delta.dirtyAck >= 0 ? delta.dirtyAck : undefined
-  const fullAfter = delta.fullAfter === null ? null : typeof delta.fullAfter === 'string' ? delta.fullAfter : undefined
-  const finish = delta.finishFull === true
-  const logBytes =
-    typeof delta.logBytes === 'number' && Number.isFinite(delta.logBytes) && delta.logBytes >= 0 ? delta.logBytes : undefined
-  const snapshotDone = delta.snapshotDone === true
-  const purgedRaw = delta.purged
-  const purged = Array.isArray(purgedRaw)
-    ? purgedRaw.filter((x): x is string => typeof x === 'string' && x !== '')
-    : []
-  const purgeAckRaw = delta.purgeAck
-  const purgeAck = Array.isArray(purgeAckRaw)
-    ? purgeAckRaw.filter((x): x is string => typeof x === 'string' && x !== '')
-    : []
-  const purgePacksRaw = delta.purgePacks
-  const purgePacks: { dev: string; seq: number }[] = []
-  if (Array.isArray(purgePacksRaw)) {
-    for (const x of purgePacksRaw) {
-      if (x === null || typeof x !== 'object') continue
-      const o = x as Record<string, unknown>
-      if (typeof o.dev === 'string' && o.dev !== '' && typeof o.seq === 'number' && Number.isInteger(o.seq) && o.seq >= 1) {
-        purgePacks.push({ dev: o.dev, seq: o.seq })
-      }
-    }
-  }
-  let cursors: PackCtx | null = null
-  if (delta.cursors !== null && typeof delta.cursors === 'object' && !Array.isArray(delta.cursors)) {
-    const bag: Record<string, number> = {}
-    for (const [dev, seq] of Object.entries(delta.cursors as Record<string, unknown>)) {
-      if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) bag[dev] = seq
-    }
-    cursors = bag
-  }
-  try {
-    deps.db.exec('begin')
-    for (const p of packs) {
-      if (typeof p?.dev !== 'string' || typeof p?.seq !== 'number') continue
-      if (p.cur === null || typeof p.cur !== 'object') continue
-      writePackCtx(deps.db, p.dev, p.seq, p.cur)
-    }
-    const vs = cellVersionStore(deps.db)
-    for (const v of versions) {
-      if (typeof v?.key !== 'string' || v.v === null || typeof v.v !== 'object') continue
-      vs.set(v.key, v.v)
-    }
-    for (const h of valueHashes) {
-      if (typeof h?.key !== 'string' || typeof h?.hash !== 'string') continue
-      const known = vs.get(h.key)
-      // 哈希随版本一起写：有版本就带 hash 更新，没版本就先用一个零版本占位
-      // （push 总会同时给 versions，所以这里主要防乱序）
-      vs.set(h.key, known ?? { hlc: { wall: 0, counter: 0, dev: '' }, seq: 0 }, h.hash)
-    }
-    vs.flush()
-    if (ownSeq !== null) writeOwnSeq(deps.db, ownSeq)
-    if (hlc !== null) writeClock(deps.db, hlc)
-    if (fullAfter !== undefined) advanceFull(deps.db, fullAfter)
-    if (finish) finishFull(deps.db)
-    if (dirtyAck !== undefined) ackDirty(deps.db, dirtyAck)
-    if (logBytes !== undefined) writeLogBytes(deps.db, logBytes)
-    if (cursors !== null) writeStartCursors(deps.db, cursors)
-    // purge 墓碑：收到的记为已发过（不再转发）；发出去的本轮置 pushed=1；坐标进保留集
-    if (purged.length > 0) markPurged(deps.db, purged, Date.now(), 1)
-    if (purgeAck.length > 0) markPurgedPushed(deps.db, purgeAck)
-    if (purgePacks.length > 0) markPurgePacks(deps.db, purgePacks)
-    let pruned = 0
-    if (snapshotDone) {
-      clearSnapshotDirty(deps.db)
-      /**
-       * **剪枝包游标**：快照成功后格版本已是最新，没有活格版本再引用 `(dev, seq)`
-       * 的包不再被合并询问，它的 `cur` 行可以走（水位先搬进 `sync_cursors`）。
-       */
-      pruned = prunePackCtx(deps.db)
-    }
-    deps.db.exec('commit')
-    return { ok: true, pruned }
-  } catch (err) {
-    try {
-      deps.db.exec('rollback')
-    } catch {
-      // 回滚失败不是这里的错（事务可能已断）
-    }
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
-  }
+  return bookFlush(deps.db, deltaRaw)
 }
 
 /* ------------------------------------------------------------ 供装配层 */

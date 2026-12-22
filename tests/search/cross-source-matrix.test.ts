@@ -20,7 +20,7 @@ import { matchSourcesOf } from '../../src/core/search/match-source.ts'
 import { compilePlan } from '../../src/core/search/query.ts'
 import { tokenizeText, type TokenizedText } from '../../src/core/search/tokenizer.ts'
 import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../../src/kernel/library/sqlite.ts'
 
 const tokenize = (text: string): TokenizedText => tokenizeText(text, cut, pinyin as never)
 

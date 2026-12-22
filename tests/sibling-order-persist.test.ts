@@ -27,7 +27,7 @@ import { rowWritesFor, rowsToWorkspace, workspaceToRowWrites } from '../src/core
 import { Workset } from '../src/core/storage/workset.ts'
 import { applyOps } from '../src/core/kb/diff.ts'
 import type { Op } from '../src/core/kb/types.ts'
-import { applyRowWrites, openLibraryDb, readContentRows, replaceContentRows } from '../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, readContentRows, replaceContentRows } from '../src/kernel/library/sqlite.ts'
 
 function mk(id: string, text = '', extra: Partial<Block> = {}): Block {
   return { id, content: textRuns(text), children: [], created: 100, modified: 100, ...extra }
