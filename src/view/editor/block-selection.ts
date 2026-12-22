@@ -463,6 +463,72 @@ export class BlockSelection {
   }
 
   /**
+   * 从宿主首尾边界格沿可见行走到相邻行：与普通块方向键共用同一段落点，
+   * 但不把当前镜像先框选起来（边界处不重选本行，也不进入源岛内部）。
+   */
+  moveFromMirrorBoundary(hostId: string, dir: -1 | 1): AdjacentMove {
+    const ids = this.visibleIds()
+    const at = ids.indexOf(hostId)
+    if (at < 0) return 'stop'
+    const next = ids[at + dir]
+    if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
+    return this.stepToAdjacent(next, dir, true, false)
+  }
+
+  /** 方向键落到相邻可见行：`moveAdjacentBlock` 与宿主首尾边界共用这一份落点口径 */
+  private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean): AdjacentMove {
+    // 自动镜像：收起时是单元素框选；展开后按普通块导航进入岛内首/末可见行
+    const placement = this.ed.mirrorPlacementOf(next)
+    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir) ? 'moved' : 'stop'
+    if (this.ed.isLiveAutoMirrorRow(next)) {
+      if (this.ed.selectMirrorElement(next)) return 'moved'
+      if (placement) return placement.enterFrom(dir) ? 'moved' : 'stop'
+      return 'stop'
+    }
+    const reachable = this.caretReachable(next)
+    const loc = locate(this.ed.doc, next)
+    const forcedOffset = loc ? verticalCaretOffset(loc.block) : null
+    // 分割线只有一个可写位（说明末尾）：两个方向、光标、块选区交回都落这里，不走原生也不能按方向分首尾
+    if (forcedOffset !== null && this.caretSlotReady(next)) {
+      if (handOff) {
+        this.ed.clearMirrorSelection()
+        this.blockSel = null
+        this.paintBlockSel()
+        this.ed.events.selChange?.()
+      }
+      this.ed.placeCaret(next, forcedOffset)
+      return 'moved'
+    }
+    /**
+     * 分割线内是 flex 排的多个 run 盒（加粗等 mark 会把说明拆成多个盒）：把竖向键交给
+     * 浏览器时它会在同一行的盒之间逐段跳，停在 mark 边界而不离开块。离开分割线按当前
+     * 水平列自己落进相邻行；普通行之间仍走原生，不改它们的列移动手感。
+     */
+    if (fromDivider && reachable) {
+      this.ed.placeCaret(next, this.caretOffsetLeavingDivider(next, dir))
+      return 'moved'
+    }
+    // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
+    if (!handOff && reachable) return 'native'
+    if (handOff && reachable) {
+      this.ed.clearMirrorSelection()
+      this.blockSel = null
+      this.paintBlockSel()
+      this.ed.events.selChange?.()
+      this.ed.placeCaret(next, dir > 0 ? 0 : (loc ? plainLen(loc.block.content) : 0))
+      return 'moved'
+    }
+    this.ed.clearMirrorSelection()
+    this.blockSel = { ids: [next], anchor: next }
+    this.ed.sel = null
+    document.getSelection()?.removeAllRanges()
+    this.ed.markCaret()
+    this.paintBlockSel()
+    this.ed.events.selChange?.()
+    return 'moved'
+  }
+
+  /**
    * 方向键在对象与正文之间穿行：
    * - 文本边界遇到不可落光标的块 ⇒ 选中它；
    * - 已选中一个块、或从嵌套编辑岛交回，下一行是纯正文 ⇒ 退出选区并落光标；
@@ -525,57 +591,9 @@ export class BlockSelection {
     const next = ids[at + dir]
     // 真边界：展开镜像岛先回外层邻行，其余停原地
     if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
-    // 自动镜像：收起时是单元素框选；展开后按普通块导航进入岛内首/末可见行
-    const placement = this.ed.mirrorPlacementOf(next)
-    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir) ? 'moved' : 'stop'
-    if (this.ed.isLiveAutoMirrorRow(next)) {
-      if (this.ed.selectMirrorElement(next)) return 'moved'
-      if (placement) return placement.enterFrom(dir) ? 'moved' : 'stop'
-      return 'stop'
-    }
-    const reachable = this.caretReachable(next)
-    const loc = locate(this.ed.doc, next)
-    const forcedOffset = loc ? verticalCaretOffset(loc.block) : null
     const handOff = fromIsland || wasSelected || wasMirror
-    // 分割线只有一个可写位（说明末尾）：两个方向、光标、块选区交回都落这里，不走原生也不能按方向分首尾
-    if (forcedOffset !== null && this.caretSlotReady(next)) {
-      if (handOff) {
-        this.ed.clearMirrorSelection()
-        this.blockSel = null
-        this.paintBlockSel()
-        this.ed.events.selChange?.()
-      }
-      this.ed.placeCaret(next, forcedOffset)
-      return 'moved'
-    }
-    /**
-     * 分割线内是 flex 排的多个 run 盒（加粗等 mark 会把说明拆成多个盒）：把竖向键交给
-     * 浏览器时它会在同一行的盒之间逐段跳，停在 mark 边界而不离开块。离开分割线按当前
-     * 水平列自己落进相邻行；普通行之间仍走原生，不改它们的列移动手感。
-     */
     const from = this.blockSel || wasMirror ? null : locate(this.ed.doc, currentId)
-    if (!handOff && reachable && from && isDividerBlock(from.block)) {
-      this.ed.placeCaret(next, this.caretOffsetLeavingDivider(next, dir))
-      return 'moved'
-    }
-    // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
-    if (!handOff && reachable) return 'native'
-    if (handOff && reachable) {
-      this.ed.clearMirrorSelection()
-      this.blockSel = null
-      this.paintBlockSel()
-      this.ed.events.selChange?.()
-      this.ed.placeCaret(next, dir > 0 ? 0 : (loc ? plainLen(loc.block.content) : 0))
-      return 'moved'
-    }
-    this.ed.clearMirrorSelection()
-    this.blockSel = { ids: [next], anchor: next }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.ed.markCaret()
-    this.paintBlockSel()
-    this.ed.events.selChange?.()
-    return 'moved'
+    return this.stepToAdjacent(next, dir, handOff, !handOff && from !== null && isDividerBlock(from.block))
   }
 
   /**
