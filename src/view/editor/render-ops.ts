@@ -231,6 +231,13 @@ export class RenderOps {
    * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位／
    * 折叠态／上下文与来源说明／跨块派生外观）。内容与 props 引用另记在 `rowRefs`。
    */
+  /** 自动镜像页根行只在原子态（收起或无子块）画成紧凑单行；展开后按普通块行渲染 */
+  private mirrorAliasCompact(r: VisibleRow): boolean {
+    if (!this.ed.autoMirrorAliasRoot || r.depth !== 0 || !isAutoMirrorAliasRoot(r.block)) return false
+    if (!r.hasChildren) return true
+    return foldStateOf(this.ed.doc)[r.block.id] === true
+  }
+
   private rowKey(r: VisibleRow): string {
     const id = r.block.id
     const doc = this.ed.doc
@@ -255,7 +262,7 @@ export class RenderOps {
       this.quoteTails.has(id) ? 1 : 0,
       this.tailRows.has(id) ? 1 : 0,
       this.isSubjectRoot(r) ? 1 : 0,
-      this.ed.autoMirrorAliasRoot && r.depth === 0 && isAutoMirrorAliasRoot(r.block) ? 1 : 0,
+      this.mirrorAliasCompact(r) ? 1 : 0,
       this.ed.mirrorIsland && r.depth === 0 ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
@@ -1996,7 +2003,7 @@ export class RenderOps {
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
         autoMirror: this.ed.embedBodiesAllowed,
-        autoMirrorAliasRoot: this.ed.autoMirrorAliasRoot && r.depth === 0 && isAutoMirrorAliasRoot(r.block),
+        autoMirrorAliasRoot: this.mirrorAliasCompact(r),
         mirrorRoot: this.ed.mirrorIsland && r.depth === 0,
         ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表

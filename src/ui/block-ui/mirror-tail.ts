@@ -62,6 +62,8 @@ export interface MirrorTailDeps {
   onExitLeft?: () => boolean
   /** 尾部落点焦点变化通知（更新细蓝圆角选中框） */
   onTailFocusChange?: (focused: boolean) => void
+  /** 是否仍处于镜像原子态（收起或无子块）：展开后尾格不挂载、不抢键与点击 */
+  isActive?: () => boolean
 }
 
 export interface MirrorTailHandle {
@@ -115,6 +117,14 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     const row = targetRow()
     const flow = row ? rowFlow(row) : null
     if (!flow) return false
+    if (deps.isActive && !deps.isActive()) {
+      if (tailSlot.parentElement) tailSlot.remove()
+      if (tailWanted || document.activeElement === tail) {
+        tailWanted = false
+        deps.onTailFocusChange?.(false)
+      }
+      return false
+    }
     if (tailSlot.parentElement !== flow || flow.lastElementChild !== tailSlot) {
       const hadFocus = tailWanted || document.activeElement === tail
       flow.appendChild(tailSlot)
@@ -422,6 +432,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
      左侧留白归首格（`.mirror-head`）。 */
   const blankRightAt = (e: MouseEvent): boolean => {
     if (e.button !== 0) return false
+    if (deps.isActive && !deps.isActive()) return false
     const targetEl = e.target instanceof Element ? e.target : null
     if (!targetEl || targetEl.closest('.mirror-tail, .mirror-head')) return false
     const row = targetEl.closest<HTMLElement>('.blk')
@@ -469,6 +480,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   let arrowPre: { row: HTMLElement } | null = null
   const onKeyCapture = (e: KeyboardEvent): void => {
     arrowPre = null
+    if (deps.isActive && !deps.isActive()) return
     if (e.key !== 'ArrowRight' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
     if (e.isComposing || deps.getEditor()?.probe.isComposing) return
     const targetEl = e.target instanceof Element ? e.target : null

@@ -509,7 +509,13 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     const row = targetRow()
     const flow = row ? rowFlow(row) : null
-    if (!row || !flow) return false
+    if (!row || !flow) {
+      bindRow(null)
+      titleSlot.remove()
+      hugRing.remove()
+      badge.remove()
+      return false
+    }
     bindRow(row)
     const before = rowTags(row) ?? rowTail(row)
     const hadFocus = titleWanted || document.activeElement === title
