@@ -19,6 +19,8 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
 | `⌘⇧A` / `⌘A` | select all blocks on screen / progressive select all (text → siblings → parent → … → screen) |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |
+| `←` / `→` (inline atoms or end-of-block tag chips) | with a collapsed caret next to an ordinary reference, inline tag, or instance capsule, step through them one by one; at the end of a block, `→` enters the block-tag chips; `Enter`/`Space` opens the current one, `Ctrl+Enter`/`Ctrl+Space` (also `⌘` on macOS) opens it in a new tab; `⌫`/`Delete` removes the selected tag; the edges return to the text |
+| Mirror element selection | a block holding a single ordinary reference mirrors its target: `↑`/`↓` move across rows, `Enter` edits the source title, `Space`/`⌘Enter`/`Ctrl+Enter` opens the source, `⌘Space`/`Ctrl+Space` opens it in a new tab, `←`/`→` enter the input slots before/after the host reference |
 | `⌘⌥V` | force Markdown paste (a normal `⌘V` also builds the tree when plain text demonstrates Markdown grammar; weak signals stay literal) |
 | `⌘P` / `⌘K` / `⌘F` | command palette / global search / in-page find (current view; inside a code block it stays the code editor's own search) |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
