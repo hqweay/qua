@@ -381,17 +381,30 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
     offStore()
     hostEl.removeEventListener('mousedown', onDown)
     hostEl.removeEventListener('click', onClick)
+    hostEl.removeEventListener('dblclick', onDblClick)
     unregisterPlacement?.()
     hostEl.remove()
     const liveTarget = deps.store.find(target.id) ?? target
     fullDispose = mountMirrorFull(host, liveTarget, into, deps)
     return true
   }
+  const blankEdgeAt = (e: MouseEvent): 'head' | 'tail' | null => {
+    const contentEl =
+      row.querySelector<HTMLElement>('.mirror-title') ??
+      row.querySelector<HTMLElement>(':scope > .blk-flow > .tx')
+    const rect = contentEl?.getBoundingClientRect()
+    if (!rect || (rect.width === 0 && rect.height === 0)) return null
+    if (e.clientX < rect.left) return 'head'
+    const tagsEl = row.querySelector<HTMLElement>(':scope > .blk-flow > .blk-tags')
+    const rightEdge = tagsEl ? Math.max(rect.right, tagsEl.getBoundingClientRect().right) : rect.right
+    if (e.clientX > rightEdge) return 'tail'
+    return null
+  }
   const onDown = (e: MouseEvent): void => {
     if (e.button !== 0 || e.altKey || e.defaultPrevented) return
     const el = e.target instanceof Element ? e.target : null
-    // 折叠三角：立即升级为完整岛并展开；其它交互件（链接/引用/标签/待办框/标题）不在 mousedown
-    // 拆除 DOM，避免紧随的原生 click 打在游离节点上失效（点链接打不开、点引用不跳转）。
+    // 折叠三角：立即升级为完整岛并展开；其它交互件（块标/链接/引用/标签/待办框/标题）不在 mousedown
+    // 拆除 DOM，避免紧随的原生 click 打在游离节点上失效（点一次块标不跳、点链接打不开）。
     if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
       if (el.closest('.fold, [data-fold-for], [data-fold-line-for]')) {
         e.preventDefault()
@@ -400,6 +413,8 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
       }
       return
     }
+    // 左侧/右侧空白留白：留给 onClick 直接升级并落行首/行末光标
+    if (!e.shiftKey && blankEdgeAt(e) !== null) return
     e.preventDefault()
     e.stopPropagation()
     deps.dismissMenus?.()
@@ -417,7 +432,16 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
     if (e.button !== 0 || e.altKey || e.defaultPrevented) return
     const el = e.target instanceof Element ? e.target : null
     if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
-      // 等当前 click 完整冒泡（含外链打开/引用跳转/标签筛选），下一拍再升级编辑岛
+      // 点块标：升级成完整岛后立刻重放一次 click 到新块标上，确保点一次就跳转
+      if (el.closest('.marker, [data-focus-for]')) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (promote()) {
+          into.querySelector<HTMLElement>('.blk[data-depth="0"] .marker, .blk[data-depth="0"] [data-focus-for]')?.click()
+        }
+        return
+      }
+      // 链接/引用/标签/待办框等：等当前 click 完整冒泡后，下一拍再升级编辑岛
       const interactive = el.closest('a[href], [data-ref-to], .tag-chip, [data-tag-id], [data-check-for], [data-prop-for]')
       if (interactive) {
         window.setTimeout(() => {
@@ -428,6 +452,19 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
       if (!fullDispose) promote()
       return
     }
+    const edge = blankEdgeAt(e)
+    if (edge === 'head') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (promote()) mirrorHeadFocusers.get(into)?.()
+      return
+    }
+    if (edge === 'tail') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (promote()) mirrorTailFocusers.get(into)?.()
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     const outer = hostEditor()
@@ -435,8 +472,17 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
     outer.focusSelf({ preventScroll: true })
     outer.selectMirrorElement(host.id)
   }
+  const onDblClick = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    const el = e.target instanceof Element ? e.target : null
+    if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (promote()) mirrorSourceFocusers.get(into)?.()
+  }
   hostEl.addEventListener('mousedown', onDown)
   hostEl.addEventListener('click', onClick)
+  hostEl.addEventListener('dblclick', onDblClick)
 
   const syncRingRect = (): void => {
     const outer = hostEditor()
@@ -511,6 +557,7 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
     unregisterPlacement?.()
     hostEl.removeEventListener('mousedown', onDown)
     hostEl.removeEventListener('click', onClick)
+    hostEl.removeEventListener('dblclick', onDblClick)
     if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
     if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
     if (mirrorSourceFocusers.get(into) === focusSource) mirrorSourceFocusers.delete(into)
