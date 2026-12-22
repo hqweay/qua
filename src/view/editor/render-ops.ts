@@ -1522,7 +1522,7 @@ export class RenderOps {
     }
   }
 
-  renderBlock(id: string, keepGutter = false): void {
+  renderBlock(id: string, keepGutter = false, live = false): void {
     this.probe.renderBlockCalls++
     /**
      * 找块用 **store 的索引**（O(1)），不用 `locate(doc, id)`（全树 DFS）。
@@ -1544,7 +1544,7 @@ export class RenderOps {
      *    以及 `syncFromDom` 的收尾都会调到它，而它们**都不看组合期**。
      *    它换的是 `.tx` 所在的那一行 ⇒ 输入法正持有的文本节点被换掉，预编辑串当场落成正文。
      */
-    if (this.ed.deferWhileComposing()) return
+    if (!live && this.ed.deferWhileComposing()) return
     /**
      * 行不在这一拍的可见行里时回落到 `depthOf(doc, id)`。但**块根本不在本编辑器的
      * 装载里**（`depthOf` 返 `-1`）时绝不能硬画：`--depth = -1` 会把 padding-left 算成
@@ -1629,8 +1629,8 @@ export class RenderOps {
    * 返回 `false` 表示这一种渲染模型（虚拟化窗口／重复行 id 的投影）还没接这条
    * 原语，调用方退回旧的全量挂载。
    */
-  reconcileRows(): boolean {
-    if (this.ed.deferWhileComposing()) return true
+  reconcileRows(live = false): boolean {
+    if (!live && this.ed.deferWhileComposing()) return true
     if (this.ed.virtualize) return false
     const rows = this.ed.rows()
     const rowsAll = this.ed.rowsAll()
