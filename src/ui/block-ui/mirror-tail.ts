@@ -23,7 +23,7 @@ import {
 } from '../../core/index.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
-import { isMirrorCollapseShortcut } from './mirror-boundary-keys.ts'
+import { isMirrorCollapseShortcut, isMirrorGlobalShortcut } from './mirror-boundary-keys.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -268,9 +268,12 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       // dispatch.ts 在 capture 拦了原生撤销、依赖 bubble 派发；尾格平时放行给应用撤销栈
       return
     }
-    e.stopPropagation()
-    if (e.isComposing || composing) return
+    if (e.isComposing || composing) {
+      e.stopPropagation()
+      return
+    }
     if (tagTyping) {
+      e.stopPropagation()
       if (e.key === 'Backspace') {
         e.preventDefault()
         const next = (tail.textContent ?? '').slice(0, -1)
@@ -296,17 +299,20 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     }
     if (!deps.keysBlocked?.() && deps.onToggleCollapse && isMirrorCollapseShortcut(e, deps.getEditor()?.ctxKeys(), IS_MAC)) {
       e.preventDefault()
+      e.stopPropagation()
       deps.onToggleCollapse()
       return
     }
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
+      e.stopPropagation()
       if (deps.keysBlocked?.()) return
       tailWanted = false
       deps.onMoveVertical?.(e.key === 'ArrowUp' ? -1 : 1)
       return
     }
     if (e.key === 'ArrowLeft') {
+      e.stopPropagation()
       const sel = document.getSelection()
       const atStart =
         !sel || sel.rangeCount === 0
@@ -325,12 +331,16 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     }
     if (e.key === 'Enter') {
       e.preventDefault()
+      e.stopPropagation()
       if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) deps.enterHostChild?.()
       return
     }
     if (e.key === 'ArrowRight' || e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
+      e.stopPropagation()
+      return
     }
+    if (!isMirrorGlobalShortcut(e, IS_MAC)) e.stopPropagation()
   })
   tail.addEventListener('beforeinput', (e) => {
     e.stopPropagation()

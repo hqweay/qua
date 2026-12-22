@@ -7,7 +7,7 @@
 import { mirrorTailPasteText } from '../../core/index.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
-import { isMirrorCollapseShortcut } from './mirror-boundary-keys.ts'
+import { isMirrorCollapseShortcut, isMirrorGlobalShortcut } from './mirror-boundary-keys.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -141,27 +141,33 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
   })
   head.addEventListener('keydown', (e) => {
     if (!e.isComposing && !composing && isUndoKey(e, IS_MAC)) return
-    e.stopPropagation()
-    if (e.isComposing || composing) return
+    if (e.isComposing || composing) {
+      e.stopPropagation()
+      return
+    }
     if (!deps.keysBlocked?.() && deps.onToggleCollapse && isMirrorCollapseShortcut(e, deps.getEditor?.()?.ctxKeys(), IS_MAC)) {
       e.preventDefault()
+      e.stopPropagation()
       deps.onToggleCollapse()
       return
     }
     if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
+      e.stopPropagation()
       headWanted = false
       deps.onSelectHost()
       return
     }
     if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopPropagation()
       headWanted = false
       deps.onSelectHost()
       return
     }
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
+      e.stopPropagation()
       if (deps.keysBlocked?.()) return
       headWanted = false
       deps.onMoveVertical(e.key === 'ArrowUp' ? -1 : 1)
@@ -169,7 +175,10 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     }
     if (e.key === 'ArrowLeft' || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter') {
       e.preventDefault()
+      e.stopPropagation()
+      return
     }
+    if (!isMirrorGlobalShortcut(e, IS_MAC)) e.stopPropagation()
   })
   head.addEventListener('beforeinput', (e) => {
     e.stopPropagation()
