@@ -670,7 +670,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       const source = sourceFocusOf(ed)
       if (source) return source
     }
-    if (hostEditor()?.mirrorSel === host.id) return { kind: 'element', targetId }
+    if (hostEditor()?.mirrorHostSelected(host.id)) return { kind: 'element', targetId }
     return null
   }
   const snapshotFromFocusOut = (evTarget: EventTarget | null): MirrorFocus | null => {
