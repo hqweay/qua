@@ -154,8 +154,8 @@ export type MirrorFocus =
   | { kind: 'element'; targetId?: string }
   | { kind: 'head'; targetId?: string }
   | { kind: 'tail'; targetId?: string }
-  | { kind: 'title'; targetId?: string; offset: number }
-  | { kind: 'source'; targetId?: string; sel: Sel; selBackward?: boolean }
+  | { kind: 'title'; targetId?: string; offset: number; tagNav?: TagNavState }
+  | { kind: 'source'; targetId?: string; sel: Sel; selBackward?: boolean; tagNav?: TagNavState }
 
 /**
  * **一个视图的位置状态**（纯视图状态，不入库）：
@@ -169,6 +169,11 @@ export interface ViewState {
    * 随页签/历史/每屏位置一起捕获恢复，不改镜像模型本身。
    */
   mirrors?: Readonly<Record<string, MirrorFocus>>
+  /**
+   * 方向键选中的块标签 / 行内引用原子（普通行）；随页签、历史与每屏位置一起捕获恢复。
+   * 镜像标题与镜像源内的选中另记在 `mirrors` 的对应焦点里。
+   */
+  tagNav?: TagNavState
   /**
    * DOM 选区的方向（anchor 在 focus 之后＝反向）；缺省＝正向。
    * 模型 `Sel` 始终按文档序存两端，方向只在恢复时补回，不改变既有选区语义。
@@ -204,6 +209,7 @@ import { ClipboardOps } from './clipboard-ops.ts'
 import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
+import type { TagNavState } from './tag-nav-core.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -1415,6 +1421,7 @@ export class BlockEditor {
   dispose(): void {
     liveEditors.delete(this)
     this.clearMirrorSelection()
+    this.tagNav.dispose()
     this.mirrorPlacements.clear()
     if (this.rowFilterRepaintTimer !== null) window.clearTimeout(this.rowFilterRepaintTimer)
     this.rowFilterRepaintTimer = null
@@ -3757,10 +3764,11 @@ export class BlockEditor {
     this.events.selChange?.()
   }
 
-  /** 离开这一屏/页签前收掉镜像的瞬态选中视觉；状态已由 `captureViewState` 记走，不抢焦点 */
+  /** 离开这一屏/页签前收掉镜像与标签导航的瞬态选中视觉；状态已由 `captureViewState` 记走，不抢焦点 */
   suspendMirrorVisuals(): void {
     if (this.mirrorSel !== null) this.clearMirrorSelection()
     else this.forgetMirrorRemembers()
+    this.tagNav.clear()
     for (const placement of this.mirrorPlacements.values()) placement.suspendVisual?.()
   }
 
@@ -5426,7 +5434,8 @@ export class BlockEditor {
       dragFoldSnapshot: () => effectiveFoldSnapshotOf(this.doc),
       syncSel: () => this.syncSel(),
       tagNavKey: (e) => this.tagNav.handleKey(e),
-      clearTagNav: () => this.tagNav.clear(),
+      clearTagNav: (remember) => (remember ? this.tagNav.rememberAndClear() : this.tagNav.clear()),
+      forgetTagNavRemembered: () => this.tagNav.forgetRemembered(),
       clearMirrorSelection: (remember) => this.clearMirrorSelection(remember),
       forgetMirrorRemembers: () => this.forgetMirrorRemembers(),
       stashMirrorForWindow: () => this.stashMirrorForWindow(),
@@ -5875,11 +5884,13 @@ export class BlockEditor {
     else if (!this.mirrorSel && this.mirrorSelRemembered && !mirrors[this.mirrorSelRemembered]) {
       mirrors[this.mirrorSelRemembered] = { kind: 'element' }
     }
+    const tagNav = this.tagNav.captureSnapshot()
     return {
       scroll: this.captureScrollAnchor(),
       sel,
       ...(Object.keys(mirrors).length > 0 ? { mirrors } : {}),
       ...(selBackward ? { selBackward: true } : {}),
+      ...(tagNav ? { tagNav } : {}),
     }
   }
 
@@ -5909,6 +5920,7 @@ export class BlockEditor {
     // 先恢复滚动/窗口：虚拟化时 applyWindow 会整片重建行 DOM，若在落光标之后做会把 DOM 选区清掉，
     // 留下模型选区还在、屏幕却在容器起点画一条假光标。
     this.restoreScrollAnchor(state.scroll)
+    this.tagNav.clear()
     // 镜像焦点/框选比普通正文光标先恢复；它是这一屏保存的完整焦点上下文，
     // 成功则不再跑下方的普通选区/兜底（否则会把蓝框或源内光标掰回外层）。
     const hadMirrors = Boolean(state.mirrors && Object.keys(state.mirrors).length > 0)
@@ -5920,8 +5932,20 @@ export class BlockEditor {
       this.events.selChange?.()
       return
     }
-    if (hadMirrors && !state.sel) {
+    if (hadMirrors && !state.sel && !state.tagNav) {
       // 保存的只有镜像焦点且目标已失效（被删/换目标/展开）：不落兜底光标，也不抢焦点
+      if (this.sel !== null || this.selDirection !== null) {
+        this.sel = null
+        this.selDirection = null
+      }
+      this.restoreScrollAnchor(state.scroll)
+      this.events.selChange?.()
+      return
+    }
+    const savedTagNav = state.tagNav ?? null
+    const wantTagNav = savedTagNav !== null && this.tagNav.canRestore(savedTagNav)
+    if (savedTagNav && !wantTagNav && !state.sel) {
+      // 选中的标签/引用目标已删或已改动：不恢复假选中，也不落兜底光标
       if (this.sel !== null || this.selDirection !== null) {
         this.sel = null
         this.selDirection = null
@@ -5944,7 +5968,7 @@ export class BlockEditor {
         this.focusSelf()
         this.restoreSel()
         // 选区指向的行此刻不在 DOM（折叠/筛选/虚拟化窗口外）⇒ 收回第一条可写行
-        if (!this.caretInWritableTx() && opts.fallbackCaret) {
+        if (!wantTagNav && !this.caretInWritableTx() && opts.fallbackCaret) {
           const target = this.writableCaretRowId(state.scroll?.blockId)
           if (target) this.placeCaret(target, 0)
         }
@@ -5953,13 +5977,17 @@ export class BlockEditor {
       this.selDirection = null
       if (focus) {
         this.focusSelf()
-        if (opts.fallbackCaret) {
+        if (!wantTagNav && opts.fallbackCaret) {
           const target = this.writableCaretRowId(state.scroll?.blockId)
           if (target) this.placeCaret(target, 0)
         }
       }
     }
     if (focus) this.settleCaret()
+    if (wantTagNav && (focus || this.ownsCaretSurface())) {
+      this.tagNav.restore(savedTagNav)
+      if (focus && !this.ownsCaretSurface()) this.focusSelf({ preventScroll: true })
+    }
     // 聚焦/落光标可能把视口带偏；窗口已经就位，这里只校回保存的滚动位（不会重建窗口）。
     this.restoreScrollAnchor(state.scroll)
     this.events.selChange?.()
@@ -6125,7 +6153,11 @@ export class BlockEditor {
       blockIsForestRoot: forestRoot,
       // 光标落在命中高亮里（块菜单「转为引用」的准入，与 ⌥ 单击同一份判据）
       mentionHit: this.mentionHitAtCaret() !== null,
-      refNavSelected: this.tagNav.active && !this.bsel.hasBlockSelection() && !this.probe.isComposing,
+      refNavSelected:
+        this.tagNav.active &&
+        this.tagNav.surfaceFocused() &&
+        !this.bsel.hasBlockSelection() &&
+        !this.probe.isComposing,
       blockSelection: this.bsel.blockSel !== null,
       /**
        * **块选区的键盘上下文**：块选区在场**且**焦点在本编辑器的光标面上。

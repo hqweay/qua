@@ -29,13 +29,11 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     const target = hit.to && app.ed.store.find(hit.to) ? hit.to : undefined
     if (target) {
       app.ed.commitLeavingLine()
-      app.ed.tagNav.clear()
       app.openBlock(target, place)
       return true
     }
     if (hit.kind === 'atom' && hit.date) {
       app.ed.commitLeavingLine()
-      app.ed.tagNav.clear()
       app.openJournal(hit.date, place)
       return true
     }

@@ -1523,7 +1523,8 @@ export function setupPages(deps: PagesDeps) {
     return true
   }
 
-  const hasMirrorFocus = (state: ViewState): boolean => Boolean(state.mirrors && Object.keys(state.mirrors).length > 0)
+  const hasMirrorFocus = (state: ViewState): boolean =>
+    Boolean((state.mirrors && Object.keys(state.mirrors).length > 0) || state.tagNav)
 
   /** 回大纲面（Esc／抬头返回键共用）。当前不在阅读面 ⇒ `false`（不假装成功） */
   function closeReader(): boolean {
