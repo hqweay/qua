@@ -3014,7 +3014,9 @@ export class MountArea {
     const key = `${host.id}|${sources.join(',')}|${this.storeRevision()}`
     if (this.summaryKey === key && this.summaryState !== null) return
     this.summaryKey = key
-    this.summaryState = { source: null, count: 0, pending: true }
+    // 已有摘要时保留旧值等重算：每次键入 storeRevision 都会变，要是把它重置成 pending，
+    // 折叠天会瞬时 root.hidden（整段塌掉 55.8px），下面的正文跟着上下跳一帧。
+    if (this.summaryState === null) this.summaryState = { source: null, count: 0, pending: true }
     void Promise.all(
       sources.map(async (source) => {
         const stream = this.deps.createDerivedStream(host, source, this.lensOf(host, source), 'all')
