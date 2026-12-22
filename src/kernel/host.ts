@@ -16,6 +16,9 @@ import { todayISO } from '../core/identity/journal.ts'
 import { DB_SCHEMA_VERSION, isLogicalLibraryId, META_KEYS } from '../core/identity/library.ts'
 import { ASSET_DELETE_BATCH, assetKindOf as kindOfMime, assetUrl, isAssetHash } from '../core/infra/assets.ts'
 import { createWorkspaceStore, type WorkspaceStore } from '../core/storage/index.ts'
+import { workspaceToRowWrites } from '../core/storage/db-rows.ts'
+import { WORKSPACE_VERSION, type Workspace } from '../core/infra/workspace.ts'
+import type { Block } from '../core/model/model.ts'
 import { createSerialQueue } from '../core/storage/queue.ts'
 import type { CommitBatch, SaveResult, StoragePort } from '../core/storage/port.ts'
 import { indexWritesOf, type IndexReads } from '../core/storage/index-rows.ts'
@@ -1260,6 +1263,39 @@ export class KernelHost {
         } catch (err) {
           return { status: 'error', error: err instanceof Error ? err.message : String(err) }
         }
+      }
+      case 'replaceWorkspace': {
+        const raw = args[0]
+        if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { blocks?: unknown }).blocks)) {
+          return { status: 'bad-args' }
+        }
+        const o = raw as { blocks: Block[]; activeId?: unknown; version?: unknown; savedAt?: unknown }
+        const next: Workspace = {
+          version: WORKSPACE_VERSION,
+          blocks: o.blocks,
+          activeId: typeof o.activeId === 'string' ? o.activeId : '',
+          savedAt: typeof o.savedAt === 'number' ? o.savedAt : Date.now(),
+        }
+        try {
+          saveContent(this.session, workspaceToRowWrites(next), { replace: true })
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+        this.model.store.reset(next.blocks)
+        this.model.ws = { ...next, blocks: this.model.store.blocks, savedAt: Date.now() }
+        const cat = readCatalog(this.session)
+        this.model.kb.setCatalog({ journals: cat.journals, dateRefs: cat.dateRefs })
+        this.indexer.onReplace()
+        this.model.rev++
+        const r = await rebuildAllIndexes({
+          persistent: true,
+          client: this.localClient() as never,
+          store: this.wsStore,
+          indexer: this.indexer,
+          revision: () => this.model.rev,
+        })
+        this.broadcast('invalidate', { topics: ['search', 'derived'] })
+        return { status: 'ok', rebuild: r.ok }
       }
       case 'derivedStatus': {
         const cat = readCatalog(this.session)

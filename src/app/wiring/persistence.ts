@@ -373,6 +373,22 @@ export function setupPersistence(deps: PersistenceDeps) {
   async function forceReplaceNow(): Promise<{ ok: true } | { ok: false; error: unknown }> {
     // 先等在途的那批落完：它可能正拿着旧库的批次，和这次整份替换并发会打乱落盘顺序
     if (inFlight) await inFlight
+    if (kernelClient) {
+      await kernelChain
+      const swapAt = blocks.swapCount
+      const reply = (await kernelClient.call('replaceWorkspace', [deps.getWs()])) as
+        | { status?: unknown; error?: unknown }
+        | null
+      if (!reply || reply.status !== 'ok') {
+        return { ok: false, error: reply?.error ?? 'replace failed' }
+      }
+      genesis = false
+      savedSwap = swapAt
+      deps.bootState.readOnly = false
+      deps.bootState.notice = null
+      saveFailureShown = false
+      return { ok: true }
+    }
     // 这次是显式整份替换：清掉失败重试，避免它和替换并发
     if (retryTimer !== null) {
       window.clearTimeout(retryTimer)

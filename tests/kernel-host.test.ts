@@ -123,3 +123,22 @@ test('宿主契约：失效订阅与机器接口共用宿主；未知调用零�
   assert.equal(api.ok, true)
   assert.equal(api.result.ok, true)
 })
+
+test('宿主契约：整份替换把内容、模型与派生索引一起换掉', async (t) => {
+  const { events, seed, ask } = await fixture(t)
+  const next = mkBlock('fresh')
+  const replaced = await ask('win-a', {
+    op: 'call',
+    method: 'replaceWorkspace',
+    args: [{ version: WORKSPACE_VERSION, blocks: [next], activeId: next.id, savedAt: 2 }],
+  })
+  assert.equal(replaced.ok, true)
+  assert.equal(replaced.result.status, 'ok')
+  const oldRead = await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })
+  assert.equal(oldRead.result.rows.blocks.length, 0, '旧内容不再存在')
+  const newRead = await ask('win-b', { op: 'call', method: 'blocks', args: [[next.id]] })
+  assert.equal(newRead.result.rows.blocks.length, 1)
+  const roots = await ask('win-b', { op: 'call', method: 'roots', args: [] })
+  assert.deepEqual(roots.result.ids, [next.id])
+  assert.ok(events.b!.some((e) => e.event === 'invalidate' && e.body.topics.includes('derived')))
+})
