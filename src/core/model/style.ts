@@ -60,7 +60,8 @@ export interface DefaultStyleArgs {
   root?: boolean
 }
 
-function isList(style: BlockStyle | undefined): style is 'ul' | 'ol' {
+/** 列表样式（`ul`／`ol`）：文档模式把列表标记当正文内容排版、嵌套按列表祖先缩进。 */
+export function isListStyle(style: BlockStyle | undefined): style is 'ul' | 'ol' {
   return style === 'ul' || style === 'ol'
 }
 
@@ -95,7 +96,7 @@ export function defaultStyleFor(a: DefaultStyleArgs): BlockStyle {
       if (doc && a.root === true) return 'p'
       const style = a.current ? styleOf(a.current) : undefined
       if (style === 'p') return 'p'
-      if (isList(style)) return isBlankList(a.current) ? 'p' : style
+      if (isListStyle(style)) return isBlankList(a.current) ? 'p' : style
       return doc ? 'p' : 'ul'
     }
     case 'insert':
@@ -105,7 +106,7 @@ export function defaultStyleFor(a: DefaultStyleArgs): BlockStyle {
     case 'insert-child': {
       if (a.prev) return styleOf(a.prev)
       const parent = a.parent ? styleOf(a.parent) : undefined
-      if (doc && isList(parent)) return parent
+      if (doc && isListStyle(parent)) return parent
       return doc ? 'p' : 'ul'
     }
   }
@@ -347,8 +348,7 @@ export function listDepthAt(doc: Doc, id: string): number {
   if (!path) return 0
   let n = 0
   for (let i = 1; i < path.length - 1; i++) {
-    const s = styleOf(path[i]!)
-    if (s === 'ul' || s === 'ol') n++
+    if (isListStyle(styleOf(path[i]!))) n++
   }
   return n
 }

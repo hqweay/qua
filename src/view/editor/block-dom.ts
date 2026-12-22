@@ -30,6 +30,7 @@ import {
   aliasesOf,
   blockTypeOf,
   bodyKindOf,
+  canSetBlockStyle,
   canonicalLang,
   codeLangLabel,
   displayNameOf,
@@ -40,6 +41,7 @@ import {
   identityTags,
   isJournal,
   isEmbedBlock,
+  isListStyle,
   isAutoMirrorBlock,
   autoMirrorRef,
   isDeleted,
@@ -1284,7 +1286,8 @@ export function makeBlockEl(
   if (rowStyle !== 'ul') el.dataset.style = rowStyle
   if (headingLevel > 0) el.dataset.headingLevel = String(headingLevel)
   /**
-   * **文档模式的行几何**：正文文本按列表祖先数缩进，列表标记悬挂在同一列；
+   * **文档模式的行几何**：非列表正文从 measure 边缘起排（按列表祖先数缩进）；
+   * 列表行的圆点/编号是正文内容，落在该层左缘、文字从标记列后起排（样式见 CSS）；
    * 根行是这一屏的标题（H1）。
    *
    * 写成行上的变量而不是 `#editor` 选择器：离屏预量的临时容器不是 `#editor`，
@@ -1292,13 +1295,9 @@ export function makeBlockEl(
    */
   if (docRoot) el.dataset.docRoot = '1'
   if (documentMode) {
-    /**
-     * **块标列悬挂**：正文文本从可读宽度边缘起排（按列表祖先数缩进）；列表项自己
-     * 不额外 +1，圆点/编号/抓手落到左侧留白里。文字永远是阅读轴，标记不推正文。
-     * 这是文档排版与大纲的关键差别——大纲里标记和文字一起缩进，文档里标记挂在栏外。
-     */
     const listDepth = r.depth === 0 ? 0 : (r.listDepth ?? 0)
     el.style.setProperty('--doc-list-depth', String(listDepth))
+    if (!docRoot && isListStyle(rowStyle) && canSetBlockStyle(b)) el.dataset.docList = '1'
   }
   /**
    * **类型进 DOM**（不是角色）：主题与插件要按「这一行是什么类型的块」改外观时，

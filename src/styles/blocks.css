@@ -7224,15 +7224,32 @@ button.blk-auto-chip {
     calc(var(--ui-marker-slot) + var(--ui-gap-4)),
     calc((100% - var(--ui-doc-measure)) / 2)
   );
+  /* 文档列表的标记列宽：与层级缩进同一格，嵌套正文段落才能与父列表文字对齐 */
+  --doc-list-marker-col: var(--ui-indent);
 }
 
-/* 文字列＝measure 边缘（按列表祖先数缩进）；列表项自己不额外 +1 */
+/* 文字列＝measure 边缘（按列表祖先数缩进）；列表项另把标记放进正文列（见下） */
 #editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
   padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
 }
-/* 块标列整体悬挂在文字列左侧：圆点/编号/抓手/折叠三角都在左侧留白里，正文不右移 */
+/* 非列表行的块标列悬挂在文字列左侧：块标/抓手/折叠三角在左侧留白里，正文不右移 */
 #editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
   margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
+}
+/*
+ * 列表的圆点/编号是**正文内容**，不是 chrome：放在正文列里，列表外左缘与段落
+ * 文字左缘对齐，文字从标记列后起排一个 `--doc-list-marker-col`；嵌套层仍按列表
+ * 祖先数缩进 ⇒ 嵌套段落与父列表文字落在同一列。`.left` 脱离正文流（折叠三角/
+ * 抓手留在标记左侧），只有它自己定位回层左缘；不改变整行其他直接子的间距。
+ */
+#editor[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) {
+  padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent) + var(--doc-list-marker-col));
+}
+#editor[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
+  position: absolute;
+  top: 0;
+  left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
+  margin: 0;
 }
 
 /* 聚焦根是这一屏的标题（H1）：普通块用正文，有别名用别名 */

@@ -62227,6 +62227,97 @@ await check('T578 标题级别：一屏只有聚焦根占 H1，其余标题最�
   return '非聚焦面顶层标题 H2/19px、嵌套 H3/H4；聚焦非标题根仍封顶 H2；聚焦标题根占 H1/24px，子标题 H2/H3'
 })
 
+await check('T579 文档模式列表几何：圆点/编号进正文列并与段落左缘对齐，文字一列、嵌套段落对齐父列表', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props, children = []) => ({
+      id,
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(
+        mk('T579-page', 'T579页面', { _aliases: ['T579页面'], _lists: ['page'] }, [
+          mk('T579-p', '正文段落在这里', { _style: 'p' }),
+          mk('T579-l1', '列表一在这里', {}, [
+            mk('T579-l2', '子项在这里', {}, [mk('T579-l3', '孙项在这里')]),
+            mk('T579-lp', '嵌套段落在这里', { _style: 'p' }),
+          ]),
+          mk('T579-ol', '编号项在这里', { _style: 'ol' }),
+        ]),
+      )
+    })
+    window.__qua.invoke('core.block/focus-block', { blockId: 'T579-page' })
+  })
+  await page.waitForFunction(() => window.__qua.__editor.doc.focusRootId === 'T579-page')
+  await page.evaluate(() => window.__qua.invoke('core.block/toggle-doc-mode', { blockId: 'T579-page' }))
+  await page.waitForFunction(() => {
+    const ed = document.querySelector('#editor')
+    return ed?.dataset.presentation === 'document' && document.querySelector('#editor .blk[data-block-id="T579-l1"][data-doc-list="1"]')
+  })
+
+  const measure = () =>
+    page.evaluate(() => {
+      const leftOf = (sel) => {
+        const el = document.querySelector(sel)
+        return el ? el.getBoundingClientRect().left : null
+      }
+      const row = (id) => {
+        const el = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+        return {
+          tx: leftOf(`#editor .blk[data-block-id="${id}"] .tx`),
+          left: el?.querySelector(':scope > .left')?.getBoundingClientRect().left ?? null,
+          marker: el?.querySelector(':scope > .left > .marker')?.getBoundingClientRect().left ?? null,
+          foldRight: el?.querySelector(':scope > .left > .fold')?.getBoundingClientRect().right ?? null,
+          docList: el?.dataset.docList ?? '',
+        }
+      }
+      const ed = document.querySelector('#editor')
+      const cs = getComputedStyle(ed)
+      return {
+        presentation: ed.dataset.presentation ?? '',
+        indent: parseFloat(cs.getPropertyValue('--ui-indent')),
+        markerCol: parseFloat(cs.getPropertyValue('--doc-list-marker-col')),
+        p: row('T579-p'),
+        l1: row('T579-l1'),
+        l2: row('T579-l2'),
+        l3: row('T579-l3'),
+        lp: row('T579-lp'),
+        ol: row('T579-ol'),
+      }
+    })
+  const near = (a, b, tol = 1.5) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol
+  const doc = await measure()
+  const baseLeft = doc.p.tx
+  assert(doc.presentation === 'document', `前置：应进入文档模式：${doc.presentation}`)
+  assert(doc.indent > 0 && near(doc.markerCol, doc.indent, 0.01), `标记列宽应等于层级缩进格：${JSON.stringify({ indent: doc.indent, markerCol: doc.markerCol })}`)
+  assert(doc.l1.docList === '1' && doc.ol.docList === '1' && doc.p.docList === '', `只有列表行标 data-doc-list：${JSON.stringify({ l1: doc.l1.docList, ol: doc.ol.docList, p: doc.p.docList })}`)
+  assert(near(doc.l1.left, baseLeft), `顶层列表标记列应与段落文字左缘对齐：${JSON.stringify({ list: doc.l1.left, p: baseLeft })}`)
+  assert(near(doc.l1.marker, baseLeft, 2), `圆点应落在段落左缘（±2px 槽内留白）：${JSON.stringify({ marker: doc.l1.marker, p: baseLeft })}`)
+  assert(near(doc.l1.tx, baseLeft + doc.indent), `列表文字应从标记列后落一个缩进格：${JSON.stringify({ tx: doc.l1.tx, expect: baseLeft + doc.indent })}`)
+  assert(near(doc.l2.left, doc.l1.tx), `嵌套列表标记列应接在父列表文字列：${JSON.stringify({ l2: doc.l2.left, parentTx: doc.l1.tx })}`)
+  assert(near(doc.l2.tx, doc.l1.tx + doc.indent), `嵌套列表文字继续缩进一格：${JSON.stringify({ l2Tx: doc.l2.tx, expect: doc.l1.tx + doc.indent })}`)
+  assert(near(doc.l3.tx, doc.l1.tx + 2 * doc.indent), `孙级列表文字再缩进一格：${JSON.stringify({ l3Tx: doc.l3.tx, expect: doc.l1.tx + 2 * doc.indent })}`)
+  assert(near(doc.lp.tx, doc.l1.tx), `嵌套段落应与父列表文字对齐：${JSON.stringify({ nestedP: doc.lp.tx, parentListTx: doc.l1.tx })}`)
+  assert(near(doc.ol.left, baseLeft), `有序列表标记列同样对齐段落左缘：${JSON.stringify({ ol: doc.ol.left, p: baseLeft })}`)
+  assert(near(doc.ol.tx, baseLeft + doc.indent), `有序列表文字同样在标记列后一格：${JSON.stringify({ olTx: doc.ol.tx, expect: baseLeft + doc.indent })}`)
+  assert(doc.l1.foldRight !== null && doc.l1.foldRight <= doc.l1.marker, `折叠三角是 chrome，应留在圆点左侧：${JSON.stringify({ foldRight: doc.l1.foldRight, marker: doc.l1.marker })}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.block/toggle-doc-mode', { blockId: 'T579-page' }))
+  await page.waitForFunction(() => document.querySelector('#editor')?.dataset.presentation === 'outline')
+  const outline = await measure()
+  assert(near(outline.l1.tx, outline.p.tx), `退出文档模式回到大纲：列表文字仍与段落文字同列：${JSON.stringify({ list: outline.l1.tx, p: outline.p.tx })}`)
+
+  await ctx.close()
+  return `文档模式：列表标记列/有序标记列与段落左缘对齐（±2px）、文字落 ${doc.indent}px、嵌套层与嵌套段落逐列对齐、折叠三角留在圆点左侧；退出文档模式回大纲同列`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

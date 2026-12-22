@@ -1,0 +1,55 @@
+/**
+ * 文档模式的列表几何：圆点/编号是正文内容，住在正文列左缘并与段落文字对齐；
+ * 列表文字从标记列后起排（一个缩进格），嵌套仍按列表祖先数缩进。
+ * 折叠三角/抓手是 chrome，绝对定位，不参与正文左缘计算。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { isListStyle } from '../src/core/index.ts'
+
+const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+const css = read('src/styles/blocks.css').replace(/\/\*[\s\S]*?\*\//g, '')
+const dom = read('src/view/editor/block-dom.ts')
+
+const ruleBody = (selector: string): string => {
+  const at = css.indexOf(selector)
+  assert.ok(at >= 0, `缺少规则：${selector}`)
+  const open = css.indexOf('{', at)
+  const close = css.indexOf('}', open)
+  return css.slice(open + 1, close)
+}
+
+test('文档模式列表：标记列对齐段落左缘，文字落一个缩进格后，层级仍缩进', () => {
+  assert.equal(isListStyle('ul'), true)
+  assert.equal(isListStyle('ol'), true)
+  assert.equal(isListStyle('p'), false)
+  assert.equal(isListStyle('h'), false)
+
+  assert.match(
+    dom,
+    /if \(!docRoot && isListStyle\(rowStyle\) && canSetBlockStyle\(b\)\) el\.dataset\.docList = '1'/,
+    '只有文档模式的普通列表行才标 data-doc-list（根行/代码/图片/身份块不参与）',
+  )
+
+  const scope = ":not([data-quote-line]):not([data-embed='1'])"
+  assert.match(
+    ruleBody("#editor[data-presentation='document']"),
+    /--doc-list-marker-col:\s*var\(--ui-indent\);/,
+    '文档列表标记列是显式变量（＝一个层级缩进格），不靠 marker/gap token 数值巧合凑出',
+  )
+  const row = `#editor[data-presentation='document'] .blk[data-doc-list='1']${scope}`
+  assert.match(
+    ruleBody(row),
+    /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\) \+ var\(--doc-list-marker-col\)\);/,
+    '列表正文从层左缘右移一个标记列',
+  )
+  assert.doesNotMatch(ruleBody(row), /column-gap/, '不靠改整行直接子间距来让位')
+  assert.match(
+    ruleBody(`${row} > .left`),
+    /position:\s*absolute;[\s\S]*?left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);[\s\S]*?margin:\s*0;/,
+    '只有标记与 chrome 这一列绝对定位回该层左缘，不参与正文流',
+  )
+  const nonList = ruleBody(`#editor[data-presentation='document'] .blk${scope}`)
+  assert.match(nonList, /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/, '非列表正文仍从层左缘起排')
+})
