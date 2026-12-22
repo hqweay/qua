@@ -386,6 +386,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
     ...(auto ? { mirrorIsland: true } : {}),
     mirrorBody: true,
+    ...(auto ? { returnEmbedMirror: () => returnToHostMirror() } : {}),
     leaveEmbedEdge: leaveMirrorIsland,
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',
@@ -421,6 +422,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     outer.focusSelf({ preventScroll: true })
     return outer.selectMirrorElement(host.id)
   }
+  /** 折叠态 Esc 才交回同一宿主蓝框；展开态保持普通编辑退出，不误选 */
+  const returnToHostMirror = (): boolean => (auto && mirrorAtomic() ? selectHostMirror() : false)
   /** 已经按 Enter/展开进入下一层编辑时，内层编辑面接管点击 */
   const editingInner = (): boolean => {
     const active = document.activeElement as HTMLElement | null
@@ -613,6 +616,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       onEnterTail: () => {
         tailHandle?.focus()
       },
+      onExitToHost: returnToHostMirror,
       onActivateEditor: () => {
         if (island?.ed) deps.onFocus(island.ed)
       },

@@ -519,6 +519,8 @@ export interface ViewOpts {
   mirrorIsland?: boolean
   /** 这一台编辑器是露面镜像（镜像源块身体岛）吗：Esc 正常退出时按它清选中 */
   mirrorBody?: boolean
+  /** 折叠镜像源块内 Esc：还原外层同一宿主的元素框选（展开态返回 false，仅退出编辑） */
+  returnEmbedMirror?: () => boolean
   /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /**
@@ -978,6 +980,8 @@ export class BlockEditor {
   readonly mirrorIsland: boolean
   /** 这一台编辑器是不是露面镜像源块身体岛（Esc 正常退出清选中认它） */
   readonly mirrorBody: boolean
+  /** 折叠镜像源块内 Esc：交回外层同一宿主的元素框选 */
+  readonly returnEmbedMirror?: () => boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1288,6 +1292,7 @@ export class BlockEditor {
     this.autoMirrorAliasRoot = o.autoMirrorAliasRoot === true
     this.mirrorIsland = o.mirrorIsland === true
     this.mirrorBody = o.mirrorBody === true
+    this.returnEmbedMirror = o.returnEmbedMirror
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
@@ -3691,7 +3696,7 @@ export class BlockEditor {
     for (const placement of this.mirrorPlacements.values()) placement.suspendVisual?.()
   }
 
-  /** 镜像源内 Esc：正常退出并清除选中残留（不造块选区，不回到外层蓝框） */
+  /** 镜像源内 Esc：正常退出并清除选中残留（不造块选区；不自动交回蓝框） */
   exitMirrorEditing(): void {
     this.tagNav.clear()
     this.bsel.clearBlockSelection()
@@ -3707,6 +3712,13 @@ export class BlockEditor {
     const active = document.activeElement
     if (active instanceof HTMLElement && (active === this.container || this.container.contains(active))) active.blur()
     this.events.selChange?.()
+  }
+
+  /** 镜像源块内 Esc：退出编辑；折叠态交回同一宿主的蓝框元素选中，展开态保持只清残留 */
+  exitMirrorBodyEditing(): void {
+    this.exitMirrorEditing()
+    if (!this.mirrorBody) return
+    this.returnEmbedMirror?.()
   }
 
   /** 外部判断一个选区是否仍可投回本编辑器（两端存在/可写/偏移合法/槽已挂载） */
