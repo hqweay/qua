@@ -106,6 +106,13 @@ import { tagHasFields, tagChipColor, tagChipIcon, makeTaggedChip, wireTagChipDra
 /** 未量过的段尾挂载区按折叠摘要一行占位（24 顶距 + 6×2 内距 + 小字行；量到后换实测） */
 const SECTION_MOUNT_ESTIMATE_H = 56
 
+/** 全量重排前抓的「视口正看着哪一行、它距视口顶多少」；找回位置不靠裸像素 */
+interface ViewportAnchor {
+  blockId: string
+  delta: number
+  top: number
+}
+
 const ROW_CHROME_CLASSES = [
   'blk-cover',
   'blk-props-manage',
@@ -1270,30 +1277,23 @@ export class RenderOps {
    *   · 旧行不在 DOM 里（窗口化把它收走了等）⇒ 没有可保留的东西。
    */
   renderAllPreservingAnchor(anchorId: string | null): void {
-    /** 重画会清空容器，浏览器会把滚动位夹到 0；无锚点时至少按原 scrollTop 回去 */
-    const keepScroll = (): void => {
-      const area = this.ed.blankArea
-      const top = area.scrollTop
-      this.renderAll()
-      if (area.scrollTop !== top) area.scrollTop = top
-    }
     if (!anchorId) {
-      keepScroll()
+      this.renderAll()
       return
     }
     const loc = locate(this.ed.doc, anchorId)
     if (!loc) {
       if (inputSession.editor === this.ed) this.ed.events.focusSource?.(anchorId)
-      keepScroll()
+      this.renderAll()
       return
     }
     if (!this.anchorRowUnmoved(anchorId)) {
-      keepScroll()
+      this.renderAll()
       return
     }
     const oldEl = this.ed.blockEl(anchorId)
     if (!oldEl) {
-      keepScroll()
+      this.renderAll()
       return
     }
     const area = this.ed.blankArea
@@ -1416,7 +1416,11 @@ export class RenderOps {
     if (!now) return false
     return rendered.length === now.length && rendered.every((x, i) => x === now[i])
   }
-  renderAll(): void {
+  /**
+   * 重画这一屏。重建会清空容器、把 scrollTop 归零，所以视口位置在这里统一按锚保回；
+   * `resetViewport` 只给换视图的入口（`loadPage`）用：新视图从顶部开始，不继承旧视口。
+   */
+  renderAll(opts: { resetViewport?: boolean } = {}): void {
     /**
      * ⚠️ **组合期不换 DOM**（见 `deferWhileComposing`）。这条是全量重排的唯一入口，
      *    守卫放在这里才覆盖得住 `loadPage`／`reloadFromStore`／各命令路径。
@@ -1429,52 +1433,123 @@ export class RenderOps {
      * 只有虚拟化窗口、重复行 id、筛选空态这些尚未接原语的形状才落回旧全量挂载。
      */
     if (this.reconcileRows()) return
-    this.resetTopPools()
-    this.rowMeta.clear()
-    this.rowRefs.clear()
-    this.ed.embeds.disposeAll()
-    /**
-     * **同构重装**：旧 DOM 里能对上 id 的行**原样保留**，只搭新容器再把它们归位——
-     * 清空重建会让「刷新一次查询」读作「整屏白一帧再长出来」。焦点行不在保留集
-     * （成员真的换了、虚拟化窗口外）⇒ 退回全量重建。
-     */
-    const kept = this.holdRows()
-    if (kept !== null) {
-      // rebuildWith 已经管完两头的行：没进新集合的在开头就摘下了，进了新集合的刚归位成活行。
-      // 这里不能再拆一遍——会把它刚归位的整屏行连根拔掉（正文消失、只剩挂载区）。
-      this.rebuildWith(kept)
-      return
-    }
-    this.resetMountSlotObservers()
-    this.ed.container.textContent = ''
-    this.resetTopPools()
-    this.ed.resetRowEls()
-    this.mounted.clear()
-    this.rebuildAncestors()
-    // DOM 重建 ⇒ `data-caret` 全丢，缓存也失效（否则 `markCaret` 会因为「id 没变」而跳过）
-    this.caretMarks = ''
-    // 虚拟化只属单列流：row/grid 的段要完整的盒子才能当列用，窗口切片会把列切残
+    // 虚拟化单列：清空/重建全交给 applyWindow（它自己抓/还视口锚，这里不能先清 DOM）
     if (this.ed.virtualize && this.ed.layout === 'column') {
-      this.applyWindow()
+      this.rowMeta.clear()
+      this.rowRefs.clear()
+      this.caretMarks = ''
+      this.applyWindow(undefined, { resetViewport: opts.resetViewport })
       this.renderedDoc = this.ed.doc
       this.renderedFoldSig = this.foldSig()
       this.renderedWithEvents = this.eventsPresent()
       if (this.ed.rows().length === 0 && this.ed.rowsAll().length > 0) this.paintFilterEmpty()
       return
     }
-    const all = this.ed.rows()
-    this.probe.renderAllRows += all.length
-    this.winFrom = 0
-    this.winTo = all.length
-    this.renderRows(all)
-    if (all.length === 0 && this.ed.rowsAll().length > 0) this.paintFilterEmpty()
-    this.markCaret()
-    this.ed.bsel.paintBlockSel()
-    this.ed.events.mounted?.()
-    this.paintAnnoMarks()
-    this.renderedFoldSig = this.foldSig()
-    this.renderedWithEvents = this.eventsPresent()
-    this.renderedDoc = this.ed.doc
+    this.withViewportAnchor(opts.resetViewport === true, () => {
+      this.resetTopPools()
+      this.rowMeta.clear()
+      this.rowRefs.clear()
+      this.ed.embeds.disposeAll()
+      /**
+       * **同构重装**：旧 DOM 里能对上 id 的行**原样保留**，只搭新容器再把它们归位——
+       * 清空重建会让「刷新一次查询」读作「整屏白一帧再长出来」。焦点行不在保留集
+       * （成员真的换了、虚拟化窗口外）⇒ 退回全量重建。
+       */
+      const kept = this.holdRows()
+      if (kept !== null) {
+        // rebuildWith 已经管完两头的行：没进新集合的在开头就摘下了，进了新集合的刚归位成活行。
+        // 这里不能再拆一遍——会把它刚归位的整屏行连根拔掉（正文消失、只剩挂载区）。
+        this.rebuildWith(kept)
+        return
+      }
+      this.resetMountSlotObservers()
+      this.ed.container.textContent = ''
+      this.resetTopPools()
+      this.ed.resetRowEls()
+      this.mounted.clear()
+      this.rebuildAncestors()
+      // DOM 重建 ⇒ `data-caret` 全丢，缓存也失效（否则 `markCaret` 会因为「id 没变」而跳过）
+      this.caretMarks = ''
+      const all = this.ed.rows()
+      this.probe.renderAllRows += all.length
+      this.winFrom = 0
+      this.winTo = all.length
+      this.renderRows(all)
+      if (all.length === 0 && this.ed.rowsAll().length > 0) this.paintFilterEmpty()
+      this.markCaret()
+      this.ed.bsel.paintBlockSel()
+      this.ed.events.mounted?.()
+      this.paintAnnoMarks()
+      this.renderedFoldSig = this.foldSig()
+      this.renderedWithEvents = this.eventsPresent()
+      this.renderedDoc = this.ed.doc
+    })
+  }
+
+  /**
+   * 重建窗口/整页的视口不变量：进入前抓锚，结束后按锚放回；`resetViewport` 显式归零。
+   * 像素回写只留 `restoreViewportAnchor` 的兜底分支（锚行已不在新窗口时）。
+   */
+  private withViewportAnchor(resetViewport: boolean, rebuild: (anchor: ViewportAnchor | null) => void): void {
+    const anchor = resetViewport ? null : this.captureViewportAnchor()
+    rebuild(anchor)
+    if (resetViewport) {
+      this.ed.blankArea.scrollTop = 0
+      return
+    }
+    this.restoreViewportAnchor(anchor)
+  }
+
+  /**
+   * 全量重排前的视口锚：视口顶那一行仍在新行集合里就取它（删掉的行跳过，视口
+   * 仍贴在下面那行）；整段落在占位区时按同一份高度索引反查行与偏移。
+   */
+  private captureViewportAnchor(): ViewportAnchor | null {
+    const area = this.ed.blankArea
+    const box = area.getBoundingClientRect()
+    const rows = this.ed.rows()
+    if (rows.length === 0) return null
+    if (!this.viewportTopInPlaceholder(box)) {
+      for (const el of this.ed.ownRowEls()) {
+        const id = el.dataset.blockId
+        if (!id || this.ed.rowPosition(id) === undefined) continue
+        const rect = el.getBoundingClientRect()
+        if (rect.bottom <= box.top || rect.top >= box.bottom) continue
+        return { blockId: id, delta: rect.top - box.top, top: area.scrollTop }
+      }
+    }
+    const heights = this.ensureHeightIndex()
+    const y = box.top - this.ed.container.getBoundingClientRect().top
+    const i = heights.index.find(y)
+    const row = rows[i]
+    if (!row) return null
+    return { blockId: row.block.id, delta: heights.index.prefix(i) - y, top: area.scrollTop }
+  }
+
+  /** 视口顶是否落在头/尾占位里（此时按高度索引反查行，不能拿窗口里碰巧露出的行当锚） */
+  private viewportTopInPlaceholder(box: DOMRect): boolean {
+    const first = this.ed.container.firstElementChild
+    const last = this.ed.container.lastElementChild
+    for (const child of first === last ? [first] : [first, last]) {
+      if (!(child instanceof HTMLElement) || !child.classList.contains('ph')) continue
+      const rect = child.getBoundingClientRect()
+      if (rect.height > 0 && rect.top <= box.top && rect.bottom >= box.top) return true
+    }
+    return false
+  }
+
+  /** 把重排后的视口按锚放回原处（锚行不在窗口里才退回像素坐标兜底） */
+  private restoreViewportAnchor(anchor: ViewportAnchor | null): void {
+    if (anchor === null) return
+    const area = this.ed.blankArea
+    const el = this.ed.blockEl(anchor.blockId)
+    if (el) {
+      const cur = el.getBoundingClientRect().top - area.getBoundingClientRect().top
+      if (cur !== anchor.delta) area.scrollTop += cur - anchor.delta
+      return
+    }
+    const max = Math.max(0, area.scrollHeight - area.clientHeight)
+    area.scrollTop = Math.min(Math.max(0, anchor.top), max)
   }
 
   /**
@@ -3145,16 +3220,18 @@ export class RenderOps {
     const from = Math.max(0, Math.min(this.winFrom, rows.length))
     const to = Math.max(from, Math.min(this.winTo, rows.length))
     this.probe.topRowRows += to - from
-    for (let i = from; i < to; i++) {
-      const r = rows[i]!
-      const el = this.ed.blockEl(r.block.id)
-      if (!el) continue
-      const rect = el.getBoundingClientRect()
-      /**
-       * 只认**与视口相交**的行：只判「底边在视口顶之下」会把一整段挂在视口外的行
-       * 也算成顶部那一行（滚动一步跨过整窗时正中这一枪）。
-       */
-      if (rect.bottom > box.top && rect.top < box.bottom) return r.block.id
+    if (!this.viewportTopInPlaceholder(box)) {
+      for (let i = from; i < to; i++) {
+        const r = rows[i]!
+        const el = this.ed.blockEl(r.block.id)
+        if (!el) continue
+        const rect = el.getBoundingClientRect()
+        /**
+         * 只认**与视口相交**的行：只判「底边在视口顶之下」会把一整段挂在视口外的行
+         * 也算成顶部那一行（滚动一步跨过整窗时正中这一枪）。
+         */
+        if (rect.bottom > box.top && rect.top < box.bottom) return r.block.id
+      }
     }
     // 视口落进占位区：按同一份前缀索引反查行下标（O(log N)），不再从上往下累加
     this.probe.topRowFallbacks++
@@ -3163,8 +3240,12 @@ export class RenderOps {
     return rows[heights.index.find(y)]?.block.id ?? rows[rows.length - 1]?.block.id ?? null
   }
 
-  /** 窗口化挂载：围绕锚点按视口高度成窗，同时保证上下不少于 radius 行 */
-  applyWindow(centerId?: string): void {
+  /**
+   * 窗口化挂载：围绕锚点按视口高度成窗，同时保证上下不少于 radius 行。
+   * 视口位置由它自己统一拥有：进入前抓视口锚、重建后按锚放回；`resetViewport` 是唯一例外
+   * （换视图入口经 `renderAll` 传入），其余调用方不要再自己存/还 scrollTop。
+   */
+  applyWindow(centerId?: string, opts: { resetViewport?: boolean } = {}): void {
     /**
      * ⚠️ **组合期不重算窗口**（见 `deferWhileComposing`）。
      *    这条不是可有可无的：`applyWindow` 会 `container.textContent = ''` 再按窗口重新挂，
@@ -3173,89 +3254,92 @@ export class RenderOps {
      */
     if (this.ed.deferWhileComposing()) return
     this.markRenderSettling()
-    const t0 = performance.now()
-    const rows = this.ed.rows()
-    this.probe.applyWindowCalls++
-    const cid = centerId ?? this.ed.sel?.aBlock ?? rows[0]?.block.id
-    // 行下标走行位置表（O(1)），不再每次换窗把可见行扫一遍找中心
-    let ci = cid !== undefined ? (this.ed.rowPosition(cid) ?? 0) : 0
-    if (ci < 0 || ci >= rows.length) ci = 0
-    const heights = this.ensureHeightIndex()
-    const { from, to } = windowAroundRow(heights.index, ci, {
-      viewport: this.ed.blankArea.clientHeight,
-      radius: this.ed.radius,
+    const resetViewport = opts.resetViewport === true
+    this.withViewportAnchor(resetViewport, (anchor) => {
+      const t0 = performance.now()
+      const rows = this.ed.rows()
+      this.probe.applyWindowCalls++
+      const cid = centerId ?? anchor?.blockId ?? this.ed.sel?.aBlock ?? rows[0]?.block.id
+      // 行下标走行位置表（O(1)），不再每次换窗把可见行扫一遍找中心
+      let ci = cid !== undefined ? (this.ed.rowPosition(cid) ?? 0) : 0
+      if (ci < 0 || ci >= rows.length) ci = 0
+      const heights = this.ensureHeightIndex()
+      const { from, to } = windowAroundRow(heights.index, ci, {
+        viewport: this.ed.blankArea.clientHeight,
+        radius: this.ed.radius,
+      })
+      // 这一笔真正处理的行数：窗口切片（头/尾只是 O(log N) 前缀查询，不按行算）
+      this.probe.applyWindowRows += to - from
+      this.ed.embeds.disposeAll()
+      this.resetTopPools()
+      this.resetMountSlotObservers()
+      this.ed.container.textContent = ''
+      this.ed.resetRowEls()
+      this.mounted.clear()
+      // ⚠️ 祖先表对**全量** rows 算（上面已经拿到的就是全量可见行），
+      //    不对下面 slice 重建 —— 否则窗口第一行的祖先全丢。
+      this.rebuildAncestors()
+      // 占位高度按**实际行高**累加：带别名头的行是两行，按 LINE_H 算会让长文档的
+      // 滚动条与落点系统性偏小（越靠后偏得越多）。
+      /**
+       * 这一行在窗口外的占位高度。
+       *
+       * 「有没有视图体」有两种：正文里查询块的行内体（折叠时不算身体），
+       * 与**露面块里的投影**（源的结果视图）。两者高度都来自 `VIEW_BODY_H` ——
+       * 少算一处，带这种行的文档滚动条就系统性偏小。
+       */
+      /**
+       * 头/尾占位的高度来自**前缀索引**：建表是一次性的（见 `ensureHeightIndex`），
+       * 换窗本身只付 O(log N) 的前缀查询——不再对全量行 `slice().reduce()`。
+       */
+      const headH = heights.index.prefix(from)
+      const tailH = heights.index.total - heights.index.prefix(to)
+      /** 换窗判据要读「现在窗口盖住哪一段」 */
+      this.winFrom = from
+      this.winTo = to
+      let headEl: HTMLElement | null = null
+      let tailEl: HTMLElement | null = null
+      if (from > 0) {
+        headEl = this.placeholder(from, 'head', headH)
+        this.ed.container.appendChild(headEl)
+      }
+      this.renderRows(rows.slice(from, to), to >= rows.length)
+      if (to < rows.length) {
+        tailEl = this.placeholder(rows.length - to, 'tail', tailH)
+        this.ed.container.appendChild(tailEl)
+      }
+      /**
+       * **挂完立刻记实测高**：这一窗的行现在都在 DOM 里，量得到真高。
+       * 下一次换窗时它们落到占位区，`rowHeight` 就会读到实测值而不是估算
+       * （见 `height-cache.ts`）。
+       */
+      this.measureRows(this.mounted)
+      /**
+       * ⚠️ **首窗的占位必须在这一步之后重算**：占位是在 `renderRows` 之前算的，
+       *    那时这一窗的行还没量过 ⇒ 头尾占位用的是纯估算。不补这一步，
+       *    「第一次打开长文档」看到的仍是偏小的总高，得滚一次才自愈
+       *    （探针第一次复验就是这么被骗过去的：修了却读数不变）。
+       *    重算很便宜——只是把已经算过的和重写一遍，不碰 DOM 结构。
+       */
+      if (headEl || tailEl) {
+        // 窗口内的实测已经回填进索引（`measureRows` 的点更新），这里只重查前缀
+        if (headEl) headEl.style.height = `${heights.index.prefix(from)}px`
+        if (tailEl) tailEl.style.height = `${heights.index.total - heights.index.prefix(to)}px`
+      }
+      /**
+       * **窗口外的行排队离屏量**：量完 `rowHeight` 就有真值，占位随之变准
+       * （见 `scheduleOffscreenMeasure`）。这里只排队，不阻塞这一帧。
+       */
+      this.scheduleOffscreenMeasure()
+      this.syncTailRowAttr()
+      this.repaintOverlays()
+      this.renderedDoc = this.ed.doc
+      this.renderedFoldSig = this.foldSig()
+      this.renderedWithEvents = this.eventsPresent()
+      this.ed.events.mounted?.()
+      this.syncMountedSectionMounts()
+      this.probe.applyWindowMs += performance.now() - t0
     })
-    // 这一笔真正处理的行数：窗口切片（头/尾只是 O(log N) 前缀查询，不按行算）
-    this.probe.applyWindowRows += to - from
-    this.ed.embeds.disposeAll()
-    this.resetTopPools()
-    this.resetMountSlotObservers()
-    this.ed.container.textContent = ''
-    this.ed.resetRowEls()
-    this.mounted.clear()
-    // ⚠️ 祖先表对**全量** rows 算（上面已经拿到的就是全量可见行），
-    //    不对下面 slice 重建 —— 否则窗口第一行的祖先全丢。
-    this.rebuildAncestors()
-    // 占位高度按**实际行高**累加：带别名头的行是两行，按 LINE_H 算会让长文档的
-    // 滚动条与落点系统性偏小（越靠后偏得越多）。
-    /**
-     * 这一行在窗口外的占位高度。
-     *
-     * 「有没有视图体」有两种：正文里查询块的行内体（折叠时不算身体），
-     * 与**露面块里的投影**（源的结果视图）。两者高度都来自 `VIEW_BODY_H` ——
-     * 少算一处，带这种行的文档滚动条就系统性偏小。
-     */
-    /**
-     * 头/尾占位的高度来自**前缀索引**：建表是一次性的（见 `ensureHeightIndex`），
-     * 换窗本身只付 O(log N) 的前缀查询——不再对全量行 `slice().reduce()`。
-     */
-    const headH = heights.index.prefix(from)
-    const tailH = heights.index.total - heights.index.prefix(to)
-    /** 换窗判据要读「现在窗口盖住哪一段」 */
-    this.winFrom = from
-    this.winTo = to
-    let headEl: HTMLElement | null = null
-    let tailEl: HTMLElement | null = null
-    if (from > 0) {
-      headEl = this.placeholder(from, 'head', headH)
-      this.ed.container.appendChild(headEl)
-    }
-    this.renderRows(rows.slice(from, to), to >= rows.length)
-    if (to < rows.length) {
-      tailEl = this.placeholder(rows.length - to, 'tail', tailH)
-      this.ed.container.appendChild(tailEl)
-    }
-    /**
-     * **挂完立刻记实测高**：这一窗的行现在都在 DOM 里，量得到真高。
-     * 下一次换窗时它们落到占位区，`rowHeight` 就会读到实测值而不是估算
-     * （见 `height-cache.ts`）。
-     */
-    this.measureRows(this.mounted)
-    /**
-     * ⚠️ **首窗的占位必须在这一步之后重算**：占位是在 `renderRows` 之前算的，
-     *    那时这一窗的行还没量过 ⇒ 头尾占位用的是纯估算。不补这一步，
-     *    「第一次打开长文档」看到的仍是偏小的总高，得滚一次才自愈
-     *    （探针第一次复验就是这么被骗过去的：修了却读数不变）。
-     *    重算很便宜——只是把已经算过的和重写一遍，不碰 DOM 结构。
-     */
-    if (headEl || tailEl) {
-      // 窗口内的实测已经回填进索引（`measureRows` 的点更新），这里只重查前缀
-      if (headEl) headEl.style.height = `${heights.index.prefix(from)}px`
-      if (tailEl) tailEl.style.height = `${heights.index.total - heights.index.prefix(to)}px`
-    }
-    /**
-     * **窗口外的行排队离屏量**：量完 `rowHeight` 就有真值，占位随之变准
-     * （见 `scheduleOffscreenMeasure`）。这里只排队，不阻塞这一帧。
-     */
-    this.scheduleOffscreenMeasure()
-    this.syncTailRowAttr()
-    this.repaintOverlays()
-    this.renderedDoc = this.ed.doc
-    this.renderedFoldSig = this.foldSig()
-    this.renderedWithEvents = this.eventsPresent()
-    this.ed.events.mounted?.()
-    this.syncMountedSectionMounts()
-    this.probe.applyWindowMs += performance.now() - t0
   }
 
   /** 这一行除正文外还占几条「整行头」（面包屑／别名头／来源说明的高度由 block-dom 统一算） */

@@ -1637,10 +1637,7 @@ export class BlockEditor {
     this.applyFreshRoots()
     // 焦点只算**本视图自己的**（里层编辑器是独立编辑岛，不是「我在编辑」）
     const focused = restoreSelection && this.ownFocus()
-    const area = this.blankArea
-    const scrollTop = area.scrollTop
     this.renderAll()
-    if (area.scrollTop !== scrollTop) area.scrollTop = scrollTop
     if (focused) this.restoreSel()
   }
 
@@ -2224,8 +2221,8 @@ export class BlockEditor {
     }
   }
 
-  applyWindow(centerId?: string): void {
-    this.render.applyWindow(centerId)
+  applyWindow(centerId?: string, opts?: { resetViewport?: boolean }): void {
+    this.render.applyWindow(centerId, opts)
     this.settleCaret()
     this.tagNav.repaint()
   }
@@ -2249,15 +2246,12 @@ export class BlockEditor {
   /** 重建窗口但保住视口滚动位与焦点/选区：换窗、追加带上跨块引用的天、宽度落定共用这一条 */
   refreshWindow(anchor?: string): void {
     if (this.deferWhileComposing()) return
-    const scrollTop = this.blankArea.scrollTop
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel
     this.applyWindow(anchor)
-    this.blankArea.scrollTop = scrollTop
     if (focused && sel && this.render.mounted.has(sel.aBlock)) {
       this.sel = sel
       this.restoreSel()
-      this.blankArea.scrollTop = scrollTop
     }
   }
 
@@ -2514,10 +2508,7 @@ export class BlockEditor {
     // 窗口化只作用于单列：切进/切出 column 时 DOM 的挂载范围会变，必须重排一次
     this.render.cancelLayout()
     this.render.invalidateHeights()
-    const area = this.blankArea
-    const top = area.scrollTop
     this.renderAll()
-    if (area.scrollTop !== top) area.scrollTop = top
   }
 
   /** grid 的列数由段数推导（`--sec-cols` 供 CSS 的 `repeat()`）；其余 layout 无意义，清掉 */
@@ -5943,7 +5934,7 @@ export class BlockEditor {
         if ((anchorEl?.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null) === ownIsland) domSel.removeAllRanges()
       }
     }
-    this.renderAll()
+    this.render.renderAll({ resetViewport: true })
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
@@ -5982,19 +5973,15 @@ export class BlockEditor {
     this.viewRootIds.push(...blocks.map((b) => b.id))
     // 传入完整壳表 ⇒ 替换（流的尾部空天段要被新追加的根重新锚位，不能机械追加）
     if (shells !== undefined) this.shells = shells
-    const scrollTop = this.blankArea.scrollTop
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel
     const added = this.rowsProjection.appendRoots(prevDoc, nextDoc)
     const inPlace = added !== null && this.render.appendRows(prevDoc, added, blocks)
     if (!inPlace) {
       this.renderAll()
-      this.blankArea.scrollTop = scrollTop
       if (focused && sel) {
         this.sel = sel
         this.restoreSel()
-        // `placeCaret` 可能把目标滚进视口；用户正在往下滚，保持他原来的位置
-        this.blankArea.scrollTop = scrollTop
       }
     }
     this.events.change?.('load')
