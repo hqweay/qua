@@ -3192,11 +3192,23 @@ export class RenderOps {
     const i = this.ed.rowPosition(blockId)
     if (i === undefined) return false
     const heights = this.ensureHeightIndex()
+    const viewport = this.ed.blankArea.clientHeight
+    let anchorOffset = 0
+    if (viewport > 0 && i >= this.winFrom && i < this.winTo) {
+      const el = this.ed.blockEl(blockId)
+      if (el) {
+        anchorOffset = Math.max(
+          0,
+          this.ed.blankArea.getBoundingClientRect().top - el.getBoundingClientRect().top,
+        )
+      }
+    }
     return needsRecenterWindow(
       heights.index,
       i,
       { from: this.winFrom, to: this.winTo },
-      { viewport: this.ed.blankArea.clientHeight, radius: this.ed.radius },
+      { viewport, radius: this.ed.radius },
+      anchorOffset,
     )
   }
 
@@ -3264,10 +3276,18 @@ export class RenderOps {
       let ci = cid !== undefined ? (this.ed.rowPosition(cid) ?? 0) : 0
       if (ci < 0 || ci >= rows.length) ci = 0
       const heights = this.ensureHeightIndex()
-      const { from, to } = windowAroundRow(heights.index, ci, {
-        viewport: this.ed.blankArea.clientHeight,
-        radius: this.ed.radius,
-      })
+      // 围绕当前视口顶成窗：锚点行可能是一条高行，视口只露出它的下半截。
+      // 只有锚定在当前视口锚时才用它的偏移；显式指定别的行时从那一行顶算起。
+      const anchorOffset = anchor && cid === anchor.blockId ? Math.max(0, -anchor.delta) : 0
+      const { from, to } = windowAroundRow(
+        heights.index,
+        ci,
+        {
+          viewport: this.ed.blankArea.clientHeight,
+          radius: this.ed.radius,
+        },
+        anchorOffset,
+      )
       // 这一笔真正处理的行数：窗口切片（头/尾只是 O(log N) 前缀查询，不按行算）
       this.probe.applyWindowRows += to - from
       this.ed.embeds.disposeAll()

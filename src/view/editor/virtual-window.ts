@@ -40,11 +40,16 @@ function upSlackRows(radius: number): number {
   return Math.max(1, Math.min(4, Math.max(1, Math.trunc(radius))))
 }
 
-/** 围绕 `anchorIndex` 选一窗行：覆盖视口高度 ＋ 上下预读，且上下各不少于 radius 行。 */
+/**
+ * 围绕 `anchorIndex` 选一窗行：覆盖视口高度 ＋ 上下预读，且上下各不少于 radius 行。
+ * `anchorOffset` 是视口顶已经滚进锚点行内部的高度；成窗的覆盖起点是**视口顶**，
+ * 不是锚点行顶（高行中间时不扣掉会把半屏预算花在已滚出去的半截上）。
+ */
 export function windowAroundRow(
   index: RowHeightIndex,
   anchorIndex: number,
   opts: VirtualWindowOptions,
+  anchorOffset = 0,
 ): VirtualWindowSpan {
   const n = index.count
   if (n <= 0) return { from: 0, to: 0 }
@@ -57,7 +62,8 @@ export function windowAroundRow(
     }
   }
   const over = overscanOf(opts.viewport)
-  const base = index.prefix(anchor)
+  const offset = Number.isFinite(anchorOffset) ? Math.max(0, anchorOffset) : 0
+  const base = index.prefix(anchor) + offset
   const belowRow = index.find(base + opts.viewport + over)
   const aboveRow = index.find(Math.max(0, base - over))
   return {
@@ -66,12 +72,19 @@ export function windowAroundRow(
   }
 }
 
-/** 视口顶行是否已贴到窗口边缘（需要换窗）。`rowIndex` 不在窗口里 ⇒ 直接要换。 */
+/**
+ * 视口顶行是否已贴到窗口边缘（需要换窗）。`rowIndex` 不在窗口里 ⇒ 直接要换。
+ *
+ * `anchorOffset` 是视口顶已经滚进锚点行内部的高度（0＝正贴行顶）。锚点行可能远高于
+ * 一屏（视图块/长文），不扣掉它会把行内已滚出视口的半截也算成下方余量——窗口
+ * 以为还盖得住，实际视口底已经落进尾部占位。
+ */
 export function needsRecenterWindow(
   index: RowHeightIndex,
   rowIndex: number,
   win: VirtualWindowSpan,
   opts: VirtualWindowOptions,
+  anchorOffset = 0,
 ): boolean {
   const n = index.count
   if (n <= 0) return false
@@ -84,7 +97,8 @@ export function needsRecenterWindow(
   const up = upSlackRows(opts.radius)
   if (win.from > 0 && rowIndex - win.from <= up) return true
   if (win.to < n) {
-    const below = index.prefix(win.to) - index.prefix(rowIndex)
+    const offset = Number.isFinite(anchorOffset) ? Math.max(0, anchorOffset) : 0
+    const below = index.prefix(win.to) - index.prefix(rowIndex) - offset
     if (below < opts.viewport + belowGuardOf(opts.viewport)) return true
   }
   return false

@@ -70,6 +70,19 @@ test('视口量不到（隐藏面）退回纯行数窗口；文档末尾不因�
   assert.equal(needsRecenterWindow(idx, 99, tail, { viewport: 800, radius: 5 }), false)
 })
 
+test('视口停在一条高行中间：成窗与换窗都要从视口顶算覆盖', () => {
+  const rows = Array.from({ length: 100 }, (_, i) => (i === 50 ? 2000 : 30))
+  const idx = new RowHeightIndex(rows)
+  const opts = { viewport: 800, radius: 12 }
+  const win = windowAroundRow(idx, 50, opts)
+  assert.equal(needsRecenterWindow(idx, 50, win, opts), false)
+  assert.equal(needsRecenterWindow(idx, 50, win, opts, 1500), true)
+  const next = windowAroundRow(idx, 50, opts, 1500)
+  const below = idx.prefix(next.to) - idx.prefix(50) - 1500
+  assert.ok(below >= 800, `换窗后视口下方仍要够一屏：${below} < 800`)
+  assert.equal(needsRecenterWindow(idx, 50, next, opts, 1500), false)
+})
+
 test('窗口顶端行落在窗口外（占位区）必触发换窗', () => {
   const idx = uniform(100, 30)
   const win = windowAroundRow(idx, 50, { viewport: 800, radius: 5 })
