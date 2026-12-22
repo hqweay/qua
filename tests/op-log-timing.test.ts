@@ -33,12 +33,12 @@ function productionSources(): Map<string, string> {
 }
 
 test('op_log：建表脚本与生产写路径不许再把它长回来', () => {
-  const schema = readFileSync(join(ROOT, 'electron/library/schema.ts'), 'utf8')
+  const schema = readFileSync(join(ROOT, 'src/kernel/library/schema.ts'), 'utf8')
   assert.equal(/create table if not exists \$\{DB_TABLES\.opLog\}/.test(schema), false, 'schema 不许再建 op_log 表')
   assert.equal(/DB_TABLES\.opLog/.test(schema), false, 'schema 不许再引用 opLog')
   const hits: string[] = []
   for (const [file, body] of productionSources()) {
-    if (file === 'electron/library/migrations.ts') continue
+    if (file === 'src/kernel/library/migrations.ts') continue
     if (/insert\s+(or\s+ignore\s+)?into\s+op_log/i.test(body)) hits.push(`${file} 写了 op_log`)
     if (/\bDB_TABLES\.opLog\b/.test(body)) hits.push(`${file} 引用了 DB_TABLES.opLog`)
   }
@@ -46,7 +46,7 @@ test('op_log：建表脚本与生产写路径不许再把它长回来', () => {
 })
 
 test('op_log 退场后：行写入本身仍是单事务', () => {
-  const sql = readFileSync(join(ROOT, 'electron/library/sqlite.ts'), 'utf8')
+  const sql = readFileSync(join(ROOT, 'src/kernel/library/sqlite.ts'), 'utf8')
   const fn = sql.slice(sql.indexOf('export function applyRowWrites'))
   const body = fn.slice(0, fn.indexOf('\n}\n') + 3)
   assert.match(body, /inTransaction\(db, \(\) => \{/, '行写入要在一个事务里')

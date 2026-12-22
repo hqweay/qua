@@ -25,8 +25,8 @@ import { tokenizeText, type TokenizedText } from '../src/core/search/tokenizer.t
 import { compileMatch } from '../src/core/search/query.ts'
 import { META_KEYS } from '../src/core/identity/library.ts'
 import { workspaceToRowWrites, type RawLibraryRows, type RowWrite, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, searchFts, type Db } from '../electron/library/sqlite.ts'
-import { readBlockRows, readDocRows, readRootIds } from '../electron/library/reads.ts'
+import { applyRowWrites, openLibraryDb, searchFts, type Db } from '../src/kernel/library/sqlite.ts'
+import { readBlockRows, readDocRows, readRootIds } from '../src/kernel/library/reads.ts'
 import type { LibraryClient, LibraryReadResult } from '../src/core/storage/library-client.ts'
 import type { Block } from '../src/core/model/model.ts'
 

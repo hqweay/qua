@@ -25,8 +25,8 @@ import { walkForest } from '../src/core/model/walk.ts'
 import type { Run } from '../src/core/model/runs.ts'
 import { WORKSPACE_VERSION, type Workspace } from '../src/core/infra/workspace.ts'
 import { rebuild as rebuildIndex } from '../src/core/infra/index-port.ts'
-import { readContentRows, applyRowWrites, openLibraryDb, replaceContentRows } from '../electron/library/sqlite.ts'
-import { readMeta, writeMeta } from '../electron/library/meta.ts'
+import { readContentRows, applyRowWrites, openLibraryDb, replaceContentRows } from '../src/kernel/library/sqlite.ts'
+import { readMeta, writeMeta } from '../src/kernel/library/meta.ts'
 import {
   derivedFingerprint,
   derivedPruneWrites,

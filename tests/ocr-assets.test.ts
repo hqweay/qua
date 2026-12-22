@@ -12,9 +12,9 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFolderAssetStore } from '../electron/library/assets.ts'
-import { readAssetBlockRefs } from '../electron/library/reads.ts'
-import { applyRowWrites, openLibraryDb, type Db } from '../electron/library/sqlite.ts'
+import { createFolderAssetStore } from '../src/kernel/library/assets.ts'
+import { readAssetBlockRefs } from '../src/kernel/library/reads.ts'
+import { applyRowWrites, openLibraryDb, type Db } from '../src/kernel/library/sqlite.ts'
 import { DB_TABLES } from '../src/core/identity/library.ts'
 
 const dirs: string[] = []

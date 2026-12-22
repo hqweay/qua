@@ -18,6 +18,7 @@ import { assetHashesOf } from '../../core/search/ocr-source.ts'
 import type { RowWrite } from '../../core/storage/db-rows.ts'
 import type { OcrCommitRow } from '../../core/ocr/gate.ts'
 import type { OcrTextCache } from './text-cache.ts'
+import type { KernelClient } from '../kernel-client.ts'
 
 export interface OcrCommitPlan {
   writes: RowWrite[]
@@ -27,6 +28,8 @@ export interface OcrCommitPlan {
 export interface OcrCommitDeps {
   /** 没有桥（web）⇒ 没有 OCR；`save` 会抛，调度器把它记成失败 */
   save: ((writes: unknown[], opts: Record<string, unknown>) => Promise<unknown>) | null
+  /** 内核模式：整批提交交由宿主执行（资产行与索引行同事务） */
+  kernel?: KernelClient
   /** 引用了这些 hash 的候选块 id（超集） */
   refBlocks: (hashes: readonly string[]) => Promise<string[]>
   /** 按 id 批量读 OCR 文本（缺的行不在 map 里） */
@@ -46,6 +49,12 @@ export function createOcrCommit(deps: OcrCommitDeps) {
     const hashes = [...new Set(rows.map((r) => r.hash))]
 
     for (const row of rows) deps.cache.merge(new Map([[row.hash, row.text]]), [row.hash])
+
+    if (deps.kernel) {
+      const reply = (await deps.kernel.callLong('ocrCommit', [rows], 120_000)) as { ok?: boolean; error?: unknown } | null
+      if (!reply || reply.ok !== true) throw new Error(`ocr save failed: ${String(reply?.error ?? 'unknown')}`)
+      return
+    }
 
     // ① 候选块（超集）——没有反查面就只落标记，索引等重建
     const candidates = await deps.refBlocks(hashes)

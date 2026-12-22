@@ -13,18 +13,18 @@
 ## 0. 壳的形状（一句话）
 
 ```
-electron/main.ts     窗口 / 菜单 / 生命周期 / 数据目录 / port 中转骨架   ← 一行业务逻辑都没有
-electron/preload.ts  最小面：kb.shellInfo() + kb.kernel.attach()        ← 页面拿不到 Node
-src/**               编辑器、命令表、绑定表、存储端口（桌面经 IPC 落主进程 SQLite；浏览器 localStorage） ← 全在这里
+electron/main.ts     窗口 / 菜单 / 生命周期 / 数据目录 / 壳 IPC 转发与库宿主 fork
+electron/kernel.ts   每库一个库宿主（utilityProcess.fork）：权威模型、事务、撤销、派生/FTS、机器网关
+electron/library/    一库一窗、注册表、窗口生命周期；壳面 IPC 只按 sender 路由并转给宿主
+electron/preload.ts  最小面：kb.kernel.attach() + qua.*（壳面能力与关闭握手）
+src/**               编辑器、命令表、绑定表、渲染；库读写经宿主端口（浏览器仍是 IndexedDB/localStorage）
 ```
 
-主进程**没有 import `src/` 里的任何东西**。这条是「主进程不含业务逻辑」架构约束的直接体现，也是桌面壳唯一必须守住的形状。
+主进程不解释块语义、不直接打开库文件；库状态由每库唯一库宿主持有。窗口拿到的是直连本库宿主的端口，机器接口按当前活动库转发到同一宿主。
 
 ### 0.1 壳的技术要点
 
-- **`preload` 留好了内核端口骨架**（承「主进程只做端口中转、不含业务」的约束）：将来 `utilityProcess.fork()` 的内核接在
-  `main.ts` 的 `attachKernel()`（标了 `TODO(kernel)`），renderer 侧**一行都不用改**。
-  现在没有内核 ⇒ 对面是一个明标 `stub: true` 的回声，好让这条通道当场可验证。
+- **库宿主已落地**：每库一个 `utilityProcess.fork()`（`dist-electron/kernel.cjs`），主进程只 fork、把端口转交窗口与宿主、管生命周期；窗口通过 `kb.kernel.attach()` 直连宿主，消息不经主进程解释。
 - **窗口尺寸/位置记忆**：`<userData>/window-state.json`（400ms 防抖，记 `getNormalBounds()`）。
 - **菜单是中文的**，按 macOS 规范：`相 / 文件(关闭窗口 ⇧⌘W) / 编辑 / 视图 / 窗口(最小化 ⌘M)`；
   dev 下多「重新加载 / 开发者工具」，打包后自动消失。
@@ -37,12 +37,12 @@ src/**               编辑器、命令表、绑定表、存储端口（桌面�
   两份 README（根目录 / `kb/`）说明每个子目录的用途，**只在文件不存在时写**，不覆盖用户改过的内容。
 - **首次打开**（没签名没公证，本地自用）：**右键 → 打开 → 打开**；或
   `xattr -dr com.apple.quarantine "<...>/相.app"`。本机自己 build 的产物一般可直接双击。
-- **持久化：桌面版是每个库目录里的 `qua.db`**（SQLite，主进程单写者，WAL）。块拆成行
+- **持久化：桌面版是每个库目录里的 `qua.db`**（SQLite，每库唯一的库宿主进程单写者，WAL）。块拆成行
   （`Block`／`BlockProperty`／`BlockAlias`／`BlockList`），一次编辑只写动过的那几块。
   浏览器端（含在线演示）仍是 `localStorage`；桌面壳里它只装设备偏好（键 `qua.device`），
   落在 `<userData>/Local Storage/leveldb/`。
-  编码只有一份定义（`src/core/storage/db-rows.ts`）；主进程只做通用 SQL（表名/列名白名单）。
-  ⇒ 「一个块长成哪几行」要改，只改编码层；别在主进程里写块语义（`arch-check [2+]` 会拦）。
+  编码只有一份定义（`src/core/storage/db-rows.ts`）；库宿主只执行 core 定义的纯计划（具名 SQL / 派生写计划）。
+  ⇒ 「一个块长成哪几行」要改，只改编码层；别在壳里写块语义。
 - 壳级硬化：`contextIsolation: true` ＋ `nodeIntegration: false` ＋ `sandbox: true`；
   导航与新窗一律禁（外链交给系统浏览器）；单实例锁。
 
@@ -450,24 +450,25 @@ page.evaluate: TypeError: port.postMessage is not a function
   ```ts
   interface KernelLink { post(msg): void; onMessage(cb): void; close(): void }
   ```
-  普通函数是 `contextBridge` 的舒适区，实测**往返成功**：
-  `{"id":7,"type":"kb/ping/stub-echo","stub":true,"echoedBy":"main(no-kernel)"}`（dev 与打包产物都验过）。
+  普通函数是 `contextBridge` 的舒适区，实测**往返成功**（壳回复形状为 `{type:'reply', id, ok, result}`）。
 - 顺带的好处：页面拿不到 transferable 通道本体，只能通过这两个函数说话，**面更小**。
 
-### 4.3 内核端口骨架（承「主进程只做端口中转、不含业务」）
+### 4.3 库宿主与端口
 
 ```
-内核进程（将来 = utilityProcess.fork）      主进程                渲染进程 / preload
-     port1  ──── adopt ────▶   attachKernel 持有  ──── postMessage ────▶  port2 → KernelLink
-     ▲                                                                        │
-     └────────────────── 用户事务 / 查询走这条 port ──────────────────────────┘
+库宿主（每库一个 utilityProcess.fork）        主进程                      窗口 / preload
+  库模型 + 事务 + 撤销 + 派生/FTS/OCR  ◀── 只 fork / 转交端口 / 生命周期 ──▶  kb.kernel.attach()
+  机器网关 / 审阅写 / 同步簿记              ▲       │
+                                            └── 机器接口按当前活动库转发（无窗也可服务）
 ```
 
-- **接内核的唯一改动点**在 `electron/main.ts` 的 `attachKernel()`，标了 `TODO(kernel)`：
-  把 `port1` 用 `kernel.postMessage({type:'kb/kernel/adopt'}, [port1])` 交给 `utilityProcess.fork()` 出来的内核，
-  然后删掉那段**明标 `stub: true`** 的回声。**renderer 侧一行都不用改。**
-- 「主进程只做 port 中转，不含业务」这条形状**现在就是这样**：它不解析消息、不回答业务、只是在没有内核时回声一句
-  `kb/ping/stub-echo`，好让这条通道当场可验证。
+- 端口协议（`src/core/kernel/protocol.ts`）：`call`（具名读/设置/资产/维护）、`tx`（op 批＋撤销归属）、
+  `undo` / `redo`、`invoke`（机器命令）、`api/invoke`（本机 HTTP/MCP 网关）、`subscribe`（`change` / `invalidate` 事件）。
+- 宿主是**每库唯一写者**：提交成功才广播，失败回滚且零广播；提交方的 tx 不回放自己的变更，其他面按事件投影。
+- 执照与撤销归属：`tx.meta.undo` 声明 `entry` / `action` / `none`；宿主账本记录，动作收口由 `undo/action-finish` 完成，
+  跨面写入不会混进主窗的交互撤销栈。
+- 主窗口经 `kb.kernel.attach()` 拿到直达宿主的 MessagePort；`qua.*` 壳面 IPC 只做窗口/库/设备能力，
+  数据请求按 sender 路由给宿主。机器接口不依赖「最后 attach 的窗口」：它按当前活动库转发，窗口全关后宿主仍可服务，直到库移除或应用退出。
 
 ### 4.4 CSP：**已有 meta，dev 口径仍待收紧**
 
@@ -624,9 +625,9 @@ guard 放行；主进程未注册 `will-prevent-unload` 处理时，默认即阻
 
 ## ⑦ 明确没做 / 没验（别当成做过了）
 
-- **没做**：`utilityProcess` 内核、插件宿主、把 CM6 当主编辑器（现在只在代码块里当编辑岛）、虚拟化滚动联动（这是另外几条线）。
-- **没做**：装载仍是**整份读**（运行模型是整片森林在内存）；不落变更流历史，
-  也没有从日志重建整库的路径；导出闸门未做。
+- **没做**：插件宿主、把 CM6 当主编辑器（现在只在代码块里当编辑岛）、虚拟化滚动联动（这是另外几条线）。
+- **没做**：变更流历史，
+  也没有从日志重建整库的路径；导出闸门未做（内容行只在宿主打开，窗口持有工作集投影）。
 - **没做**：欢迎页／最近库管理（启动总会开一个库，没有库时自动建默认库）；同库第二窗。
 - **没做**：签名与公证（beta 明确不做，安装包右键→打开）。
 - **没验（Windows 首包）**：NSIS 安装器在真 Windows 上的安装/卸载与库根落「文档/Qua」；

@@ -53,6 +53,11 @@ export interface UndoEntry extends UndoCapture {
   standalone?: boolean
   /** 设备步（只由 `recordDevice` 产生；`before/after` 为空，块侧无 op） */
   device?: DeviceUndoStep
+  /**
+   * **宿主账本里的设备步令牌**：真正的设备闭包住在面侧，宿主只保管历史顺序。
+   * 撤销到它时宿主把它原样交回面，由面执行那个闭包。
+   */
+  deviceToken?: string
 }
 
 export class UndoStack {
@@ -146,6 +151,11 @@ export class UndoStack {
     return this.record(bag.capture, bag.sel, kind, at, { standalone: true })
   }
 
+  /** 放弃一个尚未收口的动作袋（候选取消 / 预编辑回滚）：不落条目、不碰 redo。 */
+  dropAction(action: string): boolean {
+    return this.actions.delete(action)
+  }
+
   /**
    * 记一笔**设备步**（不碰块的配置改动）：独立条目、不合并、块侧零 op。
    * undo/redo 时由栈的使用方调用闭包（见 `DeviceUndoStep`）。
@@ -153,6 +163,14 @@ export class UndoStack {
   recordDevice(step: DeviceUndoStep, at = Date.now()): boolean {
     this.future = []
     this.past.push({ before: [], after: [], sel: null, kind: 'other', at, device: step })
+    if (this.past.length > 500) this.past.shift()
+    return true
+  }
+
+  /** 记一条**设备步令牌**（宿主账本用）：面侧持有闭包，这里只保留顺序与红做栈语义 */
+  recordDeviceToken(token: string, at = Date.now()): boolean {
+    this.future = []
+    this.past.push({ before: [], after: [], sel: null, kind: 'other', at, deviceToken: token })
     if (this.past.length > 500) this.past.shift()
     return true
   }

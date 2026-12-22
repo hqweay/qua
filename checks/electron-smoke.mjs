@@ -197,19 +197,34 @@ await check('E1 启动：加载 dist 产物、preload 面在位、无页面报�
 
 /* ═══════════════════════════════════════════════════ E2 内核端口骨架 */
 
-await check('E2 MessageChannelMain 端口中转骨架：renderer 拿到的 port 能通到主进程', async () => {
+await check('E2 库宿主端口协议：attach 拿到直连宿主的通道，请求/回复与事件分流', async () => {
   const { app, page } = await launch('kernel-port')
   const roundTrip = await page.evaluate(async () => {
     const link = await window.kb.kernel.attach()
     const got = await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('3s 内没收到端口回包')), 3000)
       link.onMessage((data) => {
+        if (!data || data.type !== 'reply' || data.id !== 'e2-ping') return
         clearTimeout(t)
         resolve(data)
       })
-      link.post({ id: 1, type: 'kb/ping', payload: { hello: '世界' } })
+      link.post({ id: 'e2-ping', op: 'ping', payload: { hello: '世界' } })
     })
-    return { kind: typeof link, methods: ['post', 'onMessage', 'close'].filter((m) => typeof link[m] === 'function'), got }
+    const info = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('3s 内没收到 libraryInfo 回包')), 4000)
+      link.onMessage((data) => {
+        if (!data || data.type !== 'reply' || data.id !== 'e2-info') return
+        clearTimeout(t)
+        resolve(data)
+      })
+      link.post({ id: 'e2-info', op: 'call', method: 'libraryInfo', args: [] })
+    })
+    return {
+      kind: typeof link,
+      methods: ['post', 'onMessage', 'close'].filter((m) => typeof link[m] === 'function'),
+      got,
+      info,
+    }
   })
   // 再连一次：拿到的是**两条独立通道**（每次 attach 都新开一条）
   const second = await page.evaluate(async () => {
@@ -218,15 +233,15 @@ await check('E2 MessageChannelMain 端口中转骨架：renderer 拿到的 port 
     return { sameObject: p1 === p2 }
   })
   await app.close()
-  log(`      往返=${JSON.stringify(roundTrip)}`)
+  log(`      往返=${JSON.stringify(roundTrip.got)}`)
+  log(`      库信息=${JSON.stringify(roundTrip.info)}`)
   log(`      连续 attach=${JSON.stringify(second)}`)
-  log(`      通道面方法=${JSON.stringify(roundTrip.methods)}`)
   assert(roundTrip.kind === 'object', `attach() 应返回通道对象，实际 ${roundTrip.kind}`)
   assert(roundTrip.methods.length === 3, `通道面应暴露 post/onMessage/close，实际 ${JSON.stringify(roundTrip.methods)}`)
-  assert(roundTrip.got?.stub === true, `回包应带 stub 标记（现在没有内核），实际 ${JSON.stringify(roundTrip.got)}`)
-  assert(roundTrip.got?.id === 1, '回包的 id 不对：中转没把消息原样带回来')
-  assert(roundTrip.got?.echoedBy === 'main(no-kernel)', `echoedBy 不对：${roundTrip.got?.echoedBy}`)
-  return 'attach() → postMessage → 主进程 stub 回声 → renderer；中转与 contextBridge 过 MessagePort 都成立'
+  assert(roundTrip.got?.ok === true && roundTrip.got?.result?.hello === '世界', `ping 回包不对：${JSON.stringify(roundTrip.got)}`)
+  assert(roundTrip.info?.ok === true && roundTrip.info?.result?.status === 'ok', `libraryInfo 回包不对：${JSON.stringify(roundTrip.info)}`)
+  assert(second.sameObject === false, '连续两次 attach 应是两条独立通道')
+  return 'attach() → MessagePort → 库宿主：ping 与 libraryInfo 往返都成立；事件与回复分流；每次 attach 独立通道'
 })
 
 /* ═══════════════════════════════════════════════════ E3 应用菜单 */

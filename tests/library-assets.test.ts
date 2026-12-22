@@ -18,8 +18,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFolderAssetStore } from '../electron/library/assets.ts'
-import { openLibraryDb, type Db } from '../electron/library/sqlite.ts'
+import { createFolderAssetStore } from '../src/kernel/library/assets.ts'
+import { openLibraryDb, type Db } from '../src/kernel/library/sqlite.ts'
 import { DB_TABLES } from '../src/core/identity/library.ts'
 
 const dirs: string[] = []

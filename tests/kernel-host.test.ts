@@ -1,0 +1,125 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { KernelHost } from '../src/kernel/host.ts'
+import { openSession, saveContent } from '../src/kernel/library/session.ts'
+import { libraryId } from '../src/core/identity/library.ts'
+import { mkBlock } from '../src/core/model/model.ts'
+import { diff } from '../src/core/kb/diff.ts'
+import { workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
+import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
+
+interface Reply {
+  type: 'reply'
+  id: string
+  ok: boolean
+  result?: any
+  error?: { code: string; message: string }
+}
+
+async function fixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'qua-kernel-host-'))
+  const id = libraryId()
+  const seed = mkBlock('seed')
+  const opened = openSession(dir, { expectId: id })
+  assert.equal(opened.status, 'ok')
+  const session = opened.session
+  saveContent(
+    session,
+    workspaceToRowWrites({ version: WORKSPACE_VERSION, blocks: [seed], savedAt: 1, activeId: seed.id }),
+    { replace: true },
+  )
+  session.close()
+
+  const host = new KernelHost()
+  const started = await host.start({ id, dir, name: 'host-test' })
+  assert.equal(started.hello.libraryId, id)
+  const events: Record<string, any[]> = { a: [], b: [] }
+  host.attachClient({ id: 'win-a', post: (m) => events.a!.push(m), close: () => {} })
+  host.attachClient({ id: 'win-b', post: (m) => events.b!.push(m), close: () => {} })
+  let seq = 0
+  const ask = async (client: string, body: Record<string, unknown>): Promise<Reply> => {
+    const reply = (await host.handleRequest(client, { id: `r${++seq}`, ...body })) as Reply
+    assert.ok(reply)
+    return reply
+  }
+  await ask('win-a', { op: 'subscribe' })
+  await ask('win-b', { op: 'subscribe' })
+  await ask('win-a', { op: 'call', method: 'ftsRebuild', args: [] })
+  t.after(async () => {
+    await host.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return { host, id, seed, events, ask }
+}
+
+test('宿主契约：唯一写者提交成功后广播，提交方不回放；读面命中落盘行', async (t) => {
+  const { events, seed, ask } = await fixture(t)
+  const added = mkBlock('added')
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], [added]),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  assert.equal(tx.result.recorded, true)
+  assert.equal(events.a!.filter((e) => e.type === 'event' && e.event === 'change').length, 0, '提交方不回放自己的变更')
+  const changes = events.b!.filter((e) => e.type === 'event' && e.event === 'change')
+  assert.equal(changes.length, 1, '其他订阅面实时收到一次变更')
+  assert.ok(changes[0]!.body.ops.some((op: any) => op.e === 'block' && op.id === added.id))
+
+  const read = await ask('win-b', { op: 'call', method: 'blocks', args: [[added.id]] })
+  assert.equal(read.ok, true)
+  assert.equal(read.result.status, 'ok')
+  assert.equal(read.result.rows.blocks.length, 1)
+  assert.equal(read.result.rows.blocks[0].id, added.id)
+  const seedRead = await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })
+  assert.equal(seedRead.result.rows.blocks.length, 1)
+})
+
+test('宿主契约：撤销/重做由宿主账本执行并广播 op；动作袋按 action 合并', async (t) => {
+  const { events, ask } = await fixture(t)
+  const added = mkBlock('undo-me')
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], [added]),
+    meta: { origin: 'user', undo: { mode: 'action', action: 'act-1' } },
+  })
+  assert.ok(tx.ok)
+  const finished = await ask('win-a', { op: 'undo/action-finish', action: 'act-1', kind: 'other' })
+  assert.equal(finished.ok, true)
+  const before = events.a!.length
+  const undo = await ask('win-b', { op: 'undo' })
+  assert.equal(undo.ok, true)
+  assert.ok(undo.result.ops.some((op: any) => op.e === 'block' && op.id === added.id))
+  const seen = events.a!.slice(before).filter((e) => e.event === 'change')
+  assert.equal(seen.length, 1, 'undo 广播一笔变更到其他订阅面（不含发起 undo 的面）')
+  const redo = await ask('win-a', { op: 'redo' })
+  assert.equal(redo.ok, true)
+  assert.ok(redo.result.ops.length > 0)
+})
+
+test('宿主契约：失效订阅与机器接口共用宿主；未知调用零副作用', async (t) => {
+  const { events, ask } = await fixture(t)
+  const settings = await ask('win-a', { op: 'call', method: 'settings/set', args: ['probe', 'v1'] })
+  assert.equal(settings.ok, true)
+  const invalidations = events.b!.filter((e) => e.event === 'invalidate' && e.body.topics.includes('settings'))
+  assert.equal(invalidations.length, 1)
+  const readSetting = await ask('win-b', { op: 'call', method: 'settings/get', args: ['probe'] })
+  assert.equal(readSetting.result.value, 'v1')
+
+  const before = events.b!.length
+  const bad = await ask('win-a', { op: 'call', method: 'no-such-method', args: [] })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.error?.code, 'unknown-method')
+  assert.equal(events.b!.length, before, '失败调用不广播')
+
+  const api = await ask('win-b', {
+    op: 'api/invoke',
+    envelope: { command: 'core.api/find-blocks', args: { kind: 'page' } },
+  })
+  assert.equal(api.ok, true)
+  assert.equal(api.result.ok, true)
+})

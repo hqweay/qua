@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyRowWrites, openLibraryDb, replaceContentRows } from '../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, replaceContentRows } from '../src/kernel/library/sqlite.ts'
 import {
   ackDirty,
   advanceFull,
@@ -27,12 +27,12 @@ import {
   stateHashes,
   takeDirty,
   versionsOf,
-} from '../electron/library/dirty.ts'
-import { clearBookkeeping } from '../electron/library/sync-store.ts'
-import { MIGRATIONS } from '../electron/library/migrations.ts'
+} from '../src/kernel/library/dirty.ts'
+import { clearBookkeeping } from '../src/kernel/library/sync-store.ts'
+import { MIGRATIONS } from '../src/kernel/library/migrations.ts'
 import { DB_TABLES } from '../src/core/identity/library.ts'
 import type { RowWrite } from '../src/core/storage/db-rows.ts'
-import type { Db } from '../electron/library/sqlite.ts'
+import type { Db } from '../src/kernel/library/sqlite.ts'
 
 const dirs: string[] = []
 function tmpDb(): string {

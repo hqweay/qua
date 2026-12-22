@@ -14,7 +14,6 @@
 import {
   BrowserWindow,
   Menu,
-  MessageChannelMain,
   Tray,
   app,
   clipboard,
@@ -28,7 +27,6 @@ import {
   protocol,
   shell,
   type MenuItemConstructorOptions,
-  type WebContents,
   webContents,
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
@@ -38,7 +36,7 @@ import { textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stat as statAsync } from 'node:fs/promises'
 import { Readable } from 'node:stream'
@@ -65,18 +63,17 @@ import {
 } from './external/roots.ts'
 import { isAssetRefValue } from '../src/core/model/model.ts'
 import { createCoverService } from './external/covers.ts'
-import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
+import { libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
-import { loadRegistry } from './library/registry.ts'
-import { restoreFromBackup } from './library/restore.ts'
+import { libraryDir, loadRegistry } from './library/registry.ts'
 import {
   aiRunOutcomeOf,
   createRecorder,
   type AiRunAgent,
   type AiRunSurface,
 } from './diagnostics/recorder.ts'
-import type { OpenFailure } from './library/session.ts'
-import { LibraryManager } from './library/windows.ts'
+import { LibraryManager, type OpenFailure } from './library/windows.ts'
+import { KernelRegistry } from './kernel-registry.ts'
 import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
 import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
@@ -256,76 +253,6 @@ function scheduleWriteState(win: BrowserWindow): void {
   }, 400)
 }
 
-/* ------------------------------------------------------------ 内核端口骨架（attachKernel 的握手通道） */
-
-/**
- * 形状定死：**主进程只做 port 中转，不含业务**。三方拓扑：
- *
- * ```
- *   内核进程（将来 = utilityProcess.fork）        主进程                渲染进程 / preload
- *        port1  ──── adopt ────▶   本文件持有   ──── postMessage ────▶   port2
- *        ▲                                                              │
- *        └──────────────── 用户事务 / 查询走这条 port ──────────────────┘
- * ```
- *
- * **接内核的唯一改动点**：把下面 `attachKernel` 里标了 `TODO(kernel)` 的那段换成注释里写的样子，
- * 然后删掉那段 `stub` 回声。renderer 侧（`preload.ts` 的 `kb.kernel.attach()`）**一行都不用改**。
- */
-let kernelPort: Electron.MessagePortMain | null = null
-
-/**
- * **本机 HTTP 基座的渲染层转发**：HTTP 信封经这条内核端口送进渲染层 dispatcher，
- * 回执按请求 id 对回。端口不在（没开窗 attach 过）⇒ `null`，基座回 503；
- * 渲染层迟迟不回 ⇒ 30 秒超时回结构化错误，不让调用方挂死。
- */
-const pendingApi = new Map<string, { resolve: (reply: unknown) => void; timer: NodeJS.Timeout }>()
-
-function forwardApiInvoke(envelope: unknown, action?: string): Promise<ApiReplyLike | null> {
-  const port = kernelPort
-  if (!port) return Promise.resolve(null)
-  const id = randomUUID()
-  return new Promise<ApiReplyLike | null>((resolve) => {
-    const timer = setTimeout(() => {
-      pendingApi.delete(id)
-      resolve({ ok: false, error: { code: 'invoke-timeout', message: 'renderer did not reply within 30s' } })
-    }, 30_000)
-    timer.unref?.()
-    pendingApi.set(id, { resolve: (reply) => resolve(reply as ApiReplyLike), timer })
-    port.postMessage({ type: 'qua/api/invoke', id, envelope, ...(action !== undefined && action !== '' ? { action } : {}) })
-  })
-}
-
-/**
- * 资产上传（`POST /v1/assets`）→ 渲染层：走与 `/v1/invoke` 同一条内核端口，落到同一个窗口、
- * 同一个库（多库时最后 attach 的窗口）。字节随消息复制过去（MessagePortMain 只能转移端口，
- * 不能转移 ArrayBuffer；≤25 MiB 的图片一份拷贝可接受）。
- */
-function forwardApiAssetPut(bytes: Uint8Array, mime: string, name?: string): Promise<ApiReplyLike | null> {
-  const port = kernelPort
-  if (!port) return Promise.resolve(null)
-  const id = randomUUID()
-  return new Promise<ApiReplyLike | null>((resolve) => {
-    const timer = setTimeout(() => {
-      pendingApi.delete(id)
-      resolve({ ok: false, error: { code: 'invoke-timeout', message: 'renderer did not reply within 30s' } })
-    }, 30_000)
-    timer.unref?.()
-    pendingApi.set(id, { resolve: (reply) => resolve(reply as ApiReplyLike), timer })
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    port.postMessage({ type: 'qua/api/asset-put', id, bytes: buffer, mime, ...(name !== undefined && name !== '' ? { name } : {}) })
-  })
-}
-
-function resolvePendingApi(id: string, reply: unknown): void {
-  const hit = pendingApi.get(id)
-  if (!hit) return
-  pendingApi.delete(id)
-  clearTimeout(hit.timer)
-  hit.resolve(
-    reply ?? { ok: false, error: { code: 'invoke-failed', message: 'empty reply from renderer' } },
-  )
-}
-
 /** 本机接口服务（whenReady 里启）：token 与运行态住主进程，设置面经 IPC 看/轮换。 */
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
@@ -397,42 +324,6 @@ ipcMain.on('qua:ai/question-result', (e, id: unknown, raw: unknown) => {
   if (typeof id !== 'string' || id === '') return
   questionBroker.respond(e.sender.id, id, raw)
 })
-function attachKernel(renderer: WebContents): void {
-  const { port1, port2 } = new MessageChannelMain()
-
-  // 一次只留一条内核通道：重连时显式关掉旧的，避免「僵尸端口」上还挂着监听器
-  kernelPort?.close()
-  kernelPort = port1
-
-  // TODO(kernel) 将来在这里 fork 内核进程，并把 port1 交给它：
-  //   const kernel = utilityProcess.fork(join(__dirname, 'kernel.cjs'), [], { serviceName: 'kb-kernel' })
-  //   kernel.postMessage({ type: 'kb/kernel/adopt' }, [port1])   // port1 转移给内核进程，主进程随即失去它
-  //   kernelPort = null                                          // 主进程此后**只转发、不解释**
-  // 现在还没有内核 ⇒ port1 留在主进程里，只做一个**明标 stub 的回声**，好让这条通道当场可验证。
-  port1.on('message', (e) => {
-    const data = e.data as { id?: unknown; type?: unknown; reply?: unknown }
-    // 本机接口的回执走同一条端口、按 id 对回（不回声：回声会把结果再推回渲染层添乱）
-    if (data?.type === 'qua/api/result' && typeof data.id === 'string') {
-      resolvePendingApi(data.id, data.reply)
-      return
-    }
-    port1.postMessage({
-      id: data?.id ?? null,
-      type: `${String(data?.type ?? '?')}/stub-echo`,
-      stub: true,
-      echoedBy: 'main(no-kernel)',
-    })
-  })
-  port1.start()
-
-  // 发给 renderer。第三参数是**转移列表**：port2 转过去之后主进程这一端就不再持有它。
-  renderer.postMessage('kb:kernel/port', null, [port2])
-}
-
-ipcMain.on('kb:kernel/attach', (e) => {
-  attachKernel(e.sender)
-})
-
 /* ------------------------------------------------------------ 壳信息（不是业务：只是版本/平台/路径） */
 
 ipcMain.handle('kb:shell/info', () => ({
@@ -963,6 +854,40 @@ const http = createHttpTransports({
  * 为什么在 `whenReady` 之前建：`installIpc()` 必须在任何窗口加载之前装好
  * （renderer 一加载就会问 `qua:library/info`）。
  */
+let activeLibraryId: string | null = null
+const restoreFilesFor = (dir: string): string[] => argvRestore.filter((file) => dirname(dirname(file)) === dir)
+
+const kernel = new KernelRegistry({
+  activeLibrary: () => activeLibraryId,
+  setActiveLibrary: (id) => {
+    if (id !== null) activeLibraryId = id
+  },
+  resolveInit: (libraryId) => {
+    const loaded = loadRegistry(REGISTRY_IO)
+    const entry = loaded.registry.libraries.find((l) => l.id === libraryId)
+    if (!entry) return null
+    const dir = libraryDir(REGISTRY_IO, entry)
+    const restore = restoreFilesFor(dir)
+    return {
+      id: libraryId,
+      dir,
+      name: entry.name,
+      deviceId: loaded.registry.deviceId,
+      ...(restore.length > 0 ? { restore } : {}),
+    }
+  },
+  onHostExit: (libraryId, reason) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      try {
+        win.webContents.send('qua:library/unavailable', { id: libraryId, reason })
+      } catch {
+        // 窗口正在关闭
+      }
+    }
+  },
+})
+
 const manager = new LibraryManager({
   io: REGISTRY_IO,
   createWindow: (libraryId, title, blockId) => createWindow(libraryId, title, blockId),
@@ -971,12 +896,20 @@ const manager = new LibraryManager({
   userDataDir: app.getPath('userData'),
   http: http.fetch,
   hideOnClose: (win) => resident.hideOnLastWindowClose(win),
+  kernel,
+  onActive: (id) => {
+    activeLibraryId = id
+  },
+  restoreFilesFor,
+  onRestoreErrors: (errors) => {
+    dialog.showErrorBox(t('library.restoreFailedTitle'), errors.join('\n'))
+  },
 })
 
 manager.installIpc()
 
 /** 封面服务：库内按 hash、库外按当前文件版本；缓存住 userData/covers。 */
-const coverService = createCoverService({ locateOwned: (hash) => manager.assetFileOf(hash) })
+const coverService = createCoverService({ locateOwned: (hash) => kernel.locateAsset(hash) })
 
 /** 选一个本机文件登记成外部引用（渲染层只拿 rootId+相对路径，不拿绝对路径）。 */
 ipcMain.handle('qua:external/pick', async (e) => {
@@ -1048,7 +981,7 @@ function initialBlockLink(): string | undefined {
   return pendingLinkBeforeReady ?? process.argv.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
 }
 
-function handleBlockLink(raw: string): void {
+async function handleBlockLink(raw: string): Promise<void> {
   if (!bootReady) {
     pendingLinkBeforeReady = raw
     return
@@ -1058,12 +991,12 @@ function handleBlockLink(raw: string): void {
     void dialog.showMessageBox({ type: 'warning', message: t('ui.deepLink.badUrl') })
     return
   }
-  const localId = manager.findByLogicalId(parsed.link.logicalLibraryId)
+  const localId = await manager.findByLogicalId(parsed.link.logicalLibraryId)
   if (!localId) {
     void dialog.showMessageBox({ type: 'warning', message: t('ui.deepLink.libraryMissing') })
     return
   }
-  const r = manager.open(localId, parsed.link.blockId)
+  const r = await manager.open(localId, parsed.link.blockId)
   if (r.status === 'failed') failBox(r.failure)
 }
 
@@ -1074,17 +1007,17 @@ ipcMain.handle('qua:library/rename', (_e, id: unknown, name: unknown) => {
   return manager.rename(id, name)
 })
 
-ipcMain.handle('qua:library/reveal', (_e, id: unknown) => {
+ipcMain.handle('qua:library/reveal', async (_e, id: unknown) => {
   if (typeof id !== 'string') return { status: 'failed', reason: 'bad-args' }
   return manager.reveal(id)
 })
 
-ipcMain.handle('qua:library/remove', (_e, id: unknown) => {
+ipcMain.handle('qua:library/remove', async (_e, id: unknown) => {
   if (typeof id !== 'string') return { status: 'failed', reason: 'bad-args' }
-  const r = manager.remove(id)
+  const r = await manager.remove(id)
   // 移除最后一个库后不能只剩空桌面：按首启口径再建一个帮助库
   if (r.status === 'ok' && manager.registry.registry.libraries.length === 0) {
-    const created = manager.create(HELP_LIBRARY_ID, t('library.helpName'))
+    const created = await manager.create(HELP_LIBRARY_ID, t('library.helpName'))
     if (created.status === 'failed') failBox(created.failure)
   }
   return r
@@ -1098,18 +1031,18 @@ ipcMain.handle('qua:library/pick-open', async () => {
     properties: ['openDirectory'],
   })
   if (r.canceled || r.filePaths.length === 0) return { status: 'canceled' }
-  const opened = manager.openAt(r.filePaths[0]!)
+  const opened = await manager.openAt(r.filePaths[0]!)
   if (opened.status === 'ok') return { status: 'ok' }
   failBox(opened.failure)
   return { status: 'failed' }
 })
 
 /** 「新建库…」：只给名字，固定根下建 `repos/<名字 slug>-<id 尾缀>`；外部目录走「加入已有库…」 */
-ipcMain.handle('qua:library/create-new', (_e, name: unknown) => {
+ipcMain.handle('qua:library/create-new', async (_e, name: unknown) => {
   if (typeof name !== 'string') return { status: 'failed', reason: 'bad-args' }
   const trimmed = name.trim()
   if (trimmed === '') return { status: 'failed', reason: 'bad-name' }
-  const created = manager.create(libraryId(), trimmed)
+  const created = await manager.create(libraryId(), trimmed)
   if (created.status === 'ok') return { status: 'ok' }
   failBox(created.failure)
   return { status: 'failed' }
@@ -2248,7 +2181,7 @@ function serveMimeOf(mime: string): { mime: string; attachment: boolean } {
 async function serveAsset(request: Request): Promise<Response> {
   const hash = new URL(request.url).hostname
   if (!isAssetHash(hash)) return new Response(null, { status: 400, headers: ASSET_CORS })
-  const hit = manager.assetFileOf(hash)
+  const hit = await kernel.locateAsset(hash)
   if (!hit) return new Response(null, { status: 404, headers: ASSET_CORS })
   const serve = serveMimeOf(hit.mime)
   return serveLocalFile(request, hit.path, serve.mime, 'public, max-age=31536000, immutable', undefined, serve.attachment)
@@ -2373,26 +2306,7 @@ async function serveApp(request: Request): Promise<Response> {
  * 失败**不静默**：弹一个原生错误框并跳过这次恢复（库保持原样），然后照常启动。
  * 启动失败比「这次恢复没成」严重得多，所以这里不 throw。
  */
-function runPendingRestores(): void {
-  for (const file of argvRestore) {
-    const libraryDir = dirname(dirname(file))
-    const r = restoreFromBackup(libraryDir, file)
-    if (r.status === 'ok') {
-      console.log(`[library] restored from ${r.restored} (before-restore snapshot: ${r.beforeRestore || 'none'})`)
-      continue
-    }
-    const why =
-      r.reason === 'no-such-backup'
-        ? `snapshot not found: ${r.file}`
-        : r.reason === 'too-new'
-          ? `snapshot schema v${r.version} is newer than this build (v${DB_SCHEMA_VERSION})`
-          : r.reason === 'corrupt'
-            ? `snapshot schema version is not a valid number (v${r.version})`
-            : r.detail
-    console.error(`[library] restore failed: ${why}`)
-    dialog.showErrorBox(t('library.restoreFailedTitle'), t('library.restoreFailedBody', { why }))
-  }
-}
+
 
 /**
  * 启动落点：`lastOpenedId` 能开就开它；否则开列表里第一个库；
@@ -2402,26 +2316,23 @@ function runPendingRestores(): void {
  * 固定 id：自检能对着注册表里该条目的 `path` 核对，不靠随机回读；
  * 老用户在 `app.json` 里已有库时完全不走这里。
  */
-function bootLibraries(): void {
-  // **恢复必须先于任何 `open`**：它要换的是还没有连接的那份文件。
-  runPendingRestores()
-
+async function bootLibraries(): Promise<void> {
   const loaded = loadRegistry(REGISTRY_IO)
   const last = loaded.registry.lastOpenedId
   if (last) {
-    const r = manager.open(last)
+    const r = await manager.open(last)
     if (r.status === 'ok') return
     console.warn('[library] lastOpenedId failed to open, falling back', r.failure)
   }
   const first = loaded.registry.libraries[0]
   if (first) {
-    const r = manager.open(first.id)
+    const r = await manager.open(first.id)
     if (r.status === 'ok') return
     console.warn('[library] first library failed to open', r.failure)
     failBox(r.failure)
     return
   }
-  const r = manager.create(HELP_LIBRARY_ID, t('library.helpName'))
+  const r = await manager.create(HELP_LIBRARY_ID, t('library.helpName'))
   if (r.status === 'failed') {
     console.error('[library] failed to create help library', r.failure)
     failBox(r.failure)
@@ -2482,7 +2393,7 @@ function revealApp(): void {
   const bossRevealed = bossKey.revealHidden()
   const residentRevealed = resident.restoreHidden()
   if (bossRevealed || residentRevealed) return
-  if (!focusLastAppWindow() && bootReady) bootLibraries()
+  if (!focusLastAppWindow() && bootReady) void bootLibraries()
 }
 
 // 单实例：第二次从 Finder 双击只是把已有窗口拉到前面（而不是起第二个 app 抢同一份库）
@@ -2495,7 +2406,7 @@ if (!app.requestSingleInstanceLock()) {
     const bossRevealed = bossKey.revealHidden()
     const residentRevealed = resident.restoreHidden()
     if (link) {
-      handleBlockLink(link)
+      void handleBlockLink(link)
       return
     }
     if (bossRevealed || residentRevealed) return
@@ -2528,7 +2439,7 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(APP_SCHEME, serveApp)
     protocol.handle(EXTERNAL_SCHEME, serveExternal)
     protocol.handle(THUMB_SCHEME, serveThumb)
-    bootLibraries()
+    await bootLibraries()
     bootReady = true
     setTimeout(() => prewarmOpenCodeAcp(), 600)
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
@@ -2564,8 +2475,8 @@ if (!app.requestSingleInstanceLock()) {
         }
       },
       askMcpQuestion,
-      forward: forwardApiInvoke,
-      putAsset: forwardApiAssetPut,
+      forward: (envelope, action) => kernel.forwardApi(envelope, action) as Promise<ApiReplyLike | null>,
+      putAsset: (bytes, mime, name) => kernel.forwardAssetPut(bytes, mime, name) as Promise<ApiReplyLike | null>,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
       logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
     })
@@ -2579,7 +2490,7 @@ if (!app.requestSingleInstanceLock()) {
         console.warn('[main] 本机接口启动失败（设置面会显示未运行）', e)
       })
     const initial = initialBlockLink()
-    if (initial) handleBlockLink(initial)
+    if (initial) void handleBlockLink(initial)
 
     app.on('activate', () => {
       // 老板键/后台常驻藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
@@ -2587,7 +2498,7 @@ if (!app.requestSingleInstanceLock()) {
       const residentRevealed = resident.restoreHidden()
       if (bossRevealed || residentRevealed) return
       // macOS：点 Dock 图标且没有窗口时重开最后库
-      if (BrowserWindow.getAllWindows().length === 0) bootLibraries()
+      if (BrowserWindow.getAllWindows().length === 0) void bootLibraries()
     })
   })
 

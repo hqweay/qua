@@ -11,14 +11,20 @@ import type { UndoCapture } from '../../core/kb/scoped.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { snapshotRootsOfOps } from '../../core/sync/snapshot-roots.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import { diff } from '../../core/kb/diff.ts'
+import { applyOps, diff } from '../../core/kb/diff.ts'
+import { scopedOps, type UndoCapture as ScopedCapture } from '../../core/kb/scoped.ts'
 import type { DeviceState, DeviceStore, Workspace, WorkspaceStore } from '../../core/infra/workspace.ts'
+import type { KernelClient } from '../kernel-client.ts'
+import type { KernelUndo } from '../../core/kernel/protocol.ts'
 import type { Layers } from '../../ui/overlay/layers.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 
 export type PersistenceDeps = {
-  store: WorkspaceStore
+  store: WorkspaceStore | null
+  kernel?: KernelClient | null
+  /** 宿主推来的 op / 规则额外 op：面把它投影到本地视口缓存（含重画） */
+  applyKernelOps?: (ops: readonly Op[]) => void
   deviceStore: DeviceStore
   device: DeviceState
   blocks: BlockStore
@@ -61,7 +67,7 @@ export type PersistenceDeps = {
 }
 
 export function setupPersistence(deps: PersistenceDeps) {
-  const { store, deviceStore, device, blocks, kb, errText, layers } = deps
+  const { store, kernel: kernelClient, deviceStore, device, blocks, kb, errText, layers } = deps
 
   /**
    * 把编辑器里的模型写回森林（**N 个真实 section**）。
@@ -135,6 +141,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     syncSections()
     const ws = deps.getWs()
     ws.savedAt = Date.now()
+    if (!store) return Promise.resolve({ ok: true as const })
     return store.commit(ws, ops, {
       replace,
       ...(snapshot.roots.length > 0 ? { snapshotRoots: snapshot.roots } : {}),
@@ -304,6 +311,7 @@ export function setupPersistence(deps: PersistenceDeps) {
   }
 
   function saveNow(): void {
+    if (kernelClient) return
     if (deps.bootState.readOnly) return
     if (saveTimer !== null) {
       window.clearTimeout(saveTimer)
@@ -319,7 +327,7 @@ export function setupPersistence(deps: PersistenceDeps) {
 
   /** 库那条还有没有没落完的（`flushSave` 早退与 `hasPendingSave` 共用同一份，免得两处漂移） */
   const workspacePending = (): boolean =>
-    pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null
+    kernelPending > 0 || pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null
 
   /**
    * **把待落盘的 op 立刻落完**（同步等它；返回这批成了没有）。
@@ -331,6 +339,7 @@ export function setupPersistence(deps: PersistenceDeps) {
    * finally 接上下一批；`inFlight` 会在 await 期间被换成新的一笔。
    */
   async function flushSave(): Promise<boolean> {
+    if (kernelClient) return await flushKernel()
     if (deps.bootState.readOnly) return false
     if (!workspacePending()) return true
     saveNow()
@@ -343,8 +352,9 @@ export function setupPersistence(deps: PersistenceDeps) {
   }
 
   function scheduleSave(): void {
-    if (deps.bootState.readOnly) return
     syncSections()
+    if (kernelClient) return
+    if (deps.bootState.readOnly) return
     if (saveTimer !== null) window.clearTimeout(saveTimer)
     saveTimer = window.setTimeout(saveNow, SAVE_DEBOUNCE_MS)
   }
@@ -457,6 +467,54 @@ export function setupPersistence(deps: PersistenceDeps) {
     saveDeviceNow()
   })
 
+  /* ------------------------------------------------------------ 内核模式：tx 直达宿主 */
+
+  let kernelChain: Promise<void> = Promise.resolve()
+  let kernelPending = 0
+
+  function rollbackProjection(capture: ScopedCapture): void {
+    try {
+      const lookup = blocks.undoLookup()
+      const inverse = scopedOps(lookup, capture.before)
+      if (inverse.length === 0) return
+      applyOps(blocks.blocks, inverse, lookup)
+      blocks.apply(inverse)
+    } catch (e) {
+      console.error('[kernel] local rollback failed', e)
+    }
+  }
+
+  function enqueueKernelTx(
+    ops: readonly Op[],
+    meta: { origin?: TxOrigin; undo?: KernelUndo; purged?: readonly string[]; replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean },
+    capture?: ScopedCapture,
+  ): void {
+    if (!kernelClient || ops.length === 0 && meta.replace !== true) return
+    kernelPending++
+    const p = kernelChain.then(async () => {
+      try {
+        const res = await kernelClient.tx(ops, meta)
+        if (res.extraOps && res.extraOps.length > 0) deps.applyKernelOps?.(res.extraOps)
+      } catch (e) {
+        if (capture) rollbackProjection(capture)
+        warnSaveFailed(e)
+      }
+    }).finally(() => {
+      kernelPending--
+    })
+    kernelChain = p
+  }
+
+  async function flushKernel(): Promise<boolean> {
+    await kernelChain
+    try {
+      await kernelClient?.flush()
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /**
    * **开一次事务**：跑完 `fn`，把产出的 op 攒进待落盘队列，并留一份给诊断面。
    *
@@ -466,18 +524,27 @@ export function setupPersistence(deps: PersistenceDeps) {
   function txRun<R>(
     fn: (tx: Tx) => R,
     source?: unknown,
-    opts: { capture?: (undo: UndoCapture) => void; origin?: TxOrigin } = {},
+    opts: { capture?: (undo: UndoCapture) => void; origin?: TxOrigin; undo?: KernelUndo } = {},
   ): { ops: Op[]; changes: Change[]; result: R; undo: UndoCapture } {
     const n = pendingOps.length
     try {
       const r = kb.tx(fn, { source, origin: opts.origin })
-      pendingOps.push(...r.ops)
       lastOps = r.ops
-      /**
-       * **捕获交给调用方的收集器**（不在这里记撤销）：一次动作可能拆成几笔写，
-       * 什么时候算「一步」只有动作的发起者知道（编辑器的 `begin/finishUndoEntry`）。
-       */
       opts.capture?.(r.undo)
+      if (kernelClient) {
+        if (r.ops.length > 0) {
+          enqueueKernelTx(
+            r.ops,
+            {
+              ...(opts.origin !== undefined ? { origin: opts.origin } : {}),
+              undo: opts.undo ?? { mode: 'none' },
+            },
+            r.undo,
+          )
+        }
+        return r
+      }
+      pendingOps.push(...r.ops)
       return r
     } catch (e) {
       pendingOps.length = n
@@ -489,9 +556,20 @@ export function setupPersistence(deps: PersistenceDeps) {
   function run<R>(
     fn: (tx: Tx) => R,
     source?: unknown,
-    opts: { capture?: (undo: UndoCapture) => void } = {},
+    opts: { capture?: (undo: UndoCapture) => void; undo?: KernelUndo } = {},
   ): R {
     return txRun(fn, source, opts).result
+  }
+
+  if (kernelClient) {
+    if (!deps.loadedFromDisk) {
+      const genesis = diff([], deps.getWs().blocks)
+      if (genesis.length > 0) {
+        enqueueKernelTx(genesis, { replace: true, origin: 'machine', undo: { mode: 'none' } })
+      }
+    } else if (deps.bootOps.length > 0) {
+      enqueueKernelTx([...deps.bootOps], { origin: 'machine', undo: { mode: 'none' } })
+    }
   }
 
   return {
@@ -509,6 +587,22 @@ export function setupPersistence(deps: PersistenceDeps) {
       ops: readonly Op[],
       opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean; purge?: boolean } = {},
     ) => {
+      if (kernelClient) {
+        const purged: string[] = []
+        if (opts.purge === true) {
+          for (const op of ops) {
+            if (op.e === 'block' && op.op === 'exist' && op.state === 'purged') purged.push(op.id)
+          }
+        }
+        enqueueKernelTx(ops, {
+          origin: 'machine',
+          undo: { mode: 'none' },
+          ...(opts.snapshotRoots !== undefined ? { snapshotRoots: opts.snapshotRoots } : {}),
+          ...(opts.snapshotAll === true ? { snapshotAll: true } : {}),
+          ...(purged.length > 0 ? { purged } : {}),
+        })
+        return
+      }
       pendingOps.push(...ops)
       /**
        * **只收明确的 purge 意图**：撤销一次插入也产 `exist{purged}`，但那个 id 可重做，
@@ -545,6 +639,8 @@ export function setupPersistence(deps: PersistenceDeps) {
     scheduleDeviceSave,
     txRun,
     run,
+    /** 等已经排上的宿主事务全部发出并收到回执（动作收口/撤销前用它保序） */
+    kernelDone: () => kernelChain,
     /** 只读副本：调用方改数组不该影响这里记着的那一份 */
     getLastOps: () => lastOps.slice(),
     /** 换库前清空：旧库的 op 带过河就是脏写；代数加一让在途保存的状态推进失效 */

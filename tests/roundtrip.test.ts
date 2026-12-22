@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rowsToWorkspace, workspaceToRowWrites, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
 import type { Block } from '../src/core/model/model.ts'
-import { applyRowWrites, openLibraryDb, readContentRows } from '../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, readContentRows } from '../src/kernel/library/sqlite.ts'
 
 const dirs: string[] = []
 function freshDb() {
