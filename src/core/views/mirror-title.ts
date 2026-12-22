@@ -1,6 +1,6 @@
 /**
- * **自动镜像页根行**：纯判据（无 DOM）——只认「有 `page` 露面、非日记、有别名且未选
- * 显示文本」的源块。普通块、无别名块、纯标签块、`_display === 'text'` 都不进这条路。
+ * **自动镜像别名根行**：纯判据（无 DOM）——只认「有 `page` 或 `tag` 露面、非日记、有别名
+ * 且未选显示文本」的源块。普通块、无别名块、`_display === 'text'` 都不进这条路。
  *
  * 标题编辑只改源主别名叶子（保留层级前缀，如 `A/B` 改 `C` 得 `A/C`），不碰源正文或宿主引用。
  * 同步编辑处数只用全库真值：整库模式或已命中的派生表缓存，且必须包含当前宿主；否则 `null`。
@@ -11,10 +11,10 @@ import { isJournal } from '../identity/journal.ts'
 import type { RelationEdge } from '../relations/relations.ts'
 import { refSourcesOf } from './ref-sources.ts'
 
-export function isAutoMirrorPageRoot(target: Block | undefined): boolean {
+export function isAutoMirrorAliasRoot(target: Block | undefined): boolean {
   if (!target) return false
   if (isJournal(target)) return false
-  if (!hasList(target, 'page')) return false
+  if (!hasList(target, 'page') && !hasList(target, 'tag')) return false
   if (aliasesOf(target).length === 0) return false
   return prop<string>(target, DISPLAY_PROP) !== 'text'
 }

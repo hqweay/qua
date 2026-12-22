@@ -75,14 +75,17 @@ export interface HashPickLanding {
   anchor: () => DOMRect | null
 }
 
-/** 镜像尾部 `#`/`##` 触发请求：打开或刷新共享的标签/页面选择器 */
-export interface MirrorHashRequest {
+/** 镜像标题/尾部的 `#`/`##` 触发请求：打开或刷新共享选择器，只换写入落点 */
+export interface MirrorTriggerRequest {
   hostId: string
   targetId: string
+  ch: '#'
   anchor: DOMRect
   query: string
   instanceOnly: boolean
-  apply: (pick: AcceptPick) => boolean
+  /** 镜像尾部可走 `#`/`##`；标题行（别名模式）只走单个 `#`，不弹 `@` */
+  surface?: 'tail' | 'title'
+  apply: (ch: TriggerChar, pick: AcceptPick) => boolean
   restore: () => void
 }
 
@@ -662,35 +665,37 @@ function refreshTrigger(
   }
 }
 
-/** 镜像尾部 `#`/`##` 的打开或刷新入口：与正文共用上面同一份触发会话与选择器 */
-function openMirrorHash(req: MirrorHashRequest): void {
+/** 镜像标题/尾部的打开或刷新入口：与正文共用上面同一份触发会话与选择器 */
+function openMirrorTrigger(req: MirrorTriggerRequest): void {
+  const ch = req.ch
+  const instanceOnly = req.instanceOnly
   const landing: HashPickLanding = {
-    key: `mirror:${req.hostId}:${req.targetId}`,
+    key: `mirror:${req.surface ?? 'tail'}:${req.hostId}:${req.targetId}:${ch}`,
     mirror: true,
-    apply: (_ch, pick) => req.apply(pick),
+    apply: (pickCh, pick) => req.apply(pickCh, pick),
     restore: req.restore,
     anchor: () => req.anchor,
   }
   if (
     layers.open &&
     activeLanding.key === landing.key &&
-    triggerCh === '#' &&
+    triggerCh === ch &&
     !stageTag &&
     !refNameStage
   ) {
-    if (req.query !== lastQuery || req.instanceOnly !== lastInstanceOnly) {
-      refreshTrigger('#', req.query, req.instanceOnly, landing)
+    if (req.query !== lastQuery || instanceOnly !== lastInstanceOnly) {
+      refreshTrigger(ch, req.query, instanceOnly, landing)
     } else {
       activeLanding = landing
-      activeInstanceOnly = req.instanceOnly
+      activeInstanceOnly = instanceOnly
     }
     return
   }
   if (layers.open) layers.closeMenu()
-  openTrigger('#', req.query, req.anchor, undefined, req.instanceOnly, landing)
+  openTrigger(ch, req.query, req.anchor, undefined, instanceOnly, landing)
 }
 
-function closeMirrorHash(): void {
+function closeMirrorTrigger(): void {
   if (layers.open && activeLanding.mirror) layers.closeMenu()
 }
 
@@ -1287,8 +1292,8 @@ function showMenu(req: MenuRequest): void {
     openAutomationMenu,
     openTrigger,
     refreshTrigger,
-    openMirrorHash,
-    closeMirrorHash,
+    openMirrorTrigger,
+    closeMirrorTrigger,
     openPagePicker,
     refreshSelectionBar,
     dismissSelectionBar,

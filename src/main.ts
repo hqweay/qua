@@ -74,7 +74,7 @@ import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
-import { focusMirrorHeadIn, focusMirrorTailIn } from './ui/block-ui/embed-body.ts'
+import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
@@ -4346,8 +4346,8 @@ const {
   openAutomationMenu,
   openTrigger,
   refreshTrigger,
-  openMirrorHash,
-  closeMirrorHash,
+  openMirrorTrigger,
+  closeMirrorTrigger,
   openPagePicker,
   refreshSelectionBar,
   dismissSelectionBar,
@@ -5600,8 +5600,8 @@ const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = 
   loadDocThen: (ids, then) => ensureDocsLoaded(ids, then),
   openTrigger,
   refreshTrigger,
-  openMirrorHash,
-  closeMirrorHash,
+  openMirrorTrigger,
+  closeMirrorTrigger,
   refreshSelectionBar,
   triggers,
   getPanels: () => panels,
@@ -6008,21 +6008,8 @@ const app: App = {
       }
       return true
     }
-    const tx = hostEl.querySelector<HTMLElement>(
-      '.blk-embed-body[data-embed-body="mirror"] .blk[data-depth="0"] > .blk-flow > .tx',
-    )
-    if (!tx) return false
-    const surface = tx.closest<HTMLElement>('[contenteditable="true"]')
-    surface?.focus({ preventScroll: true })
-    const sel = document.getSelection()
-    if (sel) {
-      const r = document.createRange()
-      r.selectNodeContents(tx)
-      r.collapse(false)
-      sel.removeAllRanges()
-      sel.addRange(r)
-    }
-    return true
+    // 普通块镜像：直接进岛里的普通编辑器（复用同一套富文本/缩进/格式/触发器）
+    return focusMirrorSourceIn(hostEl)
   },
   openMirrorTarget: (hostId, place) => {
     const host = blocks.find(hostId)

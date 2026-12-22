@@ -495,7 +495,7 @@ export interface ViewOpts {
    */
   embedBodies?: boolean
   /** 这一台编辑器是不是自动镜像的岛且宿主指向页根行（只影响 depth=0 页根行呈现） */
-  autoMirrorPageRoot?: boolean
+  autoMirrorAliasRoot?: boolean
   /**
    * 这一台编辑器是不是「某一次露面的岛」：是则值为**露面宿主块 id**。
    *
@@ -925,7 +925,7 @@ export class BlockEditor {
   /** 这一份装载里要不要展开露面块的身体（默认 true；深度 1 镜像岛传 false） */
   readonly embedBodiesAllowed: boolean
   /** 这一台编辑器是不是自动镜像岛（只用于把 depth=0 页根行画成单行内联形态） */
-  readonly autoMirrorPageRoot: boolean
+  readonly autoMirrorAliasRoot: boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1233,7 +1233,7 @@ export class BlockEditor {
     this.onGroupToggle = o.onGroupToggle
     this.embeds = new EmbedBodies(this, o.embedBodies !== false)
     this.embedBodiesAllowed = o.embedBodies !== false
-    this.autoMirrorPageRoot = o.autoMirrorPageRoot === true
+    this.autoMirrorAliasRoot = o.autoMirrorAliasRoot === true
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId

@@ -9,11 +9,14 @@
  *     「正在同步编辑 N 处」（真实计数；未知时仅提示「正在同步编辑原页」）。
  */
 import {
-  isAutoMirrorPageRoot,
+  detectTrigger,
+  isAutoMirrorAliasRoot,
   mirrorSyncEditCount,
   mirrorTailPasteText,
   mirrorTitleLeaf,
+  tagIdsOf,
   type Block,
+  type TriggerHit,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
@@ -41,6 +44,16 @@ export interface MirrorTitleDeps {
   onActivateEditor?: () => void
   /** 点入标题时收掉开着的一次性菜单 */
   dismissMenus?: () => void
+  /** 打开/刷新共享的 `#` 触发选择器（别名只选标签写源，不弹 `@`/富文本） */
+  openTrigger?: (req: {
+    ch: '#'
+    anchor: DOMRect
+    query: string
+    instanceOnly: boolean
+    restore: () => void
+  }) => void
+  /** 清掉标题打开的触发选择器 */
+  closeTrigger?: () => void
 }
 
 export interface MirrorTitleHandle {
@@ -93,6 +106,17 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   let badgeRaf: number | null = null
   let lastBadgePos: string | null = null
   let lastSyncedLeaf = ''
+  /** 标题里正在敲的触发串（临时；绝不写进别名） */
+  let titleTrigger: {
+    ch: '#'
+    from: number
+    to: number
+    query: string
+    instanceOnly: boolean
+  } | null = null
+  let lastCaretOffset: number | null = null
+  /** 行重画/重新挂载期间：标题被 DOM 摘下来不算用户失焦，不提交也不清焦点意图 */
+  let reattaching = false
   let boundRow: HTMLElement | null = null
   let resizeObserver: ResizeObserver | null = null
   let disposed = false
@@ -133,6 +157,183 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     range.collapse(false)
     sel.removeAllRanges()
     sel.addRange(range)
+  }
+
+  const caretOffset = (): number | null => {
+    const sel = document.getSelection()
+    if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return null
+    const r = sel.getRangeAt(0)
+    if (!title.contains(r.startContainer)) return null
+    const pre = document.createRange()
+    pre.selectNodeContents(title)
+    pre.setEnd(r.startContainer, r.startOffset)
+    return pre.toString().length
+  }
+
+  const setCaretOffset = (offset: number): void => {
+    const sel = document.getSelection()
+    if (!sel) return
+    const range = document.createRange()
+    const node = title.firstChild
+    if (node && node.nodeType === Node.TEXT_NODE) {
+      const len = (node as Text).length
+      range.setStart(node, Math.max(0, Math.min(offset, len)))
+      range.collapse(true)
+    } else {
+      range.selectNodeContents(title)
+      range.collapse(offset <= 0)
+    }
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+
+  const selectTitleAll = (): void => {
+    const sel = document.getSelection()
+    if (!sel) return
+    const range = document.createRange()
+    range.selectNodeContents(title)
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+
+  const anchorRect = (): DOMRect => {
+    const sel = document.getSelection()
+    if (sel && sel.rangeCount > 0 && title.contains(sel.getRangeAt(0).startContainer)) {
+      const r = sel.getRangeAt(0).getBoundingClientRect()
+      if (r.width > 0 || r.height > 0 || r.top > 0 || r.left > 0) return r
+    }
+    const r = title.getBoundingClientRect()
+    if (r.width > 0 || r.height > 0) return r
+    return targetRow()?.getBoundingClientRect() ?? new DOMRect(0, 0, 0, 0)
+  }
+
+  const detectTitleTrigger = (): (Omit<TriggerHit, 'ch'> & { ch: '#'; caret: number }) | null => {
+    if (composing) return null
+    const sel = document.getSelection()
+    if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return null
+    const r = sel.getRangeAt(0)
+    if (!title.contains(r.startContainer)) return null
+    const pre = document.createRange()
+    pre.selectNodeContents(title)
+    pre.setEnd(r.startContainer, r.startOffset)
+    const before = pre.toString()
+    const hit = detectTrigger(before, { composing })
+    // 别名模式只认 `#`；`@`/`/` 不弹浮层（`##` 在调用侧按字面量处理）
+    if (!hit || hit.ch !== '#') return null
+    return { ...hit, ch: '#', caret: before.length }
+  }
+
+  const stripActiveTrigger = (): { text: string; caret: number } | null => {
+    const st = titleTrigger
+    titleTrigger = null
+    if (!st) return null
+    const full = title.textContent ?? ''
+    const selCaret = caretOffset()
+    const end = selCaret !== null && selCaret >= st.from ? Math.max(st.to, selCaret) : st.to
+    const text = full.slice(0, st.from) + full.slice(end)
+    const caret = Math.min(st.from, text.length)
+    if (full !== text) title.textContent = text
+    return { text, caret }
+  }
+
+  const restoreTitleTrigger = (): void => {
+    const res = stripActiveTrigger()
+    if (!res) return
+    if (titleWanted || titleFocused) {
+      title.focus({ preventScroll: true })
+      setCaretOffset(res.caret)
+    }
+    syncVisualState()
+  }
+
+  /** 触发语法自然结束（标点/`@` 字面量/光标移走）：只摘触发串，保留后面的合法字符与光标 */
+  const endTriggerKeepingTail = (): void => {
+    const st = titleTrigger
+    titleTrigger = null
+    if (!st) {
+      deps.closeTrigger?.()
+      return
+    }
+    const full = title.textContent ?? ''
+    const caret = caretOffset()
+    const start = Math.min(st.from, full.length)
+    const end = Math.min(st.to, full.length)
+    const text = full.slice(0, start) + full.slice(end)
+    const nextCaret = caret === null ? start : caret >= end ? caret - (end - start) : Math.min(caret, text.length)
+    deps.closeTrigger?.()
+    if (full !== text) title.textContent = text
+    if (titleWanted || titleFocused) {
+      title.focus({ preventScroll: true })
+      setCaretOffset(Math.max(0, Math.min(nextCaret, text.length)))
+    }
+    syncVisualState()
+  }
+
+  const syncTitleTrigger = (): void => {
+    const open = deps.openTrigger
+    if (disposed || !open) return
+    if (composing) return
+    if (!titleFocused && document.activeElement !== title) {
+      if (titleTrigger) endTriggerKeepingTail()
+      return
+    }
+    const hit = detectTitleTrigger()
+    if (!hit) {
+      if (titleTrigger) endTriggerKeepingTail()
+      return
+    }
+    // `##` 在别名里是普通字面量：关掉旧触发面，保留已敲的 `##`
+    if (hit.instanceOnly === true) {
+      if (titleTrigger) {
+        titleTrigger = null
+        deps.closeTrigger?.()
+      }
+      return
+    }
+    const st0 = titleTrigger
+    const hitTo = hit.caret
+    if (st0 && (st0.ch !== hit.ch || st0.from !== hit.from)) {
+      const oldBeforeNew = st0.to <= hit.from
+      const newBeforeOld = hitTo <= st0.from
+      if (oldBeforeNew || newBeforeOld) {
+        const full = title.textContent ?? ''
+        const start = Math.min(st0.from, st0.to)
+        const end = Math.max(st0.from, st0.to)
+        const cutEnd = Math.min(end, full.length)
+        const cutStart = Math.min(start, cutEnd)
+        const removed = cutEnd - cutStart
+        const nextFull = full.slice(0, cutStart) + full.slice(cutEnd)
+        const nextCaret = hit.caret >= cutEnd ? hit.caret - removed : hit.caret
+        titleTrigger = null
+        deps.closeTrigger?.()
+        if ((title.textContent ?? '') !== nextFull) title.textContent = nextFull
+        if (titleWanted || titleFocused) {
+          title.focus({ preventScroll: true })
+          setCaretOffset(Math.max(0, Math.min(nextCaret, nextFull.length)))
+        }
+        return syncTitleTrigger()
+      }
+    }
+    if (st0 && st0.ch === hit.ch && st0.from === hit.from) {
+      st0.to = hitTo
+      st0.query = hit.query
+      st0.instanceOnly = false
+    } else {
+      titleTrigger = {
+        ch: hit.ch,
+        from: hit.from,
+        to: hitTo,
+        query: hit.query,
+        instanceOnly: false,
+      }
+    }
+    open({
+      ch: hit.ch,
+      anchor: anchorRect(),
+      query: hit.query,
+      instanceOnly: false,
+      restore: restoreTitleTrigger,
+    })
   }
 
   const isCaretAtEnd = (): boolean => {
@@ -312,7 +513,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   const ensureAttached = (): boolean => {
     if (disposed) return false
     const target = deps.getTarget()
-    if (!isAutoMirrorPageRoot(target)) {
+    if (!isAutoMirrorAliasRoot(target)) {
       bindRow(null)
       titleSlot.remove()
       hugRing.remove()
@@ -326,8 +527,13 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     const before = rowTags(row) ?? rowTail(row)
     const hadFocus = titleWanted || document.activeElement === title
     if (titleSlot.parentElement !== flow || (before && titleSlot.nextSibling !== before)) {
-      if (before) flow.insertBefore(titleSlot, before)
-      else flow.appendChild(titleSlot)
+      reattaching = true
+      try {
+        if (before) flow.insertBefore(titleSlot, before)
+        else flow.appendChild(titleSlot)
+      } finally {
+        reattaching = false
+      }
     }
     if (hugRing.parentElement !== row) row.appendChild(hugRing)
     if (badge.parentElement !== row) row.appendChild(badge)
@@ -335,7 +541,8 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     syncTitleText()
     if (hadFocus && document.activeElement !== title) {
       title.focus({ preventScroll: true })
-      putCaretAtEnd()
+      if (lastCaretOffset !== null) setCaretOffset(lastCaretOffset)
+      else putCaretAtEnd()
     }
     syncVisualState()
     return true
@@ -343,6 +550,10 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
 
   const commitRename = (): void => {
     if (composing || cancelling) return
+    if (titleTrigger) {
+      stripActiveTrigger()
+      deps.closeTrigger?.()
+    }
     const nextLeaf = (title.textContent ?? '').replace(/\r?\n/g, ' ').trim()
     const accepted = deps.renameTarget(deps.hostId, deps.targetId, nextLeaf)
     if (!accepted) syncTitleText(true)
@@ -372,10 +583,16 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     title.addEventListener(type, (e) => {
       e.stopPropagation()
       syncBadgePos()
+      if (titleTrigger && titleFocused) syncTitleTrigger()
     })
   }
   const onSelectionChange = (): void => {
     syncBadgePos()
+    if (titleFocused) {
+      const off = caretOffset()
+      if (off !== null) lastCaretOffset = off
+      if (titleTrigger && !composing) syncTitleTrigger()
+    }
   }
   document.addEventListener('selectionchange', onSelectionChange)
 
@@ -398,7 +615,11 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   })
 
   title.addEventListener('blur', () => {
-    if (!title.isConnected) return
+    if (!title.isConnected || reattaching) return
+    if (titleTrigger) {
+      stripActiveTrigger()
+      deps.closeTrigger?.()
+    }
     const wasFocused = titleFocused
     titleFocused = false
     titleWanted = false
@@ -426,6 +647,19 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     e.stopPropagation()
     if (e.isComposing || composing) return
+    // 别名不接富文本格式快捷键（保持纯文本；Ctrl/Cmd+B/I/U/E/` 不落标记）
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase()
+      if (['b', 'i', 'u', 'e', '`'].includes(k)) {
+        e.preventDefault()
+        return
+      }
+      if (k === 'a' && !e.shiftKey) {
+        e.preventDefault()
+        selectTitleAll()
+        return
+      }
+    }
     const ed = deps.getEditor()
     if (ed && ed.tagNav.current()?.blockId === deps.targetId) {
       const handled = ed.tagNav.handleExternalKey(e, {
@@ -461,6 +695,11 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     if (e.key === 'Escape') {
       e.preventDefault()
+      if (titleTrigger) {
+        deps.closeTrigger?.()
+        if (titleTrigger) restoreTitleTrigger()
+        return
+      }
       cancelling = true
       titleWanted = false
       titleFocused = false
@@ -473,6 +712,11 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     if (e.key === 'Enter') {
       e.preventDefault()
+      if (titleTrigger) {
+        deps.closeTrigger?.()
+        if (titleTrigger) restoreTitleTrigger()
+        return
+      }
       titleWanted = false
       titleFocused = false
       hideBadge()
@@ -482,7 +726,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       return
     }
     if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      if (isCaretAtEnd()) {
+      if (!titleTrigger && isCaretAtEnd()) {
         e.preventDefault()
         if (ed && ed.tagNav.enterEdge(deps.targetId, 'first')) {
           deps.onActivateEditor?.()
@@ -504,7 +748,9 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     const ev = e as InputEvent
     if (ev.inputType === 'insertParagraph' || ev.inputType === 'insertLineBreak') {
       e.preventDefault()
+      return
     }
+    if (ev.inputType.startsWith('format')) e.preventDefault()
   })
 
   title.addEventListener('compositionstart', (e) => {
@@ -524,6 +770,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     composing = false
     showBadgeBriefly()
     syncVisualState()
+    syncTitleTrigger()
   })
 
   title.addEventListener('input', (e) => {
@@ -531,6 +778,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     if (composing) return
     showBadgeBriefly()
     syncVisualState()
+    syncTitleTrigger()
   })
 
   title.addEventListener('paste', (e) => {
@@ -555,6 +803,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     showBadgeBriefly()
     syncVisualState()
+    syncTitleTrigger()
   })
 
   const mo =
@@ -574,10 +823,27 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   mo?.observe(deps.islandRoot, { childList: true, subtree: true })
 
   // 撤销/外部改名时 EditableBlock 可能因焦点在尾格/岛内而暂缓重装；这里直接跟着 store
-  // 刷新页名叶子（正在输入/组合期仍不打断）。
+  // 刷新页名叶子（正在输入/组合期仍不打断），并在标签归属变化时原地重画根行让 chip 立即显示。
+  const tagsKeyOf = (b: Block | undefined): string => (b ? tagIdsOf(b).join(',') : '')
+  let lastTagsKey = tagsKeyOf(deps.getTarget())
   const store = deps.getEditor()?.store
   const offStore = store?.subscribe((_source, ids) => {
     if (ids && ids.length > 0 && !ids.includes(deps.targetId)) return
+    const nextTagsKey = tagsKeyOf(deps.getTarget())
+    if (nextTagsKey !== lastTagsKey) {
+      lastTagsKey = nextTagsKey
+      const ed = deps.getEditor()
+      if (ed?.blockEl(deps.targetId)) {
+        reattaching = true
+        try {
+          ed.renderBlock(deps.targetId)
+        } finally {
+          reattaching = false
+        }
+        ensureAttached()
+        return
+      }
+    }
     syncTitleText()
     syncVisualState()
   })
@@ -586,7 +852,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
 
   return {
     focusEnd,
-    hasTitle: () => title.isConnected && isAutoMirrorPageRoot(deps.getTarget()),
+    hasTitle: () => title.isConnected && isAutoMirrorAliasRoot(deps.getTarget()),
     setTailFocused: (focused: boolean) => {
       tailFocused = focused
       syncVisualState()

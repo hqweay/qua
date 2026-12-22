@@ -33,9 +33,10 @@ import {
   hasLiveChildren,
   inheritedMirrorFolded,
   isAutoMirrorBlock,
-  isAutoMirrorPageRoot,
+  isAutoMirrorAliasRoot,
   isDeleted,
   mirrorSubtreeIds,
+  plainLen,
   resolveEmbed,
   type Block,
   type BlockStore,
@@ -55,6 +56,8 @@ import { mountMirrorTitle } from './mirror-title.ts'
 const mirrorTailFocusers = new WeakMap<HTMLElement, () => void>()
 /** 宿主身体容器 → 进入首格句柄（与尾格对称） */
 const mirrorHeadFocusers = new WeakMap<HTMLElement, () => void>()
+/** 宿主身体容器 → 进入源块真实编辑器的句柄（普通块镜像 Enter/点击走这里） */
+const mirrorSourceFocusers = new WeakMap<HTMLElement, () => boolean>()
 
 /** 缓存根（`.blk-embed-holder`）跨行重画搬家，外壳 `.blk-embed-body` 每次重建 ⇒ 焦点表按缓存根记 */
 function mirrorHolderIn(hostEl: HTMLElement | null): HTMLElement | null {
@@ -86,6 +89,13 @@ export function focusMirrorHeadIn(hostEl: HTMLElement | null): boolean {
   return true
 }
 
+export function focusMirrorSourceIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const focus = holder ? mirrorSourceFocusers.get(holder) : undefined
+  if (!focus) return false
+  return focus()
+}
+
 export interface EmbedBodyDeps {
   store: BlockStore
   /** 命令层的事务入口（撤销条目与重画归装配层） */
@@ -107,18 +117,20 @@ export interface EmbedBodyDeps {
   enterMirrorHostChild?: (hostId: string) => boolean
   /** 宿主行所在的外层编辑器（可选；自动镜像首格导航与选中态归它） */
   getEditor?: () => BlockEditor | null
-  /** 自动镜像页根行原位改名：安全写源主别名叶子（保留层级、唯一性校验、撤销） */
+  /** 自动镜像别名根行原位改名：安全写源主别名叶子（保留层级、唯一性校验、撤销） */
   renameMirrorTarget?: (hostId: string, targetId: string, nextLeaf: string) => boolean
-  /** 镜像尾部 `#` 标签选择：写源块 `_tags`，取消不写任何内容；`restore` 关菜单后还焦点给尾部 */
-  openMirrorHash?: (req: {
+  /** 镜像标题/尾部触发选择：与正文共用 `#`/`##` 触发、查询、键盘与取消；`restore` 关菜单后归还输入面 */
+  openMirrorTrigger?: (req: {
     hostId: string
     targetId: string
+    ch: '#'
     anchor: DOMRect
     query: string
     instanceOnly: boolean
+    surface: 'tail' | 'title'
     restore: () => void
   }) => void
-  closeMirrorHash?: () => void
+  closeMirrorTrigger?: () => void
   /** 点入镜像尾部/空白时先关掉开着的一次性菜单（岛内 mousedown 在捕获层被截，不能等 document 冒泡关） */
   dismissMenus?: () => void
   /**
@@ -250,7 +262,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     ed.loadPage({ roots: [target], folded })
   }
   const auto = isAutoMirrorBlock(host)
-  const autoPage = auto && isAutoMirrorPageRoot(target)
+  const autoPage = auto && isAutoMirrorAliasRoot(target)
   island = new EditableBlock({
     host: hostEl,
     store: deps.store,
@@ -261,7 +273,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     embedHostId: host.id,
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
-    ...(autoPage ? { autoMirrorPageRoot: true } : {}),
+    ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',
     load,
@@ -279,7 +291,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   let hugHandle: MirrorHugRingHandle | null = null
   const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
   const tailHandle =
-    auto && deps.appendMirrorTail && deps.openMirrorHash
+    auto && deps.appendMirrorTail && deps.openMirrorTrigger
       ? mountMirrorTail({
           hostId: host.id,
           targetId: target.id,
@@ -288,8 +300,15 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           getTarget: () => deps.store.find(target.id),
           appendTail: deps.appendMirrorTail,
           enterHostChild: deps.enterMirrorHostChild ? () => deps.enterMirrorHostChild!(host.id) : undefined,
-          openHash: deps.openMirrorHash,
-          closeHash: deps.closeMirrorHash ?? (() => {}),
+          openHash: (req) =>
+            deps.openMirrorTrigger!({
+              ...req,
+              hostId: host.id,
+              targetId: target.id,
+              ch: '#',
+              surface: 'tail',
+            }),
+          closeHash: deps.closeMirrorTrigger ?? (() => {}),
           dismissMenus: deps.dismissMenus,
           focusTitleEnd: () => {
             if (!titleHandle?.hasTitle()) return false
@@ -340,6 +359,16 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       getEditor: () => island?.ed ?? null,
       getTarget: () => deps.store.find(target.id),
       renameTarget: deps.renameMirrorTarget,
+      openTrigger: deps.openMirrorTrigger
+        ? (req) =>
+            deps.openMirrorTrigger!({
+              ...req,
+              hostId: host.id,
+              targetId: target.id,
+              surface: 'title',
+            })
+        : undefined,
+      closeTrigger: deps.closeMirrorTrigger,
       onEnterTail: () => {
         tailHandle?.focus()
       },
@@ -360,11 +389,22 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   const focusHead = (): void => {
     headHandle?.focus()
   }
+  const focusSource = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    const targetBlock = deps.store.find(target.id)
+    if (!targetBlock) return false
+    ed.focusSelf({ preventScroll: true })
+    ed.focusAt(target.id, plainLen(targetBlock.content))
+    return true
+  }
   if (tailHandle) mirrorTailFocusers.set(into, focusTail)
   if (headHandle) mirrorHeadFocusers.set(into, focusHead)
+  mirrorSourceFocusers.set(into, focusSource)
   return () => {
     if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
     if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
+    if (mirrorSourceFocusers.get(into) === focusSource) mirrorSourceFocusers.delete(into)
     titleHandle?.dispose()
     hugHandle?.dispose()
     headHandle?.dispose()

@@ -42,7 +42,7 @@ import {
   resolveEmbed,
   isEmbedBlock,
   autoMirrorRef,
-  isAutoMirrorPageRoot,
+  isAutoMirrorAliasRoot,
   isDeleted,
   walkForest,
   type Block,
@@ -211,7 +211,7 @@ export class RenderOps {
         const target = find(auto.block)
         // 活跃镜像宿主行的 .tx 为空，标题由岛内 .mirror-title 自行订阅刷新；
         // 不把目标名编进 key：否则目标改名会触发整行替换、拆掉正在编辑/持有的镜像岛
-        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}:${isAutoMirrorPageRoot(target) ? 1 : 0}`)
+        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}:${isAutoMirrorAliasRoot(target) ? 1 : 0}`)
       }
     }
     const cite = citeChipOf(block, this.ed.store.index)
@@ -255,7 +255,7 @@ export class RenderOps {
       this.quoteTails.has(id) ? 1 : 0,
       this.tailRows.has(id) ? 1 : 0,
       this.isSubjectRoot(r) ? 1 : 0,
-      this.ed.autoMirrorPageRoot && r.depth === 0 && isAutoMirrorPageRoot(r.block) ? 1 : 0,
+      this.ed.autoMirrorAliasRoot && r.depth === 0 && isAutoMirrorAliasRoot(r.block) ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
       contextBack ? 1 : 0,
@@ -1995,7 +1995,7 @@ export class RenderOps {
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
         autoMirror: this.ed.embedBodiesAllowed,
-        autoMirrorPageRoot: this.ed.autoMirrorPageRoot && r.depth === 0 && isAutoMirrorPageRoot(r.block),
+        autoMirrorAliasRoot: this.ed.autoMirrorAliasRoot && r.depth === 0 && isAutoMirrorAliasRoot(r.block),
         ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
       codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),
