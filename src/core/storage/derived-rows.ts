@@ -235,9 +235,16 @@ function derive(forest: readonly Block[], wanted: ReadonlySet<string> | null, op
   const propKinds = collectPropKinds(forest)
   const tagClass = collectTagClassIds(forest)
   const annoHosts = new Map<string, { hostId: string }>()
-  walkForest(forest, (b) => {
-    for (const a of b.annos ?? []) annoHosts.set(a.id, { hostId: b.id })
-  })
+  const byId = new Map<string, Block>()
+  walkForest(
+    forest,
+    (b) => {
+      byId.set(b.id, b)
+      for (const a of b.annos ?? []) annoHosts.set(a.id, { hostId: b.id })
+    },
+    { includeDeleted: true },
+  )
+  const find = (id: string): Block | undefined => byId.get(id)
 
   const relations: BlockRelationRow[] = []
   const dateRefs: BlockDateRefRow[] = []
@@ -251,7 +258,7 @@ function derive(forest: readonly Block[], wanted: ReadonlySet<string> | null, op
       seenDate.add(key)
       dateRefs.push({ from_id: ref.from, date: ref.date })
     }
-    for (const e of relationEdgesOfBlock(b, propKinds, tagClass, annoHosts)) {
+    for (const e of relationEdgesOfBlock(b, propKinds, tagClass, annoHosts, find)) {
       /**
        * 去重键只有 `(from,to,kind)`：同一源到同一目标的多条边（同一块里引用两次、
        * 多个 anno 区间指向同一段）在「谁指向谁」这个问题下是一件事。

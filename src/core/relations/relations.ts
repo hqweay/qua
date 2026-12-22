@@ -14,7 +14,7 @@ import { hasList, isPropDefBlock, type Block } from '../model/model.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import { propKindOf, type PropKind } from '../props/props.ts'
-import { readEmbed } from '../views/embed.ts'
+import { canonicalEmbedRef, readEmbed } from '../views/embed.ts'
 import { parentIdsOf } from './hierarchy.ts'
 import { annotatesPairsOf } from './annotates.ts'
 import { citeTargetOf } from './cite.ts'
@@ -107,6 +107,7 @@ export function relationEdgesOfBlock(
   propKinds: ReadonlyMap<string, PropKind>,
   tagClass: ReadonlySet<string>,
   annoHosts?: ReadonlyMap<string, { hostId: string }>,
+  find?: (id: string) => Block | undefined,
 ): RelationEdge[] {
   const out: RelationEdge[] = []
   const inline = new Map<string, number>()
@@ -132,7 +133,11 @@ export function relationEdgesOfBlock(
   }
 
   const embed = readEmbed(block)
-  if (embed) out.push({ from: block.id, to: embed.block, kind: 'embed', view: embed.view })
+  if (embed) {
+    // 露面是一条指向源的边：镜像的镜像收到最终源，与显示/菜单/预取同一份解析
+    const resolved = find ? canonicalEmbedRef(embed, find) : embed
+    out.push({ from: block.id, to: resolved.block, kind: 'embed', view: resolved.view })
+  }
 
   for (const parentId of parentIdsOf(block)) out.push({ from: block.id, to: parentId, kind: 'belongsTo' })
 
@@ -176,9 +181,12 @@ export function relationEdgesOfForest(forest: readonly Block[]): {
 } {
   const propKinds = collectPropKinds(forest)
   const tagClass = collectTagClassIds(forest)
+  const byId = new Map<string, Block>()
+  walkForest(forest, (b) => { byId.set(b.id, b) }, { includeDeleted: true })
+  const find = (id: string): Block | undefined => byId.get(id)
   const edges: RelationEdge[] = []
   walkForest(forest, (b) => {
-    edges.push(...relationEdgesOfBlock(b, propKinds, tagClass))
+    edges.push(...relationEdgesOfBlock(b, propKinds, tagClass, undefined, find))
   })
   return { edges, propKinds }
 }

@@ -12,6 +12,7 @@
  * ⚠️ 本文件零 DOM、零持久化：它只吃森林，所以能直接单测。
  */
 import { aliasesOf, ALIASES_PROP, hasList, isAutomationBlock, isDeleted, isPropDefBlock, LISTS_PROP, type Block } from '../model/model.ts'
+import { EMBED_PROP, readEmbed } from '../views/embed.ts'
 import type { AssetKind } from './assets.ts'
 import type { Anno } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
@@ -91,6 +92,15 @@ export interface Index {
   relations: Map<string, RelationEdge[]>
   /** 出向关系：sourceId → 它发出的边（同一条 `RelationEdge` 对象，用于增量重算） */
   outgoing: Map<string, RelationEdge[]>
+  /**
+   * 露面指针的直连两张表：`embedHosts` 是宿主 → 它 `_embed.block` 指向的那一格，
+   * `embedDeps` 是那一格 → 指向它的宿主集合。
+   *
+   * 露面链是一条派生输入：某一格的露面状态/指针变了，指向它的宿主（以及宿主的宿主）
+   * 的关系边可能跟着改。增量要用这张反查把受影响者收齐，与全量 `rebuild` 同一口径。
+   */
+  embedHosts: Map<string, string>
+  embedDeps: Map<string, Set<string>>
   /**
    * **关系表被整体重算的次数**（只增）。普通单块重算不推 —— 这一格回答
    * 「这次变化是否可能改到了任意一个块的入向引用」，消费者据此决定
@@ -219,6 +229,8 @@ function emptyIndex(): Index {
     blocks: new Map(),
     relations: new Map(),
     outgoing: new Map(),
+    embedHosts: new Map(),
+    embedDeps: new Map(),
     relationsResetRevision: 0,
     propKinds: new Map(),
     tagClassIds: new Set(),
@@ -260,6 +272,8 @@ export function cloneIndex(index: Index, blocksById: ReadonlyMap<string, Block>)
   for (const [id, edges] of index.relations) relations.set(id, edges.slice())
   const outgoing = new Map<string, RelationEdge[]>()
   for (const [id, edges] of index.outgoing) outgoing.set(id, edges.slice())
+  const embedDeps = new Map<string, Set<string>>()
+  for (const [id, hosts] of index.embedDeps) embedDeps.set(id, new Set(hosts))
   const annos = new Map<string, { hostId: string; anno: Anno }>()
   for (const [id, rec] of index.annos) {
     const host = all.get(rec.hostId) ?? blocks.get(rec.hostId)
@@ -269,6 +283,8 @@ export function cloneIndex(index: Index, blocksById: ReadonlyMap<string, Block>)
     blocks,
     relations,
     outgoing,
+    embedHosts: new Map(index.embedHosts),
+    embedDeps,
     relationsResetRevision: index.relationsResetRevision,
     propKinds: new Map(index.propKinds),
     tagClassIds: new Set(index.tagClassIds),
@@ -316,6 +332,8 @@ export function rebuild(forest: readonly Block[]): Index {
   for (const b of forest) indexSubtree(idx, b, b.id, null)
   // 顶层 rank：`indexSubtree` 只记子孙（根的位置取决于它父级的邻居，它没有）。
   for (let i = 0; i < forest.length; i++) idx.order.set(forest[i]!.id, (i + 1) * ORDER_STEP)
+  // 露面链的解析要等全表就位再收一次（目标可能排在前一棵顶层树里）
+  for (const hostId of [...idx.embedHosts.keys()]) refreshRelations(idx, hostId)
   // 日期表：先序第一个赢（与 `journalDays` 同一条）；不在 `indexSubtree` 里逐块打点
   rebuildJournalMap(idx, forest)
 
@@ -337,7 +355,12 @@ export function indexInsertedSubtrees(
   if (entries.length === 0) return
   const orderTouched = new Map<string | null, Set<string>>()
   let journalsDirty = false
+  const touched: string[] = []
+  const touchedParents = new Set<string>()
   for (const { block, parent } of entries) {
+    const prevParent = index.parentOf.get(block.id)
+    if (prevParent) touchedParents.add(prevParent)
+    if (parent !== null) touchedParents.add(parent)
     const rootId = parent === null ? block.id : (index.rootOf.get(parent) ?? block.id)
     /**
      * 已经索引过的块只可能是**换位置**（先当根装进来、后来父也装进来）：与
@@ -349,13 +372,15 @@ export function indexInsertedSubtrees(
       index.parentOfAll.set(block.id, parent)
       reindexSubtreeRoot(index, block, rootId)
     } else {
-      indexSubtree(index, block, rootId, parent)
+      touched.push(...indexSubtree(index, block, rootId, parent))
       if (invalidateForSubtree(index, block)) journalsDirty = true
     }
     markOrderTouched(orderTouched, parent, block.id)
   }
   flushOrder(index, orderTouched, forest)
   if (journalsDirty) rebuildJournalMap(index, forest)
+  for (const id of touched) refreshEmbedDependents(index, id)
+  for (const id of touchedParents) refreshEmbedDependents(index, id)
 }
 
 /* ------------------------------------------------------------ 派生缓存 */
@@ -459,12 +484,40 @@ function removeOutgoing(idx: Index, source: string): void {
   idx.outgoing.delete(source)
 }
 
+function findIndexBlock(index: Index, id: string): Block | undefined {
+  return index.blocks.get(id) ?? index.all.get(id)
+}
+
+/** 把宿主 → 它 `_embed.block` 这一格同步进两张直连表（`undefined` ＝ 摘掉） */
+function syncEmbedHost(index: Index, blockId: string, targetId: string | undefined): void {
+  const prev = index.embedHosts.get(blockId)
+  if (prev === targetId) return
+  if (prev !== undefined) {
+    const hosts = index.embedDeps.get(prev)
+    if (hosts) {
+      hosts.delete(blockId)
+      if (hosts.size === 0) index.embedDeps.delete(prev)
+    }
+    index.embedHosts.delete(blockId)
+  }
+  if (targetId !== undefined) {
+    index.embedHosts.set(blockId, targetId)
+    let hosts = index.embedDeps.get(targetId)
+    if (!hosts) {
+      hosts = new Set()
+      index.embedDeps.set(targetId, hosts)
+    }
+    hosts.add(blockId)
+  }
+}
+
 /** 重算一个块的全部出向关系（内容或任一关系型属性变了都走这里） */
 function refreshRelations(idx: Index, blockId: string): void {
   const live = idx.blocks.get(blockId)
   if (!live) return
   removeOutgoing(idx, blockId)
-  for (const e of relationEdgesOfBlock(live, idx.propKinds, idx.tagClassIds, idx.annos)) addEdge(idx, e)
+  const find = (id: string): Block | undefined => findIndexBlock(idx, id)
+  for (const e of relationEdgesOfBlock(live, idx.propKinds, idx.tagClassIds, idx.annos, find)) addEdge(idx, e)
 }
 
 /**
@@ -475,8 +528,29 @@ function refreshAllRelations(idx: Index): void {
   idx.relationsResetRevision++
   idx.relations.clear()
   idx.outgoing.clear()
+  const find = (id: string): Block | undefined => findIndexBlock(idx, id)
   for (const b of idx.blocks.values()) {
-    for (const e of relationEdgesOfBlock(b, idx.propKinds, idx.tagClassIds, idx.annos)) addEdge(idx, e)
+    for (const e of relationEdgesOfBlock(b, idx.propKinds, idx.tagClassIds, idx.annos, find)) addEdge(idx, e)
+  }
+}
+
+/**
+ * 某一格的露面解析输入变了 ⇒ 重算所有经由露面链指向它的宿主的出向边（含宿主的宿主）。
+ * 露面链是「边生成函数」的输入表：不传播的话，显示收到源上、反链还停在桥块上。
+ */
+function refreshEmbedDependents(index: Index, targetId: string): void {
+  const seen = new Set<string>()
+  const queue = [targetId]
+  while (queue.length > 0) {
+    const id = queue.pop()!
+    const hosts = index.embedDeps.get(id)
+    if (!hosts) continue
+    for (const hostId of hosts) {
+      if (seen.has(hostId)) continue
+      seen.add(hostId)
+      refreshRelations(index, hostId)
+      queue.push(hostId)
+    }
   }
 }
 
@@ -676,6 +750,10 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
         } else {
           refreshRelations(index, op.block)
         }
+        if (op.name === EMBED_PROP) {
+          syncEmbedHost(index, op.block, readEmbed(index.blocks.get(op.block) ?? index.all.get(op.block))?.block)
+        }
+        refreshEmbedDependents(index, op.block)
         break
       case 'anno':
         // anno 不产生边（边只从引用 run 提取），但它自己是引用目标：按 id 维护这张反查表
@@ -718,16 +796,24 @@ function applyBlockUpsert(
   if (value.content !== undefined && known) {
     // 内容变了 ⇒ 这一块的出向边整块重算（含正文 ref run 与 `#` 提及）
     refreshRelations(index, id)
+    // 内容也能让它从普通块变成自动镜像（或反过来），指向它的露面链跟着变
+    refreshEmbedDependents(index, id)
   }
   if (value.parent === undefined) return
   const parent = value.parent
   const rootId = parent === null ? id : (index.rootOf.get(parent) ?? id)
   if (known) {
+    const wasParent = index.parentOf.get(id) ?? null
     // 挪位不改 props ⇒ 名字表/成员表都不动；`blocks` 里是活引用，也无事可做。
     // `parentOf` 只改**被移的这一块**：后代的父还是它自己，不需要重打。
     index.parentOf.set(id, parent)
     index.parentOfAll.set(id, parent)
     reindexSubtreeRoot(index, known, rootId)
+    // 换父改变两个父块的活子块数（自动镜像资格看它）
+    if (wasParent !== parent) {
+      if (wasParent !== null) refreshEmbedDependents(index, wasParent)
+      if (parent !== null) refreshEmbedDependents(index, parent)
+    }
     // rank 只属于层：被移的块换一格，子孙的 rank 不动（它们仍是各自父块里的位置）
     markOrderTouched(orderTouched, parent, id)
     return
@@ -735,6 +821,8 @@ function applyBlockUpsert(
   const block = findInForest(forest, id)
   if (!block) return
   indexSubtree(index, block, rootId, parent)
+  refreshEmbedDependents(index, id)
+  if (parent !== null) refreshEmbedDependents(index, parent)
   // 新子树：子孙的 rank 由 `indexSubtree` 记；根的 rank 取决于父级邻居，批次末尾统一放
   markOrderTouched(orderTouched, parent, id)
 }
@@ -798,6 +886,7 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
   //    默认遍历会把整棵子树跳过去——一张都摘不掉。退场的正是「这棵子树里的全部」。
   const gone = walkSubtreeIncludingDeleted(block)
   const goneSet = new Set(gone)
+  const parent = index.parentOf.get(block.id) ?? index.parentOfAll.get(block.id) ?? null
   // 退场子树里的 anno 不再是可引用目标：摘表（引用变 dangling，但 anno 的 id 不换）
   for (const [aid, rec] of index.annos) if (goneSet.has(rec.hostId)) index.annos.delete(aid)
   /**
@@ -827,6 +916,7 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
 
   for (const bid of gone) {
     index.blocks.delete(bid)
+    syncEmbedHost(index, bid, undefined)
     index.rootOf.delete(bid)
     index.parentOf.delete(bid)
   }
@@ -859,11 +949,6 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
   // 关系边：源在退场子树里的边一起摘（恢复时随子树重建）。
   // 字段定义退场 ⇒ 所有使用它的属性值都不再算关系，走一次全量重算（低频）。
   // 标签类退场 ⇒ 指向它的 `#名` 边从提及翻成引用（目标不再是标签类），同一权衡。
-  if (droppedPropKind || droppedTagClass) {
-    refreshAllRelations(index)
-  } else {
-    for (const bid of gone) removeOutgoing(index, bid)
-  }
   /**
    * **清除**才从「树上有谁」里消失；软删只是从可见表退场。
    * 这两件事共用一个函数，但条目不是同一件事 —— 混起来会让撤销找不到被软删的块
@@ -876,6 +961,16 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
       index.order.delete(bid)
     }
   }
+  if (droppedPropKind || droppedTagClass) {
+    refreshAllRelations(index)
+  } else {
+    for (const bid of gone) removeOutgoing(index, bid)
+  }
+  // 清除让指向它的露面链断在原处；恢复/删除改变父块与宿主所在子树的露面资格
+  if (purge) {
+    for (const bid of gone) refreshEmbedDependents(index, bid)
+  }
+  if (parent !== null) refreshEmbedDependents(index, parent)
   return dates.size > 0
 }
 
@@ -1018,7 +1113,7 @@ function refreshVisibility(index: Index, blockId: string, forest: readonly Block
    * 而全量重建会给出真实父。这条正是等式断言抓到的那种「哪一层都不报错」的分叉。
    */
   const rootId = parentId === null ? blockId : (index.rootOf.get(parentId) ?? blockId)
-  indexSubtree(index, block, rootId, parentId)
+  const restored = indexSubtree(index, block, rootId, parentId)
   /**
    * 恢复的子树里如果带字段定义，别处使用该字段的属性值也要重新变成关系边
    * （它们退场时 `propKinds` 被摘掉了）；带标签类同理 —— 指向它的 `#名` 边
@@ -1034,6 +1129,8 @@ function refreshVisibility(index: Index, blockId: string, forest: readonly Block
     if (hasList(b, 'tag')) hasTagClass = true
   })
   if (hasPropDef || hasTagClass) refreshAllRelations(index)
+  else for (const id of restored) refreshEmbedDependents(index, id)
+  if (parentId !== null) refreshEmbedDependents(index, parentId)
   // 名字：入场后要重新认领（被删期间它们无权认领，见 `rebuild` 的同一口径）
   refreshTagsClaim(index, blockId, forest)
   return hasJournal
@@ -1097,7 +1194,7 @@ function walkSubtreeIncludingDeleted(root: Block): string[] {
 }
 
 /** 把一棵子树写进索引（与 `rebuild` 同一口径：先序；`rootId` ＝ 它所在的顶层块） */
-function indexSubtree(index: Index, root: Block, rootId: string, parentId: string | null): void {
+function indexSubtree(index: Index, root: Block, rootId: string, parentId: string | null): string[] {
   /**
    * **两趟**：先把块/名字/定义 kind 都写进去，再收关系边。
    * 关系边要读 `propKinds`，而字段定义块可能就在这棵子树里、甚至排在使用者后面。
@@ -1108,6 +1205,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
   const visited: Block[] = []
   walkForest([root], (b, ctx) => {
     index.blocks.set(b.id, b)
+    syncEmbedHost(index, b.id, readEmbed(b)?.block)
     index.rootOf.set(b.id, rootId)
     /**
      * 根块的父不在**这棵子树里**（`ctx.parent === null`）⇒ 用调用方给的 `parentId`；
@@ -1132,9 +1230,10 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
     for (const a of b.annos ?? []) index.annos.set(a.id, { hostId: b.id, anno: a })
     visited.push(b)
   })
+  const find = (id: string): Block | undefined => findIndexBlock(index, id)
   for (const b of visited) {
     removeOutgoing(index, b.id)
-    for (const e of relationEdgesOfBlock(b, index.propKinds, index.tagClassIds, index.annos)) addEdge(index, e)
+    for (const e of relationEdgesOfBlock(b, index.propKinds, index.tagClassIds, index.annos, find)) addEdge(index, e)
   }
   /**
    * **全部块表**（含被软删的）：与可见那趟分开走。
@@ -1153,6 +1252,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
   )
   // 先序 rank：只记子孙（含软删兄弟）；根的位置取决于父级邻居，批次末尾由 `flushOrder` 放
   assignSubtreeRanks(index.order, root)
+  return visited.map((b) => b.id)
 }
 
 /* ------------------------------------------------------------ 查询 */
@@ -1174,6 +1274,10 @@ export function fingerprint(index: Index): string {
     blocks: sortedKeys(index.blocks),
     relations: edgeMap(index.relations),
     outgoing: edgeMap(index.outgoing),
+    embedHosts: [...index.embedHosts.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    embedDeps: [...index.embedDeps.entries()]
+      .map(([k, hosts]) => [k, [...hosts].sort()] as const)
+      .sort((a, b) => a[0].localeCompare(b[0])),
     propKinds: [...index.propKinds.entries()].sort((a, b) => a[0].localeCompare(b[0])),
     tagClassIds: [...index.tagClassIds].sort(),
     tags: flat(index.tags),

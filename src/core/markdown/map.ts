@@ -31,7 +31,7 @@ import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteCon
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
-import { readEmbed } from '../views/embed.ts'
+import { canonicalEmbedRef, readEmbed } from '../views/embed.ts'
 import { activeView } from '../views/view.ts'
 import { tableBlockOf } from './grid.ts'
 import { ASSET_SCHEME, isAssetHash } from '../infra/assets.ts'
@@ -669,12 +669,13 @@ export function inlineToMdast(content: Content, ctx: WriteCtx): MdInline[] {
   return finishLine(buildRuns(content, new Set(), ctx))
 }
 
-function existingLinkTarget(b: Block): string | undefined {
+function existingLinkTarget(b: Block, ctx: WriteCtx): string | undefined {
   const embed = readEmbed(b)
-  return embed?.block
+  if (!embed) return undefined
+  return ctx.find ? canonicalEmbedRef(embed, ctx.find).block : embed.block
 }
 
-function isSpecialBlock(b: Block): boolean {
+function isSpecialBlock(b: Block, ctx: WriteCtx): boolean {
   const type = blockTypeOf(b)
   return (
     type === DIVIDER_TYPE ||
@@ -688,7 +689,7 @@ function isSpecialBlock(b: Block): boolean {
     isQueryBlock(b) ||
     isAutomationBlock(b) ||
     isPropDefBlock(b) ||
-    existingLinkTarget(b) !== undefined
+    existingLinkTarget(b, ctx) !== undefined
   )
 }
 
@@ -753,7 +754,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     const quote: Blockquote = { type: 'blockquote', children }
     return [quote]
   }
-  const target = existingLinkTarget(b)
+  const target = existingLinkTarget(b, ctx)
   if (target !== undefined) {
     const source = ctx.find ? ctx.find(target) : undefined
     const name = source ? titleOf(source, ctx.find) : titleOf(b, ctx.find)
@@ -864,7 +865,7 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
       i++
       continue
     }
-    const special = isSpecialBlock(b) ? specialNodes(b, ctx) : null
+    const special = isSpecialBlock(b, ctx) ? specialNodes(b, ctx) : null
     if (special) {
       out.push(...special)
       i++
@@ -903,7 +904,7 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
     let j = i + 1
     while (j < blocks.length) {
       const next = blocks[j]!
-      if (isDeleted(next) || isSpecialBlock(next) || styleOf(next) !== style) break
+      if (isDeleted(next) || isSpecialBlock(next, ctx) || styleOf(next) !== style) break
       run.push(next)
       j++
     }

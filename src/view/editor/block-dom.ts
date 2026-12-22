@@ -44,6 +44,7 @@ import {
   isListStyle,
   isAutoMirrorBlock,
   autoMirrorRef,
+  traceEmbed,
   isDeleted,
   isMathBlock,
   isPropDefBlock,
@@ -1224,15 +1225,18 @@ export function makeBlockEl(
    */
   const find = opts.find
   const autoRef = opts.autoMirror !== false ? autoMirrorRef(b) : null
-  const autoTarget = autoRef && find ? find(autoRef.block) : undefined
+  const autoTrace = autoRef && find ? traceEmbed(b, find) : null
+  const autoTarget = autoTrace?.status === 'ok' ? autoTrace.target : undefined
   const autoActive = Boolean(
     autoRef && opts.embedBody && autoTarget && autoTarget.id !== b.id && !isDeleted(autoTarget),
   )
-  if (autoRef && !autoTarget && opts.mirrorTargetLoad) opts.mirrorTargetLoad(b.id, autoRef.block)
+  if (autoRef && autoTrace?.status === 'dangling' && opts.mirrorTargetLoad) {
+    opts.mirrorTargetLoad(b.id, autoTrace.targetId)
+  }
   const embedRes = isEmbedBlock(b)
     ? resolveEmbed(b, find ?? (() => undefined))
     : autoActive
-      ? { status: 'ok' as const, target: autoTarget!, view: autoRef!.view }
+      ? { status: 'ok' as const, target: autoTarget!, view: autoTrace!.view }
       : null
   const embedKind = embedRes ? embedBodyOf(b, find ?? (() => undefined)) : null
   const embedChrome: 'own' | 'sourceMarker' | 'island' =

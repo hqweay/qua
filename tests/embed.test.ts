@@ -16,6 +16,8 @@ import {
   FOLLOW_VIEW,
   OUTLINE_VIEW,
   bindingOfEmbed,
+  canonicalEmbedRef,
+  canonicalEmbedSourceId,
   embedBodyOf,
   isEmbedBlock,
   isViewRoot,
@@ -24,6 +26,7 @@ import {
   resolveBoundView,
   resolveEmbed,
   sourceOf,
+  traceEmbed,
   type Block,
   typeDeclOf,
 } from '../src/core/index.ts'
@@ -81,12 +84,61 @@ test('sourceOf：露面的源是**指针指向的那一块**，不是它自己',
   assert.deepEqual(sourceOf(embed('e', 'gone'), find), { kind: 'children', blockId: 'e' })
 })
 
-test('sourceOf：深度 1 构造性截断——露面指向露面时不再往下钻', () => {
+test('sourceOf：镜像的镜像是源的镜像——沿露面链追到第一个非露面块', () => {
   const inner = embed('i', 'a')
   const outer = embed('o', 'i')
-  const find = (id: string): Block | undefined => (id === 'i' ? inner : id === 'a' ? mk('a', '源') : undefined)
-  // 目标自己又是露面 ⇒ 停在 `o`（露面体里不再展开露面）
-  assert.deepEqual(sourceOf(outer, find), { kind: 'children', blockId: 'o' })
+  const a = mk('a', '源', [mk('k', '子')])
+  const find = (id: string): Block | undefined => (id === 'i' ? inner : id === 'a' ? a : undefined)
+  assert.deepEqual(sourceOf(outer, find), { kind: 'children', blockId: 'a' })
+})
+
+test('resolveEmbed：沿露面链追到最终源，看法沿链继承（外层显式优先）', () => {
+  const a = mk('a', '源', [mk('k', '子')])
+  const b = embed('b', 'a', 'v-1')
+  const c = embed('c', 'b')
+  const d = embed('d', 'b', OUTLINE_VIEW)
+  const find = (id: string): Block | undefined =>
+    id === 'a' ? a : id === 'b' ? b : id === 'c' ? c : id === 'd' ? d : undefined
+  assert.deepEqual(resolveEmbed(c, find), { status: 'ok', target: a, view: 'v-1' })
+  assert.deepEqual(resolveEmbed(d, find), { status: 'ok', target: a, view: OUTLINE_VIEW })
+  assert.deepEqual(traceEmbed(c, find).chain, ['b', 'a'])
+  assert.equal(embedBodyOf(c, find), 'view')
+})
+
+test('resolveEmbed：互指/自指不无限追——回到宿主 self，链中环 broken', () => {
+  const a = embed('a', 'b')
+  const b = embed('b', 'a')
+  const c = embed('c', 'a')
+  const find = (id: string): Block | undefined => (id === 'a' ? a : id === 'b' ? b : id === 'c' ? c : undefined)
+  assert.deepEqual(resolveEmbed(a, find), { status: 'self' })
+  assert.deepEqual(resolveEmbed(c, find), { status: 'broken' })
+  assert.deepEqual(sourceOf(c, find), { kind: 'children', blockId: 'c' })
+})
+
+test('resolveEmbed：链中间断掉是 dangling（传播源已删），不是嵌套占位', () => {
+  const b = embed('b', 'gone')
+  const c = embed('c', 'b')
+  const find = (id: string): Block | undefined => (id === 'b' ? b : id === 'c' ? c : undefined)
+  assert.deepEqual(resolveEmbed(b, find), { status: 'dangling' })
+  assert.deepEqual(resolveEmbed(c, find), { status: 'dangling' })
+})
+
+test('canonicalEmbedRef：写入口收成最终源、继承看法；断链落最终缺格、环原样退回', () => {
+  const a = mk('a', '源')
+  const b = embed('b', 'a', OUTLINE_VIEW)
+  const find = (id: string): Block | undefined => (id === 'a' ? a : id === 'b' ? b : undefined)
+  assert.deepEqual(canonicalEmbedRef({ block: 'b', view: FOLLOW_VIEW }, find), { block: 'a', view: OUTLINE_VIEW })
+  assert.deepEqual(canonicalEmbedRef({ block: 'b', view: 'v-9' }, find), { block: 'a', view: 'v-9' })
+  assert.equal(canonicalEmbedSourceId('b', find), 'a')
+
+  const dangling = embed('d', 'gone')
+  const find2 = (id: string): Block | undefined => (id === 'd' ? dangling : undefined)
+  assert.deepEqual(canonicalEmbedRef({ block: 'd', view: FOLLOW_VIEW }, find2), { block: 'gone', view: FOLLOW_VIEW })
+
+  const x = embed('x', 'y')
+  const y = embed('y', 'x')
+  const find3 = (id: string): Block | undefined => (id === 'x' ? x : id === 'y' ? y : undefined)
+  assert.deepEqual(canonicalEmbedRef({ block: 'x', view: FOLLOW_VIEW }, find3), { block: 'x', view: FOLLOW_VIEW })
 })
 
 /* ------------------------------------------------------------ 身体由谁画 */
@@ -97,6 +149,14 @@ test('sourceOf：深度 1 构造性截断——露面指向露面时不再往下
  * 这一格曾经是第二套渲染器表（镜像／大纲表格／「还没有渲染器」），而查询源的露面
  * 三条路都画不出结果 —— 结果不是 children。判据收进模型之后，这几条断言就是它的边界。
  */
+test('bindingOfEmbed：沿露面链把拥有者收到最终源并继承看法', () => {
+  const a = mk('a', '源')
+  const b = embed('b', 'a', 'v-1')
+  const c = embed('c', 'b')
+  const find = (id: string): Block | undefined => (id === 'a' ? a : id === 'b' ? b : id === 'c' ? c : undefined)
+  assert.deepEqual(bindingOfEmbed(c, find), { owner: { kind: 'block', blockId: 'a' }, view: 'v-1' })
+})
+
 test('embedBodyOf：查询源 ⇒ 投影（结果不是 children，没有树可镜像）', () => {
   const q = mk('q', '', [], { _query: { where: { any: [] } } })
   const find = (id: string): Block | undefined => (id === 'q' ? q : undefined)

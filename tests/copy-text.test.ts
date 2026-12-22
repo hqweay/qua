@@ -51,6 +51,15 @@ test('露面复制指向源 id，文本不冒充源正文', () => {
   assert.notEqual(outlineOf([host.id], find, () => undefined), '源标题')
 })
 
+test('镜像的镜像复制时也落到最终源 id', () => {
+  const src = mkBlock('源')
+  const inner = mkBlock('')
+  inner.props = { ...inner.props, [EMBED_PROP]: { block: src.id, view: '' } }
+  const outer = mkBlock('')
+  outer.props = { ...outer.props, [EMBED_PROP]: { block: inner.id, view: '' } }
+  assert.equal(copySourceIdOf(outer, findOf([src, inner, outer])), src.id)
+})
+
 test('普通块仍复制正文', () => {
   const b = mkBlock('')
   b.content = textRuns('一行字')

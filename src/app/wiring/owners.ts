@@ -37,7 +37,7 @@ import {
   type ViewOwnerRef,
   type ViewOwnerStore,
 } from '../../core/views/view-owner.ts'
-import { EMBED_PROP, canonicalViewRef } from '../../core/views/embed.ts'
+import { EMBED_PROP, canonicalEmbedSourceId, canonicalViewRef } from '../../core/views/embed.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { Prefs } from '../../core/storage/prefs.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -166,7 +166,9 @@ export function setupOwners(deps: OwnersDeps): OwnerStore {
   }
 
   const readBinding = (binding: ViewBindingRef): BindingTarget | null => {
-    if (binding.kind === 'embed') return bindingOfEmbed(deps.kb.get(binding.blockId))
+    if (binding.kind === 'embed') {
+      return bindingOfEmbed(deps.kb.get(binding.blockId), (id) => deps.kb.get(id))
+    }
     // dock 卡的「选哪张视图」本轮还没有落点（语义已对，形状后置）⇒ 诚实地没有绑定
     return null
   }
@@ -176,9 +178,10 @@ export function setupOwners(deps: OwnersDeps): OwnerStore {
       const b: Block | undefined = deps.kb.get(binding.blockId)
       const ref = canonicalViewRef(b?.props?.[EMBED_PROP])
       if (!b || !ref) return
+      const block = canonicalEmbedSourceId(ref.block, (id) => deps.kb.get(id))
       deps.run((tx) => {
         tx.patch(binding.blockId, (x) => {
-          x.props = { ...(x.props ?? {}), [EMBED_PROP]: { block: ref.block, view } }
+          x.props = { ...(x.props ?? {}), [EMBED_PROP]: { block, view } }
         })
       })
       deps.onChange()

@@ -409,8 +409,9 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
     // 多个目标各给一条跨库链接，一行一条（粘贴时每条各自成一块）
+    const find = (id: string) => app.ed.store.find(id)
     const urls = ids
-      .map((id) => copySourceIdOf(app.ed.store.find(id)))
+      .map((id) => copySourceIdOf(find(id), find))
       .filter((src) => src !== '')
     if (urls.length === 0) return false
     app.copyBlockUrl(urls)

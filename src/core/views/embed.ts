@@ -17,7 +17,7 @@
  *
  * ## 语言
  *
- * 「源」＝ 指针指向的那一块；「宿主」＝ 这一次露面的那一块（它有自己的位置）。
+ * 「源」＝ 沿露面指针追到的最终源块（镜像的镜像是源的镜像）；「宿主」＝ 这一次露面的那一块（它有自己的位置）。
  */
 import {
   DEFAULT_BLOCK_TYPE,
@@ -94,16 +94,98 @@ export type EmbedResolution =
   | { status: 'dangling' }
   | { status: 'broken' }
 
+/**
+ * 一次露面沿指针链追到底的完整结果。
+ *
+ * 露面的源不是「直接指向的那一块」，而是**沿露面指针追到的第一个非露面块**：
+ * 镜像只是同一块在别处再出现一次，所以镜像的镜像指向最原始的源，不是第二个实体。
+ * 看法沿链继承——外层自己选了就用外层的，否则跟下一环的选择（一路跟到源默认）。
+ * 环（自指/互指）与断链不造新状态：前者复用 `self`／`broken`，后者复用 `dangling`。
+ */
+export interface EmbedTrace {
+  status: EmbedResolution['status']
+  /** 链的终点：`ok` 是最终源；`dangling` 是缺的那一格；环停在出错的那一格 */
+  targetId: string
+  target: Block | null
+  /** 沿链继承后的看法选择（`''`／`'outline'`／源上的视图 id） */
+  view: string
+  /** 沿链走过的块 id（不含宿主自己） */
+  chain: readonly string[]
+}
+
+/**
+ * 沿一条露面的指针链追到第一个非露面块（纯函数，唯一一份）。
+ *
+ * 链上的每一块都只是指针，不构成新的源；走到一个没有露面身份的块才停。
+ * 环：回到宿主 ⇒ `self`；在链中间打转（不含宿主）⇒ `broken`。
+ */
+export function traceEmbedRef(
+  ref: ViewRef,
+  find: (id: string) => Block | undefined,
+  selfId = '',
+): EmbedTrace {
+  const chain: string[] = []
+  const seen = new Set<string>()
+  let blockId = ref.block
+  let view = ref.view
+  for (;;) {
+    if (selfId !== '' && blockId === selfId) {
+      return { status: 'self', targetId: blockId, target: null, view, chain }
+    }
+    if (seen.has(blockId)) {
+      return { status: 'broken', targetId: blockId, target: null, view, chain }
+    }
+    seen.add(blockId)
+    chain.push(blockId)
+    const target = find(blockId)
+    if (!target) return { status: 'dangling', targetId: blockId, target: null, view, chain }
+    const next = presentationEmbedRef(target)
+    if (!next) return { status: 'ok', targetId: target.id, target, view, chain }
+    if (view === FOLLOW_VIEW) view = next.view
+    blockId = next.block
+  }
+}
+
+export function traceEmbed(
+  host: Block,
+  find: (id: string) => Block | undefined,
+): EmbedTrace {
+  const ref = presentationEmbedRef(host)
+  if (!ref) return { status: 'broken', targetId: host.id, target: null, view: FOLLOW_VIEW, chain: [] }
+  return traceEmbedRef(ref, find, host.id)
+}
+
 export function resolveEmbed(
   host: Block,
   find: (id: string) => Block | undefined,
 ): EmbedResolution {
-  const ref = presentationEmbedRef(host)
-  if (!ref) return { status: 'broken' }
-  if (ref.block === host.id) return { status: 'self' }
-  const target = find(ref.block)
-  if (!target) return { status: 'dangling' }
-  return { status: 'ok', target, view: ref.view }
+  const tr = traceEmbed(host, find)
+  if (tr.status === 'ok' && tr.target) return { status: 'ok', target: tr.target, view: tr.view }
+  return { status: tr.status === 'ok' ? 'broken' : tr.status }
+}
+
+/**
+ * **写入口的规整**：把「指向谁 ＋ 选哪张」沿露面链收成最终源上的那一根指针。
+ *
+ * `view` 为 `''`（跟随）时继承链上第一个显式选择；外层自己选了就保留自己的。
+ * 链断（缺块）仍落到缺的那一格——那正是它的最终源；环则原样返回，交给渲染态说实话。
+ */
+export function canonicalEmbedRef(
+  ref: ViewRef,
+  find: (id: string) => Block | undefined,
+): ViewRef {
+  const tr = traceEmbedRef(ref, find)
+  if (tr.status === 'ok' || tr.status === 'dangling') return { block: tr.targetId, view: tr.view }
+  return ref
+}
+
+/** 只规整目标（保留这一次露面的看法选择不变） */
+export function canonicalEmbedSourceId(
+  blockId: string,
+  find: (id: string) => Block | undefined,
+): string {
+  const tr = traceEmbedRef({ block: blockId, view: FOLLOW_VIEW }, find)
+  return tr.status === 'ok' || tr.status === 'dangling' ? tr.targetId : blockId
 }
 
 /**

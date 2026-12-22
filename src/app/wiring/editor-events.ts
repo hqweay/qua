@@ -45,6 +45,7 @@ import {
   prop,
   readEmbed,
   autoMirrorRef,
+  traceEmbed,
   isAutoMirrorAliasRoot,
   mirrorRenamedPrimaryAlias,
   primaryAliasOf,
@@ -57,7 +58,6 @@ import {
   withMirrorFolded,
   sameFoldState,
   removableBySplice,
-  resolveEmbed,
   singleValueOf,
   todayISO,
   valueListOf,
@@ -845,10 +845,12 @@ function viewEvents(
       /**
        * **露面身体要的是目标的子树**：工作集下 `_embed` 目标常是按 id 预取进来的裸块，
        * 直接挂镜像就只剩根行。先补子树，装完重画这一行让身体按完整树重建。
+       * 镜像的镜像沿露面链追到最终源：链上每一格都按同一份解析追（缺哪格补哪格）。
        * 失败（目标读不到）不重试：否则每次重画都发一批同样的请求。
        */
-      const pointer = readEmbed(block) ?? autoMirrorRef(block)
-      const targetId = pointer?.block
+      const find = (id: string) => blocks.find(id)
+      const tr = traceEmbed(block, find)
+      const targetId = tr.status === 'ok' || tr.status === 'dangling' ? tr.targetId : undefined
       // 快照里软删的块已不在可见索引（`find` 返回 undefined）——别把它当成「还没加载」去补读
       const targetAll = targetId ? blocks.index.all.get(targetId) : undefined
       const deleted = Boolean(targetAll && isDeleted(targetAll))
@@ -1028,9 +1030,8 @@ function viewEvents(
     },
     (block) => {
       const find = (id: string) => blocks.find(id)
-      const pointer = readEmbed(block) ?? autoMirrorRef(block)
-      const target = pointer ? find(pointer.block) : undefined
-      const status = resolveEmbed(block, find).status
+      const tr = traceEmbed(block, find)
+      const target = tr.status === 'ok' && tr.target ? tr.target : undefined
       const kind = embedBodyOf(block, find)
       /**
        * **镜像的折叠态在岛里，不在这一行的 CSS 里**：折／展必须重挂身体
@@ -1040,15 +1041,16 @@ function viewEvents(
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
       const derived = readEmbed(block) ? 'e' : autoMirrorRef(block) ? 'm' : 'x'
-      const autoPage = derived === 'm' && isAutoMirrorAliasRoot(target) ? 'p' : 'n'
+      const autoPage = derived === 'm' && target !== undefined && isAutoMirrorAliasRoot(target) ? 'p' : 'n'
       return [
         block.id,
         derived,
         autoPage,
-        status,
+        tr.status,
+        tr.targetId,
         target && isDeleted(target) ? 'deleted' : '',
         kind,
-        pointer?.view ?? '',
+        tr.view,
         // 子树读全了没有：裸块挂出来的身体是「只有根行」的，装完必须换一把钥匙重建
         target ? (blocks.childrenKnown(target.id) ? 'k' : 'u') : 'm',
         mirrorFold,
@@ -1501,9 +1503,8 @@ function viewEvents(
       adoptEditor()
       const ed = active()
       const appearanceBlock = appearanceHost ? blocks.find(appearanceHost) : undefined
-      const appearanceTargetId = appearanceBlock
-        ? (readEmbed(appearanceBlock)?.block ?? autoMirrorRef(appearanceBlock)?.block ?? '')
-        : ''
+      const appearanceTrace = appearanceBlock ? traceEmbed(appearanceBlock, (id) => blocks.find(id)) : null
+      const appearanceTargetId = appearanceTrace?.status === 'ok' ? appearanceTrace.targetId : ''
       /** 右键落在宿主行本身／岛根行：删除块打的是本处宿主；更深子块仍按子块自己删 */
       const appearanceRoot = Boolean(
         appearanceHost && (blockId === appearanceHost || (appearanceTargetId !== '' && blockId === appearanceTargetId)),

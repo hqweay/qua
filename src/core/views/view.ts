@@ -16,7 +16,7 @@
  *    `ui/view-*.ts` 才决定画成表还是卡片。
  */
 import { ACTIVE_VIEW_PROP, VIEWS_PROP, isQueryBlock, type Block } from '../model/model.ts'
-import { OUTLINE_VIEW, presentationEmbedRef, readEmbed } from './embed.ts'
+import { OUTLINE_VIEW, readEmbed, resolveEmbed } from './embed.ts'
 import { t } from '../infra/msg.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import type { KbClient } from '../kb/types.ts'
@@ -761,27 +761,22 @@ export type Source =
  * **块的源优先级（唯一一份）**：
  *
  * 1. `_query` 存在 ⇒ **query**（查询块）；
- * 2. `_embed` 存在 ⇒ **目标块的源**（深度 1；目标不存在 ⇒ children 空容器）；
+ * 2. 是露面（显式 `_embed` 或正文单引用自动镜像）⇒ **沿露面链追到的第一个非露面源的源**
+ *    （链断/成环/自指 ⇒ children 空容器，由渲染层说一句实话）；
  * 3. 否则 ⇒ **children**（直接子块）。
  *
  * ⚠️ 两种「源的声明」**互斥**（`_query`／`_embed` 只能有一个，见 `sourceConflicts`）：
  *    一个块不能同时是「查询」与「露面指针」。允许并存就会出现
  *    「改了 `_query` 却发现它根本不是源」这种静默的不生效。
  *
- * ⚠️ **露面的源是它指向的那一块，不是它自己**：露面块只是指针 ＋ 一次看法选择。
+ * ⚠️ 露面链的解析只有 `resolveEmbed` 那一份；这里不另判一层「深度 1」。
+ *    身体里不再展开第二层露面是**渲染层**的构造截断（`embedBodies: false`），不是源解析的截断。
  */
 export function sourceOf(b: Block, find?: (id: string) => Block | undefined): Source {
   if (isQueryBlock(b)) return { kind: 'query', spec: (b.props?._query ?? { where: { any: [] } }) as QuerySpec }
-  const embed = presentationEmbedRef(b)
-  if (embed && embed.block !== b.id && find) {
-    const target = find(embed.block)
-    /**
-     * **深度 1 构造性截断**：目标自己又是露面时不再往下钻。
-     *
-     * 不是 visited 集合 —— 露面体里不再展开露面是**形状上的决定**
-     * （一层镜像够了，再套一层没有任何新的信息），不是防环的补丁。
-     */
-    if (target && presentationEmbedRef(target) === null) return sourceOf(target, find)
+  if (find) {
+    const res = resolveEmbed(b, find)
+    if (res.status === 'ok') return sourceOf(res.target, find)
   }
   // 露面块自己没有 `_views`（看法住在源块上），所以这一支只在「这次露面指向谁」
   // 这件事上被用到；解析不到目标 ⇒ 一片空 children（由渲染层给一句实话）。
@@ -805,17 +800,16 @@ export function sourceOf(b: Block, find?: (id: string) => Block | undefined): So
 export type EmbedBodyKind = 'mirror' | 'view'
 
 export function embedBodyOf(host: Block, find: (id: string) => Block | undefined): EmbedBodyKind {
-  const ref = presentationEmbedRef(host)
-  const target = ref ? find(ref.block) : undefined
-  // 指针坏了／源没了：身体是一句实话（不是视图），按一行算
-  if (!ref || !target) return 'mirror'
-  const src = sourceOf(target, find)
+  const res = resolveEmbed(host, find)
+  // 指针坏了／链断/成环：身体是一句实话（不是视图），按一行算
+  if (res.status !== 'ok') return 'mirror'
+  const src = sourceOf(res.target, find)
   // 强制大纲：children 源就是那棵树；query 源没有树可摊，走视图的大纲分支
-  if (ref.view === OUTLINE_VIEW) return src.kind === 'children' ? 'mirror' : 'view'
+  if (res.view === OUTLINE_VIEW) return src.kind === 'children' ? 'mirror' : 'view'
   // 指着一张命名视图 ⇒ 一定是视图
-  if (ref.view !== '') return 'view'
+  if (res.view !== '') return 'view'
   // 跟随源：源自己激活了视图 ⇒ 视图；否则看源的种类
-  return src.kind === 'children' && activeView(target) === null ? 'mirror' : 'view'
+  return src.kind === 'children' && activeView(res.target) === null ? 'mirror' : 'view'
 }
 
 /**

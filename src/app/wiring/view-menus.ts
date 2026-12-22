@@ -50,6 +50,7 @@ import {
   quickFilterAtomIsUnder,
   readEmbed,
   readViewSet,
+  resolveEmbed,
   viewChoiceOf,
   resolveRows,
   sourceOfOwner,
@@ -132,8 +133,10 @@ function openEmbedViewMenu(host: Block): void {
  */
 function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => void } | null {
   const ref = readEmbed(host)
-  const target = ref ? blocks.find(ref.block) : undefined
-  if (!ref || !target) return null
+  if (!ref) return null
+  const res = resolveEmbed(host, (id) => blocks.find(id))
+  if (res.status !== 'ok') return null
+  const target = res.target
   const data = owners.read({ kind: 'block', blockId: target.id })
   const active = data ? readViewSet(data).active : null
   const curLabel = active ? viewNameOf(active, (k) => t(`ui.view.kind.${k}`)) : t('ui.view.outline')

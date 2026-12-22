@@ -38,7 +38,7 @@ import {
   isFolded,
   mirrorSubtreeIds,
   plainLen,
-  resolveEmbed,
+  traceEmbed,
   type Block,
   type BlockStore,
   type FoldState,
@@ -189,14 +189,14 @@ export interface EmbedBodyDeps {
  */
 export function mountEmbedBody(host: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const find = (id: string): Block | undefined => deps.store.find(id)
-  const res = resolveEmbed(host, find)
-  if (res.status !== 'ok') {
-    into.dataset.embedState = res.status
-    into.appendChild(noteEl(res.status))
+  const tr = traceEmbed(host, find)
+  if (tr.status !== 'ok' || !tr.target) {
+    into.dataset.embedState = tr.status
+    into.appendChild(noteEl(tr.status === 'ok' ? 'broken' : tr.status))
     into.appendChild(removeBtn(host.id, deps))
     return () => {}
   }
-  const target = res.target
+  const target = tr.target
   if (isDeleted(target)) {
     into.dataset.embedState = 'deleted'
     const note = document.createElement('div')
@@ -216,16 +216,20 @@ export function mountEmbedBody(host: Block, into: HTMLElement, deps: EmbedBodyDe
    *
    * 指针自己的变化不需要这里管：写 `_embed` 会按块重画这一行。
    * 但**源的变化不会重画露面那一行** —— 于是「跟随源」这句承诺只在重开之后才成立。
+   * 链上的每一格都要看：镜像的镜像哪一环改了指向或看法，这一面都得跟着重挂。
    */
+  const watched = new Set([host.id, ...tr.chain])
   const off = deps.store.subscribe((_source, ids) => {
-    if (ids && ids.length > 0 && !ids.includes(target.id)) return
+    if (ids && ids.length > 0 && !ids.some((id) => watched.has(id))) return
     const now = deps.store.find(host.id)
     if (!now) return
-    const resNow = resolveEmbed(now, find)
+    const trNow = traceEmbed(now, find)
     if (
-      resNow.status !== 'ok' ||
-      resNow.target.id !== target.id ||
-      isDeleted(resNow.target) ||
+      trNow.status !== 'ok' ||
+      !trNow.target ||
+      trNow.target.id !== target.id ||
+      isDeleted(trNow.target) ||
+      trNow.view !== tr.view ||
       embedBodyOf(now, find) !== kind
     ) {
       deps.repaint(host.id)
