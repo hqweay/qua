@@ -4242,7 +4242,12 @@ export class BlockEditor {
     else delete el.dataset.bodyCollapsed
     const bodyHidden = folded || bodyOnlyFolded
     const fold = el.querySelector<HTMLElement>(':scope > .left > .fold')
-    if (fold) fold.dataset.tip = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
+    if (fold) {
+      const label = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
+      fold.dataset.tip = label
+      fold.setAttribute('aria-label', label)
+      fold.setAttribute('aria-expanded', folded ? 'false' : 'true')
+    }
     const act = el.querySelector<HTMLElement>(':scope > .blk-acts > [data-block-act="body-fold"]')
     if (act) act.dataset.tip = bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody')
     // 身体壳清单住在 `BODY_HOST`（种类定义处），这里从它派生——手抄一份会在加种类时静默漏接

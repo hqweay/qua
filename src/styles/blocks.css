@@ -260,7 +260,10 @@
    */
   height: 1lh;
   user-select: none;
-  /* 折叠三角的定位锚：三角要贴**这一行自己的块标**，不能贴整行的最左 */
+  /* 行首整组左移；右侧 margin 同量补回，保证正文与身体列一像素不动 */
+  margin-left: calc(-1 * var(--ui-gutter-shift));
+  margin-right: var(--ui-gutter-shift);
+  /* 折叠三角盒的定位锚：三角要贴**这一行自己的块标**，不能贴整行的最左 */
   position: relative;
 }
 
@@ -274,7 +277,7 @@
   position: absolute;
   /* 行首选择列在整个 indent 之外（与表格的选择列同一位置）：深度不改变它，
      也不会盖住祖先导轨。 */
-  left: calc(-1 * (var(--ui-blk-gutter) + var(--depth, 0) * var(--ui-indent)));
+  left: calc(var(--ui-gutter-shift) - var(--ui-blk-gutter) - var(--depth, 0) * var(--ui-indent));
   top: 0;
   height: 100%;
   width: var(--ui-select-w);
@@ -305,8 +308,8 @@
 
    · `.rails` 绝对定位、`pointer-events:none`，只有 `.rail` 自己 `auto`
      —— 否则这一层会挡住整行的文本选择；
-   · 命中宽 `--ui-rail-hit`（8px）比视觉线（1px）宽 ⇒ 好点，且**不与三角打架**
-     （三角起于 `26 + 24k`，导轨命中结束于 `26 + 24k`，几何上刚好相邻）；
+   · 命中宽 `--ui-rail-hit`（10px）比视觉线（1px）宽 ⇒ 好点，且**不与折叠钮打架**
+     （三角左缘与最内层导轨命中右缘几何上刚好相邻）；
    · `.ph` 占位不画假线（它没有 `.rails` 子节点，天然满足）。
    ══════════════════════════════════════════════════════════════════ */
 .blk .rails {
@@ -322,9 +325,10 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  /* x = 块标中心 − 命中宽/2（块标中心 = gutter + k*indent + marker-slot/2） */
+  /* x = 块标中心 − 命中宽/2（块标中心 = gutter + k*indent + marker-box/2 − gutter-shift） */
   left: calc(
-    var(--ui-blk-gutter) + var(--rail-depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-rail-hit) / 2
+    var(--ui-blk-gutter) + var(--rail-depth) * var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift) -
+      var(--ui-rail-hit) / 2
   );
   width: var(--ui-rail-hit);
   pointer-events: auto;
@@ -336,15 +340,15 @@
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 1px;
-  transform: translateX(-0.5px);
+  width: var(--ui-rail-w);
+  transform: translateX(-50%);
   background: var(--ui-rail);
-  transition: width 120ms ease, background-color 120ms ease;
 }
-/* 悬停/活动：加粗 ＋ 染色（线宽 1→3px） */
+/* 悬停/按下/选中（跨段 hot）：明显加粗，围绕中线两侧对称扩展 */
 .blk .rail:hover::before,
+.blk .rail:active::before,
 .blk .rail.hot::before {
-  width: 2px;
+  width: var(--ui-rail-w-hot);
   background: var(--ui-rail-hot);
 }
 
@@ -359,7 +363,7 @@
  *    这个是「这一行**自己**的」。两者形状相同、语义不同，故不复用那个 class
  *    （按 `.rail` 数段数的断言不该把这一条算进去）。
  *
- * 几何：挂在 `.blk` 上（不在 `.rails` 里），`left` 直接用 `--ui-marker-slot`，
+ * 几何：挂在 `.blk` 上（不在 `.rails` 里），`left` 用块标盒中心（含左移），
  * 与「自己那颗块标」同源。
  *
  * ⚠️ **纵向范围 ＝ 整个行首（`.left` 的顶）到行底**，与 `.rail` 完全同一条口径。
@@ -378,7 +382,10 @@
   position: absolute;
   top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
-  left: calc(var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-rail-hit) / 2);
+  left: calc(
+    var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift) -
+      var(--ui-rail-hit) / 2
+  );
   width: var(--ui-rail-hit);
   cursor: pointer;
 }
@@ -406,23 +413,18 @@
   content: '';
   position: absolute;
   left: 50%;
-  width: 1px;
-  transform: translateX(-0.5px);
+  width: var(--ui-rail-w);
+  transform: translateX(-50%);
   background: var(--ui-rail);
   top: calc(1lh / 2 + var(--ui-rail-gap));
   bottom: 0;
-  transition: width 120ms ease, background-color 120ms ease;
 }
-/* 悬停/活动：与祖先段同一套反馈（同一条线，同一处可点） */
+/* 悬停/按下/选中：与祖先段同一套反馈（同一条线，同一处可点） */
 .blk .rail-self:hover::after,
+.blk .rail-self:active::after,
 .blk .rail-self.hot::after {
-  width: 2px;
+  width: var(--ui-rail-w-hot);
   background: var(--ui-rail-hot);
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk .rail-self::after {
-    transition: none;
-  }
 }
 /*
  * 折叠态不生成节点（`hasChildren && !folded` 是唯一准入）；主题若显式隐藏也认这个口径。
@@ -430,11 +432,6 @@
  */
 .blk[data-collapsed='1'] .rail-self {
   display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk .rail::before {
-    transition: none;
-  }
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -446,16 +443,13 @@
 /*
  * 折叠三角：**绝对定位、不占位**。
  * 旧形状里它常驻 12px 槽 ＋ 0.45 透明度，正文因此右移 —— 这是「丑」的结构性原因之一。
- * 现在静止态完全看不到（`opacity:0`），行悬停才淡入；折叠态靠**块标的环**自明。
+ * 静息态不可见（`opacity:0`），行悬停 / 热区悬停 / 键盘焦点时显形；折叠态不自带
+ * 常驻样式（镜像展开后同一套悬浮路径）。
  *
- * ⚠️ **定位锚是 `.left`，不是 `.blk`**（2026-10-20 用户：折叠图标都在最左侧不优雅）。
- *    锚在 `.blk` 上时，`left: -caret-out` 相对的是「整行的左缘」⇒ 所有深度的三角都挤在
- *    最左边那一列，与它自己的块标离得老远、还会压到祖先的导轨。
- *    锚在 `.left` 上时，`.left` 本身已经落在 `gutter + depth × indent`（块标所在列）
- *    ⇒ 三角恒在**自己那颗块标**左侧 10px，几何上正好接在导轨命中区的右缘（不打架）。
+ * ⚠️ **定位锚是 `.left`，不是 `.blk`**：锚在 `.left` 上时三角恒在**自己那颗块标**
+ *    左侧，几何上接在导轨命中区右缘（不打架）。
  *
- * ⚠️ **高度跟 `.left` 一致**（`100%`，不写 `--ui-line-h`）：三角是 `align-items:center` 的
- *    一行盒子，它与块标必须**同一个居中基准**，否则三角会比块标低／高半个笔画。
+ * ⚠️ **高度跟 `.left` 一致**（`100%`）：三角与块标同一个居中基准。
  */
 .blk .fold {
   position: absolute;
@@ -465,6 +459,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   cursor: pointer;
@@ -472,21 +467,14 @@
   transition: opacity 120ms ease;
   z-index: var(--ui-z-rail);
 }
-/*
- * 折叠态：三角**常驻**（0.55）。
- *
- * 收起之后块标只多一层很淡的底盘（见下面 `.marker::after`），光靠它说明
- * 「这里有一堆东西、还能展回来」太轻；三角是静息态唯一把「可展开」说出口的件。
- * 它绝对定位、不占位，常驻也不会把正文挤走（旧形状的丑来自「占位的槽」＋「常驻的 45% 淡影」，
- * 不是来自「常驻」本身）。
- * 悬停仍由下一条抬到 0.9 —— 顺序不能反：同特异性下后者赢，反过来悬停就抬不亮了。
- */
-.blk[data-collapsed='1'] > .left > .fold {
-  opacity: var(--ui-quiet);
-}
-/* 只认这一行自己的 hover：` .blk:hover .fold` 会把外层块的 hover 漏进嵌套的
-   卡片/视图身体里的每一枚三角（整片一起显形，外层行一重挂就一起闪） */
-.blk:hover > .left > .fold {
+/* 只认自己这一行（含镜像宿主整行）/ 热区 / 键盘焦点；不把外层 hover 漏进嵌套行 */
+.blk:hover > .left > .fold,
+.blk:focus-within > .left > .fold,
+.blk > .left > .fold:hover,
+.blk > .left > .fold:active,
+.blk > .left > .fold:focus-visible,
+.blk[data-embed='1']:hover > .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .fold,
+.blk[data-embed='1']:focus-within > .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .fold {
   opacity: var(--ui-soft);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -494,8 +482,9 @@
     transition: none;
   }
 }
-/* 折叠三角始终是 `chevron-down`，收起时旋转 90°（省一个图标名，也留出过渡） */
+/* 折叠三角始终是 `chevron-down`（轻描边），收起时旋转 90° */
 .blk .fold .ico {
+  stroke-width: 1.75;
   transition: transform 120ms ease;
 }
 .blk[data-collapsed='1'] > .left > .fold .ico {
@@ -520,7 +509,8 @@
 .marker {
   position: relative;
   flex: 0 0 auto;
-  width: var(--ui-marker-slot);
+  width: var(--ui-marker-box);
+  margin-inline-end: calc(var(--ui-marker-slot) - var(--ui-marker-box));
   /* 跟 `.left` 同高（＝正文首行行盒），见 `.left` 上的说明 */
   height: 100%;
   display: inline-flex;
@@ -1202,7 +1192,7 @@
   content: '+';
 }
 .blk[data-title-gap='1'] > .blk-insert {
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift));
   bottom: 8px;
   transform: translate(-50%, 50%);
 }
@@ -4300,7 +4290,7 @@
   position: relative;
 }
 #editor > .sec > .sec-mount > .blk-insert {
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift));
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
 }
@@ -4321,7 +4311,7 @@
   /* 左缘落在块标列（见上），右缘**不缩**：正文换行在 editor 内容右缘（.blk 无右内距），
      卡片若也内缩，正文就比卡片右缘多出一截——读者把面板当这一区的容器脸，
      正文越过它读作「溢出」。左右各贴各的竖线，不对称是对的。 */
-  margin-inline: var(--ui-blk-gutter) 0;
+  margin-inline: calc(var(--ui-blk-gutter) - var(--ui-gutter-shift)) 0;
   padding: var(--ui-gap-3);
   background: var(--ui-surface-sunken);
   container: mount / inline-size;
@@ -5828,8 +5818,10 @@
   background: repeating-linear-gradient(to bottom, var(--ui-border) 0 3px, transparent 3px 6px);
 }
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail:hover::before,
+.blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail:active::before,
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail.hot::before,
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail-self:hover::after,
+.blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail-self:active::after,
 .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .rail-self.hot::after {
   background: repeating-linear-gradient(to bottom, var(--ui-text-tertiary) 0 3px, transparent 3px 6px);
 }
@@ -6691,7 +6683,7 @@ button.blk-auto-chip {
   background: var(--ui-bg-hover);
   opacity: 1;
 }
-/* 身体收起时这颗按钮常驻（收起态不能只靠悬停件自明，与左侧三角同一条口径） */
+/* 身体收起时这颗按钮常驻（收起态不能只靠悬停件自明） */
 .blk[data-body-collapsed='1'] > .blk-acts,
 .blk[data-collapsed='1'] > .blk-acts {
   opacity: var(--ui-quiet);
@@ -6980,10 +6972,12 @@ button.blk-auto-chip {
 .blk[data-asset='1'] > .blk-asset-body::before {
   content: '';
   position: absolute;
-  left: calc(-1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4)));
+  left: calc(
+    -1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift) - var(--ui-marker-box) / 2)
+  );
   top: 0;
   bottom: calc(-1 * var(--asset-bottom-gap));
-  width: 1px;
+  width: var(--ui-rail-w);
   background: var(--ui-rail);
   pointer-events: none;
 }
@@ -7272,7 +7266,7 @@ button.blk-auto-chip {
 }
 /* 块标列整体悬挂在文字列左侧：圆点/编号/抓手/折叠三角都在左侧留白里，正文不右移 */
 #editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
-  margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+  margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 
 /* 聚焦根是这一屏的标题（H1）：普通块用正文，有别名用别名 */
@@ -7312,10 +7306,10 @@ button.blk-auto-chip {
    起笔列；隐藏正文行（标题行内含块标）仍走上面的序规则。 */
 #editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
   margin-left: 0;
-  left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+  left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
-  margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+  margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
   opacity: 0;
