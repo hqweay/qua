@@ -46,7 +46,7 @@ test('autoMirrorRef：单枚普通块引用、无附文、无自有子块 ⇒ �
 })
 
 test('autoMirrorRef：行内标签/实例提及/日期引用/多枚引用/其他原子都不是镜像', () => {
-  for (const flavor of ['#', 'tag', 'obj'] as const) {
+  for (const flavor of ['tag', 'obj'] as const) {
     assert.equal(autoMirrorRef(mk('h', [ref('t', { flavor })])), null, `flavor=${flavor} 排除`)
   }
   assert.equal(autoMirrorRef(mk('h', [ref('t', { date: '2026-12-22' })])), null, '日期引用排除')

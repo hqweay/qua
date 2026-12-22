@@ -39,6 +39,7 @@
  */
 import { aliasLeaf, displayTextOf } from '../identity/alias.ts'
 import { aliasesOf, hasList, type Block } from '../model/model.ts'
+import { refEdgeIsTagMention } from '../model/ref-flavor.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { isEngineProp, systemFieldOf } from '../props/fields.ts'
 import { readField, type FieldTable, type PropKind } from '../props/props.ts'
@@ -467,15 +468,12 @@ export interface QuickFilterCandidates {
  * 候选从哪来：页／标签从**位置事实**现收；引用与属性要调用方给解析面。
  *
  * - `labelOfId`：id → 显示名（引用目标；属性定义也能用）。返回空串 ⇒ 这一族不产候选。
- * - `isTagTarget`：目标是不是标签类。`#名` 指向标签时是行内标签（tagMention），
- *   进 `inlineTags` 组而不是引用组；`[[ ]]` 指名标签类仍是正文引用。
  * - `fields`：判“有值”要同一份字段表；不给 ⇒ 不产属性候选。
  */
 export interface QuickFilterCandidateOptions {
   labelOfId?: (id: string) => string
   /** 目标块的全部地址（引用/内联标签的搜索名）；不给 ⇒ 这两族只认显示名＋出现过的拼写 */
   namesOfId?: (id: string) => readonly string[]
-  isTagTarget?: (id: string) => boolean
   fields?: { table: FieldTable; labelOf?: (id: string) => string; namesOfId?: (id: string) => readonly string[] }
 }
 
@@ -525,9 +523,8 @@ export function quickFilterCandidates(
       for (const run of refRunsOf(r.block.content)) {
         const to = run.to
         if (!to) continue
-        // 行内标签：`flavor:'tag'` 显式不看目标身份；历史 `flavor:'#'` 仍按目标是否为标签类。
-        // 与正文引用分两组、两颗 chip：归属问「属于谁」、行内问「正文写了谁」——同块可只提不归、只归不提。
-        const mention = run.flavor === 'tag' || (run.flavor === '#' && opts.isTagTarget?.(to) === true)
+        // 行内标签与正文引用分两组、两颗 chip：归属问「属于谁」、行内问「正文写了谁」。
+        const mention = refEdgeIsTagMention(run)
         const key = `${mention ? 'm' : 'r'}:${to}`
         // 这处实际写的字（anchor）：以别名指名插入时跟随点名的字；与主名不同才进辅层
         const spelling = typeof run.anchor === 'string' && run.anchor !== '' ? run.anchor : undefined
@@ -650,7 +647,6 @@ export function viewQuickFilterCandidates(
     fields: readonly { id: string; label: string; kind?: PropKind; names?: readonly string[] }[]
     labelOfId: (id: string) => string
     namesOfId?: (id: string) => readonly string[]
-    isTagTarget?: (id: string) => boolean
   },
 ): QuickFilterCandidates {
   const kinds = new Map(opts.table.kinds)
@@ -667,7 +663,6 @@ export function viewQuickFilterCandidates(
   return quickFilterCandidates(records, {
     labelOfId: opts.labelOfId,
     ...(opts.namesOfId !== undefined ? { namesOfId: opts.namesOfId } : {}),
-    isTagTarget: opts.isTagTarget,
     fields: {
       table: { ...opts.table, kinds },
       labelOf: (id) => labels.get(id) ?? opts.labelOfId(id),

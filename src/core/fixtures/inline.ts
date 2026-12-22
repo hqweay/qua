@@ -39,7 +39,7 @@ export interface PendingRef {
   runId: string
   label: string
   /** 只有行内标签（`#名`）有：回填时与普通 `[[…]]` 走同一张地址表，flavor 原样保留 */
-  flavor?: '#'
+  flavor?: 'tag'
 }
 
 interface AtomToken {
@@ -88,7 +88,7 @@ export function parseInline(src: string): { runs: Run[]; refs: PendingRef[] } {
       continue
     }
     /**
-     * `#标签` ⇒ 一枚**行内标签**（`RefRun` 带 `flavor:'#'`）：占正文 1 格的原子。
+     * `#标签` ⇒ 一枚**行内标签**（`RefRun` 带 `flavor:'tag'`）：占正文 1 格的原子。
      * 它是**提及**，不是归属：不会写 `props._tags`，也不会让这块成为那个标签的成员
      * （归属只由块级那条路径给，走 `SeedBlock.tags`）。
      *
@@ -236,15 +236,15 @@ export function parseInline(src: string): { runs: Run[]; refs: PendingRef[] } {
         }
         runs.push(run)
       } else if (atom.kind === 'tag') {
-        // 行内标签是 ref run 的一种风味（`flavor:'#'`）：显示成 `#名`，目标延后按地址回填
+        // 行内标签是 ref run 的一种风味（`flavor:'tag'`）：显示成 `#名`，目标延后按地址回填
         const run: RefRun = {
           id: uuidv7Hex(),
           t: 'ref',
-          flavor: '#',
+          flavor: 'tag',
           label: atom.label,
           ...(Object.keys(mk).length ? { marks: mk } : {}),
         }
-        refs.push({ runId: run.id, label: atom.label, flavor: '#' })
+        refs.push({ runId: run.id, label: atom.label, flavor: 'tag' })
         runs.push(run)
       } else {
         const run: RefRun = { id: uuidv7Hex(), t: 'ref', label: atom.label, ...(Object.keys(mk).length ? { marks: mk } : {}) }

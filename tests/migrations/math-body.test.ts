@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { migrateMathBlocks } from '../src/core/model/math-migration.ts'
-import { mathRunOf, textRuns, type Run } from '../src/core/model/runs.ts'
-import type { Block } from '../src/core/model/model.ts'
+import { migrateMathBlocks } from '../../src/core/migrations/math-body.ts'
+import { mathRunOf, textRuns, type Run } from '../../src/core/model/runs.ts'
+import type { Block } from '../../src/core/model/model.ts'
 
 const mk = (content: Run[]): Block => ({
   id: 'b1',

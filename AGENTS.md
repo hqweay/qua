@@ -89,7 +89,13 @@ core ← view ← ui ← app ← host
 
 ### 1.11 不做旧数据兼容；要不要迁移由开发者判断
 
-改落盘口径升版本：值得保的数据写一步一次性迁移搬到当前形状，开发期数据／可再生状态可直接作废重建；读写只认当前形状，不写双读/兼容分支。选了迁移时：桌面 `DB_SCHEMA_VERSION`（`PRAGMA user_version`）＋ `electron/library/migrations.ts` 的 `MIGRATIONS`（迁移前 `VACUUM INTO` 快照、单事务回滚、版本偏新拒绝打开）；内容迁移是幂等一次性纯函数。迁移代码集中隔离、发布正式版时可整体删去。
+改落盘口径升版本：值得保的数据写一步一次性迁移搬到当前形状，开发期数据／可再生状态可直接作废重建；读写只认当前形状，不写双读/兼容分支。选了迁移时：桌面 `DB_SCHEMA_VERSION`（`PRAGMA user_version`）＋ `electron/library/migrations.ts` 的 `MIGRATIONS`（迁移前 `VACUUM INTO` 快照、单事务回滚、版本偏新拒绝打开）；内容迁移是幂等一次性纯函数。
+
+**一次迁移的落点与退场**（动手前先过 `设计-数据迁移.md` 的第一性原理检查表）：
+- 一次性纯迁移（workspace／prefs／math／旧风味合并）统一放 `src/core/migrations/`，**当前模型不得 import 迁移目录**；旧值只允许活在迁移函数里（当前形状的判据面如 `model/ref-flavor.ts` 只认 `tag | obj`）。
+- 桌面 `MIGRATIONS` 只做执行表（DDL／事务／版本抬升／快照），内容搬迁调用 `core/migrations/` 的纯函数；迁移改了关系/检索语义时同一步把派生与 FTS 打回 `pending`，改内容置同步 `dirty_all`。
+- 新写入、种子与夹具不得再产生旧形状（否则迁移永远退不了场）；旧形状的读时兼容另列清单，不混进迁移目录。
+- 迁移测试统一在 `tests/migrations/`；目录内 `README.md` 是退场清单：正式版删 `core/migrations/`、对应 `MIGRATIONS` 步骤、白名单与旧数据测试，版本号与当前形状定义保留。
 
 ### 1.11.1 / 1.12 / 1.13 / 1.14（细则在 `docs/工程细则.md` 同号节，grep 标题读）
 

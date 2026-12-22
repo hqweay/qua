@@ -15,7 +15,7 @@ const blocks = (): { source: Block; page: Block; tag: Block } => {
     { t: 'text', v: '前' },
     { id: 'r-page', t: 'ref', to: page.id, label: '旧页快照', anchor: '本处叫法' },
     { t: 'text', v: '中' },
-    { id: 'r-tag', t: 'ref', to: tag.id, flavor: '#', label: '旧标签快照' },
+    { id: 'r-tag', t: 'ref', to: tag.id, flavor: 'tag', label: '旧标签快照' },
     { t: 'text', v: '后' },
   ])
   return { source, page, tag }
@@ -37,7 +37,7 @@ test('首元素就是原子：选区从原子开始仍保留类型、目标与�
   assert.deepEqual(line.map((r) => (r.t === 'ref' ? r.to : r.t === 'text' ? r.v : '')), [page.id, '中', tag.id])
   assert.equal(line[0]!.t, 'ref')
   assert.equal((line[0] as Extract<Run, { t: 'ref' }>).flavor, undefined, '普通块引用不是标签口味')
-  assert.equal((line[2] as Extract<Run, { t: 'ref' }>).flavor, '#', '行内标签的 # 口味要保留')
+  assert.equal((line[2] as Extract<Run, { t: 'ref' }>).flavor, 'tag', '行内标签的 tag 口味要保留')
   assert.equal(snap.text, '本处叫法中#标签名', '外部纯文本投影仍按现解析名 + 标签 #')
 })
 
@@ -113,12 +113,10 @@ test('载荷经 HTML 注释往返：目标身份/口味/锚文本/顺序完整�
   assert.equal(mdFromHtml(html), null, '行内切片不能读成 Markdown 源')
 })
 
-test('显式 flavor:tag/obj 划选复制粘贴往返保留（执行前 id 换新、目标与旧 # 不串）', () => {
+test('显式 flavor:tag/obj 划选复制粘贴往返保留（执行前 id 换新、目标与旧风味不串）', () => {
   const target = mkBlock('实例', { props: { _tags: ['parent'] } })
   const source = mkBlock([
     { id: 'r-explicit', t: 'ref', to: target.id, flavor: 'tag', label: '实例' },
-    { t: 'text', v: ' ' },
-    { id: 'r-history', t: 'ref', to: target.id, flavor: '#', label: '实例' },
     { t: 'text', v: ' ' },
     { id: 'r-capsule', t: 'ref', to: target.id, flavor: 'obj', label: '实例' },
   ])
@@ -127,13 +125,13 @@ test('显式 flavor:tag/obj 划选复制粘贴往返保留（执行前 id 换新
     aBlock: source.id, aOff: 0, hBlock: source.id, hOff: 5,
   }, find)
   assert.ok(snap)
-  assert.equal(snap.text, '#实例 实例 实例', '显式 tag 带 #；历史 # 与显式 obj 指向实例都按胶囊无 #')
+  assert.equal(snap.text, '#实例 实例', '显式 tag 带 #；显式 obj 指向实例按胶囊无 #')
   const html = buildCopyHtml(snap.text, { kind: 'inline', lines: snap.lines })
   const back = inlinePayloadFromHtml(html)
   assert.ok(back)
-  assert.deepEqual(back.lines[0]!.filter((r) => r.t === 'ref').map((r) => (r as Extract<Run, { t: 'ref' }>).flavor), ['tag', '#', 'obj'])
+  assert.deepEqual(back.lines[0]!.filter((r) => r.t === 'ref').map((r) => (r as Extract<Run, { t: 'ref' }>).flavor), ['tag', 'obj'])
   const fresh = freshInlineLines(back.lines)
-  assert.deepEqual(fresh[0]!.filter((r) => r.t === 'ref').map((r) => (r as Extract<Run, { t: 'ref' }>).flavor), ['tag', '#', 'obj'])
+  assert.deepEqual(fresh[0]!.filter((r) => r.t === 'ref').map((r) => (r as Extract<Run, { t: 'ref' }>).flavor), ['tag', 'obj'])
 })
 
 test('坏形状载荷退回 null（不写半截）：未知 run、空行集、畸形 marks/id', () => {
@@ -168,7 +166,7 @@ test('粘贴前原子换新 run id：目标身份/顺序/marks 不动，两处�
   const refs = (lines: Run[][]) => lines.flat().filter((r): r is Extract<Run, { t: 'ref' }> => r.t === 'ref')
   assert.deepEqual(refs(a).map((r) => [r.to, r.flavor ?? null, r.anchor ?? null]), [
     [page.id, null, '本处叫法'],
-    [tag.id, '#', null],
+    [tag.id, 'tag', null],
   ])
   assert.deepEqual(a.map((line) => line.map((r) => (r.t === 'text' ? r.v : r.t))), [['ref', '中', 'ref']])
 })

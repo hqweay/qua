@@ -10,9 +10,9 @@
  * 迁移是幂等的：已有 `_math` 的块不再动。调用方把 before/after 交给 `diff` 落成
  * 一次性 op；这不是永久双读形状。
  */
-import { MATH_TEXT_PROP, writeBlockContent, type Block } from './model.ts'
-import { walkForest } from './walk.ts'
-import { isMathBlock } from './types.ts'
+import { MATH_TEXT_PROP, writeBlockContent, type Block } from '../model/model.ts'
+import { walkForest } from '../model/walk.ts'
+import { isMathBlock } from '../model/types.ts'
 
 export interface MathMigration {
   before: Block

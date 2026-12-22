@@ -16,11 +16,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { DB_CONTENT_TABLES, DB_SCHEMA_VERSION, DB_TABLES, META_KEYS } from '../src/core/identity/library.ts'
-import { mkBlock } from '../src/core/model/model.ts'
-import { BlockStore } from '../src/core/model/store.ts'
-import { MemoryKb } from '../src/core/kb/memory.ts'
-import { rowWritesFor, rowsToWorkspace, workspaceToRowWrites, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
+import { DB_CONTENT_TABLES, DB_SCHEMA_VERSION, DB_TABLES, META_KEYS } from '../../src/core/identity/library.ts'
+import { mkBlock } from '../../src/core/model/model.ts'
+import { BlockStore } from '../../src/core/model/store.ts'
+import { MemoryKb } from '../../src/core/kb/memory.ts'
+import { rowWritesFor, rowsToWorkspace, workspaceToRowWrites, type StoredWorkspace } from '../../src/core/storage/db-rows.ts'
 import {
   applyRowWrites,
   hasContent,
@@ -29,9 +29,9 @@ import {
   replaceContentRows,
   searchFts,
   type RowWrite,
-} from '../electron/library/sqlite.ts'
-import { MIGRATIONS, type Migration } from '../electron/library/migrations.ts'
-import { readMeta, writeMeta } from '../electron/library/meta.ts'
+} from '../../electron/library/sqlite.ts'
+import { MIGRATIONS, type Migration } from '../../electron/library/migrations.ts'
+import { readMeta, writeMeta } from '../../electron/library/meta.ts'
 
 const dirs: string[] = []
 function tmpDb(): string {
@@ -264,7 +264,7 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
   out.close()
 })
 
-test('v27 → v29：RefRun 显式 tag/obj 口味只抬版本，内容行原样保留', () => {
+test('v27 → 当前：历史 flavor:# 在 v31 显式合并，显式 tag/obj 原样保留', () => {
   const file = tmpDb()
   const first = openLibraryDb(file, { target: 27 })
   assert.equal(first.status, 'created')
@@ -280,8 +280,66 @@ test('v27 → v29：RefRun 显式 tag/obj 口味只抬版本，内容行原样�
   assert.equal(r.status, 'migrated', `v27 应当被迁移到当前，实际 ${r.status}`)
   assert.equal(r.version, DB_SCHEMA_VERSION)
   const db = r.db!
-  const kept = db.prepare(`select content from ${DB_TABLES.block} where id = 'b1'`).get() as { content: string }
-  assert.equal(kept.content, content, '内容逐字节保留（历史 # 与显式 tag/obj 都不改写）')
+  const keptRow = db.prepare(`select content from ${DB_TABLES.block} where id = 'b1'`).get() as { content?: unknown }
+  assert.equal(typeof keptRow.content, 'string')
+  const kept = JSON.parse(keptRow.content) as { id: string; flavor?: string }[]
+  assert.deepEqual(
+    kept.map((x) => [x.id, x.flavor]),
+    [
+      ['r1', 'tag'],
+      ['r2', 'tag'],
+      ['r3', 'obj'],
+    ],
+    '目标不在库内 ⇒ 历史 # 合并成 tag；显式风味不改写',
+  )
+  db.close()
+})
+
+test('v30 → v31：历史 # 按目标身份显式合并（标签类/普通→tag，实例→obj），派生与检索打回 pending', () => {
+  const file = tmpDb()
+  const first = openLibraryDb(file, { target: 30 })
+  assert.equal(first.status, 'created')
+  const content = JSON.stringify([
+    { id: 'r1', t: 'ref', to: 'tag', flavor: '#' },
+    { id: 'r2', t: 'ref', to: 'rec', flavor: '#' },
+    { id: 'r3', t: 'ref', to: 'pg', flavor: '#' },
+    { id: 'r4', t: 'ref', to: 'gone', flavor: '#' },
+    { id: 'r5', t: 'ref', to: 'tag', flavor: 'tag' },
+  ])
+  applyRowWrites(first.db!, [
+    blockRow('host', { content }),
+    blockRow('tag'),
+    blockRow('rec'),
+    blockRow('pg'),
+    { table: 'BlockList', op: 'upsert', key: { block: 'tag', list: 'tag' } },
+    {
+      table: 'BlockProperty',
+      op: 'upsert',
+      key: { block: 'rec', name: '_tags', pos: 0 },
+      values: { multi: 1, value: JSON.stringify('tag') },
+    },
+  ])
+  first.db!.close()
+
+  const r = openLibraryDb(file)
+  assert.equal(r.status, 'migrated', `v30 应当被迁移到当前，实际 ${r.status}`)
+  assert.equal(r.version, DB_SCHEMA_VERSION)
+  const db = r.db!
+  const gotRow = db.prepare(`select content from ${DB_TABLES.block} where id = 'host'`).get() as { content?: unknown }
+  assert.equal(typeof gotRow.content, 'string')
+  const got = JSON.parse(gotRow.content) as { id: string; flavor?: string }[]
+  assert.deepEqual(
+    got.map((x) => [x.id, x.flavor]),
+    [
+      ['r1', 'tag'],
+      ['r2', 'obj'],
+      ['r3', 'tag'],
+      ['r4', 'tag'],
+      ['r5', 'tag'],
+    ],
+  )
+  assert.equal(readMeta(db, META_KEYS.derivedState), 'pending')
+  assert.equal(readMeta(db, META_KEYS.ftsState), 'pending')
   db.close()
 })
 

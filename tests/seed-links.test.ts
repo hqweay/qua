@@ -88,11 +88,11 @@ test('外链不进 `plainText` 投影（原子不是文本流的一部分）', (
 
 /* ------------------------------------------------- 行内标签（`#名`）：同一份归属的两种露面 */
 
-test('DSL：`#标签` 解析成 flavor `#` 的引用 run，尾部标点不进名字', () => {
+test('DSL：`#标签` 解析成 flavor `tag` 的引用 run，尾部标点不进名字', () => {
   const { runs } = parseInline('正文里的 #功能 是一次提及，占一格。')
-  const tag = runs.find((r) => r.t === 'ref' && r.flavor === '#')
+  const tag = runs.find((r) => r.t === 'ref' && r.flavor === 'tag')
   assert.ok(tag && tag.t === 'ref', `应解析出一枚行内标签：${JSON.stringify(runs)}`)
-  assert.equal(tag.flavor, '#')
+  assert.equal(tag.flavor, 'tag')
   assert.equal(tag.label, '功能', `句号应留给文本流，不进名字：${JSON.stringify(tag)}`)
   // 它是一枚原子：占 1 格；普通页引用（不带 flavor）不受影响
   assert.equal(runs.some((r) => r.t === 'ref' && r.flavor === undefined), false)
@@ -111,7 +111,7 @@ test('种子里的行内标签回填到了「功能」标签块（标签占地�
   assert.ok(tagId, '种子里应有「功能」标签块')
   for (const b of ws.blocks) {
     walkForest([b], (x) => {
-      for (const r of x.content) if (r.t === 'ref' && r.flavor === '#') hit = r
+      for (const r of x.content) if (r.t === 'ref' && r.flavor === 'tag') hit = r
       return true
     })
   }

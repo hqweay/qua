@@ -9,6 +9,7 @@ import {
   checkExternalUrl,
   hasBody,
   hasLiveChildren,
+  hasRefFlavor,
   isBlankContent,
   isColorMarkValue,
   isHexColor,
@@ -637,7 +638,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const target = app.listRefTargets().find((t) => t.id === pageId)
     if (!target) return false
     // 标签行的引用是「提及这个标签」（`#名`）：显示名跟随目标，不收显式显示名。
-    const flavor = target.kind === 'tag' ? '#' : undefined
+    const flavor = target.kind === 'tag' ? 'tag' : undefined
     const anchor = flavor === undefined ? S(a.anchor).trim() : ''
     app.ed.insert.insertRef({
       to: target.id,
@@ -836,7 +837,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const runId = S(a.atomId)
     if (!runId) return false
     const hit = app.ed.findRun(runId)
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor !== undefined || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || hasRefFlavor(hit.run) || !hit.run.to) return false
     if (!app.ed.store.find(hit.run.to)) return false
     const view = resolveRef((id) => app.ed.store.find(id), hit.run)
     const text = view.label

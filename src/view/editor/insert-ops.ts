@@ -62,7 +62,6 @@ import {
 } from '../../core/index.ts'
 import {
   insertRunAt,
-  isMentionFlavor,
   mathRunOf,
   plainLen,
   plainText,
@@ -70,11 +69,11 @@ import {
   textRuns,
   type AssetRun,
   type LinkRun,
-  type RefFlavor,
   type RefRun,
   type Run,
   type RunWithId,
 } from '../../core/model/runs.ts'
+import { hasRefFlavor, type RefFlavor } from '../../core/model/ref-flavor.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import { buildTemplateBody, writeTemplateInsert, type TemplateTxHost } from '../../core/automation/template-insert.ts'
 import { ensureTodoCheckInTx, hasChecklistBlock, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
@@ -1009,7 +1008,7 @@ export class InsertOps {
   }
 
   /**
-   * 在光标处插一枚引用 run（页引用／行内标签共用；标签带 `flavor:'#'`）。
+   * 在光标处插一枚引用 run（页引用／行内标签／实例胶囊共用；风味由调用方给）。
    * 返回 run id。
    *
    * `anchor` **只由显式命名入口给**（按别名点名、插入时用户自己打的名字）：
@@ -1032,7 +1031,7 @@ export class InsertOps {
    */
   runToTextAlias(runId: string): boolean {
     const hit = this.ed.findRun(runId)
-    if (!hit || hit.run.t !== 'ref' || isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || hasRefFlavor(hit.run) || !hit.run.to) return false
     const view = resolveRef((id) => this.ed.store.find(id), hit.run)
     const source = view.targetLabel ?? ''
     if (view.state !== 'resolved' || source === '') return false
@@ -1049,7 +1048,7 @@ export class InsertOps {
   }
 
   /**
-   * **`#` 提及 → 普通引用**：只摘掉 `flavor:'#'`，目标与 run id 都不变。
+   * **带风味的引用 → 普通引用**：只摘掉 `flavor`，目标与 run id 都不变。
    *
    * 为什么不给 `#` 加自定义锚文本：`#` 是种类记号，后面必须是目标的名字；
    * 想让这一处换个说法，先诚实变换成引用，再改它的显示名——两件事两步，
@@ -1057,7 +1056,7 @@ export class InsertOps {
    */
   mentionToRef(runId: string): boolean {
     const hit = this.ed.findRun(runId)
-    if (!hit || hit.run.t !== 'ref' || !isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || !hasRefFlavor(hit.run) || !hit.run.to) return false
     if (!this.ed.store.find(hit.run.to)) return false
     const next = hit.block.content.map((r) => {
       if (r.t !== 'ref' || r.id !== runId) return r
@@ -1084,7 +1083,7 @@ export class InsertOps {
    */
   applyRefChildren(atomId: string, mode: 'text' | 'ref'): boolean {
     const hit = this.ed.findRun(atomId)
-    if (!hit || hit.run.t !== 'ref' || isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || hasRefFlavor(hit.run) || !hit.run.to) return false
     const host = hit.block
     if (!canRewriteContent(host)) return false
     const target = this.ed.store.find(hit.run.to)
@@ -1130,7 +1129,7 @@ export class InsertOps {
    */
   swapRefHost(atomId: string, mode: 'row' | 'subtree'): boolean {
     const hit = this.ed.findRun(atomId)
-    if (!hit || hit.run.t !== 'ref' || isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || hasRefFlavor(hit.run) || !hit.run.to) return false
     const host = hit.block
     const target = this.ed.store.find(hit.run.to)
     if (!target || target.id === host.id) return false

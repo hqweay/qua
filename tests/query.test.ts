@@ -795,10 +795,10 @@ function selfFixture() {
   // 指向日记块：正文里一枚 flavor 缺省的引用 run
   const pointing = b('r1', '引用那一天')
   pointing.content.push({ id: 'r1a', t: 'ref', to: 'j1', label: '那天' })
-  // 正文里写一个 `#` 行内标签指**标签类**：它是分类提及（flavor '#'），**不是**指向边；
-  // 指向非标签类（记录／日记／普通块）的 `#名` 是引用边——那半在 relations.test 钉
+  // 正文里写一个行内标签指**标签类**：它是分类提及（flavor:'tag'），**不是**指向边；
+  // 显式 obj 才是引用边——那半在 relations.test 钉
   const inline = b('r2', '写在正文里的 ')
-  inline.content.push({ id: 'r2a', t: 'ref', to: 'tag', label: '项目', flavor: '#' })
+  inline.content.push({ id: 'r2a', t: 'ref', to: 'tag', label: '项目', flavor: 'tag' })
   // 正文里**真的写着**宿主的可读文本（`{text}` 吃的是文本段，不是原子标签）
   const literal = b('r3', `今天记了一笔：${journalDateLabel('2026-10-26')}`)
   return { blocks: [j, host, same, pointing, inline, literal, tag], host, j, same, pointing, inline, literal, tag }
@@ -848,7 +848,7 @@ test('U6 路径条件里的 $self 等价于写死那一天的日期', () => {
  * 提及 ＝「正文里有我这串字」且「没有指向我的边」。
  *
  * 边界有两条，都钉在这儿：
- *   ① **行内 `#名` 是露面，不是指向边**（`flavor:'#'` 不进 `incoming`）⇒ `not {ref}` 不排除它；
+ *   ① **行内 `#名` 是露面，不是指向边**（`flavor:'tag'` 不进 `incoming`）⇒ `not {ref}` 不排除它；
  *   ② `{text}` 吃的是**文本段**，原子（引用／`#名`）上的 label 不进 `plainText` ⇒
  *      只有「真的把这串字写在正文里」的块才算提及。
  * 于是两栏不重叠：引用我的块在「引用」里，写着我的名字的块在「提及」里。
@@ -1344,7 +1344,7 @@ test('{ref} 不限目标：发过任一指定 kind 引用边的块都命中；#�
   const x: Block = b('x', '甲')
   x.content = [{ id: 'r1', t: 'ref', to: 'tgt', label: '目标' }]
   const hash: Block = b('hash', '乙')
-  hash.content = [{ id: 'r2', t: 'ref', to: 'tgt', flavor: '#', label: '目标' }]
+  hash.content = [{ id: 'r2', t: 'ref', to: 'tgt', flavor: 'tag', label: '目标' }]
   const z: Block = b('z', '丙')
   const blocks = [tgt, x, hash, z]
   const ids = (where: QueryNode) => runQuery({ where }, { blocks }).map((h) => h.blockId)

@@ -98,13 +98,15 @@ export const LIBRARY_FORMAT = 1
  * 旧行内容仍合法、零改写；只抬版本，内容与派生表不动。
  * v30 删掉 `op_log`：它是零生产读者的只写历史，无限增长且每次落盘多一次写放大。
  * 新库不再建表；旧库由迁移删表并清 `meta.seq`；内容与派生表不动。
+ * v31 历史 `flavor:'#'` 显式合并（标签类/普通目标 → `tag`，实例目标 → `obj`）；
+ * 内容行改写，派生/检索表打回 `pending`。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 30
+export const DB_SCHEMA_VERSION = 31
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。

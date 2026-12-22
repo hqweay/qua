@@ -62,7 +62,7 @@ function mk(id: string, init: string | readonly Run[] = '', props: Record<string
   return b
 }
 
-const ref = (id: string, to: string, flavor?: '#'): Run => ({ id, t: 'ref', to, ...(flavor === undefined ? {} : { flavor }) })
+const ref = (id: string, to: string, flavor?: 'tag' | 'obj'): Run => ({ id, t: 'ref', to, ...(flavor === undefined ? {} : { flavor }) })
 
 /**
  * 一棵把所有关系来源都放进去的树：
@@ -93,7 +93,7 @@ function fixture(): {
   const p = mk('p', '页', { _lists: ['page'], _aliases: ['P页'] })
   const a = mk(
     'a',
-    [{ t: 'text', v: '看 ' }, ref('ref-a-1', 'w'), ref('ref-a-2', 'tag', '#')],
+    [{ t: 'text', v: '看 ' }, ref('ref-a-1', 'w'), ref('ref-a-2', 'tag', 'tag')],
     { _tags: ['tag'] },
   )
   a.annos = [{ id: 'annoA', range: { start: 0, end: 1 } }]

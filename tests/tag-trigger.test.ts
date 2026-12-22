@@ -225,8 +225,8 @@ test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行�
   )
   assert.deepEqual(
     hashTagKeyAction(instPick, mods(), { member: true }),
-    { kind: 'ref', to: 'r1', label: '第一话', flavor: '#' },
-    '第二段成员搜索选中已有实例保持引用语义',
+    { kind: 'ref', to: 'r1', label: '第一话', flavor: 'obj' },
+    '第二段成员搜索选中已有实例按显式实例胶囊引用',
   )
   assert.deepEqual(hashTagKeyAction(instPick, mods({ altKey: true }), { member: true }), {
     kind: 'ref',
@@ -370,25 +370,22 @@ test('# 无别名实例按原 id 作块标签：宿主归属按 id 解析标签/
   assert.deepEqual(target.content, textRuns('无别名实例'), '不改写目标正文')
 
   const atRun = { id: 'at1', t: 'ref' as const, to: 'r1', label: '无别名实例' }
-  const historyRun = { id: 'it1', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: '#' as const }
   const explicitRun = { id: 'it2', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: 'tag' as const }
   const capsuleRun = { id: 'it3', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: 'obj' as const }
   assert.equal(resolveRef(find, atRun).label, '无别名实例')
-  assert.equal(refRunKind(atRun, resolveRef(find, atRun)), 'page', '@ 普通引用仍按页/块引用显示')
-  assert.equal(resolveRef(find, historyRun).label, '无别名实例')
-  assert.equal(refRunKind(historyRun, resolveRef(find, historyRun)), 'obj', '历史 # 提及指向带归属实例仍是实例胶囊（不重分类）')
-  assert.equal(refRunKind(explicitRun, resolveRef(find, explicitRun)), 'tag', '显式 flavor:tag 不看目标身份，始终行内标签')
+  assert.equal(refRunKind(atRun), 'page', '@ 普通引用仍按页/块引用显示')
+  assert.equal(refRunKind(explicitRun), 'tag', '显式 flavor:tag 不看目标身份，始终行内标签')
   assert.equal(refRunVisibleText(explicitRun, resolveRef(find, explicitRun)), '#无别名实例')
   assert.equal(copyTextOf([explicitRun], find), '#无别名实例')
-  assert.equal(refRunKind(capsuleRun, resolveRef(find, capsuleRun)), 'obj', '显式 flavor:obj 不看目标身份，始终实例胶囊')
+  assert.equal(refRunKind(capsuleRun), 'obj', '显式 flavor:obj 不看目标身份，始终实例胶囊')
   assert.equal(refRunVisibleText(capsuleRun, resolveRef(find, capsuleRun)), '无别名实例')
   assert.equal(copyTextOf([capsuleRun], find), '无别名实例')
   const capsuleTagRun = { id: 'it4', t: 'ref' as const, to: parent.id, label: '番剧', flavor: 'obj' as const }
   const explicitTagRun = { id: 'it5', t: 'ref' as const, to: parent.id, label: '番剧', flavor: 'tag' as const }
-  assert.equal(refRunKind(capsuleTagRun, resolveRef(find, capsuleTagRun)), 'obj', '显式胶囊指向标签/页面身份也强制呈胶囊')
+  assert.equal(refRunKind(capsuleTagRun), 'obj', '显式胶囊指向标签/页面身份也强制呈胶囊')
   assert.equal(refRunVisibleText(capsuleTagRun, resolveRef(find, capsuleTagRun)), '番剧')
   assert.equal(copyTextOf([capsuleTagRun], find), '番剧')
-  assert.equal(refRunKind(explicitTagRun, resolveRef(find, explicitTagRun)), 'tag', '显式行内标签指向标签身份仍是行内标签')
+  assert.equal(refRunKind(explicitTagRun), 'tag', '显式行内标签指向标签身份仍是行内标签')
   assert.equal(copyTextOf([explicitTagRun], find), '#番剧')
 })
 

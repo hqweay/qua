@@ -1,0 +1,26 @@
+# core/migrations
+
+**beta 期的一次性迁移 / 旧形状兼容**，不是长期架构。正式版删迁移时，这一目录可以整体删掉。
+
+| 文件 | 内容 | 调用方 |
+|---|---|---|
+| `workspace.ts` | localStorage 载荷 v55→v58（含历史 `#` 显式合并） | `storage/shape.ts` |
+| `prefs.ts` | 设备偏好旧形状 → 当前形状（含旧顶栏、`pins→cards`、播种默认卡、扁平 pin 键、`dock.solo`） | `storage/prefs.ts` |
+| `math-body.ts` | 旧数学块 `display MathRun` → `_math` 身体 | `main.ts`（启动前 / 补子树后） |
+| `ref-flavor-legacy.ts` | 历史 `flavor:'#'` → `tag`/`obj` 的合并函数（模型不再认识 `#`） | `electron/library/migrations.ts`、`migrations/workspace.ts` |
+
+退场清单：
+
+1. 删除本目录；
+2. `storage/shape.ts` / `storage/prefs.ts` 改回不迁移（或按当时的新下限显式作废）；
+3. `main.ts` 删 `migrateMathBlocks` 两处调用；
+4. `electron/library/migrations.ts` 删 `to: 31` 与对 `ref-flavor-legacy.ts` 的 import；
+5. 删 `core/migrations/workspace.ts` 的 v57→v58 分支以及 `core/migrations/ref-flavor-legacy.ts`；
+6. `scripts/arch-check.mjs` 去掉 `core/migrations/ref-flavor-legacy` 白名单；
+7. 删除 `tests/migrations/` 下只服务旧数据的用例。
+
+桌面 SQLite 的 `MIGRATIONS` 表留在 `electron/library/migrations.ts`（DDL／事务／版本抬升都在主进程），
+它只调用本目录里的纯搬迁函数。迁移测试统一在 `tests/migrations/`。
+
+不在本目录的旧形状处理（读时兼容，按条件退场，不随正式版一刀切）：`props.ts` 的 `legacyChoiceOf`／
+旧 `_kind:'url'`／单值读多值、`sync/translate.ts` 的旧数组标量格、`model/model.ts` 的旧 `_refDomain`。

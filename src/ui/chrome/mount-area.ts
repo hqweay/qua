@@ -52,7 +52,6 @@ import {
   displayTextOf,
   expandContexts,
   aliasesOf,
-  hasList,
   hasLiveChildren,
   isJournal,
   isRefKind,
@@ -2410,10 +2409,6 @@ export class MountArea {
       namesOfId: (id) => {
         const b = this.deps.kb.get(id)
         return b ? aliasesOf(b) : []
-      },
-      isTagTarget: (id) => {
-        const b = this.deps.kb.get(id)
-        return b !== undefined && hasList(b, 'tag')
       },
     })
     const groupBy = this.groupOf(host, entry.source)

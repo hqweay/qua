@@ -30,7 +30,8 @@ import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } fr
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import { isEmptyContent, isMentionFlavor, visitRuns, type AssetRun, type Content, type RefFlavor, type RefRun } from '../model/runs.ts'
+import { isEmptyContent, visitRuns, type AssetRun, type Content, type RefRun } from '../model/runs.ts'
+import { hasRefFlavor, refRunKind, type RefFlavor, type RefTargetKind } from '../model/ref-flavor.ts'
 import { mathBodyOf } from '../model/model.ts'
 import { assetKindOf, isImageMime, type AssetView } from '../infra/assets.ts'
 
@@ -46,7 +47,7 @@ export interface RefView {
    * 目标的身份，只给**呈现**用（行内 `#` 的三种样式：类／实例／普通引用）。
    * 省略 ⇒ 按普通引用处理；它不是落盘字段，也不是判定「能不能点开」的依据。
    */
-  kind?: 'tag' | 'obj' | 'page'
+  kind?: RefTargetKind
   /**
    * 目标身份色的 solid 值，只给**替身染色**用：chip 染目标色的同一信号，
    * 行内替身同一资格。取的是**脸的色半**（`colorOfByFind`，与块标点同一份判据
@@ -126,12 +127,12 @@ export function anchorWriteOf(anchor: string | undefined, shown: string, typed: 
  * **这一枚引用能写什么锚文本**。
  *
  * 普通引用：任意文字（用户显式命名这一处）。
- * 行内标签（`flavor:'#'`／`'tag'`）与显式胶囊（`'obj'`）：只允许**清空**。插入时可以读点名的别名——那一处是散文，
+ * 行内标签（`flavor:'tag'`）与显式胶囊（`'obj'`）：只允许**清空**。插入时可以读点名的别名——那一处是散文，
  * 用用户熟悉的叫法；但事后不能变成任意字，否则会出现「写着 `#自定义` 却真指 `#咖啡`」。
  * 清空＝回到标签主名（数据面与筛选面一直读这个名字）。
  */
 export function canWriteRefAnchor(run: { flavor?: RefFlavor }, text: string): boolean {
-  return !isMentionFlavor(run.flavor) || text.trim() === ''
+  return !hasRefFlavor(run) || text.trim() === ''
 }
 
 /**
@@ -200,9 +201,7 @@ function inlineTextOf(
     ref: (r) => {
       const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
       const name = view?.label ?? refSnapshot(r)
-      // `#` 只属于标签类；实例（`kind === 'obj'`）在屏幕上没有它，任何格式都不该多出来。
-      // 显式 `flavor:'tag'` 不看目标身份（引用级行内标签）；显式 `'obj'` 是空心胶囊，不带 #；历史 `'#'` 仍按旧口径。
-      const withHash = format.tagHash && (r.flavor === 'tag' || (r.flavor === '#' && view?.kind !== 'obj'))
+      const withHash = format.tagHash && refRunKind(r) === 'tag'
       parts.push(withHash ? `#${name}` : name)
     },
   })
@@ -267,7 +266,7 @@ export function assetRunVisibleText(r: Pick<AssetRun, 'label'>, asset?: AssetVie
  */
 export function refRunVisibleText(r: RefRun, view: RefView): string {
   const label = view.label
-  const kind = refRunKind(r, view)
+  const kind = refRunKind(r)
   if (kind === 'tag') return `#${label}`
   if (kind === 'obj') return label
   return showsTargetName(r, view) ? `[[${label}]]` : label
@@ -581,7 +580,7 @@ export function resolveRef(
   // 空串 ＝ 没写（写入侧「写空即删键」⇒ 库里没有「有但是空的」这种形状），
   // 读侧把两者合成一个值，判据才不会在某一处漏成「显示一片空白」
   const anchor = a.anchor === '' ? undefined : a.anchor
-  const fallback = a.flavor === 'obj' ? ('obj' as const) : isMentionFlavor(a.flavor) ? ('tag' as const) : ('page' as const)
+  const fallback = refRunKind(a)
   const date = a.date !== undefined && isJournalDate(a.date) ? a.date : undefined
   const b = target ? find(target) : undefined
   if (!b) {
@@ -619,34 +618,12 @@ export function resolveRef(
  * 判据与「它是不是标签」「它有没有归属」是同一份模型读法——不在渲染层另认一遍。
  * `props._tags` 非空的块就是一条实例记录（记录不是新种类，见 `core/obj.ts`）。
  * ⚠️ 判据**只看归属**，不看露面、不看正文、不看身份：一个页只要打了块标签，
- *    它同时也是那个标签的一条实例，所以 `#` 提及它时会画成实例（普通引用仍按页引用，见 `refRunKind`）。
- *    这是口径，不是漏判。
+ *    它同时也是那个标签的一条实例；普通引用仍按页引用，见 `refRunKind`。
  */
-export function refKindOf(b: Block): 'tag' | 'obj' | 'page' {
+export function refKindOf(b: Block): RefTargetKind {
   if (hasList(b, 'tag')) return 'tag'
   if (tagIdsOf(b).length > 0) return 'obj'
   return 'page'
-}
-
-/**
- * 一枚引用 run **屏幕上呈现成哪一种**：
- *   · `flavor:'obj'`（显式实例胶囊）⇒ 恒为实例胶囊；
- *   · `flavor:'tag'`（显式行内标签）⇒ 恒为行内标签；
- *   · `flavor:'#'`（普通/历史提及）⇒ 按目标身份分成行内标签（`tag`）／行内实例（`obj`）；
- *   · 无 flavor ⇒ 普通页/块引用（`page`）。
- *
- * ⚠️ 目标的 `kind === 'obj'`（带 `_tags` 的块）不等于「这一枚引用是实例」：
- *    普通引用指向带标签的块仍是页引用——它要有改名、详情、替换为这些页引用入口；
- *    只有 `#` 提及（行内实例）才走字段卡、不开放自定义锚文本。
- */
-export function refRunKind(
-  run: { flavor?: RefFlavor },
-  view?: { kind?: 'tag' | 'obj' | 'page' },
-): 'tag' | 'obj' | 'page' {
-  if (run.flavor === 'obj') return 'obj'
-  if (run.flavor === 'tag') return 'tag'
-  if (run.flavor !== '#') return 'page'
-  return view?.kind === 'obj' ? 'obj' : 'tag'
 }
 
 /**
@@ -666,7 +643,7 @@ export function resolveRefs(
 }
 
 /** 找不到目标时的兜底视图（那一格还在、目标块没了 ⇒ 看得见的 dangling） */
-export function danglingView(label: string, kind: 'tag' | 'obj' | 'page' = 'page'): RefView {
+export function danglingView(label: string, kind: RefTargetKind = 'page'): RefView {
   return { label, state: 'dangling', kind }
 }
 

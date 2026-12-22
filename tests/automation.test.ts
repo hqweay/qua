@@ -584,7 +584,7 @@ test('remove-tag：只摘归属；正文里的 `#名` 是提及，不动（同�
   const tag = mkBlock('待办')
   tag.props = { _aliases: ['待办'], _lists: ['tag'] }
   const target = mkBlock('被标块的正文')
-  target.content = [...textRuns('做完这件事 '), { id: 'ref-1', t: 'ref', to: tag.id, flavor: '#' }]
+  target.content = [...textRuns('做完这件事 '), { id: 'ref-1', t: 'ref', to: tag.id, flavor: 'tag' }]
   target.props = { _tags: [tag.id] }
   const { kb } = fixture([tag, target])
 

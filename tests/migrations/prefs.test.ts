@@ -4,8 +4,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { migratePrefs } from '../src/core/storage/migrations.ts'
-import { normalizePrefs } from '../src/core/storage/prefs.ts'
+import { migratePrefs } from '../../src/core/migrations/prefs.ts'
+import { normalizePrefs } from '../../src/core/storage/prefs.ts'
 
 test('calendar.weekNumbers 旧 boolean 迁到当前 auto；当前 auto/off 原样；坏输入不碰', () => {
   assert.deepEqual(migratePrefs({ calendar: { weekNumbers: false, lunar: false } }), {

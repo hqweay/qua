@@ -182,10 +182,10 @@ export class TriggerOps {
     } else if (pick.kind === 'newBlock') {
       inserted = [{ id: uuidv7Hex(), t: 'ref', to: newBlockId!, label: pick.name }]
     } else if (pick.kind === 'newObj') {
-      inserted = [{ id: uuidv7Hex(), t: 'ref', to: recordId!, flavor: '#', label: pick.name }]
+      inserted = [{ id: uuidv7Hex(), t: 'ref', to: recordId!, flavor: 'obj', label: pick.name }]
     } else if (pick.kind === 'newTag' && pick.action !== 'assign') {
       const to = pick.action === 'instance' ? recordId! : tagId!
-      inserted = [{ id: uuidv7Hex(), t: 'ref', to, flavor: pick.action === 'inline' ? 'tag' : '#', label: pick.name }]
+      inserted = [{ id: uuidv7Hex(), t: 'ref', to, flavor: pick.action === 'inline' ? 'tag' : 'obj', label: pick.name }]
     }
     if (pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')) {
       tx.setTags(tagHost.id, [...tagIdsOf(tagHost), tagId!])

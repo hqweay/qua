@@ -29,6 +29,7 @@ import {
 } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
+import { refRunKind } from '../model/ref-flavor.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
 import { canonicalEmbedRef, readEmbed } from '../views/embed.ts'
@@ -539,7 +540,7 @@ function runLeaf(r: Run, ctx: WriteCtx): MdInline {
   if (r.t === 'ref') {
     const view = ctx.find ? resolveRef(ctx.find, r, 1) : null
     const name = view?.label ?? r.anchor ?? r.label ?? ''
-    const withFlavor = r.flavor === 'tag' || (r.flavor === '#' && view?.kind !== 'obj') ? `#${name}` : name
+    const withFlavor = refRunKind(r) === 'tag' ? `#${name}` : name
     return { type: 'text', value: withFlavor }
   }
   if (r.t === 'link') {

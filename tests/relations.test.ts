@@ -45,7 +45,7 @@ function forest() {
     props: { prop: 'target', _tags: [tag.id] },
     content: [...textRuns('正文'), ref('r1', 'target'), ref('r2', 'target')],
   })
-  const mention = b('mention', '写 #人物', { content: [...textRuns('写 '), ref('m1', 'tag', { flavor: '#' })] })
+  const mention = b('mention', '写 #人物', { content: [...textRuns('写 '), ref('m1', 'tag', { flavor: 'tag' })] })
   return [tag, prop, target, src, mention]
 }
 
@@ -103,15 +103,15 @@ test('增量：桥块是自动镜像（单枚引用）时改它的引用 ⇒ 外
   assert.equal(fingerprint(next), fingerprint(rebuild(store.blocks)), '增量与全量逐字节一致')
 })
 
-test('行内实例与行内标签都是引用：#名 按目标身份分 inline／tagMention', () => {
+test('行内实例与行内标签都是引用：显式 obj 归 inline，显式 tag 归 tagMention', () => {
   const tag = b('tag', '人物', { props: { _aliases: ['人物'], _lists: ['tag'] } })
   const record = b('rec', '张三', { props: { _tags: ['tag'] } })
   const note = b('note', '写了 #张三 和 #人物', {
     content: [
       ...textRuns('写了 '),
-      ref('r1', 'rec', { flavor: '#' }),
+      ref('r1', 'rec', { flavor: 'obj' }),
       ...textRuns(' 和 '),
-      ref('r2', 'tag', { flavor: '#' }),
+      ref('r2', 'tag', { flavor: 'tag' }),
     ],
   })
   const blocks = [tag, record, note]
@@ -119,7 +119,7 @@ test('行内实例与行内标签都是引用：#名 按目标身份分 inline�
   assert.deepEqual(ids({ ref: 'rec' }), ['note'], '胶囊指向记录＝指向具体目标的引用')
   assert.deepEqual(ids({ ref: 'tag' }), ['note'], '行内标签也算引用；分类语义另由 {tag} 答')
 
-  // 显式 flavor:tag 不看目标身份，总是 tagMention；历史 # 指向实例仍是 inline
+  // 显式 flavor:tag 不看目标身份，总是 tagMention
   const explicitNote = b('note2', '显式 #张三', {
     content: [ref('r3', 'rec', { flavor: 'tag' })],
   })
@@ -135,7 +135,7 @@ test('行内实例与行内标签都是引用：#名 按目标身份分 inline�
   assert.deepEqual(
     runQuery({ where: { ref: { to: 'rec', kind: 'inline' } } }, { blocks: withExplicit }).map((h) => h.blockId),
     ['note', 'note3'],
-    '历史 # 与显式 obj 指向实例都仍是 inline（不重分类）',
+    'obj 指向实例归 inline 引用',
   )
   const idxExplicit = rebuild(withExplicit)
   assert.deepEqual(

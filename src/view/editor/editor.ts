@@ -103,7 +103,6 @@ import { RowProjection, type RowFilter } from './row-projection.ts'
 import {
   clearMarks as clearRunsMarks,
   isEmptyContent,
-  isMentionFlavor,
   MARK_KINDS,
   markDescriptors,
   marksInRange,
@@ -121,12 +120,12 @@ import {
   type MarkPatch,
   type Marks,
   type MathRun,
-  type RefFlavor,
   type RefRun,
   type Run as InlineRun,
   type RunWithId,
   type Anno,
 } from '../../core/model/runs.ts'
+import { refRunKind, type RefFlavor } from '../../core/model/ref-flavor.ts'
 import { ensureNoteInTx } from '../../core/kb/ensure-note.ts'
 import type { NotePair } from '../../core/relations/annotates.ts'
 import { type OpenAction, type SecLayout, type ShellCol } from '../../core/index.ts'
@@ -925,7 +924,7 @@ interface EditBase {
 /**
  * 浮层选中之后的**落点**（由触发字符那一栏决定，不由行决定）。
  *
- * · `ref`：正文里插一枚指向它的引用（`flavor:'#'` 普通提及 / `'tag'` 显式行内标签）；
+ * · `ref`：正文里插一枚指向它的引用（缺省普通引用 / `'tag'` 行内标签 / `'obj'` 实例胶囊）；
  * · `newObj`：同一笔里建出标签块（缺则建）＋ 建一条住森林顶层的记录，再插指向记录的露面；
  * · `tag`：**只归类**——抹掉触发词、把标签写进本块的 `_tags`（行尾出 chip）。
  */
@@ -5215,7 +5214,7 @@ export class BlockEditor {
     let text = ''
     if (run.t === 'ref') {
       const view = resolveRef((id) => this.store.find(id), run)
-      text = run.flavor === 'obj' ? view.label : isMentionFlavor(run.flavor) ? `#${view.label}` : view.label
+      text = refRunKind(run) === 'tag' ? `#${view.label}` : view.label
     } else if (run.t === 'link') {
       text = run.v
     } else if (run.t === 'math') {
@@ -5273,7 +5272,7 @@ export class BlockEditor {
       const lookup = tagLookupOf(this.store.blocks, this.store)
       let target: Block | null = null
       try {
-        target = isMentionFlavor(run.flavor) && run.flavor !== 'obj' ? ensureTagInTx(lookup, label, tx) : ensurePageInTx(lookup, label, tx)
+        target = refRunKind(run) === 'tag' ? ensureTagInTx(lookup, label, tx) : ensurePageInTx(lookup, label, tx)
       } catch (e) {
         // 名字被一个未装载的块占着 ⇒ 不按名字新建（新 id 指不到原来的目标）；留作 dangling
         if (e instanceof AliasClaimError) {

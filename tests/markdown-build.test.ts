@@ -187,12 +187,10 @@ test('数学块导出：带定界符的源能往返成同一形状', () => {
   assert.equal(back[0]!.content.length, 0)
 })
 
-test('显式 flavor:tag 导出 #名；显式 obj 与历史 # 指向实例都无 #；@ 普通引用仍是名字', () => {
+test('显式 flavor:tag 导出 #名；显式 obj 指向实例无 #；@ 普通引用仍是名字', () => {
   const target = mkBlock('实例', { props: { _tags: ['parent'] } })
   const source = mkBlock([
     { id: 'r1', t: 'ref', to: target.id, flavor: 'tag', label: '实例' },
-    { t: 'text', v: ' ' },
-    { id: 'r2', t: 'ref', to: target.id, flavor: '#', label: '实例' },
     { t: 'text', v: ' ' },
     { id: 'r3', t: 'ref', to: target.id, flavor: 'obj', label: '实例' },
     { t: 'text', v: ' ' },

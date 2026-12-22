@@ -53,7 +53,7 @@ process.on('exit', () => {
 
 /* ------------------------------------------------------------ 夹具 */
 
-const refRun = (to: string, label: string, flavor?: '#' | 'tag' | 'obj') => ({
+const refRun = (to: string, label: string, flavor?: 'tag' | 'obj') => ({
   id: uuidv7Hex(),
   t: 'ref' as const,
   to,
@@ -160,7 +160,7 @@ test('tag：行内 #名 的提及也进 tag 行（不写 _tags）；改名跟着
   const member = mkBlock('')
   h.store.blocks.push(tag, member)
 
-  await h.commit(h.kb.tx((tx) => tx.patch(member.id, (b) => { b.content = [refRun(tag.id, '任务', '#')] })).ops)
+  await h.commit(h.kb.tx((tx) => tx.patch(member.id, (b) => { b.content = [refRun(tag.id, '任务', 'tag')] })).ops)
   assert.ok(hitsOf(h.db, '任务').includes(`${member.id}|tag`), '行内标签按标签名可搜，来路是 tag')
   assert.ok(!hitsOf(h.db, '任务').includes(`${member.id}|link`), '同一枚标签不再有两种来路')
 

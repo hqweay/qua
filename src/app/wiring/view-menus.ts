@@ -587,10 +587,6 @@ function viewMenuModel(
           const b = kb.get(id)
           return b ? aliasesOf(b) : []
         },
-        isTagTarget: (id) => {
-          const b = kb.get(id)
-          return b !== undefined && hasList(b, 'tag')
-        },
       }))
     const panel = createViewOptionsPanel({
       owner,

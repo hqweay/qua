@@ -27,7 +27,6 @@ import {
   filterSetMode,
   hasChildrenViewBody,
   aliasesOf,
-  hasList,
   hasQueryBody,
   isQueryBlock,
   COLOR_PROP,
@@ -228,10 +227,6 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       namesOfId: (id) => {
         const b = deps.kb.get(id)
         return b ? aliasesOf(b) : []
-      },
-      isTagTarget: (id) => {
-        const b = deps.kb.get(id)
-        return b !== undefined && hasList(b, 'tag')
       },
     })
 

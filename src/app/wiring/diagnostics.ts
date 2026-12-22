@@ -37,6 +37,7 @@ import {
   parentsOf,
   prop,
   propKindOf,
+  refRunKind,
   resolveRef,
   tagIdsOf,
   tagMemberIds,
@@ -832,14 +833,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
                 : { label: run.v, state: 'resolved' as const }
         return {
           id: run.id,
-          kind:
-            run.t === 'ref'
-              ? run.flavor === 'obj'
-                ? 'obj'
-                : run.flavor === '#' || run.flavor === 'tag'
-                  ? 'tag'
-                  : 'page'
-              : run.t,
+          kind: run.t === 'ref' ? refRunKind(run) : run.t,
           label: v.label,
           rawLabel: run.t === 'ref' ? run.label ?? '' : run.t === 'asset' ? run.label ?? '' : '',
           blockId: a.blockId,

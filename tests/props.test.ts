@@ -449,11 +449,11 @@ test('字段只跟**归属**走：正文里那枚行内 `#名` 不给宿主长�
   forest.push(price)
   declareField(tagBlock, price.id)
 
-  // 宿主：正文里有一枚行内提及（`flavor:'#'`），但 `props._tags` 为空
+  // 宿主：正文里有一枚行内提及（`flavor:'tag'`），但 `props._tags` 为空
   const inlineOnly = mkBlock('喝了一杯 ')
   inlineOnly.content = [
     ...textRuns('喝了一杯 '),
-    { id: 'r1', t: 'ref', to: tagBlock.id, label: '咖啡', flavor: '#' },
+    { id: 'r1', t: 'ref', to: tagBlock.id, label: '咖啡', flavor: 'tag' },
   ]
   forest.push(inlineOnly)
 
@@ -461,7 +461,7 @@ test('字段只跟**归属**走：正文里那枚行内 `#名` 不给宿主长�
   const withChip = mkBlock('一杯 ')
   withChip.content = [
     ...textRuns('一杯 '),
-    { id: 'r2', t: 'ref', to: tagBlock.id, label: '咖啡', flavor: '#' },
+    { id: 'r2', t: 'ref', to: tagBlock.id, label: '咖啡', flavor: 'tag' },
   ]
   withChip.props = { _tags: [tagBlock.id] }
   forest.push(withChip)

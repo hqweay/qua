@@ -16,7 +16,7 @@ import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
 import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
 import { isActiveViewValue, isViewsValue, sourceConflicts } from '../views/view.ts'
 import { isAnno, isRun } from '../model/runs.ts'
-import { migrateWorkspace } from './migrations.ts'
+import { migrateWorkspace } from '../migrations/workspace.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { isJournalDate } from '../identity/journal.ts'
 import { isConflictEntries } from '../sync/conflicts.ts'
@@ -210,8 +210,10 @@ import {
  *            `parseWorkspaceValue` 经 `migrateWorkspace` 无损抬版（内容零改写），之后写当前形状。
  * v56 → v57：**`RefRun` 新增互斥口味 `'obj'`**（`##` 默认 Enter 的显式实例胶囊引用）。
  *            旧 `'#'`\/`'tag'` 语义不变、不重分类；同样无损抬版（内容零改写）。
+ * v57 → v58：**历史 `flavor:'#'` 显式合并**（标签类/普通目标 → `tag`，实例目标 → `obj`）。
+ *            v55–v57 由 `migrateWorkspace` 一次到位；正式版随迁移步一并删掉旧风味兼容。
  */
-export const WORKSPACE_VERSION = 57
+export const WORKSPACE_VERSION = 58
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {

@@ -21,13 +21,20 @@ import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
-import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, windowPinKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 import { DEFAULT_CALENDAR_DISPLAY, normalizeCalendarDisplay, type CalendarDisplayPrefs } from '../infra/calendar-display.ts'
-import { migratePrefs } from './migrations.ts'
+import {
+  legacySlotCards,
+  legacySoloOf,
+  migrateLegacyPinnedCards,
+  migratePrefs,
+  migrateSeededDefaultCards,
+  migrateTopbar,
+} from '../migrations/prefs.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
 export type { BarPins }
@@ -521,19 +528,6 @@ export const DEFAULT_DOCK: DockPrefs = {
   seededDefaults: DOCK_SEED_VERSION,
 }
 
-/** 旧默认顶栏：六颗全在中段左段；只在版本位 < 4 且精确匹配时迁一次 */
-const LEGACY_DEFAULT_TOPBAR_LEFT: readonly DockEntry[] = [
-  { kind: 'cmd', command: 'core.history/back' },
-  { kind: 'cmd', command: 'core.history/forward' },
-  { kind: 'cmd', command: 'core.search/open' },
-  { kind: 'cmd', command: 'core.journal/today' },
-  { kind: 'cmd', command: 'core.command-palette/show' },
-  { kind: 'cmd', command: 'core.settings/open' },
-]
-
-const sameBarEntries = (a: readonly DockEntry[], b: readonly DockEntry[]): boolean =>
-  a.length === b.length && a.every((e, i) => dockKey(e) === dockKey(b[i]!))
-
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
   lightTheme: DEFAULT_LIGHT_THEME_ID,
@@ -585,12 +579,8 @@ export const DEFAULT_PREFS: Prefs = {
 }
 
 /**
- * 偏好归一：先过 `migrations.ts` 的显式旧形状迁移（一次性步骤，旧数据淘汰后整文件删掉），
+ * 偏好归一：先过 `migrations/prefs.ts` 的显式旧形状迁移（一次性步骤，旧数据淘汰后整目录删掉），
  * 再只做**形状兜底**（缺字段补默认），**不做旧库迁移**（原型不需要兼容）。
- *
- * 设备状态例外地保留一条**读时并入**：老设备状态里只有 `pins`（旧钉住清单），
- * 没有 `cards`。它不落盘版本、不作废旧库；一次性把 `pins` 接进 `cards` 即可，
- * 之后 `cards` 一旦存在就只认它（用户删掉的窗口不会被旧 `pins` 复活）。
  */
 
 export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { desktop?: boolean } = {}): Prefs {
@@ -602,21 +592,14 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         solo?: { left?: string; right?: string }
       })
     | undefined
-  /** 旧设备状态的钉住清单（只作为 `cards` 缺失时的种子） */
-  const legacyPins = (slot: { pins?: unknown } | undefined): string[] =>
-    Array.isArray(slot?.pins)
-      ? slot.pins.filter((id): id is string => typeof id === 'string' && id !== '')
-      : []
-
   const pick = (
     side: 'left' | 'right',
     slot: (Partial<DockSlotPrefs> & { pins?: unknown; cards?: unknown }) | undefined,
     fallback: DockSlotPrefs,
-    pins: string[],
   ): DockSlotPrefs & { legacyPinned: string[] } => {
     const rawTabs = Array.isArray(slot?.tabs) ? slot.tabs : null
-    const hasCards = Array.isArray(slot?.cards)
-    const cards = canonicalDockEntries(hasCards ? slot!.cards : [...fallback.tabs[0]!.cards, ...pins])
+    const legacy = legacySlotCards(slot, fallback.tabs[0]!.cards)
+    const cards = legacy.cards
     const tabOf = (raw: unknown, index: number): DockTab => {
       const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
       const tabCards = canonicalDockEntries(o.cards)
@@ -636,10 +619,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
           id: DEFAULT_DOCK_TAB_ID,
           title: '',
           cards,
-          solo: (() => {
-            const legacySolo = dock?.solo?.[side]
-            return typeof legacySolo === 'string' && cards.some((e) => dockKey(e) === legacySolo) ? legacySolo : null
-          })(),
+          solo: legacySoloOf(dock, side, cards),
     }]
     // tab id 是落盘身份：撞了就地加后缀，不能让两张 tab 共用一份状态
     const used = new Set<string>()
@@ -657,144 +637,18 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       width: typeof slot?.width === 'number' && Number.isFinite(slot.width) ? slot.width : null,
       tabs,
       activeTab: typeof activeRaw === 'string' && used.has(activeRaw) ? activeRaw : tabs[0]!.id,
-      // 旧「钉住清单」只在它真的并进 cards 时认（`cards` 一旦存在就只认它）
-      legacyPinned: hasCards ? [] : pins,
+      legacyPinned: legacy.legacyPinned,
     }
   }
 
-  const left = pick('left', dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
-  const right = pick('right', dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
-  /**
-   * 旧布局没有 topbar 这一格 ⇒ 播种一次默认入口；已有形状（哪怕三区皆空）
-   * 就只认用户排过的那份（旧字节缺某区时对应区为空）。
-   * 旧字节里第二行的 `left` / `right` 读数时并进第二行中间命令条 middleTools（不丢用户固定过的入口；
-   * 旧默认六项正好还原成新默认中间四颗），落盘形状只留三区。
-   * 三区之间同一条目只留先出现的一区（顶部左侧区 → 第二行中间区 → 顶部右侧区）。
-   */
-  const topbar: BarPins = (() => {
-    const raw = dock?.topbar as unknown
-    const read = (v: unknown): DockEntry[] => canonicalBarEntries(v)
-    const rawObj =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as { leftTools?: unknown; middleTools?: unknown; rightTools?: unknown; left?: unknown; right?: unknown })
-        : null
-    let leftTools: DockEntry[] = []
-    let middleTools: DockEntry[] = []
-    let rightTools: DockEntry[] = []
-    let legacyLeft: DockEntry[] = []
-    let legacyRight: DockEntry[] = []
-    if (Array.isArray(raw)) {
-      legacyLeft = read(raw)
-    } else if (rawObj) {
-      leftTools = read(rawObj.leftTools)
-      middleTools = read(rawObj.middleTools)
-      rightTools = read(rawObj.rightTools)
-      legacyLeft = read(rawObj.left)
-      legacyRight = read(rawObj.right)
-    } else {
-      leftTools = read(DEFAULT_DOCK.topbar.leftTools)
-      middleTools = read(DEFAULT_DOCK.topbar.middleTools)
-      rightTools = read(DEFAULT_DOCK.topbar.rightTools)
-    }
-    const seedVersion = dock?.seededDefaults ?? 0
-    /**
-     * 桌面助手改住最右常驻轨道后，旧版播种/固定进顶栏的助手入口只摘一次；
-     * 其它入口（含盘内成员）原样保留，Web 路径布局完全不动。
-     */
-    if (options.desktop && seedVersion < 3) {
-      const stripAssistant = (entries: DockEntry[]): DockEntry[] => {
-        let changed = false
-        const out: DockEntry[] = []
-        for (const entry of entries) {
-          if (entry.kind === 'cmd' && entry.command === 'core.ai/batch') {
-            changed = true
-            continue
-          }
-          if (entry.kind === 'tray') {
-            const cards = stripAssistant(entry.cards)
-            if (cards.length === 0) {
-              changed = true
-              continue
-            }
-            if (cards !== entry.cards) {
-              changed = true
-              out.push({ ...entry, cards })
-              continue
-            }
-          }
-          out.push(entry)
-        }
-        return changed ? out : entries
-      }
-      leftTools = stripAssistant(leftTools)
-      middleTools = stripAssistant(middleTools)
-      rightTools = stripAssistant(rightTools)
-      legacyLeft = stripAssistant(legacyLeft)
-      legacyRight = stripAssistant(legacyRight)
-    }
-    /**
-     * 旧默认六项（全挤在中段左段）一次性迁到新默认三区：只认精确匹配且旧字节
-     * 没有 leftTools 这一格；用户自定义与盘、以及迁完后再改回的布局都不再动。
-     */
-    if (
-      seedVersion < 4 &&
-      raw !== undefined &&
-      !(rawObj && rawObj.leftTools !== undefined) &&
-      sameBarEntries(leftTools, []) &&
-      sameBarEntries(legacyLeft, LEGACY_DEFAULT_TOPBAR_LEFT) &&
-      sameBarEntries(legacyRight, [])
-    ) {
-      leftTools = read(DEFAULT_DOCK.topbar.leftTools)
-      middleTools = read(DEFAULT_DOCK.topbar.middleTools)
-      rightTools = read(DEFAULT_DOCK.topbar.rightTools)
-      legacyLeft = []
-      legacyRight = []
-    }
-    // 旧下行两段并进第二行中间命令条：已在中间的在前，再接旧左段 → 旧右段
-    middleTools = [...middleTools, ...legacyLeft, ...legacyRight]
-    const seen = new Set<string>()
-    const keep = (entries: DockEntry[]): DockEntry[] => {
-      const out: DockEntry[] = []
-      for (const e of entries) {
-        if (seen.has(dockKey(e))) continue
-        if (e.kind !== 'tray') {
-          out.push(e)
-          continue
-        }
-        // 盘里只摘跨区重复的成员，不把同盘其它成员连坐丢掉
-        const cards = e.cards.filter((m) => !seen.has(dockKey(m)))
-        if (cards.length === 0) continue
-        out.push(cards.length === e.cards.length ? e : { ...e, cards })
-      }
-      return out
-    }
-    const remember = (entries: DockEntry[]): void => {
-      for (const e of entries) {
-        seen.add(dockKey(e))
-        if (e.kind === 'tray') for (const m of e.cards) seen.add(dockKey(m))
-      }
-    }
-    leftTools = keep(leftTools)
-    remember(leftTools)
-    middleTools = keep(middleTools)
-    remember(middleTools)
-    rightTools = keep(rightTools)
-    remember(rightTools)
-    return { leftTools, middleTools, rightTools }
-  })()
-  /**
-   * 新默认卡只在老布局上补一次。判据是版本位而非「有没有这张卡」：用户主动移出的卡
-   * 下次启动不能自己回来。补进第一张 tab，位置与默认布局一致（大卡组首位）。
-   * 设置按钮不再补进左槽：窗口级命令默认住顶栏入口条（`topbar` 那一格已按缺失播种）。
-   */
-  if ((dock?.seededDefaults ?? 0) < 1) {
-    const tab = left.tabs[0]!
-    const has = (key: string): boolean => left.tabs.some((t) => findDock(t.cards, key) !== null)
-    if (!has(dockKey({ kind: 'derived', card: 'library' }))) {
-      const at = tab.cards.findIndex((e) => e.kind === 'derived')
-      tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
-    }
-  }
+  const left = pick('left', dock?.left, DEFAULT_DOCK.left)
+  const right = pick('right', dock?.right, DEFAULT_DOCK.right)
+  const topbar: BarPins = migrateTopbar(dock?.topbar, {
+    seedVersion: dock?.seededDefaults ?? 0,
+    desktop: options.desktop === true,
+    defaultTopbar: DEFAULT_DOCK.topbar,
+  })
+  migrateSeededDefaultCards(left, dock?.seededDefaults ?? 0)
   // 块窗口是每份摆放各自一条：左右槽、同侧不同页签都可并存（同页签内由 `canonicalDockEntries` 去重）。
   // 剩余共享种类保持旧口径：旧落盘没有实例 id 的派生卡／旧工具面／快捷跨侧去重；
   // 带 instance 的派生卡／工具面按唯一实例 key 区分。`cmd` 两侧都可以有。盘摊平一层参与去重。
@@ -851,30 +705,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       windowFolds[k] = { folded, bodyFolded }
     }
   }
-  // 旧扁平 pin 键（块 id 没带摆放）一次性改写成摆放键：同一块在左右的每一份摆放都继承；
-  // 旧 `pins` 清单只认它落在的那一侧，按现有摆放写入。输出只留当前形状。
-  const legacyPinKeys = new Set<string>()
-  for (const [side, slot] of [['left', left], ['right', right]] as const) {
-    for (const tab of slot.tabs) {
-      for (const e of tab.cards) {
-        if (e.kind !== 'block') continue
-        const flat = dockKey(e)
-        if (pinnedCards[flat] !== true) continue
-        pinnedCards[windowPinKey(side, tab.id, e)] = true
-        legacyPinKeys.add(flat)
-      }
-    }
-    const legacy = side === 'left' ? left.legacyPinned : right.legacyPinned
-    if (legacy.length > 0) {
-      const wanted = new Set(legacy)
-      for (const tab of slot.tabs) {
-        for (const e of tab.cards) {
-          if (wanted.has(dockKey(e))) pinnedCards[windowPinKey(side, tab.id, e)] = true
-        }
-      }
-    }
-  }
-  for (const k of legacyPinKeys) delete pinnedCards[k]
+  migrateLegacyPinnedCards(pinnedCards, left, right)
 
   /**
    * 派生栏的看法：逐格验形，**未知值丢掉**（不是回退成某个值）。

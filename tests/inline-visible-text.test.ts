@@ -33,8 +33,8 @@ test('可见文本：页引用带 [[ ]]；显式别名不带括号；标签带 #
   const content: Content = [
     { id: 'r1', t: 'ref', to: page.id },
     { id: 'r2', t: 'ref', to: page.id, anchor: '别名' },
-    { id: 'r3', t: 'ref', to: tag.id, flavor: '#' },
-    { id: 'r4', t: 'ref', to: obj.id, flavor: '#' },
+    { id: 'r3', t: 'ref', to: tag.id, flavor: 'tag' },
+    { id: 'r4', t: 'ref', to: obj.id, flavor: 'obj' },
   ]
   assert.equal(inlineVisibleTextOf(content, find), '[[设计页]]别名#工作任务一')
   const pageRef = content[0] as Extract<Content[number], { t: 'ref' }>

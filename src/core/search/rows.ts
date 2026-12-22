@@ -79,7 +79,7 @@ function subtreeIds(root: Block): string[] {
  *    （「带缺省未填」的块本来就没有属性行）。
  */
 export interface IdDependents {
-  /** 正文里有 ref run 指向它（link 行；`flavor '#'` 的同时进 tag 行） */
+  /** 正文里有 ref run 指向它（link 行；`flavor:'tag'` 的同时进 tag 行） */
   content: Set<string>
   /** `_tags` / `_belongsTo` 里带着它（tag 行；行内提及经 `content` 也进 tag 行） */
   tag: Set<string>

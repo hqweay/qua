@@ -18,6 +18,7 @@
  * 身份没了就没有透传的方向。
  */
 import type { Block } from '../model/model.ts'
+import { hasRefFlavor } from '../model/ref-flavor.ts'
 import { plainText, type RefRun } from '../model/runs.ts'
 
 /** 目标解析：按 id 取块。调用方各有一条便宜的读面（kb／索引表／测试的 Map） */
@@ -47,7 +48,7 @@ export function passThroughRefRun(block: Block): RefRun | null {
  */
 export function ordinaryBlockRef(block: Block): RefRun | null {
   const ref = passThroughRefRun(block)
-  if (!ref || ref.flavor !== undefined || ref.date !== undefined) return null
+  if (!ref || hasRefFlavor(ref) || ref.date !== undefined) return null
   if (typeof ref.to !== 'string' || ref.to === '') return null
   return ref
 }

@@ -1,7 +1,7 @@
 /**
  * **改指计划**：把「指向某块的一枚指针」改指到另一块。
  *
- * 一个块上持有六种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor '#'/'tag'）、
+ * 一个块上持有六种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor 'tag'）、
  * 属性引用（props[propId]）、露面指针（_embed.block）、块标签（_tags 里的标签 id）、
  * 摘录出处（_cite.block）。它们都由 `relationEdgesOfBlock` 收进同一张派生边表 ——
  * 所以「谁指向 from」有唯一读面，按 kind 分派写回各自的槽即可。
@@ -49,8 +49,8 @@ export interface RetargetPatch {
 
 export interface RetargetPlan {
   patches: readonly RetargetPatch[]
-  /** 被跳过的来源（正文写闸不通过或跨类改指）——调用方据此整笔阻塞并报告 */
-  blocked: { blockId: string; kind: RetargetKind; reason: 'readonly-text' | 'cross-kind' }[]
+  /** 被跳过的来源（正文写闸不通过）——调用方据此整笔阻塞并报告 */
+  blocked: { blockId: string; kind: RetargetKind; reason: 'readonly-text' }[]
   /** 命中总数（按边计，与反链徽标同口径：Σcount） */
   total: number
 }
@@ -67,8 +67,6 @@ export interface RetargetPlanInput {
    * 范围外的边不计数、不 blocked——「看得见的才动」，范围外的只读引用不卡整批。
    */
   onlyFromIds?: ReadonlySet<string>
-  /** 标签类块 id 集（与边层 `collectTagClassIds` 同一份）；跨类改指检查用 */
-  tagClassIds: ReadonlySet<string>
 }
 
 const DEFAULT_KINDS: readonly RetargetKind[] = ['inline', 'property', 'embed', 'tagMention']
@@ -98,12 +96,6 @@ export function retargetEdgeCount(
   let n = 0
   for (const e of edges) if (edgeInScope(e, kinds, input.onlyFromIds)) n += e.count ?? 1
   return n
-}
-
-/** 一块上带 `#` 风味且指向 from 的 run 是否会被改到非标签类目标 */
-function flipsHashRun(src: Block, fromId: string, toId: string, tagClassIds: ReadonlySet<string>): boolean {
-  if (tagClassIds.has(toId)) return false
-  return src.content.some((r) => r.t === 'ref' && r.flavor === '#' && r.to === fromId)
 }
 
 /**
@@ -145,13 +137,8 @@ export function planRetarget(fromId: string, toId: string, input: RetargetPlanIn
         blocked.push({ blockId: src.id, kind, reason: 'readonly-text' })
         continue
       }
-      if (kind === 'tagMention' && flipsHashRun(src, fromId, toId, input.tagClassIds)) {
-        blocked.push({ blockId: src.id, kind, reason: 'cross-kind' })
-        continue
-      }
       const content = src.content.map((r) => {
         if (r.t !== 'ref' || r.to !== fromId) return r
-        if (r.flavor === '#' && !input.tagClassIds.has(toId)) return r
         return { ...r, to: toId }
       })
       const p = patchOf(src.id)

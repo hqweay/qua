@@ -105,7 +105,7 @@ export interface RefClickHit {
  * 菜单里列什么由装配层按这个身份现算（引用能改锚文本，标签能摘归属，图能看详情）。
  *
  * ⚠️ `runId` 与 `tagId` 是**两种身份**，不能互相兜底：
- *    · `runId` —— 正文里的一枚原子（带 `flavor:'#'` 时是**提及**，不写 `_tags`）；
+ *    · `runId` —— 正文里的一枚原子（带 `flavor:'tag'` 时是**提及**，不写 `_tags`）；
  *    · `tagId` —— 标签 chip，它是**归属**（`props._tags`），没有 run。
  *    把 chip 当 run 去删，会把「摘标签」做成「删了显示它的一行字」而归属还在。
  */

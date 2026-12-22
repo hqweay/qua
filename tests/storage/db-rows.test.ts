@@ -121,11 +121,10 @@ test('往返：正文／annos／时刻／属性／地址／露面／树形，逐
   assert.equal(b.props?.['g'.repeat(32)], '单值', '一元数组与单值不能混')
 })
 
-test('往返：RefRun 显式 flavor:tag/obj 与历史 # 各自保留（不重分类）', () => {
+test('往返：RefRun 显式 flavor:tag/obj 各自保留', () => {
   const block = mkBlock([
     { id: 'r1', t: 'ref', to: 'x', flavor: 'tag' },
     { id: 'r2', t: 'ref', to: 'x', flavor: 'obj' },
-    { id: 'r3', t: 'ref', to: 'x', flavor: '#' },
   ])
   const back = roundTrip(ws([block]))
   assert.deepEqual(back.blocks[0]?.content, block.content)
@@ -535,7 +534,7 @@ test('增量写：同批「整块写 ＋ 属性写」⇒ 属性写跳过（它�
   const r = new MemoryKb(new BlockStore(blocks)).tx((tx) => {
     const record = createObjRecordInTx(tx, blocks, 'switch 2', tag.id)
     tx.patch(host.id, (x) => {
-      x.content = [{ id: 'r1', t: 'ref', to: record.id, flavor: '#', label: 'switch 2' }] as never
+      x.content = [{ id: 'r1', t: 'ref', to: record.id, flavor: 'obj', label: 'switch 2' }] as never
       x.modified = 4242
     })
   })

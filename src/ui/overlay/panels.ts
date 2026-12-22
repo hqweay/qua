@@ -7,12 +7,13 @@
  * ⚠️ 组件自持 DOM：这里不 `getElementById`，所有元素都建在传进来的 `host` 上。
  * ⚠️ 分层：本文件在 `ui` 层，只依赖 core 的类型与函数，**不 import view/装配层**。
  */
-import { blockLabel, isAssetRef, openActionOf, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
+import { blockLabel, isAssetRef, openActionOf, refRunKind, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
 import { COLOR_PROP, identityColorCss, isColorValue, prop } from '../../core/index.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
-import { resolveRef, anchorWriteOf, refRunKind } from '../../core/relations/ref.ts'
+import { resolveRef, anchorWriteOf } from '../../core/relations/ref.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
-import { isMentionFlavor, markDescriptors, plainText } from '../../core/model/runs.ts'
+import { markDescriptors, plainText } from '../../core/model/runs.ts'
+import { hasRefFlavor } from '../../core/model/ref-flavor.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
 import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra/bindings.ts'
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
@@ -836,11 +837,11 @@ export function showAtomPopover(
       // 显示名与状态**现算**（`core/ref.ts`）：run 上的名字快照只是 fallback，
       // popover 上写旧名字等于给用户一份过期的真相。
       const view = resolveRef((id) => deps.findBlock(id), a)
-      const kind = refRunKind(a, view)
+      const kind = refRunKind(a)
       /**
        * 实例经字段手柄／右键菜单打开的浮层 = **这条记录的字段卡**；标签类/普通引用仍走下面的详情。
        *
-       * 判据是**这一枚 run 屏幕上的种类**（`flavor:'#'` ＋ 目标带归属才是实例），
+       * 判据是**这一枚 run 屏幕上的种类**（显式 flavor `obj` 才是实例），
        * 不是目标块自己的 `view.kind`：普通引用指向带标签的块仍是普通引用，要能改锚文本。
        * 记录被改成别的东西之后，浮层自然换回详情，不留一个指向旧语义的编辑面。
        */
@@ -876,12 +877,12 @@ export function showAtomPopover(
       /**
        * **锚文本输入框**：这一处显示什么（留空 ＝ 用目标现在的名字）。
        *
-       * ⚠️ `flavor:'#'` 的一枚**不给**这个入口：它的语义是「提及这个标签」，
+       * ⚠️ 带风味（`tag`/`obj`）的一枚**不给**这个入口：它的语义是「提及/实例」，
        *    显示成 `#自定义` 就成了一句谎话——先不放宽，口子留给真实需求。
        * ⚠️ 它是锚文本的**唯一**入口：正文流里的原子不可编辑（不可分契约），
        *    就地打字改不动它，也不该改得动。
        */
-      const anchorBox = isMentionFlavor(a.flavor) ? null : anchorRow(a, view.label, deps, opts?.focus === 'anchor' ? () => deps.closePopover() : undefined)
+      const anchorBox = hasRefFlavor(a) ? null : anchorRow(a, view.label, deps, opts?.focus === 'anchor' ? () => deps.closePopover() : undefined)
       if (opts?.focus === 'anchor' && anchorBox) focusEl = anchorBox.querySelector('input')
       const row = document.createElement('div')
       row.className = 'row'

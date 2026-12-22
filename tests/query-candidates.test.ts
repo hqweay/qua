@@ -151,7 +151,7 @@ function seed(): RowWrite[] {
     // d1 引用 PAGE_X（行内）＋ 带 status 值；x1 行内标签指向 TAG_A ＋ 加粗
     // j1 正文跨 run：「黑」「体」两个文本 run —— 单 run instr 找不到「黑体」
     { table: 'Block', op: 'update', key: { id: 'd1' }, values: { content: runs('一天的开始 ', { to: 'PAGE_X' }) } },
-    { table: 'Block', op: 'update', key: { id: 'x1' }, values: { content: runs({ to: 'TAG_A', flavor: '#' }, { to: 'PAGE_Y' }) } },
+    { table: 'Block', op: 'update', key: { id: 'x1' }, values: { content: runs({ to: 'TAG_A', flavor: 'tag' }, { to: 'PAGE_Y' }) } },
     { table: 'Block', op: 'update', key: { id: 'a1' }, values: { content: raw(bold('a1 是粗的')) } },
     { table: 'Block', op: 'update', key: { id: 'j1' }, values: { content: runs('黑', '体') } },
     { table: 'Block', op: 'update', key: { id: 'y1' }, values: { content: runs('有子级的一行') } },

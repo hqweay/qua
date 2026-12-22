@@ -159,7 +159,7 @@ test('scanSearch：锚文本、文件名快照与别名都进检索文档（无�
 test('scanSearch：标签归属与行内 #标签 都按标签名可搜（无索引时的兜底）', () => {
   const tag = mkTagBlock('任务')
   const byProp = mkBlock('别的一行', { props: { _tags: [tag.id] } })
-  const inline = mkBlock([{ id: uuidv7Hex(), t: 'ref', to: tag.id, flavor: '#', label: '任务' }])
+  const inline = mkBlock([{ id: uuidv7Hex(), t: 'ref', to: tag.id, flavor: 'tag', label: '任务' }])
   const unrelated = mkBlock('无关的一行')
   const roots = [tag, byProp, inline, unrelated]
   const hits = scanSearch(roots, '任务', 10)

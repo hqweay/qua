@@ -16,6 +16,7 @@ import {
 } from '../../src/core/identity/library.ts'
 import { normalizeAlias } from '../../src/core/identity/address-key.ts'
 import { ordKeysForSiblings } from '../../src/core/storage/ord-keys.ts'
+import { mergeLegacyRefFlavor } from '../../src/core/migrations/ref-flavor-legacy.ts'
 import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { writeMeta } from './meta.ts'
 
@@ -538,6 +539,54 @@ export const MIGRATIONS: Migration[] = [
        */
       db.exec('drop table if exists op_log')
       db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
+    },
+  },
+  {
+    to: 31,
+    up: (db) => {
+      /**
+       * **历史 `flavor:'#'` 显式合并**：标签类/普通目标 → `tag`，实例（有 `_tags` 行）→ `obj`。
+       * 内容 JSON 改写需要读目标身份，所以先收两张 id 集再逐行改；关系边与检索行都跟着
+       * 风味变，派生表和 FTS 打回 `pending` 重建；同步置 `dirty_all` 让对端也拿到新字节。
+       */
+      const tagClassIds = new Set(
+        (db.prepare(`select block from ${DB_TABLES.list} where list = 'tag'`).all() as { block: string }[]).map(
+          (r) => r.block,
+        ),
+      )
+      const instanceIds = new Set(
+        (
+          db.prepare(`select distinct block from ${DB_TABLES.property} where name = '_tags'`).all() as {
+            block: string
+          }[]
+        ).map((r) => r.block),
+      )
+      const rows = db.prepare(`select id, content from ${DB_TABLES.block}`).all() as { id: string; content: string }[]
+      const update = db.prepare(`update ${DB_TABLES.block} set content = ? where id = ?`)
+      for (const row of rows) {
+        let content: unknown
+        try {
+          content = JSON.parse(row.content)
+        } catch {
+          continue
+        }
+        const merged = mergeLegacyRefFlavor(content, (id) => {
+          if (tagClassIds.has(id)) return 'tag'
+          if (instanceIds.has(id)) return 'obj'
+          return 'page'
+        })
+        if (merged !== content) update.run(JSON.stringify(merged), row.id)
+      }
+      db.exec(`delete from ${DB_TABLES.blockIndex}`)
+      db.exec(`delete from ${DB_TABLES.blockRelation}`)
+      db.exec(`delete from ${DB_TABLES.blockDateRef}`)
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+      db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
     },
   },
 ]

@@ -206,9 +206,9 @@ test('A1 resolved：anchor 压过目标现算出来的名字；目标改名只�
 })
 
 test('A1a 行内标签的锚文本只能清回主名，不能改成任意字', () => {
-  assert.equal(canWriteRefAnchor({ flavor: '#' }, ''), true, '清空＝回到主名')
-  assert.equal(canWriteRefAnchor({ flavor: '#' }, '   '), true, '空白等于清空')
-  assert.equal(canWriteRefAnchor({ flavor: '#' }, '自定义'), false, '不给任意字：会出现 #自定义指向别的标签')
+  assert.equal(canWriteRefAnchor({ flavor: 'tag' }, ''), true, '清空＝回到主名')
+  assert.equal(canWriteRefAnchor({ flavor: 'tag' }, '   '), true, '空白等于清空')
+  assert.equal(canWriteRefAnchor({ flavor: 'tag' }, '自定义'), false, '不给任意字：会出现 #自定义指向别的标签')
   assert.equal(canWriteRefAnchor({}, '合同第三版'), true, '普通引用仍可任意命名这一处')
 })
 
@@ -270,10 +270,10 @@ test('kind 只看归属：带 `_tags` 的页也算实例，标签类优先，其
 })
 
 /**
- * **这一枚 run 屏幕上的种类** ≠ 目标身份：普通引用指向带标签的块仍是普通页引用，
- * 只有 `flavor:'#'` 的提及才按目标身份分成行内标签／行内实例。
+ * **这一枚 run 屏幕上的种类**只看 run 的显式风味，不看目标身份：
+ * 普通引用指向带标签的块仍是普通页引用；显式 tag/obj 恒按自身呈现。
  */
-test('refRunKind：带标签目标的普通行内引用仍是 page；只有 # 提及才分 tag/obj', () => {
+test('refRunKind：普通引用恒是 page；显式 tag/obj 不看目标身份', () => {
   const forest: Block[] = [
     b('t', '咖啡', { props: { _aliases: ['咖啡'], _lists: ['tag'] } }),
     b('r', '一杯拿铁', { props: { _tags: ['t'] } }),
@@ -281,17 +281,16 @@ test('refRunKind：带标签目标的普通行内引用仍是 page；只有 # �
   const find = finder(forest)
   const ordinaryObj = ref({ to: 'r' })
   assert.equal(resolveRef(find, ordinaryObj).kind, 'obj', '目标身份仍是带归属的实例')
-  assert.equal(refRunKind(ordinaryObj, resolveRef(find, ordinaryObj)), 'page', '普通引用不因目标带标签变成实例')
+  assert.equal(refRunKind(ordinaryObj), 'page', '普通引用不因目标带标签变成实例')
 
-  const mentionObj = ref({ to: 'r', flavor: '#' })
-  assert.equal(refRunKind(mentionObj, resolveRef(find, mentionObj)), 'obj', '# 提及指向带归属记录才是行内实例')
+  const tagRun = ref({ to: 'r', flavor: 'tag' })
+  assert.equal(refRunKind(tagRun), 'tag', '显式 tag 指向实例仍是行内标签')
 
-  const mentionTag = ref({ to: 't', flavor: '#' })
-  assert.equal(refRunKind(mentionTag, resolveRef(find, mentionTag)), 'tag', '# 提及指向标签类仍是行内标签')
+  const objRun = ref({ to: 't', flavor: 'obj' })
+  assert.equal(refRunKind(objRun), 'obj', '显式 obj 指向标签类仍是实例胶囊')
 
   const ordinaryTag = ref({ to: 't' })
-  assert.equal(refRunKind(ordinaryTag, resolveRef(find, ordinaryTag)), 'page', '普通引用指向标签类也按页引用')
-  assert.equal(refRunKind(ordinaryObj), 'page', '没有 view 时普通引用仍按 page，不兜成 tag')
+  assert.equal(refRunKind(ordinaryTag), 'page', '普通引用指向标签类也按页引用')
 })
 
 /**
@@ -348,9 +347,9 @@ test('S1b 复制投影：引用出现解析目标名、#标签带 #、实例不�
     { t: 'text', v: '  括号：' },
     { id: 'r1', t: 'ref', label: '旧快照', to: 'p1' },
     { t: 'text', v: '。用完 ' },
-    { id: 'r2', t: 'ref', label: '旧标签', to: 'tag1', flavor: '#' },
+    { id: 'r2', t: 'ref', label: '旧标签', to: 'tag1', flavor: 'tag' },
     { t: 'text', v: ' 与 ' },
-    { id: 'r3', t: 'ref', label: '旧记录', to: 'rec1', flavor: '#' },
+    { id: 'r3', t: 'ref', label: '旧记录', to: 'rec1', flavor: 'obj' },
   ]
   const find = finder([
     named('p1', '写作示范', '目标描述'),
@@ -361,8 +360,8 @@ test('S1b 复制投影：引用出现解析目标名、#标签带 #、实例不�
   // `#` 只属于标签（屏幕那一格就是 `#标签名`）；实例屏幕上只有名字，复制不多带 `#`；
   // 引用读现名而不是插入时的快照。
   assert.equal(copyTextOf(runs, find), '  括号：写作示范。用完 #标签名 与 记录名')
-  // 没有 find ⇒ 退回快照，同样不 trim；这也包括判不出身份的那一格（按 hash 味带 #）
-  assert.equal(copyTextOf(runs), '  括号：旧快照。用完 #旧标签 与 #旧记录')
+  // 没有 find ⇒ 退回快照，同样不 trim；显式 tag 仍带 #，显式 obj 不带
+  assert.equal(copyTextOf(runs), '  括号：旧快照。用完 #旧标签 与 旧记录')
 })
 
 test('S2 一行只有一个块引用 ⇒ 呈现摘要就是目标的名字（面包屑的「无标题」由此修掉）', () => {

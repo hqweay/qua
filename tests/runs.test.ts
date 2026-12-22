@@ -362,7 +362,7 @@ test('locateCursor：plain 偏移 → run 游标（派生量，含原子边界�
 /* ----------------------------------------------------- 原子与复制 */
 
 test('refRunsOf：按出现序提取引用 run（边提取的唯一入口）', () => {
-  const a = ref('p1', { flavor: '#' })
+  const a = ref('p1', { flavor: 'tag' })
   const b = ref('p2')
   const c: Run[] = [...textRuns('x'), b, ...textRuns('y'), a]
   assert.deepEqual(refRunsOf(c), [b, a])

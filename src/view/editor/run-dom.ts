@@ -63,9 +63,9 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
    *   · `tag`  —— 行内标签（指向标签类，`#名`，无底色）；
    *   · `obj`  —— 实例（指向一条记录，空心胶囊）；
    *   · `page` —— 普通引用（`[[名]]`）。
-   * 判据来自 **run 的 flavor ＋ 目标当前身份**（`RefView.kind`），不在 run 上存第二份。
+   * 判据来自 **run 的显式 flavor**（`tag`/`obj`/缺省），不看目标当前身份。
    */
-  const kind = r.t === 'ref' ? refRunKind(r, view) : r.t
+  const kind = r.t === 'ref' ? refRunKind(r) : r.t
   const el = document.createElement('span')
   el.className = `atom atom-${kind}`
   if (view?.state === 'dangling') el.classList.add('dangling')

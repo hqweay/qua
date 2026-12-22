@@ -10,11 +10,11 @@
  *   · `##` 的 `↵`／默认点击插入**显式实例胶囊引用**（`ref` + `flavor:'obj'`，不看目标身份、
  *     不给宿主加块标签、不提升/改名/写目标身份、不建页）；
  *   · 两者 `⌥↵` 都是显式行内标签（`ref` + `flavor:'tag'`），不提升/不改目标露面；
- *   · `⇧↵` 保留显式成员搜索/新建实例操作；第二段成员选择中已有成员保持 `flavor:'#'` 引用语义；
+ *   · `⇧↵` 保留显式成员搜索/新建实例操作；第二段成员选择中已有成员按 `flavor:'obj'` 引用语义；
  *   · 新建标签行：`↵` 归类，`⌥↵` 建标签并插显式行内标签，`⇧↵` 建同名实例。
  */
 import type { PickMods, RowPick } from '../../ui/overlay/layers.ts'
-import type { RefFlavor } from '../../core/model/runs.ts'
+import type { RefFlavor } from '../../core/model/ref-flavor.ts'
 
 export interface HashTagKeyMode {
   /** `##` 成员检索：`↵` 插入显式实例胶囊引用（`flavor:'obj'`） */
@@ -63,7 +63,7 @@ export function hashTagKeyAction(
       return { kind: 'ref', to: pick.id, label: pick.name, flavor: 'tag' }
     }
     if (mode.member) {
-      return { kind: 'ref', to: pick.id, label: pick.name, flavor: '#' }
+      return { kind: 'ref', to: pick.id, label: pick.name, flavor: 'obj' }
     }
     if (mode.instanceOnly) {
       return { kind: 'ref', to: pick.id, label: pick.name, flavor: 'obj' }

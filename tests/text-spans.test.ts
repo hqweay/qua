@@ -9,7 +9,7 @@ import { textSpansOf } from '../src/core/query/text-spans.ts'
  * （`paintHits` 把它当 plain 坐标）。拿 `indexOf` 的投影位置直接当偏移，
  * 在有原子的块上会整体错位——不报错，只表现为「高亮画在旁边几个字上」。
  */
-const atom = { t: 'ref', id: 'r1', to: 't1', label: '目标丙', flavor: '#' } as const
+const atom = { t: 'ref', id: 'r1', to: 't1', label: '目标丙', flavor: 'tag' } as const
 
 test('无原子：偏移就是字符位置', () => {
   const c = [{ t: 'text', v: '前段命中词后段' }] as const

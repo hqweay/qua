@@ -15,8 +15,8 @@
  * 有 `backend` 字段就能说清「这是另一个后端的库」（`incompatible`），
  * 而不是误判成 `corrupt`、让用户以为数据坏了。
  *
- * ⚠️ 写信封会让**升级前的旧库读不出来**（旧值是裸 JSON）。现在 v55/v56 → 当前版本的库形状
- *    迁移由 `shape.ts`／`migrations.ts` 无损完成（旧内容零改写）；更旧版本仍走
+ * ⚠️ 写信封会让**升级前的旧库读不出来**（旧值是裸 JSON）。现在 v55–v57 → 当前版本的库形状
+ *    迁移由 `shape.ts`／`migrations.ts` 完成（历史 `#` 合并为显式风味）；更旧版本仍走
  *    `expired` 显式作废重 seed。
  */
 import type { CommitBatch, LoadResult, SaveResult, StoragePort } from './port.ts'

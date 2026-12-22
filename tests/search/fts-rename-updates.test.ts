@@ -142,7 +142,7 @@ test('标签改名：_tags / 行内 #提及 / _belongsTo / 引用属性值同步
   const tagged = mkBlock('成员', { props: { _tags: [tag.id] } })
   const child = mkBlock('归属子块', { props: { _belongsTo: [tag.id] } })
   const inline = mkBlock([
-    { id: uuidv7Hex(), t: 'ref', to: tag.id, label: '旧标签', flavor: '#' },
+    { id: uuidv7Hex(), t: 'ref', to: tag.id, label: '旧标签', flavor: 'tag' },
   ])
   const refHolder = mkBlock('引用属性', { props: { [refDef.id]: tag.id } })
   const store = new BlockStore([tag, refDef, tagged, child, inline, refHolder])

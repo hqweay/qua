@@ -124,7 +124,6 @@ import type { BlockEditor } from '../../view/editor/editor.ts'
 import { editorRun } from '../../view/editor/editor-run.ts'
 import { renderAssetSource, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
-import { collectTagClassIds } from '../../core/relations/relations.ts'
 import { planRetarget, applyRetargetPlan, retargetEdgeCount, type RetargetKind } from '../../core/relations/retarget.ts'
 
 export type PanelsDeps = {
@@ -2404,7 +2403,6 @@ export function setupPanels(deps: PanelsDeps) {
         // 反链栏 kind:'ref' 给 {kind:'block'}；成员栏 kind:'tag' 给 {kind:'tag'}；'create' 不选
         const toId = pick.kind === 'create' ? '' : pick.id
         if (!toId) return
-        const tagClassIds = collectTagClassIds(kb.roots())
         // 走编辑器的写入口：它把事务的 undo 捕获并进当前动作袋，finishUndoEntry 记成一步。
         // 直接 kb.tx 只改内存、不记撤销（上一版 ⌘Z 无效的坑）。
         const ed = spec.edSource() ?? deps.getMainEd()
@@ -2415,7 +2413,7 @@ export function setupPanels(deps: PanelsDeps) {
         try {
           ed.write((tx) => {
             const edges = kb.relationsTo(fromId)
-            const plan = planRetarget(fromId, toId, { edges, find: (id) => kb.get(id), kinds, onlyFromIds, tagClassIds })
+            const plan = planRetarget(fromId, toId, { edges, find: (id) => kb.get(id), kinds, onlyFromIds })
             if (plan.blocked.length > 0 || plan.total === 0) {
               blocked = plan.blocked.length
               return

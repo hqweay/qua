@@ -47,7 +47,7 @@ interface Fixture {
 
 /**
  * 同一块内容的两种真实表示：
- *   · inlineBlock —— 正文里一枚 `flavor:'#'` 的行内标签（不写 `_tags`），另带 `_tags` 个人；
+ *   · inlineBlock —— 正文里一枚 `flavor:'tag'` 的行内标签（不写 `_tags`），另带 `_tags` 个人；
  *   · tagsBlock   —— `_tags` 里两个标签（正文不含 `#鼠标`）。
  * 干扰项分别只含鼠标、只含数字、只含酷冷，验证成分必须同时满足。
  */
@@ -57,7 +57,7 @@ function fixture(): Fixture {
   const inlineBlock = mkBlock(
     [
       { t: 'text', v: '酷冷至尊 MM712 ' },
-      { id: uuidv7Hex(), t: 'ref', to: tagMouse.id, flavor: '#', label: '鼠标' },
+      { id: uuidv7Hex(), t: 'ref', to: tagMouse.id, flavor: 'tag', label: '鼠标' },
     ],
     { props: { _tags: [tagPersonal.id] } },
   )

@@ -47,12 +47,10 @@ test('首行默认：有可收内容先折；正文只有一枚块引用（可�
 })
 
 test('单枚行内标签或日期引用默认折叠，手动展开优先于默认值', () => {
-  const tag = withChild(mkBlock([{ ...ref('tag'), flavor: '#' }]))
-  const explicit = withChild(mkBlock([{ ...ref('tag2'), flavor: 'tag' }]))
+  const tag = withChild(mkBlock([{ ...ref('tag'), flavor: 'tag' }]))
   const capsule = withChild(mkBlock([{ ...ref('tag3'), flavor: 'obj' }]))
   const date = withChild(mkBlock([{ ...ref('day'), date: '2026-12-21' }]))
   assert.equal(firstLineDefaultFolded(tag), true)
-  assert.equal(firstLineDefaultFolded(explicit), true, '显式行内标签同 # 提及：首行默认折')
   assert.equal(firstLineDefaultFolded(capsule), true, '显式实例胶囊同提及：首行默认折')
   assert.equal(firstLineDefaultFolded(date), true)
   assert.deepEqual(mergeOutlineFirstLineFolds({}, [tag], () => false), {})
