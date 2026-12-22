@@ -5724,8 +5724,12 @@
 :is(
   .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
   .blk[data-mirror-page-root='1']
-):is([data-mirror-state='selected']:not([data-has-children='1']), [data-mirror-state='selected'][data-collapsed='1']) > .mirror-hug-ring {
+):is([data-mirror-state='selected']:not([data-has-children='1']), [data-mirror-state='selected'][data-collapsed='1']) > .mirror-hug-ring,
+.blk[data-mirror-selected='1'] > .blk-embed-body[data-embed-body='mirror'] .embed-mirror[data-mirror-lazy='1'] > .blk > .mirror-hug-ring {
   opacity: 1;
+}
+.blk[data-mirror-selected='1'] > .blk-embed-body[data-embed-body='mirror'] .embed-mirror[data-mirror-lazy='1'] > .blk > .mirror-hug-ring {
+  inset: 0 0 0 calc(var(--ui-blk-gutter) - 5px);
 }
 /* 单元素框选态不允许把正文/标签拖选进内部；编辑态只走既有别名/源编辑器信号 */
 .blk[data-mirror-state='selected'] {

@@ -29,6 +29,7 @@
  * 的内层编辑器不带 `viewBody` —— 里面的露面/查询块只画占位，不递归。
  */
 import {
+  displayNameOf,
   embedBodyOf,
   hasLiveChildren,
   inheritedMirrorFolded,
@@ -38,6 +39,7 @@ import {
   isFolded,
   mirrorSubtreeIds,
   plainLen,
+  plainText,
   traceEmbed,
   type Block,
   type BlockStore,
@@ -283,8 +285,189 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
   return deps.mountView(host, target, panel, titleRow)
 }
 
-/** 镜像：源自己那一行 ＋ 它的子树，装进一台岛编辑器（能就地改） */
+/**
+ * 镜像：收起/叶子自动镜像先渲染极轻量单行投影（零内层 BlockEditor、零 MutationObserver、
+ * 零 mirror-head/tail 假格、零 document 全局指针监听）；一旦进入编辑/展开/焦点恢复/Shift+Enter，
+ * 立即同步无缝升级为完整 EditableBlock 编辑岛。
+ */
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
+  const auto = isAutoMirrorBlock(host)
+  const initialFolded = inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target), target.id)
+  const startLazy = auto && (!hasLiveChildren(target) || Boolean(initialFolded[target.id]))
+  if (!startLazy) return mountMirrorFull(host, target, into, deps)
+  return mountMirrorLazy(host, target, into, deps)
+}
+
+/**
+ * 轻量投影态：只画一行 `.blk[data-depth="0"]`（复刻现有 CSS 形状与虚线圈/选中框），
+ * 所有需要编辑/展开/首尾格/Shift+Enter 的入口都经 `promote()` 幂等升级为完整编辑岛。
+ */
+function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
+  const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
+  const autoPage = isAutoMirrorAliasRoot(target)
+  const row = document.createElement('div')
+  row.className = 'blk'
+  row.dataset.depth = '0'
+  row.dataset.blockId = target.id
+  if (autoPage) row.dataset.mirrorPageRoot = '1'
+  row.dataset.collapsed = '1'
+  const left = document.createElement('span')
+  left.className = 'left'
+  const marker = document.createElement('span')
+  marker.className = 'marker'
+  left.appendChild(marker)
+  const flow = document.createElement('span')
+  flow.className = 'blk-flow'
+  const tx = document.createElement('span')
+  tx.className = 'tx'
+  tx.textContent = autoPage ? displayNameOf(target) : plainText(target.content)
+  flow.appendChild(tx)
+  const ring = document.createElement('span')
+  ring.className = 'mirror-hug-ring'
+  ring.setAttribute('aria-hidden', 'true')
+  row.append(left, flow, ring)
+  row.dataset.hasChildren = hasLiveChildren(target) ? '1' : '0'
+  const hostEl = document.createElement('div')
+  hostEl.className = 'embed-mirror'
+  hostEl.dataset.mirrorLazy = '1'
+  hostEl.appendChild(row)
+  into.appendChild(hostEl)
+
+  let disposed = false
+  let fullDispose: (() => void) | null = null
+  const syncLazyText = (): void => {
+    const live = deps.store.find(target.id)
+    if (!live || isDeleted(live)) return
+    tx.textContent = autoPage ? displayNameOf(live) : plainText(live.content)
+    row.dataset.hasChildren = hasLiveChildren(live) ? '1' : '0'
+  }
+  const offStore = deps.store.subscribe((_source, ids, structural) => {
+    if (fullDispose || disposed) return
+    if (structural || !ids || ids.includes(target.id)) syncLazyText()
+  })
+  const onDown = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    e.preventDefault()
+    e.stopPropagation()
+    deps.dismissMenus?.()
+    const outer = hostEditor()
+    if (!outer) return
+    if (e.shiftKey && outer.bsel.hasBlockSelection()) {
+      outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, true, true)
+      return
+    }
+    outer.focusSelf({ preventScroll: true })
+    outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, e.shiftKey, true)
+    outer.selectMirrorElement(host.id)
+  }
+  const onClick = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    e.preventDefault()
+    e.stopPropagation()
+    const outer = hostEditor()
+    if (!outer || outer.bsel.hasBlockSelection()) return
+    outer.focusSelf({ preventScroll: true })
+    outer.selectMirrorElement(host.id)
+  }
+  hostEl.addEventListener('mousedown', onDown)
+  hostEl.addEventListener('click', onClick)
+
+  const syncRingRect = (): void => {
+    const outer = hostEditor()
+    const selected = Boolean(outer?.mirrorHostSelected(host.id))
+    row.dataset.mirrorState = selected ? 'selected' : ''
+  }
+
+  const promote = (): boolean => {
+    if (fullDispose) return true
+    if (disposed) return false
+    offStore()
+    hostEl.removeEventListener('mousedown', onDown)
+    hostEl.removeEventListener('click', onClick)
+    unregisterPlacement?.()
+    hostEl.remove()
+    const liveTarget = deps.store.find(target.id) ?? target
+    fullDispose = mountMirrorFull(host, liveTarget, into, deps)
+    return true
+  }
+
+  const focusTail = (): void => {
+    if (!promote()) return
+    mirrorTailFocusers.get(into)?.()
+  }
+  const focusHead = (): void => {
+    if (!promote()) return
+    mirrorHeadFocusers.get(into)?.()
+  }
+  const focusSource = (): boolean => {
+    if (!promote()) return false
+    return mirrorSourceFocusers.get(into)?.() ?? false
+  }
+  const toggleFold = (): boolean => {
+    if (!promote()) return false
+    return mirrorFoldTogglers.get(into)?.() ?? false
+  }
+
+  const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {
+    isCollapsed: () => true,
+    enterFrom: (dir, x) => {
+      if (!promote()) return false
+      return hostEditor()?.mirrorPlacementOf(host.id)?.enterFrom(dir, x) ?? false
+    },
+    captureFocus: () => {
+      syncRingRect()
+      return hostEditor()?.mirrorHostSelected(host.id) ? { kind: 'element', targetId: target.id } : null
+    },
+    restoreFocus: (focus, opts) => {
+      if (focus.kind === 'element') {
+        const outer = hostEditor()
+        if (!outer || !outer.container.isConnected || !outer.blockEl(host.id)) return false
+        if (opts.focus) outer.focusSelf({ preventScroll: true })
+        const ok = outer.selectMirrorElement(host.id)
+        syncRingRect()
+        return ok
+      }
+      if (!promote()) return false
+      return hostEditor()?.mirrorPlacementOf(host.id)?.restoreFocus?.(focus, opts) ?? false
+    },
+    forgetFocus: () => {
+      syncRingRect()
+    },
+    suspendVisual: () => {
+      row.dataset.mirrorState = ''
+      const outer = hostEditor()
+      if (outer?.mirrorSel === host.id) outer.clearMirrorSelection()
+    },
+    insertChildInSource: () => {
+      if (!promote()) return false
+      return hostEditor()?.mirrorPlacementOf(host.id)?.insertChildInSource?.() ?? false
+    },
+  })
+  mirrorTailFocusers.set(into, focusTail)
+  mirrorHeadFocusers.set(into, focusHead)
+  mirrorSourceFocusers.set(into, focusSource)
+  mirrorFoldTogglers.set(into, toggleFold)
+
+  return () => {
+    disposed = true
+    if (fullDispose) {
+      fullDispose()
+      return
+    }
+    offStore()
+    unregisterPlacement?.()
+    hostEl.removeEventListener('mousedown', onDown)
+    hostEl.removeEventListener('click', onClick)
+    if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
+    if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
+    if (mirrorSourceFocusers.get(into) === focusSource) mirrorSourceFocusers.delete(into)
+    if (mirrorFoldTogglers.get(into) === toggleFold) mirrorFoldTogglers.delete(into)
+    hostEl.remove()
+  }
+}
+
+/** 镜像完整编辑岛：源自己那一行 ＋ 它的子树，装进一台岛编辑器（能就地改） */
+function mountMirrorFull(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
   const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
@@ -362,8 +545,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (!outer || !ed || mirrorCollapsed()) return false
     if (!outer.container.isConnected) return true
     const rows = outer.rows()
-    const at = rows.findIndex((r) => r.block.id === host.id)
-    if (at < 0) return false
+    const at = outer.rowPosition(host.id)
+    if (at === undefined) return false
     const next = rows[at + dir]?.block
     if (!next) return true
     const colX = ed.caretRect()?.left
