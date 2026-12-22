@@ -1872,6 +1872,16 @@ export class BlockEditor {
     return null
   }
 
+  /** 节点所属的本编辑器行：从内层镜像岛一路爬到宿主行，外来岛里的行不足以自己成行。 */
+  ownRowAtNode(node: Element | null): HTMLElement | null {
+    const own = this.container.closest<HTMLElement>(`[${EDIT_ISLAND_ATTR}]`)
+    for (let el = node?.closest<HTMLElement>('.blk[data-block-id]') ?? null; el; ) {
+      if (el.closest(`[${EDIT_ISLAND_ATTR}]`) === own) return el
+      el = el.parentElement?.closest<HTMLElement>('.blk[data-block-id]') ?? null
+    }
+    return null
+  }
+
   /**
    * **本编辑器自己的 `.blk` 行**（外来岛里的只读行不算）：容器扫描的唯一口径。
    *

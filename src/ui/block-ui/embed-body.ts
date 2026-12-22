@@ -385,6 +385,99 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     outer.focusSelf({ preventScroll: true })
     return outer.selectMirrorElement(host.id)
   }
+  /** 已经按 Enter/展开进入下一层编辑时，内层编辑面接管点击 */
+  const editingInner = (): boolean => {
+    const active = document.activeElement as HTMLElement | null
+    if (!active || !island) return false
+    if (active === island.ed?.container) return true
+    const title = island.root.querySelector<HTMLElement>('.mirror-title')
+    return Boolean(title && (active === title || title.contains(active)))
+  }
+  const MIRROR_INTERACTIVE_SELECTOR = [
+    'a[href]',
+    'button',
+    'input',
+    'select',
+    'textarea',
+    'summary',
+    '.mirror-head',
+    '.mirror-head-slot',
+    '.mirror-tail',
+    '.mirror-tail-slot',
+    '.marker',
+    '.fold',
+    '.rail',
+    '.rail-self',
+    '[data-focus-for]',
+    '[data-fold-for]',
+    '[data-fold-line-for]',
+    '[data-drag-for]',
+    '[data-check-for]',
+    '[data-prop-for]',
+    '[data-ref-to]',
+    '[data-ref-count-for]',
+    '[data-tag-id]',
+    '[data-atom-id]',
+    '.atom',
+    '.tag-chip',
+    '.prop-mark',
+    '.check-box',
+    '[draggable="true"]',
+  ].join(', ')
+  const atomicTarget = (e: Event): HTMLElement | null => {
+    const el = e.target instanceof Element ? e.target : null
+    if (el?.closest(MIRROR_INTERACTIVE_SELECTOR)) return null
+    return el instanceof HTMLElement ? el : null
+  }
+  const onAtomicPointer = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest(MIRROR_INTERACTIVE_SELECTOR)) {
+      hostEditor()?.clearMirrorSelection()
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    deps.dismissMenus?.()
+    const outer = hostEditor()
+    if (!outer) return
+    if (e.shiftKey && outer.bsel.hasBlockSelection()) {
+      outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, true, true)
+      return
+    }
+    outer.focusSelf({ preventScroll: true })
+    outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, e.shiftKey, true)
+    outer.selectMirrorElement(host.id)
+  }
+  const onClickAtomic = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (atomicTarget(e) === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (hostEditor()?.bsel.hasBlockSelection()) return
+    selectHostMirror()
+  }
+  const onAtomicClickGuard = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (atomicTarget(e) === null) return
+    if (!hostEditor()?.bsel.hasBlockSelection()) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const onDragAtomic = (e: DragEvent): void => {
+    if (e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (!atomicTarget(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  // 先于首尾格挂监听：原子态按住空白也走跨块拖选；单笔单击仍由后挂的首尾 click 落首／尾格
+  island.root.addEventListener('mousedown', onAtomicPointer, true)
+  island.root.addEventListener('click', onAtomicClickGuard, true)
+  island.root.addEventListener('dragstart', onDragAtomic, true)
   let hugHandle: MirrorHugRingHandle | null = null
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorTrigger
@@ -480,81 +573,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       islandRoot: island.root,
     })
   }
-  /** 已经按 Enter/展开进入下一层编辑时，内层编辑面接管点击 */
-  const editingInner = (): boolean => {
-    const active = document.activeElement as HTMLElement | null
-    if (!active || !island) return false
-    if (active === island.ed?.container) return true
-    const title = island.root.querySelector<HTMLElement>('.mirror-title')
-    return Boolean(title && (active === title || title.contains(active)))
-  }
-  const MIRROR_INTERACTIVE_SELECTOR = [
-    'a[href]',
-    'button',
-    'input',
-    'select',
-    'textarea',
-    'summary',
-    '.mirror-head',
-    '.mirror-head-slot',
-    '.mirror-tail',
-    '.mirror-tail-slot',
-    '.marker',
-    '.fold',
-    '.rail',
-    '.rail-self',
-    '[data-focus-for]',
-    '[data-fold-for]',
-    '[data-fold-line-for]',
-    '[data-drag-for]',
-    '[data-check-for]',
-    '[data-prop-for]',
-    '[data-ref-to]',
-    '[data-ref-count-for]',
-    '[data-tag-id]',
-    '[data-atom-id]',
-    '.atom',
-    '.tag-chip',
-    '.prop-mark',
-    '.check-box',
-    '[draggable="true"]',
-  ].join(', ')
-  const atomicTarget = (e: Event): HTMLElement | null => {
-    const el = e.target instanceof Element ? e.target : null
-    if (el?.closest(MIRROR_INTERACTIVE_SELECTOR)) return null
-    return el instanceof HTMLElement ? el : null
-  }
-  const onAtomicPointer = (e: MouseEvent): void => {
-    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
-    if (!mirrorAtomic() || editingInner()) return
-    const target = e.target instanceof Element ? e.target : null
-    if (target?.closest(MIRROR_INTERACTIVE_SELECTOR)) {
-      hostEditor()?.clearMirrorSelection()
-      return
-    }
-    e.preventDefault()
-    e.stopPropagation()
-    deps.dismissMenus?.()
-    selectHostMirror()
-  }
-  const onClickAtomic = (e: MouseEvent): void => {
-    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
-    if (!mirrorAtomic() || editingInner()) return
-    if (atomicTarget(e) === null) return
-    e.preventDefault()
-    e.stopPropagation()
-    selectHostMirror()
-  }
-  const onDragAtomic = (e: DragEvent): void => {
-    if (e.altKey || e.defaultPrevented) return
-    if (!mirrorAtomic() || editingInner()) return
-    if (!atomicTarget(e)) return
-    e.preventDefault()
-    e.stopPropagation()
-  }
-  island.root.addEventListener('mousedown', onAtomicPointer, true)
+  // 内容单击仍框选宿主镜像；空白单击先让首／尾格 capture 处理（保留宿主两端落点）
   island.root.addEventListener('click', onClickAtomic, true)
-  island.root.addEventListener('dragstart', onDragAtomic, true)
   const focusTail = (): void => {
     tailHandle?.focus()
   }
@@ -595,6 +615,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     headHandle?.dispose()
     tailHandle?.dispose()
     island?.root.removeEventListener('mousedown', onAtomicPointer, true)
+    island?.root.removeEventListener('click', onAtomicClickGuard, true)
     island?.root.removeEventListener('click', onClickAtomic, true)
     island?.root.removeEventListener('dragstart', onDragAtomic, true)
     island?.dispose()
