@@ -1666,7 +1666,7 @@ function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
   })
 }
 
-const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
   assistantPanel: () => {
     const entry = assistantHolder.current
     if (!entry || !LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return null
@@ -7877,6 +7877,17 @@ blocks.subscribe(() => {
   // 别名改动（加／改名／拖到首位）走 store 写路径，不过编辑器的 change；
   // tab 标题是 blockLabel 的派生投影，由同一宣布者这里补一次去抖刷新。
   scheduleTabs()
+})
+blocks.subscribe((_source, _ids, _structural, relations) => {
+  const targets = relations?.labelTargets
+  const sources = relations?.labelSources
+  if ((!targets || targets.length === 0) && (!sources || sources.length === 0)) return
+  const changed = new Set<string>([...(targets ?? []), ...(sources ?? [])])
+  // 显示名已变：路径/目录/页签等派生位置同步跟上（不等去抖，也不触发整库扫）
+  syncCrumbs()
+  relabelDocks(changed)
+  const tabs = listTabs()
+  if (tabs.some((tab) => tab.blockId !== null && changed.has(tab.blockId))) refreshTabs()
 })
 
 ed.events = viewEvents(

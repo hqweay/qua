@@ -217,7 +217,20 @@ export class EditableBlock {
      *    过滤就把它判成「与己无关」，槽里那台就停在旧层级（真踩过：正文反缩进
      *    一个窗口卡里的子块，窗口还画着它）。正文键入照旧按 id 便宜重画。
      */
-    this.offStore = deps.store.subscribe((source, ids, structural) => {
+    this.offStore = deps.store.subscribe((source, ids, structural, relations) => {
+      const labelSources = relations?.labelSources
+      const labelTargets = relations?.labelTargets
+      // EditableBlock 关闭了编辑器 autoReload：改名传播必须在此同步重画已挂载依赖行
+      if (this.editor) {
+        if (labelSources && labelSources.length > 0) this.editor.renderLabelSources(labelSources)
+        if (
+          labelTargets &&
+          labelTargets.length > 0 &&
+          (!isOwnEdit(source, this.editor) || this.reloader.frozen())
+        ) {
+          this.editor.renderLabelTargets(labelTargets)
+        }
+      }
       this.reloader.touch(isOwnEdit(source, this.editor) || structural === true ? undefined : ids)
     })
 

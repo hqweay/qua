@@ -30,10 +30,12 @@ import {
   refSourcesOf,
   statusIconOf,
   displayDeriveOf,
+  displayNameOf,
   liveRollupFace,
   rowStyleMetaOf,
   listDepthAt,
   blockLabel,
+  primaryAliasOf,
   tagIdsOf,
   makeDyeResolver,
   resolveRef,
@@ -70,7 +72,8 @@ import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
 import { appendTouchesExisting } from './append-guard.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
@@ -80,7 +83,7 @@ import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { KeyedNodes, syncChildren } from '../reconcile.ts'
-import { tagHasFields, tagChipColor, tagChipIcon } from './field-affordance.ts'
+import { tagHasFields, tagChipColor, tagChipIcon, makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
 
 /**
  * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
@@ -201,12 +204,14 @@ export class RenderOps {
     }
     if (isEmbedBlock(block)) {
       const res = resolveEmbed(block, find)
-      parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}:${blockLabel(res.target, find)}` : ''}`)
+      parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}` : ''}`)
     } else {
       const auto = autoMirrorRef(block)
       if (auto) {
         const target = find(auto.block)
-        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}${target ? `:${blockLabel(target, find)}` : ''}`)
+        // 活跃镜像宿主行的 .tx 为空，标题由岛内 .mirror-title 自行订阅刷新；
+        // 不把目标名编进 key：否则目标改名会触发整行替换、拆掉正在编辑/持有的镜像岛
+        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}:${isAutoMirrorPageRoot(target) ? 1 : 0}`)
       }
     }
     const cite = citeChipOf(block, this.ed.store.index)
@@ -1390,6 +1395,130 @@ export class RenderOps {
     // ⚠️ 实测高**不在这里记**：虚拟化路径必走 `applyWindow`（它在挂完头尾占位后量一次，
     //    那才是「整窗都在 DOM 里」的时刻）；非虚拟路径根本不用占位。在这里再量一遍
     //    等于每窗两次强制布局。
+  }
+
+  /**
+   * **显示名变更的即时传播**：只换显示名依赖它的已挂载行，不扫全库、不换活动/镜像岛行。
+   * 活动行与镜像根行（含 `.mirror-title-slot`/`.mirror-tail-slot`）走原地补丁——
+   * 不摘编辑器 DOM / 岛屿焦点；非活动普通行直接重画整行（与属性写入后的重画同路）。
+   */
+  patchLabels(ids: readonly string[]): void {
+    if (ids.length === 0 || this.ed.deferWhileComposing()) return
+    for (const id of new Set(ids)) {
+      const el = this.ed.ownRowEl(id)
+      if (!el) continue
+      const block = this.ed.store.find(id)
+      if (!block) continue
+      // 露面宿主行（镜像/投影）的可见内容在身体里的岛编辑器/视图宿主；换宿主行会拆岛
+      if (el.dataset.embed === '1') continue
+      const row = this.ed.rowOf(id)
+      if (!row) continue
+      const active = document.activeElement
+      const activeInRow = active !== null && el.contains(active)
+      const sel = document.getSelection()
+      const selInRow = Boolean(
+        sel &&
+          sel.rangeCount > 0 &&
+          ((sel.anchorNode !== null && el.contains(sel.anchorNode)) ||
+            (sel.focusNode !== null && el.contains(sel.focusNode))),
+      )
+      const mirrorRow = el.querySelector(':scope > .blk-flow > .mirror-title-slot, :scope > .blk-flow > .mirror-tail-slot') !== null
+      if (activeInRow || selInRow || mirrorRow) {
+        this.patchRowLabelsInPlace(el, block)
+        el.dataset.rev = String(this.ed.store.revision)
+        this.noteRowMeta(row)
+        continue
+      }
+      this.renderBlock(id)
+    }
+  }
+
+  /** 原地补丁：只改标签/引用/标签槽的 DOM，保留活动选区、镜像标题槽与岛内焦点 */
+  private patchRowLabelsInPlace(el: HTMLElement, block: Block): void {
+    const find = (id: string) => this.ed.store.find(id)
+    const swap = (old: HTMLElement, next: HTMLElement): void => {
+      for (const a of [...old.attributes]) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name)
+      for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value)
+      old.replaceChildren(...Array.from(next.childNodes))
+    }
+    const aliasName = el.querySelector<HTMLElement>(':scope > .blk-alias > .blk-alias-name')
+    if (aliasName) {
+      const name = displayNameOf(block)
+      if (aliasName.textContent !== name) aliasName.textContent = name
+      const tip = t('ui.alias.fullName', { name: primaryAliasOf(block) })
+      if (aliasName.dataset.tip !== tip) aliasName.dataset.tip = tip
+    }
+    // 标签槽：有则逐枚更新（保留 chip 节点与拖拽监听），无而有则补挂
+    const tagIds = [...tagIdsOf(block)].filter((tagId) => find(tagId))
+    const oldTags = rowTagsEl(el)
+    if (oldTags) {
+      const byId = new Map<string, HTMLElement>()
+      for (const chip of oldTags.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]')) {
+        const tid = chip.dataset.tagId ?? ''
+        if (!tagIds.includes(tid)) chip.remove()
+        else byId.set(tid, chip)
+      }
+      const ordered: HTMLElement[] = []
+      for (const tid of tagIds) {
+        const tag = find(tid)!
+        const name = blockLabel(tag, find)
+        let chip = byId.get(tid)
+        if (!chip) {
+          chip = makeTaggedChip(block.id, tag, name)
+          wireTagChipDrag(chip, block.id, tid, name)
+        } else {
+          swap(chip, makeTaggedChip(block.id, tag, name))
+        }
+        applyTagChipColor(chip, tagChipColor(tag))
+        ordered.push(chip)
+      }
+      syncChildren(oldTags, ordered)
+      if (ordered.length === 0) oldTags.remove()
+    } else if (tagIds.length > 0) {
+      const fresh = makeTagsEl(block, find, (ordered) => this.ed.reorderTags(block.id, ordered))
+      if (fresh) {
+        const flow = el.querySelector<HTMLElement>(':scope > .blk-flow')
+        if (flow) {
+          const tail = flow.querySelector<HTMLElement>(':scope > .mirror-tail-slot, :scope > .mirror-tail')
+          flow.insertBefore(fresh, tail)
+        } else {
+          const alias = el.querySelector<HTMLElement>(':scope > .blk-alias')
+          if (alias) alias.appendChild(fresh)
+          else el.appendChild(fresh)
+        }
+      }
+    }
+    // 行内引用原子：按当前模型重算目标名/种类/色/字段入口（atom 节点身份保留，选区不丢）
+    const tx = rowTxEl(el)
+    if (tx) {
+      const runById = new Map<string, Block['content'][number]>()
+      for (const r of block.content) {
+        if (r.t === 'ref' && 'id' in r && typeof r.id === 'string') runById.set(r.id, r)
+      }
+      for (const atom of tx.querySelectorAll<HTMLElement>('.atom[data-atom-id]')) {
+        const run = runById.get(atom.dataset.atomId ?? '')
+        if (!run || run.t !== 'ref' || !run.to) continue
+        const base = resolveRef(find, run)
+        const meta = base.state === 'resolved' ? this.refMetaOf(run.to) : undefined
+        const view = meta ? { ...base, ...meta } : base
+        swap(atom, makeRunEl(run, view))
+      }
+    }
+    // 面包屑/来源说明里的祖先名
+    for (const cell of el.querySelectorAll<HTMLElement>(':scope > .blk-context [data-crumb-for]')) {
+      const id = cell.dataset.crumbFor ?? ''
+      const b = find(id)
+      const label = cell.querySelector<HTMLElement>('.crumb-label')
+      if (b && label) label.textContent = blockLabel(b, find)
+    }
+    for (const cell of el.querySelectorAll<HTMLElement>(':scope > .blk-context [data-note-host]')) {
+      const host = find(cell.dataset.noteHost ?? '')
+      if (host) {
+        const label = blockLabel(host, find)
+        const tip = t('ui.note.sourceTip', { label })
+        if (cell.dataset.tip !== tip) cell.dataset.tip = tip
+      }
+    }
   }
 
   renderBlock(id: string, keepGutter = false): void {

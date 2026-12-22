@@ -121,6 +121,17 @@ export class DockWindows {
 
   constructor(deps: DockWindowsDeps) {
     this.deps = deps
+    // 窗口卡头显示块名：目标改名或依赖目标名的源块改名时，就地同步标题（不重建卡）
+    deps.store.subscribe((_source, _ids, _structural, relations) => {
+      const targets = relations?.labelTargets
+      const sources = relations?.labelSources
+      if ((!targets || targets.length === 0) && (!sources || sources.length === 0)) return
+      for (const w of this.windows.values()) {
+        const title = w.card.querySelector<HTMLElement>('.dock-card-title')
+        const name = this.deps.label(w.blockId)
+        if (title && title.textContent !== name) title.textContent = name
+      }
+    })
   }
 
   /**
