@@ -35,6 +35,7 @@ function fakeApp(opts: {
         selectedRootIds: () => [...roots],
       },
       caretBlock: () => opts.caret ?? null,
+      focusBlockId: () => opts.caret ?? null,
       rows: () => [],
       ...(opts.doc ? { doc: opts.doc } : {}),
       rowsProjection: {

@@ -145,6 +145,7 @@ test('键位路径：无 blockId 时按块选区走 targets，单选/无选区�
         textCoverageIds: () => covered,
       },
       caretBlock: () => 'root',
+      focusBlockId: () => 'root',
       rows: () => [{ block: { id: 'root' } }],
     },
   }

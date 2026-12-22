@@ -31,6 +31,7 @@ function fakeApp(selected: string[]) {
         textCoverageIds: () => [],
       },
       caretBlock: () => selected[0] ?? null,
+      focusBlockId: () => selected[0] ?? null,
       rows: () => [],
     },
     duplicateBlock: (id: string) => {
