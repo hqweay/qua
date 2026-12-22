@@ -23,12 +23,41 @@
  * 不再手粘 path）；`createIcon` 统一给属性：24 网格、2px 描边、圆头圆角；
  * 颜色一律 `currentColor`，尺寸只走 `--ui-icon-*`。
  */
-import { ICON_PATHS } from './icon-catalog.ts'
+import { CORE_ICON_PATHS, type CoreIconName } from './icon-core.ts'
 
-export { ICON_PATHS }
-export type IconName = keyof typeof ICON_PATHS
+export { CORE_ICON_PATHS as ICON_PATHS }
+export type IconName = CoreIconName
 /** 尺寸档：走 CSS token（`--ui-icon-sm|md|lg`），不在调用点写 px */
 export type IconSize = 'sm' | 'md' | 'lg'
+
+let fullCatalog: Record<string, string> | null = null
+let fullCatalogPromise: Promise<Record<string, string>> | null = null
+
+/** 按需动态加载全量 2,356 图标目录（与 emoji-catalog 同款懒加载，首屏只带 214 个核心图标） */
+export function loadIconCatalog(): Promise<Record<string, string>> {
+  if (fullCatalog) return Promise.resolve(fullCatalog)
+  if (!fullCatalogPromise) {
+    fullCatalogPromise = import('./icon-catalog.ts').then((m) => {
+      fullCatalog = m.ICON_PATHS as unknown as Record<string, string>
+      return fullCatalog
+    })
+  }
+  return fullCatalogPromise
+}
+
+function stripSvgShell(raw: string): string {
+  return raw.replace(/^\s*<svg\b[^>]*>/, '').replace(/<\/svg>\s*$/, '').trim()
+}
+
+function lookupIconPath(name: string): string | undefined {
+  if (Object.hasOwn(CORE_ICON_PATHS, name)) {
+    return CORE_ICON_PATHS[name as CoreIconName]
+  }
+  if (fullCatalog && Object.hasOwn(fullCatalog, name)) {
+    return stripSvgShell(fullCatalog[name]!)
+  }
+  return undefined
+}
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -73,9 +102,19 @@ function createSvgShell(size: IconSize): SVGSVGElement {
  * ⚠️ `innerHTML` 的内容是 **catalog 的静态表**（vendor 的上游 path），不是用户输入；
  *    任何来自属性的值都只经过 `isIconRef` 的白名单查表，不会拼进标记。
  */
-export function createIcon(name: IconName, size: IconSize = 'md'): SVGSVGElement {
+export function createIcon(name: IconName | (string & {}), size: IconSize = 'md'): SVGSVGElement {
   const svg = createSvgShell(size)
-  svg.innerHTML = ICON_PATHS[name]
+  const markup = lookupIconPath(name)
+  if (markup !== undefined) {
+    svg.innerHTML = markup
+    return svg
+  }
+  // 冷门自定义图标：先渲染空壳，懒加载全量目录到达后原地填入（核心 214 个图标 100% 同步零闪烁）
+  void loadIconCatalog().then((cat) => {
+    if (Object.hasOwn(cat, name)) {
+      svg.innerHTML = stripSvgShell(cat[name]!)
+    }
+  })
   return svg
 }
 
@@ -97,9 +136,9 @@ export function isIconRef(v: string): boolean {
   return v.startsWith('lucide:')
 }
 
-/** 这个名字在 catalog 里吗（`Object.hasOwn`：原型链上的 `constructor` 不是图标名） */
+/** 这个名字在 catalog 里吗（先查核心集，若全量目录已加载则一并查） */
 export function hasIconName(name: string): boolean {
-  return Object.hasOwn(ICON_PATHS, name)
+  return lookupIconPath(name) !== undefined
 }
 
 /**
@@ -114,8 +153,9 @@ export function searchIconNames(query: string, limit = 20): string[] {
   const q = query.trim().toLowerCase()
   if (q === '') return []
   const qTokens = q.split('-').filter(Boolean)
+  const table = fullCatalog ?? CORE_ICON_PATHS
   const scored: { name: string; score: number }[] = []
-  for (const name of Object.keys(ICON_PATHS)) {
+  for (const name of Object.keys(table)) {
     let shared = 0
     for (const token of name.split('-')) if (qTokens.includes(token)) shared += 1
     if (shared === 0) continue
@@ -156,9 +196,16 @@ export function renderIcon(
   }
   const name = raw.slice('lucide:'.length)
   if (hasIconName(name)) {
-    host.appendChild(createIcon(name as IconName, size))
+    host.appendChild(createIcon(name, size))
     return
   }
+  const placeholder = createIcon('circle-help', size)
   host.dataset.tip = raw
-  host.appendChild(createIcon('circle-help', size))
+  host.appendChild(placeholder)
+  void loadIconCatalog().then((cat) => {
+    if (!Object.hasOwn(cat, name)) return
+    if (host.dataset.icon !== raw) return
+    delete host.dataset.tip
+    host.replaceChildren(createIcon(name, size))
+  })
 }
