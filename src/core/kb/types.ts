@@ -461,6 +461,22 @@ export interface KbClient {
     },
   ): QueryHit[]
   /**
+   * **按页求值**（文档序）：只产出本页命中与下一页游标；内存后端不先算全量结果。
+   * 可选：测试替身未实现时调用方退回 `query()`；真实 `MemoryKb` 走索引候选分页。
+   */
+  queryPage?(
+    spec: QuerySpec,
+    opts: {
+      selfId?: string
+      host?: Block
+      excludeIds?: readonly string[]
+      today?: string
+    },
+    after: string | null,
+    limit: number,
+  ): { hits: QueryHit[]; next: string | null }
+
+  /**
    * **单块判定**：一个（可能还不在树里的）块若此刻在库里，会不会命中这份条件。
    * 环境与 `query` 同一份；消费者是看板列「新建」的可用性——按钮出现即兑现。
    */

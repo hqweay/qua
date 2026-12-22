@@ -34,7 +34,7 @@ import {
 import { shiftISO } from '../identity/journal.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { type Block } from '../model/model.ts'
-import { systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
+import { ENGINE_CREATED, ENGINE_MODIFIED, systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
 import type { CandidatePlan } from './library-reads.ts'
 
 const NONE: CandidatePlan = { k: 'none' }
@@ -172,14 +172,31 @@ const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemF
   aliases: (op) => complementPlan(op) ?? { k: 'aliased' },
   tags: (op) => complementPlan(op) ?? { k: 'tagged' },
   // 毫秒列：候选收窄不了（日期区间是判定的事），恒全域
-  column: () => ({ k: 'visible' }),
+  column: (op, decl) => {
+    const column = decl.id === ENGINE_CREATED ? 'created' : decl.id === ENGINE_MODIFIED ? 'modified' : null
+    if (column === null) return { k: 'visible' }
+    const range: { gte?: number; gt?: number; lt?: number; lte?: number } = {}
+    if ('gte' in op && typeof op.gte === 'number') range.gte = op.gte
+    if ('gt' in op && typeof op.gt === 'number') range.gt = op.gt
+    if ('lt' in op && typeof op.lt === 'number') range.lt = op.lt
+    if ('lte' in op && typeof op.lte === 'number') range.lte = op.lte
+    if ('eq' in op && typeof op.eq === 'number') {
+      range.gte = op.eq
+      range.lte = op.eq
+    }
+    if (Object.keys(range).length === 0) return { k: 'visible' }
+    return { k: 'timeRange', column, ...range }
+  },
 }
 
 /** 系统槽的候选计划（声明说它住在哪，计划族按那一格分派） */
 function systemPlan(op: PropCondition): CandidatePlan {
   const decl = systemFieldOf(op.id)
   if (decl !== undefined) return STORE_PLANS[decl.store](op, decl)
-  return complementPlan(op) ?? { k: 'prop', name: op.id }
+  const complement = complementPlan(op)
+  if (complement !== undefined) return complement
+  if ('exists' in op && op.exists === true) return { k: 'propExists', name: op.id }
+  return { k: 'prop', name: op.id }
 }
 
 function planOf(

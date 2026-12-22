@@ -2098,6 +2098,22 @@ export class BlockEditor {
     this.settleCaret()
   }
 
+  /** 当前视口顶部锚定的块 id（派生窗口刷新时用它重放锚点，不回到第一页顶部）。 */
+  topRowId(): string | null {
+    return this.render.topRowId()
+  }
+
+  /** 把某个已装载块重新滚回视口顶部（刷新/重放后保持阅读位置；不改变焦点）。 */
+  restoreAnchor(id: string): void {
+    if (!this.rowOf(id)) return
+    this.applyWindow(id)
+    const el = this.blockEl(id)
+    if (!el) return
+    const area = this.blankArea
+    const delta = el.getBoundingClientRect().top - area.getBoundingClientRect().top
+    if (delta !== 0) area.scrollTop += delta
+  }
+
   /** 重建窗口但保住视口滚动位与焦点/选区：换窗、追加带上跨块引用的天、宽度落定共用这一条 */
   refreshWindow(anchor?: string): void {
     if (this.deferWhileComposing()) return

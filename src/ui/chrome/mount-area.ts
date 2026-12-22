@@ -33,11 +33,12 @@ import {
   derivedDisplayProps,
   derivedLensOf,
   derivedPanelView,
+  derivedRecordsOf,
   derivedSpecOf,
   DerivedRowWindow,
   type DerivedRowStream,
   type RowCountState,
-  type RowWindowSnapshot,
+  type DerivedRowWindowSnapshot,
   rowStreamRevision,
   diffFoldSnapshots,
   firstLineDefaultFolded,
@@ -135,8 +136,8 @@ export interface ViewBodyHost {
  * 都不在时整条回调不带范围 = 全量，与无筛选时完全一致。
  */
 export interface RetargetScope {
-  /** 镜头条件筛出的源块 id 集（块粒度；同块的多类边都在内，种类由 refKind/kinds 收） */
-  sourceIds?: readonly string[]
+  /** 当前镜头条件；装配层按同一 predicate 走完整行流取源块，不拿已装载前缀冒充全集。 */
+  filter?: QueryNode
   /** 当前 kind chip（仅引用栏大纲看法）；'cites' 选无可改指类，装配层交集后为空 */
   refKind?: RefKind
 }
@@ -779,7 +780,7 @@ export class MountArea {
     const win = this.derivedWindow
     const snap = win?.snapshot() ?? null
     if (win && snap && snap.loadedOnce && !snap.loading && snap.revision !== this.storeRevision()) {
-      void win.refresh()
+      void win.refresh(this.derivedRefreshAnchor())
       return
     }
     const { filtered } = this.displayedDerivedRecords(host, entry.source)
@@ -1774,6 +1775,22 @@ export class MountArea {
     this.root.closest<HTMLElement>('#editor')?.style.removeProperty('--doc-tail-h')
   }
 
+  /** 派生窗口刷新时取当前视口顶部行作锚点；顶部是上下文子行时向上找命中的记录根。 */
+  private derivedRefreshAnchor(): string | null {
+    const ed = this.block.ed
+    const top = ed?.topRowId() ?? null
+    if (top !== null && this.derivedRecordIds.has(top)) return top
+    if (top !== null && ed) {
+      let el: HTMLElement | null = ed.blockEl(top)
+      while (el) {
+        const id = el.dataset.blockId
+        if (id && this.derivedRecordIds.has(id)) return id
+        el = el.parentElement
+      }
+    }
+    return this.derivedRecordOrder[0] ?? null
+  }
+
   private loadDerived(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, focusHint?: string): void {
     const kind = this.kindOf(host, entry.source)
     const view = this.viewOf(entry)
@@ -1804,7 +1821,7 @@ export class MountArea {
     const win = this.derivedWindowFor(host, entry, kind)
     const snap = win.snapshot()
     if (snap.loadedOnce && !snap.loading && snap.revision !== this.storeRevision()) {
-      void win.refresh()
+      void win.refresh(this.derivedRefreshAnchor())
       return
     }
     /**
@@ -1936,7 +1953,6 @@ export class MountArea {
 
   /** 改指向是否被筛选收窄（按钮文案与抬头重绘键读这一格；装载未穷尽时集不全，不算收窄） */
   private retargetScopeActive(host: Block, source: DerivedSource, kind: DerivedViewKind): boolean {
-    if (this.derivedPending(host, source)) return false
     return (
       this.filterActive(host, source) ||
       (source === 'refs' && kind === 'outline' && this.refKind !== 'all')
@@ -1957,9 +1973,7 @@ export class MountArea {
     const refKind = this.refKind
     const byKind = source === 'refs' && kind === 'outline' && refKind !== 'all'
     return {
-      ...(byFilter
-        ? { sourceIds: this.displayedDerivedRecords(host, source).records.map((r) => r.block.id) }
-        : {}),
+      ...(byFilter ? { filter: this.lensOf(host, source).filter } : {}),
       ...(byKind ? { refKind } : {}),
     }
   }
@@ -2042,6 +2056,7 @@ export class MountArea {
       }
       folded = unfoldForContext(ed.doc.folded, plan.covers, (id) => this.deps.kb.pathOf(id))
     }
+    const viewAnchor = ed.topRowId()
     ed.loadPage({
       roots: plan.roots,
       folded,
@@ -2061,6 +2076,7 @@ export class MountArea {
     // 编辑器第一次建出来才可能设命中（旧的一台已经在 `load` 里清过了）
     this.syncMentionHits(ed)
     if (plan.focusId) ed.reveal(plan.focusId)
+    else if (viewAnchor !== null) ed.restoreAnchor(viewAnchor)
   }
 
   /**
@@ -2378,7 +2394,13 @@ export class MountArea {
     const editable = canEditMounts(host)
     const baseFields = queryFieldsOf(this.deps.kb.roots())
     const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOfForest(this.deps.kb.roots(), all))
-    const candidates = viewQuickFilterCandidates(all, {
+    // 快速筛选的候选来自「未套镜头的完整集合」：加入包含后候选不许缩成只剩已选页。
+    let baseRecords: ViewRecord[] | null = null
+    const baseRows = (): ViewRecord[] => {
+      if (baseRecords === null) baseRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
+      return baseRecords
+    }
+    const candidates = viewQuickFilterCandidates(baseRows(), {
       table: this.deps.kb.fieldTableOf?.() ?? fieldTableOf(this.deps.kb.roots()),
       fields,
       labelOfId: (id) => {
@@ -2469,8 +2491,8 @@ export class MountArea {
       refresh: () => repaint(),
       openDirMenu: this.deps.openDirMenu,
       fields: () => fields,
-      records: () => all,
-      filterCandidates: () => all,
+      records: () => baseRows(),
+      filterCandidates: () => baseRows(),
       candidates: () => candidates,
       atomLabel: (atom) => this.atomLabel(atom),
       atomColor: (atom) => this.atomColor(atom),
@@ -2982,7 +3004,7 @@ export class MountArea {
   }
 
   /** 一栏的当前快照；不是当前宿主/窗口时返回 `null`。 */
-  private derivedSnapshot(host: Block): RowWindowSnapshot | null {
+  private derivedSnapshot(host: Block): DerivedRowWindowSnapshot | null {
     if (!this.derivedWindow || this.derivedWindowHost !== host.id) return null
     return this.derivedWindow.snapshot()
   }

@@ -721,6 +721,99 @@ export function evaluateQueryIds(
 }
 
 /**
+ * **按页求值（文档序）**：与 `evaluateQuery` 同一份 matcher，但只收集这一页，
+ * 不先产出全部 `QueryHit`。`after` 是上一页最后一条的块 id；排序条件仍走全集路径，
+ * 这里只回答「无排序」的流。
+ */
+export function evaluateQueryPage(
+  spec: QuerySpec,
+  roots: readonly Block[],
+  env: QueryEnv,
+  forest: readonly Block[] = roots,
+  after: string | null = null,
+  limit = 80,
+): { hits: QueryHit[]; next: string | null } {
+  if (spec.sort && spec.sort.length > 0) {
+    const all = evaluateQuery(spec, roots, env, forest)
+    const start = after === null ? 0 : Math.max(0, all.findIndex((h) => h.blockId === after) + 1)
+    const end = Math.min(all.length, start + Math.max(1, limit))
+    return { hits: all.slice(start, end), next: end >= all.length ? null : all[end - 1]!.blockId }
+  }
+  const matcher = createMatcher(forest, env)
+  const out: QueryHit[] = []
+  let started = after === null
+  let capped = false
+  const max = Math.max(1, limit)
+  const totalCap = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : Infinity
+  let matched = 0
+  walkForest(
+    roots,
+    (b, ctx) => {
+      if (capped) return false
+      if (b.id === after && !started) {
+        started = true
+        return
+      }
+      if (!started) return
+      const ancestors = ctx.path.slice(0, -1)
+      if (ancestors.some(isPropDefBlock)) return
+      if (env.excludeIds?.has(b.id)) return
+      if (!matcher.matches(spec.where, b)) return
+      if (matched >= totalCap) return
+      matched++
+      out.push({ blockId: b.id, path: ancestors.map((a) => a.id) })
+      if (out.length > max) capped = true
+    },
+  )
+  if (out.length > max) {
+    out.pop()
+    return { hits: out, next: out[out.length - 1]!.blockId }
+  }
+  return { hits: out, next: null }
+}
+
+/**
+ * 与 `evaluateQueryIds` 同一条判定/顺序契约，但只消费一页候选；
+ * 候选须由调用方按文档序排好。`after` 仍按块 id 跳过上一页最后一条。
+ */
+export function evaluateQueryPageIds(
+  spec: QuerySpec,
+  ids: Iterable<string>,
+  env: QueryEnv,
+  locate: CandidateLocator,
+  after: string | null = null,
+  limit = 80,
+): { hits: QueryHit[]; next: string | null } | undefined {
+  if (needsForestWalk(spec.where) || refCountNeeds(spec.sort)) return undefined
+  const matcher = createMatcher(undefined, env)
+  const rows: QueryHit[] = []
+  let started = after === null
+  const max = Math.max(1, limit)
+  const totalCap = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : Infinity
+  let matched = 0
+  for (const id of ids) {
+    if (!started) {
+      if (id === after) started = true
+      continue
+    }
+    if (env.excludeIds?.has(id)) continue
+    const site = locate(id)
+    if (site === undefined) return undefined
+    if (site === null) continue
+    if (site.ancestors.some(isPropDefBlock)) continue
+    if (!matcher.matches(spec.where, site.block)) continue
+    if (matched >= totalCap) continue
+    matched++
+    rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
+    if (rows.length > max) {
+      rows.pop()
+      return { hits: rows, next: rows[rows.length - 1]!.blockId }
+    }
+  }
+  return { hits: rows, next: null }
+}
+
+/**
  * 排序键可能不止一个：从最后一个键往前排，稳定排序让写在前面的键成为主键。
  *
  * 取值不只属性袋（保留键 H 批：能显示的列也要能排序）——`created`／`modified` 是块字段，

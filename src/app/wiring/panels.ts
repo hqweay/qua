@@ -2333,13 +2333,13 @@ export function setupPanels(deps: PanelsDeps) {
    * 面板带筛选范围时只动筛选内（kind chip 与镜头条件取交），范围与总数在选择器标题里预告；
    * 筛选内一处都没有就不开选择器，直接说明——为没有事可选的动作开一层浮层是噪声。
    */
-  function handleRetarget(
+  async function handleRetarget(
     spec: MountSurface,
     surface: 'refs' | 'members',
     anchor: DOMRect,
     trigger: HTMLElement,
     scope?: RetargetScope,
-  ): void {
+  ): Promise<void> {
     const host = spec.host()
     if (!host) return
     const fromId = host.id
@@ -2354,7 +2354,30 @@ export function setupPanels(deps: PanelsDeps) {
       app.toast(t('ui.mount.retargetCites'), 'warn')
       return
     }
-    const onlyFromIds = scope?.sourceIds ? new Set(scope.sourceIds) : undefined
+    const lens: DerivedLens = scope?.filter ? { filter: scope.filter } : {}
+    const refKindForStream = surface === 'refs' ? (scope?.refKind ?? 'all') : 'all'
+    let scopeIds: Set<string> | undefined
+    try {
+      // 范围按完整行流收集（显式动作时才做）：不拿当前已装载前缀冒充「当前筛选的全部」。
+      const stream = deps.createDerivedStream(host, surface, lens, refKindForStream)
+      const ids = new Set<string>()
+      try {
+        let after: string | null = null
+        for (let i = 0; i < 100_000; i++) {
+          const page = await stream.page(after, 400)
+          for (const row of page.rows) ids.add(row.block.id)
+          after = page.next
+          if (after === null) break
+        }
+      } finally {
+        stream.dispose()
+      }
+      scopeIds = scope?.filter ? ids : undefined
+    } catch (e) {
+      app.toast(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
+      return
+    }
+    const onlyFromIds = scopeIds
     const scoped = scope !== undefined
     const edgesNow = kb.relationsTo(fromId)
     // 分母是全部可改指边（未收窄的 kinds）：只切 kind chip 时与分子不同数，对照才有信息

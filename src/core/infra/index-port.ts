@@ -43,6 +43,10 @@ import type { Op } from '../kb/types.ts'
 import {
   evaluateQuery,
   evaluateQueryIds,
+  evaluateQueryPage,
+  evaluateQueryPageIds,
+  needsForestWalk,
+  refCountNeeds,
   createMatcher,
   isExactRoleJournal,
   resolveSelfSpec,
@@ -1497,6 +1501,46 @@ export function blockIdByAlias(index: Index, name: string): string | undefined {
  * 与纯函数路径 `runQuery` 的等式（同一输入 ⇒ 同一输出）由测试钉住；
  * 换成 SQLite 之后，这张等式的另一边就是 SQL 查询要复刻的口径。
  */
+/**
+ * **按页求值**：与 `queryByIndex` 同一份环境/候选/判定，但只产出这一页（文档序）。
+ * 内存后端用它做真正的分页消费，不再先算完整 `QueryHit[]` 再切片。
+ */
+export function queryPageByIndex(
+  index: Index,
+  forest: readonly Block[],
+  spec: QuerySpec,
+  opts: {
+    selfId?: string
+    host?: Block
+    excludeIds?: readonly string[]
+    today?: string
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
+  after: string | null = null,
+  limit = 80,
+): { hits: QueryHit[]; next: string | null } {
+  const { q, env } = specContextOf(index, forest, spec, opts)
+  if ((spec.sort && spec.sort.length > 0) || needsForestWalk(q.where) || refCountNeeds(q.sort)) {
+    return evaluateQueryPage(q, forest, env, forest, after, limit)
+  }
+  const candidates = isExactRoleJournal(q.where)
+    ? new Set(journalDaysOfIndex(index, forest).map((day) => day.id))
+    : candidateIdsOf(q.where, candidateTablesOf(index, forest, env))
+  if (candidates !== undefined) {
+    const ordered: { id: string; ranks: readonly number[] }[] = []
+    for (const id of candidates) {
+      const site = locateOf(index, id)
+      if (site === null) continue
+      if (site === undefined) return evaluateQueryPage(q, forest, env, forest, after, limit)
+      ordered.push({ id, ranks: site.ranks })
+    }
+    ordered.sort((a, b) => compareRanks(a.ranks, b.ranks))
+    const page = evaluateQueryPageIds(q, ordered.map((x) => x.id), env, (id) => locateOf(index, id), after, limit)
+    if (page !== undefined) return page
+  }
+  return evaluateQueryPage(q, forest, env, forest, after, limit)
+}
+
 export function queryByIndex(
   index: Index,
   forest: readonly Block[],

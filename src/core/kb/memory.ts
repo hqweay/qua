@@ -24,7 +24,7 @@ import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } fr
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
-import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, queryByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
+import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, queryByIndex, queryPageByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
 import {
   declaredFields,
   fieldRowsWithParent,
@@ -446,6 +446,21 @@ export class MemoryKb implements KbClient {
       ...(opts.today ? { today: opts.today } : {}),
       ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
     })
+  }
+
+  queryPage(
+    spec: QuerySpec,
+    opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
+    after: string | null = null,
+    limit = 80,
+  ): { hits: QueryHit[]; next: string | null } {
+    return queryPageByIndex(this.store.index, this.store.blocks, spec, {
+      selfId: opts.selfId,
+      host: opts.host,
+      excludeIds: opts.excludeIds,
+      ...(opts.today ? { today: opts.today } : {}),
+      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
+    }, after, limit)
   }
 
   matchesSpec(

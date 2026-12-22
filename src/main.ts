@@ -267,8 +267,9 @@ import { loadFeedWindow, pickFeedEntriesWindow, type FeedGeometry } from './app/
 import { finishDocWindows, pendingOf, readFirstWindows, withAncestors } from './app/boot/doc-windows.ts'
 import { rebuildDerivedTables } from './app/boot/derived-rebuild.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
-import { ensureDerivedLoaded } from './app/boot/derived-load.ts'
 import { createDerivedRowStream } from './app/boot/derived-stream.ts'
+import { countDerivedByScan } from './app/wiring/derived-count.ts'
+import { DerivedRowWindow } from './core/views/row-stream.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
@@ -7544,18 +7545,24 @@ function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?:
   const host = hostOverride ?? blocks.find(hostId)
   if (!host || !workset || !libraryClient) return Promise.resolve(false)
   const run = (async (): Promise<boolean> => {
+    const win = new DerivedRowWindow(
+      createDerivedRowStream({ client: libraryClient, workset, store: blocks, kb }, host, source, { refKind: 'all' }),
+      400,
+    )
     try {
-      const loaded = await ensureDerivedLoaded(
-        { client: libraryClient, workset, store: blocks, kb },
-        host,
-        source,
-        withChildren,
-      )
+      const before = blocks.loadedCount
+      await win.open()
+      while (!win.snapshot().complete) await win.more()
+      const snap = win.snapshot()
+      if (snap.failed) throw new Error(snap.error ?? 'derived stream failed')
+      const wantChildren = withChildren ?? source === 'refs'
+      if (wantChildren && snap.rows.length > 0) await win.children(snap.rows.map((r) => r.block.id))
+      const loaded = blocks.loadedCount > before
       // 穷尽即齐：loaded 只说「装进了新块没有」——没装进也可能是已经全在，两者都算齐
       //（整库模式恒真，不登记也不宣布）
       if (blocks.partial) {
         blocks.markDerivedSettled(hostId, source)
-        if (source === 'refs' && (withChildren ?? true)) blocks.markRefsSettled(hostId)
+        if (source === 'refs' && wantChildren) blocks.markRefsSettled(hostId)
       }
       derivedLoadFailedGen.delete(key)
       return loaded
@@ -7563,6 +7570,7 @@ function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?:
       derivedLoadFailedGen.set(key, blocks.loadRevision)
       throw e
     } finally {
+      win.dispose()
       derivedLoadInflight.delete(key)
     }
   })()
@@ -7609,10 +7617,18 @@ const {
   owners,
   loadCandidateWindow,
   createDerivedStream: (host, source, lens, refKind) =>
-    createDerivedRowStream({ client: libraryClient, workset, store: blocks, kb }, host, source, {
-      lens,
-      refKind,
-    }),
+    createDerivedRowStream(
+      {
+        client: libraryClient,
+        workset,
+        store: blocks,
+        kb,
+        countFallback: (h, src, l) => countDerivedByScan(libraryClient, kb.roots(), h, src, l),
+      },
+      host,
+      source,
+      { lens, refKind },
+    ),
   choiceUsageIds: (id) => choiceUsageIds(kb, id),
   prepareChoiceUsage: (id) => prepareChoiceUsage(libraryDependents, kb, id),
   journalMounts: () => prefs().journalMounts,

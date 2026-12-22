@@ -125,6 +125,9 @@ import {
   type ViewRecord,
   type ViewSurface,
   type PropKind,
+  RowWindow,
+  type PagedRowStream,
+  type RowPage,
 } from '../../core/index.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import { mkPropDef, declareOwnProp } from '../../core/props/props.ts'
@@ -703,6 +706,27 @@ export function createViewHostEls(): ViewHostEls {
 const HITS_PER_WINDOW = 30
 /** 距底部多少像素算「滚近底」 */
 const PAGE_SCROLL_AHEAD = 400
+/** 查询候选每页条数（与候选流的单页上限同档；RowWindow 只把它当提示）。 */
+const QUERY_PAGE_SIZE = 400
+
+class QueryCandidateStream implements PagedRowStream<string> {
+  constructor(
+    private readonly deps: ViewHostDeps,
+    private readonly spec: QuerySpec,
+    private readonly ctx: QueryContext,
+    private readonly host: Block | undefined,
+    private readonly withChildren: boolean | undefined,
+  ) {}
+
+  async page(after: string | null, _limit: number): Promise<RowPage<string>> {
+    const load = this.deps.loadCandidateWindow
+    if (!load) return { rows: [], next: null, revision: this.deps.store.revision }
+    const step = await load(this.spec, this.ctx, this.host, { after, target: 0, hits: () => 0 }, this.withChildren)
+    return { rows: step.ids, next: step.next, revision: this.deps.store.revision }
+  }
+
+  dispose(): void {}
+}
 
 export class ViewHost {
   private readonly els: ViewHostEls
@@ -903,17 +927,13 @@ export class ViewHost {
   private warned = false
   /** **这一个表面实例**的冻结结果；条件／视图／上下文变了才重算 */
   private frozen: FrozenResult | null = null
-  /** 候选流的游标（上一页最后一条的 `BlockIndex.path`）；`null` ＝ 从头 */
-  private cursor: string | null = null
-  /** 候选流到底了（再问只会是空页） */
-  private streamDone = false
-  /** 候选流中途失败（已报实话，不再是「在装」——待定占位退场，画真实空态） */
-  private streamFailed = false
+  /** 查询候选的共享窗口状态机（与派生栏同一份 RowWindow；游标/加载/失败都在里面）。 */
+  private queryWindow: RowWindow<string> | null = null
   /** 上一次 sync 是否停在待定占位（→真值的边沿据此触发一次到达淡入） */
   private wasPanelPending = false
   /** 待定从哪一刻开始（只在真正露过面之后才做到达淡入） */
   private panelPendingAt = 0
-  /** 一页一页补的串行闸：前一页没回来不发下一问 */
+  /** 补页调度串行闸：RowWindow 管分页状态，这里只防同一实例并发驱动补页循环。 */
   private filling = false
   /** 补页期间条件又变了：收尾后再补一轮（否则会停在旧条件的那一页上） */
   private fillAgain = false
@@ -927,18 +947,10 @@ export class ViewHost {
   /** 滚动容器（滚近底 ⇒ 再取一页）；只绑一次 */
   private scroller: HTMLElement | null = null
   /**
-   * **这一份条件的已取候选**（求值域）。
-   *
-   * 闭包块（标签／定义／引用目标）是为显示装进来的，不是候选——它们进结果就会在页边界
-   * 处提前出现、等下一页装齐再回位（那就是「顺序跳」）。条件一变就清空（旧条件的候选
-   * 不再描述这一份求值）。
-   */
-  private candidatesLoaded = new Set<string>()
-  /**
    * **这一屏自己新建的块**（看板列尾「新建」，落点住森林顶层）。
    *
    * 它们是**确定的候选**：出生就在内存里，但候选页是按装载时的树取的分页快照，
-   * 游标停在它们出生之前 ⇒ `candidatesLoaded` 里不会有它们。并进求值域里，
+   * 游标停在它们出生之前 ⇒ `RowWindow.rows` 里不会有它们。并进求值域里，
    * 免得「未枚举」冒充「不命中」——那正是「按钮给了却没出现」的来源。
    * 下一次刷新从头重取候选页，这一格里的 id 照旧无害（求值仍按条件现判）。
    */
@@ -1343,6 +1355,8 @@ export class ViewHost {
     if (this.optionsHost?.isConnected) this.deps.closeLens?.()
     this.optionsHost = null
     this.derivedFlush.dispose()
+    this.queryWindow?.dispose()
+    this.queryWindow = null
     this.treeUi = null
     this.outline?.dispose()
     this.outline = null
@@ -1574,14 +1588,11 @@ export class ViewHost {
    */
   private panelPending(): boolean {
     if (this.deps.derived || !this.deps.loadCandidateWindow) return false
-    /**
-     * **只有查询源有这条候选流**：children 源（普通块／页的表格、卡片）从不起流，
-     * `streamDone` 永远是假、`frozen` 永远是 null ⇒ 判待定会把「这一页本来就是这些行」
-     * 读成「还在装」，整屏停在「正在载入…」。到底与否要问**正在装的那条流**，
-     * 不是问「有没有流这条能力」。
-     */
+    // children 源从不起候选流；到底/失败与否只问当前这一个 RowWindow。
     if (this.source.kind !== 'query') return false
-    if (this.streamDone || this.streamFailed || this.pendingRefresh !== null) return false
+    const snap = this.queryWindow?.snapshot()
+    if (!snap) return true
+    if (snap.complete || snap.failed || this.pendingRefresh !== null) return false
     return (this.frozen?.hits.length ?? 0) === 0
   }
 
@@ -1721,19 +1732,21 @@ export class ViewHost {
    *
    * ⚠️ **候选流一页都没装上时不能当过滤器**（空集会把全部命中滤掉）：
    * 整库模式（`store.partial` 为假）下 `loadCandidatePage` 每页早退、`next` 恒 null
-   * ⇒ 流立刻「到底」而 `candidatesLoaded` 是空的。求值本身在整库上天然完整，
+   * ⇒ 流立刻「到底」而 `RowWindow.rows` 是空的。求值本身在整库上天然完整，
    * 这个空域只会把结果清零——「点刷新 0 条、再刷新还是 0 条」。判据是
    * **到底且没装过东西** ⇒ 域不存在（不过滤），而不是拿空集硬滤。
    */
   private domain(): ReadonlySet<string> | undefined {
     if (!this.deps.loadCandidateWindow) return undefined
-    if (this.streamDone && this.candidatesLoaded.size === 0) return undefined
+    const snap = this.queryWindow?.snapshot()
+    if (!snap) return new Set()
+    if (snap.complete && snap.rows.length === 0) return undefined
     /**
      * **本屏自己新建的块也是候选**（看板列尾「新建」）：候选页是装载那一刻的快照，
      * 新块出生在游标之后、旧页里没有它；只按已取页过滤，会把「命中但还没枚举到」
      * 读成「不命中」（刷新按钮那条注释记的是同一个坑）。
      */
-    return this.createdIds.size === 0 ? this.candidatesLoaded : new Set([...this.candidatesLoaded, ...this.createdIds])
+    return this.createdIds.size === 0 ? new Set(snap.rows) : new Set([...snap.rows, ...this.createdIds])
   }
 
   /**
@@ -1761,6 +1774,17 @@ export class ViewHost {
     return keys.includes(CHILDREN_COLUMN) ? true : undefined
   }
 
+  /** 换一份候选流窗口：条件 / 上下文 / 看法变化都从 RowWindow 的第一页重新开始。 */
+  private resetQueryWindow(spec: QuerySpec, ctx: QueryContext): void {
+    this.queryWindow?.dispose()
+    this.queryWindow = this.deps.loadCandidateWindow
+      ? new RowWindow<string>(
+          new QueryCandidateStream(this.deps, spec, ctx, this.deps.host(), this.loadsChildren()),
+          { pageSize: QUERY_PAGE_SIZE, keyOf: (id) => id },
+        )
+      : null
+  }
+
   private ensureFrozen(): void {
     const spec = this.effective
     if (!spec) return
@@ -1774,10 +1798,7 @@ export class ViewHost {
       const cached = readFrozenCache(this.deps.store.swapCount, spec, ctx, this.viewKey)
       if (cached) {
         this.frozen = { ...cached }
-        this.cursor = null
-        this.streamDone = false
-        this.streamFailed = false
-        this.candidatesLoaded = new Set()
+        this.resetQueryWindow(spec, ctx)
         this.pendingRefresh = this.frozen
         this.refreshSilent = true
         if (this.deps.loadCandidateWindow) void this.fillPages()
@@ -1786,12 +1807,10 @@ export class ViewHost {
       }
     }
     /**
-     * **候选流从头**：条件／视图／上下文变了，游标就不再描述这一份求值。
+     * **候选流从头**：条件／视图／上下文变了，RowWindow 就换一代流。
      * 本帧先按已装载求值（可能少几行），随后一页页补——边装边出，不是静默少结果。
      */
-    this.cursor = null
-    this.streamDone = false
-    this.candidatesLoaded = new Set()
+    this.resetQueryWindow(spec, ctx)
     const before = this.frozen?.hits ?? []
     const sorted = (spec.sort?.length ?? 0) > 0
     if (sorted && this.deps.loadCandidateWindow && before.length > 0) {
@@ -1833,65 +1852,53 @@ export class ViewHost {
    * 滚动触发的 `loadMore()` 只是再进一次这个循环——同一口径，没有第二条路。
    */
   private async fillPages(): Promise<void> {
-    const load = this.deps.loadCandidateWindow
-    if (!load) return
+    if (!this.deps.loadCandidateWindow) return
     if (this.filling) {
       this.fillAgain = true
       return
     }
     this.filling = true
-    this.streamFailed = false
     try {
       do {
         this.fillAgain = false
-        if (this.streamDone) break
+        const win = this.queryWindow
+        if (!win) break
+        if (win.snapshot().complete) break
         const spec = this.effective
         if (!spec) return
         const ctx = this.evalContext(spec)
-        /**
-         * **带排序的查询不在中途画**：排序是对**全集**做的，每补一页就重排一次会让已出行
-         * 来回跳（顺序在装载过程中变三次，用户会把那读成「结果在乱跳」）。文档序则相反：
-         * 后续页只会追加在已出行之后，边装边出是安全的。
-         */
         const sorted = (spec.sort?.length ?? 0) > 0
-        const domainBefore = this.candidatesLoaded.size
-        const step = await load(spec, ctx, this.deps.host(), {
-          after: this.cursor,
-          target: this.windowTarget(spec),
-          hits: () => this.frozen?.hits.length ?? 0,
-          onPage: (page) => {
-            const before = this.candidatesLoaded.size
-            for (const id of page.ids) this.candidatesLoaded.add(id)
-            if (sorted) return
-            /**
-             * **域变大就重算**，与「这一页装没装新块」无关：候选可能**本来就在内存里**
-             * （种子／刚编辑过）——那一页 `loaded` 是假的，但 ids 是新的，不重算就把
-             * 首帧的空域冻结永远留在屏上（查询恒 0 行）。
-             */
-            if (!page.loaded && this.candidatesLoaded.size === before) return
+        let grew = false
+        for (let pages = 0; pages < 100_000; pages++) {
+          const beforeCount = win.snapshot().rows.length
+          const wasLoaded = win.snapshot().loadedOnce
+          const snap = wasLoaded ? await win.more() : await win.open()
+          if (this.queryWindow !== win) {
+            this.fillAgain = true
+            break
+          }
+          if (snap.failed) throw new Error(snap.error ?? 'query stream failed')
+          const pageGrew = snap.rows.length > beforeCount
+          grew = grew || pageGrew
+          if (!sorted && pageGrew) {
             this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
             // 抑制中的刷新照旧重算（早停判据 `hits` 读的是它），只是不逐页画
-            if (this.pendingRefresh !== null) return
-            this.sync(true)
-          },
-        }, this.loadsChildren())
-        this.cursor = step.next
-        if (step.next === null) this.streamDone = true
-        // 到底了就重算一次：整库／web 的流是「立即到底」的空流——首帧按空域冻结会把
-        // 结果清零，而空流不触发任何 onPage 重算；现在 streamDone 已真，`domain()` 自己
-        // 会退成不过滤（见它的判据）。带排序的「取完一次性画」也走这一条，不再看
-        // `step.loaded`（候选全在内存时它是假的，域照样在长大）。没到底（50 页刹车）
-        // 时带排序的域也可能长大了，同样要画。
-        if (step.next === null || (sorted && (step.loaded || this.candidatesLoaded.size > domainBefore))) {
+            if (this.pendingRefresh === null) this.sync(true)
+          }
+          if (snap.complete) break
+          if (!sorted && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
+        }
+        if (this.queryWindow !== win) break
+        const snap = win.snapshot()
+        if (snap.complete || (sorted && grew)) {
           this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
           this.rememberFrozen(spec, ctx, this.frozen)
           if (this.pendingRefresh === null) this.sync(true)
         }
-      } while (this.fillAgain && !this.streamDone)
+      } while (this.fillAgain && !(this.queryWindow?.snapshot().complete ?? true))
     } catch (e) {
       // 流中途出错：回滚到刷新前的答案（屏幕本来就停在它上，不用画），说一句实话；
-      // 待定占位随之退场（失败不是「还在装」），画真实空态
-      this.streamFailed = true
+      // 待定占位随之退场（RowWindow 的 failed 也已置真），画真实空态。
       this.refreshSilent = false
       if (this.pendingRefresh !== null) {
         this.frozen = this.pendingRefresh
@@ -1913,15 +1920,15 @@ export class ViewHost {
 
   /** 滚近底：再补一窗（与首屏同一个循环、同一条早停口径） */
   private loadMore(): void {
-    if (this.streamDone) return
+    const snap = this.queryWindow?.snapshot()
+    if (!snap || snap.complete) return
     const spec = this.effective
     if (!spec) return
     /**
      * **已经够数就别再取**：文档序 + 声明了 `limit` 时，再往后全是显示之外的行
-     * （显示按 `limit` 截断）——继续取页只是白读。这里把流标成到底，滚动不再触发装载。
+     * （显示按 `limit` 截断）——继续取页只是白读。
      */
     if ((spec.sort?.length ?? 0) === 0 && spec.limit !== undefined && (this.frozen?.hits.length ?? 0) >= spec.limit) {
-      this.streamDone = true
       return
     }
     void this.fillPages()
@@ -2000,13 +2007,11 @@ export class ViewHost {
       const spec = this.effective
       if (!spec) return
       /**
-       * **候选流也从头**：新块可能还没被任何一页装载过，只按旧求值域过滤会把
+       * **候选流也从头**：新块可能还没被任一页装载过，只按旧求值域过滤会把
        * 新命中原样滤掉——「点刷新没反应」。求值挪到收口（`finishRefresh`）：
        * 重置瞬间求值域是空集，此刻算出的「0 条」是流水线的起点，不是答案。
        */
-      this.cursor = null
-      this.streamDone = false
-      this.candidatesLoaded = new Set()
+      this.resetQueryWindow(spec, this.evalContext(spec))
       // 刷新＝成员与顺序都换了：上一轮的上下文展开没有依据，从头来
       this.expanded = new Set()
       this.covers = new Map()
@@ -2061,7 +2066,7 @@ export class ViewHost {
 
   /** 完整答案（流到底）才进缓存：中途的域只是流水线起点，存了会把半截结果当答案 */
   private rememberFrozen(spec: QuerySpec, ctx: QueryContext, frozen: FrozenResult): void {
-    if (!this.queryCacheable() || !this.streamDone) return
+    if (!this.queryCacheable() || this.queryWindow?.snapshot().complete !== true) return
     writeFrozenCache(this.deps.store.swapCount, spec, ctx, this.viewKey, frozen)
   }
 

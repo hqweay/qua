@@ -2,20 +2,26 @@
  * **派生栏行流**：把「一栏」从全量 `derivedRecordsOf` 改成可消费的页。
  *
  * 两个后端共用同一份契约（`DerivedRowStream`）：
- *   · 整库/内存后端：记录现算，页只是切片；
+ *   · 整库/内存后端：按页求值/装饰本页，不先算完整 ViewRecord[]；
  *   · 工作集后端：候选页走既有 SQL 候选流，只把本页候选装进工作集，再用同一 matcher
- *     求这一页的记录；行装饰复用核心的 `decoratedDerivedRows`，不另写第二份口径。
+ *     求这一页的记录；行装饰复用核心的同一份装饰口径，不另写第二份口径。
  *
  * 备注栏没有 QuerySpec，直接走 `BlockRelation` 的 annotates 边，按来源块分页装载。
  */
 import type { Block } from '../../core/model/model.ts'
 import { walkForest } from '../../core/model/walk.ts'
+import { resolveRows } from '../../core/views/records.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import type { QueryContext, QuerySpec } from '../../core/query/query.ts'
+import type { QueryContext, QueryHit, QuerySpec } from '../../core/query/query.ts'
+import { descendantTagIds } from '../../core/identity/tag-tree.ts'
 import type { LibraryClient } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
 import {
+  derivedQuerySpecOf,
+  hasList,
+  tagIdsOf,
   derivedRecordsForIds,
+  derivedRecordsFromHits,
   derivedRecordsOf,
   derivedSpecOf,
   type DerivedLens,
@@ -27,6 +33,8 @@ import {
   rowStreamRevision,
 } from '../../core/index.ts'
 import { isRefKind, type RefKind } from '../../core/relations/relations.ts'
+import { candidateBuildOf } from '../../core/storage/query-candidates.ts'
+import { planIsExact } from '../../core/storage/library-reads.ts'
 import { loadCandidatePage, type QueryLoadDeps, type QueryLoadStore } from './query-load.ts'
 
 export interface DerivedStreamStore extends QueryLoadStore {
@@ -39,6 +47,8 @@ export interface DerivedStreamDeps {
   store: DerivedStreamStore
   /** 渲染层用于 matcher 的同一份读门面（与 store 共享对象；不是第二个数据源） */
   kb: KbClient
+  /** 没有廉价计数的来源（提及、带镜头过滤的栏）由装配层提供临时扫描计数。 */
+  countFallback?: (host: Block, source: DerivedSource, lens: DerivedLens) => Promise<RowCountState>
 }
 
 export interface DerivedStreamRequest {
@@ -60,37 +70,60 @@ function filteredRows(rows: readonly ViewRecord[], source: DerivedSource, refKin
   })
 }
 
-/** 整库内存后端：数据已经在内存里，分页只负责让界面按窗口消费。 */
-function memoryStream(
+/** 备注栏的内存分页：按备注来源块扫描，只解析本页；不先产出全部 ViewRecord。 */
+function memoryNotesStream(
   deps: DerivedStreamDeps,
   host: Block,
-  source: DerivedSource,
   req: DerivedStreamRequest,
 ): DerivedRowStream {
-  let cached: ViewRecord[] | null = null
-  const all = (): ViewRecord[] => {
-    if (cached === null) {
-      cached = filteredRows(derivedRecordsOf(host, deps.kb, source, req.lens ?? {}), source, req.refKind ?? 'all')
-    }
-    return cached
+  const lens = req.lens ?? {}
+  const ordered = (): boolean => (lens.sort?.length ?? 0) > 0
+  const matches = (b: Block): boolean =>
+    !lens.filter || deps.kb.matchesSpec({ where: lens.filter }, b, { selfId: host.id, excludeIds: [host.id] })
+  const sourceIds = (): { id: string; path: readonly Block[] }[] => {
+    const out: { id: string; path: readonly Block[] }[] = []
+    const seen = new Set<string>()
+    walkForest([host], (b) => {
+      for (const e of deps.kb.relationsTo(b.id)) {
+        if (e.kind !== 'annotates' || e.from === host.id || seen.has(e.from)) continue
+        seen.add(e.from)
+        const block = deps.kb.get(e.from)
+        if (!block || !matches(block)) continue
+        const path = deps.kb.pathOf(e.from)
+        if (path.length === 0) continue
+        out.push({ id: e.from, path })
+      }
+    })
+    return out
   }
-  const parseCursor = (after: string | null): number => {
-    if (after === null) return 0
-    const n = Number(after)
-    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0
+  let cachedAll: ViewRecord[] | null = null
+  const all = (): ViewRecord[] => {
+    if (cachedAll === null) {
+      cachedAll = derivedRecordsOf(host, deps.kb, 'notes', lens)
+    }
+    return cachedAll
   }
   return {
-    order: (req.lens?.sort?.length ?? 0) > 0 ? 'sorted' : 'document',
+    order: ordered() ? 'sorted' : 'document',
     async count(): Promise<RowCountState> {
-      return { kind: 'exact', value: all().length }
+      if (ordered()) return { kind: 'exact', value: all().length }
+      // 只扫来源 id，不解析全部块：计数与分页同一条 lens 过滤。
+      return { kind: 'exact', value: sourceIds().length }
     },
     async page(after, limit): Promise<DerivedRowPage> {
-      const rows = all()
-      const start = parseCursor(after)
-      const end = Math.min(rows.length, start + Math.max(1, limit))
+      if (ordered()) {
+        const rows = all()
+        const start = after === null ? 0 : Math.max(0, Number(after) || 0)
+        const end = Math.min(rows.length, start + Math.max(1, limit))
+        return { rows: rows.slice(start, end), next: end >= rows.length ? null : String(end), revision: revisionOf(deps.store) }
+      }
+      const ids = sourceIds()
+      const start = after === null ? 0 : Math.max(0, Number(after) || 0)
+      const end = Math.min(ids.length, start + Math.max(1, limit))
+      const hits: QueryHit[] = ids.slice(start, end).map((x) => ({ blockId: x.id, path: x.path.slice(0, -1).map((b) => b.id) }))
       return {
-        rows: rows.slice(start, end),
-        next: end >= rows.length ? null : String(end),
+        rows: resolveRows(hits, deps.kb),
+        next: end >= ids.length ? null : String(end),
         revision: revisionOf(deps.store),
       }
     },
@@ -98,7 +131,80 @@ function memoryStream(
       return false
     },
     dispose(): void {
-      cached = null
+      cachedAll = null
+    },
+  }
+}
+
+/** 整库内存后端：数据已经在内存里，分页只消费本页；不先算全量 ViewRecord[] 再切片。 */
+function memoryStream(
+  deps: DerivedStreamDeps,
+  host: Block,
+  source: DerivedSource,
+  req: DerivedStreamRequest,
+): DerivedRowStream {
+  if (source === 'notes') return memoryNotesStream(deps, host, req)
+  const lens = req.lens ?? {}
+  const refKind = req.refKind ?? 'all'
+  const sorted = (lens.sort?.length ?? 0) > 0
+  let cachedSorted: ViewRecord[] | null = null
+  const allSorted = (): ViewRecord[] => {
+    if (cachedSorted === null) {
+      cachedSorted = filteredRows(derivedRecordsOf(host, deps.kb, source, lens), source, refKind)
+    }
+    return cachedSorted
+  }
+  const queryPage = deps.kb.queryPage?.bind(deps.kb)
+  const pageImpl = async (after: string | null, limit: number): Promise<DerivedRowPage> => {
+    if (sorted || !queryPage) {
+      const rows = allSorted()
+      const start = after === null ? 0 : Math.max(0, Number(after) || 0)
+      const end = Math.min(rows.length, start + Math.max(1, limit))
+      return { rows: rows.slice(start, end), next: end >= rows.length ? null : String(end), revision: revisionOf(deps.store) }
+    }
+    const spec = derivedQuerySpecOf(host, deps.kb.roots(), source, lens)
+    if (!spec) return { rows: [], next: null, revision: revisionOf(deps.store) }
+    const pageLimit = Math.max(1, limit)
+    const out: ViewRecord[] = []
+    let cursor = after
+    for (let i = 0; i < 100_000; i++) {
+      const remaining = pageLimit - out.length
+      if (remaining <= 0) break
+      const step = queryPage(spec, { selfId: host.id, host, excludeIds: [host.id] }, cursor, remaining)
+      if (step.hits.length > 0) {
+        const rows = filteredRows(derivedRecordsFromHits(host, deps.kb, source, step.hits, lens), source, refKind)
+        out.push(...rows)
+      }
+      cursor = step.next
+      if (cursor === null || out.length >= pageLimit) break
+    }
+    return {
+      rows: out.slice(0, pageLimit),
+      next: cursor,
+      revision: revisionOf(deps.store),
+    }
+  }
+  return {
+    order: sorted ? 'sorted' : 'document',
+    async count(): Promise<RowCountState> {
+      if (sorted) return { kind: 'exact', value: allSorted().length }
+      // 逐页扫命中，不保留结果数组；每页只解析本页记录（用于 refs 的 kind 收窄）。
+      let total = 0
+      let after: string | null = null
+      for (let i = 0; i < 100_000; i++) {
+        const page = await pageImpl(after, 400)
+        total += page.rows.length
+        after = page.next
+        if (after === null) break
+      }
+      return { kind: 'exact', value: total }
+    },
+    page: pageImpl,
+    async children(): Promise<boolean> {
+      return false
+    },
+    dispose(): void {
+      cachedSorted = null
     },
   }
 }
@@ -221,22 +327,88 @@ function candidateStream(
     order: (lens.sort?.length ?? 0) > 0 ? 'sorted' : 'document',
     async count(): Promise<RowCountState> {
       if (knownCount !== null) return { kind: 'exact', value: knownCount }
-      // 引用栏的基条件就是关系表里指向宿主的一组边：可以只读边表精确计数，
-      // 不必把全部来源块搬进工作集。镜头条件会改变集合 ⇒ 交给流到底后再报精确数。
-      if (source === 'refs' && !lens.filter) {
-        const r = await deps.client!.relations([host.id])
-        if (r.status === 'ok' && r.value.ready) {
-          const ids = new Set<string>()
-          for (const e of r.value.rows) {
-            if (e.kind !== 'annotates' && isRefKind(e.kind) && e.to_id === host.id && e.from_id !== host.id) {
-              if (refKind === 'all' || e.kind === refKind) ids.add(e.from_id)
+      if (!spec()) return { kind: 'exact', value: 0 }
+      // 关系表能精确回答的几栏：只读边表，不把全部来源块搬进工作集。
+      // 镜头条件会改变集合 ⇒ 交给流到底后再报精确数。
+      if (!lens.filter) {
+        const rel = async (targets: readonly string[]) => {
+          const r = await deps.client!.relations(targets)
+          return r.status === 'ok' && r.value.ready ? r.value.rows : null
+        }
+        if (source === 'refs') {
+          const rows = await rel([host.id])
+          if (rows) {
+            const ids = new Set<string>()
+            for (const e of rows) {
+              if (e.kind !== 'annotates' && isRefKind(e.kind) && e.to_id === host.id && e.from_id !== host.id) {
+                if (refKind === 'all' || e.kind === refKind) ids.add(e.from_id)
+              }
+            }
+            knownCount = ids.size
+            return { kind: 'exact', value: knownCount }
+          }
+        }
+        if (source === 'members') {
+          const tagTargets = hasList(host, 'tag') ? [...descendantTagIds(host.id, deps.store.blocks)] : []
+          const rows = await rel([host.id, ...tagTargets])
+          if (rows) {
+            const tagSet = new Set(tagTargets)
+            const ids = new Set<string>()
+            for (const e of rows) {
+              if (e.from_id === host.id) continue
+              if ((e.kind === 'tag' && tagSet.has(e.to_id)) || (e.kind === 'belongsTo' && e.to_id === host.id)) {
+                ids.add(e.from_id)
+              }
+            }
+            knownCount = ids.size
+            return { kind: 'exact', value: knownCount }
+          }
+        }
+        if (source === 'same') {
+          const tags = tagIdsOf(host)
+          if (tags.length === 0) {
+            knownCount = 0
+            return { kind: 'exact', value: 0 }
+          }
+          const rows = await rel(tags)
+          if (rows) {
+            const tagSet = new Set(tags)
+            const ids = new Set<string>()
+            for (const e of rows) {
+              if (e.kind === 'tag' && tagSet.has(e.to_id) && e.from_id !== host.id) ids.add(e.from_id)
+            }
+            knownCount = ids.size
+            return { kind: 'exact', value: knownCount }
+          }
+        }
+        if (source === 'usedBy' || source === 'created') {
+          const ready = await rel([host.id])
+          if (ready) {
+            const base = spec()
+            if (base) {
+              const build = candidateBuildOf(base, host, deps.store.blocks, { selfId: host.id, excludeIds: [host.id] })
+              if (planIsExact(build.plan, true)) {
+                let after: string | null = null
+                let total = 0
+                for (let i = 0; i < 100_000; i++) {
+                  const page = await deps.client!.candidates(build.plan, { after, limit: 400 })
+                  if (page.status !== 'ok') throw new Error(`library/candidates: ${page.status === 'error' ? page.error : page.status}`)
+                  total += page.value.ids.length
+                  after = page.value.next
+                  if (after === null) break
+                }
+                knownCount = total
+                return { kind: 'exact', value: total }
+              }
             }
           }
-          knownCount = ids.size
-          return { kind: 'exact', value: knownCount }
         }
       }
-      return { kind: 'pending' }
+      const counted = deps.countFallback
+        ? await deps.countFallback(host, source, lens)
+        : ({ kind: 'pending' } as RowCountState)
+      if (counted.kind === 'exact') knownCount = counted.value
+      return counted
     },
     page,
     async children(ids: readonly string[]): Promise<boolean> {

@@ -480,6 +480,16 @@ export type CandidatePlan =
   | { k: 'ref'; to?: string; kinds: string[] }
   | { k: 'prop'; name: string }
   /**
+   * **`{prop:{id, exists:true}}`**：与 `prop` 同一条三来源 SQL，但该形状与 matcher 的
+   * `readField.declared` 同解，可精确计数（不用于值比较）。
+   */
+  | { k: 'propExists'; name: string }
+  /**
+   * **引擎毫秒列区间**（`core/created`／`core/modified`）：列上是精确谓词，
+   * 只对有数值上下界的 `{prop}` 生成；其它算子仍退 `visible`。
+   */
+  | { k: 'timeRange'; column: 'created' | 'modified'; gte?: number; gt?: number; lt?: number; lte?: number }
+  /**
    * **块类型在 `Block.type` 列上**（`_type` 升列，不在 `BlockProperty`）。
    *
    * 为什么需要这个计划：matcher 的 `_type` 读的是 `blockTypeOf`（缺键＝默认类型），
@@ -575,7 +585,13 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
         v.kinds.every((x) => typeof x === 'string' && x !== '')
       )
     case 'prop':
+    case 'propExists':
       return typeof v.name === 'string' && v.name !== ''
+    case 'timeRange':
+      return (
+        (v.column === 'created' || v.column === 'modified') &&
+        [v.gte, v.gt, v.lt, v.lte].every((x) => x === undefined || typeof x === 'number')
+      )
     case 'type':
       if (typeof v.type !== 'string') return false
       if (v.mode === 'eq') return v.includeDefault === undefined || v.includeDefault === true
@@ -927,6 +943,30 @@ export function candidatePlanSql(
           )`,
         [plan.name, `"${plan.name}"`, `"${plan.name}"`],
       )
+    case 'propExists':
+      return wrap(
+        `select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')} where p.name = ?
+        union all
+        select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')}
+          where p.name = '_ownProps' and p.value = ?
+        union all
+        select m.block as id from ${P} m join ${B} b on b.id = m.block and ${visible('b')}
+          where m.name = '_tags' and m.value in (
+            select '"' || d.block || '"' from ${P} d where d.name = '_fieldDefs' and d.value = ?
+          )`,
+        [plan.name, `"${plan.name}"`, `"${plan.name}"`],
+      )
+    case 'timeRange': {
+      const col = plan.column === 'created' ? 'b.created' : 'b.modified'
+      const conds: string[] = []
+      const params: number[] = []
+      if (plan.gte !== undefined) { conds.push(`${col} >= ?`); params.push(plan.gte) }
+      if (plan.gt !== undefined) { conds.push(`${col} > ?`); params.push(plan.gt) }
+      if (plan.lt !== undefined) { conds.push(`${col} < ?`); params.push(plan.lt) }
+      if (plan.lte !== undefined) { conds.push(`${col} <= ?`); params.push(plan.lte) }
+      if (conds.length === 0) return wrap(`select b.id as id from ${B} b where ${visible('b')}`, [])
+      return wrap(`select b.id as id from ${B} b where ${visible('b')} and ${conds.join(' and ')}`, params)
+    }
     case 'type':
       /**
        * `_type` 升成了 `Block.type` 列，`includeDefault` 表示「缺键＝默认类型」也命中。
@@ -1042,7 +1082,7 @@ export function candidatePlanSql(
  * 所以这张表**只收能证明的**：能给出「多出来的只可能是不可见块」的才收；
  * 凡是「额外给出的块可能是可见的」一律不收（保守 ⇒ 只影响收窄幅度，不影响正确性）。
  */
-function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
+export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
   switch (plan.k) {
     // 「是什么」在列/露面/地址上就是判定本身，matcher 与 SQL 问的是同一格
     case 'none':
@@ -1055,6 +1095,10 @@ function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
     case 'type':
     case 'aliased':
       return true
+    // 三来源声明与 timeRange 列谓词都是精确存储谓词；派生不可信时可见性多给，不能当差集减数。
+    case 'propExists':
+    case 'timeRange':
+      return derived
     /**
      * ⚠️ **`visible` 不算精确**，哪怕它的集合（可见块）本身就是判定域。
      *

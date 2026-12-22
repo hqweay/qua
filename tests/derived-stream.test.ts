@@ -15,7 +15,8 @@ import { Workset } from '../src/core/storage/workset.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import { createDerivedRowStream } from '../src/app/boot/derived-stream.ts'
-import { DerivedRowWindow } from '../src/core/views/row-stream.ts'
+import { countDerivedByScan } from '../src/app/wiring/derived-count.ts'
+import { DerivedRowWindow, RowWindow } from '../src/core/views/row-stream.ts'
 import { derivedRecordsOf } from '../src/core/views/mount.ts'
 import type { Block } from '../src/core/model/model.ts'
 
@@ -149,4 +150,122 @@ test('DerivedRowWindow：逐页追加、游标到底、计数与行不重复', a
   assert.equal(win.snapshot().next, null)
   assert.equal(new Set(win.snapshot().rows.map((r) => r.block.id)).size, 2)
   win.dispose()
+})
+
+test('内存行流：按页消费与整库 derivedRecordsOf 逐条相同，不先算全量', async () => {
+  const store = new BlockStore([])
+  const kb = new MemoryKb(store)
+  const host: Block = { id: 'h', content: [], children: [], created: 1, modified: 1 }
+  const mk = (id: string, parent: string | null, ref: boolean): Block => ({
+    id,
+    content: ref ? [{ id: `${id}-ref`, t: 'ref', to: 'h' }] : [],
+    children: [],
+    created: 1,
+    modified: 1,
+    ...(parent === null ? {} : { props: {} }),
+  })
+  const b1 = mk('b1', null, true)
+  const b2 = mk('b2', null, true)
+  const b3 = mk('b3', null, true)
+  store.blocks.push(host, b1, b2, b3)
+  const full = derivedRecordsOf(host, kb, 'refs').map((r) => r.block.id)
+  const stream = createDerivedRowStream({ client: null, workset: null, store, kb }, host, 'refs', { refKind: 'all' })
+  const got: string[] = []
+  let after: string | null = null
+  do {
+    const page = await stream.page(after, 1)
+    got.push(...page.rows.map((r) => r.block.id))
+    after = page.next
+  } while (after !== null)
+  assert.deepEqual(got, full)
+  stream.dispose()
+})
+
+test('RowWindow.refresh(anchor)：锚点仍在时保留旧前缀位置，不回到第一页', async () => {
+  let data = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8']
+  const stream = {
+    async page(after: string | null, limit: number) {
+      const start = after === null ? 0 : Number(after)
+      const end = Math.min(data.length, start + limit)
+      return {
+        rows: data.slice(start, end),
+        next: end >= data.length ? null : String(end),
+        revision: 1,
+      }
+    },
+    dispose() {},
+  }
+  const win = new RowWindow(stream, { pageSize: 2 })
+  await win.open()
+  await win.more()
+  assert.deepEqual(win.snapshot().rows, ['r0', 'r1', 'r2', 'r3'])
+  data = ['new', 'r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8']
+  await win.refresh('r2')
+  const snap = win.snapshot()
+  assert.equal(snap.rows.some((r) => r === 'r2'), true)
+  assert.equal(snap.rows[0], 'new')
+  assert.equal(snap.complete, false)
+  win.dispose()
+})
+
+test('部分装载的精确计数：成员/同类/属性使用者/当日新建不走全量加载', async () => {
+  const { db, close } = tmpDb()
+  const day = '2026-12-16'
+  const start = Date.parse(`${day}T00:00:00`)
+  const rows: RowWrite[] = [
+    row('TAG', null, null),
+    { table: 'BlockList', op: 'upsert', key: { block: 'TAG', list: 'tag' } },
+    row('HOST', null, null),
+    { table: 'BlockProperty', op: 'upsert', key: { block: 'HOST', name: '_tags', pos: 0 }, values: { multi: 1, value: JSON.stringify('TAG') } },
+    row('M1', null, null),
+    { table: 'BlockProperty', op: 'upsert', key: { block: 'M1', name: '_tags', pos: 0 }, values: { multi: 1, value: JSON.stringify('TAG') } },
+    row('M2', null, null),
+    { table: 'BlockProperty', op: 'upsert', key: { block: 'M2', name: '_tags', pos: 0 }, values: { multi: 1, value: JSON.stringify('TAG') } },
+    row('DEF', null, null, { kind: 'text' }),
+    row('S', null, null),
+    { table: 'BlockProperty', op: 'upsert', key: { block: 'S', name: 'DEF', pos: 0 }, values: { multi: 0, value: JSON.stringify('v') } },
+    row('J', null, null, { date: day }),
+    row('P', null, null, { created: start + 1000, modified: start + 1000 }),
+    { table: 'BlockList', op: 'upsert', key: { block: 'P', list: 'page' } },
+    row('MHOST', null, null),
+    { table: 'Block', op: 'update', key: { id: 'MHOST' }, values: { content: runs('Needle') } },
+    row('MENTION', null, null),
+    { table: 'Block', op: 'update', key: { id: 'MENTION' }, values: { content: runs('Needle here') } },
+    row('MREF', null, null),
+    { table: 'Block', op: 'update', key: { id: 'MREF' }, values: { content: runs('Needle ', { to: 'MHOST' }) } },
+  ]
+  applyRowWrites(db, rows)
+  applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+  const view = partialView(db)
+  view.workset.loadDoc(readDocRows(db, ['TAG']).rows, ['TAG'])
+  view.workset.loadDoc(readDocRows(db, ['HOST']).rows, ['HOST'])
+  view.workset.loadDoc(readDocRows(db, ['DEF']).rows, ['DEF'])
+  view.workset.loadDoc(readDocRows(db, ['J']).rows, ['J'])
+  view.workset.loadDoc(readDocRows(db, ['MHOST']).rows, ['MHOST'])
+  const client = readClient(db)
+  const mk = (hostId: string, source: 'members' | 'same' | 'usedBy' | 'created' | 'mentions') =>
+    createDerivedRowStream(
+      {
+        client,
+        workset: view.workset,
+        store: view.store,
+        kb: view.kb,
+        countFallback: (h, src, lens) => countDerivedByScan(client, view.kb.roots(), h, src, lens),
+      },
+      view.kb.get(hostId)!,
+      source,
+      { refKind: 'all' },
+    )
+  for (const [hostId, source, expected] of [
+    ['TAG', 'members', 3],
+    ['HOST', 'same', 2],
+    ['DEF', 'usedBy', 1],
+    ['J', 'created', 1],
+    ['MHOST', 'mentions', 1],
+  ] as const) {
+    const stream = mk(hostId, source)
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: expected }, `${source} count`)
+    stream.dispose()
+  }
+  close()
 })

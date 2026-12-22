@@ -610,6 +610,19 @@ export function firstNonEmptyDerivedOf(
   return null
 }
 
+/** 一栏在镜头下的 QuerySpec（备注没有 QuerySpec，返回 null）。 */
+export function derivedQuerySpecOf(
+  host: Block,
+  forest: readonly Block[],
+  source: DerivedSource,
+  lens: DerivedLens = {},
+): QuerySpec | null {
+  if (source === 'notes') return null
+  const base = derivedSpecOf(host, forest, source)
+  if (!base) return null
+  return lens.filter ? slicedSpec(base, lens.filter) : base
+}
+
 export function derivedRecordsOf(
   host: Block,
   kb: KbClient,
@@ -631,13 +644,11 @@ export function derivedRecordsOf(
     return sort(records)
   }
 
-  const base = derivedSpecOf(host, kb.roots(), source)
-  if (!base) return []
-  // 基条件 ∩ 镜头切片：**叠加**，不是替换；无切片时 `slicedSpec` 原样返回
-  const spec = lens.filter ? slicedSpec(base, lens.filter) : base
+  const spec = derivedQuerySpecOf(host, kb.roots(), source, lens)
+  if (!spec) return []
   // `host` 显式传入：空天壳的宿主是只读投影、不在库里，`$self` 仍必须按它解析
   const hits = kb.query(spec, { selfId: host.id, host, excludeIds: [host.id] })
-  return sort(decorateDerivedRows(host, kb, source, resolveRows(hits, kb)))
+  return derivedRecordsFromHits(host, kb, source, hits, lens)
 }
 
 /**
@@ -653,9 +664,8 @@ export function derivedRecordsForIds(
   lens: DerivedLens = {},
 ): ViewRecord[] {
   if (source === 'notes') return []
-  const base = derivedSpecOf(host, kb.roots(), source)
-  if (!base) return []
-  const spec = lens.filter ? slicedSpec(base, lens.filter) : base
+  const spec = derivedQuerySpecOf(host, kb.roots(), source, lens)
+  if (!spec) return []
   const hits: QueryHit[] = []
   const seen = new Set<string>()
   for (const id of ids) {
@@ -668,6 +678,17 @@ export function derivedRecordsForIds(
     if (path.length === 0) continue
     hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
   }
+  return derivedRecordsFromHits(host, kb, source, hits, lens)
+}
+
+/** 已命中查询页的记录化解：分页流只传本页 hits，装饰专门不逐页求第二份。 */
+export function derivedRecordsFromHits(
+  host: Block,
+  kb: KbClient,
+  source: DerivedSource,
+  hits: readonly QueryHit[],
+  lens: DerivedLens = {},
+): ViewRecord[] {
   const rows = decorateDerivedRows(host, kb, source, resolveRows(hits, kb))
   return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
 }
