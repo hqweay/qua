@@ -1425,6 +1425,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
 
     /**
+     * **岛界**：只有主编辑面自己的外壳（空天格子、`.sec-mount` 里的段边 ＋）归这一层。
+     * 下面每一支都是「行／引用／字段／上下文 chrome」语义，归事件路径上**最里层**那台
+     * 编辑器：镜像与嵌套编辑器里的同一枚元素会先由里层处理器接住；外层再跑一遍就会
+     * 把 `inspect` 的开关拨两次（开完当场关，表现为右侧面板闪一下即消失），也会让
+     * 普通点击在两层各导航一次。`.sec-mount` 自身带岛标记，所以 ＋ 必须在这道判据
+     * 之前接掉；其余元素在别人的地盘上，本层一律让路。
+     */
+    if (inForeignIsland(e)) return
+
+    /**
      * **「收起上下文」**：收掉这一层展开，露出下一层（退完就是原始命中行）。
      */
     const backEl = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.contextBackFor !== undefined)
@@ -1622,13 +1632,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       zoomOrOpen(marker.dataset.focusFor)
     }
 
-    /**
-     * 下面的「点标题＝落首个子块」与「点行侧空白＝落光标」只解释本视图自己的行。
-     * 身体岛里的点击虽然路径上也有 `.blk`（宿主行），命中的却是别人的地盘：
-     * 不放行的话，刚聚焦的输入框会被 `placeCaretAtEdge` 抢回正文空块。
-     * 上面那些外层 chrome（`.sec-mount` 里的 ＋、面包屑等）先于这道判据分派，照旧。
-     */
-    if (inForeignIsland(e)) return
+    /** 标题行与行侧空白只解释本视图自己的行（岛里的点击已由上面的岛界让路）。 */
     /**
      * 标题行统一走模型身份：journal 日期＝那一天的标题；属性定义名＝定义名。
      * 两者都是只读投影——journal 点它打开那一天，属性定义有子内容就落第一条内容，
