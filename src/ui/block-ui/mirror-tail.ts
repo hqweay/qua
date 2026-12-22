@@ -67,7 +67,8 @@ export interface MirrorTailDeps {
 }
 
 export interface MirrorTailHandle {
-  focus: () => void
+  focus: () => boolean
+  isFocused: () => boolean
   dispose: () => void
 }
 
@@ -141,14 +142,15 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     deps.getEditor()?.tagNav.clear()
   }
 
-  const focusTail = (): void => {
-    if (!ensureAttached()) return
+  const focusTail = (): boolean => {
+    if (!ensureAttached()) return false
     clearTagNav()
     tagTyping = false
     tail.textContent = ''
     tail.focus({ preventScroll: true })
     tailWanted = true
     putCaretAtEnd()
+    return document.activeElement === tail
   }
 
   const anchorRect = (): DOMRect => {
@@ -557,6 +559,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     ensureAttached()
     return {
       focus: focusTail,
+      isFocused: () => tailWanted,
       dispose: () => {
         offStore?.()
         mo.disconnect()
@@ -572,6 +575,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   ensureAttached()
   return {
     focus: focusTail,
+    isFocused: () => tailWanted,
     dispose: () => {
       offStore?.()
       deps.islandRoot.removeEventListener('mousedown', onDown, true)

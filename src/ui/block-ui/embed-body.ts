@@ -44,7 +44,7 @@ import {
   type FoldState,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { BlockEditor, Run } from '../../view/editor/editor.ts'
+import type { BlockEditor, MirrorFocus, Run } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { offsetAtPoint } from '../../view/editor/hit-paint.ts'
 import { EditableBlock } from './editable-block.ts'
@@ -385,6 +385,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     liveMirror: true,
     ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
     ...(auto ? { mirrorIsland: true } : {}),
+    mirrorBody: true,
     leaveEmbedEdge: leaveMirrorIsland,
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',
@@ -640,9 +641,129 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     ed.focusAt(target.id, plainLen(targetBlock.content))
     return true
   }
+  /** 刚失焦时暂存的焦点快照：点页签/表面会先 blur 再 click，靠它带过那一下 */
+  let remembered: MirrorFocus | null = null
+  const sourceFocusOf = (ed: BlockEditor): MirrorFocus | null => {
+    if (!ed.sel) return null
+    const state = ed.captureViewState()
+    if (!state.sel) return null
+    return {
+      kind: 'source',
+      targetId: target.id,
+      sel: { ...state.sel },
+      ...(state.selBackward ? { selBackward: true } : {}),
+    }
+  }
+  const liveMirrorFocus = (): MirrorFocus | null => {
+    const active = document.activeElement as HTMLElement | null
+    const targetId = target.id
+    const headEl = island?.root.querySelector<HTMLElement>('.mirror-head')
+    if (active && headEl && (active === headEl || headEl.contains(active))) return { kind: 'head', targetId }
+    const tailEl = island?.root.querySelector<HTMLElement>('.mirror-tail')
+    if (active && tailEl && (active === tailEl || tailEl.contains(active))) return { kind: 'tail', targetId }
+    if (titleHandle?.isEditing()) {
+      const offset = titleHandle.captureOffset()
+      if (offset !== null) return { kind: 'title', targetId, offset }
+    }
+    const ed = island?.ed
+    if (ed && ed.ownsCaretSurface()) {
+      const source = sourceFocusOf(ed)
+      if (source) return source
+    }
+    if (hostEditor()?.mirrorSel === host.id) return { kind: 'element', targetId }
+    return null
+  }
+  const snapshotFromFocusOut = (evTarget: EventTarget | null): MirrorFocus | null => {
+    const targetEl = evTarget instanceof Element ? evTarget : null
+    if (!targetEl) return null
+    const targetId = target.id
+    const headEl = island?.root.querySelector<HTMLElement>('.mirror-head')
+    if (headEl && (targetEl === headEl || headEl.contains(targetEl)) && headHandle?.isFocused()) {
+      return { kind: 'head', targetId }
+    }
+    const tailEl = island?.root.querySelector<HTMLElement>('.mirror-tail')
+    if (tailEl && (targetEl === tailEl || tailEl.contains(targetEl)) && tailHandle?.isFocused()) {
+      return { kind: 'tail', targetId }
+    }
+    const titleEl = island?.root.querySelector<HTMLElement>('.mirror-title')
+    if (titleEl && (targetEl === titleEl || titleEl.contains(targetEl)) && titleHandle?.isEditing()) {
+      const offset = titleHandle.captureOffset()
+      if (offset !== null) return { kind: 'title', targetId, offset }
+    }
+    const ed = island?.ed
+    if (ed && (targetEl === ed.container || ed.container.contains(targetEl))) {
+      const source = sourceFocusOf(ed)
+      if (source) return source
+    }
+    return null
+  }
+  const captureMirrorFocus = (): MirrorFocus | null => liveMirrorFocus() ?? remembered
+  const onIslandBlur = (e: FocusEvent): void => {
+    remembered = snapshotFromFocusOut(e.target)
+  }
+  const forgetRemembered = (): void => {
+    remembered = null
+  }
+  island.root.addEventListener('blur', onIslandBlur, true)
+  document.addEventListener('pointerdown', forgetRemembered, true)
+  document.addEventListener('keydown', forgetRemembered, true)
+  const targetStillValid = (focus: MirrorFocus): boolean => {
+    if (focus.targetId && focus.targetId !== target.id) return false
+    const live = deps.store.find(target.id)
+    return Boolean(live && !isDeleted(live))
+  }
+  const restoreMirrorFocus = (focus: MirrorFocus, opts: { focus: boolean }): boolean => {
+    if (!targetStillValid(focus)) return false
+    if (focus.kind === 'element') {
+      const outer = hostEditor()
+      if (!outer || !outer.container.isConnected || !outer.blockEl(host.id)) return false
+      if (!outer.isMirrorAtomicRow(host.id)) return false
+      if (opts.focus) outer.focusSelf({ preventScroll: true })
+      return outer.selectMirrorElement(host.id)
+    }
+    if (focus.kind === 'head') {
+      if (!opts.focus || !headHandle) return false
+      return headHandle.focus()
+    }
+    if (focus.kind === 'tail') {
+      if (!opts.focus || !tailHandle) return false
+      return tailHandle.focus()
+    }
+    if (focus.kind === 'title') {
+      if (!opts.focus || !titleHandle?.hasTitle()) return false
+      if (!Number.isFinite(focus.offset)) return false
+      return titleHandle.restoreFocus(focus.offset)
+    }
+    const ed = island?.ed
+    if (!ed) return false
+    const sel = { ...focus.sel }
+    if (!ed.selectionRestorable(sel)) return false
+    ed.restoreViewState(
+      { scroll: null, sel, ...(focus.selBackward ? { selBackward: true } : {}) },
+      { focus: opts.focus, fallbackCaret: false },
+    )
+    if (opts.focus) {
+      if (!ed.ownsCaretSurface() || !ed.caretInWritableTx()) {
+        ed.exitMirrorEditing()
+        return false
+      }
+      deps.onFocus(ed)
+    }
+    return true
+  }
   const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {
     isCollapsed: mirrorCollapsed,
     enterFrom: enterMirrorFrom,
+    captureFocus: captureMirrorFocus,
+    restoreFocus: restoreMirrorFocus,
+    forgetFocus: forgetRemembered,
+    suspendVisual: () => {
+      remembered = null
+      const outer = hostEditor()
+      if (outer?.mirrorSel === host.id) outer.clearMirrorSelection()
+      titleHandle?.refreshVisual()
+      hugHandle?.refreshVisual()
+    },
   })
   if (tailHandle) mirrorTailFocusers.set(into, focusTail)
   if (headHandle) mirrorHeadFocusers.set(into, focusHead)
@@ -662,6 +783,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     island?.root.removeEventListener('click', onAtomicClickGuard, true)
     island?.root.removeEventListener('click', onClickAtomic, true)
     island?.root.removeEventListener('dragstart', onDragAtomic, true)
+    island?.root.removeEventListener('blur', onIslandBlur, true)
+    document.removeEventListener('pointerdown', forgetRemembered, true)
+    document.removeEventListener('keydown', forgetRemembered, true)
     island?.dispose()
     island?.root.remove()
   }

@@ -171,6 +171,7 @@ export function observeMirrorHostSelection(
 
 export interface MirrorHugRingHandle {
   setTailFocused: (focused: boolean) => void
+  refreshVisual: () => void
   dispose: () => void
 }
 
@@ -241,6 +242,7 @@ export function mountMirrorHugRing(deps: { targetId: string; islandRoot: HTMLEle
     setTailFocused: (_focused) => {
       syncVisualState()
     },
+    refreshVisual: () => syncVisualState(),
     dispose: () => {
       disposed = true
       deps.islandRoot.removeEventListener('focusin', onFocusChange)

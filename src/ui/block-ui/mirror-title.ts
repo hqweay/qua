@@ -62,6 +62,10 @@ export interface MirrorTitleHandle {
   focusStart: (keepTagNav?: boolean) => boolean
   focusEnd: (keepTagNav?: boolean) => boolean
   hasTitle: () => boolean
+  isEditing: () => boolean
+  captureOffset: () => number | null
+  restoreFocus: (offset: number) => boolean
+  refreshVisual: () => void
   setTailFocused: (focused: boolean) => void
   dispose: () => void
 }
@@ -567,6 +571,31 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   }
   const focusStart = (keepTagNav = false): boolean => focusAt('start', keepTagNav)
   const focusEnd = (keepTagNav = false): boolean => focusAt('end', keepTagNav)
+  const isEditing = (): boolean => titleFocused || document.activeElement === title
+  const captureOffset = (): number | null => {
+    if (!isEditing()) return null
+    const off = caretOffset()
+    if (off !== null) {
+      lastCaretOffset = off
+      return off
+    }
+    return lastCaretOffset ?? 0
+  }
+  const restoreFocus = (offset: number): boolean => {
+    if (!ensureAttached()) return false
+    deps.getEditor()?.tagNav.clear()
+    cancelling = false
+    titleWanted = true
+    titleFocused = true
+    deps.onActivateEditor?.()
+    title.focus({ preventScroll: true })
+    const max = (title.textContent ?? '').length
+    const at = Math.max(0, Math.min(offset, max))
+    setCaretOffset(at)
+    lastCaretOffset = at
+    syncVisualState()
+    return document.activeElement === title
+  }
 
   const stop = (e: Event): void => {
     e.stopPropagation()
@@ -854,6 +883,10 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     focusStart,
     focusEnd,
     hasTitle: () => title.isConnected && isAutoMirrorAliasRoot(deps.getTarget()),
+    isEditing,
+    captureOffset,
+    restoreFocus,
+    refreshVisual: () => syncVisualState(),
     setTailFocused: (_focused: boolean) => {
       syncVisualState()
     },

@@ -144,12 +144,31 @@ export interface ScrollAnchor {
 }
 
 /**
+ * 镜像一次摆放（按宿主块 id 区分）的焦点/框选态：
+ *   · head/tail 是宿主边界输入格的光标；
+ *   · element 是宿主单元素框选（细蓝框）；
+ *   · title/source 是源内部编辑（页名光标偏移，或岛编辑器里的选区/子块光标）。
+ * 记录目标 id 是为了跨装载不把旧状态套到已被改写/换目标/删除的镜像上。
+ */
+export type MirrorFocus =
+  | { kind: 'element'; targetId?: string }
+  | { kind: 'head'; targetId?: string }
+  | { kind: 'tail'; targetId?: string }
+  | { kind: 'title'; targetId?: string; offset: number }
+  | { kind: 'source'; targetId?: string; sel: Sel; selBackward?: boolean }
+
+/**
  * **一个视图的位置状态**（纯视图状态，不入库）：
  * 视口锚 ＋ 模型选区（为空＝用户只是浏览，没点块）。
  */
 export interface ViewState {
   scroll: ScrollAnchor | null
   sel: Sel | null
+  /**
+   * 按宿主块 id 保存的镜像焦点/框选态（没有镜像焦点时省略）；
+   * 随页签/历史/每屏位置一起捕获恢复，不改镜像模型本身。
+   */
+  mirrors?: Readonly<Record<string, MirrorFocus>>
   /**
    * DOM 选区的方向（anchor 在 focus 之后＝反向）；缺省＝正向。
    * 模型 `Sel` 始终按文档序存两端，方向只在恢复时补回，不改变既有选区语义。
@@ -498,6 +517,8 @@ export interface ViewOpts {
   autoMirrorAliasRoot?: boolean
   /** 这一台编辑器是不是自动镜像岛（depth=0 源行按镜像根行画块标） */
   mirrorIsland?: boolean
+  /** 这一台编辑器是露面镜像（镜像源块身体岛）吗：Esc 正常退出时按它清选中 */
+  mirrorBody?: boolean
   /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /**
@@ -919,6 +940,14 @@ export interface MirrorPlacementController {
   isCollapsed(): boolean
   /** 从外层邻行方向进入已展开镜像：1 来自上方落首行，-1 来自下方落末行；x 为原光标横坐标 */
   enterFrom(dir: -1 | 1, x?: number): boolean
+  /** 捕获这一摆放此刻的焦点/框选态（没有焦点返回 null） */
+  captureFocus?(): MirrorFocus | null
+  /** 恢复这一摆放的焦点/框选态；失效目标返回 false */
+  restoreFocus?(focus: MirrorFocus, opts: { focus: boolean }): boolean
+  /** 清掉失焦时暂存的焦点快照（显式取消/离开后不再拿它） */
+  forgetFocus?(): void
+  /** 离开这一屏/页签时收掉瞬态视觉，不抢焦点 */
+  suspendVisual?(): void
 }
 
 export class BlockEditor {
@@ -936,6 +965,9 @@ export class BlockEditor {
   private readonly mirrorPlacements = new Map<string, MirrorPlacementController>()
   /** 当前框选的自动镜像宿主 id（宿主内单个元素选中，非整行块选区） */
   mirrorSel: string | null = null
+  /** 刚失焦时暂存的宿主 id：点页签/表面时浏览器先 blur 再 click，靠它带过那一下 */
+  private mirrorSelRemembered: string | null = null
+  private mirrorRememberCleanup: (() => void) | null = null
   /** 宿主面的身体覆写（构造选项带走；不经各宿主 `wire` lambda 逐层转手） */
   readonly rowBodies?: RowBodyOverrides
   /** 这一份装载里要不要展开露面块的身体（默认 true；深度 1 镜像岛传 false） */
@@ -944,6 +976,8 @@ export class BlockEditor {
   readonly autoMirrorAliasRoot: boolean
   /** 这一台编辑器是不是自动镜像岛（depth=0 源行块标只显式脸或圆点） */
   readonly mirrorIsland: boolean
+  /** 这一台编辑器是不是露面镜像源块身体岛（Esc 正常退出清选中认它） */
+  readonly mirrorBody: boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1253,6 +1287,7 @@ export class BlockEditor {
     this.embedBodiesAllowed = o.embedBodies !== false
     this.autoMirrorAliasRoot = o.autoMirrorAliasRoot === true
     this.mirrorIsland = o.mirrorIsland === true
+    this.mirrorBody = o.mirrorBody === true
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
@@ -1370,6 +1405,7 @@ export class BlockEditor {
   /** 从文档里摘掉这个视图：退订 store、卸掉事件（否则游离容器还会继续被重画） */
   dispose(): void {
     liveEditors.delete(this)
+    this.clearMirrorSelection()
     this.mirrorPlacements.clear()
     if (this.rowFilterRepaintTimer !== null) window.clearTimeout(this.rowFilterRepaintTimer)
     this.rowFilterRepaintTimer = null
@@ -3595,6 +3631,9 @@ export class BlockEditor {
     this.tagNav.clear()
     this.bsel.clearBlockSelection()
     this.mirrorSel = id
+    this.mirrorSelRemembered = null
+    this.dropMirrorRememberCleanup()
+    for (const placement of this.mirrorPlacements.values()) placement.forgetFocus?.()
     this.sel = null
     this.selDirection = null
     document.getSelection()?.removeAllRanges()
@@ -3604,11 +3643,75 @@ export class BlockEditor {
     return true
   }
 
-  clearMirrorSelection(): void {
+  private dropMirrorRememberCleanup(): void {
+    this.mirrorRememberCleanup?.()
+    this.mirrorRememberCleanup = null
+  }
+
+  private armMirrorRememberCleanup(): void {
+    if (this.mirrorRememberCleanup) return
+    const forget = (): void => {
+      this.mirrorSelRemembered = null
+      this.dropMirrorRememberCleanup()
+    }
+    document.addEventListener('pointerdown', forget, true)
+    document.addEventListener('keydown', forget, true)
+    this.mirrorRememberCleanup = () => {
+      document.removeEventListener('pointerdown', forget, true)
+      document.removeEventListener('keydown', forget, true)
+    }
+  }
+
+  /** 清掉外部暂存的失焦快照（显式取消/回到正文后不再拿旧焦点恢复） */
+  forgetMirrorRemembers(): void {
+    this.mirrorSelRemembered = null
+    this.dropMirrorRememberCleanup()
+    for (const placement of this.mirrorPlacements.values()) placement.forgetFocus?.()
+  }
+
+  clearMirrorSelection(remember = false): void {
+    if (remember) {
+      if (this.mirrorSel !== null) {
+        this.mirrorSelRemembered = this.mirrorSel
+        this.armMirrorRememberCleanup()
+      }
+    } else {
+      this.forgetMirrorRemembers()
+    }
     if (this.mirrorSel === null) return
     this.mirrorSel = null
     this.paintMirrorSelection()
     this.events.selChange?.()
+  }
+
+  /** 离开这一屏/页签前收掉镜像的瞬态选中视觉；状态已由 `captureViewState` 记走，不抢焦点 */
+  suspendMirrorVisuals(): void {
+    if (this.mirrorSel !== null) this.clearMirrorSelection()
+    else this.forgetMirrorRemembers()
+    for (const placement of this.mirrorPlacements.values()) placement.suspendVisual?.()
+  }
+
+  /** 镜像源内 Esc：正常退出并清除选中残留（不造块选区，不回到外层蓝框） */
+  exitMirrorEditing(): void {
+    this.tagNav.clear()
+    this.bsel.clearBlockSelection()
+    if (this.mirrorSel !== null) {
+      this.mirrorSel = null
+      this.paintMirrorSelection()
+    }
+    this.sel = null
+    this.selDirection = null
+    const dom = document.getSelection()
+    if (dom && dom.anchorNode && this.container.contains(dom.anchorNode)) dom.removeAllRanges()
+    this.render.clearCaretMark()
+    const active = document.activeElement
+    if (active instanceof HTMLElement && (active === this.container || this.container.contains(active))) active.blur()
+    this.events.selChange?.()
+  }
+
+  /** 外部判断一个选区是否仍可投回本编辑器（两端存在/可写/偏移合法/槽已挂载） */
+  selectionRestorable(s: Sel): boolean {
+    return this.selEndpointsValid(s)
   }
 
   paintMirrorSelection(): void {
@@ -5243,7 +5346,8 @@ export class BlockEditor {
       syncSel: () => this.syncSel(),
       tagNavKey: (e) => this.tagNav.handleKey(e),
       clearTagNav: () => this.tagNav.clear(),
-      clearMirrorSelection: () => this.clearMirrorSelection(),
+      clearMirrorSelection: (remember) => this.clearMirrorSelection(remember),
+      forgetMirrorRemembers: () => this.forgetMirrorRemembers(),
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),
       deleteAdjacentAtom: (dir) => this.deleteAdjacentAtom(dir),
@@ -5512,7 +5616,7 @@ export class BlockEditor {
       setPointerDown: (down) => this.setPointerDown(down),
       onFocusChanged: () => {
         // 焦点离开本容器的光标面 ⇒ 旧的自动镜像元素框选不再成立（不能靠失焦残存）
-        if (document.activeElement !== this.container) this.clearMirrorSelection()
+        if (document.activeElement !== this.container) this.clearMirrorSelection(true)
         // 焦点进出是编辑会话的边界：新会话从空工作集开始，离开时把所有临时豁免收回
         this.pinned = new Set()
         // 焦点离开本视图 ⇒ 没有活光标了，占位标记要重判（否则空标题的鬼影一直不回）
@@ -5677,9 +5781,20 @@ export class BlockEditor {
         live.hOff === sel.hOff
       selBackward = liveMatches ? this.domSelectionBackward() : this.selectionBackwardFor(sel)
     }
+    const mirrors: Record<string, MirrorFocus> = {}
+    for (const [hostId, placement] of this.mirrorPlacements) {
+      const focus = placement.captureFocus?.()
+      if (focus) mirrors[hostId] = focus
+    }
+    // 摆放控制器还没挂上时，元素框选仍是可恢复的宿主层状态
+    if (this.mirrorSel && !mirrors[this.mirrorSel]) mirrors[this.mirrorSel] = { kind: 'element' }
+    else if (!this.mirrorSel && this.mirrorSelRemembered && !mirrors[this.mirrorSelRemembered]) {
+      mirrors[this.mirrorSelRemembered] = { kind: 'element' }
+    }
     return {
       scroll: this.captureScrollAnchor(),
       sel,
+      ...(Object.keys(mirrors).length > 0 ? { mirrors } : {}),
       ...(selBackward ? { selBackward: true } : {}),
     }
   }
@@ -5710,6 +5825,27 @@ export class BlockEditor {
     // 先恢复滚动/窗口：虚拟化时 applyWindow 会整片重建行 DOM，若在落光标之后做会把 DOM 选区清掉，
     // 留下模型选区还在、屏幕却在容器起点画一条假光标。
     this.restoreScrollAnchor(state.scroll)
+    // 镜像焦点/框选比普通正文光标先恢复；它是这一屏保存的完整焦点上下文，
+    // 成功则不再跑下方的普通选区/兜底（否则会把蓝框或源内光标掰回外层）。
+    const hadMirrors = Boolean(state.mirrors && Object.keys(state.mirrors).length > 0)
+    if (this.restoreMirrorFocus(state.mirrors, focus)) {
+      this.sel = null
+      this.selDirection = null
+      if (focus) this.settleCaret()
+      this.restoreScrollAnchor(state.scroll)
+      this.events.selChange?.()
+      return
+    }
+    if (hadMirrors && !state.sel) {
+      // 保存的只有镜像焦点且目标已失效（被删/换目标/展开）：不落兜底光标，也不抢焦点
+      if (this.sel !== null || this.selDirection !== null) {
+        this.sel = null
+        this.selDirection = null
+      }
+      this.restoreScrollAnchor(state.scroll)
+      this.events.selChange?.()
+      return
+    }
     const sel = state.sel
     const selBlock = sel ? (locate(this.doc, sel.aBlock)?.block ?? this.store.find(sel.aBlock)) : undefined
     const selBlockEnd = sel ? (locate(this.doc, sel.hBlock)?.block ?? this.store.find(sel.hBlock)) : undefined
@@ -5743,6 +5879,19 @@ export class BlockEditor {
     // 聚焦/落光标可能把视口带偏；窗口已经就位，这里只校回保存的滚动位（不会重建窗口）。
     this.restoreScrollAnchor(state.scroll)
     this.events.selChange?.()
+  }
+
+  /** 按宿主 id 恢复镜像焦点/框选；首个有效且仍成立的上下文胜出，失效目标直接跳过 */
+  private restoreMirrorFocus(mirrors: ViewState['mirrors'], focus: boolean): boolean {
+    if (!mirrors) return false
+    for (const [hostId, state] of Object.entries(mirrors)) {
+      const placement = this.mirrorPlacements.get(hostId)
+      if (!placement?.restoreFocus) continue
+      if (!this.blockEl(hostId) && this.virtualize) this.applyWindow(hostId)
+      if (!this.blockEl(hostId)) continue
+      if (placement.restoreFocus(state, { focus })) return true
+    }
+    return false
   }
 
   /**

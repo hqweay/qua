@@ -155,6 +155,8 @@ export interface EditableBlockDeps {
    * 本岛自己有焦点/组合/指针按下（活动草稿）时让路，仍由既有重载策略兜底。
    */
   liveMirror?: boolean
+  /** 露面镜像岛（镜像源块身体）：Esc 正常退出时清选中而不造块选区 */
+  mirrorBody?: boolean
   /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
@@ -356,6 +358,7 @@ export class EditableBlock {
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
       ...(this.deps.autoMirrorAliasRoot === true ? { autoMirrorAliasRoot: true } : {}),
       ...(this.deps.mirrorIsland === true ? { mirrorIsland: true } : {}),
+      ...(this.deps.mirrorBody === true ? { mirrorBody: true } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
       ...(this.deps.leaveEmbedEdge ? { leaveEmbedEdge: this.deps.leaveEmbedEdge } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),

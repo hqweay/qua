@@ -34,7 +34,8 @@ export interface MirrorHeadDeps {
 }
 
 export interface MirrorHeadHandle {
-  focus: () => void
+  focus: () => boolean
+  isFocused: () => boolean
   dispose: () => void
 }
 
@@ -97,12 +98,14 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     return true
   }
 
-  const focusHead = (): void => {
-    if (!ensureAttached()) return
+  const focusHead = (): boolean => {
+    if (!ensureAttached()) return false
     head.textContent = ''
     headWanted = true
+    deps.dismissMenus?.()
     head.focus({ preventScroll: true })
     putCaretAtEnd()
+    return document.activeElement === head
   }
 
   const commitHost = (text: string): void => {
@@ -279,6 +282,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
 
   return {
     focus: focusHead,
+    isFocused: () => headWanted,
     dispose: () => {
       deps.islandRoot.removeEventListener('mousedown', onDown, true)
       deps.islandRoot.removeEventListener('click', onClick, true)
