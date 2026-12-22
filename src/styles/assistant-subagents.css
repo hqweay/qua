@@ -135,6 +135,20 @@
   min-height: 0;
 }
 
+.ai-batch .batch-subagents-notice {
+  flex: 0 0 auto;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-normal);
+}
+
+.ai-batch .batch-subagents-notice[hidden] {
+  display: none;
+}
+
 .ai-batch .batch-subagents-list {
   flex: 1 1 auto;
   min-height: 0;

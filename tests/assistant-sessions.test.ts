@@ -5,11 +5,13 @@ import {
   ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
   assistantSessionDayBucket, assistantSessionDayKey, assistantSessionPreview,
   assistantSessionTitle, createAssistantSessionRecord,
-  defaultAssistantSessions, filterAssistantSessions, groupAssistantSessions, normalizeAssistantSessions,
+  defaultAssistantSessions, filterAssistantSessions, groupAssistantSessions,
+  normalizeAssistantChildThread, normalizeAssistantSessions,
   recoverInterruptedAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession, sortAssistantSessions,
   toggleAssistantSessionFavorite, updateAssistantSessionDraft,
   type AssistantSessionRecord, type AssistantSessionsState,
 } from '../src/core/ai/assistant-sessions.ts'
+import { childPermissionLimit, clampChildPermission } from '../src/core/ai/assistant-permission.ts'
 import {
   createDeviceStore, createLocalStorageAdapter, DEFAULT_PREFS, DEVICE_KEY, normalizePrefs,
   type Prefs,
@@ -426,6 +428,37 @@ test('设备偏好归一与 qua.device 落盘往返：会话随设备保存，�
   assert.equal(recovered.prefs.assistantSessions.sessions.length, 1, '坏会话项丢弃但不影响设备打开')
   assert.equal(recovered.prefs.assistantSessions.sessions[0]!.id, 'x')
   assert.equal(recovered.prefs.assistantSessions.activeId, 'x', '活跃 id 修正到尚存会话')
+})
+
+test('子会话权限上限：缺省 cap 只读封顶，归一化不补写不提权，正常父会话不变', () => {
+  assert.equal(childPermissionLimit(undefined), 'full')
+  assert.equal(clampChildPermission('full', undefined), 'full')
+  assert.equal(clampChildPermission('approval', undefined), 'approval')
+  assert.equal(childPermissionLimit({}), 'read')
+  assert.equal(clampChildPermission('full', {}), 'read')
+  assert.equal(clampChildPermission('read', {}), 'read')
+  assert.equal(childPermissionLimit({ permissionCap: 'read', proposalCap: false }), 'read')
+  assert.equal(childPermissionLimit({ permissionCap: 'write', proposalCap: false }), 'full')
+  assert.equal(childPermissionLimit({ permissionCap: 'write', proposalCap: true }), 'approval')
+  assert.equal(clampChildPermission('full', { permissionCap: 'write', proposalCap: true }), 'approval')
+  assert.equal(clampChildPermission('read', { permissionCap: 'write', proposalCap: false }), 'read')
+
+  const legacy = normalizeAssistantChildThread({
+    parentSessionId: 'p', libraryId: 'lib', source: 'delegated', sourceId: 'dt-legacy',
+    permissionCap: 'bogus', proposalCap: 'yes',
+  })
+  assert.ok(legacy)
+  assert.equal('permissionCap' in legacy, false)
+  assert.equal('proposalCap' in legacy, false)
+  assert.equal(clampChildPermission('full', legacy), 'read')
+  const explicit = normalizeAssistantChildThread({
+    parentSessionId: 'p', libraryId: 'lib', source: 'delegated', sourceId: 'dt-write',
+    permissionCap: 'write', proposalCap: false,
+  })
+  assert.ok(explicit)
+  assert.equal(explicit.permissionCap, 'write')
+  assert.equal(explicit.proposalCap, false)
+  assert.equal(clampChildPermission('full', explicit), 'full')
 })
 
 test('设备态在途轮次归一：pendingRun 只留安全快照，坏项丢弃不补字段', () => {

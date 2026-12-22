@@ -12,6 +12,7 @@
  *              -> pending (unaccepted claim recovered after restart)
  */
 import type { AiSubagentStatus } from './subagents.ts'
+import type { AssistantPermissionMode } from './assistant-permission.ts'
 import { normalizeNativeSessionBinding, type AssistantNativeSessionBinding } from './native-sessions.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './output-speed.ts'
 
@@ -295,6 +296,28 @@ export function canDelegateTask(
   maxActive = DELEGATED_TASK_ACTIVE_MAX,
 ): boolean {
   return activeDelegatedTaskCount(tasks) < maxActive
+}
+
+export type DelegationBlockReason = 'nested' | 'unsupported-route' | 'delegation-off' | 'read-only'
+
+export type DelegationAvailability =
+  | { available: true }
+  | { available: false; reason: DelegationBlockReason }
+
+export interface DelegationAvailabilityInput {
+  enabled: boolean
+  permissionMode: AssistantPermissionMode
+  agentBacked: boolean
+  nested: boolean
+}
+
+/** 委派可用性与执行门禁共用一份判据；历史子对话续聊不经过此闸。 */
+export function delegationAvailability(input: DelegationAvailabilityInput): DelegationAvailability {
+  if (input.nested) return { available: false, reason: 'nested' }
+  if (!input.agentBacked) return { available: false, reason: 'unsupported-route' }
+  if (!input.enabled) return { available: false, reason: 'delegation-off' }
+  if (input.permissionMode === 'read') return { available: false, reason: 'read-only' }
+  return { available: true }
 }
 
 /** No nested delegation: only a direct caller with an explicit write-capable, non-proposal parent may get write. */

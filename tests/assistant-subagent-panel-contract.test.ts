@@ -71,8 +71,12 @@ test('面板列表/详情/键盘/控制能力与聊天流摘要保留', () => {
   assert.match(view, /renderMarkdownInto\(resultBody, row\.result\)/, '详情与聊天共用 Markdown 渲染结果正文')
   assert.match(view, /errorBody\.textContent = row\.error/, '详情显示错误')
   assert.doesNotMatch(view, /window\.open|href\s*=/, '子对话走应用内真实路由，不造外链跳转')
+  assert.match(ui, /const availability = this\.controls\.delegationAvailability\?\.\(\)/, '面板展示当前会话委派可用性')
+  assert.match(view, /batch-subagents-notice[\s\S]*?notice\.hidden = false/, '不可用时就地提示原因与开启路径')
+  assert.match(wiring, /delegationAvailability: \(\) => DelegationAvailability/, '会话运行时提供可用性判据')
+  assert.match(wiring, /delegationAvailability: \(\) => activeRuntime\(\)\?\.delegationAvailability\(\)/, '装配层按活动会话取可用性')
   assert.match(ui, /onOpenChat: row => \{[\s\S]*?openChildThread\(row\)/, '卡片接线真实子对话打开回调')
-  assert.match(wiring, /const allowDelegation = !internal && !childThread && isAgentBackedConfig\(route\.config\)/, '子对话禁止嵌套委派')
+  assert.match(wiring, /const allowDelegation = !internal && delegationAvailability\(\{[\s\S]*?nested: childThread !== undefined,[\s\S]*?\}\)\.available/, '子对话禁止嵌套委派且门禁与可用性同源')
   assert.match(wiring, /allow:\s*allowDelegation/, '委派请求显式透传 allowDelegation 门禁')
   assert.match(ui, /canCancel: typeof this\.controls\.cancelDelegatedTask === 'function'/, '能力由装配层是否提供取消决定')
   assert.match(ui, /row\.source !== 'delegated' \|\| !row\.canStop[\s\S]*?this\.controls\?\.cancelDelegatedTask/, '仅委派任务可调真实取消')
@@ -93,6 +97,7 @@ test('面板列表/详情/键盘/控制能力与聊天流摘要保留', () => {
     'title', 'toggle', 'toggleRunning', 'close', 'back', 'empty', 'stop', 'stopping', 'stopFailed',
     'summary', 'source.delegated', 'source.native', 'source.tool', 'section.task', 'section.error',
     'section.result', 'noResult', 'runningNoResult',
+    'unavailable.delegationOff', 'unavailable.readOnly', 'unavailable.unsupportedRoute', 'unavailable.nested',
   ]) {
     assert.ok(zh.includes(`'ui.ai.subagentPanel.${key}'`), `中文字典缺 ui.ai.subagentPanel.${key}`)
     assert.ok(en.includes(`'ui.ai.subagentPanel.${key}'`), `英文字典缺 ui.ai.subagentPanel.${key}`)
