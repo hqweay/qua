@@ -19,13 +19,17 @@ import {
   ASSET_W_PROP,
   CALLOUT_PROP,
   DEFAULT_BLOCK_TYPE,
+  MATH_TEXT_PROP,
   REF_PROP,
+  assetSourceOf,
   blockTypeOf,
+  codeTextOf,
   hasList,
   isAutomationBlock,
   isJournalBlock,
   isPropDefBlock,
   isQueryBlock,
+  writeBlockContent,
   type Block,
 } from './model.ts'
 import { plainLen, type Run } from './runs.ts'
@@ -355,4 +359,56 @@ export function canConvertBlockType(b: Block): boolean {
     !hasList(b, 'page') &&
     !hasList(b, 'tag')
   )
+}
+
+/**
+ * **转为数学块怎么搬运内容**（`null` = 不能无损地转）。
+ *
+ * 数学块装得下两样东西：行（标题）与公式源（`_math`），外加原样子块。换骨架时按这个落点安置：
+ *   · 行内容留在行上（数学块的行本来就是可写标题）——不猜它是不是 TeX，也不丢它；
+ *   · 整行只一枚数学 run ⇒ 它就是公式，升成身体（`takeLine`，标题清空）；
+ *   · 代码块的正文（`_code`）是纯文本，搬进 `_math` 当公式源（标题照旧）；
+ *   · 图片块的身体（`_asset`/`_ref`）是图，没处安放 ⇒ 不给转。
+ *
+ * 菜单准入（`blockCanBecomeMath`）与写入路径（`convertBlockToMath`）共用这一份，
+ * 不在两边各算一次——以前只按 `content` 判，代码正文就被换骨架静默清掉了。
+ */
+interface MathConversionPlan {
+  source: string
+  takeLine: boolean
+}
+
+function mathConversionPlanOf(b: Block): MathConversionPlan | null {
+  if (isMathBlock(b) || !canConvertBlockType(b)) return null
+  // 图进不了公式：转换会丢掉资产引用（清掉 _asset/_ref），直接不给入口
+  if (assetSourceOf(b) !== null) return null
+  if (blockTypeOf(b) === CODE_TYPE) {
+    const code = codeTextOf(b).trim()
+    if (code !== '') return { source: code, takeLine: false }
+  }
+  const lone = b.content.length === 1 && b.content[0]!.t === 'math' ? b.content[0]! : null
+  if (lone) return { source: lone.tex.trim(), takeLine: true }
+  return { source: '', takeLine: false }
+}
+
+/** 这一块能不能无损地转成数学块（菜单准入用；与 `convertBlockToMath` 同一判据） */
+export function canBecomeMathBlock(b: Block): boolean {
+  return mathConversionPlanOf(b) !== null
+}
+
+/**
+ * 把一块无损耗地转成数学块：按同一份搬运计划安放内容后换骨架。
+ * 返回 `false` ⇒ 不能转（图片身体等）且一个字节都不动。
+ */
+export function convertBlockToMath(b: Block): boolean {
+  const plan = mathConversionPlanOf(b)
+  if (!plan) return false
+  setBlockType(b, MATH_TYPE)
+  if (plan.takeLine) writeBlockContent(b, [])
+  const props = { ...(b.props ?? {}) }
+  if (plan.source === '') delete props[MATH_TEXT_PROP]
+  else props[MATH_TEXT_PROP] = plan.source
+  if (Object.keys(props).length === 0) delete b.props
+  else b.props = props
+  return true
 }

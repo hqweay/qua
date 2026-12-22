@@ -27,7 +27,9 @@ import {
   QUOTE_TYPE,
   blockLabel,
   blockTypeOf,
+  canBecomeMathBlock,
   canConvertBlockType,
+  convertBlockToMath,
   CODE_TYPE,
   CODE_TEXT_PROP,
   MATH_TYPE,
@@ -660,25 +662,16 @@ function applyBlockTypeTx(tx: KbTx, b: Block, typeId: string, lang?: string): bo
   const wasMath = blockTypeOf(b) === MATH_TYPE
   const willMath = typeId === MATH_TYPE
   /**
-   * **数学块 ⇄ 正文**：行内 run 与块身体是两种露面（同 inline code / code block）。
-   * 入：空行或整行只有一枚数学 run ⇒ 源搬进 `_math`，标题留空（有字不猜）。
-   * 出：源搬回一枚行内 MathRun，接在标题后面；标题就是标题，不丢。
+   * **转入数学块**：搬运规则只在 `core` 的 `convertBlockToMath` 一处——行留作标题、
+   * 代码正文搬进公式源、整行一枚数学 run 时升成公式；图片身体没处放 ⇒ 不转。
+   * 准入先问同一份判据，免得「菜单里没有、命令面却说行」或反过来。
    */
   if (willMath && !wasMath) {
-    const onlyMath = b.content.length === 1 && b.content[0]!.t === 'math' ? b.content[0]! : null
-    if (b.content.length > 0 && !onlyMath) return false
-    const source = onlyMath?.tex.trim() ?? ''
-    tx.patch(b.id, (x) => {
-      setBlockType(x, typeId)
-      writeBlockContent(x, [])
-      const props = { ...(x.props ?? {}) }
-      if (source === '') delete props[MATH_TEXT_PROP]
-      else props[MATH_TEXT_PROP] = source
-      if (Object.keys(props).length === 0) delete x.props
-      else x.props = props
-    })
+    if (!canBecomeMathBlock(b)) return false
+    tx.patch(b.id, (x) => void convertBlockToMath(x))
     return true
   }
+  /** 数学块出：源搬回一枚行内 MathRun，接在标题后面；标题就是标题，不丢。 */
   if (wasMath && !willMath) {
     const source = mathBodyOf(b).trim()
     tx.patch(b.id, (x) => {

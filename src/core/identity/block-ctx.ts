@@ -10,7 +10,7 @@
  */
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf } from '../model/model.ts'
-import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, isMathBlock, typeDeclOf } from '../model/types.ts'
+import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
@@ -82,11 +82,11 @@ export function blockMenuCtxOf(
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
     /** 数学块：行是公式；菜单只给它「编辑公式」，不给语言/图片那些没有读者的格子 */
     blockIsMath: isMathBlock(b),
-    /** 这一行能提成数学块：空行或整行只有一枚数学 run（有字不猜） */
-    blockCanBecomeMath:
-      !isMathBlock(b) &&
-      canConvertBlockType(b) &&
-      (b.content.length === 0 || (b.content.length === 1 && b.content[0]!.t === 'math')),
+    /**
+     * 这一块能不能无损地转成数学块：行留作标题、代码正文搬进公式源；
+     * 图片块的身体没处安放，不给入口，免得换骨架时把图丢掉。
+     */
+    blockCanBecomeMath: canBecomeMathBlock(b),
     /**
      * 图片块才有尺寸/对齐/OCR：这些值只对图片有读者。书（PDF/EPUB）也是 asset 骨架，
      * 只看块类型会把它读成图片——用资产 MIME 分家；MIME 未知时保留旧行为（不误伤缺图的图）。
