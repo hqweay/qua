@@ -5727,20 +5727,6 @@
 ):is([data-mirror-state='selected']:not([data-has-children='1']), [data-mirror-state='selected'][data-collapsed='1']) > .mirror-hug-ring {
   opacity: 1;
 }
-/* 懒投影选中态：让懒态根行本身收缩到内容宽度（含块标 + 正文 + 标签），
-   再由同一个 .mirror-hug-ring 从块标左侧包到内容右侧，与完整岛视觉完全一致，零 JS 测量。 */
-.blk[data-mirror-selected='1'] > .blk-embed-body[data-embed-body='mirror'] .embed-mirror[data-mirror-lazy='1'] > .blk {
-  width: fit-content;
-  max-width: 100%;
-}
-.blk[data-mirror-selected='1'] > .blk-embed-body[data-embed-body='mirror'] .embed-mirror[data-mirror-lazy='1'] > .blk > .blk-flow {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.blk[data-mirror-selected='1'] > .blk-embed-body[data-embed-body='mirror'] .embed-mirror[data-mirror-lazy='1'] > .blk > .mirror-hug-ring {
-  opacity: 1;
-  inset: 0 -4px 0 calc(var(--ui-blk-gutter) - 5px);
-}
 /* 单元素框选态不允许把正文/标签拖选进内部；编辑态只走既有别名/源编辑器信号 */
 .blk[data-mirror-state='selected'] {
   user-select: none;

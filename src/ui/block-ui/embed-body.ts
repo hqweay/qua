@@ -29,7 +29,6 @@
  * 的内层编辑器不带 `viewBody` —— 里面的露面/查询块只画占位，不递归。
  */
 import {
-  displayNameOf,
   embedBodyOf,
   hasLiveChildren,
   inheritedMirrorFolded,
@@ -46,7 +45,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, MirrorFocus, Run } from '../../view/editor/editor.ts'
-import { EDIT_ISLAND_ATTR, fillBlockText, makeBlockEl } from '../../view/editor/block-dom.ts'
+import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { offsetAtPoint } from '../../view/editor/hit-paint.ts'
 import { EditableBlock } from './editable-block.ts'
 import { mountMirrorHugRing, type MirrorHugRingHandle } from './mirror-hug-ring.ts'
@@ -284,290 +283,8 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
   return deps.mountView(host, target, panel, titleRow)
 }
 
-/**
- * 镜像：收起/叶子自动镜像先渲染极轻量单行投影（零内层 BlockEditor、零 MutationObserver、
- * 零 mirror-head/tail 假格、零 document 全局指针监听）；一旦进入编辑/展开/焦点恢复/Shift+Enter，
- * 立即同步无缝升级为完整 EditableBlock 编辑岛。
- */
+/** 镜像：源自己那一行 ＋ 它的子树，装进一台岛编辑器（能就地改） */
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
-  const auto = isAutoMirrorBlock(host)
-  const initialFolded = inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target), target.id)
-  const startLazy = auto && (!hasLiveChildren(target) || Boolean(initialFolded[target.id]))
-  if (!startLazy) return mountMirrorFull(host, target, into, deps)
-  return mountMirrorLazy(host, target, into, deps)
-}
-
-/**
- * 轻量投影态：直接复用唯一渲染器 `makeBlockEl` + `fillBlockText` 画 `.blk[data-depth="0"]`，
- * 确保链接、引用、标签、格式、图标、折叠三角、待办框、页根行标题与完整编辑岛像素级一致；
- * 但不创建内层 EditableBlock / BlockEditor / MutationObserver / mirror-head/tail 假格。
- * 任何需要编辑/展开/点击交互件/首尾格/Shift+Enter 的入口都经 `promote()` 幂等升级为完整编辑岛。
- */
-function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
-  const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
-  const autoPage = isAutoMirrorAliasRoot(target)
-  const findBlock = (id: string): Block | undefined => deps.store.find(id)
-
-  const buildLazyRow = (live: Block): HTMLElement => {
-    const hasKids = hasLiveChildren(live)
-    const row = makeBlockEl(
-      { block: live, depth: 0, hidden: false, hasChildren: hasKids },
-      (tx) => fillBlockText(tx, live, findBlock),
-      {
-        find: findBlock,
-        folded: hasKids ? { [live.id]: true } : undefined,
-        autoMirror: false,
-        autoMirrorAliasRoot: autoPage,
-        editable: false,
-      },
-    )
-    row.dataset.blockId = live.id
-    row.dataset.hasChildren = hasKids ? '1' : '0'
-    if (hasKids) row.dataset.collapsed = '1'
-    if (autoPage) {
-      const flow = row.querySelector<HTMLElement>(':scope > .blk-flow')
-      if (flow) {
-        const titleSlot = document.createElement('span')
-        titleSlot.className = 'mirror-title-slot'
-        const title = document.createElement('span')
-        title.className = 'mirror-title'
-        title.textContent = displayNameOf(live)
-        titleSlot.appendChild(title)
-        flow.insertBefore(titleSlot, flow.firstChild)
-      }
-    }
-    const ring = document.createElement('span')
-    ring.className = 'mirror-hug-ring'
-    ring.setAttribute('aria-hidden', 'true')
-    row.appendChild(ring)
-    return row
-  }
-
-  let row = buildLazyRow(target)
-  const hostEl = document.createElement('div')
-  hostEl.className = 'embed-mirror'
-  hostEl.dataset.mirrorLazy = '1'
-  hostEl.appendChild(row)
-  into.appendChild(hostEl)
-
-  let disposed = false
-  let fullDispose: (() => void) | null = null
-  const LAZY_INTERACTIVE_SELECTOR =
-    'a[href], button, input, select, textarea, .marker, .fold, [data-fold-for], [data-fold-line-for], [data-check-for], [data-prop-for], [data-ref-to], [data-tag-id], [data-atom-id], .atom, .tag-chip, .mirror-title'
-
-  const syncLazyRow = (): void => {
-    const live = deps.store.find(target.id)
-    if (!live || isDeleted(live)) return
-    const next = buildLazyRow(live)
-    next.dataset.mirrorState = row.dataset.mirrorState ?? ''
-    row.replaceWith(next)
-    row = next
-  }
-  const offStore = deps.store.subscribe((_source, ids, structural, relations) => {
-    if (fullDispose || disposed) return
-    const labelTargets = relations?.labelTargets
-    if (
-      structural ||
-      !ids ||
-      ids.includes(target.id) ||
-      Boolean(labelTargets && labelTargets.includes(target.id))
-    ) {
-      syncLazyRow()
-    }
-  })
-  const promote = (): boolean => {
-    if (fullDispose) return true
-    if (disposed) return false
-    offStore()
-    hostEl.removeEventListener('mousedown', onDown)
-    hostEl.removeEventListener('click', onClick)
-    hostEl.removeEventListener('dblclick', onDblClick)
-    unregisterPlacement?.()
-    hostEl.remove()
-    const liveTarget = deps.store.find(target.id) ?? target
-    fullDispose = mountMirrorFull(host, liveTarget, into, deps)
-    return true
-  }
-  const blankEdgeAt = (e: MouseEvent): 'head' | 'tail' | null => {
-    const contentEl =
-      row.querySelector<HTMLElement>('.mirror-title') ??
-      row.querySelector<HTMLElement>(':scope > .blk-flow > .tx')
-    const rect = contentEl?.getBoundingClientRect()
-    if (!rect || (rect.width === 0 && rect.height === 0)) return null
-    if (e.clientX < rect.left) return 'head'
-    const tagsEl = row.querySelector<HTMLElement>(':scope > .blk-flow > .blk-tags')
-    const rightEdge = tagsEl ? Math.max(rect.right, tagsEl.getBoundingClientRect().right) : rect.right
-    if (e.clientX > rightEdge) return 'tail'
-    return null
-  }
-  const onDown = (e: MouseEvent): void => {
-    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
-    const el = e.target instanceof Element ? e.target : null
-    // 折叠三角：立即升级为完整岛并展开；其它交互件（块标/链接/引用/标签/待办框/标题）不在 mousedown
-    // 拆除 DOM，避免紧随的原生 click 打在游离节点上失效（点一次块标不跳、点链接打不开）。
-    if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
-      if (el.closest('.fold, [data-fold-for], [data-fold-line-for]')) {
-        e.preventDefault()
-        e.stopPropagation()
-        if (promote()) mirrorFoldTogglers.get(into)?.()
-      }
-      return
-    }
-    // 左侧/右侧空白留白：留给 onClick 直接升级并落行首/行末光标
-    if (!e.shiftKey && blankEdgeAt(e) !== null) return
-    e.preventDefault()
-    e.stopPropagation()
-    deps.dismissMenus?.()
-    const outer = hostEditor()
-    if (!outer) return
-    if (e.shiftKey && outer.bsel.hasBlockSelection()) {
-      outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, true, true)
-      return
-    }
-    outer.focusSelf({ preventScroll: true })
-    outer.bsel.beginMouseSelect(host.id, e.clientX, e.clientY, e.shiftKey, true)
-    outer.selectMirrorElement(host.id)
-  }
-  const onClick = (e: MouseEvent): void => {
-    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
-    const el = e.target instanceof Element ? e.target : null
-    if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
-      // 点块标：升级成完整岛后立刻重放一次 click 到新块标上，确保点一次就跳转
-      if (el.closest('.marker, [data-focus-for]')) {
-        e.preventDefault()
-        e.stopPropagation()
-        if (promote()) {
-          into.querySelector<HTMLElement>('.blk[data-depth="0"] .marker, .blk[data-depth="0"] [data-focus-for]')?.click()
-        }
-        return
-      }
-      // 链接/引用/标签/待办框等：等当前 click 完整冒泡后，下一拍再升级编辑岛
-      const interactive = el.closest('a[href], [data-ref-to], .tag-chip, [data-tag-id], [data-check-for], [data-prop-for]')
-      if (interactive) {
-        window.setTimeout(() => {
-          if (!disposed && !fullDispose) promote()
-        }, 0)
-        return
-      }
-      if (!fullDispose) promote()
-      return
-    }
-    const edge = blankEdgeAt(e)
-    if (edge === 'head') {
-      e.preventDefault()
-      e.stopPropagation()
-      if (promote()) mirrorHeadFocusers.get(into)?.()
-      return
-    }
-    if (edge === 'tail') {
-      e.preventDefault()
-      e.stopPropagation()
-      if (promote()) mirrorTailFocusers.get(into)?.()
-      return
-    }
-    e.preventDefault()
-    e.stopPropagation()
-    const outer = hostEditor()
-    if (!outer || outer.bsel.hasBlockSelection()) return
-    outer.focusSelf({ preventScroll: true })
-    outer.selectMirrorElement(host.id)
-  }
-  const onDblClick = (e: MouseEvent): void => {
-    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
-    const el = e.target instanceof Element ? e.target : null
-    if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) return
-    e.preventDefault()
-    e.stopPropagation()
-    if (promote()) mirrorSourceFocusers.get(into)?.()
-  }
-  hostEl.addEventListener('mousedown', onDown)
-  hostEl.addEventListener('click', onClick)
-  hostEl.addEventListener('dblclick', onDblClick)
-
-  const syncRingRect = (): void => {
-    const outer = hostEditor()
-    const selected = Boolean(outer?.mirrorHostSelected(host.id))
-    row.dataset.mirrorState = selected ? 'selected' : ''
-  }
-
-  const focusTail = (): void => {
-    if (!promote()) return
-    mirrorTailFocusers.get(into)?.()
-  }
-  const focusHead = (): void => {
-    if (!promote()) return
-    mirrorHeadFocusers.get(into)?.()
-  }
-  const focusSource = (): boolean => {
-    if (!promote()) return false
-    return mirrorSourceFocusers.get(into)?.() ?? false
-  }
-  const toggleFold = (): boolean => {
-    if (!promote()) return false
-    return mirrorFoldTogglers.get(into)?.() ?? false
-  }
-
-  const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {
-    isCollapsed: () => true,
-    enterFrom: (dir, x) => {
-      if (!promote()) return false
-      return hostEditor()?.mirrorPlacementOf(host.id)?.enterFrom(dir, x) ?? false
-    },
-    captureFocus: () => {
-      syncRingRect()
-      return hostEditor()?.mirrorHostSelected(host.id) ? { kind: 'element', targetId: target.id } : null
-    },
-    restoreFocus: (focus, opts) => {
-      if (focus.kind === 'element') {
-        const outer = hostEditor()
-        if (!outer || !outer.container.isConnected || !outer.blockEl(host.id)) return false
-        if (opts.focus) outer.focusSelf({ preventScroll: true })
-        const ok = outer.selectMirrorElement(host.id)
-        syncRingRect()
-        return ok
-      }
-      if (!promote()) return false
-      return hostEditor()?.mirrorPlacementOf(host.id)?.restoreFocus?.(focus, opts) ?? false
-    },
-    forgetFocus: () => {
-      syncRingRect()
-    },
-    suspendVisual: () => {
-      row.dataset.mirrorState = ''
-      const outer = hostEditor()
-      if (outer?.mirrorSel === host.id) outer.clearMirrorSelection()
-    },
-    insertChildInSource: () => {
-      if (!promote()) return false
-      return hostEditor()?.mirrorPlacementOf(host.id)?.insertChildInSource?.() ?? false
-    },
-  })
-  mirrorTailFocusers.set(into, focusTail)
-  mirrorHeadFocusers.set(into, focusHead)
-  mirrorSourceFocusers.set(into, focusSource)
-  mirrorFoldTogglers.set(into, toggleFold)
-
-  return () => {
-    disposed = true
-    if (fullDispose) {
-      fullDispose()
-      return
-    }
-    offStore()
-    unregisterPlacement?.()
-    hostEl.removeEventListener('mousedown', onDown)
-    hostEl.removeEventListener('click', onClick)
-    hostEl.removeEventListener('dblclick', onDblClick)
-    if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
-    if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
-    if (mirrorSourceFocusers.get(into) === focusSource) mirrorSourceFocusers.delete(into)
-    if (mirrorFoldTogglers.get(into) === toggleFold) mirrorFoldTogglers.delete(into)
-    hostEl.remove()
-  }
-}
-
-/** 镜像完整编辑岛：源自己那一行 ＋ 它的子树，装进一台岛编辑器（能就地改） */
-function mountMirrorFull(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
   const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
@@ -932,8 +649,22 @@ function mountMirrorFull(host: Block, target: Block, into: HTMLElement, deps: Em
       islandRoot: island.root,
     })
   }
-  // 内容单击仍框选宿主镜像；空白单击先让首／尾格 capture 处理（保留宿主两端落点）
+  const onDblClickAtomic = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (atomicTarget(e) === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    hostEditor()?.clearMirrorSelection()
+    if (titleHandle?.hasTitle()) {
+      titleHandle.focusEnd(false)
+      return
+    }
+    focusSource()
+  }
+  // 内容单击仍框选宿主镜像；空白单击先让首／尾格 capture 处理（保留宿主两端落点）；双击直接进入编辑
   island.root.addEventListener('click', onClickAtomic, true)
+  island.root.addEventListener('dblclick', onDblClickAtomic, true)
   const focusTail = (): void => {
     tailHandle?.focus()
   }
@@ -1114,6 +845,7 @@ function mountMirrorFull(host: Block, target: Block, into: HTMLElement, deps: Em
     island?.root.removeEventListener('mousedown', onAtomicPointer, true)
     island?.root.removeEventListener('click', onAtomicClickGuard, true)
     island?.root.removeEventListener('click', onClickAtomic, true)
+    island?.root.removeEventListener('dblclick', onDblClickAtomic, true)
     island?.root.removeEventListener('dragstart', onDragAtomic, true)
     island?.root.removeEventListener('blur', onIslandBlur, true)
     document.removeEventListener('pointerdown', forgetRemembered, true)
