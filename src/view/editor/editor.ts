@@ -55,6 +55,7 @@ import {
   headingOffsetForRoot,
   isEmbedBlock,
   isAutoMirrorBlock,
+  ordinaryBlockRef,
   isDividerBlock,
   isMathBlock,
   MATH_TEXT_PROP,
@@ -524,11 +525,12 @@ export interface ViewOpts {
   /**
    * 这一台编辑器是不是「某一次露面的岛」：是则值为**露面宿主块 id**。
    *
-   * 删除的落点判据读它：光标在露面岛里时，用户要删的是这一次露面，
-   * 不是岛里那棵源子树——键位路径没有菜单的 `appearanceHost`，只能认编辑器自带的身份。
-   * 只由装配层在露面编辑器的构造处注入；普通正文编辑器没有这一格。
+   * 镜像岛根行的宿主操作按它判：根行删块删的是这一次露面宿主，
+   * 普通子块仍按源子树自己的块操作。
    */
   embedHostId?: string
+  /** 镜像岛所属的外层编辑器（宿主行住在那台 doc 里；仅镜像岛注入） */
+  embedOwner?: BlockEditor
   /**
    * **这一面是不是「一屏就是这一块」的聚焦面**（缺省 `false`）。
    *
@@ -957,8 +959,10 @@ export class BlockEditor {
   store: BlockStore
   /** 本视图装载的 root id（reload 时按 id 从 store 重新取；不持有拷贝） */
   viewRootIds: string[] = []
-  /** 露面岛的宿主块 id（普通编辑器为空）；删除落点判据读它 */
+  /** 露面岛的宿主块 id（普通编辑器为空）；镜像宿主操作判据读它 */
   embedHostId?: string
+  /** 镜像岛所属的外层编辑器（宿主行住在那台 doc 里） */
+  embedOwner?: BlockEditor
   /** 展开镜像岛越界时交回外层摆放（只由自动镜像岛注入） */
   readonly leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 外层编辑器按宿主块登记的镜像摆放控制器（同一 hostId 只在本编辑器内寻址） */
@@ -1291,6 +1295,7 @@ export class BlockEditor {
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
+    this.embedOwner = o.embedOwner
     this.leaveEmbedEdge = o.leaveEmbedEdge
     this.doc = o.doc
     this.shells = o.shells ?? []
@@ -3612,6 +3617,60 @@ export class BlockEditor {
     )
     if (!row) return true
     return row.dataset.hasChildren !== '1' || row.dataset.collapsed === '1'
+  }
+
+  /** 镜像宿主首尾/标题落点所在的宿主行；没有则 null */
+  private mirrorHostOfChromeFocus(): string | null {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement)) return null
+    if (!active.closest('.mirror-head, .mirror-tail, .mirror-title, .mirror-head-slot, .mirror-tail-slot, .mirror-title-slot')) {
+      return null
+    }
+    const body = active.closest<HTMLElement>('.blk-embed-body')
+    const hostId = body?.closest<HTMLElement>('.blk[data-block-id]')?.dataset.blockId ?? ''
+    if (!hostId) return null
+    if (this.embedHostId === hostId) return hostId
+    const row = this.blockEl(hostId)
+    return row?.dataset.mirror === 'auto' && this.container.contains(row) ? hostId : null
+  }
+
+  /**
+   * 这一下作用在哪个镜像宿主行上（蓝框选中／首尾标题落点／展开根行）。
+   * 子块与正文编辑返回 null，保留普通块语义。
+   */
+  mirrorHostTargetId(): string | null {
+    if (this.mirrorSel !== null && this.isMirrorAtomicRow(this.mirrorSel)) return this.mirrorSel
+    const byChrome = this.mirrorHostOfChromeFocus()
+    if (byChrome) return byChrome
+    if (this.mirrorBody && this.embedHostId) {
+      const rootId = this.doc.roots[0]?.id
+      const s = this.sel
+      if (rootId && s && s.aBlock === rootId && s.hBlock === rootId && !this.bsel.hasBlockSelection()) {
+        return this.embedHostId
+      }
+    }
+    return null
+  }
+
+  /**
+   * 移除镜像宿主的镜像引用元素：只动宿主正文里的那枚引用，保留块 id、层级、位置、
+   * 其它属性；删完变成可立即输入的普通空行，光标落本行 0 位。单笔撤销。
+   */
+  removeMirrorReference(hostId: string): boolean {
+    const loc = locate(this.doc, hostId)
+    const b = loc?.block
+    const ref = b ? ordinaryBlockRef(b) : null
+    if (!b || !ref || !this.blockEl(hostId)) return false
+    const next = removeRunById(b.content, ref.id)
+    const anchor: Sel = { aBlock: hostId, aOff: 0, hBlock: hostId, hOff: 0 }
+    if (this.mirrorSel === hostId) this.clearMirrorSelection()
+    this.beginUndoEntry(anchor)
+    this.write((tx) => tx.patch(hostId, (x) => writeBlockContent(x, next)))
+    this.finishUndoEntry('delete')
+    this.renderBlock(hostId)
+    this.placeCaretAndFocus(hostId, 0)
+    this.emitChange('text', [hostId])
+    return true
   }
 
   /** 自动镜像元素框选是否成立（命令上下文与折叠路由共用这一份判据） */
@@ -5995,7 +6054,7 @@ export class BlockEditor {
 
   ctxKeys(): CtxKeys {
     const s = this.sel
-    const id = s?.aBlock ?? null
+    const id = this.mirrorHostTargetId() ?? s?.aBlock ?? null
     /**
      * **光标块走行索引**（O(1)）：`ctxKeys` 在每一次按键派发里都会被读。
      * 行索引命中时就地拿 depth；未命中（折叠隐藏／缓存还没建）才退回 `locate`，
@@ -6006,7 +6065,7 @@ export class BlockEditor {
     let isDocRoot = row !== undefined && row.depth === 0
     if (!b && id) {
       const at = locate(this.doc, id)
-      b = at?.block
+      b = at?.block ?? this.store.find(id)
       isDocRoot = at !== null && at.parent === null
     }
     /**

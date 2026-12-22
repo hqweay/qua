@@ -1500,6 +1500,14 @@ function viewEvents(
       // 菜单开在这一台身上 ⇒ 命令也作用在这一台（右键不产生焦点，不能等 onFocus）
       adoptEditor()
       const ed = active()
+      const appearanceBlock = appearanceHost ? blocks.find(appearanceHost) : undefined
+      const appearanceTargetId = appearanceBlock
+        ? (readEmbed(appearanceBlock)?.block ?? autoMirrorRef(appearanceBlock)?.block ?? '')
+        : ''
+      /** 右键落在宿主行本身／岛根行：删除块打的是本处宿主；更深子块仍按子块自己删 */
+      const appearanceRoot = Boolean(
+        appearanceHost && (blockId === appearanceHost || (appearanceTargetId !== '' && blockId === appearanceTargetId)),
+      )
       /**
        * **选区在场时不清它**：同一张菜单的「复制 / 删除 / 缩进」在选区态要多作用于整组——
        * 选区就是这次调用的目标集，清掉它等于把用户刚选的三块悄悄换成一块。
@@ -1538,12 +1546,11 @@ function viewEvents(
         ...(trigger ? { trigger } : {}),
         triggerKey: `block:${blockId}`,
         // 右键落在露面行上（投影行的绑源块标／镜像岛里的源行）：菜单开在源上，
-        // 附**这一次露面自己的两件事**——露面块 id 只有打开这一刻才知道，走现算追加项。
+        // 附**这一次露面自己的入口**——露面块 id 只有打开这一刻才知道，走现算追加项。
         // 「看法」必须有：镜像行没有任何别的路径够到指针菜单（跟随源／固定大纲／命名视图），
         // 而菜单里那个「视图…」是**源块**的视图菜单——从镜像行切它改的是源，不是这一次露面。
-        // 两条都显式给 group：看法是配置（归视图组），移除是删除（归删除组）——
-        // 无 group 的尾随行会继承上一组标题，正是「看法掉进删除组」的成因。
-        // 删除块行在露面面收起：它会删源；删除只留命名准确的「移除这次露面」。
+        // 删除块走普通块那一行（同一文案与一步体验）：宿主行/岛根行的目标在 onPick 里改判到壳，
+        // 子块仍删子块自己；不再另摆「移除这次露面」——同一个删除动作不出现两种说法。
         // 聚焦的唯一内容根另有一档：删完会退出聚焦到父块，行上预告后果——
         // 不弹确认框（代价按连带算，空块零连带），但点在删除前就知道屏幕上会发生什么。
         // 一天的最后一个块是第三档：删了写入漏斗会当场补一块空块（日期行不接光标），
@@ -1556,7 +1563,7 @@ function viewEvents(
                * （块标绑源），而源可能是森林顶层的块 ⇒ 落点退成「给源加子块」，
                * 与字面不符。下面两条显式项把目标改成**壳**。
                */
-              omitCommands: ['core.block/delete', 'core.editor/insert-block', 'core.editor/insert-block-before'],
+              omitCommands: ['core.editor/insert-block', 'core.editor/insert-block-before'],
               extraRows: [
                 /**
                  * **在这一次露面这一行的上下建块**（2026-11-26）。
@@ -1598,15 +1605,6 @@ function viewEvents(
                   // 这一行的级联子层要认**露面壳**（指针在壳上）；不写就只有 `blockId`
                   // 默认的源块，子层会去改源。`onPick` 仍留给「没有子层时」的旧口径。
                   args: { blockId: appearanceHost },
-                },
-                {
-                  id: 'appearance-remove',
-                  label: t('ui.embed.remove'),
-                  hint: t('ui.embed.removeHint'),
-                  group: 'block/6-delete',
-                  command: 'core.embed/remove',
-                  args: { blockId: appearanceHost },
-                  danger: true,
                 },
               ],
             }
@@ -1668,6 +1666,10 @@ function viewEvents(
           }
           if (!row.command) return
           const args = (row.args as Record<string, unknown> | undefined) ?? {}
+          if (appearanceRoot && row.command === 'core.block/delete') {
+            void getRegistry().invoke(row.command, { ...args, blockId: appearanceHost! }, 'menu')
+            return
+          }
           void getRegistry().invoke(row.command, args, 'menu')
         },
       })

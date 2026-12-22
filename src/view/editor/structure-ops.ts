@@ -387,6 +387,14 @@ export class StructOps {
     const r = normSel(this.ed.doc, s)
     if (r.startBlock !== r.endBlock) return false
     if (s.aOff !== 0 || s.hOff !== 0) return false
+    return this.backspaceBlockStart(s.aBlock)
+  }
+
+  /**
+   * 行首退格（指定块）：块首合并到上一块；根块/首块吞掉。
+   * 镜像宿主首格的「普通行首语义」与文本行首退格共用这一份落点。
+   */
+  backspaceBlockStart(id: string): boolean {
     /**
      * **根块的行首退格没有「上一块」**：`doc.roots` 是这一屏的边界，不是整片森林。
      * 放它进 `mergeBack` 会让「第 2 个结果行」并进「第 1 个结果行的最后一个后代」——
@@ -395,10 +403,10 @@ export class StructOps {
      * 判据是「这一块在**本视图**里是不是根」，不是「它在森林里有没有上一块」：
      * 镜像的源块、查询命中、feed 里第二天，都在本视图里是根，退格只该吃掉。
      */
-    const loc = locate(this.ed.doc, s.aBlock)
+    const loc = locate(this.ed.doc, id)
     if (!loc || loc.parent === null) return true
     const all = flatten(this.ed.doc)
-    const i = all.findIndex((x) => x.id === s.aBlock)
+    const i = all.findIndex((x) => x.id === id)
     /**
      * **块首但没有上一块可并（首块）⇒ 这次退格没有语义，必须吃掉它。**
      *
@@ -409,7 +417,7 @@ export class StructOps {
      * ⇒ 判据是「这一下有没有事可做」：有事就自己做，没事就吞掉，绝不交给浏览器。
      */
     if (i <= 0) return true
-    this.mergeBack(s.aBlock)
+    this.mergeBack(id)
     return true
   }
 

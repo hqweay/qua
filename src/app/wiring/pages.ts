@@ -1069,6 +1069,17 @@ export function setupPages(deps: PagesDeps) {
    *
    * ⚠️ 依赖一律是**读函数**而不是值：库会被 `loadState` 整体替换，传值会拿到过期快照。
    */
+  /**
+   * 删除/落点判据找得到目标行的那台编辑器：镜像岛根行指向外层宿主行时，
+   * 宿主住在外层编辑器的 doc 里；子块与普通行仍留在当前活动编辑器。
+   */
+  const editorOwning = (id: string): BlockEditor => {
+    const ed = deps.getEd()
+    if (locate(ed.doc, id) !== null) return ed
+    const owner = ed.embedHostId === id ? ed.embedOwner : undefined
+    return owner && locate(owner.doc, id) !== null ? owner : ed
+  }
+
   const pageDeps: PageDeps = {
     kb,
     loadDocThen: deps.loadDocThen,
@@ -1091,8 +1102,10 @@ export function setupPages(deps: PagesDeps) {
      * 返回 false，由删除那一份换库级软删。
      */
     spliceOut: (id) => {
-      const ed = deps.getEd()
-      return locate(ed.doc, id) !== null && ed.struct.remove(id)
+      const ed = editorOwning(id)
+      if (locate(ed.doc, id) === null) return false
+      if (ed !== deps.getEd()) deps.setEd(ed)
+      return ed.struct.remove(id)
     },
     /**
      * 派生面（根＝结果集）里的**唯一根**：删除不该摘行（摘行会给它补一块空根，
@@ -1101,7 +1114,7 @@ export function setupPages(deps: PagesDeps) {
      * 关掉的岛（侧槽窗口的钉锚）不在此列：那类面的收尾是关窗，不是删块。
      */
     derivedRoot: (id) => {
-      const ed = deps.getEd()
+      const ed = editorOwning(id)
       return (
         ed.structuralScope === 'roots' &&
         ed.allowRootRemove &&
@@ -1110,7 +1123,7 @@ export function setupPages(deps: PagesDeps) {
       )
     },
     /** 判据只有一份：在编辑器上（`soleDayOf` 与 `keepWritableSlots` 同源） */
-    soleDayOf: (id) => deps.getEd().soleDayOf(id),
+    soleDayOf: (id) => editorOwning(id).soleDayOf(id),
     insertBlock: (block, parentId, index) => {
       // 与 `removeBlock` 对称的结构写入口：插一棵子树（含自带的首子块），
       // op 由事务产出——每个后代报它们自己的 parent/index，换库后行行有落点。

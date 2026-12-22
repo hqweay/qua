@@ -134,9 +134,11 @@ export interface EditableBlockDeps {
   debounceMs?: number
   /**
    * 这一份装载是「某次露面的岛」时填**露面宿主块 id**：透传给编辑器，
-   * 删除判据据此把「删岛里的源」改判成「摘这一次露面」（键位路径没有菜单上下文）。
+   * 镜像宿主行操作按它认宿主；普通子块仍按源子树块操作。
    */
   embedHostId?: string
+  /** 镜像岛所属的外层编辑器（宿主行住在那台 doc 里） */
+  embedOwner?: BlockEditor
   /**
    * **这份装载里要不要展开露面块的身体**。默认 `true`。
    *
@@ -360,6 +362,7 @@ export class EditableBlock {
       ...(this.deps.mirrorIsland === true ? { mirrorIsland: true } : {}),
       ...(this.deps.mirrorBody === true ? { mirrorBody: true } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
+      ...(this.deps.embedOwner ? { embedOwner: this.deps.embedOwner } : {}),
       ...(this.deps.leaveEmbedEdge ? { leaveEmbedEdge: this.deps.leaveEmbedEdge } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
       ...(this.deps.noStructure ? { noStructure: true } : {}),
