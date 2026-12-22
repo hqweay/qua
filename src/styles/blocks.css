@@ -5605,7 +5605,7 @@
   outline: none;
   white-space: pre-wrap;
   vertical-align: baseline;
-  caret-color: var(--ui-text);
+  caret-color: var(--ui-accent);
 }
 .blk .blk-flow .mirror-head:empty {
   min-width: 0.8ch;
@@ -5623,7 +5623,7 @@
   outline: none;
   white-space: pre-wrap;
   vertical-align: baseline;
-  caret-color: var(--ui-text);
+  caret-color: var(--ui-accent);
 }
 .blk .blk-flow .mirror-tail:empty {
   min-width: 0.8ch;
@@ -5707,11 +5707,20 @@
   position: absolute;
   box-sizing: border-box;
   pointer-events: none;
-  border: 1.5px solid var(--ui-identity-blue);
+  border: 1.5px solid var(--ui-accent);
   border-radius: var(--ui-radius-md);
   opacity: 0;
   transition: opacity var(--ui-dur-1) var(--ui-ease-out);
   z-index: var(--ui-z-plate);
+}
+@keyframes mirror-edge-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+/* 镜像块处于行首/行末光标落点时，以主题色缓慢呼吸提示当前不在源正文里 */
+.blk[data-mirror-edge] > .blk-flow > :is(.tx, .mirror-title-slot > .mirror-title) {
+  color: var(--ui-accent);
+  animation: mirror-edge-pulse 1.6s ease-in-out infinite;
 }
 :is(
   .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],

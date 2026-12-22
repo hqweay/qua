@@ -31,6 +31,8 @@ export interface MirrorHeadDeps {
   /** 内层镜像编辑器（读取当前键位解析上下文） */
   getEditor?: () => BlockEditor | null
   onHeadFocusChange?: (focused: boolean) => void
+  /** 首格按 Enter：在宿主行上方插入同级空块（不改源块、不拆镜像） */
+  onEnterBefore?: () => boolean
   /** 首格行首按退格：遵从普通行首语义（有上一块则合并，根/首块吞掉） */
   onBackspaceStart?: () => boolean
   /** 进入首格前先关掉开着的一次性菜单（与尾格同一条） */
@@ -131,10 +133,12 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
 
   head.addEventListener('focus', () => {
     headWanted = true
+    targetRow()?.setAttribute('data-mirror-edge', 'head')
     deps.onHeadFocusChange?.(true)
     putCaretAtEnd()
   })
   head.addEventListener('blur', () => {
+    targetRow()?.removeAttribute('data-mirror-edge')
     if (head.isConnected && document.activeElement !== head) {
       headWanted = false
       deps.onHeadFocusChange?.(false)
@@ -194,7 +198,17 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) deps.onBackspaceStart?.()
       return
     }
-    if (e.key === 'ArrowLeft' || e.key === 'Delete' || e.key === 'Enter') {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        headWanted = false
+        targetRow()?.removeAttribute('data-mirror-edge')
+        deps.onEnterBefore?.()
+      }
+      return
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'Delete') {
       e.preventDefault()
       e.stopPropagation()
       return
@@ -304,6 +318,11 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     typeof MutationObserver !== 'undefined'
       ? new MutationObserver((records) => {
           if (records.every((r) => headSlot.contains(r.target))) return
+          const row = targetRow()
+          const flow = row ? rowFlow(row) : null
+          const active = !deps.isActive || deps.isActive()
+          if (active && flow && headSlot.parentElement === flow && flow.firstElementChild === headSlot) return
+          if (!active && !headSlot.parentElement) return
           ensureAttached()
         })
       : null

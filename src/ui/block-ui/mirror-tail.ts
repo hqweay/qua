@@ -39,7 +39,9 @@ export interface MirrorTailDeps {
   getTarget: () => Block | undefined
   /** 给宿主内容追加文本（走宿主编辑器事务/撤销）；成功会触发宿主重画、本岛销毁 */
   appendTail: (hostId: string, text: string) => boolean
-  /** 尾格按 Enter：在宿主建第一个空子块、落光标、退回普通引用 */
+  /** 尾格按 Enter：在宿主下方同级换行（插入同级空块，不建子块、不转回普通引用） */
+  onEnterAfter?: () => boolean
+  /** 尾格按 Enter 的旧回退：在宿主建第一个空子块、落光标、退回普通引用 */
   enterHostChild?: () => boolean
   /** 打开/刷新共享的 `#`/`##` 选择器（`restore` 在取消/选中关菜单后把焦点还给尾部） */
   openHash: (req: {
@@ -252,10 +254,12 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   tail.addEventListener('focus', () => {
     clearTagNav()
     tailWanted = true
+    targetRow()?.setAttribute('data-mirror-edge', 'tail')
     deps.onTailFocusChange?.(true)
     putCaretAtEnd()
   })
   tail.addEventListener('blur', () => {
+    targetRow()?.removeAttribute('data-mirror-edge')
     // 行重画把尾元素摘下来时也会失焦；此时仍要保住「用户本在尾部输入」的意图，
     // 等 MutationObserver 接回新行后把焦点还回来。只有用户真点到别处才免责。
     if (tail.isConnected && document.activeElement !== tail) {
@@ -324,6 +328,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       e.stopPropagation()
       if (deps.keysBlocked?.()) return
       tailWanted = false
+      targetRow()?.removeAttribute('data-mirror-edge')
       deps.onMoveVertical?.(e.key === 'ArrowUp' ? -1 : 1)
       return
     }
@@ -348,7 +353,12 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     if (e.key === 'Enter') {
       e.preventDefault()
       e.stopPropagation()
-      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) deps.enterHostChild?.()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        tailWanted = false
+        targetRow()?.removeAttribute('data-mirror-edge')
+        if (deps.onEnterAfter) deps.onEnterAfter()
+        else deps.enterHostChild?.()
+      }
       return
     }
     if (e.key === 'Backspace') {
@@ -585,6 +595,11 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   if (typeof MutationObserver !== 'undefined') {
     const mo = new MutationObserver((records) => {
       if (records.every((r) => tailSlot.contains(r.target))) return
+      const row = targetRow()
+      const flow = row ? rowFlow(row) : null
+      const active = !deps.isActive || deps.isActive()
+      if (active && flow && tailSlot.parentElement === flow && flow.lastElementChild === tailSlot) return
+      if (!active && !tailSlot.parentElement) return
       ensureAttached()
     })
     mo.observe(deps.islandRoot, { childList: true, subtree: true })

@@ -71,7 +71,7 @@ export const BINDINGS: Binding[] = [
   // v1 不做软换行。⇧↵ 原刻意等同 Enter——怕的是**解绑**（浏览器会插 <br>，DOM 文本与模型偏移错位）；
   // 现改绑「新建子块」，仍是绑定，派发层照常 preventDefault，默认动作不会漏出来。
   // 与 ⇧⌘↵（上方插入）成对：⇧ 系在 Enter 上＝结构插入，方向由剩下的修饰键区分。
-  { command: 'core.editor/insert-child', kind: 'keymap', key: 'shift+enter', when: 'editorTextFocus', layer: 'core' },
+  { command: 'core.editor/insert-child', kind: 'keymap', key: 'shift+enter', when: 'editorTextFocus || mirrorElementSelected', layer: 'core' },
   // ⌥↵：向上跳一层建块。Enter 家族第五键——先前特意留空是因为 ⌥ 用于检查/字段卡的
   // 修饰身份，但那个身份从不占 ⌥↵；而「在父块那一层直接出生」是自动化创作的真实缺口。
   { command: 'core.editor/insert-parent-sibling', kind: 'keymap', key: 'alt+enter', when: 'editorTextFocus', layer: 'core' },
@@ -157,8 +157,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.selection/extend-up', kind: 'keymap', key: 'shift+up', when: 'editorTextFocus || blockSelectionKeys', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/extend-down', kind: 'keymap', key: 'shift+down', when: 'editorTextFocus || blockSelectionKeys', layer: 'core', args: { dir: 1 } },
   // 文本到边界的 ↑/↓ 与块选区态的 ↑/↓：同一命令，前者选中相邻块，后者在可见行间移动
-  { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core', args: { dir: -1 } },
-  { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core', args: { dir: 1 } },
+  { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'editorTextFocus && (selectionEmpty || textSelectionCrossesBlocks) && !blockSelection && !axisActive', layer: 'core', args: { dir: -1 } },
+  { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'editorTextFocus && (selectionEmpty || textSelectionCrossesBlocks) && !blockSelection && !axisActive', layer: 'core', args: { dir: 1 } },
   { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'blockSelectionKeys', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'blockSelectionKeys', layer: 'core', args: { dir: 1 } },
   /* ================= 自动镜像元素框选 =================
@@ -185,13 +185,13 @@ export const BINDINGS: Binding[] = [
   { command: 'core.menu/slash', kind: 'keymap', key: 'mod+/', when: 'editorTextFocus', layer: 'core' },
   // 复制端定身份（粘贴端零打断）：块上 ⌘C＝多味复制（软内 ⌘V 贴成引用、软外贴出正文），
   // 划选 ⌘C 不在此列（键位不命中 ⇒ 原生复制文本）。⌘⇧C 两个身份档：划选＝块引＋静态锚文本，无划选＝只贴正文（复制份）。
-  { command: 'core.editor/copy-block', kind: 'keymap', key: 'mod+c', when: 'editorTextFocus && selectionEmpty', layer: 'core' },
+  { command: 'core.editor/copy-block', kind: 'keymap', key: 'mod+c', when: '(editorTextFocus && selectionEmpty) || mirrorElementSelected', layer: 'core' },
   { command: 'core.editor/copy-ref-anchor', kind: 'keymap', key: 'mod+shift+c', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
-  { command: 'core.editor/copy-block-text', kind: 'keymap', key: 'mod+shift+c', when: 'editorTextFocus && selectionEmpty', layer: 'core' },
+  { command: 'core.editor/copy-block-text', kind: 'keymap', key: 'mod+shift+c', when: '(editorTextFocus && selectionEmpty) || mirrorElementSelected', layer: 'core' },
   // 剪切与块选区粘贴：⌘X 本身不动文档，移动发生在 ⌘V 那一刻（一笔事务，id 不变、可反复贴）。
   // 光标态 ⌘X 与 ⌘C 同判据（剪整块）；划选态键位不命中 ⇒ 原生文本剪切照旧；
   // 光标态的 ⌘V 仍归 paste 事件。
-  { command: 'core.editor/cut-blocks', kind: 'keymap', key: 'mod+x', when: 'blockSelection || (editorTextFocus && selectionEmpty)', layer: 'core' },
+  { command: 'core.editor/cut-blocks', kind: 'keymap', key: 'mod+x', when: 'blockSelection || mirrorElementSelected || (editorTextFocus && selectionEmpty)', layer: 'core' },
   { command: 'core.editor/paste-into-selection', kind: 'keymap', key: 'mod+v', when: 'blockSelection', layer: 'core' },
   // 粘贴 Markdown 是显式命令；⌘⌥V / Ctrl+Alt+V 取「另一种粘贴」的语义。
   // ⌘⇧V 已归粘贴为镜像，⌘⌥⇧V 是系统「粘贴并匹配样式」；代码块里让 CM6 留住原生粘贴。

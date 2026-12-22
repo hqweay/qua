@@ -481,15 +481,15 @@ export class BlockSelection {
 
   /** 方向键落到相邻可见行：`moveAdjacentBlock` 与宿主首尾边界共用这一份落点口径 */
   private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean): AdjacentMove {
-    // 自动镜像：收起时是单元素框选；展开后按普通块导航进入岛内首/末可见行
+    // 自动镜像：收起或无子块时一律先选中蓝框（单元素）；展开且有子块时才进入岛内首/末可见行
     const placement = this.ed.mirrorPlacementOf(next)
     const enterX = this.ed.caretRect()?.left
-    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir, enterX) ? 'moved' : 'stop'
     if (this.ed.isLiveAutoMirrorRow(next)) {
-      if (this.ed.selectMirrorElement(next)) return 'moved'
+      if (this.ed.isMirrorAtomicRow(next)) return this.ed.selectMirrorElement(next) ? 'moved' : 'stop'
       if (placement) return placement.enterFrom(dir, enterX) ? 'moved' : 'stop'
       return 'stop'
     }
+    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir, enterX) ? 'moved' : 'stop'
     const reachable = this.caretReachable(next)
     const loc = locate(this.ed.doc, next)
     const forcedOffset = loc ? verticalCaretOffset(loc.block) : null
@@ -549,17 +549,50 @@ export class BlockSelection {
     if (!fromIsland && !this.ed.ownsCaretSurface()) return 'native'
     const wasSelected = this.blockSel !== null
     const wasMirror = this.ed.mirrorSel !== null
-    // 多块选区：方向键没有定义（锚端点语义未定义，扩展只走 ⇧↑/⇧↓）⇒ 这一键归模型，
-    // 保持选区不动；不回落到浏览器（块选区态没有 Range，落点不归我们保证）。
-    if (this.blockSel && this.blockSel.ids.length !== 1) return 'stop'
+    // 多块选区：按方向键退出选区并从最顶行（↑）/最底行（↓）移向相邻可见行；
+    // 已在边界时收起选区并落到边界行，避免用户被困在多块选中态里。
+    if (this.blockSel && this.blockSel.ids.length !== 1) {
+      const ids = this.visibleIds()
+      const selected = this.blockSel.ids
+        .map((id) => ({ id, at: ids.indexOf(id) }))
+        .filter((x) => x.at >= 0)
+        .sort((a, b) => a.at - b.at)
+      if (selected.length === 0) {
+        this.clearBlockSelection()
+        return 'stop'
+      }
+      const edge = dir < 0 ? selected[0]! : selected[selected.length - 1]!
+      const next = ids[edge.at + dir]
+      if (!next) {
+        if (this.ed.leaveEmbedEdge?.(dir)) return 'moved'
+        return this.stepToAdjacent(edge.id, dir, true, false)
+      }
+      return this.stepToAdjacent(next, dir, true, false)
+    }
     const modelSel = this.ed.sel
     const domSel = fromIsland ? null : this.ed.readSel()
     if (!this.blockSel && !wasMirror) {
       const s = domSel ?? modelSel
       if (!s) return fromIsland ? 'stop' : 'native'
       if (!fromIsland) {
-        // 划选着文字时方向键是**文本**的事（收拢/延伸选区），不在这里接管
-        if (s.aBlock !== s.hBlock || s.aOff !== s.hOff) return 'native'
+        // 跨块划选文字时（尤其邻近镜像/不可编辑节点）原生方向键容易卡住：收拢到选区首/末块
+        if (s.aBlock !== s.hBlock) {
+          const ids = this.visibleIds()
+          const aAt = ids.indexOf(s.aBlock)
+          const hAt = ids.indexOf(s.hBlock)
+          if (aAt >= 0 && hAt >= 0) {
+            const targetId =
+              dir < 0 ? (aAt <= hAt ? s.aBlock : s.hBlock) : aAt >= hAt ? s.aBlock : s.hBlock
+            const loc = locate(this.ed.doc, targetId)
+            if (this.caretReachable(targetId) && loc) {
+              this.ed.placeCaret(targetId, dir < 0 ? 0 : plainLen(loc.block.content))
+              return 'moved'
+            }
+            return this.stepToAdjacent(targetId, dir, true, false)
+          }
+        }
+        // 同块划选文字仍交给原生收拢手感
+        if (s.aOff !== s.hOff) return 'native'
         const loc = locate(this.ed.doc, s.aBlock)
         if (!loc) return 'native'
         if (!this.caretOnEdge(s.aBlock, dir)) return 'native'
@@ -733,19 +766,7 @@ export class BlockSelection {
     this.ed.container.classList.remove('blocksel-drag')
     this.paintBlockSel()
     this.ed.renderAll()
-    /**
-     * 落点按**可见行序**找：原位置那一行（或已删光时的末尾）附近第一个可落光标的行。
-     * 不能再从 `flatten` 取：它含折叠/隐藏 `.tx`/只读行，会把 Range 写进看不见的格子。
-     */
-    const rowsAfter = this.ed.rows().filter((r) => !r.hidden)
-    let anchorId: string | undefined
-    if (rowsAfter.length > 0) {
-      const at = firstVisible >= 0 ? firstVisible : firstFlat >= 0 ? firstFlat : 0
-      anchorId = rowsAfter[Math.min(Math.max(0, at), rowsAfter.length - 1)]?.block.id
-    }
-    const caretId = this.ed.writableCaretRowId(anchorId)
-    if (caretId) this.ed.placeCaretAndFocus(caretId, 0)
-    else this.ed.focusSelf()
+    this.ed.settleCaretAfterDelete(firstVisible >= 0 ? firstVisible : firstFlat >= 0 ? firstFlat : 0)
     this.ed.emitChange('struct')
     return true
   }

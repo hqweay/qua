@@ -540,6 +540,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     return true
   }
   const moveMirrorBoundary = (dir: -1 | 1): void => {
+    remembered = null
     const ed = hostEditor()
     if (!ed) return
     const before = document.activeElement
@@ -557,6 +558,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           getTarget: () => deps.store.find(target.id),
           appendTail: deps.appendMirrorTail,
           onRemoveReference: () => withHostEditor((ed) => ed.removeMirrorReference(host.id)),
+          onEnterAfter: () => withHostEditor((ed) => ed.insert.insertBlockAfter(host.id, '', { reuseBlank: false }) !== null),
           enterHostChild: deps.enterMirrorHostChild ? () => deps.enterMirrorHostChild!(host.id) : undefined,
           openHash: (req) =>
             deps.openMirrorTrigger!({
@@ -604,6 +606,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           onMoveVertical: moveMirrorBoundary,
           onToggleCollapse: toggleFold,
           ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
+          onEnterBefore: () => withHostEditor((ed) => ed.insert.insertBlockBefore(host.id) !== null),
           onBackspaceStart: () => withHostEditor((ed) => ed.struct.backspaceBlockStart(host.id)),
           getEditor: () => island?.ed ?? null,
           onHeadFocusChange: (focused) => {
@@ -704,11 +707,13 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (!targetEl) return null
     const targetId = target.id
     const headEl = island?.root.querySelector<HTMLElement>('.mirror-head')
-    if (headEl && (targetEl === headEl || headEl.contains(targetEl)) && headHandle?.isFocused()) {
+    // blur 事件的 targetEl 本身就是刚离开的 head/tail 元素：head/tail 自己的 blur 监听可能先清空了 wanted 标志，
+    // 因此直接按事件源元素判定，避免切标签页时丢掉光标快照。
+    if (headEl && (targetEl === headEl || headEl.contains(targetEl))) {
       return { kind: 'head', targetId }
     }
     const tailEl = island?.root.querySelector<HTMLElement>('.mirror-tail')
-    if (tailEl && (targetEl === tailEl || tailEl.contains(targetEl)) && tailHandle?.isFocused()) {
+    if (tailEl && (targetEl === tailEl || tailEl.contains(targetEl))) {
       return { kind: 'tail', targetId }
     }
     const titleEl = island?.root.querySelector<HTMLElement>('.mirror-title')
@@ -802,6 +807,11 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       if (outer?.mirrorSel === host.id) outer.clearMirrorSelection()
       titleHandle?.refreshVisual()
       hugHandle?.refreshVisual()
+    },
+    insertChildInSource: () => {
+      const ed = island?.ed
+      if (!ed) return false
+      return ed.insert.insertChild(target.id) !== null
     },
   })
   if (tailHandle) mirrorTailFocusers.set(into, focusTail)

@@ -976,6 +976,8 @@ export interface MirrorPlacementController {
   forgetFocus?(): void
   /** 离开这一屏/页签时收掉瞬态视觉，不抢焦点 */
   suspendVisual?(): void
+  /** 在镜像的最终源块下新建子块（供蓝框态 Shift+Enter 直接落到源块） */
+  insertChildInSource?(): boolean
 }
 
 export class BlockEditor {
@@ -4414,14 +4416,20 @@ export class BlockEditor {
     })
     const caret = this.sel ? this.sel.aOff : null
     this.finishUndoEntry(kind, at)
-    if (reRender) {
-      this.renderBlock(id, true)
+    // 普通打字/退格不传 reRender，但「普通引用 ↔ 自动镜像」身份翻转时必须重画该行，
+    // 否则删掉前后文字后 DOM 会停留在普通块引用，不会恢复为镜像块。
+    const updatedBlock = this.store.find(id) ?? block
+    const mirrorFlipped = wasAutoMirror !== isAutoMirrorBlock(updatedBlock)
+    if (reRender || mirrorFlipped) {
+      // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
+      // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
+      this.renderBlock(id, !mirrorFlipped)
       if (!wasAutoMirror && this.isLiveAutoMirrorRow(id)) {
         // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
         if (this.selectMirrorElement(id)) this.focusSelf({ preventScroll: true })
-        else if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+        else if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
       } else if (caret !== null) {
-        this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+        this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
       }
     }
     // 文本改了哪一块是已知的：带上 id，查询视图据此判断「结果里的内容变没变」
@@ -6240,6 +6248,31 @@ export class BlockEditor {
     for (let i = at + 1; i < rows.length; i++) if (writable(rows[i]!)) return rows[i]!.block.id
     for (let i = (at >= 0 ? at : rows.length) - 1; i >= 0; i--) if (writable(rows[i]!)) return rows[i]!.block.id
     return null
+  }
+
+  /**
+   * 删除块后统一落光标（单块删除与批量删除共用同一份判据）：
+   * 按可见行序选锚点，经 `writableCaretRowId` 跳过折叠/只读/隐藏 `.tx` 行；
+   * 若删掉的是末尾行（锚点退回前一行），光标落到行尾，否则落到行首；
+   * 没有可写行时仍把焦点留给编辑器，绝不失焦。
+   */
+  settleCaretAfterDelete(firstVisible: number): void {
+    const rowsAfter = this.rows().filter((r) => !r.hidden)
+    if (rowsAfter.length === 0) {
+      this.focusSelf({ preventScroll: true })
+      return
+    }
+    const fellBack = firstVisible >= rowsAfter.length
+    const idx = Math.min(Math.max(0, firstVisible), rowsAfter.length - 1)
+    const anchorId = rowsAfter[idx]?.block.id
+    const caretId = this.writableCaretRowId(anchorId)
+    if (!caretId) {
+      this.focusSelf({ preventScroll: true })
+      return
+    }
+    const loc = locate(this.doc, caretId)
+    const off = fellBack && loc ? plainLen(loc.block.content) : 0
+    this.placeCaretAndFocus(caretId, off)
   }
 
   /** 把焦点交给编辑器并落到第一条可写可见行；没有可写行就不造光标。 */

@@ -337,6 +337,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return app.ed.insert.insertBlockBefore(id, opts) !== null
   },
   'core.editor/insert-child': (a, app) => {
+    if (!S(a.blockId) && app.ed.mirrorElementSelected() && app.ed.mirrorSel) {
+      const ok = app.ed.mirrorPlacementOf(app.ed.mirrorSel)?.insertChildInSource?.()
+      if (ok) return true
+    }
     const id = targetBlock(a, app)
     if (!id) return false
     return app.ed.insert.insertChild(id) !== null

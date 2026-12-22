@@ -114,7 +114,7 @@ test('镜像原子态交互选择器放行标题槽，点击标题可进入改�
 
 test('自动镜像页根行样式契约：仅用语义 token，不改动侧栏焦点复位', () => {
   const css = readFileSync(resolve('src/styles/blocks.css'), 'utf8')
-  assert.match(css, /border:\s*1\.5px solid var\(--ui-identity-blue\)/, '细蓝圆角框走语义 token')
+  assert.match(css, /border:\s*1\.5px solid var\(--ui-accent\)/, '圆角框走主题语义 token')
   const start = css.indexOf(".blk[data-mirror-page-root='1'] {")
   assert.ok(start > 0, 'blocks.css 包含自动镜像页根行样式')
   const slice = css.slice(start, start + 5000)
