@@ -4610,8 +4610,8 @@ await check('T24 可点导轨：深度 d 行有 d 段、点第 k 段折该祖先
 
   /**
    * R9：**三角命中区与最内层导轨段的命中区不许重叠**。
-   * 曾把 `--ui-caret-out` 改成 13px，这里就会重叠 3px（「刚好相邻」的口径
-   * 是按 10px 算的）⇒ 点三角边缘会命中线。改任一 token 都要复跑这条。
+   * `--ui-caret-out` 与 `--ui-indent` 必须成对改（indent = 槽半宽 + 导轨半命中 + caret-out）；
+   * 只改其一就会重叠（点三角边缘会命中线）。改任一 token 都要复跑这条。
    */
   const overlap = await page.evaluate(() => {
     const out = []
@@ -4769,18 +4769,18 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     `斜杠菜单不该有「正文块」（等价于 ↵）：${JSON.stringify(slashLabels)}`,
   )
   /**
-   * 行样式三行在斜杠里（变换当前行）：段落/编号/标题是 ↵ 给不出的读法。
-   * 「项目符号」反向钉：大纲里它就是 ↵ 本身，与「正文块」同罪。行为断言在 T9c。
+   * 行样式三行在斜杠里（变换当前行）：文本/有序列表/标题是 ↵ 给不出的读法。
+   * 「无序列表」反向钉：大纲里它就是 ↵ 本身，与「正文块」同罪。行为断言在 T9c。
    */
-  for (const label of ['段落', '编号', '标题']) {
+  for (const label of ['文本', '有序列表', '标题']) {
     assert(
       slashLabels.some((t) => t.includes(label)),
       `斜杠应有「${label}」行：${JSON.stringify(slashLabels)}`,
     )
   }
   assert(
-    !slashLabels.some((t) => t.includes('项目符号')),
-    `斜杠不该有「项目符号」（就是 ↵）：${JSON.stringify(slashLabels)}`,
+    !slashLabels.some((t) => t.includes('无序列表')),
+    `斜杠不该有「无序列表」（就是 ↵）：${JSON.stringify(slashLabels)}`,
   )
   await page.keyboard.type('图')
   const filteredRows = await page.locator('.layer-item').count()
@@ -4837,10 +4837,10 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
 
 /**
  * T9c｜**斜杠行样式是「变换当前行」，不是插新块**。
- * 选「编号」⇒ 光标行 `_style:'ol'`；再选「段落」⇒ 同一行（同 id）`_style:'p'`。
+ * 选「有序列表」⇒ 光标行 `_style:'ol'`；再选「文本」⇒ 同一行（同 id）`_style:'p'`。
  * 钉的正是与记号（`1. `）同语义的那一半：这一行变了，下面没有多出一行。
  */
-await check('T9c 斜杠行样式：选「编号」⇒ 当前行变 ol；选「段落」⇒ 同一行变 p', async () => {
+await check('T9c 斜杠行样式：选「有序列表」⇒ 当前行变 ol；选「文本」⇒ 同一行变 p', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => {
@@ -4868,8 +4868,8 @@ await check('T9c 斜杠行样式：选「编号」⇒ 当前行变 ol；选「�
       return `${b.props?._style ?? ''}|${text}`
     }, id)
   assert((await readStyle()) === '|', `前置：新建行应为空且无样式，实际 ${await readStyle()}`)
-  await page.keyboard.type('/编号')
-  await page.locator('.layer-item', { hasText: '编号' }).click()
+  await page.keyboard.type('/有序列表')
+  await page.locator('.layer-item', { hasText: '有序列表' }).click()
   await page.waitForFunction(
     (targetId) => {
       const find = (list) => {
@@ -4884,9 +4884,9 @@ await check('T9c 斜杠行样式：选「编号」⇒ 当前行变 ol；选「�
     id,
     { timeout: 6000 },
   )
-  assert((await readStyle()).startsWith('ol|'), `选「编号」后应同行变 ol 且触发词已抹：${await readStyle()}`)
-  await page.keyboard.type('/段落')
-  await page.locator('.layer-item', { hasText: '段落' }).click()
+  assert((await readStyle()).startsWith('ol|'), `选「有序列表」后应同行变 ol 且触发词已抹：${await readStyle()}`)
+  await page.keyboard.type('/文本')
+  await page.locator('.layer-item', { hasText: '文本' }).click()
   await page.waitForFunction(
     (targetId) => {
       const find = (list) => {
@@ -4901,9 +4901,9 @@ await check('T9c 斜杠行样式：选「编号」⇒ 当前行变 ol；选「�
     id,
     { timeout: 6000 },
   )
-  assert((await readStyle()).startsWith('p|'), `选「段落」后应同一行变 p：${await readStyle()}`)
+  assert((await readStyle()).startsWith('p|'), `选「文本」后应同一行变 p：${await readStyle()}`)
   await ctx.close()
-  return '同一行经斜杠 编号→ol、段落→p（同 id，触发词抹净）'
+  return '同一行经斜杠 有序列表→ol、文本→p（同 id，触发词抹净）'
 })
 
 await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关整栈、窄窗父子同屏贴行', async () => {
@@ -5583,8 +5583,8 @@ await check('T11 主题三档 = 真 token 切换（DOM 形状不变；皮肤已�
   assert(a.domShape === light.domShape && light.domShape === dark.domShape, '换主题不该改 DOM 形状（只换 token）')
   assert(a.bg !== dark.bg, `亮/暗配色应有区分：${a.bg} / ${dark.bg}`)
   assert(light.theme === 'light' && dark.theme === 'dark' && dark.bg !== light.bg, '亮/暗没生效')
-  // 首版取值：缩进 24、块标槽 20
-  assert(a.indent === '24px', `缩进应是 24px（设计稿取值），实际 ${a.indent}`)
+  // 缩进 28（含折叠钮与块标间 4px 呼吸间隙）、块标槽 20
+  assert(a.indent === '28px', `缩进应是 28px（含折叠钮间隙），实际 ${a.indent}`)
   assert(a.markerW === '18px', `块标盒应是 18px（槽 20 同源），实际 ${a.markerW}`)
 
   // ——三档里的「跟随系统」的缺口）：**不做 JS 切类**，颜色由 CSS 的
@@ -27546,9 +27546,9 @@ await check('M3b 设置页：同步独立页；连接器页退役；core.sync/op
 /**
  * **快捷键检索 ＋ 自动化键位格深链**：设置页按名字／按 chord 过滤（输入时只重画清单、
  * 输入框不换人）；录入钮按下 ⌘K 直接以 chord 为查询。自动化卡抬头的键位格显当前 chord，
- * 点它深链到快捷键页——查询词预填自动化名、目标行高亮并已进捕获态，按下新键即绑（库态）。
+ * 点它深链到快捷键页——查询词预填自动化名、目标行高亮，光标焦点落在检索框；再点该行键位格进捕获绑键（库态）。
  */
-await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自动化键位格深链进捕获绑键', async () => {
+await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自动化键位格深链聚焦检索并绑键', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
 
@@ -27588,7 +27588,7 @@ await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自�
   assert(byChord.n >= 1 && byChord.n < total, `按 chord 过滤应命中少数行：${JSON.stringify(byChord)}`)
   assert(byChord.pressed === 'false', '录入一次后自动退出录入态')
 
-  // 自动化卡键位格深链：未绑显「—」；点击直达设置页（查询预填＋高亮＋捕获态），按新键即绑
+  // 自动化卡键位格深链：未绑显「—」；点击直达设置页（查询预填＋高亮＋焦点落检索框），再点键位格捕获绑键
   const ids = await page.evaluate(() => {
     const hex = (n) => n.toString(16).padStart(32, '0')
     const ruleId = hex(0xa3d001)
@@ -27623,14 +27623,22 @@ await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自�
       tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
       q: document.querySelector('[data-settings-keys-search]')?.value ?? '',
       flash: row?.dataset.flash ?? '',
+      focusSearch: document.activeElement?.dataset?.settingsKeysSearch === '',
       capturing: row?.querySelector('[data-settings-capture]') !== null && row?.querySelector('[data-settings-capture]') !== undefined,
     }
   }, ids.ruleId)
   assert(landed.tab === 'keys', `深链要落快捷键页：${JSON.stringify(landed)}`)
   assert(landed.q === '探针规则键位', `查询词要预填自动化名：${JSON.stringify(landed)}`)
   assert(landed.flash === '1', `目标行要高亮：${JSON.stringify(landed)}`)
-  assert(landed.capturing, '落页那一行要已经在捕获态（不用再点一次）')
+  assert(landed.focusSearch, `落页后光标焦点要落在搜索框：${JSON.stringify(landed)}`)
+  assert(!landed.capturing, `深链不再自动进目标行捕获态：${JSON.stringify(landed)}`)
 
+  await page.evaluate((ruleId) => {
+    const want = `core.automation/run|{"automationId":"${ruleId}"}`
+    const row = [...document.querySelectorAll('.settings-key-row')].find((e) => e.dataset.settingsKey === want)
+    row?.querySelector('.settings-key-chip')?.click()
+  }, ids.ruleId)
+  await page.waitForTimeout(300)
   await page.keyboard.press(`${MOD}+Shift+9`)
   await page.waitForTimeout(400)
   const bound = await page.evaluate((ruleId) => {
@@ -27645,7 +27653,7 @@ await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自�
   assert(bound.scope.includes('库'), `自动化键位是库态归属：${JSON.stringify(bound)}`)
 
   await ctx.close()
-  return '设置页按名/按 chord 检索（Esc 清空、计数、焦点不丢）；自动化键位格深链预填+高亮+进捕获，绑键落库态行'
+  return '设置页按名/按 chord 检索（Esc 清空、计数、焦点不丢）；自动化键位格深链预填+高亮+聚焦检索框，再点键位格捕获绑键落库态行'
 })
 
 /**
@@ -56227,9 +56235,9 @@ await check('T526 图片拖宽把手：竖条齐平图上下边、顶部段起�
 /**
  * **T521：已有文字的行，行首敲记号 + 空格 ⇒ 只换行样式、原文保留。**
  *
- * 钉四格：① 行首 `- ` ⇒ ul，原文在、光标落原文起点；② 行首 `2. ` ⇒ ol
+ * 钉五格：① 行首 `- ` ⇒ ul，原文在、光标落原文起点；② 行首 `2. ` ⇒ ol
  * 且段首 `_start=2`；③ 行首 `# ` ⇒ h，原文在（标签浮层不吞空格这一笔）；
- * ④ 行尾敲 `- `（子串前混着正文）不转，字面留下。
+ * ④ 行尾敲 `- `（子串前混着正文）不转，字面留下；⑤ 带子块的块照常换样式、子块保留。
  */
 await check('T521 行首前缀记号：已有文字行首 - / 2. / # + 空格换样式留原文；行尾不转', async () => {
   const { ctx, page } = await freshPage(browser, base)
@@ -56240,18 +56248,20 @@ await check('T521 行首前缀记号：已有文字行首 - / 2. / # + 空格换
     const ed = window.__qua.__editor
     let prev = ed.doc.roots[0].id
     const made = {}
-    for (const [key, text] of [['ul', '甲行文字'], ['ol', '乙行文字'], ['h', '丙行文字'], ['tail', '丁行文字'], ['empty', '']]) {
+    for (const [key, text] of [['ul', '甲行文字'], ['ol', '乙行文字'], ['h', '丙行文字'], ['tail', '丁行文字'], ['empty', ''], ['withChild', '戊行文字']]) {
       made[key] = ed.insert.insertBlockAfter(prev, text)
       prev = made[key]
     }
     // 预置显式段落样式：缺键即 ul，预置 p 后 ul 转换（删键）与未转（仍 p）才分得开
     ed.write((tx) => {
-      for (const id of Object.values(made)) {
+      for (const id of [made.ul, made.ol, made.h, made.tail, made.empty]) {
         tx.patch(id, (b) => {
           b.props = { ...(b.props ?? {}), _style: 'p' }
         })
       }
     })
+    // 带子块的块：行样式记号不该被子块拦掉（子块跟着这一行走）
+    made.withChildKid = ed.insert.insertChild(made.withChild)
     return made
   })
   const read = (id) =>
@@ -56322,8 +56332,25 @@ await check('T521 行首前缀记号：已有文字行首 - / 2. / # + 空格换
   s = await read(ids.empty)
   assert(s.text === '' && s.caretOff === 0, `空行 - 应照旧换 ul：${JSON.stringify(s)}`)
 
+  // ⑥ 带子块的块照常吃行样式记号：`# `／`1. ` 都换样式、原文与子块都在
+  await focusStart(ids.withChild)
+  await page.keyboard.type('# ')
+  await waitStyle(ids.withChild, 'h')
+  s = await read(ids.withChild)
+  assert(s.text === '戊行文字' && s.caretOff === 0, `带子块的块行首 # 应换 h 留原文：${JSON.stringify(s)}`)
+  await focusStart(ids.withChild)
+  await page.keyboard.type('1. ')
+  await waitStyle(ids.withChild, 'ol')
+  s = await read(ids.withChild)
+  assert(s.text === '戊行文字', `带子块的块行首 1. 应换 ol 留原文：${JSON.stringify(s)}`)
+  const kidAlive = await page.evaluate((x) => {
+    const parent = window.__qua.__editor.store.find(x.parent)
+    return Boolean(parent && parent.children.some((k) => k.id === x.kid))
+  }, { parent: ids.withChild, kid: ids.withChildKid })
+  assert(kidAlive, '带子块的块换行样式后子块应仍在')
+
   await ctx.close()
-  return '行首 -/2./# 换 ul/ol(_start=2)/h 且原文保留；行尾 - 不转'
+  return '行首 -/2./# 换 ul/ol(_start=2)/h 且原文保留；行尾 - 不转；带子块的块同样生效'
 })
 
 await check('T522 跨块划字/多选块：转换与自动化作用于全部目标，删除即时刷新', async () => {
@@ -62316,6 +62343,85 @@ await check('T579 文档模式列表几何：圆点/编号进正文列并与段�
 
   await ctx.close()
   return `文档模式：列表标记列/有序标记列与段落左缘对齐（±2px）、文字落 ${doc.indent}px、嵌套层与嵌套段落逐列对齐、折叠三角留在圆点左侧；退出文档模式回大纲同列`
+})
+
+await check('T580 自动镜像元素框选：⌘C 抓宿主行（引用落源、正文味不抄页根）、⌘X 移动载荷是宿主行（不误移源/页根）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(() => {
+    const q = window.__qua
+    const inv = (name, args = {}) => q.invoke(name, args)
+    const sel = () => q.__editor.sel?.aBlock ?? ''
+    inv('core.page/create')
+    const root = q.__editor.doc.roots[0].id
+    const stub = q.__editor.doc.roots[0].children[0].id
+    inv('core.editor/insert-block', { text: '源' })
+    const src = sel()
+    q.focusBlock(stub, 0)
+    inv('core.editor/insert-block', { text: '壳' })
+    const host = sel()
+    // 把「壳」改成只有一枚指向源的块引用（自动镜像的判据）
+    const ed = q.__editor
+    ed.write((tx) => tx.patch(host, (b) => { b.content = [{ id: 'ref-t580', t: 'ref', to: src }] }))
+    ed.renderAll()
+    q.focusBlock(stub, 0)
+    inv('core.block/delete')
+    return { root, src, host }
+  })
+  await page.waitForTimeout(250)
+  const rect = await page.evaluate(({ host, src }) => {
+    const el = document.querySelector(`.blk[data-block-id="${host}"] .blk-embed-body .blk[data-block-id="${src}"] .tx`)
+    const r = el?.getBoundingClientRect()
+    return r && r.width > 0 ? { x: r.left + 8, y: r.top + r.height / 2 } : null
+  }, fx)
+  assert(Boolean(rect), `前置：镜像岛里能定位到源行正文：${JSON.stringify(rect)}`)
+  await page.mouse.click(rect.x, rect.y)
+  await page.waitForTimeout(150)
+  const selected = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    return { mirrorSel: ed.mirrorSel, mirrorElementSelected: ed.mirrorElementSelected(), blockId: ed.ctxKeys().blockId }
+  })
+  assert(selected.mirrorElementSelected && selected.mirrorSel === fx.host, `点击自动镜像应进入元素框选：${JSON.stringify(selected)}`)
+  assert(selected.blockId === fx.host, `上下文目标应为宿主行：${JSON.stringify(selected)}`)
+
+  await page.evaluate(() => {
+    window.__t580 = []
+    navigator.clipboard.write = async (items) => {
+      const out = []
+      for (const it of items) {
+        const one = {}
+        for (const type of it.types) one[type] = await (await it.getType(type)).text()
+        out.push(one)
+      }
+      window.__t580.push(out)
+    }
+  })
+  const payloadOf = (html) => {
+    const m = /<!--qua:refs:([^>]*)-->/.exec(html)
+    return m ? JSON.parse(decodeURIComponent(m[1])) : null
+  }
+  await page.keyboard.press(kbd('mod+c'))
+  await page.waitForTimeout(350)
+  const copied = await page.evaluate(() => window.__t580)
+  const cHtml = copied?.[0]?.[0]?.['text/html'] ?? ''
+  const cPlain = copied?.[0]?.[0]?.['text/plain'] ?? ''
+  const cPayload = payloadOf(cHtml)
+  assert(cPayload && cPayload.ids.length === 1 && cPayload.ids[0] === fx.src, `⌘C 引用味应指向源 id：${JSON.stringify({ cPayload, cHtml })}`)
+  assert(!cPayload.move, `⌘C 不带移动标记：${JSON.stringify(cPayload)}`)
+  assert(cPlain.trim() === '源', `⌘C 正文味应只是被选中的镜像行（不把页根整棵树抄进来）：${JSON.stringify(cPlain)}`)
+
+  await page.evaluate(() => { window.__t580 = [] })
+  await page.keyboard.press(kbd('mod+x'))
+  await page.waitForTimeout(350)
+  const cut = await page.evaluate(() => window.__t580)
+  const xHtml = cut?.[0]?.[0]?.['text/html'] ?? ''
+  const xPayload = payloadOf(xHtml)
+  assert(
+    xPayload && xPayload.move === true && xPayload.ids.length === 1 && xPayload.ids[0] === fx.host,
+    `⌘X 移动载荷应指向宿主行本身（不是源、也不是页根）：${JSON.stringify({ xPayload, xHtml })}`,
+  )
+  await ctx.close()
+  return `镜像元素框选：⌘C 引用落源且正文味不抄页根；⌘X 移动载荷是宿主行（不误移源/页根）`
 })
 
 const known = results.filter((r) => !r.ok && r.known)
