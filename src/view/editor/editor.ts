@@ -917,6 +917,8 @@ export class BlockEditor {
   viewRootIds: string[] = []
   /** 露面岛的宿主块 id（普通编辑器为空）；删除落点判据读它 */
   embedHostId?: string
+  /** 当前框选的自动镜像宿主 id（宿主内单个元素选中，非整行块选区） */
+  mirrorSel: string | null = null
   /** 宿主面的身体覆写（构造选项带走；不经各宿主 `wire` lambda 逐层转手） */
   readonly rowBodies?: RowBodyOverrides
   /** 这一份装载里要不要展开露面块的身体（默认 true；深度 1 镜像岛传 false） */
@@ -2459,7 +2461,9 @@ export class BlockEditor {
         c === tags ||
         c === meta ||
         (c instanceof HTMLElement &&
-          (c.classList.contains('mirror-tail') ||
+          (c.classList.contains('mirror-head') ||
+            c.classList.contains('mirror-head-slot') ||
+            c.classList.contains('mirror-tail') ||
             c.classList.contains('mirror-tail-slot') ||
             c.classList.contains('mirror-title') ||
             c.classList.contains('mirror-title-slot')))
@@ -2522,7 +2526,7 @@ export class BlockEditor {
      * 所以这一路不是「忽略」，是**维持**——发现残渣就清掉。与 `mouseup` 在块选区态
      * 做的事同一条规则，收在这里之后那边不用再各判一次。
      */
-    if (this.bsel.hasBlockSelection()) {
+    if (this.bsel.hasBlockSelection() || this.mirrorSel !== null) {
       document.getSelection()?.removeAllRanges()
       return
     }
@@ -2650,7 +2654,7 @@ export class BlockEditor {
     if (!this.ownsCaretSurface()) return
     if (this.drag.active || this.bsel.mouseSel?.active) return
     if (this.probe.isComposing || inputSession.isComposing) return
-    if (this.bsel.hasBlockSelection()) {
+    if (this.bsel.hasBlockSelection() || this.mirrorSel !== null) {
       document.getSelection()?.removeAllRanges()
       return
     }
@@ -2753,6 +2757,8 @@ export class BlockEditor {
           if (
             cl.classList.contains('tx') ||
             cl.classList.contains('blk-tags') ||
+            cl.classList.contains('mirror-head') ||
+            cl.classList.contains('mirror-head-slot') ||
             cl.classList.contains('mirror-tail') ||
             cl.classList.contains('mirror-tail-slot') ||
             cl.classList.contains('mirror-title') ||
@@ -2950,6 +2956,11 @@ export class BlockEditor {
   }
 
   placeCaret(id: string, offset: number, extend = false): void {
+    this.clearMirrorSelection()
+    if (!extend && this.isLiveAutoMirrorRow(id)) {
+      this.selectMirrorElement(id)
+      return
+    }
     const b = locate(this.doc, id)?.block ?? this.store.find(id)
     if (!b || !canWriteText(b)) return
     const pos = this.posAt(id, offset)
@@ -3282,9 +3293,14 @@ export class BlockEditor {
     // 常态布局走 keyed 行对账：只换受影响的可见行，别的行一帧不离档（悬停淡入不重播）。
     if (!this.render.reconcileRows()) this.renderAll()
     if (caret) {
-      this.ensureCaretRowVisible(caret.id)
-      this.takeFocusForCaret(caret.id)
-      this.placeCaret(caret.id, caret.off)
+      if (this.isLiveAutoMirrorRow(caret.id)) {
+        this.selectMirrorElement(caret.id)
+        this.focusSelf({ preventScroll: true })
+      } else {
+        this.ensureCaretRowVisible(caret.id)
+        this.takeFocusForCaret(caret.id)
+        this.placeCaret(caret.id, caret.off)
+      }
     }
     this.emitChange('struct', ids)
     // 可见性兜底：这一步结构动作之后，光标落在了本视图看不见的块上 ⇒ 回源。
@@ -3451,6 +3467,8 @@ export class BlockEditor {
   /** 撤销/重做同一支：产出的 op 与一次普通编辑同路（交回装配层，并进待落盘队列） */
   private undoRedoStep(dir: 'undo' | 'redo'): void {
     this.editBase = null
+    const prevCaretId = this.caretBlock()
+    const prevParentId = prevCaretId ? (locate(this.doc, prevCaretId)?.parent?.id ?? null) : null
     const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
     if (!r) return
     this.events.undoOps?.(r.ops)
@@ -3461,10 +3479,66 @@ export class BlockEditor {
      */
     this.sel = this.bsel.hasBlockSelection() ? null : r.sel
     this.reloadFromStore(false)
-    this.restoreSel()
+    const mirrorTarget =
+      r.sel?.aBlock ??
+      (prevCaretId && this.isLiveAutoMirrorRow(prevCaretId)
+        ? prevCaretId
+        : prevParentId && this.isLiveAutoMirrorRow(prevParentId)
+          ? prevParentId
+          : null)
+    if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
+      this.selectMirrorElement(mirrorTarget)
+      this.focusSelf({ preventScroll: true })
+    } else {
+      this.restoreSel()
+    }
     // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
     this.events.selChange?.()
     this.emitChange('struct')
+  }
+
+  /** 这一行此刻是不是「身体接管了 `.tx` 的活自动镜像宿主」 */
+  isLiveAutoMirrorRow(id: string): boolean {
+    const el = this.blockEl(id)
+    return Boolean(el && el.dataset.mirror === 'auto' && el.dataset.embed === '1')
+  }
+
+  /** 把自动镜像当作宿主中的单个元素框选（非整行块选区，与文本光标/块选区互斥） */
+  selectMirrorElement(id: string): boolean {
+    if (!this.isLiveAutoMirrorRow(id)) return false
+    // 元素框选与行内原子/标签选中互斥：旧 TagNav 状态若留到框选态会抢 Enter/左右键
+    this.tagNav.clear()
+    this.bsel.clearBlockSelection()
+    this.mirrorSel = id
+    this.sel = null
+    this.selDirection = null
+    document.getSelection()?.removeAllRanges()
+    this.markCaret()
+    this.paintMirrorSelection()
+    this.events.selChange?.()
+    return true
+  }
+
+  clearMirrorSelection(): void {
+    if (this.mirrorSel === null) return
+    this.mirrorSel = null
+    this.paintMirrorSelection()
+    this.events.selChange?.()
+  }
+
+  paintMirrorSelection(): void {
+    const activeId = this.mirrorSel
+    if (activeId && !this.isLiveAutoMirrorRow(activeId)) {
+      this.mirrorSel = null
+    }
+    for (const el of this.container.querySelectorAll<HTMLElement>('.blk[data-mirror-selected="1"]')) {
+      if (el.dataset.blockId !== this.mirrorSel) delete el.dataset.mirrorSelected
+    }
+    if (this.mirrorSel) {
+      const el = this.blockEl(this.mirrorSel)
+      if (el && el.dataset.mirror === 'auto') el.dataset.mirrorSelected = '1'
+      else this.mirrorSel = null
+    }
   }
 
   /**
@@ -3565,8 +3639,13 @@ export class BlockEditor {
     this.finishUndoEntry('delete', Date.now(), { standalone: true })
     this.sel = { aBlock: loc.block.id, aOff: from, hBlock: loc.block.id, hOff: from }
     this.renderAll()
-    this.placeCaret(loc.block.id, from)
-    this.events.selChange?.()
+    if (this.isLiveAutoMirrorRow(loc.block.id)) {
+      this.selectMirrorElement(loc.block.id)
+      this.focusSelf({ preventScroll: true })
+    } else {
+      this.placeCaret(loc.block.id, from)
+      this.events.selChange?.()
+    }
     this.emitChange('text')
     return true
   }
@@ -3860,6 +3939,7 @@ export class BlockEditor {
      * ⚠️ 顺序仍不许反：`beginUndoEntry` 要在 `write` **之前**调 ——
      *    它记的是「改动之前」的选区与这一动作的捕获袋。
      */
+    const wasAutoMirror = isAutoMirrorBlock(block)
     this.beginUndoEntry()
     this.write((tx) => {
       tx.patch(id, (b) => writeBlockContent(b, next))
@@ -3868,7 +3948,13 @@ export class BlockEditor {
     this.finishUndoEntry(kind, at)
     if (reRender) {
       this.renderBlock(id, true)
-      if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+      if (!wasAutoMirror && this.isLiveAutoMirrorRow(id)) {
+        // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
+        this.selectMirrorElement(id)
+        this.focusSelf({ preventScroll: true })
+      } else if (caret !== null) {
+        this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+      }
       // **改名传播**：这一块可能是别处引用的目标 ⇒ 引用它的那些块也要重画（显示名现算）。
       // 改动只影响「指向它的 run 所在的块」，不是全视图重渲染。
       this.renderRefSources(id)
@@ -5347,6 +5433,7 @@ export class BlockEditor {
     this.pinned = new Set()
     this.bsel.blockSel = null
     this.bsel.mouseSel = null
+    this.mirrorSel = null
     this.container.classList.remove('blocksel-drag')
     this.viewRootIds = doc.roots.map((b) => b.id)
     this.syncFocusRoot(sameRoots)
@@ -5680,6 +5767,7 @@ export class BlockEditor {
        */
       blockSelectionKeys: this.ownsCaretSurface() && this.bsel.blockSel !== null,
       blockSelectionCount: this.bsel.blockSel?.ids.length ?? 0,
+      mirrorElementSelected: this.ownsCaretSurface() && this.mirrorSel !== null && !this.tagNav.active,
       blockHasChildren: Boolean(b && hasLiveChildren(b)),
       /**
        * 这一行有没有可折的东西：子块，或**身体**（查询块的结果视图／露面投影）。

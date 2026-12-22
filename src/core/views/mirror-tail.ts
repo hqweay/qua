@@ -12,6 +12,12 @@ export function appendMirrorTailRuns(content: Content, runs: readonly Run[]): Ru
   return normalizeRuns([...content, ...runs])
 }
 
+/** 把一段文本插到宿主内容开头（返回新 run 列表，不改入参；空串不改内容） */
+export function prependMirrorHeadContent(content: Content, text: string): Run[] {
+  if (text === '') return [...content]
+  return normalizeRuns([{ t: 'text', v: text }, ...content])
+}
+
 /** 把一段文本追加成宿主块的新内容（返回新 run 列表，不改入参；空串不改内容） */
 export function appendMirrorTailContent(content: Content, text: string): Run[] {
   if (text === '') return [...content]

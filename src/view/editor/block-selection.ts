@@ -76,6 +76,7 @@ export class BlockSelection {
   /** 建块选区的唯一入口：正文里那条路也必须经它，来路才能被记住 */
   private enterBlockSelection(ids: readonly string[], anchor: string, origin?: BlockSelOrigin): boolean {
     if (ids.length === 0) return false
+    this.ed.clearMirrorSelection()
     this.blockSel = { ids: [...ids], anchor, origin }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
@@ -467,12 +468,13 @@ export class BlockSelection {
     // 岛内交出（`fromIsland`）例外：那一刻焦点本来就不在外层容器上。
     if (!fromIsland && !this.ed.ownsCaretSurface()) return 'native'
     const wasSelected = this.blockSel !== null
+    const wasMirror = this.ed.mirrorSel !== null
     // 多块选区：方向键没有定义（锚端点语义未定义，扩展只走 ⇧↑/⇧↓）⇒ 这一键归模型，
     // 保持选区不动；不回落到浏览器（块选区态没有 Range，落点不归我们保证）。
     if (this.blockSel && this.blockSel.ids.length !== 1) return 'stop'
     const modelSel = this.ed.sel
     const domSel = fromIsland ? null : this.ed.readSel()
-    if (!this.blockSel) {
+    if (!this.blockSel && !wasMirror) {
       const s = domSel ?? modelSel
       if (!s) return fromIsland ? 'stop' : 'native'
       if (!fromIsland) {
@@ -503,7 +505,7 @@ export class BlockSelection {
      * 「移动选区」。`readSel()` 更不参与：块选区态我们清过 Range，浏览器会在重画之后
      * 补一个回来（实测指向第 0 行，直接让方向键变成死键）。
      */
-    const currentId = this.blockSel?.ids[0] ?? (fromIsland ? modelSel!.aBlock : domSel!.aBlock)
+    const currentId = this.ed.mirrorSel ?? this.blockSel?.ids[0] ?? (fromIsland ? modelSel!.aBlock : domSel!.aBlock)
     const at = ids.indexOf(currentId)
     /**
      * 当前块不在可见行里（镜像岛里的源块、装载根自己的只读抬头……）：
@@ -514,13 +516,19 @@ export class BlockSelection {
     const next = ids[at + dir]
     // 真边界：停原地，不建块、不回标题、不选中——方向键只走到已存在的目标
     if (!next) return 'stop'
+    // 自动镜像是宿主中的单个元素：上下键落到它时框选元素，不进整行块选区、不落源标题或跳过
+    if (this.ed.isLiveAutoMirrorRow(next)) {
+      this.ed.selectMirrorElement(next)
+      return 'moved'
+    }
     const reachable = this.caretReachable(next)
     const loc = locate(this.ed.doc, next)
     const forcedOffset = loc ? verticalCaretOffset(loc.block) : null
-    const handOff = fromIsland || wasSelected
+    const handOff = fromIsland || wasSelected || wasMirror
     // 分割线只有一个可写位（说明末尾）：两个方向、光标、块选区交回都落这里，不走原生也不能按方向分首尾
     if (forcedOffset !== null && this.caretSlotReady(next)) {
       if (handOff) {
+        this.ed.clearMirrorSelection()
         this.blockSel = null
         this.paintBlockSel()
         this.ed.events.selChange?.()
@@ -533,7 +541,7 @@ export class BlockSelection {
      * 浏览器时它会在同一行的盒之间逐段跳，停在 mark 边界而不离开块。离开分割线按当前
      * 水平列自己落进相邻行；普通行之间仍走原生，不改它们的列移动手感。
      */
-    const from = this.blockSel ? null : locate(this.ed.doc, currentId)
+    const from = this.blockSel || wasMirror ? null : locate(this.ed.doc, currentId)
     if (!handOff && reachable && from && isDividerBlock(from.block)) {
       this.ed.placeCaret(next, this.caretOffsetLeavingDivider(next, dir))
       return 'moved'
@@ -541,12 +549,14 @@ export class BlockSelection {
     // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
     if (!handOff && reachable) return 'native'
     if (handOff && reachable) {
+      this.ed.clearMirrorSelection()
       this.blockSel = null
       this.paintBlockSel()
       this.ed.events.selChange?.()
       this.ed.placeCaret(next, dir > 0 ? 0 : (loc ? plainLen(loc.block.content) : 0))
       return 'moved'
     }
+    this.ed.clearMirrorSelection()
     this.blockSel = { ids: [next], anchor: next }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
@@ -571,6 +581,7 @@ export class BlockSelection {
     const loc = locate(this.ed.doc, id)
     if (!loc || !rowSelectable(loc.block)) return false
     if (shiftKey && this.blockSel) return this.extendBlockSelectionTo(id, { x, y })
+    this.ed.clearMirrorSelection()
     this.clearBlockSelection()
     // 旧的原生文本选区必须先清掉：否则从选区里按下会触发浏览器的“拖拽选中文本”，
     // 后续 mousemove 变成 DnD、块选区永远起不来（本机探针复现）。

@@ -564,10 +564,26 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
 
   'core.selection/move-up': (_a, app) => {
     if (app.ed.bsel.hasBlockSelection()) return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
+    if (app.ed.mirrorSel !== null) return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
     if (atEmbedIslandTop(app)) return app.selectEmbedHost(app.ed.embedHostId!)
     return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
   },
   'core.selection/move-down': (_a, app) => arrowHandled(app.ed.bsel.moveAdjacentBlock(1)),
+  'core.mirror/edit-title': (_a, app) => {
+    const id = app.ed.mirrorSel
+    if (!id) return false
+    return app.editMirrorTitle(id)
+  },
+  'core.mirror/open-target': (a, app) => {
+    const id = app.ed.mirrorSel
+    if (!id) return false
+    return app.openMirrorTarget(id, S(a.place) === 'tab' ? 'tab' : 'center')
+  },
+  'core.mirror/enter-edge': (a, app) => {
+    const id = app.ed.mirrorSel
+    if (!id) return false
+    return app.enterMirrorEdge(id, S(a.edge) === 'head' ? 'head' : 'tail')
+  },
   /* ---- 行内原子 ---- */
   'core.editor/insert-page-ref': (a, app) => {
     const pageId = S(a.pageId)

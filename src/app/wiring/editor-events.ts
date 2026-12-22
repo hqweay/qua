@@ -50,6 +50,7 @@ import {
   primaryAliasOf,
   normalizeAlias,
   writeRename,
+  prependMirrorHeadContent,
   appendMirrorTailContent,
   plainLen,
   writeBlockContent,
@@ -876,6 +877,7 @@ function viewEvents(
       const dispose = mountEmbedBody(block, holder, {
         store: blocks,
         run,
+        getEditor: active,
         // 岛里的菜单要够到壳：把「装载这份身体的编辑器」一起递进去（见 viewEvents 的 owner）
         wire: (ed2, change2) => wireViewEditor(ed2, change2, via, false, active()),
         onFocus: (next) => {
@@ -904,6 +906,27 @@ function viewEvents(
             ed.doc.folded = next
           },
         },
+        prependMirrorHead: (hostId, text) => {
+          const ed = active()
+          const b = blocks.find(hostId)
+          if (!ed || !b || !autoMirrorRef(b) || text === '') return false
+          ed.beginUndoEntry()
+          try {
+            ed.write((tx) => {
+              tx.patch(hostId, (live) => {
+                writeBlockContent(live, prependMirrorHeadContent(live.content, text))
+              })
+            })
+            ed.finishUndoEntry('insert')
+          } catch (e) {
+            ed.abortUndoEntry()
+            throw e
+          }
+          ed.renderBlock(hostId)
+          ed.placeCaretAndFocus(hostId, text.length)
+          ed.emitChange('text', [hostId])
+          return true
+        },
         appendMirrorTail: (hostId, text) => {
           const ed = active()
           const b = blocks.find(hostId)
@@ -925,6 +948,12 @@ function viewEvents(
           ed.placeCaretAndFocus(hostId, after ? plainLen(after.content) : 0)
           ed.emitChange('text', [hostId])
           return true
+        },
+        enterMirrorHostChild: (hostId) => {
+          const ed = active()
+          const b = blocks.find(hostId)
+          if (!ed || !b || !autoMirrorRef(b)) return false
+          return ed.insert.insertChild(hostId) !== null
         },
         renameMirrorTarget: (hostId, targetId, nextLeaf) => {
           const ed = active()

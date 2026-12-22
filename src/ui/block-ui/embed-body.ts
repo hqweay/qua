@@ -46,8 +46,45 @@ import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { EditableBlock } from './editable-block.ts'
+import { mountMirrorHugRing, type MirrorHugRingHandle } from './mirror-hug-ring.ts'
+import { mountMirrorHead } from './mirror-head.ts'
 import { mountMirrorTail } from './mirror-tail.ts'
 import { mountMirrorTitle } from './mirror-title.ts'
+
+/** 宿主身体容器 → 进入尾格句柄（不往 DOM 挂私属性，保持 view ← ui 分层） */
+const mirrorTailFocusers = new WeakMap<HTMLElement, () => void>()
+/** 宿主身体容器 → 进入首格句柄（与尾格对称） */
+const mirrorHeadFocusers = new WeakMap<HTMLElement, () => void>()
+
+/** 缓存根（`.blk-embed-holder`）跨行重画搬家，外壳 `.blk-embed-body` 每次重建 ⇒ 焦点表按缓存根记 */
+function mirrorHolderIn(hostEl: HTMLElement | null): HTMLElement | null {
+  return (
+    hostEl?.querySelector<HTMLElement>(
+      ':scope > .blk-embed-body[data-embed-body="mirror"] > .blk-embed-holder',
+    ) ?? null
+  )
+}
+
+export function hasMirrorTailIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  return Boolean(holder && mirrorTailFocusers.has(holder))
+}
+
+export function focusMirrorTailIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const focus = holder ? mirrorTailFocusers.get(holder) : undefined
+  if (!focus) return false
+  focus()
+  return true
+}
+
+export function focusMirrorHeadIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const focus = holder ? mirrorHeadFocusers.get(holder) : undefined
+  if (!focus) return false
+  focus()
+  return true
+}
 
 export interface EmbedBodyDeps {
   store: BlockStore
@@ -62,8 +99,14 @@ export interface EmbedBodyDeps {
   mirrorFolds?: {
     save: (hostId: string, folded: FoldState) => void
   }
+  /** 镜像开头输入其他正文：给宿主内容前置文本（退回普通引用）；返回是否成功 */
+  prependMirrorHead?: (hostId: string, text: string) => boolean
   /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
   appendMirrorTail?: (hostId: string, text: string) => boolean
+  /** 自动镜像尾格按 Enter：在宿主建第一个空子块、落光标、退回普通引用 */
+  enterMirrorHostChild?: (hostId: string) => boolean
+  /** 宿主行所在的外层编辑器（可选；自动镜像首格导航与选中态归它） */
+  getEditor?: () => BlockEditor | null
   /** 自动镜像页根行原位改名：安全写源主别名叶子（保留层级、唯一性校验、撤销） */
   renameMirrorTarget?: (hostId: string, targetId: string, nextLeaf: string) => boolean
   /** 镜像尾部 `#` 标签选择：写源块 `_tags`，取消不写任何内容；`restore` 关菜单后还焦点给尾部 */
@@ -233,6 +276,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   into.appendChild(island.root)
   load(island.ensureEditor())
   let titleHandle: ReturnType<typeof mountMirrorTitle> | null = null
+  let hugHandle: MirrorHugRingHandle | null = null
+  const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorHash
       ? mountMirrorTail({
@@ -242,6 +287,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           getEditor: () => island?.ed ?? null,
           getTarget: () => deps.store.find(target.id),
           appendTail: deps.appendMirrorTail,
+          enterHostChild: deps.enterMirrorHostChild ? () => deps.enterMirrorHostChild!(host.id) : undefined,
           openHash: deps.openMirrorHash,
           closeHash: deps.closeMirrorHash ?? (() => {}),
           dismissMenus: deps.dismissMenus,
@@ -255,7 +301,35 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           },
           onTailFocusChange: (focused) => {
             titleHandle?.setTailFocused(focused)
+            hugHandle?.setTailFocused(focused)
+            if (focused) hostEditor()?.clearMirrorSelection()
           },
+        })
+      : null
+  const headHandle =
+    auto && deps.prependMirrorHead
+      ? mountMirrorHead({
+          hostId: host.id,
+          targetId: target.id,
+          islandRoot: island.root,
+          prependHead: deps.prependMirrorHead,
+          onSelectHost: () => {
+            const ed = hostEditor()
+            if (!ed) return
+            ed.focusSelf({ preventScroll: true })
+            ed.selectMirrorElement(host.id)
+          },
+          onMoveVertical: (dir) => {
+            const ed = hostEditor()
+            if (!ed) return
+            ed.focusSelf({ preventScroll: true })
+            ed.selectMirrorElement(host.id)
+            if (ed.bsel.moveAdjacentBlock(dir) === 'moved') ed.focusSelf({ preventScroll: true })
+          },
+          onHeadFocusChange: (focused) => {
+            if (focused) hostEditor()?.clearMirrorSelection()
+          },
+          dismissMenus: deps.dismissMenus,
         })
       : null
   if (autoPage && deps.renameMirrorTarget) {
@@ -274,9 +348,26 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       },
       dismissMenus: deps.dismissMenus,
     })
+  } else if (auto) {
+    hugHandle = mountMirrorHugRing({
+      targetId: target.id,
+      islandRoot: island.root,
+    })
   }
+  const focusTail = (): void => {
+    tailHandle?.focus()
+  }
+  const focusHead = (): void => {
+    headHandle?.focus()
+  }
+  if (tailHandle) mirrorTailFocusers.set(into, focusTail)
+  if (headHandle) mirrorHeadFocusers.set(into, focusHead)
   return () => {
+    if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
+    if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
     titleHandle?.dispose()
+    hugHandle?.dispose()
+    headHandle?.dispose()
     tailHandle?.dispose()
     island?.dispose()
     island?.root.remove()

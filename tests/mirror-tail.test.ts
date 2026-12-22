@@ -9,6 +9,7 @@ import { resolve } from 'node:path'
 import {
   appendMirrorTailContent,
   appendMirrorTailRuns,
+  prependMirrorHeadContent,
   applyFoldDeltaToSnapshot,
   cloneFoldSnapshot,
   diffFoldSnapshots,
@@ -39,6 +40,19 @@ const mk = (id: string, content: Block['content'], children: Block[] = []): Bloc
 })
 const ref = (to: string) => ({ id: `r-${to}`, t: 'ref' as const, to })
 const isMirror = (b: Block): boolean => b.content.length === 1 && b.content[0]?.t === 'ref' && b.content[0].to === 't'
+
+test('引用前输入/粘贴/IME 文本：只前置宿主内容，源内容不变；删回单引用恢复镜像', () => {
+  const host = mk('h', [ref('t')])
+  const hostBefore = host.content.map((r) => ({ ...r }))
+  const typed = prependMirrorHeadContent(host.content, '一')
+  assert.equal(typed[0]?.t, 'text')
+  assert.equal(typed[0]?.t === 'text' ? typed[0].v : '', '一')
+  assert.equal(typed[1]?.t, 'ref', '宿主原引用在后')
+  assert.equal(isMirror({ ...host, content: typed }), false)
+  assert.deepEqual(host.content, hostBefore, '前置纯函数不改入参')
+  assert.deepEqual(prependMirrorHeadContent([ref('t')], ''), [ref('t')], '空串不改内容')
+  assert.equal(isMirror({ ...host, content: [ref('t')] }), true, '删回单枚引用恢复镜像资格')
+})
 
 test('引用后输入/粘贴/IME 文本：只追宿主内容，源内容不变；删回单引用恢复镜像', () => {
   const source = mk('s', textRuns('源正文'))
@@ -163,8 +177,11 @@ test('侧槽 windowFolds 归一保留镜像前缀键与空快照标记（重开/
   assert.equal(readMirrorFolded(saved.folded, host)?.child, true)
 })
 
-test('镜像尾部样式：真实可编辑尾格 + 减少动效；镜像判据与尾格契约存在', () => {
+test('镜像首尾样式：真实可编辑首尾格 + 减少动效；镜像判据与首尾契约存在', () => {
   const css = readFileSync(resolve('src/styles/blocks.css'), 'utf8')
+  assert.match(css, /\.blk \.blk-flow > \.mirror-head-slot\s*\{[^}]*display:\s*contents/)
+  assert.match(css, /\.blk \.blk-flow \.mirror-head\s*\{[^}]*display:\s*inline-block/)
+  assert.match(css, /\.blk \.blk-flow \.mirror-head:empty\s*\{[^}]*min-width:/)
   assert.match(css, /\.blk \.blk-flow \.mirror-tail\s*\{[^}]*display:\s*inline-block/)
   assert.match(css, /\.blk \.blk-flow \.mirror-tail:empty\s*\{[^}]*min-width:/)
 })

@@ -34,6 +34,8 @@ export interface MirrorTailDeps {
   getTarget: () => Block | undefined
   /** 给宿主内容追加文本（走宿主编辑器事务/撤销）；成功会触发宿主重画、本岛销毁 */
   appendTail: (hostId: string, text: string) => boolean
+  /** 尾格按 Enter：在宿主建第一个空子块、落光标、退回普通引用 */
+  enterHostChild?: () => boolean
   /** 打开/刷新共享的 `#`/`##` 选择器（`restore` 在取消/选中关菜单后把焦点还给尾部） */
   openHash: (req: {
     hostId: string
@@ -287,7 +289,12 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       }
       return
     }
-    if (e.key === 'ArrowRight' || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter') {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) deps.enterHostChild?.()
+      return
+    }
+    if (e.key === 'ArrowRight' || e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
     }
   })
@@ -388,26 +395,51 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     commitHost(text)
   })
 
-  /* 鼠标：点击根行里非源正文/非标签/非控件的空白（含无标签时的正文右侧）落尾部，
-     不要求先点到标签右侧。源正文 `.tx`、标签、原子、块标、子块行一律不抢。 */
-  const onDown = (e: MouseEvent): void => {
-    if (e.button !== 0) return
+  /* 鼠标：点击根行里非源正文/非标签/非控件的右侧空白（含无标签时的正文右侧）落尾部，
+     不要求先点到标签右侧。源正文 `.tx`、标签、原子、块标、折叠、标题与子块行一律不抢；
+     左侧留白归首格（`.mirror-head`）。 */
+  const blankRightAt = (e: MouseEvent): boolean => {
+    if (e.button !== 0) return false
     const targetEl = e.target instanceof Element ? e.target : null
-    if (!targetEl || targetEl.closest('.mirror-tail')) return
+    if (!targetEl || targetEl.closest('.mirror-tail, .mirror-head')) return false
     const row = targetEl.closest<HTMLElement>('.blk')
-    if (!row || row.dataset.depth !== '0' || row.dataset.blockId !== deps.targetId) return
+    if (!row || row.dataset.depth !== '0' || row.dataset.blockId !== deps.targetId) return false
     const onInteractive = Boolean(
       targetEl.closest(
-        '.tx, .mirror-title, .blk-tags, .atom, .marker, .fold, .left, .blk-alias, .blk-meta, button, a, input, select, textarea',
+        '.tx, .mirror-title, .blk-tags, .atom, [data-atom-id], .marker, .fold, .left, [data-fold-for], [data-fold-line-for], .blk-alias, .blk-meta, button, a, input, select, textarea',
       ),
     )
-    if (!mirrorTailMouseShouldLand({ rootRow: true, onInteractive })) return
+    if (!mirrorTailMouseShouldLand({ rootRow: true, onInteractive })) return false
+    let right = -Infinity
+    const addRight = (el: Element | null): void => {
+      if (!el) return
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 || r.height > 0) right = Math.max(right, r.right)
+    }
+    addRight(row.querySelector(':scope > .blk-flow > .mirror-title'))
+    addRight(row.querySelector(':scope > .blk-flow > .mirror-title-slot > .mirror-title'))
+    addRight(row.querySelector(':scope > .blk-flow > .blk-tags'))
+    addRight(row.querySelector(':scope > .blk-flow > .tx'))
+    if (Number.isFinite(right) && e.clientX <= right) return false
+    return !Number.isFinite(right) || e.clientX > right
+  }
+  const onDown = (e: MouseEvent): void => {
+    if (!blankRightAt(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    deps.dismissMenus?.()
+    focusTail()
+  }
+  // click 是独立事件：点在行容器空白上时，岛的单击落光标会抢走刚给尾格的焦点
+  const onClick = (e: MouseEvent): void => {
+    if (!blankRightAt(e)) return
     e.preventDefault()
     e.stopPropagation()
     deps.dismissMenus?.()
     focusTail()
   }
   deps.islandRoot.addEventListener('mousedown', onDown, true)
+  deps.islandRoot.addEventListener('click', onClick, true)
 
   /* 键盘 →：源根行正文末尾进入尾部。挂在岛根**冒泡**（岛编辑器之后）：
      标签导航先接管时行带 data-tag-nav，不抢；它退出标签列后 attr 清掉，落到尾部。
@@ -495,6 +527,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
         offStore?.()
         mo.disconnect()
         deps.islandRoot.removeEventListener('mousedown', onDown, true)
+        deps.islandRoot.removeEventListener('click', onClick, true)
         deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
         deps.islandRoot.removeEventListener('keydown', onKeyBubble)
         deps.onTailFocusChange?.(false)
@@ -508,6 +541,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     dispose: () => {
       offStore?.()
       deps.islandRoot.removeEventListener('mousedown', onDown, true)
+      deps.islandRoot.removeEventListener('click', onClick, true)
       deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
       deps.islandRoot.removeEventListener('keydown', onKeyBubble)
       deps.onTailFocusChange?.(false)
