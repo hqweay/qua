@@ -13,25 +13,25 @@ import { markCurrentShapeRows, markDocModeRows } from '../src/app/retrieval/menu
 const rows = (): Row[] => [
   { id: 'type-outline', label: '正文块', command: 'core.block/set-type', args: { type: 'outline' } },
   { id: 'type-code', label: '代码块', command: 'core.block/set-type', args: { type: 'core/code' } },
-  { id: 'style-p', label: '段落', command: 'core.block/set-style', args: { style: 'p' } },
-  { id: 'style-ul', label: '项目符号', command: 'core.block/set-style', args: { style: 'ul' } },
+  { id: 'style-p', label: '文本', command: 'core.block/set-style', args: { style: 'p' } },
+  { id: 'style-ul', label: '无序列表', command: 'core.block/set-style', args: { style: 'ul' } },
   { id: 'style-h', label: '标题', command: 'core.block/set-style', args: { style: 'h' } },
 ]
 
 const checked = (out: Row[]): string[] => out.filter((r) => r.hint?.startsWith('✓')).map((r) => r.label)
 const hintOf = (out: Row[], label: string): string | undefined => out.find((r) => r.label === label)?.hint
 
-test('正文块 ＋ 段落：两轴同时有勾；标题行预告派生级别', () => {
+test('正文块 ＋ 文本：两轴同时有勾；标题行预告派生级别', () => {
   const b = mkBlock('x', { props: { _style: 'p' } })
   const out = markCurrentShapeRows(rows(), b, 2)
-  assert.deepEqual(checked(out), ['正文块', '段落'])
+  assert.deepEqual(checked(out), ['正文块', '文本'])
   assert.equal(hintOf(out, '标题'), 'H2', '转换前就报会落到 H 几')
 })
 
-test('缺省大纲块：正文块 ＋ 项目符号（缺省 ul 也算当前）', () => {
+test('缺省大纲块：正文块 ＋ 无序列表（缺省 ul 也算当前）', () => {
   const b = mkBlock('x')
   const out = markCurrentShapeRows(rows(), b, 1)
-  assert.deepEqual(checked(out), ['正文块', '项目符号'])
+  assert.deepEqual(checked(out), ['正文块', '无序列表'])
   assert.equal(hintOf(out, '标题'), 'H1')
 })
 
@@ -77,6 +77,6 @@ test('文档模式行：不能开的块禁用＋原因，且不碰别的行', ()
   const out = markDocModeRows(docMenuRows, mkBlock('x', { props: { _style: 'p' } }))
   const row = out.find((r) => r.command === 'core.block/toggle-doc-mode')!
   assert.equal(row.disabled, true)
-  assert.equal(row.hint, '段落不能当文档根：先转为列表项')
+  assert.equal(row.hint, '文本不能当文档根：先改为列表')
   assert.equal(out.find((r) => r.id === 'other')!.label, '别的行')
 })

@@ -694,7 +694,7 @@ export const EN3 = {
   'ui.doc.badgeTip': 'This block opens as a document when focused; click its marker to open it',
   'ui.doc.menuOpen': 'Open as document',
   'ui.doc.menuClose': 'Back to outline',
-  'ui.doc.reasonParagraph': 'A paragraph cannot be a document root; turn it into a list item first',
+  'ui.doc.reasonParagraph': 'Text cannot be a document root; turn it into a list first',
   'ui.doc.reasonIdentity': 'Identity blocks cannot be document roots',
   'ui.doc.reasonBody': 'This block has no text rows to show as a document',
   'ui.doc.reasonView': 'Switch back to the outline view before opening document mode',
