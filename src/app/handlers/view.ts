@@ -22,6 +22,26 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.zoomTo(id, a.feed === true, a.restore === true ? 'saved' : undefined)
     return true
   },
+  'core.ref/open-selected': (a, app) => {
+    const hit = app.ed.tagNav.selectedTarget()
+    if (!hit) return false
+    const place = a.newTab === true ? 'tab' : 'center'
+    const target = hit.to && app.ed.store.find(hit.to) ? hit.to : undefined
+    if (target) {
+      app.ed.commitLeavingLine()
+      app.ed.tagNav.clear()
+      app.openBlock(target, place)
+      return true
+    }
+    if (hit.kind === 'atom' && hit.date) {
+      app.ed.commitLeavingLine()
+      app.ed.tagNav.clear()
+      app.openJournal(hit.date, place)
+      return true
+    }
+    // 悬空引用仍处于原子选中态：吞掉打开键，避免 Enter 拆块或 Space 敲入空格
+    return true
+  },
   'core.block/zoom-out': (_a, app) => {
     app.zoomOut()
     return true

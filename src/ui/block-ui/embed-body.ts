@@ -269,6 +269,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       onEnterTail: () => {
         tailHandle?.focus()
       },
+      onActivateEditor: () => {
+        if (island?.ed) deps.onFocus(island.ed)
+      },
       dismissMenus: deps.dismissMenus,
     })
   }

@@ -3595,7 +3595,7 @@ export class BlockEditor {
    * 不显式提交则修改时间停在上一处——六个入口（粘贴图片/引用/原子/聚焦/上下文展开与回退）
    * 走的是同一条边界，所以收成一处；`except` 供「点的是自己那一行」的调用方排除自己。
    */
-  private commitLeavingLine(except?: string): void {
+  commitLeavingLine(except?: string): void {
     const from = this.caretBlock() ?? this.editBase?.id ?? null
     if (from && from !== except) this.commitEdit(from)
   }
@@ -4811,6 +4811,30 @@ export class BlockEditor {
     return true
   }
 
+  /** 按 run id 删除行内原子（单笔 `'delete'` 撤销，光标落到原格位） */
+  deleteAtomById(blockId: string, runId: string): boolean {
+    const loc = locate(this.doc, blockId)
+    if (!loc || !canWriteText(loc.block)) return false
+    let cell = -1
+    let acc = 0
+    for (const r of loc.block.content) {
+      if (r.t === 'text') {
+        acc += r.v.length
+        continue
+      }
+      if (r.id === runId) {
+        cell = acc
+        break
+      }
+      acc += 1
+    }
+    if (cell < 0) return false
+    this.beginUndoEntry()
+    const next = removeRunById(loc.block.content, runId)
+    this.commitContent(blockId, next, 'delete', cell)
+    return true
+  }
+
   /**
    * **⌫ 落在零宽锚里时，删的是正文的最后一格，不是那个不可见站位件。**
    *
@@ -5644,6 +5668,7 @@ export class BlockEditor {
       blockIsForestRoot: forestRoot,
       // 光标落在命中高亮里（块菜单「转为引用」的准入，与 ⌥ 单击同一份判据）
       mentionHit: this.mentionHitAtCaret() !== null,
+      refNavSelected: this.tagNav.active && !this.bsel.hasBlockSelection() && !this.probe.isComposing,
       blockSelection: this.bsel.blockSel !== null,
       /**
        * **块选区的键盘上下文**：块选区在场**且**焦点在本编辑器的光标面上。

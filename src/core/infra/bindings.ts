@@ -63,6 +63,8 @@ export interface Binding {
 
 /* ------------------------------------------------------------ 绑定表 */
 
+export const REF_NAV_OPEN_COMMAND = 'core.ref/open-selected'
+
 export const BINDINGS: Binding[] = [
   /* ================= 键位（打字键不绑：未绑定 ⇒ 文本输入） ================= */
   { command: 'core.editor/split-block', kind: 'keymap', key: 'enter', when: 'editorTextFocus', layer: 'core' },
@@ -233,6 +235,16 @@ export const BINDINGS: Binding[] = [
   { command: 'core.reader/cancel-region', kind: 'keymap', key: 'escape', when: 'readerFace && readerRegion', layer: 'core' },
   // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）
   { command: 'core.reader/dock-book', kind: 'keymap', key: 'mod+shift+b', when: 'readerFace', layer: 'core' },
+
+  /* ================= 引用/标签原子选中 =================
+     仅在 `refNavSelected`（TagNav 持有单枚行内引用或块标签）为真时接管：
+     Enter / Space 当前打开目标，Ctrl+Enter / Ctrl+Space（Mac 含 Cmd+）新标签页打开。 */
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'enter', when: 'refNavSelected', layer: 'core' },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'space', when: 'refNavSelected', layer: 'core' },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'ctrl+enter', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'mod+enter', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'ctrl+space', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
+  { command: REF_NAV_OPEN_COMMAND, kind: 'keymap', key: 'mod+space', when: 'refNavSelected', layer: 'core', args: { newTab: true } },
 
   /* ================= 块菜单（悬停左侧拖动把手 / 圆点或右键） =================
      顶层只留「对这一块做什么」的骨架动作；同一件事的多种做法收进**子菜单**
@@ -679,8 +691,15 @@ function keymapBindings(): Binding[] {
   const extra: Binding[] = actions
     .filter((a) => !staticIds.has(a.id))
     // 额外动作也要带默认键：槽位这类库态规则没有静态行，默认键只能从 KeyAction 来。
-    // 用户覆盖仍由 `effectiveKey` 先查覆盖表，再回落到这里。
-    .map((a) => ({ command: a.command, args: a.args, kind: 'keymap', layer: 'user', when: '', ...(a.defaultKey ? { key: a.defaultKey } : {}) }))
+    // 用户覆盖仍由 `effectiveKey` 先查覆盖表，再回落到这里；自动化按键在原子引用选中态让位。
+    .map((a) => ({
+      command: a.command,
+      args: a.args,
+      kind: 'keymap',
+      layer: 'user',
+      when: a.command === 'core.automation/run' ? '!refNavSelected' : '',
+      ...(a.defaultKey ? { key: a.defaultKey } : {}),
+    }))
   return [...staticRows, ...extra]
 }
 
@@ -957,6 +976,12 @@ export function resolveKey(e: KeyboardEvent, ctx: CtxKeys, isMac: boolean): KeyR
     if (ok && !hit) hit = b
   }
   return { hit, attempts, id }
+}
+
+/** 当前按键在引用/标签原子选中态下是否解析为打开目标命令（单源，供事件层放行给 dispatch） */
+export function isRefNavOpenKey(e: KeyboardEvent, isMac: boolean): boolean {
+  if (e.isComposing) return false
+  return resolveKey(e, { editorTextFocus: true, refNavSelected: true }, isMac).hit?.command === REF_NAV_OPEN_COMMAND
 }
 
 /** 绑定表里出现过的全部键位（速查表用；用户覆盖生效后的样子） */

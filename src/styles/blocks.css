@@ -5115,6 +5115,19 @@
   pointer-events: none;
   animation: tag-selected-in var(--ui-dur-1) var(--ui-ease-out) both;
 }
+.atom[data-atom-selected='1'] {
+  position: relative;
+  text-decoration: none;
+}
+.atom[data-atom-selected='1']::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--ui-radius-md);
+  border: 2px solid var(--ui-accent);
+  pointer-events: none;
+  animation: tag-selected-in var(--ui-dur-1) var(--ui-ease-out) both;
+}
 @keyframes tag-selected-in {
   from {
     opacity: 0;
@@ -5148,6 +5161,9 @@
 @media (prefers-reduced-motion: reduce) {
   .tag-chip[data-tag-selected='1']::after,
   .tag-chip[data-tag-enter='1'] {
+    animation: tag-chip-fade var(--ui-dur-1) linear both;
+  }
+  .atom[data-atom-selected='1']::after {
     animation: tag-chip-fade var(--ui-dur-1) linear both;
   }
 }

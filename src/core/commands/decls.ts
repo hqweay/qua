@@ -112,6 +112,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.selection/extend-down', title: t('cmd.selection.extend-down'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), hidden: true },
   { name: 'core.selection/move-up', title: t('cmd.selection.move-up'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { dir: { type: 'number' } }, hidden: true },
   { name: 'core.selection/move-down', title: t('cmd.selection.move-down'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { dir: { type: 'number' } }, hidden: true },
+  { name: 'core.ref/open-selected', title: t('cmd.ref.open-selected'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { newTab: { type: 'boolean' } }, hidden: true },
 
   /* ---- 行内原子 ---- */
   { name: 'core.editor/insert-page-ref', title: t('cmd.editor.insert-page-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { pageId: { type: 'string' }, anchor: { type: 'string', description: 'display name for this occurrence (explicit user naming; omitted = follow the target name)' } }, keywords: ['ref', 'link', t('menu.kw.ref'), 'chip'] },

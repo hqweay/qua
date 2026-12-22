@@ -32,6 +32,8 @@ export interface MirrorTitleDeps {
   renameTarget: (hostId: string, targetId: string, nextLeaf: string) => boolean
   /** 标题末尾按 →（无标签或越过最后一枚标签）进入宿主尾部落点 */
   onEnterTail: () => void
+  /** 标签导航激活或派发打开键时把岛编辑器设为活动编辑器 */
+  onActivateEditor?: () => void
   /** 点入标题时收掉开着的一次性菜单 */
   dismissMenus?: () => void
 }
@@ -392,6 +394,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   const focusEnd = (keepTagNav = false): boolean => {
     if (!ensureAttached()) return false
     if (!keepTagNav) deps.getEditor()?.tagNav.clear()
+    else deps.onActivateEditor?.()
     titleWanted = true
     titleFocused = true
     title.focus({ preventScroll: true })
@@ -453,6 +456,11 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   title.addEventListener('keydown', (e) => {
     if (!e.isComposing && !composing) {
       const ed0 = deps.getEditor()
+      // 标签选中态的打开键放行冒泡至 dispatch.ts，复用同一套三表绑定与按 id 导航
+      if (ed0 && ed0.tagNav.current()?.blockId === deps.targetId && ed0.tagNav.isOpenKey(e)) {
+        deps.onActivateEditor?.()
+        return
+      }
       // dispatch.ts 在 capture 拦了原生撤销、依赖 bubble 派发；无未提交本地编辑时放行
       if (!ed0?.tagNav.active && isUndoKey(e, IS_MAC) && (title.textContent ?? '') === lastSyncedLeaf) {
         return
@@ -519,6 +527,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       if (isCaretAtEnd()) {
         e.preventDefault()
         if (ed && ed.tagNav.enterEdge(deps.targetId, 'first')) {
+          deps.onActivateEditor?.()
           hideBadge()
           syncVisualState()
         } else {

@@ -82,6 +82,7 @@ export const MSG = {
   'cmd.selection.extend-down': '向下扩展块选择',
   'cmd.selection.move-up': '向上选中相邻块',
   'cmd.selection.move-down': '向下选中相邻块',
+  'cmd.ref.open-selected': '打开选中的引用或标签',
   'cmd.editor.insert-page-ref': '插入行内引用',
   'cmd.editor.insert-date-ref': '插入日期引用',
   'cmd.editor.insert-text': '在光标处插入文本',
