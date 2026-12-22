@@ -40,6 +40,10 @@ export class TagNav {
   private state: TagNavState | null = null
   /** 刚失焦时暂存的选中态：鼠标点页签会先 blur 再 click，靠它带过那一下 */
   private remembered: TagNavState | null = null
+  /** 这次失焦是否来自指针手势（主动点走），用于阻止之后窗口激活复活旧选中 */
+  private rememberedHadPointer = false
+  /** 真实窗口失焦时暂存的选中态（只等窗口重新激活恢复，应用内点走不算） */
+  private windowStash: TagNavState | null = null
   private rememberCleanup: (() => void) | null = null
   private paintedRow: HTMLElement | null = null
   private paintedEl: HTMLElement | null = null
@@ -97,6 +101,8 @@ export class TagNav {
   /** 清掉失焦暂存快照（显式取消/焦点回正文/离开页签后不再拿旧选中恢复） */
   forgetRemembered(): void {
     this.remembered = null
+    this.rememberedHadPointer = false
+    this.windowStash = null
     this.rememberCleanup?.()
     this.rememberCleanup = null
   }
@@ -104,11 +110,23 @@ export class TagNav {
   private armRememberCleanup(): void {
     if (this.rememberCleanup) return
     const forget = (): void => this.forgetRemembered()
+    /**
+     * 点页签/侧栏导航会先 blur 再 click：导航在目标 click 里捕获这一屏的位置。
+     * 必须在冒泡阶段等目标 click 处理完再判（微任务/捕获阶段会抢在导航捕获前清掉暂存）。
+     * 主动点走没有导航捕获，click 冒泡结束即取消，不能留到窗口切回时复活。
+     */
+    const afterClick = (): void => {
+      if (this.state === null) this.forgetRemembered()
+      this.rememberCleanup?.()
+      this.rememberCleanup = null
+    }
     document.addEventListener('pointerdown', forget, true)
     document.addEventListener('keydown', forget, true)
+    document.addEventListener('click', afterClick)
     this.rememberCleanup = () => {
       document.removeEventListener('pointerdown', forget, true)
       document.removeEventListener('keydown', forget, true)
+      document.removeEventListener('click', afterClick)
     }
   }
 
@@ -116,9 +134,50 @@ export class TagNav {
   rememberAndClear(): void {
     if (this.state) {
       this.remembered = { ...this.state }
+      this.rememberedHadPointer = this.ed.pointerDownNow()
       this.armRememberCleanup()
     }
     this.clearLive()
+  }
+
+  /** 真实窗口失焦：暂存选中态；主动指针点走造成的失焦不进窗口暂存 */
+  stashForWindow(): void {
+    const snapshot = this.state ?? (this.rememberedHadPointer ? null : this.remembered)
+    if (snapshot) this.windowStash = { ...snapshot }
+  }
+
+  /** 窗口重新激活：校验目标与焦点归属后恢复视觉与键盘上下文；别的输入框持有焦点时不抢 */
+  restoreForWindow(): boolean {
+    const stash = this.windowStash
+    this.windowStash = null
+    const candidate = stash ?? (this.rememberedHadPointer ? null : this.remembered)
+    this.forgetRemembered()
+    if (!candidate) return false
+    if (!this.ed.container.isConnected || this.ed.mirrorSel !== null) {
+      this.clearLive()
+      return false
+    }
+    if (!this.canRestore(candidate)) {
+      this.clearLive()
+      return false
+    }
+    const active = document.activeElement as HTMLElement | null
+    const ownEditable = active !== null && active.isContentEditable === true && this.ed.container.contains(active)
+    const allowed =
+      active === null ||
+      active === document.body ||
+      active === document.documentElement ||
+      active === this.ed.container ||
+      ownEditable
+    if (!allowed) {
+      this.clearLive()
+      return false
+    }
+    // 焦点已回到本编辑面（容器或镜像标题等）就不抢；回到 body/html 时补一次聚焦再画选中
+    if (!ownEditable && active !== this.ed.container) this.ed.focusSelf({ preventScroll: true })
+    this.state = { ...candidate }
+    this.paint()
+    return this.state !== null
   }
 
   /** 当前选中项的打开目标（供 `core.ref/open-selected` 与外部代理复用；无选中 ⇒ null） */

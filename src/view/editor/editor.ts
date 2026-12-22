@@ -1845,6 +1845,11 @@ export class BlockEditor {
     this.reloader.arm()
   }
 
+  /** 当前是否处于指针按下手势中（失焦暂存用它区分主动点走与窗口失焦） */
+  pointerDownNow(): boolean {
+    return this.reloader.pointerDownNow()
+  }
+
   setPointerDown(down: boolean): void {
     /**
      * 抬起后补做被推迟的装载/重排。
@@ -5505,6 +5510,8 @@ export class BlockEditor {
       syncSel: () => this.syncSel(),
       tagNavKey: (e) => this.tagNav.handleKey(e),
       clearTagNav: (remember) => (remember ? this.tagNav.rememberAndClear() : this.tagNav.clear()),
+      stashTagNavForWindow: () => this.tagNav.stashForWindow(),
+      restoreTagNavForWindow: () => this.tagNav.restoreForWindow(),
       forgetTagNavRemembered: () => this.tagNav.forgetRemembered(),
       clearMirrorSelection: (remember) => this.clearMirrorSelection(remember),
       forgetMirrorRemembers: () => this.forgetMirrorRemembers(),

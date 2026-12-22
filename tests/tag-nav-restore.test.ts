@@ -57,13 +57,13 @@ test('TagNav 失焦暂存与显式取消：blur 可暂存，Esc/输入/点按/�
   )
   assert.match(
     tagNav,
-    /rememberAndClear\(\): void \{\s*\n\s*if \(this\.state\) \{\s*\n\s*this\.remembered = \{ \.\.\.this\.state \}\s*\n\s*this\.armRememberCleanup\(\)/,
-    '失焦暂存当前选中再收视觉',
+    /rememberAndClear\(\): void \{\s*\n\s*if \(this\.state\) \{\s*\n\s*this\.remembered = \{ \.\.\.this\.state \}[\s\S]*?this\.rememberedHadPointer = this\.ed\.pointerDownNow\(\)[\s\S]*?this\.armRememberCleanup\(\)/,
+    '失焦暂存当前选中并记下是否指针手势',
   )
   assert.match(
     tagNav,
-    /document\.addEventListener\('pointerdown', forget, true\)\s*\n\s*document\.addEventListener\('keydown', forget, true\)/,
-    '全局指针/键盘按下清掉旧暂存（不抢其他控件）',
+    /document\.addEventListener\('pointerdown', forget, true\)\s*\n\s*document\.addEventListener\('keydown', forget, true\)\s*\n\s*document\.addEventListener\('click', afterClick\)/,
+    '全局指针/键盘按下清旧暂存；click 清理在冒泡阶段等导航捕获完再判',
   )
   assert.match(editorEvents, /on\(c, 'focusout'[\s\S]*?br\.clearTagNav\(true\)/, 'focusout 暂存而非硬清')
   assert.match(
@@ -72,6 +72,29 @@ test('TagNav 失焦暂存与显式取消：blur 可暂存，Esc/输入/点按/�
     '焦点回正文清掉暂存',
   )
   assert.match(editorEvents, /on\(c, 'mousedown'[\s\S]*?br\.clearTagNav\(\)/, '点按是显式取消')
+})
+
+test('真实窗口失焦→激活恢复 TagNav：只认 window 自身事件，指针点走/其他输入框不复活', () => {
+  assert.match(tagNav, /stashForWindow\(\): void \{[\s\S]*?const snapshot = this\.state \?\? \(this\.rememberedHadPointer \? null : this\.remembered\)/, '窗口失焦只暂存非指针手势的选中')
+  assert.match(
+    tagNav,
+    /restoreForWindow\(\): boolean \{[\s\S]*?this\.windowStash = null[\s\S]*?const ownEditable = active !== null && active\.isContentEditable === true && this\.ed\.container\.contains\(active\)[\s\S]*?if \(!allowed\) \{\s*\n\s*this\.clearLive\(\)\s*\n\s*return false/,
+    '窗口激活先校验目标与焦点归属；其他输入框持有焦点时不抢',
+  )
+  assert.match(tagNav, /this\.ed\.mirrorSel !== null/, '镜像蓝框在场时不恢复 TagNav')
+  assert.match(editor, /pointerDownNow\(\): boolean \{\s*\n\s*return this\.reloader\.pointerDownNow\(\)/, '编辑器暴露指针按下判据')
+  assert.match(
+    editorEvents,
+    /const onWindow = \(type: 'blur' \| 'focus', fn: \(\) => void\): void => \{\s*\n\s*const listener = \(e: Event\): void => \{\s*\n\s*if \(e\.target === window\) fn\(\)/,
+    'window blur/focus 只认 target===window（不截页内元素失焦）',
+  )
+  assert.match(editorEvents, /onWindow\('blur', \(\) => \{\s*\n\s*br\.stashMirrorForWindow\(\)\s*\n\s*br\.stashTagNavForWindow\(\)/, '窗口失焦同时暂存镜像蓝框与 TagNav')
+  assert.match(editorEvents, /onWindow\('focus', \(\) => \{\s*\n\s*br\.restoreMirrorForWindow\(\)\s*\n\s*br\.restoreTagNavForWindow\(\)/, '窗口激活同时恢复镜像蓝框与 TagNav')
+  assert.match(
+    editor,
+    /stashTagNavForWindow: \(\) => this\.tagNav\.stashForWindow\(\),\s*\n\s*restoreTagNavForWindow: \(\) => this\.tagNav\.restoreForWindow\(\),/,
+    '编辑器桥接窗口暂存/恢复',
+  )
 })
 
 test('TagNav 按块/run/tag 身份校验：同块多项与重复引用不串、删除/改动不恢复假选中', () => {
