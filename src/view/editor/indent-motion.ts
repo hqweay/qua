@@ -2,13 +2,16 @@
  * **缩进/反缩进的局部视觉反馈**：布局、选区、光标由命令同步落地，这里只在**受影响行**
  * 上用一段 transform 位移补视觉过渡（不参与布局、不延迟命令）。
  *
- * 为什么不用 FLIP 量整页：缩进只影响被搬块及其子树的行；只量这一批行的视口横坐标，
- * 不扫整棵树/整屏行。连续按 Tab 时先读含在播动画的当前视觉位、再取消旧动画，下一段
- * 从当前视觉位接着走（不会跳回旧落点）；prefers-reduced-motion 直接跳过并收掉旧动画。
+ * 缩进通过 `.blk` 的 `padding-left` 表达，`.blk` 自身左缘不动，所以视觉横坐标必须读
+ * `getBoundingClientRect().left + paddingLeft`（同时包含在播 transform 与布局缩进，
+ * 也能跨越 `reconcileRows` 的行节点替换）。只量调用方传入的「被搬块＋子树」，
+ * 不扫整棵树/整屏行；prefers-reduced-motion 直接收掉旧动画并跳过测量与新动画。
  */
 import type { BlockEditor } from './editor.ts'
 
 const INDENT_MOTION_ID = 'qua-indent'
+/** 缩进横移独立取 260ms，不拉长全局 --ui-dur-2（200ms，服务浮层/抽屉） */
+const INDENT_MOTION_DURATION_MS = 260
 
 export interface IndentMotion {
   /** 结构写与渲染完成后调用：从捕获的旧视觉位滑到新布局位 */
@@ -23,24 +26,21 @@ interface RowStart {
   x: number
 }
 
-function parseTime(v: string): number {
-  const m = /^\s*([\d.]+)(ms|s)\s*$/.exec(v)
-  if (!m) return NaN
-  return m[2] === 's' ? Number(m[1]) * 1000 : Number(m[1])
-}
-
 function prefersReducedMotion(): boolean {
   return typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function motionTokens(): { duration: number; easing: string } | null {
+function motionEasing(): string {
   const root = globalThis.document?.documentElement
-  if (!root) return null
-  const cs = globalThis.getComputedStyle(root)
-  const duration = parseTime(cs.getPropertyValue('--ui-dur-2'))
-  const easing = cs.getPropertyValue('--ui-ease-out').trim() || 'ease-out'
-  if (!Number.isFinite(duration) || duration <= 0) return null
-  return { duration, easing }
+  if (!root || typeof globalThis.getComputedStyle !== 'function') return 'ease-out'
+  return globalThis.getComputedStyle(root).getPropertyValue('--ui-ease-out').trim() || 'ease-out'
+}
+
+function paddingLeftPx(el: HTMLElement): number {
+  if (typeof globalThis.getComputedStyle !== 'function') return 0
+  const raw = globalThis.getComputedStyle(el).paddingLeft
+  const n = Number.parseFloat(raw)
+  return Number.isFinite(n) ? n : 0
 }
 
 function ownAnimations(el: HTMLElement): Animation[] {
@@ -57,37 +57,53 @@ function cancelOwn(el: HTMLElement): void {
  * `ids` 应由调用方只给「被搬块 ＋ 子树」；这里不查整屏/整树。
  */
 export function captureIndentMotion(ed: BlockEditor, ids: readonly string[]): IndentMotion {
+  const uniqueIds = [...new Set(ids)]
+  if (uniqueIds.length === 0 || !globalThis.document?.documentElement) {
+    return { finish() {}, abort() {} }
+  }
+  if (prefersReducedMotion()) {
+    for (const id of uniqueIds) {
+      const el = ed.blockEl(id)
+      if (el) cancelOwn(el)
+    }
+    return { finish() {}, abort() {} }
+  }
   const rows: RowStart[] = []
-  for (const id of new Set(ids)) {
+  for (const id of uniqueIds) {
     const el = ed.blockEl(id)
     if (!el) continue
     const rect = el.getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0) continue
-    rows.push({ id, el, x: rect.left })
+    rows.push({ id, el, x: rect.left + paddingLeftPx(el) })
   }
-  // 先读视觉位（含在播 transform）再取消，保证连续 Tab 从眼前位置续上
+  // 先读全部视觉位（含在播 transform）再取消，保证连续按键无跳变续上且不交替读写布局
   for (const row of rows) cancelOwn(row.el)
-  if (rows.length === 0 || prefersReducedMotion()) {
+  if (rows.length === 0) {
     return { finish() {}, abort() {} }
   }
-  const tokens = motionTokens()
-  if (!tokens) return { finish() {}, abort() {} }
+  const easing = motionEasing()
   let finished = false
   return {
     finish() {
       if (finished) return
       finished = true
+      const movers: { el: HTMLElement; dx: number }[] = []
+      const seenEls = new Set<HTMLElement>()
       for (const row of rows) {
         const el = ed.blockEl(row.id)
-        if (!el) continue
+        if (!el || seenEls.has(el)) continue
+        seenEls.add(el)
         cancelOwn(el)
         const rect = el.getBoundingClientRect()
         if (rect.width === 0 && rect.height === 0) continue
-        const dx = row.x - rect.left
+        const dx = row.x - (rect.left + paddingLeftPx(el))
         if (Math.abs(dx) < 0.5) continue
+        movers.push({ el, dx })
+      }
+      for (const { el, dx } of movers) {
         const anim = el.animate(
           [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
-          { duration: tokens.duration, easing: tokens.easing },
+          { duration: INDENT_MOTION_DURATION_MS, easing },
         )
         anim.id = INDENT_MOTION_ID
       }
@@ -98,4 +114,4 @@ export function captureIndentMotion(ed: BlockEditor, ids: readonly string[]): In
   }
 }
 
-export { INDENT_MOTION_ID }
+export { INDENT_MOTION_DURATION_MS, INDENT_MOTION_ID }
