@@ -933,10 +933,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     void e // 按键命中追踪在 dispatch 层，这里只需要"松手后同步"
     br.onChange()
   })
+  /**
+   * 只认发在 window 本身的失焦/回归（真实窗口切换）；不能带 capture，否则会截到
+   * 页内元素（页签/按钮）的 blur/focus，把正在暂存的镜像框选提前清掉。
+   */
   const onWindow = (type: 'blur' | 'focus', fn: () => void): void => {
-    const listener = (): void => fn()
-    window.addEventListener(type, listener, { capture: true })
-    off.push(() => window.removeEventListener(type, listener, { capture: true }))
+    const listener = (e: Event): void => {
+      if (e.target === window) fn()
+    }
+    window.addEventListener(type, listener)
+    off.push(() => window.removeEventListener(type, listener))
   }
   onWindow('blur', () => br.stashMirrorForWindow())
   onWindow('focus', () => br.restoreMirrorForWindow())

@@ -66,7 +66,11 @@ test('TagNav 失焦暂存与显式取消：blur 可暂存，Esc/输入/点按/�
     '全局指针/键盘按下清掉旧暂存（不抢其他控件）',
   )
   assert.match(editorEvents, /on\(c, 'focusout'[\s\S]*?br\.clearTagNav\(true\)/, 'focusout 暂存而非硬清')
-  assert.match(editorEvents, /on\(c, 'focus', \(\) => \{\s*\n\s*br\.forgetMirrorRemembers\(\)\s*\n\s*br\.forgetTagNavRemembered\(\)/, '焦点回正文清掉暂存')
+  assert.match(
+    editorEvents,
+    /on\(c, 'focus', \(\) => \{[\s\S]*?br\.forgetMirrorRemembers\(\)\s*\n\s*br\.forgetTagNavRemembered\(\)/,
+    '焦点回正文清掉暂存',
+  )
   assert.match(editorEvents, /on\(c, 'mousedown'[\s\S]*?br\.clearTagNav\(\)/, '点按是显式取消')
 })
 
