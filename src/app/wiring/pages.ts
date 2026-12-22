@@ -1295,7 +1295,7 @@ export function setupPages(deps: PagesDeps) {
       const mainEd = deps.getMainEd()
       const target = firstEditableRoot(mainEd.doc.roots.find((b) => b.id === journalId(date)))
       mainEd.focusSelf()
-      if (target) mainEd.focusAt(target.id, 0)
+      if (target) mainEd.placeCaretAndFocus(target.id, 0)
       if (!mainEd.caretInWritableTx()) mainEd.focusFirstWritable()
     },
     loadPage: (roots, shells) => {

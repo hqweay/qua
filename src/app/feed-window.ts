@@ -24,7 +24,7 @@ import {
   type JournalFeedEntry,
   type ShellCol,
 } from '../core/index.ts'
-import { visibleRowHeight } from '../view/editor/block-dom.ts'
+import { SHELL_SECTION_HEIGHT, visibleRowHeight } from '../view/editor/block-dom.ts'
 
 export interface FeedGeometry {
   /** 滚动容器可见高度（px） */
@@ -61,8 +61,6 @@ const DEFAULT_WIDTH = 720
 const SECTION_GAP = 40
 const ROOT_TITLE_GAP = 16
 const WRAP_LINE_H = 24
-/** 空天段（只读日期头 ＋ 落笔位）的估算高度；只参与窗口裁剪，不影响真实几何 */
-const SHELL_SECTION_HEIGHT = 96
 
 /** 目录 → 窗口候选：先剔未来，再按日期降序；`limit` 截最近 N 条（复盘固定天数用）。 */
 export function feedEntriesOf(

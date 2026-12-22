@@ -48,8 +48,6 @@ export const STATE_SUBJECT = {
   journalDateFormat: 'device',
   calendar: 'device',
   feedLayout: 'device',
-  virtualize: 'device',
-  radius: 'device',
   badgeOpen: 'device',
   debugOverlay: 'device',
   updatesAuto: 'device',

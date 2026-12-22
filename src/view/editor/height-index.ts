@@ -71,6 +71,41 @@ export class RowHeightIndex {
   }
 
   /**
+   * **末尾追加一批行高**（日记流下滚追加只加在行集合末尾）。
+   *
+   * 新 Fenwick 节点的区间会跨过旧尾，不能只把新值塞进 `tree[new]`：先把新节点
+   * 区间里的旧值贡献补上，再按标准点更新把每个新值加到它的祖先。代价 O(k log N)，
+   * 不在追加时重建整棵树。
+   */
+  append(heights: readonly number[]): void {
+    if (heights.length === 0) return
+    const n = this.values.length
+    const extra = heights.map((h) => (Number.isFinite(h) && h > 0 ? h : 0))
+    this.values.push(...extra)
+    const m = this.values.length
+    while (this.tree.length <= m) this.tree.push(0)
+    const oldPrefix = (count: number): number => {
+      let i = Math.min(n, Math.max(0, Math.trunc(count)))
+      let s = 0
+      while (i > 0) {
+        s += this.tree[i]!
+        i -= i & -i
+      }
+      return s
+    }
+    for (let p = n + 1; p <= m; p++) {
+      const low = p & -p
+      const start = p - low + 1
+      this.tree[p] = n >= start ? oldPrefix(n) - oldPrefix(start - 1) : 0
+    }
+    for (let k = 0; k < extra.length; k++) {
+      const v = extra[k]!
+      if (v === 0) continue
+      for (let j = n + 1 + k; j <= m; j += j & -j) this.tree[j]! += v
+    }
+  }
+
+  /**
    * **高度坐标 `offset` 落在第几行**（0-based）。
    *
    * 口径：[0, h0) ⇒ 0，[h0, h0+h1) ⇒ 1；`offset` 超出总高 ⇒ 最后一行。

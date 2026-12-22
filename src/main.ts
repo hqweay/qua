@@ -7126,12 +7126,8 @@ const app: App = {
     replaceWorkspace: (next) => swapWorkspace(next, true),
     prefs: () => prefs(),
     setVirtualize: (on, radius) => {
-      // 虚拟化档位是**设备状态**：下次冷启动按它恢复（`applyChrome` 之后的启动段读它）
-      prefs().virtualize = on
-      prefs().radius = radius
       mainEd.setVirtualize(on, radius)
     },
-    scheduleDeviceSave,
     scheduleBadge,
     toast: (text, kind) => app.toast(text, kind),
     probeComposing: () => {
@@ -8728,7 +8724,6 @@ renderDocks()
 }
 syncCrumbs()
 chrome.renderEmptyHint(activeBlock().children)
-if (prefs().virtualize) mainEd.setVirtualize(true, prefs().radius)
 applyDebugOverlay()
 if (prefs().debugOverlay && prefs().badgeOpen) badge.toggle(true)
 badge.update()

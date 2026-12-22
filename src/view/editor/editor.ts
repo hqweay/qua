@@ -291,9 +291,6 @@ export type Run = <R>(
   },
 ) => R
 
-/** 滚动联动换窗的提前量（行）：贴着窗口边这几行以内就换，免得看到占位区 */
-const WINDOW_SLACK = 4
-
 /**
  * 引用角标的**全库口径只有这一份来源与缓存**（2026-11-25 实测：正文 16／窗口 12）。
  *
@@ -1078,7 +1075,8 @@ export class BlockEditor {
   }
   /** 上一次被选中底色标记的行内原子（选区收起时逐个摘标记） */
   private selAtomEls = new Set<HTMLElement>()
-  virtualize = false
+  /** 引擎默认窗口化；仅诊断/对照可经 dev hook 临时关掉（不落盘） */
+  virtualize = true
   radius = 12
   /** 这一屏已挂载的块 id（真字段在渲染协作对象里；装配层诊断与徽标读 size） */
   get mounted(): Set<string> {
@@ -1406,7 +1404,7 @@ export class BlockEditor {
     this.container.setAttribute('spellcheck', 'false')
     const offEvents = this.bind()
     const offScroll = this.bindScrollSync()
-    const offResize = this.bindWidthChange()
+    const offResize = this.bindViewportResize()
     this.unbind = () => {
       offEvents()
       offScroll()
@@ -1415,7 +1413,7 @@ export class BlockEditor {
     this.annoHover = new AnnoHover({
       container: this.container,
       spans: () => this.annoSpans,
-      quiet: () => this.deferWhileComposing() || this.reloader.pointerDownNow(),
+      quiet: () => this.composingNow() || this.reloader.pointerDownNow(),
       textOf: (blockId, annoId) => this.annoNoteText(blockId, annoId),
       onHot: (hit) => this.paintAnnoHot(hit),
     })
@@ -1437,6 +1435,7 @@ export class BlockEditor {
     this.reloader.dispose()
     this.annoHover.dispose()
     this.render.disposeAnnoPaint()
+    this.render.disposeMountObserver()
   }
 
   /**
@@ -1638,7 +1637,10 @@ export class BlockEditor {
     this.applyFreshRoots()
     // 焦点只算**本视图自己的**（里层编辑器是独立编辑岛，不是「我在编辑」）
     const focused = restoreSelection && this.ownFocus()
+    const area = this.blankArea
+    const scrollTop = area.scrollTop
     this.renderAll()
+    if (area.scrollTop !== scrollTop) area.scrollTop = scrollTop
     if (focused) this.restoreSel()
   }
 
@@ -1883,9 +1885,14 @@ export class BlockEditor {
    * 口径仍然只有这一份，放宽只是让协作对象走同一个门。
    */
   deferWhileComposing(): boolean {
-    if (!this.probe.isComposing && !inputSession.isComposing) return false
+    if (!this.composingNow()) return false
     this.reloader.touch()
     return true
+  }
+
+  /** 只读判据：此刻是不是输入法组合期（不记欠账、不通知 reloader） */
+  composingNow(): boolean {
+    return this.probe.isComposing || inputSession.isComposing
   }
 
   /* ------------------------------------------------------------ 渲染 */
@@ -2049,7 +2056,7 @@ export class BlockEditor {
        * 这里不用 `renderAll` 自己的守卫：它守卫后直接返回，欠账会被静默丢掉，
        * 焦点回来后的「编辑中不藏行」就永远不生效。
        */
-      if (this.deferWhileComposing()) {
+      if (this.composingNow()) {
         this.scheduleRowFilterRepaint()
         return
       }
@@ -2223,6 +2230,21 @@ export class BlockEditor {
     this.tagNav.repaint()
   }
 
+  /** 重建窗口但保住视口滚动位与焦点/选区：换窗、追加带上跨块引用的天、宽度落定共用这一条 */
+  refreshWindow(anchor?: string): void {
+    if (this.deferWhileComposing()) return
+    const scrollTop = this.blankArea.scrollTop
+    const focused = this.container.contains(document.activeElement)
+    const sel = this.sel
+    this.applyWindow(anchor)
+    this.blankArea.scrollTop = scrollTop
+    if (focused && sel && this.render.mounted.has(sel.aBlock)) {
+      this.sel = sel
+      this.restoreSel()
+      this.blankArea.scrollTop = scrollTop
+    }
+  }
+
   /** rAF 节流位：同一帧里的多次 scroll 只换一次窗 */
   private windowSyncQueued = false
 
@@ -2249,34 +2271,36 @@ export class BlockEditor {
   }
 
   /**
-   * **可用宽度变了 ⇒ 实测行高作废**。
+   * **内容区尺寸变化**：宽度变了才作废行高（折行数随宽度变），但等拖动停下来
+   * 再重算一次——按像素重算会每帧 O(N) 重建高度索引并重建窗口 DOM。
+   * 高度变化不改行高，只确认窗口还盖得住新视口（更高时多挂几行）。
    *
-   * 为什么只有宽度算数：正文是 `pre-wrap`，一条长块折成几行由**宽度**决定；
-   * 而高度方向的变化（窗口拉高只是露出更多行）不改任何一行的折行位置。
-   * 拿宽度做判据，竖直拉伸就不会白抖一次占位。
-   *
-   * ⚠️ 判据必须是**内容区宽度**（`clientWidth`），不是 `window.innerWidth`：
-   *    槽开合、右槽拖宽都会改正文可用宽度，而窗口尺寸一点没变——那正是最容易漏的一种。
-   *    `ResizeObserver` 比 `window.resize` 覆盖得全（槽宽变化不发 resize 事件）。
+   * 判据必须是内容区 `clientWidth`／`clientHeight`，不是 `window.innerWidth`：
+   * 槽开合、右槽拖宽不发窗口 resize 事件。
    */
-  private bindWidthChange(): () => void {
+  private bindViewportResize(): () => void {
     if (typeof ResizeObserver === 'undefined') return () => {}
-    let last = this.blankArea.clientWidth
+    const area = this.blankArea
+    let lastW = area.clientWidth
+    let lastH = area.clientHeight
     const ro = new ResizeObserver(() => {
-      const w = this.blankArea.clientWidth
-      if (w === last) return
-      last = w
-      // 只在虚拟化档有意义：关档时每行都在 DOM 里，没有占位要用这些数
-      if (!this.virtualize) return
-      this.render.invalidateHeights(w)
-      /**
-       * 作废之后要重排一次：头尾占位是按旧宽度算的，现在要按新宽度重算。
-       * 用 `applyWindow` 而不是 `renderAll`——后者会重装整屏（丢选区与滚动位）。
-       */
-      this.applyWindow(this.sel?.aBlock)
+      const w = area.clientWidth
+      const h = area.clientHeight
+      if (w !== lastW) {
+        lastW = w
+        lastH = h
+        this.render.noteViewportWidth(w)
+        return
+      }
+      if (h === lastH) return
+      lastH = h
+      this.render.noteViewportHeight()
     })
-    ro.observe(this.blankArea)
-    return () => ro.disconnect()
+    ro.observe(area)
+    return () => {
+      ro.disconnect()
+      this.render.cancelLayout()
+    }
   }
 
   private syncWindowOnScroll(): void {
@@ -2289,25 +2313,15 @@ export class BlockEditor {
      *    （`checks/probe-ime-attrib.mjs` 的场景 4 量过）。滚到的地方先留占位，
      *    组合结束后的下一次滚动再补。
      */
-    if (this.deferWhileComposing()) return
+    if (this.composingNow()) return
     const anchor = this.render.topRowId()
     if (anchor === null) return
-    if (!this.render.needsRecenter(anchor, WINDOW_SLACK)) return
-    const scrollTop = this.blankArea.scrollTop
-    const focused = this.container.contains(document.activeElement)
-    const sel = this.sel
-    this.applyWindow(anchor)
-    this.blankArea.scrollTop = scrollTop
+    if (!this.render.needsRecenter(anchor)) return
     /**
      * 焦点只在**光标那一行仍挂着**时还回去：滚走了就不该把焦点按回一个不在窗口里的行
      * （`restoreSel` 会去滚它，等于和用户抢滚动）。模型选区 `this.sel` 不动，⌘A／命令仍按模型走。
      */
-    if (focused && sel && this.render.mounted.has(sel.aBlock)) {
-      this.sel = sel
-      this.restoreSel()
-      // `restoreSel` 可能把光标滚进视口；用户正在滚，保持他原来的位置
-      this.blankArea.scrollTop = scrollTop
-    }
+    this.refreshWindow(anchor)
     } finally {
       this.perfProbe.scrollSyncMs += performance.now() - t0
     }
@@ -2475,9 +2489,19 @@ export class BlockEditor {
    * 一致，布局差异全部由 CSS（`#editor[data-layout]`）承担，不需要重渲染。
    */
   setLayout(mode: SecLayout): void {
+    const prev = this._layout
     this._layout = mode
     this.container.dataset.layout = mode
     this.applySecCols()
+    if (prev === mode || !this.store) return
+    if (!this.virtualize || (prev !== 'column' && mode !== 'column')) return
+    // 窗口化只作用于单列：切进/切出 column 时 DOM 的挂载范围会变，必须重排一次
+    this.render.cancelLayout()
+    this.render.invalidateHeights()
+    const area = this.blankArea
+    const top = area.scrollTop
+    this.renderAll()
+    if (area.scrollTop !== top) area.scrollTop = top
   }
 
   /** grid 的列数由段数推导（`--sec-cols` 供 CSS 的 `repeat()`）；其余 layout 无意义，清掉 */
@@ -2740,6 +2764,9 @@ export class BlockEditor {
     const el = n?.nodeType === Node.ELEMENT_NODE ? (n as HTMLElement) : n?.parentElement
     const tx = el?.closest<HTMLElement>('.tx')
     if (!tx || tx.closest('[data-readonly]')) return false
+    // 行内原子是 contenteditable=false 的独立格：选区落在它的括号/显示名里不是正文插入点，
+    // 必须让 reclaimCaret 按模型选区收回，否则后续输入会被吞进不可写子树。
+    if (el?.closest('.atom')) return false
     // 只认**这台编辑器自己的**行：里层编辑岛的 `.tx` 也在外层容器里，不能算外层的插入点。
     const ownIsland = this.container.closest(`[${EDIT_ISLAND_ATTR}]`)
     if ((tx.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null) !== ownIsland) return false
@@ -3038,7 +3065,7 @@ export class BlockEditor {
    * `placeCaret` 找不到 `.tx` 会静默落空 —— 焦点与选区停在旧块，用户读作失焦。
    */
   private ensureCaretRowVisible(id: string): void {
-    if (!this.blockEl(id) && this.virtualize) this.applyWindow(id)
+    if (!this.blockEl(id) && this.virtualize && this.rowPosition(id) !== undefined) this.applyWindow(id)
     const el = this.blockEl(id)
     if (!el) return
     const area = this.blankArea.getBoundingClientRect()
@@ -3057,6 +3084,7 @@ export class BlockEditor {
    * 语义分开——写光标不碰选区，跳过去才结束它。
    */
   focusAt(id: string, offset = 0): void {
+    this.ensureCaretRowVisible(id)
     this.bsel.clearBlockSelection()
     this.placeCaret(id, offset)
   }
@@ -4322,7 +4350,13 @@ export class BlockEditor {
     const tx = this.txEl(id)
     if (!el || !tx) return false
     if (isDividerBlock(block)) return (el.dataset.dividerEmpty === '1') !== isEmptyContent(block.content)
-    return !isEmptyContent(block.content) && tx.dataset.ph !== undefined && tx.dataset.phReadonly === undefined
+    if (!isEmptyContent(block.content)) {
+      if (tx.dataset.ph !== undefined && tx.dataset.phReadonly === undefined) return true
+      // 空块上静默的块标（普通可写行）在组合提交里被写成有字后也要恢复常驻：
+      // 组合期不重渲染，`contentShapeStale` 是这一格唯一的补画信号
+      if (el.dataset.markerQuiet === '1') return true
+    }
+    return false
   }
 
   /** 本编辑器自己已挂载的行元素（O(1) 行表；不落到 DOM 定向扫描） */
@@ -5416,13 +5450,17 @@ export class BlockEditor {
   /* ------------------------------------------------------- 虚拟化 */
 
   setVirtualize(on: boolean, radius = this.radius): void {
+    const wasVirtualize = this.virtualize
     this.virtualize = on
     this.radius = radius
     /**
      * 换档时作废实测高：关档期间不记账（全挂载不用占位），表里留着的是**上一次开档时**
      * 那个宽度下的数——不一定是现在的宽度。作废后第一窗重新量一遍，代价是一次布局读。
      */
+    this.render.cancelLayout()
     this.render.invalidateHeights()
+    // 从全挂载切进虚拟化：旧 DOM 里已经挂了全部段的挂载区，先把它们的高度带进新档。
+    if (on && !wasVirtualize) this.render.captureMountedSectionMounts()
     this.renderAll()
     this.events.change?.('load')
   }
@@ -5668,7 +5706,22 @@ export class BlockEditor {
          * 用户如果组合完就不再动，正文会**一直停在旧形状**（改了属性看不到、别的视图的改动
          * 也不显示）。所以「结束」这件事必须自己把账清掉。
          */
-        if (was && !this.probe.isComposing) this.armFlush()
+        if (was && !this.probe.isComposing) {
+          this.armFlush()
+          /**
+           * 组合期被跳过的**非 DOM 欠账**在这里补：备注画层的 rAF 与滚动换窗
+           * 只问 `composingNow()`（不记 reloader 欠账），否则每次中文提交都会
+           * 被 `deferWhileComposing` 顺手记一笔整屏 reload，200ms 后重画全屏。
+           * 换窗排到下一帧：此刻还在 `compositionend` 处理中，立刻换窗会把
+           * 正在收尾的承载行换掉。
+           */
+          this.scheduleAnnoPaint()
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+              if (!this.composingNow()) this.syncWindowOnScroll()
+            })
+          }
+        }
       },
       blockContent: (id) => locate(this.doc, id)?.block.content ?? [],
       restoreBlockContent: (id, content) => {

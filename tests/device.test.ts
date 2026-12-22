@@ -36,8 +36,6 @@ const store = (key: string) => createDeviceStore(createLocalStorageAdapter(key))
 /** 默认值逐格比（`normalizePrefs` 会带上 `railOpen: undefined`，整对象 deepEqual 会差一个键） */
 function assertDefaults(p: Prefs): void {
   assert.equal(p.theme, 'system')
-  assert.equal(p.virtualize, false)
-  assert.equal(p.radius, 12)
   assert.equal(p.readerFontScale, 1, '阅读字号缺省为标准档')
   assert.equal(p.badgeOpen, false)
   assert.equal(p.enterStyle, 'roam', 'Enter 拆块默认 Roam 风格')
@@ -288,8 +286,6 @@ test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async (
     prefs: {
       ...DEFAULT_PREFS,
       theme: 'dark',
-      virtualize: true,
-      radius: 28,
       dock: {
         left: {
           open: false,
@@ -307,8 +303,6 @@ test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async (
 
   const loaded = await s.load()
   assert.equal(loaded.prefs.theme, 'dark')
-  assert.equal(loaded.prefs.virtualize, true)
-  assert.equal(loaded.prefs.radius, 28)
   assert.deepEqual(loaded.prefs.dock.left.tabs[0]?.cards, [
     { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'b1' }, { kind: 'block', block: 'b2' },
@@ -347,7 +341,6 @@ test('device: 缺字段只补默认（与库无关：旧字节里没有的键不
   const loaded = await store(key).load()
   assert.equal(loaded.prefs.theme, 'light')
   assert.deepEqual(loaded.prefs.dock, DEFAULT_PREFS.dock)
-  assert.equal(loaded.prefs.radius, DEFAULT_PREFS.radius)
   assert.deepEqual(loaded.folded, {}, '缺这一格 ⇒ 空表，不是 `undefined`')
 })
 

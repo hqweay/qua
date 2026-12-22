@@ -50,6 +50,7 @@ import {
   viewChoiceOf,
   journalDate,
   mountHostOf,
+  mountsAllowedFor,
   viewOwnerKey,
   mountViewKey,
   derivedTabId,
@@ -2938,7 +2939,7 @@ export function setupPanels(deps: PanelsDeps) {
     }
     const roots = mainEd.doc.roots
     // N>1 且不是日记流 ⇒ 没有「一个对象」可挂（查询结果列表、多页并排）
-    const allow = roots.length <= 1 || roots.every((r) => isJournal(r))
+    const allow = mountsAllowedFor(roots)
     const shellHostIds = new Set(mainEd.shellCols.map((c) => journalId(c.date)))
     const shellDay = mainEd.shellCols.find((c) => c.kind === 'day' || c.kind === 'trash')
     if (rootIds !== undefined) {
@@ -2966,7 +2967,7 @@ export function setupPanels(deps: PanelsDeps) {
          */
         for (const sec of mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
           const shellDate = sec.dataset.shell ?? ''
-          const hostId = shellDate !== '' ? journalId(shellDate) : (sec.dataset.sec ?? '')
+          const hostId = shellDate !== '' ? journalId(shellDate) : (sec.dataset.sec || sec.dataset.secHost || '')
           if (hostId === '') continue
           syncMountInSec(sec, hostId, shellDate)
         }

@@ -60,6 +60,9 @@ await page.evaluate((rows) => {
   })
 }, ROWS)
 await sleep(300)
+// 默认即窗口化；对照探针显式关一档量全挂载基线（dev-only，不落盘）
+await page.evaluate(() => window.__qua.__editor.setVirtualize(false))
+await sleep(200)
 
 const stats = () => page.evaluate(() => window.__qua.snapshot())
 const topBlock = () =>
@@ -77,6 +80,15 @@ const scrollTo = (y) =>
     host.scrollTop = top
     return host.scrollTop
   }, y)
+/** 视口内是否出现了占位块（此前用户看到的那条虚线空白框） */
+const placeholderInViewport = () =>
+  page.evaluate(() => {
+    const area = document.getElementById('scroll').getBoundingClientRect()
+    return [...document.querySelectorAll('#editor .ph')].some((el) => {
+      const r = el.getBoundingClientRect()
+      return r.height > 0 && r.bottom > area.top + 1 && r.top < area.bottom - 1
+    })
+  })
 
 log(`① 先看不开虚拟化：${ROWS + 1} 行的页全进 DOM`)
 const before = await stats()
@@ -87,7 +99,8 @@ await page.evaluate(() => window.__qua.__editor.setVirtualize(true, 5))
 await sleep(200)
 const v1 = await stats()
 const t1 = await topBlock()
-log(`   domBlocks=${v1.domBlocks} domNodes=${v1.domNodes} virtualize=${v1.virtualize} 顶部=${t1}`)
+const ph1 = await placeholderInViewport()
+log(`   domBlocks=${v1.domBlocks} domNodes=${v1.domNodes} virtualize=${v1.virtualize} 顶部=${t1} 视口内有占位=${ph1}`)
 
 log('\n③ 往下滚 4000px：窗口应当跟着换，scrollTop 不被改写')
 const applied = await scrollTo(4000)
@@ -95,7 +108,8 @@ await sleep(250)
 const v2 = await stats()
 const t2 = await topBlock()
 const kept = await page.evaluate(() => document.getElementById('scroll').scrollTop)
-log(`   请求 scrollTop=${applied} 实际=${kept} domBlocks=${v2.domBlocks} 顶部=${t2}`)
+const ph2 = await placeholderInViewport()
+log(`   请求 scrollTop=${applied} 实际=${kept} domBlocks=${v2.domBlocks} 顶部=${t2} 视口内有占位=${ph2}`)
 
 log('\n④ 再滚回顶部')
 await scrollTo(0)
@@ -103,19 +117,104 @@ await sleep(250)
 const v3 = await stats()
 const t3 = await topBlock()
 const head = await page.evaluate(() => document.querySelector('#editor .ph[data-ph="head"]') !== null)
-log(`   domBlocks=${v3.domBlocks} 顶部=${t3} 还有头占位=${head}`)
+const ph3 = await placeholderInViewport()
+log(`   domBlocks=${v3.domBlocks} 顶部=${t3} 还有头占位=${head} 视口内有占位=${ph3}`)
 
+log('\n⑤ 宽度拖动：拖动中不换窗/不重建，落定后最多重建一次，占位仍不进视口')
+await page.evaluate(() => {
+  window.__qua.perfReset()
+  const el = document.querySelector('#editor .blk[data-block-id]')
+  window.__probeRow = el
+  window.__probeRowId = el?.dataset.blockId ?? ''
+})
+for (const w of [280, 320, 260, 340, 300]) {
+  await page.evaluate((width) => {
+    document.getElementById('app').style.setProperty('--dock-right-w', `${width}px`)
+  }, w)
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+}
+const duringWidth = await page.evaluate(() => {
+  const p = window.__qua.perf()
+  const row = window.__probeRowId
+    ? document.querySelector(`#editor .blk[data-block-id="${window.__probeRowId}"]`)
+    : null
+  return {
+    sameRow: window.__probeRow === row,
+    applyWindowCalls: p.render.applyWindowCalls,
+    heightIndexBuilds: p.render.heightIndexBuilds,
+  }
+})
+await sleep(300)
+const afterWidth = await page.evaluate(() => {
+  const p = window.__qua.perf()
+  return {
+    applyWindowCalls: p.render.applyWindowCalls,
+    heightIndexBuilds: p.render.heightIndexBuilds,
+    phInView: [...document.querySelectorAll('#editor .ph')].some((el) => {
+      const area = document.getElementById('scroll').getBoundingClientRect()
+      const r = el.getBoundingClientRect()
+      return r.height > 0 && r.bottom > area.top + 1 && r.top < area.bottom - 1
+    }),
+  }
+})
+await page.evaluate(() => document.getElementById('app').style.removeProperty('--dock-right-w'))
+await sleep(200)
+log(`   拖动中 sameRow=${duringWidth.sameRow} applyWindow=${duringWidth.applyWindowCalls} heightIndexBuilds=${duringWidth.heightIndexBuilds}`)
+log(`   落定后 applyWindow=${afterWidth.applyWindowCalls} heightIndexBuilds=${afterWidth.heightIndexBuilds} 视口内有占位=${afterWidth.phInView}`)
+
+log('\n⑥ 虚拟化下滚追加：增量续尾，不退回整页，DOM 仍有界')
+const beforeAppend = await page.evaluate(() => {
+  window.__qua.perfReset()
+  const ed = window.__qua.__editor
+  return { roots: ed.doc.roots.length, rows: ed.rows().length }
+})
+await page.evaluate(() => {
+  const sc = document.getElementById('scroll')
+  sc.scrollTop = sc.scrollHeight
+  sc.dispatchEvent(new Event('scroll'))
+})
+await sleep(900)
+const afterAppend = await page.evaluate(() => {
+  const ed = window.__qua.__editor
+  const p = window.__qua.perf()
+  const area = document.getElementById('scroll').getBoundingClientRect()
+  const phInView = [...document.querySelectorAll('#editor .ph')].some((el) => {
+    const r = el.getBoundingClientRect()
+    return r.height > 0 && r.bottom > area.top + 1 && r.top < area.bottom - 1
+  })
+  return {
+    roots: ed.doc.roots.length,
+    rows: ed.rows().length,
+    domBlocks: window.__qua.snapshot().domBlocks,
+    renderAllCalls: p.render.renderAllCalls,
+    heightIndexBuilds: p.render.heightIndexBuilds,
+    phInView,
+    tail: document.querySelector('#editor > .ph[data-ph="tail"]') !== null,
+  }
+})
+const appendOk =
+  afterAppend.rows > beforeAppend.rows &&
+  afterAppend.domBlocks < afterAppend.rows / 2 &&
+  afterAppend.renderAllCalls === 0 &&
+  afterAppend.heightIndexBuilds === 0 &&
+  afterAppend.phInView === false
+log(`   roots=${beforeAppend.roots}→${afterAppend.roots} rows=${beforeAppend.rows}→${afterAppend.rows} domBlocks=${afterAppend.domBlocks} renderAll=${afterAppend.renderAllCalls} heightIndexBuilds=${afterAppend.heightIndexBuilds} 尾占位=${afterAppend.tail} 占位入视口=${afterAppend.phInView}`)
+
+const bounded = v1.domBlocks > 0 && v1.domBlocks < ROWS / 2 && v2.domBlocks > 0 && v2.domBlocks < ROWS / 2
+const settleBounded = duringWidth.sameRow && duringWidth.applyWindowCalls === 0 && duringWidth.heightIndexBuilds === 0 && afterWidth.applyWindowCalls <= 1 && afterWidth.heightIndexBuilds <= 1 && afterWidth.phInView === false
 const pass =
-  v1.domBlocks > 0 &&
-  v1.domBlocks <= 2 * 5 + 8 &&
-  v2.domBlocks > 0 &&
-  v2.domBlocks <= 2 * 5 + 8 &&
+  bounded &&
+  ph1 === false &&
+  ph2 === false &&
+  ph3 === false &&
   t1 !== '' &&
   t2 !== '' &&
   t1 !== t2 &&
   kept === applied &&
   t3 === t1 &&
-  head === false
-log(`\n${pass ? 'PASS' : 'FAIL'}：DOM 有界=${v1.domBlocks}/${v2.domBlocks} 换窗=${t1}→${t2} scrollTop 保持=${kept === applied} 回顶=${t3 === t1}`)
+  head === false &&
+  settleBounded &&
+  appendOk
+log(`\n${pass ? 'PASS' : 'FAIL'}：DOM 有界=${v1.domBlocks}/${v2.domBlocks}（<${ROWS / 2}） 占位不入视口=${!ph1 && !ph2 && !ph3} 换窗=${t1}→${t2} scrollTop 保持=${kept === applied} 回顶=${t3 === t1} 宽度拖动中不重建=${duringWidth.sameRow && duringWidth.applyWindowCalls === 0 && duringWidth.heightIndexBuilds === 0} 落定≤1=${afterWidth.applyWindowCalls}/${afterWidth.heightIndexBuilds} 虚拟化追加=${appendOk}`)
 await app.close()
 process.exit(pass ? 0 : 1)

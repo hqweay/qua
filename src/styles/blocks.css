@@ -4627,16 +4627,14 @@
   color: var(--ui-text-secondary);
 }
 
+/* 虚拟化窗口外的占位只负责撑滚动高度：不给边框/文字，也不让指针选中 */
 .ph {
-  margin: var(--ui-gap-3) 0;
-  border: 1px dashed var(--ui-border);
-  border-radius: var(--ui-radius-md);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  font-family: var(--ui-font-mono);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* 行内格式的渲染（格式是 run 的属性，DOM 元素只是它的表现） */
@@ -7476,4 +7474,17 @@ button.blk-auto-chip {
 .blk-math-body .atom-math-empty {
   display: block;
   padding: 2px 0;
+}
+/*
+ * **渲染落定期：这一拍挂出的节点按最终态出生，不播放指针态过渡。**
+ * 换 DOM（后退/前进、新建块、整屏重建）时新节点若正落在指针下，浏览器会把
+ * `:hover` 的 opacity 0 → 0.6 读成一次状态变化，于是整片图标淡入一次——那是
+ * 节点被打扰，不是指针进入。渲染入口在容器上标 `data-render-settling`，两帧后摘；
+ * 只关过渡，存活期间的真实 hover 仍然有过渡。
+ */
+[data-render-settling='1'],
+[data-render-settling='1'] *,
+[data-render-settling='1'] *::before,
+[data-render-settling='1'] *::after {
+  transition: none !important;
 }

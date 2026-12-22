@@ -26,9 +26,12 @@
 /**
  * 把 `container` 的子节点对账成 `desired` 的序列。
  *
- * 逐位比对：位置上已经是期望节点的**一个不动**（不摘、不挂、不触发任何样式重算）；
- * 其余的用 `insertBefore` 搬到位（新节点插入、已有节点移动都是同一条路）；
- * 期望之外的旧节点在全部期望就位后从尾部退场（搬运把它们挤到尾部之后，不需要先摘）。
+ * 同序时一个节点不动、零 DOM 操作。顺序或成员变化时：
+ *   1. **先摘掉不在期望里的旧节点**——否则它们卡在序列里会让后面的 insertBefore
+ *      把本来不该动的节点（例如段尾 `.sec-mount`）搬去搬来，祖先 removedNodes 也
+ *      跟着响（同一次任务内搬回也照样丢 hover／重播过渡）；
+ *   2. 再逐位用 `insertBefore` 把期望节点归位（已在位的节点不碰）；
+ *   3. 收尾只清理意外的多余节点（正常在第 1 步已经清完）。
  */
 export function syncChildren(container: HTMLElement, desired: readonly Node[]): void {
   const kids = container.childNodes
@@ -42,6 +45,8 @@ export function syncChildren(container: HTMLElement, desired: readonly Node[]): 
     }
   }
   if (identical) return
+  const want = new Set<Node>(desired)
+  for (const old of [...kids]) if (!want.has(old)) old.parentNode?.removeChild(old)
   for (let i = 0; i < desired.length; i++) {
     const at = container.childNodes[i] ?? null
     if (at !== desired[i]) container.insertBefore(desired[i], at)

@@ -323,8 +323,6 @@ export interface DevDeps {
   replaceWorkspace: (next: Workspace) => void
   prefs: () => { theme: ThemeMode }
   setVirtualize: (on: boolean, radius: number) => void
-  /** 偏好变了要落**设备**（`qua.device`）；换库不碰它 */
-  scheduleDeviceSave: () => void
   scheduleBadge: () => void
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 「组合期命令零触发」自检：派发一次合成按键，返回触发了几个命令 */

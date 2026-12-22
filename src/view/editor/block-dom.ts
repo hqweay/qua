@@ -92,6 +92,9 @@ import { makeBlockCoverEl, type CoverDomHooks } from './cover-dom.ts'
 /** 行高：与 CSS 的 `--ui-line-h` 必须一致（虚拟化算占位高度要用） */
 export const LINE_H = 30
 
+/** 空天段（日期头＋落笔位）的缺省估算高度；装载窗口与虚拟化占位共用一份 */
+export const SHELL_SECTION_HEIGHT = 96
+
 /**
  * 别名头额外占的高度（近似值，只给虚拟化的占位滚动条用）。
  *
@@ -991,6 +994,31 @@ export function quoteCtxOf(ancestors: readonly string[], find?: FindBlock): Quot
   return null
 }
 
+/**
+ * **这一行块标的呈现元数据**（标题级别／列表序号／图例文字／空行是否静默）。
+ *
+ * 同时被 `makeBlockEl` 与「只改正文的原地补丁」读：补丁不再造新行，不能再
+ * 重写一份「空行要不要隐藏圆点」的判据，否则两条路径会在那一格分叉。
+ */
+export function rowMarkerMetaOf(
+  b: Block,
+  r: Pick<VisibleRow, 'style' | 'headingLevel' | 'listNumber'>,
+  headingOffset: number | undefined,
+  find?: FindBlock,
+  mirrorRoot = false,
+): { headingLevel: number; listNumber: number | undefined; markerText: string | undefined; markerQuiet: boolean } {
+  const rowStyle = r.style ?? styleOf(b)
+  const rawHeadingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
+  const headingLevel = rawHeadingLevel === 0
+    ? 0
+    : Math.min(6, rawHeadingLevel + (headingOffset ?? 1))
+  const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
+  const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
+  const markerFace = mirrorRoot ? explicitFaceOfByFind(b, find) : faceOfByFind(b, find)
+  const markerQuiet = isQuietMarkerRow(b, { markerText }) && markerFace === undefined
+  return { headingLevel, listNumber, markerText, markerQuiet }
+}
+
 export function makeBlockEl(
   r: VisibleRow,
   fill: (tx: HTMLElement) => void,
@@ -1198,17 +1226,13 @@ export function makeBlockEl(
    * 按屏幕偏移从 H2 起。级别在渲染前定好，CSS 只认级别、不再按模式重映射字号——
    * 菜单/提示读同一份派生（见 `presentedHeadingLevelAt`）。
    */
-  const rawHeadingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
-  const headingLevel = rawHeadingLevel === 0
-    ? 0
-    : Math.min(6, rawHeadingLevel + (opts.headingOffset ?? 1))
-  const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
-  const listPath = rowStyle === 'ol' ? r.listPath : undefined
-  const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
   const mirrorRootRow = opts.mirrorRoot === true || opts.autoMirrorAliasRoot === true
-  const markerFace = mirrorRootRow ? explicitFaceOfByFind(b, opts.find) : faceOfByFind(b, opts.find)
+  const markerMeta = rowMarkerMetaOf(b, r, opts.headingOffset, opts.find, mirrorRootRow)
+  const headingLevel = markerMeta.headingLevel
+  const listPath = rowStyle === 'ol' ? r.listPath : undefined
   // 空行只藏默认圆点：有脸（用户图标／借标签图标）或行样式图例的块标仍回答「这是谁／哪类」
-  const markerQuiet = isQuietMarkerRow(b, { markerText }) && markerFace === undefined
+  const markerText = markerMeta.markerText
+  const markerQuiet = markerMeta.markerQuiet
   const folded = opts.folded?.[b.id] === true
   // 自动镜像宿主行：标一个属性供样式/镜像块标识别（只有真正解析出目标才呈镜像）
   /**
