@@ -89,6 +89,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/split-block': (_a, app) => {
     const id = curBlock(app)
     if (!id) return false
+    if (app.ed.commitMirrorBodyEditing(id)) return true
     app.ed.struct.split(id, app.ed.caretOffset(), app.enterStyle())
     return true
   },

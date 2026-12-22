@@ -3797,6 +3797,18 @@ export class BlockEditor {
     this.returnEmbedMirror?.()
   }
 
+  /** 镜像源块内普通 Enter：提交当前修改并退出编辑；折叠态回宿主蓝框，展开态/普通块返回 false 走原拆分 */
+  commitMirrorBodyEditing(id?: string): boolean {
+    if (!this.mirrorBody || !this.returnEmbedMirror) return false
+    const root = this.doc.roots[0]
+    if (!root) return false
+    if (hasLiveChildren(root) && !isFolded(this.doc, root.id)) return false
+    const target = id ?? this.caretBlock() ?? root.id
+    this.commitEdit(target)
+    this.exitMirrorBodyEditing()
+    return true
+  }
+
   /** 外部判断一个选区是否仍可投回本编辑器（两端存在/可写/偏移合法/槽已挂载） */
   selectionRestorable(s: Sel): boolean {
     return this.selEndpointsValid(s)

@@ -42,7 +42,7 @@ export interface MirrorTitleDeps {
   renameTarget: (hostId: string, targetId: string, nextLeaf: string) => boolean
   /** 标题末尾按 →（无标签或越过最后一枚标签）进入宿主尾部落点 */
   onEnterTail: () => void
-  /** Esc 取消标题编辑后交回外层同一宿主的蓝框元素选中（展开态返回 false） */
+  /** Esc 取消 / Enter 提交标题编辑后交回外层同一宿主的蓝框元素选中（展开态返回 false） */
   onExitToHost?: () => boolean
   /** 标签导航激活或派发打开键时把岛编辑器设为活动编辑器 */
   onActivateEditor?: () => void
@@ -745,6 +745,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       return
     }
     if (e.key === 'Enter') {
+      if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
       e.preventDefault()
       if (titleTrigger) {
         deps.closeTrigger?.()
@@ -756,6 +757,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       hideBadge()
       commitRename()
       title.blur()
+      deps.onExitToHost?.()
       syncVisualState()
       return
     }
