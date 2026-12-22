@@ -148,6 +148,8 @@ export interface EditableBlockDeps {
    * 自动镜像岛指向别名根行（页面/标签）：只收紧该根行并隐藏重复页头、工具按钮与属性摘要。
    */
   autoMirrorAliasRoot?: boolean
+  /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
+  leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
   onExpandContext?: (ancestorId: string, rowId: string) => void
   onContextBack?: (rootId: string) => void
@@ -312,6 +314,7 @@ export class EditableBlock {
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
       ...(this.deps.autoMirrorAliasRoot === true ? { autoMirrorAliasRoot: true } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
+      ...(this.deps.leaveEmbedEdge ? { leaveEmbedEdge: this.deps.leaveEmbedEdge } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
       ...(this.deps.noStructure ? { noStructure: true } : {}),
       ...(this.deps.emptyPlaceholder !== undefined ? { emptyPlaceholder: this.deps.emptyPlaceholder } : {}),
@@ -351,7 +354,11 @@ export class EditableBlock {
      * 岛是**按需**建的（一格/一张卡一台），多画一帧不改变量级。
      */
     ed.renderAll()
-    this.host.addEventListener('focusin', () => {
+    this.host.addEventListener('focusin', (e) => {
+      const target = e.target instanceof Element ? e.target : null
+      const island = target?.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null
+      // 焦点进里层编辑岛时，焦点事件继续冒泡到外层宿主；活动编辑器归最里层那一台
+      if (island && island !== this.root) return
       inputSession.start(ed)
       this.deps.onFocus(ed)
     })

@@ -35,6 +35,7 @@ import {
   isAutoMirrorBlock,
   isAutoMirrorAliasRoot,
   isDeleted,
+  isFolded,
   mirrorSubtreeIds,
   plainLen,
   resolveEmbed,
@@ -42,9 +43,8 @@ import {
   type BlockStore,
   type FoldState,
 } from '../../core/index.ts'
-import type { Tx } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { EditableBlock } from './editable-block.ts'
 import { mountMirrorHugRing, type MirrorHugRingHandle } from './mirror-hug-ring.ts'
@@ -58,6 +58,8 @@ const mirrorTailFocusers = new WeakMap<HTMLElement, () => void>()
 const mirrorHeadFocusers = new WeakMap<HTMLElement, () => void>()
 /** 宿主身体容器 → 进入源块真实编辑器的句柄（普通块镜像 Enter/点击走这里） */
 const mirrorSourceFocusers = new WeakMap<HTMLElement, () => boolean>()
+/** 宿主身体容器 → 折/展当前镜像岛内的源根（外层镜像框选态折叠快捷键） */
+const mirrorFoldTogglers = new WeakMap<HTMLElement, () => boolean>()
 
 /** 缓存根（`.blk-embed-holder`）跨行重画搬家，外壳 `.blk-embed-body` 每次重建 ⇒ 焦点表按缓存根记 */
 function mirrorHolderIn(hostEl: HTMLElement | null): HTMLElement | null {
@@ -96,10 +98,17 @@ export function focusMirrorSourceIn(hostEl: HTMLElement | null): boolean {
   return focus()
 }
 
+export function toggleMirrorFoldIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const toggle = holder ? mirrorFoldTogglers.get(holder) : undefined
+  if (!toggle) return false
+  return toggle()
+}
+
 export interface EmbedBodyDeps {
   store: BlockStore
-  /** 命令层的事务入口（撤销条目与重画归装配层） */
-  run: <R>(fn: (tx: Tx) => R) => R
+  /** 命令层的事务入口（撤销条目与重画归装配层；source/capture 必须原样透传，岛内动作才可撤销） */
+  run: Run
   wire: (ed: BlockEditor, change: (kind: string) => void) => void
   onFocus: (ed: BlockEditor) => void
   onChange: (kind: string) => void
@@ -248,9 +257,12 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
-  /** 首次没有该宿主的镜像折叠记录 ⇒ 继承源当前折叠表（含子树）；有则用上次独立结果 */
+  const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
+  let rootFolded = false
+  let titleHandle: ReturnType<typeof mountMirrorTitle> | null = null
+  /** 首次没有该宿主的镜像折叠记录 ⇒ 源根默认收起、源内部子项折叠照旧继承；有则用上次独立结果 */
   const inheritedFolded = (): FoldState =>
-    inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target))
+    inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target), target.id)
   const bodyEl = into.closest<HTMLElement>('.blk-embed-body')
   const collapseRoot = bodyEl?.dataset.folded === '1' && hasLiveChildren(target)
   let island: EditableBlock | null = null
@@ -260,13 +272,76 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       ? { ...(ed.doc.folded ?? {}), [target.id]: true }
       : (ed.doc.folded ?? {})
     ed.loadPage({ roots: [target], folded })
+    rootFolded = isFolded(ed.doc, target.id)
   }
   const auto = isAutoMirrorBlock(host)
   const autoPage = auto && isAutoMirrorAliasRoot(target)
+  const mirrorCollapsed = (): boolean => {
+    const ed = island?.ed
+    return ed ? isFolded(ed.doc, target.id) : true
+  }
+  function focusSourceEditor(edge: 'start' | 'end'): boolean {
+    const ed = island?.ed
+    if (!ed) return false
+    hostEditor()?.clearMirrorSelection()
+    if (titleHandle) {
+      const focused = edge === 'start' ? titleHandle.focusStart(false) : titleHandle.focusEnd(false)
+      if (focused) return true
+    }
+    const b = deps.store.find(target.id)
+    ed.focusSelf({ preventScroll: true })
+    ed.focusAt(target.id, edge === 'start' ? 0 : b ? plainLen(b.content) : 0)
+    return true
+  }
+  function restoreMirrorSelection(): void {
+    const outer = hostEditor()
+    if (!outer || !outer.container.isConnected || !outer.blockEl(host.id)) return
+    outer.focusSelf({ preventScroll: true })
+    outer.selectMirrorElement(host.id)
+  }
+  function enterMirrorFrom(dir: -1 | 1): boolean {
+    const ed = island?.ed
+    if (!ed) return false
+    hostEditor()?.clearMirrorSelection()
+    if (dir > 0) return focusSourceEditor('start')
+    const rows = ed.rows()
+    const last = rows[rows.length - 1]?.block
+    if (!last) return false
+    if (last.id === target.id && titleHandle?.focusEnd(false)) return true
+    const b = ed.store.find(last.id) ?? last
+    ed.focusSelf({ preventScroll: true })
+    ed.focusAt(last.id, plainLen(b.content))
+    return true
+  }
+  function leaveMirrorIsland(dir: -1 | 1): boolean {
+    const outer = hostEditor()
+    const ed = island?.ed
+    if (!outer || !ed || mirrorCollapsed()) return false
+    if (!outer.container.isConnected) return true
+    const rows = outer.rows()
+    const at = rows.findIndex((r) => r.block.id === host.id)
+    if (at < 0) return false
+    const next = rows[at + dir]?.block
+    if (!next) return true
+    const placement = outer.mirrorPlacementOf(next.id)
+    if (placement && !placement.isCollapsed()) {
+      placement.enterFrom(dir)
+      return true
+    }
+    if (outer.isLiveAutoMirrorRow(next.id)) {
+      outer.focusSelf({ preventScroll: true })
+      outer.selectMirrorElement(next.id)
+      return true
+    }
+    outer.focusSelf({ preventScroll: true })
+    const nb = outer.store.find(next.id) ?? next
+    outer.placeCaret(next.id, dir > 0 ? 0 : plainLen(nb.content))
+    return true
+  }
   island = new EditableBlock({
     host: hostEl,
     store: deps.store,
-    write: (fn) => deps.run(fn),
+    write: deps.run,
     initialRoots: [target],
     initialFolded: inheritedFolded(),
     // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，删除判据认它
@@ -274,6 +349,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
     ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
+    leaveEmbedEdge: leaveMirrorIsland,
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',
     load,
@@ -281,15 +357,21 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     onChange: (kind) => {
       if (kind === 'view' && island?.ed) deps.mirrorFolds?.save(host.id, island.ed.doc.folded ?? {})
       deps.onChange(kind)
+      if (kind === 'view' && island?.ed) {
+        const next = isFolded(island.ed.doc, target.id)
+        if (next !== rootFolded) {
+          rootFolded = next
+          if (next) restoreMirrorSelection()
+          else focusSourceEditor('end')
+        }
+      }
     },
     onFocus: deps.onFocus,
     area: into,
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
-  let titleHandle: ReturnType<typeof mountMirrorTitle> | null = null
   let hugHandle: MirrorHugRingHandle | null = null
-  const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorTrigger
       ? mountMirrorTail({
@@ -398,13 +480,26 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     ed.focusAt(target.id, plainLen(targetBlock.content))
     return true
   }
+  const toggleFold = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    ed.toggleCollapse(target.id)
+    return true
+  }
+  const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {
+    isCollapsed: mirrorCollapsed,
+    enterFrom: enterMirrorFrom,
+  })
   if (tailHandle) mirrorTailFocusers.set(into, focusTail)
   if (headHandle) mirrorHeadFocusers.set(into, focusHead)
   mirrorSourceFocusers.set(into, focusSource)
+  mirrorFoldTogglers.set(into, toggleFold)
   return () => {
+    unregisterPlacement?.()
     if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
     if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
     if (mirrorSourceFocusers.get(into) === focusSource) mirrorSourceFocusers.delete(into)
+    if (mirrorFoldTogglers.get(into) === toggleFold) mirrorFoldTogglers.delete(into)
     titleHandle?.dispose()
     hugHandle?.dispose()
     headHandle?.dispose()

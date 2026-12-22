@@ -311,6 +311,8 @@ export interface App {
   openMirrorTarget(hostId: string, place: 'center' | 'tab'): boolean
   /** 自动镜像元素框选态 ←/→ 进入宿主引用前/后边界格（不进入源标题或标签） */
   enterMirrorEdge(hostId: string, edge: 'head' | 'tail'): boolean
+  /** 自动镜像元素框选态折叠快捷键：折/展当前镜像岛内源块自己的子树（只改这一宿主的折叠快照） */
+  toggleMirrorCollapse(hostId: string): boolean
   /** 代码岛纵向越界交回外层；没有相邻行时返回 false，光标留在岛内 */
   leaveCodeIsland(dir: -1 | 1): boolean
   /** 当前 Enter 拆块风格（设备偏好；默认档） */

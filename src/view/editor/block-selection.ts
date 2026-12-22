@@ -514,9 +514,11 @@ export class BlockSelection {
      */
     if (at < 0) return 'stop'
     const next = ids[at + dir]
-    // 真边界：停原地，不建块、不回标题、不选中——方向键只走到已存在的目标
-    if (!next) return 'stop'
-    // 自动镜像是宿主中的单个元素：上下键落到它时框选元素，不进整行块选区、不落源标题或跳过
+    // 真边界：展开镜像岛先回外层邻行，其余停原地
+    if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
+    // 自动镜像：收起时是单元素框选；展开后按普通块导航进入岛内首/末可见行
+    const placement = this.ed.mirrorPlacementOf(next)
+    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir) ? 'moved' : 'stop'
     if (this.ed.isLiveAutoMirrorRow(next)) {
       this.ed.selectMirrorElement(next)
       return 'moved'

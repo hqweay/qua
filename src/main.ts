@@ -74,7 +74,7 @@ import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
-import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn } from './ui/block-ui/embed-body.ts'
+import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
@@ -6025,6 +6025,11 @@ const app: App = {
     if (!hostEl) return false
     cur?.clearMirrorSelection()
     return edge === 'head' ? focusMirrorHeadIn(hostEl) : focusMirrorTailIn(hostEl)
+  },
+  toggleMirrorCollapse: (hostId) => {
+    const hostEl = ed?.blockEl(hostId)
+    if (!hostEl) return false
+    return toggleMirrorFoldIn(hostEl)
   },
   leaveCodeIsland: (dir) => {
     // 只有**真的落到了外层**才交还焦点：`stop`（岛在屏幕边界，没有相邻行）留在岛里，
