@@ -45,16 +45,12 @@ export function loadIconCatalog(): Promise<Record<string, string>> {
   return fullCatalogPromise
 }
 
-function stripSvgShell(raw: string): string {
-  return raw.replace(/^\s*<svg\b[^>]*>/, '').replace(/<\/svg>\s*$/, '').trim()
-}
-
 function lookupIconPath(name: string): string | undefined {
   if (Object.hasOwn(CORE_ICON_PATHS, name)) {
     return CORE_ICON_PATHS[name as CoreIconName]
   }
   if (fullCatalog && Object.hasOwn(fullCatalog, name)) {
-    return stripSvgShell(fullCatalog[name]!)
+    return fullCatalog[name]
   }
   return undefined
 }
@@ -112,7 +108,7 @@ export function createIcon(name: IconName | (string & {}), size: IconSize = 'md'
   // 冷门自定义图标：先渲染空壳，懒加载全量目录到达后原地填入（核心 214 个图标 100% 同步零闪烁）
   void loadIconCatalog().then((cat) => {
     if (Object.hasOwn(cat, name)) {
-      svg.innerHTML = stripSvgShell(cat[name]!)
+      svg.innerHTML = cat[name]!
     }
   })
   return svg
