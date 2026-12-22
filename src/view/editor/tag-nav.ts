@@ -114,6 +114,102 @@ export class TagNav {
     window.setTimeout(finish, 400)
   }
 
+  /** 外部编辑面（自动镜像页根行 `.mirror-title` / `.mirror-tail`）进入首/末枚标签选中 */
+  enterEdge(blockId: string, edge: 'first' | 'last'): boolean {
+    const chips = this.chipsOf(blockId)
+    const chip = edge === 'first' ? chips[0] : chips[chips.length - 1]
+    const tagId = chip?.dataset.tagId
+    if (!tagId) return false
+    this.state = { blockId, tagId }
+    this.paint()
+    return true
+  }
+
+  /**
+   * 外部编辑面持焦点期间代转标签导航键：复用同一份 `tagNavStep` 与 `removeTag` 事务，
+   * 越界时回调外部焦点落点（标题末尾 / 尾部落点），不抢隐藏的 `.tx`。
+   */
+  handleExternalKey(
+    e: KeyboardEvent,
+    hooks: { onExitLeft: () => void; onExitRight: () => void; onAfterRemove?: (hasMore: boolean) => void },
+  ): boolean {
+    if (e.isComposing || this.ed.probe.isComposing) return false
+    if (!this.state) return false
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const chips = this.chipsOf(this.state.blockId)
+        if (chips.length === 0) {
+          this.clear()
+          if (e.key === 'ArrowRight') hooks.onExitRight()
+          else hooks.onExitLeft()
+          return true
+        }
+        const cur = chips.findIndex((c) => c.dataset.tagId === this.state!.tagId)
+        const move = tagNavStep(cur, chips.length, e.key === 'ArrowRight' ? 1 : -1)
+        if (move.kind === 'exit') {
+          this.clear()
+          if (e.key === 'ArrowRight') hooks.onExitRight()
+          else hooks.onExitLeft()
+          return true
+        }
+        const next = chips[move.index]
+        if (!next?.dataset.tagId) {
+          this.clear()
+          if (e.key === 'ArrowRight') hooks.onExitRight()
+          else hooks.onExitLeft()
+          return true
+        }
+        this.state = { blockId: this.state.blockId, tagId: next.dataset.tagId }
+        this.paint()
+        return true
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        const { blockId, tagId } = this.state
+        const block = this.ed.store.find(blockId)
+        if (!block || isReadonlyBlock(block) || !canWriteText(block)) {
+          this.clear()
+          hooks.onExitLeft()
+          return true
+        }
+        const chips = this.chipsOf(blockId)
+        const idx = chips.findIndex((c) => c.dataset.tagId === tagId)
+        if (idx < 0) {
+          this.clear()
+          hooks.onExitLeft()
+          return true
+        }
+        const remaining = chips.length - 1
+        const after = tagNavAfterRemove(idx, remaining)
+        if (after.kind === 'exit') this.state = null
+        else {
+          const nextChip = chips[idx < remaining ? idx + 1 : idx - 1]
+          this.state = nextChip?.dataset.tagId ? { blockId, tagId: nextChip.dataset.tagId } : null
+        }
+        const removed = this.ed.removeTag(blockId, tagId)
+        if (!removed) {
+          this.clear()
+          hooks.onExitLeft()
+          return true
+        }
+        if (after.kind === 'exit' || !this.state) {
+          this.clear()
+          hooks.onAfterRemove?.(false)
+          return true
+        }
+        this.paint()
+        hooks.onAfterRemove?.(true)
+        return true
+      }
+      if (e.key === 'Escape') {
+        this.clear()
+        hooks.onExitLeft()
+        return true
+      }
+    }
+    this.clear()
+    return false
+  }
+
   /**
    * `keydown` 的总入口：返回 true 表示已处理（调用方要 preventDefault）。
    * 选中态下未接管的键先清掉选中态再放行（Enter/打字/撤销照常落到正文）。

@@ -493,6 +493,8 @@ export interface ViewOpts {
    * 依赖从哪开始遍历），而是「下一层根本没有展开这个动作」。
    */
   embedBodies?: boolean
+  /** 这一台编辑器是不是自动镜像的岛且宿主指向页根行（只影响 depth=0 页根行呈现） */
+  autoMirrorPageRoot?: boolean
   /**
    * 这一台编辑器是不是「某一次露面的岛」：是则值为**露面宿主块 id**。
    *
@@ -919,6 +921,8 @@ export class BlockEditor {
   readonly rowBodies?: RowBodyOverrides
   /** 这一份装载里要不要展开露面块的身体（默认 true；深度 1 镜像岛传 false） */
   readonly embedBodiesAllowed: boolean
+  /** 这一台编辑器是不是自动镜像岛（只用于把 depth=0 页根行画成单行内联形态） */
+  readonly autoMirrorPageRoot: boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1226,6 +1230,7 @@ export class BlockEditor {
     this.onGroupToggle = o.onGroupToggle
     this.embeds = new EmbedBodies(this, o.embedBodies !== false)
     this.embedBodiesAllowed = o.embedBodies !== false
+    this.autoMirrorPageRoot = o.autoMirrorPageRoot === true
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
@@ -1970,6 +1975,11 @@ export class BlockEditor {
     return []
   }
 
+  /** 这一块的全库关系边此刻是否已知（整库模式恒真；工作集模式只认派生缓存命中） */
+  badgeSourcesKnown(id: string): boolean {
+    return !this.store.partial || refBadgeCache.has(id)
+  }
+
   /** 全库口径变化后的强制重查：即便有一次批查在飞，也不能让 pending 挡住 */
   refreshRefBadges(): void {
     this.relationsPending = false
@@ -2445,7 +2455,17 @@ export class BlockEditor {
     const tags = flow.querySelector<HTMLElement>(':scope > .blk-tags')
     const meta = flow.querySelector<HTMLElement>(':scope > .blk-meta')
     for (const c of Array.from(flow.childNodes)) {
-      if (c === tags || c === meta || (c instanceof HTMLElement && c.classList.contains('mirror-tail'))) continue
+      if (
+        c === tags ||
+        c === meta ||
+        (c instanceof HTMLElement &&
+          (c.classList.contains('mirror-tail') ||
+            c.classList.contains('mirror-tail-slot') ||
+            c.classList.contains('mirror-title') ||
+            c.classList.contains('mirror-title-slot')))
+      ) {
+        continue
+      }
       tx.appendChild(c)
     }
     // 空块锚点与渲染层同一份规则：有标签留在同一行时用零宽光标锚，否则用 `<br>`
@@ -2730,7 +2750,16 @@ export class BlockEditor {
           }
           if (c.nodeType !== Node.ELEMENT_NODE) continue
           const cl = c as HTMLElement
-          if (cl.classList.contains('tx') || cl.classList.contains('blk-tags') || cl.classList.contains('mirror-tail')) continue
+          if (
+            cl.classList.contains('tx') ||
+            cl.classList.contains('blk-tags') ||
+            cl.classList.contains('mirror-tail') ||
+            cl.classList.contains('mirror-tail-slot') ||
+            cl.classList.contains('mirror-title') ||
+            cl.classList.contains('mirror-title-slot')
+          ) {
+            continue
+          }
           flow.removeChild(c)
         }
       }

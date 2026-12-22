@@ -43,14 +43,31 @@ export interface MirrorTailDeps {
   closeHash: () => void
   /** 岛内 mousedown 被捕获层截住时，手动收掉开着的一次性菜单 */
   dismissMenus?: () => void
+  /** 自动镜像页根行的原位标题（若存在）：尾部落点按 ← 返回标题/标签，鼠标点标题不落尾格 */
+  focusTitleEnd?: () => boolean
+  /** 尾部落点焦点变化通知（更新细蓝圆角选中框） */
+  onTailFocusChange?: (focused: boolean) => void
 }
 
-export function mountMirrorTail(deps: MirrorTailDeps): () => void {
+export interface MirrorTailHandle {
+  focus: () => void
+  dispose: () => void
+}
+
+export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   const tail = document.createElement('span')
   tail.className = 'mirror-tail'
   tail.dataset.mirrorTail = '1'
   tail.contentEditable = 'true'
   tail.spellcheck = false
+
+  // 必须隔一层 contenteditable="false" 断链：嵌套在 .embed-mirror (contenteditable="true")
+  // 里时 Chromium 会把焦点归给外层宿主，导致尾部落点无法稳定聚焦及键盘接管。
+  const tailSlot = document.createElement('span')
+  tailSlot.className = 'mirror-tail-slot'
+  tailSlot.contentEditable = 'false'
+  tailSlot.setAttribute('data-edit-island', '1')
+  tailSlot.appendChild(tail)
 
   let composing = false
   let tailWanted = false
@@ -83,9 +100,9 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     const row = targetRow()
     const flow = row ? rowFlow(row) : null
     if (!flow) return false
-    if (tail.parentElement !== flow || flow.lastElementChild !== tail) {
+    if (tailSlot.parentElement !== flow || flow.lastElementChild !== tailSlot) {
       const hadFocus = tailWanted || document.activeElement === tail
-      flow.appendChild(tail)
+      flow.appendChild(tailSlot)
       if (hadFocus) {
         tail.focus({ preventScroll: true })
         putCaretAtEnd()
@@ -118,6 +135,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   }
 
   const exitToSourceEnd = (): void => {
+    if (deps.focusTitleEnd?.()) return
     const ed = deps.getEditor()
     const b = deps.getTarget()
     if (ed && b) {
@@ -200,12 +218,16 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   tail.addEventListener('focus', () => {
     clearTagNav()
     tailWanted = true
+    deps.onTailFocusChange?.(true)
     putCaretAtEnd()
   })
   tail.addEventListener('blur', () => {
     // 行重画把尾元素摘下来时也会失焦；此时仍要保住「用户本在尾部输入」的意图，
     // 等 MutationObserver 接回新行后把焦点还回来。只有用户真点到别处才免责。
-    if (tail.isConnected && document.activeElement !== tail) tailWanted = false
+    if (tail.isConnected && document.activeElement !== tail) {
+      tailWanted = false
+      deps.onTailFocusChange?.(false)
+    }
   })
   tail.addEventListener('mousedown', (e) => {
     e.stopPropagation()
@@ -368,7 +390,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     if (!row || row.dataset.depth !== '0' || row.dataset.blockId !== deps.targetId) return
     const onInteractive = Boolean(
       targetEl.closest(
-        '.tx, .blk-tags, .atom, .marker, .fold, .left, .blk-alias, .blk-meta, button, a, input, select, textarea',
+        '.tx, .mirror-title, .blk-tags, .atom, .marker, .fold, .left, .blk-alias, .blk-meta, button, a, input, select, textarea',
       ),
     )
     if (!mirrorTailMouseShouldLand({ rootRow: true, onInteractive })) return
@@ -434,24 +456,32 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   deps.islandRoot.addEventListener('keydown', onKeyBubble)
   if (typeof MutationObserver !== 'undefined') {
     const mo = new MutationObserver((records) => {
-      if (records.every((r) => tail.contains(r.target))) return
+      if (records.every((r) => tailSlot.contains(r.target))) return
       ensureAttached()
     })
     mo.observe(deps.islandRoot, { childList: true, subtree: true })
     ensureAttached()
-    return () => {
-      mo.disconnect()
-      deps.islandRoot.removeEventListener('mousedown', onDown, true)
-      deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
-      deps.islandRoot.removeEventListener('keydown', onKeyBubble)
-      tail.remove()
+    return {
+      focus: focusTail,
+      dispose: () => {
+        mo.disconnect()
+        deps.islandRoot.removeEventListener('mousedown', onDown, true)
+        deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
+        deps.islandRoot.removeEventListener('keydown', onKeyBubble)
+        deps.onTailFocusChange?.(false)
+        tailSlot.remove()
+      },
     }
   }
   ensureAttached()
-  return () => {
-    deps.islandRoot.removeEventListener('mousedown', onDown, true)
-    deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
-    deps.islandRoot.removeEventListener('keydown', onKeyBubble)
-    tail.remove()
+  return {
+    focus: focusTail,
+    dispose: () => {
+      deps.islandRoot.removeEventListener('mousedown', onDown, true)
+      deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
+      deps.islandRoot.removeEventListener('keydown', onKeyBubble)
+      deps.onTailFocusChange?.(false)
+      tailSlot.remove()
+    },
   }
 }
