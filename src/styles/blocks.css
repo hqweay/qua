@@ -5565,8 +5565,8 @@
   position: absolute;
   left: calc(var(--ui-marker-slot) / 2);
   top: 50%;
-  width: var(--ui-marker-halo-size);
-  height: var(--ui-marker-halo-size);
+  width: calc(var(--ui-marker-halo-size) + var(--ui-gap-1));
+  height: calc(var(--ui-marker-halo-size) + var(--ui-gap-1));
   transform: translate(-50%, -50%);
   border: 1px dashed var(--identity-c, var(--ui-text-tertiary));
   border-radius: var(--ui-radius-pill);
@@ -5588,6 +5588,9 @@
 }
 .blk .blk-flow .mirror-head:empty {
   min-width: 0.8ch;
+  /* 空首格不占正文起点：命中区仍保留，正文照普通行的列起笔 */
+  margin-inline-end: -0.8ch;
+  pointer-events: none;
 }
 /* 镜像引用后的宿主尾部落点：真实可编辑小格，源正文之外；空时也留一格可落光标 */
 .blk .blk-flow > .mirror-tail-slot {
@@ -5611,7 +5614,6 @@
  * 黄色笔形「正在同步编辑 N 处」胶囊（绝对定位，不参与布局、零抖动）。
  */
 .blk[data-mirror-page-root='1'] {
-  gap: var(--ui-gap-2);
   padding-block: 0;
   padding-inline-end: var(--ui-gap-2);
   margin-block: 0;
@@ -5627,6 +5629,10 @@
 }
 .blk[data-mirror-page-root='1'] > .blk-flow > .tx {
   display: none;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-head-slot > .mirror-head:empty {
+  /* flex 列缝也一并抵掉：空首格零推进，页名与普通行正文同一列起笔 */
+  margin-inline-end: calc(-0.8ch - var(--ui-gap-2));
 }
 .blk[data-mirror-page-root='1'] > .blk-flow > .mirror-title-slot {
   display: contents;

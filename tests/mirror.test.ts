@@ -134,4 +134,7 @@ test('镜像框选视觉契约：一份实现；有子块展开时不叠外层�
   assert.match(css, /\[data-mirror-state='selected'\]:not\(\[data-has-children='1'\]\)/, '无子块镜像保留单元素框选')
   assert.match(css, /\[data-mirror-state='selected'\]\[data-collapsed='1'\]/, '折叠后恢复单元素框选')
   assert.match(css, /\.blk\[data-mirror-page-root='1'\]\[data-mirror-state='editing'\]::before/, '别名编辑反馈保留')
+  assert.match(css, /\.mirror-head:empty\s*\{[^}]*margin-inline-end:\s*-0\.8ch/, '空首格不推正文起点')
+  assert.match(css, /data-mirror-page-root='1'\][^{]*\.mirror-head:empty\s*\{[^}]*margin-inline-end:\s*calc\(-0\.8ch - var\(--ui-gap-2\)\)/, '页镜像 flex 列缝一并抵消')
+  assert.match(css, /--ui-marker-halo-size\) \+ var\(--ui-gap-1\)/, '外层虚线圈与自定义图标留空隙')
 })
