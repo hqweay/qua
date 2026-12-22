@@ -13,9 +13,9 @@ import {
   DB_CONTENT_TABLES,
   DB_TABLES,
   META_KEYS,
-} from '../../src/core/identity/library.ts'
-import { normalizeAlias } from '../../src/core/identity/address-key.ts'
-import { ordKeysForSiblings } from '../../src/core/storage/ord-keys.ts'
+} from '../../core/identity/library.ts'
+import { normalizeAlias } from '../../core/identity/address-key.ts'
+import { ordKeysForSiblings } from '../../core/storage/ord-keys.ts'
 import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { writeMeta } from './meta.ts'
 

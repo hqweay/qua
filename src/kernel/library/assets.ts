@@ -75,9 +75,9 @@ import {
   sniffImageMime,
   type AssetDeleteResult,
   type AssetMeta,
-} from '../../src/core/infra/assets.ts'
-import { DB_TABLES } from '../../src/core/identity/library.ts'
-import { OCR_ELIGIBLE, type OcrAssetHead, type OcrGapPage, type OcrGapQuery, type OcrRowState } from '../../src/core/ocr/gate.ts'
+} from '../../core/infra/assets.ts'
+import { DB_TABLES } from '../../core/identity/library.ts'
+import { OCR_ELIGIBLE, type OcrAssetHead, type OcrGapPage, type OcrGapQuery, type OcrRowState } from '../../core/ocr/gate.ts'
 import type { Db } from './sqlite.ts'
 
 export interface AssetStore {

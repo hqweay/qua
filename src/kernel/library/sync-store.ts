@@ -21,13 +21,13 @@
  *
  * ⇒ 它们不进 `DB_CONTENT_TABLES`：换库／重 seed 时跟着清，不需要迁移。
  */
-import type { PackCtx } from '../../src/core/sync/merge.ts'
-import type { HlcState } from '../../src/core/sync/hlc.ts'
-import type { CellVersion } from '../../src/core/sync/cells.ts'
+import type { PackCtx } from '../../core/sync/merge.ts'
+import type { HlcState } from '../../core/sync/hlc.ts'
+import type { CellVersion } from '../../core/sync/cells.ts'
 import type { Db } from './sqlite.ts'
-import { DB_TABLES } from '../../src/core/identity/library.ts'
+import { DB_TABLES } from '../../core/identity/library.ts'
 import { resetDirty } from './dirty.ts'
-import { packId } from '../../src/core/sync/pack.ts'
+import { packId } from '../../core/sync/pack.ts'
 
 /**
  * **记下一个收到的包**：它的 `(dev, seq)` → 它的游标向量。
