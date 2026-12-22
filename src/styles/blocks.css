@@ -5552,92 +5552,27 @@
   opacity: 0;
 }
 /*
- * 镜像：宿主行没有 gutter，岛首行的块标就是这一行的块标——同一枚徽章画在这颗上。
- * 它在身体里（不是宿主行的直接子代），所以选择器另写一份；判据只有一条：
- * 「露面行的块标＝虚线圆＋源的脸」。
- *
- * ⚠️ 悬停整颗让位给抓手——但**必须在这里重声明**（见下一条）：上面这条有 7 个选择器单元，
- *    它的 `opacity: 1` 会压掉基线的 `.marker:hover::before { opacity: 0 }`（3 个单元）。
- *    不补那条，徽章在悬停时不让位，抓手直接叠在环上。
+ * **镜像根行的块标＝普通块标 ＋ 唯一附加的外层虚线圈**：点、自定义图标、尺寸与折叠
+ * 底盘阴影全部沿用普通块标（悬停照旧让位抓手、点击照旧跳源），不改写 ::before/::after。
+ * 虚线圈挂在 `.left::after`（绝对定位、不占位），不碰 gutter／折叠／导轨坐标。
  */
-.blk[data-embed='1'] .blk-embed-body .blk[data-depth='0'] > .left .marker::before {
-  content: '';
-  width: 16px;
-  height: 16px;
-  background: transparent;
-  border: 1px dashed var(--ui-text-tertiary);
-  /* 普通点在静息态是半透明的待命件（--ui-quiet）；徽章是身份，读满强度 */
-  opacity: 1;
-}
-/* 环里的脸降一档到 sm：md（16px）会顶满 16px 的环（投影那份由 `marker.ts` 直接给 sm） */
-.blk[data-embed='1'] .blk-embed-body .blk[data-depth='0'] > .left .marker .marker-ico .ico {
-  inline-size: var(--ui-icon-sm);
-  block-size: var(--ui-icon-sm);
-}
-/* 悬停＝让位：与基线同一条口径，只是特异性要压过上面那条（否则徽章与抓手叠影） */
-.blk[data-embed='1'] .blk-embed-body .blk[data-depth='0'] > .left .marker:hover::before {
-  opacity: 0;
-}
-/*
- * **自动镜像（单枚普通块引用派生）的块标**：虚线圈 ＋ 中心身份点。
- * 外环用目标身份色（--identity-c），中心点常驻；悬停时点放大（整颗让位的规则
- * 在这里不适用——镜像的身份就是那圈虚线与点）。
- */
-.blk[data-mirror='auto'] > .left > .marker::before,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker::before {
-  content: '';
-  width: 16px;
-  height: 16px;
-  background: transparent;
-  border: 1px dashed var(--identity-c, var(--ui-text-tertiary));
-  opacity: 1;
-}
-.blk[data-mirror='auto'] > .left > .marker::after,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker::after {
+:is(
+  .blk[data-mirror='auto'] > .left,
+  .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left,
+  .blk[data-mirror-page-root='1'] > .left
+)::after {
   content: '';
   position: absolute;
-  inset: 0;
-  margin: auto;
-  z-index: var(--ui-z-rail);
-  width: var(--ui-bullet-size);
-  height: var(--ui-bullet-size);
+  left: calc(var(--ui-marker-slot) / 2);
+  top: 50%;
+  width: var(--ui-marker-halo-size);
+  height: var(--ui-marker-halo-size);
+  transform: translate(-50%, -50%);
+  border: 1px dashed var(--identity-c, var(--ui-text-tertiary));
   border-radius: var(--ui-radius-pill);
-  background: var(--identity-c, var(--ui-text-tertiary));
-  box-shadow: none;
-  opacity: 1;
-  transform: scale(1);
-  transition: transform 120ms ease;
+  box-sizing: border-box;
   pointer-events: none;
-}
-/* 折叠态自动镜像：柔和阴影环套在虚线圈上，中心 5px 圆点保持清晰无影 */
-.blk[data-mirror='auto'][data-collapsed='1'] > .left > .marker::before,
-.blk[data-mirror='auto'][data-collapsed='1'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker::before,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'][data-collapsed='1'] > .left > .marker::before {
-  background: var(--ui-marker-halo);
-  box-shadow: var(--ui-marker-fold-shadow);
-}
-.blk[data-mirror='auto'] > .left > .marker:hover::before,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker:hover::before {
-  opacity: 1;
-}
-.blk[data-mirror='auto'] > .left > .marker:hover::after,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker:hover::after {
-  opacity: 1;
-  transform: scale(1.4);
-}
-.blk[data-mirror='auto'] > .left > .marker .marker-ico,
-.blk[data-mirror='auto'] > .left > .marker .marker-ring,
-.blk[data-mirror='auto'] > .left > .marker .grip,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker .marker-ico,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker .marker-ring,
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker .grip {
-  display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk[data-mirror='auto'] > .left > .marker::after,
-  .blk[data-mirror='auto'] > .left > .marker::before {
-    transition: none;
-  }
+  z-index: var(--ui-z-rail);
 }
 /* 镜像引用前的宿主头部落点：与尾格对称的可编辑小格，源正文之外；空时也留一格可落光标 */
 .blk .blk-flow > .mirror-head-slot {
@@ -5733,8 +5668,17 @@
   min-height: 1lh;
   line-height: inherit;
 }
-.blk[data-mirror-page-root='1'] > .mirror-hug-ring {
+/*
+ * **镜像贴合内容的细蓝圆角框（一份实现）**：页镜像与普通块引用镜像共用同一套几何与视觉。
+ * 只在「叶子或折回」时作为单元素框选出现；源有子块且展开时按普通块编辑，不叠外层框
+ * （悬浮、正文焦点、标签选中与别名编辑反馈有自己的原生信号，不被这条覆盖）。
+ */
+:is(
+  .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
+  .blk[data-mirror-page-root='1']
+) > .mirror-hug-ring {
   position: absolute;
+  box-sizing: border-box;
   pointer-events: none;
   border: 1.5px solid var(--ui-identity-blue);
   border-radius: var(--ui-radius-md);
@@ -5742,7 +5686,10 @@
   transition: opacity var(--ui-dur-1) var(--ui-ease-out);
   z-index: var(--ui-z-plate);
 }
-.blk[data-mirror-page-root='1'][data-mirror-state='selected'] > .mirror-hug-ring {
+:is(
+  .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
+  .blk[data-mirror-page-root='1']
+):is([data-mirror-state='selected']:not([data-has-children='1']), [data-mirror-state='selected'][data-collapsed='1']) > .mirror-hug-ring {
   opacity: 1;
 }
 .blk[data-mirror-page-root='1'][data-mirror-state='editing']::before {
@@ -5787,7 +5734,10 @@
   flex: 0 0 auto;
 }
 @media (prefers-reduced-motion: reduce) {
-  .blk[data-mirror-page-root='1'] > .mirror-hug-ring,
+  :is(
+    .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
+    .blk[data-mirror-page-root='1']
+  ) > .mirror-hug-ring,
   .blk[data-mirror-page-root='1'] > .mirror-sync-badge {
     transition: none;
   }
@@ -5795,24 +5745,6 @@
 .blk[data-mirror-page-root='1'] > .blk-flow > .mirror-head-slot > .mirror-head {
   min-height: 1lh;
   line-height: inherit;
-}
-/* 非页根自动镜像单块选中/尾格聚焦时复用同一份贴合蓝框（不动普通正文或显式 embed） */
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .mirror-hug-ring {
-  position: absolute;
-  pointer-events: none;
-  border: 1.5px solid var(--ui-identity-blue);
-  border-radius: var(--ui-radius-md);
-  opacity: 0;
-  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
-  z-index: var(--ui-z-plate);
-}
-.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'][data-mirror-state='selected'] > .mirror-hug-ring {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .mirror-hug-ring {
-    transition: none;
-  }
 }
 /*
  * **镜身里的竖线是虚线，并且抬一档色**：外边的大纲导轨是实线（结构本身就在那里），
