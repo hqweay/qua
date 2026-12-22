@@ -63,13 +63,15 @@ export interface EmbedBodyDeps {
   /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
   appendMirrorTail?: (hostId: string, text: string) => boolean
   /** 镜像尾部 `#` 标签选择：写源块 `_tags`，取消不写任何内容；`restore` 关菜单后还焦点给尾部 */
-  openMirrorTagPicker?: (
-    hostId: string,
-    targetId: string,
-    anchor: DOMRect,
-    query: string,
-    restore: () => void,
-  ) => void
+  openMirrorHash?: (req: {
+    hostId: string
+    targetId: string
+    anchor: DOMRect
+    query: string
+    instanceOnly: boolean
+    restore: () => void
+  }) => void
+  closeMirrorHash?: () => void
   /** 点入镜像尾部/空白时先关掉开着的一次性菜单（岛内 mousedown 在捕获层被截，不能等 document 冒泡关） */
   dismissMenus?: () => void
   /**
@@ -225,7 +227,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   load(island.ensureEditor())
   const auto = isAutoMirrorBlock(host)
   const unmountTail =
-    auto && deps.appendMirrorTail && deps.openMirrorTagPicker
+    auto && deps.appendMirrorTail && deps.openMirrorHash
       ? mountMirrorTail({
           hostId: host.id,
           targetId: target.id,
@@ -233,7 +235,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           getEditor: () => island?.ed ?? null,
           getTarget: () => deps.store.find(target.id),
           appendTail: deps.appendMirrorTail,
-          openTagPicker: deps.openMirrorTagPicker,
+          openHash: deps.openMirrorHash,
+          closeHash: deps.closeMirrorHash ?? (() => {}),
           dismissMenus: deps.dismissMenus,
         })
       : null
