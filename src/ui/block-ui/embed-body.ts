@@ -652,6 +652,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       targetId: target.id,
       sel: { ...state.sel },
       ...(state.selBackward ? { selBackward: true } : {}),
+      ...(state.tagNav ? { tagNav: state.tagNav } : {}),
     }
   }
   const liveMirrorFocus = (): MirrorFocus | null => {
@@ -663,7 +664,10 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (active && tailEl && (active === tailEl || tailEl.contains(active))) return { kind: 'tail', targetId }
     if (titleHandle?.isEditing()) {
       const offset = titleHandle.captureOffset()
-      if (offset !== null) return { kind: 'title', targetId, offset }
+      if (offset !== null) {
+        const tn = island?.ed?.tagNav.current()
+        return { kind: 'title', targetId, offset, ...(tn && tn.blockId === targetId ? { tagNav: tn } : {}) }
+      }
     }
     const ed = island?.ed
     if (ed && ed.ownsCaretSurface()) {
@@ -688,7 +692,10 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     const titleEl = island?.root.querySelector<HTMLElement>('.mirror-title')
     if (titleEl && (targetEl === titleEl || titleEl.contains(targetEl)) && titleHandle?.isEditing()) {
       const offset = titleHandle.captureOffset()
-      if (offset !== null) return { kind: 'title', targetId, offset }
+      if (offset !== null) {
+        const tn = island?.ed?.tagNav.captureSnapshot()
+        return { kind: 'title', targetId, offset, ...(tn && tn.blockId === targetId ? { tagNav: tn } : {}) }
+      }
     }
     const ed = island?.ed
     if (ed && (targetEl === ed.container || ed.container.contains(targetEl))) {
@@ -732,18 +739,27 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (focus.kind === 'title') {
       if (!opts.focus || !titleHandle?.hasTitle()) return false
       if (!Number.isFinite(focus.offset)) return false
-      return titleHandle.restoreFocus(focus.offset)
+      const ed = island?.ed
+      const restoredTagNav = Boolean(ed && focus.tagNav && ed.tagNav.restore(focus.tagNav))
+      const ok = titleHandle.restoreFocus(focus.offset, { keepTagNav: restoredTagNav })
+      if (!ok) ed?.tagNav.clear()
+      return ok
     }
     const ed = island?.ed
     if (!ed) return false
     const sel = { ...focus.sel }
     if (!ed.selectionRestorable(sel)) return false
     ed.restoreViewState(
-      { scroll: null, sel, ...(focus.selBackward ? { selBackward: true } : {}) },
+      {
+        scroll: null,
+        sel,
+        ...(focus.selBackward ? { selBackward: true } : {}),
+        ...(focus.tagNav ? { tagNav: focus.tagNav } : {}),
+      },
       { focus: opts.focus, fallbackCaret: false },
     )
     if (opts.focus) {
-      if (!ed.ownsCaretSurface() || !ed.caretInWritableTx()) {
+      if (!ed.ownsCaretSurface() || (!ed.caretInWritableTx() && !ed.tagNav.active)) {
         ed.exitMirrorEditing()
         return false
       }
@@ -759,6 +775,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     forgetFocus: forgetRemembered,
     suspendVisual: () => {
       remembered = null
+      island?.ed?.tagNav.clear()
       const outer = hostEditor()
       if (outer?.mirrorSel === host.id) outer.clearMirrorSelection()
       titleHandle?.refreshVisual()

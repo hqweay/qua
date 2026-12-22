@@ -64,7 +64,7 @@ export interface MirrorTitleHandle {
   hasTitle: () => boolean
   isEditing: () => boolean
   captureOffset: () => number | null
-  restoreFocus: (offset: number) => boolean
+  restoreFocus: (offset: number, opts?: { keepTagNav?: boolean }) => boolean
   refreshVisual: () => void
   setTailFocused: (focused: boolean) => void
   dispose: () => void
@@ -581,9 +581,9 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     return lastCaretOffset ?? 0
   }
-  const restoreFocus = (offset: number): boolean => {
+  const restoreFocus = (offset: number, opts: { keepTagNav?: boolean } = {}): boolean => {
     if (!ensureAttached()) return false
-    deps.getEditor()?.tagNav.clear()
+    if (opts.keepTagNav !== true) deps.getEditor()?.tagNav.clear()
     cancelling = false
     titleWanted = true
     titleFocused = true
@@ -650,8 +650,10 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     titleWanted = false
     hideBadge()
     if (wasFocused && !cancelling && !composing) {
-      deps.getEditor()?.tagNav.clear()
+      deps.getEditor()?.tagNav.rememberAndClear()
       commitRename()
+    } else if (wasFocused) {
+      deps.getEditor()?.tagNav.clear()
     }
     cancelling = false
     syncVisualState()

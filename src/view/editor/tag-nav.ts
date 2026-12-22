@@ -12,7 +12,7 @@
  *
  * 只读/不可写块不从正文进入；组合期不接（事件层先问 `composing`）。选中态是视图态，不写库、不进撤销栈。
  */
-import { isRefNavOpenKey } from '../../core/infra/bindings.ts'
+import { isRefNavOpenKey, resolveKey } from '../../core/infra/bindings.ts'
 import { plainLen, runById } from '../../core/model/runs.ts'
 import { canWriteText } from '../../core/model/types.ts'
 import type { BlockEditor } from './editor.ts'
@@ -38,6 +38,9 @@ function isModifierOnlyKey(e: KeyboardEvent): boolean {
 
 export class TagNav {
   private state: TagNavState | null = null
+  /** 刚失焦时暂存的选中态：鼠标点页签会先 blur 再 click，靠它带过那一下 */
+  private remembered: TagNavState | null = null
+  private rememberCleanup: (() => void) | null = null
   private paintedRow: HTMLElement | null = null
   private paintedEl: HTMLElement | null = null
   private paintedAttr: 'data-tag-selected' | 'data-atom-selected' | null = null
@@ -51,6 +54,71 @@ export class TagNav {
   /** 当前选中的块/标签或行内引用原子（诊断、外部编辑面与测试用；无选中 ⇒ null） */
   current(): TagNavState | null {
     return this.state ? { ...this.state } : null
+  }
+
+  /** 捕获当前或刚失焦暂存的选中态（随 ViewState/镜像焦点保存；不改状态） */
+  captureSnapshot(): TagNavState | null {
+    if (this.state) return { ...this.state }
+    return this.remembered ? { ...this.remembered } : null
+  }
+
+  /** 焦点是否还在能承接标签导航的编辑面上（正文容器或镜像标题这类可编辑子面） */
+  surfaceFocused(): boolean {
+    const active = document.activeElement as HTMLElement | null
+    if (!active) return false
+    if (active === this.ed.container) return true
+    return active.isContentEditable === true && this.ed.container.contains(active)
+  }
+
+  /** 只恢复还成立的目标：块可写、标签 chip 或引用原子仍在当前 DOM 里 */
+  canRestore(state: TagNavState): boolean {
+    const block = this.ed.store.find(state.blockId)
+    if (!block || isReadonlyBlock(block) || !canWriteText(block)) return false
+    if (!this.ed.blockEl(state.blockId) && this.ed.virtualize) this.ed.applyWindow(state.blockId)
+    if (!this.ed.blockEl(state.blockId)) return false
+    if (state.kind === 'tag') {
+      return this.chipsOf(state.blockId).some((c) => c.dataset.tagId === state.tagId)
+    }
+    return this.atomElOf(state.blockId, state.runId) !== null
+  }
+
+  /** 恢复选中态（视觉 + 键盘上下文）；目标已删/改动 ⇒ 返回 false 且不留假选中 */
+  restore(state: TagNavState | null | undefined): boolean {
+    this.forgetRemembered()
+    if (!state || !this.canRestore(state)) {
+      this.clearLive()
+      return false
+    }
+    this.state = { ...state }
+    this.paint()
+    return this.state !== null
+  }
+
+  /** 清掉失焦暂存快照（显式取消/焦点回正文/离开页签后不再拿旧选中恢复） */
+  forgetRemembered(): void {
+    this.remembered = null
+    this.rememberCleanup?.()
+    this.rememberCleanup = null
+  }
+
+  private armRememberCleanup(): void {
+    if (this.rememberCleanup) return
+    const forget = (): void => this.forgetRemembered()
+    document.addEventListener('pointerdown', forget, true)
+    document.addEventListener('keydown', forget, true)
+    this.rememberCleanup = () => {
+      document.removeEventListener('pointerdown', forget, true)
+      document.removeEventListener('keydown', forget, true)
+    }
+  }
+
+  /** 失焦时先收掉当前视觉再暂存；显式取消走 `clear()` 不暂存 */
+  rememberAndClear(): void {
+    if (this.state) {
+      this.remembered = { ...this.state }
+      this.armRememberCleanup()
+    }
+    this.clearLive()
   }
 
   /** 当前选中项的打开目标（供 `core.ref/open-selected` 与外部代理复用；无选中 ⇒ null） */
@@ -97,9 +165,19 @@ export class TagNav {
 
   /** 清掉选中态（焦点/输入/点按/换页时由事件层与 render 管线调） */
   clear(): void {
+    this.forgetRemembered()
+    this.clearLive()
+  }
+
+  private clearLive(): void {
     if (!this.state && !this.paintedRow && !this.paintedEl) return
     this.state = null
     this.paint()
+  }
+
+  /** 销毁编辑器时摘掉暂存快照的全局监听 */
+  dispose(): void {
+    this.clear()
   }
 
   /** 把当前状态画到 DOM 上（先摘旧标记，再按现存 chip/atom 校准；找不到就收口） */
@@ -178,6 +256,15 @@ export class TagNav {
     chip.addEventListener('animationend', onEnd)
     // reduced-motion 下动画不跑，animationend 永不来：定时收口
     window.setTimeout(finish, 400)
+  }
+
+  /** 导航类全局快捷键（切页签/历史返回）放行并保留选中态，让捕获拿到它 */
+  private keepsSelectionFor(e: KeyboardEvent): boolean {
+    if (!(e.ctrlKey || e.metaKey || e.altKey)) return false
+    // 历史键的 when 读 canGoBack/canGoForward（由装配层提供）；这里只判「是不是导航键」，按可用乐观求值
+    const hit = resolveKey(e, { ...this.ed.ctxKeys(), canGoBack: true, canGoForward: true }, IS_MAC).hit
+    const command = hit?.command ?? ''
+    return command.startsWith('core.tab/') || command.startsWith('core.history/')
   }
 
   /** 外部编辑面（自动镜像页根行 `.mirror-title` / `.mirror-tail`）进入首/末枚标签选中 */
@@ -283,6 +370,7 @@ export class TagNav {
         return true
       }
     }
+    if (this.keepsSelectionFor(e)) return false
     this.clear()
     return false
   }
@@ -294,6 +382,7 @@ export class TagNav {
   handleKey(e: KeyboardEvent): boolean {
     if (e.isComposing || this.ed.probe.isComposing) return false
     if (!this.state) return this.tryEnter(e)
+    if (!this.surfaceFocused()) return false
     if (isModifierOnlyKey(e)) return false
     if (this.isOpenKey(e)) return false
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
@@ -306,6 +395,7 @@ export class TagNav {
         return true
       }
     }
+    if (this.keepsSelectionFor(e)) return false
     this.clear()
     return false
   }

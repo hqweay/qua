@@ -165,8 +165,10 @@ export interface EditorBridge {
   syncSel: () => void
   /** 块标签方向键导航（→/←逐个选中与回正文、⌫ 摘标签）；true = 已接管，要 preventDefault */
   tagNavKey: (e: KeyboardEvent) => boolean
-  /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入） */
-  clearTagNav: () => void
+  /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入）；remember ⇒ 失焦暂存待页签切换捕获 */
+  clearTagNav: (remember?: boolean) => void
+  /** 焦点回到本编辑器正文：旧标签选中失焦快照不再作数 */
+  forgetTagNavRemembered: () => void
   /** 清掉自动镜像单元素框选（点别行/失焦/首尾落点等离开当前框选时；幂等） */
   clearMirrorSelection: (remember?: boolean) => void
   /** 焦点回到本编辑器正文：旧镜像失焦快照不再作数 */
@@ -932,6 +934,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   })
   on(c, 'focus', () => {
     br.forgetMirrorRemembers()
+    br.forgetTagNavRemembered()
     br.syncSel()
     br.onChange()
     br.onFocusChanged()
@@ -945,7 +948,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    *    不算离开，否则在块中间点一下就把编辑提前结了。
    */
   on(c, 'focusout', (e: FocusEvent) => {
-    if (!(e.relatedTarget instanceof Node) || !c.contains(e.relatedTarget)) br.clearTagNav()
+    if (!(e.relatedTarget instanceof Node) || !c.contains(e.relatedTarget)) br.clearTagNav(true)
     const from = br.caretBlock()
     if (!from) return
     const to = e.relatedTarget instanceof Node ? br.blockOf(e.relatedTarget) : null
