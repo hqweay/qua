@@ -363,7 +363,7 @@ export class BlockSelection {
   /** 相邻行是纯正文行、且不是装载根 ⇒ 浏览器能把光标落进去，方向键仍归原生 */
   private caretReachable(id: string): boolean {
     const loc = locate(this.ed.doc, id)
-    if (!loc || loc.parent === null || hasBody(loc.block)) return false
+    if (!loc || (loc.parent === null && !this.ed.embedHostId) || hasBody(loc.block)) return false
     return this.caretSlotReady(id)
   }
 
@@ -518,10 +518,11 @@ export class BlockSelection {
     if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
     // 自动镜像：收起时是单元素框选；展开后按普通块导航进入岛内首/末可见行
     const placement = this.ed.mirrorPlacementOf(next)
-    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir) ? 'moved' : 'stop'
+    const enterX = this.ed.caretRect()?.left
+    if (placement && !placement.isCollapsed()) return placement.enterFrom(dir, enterX) ? 'moved' : 'stop'
     if (this.ed.isLiveAutoMirrorRow(next)) {
       if (this.ed.selectMirrorElement(next)) return 'moved'
-      if (placement) return placement.enterFrom(dir) ? 'moved' : 'stop'
+      if (placement) return placement.enterFrom(dir, enterX) ? 'moved' : 'stop'
       return 'stop'
     }
     const reachable = this.caretReachable(next)

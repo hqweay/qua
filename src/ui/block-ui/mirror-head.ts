@@ -21,6 +21,8 @@ export interface MirrorHeadDeps {
   onHeadFocusChange?: (focused: boolean) => void
   /** 进入首格前先关掉开着的一次性菜单（与尾格同一条） */
   dismissMenus?: () => void
+  /** 是否仍处于镜像原子态（收起或无子块）：展开后首格不挂载、不抢键与点击 */
+  isActive?: () => boolean
 }
 
 export interface MirrorHeadHandle {
@@ -68,6 +70,14 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     const row = targetRow()
     const flow = row ? rowFlow(row) : null
     if (!flow) return false
+    if (deps.isActive && !deps.isActive()) {
+      if (headSlot.parentElement) headSlot.remove()
+      if (headWanted || document.activeElement === head) {
+        headWanted = false
+        deps.onHeadFocusChange?.(false)
+      }
+      return false
+    }
     if (headSlot.parentElement !== flow || flow.firstElementChild !== headSlot) {
       const hadFocus = headWanted || document.activeElement === head
       flow.insertBefore(headSlot, flow.firstChild)
@@ -203,6 +213,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
      不抢块标、折叠、标题、标签与源正文，也不把点击吸进源块正文。 */
   const blankLeftAt = (e: MouseEvent): boolean => {
     if (e.button !== 0) return false
+    if (deps.isActive && !deps.isActive()) return false
     const targetEl = e.target instanceof Element ? e.target : null
     if (!targetEl || targetEl.closest('.mirror-head, .mirror-tail')) return false
     const row = targetEl.closest<HTMLElement>('.blk')

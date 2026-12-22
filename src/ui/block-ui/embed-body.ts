@@ -46,6 +46,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
+import { offsetAtPoint } from '../../view/editor/hit-paint.ts'
 import { EditableBlock } from './editable-block.ts'
 import { mountMirrorHugRing, type MirrorHugRingHandle } from './mirror-hug-ring.ts'
 import { mountMirrorHead } from './mirror-head.ts'
@@ -68,6 +69,29 @@ function mirrorHolderIn(hostEl: HTMLElement | null): HTMLElement | null {
       ':scope > .blk-embed-body[data-embed-body="mirror"] > .blk-embed-holder',
     ) ?? null
   )
+}
+
+/** 按原光标横坐标落到某块首/末可见行的偏移（跨编辑岛出入时保持与普通块一致的水平位置） */
+function offsetAtRowEdge(ed: BlockEditor, id: string, edge: 'first' | 'last', x: number | undefined): number | null {
+  if (x === undefined || !Number.isFinite(x)) return null
+  const tx = ed.txEl(id)
+  if (!tx) return null
+  const range = document.createRange()
+  range.selectNodeContents(tx)
+  const rects = [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
+  const lineRect =
+    rects.length > 0
+      ? edge === 'first'
+        ? rects.reduce((a, b) => (b.top < a.top ? b : a))
+        : rects.reduce((a, b) => (b.bottom > a.bottom ? b : a))
+      : (() => {
+          const r = tx.getBoundingClientRect()
+          return r.width > 0 || r.height > 0 ? r : null
+        })()
+  if (!lineRect) return null
+  const y = (lineRect.top + lineRect.bottom) / 2
+  const cx = Math.min(Math.max(x, lineRect.left), Math.max(lineRect.left + 1, lineRect.right))
+  return offsetAtPoint(tx, cx, y)
 }
 
 export function hasMirrorTailIn(hostEl: HTMLElement | null): boolean {
@@ -280,7 +304,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     const ed = island?.ed
     return ed ? isFolded(ed.doc, target.id) : true
   }
-  function focusSourceEditor(edge: 'start' | 'end'): boolean {
+  function focusSourceEditor(edge: 'start' | 'end', x?: number): boolean {
     const ed = island?.ed
     if (!ed) return false
     hostEditor()?.clearMirrorSelection()
@@ -289,8 +313,10 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       if (focused) return true
     }
     const b = deps.store.find(target.id)
+    const fallback = edge === 'start' ? 0 : b ? plainLen(b.content) : 0
+    const off = offsetAtRowEdge(ed, target.id, edge === 'start' ? 'first' : 'last', x) ?? fallback
     ed.focusSelf({ preventScroll: true })
-    ed.focusAt(target.id, edge === 'start' ? 0 : b ? plainLen(b.content) : 0)
+    ed.focusAt(target.id, off)
     return true
   }
   function restoreMirrorSelection(): void {
@@ -299,18 +325,21 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     outer.focusSelf({ preventScroll: true })
     outer.selectMirrorElement(host.id)
   }
-  function enterMirrorFrom(dir: -1 | 1): boolean {
+  function enterMirrorFrom(dir: -1 | 1, x?: number): boolean {
     const ed = island?.ed
     if (!ed) return false
+    const colX = x ?? hostEditor()?.caretRect()?.left
     hostEditor()?.clearMirrorSelection()
-    if (dir > 0) return focusSourceEditor('start')
+    if (dir > 0) return focusSourceEditor('start', colX)
     const rows = ed.rows()
     const last = rows[rows.length - 1]?.block
     if (!last) return false
     if (last.id === target.id && titleHandle?.focusEnd(false)) return true
     const b = ed.store.find(last.id) ?? last
+    const fallback = plainLen(b.content)
+    const off = offsetAtRowEdge(ed, last.id, 'last', colX) ?? fallback
     ed.focusSelf({ preventScroll: true })
-    ed.focusAt(last.id, plainLen(b.content))
+    ed.focusAt(last.id, off)
     return true
   }
   function leaveMirrorIsland(dir: -1 | 1): boolean {
@@ -323,9 +352,10 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (at < 0) return false
     const next = rows[at + dir]?.block
     if (!next) return true
+    const colX = ed.caretRect()?.left
     const placement = outer.mirrorPlacementOf(next.id)
     if (placement && !placement.isCollapsed()) {
-      placement.enterFrom(dir)
+      placement.enterFrom(dir, colX)
       return true
     }
     if (outer.isLiveAutoMirrorRow(next.id)) {
@@ -335,7 +365,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     }
     outer.focusSelf({ preventScroll: true })
     const nb = outer.store.find(next.id) ?? next
-    outer.placeCaret(next.id, dir > 0 ? 0 : plainLen(nb.content))
+    const fallback = dir > 0 ? 0 : plainLen(nb.content)
+    const off = offsetAtRowEdge(outer, next.id, dir > 0 ? 'first' : 'last', colX) ?? fallback
+    outer.placeCaret(next.id, off)
     return true
   }
   island = new EditableBlock({
@@ -420,6 +452,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             hugHandle?.setTailFocused(focused)
             if (focused) hostEditor()?.clearMirrorSelection()
           },
+          isActive: () => mirrorAtomic(),
         })
       : null
   const headHandle =
@@ -446,6 +479,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             if (focused) hostEditor()?.clearMirrorSelection()
           },
           dismissMenus: deps.dismissMenus,
+          isActive: () => mirrorAtomic(),
         })
       : null
   if (autoPage && deps.renameMirrorTarget) {

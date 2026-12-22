@@ -917,8 +917,8 @@ export type AcceptPick =
 export interface MirrorPlacementController {
   /** 当前镜像根是否收起（收起＝单元素框选态；展开＝普通块导航） */
   isCollapsed(): boolean
-  /** 从外层邻行方向进入已展开镜像：1 来自上方落首行首，-1 来自下方落末行尾 */
-  enterFrom(dir: -1 | 1): boolean
+  /** 从外层邻行方向进入已展开镜像：1 来自上方落首行，-1 来自下方落末行；x 为原光标横坐标 */
+  enterFrom(dir: -1 | 1, x?: number): boolean
 }
 
 export class BlockEditor {
