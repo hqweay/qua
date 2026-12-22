@@ -347,7 +347,7 @@ export class TagNav {
 
   /**
    * 外部编辑面持焦点期间代转标签导航键：复用同一份 `tagNavStep` 与 `removeTag` 事务，
-   * 打开键保留选中态交由绑定表统一派发，越界时回调外部焦点落点（标题末尾 / 尾部落点），不抢隐藏的 `.tx`。
+   * 打开键保留选中态交由绑定表统一分派，越界时回调外部焦点落点（标题末尾 / 尾部落点），不抢隐藏的 `.tx`。
    */
   handleExternalKey(
     e: KeyboardEvent,

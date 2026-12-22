@@ -200,7 +200,7 @@ test('通用 ACP 聊天：两个实例并发收发互不串流/串会话', async
       return
     }
     if (msg.method === 'session/prompt') {
-      // B 故意回放带 A 会话 id 的 update，应被本会话过滤
+      // B 故意回放带 A 会话 id 的 update，应被当前会话过滤
       if (!isA) {
         send({
           jsonrpc: '2.0',

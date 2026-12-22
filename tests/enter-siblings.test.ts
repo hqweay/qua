@@ -283,7 +283,7 @@ test('section 根的块首 Enter ⇒ 只插空的首子块，根 id/正文不动
   assert.equal(doc.roots[0]!.children[1]!.id, 'a1', '既有首子块顺次后移且不丢')
 })
 
-/* ---------------- Logseq 空行例外：中间空行在同级下方插空块 ---------------- */
+/* ---------------- 原块留左半档空行例外：中间空行在同级下方插空块 ---------------- */
 
 function middleBlankDoc(over: { before?: string; after?: string; trailing?: string } = {}): Doc {
   const parent = mk('a', 'A', [
