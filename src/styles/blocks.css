@@ -268,10 +268,12 @@
 }
 
 /* 查询大纲的行首选择列：只在接了批量面的视图里让出 20px；块标/导轨的 x
-   随同一个 --ui-blk-gutter 平移，行首几何仍只有一条来源。 */
+   随同一个 --ui-blk-gutter 平移，行首几何仍只有一条来源。
+   选择列右缘之外先让折叠钮热区（caret-out）再回补行首左移：depth 0 的折叠钮
+   左缘 = gutter - shift - caret-out 必须 ≥ 选择列宽，否则压进选框 2px。 */
 .queryview-editor[data-sel='1'],
 .mount-editor[data-sel='1'] {
-  --ui-blk-gutter: calc(var(--ui-blk-gutter-base) + var(--ui-select-w));
+  --ui-blk-gutter: calc(var(--ui-select-w) + var(--ui-caret-out) + var(--ui-gutter-shift));
 }
 .blk-sel {
   position: absolute;

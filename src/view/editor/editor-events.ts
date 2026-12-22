@@ -578,15 +578,25 @@ export interface EditorBridge {
   onFocusChanged: () => void
 }
 
+/** 容器（或其祖先）所在的那座编辑岛；主编辑器不在岛里 ⇒ null。 */
+function ownIslandOf(el: Element): Element | null {
+  return el.closest(`[${EDIT_ISLAND_ATTR}]`)
+}
+
 /**
  * 给同一个祖先的**所有**导轨段点亮/熄灭（④）。
  *
  * 为什么不能只靠 `:hover`：一条父块的线被切成 d 段、分散在 d 行上，
  * 鼠标从第 k 段移到第 k-1 段会经过**别的行**——单段 `:hover` 会在跨行时闪烁。
  * 同 id 全段一起亮，看起来才是「一整条线在响应」。
+ *
+ * ⚠️ 只认**当前摆放**（同一座编辑岛）内的段：镜像岛与源同屏时两边挂着相同的块 id，
+ *    不筛掉岛里的段，悬停源块的线会把下方镜像的线一起加粗（反之亦然）。
  */
 function setHotRail(root: HTMLElement, ancestorId: string, on: boolean): void {
+  const own = ownIslandOf(root)
   for (const el of root.querySelectorAll<HTMLElement>(`[data-fold-line-for="${ancestorId}"]`)) {
+    if (ownIslandOf(el) !== own) continue
     el.classList.toggle('hot', on)
   }
 }
@@ -2042,10 +2052,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   })
   on(c, 'pointerout', (e: MouseEvent) => {
     const rail = (e.target as HTMLElement).closest<HTMLElement>('[data-fold-line-for]')
-    if (!rail?.dataset.foldLineFor) return
+    const id = rail?.dataset.foldLineFor
+    if (!id) return
     const next = e.relatedTarget as HTMLElement | null
-    if (next?.closest(`[data-fold-line-for="${rail.dataset.foldLineFor}"]`)) return
-    setHotRail(br.container, rail.dataset.foldLineFor, false)
+    const nextRail = next?.closest<HTMLElement>(`[data-fold-line-for="${id}"]`)
+    // 移到同摆放的相邻段不清（否则跨行闪）；移进镜像/别的岛必须清掉本摆放的高亮
+    if (nextRail && ownIslandOf(nextRail) === ownIslandOf(br.container)) return
+    setHotRail(br.container, id, false)
   })
 
   /* ── 拖拽重排（HTML5 DnD，三区判定）────────────────── */
