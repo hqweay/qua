@@ -1448,6 +1448,9 @@ export const MSG = {
   'ui.embed.noTarget': '剪贴板里没有这一库的块',
   'ui.embed.tableNeedsTree': '查询结果没有可对齐的子块，不能映射成表',
   'ui.embed.emptySource': '源没有子块',
+  'ui.mirror.editingPlaces': '正在同步编辑 {count} 处',
+  'ui.mirror.editingSource': '正在同步编辑原页',
+  'ui.mirror.titleLabel': '编辑原页名称',
 
   'ui.view.col.path': '路径',
   'ui.view.col.children': '子块数',

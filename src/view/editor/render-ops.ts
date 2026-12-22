@@ -40,6 +40,7 @@ import {
   resolveEmbed,
   isEmbedBlock,
   autoMirrorRef,
+  isAutoMirrorPageRoot,
   isDeleted,
   walkForest,
   type Block,
@@ -249,6 +250,7 @@ export class RenderOps {
       this.quoteTails.has(id) ? 1 : 0,
       this.tailRows.has(id) ? 1 : 0,
       this.isSubjectRoot(r) ? 1 : 0,
+      this.ed.autoMirrorPageRoot && r.depth === 0 && isAutoMirrorPageRoot(r.block) ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
       contextBack ? 1 : 0,
@@ -1864,6 +1866,7 @@ export class RenderOps {
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
         autoMirror: this.ed.embedBodiesAllowed,
+        autoMirrorPageRoot: this.ed.autoMirrorPageRoot && r.depth === 0 && isAutoMirrorPageRoot(r.block),
         ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
       codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),

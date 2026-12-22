@@ -45,6 +45,11 @@ import {
   prop,
   readEmbed,
   autoMirrorRef,
+  isAutoMirrorPageRoot,
+  mirrorRenamedPrimaryAlias,
+  primaryAliasOf,
+  normalizeAlias,
+  writeRename,
   appendMirrorTailContent,
   plainLen,
   writeBlockContent,
@@ -61,6 +66,7 @@ import {
   type CtxKeys,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
 import { codeWrapsOf, readingFractionOf } from '../../core/storage/prefs.ts'
@@ -920,6 +926,57 @@ function viewEvents(
           ed.emitChange('text', [hostId])
           return true
         },
+        renameMirrorTarget: (hostId, targetId, nextLeaf) => {
+          const ed = active()
+          const host = blocks.find(hostId)
+          const target = blocks.find(targetId)
+          if (!ed || !host || !target || autoMirrorRef(host)?.block !== targetId || !isAutoMirrorPageRoot(target)) {
+            return false
+          }
+          const oldPrimary = primaryAliasOf(target)
+          const nextFull = mirrorRenamedPrimaryAlias(oldPrimary, nextLeaf)
+          if (nextFull === '' || normalizeAlias(nextFull) === normalizeAlias(oldPrimary)) return false
+          const runRename = (): boolean => {
+            const liveEd = active()
+            const liveHost = blocks.find(hostId)
+            const liveTarget = blocks.find(targetId)
+            if (
+              !liveEd ||
+              !liveHost ||
+              !liveTarget ||
+              autoMirrorRef(liveHost)?.block !== targetId ||
+              !isAutoMirrorPageRoot(liveTarget)
+            ) {
+              return false
+            }
+            const curPrimary = primaryAliasOf(liveTarget)
+            const state = blocks.aliasState(nextFull)
+            if (state.kind === 'owned' && state.id !== liveTarget.id) {
+              const holder = state.loaded ? blocks.find(state.id) : undefined
+              if (holder) {
+                getApp().toast(t('ui.toast.nameTaken', { name: nextFull, where: takenWhere(holder) }), 'warn')
+              } else {
+                getApp().toast(t('ui.toast.aliasUnloaded'), 'warn')
+              }
+              return false
+            }
+            liveEd.beginUndoEntry()
+            try {
+              liveEd.write((tx) => {
+                tx.patch(targetId, (b) => writeRename(b, curPrimary, nextFull))
+              })
+              liveEd.finishUndoEntry('other')
+            } catch (e) {
+              liveEd.abortUndoEntry()
+              throw e
+            }
+            liveEd.renderBlock(targetId)
+            liveEd.emitChange('text', [targetId])
+            return true
+          }
+          if (deferAliasGate(blocks, nextFull, () => void runRename())) return true
+          return runRename()
+        },
         openMirrorHash: (req) => {
           const rowEd = active()
           openMirrorHash({
@@ -946,9 +1003,11 @@ function viewEvents(
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
       const derived = readEmbed(block) ? 'e' : autoMirrorRef(block) ? 'm' : 'x'
+      const autoPage = derived === 'm' && isAutoMirrorPageRoot(target) ? 'p' : 'n'
       return [
         block.id,
         derived,
+        autoPage,
         status,
         target && isDeleted(target) ? 'deleted' : '',
         kind,

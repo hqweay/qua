@@ -741,6 +741,8 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
+  'mirror-hug-ring',
+  'mirror-sync-badge',
   // 块选区态盖在正文上的透明拖拽薄片（选区漆层的一部分）：它是渲染层放的，不是浏览器
   // 塞进来的游离节点。漏登记时 mousedown 的第一次 `reclaimCaret` 就把它删掉——
   // 真实鼠标的拖拽连 `dragstart` 都到不了（合成事件反而看不出来）。
@@ -1054,6 +1056,8 @@ export function makeBlockEl(
     embedBody?: (b: Block, into: HTMLElement) => void
     /** 自动镜像是否在这一层生效（深度 1 的镜像岛传 false，防递归/环） */
     autoMirror?: boolean
+    /** 这一行是不是「自动镜像的页根行」：紧凑单行、无重复页头/工具按钮/属性摘要 */
+    autoMirrorPageRoot?: boolean
     /** 自动镜像目标未在工作集时请求补装（已装/整库无动作） */
     mirrorTargetLoad?: (hostId: string, targetId: string) => void
     /**
@@ -1272,12 +1276,14 @@ export function makeBlockEl(
     (bodyKind !== 'embed' || embedKind === 'view' || (autoActive && embedKind === 'mirror'))
   const foldable = r.hasChildren || bodyFoldable
   const subjectRootRow = opts.subjectRoot === true
+  const mirrorPageRootRow = opts.autoMirrorPageRoot === true
   const el = document.createElement('div')
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
   if (opts.rowSelection?.has(b.id)) el.dataset.rowSelected = '1'
   if (autoActive) el.dataset.mirror = 'auto'
+  if (mirrorPageRootRow) el.dataset.mirrorPageRoot = '1'
   if (subjectRootRow) el.dataset.subjectRoot = '1'
   if (markerQuiet) el.dataset.markerQuiet = '1'
   if (opts.tailRow === true) el.dataset.tailRow = '1'
@@ -1468,7 +1474,8 @@ export function makeBlockEl(
    *    view 层不认识浮层，也不该向上调用 app。
    */
   const aliasNames = aliasesOf(b)
-  const aliasShown = aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text'
+  // 自动镜像页根行不画重复页头与常驻工具按钮；页名由行内 `.mirror-title` 承担并安全写回主别名
+  const aliasShown = !mirrorPageRootRow && aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text'
   let aliasHead: HTMLElement | null = null
   let aliasActs: HTMLElement | null = null
   if (aliasShown) {
@@ -2247,6 +2254,7 @@ export function makeBlockEl(
    *    在这里掉链子就是静默消失。行数估高走 `belowFieldsRows` 同一份判据。
    */
   if (
+    !mirrorPageRootRow &&
     !opts.manageProps &&
     opts.below &&
     (opts.below.rows.length > 0 || opts.below.pendingRows.length > 0) &&

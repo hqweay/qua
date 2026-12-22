@@ -165,6 +165,6 @@ test('侧槽 windowFolds 归一保留镜像前缀键与空快照标记（重开/
 
 test('镜像尾部样式：真实可编辑尾格 + 减少动效；镜像判据与尾格契约存在', () => {
   const css = readFileSync(resolve('src/styles/blocks.css'), 'utf8')
-  assert.match(css, /\.blk \.blk-flow > \.mirror-tail\s*\{[^}]*display:\s*inline-block/)
-  assert.match(css, /\.blk \.blk-flow > \.mirror-tail:empty\s*\{[^}]*min-width:/)
+  assert.match(css, /\.blk \.blk-flow \.mirror-tail\s*\{[^}]*display:\s*inline-block/)
+  assert.match(css, /\.blk \.blk-flow \.mirror-tail:empty\s*\{[^}]*min-width:/)
 })

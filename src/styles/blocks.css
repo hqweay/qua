@@ -5476,6 +5476,9 @@
 .blk-embed-body[data-embed-body='mirror'] {
   margin-left: calc(-1 * var(--ui-blk-gutter));
 }
+.embed-mirror:focus {
+  outline: none;
+}
 /*
  * **岛首行与宿主行同一字号**：深度判据是岛内的相对深度（源在岛里是根），
  * 字号得跟着宿主行走——镜像嵌在子块里时首行不该放大成顶层字。
@@ -5591,7 +5594,10 @@
   }
 }
 /* 镜像引用后的宿主尾部落点：真实可编辑小格，源正文之外；空时也留一格可落光标 */
-.blk .blk-flow > .mirror-tail {
+.blk .blk-flow > .mirror-tail-slot {
+  display: contents;
+}
+.blk .blk-flow .mirror-tail {
   display: inline-block;
   min-width: 1ch;
   outline: none;
@@ -5599,8 +5605,134 @@
   vertical-align: baseline;
   caret-color: var(--ui-text);
 }
-.blk .blk-flow > .mirror-tail:empty {
+.blk .blk-flow .mirror-tail:empty {
   min-width: 0.8ch;
+}
+/*
+ * **自动镜像页根行**：默认紧凑单行（虚线镜像块标＋正文同号同字重页名＋带 `#` 的紧凑
+ * 有色标签芯片），无重复页头/常驻工具按钮/属性摘要/额外容器留白；窄屏自然折行。
+ * 细蓝圆角框仅贴合「块标＋页名＋标签」，原位编辑标题时切为整行浅色边界并短暂弹出
+ * 黄色笔形「正在同步编辑 N 处」胶囊（绝对定位，不参与布局、零抖动）。
+ */
+.blk[data-mirror-page-root='1'] {
+  gap: var(--ui-gap-2);
+  padding-block: 0;
+  padding-inline-end: var(--ui-gap-2);
+  margin-block: 0;
+  border-radius: var(--ui-radius-md);
+}
+.blk[data-mirror-page-root='1'] > .blk-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1) var(--ui-gap-2);
+  min-width: 0;
+  line-height: inherit;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .tx {
+  display: none;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-title-slot {
+  display: contents;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-title-slot > .mirror-title {
+  display: inline;
+  min-width: 1ch;
+  font-size: inherit;
+  font-weight: var(--ui-fw-normal);
+  line-height: inherit;
+  color: var(--ui-text);
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.blk[data-mirror-page-root='1'][data-tag-nav='1'] > .blk-flow > .mirror-title-slot > .mirror-title {
+  caret-color: transparent;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .blk-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1) var(--ui-gap-2);
+  margin-inline-start: 0;
+  line-height: var(--ui-lh-tight);
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .blk-tags > .tag-chip {
+  padding: 1px var(--ui-gap-2);
+  margin-inline-start: 0;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  border-radius: var(--ui-radius-md);
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .blk-tags > .tag-chip::before {
+  content: '#\00a0';
+  opacity: var(--ui-soft);
+  display: inline-block;
+  text-decoration: none;
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-tail {
+  min-height: 1lh;
+  line-height: inherit;
+}
+.blk[data-mirror-page-root='1'] > .mirror-hug-ring {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px solid var(--ui-identity-blue);
+  border-radius: var(--ui-radius-md);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+  z-index: var(--ui-z-plate);
+}
+.blk[data-mirror-page-root='1'][data-mirror-state='selected'] > .mirror-hug-ring {
+  opacity: 1;
+}
+.blk[data-mirror-page-root='1'][data-mirror-state='editing']::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--ui-blk-gutter) - 5px);
+  right: 0;
+  top: -2px;
+  bottom: -2px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  pointer-events: none;
+  z-index: var(--ui-z-plate);
+}
+.blk[data-mirror-page-root='1'] > .mirror-sync-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: 2px var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-identity-yellow);
+  color: var(--ui-surface);
+  font-size: var(--ui-fs-xs);
+  font-weight: 500;
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: var(--ui-z-find-reveal);
+  box-shadow: var(--ui-shadow-low);
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+}
+.blk[data-mirror-page-root='1'] > .mirror-sync-badge[data-visible='1'] {
+  opacity: 1;
+}
+.blk[data-mirror-page-root='1'] > .mirror-sync-badge .ico {
+  inline-size: var(--ui-icon-sm);
+  block-size: var(--ui-icon-sm);
+  flex: 0 0 auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk[data-mirror-page-root='1'] > .mirror-hug-ring,
+  .blk[data-mirror-page-root='1'] > .mirror-sync-badge {
+    transition: none;
+  }
 }
 /*
  * **镜身里的竖线是虚线，并且抬一档色**：外边的大纲导轨是实线（结构本身就在那里），

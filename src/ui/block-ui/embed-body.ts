@@ -33,6 +33,7 @@ import {
   hasLiveChildren,
   inheritedMirrorFolded,
   isAutoMirrorBlock,
+  isAutoMirrorPageRoot,
   isDeleted,
   mirrorSubtreeIds,
   resolveEmbed,
@@ -46,6 +47,7 @@ import type { BlockEditor } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { EditableBlock } from './editable-block.ts'
 import { mountMirrorTail } from './mirror-tail.ts'
+import { mountMirrorTitle } from './mirror-title.ts'
 
 export interface EmbedBodyDeps {
   store: BlockStore
@@ -62,6 +64,8 @@ export interface EmbedBodyDeps {
   }
   /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
   appendMirrorTail?: (hostId: string, text: string) => boolean
+  /** 自动镜像页根行原位改名：安全写源主别名叶子（保留层级、唯一性校验、撤销） */
+  renameMirrorTarget?: (hostId: string, targetId: string, nextLeaf: string) => boolean
   /** 镜像尾部 `#` 标签选择：写源块 `_tags`，取消不写任何内容；`restore` 关菜单后还焦点给尾部 */
   openMirrorHash?: (req: {
     hostId: string
@@ -202,6 +206,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       : (ed.doc.folded ?? {})
     ed.loadPage({ roots: [target], folded })
   }
+  const auto = isAutoMirrorBlock(host)
+  const autoPage = auto && isAutoMirrorPageRoot(target)
   island = new EditableBlock({
     host: hostEl,
     store: deps.store,
@@ -212,6 +218,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     embedHostId: host.id,
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
+    ...(autoPage ? { autoMirrorPageRoot: true } : {}),
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',
     load,
@@ -225,8 +232,8 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
-  const auto = isAutoMirrorBlock(host)
-  const unmountTail =
+  let titleHandle: ReturnType<typeof mountMirrorTitle> | null = null
+  const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorHash
       ? mountMirrorTail({
           hostId: host.id,
@@ -238,10 +245,36 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           openHash: deps.openMirrorHash,
           closeHash: deps.closeMirrorHash ?? (() => {}),
           dismissMenus: deps.dismissMenus,
+          focusTitleEnd: () => {
+            if (!titleHandle?.hasTitle()) return false
+            const ed = island?.ed ?? null
+            if (ed && ed.tagNav.enterEdge(target.id, 'last')) {
+              return titleHandle.focusEnd(true)
+            }
+            return titleHandle.focusEnd(false)
+          },
+          onTailFocusChange: (focused) => {
+            titleHandle?.setTailFocused(focused)
+          },
         })
       : null
+  if (autoPage && deps.renameMirrorTarget) {
+    titleHandle = mountMirrorTitle({
+      hostId: host.id,
+      targetId: target.id,
+      islandRoot: island.root,
+      getEditor: () => island?.ed ?? null,
+      getTarget: () => deps.store.find(target.id),
+      renameTarget: deps.renameMirrorTarget,
+      onEnterTail: () => {
+        tailHandle?.focus()
+      },
+      dismissMenus: deps.dismissMenus,
+    })
+  }
   return () => {
-    unmountTail?.()
+    titleHandle?.dispose()
+    tailHandle?.dispose()
     island?.dispose()
     island?.root.remove()
   }

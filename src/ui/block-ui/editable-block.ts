@@ -144,6 +144,10 @@ export interface EditableBlockDeps {
    * 否则「A 的子树里嵌了 A」会递归渲染。
    */
   embedBodies?: boolean
+  /**
+   * 自动镜像岛指向页根行：只收紧该根行并隐藏重复页头、工具按钮与属性摘要。
+   */
+  autoMirrorPageRoot?: boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
   onExpandContext?: (ancestorId: string, rowId: string) => void
   onContextBack?: (rootId: string) => void
@@ -293,6 +297,7 @@ export class EditableBlock {
         ...(this.deps.displayProps !== undefined ? { displayProps: [...this.deps.displayProps] } : {}),
       },
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
+      ...(this.deps.autoMirrorPageRoot === true ? { autoMirrorPageRoot: true } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
       ...(this.deps.noStructure ? { noStructure: true } : {}),
