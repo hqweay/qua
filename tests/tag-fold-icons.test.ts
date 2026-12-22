@@ -1,6 +1,6 @@
 /**
  * 块标签 chip 三槽排布（无默认 #、三角 → 自定义图标 → 名称、流式不重叠）
- * 与块标折叠态（自定义图标不被底盘压住、柔和阴影环、自动镜像虚线圈与中心点分离）契约。
+ * 与块标折叠态（自定义图标不被底盘压住、柔和阴影环、镜像复用底盘并只加外圈）契约。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -41,7 +41,7 @@ test('块标签 chip 样式：三角与图标流式排列不重叠，仅名称�
   assert.doesNotMatch(ruleBody(blocksCss, '.tag-chip:hover {'), /text-decoration:\s*underline/, '下划线只挂名称不挂三角/图标')
 })
 
-test('块标折叠态：图标压在底盘上，折叠态带语义柔和阴影，自动镜像阴影套虚线圈', () => {
+test('块标折叠态：图标压在底盘上，折叠态带语义柔和阴影，镜像复用底盘并只加外圈', () => {
   assert.match(tokensCss, /--ui-marker-fold-shadow:\s*[^;]*color-mix\(/, 'tokens.css 定义语义 --ui-marker-fold-shadow')
   assert.match(ruleBody(blocksCss, '\n.marker .marker-ico {'), /z-index:\s*var\(--ui-z-rail\)/, '图标层级高于底盘 --ui-z-plate')
   const foldShadowRule = blocksCss.slice(
@@ -50,6 +50,7 @@ test('块标折叠态：图标压在底盘上，折叠态带语义柔和阴影�
   )
   assert.match(foldShadowRule, /\.blk\[data-collapsed='1'\] > \.left > \.marker::after/, '常规/图标/投影/镜像岛折叠带阴影')
   assert.match(foldShadowRule, /\.blk\[data-body-collapsed='1'\]:not\(\[data-has-children='1'\]\) > \.left > \.marker::after/, '无子块身体折叠带阴影')
-  assert.match(blocksCss, /\.blk\[data-mirror='auto'\]\[data-collapsed='1'\] > \.left > \.marker::before[\s\S]*?box-shadow:\s*var\(--ui-marker-fold-shadow\)/, '自动镜像折叠阴影套在虚线圈上')
-  assert.match(blocksCss, /\.blk\[data-mirror='auto'\] > \.left > \.marker::after[\s\S]*?box-shadow:\s*none;/, '自动镜像中心圆点不挂阴影')
+  assert.doesNotMatch(blocksCss, /\.blk\[data-mirror='auto'\][^{]*\.marker::before/, '镜像不覆盖普通块标 ::before')
+  assert.doesNotMatch(blocksCss, /\.blk\[data-mirror='auto'\][^{]*\.marker::after/, '镜像不覆盖普通块标折叠底盘')
+  assert.match(blocksCss, /\.blk-embed-body\[data-embed-body='mirror'\][\s\S]*?\.blk\[data-depth='0'\] > \.left[\s\S]*?\)::after\s*\{[^}]*border:\s*1px dashed/, '镜像唯一附加外层虚线圈')
 })

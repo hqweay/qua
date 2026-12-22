@@ -101,10 +101,10 @@ test('mirrorSyncEditCount：真实计数（含原页+引用/露面），未知�
 
 test('自动镜像页根行样式契约：仅用语义 token，不改动侧栏焦点复位', () => {
   const css = readFileSync(resolve('src/styles/blocks.css'), 'utf8')
-  const start = css.indexOf(".blk[data-mirror-page-root='1']")
+  assert.match(css, /border:\s*1\.5px solid var\(--ui-identity-blue\)/, '细蓝圆角框走语义 token')
+  const start = css.indexOf(".blk[data-mirror-page-root='1'] {")
   assert.ok(start > 0, 'blocks.css 包含自动镜像页根行样式')
-  const slice = css.slice(start, start + 3000)
-  assert.match(slice, /var\(--ui-identity-blue\)/, '细蓝圆角框走语义 token')
+  const slice = css.slice(start, start + 5000)
   assert.match(slice, /var\(--ui-identity-yellow\)/, '黄色同步编辑胶囊走语义 token')
   assert.match(slice, /align-self:\s*center/, '标签芯片容器在单行流中垂直居中，与块标和标题共中线')
   assert.match(slice, /\.mirror-tail-slot > \.mirror-tail/, '尾部落点规则穿透 mirror-tail-slot')
