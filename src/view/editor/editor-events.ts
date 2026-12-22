@@ -167,6 +167,10 @@ export interface EditorBridge {
   tagNavKey: (e: KeyboardEvent) => boolean
   /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入）；remember ⇒ 失焦暂存待页签切换捕获 */
   clearTagNav: (remember?: boolean) => void
+  /** 真实窗口失焦：暂存标签/引用原子选中，等窗口重新激活再校验恢复 */
+  stashTagNavForWindow: () => void
+  /** 窗口重新激活：恢复暂存的标签/引用原子选中（不抢别的输入焦点，目标失效不复活） */
+  restoreTagNavForWindow: () => void
   /** 焦点回到本编辑器正文：旧标签选中失焦快照不再作数 */
   forgetTagNavRemembered: () => void
   /** 清掉自动镜像单元素框选（点别行/失焦/首尾落点等离开当前框选时；幂等） */
@@ -944,14 +948,21 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     window.addEventListener(type, listener)
     off.push(() => window.removeEventListener(type, listener))
   }
-  onWindow('blur', () => br.stashMirrorForWindow())
-  onWindow('focus', () => br.restoreMirrorForWindow())
+  onWindow('blur', () => {
+    br.stashMirrorForWindow()
+    br.stashTagNavForWindow()
+  })
+  onWindow('focus', () => {
+    br.restoreMirrorForWindow()
+    br.restoreTagNavForWindow()
+  })
   on(c, 'blur', () => {
     br.clearMirrorSelection(true)
   })
   on(c, 'focus', () => {
     // 窗口重新激活时浏览器先把焦点还给容器；这里再试一次兜住不发 window focus 的平台
     br.restoreMirrorForWindow()
+    br.restoreTagNavForWindow()
     br.forgetMirrorRemembers()
     br.forgetTagNavRemembered()
     br.syncSel()
