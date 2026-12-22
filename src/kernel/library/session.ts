@@ -39,7 +39,7 @@ import {
   serializeManifest,
   type LibraryEntry,
   type LibraryManifest,
-} from '../../src/core/identity/library.ts'
+} from '../../core/identity/library.ts'
 import { createFolderAssetStore, type AssetStore } from './assets.ts'
 import {
   readAliasTargets as readAliasTargetsFor,
@@ -73,9 +73,9 @@ import type {
   LibraryDocRows,
   LibraryDocWindow,
   RawLibraryRows,
-} from '../../src/core/storage/library-reads.ts'
-import type { DerivedPlan } from '../../src/core/storage/derived-plans.ts'
-import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
+} from '../../core/storage/library-reads.ts'
+import type { DerivedPlan } from '../../core/storage/derived-plans.ts'
+import type { OcrCommitRow } from '../../core/ocr/gate.ts'
 import {
   applyRowWrites,
   openLibraryDb,
@@ -85,25 +85,8 @@ import {
 } from './sqlite.ts'
 import { readMeta, writeMeta } from './meta.ts'
 
-export type OpenFailure =
-  /** 目录里没有 `library.json`：这不是一个库，拒绝往里撒文件 */
-  | { reason: 'not-a-library'; dir: string }
-  /** 注册表里有这个库，但它的目录不在了（可能是被移动/改名） */
-  | { reason: 'missing'; dir: string; copies: number }
-  /** `library.json` 读不懂（别人的 kind / 偏大的 format / 坏 id） */
-  | { reason: 'bad-manifest'; dir: string; detail: 'parse' | 'kind' | 'format' | 'id' }
-  /** 身份不一致：这是**另一个库的副本** */
-  | { reason: 'identity-conflict'; dir: string; manifestId: string; dirId?: string; metaId?: string }
-  /** `user_version` 偏大：拒绝打开，提示用更新版 */
-  | { reason: 'too-new'; dir: string; version: number }
-  /** `user_version` 不是合法版本号 */
-  | { reason: 'corrupt'; dir: string; version: number }
-  /** 迁移失败：主库已回滚到旧版本，可只读打开 */
-  | { reason: 'migrate-failed'; dir: string; detail: string }
-  /** 目录太深：最深的资产文件放不下（在建库/登记之前拒绝，不产生半成品） */
-  | { reason: 'path-too-deep'; dir: string }
-  /** 权限 / 磁盘：明确报错，不静默换目录 */
-  | { reason: 'io'; dir: string; detail: string }
+import type { OpenFailure } from '../../core/identity/library.ts'
+export type { OpenFailure }
 
 export interface RepoSession {
   id: string

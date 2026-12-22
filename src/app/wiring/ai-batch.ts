@@ -1112,7 +1112,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   function promoteSideChat(): void {
     const current = sideChat
     if (!current || !canPromoteSide()) return
-    if (!d.send || !d.writable() || !d.libraryId) {
+    if (!(d.send || d.kernel) || !d.writable() || !d.libraryId) {
       d.warn(t('ui.ai.batch.changed'))
       return
     }
@@ -1337,7 +1337,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
 
   function createSessionFromCurrentPage(): SessionRuntime | undefined {
-    if (!d.send || !d.writable() || !d.libraryId) {
+    if (!(d.send || d.kernel) || !d.writable() || !d.libraryId) {
       d.warn(t('ui.ai.batch.changed'))
       return undefined
     }
@@ -1830,7 +1830,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   function createRuntime(record: AssistantSessionRecord, sink: RuntimeHost = host): SessionRuntime {
     const id = record.id
     const createdAt = record.createdAt
-    const send = d.send!
+    const send = d.send
     const generation = d.blocks.swapCount
     const excluded = new Set<string>()
     let phase: Phase = { kind: 'input' }
@@ -3573,7 +3573,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           if (!authorized()) return compose(t('ui.ai.batch.changed'))
           phase = { kind: 'submitting' }
           setViewSnapshot({ kind: 'submitting' })
-          const result = await applyBatch({ ...d, send }, structuredClone(review), new Set(excluded),
+          const result = await applyBatch({ ...d, ...(send ? { send } : {}) }, structuredClone(review), new Set(excluded),
             d.libraryId, uuidv7Hex(), authorized).catch(() => ({ status: 'unknown' as const }))
           if (result.status === 'conflict') {
             if (!authorized()) return compose(t('ui.ai.batch.changed'))
@@ -4032,7 +4032,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         } finally {
           if (proposal && !proposalHandedOff) d.proposals?.discard(runId)
           // 一轮结束（成功/失败/停止）：把本轮的写收成一条撤销条目；没写过则无操作
-          d.blocks.finishAction(runId)
+          if (d.finishAction) d.finishAction(runId)
+          else d.blocks.finishAction(runId)
         }
       }
 

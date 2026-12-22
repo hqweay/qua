@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { DB_TABLES, META_KEYS } from '../../src/core/identity/library.ts'
-import type { ReviewedWrite, ReviewedResult } from '../../src/core/storage/library-reads.ts'
+import { DB_TABLES, META_KEYS } from '../../core/identity/library.ts'
+import type { ReviewedWrite, ReviewedResult } from '../../core/storage/library-reads.ts'
 import { readBlockRows } from './reads.ts'
 import { saveContent, type RepoSession } from './session.ts'
 import { readSetting, writeSetting, type RowWrite } from './sqlite.ts'

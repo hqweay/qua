@@ -17,8 +17,8 @@ import { derivedPruneWrites, derivedRowWrites, derivedRowsOf } from '../src/core
 import { Workset } from '../src/core/storage/workset.ts'
 import { createMemoryLibraryClient } from '../src/core/storage/memory-client.ts'
 import { loadWorksetBoot } from '../src/app/boot/workset-boot.ts'
-import { applyRowWrites, openLibraryDb } from '../electron/library/sqlite.ts'
-import { readCatalogRows } from '../electron/library/reads.ts'
+import { applyRowWrites, openLibraryDb } from '../src/kernel/library/sqlite.ts'
+import { readCatalogRows } from '../src/kernel/library/reads.ts'
 
 const DATE = '2026-12-05'
 

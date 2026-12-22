@@ -28,10 +28,10 @@
  *
  * 这些函数都**不开事务**：标脏在行写入的事务里，ack 在簿记写回的事务里。
  */
-import type { CellVersion } from '../../src/core/sync/cells.ts'
-import type { RowWrite } from '../../src/core/storage/db-rows.ts'
-import { DB_TABLES } from '../../src/core/identity/library.ts'
-import { SNAPSHOT_ALL_SETTING } from '../../src/core/sync/snapshot-v2.ts'
+import type { CellVersion } from '../../core/sync/cells.ts'
+import type { RowWrite } from '../../core/storage/db-rows.ts'
+import { DB_TABLES } from '../../core/identity/library.ts'
+import { SNAPSHOT_ALL_SETTING } from '../../core/sync/snapshot-v2.ts'
 import type { Db } from './sqlite.ts'
 
 const D = DB_TABLES.syncDirty

@@ -28,8 +28,8 @@ import {
   writeFileAtomic,
   type RegistryIo,
 } from '../electron/library/registry.ts'
-import { openSession, saveContent } from '../electron/library/session.ts'
-import { readContentRows } from '../electron/library/sqlite.ts'
+import { openSession, saveContent } from '../src/kernel/library/session.ts'
+import { readContentRows } from '../src/kernel/library/sqlite.ts'
 
 const dirs: string[] = []
 function tmpRoot(): RegistryIo {

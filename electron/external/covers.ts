@@ -20,7 +20,7 @@ export type CoverResult =
 
 export interface CoverServiceDeps {
   /** 库内资产：hash → 路径与 MIME（与协议处理器同一份定位） */
-  locateOwned: (hash: string) => { path: string; mime: string } | null
+  locateOwned: (hash: string) => Promise<{ path: string; mime: string } | null> | { path: string; mime: string } | null
 }
 
 const THUMB_WIDTH = 512
@@ -95,7 +95,7 @@ export function createCoverService(deps: CoverServiceDeps) {
 
   async function owned(hash: string): Promise<CoverResult> {
     if (!/^[0-9a-f]{64}$/.test(hash)) return { status: 'missing' }
-    const hit = deps.locateOwned(hash)
+    const hit = await deps.locateOwned(hash)
     if (!hit) return { status: 'missing' }
     const etag = `"a-${hash}"`
     return coverFor(`a-${hash.slice(0, 32)}`, hit.path, 'immutable', etag)

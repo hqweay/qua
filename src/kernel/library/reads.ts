@@ -29,12 +29,39 @@ import {
   type LibraryDocRows,
   type LibraryDocWindow,
   type RawLibraryRows,
-} from '../../src/core/storage/library-reads.ts'
-import { orderBlockIds, rootsOfOrder, type SyncRootRange } from '../../src/core/storage/sync-order.ts'
-import { DERIVED_PATH_VERSION, META_KEYS } from '../../src/core/identity/library.ts'
+} from '../../core/storage/library-reads.ts'
+import { orderBlockIds, rootsOfOrder, type SyncRootRange } from '../../core/storage/sync-order.ts'
+import { DERIVED_PATH_VERSION, META_KEYS } from '../../core/identity/library.ts'
 import { readMeta } from './meta.ts'
 
 type Row = Record<string, unknown>
+
+/**
+ * **内核宿主的全量模型装载**：四张内容表所有行 ＋ `meta` 键值。
+ *
+ * 宿主是每库唯一写者，权威模型在它内存里；渲染层的投影仍是按需工作集，
+ * 这个读面不暴露给面（面只有具名工作集查询）。
+ */
+export function readAllRows(db: DatabaseSync): RawLibraryRows {
+  const blocks = db.prepare('select * from Block').all() as Row[]
+  const props = db.prepare('select * from BlockProperty').all() as Row[]
+  const aliases = db.prepare('select * from BlockAlias').all() as Row[]
+  const lists = db.prepare('select * from BlockList').all() as Row[]
+  const meta: Record<string, string> = {}
+  for (const row of db.prepare('select key, value from meta').all() as { key: string; value: string }[]) {
+    meta[row.key] = row.value
+  }
+  return { blocks, props, aliases, lists, meta }
+}
+
+/** 全部 FTS 映射行（宿主搜索索引的快照） */
+export function readAllFtsMap(db: DatabaseSync): { block_id: string; source: string | null; fts_rowid: number }[] {
+  return db.prepare('select block_id, source, fts_rowid from BlockFTSMap').all() as {
+    block_id: string
+    source: string | null
+    fts_rowid: number
+  }[]
+}
 
 /** 一个／多个 root 的子树行 ＋ 祖先链；`rows` 可直接交给 `rowsToWorkspace` */
 export function readDocRows(db: DatabaseSync, rootIds: readonly string[]): LibraryDocRows {

@@ -32,13 +32,13 @@ import {
   META_KEYS,
   judgeDbVersion,
   type DbVersionVerdict,
-} from '../../src/core/identity/library.ts'
+} from '../../core/identity/library.ts'
 import {
   DERIVED_PLAN_SQL,
   derivedPlanParams,
   type DerivedPlan,
-} from '../../src/core/storage/derived-plans.ts'
-import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
+} from '../../core/storage/derived-plans.ts'
+import type { OcrCommitRow } from '../../core/ocr/gate.ts'
 import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
 import { writeMeta } from './meta.ts'

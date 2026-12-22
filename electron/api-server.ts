@@ -4,7 +4,7 @@
  * 两条端点：`POST /v1/invoke`（信封原样转发，只放行 `core.api/*` 命名空间）与
  * `POST /mcp`（无状态 Streamable HTTP JSON-RPC 子集，工具经 `electron/mcp.ts` 映射到
  * 白名单 `core.api/*` 命令）。声明侧的 `expose.http` 由渲染层 dispatcher 再核一遍。
- * 业务一字不做：信封转发给注入的 `forward`（渲染层经内核端口回执），回执按错误码折成
+ * 业务一字不做：信封转发给注入的 `forward`（由主进程转给库宿主网关），回执按错误码折成
  * HTTP 状态。审计只记时刻/client/命令/成败/错误码/参数指纹，不记内容。
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -27,11 +27,11 @@ export type ApiReplyLike =
   | { ok: false; error: { code: string; message: string } }
 
 export interface ApiServerDeps {
-  /** 转发渲染层：返回回执；无渲染层可达 ⇒ `null`（503）。`action`＝应用内 run 的撤销动作 id（外部调用无） */
+  /** 转发库宿主网关：返回回执；无当前库/宿主不可达 ⇒ `null`（503）。`action`＝应用内 run 的撤销动作 id（外部调用无） */
   forward: (envelope: unknown, action?: string) => Promise<ApiReplyLike | null>
   /**
-   * 资产上传（`POST /v1/assets`）：把字节交给渲染层入库（与 forward 同一窗口/同一库路由）；
-   * 返回回执，无渲染层可达 ⇒ `null`（503）。不注入 ⇒ 该端点 503。
+   * 资产上传（`POST /v1/assets`）：把字节交给当前活动库宿主入库（与 forward 同一库路由）；
+   * 返回回执，无当前库/宿主不可达 ⇒ `null`（503）。不注入 ⇒ 该端点 503。
    */
   putAsset?: (bytes: Uint8Array, mime: string, name?: string) => Promise<ApiReplyLike | null>
   /** 当前 token（主进程设备态持有；设置面可看/轮换）——全量权限，含 `/v1/invoke` 与 `/mcp` */

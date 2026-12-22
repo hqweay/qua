@@ -16,8 +16,8 @@ import { join } from 'node:path'
 import { libraryId } from '../src/core/identity/library.ts'
 import { createLibraryClient, type LibraryReadBridge } from '../src/core/storage/library-client.ts'
 import type { LibraryCatalog, LibraryDocRows } from '../src/core/storage/library-reads.ts'
-import { openSession, readBlocks, readCatalog, readDoc, saveContent } from '../electron/library/session.ts'
-import type { RowWrite } from '../electron/library/sqlite.ts'
+import { openSession, readBlocks, readCatalog, readDoc, saveContent } from '../src/kernel/library/session.ts'
+import type { RowWrite } from '../src/kernel/library/sqlite.ts'
 
 function doc(root = 'p'): LibraryDocRows {
   return { rows: { blocks: [{ id: root }], props: [], aliases: [], lists: [], meta: {} }, ancestors: [], rootIds: [root] }

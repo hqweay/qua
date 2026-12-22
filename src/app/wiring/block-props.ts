@@ -77,6 +77,7 @@ import {
 } from '../../core/index.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { t } from '../../core/infra/msg.ts'
+import type { KernelUndo } from '../../core/kernel/protocol.ts'
 import type { App, BlockTarget } from '../../core/infra/ports.ts'
 import { Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { BlockStore } from '../../core/model/store.ts'
@@ -95,8 +96,10 @@ export interface BlockPropsDeps {
   txRun: <R>(
     fn: (tx: KbTx) => R,
     source?: unknown,
-    opts?: { capture?: (undo: UndoCapture) => void },
+    opts?: { capture?: (undo: UndoCapture) => void; undo?: KernelUndo },
   ) => { ops: Op[]; changes: Change[]; result: R; undo: UndoCapture }
+  /** 内核模式：撤销条目由宿主账本记，本地不再收捕获 */
+  remoteUndo?: boolean
   scheduleSave: () => void
   scheduleBadge: () => void
   /** 属性面板的重画排队（面板晚于本片装配 ⇒ 装配层给闭包） */
@@ -134,7 +137,7 @@ export function setupBlockProps(deps: BlockPropsDeps) {
  */
 function writeProps(blockId: string, mutate: () => void): void {
   const sel = getEd().sel
-  const r = txRun((tx) => tx.patch(blockId, mutate), getMainEd())
+  const r = txRun((tx) => tx.patch(blockId, mutate), getMainEd(), { undo: undoFor(sel) })
   recordBlockUndo(r.undo, sel)
   // 行自己：别名头 / 身份图标 / 类型外观 / gutter 标记都在这一行的 DOM 里
   repaintBlock(blockId)
@@ -146,7 +149,15 @@ function writeProps(blockId: string, mutate: () => void): void {
   scheduleBadge()
 }
 
+function undoFor(sel: Sel | null): KernelUndo | undefined {
+  if (!deps.remoteUndo) return undefined
+  const grouped = getEd().groupedRemoteAction()
+  if (grouped) return { mode: 'action', action: grouped }
+  return { mode: 'entry', kind: 'other', ...(sel ? { sel } : {}) }
+}
+
 function recordBlockUndo(u: UndoCapture, sel: Sel | null): void {
+  if (deps.remoteUndo) return
   if (!getEd().absorbGroupedCapture(u)) blocks.record(u, sel, 'other', Date.now())
 }
 
@@ -172,7 +183,7 @@ function commitBlockEdits(ids: readonly string[], edit: (tx: KbTx, b: Block) => 
       if (!b) continue
       if (edit(tx, b)) changed.push(id)
     }
-  }, getMainEd())
+  }, getMainEd(), { undo: undoFor(sel) })
   if (changed.length === 0) return []
   recordBlockUndo(r.undo, sel)
   for (const id of changed) repaintBlock(id)

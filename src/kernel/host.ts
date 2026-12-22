@@ -1,0 +1,1453 @@
+/**
+ * 每库唯一的库宿主：权威模型、事务、撤销、派生索引、搜索索引、机器网关与读写面。
+ *
+ * 进程形态 = utilityProcess（无窗口）；面只通过端口说 `call` / `tx` / `invoke` / `api/*`。
+ * 宿主是唯一打开 `qua.db` 的地方；提交成功后才广播，失败不广播、内存回滚。
+ */
+import type { Change, Op, TxOrigin } from '../core/kb/types.ts'
+import type { ApiDeps } from '../app/commands/api.ts'
+import { applyOps } from '../core/kb/diff.ts'
+import { changesOf } from '../core/kb/changes.ts'
+import { scopedOps, type UndoCapture } from '../core/kb/scoped.ts'
+import type { Sel } from '../core/model/selection.ts'
+import { planRunProposal } from '../core/automation/proposal.ts'
+import { uuidv7Hex } from '../core/model/ids.ts'
+import { todayISO } from '../core/identity/journal.ts'
+import { DB_SCHEMA_VERSION, isLogicalLibraryId, META_KEYS } from '../core/identity/library.ts'
+import { ASSET_DELETE_BATCH, assetKindOf as kindOfMime, assetUrl, isAssetHash } from '../core/infra/assets.ts'
+import { createWorkspaceStore, type WorkspaceStore } from '../core/storage/index.ts'
+import { workspaceToRowWrites } from '../core/storage/db-rows.ts'
+import { WORKSPACE_VERSION, type Workspace } from '../core/infra/workspace.ts'
+import type { Block } from '../core/model/model.ts'
+import { createSerialQueue } from '../core/storage/queue.ts'
+import type { CommitBatch, SaveResult, StoragePort } from '../core/storage/port.ts'
+import { indexWritesOf, type IndexReads } from '../core/storage/index-rows.ts'
+import { relationWritesOf } from '../core/storage/workset.ts'
+import { snapshotRootsOfOps } from '../core/sync/snapshot-roots.ts'
+import { RESTORE_SNAPSHOT_SETTING } from '../core/sync/snapshot-v2.ts'
+import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
+import { isCandidatePlan } from '../core/storage/library-reads.ts'
+import { isDerivedPath } from '../core/storage/derived-plans.ts'
+import { FTS_TOKENIZER_VERSION } from '../core/search/tokenizer.ts'
+import { FTS_SOURCES, ftsRowKey, type FtsSource } from '../core/search/sources.ts'
+import type { App } from '../core/infra/ports.ts'
+import type { TxRun } from '../app/commands/types.ts'
+import { apiCommands } from '../app/commands/api.ts'
+import { API_HANDLERS } from '../app/handlers/api.ts'
+import { createApiDispatcher, type ApiReply } from '../app/api-dispatch.ts'
+import { SearchIndexer, type FtsState, type SearchSnapshot } from '../app/search/indexer.ts'
+import { rebuildSearch } from '../app/search/rebuild.ts'
+import { tokenizeMany } from './tokenizer.ts'
+import {
+  applyOpsToModel,
+  captureBefore,
+  mergeCapture,
+  loadHostModel,
+  touchedBlocksOf,
+  type HostModel,
+} from './model.ts'
+import { createAutomationEngine } from '../core/automation/engine.ts'
+import { applyBatch } from '../app/wiring/ai-batch-write.ts'
+import { createOcrCommit } from '../app/ocr/commit.ts'
+import { createOcrTextCache } from '../app/ocr/text-cache.ts'
+import type { BatchReview } from '../core/ai/batch.ts'
+import { commitReviewed, reviewedReceipt } from './library/reviewed.ts'
+import {
+  openSession,
+  readAliasTargets,
+  readAssetRefBlocks,
+  readBlocks,
+  readCatalog,
+  readCandidates,
+  readDependentIds,
+  readDoc,
+  readDocWindow,
+  readFtsMap,
+  readIdentity,
+  readIndexChildren,
+  readIndexFollowing,
+  readIndexRankTaken,
+  readIndexRows,
+  readRelations,
+  readRoots,
+  readSyncBlocks,
+  readSyncOrder,
+  readSyncRoots,
+  readSubtreeIds,
+  readTree,
+  saveContent,
+  type OpenFailure,
+  type RepoSession,
+} from './library/session.ts'
+import { hasContent, isSearchPlan, readSetting, searchFts, searchFtsPlan, snapshotLibrary, writeSetting, type RowWrite } from './library/sqlite.ts'
+import { readAllFtsMap } from './library/reads.ts'
+import { DERIVED_PATH_VERSION } from '../core/identity/library.ts'
+import { clearBookkeeping, hasBookkeeping } from './library/sync-store.ts'
+import {
+  beginFullBook,
+  bookCtxs,
+  bookFlush,
+  bookLoad,
+  changesTake,
+  hashes,
+  orphanHashesRead,
+  snapshotState,
+  stateHashesRead,
+  versions,
+} from './library/sync-book.ts'
+import { restoreFromBackup } from './library/restore.ts'
+import { rebuildDerivedTables } from '../app/boot/derived-rebuild.ts'
+import { rebuildAllIndexes } from '../app/boot/rebuild-indexes.ts'
+import type { OcrCommitRow } from '../core/ocr/gate.ts'
+import type {
+  KernelError,
+  KernelEvent,
+  KernelEventBody,
+  KernelEventName,
+  KernelHelloResult,
+  KernelReply,
+  KernelRequest,
+  KernelTxMeta,
+  KernelTxResult,
+  KernelUndo,
+  KernelUndoResult,
+} from '../core/kernel/protocol.ts'
+
+const PAGE_LIMIT_MAX = 2000
+const API_IDEMPOTENCY_KEY = 'api-idempotency'
+
+function isRootList(v: unknown): v is string[] {
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.length <= 512 &&
+    v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 256)
+  )
+}
+
+function isNameList(v: unknown): v is string[] {
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.length <= 128 &&
+    v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 256)
+  )
+}
+
+function isPageLimit(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= PAGE_LIMIT_MAX
+}
+
+function isNullableId(v: unknown): v is string | null {
+  return v === null || (typeof v === 'string' && v !== '' && v.length <= 256)
+}
+
+function errorOf(code: KernelError['code'], message: string): KernelError {
+  return { code, message }
+}
+
+class HostError extends Error {
+  code: KernelError['code']
+  constructor(code: KernelError['code'], message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+export interface HostInit {
+  id: string
+  dir: string
+  name?: string
+  deviceId?: string
+  restore?: readonly string[]
+  /** fork 出来的库：第一轮同步前等这份远端快照，不 seed（等同旧 SyncService 的标记） */
+  restorePending?: string
+}
+
+export interface HostClient {
+  id: string
+  post(message: KernelReply | KernelEvent): void
+  close(): void
+}
+
+interface BufferedRun {
+  ops: Op[]
+  changes: Change[]
+  captures: { capture: UndoCapture; trail: KernelUndo }[]
+}
+
+export class KernelHost {
+  private session!: RepoSession
+  private model!: HostModel
+  private wsStore!: WorkspaceStore
+  private indexer!: SearchIndexer
+  private automation!: ReturnType<typeof createAutomationEngine>
+  private init!: HostInit
+  private clients = new Map<string, HostClient>()
+  private subscribed = new Set<string>()
+  private queue = createSerialQueue()
+  private ftsRebuilding: Promise<void> | null = null
+  private derivedRebuilding: Promise<void> | null = null
+  private idempotencyEntries: ApiIdempotencyEntry[] = []
+  private pendingIdempotency: ApiIdempotencyEntry[] | null = null
+  private activeRun: {
+    trail: KernelUndo
+    origin: TxOrigin
+    sel: unknown
+    batch: BufferedRun
+  } | null = null
+  private ocrCache = new Map<string, string>()
+  private proposals = new Map<string, unknown>()
+  private apiDispatch!: ReturnType<typeof createApiDispatcher>
+  private apiApp!: App
+
+  /* ------------------------------------------------------------ init */
+
+  async start(init: HostInit): Promise<{ hello: KernelHelloResult; restoreErrors: string[] }> {
+    this.init = init
+    const restoreErrors: string[] = []
+    for (const file of init.restore ?? []) {
+      const r = restoreFromBackup(init.dir, file)
+      if (r.status !== 'ok') restoreErrors.push(JSON.stringify(r))
+    }
+    const opened = openSession(init.dir, { expectId: init.id })
+    if (opened.status === 'failed') {
+      const f: OpenFailure = opened.failure
+      throw new HostError('no-library', `open failed: ${JSON.stringify(f)}`)
+    }
+    this.session = opened.session
+    if (typeof init.restorePending === 'string' && init.restorePending !== '') {
+      writeSetting(this.session.db, RESTORE_SNAPSHOT_SETTING, init.restorePending)
+    }
+    this.model = loadHostModel(this.session)
+    this.idempotencyEntries = this.loadIdempotency()
+    this.setupStore()
+    this.setupAutomation()
+    this.setupApi()
+    void (async () => {
+      await this.ensureDerived()
+      await this.ensureFts()
+    })().catch((e) => console.warn('[kernel] startup index build failed', e))
+    return {
+      hello: {
+        protocol: 1,
+        libraryId: this.session.id,
+        dir: this.session.dir,
+        name: init.name ?? this.session.id,
+      },
+      restoreErrors,
+    }
+  }
+
+  /** 测试/优雅停机：等落盘并关闭会话连接。 */
+  async dispose(): Promise<void> {
+    if (this.derivedRebuilding) await this.derivedRebuilding.catch(() => undefined)
+    if (this.ftsRebuilding) await this.ftsRebuilding.catch(() => undefined)
+    await this.wsStore.settle()
+    try {
+      this.session.close()
+    } catch {
+      // 已关闭
+    }
+  }
+
+  private loadIdempotency(): ApiIdempotencyEntry[] {
+    const raw = readSetting(this.session.db, API_IDEMPOTENCY_KEY)
+    if (!raw) return []
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      return Array.isArray(parsed) ? (parsed as ApiIdempotencyEntry[]) : []
+    } catch {
+      return []
+    }
+  }
+
+  private saveIdempotencyNow(entries: readonly ApiIdempotencyEntry[]): void {
+    this.idempotencyEntries = [...entries]
+    try {
+      writeSetting(this.session.db, API_IDEMPOTENCY_KEY, JSON.stringify(this.idempotencyEntries))
+    } catch (e) {
+      console.warn('[kernel] idempotency persist failed', e)
+    }
+  }
+
+  private setupStore(): void {
+    const port: StoragePort = {
+      kind: 'kernel-host',
+      consumes: 'rows',
+      commit: async (batch: CommitBatch): Promise<SaveResult> => {
+        try {
+          saveContent(this.session, batch.writes ?? [], {
+            replace: batch.replace === true,
+            ...(batch.plans !== undefined ? { plans: batch.plans } : {}),
+            ...(batch.snapshotRoots !== undefined ? { snapshotRoots: batch.snapshotRoots } : {}),
+            ...(batch.snapshotAll === true ? { snapshotAll: true } : {}),
+            ...(batch.purged !== undefined ? { purged: batch.purged } : {}),
+            ...(batch.ocr !== undefined ? { ocr: batch.ocr } : {}),
+          })
+          return { ok: true, savedAt: batch.savedAt }
+        } catch (error) {
+          return { ok: false, error }
+        }
+      },
+      clear: async () => undefined,
+      backup: async () => snapshotLibrary(this.session.db, this.session.dir, 'manual'),
+      settle: async () => undefined,
+    }
+    const session = this.session
+    const indexReads: IndexReads = {
+      async byBlock(ids) {
+        return new Map(readIndexRows(session, ids).map((row) => [row.block, row] as const))
+      },
+      async following(parent, prev) {
+        return readIndexFollowing(session, parent, prev)
+      },
+      async rankTaken(path, before, prefix, exceptId) {
+        return readIndexRankTaken(session, path, before, prefix, exceptId)
+      },
+      async children(parent) {
+        return readIndexChildren(session, parent)
+      },
+    }
+    const catalog = readCatalog(this.session)
+    const map = new Map<string, number>()
+    for (const row of readAllFtsMap(this.session.db)) {
+      if (typeof row.source !== 'string' || !(FTS_SOURCES as readonly string[]).includes(row.source)) continue
+      map.set(ftsRowKey(row.block_id, row.source as FtsSource), Number(row.fts_rowid))
+    }
+    const snapshot: SearchSnapshot = {
+      map,
+      state:
+        catalog.meta.ftsState === 'ready' && catalog.meta.ftsTokenizer === FTS_TOKENIZER_VERSION
+          ? 'ready'
+          : ('pending' as FtsState),
+      rowidSeq: catalog.meta.ftsRowidSeq,
+      tokenizer: catalog.meta.ftsTokenizer,
+    }
+    this.indexer = new SearchIndexer(snapshot, tokenizeMany, {
+      ocrTextOf: (hash) => this.ocrCache.get(hash),
+      loadOcrTexts: async (hashes) => {
+        const texts = this.session.assets.ocrTexts(hashes)
+        for (const [hash, text] of texts) this.ocrCache.set(hash, text)
+      },
+    })
+    const ftsSource = {
+      plan: (w: Parameters<SearchIndexer['plan']>[0], ops: readonly Op[]) => this.indexer.plan(w, ops),
+      onError: () => this.indexer.onError(),
+      onReplace: () => {
+        this.indexer.onReplace()
+        void this.ensureFts()
+      },
+    }
+    this.wsStore = createWorkspaceStore(port, ftsSource, {
+      relationWrites: (ops, staged) =>
+        relationWritesOf(this.model.store, new Set(this.model.store.index.all.keys()), ops, staged),
+      indexWrites: async (ops) => indexWritesOf(this.model.store.index, ops, indexReads),
+    })
+  }
+
+  private setupAutomation(): void {
+    this.automation = createAutomationEngine({
+      kb: this.model.kb,
+      lookup: this.model.kb,
+      onError: ({ ruleId, targetId, error }) => {
+        console.warn(`[kernel] automation rule ${ruleId} on ${targetId} failed:`, error)
+      },
+      onAiRecipeHit: (hit) => {
+        this.broadcast('automation-ai-hit', { ruleId: hit.ruleId, recipeId: hit.recipeId, targetIds: [...hit.targetIds] })
+      },
+    })
+  }
+
+  private setupApi(): void {
+    const deps: ApiDeps = {
+      kb: this.model.kb,
+      run: this.apiRun,
+      proposeRun: (automationId, targetIds) => this.proposeRun(automationId, targetIds),
+    }
+    this.apiApp = apiCommands(deps) as unknown as App
+    this.apiDispatch = createApiDispatcher({
+      invoke: (name, args, via, action) => this.invokeCommand(name, args, via, 'machine', action),
+      libraryId: () => this.logicalIdForApi(),
+      idempotency: () => this.idempotencyEntries,
+      saveIdempotency: (entries) => {
+        // apiDispatch 在拿到回执前就调这里；真正落盘放到本批提交成功之后
+        this.pendingIdempotency = [...entries]
+      },
+      prepare: async (refs) => {
+        if (refs.names.length > 0) await this.model.kb.prepareAlias(refs.names)
+      },
+    })
+  }
+
+  private apiRun: TxRun = (fn, opts) => {
+    const active = this.activeRun
+    const trail: KernelUndo = active?.trail ?? { mode: 'none' }
+    const origin: TxOrigin = active?.origin ?? 'machine'
+    const r = this.model.kb.tx(fn, { origin })
+    if (this.activeRun) {
+      this.activeRun.batch.ops.push(...r.ops)
+      this.activeRun.batch.changes.push(...r.changes)
+      this.activeRun.batch.captures.push({ capture: r.undo, trail })
+    }
+    void opts
+    return { ops: r.ops, result: r.result }
+  }
+
+  private invokeCommand(
+    name: string,
+    args: Record<string, unknown>,
+    via: string,
+    origin: TxOrigin,
+    action?: string,
+  ): { ok: boolean; handled: boolean; error?: string; result?: unknown } {
+    const handler = API_HANDLERS[name]
+    if (!handler) return { ok: false, handled: false, error: `command not registered: ${name}` }
+    const prev = this.activeRun
+    if (!prev) {
+      this.activeRun = {
+        trail: action ? { mode: 'action', action } : { mode: 'none' },
+        origin,
+        sel: undefined,
+        batch: { ops: [], changes: [], captures: [] },
+      }
+    } else if (action && prev.trail.mode === 'none') {
+      prev.trail = { mode: 'action', action }
+    }
+    try {
+      const r = handler(args, this.apiApp)
+      void via
+      if (r === false) return { ok: true, handled: false }
+      if (r !== undefined && typeof r !== 'boolean') return { ok: true, handled: true, result: r }
+      return { ok: true, handled: true }
+    } catch (e) {
+      return { ok: false, handled: false, error: e instanceof Error ? e.message : String(e) }
+    } finally {
+      if (!prev) {
+        // 单命令调用：由调用方 finishActiveBatch 提交
+      }
+    }
+  }
+
+  private proposeRun(
+    automationId: string,
+    targetIds: readonly string[],
+  ): { ok: true; runId: string; automationId: string; name: string; targetIds: string[]; stepCount: number } | { ok: false; error: { code: string; message: string } } {
+    const plan = planRunProposal(this.model.kb, automationId, targetIds, { today: todayISO() })
+    if (!plan.ok) {
+      return { ok: false, error: { code: plan.reason, message: `cannot propose run: ${plan.reason}` } }
+    }
+    const runId = uuidv7Hex()
+    this.proposals.set(runId, plan.proposal)
+    this.broadcast('proposal-request', {
+      runId,
+      automationId: plan.proposal.automationId,
+      targetIds: plan.proposal.items.map((item) => item.targetId),
+    })
+    return {
+      ok: true,
+      runId,
+      automationId: plan.proposal.automationId,
+      name: plan.proposal.name,
+      targetIds: plan.proposal.items.map((item) => item.targetId),
+      stepCount: plan.proposal.items.reduce((n, item) => n + item.steps.length, 0),
+    }
+  }
+
+  private logicalIdForApi(): string {
+    const cur = readSetting(this.session.db, 'lib-id')
+    if (cur && isLogicalLibraryId(cur)) return cur
+    return this.session.id
+  }
+
+  /* ------------------------------------------------------------ clients */
+
+  attachClient(client: HostClient): void {
+    this.clients.set(client.id, client)
+  }
+
+  detachClient(clientId: string): void {
+    this.clients.delete(clientId)
+    this.subscribed.delete(clientId)
+  }
+
+  private broadcast<K extends KernelEventName>(event: K, body: KernelEventBody[K], except?: string): void {
+    const msg = { type: 'event', event, clientId: 'host', body } as KernelEvent
+    for (const id of this.subscribed) {
+      if (id === except) continue
+      const c = this.clients.get(id)
+      if (!c) continue
+      try {
+        c.post(msg)
+      } catch {
+        // 断开的客户端由 main 清理；这里只保证其它订阅者继续收到
+      }
+    }
+  }
+
+  private reply(reqId: string, result: unknown): KernelReply {
+    return { type: 'reply', id: reqId, ok: true, result }
+  }
+
+  private fail(reqId: string, error: KernelError): KernelReply {
+    return { type: 'reply', id: reqId, ok: false, error }
+  }
+
+  /* ------------------------------------------------------------ request entry */
+
+  handleRequest(clientId: string, raw: unknown): Promise<KernelReply | null> {
+    const req = raw as KernelRequest
+    if (!req || typeof req !== 'object' || typeof req.id !== 'string' || typeof req.op !== 'string') {
+      return Promise.resolve({ type: 'reply', id: '', ok: false, error: { code: 'bad-request', message: 'malformed request' } })
+    }
+    return this.queue.run(() => this.execute(clientId, req))
+  }
+
+  private async execute(clientId: string, req: KernelRequest): Promise<KernelReply> {
+    try {
+      switch (req.op) {
+        case 'hello':
+          return this.reply(req.id, {
+            protocol: 1,
+            libraryId: this.session.id,
+            dir: this.session.dir,
+            name: this.init.name ?? this.session.id,
+          })
+        case 'ping':
+          return this.reply(req.id, req.payload ?? null)
+        case 'subscribe':
+          this.subscribed.add(clientId)
+          return this.reply(req.id, { ok: true })
+        case 'unsubscribe':
+          this.subscribed.delete(clientId)
+          return this.reply(req.id, { ok: true })
+        case 'flush':
+          await this.wsStore.settle()
+          return this.reply(req.id, { ok: true })
+        case 'shutdown':
+          await this.wsStore.settle()
+          try {
+            this.session.close()
+          } catch (e) {
+            console.warn('[kernel] close session failed', e)
+          }
+          setTimeout(() => process.exit(0), 10)
+          return this.reply(req.id, { ok: true })
+        case 'call':
+          return this.reply(req.id, await this.handleCall(async () => this.dispatchCall(req.method, req.args ?? [])))
+        case 'tx':
+          return this.reply(req.id, await this.handleTx(clientId, req.ops, req.meta ?? {}))
+        case 'undo':
+          return this.reply(req.id, await this.handleUndo(clientId, 'undo', req.sel))
+        case 'redo':
+          return this.reply(req.id, await this.handleUndo(clientId, 'redo', req.sel))
+        case 'undo/action-finish':
+          this.model.store.undoStack.finishAction(req.action, req.kind ?? 'other', req.at ?? Date.now())
+          return this.reply(req.id, { ok: true })
+        case 'undo/action-abort':
+          this.model.store.undoStack.dropAction(req.action)
+          return this.reply(req.id, { ok: true })
+        case 'undo/device-record':
+          this.model.store.undoStack.recordDeviceToken(req.token, req.at ?? Date.now())
+          return this.reply(req.id, { ok: true })
+        case 'invoke':
+          return this.reply(req.id, await this.handleInvoke(req))
+        case 'api/invoke':
+          return this.reply(req.id, await this.handleApiInvoke(req.envelope, req.action))
+        case 'api/asset-put':
+          return this.reply(req.id, await this.handleApiAssetPut(req.bytes, req.mime, req.name))
+        default: {
+          const unknown = req as { id?: string }
+          return this.fail(String(unknown.id ?? ''), errorOf('unknown-method', `unknown op`))
+        }
+      }
+    } catch (e) {
+      if (e instanceof HostError) return this.fail(req.id, { code: e.code, message: e.message })
+      return this.fail(req.id, { code: 'internal', message: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  private async handleCall<T>(fn: () => Promise<T> | T): Promise<T> {
+    return await fn()
+  }
+
+  /* ------------------------------------------------------------ tx / undo */
+
+  private async handleTx(clientId: string, opsUnknown: readonly Op[], meta: KernelTxMeta): Promise<KernelTxResult> {
+    const ops = Array.isArray(opsUnknown) ? opsUnknown : []
+    const before = captureBefore(this.model.store, ops)
+    let initialCapture: UndoCapture = { before: [], after: [] }
+    if (ops.length > 0) {
+      const applied = applyOpsToModel(this.model.store, ops)
+      initialCapture = applied.capture
+    }
+    // 自动化：宿主权威模型上跑反应（只对 user origin；machine 静默）
+    let extraOps: Op[] = []
+    if (ops.length > 0 && (meta.origin ?? 'user') !== 'machine') {
+      try {
+        const touched = touchedBlocksOf(this.model.store, ops, before, initialCapture)
+        const r = this.model.kb.tx(
+          (tx) => this.automation.react({ tx, initial: touched, origin: meta.origin ?? 'user' }),
+          { origin: meta.origin ?? 'user' },
+        )
+        if (r.ops.length > 0) {
+          extraOps = r.ops
+          initialCapture = mergeCapture(initialCapture, r.undo)
+        }
+      } catch (e) {
+        console.warn('[kernel] automation failed', e)
+      }
+    }
+    const allOps = ops.length === 0 && extraOps.length === 0 ? [] : [...ops, ...extraOps]
+    const changes = allOps.length > 0 ? changesOf(allOps) : []
+    const roots = meta.snapshotRoots
+      ? { roots: [...meta.snapshotRoots], all: meta.snapshotAll === true }
+      : snapshotRootsOfOps(allOps, this.model.store.undoLookup())
+    if (allOps.length > 0 || meta.replace === true) {
+      const committed = await this.commitModel(allOps, {
+        replace: meta.replace,
+        snapshotRoots: roots.roots,
+        snapshotAll: roots.all || meta.snapshotAll === true,
+        purged: meta.purged,
+        ocr: meta.ocr,
+      })
+      if (!committed.ok) {
+        await this.rollbackModel(initialCapture)
+        throw new HostError('apply-failed', String(committed.error))
+      }
+    }
+    // 撤销归属（提交成功之后才记账）
+    const recorded = this.recordUndo(initialCapture, meta.undo ?? { mode: 'none' }, allOps.length > 0 || extraOps.length > 0)
+    this.model.rev++
+    const eventChanges = allOps.length > 0 ? changes : []
+    if (allOps.length > 0) {
+      this.broadcast(
+        'change',
+        {
+          rev: this.model.rev,
+          ops: allOps,
+          changes: eventChanges,
+          ...(meta.origin ? { origin: meta.origin } : {}),
+          ...(meta.undo?.mode === 'action' ? { action: meta.undo.action } : {}),
+        },
+        clientId,
+      )
+    }
+    if (meta.undo?.mode === 'none' && allOps.length === 0 && meta.replace !== true) {
+      return { rev: this.model.rev, extraOps: [], changes: [], recorded: false }
+    }
+    return { rev: this.model.rev, extraOps, changes: eventChanges, recorded }
+  }
+
+  private recordUndo(capture: UndoCapture, undo: KernelUndo, hasChange: boolean): boolean {
+    if (!hasChange) return false
+    const empty = capture.before.length === 0 && capture.after.length === 0
+    if (empty) return false
+    switch (undo.mode) {
+      case 'none':
+        return false
+      case 'entry':
+        return this.model.store.undoStack.record(
+          capture,
+          (undo.sel ?? null) as Sel | null,
+          undo.kind ?? 'other',
+          Date.now(),
+          undo.standalone === true ? { standalone: true } : {},
+        )
+      case 'action':
+        this.model.store.undoStack.absorbAction(undo.action, capture, (undo.sel ?? null) as Sel | null)
+        return true
+    }
+  }
+
+  private async commitModel(
+    ops: readonly Op[],
+    opts: {
+      replace?: boolean
+      snapshotRoots?: readonly string[]
+      snapshotAll?: boolean
+      purged?: readonly string[]
+      ocr?: readonly OcrCommitRow[]
+    },
+  ): Promise<{ ok: true } | { ok: false; error: unknown }> {
+    this.model.ws.savedAt = Date.now()
+    return this.wsStore.commit(this.model.ws, ops, {
+      ...(opts.replace === true ? { replace: true } : {}),
+      ...(opts.snapshotRoots !== undefined ? { snapshotRoots: opts.snapshotRoots } : {}),
+      ...(opts.snapshotAll === true ? { snapshotAll: true } : {}),
+      ...(opts.purged !== undefined && opts.purged.length > 0 ? { purged: opts.purged } : {}),
+      ...(opts.ocr !== undefined && opts.ocr.length > 0 ? { ocr: opts.ocr } : {}),
+    })
+  }
+
+  private async rollbackModel(capture: UndoCapture): Promise<void> {
+    try {
+      const inverse = scopedOps(this.model.store.undoLookup(), capture.before)
+      if (inverse.length === 0) return
+      applyOps(this.model.store.blocks, inverse, this.model.store.undoLookup())
+      this.model.store.apply(inverse)
+    } catch (e) {
+      console.error('[kernel] rollback failed', e)
+    }
+  }
+
+  private async handleUndo(clientId: string, dir: 'undo' | 'redo', selUnknown: unknown): Promise<KernelUndoResult> {
+    const sel = (selUnknown ?? null) as Sel | null
+    const stack = this.model.store.undoStack
+    const entry = dir === 'undo' ? stack.undo(sel) : stack.redo()
+    if (!entry) return { ops: [], rev: this.model.rev }
+    const returnedSel = dir === 'undo' ? entry.sel : (entry.redoSel ?? entry.sel)
+    if (dir === 'redo') delete entry.redoSel
+    if (entry.deviceToken) {
+      return {
+        ops: [],
+        kind: entry.kind,
+        ...(entry.sel ? { sel: entry.sel } : {}),
+        deviceToken: entry.deviceToken,
+        rev: this.model.rev,
+      }
+    }
+    const target = dir === 'undo' ? entry.before : entry.after
+    const ops = scopedOps(this.model.store.undoLookup(), target)
+    if (ops.length > 0) {
+      const roots = snapshotRootsOfOps(ops, this.model.store.undoLookup())
+      const applied = applyOpsToModel(this.model.store, ops)
+      const r = await this.commitModel(ops, {
+        snapshotRoots: roots.roots,
+        snapshotAll: roots.all,
+      })
+      if (!r.ok) {
+        await this.rollbackModel(applied.capture)
+        // 放回原栈：失败时历史不能移动
+        if (dir === 'undo') stack.redo()
+        else stack.undo(sel)
+        throw new HostError('apply-failed', String(r.error))
+      }
+      this.model.rev++
+      this.broadcast(
+        'change',
+        { rev: this.model.rev, ops, changes: changesOf(ops) },
+        clientId,
+      )
+    }
+    return {
+      ops,
+      ...(entry.kind ? { kind: entry.kind } : {}),
+      ...(returnedSel ? { sel: returnedSel } : {}),
+      rev: this.model.rev,
+    }
+  }
+
+  /* ------------------------------------------------------------ invoke / api */
+
+  private async handleInvoke(req: Extract<KernelRequest, { op: 'invoke' }>): Promise<unknown> {
+    const prev = this.activeRun
+    const trail: KernelUndo =
+      req.undo === 'action'
+        ? { mode: 'action', action: req.action ?? '' }
+        : req.undo === 'entry'
+          ? { mode: 'entry', kind: 'other' }
+          : { mode: 'none' }
+    if (prev) {
+      const r = this.invokeCommand(req.command, req.args ?? {}, req.via ?? 'api', req.origin ?? 'user', req.action)
+      return r
+    }
+    this.activeRun = { trail, origin: req.origin ?? 'user', sel: undefined, batch: { ops: [], changes: [], captures: [] } }
+    try {
+      const r = this.invokeCommand(req.command, req.args ?? {}, req.via ?? 'api', req.origin ?? 'user', req.action)
+      const batch = this.activeRun.batch
+      let committed = true
+      if (batch.ops.length > 0) {
+        this.model.ws.savedAt = Date.now()
+        const roots = snapshotRootsOfOps(batch.ops, this.model.store.undoLookup())
+        const c = await this.commitModel(batch.ops, { snapshotRoots: roots.roots, snapshotAll: roots.all })
+        if (!c.ok) {
+          committed = false
+          const merged = batch.captures.reduce<UndoCapture | null>((a, x) => (a ? mergeCapture(a, x.capture) : x.capture), null)
+          if (merged) await this.rollbackModel(merged)
+          throw new HostError('apply-failed', String(c.error))
+        }
+        this.model.rev++
+        this.broadcast('change', { rev: this.model.rev, ops: batch.ops, changes: changesOf(batch.ops) })
+        for (const x of batch.captures) {
+          if (x.trail.mode === 'entry') {
+            this.model.store.undoStack.record(x.capture, (x.trail.sel ?? null) as Sel | null, x.trail.kind ?? 'other', Date.now(), x.trail.standalone ? { standalone: true } : {})
+          } else if (x.trail.mode === 'action') {
+            this.model.store.undoStack.absorbAction(x.trail.action, x.capture, (x.trail.sel ?? null) as Sel | null)
+          }
+        }
+      }
+      if (req.undo === 'action' && req.action) this.model.store.undoStack.finishAction(req.action)
+      return committed ? r : { ok: false, handled: false, error: 'commit failed' }
+    } finally {
+      this.activeRun = null
+    }
+  }
+
+  private async handleApiInvoke(envelope: unknown, action?: string): Promise<ApiReply> {
+    this.activeRun = {
+      trail: action ? { mode: 'action', action } : { mode: 'none' },
+      origin: 'machine',
+      sel: undefined,
+      batch: { ops: [], changes: [], captures: [] },
+    }
+    this.pendingIdempotency = null
+    try {
+      const reply = await this.apiDispatch(envelope, action)
+      const batch = this.activeRun.batch
+      if (batch.ops.length > 0) {
+        const roots = snapshotRootsOfOps(batch.ops, this.model.store.undoLookup())
+        const c = await this.commitModel(batch.ops, { snapshotRoots: roots.roots, snapshotAll: roots.all })
+        if (!c.ok) {
+          const merged = batch.captures.reduce<UndoCapture | null>((a, x) => (a ? mergeCapture(a, x.capture) : x.capture), null)
+          if (merged) await this.rollbackModel(merged)
+          this.pendingIdempotency = null
+          return { ok: false, error: { code: 'invoke-failed', message: String(c.error) } }
+        }
+        this.model.rev++
+        this.broadcast('change', { rev: this.model.rev, ops: batch.ops, changes: changesOf(batch.ops), origin: 'machine', ...(action ? { action } : {}) })
+        for (const x of batch.captures) {
+          if (x.trail.mode === 'action') this.model.store.undoStack.absorbAction(x.trail.action, x.capture, null)
+        }
+      }
+      if (this.pendingIdempotency) {
+        this.saveIdempotencyNow(this.pendingIdempotency)
+        this.pendingIdempotency = null
+      }
+      return reply
+    } finally {
+      this.activeRun = null
+    }
+  }
+
+  private async handleApiAssetPut(bytes: ArrayBuffer | Uint8Array, mime: string, name?: string): Promise<ApiReply> {
+    try {
+      const raw = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null
+      if (!raw || raw.byteLength === 0) return { ok: false, error: { code: 'bad-args', message: 'empty asset body' } }
+      const meta = await this.session.assets.put(raw, mime)
+      this.refreshAssetKinds()
+      this.broadcast('invalidate', { topics: ['assets'] })
+      void name
+      return {
+        ok: true,
+        result: {
+          hash: meta.hash,
+          mime: meta.mime,
+          size: meta.size,
+          ...(meta.w !== undefined ? { w: meta.w } : {}),
+          ...(meta.h !== undefined ? { h: meta.h } : {}),
+          url: assetUrl(meta.hash),
+        },
+      }
+    } catch (e) {
+      return { ok: false, error: { code: 'invoke-failed', message: e instanceof Error ? e.message : String(e) } }
+    }
+  }
+
+  private refreshAssetKinds(): void {
+    const map = new Map(this.session.assets.rows().map((row) => [row.hash, row.mime] as const))
+    this.model.kb.setAssetKindOf((hash) => kindOfMime(map.get(hash)))
+  }
+
+  /* ------------------------------------------------------------ FTS */
+
+  private localClient(): {
+    roots: () => Promise<{ status: 'ok'; value: string[] }>
+    doc: (roots: readonly string[]) => Promise<{ status: 'ok'; value: ReturnType<typeof readDoc> }>
+    blocks: (ids: readonly string[]) => Promise<{ status: 'ok'; value: ReturnType<typeof readBlocks> }>
+  } {
+    return {
+      roots: async () => ({ status: 'ok' as const, value: readRoots(this.session) }),
+      doc: async (roots) => ({ status: 'ok' as const, value: readDoc(this.session, roots) }),
+      blocks: async (ids) => ({ status: 'ok' as const, value: readBlocks(this.session, ids) }),
+    }
+  }
+
+  private async ensureDerived(): Promise<void> {
+    const catalog = readCatalog(this.session)
+    if (catalog.meta.derivedState === 'ready' && catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION) return
+    if (!this.derivedRebuilding) {
+      this.derivedRebuilding = (async () => {
+        try {
+          const r = await rebuildDerivedTables({
+            client: this.localClient() as never,
+            store: this.wsStore,
+            revision: () => this.model.rev,
+          })
+          if (r.ok) this.broadcast('invalidate', { topics: ['derived'] })
+          else console.warn('[kernel] derived rebuild incomplete', r.reason ?? '')
+        } catch (e) {
+          console.warn('[kernel] derived rebuild failed', e)
+        } finally {
+          this.derivedRebuilding = null
+        }
+      })()
+    }
+    await this.derivedRebuilding
+  }
+
+  private async ensureFts(): Promise<void> {
+    if (this.derivedRebuilding) await this.derivedRebuilding
+    if (this.indexer.status !== 'ready' && !this.ftsRebuilding) {
+      this.ftsRebuilding = (async () => {
+        try {
+          const r = await rebuildSearch({
+            forest: () => this.model.store.blocks,
+            indexer: this.indexer,
+            save: async (writes) => {
+              try {
+                saveContent(this.session, writes, { derived: true })
+                return { ok: true as const }
+              } catch (error) {
+                return { ok: false as const, error }
+              }
+            },
+          })
+          if (!r.ok) console.warn('[kernel] fts rebuild failed; search falls back to scan')
+          this.broadcast('invalidate', { topics: ['search'] })
+        } finally {
+          this.ftsRebuilding = null
+        }
+      })()
+    }
+    await this.ftsRebuilding
+  }
+
+  /* ------------------------------------------------------------ call methods */
+
+  private async dispatchCall(method: string, args: unknown[]): Promise<unknown> {
+    const s = this.session
+    switch (method) {
+      case 'libraryInfo': {
+        const restorePending = readSetting(s.db, RESTORE_SNAPSHOT_SETTING)
+        return {
+          status: 'ok',
+          id: s.id,
+          name: this.init.name ?? s.id,
+          dir: s.dir,
+          deviceId: this.init.deviceId ?? '',
+          schemaVersion: DB_SCHEMA_VERSION,
+          hasContent: hasContent(s.db),
+          restorePending: restorePending || null,
+          writes: { ...s.writes },
+          reads: { ...s.reads },
+        }
+      }
+      case 'libraryLogicalId': {
+        return { status: 'ok', logicalId: this.logicalIdForApi() }
+      }
+      case 'doc': {
+        const roots = args[0]
+        if (!isRootList(roots)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', doc: readDoc(s, roots) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'docWindow': {
+        const [root, after, limit] = args
+        if (typeof root !== 'string' || root === '' || !isNullableId(after) || !isPageLimit(limit)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', doc: readDocWindow(s, root, after, limit) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'blocks': {
+        const ids = args[0]
+        if (!isRootList(ids)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readBlocks(s, ids) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'syncBlocks': {
+        const ids = args[0]
+        if (!isRootList(ids)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readSyncBlocks(s, ids) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'syncOrder':
+        try {
+          return { status: 'ok', ids: readSyncOrder(s) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      case 'syncRoots':
+        try {
+          return { status: 'ok', roots: readSyncRoots(s) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      case 'candidates': {
+        const [plan, after, limit] = args
+        if (!isCandidatePlan(plan) || !isNullableId(after) || !isPageLimit(limit)) return { status: 'bad-args' }
+        try {
+          const page = readCandidates(s, plan, { after, limit })
+          return { status: 'ok', ids: page.ids, next: page.next }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'tree': {
+        const [ids, withChildren] = args
+        if (!isRootList(ids)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readTree(s, ids, withChildren === true) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'catalog':
+        try {
+          return { status: 'ok', catalog: readCatalog(s) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      case 'aliasTargets': {
+        const names = args[0]
+        if (!isNameList(names)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readAliasTargets(s, names) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'ftsMap': {
+        const ids = args[0]
+        if (!isRootList(ids)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readFtsMap(s, ids) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'relations': {
+        const ids = args[0]
+        if (!isRootList(ids)) return { status: 'bad-args' }
+        try {
+          const state = readSetting(s.db, META_KEYS.derivedState)
+          if (state !== 'ready') return { status: 'ok', rows: [], ready: false }
+          return { status: 'ok', rows: readRelations(s, ids), ready: true }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'roots':
+        try {
+          return { status: 'ok', ids: readRoots(s) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      case 'indexRows': {
+        const ids = args[0]
+        if (!isRootList(ids)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readIndexRows(s, ids) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'indexFollowing': {
+        const [parent, left] = args
+        if (!isNullableId(parent) || !isNullableId(left)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', row: readIndexFollowing(s, parent, left) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'indexChildren': {
+        const parent = args[0]
+        if (!isNullableId(parent)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', rows: readIndexChildren(s, parent) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'indexRankTaken': {
+        const [from, before, prefix, exceptId] = args
+        if (!isDerivedPath(from) || !(before === null || isDerivedPath(before)) || !isDerivedPath(prefix) || !isNullableId(exceptId)) {
+          return { status: 'bad-args' }
+        }
+        try {
+          return { status: 'ok', hit: readIndexRankTaken(s, from, before, prefix, exceptId ?? '') }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'dependents': {
+        const targetId = args[0]
+        if (typeof targetId !== 'string' || targetId === '') return { status: 'bad-args' }
+        try {
+          return { status: 'ok', dependents: readDependentIds(s, targetId) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'identity':
+        try {
+          return { status: 'ok', rows: readIdentity(s) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      case 'search': {
+        const [match, limit, offset] = args
+        const single = typeof match === 'string' && match.length > 0 && match.length <= 4096
+        if (!single && !isSearchPlan(match)) return { status: 'bad-args' }
+        try {
+          const n = Number(limit) || 50
+          const off = Number(offset) || 0
+          const hits = single ? searchFts(s.db, match as string, n, off) : searchFtsPlan(s.db, match as string[][], n, off)
+          return { status: 'ok', hits }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'settings/get': {
+        const key = args[0]
+        if (typeof key !== 'string') return { status: 'no-library' }
+        const value = readSetting(s.db, key)
+        return value === null ? { status: 'empty' } : { status: 'ok', value }
+      }
+      case 'settings/set': {
+        const [key, value] = args
+        if (typeof key !== 'string' || typeof value !== 'string') return { ok: false, error: 'bad-args' }
+        try {
+          writeSetting(s.db, key, value)
+          this.broadcast('invalidate', { topics: ['settings'] })
+          return { ok: true }
+        } catch (err) {
+          return { ok: false, error: String(err) }
+        }
+      }
+      case 'backupLibrary': {
+        const label = args[0]
+        const name = typeof label === 'string' && /^[a-z0-9-]{1,40}$/.test(label) ? label : 'manual'
+        try {
+          return { status: 'ok', path: snapshotLibrary(s.db, s.dir, name) }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetIndex':
+        return { status: 'ok', rows: s.assets.rows() }
+      case 'assetRead': {
+        const hash = args[0]
+        if (typeof hash !== 'string') return { ok: false, error: 'bad-args' }
+        const bytes = s.assets.read(hash)
+        if (!bytes) return { ok: false, missing: true }
+        return { ok: true, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer }
+      }
+      case 'assetPutByHash': {
+        const [hash, bytes, mime, dims] = args
+        if (typeof hash !== 'string' || typeof mime !== 'string') return { ok: false, error: 'bad-args' }
+        const raw = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null
+        if (!raw) return { ok: false, error: 'bad-bytes' }
+        const d = (dims && typeof dims === 'object' ? dims : {}) as { w?: number; h?: number }
+        try {
+          const meta = s.assets.putByHash(hash, raw, mime, d)
+          this.refreshAssetKinds()
+          return { ok: true, meta }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetLocateMany': {
+        const hashes = args[0]
+        if (!Array.isArray(hashes)) return { status: 'bad-args' }
+        const paths: Record<string, string> = {}
+        for (const hash of hashes) {
+          if (typeof hash !== 'string' || !isAssetHash(hash)) continue
+          const hit = s.assets.locate(hash)
+          if (hit) paths[hash] = hit.path
+        }
+        return { status: 'ok', paths }
+      }
+      case 'assetPut': {
+        const [bytes, mime, dims] = args
+        if (!(bytes instanceof ArrayBuffer) || typeof mime !== 'string') return { status: 'bad-args' }
+        const d = (dims && typeof dims === 'object' ? dims : {}) as { w?: number; h?: number }
+        try {
+          const meta = await s.assets.put(new Uint8Array(bytes), mime, d)
+          this.refreshAssetKinds()
+          return { status: 'ok', meta }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetPutPath': {
+        const path = args[0]
+        if (typeof path !== 'string' || path === '') return { status: 'bad-args' }
+        try {
+          const meta = await s.assets.putFromPath(path)
+          this.refreshAssetKinds()
+          return { status: 'ok', meta }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetDelete': {
+        const hashes = args[0]
+        if (!Array.isArray(hashes) || hashes.length > ASSET_DELETE_BATCH) return { status: 'bad-args' }
+        const list = hashes.filter((h): h is string => typeof h === 'string' && isAssetHash(h))
+        try {
+          const r = s.assets.deleteUnused(list)
+          return { status: 'ok', deleted: r.deleted, failed: r.failed }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetLocate': {
+        const hash = args[0]
+        if (typeof hash !== 'string' || !isAssetHash(hash)) return null
+        return s.assets.locate(hash)
+      }
+      case 'assetOcrGap': {
+        const q = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as {
+          rev?: unknown
+          afterAt?: unknown
+          afterHash?: unknown
+          limit?: unknown
+        }
+        if (!Number.isInteger(q.rev) || !Number.isInteger(q.limit)) return { status: 'bad-args' }
+        const afterAt = Number.isInteger(q.afterAt) ? (q.afterAt as number) : undefined
+        const afterHash = typeof q.afterHash === 'string' && q.afterHash !== '' ? q.afterHash : undefined
+        try {
+          return {
+            status: 'ok',
+            page: s.assets.ocrGapPage({
+              rev: q.rev as number,
+              limit: Math.min(200, Math.max(1, q.limit as number)),
+              ...(afterAt !== undefined ? { afterAt } : {}),
+              ...(afterHash !== undefined ? { afterHash } : {}),
+            }),
+          }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetOcrState': {
+        const hash = args[0]
+        if (typeof hash !== 'string' || hash === '') return { status: 'bad-args' }
+        try {
+          return { status: 'ok', state: s.assets.ocrState(hash) ?? null }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetOcrTexts': {
+        const hashes = args[0]
+        if (!Array.isArray(hashes)) return { status: 'bad-args' }
+        const list = hashes.filter((h): h is string => typeof h === 'string' && h !== '')
+        try {
+          const texts: Record<string, string> = {}
+          for (const [hash, text] of s.assets.ocrTexts(list)) texts[hash] = text
+          return { status: 'ok', texts }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'assetRefBlocks': {
+        const hashes = args[0]
+        if (!Array.isArray(hashes)) return { status: 'bad-args' }
+        const list = hashes.filter((h): h is string => typeof h === 'string' && h !== '')
+        try {
+          return { status: 'ok', ids: readAssetRefBlocks(s, list) }
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'replaceWorkspace': {
+        const raw = args[0]
+        if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { blocks?: unknown }).blocks)) {
+          return { status: 'bad-args' }
+        }
+        const o = raw as { blocks: Block[]; activeId?: unknown; version?: unknown; savedAt?: unknown }
+        const next: Workspace = {
+          version: WORKSPACE_VERSION,
+          blocks: o.blocks,
+          activeId: typeof o.activeId === 'string' ? o.activeId : '',
+          savedAt: typeof o.savedAt === 'number' ? o.savedAt : Date.now(),
+        }
+        try {
+          saveContent(this.session, workspaceToRowWrites(next), { replace: true })
+        } catch (err) {
+          return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+        }
+        this.model.store.reset(next.blocks)
+        this.model.ws = { ...next, blocks: this.model.store.blocks, savedAt: Date.now() }
+        const cat = readCatalog(this.session)
+        this.model.kb.setCatalog({ journals: cat.journals, dateRefs: cat.dateRefs })
+        this.indexer.onReplace()
+        this.model.rev++
+        const r = await rebuildAllIndexes({
+          persistent: true,
+          client: this.localClient() as never,
+          store: this.wsStore,
+          indexer: this.indexer,
+          revision: () => this.model.rev,
+        })
+        this.broadcast('invalidate', { topics: ['search', 'derived'] })
+        return { status: 'ok', rebuild: r.ok }
+      }
+      case 'derivedStatus': {
+        const cat = readCatalog(this.session)
+        return {
+          status: 'ok',
+          ready: cat.meta.derivedState === 'ready' && cat.meta.derivedPathVersion === DERIVED_PATH_VERSION,
+        }
+      }
+      case 'syncBookLoad':
+        return bookLoad(this.session.db)
+      case 'syncBookCtxs':
+        return bookCtxs(this.session.db, args[0])
+      case 'syncBookFlush':
+        return bookFlush(this.session.db, args[0])
+      case 'syncSnapshotState':
+        return snapshotState(this.session.db)
+      case 'syncChangesTake':
+        return changesTake(this.session.db)
+      case 'syncBeginFull':
+        return beginFullBook(this.session.db)
+      case 'syncHashes':
+        return hashes(this.session.db, args[0])
+      case 'syncVersions':
+        return versions(this.session.db, args[0])
+      case 'syncStateHashes':
+        return stateHashesRead(this.session.db)
+      case 'syncOrphanHashes':
+        return orphanHashesRead(this.session.db)
+      case 'syncSubtreeIds': {
+        const ids = args[0]
+        if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string' && x !== '')) {
+          return { ok: false, error: 'bad-args' }
+        }
+        try {
+          return { ok: true, ids: readSubtreeIds(this.session.db, ids as string[]) }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      }
+      case 'syncHasBookkeeping':
+        return { ok: true, value: hasBookkeeping(this.session.db) }
+      case 'syncResetBookkeeping': {
+        clearBookkeeping(this.session.db)
+        return { ok: true }
+      }
+      case 'settings/all': {
+        const rows = this.session.db.prepare('select key, value from settings').all() as { key?: unknown; value?: unknown }[]
+        const values: Record<string, string> = {}
+        for (const row of rows) {
+          if (typeof row.key === 'string' && typeof row.value === 'string') values[row.key] = row.value
+        }
+        return { status: 'ok', values }
+      }
+      case 'rebuildAllIndexes': {
+        if (this.derivedRebuilding) await this.derivedRebuilding
+        if (this.ftsRebuilding) await this.ftsRebuilding
+        const r = await rebuildAllIndexes({
+          persistent: true,
+          client: this.localClient() as never,
+          store: this.wsStore,
+          indexer: this.indexer,
+          revision: () => this.model.rev,
+        })
+        const topics: string[] = []
+        if (r.derived?.ok) topics.push('derived')
+        if (r.fts?.ok) topics.push('search')
+        if (topics.length > 0) this.broadcast('invalidate', { topics })
+        return r
+      }
+      case 'ftsStatus':
+        return { status: this.indexer.status as FtsState, ready: this.indexer.ready }
+      case 'ocrCommit': {
+        const rows = args[0]
+        if (!Array.isArray(rows) || rows.length === 0) return { ok: true }
+        const list = rows as OcrCommitRow[]
+        const commit = createOcrCommit({
+          save: async (writes, opts) => {
+            try {
+              saveContent(this.session, writes as RowWrite[], {
+                derived: opts.derived === true,
+                ...(Array.isArray(opts.ocr) ? { ocr: opts.ocr as OcrCommitRow[] } : {}),
+              })
+              return { ok: true }
+            } catch (error) {
+              return { ok: false, error }
+            }
+          },
+          refBlocks: async (hashes) => readAssetRefBlocks(this.session, hashes),
+          texts: async (hashes) => new Map(this.session.assets.ocrTexts(hashes)),
+          loadBlocks: async () => undefined,
+          find: (id) => this.model.kb.get(id),
+          plan: async (ids) => {
+            const p = await this.indexer.planOcrTexts(this.model.ws, ids)
+            return p ? { writes: p.writes, apply: () => p.apply() } : null
+          },
+          cache: createOcrTextCache(),
+        })
+        await commit(list)
+        for (const row of list) this.ocrCache.set(row.hash, row.text)
+        this.broadcast('invalidate', { topics: ['search'] })
+        return { ok: true }
+      }
+      case 'aiBatchApply': {
+        const [reviewRaw, excludedRaw, libraryId, key] = args
+        if (!reviewRaw || typeof reviewRaw !== 'object' || typeof key !== 'string' || typeof libraryId !== 'string') {
+          return { status: 'failed' }
+        }
+        const review = reviewRaw as BatchReview
+        const excluded = new Set<string>(Array.isArray(excludedRaw) ? excludedRaw.filter((x): x is string => typeof x === 'string') : [])
+        const result = await applyBatch(
+          {
+            blocks: this.model.store,
+            kb: this.model.kb,
+            store: this.wsStore,
+            workspace: () => this.model.ws,
+            flush: async () => true,
+            send: (request, checkOnly) =>
+              checkOnly ? reviewedReceipt(this.session, request) : commitReviewed(this.session, request),
+            selection: () => null,
+            undo: () => undefined,
+            repaint: () => undefined,
+          },
+          review,
+          excluded,
+          libraryId,
+          key,
+          () => true,
+        )
+        if (result.status !== 'applied') return result
+        const ops = result.ops ?? []
+        this.model.rev++
+        if (ops.length > 0) {
+          this.broadcast('change', { rev: this.model.rev, ops, changes: changesOf(ops), origin: 'machine' })
+        }
+        return { status: 'applied', ids: result.ids, ops }
+      }
+      case 'ftsRebuild':
+        await this.ensureFts()
+        return { ok: true, status: this.indexer.status }
+      case 'proposal/cancel': {
+        const runId = args[0]
+        if (typeof runId === 'string') this.proposals.delete(runId)
+        return { ok: true }
+      }
+      default:
+        throw new HostError('unknown-method', `unknown method: ${method}`)
+    }
+  }
+
+  /** 供测试/诊断：当前已注册的 call 方法名（`handleCall` 只接受端口消息） */
+  assetFilePath(hash: string): string | null {
+    return this.session.assets.locate(hash)?.path ?? null
+  }
+}
+

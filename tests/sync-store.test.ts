@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyRowWrites, openLibraryDb } from '../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb } from '../src/kernel/library/sqlite.ts'
 import {
   cellVersionStore,
   clearBookkeeping,
@@ -31,11 +31,11 @@ import {
   writeClock,
   writeOwnSeq,
   writePackCtx,
-} from '../electron/library/sync-store.ts'
-import { hashesOfBlocks, markDirty, resetDirty, takeDirty, versionsOf } from '../electron/library/dirty.ts'
+} from '../src/kernel/library/sync-store.ts'
+import { hashesOfBlocks, markDirty, resetDirty, takeDirty, versionsOf } from '../src/kernel/library/dirty.ts'
 import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
-import type { Db } from '../electron/library/sqlite.ts'
+import type { Db } from '../src/kernel/library/sqlite.ts'
 
 const dirs: string[] = []
 function tmpDb(): string {

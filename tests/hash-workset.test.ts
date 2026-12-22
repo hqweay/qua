@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { DDL, DERIVED_DDL } from '../electron/library/schema.ts'
+import { DDL, DERIVED_DDL } from '../src/kernel/library/schema.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { mkPropDef, textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
 import { t } from '../src/core/infra/msg.ts'

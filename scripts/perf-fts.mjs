@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
-import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../src/kernel/library/sqlite.ts'
 import { tokenizeText } from '../src/core/search/tokenizer.ts'
 import { compilePlan } from '../src/core/search/query.ts'
 

@@ -74,8 +74,15 @@ export interface SearchService {
   dispose(): void
 }
 
+export interface SearchRemote {
+  status(): Promise<FtsState>
+  rebuild(): Promise<void>
+}
+
 export interface SearchDeps {
   bridge: SearchBridge | null
+  /** 内核宿主代建索引时的远端状态/重建口；给定时本地的重建与状态镜像都让位 */
+  remote?: SearchRemote
   forest: () => Block[]
   snapshot?: SearchSnapshot
   /** 单测注入；缺省用 worker 客户端 */
@@ -136,6 +143,16 @@ export function createSearchService(deps: SearchDeps): SearchService {
             : 'pending',
       }
     : undefined
+  let remoteState: FtsState = snapshot?.state ?? 'pending'
+  const isReady = (): boolean => (deps.remote ? remoteState === 'ready' : indexer.ready)
+  async function refreshRemote(): Promise<void> {
+    if (!deps.remote) return
+    try {
+      remoteState = await deps.remote.status()
+    } catch {
+      // 宿主暂不可达：保留上一次状态，查询走既有兜底
+    }
+  }
 
   const baseTokenize: TokenizeMany = deps.tokenizer
     ? deps.tokenizer
@@ -207,6 +224,15 @@ export function createSearchService(deps: SearchDeps): SearchService {
 
   async function rebuild(): Promise<void> {
     if (disposed || !bridge || !canFts) return
+    if (deps.remote) {
+      try {
+        await deps.remote.rebuild()
+      } catch (err) {
+        console.warn('[search] remote rebuild failed', err)
+      }
+      await refreshRemote()
+      return
+    }
     if (deps.isPartial?.()) return
     if (inflight) return inflight
     inflight = (async () => {
@@ -302,6 +328,12 @@ export function createSearchService(deps: SearchDeps): SearchService {
    */
   function start(): void {
     if (disposed || !bridge || !canFts || autoPaused) return
+    if (deps.remote) {
+      void refreshRemote().then(() => {
+        if (!disposed && remoteState !== 'ready' && !autoPaused) void rebuild()
+      })
+      return
+    }
     // 工作集模式下不重建（见 SearchDeps.isPartial）；索引已就绪时也无事可做
     if (deps.isPartial?.()) return
     if (indexer.status === 'ready') return
@@ -315,9 +347,10 @@ export function createSearchService(deps: SearchDeps): SearchService {
 
     async query(text, limit = 50): Promise<SearchResult> {
       const n = Math.max(1, Math.min(200, Math.trunc(limit)))
-      if (text.trim() === '') return { hits: [], mode: indexer.ready ? 'fts' : 'scan' }
+      if (deps.remote) await refreshRemote()
+      if (text.trim() === '') return { hits: [], mode: isReady() ? 'fts' : 'scan' }
       const top = identityTop(text, n)
-      if (!indexer.ready || !bridge?.search) {
+      if (!isReady() || !bridge?.search) {
         // 用户开始搜索了：这是最可靠的「渲染器已活」信号，顺手把索引排上
         if (bridge && canFts) start()
         return scanWithTop(top, text, n)
@@ -384,8 +417,8 @@ export function createSearchService(deps: SearchDeps): SearchService {
 
     rebuild,
 
-    status: () => indexer.status,
-    mode: () => (indexer.ready ? 'fts' : 'scan'),
+    status: () => (deps.remote ? remoteState : indexer.status),
+    mode: () => (isReady() ? 'fts' : 'scan'),
 
     async pauseAuto(): Promise<void> {
       autoPaused = true
