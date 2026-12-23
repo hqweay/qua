@@ -257,10 +257,13 @@ export const TEXT_TINT_IDENTITY_PCT = 70
 
 export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'text' = 'solid'): string {
   const solid = isHexColor(value) ? inkPairOf(value) : `var(${IDENTITY_VAR_PREFIX}${value})`
-  if (variant === 'text') return `color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text))`
+  // 亮色混入 30% 正文色保小字对比度；暗色 solid 已在 OKLCH 中提亮到 ≥4.6:1，直接输出以保留彩度、不发灰。
+  if (variant === 'text') {
+    return `light-dark(color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text)), ${solid})`
+  }
   if (variant === 'soft') {
     return isHexColor(value)
-      ? `color-mix(in srgb, ${solid} 15%, transparent)`
+      ? `oklch(from ${solid} calc(l * 1.2) c h / 0.22)`
       : `var(${IDENTITY_VAR_PREFIX}${value}-soft)`
   }
   return solid
