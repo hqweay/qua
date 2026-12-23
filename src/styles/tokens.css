@@ -103,8 +103,10 @@ body[data-theme-preset='forest-dark'] {
   /* ══════ ① 基础色（core 私有；**组件不得直接引用**，门禁 18） ══════ */
   --c-n-0: light-dark(#ffffff, #1b1d22);
   --c-n-50: light-dark(#fbfbfc, #1f2228);
-  --c-n-100: light-dark(#f4f5f6, #17191d);
-  --c-n-200: light-dark(#e9eaec, #101216);
+  --c-n-100: light-dark(#f7f7f8, #17191d);
+  --c-n-200: light-dark(#ebecee, #101216);
+  /* 发丝线：暗底上要比纸面**亮**一档才读作线——取更暗的中性色会变成一道凹槽，几乎看不见 */
+  --c-line: light-dark(#ebecee, #2a2d34);
   --c-n-300: light-dark(#dcdee1, #2a2d33);
   --c-n-400: light-dark(#c3c6cb, #3b4048);
   --c-n-600: light-dark(#62676e, #8b929c);
@@ -218,7 +220,8 @@ body[data-theme-preset='forest-dark'] {
   /* ══════ ② 语义槽 --ui-*（★ 主题插件只填这一层） ══════ */
   /* 表面：三档底色 ＋ 窗口底 */
   --ui-surface: var(--c-n-0);
-  --ui-surface-raised: var(--c-n-0);
+  /* 暗底上影子看不见，「抬起来」只能靠亮一档：菜单、弹窗、输入框与底下的纸分得开 */
+  --ui-surface-raised: light-dark(var(--c-n-0), #22252b);
   /* 侧槽的托盘底也取这一档：槽是沉下去的纸，卡片靠 raised 浮起来。 */
   --ui-surface-sunken: var(--c-n-100);
   --ui-canvas: var(--c-n-200);
@@ -233,7 +236,7 @@ body[data-theme-preset='forest-dark'] {
   --ui-text-tertiary: var(--c-n-600);
   /* 线 */
   --ui-border: var(--c-n-300);
-  --ui-border-subtle: var(--c-n-200);
+  --ui-border-subtle: var(--c-line);
   --ui-sep: 1px;
   /* 强调与语义色 */
   --ui-accent: var(--c-accent);
@@ -365,15 +368,6 @@ body[data-theme-preset='forest-dark'] {
   /* 阴影：极淡（原型 v5 的口径） */
   --ui-shadow-low: 0 1px 2px light-dark(rgba(20, 22, 26, 0.06), rgba(0, 0, 0, 0.45)),
     0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.04), rgba(255, 255, 255, 0.04));
-  /*
-    侧槽大卡的落影：贴边 → 近距柔影 → 远距扩散三层叠出离开槽纸的厚度，
-    顶端的 0.5px 只在暗底补轮廓（与 --ui-shadow-low 同口径）。卡身不配描边，
-    避免「满强度边框 ＋ 阴影」读成双框；比低影更松的模糊让多张卡之间仍有层次。
-  */
-  --ui-shadow-card: 0 1px 2px light-dark(rgba(20, 22, 26, 0.05), rgba(0, 0, 0, 0.42)),
-    0 4px 12px light-dark(rgba(20, 22, 26, 0.06), rgba(0, 0, 0, 0.3)),
-    0 12px 28px -10px light-dark(rgba(20, 22, 26, 0.1), rgba(0, 0, 0, 0.42)),
-    0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.04), rgba(255, 255, 255, 0.04));
   --ui-shadow-mid: 0 4px 14px light-dark(rgba(20, 22, 26, 0.08), rgba(0, 0, 0, 0.55));
   --ui-shadow-pop: 0 12px 36px light-dark(rgba(20, 22, 26, 0.14), rgba(0, 0, 0, 0.5));
   /*
@@ -400,6 +394,12 @@ body[data-theme-preset='forest-dark'] {
     要能成片出现而不脏版面；语义色 hover（危险/强调）仍由 accent-soft 承担。
   */
   --ui-bg-hover: light-dark(rgba(20, 22, 26, 0.05), rgba(255, 255, 255, 0.07));
+  /*
+    **「你在这里」**：当前页签、当前设置分区、当前页——位置，不是圈选。
+    比悬停深一档的中性底，靠它加字重就分得清；强调色留给真正被选中/要去点的那一个，
+    满屏的当前态都染紫，强调色就没有重点了。
+  */
+  --ui-bg-current: light-dark(rgba(20, 22, 26, 0.075), rgba(255, 255, 255, 0.1));
   /*
     **不透明度标尺：三档**（此前 41 处散点、11 个值，各自为政）。
     档位按**用途**取，不按「想再淡一点」逐处拍：
@@ -439,7 +439,7 @@ body[data-theme-preset='forest-dark'] {
   --ui-fs-2xl: 24px;
   /* 顶栏 chrome 字号（页签标题）：属窗口 chrome 档，不随正文密度变。
      不搭 `--ui-fs-md`——紧凑密度只改 md，搭它会单缩页签标题而图标/命中区不动。 */
-  --ui-fs-topbar: 14.5px;
+  --ui-fs-topbar: 14px;
   /* 行高 */
   --ui-lh-tight: 1.4;
   --ui-lh-normal: 1.65;
@@ -628,11 +628,11 @@ body[data-theme-preset='forest-dark'] {
 body {
   --ui-topbar-inset: calc(var(--ui-topbar-h) * var(--qua-page-zoom-inv, 1));
   /*
-    侧槽卡片的顶栏底色：卡身表面上叠一档墨色，随亮暗、内置预设与 DIY 主题一起翻。
+    分段控件里抬起来的那一格。亮色就是纸面本身；暗色必须比槽**更亮**，否则读成凹下去的洞。
     必须在 body 上计算而不是 :root——内置预设对 --ui-* 的覆盖写在 body，
-    若在 :root 上求值，预设会拿到默认亮色的混合结果、与卡身色系对不上。
+    若在 :root 上求值，预设会拿到默认主题的混合结果、与自己的色系对不上。
   */
-  --ui-card-head-bg: color-mix(in srgb, var(--ui-text) 5%, var(--ui-surface-raised));
+  --ui-seg-thumb: light-dark(var(--ui-surface-raised), color-mix(in srgb, var(--ui-text) 16%, var(--ui-surface-raised)));
 }
 
 /* 紧凑密度：**只改 token**，组件规则一行不动（原型 v5 的实证） */

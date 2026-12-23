@@ -254,6 +254,8 @@ export class DockWindows {
       {
         id: blockId,
         title: this.deps.label(blockId),
+        // 正文第一行就是这个块的名字
+        quietHead: true,
         body,
         draggable: true,
         // 只有窗口卡有「常驻」开关：派生卡／组件卡／命令小卡是槽的家具，永远保留

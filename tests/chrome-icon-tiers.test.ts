@@ -2,8 +2,7 @@
  * 工具栏（#topbar）、侧栏（dock 的 chrome：页签条/卡头/页列表）与菜单（.layer）里
  * **同一层级**的图标走同一档：`--ui-icon-md`（16px）；命中区各自不变。
  *
- * 排除面：第二行编辑器抬头 `#center-head`（仍 20px）与侧栏托盘 `#dock-tray-body`
- * 里的小卡（`.dock-tile*`）——两者不在这条统一里。
+ * 排除面：侧栏托盘 `#dock-tray-body` 里的小卡（`.dock-tile*`）不在这条统一里。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -61,14 +60,10 @@ test('菜单行前图标与侧栏同档：16px 方槽、行内垂直居中', () 
   assert.match(layers, /renderIcon\(ico, r\.icon, 'circle-help'\)/, '菜单行图标走默认 md')
 })
 
-test('排除面保持原样：center-head 仍 20px，侧栏托盘小卡不动', () => {
+test('第二行编辑器抬头与第一行同档（16px），侧栏托盘小卡尺寸不动', () => {
   const shell = read('src/styles/shell.css')
   const slots = read('src/styles/slots.css')
-  assert.match(
-    shell,
-    /#center-head \.ico \{[^}]*inline-size: var\(--ui-icon-lg\);[^}]*block-size: var\(--ui-icon-lg\);/,
-    '第二行编辑器抬头不参与统一（保持 20px）',
-  )
+  assert.doesNotMatch(shell, /#center-head \.ico\s*\{/, '第二行不另开一档：上下两行图标一样大')
   assert.match(slots, /\.dock-tile-x \{[\s\S]*?width: 16px;[\s\S]*?height: 16px;/, '托盘小卡删键命中区不变')
   assert.match(slots, /\.dock-tile \{[\s\S]*?height: 44px;/, '托盘小卡尺寸不变')
 })

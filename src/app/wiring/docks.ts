@@ -1698,10 +1698,9 @@ export function setupDocks(deps: DocksDeps) {
     const close = { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, key) }
     // 卡的 id／状态键／关闭目标都取该实例的 `dockKey`，不从 spec 再读一遍：
     // 三处各读一个字段，一旦某个 spec 的 id 与目录不一致，就是「点 × 关错卡」。
-    // 派生卡全部 quiet：正文自己报得出名字（月历、树、清单），卡头静置不再报第二遍
     const finish = (spec: DockCard): DockCardEntry => ({
       id: key,
-      el: shellFor(side, key, { ...spec, id: key, close, quietHead: true }),
+      el: shellFor(side, key, { ...spec, id: key, close }),
     })
     // 穷举：`DERIVED_CARDS` 加一张、这里没接 ⇒ 编译期红（早先是三元链，漏了只是「点了没反应」）
     switch (card) {

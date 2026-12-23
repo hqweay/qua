@@ -18,10 +18,10 @@
   min-width: 0;
   padding: var(--ui-gap-1);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-sunken);
+  background: var(--ui-bg-hover);
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 
 .ai-config-tab {
@@ -53,7 +53,7 @@
   color: var(--ui-text-secondary);
 }
 .ai-config-tab[data-on='1'] {
-  background: var(--ui-surface);
+  background: var(--ui-seg-thumb);
   color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
   box-shadow: var(--ui-shadow-low);
@@ -609,7 +609,7 @@
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: thin;
+    scrollbar-width: none;
   }
   .ai-provider-item {
     flex: 0 0 auto;

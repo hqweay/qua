@@ -204,9 +204,9 @@
 }
 .layer-group {
   /* 中文不加字距（原生应用不给 CJK 加 tracking，加了读散）；比正文小一档、退半档灰即可 */
-  padding: var(--ui-gap-4) var(--ui-gap-3) var(--ui-gap-1);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-xs);
+  padding: var(--ui-gap-4) var(--ui-gap-4) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
 }
 .layer-item {
   display: flex;
@@ -220,9 +220,11 @@
   border-radius: var(--ui-radius-md);
   text-align: left;
   color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
 }
+/* 键盘/指针正停在哪一行：是位置不是圈选，走中性底；强调色只留给下面「当前选中」那一条 */
 .layer-item[data-active='1'] {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-current);
 }
 /* 当前选中项靠自己持续高亮（不是 hover 临时底色）：左侧 accent 短线把「当前」与「指针在这」分开 */
 .layer-item[data-selected='1'] {
@@ -254,7 +256,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--value-c, var(--ui-text-secondary));
+  color: var(--value-c, var(--ui-text-tertiary));
   font-family: var(--ui-font-mono);
   font-size: var(--ui-fs-sm);
 }
@@ -278,9 +280,8 @@
 }
 .layer-key {
   flex: 0 0 auto;
-  color: var(--ui-text-secondary);
+  color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
-  font-family: var(--ui-font-mono);
 }
 /* 会开下一层的行尾箭头：只是「还有一层」的信号，不参与点击
    （点击整行＝开子菜单；再给箭头挂事件就是同一动作的第二个入口） */
@@ -4406,7 +4407,7 @@
 }
 .batch-model-search:focus-within {
   color: var(--ui-text-secondary);
-  box-shadow: inset 0 -2px 0 var(--ui-accent);
+  box-shadow: inset 0 calc(var(--ui-sep) * -1) 0 var(--ui-accent);
 }
 .batch-model-search-ico {
   display: inline-flex;
