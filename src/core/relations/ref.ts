@@ -26,7 +26,7 @@ import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, isJournalDate, journalDate, journalDateLabel } from '../identity/journal.ts'
 import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, isAutomationBlock, isQueryBlock, LANG_PROP, prop, assetSourceOf, VIEWS_PROP, type Block } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer, isVideoBlock } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
@@ -467,6 +467,7 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'video') {
     return bodyHidden ? t('ui.asset.videoUntitled') : t('ui.block.videoTitleAdd')
   }
+  if (isVideoBlock(b)) return bodyHidden ? t('ui.video.untitled') : t('ui.block.videoTitleAdd')
   if (isMathBlock(b)) {
     return bodyHidden ? (mathBodyOf(b).trim() || t('ui.math.untitled')) : t('ui.block.captionAdd')
   }
@@ -523,6 +524,7 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
     const line = firstCodeLine(b)
     return line !== '' ? line : t('ui.code.untitled')
   }
+  if (isVideoBlock(b)) return t('ui.video.untitled')
   if (isMathBlock(b)) {
     // 人脸是标题；没有标题时才退回公式源。渲染后的公式给眼睛，TeX 给读屏/搜索。
     const tex = mathBodyOf(b).trim()

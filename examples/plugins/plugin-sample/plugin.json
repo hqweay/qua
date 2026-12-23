@@ -1,0 +1,37 @@
+{
+  "api": 1,
+  "id": "plugin-sample",
+  "name": { "zh": "插件模板", "en": "Plugin template" },
+  "version": "0.1.0",
+  "description": {
+    "zh": "把想回头再看的内容收到侧栏里",
+    "en": "Collect things to read later in a side panel"
+  },
+  "author": "",
+  "icon": "lucide:bookmark",
+  "permissions": ["read", "write"],
+  "panels": [
+    { "id": "list", "title": { "zh": "稍后看", "en": "Read later" }, "icon": "lucide:bookmark", "file": "panel.html" }
+  ],
+  "settings": [
+    {
+      "key": "tag",
+      "type": "text",
+      "title": { "zh": "用哪个标签", "en": "Tag to use" },
+      "hint": { "zh": "带这个标签的内容会出现在面板里", "en": "Blocks with this tag show up in the panel" },
+      "default": "稍后看"
+    },
+    { "key": "limit", "type": "number", "title": { "zh": "最多显示几条", "en": "How many to show" }, "default": 20 },
+    { "key": "notify", "type": "toggle", "title": { "zh": "加进去后提示一句", "en": "Show a message after adding" }, "default": true },
+    {
+      "key": "time",
+      "type": "select",
+      "title": { "zh": "插入时间的写法", "en": "Time format" },
+      "options": [
+        { "value": "both", "label": { "zh": "日期和时间", "en": "Date and time" } },
+        { "value": "date", "label": { "zh": "只要日期", "en": "Date only" } }
+      ],
+      "default": "both"
+    }
+  ]
+}

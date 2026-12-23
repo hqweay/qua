@@ -36,7 +36,8 @@ import {
   handleStorePut,
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
-import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
+import { isTargetKind, targetValuesFrom } from '../../src/core/sync/target.ts'
+import { syncFolderIn } from '../sync/folder-store.ts'
 import type { AssetMeta } from '../../src/core/infra/assets.ts'
 
 export type { OpenFailure }
@@ -72,18 +73,6 @@ interface SyncEntry {
   pendingSettings: Map<string, string>
   pendingReset: boolean
   hasBook: boolean
-}
-
-function normalizeS3Values(raw: unknown): S3Values | null {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const o = raw as Record<string, unknown>
-  const out = {} as S3Values
-  for (const f of S3_FIELDS) {
-    const v = o[f.key]
-    if (v !== undefined && typeof v !== 'string') return null
-    out[f.key] = typeof v === 'string' ? v : ''
-  }
-  return out
 }
 
 export class LibraryManager {
@@ -442,7 +431,7 @@ export class LibraryManager {
 
   /* ------------------------------------------------------------ IPC（只做壳面） */
 
-  /** 同步服务（钥匙/S3 留在主进程；设置与簿记的真相在库宿主里）。 */
+  /** 同步服务（钥匙与存储留在主进程；设置与簿记的真相在库宿主里）。 */
   private async syncEntryById(id: string): Promise<SyncEntry | null> {
     const existing = this.syncEntries.get(id)
     if (existing) return existing
@@ -680,6 +669,7 @@ export class LibraryManager {
     libraryRelay('qua:library/identity', 'identity')
     libraryRelay('qua:library/fts-map', 'ftsMap')
     libraryRelay('qua:library/dependents', 'dependents')
+    libraryRelay('qua:library/mentions', 'mentions')
     libraryRelay('qua:library/roots', 'roots')
     libraryRelay('qua:library/relations', 'relations')
     libraryRelay('qua:library/index-rows', 'indexRows')
@@ -794,13 +784,28 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/export-key', (e) =>
       runSync(e, { ok: false, text: null }, (entry) => ({ ok: true, text: entry.svc.exportKey() })),
     )
-    ipcMain.handle('qua:sync/s3-get', (e) =>
-      runSync(e, { ok: false, error: 'no-library' }, (entry) => ({ ok: true, ...entry.svc.s3View() })),
+    ipcMain.handle('qua:sync/target-get', (e) =>
+      runSync(e, { ok: false, error: 'no-library' }, (entry) => ({ ok: true, ...entry.svc.targetView() })),
     )
-    ipcMain.handle('qua:sync/s3-set', (e, values: unknown) => {
-      const bag = normalizeS3Values(values)
-      if (!bag) return { ok: false, error: 'bad-args' }
-      return runSync(e, { ok: false, error: 'no-library' }, (entry) => entry.svc.saveS3(bag))
+    ipcMain.handle('qua:sync/target-set', (e, kind: unknown, raw: unknown) => {
+      const values = isTargetKind(kind) ? targetValuesFrom(kind, raw) : null
+      if (!isTargetKind(kind) || values === null) return { ok: false, error: 'bad-args' }
+      return runSync(e, { ok: false, error: 'no-library' }, (entry) => entry.svc.saveTarget(kind, values))
+    })
+    ipcMain.handle('qua:sync/auto-set', (e, on: unknown) =>
+      runSync(e, { ok: false, error: 'no-library' }, (entry) => entry.svc.setAuto(on === true)),
+    )
+    ipcMain.handle('qua:sync/pick-folder', async (e) => {
+      const win = BrowserWindow.fromWebContents(e.sender)
+      const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
+      const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      const dir = picked.filePaths[0]
+      if (picked.canceled || dir === undefined) return { ok: false }
+      try {
+        return { ok: true, path: syncFolderIn(dir) }
+      } catch {
+        return { ok: false, error: 'folder-readonly' }
+      }
     })
     ipcMain.handle('qua:sync/test-connector', (e) =>
       runSync(e, { ok: false, reason: 'no-library' }, (entry) => entry.svc.testConnector()),
@@ -900,7 +905,7 @@ export class LibraryManager {
     )
     ipcMain.handle('qua:sync/clear-restore-pending', (e) =>
       runSync(e, { ok: false, error: 'no-library' }, (entry) => {
-        entry.svc.clearRestorePending()
+        entry.svc.finishRestore()
         return { ok: true }
       }),
     )

@@ -25,7 +25,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import type { Block } from '../src/core/model/model.ts'
 import { createMemoryLibraryClient } from '../src/core/storage/memory-client.ts'
 import { applyRowWrites, openLibraryDb } from '../src/kernel/library/sqlite.ts'
-import { readAliasTargets, readBlockRows, readBlockTreeRows, readCatalogRows, readDependents, readDocRows, readIdentityRows, readRootIds } from '../src/kernel/library/reads.ts'
+import { readAliasTargets, readBlockRows, readBlockTreeRows, readCatalogRows, readDependents, readDocRows, readIdentityRows, readRootIds, readSyncBlocks, readSyncOrder, readSyncRoots } from '../src/kernel/library/reads.ts'
 import { normalizeAlias } from '../src/core/identity/address-key.ts'
 
 const dirs: string[] = []
@@ -150,6 +150,25 @@ test('blocks：只回点名的块自己（不带子树）', async () => {
   assert.deepEqual(byId(mem.value.props), byId(sql.props))
   assert.deepEqual(byId(mem.value.aliases), byId(sql.aliases))
   assert.deepEqual(byId(mem.value.lists), byId(sql.lists))
+})
+
+test('同步读面：行（含父块那一列）、结构序、顶层区间都与桌面 SQL 同解', async () => {
+  // 新建的库在重启之前就是拿内存这份去同步的：少一列，传上去的就是压平的树
+  const ws = richWorkspace()
+  const db = sqlSide(ws)
+  const ids = readSyncOrder(db)
+  const sql = readSyncBlocks(db, ids)
+  const roots = readSyncRoots(db)
+  db.close()
+  const client = memSide(ws)
+  const mem = await client.syncBlocks(ids)
+  const order = await client.syncOrder()
+  const memRoots = await client.syncRoots()
+  assert.ok(mem.status === 'ok' && order.status === 'ok' && memRoots.status === 'ok')
+  assert.deepEqual(byId(mem.value.blocks), byId(sql.blocks))
+  assert.ok(mem.value.blocks.some((r) => r.sync_parent !== null))
+  assert.deepEqual([...order.value].sort(), [...ids].sort())
+  assert.deepEqual(memRoots.value.map((r) => r.id).sort(), roots.map((r) => r.id).sort())
 })
 
 test('tree：候选块＋全部祖先链（可选一层子级）', async () => {

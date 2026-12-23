@@ -1,0 +1,23 @@
+/* 颜色、字号、间距用应用的变量，会跟着主题变。全部名字见文档「面板」一节 */
+body { padding: var(--ui-gap-2) 0; }
+
+input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ui-gap-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+}
+input:focus { outline: 2px solid var(--ui-accent-soft); border-color: var(--ui-accent); }
+
+ul { margin: var(--ui-gap-2) 0 0; padding: 0; list-style: none; }
+li { display: flex; border-radius: var(--ui-radius-sm); }
+li:hover { background: var(--ui-bg-hover); }
+
+button { padding: var(--ui-gap-2); border: 0; background: none; cursor: pointer; }
+.open { flex: 1; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.done { color: var(--ui-text-tertiary); }
+.done:hover { color: var(--ui-ok); }
+
+#empty { margin: var(--ui-gap-2); color: var(--ui-text-tertiary); }

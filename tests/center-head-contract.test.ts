@@ -31,7 +31,7 @@ test('编辑器抬头的整行显隐由 Chrome 自持元素与同一判据驱动
   assert.match(chrome, /centerHeadEl:\s*HTMLElement/, 'Chrome 接口暴露中心抬头元素')
   assert.match(main, /chrome\.centerHeadEl\.hidden = !visible/, '装配层按编辑区判据整行隐藏/显示')
   assert.match(main, /chrome\.centerFilterEl/, '助手入口挂载改用 Chrome 自持的过滤按钮')
-  assert.match(main, /nonEditorShown: \(\) => !editorFaceActive\(listTabs\(\)\)/, '当前屏漏斗只在编辑区可用')
+  assert.match(main, /nonEditorShown: \(\) => \(splitView\?\.focusedEditor\(\) \?\? null\) === null && !editorFaceActive\(listTabs\(\)\)/, '当前屏漏斗只在编辑区可用')
   const pages = read('src/app/wiring/pages.ts')
   assert.match(pages, /face: tab\.kind === 'block' \? tab\.face : null/, '页签快照带上块页签当前面供判据消费')
 })

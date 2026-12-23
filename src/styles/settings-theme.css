@@ -1,0 +1,385 @@
+/* 设置 · 主题页（`ui/settings/theme-page.ts`） */
+.settings-page--wide {
+  max-width: 960px;
+}
+.theme-page,
+.theme-library,
+.theme-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  min-width: 0;
+}
+.theme-page {
+  gap: var(--ui-gap-6);
+}
+.theme-library {
+  gap: var(--ui-gap-5);
+}
+.theme-shelf {
+  gap: var(--ui-gap-3);
+}
+
+/* ---- 缩略图：一小块界面骨架，颜色全由自己身上的 --ui-* 决定 ---- */
+.theme-wire {
+  position: relative;
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  aspect-ratio: 8 / 5;
+  overflow: hidden;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color-scheme: light;
+}
+.theme-wire[data-variant='dark'] {
+  color-scheme: dark;
+}
+.theme-wire > i {
+  position: absolute;
+  border-radius: var(--ui-radius-xs);
+}
+.theme-wire > .theme-wire-side {
+  inset: 0 72% 0 0;
+  border-radius: 0;
+  border-right: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+}
+.theme-wire > .theme-wire-side-row {
+  left: 5%;
+  width: 15%;
+  height: 5%;
+  background: var(--ui-border);
+}
+.theme-wire > :nth-child(2) {
+  top: 16%;
+  background: var(--ui-text-tertiary);
+}
+.theme-wire > :nth-child(3) {
+  top: 29%;
+}
+.theme-wire > :nth-child(4) {
+  top: 42%;
+}
+.theme-wire > .theme-wire-title {
+  top: 16%;
+  left: 38%;
+  width: 34%;
+  height: 8%;
+  background: var(--ui-text);
+}
+.theme-wire > .theme-wire-line {
+  left: 38%;
+  height: 5%;
+  background: var(--ui-text-tertiary);
+  opacity: 0.55;
+}
+.theme-wire > :nth-child(6) {
+  top: 35%;
+  width: 50%;
+}
+.theme-wire > :nth-child(7) {
+  top: 47%;
+  width: 42%;
+}
+.theme-wire > :nth-child(8) {
+  top: 59%;
+  width: 46%;
+}
+.theme-wire > .theme-wire-accent {
+  top: 74%;
+  left: 38%;
+  width: 18%;
+  height: 10%;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-accent);
+}
+
+/* ---- 外观三档 ---- */
+.theme-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ui-gap-4);
+}
+.theme-tile,
+.theme-card-use {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  text-align: left;
+}
+.theme-tile {
+  align-items: stretch;
+  text-align: center;
+}
+.theme-tile-view {
+  display: flex;
+  overflow: hidden;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+}
+.theme-tile-view > .theme-wire {
+  border-radius: 0;
+}
+/* 跟随系统：同一张图左半亮、右半暗 */
+.theme-tile-view > .theme-wire:nth-child(2) {
+  margin-left: -100%;
+  clip-path: inset(0 0 0 50%);
+}
+.theme-tile-view > .theme-wire:first-child {
+  flex-basis: 100%;
+}
+.theme-tile-view > .theme-wire:nth-child(2) {
+  flex-basis: 100%;
+}
+.theme-tile:hover .theme-tile-view,
+.theme-card:hover .theme-wire {
+  border-color: var(--ui-text-tertiary);
+}
+.theme-tile[aria-pressed='true'],
+.theme-card-use[aria-pressed='true'] {
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+.theme-tile[aria-pressed='true'] .theme-tile-view,
+.theme-card-use[aria-pressed='true'] .theme-wire {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 var(--ui-sep) var(--ui-accent);
+}
+
+/* ---- 卡片墙 ---- */
+.theme-bar,
+.theme-shelf-lib,
+.theme-editor-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.theme-btn-icon,
+.theme-card-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.theme-shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-3);
+  min-height: var(--ui-btn-h);
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--ui-gap-5) var(--ui-gap-4);
+}
+.theme-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.theme-card .theme-wire {
+  flex: none;
+  width: 100%;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+}
+.theme-card[data-off='1'] .theme-card-use {
+  opacity: 0.45;
+}
+.theme-card .settings-hint,
+.theme-card .settings-toggle {
+  font-size: var(--ui-fs-xs);
+}
+/* 操作压在缩略图右上角：平时不占地方，指到或键盘走到才出现 */
+.theme-card-acts {
+  position: absolute;
+  top: var(--ui-gap-2);
+  right: var(--ui-gap-2);
+  display: flex;
+  padding: var(--ui-gap-1);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-low);
+  opacity: 0;
+  pointer-events: none;
+}
+.theme-card:hover .theme-card-acts,
+.theme-card:focus-within .theme-card-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+.theme-card-act {
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-secondary);
+}
+.theme-card-act:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+
+/* ---- 编辑器 ---- */
+.theme-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ui-gap-5);
+  align-items: start;
+  padding: var(--ui-gap-5);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-raised);
+}
+.theme-editor > .theme-wire {
+  position: sticky;
+  top: 0;
+  border: var(--ui-sep) solid var(--ui-border);
+}
+.theme-editor-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-gap-4);
+  min-width: 0;
+}
+.theme-editor-side > .ui-field,
+.theme-colors {
+  width: 100%;
+}
+.theme-colors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+.theme-color {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 96px;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+.theme-color-pick {
+  width: 36px;
+  height: var(--ui-btn-h);
+  padding: 0;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+}
+.theme-color-pick::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.theme-color-pick::-webkit-color-swatch {
+  border: 0;
+  border-radius: 0;
+}
+.theme-color-hex,
+.theme-editor-css {
+  min-width: 0;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
+}
+.theme-editor-css {
+  min-height: 120px;
+  resize: vertical;
+}
+@container (max-width: 560px) {
+  .theme-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ================================================================ 设置 · 插件页（`ui/settings/plugin-page.ts`） */
+.plugin-page,
+.plugin-list,
+.plugin-main,
+.plugin-settings {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plugin-page {
+  gap: var(--ui-gap-5);
+}
+.plugin-main {
+  gap: var(--ui-gap-1);
+}
+.plugin-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--ui-gap-3) var(--ui-gap-4);
+  padding: var(--ui-gap-4) 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.plugin-row:last-child {
+  border-bottom: 0;
+}
+.plugin-icon {
+  display: inline-flex;
+  color: var(--ui-text-secondary);
+}
+.plugin-title,
+.plugin-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.plugin-row .settings-hint {
+  margin: 0;
+}
+.plugin-row .plugin-can {
+  color: var(--ui-text-secondary);
+}
+.plugin-settings {
+  grid-column: 2 / -1;
+  gap: var(--ui-gap-3);
+}
+.plugin-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-4);
+}
+.plugin-setting-name {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plugin-setting .ui-field {
+  flex: 0 0 180px;
+}
+/* 侧栏里的插件面板：卡壳归应用，里面整张交给插件的页面 */
+.plugin-panel {
+  display: flex;
+  min-width: 0;
+}
+.plugin-panel-frame {
+  flex: 1 1 0;
+  min-width: 0;
+  height: clamp(48px, calc(var(--plugin-panel-h, 280) * 1px), 70vh);
+  border: 0;
+}
+body:is([data-plugin-shield='1'], [data-dock-resizing='1']) .plugin-panel-frame {
+  pointer-events: none;
+}
+.dock-card[data-solo-card='1'] .plugin-panel-frame {
+  height: 100%;
+}
+.plugin-panel-off {
+  margin: 0;
+  padding: var(--ui-gap-2) 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}

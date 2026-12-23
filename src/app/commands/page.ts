@@ -322,7 +322,7 @@ export function pageCommands(d: PageDeps): Pick<
       const state = d.kb.aliasState(title)
       if (state.kind === 'owned' && state.id !== p.id) {
         const holder = state.loaded ? d.kb.get(state.id) : undefined
-        if (holder) d.toast(t('ui.toast.nameTaken', { name: title, where: takenWhere(holder) }), 'warn')
+        if (holder) d.nameTaken(p.id, title, holder)
         else d.toast(t('ui.toast.aliasUnloaded'), 'warn')
         if (p.id === d.activeId()) d.refreshTitle()
         d.refreshList()

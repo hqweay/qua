@@ -44,6 +44,7 @@ import { createFolderAssetStore, type AssetStore } from './assets.ts'
 import {
   readAliasTargets as readAliasTargetsFor,
   readAssetBlockRefs as readAssetBlockRefsFor,
+  readMentions,
   readBlockRows,
   readBlockTreeRows,
   readCandidatePage,
@@ -498,6 +499,11 @@ export function readFtsMap(session: RepoSession, blockIds: readonly string[]): {
  */
 export function readAssetRefBlocks(session: RepoSession, hashes: readonly string[]): string[] {
   return readAssetBlockRefsFor(session.db, hashes)
+}
+
+/** 哪些活块里写着这个 id（合并页面时改指针用） */
+export function readMentionIds(session: RepoSession, targetId: string): string[] {
+  return readMentions(session.db, targetId)
 }
 
 /** 依赖方查询（全库口径；改名／清除的 FTS 重铺用） */

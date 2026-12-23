@@ -66,10 +66,14 @@ export interface OutlineFilterDeps {
   kb: MemoryKb
   /** 二级动作菜单（已选 chip 的「移到另一列／移除」）；中心筛选是就地面板，可安全叠菜单 */
   layers: Layers
-  /** 当前打开的对象（中心槽的 `activeId`） */
+  /** 漏斗此刻管的对象：聚焦那一屏打开的块 */
   activeId: () => string
-  /** 主编辑器（大纲）——只有它有行筛选接缝 */
+  /** 聚焦那一屏的编辑器 */
   editor: () => BlockEditor
+  /** 主屏的编辑器与它打开的对象：行筛选接缝按屏各装一份，不跟聚焦走 */
+  main: { editor: () => BlockEditor; activeId: () => string }
+  /** 把露着这个对象的每一屏重画一遍 */
+  repaint: (key: string) => void
   /** 中心此刻在放一张面（搜索／设置／派生面）？那几张面不归这个漏斗 */
   nonEditorShown: () => boolean
   /** 库的内容修订号：筛选判定走查询引擎，结果要跟着内容变 */
@@ -109,6 +113,8 @@ export interface OutlineFilterDeps {
 }
 
 export interface OutlineFilter {
+  /** 某个对象的行筛选（分屏副面板给自己的编辑器装） */
+  rowFilterOf: (key: string) => RowFilter | null
   /** 装好接缝（只做一次）：行筛选的 provider ＋ 按钮点击 */
   install: () => void
   /** 重画按钮与面板（导航之后、库变化之后） */
@@ -151,19 +157,20 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
    * 排除仍按块级大纲的语义「自己或任一祖先命中 ⇒ 连子树藏掉」；嵌套在组里的 `not`
    * 留在条件里，只按求值器命中，不升级成子树排除。
    */
-  let predCache: {
+  const predCache = new Map<string, {
     node: QueryNode
     rev: number
     loaded: number
     spec: RowFilter
-  } | null = null
-  const predicate = (): RowFilter | null => {
-    const node = activeNode()
+  }>()
+  const rowFilterOf = (key: string): RowFilter | null => {
+    const node = stateOf(key)
     if (!filterNodeActive(node)) return null
     const rev = deps.revision()
     const loaded = deps.loadEpoch()
-    if (predCache && predCache.node === node && predCache.rev === rev && predCache.loaded === loaded) return predCache.spec
-    const opts = { selfId: deps.activeId(), today: todayISO() }
+    const had = predCache.get(key)
+    if (had && had.node === node && had.rev === rev && had.loaded === loaded) return had.spec
+    const opts = { selfId: key, today: todayISO() }
     const parts = quickFilterParts(node)
     const include = parts.include
       ? new Set(deps.kb.query({ where: parts.include }, opts).map((h) => h.blockId))
@@ -183,7 +190,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       ? (block: Block): boolean => include.has(block.id) && passThroughRefTarget(block) !== null
       : undefined
     const spec: RowFilter = { verdict, ...(expandRoots ? { expandRoots } : {}) }
-    predCache = { node, rev, loaded, spec }
+    predCache.set(key, { node, rev, loaded, spec })
     return spec
   }
 
@@ -440,11 +447,12 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   }
 
   const api: OutlineFilter = {
+    rowFilterOf,
     install: () => {
       if (installed) return
       installed = true
       // 接缝只装一次：provider 现读「当前对象」那一格，换页自动换（不需要重装）
-      deps.editor().setRowFilter(predicate, false)
+      deps.main.editor().setRowFilter(() => rowFilterOf(deps.main.activeId()), false)
       deps.chrome().centerFilterEl.addEventListener('click', () => {
         if (!canFilter()) return
         if (open) closePanel()
@@ -470,7 +478,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       const key = deps.activeId()
       if (filterNodeActive(next)) filters.set(key, next)
       else filters.delete(key)
-      deps.editor().renderAll()
+      deps.repaint(key)
       paintButton()
       if (open) paintPanel()
       deps.filterChanged?.()
@@ -479,7 +487,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     clear: () => {
       const key = deps.activeId()
       if (!filters.delete(key)) return
-      deps.editor().renderAll()
+      deps.repaint(key)
       paintButton()
       if (open) paintPanel()
       deps.filterChanged?.()

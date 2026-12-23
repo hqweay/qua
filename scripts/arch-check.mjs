@@ -638,7 +638,8 @@ function commandDecls() {
    *
    * 判据：`var(--x)` 的每一处引用，都能对应到一个定义——
    *   · CSS 里的 `--x:`（token 段或组件自己的局部变量都算）；
-   *   · TS 字符串里的 `--x`（`setProperty('--x', …)` 那类运行时定义）。
+   *   · TS 里的 `setProperty('--x', …)`（运行时定义）。只在引号里提到不算——曾因此放过插件面板
+   *     名单里一个不存在的 `--ui-font`，面板字体一直没生效。
    * 两边都对不上 ⇒ 这条引用是悬空的。
    *
    * ⚠️ 必须先剥注释再判（与 `[28]` 同一条教训）：说明文字里提到变量名是**讲解**，
@@ -647,15 +648,21 @@ function commandDecls() {
   const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 
   const defined = new Set()
+  /** 引号里提到的 `--ui-*`：[文件, 名字] */
+  const listed = []
   for (const f of cssFiles) {
     const src = stripComments(readFileSync(f, 'utf8'))
     for (const m of src.matchAll(/(--[a-zA-Z][\w-]*)\s*:/g)) defined.add(m[1])
   }
   for (const f of srcFiles) {
     const src = stripComments(tsFile(f).src)
-    // `setProperty('--x', …)` / 内联 `style="--x: …"` / cssText —— 引号或冒号两种写法都收
-    for (const m of src.matchAll(/['"`]--[a-zA-Z][\w-]*['"`]/g)) defined.add(m[0].slice(1, -1))
+    // 内联 `style="--x: …"` / cssText
     for (const m of src.matchAll(/(--[a-zA-Z][\w-]*)\s*:/g)) defined.add(m[1])
+    // `setProperty('--x', …)`，或先存进常量再 `setProperty(常量, …)`
+    for (const m of src.matchAll(/(?:setProperty|\w*CssVar)\(\s*['"`](--[a-zA-Z][\w-]*)['"`]/g)) defined.add(m[1])
+    for (const m of src.matchAll(/(\w+)\s*=\s*['"`](--[a-zA-Z][\w-]*)['"`]/g)) if (new RegExp(`setProperty\\(\\s*${m[1]}\\b`).test(src)) defined.add(m[2])
+    // 其余的引号写法只是「提到名字」：名单、白名单、校验表。提到不等于定义，自己也要对得上
+    for (const m of src.matchAll(/['"`](--ui-[a-z0-9]+(?:-[a-z0-9]+)*)['"`]/g)) listed.push([f, m[1]])
   }
 
   const hits = []
@@ -672,10 +679,12 @@ function commandDecls() {
     }
   }
 
+  for (const [f, name] of listed) if (!defined.has(name)) hits.push(`${rel(f)}  名单里的 ${name} 不存在`)
+
   add({
     id: 30,
     title: '被引用的 `var(--…)` 必须有定义（悬空引用＝声明静默失效）',
-    method: '①CSS 与 TS 里收集定义（`--x:` 与引号包裹的 `--x`）；②收集 `var(--x` 引用；③引用 ∩ ¬定义 ＝命中',
+    method: '①收集定义（`--x:` 与 `setProperty`）；②收集 `var(--x` 引用与引号里点名的 `--ui-*`；③（引用 ∪ 点名）∩ ¬定义 ＝命中',
     scope: `src/**/*.css ＋ src/**/*.ts（共 ${cssFiles.length + srcFiles.length} 个文件）`,
     whitelist: '定义可以是 CSS 局部变量或 TS 的运行时 `setProperty`；两处都没有才算悬空',
     hits: hits.length,
@@ -1806,7 +1815,7 @@ function commandDecls() {
   const MODEL = join(ROOT, 'src/core/model/model.ts')
   const REGISTRY = join(ROOT, 'src/core/props/system-props.ts')
   const EXPECTED = new Set([
-    '_type', '_lang', '_callout', '_calloutTypes', '_code', '_math', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
+    '_type', '_lang', '_callout', '_calloutTypes', '_code', '_math', '_video', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
     '_embed', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_refDisplayFollow', '_refDisplayInherit', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
     '_style', '_start', '_docMode', '_dye', '_cover',

@@ -13,10 +13,12 @@
  *   CDC(avg 16KiB) 去重 **99.63%**。
  * 资产同步的全部意义就在这个差里。
  *
- * ## 参数（数字来自上面的实测）
+ * ## 参数
  *
- * `avg 16KiB`（min 4K / max 64K）。avg 小 ⇒ 去重率高但对象多（8MiB ≈ 465 个对象）；
- * avg 大 ⇒ 对象少但去重差。16K 是实测的甜点。
+ * `avg 1MiB`（min 256K / max 4M）。每块是一次请求，慢的是请求数不是字节数：20MiB 的文件
+ * 按 16K 切要 1049 次请求，按 1M 切只要 15 次，而 WebDAV 服务多半按请求数限流。
+ * 代价是「改一处」要重传约 1MiB；附件大多是图片、视频、PDF，很少改，换来的划算。
+ * 256K 以下的文件整份一块。旧文件的清单里记着自己的块名，换参数不影响读。
  *
  * ## 为什么自己实现，不用 npm 的 `fastcdc`
  *
@@ -40,8 +42,8 @@ export interface CdcParams {
   maxSize: number
 }
 
-/** 默认参数：avg 16KiB（min 4K / max 64K），数字见文件头的实测 */
-export const DEFAULT_CDC: CdcParams = { minSize: 4 * 1024, avgSize: 16 * 1024, maxSize: 64 * 1024 }
+/** 默认参数，取值见文件头 */
+export const DEFAULT_CDC: CdcParams = { minSize: 256 * 1024, avgSize: 1024 * 1024, maxSize: 4 * 1024 * 1024 }
 
 /**
  * **滚动哈希：乘法混洗（FNV 式）。**
@@ -210,7 +212,9 @@ export class CdcCutter {
   readonly #maskHi: number
   #hi = 0
   #lo = 0
-  #cur: number[] = []
+  /** 当前块的字节（按需翻倍，不超过 `maxSize`） */
+  #buf = new Uint8Array(64 * 1024)
+  #len = 0
 
   constructor(params: CdcParams = DEFAULT_CDC) {
     this.#params = params
@@ -225,37 +229,45 @@ export class CdcCutter {
     const out: Uint8Array[] = []
     for (let i = 0; i < data.length; i++) {
       const b = data[i]!
+      if (this.#len === this.#buf.length) {
+        const grown = new Uint8Array(Math.min(maxSize, this.#buf.length * 2))
+        grown.set(this.#buf)
+        this.#buf = grown
+      }
+      this.#buf[this.#len++] = b
+      const len = this.#len
+      /**
+       * 窗口只看最后 W 个字节，而不足 `minSize` 时根本不判切点 ⇒ 那一段不用算哈希，
+       * 从 `minSize - W` 起步得到的值与一路算过来逐位相同。
+       */
+      const from = minSize - CDC_WINDOW
+      if (len <= from) continue
       const r1 = rotl64(this.#hi, this.#lo, 1)
       this.#hi = (r1[0] ^ BYTE_HI[b]!) >>> 0
       this.#lo = (r1[1] ^ BYTE_LO[b]!) >>> 0
-      this.#cur.push(b)
-      const len = this.#cur.length
-      // 窗口只在块内积累（与 cutPoints 同一条）：滑出字节取当前块内倒数第 W+1 个
-      if (len > CDC_WINDOW) {
-        const o = this.#cur[len - 1 - CDC_WINDOW]!
+      if (len > Math.max(0, from) + CDC_WINDOW) {
+        const o = this.#buf[len - 1 - CDC_WINDOW]!
         const r2 = rotl64(BYTE_HI[o]!, BYTE_LO[o]!, CDC_WINDOW)
         this.#hi = (this.#hi ^ r2[0]) >>> 0
         this.#lo = (this.#lo ^ r2[1]) >>> 0
       }
       if (len < minSize) continue
-      if (((this.#hi & this.#maskHi) === 0 && (this.#lo & this.#maskLo) === 0) || len >= maxSize) {
-        out.push(Uint8Array.from(this.#cur))
-        this.#cur = []
-        this.#hi = 0
-        this.#lo = 0
-      }
+      if (((this.#hi & this.#maskHi) === 0 && (this.#lo & this.#maskLo) === 0) || len >= maxSize) out.push(this.#take())
     }
     return out
   }
 
   /** 收尾：不足 minSize 的尾巴单独成块（与 cutPoints 的尾巴规则同源）；已无残余 ⇒ null */
   flush(): Uint8Array | null {
-    if (this.#cur.length === 0) return null
-    const tail = Uint8Array.from(this.#cur)
-    this.#cur = []
+    return this.#len === 0 ? null : this.#take()
+  }
+
+  #take(): Uint8Array {
+    const block = this.#buf.slice(0, this.#len)
+    this.#len = 0
     this.#hi = 0
     this.#lo = 0
-    return tail
+    return block
   }
 }
 

@@ -121,11 +121,67 @@ export function themeCssIssues(css: string): ThemeIssue[] {
   return issues
 }
 
-/** JS/主题沙箱里允许写的 token：只允许语义层 `--ui-*`（基础色 `--c-*` 是私有的） */
-export const THEME_TOKEN_RE = /^--ui-[a-z0-9][a-z0-9-]*$/
+/**
+ * 主题 CSS 里**拖慢整个软件的写法**（实测 44 行正文、桌面版）：
+ *   · `var-animation`：`@keyframes` 里改 `--ui-*`。变量向下继承，每一帧都让整页重算样式，
+ *     主线程占满、打字慢四倍、滚动帧数掉到三分之一 ⇒ 加载时直接摘掉（`tameThemeCss`）；
+ *   · `endless-animation`：不停播的动画，静置也占一成多；
+ *   · `blur`：毛玻璃／模糊，每次重画的代价翻倍。
+ * 后两种不改写，只如实告诉用户。
+ */
+export type ThemeCssCost = 'var-animation' | 'endless-animation' | 'blur'
+
+/** 从 `{` 起找到配对的 `}`（跳过注释与字符串）；不配平返回串尾 */
+function blockEnd(src: string, open: number): number {
+  let depth = 0
+  let i = open
+  while (i < src.length) {
+    const ch = src[i]!
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2)
+      if (end < 0) return src.length
+      i = end + 2
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      i++
+      while (i < src.length && src[i] !== ch) i += src[i] === '\\' ? 2 : 1
+    } else if (ch === '{') depth++
+    else if (ch === '}' && --depth === 0) return i + 1
+    i++
+  }
+  return src.length
+}
+
+const KEYFRAMES_RE = /@(?:-webkit-)?keyframes\b[^{]*\{/gi
+const VAR_DECL_RE = /(?<=[{;\s])--[\w-]+\s*:[^;}]*;?/g
+
+/** 摘掉动画里对自定义变量的改写，其余原样；没有这种写法时返回同一个串 */
+export function tameThemeCss(css: string): string {
+  let out = ''
+  let at = 0
+  for (const m of css.matchAll(KEYFRAMES_RE)) {
+    if (m.index < at) continue
+    const open = m.index + m[0].length - 1
+    const end = blockEnd(css, open)
+    out += css.slice(at, open) + css.slice(open, end).replace(VAR_DECL_RE, '')
+    at = end
+  }
+  return at === 0 ? css : out + css.slice(at)
+}
+
+export function themeCssCosts(css: string): ThemeCssCost[] {
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const out: ThemeCssCost[] = []
+  if (tameThemeCss(src) !== src) out.push('var-animation')
+  if (/\banimation(?:-iteration-count)?\s*:[^;}]*\binfinite\b/i.test(src)) out.push('endless-animation')
+  if (/\b(?:backdrop-)?filter\s*:[^;}]*\bblur\s*\(/i.test(src)) out.push('blur')
+  return out
+}
+
 export const THEME_TOKEN_VALUE_MAX = 240
 
-/** token 值的一格校验：不允许能闭合声明块/样式标签的字符，也不允许外链资源 */
+/** 要写进行内样式的一个变量值：不允许能闭合声明块/样式标签的字符，也不允许外链资源 */
 export function themeTokenValueOk(value: unknown): value is string {
   if (typeof value !== 'string') return false
   if (value.length === 0 || value.length > THEME_TOKEN_VALUE_MAX) return false
@@ -134,16 +190,4 @@ export function themeTokenValueOk(value: unknown): value is string {
   if (/\burl\s*\(/i.test(value) || /@import\b/i.test(value)) return false
   if (/\bexpression\s*\(/i.test(value) || /javascript\s*:/i.test(value)) return false
   return true
-}
-
-/** 一组 token 覆盖的校验：返回第一条不合格（给协议层报错）或 `null` */
-export function invalidThemeTokens(tokens: unknown): string | null {
-  if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) return 'tokens shape'
-  const entries = Object.entries(tokens as Record<string, unknown>)
-  if (entries.length > 128) return 'too many tokens'
-  for (const [name, value] of entries) {
-    if (!THEME_TOKEN_RE.test(name)) return `token name ${name}`
-    if (!themeTokenValueOk(value)) return `token value ${name}`
-  }
-  return null
 }

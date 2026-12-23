@@ -1128,6 +1128,8 @@ function showMenu(req: MenuRequest): void {
     const ctx = menuCtxOf(req)
     const surface = req.target?.surface
     const omitted = new Set(req.omitCommands ?? [])
+    const withAutomations = (r: Row): Row =>
+      r.command === 'core.automation/menu' ? { ...r, children: automationRows(req.target?.blockId) } : r
     const bound = rowsFromBindings(
       resolveBindings('menu', ctx, { prefix: req.prefix }).filter(
         // 子菜单行没有 command，只有 submenu——省略一个入口按「命令或子菜单」两者的 id 判
@@ -1154,10 +1156,9 @@ function showMenu(req: MenuRequest): void {
        * 渲染层就当它和其它 `submenu` 前缀一样——悬停即开、Esc 退一层。
        * 名单是按块现算的（每个块能跑的规则不一样），所以走动态 `children`
        * 而不是静态前缀；两者在渲染层是同一条路（见 `Layers.childrenOf`）。
+       * 这一行住在哪一层由绑定表定，所以每一层取行时都过这一道。
        */
-      .map((r) =>
-        r.command === 'core.automation/menu' ? { ...r, children: automationRows(req.target?.blockId) } : r,
-      )
+      .map(withAutomations)
     /**
      * 带 `group` 的 extraRows 归到**同组的末尾**；绑定表里还没有的这个组按组号插到
      * 正确位置（露面行的 `block/3-appearance` 不再掉到菜单最底）；无 `group` 的仍
@@ -1220,11 +1221,12 @@ function showMenu(req: MenuRequest): void {
               targetBlock.id,
             )
           : undefined
-        return markCurrentShapeRows(
-          rowsFromBindings(sub, keyHints()).map((r) => stampTarget({ ...r, hint: r.hint ?? '' }, req.target)),
+        const shaped = markCurrentShapeRows(
+          rowsFromBindings(sub, keyHints()).map((r) => withAutomations(stampTarget({ ...r, hint: r.hint ?? '' }, req.target))),
           targetBlock,
           headingLevel,
         )
+        return markDocModeRows(shaped, targetBlock)
       },
       onPick: (row) => {
         req.before?.()

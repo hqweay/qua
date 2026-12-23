@@ -5,7 +5,7 @@
  * `light-dark()` 决定，JS 这边一行切类都不做。
  */
 import { darkQuery, resolveTheme } from '../../core/infra/theme.ts'
-import { t, type MsgId } from '../../core/infra/msg.ts'
+import { t } from '../../core/infra/msg.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { syncWhen, type SyncIndicatorState } from '../../core/sync/sync-status.ts'
 import type { MenuOpts, Row } from '../../ui/overlay/layers.ts'
@@ -17,7 +17,7 @@ import { createBadge, type BadgeSnapshot } from '../../ui/chrome/badge.ts'
 import { createChrome } from '../../ui/chrome/chrome.ts'
 import { applyDockVisibility, applyDockWidth } from '../../ui/dock/dock.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
-import type { ThemeAppearance } from './themes.ts'
+import type { ThemeAppearance } from '../../core/theme/api.ts'
 
 export type ChromeDeps = {
   prefs: () => Prefs
@@ -68,7 +68,7 @@ export interface SyncChromeFacts {
   /** 上次同步失败的原因；`null` ＝ 没有失败 */
   failure: string | null
   /** 未就绪时「下一步做什么」（字典键）；就绪为 null */
-  hint: MsgId | null
+  hint: string | null
 }
 
 export function setupChrome(deps: ChromeDeps) {
@@ -103,20 +103,27 @@ export function setupChrome(deps: ChromeDeps) {
     const appearance = deps.themeAppearance()
     const themeChanged = document.body.dataset.theme !== theme
     const writeTheme = (): void => {
-      document.body.dataset.theme = theme
-      document.body.dataset.themeMode = theme
-      document.body.dataset.themePreset = appearance.themeId
-      document.body.dataset.themeResolved = appearance.variant
+      // 值没变就不写：同值写入照样惊动监听者（桌面壳据此重读一次整页颜色）
+      const next = { theme, themeMode: theme, themePreset: appearance.themeId, themeResolved: appearance.variant }
+      for (const [k, v] of Object.entries(next)) if (document.body.dataset[k] !== v) document.body.dataset[k] = v
       deps.applyThemeAppearance(appearance)
     }
     // 换肤走 View Transitions 交叉溶解：整屏瞬间换色读作闪烁；老环境与
     // 减动效偏好都自动降级成直接写属性（这正是默认路径，不写兼容分支）。
     if (themeChanged && booted && typeof document.startViewTransition === 'function'
       && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      document.startViewTransition(writeTheme)
+      // 连着切两次时前一次溶解会被跳过并拒绝：颜色已经写上了，不是错误
+      const vt = document.startViewTransition(writeTheme)
+      vt.ready.catch(() => {})
+      vt.finished.catch(() => {})
     } else {
       writeTheme()
     }
+    applyDocks()
+  }
+
+  /** 两侧槽的开合与宽度（窗口缩放只需要这一半，主题与视口宽度无关） */
+  function applyDocks(): void {
     applyDockVisibility({ left: deps.axisSlotOpen('left'), right: deps.axisSlotOpen('right') })
     const appEl = deps.$('app')
     applyDockWidth(appEl, 'left', prefs().dock.left.width, deps.axisSlotOpen('left'))
@@ -161,7 +168,7 @@ export function setupChrome(deps: ChromeDeps) {
   }
 
   // 视口跨过压缩区（839/840）时，inline 宽度要跟着交回 CSS / 重新写回
-  window.addEventListener('resize', () => applyChrome())
+  window.addEventListener('resize', () => applyDocks())
 
   /* ------------------------------------------------------------ 贯通顶栏 */
 
@@ -280,7 +287,7 @@ export function setupChrome(deps: ChromeDeps) {
     if (facts.failure) {
       rows.push({ id: 'failure', label: t('ui.sync.failed', { reason: facts.failure }), disabled: true })
     }
-    if (facts.hint) rows.push({ id: 'hint', label: t(facts.hint), disabled: true })
+    if (facts.hint) rows.push({ id: 'hint', label: facts.hint, disabled: true })
     rows.push({ id: 'sync', label: t('ui.sync.syncNow'), disabled: !facts.state.canSync })
     rows.push({ id: 'settings', label: t('ui.sync.popover.settings') })
     deps.openMenu({

@@ -326,9 +326,15 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
       return ok(rowsFor(ids))
     },
 
-    /** 同步读面：web 单库没有「父在库里不存在」这回事，与 `blocks` 同形 */
+    /**
+     * 同步读面：比 `blocks` 多一列 `sync_parent`（内存里没有「父不存在」，就是父本身）。
+     *
+     * ⚠️ 桌面版也会走到这里：新建的库在重启之前读的就是内存。漏了这一列，第一次同步
+     * 会把整棵树压平传上去。
+     */
     async syncBlocks(ids): Promise<LibraryReadResult<Rows>> {
-      return ok(rowsFor(ids))
+      const rows = rowsFor(ids)
+      return ok({ ...rows, blocks: rows.blocks.map((r) => ({ ...r, sync_parent: r.parent ?? null })) })
     },
 
     /** 同步读面：整库结构序（DFS 即父先于子） */

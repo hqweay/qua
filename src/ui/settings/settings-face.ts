@@ -22,9 +22,11 @@ import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
-import { themeIssueText } from '../../core/infra/theme.ts'
-import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
-import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
+import type { ThemeApi } from '../../core/theme/api.ts'
+import { PluginPage } from './plugin-page.ts'
+import { settingRow } from './setting-row.ts'
+import { ThemePage, type ThemePageDeps } from './theme-page.ts'
+import type { PluginAdminApi } from '../../core/plugin/api.ts'
 import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
 import type { LanAccessInfo } from '../../core/kernel/lan.ts'
 
@@ -74,6 +76,7 @@ interface SettingsPrefs {
   updatesAuto: boolean
   /** 老板键（设备态，canonical 键形） */
   bossKey: string
+  quickNoteKey: string
 }
 
 /** 「关于」页要的更新事实（与主进程 updater 的快照同形；面只读） */
@@ -151,6 +154,8 @@ export interface SettingsFaceDeps {
   followLibraryTheme?: (variant: 'light' | 'dark') => void
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
+  /** 确认框（卸载主题等不可撤销的动作） */
+  confirm?: ThemePageDeps['confirm']
   /** 命令面（主题直选走既有命令） */
   invoke: (name: string, args: Record<string, unknown>) => void
   /** 打开快捷键区前重建动作表（自动化可能新建/改名/删掉）；装配层给 */
@@ -167,16 +172,23 @@ export interface SettingsFaceDeps {
   patchBossKey?: (key: string) => Promise<boolean>
   /** 当前老板键注册失败？（主进程回执状态；设置面标出未生效） */
   bossKeyRegisterFailed?: () => boolean
+  /** 便签呼出键：口径与老板键相同；缺席＝这个宿主没有便签小窗 */
+  patchQuickNoteKey?: (key: string) => Promise<boolean>
+  quickNoteRegisterFailed?: () => boolean
   /** 造一份同步配置面板（装配层给；没有就不画同步节） */
   createSyncPanel?: () => SettingsSyncPanel
   /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
   createAiPanel?: () => SettingsAiPanel
   /** 主题插件（装配层给：插件注册/启停/卸载/载入、JS 运行态；面不碰宿主机/存储/Worker） */
-  themePlugins?: ThemePluginApi
+  themes?: ThemeApi
+  /** 插件管理（桌面版才有；缺席就不显示这一页） */
+  plugins?: PluginAdminApi
 }
 
 const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
+  { tab: 'theme', label: 'ui.settings.tab.theme', icon: 'palette', group: 0 },
+  { tab: 'plugins', label: 'ui.settings.tab.plugins', icon: 'puzzle', group: 0 },
   { tab: 'calendar', label: 'ui.settings.tab.calendar', icon: 'calendar', group: 0 },
   { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
   { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 0 },
@@ -189,12 +201,6 @@ const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group
 const REPO_URL = 'https://github.com/hqweay/qua'
 const RELEASES_URL = `${REPO_URL}/releases`
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`
-
-const THEME_MODES: readonly { mode: 'system' | 'light' | 'dark'; label: MsgId }[] = [
-  { mode: 'system', label: 'ui.theme.mode.system' },
-  { mode: 'light', label: 'ui.theme.mode.light' },
-  { mode: 'dark', label: 'ui.theme.mode.dark' },
-]
 
 /** 一周起始三档（标签走字典：`ui.settings.calendarWeekStart.*`） */
 const CALENDAR_WEEK_STARTS: readonly { value: CalendarWeekStart; label: MsgId }[] = [
@@ -209,13 +215,31 @@ const DENSITIES: readonly { density: 'summary' | 'list'; label: MsgId }[] = [
   { density: 'list', label: 'ui.props.density.list' },
 ]
 
+type GlobalKeyId = 'boss' | 'note'
+
+/** 一颗系统级快捷键：两颗共用同一行界面与同一套录键 */
+interface GlobalKeySpec {
+  id: GlobalKeyId
+  label: MsgId
+  hint: MsgId
+  current: string
+  fallback: string
+  /** 说明里给的那枚 */
+  suggest: string
+  patch: (key: string) => Promise<boolean>
+  failed: boolean
+}
+
 export class SettingsFace {
+  /** 这台宿主有的页：网页版没有插件 */
+  private readonly tabs: typeof TABS
   readonly root: HTMLElement
   private readonly deps: SettingsFaceDeps
   /** 正在捕获新键的行（同一时刻至多一行）；Esc 或失焦取消 */
   private capturingId: string | null = null
   /** 老板键的捕获/冲突确认（与命令键位分开：它的合法性判据与冲突口径不同） */
-  private capturingBoss = false
+  /** 正在录哪一颗全局键 */
+  private capturingBoss: GlobalKeyId | null = null
   private confirmBossConflict: string | null = null
   /** 快捷键页检索词：活在这一台面内（面关即弃），切页回来还在 */
   private keysQuery = ''
@@ -252,16 +276,13 @@ export class SettingsFace {
   private aboutNotesEl: HTMLElement | null = null
   /** 「查看更新说明」带过来的意图：说明一到就展开一次（随后清掉） */
   private wantNotesOpen = false
-  /** 最近一次载入/卸载失败的错误（就地显示；成功后清空） */
-  private themePluginErrors: ThemeIssue[] = []
-  private themePluginsUnsub: (() => void) | null = null
-  /** 上一次渲染时控制器是否仍在加载（初次扫描完成要补画下拉选项） */
-  private themePluginsWasLoading = false
-  /** 插件列表签名：只在不相关运行态变化（如 JS ready/error）时避免重建插件列表 */
-  private themePluginsSig = ''
+  /** 主题页：编辑器草稿与订阅只在这一页活着 */
+  private themePage: ThemePage | null = null
+  private pluginPage: PluginPage | null = null
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
+    this.tabs = TABS.filter((x) => x.tab !== 'plugins' || deps.plugins !== undefined)
     this.root = document.createElement('div')
     this.root.className = 'settings-face'
     const shell = document.createElement('div')
@@ -286,7 +307,6 @@ export class SettingsFace {
     shell.append(nav, this.bodyEl)
     this.root.append(shell)
     this.renderTabs()
-    this.themePluginsUnsub = deps.themePlugins?.subscribe(() => this.onThemePluginsChange()) ?? null
   }
 
   mount(host: HTMLElement): void {
@@ -305,7 +325,7 @@ export class SettingsFace {
   ): void {
     this.leavePanels(tab)
     this.activeTab = tab
-    this.capturingBoss = false
+    this.capturingBoss = null
     this.confirmBossConflict = null
     this.wantNotesOpen = opts?.expandNotes === true
     // 深链意图（自动化卡键位格）：查询词预填、目标行高亮；焦点落在检索框，落页即可直接搜/改词
@@ -324,12 +344,12 @@ export class SettingsFace {
     this.capturingId = null
     this.confirmConflict = null
     this.keysFocusPending = false
-    this.capturingBoss = false
+    this.capturingBoss = null
     this.confirmBossConflict = null
-    this.themePluginsUnsub?.()
-    this.themePluginsUnsub = null
-    this.themePluginErrors = []
-    this.themePluginsSig = ''
+    this.themePage?.dispose()
+    this.themePage = null
+    this.pluginPage?.dispose()
+    this.pluginPage = null
     this.syncPanel?.dispose()
     this.syncPanel = null
     this.aiPanel?.dispose()
@@ -356,7 +376,7 @@ export class SettingsFace {
       this.tabsEl.replaceChildren()
       let groupEl: HTMLElement | null = null
       let currentGroup: number | null = null
-      for (const def of TABS) {
+      for (const def of this.tabs) {
         if (currentGroup !== def.group) {
           if (groupEl) {
             const sep = document.createElement('div')
@@ -398,13 +418,13 @@ export class SettingsFace {
       b.setAttribute('aria-selected', String(on))
       b.tabIndex = on ? 0 : -1
     }
-    const active = TABS.find((def) => def.tab === this.activeTab)
+    const active = this.tabs.find((def) => def.tab === this.activeTab)
     if (active) this.bodyEl.setAttribute('aria-label', t(active.label))
   }
 
   private onTabsKeydown(e: KeyboardEvent): void {
     if (e.altKey || e.ctrlKey || e.metaKey) return
-    const order = TABS.map((def) => def.tab)
+    const order = this.tabs.map((def) => def.tab)
     const current = order.indexOf(this.activeTab)
     let next = -1
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (current + 1) % order.length
@@ -422,7 +442,7 @@ export class SettingsFace {
     if (tab === this.activeTab) return
     this.leavePanels(tab)
     this.activeTab = tab
-    this.capturingBoss = false
+    this.capturingBoss = null
     this.confirmBossConflict = null
     // 只换身体：导航按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
@@ -435,6 +455,14 @@ export class SettingsFace {
    * AI 页正在填的密钥，都不跟着页带走。
    */
   private leavePanels(next: SettingsSection): void {
+    if (next !== 'theme') {
+      this.themePage?.dispose()
+      this.themePage = null
+    }
+    if (next !== 'plugins') {
+      this.pluginPage?.dispose()
+      this.pluginPage = null
+    }
     if (this.activeTab === 'sync' && next !== 'sync') {
       this.syncPanel?.dispose()
       this.syncPanel = null
@@ -479,7 +507,21 @@ export class SettingsFace {
     switch (this.activeTab) {
       case 'interface':
         page.append(this.pageHead('ui.settings.tab.interface'), this.sectionInterface())
-        if (this.deps.themePlugins) page.append(this.sectionThemePlugins())
+        break
+      case 'theme':
+        page.classList.add('settings-page--wide')
+        page.append(this.pageHead('ui.settings.tab.theme'))
+        if (this.deps.themes) {
+          this.themePage ??= new ThemePage({ ...this.deps, api: this.deps.themes })
+          page.append(this.themePage.root)
+        }
+        break
+      case 'plugins':
+        page.append(this.pageHead('ui.settings.tab.plugins'))
+        if (this.deps.plugins) {
+          this.pluginPage ??= new PluginPage({ ...this.deps, api: this.deps.plugins })
+          page.append(this.pluginPage.root)
+        }
         break
       case 'calendar':
         page.append(this.pageHead('ui.settings.tab.calendar'), this.sectionCalendar())
@@ -733,14 +775,14 @@ export class SettingsFace {
     codeInput.readOnly = true
     codeInput.spellcheck = false
     codeInput.dataset.lanCode = ''
-    const urlRow = this.settingRow('ui.settings.lan.url', urlInput, { settings: 'lan-url', modifier: 'settings-row--field' })
-    const codeRow = this.settingRow('ui.settings.lan.code', codeInput, { settings: 'lan-code', modifier: 'settings-row--field' })
+    const urlRow = settingRow('ui.settings.lan.url', urlInput, { settings: 'lan-url', modifier: 'settings-row--field' })
+    const codeRow = settingRow('ui.settings.lan.code', codeInput, { settings: 'lan-code', modifier: 'settings-row--field' })
     urlRow.hidden = true
     codeRow.hidden = true
 
     sec.append(
       hint,
-      this.settingRow('ui.settings.lan.toggle', toggle.label, {
+      settingRow('ui.settings.lan.toggle', toggle.label, {
         desc: 'ui.settings.lan.toggleHint',
         settings: 'lan-toggle',
         modifier: 'settings-row--toggle',
@@ -801,8 +843,6 @@ export class SettingsFace {
     const sec = document.createElement('section')
     sec.className = 'settings-rows'
     sec.dataset.settings = 'interface'
-    sec.append(this.rowTheme())
-    if (this.deps.themePlugins) sec.append(this.rowThemeSlot('light'), this.rowThemeSlot('dark'))
     sec.append(
       this.rowLanguage(),
       this.rowJournalDate(),
@@ -843,7 +883,7 @@ export class SettingsFace {
       control.append(b)
     }
     sec.append(
-      this.settingRow('ui.settings.calendarWeekStart', control, {
+      settingRow('ui.settings.calendarWeekStart', control, {
         desc: 'ui.settings.calendarWeekStartHint',
         settings: 'calendar-week-start',
       }),
@@ -856,7 +896,7 @@ export class SettingsFace {
       (on) => this.deps.patchCalendarDisplay({ weekNumbers: on ? 'auto' : 'off' }),
     )
     sec.append(
-      this.settingRow('ui.settings.calendarWeekNumbers', weekNumbers.label, {
+      settingRow('ui.settings.calendarWeekNumbers', weekNumbers.label, {
         desc: 'ui.settings.calendarWeekNumbersHint',
         settings: 'calendar-week-numbers',
         modifier: 'settings-row--toggle',
@@ -878,12 +918,12 @@ export class SettingsFace {
         (on) => this.deps.patchCalendarDisplay({ festivals: on }),
       )
       sec.append(
-        this.settingRow('ui.settings.calendarLunar', lunar.label, {
+        settingRow('ui.settings.calendarLunar', lunar.label, {
           desc: 'ui.settings.calendarLunarHint',
           settings: 'calendar-lunar',
           modifier: 'settings-row--toggle',
         }),
-        this.settingRow('ui.settings.calendarFestivals', festivals.label, {
+        settingRow('ui.settings.calendarFestivals', festivals.label, {
           desc: 'ui.settings.calendarFestivalsHint',
           settings: 'calendar-festivals',
           modifier: 'settings-row--toggle',
@@ -894,506 +934,6 @@ export class SettingsFace {
   }
 
   /** 普通设置行：左名+说明，右控件；行间由 CSS 的极淡分隔线分开，不套卡片 */
-  private settingRow(
-    name: MsgId,
-    control: HTMLElement,
-    opts?: { desc?: MsgId; settings?: string; modifier?: string },
-  ): HTMLElement {
-    const row = document.createElement('div')
-    row.className = opts?.modifier ? `settings-row ${opts.modifier}` : 'settings-row'
-    if (opts?.settings) row.dataset.settings = opts.settings
-    const main = document.createElement('div')
-    main.className = 'settings-row-main'
-    const title = document.createElement('h2')
-    title.className = 'settings-row-name'
-    title.textContent = t(name)
-    main.append(title)
-    if (opts?.desc) {
-      const desc = document.createElement('p')
-      desc.className = 'settings-hint'
-      desc.textContent = t(opts.desc)
-      main.append(desc)
-    }
-    const ctrl = document.createElement('div')
-    ctrl.className = 'settings-row-control'
-    ctrl.append(control)
-    row.append(main, ctrl)
-    return row
-  }
-
-  private rowTheme(): HTMLElement {
-    const control = document.createElement('div')
-    control.className = 'settings-theme'
-    const current = this.deps.prefs().theme
-    for (const m of THEME_MODES) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.settingsTheme = m.mode
-      b.textContent = t(m.label)
-      if (current === m.mode) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.invoke('core.view/set-theme', { mode: m.mode })
-        this.render()
-      })
-      control.append(b)
-    }
-    return this.settingRow('ui.settings.appearance', control, {
-      desc: 'ui.settings.themeModeHint',
-      settings: 'theme',
-    })
-  }
-
-  /** 亮 / 暗槽主题按钮列表：内置预设与已启用的主题插件都注册成一枚按钮，点一下即切换。 */
-  private rowThemeSlot(variant: ThemeVariant): HTMLElement {
-    const api = this.deps.themePlugins!
-    const snap = api.snapshot()
-    const options = variant === 'light' ? snap.lightOptions : snap.darkOptions
-    const current = variant === 'light' ? snap.lightTheme : snap.darkTheme
-    const control = document.createElement('div')
-    control.className = 'settings-theme settings-theme-options'
-    control.dataset.settingsThemeSlotButtons = variant
-    control.setAttribute('role', 'group')
-    control.setAttribute('aria-label', t(variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark'))
-    for (const opt of options) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.themeOption = opt.id
-      b.dataset.source = opt.source
-      b.textContent = opt.name
-      const active = opt.id === current
-      b.setAttribute('aria-pressed', String(active))
-      if (active) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.invoke('core.view/set-theme-preset', { variant, themeId: opt.id })
-        this.render()
-      })
-      control.append(b)
-    }
-    const actions = document.createElement('div')
-    actions.className = 'settings-theme-actions'
-    const setDefault = document.createElement('button')
-    setDefault.type = 'button'
-    setDefault.className = 'ui-btn'
-    setDefault.dataset.themeLibraryDefault = variant
-    setDefault.textContent = t('ui.settings.themeSetLibraryDefault')
-    setDefault.addEventListener('click', () => {
-      this.deps.setLibraryThemeDefault?.(variant, current)
-      this.render()
-    })
-    actions.append(setDefault)
-    if (snap.themeCustomized[variant]) {
-      const follow = document.createElement('button')
-      follow.type = 'button'
-      follow.className = 'ui-btn'
-      follow.dataset.themeFollowLibrary = variant
-      follow.textContent = t('ui.settings.themeFollowLibrary')
-      follow.addEventListener('click', () => {
-        this.deps.followLibraryTheme?.(variant)
-        this.render()
-      })
-      actions.append(follow)
-    }
-    control.append(actions)
-    const row = this.settingRow(
-      variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark',
-      control,
-      {
-        desc: variant === 'light' ? 'ui.settings.themeLightHint' : 'ui.settings.themeDarkHint',
-        settings: variant === 'light' ? 'theme-light' : 'theme-dark',
-        modifier: 'settings-row--theme',
-      },
-    )
-    if (snap.active.fallback && snap.active.variant === variant) {
-      const main = row.querySelector('.settings-row-main')
-      if (main) main.append(this.themeBadgeLine(t(`ui.theme.runtime.fallback.${snap.active.fallback}`)))
-    }
-    return row
-  }
-
-  /* ---------------------------------------------------------- 主题插件 */
-
-  private themeBadgeLine(text: string): HTMLElement {
-    const p = document.createElement('p')
-    p.className = 'settings-hint'
-    p.dataset.bad = '1'
-    p.textContent = text
-    return p
-  }
-
-  private themeRuntimeLines(snap: ThemePluginSnapshot): { text: string; bad: boolean }[] {
-    const lines: { text: string; bad: boolean }[] = []
-    const a = snap.active
-    if (a.fallback) lines.push({ text: t(`ui.theme.runtime.fallback.${a.fallback}` as MsgId), bad: true })
-    if (a.cssError) {
-      lines.push({ text: t('ui.theme.runtime.cssError', { reason: themeIssueText(a.cssError) }), bad: true })
-    }
-    if (a.jsStatus === 'untrusted') lines.push({ text: t('ui.theme.runtime.jsUntrusted'), bad: false })
-    else if (a.jsStatus === 'starting') lines.push({ text: t('ui.theme.runtime.jsStarting'), bad: false })
-    else if (a.jsStatus === 'ready') lines.push({ text: t('ui.theme.runtime.jsReady'), bad: false })
-    else if (a.jsStatus === 'error') {
-      lines.push({
-        text: t('ui.theme.runtime.jsError', { reason: themeIssueText(a.jsError ?? { code: 'unknown' }) }),
-        bad: true,
-      })
-    }
-    return lines
-  }
-
-  private paintThemeRuntime(snap?: ThemePluginSnapshot): void {
-    const api = this.deps.themePlugins
-    if (!api) return
-    const cur = snap ?? api.snapshot()
-    const host = this.root.querySelector<HTMLElement>('[data-settings-theme-runtime]')
-    if (!host) return
-    const lines = this.themeRuntimeLines(cur)
-    host.replaceChildren(
-      ...lines.map((line) => {
-        const p = document.createElement('p')
-        p.className = 'settings-hint'
-        p.textContent = line.text
-        if (line.bad) p.dataset.bad = '1'
-        return p
-      }),
-    )
-    host.hidden = lines.length === 0
-  }
-
-  private pluginSignature(snap: ThemePluginSnapshot): string {
-    const plugins = snap.plugins
-      .map((p) =>
-        [
-          p.id,
-          p.sourceKey,
-          p.origin,
-          p.name,
-          p.variant,
-          p.version ?? '',
-          p.description ?? '',
-          p.author ?? '',
-          p.hasJs ? 'j' : '',
-          p.enabled ? 'e' : '',
-          p.selected ? 's' : '',
-          p.jsTrusted ? 't' : '',
-        ].join('|'),
-      )
-      .join(';')
-    const broken = snap.broken
-      .map((b) => [b.sourceKey, b.origin, b.label, b.name ?? '', b.id ?? '', b.issues.map((i) => i.code).join(',')].join('|'))
-      .join(';')
-    return [
-      snap.hostKind,
-      snap.loading ? '1' : '0',
-      snap.loadError ? `${snap.loadError.code}:${snap.loadError.detail ?? ''}` : '',
-      plugins,
-      broken,
-      snap.pluginsDisabled ? Object.keys(snap.pluginsDisabled).sort().join(',') : '',
-      snap.jsTrust ? Object.keys(snap.jsTrust).sort().join(',') : '',
-    ].join('~')
-  }
-
-  private onThemePluginsChange(): void {
-    if (!this.root.isConnected) return
-    const api = this.deps.themePlugins
-    if (!api) return
-    const snap = api.snapshot()
-    if (this.themePluginsWasLoading && !snap.loading) {
-      this.themePluginsWasLoading = false
-      this.render()
-      return
-    }
-    this.themePluginsWasLoading = snap.loading
-    const host = this.root.querySelector<HTMLElement>('[data-settings-theme-plugins-body]')
-    if (!host) return
-    const sig = this.pluginSignature(snap)
-    if (sig !== this.themePluginsSig) {
-      this.fillThemePluginsBody(host, snap)
-      return
-    }
-    this.paintThemeRuntime(snap)
-  }
-
-  private pluginButton(label: MsgId, onClick: () => void): HTMLButtonElement {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.className = 'ui-btn'
-    b.textContent = t(label)
-    b.addEventListener('click', onClick)
-    return b
-  }
-
-  private pluginBadge(text: string, kind?: 'muted' | 'accent'): HTMLElement {
-    const el = document.createElement('span')
-    el.className = kind === 'accent' ? 'settings-theme-badge settings-theme-badge--on' : 'settings-theme-badge'
-    if (kind === 'muted') el.dataset.muted = '1'
-    el.textContent = text
-    return el
-  }
-
-  private fillThemePluginsBody(host: HTMLElement, snap: ThemePluginSnapshot): void {
-    const api = this.deps.themePlugins!
-    this.themePluginsSig = this.pluginSignature(snap)
-    host.replaceChildren()
-
-    const runtimeEl = document.createElement('div')
-    runtimeEl.className = 'settings-theme-runtime'
-    runtimeEl.dataset.settingsThemeRuntime = ''
-    const runtimeLines = this.themeRuntimeLines(snap)
-    runtimeEl.replaceChildren(
-      ...runtimeLines.map((line) => {
-        const p = document.createElement('p')
-        p.className = 'settings-hint'
-        p.textContent = line.text
-        if (line.bad) p.dataset.bad = '1'
-        return p
-      }),
-    )
-    runtimeEl.hidden = runtimeLines.length === 0
-    host.append(runtimeEl)
-
-    const actions = document.createElement('div')
-    actions.className = 'settings-theme-actions'
-    const fileInput = document.createElement('input')
-    fileInput.type = 'file'
-    fileInput.accept = '.json,.qua-theme.json,application/json'
-    fileInput.multiple = true
-    fileInput.hidden = true
-    fileInput.dataset.settingsThemePluginFile = ''
-    fileInput.addEventListener('change', () => {
-      void this.onThemePluginFilesPicked(fileInput)
-    })
-    const importBtn = this.pluginButton('ui.theme.plugins.load', () => fileInput.click())
-    importBtn.dataset.settingsThemePluginImport = ''
-    actions.append(fileInput, importBtn)
-    if (snap.hostKind === 'desktop') {
-      const reveal = this.pluginButton('ui.theme.plugins.reveal', () => {
-        void api.reveal().then((ok) => {
-          if (!ok) this.deps.toast?.(t('ui.theme.plugins.revealFailed'), 'warn')
-        })
-      })
-      reveal.dataset.settingsThemePluginReveal = ''
-      actions.append(reveal)
-    }
-    const reload = this.pluginButton('ui.theme.plugins.reload', () => {
-      void this.reloadThemePlugins()
-    })
-    reload.dataset.settingsThemePluginReload = ''
-    reload.disabled = snap.loading
-    actions.append(reload)
-    host.append(actions)
-
-    for (const issue of this.themePluginErrors) {
-      host.append(this.themeBadgeLine(themeIssueText(issue)))
-    }
-    if (snap.loadError) {
-      host.append(
-        this.themeBadgeLine(t('ui.theme.plugins.loadFailed', { reason: themeIssueText(snap.loadError) })),
-      )
-    }
-    if (snap.loading) {
-      const loading = document.createElement('p')
-      loading.className = 'settings-hint'
-      loading.textContent = t('ui.theme.plugins.loading')
-      host.append(loading)
-    }
-
-    const list = document.createElement('div')
-    list.className = 'settings-theme-list'
-    if (!snap.loading && snap.plugins.length === 0 && snap.broken.length === 0) {
-      const empty = document.createElement('p')
-      empty.className = 'settings-hint'
-      empty.textContent = t('ui.theme.plugins.empty')
-      list.append(empty)
-    }
-
-    for (const item of snap.plugins) {
-      const row = document.createElement('div')
-      row.className = 'settings-theme-item'
-      row.dataset.themePluginId = item.id
-      const info = document.createElement('div')
-      info.className = 'settings-theme-item-main'
-      const name = document.createElement('span')
-      name.className = 'settings-name settings-theme-item-name'
-      name.textContent = item.name
-      const badges = document.createElement('span')
-      badges.className = 'settings-theme-badges'
-      badges.append(
-        this.pluginBadge(
-          t(item.variant === 'light' ? 'ui.theme.plugins.variant.light' : 'ui.theme.plugins.variant.dark'),
-        ),
-      )
-      if (item.selected) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.active'), 'accent'))
-      const meta = document.createElement('div')
-      meta.className = 'settings-theme-plugin-info'
-      meta.append(name, badges)
-      info.append(meta)
-
-      const side = document.createElement('div')
-      side.className = 'settings-theme-plugin-side'
-      if (item.hasJs) {
-        const trustRow = document.createElement('label')
-        trustRow.className = 'settings-toggle settings-theme-trust'
-        const trustBox = document.createElement('input')
-        trustBox.type = 'checkbox'
-        trustBox.dataset.settingsThemePluginTrust = ''
-        trustBox.checked = item.jsTrusted
-        trustBox.disabled = !item.enabled
-        trustBox.addEventListener('change', () => {
-          const on = trustBox.checked
-          api.setJsTrust(item.id, on)
-          this.deps.toast?.(t(on ? 'ui.theme.plugins.jsTrusted' : 'ui.theme.plugins.jsUntrusted'), 'info')
-        })
-        const trustText = document.createElement('span')
-        trustText.textContent = t('ui.theme.plugins.trustJs')
-        trustRow.append(trustBox, trustText)
-        side.append(trustRow)
-      }
-      const toggleLabel = document.createElement('label')
-      toggleLabel.className = 'settings-toggle'
-      const toggleBox = document.createElement('input')
-      toggleBox.type = 'checkbox'
-      toggleBox.dataset.settingsThemePluginToggle = ''
-      toggleBox.checked = item.enabled
-      toggleBox.setAttribute('aria-label', t(item.enabled ? 'ui.theme.plugins.disable' : 'ui.theme.plugins.enable'))
-      toggleBox.addEventListener('change', () => {
-        if (api.setEnabled(item.id, toggleBox.checked)) {
-          this.themePluginErrors = []
-          this.render()
-        }
-      })
-      toggleLabel.append(toggleBox)
-      const itemActions = document.createElement('div')
-      itemActions.className = 'settings-theme-item-actions'
-      const reloadOne = this.pluginButton('ui.theme.plugins.reload', () => {
-        void this.reloadThemePlugins()
-      })
-      reloadOne.dataset.settingsThemePluginReloadOne = ''
-      const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
-        void this.uninstallThemePlugin(item.id)
-      })
-      remove.dataset.settingsThemePluginRemove = ''
-      itemActions.append(toggleLabel, reloadOne, remove)
-      side.append(itemActions)
-      row.append(info, side)
-      list.append(row)
-    }
-
-    for (const b of snap.broken) {
-      const row = document.createElement('div')
-      row.className = 'settings-theme-item settings-theme-item--broken'
-      row.dataset.themePluginSourceKey = b.sourceKey
-      const info = document.createElement('div')
-      info.className = 'settings-theme-item-main'
-      const name = document.createElement('span')
-      name.className = 'settings-name settings-theme-item-name'
-      name.textContent = b.name ?? b.label
-      const badges = document.createElement('span')
-      badges.className = 'settings-theme-badges'
-      badges.append(this.pluginBadge(t('ui.theme.plugins.badge.broken'), 'muted'))
-      const why = document.createElement('p')
-      why.className = 'settings-hint'
-      why.dataset.bad = '1'
-      why.textContent = b.issues.map((i) => themeIssueText(i)).join(' / ')
-      info.append(name, badges, why)
-      const controls = document.createElement('div')
-      controls.className = 'settings-theme-item-actions'
-      const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
-        void this.uninstallThemePlugin(b.sourceKey)
-      })
-      remove.dataset.settingsThemePluginRemoveBroken = ''
-      controls.append(remove)
-      row.append(info, controls)
-      list.append(row)
-    }
-    host.append(list)
-  }
-
-  private sectionThemePlugins(): HTMLElement {
-    const api = this.deps.themePlugins!
-    const snap = api.snapshot()
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec settings-theme-plugins'
-    sec.dataset.settings = 'theme-plugins'
-
-    const head = document.createElement('div')
-    head.className = 'settings-theme-head'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.theme.plugins.title')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.theme.plugins.hint')
-    head.append(title, hint)
-
-    const body = document.createElement('div')
-    body.className = 'settings-theme-plugins-body'
-    body.dataset.settingsThemePluginsBody = ''
-    this.fillThemePluginsBody(body, snap)
-    this.themePluginsWasLoading = snap.loading
-    sec.append(head, body)
-    return sec
-  }
-
-  private async onThemePluginFilesPicked(input: HTMLInputElement): Promise<void> {
-    const api = this.deps.themePlugins
-    if (!api) return
-    const files = Array.from(input.files ?? [])
-    input.value = ''
-    if (files.length === 0) return
-    const errors: ThemeIssue[] = []
-    const names: string[] = []
-    for (const file of files) {
-      let text = ''
-      try {
-        text = await file.text()
-      } catch {
-        errors.push({ code: 'plugin-parse' })
-        continue
-      }
-      const r = await api.importPluginFile(text)
-      if (r.ok && r.id) names.push(r.name ?? r.id)
-      else errors.push(...(r.issues ?? [{ code: 'plugin-install-failed' as const }]))
-    }
-    this.themePluginErrors = errors
-    if (names.length === 1) {
-      this.deps.toast?.(t('ui.theme.plugins.imported', { name: names[0]! }), 'ok')
-    } else if (names.length > 1) {
-      this.deps.toast?.(
-        t('ui.theme.plugins.importedMany', { count: String(names.length), names: names.join(', ') }),
-        'ok',
-      )
-    }
-    this.render()
-  }
-
-  private async reloadThemePlugins(): Promise<void> {
-    const api = this.deps.themePlugins
-    if (!api) return
-    const ok = await api.reload()
-    if (!ok) {
-      this.deps.toast?.(t('ui.theme.plugins.reloadFailed'), 'warn')
-    } else {
-      this.themePluginErrors = []
-      this.deps.toast?.(t('ui.theme.plugins.reloadDone'), 'info')
-    }
-    this.render()
-  }
-
-  private async uninstallThemePlugin(idOrSourceKey: string): Promise<void> {
-    const api = this.deps.themePlugins
-    if (!api) return
-    const ok = await api.uninstall(idOrSourceKey)
-    if (!ok) {
-      this.themePluginErrors = [{ code: 'plugin-remove-failed' }]
-      this.deps.toast?.(t('ui.theme.plugins.uninstallFailed'), 'warn')
-    } else {
-      this.themePluginErrors = []
-      this.deps.toast?.(t('ui.theme.plugins.uninstalled'), 'info')
-    }
-    this.render()
-  }
-
   private rowLanguage(): HTMLElement {
     const control = document.createElement('div')
     control.className = 'settings-theme'
@@ -1414,7 +954,7 @@ export class SettingsFace {
       })
       control.append(b)
     }
-    return this.settingRow('ui.settings.language', control, {
+    return settingRow('ui.settings.language', control, {
       desc: 'ui.settings.languageHint',
       settings: 'language',
     })
@@ -1547,7 +1087,7 @@ export class SettingsFace {
       })
       control.append(b)
     }
-    return this.settingRow('ui.settings.propsLine', control, {
+    return settingRow('ui.settings.propsLine', control, {
       desc: 'ui.settings.propsLineHint',
       settings: 'props-line',
     })
@@ -1579,7 +1119,7 @@ export class SettingsFace {
       })
       control.append(b)
     }
-    return this.settingRow('ui.settings.enterStyle', control, {
+    return settingRow('ui.settings.enterStyle', control, {
       desc: 'ui.settings.enterStyleHint',
       settings: 'enter-style',
     })
@@ -1606,7 +1146,7 @@ export class SettingsFace {
       })
       control.append(b)
     }
-    return this.settingRow('ui.settings.tabBar', control, {
+    return settingRow('ui.settings.tabBar', control, {
       desc: 'ui.settings.tabBarHint',
       settings: 'tab-bar',
     })
@@ -1647,7 +1187,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchImageAvif(on),
     )
-    return this.settingRow('ui.settings.imageAvif', control.label, {
+    return settingRow('ui.settings.imageAvif', control.label, {
       desc: 'ui.settings.imageAvifHint',
       settings: 'image-avif',
       modifier: 'settings-row--toggle',
@@ -1668,7 +1208,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchLinkTitleOnPaste(on),
     )
-    return this.settingRow('ui.settings.linkTitle', control.label, {
+    return settingRow('ui.settings.linkTitle', control.label, {
       desc: 'ui.settings.linkTitleHint',
       settings: 'link-title',
       modifier: 'settings-row--toggle',
@@ -1684,7 +1224,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchLinkFavicons(on),
     )
-    return this.settingRow('ui.settings.linkFavicon', control.label, {
+    return settingRow('ui.settings.linkFavicon', control.label, {
       desc: 'ui.settings.linkFaviconHint',
       settings: 'link-favicons',
       modifier: 'settings-row--toggle',
@@ -1716,7 +1256,7 @@ export class SettingsFace {
         )
       })
     }
-    return this.settingRow('ui.settings.backgroundResident', control.label, {
+    return settingRow('ui.settings.backgroundResident', control.label, {
       desc: patch ? 'ui.settings.backgroundResidentHint' : 'ui.settings.backgroundResidentWeb',
       settings: 'background-resident',
       modifier: 'settings-row--toggle',
@@ -1737,7 +1277,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchDebugOverlay(on),
     )
-    return this.settingRow('ui.settings.debugOverlay', control.label, {
+    return settingRow('ui.settings.debugOverlay', control.label, {
       desc: 'ui.settings.debugOverlayHint',
       settings: 'debug-overlay',
       modifier: 'settings-row--toggle',
@@ -1768,14 +1308,32 @@ export class SettingsFace {
       return sec
     }
 
-    const current = this.deps.prefs().bossKey
+    for (const spec of this.globalKeys()) this.globalKeyRow(sec, spec)
+    return sec
+  }
+
+  private globalKeys(): GlobalKeySpec[] {
+    const { patchBossKey, patchQuickNoteKey } = this.deps
+    const prefs = this.deps.prefs()
+    const out: GlobalKeySpec[] = []
+    if (patchBossKey) {
+      out.push({ id: 'boss', label: 'ui.settings.bossKey', hint: 'ui.settings.bossKeyHint', current: prefs.bossKey, fallback: DEFAULT_BOSS_KEY, suggest: DEFAULT_BOSS_KEY, patch: patchBossKey, failed: this.deps.bossKeyRegisterFailed?.() === true })
+    }
+    if (patchQuickNoteKey) {
+      out.push({ id: 'note', label: 'ui.settings.noteKey', hint: 'ui.settings.noteKeyHint', current: prefs.quickNoteKey, fallback: '', suggest: 'mod+alt+n', patch: patchQuickNoteKey, failed: this.deps.quickNoteRegisterFailed?.() === true })
+    }
+    return out
+  }
+
+  private globalKeyRow(sec: HTMLElement, spec: GlobalKeySpec): void {
     const row = document.createElement('div')
     row.className = 'settings-key-row'
-    row.dataset.settingsBossKey = ''
+    if (spec.id === 'boss') row.dataset.settingsBossKey = ''
+    else row.dataset.settingsNoteKey = ''
 
     const name = document.createElement('span')
     name.className = 'settings-key-name ui-ellipsis'
-    name.textContent = t('ui.settings.bossKey')
+    name.textContent = t(spec.label)
     row.append(name)
 
     const scope = document.createElement('span')
@@ -1785,16 +1343,16 @@ export class SettingsFace {
 
     const keys = document.createElement('span')
     keys.className = 'settings-key-keys'
-    if (this.capturingBoss) {
-      keys.append(this.bossCaptureChip())
+    if (this.capturingBoss === spec.id) {
+      keys.append(this.bossCaptureChip(spec))
     } else {
       const chip = document.createElement('button')
       chip.type = 'button'
       chip.className = 'settings-key-chip'
-      chip.textContent = keyLabel(current, this.isMac)
+      chip.textContent = spec.current === '' ? t('ui.settings.keyNone') : keyLabel(spec.current, this.isMac)
       chip.dataset.tip = t('ui.settings.keysHint')
       chip.addEventListener('click', () => {
-        this.capturingBoss = true
+        this.capturingBoss = spec.id
         this.confirmBossConflict = null
         this.render()
       })
@@ -1802,7 +1360,7 @@ export class SettingsFace {
     }
     row.append(keys)
 
-    if (current !== DEFAULT_BOSS_KEY) {
+    if (spec.current !== spec.fallback) {
       const reset = document.createElement('button')
       reset.type = 'button'
       reset.className = 'settings-key-reset'
@@ -1810,11 +1368,9 @@ export class SettingsFace {
       reset.setAttribute('aria-label', t('ui.settings.keysReset'))
       renderIcon(reset, 'lucide:rotate-ccw', 'rotate-ccw')
       reset.addEventListener('click', () => {
-        this.capturingBoss = false
+        this.capturingBoss = null
         this.confirmBossConflict = null
-        const patch = this.deps.patchBossKey
-        if (!patch) return
-        void patch(DEFAULT_BOSS_KEY).then(
+        void spec.patch(spec.fallback).then(
           () => this.render(),
           () => this.render(),
         )
@@ -1825,20 +1381,19 @@ export class SettingsFace {
 
     const hint = document.createElement('p')
     hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.bossKeyHint', { key: keyLabel(DEFAULT_BOSS_KEY, this.isMac) })
+    hint.textContent = t(spec.hint, { key: keyLabel(spec.suggest, this.isMac) })
     sec.append(hint)
 
-    if (this.deps.bossKeyRegisterFailed?.()) {
+    if (spec.failed) {
       const bad = document.createElement('p')
       bad.className = 'settings-hint'
       bad.dataset.bad = '1'
-      bad.textContent = t('ui.settings.bossKeyFailedHint', { key: keyLabel(current, this.isMac) })
+      bad.textContent = t('ui.settings.bossKeyFailedHint', { key: keyLabel(spec.current, this.isMac) })
       sec.append(bad)
     }
-    return sec
   }
 
-  private bossCaptureChip(): HTMLButtonElement {
+  private bossCaptureChip(spec: GlobalKeySpec): HTMLButtonElement {
     const chip = document.createElement('button')
     chip.type = 'button'
     chip.className = 'settings-key-chip settings-key-chip--capture'
@@ -1849,7 +1404,7 @@ export class SettingsFace {
       e.preventDefault()
       e.stopPropagation()
       if (e.key === 'Escape') {
-        this.capturingBoss = false
+        this.capturingBoss = null
         this.confirmBossConflict = null
         this.render()
         return
@@ -1878,12 +1433,9 @@ export class SettingsFace {
           return
         }
       }
-      const patch = this.deps.patchBossKey
-      if (!patch) return
-      this.capturingBoss = false
+      this.capturingBoss = null
       this.confirmBossConflict = null
-      const key = v.key
-      void patch(key).then(
+      void spec.patch(v.key).then(
         () => this.render(),
         () => this.render(),
       )
@@ -1891,7 +1443,7 @@ export class SettingsFace {
     })
     chip.addEventListener('blur', () => {
       if (!this.capturingBoss) return
-      this.capturingBoss = false
+      this.capturingBoss = null
       this.confirmBossConflict = null
       this.render()
     })

@@ -31,6 +31,7 @@ import {
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
+import { guardVideoGuests, registerVideo } from './video.ts'
 import { fetchLinkFavicon } from './link-favicon.ts'
 import { textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
@@ -75,8 +76,10 @@ import {
 } from './diagnostics/recorder.ts'
 import { LibraryManager, type OpenFailure } from './library/windows.ts'
 import { KernelRegistry } from './kernel-registry.ts'
+import { installQuickNote } from './quick-note.ts'
 import { createBossKeyController } from './boss-key.ts'
-import { createThemePluginStore } from './theme-plugins.ts'
+import { createPluginStore } from './plugins.ts'
+import { PLUGIN_SCHEME } from '../src/core/plugin/panel.ts'
 import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
 import { trayIconCandidates, trayIconRepresentations } from './tray-icon.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
@@ -134,6 +137,10 @@ protocol.registerSchemesAsPrivileged([
   {
     scheme: EXTERNAL_SCHEME,
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
+  {
+    scheme: PLUGIN_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: false, stream: true, corsEnabled: true },
   },
   {
     scheme: THUMB_SCHEME,
@@ -512,7 +519,8 @@ console.log(
 const REGISTRY_IO = { file: join(QUA_DATA_ROOT, 'app.json'), reposDir: join(QUA_DATA_ROOT, 'repos') }
 
 /** 主题插件约定目录：`<数据根>/themes/<plugin-id>/`（manifest.json + theme.css + 可选 theme.js）。 */
-const themePluginStore = createThemePluginStore(join(QUA_DATA_ROOT, 'themes'))
+/** 插件（含主题）：`<数据根>/plugins/<插件 id>/`，各自的数据在 `plugin-data/<库 id>/<插件 id>.json` */
+const pluginStore = createPluginStore(QUA_DATA_ROOT, (url, init) => http.net(url, init))
 
 /**
  * **恢复启动参数**：`--restore-backup=<快照绝对路径>`（可重复，按出现顺序逐个恢复）。
@@ -616,6 +624,8 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
       sandbox: true,
       webSecurity: true,
       spellcheck: true,
+      // 视频块的播放容器；能装什么由 `guardVideoGuests` 锁死
+      webviewTag: true,
     },
   })
 
@@ -670,6 +680,8 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
     if (stateTimer) clearTimeout(stateTimer)
     scheduleWriteState(w)
   })
+
+  guardVideoGuests(w.webContents)
 
   // —— 壳级硬化：这个 app 只有**一个**页面，任何导航/开新窗都不是它该做的事 ——
   w.webContents.setWindowOpenHandler(({ url }) => {
@@ -931,6 +943,16 @@ const manager = new LibraryManager({
 
 manager.installIpc()
 
+/** 便签小窗：库归应用窗口管，这里只告诉它哪些窗口装着库（当前库的优先） */
+const quickNote = installQuickNote({
+  appWindows: () =>
+    BrowserWindow.getAllWindows()
+      .filter((w) => !w.isDestroyed() && manager.libraryOfSender(w.webContents.id) !== null)
+      .sort((a, b) => Number(manager.libraryOfSender(b.webContents.id) === activeLibraryId) - Number(manager.libraryOfSender(a.webContents.id) === activeLibraryId)),
+  preload: join(__dirname, 'note-preload.cjs'),
+  load: (w) => void (DEV_URL ? w.loadURL(`${DEV_URL}note.html`) : w.loadFile(join(__dirname, '..', 'dist', 'note.html'))),
+})
+
 /** 封面服务：库内按 hash、库外按当前文件版本；缓存住 userData/covers。 */
 const coverService = createCoverService({ locateOwned: (hash) => kernel.locateAsset(hash) })
 
@@ -971,16 +993,19 @@ ipcMain.handle('qua:external/remap', async (e, rootId: unknown) => {
   return remapExternalRootViaDialog(win ?? null, rootId)
 })
 
-/* ------------------------------------------------------------ 主题插件（本机目录） */
+/* ------------------------------------------------------------ 插件 */
 
-ipcMain.handle('qua:theme-plugins/list', () => themePluginStore.list())
-ipcMain.handle('qua:theme-plugins/install', (_e, input: unknown) => themePluginStore.install(input))
-ipcMain.handle('qua:theme-plugins/remove', (_e, sourceKey: unknown) => themePluginStore.remove(sourceKey))
-ipcMain.handle('qua:theme-plugins/reveal', async () => {
-  await themePluginStore.ensureDir()
-  const err = await shell.openPath(themePluginStore.dir)
-  return err === '' ? { ok: true } : { ok: false, reason: 'reveal' }
+ipcMain.handle('qua:plugins/list', () => pluginStore.list())
+ipcMain.handle('qua:plugins/install', (_e, files: unknown, replace: unknown, dev: unknown) => pluginStore.install(files, replace, dev))
+ipcMain.handle('qua:plugins/remove', (_e, key: unknown) => pluginStore.remove(key))
+ipcMain.handle('qua:plugins/reveal', async () => {
+  await pluginStore.list()
+  return { ok: (await shell.openPath(pluginStore.dir)) === '' }
 })
+const pluginLibrary = (e: Electron.IpcMainInvokeEvent): string => manager.libraryOfSender(e.sender.id) ?? 'none'
+ipcMain.handle('qua:plugins/data-get', (e, key: unknown) => pluginStore.dataGet(pluginLibrary(e), key))
+ipcMain.handle('qua:plugins/data-set', (e, key: unknown, name: unknown, value: unknown) => pluginStore.dataSet(pluginLibrary(e), key, name, value))
+ipcMain.handle('qua:plugins/fetch', (_e, key: unknown, url: unknown, init: unknown) => pluginStore.fetch(key, url, init))
 
 /* ------------------------------------------------------------ 块链接：外部 deep link */
 
@@ -2038,6 +2063,8 @@ ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
 })
 
 
+registerVideo()
+
 /** 取网页标题（显式动作）：出站走唯一传输缝；失败只回封闭 reason，原始异常与页面字节不过桥 */
 ipcMain.handle('qua:link/fetch-title', (_e, raw: unknown) => {
   if (typeof raw !== 'string') return { ok: false, reason: 'bad-url' }
@@ -2468,6 +2495,10 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(APP_SCHEME, serveApp)
     protocol.handle(EXTERNAL_SCHEME, serveExternal)
     protocol.handle(THUMB_SCHEME, serveThumb)
+    protocol.handle(PLUGIN_SCHEME, (request) => pluginStore.serve(new URL(request.url)))
+    pluginStore.onChange(() => {
+      for (const w of BrowserWindow.getAllWindows()) if (manager.libraryOfSender(w.webContents.id) !== null) w.webContents.send('qua:plugins/changed')
+    })
     const lan = ensureLanServer()
     if (lan) await lan.init()
     await bootLibraries()
@@ -2544,6 +2575,7 @@ if (!app.requestSingleInstanceLock()) {
   let quitting = false
   app.on('before-quit', (e) => {
     bossKey.unregister()
+    quickNote.unregister()
     resident.dispose()
     if (quitting) return
     e.preventDefault()
@@ -2560,12 +2592,14 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     // 全部窗口关掉后注销全局键：macOS 留在 Dock 时也不留一个按了没反应的快捷键
     bossKey.unregister()
+    quickNote.unregister()
     // macOS 惯例是留在 Dock 里（`activate` 再开回来）；其它平台直接退
     if (process.platform !== 'darwin') app.quit()
   })
   app.on('will-quit', () => {
     disposeOpenCodeAcpPool()
     bossKey.unregister()
+    quickNote.unregister()
     resident.dispose()
   })
 }

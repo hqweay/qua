@@ -97,6 +97,7 @@ import { renderPinBar, renderPinGroup, type PinBarItem, type PinDropSpot } from 
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { entryView } from './pin-bar-model.ts'
 import { pinnableEntries } from './pin-catalog.ts'
+import type { PluginsController } from './plugins.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 
 /** 右槽共享助手面板的装配桥（只在桌面版可用；由 `main.ts` 用助手入口闭包提供） */
@@ -166,6 +167,8 @@ export type DocksDeps = {
    * 写事务、事件表，那些在装配顺序里晚于本节；按需建才拿得到。
    * `key` 是该实例的唯一 key（含 instance 后缀）：多张搜索卡各自独立。
    */
+  /** 插件运行时（桌面版才有；装配晚于槽，所以是函数） */
+  plugins: () => PluginsController | null
   createSearchCard: (side: 'left' | 'right', key: string) => SearchCard
   /** 库卡工厂：与搜索卡同型——每个库卡实例一份持久卡壳，回调都从装配层现取 */
   createLibraryCard: (side: 'left' | 'right', key: string) => LibraryCard
@@ -992,16 +995,17 @@ export function setupDocks(deps: DocksDeps) {
         for (const c of t.cards) {
           const key = dockKey(c)
           // 同一张工具卡在两个 tab 各摆一份（旧无实例条目）⇒ 两份壳；有实例的 key 天然唯一
-          if (c.kind === 'derived' || c.kind === 'tray') live.add(cardInstanceId(side, t.id, key))
+          if (c.kind === 'derived' || c.kind === 'tray' || c.kind === 'plugin') live.add(cardInstanceId(side, t.id, key))
           // 小卡不论在顶层还是在盘里，壳都按 key 复用；盘中成员也要算进「还在场」
           if (c.kind === 'cmd' || c.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, key))
           else if (c.kind === 'tray')
             for (const m of c.cards) if (m.kind === 'cmd' || m.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, dockKey(m)))
-          if (c.kind === 'derived' || c.kind === 'utility') liveViews.add(viewKey(side, t.id, key))
+          if (c.kind === 'derived' || c.kind === 'utility' || c.kind === 'plugin') liveViews.add(viewKey(side, t.id, key))
         }
     for (const k of cardShells.keys()) if (!live.has(k)) cardShells.delete(k)
     for (const k of tileEls.keys()) if (!liveTiles.has(k)) tileEls.delete(k)
     pruneViewInstances(liveViews)
+    deps.plugins()?.prunePanels(liveViews)
     ensureCardDrops()
     ensureTileCols()
     const { left, right } = deps.getSlots()
@@ -1341,6 +1345,13 @@ export function setupDocks(deps: DocksDeps) {
         if (el) entries.push({ id: key, el, size: 'large' })
         continue
       }
+      if (card.kind === 'plugin') {
+        const view = deps.plugins()?.panel(card.plugin, card.panel, viewKey(side, activeTab.id, key))
+        if (!view) continue
+        const close = { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, key) }
+        entries.push({ id: key, el: shellFor(side, key, { id: key, title: view.title, body: view.body, close }), size: 'large' })
+        continue
+      }
       if (card.kind === 'tray') {
         // 空盘不画（写出已解散；旧字节里读来的空盘在这里不露面，等第一次写把它带走）
         if (card.cards.length === 0) continue
@@ -1538,6 +1549,7 @@ export function setupDocks(deps: DocksDeps) {
         void deps.getRegistry().invoke(entry.command, {
           ...(entry.args ?? {}),
           ...(place === 'center' ? {} : { place }),
+          ...anchorArg(entry.command, e.currentTarget instanceof HTMLElement ? e.currentTarget : null),
         }, 'tile')
       },
       // 命令小卡的右键只给「收进新收纳盘」——已在盘里的成员没有第二个盘可进；
@@ -2141,6 +2153,34 @@ export function setupDocks(deps: DocksDeps) {
     deps.scheduleBadge()
   }
 
+  /** 打开一张插件面板：已经摆着就亮出来，没有就加到右槽 */
+  function openPluginPanel(plugin: string, panel: string, side: 'left' | 'right' = 'right'): void {
+    const entry: DockEntry = { kind: 'plugin', plugin, panel }
+    const key = dockKey(entry)
+    const dock = deps.prefs().dock
+    let at = side
+    for (const s of ['right', 'left'] as const) {
+      const tab = dock[s].tabs.find((x) => findDock(x.cards, key))
+      if (!tab) continue
+      dock[s].activeTab = tab.id
+      at = s
+    }
+    const tab = tabOf(at)
+    if (!findDock(tab.cards, key)) {
+      tab.cards.push(entry)
+      tab.solo = null
+    }
+    if (!deps.slotOpen(at)) {
+      dock[at].open = true
+      deps.noteSlotChanged(at)
+      deps.applyChrome()
+    }
+    renderDocks()
+    reveal(at, key)
+    deps.scheduleDeviceSave()
+    deps.scheduleBadge()
+  }
+
   /* ------------------------------------------------------------ 收纳盘 */
 
   /**
@@ -2360,7 +2400,7 @@ export function setupDocks(deps: DocksDeps) {
         if (item) leftItems.push(item)
       }
       renderPinBar(leftRoot, leftItems, {
-        activate: (id, e) => activateBarEntry(id, e),
+        activate: (id, el, e) => activateBarEntry(id, el, e),
         openTray: (id, el) => openBarTray(id, el),
         menu: (id, anchor, el) => showBarMenu(id, anchor, el),
         add: (el) => openBarPicker(el),
@@ -2377,7 +2417,7 @@ export function setupDocks(deps: DocksDeps) {
         if (item) rightItems.push(item)
       }
       renderPinBar(rightRoot, rightItems, {
-        activate: (id, e) => activateBarEntry(id, e),
+        activate: (id, el, e) => activateBarEntry(id, el, e),
         openTray: (id, el) => openBarTray(id, el),
         menu: (id, anchor, el) => showBarMenu(id, anchor, el),
         add: (el) => openBarPicker(el),
@@ -2394,7 +2434,7 @@ export function setupDocks(deps: DocksDeps) {
         if (item) middleItems.push(item)
       }
       renderPinBar(middleRoot, middleItems, {
-        activate: (id, e) => activateBarEntry(id, e),
+        activate: (id, el, e) => activateBarEntry(id, el, e),
         openTray: (id, el) => openBarTray(id, el),
         menu: (id, anchor, el) => showBarMenu(id, anchor, el),
         add: (el) => openBarPicker(el),
@@ -2419,7 +2459,15 @@ export function setupDocks(deps: DocksDeps) {
     return insertIntoBar(entry, spot ?? { kind: 'order', align: zone, targetId: null, place: 'after' })
   }
 
-  function activateBarEntry(id: string, e?: MouseEvent): void {
+  /** 会弹菜单的命令在声明里收一格 `anchor`：把被点的那颗按钮的位置递过去，菜单就贴着它开 */
+  function anchorArg(command: string, el: HTMLElement | null): { anchor?: Record<'left' | 'top' | 'width' | 'height', number> } {
+    if (!el || !deps.getRegistry().decl(command)?.args?.anchor) return {}
+    const { left, top, width, height } = el.getBoundingClientRect()
+    return { anchor: { left, top, width, height } }
+  }
+
+  /** `from`＝菜单该贴的那颗按钮：从收纳盘／「更多」里点的，浮层随即关掉，贴的是打开它的那颗 */
+  function activateBarEntry(id: string, from: HTMLElement | null, e?: MouseEvent): void {
     const loc = locateBar(id)
     if (!loc) return
     const entry = loc.list[loc.index]!
@@ -2434,6 +2482,7 @@ export function setupDocks(deps: DocksDeps) {
       void deps.getRegistry().invoke(entry.command, {
         ...(entry.args ?? {}),
         ...(place === 'center' ? {} : { place }),
+        ...anchorArg(entry.command, from),
       }, 'topbar')
       return
     }
@@ -2461,7 +2510,7 @@ export function setupDocks(deps: DocksDeps) {
       (host) => {
         renderPinGroup(host, items, title, (childId) => {
           deps.layers.closePopover()
-          activateBarEntry(childId)
+          activateBarEntry(childId, el)
         })
       },
       () => (el.isConnected ? el.getBoundingClientRect() : null),
@@ -2595,7 +2644,7 @@ export function setupDocks(deps: DocksDeps) {
       searchable: false,
       onPick: (row) => {
         const key = keys.get(row.id)
-        if (key) activateBarEntry(key)
+        if (key) activateBarEntry(key, el)
       },
     })
   }
@@ -2849,6 +2898,7 @@ export function setupDocks(deps: DocksDeps) {
     refreshHistoryState,
     addDerived,
     addUtility,
+    openPluginPanel,
     addShortcut,
     removeShortcut,
     retargetShortcut,

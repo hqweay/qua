@@ -4,6 +4,7 @@
  */
 
 import { uuidv7Hex } from './ids.ts'
+import { parseVideoLink } from '../infra/video-link.ts'
 import { isHexColor, mathTextOf, normalizeRuns, plainText, textRuns, type Anno, type Run } from './runs.ts'
 import { mapAnnos } from './annos.ts'
 import { isSafeAssetRelPath } from '../infra/safe-path.ts'
@@ -78,6 +79,18 @@ export function isCodeTextValue(v: unknown): boolean {
  * 空串＝还没写；落盘不留空键（读侧 `mathBodyOf` 归空串）。
  */
 export const MATH_TEXT_PROP = '_math' as const
+
+/** 视频块的身体：B 站／YouTube 的网页地址（空串或没有 ＝ 还没填） */
+export const VIDEO_PROP = '_video' as const
+
+export function isVideoUrlValue(v: unknown): boolean {
+  return typeof v === 'string' && parseVideoLink(v) !== null
+}
+
+export function videoUrlOf(b: Block): string {
+  const v = prop<string>(b, VIDEO_PROP)
+  return typeof v === 'string' ? v : ''
+}
 
 export function isMathTextValue(v: unknown): boolean {
   return typeof v === 'string'
@@ -541,6 +554,21 @@ export interface GroupHead {
 }
 
 /** 这一块被删了吗（只看它自己；整棵子树不可见由遍历的跳过规则保证） */
+/**
+ * 「第 n 个」→ `children` 里的下标。删除是原位软删，已删块还占着格子；外面给的位置
+ * （机器接口、插件）只数看得见的，直接当下标用就会插到错的地方。超出就是末尾。
+ */
+export function childSlotOf(parent: Block, n: number, moving?: string): number {
+  let seen = 0
+  for (let i = 0; i < parent.children.length; i++) {
+    const c = parent.children[i]!
+    if (isDeleted(c) || c.id === moving) continue
+    if (seen === n) return i
+    seen++
+  }
+  return parent.children.length
+}
+
 export function isDeleted(b: Block): boolean {
   return b.props !== undefined && DELETED_AT_PROP in b.props
 }
@@ -582,6 +610,7 @@ export type SystemPropId =
   | typeof CALLOUT_TYPES_PROP
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
+  | typeof VIDEO_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP
   // 外部来源：根 id ＋ 相对路径 ＋ 引用时的版本快照（字节不进库）

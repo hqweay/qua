@@ -41,7 +41,7 @@ import {
   prop,
   type Block,
 } from '../model/model.ts'
-import { CODE_TYPE, MATH_TYPE } from '../model/types.ts'
+import { CODE_TYPE, MATH_TYPE, VIDEO_TYPE } from '../model/types.ts'
 import { resolveTagIds, tagIdsOf } from './tags.ts'
 import type { FindBlock } from '../relations/ref.ts'
 
@@ -59,6 +59,7 @@ const STRUCTURAL_FACE: Record<string, string> = {
   def: 'lucide:sliders-horizontal',
   code: 'lucide:code',
   math: 'lucide:sigma',
+  video: 'lucide:video',
 }
 
 /** 全角色默认：指位回落集（页与日记也进集——入口行要靠图标认出「这是哪类东西」） */
@@ -99,6 +100,7 @@ export function faceOf(b: Block, byId?: ReadonlyMap<string, Block>): string | un
   if (isPropDefBlock(b)) return STRUCTURAL_FACE.def
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
+  if (blockTypeOf(b) === VIDEO_TYPE) return STRUCTURAL_FACE.video
   if (byId) {
     const first = resolveTagIds(b, byId)[0]
     if (first) {
@@ -164,6 +166,7 @@ export function iconOf(b: Block): string | undefined {
   if (role) return ROLE_ICON[role]
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
+  if (blockTypeOf(b) === VIDEO_TYPE) return STRUCTURAL_FACE.video
   return undefined
 }
 

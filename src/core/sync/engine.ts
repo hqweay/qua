@@ -48,7 +48,7 @@ import type { LibraryState } from '../storage/state-subject.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey } from './conflicts.ts'
 import { sameValue } from '../infra/same-value.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
-import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments, type SnapshotAge, type StoredSegment } from './snapshot.ts'
+import { expiredSnapshots, mergeCoverage, settleWithSnapshot, snapshotAged, unreachableSegments, type SnapshotAge, type StoredSegment } from './snapshot.ts'
 import {
   encodeCell,
   manifestName,
@@ -427,6 +427,11 @@ export interface PullResult {
   ops: number
   /** 合并出的真冲突（格地址 → 并存的候选） */
   conflicts: Map<string, CellValue[]>
+  /**
+   * **还在等哪几台设备的包**：它们的日志中间缺一包（网盘把后写的先送到了），
+   * 缺口之后的先不应用。不为空时这一轮不能说成「已是最新」。
+   */
+  waiting: string[]
 }
 
 /**
@@ -490,6 +495,8 @@ export class SyncEngine {
   /** 下一次 push 用的序号；首轮由簿记的 ownSeq 复位 */
   private nextSeq: number = 1
   private seqRestored = false
+  /** 本设备在远端的最后一个日志包（`undefined` ＝ 这一轮还没看过）；写进下一包的 `prev` */
+  private lastLog: number | undefined
   /**
    * **自上次快照以来推出去的包字节数**（明文）。
    *
@@ -725,12 +732,28 @@ export class SyncEngine {
      * 漏掉「只有墓碑」的那一轮，对端就永远收不到。
      */
     const pendingPurged = [...snap.pendingPurged()]
-    this.applyAck(input.ack)
     if (changed.length === 0 && pendingPurged.length === 0) {
+      this.applyAck(input.ack)
       // 没有脏格也要写回：时钟水位、脏行确认、全量断点都在这一个事务里
       await this.commit()
       return { pushed: false, seq: this.nextSeq - 1, cells: 0, bytes: 0 }
     }
+    /**
+     * **真要写的时候才看一眼自己写到哪了**（每轮一次列举）。
+     *
+     * 上一次可能是「包已经到了远端、本机还没来得及记账」（上传途中关窗）。
+     * 那个序号已经被别的设备拉走过，再用它写不同的内容，别人永远不会重读。
+     * ⇒ 换到远端最后一包之后，整批重来（格的版本里带着序号）。
+     */
+    if (this.lastLog === undefined) {
+      const mine = await this.store.list(this.prefixOf(this.opts.dev))
+      this.lastLog = Math.max(0, ...mine.map((n) => parsePackName(n)?.seq ?? 0))
+      if (this.lastLog >= seq) {
+        this.nextSeq = this.lastLog + 1
+        return this.push(tick, input)
+      }
+    }
+    this.applyAck(input.ack)
     cells.length = 0
     cells.push(...changed)
 
@@ -738,6 +761,7 @@ export class SyncEngine {
       f: PACK_FORMAT,
       dev: this.opts.dev,
       seq,
+      prev: this.lastLog,
       cur: this.fullCursors(snap),
       cells,
       schema: this.opts.schema,
@@ -751,6 +775,7 @@ export class SyncEngine {
     // 成功之后才推进：半上传不留「本地以为发出去了」的状态
     this.delta.ownSeq = seq
     this.nextSeq = seq + 1
+    this.lastLog = seq
     /**
      * **本地写出的格也要记版本**：否则下一次 pull 时这些格在本地没有版本，
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
@@ -801,13 +826,27 @@ export class SyncEngine {
    * `start-after`**（从自己的游标之后开始，与新增包数同阶）。旧写法把整个日志区
    * 列一遍再筛——成本随历史线性增长，而历史正是截断要对付的东西。
    */
-  async pull(opts: { includeOwn?: boolean } = {}): Promise<PullResult> {
+  async pull(opts: { includeOwn?: boolean; catchUp?: boolean } = {}): Promise<PullResult> {
     const snap = await this.bookSnapshot()
     const cursors = snap.cursors()
     const prefixes = await this.store.listPrefixes('logs/')
     const conflicts = new Map<string, CellValue[]>()
     let applied = 0
     let opsApplied = 0
+    const gaps = new LogGaps(this.store, () => this.latestManifests())
+    /** 缺的那段在哪份快照里（设备 → 至少要覆盖到的序号） */
+    const behind = new Map<string, number>()
+    const waiting: string[] = []
+    /**
+     * **还没见过任何别的设备时，先看有没有快照**：第一次同步写的是一份基线快照，
+     * 不写日志，只看 `logs/` 会以为对面什么都没有（换了存储位置、账本作废之后就是这样）。
+     */
+    if (opts.catchUp !== false && !Object.keys(cursors).some((d) => d !== this.opts.dev)) {
+      for (const prefix of await this.store.listPrefixes('snapshots/')) {
+        const dev = prefix.split('/')[1]
+        if (dev !== undefined && dev !== '' && dev !== this.opts.dev) behind.set(dev, 0)
+      }
+    }
 
     for (const prefix of prefixes) {
       const dev = deviceOfLogPrefix(prefix)
@@ -830,8 +869,8 @@ export class SyncEngine {
        * 但取包、解密、解析三段彼此独立，串着跑就是 N 个 RTT 首尾相接。
        * 离线几天后一轮可能有几十个包；并发把这段等待折叠成「包数 / 并发度」。
        *
-       * 坏包（缺、解不开、形状不对）**跳过而不是整轮失败**——这是原本的语义
-       * （不是我们的库、或 epoch 不对），并发版本用 `null` 占位保留它。
+       * 坏包（缺、解不开、形状不对）**不让整轮失败**，用 `null` 占位；它和「还没到」
+       * 一样算缺口（见下方 `gaps`）。
        */
       const candidates = names
         .map((name) => ({ name, parsed: parsePackName(name) }))
@@ -851,6 +890,30 @@ export class SyncEngine {
         }
       }
       /**
+       * **只应用到第一个缺口为止**。游标是「最大的已应用序号」，跳过缺口往下走，
+       * 缺的那一包就再也不会被读到。缺口有三种，见 `LogGaps`。
+       */
+      const ready: Pack[] = []
+      let at = cursor
+      for (const [i, { parsed }] of candidates.entries()) {
+        const pack = loaded[i]
+        if (pack === null || pack === undefined) continue // 坏包：由它后面那一包发现缺口
+        const missing = pack.prev !== undefined && pack.prev > 0 ? (pack.prev > at ? pack.prev : 0) : parsed.seq - 1 > at ? parsed.seq - 1 : 0
+        if (missing > 0 && opts.catchUp !== false) {
+          const why = await gaps.why(dev, at, missing, pack.prev !== undefined && pack.prev > 0)
+          if (why === 'covered') {
+            behind.set(dev, missing)
+            break
+          }
+          if (why === 'late' && this.opts.now() - pack.at < GAP_WAIT_MS) {
+            waiting.push(dev)
+            break
+          }
+        }
+        ready.push(pack)
+        at = parsed.seq
+      }
+      /**
        * **版本一次查完，不按包查**。
        *
        * `versionsOf` 在生产是一次跨进程查询；按包查就是「包数 × 一次往返」，而这一串
@@ -861,10 +924,8 @@ export class SyncEngine {
        * 提前查到的旧值盖掉。跨包父子依赖的正是这个优先级。
        */
       const packVersions =
-        loaded.length > 0
-          ? await this.book.versionsOf(
-              loaded.flatMap((pack) => (pack === null ? [] : pack.cells.map((c) => c.key))),
-            )
+        ready.length > 0
+          ? await this.book.versionsOf(ready.flatMap((pack) => pack.cells.map((c) => c.key)))
           : new Map<string, CellVersion>()
       /**
        * **预取也一次做完**：`ensure` 是「把块从库里读进模型」，纯读、不改状态，
@@ -874,13 +935,8 @@ export class SyncEngine {
        * 逐包预取的问题是它在串行应用路径上多出「包数 × 一次 IPC」，而这一批
        * 本来可以一次问完。
        */
-      if (loaded.length > 0) {
-        const ids: string[] = []
-        for (const pack of loaded) if (pack !== null) ids.push(...idsTouchedByPack(pack))
-        await this.lib.ensure(ids)
-      }
-      for (const pack of loaded) {
-        if (pack === null) continue
+      if (ready.length > 0) await this.lib.ensure(ready.flatMap(idsTouchedByPack))
+      for (const pack of ready) {
         // 预取已在上方一次做完
         const result = await this.applyPack(pack, false, packVersions)
         applied++
@@ -908,7 +964,22 @@ export class SyncEngine {
      * 最容易漏测的形状。收在这里，调用方不必知道有「增量」这回事。
      */
     await this.commit()
-    return { packs: applied, ops: opsApplied, conflicts }
+
+    /**
+     * **缺的那段只剩快照里有** ⇒ 合并那份快照（与冷启动同一条路，按格版本合并，
+     * 本地较新的不会被盖），再接着拉剩下的包。
+     */
+    if (behind.size === 0) return { packs: applied, ops: opsApplied, conflicts, waiting }
+    const merged = new Set<string>()
+    for (const [dev, seq] of behind) {
+      const m = await gaps.covering(dev, seq)
+      if (m === null || merged.has(`${m.dev}/${m.seq}`)) continue
+      merged.add(`${m.dev}/${m.seq}`)
+      opsApplied += await this.applySnapshot(m)
+    }
+    const rest = await this.pull({ ...opts, catchUp: false })
+    for (const [k, v] of rest.conflicts) conflicts.set(k, v)
+    return { packs: applied + rest.packs, ops: opsApplied + rest.ops, conflicts, waiting: [...waiting, ...rest.waiting] }
   }
 
   /**
@@ -973,7 +1044,7 @@ export class SyncEngine {
     pack: Pack,
     prefetch: boolean,
     versions: ReadonlyMap<string, CellVersion>,
-    opts: { recordCtx?: boolean } = {},
+    opts: { recordCtx?: boolean; seen?: PackCtx } = {},
   ): Promise<{ ops: number; conflicts: Map<string, CellValue[]> }> {
     if (prefetch) await this.lib.ensure(idsTouchedByPack(pack))
     // 快照分片不是包：不记 `(dev,seq)` 的 ctx（分片共用 manifest 的 dev/seq，记了会互相覆盖）
@@ -1078,6 +1149,10 @@ export class SyncEngine {
      * 与「收到过多少个包」无关。本地全是基线格（`versions` 为空）时一个都不用取——
      * 那些格没有真实版本，因果判不出任何东西（远端赢、且不报冲突）。
      */
+    if (opts.seen !== undefined && versions.size > 0) {
+      settleWithSnapshot(localCells, incoming, pack.cur, opts.seen)
+      settleWithSnapshot(localState, incomingState, pack.cur, opts.seen)
+    }
     const carriers = new Map<string, { dev: string; seq: number }>()
     for (const c of [...localCells, ...localState]) {
       if (c.v.hlc.dev === '') continue // ANCIENT：基线格，没有真正的 carrier
@@ -1715,7 +1790,7 @@ export class SyncEngine {
    * ⚠️ **快照应用之后必须记下每格版本**（`applyPack` 已经做了）——否则本地格
    * 全都没有版本，下一次合并会把整库当成「极旧」再覆盖一遍。
    */
-  async bootstrap(opts: { name?: string } = {}): Promise<{ snapshot: boolean; packs: number; ops: number; remotePacks: number }> {
+  async bootstrap(opts: { name?: string; tail?: boolean } = {}): Promise<{ snapshot: boolean; packs: number; ops: number; remotePacks: number }> {
     let chosen: SnapshotManifest | null = null
     if (opts.name !== undefined) {
       chosen = await this.manifestAt(opts.name)
@@ -1724,118 +1799,117 @@ export class SyncEngine {
     } else {
       for (const m of await this.latestManifests()) if (chosen === null || m.at > chosen.at) chosen = m
     }
-    let usedSnapshot = false
-    let snapshotCur: PackCtx | null = null
-    let ops = 0
+    const ops = chosen !== null ? await this.applySnapshot(chosen) : 0
 
-    if (chosen !== null) {
-      const m = chosen
-      if (m.schema > this.opts.schema) {
-        throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
-      }
-      /**
-       * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
-       * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
-       */
-      if (m.purged !== undefined && m.purged.length > 0) {
-        await this.applyIncomingPurge(m.purged)
-        this.delta.purged = [...new Set([...(this.delta.purged ?? []), ...m.purged])]
-      }
-      if (m.purgePacks !== undefined && m.purgePacks.length > 0) {
-        this.delta.purgePacks = [...(this.delta.purgePacks ?? []), ...m.purgePacks]
-      }
-      /**
-       * **取分片并发、应用按序**。
-       *
-       * 一个分片冷启动的成本有三段，彼此不依赖：网络 GET、解密、`parseSegment`（CPU），
-       * 以及按本地簿记查版本（IPC）。串着跑时三段互相等待，1M 库就是 10 万个往返
-       * 首尾相接；并行取分片只让「应用」保持顺序（父先于子，且 `applyPack` 改本地
-       * 状态，本来就不能并发）。
-       *
-       * **窗口按字节封顶，不按分片数**：分片体量由「一片装几块」决定（约 0.3–1MB），
-       * 按个数封顶会让窗口内存随分片大小漂（16 × 1MB 还行，100 片就爆）。
-       * 用 manifest 里每个分片自己的字节数（`p[].z`）累加到 `BOOTSTRAP_BYTES`
-       * 为止，峰值内存就与分片大小无关。
-       *
-       * ⚠️ **必须是每片的字节，不能拿 root 总量冒充**：一个 root 拆 n 片时，
-       * 用总量会让它被记成 n 倍体量，窗口只剩 1/n 的并行度。
-       *
-       * 分片序**就是**应用序：按 manifest 摊平后切窗口，不重排。
-       */
-      const segments: SnapshotSegmentRef[] = []
-      for (const root of m.roots) for (const seg of root.p) segments.push(seg)
-      for (let i = 0; i < segments.length; ) {
-        const window: string[] = []
-        let bytes = 0
-        while (i < segments.length && (window.length === 0 || bytes + segments[i]!.z <= BOOTSTRAP_BYTES)) {
-          window.push(segments[i]!.n)
-          bytes += segments[i]!.z
-          i++
-        }
-        /**
-         * 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）。
-         *
-         * **窗口按字节封顶只保住了内存，没保住限流**：分片可以小到几 KB，8MB 窗口于是
-         * 可能装下上千个分片，`Promise.all` 会同时打出去——对象存储按请求数限流，
-         * 结果是一片 503，重试层再把时间花在退避上。所以请求数另有一个上限，
-         * 与字节窗口互相独立：字节管峰值内存，个数管对端压力。
-         */
-        const loaded = await mapBoundedStrict(window, BOOTSTRAP_CONCURRENCY, async (segmentName) => {
-          const bytes = await this.store.get(`${SEGMENT_PREFIX}${segmentName}`)
-          if (!bytes) throw new Error(`sync: snapshot segment missing (${segmentName})`)
-          const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, segmentName)
-          const segment = plain ? parseSegment(plain) : null
-          if (!segment) throw new Error(`sync: snapshot segment unreadable (${segmentName})`)
-          return segment
-        })
-        /**
-         * **版本查询按窗口批量**，不按分片。
-         *
-         * 每片一次 `versionsOf` 在生产是**一次跨进程 DB 查询**：10 万片就是 10 万次
-         * IPC 往返，而每次只问几十个键。窗口内一次问一批，成本降一个量级，
-         * 且与分片数脱钩（同一条纪律：边界成本不随库体量线性涨）。
-         *
-         * 传**整个窗口**的版本表给每个分片是安全的：`applyPack` 按 key 取，
-         * 而且本轮已写进 `versionDelta` 的版本优先级更高（`??` 左侧），不会读到旧值。
-         */
-        const windowKeys: string[] = []
-        for (const segment of loaded) for (const c of segment.cells) windowKeys.push(c.key)
-        const windowVersions = windowKeys.length > 0 ? await this.book.versionsOf(windowKeys) : new Map<string, CellVersion>()
-        // 应用必须按 manifest 序：块不可拆且父先于子
-        for (const segment of loaded) {
-          const pack: Pack = {
-            f: PACK_FORMAT,
-            dev: m.dev,
-            seq: m.seq,
-            cur: m.cur,
-            cells: segment.cells,
-            schema: m.schema,
-            at: m.at,
-          }
-          ops += (await this.applyPack(pack, false, windowVersions, { recordCtx: false })).ops
-          usedSnapshot = true
-        }
-      }
-      snapshotCur = m.cur
-    }
-
-    /**
-     * **先落盘、再写起始游标**：manifest 的 `cur` 一旦写进簿记，pull 就会跳过
-     * 它覆盖的旧包；若这时快照的格还没落盘，崩溃后重开就是「游标说看过、盘上没有」。
-     */
-    if (usedSnapshot) {
-      const saved = await this.lib.flush()
-      if (!saved) throw new Error('sync: local save failed; snapshot cursors not advanced')
-      this.appliedDirty = false
-      if (snapshotCur !== null) this.delta.cursors = snapshotCur
-      await this.commit()
-    }
-
+    // 恢复到某一刻：快照之后的改动正是用户不要的
+    if (opts.tail === false) return { snapshot: chosen !== null, packs: 0, ops, remotePacks: 0 }
     // 本地刚清空：自己设备的旧包正是要拉的内容，不能跳过
     const tail = await this.pull({ includeOwn: true })
     // 远端到底有没有内容：join 判据要用它区分「空桶首次」与「有内容却拉不到」
     const remotePacks = (await this.store.listPrefixes('logs/')).filter((p) => deviceOfLogPrefix(p) !== null).length
-    return { snapshot: usedSnapshot, packs: tail.packs, ops: ops + tail.ops, remotePacks }
+    return { snapshot: chosen !== null, packs: tail.packs, ops: ops + tail.ops, remotePacks }
+  }
+
+  /** **把一份快照合并进本地**（冷启动与补缺口共用），返回应用了多少条 op */
+  private async applySnapshot(m: SnapshotManifest): Promise<number> {
+    let ops = 0
+    // 合并前我见过谁的哪一包：本地已有的格和快照对账时要用（见 `settleWithSnapshot`）
+    const seen = mergeCtx((await this.bookSnapshot()).cursors(), this.delta.cursors ?? {})
+    if (m.schema > this.opts.schema) {
+      throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
+    }
+    /**
+     * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
+     * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
+     */
+    if (m.purged !== undefined && m.purged.length > 0) {
+      await this.applyIncomingPurge(m.purged)
+      this.delta.purged = [...new Set([...(this.delta.purged ?? []), ...m.purged])]
+    }
+    if (m.purgePacks !== undefined && m.purgePacks.length > 0) {
+      this.delta.purgePacks = [...(this.delta.purgePacks ?? []), ...m.purgePacks]
+    }
+    /**
+     * **取分片并发、应用按序**。
+     *
+     * 一个分片冷启动的成本有三段，彼此不依赖：网络 GET、解密、`parseSegment`（CPU），
+     * 以及按本地簿记查版本（IPC）。串着跑时三段互相等待，1M 库就是 10 万个往返
+     * 首尾相接；并行取分片只让「应用」保持顺序（父先于子，且 `applyPack` 改本地
+     * 状态，本来就不能并发）。
+     *
+     * **窗口按字节封顶，不按分片数**：分片体量由「一片装几块」决定（约 0.3–1MB），
+     * 按个数封顶会让窗口内存随分片大小漂（16 × 1MB 还行，100 片就爆）。
+     * 用 manifest 里每个分片自己的字节数（`p[].z`）累加到 `BOOTSTRAP_BYTES`
+     * 为止，峰值内存就与分片大小无关。
+     *
+     * ⚠️ **必须是每片的字节，不能拿 root 总量冒充**：一个 root 拆 n 片时，
+     * 用总量会让它被记成 n 倍体量，窗口只剩 1/n 的并行度。
+     *
+     * 分片序**就是**应用序：按 manifest 摊平后切窗口，不重排。
+     */
+    const segments: SnapshotSegmentRef[] = []
+    for (const root of m.roots) for (const seg of root.p) segments.push(seg)
+    for (let i = 0; i < segments.length; ) {
+      const window: string[] = []
+      let bytes = 0
+      while (i < segments.length && (window.length === 0 || bytes + segments[i]!.z <= BOOTSTRAP_BYTES)) {
+        window.push(segments[i]!.n)
+        bytes += segments[i]!.z
+        i++
+      }
+      /**
+       * 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）。
+       *
+       * **窗口按字节封顶只保住了内存，没保住限流**：分片可以小到几 KB，8MB 窗口于是
+       * 可能装下上千个分片，`Promise.all` 会同时打出去——对象存储按请求数限流，
+       * 结果是一片 503，重试层再把时间花在退避上。所以请求数另有一个上限，
+       * 与字节窗口互相独立：字节管峰值内存，个数管对端压力。
+       */
+      const loaded = await mapBoundedStrict(window, BOOTSTRAP_CONCURRENCY, async (segmentName) => {
+        const bytes = await this.store.get(`${SEGMENT_PREFIX}${segmentName}`)
+        if (!bytes) throw new Error(`sync: snapshot segment missing (${segmentName})`)
+        const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, segmentName)
+        const segment = plain ? parseSegment(plain) : null
+        if (!segment) throw new Error(`sync: snapshot segment unreadable (${segmentName})`)
+        return segment
+      })
+      /**
+       * **版本查询按窗口批量**，不按分片。
+       *
+       * 每片一次 `versionsOf` 在生产是**一次跨进程 DB 查询**：10 万片就是 10 万次
+       * IPC 往返，而每次只问几十个键。窗口内一次问一批，成本降一个量级，
+       * 且与分片数脱钩（同一条纪律：边界成本不随库体量线性涨）。
+       *
+       * 传**整个窗口**的版本表给每个分片是安全的：`applyPack` 按 key 取，
+       * 而且本轮已写进 `versionDelta` 的版本优先级更高（`??` 左侧），不会读到旧值。
+       */
+      const windowKeys: string[] = []
+      for (const segment of loaded) for (const c of segment.cells) windowKeys.push(c.key)
+      const windowVersions = windowKeys.length > 0 ? await this.book.versionsOf(windowKeys) : new Map<string, CellVersion>()
+      // 应用必须按 manifest 序：块不可拆且父先于子
+      for (const segment of loaded) {
+        const pack: Pack = {
+          f: PACK_FORMAT,
+          dev: m.dev,
+          seq: m.seq,
+          cur: m.cur,
+          cells: segment.cells,
+          schema: m.schema,
+          at: m.at,
+        }
+        ops += (await this.applyPack(pack, false, windowVersions, { recordCtx: false, seen })).ops
+      }
+    }
+    /**
+     * **先落盘、再写起始游标**：manifest 的 `cur` 一旦写进簿记，pull 就会跳过
+     * 它覆盖的旧包；若这时快照的格还没落盘，崩溃后重开就是「游标说看过、盘上没有」。
+     */
+    const saved = await this.lib.flush()
+    if (!saved) throw new Error('sync: local save failed; snapshot cursors not advanced')
+    this.appliedDirty = false
+    this.delta.cursors = mergeCtx(this.delta.cursors ?? {}, m.cur)
+    await this.commit()
+    return ops
   }
 
   /**
@@ -2023,6 +2097,55 @@ const BOOTSTRAP_CONCURRENCY = 32
  * 包比快照分片小（一个包是「一轮改动」的格），8 个在飞的字节量很小。
  */
 const PULL_CONCURRENCY = 8
+
+/**
+ * **缺口最多等多久**（按缺口后面那一包的写入时刻算）。
+ *
+ * 网盘送文件会乱序，但不会差三天；再等不到多半是那个文件坏了。放过它、继续往下走，
+ * 好过让一台设备的全部改动从此停在这里。
+ */
+const GAP_WAIT_MS = 3 * 24 * 60 * 60 * 1000
+
+/**
+ * **日志里的缺口是哪一种**（一轮 pull 共用一份；没有缺口时一次请求都不发）。
+ *
+ * - `none`    那个序号被快照占了，本来就没有日志包；
+ * - `covered` 包已经被快照替掉、从远端删了（这台设备很久没同步）⇒ 去合并那份快照；
+ * - `late`    两样都不是 ⇒ 还没送到，等下一轮。
+ */
+class LogGaps {
+  private readonly store: RemoteStore
+  private readonly latest: () => Promise<SnapshotManifest[]>
+  private manifests: Promise<SnapshotManifest[]> | null = null
+
+  constructor(store: RemoteStore, latest: () => Promise<SnapshotManifest[]>) {
+    this.store = store
+    this.latest = latest
+  }
+
+  /** `exact` ＝ `missing` 那一包确实存在过（写的人自己说的），不用再猜是不是快照占的号 */
+  async why(dev: string, at: number, missing: number, exact: boolean): Promise<'none' | 'covered' | 'late'> {
+    if (!exact) {
+      const taken = new Set((await this.store.list(`snapshots/${dev}/`)).map((n) => parseManifestName(n)?.seq))
+      let hole = false
+      for (let seq = at + 1; seq <= missing && !hole; seq++) hole = !taken.has(seq)
+      // 从没见过这台设备时不算：第一份快照是基线，它的内容不在任何日志包里
+      if (!hole && at > 0) return 'none'
+    }
+    return (await this.covering(dev, missing)) !== null ? 'covered' : 'late'
+  }
+
+  /** 覆盖到 `seq` 的那份快照；几份都够 ⇒ 取水位最高的 */
+  async covering(dev: string, seq: number): Promise<SnapshotManifest | null> {
+    this.manifests ??= this.latest()
+    let best: SnapshotManifest | null = null
+    const reach = (m: SnapshotManifest): number => (m.dev === dev ? Math.max(m.seq, m.cur[dev] ?? 0) : (m.cur[dev] ?? 0))
+    for (const m of await this.manifests) {
+      if (reach(m) >= Math.max(1, seq) && (best === null || reach(m) > reach(best))) best = m
+    }
+    return best
+  }
+}
 
 /** 截断时单个 `DeleteObjects` 请求的上限（S3 协议固定 1000） */
 const DELETE_BATCH = 1000

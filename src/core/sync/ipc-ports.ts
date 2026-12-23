@@ -71,6 +71,12 @@ function okOf(r: unknown): boolean {
   return r !== null && typeof r === 'object' && (r as { ok?: unknown }).ok === true
 }
 
+/** 存储动作失败：把主进程给的原因码（`network`、`auth`…）带出去，界面才说得清是哪一种 */
+function storeError(r: unknown, what: string): Error {
+  const code = r !== null && typeof r === 'object' ? (r as { error?: unknown }).error : undefined
+  return new Error(typeof code === 'string' && code !== '' ? code : `sync: ${what} failed`)
+}
+
 function bytesOf(r: unknown): Uint8Array | null {
   if (!okOf(r)) return null
   const b = (r as { bytes?: unknown }).bytes
@@ -129,7 +135,7 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
   return {
     async put(name, bytes) {
       const r = await bridge.syncStorePut(name, toArrayBuffer(bytes))
-      if (!okOf(r)) throw new Error(`sync: put ${name} failed`)
+      if (!okOf(r)) throw storeError(r, `put ${name}`)
     },
     async get(name) {
       const r = await bridge.syncStoreGet(name)
@@ -138,14 +144,14 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
       const b = bytesOf(r)
       // `ok` 但没字节 ⇒ 空对象（不该发生）：当失败，不把 `null` 混进 `undefined` 那一档
       if (!b) {
-        if (!okOf(r)) throw new Error(`sync: get ${name} failed`)
+        if (!okOf(r)) throw storeError(r, `get ${name}`)
         return undefined
       }
       return b
     },
     async list(prefix, opts) {
       const r = await bridge.syncStoreList(prefix, opts?.startAfter)
-      if (!okOf(r)) throw new Error('sync: list failed')
+      if (!okOf(r)) throw storeError(r, 'list')
       const reply = r as Record<string, unknown> // okOf 已验过是对象；字段逐个校验
       const names = reply.names
       return Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : []
@@ -153,7 +159,7 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
     async listPrefixes(prefix) {
       if (bridge.syncStoreListPrefixes) {
         const r = await bridge.syncStoreListPrefixes(prefix)
-        if (!okOf(r)) throw new Error('sync: list prefixes failed')
+        if (!okOf(r)) throw storeError(r, 'list prefixes')
         const reply = r as Record<string, unknown> // okOf 已验过是对象；字段逐个校验
         const prefixes = reply.prefixes
         return Array.isArray(prefixes) ? prefixes.filter((n): n is string => typeof n === 'string') : []
@@ -172,7 +178,7 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
       // 宿主没有这个面（旧桥）⇒ 空候选集：引擎看到「没有可删的」就不删（保守方向）
       if (bridge.syncStoreListWithTime === undefined) return []
       const r = await bridge.syncStoreListWithTime(prefix)
-      if (!okOf(r)) throw new Error('sync: list with time failed')
+      if (!okOf(r)) throw storeError(r, 'list with time')
       const items = (r as Record<string, unknown>).items
       if (!Array.isArray(items)) return []
       const out: { name: string; at: number }[] = []
@@ -186,19 +192,19 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
     },
     async delete(name) {
       const r = await bridge.syncStoreDelete(name)
-      if (!okOf(r)) throw new Error(`sync: delete ${name} failed`)
+      if (!okOf(r)) throw storeError(r, `delete ${name}`)
     },
     async deleteMany(names) {
       if (names.length === 0) return
       if (bridge.syncStoreDeleteMany) {
         const r = await bridge.syncStoreDeleteMany([...names])
-        if (!okOf(r)) throw new Error('sync: delete many failed')
+        if (!okOf(r)) throw storeError(r, 'delete many')
         return
       }
       // 旧宿主：逐个删（协议相同，只是多几次往返）
       for (const name of names) {
         const r = await bridge.syncStoreDelete(name)
-        if (!okOf(r)) throw new Error(`sync: delete ${name} failed`)
+        if (!okOf(r)) throw storeError(r, `delete ${name}`)
       }
     },
   }

@@ -25,6 +25,8 @@ export type PersistenceDeps = {
   kernel?: KernelClient | null
   /** 宿主推来的 op / 规则额外 op：面把它投影到本地视口缓存（含重画） */
   applyKernelOps?: (ops: readonly Op[]) => void
+  /** 库内容变了（每个事务一次）：自动同步靠它知道有东西要推 */
+  onEdit?: () => void
   deviceStore: DeviceStore
   device: DeviceState
   blocks: BlockStore
@@ -376,9 +378,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     if (kernelClient) {
       await kernelChain
       const swapAt = blocks.swapCount
-      const reply = (await kernelClient.call('replaceWorkspace', [deps.getWs()])) as
-        | { status?: unknown; error?: unknown }
-        | null
+      const reply = await kernelClient.replaceWorkspace(deps.getWs())
       if (!reply || reply.status !== 'ok') {
         return { ok: false, error: reply?.error ?? 'replace failed' }
       }
@@ -546,6 +546,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     try {
       const r = kb.tx(fn, { source, origin: opts.origin })
       lastOps = r.ops
+      if (r.ops.length > 0) deps.onEdit?.()
       opts.capture?.(r.undo)
       if (kernelClient) {
         if (r.ops.length > 0) {
@@ -603,6 +604,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       ops: readonly Op[],
       opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean; purge?: boolean } = {},
     ) => {
+      if (ops.length > 0) deps.onEdit?.()
       if (kernelClient) {
         const purged: string[] = []
         if (opts.purge === true) {

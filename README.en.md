@@ -16,7 +16,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 - **Change once, seen everywhere.** Mirrors, dock windows, query results, and references are the same block, editable in place. Deletion is reversible: blocks go to the trash, and restoring brings back names, properties, and incoming references.
 - **Values and categories apart.** Tags categorize, fields hold values. A tag declares fields for its members, and each member fills them independently. Values can be typed or computed from children, ratios, or formulas—computed at read time, never stored twice.
 - **Views and data apart.** The same content reads as an outline, table, outline table, board, gallery, calendar, mind map, or tabs; switching views never rearranges data.
-- **Local-first, no account.** A library is just a folder; sync writes to your own S3-compatible bucket, and copying the folder is always a complete local backup.
+- **Local-first, no account.** A library is just a folder; sync writes to your own folder, WebDAV or S3 bucket, and copying the folder is always a complete local backup.
 - **AI collaborates without bypassing undo.** Desktop assistant and built-in CLI Agent writes have three permission tiers (Notes only / Ask before writing / Auto, default Ask before writing): Ask before writing collects edits into a reviewed proposal applied once, while Auto writes directly and still undoes a whole run as one entry. Writes always go through the same commands, transactions, and undo, and you can connect local CLI agents, MCP, and Agent Skills.
 
 ### UI at a glance
@@ -57,7 +57,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 | **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR); in-page find `⌘F` (current view + inline atoms + text inside images; non-reflow reveal of hidden fields); command palette; searchable keybindings; Markdown / cross-library link copy; optional link-title fetch on paste; machine API (insert, find/duplicate, create properties, read blocks and backlinks, submit run proposals); MCP endpoint and local `qua mcp` CLI |
 | **Reading, excerpts, and media** | PDF/EPUB/Markdown reader and excerpts; OCR; local media references and video player; timestamp notes; copy-as-image / screenshot sharing |
 | **Themes and appearance** | Multiple built-in light/dark themes with Follow system; theme plugins (`manifest.json` + CSS + optional sandboxed JS) install/import/enable/disable/reload/uninstall locally and register into the light/dark selectors without library sync |
-| **Sync and data** | End-to-end encrypted sync to your own S3 bucket, snapshots and asset sync, trash, full-folder backup, manual unused-asset cleanup |
+| **Sync and data** | End-to-end encrypted automatic sync to a folder, WebDAV or S3, snapshots and asset sync, trash, full-folder backup, manual unused-asset cleanup |
 
 Full details are in **[Features in depth](docs/features.md)**.
 

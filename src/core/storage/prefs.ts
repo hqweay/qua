@@ -39,6 +39,8 @@ import {
 } from '../migrations/prefs.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
+import { normalizeCustomThemes, type CustomTheme } from '../theme/custom.ts'
+import { PLUGIN_ID_RE } from '../plugin/manifest.ts'
 export type { BarPins }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -121,8 +123,7 @@ export interface Prefs {
   /** 主题三档；设备状态，不入 KB */
   theme: ThemeMode
   /**
-   * 亮色槽选中的主题 id（内置预设或已启用的本机主题插件）；设备态、不进库/不随同步走。
-   * 主题插件包本身也保存在本机（桌面插件目录/浏览器本机存储），不随库同步。
+   * 亮色时用的主题 id（内置、自己调的或插件带来的）；设备态，不随库走。
    * 缺省＝内置默认亮色（旧设备字节没有这两格时按缺省）。
    */
   lightTheme: string
@@ -133,13 +134,12 @@ export interface Prefs {
   /** 本机是否显式选过亮/暗槽主题（设备态）：true ⇒ 本机覆盖优先于库默认 */
   themeCustomized: { light: boolean; dark: boolean }
   /**
-   * **本机信任过的主题插件 JS 指纹**（设备态）：key 是插件 id、value 是
-   * `themeJsFingerprint(js)`。只有指纹与当前插件 JS 完全一致才允许 Worker 运行；
-   * 新导入/重新加载/改过的 JS 都自动变回未信任，必须在本机显式再允许。
+   * **本机启用的插件**（设备态）：插件文件夹名 → 启用那一刻整个包的指纹。
+   * 指纹对不上 ＝ 文件变过，要重新确认才跑；换设备也要各自确认。
    */
-  themeJsTrust: Record<string, string>
-  /** 本机停用的主题插件 id 集合（设备态）：停用后不注册进主题切换器，也不执行 JS */
-  themePluginsDisabled: Record<string, true>
+  pluginsEnabled: Record<string, string>
+  /** 插件设置项的现值（设备态）：插件文件夹名 → 键 → 值；类型与取值范围在读的时候按声明核 */
+  pluginSettings: Record<string, Record<string, string | number | boolean>>
   /**
    * **界面语言**（设备态）：`null` ＝ 跟系统语言（首次启动自动选），`zh`／`en` ＝ 用户显式选过。
    *
@@ -190,6 +190,8 @@ export interface Prefs {
    * 不是块内容、不进撤销栈，也不是「这一台机器」的偏好。
    */
   filterPresets: FilterPreset[]
+  /** **自己调的主题**（库态）：跟着库同步，换设备、网页版都能用；用不用、用哪套仍是本机的选择 */
+  customThemes: CustomTheme[]
   /**
    * **保存的搜索**（库态）：搜索框里用户主动留下的原始查询串，最近保存的在前。
    *
@@ -404,6 +406,10 @@ export interface Prefs {
    * 是这台机器的系统快捷键，不进库、不参与同步。
    */
   bossKey: string
+  /** 便签小窗的全局呼出键（设备态，与老板键同一套键形与校验）；空串＝不用。系统级快捷键会占掉别的软件的键，所以默认不占 */
+  quickNoteKey: string
+  /** 看 B 站视频时显示弹幕（设备态） */
+  videoDanmaku: boolean
   /** 页签条的摆法：顶部横排／左侧竖排（设备态） */
   tabBar: TabBarPrefs
   /** 最近关闭的页签（设备态，按关闭时间倒序） */
@@ -542,8 +548,8 @@ export const DEFAULT_PREFS: Prefs = {
   darkTheme: DEFAULT_DARK_THEME_ID,
   libraryTheme: {},
   themeCustomized: { light: false, dark: false },
-  themeJsTrust: {},
-  themePluginsDisabled: {},
+  pluginsEnabled: {},
+  pluginSettings: {},
   locale: null,
   journalDateFormat: '',
   calendar: { ...DEFAULT_CALENDAR_DISPLAY },
@@ -552,6 +558,7 @@ export const DEFAULT_PREFS: Prefs = {
   palettePins: [],
   slashPins: [],
   filterPresets: [],
+  customThemes: [],
   savedSearches: [],
   mountViews: {},
   directorySorts: {},
@@ -585,6 +592,8 @@ export const DEFAULT_PREFS: Prefs = {
   assistantRail: true,
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
+  quickNoteKey: '',
+  videoDanmaku: true,
   tabBar: { ...DEFAULT_TAB_BAR },
   closedTabs: [],
 }
@@ -866,26 +875,24 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     darkTheme,
     libraryTheme,
     themeCustomized,
-    // 本机 JS 信任表：只收「插件 id → 非空指纹」，坏格丢掉、有界
-    themeJsTrust: (() => {
+    pluginsEnabled: (() => {
       const out: Record<string, string> = {}
-      const raw = p.themeJsTrust
+      const raw = p.pluginsEnabled
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        for (const [id, fp] of Object.entries(raw)) {
-          if (isThemeId(id) && typeof fp === 'string' && fp !== '') out[id] = fp
-          if (Object.keys(out).length >= 256) break
+        for (const [key, digest] of Object.entries(raw)) {
+          if (PLUGIN_ID_RE.test(key) && typeof digest === 'string' && digest !== '') out[key] = digest
         }
       }
       return out
     })(),
-    // 本机停用的插件：只收合法 id 且值为 true 的键，有界
-    themePluginsDisabled: (() => {
-      const out: Record<string, true> = {}
-      const raw = p.themePluginsDisabled
+    pluginSettings: (() => {
+      const out: Record<string, Record<string, string | number | boolean>> = {}
+      const raw = p.pluginSettings
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        for (const [id, v] of Object.entries(raw)) {
-          if (isThemeId(id) && v === true) out[id] = true
-          if (Object.keys(out).length >= 256) break
+        for (const [key, values] of Object.entries(raw)) {
+          if (!PLUGIN_ID_RE.test(key) || !values || typeof values !== 'object' || Array.isArray(values)) continue
+          const ok = Object.entries(values).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+          if (ok.length > 0) out[key] = Object.fromEntries(ok) as Record<string, string | number | boolean>
         }
       }
       return out
@@ -951,6 +958,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     palettePins,
     slashPins,
     filterPresets,
+    customThemes: normalizeCustomThemes(p.customThemes),
     savedSearches,
     // 阅读进度：键是块 id，值是「第几页＋页内比例」；坏格丢掉（那一本回到第一页，不猜位置）
     readingProgress: (() => {
@@ -992,6 +1000,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     aiRecipes: normalizeAiRecipes(p.aiRecipes),
     // 老板键：缺字段/坏键回默认，不让非法加速键进偏好
     bossKey: normalizeBossKey(p.bossKey),
+    quickNoteKey: normalizeBossKey(p.quickNoteKey, ''),
+    videoDanmaku: p.videoDanmaku !== false,
     aiMenuRecipes: (() => {
       const raw = p.aiMenuRecipes
       if (!Array.isArray(raw)) return undefined

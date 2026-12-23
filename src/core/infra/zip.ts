@@ -1,5 +1,5 @@
 /**
- * **ZIP 读取（只读）**：中央目录 + 按需解压。
+ * **ZIP**：读（中央目录 + 按需解压）与写（只装几个小文件，不压缩）。
  *
  * 住在 `core/infra` 而不是 EPUB 适配器里：书名的插入期提取只需要这两条函数，
  * 不该为了读一个 OPF 把整个阅读引擎（foliate）拉进主路径。
@@ -67,3 +67,52 @@ export async function entryBytes(entry: ZipEntry | undefined): Promise<Uint8Arra
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
+const CRC = new Uint32Array(256).map((_, n) => {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  return c >>> 0
+})
+const crc32 = (data: Uint8Array): number => {
+  let c = 0xffffffff
+  for (const b of data) c = CRC[(c ^ b) & 0xff]! ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** 把几个小文件打成 zip（不压缩：这里只装几 KB 的文本） */
+export function zipOf(files: readonly { path: string; data: Uint8Array }[]): Uint8Array {
+  const parts: Uint8Array[] = []
+  const central: Uint8Array[] = []
+  let at = 0
+  for (const f of files) {
+    const name = new TextEncoder().encode(f.path)
+    // 版本 20／UTF-8 文件名／不压缩／时间留空／crc／大小
+    const common = new DataView(new ArrayBuffer(26))
+    common.setUint16(0, 20, true)
+    common.setUint16(2, 0x0800, true)
+    common.setUint16(8, 0x21, true)
+    common.setUint32(10, crc32(f.data), true)
+    common.setUint32(14, f.data.length, true)
+    common.setUint32(18, f.data.length, true)
+    common.setUint16(22, name.length, true)
+    const head = new Uint8Array(common.buffer)
+    parts.push(new Uint8Array([0x50, 0x4b, 3, 4]), head, name, f.data)
+    const tail = new DataView(new ArrayBuffer(14))
+    tail.setUint32(10, at, true)
+    central.push(new Uint8Array([0x50, 0x4b, 1, 2, 20, 0]), head, new Uint8Array(tail.buffer), name)
+    at += 30 + name.length + f.data.length
+  }
+  const size = central.reduce((n, x) => n + x.length, 0)
+  const end = new DataView(new ArrayBuffer(18))
+  end.setUint16(4, files.length, true)
+  end.setUint16(6, files.length, true)
+  end.setUint32(8, size, true)
+  end.setUint32(12, at, true)
+  const all = [...parts, ...central, new Uint8Array([0x50, 0x4b, 5, 6]), new Uint8Array(end.buffer)]
+  const out = new Uint8Array(all.reduce((n, x) => n + x.length, 0))
+  let to = 0
+  for (const x of all) {
+    out.set(x, to)
+    to += x.length
+  }
+  return out
+}

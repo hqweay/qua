@@ -3685,7 +3685,7 @@
   cursor: pointer;
   display: inline-flex;
   align-items: baseline;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
   min-width: 0;
   max-width: 100%;
 }
@@ -7020,6 +7020,76 @@ button.blk-auto-chip {
   width: var(--ui-rail-w);
   background: var(--ui-rail);
   pointer-events: none;
+}
+/*
+ * **图注**：图在上、说明在正下方居中。只换画的次序（`order`），`.tx` 仍是这一行的正文——
+ * 光标、撤销、搜索、导出都不必知道它住在下面。块标出流，留在图的左上角。
+ */
+.blk[data-figure] > .left {
+  position: absolute;
+  top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+}
+.blk[data-figure] > .blk-asset-body {
+  --asset-bottom-gap: var(--ui-gap-1);
+}
+.blk[data-figure] > .blk-flow {
+  --figure-col: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
+  --figure-indent: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  /* 图注和图一样宽（小图不放大）；图太窄时至少留出一句话的宽，不把字挤成一条 */
+  --figure-w: max(min(var(--figure-col) * var(--asset-w, 1), var(--figure-max, 100%)), min(var(--figure-col), 240px));
+  order: 1;
+  flex: 0 0 auto;
+  width: var(--figure-w);
+  margin-inline: var(--figure-indent) 0;
+  margin-block-end: var(--ui-gap-4);
+  font-size: var(--ui-fs-sm);
+  text-align: center;
+}
+/* 比图宽时靠图的那一侧对齐，不然字会飘到图外面去 */
+.blk[data-figure='l'][data-figure-small] > .blk-flow {
+  text-align: start;
+}
+.blk[data-figure='r'][data-figure-small] > .blk-flow {
+  text-align: end;
+}
+.blk[data-figure] > .blk-flow > .tx {
+  color: var(--ui-text-tertiary);
+}
+.blk[data-figure='c'] > .blk-flow {
+  margin-inline-start: calc(var(--figure-indent) + (var(--figure-col) - var(--figure-w)) / 2);
+}
+.blk[data-figure='r'] > .blk-flow {
+  margin-inline-start: calc(var(--figure-indent) + var(--figure-col) - var(--figure-w));
+}
+.blk[data-figure] > :is(.blk-props-line, .blk-props-manage) {
+  order: 2;
+}
+.blk[data-figure] > .blk-acts {
+  position: absolute;
+  inset-block-end: var(--ui-gap-4);
+  inset-inline-end: 0;
+}
+/* 没写说明的图不占那一行；指到图上时在图底浮出入口，点它就把光标放进说明 */
+.blk[data-figure][data-name-hidden='1']:not([data-caret='1']) > .blk-asset-body {
+  --asset-bottom-gap: var(--ui-gap-4);
+}
+.blk[data-figure][data-name-hidden='1']:not([data-caret='1']):hover > .blk-flow {
+  display: block;
+  position: absolute;
+  z-index: var(--ui-z-rail);
+  inset-block-end: calc(var(--ui-gap-4) * 2);
+  width: var(--figure-w);
+  margin-block-end: 0;
+  pointer-events: none;
+}
+.blk[data-figure][data-name-hidden='1']:not([data-caret='1']):hover > .blk-flow > .tx {
+  display: inline-block;
+  padding-inline: var(--ui-gap-4);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  cursor: text;
+  pointer-events: auto;
 }
 /*
  * **静止的空名字图片：补线不能从身体顶起**。身体顶就是行顶，块标在行顶下一半行盒；

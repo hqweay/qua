@@ -173,6 +173,7 @@ export const CATEGORY_ICONS: Record<string, string> = {
   [t('menu.cat.dev')]: 'lucide:flask-conical',
   [t('menu.cat.widget')]: 'lucide:square-kanban',
   [t('menu.cat.export')]: 'lucide:download',
+  [t('menu.cat.plugin')]: 'lucide:puzzle',
 }
 
 /** 绑定 → 行（菜单/斜杠/工具栏/面板都用它；标题来自**命令表**，绑定只负责挂载点） */
@@ -1104,6 +1105,8 @@ export class Layers {
     // 子面板的抬头已经是这一组的名字（`title: row.label`）：第一组再画一遍就是同一句话两次。
     // 多组子菜单仍保留分隔（图片尺寸／对齐这类），只吞掉与抬头重复的那一次。
     let firstGroupSeen = false
+    // 「打开」组里第一行就叫「打开」：标题没说新东西，整张菜单改画分隔线（字留给读屏）
+    level.listEl.toggleAttribute('data-ruled', level.rows.some((r) => r.label === groupTitle(r.group)))
     level.rows.forEach((r, i) => {
       if (!level.compact) {
         const g = groupTitle(r.group)

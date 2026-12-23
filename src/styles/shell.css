@@ -299,6 +299,7 @@ body[data-topbar-drop-active='1'] .topbar-left-tools {
   min-width: 0;
   pointer-events: none;
 }
+.split-head .pin-gap,
 .center-head .pin-gap {
   flex: 0 0 0;
 }

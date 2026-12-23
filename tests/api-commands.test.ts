@@ -10,6 +10,7 @@ import {
   choicesOf,
   flatten,
   hasList,
+  isDeleted,
   journalId,
   mkBlock,
   mkPropDef,
@@ -22,6 +23,7 @@ import {
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { apiCommands } from '../src/app/commands/api.ts'
+import { API_COMMAND_OPS } from '../src/core/api/contract.ts'
 
 const page = (id: string, name: string): Block => {
   // 真页的正文＝名字（mkPageBlock 同形）；空正文页会被当空块占位、触发接管
@@ -1342,4 +1344,44 @@ test('get-block：统一读取投影支持 budget 显式截断、反链索引复
   const badBudget = cmds.apiGetBlock({ block: { id: parentId }, budget: { maxNodes: 0 } })
   assert.equal(badBudget.ok, false)
   if (!badBudget.ok) assert.equal(badBudget.error.code, 'bad-args')
+})
+
+test('位置只数看得见的块：凡是收 index 的命令，父块里混着已删块也要落对地方', () => {
+  const at = {
+    'insert-markdown': (c: ReturnType<typeof setup>['cmds'], index: number) => c.apiInsertMarkdown({ markdown: '新', parent: { alias: '收件箱' }, index }),
+    'move-block': (c: ReturnType<typeof setup>['cmds'], index: number) => c.apiMoveBlock({ block: { id: 'k0' }, parent: { alias: '收件箱' }, index }),
+  }
+  const withIndex = API_COMMAND_OPS.filter((op) => 'index' in op.input.properties).map((op) => op.command.replace('core.api/', ''))
+  assert.deepEqual(withIndex.sort(), Object.keys(at).sort(), '新加一条收位置的命令，也要过这一关')
+  for (const [name, run] of Object.entries(at)) {
+    for (let index = 0; index <= 4; index++) {
+      const { cmds, kb, inbox } = setup()
+      kb.tx((tx) => {
+        ;['甲', '删一', '乙', '删二', '丙'].forEach((t, i) => tx.insert(Object.assign(mkBlock(t), { id: `k${i}` }), inbox.id, i))
+        tx.remove('k1')
+        tx.remove('k3')
+      })
+      const want = ['甲', '乙', '丙'].filter((x) => name !== 'move-block' || x !== '甲')
+      want.splice(index, 0, name === 'move-block' ? '甲' : '新')
+      const r = run(cmds, index)
+      assert.equal(r.ok, true)
+      const live = kb.get(inbox.id)!.children.filter((b) => !isDeleted(b)).map((b) => plainText(b.content))
+      assert.deepEqual(live, want, `${name} index=${index}`)
+      if (name === 'move-block' && r.ok) assert.equal((r as { index?: number }).index, live.indexOf('甲'), '报回来的位置同一口径')
+    }
+  }
+})
+
+test('update：addTags／removeTags 只动点名的；tags 仍是整组替换，不能混用', () => {
+  const { cmds, kb } = setup()
+  const id = (cmds.apiInsertMarkdown({ markdown: 'x', parent: { alias: '收件箱' }, tags: ['原有'] }) as { rootIds: string[] }).rootIds[0]!
+  const names = () => (prop(kb.get(id)!, '_tags') as string[]).map((t) => (prop(kb.get(t)!, '_aliases') as string[])[0])
+  const up = (over: Record<string, unknown>) => cmds.apiUpdateBlock({ block: { id }, ...over })
+  assert.equal(up({ addTags: ['新加', '原有'] }).ok, true)
+  assert.deepEqual(names(), ['原有', '新加'], '重复的不加两份')
+  assert.equal(up({ removeTags: ['原有', '从没有过'], addTags: ['第三'] }).ok, true)
+  assert.deepEqual(names(), ['新加', '第三'])
+  assert.equal(up({ tags: ['a'], addTags: ['b'] }).ok, false)
+  assert.equal(up({ tags: ['只剩它'] }).ok, true)
+  assert.deepEqual(names(), ['只剩它'])
 })

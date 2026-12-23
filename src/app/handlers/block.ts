@@ -751,6 +751,25 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return runId !== null
   },
 
+  /** 视频块：不带地址就先出一格输入框 */
+  'core.editor/insert-video': (a, app) => {
+    const id = targetBlock(a, app)
+    if (!id) return false
+    if (a.url === undefined) {
+      const made = app.ed.insert.insertVideoAfter(id)
+      if (made === null) return false
+      app.focusVideoUrl(made)
+      return true
+    }
+    return app.insertVideo({ afterId: id, url: S(a.url) })
+  },
+  'core.block/set-video': (a, app) => app.insertVideo({ blockId: S(a.blockId), url: S(a.url) }),
+  'core.link/to-video': (a, app) => {
+    const hit = app.ed.findRun(S(a.atomId))
+    if (!hit || hit.run.t !== 'link') return false
+    return app.insertVideo({ linkId: hit.run.id, url: hit.run.url })
+  },
+
   /**
    * **插入数学块**：空行原地变身、有内容在下面新建（与代码/图片块同一条落点）。
    * 人走的入口先开表单，提交才建块；机器接口带 `tex` 时直接建。

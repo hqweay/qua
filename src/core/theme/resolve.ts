@@ -2,8 +2,8 @@
  * **主题选择解析**（纯函数，零 DOM）。
  *
  * 偏好里存三格：档位 `system|light|dark` ＋ 亮色槽主题 id ＋ 暗色槽主题 id。
- * 按档位/OS 定下变体，再从该变体的槽里选主题（内置预设或已启用的主题插件）；
- * 选中的是缺失/变体不符/损坏/停用的条目时回退该变体的默认内置主题，并带回原因。
+ * 按档位/OS 定下变体，再从该变体的槽里选主题；选中的不在了或亮暗不符时，
+ * 回退该变体的默认内置主题，并带回原因。
  */
 import type { ThemeMode } from '../storage/prefs.ts'
 import { builtinThemeOf, defaultThemeIdFor } from './builtin.ts'
@@ -15,12 +15,12 @@ export interface ThemeSelection {
   darkTheme: string
 }
 
-export type ThemeFallbackReason = 'missing' | 'variant-mismatch' | 'invalid' | 'disabled'
+export type ThemeFallbackReason = 'missing' | 'variant-mismatch'
 
 export interface ResolvedActiveTheme {
   themeId: string
   variant: ThemeVariant
-  source: 'builtin' | 'plugin'
+  source: 'builtin' | 'added'
   definition?: ThemeDefinition
   /** 原选中的主题不可用时回退到默认内置主题；没有回退则缺省 */
   fallback?: ThemeFallbackReason
@@ -52,11 +52,11 @@ export function effectiveThemeSelection(p: ThemePreferenceSource): ThemeSelectio
   }
 }
 
-/** `plugins` 只含**已启用且校验通过**的主题插件定义 */
+/** `added`＝内置之外此刻能用的（自己调的、插件带来的），都校验过 */
 export function resolveActiveTheme(
   selection: ThemeSelection,
   prefersDark: boolean,
-  plugins: readonly ThemeDefinition[],
+  added: readonly ThemeDefinition[],
 ): ResolvedActiveTheme {
   const variant = resolvedVariantOf(selection.mode, prefersDark)
   const chosen = selectedThemeIdOf(selection, variant)
@@ -73,8 +73,8 @@ export function resolveActiveTheme(
     if (builtin.variant !== variant) return fallbackDefault('variant-mismatch')
     return { themeId: builtin.id, variant, source: 'builtin' }
   }
-  const plugin = plugins.find((t) => t.id === chosen)
-  if (!plugin) return fallbackDefault('missing')
-  if (plugin.variant !== variant) return fallbackDefault('variant-mismatch')
-  return { themeId: plugin.id, variant, source: 'plugin', definition: plugin }
+  const theme = added.find((t) => t.id === chosen)
+  if (!theme) return fallbackDefault('missing')
+  if (theme.variant !== variant) return fallbackDefault('variant-mismatch')
+  return { themeId: theme.id, variant, source: 'added', definition: theme }
 }

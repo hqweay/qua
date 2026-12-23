@@ -51,6 +51,9 @@ const NAMED_ACCEL: Record<string, string> = {
   escape: 'Escape',
 }
 
+/** Electron 加速键认得的标点（`+` 是分隔符，不收） */
+const PUNCTUATION = new Set([..."`-=[]\\;',./"])
+
 export type BossKeyIssue = 'modifier' | 'reserved' | 'unsupported'
 
 type ParsedBossKey =
@@ -60,7 +63,7 @@ type ParsedBossKey =
 function supportedBase(base: string): boolean {
   if (/^[a-z]$/.test(base) || /^[0-9]$/.test(base)) return true
   if (/^f([1-9]|1[0-9]|2[0-4])$/.test(base)) return true
-  return NAMED_KEYS.has(base)
+  return NAMED_KEYS.has(base) || PUNCTUATION.has(base)
 }
 
 function parseBossKey(raw: unknown): ParsedBossKey {
@@ -79,9 +82,11 @@ function parseBossKey(raw: unknown): ParsedBossKey {
       bases.push(p)
     }
   }
-  if (!PRIMARY_MODS.some((m) => mods.includes(m))) return { ok: false, reason: 'modifier' }
-  if (bases.length !== 1) return { ok: false, reason: 'unsupported' }
-  const base = bases[0]!
+  if (bases.length > 1) return { ok: false, reason: 'unsupported' }
+  const base = bases[0] ?? ''
+  // 功能键不产生文字，可以单独当全局键；其余必须带修饰键，否则在别的软件里就打不出这个字了
+  if (!/^f\d+$/.test(base) && !PRIMARY_MODS.some((m) => mods.includes(m))) return { ok: false, reason: 'modifier' }
+  if (base === '') return { ok: false, reason: 'unsupported' }
   if (!supportedBase(base)) return { ok: false, reason: 'unsupported' }
   const orderedMods = MOD_ORDER.filter((m) => mods.includes(m))
   const key = [...orderedMods, base].join('+')
@@ -96,9 +101,9 @@ export function validateBossKey(raw: unknown): { ok: true; key: string } | { ok:
 }
 
 /** 设备偏好形状兜底：缺字段/坏形状回默认，不把非法值带进偏好 */
-export function normalizeBossKey(raw: unknown): string {
+export function normalizeBossKey(raw: unknown, fallback = DEFAULT_BOSS_KEY): string {
   const p = parseBossKey(raw)
-  return p.ok ? p.key : DEFAULT_BOSS_KEY
+  return p.ok ? p.key : fallback
 }
 
 /** canonical 键形 → Electron `globalShortcut` 加速键；不合法返回 null */

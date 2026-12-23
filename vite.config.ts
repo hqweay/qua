@@ -213,6 +213,8 @@ export default defineConfig(({ command }) => ({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
+      // 便签小窗是单独的一页（`electron/quick-note.ts`）
+      input: ['index.html', 'note.html'],
       output: {
         /**
          * 图标 path 数据（纯数据、约 1M 源文本）拆成独立 chunk：
@@ -267,6 +269,7 @@ export default defineConfig(({ command }) => ({
    */
   worker: { format: 'iife', plugins: () => [inlineWasm(), ocrDetectionNormalization(), ocrRuntimeAssets()] },
   // 固定端口 5180（README 写死的那个）
-  server: { port: 5180, strictPort: true },
+  // 本机工具与临时文件都在 .cache：监视它会撞上被占用的文件，整个 dev 就崩
+  server: { port: 5180, strictPort: true, watch: { ignored: ['**/.cache/**'] } },
   preview: { port: 5180, strictPort: true },
 }))

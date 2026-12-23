@@ -4,7 +4,7 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { blockTypeOf, declaredFieldIds, displayNameOf, hasList, hasValue, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { blockTypeOf, declaredFieldIds, displayNameOf, hasList, hasValue, listsOf, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
@@ -75,6 +75,15 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
   'core.block/extract-to-page': (a, app) => {
     const id = S(a.blockId) || curBlock(app)
     return id ? app.extractToPage(id) : false
+  },
+  /** 并进另一页／标签：没点名哪一块时，光标那块有名字用它，否则用当前页 */
+  'core.block/merge-into': (a, app) => {
+    const cur = curBlock(app)
+    const b = cur ? app.ed.store.find(cur) : undefined
+    const id = S(a.blockId) || (b && listsOf(b).length > 0 ? b.id : app.activePageId())
+    if (!id) return false
+    app.mergeInto(id, S(a.targetId) || undefined)
+    return true
   },
   'core.block/as-tag': (a, app) => {
     const ids = idsOfThisCall(a, app, { allRows: true })

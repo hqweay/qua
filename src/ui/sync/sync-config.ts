@@ -1,20 +1,21 @@
 /**
- * **同步配置面板**：这个库往哪个 S3 桶去、钥匙长什么样。
+ * **同步配置面板**：存到哪里、钥匙长什么样、要不要自动。
  *
- * 只装**配置**——S3 字段、生成/解锁/导出钥匙。它不装「上次同步」与「立即同步」：
- * 那是运行状态与动作，归常驻的顶栏指示器和它的浮层。
+ * 只装**配置**。「上次同步」与「立即同步」是运行状态与动作，归常驻的顶栏指示器和它的浮层。
  *
- * 面板不拥有状态：读 `deps.facts()`／`deps.s3()`，写动作全部经装配层给的回调。
+ * 面板不拥有状态：读 `deps.facts()`／`deps.target()`，写动作全部经装配层给的回调。
  * 恢复码是面板自己的一次性展示状态（不落盘、收起即清）。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
-import { syncPhaseOf, type SyncFacts, type SyncPhase } from '../../core/sync/sync-phase.ts'
+import { syncPhaseOf, type SyncFacts } from '../../core/sync/sync-phase.ts'
 import type { SnapshotInfo } from '../../core/sync/engine.ts'
-import { emptyS3Values, S3_FIELDS, type S3Key, type S3Values } from '../../core/sync/s3-config.ts'
-import { pickOne } from '../chrome/pick-one.ts'
+import { settingRow } from '../settings/setting-row.ts'
+import { TargetForm, type TargetFormDeps } from './target-form.ts'
+
+export type { SyncTargetView } from './target-form.ts'
 
 /** 配置面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
-export interface SyncConfigDeps {
+export interface SyncConfigDeps extends TargetFormDeps {
   /**
    * **重新问一次真实状态**（钥匙解开了没）。状态是异步的（问主进程），
    * 挂载后要再画一次；让调用方记得调就会漏——漏了的表现是「明明有钥匙，面却说没有」。
@@ -22,14 +23,8 @@ export interface SyncConfigDeps {
   refresh: () => Promise<void>
   /** 现在的状态（活引用；动作之后面板自己重画） */
   facts: () => SyncFacts
-  /** 这个库的 S3 配置（非密钥值；密钥位置留空）＋ 密钥有没有；`null` ＝ 还没读到 */
-  s3: () => { values: S3Values; hasSecret: boolean } | null
-  /** 保存整份 S3 配置；失败带字段问题（就地标红，不重画整张卡） */
-  saveS3: (
-    values: S3Values,
-  ) => Promise<{ ok: true } | { ok: false; issues?: { field: S3Key | null; message: MsgId }[]; error?: string }>
-  /** 测已保存的 S3 配置（主进程发一次真探针） */
-  testConnector: () => Promise<{ ok: boolean; reason?: string }>
+  /** 自动同步的开关 */
+  setAuto: (on: boolean) => Promise<void>
   /** 生成密钥；返回恢复码（**只此一次**） */
   createKey: () => Promise<string>
   /** 解锁（恢复码或导出的密钥） */
@@ -58,7 +53,6 @@ export interface SyncConfigDeps {
   stateConflicts?: () => readonly StateConflictView[]
   /** 解决一条库编排冲突：保留当前 / 采用另一版 */
   resolveStateConflict?: (id: string, action: 'keep' | 'take') => void
-  toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
 export interface StateConflictView {
@@ -82,8 +76,9 @@ export class SyncConfigPanel {
   private disposed = false
   /** 「用已有密钥加入」的表单展开着（只在 no-key 阶段有意义） */
   private joinOpen = false
-  /** 上次画出来的阶段；保存成功后用它判「要不要重画」（phase 变了才重画，避免打断输入） */
-  private renderedPhase: SyncPhase | null = null
+  private readonly form: TargetForm
+  /** 打开这一页时自动试过一次连接了 */
+  private probed = false
   /** 快照列表的读面状态（`null` ＝ 还没读；读失败单独一格，不把两种状态混在一起） */
   private snapshotRows: SnapshotInfo[] | null = null
   private snapshotError: string | null = null
@@ -91,12 +86,13 @@ export class SyncConfigPanel {
   /** 拍快照/恢复正在跑：按钮禁用，不重入 */
   private snapshotBusy = false
 
-  /** 当前 S3 表单的整份保存（失焦/测试/切页共用；dispose 兜底最后一个没失焦的字段） */
-  private pendingPersist: (() => Promise<boolean>) | null = null
   constructor(deps: SyncConfigDeps) {
     this.deps = deps
     this.root = document.createElement('div')
     this.root.className = 'sync-config'
+    this.form = new TargetForm(deps, () => {
+      if (!this.disposed) this.render()
+    })
   }
 
   /** 挂进宿主；状态是异步的，调用方用 `refresh()` 再画一次 */
@@ -121,169 +117,49 @@ export class SyncConfigPanel {
     }
     const facts = this.deps.facts()
     const phase = syncPhaseOf(facts)
-    this.renderedPhase = phase.phase
-    const parts = [this.sectionS3(), this.sectionKey(facts, phase)]
+    const where = this.section('ui.sync.where')
+    where.dataset.sync = 'target'
+    where.append(...this.form.render())
+    const parts = [where]
+    // 还没选好存哪里就先不提加密：一步一步来
+    if (phase.phase === 'no-key' || phase.phase === 'locked' || phase.phase === 'ready') parts.push(this.sectionKey(facts, phase))
+    if (phase.phase === 'ready') parts.push(this.autoRow())
     const conflicts = this.deps.stateConflicts?.() ?? []
     if (conflicts.length > 0) parts.push(this.sectionStateConflicts(conflicts))
-    // 快照只在一切就绪时出现：读 manifest 要锁已解开、桶已配置可连
-    if (phase.phase === 'ready' && this.deps.snapshots) parts.push(this.sectionSnapshots())
+    // 快照只在一切就绪时出现：读 manifest 要锁已解开、存储可连
+    // 刚生成密钥时先让人把恢复码存好，别的往后放
+    if (phase.phase === 'ready' && this.deps.snapshots && this.shown?.fresh !== true) parts.push(this.sectionSnapshots())
     this.root.replaceChildren(...parts)
+    // 还没有钥匙时要知道「那里有没有一个库」，才能决定先给「生成」还是「加入」
+    if (phase.phase === 'no-key' && !this.probed && this.form.result() === null) {
+      this.probed = true
+      void this.form.test()
+    }
+  }
+
+  /** 自动同步：默认开，关掉就只剩手动 */
+  private autoRow(): HTMLElement {
+    const on = this.deps.target()?.auto !== false
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'ui-switch'
+    toggle.dataset.sync = 'auto'
+    toggle.setAttribute('role', 'switch')
+    toggle.setAttribute('aria-label', t('ui.sync.auto'))
+    toggle.setAttribute('aria-checked', String(on))
+    toggle.addEventListener('click', () => {
+      void this.deps.setAuto(!on).then(() => {
+        if (!this.disposed) this.render()
+      })
+    })
+    return settingRow('ui.sync.auto', toggle, { desc: 'ui.sync.autoHint', modifier: 'settings-row--toggle' })
   }
 
   dispose(): void {
     this.disposed = true
     this.shown = null
-    // 切页会先 dispose 再换 DOM：最后填的那格没触发 blur，这里兜底落盘
-    void this.pendingPersist?.()
-    this.pendingPersist = null
+    this.form.dispose()
     this.root.replaceChildren()
-  }
-
-  /* ---------------------------------------------------------- S3（库级） */
-
-  /**
-   * **这个库的 S3 配置**：字段、保存、测试连接。
-   *
-   * 为什么是整份保存而不是逐格写回：S3 配置是一个整体（端点／桶／凭据要一起对），
-   * 逐格落盘会让「半份配置」短暂可同步——那正是「测试通过、同步失败」的来源。
-   */
-  private sectionS3(): HTMLElement {
-    const sec = this.section('ui.sync.s3')
-    sec.dataset.sync = 's3'
-    const view = this.deps.s3()
-    const values = view?.values ?? emptyS3Values()
-    const inputs = new Map<S3Key, HTMLInputElement | HTMLSelectElement>()
-    const rowOf = new Map<S3Key, HTMLElement>()
-
-    const form = document.createElement('div')
-    form.className = 'sync-s3-form'
-    for (const f of S3_FIELDS) {
-      const row = document.createElement('div')
-      row.className = 'sync-row'
-      row.dataset.s3FieldRow = f.key
-      const label = document.createElement('label')
-      label.className = 'settings-label'
-      label.textContent = t(f.label)
-      if (f.hint) label.title = t(f.hint)
-
-      let input: HTMLInputElement | HTMLSelectElement
-      if (f.type === 'select' && f.options) {
-        input = pickOne({
-          className: 'ui-field',
-          options: f.options.map((o) => ({ value: o.value, label: t(o.label) })),
-          value: values[f.key] || f.default || f.options[0]?.value || '',
-        })
-      } else {
-        const inp = document.createElement('input')
-        inp.className = 'ui-field'
-        inp.type = f.type === 'password' ? 'password' : 'text'
-        /**
-         * **密钥不回显**：有值就留占位，输入框永远是空的（屏幕上没有明文这个泄漏面）。
-         * 留空 ＝ 不改；换密钥就重新输入一次。
-         */
-        inp.value = f.secret ? '' : values[f.key]
-        if (f.secret) inp.placeholder = view?.hasSecret ? '••••••••' : (f.placeholder ?? '')
-        else if (f.placeholder) inp.placeholder = f.placeholder
-        input = inp
-      }
-      input.dataset.s3Field = f.key
-      inputs.set(f.key, input)
-      rowOf.set(f.key, row)
-      row.append(label, input)
-      form.append(row)
-    }
-
-    const issues = document.createElement('p')
-    issues.className = 'sync-hint sync-hint--warn'
-    issues.hidden = true
-    form.append(issues)
-
-    const secretNote = document.createElement('p')
-    secretNote.className = 'sync-hint'
-    secretNote.textContent = t('ui.sync.s3SecretNote')
-    form.append(secretNote)
-
-    const actions = document.createElement('div')
-    actions.className = 'sync-actions-row'
-    let saving: Promise<boolean> | null = null
-    /**
-     * **整份保存**（输入即生效的落点）：每个字段失焦都走这里，和「测试连接」共用一条实现。
-     * 不逐字写：S3 配置是整体（端点/桶/凭据一起对），密钥留空＝不改；打字路径不落盘。
-     * 成功无声——用户转下一个字段时不该被 toast 打断；失败才就地标红/提示。
-     */
-    const persist = (): Promise<boolean> => {
-      if (saving) return saving // 失焦与点测试并发时复用同一轮，避免「保存中」被当成失败
-      saving = (async () => {
-        for (const row of rowOf.values()) row.classList.remove('sync-row--bad')
-        issues.hidden = true
-        const next = {} as S3Values
-        for (const [key, input] of inputs) next[key] = input.value
-        const r = await this.deps.saveS3(next)
-        if (r.ok) {
-          /**
-           * **phase 变了才重画**：填 S3 字段通常只从 `no-s3` 走到 `s3-incomplete`（同一屏），
-           * 不必重建 DOM 打断输入；但配置填全后 phase 跳到 `no-key`，加密节（生成/加入）
-           * 必须出现——这正是失焦保存后「加密下面空了」的根因：写了配置、没重算阶段。
-           */
-          const now = syncPhaseOf(this.deps.facts()).phase
-          if (!this.disposed && now !== this.renderedPhase) this.render()
-          return true
-        }
-        if (r.issues && r.issues.length > 0) {
-          for (const issue of r.issues) {
-            if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
-          }
-          issues.hidden = false
-          issues.textContent = r.issues.map((i) => t(i.message)).join('；')
-          return false
-        }
-        this.deps.toast?.(r.error ?? t('ui.sync.s3SaveFailed'), 'warn')
-        return false
-      })().finally(() => {
-        saving = null
-      })
-      return saving
-    }
-    this.pendingPersist = persist
-    // 失焦即整份落盘；测试按钮里的 persist 复用同一条，不另起保存分支
-    for (const input of inputs.values()) {
-      input.addEventListener('blur', () => {
-        void persist()
-      })
-    }
-
-    const test = document.createElement('button')
-    test.type = 'button'
-    test.className = 'ui-btn'
-    test.dataset.syncS3 = 'test'
-    test.textContent = t('ui.sync.s3Test')
-    test.addEventListener('click', () => {
-      test.disabled = true
-      test.textContent = t('ui.sync.s3Testing')
-      /**
-       * **测试前兜底保存**：正常输入时每个字段失焦已落盘；但「填完最后一项直接点测试」
-       * 时最后一项还没失焦，所以这里再走一次整份保存，确保测的是刚填的配置。
-       */
-      void persist().then((saved) => {
-        if (!saved) {
-          test.disabled = false
-          test.textContent = t('ui.sync.s3Test')
-          return
-        }
-        void this.deps.testConnector().then((r) => {
-          test.disabled = false
-          test.textContent = t('ui.sync.s3Test')
-          this.deps.toast?.(
-            r.ok ? t('ui.sync.s3TestOk') : t('ui.sync.s3TestFail', { reason: r.reason ?? '' }),
-            r.ok ? 'ok' : 'warn',
-          )
-        })
-      })
-    })
-    actions.append(test)
-    form.append(actions)
-    sec.append(form)
-    return sec
   }
 
   /* ---------------------------------------------------------- 钥匙 */
@@ -301,6 +177,19 @@ export class SyncConfigPanel {
     }
 
     if (phase.phase === 'no-key') {
+      const check = this.form.result()
+      /**
+       * **先看那里有没有库，再给对应的那一步**：第一台电脑生成密钥，第二台填恢复码。
+       * 让用户自己判断的话，第二台上点了「生成」就接不上了。
+       */
+      if (check !== null && check !== 'running' && check.ok && check.hasLibrary && this.deps.join) {
+        const found = document.createElement('p')
+        found.className = 'sync-hint'
+        found.dataset.syncKey = 'found'
+        found.textContent = t('ui.sync.joinFound')
+        sec.append(found, this.joinForm())
+        return sec
+      }
       const hint = document.createElement('p')
       hint.className = 'sync-hint'
       hint.textContent = t('ui.sync.hint.noKey')
@@ -309,18 +198,15 @@ export class SyncConfigPanel {
       create.className = 'ui-btn sync-primary'
       create.dataset.syncKey = 'create'
       create.textContent = t('ui.sync.keyCreate')
+      create.disabled = check === 'running'
       create.addEventListener('click', () => {
         void this.doCreate()
       })
-      const note = document.createElement('p')
-      note.className = 'sync-hint'
-      note.textContent = t('ui.sync.keyCreateHint')
-      sec.append(hint, create, note)
-
-      // 新机器：不生成新钥，而是把已有库的密钥带进来
+      const row = document.createElement('div')
+      row.className = 'sync-actions-row'
+      row.append(create)
+      sec.append(hint, row)
       if (this.deps.join) {
-        const row = document.createElement('div')
-        row.className = 'sync-actions-row'
         const join = document.createElement('button')
         join.type = 'button'
         join.className = 'ui-btn'
@@ -331,7 +217,6 @@ export class SyncConfigPanel {
           this.render()
         })
         row.append(join)
-        sec.append(row)
         if (this.joinOpen) sec.append(this.joinForm())
       }
       return sec
@@ -637,7 +522,7 @@ export class SyncConfigPanel {
         if (this.disposed) return
         if (!r) return
         if (r.ok) {
-          this.deps.toast?.(t('ui.sync.snapshotTaken', { cells: String(r.cells), segments: String(r.segments) }), 'ok')
+          this.deps.toast?.(t('ui.sync.snapshotTaken'), 'ok')
           // 列表重读（新快照排最前面）
           this.snapshotRows = null
           this.snapshotError = null
@@ -691,9 +576,6 @@ export class SyncConfigPanel {
     const name = document.createElement('span')
     name.className = 'sync-snapshot-name'
     name.textContent = row.label ?? t('ui.sync.snapshotAuto')
-    const size = document.createElement('span')
-    size.className = 'sync-hint'
-    size.textContent = t('ui.sync.snapshotCells', { cells: String(row.cells) })
     const restore = document.createElement('button')
     restore.type = 'button'
     restore.className = 'ui-btn'
@@ -753,7 +635,7 @@ export class SyncConfigPanel {
         this.deps.toast?.(t('ui.sync.snapshotDeleteFailed', { reason: r.reason }), 'warn')
       })
     })
-    line.append(when, name, size, restore, del)
+    line.append(when, name, restore, del)
     return line
   }
 

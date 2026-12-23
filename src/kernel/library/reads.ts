@@ -489,6 +489,11 @@ export function readAssetBlockRefs(db: DatabaseSync, hashes: readonly string[]):
   return out
 }
 
+/** 哪些活块里写着这个 id（合并页面时改指针用） */
+export function readMentions(db: DatabaseSync, targetId: string): string[] {
+  return (db.prepare(LIBRARY_READS.mentionsOf).all(targetId) as { id: unknown }[]).map((r) => String(r.id))
+}
+
 /** 依赖方（正文引用／标签成员／属性值三路分类）：FTS 重铺与反链共用这一份口径 */
 export function readDependents(
   db: DatabaseSync,

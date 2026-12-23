@@ -34,6 +34,8 @@ import {
   CODE_TEXT_PROP,
   MATH_TEXT_PROP,
   isMathTextValue,
+  VIDEO_PROP,
+  isVideoUrlValue,
   COLOR_PROP,
   CONFLICTS_PROP,
   DYE_PROP,
@@ -132,6 +134,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CALLOUT_TYPES_PROP]: isChoicesValue,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
+  [VIDEO_PROP]: isVideoUrlValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
   // 外部来源：根 id ＋ 相对路径 ＋ 引用时版本快照；字节在库外，不随库走

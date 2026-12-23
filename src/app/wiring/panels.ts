@@ -704,6 +704,7 @@ export function setupPanels(deps: PanelsDeps) {
         repaint()
       },
       toast: (text, kind) => app.toast(text, kind),
+      nameTaken: (name, holder) => app.nameTaken(blockId, name, holder),
       shortId: (id) => shortId(id),
       removeTag: (tagId) => run('core.tags/remove', { blockId, tagId }),
       reorderTags: (orderedIds) => run('core.tags/reorder', { blockId, tagIds: orderedIds }),

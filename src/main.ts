@@ -80,6 +80,11 @@ import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirror
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
+import { mergeCommands } from './app/commands/merge.ts'
+import { panelTheme } from './app/wiring/panel-theme.ts'
+import { createPluginCatalog, setupPlugins, type PluginsController } from './app/wiring/plugins.ts'
+import { idsOfThisCall } from './app/handlers/shared.ts'
+import { openNameChoice } from './app/retrieval/name-choice.ts'
 import { createRunProposalInbox } from './app/run-proposals.ts'
 import type { RunProposal } from './core/automation/proposal.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
@@ -90,6 +95,7 @@ import { createKernelClient, type KernelClient, type KernelLinkLike } from './ap
 import { createLanBridge, createLanKernelLink, probeLanConfig } from './app/kernel-lan-client.ts'
 import { batchEntry, type AssistantEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
 import { setupAssistantDrop } from './ui/overlay/assistant-drop.ts'
+import { ASSISTANT_ATTACHMENT_MAX_FILES, type AssistantAttachmentRawFile } from './core/ai/assistant-attachments.ts'
 import { setupAssistantCompletion } from './app/wiring/assistant-completion.ts'
 import { structuralOf } from './core/kb/changes.ts'
 import { setupAssets } from './app/wiring/assets.ts'
@@ -123,7 +129,7 @@ import { dispatchKey } from './core/infra/dispatch.ts'
 import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
-import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
+import { SyncConfigPanel, type SyncConfigDeps, type SyncTargetView } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
@@ -164,7 +170,12 @@ import { openAiTextPending } from './ui/overlay/ai-text.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
-import type { S3Values } from './core/sync/s3-config.ts'
+import { isTargetKind, type TargetIssue, type TargetKind } from './core/sync/target.ts'
+import { createAutoSync } from './app/sync/auto-sync.ts'
+import { setupVideo } from './app/wiring/video.ts'
+import { loneVideoLinkOf, VIDEO_TYPE } from './core/model/types.ts'
+import { VIDEO_PROP, writeBlockContent } from './core/model/model.ts'
+import { textRuns } from './core/model/runs.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps, diff } from './core/kb/diff.ts'
 import type { KernelUndo } from './core/kernel/protocol.ts'
@@ -182,8 +193,8 @@ import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
-import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
-import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
+import { setupThemes, type ThemesController } from './app/wiring/themes.ts'
+import type { ThemeAppearance } from './core/theme/api.ts'
 import {
   DEFAULT_DARK_THEME_ID,
   DEFAULT_LIGHT_THEME_ID,
@@ -202,7 +213,7 @@ import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
-import { t, type MsgId } from './core/infra/msg.ts'
+import { t, tEvery, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
 import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
@@ -1770,7 +1781,7 @@ function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
   return null
 }
 
-const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, refreshHistoryState } = setupDocks({
   assistantPanel: () => {
     const entry = assistantHolder.current
     if (!entry || !(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return null
@@ -1815,6 +1826,7 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
    * 依赖经 `searchFaceDeps()` 现取（引擎/打开/晋升/复制都在装配层）；卡壳状态与关闭
    * 归槽那套（与派生卡同型）。
    */
+  plugins: () => plugins,
   createSearchCard: (side, key) =>
     new SearchCard({
       faceDeps: searchFaceDeps,
@@ -1850,6 +1862,11 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
 
 /** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
 let themesController: ThemesController | null = null
+/** 插件运行时：命令表就绪后才建（见启动段）；网页版没有 */
+let plugins: PluginsController | null = null
+/** 装了哪些插件：越早读越好——主题要赶在第一次画界面之前就位 */
+const pluginCatalog = LIBRARY_BRIDGE?.pluginsList ? createPluginCatalog(LIBRARY_BRIDGE, () => prefs()) : null
+let pluginPageId = ''
 const fallbackThemeAppearance = (): ThemeAppearance => {
   const r = resolveActiveTheme(effectiveThemeSelection(prefs()), darkQuery.matches, [])
   return {
@@ -1863,7 +1880,11 @@ const fallbackThemeAppearance = (): ThemeAppearance => {
 const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
   prefs,
   themeAppearance: () => themesController?.appearance() ?? fallbackThemeAppearance(),
-  applyThemeAppearance: (appearance) => themesController?.apply(appearance),
+  applyThemeAppearance: (appearance) => {
+    themesController?.apply(appearance)
+    plugins?.emit('theme')
+    LIBRARY_BRIDGE?.quickNoteTheme?.(panelTheme())
+  },
   bootNotice,
   shortId,
   uiCtx,
@@ -1882,7 +1903,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   syncChrome: () => syncChromeFacts(),
   onSyncNow: () => {
     void runSyncTracked().then((r) => {
-      if (!r.ok && r.reason !== 'busy') app.toast(t('ui.sync.failed', { reason: r.reason }), 'warn')
+      if (!r.ok && r.reason !== 'busy') app.toast(t('ui.sync.failed', { reason: syncReasonText(r.reason) }), 'warn')
     })
   },
   onOpenSyncSettings: () => {
@@ -2181,6 +2202,14 @@ async function syncBossKeyToShell(key: string): Promise<boolean> {
   return ok
 }
 
+let quickNoteFailedKey: string | null = null
+async function syncQuickNoteKey(key: string): Promise<boolean> {
+  const r = (await LIBRARY_BRIDGE?.quickNoteSetKey?.(key).catch(() => null)) as { ok?: unknown } | null | undefined
+  const ok = r?.ok === true
+  quickNoteFailedKey = ok ? null : key
+  return ok
+}
+
 /**
  * 后台常驻同步：把设备偏好交给主进程建/收系统托盘。回执必须同时 ok 且 enabled 与请求一致，
  * 防止并发开关时把旧回执当成成功写进偏好。
@@ -2225,7 +2254,9 @@ const newTabDeps = (): NewTabFaceDeps => {
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
-  themePlugins,
+  themes: themes.api,
+  confirm: (o) => layers.confirm(o),
+  ...(plugins ? { plugins: plugins.api } : {}),
   // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
   identity: {
     version: __QUA_VERSION__,
@@ -2309,6 +2340,20 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     : undefined,
   // 只把「当前偏好那颗键注册失败」标在设置面上：换键失败时旧键仍生效，不该说旧键未生效
   bossKeyRegisterFailed: () => bossKeyFailedKey === prefs().bossKey,
+  ...(LIBRARY_BRIDGE?.quickNoteSetKey
+    ? {
+        patchQuickNoteKey: async (key: string) => {
+          if (!(await syncQuickNoteKey(key))) {
+            app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(key, isMac()) }), 'warn')
+            return false
+          }
+          prefs().quickNoteKey = key
+          scheduleDeviceSave()
+          return true
+        },
+        quickNoteRegisterFailed: () => quickNoteFailedKey === prefs().quickNoteKey,
+      }
+    : {}),
   markUpdateSeen: (version) => markUpdateSeen(version),
   /**
    * 日记日期写法（设备态）：先定模块级投影，再把**屏幕上现存的**日期投影重画一遍。
@@ -2973,18 +3018,33 @@ function aiReasonText(code: string | undefined): string {
   }
 }
 
-/** 探针失败码 → 一句人话；认不出的原始码照给（不猜） */
-function testConnectorReason(code: string | undefined): string {
+/** 同步失败的原因码 → 一句人话；认不出的原样给（不猜） */
+function syncReasonText(code: string | undefined): string {
   switch (code) {
     case 'auth':
-      return t('ui.sync.s3ErrAuth')
+      return t('ui.sync.err.auth')
     case 'not-found':
-      return t('ui.sync.s3ErrBucket')
+      return t('ui.sync.err.notFound')
     case 'network':
-      return t('ui.sync.s3ErrNetwork')
+      return t('ui.sync.err.network')
+    case 'throttled':
+      return t('ui.sync.err.throttled')
+    case 'full':
+      return t('ui.sync.err.full')
+    case 'folder-missing':
+      return t('ui.sync.err.folderMissing')
+    case 'folder-readonly':
+      return t('ui.sync.err.folderReadonly')
+    case 'bad-meta':
+      return t('ui.sync.joinErr.wrongKey')
+    case 'locked':
+      return t('ui.sync.hint.locked')
+    case 'no-target':
+      return t('ui.sync.hint.noTarget')
     case 'incomplete':
+    case 'target-incomplete':
     case 'no-library':
-      return t('ui.sync.s3ErrIncomplete')
+      return t('ui.sync.hint.incomplete')
     default:
       return code ?? ''
   }
@@ -3011,12 +3071,12 @@ const syncStatusCache: {
   logicalId: string | null
   /** 这个库实例的写入者 id（日志前缀／HLC；主进程 status 给，跨重启稳定） */
   writerId: string | null
-  /** 这个库有没有 S3 配置（库设置里那一格） */
-  s3Configured: boolean
-  /** 配置是否完整（字段齐 ＋ 钥匙串里有密钥） */
-  s3Complete: boolean
-  /** 同步页要读的 S3 表单值（非密钥；密钥位置留空）＋ 密钥有没有 */
-  s3: { values: S3Values; hasSecret: boolean } | null
+  /** 在用哪种存储；没选 ⇒ `null` */
+  targetKind: TargetKind | null
+  /** 配置是否完整（字段齐 ＋ 需要的密钥在本机钥匙串里） */
+  targetComplete: boolean
+  /** 同步页要读的一份：每种存储填过什么、哪几种有密钥、自动同步开没开 */
+  target: SyncTargetView | null
 } = {
   hasKeyState: false,
   unlocked: false,
@@ -3026,31 +3086,78 @@ const syncStatusCache: {
   joinPending: false,
   logicalId: null,
   writerId: null,
-  s3Configured: false,
-  s3Complete: false,
-  s3: null,
+  targetKind: null,
+  targetComplete: false,
+  target: null,
 }
 
 /**
- * **同步的运行态**（不落盘）：手动同步在不在跑、上一次的结果。
+ * **同步的运行态**（不落盘）：在不在跑、上一次的结果。
  *
  * 顶栏指示器要它；重开窗口就回到「还没试过」——失败原因不是持久事实。
  */
-const syncRuntime: { busy: boolean; lastResult: { ok: boolean; reason?: string } | null } = {
-  busy: false,
-  lastResult: null,
+type SyncOutcome = { ok: true; packs: number; conflicts: number } | { ok: false; reason: string }
+const syncRuntime: {
+  busy: boolean
+  /** 在跑的这一轮是自动的（不转圈、不打扰） */
+  quiet: boolean
+  current: Promise<SyncOutcome> | null
+  lastResult: { ok: boolean; reason?: string } | null
+  /** 还有几台设备的改动没送齐（网盘乱序送到） */
+  waiting: number
+} = { busy: false, quiet: false, current: null, lastResult: null, waiting: 0 }
+
+/** 每种存储的节奏：文件夹是本地读写，不花钱；WebDAV 多半按请求数限流 */
+const SYNC_PACE: Record<TargetKind, { gap: number; pull: number }> = {
+  folder: { gap: 20_000, pull: 60_000 },
+  s3: { gap: 20_000, pull: 3 * 60_000 },
+  webdav: { gap: 90_000, pull: 5 * 60_000 },
 }
+
+/** 正在组字 ⇒ 无穷近；否则是上次按键／点按的时刻 */
+let lastInputAt = 0
+let composingText = false
+for (const type of ['keydown', 'pointerdown', 'input'] as const) {
+  window.addEventListener(type, () => (lastInputAt = Date.now()), { capture: true, passive: true })
+}
+window.addEventListener('compositionstart', () => (composingText = true), true)
+window.addEventListener(
+  'compositionend',
+  () => {
+    composingText = false
+    lastInputAt = Date.now()
+  },
+  true,
+)
+
+/** 把拉下来的内容写进库时不算「用户改了东西」，否则拉一次就会多推一轮 */
+let applyingRemote = false
+const autoSync = createAutoSync({
+  pace: () => {
+    const kind = syncStatusCache.targetKind
+    if (kind === null || !syncStatusCache.targetComplete || !syncStatusCache.unlocked) return null
+    return syncStatusCache.target?.auto === false ? null : SYNC_PACE[kind]
+  },
+  run: () => runSyncTracked('quiet'),
+  idleFor: () => (composingText ? 0 : Date.now() - lastInputAt),
+})
+window.addEventListener('focus', () => autoSync.wake())
+window.addEventListener('online', () => autoSync.wake())
+window.addEventListener('blur', () => autoSync.leaving())
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') autoSync.leaving()
+})
 
 /** 同步推导所需的事实（配置面板、顶栏指示器、阶段推导共用一份） */
 function syncFacts(): SyncFacts {
   const bridge = LIBRARY_BRIDGE
   if (bridge?.syncStatus === undefined) {
-    return { hasS3Config: false, s3Complete: false, hasKeyState: false, unlocked: false }
+    return { hasTarget: false, targetComplete: false, hasKeyState: false, unlocked: false }
   }
   const status = syncStatusCache
   return {
-    hasS3Config: status.s3Configured,
-    s3Complete: status.s3Complete,
+    hasTarget: status.targetKind !== null,
+    targetComplete: status.targetComplete,
     hasKeyState: status.hasKeyState,
     unlocked: status.unlocked,
   }
@@ -3062,43 +3169,60 @@ function syncChromeFacts(): SyncChromeFacts {
   const phase = syncPhaseOf(facts)
   const state = syncIndicatorOf({
     phase: phase.phase,
-    // 有同步意图才占顶栏：配过 S3 / 有钥匙 / 同步过，三类都算「已经在用」
-    hasIntent: facts.hasS3Config || facts.hasKeyState || syncStatusCache.lastSyncAt !== null,
+    // 有同步意图才占顶栏：选过存到哪 / 有钥匙 / 同步过，三类都算「已经在用」
+    hasIntent: facts.hasTarget || facts.hasKeyState || syncStatusCache.lastSyncAt !== null,
     hasBridge: LIBRARY_BRIDGE?.syncStatus !== undefined,
-    busy: syncRuntime.busy,
+    // 自动的那一轮不转圈：每分钟闪一下只会让人分心
+    busy: syncRuntime.busy && !syncRuntime.quiet,
     lastResult: syncRuntime.lastResult,
     lastSyncAt: syncStatusCache.lastSyncAt,
   })
-  const failure = syncRuntime.lastResult && !syncRuntime.lastResult.ok ? (syncRuntime.lastResult.reason ?? '') : null
+  const failure = syncRuntime.lastResult && !syncRuntime.lastResult.ok ? syncReasonText(syncRuntime.lastResult.reason) : null
   return {
     state,
     lastSyncAt: syncStatusCache.lastSyncAt,
     failure,
-    hint: phase.phase === 'ready' ? null : phase.hint,
+    hint: phase.phase !== 'ready' ? (phase.hint === null ? null : t(phase.hint)) : syncRuntime.waiting > 0 ? t('ui.sync.waiting', { n: String(syncRuntime.waiting) }) : null,
   }
 }
 
 /**
- * **一次手动同步**（两个入口共用：旧同步面的按钮与顶栏浮层）。
+ * **跑一轮同步**（手动、启动、自动共用一条路，同一时刻只跑一轮）。
  *
  * 运行态记在 `syncRuntime` 里：顶栏指示器不读任何一面的局部状态，
  * 否则「在同步面里点了同步，顶栏还说我从未同步」。
+ *
+ * `quiet` ＝ 自动的一轮：不转圈；失败先不说（离线、网盘没挂上很常见），连着三次才亮出来。
+ * 自动的正在跑时用户点了「立即同步」⇒ 就等这一轮的结果，不报「正忙」。
  */
-async function runSyncTracked(record = true): Promise<
-  { ok: true; packs: number; conflicts: number } | { ok: false; reason: string }
-> {
-  if (syncRuntime.busy) return { ok: false, reason: 'busy' }
+async function runSyncTracked(mode: 'manual' | 'quiet' = 'manual'): Promise<SyncOutcome> {
+  if (syncRuntime.busy) {
+    if (mode !== 'manual' || syncRuntime.current === null) return { ok: false, reason: 'busy' }
+    syncRuntime.quiet = false
+    paintSync()
+    return syncRuntime.current
+  }
   syncRuntime.busy = true
-  if (record) syncRuntime.lastResult = null
+  syncRuntime.quiet = mode === 'quiet'
+  if (mode === 'manual') syncRuntime.lastResult = null
   paintSync()
+  const round = runSyncOnce()
+  syncRuntime.current = round
+  let ok = false
   try {
-    const r = await runSyncOnce()
-    if (record) syncRuntime.lastResult = r.ok ? { ok: true } : { ok: false, reason: r.reason }
+    const r = await round
+    ok = r.ok
+    if (r.ok) syncRuntime.lastResult = { ok: true }
+    else if (!syncRuntime.quiet || autoSync.failures() >= 2) syncRuntime.lastResult = { ok: false, reason: r.reason }
     return r
   } finally {
     syncRuntime.busy = false
+    syncRuntime.quiet = false
+    syncRuntime.current = null
     await refreshSyncStatus()
     paintSync()
+    // 哪条路跑的都从这里重新计时（手动、启动、刚接上一个库）：只在一处说，就不会漏
+    autoSync.ran(ok)
   }
 }
 
@@ -3111,6 +3235,8 @@ function joinReasonKey(reason: string | undefined): MsgId {
       return 'ui.sync.joinErr.wrongKey'
     case 'wrong-layout':
       return 'ui.sync.joinErr.wrongLayout'
+    case 'not-arrived':
+      return 'ui.sync.joinErr.notArrived'
     case 'key-exists':
       return 'ui.sync.joinErr.keyExists'
     case 'no-store':
@@ -3195,12 +3321,12 @@ async function joinExisting(raw: string, name?: string): Promise<{ ok: true; mes
   await refreshSyncStatus()
 
   const r = await runSyncTracked()
-  if (!r.ok) return { ok: false, message: t('ui.sync.joinSyncFailed', { reason: r.reason }) }
+  if (!r.ok) return { ok: false, message: t('ui.sync.joinSyncFailed', { reason: syncReasonText(r.reason) }) }
   return {
     ok: true,
     // 用 bootstrap 实际拉到的内容判空，不用探钥阶段的旧判据（探钥发生在清本地之前，
     // 那时 logs/ 为空不代表加入后没内容——快照里的格要算数）
-    message: r.packs === 0 ? t('ui.sync.joinEmpty') : t('ui.sync.joinDone', { packs: String(r.packs) }),
+    message: r.packs === 0 ? t('ui.sync.joinEmpty') : t('ui.sync.joinDone'),
   }
 }
 /**
@@ -3242,13 +3368,11 @@ async function refreshSyncStatus(): Promise<void> {
     syncStatusCache.joinPending = raw.joinPending === true
     syncStatusCache.logicalId = typeof raw.logicalId === 'string' && raw.logicalId !== '' ? raw.logicalId : null
     syncStatusCache.writerId = typeof raw.writerId === 'string' && raw.writerId !== '' ? raw.writerId : null
-    syncStatusCache.s3Configured = raw.s3Configured === true
-    syncStatusCache.s3Complete = raw.s3Complete === true
-    // 同步页要的是一份「能填进表单」的值：单独问一次（含密钥有没有，不含密钥本身）
-    const s3 = (await LIBRARY_BRIDGE?.syncS3Get?.()) as
-      | { ok?: boolean; values?: S3Values; hasSecret?: boolean }
-      | undefined
-    if (s3?.ok === true && s3.values) syncStatusCache.s3 = { values: s3.values, hasSecret: s3.hasSecret === true }
+    syncStatusCache.targetKind = isTargetKind(raw.targetKind) ? raw.targetKind : null
+    syncStatusCache.targetComplete = raw.targetComplete === true
+    // 同步页要的是一份「能填进表单」的值：单独问一次（含哪几种有密钥，不含密钥本身）
+    const view = (await LIBRARY_BRIDGE?.syncTargetGet?.()) as (SyncTargetView & { ok?: boolean }) | undefined
+    if (view?.ok === true) syncStatusCache.target = { kind: view.kind, auto: view.auto, values: view.values, secrets: view.secrets }
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
   }
@@ -3262,27 +3386,6 @@ async function refreshSyncStatus(): Promise<void> {
  */
 function toastAssetGaps(result: unknown): void {
   for (const notice of assetGapNoticesOf(result)) app.toast(t(notice.key, notice.args), 'warn')
-}
-
-/**
- * 新导入的字节落库后，若已配置并解锁同步，合批跑一轮后台同步（不弹失败 toast，
- * 失败留给下次启动/手动同步重试）。否则用户导入完直接换电脑会收不到新资产。
- */
-let importSyncTimer: number | null = null
-const IMPORT_SYNC_DELAY_MS = 900
-function scheduleImportSync(): void {
-  if (!LIBRARY_BRIDGE?.syncStatus) return
-  if (importSyncTimer !== null) window.clearTimeout(importSyncTimer)
-  importSyncTimer = window.setTimeout(() => {
-    importSyncTimer = null
-    void (async () => {
-      await refreshSyncStatus()
-      if (!syncStatusCache.s3Complete || !syncStatusCache.unlocked) return
-      if (syncRuntime.busy) return
-      const r = await runSyncTracked(false)
-      if (!r.ok && r.reason !== 'busy') console.info('[sync] post-import sync skipped:', r.reason)
-    })()
-  }, IMPORT_SYNC_DELAY_MS)
 }
 
 /**
@@ -3330,9 +3433,11 @@ function sourceFoldSnapshotFor(blockId: string): FoldSnapshot | null {
  * ⇒ 由发起方显式整屏来一次；侧槽／挂载区／顶栏角标一起刷新——它们读同一份森林。
  */
 function refreshAfterExternalWrite(): void {
-  mainEd.renderAll()
-  if (ed !== mainEd) ed.renderAll()
+  // 结构口径：别的设备可能加了行、挪了块；只重画会停在换之前的那棵树上
+  mainEd.reloadFromStore(true, undefined, true)
+  if (ed !== mainEd) ed.reloadFromStore(true, undefined, true)
   panels?.scheduleDrawer()
+  panels?.renderMounts()
   dockWindows?.left.reloadAll()
   dockWindows?.right.reloadAll()
   applyChrome()
@@ -3436,7 +3541,7 @@ async function runSyncOnce(): Promise<
   try {
     /**
      * **恢复待办**（fork 出来的新库）：第一轮同步先把用户选的那份快照应用进来，
-     * 再照常拉尾巴（`bootstrap` 内部最后一步就是 `pull({ includeOwn: true })`）。
+     * 不拉快照之后的改动；做完就和原来的存储脱开（主进程 `finishRestore`），成为独立的库。
      *
      * 失败**保留待办**：下一轮重试；bootstrap 的每一页应用都是幂等合并，
      * 半途失败留下的只是已合并的格，不会被当成「恢复完成」。
@@ -3468,16 +3573,20 @@ async function runSyncOnce(): Promise<
       // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
       const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
       await syncAssetsNow(bootRefs)
-      if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
+      if (boot.packs > 0 || boot.ops > 0) {
+        refreshAfterExternalWrite()
+        // 整个库都是刚拉下来的：日记流的成员变了，重新打开今天，而不是停在换之前的那一天
+        void registry.invoke('core.journal/today', {}, 'machine')
+      }
       hasSyncedBefore = true
-      await clearMarker()
       await bridge.syncMarkSynced?.(Date.now())
+      await clearMarker()
       // 快照里的格也是「云端内容」：只数 tail 包数会让「只拉到快照」的 join 被误报成空
       return { ok: true as const, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
     }
 
     if (mode === 'restore') {
-      const boot = await engine.bootstrap({ name: restoreName! })
+      const boot = await engine.bootstrap({ name: restoreName!, tail: false })
       return await finishBootstrap(boot, async () => {
         await bridge.syncClearRestorePending?.()
       })
@@ -3586,6 +3695,7 @@ async function runSyncOnce(): Promise<
     }
     const pulled = await engine.pull()
     if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
+    syncRuntime.waiting = pulled.waiting.length
 
     /**
      * **真并发的输家已经落成 `#conflict:*` 格**（引擎侧，`applyPack` 里做的），
@@ -3656,7 +3766,7 @@ async function listSnapshots(): Promise<{ ok: true; snapshots: SnapshotInfo[] } 
   try {
     return { ok: true, snapshots: await engine.snapshots() }
   } catch (err) {
-    return { ok: false, reason: errText(err) }
+    return { ok: false, reason: syncReasonText(errText(err)) }
   }
 }
 
@@ -3683,7 +3793,7 @@ async function snapshotNow(
     const r = await engine.snapshot(label !== '' ? { label } : {})
     return { ok: true, cells: r.cells, segments: r.segments }
   } catch (err) {
-    return { ok: false, reason: errText(err) }
+    return { ok: false, reason: syncReasonText(errText(err)) }
   } finally {
     syncRuntime.busy = false
     await refreshSyncStatus()
@@ -3709,7 +3819,7 @@ async function forkSnapshot(
     if (r?.status === 'ok' && typeof r.libraryId === 'string') return { ok: true, libraryId: r.libraryId }
     return { ok: false, reason: typeof r?.reason === 'string' ? r.reason : 'fork-failed' }
   } catch (err) {
-    return { ok: false, reason: errText(err) }
+    return { ok: false, reason: syncReasonText(errText(err)) }
   }
 }
 
@@ -3729,7 +3839,7 @@ async function deleteSnapshot(name: string): Promise<{ ok: true } | { ok: false;
     await engine.deleteSnapshot(name)
     return { ok: true }
   } catch (err) {
-    return { ok: false, reason: errText(err) }
+    return { ok: false, reason: syncReasonText(errText(err)) }
   }
 }
 
@@ -3811,6 +3921,8 @@ function decodeSyncRows(raw: RawLibraryRows): SyncBlockEntry[] {
   for (const row of raw.blocks) {
     const id = typeof row.id === 'string' ? row.id : ''
     if (id === '') continue
+    // 缺这一列 ≠ 没有父：当成顶层会把整棵树压平传上去，宁可这一轮失败
+    if (row.sync_parent === undefined) throw new Error('sync: block rows without sync_parent')
     places.set(id, typeof row.sync_parent === 'string' ? row.sync_parent : null)
   }
   const out: SyncBlockEntry[] = []
@@ -3952,7 +4064,12 @@ function buildSyncEngine(
           }
           if (hit.length > 0) onBlocks(hit)
         }
-        addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge })
+        applyingRemote = true
+        try {
+          addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge })
+        } finally {
+          applyingRemote = false
+        }
         scheduleSave()
       },
       /** 当前库编排事实（主语＝库）：引擎把它展开成 `l:` 格随同步走 */
@@ -4056,56 +4173,55 @@ function isAssetKindProp(name: string): boolean {
   return def !== undefined && propKindOf(def) === 'asset'
 }
 
-/** 同步**配置**的半边：S3 字段与钥匙；不含运行状态与动作 */
+/** 同步**配置**的半边：存到哪与钥匙；不含运行状态与动作 */
 const syncConfigBase = (): SyncConfigDeps => {
   const bridge = LIBRARY_BRIDGE
   return {
     facts: () => syncFacts(),
     refresh: () => refreshSyncStatus(),
-    s3: () => syncStatusCache.s3,
-    /**
-     * **保存整份 S3 配置**：主进程写库设置与钥匙串；这里只把失败码/字段问题带回面板。
-     * 校验判据住在 core（`s3-config.ts`），两边共用一份。
-     */
-    saveS3: async (values) => {
-      /**
-       * 桥面缺这个方法 ⇒ 主进程/preload 还是旧的（`pnpm dev` 只热更渲染层）。
-       * 这不是配置错误，给一句能行动的话，而不是「钥匙串不可用」。
-       */
-      if (!bridge?.syncS3Set) return { ok: false, error: t('ui.sync.s3NeedRestart') }
-      try {
-        const r = (await bridge.syncS3Set(values)) as
-          | { ok?: boolean; issues?: { field: string | null; message: string }[]; error?: string }
-          | undefined
-        if (r?.ok) {
-          await refreshSyncStatus()
-          return { ok: true }
-        }
-        if (r?.issues && r.issues.length > 0) {
-          return { ok: false, issues: r.issues.map((i) => ({ field: i.field as never, message: i.message as never })) }
-        }
-        // 失败码翻成人话：钥匙串写不进与库设置写不进是两件事
-        if (r?.error === 'keychain') return { ok: false, error: t('ui.sync.s3KeychainFailed') }
-        if (r?.error === 'store') return { ok: false, error: t('ui.sync.s3StoreFailed') }
-        return { ok: false, error: t('ui.sync.s3SaveFailed') }
-      } catch {
-        return { ok: false, error: t('ui.sync.s3SaveFailed') }
+    target: () => syncStatusCache.target,
+    /** 保存一种存储并改用它：校验判据住在 core（`target.ts`），两边共用一份 */
+    saveTarget: async (kind, values) => {
+      const r = (await bridge?.syncTargetSet?.(kind, values).catch(() => undefined)) as
+        | { ok?: boolean; issues?: TargetIssue[]; error?: string }
+        | undefined
+      if (r?.ok) {
+        await refreshSyncStatus()
+        autoSync.wake()
+        return { ok: true }
       }
+      if (r?.issues && r.issues.length > 0) return { ok: false, issues: r.issues }
+      // 钥匙串写不进与库设置写不进是两件事
+      return { ok: false, error: r?.error === 'keychain' ? t('ui.sync.err.keychain') : t('ui.sync.err.save') }
+    },
+    pickFolder: async () => {
+      const r = (await bridge?.syncPickFolder?.()) as { ok?: boolean; path?: string; error?: string } | undefined
+      if (r?.ok && typeof r.path === 'string') return r.path
+      if (r?.error) app.toast(syncReasonText(r.error), 'warn')
+      return null
+    },
+    setAuto: async (on) => {
+      await bridge?.syncAutoSet?.(on)
+      await refreshSyncStatus()
+      autoSync.wake()
     },
     testConnector: async () => {
-      const r = (await bridge?.syncTestConnector?.()) as { ok?: boolean; reason?: string } | undefined
-      if (r?.ok) return { ok: true }
-      return { ok: false, reason: testConnectorReason(r?.reason) }
+      const r = (await bridge?.syncTestConnector?.()) as { ok?: boolean; reason?: string; hasLibrary?: boolean } | undefined
+      if (r?.ok) return { ok: true, hasLibrary: r.hasLibrary === true }
+      return { ok: false, reason: syncReasonText(r?.reason) }
     },
     createKey: async () => {
       const r = (await bridge?.syncCreateKey?.()) as { ok?: boolean; recoveryCode?: string; error?: string } | undefined
       if (!r?.ok || typeof r.recoveryCode !== 'string') throw new Error(r?.error ?? 'create-failed')
       await refreshSyncStatus()
+      autoSync.changed()
+      autoSync.wake()
       return r.recoveryCode
     },
     unlock: async (code) => {
       const r = (await bridge?.syncUnlock?.(code)) as { ok?: boolean; reason?: string } | undefined
       await refreshSyncStatus()
+      autoSync.wake()
       if (r?.ok) return { ok: true }
       const reason = r?.reason
       return {
@@ -4165,14 +4281,13 @@ void refreshSyncStatus()
      *     `joinPending` 都是旧值，带着旧 epoch 跑会解不开包（AAD 不匹配 ⇒ 静默跳过全部）；
      *   · **不挡启动**：`void`，且失败不影响本地可用。
      *
-     * ⚠️ 退出时不推：关窗握手只有 1.5s 预算（`CLOSE_ACK_TIMEOUT_MS`），而推送要走网络，
+     * ⚠️ 退出时不推（切走窗口时已经推过，见 `autoSync.leaving`）：关窗握手只有 1.5s 预算（`CLOSE_ACK_TIMEOUT_MS`），而推送要走网络，
      *    必然被超时截断——那会造出「以为同步了」的假信心，比不做更糟。未同步的编辑留在
      *    本地库里（落盘有保证），下次启动这一轮会把它推上去。
      */
-    // 启动轮的「没钥匙／没连接器／离线」是正常状态，不写 lastResult——
-    // 否则顶栏把正常早退报成红色「同步失败」（注释见上）
-    const r = await runSyncTracked(false)
-    if (!r.ok && r.reason !== 'busy') console.info('[sync] boot sync skipped:', r.reason)
+    if (syncStatusCache.target?.auto === false) return
+    const r = await runSyncTracked('quiet')
+    if (!r.ok) console.info('[sync] boot sync skipped:', r.reason)
   })
 // 窗口回焦时再问一次：别处的动作可能改了「已同步/失败/锁定」——指示器不能一直说旧话
 window.addEventListener('focus', () => {
@@ -4438,6 +4553,9 @@ const {
   store,
   kernel: kernelClient,
   applyKernelOps: (ops) => applyOpsToView(ops),
+  onEdit: () => {
+    if (!applyingRemote) autoSync.changed()
+  },
   deviceStore,
   device,
   blocks,
@@ -4652,6 +4770,7 @@ const {
 })
 
 afterKernelOps = (ops, changed) => {
+  autoSync.changed()
   if (!mainEd) return
   if (structuralOf(ops)) mainEd.reloadFromStore(true, undefined, true)
   else for (const id of changed) repaintBlock(id)
@@ -4864,7 +4983,8 @@ const assets = setupAssets({
   runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
   /** 到达事件①：字节入库（粘贴／选文件／属性值）→ OCR 交互道 */
   ensureOcr: (meta) => ensureOcrForMetas([meta]),
-  onAssetImported: () => scheduleImportSync(),
+  // 导入完直接换电脑也要收得到
+  onAssetImported: () => autoSync.changed(),
 })
 
 
@@ -5174,26 +5294,19 @@ async function applyProposalRun(runId: string): Promise<ProposalApplyResult> {
   }
 }
 
-/**
- * 主题插件装配：桌面读约定目录（主进程通用文件 IO），浏览器读当前浏览器本机存储
- * （无本机插件目录的诚实降级）。主题外观的 CSS 注入与 JS Worker 沙箱在这里接到 chrome。
- * 必须在 `chrome`／设备落盘之后建（它们都是闭包现取），且早于首次 applyChrome。
- */
-const themePluginHost = LIBRARY_BRIDGE?.themePluginsList
-  ? createDesktopThemePluginHost(LIBRARY_BRIDGE)
-  : createBrowserThemePluginHost(createLocalStorageAdapter(THEME_PLUGIN_STORAGE_KEY))
-themesController = setupThemes({
+/** 必须在 `chrome`／设备落盘之后建（它们都是闭包现取），且早于首次 `applyChrome` */
+const themes = setupThemes({
   prefs,
-  pluginHost: themePluginHost,
-  scheduleDeviceSave: () => scheduleDeviceSave(),
+  pluginThemes: () => pluginCatalog?.themes() ?? [],
+  save: () => scheduleDeviceSave(),
   afterChange: () => {
     applyChrome()
     chrome.renderDebugState()
     scheduleBadge()
   },
-  locale: () => document.documentElement.lang,
 })
-const themePlugins = themesController.api
+themesController = themes
+pluginCatalog?.subscribe(() => themes.refresh())
 
 /**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务
@@ -5277,6 +5390,10 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
+    if (ws.activeId !== pluginPageId) {
+      pluginPageId = ws.activeId
+      plugins?.emit('page', pluginPageId)
+    }
     assistantHolder.current?.refresh()
     syncCenterHeadVisibility()
     outlineFilter?.render()
@@ -5343,7 +5460,7 @@ function openCenterTabRenamePrompt(id: string, el: HTMLElement): void {
 function syncCenterHeadVisibility(): void {
   const visible = editorFaceActive(listTabs())
   chrome.centerHeadEl.hidden = !visible
-  if (assistantToggleEl) assistantToggleEl.hidden = !visible
+  if (assistantToggleEl) assistantToggleEl.hidden = !visible && (splitView?.focusedEditor() ?? null) === null
   // 离开编辑面（设置/搜索/助手/阅读/播放/空白等）时选区已不在屏上：气泡归当前屏所有
   if (!visible) dismissSelectionBar()
 }
@@ -5356,6 +5473,7 @@ function syncCenterHeadVisibility(): void {
  */
 function syncCrumbs(forceHide = false, reset = false): void {
   if (!crumbsReady) return
+  splitView?.syncCrumbs()
   if (reset) {
     crumbsRootId = ''
     crumbsCaretId = null
@@ -5794,7 +5912,51 @@ const automationTargetDeps = (automationId: string) => ({
   query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId], today: todayISO() }).map((h) => h.blockId),
 })
 
+/** 视频块：行里画封面，播放器在独立一层 */
+const video = setupVideo({
+  bridge: LIBRARY_BRIDGE ?? null,
+  find: (id) => kb.get(id),
+  run: (fn, opts) => runTx(fn, opts),
+  repaint: (id) => repaintBlock(id),
+  danmaku: () => prefs().videoDanmaku,
+  setDanmaku: (on) => {
+    prefs().videoDanmaku = on
+    scheduleDeviceSave()
+  },
+  canSummarize: () => LIBRARY_BRIDGE?.aiChat !== undefined && resolveAiTarget(prefs().ai) !== null,
+  ask: async (system, user) => {
+    const target = resolveAiTarget(prefs().ai)
+    const aiChat = LIBRARY_BRIDGE?.aiChat
+    if (!target || !aiChat) throw new Error(t('ui.ai.noConfig'))
+    const r = await makeAiChat(aiChat, target)(system, user, false)
+    if (r?.ok !== true || typeof r.text !== 'string' || r.text.trim() === '') throw new Error(aiReasonText(r?.reason ?? 'bad-response'))
+    return r.text
+  },
+  append: (parentId, markdown) => {
+    const parsed = parseMarkdown(markdown)
+    return ed.clip.pasteParsed(parsed.blocks, parsed.unsupported, { appendTo: parentId }).applied
+  },
+  insertAfter: (id, url) => ed.insert.insertVideoAfter(id, url),
+  fromLink: (linkId, url) => {
+    const hit = ed.findRun(linkId)
+    if (!hit || hit.run.t !== 'link') return null
+    const title = hit.run.v === hit.run.url ? '' : hit.run.v
+    // 句子里的链接不动它，播放器放到下一行；整行就这一条才原地变
+    if (loneVideoLinkOf(hit.block) === null) return ed.insert.insertVideoAfter(hit.block.id, url, title)
+    const id = hit.block.id
+    runTx((tx) => tx.patch(id, (b) => {
+      setBlockType(b, VIDEO_TYPE)
+      writeBlockContent(b, title === '' ? [] : textRuns(title))
+      b.props = { ...(b.props ?? {}), [VIDEO_PROP]: url }
+    }), { repaint: true })
+    return id
+  },
+  openExternal: (url) => void app.openExternal(url),
+  toast: (text, kind) => app.toast(text, kind),
+})
+
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
+  drawVideo: (block, into) => video.draw(block, into),
   getRegistry: () => registry,
   uiCtx,
   isMac,
@@ -5986,7 +6148,23 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     tabExists: () => listTabs().some(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
     tabActive: () => listTabs().some(entry => entry.active && entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
   },
+  imagesOf: async (ids) => {
+    const images: { url: string; mime: string }[] = []
+    const roots = ids.map((id) => kb.get(id)).filter((b): b is Block => b !== undefined)
+    walkForest(roots, (block) => {
+      const source = assetSourceOf(block)
+      const view = source?.kind === 'owned' ? assetViewOf(source.hash) : undefined
+      if (view?.url !== undefined && view.mime !== undefined && isImageMime(view.mime)) images.push({ url: view.url, mime: view.mime })
+    })
+    const files = await Promise.all(images.slice(0, ASSISTANT_ATTACHMENT_MAX_FILES).map(async ({ url, mime }): Promise<AssistantAttachmentRawFile | null> => {
+      const bytes = await fetch(url).then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null), () => null)
+      return bytes ? { name: '', size: bytes.byteLength, bytes, mime } : null
+    }))
+    return files.filter((f) => f !== null)
+  },
   currentPage: () => {
+    const side = splitView?.focusedBlock()
+    if (side) return side
     if (!isFeedView()) return ws.activeId
     const id = ed.caretBlock()
     let owner = id ? blocks.find(id) : undefined
@@ -6752,6 +6930,44 @@ const app: App = {
     refreshList: () => renderDocks(),
     toast: (text, kind) => app.toast(text, kind),
   }),
+  ...mergeCommands({
+    kb,
+    run: (fn) => void runTx(fn),
+    toast: (text, kind, action) => (action ? layers.toast(text, kind, action) : app.toast(text, kind)),
+    pick: (title, emptyText, exclude, onPick) =>
+      openNameChoice({
+        layers,
+        forest: kb.roots(),
+        kind: 'pageOrTag',
+        allowCreate: false,
+        excludeIds: [exclude],
+        anchor: null,
+        title,
+        emptyText,
+        idPrefix: 'merge',
+        onPick: (p) => {
+          if (p.kind !== 'create') onPick(p.id)
+        },
+      }),
+    loadFor: async (from, into) => {
+      if (libraryClient?.mentions) {
+        const r = await libraryClient.mentions(from)
+        if (r.status !== 'ok') return false
+        const missing = r.value.filter((id) => !blocks.isLoaded(id))
+        await loadBlocksById(missing)
+        if (missing.some((id) => !blocks.isLoaded(id))) return false
+      }
+      // 只需要两页的直接子块（搬的是整棵子树的根），但「子块清单已知」必须成立
+      await ensureDocComplete([from, into])
+      return !kb.needsDoc(from) && !kb.needsDoc(into)
+    },
+    settled: (from, into) => {
+      for (const side of ['left', 'right'] as const) retargetShortcut(side, from, into)
+      if (ws.activeId === from) app.openPage(into)
+      refreshAfterExternalWrite()
+      refreshTabs()
+    },
+  }),
   ...belongsToCommands({
     kb,
     // 成环检查要算祖先闭包（全库读）：判据只有 core 一份，森林由装配层收进闭包
@@ -6957,6 +7173,10 @@ const app: App = {
    * web 下就是浏览器的新标签。两处都不在 app 里开一个裸窗口。
    */
   openExternal: (url) => assets.openExternalUrl(url),
+  insertVideo: (o) => video.insert(o),
+  focusVideoUrl: (id) => {
+    requestAnimationFrame(() => document.querySelector<HTMLInputElement>(`[data-video-url="${id}"]`)?.focus())
+  },
   fetchLinkTitle: (runId) => fetchLinkTitleRun(runId),
   autoFetchLinkTitle: (runId) =>
     prefs().linkTitleOnPaste && LIBRARY_BRIDGE?.fetchLinkTitle ? fetchLinkTitleRun(runId) : false,
@@ -7285,7 +7505,15 @@ const app: App = {
   onlySplitPane: () => splitView?.onlyFocused() ?? false,
   focusNextPane: () => splitView?.focusNext() ?? false,
   reopenClosedTab: (key) => tabBar.reopen(key),
-  showClosedTabs: () => tabBar.showClosed(),
+  showClosedTabs: (anchor) => tabBar.showClosed(anchor && new DOMRect(anchor.left, anchor.top, anchor.width, anchor.height)),
+  openQuickNote: () => {
+    if (!LIBRARY_BRIDGE?.quickNoteOpen) {
+      app.toast(t('note.desktopOnly'), 'info')
+      return false
+    }
+    LIBRARY_BRIDGE.quickNoteOpen()
+    return true
+  },
   toggleVerticalTabs: () => tabBar.toggleVertical(),
   toggleTabRail: () => tabBar.toggleRail(),
   closeOtherTabs: (id) => closeOtherTabs(id),
@@ -7870,7 +8098,7 @@ async function backupBeforeReplace(failMsg: MsgId): Promise<string | null | fals
     // 就去备份，拿到的快照会少最后一笔还自称成功。等 `flushSave` 的在途循环。
     await flushSave()
     if (kernelClient) {
-      const r = (await kernelClient.call('backupLibrary', ['before-reset'])) as { status?: unknown; path?: unknown; error?: unknown } | null
+      const r = await kernelClient.backupLibrary('before-reset')
       if (r?.status === 'ok' && typeof r.path === 'string') return r.path
       throw new Error(typeof r?.error === 'string' ? r.error : 'library backup failed')
     }
@@ -7966,14 +8194,19 @@ outlineFilter = setupOutlineFilter({
   chrome: () => chrome,
   kb,
   layers,
-  activeId: () => ws.activeId,
-  editor: () => mainEd,
-  nonEditorShown: () => !editorFaceActive(listTabs()),
+  activeId: () => splitView?.focusedBlock() ?? ws.activeId,
+  editor: () => splitView?.focusedEditor() ?? mainEd,
+  main: { editor: () => mainEd, activeId: () => ws.activeId },
+  repaint: (key) => {
+    if (key === ws.activeId) mainEd.renderAll()
+    splitView?.repaint(key)
+  },
+  nonEditorShown: () => (splitView?.focusedEditor() ?? null) === null && !editorFaceActive(listTabs()),
   revision: () => blocks.revision,
   loadEpoch: () => blocks.loadedCount,
   openConditionEditor: (anchor, current, apply, onClose) => {
     viewMenus.openSpecPopover({
-      owner: { kind: 'block', blockId: ws.activeId },
+      owner: { kind: 'block', blockId: splitView?.focusedBlock() ?? ws.activeId },
       anchor: anchor.getBoundingClientRect(),
       spec: () => ({ where: current ?? { all: [] } }),
       showOptions: false,
@@ -8651,6 +8884,44 @@ function buildKeyActions(): KeyAction[] {
 }
 setKeyActions(buildKeyActions())
 
+/**
+ * 插件：命令表与机器接口都就绪之后才起。只有桌面版有——包文件、面板页面和联网都靠桌面壳，
+ * 局域网里打开的网页版不跑插件。
+ */
+if (LIBRARY_BRIDGE && pluginCatalog && kernelClient) {
+  const kernel = kernelClient
+  plugins = setupPlugins({
+    bridge: LIBRARY_BRIDGE,
+    catalog: pluginCatalog,
+    prefs,
+    scheduleDeviceSave,
+    register: (decl, handler) => registry.register(decl, handler),
+    changed: () => {
+      setKeyActions(buildKeyActions())
+      renderDocks()
+    },
+    api: (command, args, action) =>
+      kernel.request({ op: 'api/invoke', envelope: { command, args }, action }, 30_000) as Promise<{ ok: boolean; result?: unknown; error?: { message?: string } }>,
+    finishAction: (action) => void kernel.actionFinish(action, 'other'),
+    toast: (text, kind) => app.toast(text, kind),
+    open: (id, where) => app.openBlock(id, where === 'side' ? 'dock' : where),
+    openPanel: (plugin, panel) => openPluginPanel(plugin, panel),
+    targets: (args, a) => idsOfThisCall(args, a) ?? [],
+    activePage: () => ws.activeId,
+    template: () => import('./app/wiring/plugin-template.ts').then((m) => m.pluginTemplateFiles()),
+  })
+  let timer = 0
+  const touched = new Set<string>()
+  blocks.subscribe((_source, ids) => {
+    for (const id of ids ?? []) touched.add(id)
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      plugins?.emit('change', [...touched])
+      touched.clear()
+    }, 400)
+  })
+}
+
 
 // 让「块菜单」这类命令也能从面板/键盘走到
 ed.events.mounted = (rootIds) => {
@@ -8739,6 +9010,8 @@ function applyDebugOverlay(): void {
  * 箭头闭包，点击时才取 `menus`。
  */
 menus = setupCardMenus({
+  openPluginPanel,
+  pluginPanels: () => plugins?.panels() ?? [],
   cardStateFor,
   closeCard,
   windowLabel,
@@ -8806,9 +9079,16 @@ splitView = setupSplit({
   stage: chrome.centerStageEl,
   main: chrome.centerMainEl,
   mainHead: chrome.centerHeadEl,
+  headTools: () => [chrome.pinBarEl, assistantToggleEl, chrome.centerFilterEl].filter((el) => el !== null),
+  rowFilterOf: (blockId) => outlineFilter?.rowFilterOf(blockId) ?? null,
+  clearFilter: () => outlineFilter?.clear(),
   layers,
   tabs: splitTabs,
   windows: menus.splitWindowsDeps(),
+  crumbs: {
+    onCrumb: (blockId, place) => app.openBlock(blockId, place, { restore: 'saved' }),
+    onCrumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
+  },
   loadDocThen: ensureDocsLoaded,
   closeTab,
   refreshTabs,
@@ -8902,6 +9182,10 @@ LIBRARY_BRIDGE?.onLibraryChanged?.((info) => {
 })
 void refreshFileSkillScan()
 installTooltips()
+// 选着的主题由插件带来：等清单读到再画第一帧，不然每次打开都先闪一下默认主题（读得慢就不等了）
+if (pluginCatalog?.loading && themes.appearance().fallback === 'missing') {
+  await Promise.race([pluginCatalog.ready, new Promise((done) => window.setTimeout(done, 400))])
+}
 applyChrome()
 chrome.renderDebugState()
 renderDocks()
@@ -8992,6 +9276,25 @@ if (LIBRARY_BRIDGE?.bossKeySet) {
     if (!ok) app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(prefs().bossKey, isMac()) }), 'warn')
   })
 }
+
+// 便签小窗：注册呼出键；写好的便签由这个窗口落库（今天的日志，或一张叫「便签」的页）
+if (LIBRARY_BRIDGE?.quickNoteSetKey) void syncQuickNoteKey(prefs().quickNoteKey)
+LIBRARY_BRIDGE?.onQuickNote?.(async ({ text, target }) => {
+  // 一行一块；已经写了列表／标题记号的行照原样解析
+  const markdown = text
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .map((line) => (/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s/.test(line) ? line : line.replace(/^(\s*)/, '$1- ')))
+    .join('\n')
+  // 这一页是库里的内容，名字不能跟着界面语言变：换过语言也接着写进原来那张
+  const names = target === 'page' ? tEvery('note.pageName') : []
+  if (names.length > 0) await kb.prepareAlias(names)
+  const page = names.find((n) => kb.resolveAlias(n)) ?? names[0] ?? ''
+  const parent = target === 'page' ? { alias: page } : { date: todayISO() }
+  const id = parent.date !== undefined ? journalId(parent.date) : kb.resolveAlias(page)?.id
+  if (id !== undefined) await new Promise<void>((done) => ensureDocsLoaded([id], done))
+  return app.apiInsertMarkdown({ parent, markdown }).ok
+})
 
 // 后台常驻：默认关（主进程初始即关闭，不主动建托盘）；只有偏好显式为 true 才同步开启
 if (LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {

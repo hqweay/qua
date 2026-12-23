@@ -110,6 +110,8 @@ export type DockEntry =
    */
   | { kind: 'cmd'; command: string; args?: Record<string, unknown> }
   | { kind: 'utility'; face: UtilityFaceId; instance?: string }
+  /** 插件的面板；插件停用或卸载后这一格留着，画成一句说明 */
+  | { kind: 'plugin'; plugin: string; panel: string }
   /**
    * 收纳盘：只收叶子小卡（cmd／shortcut）的一张卡——卡头是把手，body 是小卡排。
    *
@@ -143,6 +145,8 @@ export function dockKey(entry: DockEntry): string {
       return `${DOCK_CMD_PREFIX}${entry.command}${cmdArgsKey(entry.args)}`
     case 'utility':
       return `utility:${entry.face}${entry.instance ? `${DOCK_INSTANCE_SEP}${entry.instance}` : ''}`
+    case 'plugin':
+      return `plugin:${entry.plugin}/${entry.panel}`
     case 'tray':
       return `${DOCK_TRAY_PREFIX}${entry.id}`
   }
@@ -538,6 +542,8 @@ export function dockTabIcon(cards: readonly DockEntry[], resolveIcon?: DockTabIc
       return DERIVED_CARDS.find((d) => d.id === only.card)?.icon ?? 'lucide:layout-grid'
     case 'utility':
       return UTILITY_FACES.find((d) => d.id === only.face)?.icon ?? 'lucide:layout-grid'
+    case 'plugin':
+      return resolveIcon?.(only)?.trim() || 'lucide:puzzle'
     case 'tray':
       return 'lucide:layers'
     case 'shortcut':
@@ -711,6 +717,12 @@ function dockEntryOf(raw: unknown): DockEntry | null {
     if (!args) return null
     const clean = normalizeCmdArgs(args)
     return clean === null ? { kind: 'cmd', command: o.command } : { kind: 'cmd', command: o.command, args: clean }
+  }
+  // 插件此刻在不在都留着：装回来就能接着用
+  if (o.kind === 'plugin') {
+    return typeof o.plugin === 'string' && o.plugin !== '' && typeof o.panel === 'string' && o.panel !== ''
+      ? { kind: 'plugin', plugin: o.plugin, panel: o.panel }
+      : null
   }
   // 未知工具面 id ⇒ 丢掉（与派生卡同一条理由：没有渲染器，留着就是一张看不见也关不掉的卡）
   if (o.kind === 'utility') {

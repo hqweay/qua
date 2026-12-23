@@ -349,6 +349,7 @@ FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:417] GPU process isn'
 另外把 `logs` / `crashDumps` 也收进了数据目录（默认它们散在 `~/Library/Logs` 下）。
 建目录失败**不致命**（warn 后继续跑，只是本次没有持久化）——起不来比存不下严重得多。
 
+**插件不住这里**：它跟用户内容放在一起，在 `<Qua 数据根>/plugins/`。
 **现状：`logs/` 与 `cache/`（更新检查缓存）有写入者；`kb/`／`plugins/`／`backups/`／`tmp/` 仍是占位。**
 
 ### 2.5 首次打开要「右键 → 打开」

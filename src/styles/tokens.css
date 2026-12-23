@@ -14,7 +14,7 @@
   · 只动表面/文字/边线/强调色这几组语义槽；危险/警告/成功/身份色仍来自默认颜料板，
     预设表面与默认底明度相近，对比度档不退化。
 */
-body[data-theme-preset='paper-light'] {
+:is(body, .theme-wire)[data-theme-preset='paper-light'] {
   --ui-surface: #f6f0e3;
   --ui-surface-raised: #fdfaf1;
   --ui-surface-sunken: #ede4d2;
@@ -28,7 +28,7 @@ body[data-theme-preset='paper-light'] {
   --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12);
   --ui-code-type: var(--ui-accent);
 }
-body[data-theme-preset='mint-light'] {
+:is(body, .theme-wire)[data-theme-preset='mint-light'] {
   --ui-surface: #f0f7f2;
   --ui-surface-raised: #fbfefc;
   --ui-surface-sunken: #e5f0e8;
@@ -42,7 +42,7 @@ body[data-theme-preset='mint-light'] {
   --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12);
   --ui-code-type: var(--ui-accent);
 }
-body[data-theme-preset='ocean-light'] {
+:is(body, .theme-wire)[data-theme-preset='ocean-light'] {
   --ui-surface: #eef4fb;
   --ui-surface-raised: #fbfdff;
   --ui-surface-sunken: #e2ecf7;
@@ -56,7 +56,7 @@ body[data-theme-preset='ocean-light'] {
   --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12);
   --ui-code-type: var(--ui-accent);
 }
-body[data-theme-preset='midnight-dark'] {
+:is(body, .theme-wire)[data-theme-preset='midnight-dark'] {
   --ui-surface: #0e1622;
   --ui-surface-raised: #142030;
   --ui-surface-sunken: #0a111b;
@@ -70,7 +70,7 @@ body[data-theme-preset='midnight-dark'] {
   --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.16);
   --ui-code-type: var(--ui-accent);
 }
-body[data-theme-preset='ember-dark'] {
+:is(body, .theme-wire)[data-theme-preset='ember-dark'] {
   --ui-surface: #1a1410;
   --ui-surface-raised: #231b15;
   --ui-surface-sunken: #130f0c;
@@ -84,7 +84,7 @@ body[data-theme-preset='ember-dark'] {
   --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.16);
   --ui-code-type: var(--ui-accent);
 }
-body[data-theme-preset='forest-dark'] {
+:is(body, .theme-wire)[data-theme-preset='forest-dark'] {
   --ui-surface: #0f1814;
   --ui-surface-raised: #15241d;
   --ui-surface-sunken: #0a110e;
@@ -97,6 +97,21 @@ body[data-theme-preset='forest-dark'] {
   --ui-accent: #58c996;
   --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.16);
   --ui-code-type: var(--ui-accent);
+}
+/* 设置里的主题缩略图（`.theme-wire`）：先回到默认底，再由上面的预设或主题自带的颜色盖上去——
+   不回底的话，它会继承当前正在用的那套主题。放在 `:root` 之前的理由同上。 */
+.theme-wire {
+  --ui-surface: var(--c-n-0);
+  --ui-surface-raised: light-dark(var(--c-n-0), #22252b);
+  --ui-surface-sunken: var(--c-n-100);
+  --ui-canvas: var(--c-n-200);
+  --ui-text: var(--c-n-900);
+  --ui-text-secondary: var(--c-n-700);
+  --ui-text-tertiary: var(--c-n-600);
+  --ui-border: var(--c-n-300);
+  --ui-border-subtle: var(--c-line);
+  --ui-accent: var(--c-accent);
+  --ui-accent-soft: var(--c-accent-soft);
 }
 
 :root {
@@ -516,7 +531,7 @@ body[data-theme-preset='forest-dark'] {
   --ui-marker-slot: 20px;
   /* 块标本体盒宽：18px 在 20px 槽内两侧各留 1px 居中（总槽宽 20 不变，正文左缘不动） */
   --ui-marker-box: 18px;
-  --ui-bullet-size: 5px;
+  --ui-bullet-size: 4px;
   /*
     **行首头**（别名头 / 面包屑）的行高。
 

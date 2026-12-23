@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { padding: var(--ui-gap-3) 0; }
+      #n { font-size: 28px; font-weight: 600; line-height: 1.2; }
+      #hint { color: var(--ui-text-tertiary); }
+      #bar { height: 4px; margin-top: var(--ui-gap-3); border-radius: 2px; background: var(--ui-border-subtle); overflow: hidden; }
+      #fill { width: 0; height: 100%; background: var(--ui-accent); }
+    </style>
+  </head>
+  <body>
+    <div id="n">0</div>
+    <div id="hint"></div>
+    <div id="bar"><div id="fill"></div></div>
+    <script>
+      // 面板是一张普通网页，qua 对象已经准备好；颜色和间距直接用 var(--ui-*)，会跟着主题走。
+      const zh = qua.locale.startsWith('zh')
+      let page = ''
+      const walk = (b) => b.text + (b.children || []).map(walk).join('\n')
+      const count = (s) =>
+        (s.match(/[\u3400-\u9fff\uf900-\ufaff]/g) || []).length +
+        (s.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, ' ').match(/[\p{L}\p{N}]+/gu) || []).length
+      async function draw() {
+        if (!page) return
+        const { goal } = await qua.settings()
+        const r = await qua.api('get-block', { block: { id: page }, includeChildren: true, depth: 5 })
+        const n = r.block ? count(walk(r.block)) : 0
+        document.getElementById('n').textContent = n
+        document.getElementById('hint').textContent = goal > 0 ? (zh ? `目标 ${goal} 字` : `Goal: ${goal} words`) : zh ? '字' : 'words'
+        document.getElementById('bar').hidden = !(goal > 0)
+        document.getElementById('fill').style.width = Math.min(100, (n / goal) * 100) + '%'
+      }
+      qua.on('page', (id) => { page = id; draw() })
+      qua.on('change', draw)
+      qua.on('settings', draw)
+    </script>
+  </body>
+</html>

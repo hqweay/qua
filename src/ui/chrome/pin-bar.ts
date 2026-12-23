@@ -28,7 +28,7 @@ export interface PinBarItem {
 }
 
 export interface PinBarHandlers {
-  activate: (id: string, e: MouseEvent) => void
+  activate: (id: string, el: HTMLElement, e: MouseEvent) => void
   openTray: (id: string, el: HTMLElement) => void
   menu: (id: string, anchor: DOMRect, el: HTMLElement) => void
   add: (el: HTMLElement) => void
@@ -233,7 +233,7 @@ function makeButton(root: HTMLElement): HTMLButtonElement {
     const cur = state?.items.get(el.dataset.pinId ?? '')
     if (!state || !cur || cur.disabled) return
     if (cur.kind === 'tray') state.handlers.openTray(cur.id, el)
-    else state.handlers.activate(cur.id, e)
+    else state.handlers.activate(cur.id, el, e)
   })
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault()

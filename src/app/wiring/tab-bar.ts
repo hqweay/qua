@@ -69,17 +69,16 @@ export function setupTabBar(deps: TabBarDeps) {
       },
     }))
   }
-  const showClosed = (trigger?: HTMLElement): boolean => {
+  const showClosed = (from?: HTMLElement | DOMRect): boolean => {
     const rows = closedRows()
     if (rows.length === 0) {
       deps.toast(t('ui.tabs.closedEmpty'))
       return true
     }
-    const anchorEl = trigger ?? rail.closedTrigger() ?? (deps.listEl.hidden ? deps.addEl : deps.listEl)
+    const anchorEl = from instanceof HTMLElement ? from : rail.closedTrigger() ?? (deps.listEl.hidden ? deps.addEl : deps.listEl)
     layers.openMenu({
       rows,
-      anchor: anchorEl.getBoundingClientRect(),
-      trigger: anchorEl,
+      ...(from instanceof DOMRect ? { anchor: from } : { anchor: anchorEl.getBoundingClientRect(), trigger: anchorEl }),
       title: t('ui.tabs.closedGroup'),
       width: MENU_WIDTHS.standard,
       searchable: true,

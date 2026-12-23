@@ -814,6 +814,7 @@ export interface ViewEvents {
    * 点击进源浮层的动作由装配层在回调里接。
    */
   mathBody?: (block: Block, into: HTMLElement) => void
+  videoBody?: (block: Block, into: HTMLElement) => void
   /**
    * **代码块语言徽章的落点**：点它换语言（`anchor` 是徽章自己的矩形）。
    *
@@ -905,14 +906,6 @@ export interface ViewEvents {
    * 编辑器只报日期与空壳种类——「造块进库」是命令层的事，视图不写库。
    */
   shellWrite?: (date: string, place?: OpenAction, kind?: ShellCol['kind']) => void
-  /**
-   * **一次改名被拒**（编辑边界上撞到已有地址，正文已回滚）。
-   *
-   * 为什么从编辑器里报、而不是让每个调用方看返回值：三个边界入口都可能撞名，
-   * 各处自己弹提示就会漏一处或重复弹一次；提交是同一个函数，拒绝也就只有一个出口。
-   * `name` 是**用户敲的那个名字**（回滚前取），`conflict` 是已经占用它的块。
-   */
-  editRejected?: (name: string, conflict: Block) => void
   /**
    * **撤销/重做产出的 op**（装配层据此并进待落盘队列）。
    *
@@ -4879,6 +4872,7 @@ export class BlockEditor {
       code: e.codeBody !== undefined,
       asset: e.assetBody !== undefined,
       math: e.mathBody !== undefined,
+      video: e.videoBody !== undefined,
     }
   }
 

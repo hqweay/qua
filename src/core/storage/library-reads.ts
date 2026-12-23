@@ -221,6 +221,17 @@ export const LIBRARY_READS = {
       where p.name not like '\\_%' escape '\\' and (p.value = ?2 or p.name = ?1)`,
 
   /**
+   * **哪些活块里写着这个 id**（正文或任一属性，含查询条件、自动化步骤这些藏在 JSON 里的）。
+   *
+   * 只给合并页面用：要把「指向 A」改成「指向 B」，漏一处就是一枚死指针，所以按字面全表找，
+   * 不按槽位列举。全表扫描是一次显式动作的代价；日常的反查走 `dependentsOf`／`relationsFor`。
+   */
+  mentionsOf: `select b.id as id from ${B} b where b.deleted is null and instr(b.content, ?1) > 0
+    union
+    select p.block as id from ${P} p join ${B} b on b.id = p.block
+      where b.deleted is null and instr(p.value, ?1) > 0`,
+
+  /**
    * **入向关系按目标批查**（引用角标的全库计数；派生表 ready 后才可读）。
    *
    * 只收**此刻在树上可见的来源块**：

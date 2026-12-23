@@ -16,6 +16,7 @@
  *    停在上一笔——验「这次没写」要对比动作前后的 `lastOps` 加模型状态，不能直接断言它为空。
  * ⚠️ 新用例编号先 grep 本文件最大 T 号再接（T76 之后一段时期最大号与直觉不符，撞过一次）。
  */
+import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -4419,7 +4420,7 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
   assert(r.foldPosition === 'absolute', `三角应绝对定位不占位（D2），实际 ${r.foldPosition}`)
   assert(Number(r.foldOpacity) < 0.05, `静止态三角应不可见（D2），实际 opacity=${r.foldOpacity}`)
   assert(Number(r.gripOpacity) < 0.05, `静止态抓手应不可见（hover 才换 grip），实际 opacity=${r.gripOpacity}`)
-  assert(r.bulletSize === '5px' && r.caretSize === '10px', `token 取值应对齐设计稿（5px / 10px）：${r.bulletSize}/${r.caretSize}`)
+  assert(r.bulletSize === '4px' && r.caretSize === '10px', `token 取值应对齐设计稿（4px / 10px）：${r.bulletSize}/${r.caretSize}`)
 
   // R2：**既无子块也无身体**的行不生成 `.fold` 节点（不是 visibility:hidden）。
   //
@@ -4732,7 +4733,7 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   })
   await page.waitForTimeout(200)
   // 叶子块也给「聚焦到此块」（聚焦含块自身，不是只看子树）
-  assert(viaClick.some((t) => t.includes('聚焦到此块')), `块菜单应含 zoom 入口（叶子也給）：${JSON.stringify(viaClick)}`)
+  assert(viaClick.some((t) => t === '打开'), `块菜单应含 zoom 入口（叶子也給）：${JSON.stringify(viaClick)}`)
   const grouped = await page.locator('.layer-group').allInnerTexts()
   assert(grouped.length >= 3, `块菜单应分组渲染：${JSON.stringify(grouped)}`)
   await page.keyboard.press('Escape')
@@ -5611,246 +5612,93 @@ await check('T11 主题三档 = 真 token 切换（DOM 形状不变；皮肤已�
   )
 })
 
-await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切换器、真实应用亮暗、JS 信任与沙箱边界、启停/重载/坏包隔离、卸载回退', async () => {
+await check('T553 主题：亮暗各选一套并跟系统走、旧分享文件导入、改名改色、导出再导入、坏文件说原因、刷新还在、删掉退回默认', async () => {
   const { ctx, page } = await freshPage(browser, base)
-  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
-  const deq = (actual, expected, msg) => assert(JSON.stringify(actual) === JSON.stringify(expected), `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
-  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
-  await page.waitForSelector('[data-settings="theme-plugins"]')
-  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-  const accent = () => page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--ui-accent').trim())
-  const token = (name) => page.evaluate((n) => getComputedStyle(document.body).getPropertyValue(n).trim(), name)
+  const eq = (actual, expected, msg) => assert(JSON.stringify(actual) === JSON.stringify(expected), `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  const openPage = async () => {
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))
+    await page.waitForSelector('[data-theme-new]')
+  }
+  await openPage()
+  const surface = () => page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--ui-surface').trim())
   const preset = () => page.evaluate(() => document.body.dataset.themePreset)
-  const staticCss = () => page.evaluate(() => document.querySelector('#qua-theme-css')?.textContent ?? '')
-  const jsCss = () => page.evaluate(() => document.querySelector('#qua-theme-js-css')?.textContent ?? '')
-  const pluginIds = () => page.evaluate(() => [...document.querySelectorAll('[data-theme-plugin-id]')].map((e) => e.dataset.themePluginId))
-  const slotValues = (variant) =>
-    page.evaluate(
-      (v) =>
-        [...document.querySelectorAll(`[data-settings-theme-slot-buttons="${v}"] [data-theme-option]`)].map(
-          (b) => b.dataset.themeOption ?? '',
-        ),
-      variant,
-    )
-  const slotCurrent = (variant) =>
-    page.evaluate((v) => {
-      const on = document.querySelector(`[data-settings-theme-slot-buttons="${v}"] [data-theme-option][aria-pressed="true"]`)
-      return on?.dataset.themeOption ?? ''
-    }, variant)
-  const pickSlot = async (variant, id) => {
-    await page.locator(`[data-settings-theme-slot-buttons="${variant}"] [data-theme-option="${id}"]`).click()
+  const pick = async (id) => {
+    await page.click(`[data-theme-option="${id}"]`)
     await page.waitForTimeout(120)
   }
-  const storedPluginKeys = () =>
-    page.evaluate(() => {
-      const raw = localStorage.getItem('qua.theme-plugins')
-      if (!raw) return []
-      try {
-        const env = JSON.parse(raw)
-        return Object.keys(env?.data?.plugins ?? {})
-      } catch {
-        return []
-      }
-    })
-  const pluginBundle = (manifest, css, js) =>
-    JSON.stringify({
-      kind: 'qua-theme-plugin',
-      schema: 1,
-      manifest,
-      css,
-      ...(js !== undefined ? { js } : {}),
-    })
-  const importFile = async (name, text) => {
-    await page.locator('[data-settings-theme-plugin-file]').setInputFiles({
-      name,
-      mimeType: 'application/json',
-      buffer: Buffer.from(text, 'utf8'),
-    })
+  const mine = () => page.evaluate(() => [...document.querySelectorAll('[data-theme-source="mine"]')].map((e) => [e.querySelector('[data-theme-option]').dataset.themeOption, e.querySelector('.theme-card-name').textContent]))
+  const act = async (id, key) => {
+    const card = page.locator('.theme-card', { has: page.locator(`[data-theme-option="${id}"]`) })
+    await card.hover()
+    await card.locator(`[data-${key}]`).click()
   }
+  const put = (name, buffer) => page.locator('[data-theme-file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
 
-  // ⓪ 浏览器宿主诚实降级：没有本机插件目录，不显示「打开插件目录」
-  eq(await page.locator('[data-settings-theme-plugin-reveal]').count(), 0, '浏览器不应显示打开插件目录按钮')
-  assert(await page.locator('[data-settings="theme-plugins"]').innerText(), '应显示主题插件区')
-
-  // ① 内置亮/暗预设各自可选；系统模式按 OS 亮暗取对应槽
-  await pickSlot('light', 'paper-light')
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
-  eq(await bg(), 'rgb(246, 240, 227)', '暖纸亮色预设生效')
-  await page.click('[data-settings-theme="dark"]')
-  await page.waitForFunction(() => document.body.dataset.theme === 'dark')
-  await pickSlot('dark', 'midnight-dark')
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
-  eq(await bg(), 'rgb(14, 22, 34)', '午夜暗色预设生效')
+  // ① 内置：亮暗各一套，跟随系统时按系统取
+  await pick('paper-light')
+  eq(await preset(), 'paper-light', '亮色选暖纸')
+  await pick('ember-dark')
   await page.click('[data-settings-theme="system"]')
-  await page.waitForFunction(() => document.body.dataset.theme === 'system')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'ember-dark')
   await page.emulateMedia({ colorScheme: 'light' })
   await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
-  await page.emulateMedia({ colorScheme: 'dark' })
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
-  eq(await bg(), 'rgb(14, 22, 34)', '系统暗色取暗色槽')
-  await page.emulateMedia({ colorScheme: 'light' })
-  await page.click('[data-settings-theme="light"]')
-  await page.waitForFunction(() => document.body.dataset.theme === 'light')
-  await pickSlot('light', 'qua-light')
+
+  // ② 旧的单文件包：颜色收进来，脚本不要
+  const old = { kind: 'qua-theme-plugin', schema: 1, manifest: { schema: 1, id: 'x', name: '旧的分享', variant: 'light' }, css: ':root{--ui-surface:#f0f4f8}', js: 'theme.setToken("--ui-surface","red")' }
+  await put('old.qua-theme.json', Buffer.from(JSON.stringify(old)))
+  await page.waitForFunction(() => document.querySelectorAll('[data-theme-source="mine"]').length === 1)
+  const [[id]] = await mine()
+  await pick(id)
+  eq(await surface(), '#f0f4f8', '选上就生效')
+
+  // ③ 编辑：整个界面跟着变，保存后留下
+  await act(id, 'theme-edit')
+  await page.fill('[data-theme-draft-name]', '雨天')
+  await page.locator('[data-theme-color="--ui-surface"]').evaluate((e) => {
+    e.value = '#e6f4ec'
+    e.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  eq(await surface(), '#e6f4ec', '改颜色当场看到')
+  await page.click('[data-theme-save]')
+  eq(await mine(), [[id, '雨天']], '改的是那一份')
+  eq(await surface(), '#e6f4ec', '保存后还是它')
+
+  // ④ 导出的 zip 能再导入：同一套不会多出一份，删掉之后能找回来
+  const wait = page.waitForEvent('download')
+  await act(id, 'theme-export')
+  const zip = readFileSync(await (await wait).path())
+  await put('雨天.zip', zip)
+  await page.waitForTimeout(200)
+  eq((await mine()).length, 1, '同一套再导一次不留两份')
+
+  // ⑤ 坏文件：说原因，别的不受影响
+  await put('bad.json', Buffer.from('不是主题'))
+  await page.waitForSelector('.theme-library [data-bad]')
+  eq((await mine()).length, 1, '坏文件不进列表')
+
+  // ⑥ 自己的主题存在库里：刷新还在，正文块一个没多
+  await page.evaluate(() => window.__qua.flush?.())
+  await page.waitForTimeout(700)
+  await page.reload()
+  await page.waitForFunction(() => Boolean(window.__qua))
+  eq(await surface(), '#e6f4ec', '刷新后第一眼就是它')
+  await openPage()
+
+  // ⑦ 删掉正在用的：退回默认
+  await act(id, 'theme-remove')
+  await page.locator('.confirm-backdrop button').last().click()
   await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
-  // 固定亮档下点暗槽里的主题：切到暗档让效果可见（`setThemePreset` 的既有口径）
-  await pickSlot('dark', 'qua-dark')
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark' && document.body.dataset.theme === 'dark')
-  await page.click('[data-settings-theme="light"]')
-  await page.waitForFunction(() => document.body.dataset.theme === 'light' && document.body.dataset.themePreset === 'qua-light')
-
-  // ② 坏包导入就地报错，不进入列表、不写本机插件存储
-  await importFile('bad.qua-theme.json', '{ not json')
-  await page.waitForFunction(() => Boolean(document.querySelector('[data-settings="theme-plugins"] [data-bad="1"]')))
-  deq(await pluginIds(), [], '坏包不应出现在插件列表')
-  deq(await storedPluginKeys(), [], '坏包不应写入本机插件存储')
-
-  // ③ 导入单文件亮色插件：出现在亮色槽下拉（不进暗色槽）；选择后真实 CSS 生效并落到独立样式表
-  const lightId = 'smoke-light'
-  await importFile(
-    'smoke-light.qua-theme.json',
-    pluginBundle(
-      { schema: 1, id: lightId, name: 'Smoke Light', variant: 'light', version: '1.0.0', description: 'Smoke light theme' },
-      ':root { --ui-surface: rgb(240, 244, 248); --ui-accent: rgb(12, 34, 56); }',
-    ),
-  )
-  await page.waitForSelector(`[data-theme-plugin-id="${lightId}"]`)
-  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot-buttons="light"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), lightId)
-  assert((await slotValues('light')).includes(lightId), '导入的亮色插件应出现在亮色槽下拉')
-  assert(!(await slotValues('dark')).includes(lightId), '亮色插件不应出现在暗色槽下拉')
-  deq(await storedPluginKeys(), [lightId], '插件应持久化到当前浏览器本机存储（qua.theme-plugins）')
-  const storedState = await page.evaluate(() => {
-    const env = JSON.parse(localStorage.getItem('qua.theme-plugins'))
-    return {
-      manifest: env?.data?.plugins?.['smoke-light']?.manifestText ?? '',
-      css: env?.data?.plugins?.['smoke-light']?.cssText ?? '',
-    }
-  })
-  assert(storedState.manifest.includes('Smoke Light') && storedState.css.includes('--ui-accent'), '本机存储应保存 manifest 与 CSS 文本')
-  const hasThemeBlock = await page.evaluate(() => {
-    const raw = localStorage.getItem('qua.workspace')
-    if (!raw) return false
-    try {
-      const env = JSON.parse(raw)
-      const blocks = env?.data?.blocks ?? []
-      return blocks.some((b) => b?.props?._theme !== undefined)
-    } catch {
-      return false
-    }
-  })
-  eq(hasThemeBlock, false, '主题插件不应写进库块 _theme')
-  await pickSlot('light', lightId)
-  await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'light', lightId)
-  eq(await accent(), 'rgb(12, 34, 56)', '插件静态 CSS 的强调色应真实生效')
-  eq(await bg(), 'rgb(240, 244, 248)', '插件静态 CSS 的表面色应真实生效')
-  assert((await staticCss()).includes('--ui-accent: rgb(12, 34, 56)'), '插件 CSS 应注入独立样式表 #qua-theme-css')
-  eq(await slotCurrent('light'), lightId, '亮色槽应记住选中插件')
-  // 重复 id：就地报错且不覆盖现有插件、不改当前外观
-  await importFile(
-    'smoke-light-copy.qua-theme.json',
-    pluginBundle({ schema: 1, id: lightId, name: 'Smoke Light Copy', variant: 'light' }, ':root { --ui-accent: red; }'),
-  )
-  await page.waitForFunction(() => Boolean(document.querySelector('[data-settings="theme-plugins"] [data-bad="1"]')))
-  deq(await pluginIds(), [lightId], '重复 id 不应覆盖已有插件')
-  eq(await preset(), lightId, '重复导入失败不应影响当前应用的主题')
-  eq(await accent(), 'rgb(12, 34, 56)', '重复导入失败不应改掉当前静态样式')
-
-  // ④ 导入带 JS 的暗色插件：默认不信任、不起 Worker；信任后真实 Worker 沙箱边界与受控 token 生效
-  const darkId = 'smoke-dark'
-  const probeScript = [
-    'const probes = [',
-    '  typeof self, typeof globalThis, typeof fetch, typeof XMLHttpRequest, typeof WebSocket,',
-    '  typeof importScripts, typeof indexedDB, typeof navigator, typeof location, typeof process,',
-    '  typeof require, typeof electron, typeof localStorage, typeof Function, typeof postMessage,',
-    '  typeof document, typeof window',
-    '];',
-    'const blocked = probes.every((v) => v === "undefined");',
-    'let ctor = "blocked";',
-    'try { (function(){}).constructor("return self")(); ctor = "allowed"; } catch (e) {}',
-    'theme.setTokens({ "--ui-probe": blocked ? "ok" : "leak", "--ui-ctor": ctor });',
-    'theme.setToken("--ui-accent", "rgb(200, 10, 99)");',
-  ].join('\n')
-  await importFile(
-    'smoke-dark.qua-theme.json',
-    pluginBundle(
-      { schema: 1, id: darkId, name: 'Smoke Dark', variant: 'dark' },
-      ':root { --ui-surface: rgb(17, 19, 23); --ui-accent: rgb(4, 5, 6); }',
-      probeScript,
-    ),
-  )
-  await page.waitForSelector(`[data-theme-plugin-id="${darkId}"]`)
-  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
-  eq(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isChecked(), false, '导入带 JS 的插件默认不信任')
-  await page.click('[data-settings-theme="dark"]')
-  await page.waitForFunction(() => document.body.dataset.theme === 'dark')
-  await page.waitForSelector('[data-settings-theme-slot-buttons="dark"]')
-  await pickSlot('dark', darkId)
-  await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'dark', darkId)
-  eq(await accent(), 'rgb(4, 5, 6)', '暗色插件静态样式生效')
-  eq(await bg(), 'rgb(17, 19, 23)', '暗色插件表面色生效')
-  eq(await token('--ui-probe'), '', 'JS 未信任时不得运行 Worker')
-  const untrustedRuntime = await page.evaluate(() => {
-    const el = document.querySelector('[data-settings-theme-runtime]')
-    return { hidden: el?.hidden ?? true, text: el?.textContent ?? '' }
-  })
-  assert(untrustedRuntime.hidden === false && untrustedRuntime.text.length > 0, '应显示 JS 未信任运行态')
-  await page.check(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`)
-  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok', null, { timeout: 5000 })
-  eq(await token('--ui-ctor'), 'blocked', 'CSP 下构造器逃逸应被拒')
-  eq(await accent(), 'rgb(200, 10, 99)', '受控 token API 应改变计算值')
-
-  // ⑤ 停用：从切换器移除、回退默认暗色、终止 Worker 并清空 JS/CSS 覆盖；启用后不偷偷改回选中
-  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
-  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
-  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot-buttons="dark"] [data-theme-option][aria-pressed="true"]')?.dataset.themeOption === 'qua-dark')
-  eq(await token('--ui-probe'), '', '停用插件后 JS 覆盖清空')
-  eq(await staticCss(), '', '停用插件后静态样式清空')
-  eq(await jsCss(), '', '停用插件后 JS 样式清空')
-  assert(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isDisabled(), '停用后 JS 信任开关应禁用')
-  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
-  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
-  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot-buttons="dark"] [data-theme-option][aria-pressed="true"]')?.dataset.themeOption === 'qua-dark')
-  eq(await preset(), 'qua-dark', '重新启用不会偷偷改回选中')
-  // 重新选中带 JS 插件：本机信任仍在，Worker 自动恢复受控输出；点重新加载后插件仍在且输出不丢
-  await pickSlot('dark', darkId)
-  await page.waitForFunction((id) => document.body.dataset.themePreset === id, darkId)
-  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
-  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-reload-one]`)
-  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) !== null && document.body.dataset.themePreset === id, darkId)
-  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
-  eq(await accent(), 'rgb(200, 10, 99)', '重新加载同内容插件后受控 JS 仍生效')
-
-  // ⑥ 卸载选中的暗色插件：行的条目与下拉选项移除、回退默认暗色、JS/CSS 覆盖清空
-  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-remove]`)
-  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, darkId)
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
-  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
-  eq(await token('--ui-probe'), '', '卸载插件后 JS 覆盖清空')
-  eq(await staticCss(), '', '卸载插件后静态样式清空')
-  eq(await jsCss(), '', '卸载插件后 JS 样式清空')
-
-  // ⑦ 卸载选中的亮色插件：回退默认亮色；本机存储清空；设置页无横向溢出
-  await page.click('[data-settings-theme="light"]')
-  await page.waitForFunction(() => document.body.dataset.theme === 'light')
-  await page.waitForSelector('[data-settings-theme-slot-buttons="light"]')
-  await pickSlot('light', lightId)
-  await page.waitForFunction((id) => document.body.dataset.themePreset === id, lightId)
-  await page.click(`[data-theme-plugin-id="${lightId}"] [data-settings-theme-plugin-remove]`)
-  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, lightId)
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
-  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot-buttons="light"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), lightId)
-  eq(await preset(), 'qua-light', '卸载选中的亮色插件后回退默认亮色主题')
-  eq(await staticCss(), '', '卸载后静态样式清空')
-  assert((await bg()) !== 'rgb(240, 244, 248)', '卸载后默认亮色外观恢复')
-  deq(await storedPluginKeys(), [], '卸载后本机插件存储清空')
+  eq(await mine(), [], '列表里没有了')
+  await put('雨天.zip', zip)
+  await page.waitForFunction(() => document.querySelectorAll('[data-theme-source="mine"]').length === 1)
   const overflow = await page.evaluate(() => {
     const body = document.querySelector('.settings-body')
     return body ? body.scrollWidth - body.clientWidth : 0
   })
-  assert(overflow <= 1, `主题插件区不应把设置正文撑出横向滚动：溢出 ${overflow}px`)
+  assert(overflow <= 1, `主题页不应撑出横向滚动：溢出 ${overflow}px`)
   await ctx.close()
-  return '内置预设切换/系统槽 ✓ · 坏包隔离/重复 id ✓ · 导入插件进切换器并真实改色 ✓ · 本机存储/不写库块 ✓ · JS 默认不信任→信任后 Worker 影子/构造器/受控 token ✓ · 停用/重载/卸载回退并清覆盖 ✓'
+  return '跟系统走 ✓ · 旧文件导入 ✓ · 改名改色 ✓ · 导出再导入 ✓ · 坏文件说原因 ✓ · 刷新还在 ✓ · 删掉退回默认 ✓'
 })
 
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {
@@ -8920,7 +8768,11 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   const moveSub = await openSub('位置')
   assert(moveSub.some((x) => x.includes('缩进')), `位置子菜单应有缩进：${JSON.stringify(moveSub)}`)
   // 我的自动化：悬停即开（不是「点一下再开一张」）
-  const autoSub = await openSub('我的自动化')
+  const moreSub = await openSub('更多')
+  assert(moreSub.some((x) => x.includes('我的自动化')), `「更多」里应有「我的自动化」：${JSON.stringify(moreSub)}`)
+  await page.locator('.layer-sub .layer-item').filter({ hasText: '我的自动化' }).first().hover()
+  await page.waitForTimeout(500)
+  const autoSub = await page.evaluate(() => [...document.querySelectorAll('.layer-sub')].at(-1)?.innerText.split('\n') ?? [])
   assert(autoSub.length > 0, `「我的自动化」应悬停展开：${JSON.stringify(autoSub)}`)
   /**
    * 派生的那一行（新建自动化…）必须在级联里——空库时它是**唯一**的行，
@@ -12600,8 +12452,8 @@ await check('T53 列表露面：输入名字建标签、同名页兼作标签、
   // 「标记为页」的入口是块菜单（标签页 footer 已收成挂载区，不再有那一颗按钮）
   await page.locator(`.blk[data-block-id="${tagTemp.id}"] > .left > .marker`).first().click({ button: 'right' })
   await page.waitForSelector('.layer-item')
-  /** 身份动作收在「身份与露面 ▸」子菜单里 */
-  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '身份与露面' }).first().click({ force: true })
+  /** 身份动作收在「标签与属性 ▸」子菜单里 */
+  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '标签与属性' }).first().click({ force: true })
   await page.waitForTimeout(180)
   await page.locator('.layer-sub .layer-item', { hasText: '标记为页' }).first().click()
   await page.waitForTimeout(250)
@@ -12645,8 +12497,8 @@ await check('T53 列表露面：输入名字建标签、同名页兼作标签、
     el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   }, plainId)
   await page.waitForSelector('.layer-item')
-  /** 身份动作住在「身份与露面 ▸」子菜单里，顶层只留那一行入口 */
-  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '身份与露面' }).first().click({ force: true })
+  /** 身份动作住在「标签与属性 ▸」子菜单里，顶层只留那一行入口 */
+  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '标签与属性' }).first().click({ force: true })
   await page.waitForTimeout(180)
   const plainMenu = await page.evaluate(() =>
     [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((r) => r.textContent),
@@ -17012,15 +16864,15 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   const menuText = () => page.evaluate(() =>
     [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''))
   /**
-   * 身份动作住在「身份与露面 ▸」子菜单里（低频、成组出现）。
+   * 身份动作住在「标签与属性 ▸」子菜单里（低频、成组出现）。
    * 开那一路再读子面板的行——顶层不再直出这些标签。
    */
   const identityMenu = async () => {
     await page.evaluate(() => {
       const row = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')].find((e) =>
-        (e.textContent ?? '').includes('身份与露面'),
+        (e.textContent ?? '').includes('标签与属性'),
       )
-      if (!row) throw new Error(`顶层应有「身份与露面 ▸」：${JSON.stringify([...document.querySelectorAll('.layer-item')].map((e) => e.textContent))}`)
+      if (!row) throw new Error(`顶层应有「标签与属性 ▸」：${JSON.stringify([...document.querySelectorAll('.layer-item')].map((e) => e.textContent))}`)
       row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     })
     await page.waitForTimeout(180)
@@ -17037,7 +16889,7 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   assert(Math.abs(childMenuX - Math.round(childRowBox.x)) < 16,
     `目录菜单应贴行左沿、不跟鼠标点：${JSON.stringify({ menuX: childMenuX, rowX: Math.round(childRowBox.x) })}`)
   assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
-  assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
+  assert(childMenu.some((s) => s.includes('标签与属性')), `块菜单（标签与属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
   // 身份面专属动作按 when 现算：页行有「取消页标记」＋「标记为标签」，没有「取消标签标记」
   const childIdentity = await identityMenu()
   assert(childIdentity.some((s) => s.includes('取消页标记')), `页行应有取消页标记：${JSON.stringify(childIdentity)}`)
@@ -17116,7 +16968,7 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     const faceIdentity = await identityMenu()
     assert(!IDENTITY_LABELS.some((l) => faceIdentity.some((s) => s.includes(l))),
       `${face} 面不该有身份标记动作：${JSON.stringify(faceIdentity)}`)
-    assert(faceMenu.some((s) => s.includes('看属性')), `${face} 面仍应有看属性：${JSON.stringify(faceMenu)}`)
+    assert(faceMenu.some((s) => s.includes('标签与属性')), `${face} 面仍应有看属性：${JSON.stringify(faceMenu)}`)
     await page.keyboard.press('Escape')
     await page.waitForTimeout(120)
     await page.keyboard.press('Escape')
@@ -17133,7 +16985,9 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     const r = document.querySelector('.layer:not(.layer-sub)').getBoundingClientRect()
     return { x: Math.round(r.x), y: Math.round(r.y) }
   })
-  await page.locator('.layer-item', { hasText: '块配置' }).first().click()
+  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '标签与属性' }).first().click()
+  await page.waitForTimeout(250)
+  await page.locator('.layer-sub .layer-item', { hasText: '块配置' }).first().click()
   await page.waitForSelector('.popover')
   const cfg = await page.evaluate(() => {
     const r = document.querySelector('.popover').getBoundingClientRect()
@@ -25235,17 +25089,17 @@ await check('T170 粘贴为…的二级菜单不是空的：when 里的键必须
         .map((e) => ({ label: e.querySelector('.layer-label')?.textContent ?? '' })),
     )
   const first = await visibleRows()
-  // 「粘贴为…」是「新建块」子菜单里的一档：顶层只留骨架动作（见块菜单分组判据）
+  // 「粘贴为…」是「插入」里的一档：顶层只留骨架动作（见块菜单分组判据）
   assert(
-    first.some((r) => r.label.includes('新建块')),
-    `块菜单里有「新建块」：${JSON.stringify(first.map((r) => r.label))}`,
+    first.some((r) => r.label.includes('插入')),
+    `块菜单里有「插入」：${JSON.stringify(first.map((r) => r.label))}`,
   )
-  await page.locator('.layer .layer-item').filter({ hasText: '新建块' }).first().click()
+  await page.locator('.layer .layer-item').filter({ hasText: '插入' }).first().click()
   await page.waitForTimeout(250)
   const inner = await visibleRows()
   assert(
     inner.some((r) => r.label.includes('粘贴为')),
-    `「新建块」里有「粘贴为…」：${JSON.stringify(inner.map((r) => r.label))}`,
+    `「插入」里有「粘贴为…」：${JSON.stringify(inner.map((r) => r.label))}`,
   )
   await page.locator('.layer .layer-item').filter({ hasText: '粘贴为' }).first().click()
   await page.waitForTimeout(250)
@@ -27394,11 +27248,12 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   )
   assert(firstTab === 'interface', `设置默认落界面页：${firstTab}`)
 
-  // 主题直选：点「亮」⇒ 当前档挪过去
+  // 主题直选：主题页点「亮」⇒ 当前档挪过去
+  await page.locator('[data-settings-tab="theme"]').click()
   await page.locator('[data-settings-theme="light"]').click()
   await page.waitForTimeout(300)
   const theme = await page.evaluate(() => ({
-    on: document.querySelector('.settings-theme-opt--on')?.dataset.settingsTheme ?? '',
+    on: document.querySelector('[data-settings-theme][aria-pressed="true"]')?.dataset.settingsTheme ?? '',
   }))
   assert(theme.on === 'light', `主题当前档要跟上：${JSON.stringify(theme)}`)
 
@@ -27411,7 +27266,7 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
     rows: document.querySelectorAll('.settings-key-row').length,
   }))
   assert(keysPage.tab === 'keys', `切页要换当前页：${JSON.stringify(keysPage)}`)
-  assert(keysPage.themeGone, '界面页的身体不该留在 DOM 里')
+  assert(keysPage.themeGone, '主题页的身体不该留在 DOM 里')
   assert(keysPage.rows > 0, '快捷键页要有键位行')
 
   // 捕获：点「撤销」那一行的键位 chip → 按 ⌘U ⇒ 行内变成 ⌘U ＋「自定义」
@@ -27995,7 +27850,7 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
     groups: [...document.querySelectorAll('.layer-group')].map((e) => e.textContent ?? ''),
     rows: [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
   }))
-  assert(menu.groups.includes('AI'), `块菜单里要有 AI 组：${JSON.stringify(menu.groups)}`)
+  assert(menu.rows.some((x) => x.startsWith('AI')), `块菜单里要有 AI 这一行：${JSON.stringify(menu.rows)}`)
 
   // 进 AI 子菜单 → 点「用 AI 配图标…」
   /**
@@ -30117,8 +29972,8 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
   assert(menuShape.hasDeleteRow, `露面宿主行用普通「删除」行：${JSON.stringify(menuShape.labels)}`)
   assert(!menuShape.hasOldRemove, `不再摆「移除这次露面」：${JSON.stringify(menuShape.labels)}`)
   assert(
-    menuShape.viewsGroup === '视图与导航' && menuShape.deleteGroup === '删除',
-    `看法归视图组、删除归删除组：${JSON.stringify({ views: menuShape.viewsGroup, delete: menuShape.deleteGroup })}`,
+    menuShape.viewsGroup === '打开' && menuShape.deleteGroup === '删除',
+    `看法归打开组、删除归删除组：${JSON.stringify({ views: menuShape.viewsGroup, delete: menuShape.deleteGroup })}`,
   )
 
   // 点普通「删除」⇒ 一步删本处宿主，源一个字节不动
@@ -31271,20 +31126,20 @@ await check('T206 右键块标开菜单：菜单项打在**块标绑定的那一
    * 用「新建子块」验证：子块应长在 B 下，A 的子块数不变。
    */
   /**
-   * 「新建子块」住在**新建块 ▸** 子菜单里（顶层只留骨架动作，同一件事的做法收进子菜单）。
-   * 先点开那一行，再点叶子——两级都是真实点击，不绕渲染层。
+   * 「新建子块」住在**插入 ▸** 里（顶层只留骨架动作，同一件事的做法收进子菜单）。
+   * 逐级点开，再点叶子——每一级都是真实点击，不绕渲染层。
    */
-  await page.evaluate(() => {
-    const top = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')].find((x) =>
-      x.textContent.includes('新建块'),
-    )
-    if (!top) throw new Error(`块菜单应有「新建块 ▸」：${JSON.stringify([...document.querySelectorAll('.layer-item')].map((x) => x.textContent))}`)
-    top.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
-  })
-  await page.waitForTimeout(200)
+  for (const label of ['插入']) {
+    await page.evaluate((want) => {
+      const row = [...document.querySelectorAll('.layer-item')].find((x) => x.querySelector('.layer-label')?.textContent === want)
+      if (!row) throw new Error(`块菜单应有「${want} ▸」：${JSON.stringify([...document.querySelectorAll('.layer-item')].map((x) => x.textContent))}`)
+      row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    }, label)
+    await page.waitForTimeout(200)
+  }
   await page.evaluate(() => {
     const item = [...document.querySelectorAll('.layer-sub .layer-item')].find((x) => x.textContent.includes('新建子块'))
-    if (!item) throw new Error(`新建块子菜单应有「新建子块」：${JSON.stringify([...document.querySelectorAll('.layer-sub .layer-item')].map((x) => x.textContent))}`)
+    if (!item) throw new Error(`插入子菜单应有「新建子块」：${JSON.stringify([...document.querySelectorAll('.layer-sub .layer-item')].map((x) => x.textContent))}`)
     item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(250)
@@ -35585,7 +35440,9 @@ await check('T250 浮层里右键块：浮层留着、菜单压在上面、按�
   const openBlockMenu = async () => {
     await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .tx`, { button: 'right' })
     await page.waitForSelector('.layer', { timeout: 3000 })
-    await page.waitForTimeout(120)
+    // 折叠行住在「更多」里
+    await page.locator('.layer .layer-item').filter({ hasText: '更多' }).last().click()
+    await page.waitForTimeout(200)
   }
 
   await openBlockMenu()
@@ -35609,12 +35466,13 @@ await check('T250 浮层里右键块：浮层留着、菜单压在上面、按�
   )
   assert(opened.rowOnTop, `菜单要压在宿主浮层之上（否则看不见、点不到）：${JSON.stringify(opened)}`)
 
-  // Esc 按层退：第一下只收菜单，宿主浮层留着
+  // Esc 按层退：先收子菜单、再收菜单，宿主浮层留着
   await page.keyboard.press('Escape')
+  if (await page.locator('.layer').count()) await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelectorAll('.layer').length === 0, null, { timeout: 3000 })
   assert(
     await page.evaluate(() => Boolean(document.querySelector('.popover.search-overlay'))),
-    'Esc 第一下只收菜单，搜索浮层还在',
+    'Esc 只收菜单，搜索浮层还在',
   )
 
   // 再开一次，选「折叠/展开」：命令落在预览这一块（子块按展开状态现身）
@@ -36802,6 +36660,12 @@ await check('T264 ⌘+点属性区标签名 ⇒ 新页签；块菜单有「在�
       mk.scrollIntoView({ block: 'center' })
       mk.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     }, otherId)
+    await page.waitForTimeout(200)
+    // 「在新页签打开」住在「更多」里
+    await page.evaluate(() => {
+      const more = [...document.querySelectorAll('.layer .layer-item')].find((x) => x.querySelector('.layer-label')?.textContent === '更多')
+      more?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
     await page.waitForTimeout(200)
     const labels = await page.evaluate(() =>
       [...document.querySelectorAll('.layer .layer-item')].map((x) => x.textContent ?? ''),
@@ -45974,7 +45838,7 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
   })
   assert(menu, '右键记录行应开块菜单')
   assert(!menu.hasHead, `块菜单不应显示标题栏：${JSON.stringify(menu)}`)
-  assert(menu.text.includes('看属性'), `块级动作应在：${JSON.stringify(menu.text)}`)
+  assert(menu.text.includes('标签与属性'), `块级动作应在：${JSON.stringify(menu.text)}`)
   assert(menu.text.includes('删除'), `删除应在：${JSON.stringify(menu.text)}`)
   // 位置/选区类行不该出现：记录面没有装载树，缩进/折叠在这里没有语义
   assert(!menu.text.includes('缩进'), `记录面不该出现缩进：${JSON.stringify(menu.text)}`)
@@ -49503,14 +49367,14 @@ await check('T368 引述空行上的「在上下新建块」真的多一块：�
       el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     }, fx.line)
     await page.waitForTimeout(150)
-    // 位置动作住在「新建块」子菜单里（顶层只留骨架动作）
-    await page.evaluate(() => {
-      const row = [...document.querySelectorAll('.layer-item')].find(
-        (n) => n.querySelector('.layer-label')?.textContent?.includes('新建块'),
-      )
-      row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
-    })
-    await page.waitForTimeout(200)
+    // 位置动作住在「插入」里（顶层只留骨架动作）
+    for (const parent of ['插入']) {
+      await page.evaluate((want) => {
+        const row = [...document.querySelectorAll('.layer-item')].find((n) => n.querySelector('.layer-label')?.textContent === want)
+        row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+      }, parent)
+      await page.waitForTimeout(200)
+    }
     await page.evaluate((want) => {
       const row = [...document.querySelectorAll('.layer-item')].find(
         (n) =>
@@ -60552,7 +60416,7 @@ await check('T564 块菜单：按命令分组、危险与禁用区分、边缘�
     window.__qua.invoke('core.layer/close')
     return out
   }, ids.a)
-  const groupOrder = ['基础', '结构', '视图与导航', '删除']
+  const groupOrder = ['打开', '结构', '更多', '删除']
   const at = groupOrder.map((g) => menuInfo.groups.indexOf(g))
   assert(
     at.every((i) => i >= 0) && at.every((v, i) => i === 0 || v > at[i - 1]),
@@ -60571,7 +60435,11 @@ await check('T564 块菜单：按命令分组、危险与禁用区分、边缘�
     const el = document.querySelector(`.blk[data-block-id="${bid}"] .handle`)
     el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     await new Promise((r) => setTimeout(r, 80))
-    const rows = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')]
+    // 「切换文档模式」住在「更多」里：点开那一层再看
+    const more = [...document.querySelectorAll('.layer .layer-item')].find((e) => e.querySelector('.layer-label')?.textContent === '更多')
+    more.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 200))
+    const rows = [...[...document.querySelectorAll('.layer')].at(-1).querySelectorAll('.layer-item')]
     const active = rows.find((e) => e.dataset.active === '1')
     return {
       disabledLabels: rows.filter((e) => e.disabled).map((e) => e.querySelector('.layer-label')?.textContent ?? ''),
@@ -60584,15 +60452,17 @@ await check('T564 块菜单：按命令分组、危险与禁用区分、边缘�
   for (let i = 0; i < 24; i++) {
     await page.keyboard.press('ArrowDown')
     const cur = await page.evaluate(() => {
-      const active = document.querySelector('.layer:not(.layer-sub) .layer-item[data-active="1"]')
+      const active = [...document.querySelectorAll('.layer')].at(-1).querySelector('.layer-item[data-active="1"]')
       return { label: active?.querySelector('.layer-label')?.textContent ?? '', disabled: active?.disabled === true }
     })
     seenActive.add(cur.label)
     assert(!cur.disabled, `方向键不应停在禁用行上：${JSON.stringify(cur)}`)
   }
   assert(seenActive.size > 1, `方向键应移到别的行：${JSON.stringify([...seenActive])}`)
-  // Esc 退出：关单后页面不残留菜单
+  // Esc 退出：先退子菜单、再关菜单，页面不残留
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+  if ((await page.locator('.layer').count()) > 0) await page.keyboard.press('Escape')
   await page.waitForTimeout(80)
   assert((await page.locator('.layer').count()) === 0, 'Esc 应关掉块菜单')
 

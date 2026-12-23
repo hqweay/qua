@@ -32,6 +32,9 @@ export interface DockMenusDeps {
   addDockEntry: (side: 'left' | 'right', entry: DockEntry) => boolean
   addDerived: (side: 'left' | 'right', id: DerivedCardId) => void
   addUtility: (side: 'left' | 'right', face: UtilityFaceId) => void
+  openPluginPanel: (plugin: string, panel: string, side: 'left' | 'right') => void
+  /** 启用着的插件带来的面板 */
+  pluginPanels: () => readonly { plugin: string; panel: string; title: string; icon: string }[]
   addShortcut: (side: 'left' | 'right', blockId: string) => boolean
   removeShortcut: (side: 'left' | 'right', blockId: string) => void
   retargetShortcut: (side: 'left' | 'right', from: string, to: string) => boolean
@@ -356,6 +359,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
      * （防「单向陷阱」的同一套判据）。前缀映射与派生卡同理——`utility:` 不进 `cards`。
      */
     const utilityRows = new Map<string, UtilityFaceId>()
+    const pluginRows = new Map<string, { plugin: string; panel: string }>()
     const rows: Row[] = [
       /**
        * 快捷卡的「加回来」入口：✕ 只摘一次露面，画廊里必须永远能再选一个块。
@@ -394,6 +398,11 @@ export function setupCardMenus(deps: DockMenusDeps) {
           keyHint: undefined,
         }
       }),
+      ...deps.pluginPanels().map((p) => {
+        const id = `plugin:${p.plugin}/${p.panel}`
+        pluginRows.set(id, p)
+        return { id, label: p.title, hint: '', icon: p.icon, group: `palette/${t('menu.cat.plugin')}`, keyHint: undefined }
+      }),
       ...DERIVED_CARDS.map((d) => {
         const id = `derived:${d.id}`
         derivedRows.set(id, d.id)
@@ -427,6 +436,11 @@ export function setupCardMenus(deps: DockMenusDeps) {
         const entry = entryRows.get(row.id)
         if (entry) {
           if (!deps.addDockEntry(side, entry)) deps.toast(t('ui.pin.alreadyInSlot'), 'info')
+          return
+        }
+        const panel = pluginRows.get(row.id)
+        if (panel) {
+          deps.openPluginPanel(panel.plugin, panel.panel, side)
           return
         }
         const utility = utilityRows.get(row.id)

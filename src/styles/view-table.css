@@ -431,6 +431,12 @@
 .tv-cell.tv-title:focus-within > .tv-title-inner {
   box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
 }
+/* 这一格只有一颗「＋」：正文列的左右留白和省略号会把它挤成半个 */
+.tv-head > .tv-actions {
+  padding: 0;
+  text-align: center;
+  text-overflow: clip;
+}
 .tv-rename,
 .tv-add-col {
   border: 0;

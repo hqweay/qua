@@ -84,14 +84,25 @@ const HEADER_LEN = 1 + 1 + 1 + 8 + 24 + 1 // 版本 1B ／类型 1B ／epoch 1B 
 const ENCODING_RAW = 0
 const ENCODING_GZIP = 1
 
+/** 大块先拿开头这一段试压 */
+const SAMPLE_BYTES = 64 * 1024
+
 /**
  * **压了更小才用**。
  *
- * 图片/视频这类已压缩的内容 gzip 后反而多几字节；对它们保持原样。
+ * 图片／视频这类已压缩的内容 gzip 后反而多几字节；对它们保持原样。
  * 判据是「压缩后的长度」，不是 MIME 或类型——同一类内容也可能一半压得动。
+ *
+ * 大块先压开头 64KB 试一下：几乎不变小就不压整块。一整块（最大 4MB）白压一遍要一百多毫秒，
+ * 而这里是主进程，窗口会跟着卡。判断只看内容，所以同一份明文仍然得到同一份字节。
+ *
+ * 为什么不换 zstd：实测同样速度下只再小 1%–7%，却会让旧版本的应用读不懂新对象。
  */
 function maybeGzip(plain: Uint8Array): { bytes: Uint8Array; encoding: number } {
   if (plain.length < 256) return { bytes: plain, encoding: ENCODING_RAW } // 小对象压了不划算
+  if (plain.length > SAMPLE_BYTES * 4 && gzipSync(plain.subarray(0, SAMPLE_BYTES), { level: 1 }).length > SAMPLE_BYTES * 0.97) {
+    return { bytes: plain, encoding: ENCODING_RAW }
+  }
   const gz = gzipSync(plain, { level: 6 })
   return gz.length < plain.length ? { bytes: new Uint8Array(gz), encoding: ENCODING_GZIP } : { bytes: plain, encoding: ENCODING_RAW }
 }

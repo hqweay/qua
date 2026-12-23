@@ -28,6 +28,7 @@ export const STATE_FIELD_KIND = {
   aiMenuRecipes: 'string-list',
   journalMounts: 'records',
   filterPresets: 'records',
+  customThemes: 'records',
   savedSearches: 'records',
   aiRecipes: 'records',
   conflicts: 'records',

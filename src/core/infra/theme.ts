@@ -7,11 +7,9 @@
  *
  * 主题目录 = 内置预设 ＋ 已启用的本机主题插件；插件包格式/校验在 `core/theme/plugin.ts`。
  */
-import { t, type MsgId } from './msg.ts'
-import { builtinThemeOf, builtinThemesOf } from '../theme/builtin.ts'
+import { t } from './msg.ts'
 import { resolvedVariantOf } from '../theme/resolve.ts'
-import { themeHasJs } from '../theme/sandbox.ts'
-import type { ThemeDefinition, ThemeVariant } from '../theme/definition.ts'
+import type { ThemeIssue } from '../theme/definition.ts'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -36,116 +34,8 @@ export const darkQuery: MediaQueryList =
     ? window.matchMedia('(prefers-color-scheme: dark)')
     : ({ matches: false, media: '(prefers-color-scheme: dark)', addEventListener: () => {}, removeEventListener: () => {} } as unknown as MediaQueryList)
 
-/** 下拉/列表里的一项主题（内置项本地化名字；插件项来自插件 manifest） */
-export interface ThemeOption {
-  id: string
-  name: string
-  description: string
-  variant: ThemeVariant
-  source: 'builtin' | 'plugin'
-  js: boolean
-  css: boolean
-  definition?: ThemeDefinition
-}
-
-/** 某一变体下的全部可选主题：内置在前、已启用插件在后（插件按名字排序） */
-export function themeOptionsOf(variant: ThemeVariant, pluginThemes: readonly ThemeDefinition[]): ThemeOption[] {
-  const out: ThemeOption[] = builtinThemesOf(variant).map((b) => ({
-    id: b.id,
-    name: t(b.nameKey),
-    description: t(b.descriptionKey),
-    variant: b.variant,
-    source: 'builtin',
-    js: false,
-    css: true,
-  }))
-  const plugins = pluginThemes
-    .filter((theme) => theme.variant === variant && !builtinThemeOf(theme.id))
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  for (const theme of plugins) {
-    out.push({
-      id: theme.id,
-      name: theme.name,
-      description: theme.description ?? '',
-      variant: theme.variant,
-      source: 'plugin',
-      js: themeHasJs(theme),
-      css: theme.css.trim() !== '',
-      definition: theme,
-    })
-  }
-  return out
-}
-
-const THEME_ISSUE_MSG: Record<string, MsgId> = {
-  'not-object': 'ui.theme.issue.not-object',
-  schema: 'ui.theme.issue.schema',
-  id: 'ui.theme.issue.id',
-  'id-reserved': 'ui.theme.issue.id-reserved',
-  'plugin-duplicate': 'ui.theme.issue.plugin-duplicate',
-  name: 'ui.theme.issue.name',
-  'name-too-long': 'ui.theme.issue.name-too-long',
-  variant: 'ui.theme.issue.variant',
-  version: 'ui.theme.issue.version',
-  description: 'ui.theme.issue.description',
-  'description-too-long': 'ui.theme.issue.description-too-long',
-  author: 'ui.theme.issue.author',
-  'author-too-long': 'ui.theme.issue.author-too-long',
-  'css-not-string': 'ui.theme.issue.css-not-string',
-  'js-not-string': 'ui.theme.issue.js-not-string',
-  'css-too-long': 'ui.theme.issue.css-too-long',
-  'css-nul': 'ui.theme.issue.css-nul',
-  'css-style-close': 'ui.theme.issue.css-style-close',
-  'css-at-import': 'ui.theme.issue.css-at-import',
-  'css-external-url': 'ui.theme.issue.css-external-url',
-  'css-expression': 'ui.theme.issue.css-expression',
-  'css-behavior': 'ui.theme.issue.css-behavior',
-  'css-script-url': 'ui.theme.issue.css-script-url',
-  'css-escape': 'ui.theme.issue.css-escape',
-  'css-unbalanced': 'ui.theme.issue.css-unbalanced',
-  'js-too-long': 'ui.theme.issue.js-too-long',
-  'js-nul': 'ui.theme.issue.js-nul',
-  'js-unbalanced': 'ui.theme.issue.js-unbalanced',
-  'js-import': 'ui.theme.issue.js-import',
-  'manifest-missing': 'ui.theme.issue.manifest-missing',
-  'manifest-json': 'ui.theme.issue.manifest-json',
-  'manifest-too-large': 'ui.theme.issue.manifest-too-large',
-  'plugin-read': 'ui.theme.issue.plugin-read',
-  'plugin-parse': 'ui.theme.issue.plugin-parse',
-  'bundle-kind': 'ui.theme.issue.bundle-kind',
-  'bundle-schema': 'ui.theme.issue.bundle-schema',
-  'plugin-install-failed': 'ui.theme.issue.plugin-install-failed',
-  'plugin-remove-failed': 'ui.theme.issue.plugin-remove-failed',
-  'not-found': 'ui.theme.issue.not-found',
-  'js-timeout': 'ui.theme.issue.js-timeout',
-  'js-worker': 'ui.theme.issue.js-worker',
-  'js-build': 'ui.theme.issue.js-build',
-  'js-runtime': 'ui.theme.issue.js-runtime',
-  'js-protocol': 'ui.theme.issue.js-protocol',
-  'js-invalid-token': 'ui.theme.issue.js-invalid-token',
-  'js-invalid-css': 'ui.theme.issue.js-invalid-css',
-  'js-error': 'ui.theme.issue.js-error',
-}
-
-const DETAIL_ISSUES = new Set([
-  'js-runtime',
-  'js-error',
-  'js-worker',
-  'js-protocol',
-  'js-invalid-token',
-  'js-invalid-css',
-  'plugin-read',
-])
-
-/** 主题校验/运行/安装错误码 → 用户文案（统一出口；未知码退回「未知错误」） */
-export function themeIssueText(issue: { code: string; detail?: string }): string {
-  const key = THEME_ISSUE_MSG[issue.code] ?? 'ui.theme.issue.unknown'
-  const base = t(key)
-  return DETAIL_ISSUES.has(issue.code) && issue.detail !== undefined && issue.detail !== ''
-    ? `${base} (${issue.detail})`
-    : base
-}
+/** 主题不合格的原因 → 用户文案 */
+export const themeIssueText = (issue: ThemeIssue): string => t(`ui.theme.issue.${issue.code}`)
 
 export {
   BUILTIN_THEMES,

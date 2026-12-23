@@ -433,15 +433,20 @@ export class BlockSelection {
   }
 
   /**
-   * 从分割线纵向离开到相邻普通行时的落点：按当前光标的水平列落到目标行首/末视觉行。
+   * ↑↓ 从正文走上一枚框选对象（镜像蓝框／块选区）时的水平列：对象上没有光标可量，
+   * 离开时靠它回到原来那一列。按对象 id 认领，鼠标点选的对象没有列可回。
+   */
+  private goal: { id: string; x: number } | null = null
+
+  /**
+   * 纵向离开分割线／框选对象到相邻普通行时的落点：按水平列落到目标行首/末视觉行。
    * 量不到落点（目标为空或不在可命中点上）时退回该方向的行缘。
    */
-  private caretOffsetLeavingDivider(id: string, dir: -1 | 1): number {
+  private caretOffsetAtColumn(id: string, dir: -1 | 1, column = this.ed.caretRect()?.left): number {
     const loc = locate(this.ed.doc, id)
     const fallback = dir > 0 ? 0 : loc ? plainLen(loc.block.content) : 0
     const tx = rowTxEl(this.ed.blockEl(id))
-    const caret = this.ed.caretRect()
-    if (!tx || !caret) return fallback
+    if (!tx || column === undefined) return fallback
     const range = document.createRange()
     range.selectNodeContents(tx)
     const rects = [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
@@ -456,7 +461,7 @@ export class BlockSelection {
     if (box.width === 0 && box.height === 0) return fallback
     const minLeft = rects.length > 0 ? Math.min(...rects.map((r) => r.left)) : box.left
     const maxRight = rects.length > 0 ? Math.max(...rects.map((r) => r.right)) : box.right
-    const x = Math.min(Math.max(caret.left, minLeft), maxRight)
+    const x = Math.min(Math.max(column, minLeft), maxRight)
     const y = (box.top + box.bottom) / 2
     return offsetAtPoint(tx, x, y) ?? fallback
   }
@@ -505,7 +510,9 @@ export class BlockSelection {
   private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean): AdjacentMove {
     // 自动镜像：收起或无子块时一律先选中蓝框（单元素）；展开且有子块时才进入岛内首/末可见行
     const placement = this.ed.mirrorPlacementOf(next)
-    const enterX = this.ed.caretRect()?.left
+    const leaving = this.ed.mirrorSel ?? this.blockSel?.ids[0]
+    const enterX = leaving === undefined ? this.ed.caretRect()?.left : this.goal?.id === leaving ? this.goal.x : undefined
+    this.goal = enterX === undefined ? null : { id: next, x: enterX }
     if (this.ed.isLiveAutoMirrorRow(next)) {
       if (this.ed.isMirrorAtomicRow(next)) return this.ed.selectMirrorElement(next) ? 'moved' : 'stop'
       if (placement) return placement.enterFrom(dir, enterX) ? 'moved' : 'stop'
@@ -532,7 +539,7 @@ export class BlockSelection {
      * 水平列自己落进相邻行；普通行之间仍走原生，不改它们的列移动手感。
      */
     if (fromDivider && reachable) {
-      this.ed.placeCaret(next, this.caretOffsetLeavingDivider(next, dir))
+      this.ed.placeCaret(next, this.caretOffsetAtColumn(next, dir))
       return 'moved'
     }
     // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
@@ -542,9 +549,11 @@ export class BlockSelection {
       this.blockSel = null
       this.paintBlockSel()
       this.ed.events.selChange?.()
-      this.ed.placeCaret(next, dir > 0 ? 0 : (loc ? plainLen(loc.block.content) : 0))
+      this.ed.placeCaret(next, enterX !== undefined ? this.caretOffsetAtColumn(next, dir, enterX) : dir > 0 ? 0 : (loc ? plainLen(loc.block.content) : 0))
       return 'moved'
     }
+    // 正文第一行再往上是页标题（不是可落光标的行）：光标留在原地，别换成一枚整页选区
+    if (!handOff && dir < 0 && loc && !hasBody(loc.block) && this.ed.rowOf(next)?.depth === 0) return 'stop'
     this.ed.clearMirrorSelection()
     this.blockSel = { ids: [next], anchor: next }
     this.ed.sel = null

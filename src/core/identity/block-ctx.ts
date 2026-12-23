@@ -10,7 +10,7 @@
  */
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf } from '../model/model.ts'
-import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, typeDeclOf } from '../model/types.ts'
+import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, loneVideoLinkOf, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
@@ -87,6 +87,7 @@ export function blockMenuCtxOf(
      * 图片块的身体没处安放，不给入口，免得换骨架时把图丢掉。
      */
     blockCanBecomeMath: canBecomeMathBlock(b),
+    blockCanBecomeVideo: loneVideoLinkOf(b) !== null,
     /**
      * 图片块才有尺寸/对齐/OCR：这些值只对图片有读者。书（PDF/EPUB）也是 asset 骨架，
      * 只看块类型会把它读成图片——用资产 MIME 分家；MIME 未知时保留旧行为（不误伤缺图的图）。
