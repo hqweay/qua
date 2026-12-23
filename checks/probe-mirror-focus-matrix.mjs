@@ -38,7 +38,10 @@ const openLane = async () => {
     },
     close: async () => {
       await app.close()
-      rmSync(dir, { recursive: true, force: true })
+      // Windows 上子进程退得比窗口晚，临时目录可能还被占着：清不掉就留给系统，不让它盖住探针结论
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      } catch {}
     },
   }
 }

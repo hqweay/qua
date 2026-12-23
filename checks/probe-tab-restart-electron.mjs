@@ -53,7 +53,7 @@ try {
   check(s.errors.length === 0, s.errors.join(' | '))
   await s.app.close()
 } finally {
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 }
 console.log(failed ? `${failed} 条失败` : '重启恢复通过')
 process.exitCode = failed ? 1 : 0

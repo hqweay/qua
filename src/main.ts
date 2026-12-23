@@ -530,9 +530,11 @@ function applyOpsToView(ops: readonly Op[]): void {
 if (kernelClient) {
   setRemoteUndoBackend({
     begin: () => `u-${Date.now().toString(36)}-${++remoteUndoSeq}`,
-    finish: (action, kind) => {
+    finish: (action, kind, _sel, opts) => {
+      // 收口时刻取按键那一拍，不取排队落地那一拍：合并窗口量的是「用户停了多久」
+      const at = Date.now()
       void kernelTxDone()
-        .then(() => kernelClient.actionFinish(action, kind, Date.now()))
+        .then(() => kernelClient.actionFinish(action, kind, at, opts.standalone === true))
         .catch((e) => console.warn('[kernel] action finish failed', e))
     },
     abort: (action) => {

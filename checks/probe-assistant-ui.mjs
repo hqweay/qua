@@ -172,7 +172,7 @@ try {
   check(errors.length === 0, errors.join(' | '))
 } finally {
   await app.close()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 }
 console.log(failed ? `${failed} 条失败` : '助手界面通过')
 process.exitCode = failed ? 1 : 0

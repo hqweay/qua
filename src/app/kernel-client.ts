@@ -41,7 +41,8 @@ export interface KernelClient {
   }): Promise<KernelTxResult>
   undo(sel?: unknown): Promise<KernelUndoResult>
   redo(sel?: unknown): Promise<KernelUndoResult>
-  actionFinish(action: string, kind?: string, at?: number): Promise<void>
+  /** `standalone: false` ＝ 连续编辑的一拍，交给宿主的合并窗口；缺省独占一步 */
+  actionFinish(action: string, kind?: string, at?: number, standalone?: boolean): Promise<void>
   actionAbort(action: string): Promise<void>
   deviceRecord(token: string): Promise<void>
   invoke(command: string, args?: Record<string, unknown>, opts?: {
@@ -134,8 +135,14 @@ export function createKernelClient(link: KernelLinkLike): KernelClient {
       request({ op: 'tx', ops, meta }, 30_000) as Promise<KernelTxResult>,
     undo: (sel) => request({ op: 'undo', ...(sel !== undefined ? { sel } : {}) }, 30_000) as Promise<KernelUndoResult>,
     redo: (sel) => request({ op: 'redo', ...(sel !== undefined ? { sel } : {}) }, 30_000) as Promise<KernelUndoResult>,
-    actionFinish: async (action, kind, at) => {
-      await request({ op: 'undo/action-finish', action, ...(kind ? { kind } : {}), ...(at !== undefined ? { at } : {}) })
+    actionFinish: async (action, kind, at, standalone) => {
+      await request({
+        op: 'undo/action-finish',
+        action,
+        ...(kind ? { kind } : {}),
+        ...(at !== undefined ? { at } : {}),
+        ...(standalone !== undefined ? { standalone } : {}),
+      })
     },
     actionAbort: async (action) => {
       await request({ op: 'undo/action-abort', action })

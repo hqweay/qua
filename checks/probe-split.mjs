@@ -34,7 +34,7 @@ const openPage = async () => {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   await page.waitForFunction(() => Boolean(window.__qua))
   await page.waitForTimeout(400)
-  return { page, errors, ctx: { close: async () => { await app.close(); rmSync(dir, { recursive: true, force: true }) } } }
+  return { page, errors, ctx: { close: async () => { await app.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }) } } }
 }
 
 const scenario = async (name, fn) => {

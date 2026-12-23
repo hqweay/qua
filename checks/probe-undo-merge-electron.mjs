@@ -1,0 +1,71 @@
+/**
+ * 探针：桌面版连续打字是**一步撤销**，粘贴与停顿后再打各自独占一步。
+ *
+ * 桌面版的撤销账本在宿主进程，编辑器每次击键都是一个「动作袋」；合并意图没带过去时，
+ * 每个字各成一步，⌘Z 要按十几次才退得掉一句话（网页版一直是好的，两条路不是同一份代码）。
+ * 跑法：`pnpm build:test && pnpm build:electron` 后 `node checks/probe-undo-merge-electron.mjs`
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { _electron } from 'playwright-core'
+
+const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
+const dir = mkdtempSync(join(tmpdir(), 'qua-undo-'))
+const env = { ...process.env }
+delete env.ELECTRON_RUN_AS_NODE
+let failed = 0
+const check = (actual, expected, msg) => {
+  if (actual === expected) return
+  failed++
+  console.error(`FAIL ${msg}：${JSON.stringify(actual)} ≠ ${JSON.stringify(expected)}`)
+}
+const app = await _electron.launch({ args: [ROOT, `--user-data-dir=${dir}`, '--no-sandbox', '--disable-gpu', '--lang=zh-CN'], env })
+try {
+  const page = await app.firstWindow()
+  await page.waitForFunction(() => Boolean(window.__qua))
+  await page.waitForTimeout(500)
+  const id = await page.evaluate(() => {
+    const q = window.__qua
+    q.quiet(true)
+    q.invoke('core.page/create')
+    const first = q.__editor.doc.roots[0].children[0].id
+    q.focusBlock(first, 0)
+    return first
+  })
+  await page.waitForTimeout(300)
+  const text = () => page.evaluate((id) => document.querySelector(`#editor .blk[data-block-id="${id}"] .tx`)?.textContent ?? null, id)
+  const press = async (key) => {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(250)
+  }
+
+  await page.keyboard.type('hello world', { delay: 40 })
+  await page.waitForTimeout(1500)
+  await page.keyboard.type(' again', { delay: 40 })
+  await page.waitForTimeout(300)
+  check(await text(), 'hello world again', '前置')
+  await press('Control+z')
+  check(await text(), 'hello world', '停顿后打的那段应一步退掉')
+  await press('Control+z')
+  check(await text(), '', '第一段也应一步退掉')
+  await press('Control+y')
+  check(await text(), 'hello world', '重做应整段回来')
+  await press('Control+y')
+  check(await text(), 'hello world again', '再重做应回到停手那一刻')
+
+  // 连删同理；删与打不并在一起
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace')
+  await page.waitForTimeout(300)
+  check(await text(), 'hello world', '连删六下')
+  await press('Control+z')
+  check(await text(), 'hello world again', '连删应一步撤回')
+} finally {
+  await app.close()
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  } catch {}
+}
+console.log(failed ? `${failed} 条失败` : '桌面撤销合并通过')
+process.exitCode = failed ? 1 : 0
