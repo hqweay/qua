@@ -314,9 +314,10 @@ export function renderCenterTabs(
   if (!addLabel) {
     addLabel = document.createElement('span')
     addLabel.className = 'center-tab-add-label ui-ellipsis'
+    // 文案随语言走，而换语言会整窗重载：只写这一次，重画不碰条内节点
+    addLabel.textContent = t('ui.tabs.new')
     addEl.appendChild(addLabel)
   }
-  addLabel.textContent = t('ui.tabs.new')
   addEl.dataset.tip = t('ui.tabs.new')
   addEl.setAttribute('aria-label', t('ui.tabs.new'))
   addEl.onclick = () => {

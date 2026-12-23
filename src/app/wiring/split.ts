@@ -96,7 +96,18 @@ export function setupSplit(deps: SplitWiringDeps) {
     return p ? windows.editorOf(p.key) : null
   }
 
+  const mainClose = document.createElement('button')
+  mainClose.type = 'button'
+  mainClose.className = 'topbar-btn split-main-close'
+  mainClose.dataset.tip = t('ui.split.close')
+  mainClose.setAttribute('aria-label', t('ui.split.close'))
+  renderIcon(mainClose, 'lucide:x', 'x')
+  mainClose.addEventListener('click', () => void closePane(MAIN_PANE))
+
   function paint(): void {
+    // 只有一屏时没有「关闭这一屏」：不留在抬头里，那一行的子节点顺序与没有分屏时完全一样
+    if (panes.size === 0) mainClose.remove()
+    else if (!mainClose.isConnected) deps.mainHead.append(mainClose)
     view.render(root, focused, (id) => {
       const p = panes.get(id)
       const info = p ? tabs.info(p.tabId) : null
@@ -431,15 +442,6 @@ export function setupSplit(deps: SplitWiringDeps) {
     },
     dragEnd: () => setDraggedCenterTab(null),
   })
-
-  const mainClose = document.createElement('button')
-  mainClose.type = 'button'
-  mainClose.className = 'topbar-btn split-main-close'
-  mainClose.dataset.tip = t('ui.split.close')
-  mainClose.setAttribute('aria-label', t('ui.split.close'))
-  renderIcon(mainClose, 'lucide:x', 'x')
-  mainClose.addEventListener('click', () => void closePane(MAIN_PANE))
-  deps.mainHead.append(mainClose)
 
   /**
    * 露着的块被删了：这一格没有对象可显示 ⇒ 连页签一起关掉（进「最近关闭」，撤销删除后还能恢复）。

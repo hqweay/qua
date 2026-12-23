@@ -90,12 +90,8 @@
   margin-inline: calc(var(--ui-blk-gutter) - var(--ui-gutter-shift)) 0;
   padding-inline: var(--ui-marker-slot);
 }
-/* 主面板的「关闭这一屏」只在分屏时有意义 */
 .split-main-close {
   flex: 0 0 auto;
-}
-.center-stage:not([data-split='2'], [data-split='3']) .split-main-close {
-  display: none;
 }
 .split-divider {
   position: absolute;
