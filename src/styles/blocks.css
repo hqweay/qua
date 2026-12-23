@@ -554,6 +554,11 @@
 .marker:hover::before {
   opacity: 0;
 }
+/* 带身份色的点是「这一块是谁」的信息，不吃静息 chrome 的半透明：
+   暗底上 50% 透明会把彩点压成发灰的暗点（用户对比图的核心差异）。 */
+.marker[style*='--identity-c']::before {
+  opacity: 1;
+}
 /* 可拖动块标/抓手：悬停即抓手手势，拖动期间保持 grabbing，不显示成可点击 pointer。 */
 .marker.handle,
 .marker[draggable='true'] {
@@ -667,6 +672,13 @@
 ) > .left > .marker:not(:hover)::before {
   display: block;
   opacity: var(--ui-quiet);
+}
+/* 折叠态同样不压暗淡身份色点（选择器权重须盖过上一组折叠规则） */
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker[style*='--identity-c']:not(:hover)::before {
+  opacity: 1;
 }
 :is(
   .blk[data-collapsed='1'],

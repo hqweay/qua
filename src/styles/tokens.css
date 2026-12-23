@@ -168,13 +168,16 @@ body[data-theme-preset='forest-dark'] {
   --c-blue: light-dark(var(--p-blue), var(--p-blue-dark));
   --c-violet: light-dark(var(--p-violet), var(--p-violet-dark));
   --c-gray: light-dark(var(--p-gray), var(--p-gray-dark));
-  --c-red-soft: oklch(from var(--c-red) calc(l * 1.2) c h / 0.22);
-  --c-orange-soft: oklch(from var(--c-orange) calc(l * 1.2) c h / 0.22);
-  --c-yellow-soft: oklch(from var(--c-yellow) calc(l * 1.2) c h / 0.22);
-  --c-green-soft: oklch(from var(--c-green) calc(l * 1.2) c h / 0.22);
-  --c-blue-soft: oklch(from var(--c-blue) calc(l * 1.2) c h / 0.22);
-  --c-violet-soft: oklch(from var(--c-violet) calc(l * 1.2) c h / 0.22);
-  --c-gray-soft: oklch(from var(--c-gray) calc(l * 1.2) c h / 0.22);
+  /* 软底用**原始颜料 × 1.2**，不接 `--c-*`（暗色 `--c-*` 已 ×1.3 提亮）：
+     叠在已提亮的 solid 上再乘 1.2 是双提亮（≈1.56），暗底 chip 会过亮发黄；
+     原始 ×1.2 才是「深一点的半透明底 + 亮的字」。 */
+  --c-red-soft: oklch(from var(--p-red) calc(l * 1.2) c h / 0.22);
+  --c-orange-soft: oklch(from var(--p-orange) calc(l * 1.2) c h / 0.22);
+  --c-yellow-soft: oklch(from var(--p-yellow) calc(l * 1.2) c h / 0.22);
+  --c-green-soft: oklch(from var(--p-green) calc(l * 1.2) c h / 0.22);
+  --c-blue-soft: oklch(from var(--p-blue) calc(l * 1.2) c h / 0.22);
+  --c-violet-soft: oklch(from var(--p-violet) calc(l * 1.2) c h / 0.22);
+  --c-gray-soft: oklch(from var(--p-gray) calc(l * 1.2) c h / 0.22);
 
   /*
     **语义色＝颜料的别名**（强调／危险／警告／成功）。亮色侧本来就是这几个值，
@@ -208,9 +211,9 @@ body[data-theme-preset='forest-dark'] {
   --c-id-green-soft: var(--c-green-soft);
   --c-id-blue-soft: var(--c-blue-soft);
   --c-id-purple-soft: var(--c-violet-soft);
-  --c-id-cyan-soft: oklch(from var(--c-id-cyan) calc(l * 1.2) c h / 0.22);
-  --c-id-pink-soft: oklch(from var(--c-id-pink) calc(l * 1.2) c h / 0.22);
-  --c-id-yellow-soft: oklch(from var(--c-id-yellow) calc(l * 1.2) c h / 0.22);
+  --c-id-cyan-soft: oklch(from var(--p-cyan) calc(l * 1.2) c h / 0.22);
+  --c-id-pink-soft: oklch(from var(--p-pink) calc(l * 1.2) c h / 0.22);
+  --c-id-yellow-soft: oklch(from var(--p-yellow) calc(l * 1.2) c h / 0.22);
 
   /* ══════ ② 语义槽 --ui-*（★ 主题插件只填这一层） ══════ */
   /* 表面：三档底色 ＋ 窗口底 */
