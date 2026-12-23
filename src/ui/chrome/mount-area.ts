@@ -367,6 +367,7 @@ export const BUILTIN_LABEL: Record<DerivedSource, MsgId> = {
   created: 'ui.mount.created',
   notes: 'ui.mount.notes',
   members: 'ui.mount.members',
+  membersRefs: 'ui.mount.membersRefs',
   same: 'ui.mount.same',
   mentions: 'ui.mount.mentions',
 }
@@ -378,6 +379,7 @@ const DERIVED_WHY: Record<DerivedSource, MsgId> = {
   created: 'ui.mount.why.created',
   notes: 'ui.mount.why.notes',
   members: 'ui.mount.why.members',
+  membersRefs: 'ui.mount.why.membersRefs',
   same: 'ui.mount.why.same',
   mentions: 'ui.mount.why.mentions',
 }

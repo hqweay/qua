@@ -152,6 +152,7 @@ function memoryStream(
   if (source === 'notes') return memoryNotesStream(deps, host, req)
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
+  // 「成员与反链」是纯查看并集：引用栏的 kind chip 不作用在它上面。
   const sorted = (lens.sort?.length ?? 0) > 0
   let cachedSorted: { revision: number; rows: ViewRecord[] } | null = null
   const allSorted = (): ViewRecord[] => {
@@ -375,6 +376,23 @@ function candidateStream(
             for (const e of rows) {
               if (e.from_id === host.id) continue
               if ((e.kind === 'tag' && tagSet.has(e.to_id)) || (e.kind === 'belongsTo' && e.to_id === host.id)) {
+                ids.add(e.from_id)
+              }
+            }
+            knownCount = ids.size
+            return { kind: 'exact', value: knownCount }
+          }
+        }
+        if (source === 'membersRefs') {
+          const tagTargets = hasList(host, 'tag') ? [...descendantTagIds(host.id, deps.store.blocks)] : []
+          const rows = await rel([host.id, ...tagTargets])
+          if (rows) {
+            const tagSet = new Set(tagTargets)
+            const ids = new Set<string>()
+            for (const e of rows) {
+              if (e.from_id === host.id) continue
+              if (e.kind !== 'annotates' && isRefKind(e.kind) && e.to_id === host.id) ids.add(e.from_id)
+              else if ((e.kind === 'tag' && tagSet.has(e.to_id)) || (e.kind === 'belongsTo' && e.to_id === host.id)) {
                 ids.add(e.from_id)
               }
             }

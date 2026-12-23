@@ -886,6 +886,7 @@ export const MSG = {
   'ui.mount.created': '当日新建',
   'ui.mount.notes': '备注',
   'ui.mount.members': '成员',
+  'ui.mount.membersRefs': '成员与反链',
   'ui.mount.same': '同类',
   'ui.mount.mentions': '提及',
   /** 「同类」这一栏的**维度不存在**（这一块没有 `_tags`）——与「有标签但没同类的块」分开说 */
@@ -921,6 +922,7 @@ export const MSG = {
   'ui.mount.why.created': '创建于这一天，且是页或标签',
   'ui.mount.why.notes': '备注锚在这一块的某段字上',
   'ui.mount.why.members': '打着这一块或它的下级标签，或声明了属于它',
+  'ui.mount.why.membersRefs': '属于这一块，或引用指向这一块（并集；查看用）',
   'ui.mount.why.same': '与这一块有共同标签',
   'ui.mount.why.mentions': '正文含这一块，且没有指向它',
   'ui.mount.kind.all': '全部',
