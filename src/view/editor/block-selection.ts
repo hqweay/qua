@@ -410,14 +410,25 @@ export class BlockSelection {
     if (!tx || !tx.isContentEditable || !txShown(tx)) return false
     const len = plainLen(loc.block.content)
     if (dir < 0 ? s.aOff !== 0 : s.aOff !== len) return false
-    const ids = this.ed.rows().filter((r) => !r.hidden).map((r) => r.block.id)
-    const at = ids.indexOf(s.aBlock)
-    if (at < 0) return false
-    const next = ids[at + dir]
-    if (!next || !this.caretReachable(next)) return false
-    const target = locate(this.ed.doc, next)
+    const rows = this.ed.rows()
+    const at = this.ed.rowPosition(s.aBlock)
+    if (at === undefined) return false
+    let next: string | undefined
+    for (let i = at + dir; i >= 0 && i < rows.length; i += dir) {
+      if (!rows[i]!.hidden) {
+        next = rows[i]!.block.id
+        break
+      }
+    }
+    if (!next) return false
+    // 相邻行是自动镜像块时不能放给浏览器原生：原生会越过/卡进嵌套编辑岛造成来回跳动。
+    if (this.ed.isLiveAutoMirrorRow(next)) {
+      return this.stepToAdjacent(next, dir, true, false) === 'moved'
+    }
+    if (!this.caretReachable(next)) return false
+    const target = this.ed.store.find(next) ?? locate(this.ed.doc, next)?.block
     if (!target) return false
-    this.ed.placeCaret(next, dir > 0 ? 0 : plainLen(target.block.content))
+    this.ed.placeCaret(next, dir > 0 ? 0 : plainLen(target.content))
     return true
   }
 
