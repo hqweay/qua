@@ -11,6 +11,8 @@
  * ⚠️ **不再有 `skin`**（2026-10-20）：甲／乙／丙三套内建皮肤整体删除，
  *    内建只保留一种「中性现代大纲」。观感要调就改 token，不再按皮肤分叉。
  */
+import { normalizeClosedTabs, type ClosedTab } from '../views/closed-tabs.ts'
+import { DEFAULT_TAB_BAR, normalizeTabBar, type TabBarPrefs } from '../views/tab-bar.ts'
 import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
 import { normalizeAiRecipes, type AiRecipe } from '../ai/recipe.ts'
 import { defaultAssistantSessions, normalizeAssistantSessions, type AssistantSessionsState } from '../ai/assistant-sessions.ts'
@@ -400,6 +402,10 @@ export interface Prefs {
    * 是这台机器的系统快捷键，不进库、不参与同步。
    */
   bossKey: string
+  /** 页签条的摆法：顶部横排／左侧竖排（设备态） */
+  tabBar: TabBarPrefs
+  /** 最近关闭的页签（设备态，按关闭时间倒序） */
+  closedTabs: ClosedTab[]
 }
 
 /**
@@ -576,6 +582,8 @@ export const DEFAULT_PREFS: Prefs = {
   assistantSessions: defaultAssistantSessions(),
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
+  tabBar: { ...DEFAULT_TAB_BAR },
+  closedTabs: [],
 }
 
 /**
@@ -932,6 +940,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     keys,
     libraryKeys,
     recentCommands,
+    tabBar: normalizeTabBar(p.tabBar),
+    closedTabs: normalizeClosedTabs(p.closedTabs),
     recentIcons,
     recentColors,
     recentMentions,

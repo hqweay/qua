@@ -1151,6 +1151,14 @@ export interface App {
   closeAllTabs(): boolean
   closeLeftTabs(tabId?: string): boolean
   closeRightTabs(tabId?: string): boolean
+  /** 重开最近关闭的页签（省略 key ＝ 最近一张）；名单空或目标已不在返回 false */
+  reopenClosedTab(key?: string): boolean
+  /** 打开「最近关闭」名单 */
+  showClosedTabs(): boolean
+  /** 页签条在顶部横排与左侧竖排之间切换 */
+  toggleVerticalTabs(): boolean
+  /** 竖排页签条折成一列图标／展开；横排时返回 false */
+  toggleTabRail(): boolean
   /** 钉住 ⇄ 取消（省略 id ＝ 当前）。位置不动，只翻旗——页签序归用户，不替他重排 */
   togglePinTab(tabId?: string): boolean
   /**

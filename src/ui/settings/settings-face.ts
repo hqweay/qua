@@ -55,6 +55,8 @@ interface SettingsPrefs {
   propsDensity: 'summary' | 'list'
   /** Enter 拆块风格（设备态）：默认档 */
   enterStyle: 'roam' | 'logseq'
+  /** 页签条的摆法（设备态） */
+  tabBar: { side: 'top' | 'left' }
   /** 新导入静态图片压成 AVIF（设备态） */
   imageAvif: boolean
   /** 粘贴链接时自动获取网页标题（设备态） */
@@ -131,6 +133,8 @@ export interface SettingsFaceDeps {
   patchUpdatesAuto: (auto: boolean) => void
   /** 写「Enter 拆块风格」（设备态；装配层落盘，下次 Enter 生效） */
   patchEnterStyle: (style: 'roam' | 'logseq') => void
+  /** 页签条摆在顶部还是左侧 */
+  setTabBarSide: (side: 'top' | 'left') => void
   /** 写「新导入静态图片压成 AVIF」（设备态；装配层落盘，下次导入生效） */
   patchImageAvif: (on: boolean) => void
   /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
@@ -803,6 +807,7 @@ export class SettingsFace {
       this.rowLanguage(),
       this.rowJournalDate(),
       this.rowPropsLine(),
+      this.rowTabBar(),
       this.rowEnterStyle(),
       this.rowImageAvif(),
       this.rowLinkTitle(),
@@ -1577,6 +1582,33 @@ export class SettingsFace {
     return this.settingRow('ui.settings.enterStyle', control, {
       desc: 'ui.settings.enterStyleHint',
       settings: 'enter-style',
+    })
+  }
+
+  private rowTabBar(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
+    const current = this.deps.prefs().tabBar.side
+    const opts: readonly { value: 'top' | 'left'; label: MsgId }[] = [
+      { value: 'top', label: 'ui.settings.tabBarTop' },
+      { value: 'left', label: 'ui.settings.tabBarLeft' },
+    ]
+    for (const opt of opts) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.settingsTabBar = opt.value
+      b.textContent = t(opt.label)
+      if (current === opt.value) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.setTabBarSide(opt.value)
+        this.render()
+      })
+      control.append(b)
+    }
+    return this.settingRow('ui.settings.tabBar', control, {
+      desc: 'ui.settings.tabBarHint',
+      settings: 'tab-bar',
     })
   }
 

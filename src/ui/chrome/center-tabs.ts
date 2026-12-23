@@ -71,20 +71,34 @@ function pulseActive(root: HTMLElement): void {
 }
 
 /** 哪一侧还有没露出来的 tab：渐隐代替滚动条，不占高度 */
+const isVertical = (root: HTMLElement): boolean => root.dataset.orient === 'v'
+
 function paintFade(root: HTMLElement): void {
-  const overflow = root.scrollWidth > root.clientWidth + 1
-  if (!overflow) {
+  const [size, view, at] = isVertical(root)
+    ? [root.scrollHeight, root.clientHeight, root.scrollTop]
+    : [root.scrollWidth, root.clientWidth, root.scrollLeft]
+  if (size <= view + 1) {
     delete root.dataset.fade
     return
   }
-  const atStart = root.scrollLeft <= 1
-  const atEnd = root.scrollLeft + root.clientWidth >= root.scrollWidth - 1
+  const atStart = at <= 1
+  const atEnd = at + view >= size - 1
   root.dataset.fade = atStart && atEnd ? 'none' : atStart ? 'end' : atEnd ? 'start' : 'both'
 }
 
 /** 当前屏永远要完整露出来；窗口变窄后被裁到边上就把它滚回来 */
 function fitToActive(root: HTMLElement): void {
   const active = root.querySelector<HTMLElement>('.center-tab[data-active="1"]')
+  if (isVertical(root)) {
+    if (active) {
+      const a = active.getBoundingClientRect()
+      const s = root.getBoundingClientRect()
+      if (a.top < s.top) root.scrollTop -= s.top - a.top
+      else if (a.bottom > s.bottom) root.scrollTop += a.bottom - s.bottom
+    }
+    paintFade(root)
+    return
+  }
   if (active) {
     const a = active.getBoundingClientRect()
     const s = root.getBoundingClientRect()
@@ -180,6 +194,8 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
   })
   const dropPlaceAt = (e: DragEvent): 'before' | 'after' => {
     const r = el.getBoundingClientRect()
+    const root = el.parentElement
+    if (root && isVertical(root)) return e.clientY < r.top + r.height / 2 ? 'before' : 'after'
     return e.clientX < r.left + r.width / 2 ? 'before' : 'after'
   }
   el.addEventListener('dragover', (e) => {
@@ -280,6 +296,14 @@ export function renderCenterTabs(
 
   // `+` 与集合入口都是静态节点：每次重画只覆盖文案/回调，不累积监听；图标只画一次，免得整条 emit 重造 SVG
   if (addEl.dataset.icon !== 'lucide:plus') renderIcon(addEl, 'lucide:plus', 'plus')
+  // 竖排里「新建」是清单的一行、带字；横排由样式收成一枚图标
+  let addLabel = addEl.querySelector<HTMLElement>('.center-tab-add-label')
+  if (!addLabel) {
+    addLabel = document.createElement('span')
+    addLabel.className = 'center-tab-add-label ui-ellipsis'
+    addEl.appendChild(addLabel)
+  }
+  addLabel.textContent = t('ui.tabs.new')
   addEl.dataset.tip = t('ui.tabs.new')
   addEl.setAttribute('aria-label', t('ui.tabs.new'))
   addEl.onclick = () => {

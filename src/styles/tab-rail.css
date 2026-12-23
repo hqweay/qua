@@ -1,0 +1,152 @@
+/* ---------------------------------------------------------- 垂直页签栏
+   中心槽 ＝ 页签栏（可选）＋ 舞台。顶栏那一行由各自让出，栏的底色因此能一直铺到窗口顶边，
+   与左槽读成同一族侧栏；`#app > .dock` 的整槽让位只对左右槽成立。 */
+#app > #dock-center {
+  flex-direction: row;
+  padding-top: 0;
+}
+.center-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  margin-block-start: var(--ui-topbar-inset);
+}
+.tab-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  inline-size: var(--tab-rail-w, 212px);
+  min-block-size: 0;
+  padding: var(--ui-topbar-inset) var(--ui-gap-3) var(--ui-gap-3);
+  border-inline-end: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+}
+.tab-rail-head {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-1);
+  padding-block: var(--ui-gap-1) var(--ui-gap-2);
+}
+.tab-rail-gap {
+  flex: 1 1 auto;
+}
+.tab-rail-head .topbar-btn {
+  inline-size: var(--ui-row-h);
+  block-size: var(--ui-row-h);
+}
+.tab-rail > .center-tabs {
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1 1 auto;
+  gap: 1px;
+  block-size: auto;
+  min-block-size: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+.tab-rail .center-tab {
+  max-inline-size: none;
+  flex: 0 0 auto;
+}
+.tab-rail .center-tab-title {
+  flex: 1 1 auto;
+}
+/* 栏底已是下沉纸面：当前页用抬起的纸面表示，不再叠一层强调色 */
+.tab-rail .center-tab[data-active='1'],
+.tab-rail .center-tab[data-active='1']:hover {
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-low);
+}
+.center-tabs[data-orient='v'][data-fade='start'] {
+  mask-image: linear-gradient(to bottom, transparent 0, var(--ui-surface) var(--ui-gap-5));
+}
+.center-tabs[data-orient='v'][data-fade='end'] {
+  mask-image: linear-gradient(to top, transparent 0, var(--ui-surface) var(--ui-gap-5));
+}
+.center-tabs[data-orient='v'][data-fade='both'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--ui-surface) var(--ui-gap-5),
+    var(--ui-surface) calc(100% - var(--ui-gap-5)),
+    transparent 100%
+  );
+}
+/* 竖排的插入线是横线：贴目标行上下缘 */
+.center-tabs[data-orient='v'] .center-tab[data-drop-before='1']::before,
+.center-tabs[data-orient='v'] .center-tab[data-drop-after='1']::after {
+  inset-block: auto;
+  inset-inline: var(--ui-gap-2);
+  inline-size: auto;
+  block-size: 2px;
+}
+.center-tabs[data-orient='v'] .center-tab[data-drop-before='1']::before {
+  inset-block-start: -1px;
+}
+.center-tabs[data-orient='v'] .center-tab[data-drop-after='1']::after {
+  inset-block-end: -1px;
+}
+/* 「新建」在竖排里是清单的最后一行，带字 */
+.tab-rail .center-tab-add {
+  justify-content: flex-start;
+  /* 图标居中于 32px 引导格、字与上面各行标题同一条左缘 */
+  gap: calc(var(--ui-gap-2) + (var(--ui-topbar-btn) - var(--ui-icon-md)) / 2);
+  inline-size: 100%;
+  block-size: var(--ui-tab-h);
+  padding-inline: calc(var(--ui-gap-1) + (var(--ui-topbar-btn) - var(--ui-icon-md)) / 2);
+  border-radius: var(--ui-radius-lg);
+  font-size: var(--ui-fs-topbar);
+}
+.center-tab-add-label {
+  display: none;
+}
+.tab-rail:not([data-collapsed='1']) .center-tab-add-label {
+  display: block;
+}
+.tab-rail[data-collapsed='1'] {
+  inline-size: calc(var(--ui-topbar-btn) + var(--ui-gap-1) * 2 + var(--ui-gap-2) * 2 + var(--ui-sep));
+  padding-inline: var(--ui-gap-2);
+}
+.tab-rail[data-collapsed='1'] .tab-rail-head {
+  flex-direction: column;
+}
+.tab-rail[data-collapsed='1'] :is(.tab-rail-gap, .tab-rail-side, .center-tab-title, .tab-rail-resize) {
+  display: none;
+}
+.tab-rail[data-collapsed='1'] .center-tab {
+  padding-inline: var(--ui-gap-1);
+}
+/* 折成图标列后整行只剩一枚图标：悬停换成 × 会让「点它切过去」变成「点它关掉」 */
+.tab-rail[data-collapsed='1'] .center-tab-close {
+  display: none;
+}
+.tab-rail[data-collapsed='1'] .center-tab:is(:hover, :focus-within) .center-tab-lead > .center-tab-icon,
+.tab-rail[data-collapsed='1'] .center-tab[data-pinned='1'] .center-tab-lead > .center-tab-icon {
+  opacity: 1;
+}
+.tab-rail[data-collapsed='1'] .center-tab .center-tab-lead > .center-tab-pin {
+  opacity: 0;
+}
+.tab-rail-resize {
+  position: absolute;
+  inset-block: var(--ui-topbar-inset) 0;
+  inset-inline-end: 0;
+  inline-size: var(--ui-gap-3);
+  z-index: var(--ui-z-resize);
+  cursor: col-resize;
+  touch-action: none;
+}
+.tab-rail-resize:hover {
+  background: var(--ui-bg-hover);
+}
+/* 栏顶那一截落在透明顶栏下面：顶栏整条是拖窗区，栏自己的控件都在它下方，不需要另标 */
+
+/* 起步页的「最近关闭」 */
+.newtab-recent-title {
+  padding: var(--ui-gap-5) var(--ui-gap-3) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}

@@ -60,6 +60,10 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   'core.tab/close-all': (_a, app) => app.closeAllTabs(),
   'core.tab/close-left': (a, app) => app.closeLeftTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/close-right': (a, app) => app.closeRightTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
+  'core.tab/reopen-closed': (a, app) => app.reopenClosedTab(typeof a.key === 'string' && a.key !== '' ? a.key : undefined),
+  'core.tab/recently-closed': (_a, app) => app.showClosedTabs(),
+  'core.tab/toggle-vertical': (_a, app) => app.toggleVerticalTabs(),
+  'core.tab/toggle-rail': (_a, app) => app.toggleTabRail(),
   'core.tab/toggle-pin': (a, app) => app.togglePinTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/rename': (a, app) =>
     app.renameTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined, typeof a.title === 'string' ? a.title : ''),

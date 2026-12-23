@@ -195,6 +195,7 @@ import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-fil
 import { setupFind, type FindController } from './app/wiring/find.ts'
 import { setupDocModeOffer } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
+import { setupTabBar } from './app/wiring/tab-bar.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
@@ -2206,6 +2207,13 @@ const newTabDeps = (): NewTabFaceDeps => {
     choose: (id) => {
       void registry.invoke(id, {}, 'newtab', uiCtx())
     },
+    recent: {
+      title: t('ui.tabs.closedGroup'),
+      items: tabBar.closedRows().map((row) => ({ id: row.id.slice('closed:'.length), label: row.label, icon: row.icon ?? '', keyHint: row.hint ?? '' })),
+      open: (key) => {
+        tabBar.reopen(key)
+      },
+    },
   }
 }
 
@@ -2238,6 +2246,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().enterStyle = style
     scheduleDeviceSave()
   },
+  setTabBarSide: (side) => tabBar.setSide(side),
   setLibraryThemeDefault: (variant, themeId) => {
     prefs().libraryTheme = { ...prefs().libraryTheme, [variant]: themeId }
     scheduleDeviceSave()
@@ -5217,7 +5226,7 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -5236,6 +5245,14 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   getPanels: () => panels,
   // 关 tab 后释放没人再引用的段尾面板（会话缓存的上限之外再加一道主动清理）
   retainMounts: (live) => panels?.retainMounts(live),
+  closedTabs: {
+    read: () => prefs().closedTabs,
+    write: (next) => {
+      prefs().closedTabs = next
+      scheduleDeviceSave()
+    },
+    lib: () => desktopLibraryId,
+  },
   getWs: () => ws,
   getEd: () => ed,
   setEd: (next) => {
@@ -5357,7 +5374,22 @@ function syncCrumbs(forceHide = false, reset = false): void {
   chrome.renderCrumbs(activeTrail(), kbGet, active)
 }
 
+const tabBar = setupTabBar({
+  rail: chrome.tabRailEl,
+  tabsEl: chrome.centerTabsEl,
+  listEl: chrome.centerTabListEl,
+  addEl: chrome.centerTabAddEl,
+  layers,
+  prefs,
+  save: scheduleDeviceSave,
+  repaint: () => renderCenterTabs(listTabs()),
+  listClosed: listClosedTabs,
+  reopen: reopenClosedTab,
+  toast: (text) => app.toast(text),
+})
+
 function renderCenterTabs(tabs: readonly TabInfo[]): void {
+  tabBar.apply()
   paintCenterTabs(chrome.centerTabsEl, tabs, {
     activate: (id) => {
       activateTab(id)
@@ -5401,6 +5433,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
               newTab()
             },
           },
+          ...tabBar.closedRows(),
         ],
         anchor: null,
         trigger,
@@ -5498,6 +5531,23 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                 },
               ]
             : []),
+          ...(listClosedTabs().length > 0
+            ? [
+                {
+                  id: 'tab/reopen',
+                  label: t('cmd.tab.reopen-closed'),
+                  icon: 'lucide:rotate-ccw',
+                  keyHint: keyHints().get('core.tab/reopen-closed'),
+                  command: 'core.tab/reopen-closed',
+                },
+              ]
+            : []),
+          {
+            id: 'tab/vertical',
+            label: prefs().tabBar.side === 'left' ? t('ui.tabs.toHorizontal') : t('ui.tabs.toVertical'),
+            icon: prefs().tabBar.side === 'left' ? 'lucide:panel-top' : 'lucide:panel-left',
+            command: 'core.tab/toggle-vertical',
+          },
         ],
         anchor: el.getBoundingClientRect(),
         // 纯动作行（短动词＋一枚键位提示）：窄档且不挂搜索框，不吃搜索面板的 430
@@ -7187,6 +7237,10 @@ const app: App = {
   },
   newTab: () => newTab(),
   closeTab: (id) => closeTab(id),
+  reopenClosedTab: (key) => tabBar.reopen(key),
+  showClosedTabs: () => tabBar.showClosed(),
+  toggleVerticalTabs: () => tabBar.toggleVertical(),
+  toggleTabRail: () => tabBar.toggleRail(),
   closeOtherTabs: (id) => closeOtherTabs(id),
   closeAllTabs: () => closeAllTabs(),
   closeLeftTabs: (id) => closeLeftTabs(id),

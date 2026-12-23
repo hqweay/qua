@@ -127,6 +127,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.tab/prev', kind: 'keymap', key: 'ctrl+shift+tab', when: '', layer: 'core' },
   { command: 'core.tab/prev', kind: 'keymap', key: 'mod+shift+tab', when: '', layer: 'core' },
   { command: 'core.tab/close', kind: 'keymap', key: 'mod+w', when: '', layer: 'core' },
+  { command: 'core.tab/reopen-closed', kind: 'keymap', key: 'mod+shift+t', when: '', layer: 'core' },
   // `when` 为空 ⇒ 总是可用：命令面板是键盘可达性的兜底。`⌘P` 是命令面板的行业默认键位。
   { command: 'core.command-palette/show', kind: 'keymap', key: 'mod+p', when: '', layer: 'core' },
   // 全文检索：`⌘K`（同为行业默认）；菜单没有原生 Find／Print role，不会抢。

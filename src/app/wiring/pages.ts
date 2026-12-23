@@ -28,6 +28,11 @@ import {
   mkJournalBlock,
   ownerDataOfBlock,
   cleanTabTitle,
+  closedTabKey,
+  closedTabsOf,
+  dropClosedTab,
+  isDeleted,
+  pushClosedTabs,
   reorderTabIds,
   resolveTabTitle,
   sameCenterView,
@@ -39,6 +44,7 @@ import {
   todayISO,
   type Block,
   type CenterBodyRef,
+  type ClosedTab,
   type DerivedCardId,
   type Doc,
   type SecLayout,
@@ -95,6 +101,8 @@ export type PagesDeps = {
   }
   /** 关 tab 之后：会话缓存里不再被任何打开着的 tab 引用到的段根可以释放 */
   retainMounts?: (live: ReadonlySet<string>) => void
+  /** 「最近关闭」名单的读写口（设备态；落盘归装配层）与当前库 id（条目按库隔开） */
+  closedTabs: { read: () => readonly ClosedTab[]; write: (next: ClosedTab[]) => void; lib: () => string }
   getWs: () => Workspace
   getEd: () => BlockEditor
   setEd: (ed: BlockEditor) => void
@@ -594,15 +602,114 @@ export function setupPages(deps: PagesDeps) {
     return true
   }
 
+  /**
+   * **最近关闭**：名单（去哪儿、怎么摆、视口锚点）落设备态、跨重启；历史与每屏位置只在本次会话里
+   * 跟着名单活——不留 `doc`：它握着整棵子树的活块引用，关掉的页签不该继续占着内存。
+   */
+  type ReopenPlan = { index: number; through: string; prepare: (tab: BlockTabState) => void }
+  const closedSession = new Map<string, Pick<BlockTabState, 'state' | 'viewStates' | 'nav' | 'layout'>>()
+
+  function rememberClosed(closed: readonly { tab: TabState; index: number }[]): void {
+    const lib = deps.closedTabs.lib()
+    const entries: ClosedTab[] = []
+    for (const { tab, index } of closed) {
+      if (isBlankTab(tab)) continue
+      const block = tab.kind === 'block' ? tab : null
+      const anchorDate = block?.feed ? scrollAnchorDate(block.doc, block.state) : ''
+      const entry: ClosedTab = {
+        target: isSurfaceTab(tab) ? { kind: 'surface', ref: surfaceRefOf(tab) } : { kind: 'block', id: tab.activeId, feed: tab.feed },
+        lib,
+        title: tabTitle(tab),
+        icon: tabIcon(tab),
+        index,
+        at: Date.now(),
+        ...(tab.pinned ? { pinned: true as const } : {}),
+        ...(tab.customTitle !== undefined ? { customTitle: tab.customTitle } : {}),
+        ...(block?.state.scroll ? { scroll: { ...block.state.scroll } } : {}),
+        ...(anchorDate !== '' ? { anchorDate } : {}),
+      }
+      entries.push(entry)
+      if (block) {
+        closedSession.set(closedTabKey(entry), { state: block.state, viewStates: block.viewStates, nav: block.nav, layout: block.layout })
+      }
+    }
+    if (entries.length > 0) writeClosed(pushClosedTabs(deps.closedTabs.read(), entries))
+  }
+
+  function writeClosed(next: ClosedTab[]): void {
+    const keep = new Set(next.map(closedTabKey))
+    for (const key of [...closedSession.keys()]) if (!keep.has(key)) closedSession.delete(key)
+    deps.closedTabs.write(next)
+  }
+
+  /** 本库可恢复的名单：又被打开的视图不列（页签按视图去重，恢复它只会切过去） */
+  function listClosedTabs(): ClosedTab[] {
+    return closedTabsOf(deps.closedTabs.read(), deps.closedTabs.lib()).filter(({ target }) =>
+      target.kind === 'surface'
+        ? !tabs.some((tab) => isSurfaceTab(tab) && surfaceRefKey(surfaceRefOf(tab)) === surfaceRefKey(target.ref))
+        : !tabs.some((tab) => tabShowsView(tab, target.id, target.feed)),
+    )
+  }
+
+  /**
+   * 重开一张关掉的页签（省略 key ＝ 最近一张），放回原来的位置。
+   * 目标块已不在库里：点名要它时说一声；顺次恢复时跳过它、接着恢复上一张。
+   */
+  function reopenClosedTab(key?: string): boolean {
+    initTabs()
+    const list = listClosedTabs()
+    const entry = key === undefined ? list[0] : list.find((x) => closedTabKey(x) === key)
+    if (!entry) return false
+    const entryKey = closedTabKey(entry)
+    const session = closedSession.get(entryKey)
+    writeClosed(dropClosedTab(deps.closedTabs.read(), entryKey))
+    const dress = (tab: TabState): void => {
+      if (entry.pinned) tab.pinned = true
+      if (entry.customTitle !== undefined) tab.customTitle = entry.customTitle
+    }
+    if (entry.target.kind === 'surface') {
+      openSurfaceTab(entry.target.ref)
+      const tab = currentTab()
+      if (tab && isSurfaceTab(tab)) {
+        dress(tab)
+        tabs.splice(tabs.indexOf(tab), 1)
+        tabs.splice(Math.min(entry.index, tabs.length), 0, tab)
+        emitTabs()
+      }
+      return true
+    }
+    const { id, feed } = entry.target
+    const open = (): void => {
+      const b = kb.get(id)
+      if (!b || isDeleted(b)) {
+        if (key !== undefined) deps.getApp().toast(t('ui.tabs.closedGone'), 'warn')
+        else reopenClosedTab()
+        return
+      }
+      openInNewTab(id, feed, {
+        index: entry.index,
+        through: feed ? (entry.anchorDate ?? '') : '',
+        prepare: (tab) => {
+          dress(tab)
+          if (session) Object.assign(tab, session)
+          else if (entry.scroll) tab.state = { scroll: { ...entry.scroll }, sel: null }
+        },
+      })
+    }
+    if (kb.get(id) || kb.isLoaded(id)) open()
+    else deps.loadDocThen([id], open)
+    return true
+  }
+
   /** 新 tab 打开一个目标视图；同一个视图已经开着就切过去（一个视图只开一张 tab） */
-  function openInNewTab(id: string, feed = false): boolean {
+  function openInNewTab(id: string, feed = false, reopen?: ReopenPlan): boolean {
     /**
      * **新 tab 也是「一屏以这一块为根」**：裸块（按 id 预取的页/标签/引用目标）
      * 的 children 还没读，直接 `makeTab` 会得到只有根行的正文。先补子树再建 tab。
      * 同一块已经在 tab 里时也走这一道：那次装载可能同样缺子树。
      */
     if (kb.needsDoc(id)) {
-      deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openInNewTab(id, feed)))
+      deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openInNewTab(id, feed, reopen)))
       return true
     }
     initTabs()
@@ -627,15 +734,17 @@ export function setupPages(deps: PagesDeps) {
         }
         const made = makeTabWithRoots(id, feed, roots, shells)
         if (!made) return
+        if (reopen && made.kind === 'block') reopen.prepare(made)
         captureActive()
-        tabs.push(made)
+        tabs.splice(Math.min(reopen?.index ?? tabs.length, tabs.length), 0, made)
         activeTabId = made.id
         syncNav()
         loadTab(made)
       })
     }
     if (feed && isJournal(b)) {
-      loadFeedWindow(feedSource(), { anchor: todayISO() }, (r) => {
+      const through = reopen?.through ?? ''
+      loadFeedWindow(feedSource(), { anchor: todayISO(), ...(through !== '' ? { through } : {}) }, (r) => {
         const roots = rootsForMany(r.blocks.length > 0 ? r.blocks : [b])
         place(roots, r.blocks.length > 0 ? rootsForMany(r.visible) : [b], r.shells)
       })
@@ -801,6 +910,9 @@ export function setupPages(deps: PagesDeps) {
     const idx = tabs.findIndex((x) => x.id === target)
     if (idx < 0) return false
     const wasActive = target === activeTabId
+    // 屏上这张的位置还在编辑器里：先收进页签，名单才记得住它停在哪
+    if (wasActive) captureActive()
+    rememberClosed([{ tab: tabs[idx]!, index: idx }])
     tabs.splice(idx, 1)
     if (tabs.length === 0) return lastTabFallback(target)
     if (wasActive) {
@@ -839,6 +951,14 @@ export function setupPages(deps: PagesDeps) {
     if (survivors.length === tabs.length) return false
     const activeSurvives = survivors.some((t) => t.id === activeTabId)
     const preserveId = tabs[anchorIdx]!.id
+    if (!activeSurvives) captureActive()
+    // 位置按「从左到右一张张关」记：第 n 张关掉时左边已少了 n 张，倒着恢复才回得到原来的次序
+    rememberClosed(
+      tabs
+        .map((tab, index) => ({ tab, index }))
+        .filter(({ tab }) => !survivors.includes(tab))
+        .map(({ tab, index }, n) => ({ tab, index: index - n })),
+    )
     tabs.splice(0, tabs.length, ...survivors)
     if (!activeSurvives) {
       if (survivors.length === 0) return lastTabFallback(preserveId)
@@ -1622,6 +1742,8 @@ export function setupPages(deps: PagesDeps) {
     openSurfaceTab,
     newTab,
     closeTab,
+    listClosedTabs,
+    reopenClosedTab,
     closeOtherTabs: (id?: string) => batchClose(id, 'others'),
     closeAllTabs: () => batchClose(undefined, 'all'),
     closeLeftTabs: (id?: string) => batchClose(id, 'left'),
