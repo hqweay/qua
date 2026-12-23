@@ -94,6 +94,19 @@ export const DERIVED_SOURCES = ['usedBy', 'members', 'refs', 'membersRefs', 'cre
 export type DerivedSource = (typeof DERIVED_SOURCES)[number]
 
 /**
+ * 来源的**天然顺序**（镜头没写 sort 时用）。缺省不排＝文档序；
+ * 并集栏两边来源在树里各住一处，文档序会让一类块扎堆，改用块创建时间（同刻保持文档序）。
+ */
+const DERIVED_NATURAL_SORT: Partial<Record<DerivedSource, readonly SortKey[]>> = {
+  membersRefs: [{ by: 'created', dir: 'asc' }],
+}
+
+/** 这一栏此刻生效的排序：镜头 sort 优先，缺省回落到来源天然顺序。 */
+export function derivedSortOf(source: DerivedSource, lens: DerivedLens = {}): readonly SortKey[] | undefined {
+  return lens.sort && lens.sort.length > 0 ? lens.sort : DERIVED_NATURAL_SORT[source]
+}
+
+/**
  * **派生栏的镜头**：基条件仍由宿主现算（反链/成员/同类不会冻结），
  * 这里只存用户叠加的那一层。
  *
@@ -609,8 +622,9 @@ export function derivedRecordsOf(
   source: DerivedSource,
   lens: DerivedLens = {},
 ): ViewRecord[] {
+  const sortKeys = derivedSortOf(source, lens)
   const sort = (records: ViewRecord[]): ViewRecord[] =>
-    lens.sort && lens.sort.length > 0 ? sortRecords(records, lens.sort) : records
+    sortKeys && sortKeys.length > 0 ? sortRecords(records, sortKeys) : records
 
   // 备注栏：直读 annotates 边（谁在评论我），不走 QuerySpec
   if (source === 'notes') {
@@ -694,7 +708,8 @@ export function derivedRecordsFromHits(
   lens: DerivedLens = {},
 ): ViewRecord[] {
   const rows = decorateDerivedRows(host, kb, source, resolveRows(hits, kb))
-  return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
+  const sortKeys = derivedSortOf(source, lens)
+  return sortKeys && sortKeys.length > 0 ? sortRecords(rows, sortKeys) : rows
 }
 
 function decorateDerivedRows(
@@ -895,7 +910,8 @@ export function derivedTemplateOf(
   // 冻结成独立查询：把当前镜头一起焊进 spec（之后它不再跟宿主现算）。
   // 无切片时也要拷一份再写 sort——`SPEC_REFS` 这类基条件是共享常量，不能原地改。
   const spec: QuerySpec = lens.filter ? slicedSpec(base, lens.filter) : { ...base }
-  if (lens.sort && lens.sort.length > 0) spec.sort = lens.sort.map((s) => ({ ...s }))
+  const sort = derivedSortOf(source, lens)
+  if (sort && sort.length > 0) spec.sort = sort.map((s) => ({ ...s }))
   /**
    * 这里**仍默认表格**，与「＋ 新建栏」的缺省大纲不同，不是漏改：物化出来的栏带着
    * 现算好的非空条件与本源的派生列（引用次数／命中词／共同标签），表格是那些列的载体；

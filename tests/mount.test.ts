@@ -678,6 +678,44 @@ test('成员与反链记录：成员 ∪ 反链一块一行，两枚徽标各记
   assert.equal(fieldTextOf(memberRow, VIA_COLUMN), '直接')
 })
 
+test('成员与反链默认按创建时间升序（同刻保文档序），镜头排序可覆盖；窄栏仍文档序', async () => {
+  const tag = mkTagBlock('项目')
+  const withRef = (id: string, created: number): Block => {
+    const block = b(id, id, { created, modified: created })
+    block.content.push({ id: `${id}-r`, t: 'ref', to: tag.id, label: '项目' })
+    return block
+  }
+  const memberA = b('m-a', '成员甲', { props: { _tags: [tag.id] }, created: 20, modified: 20 })
+  const memberB = b('m-b', '成员乙', { props: { _tags: [tag.id] }, created: 40, modified: 40 })
+  const refA = withRef('r-a', 10)
+  const refB = withRef('r-b', 30)
+  const store = new BlockStore([tag, memberA, memberB, refA, refB] as Block[])
+  const kb = new MemoryKb(store)
+
+  // 文档序是成员在前；并集栏不按来源分组，按创建时间交错。
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs').map((r) => r.block.id),
+    ['r-a', 'm-a', 'r-b', 'm-b'],
+  )
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs', { sort: [{ by: 'created', dir: 'desc' }] }).map((r) => r.block.id),
+    ['m-b', 'r-b', 'm-a', 'r-a'],
+    '镜头写了 sort 就压过天然顺序',
+  )
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'members').map((r) => r.block.id),
+    ['m-a', 'm-b'],
+    '窄栏不动：成员栏仍文档序',
+  )
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'refs').map((r) => r.block.id),
+    ['r-a', 'r-b'],
+    '窄栏不动：反链栏仍文档序',
+  )
+  const tpl = derivedTemplateOf(tag, store.blocks, 'membersRefs')
+  assert.deepEqual(tpl?.spec.sort, [{ by: 'created', dir: 'asc' }], '物化快照保住默认顺序')
+})
+
 test('派生栏记录：当日新建＝那一天创建的页与标签；无身份的子弹与别天的页不进', async () => {
   const day = '2026-10-26'
   const at = dayStartMs(day) + 3_600_000

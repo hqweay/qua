@@ -18,6 +18,7 @@ import type { LibraryClient } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
 import {
   derivedQuerySpecOf,
+  derivedSortOf,
   hasList,
   tagIdsOf,
   derivedRecordsForIds,
@@ -153,7 +154,7 @@ function memoryStream(
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
   // 「成员与反链」是纯查看并集：引用栏的 kind chip 不作用在它上面。
-  const sorted = (lens.sort?.length ?? 0) > 0
+  const sorted = (derivedSortOf(source, lens)?.length ?? 0) > 0
   let cachedSorted: { revision: number; rows: ViewRecord[] } | null = null
   const allSorted = (): ViewRecord[] => {
     const revision = revisionOf(deps.store)
@@ -230,6 +231,7 @@ function candidateStream(
   const loadDeps: QueryLoadDeps = { client: deps.client, workset: deps.workset, store: deps.store }
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
+  const hasSort = (derivedSortOf(source, lens)?.length ?? 0) > 0
   const emitted = new Set<string>()
   const queued = new Set<string>()
   const rest: ViewRecord[] = []
@@ -280,7 +282,7 @@ function candidateStream(
     const base = spec()
     if (!base) return { rows: [], next: null, revision: revisionOf(deps.store) }
 
-    if (lens.sort && lens.sort.length > 0) {
+    if (hasSort) {
       const rows = await loadAllForSort()
       const start = after === null ? 0 : Math.max(0, Number(after) || 0)
       const end = Math.min(rows.length, start + Math.max(1, limit))
@@ -342,7 +344,7 @@ function candidateStream(
   }
 
   return {
-    order: (lens.sort?.length ?? 0) > 0 ? 'sorted' : 'document',
+    order: hasSort ? 'sorted' : 'document',
     async count(): Promise<RowCountState> {
       syncRevision()
       if (knownCount !== null) return { kind: 'exact', value: knownCount }
