@@ -78,7 +78,7 @@ function memoryNotesStream(
   req: DerivedStreamRequest,
 ): DerivedRowStream {
   const lens = req.lens ?? {}
-  const ordered = (): boolean => (lens.sort?.length ?? 0) > 0
+  const ordered = (): boolean => (derivedSortOf('notes', lens)?.length ?? 0) > 0
   const matches = (b: Block): boolean =>
     !lens.filter || deps.kb.matchesSpec({ where: lens.filter }, b, { selfId: host.id, excludeIds: [host.id] })
   let cachedSources: { revision: number; value: { id: string; path: readonly Block[] }[] } | null = null
@@ -479,6 +479,7 @@ function idsOfRows(rows: { blocks: readonly Record<string, unknown>[] }): string
 /** 备注栏：annotates 边没有 QuerySpec，按来源块分页，关系表仍只读一次。 */
 function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamRequest): DerivedRowStream {
   const lens = req.lens ?? {}
+  const hasSort = (derivedSortOf('notes', lens)?.length ?? 0) > 0
   let sourceIds: { revision: number; value: string[] } | null = null
   let ready = true
   let knownCount: number | null = null
@@ -517,7 +518,7 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
     return value
   }
   return {
-    order: lens.sort && lens.sort.length > 0 ? 'sorted' : 'document',
+    order: hasSort ? 'sorted' : 'document',
     async count(): Promise<RowCountState> {
       syncRevision()
       const ids = await loadSources()
@@ -531,7 +532,7 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
       syncRevision()
       const ids = await loadSources()
       if (!ready) return { rows: [], next: null, revision: revisionOf(deps.store) }
-      if (lens.sort && lens.sort.length > 0) {
+      if (hasSort) {
         const revision = revisionOf(deps.store)
         if (cachedSorted?.revision !== revision) {
           const loading = ids.filter((id) => !deps.store.isLoaded(id))

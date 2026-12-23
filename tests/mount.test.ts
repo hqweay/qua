@@ -227,7 +227,7 @@ test('当日新建：条件＝身份（页∨标签）∧ created 落在宿主�
   assert.equal(derivedSpecOf(host, blocks, 'created'), null, '非日记宿主没有「那一天」可指')
   // 物化：条件可编辑（条件树认 role 与 stamp 行），表格默认带创建时间列
   const tpl = derivedTemplateOf(journal, blocks, 'created')
-  assert.deepEqual(tpl?.spec, spec)
+  assert.deepEqual(tpl?.spec, { ...spec, sort: [{ by: 'created', dir: 'desc' }] })
   assert.ok(tpl?.views[0]!.displayProps?.includes(CREATED_COLUMN), '当日新建模板带创建时间列')
 })
 
@@ -260,13 +260,14 @@ test('物化模板：条件＝内置 spec，视图带本源默认列；维度不
   const { host, blocks, tag } = fixture()
   // 引用：条件就是 `{ref:'$self'}`，视图带「次数/类型」列
   const refs = derivedTemplateOf(host, blocks, 'refs')
-  assert.deepEqual(refs?.spec, { where: { ref: '$self' } })
+  assert.deepEqual(refs?.spec, { where: { ref: '$self' }, sort: [{ by: 'created', dir: 'desc' }] })
   assert.equal(refs?.views.length, 1)
   assert.ok(refs?.views[0]!.displayProps?.includes(REF_COUNT_COLUMN), '引用模板带次数列')
   // 提及：物化的是组合条件（文本 ∧ 非引用），带命中列
   const mentions = derivedTemplateOf(host, blocks, 'mentions')
   assert.deepEqual(mentions?.spec, {
     where: { all: [{ text: '$self' }, { not: { ref: '$self' } }] },
+    sort: [{ by: 'created', dir: 'desc' }],
   })
   assert.ok(mentions?.views[0]!.displayProps?.includes(MATCHED_COLUMN), '提及模板带命中列')
   // 成员：条件按标签名现算（物化是快照，改名不追——代价在注释里）
@@ -678,7 +679,7 @@ test('成员与反链记录：成员 ∪ 反链一块一行，两枚徽标各记
   assert.equal(fieldTextOf(memberRow, VIA_COLUMN), '直接')
 })
 
-test('成员与反链默认按创建时间升序（同刻保文档序），镜头排序可覆盖；窄栏仍文档序', async () => {
+test('内置派生栏默认按创建时间从新到旧（同刻保文档序），镜头排序可覆盖', async () => {
   const tag = mkTagBlock('项目')
   const withRef = (id: string, created: number): Block => {
     const block = b(id, id, { created, modified: created })
@@ -692,28 +693,28 @@ test('成员与反链默认按创建时间升序（同刻保文档序），镜�
   const store = new BlockStore([tag, memberA, memberB, refA, refB] as Block[])
   const kb = new MemoryKb(store)
 
-  // 文档序是成员在前；并集栏不按来源分组，按创建时间交错。
+  // 文档序是成员在前；并集栏不按来源分组，按创建时间从新到旧交错。
   assert.deepEqual(
     derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs').map((r) => r.block.id),
-    ['r-a', 'm-a', 'r-b', 'm-b'],
+    ['m-b', 'r-b', 'm-a', 'r-a'],
   )
   assert.deepEqual(
-    derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs', { sort: [{ by: 'created', dir: 'desc' }] }).map((r) => r.block.id),
-    ['m-b', 'r-b', 'm-a', 'r-a'],
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs', { sort: [{ by: 'created', dir: 'asc' }] }).map((r) => r.block.id),
+    ['r-a', 'm-a', 'r-b', 'm-b'],
     '镜头写了 sort 就压过天然顺序',
   )
   assert.deepEqual(
     derivedRecordsOf(kb.get(tag.id)!, kb, 'members').map((r) => r.block.id),
-    ['m-a', 'm-b'],
-    '窄栏不动：成员栏仍文档序',
+    ['m-b', 'm-a'],
+    '成员栏也按创建时间从新到旧',
   )
   assert.deepEqual(
     derivedRecordsOf(kb.get(tag.id)!, kb, 'refs').map((r) => r.block.id),
-    ['r-a', 'r-b'],
-    '窄栏不动：反链栏仍文档序',
+    ['r-b', 'r-a'],
+    '反链栏也按创建时间从新到旧',
   )
   const tpl = derivedTemplateOf(tag, store.blocks, 'membersRefs')
-  assert.deepEqual(tpl?.spec.sort, [{ by: 'created', dir: 'asc' }], '物化快照保住默认顺序')
+  assert.deepEqual(tpl?.spec.sort, [{ by: 'created', dir: 'desc' }], '物化快照保住默认顺序')
 })
 
 test('派生栏记录：当日新建＝那一天创建的页与标签；无身份的子弹与别天的页不进', async () => {

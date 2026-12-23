@@ -94,11 +94,19 @@ export const DERIVED_SOURCES = ['usedBy', 'members', 'refs', 'membersRefs', 'cre
 export type DerivedSource = (typeof DERIVED_SOURCES)[number]
 
 /**
- * 来源的**天然顺序**（镜头没写 sort 时用）。缺省不排＝文档序；
- * 并集栏两边来源在树里各住一处，文档序会让一类块扎堆，改用块创建时间（同刻保持文档序）。
+ * 来源的**天然顺序**（镜头没写 sort 时用）：内置派生栏统一按创建时间从新到旧
+ * （同刻保持文档序）。逐栏镜头写 sort 时覆盖；用户查询栏不在此口径内。
  */
-const DERIVED_NATURAL_SORT: Partial<Record<DerivedSource, readonly SortKey[]>> = {
-  membersRefs: [{ by: 'created', dir: 'asc' }],
+const DERIVED_TIME_DESC: readonly SortKey[] = [{ by: 'created', dir: 'desc' }]
+const DERIVED_NATURAL_SORT: Readonly<Record<DerivedSource, readonly SortKey[]>> = {
+  usedBy: DERIVED_TIME_DESC,
+  members: DERIVED_TIME_DESC,
+  refs: DERIVED_TIME_DESC,
+  membersRefs: DERIVED_TIME_DESC,
+  created: DERIVED_TIME_DESC,
+  notes: DERIVED_TIME_DESC,
+  same: DERIVED_TIME_DESC,
+  mentions: DERIVED_TIME_DESC,
 }
 
 /** 这一栏此刻生效的排序：镜头 sort 优先，缺省回落到来源天然顺序。 */
@@ -696,7 +704,8 @@ function noteRecordsForIds(
     hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
   }
   const rows = resolveRows(hits, kb)
-  return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
+  const sortKeys = derivedSortOf('notes', lens)
+  return sortKeys && sortKeys.length > 0 ? sortRecords(rows, sortKeys) : rows
 }
 
 /** 已命中查询页的记录化解：分页流只传本页 hits，装饰专门不逐页求第二份。 */
