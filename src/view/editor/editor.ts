@@ -381,6 +381,16 @@ export function remeasureBlockInLiveEditors(id: string): void {
   for (const ed of liveEditors) if (ed.blockEl(id)) ed.render.remeasureRow(id)
 }
 
+/**
+ * **命令事务出口的可写槽兜底**：命令层绕过编辑器 `write`（批量删除、库级软删等）
+ * 直接提交事务时，装在活编辑器里的 journal 天同样不能在写完后失去唯一可写子块。
+ * 与编辑器写出口共用 `StructOps.keepWritableSlots` 一份判据；已在编辑器漏斗里补过
+ * 的天在这里看到活子块即跳过（幂等）。
+ */
+export function keepWritableSlotsInLiveEditors(tx: Tx): void {
+  for (const ed of liveEditors) ed.struct.keepWritableSlots(tx)
+}
+
 /** 并发的几台编辑器共用一次在飞的批查；没查到（未 ready）不写空缓存 */
 async function loadRefBadges(ids: readonly string[]): Promise<void> {
   const source = refBadgeSource
@@ -6376,8 +6386,8 @@ export class BlockEditor {
    * 的装载根」时补块，所以这里也只认这一台的装载根。日期行是只读投影，一天没有子块就
    * 没有落点 ⇒ 写入漏斗会在**同一笔**事务里补一块空块。
    *
-   * 谁用：删除入口拿它把「删最后一块」等价成删这一天（今天除外，今天本来就不许删）；
-   * 块菜单只在今天保留「写明原因、点不动」的那一行。
+   * 谁用：删除入口拿它把非今天的「删最后一块」等价成删这一天；今天的唯一块有内容／
+   * 子树／属性时照常删（写出口补回空槽＝清空今天），只有本来就是空槽时删除按空转拒绝。
    */
   soleDayOf(id: string): Block | null {
     const loc = locate(this.doc, id)

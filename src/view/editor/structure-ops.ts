@@ -886,7 +886,7 @@ export class StructOps {
    */
   keepWritableSlots(tx: Tx): void {
     for (const r of this.ed.doc.roots) {
-      if (!isJournal(r) || hasLiveChildren(r)) continue
+      if (isDeleted(r) || !isJournal(r) || hasLiveChildren(r)) continue
       const b = mkBlock('')
       applyDefaultStyle(b, { op: 'insert-child', parent: r, document: this.ed.presentation === 'document' })
       tx.insert(b, r.id, 0)

@@ -49046,52 +49046,43 @@ await check('T362 搜索浮层里开属性抽屉：抽屉压在宿主之上、Es
 await check('T363 一天的最后一块：菜单行写明原因且点不动、命令拒绝并说一句、模型不变', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
-  await openFirstPage(page)
-  await page.waitForTimeout(200)
-
-  const day = await page.evaluate(() => window.__qua.allBlocks().find((b) => b.roles.includes('journal'))?.id ?? '')
-  assert(day, '前置：库里要有日记天')
-  // 把这一天裁到只剩一个空块（原报障就是这一块）
-  const childId = await page.evaluate(async (id) => {
-    const b = window.__qua.__editor.store.find(id)
-    const live = b.children.filter((c) => !c.props?._deletedAt)
-    for (const c of live.slice(1)) window.__qua.invoke('core.block/delete', { blockId: c.id })
-    return live[0]?.id ?? ''
-  }, day)
-  assert(childId, '前置：这一天要留下一个块')
-  await page.waitForFunction(
-    (id) => window.__qua.__editor.store.find(id)?.children.filter((c) => !c.props?._deletedAt).length === 1,
-    day,
-    { timeout: 4000 },
-  )
-  await page.waitForTimeout(200)
-
-  // 在搜索浮层里预览这一天，展开到看见那个空块
-  await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
-  await page.waitForSelector('.popover.search-overlay .search-row', { timeout: 4000 })
-  const picked = await page.evaluate((id) => {
-    const row = document.querySelector(`.popover.search-overlay .search-row[data-search-row="${id}"] .search-row-select`)
-    if (row) row.click()
-    return Boolean(row)
-  }, day)
-  assert(picked, '前置：recents 里要有这一天')
-  await page.waitForFunction(
-    (id) => document.querySelector('.popover.search-overlay .search-face-preview .blk[data-block-id]')?.dataset.blockId === id,
-    day,
-    { timeout: 4000 },
-  )
-  const foldSel = `.popover.search-overlay .search-face-preview .fold[data-fold-for="${day}"]`
-  if (await page.$(foldSel)) await page.click(foldSel)
-  await page.waitForFunction(
-    (id) => Boolean(document.querySelector(`.popover.search-overlay .search-face-preview .blk[data-block-id="${id}"]`)),
-    childId,
-    { timeout: 4000 },
-  )
-
-  const before = await page.evaluate(() => ({
-    total: window.__qua.allBlocks().length,
-  }))
-  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${childId}"] .tx`, { button: 'right' })
+  const today = await page.evaluate(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })
+  await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), today)
+  await page.waitForTimeout(300)
+  const prep = await page.evaluate((d) => {
+    const day = window.__qua.__editor.store.blocks.find((b) => b.props?._date === d && !b.props?._deletedAt)
+    const keepId = day?.children.find((c) => !c.props?._deletedAt)?.id ?? ''
+    if (day && keepId) {
+      window.__qua.forceForest((forest) => {
+        const day2 = forest.find((b) => b.props?._date === d && !b.props?._deletedAt)
+        const keep = day2?.children.find((c) => c.id === keepId)
+        if (!day2 || !keep) return
+        keep.content = []
+        keep.children = []
+        if (keep.props) {
+          const style = keep.props._style
+          if (style) keep.props = { _style: style }
+          else delete keep.props
+        }
+        day2.children = [keep]
+      })
+    }
+    return { dayId: day?.id ?? '', childId: keepId }
+  }, today)
+  assert(prep.dayId && prep.childId, `前置：库里要有日记天：${JSON.stringify(prep)}`)
+  await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), today)
+  await page.waitForTimeout(300)
+  const before = await page.evaluate((d) => {
+    const day = window.__qua.__editor.store.blocks.find((b) => b.props?._date === d && !b.props?._deletedAt)
+    const live = (day?.children ?? []).filter((c) => !c.props?._deletedAt)
+    return { childId: live[0]?.id ?? '', live: live.length, total: window.__qua.allBlocks().length }
+  }, today)
+  assert(before.childId === prep.childId && before.live === 1, `前置：这一天只剩一个空槽：${JSON.stringify(before)}`)
+  const childId = before.childId
+  await page.click(`#editor .blk[data-block-id="${childId}"]`, { button: 'right' })
   await page.waitForSelector('.layer', { timeout: 3000 })
   await page.waitForTimeout(120)
   const menu = await page.evaluate(() => {
@@ -49116,11 +49107,11 @@ await check('T363 一天的最后一块：菜单行写明原因且点不动、�
     childAlive: Boolean(window.__qua.allBlocks().find((b) => b.id === cid)),
     total: window.__qua.allBlocks().length,
     totalWas: total,
-    overlay: Boolean(document.querySelector('.popover.search-overlay')),
+    overlay: Boolean(document.querySelector('.layer')),
   }), { cid: childId, total: before.total })
   assert(afterClick.childAlive, `点那行不许删掉它：${JSON.stringify(afterClick)}`)
   assert(afterClick.total === afterClick.totalWas, `点那行不许改库（更不能补一块）：${JSON.stringify(afterClick)}`)
-  assert(afterClick.overlay, `点那行不该关浮层：${JSON.stringify(afterClick)}`)
+  assert(afterClick.overlay, `点那行不该关菜单：${JSON.stringify(afterClick)}`)
 
   // 键位/API 走命令层：拒绝并给一句实话（菜单里提前说了，键位这条路要说出来）
   await page.keyboard.press('Escape')
@@ -49141,6 +49132,135 @@ await check('T363 一天的最后一块：菜单行写明原因且点不动、�
 
   await ctx.close()
   return '最后一块删不掉：菜单行写明原因、点不动；命令拒绝并 toast；库不变'
+})
+
+/**
+ * **T583：今天的唯一块有内容——删除＝清空今天，不是拒绝、也不是删天。**
+ *
+ * 日期行只读，写出口（`keepWritableSlots`）在删除后同笔补一个空槽 ⇒
+ *   · 唯一块有内容时，删除照常走：旧块进回收站、同笔补新空槽、一步撤销还原；
+ *   · 批量删除绕过编辑器 write，由命令事务出口同一份补位规则兜住，不能留下零子块的天；
+ *   · 只有空槽的删除才是空转（T363 钉住的仍是这一档）。
+ */
+await check('T583 今天唯一块有内容：删除＝清空今天（同笔补空槽、一步撤销还原）；批量删也补槽', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const today = await page.evaluate(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })
+  await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), today)
+  await page.waitForTimeout(300)
+  const seedKeep = await page.evaluate((d) => {
+    const day = window.__qua.__editor.store.blocks.find((b) => b.props?._date === d && !b.props?._deletedAt)
+    return day?.children.find((c) => !c.props?._deletedAt)?.id ?? ''
+  }, today)
+  assert(seedKeep, '前置：今天要有可裁的唯一块')
+  // 种子里的今天有多块：裁到一块并清成空槽（有内容那一档由下面真实键盘输入）
+  await page.evaluate(
+    ({ d, keepId }) => {
+      window.__qua.forceForest((forest) => {
+        const day = forest.find((b) => b.props?._date === d && !b.props?._deletedAt)
+        const keep = day?.children.find((c) => c.id === keepId)
+        if (!day || !keep) return
+        keep.content = []
+        keep.children = []
+        if (keep.props) {
+          const style = keep.props._style
+          if (style) keep.props = { _style: style }
+          else delete keep.props
+        }
+        day.children = [keep]
+      })
+    },
+    { d: today, keepId: seedKeep },
+  )
+  await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), today)
+  await page.waitForTimeout(300)
+  const pre = await page.evaluate((d) => {
+    const ed = window.__qua.__editor
+    const day = ed.store.blocks.find((b) => b.props?._date === d && !b.props?._deletedAt)
+    const live = (day?.children ?? []).filter((c) => !c.props?._deletedAt)
+    return { dayId: day?.id ?? '', childId: live[0]?.id ?? '', live: live.length }
+  }, today)
+  assert(pre.dayId && pre.live === 1 && pre.childId, `前置：今天应只有一个可写子块：${JSON.stringify(pre)}`)
+  const childId = pre.childId
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), childId)
+  await page.keyboard.type('甲')
+  await page.waitForTimeout(250)
+  const read = (oldId, newId) =>
+    page.evaluate(({ dt, oldId: oid, newId: nid }) => {
+      const ed = window.__qua.__editor
+      const day = ed.store.blocks.find((b) => b.props?._date === dt && !b.props?._deletedAt)
+      const all = day?.children ?? []
+      const old = all.find((c) => c.id === oid)
+      const live = all.filter((c) => !c.props?._deletedAt)
+      const fresh = live[0]
+      return {
+        dayAlive: Boolean(day),
+        oldDeleted: Boolean(old?.props?._deletedAt),
+        liveIds: live.map((c) => c.id),
+        liveTexts: live.map((c) => (c.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')),
+        oldText: (old?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+        newId: fresh?.id ?? '',
+        newText: (fresh?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+        oldLive: Boolean(old && !old.props?._deletedAt),
+        freshIdWasMine: nid !== '' && fresh?.id === nid,
+        rowThere: Boolean(fresh && document.querySelector(`#editor .blk[data-block-id="${fresh.id}"]`)),
+        caret: ed.sel?.aBlock ?? '',
+        ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, id: o.id ?? '', state: o.state ?? '' })),
+      }
+    }, { dt: today, oldId, newId })
+
+  // ① 单块删除：菜单里就是普通「删除」，点下去＝清空今天
+  await page.click(`#editor .blk[data-block-id="${childId}"] .tx`, { button: 'right' })
+  await page.waitForSelector('.layer', { timeout: 3000 })
+  await page.waitForTimeout(120)
+  const menu = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.layer .layer-item')]
+    const del = rows.find((e) => String(e.getAttribute('data-id')).startsWith('core.block/delete'))
+    return {
+      deleteEnabled: Boolean(del && !del.disabled),
+      dayLastRow: Boolean(rows.find((e) => e.getAttribute('data-id') === 'delete-day-last')),
+    }
+  })
+  assert(menu.deleteEnabled && !menu.dayLastRow, `有内容的唯一块应给可点的普通删除：${JSON.stringify(menu)}`)
+  await page.locator('.layer-item[data-id^="core.block/delete"]').click()
+  await page.waitForTimeout(500)
+
+  const after = await read(childId, '')
+  assert(after.dayAlive, `今天这一天还在（清空不是删天）：${JSON.stringify(after)}`)
+  assert(after.oldDeleted && !after.oldLive, `旧块软删进回收站：${JSON.stringify(after)}`)
+  assert(after.liveIds.length === 1 && after.newId !== childId, `同笔补回一个新空槽：${JSON.stringify(after)}`)
+  assert(after.newText === '' && after.rowThere, `新槽在屏幕上且为空：${JSON.stringify(after)}`)
+  assert(after.caret === after.newId, `光标落到新槽：${JSON.stringify(after)}`)
+  assert(
+    after.ops.some((o) => o.e === 'block' && o.op === 'exist' && o.state === 'deleted' && o.id === childId),
+    `删除落事务：${JSON.stringify(after.ops)}`,
+  )
+
+  // ② 一步撤销：旧块与内容一起回来，补的空槽退场
+  const replacedId = after.newId
+  await page.keyboard.press(`${MOD}+z`)
+  await page.waitForTimeout(700)
+  const undone = await read(childId, replacedId)
+  assert(undone.dayAlive && undone.oldLive && undone.liveIds.length === 1, `撤销应恢复唯一旧块：${JSON.stringify(undone)}`)
+  assert(undone.liveIds[0] === childId && undone.liveTexts[0] === '甲', `旧内容原样回来：${JSON.stringify(undone)}`)
+
+  // ③ 批量删除路径（库级 tx 绕过编辑器 write）：同一份补位规则兜住，不留零子块的天
+  const batch = await page.evaluate(
+    (cid) => window.__qua.invoke('core.block/delete', { targetIds: [cid, '__missing__'] }, 'api'),
+    childId,
+  )
+  await page.waitForTimeout(500)
+  assert(batch?.handled === true, `批量删除应交给 deleteBlocks：${JSON.stringify(batch)}`)
+  const batchAfter = await read(childId, '')
+  assert(batchAfter.dayAlive && batchAfter.oldDeleted, `批量后旧块进回收站、天还在：${JSON.stringify(batchAfter)}`)
+  assert(batchAfter.liveIds.length === 1 && batchAfter.newId !== childId, `批量删后同笔补空槽：${JSON.stringify(batchAfter)}`)
+
+  await ctx.close()
+  return '今天唯一有内容块：删除＝清空（同笔补空槽、一步撤销）；批量路径同样补槽'
 })
 
 await check(
