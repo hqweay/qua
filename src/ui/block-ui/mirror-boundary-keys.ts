@@ -23,9 +23,21 @@ export function isMirrorCollapseShortcut(e: KeyboardEvent, ctx: CtxKeys | undefi
   return resolvedCommand(e, ctx, isMac) === 'core.editor/toggle-collapse'
 }
 
-/** 镜像宿主首尾格的删除块命令（含用户自定义键位）：命中后放给派发层走同一命令 */
-export function isMirrorDeleteBlockShortcut(e: KeyboardEvent, ctx: CtxKeys | undefined, isMac: boolean): boolean {
-  return resolvedCommand(e, ctx, isMac) === 'core.block/delete'
+/**
+ * 作用对象是「宿主这一行」的命令：首尾格里没有自己的正文可作用，按下去的意思与蓝框相同
+ * ⇒ 放给派发层走同一命令（含用户自定义键位）。
+ */
+const HOST_ROW_COMMANDS = new Set([
+  'core.block/delete',
+  'core.editor/copy-block',
+  'core.editor/copy-block-text',
+  'core.editor/cut-blocks',
+  'core.editor/insert-child',
+  'core.editor/insert-block-before',
+])
+
+export function isMirrorHostRowShortcut(e: KeyboardEvent, ctx: CtxKeys | undefined, isMac: boolean): boolean {
+  return HOST_ROW_COMMANDS.has(resolvedCommand(e, ctx, isMac) ?? '')
 }
 
 /**

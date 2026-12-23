@@ -84,7 +84,13 @@ export function createRowBodyCache(
       // 等同一任务把新行挂进文档后再还焦点（dispose 的延后一拍同理）。
       if (focused) {
         queueMicrotask(() => {
-          if (focused.isConnected) {
+          /**
+           * 这一拍之间焦点可能已有新落点（结构动作：先重排行、再把光标放进新块）。
+           * 只有焦点真的随搬家掉到 body 时才还，否则会把刚落好的光标抢回旧控件。
+           */
+          const now = doc?.activeElement ?? null
+          const unclaimed = now === null || now === doc?.body || now === focused
+          if (focused.isConnected && unclaimed) {
             focused.focus({ preventScroll: true })
             if (caret && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
               focused.setSelectionRange(caret.start, caret.end)

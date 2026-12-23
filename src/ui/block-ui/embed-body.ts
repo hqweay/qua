@@ -36,6 +36,7 @@ import {
   isAutoMirrorAliasRoot,
   isDeleted,
   isFolded,
+  locate,
   mirrorSubtreeIds,
   plainLen,
   traceEmbed,
@@ -547,6 +548,13 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (ed.bsel.moveFromMirrorBoundary(host.id, dir) !== 'moved') return
     if (document.activeElement === before) ed.focusSelf({ preventScroll: true })
   }
+  /** 首尾格属于宿主行：放行的宿主命令要落在外层编辑器上，不是刚才编辑过的那座岛 */
+  const claimHostForEdge = (): void => {
+    const outer = hostEditor()
+    if (!outer) return
+    outer.clearMirrorSelection()
+    deps.onFocus(outer)
+  }
   let hugHandle: MirrorHugRingHandle | null = null
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorTrigger
@@ -582,7 +590,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           onTailFocusChange: (focused) => {
             titleHandle?.setTailFocused(focused)
             hugHandle?.setTailFocused(focused)
-            if (focused) hostEditor()?.clearMirrorSelection()
+            if (focused) claimHostForEdge()
           },
           onMoveVertical: moveMirrorBoundary,
           onToggleCollapse: toggleFold,
@@ -610,7 +618,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           onBackspaceStart: () => withHostEditor((ed) => ed.struct.backspaceBlockStart(host.id)),
           getEditor: () => island?.ed ?? null,
           onHeadFocusChange: (focused) => {
-            if (focused) hostEditor()?.clearMirrorSelection()
+            if (focused) claimHostForEdge()
           },
           dismissMenus: deps.dismissMenus,
           isActive: () => mirrorAtomic(),
@@ -825,7 +833,20 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     insertChildInSource: () => {
       const ed = island?.ed
       if (!ed) return false
+      // 岛里可能还留着上一次编辑的光标；这一步从宿主蓝框出发，撤销要回蓝框而不是那处旧光标
+      ed.setSel(null)
       return ed.insert.insertChild(target.id) !== null
+    },
+    focusSource: (id, offset) => {
+      const ed = island?.ed
+      if (!ed || !deps.store.find(id)) return false
+      ed.reloadFromStore(true)
+      if (!locate(ed.doc, id)) return false
+      hostEditor()?.clearMirrorSelection()
+      if (id !== target.id && isFolded(ed.doc, target.id)) ed.toggleCollapse(target.id)
+      ed.focusSelf({ preventScroll: true })
+      ed.focusAt(id, offset)
+      return ed.sel?.aBlock === id
     },
   })
   if (tailHandle) mirrorTailFocusers.set(into, focusTail)

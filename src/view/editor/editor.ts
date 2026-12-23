@@ -978,6 +978,8 @@ export interface MirrorPlacementController {
   suspendVisual?(): void
   /** 在镜像的最终源块下新建子块（供蓝框态 Shift+Enter 直接落到源块） */
   insertChildInSource?(): boolean
+  /** 在这座岛的源子树里落光标（重做的落点在源里）；块不在这棵子树里返回 false */
+  focusSource?(id: string, offset: number): boolean
 }
 
 export class BlockEditor {
@@ -1304,7 +1306,7 @@ export class BlockEditor {
       try {
         const undo: KernelUndo | undefined = remoteUndoBackend
           ? this.remoteAction
-            ? { mode: 'action', action: this.remoteAction }
+            ? { mode: 'action', action: this.remoteAction, ...(this.entrySel ? { sel: this.entrySel } : {}) }
             : { mode: 'entry', kind: 'other', ...(this.sel ? { sel: this.sel } : {}) }
           : undefined
         const r = o.write(task, source ?? this, {
@@ -1539,8 +1541,21 @@ export class BlockEditor {
     if (this.entryDepth > 1) return
     this.entryCap = null
     // 块选区态动作前 `this.sel` 为空（没有文本光标）：调用方可显式给撤销后该还原的落点。
-    this.entrySel = entrySel !== undefined ? entrySel : this.sel
+    this.entrySel = entrySel !== undefined ? entrySel : (this.mirrorEntryAnchor() ?? this.sel)
     this.remoteAction = remoteUndoBackend ? remoteUndoBackend.begin() : null
+  }
+
+  /**
+   * 蓝框与首尾格没有文本选区，撤销条目却必须记得「从哪儿出发」：落点记成宿主行，
+   * 撤销时由 `undoRedoStep` 还原成蓝框。镜像岛自己没有光标时（蓝框 ⇧↵ 在源里建子块）同理。
+   */
+  private mirrorEntryAnchor(): Sel | null {
+    if (this.bsel.hasBlockSelection()) return null
+    const host =
+      this.mirrorSel !== null && this.isMirrorAtomicRow(this.mirrorSel)
+        ? this.mirrorSel
+        : (this.mirrorHostOfChromeFocus() ?? (this.mirrorBody && this.sel === null ? (this.embedHostId ?? null) : null))
+    return host === null ? null : { aBlock: host, aOff: 0, hBlock: host, hOff: 0 }
   }
 
   /**
@@ -3678,6 +3693,7 @@ export class BlockEditor {
     this.editBase = null
     const prevCaretId = this.caretBlock()
     const prevParentId = prevCaretId ? (locate(this.doc, prevCaretId)?.parent?.id ?? null) : null
+    const prevRow = prevCaretId ? this.rowPosition(prevCaretId) : undefined
     const applyResult = (selResult: Sel | null | undefined): void => {
       /**
        * 撤销改的是**模型**，不该顺手把块选区换成光标：选区是这次动作的主人（删了哪几块、
@@ -3696,11 +3712,14 @@ export class BlockEditor {
             : null)
       // 焦点在里层编辑岛（镜像标题/尾格）时撤销只刷数据，不把光标抢回宿主
       if (!this.nestedEditorActive()) {
-        if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
+        if (this.landAcrossMirror(nextSel)) {
+          // 落点在镜像边界的另一侧，已由那一侧接管
+        } else if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
           if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
           else this.restoreSel()
         } else {
           this.restoreSel()
+          this.landAfterHistory(prevCaretId, prevRow)
         }
       }
       // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
@@ -3719,6 +3738,59 @@ export class BlockEditor {
     if (!r) return
     this.events.undoOps?.(r.ops)
     applyResult(r.sel)
+  }
+
+  /**
+   * 撤销/重做的落点跨过镜像边界时交给另一侧：
+   *   · 岛里撤销、条目从宿主蓝框出发 ⇒ 收回原子态并还给宿主蓝框；
+   *   · 岛里撤销、这面镜像本身没了 ⇒ 光标落回外层那一行；
+   *   · 宿主里重做、落点是源子树里的块 ⇒ 进那座岛落光标。
+   */
+  private landAcrossMirror(sel: Sel | null): boolean {
+    if (!sel || this.bsel.hasBlockSelection()) return false
+    if (this.mirrorBody && this.embedHostId === sel.aBlock) {
+      const host = this.store.find(sel.aBlock)
+      if (host && isAutoMirrorBlock(host)) return this.returnMirrorToAtomic()
+    }
+    if (locate(this.doc, sel.aBlock)) return false
+    // 这一步把镜像本身撤掉了：岛马上被拆，光标归外层编辑器
+    const owner = this.embedOwner
+    if (owner && owner !== this && locate(owner.doc, sel.aBlock)) {
+      this.sel = null
+      this.container.blur()
+      owner.reloadFromStore(true)
+      owner.placeCaretAndFocus(sel.aBlock, sel.aOff)
+      return true
+    }
+    for (const placement of this.mirrorPlacements.values()) {
+      if (placement.focusSource?.(sel.aBlock, sel.aOff)) {
+        this.sel = null
+        return true
+      }
+    }
+    return false
+  }
+
+  /** 蓝框只在原子态成立：源有子块且正展开时先收起，再把焦点交回宿主 */
+  private returnMirrorToAtomic(): boolean {
+    const root = this.doc.roots[0]
+    if (!root || !this.returnEmbedMirror) return false
+    this.sel = null
+    if (hasLiveChildren(root) && !isFolded(this.doc, root.id)) this.toggleCollapse(root.id)
+    return this.returnEmbedMirror()
+  }
+
+  /** 光标所在块被这一步撤掉、条目又没记落点 ⇒ 落到原位置上方最近的可写行，键盘不许悬空 */
+  private landAfterHistory(prevCaretId: string | null, prevRow: number | undefined): void {
+    if (this.sel !== null || this.mirrorSel !== null || this.bsel.hasBlockSelection()) return
+    if (prevCaretId === null || prevRow === undefined || locate(this.doc, prevCaretId)) return
+    const rows = this.rows()
+    for (let i = Math.min(prevRow - 1, rows.length - 1); i >= 0; i--) {
+      const b = rows[i]!.block
+      if (!canWriteText(b) && !this.isLiveAutoMirrorRow(b.id)) continue
+      this.placeCaretAndFocus(b.id, plainLen(b.content))
+      return
+    }
   }
 
   /** 当前显式分组在宿主账本里的 action id（内核模式下供外部事务并入同一条撤销） */

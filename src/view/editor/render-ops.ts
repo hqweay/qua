@@ -1610,6 +1610,8 @@ export class RenderOps {
     }, 900)
   }
 
+  private readonly pulseTimers = new WeakMap<HTMLElement, number>()
+
   /**
    * 剪切确认：被抓进剪贴板的行**抖一下**。⌘X 不改文档（移动发生在粘贴那一刻），
    * 屏幕上什么都没变——没有这一下，用户不知道按没按上。
@@ -1621,10 +1623,18 @@ export class RenderOps {
     for (const id of ids) {
       const el = this.ed.blockEl(id)
       if (!el) continue
+      const prev = this.pulseTimers.get(el)
+      if (prev !== undefined) {
+        // 上一次还没抖完：摘掉标记并强制一次样式结算，否则同名动画不会重播
+        window.clearTimeout(prev)
+        delete el.dataset.pulse
+        void el.offsetWidth
+      }
       el.dataset.pulse = '1'
-      window.setTimeout(() => {
-        if (el.isConnected) delete el.dataset.pulse
-      }, 400)
+      this.pulseTimers.set(el, window.setTimeout(() => {
+        this.pulseTimers.delete(el)
+        delete el.dataset.pulse
+      }, 400))
     }
   }
 
