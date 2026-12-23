@@ -374,7 +374,65 @@ function extractReasoningField(obj: Record<string, unknown>): string {
   return ''
 }
 
+const THINK_OPEN = /<(think|thinking|thought|reasoning)>/i
+
+export interface ThinkTagSplitter {
+  push: (chunk: string) => { text: string; reasoning: string }
+  /** 流结束：把为了等标签补齐而扣着的尾巴交出来 */
+  end: () => { text: string; reasoning: string }
+}
+
+/**
+ * **正文开头的 `<think>…</think>` 是思考，不是回答**：本地模型与不少中转端点没有独立的思考字段，
+ * 直接把它写进正文。只认回答最前面的那一段——正文中间出现的标签是用户在聊标签本身。
+ * 标签可能被切在两个分片里，所以可能是半个标签的尾巴先扣着。
+ */
+export function createThinkTagSplitter(): ThinkTagSplitter {
+  let state: 'start' | 'think' | 'text' = 'start'
+  let close = ''
+  let held = ''
+  const run = (final: boolean): { text: string; reasoning: string } => {
+    let reasoning = ''
+    if (state === 'start') {
+      const body = held.trimStart()
+      const open = THINK_OPEN.exec(body)
+      if (open?.index === 0) {
+        close = `</${open[1]!.toLowerCase()}>`
+        held = body.slice(open[0].length)
+        state = 'think'
+      } else if (!final && (body === '' || (body.length < 11 && body.startsWith('<') && !body.includes('>')))) {
+        return { text: '', reasoning: '' }
+      } else state = 'text'
+    }
+    if (state === 'think') {
+      const at = held.toLowerCase().indexOf(close)
+      if (at < 0) {
+        // 尾巴可能是闭合标签的前半截：最多扣这么长
+        let keep = 0
+        if (!final) for (let n = Math.min(close.length - 1, held.length); n > 0; n--) if (close.startsWith(held.slice(-n).toLowerCase())) { keep = n; break }
+        reasoning = held.slice(0, held.length - keep)
+        held = held.slice(held.length - keep)
+        return { text: '', reasoning }
+      }
+      reasoning = held.slice(0, at)
+      held = held.slice(at + close.length).trimStart()
+      state = 'text'
+    }
+    const text = held
+    held = ''
+    return { text, reasoning }
+  }
+  return {
+    push: (chunk) => {
+      held += chunk
+      return run(false)
+    },
+    end: () => run(true),
+  }
+}
+
 export function createChatSseDecoder(): ChatSseDecoder {
+  const think = createThinkTagSplitter()
   let buffer = ''
   let dataLines: string[] = []
   let seenDone = false
@@ -386,6 +444,7 @@ export function createChatSseDecoder(): ChatSseDecoder {
   let capturedErrorText = ''
   let text = ''
   let messageText = ''
+  let sawReasoning = false
   let usage: AiUsageTokens | undefined
 
   const noteError = (value: unknown): void => {
@@ -430,12 +489,16 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (delta) {
       const parts = textPartsOf(delta.content)
       const reasoningField = extractReasoningField(delta)
-      const reasoning = `${reasoningField}${parts?.reasoning ?? ''}`
-      if (reasoning !== '') events.push({ type: 'reasoning', delta: reasoning })
+      const split = think.push(parts?.text ?? '')
+      const reasoning = `${reasoningField}${parts?.reasoning ?? ''}${split.reasoning}`
+      if (reasoning !== '') {
+        sawReasoning = true
+        events.push({ type: 'reasoning', delta: reasoning })
+      }
       if (parts !== null) {
         sawText = true
-        text += parts.text
-        if (parts.text !== '') events.push({ type: 'text', delta: parts.text })
+        text += split.text
+        if (split.text !== '') events.push({ type: 'text', delta: split.text })
       }
     }
     const message = choice.message && typeof choice.message === 'object' && !Array.isArray(choice.message)
@@ -445,7 +508,13 @@ export function createChatSseDecoder(): ChatSseDecoder {
       const parts = textPartsOf(message.content)
       if (parts !== null) {
         sawMessage = true
-        messageText = parts.text
+        const whole = createThinkTagSplitter()
+        const head = whole.push(parts.text)
+        const tail = whole.end()
+        messageText = head.text + tail.text
+        const thought = `${extractReasoningField(message)}${parts.reasoning}${head.reasoning}${tail.reasoning}`
+        // 流里已经给过的，收尾那份整段会再重复一次
+        if (thought !== '' && !sawReasoning) events.push({ type: 'reasoning', delta: thought })
       }
     } else if (typeof choice.text === 'string') {
       sawMessage = true
@@ -514,6 +583,12 @@ export function createChatSseDecoder(): ChatSseDecoder {
         buffer = ''
       }
       dispatch(events)
+      const rest = think.end()
+      if (rest.reasoning !== '') events.push({ type: 'reasoning', delta: rest.reasoning })
+      if (rest.text !== '') {
+        text += rest.text
+        events.push({ type: 'text', delta: rest.text })
+      }
       return events
     },
     errorText() {

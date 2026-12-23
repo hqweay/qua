@@ -165,30 +165,33 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
       'blockImage/:block',
       'blockInsert/:editor',
       'blockKind/:block',
+      'blockMore/:block',
       'blockMove/:editor',
-      'blockNew/:editor',
-      'blockRole/:block',
+      'blockProps/:block',
       'codeLang/:block',
     ],
     '子菜单行只从锚点进来（子菜单是行数据，不是命令）',
   )
   /**
-   * AI 动作单独成组：它们会发外部请求、有成本、结果不确定。
-   * 混进「基础」/「结构」里会被读成「改一下这块」的同一种动作。
+   * AI 动作收在自己的子菜单里：它们会发外部请求、有成本、结果不确定。
+   * 顶层只留常用动作，其余全在「更多」。
    */
-  const aiGroups = menu.filter((b) => b.group.startsWith('block/7-ai') || b.group.startsWith('blockAi/')).map((b) => b.command ?? b.submenu)
-  assert.deepEqual(aiGroups, ['blockAi/'], '块菜单的 AI 组只有子菜单锚点（命令住在子菜单里）')
+  const aiGroups = menu.filter((b) => b.group.startsWith('block/5-more') || b.group.startsWith('blockAi/')).map((b) => b.command ?? b.submenu)
+  assert.deepEqual([...aiGroups].sort(), ['blockAi/', 'blockMore/'], '压轴组只有 AI 与「更多」两个子菜单锚点')
   // 子菜单里那条命令自己也要在，且带 AI 场景声明
   const aiCmd = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.ai/set-icons')
   assert.ok(aiCmd, '子菜单里要有 core.ai/set-icons 这一行')
   assert.ok((aiCmd.group ?? '').startsWith('blockAi/'), '它住在 AI 子菜单里，不在基础组')
-  // 「我的自动化…」是 basic 组的任务 hub：动态行由命令打开（菜单 opener 需要目标，面板不裸列）
-  const hub = menu.find((b) => b.command === 'core.automation/menu')
+  // 「我的自动化…」是「更多」里的任务 hub：动态行由命令打开（菜单 opener 需要目标，面板不裸列）
+  const hub = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.automation/menu')
   assert.ok(hub, '块菜单要有「我的自动化…」入口')
-  assert.equal(hub!.group, 'block/1-basic', '它是 basic 组的任务 hub，不是新语义组')
+  assert.equal(hub!.group, 'blockMore/4', '低频入口住「更多」，不占顶层')
   assert.equal(hub!.when, 'blockMenuTarget')
   assert.ok(COMMANDS.find((c) => c.name === 'core.automation/menu')?.hidden, '菜单 opener 需要目标，面板不裸列')
   assert.ok(COMMANDS.find((c) => c.name === 'core.automation/pin')?.hidden, '固定命令由身体调用，面板不裸列')
+  // 顶层要短：没有特殊身份的普通块只看得到这些行
+  const plain = menu.filter((b) => !/blockIs|blockFoldable|blockCanHaveView|blockSelection|mentionHit|selectionEmpty|blockAsset/.test((b.when ?? '').replace('!blockIsRoot', '')))
+  assert.ok(plain.length <= 10, `普通块的右键顶层不超过 10 行：${plain.map((b) => b.submenu ?? b.command).join()}`)
   // 「有目标块」不是「编辑器有焦点」：块菜单行只读 blockMenuTarget，记录面才借得到同一张表
   for (const b of menu) {
     assert.ok(!(b.when ?? '').includes('blockFocused'), `${b.submenu ?? b.command} 仍读 blockFocused`)
@@ -211,7 +214,8 @@ test('菜单组的标题：绑定表里任何一条菜单绑定都不许露出�
     if (g === '') continue
     seen.set(g, (seen.get(g) ?? 0) + 1)
   }
-  const bare = [...seen.keys()].filter((g) => groupTitle(g) === g)
+  assert.equal(groupTitle('pick/props'), '', '没配标题的内部分组不出标题，而不是露出内部名字')
+  const bare = [...seen.keys()].filter((g) => groupTitle(g) === '')
   assert.deepEqual(bare, [], `这些分组缺标题（浮层抬头会露出裸 id）：${JSON.stringify(bare)}`)
   /**
    * 孤儿检查**只覆盖绑定表能回答的范围**：有些组只来自装配层的 `extraRows`

@@ -115,6 +115,8 @@ export class DockWindows {
     card: HTMLElement
     view: ViewHost | null
     area: MountArea
+    /** 行首画不画路径：分屏副面板的路径由面板抬头画，正文里不再重复 */
+    ownsPath: boolean
     /** 这台编辑器上一次对过帐的折叠快照（上下文投影也在内） */
     folds: FoldSnapshot
   }>()
@@ -273,6 +275,7 @@ export class DockWindows {
       card,
       view,
       area,
+      ownsPath: scroller === undefined,
       folds: foldSnapshotOf(win.ed!.doc),
     }
     this.windows.set(instanceKey, w)
@@ -427,6 +430,7 @@ export class DockWindows {
       bodyFolded: { ...source.bodyFolded },
       contexts: plan.contexts,
       expandedRoots: plan.contextRoots,
+      ...(entry.ownsPath ? {} : { paths: false as const }),
       ...(viewRootId ? { viewRootId } : {}),
       ...(displayProps !== undefined ? { displayProps } : {}),
     })

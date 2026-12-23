@@ -11,6 +11,7 @@
 import {
   applyFoldDeltaToSnapshot,
   MAIN_PANE,
+  mapPanes,
   movePane,
   oppositeSide,
   pane,
@@ -28,22 +29,31 @@ import {
 } from '../../core/index.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { draggedCenterTab, setDraggedCenterTab } from '../../ui/chrome/center-tabs.ts'
+import type { ChromeHandlers } from '../../ui/chrome/chrome.ts'
 import { SplitView } from '../../ui/chrome/split-view.ts'
 import { DockWindows, type DockWindowsDeps } from '../../ui/dock/dock-windows.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { RowFilter } from '../../view/editor/row-projection.ts'
 import type { setupPages, SplitPort } from './pages.ts'
 
 export interface SplitWiringDeps {
+  saveLayout: (layout: SplitNode | null) => void
   stage: HTMLElement
   main: HTMLElement
   /** 主面板的编辑器抬头：分屏时在末尾露一颗「关闭这一屏」 */
   mainHead: HTMLElement
+  /** 抬头右侧那排（命令条、助手、筛选）：只有一份，住在聚焦的那一屏 */
+  headTools: () => HTMLElement[]
+  rowFilterOf: (blockId: string) => RowFilter | null
+  clearFilter: () => void
   layers: Layers
   tabs: ReturnType<typeof setupPages>['splitTabs']
   /** 与侧槽窗口同一份装配；折叠表、关闭与卡壳状态由本层自己给 */
   windows: Omit<DockWindowsDeps, 'folds' | 'onClose' | 'cardState'>
+  /** 抬头路径的点击落点：与主屏第二行同一份 */
+  crumbs: ChromeHandlers
   loadDocThen: (ids: readonly string[], then: () => void) => void
   closeTab: (id: string) => boolean
   refreshTabs: () => void
@@ -66,10 +76,27 @@ export function setupSplit(deps: SplitWiringDeps) {
   let focused: PaneId = MAIN_PANE
   let seq = 0
   /** 副面板 → 露着的页签与它这一次挂载的实例键（换内容＝换键，旧实例随 `sync` 拆掉） */
-  const panes = new Map<PaneId, { tabId: string; key: string }>()
+  const panes = new Map<PaneId, { tabId: string; key: string; caret?: string }>()
 
   const windows = new DockWindows({
     ...deps.windows,
+    // 路径跟着光标走：与主屏同一张事件表，包一层而不是另起监听
+    wire: (editor, change) => {
+      deps.windows.wire(editor, (kind) => {
+        change(kind)
+        syncCrumbs()
+      })
+      const base = editor.events.selChange
+      editor.events.selChange = () => {
+        base?.()
+        syncCrumbs()
+      }
+      editor.events.clearFilter = deps.clearFilter
+      editor.setRowFilter(() => {
+        const key = blockOf(editor)
+        return key === null ? null : deps.rowFilterOf(key)
+      }, false)
+    },
     folds: {
       read: (tabId) => {
         const doc = tabId === undefined ? undefined : tabs.blockTab(tabId)?.doc
@@ -96,6 +123,22 @@ export function setupSplit(deps: SplitWiringDeps) {
     return p ? windows.editorOf(p.key) : null
   }
 
+  const blockIn = (id: PaneId): string | null => {
+    const p = panes.get(id)
+    return (p && tabs.blockTab(p.tabId)?.activeId) ?? null
+  }
+  const blockOf = (editor: BlockEditor): string | null => {
+    for (const id of panes.keys()) if (editorIn(id) === editor) return blockIn(id)
+    return null
+  }
+  /** 搬到聚焦那一屏的抬头；已经在那里就不动（搬节点会丢焦点） */
+  function placeTools(): void {
+    const tools = deps.headTools()
+    if (focused === MAIN_PANE) {
+      if (tools.some((el) => el.parentElement !== deps.mainHead)) deps.mainHead.append(...tools)
+    } else view.takeTools(focused, tools)
+  }
+
   const mainClose = document.createElement('button')
   mainClose.type = 'button'
   mainClose.className = 'topbar-btn split-main-close'
@@ -105,16 +148,33 @@ export function setupSplit(deps: SplitWiringDeps) {
   mainClose.addEventListener('click', () => void closePane(MAIN_PANE))
 
   function paint(): void {
+    // 先搬回主屏再画：正要拆掉的那一格不能把这排按钮一起带走
+    if (focused === MAIN_PANE) placeTools()
     // 只有一屏时没有「关闭这一屏」：不留在抬头里，那一行的子节点顺序与没有分屏时完全一样
     if (panes.size === 0) mainClose.remove()
-    else if (!mainClose.isConnected) deps.mainHead.append(mainClose)
+    else if (deps.mainHead.lastElementChild !== mainClose) deps.mainHead.append(mainClose)
     view.render(root, focused, (id) => {
       const p = panes.get(id)
       const info = p ? tabs.info(p.tabId) : null
       if (!p || !info) return null
       const nav = tabs.blockTab(p.tabId)?.nav
-      return { title: info.title, icon: info.icon, canBack: (nav?.back.length ?? 0) > 0, canForward: (nav?.forward.length ?? 0) > 0 }
+      return { title: info.title, canBack: (nav?.back.length ?? 0) > 0, canForward: (nav?.forward.length ?? 0) > 0 }
     })
+    if (focused !== MAIN_PANE) placeTools()
+    syncCrumbs()
+  }
+
+  /** 各副面板抬头的路径：光标所在块的祖先；光标离开后停在上次那一块（与主屏同口径） */
+  function syncCrumbs(): void {
+    const { kb } = deps.windows
+    for (const [id, p] of panes) {
+      const live = editorIn(id)?.caretBlock()
+      if (live) p.caret = live
+      const own = tabs.blockTab(p.tabId)?.activeId
+      let path = p.caret === undefined ? [] : kb.pathOf(p.caret)
+      if (path.length === 0 && own !== undefined) path = kb.pathOf(own)
+      view.setCrumbs(id, path.slice(0, -1), (x) => kb.get(x), path.at(-1) ?? null)
+    }
   }
 
   function setFocused(id: PaneId): void {
@@ -149,12 +209,46 @@ export function setupSplit(deps: SplitWiringDeps) {
     }
   }
 
+  function remember(): void {
+    if (root.kind === 'pane') return deps.saveLayout(null)
+    if (paneIds(root).some(id => id !== MAIN_PANE && !blockIn(id))) return
+    deps.saveLayout(mapPanes(root, id => pane(blockIn(id) ?? MAIN_PANE)))
+  }
+
+  function restore(layout: SplitNode): void {
+    const original = root
+    const main = tabs.mainId()
+    const initialBlock = tabs.blockTab(main)?.activeId
+    const ids = paneIds(layout).filter(id => id !== MAIN_PANE)
+    deps.loadDocThen(ids, () => {
+      if (root !== original || tabs.mainId() !== main || tabs.blockTab(main)?.activeId !== initialBlock) return
+      const restored = new Map<string, PaneId>()
+      let next = layout
+      for (const block of ids) {
+        const tabId = tabs.restoreSide(block)
+        if (!tabId) {
+          next = removePane(next, block)
+          continue
+        }
+        const id = newPane()
+        restored.set(block, id)
+        panes.set(id, { tabId, key: '' })
+      }
+      root = mapPanes(next, block => pane(restored.get(block) ?? MAIN_PANE))
+      for (const id of restored.values()) mount(id, false)
+      remember()
+      deps.refreshTabs()
+    })
+  }
+
   /** （重新）挂载一格：先定几何再建编辑器——窗口化按滚动容器的真实高度算首屏 */
   function mount(id: PaneId, focus: boolean): void {
     const p = panes.get(id)
     const tab = p ? tabs.blockTab(p.tabId) : null
     if (!p || !tab) return
     p.key = `${id}#${++seq}`
+    delete p.caret
+    remember()
     paint()
     const start = (): void => {
       if (panes.get(id) !== p) return
@@ -165,6 +259,7 @@ export function setupSplit(deps: SplitWiringDeps) {
       ed.renderAll()
       ed.restoreViewState(tab.state, { focus, fallbackCaret: true })
       if (focus && !ed.container.contains(document.activeElement)) ed.focusSelf({ preventScroll: true })
+      syncCrumbs()
     }
     if (deps.windows.kb.needsDoc(tab.activeId)) deps.loadDocThen([tab.activeId], start)
     else start()
@@ -186,6 +281,7 @@ export function setupSplit(deps: SplitWiringDeps) {
     const hadFocus = focused === id
     if (hadFocus) focused = MAIN_PANE
     syncWindows()
+    remember()
     paint()
     if (hadFocus) deps.focusMainEditor()
   }
@@ -202,6 +298,7 @@ export function setupSplit(deps: SplitWiringDeps) {
     root = swapPanes(removePane(root, MAIN_PANE), id, MAIN_PANE)
     focused = MAIN_PANE
     syncWindows()
+    remember()
     paint()
     return p.tabId
   }
@@ -310,6 +407,7 @@ export function setupSplit(deps: SplitWiringDeps) {
       return true
     }
     p.run()
+    remember()
     deps.refreshTabs()
     return true
   }
@@ -419,12 +517,15 @@ export function setupSplit(deps: SplitWiringDeps) {
       place(tabId, id, side)
     },
     focus: setFocused,
+    crumbs: deps.crumbs,
     ratio: (path, ratio) => {
       root = setRatio(root, path, ratio)
+      remember()
       paint()
     },
     equalize: () => {
       root = equalize(root)
+      remember()
       paint()
     },
     close: (id) => void closePane(id),
@@ -479,6 +580,7 @@ export function setupSplit(deps: SplitWiringDeps) {
     reset: () => {
       panes.clear()
       root = pane(MAIN_PANE)
+      remember()
       focused = MAIN_PANE
       syncWindows()
       paint()
@@ -487,7 +589,9 @@ export function setupSplit(deps: SplitWiringDeps) {
 
   return {
     port,
+    restore,
     paint,
+    syncCrumbs,
     active: () => panes.size > 0,
     place: (tabId: string, side: SplitSide) => {
       const own = paneOf(tabId)
@@ -510,6 +614,10 @@ export function setupSplit(deps: SplitWiringDeps) {
       return true
     },
     /** 当前副面板的编辑器（焦点在主面板 ⇒ null） */
+    focusedBlock: () => (focused === MAIN_PANE ? null : blockIn(focused)),
+    repaint: (blockId: string) => {
+      for (const id of panes.keys()) if (blockIn(id) === blockId) editorIn(id)?.renderAll()
+    },
     focusedEditor: () => (focused === MAIN_PANE ? null : editorIn(focused)),
   }
 }

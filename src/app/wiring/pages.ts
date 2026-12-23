@@ -120,7 +120,7 @@ export type PagesDeps = {
   layers: Layers
   uiCtx: () => import('../../core/index.ts').CtxKeys
   /** app 门面晚于本节装配；提示与历史回放共用的 zoomTo 经 getter 现取 */
-  getApp: () => { toast: (text: string, kind?: 'info' | 'warn' | 'ok') => void; zoomTo: App['zoomTo'] }
+  getApp: () => { toast: (text: string, kind?: 'info' | 'warn' | 'ok') => void; zoomTo: App['zoomTo']; nameTaken: App['nameTaken'] }
   /** 面板分片晚于本节装配：装载边界的重画经 getter 现取 */
   getPanels: () => {
     renderMounts: () => void
@@ -1684,6 +1684,7 @@ export function setupPages(deps: PagesDeps) {
     },
     ensureDockCard: (side, id) => deps.ensureDockCard(side, id),
     toast: (text, kind) => deps.getApp().toast(text, kind),
+    nameTaken: (id, name, holder) => deps.getApp().nameTaken(id, name, holder),
     // 后果性操作的确认框：与删除标签确认同一条会话原语（删除页/天是「带走整棵子树」的动作）
     confirm: (o) => layers.confirm(o),
     openRefPicker: (rows, onPick, title) =>
@@ -1977,6 +1978,16 @@ export function setupPages(deps: PagesDeps) {
     /** 分屏装配要的页签面（状态仍只在这里，分屏只读它、换它露在哪） */
     splitTabs: {
       mainId: () => activeTabId,
+      restoreSide: (blockId: string): string | null => {
+        const b = kb.get(blockId)
+        if (!b || isDeleted(b)) return null
+        const existing = tabs.find(tab => tabShowsView(tab, blockId, false))
+        if (existing) return existing.id !== activeTabId && paneCapable(existing) ? existing.id : null
+        const tab = makeTabWithRoots(blockId, false, rootsFor(b))
+        if (!tab || !paneCapable(tab)) return null
+        tabs.push(tab)
+        return tab.id
+      },
       ids: () => tabs.map((tab) => tab.id),
       info: (id: string): TabInfo | null => listTabs().find((tab) => tab.id === id) ?? null,
       capable: (id: string) => paneCapable(tabs.find((tab) => tab.id === id)),

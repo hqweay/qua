@@ -117,7 +117,7 @@ function imageBytes(n: number, seed = 1): Uint8Array {
   const out = new Uint8Array(n)
   let s = seed
   for (let i = 0; i < n; i++) {
-    s = (s * 1103515245 + 12345) >>> 0
+    s = (Math.imul(s, 1103515245) + 12345) >>> 0 // 普通乘法会丢精度，很快落进短循环
     out[i] = (s >>> 16) & 0xff
   }
   return out
@@ -146,7 +146,7 @@ function pngBytes(w = 96, h = 60): Uint8Array {
 test('上传：首次传全部块，manifest 记下顺序', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(300_000)
+  const bytes = imageBytes(3_600_000)
   const hash = sha(bytes)
 
   const r = await uploadAsset({
@@ -158,7 +158,7 @@ test('上传：首次传全部块，manifest 记下顺序', async () => {
     dims: { w: 800, h: 600 },
     bytes,
   })
-  assert.ok(r.uploaded > 1, '300KB 应当切出多块')
+  assert.ok(r.uploaded > 1, '几 MB 应当切出多块')
   assert.equal(r.manifest.hash, hash)
   assert.equal(r.manifest.size, bytes.byteLength)
   assert.deepEqual([r.manifest.w, r.manifest.h], [800, 600], '尺寸随 manifest 走：下载侧不重新解码也能占位')
@@ -171,7 +171,7 @@ test('上传：首次传全部块，manifest 记下顺序', async () => {
 test('上传：同一份字节再传一次 ⇒ 一个块都不传（内容寻址去重）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(200_000)
+  const bytes = imageBytes(2_400_000)
   const hash = sha(bytes)
 
   await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
@@ -185,7 +185,7 @@ test('上传：同一份字节再传一次 ⇒ 一个块都不传（内容寻址
 test('上传：改一处只传变化块（不是整份）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const original = imageBytes(500_000, 7)
+  const original = imageBytes(6_000_000, 7)
 
   await uploadAsset({ store, sealer, epoch: 1, hash: sha(original), mime: 'image/png', bytes: original })
   const beforeSize = store.size()
@@ -215,7 +215,7 @@ test('上传：改一处只传变化块（不是整份）', async () => {
 test('上传：在开头插入时部分块可复用（不是定长切块的 0%）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const original = imageBytes(400_000, 11)
+  const original = imageBytes(4_800_000, 11)
   await uploadAsset({ store, sealer, epoch: 1, hash: sha(original), mime: 'image/png', bytes: original })
 
   // 在开头插 1KB
@@ -241,7 +241,7 @@ test('上传：在开头插入时部分块可复用（不是定长切块的 0%�
 test('下载：拼回来与原文逐字节相同', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(250_000)
+  const bytes = imageBytes(3_000_000)
   const hash = sha(bytes)
   const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
 
@@ -253,7 +253,7 @@ test('下载：拼回来与原文逐字节相同', async () => {
 test('下载：缺一块 ⇒ null（不产出半份资产）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(200_000)
+  const bytes = imageBytes(2_400_000)
   const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
 
   // 删掉中间一块（chunks 存的是对象名）
@@ -266,7 +266,7 @@ test('下载：缺一块 ⇒ null（不产出半份资产）', async () => {
 test('下载：块内容被换 ⇒ null（块级校验挡住）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(200_000)
+  const bytes = imageBytes(2_400_000)
   const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
 
   // 把第一块的密文换成另一份内容的密文（名字仍是原来的）
@@ -280,7 +280,7 @@ test('下载：块内容被换 ⇒ null（块级校验挡住）', async () => {
 test('下载：manifest 的 hash 与拼出来的不符 ⇒ null（整体校验挡住）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(150_000)
+  const bytes = imageBytes(1_800_000)
   const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
 
   // 篡改 manifest：块都对，但声称这是另一份资产
@@ -291,7 +291,7 @@ test('下载：manifest 的 hash 与拼出来的不符 ⇒ null（整体校验�
 test('下载：epoch 不对 ⇒ null（解不开）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(100_000)
+  const bytes = imageBytes(1_200_000)
   const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
 
   assert.equal(await downloadAsset({ store, sealer, epoch: 2, manifest }), null)
@@ -314,7 +314,7 @@ test('assetsToDownload：只拉被引用且本地没有的', () => {
 test('knownChunkNames：从 LIST 得到块名集合（列名字即列指纹）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(120_000)
+  const bytes = imageBytes(1_440_000)
   const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
 
   const known = await knownChunkNames(store)
@@ -327,7 +327,7 @@ test('knownChunkNames：从 LIST 得到块名集合（列名字即列指纹）',
 test('syncAssets：上传之后 manifest 必须写进桶（否则块是孤儿）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(200_000, 5)
+  const bytes = imageBytes(2_400_000, 5)
   const hash = sha(bytes)
 
   const manifests = new Map<string, AssetManifest>()
@@ -361,7 +361,7 @@ test('syncAssets：上传之后 manifest 必须写进桶（否则块是孤儿）
 test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(180_000, 9)
+  const bytes = imageBytes(2_160_000, 9)
   const hash = sha(bytes)
 
   // ① A 机器上传（块 ＋ manifest）
@@ -587,7 +587,7 @@ test('syncAssets：名字不在远端 ⇒ missing；名字在却读不出 ⇒ un
 test('syncAssets：manifest 读得出、块缺了 ⇒ unreadable（不是「远端还没有」）', async () => {
   const store = new MemoryStore()
   const sealer = realSealer(newRootKey())
-  const bytes = imageBytes(200_000, 11)
+  const bytes = imageBytes(2_400_000, 11)
   const hash = sha(bytes)
   const manifests = new Map<string, AssetManifest>()
 

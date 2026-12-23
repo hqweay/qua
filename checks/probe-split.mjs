@@ -332,6 +332,90 @@ later('长页窗口化与滚动', async (h) => {
     const mainTop = await topLine('#scroll')
     check(top > 100 && Math.abs(mainTop - top) <= 1, `副面板读到哪一行应带回主面板：第 ${top} 行 → 第 ${mainTop} 行`)
   })
+later('副面板的路径住抬头', async (h) => {
+  const ids = await h.make(['甲页', '乙页'])
+  const child = await h.child(ids['甲页'], 0)
+  await h.invoke('core.block/focus-block', { blockId: child, newTab: true })
+  await h.settle()
+  // 先让乙页当主屏，带路径的那张才会落进副面板
+  const tab = await h.page.evaluate(() => document.querySelector('.center-tab[data-active="1"]').dataset.tabId)
+  await h.page.locator(`.center-tab[data-tab-id="${await h.tabId('乙页')}"]`).click()
+  await h.settle()
+  await h.invoke('core.split/place', { tabId: tab, side: 'right' })
+  await h.settle()
+  const state = () => h.page.evaluate(() => {
+    const px = (el) => Math.round(Number.parseFloat(getComputedStyle(el).fontSize) * el.currentCSSZoom * 100) / 100
+    const box = (el) => el.getBoundingClientRect()
+    const head = document.querySelector('.split-head')
+    const crumbs = [...head.querySelectorAll('.crumb')]
+    return {
+      labels: crumbs.map((x) => x.textContent).join('/'),
+      px: crumbs[0] ? px(crumbs[0]) : null,
+      inHead: crumbs.every((x) => box(x).top >= box(head).top - 1 && box(x).bottom <= box(head).bottom + 1),
+      left: crumbs[0] ? Math.abs(box(crumbs[0]).left - box(document.querySelector('.split-doc')).left) : null,
+      inText: document.querySelectorAll('.split-doc .dock-window-editor .blk-context').length,
+      titled: [...head.querySelectorAll('*')].some((x) => !x.matches('.crumb-sr') && x.children.length === 0 && x.textContent.includes('甲页-0')),
+    }
+  })
+  let s = await state()
+  check(s.labels === '甲页' && s.inHead && s.inText === 0 && !s.titled, `路径应在抬头、正文里不重复、不占标题：${JSON.stringify(s)}`)
+  check(s.left !== null && s.left < 12, `路径左缘应与正文栏对齐：${JSON.stringify(s)}`)
+  await h.shot('split-crumbs')
+  await h.page.evaluate(() => {
+    document.documentElement.style.setProperty('--qua-page-zoom', '1.25')
+    document.documentElement.style.setProperty('--qua-page-zoom-inv', '0.8')
+  })
+  const zoomed = await state()
+  check(s.px === 13 && Math.abs(zoomed.px - 10.4) < 0.1, `页面缩放应被抵消：${s.px} → ${zoomed.px}`)
+  await h.page.evaluate(() => {
+    document.documentElement.style.removeProperty('--qua-page-zoom')
+    document.documentElement.style.removeProperty('--qua-page-zoom-inv')
+  })
+  await h.page.locator('.split-head .crumb').first().click()
+  await h.settle()
+  let p = await h.panes()
+  check(p.length === 2 && has(p, '甲页')?.pane === 'side' && has(p, '乙页')?.pane === 'main', `点路径应只在这一屏里走：${JSON.stringify(p)}`)
+  await h.page.locator('.split-doc .blk .tx', { hasText: '甲页-2' }).click()
+  await h.settle()
+  s = await state()
+  check(s.labels === '甲页', `路径应跟着光标：${JSON.stringify(s)}`)
+})
+later('抬头那排按钮跟着聚焦走', async (h) => {
+  await h.make(['甲页', '乙页'])
+  await h.invoke('core.split/place', { tabId: await h.tabId('甲页'), side: 'right' })
+  await h.settle()
+  const where = () => h.page.evaluate(() => ['#topbar-pins', '#center-filter'].map((s) => (document.querySelector(s).closest('.split-head') ? 'side' : document.querySelector(s).closest('#center-head') ? 'main' : 'lost')).join())
+  check((await where()) === 'side,side', `聚焦副屏时应在副屏：${await where()}`)
+  check(await h.page.evaluate(() => {
+    const c = document.querySelector('#crumbs-trail .crumb')
+    return c !== null && Math.abs(c.getBoundingClientRect().left - document.querySelector('#editor').getBoundingClientRect().left) < 12
+  }), '按钮搬走后主屏路径仍应靠左')
+  await h.shot('split-tools-side')
+  // 筛选只作用在聚焦的那一屏
+  const rows = (sel) => h.page.evaluate((s) => document.querySelectorAll(`${s} .blk`).length, sel)
+  const before = [await rows('.split-doc .dock-window-editor'), await rows('#editor')]
+  await h.page.locator('#center-filter').click()
+  await h.settle()
+  check(await h.page.evaluate(() => document.querySelector('.filterpop') !== null), '副屏上点筛选应打开面板')
+  await h.shot('split-tools-filter')
+  await h.page.locator('.filterpop .quick-filter-pages .quick-filter-chip').first().click({ modifiers: ['Shift'] })
+  await h.settle()
+  const after = [await rows('.split-doc .dock-window-editor'), await rows('#editor')]
+  check(after[0] < before[0] && after[1] === before[1], `筛选只应藏掉副屏的行：${before} → ${after}`)
+  await h.page.keyboard.press('Escape')
+  await h.settle()
+  await h.page.locator('#editor .tx', { hasText: '乙页-1' }).click()
+  await h.settle()
+  check((await where()) === 'main,main', `聚焦主屏时应回主屏：${await where()}`)
+  check(await h.page.evaluate(() => document.querySelector('#center-head').lastElementChild.matches('.split-main-close')), '关闭钮仍在主屏抬头最右')
+  await h.shot('split-tools-main')
+  await h.invoke('core.split/focus-next')
+  await h.settle()
+  check((await where()) === 'side,side', `点回副屏应再跟过去：${await where()}`)
+  await h.invoke('core.split/close')
+  await h.settle()
+  check((await where()) === 'main,main', `收起那一屏后按钮不能丢：${await where()}`)
+})
 await drain()
 await browser?.close()
 server?.close()

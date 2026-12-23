@@ -48,11 +48,12 @@ const SAMPLES: Record<BodyKind, () => Block> = {
   code,
   asset,
   math,
+  video: () => mkBlock('一段视频', { props: { _type: 'core/video', _video: 'https://youtu.be/dQw4w9WgXcQ' } }),
 }
 
 const docOf = (b: Block): Doc => ({ roots: [b], folded: {}, bodyFolded: {} })
 
-test('种类表覆盖七种身体：每一种都答得出自己的 kind，普通块答 null', () => {
+test('种类表覆盖每种身体：每一种都答得出自己的 kind，普通块答 null', () => {
   for (const kind of BODY_KINDS) {
     const b = SAMPLES[kind]()
     assert.equal(bodyKindOf(b), kind, `${kind} 的准入判据`)

@@ -7,6 +7,7 @@
 import { t } from '../../core/infra/msg.ts'
 
 const GROUP_TITLES: Record<string, string> = {
+  'block/0-open': t('menu.group.open'),
   'block/1-basic': t('menu.group.basic'),
   // 「这一块」：它是什么、摆在哪、长什么样、属于谁
   'block/2-block': t('menu.group.structure'),
@@ -17,10 +18,9 @@ const GROUP_TITLES: Record<string, string> = {
   'childprops/0-ref': t('menu.group.refInherit'),
   // 露面行自己那两件事（在这一次露面旁边建块）：与源块的「新建块」不是同一件事
   'block/3-appearance': t('menu.group.appearance'),
-  'block/5-view': t('menu.group.viewNav'),
   'block/6-delete': t('menu.group.delete'),
   // AI 动作单独一组：它们都会发外部请求、都有成本，混进「结构」里会被当成普通编辑
-  'block/7-ai': t('menu.group.ai'),
+  'block/5-more': t('menu.group.more'),
   // 块选区独有的那一组（取消块选择）：与删除分组分节，避免读成同一种动作
   'block/8-selection': t('menu.group.clearSelect'),
   'blockAi/1': t('menu.group.ai'),
@@ -30,13 +30,17 @@ const GROUP_TITLES: Record<string, string> = {
   'viewSel/3-delete': t('menu.group.delete'),
   'blockCopy/1': t('menu.group.copy'),
   'blockInsert/1': t('menu.group.insert'),
-  'blockNew/1': t('menu.group.newBlock'),
+  'blockInsert/2': t('menu.group.newBlock'),
   'blockImage/1': t('menu.group.imageSize'),
   'blockImage/2': t('menu.group.imageAlign'),
   'blockImage/3': t('menu.group.textInImage'),
   'embedPaste/1': t('menu.group.pasteAs'),
   'blockMove/1': t('menu.group.position'),
-  'blockRole/1': t('menu.group.identity'),
+  'blockProps/1': t('menu.group.tagsProps'),
+  'blockProps/2': t('menu.group.identity'),
+  'blockMore/2': t('menu.group.appearanceOfBlock'),
+  'blockMore/3': t('menu.group.viewNav'),
+  'blockMore/4': t('menu.cat.automation'),
   'blockKind/1': t('menu.group.blockKind'),
   'blockKind/2': t('menu.group.blockStyle'),
   'codeLang/1': t('menu.group.language'),
@@ -44,10 +48,13 @@ const GROUP_TITLES: Record<string, string> = {
   'slash/2-inline': t('menu.group.inlineAtom'),
   // 斜杠尾部的「我显式加入的手动自动化」组：与命令面板自动化组（palette/我的自动化）同一词
   'slash/3-automation': t('menu.cat.automation'),
+  'slash/9-plugin': t('menu.cat.plugin'),
   'sel/1-mark': t('menu.group.mark'),
   'sel/2-ref': t('menu.group.ref'),
   'sel/2-convert': t('menu.group.convert'),
   'pick/1': t('menu.group.pickPage'),
+  'doctree/1-recent': t('ui.doctree.recent'),
+  'doctree/2-all': t('ui.doctree.all'),
   'pick/2': t('menu.group.pickTag'),
   // 自动化运行选择器：命中集与「任意块」搜索是两组不同的结果来源
   'pick/1-match': t('menu.group.matched'),
@@ -92,5 +99,6 @@ export function groupTitle(g: string | undefined): string {
   if (!g) return ''
   // 命令面板的分组就是命令自己的 category，别把 `palette/` 前缀露给用户
   if (g.startsWith('palette/')) return g.slice('palette/'.length)
-  return GROUP_TITLES[g] ?? g
+  // 没配标题的分组只分节、不出标题：`pick/props` 这种内部名字永远不该给人看
+  return GROUP_TITLES[g] ?? (/^[a-zA-Z]+\/[\w-]+$/.test(g) ? '' : g)
 }

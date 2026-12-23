@@ -28,6 +28,7 @@ import {
   type OpenAction,
   type ClickMods,
 } from '../../core/index.ts'
+import { isShortVideoLink, parseVideoLink } from '../../core/infra/video-link.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Workspace } from '../../core/infra/workspace.ts'
 import { assetClickActionOf } from '../../view/asset-views.ts'
@@ -650,6 +651,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     } else if (run?.t === 'link') {
       add('atom/open-link', t('ui.atomMenu.openLink'), 'core.link/open', { atomId: run.id }, 'lucide:external-link')
       if (writable) {
+        // 链接就是链接；只有视频地址才多给这一条，由用户决定
+        if (parseVideoLink(run.url) !== null || isShortVideoLink(run.url)) {
+          add('atom/to-video', t('cmd.link.to-video'), 'core.link/to-video', { atomId: run.id }, 'lucide:video')
+        }
         rows.push({ id: ATOM_ROW_EDIT_LINK, label: t('ui.atomMenu.editLink'), icon: 'lucide:pencil' })
         if (deps.canFetchLinkTitle) {
           add('atom/fetch-title', t('ui.atomMenu.fetchLinkTitle'), 'core.link/fetch-title', { atomId: run.id }, 'lucide:file-text')

@@ -14,9 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { tempLibrary } from '../temp-library.ts'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
 import { mkBlock, ALIASES_PROP, type Block } from '../../src/core/model/model.ts'
@@ -30,7 +28,7 @@ import { META_KEYS } from '../../src/core/identity/library.ts'
 import { ftsSourceTexts } from '../../src/core/search/rows.ts'
 import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
 import type { Op } from '../../src/core/kb/types.ts'
-import { applyRowWrites, openLibraryDb, searchFts, type Db } from '../../src/kernel/library/sqlite.ts'
+import { applyRowWrites, searchFts, type Db } from '../../src/kernel/library/sqlite.ts'
 import { readMeta } from '../../src/kernel/library/meta.ts'
 import { compileMatch } from '../../src/core/search/query.ts'
 import { tokenizeText, type TokenizedText } from '../../src/core/search/tokenizer.ts'
@@ -39,17 +37,9 @@ import { rebuildSearch } from '../../src/app/search/rebuild.ts'
 
 const tokenize = (text: string): TokenizedText => tokenizeText(text, cut, pinyin as never)
 
-const dirs: string[] = []
 function db(): Db {
-  const d = mkdtempSync(join(tmpdir(), 'qua-fts-src-'))
-  dirs.push(d)
-  const r = openLibraryDb(join(d, 'qua.db'))
-  assert.equal(r.status, 'created')
-  return r.db!
+  return tempLibrary('qua-fts-src-').db
 }
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 /* ------------------------------------------------------------ 夹具 */
 

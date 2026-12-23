@@ -60,6 +60,7 @@ import {
   readCatalog,
   readCandidates,
   readDependentIds,
+  readMentionIds,
   readDoc,
   readDocWindow,
   readFtsMap,
@@ -1092,6 +1093,15 @@ export class KernelHost {
         if (typeof targetId !== 'string' || targetId === '') return { status: 'bad-args' }
         try {
           return { status: 'ok', dependents: readDependentIds(s, targetId) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'mentions': {
+        const targetId = args[0]
+        if (typeof targetId !== 'string' || targetId === '') return { status: 'bad-args' }
+        try {
+          return { status: 'ok', ids: readMentionIds(s, targetId) }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }

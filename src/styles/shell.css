@@ -157,6 +157,9 @@ input {
   --dock-left-w: var(--ui-dock-w-left);
   --dock-right-w: var(--ui-dock-w-right);
   --dock-center-min: var(--ui-center-min);
+  /* 侧槽窄条占的宽（没有窄条时为 0）：网格整体让出两侧，槽列自己的宽不变 */
+  --dock-rail-w: 0px;
+  padding-inline: var(--dock-rail-w);
   /* 窄缩放（页面 zoom 变小）时侧槽物理宽可能放不下固定尺寸的顶栏抬头；
      槽列与顶栏列共用同一份“不小于抬头物理需要”的宽，二者边界才不漂 */
   --dock-left-fit-min: var(--dock-left-min);
@@ -216,7 +219,7 @@ body {
   /* 顶栏永远贴满窗口：路由/助手让宽工作区时，右端固定工具组与窗控安全区照样稳 */
   min-inline-size: calc(100vw * var(--qua-page-zoom, 1));
   grid-template-columns:
-    minmax(var(--topbar-left-min), calc(var(--dock-left-w) * var(--qua-page-zoom, 1)))
+    minmax(var(--topbar-left-min), calc((var(--dock-left-w) + var(--dock-rail-w)) * var(--qua-page-zoom, 1)))
     minmax(0, 1fr)
     var(--topbar-right-min);
   height: var(--ui-topbar-h);
@@ -299,6 +302,7 @@ body[data-topbar-drop-active='1'] .topbar-left-tools {
   min-width: 0;
   pointer-events: none;
 }
+.split-head .pin-gap,
 .center-head .pin-gap {
   flex: 0 0 0;
 }
@@ -585,12 +589,38 @@ body[data-dock-right='closed'] #app {
   --dock-right-min: 0px;
   --dock-right-w: 0px;
 }
-/* 压缩区间：两侧已在下限，中心槽不再保底；侧槽也锁在下限（不回弹到默认宽） */
+/* 窄窗沿用槽开关，普通侧槽叠在中心列上，助手保留独占布局。 */
 @media (max-width: 839px) {
   #app {
     --dock-center-min: 0px;
     --dock-left-w: var(--ui-dock-min);
     --dock-right-w: var(--ui-dock-min);
+  }
+  body:not([data-assistant='dock'], [data-assistant='tab']) {
+    #app {
+      grid-template-columns: 0 minmax(0, 1fr) 0;
+    }
+    #app > .dock {
+      grid-area: 1 / 2;
+    }
+    #app > .dock:not(#dock-center) {
+      z-index: var(--ui-z-sticky-head);
+      margin-block-start: calc(var(--ui-topbar-inset) + var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
+      padding-top: 0;
+      box-shadow: var(--ui-shadow-mid);
+      max-inline-size: 100%;
+    }
+    #dock-left {
+      justify-self: start;
+      inline-size: var(--ui-dock-w-left);
+    }
+    #dock-right {
+      justify-self: end;
+      inline-size: var(--ui-dock-w-right);
+    }
+    &:not([data-dock-left='closed'], [data-dock-right='closed']) #app > .dock:not(#dock-center) {
+      max-inline-size: 50%;
+    }
   }
 }
 body[data-dock-left='closed'] #dock-left,

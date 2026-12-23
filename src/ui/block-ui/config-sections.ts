@@ -27,7 +27,6 @@ import {
   removeAlias,
   removeList,
   reorderAliases,
-  whereOf,
   writeRename,
   type Block,
   type ClickMods,
@@ -52,6 +51,8 @@ export interface ConfigSectionsCtx {
   write: (mutate: () => void) => void
   /** 冲突/拒绝的提示（缺省时静默，不抛） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  /** 起的名字已经归别人 */
+  nameTaken?: (name: string, holder: Block) => void
   /** 短 id（悬空归属的显示） */
   shortId: (id: string) => string
 
@@ -172,7 +173,7 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
       const state = ctx.kb.aliasState(next)
       if (state.kind === 'owned' && state.id !== b.id) {
         const holder = state.loaded ? ctx.kb.get(state.id) : undefined
-        if (holder) toast(t('ui.toast.nameTaken', { name: next, where: whereOf(holder) }), 'warn')
+        if (holder) ctx.nameTaken?.(next, holder)
         else toast(t('ui.toast.aliasUnloaded'), 'warn')
         input.value = name
         return
@@ -262,7 +263,7 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
     const state = ctx.kb.aliasState(name)
     if (state.kind === 'owned' && state.id !== b.id) {
       const holder = state.loaded ? ctx.kb.get(state.id) : undefined
-      if (holder) toast(t('ui.toast.nameTaken', { name, where: whereOf(holder) }), 'warn')
+      if (holder) ctx.nameTaken?.(name, holder)
       else toast(t('ui.toast.aliasUnloaded'), 'warn')
       return
     }

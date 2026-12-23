@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from '../src/core/sync/sync-phase.ts'
 
 const base: SyncFacts = {
-  hasS3Config: true,
-  s3Complete: true,
+  hasTarget: true,
+  targetComplete: true,
   hasKeyState: true,
   unlocked: true,
 }
@@ -23,18 +23,18 @@ test('ready：一切就绪', () => {
   assert.equal(r.hint, null)
 })
 
-test('no-s3：还没配 S3 ⇒ 先填「存到哪」', () => {
-  const r = syncPhaseOf({ ...base, hasS3Config: false, s3Complete: false })
-  assert.equal(r.phase, 'no-s3')
+test('no-target：还没选存到哪 ⇒ 先填「存到哪」', () => {
+  const r = syncPhaseOf({ ...base, hasTarget: false, targetComplete: false })
+  assert.equal(r.phase, 'no-target')
   assert.equal(r.canSync, false)
-  assert.equal(r.hint, 'ui.sync.hint.noS3')
+  assert.equal(r.hint, 'ui.sync.hint.noTarget')
 })
 
-test('s3-incomplete：配了但不全（字段缺 / 密钥不在本机）', () => {
-  const r = syncPhaseOf({ ...base, s3Complete: false })
-  assert.equal(r.phase, 's3-incomplete')
+test('incomplete：配了但不全（字段缺 / 密钥不在本机）', () => {
+  const r = syncPhaseOf({ ...base, targetComplete: false })
+  assert.equal(r.phase, 'incomplete')
   assert.equal(r.canSync, false)
-  assert.equal(r.hint, 'ui.sync.hint.s3Incomplete')
+  assert.equal(r.hint, 'ui.sync.hint.incomplete')
 })
 
 test('no-key：S3 配好了但还没生成钥匙', () => {
@@ -51,14 +51,14 @@ test('locked：有钥匙但本机没解锁（换机器 / 钥匙串被清）', ()
 
 /* ------------------------------------------------------------ 顺序（真正的判据） */
 
-test('顺序：没配 S3 时，即使也没钥匙，先说「填 S3」', () => {
-  const r = syncPhaseOf({ hasS3Config: false, s3Complete: false, hasKeyState: false, unlocked: false })
-  assert.equal(r.phase, 'no-s3', '第一步该说的事，不是第四步的')
+test('顺序：没选存到哪 时，即使也没钥匙，先说「填 S3」', () => {
+  const r = syncPhaseOf({ hasTarget: false, targetComplete: false, hasKeyState: false, unlocked: false })
+  assert.equal(r.phase, 'no-target', '第一步该说的事，不是第四步的')
 })
 
 test('顺序：S3 不全时，即使也没钥匙，先说「补全 S3」', () => {
-  const r = syncPhaseOf({ hasS3Config: true, s3Complete: false, hasKeyState: false, unlocked: false })
-  assert.equal(r.phase, 's3-incomplete', '钥匙晚于桶配置 —— 否则用户填完钥匙才发现桶填错了')
+  const r = syncPhaseOf({ hasTarget: true, targetComplete: false, hasKeyState: false, unlocked: false })
+  assert.equal(r.phase, 'incomplete', '钥匙晚于桶配置 —— 否则用户填完钥匙才发现桶填错了')
 })
 
 /* ------------------------------------------------------------ 一轮走哪条路 */

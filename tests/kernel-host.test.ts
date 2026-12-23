@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createKernelClient } from '../src/app/kernel-client.ts'
 import { KernelHost } from '../src/kernel/host.ts'
 import { openSession, saveContent } from '../src/kernel/library/session.ts'
 import { libraryId } from '../src/core/identity/library.ts'
@@ -141,4 +142,20 @@ test('宿主契约：整份替换把内容、模型与派生索引一起换掉',
   const roots = await ask('win-b', { op: 'call', method: 'roots', args: [] })
   assert.deepEqual(roots.result.ids, [next.id])
   assert.ok(events.b!.some((e) => e.event === 'invalidate' && e.body.topics.includes('derived')))
+})
+
+test('面侧客户端对真宿主：整份替换与整库备份都办得成（不只是单边测过）', async (t) => {
+  const { host } = await fixture(t)
+  let deliver: (m: unknown) => void = () => {}
+  const client = createKernelClient({
+    post: (m) => void host.handleRequest('win-a', m as never).then((r) => deliver(r)),
+    onMessage: (cb) => (deliver = cb),
+    close: () => {},
+  })
+  const next = mkBlock('fresh')
+  const replaced = await client.replaceWorkspace({ version: WORKSPACE_VERSION, blocks: [next], activeId: next.id, savedAt: 2 })
+  assert.equal(replaced?.status, 'ok')
+  const backup = await client.backupLibrary('before-reset')
+  assert.equal(backup?.status, 'ok')
+  assert.match(String(backup?.path), /before-reset/)
 })

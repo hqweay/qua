@@ -11,6 +11,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { DOC_TREE_BLOCK_ID, docTreeEntriesOf } from '../src/core/doctree/doc-tree.ts'
+import { writeDocTreeInTx } from '../src/core/doctree/write.ts'
+import { mkPageBlock } from '../src/core/identity/pages.ts'
 import { canWriteText } from '../src/core/model/types.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { plainText } from '../src/core/model/runs.ts'
@@ -721,6 +724,39 @@ test('真并发：两台各加一个标签，交换后两边都是三个（不�
   assert.deepEqual(tagsA, ['tag-a', 'tag-b', 'tag1'], 'A 上三个标签都在')
   assert.deepEqual(tagsB, ['tag-a', 'tag-b', 'tag1'], 'B 上三个标签都在')
   assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两台必须收敛到同一份')
+})
+
+test('资料库：两端离线向同一笔记本各收一页，交换增量后两端保留所有入口与原页', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed() })
+  const book = mkPageBlock('读书笔记')
+  a.kb.tx(tx => {
+    tx.insert(book, null, 0)
+    writeDocTreeInTx(a.kb, tx, () => [{ id: 'book', parent: '', ref: book.id, ord: 'a0' }])
+  })
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await b.engine.pull()
+  const add = (d: typeof a, name: string) => {
+    const page = mkPageBlock(name)
+    d.kb.tx(tx => {
+      tx.insert(page, null, 0)
+      writeDocTreeInTx(d.kb, tx, entries => [...entries, { id: page.id, parent: 'book', ref: page.id, ord: 'a0' }])
+    })
+    return page.id
+  }
+  const left = add(a, '上册')
+  const right = add(b, '下册')
+  for (const d of [a, b]) await pushAll(d.engine, d.store, () => d.clock.tick())
+  for (const d of [a, b]) {
+    await d.engine.pull()
+    const entries = docTreeEntriesOf(d.kb.get(DOC_TREE_BLOCK_ID))
+    assert.equal(entries.length, 3)
+    assert.deepEqual(entries.filter(e => e.parent === 'book').map(e => e.ref).sort(), [left, right].sort())
+    for (const e of entries) assert.ok(d.kb.get(e.ref))
+  }
+  assert.equal(forestFingerprint(a.store.blocks), forestFingerprint(b.store.blocks))
 })
 
 test('幂等：重复拉同一批包，状态不变', async () => {

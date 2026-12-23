@@ -59,6 +59,7 @@ export interface LibraryReadBridge {
   /** FTS 映射按块查（增量索引用） */
   ftsMap?(ids: readonly string[]): Promise<unknown>
   dependents?(targetId: string): Promise<unknown>
+  mentions?(targetId: string): Promise<unknown>
   roots?(): Promise<unknown>
   relations?(ids: readonly string[]): Promise<unknown>
   /** 派生位置行按块批查（结构写的增量维护用） */
@@ -94,6 +95,8 @@ export interface LibraryClient {
   ftsMap(ids: readonly string[]): Promise<LibraryReadResult<{ block_id: string; source: string | null; fts_rowid: number }[]>>
   /** 依赖方查询（全库口径）：改名/清除的 FTS 重铺用 */
   dependents(targetId: string): Promise<LibraryReadResult<{ content: string[]; tag: string[]; prop: string[] }>>
+  /** 哪些活块里写着这个 id（合并页面时改指针用；含藏在查询条件、自动化里的）；缺席 ＝ 整库都在内存里 */
+  mentions?(targetId: string): Promise<LibraryReadResult<string[]>>
   /** 顶层根 id 清单（派生表流式重建的装载单位） */
   roots(): Promise<LibraryReadResult<string[]>>
   /** 入向关系按目标批查（引用角标的全库计数）；`ready:false` ＝ 派生表还没重建，调用方走工作集口径 */
@@ -396,6 +399,22 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
         return clientError('library/roots', 'bad reply shape')
       }
       return { status: 'ok', value: ids }
+    },
+
+    async mentions(targetId) {
+      if (!bridge.mentions) return clientError('library/mentions', 'bridge has no mentions read')
+      let raw: unknown
+      try {
+        raw = await bridge.mentions(targetId)
+      } catch (e) {
+        return clientError('library/mentions', e instanceof Error ? e.message : String(e))
+      }
+      const r = replyStatus(raw)
+      if (r.status === 'no-library') return { status: 'no-library' }
+      if (r.status !== 'ok') return clientError('library/mentions', String(r.error ?? r.status))
+      const ids = (r as { ids?: unknown }).ids
+      if (!isArrayOf(ids, (x) => typeof x === 'string')) return clientError('library/mentions', 'bad reply shape')
+      return { status: 'ok', value: ids as string[] }
     },
 
     async dependents(targetId) {

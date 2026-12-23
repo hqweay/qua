@@ -39,7 +39,7 @@ try {
   })
   await s.page.waitForTimeout(300)
   check((await titles(s.page)).includes('重启页'), `前置：${await titles(s.page)}`)
-  await s.page.keyboard.press('Control+w')
+  await s.page.keyboard.press('ControlOrMeta+w')
   await s.page.waitForTimeout(800)
   check(!(await titles(s.page)).includes('重启页'), `Ctrl+W 应关掉：${await titles(s.page)}`)
   check(s.errors.length === 0, s.errors.join(' | '))
@@ -47,7 +47,7 @@ try {
 
   s = await open()
   check(await s.page.evaluate(() => !document.querySelector('#tab-rail').hidden), '重启后仍是竖排')
-  await s.page.keyboard.press('Control+Shift+T')
+  await s.page.keyboard.press('ControlOrMeta+Shift+T')
   await s.page.waitForTimeout(800)
   check((await titles(s.page)).includes('重启页'), `重启后 Ctrl+Shift+T 应恢复：${await titles(s.page)}`)
   check(s.errors.length === 0, s.errors.join(' | '))

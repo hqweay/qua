@@ -1,20 +1,10 @@
 /**
- * 用户主题 JS 的**静态校验**（纯函数，零 DOM）。
+ * 插件脚本的**词法扫描**（纯函数，零 DOM）：只回答「括号是否自包含」与「有没有 import」。
  *
- * 沙箱把用户脚本放进一个带影子参数的函数里运行；因此有两件事必须在宿主先检查：
- *   1. **括号配平**：脚本必须自己是完整的语句序列。若它带一个多余的 `}`，解析器会
- *      提前结束我们的包装函数、让剩下的代码落进外层作用域 —— 影子参数就失效了。
- *      这里用一个小词法扫描器（字符串/注释/模板/正则）确认括号不会逃出函数体。
- *   2. **禁止 `import` 关键字**：主题只提供 postMessage 受控 API，不提供动态模块装载
- *      （动态 import 会绕开词法影子、在模块作用域里接触全局对象）。
- *
- * 真正的权限边界是浏览器沙箱 Worker ＋ 无 `unsafe-eval` 的 CSP；这里挡的是语法级逃逸
- * 与明显不需要的能力，错误码由 UI 就地翻译。
+ * 脚本会被拼进一个把全局名都影子掉的函数里：多一个 `}` 就能提前结束那个函数、让后面的代码
+ * 落进外层作用域；动态 `import` 会绕开影子。真正的边界是隔离 Worker ＋ 没有 `unsafe-eval` 的
+ * CSP，这里挡的是语法级逃逸。
  */
-import type { ThemeIssue } from './issues.ts'
-
-export const THEME_JS_MAX = 100_000
-
 type Prev = 'start' | 'op' | 'value' | 'keyword' | 'dot'
 
 /**
@@ -240,15 +230,4 @@ export function scanJsSource(source: string): JsScanResult {
     }
   }
   return { balanced: stack.length === 0, hasImport }
-}
-
-/** 用户 JS 的校验问题（空数组 ＝ 可以保存/运行） */
-export function themeJsIssues(js: string): ThemeIssue[] {
-  const issues: ThemeIssue[] = []
-  if (js.length > THEME_JS_MAX) issues.push({ code: 'js-too-long', detail: String(js.length) })
-  if (js.includes('\u0000')) issues.push({ code: 'js-nul' })
-  const scan = scanJsSource(js)
-  if (!scan.balanced) issues.push({ code: 'js-unbalanced' })
-  if (scan.hasImport) issues.push({ code: 'js-import' })
-  return issues
 }

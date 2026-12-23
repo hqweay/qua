@@ -29,8 +29,9 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
+import { compareHlc, type CellValue } from './cells.ts'
 import { mergeCtx } from './pack.ts'
-import type { PackCtx } from './merge.ts'
+import { saw, type PackCtx } from './merge.ts'
 
 /** 一个快照对「哪些包可以删」的覆盖范围 */
 export interface SnapshotCoverage {
@@ -64,6 +65,35 @@ export function mergeCoverage(snapshots: readonly SnapshotCoverage[]): PackCtx {
   let out: PackCtx = {}
   for (const s of snapshots) out = mergeCtx(out, s.cur)
   return out
+}
+
+/**
+ * **快照里的格对上本地已有的同一格**：先按「谁见过谁」去掉一边（就地改两个数组）。
+ *
+ * 快照只有一个总的 `cur`，它的格各自来自哪一包、那一包当时看到了什么，都不在快照里。
+ * 照普通的包去判会得到「互不知情」，每一格都多出一条假冲突。能推出来的是：
+ *   · 本地这一版 ≤ `cur` ⇒ 拍快照的人已经看过它、做过取舍 ⇒ 听快照的；
+ *   · 快照这一版 ≤ `seen`（我见过那一包）⇒ 本地已经是取舍后的结果 ⇒ 听本地的
+ *     （除非快照的更新：那是以前漏掉的，正好补上）；
+ *   · 都不是 ⇒ 真的各写各的，留给正常的合并去报冲突。
+ */
+export function settleWithSnapshot(local: CellValue[], incoming: CellValue[], cur: PackCtx, seen: PackCtx): void {
+  const mine = new Map(local.map((x) => [x.key, x]))
+  const dropLocal = new Set<CellValue>()
+  const keep = incoming.filter((theirs) => {
+    const own = mine.get(theirs.key)
+    if (own === undefined || own.v.hlc.dev === '') return true
+    if (saw(own, cur)) {
+      dropLocal.add(own)
+      return true
+    }
+    if (!saw(theirs, seen)) return true
+    if (compareHlc(theirs.v.hlc, own.v.hlc) <= 0) return false
+    dropLocal.add(own)
+    return true
+  })
+  incoming.splice(0, incoming.length, ...keep)
+  if (dropLocal.size > 0) local.splice(0, local.length, ...local.filter((x) => !dropLocal.has(x)))
 }
 
 /* ------------------------------------------------------------ 分片 GC */

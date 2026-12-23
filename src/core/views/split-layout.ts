@@ -46,8 +46,34 @@ export function paneIds(node: SplitNode): PaneId[] {
 
 const count = (node: SplitNode): number => (node.kind === 'pane' ? 1 : count(node.a) + count(node.b))
 const has = (node: SplitNode, id: PaneId): boolean => paneIds(node).includes(id)
-const mapPanes = (node: SplitNode, f: (id: PaneId) => SplitNode): SplitNode =>
+export const mapPanes = (node: SplitNode, f: (id: PaneId) => SplitNode): SplitNode =>
   node.kind === 'pane' ? f(node.id) : { ...node, a: mapPanes(node.a, f), b: mapPanes(node.b, f) }
+
+// 落盘的主屏仍由启动页决定。副屏只记块 id，不能保存进程内的页签或面板编号。
+export function normalizeSplitLayouts(value: unknown): Record<string, SplitNode> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const entries: [string, SplitNode][] = []
+  for (const [library, raw] of Object.entries(value)) {
+    const ids = new Set<string>()
+    const read = (v: unknown, depth: number): SplitNode | null => {
+      if (!v || typeof v !== 'object' || depth >= SPLIT_PANES_MAX) return null
+      const n = v as Partial<SplitNode>
+      if (n.kind === 'pane') {
+        if (typeof n.id !== 'string' || !n.id || ids.has(n.id)) return null
+        ids.add(n.id)
+        return pane(n.id)
+      }
+      if (n.kind !== 'split' || (n.dir !== 'row' && n.dir !== 'col') || !Number.isFinite(n.ratio)) return null
+      const a = read(n.a, depth + 1)
+      const b = read(n.b, depth + 1)
+      if (!a || !b) return null
+      return setRatio({ kind: 'split', dir: n.dir, ratio: 0.5, a, b }, '', n.ratio!)
+    }
+    const root = read(raw, 0)
+    if (root?.kind === 'split' && ids.has(MAIN_PANE) && ids.size <= SPLIT_PANES_MAX) entries.push([library, root])
+  }
+  return Object.fromEntries(entries)
+}
 
 /** 同方向连着切的那几刀平分：三列就是各三分之一，不是 1/2、1/4、1/4 */
 export function equalize(node: SplitNode): SplitNode {

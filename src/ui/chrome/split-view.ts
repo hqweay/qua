@@ -15,11 +15,13 @@ import {
   type SplitDrop,
   type SplitNode,
 } from '../../core/views/split-layout.ts'
+import type { Block, FindBlock } from '../../core/index.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { createCrumbBar, type ChromeHandlers, type CrumbBar } from './chrome.ts'
 
 export interface SplitPaneInfo {
+  /** 只给读屏：抬头里不画标题，正文第一行就是它 */
   title: string
-  icon: string
   canBack: boolean
   canForward: boolean
 }
@@ -37,6 +39,8 @@ export interface SplitViewDeps {
   close: (pane: PaneId) => void
   history: (pane: PaneId, dir: 'back' | 'forward') => void
   menu: (pane: PaneId, trigger: HTMLElement) => void
+  /** 抬头路径的点击落点（与主屏第二行同一份） */
+  crumbs: ChromeHandlers
   /** 从抬头拖起这一屏：返回它的页签 id 并登记成「正在拖」 */
   dragStart: (pane: PaneId, e: DragEvent) => void
   dragEnd: () => void
@@ -44,8 +48,7 @@ export interface SplitViewDeps {
 
 interface PaneEls {
   root: HTMLElement
-  icon: HTMLElement
-  title: HTMLElement
+  crumbs: CrumbBar
   back: HTMLButtonElement
   forward: HTMLButtonElement
   scroller: HTMLElement
@@ -88,6 +91,19 @@ export class SplitView {
     return this.ensurePane(id).scroller
   }
 
+  /** 把抬头右侧那排接进这一屏（排在它自己的前进后退之前） */
+  takeTools(id: PaneId, tools: readonly HTMLElement[]): void {
+    const els = this.panes.get(id)
+    if (!els || tools.every((el) => el.parentElement === els.back.parentElement)) return
+    els.back.before(...tools)
+    for (const pane of this.panes.values()) pane.crumbs.relayout()
+  }
+
+  /** 这一屏光标所在块的祖先路径；没有祖先时抬头左侧留空 */
+  setCrumbs(id: PaneId, ancestors: readonly Block[], find: FindBlock, current: Block | null): void {
+    this.panes.get(id)?.crumbs.render(ancestors, find, current)
+  }
+
   render(root: SplitNode, focused: PaneId, info: (id: PaneId) => SplitPaneInfo | null): void {
     this.root = root
     const ids = paneIds(root)
@@ -106,8 +122,6 @@ export class SplitView {
       else delete el.dataset.focused
       const data = els ? info(rect.id) : null
       if (!els || !data) continue
-      if (els.title.textContent !== data.title) els.title.textContent = data.title
-      if (els.icon.dataset.icon !== data.icon) renderIcon(els.icon, data.icon, 'file')
       els.root.setAttribute('aria-label', data.title)
       els.back.hidden = !data.canBack && !data.canForward
       els.forward.hidden = els.back.hidden
@@ -137,11 +151,10 @@ export class SplitView {
     const head = document.createElement('header')
     head.className = 'split-head'
     head.draggable = true
-    const icon = document.createElement('span')
-    icon.className = 'split-head-icon'
-    icon.setAttribute('aria-hidden', 'true')
-    const title = document.createElement('span')
-    title.className = 'split-head-title ui-ellipsis'
+    const trail = document.createElement('div')
+    trail.className = 'split-crumbs'
+    trail.hidden = true
+    const crumbs = createCrumbBar(trail, this.deps.crumbs)
     const button = (name: string, tip: string, run: (el: HTMLButtonElement) => void): HTMLButtonElement => {
       const el = document.createElement('button')
       el.type = 'button'
@@ -156,7 +169,7 @@ export class SplitView {
     const forward = button('chevron-right', t('cmd.history.forward'), () => this.deps.history(id, 'forward'))
     const more = button('ellipsis', t('ui.split.menu'), (el) => this.deps.menu(id, el))
     const close = button('x', t('ui.split.close'), () => this.deps.close(id))
-    head.append(icon, title, back, forward, more, close)
+    head.append(trail, back, forward, more, close)
     head.addEventListener('dragstart', (e) => {
       if (e.target instanceof Element && e.target.closest('button')) {
         e.preventDefault()
@@ -177,7 +190,8 @@ export class SplitView {
     root.append(head, scroller)
     this.deps.stage.insertBefore(root, this.zone)
     this.claim(id, root)
-    const els = { root, icon, title, back, forward, scroller }
+    new ResizeObserver(() => crumbs.relayout()).observe(head)
+    const els = { root, crumbs, back, forward, scroller }
     this.panes.set(id, els)
     return els
   }

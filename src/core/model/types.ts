@@ -20,6 +20,7 @@ import {
   CALLOUT_PROP,
   DEFAULT_BLOCK_TYPE,
   MATH_TEXT_PROP,
+  VIDEO_PROP,
   REF_PROP,
   assetSourceOf,
   blockTypeOf,
@@ -33,6 +34,7 @@ import {
   type Block,
 } from './model.ts'
 import { plainLen, type Run } from './runs.ts'
+import { parseVideoLink } from '../infra/video-link.ts'
 
 /**
  * 一个类型的**声明**：纯数据、可序列化、无函数。
@@ -128,6 +130,25 @@ export const ASSET_TYPE = 'core/asset'
  */
 export const MATH_TYPE = 'core/math'
 
+/**
+ * **视频块**的类型 id：行是标题，身体是 B 站／YouTube 的播放器（地址在 `_video`）。
+ * 正文里的视频链接不会自己变成它，要用户说了才变。
+ */
+export const VIDEO_TYPE = 'core/video'
+
+export function isVideoBlock(b: Block): boolean {
+  return blockTypeOf(b) === VIDEO_TYPE
+}
+
+/** 这一行除了一条视频链接什么都没有 ⇒ 可以整行变成视频块 */
+export function loneVideoLinkOf(b: Block): { url: string; text: string } | null {
+  if (isVideoBlock(b) || !canConvertBlockType(b) || assetSourceOf(b) !== null || blockTypeOf(b) === CODE_TYPE || isMathBlock(b)) return null
+  const runs = b.content.filter((r) => r.t !== 'text' || r.v.trim() !== '')
+  const only = runs.length === 1 ? runs[0]! : null
+  if (only === null || only.t !== 'link' || parseVideoLink(only.url) === null) return null
+  return { url: only.url, text: only.v }
+}
+
 /** 这一块是不是数学块（只认骨架；是不是数学内容由 content 的 run 决定） */
 export function isMathBlock(b: Block): boolean {
   return blockTypeOf(b) === MATH_TYPE
@@ -202,6 +223,8 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
    * 行内 `$x$` 仍是 `MathRun`；块级公式不再住 content（`mathContentHasDisplay` 拦旧形状）。
    */
   [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable', untitledKey: 'ui.math.untitled' },
+  /** **视频块**：行是标题，身体是播放器；子块是笔记和总结 */
+  [VIDEO_TYPE]: { id: VIDEO_TYPE, children: 'content', text: 'editable', untitledKey: 'ui.video.untitled' },
 }
 
 /**
@@ -320,6 +343,7 @@ export function setBlockType(b: Block, typeId: string): boolean {
   if (typeId !== CODE_TYPE) delete props._lang
   // 代码文档只对代码骨架有意义；换回普通骨架后它就成了看不见的旧解释
   if (typeId !== CODE_TYPE) delete props._code
+  if (typeId !== VIDEO_TYPE) delete props[VIDEO_PROP]
   // 行样式只对正文骨架有意义（引文/代码/图片的抬头不是「兄弟里的一行」）
   if (typeId !== DEFAULT_BLOCK_TYPE) {
     delete props._style

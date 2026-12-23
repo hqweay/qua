@@ -9,8 +9,9 @@
  * 走真 SQLite：断言的是「候选序列」，不是「用了哪条 SQL」——序列相同才叫降级。
  * 另外钉住写路径的地址约定：子串行与正文行**同一个 rowid**（块 → rowid 只有一张映射）。
  */
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { tempLibrary } from './temp-library.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,17 +21,9 @@ import { readCandidatePage } from '../src/kernel/library/reads.ts'
 import { candidatePageSql, gramQueryOf, type CandidatePlan } from '../src/core/storage/library-reads.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 
-const dirs: string[] = []
 function db(): Db {
-  const d = mkdtempSync(join(tmpdir(), 'qua-gram-'))
-  dirs.push(d)
-  const r = openLibraryDb(join(d, 'qua.db'))
-  assert.equal(r.status, 'created')
-  return r.db!
+  return tempLibrary('qua-gram-').db
 }
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 const blockRow = (id: string, parent: string | null, ord: string | null, text: string): RowWrite => ({
   table: 'Block',
@@ -185,7 +178,6 @@ test('写路径：正文行与子串行同一个 rowid，删正文行时两行�
 
 test('迁移 v15：老库只加表，索引状态打回 pending（子串行还没有）', () => {
   const dir = mkdtempSync(join(tmpdir(), 'qua-gram-mig-'))
-  dirs.push(dir)
   const file = join(dir, 'qua.db')
   // 先建一个 v14 形状的库（旧目标版本），再按当前版本打开 ⇒ 走迁移
   const old = openLibraryDb(file, { target: 14 })
@@ -199,6 +191,10 @@ test('迁移 v15：老库只加表，索引状态打回 pending（子串行还�
   const next = openLibraryDb(file)
   assert.equal(next.status, 'migrated')
   const d = next.db!
+  after(() => {
+    d.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
   assert.equal(readMeta(d, META_KEYS.ftsState), 'pending', '索引要重建（子串行还不存在）')
   assert.equal((d.prepare('select count(*) as n from BlockGram').get() as { n: number }).n, 0)
   assert.equal((d.prepare('select count(*) as n from BlockFTSMap').get() as { n: number }).n, 0, '旧映射整表作废')

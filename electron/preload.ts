@@ -91,11 +91,30 @@ const qua = {
   updatesSetAuto: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/set-auto', enabled),
   /** 老板键（设置·快捷键）：尺寸与校验归主进程，注册失败会如实回 `{ok:false}` */
   bossKeySet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:boss-key/set', key),
-  /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO；manifest/CSS/JS 校验在渲染层 core */
-  themePluginsList: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/list'),
-  themePluginsInstall: (input: unknown): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/install', input),
-  themePluginsRemove: (sourceKey: string): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/remove', sourceKey),
-  themePluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/reveal'),
+  /** 便签小窗：换呼出键／从应用里打开／收下一张写好的便签并回执存没存成 */
+  quickNoteSetKey: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:quick-note/set-key', key),
+  quickNoteOpen: (): void => ipcRenderer.send('qua:quick-note/open'),
+  quickNoteTheme: (theme: unknown): void => ipcRenderer.send('qua:quick-note/theme', theme),
+  onQuickNote: (cb: (note: { text: string; target: string }) => Promise<boolean>): void => {
+    ipcRenderer.on('qua:quick-note/add', (_e, raw: unknown) => {
+      const note = raw as { id?: unknown; text?: unknown; target?: unknown } | null
+      if (!note || typeof note.id !== 'number' || typeof note.text !== 'string') return
+      const id = note.id
+      void cb({ text: note.text, target: String(note.target) }).then(
+        (ok) => ipcRenderer.send('qua:quick-note/ack', id, ok),
+        () => ipcRenderer.send('qua:quick-note/ack', id, false),
+      )
+    })
+  },
+  /** 插件：包文件、各自的数据、代发网络请求（权限在渲染层判，网址名单在主进程判） */
+  pluginsList: (): Promise<unknown> => ipcRenderer.invoke('qua:plugins/list'),
+  pluginsInstall: (files: unknown, replace: boolean, dev: boolean): Promise<unknown> => ipcRenderer.invoke('qua:plugins/install', files, replace, dev),
+  onPluginsChanged: (cb: () => void): void => void ipcRenderer.on('qua:plugins/changed', () => cb()),
+  pluginsRemove: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:plugins/remove', key),
+  pluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:plugins/reveal'),
+  pluginsDataGet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:plugins/data-get', key),
+  pluginsDataSet: (key: string, name: string, value: unknown): Promise<unknown> => ipcRenderer.invoke('qua:plugins/data-set', key, name, value),
+  pluginsFetch: (key: string, url: string, init: unknown): Promise<unknown> => ipcRenderer.invoke('qua:plugins/fetch', key, url, init),
   /** 后台常驻（设置·界面）：设备偏好经主进程建/收系统托盘，回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:background/set', enabled),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {
@@ -153,6 +172,12 @@ const qua = {
   diagError: (where: string, family: string): void => ipcRenderer.send('qua:diag/error', where, family),
 
   /** 取网页标题（显式动作）：渲染层只给 http(s) 地址，主进程读正文解析 title */
+  /** 网站视频：真地址、标题、封面；登录只在播放容器自己的会话里 */
+  videoInfo: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:video/info', url),
+  videoLoggedIn: (site: string): Promise<unknown> => ipcRenderer.invoke('qua:video/logged-in', site),
+  videoLogin: (site: string): Promise<unknown> => ipcRenderer.invoke('qua:video/login', site),
+  videoLogout: (site: string): Promise<unknown> => ipcRenderer.invoke('qua:video/logout', site),
+  archiveLink: (url: string) => ipcRenderer.invoke('qua:link/archive', url),
   fetchLinkTitle: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-title', url),
   fetchLinkFavicon: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-favicon', url),
   /** macOS 浏览器私有带标题链接格式（macOS Edge 的 titled-hyperlink / link-preview） */
@@ -214,6 +239,8 @@ const qua = {
   ftsMap: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/fts-map', ids),
   /** 依赖方查询（正文引用/标签成员/属性值三路分类） */
   dependents: (targetId: string): Promise<unknown> => ipcRenderer.invoke('qua:library/dependents', targetId),
+  /** 哪些活块里写着这个 id（合并页面时改指针用） */
+  mentions: (targetId: string): Promise<unknown> => ipcRenderer.invoke('qua:library/mentions', targetId),
   /** 顶层根清单（派生表流式重建用） */
   roots: (): Promise<unknown> => ipcRenderer.invoke('qua:library/roots'),
   /** 入向关系按目标批查（引用角标的全库计数；派生表未 ready 时 rows 空＋ready:false） */
@@ -412,11 +439,15 @@ const qua = {
   syncMarkJoinPending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/mark-join-pending'),
   syncClearJoinPending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/clear-join-pending'),
   syncExportKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/export-key'),
-  /** 这个库的 S3 配置：非密钥值 ＋ 密钥有没有（密钥本身不出主进程） */
-  syncS3Get: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/s3-get'),
-  /** 保存这个库的 S3 配置（密钥进钥匙串，非密钥进库设置） */
-  syncS3Set: (values: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/s3-set', values),
-  /** 测这个库的 S3 配置（用已保存的那一份发一次列表探针，不落任何东西） */
+  /** 同步存到哪：在用哪种、每种填过什么、哪几种有密钥（密钥本身不出主进程） */
+  syncTargetGet: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/target-get'),
+  /** 保存一种存储并改用它（密钥进钥匙串，非密钥进库设置） */
+  syncTargetSet: (kind: string, values: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/target-set', kind, values),
+  /** 自动同步的开关 */
+  syncAutoSet: (on: boolean): Promise<unknown> => ipcRenderer.invoke('qua:sync/auto-set', on),
+  /** 选同步文件夹（系统对话框） */
+  syncPickFolder: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/pick-folder'),
+  /** 试一下在用的存储，顺带看里面有没有已存在的库 */
   syncTestConnector: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/test-connector'),
 
   /** 跑一轮资产同步（主进程持有字节与存储；referenced 由渲染层从格算） */

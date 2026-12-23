@@ -10,25 +10,15 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { openLibraryDb, applyRowWrites, type Db, type RowWrite } from '../src/kernel/library/sqlite.ts'
+import { tempLibrary } from './temp-library.ts'
+import { applyRowWrites, type Db, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readCandidatePage } from '../src/kernel/library/reads.ts'
 import { candidatePageSql, candidatePlanSql, type CandidatePlan } from '../src/core/storage/library-reads.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 
-const dirs: string[] = []
 function db(): Db {
-  const d = mkdtempSync(join(tmpdir(), 'qua-route-'))
-  dirs.push(d)
-  const r = openLibraryDb(join(d, 'qua.db'))
-  assert.equal(r.status, 'created')
-  return r.db!
+  return tempLibrary('qua-route-').db
 }
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 const block = (id: string, parent: string | null, ord: string | null): RowWrite => ({
   table: 'Block',

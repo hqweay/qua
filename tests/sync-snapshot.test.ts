@@ -1187,3 +1187,145 @@ test('deleteSnapshot：只删 manifest，分片与其它快照不受影响', asy
   // 名字不是 manifest ⇒ 拒绝（调用方的名字来自列表，走到这里就是 bug）
   await assert.rejects(() => a.engine.deleteSnapshot('logs/dev-a/000000000001'), /not a snapshot manifest/)
 })
+
+/* ------------------------------------------------------------ 日志有缺口 */
+
+/** A 改一块并推出去（一次一个包） */
+async function editAndPush(d: ReturnType<typeof device>, id: string, text: string): Promise<void> {
+  d.kb.tx((tx) => tx.patch(id, (blk) => writeBlockContent(blk, textRuns(text))))
+  await pushAll(d.engine, d.forest, () => d.clock.tick())
+}
+
+test('缺口：长时间没开的设备回来，被快照替掉的那段也要补上', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed(), now: () => now })
+  await editAndPush(a, 'b1', '第一版')
+  await b.engine.pull()
+
+  // B 关机。A 继续写了两包，拍快照，过宽限期把旧包删掉，再写一包
+  await editAndPush(a, 'b1', 'B 没见过的一版')
+  await editAndPush(a, 'b2', 'B 也没见过')
+  await a.engine.snapshot()
+  now += 20_000
+  assert.ok((await a.engine.collect({ graceMs: 10_000 })).deleted.length > 0)
+  await editAndPush(a, 'tag1', '最后一包')
+
+  await b.engine.pull()
+  assert.equal(forestFingerprint(b.forest.blocks), forestFingerprint(a.forest.blocks))
+})
+
+test('缺口：网盘把后写的包先送到时，等前一包到了再一起应用', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed() })
+  await editAndPush(a, 'b1', '第一包')
+  await editAndPush(a, 'b2', '第二包')
+  await editAndPush(a, 'tag1', '第三包')
+  const late = remote.packs()[1]!
+  const bytes = remote.getSync(late)!
+  await remote.delete(late)
+
+  const first = await b.engine.pull()
+  assert.equal(first.packs, 1, '只应用缺口之前的')
+  assert.deepEqual(first.waiting, ['dev-a'], '说得出在等谁')
+
+  // 到了一半（网盘的占位文件／写了一半）也不算到
+  await remote.put(late, bytes.subarray(0, 40))
+  assert.equal((await b.engine.pull()).packs, 0)
+
+  await remote.put(late, bytes)
+  const second = await b.engine.pull()
+  assert.equal(second.packs, 2)
+  assert.deepEqual(second.waiting, [])
+  assert.equal(forestFingerprint(b.forest.blocks), forestFingerprint(a.forest.blocks))
+})
+
+test('缺口：拍快照占掉的序号不是缺口', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed() })
+  await editAndPush(a, 'b1', '第一包')
+  await b.engine.pull()
+  await a.engine.snapshot()
+  await editAndPush(a, 'b2', '第二包')
+  remote.getNames.length = 0
+  const r = await b.engine.pull()
+  assert.equal(r.packs, 1)
+  assert.deepEqual(r.waiting, [])
+  assert.equal(remote.getNames.filter((n) => n.startsWith('snapshots/')).length, 0, '看名字就够，不下载快照')
+})
+
+test('上传到了、回执没到：下次换一个序号，不覆盖已经被人拉走的包', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forest = seed()
+  const book = new MemoryBook()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest, book })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed() })
+  // 关窗的那一刻：包已经写到远端，本机的账没来得及记
+  const flush = book.flush.bind(book)
+  book.flush = async () => {
+    throw new Error('window closed')
+  }
+  await assert.rejects(editAndPush(a, 'b1', '关窗前'))
+  await b.engine.pull()
+  book.flush = flush
+
+  const again = device({ dev: 'dev-a', store: remote, rootKey, forest, book })
+  await editAndPush(again, 'b2', '重开后')
+  await b.engine.pull()
+  assert.equal(forestFingerprint(b.forest.blocks), forestFingerprint(forest.blocks))
+})
+
+test('缺口：两边都改过同一块时，补缺口仍然报冲突，不悄悄丢一边', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed(), now: () => now })
+  await editAndPush(a, 'b1', '第一版')
+  await b.engine.pull()
+  await editAndPush(a, 'b1', 'A 写的')
+  await a.engine.snapshot()
+  now += 20_000
+  await a.engine.collect({ graceMs: 10_000 })
+  await editAndPush(a, 'b2', '后来的')
+  await editAndPush(b, 'b1', 'B 离线写的')
+  const r = await b.engine.pull()
+  const text = forestFingerprint(b.forest.blocks)
+  assert.ok(text.includes('A 写的') && text.includes('B 离线写的'), '两份都还在')
+  assert.ok(text.includes('后来的'))
+  assert.ok(r.conflicts.size > 0 || text.includes('_conflicts'))
+  await a.engine.pull()
+  assert.equal(forestFingerprint(a.forest.blocks), text, '两边最终一样')
+})
+
+test('换了存储位置：对面只有一份基线快照时，也要把它合进来', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed() })
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('只在 A 有'))))
+  await a.engine.snapshot()
+  await b.engine.pull()
+  assert.equal(forestFingerprint(b.forest.blocks), forestFingerprint(a.forest.blocks))
+})
+
+test('恢复某一份快照：拿到的是那一刻，不是最新', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  await editAndPush(a, 'b1', '那一刻')
+  const snap = await a.engine.snapshot({ label: '改坏之前' })
+  const then = forestFingerprint(a.forest.blocks)
+  await editAndPush(a, 'b1', '改坏了')
+
+  const copy = device({ dev: 'dev-copy', store: remote, rootKey, forest: new BlockStore([]) })
+  await copy.engine.bootstrap({ name: snap.name, tail: false })
+  assert.equal(forestFingerprint(copy.forest.blocks), then)
+})

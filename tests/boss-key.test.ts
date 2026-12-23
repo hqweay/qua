@@ -84,7 +84,7 @@ test('键位校验：归一化顺序与大小写；裸键/仅 Shift/保留键/�
   for (const bad of ['mod+q', 'mod+w', 'mod+shift+w', 'mod+n', 'alt+f4']) {
     assert.deepEqual(validateBossKey(bad), { ok: false, reason: 'reserved' }, `保留键应拒: ${bad}`)
   }
-  for (const bad of ['mod+alt+/', 'mod+alt+mod+b', 'mod+alt+', 'mod+alt+a+b', 'mod+alt+f25', 42, null, undefined]) {
+  for (const bad of ['mod+alt+mod+b', 'mod+alt+', 'mod+alt+a+b', 'mod+alt+f25', 42, null, undefined]) {
     assert.deepEqual(validateBossKey(bad), { ok: false, reason: 'unsupported' }, `坏形状/不支持的键应拒: ${bad}`)
   }
   assert.equal(normalizeBossKey('nope'), DEFAULT_BOSS_KEY, '坏形回默认')
@@ -96,7 +96,9 @@ test('加速键转换：显式 ctrl/meta 按平台区分，命名键映射 Elect
   assert.equal(bossKeyAccelerator('meta+alt+k', 'darwin'), 'Command+Alt+K')
   assert.equal(bossKeyAccelerator('meta+alt+k', 'win32'), 'Super+Alt+K')
   assert.equal(bossKeyAccelerator('mod+alt+pageup', 'linux'), 'CommandOrControl+Alt+PageUp')
-  assert.equal(bossKeyAccelerator('mod+alt+/', 'linux'), null)
+  assert.equal(bossKeyAccelerator('mod+alt+/', 'linux'), 'CommandOrControl+Alt+/')
+  assert.equal(bossKeyAccelerator('f9', 'win32'), 'F9', '功能键可以单独用')
+  assert.equal(bossKeyAccelerator('mod+alt++', 'linux'), null, '加号是分隔符，不收')
 })
 
 test('隐藏/恢复计划：只隐藏可见窗，记下焦点窗；第二次只恢复原先可见的那批', () => {

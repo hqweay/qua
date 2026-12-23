@@ -12,9 +12,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { tempLibrary } from '../temp-library.ts'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
 import { mkBlock } from '../../src/core/model/model.ts'
@@ -23,7 +21,7 @@ import { MemoryKb } from '../../src/core/kb/memory.ts'
 import { META_KEYS } from '../../src/core/identity/library.ts'
 import { ftsRowKey } from '../../src/core/search/sources.ts'
 import { tokenizeText, type TokenizedText } from '../../src/core/search/tokenizer.ts'
-import { applyRowWrites, openLibraryDb, type Db } from '../../src/kernel/library/sqlite.ts'
+import { applyRowWrites, type Db } from '../../src/kernel/library/sqlite.ts'
 import { readMeta } from '../../src/kernel/library/meta.ts'
 import { SearchIndexer, tokenizeManyWith } from '../../src/app/search/indexer.ts'
 import { rebuildSearch } from '../../src/app/search/rebuild.ts'
@@ -31,17 +29,9 @@ import { rebuildSearch } from '../../src/app/search/rebuild.ts'
 const tokenize = (text: string): TokenizedText => tokenizeText(text, cut, pinyin as never)
 const tokenizeMany = tokenizeManyWith(tokenize)
 
-const dirs: string[] = []
 function freshDb(): Db {
-  const d = mkdtempSync(join(tmpdir(), 'qua-fts-seq-'))
-  dirs.push(d)
-  const r = openLibraryDb(join(d, 'qua.db'))
-  assert.equal(r.status, 'created')
-  return r.db!
+  return tempLibrary('qua-fts-seq-').db
 }
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 /** 从盘上把渲染层启动时看到的那份快照读回来（与 `ipc-adapter.searchOf` 同口径） */
 function snapshotOf(db: Db): { map: Map<string, number>; rowidSeq: number } {

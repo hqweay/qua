@@ -23,12 +23,13 @@
         父 CSP 与 iframe 内的 meta 取交集，只加 iframe 那份不够。
       · font-src 的 qua-app: 是 pdf.js 的 standard_fonts（它把取回的字体地址再写成
         @font-face，font-src 管的是那一步；connect-src 只管取回字节）。
+      · frame-src 的 qua-plugin: 是插件面板（没有同源权限的隔离页面，见 `core/plugin/panel.ts`）；
       · font-src 的 data: 给数学块：KaTeX 的样式表把字体以内联 data URI 声明，
         不放行就会出现「公式排版了、字形却退回系统字体」并伴随一条字体加载报错。
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: qua-file: qua-thumb: http: https:; media-src 'self' blob: qua-asset: qua-file:; font-src 'self' data: blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app: qua-file: qua-thumb:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: qua-file: qua-thumb: http: https:; media-src 'self' blob: qua-asset: qua-file:; font-src 'self' data: blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app: qua-file: qua-thumb:; frame-src 'self' qua-plugin:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <!--
       首屏兜底：在 styles.css / main.ts 到位**之前**就按系统外观定色，冷启动不闪。
@@ -97,6 +98,10 @@
           <span class="dock-title" id="dock-right-title"></span>
         </div>
       </header>
+
+      <!-- 窄条：同一组槽页签竖着画（槽收起后仍可点开）；默认只在有整面页签时出现 -->
+      <nav class="dock-rail" id="dock-rail-left" data-dock-side="left"></nav>
+      <nav class="dock-rail" id="dock-rail-right" data-dock-side="right"></nav>
 
       <section class="dock" id="dock-left" data-dock="left">
         <div class="dock-stack" id="dock-left-stack"></div>

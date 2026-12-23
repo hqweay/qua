@@ -99,7 +99,7 @@ test('第二行编辑器抬头只在编辑区整行显示：整行 hidden、助�
   for (const hook of ['onTabsChanged', 'onSurface', 'onReader', 'onPlayer', 'onLoaded']) {
     assert.match(main, new RegExp(`${hook}:[\\s\\S]*?syncCenterHeadVisibility\\(\\)`), `${hook} 实时刷新整行可见性`)
   }
-  assert.match(main, /nonEditorShown: \(\) => !editorFaceActive\(listTabs\(\)\)/, '当前屏漏斗同样只在编辑区可用')
+  assert.match(main, /nonEditorShown: \(\) => \(splitView\?\.focusedEditor\(\) \?\? null\) === null && !editorFaceActive\(listTabs\(\)\)/, '当前屏漏斗同样只在编辑区可用')
   assert.match(main, /assistantToggleEl = toggle/, '装配层持有入口节点')
   assert.match(shell, /\[hidden\]\s*\{\s*display:\s*none !important;/, 'hidden 属性彻底移出布局，不留空行/占位/额外 spacing')
   assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '入口样式仍挂在第二行编辑器抬头')

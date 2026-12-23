@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dropPreview, dropSideAt, equalize, layoutOf, movePane, paneIds, removePane, setRatio, splitPane, swapPanes, pane, type SplitNode } from '../src/core/views/split-layout.ts'
+import { normalizeSplitLayouts, dropPreview, dropSideAt, equalize, layoutOf, movePane, paneIds, removePane, setRatio, splitPane, swapPanes, pane, type SplitNode } from '../src/core/views/split-layout.ts'
 
 const ok = (n: SplitNode | null): SplitNode => { assert.ok(n); return n }
 const near = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`)
@@ -65,4 +65,18 @@ test('落区：靠边四分之一是那一侧，中间是整屏；预览与切�
   const r = ok(splitPane(pane('main'), 'main', 'right', 'x'))
   const { id: _id, ...geometry } = rect(r, 'x')
   assert.deepEqual(dropPreview('right'), geometry)
+})
+
+test('重启布局按库隔离，重复目标、缺主屏、超三屏与无效比例不能进编辑器', () => {
+  const pair = ok(splitPane(pane('main'), 'main', 'left', 'A'))
+  const three = ok(splitPane(pair, 'A', 'bottom', 'B'))
+  const saved = normalizeSplitLayouts({
+    lib1: pair, lib2: three,
+    noMain: { ...pair, b: pane('other') },
+    duplicate: { ...pair, b: pane('A') },
+    overflow: { ...pair, a: pair, b: { ...pair, a: pane('B'), b: pane('C') } },
+    invalid: { ...pair, ratio: Infinity },
+    single: pane('main'),
+  })
+  assert.deepEqual(saved, { lib1: pair, lib2: three })
 })

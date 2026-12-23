@@ -15,9 +15,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { tempLibrary } from './temp-library.ts'
 import { DB_TABLES, META_KEYS } from '../src/core/identity/library.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -48,10 +46,6 @@ import { journalId } from '../src/core/identity/journal.ts'
 import { journalCommands } from '../src/app/commands/journal.ts'
 import type { PageDeps } from '../src/app/commands/types.ts'
 
-const dirs: string[] = []
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 function mk(id: string, text = '', extra: Partial<Block> = {}): Block {
   return { id, content: textRuns(text), children: [], created: 100, modified: 100, ...extra }
@@ -85,9 +79,7 @@ interface Lib {
 
 /** 一个新库：内容行铺底 → 派生表全量重建（ready）→ 内存森林同源 */
 function library(forest: Block[]): Lib {
-  const dir = mkdtempSync(join(tmpdir(), 'qua-index-'))
-  dirs.push(dir)
-  const db = openLibraryDb(join(dir, 'qua.db')).db!
+  const { db } = tempLibrary('qua-index-')
   replaceContentRows(db, workspaceToRowWrites({ blocks: forest, activeId: '', savedAt: 1 }))
   applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
   assert.equal(readMetaState(db), 'ready')

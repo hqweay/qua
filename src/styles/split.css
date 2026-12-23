@@ -12,6 +12,13 @@
   min-block-size: 0;
   overflow: hidden;
   background: var(--ui-surface);
+  container-type: inline-size;
+}
+/* 这一屏太窄，路径和命令条放不下：留路径，命令仍可从命令面板调用 */
+@container (max-width: 340px) {
+  .split-head > .topbar-pins {
+    display: none;
+  }
 }
 /* 当前屏：顶缘一道细线。分屏才有「哪一屏」的问题，单屏不画 */
 .split-pane[data-focused='1']::before {
@@ -27,29 +34,18 @@
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex: 0 0 auto;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
+  /* 与主屏第二行同一条 measure（反向 zoom 下乘回页面缩放）：路径左缘与正文栏对齐 */
+  inline-size: min(
+    calc(var(--ui-editor-w) * var(--qua-page-zoom, 1)),
+    calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1))
+  );
+  margin-inline: auto;
   block-size: var(--ui-topbar-btn);
-  padding-inline: var(--ui-gap-5) var(--ui-gap-2);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-sm);
   zoom: var(--qua-page-zoom-inv, 1);
   cursor: grab;
-}
-.split-pane[data-focused='1'] > .split-head {
-  color: var(--ui-text-secondary);
-}
-.split-head-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  margin-inline-end: var(--ui-gap-1);
-}
-.split-head-title {
-  flex: 1 1 auto;
-}
-.split-head .topbar-btn {
-  inline-size: var(--ui-row-h);
-  block-size: var(--ui-row-h);
 }
 .split-head .topbar-btn:disabled {
   opacity: var(--ui-quiet);

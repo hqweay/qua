@@ -4,9 +4,10 @@
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { runQuaCli } from '../electron/mcp-cli.ts'
 import { saveRegistry, type RegistryIo } from '../electron/library/registry.ts'
@@ -73,19 +74,27 @@ async function fixture(t: TestContext) {
     libraries: [{ id, name: 'A', path: libDir }],
     lastOpenedId: id,
   })
-  t.after(() => {
-    rmSync(userDataDir, { recursive: true, force: true })
-    rmSync(dataRoot, { recursive: true, force: true })
+  t.after(async () => {
+    await waitForSocketGone(kernelSocketPath(userDataDir, id))
+    // 宿主先关闭 socket 再释放 SQLite，Windows 此间仍会拒绝移除数据库文件。
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 5 })
+    await rm(userDataDir, { recursive: true, force: true, maxRetries: 5 })
   })
   return { userDataDir, dataRoot, id, seed, libDir }
+}
+
+// Windows 上对命名管道做 existsSync 会建立短连接，让正在等空闲退出的宿主重新计时。
+function socketExists(path: string): boolean {
+  return process.platform === 'win32' ? readdirSync('\\\\.\\pipe\\').includes(basename(path)) : existsSync(path)
 }
 
 async function waitForSocketGone(path: string): Promise<void> {
   const deadline = Date.now() + 3000
   while (Date.now() < deadline) {
-    if (!existsSync(path)) return
+    if (!socketExists(path)) return
     await new Promise((resolve) => setTimeout(resolve, 40))
   }
+  assert.fail('kernel socket still open')
 }
 
 test('无窗 list/call：没有 App、没有 token 也能读写真库；--library/默认 lastOpenedId 生效', async (t) => {
@@ -127,8 +136,7 @@ test('无窗 list/call：没有 App、没有 token 也能读写真库；--librar
   }
   assert.equal(gotBody.isError, false)
   assert.equal(gotBody.structuredContent.block?.text, 'changed')
-  assert.equal(existsSync(kernelSocketPath(fx.userDataDir, fx.id)), true)
-  await waitForSocketGone(kernelSocketPath(fx.userDataDir, fx.id))
+  assert.equal(socketExists(kernelSocketPath(fx.userDataDir, fx.id)), true)
 })
 
 test('无窗 serve --stdio：本地 JSON-RPC 初始化、列工具、调用工具；stdin 关闭后退出并释放 socket', async (t) => {
@@ -165,7 +173,7 @@ test('无窗模式库寻址：显式 --library 必须存在；没有 lastOpenedI
   const bad = await runCli(['mcp', 'list', '--library', 'not-a-library', ...base])
   assert.equal(bad.code, 1)
   assert.match(bad.stderr, /no-library/)
-  assert.equal(existsSync(kernelSocketPath(fx.userDataDir, fx.id)), false)
+  assert.equal(socketExists(kernelSocketPath(fx.userDataDir, fx.id)), false)
 
   // 去掉 lastOpenedId：单库也不自动选第一个
   writeFileSync(
@@ -175,7 +183,7 @@ test('无窗模式库寻址：显式 --library 必须存在；没有 lastOpenedI
   const noDefault = await runCli(['mcp', 'list', ...base])
   assert.equal(noDefault.code, 1)
   assert.match(noDefault.stderr, /no-library/)
-  assert.equal(existsSync(kernelSocketPath(fx.userDataDir, fx.id)), false)
+  assert.equal(socketExists(kernelSocketPath(fx.userDataDir, fx.id)), false)
 
   const explicit = await runCli(['mcp', 'list', '--library', fx.id, ...base])
   assert.equal(explicit.code, 0, explicit.stderr)

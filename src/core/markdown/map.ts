@@ -12,7 +12,7 @@
 import type { BlockContent, Blockquote, Code, DefinitionContent, Heading, Link, List, ListItem, Paragraph, PhrasingContent, Table, TableCell, TableRow } from 'mdast'
 import type { Block, BlockStyle } from '../model/model.ts'
 import {
-  ASSET_PROP,
+  assetSourceOf,
   LANG_PROP,
   blockTypeOf,
   codeTextOf,
@@ -22,12 +22,13 @@ import {
   isPropDefBlock,
   isQueryBlock,
   mathBodyOf,
+  videoUrlOf,
   docModeOf,
   prop,
   startOf,
   styleOf,
 } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer, isVideoBlock } from '../model/types.ts'
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { refRunKind } from '../model/ref-flavor.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
@@ -480,6 +481,8 @@ export function blocksOfMdast(root: MdRoot): MarkdownParse {
 /* ======================================================================== */
 
 export interface WriteOptions {
+  pagePaths?: ReadonlyMap<string, string>
+  assetPath?: (hash: string) => { url: string; image: boolean }
   find?: FindBlock
   logicalLibraryId?: string
   /** 松排（文档投影）：列表项与块之间空一行 */
@@ -508,9 +511,12 @@ function linkNode(name: string, url: string): Link {
   return { type: 'link', url, title: null, children: [{ type: 'text', value: name }] }
 }
 
-function blockHref(b: Block, find: FindBlock | undefined, logicalLibraryId: string | undefined): Link {
-  const href = logicalLibraryId ? buildBlockLink(logicalLibraryId, b.id) : `qua://block/${b.id}`
-  return linkNode(titleOf(b, find), href)
+function blockUrl(id: string, ctx: WriteCtx): string {
+  return ctx.pagePaths?.get(id) ?? (ctx.logicalLibraryId ? buildBlockLink(ctx.logicalLibraryId, id) : `qua://block/${id}`)
+}
+
+function blockHref(b: Block, ctx: WriteCtx): Link {
+  return linkNode(titleOf(b, ctx.find), blockUrl(b.id, ctx))
 }
 
 /** 格式包层（wrapMarksOf 按外层→内层顺序给出：underline 最外、bold 最内；code 是叶子） */
@@ -531,6 +537,12 @@ function wrapMarksOf(r: Run): readonly WrapMark[] {
 const EDGE_LEAD = /^[ \t\r\n]+/
 const EDGE_TRAIL = /[ \t\r\n]+$/
 
+function assetNode(hash: string, alt: string, ctx: WriteCtx): MdInline {
+  const file = ctx.assetPath?.(hash)
+  if (file && !file.image) return { type: 'link', url: file.url, title: null, children: [{ type: 'text', value: alt || file.url }] }
+  return { type: 'image', url: file?.url ?? `qua-asset://${hash}`, alt, title: null }
+}
+
 function runLeaf(r: Run, ctx: WriteCtx): MdInline {
   if (r.t === 'text') {
     // 块的内容是一行：外部写进来的换行按空格压平（书写器会在换行两侧把空白编码成 &#x20;）
@@ -541,13 +553,14 @@ function runLeaf(r: Run, ctx: WriteCtx): MdInline {
     const view = ctx.find ? resolveRef(ctx.find, r, 1) : null
     const name = view?.label ?? r.anchor ?? r.label ?? ''
     const withFlavor = refRunKind(r) === 'tag' ? `#${name}` : name
-    return { type: 'text', value: withFlavor }
+    const path = r.to && ctx.pagePaths?.get(r.to)
+    return path ? linkNode(withFlavor, path) : { type: 'text', value: withFlavor }
   }
   if (r.t === 'link') {
     const text = r.v.trim() === '' ? r.url : r.v
     return { type: 'link', url: r.url, title: r.title ?? null, children: [{ type: 'text', value: text }] }
   }
-  if (r.t === 'asset') return { type: 'image', url: `qua-asset://${r.asset}`, alt: r.label ?? '', title: null }
+  if (r.t === 'asset') return assetNode(r.asset, r.label ?? '', ctx)
   if (r.t === 'math') {
     // Markdown 的数学节点是**带定界符的源**：这里先按 text 原样带走，不发明
     // 一种 mdast 不认识的节点。导入端要把它读回 MathRun 时，判据在 decode/map 那一步。
@@ -683,6 +696,7 @@ function isSpecialBlock(b: Block, ctx: WriteCtx): boolean {
     type === CODE_TYPE ||
     type === ASSET_TYPE ||
     type === MATH_TYPE ||
+    isVideoBlock(b) ||
     isQuoteContainer(b) ||
     hasList(b, 'page') ||
     hasList(b, 'tag') ||
@@ -725,10 +739,22 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     return [itemWithChildren([...(title.length > 0 ? [paragraphOf(title)] : []), code], kids, ctx)]
   }
   if (type === ASSET_TYPE) {
-    const hash = prop<string>(b, ASSET_PROP) ?? ''
+    const source = assetSourceOf(b)
     const caption = inlineToMdast(b.content, ctx)
-    const image: MdInline = { type: 'image', url: `qua-asset://${hash}`, alt: plainInlineText(caption), title: null }
-    return [itemWithChildren([paragraphOf([image])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
+    // 外部挂接的文件留在原处，导出只带说明或文件名，避免把本机路径写进分享包。
+    const file: MdInline = source?.kind === 'external'
+      ? { type: 'text', value: plainInlineText(caption) || source.ref.path.split('/').at(-1) || '' }
+      : assetNode(source?.hash ?? '', plainInlineText(caption), ctx)
+    return [itemWithChildren([paragraphOf([file])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
+  }
+  if (isVideoBlock(b)) {
+    // 写成一条普通链接：别处打得开；读回来也只是链接，不替用户变成播放器
+    const url = videoUrlOf(b)
+    const title = inlineToMdast(b.content, ctx)
+    const text = plainInlineText(title)
+    const line: MdInline[] = url === '' ? title : [{ type: 'link', url, title: null, children: [{ type: 'text', value: text === '' ? url : text }] }]
+    const kids = blockNodes(liveChildren(b, ctx), ctx)
+    return kids.length === 0 ? [paragraphOf(line)] : [itemWithChildren([paragraphOf(line)], kids, ctx)]
   }
   if (isMathBlock(b)) {
     /**
@@ -759,11 +785,11 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
   if (target !== undefined) {
     const source = ctx.find ? ctx.find(target) : undefined
     const name = source ? titleOf(source, ctx.find) : titleOf(b, ctx.find)
-    const href = ctx.logicalLibraryId ? buildBlockLink(ctx.logicalLibraryId, target) : `qua://block/${target}`
+    const href = blockUrl(target, ctx)
     return [itemWithChildren([paragraphOf([linkNode(name, href)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (isQueryBlock(b) || isAutomationBlock(b) || isPropDefBlock(b)) {
-    return [itemWithChildren([paragraphOf([blockHref(b, ctx.find, ctx.logicalLibraryId)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([blockHref(b, ctx)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (hasList(b, 'tag')) {
     return [itemWithChildren([paragraphOf([{ type: 'text', value: `#${titleOf(b, ctx.find)}` }])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
@@ -773,7 +799,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     return [itemWithChildren([paragraphOf([{ type: 'text', value: date }])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (hasList(b, 'page')) {
-    return [itemWithChildren([paragraphOf([blockHref(b, ctx.find, ctx.logicalLibraryId)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([blockHref(b, ctx)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   return null
 }

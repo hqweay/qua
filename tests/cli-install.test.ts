@@ -18,7 +18,7 @@ function fixture(t) {
   return { root, resources, cli, launcher, bin }
 }
 
-test('已打包 CLI 安装：POSIX 建可重入 symlink、源自动补执行位、不改写普通文件', async (t) => {
+test('已打包 CLI 安装：POSIX 建可重入 symlink、源自动补执行位', { skip: process.platform === 'win32' && 'POSIX 执行位与符号链接' }, async (t) => {
   const fx = fixture(t)
   const first = await installCliCommand({
     packaged: true,
@@ -40,7 +40,9 @@ test('已打包 CLI 安装：POSIX 建可重入 symlink、源自动补执行位�
     targetDir: fx.bin,
   })
   assert.equal(second.ok, true, second.ok ? '' : second.error)
+})
 
+test('已打包 CLI 安装：不改写普通文件', async (t) => {
   const blocked = fixture(t)
   mkdirSync(blocked.bin, { recursive: true })
   writeFileSync(join(blocked.bin, 'qua'), 'not a symlink')

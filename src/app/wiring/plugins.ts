@@ -1,0 +1,546 @@
+/**
+ * **插件运行时**：读包 → 启停 → 把插件登记的命令、菜单接进应用 → 逐条判它的请求。
+ *
+ * 权限只在 `handle` 一处判：后台脚本与面板的每个请求都走它，按 `plugin.json` 声明的权限放行。
+ * 读写笔记走与外部工具同一套机器接口（白名单、参数校验、全库视角都现成），这里不另造一份。
+ *
+ * 启用许可按**整个包的指纹**记：任何一个文件变了就回到「待确认」，不会悄悄跑起换过的代码。
+ */
+import { apiCommandOp } from '../../core/api/contract.ts'
+import { createBlobUrl, revokeBlobUrl } from '../../core/infra/blob-url.ts'
+import { setPluginBindings, type Binding } from '../../core/infra/bindings.ts'
+import { t } from '../../core/infra/msg.ts'
+import type { App, CommandDecl, Handler } from '../../core/infra/ports.ts'
+import { entryBytes, zipEntries } from '../../core/infra/zip.ts'
+import type { PluginAdminApi, PluginInstallResult, PluginItem } from '../../core/plugin/api.ts'
+import type { ThemeDefinition } from '../../core/theme/definition.ts'
+import { pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry } from '../../core/plugin/manifest.ts'
+import { panelUrl } from '../../core/plugin/panel.ts'
+import { buildPluginWorkerSource, parsePluginMessage, type PluginCall, type PluginContribution, type PluginEvent } from '../../core/plugin/sandbox.ts'
+import type { Prefs } from '../../core/storage/prefs.ts'
+import { panelTheme } from './panel-theme.ts'
+
+export interface PluginHostBridge {
+  pluginsList?(): Promise<unknown>
+  pluginsInstall?(files: unknown, replace: boolean, dev: boolean): Promise<unknown>
+  onPluginsChanged?(cb: () => void): void
+  pluginsRemove?(key: string): Promise<unknown>
+  pluginsReveal?(): Promise<unknown>
+  pluginsDataGet?(key: string): Promise<unknown>
+  pluginsDataSet?(key: string, name: string, value: unknown): Promise<unknown>
+  pluginsFetch?(key: string, url: string, init: unknown): Promise<unknown>
+}
+
+/**
+ * **装了哪些插件**：主题页（要它带来的主题）和运行时共用一份。
+ *
+ * 与运行时分开是因为时机：主题要在第一次画界面之前就位，否则每次打开都先闪一下默认主题；
+ * 而运行时要等命令表和机器接口都就绪。
+ */
+export interface PluginCatalog {
+  plugins: readonly LoadedPlugin[]
+  broken: readonly BrokenPlugin[]
+  loading: boolean
+  /** 第一次读完 */
+  ready: Promise<void>
+  reload(): Promise<void>
+  /** 装着就能用的主题。带脚本的插件要启用了才算 */
+  themes(): readonly ThemeDefinition[]
+  subscribe(cb: () => void): void
+}
+
+/** 有没有要运行的东西；只带主题的插件没有，装上就能用，不需要开关 */
+export const pluginRuns = (p: LoadedPlugin): boolean => p.js !== undefined || p.manifest.panels.length > 0
+const allowedIn = (prefs: Prefs, p: LoadedPlugin): boolean => {
+  const known = prefs.pluginsEnabled[p.key]
+  return known !== undefined && (p.dev || known === p.digest)
+}
+
+export function createPluginCatalog(bridge: PluginHostBridge, prefs: () => Prefs): PluginCatalog {
+  const listeners: (() => void)[] = []
+  const catalog: PluginCatalog = {
+    plugins: [],
+    broken: [],
+    loading: true,
+    ready: Promise.resolve(),
+    async reload() {
+      const raw = (await bridge.pluginsList?.().catch(() => [])) as PluginRawEntry[] | undefined
+      Object.assign(catalog, resolvePlugins(raw ?? [], locale()), { loading: false })
+      for (const cb of listeners) cb()
+    },
+    themes: () => catalog.plugins.filter((p) => !pluginRuns(p) || allowedIn(prefs(), p)).flatMap((p) => p.themes),
+    subscribe: (cb) => void listeners.push(cb),
+  }
+  catalog.ready = catalog.reload()
+  // 文件夹里有动静就重读：自己在改的插件当场换上新代码，别的停下来等确认
+  bridge.onPluginsChanged?.(() => void catalog.reload())
+  return catalog
+}
+
+export interface PluginDeps {
+  bridge: PluginHostBridge
+  catalog: PluginCatalog
+  prefs: () => Prefs
+  scheduleDeviceSave: () => void
+  /** 登记一条命令；返回撤销登记 */
+  register: (decl: CommandDecl, handler: Handler) => () => void
+  /** 插件的命令、面板变了：重算可配键位、重画槽（命令小卡与面板都在槽里） */
+  changed: () => void
+  /** 机器接口；`action` 相同的多次写并成一步撤销 */
+  api: (command: string, args: Record<string, unknown>, action: string) => Promise<{ ok: boolean; result?: unknown; error?: { message?: string } }>
+  finishAction: (action: string) => void
+  toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  open: (id: string, where: 'center' | 'side' | 'tab') => void
+  openPanel: (plugin: string, panel: string) => void
+  /** 一次命令作用在哪几块（与内置块命令同一份判据） */
+  targets: (args: Record<string, unknown>, app: App) => string[]
+  activePage: () => string
+  template: () => Promise<readonly { path: string; text: string }[]>
+}
+
+export interface PluginPanelView {
+  title: string
+  icon: string
+  body: HTMLElement
+}
+
+export interface PluginsController {
+  api: PluginAdminApi
+  /** 槽里的一张面板；`slot` 是这一格的稳定身份，同一格重画时拿回同一个页面 */
+  panel(plugin: string, panel: string, slot: string): PluginPanelView
+  /** 槽里已经不在的面板收掉 */
+  prunePanels(live: ReadonlySet<string>): void
+  panels(): readonly { plugin: string; panel: string; title: string; icon: string }[]
+  emit(event: Extract<PluginEvent, 'page' | 'change' | 'theme'>, detail?: unknown): void
+}
+
+interface Running {
+  plugin: LoadedPlugin
+  worker: Worker | null
+  state: 'starting' | 'on' | 'error'
+  error?: string
+  undo: (() => void)[]
+  bindings: Binding[]
+  /** 有过写入、还没收成一步撤销的动作 */
+  wrote: Set<string>
+}
+
+interface Panel {
+  plugin: string
+  id: string
+  body: HTMLElement
+  frame: HTMLIFrameElement | null
+  digest: string
+}
+
+const START_MS = 5000
+const locale = (): 'zh' | 'en' => (document.documentElement.lang.startsWith('zh') ? 'zh' : 'en')
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+export function setupPlugins(deps: PluginDeps): PluginsController {
+  const running = new Map<string, Running>()
+  const panels = new Map<string, Panel>()
+  const listeners = new Set<() => void>()
+  const { catalog } = deps
+  let runs = 0
+
+  const notify = (): void => {
+    for (const cb of [...listeners]) cb()
+  }
+  const syncBindings = (): void => {
+    const rows = [...running.values()].flatMap((r) => r.bindings)
+    // 右键菜单里所有插件共用一层「插件」：对这一块有任何一条可用才出现
+    const whens = [...new Set(rows.filter((b) => b.kind === 'menu').map((b) => b.when!))]
+    if (whens.length > 0) {
+      rows.push({ submenu: 'blockPlugin/', kind: 'menu', when: whens.join(' || '), group: 'block/5-more', order: 15, layer: 'plugin', label: t('menu.cat.plugin'), icon: 'lucide:puzzle', actsOn: 'block' })
+    }
+    setPluginBindings(rows)
+    deps.changed()
+    notify()
+  }
+
+  /* ------------------------------------------------------------ 请求 */
+
+  /** 插件能做什么只有这里说了算。抛出的错误原样回给插件 */
+  async function handle(plugin: LoadedPlugin, call: PluginCall, run: string, from: Panel | null): Promise<unknown> {
+    const m = plugin.manifest
+    const need = (p: 'read' | 'write' | 'network'): void => {
+      if (!m.permissions.includes(p)) throw new Error(`permission "${p}" is not declared in plugin.json`)
+    }
+    switch (call.method) {
+      case 'api': {
+        const op = apiCommandOp(call.command)
+        if (!op) throw new Error(`unknown api: ${call.command}`)
+        need(op.capability === 'read' ? 'read' : 'write')
+        const live = running.get(plugin.key)
+        const action = `plugin:${m.id}:${run === '' ? `x${++runs}` : run}`
+        const r = await deps.api(call.command, call.args, action)
+        if (!r.ok) throw new Error(r.error?.message ?? 'failed')
+        if (op.capability !== 'read') {
+          // 一次点击里的多次修改等它做完再收；定时器、面板里的零散修改各自一步
+          if (run !== '' && live) live.wrote.add(run)
+          else deps.finishAction(action)
+        }
+        return r.result
+      }
+      case 'data.get':
+        return ((await deps.bridge.pluginsDataGet?.(plugin.key)) as Record<string, unknown> | undefined)?.[call.key]
+      case 'data.keys':
+        return Object.keys(((await deps.bridge.pluginsDataGet?.(plugin.key)) as Record<string, unknown> | undefined) ?? {})
+      case 'data.set': {
+        const r = await deps.bridge.pluginsDataSet?.(plugin.key, call.key, call.value)
+        if (!isRecord(r) || r.ok !== true) throw new Error('save failed')
+        return undefined
+      }
+      case 'settings':
+        return settingValues(m, deps.prefs().pluginSettings[plugin.key])
+      case 'fetch': {
+        need('network')
+        const r = await deps.bridge.pluginsFetch?.(plugin.key, call.url, call.init)
+        if (!isRecord(r) || typeof r.error === 'string') throw new Error(isRecord(r) ? String(r.error) : 'network')
+        return r
+      }
+      case 'toast':
+        deps.toast(call.text, call.kind)
+        return undefined
+      case 'open':
+        deps.open(call.id, call.where)
+        return undefined
+      case 'panel':
+        if (m.panels.some((p) => p.id === call.id)) deps.openPanel(plugin.key, call.id)
+        return undefined
+      case 'post':
+        // 后台脚本发给所有面板；面板发给后台与别的面板
+        if (from) running.get(plugin.key)?.worker?.postMessage({ type: 'event', name: 'message', detail: call.message })
+        for (const p of panels.values()) {
+          if (p.plugin === plugin.key && p !== from) p.frame?.contentWindow?.postMessage({ type: 'event', name: 'message', detail: call.message }, '*')
+        }
+        return undefined
+    }
+  }
+
+  const answer = (plugin: LoadedPlugin, raw: { seq: number; run: string; call: PluginCall }, reply: (m: unknown) => void, from: Panel | null): void => {
+    handle(plugin, raw.call, raw.run, from).then(
+      (value) => reply({ type: 'reply', seq: raw.seq, ok: true, value }),
+      (e: unknown) => reply({ type: 'reply', seq: raw.seq, ok: false, error: e instanceof Error ? e.message : String(e) }),
+    )
+  }
+
+  /* ------------------------------------------------------------ 登记 */
+
+  function contribute(r: Running, item: PluginContribution): void {
+    const { key, manifest } = r.plugin
+    const icon = item.icon ?? manifest.icon
+    const name = `plugin.${key}/${item.kind === 'command' ? item.id : `${item.kind}-${item.id}`}`
+    const decl: CommandDecl = {
+      name,
+      title: item.title,
+      capability: 'plugin',
+      undoable: false,
+      version: manifest.version,
+      category: t('menu.cat.plugin'),
+      keywords: [key, pluginText(manifest.name, 'zh'), pluginText(manifest.name, 'en')],
+      ...(item.kind === 'command' && !item.hidden ? { tile: { icon } } : { hidden: true }),
+      ...(item.kind === 'menu' ? { actsOn: 'block' as const } : {}),
+    }
+    const handler: Handler = (args, app) => {
+      if (!r.worker) return false
+      const context = { blockIds: deps.targets(args, app), pageId: deps.activePage() }
+      r.worker.postMessage({ type: 'run', key: `${item.kind}:${item.id}`, run: `r${++runs}`, context })
+      return true
+    }
+    r.undo.push(deps.register(decl, handler))
+    if (item.kind === 'command' && item.key !== undefined) {
+      r.bindings.push({ command: name, kind: 'keymap', key: item.key, layer: 'plugin' })
+    }
+    if (item.kind === 'menu') {
+      const when = item.on === 'page' ? 'blockMenuTarget && blockHasPageRole' : item.on === 'tag' ? 'blockMenuTarget && blockHasTagRole' : 'blockMenuTarget'
+      r.bindings.push({ command: name, kind: 'menu', when, group: `blockPlugin/${key}`, layer: 'plugin', label: item.title, icon, actsOn: 'block' })
+    }
+    if (item.kind === 'slash') {
+      r.bindings.push({ command: name, kind: 'slash', when: 'editorTextFocus', group: 'slash/9-plugin', layer: 'plugin', label: item.title, keywords: [...(item.keywords ?? []), key], icon })
+    }
+    if (r.state === 'on') syncBindings()
+  }
+
+  /* ------------------------------------------------------------ 启停 */
+
+  function stop(key: string): void {
+    const r = running.get(key)
+    if (!r) return
+    running.delete(key)
+    r.worker?.terminate()
+    for (const f of r.undo) f()
+  }
+
+  function fail(r: Running, error: string): void {
+    r.worker?.terminate()
+    r.worker = null
+    r.state = 'error'
+    r.error = error
+    for (const f of r.undo.splice(0)) f()
+    r.bindings = []
+    syncBindings()
+  }
+
+  function start(plugin: LoadedPlugin): void {
+    stop(plugin.key)
+    if (!pluginRuns(plugin)) return
+    const r: Running = { plugin, worker: null, state: 'starting', undo: [], bindings: [], wrote: new Set() }
+    running.set(plugin.key, r)
+    // 只有面板：没有要在后台跑的东西
+    if (plugin.js === undefined) {
+      r.state = 'on'
+      return
+    }
+    let url = ''
+    try {
+      const boot = { id: plugin.manifest.id, version: plugin.manifest.version, locale: document.documentElement.lang }
+      url = createBlobUrl(new Blob([buildPluginWorkerSource(plugin.js, boot)], { type: 'text/javascript' }))
+      r.worker = new Worker(url)
+    } catch (e) {
+      return fail(r, e instanceof Error ? e.message : String(e))
+    }
+    const timer = window.setTimeout(() => {
+      if (r.state === 'starting') fail(r, 'timeout')
+    }, START_MS)
+    r.worker.addEventListener('error', (ev) => {
+      if (running.get(plugin.key) === r) fail(r, ev.message || 'load failed')
+    })
+    r.worker.addEventListener('message', (ev: MessageEvent<unknown>) => {
+      if (running.get(plugin.key) !== r || !r.worker) return
+      const m = parsePluginMessage(ev.data)
+      if (!m) return console.warn(`[plugin ${plugin.key}] ignored message`, ev.data)
+      if (m.type === 'ready') {
+        window.clearTimeout(timer)
+        revokeBlobUrl(url)
+        r.state = 'on'
+        if (plugin.manifest.permissions.includes('read')) r.worker.postMessage({ type: 'event', name: 'page', detail: deps.activePage() })
+        return syncBindings()
+      }
+      if (m.type === 'contribute') return contribute(r, m.item)
+      if (m.type === 'call') return answer(plugin, m, (x) => r.worker?.postMessage(x), null)
+      if (m.type === 'size') return
+      if (m.type === 'done') {
+        if (r.wrote.delete(m.run)) deps.finishAction(`plugin:${plugin.manifest.id}:${m.run}`)
+        return
+      }
+      // 启动时的错误＝这个插件跑不起来；运行中的错误只影响那一次动作
+      if (r.state === 'starting') return fail(r, m.message)
+      console.error(`[plugin ${plugin.key}]`, m.message)
+      deps.toast(t('ui.plugin.actionFailed', { name: pluginText(plugin.manifest.name, locale()), reason: m.message }), 'warn')
+    })
+  }
+
+  const allowed = (p: LoadedPlugin): boolean => allowedIn(deps.prefs(), p)
+
+  /** 装着的插件变了：该停的停，该起的起，没变的不动 */
+  function sync(): void {
+    const { plugins } = catalog
+    for (const key of [...running.keys()]) {
+      const p = catalog.plugins.find((x) => x.key === key)
+      if (!p || !allowed(p) || running.get(key)!.plugin.digest !== p.digest) stop(key)
+    }
+    for (const p of plugins) if (allowed(p) && !running.has(p.key)) start(p)
+    refreshPanels()
+    syncBindings()
+  }
+  const load = catalog.reload
+
+  /* ------------------------------------------------------------ 面板 */
+
+  const themeMessage = (): unknown => ({ type: 'theme', ...panelTheme() })
+
+  window.addEventListener('message', (ev) => {
+    for (const p of panels.values()) {
+      if (!p.frame || ev.source !== p.frame.contentWindow) continue
+      const plugin = catalog.plugins.find((x) => x.key === p.plugin)
+      const m = parsePluginMessage(ev.data)
+      if (!plugin || !m) return
+      const reply = (x: unknown): void => p.frame?.contentWindow?.postMessage(x, '*')
+      if (m.type === 'ready') {
+        reply(themeMessage())
+        if (plugin.manifest.permissions.includes('read')) reply({ type: 'event', name: 'page', detail: deps.activePage() })
+      }
+      else if (m.type === 'call') answer(plugin, m, reply, p)
+      else if (m.type === 'size') p.frame.style.setProperty('--plugin-panel-h', String(m.height))
+      else if (m.type === 'error') console.error(`[plugin ${p.plugin}/${p.id}]`, m.message)
+      return
+    }
+  })
+
+  // 拖卡片、拖块经过面板时，事件会被里面的网页收走：拖的时候让它不接指针
+  const shield = (on: boolean) => (): void => {
+    if (on) document.body.dataset.pluginShield = '1'
+    else delete document.body.dataset.pluginShield
+  }
+  window.addEventListener('dragstart', shield(true), true)
+  for (const end of ['dragend', 'drop']) window.addEventListener(end, shield(false), true)
+
+  /** 启用着就放页面，没启用就说一句；包没变时页面原地不动 */
+  function fill(p: Panel): void {
+    const plugin = catalog.plugins.find((x) => x.key === p.plugin)
+    const decl = plugin?.manifest.panels.find((x) => x.id === p.id)
+    const live = plugin && decl && allowed(plugin)
+    const digest = live ? plugin.digest : ''
+    if (p.digest === digest && p.body.childElementCount > 0) return
+    p.digest = digest
+    p.frame = null
+    if (!live) {
+      const hint = document.createElement('p')
+      hint.className = 'plugin-panel-off'
+      hint.textContent = t(plugin ? 'ui.plugin.panelOff' : 'ui.plugin.panelGone')
+      p.body.replaceChildren(hint)
+      return
+    }
+    const frame = document.createElement('iframe')
+    frame.className = 'plugin-panel-frame'
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms')
+    frame.title = pluginText(decl.title, locale())
+    frame.src = panelUrl(plugin.key, decl.file, plugin.digest, { id: plugin.manifest.id, version: plugin.manifest.version, locale: document.documentElement.lang })
+    p.frame = frame
+    p.body.replaceChildren(frame)
+  }
+  function refreshPanels(): void {
+    for (const p of panels.values()) fill(p)
+  }
+
+  /* ------------------------------------------------------------ 管理 */
+
+  async function install(files: readonly { path: string; data: Uint8Array }[], replace: boolean, dev = false): Promise<PluginInstallResult> {
+    // zip 里常常多套一层文件夹：以 plugin.json 所在的那一层为根
+    const at = files.map((f) => f.path).filter((x) => x === 'plugin.json' || x.endsWith('/plugin.json')).sort((a, b) => a.length - b.length)[0]
+    if (at === undefined) return { ok: false, reason: 'manifest-missing' }
+    const root = at.slice(0, at.length - 'plugin.json'.length)
+    const inside = files.filter((f) => f.path.startsWith(root)).map((f) => ({ path: f.path.slice(root.length), data: f.data }))
+    const r = await deps.bridge.pluginsInstall?.(inside.filter((f) => !/(^|\/)(\.|node_modules\/)/.test(f.path)), replace, dev)
+    if (!isRecord(r) || r.ok !== true) return { ok: false, reason: isRecord(r) && typeof r.reason === 'string' ? r.reason : 'io' }
+    await load()
+    return { ok: true, id: String(r.id) }
+  }
+
+  const api: PluginAdminApi = {
+    snapshot: () => ({
+      loading: catalog.loading,
+      broken: catalog.broken,
+      plugins: catalog.plugins.map((p): PluginItem => {
+        const r = running.get(p.key)
+        const known = deps.prefs().pluginsEnabled[p.key]
+        return {
+          key: p.key,
+          manifest: p.manifest,
+          runs: pluginRuns(p),
+          dev: p.dev,
+          state: r ? r.state : known !== undefined && !allowed(p) ? 'changed' : 'off',
+          ...(r?.error !== undefined ? { error: r.error } : {}),
+          settings: settingValues(p.manifest, deps.prefs().pluginSettings[p.key]),
+        }
+      }),
+    }),
+    async install(zip, replace = false) {
+      try {
+        const files: { path: string; data: Uint8Array }[] = []
+        for (const [path, entry] of zipEntries(zip)) if (!path.endsWith('/')) files.push({ path: path.replace(/\\/g, '/'), data: await entryBytes(entry) })
+        return await install(files, replace)
+      } catch {
+        return { ok: false, reason: 'zip' }
+      }
+    },
+    async create() {
+      const taken = new Set([...catalog.plugins, ...catalog.broken].map((p) => p.key))
+      let n = 1
+      const idOf = (): string => (n === 1 ? 'my-plugin' : `my-plugin-${n}`)
+      while (taken.has(idOf())) n++
+      const name = `${t('ui.plugin.newName')}${n === 1 ? '' : ` ${n}`}`
+      const files = (await deps.template()).map((f) => {
+        const text = f.path === 'plugin.json' ? `${JSON.stringify({ ...(JSON.parse(f.text) as object), id: idOf(), name }, null, 2)}\n` : f.text
+        return { path: f.path, data: new TextEncoder().encode(text) }
+      })
+      const r = await install(files, false, true)
+      // 自己建的，建它就是为了用：直接打开
+      if (r.ok) api.setEnabled(r.id, true)
+      return r
+    },
+    setEnabled(key, on) {
+      const p = catalog.plugins.find((x) => x.key === key)
+      if (!p) return
+      if (on) {
+        deps.prefs().pluginsEnabled[key] = p.digest
+        start(p)
+      } else {
+        delete deps.prefs().pluginsEnabled[key]
+        stop(key)
+      }
+      deps.scheduleDeviceSave()
+      refreshPanels()
+      syncBindings()
+    },
+    async uninstall(key) {
+      stop(key)
+      const r = await deps.bridge.pluginsRemove?.(key)
+      const ok = isRecord(r) && r.ok === true
+      if (ok) {
+        delete deps.prefs().pluginsEnabled[key]
+        delete deps.prefs().pluginSettings[key]
+        deps.scheduleDeviceSave()
+      }
+      await load()
+      return ok
+    },
+    setSetting(key, name, value) {
+      const all = deps.prefs().pluginSettings
+      all[key] = { ...all[key], [name]: value }
+      deps.scheduleDeviceSave()
+      const p = catalog.plugins.find((x) => x.key === key)
+      if (p) send(p.key, 'settings', settingValues(p.manifest, all[key]))
+    },
+    reload: load,
+    async reveal() {
+      const r = await deps.bridge.pluginsReveal?.()
+      return isRecord(r) && r.ok === true
+    },
+    subscribe(cb) {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+  }
+
+  function send(key: string, name: PluginEvent, detail: unknown): void {
+    running.get(key)?.worker?.postMessage({ type: 'event', name, detail })
+    for (const p of panels.values()) if (p.plugin === key) p.frame?.contentWindow?.postMessage({ type: 'event', name, detail }, '*')
+  }
+
+  catalog.subscribe(sync)
+  if (!catalog.loading) sync()
+
+  return {
+    api,
+    panel(plugin, id, slot) {
+      let p = panels.get(slot)
+      if (!p) {
+        const body = document.createElement('div')
+        body.className = 'plugin-panel'
+        p = { plugin, id, body, frame: null, digest: '-' }
+        panels.set(slot, p)
+      }
+      fill(p)
+      const found = catalog.plugins.find((x) => x.key === plugin)
+      const decl = found?.manifest.panels.find((x) => x.id === id)
+      return { title: decl ? pluginText(decl.title, locale()) : plugin, icon: decl?.icon ?? 'lucide:puzzle', body: p.body }
+    },
+    prunePanels(live) {
+      for (const k of [...panels.keys()]) if (!live.has(k)) panels.delete(k)
+    },
+    panels: () =>
+      catalog.plugins.filter(allowed).flatMap((p) => p.manifest.panels.map((x) => ({ plugin: p.key, panel: x.id, title: pluginText(x.title, locale()), icon: x.icon }))),
+    emit(event, detail) {
+      if (event === 'theme') {
+        const m = themeMessage()
+        for (const p of panels.values()) p.frame?.contentWindow?.postMessage(m, '*')
+        return
+      }
+      // 「打开了哪一页」「哪些块变了」本身就是笔记信息：没要读权限的插件收不到
+      for (const r of running.values()) if (r.state === 'on' && r.plugin.manifest.permissions.includes('read')) send(r.plugin.key, event, detail)
+    },
+  }
+}

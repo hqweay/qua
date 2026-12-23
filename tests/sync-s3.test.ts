@@ -9,7 +9,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { S3Error, S3Store, probeFailureReason, signRequest, type S3Config } from '../electron/sync/s3-store.ts'
+import { S3Error, S3Store, signRequest, type S3Config } from '../electron/sync/s3-store.ts'
+import { targetFailureReason } from '../electron/sync/target.ts'
 
 /* ------------------------------------------------------------ 签名对拍 */
 
@@ -350,25 +351,25 @@ test('probe 失败码：403 凭据/区域、404 桶/端点、非 S3 错归网络
   const denied = fakeFetch([() => new Response('denied', { status: 403 })])
   await assert.rejects(
     () => new S3Store(cfg(), { fetch: denied.fetch }).probe(),
-    (err: unknown) => probeFailureReason(err) === 'auth',
+    (err: unknown) => targetFailureReason(err) === 'auth',
   )
   const missing = fakeFetch([() => new Response('no bucket', { status: 404 })])
   await assert.rejects(
     () => new S3Store(cfg(), { fetch: missing.fetch }).probe(),
-    (err: unknown) => probeFailureReason(err) === 'not-found',
+    (err: unknown) => targetFailureReason(err) === 'not-found',
   )
   const offline = (async () => {
     throw new TypeError('fetch failed')
   }) as unknown as typeof fetch
   await assert.rejects(
     () => new S3Store(cfg(), { fetch: offline }).probe(),
-    (err: unknown) => probeFailureReason(err) === 'network',
+    (err: unknown) => targetFailureReason(err) === 'network',
   )
   // 认不出的状态码如实带出来，不猜成三类之一
   const odd = fakeFetch([() => new Response('teapot', { status: 418 })])
   await assert.rejects(
     () => new S3Store(cfg(), { fetch: odd.fetch }).probe(),
-    (err: unknown) => probeFailureReason(err) === 's3 418',
+    (err: unknown) => targetFailureReason(err) === 'http 418',
   )
 })
 

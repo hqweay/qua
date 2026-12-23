@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { CdcCutter, DEFAULT_CDC, chunkOf, cutPoints, missingChunks, sliceOf } from '../src/core/sync/cdc.ts'
+import { CdcCutter, DEFAULT_CDC, type CdcParams, chunkOf, cutPoints, missingChunks, sliceOf } from '../src/core/sync/cdc.ts'
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
 
@@ -25,19 +25,22 @@ function textBytes(n: number, seed = 1): Uint8Array {
   return new Uint8Array(out.slice(0, n))
 }
 
+/** 算法断言用的小参数：几百 KB 的语料就切得出很多块（生产用的 `DEFAULT_CDC` 一块约 1MB） */
+const SMALL: CdcParams = { minSize: 4 * 1024, avgSize: 16 * 1024, maxSize: 64 * 1024 }
+
 /* ------------------------------------------------------------ 确定性 */
 
 test('确定性：同一份字节切出同一组块（跨调用）', () => {
   const bytes = textBytes(200_000)
-  const a = cutPoints(bytes)
-  const b = cutPoints(bytes)
+  const a = cutPoints(bytes, SMALL)
+  const b = cutPoints(bytes, SMALL)
   assert.deepEqual(a, b, '分块必须确定性 —— 否则同一资产两次上传得到不同块')
   assert.ok(a.length > 1, '200KB 应该切出多块')
 })
 
 test('确定性：块的字节拼接回来等于原文（不丢字节）', () => {
   const bytes = textBytes(150_000)
-  const spans = cutPoints(bytes)
+  const spans = cutPoints(bytes, SMALL)
   const joined = new Uint8Array(bytes.length)
   let at = 0
   for (const s of spans) {
@@ -49,7 +52,7 @@ test('确定性：块的字节拼接回来等于原文（不丢字节）', () =>
 })
 
 test('确定性：块边界是连续且不重叠的', () => {
-  const spans = cutPoints(textBytes(100_000))
+  const spans = cutPoints(textBytes(100_000), SMALL)
   assert.equal(spans[0]!.start, 0)
   for (let i = 1; i < spans.length; i++) {
     assert.equal(spans[i]!.start, spans[i - 1]!.end, '块必须首尾相接')
@@ -70,11 +73,11 @@ test('边界：极短输入 ⇒ 一个块', () => {
 })
 
 test('边界：块长在 [min, max] 内（除末尾一块）', () => {
-  const spans = cutPoints(textBytes(500_000))
+  const spans = cutPoints(textBytes(500_000), SMALL)
   for (let i = 0; i < spans.length - 1; i++) {
     const len = spans[i]!.end - spans[i]!.start
-    assert.ok(len >= DEFAULT_CDC.minSize, `块 ${i} 太短：${len}`)
-    assert.ok(len <= DEFAULT_CDC.maxSize, `块 ${i} 太长：${len}`)
+    assert.ok(len >= SMALL.minSize, `块 ${i} 太短：${len}`)
+    assert.ok(len <= SMALL.maxSize, `块 ${i} 太长：${len}`)
   }
 })
 
@@ -95,8 +98,8 @@ test('前置插入：切点跟着内容走，绝大部分块被复用', () => {
   inserted.set(textBytes(1024, 99), 0)
   inserted.set(original, 1024)
 
-  const before = new Set(chunkOf(original, sha).map((c) => c.hash))
-  const after = chunkOf(inserted, sha)
+  const before = new Set(chunkOf(original, sha, SMALL).map((c) => c.hash))
+  const after = chunkOf(inserted, sha, SMALL)
   const kept = after.filter((c) => before.has(c.hash)).length
 
   /**
@@ -145,8 +148,8 @@ test('去重：尾部追加只影响最后一块', () => {
   appended.set(original, 0)
   appended.set(textBytes(2048, 42), original.length)
 
-  const before = new Set(chunkOf(original, sha).map((c) => c.hash))
-  const after = chunkOf(appended, sha)
+  const before = new Set(chunkOf(original, sha, SMALL).map((c) => c.hash))
+  const after = chunkOf(appended, sha, SMALL)
   const newOnes = after.filter((c) => !before.has(c.hash))
   assert.ok(newOnes.length <= 2, `追加只该产生 ≤2 个新块，实际 ${newOnes.length}`)
 })
@@ -182,17 +185,18 @@ test('内容寻址：相同内容的两块得到同一指纹（去重成立的�
 
 test('流式切分器与整份切分逐块一致（任意喂入粒度）', () => {
   // 等价性是流式上传的全部安全网：切点漂一字节，同一资产在两台机器上就切出两套块（去重静默失效）。
-  for (const [n, seed, feed] of [
-    [0, 1, 7],
-    [100, 2, 7],
-    [4096, 3, 1024],
-    [200_000, 4, 7],
-    [200_000, 5, 65_536],
-    [150_001, 6, 1],
+  for (const [n, seed, feed, params] of [
+    [0, 1, 7, SMALL],
+    [100, 2, 7, SMALL],
+    [4096, 3, 1024, SMALL],
+    [200_000, 4, 7, SMALL],
+    [200_000, 5, 65_536, SMALL],
+    [150_001, 6, 1, SMALL],
+    [6_000_000, 7, 65_536, DEFAULT_CDC],
   ] as const) {
     const bytes = textBytes(n, seed)
-    const whole = chunkOf(bytes, sha, DEFAULT_CDC).map((c) => c.hash)
-    const cutter = new CdcCutter(DEFAULT_CDC)
+    const whole = chunkOf(bytes, sha, params).map((c) => c.hash)
+    const cutter = new CdcCutter(params)
     const streamed: string[] = []
     for (let i = 0; i < n; i += feed) {
       for (const chunk of cutter.push(bytes.subarray(i, i + feed))) streamed.push(sha(chunk))

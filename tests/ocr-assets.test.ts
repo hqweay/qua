@@ -9,27 +9,20 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tempLibrary } from './temp-library.ts'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createFolderAssetStore } from '../src/kernel/library/assets.ts'
 import { readAssetBlockRefs } from '../src/kernel/library/reads.ts'
-import { applyRowWrites, openLibraryDb, type Db } from '../src/kernel/library/sqlite.ts'
+import { applyRowWrites, type Db } from '../src/kernel/library/sqlite.ts'
 import { DB_TABLES } from '../src/core/identity/library.ts'
 
-const dirs: string[] = []
 function tmpLibrary(): { db: Db; store: ReturnType<typeof createFolderAssetStore> } {
-  const d = mkdtempSync(join(tmpdir(), 'qua-ocr-assets-'))
-  dirs.push(d)
-  const r = openLibraryDb(join(d, 'qua.db'))
-  assert.equal(r.status, 'created')
-  const assets = join(d, 'assets')
+  const { db, dir } = tempLibrary('qua-ocr-assets-')
+  const assets = join(dir, 'assets')
   mkdirSync(assets, { recursive: true })
-  return { db: r.db!, store: createFolderAssetStore(r.db!, assets) }
+  return { db, store: createFolderAssetStore(db, assets) }
 }
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 /** 最小 PNG 头：够嗅类型、够读尺寸（不解码） */
 function pngHead(w: number, h: number): Uint8Array {

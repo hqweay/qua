@@ -16,6 +16,7 @@ import type {
   KernelUndoResult,
 } from '../core/kernel/protocol.ts'
 import type { LibraryBridge } from '../core/storage/ipc-adapter.ts'
+import type { Workspace } from '../core/storage/shape.ts'
 
 export interface KernelLinkLike {
   post(message: unknown): void
@@ -30,6 +31,12 @@ export interface KernelClient {
   request(message: Record<string, unknown>, timeoutMs?: number): Promise<unknown>
   call(method: string, ...args: unknown[]): Promise<unknown>
   callLong(method: string, args: readonly unknown[], timeoutMs: number): Promise<unknown>
+  /**
+   * 整份替换与整库备份单独成方法：`call` 的参数没有类型，曾经多包一层数组，宿主回
+   * 「参数不对」，「加入已有库／清空／重置」在桌面版一直失败而没有任何编译错误。
+   */
+  replaceWorkspace(ws: Workspace): Promise<{ status?: unknown; error?: unknown } | null>
+  backupLibrary(label: string): Promise<{ status?: unknown; path?: unknown; error?: unknown } | null>
   tx(ops: readonly Op[], meta?: {
     origin?: TxOrigin
     undo?: unknown
@@ -131,6 +138,8 @@ export function createKernelClient(link: KernelLinkLike): KernelClient {
     request,
     call,
     callLong,
+    replaceWorkspace: (ws) => callLong('replaceWorkspace', [ws], 60_000) as ReturnType<KernelClient['replaceWorkspace']>,
+    backupLibrary: (label) => callLong('backupLibrary', [label], 60_000) as ReturnType<KernelClient['backupLibrary']>,
     tx: (ops, meta = {}) =>
       request({ op: 'tx', ops, meta }, 30_000) as Promise<KernelTxResult>,
     undo: (sel) => request({ op: 'undo', ...(sel !== undefined ? { sel } : {}) }, 30_000) as Promise<KernelUndoResult>,
@@ -189,6 +198,7 @@ export function createKernelClient(link: KernelLinkLike): KernelClient {
   setCall('identity', 'identity')
   setCall('ftsMap', 'ftsMap')
   setCall('dependents', 'dependents')
+  setCall('mentions', 'mentions')
   setCall('roots', 'roots')
   setCall('relations', 'relations')
   setCall('indexRows', 'indexRows')

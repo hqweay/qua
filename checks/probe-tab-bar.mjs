@@ -110,6 +110,53 @@ check(menu, '最近关闭名单应列出条目与时间')
 await shot('closed-menu')
 await page.keyboard.press('Escape')
 
+/* —— 固定到顶栏：从按钮点开，名单贴着那颗按钮；再点收起；快捷命令仍落在页签条 —— */
+const pinTo = async (zone) => {
+  await page.locator('#topbar-right-pins .pin-add').click()
+  await settle()
+  await page.keyboard.type('最近关闭')
+  await settle()
+  await page.keyboard.press('Enter')
+  await settle()
+  await page.locator(`.layer-item[data-id="place-${zone}"]`).click()
+  await settle()
+}
+const PIN = '[data-pin-id="cmd:core.tab/recently-closed"]'
+const menuBox = () => page.evaluate(() => {
+  const el = document.querySelector('.layer-item[data-id^="closed:"]')?.closest('.layer')
+  return el ? el.getBoundingClientRect().toJSON() : null
+})
+const beside = async (sel, where) => {
+  await page.locator(sel).click()
+  await settle()
+  const m = await menuBox()
+  const b = await page.locator(sel).boundingBox()
+  check(m !== null && m.top >= b.y + b.height - 1 && m.top - (b.y + b.height) < 16 && m.left <= b.x + b.width && m.right >= b.x && m.right <= page.viewportSize().width,
+    `${where}：名单应贴着被点的按钮且不出屏：菜单 ${JSON.stringify(m)} 按钮 ${JSON.stringify(b)}`)
+  await shot(`closed-pin-${where}`)
+  await page.locator(sel).click()
+  await settle()
+  check((await menuBox()) === null, `${where}：再点一次应收起`)
+}
+page.setDefaultTimeout(5000)
+await pinTo('rightTools')
+await beside(`#topbar-right-pins ${PIN}`, '横排')
+await invoke('core.tab/toggle-vertical')
+await settle()
+await beside(`#topbar-right-pins ${PIN}`, '竖排')
+await invoke('core.tab/toggle-vertical')
+await settle()
+await invoke('core.tab/recently-closed')
+await settle()
+const loose = await menuBox()
+const home = await page.evaluate(() => {
+  const list = document.querySelector('#center-tab-list')
+  return (list.hidden ? document.querySelector('#center-tab-add') : list).getBoundingClientRect().toJSON()
+})
+check(loose !== null && loose.top >= home.bottom - 1 && loose.left <= home.right && loose.right >= home.left, `不从按钮调用时仍落在页签条：${JSON.stringify([loose, home])}`)
+await page.keyboard.press('Escape')
+await settle()
+
 /* —— 垂直页签 —— */
 const node = await page.evaluate(() => {
   window.__firstTab = document.querySelector('.center-tab')

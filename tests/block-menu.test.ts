@@ -69,7 +69,7 @@ test('「转为…」是子菜单行，正文/引文共用同一条命令且各�
     return a && typeof a === 'object' && 'type' in a && typeof a.type === 'string' ? a.type : ''
   }
   const rows = BINDINGS.filter((b) => b.kind === 'menu' && b.group === 'blockKind/1')
-  assert.deepEqual(rows.map(typeArg), ['outline', 'core/quote', 'core/code', 'core/math', 'core/asset'])
+  assert.deepEqual(rows.map(typeArg), ['outline', 'core/quote', 'core/code', 'core/math', 'core/video', 'core/asset'])
   const anchor = BINDINGS.find((b) => b.kind === 'menu' && b.submenu === 'blockKind/')
   assert.ok(anchor?.actsOn, '子菜单锚点要自己声明作用域')
   assert.ok(rows.every((b) => b.actsOn === 'block'), '换骨架按 id 执行，记录面也要出现')
@@ -110,7 +110,7 @@ test('作用域切分：块级动作在记录面可用，位置/选区动作不�
   const actsOnOf = (b: Binding): string =>
     b.actsOn ?? (b.command ? (declOf(b.command)?.actsOn ?? 'editor') : 'editor')
   const menuTree = BINDINGS.filter(
-    (b) => b.kind === 'menu' && /^block(\/|Copy\/|Insert\/|New\/|Move\/|Role\/)/.test(b.group ?? ''),
+    (b) => b.kind === 'menu' && /^block(\/|Copy\/|Insert\/|New\/|Move\/|Props\/|More\/)/.test(b.group ?? ''),
   )
   const blockOnly = menuTree.filter((b) => actsOnOf(b) === 'block').map((b) => b.command)
 

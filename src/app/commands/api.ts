@@ -40,7 +40,9 @@ import {
   insertJournalDay,
   isBlankPlaceholder,
   isCurrentPropKind,
+  childSlotOf,
   isDeleted,
+  liveChildren,
   isEmbedBlock,
   isJournal,
   isPropDefBlock,
@@ -534,7 +536,7 @@ export function apiCommands(
           insertedCount += countOf(rest)
         }
       } else {
-        const at = index ?? parent.children.length
+        const at = index === undefined ? parent.children.length : childSlotOf(parent, index)
         forest.forEach((r, i) => tx.insert(r, parent.id, at + i))
         rootIds.push(...forest.map((r) => r.id))
         insertedCount += countOf(forest)
@@ -1049,12 +1051,14 @@ export function apiCommands(
     }
     const ref = parseBlockRef(args.block, 'block')
     const hasText = args.text !== undefined
-    const hasTags = args.tags !== undefined
+    const editsTags = args.addTags !== undefined || args.removeTags !== undefined
+    if (editsTags && args.tags !== undefined) throw badArgs('use either tags or addTags/removeTags, not both')
+    const hasTags = args.tags !== undefined || editsTags
     const hasProps = args.props !== undefined
     const hasAliases = args.aliases !== undefined
     const hasDocMode = args.docMode !== undefined
     if (!hasText && !hasTags && !hasProps && !hasAliases && !hasDocMode) {
-      throw badArgs('update-block requires at least one of text/tags/props/aliases/docMode')
+      throw badArgs('update-block requires at least one of text/tags/addTags/removeTags/props/aliases/docMode')
     }
     let docMode: boolean | undefined
     if (hasDocMode) {
@@ -1080,9 +1084,20 @@ export function apiCommands(
     }
 
     let tagRefs: NameRef[] | undefined
+    /** 只加／只去时原有的那些：不动它们，悬空的也原样留着 */
+    let keptTags: string[] = []
     if (hasTags) {
-      if (!Array.isArray(args.tags)) throw badArgs('tags must be an array')
-      tagRefs = args.tags.map((t, i) => parseNameRef(t, `tags[${i}]`))
+      const list = (key: 'tags' | 'addTags' | 'removeTags'): NameRef[] => {
+        const raw = args[key]
+        if (raw === undefined) return []
+        if (!Array.isArray(raw)) throw badArgs(`${key} must be an array`)
+        return raw.map((t, i) => parseNameRef(t, `${key}[${i}]`))
+      }
+      if (editsTags) {
+        const drop = new Set(list('removeTags').map((r) => ('id' in r ? r.id : resolveTagRead(r))))
+        keptTags = tagIdsOf(target).filter((id) => !drop.has(id))
+        tagRefs = list('addTags').filter((r) => !keptTags.includes(resolveTagRead(r) ?? ''))
+      } else tagRefs = list('tags')
       for (const r of tagRefs) {
         if ('id' in r) {
           const tb = kb.get(r.id)
@@ -1095,7 +1110,7 @@ export function apiCommands(
     if (hasAliases) aliasList = parseAliasList(args.aliases, target)
 
     const tagIdsRead = tagRefs
-      ? tagRefs.map((r) => resolveTagRead(r)).filter((x): x is string => x !== undefined)
+      ? [...keptTags, ...tagRefs.map((r) => resolveTagRead(r)).filter((x): x is string => x !== undefined)]
       : tagIdsOf(target)
 
     interface UpdatePropPlan {
@@ -1174,7 +1189,7 @@ export function apiCommands(
         tx.patch(target.id, (b) => writeBlockContent(b, textContent))
       }
       if (tagRefs !== undefined) {
-        const ids: string[] = []
+        const ids: string[] = [...keptTags]
         for (const r of tagRefs) {
           const res = resolveTagCreate(r, tx)
           ids.push(res.id)
@@ -1309,16 +1324,17 @@ export function apiCommands(
     if (parent.id === target.id || kb.pathOf(parent.id).some((p) => p.id === target.id)) {
       throw badArgs('cannot move a block into itself or its descendants')
     }
-    const at = index ?? parent.children.length
-    if (validateOnly) {
-      const siblings = parent.children.filter((c) => c.id !== target.id)
-      const predicted = Math.min(at, siblings.length)
-      return { blockId: target.id, parentId: parent.id, index: predicted, moved: false, validatedOnly: true }
-    }
+    const others = liveChildren(parent).filter((c) => c.id !== target.id)
+    const at = Math.min(index ?? others.length, others.length)
+    if (validateOnly) return { blockId: target.id, parentId: parent.id, index: at, moved: false, validatedOnly: true }
     d.run((tx) => {
-      tx.move(target.id, parent.id, at)
+      // 搬移的下标是「先把自己拿走」之后的：同一个父里往后搬时，自己占的那一格不算
+      const slot = childSlotOf(parent, at, target.id)
+      const own = parent.children.findIndex((c) => c.id === target.id)
+      tx.move(target.id, parent.id, own >= 0 && own < slot ? slot - 1 : slot)
     })
-    const after = kb.get(parent.id)?.children.findIndex((c) => c.id === target.id) ?? -1
+    const parentNow = kb.get(parent.id)
+    const after = parentNow ? liveChildren(parentNow).findIndex((c) => c.id === target.id) : -1
     return { blockId: target.id, parentId: parent.id, index: after >= 0 ? after : at, moved: true }
   }
 

@@ -12,8 +12,8 @@
  * ## 五步（顺序即依赖）
  *
  * ```
- * no-s3        这个库还没配 S3（往哪个桶去）
- * s3-incomplete 配了，但字段没填全或密钥不在本机钥匙串
+ * no-target    还没选存到哪
+ * incomplete   选了，但没填全或密钥不在本机钥匙串
  * no-key       还没生成库钥匙
  * locked       有钥匙但本机没解锁（换机器 / 钥匙串被清）
  * ready        一切就绪，可以同步
@@ -26,14 +26,14 @@
 import type { MsgId } from '../infra/msg.ts'
 
 /** 同步页的一个状态 */
-export type SyncPhase = 'no-s3' | 's3-incomplete' | 'no-key' | 'locked' | 'ready'
+export type SyncPhase = 'no-target' | 'incomplete' | 'no-key' | 'locked' | 'ready'
 
 /** 推导所需的事实（每一项都由调用方从真实来源取） */
 export interface SyncFacts {
-  /** 库设置里有没有 `sync-s3` 那一格 */
-  hasS3Config: boolean
-  /** 那一份配置能不能拿去同步（必填齐 ＋ 本机钥匙串里有密钥） */
-  s3Complete: boolean
+  /** 选过存到哪没有 */
+  hasTarget: boolean
+  /** 那一份配置能不能拿去同步（必填齐 ＋ 需要的密钥在本机钥匙串里） */
+  targetComplete: boolean
   /** 这个库有没有钥匙状态（`sync-key.json` 在不在） */
   hasKeyState: boolean
   /** 本机此刻有没有解开的 RK（钥匙串里有，或用户刚输入过） */
@@ -52,14 +52,14 @@ export interface SyncPhaseResult {
 /**
  * **算当前阶段**。
  *
- * 顺序有讲究：先查「往哪个桶去」（没配 S3 时后面都无从谈起），再查钥匙。
+ * 顺序有讲究：先查「存到哪」（没选时后面都无从谈起），再查钥匙。
  */
 export function syncPhaseOf(facts: SyncFacts): SyncPhaseResult {
-  if (!facts.hasS3Config) {
-    return { phase: 'no-s3', hint: 'ui.sync.hint.noS3', canSync: false }
+  if (!facts.hasTarget) {
+    return { phase: 'no-target', hint: 'ui.sync.hint.noTarget', canSync: false }
   }
-  if (!facts.s3Complete) {
-    return { phase: 's3-incomplete', hint: 'ui.sync.hint.s3Incomplete', canSync: false }
+  if (!facts.targetComplete) {
+    return { phase: 'incomplete', hint: 'ui.sync.hint.incomplete', canSync: false }
   }
   if (!facts.hasKeyState) {
     return { phase: 'no-key', hint: 'ui.sync.hint.noKey', canSync: false }

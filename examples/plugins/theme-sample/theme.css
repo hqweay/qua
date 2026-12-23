@@ -1,0 +1,47 @@
+/*
+ * 主题就是给这些变量换个值。没写到的用应用默认值，用不上的行整行删掉。
+ * 先改第一组，整个界面就换了样子；后面几组按需要再动。
+ */
+:root {
+  /* ---------- 底色：四层，亮色主题里越往下越暗 ---------- */
+  --ui-surface-raised: #fbfaf8; /* 浮起来的：菜单、弹窗、输入框 */
+  --ui-surface: #f4f2ee; /* 正文的底 */
+  --ui-surface-sunken: #eae8e3; /* 凹下去的：两侧边栏 */
+  --ui-canvas: #e1ded9; /* 最底下的画布 */
+
+  /* ---------- 文字：越往下越浅。最浅的那档也要在底色上看得清 ---------- */
+  --ui-text: #23211e;
+  --ui-text-secondary: #4f4d49;
+  --ui-text-tertiary: #6b6964;
+
+  /* ---------- 线 ---------- */
+  --ui-border: #cac7c2;
+  --ui-border-subtle: #dddbd6;
+
+  /* ---------- 强调色：链接、选中、按钮 ---------- */
+  --ui-accent: #ad4d23;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12); /* 选中的底色，跟着强调色走 */
+
+  /* ---------- 指针停留、当前所在 ---------- */
+  --ui-bg-hover: rgba(35, 33, 30, 0.05);
+  --ui-bg-current: rgba(35, 33, 30, 0.08);
+
+  /* ---------- 状态：删除、警告、完成 ---------- */
+  --ui-danger: #b3261e;
+  --ui-warn: #8a5a00;
+  --ui-ok: #2e6b3f;
+
+  /* ---------- 代码 ---------- */
+  --ui-code-bg: #eae8e3;
+  --ui-code-keyword: #7a3e9d;
+  --ui-code-string: #2e6b3f;
+  --ui-code-comment: #6b6964;
+  --ui-code-number: #9a4a12;
+  --ui-code-function: #23579b;
+  --ui-code-type: var(--ui-accent);
+
+  /* ---------- 字体、圆角：想改再去掉注释 ---------- */
+  /* --ui-font-body: 'LXGW WenKai', 'Microsoft YaHei', sans-serif; */
+  /* --ui-font-mono: 'JetBrains Mono', Consolas, monospace; */
+  /* --ui-radius-md: 8px; */
+}

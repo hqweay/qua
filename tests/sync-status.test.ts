@@ -45,12 +45,12 @@ test('上次失败：error，但 ready 时仍允许重试', () => {
   assert.equal(st.canSync, true)
 })
 
-test('锁定 / 没配 S3 / S3 不全 / 没钥匙：各说各的配置缺口，都不能点同步', () => {
+test('锁定 / 没选存到哪 / S3 不全 / 没钥匙：各说各的配置缺口，都不能点同步', () => {
   const locked = syncIndicatorOf({ ...BASE, phase: 'locked' })
   assert.deepEqual([locked.tone, locked.label, locked.canSync], ['locked', 'ui.sync.status.locked', false])
-  const noS3 = syncIndicatorOf({ ...BASE, phase: 'no-s3' })
+  const noS3 = syncIndicatorOf({ ...BASE, phase: 'no-target' })
   assert.deepEqual([noS3.tone, noS3.label, noS3.canSync], ['warning', 'ui.sync.status.unconfigured', false])
-  const incomplete = syncIndicatorOf({ ...BASE, phase: 's3-incomplete' })
+  const incomplete = syncIndicatorOf({ ...BASE, phase: 'incomplete' })
   assert.deepEqual(
     [incomplete.tone, incomplete.label, incomplete.canSync],
     ['warning', 'ui.sync.status.unconfigured', false],

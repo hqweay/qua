@@ -11,7 +11,7 @@
  *    （候选迭代）共用同一份 matcher／`applySort`／回退判据；索引路径见 `index-port.ts`
  *    的 `queryByIndex`；`QuerySpec` 仍是那个 canonical JSON。
  */
-import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, assetSourceOf, type Block, type IdentityKind } from '../model/model.ts'
+import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, isRecordHost, assetSourceOf, type Block, type IdentityKind } from '../model/model.ts'
 import { ASSET_TYPE } from '../model/types.ts'
 import { assetKindOf, isAssetKind, type AssetKind } from '../infra/assets.ts'
 import { MARK_KINDS, normMarks, type Content, type Marks } from '../model/runs.ts'
@@ -441,7 +441,7 @@ function walk(blocks: readonly Block[], fn: (b: Block, ancestors: Block[]) => vo
      * `_kind`／`_type` 这类通用属性条件是「哪些定义是日期」的唯一问法。
      */
     const ancestors = ctx.path.slice(0, -1)
-    if (ancestors.some(isPropDefBlock)) return
+    if (isRecordHost(b) || ancestors.some(isPropDefBlock)) return
     fn(b, ancestors)
   })
 }
@@ -708,7 +708,7 @@ export function evaluateQueryIds(
     if (site === undefined) return undefined
     if (site === null) continue
     // 与 `walk()` 同一条：祖先链里有属性定义块 ⇒ 这行不是内容行（定义块自己仍可命中）
-    if (site.ancestors.some(isPropDefBlock)) continue
+    if (isRecordHost(site.block) || site.ancestors.some(isPropDefBlock)) continue
     if (!matcher.matches(spec.where, site.block)) continue
     rows.push(site)
   }
@@ -757,7 +757,7 @@ export function evaluateQueryPage(
       }
       if (!started) return
       const ancestors = ctx.path.slice(0, -1)
-      if (ancestors.some(isPropDefBlock)) return
+      if (isRecordHost(b) || ancestors.some(isPropDefBlock)) return
       if (env.excludeIds?.has(b.id)) return
       if (!matcher.matches(spec.where, b)) return
       if (matched >= totalCap) return
@@ -801,7 +801,7 @@ export function evaluateQueryPageIds(
     const site = locate(id)
     if (site === undefined) return undefined
     if (site === null) continue
-    if (site.ancestors.some(isPropDefBlock)) continue
+    if (isRecordHost(site.block) || site.ancestors.some(isPropDefBlock)) continue
     if (!matcher.matches(spec.where, site.block)) continue
     if (matched >= totalCap) continue
     matched++

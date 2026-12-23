@@ -208,6 +208,17 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
 }
+[data-ruled] > .layer-group {
+  height: 0;
+  margin: var(--ui-gap-2) var(--ui-gap-4);
+  padding: 0;
+  overflow: hidden;
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+[data-ruled] > .layer-group:first-child {
+  margin-block-start: 0;
+  border: 0;
+}
 .layer-item {
   display: flex;
   align-items: center;

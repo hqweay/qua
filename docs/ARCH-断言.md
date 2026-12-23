@@ -286,11 +286,10 @@ AST 遍历 `electron/**/*.ts`，按**白名单**判：只放行 `node:*`／`elec
 静态查：`src/core/infra/theme.ts`（re-export 到 `src/main.ts`）里有 `prefers-color-scheme` 的
 `matchMedia` 监听；`index.html` 有首屏 `color-scheme` 兜底；JS 里没有「按主题切 class」。
 多主题仍只动数据属性与 token/CSS：`data-theme` 记档位，`data-theme-preset` 记当前生效的主题 id
-（内置预设覆盖只在 `tokens.css` 的 token 段；主题插件按 id 选中后走独立的 `#qua-theme-css` 样式表与
-受控 Worker 沙箱），`data-theme-resolved` 记解析后的亮暗供预览与系统切换；DOM 形状不变。
+（内置预设覆盖只在 `tokens.css` 的 token 段；自己调的与插件带来的主题走独立的 `#qua-theme-css` 样式表），`data-theme-resolved` 记解析后的亮暗供预览与系统切换；DOM 形状不变。
 **「跟随系统真的变色」是渲染行为**，静态查不了 ⇒ 由 smoke T11 用
 Playwright 的 `emulateMedia({ colorScheme })` 真跑（真 Chrome 里 `data-theme` 恒为 `system`、
-底色从亮变暗）；主题插件导入/注册/启停/JS 沙箱/卸载回退由 smoke T553 真跑。
+底色从亮变暗）；自己调的主题的存改删、收发与回退由 smoke T553 真跑。
 
 ### `[22]` 块树遍历只有一个入口
 
@@ -512,7 +511,7 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[55]` electron 只有明确壳模块可依赖 Electron
 
-- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 8 个壳模块（`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
+- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 11 个壳模块（`note-preload`／`quick-note`／`video`／`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
 - **判据**：HTTP/MCP 适配、网关、无窗 CLI、路径与数据适配必须是可独立 Node 运行的纯模块；新增壳依赖必须显式进白名单，否则会静默把无窗能力钉回 Electron 进程。
 - **反证两向**（已跑）：在 `electron/api-server.ts` 顶部加 `import 'electron'` ⇒ `[55]` 红并报 `electron/api-server.ts:1`；还原即绿。
 

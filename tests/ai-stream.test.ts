@@ -1101,3 +1101,19 @@ test('chat 安全统计：connect/idle/total/chat 超时阶段与重试尝试次
   }, undefined, () => {}), { ok: true, text: '重连成功' })
   assert.deepEqual(retry.list, [{ attempts: 2 }])
 })
+
+test('正文开头的 <think> 段算思考：切在分片中间、没有闭合、只在中间出现都认得清', () => {
+  const run = (pieces: string[]) => {
+    const d = createChatSseDecoder()
+    const events: AiStreamEvent[] = []
+    for (const content of pieces) events.push(...d.push(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`))
+    events.push(...d.end())
+    const join = (type: 'text' | 'reasoning') => events.map((e) => (e.type === type ? e.delta : '')).join('')
+    return { text: join('text'), reasoning: join('reasoning'), final: d.result().text }
+  }
+  assert.deepEqual(run(['<thi', 'nk>先想', '一想</th', 'ink>\n\n答案']), { text: '答案', reasoning: '先想一想', final: '答案' })
+  assert.deepEqual(run(['<thinking>想</thinking>', '好']), { text: '好', reasoning: '想', final: '好' })
+  assert.deepEqual(run(['<think>没说完']), { text: '', reasoning: '没说完', final: '' })
+  assert.deepEqual(run(['标签 <think> 是什么', '？']), { text: '标签 <think> 是什么？', reasoning: '', final: '标签 <think> 是什么？' })
+  assert.deepEqual(run(['<', 'b>粗</b>']), { text: '<b>粗</b>', reasoning: '', final: '<b>粗</b>' })
+})

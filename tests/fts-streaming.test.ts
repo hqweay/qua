@@ -13,9 +13,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { tempLibrary } from './temp-library.ts'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
 import { rebuildFtsStreaming } from '../src/app/boot/fts-rebuild.ts'
@@ -25,7 +23,7 @@ import { tokenizeText, type TokenizedText } from '../src/core/search/tokenizer.t
 import { compileMatch } from '../src/core/search/query.ts'
 import { META_KEYS } from '../src/core/identity/library.ts'
 import { workspaceToRowWrites, type RawLibraryRows, type RowWrite, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, searchFts, type Db } from '../src/kernel/library/sqlite.ts'
+import { applyRowWrites, searchFts, type Db } from '../src/kernel/library/sqlite.ts'
 import { readBlockRows, readDocRows, readRootIds } from '../src/kernel/library/reads.ts'
 import type { LibraryClient, LibraryReadResult } from '../src/core/storage/library-client.ts'
 import type { Block } from '../src/core/model/model.ts'
@@ -171,17 +169,9 @@ test('流式重建：期间有编辑被跳过 ⇒ 自动重试一轮，干净后
 
 /* ═══════════════════════════════════════════════════════ 等式（真 SQLite） */
 
-const dirs: string[] = []
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
-function freshDb(): { db: Db; dir: string } {
-  const d = mkdtempSync(join(tmpdir(), 'qua-fts-'))
-  dirs.push(d)
-  const opened = openLibraryDb(join(d, 'qua.db'))
-  assert.ok(opened.status === 'created' || opened.status === 'ok', `开库失败：${opened.status}`)
-  return { db: opened.db, dir: d }
+function freshDb() {
+  return tempLibrary('qua-fts-')
 }
 
 /** 跨子树的形状：页 A 归属标签 T、引用页 B；标签与字段定义都是自己的顶层根 */

@@ -173,6 +173,7 @@ export const CATEGORY_ICONS: Record<string, string> = {
   [t('menu.cat.dev')]: 'lucide:flask-conical',
   [t('menu.cat.widget')]: 'lucide:square-kanban',
   [t('menu.cat.export')]: 'lucide:download',
+  [t('menu.cat.plugin')]: 'lucide:puzzle',
 }
 
 /** 绑定 → 行（菜单/斜杠/工具栏/面板都用它；标题来自**命令表**，绑定只负责挂载点） */
@@ -1104,6 +1105,8 @@ export class Layers {
     // 子面板的抬头已经是这一组的名字（`title: row.label`）：第一组再画一遍就是同一句话两次。
     // 多组子菜单仍保留分隔（图片尺寸／对齐这类），只吞掉与抬头重复的那一次。
     let firstGroupSeen = false
+    // 「打开」组里第一行就叫「打开」：标题没说新东西，整张菜单改画分隔线（字留给读屏）
+    level.listEl.toggleAttribute('data-ruled', level.rows.some((r) => r.label === groupTitle(r.group)))
     level.rows.forEach((r, i) => {
       if (!level.compact) {
         const g = groupTitle(r.group)
@@ -2539,14 +2542,15 @@ export class Layers {
   /* ------------------------------------------------------------ toast */
 
   /**
-   * 一条提示。给了 `action` 就是**可执行提示条**：不急着消失（8s），
+   * 一条提示。给了 `action`（一个或几个）就是**可执行提示条**：不急着消失（8s），
    * 点按钮先跑动作再收起——「说一句」与「给一个出口」是同一条链路。
    */
   toast(
     text: string,
     kind: 'ok' | 'warn' | 'info' = 'info',
-    action?: { label: string; run: () => void },
+    action?: { label: string; run: () => void } | readonly { label: string; run: () => void }[],
   ): void {
+    const actions = action === undefined ? [] : Array.isArray(action) ? (action as readonly { label: string; run: () => void }[]) : [action as { label: string; run: () => void }]
     if (!this.toastEl) {
       const c = document.createElement('div')
       c.className = 'toasts'
@@ -2556,21 +2560,21 @@ export class Layers {
     const t = document.createElement('div')
     t.className = `toast toast-${kind}`
     t.textContent = text
-    if (action) {
+    for (const act of actions) {
       t.dataset.action = '1'
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'toast-action'
-      button.textContent = action.label
+      button.textContent = act.label
       button.addEventListener('click', () => {
-        action.run()
+        act.run()
         t.classList.add('out')
         setTimeout(() => t.remove(), 300)
       })
       t.appendChild(button)
     }
     this.toastEl.appendChild(t)
-    const life = action ? 8000 : 2200
+    const life = actions.length > 0 ? 8000 : 2200
     setTimeout(() => t.classList.add('out'), life)
     setTimeout(() => t.remove(), life + 600)
   }

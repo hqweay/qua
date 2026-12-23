@@ -123,6 +123,14 @@ export type PropCreateMode = 'reuse' | 'new'
  */
 export type ArgRefKind = 'prop' | 'tag' | 'block' | 'choice'
 
+/** 从哪颗按钮点出来的（纯几何）：声明里收 `anchor` 的命令把菜单贴着它开 */
+export interface Anchor {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
 /** 命令声明（纯语义）：**没有 `key`／`context`／`host`**——落点归绑定表 */
 export interface CommandDecl {
   /** 命名空间名（`core/*` 保留给系统命令） */
@@ -497,6 +505,13 @@ export interface App {
    * 所以撤销、落盘与别的改外链入口同一条路。返回 `false` ⇒ 目标/宿主能力不成立（已有反馈）。
    */
   fetchLinkTitle(runId: string): boolean
+  /**
+   * **放一个视频块**：已有的视频块换地址／某块后面新建／把正文里那条链接变过去。
+   * 认不出是哪家的视频 ⇒ 提示一句，什么都不改。
+   */
+  insertVideo(o: { url: string } & ({ blockId: string } | { afterId: string } | { linkId: string })): boolean
+  /** 新视频块的地址输入框 */
+  focusVideoUrl(blockId: string): void
   /**
    * **粘贴链接后自动取网页标题**（受设备偏好开关控制）：与 `fetchLinkTitle` 共用目标校验、
    * 提示与 `set-link` 写回；只在桌面宿主且开关打开时发起，网页版或关闭时直接返回 false。
@@ -927,6 +942,13 @@ export interface App {
    */
   extractToPage(blockId: string): boolean
   /**
+   * **把页／标签并进另一个**：内容、名字、所有指向它的地方都归目标。
+   * `targetId` 缺席 ⇒ 弹出选择。先问库、装齐相关页再写，所以是异步的；一次撤销全回。
+   */
+  mergeInto(blockId: string, targetId?: string): void
+  /** 起的名字已经归 `holder`：说一句，能合并就顺手给一颗「合并」 */
+  nameTaken(blockId: string, name: string, holder: import('../model/model.ts').Block): void
+  /**
    * 打开块配置弹窗（名字、露面、显示模式、标签、归属、脸）——纯 UI，落在装配层。
    * `anchor` 缺省锚在当前光标；`autofocus` 把光标放进「添加别名」输入框
    * （无名块被打成标签的那条路用）。属性面板的脸行不经过这里：它就地换脸。
@@ -1153,8 +1175,10 @@ export interface App {
   closeRightTabs(tabId?: string): boolean
   /** 重开最近关闭的页签（省略 key ＝ 最近一张）；名单空或目标已不在返回 false */
   reopenClosedTab(key?: string): boolean
+  /** 打开便签小窗；这个宿主没有就提示一句并返回 false */
+  openQuickNote(): boolean
   /** 打开「最近关闭」名单 */
-  showClosedTabs(): boolean
+  showClosedTabs(anchor?: Anchor): boolean
   /** 把另一张页签并排放到当前屏的右侧／下方（多张可选时先挑） */
   splitWith(side: 'right' | 'bottom'): boolean
   /** 把这张页签放到某一侧 */
@@ -1268,6 +1292,11 @@ export interface App {
   setCodeWrap(blockId: string, wrap: boolean): void
   /** 开/关一个槽（槽的开关归槽自己；`side` 只有左右，中心槽常驻） */
   toggleDock(side: 'left' | 'right'): void
+  /** 亮出资料库目录（没有就在左侧开一张整面页签） */
+  showDocTree(): boolean
+  /** 收进资料库的某一页：普通块放镜像，页面和标签放入口；去哪儿由用户挑 */
+  collectToDocTree(ids: readonly string[]): boolean
+  locateInDocTree(): boolean
   /**
    * 收起 / 展开一侧槽里的**所有卡**（槽头那颗按钮的键盘入口）。
    * 判据与按钮同一条：有展开的卡 ⇒ 全收；全收着 ⇒ 全展开。

@@ -24,10 +24,11 @@
  *    那时它只做混淆不做加密。所以启动时要**检查 `getSelectedStorageBackend()`**
  *    并在退化时明确告诉用户「这台机器上钥匙只做了混淆」。
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { safeStorage } from 'electron'
 import type { LibraryKeyState } from './keys.ts'
+import type { TargetKind } from '../../src/core/sync/target.ts'
 
 /** 库目录里的钥匙状态文件名（与 `qua.db`／`library.json` 同级） */
 export const SYNC_KEY_FILE = 'sync-key.json'
@@ -196,47 +197,43 @@ export function writeAiSecret(deps: KeyStoreDeps, configId: string, secret: stri
 }
 
 
-/* ------------------------------------------------------------ 库级 S3 密钥 */
+/* ------------------------------------------------------------ 库级存储密钥 */
 
 /**
- * **这个库的 S3 密钥在钥匙串里的条目**。
+ * **这个库的存储密钥在钥匙串里的条目**（S3 的 secret、WebDAV 的密码，一种一条）。
  *
- * 与 RK 同一本钥匙串文件、同一套 `safeStorage`，但**按库 id 分开**：
- * `qua.sync.s3.<库 id>`。S3 配置是库的属性，密钥跟着库走——一个库一把，
- * 不会出现「A 库的密钥被 B 库借用」的悬空引用。
+ * 与 RK 同一本钥匙串文件、同一套 `safeStorage`，但**按库 id 分开**：存到哪是库的属性，
+ * 密钥跟着库走，不会出现「A 库的密钥被 B 库借用」。
  */
-export function s3EntryFor(libraryId: string): string {
-  return `qua.sync.s3.${libraryId}`
+export function targetEntryFor(libraryId: string, kind: TargetKind): string {
+  return `qua.sync.${kind}.${libraryId}`
 }
 
-/** 读这个库的 S3 密钥；没有／解不开 ⇒ `null`（让用户重填） */
-export function readSyncSecret(deps: KeyStoreDeps, libraryId: string): string | null {
+/** 读这个库某种存储的密钥；没有／解不开（换了用户、钥匙串被清）⇒ `null`，让用户重填 */
+export function readSyncSecret(deps: KeyStoreDeps, libraryId: string, kind: TargetKind): string | null {
   const path = join(deps.userDataDir, KEYCHAIN_FILE)
   if (!existsSync(path)) return null
   try {
     const all = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>
-    const raw = all[s3EntryFor(libraryId)]
+    const raw = all[targetEntryFor(libraryId, kind)]
     if (typeof raw !== 'string' || raw === '') return null
     const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(raw, 'base64'))) as unknown
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     const secret = (parsed as { secretAccessKey?: unknown }).secretAccessKey
     return typeof secret === 'string' && secret !== '' ? secret : null
   } catch {
-    // 解不开（换了用户 / 钥匙串被清）⇒ 当作「没有」，让用户重填
     return null
   }
 }
 
-/** 写这个库的 S3 密钥（**整份替换**：空串 ＝ 清空） */
-export function writeSyncSecret(deps: KeyStoreDeps, libraryId: string, secret: string): boolean {
+/** 写这个库某种存储的密钥（**整份替换**：空串 ＝ 清空） */
+export function writeSyncSecret(deps: KeyStoreDeps, libraryId: string, kind: TargetKind, secret: string): boolean {
   const path = join(deps.userDataDir, KEYCHAIN_FILE)
   try {
     const all = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>) : {}
-    if (secret === '') delete all[s3EntryFor(libraryId)]
-    else
-      all[s3EntryFor(libraryId)] = safeStorage
-        .encryptString(JSON.stringify({ secretAccessKey: secret }))
-        .toString('base64')
+    const entry = targetEntryFor(libraryId, kind)
+    if (secret === '') delete all[entry]
+    else all[entry] = safeStorage.encryptString(JSON.stringify({ secretAccessKey: secret })).toString('base64')
     writeFileSync(path, JSON.stringify(all), { mode: 0o600 })
     return true
   } catch {
@@ -245,6 +242,11 @@ export function writeSyncSecret(deps: KeyStoreDeps, libraryId: string, secret: s
 }
 
 /* ------------------------------------------------------------ 库目录那份 */
+
+/** 删掉库目录里的钥匙状态（这个库不再同步）；本来就没有也算成 */
+export function clearKeyState(libraryDir: string): void {
+  rmSync(join(libraryDir, SYNC_KEY_FILE), { force: true })
+}
 
 /** 读库目录里的钥匙状态；没有 ⇒ `null`（这个库还没启用同步） */
 export function readKeyState(libraryDir: string): LibraryKeyState | null {

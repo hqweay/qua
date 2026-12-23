@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "id": "theme-sample",
+  "name": { "zh": "主题模板", "en": "Theme template" },
+  "version": "1.0.0",
+  "description": { "zh": "复制一份，改成自己的颜色", "en": "Copy it and make it yours" },
+  "author": "",
+  "icon": "lucide:palette",
+  "themes": [
+    { "id": "theme-sample", "name": { "zh": "主题模板", "en": "Theme template" }, "variant": "light", "file": "theme.css" }
+  ]
+}
