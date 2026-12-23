@@ -22,6 +22,8 @@ export interface CenterTabInfo {
   icon: string
   active: boolean
   pinned?: boolean
+  /** 分屏时露在别的面板里（不是键盘所在那一屏） */
+  shown?: boolean
 }
 
 export interface CenterTabsHandlers {
@@ -46,6 +48,15 @@ type RowSpec = { id: string; active: boolean; handlers: CenterTabsHandlers }
 const rowSpecs = new WeakMap<HTMLElement, RowSpec>()
 const pulseTimers = new WeakMap<HTMLElement, number>()
 let draggedTabId: string | null = null
+
+/** 正在拖的页签 id（舞台的分屏落区与页签条的拖排共用这一份） */
+export function draggedCenterTab(): string | null {
+  return draggedTabId
+}
+/** 从别处拖起一张页签（副面板抬头）：登记之后，页签条与舞台都照常接 */
+export function setDraggedCenterTab(id: string | null): void {
+  draggedTabId = id
+}
 
 function clearDropMarks(root: HTMLElement): void {
   for (const row of root.querySelectorAll<HTMLElement>('.center-tab')) {
@@ -128,6 +139,8 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
   el.dataset.tabId = tab.id
   el.dataset.active = tab.active ? '1' : '0'
   el.dataset.pinned = tab.pinned === true ? '1' : '0'
+  if (tab.shown === true) el.dataset.shown = '1'
+  else delete el.dataset.shown
   el.setAttribute('aria-selected', String(tab.active))
   el.tabIndex = tab.active ? 0 : -1
   if (el.dataset.tip !== tab.title) el.dataset.tip = tab.title

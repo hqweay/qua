@@ -60,6 +60,8 @@ export interface DockWindowInstance {
   blockId: string
   /** 所属 tab id：卡片状态与回调作用在这一叠上 */
   tabId?: string
+  /** 这一份自己的滚动容器（分屏副面板给；侧槽随整槽滚动，不给） */
+  scroller?: HTMLElement
 }
 
 export interface DockWindowsDeps {
@@ -152,7 +154,7 @@ export class DockWindows {
     for (const entry of entries) {
       const block = this.deps.kb.get(entry.blockId)
       if (!block) continue
-      const w = this.ensure(entry.key, entry.blockId, entry.tabId, block)
+      const w = this.ensure(entry.key, entry.blockId, entry.tabId, block, entry.scroller)
       // 头＝身份（块名）：改名后跟着走（只改文本，不重建头）
       const title = w.card.querySelector<HTMLElement>('.dock-card-title')
       const name = this.deps.label(entry.blockId)
@@ -168,6 +170,7 @@ export class DockWindows {
     blockId: string,
     tabId: string | undefined,
     block: Block,
+    scroller?: HTMLElement,
   ): { blockId: string; block: EditableBlock; card: HTMLElement } {
     const had = this.windows.get(instanceKey)
     if (had) return had
@@ -193,6 +196,7 @@ export class DockWindows {
 
     const win = new EditableBlock({
       host,
+      ...(scroller ? { scroller, focusSurface: true } : {}),
       store: this.deps.store,
       write: this.deps.write,
       // 窗口不是「真实兄弟序」：点空白不建块、删段根不删块（只是同一批块的一个视图）。
@@ -345,6 +349,11 @@ export class DockWindows {
     }
     attempt(90)
     return true
+  }
+
+  /** 某一份摆放的编辑器（还没建／已拆 ⇒ null） */
+  editorOf(instanceKey: string): BlockEditor | null {
+    return this.windows.get(instanceKey)?.block.ed ?? null
   }
 
   private dispose(instanceKey: string): void {

@@ -1155,6 +1155,15 @@ export interface App {
   reopenClosedTab(key?: string): boolean
   /** 打开「最近关闭」名单 */
   showClosedTabs(): boolean
+  /** 把另一张页签并排放到当前屏的右侧／下方（多张可选时先挑） */
+  splitWith(side: 'right' | 'bottom'): boolean
+  /** 把这张页签放到某一侧 */
+  splitPlace(tabId: string, side: 'left' | 'right' | 'top' | 'bottom'): boolean
+  /** 收起当前这一屏，页签留在条里；单屏时返回 false */
+  closeSplitPane(): boolean
+  /** 只留当前这一屏 */
+  onlySplitPane(): boolean
+  focusNextPane(): boolean
   /** 页签条在顶部横排与左侧竖排之间切换 */
   toggleVerticalTabs(): boolean
   /** 竖排页签条折成一列图标／展开；横排时返回 false */

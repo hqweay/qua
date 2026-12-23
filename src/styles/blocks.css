@@ -4354,23 +4354,24 @@
  *    的段尾，在那一台里插入不归外层管，渲染层也不给它们画＋。判据是「这一段是不是
  *    主编辑面的段」，不是「在不在 #editor 里面」。
  */
-#editor > .sec > .sec-mount {
+:is(#editor, .dock-window-editor) > .sec > .sec-mount {
   position: relative;
 }
-#editor > .sec > .sec-mount > .blk-insert {
+:is(#editor, .dock-window-editor) > .sec > .sec-mount > .blk-insert {
   left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift));
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
 }
 /* 面板隐藏时槽塌成零高：＋留在负偏移会压到上一行（标题气口那颗＋或最后一块的块标）。
    没有面板可对齐，就落到槽下沿——仍在最后一行之后、下一段边界之前。 */
-#editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert {
+#editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert,
+.dock-window-editor > .sec > .sec-mount > .blk-insert {
   top: calc(var(--ui-gap-6) / 2);
 }
 /* 一颗一屏：根行（标题气口）归上＋，子行与挂载槽归下＋。
    用兄弟选择器 ~ 代替祖先 :has()：鼠标滑过行时不再触发整段 .sec 的 :has() 重算。 */
-#editor > .sec > .blk:not([data-title-gap='1']):hover ~ .sec-mount > .blk-insert,
-#editor > .sec > .sec-mount:hover > .blk-insert {
+:is(#editor, .dock-window-editor) > .sec > .blk:not([data-title-gap='1']):hover ~ .sec-mount > .blk-insert,
+:is(#editor, .dock-window-editor) > .sec > .sec-mount:hover > .blk-insert {
   opacity: 0.6;
 }
 .mount {
@@ -7291,7 +7292,7 @@ button.blk-auto-chip {
  */
 
 /* 可读宽度：一层 padding-inline，不为它加 wrapper（现有行/段选择器依赖 #editor > .sec > .blk） */
-#editor[data-presentation='document'] {
+:is(#editor, .dock-window-editor)[data-presentation='document'] {
   /* 可读宽度是**文字**宽度：两侧至少留出块标列，标记挂在文字列左侧 */
   padding-inline: max(
     calc(var(--ui-marker-slot) + var(--ui-gap-4)),
@@ -7302,11 +7303,11 @@ button.blk-auto-chip {
 }
 
 /* 文字列＝measure 边缘（按列表祖先数缩进）；列表项另把标记放进正文列（见下） */
-#editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
   padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
 }
 /* 非列表行的块标列悬挂在文字列左侧：块标/抓手/折叠三角在左侧留白里，正文不右移 */
-#editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
   margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
 /*
@@ -7315,10 +7316,10 @@ button.blk-auto-chip {
  * 祖先数缩进 ⇒ 嵌套段落与父列表文字落在同一列。`.left` 脱离正文流（折叠三角/
  * 抓手留在标记左侧），只有它自己定位回层左缘；不改变整行其他直接子的间距。
  */
-#editor[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) {
   padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent) + var(--doc-list-marker-col));
 }
-#editor[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
   position: absolute;
   top: 0;
   left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
@@ -7326,48 +7327,48 @@ button.blk-auto-chip {
 }
 
 /* 聚焦根是这一屏的标题（H1）：普通块用正文，有别名用别名 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'] {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] {
   --blk-fs: var(--ui-fs-2xl);
   --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
   font-weight: 600;
   padding-top: var(--ui-gap-4);
   padding-bottom: var(--ui-gap-5);
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
   height: auto;
   /* 文档标题与正文同一条文字左缘：别名头从 measure 边缘起排（不套大纲根行的 marker 槽缩进） */
   padding-left: 0;
   margin-inline-start: 0;
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-alias {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-alias {
   flex-basis: 100%;
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
   font-size: var(--ui-fs-2xl);
   font-weight: 600;
 }
 /* 页根/有名字的根的正文是副标题，不跟标题一起放大 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .blk-flow > .tx {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .blk-flow > .tx {
   font-size: var(--ui-fs-md);
   font-weight: 400;
   color: var(--ui-text-secondary);
 }
 /* 别名头占掉第一行之后，块标站的是**副标题那一行**：gutter 的行盒（`1lh`）也得按
    副标题的档算，否则仍按行字号（2xl）算 ⇒ 块标比副标题低一截。 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .left {
   font-size: var(--ui-fs-md);
 }
 /* 副标题行：负 margin 会把 `.left` 的外尺寸变负，和 100% 的标题塞进同一 flex 行
    （块标跑到右边）⇒ 这里把块标改成相对偏移挂到左侧，正文槽用同一负 margin 让回
    起笔列；隐藏正文行（标题行内含块标）仍走上面的序规则。 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
   margin-left: 0;
   left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
   margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
   opacity: 0;
 }
 
@@ -7380,23 +7381,23 @@ button.blk-auto-chip {
  * 藏的是圆点／结构脸／色环本身——阅读面靠等宽标题与图自己分身份，
  * 块标的抓手仍由 hover／聚焦浮出（见下一条）。
  */
-#editor[data-presentation='document'] .blk[data-style='p'] .marker-mark,
-#editor[data-presentation='document'] .blk[data-style='h'] .marker-mark,
-#editor[data-presentation='document'] .blk[data-code='1'] .marker::before,
-#editor[data-presentation='document'] .blk[data-asset='1'] .marker::before,
-#editor[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
-#editor[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ico,
-#editor[data-presentation='document'] .blk[data-code='1'] .marker .marker-ring,
-#editor[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ring {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='p'] .marker-mark,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='h'] .marker-mark,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker::before,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker::before,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ico,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker .marker-ring,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ring {
   opacity: 0;
 }
-#editor[data-presentation='document'] .blk:focus-within .marker .grip {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .marker .grip {
   opacity: var(--ui-soft);
 }
 
 /* 导轨是结构 chrome：文档阅读面默认不画 */
-#editor[data-presentation='document'] .blk .rails,
-#editor[data-presentation='document'] .blk .rail-self {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .rails,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .rail-self {
   display: none;
 }
 
@@ -7409,9 +7410,9 @@ button.blk-auto-chip {
  *
  * 文档根（`[data-doc-root]` 那条）有自己的呼吸，这里不叠第二份。
  */
-#editor[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']),
-#editor[data-presentation='document'] .blk[data-code='1']:not([data-doc-root='1']),
-#editor[data-presentation='document'] .blk[data-asset='1']:not([data-doc-root='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']),
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1']:not([data-doc-root='1']),
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1']:not([data-doc-root='1']) {
   padding-block: var(--ui-gap-1) var(--ui-gap-3);
 }
 
@@ -7421,26 +7422,26 @@ button.blk-auto-chip {
  * `.left` 负边距），`.tx` 起点就是 measure 边缘 ⇒ 身体再缩一格会比正文
  * 右凸一格。豁免与上面几何条同一组（引述行／露面行列宽另有来源）。
  */
-#editor[data-presentation='document'] .blk[data-code='1']:not([data-quote-line]):not([data-embed='1']) > .blk-code-host,
-#editor[data-presentation='document'] .blk[data-asset='1']:not([data-quote-line]):not([data-embed='1']) > .blk-asset-body {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1']:not([data-quote-line]):not([data-embed='1']) > .blk-code-host,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1']:not([data-quote-line]):not([data-embed='1']) > .blk-asset-body {
   width: 100%;
   margin-inline-start: 0;
 }
-#editor[data-presentation='document'] .blk[data-style='h']:not([data-doc-root='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='h']:not([data-doc-root='1']) {
   padding-top: var(--ui-gap-3);
 }
 
 /* 属性行默认藏；悬停/聚焦这一行时才出现（阅读面不摆元数据） */
-#editor[data-presentation='document'] .blk .blk-props-manage,
-#editor[data-presentation='document'] .blk .blk-props-line {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .blk-props-manage,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .blk-props-line {
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
 }
-#editor[data-presentation='document'] .blk:hover .blk-props-manage,
-#editor[data-presentation='document'] .blk:focus-within .blk-props-manage,
-#editor[data-presentation='document'] .blk:hover .blk-props-line,
-#editor[data-presentation='document'] .blk:focus-within .blk-props-line {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:hover .blk-props-manage,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .blk-props-manage,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:hover .blk-props-line,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .blk-props-line {
   opacity: 1;
   pointer-events: auto;
 }

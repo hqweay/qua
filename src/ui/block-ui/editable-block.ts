@@ -130,6 +130,16 @@ export interface EditableBlockDeps {
    * 焦点落在 tab 按钮上时重排 tab 条，同样会把正被按的那颗换掉。
    */
   area?: HTMLElement
+  /**
+   * 这一列自己的滚动容器（省略 ＝ 没有自己的滚动，随外层卡片滚，全部行都挂载）。
+   * 给了它，行就按视口窗口挂载——整页内容住进来的面（分屏）必须给。
+   */
+  scroller?: HTMLElement
+  /**
+   * **一屏就是这一块**（分屏副面板）：根行画大标题／封面，跟随文档排版模式，画段边插入标记。
+   * 缺省是「别人屏上的一张卡」，根行只是普通一行。
+   */
+  focusSurface?: boolean
   /** 外部变化到重载的防抖窗口。挂载区重查更贵（要跑查询），给 200 */
   debounceMs?: number
   /**
@@ -338,10 +348,11 @@ export class EditableBlock {
     if (this.editor) return this.editor
     const ed = new BlockEditor({
       container: this.host,
-      blankArea: this.host,
+      blankArea: this.deps.scroller ?? this.host,
       // 记录视图：没有「视图级同级」——不画段边插入标记。删段根默认放行
       //（根是真实块，删除＝软删，面按 store 重算收尾）；绑定单一块的岛显式关闭
-      allowInsertMarks: false,
+      allowInsertMarks: this.deps.focusSurface === true,
+      ...(this.deps.focusSurface === true ? { focusSurface: true } : {}),
       ...(this.deps.rowSelection ? { rowSelection: this.deps.rowSelection } : {}),
       allowRootRemove: this.deps.allowRootRemove !== false,
       rootRemoveFill: this.deps.rootRemoveFill !== false,

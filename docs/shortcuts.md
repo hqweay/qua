@@ -34,6 +34,8 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘[` / `⌘]` | back / forward (tab history) |
 | `⌘W` / `⇧⌘W` | close the current tab (the last tab falls back to today) / close the window (`Ctrl+W` / `Ctrl+Shift+W` outside macOS) |
 | `⌘⇧T` | reopen the most recently closed tab; press again for earlier ones (`Ctrl+Shift+T` outside macOS) |
+| `⌘\` / `⌘⇧\` | split right / down: pick a tab to place side by side (`Ctrl+\` / `Ctrl+Shift+\` outside macOS) |
+| `F6` | move between panes |
 | `F12` / `⌥⌘I` | developer tools (also in packaged builds) |
 | `⌘⇧[` / `⌘⇧]` / `⌃Tab` / `⌃⇧Tab` | previous / next tab (`Ctrl+Tab` / `Ctrl+Shift+Tab` outside macOS) |
 

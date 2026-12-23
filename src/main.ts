@@ -196,6 +196,7 @@ import { setupFind, type FindController } from './app/wiring/find.ts'
 import { setupDocModeOffer } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { setupTabBar } from './app/wiring/tab-bar.ts'
+import { setupSplit } from './app/wiring/split.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
@@ -5226,7 +5227,8 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
+  split: () => splitView?.port ?? null,
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -5388,9 +5390,13 @@ const tabBar = setupTabBar({
   toast: (text) => app.toast(text),
 })
 
+/** 分屏：副面板与侧槽窗口同一台组件，等窗口依赖就绪再装；没装好之前就是单屏 */
+let splitView: ReturnType<typeof setupSplit> | null = null
+
 function renderCenterTabs(tabs: readonly TabInfo[]): void {
   tabBar.apply()
-  paintCenterTabs(chrome.centerTabsEl, tabs, {
+  splitView?.paint()
+  paintCenterTabs(chrome.centerTabsEl, tabs.map((tab) => ({ ...tab, active: tab.current, shown: tab.shown && !tab.current })), {
     activate: (id) => {
       activateTab(id)
     },
@@ -5418,7 +5424,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             id: tab.id,
             label: tab.title,
             ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
-            hint: tab.active ? t('ui.tabs.current') : '',
+            hint: tab.current ? t('ui.tabs.current') : '',
             // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
             icon: tab.icon,
             group: t('ui.tabs.group'),
@@ -5528,6 +5534,21 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                   icon: 'lucide:panel-right-open',
                   command: 'core.dock/open-block',
                   args: { blockId: tab.blockId, side: 'right' },
+                },
+              ]
+            : []),
+          ...(splitView
+            ? [
+                {
+                  id: 'tab/split',
+                  label: t('ui.split.group'),
+                  icon: 'lucide:columns-2',
+                  children: [
+                    ...splitView.menuRows(id),
+                    ...(splitView.active() && tab.shown
+                      ? [{ id: 'split/release', label: t('ui.split.close'), icon: 'lucide:x', onActivate: () => splitView?.closeTabPane(id) }]
+                      : []),
+                  ],
                 },
               ]
             : []),
@@ -7237,6 +7258,11 @@ const app: App = {
   },
   newTab: () => newTab(),
   closeTab: (id) => closeTab(id),
+  splitWith: (side) => splitView?.splitWith(side) ?? false,
+  splitPlace: (tabId, side) => splitView?.place(tabId, side) ?? false,
+  closeSplitPane: () => splitView?.closeFocused() ?? false,
+  onlySplitPane: () => splitView?.onlyFocused() ?? false,
+  focusNextPane: () => splitView?.focusNext() ?? false,
   reopenClosedTab: (key) => tabBar.reopen(key),
   showClosedTabs: () => tabBar.showClosed(),
   toggleVerticalTabs: () => tabBar.toggleVertical(),
@@ -8754,6 +8780,23 @@ dockWindows = {
   right: new DockWindows(menus.dockWindowsDeps('right')),
 }
 setWindows(dockWindows)
+
+splitView = setupSplit({
+  stage: chrome.centerStageEl,
+  main: chrome.centerMainEl,
+  mainHead: chrome.centerHeadEl,
+  layers,
+  tabs: splitTabs,
+  windows: menus.splitWindowsDeps(),
+  loadDocThen: ensureDocsLoaded,
+  closeTab,
+  refreshTabs,
+  focusMainEditor: () => {
+    ed = mainEd
+    if (editorFaceActive(listTabs())) mainEd.focusSelf({ preventScroll: true })
+  },
+  toast: (text, kind) => app.toast(text, kind),
+})
 
 menus.bindResize('left', dockLeft)
 menus.bindResize('right', dockRight)

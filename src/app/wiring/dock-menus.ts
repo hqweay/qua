@@ -513,5 +513,15 @@ export function setupCardMenus(deps: DockMenusDeps) {
     })
   }
 
-  return { showCardMenu, showShortcutMenu, showTileMenu, showWidgetGallery, pickShortcutBlock, dockWindowsDeps, bindResize }
+  /** 分屏副面板：与侧槽窗口同一份装配，只有折叠表、关闭与卡壳状态归分屏自己 */
+  const splitWindowsDeps = (): Omit<ConstructorParameters<typeof DockWindows>[0], 'folds' | 'onClose' | 'cardState'> => {
+    const { folds: _folds, onClose: _onClose, cardState: _cardState, ...rest } = dockWindowsDeps('right')
+    return {
+      ...rest,
+      wire: (editor, change) => deps.wireEditor(editor, change, 'split', true),
+      mountArea: (block, instanceKey) => deps.mountWindowArea(block, `split:${instanceKey}`),
+    }
+  }
+
+  return { showCardMenu, showShortcutMenu, showTileMenu, showWidgetGallery, pickShortcutBlock, dockWindowsDeps, splitWindowsDeps, bindResize }
 }
