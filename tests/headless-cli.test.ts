@@ -145,13 +145,17 @@ test('无窗 serve --stdio：本地 JSON-RPC 初始化、列工具、调用工�
   assert.equal(res.code, 0, res.stderr)
   const lines = res.stdout.trim().split('\n').map((line) => JSON.parse(line) as { id?: number; result?: unknown; error?: unknown })
   const byId = new Map(lines.map((line) => [line.id, line]))
-  assert.ok((byId.get(1)?.result as { protocolVersion?: string }).protocolVersion)
-  const tools = (byId.get(2)?.result as { tools?: { name: string }[] }).tools ?? []
+  const init = byId.get(1)?.result as { protocolVersion?: string } | undefined
+  assert.ok(init?.protocolVersion)
+  const list = byId.get(2)?.result as { tools?: { name: string }[] } | undefined
+  const tools = list?.tools ?? []
   assert.ok(tools.some((tool) => tool.name === 'qua_find_blocks'))
   assert.equal(tools.some((tool) => tool.name === 'qua_ask_user'), false)
-  const called = byId.get(3)?.result as { isError?: boolean; structuredContent?: { matches?: { blockId: string }[] } }
-  assert.equal(called.isError, false)
-  assert.ok((called.structuredContent?.matches ?? []).some((item) => item.blockId === fx.seed.id))
+  const called = byId.get(3)?.result as
+    | { isError?: boolean; structuredContent?: { matches?: { blockId: string }[] } }
+    | undefined
+  assert.equal(called?.isError, false)
+  assert.ok((called?.structuredContent?.matches ?? []).some((item) => item.blockId === fx.seed.id))
 })
 
 test('无窗模式库寻址：显式 --library 必须存在；没有 lastOpenedId 不猜单库', async (t) => {
