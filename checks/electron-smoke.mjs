@@ -197,7 +197,7 @@ await check('E1 启动：加载 dist 产物、preload 面在位、无页面报�
 
 /* ═══════════════════════════════════════════════════ E2 内核端口骨架 */
 
-await check('E2 库宿主端口协议：attach 拿到直连宿主的通道，请求/回复与事件分流', async () => {
+await check('E2 库宿主端口协议：attach 拿到经主进程 bridge 的宿主通道，请求/回复与事件分流', async () => {
   const { app, page } = await launch('kernel-port')
   const roundTrip = await page.evaluate(async () => {
     const link = await window.kb.kernel.attach()
@@ -241,7 +241,7 @@ await check('E2 库宿主端口协议：attach 拿到直连宿主的通道，请
   assert(roundTrip.got?.ok === true && roundTrip.got?.result?.hello === '世界', `ping 回包不对：${JSON.stringify(roundTrip.got)}`)
   assert(roundTrip.info?.ok === true && roundTrip.info?.result?.status === 'ok', `libraryInfo 回包不对：${JSON.stringify(roundTrip.info)}`)
   assert(second.sameObject === false, '连续两次 attach 应是两条独立通道')
-  return 'attach() → MessagePort → 库宿主：ping 与 libraryInfo 往返都成立；事件与回复分流；每次 attach 独立通道'
+  return 'attach() → MessagePort → 主进程 bridge → 宿主 socket：ping 与 libraryInfo 往返都成立；事件与回复分流；每次 attach 独立通道'
 })
 
 /* ═══════════════════════════════════════════════════ E3 应用菜单 */

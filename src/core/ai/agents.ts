@@ -9,7 +9,7 @@
  * 只有布尔/封闭枚举/模型名；任何 token、key、stderr 原文都不出本模块。
  */
 import { isCliAgentId, type AiConfig, type AiPrefs } from './config.ts'
-import { parseStrictHttpUrl } from '../infra/url.ts'
+import { isMachineMcpUrl } from '../api/addressing.ts'
 import { CLI_AGENTS, agentDefinition, type AgentDefinition, type CliAgentId } from './agent-defs.ts'
 import { normalizeAcpInstance, type AcpRegistryInstance } from './acp-registry.ts'
 import { resolveAcpRoute } from './acp-route.ts'
@@ -1392,7 +1392,7 @@ function sanitizeMcp(mcp: AgentMcpConfig | undefined): AgentMcpConfig | null {
   const url = typeof mcp.url === 'string' ? mcp.url.trim() : ''
   const token = typeof mcp.token === 'string' ? mcp.token : ''
   if (!url || !token || token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token)) return null
-  if (/["'\\]/.test(url) || !parseStrictHttpUrl(url)) return null
+  if (/["'\\]/.test(url) || !isMachineMcpUrl(url)) return null
   return { url, token }
 }
 

@@ -171,11 +171,11 @@ test('tools/call：直通 core.api/*（无 action 分派）；成功统一 {ok:t
   assert.equal(lastAudit.command, 'core.api/get-block')
 })
 
-test('tools/call：未知工具 / forward 抛错 / 无渲染层 都折成 isError 文本，不转发未知工具', async () => {
+test('tools/call：未知工具 / forward 抛错 / 宿主不可达 都折成 isError 文本，不转发未知工具', async () => {
   const { deps, calls } = setup((env) => {
     const args = env.args as { mode?: string } | undefined
     if (args?.mode === 'throw') throw new Error('network down')
-    if (args?.mode === 'null') return null
+    if (args?.mode === 'null') return { ok: false, error: { code: 'host-unavailable', message: 'library host unavailable' } }
     return { ok: true, result: {} }
   })
   const unknown = await processMcpPayload(callTool('bogus', {}), deps)
@@ -190,7 +190,7 @@ test('tools/call：未知工具 / forward 抛错 / 无渲染层 都折成 isErro
 
   const nullReply = await processMcpPayload(callTool('qua_get_block', { block: { id: 'x' }, mode: 'null' }), deps)
   assert.equal((nullReply.body as { result: { isError: boolean } }).result.isError, true)
-  assert.equal(textJson(nullReply.body as { result?: unknown }).error?.code, 'renderer-unavailable')
+  assert.equal(textJson(nullReply.body as { result?: unknown }).error?.code, 'host-unavailable')
 })
 
 test('协议错误：未知方法 -32601、非法请求 -32600、tools/call 参数错 -32602、空批量', async () => {

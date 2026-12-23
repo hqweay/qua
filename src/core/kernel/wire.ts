@@ -1,7 +1,7 @@
 /**
- * 内核协议在 JSON 传输（LAN HTTP）上的值编码。
+ * 内核协议在 JSON 传输（本机 socket / LAN HTTP）上的值编码。
  *
- * MessagePort 用结构化克隆，跨 HTTP 只有 JSON；协议里会出现 Map/Set/ArrayBuffer/
+ * 本机 socket 与 HTTP 只有 JSON；协议里会出现 Map/Set/ArrayBuffer/
  * Uint8Array/undefined，直接 JSON 会静默丢类型。这里用带标签的 JSON 保形，
  * 只服务消息边界，业务层仍拿原始值。二进制资产走独立 HTTP 路由，不经这里。
  */

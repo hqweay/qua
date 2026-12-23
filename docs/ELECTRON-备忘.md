@@ -14,18 +14,18 @@
 
 ```
 electron/main.ts     窗口 / 菜单 / 生命周期 / 数据目录 / 壳 IPC 转发与库宿主 fork
-electron/kernel.ts   每库一个库宿主（utilityProcess.fork）：权威模型、事务、撤销、派生/FTS、机器网关
+electron/kernel.ts   每库一个库宿主（独立 Node，本地 socket）：权威模型、事务、撤销、派生/FTS、机器网关
 electron/library/    一库一窗、注册表、窗口生命周期；壳面 IPC 只按 sender 路由并转给宿主
 electron/lan-server.ts  局域网 HTTP/SSE 网关（默认关）：配对会话、静态页、按库转发宿主协议
 electron/preload.ts  最小面：kb.kernel.attach() + qua.*（壳面能力与关闭握手）
 src/**               编辑器、命令表、绑定表、渲染；库读写经宿主端口（浏览器仍是 IndexedDB/localStorage）
 ```
 
-主进程不解释块语义、不直接打开库文件；库状态由每库唯一库宿主持有。窗口拿到的是直连本库宿主的端口，机器接口按当前活动库转发到同一宿主。
+主进程不解释块语义、不直接打开库文件；库状态由每库唯一库宿主持有。窗口通过主进程 bridge 接本库宿主 socket，机器接口按请求库（缺省 lastOpenedId）转发到同一宿主。
 
 ### 0.1 壳的技术要点
 
-- **库宿主已落地**：每库一个 `utilityProcess.fork()`（`dist-electron/kernel.cjs`），主进程只 fork、把端口转交窗口与宿主、管生命周期；窗口通过 `kb.kernel.attach()` 直连宿主，消息不经主进程解释。
+- **库宿主已落地**：每库一个独立 Node 宿主（`dist-electron/kernel.cjs`，App 用 `utilityProcess.fork` 拉起，CLI 可拉起同一入口），只监听本地 socket；主进程/窗口/机器接口都是 socket 客户端，窗口经主进程 bridge 接入，端口协议不变。
 - **窗口尺寸/位置记忆**：`<userData>/window-state.json`（400ms 防抖，记 `getNormalBounds()`）。
 - **菜单是中文的**，按 macOS 规范：`相 / 文件(关闭窗口 ⇧⌘W) / 编辑 / 视图 / 窗口(最小化 ⌘M)`；
   dev 下多「重新加载 / 开发者工具」，打包后自动消失。
@@ -457,10 +457,10 @@ page.evaluate: TypeError: port.postMessage is not a function
 ### 4.3 库宿主与端口
 
 ```
-库宿主（每库一个 utilityProcess.fork）        主进程                      窗口 / preload
-  库模型 + 事务 + 撤销 + 派生/FTS/OCR  ◀── 只 fork / 转交端口 / 生命周期 ──▶  kb.kernel.attach()
+库宿主（每库一个独立 Node 进程，本地 socket） 主进程                      窗口 / preload
+  库模型 + 事务 + 撤销 + 派生/FTS/OCR  ◀── socket + 主进程 bridge / 生命周期 ──▶  kb.kernel.attach()
   机器网关 / 审阅写 / 同步簿记              ▲       │
-                                            └── 机器接口按当前活动库转发（无窗也可服务）
+                                            └── 机器接口按目标库转发（无窗也可服务）
 ```
 
 - 端口协议（`src/core/kernel/protocol.ts`）：`call`（具名读/设置/资产/维护）、`tx`（op 批＋撤销归属）、
@@ -468,8 +468,8 @@ page.evaluate: TypeError: port.postMessage is not a function
 - 宿主是**每库唯一写者**：提交成功才广播，失败回滚且零广播；提交方的 tx 不回放自己的变更，其他面按事件投影。
 - 执照与撤销归属：`tx.meta.undo` 声明 `entry` / `action` / `none`；宿主账本记录，动作收口由 `undo/action-finish` 完成，
   跨面写入不会混进主窗的交互撤销栈。
-- 主窗口经 `kb.kernel.attach()` 拿到直达宿主的 MessagePort；`qua.*` 壳面 IPC 只做窗口/库/设备能力，
-  数据请求按 sender 路由给宿主。机器接口不依赖「最后 attach 的窗口」：它按当前活动库转发，窗口全关后宿主仍可服务，直到库移除或应用退出。
+- 主窗口经 `kb.kernel.attach()` 拿到与宿主协议的端口（主进程 bridge 到本地 socket）；`qua.*` 壳面 IPC 只做窗口/库/设备能力，
+  数据请求按 sender 路由给宿主。机器接口不依赖「最后 attach 的窗口」：它按目标库转发，窗口全关后宿主仍可服务，直到库移除或应用退出。
 
 ### 4.4 CSP：**已有 meta，dev 口径仍待收紧**
 

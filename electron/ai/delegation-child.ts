@@ -21,6 +21,7 @@ import {
   type AssistantNativeSessionBinding,
 } from '../../src/core/ai/native-sessions.ts'
 import { normalizeAiUsage } from '../../src/core/ai/output-speed.ts'
+import { machineMcpUrl } from '../../src/core/api/addressing.ts'
 import type { DelegatedTaskRunResult } from './delegation.ts'
 
 export const CHILD_DELEGATED_SYSTEM_PROMPT =
@@ -84,7 +85,7 @@ export async function runDelegatedChildTask(
   const budgetKey = deps.budgetKeyFor(senderId, childRunId)
   const mcp = childToken === null
     ? undefined
-    : { url: `http://127.0.0.1:${deps.apiPort}/mcp`, token: childToken }
+    : { url: machineMcpUrl(deps.apiPort, task.owner.libraryId), token: childToken }
   const ops = deps.createOps()
   // 只有宿主确实支持稳定会话目录时才请求原生会话，避免把无能力夹具打成 bad-args。
   const nativeSession = typeof ops?.ensureSessionDir === 'function'

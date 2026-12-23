@@ -1,11 +1,15 @@
 /**
  * 本机 HTTP 基座的传输层验收：Host 白名单、Bearer、命名空间白名单、状态映射、
- * 体积上限与无渲染层 503。业务正确性在 dispatcher/api-commands 的单测里，这里只钉传输。
+ * 体积上限、库寻址参数与宿主不可达 503。业务正确性在 dispatcher/api-commands 的单测里，这里只钉传输。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
 import { createApiServer } from '../electron/api-server.ts'
+import { MachineGateway } from '../electron/machine-gateway.ts'
+
+const LIB = 'a'.repeat(32)
+const OTHER = 'b'.repeat(32)
 
 interface Resp {
   status: number
@@ -55,6 +59,7 @@ const env = (extra: Record<string, unknown> = {}) =>
 interface AuditEntry {
   at: number
   clientId: string | null
+  libraryId: string | null
   command: string | null
   ok: boolean
   error: string | null
@@ -63,32 +68,51 @@ interface AuditEntry {
 }
 
 async function withServer(
-  fn: (port: number, calls: unknown[], audits: AuditEntry[]) => Promise<void>,
+  fn: (port: number, calls: unknown[], audits: AuditEntry[], targets: string[]) => Promise<void>,
   opts?: {
     logArgs?: boolean
+    lastOpenedId?: string | null
     putAsset?: (bytes: Uint8Array, mime: string, name?: string) => Promise<{ ok: true; result: unknown } | { ok: false; error: { code: string; message: string } } | null>
-    mcpToken?: (token: string) => { scope: 'read' | 'write'; action?: string; proposal?: boolean } | null
+    mcpToken?: (token: string) => { scope: 'read' | 'write'; action?: string; proposal?: boolean; libraryId?: string } | null
   },
 ): Promise<void> {
   const calls: unknown[] = []
   const audits: AuditEntry[] = []
+  const targets: string[] = []
+  const machine = new MachineGateway({
+    registry: () => ({
+      libraries: [
+        { id: LIB, dir: `/libs/${LIB}`, name: 'A' },
+        { id: OTHER, dir: `/libs/${OTHER}`, name: 'B' },
+      ],
+      lastOpenedId: opts?.lastOpenedId === undefined ? LIB : opts.lastOpenedId,
+    }),
+    hosts: {
+      forwardApi: async (libraryId, envelope) => {
+        targets.push(libraryId)
+        calls.push(envelope)
+        const e = envelope as { args?: { __null?: boolean; __err?: string } }
+        if (e.args?.__null) return null
+        if (e.args?.__err) return { ok: false, error: { code: e.args.__err, message: 'm' } }
+        return { ok: true, result: { rootIds: ['r1'] } }
+      },
+      forwardAssetPut: async (libraryId, bytes, mime, name) => {
+        targets.push(libraryId)
+        if (!opts?.putAsset) return null
+        return opts.putAsset(bytes, mime, name)
+      },
+    },
+  })
   const server = createApiServer({
+    machine,
     token: () => 'test-token',
     audit: (e) => void audits.push(e),
     ...(opts?.logArgs ? { logArgs: () => true } : {}),
-    ...(opts?.putAsset ? { putAsset: opts.putAsset } : {}),
     ...(opts?.mcpToken ? { mcpToken: opts.mcpToken } : {}),
-    forward: async (envelope) => {
-      calls.push(envelope)
-      const e = envelope as { args?: { __null?: boolean; __err?: string } }
-      if (e.args?.__null) return null
-      if (e.args?.__err) return { ok: false, error: { code: e.args.__err, message: 'm' } }
-      return { ok: true, result: { rootIds: ['r1'] } }
-    },
   })
   const port = await server.listen(0)
   try {
-    await fn(port, calls, audits)
+    await fn(port, calls, audits, targets)
   } finally {
     await server.close()
   }
@@ -124,7 +148,7 @@ test('命名空间：非 core.api 命令 403 且不转发', async () => {
   })
 })
 
-test('正常往返 200；无渲染层 503；错误码映射 not-found 404 / 冲突 409', async () => {
+test('正常往返 200；宿主不可达 503；错误码映射 not-found 404 / 冲突 409', async () => {
   await withServer(async (port) => {
     const ok = await call(port, { headers: AUTH, body: env() })
     assert.equal(ok.status, 200)
@@ -135,7 +159,7 @@ test('正常往返 200；无渲染层 503；错误码映射 not-found 404 / 冲�
       body: JSON.stringify({ command: 'core.api/insert-markdown', args: { __null: true } }),
     })
     assert.equal(none.status, 503)
-    assert.equal(none.body.error?.code, 'renderer-unavailable')
+    assert.equal(none.body.error?.code, 'host-unavailable')
 
     const nf = await call(port, {
       headers: AUTH,
@@ -265,7 +289,7 @@ test('POST /v1/assets：二进制入库（字节/MIME 提示/文件名解码）�
   )
 })
 
-test('POST /v1/assets：无 token / 临时 MCP token 401、空 body 400、超限 413、无渲染层 503、非 POST 405', async () => {
+test('POST /v1/assets：无 token / 临时 MCP token 401、空 body 400、超限 413、宿主不可达 503、非 POST 405', async () => {
   let called = 0
   await withServer(
     async (port) => {
@@ -298,7 +322,7 @@ test('POST /v1/assets：无 token / 临时 MCP token 401、空 body 400、超限
     async (port) => {
       const none = await call(port, { path: '/v1/assets', headers: AUTH, body: 'x' })
       assert.equal(none.status, 503)
-      assert.equal(none.body.error?.code, 'renderer-unavailable')
+      assert.equal(none.body.error?.code, 'host-unavailable')
       const bad = await call(port, { path: '/v1/assets', headers: AUTH, body: 'x' })
       assert.equal(bad.status, 400)
       assert.equal(bad.body.error?.code, 'invalid-value')
@@ -308,6 +332,84 @@ test('POST /v1/assets：无 token / 临时 MCP token 401、空 body 400、超限
         attempt += 1
         return attempt === 1 ? null : { ok: false, error: { code: 'invalid-value', message: 'bad image' } }
       },
+    },
+  )
+})
+
+test('库寻址：?library= 选择目标库；缺省只用 lastOpenedId；非法/未知库 404 no-library', async () => {
+  await withServer(async (port, calls, audits, targets) => {
+    const dflt = await call(port, { headers: AUTH, body: env() })
+    assert.equal(dflt.status, 200)
+    assert.deepEqual(targets, [LIB])
+    assert.equal(audits[0]!.libraryId, LIB)
+
+    const other = await call(port, { path: `/v1/invoke?library=${OTHER}`, headers: AUTH, body: env() })
+    assert.equal(other.status, 200)
+    assert.deepEqual(targets, [LIB, OTHER])
+    assert.equal(audits[1]!.libraryId, OTHER)
+    const forwarded = calls[1] as { args?: Record<string, unknown> }
+    assert.deepEqual(forwarded.args, { markdown: 'x' }, '库 id 只在网关寻址，不进 args')
+
+    const badShape = await call(port, { path: '/v1/invoke?library=not-a-library', headers: AUTH, body: env() })
+    assert.equal(badShape.status, 404)
+    assert.equal(badShape.body.error?.code, 'no-library')
+    assert.equal(audits[2]!.libraryId, null)
+    assert.equal(audits[2]!.error, 'no-library')
+
+    const missing = await call(port, { path: `/v1/invoke?library=${'f'.repeat(32)}`, headers: AUTH, body: env() })
+    assert.equal(missing.status, 404)
+    assert.equal(missing.body.error?.code, 'no-library')
+
+    const empty = await call(port, { path: '/v1/invoke?library=', headers: AUTH, body: env() })
+    assert.equal(empty.status, 404)
+    assert.equal(empty.body.error?.code, 'no-library')
+
+    const unknownQuery = await call(port, { path: '/v1/invoke?libary=x', headers: AUTH, body: env() })
+    assert.equal(unknownQuery.status, 400)
+    assert.equal(unknownQuery.body.error?.code, 'bad-args')
+
+    const dup = await call(port, { path: `/v1/invoke?library=${LIB}&library=${OTHER}`, headers: AUTH, body: env() })
+    assert.equal(dup.status, 400)
+    assert.equal(dup.body.error?.code, 'bad-args')
+    assert.equal(calls.length, 2, '解析失败不转发')
+  })
+
+  await withServer(
+    async (port, _calls, _audits, targets) => {
+      const none = await call(port, { headers: AUTH, body: env() })
+      assert.equal(none.status, 404)
+      assert.equal(none.body.error?.code, 'no-library')
+      assert.equal(targets.length, 0)
+      const explicit = await call(port, { path: `/v1/invoke?library=${OTHER}`, headers: AUTH, body: env() })
+      assert.equal(explicit.status, 200)
+      assert.deepEqual(targets, [OTHER])
+    },
+    { lastOpenedId: null },
+  )
+})
+
+test('资产上传按同一 ?library= 路由；缺省库不可用则 404 no-library', async () => {
+  await withServer(
+    async (port, _calls, audits, targets) => {
+      const ok = await call(port, {
+        path: `/v1/assets?library=${OTHER}`,
+        headers: { ...AUTH, 'content-type': 'image/png' },
+        body: Buffer.from([1, 2, 3]),
+      })
+      assert.equal(ok.status, 200)
+      assert.deepEqual(targets, [OTHER])
+      assert.equal(audits[0]!.libraryId, OTHER)
+
+      const bad = await call(port, {
+        path: '/v1/assets?library=bad',
+        headers: { ...AUTH, 'content-type': 'image/png' },
+        body: Buffer.from([1, 2, 3]),
+      })
+      assert.equal(bad.status, 404)
+      assert.equal(bad.body.error?.code, 'no-library')
+    },
+    {
+      putAsset: async () => ({ ok: true, result: { hash: 'h1', url: 'qua-asset://h1' } }),
     },
   )
 })

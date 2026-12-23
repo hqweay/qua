@@ -9,7 +9,11 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createApiServer, type ApiReplyLike } from '../electron/api-server.ts'
+import { createApiServer } from '../electron/api-server.ts'
+import { MachineGateway, type MachineResolveInput } from '../electron/machine-gateway.ts'
+
+const LIB = 'a'.repeat(32)
+const OTHER = 'b'.repeat(32)
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const BIN = join(ROOT, 'bin', 'qua.mjs')
@@ -72,12 +76,43 @@ async function withServer(
     endpoint: string
     envelopes: ForwardEnv[]
     reads: number
+    targets: string[]
+    resolveInputs: MachineResolveInput[]
   }) => Promise<void>,
   opts: { mcpTokens?: Record<string, 'read' | 'write'> } = {},
 ): Promise<void> {
   const envelopes: ForwardEnv[] = []
+  const targets: string[] = []
+  const resolveInputs: MachineResolveInput[] = []
   let reads = 0
+  const machine = new MachineGateway({
+    registry: () => ({
+      libraries: [
+        { id: LIB, dir: `/libs/${LIB}`, name: 'A' },
+        { id: OTHER, dir: `/libs/${OTHER}`, name: 'B' },
+      ],
+      lastOpenedId: LIB,
+    }),
+    hosts: {
+      forwardApi: async (libraryId, envelope) => {
+        targets.push(libraryId)
+        const env = envelope as ForwardEnv
+        envelopes.push(env)
+        const args = env.args ?? {}
+        if (args.mode === 'fail') return { ok: false, error: { code: 'not-found', message: 'missing block' } }
+        reads += 1
+        return { ok: true, result: { exists: true, total: 1, matches: [{ id: 'b1' }], saw: args } }
+      },
+      forwardAssetPut: async () => null,
+    },
+  })
+  const observedResolve = machine.resolve.bind(machine)
+  machine.resolve = (input) => {
+    resolveInputs.push(input)
+    return observedResolve(input)
+  }
   const server = createApiServer({
+    machine,
     token: () => TOKEN,
     audit: () => {},
     ...(opts.mcpTokens
@@ -88,18 +123,10 @@ async function withServer(
           },
         }
       : {}),
-    forward: async (envelope): Promise<ApiReplyLike> => {
-      const env = envelope as ForwardEnv
-      envelopes.push(env)
-      const args = env.args ?? {}
-      if (args.mode === 'fail') return { ok: false, error: { code: 'not-found', message: 'missing block' } }
-      reads += 1
-      return { ok: true, result: { exists: true, total: 1, matches: [{ id: 'b1' }], saw: args } }
-    },
   })
   const port = await server.listen(0)
   try {
-    await fn({ endpoint: `http://127.0.0.1:${port}/mcp`, envelopes, reads })
+    await fn({ endpoint: `http://127.0.0.1:${port}/mcp`, envelopes, reads, targets, resolveInputs })
   } finally {
     await server.close()
   }
@@ -308,7 +335,7 @@ test('serve --stdio：启动配置错退出 2；鉴权/传输失败回 JSON-RPC 
   const empty = tempUserData()
   try {
     const noToken = await runCli(['mcp', 'serve', '--stdio', `--user-data-dir=${empty.dir}`], {
-      env: baseEnv(),
+      env: baseEnv({ QUA_MCP_URL: 'http://127.0.0.1:31415/mcp' }),
     })
     assert.equal(noToken.code, 2)
     assert.equal(noToken.stdout, '')
@@ -337,5 +364,66 @@ test('serve --stdio：启动配置错退出 2；鉴权/传输失败回 JSON-RPC 
     assert.match(result.stderr, /initialize failed: unauthorized \(HTTP 401\)/)
     assert.equal(result.stdout.includes(wrongToken), false)
     assert.equal(result.stderr.includes(wrongToken), false)
+  })
+})
+
+test('--library 与 QUA_MCP_URL ?library= 映射同一字段；冲突/未知 query/非法库明确失败', async () => {
+  await withServer(async ({ endpoint, targets, resolveInputs }) => {
+    const temp = tempUserData(TOKEN)
+    try {
+      const env = baseEnv({ QUA_MCP_URL: endpoint, QUA_API_TOKEN: TOKEN })
+      const list = await runCli(['mcp', 'list', '--library', OTHER, `--user-data-dir=${temp.dir}`], { env })
+      assert.equal(list.code, 0, list.stderr)
+      assert.deepEqual(resolveInputs.at(-1), { library: OTHER })
+
+      const call = await runCli(
+        ['mcp', 'call', 'qua_find_blocks', '{"kind":"page"}', '--library', OTHER, `--user-data-dir=${temp.dir}`],
+        { env },
+      )
+      assert.equal(call.code, 0, call.stderr)
+      assert.equal(targets.at(-1), OTHER)
+
+      const eqForm = await runCli(['mcp', 'list', `--library=${LIB}`, `--user-data-dir=${temp.dir}`], { env })
+      assert.equal(eqForm.code, 0, eqForm.stderr)
+      assert.deepEqual(resolveInputs.at(-1), { library: LIB })
+
+      const envWithLib = baseEnv({ QUA_MCP_URL: `${endpoint}?library=${OTHER}`, QUA_API_TOKEN: TOKEN })
+      const fromUrl = await runCli(['mcp', 'list', `--user-data-dir=${temp.dir}`], { env: envWithLib })
+      assert.equal(fromUrl.code, 0, fromUrl.stderr)
+      assert.deepEqual(resolveInputs.at(-1), { library: OTHER })
+
+      const conflict = await runCli(['mcp', 'list', '--library', LIB, `--user-data-dir=${temp.dir}`], { env: envWithLib })
+      assert.equal(conflict.code, 2)
+      assert.match(conflict.stderr, /conflicts with QUA_MCP_URL/)
+
+      const unknown = await runCli(['mcp', 'list'], {
+        env: baseEnv({ QUA_MCP_URL: `${endpoint}?foo=1`, QUA_API_TOKEN: TOKEN }),
+      })
+      assert.equal(unknown.code, 2)
+      assert.match(unknown.stderr, /unknown query parameter/)
+
+      const bad = await runCli(['mcp', 'list', '--library', 'bad', `--user-data-dir=${temp.dir}`], { env })
+      assert.equal(bad.code, 1)
+      assert.match(bad.stderr, /no-library/)
+
+      const missingValue = await runCli(['mcp', 'list', '--library'], { env })
+      assert.equal(missingValue.code, 2)
+      assert.match(missingValue.stderr, /--library requires <id>/)
+
+      const initLine = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'init-lib',
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent', version: '1' } },
+      }) + '\n'
+      const serve = await runCli(
+        ['mcp', 'serve', '--stdio', '--library', OTHER, `--user-data-dir=${temp.dir}`],
+        { env, input: initLine },
+      )
+      assert.equal(serve.code, 0, serve.stderr)
+      assert.deepEqual(resolveInputs.at(-1), { library: OTHER })
+    } finally {
+      temp.dispose()
+    }
   })
 })

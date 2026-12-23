@@ -155,7 +155,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[47]` | **资产能力判定只有一个家**：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime`）；书卡、块标、阅读面、查询都读同一份 | `arch-check` `[47]`（AST：书 mime 字面量与 `.startsWith('image/')`；豁免判定家与 fixtures 数据。反证两向：临时文件写 3 处违规会红并报行号；换成 `isBookMime(m)`／`isImageMime(m)` 即绿） | **跑** |
 | `[48]` | **圆角只能走 `--ui-radius-*`**（裸像素圆角改档不跟、读成另一副面孔） | `arch-check` `[48]`（CSS 逐项判；`0`／`50%`／`inherit` 放行。反证两向已跑） | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **48/48 过**（`[12b]` 是如实记账、不拦门的欠账；
+**当前基线**：`pnpm arch:check` 硬断言 **50/50 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 5 条「等内核」，见 §4）。`[37]`／`[38]`／`[42]` 是更早补的静态对账，尚未逐条写进本表。
 
 ---
@@ -509,6 +509,18 @@ HEAD index.html 中文片段 9；找不到 1
 - **检查方式**：正则扫 `src/**/*.ts`（去掉注释）：定义 `sameValue`／`sameJsonValue`／`parseStrictHttpUrl`／`parseHttpBaseUrl`／`isHttpUrl` 除 `src/core/infra/same-value.ts` 与 `src/core/infra/url.ts` 外一处都不许有。
 - **判据**：结构相等曾四份（props／conflicts／proposal／pack）、端点 URL 判据曾两份（AI 配置`s3-config`），对键序 / undefined 键 / query / userinfo 各认一个——同一个问题两个答案且不报错。收进叶子模块后，第二份定义必须当场失败。
 - **反证两向**（已跑）：探针文件写 `export const sameValue = (a, b) => a === b` 与 `export function isHttpUrl(s) { return s.startsWith('http') }` ⇒ 两行都被报出；改成 import 共用叶子后归零。逐项行为由 props／sync／ai-config 相关单测钉。
+
+### `[55]` electron 只有明确壳模块可依赖 Electron
+
+- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 8 个壳模块（`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
+- **判据**：HTTP/MCP 适配、网关、无窗 CLI、路径与数据适配必须是可独立 Node 运行的纯模块；新增壳依赖必须显式进白名单，否则会静默把无窗能力钉回 Electron 进程。
+- **反证两向**（已跑）：在 `electron/api-server.ts` 顶部加 `import 'electron'` ⇒ `[55]` 红并报 `electron/api-server.ts:1`；还原即绿。
+
+### `[56]` 宿主/网关/HTTP 核心实现只有一份定义
+
+- **检查方式**：TypeScript AST 扫 `src/**/*.ts` + `electron/**/*.ts` 的 ClassDeclaration/FunctionDeclaration/VariableDeclaration：`KernelHost`→`src/kernel/host.ts`、`MachineGateway`→`electron/machine-gateway.ts`、`listenKernelSocket`→`src/kernel/socket.ts`、`createApiServer`→`electron/api-server.ts` 只许在各自规范文件定义。
+- **判据**：约束的是**实现唯一**，不是调用点/实例唯一。多库宿主、App/CLI/daemon 各自实例化同一实现是合法复用；每库唯一写者由 socket bind + 运行时测试保证。
+- **反证两向**（已跑）：临时文件定义 `class MachineGateway {}`、`function createApiServer() {}` ⇒ `[56]` 报行；调用 `new MachineGateway(...)` 不报；删除探针即绿。
 
 ---
 

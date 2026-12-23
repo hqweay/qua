@@ -136,6 +136,7 @@ export interface KernelHelloResult {
   libraryId: string
   dir: string
   name: string
+  restoreErrors?: string[]
 }
 
 export const KERNEL_BAD_REQUEST: KernelError = { code: 'bad-request', message: 'malformed kernel request' }

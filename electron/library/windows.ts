@@ -1,7 +1,7 @@
 /**
  * 一库一窗的窗口管理器：只做窗口、注册表与生命周期。
  *
- * 库数据面的读写/会话/事务全部在内核宿主进程（每库一个 utilityProcess）里；
+ * 库数据面的读写/会话/事务全部在内核宿主进程（每库一个独立库宿主）里；
  * 这里不打开 SQLite、不认块语义；壳面 IPC 只按 sender 路由并转给对应宿主。
  */
 import { BrowserWindow, dialog, ipcMain, shell, type WebContents } from 'electron'
@@ -516,7 +516,9 @@ export class LibraryManager {
     ipcMain.on('kb:kernel/attach', (e) => {
       const libraryId = this.libraryOfSender(e.sender.id)
       if (!libraryId) return
-      this.deps.kernel.attachWindow(libraryId, e.sender)
+      void this.deps.kernel.attachWindow(libraryId, e.sender).catch((err) => {
+        console.warn('[kernel] attach window failed', err)
+      })
     })
 
     ipcMain.handle('qua:library/list', () => {

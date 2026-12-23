@@ -613,9 +613,11 @@ export function apiOpsForMcp(
   scope: 'read' | 'write',
   allowWeb: boolean,
   allowDelegation = false,
+  allowAsk = true,
 ): readonly ApiOp[] {
   return API_OPS.filter((op) => {
     if (!op.expose.mcp) return false
+    if (op.kind === 'host' && op.tool === 'qua_ask_user' && !allowAsk) return false
     if (op.kind === 'host' && op.web === true && !allowWeb) return false
     if (op.kind === 'host' && op.delegation === true && !allowDelegation) return false
     if (scope === 'read' && op.capability !== 'read') return false

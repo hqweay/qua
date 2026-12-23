@@ -1,5 +1,5 @@
 /**
- * 渲染层的库宿主客户端：一条 `MessagePort` 到本库宿主。
+ * 渲染层的库宿主客户端：一条 `MessagePort` 到主进程 bridge，再由它连本库宿主 socket。
  *
  * 面不再有本地存储适配器与库写队列；读写都走这里：
  *   · 读面：`call(method, ...args)` 复用旧的回复形状（`LibraryClient` 不改）；
