@@ -34,8 +34,12 @@ import { fetchLinkTitle } from './link-title.ts'
 import { fetchLinkFavicon } from './link-favicon.ts'
 import { textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
-import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
+import { API_PORT, createApiServer, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
+import { MachineGateway } from './machine-gateway.ts'
+import { installCliCommand } from './cli-install.ts'
+import { APP_ID, resolveQuaDataRoot } from './data-paths.ts'
+import { machineMcpUrl } from '../src/core/api/addressing.ts'
 import { LanServer } from './lan-server.ts'
 import { randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -151,8 +155,7 @@ setLocale(/^zh\b/i.test(app.getLocale()) ? 'zh' : 'en')
 const APP_NAME = t('app.name')
 /** 英文名：`app.setName()` 用这个（**不进任何文件路径**） */
 const APP_SLUG = 'qua'
-/** 与 `package.json` 的 `build.appId` **必须一致**；数据目录名用它（全英文，无连字符） */
-const APP_ID = 'net.leay.qua'
+
 
 // ⚠️ 必须在任何 `getPath('userData')` 之前调用
 app.setName(APP_SLUG)
@@ -499,11 +502,12 @@ ipcMain.handle('qua:background/set', (_e, enabled: unknown) => resident.apply(en
  *    `~/Documents/Qua` 里建出库来——实测真踩到过（第一次接多库时把测试库写进了用户文档目录）。
  */
 const argvDataDir = process.argv.find((a) => a.startsWith('--qua-data-dir='))
-const QUA_DATA_ROOT = argvDataDir
-  ? argvDataDir.slice('--qua-data-dir='.length)
-  : argvUserDataDir
-    ? join(USER_DATA, 'qua-data')
-    : join(app.getPath('documents'), 'Qua')
+const QUA_DATA_ROOT = resolveQuaDataRoot({
+  ...(argvDataDir !== undefined ? { dataDir: argvDataDir.slice('--qua-data-dir='.length) } : {}),
+  ...(argvUserDataDir !== undefined ? { explicitUserDataDir: USER_DATA } : {}),
+  userDataDir: USER_DATA,
+  documentsDir: app.getPath('documents'),
+})
 console.log(
   `[shell] qua data root = ${QUA_DATA_ROOT}` +
     `${argvDataDir ? '（命令行 --qua-data-dir 覆盖）' : argvUserDataDir ? '（跟随 --user-data-dir，与用户库隔离）' : ''}`,
@@ -745,6 +749,19 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
 
 /* ------------------------------------------------------------ 应用菜单（中文，macOS 规范） */
 
+async function installCliFromMenu(): Promise<void> {
+  const result = await installCliCommand({
+    packaged: app.isPackaged,
+    resourcesDir: dirname(app.getAppPath()),
+  })
+  if (!result.ok) {
+    if (result.cancelled === true) return
+    await dialog.showMessageBox({ type: 'error', message: t('cli.install.failed', { detail: result.error }) })
+    return
+  }
+  await dialog.showMessageBox({ type: 'info', message: t('cli.install.ok', { path: result.path }) })
+}
+
 function buildMenu(): Menu {
   /** 刷新只在 dev 出现；DevTools 两项形态都保留（用户排查入口）。 */
   const devItems: MenuItemConstructorOptions[] = DEV_URL
@@ -793,6 +810,17 @@ function buildMenu(): Menu {
             w?.webContents.send('qua:open-settings', 'about')
           },
         },
+        ...(app.isPackaged
+          ? [
+              {
+                id: 'app-install-cli',
+                label: t('menu.item.installCli'),
+                click: () => {
+                  void installCliFromMenu()
+                },
+              },
+            ]
+          : []),
         { type: 'separator' },
         { role: 'services', label: t('menu.item.services') },
         { type: 'separator' },
@@ -860,10 +888,8 @@ let activeLibraryId: string | null = null
 const restoreFilesFor = (dir: string): string[] => argvRestore.filter((file) => dirname(dirname(file)) === dir)
 
 const kernel = new KernelRegistry({
+  userDataDir: USER_DATA,
   activeLibrary: () => activeLibraryId,
-  setActiveLibrary: (id) => {
-    if (id !== null) activeLibraryId = id
-  },
   resolveInit: (libraryId) => {
     const loaded = loadRegistry(REGISTRY_IO)
     const entry = loaded.registry.libraries.find((l) => l.id === libraryId)
@@ -1183,16 +1209,17 @@ ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
  * 设置面两条：看（端点＋token＋运行态）与轮换。
  * token 住主进程设备态文件；这里是唯一出口——渲染层拿到才显示，不落渲染层存储。
  */
-ipcMain.handle('qua:api/info', () => ({
-  port: API_PORT,
-  running: apiRunning,
-  token: apiTokenStore?.token() ?? null,
-}))
-ipcMain.handle('qua:api/rotate', () => ({
-  port: API_PORT,
-  running: apiRunning,
-  token: apiTokenStore?.rotate() ?? null,
-}))
+const apiSettingsInfo = (senderId: number, token: string | null) => {
+  const libraryId = manager.libraryOfSender(senderId)
+  return {
+    port: API_PORT,
+    running: apiRunning,
+    token,
+    ...(libraryId !== null ? { libraryId } : {}),
+  }
+}
+ipcMain.handle('qua:api/info', (e) => apiSettingsInfo(e.sender.id, apiTokenStore?.token() ?? null))
+ipcMain.handle('qua:api/rotate', (e) => apiSettingsInfo(e.sender.id, apiTokenStore?.rotate() ?? null))
 ipcMain.handle('qua:lan/info', () => ensureLanServer()?.info() ?? null)
 ipcMain.handle('qua:lan/set-enabled', async (_e, enabled: unknown) => {
   if (typeof enabled !== 'boolean') return null
@@ -1868,7 +1895,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
             ...(mode !== undefined ? { mode } : {}),
             ...(nativeSession !== undefined ? { nativeSession } : {}),
-            ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(runMcpToken ? { mcp: { url: machineMcpUrl(API_PORT, libraryId), token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
             ...(carryover !== undefined ? { carryover } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
@@ -1889,7 +1916,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
             ...(typeof r.context === 'string' && r.context !== '' ? { context: r.context } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
-            ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(runMcpToken ? { mcp: { url: machineMcpUrl(API_PORT, libraryId), token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
             ...(nativeSession !== undefined ? { nativeSession } : {}),
             ...(carryover !== undefined ? { carryover } : {}),
@@ -2475,7 +2502,25 @@ if (!app.requestSingleInstanceLock()) {
     setTimeout(() => prewarmOpenCodeAcp(), 600)
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
+    const machineGateway = new MachineGateway({
+      registry: () => {
+        const loaded = loadRegistry(REGISTRY_IO)
+        return {
+          libraries: loaded.registry.libraries.map((entry) => ({
+            id: entry.id,
+            dir: libraryDir(REGISTRY_IO, entry),
+            name: entry.name,
+          })),
+          lastOpenedId: loaded.registry.lastOpenedId ?? null,
+        }
+      },
+      hosts: {
+        forwardApi: (libraryId, envelope, action) => kernel.forwardApi(libraryId, envelope, action),
+        forwardAssetPut: (libraryId, bytes, mime, name) => kernel.forwardAssetPut(libraryId, bytes, mime, name),
+      },
+    })
     apiServer = createApiServer({
+      machine: machineGateway,
       token: () => apiTokenStore!.token(),
       mcpToken: (token) => {
         const hit = aiMcpTokens.get(token)
@@ -2485,6 +2530,7 @@ if (!app.requestSingleInstanceLock()) {
           ...(hit.runId !== '' ? { action: hit.runId } : {}),
           ...(hit.proposal === true ? { proposal: true } : {}),
           ...(typeof hit.turnContext === 'string' && hit.turnContext !== '' ? { turnContext: hit.turnContext } : {}),
+          ...(hit.libraryId !== undefined ? { libraryId: hit.libraryId } : {}),
         }
       },
       webTools: () => webToolkitFor(aiWebPrefs),
@@ -2506,8 +2552,6 @@ if (!app.requestSingleInstanceLock()) {
         }
       },
       askMcpQuestion,
-      forward: (envelope, action) => kernel.forwardApi(envelope, action) as Promise<ApiReplyLike | null>,
-      putAsset: (bytes, mime, name) => kernel.forwardAssetPut(bytes, mime, name) as Promise<ApiReplyLike | null>,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
       logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
     })

@@ -89,6 +89,10 @@
       {
         "from": "build/icon.png",
         "to": "icon.png"
+      },
+      {
+        "from": "build/cli",
+        "to": "cli"
       }
     ],
     "mac": {
@@ -114,6 +118,7 @@
     },
     "artifactName": "Qua-${version}-${arch}.${ext}",
     "win": {
+      "executableName": "Qua",
       "target": [
         {
           "target": "nsis",

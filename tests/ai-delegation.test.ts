@@ -35,7 +35,7 @@ import {
 import { delegationAvailability } from '../src/core/ai/delegation.ts'
 import { normalizeAiPrefs } from '../src/core/ai/config.ts'
 import { createDelegationService, type DelegatedTaskRunResult } from '../electron/ai/delegation.ts'
-import { MCP_TOOLS, processMcpPayload, type McpDeps, type McpReplyLike } from '../electron/mcp.ts'
+import { MCP_TOOLS, processMcpPayload, type McpDeps } from '../electron/mcp.ts'
 import { createApiServer } from '../electron/api-server.ts'
 
 const TARGET = {
@@ -609,6 +609,10 @@ test('MCP 门禁：委派工具默认隐藏且拒绝；只有显式 delegation �
 test('本机 /mcp：全局 token 永不接入委派桥；显式 per-run token 才接入', async () => {
   const lookups: string[] = []
   const server = createApiServer({
+    machine: {
+      resolve: () => ({ ok: true, library: { id: 'lib-1', dir: '/tmp/lib-1' } }),
+      invoke: async () => ({ ok: true, result: {} }),
+    },
     token: () => 'global-token',
     mcpToken: (token) => (token === 'run-token' ? { scope: 'write' } : null),
     mcpDelegation: (token) => {
@@ -619,7 +623,6 @@ test('本机 /mcp：全局 token 永不接入委派桥；显式 per-run token �
         taskCancel: async () => ({ ok: true, result: { taskId: 'dt-mcp', status: 'cancelled' } }),
       }
     },
-    forward: async (): Promise<McpReplyLike> => ({ ok: true, result: {} }),
   })
   const port = await server.listen(0)
   const post = (token: string, body: unknown): Promise<{ status: number; body: unknown }> =>

@@ -1,7 +1,7 @@
 /**
  * 每库唯一的库宿主：权威模型、事务、撤销、派生索引、搜索索引、机器网关与读写面。
  *
- * 进程形态 = utilityProcess（无窗口）；面只通过端口说 `call` / `tx` / `invoke` / `api/*`。
+ * 进程形态 = 独立 Node 宿主进程（无窗口，本地 socket）；面只通过协议说 `call` / `tx` / `invoke` / `api/*`。
  * 宿主是唯一打开 `qua.db` 的地方；提交成功后才广播，失败不广播、内存回滚。
  */
 import type { Change, Op, TxOrigin } from '../core/kb/types.ts'
@@ -183,6 +183,7 @@ export class KernelHost {
   private indexer!: SearchIndexer
   private automation!: ReturnType<typeof createAutomationEngine>
   private init!: HostInit
+  private restoreErrors: string[] = []
   private clients = new Map<string, HostClient>()
   private subscribed = new Set<string>()
   private queue = createSerialQueue()
@@ -228,6 +229,7 @@ export class KernelHost {
       await this.ensureDerived()
       await this.ensureFts()
     })().catch((e) => console.warn('[kernel] startup index build failed', e))
+    this.restoreErrors = restoreErrors
     return {
       hello: {
         protocol: 1,
@@ -512,6 +514,7 @@ export class KernelHost {
             libraryId: this.session.id,
             dir: this.session.dir,
             name: this.init.name ?? this.session.id,
+            restoreErrors: this.restoreErrors,
           })
         case 'ping':
           return this.reply(req.id, req.payload ?? null)

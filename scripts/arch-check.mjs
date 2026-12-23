@@ -2880,6 +2880,81 @@ function commandDecls() {
   })
 }
 
+{
+  const SHELL = new Set([
+    'electron/external/covers.ts',
+    'electron/external/roots.ts',
+    'electron/kernel-registry.ts',
+    'electron/library/windows.ts',
+    'electron/main.ts',
+    'electron/preload.ts',
+    'electron/sync/key-store.ts',
+    'electron/updates/index.ts',
+  ])
+  const hits = []
+  for (const f of electronFiles) {
+    const r = rel(f)
+    if (SHELL.has(r)) continue
+    for (const imp of importsOf(tsFile(f).sf)) {
+      if (imp.spec === 'electron' && !imp.typeOnly) hits.push(`${r}:${imp.line} 运行时 import electron`)
+    }
+  }
+  add({
+    id: 55,
+    title: 'electron 只有明确壳模块可依赖 Electron：机器面/无窗/适配层保持纯 Node',
+    method: 'TypeScript AST 扫全部 electron/**/*.ts：除白名单壳模块外只允许 `import type` 引 electron',
+    scope: `electron/**/*.ts（${electronFiles.length} 个文件；${SHELL.size} 个壳模块白名单）`,
+    whitelist: [...SHELL].join('、') + '；类型-only 永远放行（编译期消失的端口类型）。其余 electron 模块（HTTP/MCP/网关/无窗/路径/数据适配）引运行时 electron 会无法独立 Node 运行',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：在 `electron/api-server.ts` 或任意非壳文件加 `import "electron"` ⇒ 报一行；改回 import type 或删掉即绿',
+  })
+}
+
+{
+  const OWNERS = new Map([
+    ['KernelHost', { kind: 'class', file: 'src/kernel/host.ts' }],
+    ['MachineGateway', { kind: 'class', file: 'electron/machine-gateway.ts' }],
+    ['listenKernelSocket', { kind: 'function', file: 'src/kernel/socket.ts' }],
+    ['createApiServer', { kind: 'function', file: 'electron/api-server.ts' }],
+  ])
+  const hits = []
+  for (const f of [...srcFiles, ...electronFiles]) {
+    const r = rel(f)
+    const { sf } = tsFile(f)
+    const hit = (name, rule, node) => {
+      if (rule.file === r) return
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+      hits.push(`${r}:${line} 又定义 ${rule.kind === 'class' ? 'class' : 'function'} ${name} —— 只能定义在 ${rule.file}`)
+    }
+    const visit = (node) => {
+      if (ts.isClassDeclaration(node) && node.name) {
+        const rule = OWNERS.get(node.name.text)
+        if (rule?.kind === 'class') hit(node.name.text, rule, node)
+      } else if (ts.isFunctionDeclaration(node) && node.name) {
+        const rule = OWNERS.get(node.name.text)
+        if (rule?.kind === 'function') hit(node.name.text, rule, node)
+      } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+        const rule = OWNERS.get(node.name.text)
+        if (rule?.kind === 'function') hit(node.name.text, rule, node)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  add({
+    id: 56,
+    title: '宿主/网关/HTTP 核心实现只有一份定义：调用点与实例不设限',
+    method: 'TypeScript AST 扫 src+electron 的 ClassDeclaration/FunctionDeclaration/VariableDeclaration：`KernelHost`、`MachineGateway`、`listenKernelSocket`、`createApiServer` 只许在各自规范文件定义',
+    scope: `src/**/*.ts + electron/**/*.ts（${srcFiles.length + electronFiles.length} 个文件；排除 tests）`,
+    whitelist:
+      'KernelHost→src/kernel/host.ts；MachineGateway→electron/machine-gateway.ts；listenKernelSocket→src/kernel/socket.ts；createApiServer→electron/api-server.ts。调用点/进程实例不设限：多库宿主、App/CLI/daemon 各自实例化同一实现是合法复用；每库唯一写者由 socket bind + 运行时测试保证',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：在任意其它 src/electron 文件定义 `class MachineGateway {}` 或 `function createApiServer() {}` ⇒ 报一行；在别处调用 `new MachineGateway(...)` 不报（调用点不是不变量）',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

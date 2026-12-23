@@ -1,28 +1,49 @@
 /**
- * Qua 本机 /mcp 的终端入口：list / call / serve --stdio。只走本机回环上的既有
- * `/mcp`（鉴权、作用域、提案与审批都留在服务端），token 不进 argv，也不打印到输出。
+ * Qua 本机 /mcp 的终端入口：list / call / serve --stdio。
+ *
+ * App 在跑（或有显式 `QUA_API_TOKEN` / `QUA_MCP_URL`）走既有本机 HTTP `/mcp`（鉴权、作用域、
+ * 提案与审批都留在服务端）；否则走无窗模式：同一份 `MachineGateway` + 共享库宿主 socket
+ * （见 `electron/headless-machine.ts`），不启动桌面 App也能用核心工具。token 不进 argv，不打印。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import { API_PORT } from './api-server.ts'
-import { MCP_DEFAULT_PROTOCOL_VERSION, MCP_PROTOCOL_VERSIONS } from './mcp.ts'
+import { LIBRARY_QUERY_PARAM, parseMachineLibraryQuery } from '../src/core/api/addressing.ts'
+import { resolveUserDataDir } from './data-paths.ts'
+import { HeadlessError, openHeadlessMachine, type HeadlessMachine } from './headless-machine.ts'
+import {
+  MCP_DEFAULT_PROTOCOL_VERSION,
+  MCP_PROTOCOL_VERSIONS,
+  processMcpPayload,
+  type McpDeps,
+} from './mcp.ts'
 
-const APP_ID = 'net.leay.qua'
+export { resolveUserDataDir }
+
 const TOKEN_FILE = 'qua-api.json'
 const DEFAULT_ENDPOINT = `http://127.0.0.1:${API_PORT}/mcp`
 const CLIENT_INFO_NAME = 'qua-cli'
 
 export const MCP_CLI_USAGE = `Usage:
-  qua mcp list [--json] [--user-data-dir=<dir>]
-  qua mcp call <tool> <arguments-json|-> [--user-data-dir=<dir>]
-  qua mcp serve --stdio [--user-data-dir=<dir>]
+  qua mcp list [--json] [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]
+  qua mcp call <tool> <arguments-json|-> [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]
+  qua mcp serve --stdio [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]
 
 Environment:
-  QUA_API_TOKEN   Bearer token; defaults to <userData>/qua-api.json
-  QUA_MCP_URL     Loopback endpoint; defaults to ${DEFAULT_ENDPOINT}
+  QUA_API_TOKEN   Bearer token; defaults to <userData>/qua-api.json (explicit => HTTP mode only)
+  QUA_MCP_URL     Loopback endpoint; defaults to ${DEFAULT_ENDPOINT} (explicit => HTTP mode only)
+
+Mode:
+  Explicit token/endpoint, or a token file with the local HTTP endpoint listening => local /mcp HTTP.
+  Otherwise headless: start/share a library host over a local socket (no desktop App required).
+  Headless exposes library tools only (no web/ask/delegation host tools).
+
+Library:
+  --library <id>  Target library (same field as ?library=<id>); omitted => app.json lastOpenedId
 
 The token is never read from argv and never printed. Only loopback endpoints are accepted.
 `
@@ -65,23 +86,8 @@ function errorMessageOf(error: unknown): string {
   return String(error)
 }
 
-export function resolveUserDataDir(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-  home: string = homedir(),
-  override?: string,
-): string {
-  if (override !== undefined && override !== '') return override
-  if (platform === 'win32') {
-    const appData = env.APPDATA !== undefined && env.APPDATA !== '' ? env.APPDATA : join(home, 'AppData', 'Roaming')
-    return join(appData, APP_ID)
-  }
-  if (platform === 'darwin') return join(home, 'Library', 'Application Support', APP_ID)
-  const xdg = env.XDG_CONFIG_HOME !== undefined && env.XDG_CONFIG_HOME !== '' ? env.XDG_CONFIG_HOME : join(home, '.config')
-  return join(xdg, APP_ID)
-}
 
-export function resolveEndpoint(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveEndpoint(env: NodeJS.ProcessEnv = process.env, libraryOverride?: string): string {
   const raw = env.QUA_MCP_URL !== undefined && env.QUA_MCP_URL !== '' ? env.QUA_MCP_URL : DEFAULT_ENDPOINT
   let url: URL
   try {
@@ -102,8 +108,18 @@ export function resolveEndpoint(env: NodeJS.ProcessEnv = process.env): string {
   if (url.pathname !== '/mcp') {
     throw new McpCliError('Qua MCP endpoint path must be /mcp', 2)
   }
-  if (url.search !== '' || url.hash !== '') {
-    throw new McpCliError('Qua MCP endpoint must not include a query or fragment', 2)
+  if (url.hash !== '') {
+    throw new McpCliError('Qua MCP endpoint must not include a fragment', 2)
+  }
+  const parsed = parseMachineLibraryQuery(url.searchParams)
+  if (!parsed.ok) {
+    throw new McpCliError(`QUA_MCP_URL: ${parsed.message}`, 2)
+  }
+  if (libraryOverride !== undefined) {
+    if (parsed.library !== undefined && parsed.library !== libraryOverride) {
+      throw new McpCliError('--library conflicts with QUA_MCP_URL library query', 2)
+    }
+    url.searchParams.set(LIBRARY_QUERY_PARAM, libraryOverride)
   }
   return url.toString()
 }
@@ -224,7 +240,13 @@ async function postJsonRpc(options: {
       const label = code === 'forbidden-host' ? 'forbidden-host' : 'forbidden'
       throw new McpCliError(`HTTP 403 ${label}${detail === '' ? '' : `: ${detail}`}`, 1)
     }
-    const suffix = detail !== '' ? `: ${detail}` : code !== '' ? `: ${code}` : ''
+    const suffix = code !== '' && detail !== ''
+      ? `: ${code}: ${detail}`
+      : code !== ''
+        ? `: ${code}`
+        : detail !== ''
+          ? `: ${detail}`
+          : ''
     throw new McpCliError(`Qua MCP endpoint responded with HTTP ${response.status}${suffix}`, 1)
   }
   if (text.trim() === '') return { payloads: null }
@@ -367,21 +389,55 @@ function toolErrorOf(result: unknown): string | null {
 interface ParsedGlobalOptions {
   rest: string[]
   userDataDir?: string
+  dataDir?: string
+  library?: string
 }
 
 function parseGlobalOptions(argv: readonly string[]): ParsedGlobalOptions {
   let userDataDir: string | undefined
+  let dataDir: string | undefined
+  let library: string | undefined
   const rest: string[] = []
-  for (const arg of argv) {
+  const setLibrary = (value: string): void => {
+    if (value === '') throw new McpCliError('--library must not be empty', 2)
+    if (library !== undefined) throw new McpCliError('--library must appear once', 2)
+    library = value
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!
     if (arg.startsWith('--user-data-dir=')) {
       const value = arg.slice('--user-data-dir='.length)
       if (value === '') throw new McpCliError('--user-data-dir must not be empty', 2)
       userDataDir = value
       continue
     }
+    if (arg.startsWith('--qua-data-dir=')) {
+      const value = arg.slice('--qua-data-dir='.length)
+      if (value === '') throw new McpCliError('--qua-data-dir must not be empty', 2)
+      dataDir = value
+      continue
+    }
+    if (arg === '--library') {
+      const value = argv[i + 1]
+      if (value === undefined || value === '' || value.startsWith('-')) {
+        throw new McpCliError('--library requires <id>', 2)
+      }
+      setLibrary(value)
+      i += 1
+      continue
+    }
+    if (arg.startsWith('--library=')) {
+      setLibrary(arg.slice('--library='.length))
+      continue
+    }
     rest.push(arg)
   }
-  return { rest, ...(userDataDir !== undefined ? { userDataDir } : {}) }
+  return {
+    rest,
+    ...(userDataDir !== undefined ? { userDataDir } : {}),
+    ...(dataDir !== undefined ? { dataDir } : {}),
+    ...(library !== undefined ? { library } : {}),
+  }
 }
 
 function printTools(result: unknown, asJson: boolean, stdout: (text: string) => void): void {
@@ -429,31 +485,161 @@ function parseSubcommandArgs(
   return { flags, positional, help: false }
 }
 
-interface ResolvedConnection {
+interface ResolvedRuntime {
+  mode: 'http' | 'local'
   endpoint: string
   token: string
+  userDataDir?: string
+  dataDir?: string
 }
 
-function connectionFor(
+function endpointReachable(endpoint: string): Promise<boolean> {
+  const url = new URL(endpoint)
+  const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname
+  const port = url.port !== '' ? Number(url.port) : url.protocol === 'https:' ? 443 : 80
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const socket = connect({ host, port })
+  let settled = false
+  const finish = (reachable: boolean): void => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    socket.destroy()
+    resolve(reachable)
+  }
+  const timer = setTimeout(() => finish(false), 300)
+  socket.once('connect', () => finish(true))
+  socket.once('error', () => finish(false))
+  return promise
+}
+
+async function resolveRuntime(
   options: CliRuntimeOptions,
-  userDataDir?: string,
-): ResolvedConnection {
+  userDataDir: string | undefined,
+  dataDir: string | undefined,
+  library: string | undefined,
+): Promise<ResolvedRuntime> {
   const env = options.env ?? process.env
-  const endpoint = resolveEndpoint(env)
+  const endpoint = resolveEndpoint(env, library)
   const dir = resolveUserDataDir(
     env,
     options.platform ?? process.platform,
     options.homeDir ?? homedir(),
     userDataDir,
   )
-  const token = resolveToken({ env, userDataDir: dir })
-  return { endpoint, token }
+  const common = {
+    endpoint,
+    ...(userDataDir !== undefined ? { userDataDir } : {}),
+    ...(dataDir !== undefined ? { dataDir } : {}),
+  }
+  const explicitHttp =
+    env.QUA_API_TOKEN !== undefined || (env.QUA_MCP_URL !== undefined && env.QUA_MCP_URL !== '')
+  if (explicitHttp) {
+    return { mode: 'http', token: resolveToken({ env, userDataDir: dir }), ...common }
+  }
+  if (existsSync(join(dir, TOKEN_FILE)) && (await endpointReachable(endpoint))) {
+    return { mode: 'http', token: resolveToken({ env, userDataDir: dir }), ...common }
+  }
+  return { mode: 'local', token: '', ...common }
+}
+
+async function openLocalMachine(
+  runtime: ResolvedRuntime,
+  options: CliRuntimeOptions,
+  library: string | undefined,
+): Promise<HeadlessMachine> {
+  try {
+    return await openHeadlessMachine({
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      ...(options.platform !== undefined ? { platform: options.platform } : {}),
+      ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+      ...(runtime.userDataDir !== undefined ? { userDataDir: runtime.userDataDir } : {}),
+      ...(runtime.dataDir !== undefined ? { dataDir: runtime.dataDir } : {}),
+      ...(library !== undefined ? { library } : {}),
+    })
+  } catch (e) {
+    if (e instanceof HeadlessError) throw new McpCliError(e.message, 1)
+    throw e
+  }
+}
+
+interface McpToolClient {
+  initialize(): Promise<unknown>
+  listTools(): Promise<unknown>
+  callTool(tool: string, args: Record<string, unknown>): Promise<unknown>
+}
+
+class LocalMcpClient implements McpToolClient {
+  private nextId = 1
+  private readonly deps: McpDeps
+
+  constructor(deps: McpDeps) {
+    this.deps = deps
+  }
+
+  private async request(method: string, params: unknown): Promise<unknown> {
+    const id = `qua-cli-local-${this.nextId++}`
+    const response = await processMcpPayload({ jsonrpc: '2.0', id, method, params }, this.deps)
+    const body = response.body
+    const envelope = Array.isArray(body)
+      ? body.find((entry) => isEnvelope(entry) && entry.id === id)
+      : isEnvelope(body) && body.id === id
+        ? body
+        : null
+    if (envelope === null || envelope === undefined) {
+      throw new McpCliError(`Qua local MCP ${method} returned no response`, 1)
+    }
+    if (envelope.error !== undefined) {
+      throw new McpCliError(`Qua MCP ${method} failed: ${rpcErrorText(envelope.error)}`, 1)
+    }
+    return envelope.result
+  }
+
+  async initialize(): Promise<unknown> {
+    const result = await this.request('initialize', {
+      protocolVersion: MCP_DEFAULT_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: CLIENT_INFO_NAME, version: '1.0.0' },
+    })
+    if (!isRecord(result) || typeof result.protocolVersion !== 'string') {
+      throw new McpCliError('Qua MCP initialize response is missing protocolVersion', 1)
+    }
+    await processMcpPayload({ jsonrpc: '2.0', method: 'notifications/initialized' }, this.deps)
+    return result
+  }
+
+  listTools(): Promise<unknown> {
+    return this.request('tools/list', {})
+  }
+
+  callTool(tool: string, args: Record<string, unknown>): Promise<unknown> {
+    return this.request('tools/call', { name: tool, arguments: args })
+  }
+}
+
+async function createToolClient(
+  runtime: ResolvedRuntime,
+  options: CliRuntimeOptions,
+  library: string | undefined,
+): Promise<{ client: McpToolClient; close: () => Promise<void> }> {
+  if (runtime.mode === 'http') {
+    const client = new McpHttpClient({
+      endpoint: runtime.endpoint,
+      token: runtime.token,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    })
+    return { client, close: async () => undefined }
+  }
+  const machine = await openLocalMachine(runtime, options, library)
+  return { client: new LocalMcpClient(machine.deps), close: () => machine.close() }
 }
 
 async function runList(
   args: readonly string[],
   options: CliRuntimeOptions,
   userDataDir?: string,
+  dataDir?: string,
+  library?: string,
 ): Promise<number> {
   const stdout = options.stdout ?? ((text: string) => process.stdout.write(text))
   const parsed = parseSubcommandArgs(args, ['--json'])
@@ -464,22 +650,24 @@ async function runList(
   if (parsed.positional.length > 0) {
     throw new McpCliError(`list takes no positional arguments: ${parsed.positional[0]}\n\n${MCP_CLI_USAGE}`, 2)
   }
-  const { endpoint, token } = connectionFor(options, userDataDir)
-  const client = new McpHttpClient({
-    endpoint,
-    token,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  })
-  await client.initialize()
-  const result = await client.listTools()
-  printTools(result, parsed.flags.has('--json'), stdout)
-  return 0
+  const runtime = await resolveRuntime(options, userDataDir, dataDir, library)
+  const { client, close } = await createToolClient(runtime, options, library)
+  try {
+    await client.initialize()
+    const result = await client.listTools()
+    printTools(result, parsed.flags.has('--json'), stdout)
+    return 0
+  } finally {
+    await close()
+  }
 }
 
 async function runCall(
   args: readonly string[],
   options: CliRuntimeOptions,
   userDataDir?: string,
+  dataDir?: string,
+  library?: string,
 ): Promise<number> {
   const stdout = options.stdout ?? ((text: string) => process.stdout.write(text))
   const stderr = options.stderr ?? ((text: string) => process.stderr.write(text))
@@ -495,7 +683,6 @@ async function runCall(
       2,
     )
   }
-  const { endpoint, token } = connectionFor(options, userDataDir)
   const raw = argumentsArg === '-' ? await readStream(options.stdin ?? process.stdin) : argumentsArg
   let argsObject: unknown
   try {
@@ -504,25 +691,28 @@ async function runCall(
     throw new McpCliError('arguments must be valid JSON', 2)
   }
   if (!isRecord(argsObject)) throw new McpCliError('arguments must be a JSON object', 2)
-  const client = new McpHttpClient({
-    endpoint,
-    token,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  })
-  await client.initialize()
-  const result = await client.callTool(tool, argsObject)
-  stdout(`${JSON.stringify(withoutDuplicateText(result))}\n`)
-  const toolError = toolErrorOf(result)
-  if (toolError !== null) {
-    stderr(`qua mcp call ${tool}: ${toolError}\n`)
-    return 1
+  const runtime = await resolveRuntime(options, userDataDir, dataDir, library)
+  const { client, close } = await createToolClient(runtime, options, library)
+  try {
+    await client.initialize()
+    const result = await client.callTool(tool, argsObject)
+    stdout(`${JSON.stringify(withoutDuplicateText(result))}\n`)
+    const toolError = toolErrorOf(result)
+    if (toolError !== null) {
+      stderr(`qua mcp call ${tool}: ${toolError}\n`)
+      return 1
+    }
+    return 0
+  } finally {
+    await close()
   }
-  return 0
 }
 
 export interface StdioBridgeOptions {
-  endpoint: string
-  token: string
+  endpoint?: string
+  token?: string
+  /** 无 HTTP 时的进程内 JSON-RPC 入口（无窗模式复用同一 processMcpPayload）；返回本次载荷列表 */
+  send?: (line: string, protocolVersion: string | null) => Promise<unknown[] | null>
   input: Readable
   write: (line: string) => void
   writeError?: (line: string) => void
@@ -550,18 +740,25 @@ export async function runMcpStdioBridge(options: StdioBridgeOptions): Promise<nu
       () => running.delete(task),
     )
   }
+  const send = options.send ?? (async (line: string, version: string | null): Promise<unknown[] | null> => {
+    if (options.endpoint === undefined || options.token === undefined) {
+      throw new McpCliError('MCP bridge has neither HTTP endpoint nor local sender', 1)
+    }
+    const { payloads } = await postJsonRpc({
+      endpoint: options.endpoint,
+      token: options.token,
+      body: line,
+      protocolVersion: version,
+      fetchImpl,
+    })
+    return payloads
+  })
 
   const forward = async (line: string, envelope: JsonRpcEnvelope, id: unknown, hasId: boolean): Promise<void> => {
     const version = protocolVersionClaimOf(envelope) ?? protocolVersion
     const method = typeof envelope.method === 'string' ? envelope.method : 'request'
     try {
-      const { payloads } = await postJsonRpc({
-        endpoint: options.endpoint,
-        token: options.token,
-        body: line,
-        protocolVersion: version,
-        fetchImpl,
-      })
+      const payloads = await send(line, version)
       for (const entry of payloads ?? []) {
         if (isEnvelope(entry)) {
           const negotiated = protocolVersionOf(entry.result)
@@ -647,6 +844,8 @@ async function runServe(
   args: readonly string[],
   options: CliRuntimeOptions,
   userDataDir?: string,
+  dataDir?: string,
+  library?: string,
 ): Promise<number> {
   const stdout = options.stdout ?? ((text: string) => process.stdout.write(text))
   const stderr = options.stderr ?? ((text: string) => process.stderr.write(text))
@@ -661,15 +860,38 @@ async function runServe(
   if (parsed.positional.length > 0) {
     throw new McpCliError(`serve takes no positional arguments: ${parsed.positional[0]}\n\n${MCP_CLI_USAGE}`, 2)
   }
-  const { endpoint, token } = connectionFor(options, userDataDir)
-  return runMcpStdioBridge({
-    endpoint,
-    token,
-    input: options.stdin ?? process.stdin,
-    write: stdout,
-    writeError: stderr,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  })
+  const runtime = await resolveRuntime(options, userDataDir, dataDir, library)
+  if (runtime.mode === 'http') {
+    return runMcpStdioBridge({
+      endpoint: runtime.endpoint,
+      token: runtime.token,
+      input: options.stdin ?? process.stdin,
+      write: stdout,
+      writeError: stderr,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    })
+  }
+  const machine = await openLocalMachine(runtime, options, library)
+  try {
+    return await runMcpStdioBridge({
+      send: async (line: string): Promise<unknown[] | null> => {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(line) as unknown
+        } catch {
+          throw new McpCliError('invalid JSON payload', 1)
+        }
+        const response = await processMcpPayload(parsed, machine.deps)
+        if (response.status === 202 || response.body === undefined) return null
+        return Array.isArray(response.body) ? response.body : [response.body]
+      },
+      input: options.stdin ?? process.stdin,
+      write: stdout,
+      writeError: stderr,
+    })
+  } finally {
+    await machine.close()
+  }
 }
 
 export async function runQuaCli(
@@ -679,7 +901,7 @@ export async function runQuaCli(
   const stdout = options.stdout ?? ((text: string) => process.stdout.write(text))
   const stderr = options.stderr ?? ((text: string) => process.stderr.write(text))
   try {
-    const { rest, userDataDir } = parseGlobalOptions(argv)
+    const { rest, userDataDir, dataDir, library } = parseGlobalOptions(argv)
     if (rest.length === 0) {
       stderr(`qua mcp: missing command\n\n${MCP_CLI_USAGE}`)
       return 2
@@ -701,9 +923,9 @@ export async function runQuaCli(
       return 0
     }
     const commandArgs = rest.slice(2)
-    if (command === 'list') return await runList(commandArgs, options, userDataDir)
-    if (command === 'call') return await runCall(commandArgs, options, userDataDir)
-    if (command === 'serve') return await runServe(commandArgs, options, userDataDir)
+    if (command === 'list') return await runList(commandArgs, options, userDataDir, dataDir, library)
+    if (command === 'call') return await runCall(commandArgs, options, userDataDir, dataDir, library)
+    if (command === 'serve') return await runServe(commandArgs, options, userDataDir, dataDir, library)
     throw new McpCliError(`unknown mcp command: ${command}\n\n${MCP_CLI_USAGE}`, 2)
   } catch (e) {
     if (e instanceof McpCliError) {

@@ -20,7 +20,6 @@ import type { AiStreamEvent } from '../src/core/ai/stream.ts'
 import { createDelegationService, type DelegationService } from '../electron/ai/delegation.ts'
 import { runDelegatedChildTask } from '../electron/ai/delegation-child.ts'
 import { createApiServer, type ApiServer } from '../electron/api-server.ts'
-import type { McpReplyLike } from '../electron/mcp.ts'
 
 const TARGET = {
   configId: 'cfg-open',
@@ -91,7 +90,7 @@ test('委派子请求：OpenCode 无流订阅仍走 ACP，传递模型/模式/�
   assert.equal(acpReq.mode, 'plan')
   assert.equal(acpReq.model, 'opencode/free-model')
   assert.equal(acpReq.reasoning, 'high')
-  assert.equal(acpReq.mcp?.url, 'http://127.0.0.1:31415/mcp')
+  assert.equal(acpReq.mcp?.url, 'http://127.0.0.1:31415/mcp?library=lib-1')
   assert.equal(acpReq.mcp?.token, 'child-token')
   assert.match(acpReq.system ?? '', /delegated sub-agent/)
   assert.equal(acpReq.user, '算一下1+1等于几')
@@ -175,7 +174,7 @@ test('委派子请求：OpenCode 无流订阅仍走 ACP，传递模型/模式/�
   assert.deepEqual(newParams.mcpServers, [{
     name: 'qua',
     type: 'http',
-    url: 'http://127.0.0.1:31415/mcp',
+    url: 'http://127.0.0.1:31415/mcp?library=lib-1',
     headers: [{ name: 'Authorization', value: 'Bearer child-token-2' }],
   }])
 })
@@ -359,6 +358,10 @@ test('应用内委派端到端：真实 MCP 调 delegate_task，子 OpenCode ACP
   }
 
   const server: ApiServer = createApiServer({
+    machine: {
+      resolve: () => ({ ok: true, library: { id: OWNER.libraryId, dir: '/tmp/lib-1' } }),
+      invoke: async () => ({ ok: true, result: {} }),
+    },
     token: () => 'global-token',
     mcpToken: (token) => {
       const hit = tokens.get(token)
@@ -367,6 +370,7 @@ test('应用内委派端到端：真实 MCP 调 delegate_task，子 OpenCode ACP
         scope: hit.scope,
         ...(hit.runId !== '' ? { action: hit.runId } : {}),
         ...(hit.proposal === true ? { proposal: true } : {}),
+        ...(hit.libraryId !== undefined ? { libraryId: hit.libraryId } : {}),
       }
     },
     mcpDelegation: (token) => {
@@ -386,7 +390,6 @@ test('应用内委派端到端：真实 MCP 调 delegate_task，子 OpenCode ACP
         taskCancel: args => service.taskCancel(caller, args),
       }
     },
-    forward: async (): Promise<McpReplyLike> => ({ ok: false, error: { code: 'renderer-unavailable', message: 'no forward' } }),
     audit: () => {},
   })
   service = createDelegationService({

@@ -1,10 +1,11 @@
 /**
- * **渲染层机器网关**：信封校验 → 契约白名单 → 结构校验（schema 单一源）→ 幂等查存
- * → 按 schema 收集 prepare 引用 → `Registry.invoke(via='api:http')`。
+ * **宿主机器命令分发**（在库宿主里执行）：信封校验 → 契约白名单 → 结构校验（schema 单一源）
+ * → 幂等查存 → 按 schema 收集 prepare 引用 → `Registry.invoke(via='api:http')`。
  *
+ * 目标库由 `MachineGateway` 在进入这里之前解析并绑定（不读函数参数里的 args）。
  * 幂等归执行层（不是命令层）：同 `(库, clientId, key)` 同指纹重放上次回执、不重跑；
  * 同键异指纹回 `idempotency_conflict`。只存成功回执——失败不存，否则一次暂时失败
- * 会被重放成永久失败。窗口落设备偏好（`Prefs.apiIdempotency`，有界一百条）。
+ * 会被重放成永久失败。条目落宿主库 `settings`（有界一百条）。
  */
 import { journalId } from '../core/index.ts'
 import { apiCommandOp, type ApiCommandOp } from '../core/api/contract.ts'

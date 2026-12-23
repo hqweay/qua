@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stable launcher for the bundled Qua CLI. Symlink this into a PATH directory;
+# resolve the symlink back into the app bundle and run Electron as Node.
+set -e
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || exit 127
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+contents=$(cd "$(dirname "$self")/../.." && pwd)
+app="$contents/MacOS/相"
+cli="$contents/Resources/app.asar/dist-electron/qua-cli.cjs"
+if [ ! -x "$app" ] || [ ! -f "$contents/Resources/app.asar" ]; then
+  echo "qua: bundled app or CLI not found under $contents" >&2
+  exit 127
+fi
+exec env ELECTRON_RUN_AS_NODE=1 "$app" "$cli" "$@"

@@ -6,7 +6,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
-import { createApiServer, type ApiReplyLike } from '../electron/api-server.ts'
+import { createApiServer } from '../electron/api-server.ts'
+import { MachineGateway, type MachineResolveInput } from '../electron/machine-gateway.ts'
+
+const LIB = 'a'.repeat(32)
+const OTHER = 'b'.repeat(32)
 
 interface RawResp {
   status: number
@@ -53,6 +57,7 @@ const AUTH = { authorization: 'Bearer test-token', 'content-type': 'application/
 interface AuditEntry {
   at: number
   clientId: string | null
+  libraryId: string | null
   command: string | null
   ok: boolean
   error: string | null
@@ -66,11 +71,17 @@ interface ForwardEnv {
   clientId?: string
 }
 
+interface ServerMeta {
+  targets: string[]
+  resolveInputs: MachineResolveInput[]
+}
+
 async function withServer(
-  fn: (port: number, envelopes: ForwardEnv[], audits: AuditEntry[], actions: (string | undefined)[]) => Promise<void>,
+  fn: (port: number, envelopes: ForwardEnv[], audits: AuditEntry[], actions: (string | undefined)[], meta: ServerMeta) => Promise<void>,
   opts?: {
     logArgs?: boolean
-    mcpTokens?: Record<string, 'read' | 'write' | { scope: 'read' | 'write'; action?: string; proposal?: boolean }>
+    lastOpenedId?: string | null
+    mcpTokens?: Record<string, 'read' | 'write' | { scope: 'read' | 'write'; action?: string; proposal?: boolean; libraryId?: string }>
     askMcpQuestion?: (
       token: string | undefined,
       request: import('../src/core/ai/question.ts').AiQuestionRequest,
@@ -84,7 +95,32 @@ async function withServer(
   const envelopes: ForwardEnv[] = []
   const audits: AuditEntry[] = []
   const actions: (string | undefined)[] = []
+  const targets: string[] = []
+  const resolveInputs: MachineResolveInput[] = []
+  const machine = new MachineGateway({
+    registry: () => ({
+      libraries: [
+        { id: LIB, dir: `/libs/${LIB}`, name: 'A' },
+        { id: OTHER, dir: `/libs/${OTHER}`, name: 'B' },
+      ],
+      lastOpenedId: opts?.lastOpenedId === undefined ? LIB : opts.lastOpenedId,
+    }),
+    hosts: {
+      forwardApi: async (libraryId, envelope, action) => {
+        targets.push(libraryId)
+        const env = envelope as ForwardEnv
+        envelopes.push(env)
+        actions.push(action)
+        const args = env.args ?? {}
+        if (args.__null) return null
+        if (typeof args.__err === 'string') return { ok: false, error: { code: args.__err, message: 'm' } }
+        return { ok: true, result: { exists: true, total: 1, matches: [], warnings: [] } }
+      },
+      forwardAssetPut: async () => null,
+    },
+  })
   const server = createApiServer({
+    machine,
     token: () => 'test-token',
     audit: (e) => void audits.push(e),
     ...(opts?.mcpTokens
@@ -99,19 +135,18 @@ async function withServer(
     ...(opts?.webTools ? { webTools: opts.webTools } : {}),
     ...(opts?.askMcpQuestion ? { askMcpQuestion: opts.askMcpQuestion } : {}),
     ...(opts?.logArgs ? { logArgs: () => true } : {}),
-    forward: async (envelope, action): Promise<ApiReplyLike | null> => {
-      const env = envelope as ForwardEnv
-      envelopes.push(env)
-      actions.push(action)
-      const args = env.args ?? {}
-      if (args.__null) return null
-      if (typeof args.__err === 'string') return { ok: false, error: { code: args.__err, message: 'm' } }
-      return { ok: true, result: { exists: true, total: 1, matches: [], warnings: [] } }
-    },
   })
+  // 通过 fork 观察解析入口：真实网关的 resolve 是纯函数，机器请求的记录由 hosts 侧给。
+  const observed = {
+    resolve: machine.resolve.bind(machine),
+  }
+  machine.resolve = (input) => {
+    resolveInputs.push(input)
+    return observed.resolve(input)
+  }
   const port = await server.listen(0)
   try {
-    await fn(port, envelopes, audits, actions)
+    await fn(port, envelopes, audits, actions, { targets, resolveInputs })
   } finally {
     await server.close()
   }
@@ -122,6 +157,13 @@ const rpcBody = (method: string, params?: unknown, id: number | string = 1) =>
 
 const toolBody = (name: string, args: Record<string, unknown> = {}) =>
   rpcBody('tools/call', { name, arguments: args })
+
+function errorCodeOf(body: unknown): string | null {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return null
+  const error = body.error
+  if (typeof error !== 'object' || error === null || !('code' in error)) return null
+  return typeof error.code === 'string' ? error.code : null
+}
 
 test('/mcp：网页工具按请求 token 取主进程执行器，不经过渲染层转发，错误折成 isError + 审计', async () => {
   const tokens: (string | undefined)[] = []
@@ -274,8 +316,8 @@ test('tools/call：转发错误 / 无渲染层 / 未知工具折成 isError 文�
     const none = await call(port, { headers: AUTH, body: toolBody('qua_get_block', { block: { id: 'x' }, __null: true }) })
     const nb = none.json() as { result: { isError: boolean; content: { text: string }[] } }
     assert.equal(nb.result.isError, true)
-    assert.equal((JSON.parse(nb.result.content[0]!.text) as { error: { code: string } }).error.code, 'renderer-unavailable')
-    assert.equal(audits[1]!.error, 'renderer-unavailable')
+    assert.equal((JSON.parse(nb.result.content[0]!.text) as { error: { code: string } }).error.code, 'host-unavailable')
+    assert.equal(audits[1]!.error, 'host-unavailable')
 
     const unknown = await call(port, { headers: AUTH, body: toolBody('no_such_tool', {}) })
     assert.equal(unknown.status, 200)
@@ -368,6 +410,62 @@ test('/mcp：需同意档 token 的 guide 说明本轮写为提案（待用户�
       assert.deepEqual(actions, ['run-p'])
     },
     { mcpTokens: { 'run-propose': { scope: 'write', action: 'run-p', proposal: true } } },
+  )
+})
+
+test('/mcp：?library= 选目标库；非法/未知库 404 no-library；未知 query 400', async () => {
+  await withServer(async (port, _envelopes, audits, _actions, meta) => {
+    const other = await call(port, { path: `/mcp?library=${OTHER}`, headers: AUTH, body: toolBody('qua_find_blocks', { kind: 'page' }) })
+    assert.equal(other.status, 200)
+    assert.deepEqual(meta.targets, [OTHER])
+    assert.equal(audits[0]!.libraryId, OTHER)
+
+    const badOnce = await call(port, { path: '/mcp?library=bad', headers: AUTH, body: rpcBody('ping', undefined, 2) })
+    assert.equal(badOnce.status, 404)
+    assert.equal(errorCodeOf(badOnce.json()), 'no-library')
+
+    const badQuery = await call(port, { path: '/mcp?foo=bar', headers: AUTH, body: rpcBody('ping', undefined, 3) })
+    assert.equal(badQuery.status, 400)
+    assert.equal(errorCodeOf(badQuery.json()), 'bad-args')
+
+    const dflt = await call(port, { headers: AUTH, body: rpcBody('tools/list', undefined, 4) })
+    assert.equal(dflt.status, 200)
+    assert.deepEqual(meta.resolveInputs.at(-1), {})
+    assert.equal(audits.length, 3, '解析失败各记一条失败审计，不进入 MCP 转发')
+    assert.equal(audits[1]!.error, 'no-library')
+    assert.equal(audits[1]!.libraryId, null)
+    assert.equal(audits[2]!.error, 'bad-args')
+  })
+})
+
+test('/mcp：per-run token 绑定库优先于 lastOpenedId；显式别的库 403 forbidden', async () => {
+  await withServer(
+    async (port, _envelopes, _audits, actions, meta) => {
+      const runAuth = { authorization: 'Bearer run-bound', 'content-type': 'application/json' }
+      const noQuery = await call(port, { headers: runAuth, body: toolBody('qua_find_blocks', { kind: 'page' }) })
+      assert.equal(noQuery.status, 200)
+      assert.deepEqual(meta.resolveInputs[0], { boundLibraryId: LIB })
+      assert.deepEqual(meta.targets, [LIB])
+
+      const mismatch = await call(port, {
+        path: `/mcp?library=${OTHER}`,
+        headers: runAuth,
+        body: toolBody('qua_find_blocks', { kind: 'page' }),
+      })
+      assert.equal(mismatch.status, 403)
+      assert.equal(errorCodeOf(mismatch.json()), 'forbidden')
+      assert.deepEqual(meta.targets, [LIB], 'forbidden 不触达宿主')
+
+      const matching = await call(port, {
+        path: `/mcp?library=${LIB}`,
+        headers: runAuth,
+        body: toolBody('qua_find_blocks', { kind: 'page' }),
+      })
+      assert.equal(matching.status, 200)
+      assert.deepEqual(meta.targets, [LIB, LIB])
+      assert.deepEqual(actions, [undefined, undefined])
+    },
+    { lastOpenedId: OTHER, mcpTokens: { 'run-bound': { scope: 'write', libraryId: LIB } } },
   )
 })
 

@@ -19,6 +19,7 @@ import {
 import { DEFAULT_BOSS_KEY, validateBossKey } from '../../core/infra/boss-key.ts'
 import { getLocale, t, type MsgId } from '../../core/infra/msg.ts'
 import { datePatternIssue } from '../../core/infra/date-pattern.ts'
+import { machineMcpUrl } from '../../core/api/addressing.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
@@ -95,6 +96,8 @@ export interface SettingsApiInfo {
   port: number
   running: boolean
   token: string | null
+  /** 本窗口所属库（主进程按 sender 查；有则 MCP 端点 URL 带 `?library=<id>`） */
+  libraryId?: string
 }
 
 /** 本机接口桥（装配层给；web 宿主没有就不画令牌行） */
@@ -629,7 +632,7 @@ export class SettingsFace {
       if (seq !== this.apiSeq) return
       current = info
       endpointEl.value = info ? `http://127.0.0.1:${info.port}/v1/invoke` : ''
-      mcpEndpointEl.value = info ? `http://127.0.0.1:${info.port}/mcp` : ''
+      mcpEndpointEl.value = info ? machineMcpUrl(info.port, info.libraryId) : ''
       tokenEl.value = info?.token ?? ''
       status.textContent = info?.running ? t('ui.settings.api.running') : t('ui.settings.api.unavailable')
       mcpCopy.disabled = !(info?.running && info.token && info.port)
@@ -656,7 +659,7 @@ export class SettingsFace {
           mcpServers: {
             qua: {
               type: 'http',
-              url: `http://127.0.0.1:${port}/mcp`,
+              url: machineMcpUrl(port, current?.libraryId),
               headers: { Authorization: `Bearer ${token}` },
             },
           },

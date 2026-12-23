@@ -1,17 +1,19 @@
 /**
  * **本机 HTTP 基座**（主进程，只是传输）：绑 `127.0.0.1`、Host 白名单、Bearer token。
  *
- * 两条端点：`POST /v1/invoke`（信封原样转发，只放行 `core.api/*` 命名空间）与
- * `POST /mcp`（无状态 Streamable HTTP JSON-RPC 子集，工具经 `electron/mcp.ts` 映射到
- * 白名单 `core.api/*` 命令）。声明侧的 `expose.http` 由渲染层 dispatcher 再核一遍。
- * 业务一字不做：信封转发给注入的 `forward`（由主进程转给库宿主网关），回执按错误码折成
- * HTTP 状态。审计只记时刻/client/命令/成败/错误码/参数指纹，不记内容。
+ * 端点：`POST /v1/invoke`、`POST /v1/assets`、`POST /mcp` 与 `GET /v1/commands`。
+ * 库寻址只走 `?library=<id>`（`src/core/api/addressing.ts`），解析交给 `MachineGateway`
+ * 一次完成；库 id 不进命令信封/args/schema。业务一字不做：信封经注入的机器网关转发给
+ * 库宿主，回执按错误码折成 HTTP 状态。审计只记时刻/client/命令/目标库/成败/错误码/
+ * 参数指纹，不记内容。
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { processMcpPayload, type McpDelegationToolkit, type McpScope, type McpWebToolkit } from './mcp.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { apiCommandOpForHttp, apiHttpCommandOps } from '../src/core/api/contract.ts'
+import { parseMachineLibraryQuery } from '../src/core/api/addressing.ts'
+import type { MachineGatewayPort, MachineReply } from './machine-gateway.ts'
 import { MAX_IMAGE_BYTES } from '../src/core/infra/assets.ts'
 
 /** 本机接口端口（固定：设置面与调用方都按这个找；被占用时启动失败、面里如实说） */
@@ -22,22 +24,22 @@ const BODY_LIMIT = 2 * 1024 * 1024
 /** 资产上传上限（`POST /v1/assets`）：与图片档上限同一处常量（25 MiB）；入库走编辑器同一条路径（含设置里的 AVIF 压缩决策） */
 const ASSET_BODY_LIMIT = MAX_IMAGE_BYTES
 
-export type ApiReplyLike =
-  | { ok: true; result: unknown }
-  | { ok: false; error: { code: string; message: string } }
+export type ApiReplyLike = MachineReply
 
 export interface ApiServerDeps {
-  /** 转发库宿主网关：返回回执；无当前库/宿主不可达 ⇒ `null`（503）。`action`＝应用内 run 的撤销动作 id（外部调用无） */
-  forward: (envelope: unknown, action?: string) => Promise<ApiReplyLike | null>
-  /**
-   * 资产上传（`POST /v1/assets`）：把字节交给当前活动库宿主入库（与 forward 同一库路由）；
-   * 返回回执，无当前库/宿主不可达 ⇒ `null`（503）。不注入 ⇒ 该端点 503。
-   */
-  putAsset?: (bytes: Uint8Array, mime: string, name?: string) => Promise<ApiReplyLike | null>
+  /** 机器网关：`?library=` 解析、目标库到宿主的转发与回执归一都在这一处 */
+  machine: MachineGatewayPort
   /** 当前 token（主进程设备态持有；设置面可看/轮换）——全量权限，含 `/v1/invoke` 与 `/mcp` */
   token: () => string
-  /** CLI Agent 单次 run 的临时 MCP token：作用域、该轮撤销动作 id 与受控当轮上下文；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
-  mcpToken?: (token: string) => { scope: McpScope; action?: string; proposal?: boolean; turnContext?: string } | null
+  /** CLI Agent 单次 run 的临时 MCP token：作用域、该轮撤销动作 id、绑定库与受控当轮上下文；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
+  mcpToken?: (token: string) => {
+    scope: McpScope
+    action?: string
+    proposal?: boolean
+    turnContext?: string
+    /** 该轮所在库：请求省略 library 时用它而不是 lastOpenedId；显式给别库 = forbidden */
+    libraryId?: string
+  } | null
   /** 显式允许委派的助手请求 token 才返回工具桥；全局 token 永不接入 */
   mcpDelegation?: (token: string) => McpDelegationToolkit | null
   /** 按请求 token 解析网页工具配置（单次 CLI run token 用 run 时配置；全局 token 用设备当前配置） */
@@ -48,6 +50,8 @@ export interface ApiServerDeps {
   audit?: (entry: {
     at: number
     clientId: string | null
+    /** 目标库（未解析到的 auth/query 失败为 null） */
+    libraryId: string | null
     command: string | null
     ok: boolean
     error: string | null
@@ -71,6 +75,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   ambiguous: 400,
   'alias-conflict': 409,
   'not-found': 404,
+  'no-library': 404,
   'not-loaded': 409,
   'alias-unchecked': 409,
   'kind-conflict': 409,
@@ -90,6 +95,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   'prepare-failed': 500,
   'invoke-failed': 500,
   'invoke-timeout': 504,
+  'host-unavailable': 503,
   'renderer-unavailable': 503,
   'payload-too-large': 413,
   'method-not-allowed': 405,
@@ -218,12 +224,13 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     let mcpAction: string | undefined
     let mcpProposal = false
     let mcpTurnContext: string | undefined
+    let mcpLibraryId: string | undefined
     if (globalToken) {
       mcpScope = 'write'
     } else if (isMcp && bearer) {
       const info = deps.mcpToken?.(bearer)
       if (!info || (info.scope !== 'read' && info.scope !== 'write')) {
-        audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
+        audit({ at: Date.now(), clientId: null, libraryId: null, command: null, ok: false, error: 'unauthorized', fp: null })
         sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
         return
       }
@@ -231,15 +238,16 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       mcpAction = typeof info.action === 'string' && info.action !== '' ? info.action : undefined
       mcpProposal = info.proposal === true
       mcpTurnContext = typeof info.turnContext === 'string' && info.turnContext !== '' ? info.turnContext : undefined
+      mcpLibraryId = typeof info.libraryId === 'string' && info.libraryId !== '' ? info.libraryId : undefined
     } else {
-      audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
+      audit({ at: Date.now(), clientId: null, libraryId: null, command: null, ok: false, error: 'unauthorized', fp: null })
       sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
       return
     }
 
     if (isCommands) {
       if (!globalToken) {
-        audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
+        audit({ at: Date.now(), clientId: null, libraryId: null, command: null, ok: false, error: 'unauthorized', fp: null })
         sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
         return
       }
@@ -259,13 +267,42 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       return
     }
 
+    const query = parseMachineLibraryQuery(url.searchParams)
+    if (!query.ok) {
+      const auditClient = isAssets ? 'qua-api' : isMcp ? 'qua-mcp' : null
+      audit({ at: Date.now(), clientId: auditClient, libraryId: null, command: null, ok: false, error: query.code, fp: null })
+      sendJson(res, 400, errorReply(query.code, query.message))
+      return
+    }
+    const resolved = deps.machine.resolve({
+      ...(query.library !== undefined ? { library: query.library } : {}),
+      ...(isMcp && mcpLibraryId !== undefined ? { boundLibraryId: mcpLibraryId } : {}),
+    })
+    if (!resolved.ok) {
+      const auditClient = isAssets ? 'qua-api' : isMcp ? 'qua-mcp' : null
+      const code = resolved.reply.ok ? 'invoke-failed' : resolved.reply.error.code
+      audit({ at: Date.now(), clientId: auditClient, libraryId: null, command: null, ok: false, error: code, fp: null })
+      sendJson(res, statusOf(code), resolved.reply)
+      return
+    }
+    const target = resolved.library
+
     if (isAssets) {
       const fail = (reply: ApiReplyLike, status: number, fp: string | null): void => {
-        audit({ at: Date.now(), clientId: 'qua-api', command: 'assets/put', ok: reply.ok, error: reply.ok ? null : reply.error.code, fp })
+        audit({
+          at: Date.now(),
+          clientId: 'qua-api',
+          libraryId: target.id,
+          command: 'assets/put',
+          ok: reply.ok,
+          error: reply.ok ? null : reply.error.code,
+          fp,
+        })
         sendJson(res, status, reply)
       }
-      if (!deps.putAsset) {
-        fail(errorReply('renderer-unavailable', 'asset upload is not available in this host'), 503, null)
+      const putAsset = deps.machine.putAsset?.bind(deps.machine)
+      if (!putAsset) {
+        fail(errorReply('host-unavailable', 'asset upload is not available in this host'), 503, null)
         return
       }
       let buf: Buffer
@@ -293,13 +330,12 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
           name = rawName.trim()
         }
       }
-      let reply: ApiReplyLike | null
+      let reply: ApiReplyLike
       try {
-        reply = await deps.putAsset(new Uint8Array(buf), mime, name)
+        reply = await putAsset(target, new Uint8Array(buf), mime, name)
       } catch (e) {
         reply = errorReply('invoke-failed', e instanceof Error ? e.message : String(e))
       }
-      if (reply === null) reply = errorReply('renderer-unavailable', 'Qua is not running (no renderer attached)')
       fail(reply, reply.ok ? 200 : statusOf(reply.error.code), fp)
       return
     }
@@ -311,7 +347,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     } catch (e) {
       const tooLarge = e instanceof BodyTooLarge
       const code = tooLarge ? 'payload-too-large' : 'bad-json'
-      audit({ at: Date.now(), clientId: null, command: null, ok: false, error: code, fp: null })
+      audit({ at: Date.now(), clientId: null, libraryId: target.id, command: null, ok: false, error: code, fp: null })
       sendJson(res, tooLarge ? 413 : 400, errorReply(code, tooLarge ? 'request body too large' : 'body is not valid JSON'))
       return
     }
@@ -324,7 +360,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
         // 委派工具只给显式允许的助手请求 token；全局设备 token 永不接入
         const delegation = !globalToken && bearer ? deps.mcpDelegation?.(bearer) ?? null : null
         result = await processMcpPayload(envelope, {
-          forward: deps.forward,
+          forward: (env, action) => deps.machine.invoke(target, env, action),
           scope: mcpScope,
           ...(mcpAction !== undefined ? { undoAction: mcpAction } : {}),
           ...(mcpProposal ? { proposal: true } : {}),
@@ -339,6 +375,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
             audit({
               at: Date.now(),
               clientId: 'qua-mcp',
+              libraryId: target.id,
               command: info.command ?? info.tool,
               ok: info.ok,
               error: info.error,
@@ -349,7 +386,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
         })
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)
-        audit({ at: Date.now(), clientId: 'qua-mcp', command: null, ok: false, error: 'invoke-failed', fp: null })
+        audit({ at: Date.now(), clientId: 'qua-mcp', libraryId: target.id, command: null, ok: false, error: 'invoke-failed', fp: null })
         sendJson(res, 500, errorReply('invoke-failed', message))
         return
       }
@@ -370,6 +407,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       audit({
         at: Date.now(),
         clientId,
+        libraryId: target.id,
         command,
         ok: reply.ok,
         error: reply.ok ? null : reply.error.code,
@@ -384,15 +422,11 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       return
     }
 
-    let reply: ApiReplyLike | null
+    let reply: ApiReplyLike
     try {
-      reply = await deps.forward(envelope)
+      reply = await deps.machine.invoke(target, envelope)
     } catch (e) {
       done(errorReply('invoke-failed', e instanceof Error ? e.message : String(e)), 500)
-      return
-    }
-    if (reply === null) {
-      done(errorReply('renderer-unavailable', 'Qua is not running (no renderer attached)'), 503)
       return
     }
     done(reply, reply.ok ? 200 : statusOf(reply.error.code))

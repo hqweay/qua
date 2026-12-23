@@ -11,13 +11,15 @@
 
 | 项 | 值 |
 |---|---|
-| 命令端点 | `POST http://127.0.0.1:31415/v1/invoke`（非 POST 回 405，其他路径 404） |
-| 资产上传 | `POST http://127.0.0.1:31415/v1/assets`（请求体＝原始字节，非 JSON；上限 25 MiB；仅全局 token） |
-| MCP 端点 | `POST http://127.0.0.1:31415/mcp`（无状态 Streamable HTTP；非 POST/OPTIONS 回 405 并带 `Allow: POST, OPTIONS`） |
+| 命令端点 | `POST http://127.0.0.1:31415/v1/invoke[?library=<id>]`（非 POST 回 405，其他路径 404） |
+| 资产上传 | `POST http://127.0.0.1:31415/v1/assets[?library=<id>]`（请求体＝原始字节，非 JSON；上限 25 MiB；仅全局 token） |
+| MCP 端点 | `POST http://127.0.0.1:31415/mcp[?library=<id>]`（无状态 Streamable HTTP；非 POST/OPTIONS 回 405 并带 `Allow: POST, OPTIONS`） |
 | 契约发现 | `GET http://127.0.0.1:31415/v1/commands`（全局 token；返回 http 暴露面的 `core.api/*` 契约与输入 JSON Schema） |
 | 鉴权 | 端点都要求 `Authorization: Bearer <token>`；token 在应用 **设置 → 机器接口** 页查看/轮换（轮换后旧 token 立即失效） |
 | Host 校验 | 请求头 Host 的主机部分必须是 `127.0.0.1` 或 `localhost`，否则 `403 forbidden-host`（先于鉴权，挡 DNS rebinding） |
 | 格式 | `/v1/invoke`、`/mcp` 为 JSON，请求体上限 2 MiB（超限 413），坏 JSON 400；`/v1/assets` 为二进制，上限 25 MiB（超限 413） |
+
+**库寻址（网关层，所有库操作共用）**：`/v1/invoke`、`/v1/assets`、`/mcp` 接受唯一的 query 参数 `?library=<id>`（32 位小写 hex，必须是 `app.json` 注册表里的库）。省略时只用注册表的 `lastOpenedId`（**不会**用窗口焦点型活动库，单库也不猜第一个）；找不到/形状不对/默认缺失回 `404 no-library`，不会静默落到别的库。库 id 不进 `core.api/*` 命令的 `args` 或契约 schema；解析在 `MachineGateway` 做一次，结果绑定为目标库，审计按 `libraryId` 记录。未知 query 参数或重复 `library` 回 `400 bad-args`。外部 MCP 配置把 `?library=<id>` 直接放进 URL；终端 CLI 用 `--library <id>` 映射同一字段。
 
 浏览器扩展：fetch 放在 background service worker，manifest 加 `"host_permissions": ["http://127.0.0.1:31415/*"]`；token 存扩展自己的存储（`chrome.storage.local`）。两个端点的所有响应都带 CORS 头，`OPTIONS` 预检直接回 204（不要求 token），popup 或页面脚本直连也能读到回执。
 
@@ -35,12 +37,12 @@
 ```
 
 - `args` 缺省为 `{}`，必须是对象；`clientId`/`idempotencyKey` 若给必须是非空字符串。信封不合法 → `400 bad-envelope`。
-- **命令白名单来自唯一契约表**：`src/core/api/contract.ts` 声明 14 条 `core.api/*` 命令操作（全部带 `expose.http`）；主进程与渲染层各核一次命令是否在契约里且暴露 HTTP，不在则 `403 forbidden`。没在契约里的命令不会被执行，也不存在任意命令执行或 raw SQL 入口。
+- **命令白名单来自唯一契约表**：`src/core/api/contract.ts` 声明 14 条 `core.api/*` 命令操作（全部带 `expose.http`）；传输层先做便宜的可见性预检，库宿主的 dispatcher 再按同一契约校验，契约外命令 `403 forbidden`。没在契约里的命令不会被执行，也不存在任意命令执行或 raw SQL 入口。
 - **参数结构校验同源**：缺必需参数、多传未知参数、类型/枚举/范围不符按契约的 input JSON Schema 在进事务前拒绝为 `400 bad-args`；准备装载（别名核定与块/日记装载）也从 schema 里的 `x-qua-ref` 标记推出，不逐命令手写。
 - `clientId` + `idempotencyKey` **都给**才启用幂等：键按「库 + clientId + idempotencyKey」隔离；同键同参数（命令 + args 稳定指纹）重发 → 重放首次成功回执、不重复执行；同键参数不同 → `409 idempotency_conflict`。只存成功回执，最近 100 条；失败不存，重试会真正重跑。**重试必须用同一个 key。**
 - 幂等只作用于 `/v1/invoke`；MCP 的 `tools/call` 不带 `idempotencyKey`，没有自动重放去重。
-- 无 Qua 窗口在跑：连接拒绝（fetch 直接抛错）；Qua 在跑但无渲染层可达 → `503 renderer-unavailable`；30 秒无回执 → `504 invoke-timeout`（实际多半是 Qua 窗口已关，重开即可）。
-- **审计**：每个请求记一条结构化审计（默认打到主进程 stdout，形如 `[qua-api] {...}`），字段只有时刻、clientId、命令、成败、错误码与参数指纹，**不记笔记内容**。开发排障可显式打开入参预览（未打包开发态默认开，或 `QUA_API_LOG_ARGS=1`），预览截断到 1000 字符。`/mcp` 只对 `tools/call` 记审计（clientId `qua-mcp`），协议方法不记。
+- 无 Qua 进程在起：连接拒绝（fetch 直接抛错）；目标库宿主不可达 → `503 host-unavailable`；30 秒无回执 → `504 invoke-timeout`。
+- **审计**：每个请求记一条结构化审计（默认打到主进程 stdout，形如 `[qua-api] {...}`），字段只有时刻、clientId、目标库 `libraryId`、命令、成败、错误码与参数指纹，**不记笔记内容**。开发排障可显式打开入参预览（未打包开发态默认开，或 `QUA_API_LOG_ARGS=1`），预览截断到 1000 字符。`/mcp` 只对 `tools/call` 记审计（clientId `qua-mcp`），协议方法不记；库解析失败也记一条失败审计。
 
 ## 回执形状（`/v1/invoke`）
 
@@ -60,7 +62,7 @@ HTTP 状态由错误码折算（见文末表）。业务失败不写磁盘、不
 
 ## 资产上传：`POST /v1/assets`（二进制字节 → 内容地址）
 
-把一份字节存进当前库的资产库（与编辑器粘贴/选文件同一套内容寻址存储：SHA-256 hash、`assets/<桶>/<hash>.<ext>`、`qua.db` 的 `assets` 行）。**上传与引用分开**：上传只回答「这份字节入库后的资产 hash 是什么」，引用由 `insert-markdown`（正文 `qua-asset://<hash>` 图片 / 资产块）或 `update-block`（`asset` 属性值写 hash）完成。
+把一份字节存进目标库的资产库（目标库按 `?library=<id>` 选择，缺省 `lastOpenedId`；与编辑器粘贴/选文件同一套内容寻址存储：SHA-256 hash、`assets/<桶>/<hash>.<ext>`、`qua.db` 的 `assets` 行）。**上传与引用分开**：上传只回答「这份字节入库后的资产 hash 是什么」，引用由 `insert-markdown`（正文 `qua-asset://<hash>` 图片 / 资产块）或 `update-block`（`asset` 属性值写 hash）完成。
 
 ```
 POST http://127.0.0.1:31415/v1/assets
@@ -79,9 +81,9 @@ X-Qua-Filename: cover.jpg           ← 可选（URL 编码）；仅用于 `.md`
 
 - **内容寻址天然幂等**：同一份字节重复上传就是同一个 hash（不重写文件、不新增行），不需要 `idempotencyKey`。
 - **与编辑器导入同一条入库路径**：嗅探类型、尺寸与像素炸弹守卫（`MAX_IMAGE_PIXELS`）、大小上限复用 core 的同一份判据；Qua 设置里开启「压缩新静态图片为 AVIF」时，静态 PNG/JPEG/WebP 会先压成 AVIF（仅当严格更小时替换，动图 / GIF / SVG / 已是 AVIF 不转，压缩失败按原样入库）。返回的 `hash` 是**最终入库字节**的 SHA-256（同输入同输出，仍幂等）；关闭设置时即上传字节的 SHA-256。v1 上限 25 MiB（图片档）；更大的文件（视频/书）后续走流式路径。
-- **路由与 `/v1/invoke` 同一窗口、同一库**（多库时最后 attach 的窗口所属库）；无渲染层可达 → `503 renderer-unavailable`。
+- **路由与 `/v1/invoke` 同一条库寻址**（`?library=<id>`，缺省 `lastOpenedId`）；解析不到 → `404 no-library`，目标库宿主不可达 → `503 host-unavailable`。
 - **鉴权**：只认全局 token（设置 → 机器接口）；CLI 的 per-run 临时 token 只对 `/mcp` 有效，此处 401。Host 白名单与 CORS 预检同其他端点（`X-Qua-Filename` 已在 `Access-Control-Allow-Headers` 里）。
-- **审计**：记一条 `clientId: "qua-api"`、`command: "assets/put"`、成败、错误码与内容指纹（字节 SHA-256 前 16 位），不记内容。
+- **审计**：记一条 `clientId: "qua-api"`、`libraryId`、`command: "assets/put"`、成败、错误码与内容指纹（字节 SHA-256 前 16 位），不记内容。
 - 失败：空 body / 读体失败 → `400 bad-args`；超限 → `413 payload-too-large`；像素炸弹等坏图 → `400 invalid-value`；无 token / 错误 token → `401 unauthorized`。
 - 上传后未被引用的字节留在资产库里，等手动「清理未使用资源」；调用方在「上传成功、引用写入失败」时重试即可（同 hash 幂等）。
 
@@ -395,7 +397,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 
 ## 内置 MCP 端点 `POST /mcp`（一操作一工具）
 
-同一端口、同一 token、同一 Host 白名单与 CORS；主进程用零依赖的 MCP 层处理，再经渲染层网关调用契约白名单 `core.api/*` 命令。**无状态 Streamable HTTP 最简 JSON 子集**：不维护 session、不要求 SSE、不提供 GET；每次 POST 的 body 是单条或批量 JSON-RPC 2.0。
+同一端口、同一 token、同一 Host 白名单与 CORS；主进程用零依赖的 MCP 层处理，`MachineGateway` 先解析目标库，再向该库宿主调用契约白名单 `core.api/*` 命令。**无状态 Streamable HTTP 最简 JSON 子集**：不维护 session、不要求 SSE、不提供 GET；每次 POST 的 body 是单条或批量 JSON-RPC 2.0。
 
 - HTTP 层：`OPTIONS` → 204 + CORS；其他非 POST → 405 `method-not-allowed` 且带 `Allow: POST, OPTIONS`；未知路径 → 404；坏 JSON → 400 `bad-json`；超 2 MiB → 413 `payload-too-large`。这些传输层错误仍是 `{ "ok": false, "error": { code, message } }` 形状，不是 JSON-RPC 错误。
 - 鉴权失败 `401 unauthorized`、Host 拒绝 `403 forbidden-host`；处理中未捕获异常 → 500 `invoke-failed`。
@@ -441,7 +443,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 | `qua_web_search` | 主进程网页搜索执行器（不经 `core.api`） | 仅全局设备 token（`allowWeb=true`）可见；需在设置 → AI → 网页启用搜索并配置 provider/key；返回 `{ok:true, results:[{title,url,snippet}], untrusted:true}` 或带稳定错误码的失败，不伪造结果 |
 | `qua_web_fetch` | 主进程网页抓取执行器（不经 `core.api`） | 仅全局设备 token（`allowWeb=true`）可见；需启用抓取；只收 http(s)、默认拦截内网/回环并校验 DNS、逐跳限制重定向、按上限截断响应并声明；结果带 `untrusted:true`；CLI per-run token 调用返回 `forbidden` 并写审计 |
 
-未知工具 → 工具结果 `isError:true`、错误码 `unknown-tool`（不转发、不抛 JSON-RPC error）。外部令牌的写工具不进应用撤销栈；应用内 CLI Agent 的 per-run 令牌写按该轮合成一条撤销条目（该轮 `runId` 作为撤销动作 id 随转发带给渲染层）；`insert-markdown` 与 `schema` 拆分出的四条命令等创建/属性操作没有 `validateOnly`（破坏性场景先 `qua_get_block` 确认）。
+未知工具 → 工具结果 `isError:true`、错误码 `unknown-tool`（不转发、不抛 JSON-RPC error）。外部令牌的写工具不进应用撤销栈；应用内 CLI Agent 的 per-run 令牌写按该轮合成一条撤销条目（该轮 `runId` 作为撤销动作 id 随转发带给库宿主撤销账本）；`insert-markdown` 与 `schema` 拆分出的四条命令等创建/属性操作没有 `validateOnly`（破坏性场景先 `qua_get_block` 确认）。
 
 ### 统一返回
 
@@ -449,7 +451,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 
 - 成功：`isError:false`；`content: [{ type: "text", text: "<JSON 字符串>" }]`；`structuredContent` 与 `content[0].text` 解析后的对象完全一致，形状为 `{ "ok": true, ...result }`（对应命令的结果字段直接平铺，例如 `qua_find_blocks` 得到 `{ ok:true, exists, total, truncated, matches, warnings }`）。
 - 失败：`isError:true`；`content[0].text` 与 `structuredContent` 同为 `{ "ok": false, "error": { "code": "…", "message": "…" } }`。
-- 错误只含稳定 `code` 与可读 `message`，**不带文件路径、耗时、堆栈**。转发层无渲染层 `renderer-unavailable`、转发异常 `invoke-failed` 也折成同样的 `isError` 文本结果。
+- 错误只含稳定 `code` 与可读 `message`，**不带文件路径、耗时、堆栈**。目标库解析失败 `no-library`、宿主不可达 `host-unavailable`、转发异常 `invoke-failed` 也折成同样的 `isError` 文本结果；`renderer-unavailable` 只留给需要聊天窗口的宿主工具（如 `qua_ask_user`）。
 
 ### MCP 客户端配置与 CLI 自动接入
 
@@ -460,7 +462,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
   "mcpServers": {
     "qua": {
       "type": "http",
-      "url": "http://127.0.0.1:31415/mcp",
+      "url": "http://127.0.0.1:31415/mcp?library=<libraryId>",
       "headers": {
         "Authorization": "Bearer <token>"
       }
@@ -469,15 +471,19 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 }
 ```
 
-把 `<token>` 替换成设置页显示的访问令牌；该端点无状态、无 session 要求，客户端直接 POST JSON-RPC 即可（先 `initialize`，再列工具/调用工具）。
+把 `<token>` 替换成设置页显示的访问令牌；把 `<libraryId>` 换成目标库 id（设置 → 机器接口 的“复制配置”会直接写入当前窗口所属库的 `?library=<id>`）。该端点无状态、无 session 要求，客户端直接 POST JSON-RPC 即可（先 `initialize`，再列工具/调用工具）。
 
-**终端 CLI（`qua mcp`）**：仓库提供 Node 入口 `bin/qua.mjs`（`package.json` 的 `bin.qua`，Windows 另有 `bin\qua.cmd`），构建产物为 `dist-electron/qua-cli.cjs`（`pnpm build:electron` 生成，可配合 `ELECTRON_RUN_AS_NODE=1` 使用）：
+**终端 CLI（`qua mcp`）**：已安装桌面版用应用菜单「安装 qua 命令行工具…」安装 `qua`（macOS 建 `/usr/local/bin/qua` symlink 到应用内 `Resources/cli/qua`，Windows 把 `<安装目录>\resources\cli` 加入用户 PATH；启动器调用应用自带 Electron 的 `ELECTRON_RUN_AS_NODE=1` 跑 `app.asar/dist-electron/qua-cli.cjs`，不需要系统 Node）。源码开发用 `node bin/qua.mjs`（`package.json` 的 `bin.qua`，Windows 另有 `bin\qua.cmd`）；构建产物为 `dist-electron/qua-cli.cjs`（`pnpm build:electron` 生成）：
 
-- `qua mcp list [--json]`：初始化 `/mcp` 后列出当前 token 可见工具（作用域、`allowWeb` 规则与服务端一致）。
-- `qua mcp call <tool> <arguments-json|->`：调用一个工具；`-` 从 stdin 读取 JSON 对象。结果以单行 JSON 写到 stdout；工具 `isError:true` / HTTP 或协议错误退出码 1，参数或配置错退出码 2。
-- `qua mcp serve --stdio`：stdio MCP bridge，逐行把 JSON-RPC 转发到本机 `/mcp`，供只支持 stdio 的 Agent 客户端接入；stdout 只有 JSON-RPC 消息，解析错误回 `-32700`，错误与日志在 stderr。
+- `qua mcp list [--json] [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]`：列出可见工具（HTTP 模式按 token 作用域；无窗模式只列库工具）。
+- `qua mcp call <tool> <arguments-json|-> [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]`：调用一个工具；`-` 从 stdin 读取 JSON 对象。结果以单行 JSON 写到 stdout；工具 `isError:true` / HTTP 或协议错误退出码 1，参数或配置错退出码 2。
+- `qua mcp serve --stdio [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]`：stdio MCP bridge；HTTP 模式下逐行转发到本机 `/mcp`，无窗模式下在同一进程走 `processMcpPayload`。stdout 只有 JSON-RPC 消息，解析错误回 `-32700`，错误与日志在 stderr。
 
-token 优先取 `QUA_API_TOKEN`（Qua 为每次 CLI 对话注入的临时 token 也走这个环境变量，因此仍按原 `read`/`write`/`proposal` 作用域与审批语义执行），否则只读取 `<userData>/qua-api.json`（不生成、不修改、不打印）。端点默认 `http://127.0.0.1:31415/mcp`，只允许回环主机且拒绝 URL 凭据与重定向；`QUA_MCP_URL` 可改端口/回环地址，非回环会被拒绝。`--user-data-dir=<dir>` 与主进程同义。
+**模式选择**：显式 `QUA_API_TOKEN`／`QUA_MCP_URL`（含 Qua 为每轮 CLI 对话注入的临时 token），或 `<userData>/qua-api.json` 存在且本机 HTTP 端点可达 ⇒ 走本机 HTTP `/mcp`（鉴权、作用域、提案/审批、网页工具都在服务端）；否则 ⇒ **无窗模式**：用同一份 `MachineGateway` 寻址、直接连每库的本地 socket 宿主；没有宿主时按需拉起无头 Node 库宿主（空闲自退），不启动桌面 App、不需要 token。
+
+无窗模式与 App 共用同一个库宿主（socket 绑定互斥：App 先起就接 App 的宿主，CLI 先起 App 后开就接 CLI 起的宿主），读写走同一 `core.api/*` 契约、同一宿主事务。它只暴露库工具（`qua_ask_user`/网页/委派是 App 宿主能力，不可用；不提供 App 内的 per-run 提案审阅与一轮撤销）。`--qua-data-dir=<dir>` 指定库根（与 App 同义；未给但显式 `--user-data-dir=` 时库根跟随 `<userData>/qua-data`）。
+
+token 优先取 `QUA_API_TOKEN`（Qua 为每次 CLI 对话注入的临时 token 也走这个环境变量，因此仍按原 `read`/`write`/`proposal` 作用域与审批语义执行），否则只读取 `<userData>/qua-api.json`（不生成、不修改、不打印）。端点默认 `http://127.0.0.1:31415/mcp`，只允许回环主机且拒绝 URL 凭据与重定向；`QUA_MCP_URL` 可改端口/回环地址，也可带 `?library=<id>`（只接受这一个 query；与 `--library` 同时给且不一致时退出 2）。`--library <id>` 与 `?library=<id>` 是同一字段，缺省只用 `app.json` 的 `lastOpenedId`。`--user-data-dir=<dir>` 与主进程同义。
 
 Windows（PowerShell，仓库目录内，Node 26）：
 
@@ -490,15 +496,16 @@ node .\bin\qua.mjs mcp call qua_get_block '{"block":{"name":"..."}}'
 # command: node
 # args: ["C:\\path\\to\\qua\\bin\\qua.mjs", "mcp", "serve", "--stdio"]
 # 需要显式 token 时放进 Agent 配置的 env.QUA_API_TOKEN，不要放进 args。
-# 已打包应用（需先 pnpm build:electron；路径按实际安装目录）：
+# 已打包应用：应用菜单「安装 qua 命令行工具…」把 resources\cli 加入用户 PATH；
+# 新开终端后直接跑 qua mcp list。手动等价命令：
 $env:ELECTRON_RUN_AS_NODE = '1'
-& "$env:LOCALAPPDATA\Programs\qua\相.exe" "$env:LOCALAPPDATA\Programs\qua\resources\app.asar\dist-electron\qua-cli.cjs" mcp list
+& "$env:LOCALAPPDATA\Programs\qua\Qua.exe" "$env:LOCALAPPDATA\Programs\qua\resources\app.asar\dist-electron\qua-cli.cjs" mcp list
 Remove-Item Env:ELECTRON_RUN_AS_NODE
 ```
 
-限制：CLI 不提供本地审批 UI，也不绕过服务端的提案/审批与作用域检查；`qua_ask_user` 等交互工具仍取决于 Qua 是否运行且绑定 chat 窗口；仅连接本机回环，不代理远程端点。
+限制：HTTP 模式不提供本地审批 UI，也不绕过服务端的提案/审批与作用域检查；显式 token/endpoint 不会被静默降级到无窗模式（权限/作用域边界保持）。无窗模式只连本机共用的库宿主 socket（同用户），不提供网页/提问/委派工具与 App 审阅卡，写入按外部写入不进 App 撤销栈；仅连接本机回环，不代理远程端点。
 
-**Qua 内置 CLI Agent 的自动接入**：在设置 → AI → **Agent 工具** 页检测/登录本机 CLI（Codex、Claude Code、OpenCode、DeepSeek Harness、Pi、Oh My Pi）后，在助手/模型选择里使用该 CLI 作为对话后端时，Qua **每次调用**自动把当前 MCP 端点注入给子进程（仅当本机接口正在运行且有 token），**不写用户的全局 MCP 配置**；token 一律经环境变量 `QUA_API_TOKEN` 传入，不进命令行参数和仓库/全局配置。每次 CLI 对话由主进程签发**仅对该次运行有效**的临时 MCP token（只对 `/mcp` 有效、不能调 `/v1/invoke`），结束时清理。CLI 运行使用空临时目录作为 cwd 并禁用内置联网/终端/文件工具（Codex `web_search=disabled` + read-only sandbox；Claude `--tools ""`/`--disallowedTools`/`--strict-mcp-config`；OpenCode permission deny 内置工具；DSH `--patch` 禁用 web/bash/pwsh/fs/jobs/子代理/工作流等；Pi `--no-extensions --no-builtin-tools --no-skills --no-prompt-templates --no-context-files` + 临时 MCP 扩展白名单；Oh My Pi `--no-extensions --no-skills --no-rules --no-context-files --no-lsp --no-judge --no-spotlight --no-title --tools=` + 临时 `.omp/mcp.json`/`--only-mcp`，详见 [AI-Agent能力](AI-Agent能力.md)）。
+**Qua 内置 CLI Agent 的自动接入**：在设置 → AI → **Agent 工具** 页检测/登录本机 CLI（Codex、Claude Code、OpenCode、DeepSeek Harness、Pi、Oh My Pi）后，在助手/模型选择里使用该 CLI 作为对话后端时，Qua **每次调用**自动把带该轮库 `?library=<id>` 的 MCP 端点注入给子进程（仅当本机接口正在运行且有 token），**不写用户的全局 MCP 配置**；token 一律经环境变量 `QUA_API_TOKEN` 传入，不进命令行参数和仓库/全局配置。每次 CLI 对话由主进程签发**仅对该次运行有效**的临时 MCP token（只对 `/mcp` 有效、不能调 `/v1/invoke`），结束时清理。CLI 运行使用空临时目录作为 cwd 并禁用内置联网/终端/文件工具（Codex `web_search=disabled` + read-only sandbox；Claude `--tools ""`/`--disallowedTools`/`--strict-mcp-config`；OpenCode permission deny 内置工具；DSH `--patch` 禁用 web/bash/pwsh/fs/jobs/子代理/工作流等；Pi `--no-extensions --no-builtin-tools --no-skills --no-prompt-templates --no-context-files` + 临时 MCP 扩展白名单；Oh My Pi `--no-extensions --no-skills --no-rules --no-context-files --no-lsp --no-judge --no-spotlight --no-title --tools=` + 临时 `.omp/mcp.json`/`--only-mcp`，详见 [AI-Agent能力](AI-Agent能力.md)）。
 
 - **唯一作用域**：带笔记材料/附件的只读问答与结构化批改 **不注入 MCP**（`mcpScope:'none'`），只靠本轮材料回答；**自由聊天**按助手权限注入——「只看笔记」用 `read` 作用域，「需同意」与「自动档」用 `write` 作用域（需同意档另带 `proposal` 标记，写工具落草稿提案、结束审阅后一次应用）；外部 MCP 只在自动档注入。per-run token 一律 `allowWeb=false`，`tools/list` 隐藏网页工具。
 - **Codex**：追加逐键 `-c mcp_servers.qua.url=<url> -c mcp_servers.qua.bearer_token_env_var=QUA_API_TOKEN`，token 放环境变量；
@@ -512,19 +519,21 @@ Remove-Item Env:ELECTRON_RUN_AS_NODE
 
 **MCP 令牌作用域**：设置页显示的全局令牌对 `/v1/invoke`、`/mcp` 与 `/v1/commands` 都有全量权限（`write`，供外部客户端使用），且 `allowWeb=true` 可调用网页工具；主进程为单次 CLI 对话开启的临时令牌仅对 `/mcp` 有效，按助手权限签发：只看笔记→`read`、需同意/自动档→`write`（`assistantPermissionMcpScope`；需同意档带 `proposal` 标记）；`/v1/invoke` 与 `/v1/commands` 拒绝临时令牌（401）。per-run 临时令牌一律 `allowWeb=false`：`tools/list` 隐藏 `qua_web_search`/`qua_web_fetch`，`tools/call` 调用网页工具返回 `isError:true` 的 `forbidden`（HTTP 200）并写审计；`read` 作用域按契约 `capability` 只返回只读工具（`qua_find_blocks`/`qua_get_block`/`qua_ask_user`），写工具调用返回 `forbidden` 并写审计；`write` 作用域返回 13 条业务工具 + `qua_ask_user`（网页工具仍按 `allowWeb=false` 隐藏）。
 
+**per-run 临时令牌的库绑定**：主进程为单次 CLI 对话签发的临时 token 绑定发起该轮对话的库；请求省略 `?library=` 时解析用它（不读 `lastOpenedId`），显式给别的库回 `403 forbidden`。内置与委派 CLI 注入的 Qua MCP URL 直接带 `?library=<该轮库 id>`。
+
 ## 错误码 → HTTP 状态（`/v1/invoke` 与 MCP 传输层）
 
 | HTTP | code | 含义 |
 |---|---|---|
-| 400 | `bad-args` / `invalid-value` / `ambiguous` / `bad-envelope` / `bad-json` | 参数缺失或形状错 / 值不合 kind 或超基数 / 同名定义多个或按名解析多义 / 信封坏 / JSON 解析失败 |
+| 400 | `bad-args` / `invalid-value` / `ambiguous` / `bad-envelope` / `bad-json` | 参数缺失或形状错、未知/重复 query / 值不合 kind 或超基数 / 同名定义多个或按名解析多义 / 信封坏 / JSON 解析失败 |
 | 401 | `unauthorized` | token 缺失或错误（多半被轮换了，提示用户重抄） |
 | 403 | `forbidden` / `forbidden-host` | 命令不在 `core.api/` 或声明没有 `expose.http` / Host 头不是本机名 |
-| 404 | `not-found` | id 不存在、别名/标签/定义/选项不存在、路径不对（看 message 区分；MCP 端点未知路径同样 404） |
+| 404 | `not-found` / `no-library` | 块 id/别名/标签/定义/选项不存在、路径不对（看 message 区分）/ `?library=` 形状不对、不在注册表或没有可回退的 `lastOpenedId`（不静默换库） |
 | 405 | `method-not-allowed` | 非 POST（`OPTIONS` 预检例外，回 204） |
 | 409 | `alias-conflict` / `idempotency_conflict` / `kind-conflict` / `format-conflict` / `cardinality-conflict` / `not-loaded` / `alias-unchecked` | 别名已被占用 / 幂等键参数不一致 / 同名定义异形 / 目标块未装载（重开应用窗口或先装载重试）/ 别名归属未核定 |
 | 413 | `payload-too-large` | 请求体 > 2 MiB |
 | 500 | `prepare-failed` / `invoke-failed` | 进事务前装载失败 / 执行失败（看 message） |
-| 503 | `renderer-unavailable` | 无渲染层可达（Qua 在跑但没窗口 attach 到渲染层） |
+| 503 | `host-unavailable` / `renderer-unavailable` | 目标库宿主不可达 / 仅交互工具（如 `qua_ask_user`）无聊天窗口 |
 | 504 | `invoke-timeout` | 30 秒无回执（多半窗口已关） |
 
 MCP 额外约定：协议层错误用 JSON-RPC `error.code`（`-32600` invalid request、`-32601` method not found、`-32602` invalid params、`-32002` resource not found、`-32603` internal error），HTTP 仍 200；工具层错误用 `result.isError:true` 与 `error.code`（上述稳定码，另加 `unknown-tool`），HTTP 仍 200，不折成 HTTP 4xx/5xx。
@@ -587,7 +596,7 @@ const after = await quaInvoke('core.api/get-block', { block: { id: got.block.id 
 
 ## 已知边界（v1）
 
-- 应用必须运行（桌面版）且有窗口开着、渲染层可达；多库多窗口时请求进**最后 attach 的窗口所属库**（单库自用无此问题；幂等按库隔离不会串）。
+- **HTTP/MCP 端点**要求桌面版进程运行（本机接口服务在主进程，不要求窗口 attach）；只走 `qua mcp` 时可以不启动桌面 App（无窗模式共用/按需拉起本地 socket 库宿主）。库按 `?library=<id>` 或 `app.json` 的 `lastOpenedId` 寻址（不读窗口焦点；单库也不猜第一个），目标库不存在/无默认库 → `404 no-library`，幂等按库隔离不会串。
 - **无任意命令执行 / 无 raw SQL**：契约表声明 14 条 `core.api/*` 命令操作（全部走 `/v1/invoke` 并可由 `GET /v1/commands` 发现）；`/mcp` 按一操作一工具投影 13 条业务工具 + `qua_ask_user` + 2 个网页工具（网页工具仅全局 token 可见，`propose-run` 仅 HTTP），未知工具拒绝。
 - 写入面只到上面列出的命令：**没有批量 update、批量 delete、批量 move**（一次一个 `block`）；`get-block` 批量读最多 50；`find-blocks` 最多返回 100 条（`total` 仍报截断前总数）；`get-block` 子块缺省单层 100、整棵顶层 500、`depth` 0–5，可用 `budget` 显式收紧并在返回中读到截断状态。
 - 查询面只到 `find-blocks` 的条件筛选与 `create-query` 建块：没有“执行任意查询规格并返回命中”的专用端点，**不能更新已有查询块的 spec**（改条件走界面或新建）。

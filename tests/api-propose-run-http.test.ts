@@ -91,8 +91,11 @@ async function withApi<T>(
   fn: (base: string, auth: string) => Promise<T>,
 ): Promise<T> {
   const server = createApiServer({
+    machine: {
+      resolve: () => ({ ok: true, library: { id: 'lib-http', dir: '/tmp/lib-http' } }),
+      invoke: async (_library, env) => dispatch(env),
+    },
     token: () => 'tok-http',
-    forward: async (env) => dispatch(env),
   })
   const port = await server.listen(0)
   try {

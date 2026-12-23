@@ -1,13 +1,11 @@
 /**
- * 主进程的唯一职责之一：按库管宿主进程与端口。
- *
- * 内核进程（每库一个 `utilityProcess`）是库的唯一写者；主进程不解释库业务，
- * 只 fork / 转发端口 / 管生命周期。面端口直接连宿主，消息不经主进程中转。
+ * 主进程按库管理宿主：所有宿主都只走本地 socket（`src/kernel/socket.ts`），
+ * App 自己 fork 的宿主与 CLI 拉起的无头宿主只在生命周期上区分 `owned`。
  */
 import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import type { KernelReply } from '../src/core/kernel/protocol.ts'
+import { connectKernelSocket, kernelSocketPath, type SocketKernelLink } from '../src/kernel/socket.ts'
 
 export interface KernelInit {
   id: string
@@ -28,25 +26,13 @@ export interface KernelReadyInfo {
 export type KernelStartFailure = { ok: false; error: string }
 export type KernelStartResult = { ok: true; hello: KernelReadyInfo; restoreErrors: string[] } | KernelStartFailure
 
-interface Pending {
-  resolve: (reply: KernelReply) => void
-  timer: NodeJS.Timeout
-}
-
 interface HostEntry {
   libraryId: string
-  child: UtilityProcess
+  owned: boolean
   hello: KernelReadyInfo
-  ops: MainClient
-  exited: Promise<void>
-  resolveExit: () => void
-}
-
-interface MainClient {
-  port: Electron.MessagePortMain
-  pending: Map<string, Pending>
-  post(message: unknown): void
-  request(message: Record<string, unknown>, timeoutMs?: number): Promise<KernelReply>
+  link: SocketKernelLink
+  child?: UtilityProcess
+  exited?: Promise<void>
 }
 
 export interface KernelClientPort {
@@ -57,24 +43,26 @@ export interface KernelClientPort {
 }
 
 export interface KernelRegistryDeps {
+  /** App 的 userData 目录：每库本地 socket 落在它的指纹目录下 */
+  userDataDir: string
   /** `dist-electron/kernel.cjs` 的绝对路径（测试可换） */
   kernelPath?: string
-  /** 当前活动库（机器接口默认落点；无窗时仍保持） */
+  /** 当前活动库（仅资产定位优先序／壳态提示；机器接口不读它） */
   activeLibrary?: () => string | null
-  /** 打开/聚焦库后更新活动落点 */
-  setActiveLibrary?: (libraryId: string | null) => void
   /** 把库 id 解析成宿主 init；未知 ⇒ null（不偷建第二份库） */
   resolveInit?: (libraryId: string) => KernelInit | null
-  /** 宿主退出时通知外壳（主窗收到断开事件） */
+  /** 宿主意外退出时通知外壳 */
   onHostExit?: (libraryId: string, reason: string) => void
 }
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 export class KernelRegistry {
   private readonly hosts = new Map<string, HostEntry>()
   private readonly starting = new Map<string, Promise<KernelStartResult>>()
   private readonly kernelPath: string
 
-  constructor(private readonly deps: KernelRegistryDeps = {}) {
+  constructor(private readonly deps: KernelRegistryDeps) {
     this.kernelPath = deps.kernelPath ?? join(__dirname, 'kernel.cjs')
   }
 
@@ -86,163 +74,234 @@ export class KernelRegistry {
     return this.hosts.get(libraryId)?.hello ?? null
   }
 
+  private async readHello(
+    link: SocketKernelLink,
+    libraryId: string,
+  ): Promise<{ hello: KernelReadyInfo; restoreErrors: string[] } | null> {
+    const reply = await link.request({ op: 'hello' }, 2000)
+    if (!reply.ok) return null
+    const raw = reply.result as {
+      protocol?: unknown
+      libraryId?: unknown
+      dir?: unknown
+      name?: unknown
+      restoreErrors?: unknown
+    } | null
+    if (!raw || raw.libraryId !== libraryId) return null
+    return {
+      hello: {
+        protocol: typeof raw.protocol === 'number' ? raw.protocol : 1,
+        libraryId,
+        dir: typeof raw.dir === 'string' ? raw.dir : '',
+        name: typeof raw.name === 'string' ? raw.name : libraryId,
+      },
+      restoreErrors: Array.isArray(raw.restoreErrors) ? raw.restoreErrors.map(String) : [],
+    }
+  }
+
+  private markGone(libraryId: string, entry: HostEntry, reason: string): void {
+    if (this.hosts.get(libraryId) !== entry) return
+    this.hosts.delete(libraryId)
+    this.deps.onHostExit?.(libraryId, reason)
+  }
+
+  /** 接已有宿主（CLI 无头或另一 App）；协议不符/连不上 ⇒ null。 */
+  private async attachExisting(init: KernelInit, socketPath: string): Promise<KernelStartResult | null> {
+    let link: SocketKernelLink
+    try {
+      link = await connectKernelSocket(socketPath, 800)
+    } catch {
+      return null
+    }
+    if ((init.restore?.length ?? 0) > 0 || (init.restorePending ?? '') !== '') {
+      link.close()
+      return { ok: false, error: 'library is already open in another host; close it before restoring a backup' }
+    }
+    const hello = await this.readHello(link, init.id)
+    if (!hello) {
+      link.close()
+      return null
+    }
+    const entry: HostEntry = { libraryId: init.id, owned: false, hello: hello.hello, link }
+    this.hosts.set(init.id, entry)
+    link.onClose(() => this.markGone(init.id, entry, 'socket-closed'))
+    return { ok: true, hello: hello.hello, restoreErrors: hello.restoreErrors }
+  }
+
   /** 启动（或复用）一库宿主。并发调用共用同一次启动。 */
   async start(init: KernelInit): Promise<KernelStartResult> {
     const existing = this.hosts.get(init.id)
     if (existing) return { ok: true, hello: existing.hello, restoreErrors: [] }
     const inflight = this.starting.get(init.id)
     if (inflight) return inflight
-    const job = this.spawn(init).finally(() => this.starting.delete(init.id))
+    const socketPath = kernelSocketPath(this.deps.userDataDir, init.id)
+    const job = (async () => {
+      const attached = await this.attachExisting(init, socketPath)
+      if (attached !== null) return attached
+      const spawned = await this.spawnOwned(init, socketPath)
+      if (!spawned.ok) {
+        const late = await this.attachExisting(init, socketPath)
+        if (late !== null) return late
+      }
+      return spawned
+    })().finally(() => this.starting.delete(init.id))
     this.starting.set(init.id, job)
     return job
   }
 
-  private async spawn(init: KernelInit): Promise<KernelStartResult> {
+  private async spawnOwned(init: KernelInit, socketPath: string): Promise<KernelStartResult> {
     let child: UtilityProcess
     try {
-      child = utilityProcess.fork(this.kernelPath, [], { serviceName: `qua-kernel-${init.id}` })
+      child = utilityProcess.fork(this.kernelPath, [], {
+        serviceName: `qua-kernel-${init.id}`,
+        env: {
+          ...process.env,
+          QUA_KERNEL_SOCKET: socketPath,
+          QUA_KERNEL_INIT: Buffer.from(JSON.stringify(init)).toString('base64'),
+          QUA_KERNEL_IDLE_MS: '0',
+        },
+      })
     } catch (e) {
       return { ok: false, error: `fork failed: ${e instanceof Error ? e.message : String(e)}` }
     }
-    const ready = await new Promise<
-      | { ok: true; hello: KernelReadyInfo; restoreErrors: string[] }
-      | { ok: false; error: string }
-    >((resolve) => {
-      let settled = false
-      const done = (value: { ok: true; hello: KernelReadyInfo; restoreErrors: string[] } | { ok: false; error: string }): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        child.removeListener('message', onMessage)
-        resolve(value)
-      }
-      const onMessage = (raw: unknown): void => {
-        if (!raw || typeof raw !== 'object') return
-        const m = raw as { type?: unknown; message?: unknown; hello?: unknown; restoreErrors?: unknown }
-        if (m.type === 'kernel/ready') {
-          const hello = m.hello as KernelReadyInfo
-          const restoreErrors = Array.isArray(m.restoreErrors) ? m.restoreErrors.map(String) : []
-          done({ ok: true, hello, restoreErrors })
-        } else if (m.type === 'kernel/error') {
-          done({ ok: false, error: typeof m.message === 'string' ? m.message : 'kernel start failed' })
-        }
-      }
-      const timer = setTimeout(() => done({ ok: false, error: 'kernel start timeout' }), 20_000)
-      timer.unref?.()
-      child.on('message', onMessage)
-      child.once('exit', (code) => done({ ok: false, error: `kernel exited early (${String(code)})` }))
-      try {
-        child.postMessage({ type: 'kernel/init', init })
-      } catch (e) {
-        done({ ok: false, error: e instanceof Error ? e.message : String(e) })
-      }
-    })
-    if (!ready.ok) {
-      try {
-        child.kill()
-      } catch {
-        // 已退出的子进程
-      }
-      return ready
-    }
-    const { port, client } = this.createMainClient()
-    child.postMessage({ type: 'kernel/attach', clientId: 'main' }, [port])
+
+    let exited = false
+    let exitCode: number | null = null
     let resolveExit!: () => void
-    const exited = new Promise<void>((resolve) => {
+    const exitedPromise = new Promise<void>((resolve) => {
       resolveExit = resolve
     })
-    const entry: HostEntry = {
-      libraryId: init.id,
-      child,
-      hello: ready.hello,
-      ops: client,
-      exited,
-      resolveExit,
+    let entry: HostEntry | null = null
+    child.once('exit', (code) => {
+      exited = true
+      exitCode = code
+      resolveExit()
+      if (entry !== null) this.markGone(init.id, entry, `exit:${String(code)}`)
+    })
+
+    let link: SocketKernelLink | null = null
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      try {
+        link = await connectKernelSocket(socketPath, 300)
+        break
+      } catch {
+        if (exited) {
+          try {
+            link = await connectKernelSocket(socketPath, 300)
+          } catch {
+            // 宿主已退且没有别的宿主在听
+          }
+          break
+        }
+        await sleep(40)
+      }
+    }
+    if (link === null) {
+      if (!exited) {
+        try {
+          child.kill()
+        } catch {
+          // 已退出
+        }
+      }
+      return { ok: false, error: exited ? `kernel exited early (${String(exitCode)})` : 'kernel start timeout' }
+    }
+
+    const hello = await this.readHello(link, init.id)
+    if (!hello) {
+      link.close()
+      if (!exited) {
+        try {
+          child.kill()
+        } catch {
+          // 已退出
+        }
+      }
+      return { ok: false, error: exited ? `kernel exited early (${String(exitCode)})` : 'kernel hello failed' }
+    }
+    if (exited) {
+      // 竞争中连到的是另一个已启动的宿主：它不归本进程所有
+      entry = { libraryId: init.id, owned: false, hello: hello.hello, link }
+    } else {
+      entry = {
+        libraryId: init.id,
+        owned: true,
+        hello: hello.hello,
+        link,
+        child,
+        exited: exitedPromise,
+      }
     }
     this.hosts.set(init.id, entry)
-    child.on('exit', (code) => {
-      if (this.hosts.get(init.id) === entry) this.hosts.delete(init.id)
-      for (const p of client.pending.values()) {
-        clearTimeout(p.timer)
-        p.resolve({ type: 'reply', id: '', ok: false, error: { code: 'host-unavailable', message: `kernel exited (${String(code)})` } })
-      }
-      client.pending.clear()
-      entry.resolveExit()
-      this.deps.onHostExit?.(init.id, `exit:${String(code)}`)
-    })
-    return { ok: true, hello: ready.hello, restoreErrors: ready.restoreErrors }
+    const current = entry
+    link.onClose(() => this.markGone(init.id, current, 'socket-closed'))
+    return { ok: true, hello: hello.hello, restoreErrors: hello.restoreErrors }
   }
 
-  private createMainClient(): { port: Electron.MessagePortMain; client: MainClient } {
-    const { port1, port2 } = new MessageChannelMain()
-    const pending = new Map<string, Pending>()
-    const client: MainClient = {
-      port: port2,
-      pending,
-      post: (message) => {
-        try {
-          port2.postMessage(message)
-        } catch {
-          // 端口已关
-        }
-      },
-      request: (message, timeoutMs = 30_000) => {
-        const id = typeof message.id === 'string' ? message.id : randomUUID()
-        return new Promise<KernelReply>((resolve) => {
-          const timer = setTimeout(() => {
-            pending.delete(id)
-            resolve({ type: 'reply', id, ok: false, error: { code: 'timeout', message: 'kernel request timed out' } })
-          }, timeoutMs)
-          timer.unref?.()
-          pending.set(id, { resolve, timer })
-          try {
-            port2.postMessage({ ...message, id })
-          } catch (e) {
-            clearTimeout(timer)
-            pending.delete(id)
-            resolve({ type: 'reply', id, ok: false, error: { code: 'host-unavailable', message: e instanceof Error ? e.message : String(e) } })
-          }
-        })
-      },
-    }
-    port2.on('message', (event) => {
-      const raw = event.data
-      if (!raw || typeof raw !== 'object') return
-      const m = raw as KernelReply
-      if (m.type !== 'reply') return
-      const hit = pending.get(m.id)
-      if (!hit) return
-      pending.delete(m.id)
-      clearTimeout(hit.timer)
-      hit.resolve(m)
-    })
-    port2.start()
-    return { port: port1, client }
-  }
-
-  /**
-   * 给主窗口一条直达宿主的端口：主进程只创建 channel 并转交两端。
-   * 窗口加载后 preload 的 `kb.kernel.attach()` 收到的是这条 port2。
-   */
-  attachWindow(libraryId: string, webContents: WebContents): boolean {
+  /** 主窗口的链接口：主进程建一条 socket 客户端连接并桥到 MessageChannel（渲染层不感知传输）。 */
+  async attachWindow(libraryId: string, webContents: WebContents): Promise<boolean> {
     const host = this.hosts.get(libraryId)
     if (!host) return false
+    let link: SocketKernelLink
+    try {
+      link = await connectKernelSocket(kernelSocketPath(this.deps.userDataDir, libraryId), 2000)
+    } catch {
+      return false
+    }
     const { port1, port2 } = new MessageChannelMain()
-    const clientId = `win-${webContents.id}`
-    host.child.postMessage({ type: 'kernel/attach', clientId }, [port1])
+    let closed = false
+    const closeProxy = (): void => {
+      if (closed) return
+      closed = true
+      try {
+        port1.close()
+      } catch {
+        // 已关闭
+      }
+      link.close()
+    }
+    port1.on('message', (event) => {
+      try {
+        link.post(event.data)
+      } catch {
+        closeProxy()
+      }
+    })
+    port1.on('close', closeProxy)
+    link.onMessage((message) => {
+      try {
+        port1.postMessage(message)
+      } catch {
+        closeProxy()
+      }
+    })
+    link.onClose(() => {
+      try {
+        port1.close()
+      } catch {
+        // 已关闭
+      }
+    })
+    port1.start()
     webContents.postMessage('kb:kernel/port', { libraryId }, [port2])
     return true
   }
 
-  /** 给 LAN 网关等外部传输接一条直连宿主的客户端端口（主进程不解释消息）。 */
+  /** LAN 网关等外部面的链接口：同样走一条 socket 客户端连接。 */
   async attachRemoteClient(
     libraryId: string,
-    clientId: string,
+    _clientId: string,
     onMessage: (message: unknown) => void,
   ): Promise<KernelClientPort | null> {
     const host = await this.ensureHostFor(libraryId)
     if (!host) return null
-    const { port1, port2 } = new MessageChannelMain()
+    let link: SocketKernelLink
+    try {
+      link = await connectKernelSocket(kernelSocketPath(this.deps.userDataDir, libraryId), 2000)
+    } catch {
+      return null
+    }
     const closeListeners: (() => void)[] = []
     let closed = false
     const notifyClose = (): void => {
@@ -257,23 +316,16 @@ export class KernelRegistry {
       }
       closeListeners.length = 0
     }
-    port2.on('message', (event) => onMessage(event.data))
-    port2.on('close', notifyClose)
-    port2.start()
-    host.child.postMessage({ type: 'kernel/attach', clientId }, [port1])
+    link.onMessage(onMessage)
+    link.onClose(notifyClose)
     return {
       hello: host.hello,
       post: (message) => {
         if (closed) throw new Error('kernel client port closed')
-        port2.postMessage(message)
+        link.post(message)
       },
       close: () => {
-        if (closed) return
-        try {
-          port2.close()
-        } catch {
-          // 已关闭
-        }
+        link.close()
         notifyClose()
       },
       onClose: (cb) => {
@@ -286,14 +338,13 @@ export class KernelRegistry {
   async locateAssetFor(libraryId: string, hash: string): Promise<{ path: string; mime: string } | null> {
     const host = await this.ensureHostFor(libraryId)
     if (!host) return null
-    const reply = await host.ops.request({ id: randomUUID(), op: 'call', method: 'assetLocate', args: [hash] }, 5000)
+    const reply = await host.link.request({ id: randomUUID(), op: 'call', method: 'assetLocate', args: [hash] }, 5000)
     if (!reply.ok) return null
     const r = reply.result
     if (r && typeof r === 'object' && 'path' in r && 'mime' in r) return r as { path: string; mime: string }
     return null
   }
 
-  /** 主进程自己作为客户端（只用于壳需要的查询/机器接口转发，不做业务）。 */
   private async ensureHostFor(libraryId: string): Promise<HostEntry | null> {
     const existing = this.hosts.get(libraryId)
     if (existing) return existing
@@ -307,24 +358,17 @@ export class KernelRegistry {
   async call(libraryId: string, method: string, args: unknown[] = [], timeoutMs = 15_000): Promise<unknown> {
     const host = await this.ensureHostFor(libraryId)
     if (!host) return null
-    const reply = await host.ops.request({ id: randomUUID(), op: 'call', method, args }, timeoutMs)
+    const reply = await host.link.request({ id: randomUUID(), op: 'call', method, args }, timeoutMs)
     if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`)
     return reply.result
   }
 
-  async callActive(method: string, args: unknown[] = []): Promise<unknown> {
-    const id = this.deps.activeLibrary?.() ?? null
-    if (!id) return null
-    return this.call(id, method, args)
-  }
-
-  /** 机器接口：按当前活动库（不依赖窗口 attach）转发到宿主网关。 */
-  async forwardApi(envelope: unknown, action?: string): Promise<unknown | null> {
-    const id = this.deps.activeLibrary?.() ?? null
-    if (!id) return null
-    const host = await this.ensureHostFor(id)
+  /** 机器接口：按网关解析出的目标库（不依赖窗口 attach）转发到宿主网关。 */
+  async forwardApi(libraryId: string, envelope: unknown, action?: string): Promise<unknown | null> {
+    if (libraryId === '') return null
+    const host = await this.ensureHostFor(libraryId)
     if (!host) return null
-    const reply = await host.ops.request(
+    const reply = await host.link.request(
       { id: randomUUID(), op: 'api/invoke', envelope, ...(action !== undefined ? { action } : {}) },
       30_000,
     )
@@ -332,13 +376,12 @@ export class KernelRegistry {
     return reply.result ?? { ok: false, error: { code: 'invoke-failed', message: 'empty kernel reply' } }
   }
 
-  async forwardAssetPut(bytes: Uint8Array, mime: string, name?: string): Promise<unknown | null> {
-    const id = this.deps.activeLibrary?.() ?? null
-    if (!id) return null
-    const host = await this.ensureHostFor(id)
+  async forwardAssetPut(libraryId: string, bytes: Uint8Array, mime: string, name?: string): Promise<unknown | null> {
+    if (libraryId === '') return null
+    const host = await this.ensureHostFor(libraryId)
     if (!host) return null
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    const reply = await host.ops.request(
+    const reply = await host.link.request(
       { id: randomUUID(), op: 'api/asset-put', bytes: buffer, mime, ...(name ? { name } : {}) },
       30_000,
     )
@@ -361,24 +404,42 @@ export class KernelRegistry {
     return null
   }
 
-  /** 关窗不关宿主（无窗时机器接口仍工作）；移除库/退出才关。 */
+  /** 关窗不关宿主；移除库/退出才关。 */
   async shutdown(libraryId: string): Promise<void> {
     const host = this.hosts.get(libraryId)
     if (!host) return
     this.hosts.delete(libraryId)
     await Promise.race([
-      host.ops.request({ id: randomUUID(), op: 'shutdown' }, 3000).catch(() => null),
-      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      host.link.request({ id: randomUUID(), op: 'shutdown' }, 3000).catch(() => null),
+      sleep(1500),
     ])
-    try {
-      host.child.kill()
-    } catch {
-      // 已退出
+    host.link.close()
+    if (!host.owned) return
+    if (host.exited) {
+      const exited = await Promise.race([host.exited.then(() => true), sleep(1000).then(() => false)])
+      if (!exited) {
+        try {
+          host.child?.kill()
+        } catch {
+          // 已退出
+        }
+        await Promise.race([host.exited, sleep(500)])
+      }
     }
-    await Promise.race([host.exited, new Promise<void>((resolve) => setTimeout(resolve, 1000))])
   }
 
   async quitAll(): Promise<void> {
-    await Promise.all([...this.hosts.keys()].map((id) => this.shutdown(id)))
+    const ids = [...this.hosts.keys()]
+    await Promise.all(
+      ids.map(async (id) => {
+        const host = this.hosts.get(id)
+        if (host && !host.owned) {
+          this.hosts.delete(id)
+          host.link.close()
+          return
+        }
+        await this.shutdown(id)
+      }),
+    )
   }
 }

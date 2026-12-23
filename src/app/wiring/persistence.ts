@@ -483,7 +483,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     saveDeviceNow()
   })
 
-  /* ------------------------------------------------------------ 内核模式：tx 直达宿主 */
+  /* ------------------------------------------------------------ 内核模式：tx 发往宿主 */
 
   let kernelChain: Promise<void> = Promise.resolve()
   let kernelPending = 0
