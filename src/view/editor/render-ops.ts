@@ -783,6 +783,25 @@ export class RenderOps {
     // 行宽由编辑器盒子决定；滚动容器还带左右内边距，拿它当宽度会系统性少折行
     const width = this.ed.container.getBoundingClientRect().width
     if (width <= 0) return
+    const slice = this.measureQueue.slice(this.measureCursor, this.measureCursor + this.idleBatch)
+    this.measureCursor += slice.length
+    /**
+     * 屏上的行**就地量**，绝不另造一份：行身体（代码岛、露面镜像、嵌入视图）按块缓存、
+     * 只有一份，离屏再造一行就把它从可见行里搬走了——刚插入、正在写的代码块当场被清空，
+     * 焦点掉到 body，接着打的字全丢。
+     */
+    const batch: VisibleRow[] = []
+    const onScreen: string[] = []
+    for (const r of slice) {
+      if (this.ed.blockEl(r.block.id)) onScreen.push(r.block.id)
+      else batch.push(r)
+    }
+    this.measureRows(onScreen)
+    if (batch.length === 0) {
+      this.refreshPlaceholderHeights()
+      if (this.measureCursor < this.measureQueue.length) this.scheduleOffscreenMeasure()
+      return
+    }
     const host = document.createElement('div')
     /**
      * ⚠️ **必须同时带上 id 与类名**：行高的来源不只是 `.blk` 自己的 CSS——
@@ -808,8 +827,6 @@ export class RenderOps {
     sec.className = 'sec'
     sec.dataset.sec = ''
     host.appendChild(sec)
-    const batch = this.measureQueue.slice(this.measureCursor, this.measureCursor + this.idleBatch)
-    this.measureCursor += batch.length
     this.probe.offscreenBatches++
     this.probe.offscreenRows += batch.length
     // 与在线渲染同一条批级路径：扫库一次、单块判据一次
@@ -1610,6 +1627,8 @@ export class RenderOps {
     }, 900)
   }
 
+  private readonly pulseTimers = new WeakMap<HTMLElement, number>()
+
   /**
    * 剪切确认：被抓进剪贴板的行**抖一下**。⌘X 不改文档（移动发生在粘贴那一刻），
    * 屏幕上什么都没变——没有这一下，用户不知道按没按上。
@@ -1621,10 +1640,18 @@ export class RenderOps {
     for (const id of ids) {
       const el = this.ed.blockEl(id)
       if (!el) continue
+      const prev = this.pulseTimers.get(el)
+      if (prev !== undefined) {
+        // 上一次还没抖完：摘掉标记并强制一次样式结算，否则同名动画不会重播
+        window.clearTimeout(prev)
+        delete el.dataset.pulse
+        void el.offsetWidth
+      }
       el.dataset.pulse = '1'
-      window.setTimeout(() => {
-        if (el.isConnected) delete el.dataset.pulse
-      }, 400)
+      this.pulseTimers.set(el, window.setTimeout(() => {
+        this.pulseTimers.delete(el)
+        delete el.dataset.pulse
+      }, 400))
     }
   }
 

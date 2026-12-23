@@ -19,6 +19,7 @@ import './styles/assistant-completion.css'
 import './styles/assistant-reasoning.css'
 import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
+import './styles/assistant-markdown.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
 import './styles/assistant-subagents.css'
@@ -195,6 +196,8 @@ import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-fil
 import { setupFind, type FindController } from './app/wiring/find.ts'
 import { setupDocModeOffer } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
+import { setupTabBar } from './app/wiring/tab-bar.ts'
+import { setupSplit } from './app/wiring/split.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
@@ -203,6 +206,7 @@ import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
 import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
+import { parseMarkdown } from './core/markdown/parse.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, readBlockTree, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode, type ReadLimits } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef, type AssetSource } from './core/model/model.ts'
@@ -526,9 +530,11 @@ function applyOpsToView(ops: readonly Op[]): void {
 if (kernelClient) {
   setRemoteUndoBackend({
     begin: () => `u-${Date.now().toString(36)}-${++remoteUndoSeq}`,
-    finish: (action, kind) => {
+    finish: (action, kind, _sel, opts) => {
+      // 收口时刻取按键那一拍，不取排队落地那一拍：合并窗口量的是「用户停了多久」
+      const at = Date.now()
       void kernelTxDone()
-        .then(() => kernelClient.actionFinish(action, kind, Date.now()))
+        .then(() => kernelClient.actionFinish(action, kind, at, opts.standalone === true))
         .catch((e) => console.warn('[kernel] action finish failed', e))
     },
     abort: (action) => {
@@ -2206,6 +2212,13 @@ const newTabDeps = (): NewTabFaceDeps => {
     choose: (id) => {
       void registry.invoke(id, {}, 'newtab', uiCtx())
     },
+    recent: {
+      title: t('ui.tabs.closedGroup'),
+      items: tabBar.closedRows().map((row) => ({ id: row.id.slice('closed:'.length), label: row.label, icon: row.icon ?? '', keyHint: row.hint ?? '' })),
+      open: (key) => {
+        tabBar.reopen(key)
+      },
+    },
   }
 }
 
@@ -2238,6 +2251,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().enterStyle = style
     scheduleDeviceSave()
   },
+  setTabBarSide: (side) => tabBar.setSide(side),
   setLibraryThemeDefault: (variant, themeId) => {
     prefs().libraryTheme = { ...prefs().libraryTheme, [variant]: themeId }
     scheduleDeviceSave()
@@ -5217,7 +5231,8 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
+  split: () => splitView?.port ?? null,
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -5236,6 +5251,14 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   getPanels: () => panels,
   // 关 tab 后释放没人再引用的段尾面板（会话缓存的上限之外再加一道主动清理）
   retainMounts: (live) => panels?.retainMounts(live),
+  closedTabs: {
+    read: () => prefs().closedTabs,
+    write: (next) => {
+      prefs().closedTabs = next
+      scheduleDeviceSave()
+    },
+    lib: () => desktopLibraryId,
+  },
   getWs: () => ws,
   getEd: () => ed,
   setEd: (next) => {
@@ -5357,8 +5380,27 @@ function syncCrumbs(forceHide = false, reset = false): void {
   chrome.renderCrumbs(activeTrail(), kbGet, active)
 }
 
+const tabBar = setupTabBar({
+  rail: chrome.tabRailEl,
+  tabsEl: chrome.centerTabsEl,
+  listEl: chrome.centerTabListEl,
+  addEl: chrome.centerTabAddEl,
+  layers,
+  prefs,
+  save: scheduleDeviceSave,
+  repaint: () => renderCenterTabs(listTabs()),
+  listClosed: listClosedTabs,
+  reopen: reopenClosedTab,
+  toast: (text) => app.toast(text),
+})
+
+/** 分屏：副面板与侧槽窗口同一台组件，等窗口依赖就绪再装；没装好之前就是单屏 */
+let splitView: ReturnType<typeof setupSplit> | null = null
+
 function renderCenterTabs(tabs: readonly TabInfo[]): void {
-  paintCenterTabs(chrome.centerTabsEl, tabs, {
+  tabBar.apply()
+  splitView?.paint()
+  paintCenterTabs(chrome.centerTabsEl, tabs.map((tab) => ({ ...tab, active: tab.current, shown: tab.shown && !tab.current })), {
     activate: (id) => {
       activateTab(id)
     },
@@ -5386,7 +5428,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             id: tab.id,
             label: tab.title,
             ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
-            hint: tab.active ? t('ui.tabs.current') : '',
+            hint: tab.current ? t('ui.tabs.current') : '',
             // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
             icon: tab.icon,
             group: t('ui.tabs.group'),
@@ -5401,6 +5443,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
               newTab()
             },
           },
+          ...tabBar.closedRows(),
         ],
         anchor: null,
         trigger,
@@ -5498,6 +5541,38 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                 },
               ]
             : []),
+          ...(splitView
+            ? [
+                {
+                  id: 'tab/split',
+                  label: t('ui.split.group'),
+                  icon: 'lucide:columns-2',
+                  children: [
+                    ...splitView.menuRows(id),
+                    ...(splitView.active() && tab.shown
+                      ? [{ id: 'split/release', label: t('ui.split.close'), icon: 'lucide:x', onActivate: () => splitView?.closeTabPane(id) }]
+                      : []),
+                  ],
+                },
+              ]
+            : []),
+          ...(listClosedTabs().length > 0
+            ? [
+                {
+                  id: 'tab/reopen',
+                  label: t('cmd.tab.reopen-closed'),
+                  icon: 'lucide:rotate-ccw',
+                  keyHint: keyHints().get('core.tab/reopen-closed'),
+                  command: 'core.tab/reopen-closed',
+                },
+              ]
+            : []),
+          {
+            id: 'tab/vertical',
+            label: prefs().tabBar.side === 'left' ? t('ui.tabs.toHorizontal') : t('ui.tabs.toVertical'),
+            icon: prefs().tabBar.side === 'left' ? 'lucide:panel-top' : 'lucide:panel-left',
+            command: 'core.tab/toggle-vertical',
+          },
         ],
         anchor: el.getBoundingClientRect(),
         // 纯动作行（短动词＋一枚键位提示）：窄档且不挂搜索框，不吃搜索面板的 430
@@ -6037,6 +6112,23 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
   saveSessions: state => {
     prefs().assistantSessions = state
     scheduleDeviceSave()
+  },
+  sessionRail: {
+    get: () => prefs().assistantRail,
+    set: (open) => {
+      prefs().assistantRail = open
+      scheduleDeviceSave()
+    },
+  },
+  insertIntoNote: (markdown) => {
+    const host = ed.doc.roots[0]
+    const caret = ed.sel?.aBlock
+    const parsed = parseMarkdown(markdown)
+    const at = caret && locate(ed.doc, caret) ? { targetId: caret } : host ? { appendTo: host.id } : null
+    const done = at !== null && ed.clip.pasteParsed(parsed.blocks, parsed.unsupported, at).applied
+    if (done && host) app.toast(t('ui.ai.assistant.inserted', { name: displayNameOf(host) }), 'info')
+    else app.toast(t('ui.ai.assistant.insertNeedsCaret'), 'warn')
+    return done
   },
   skillsSnapshot: () => skillsSnapshotNow(),
   loadSkillBody: (skill) => loadSkillBodyFor(skill),
@@ -7187,6 +7279,15 @@ const app: App = {
   },
   newTab: () => newTab(),
   closeTab: (id) => closeTab(id),
+  splitWith: (side) => splitView?.splitWith(side) ?? false,
+  splitPlace: (tabId, side) => splitView?.place(tabId, side) ?? false,
+  closeSplitPane: () => splitView?.closeFocused() ?? false,
+  onlySplitPane: () => splitView?.onlyFocused() ?? false,
+  focusNextPane: () => splitView?.focusNext() ?? false,
+  reopenClosedTab: (key) => tabBar.reopen(key),
+  showClosedTabs: () => tabBar.showClosed(),
+  toggleVerticalTabs: () => tabBar.toggleVertical(),
+  toggleTabRail: () => tabBar.toggleRail(),
   closeOtherTabs: (id) => closeOtherTabs(id),
   closeAllTabs: () => closeAllTabs(),
   closeLeftTabs: (id) => closeLeftTabs(id),
@@ -8700,6 +8801,23 @@ dockWindows = {
   right: new DockWindows(menus.dockWindowsDeps('right')),
 }
 setWindows(dockWindows)
+
+splitView = setupSplit({
+  stage: chrome.centerStageEl,
+  main: chrome.centerMainEl,
+  mainHead: chrome.centerHeadEl,
+  layers,
+  tabs: splitTabs,
+  windows: menus.splitWindowsDeps(),
+  loadDocThen: ensureDocsLoaded,
+  closeTab,
+  refreshTabs,
+  focusMainEditor: () => {
+    ed = mainEd
+    if (editorFaceActive(listTabs())) mainEd.focusSelf({ preventScroll: true })
+  },
+  toast: (text, kind) => app.toast(text, kind),
+})
 
 menus.bindResize('left', dockLeft)
 menus.bindResize('right', dockRight)

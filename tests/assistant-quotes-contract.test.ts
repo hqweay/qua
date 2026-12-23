@@ -95,7 +95,7 @@ test('引用 chip、批注与回复上下文契约：铅笔编辑/取消语义/�
   assert.match(ui, /closeQuoteEditor\(\): void \{\s*\n\s*this\.quoteEditor\?\.close\(\)/, '向装配层/侧聊暴露静默关闭编辑框')
   for (const hook of [
     /parkHidden\(\) \{[\s\S]*?this\.quoteEditor\?\.close\(\)/,
-    /setSessionsPanelOpen\(open: boolean, focusToggle = false\): void \{[\s\S]*?if \(open\) \{\s*\n\s*this\.quoteEditor\?\.close\(\)/,
+    /setSessionsPanelOpen\(open: boolean, focusToggle = false, focusSearch = true\): void \{[\s\S]*?if \(open\) \{\s*\n\s*this\.quoteEditor\?\.close\(\)/,
     /showNoSessions\(\): void \{[\s\S]*?this\.quoteEditor\?\.close\(\)/,
     /showPlace\(view: 'dock' \| 'tab'\) \{[\s\S]*?if \(wasHidden \|\| this\.root\.dataset\.view !== view\) this\.quoteEditor\?\.close\(\)/,
     /compose\([\s\S]*?this\.quoteEditor\?\.close\(\)/,
@@ -143,7 +143,7 @@ test('引用 chip、批注与回复上下文契约：铅笔编辑/取消语义/�
   assert.match(wiring, /addQuote,\s*\n\s*setReply,\s*\n\s*updateQuoteComment,\s*\n\s*removeQuote,/, '运行时对象导出新接口')
 })
 
-test('消息操作条契约（不做分支/fork）：助手复制/引用回答/回复此回答，无朗读，用户仅复制', () => {
+test('消息操作条契约（不做分支/fork）：助手复制/引用回答/回复此回答，无朗读，用户可复制与改一改再问', () => {
   const ui = read('src/ui/overlay/ai-batch.ts')
   const extra = read('src/styles/assistant-quote-editor.css')
 
@@ -155,9 +155,13 @@ test('消息操作条契约（不做分支/fork）：助手复制/引用回答/�
   assert.match(ui, /private applyMessageActionState\(btn: HTMLButtonElement\): void \{[\s\S]*?const reason = t\('ui\.ai\.assistant\.actionLocked'\)[\s\S]*?btn\.disabled = locked[\s\S]*?btn\.dataset\.tip = locked \? reason : tip/, '生成/锁定状态禁用回复/引用并解释原因')
   assert.match(ui, /private refreshControls\(\) \{[\s\S]*?this\.refreshMessageActions\(\)/, '状态变化刷新消息操作条禁用态')
   assert.match(ui, /private refreshMessageActions\(\): void \{[\s\S]*?querySelectorAll<HTMLButtonElement>\('\[data-msg-lockable="1"\]'\)/, '统一刷新可锁按钮')
-  assert.match(ui, /bubble\.append\(content, this\.messageActions\(copyText, \{[\s\S]*?from: 'user'[\s\S]*?time: turn\.askedAt/, '用户消息操作栏只有复制语义与真实时间')
+  assert.match(ui, /bubble\.append\(this\.messageActions\(copyText, \{[\s\S]*?from: 'user'[\s\S]*?time: turn\.askedAt/, '用户消息操作栏带真实时间')
   assert.match(ui, /answer\.append\(this\.messageActions\(turn\.text, \{[\s\S]*?from: 'assistant', answerText: turn\.text[\s\S]*?time: turn\.answeredAt[\s\S]*?speed: turn\.outputSpeed/, '助手消息操作栏绑定回答正文与真实时间/速率')
-  assert.match(ui, /private copyMessage\(btn: HTMLButtonElement, text: string\): void \{[\s\S]*?navigator\.clipboard\?\.writeText\(text\)[\s\S]*?btn\.dataset\.copied = '1'/, '复制保留原文 Markdown 与已复制反馈')
+  assert.match(ui, /copyWithFeedback\(copy, text\)/, '消息复制走共用的复制反馈')
+  const markdown = read('src/ui/overlay/assistant-markdown.ts')
+  assert.match(markdown, /export function copyWithFeedback\(btn: HTMLButtonElement, text: string\): void \{[\s\S]*?navigator\.clipboard\?\.writeText\(text\)[\s\S]*?btn\.dataset\.copied = '1'/, '复制保留原文 Markdown 与已复制反馈')
+  assert.match(ui, /const reusable = snapshots\.length === 0 && \(turn\.mentions \?\? \[\]\)\.length === 0/, '带附件/提及的轮次不给「改一改再问」：材料不会跟着回来')
+  assert.match(ui, /private reuseQuestion\(text: string\): void \{\s*\n\s*if \(this\.quoteActionsLocked\(\)\) return[\s\S]*?draft === '' \? text :/, '改一改再问不覆盖正写着的草稿，也不自动发送')
   assert.doesNotMatch(ui, /fork|branch(?:ing)?\s*(?:reply|response)|ForkIcon|GitFork/i, '不做分支/fork 回复')
 
   assert.match(extra, /\.ai-batch \.batch-msg-answer > \.batch-msg-actions\s*\{[^}]*justify-content:\s*flex-start;/, '助手操作栏左对齐（T3 meta 风格）')

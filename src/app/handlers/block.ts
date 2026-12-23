@@ -56,7 +56,7 @@ const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anc
     refs: { ids: refs, ...(opts?.move ? { move: true } : {}), ...(opts?.anchor ? { anchor: opts.anchor } : {}) },
     label: null,
   })
-  app.confirmGrab([...ids], t('ui.toast.blockRefCopied'))
+  app.confirmGrab([...ids], t(opts?.move ? 'ui.toast.cutBlocks' : 'ui.toast.blockRefCopied'))
 }
 /**
  * 方向键三态 → 命令的「处理了吗」。
@@ -337,9 +337,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return app.ed.insert.insertBlockBefore(id, opts) !== null
   },
   'core.editor/insert-child': (a, app) => {
-    if (!S(a.blockId) && app.ed.mirrorElementSelected() && app.ed.mirrorSel) {
-      const ok = app.ed.mirrorPlacementOf(app.ed.mirrorSel)?.insertChildInSource?.()
-      if (ok) return true
+    if (!S(a.blockId)) {
+      // 蓝框与首尾格同义：子块建在源里，不把镜像拆回普通引用
+      const host = app.ed.mirrorHostTargetId()
+      if (host && app.ed.mirrorPlacementOf(host)?.insertChildInSource?.()) return true
     }
     const id = targetBlock(a, app)
     if (!id) return false
@@ -499,7 +500,6 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const snap = ids ? { blockIds: ids } : app.ed.clip.copySnapshot()
     if (!snap) return false
     copyRefs(app, snap.blockIds, { move: true })
-    app.confirmGrab(snap.blockIds, t('ui.toast.cutBlocks'))
     return true
   },
   /** 块选区态的 ⌘V：没有光标，粘贴的东西作为新块落在选区后面（与 paste 事件同一份编辑器实现） */

@@ -1,6 +1,6 @@
 /**
- * 侧槽卡片表面契约：顶栏色带与卡身分家、卡身用柔和落影而非满强度边框＋影、
- * 卡片之间留出呼吸间距（含托盘行距与收起态）。
+ * 侧槽表面契约：工具段平铺在槽纸上、只有块窗口抬成另一张纸，
+ * 段与段之间靠段名和留白分开（含托盘行距与收起态）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -8,43 +8,25 @@ import { readFileSync } from 'node:fs'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
-test('侧槽卡片顶栏有独立语义底色，卡身用柔和落影且不配满强度边框', () => {
-  const tokens = read('src/styles/tokens.css')
+test('侧槽是一张纸上的几段：工具段没有底/影/框，只有块窗口才抬成另一张纸', () => {
   const slots = read('src/styles/slots.css')
 
-  assert.match(
-    tokens,
-    /body\s*\{[^}]*--ui-card-head-bg:\s*color-mix\(in srgb,\s*var\(--ui-text\)\s+\d+%,\s*var\(--ui-surface-raised\)\)/,
-    '顶栏底色从当前主题墨色与卡身表面派生，并放在 body 上求值（内置预设覆盖的 --ui-* 一并代入）',
-  )
-  assert.match(
-    tokens,
-    /--ui-shadow-card:\s*0 1px 2px light-dark\([\s\S]*?\)\s*,[\s\S]*?0 4px 12px light-dark\([\s\S]*?\)\s*,[\s\S]*?0 12px 28px -10px light-dark\([\s\S]*?;\s*\n\s*--ui-shadow-mid:/,
-    '卡片落影是贴边＋近距柔影＋远距扩散的分层 token',
-  )
+  const head = slots.match(/\n\.dock-card-head\s*\{([^}]*)\}/)
+  assert.ok(head, '存在段头规则')
+  assert.doesNotMatch(head[1]!, /background|box-shadow/, '段头没有色带也没有底线，段名自己就是分界')
+  assert.match(slots, /\.dock-card-head > :is\(\.dock-card-grip, \[data-dock-action='collapse'\], \[data-dock-action='pin'\]\)\s*\{\s*order:\s*1;/, '静置隐形的把手与收起排在段名之后，段名不被挤成缩进')
+  assert.doesNotMatch(read('src/ui/cards/search-card.ts'), /quietHead/, '自明的段也写段名：没有卡框之后，段名就是分段本身')
 
-  const head = slots.match(/\.dock-card-head\s*\{([^}]*)\}/)
-  assert.ok(head, '存在卡片头规则')
-  assert.match(head[1]!, /background:\s*var\(--ui-card-head-bg\);/, '卡片头铺独立底色')
-  assert.match(
-    head[1]!,
-    /box-shadow:\s*inset 0 calc\(-1 \* var\(--ui-sep\)\) 0 var\(--ui-border-subtle\);/,
-    '色带底缘用极淡内描边分隔，不占高度',
-  )
-  assert.match(head[1]!, /padding:\s*var\(--ui-gap-3\)\s+var\(--ui-gap-2\);/, '色带上下对称内距')
-
-  const card = slots.match(/\.dock-card\s*\{([^}]*)\}/)
+  const card = slots.match(/\n\.dock-card\s*\{([^}]*)\}/)
   assert.ok(card, '存在卡片壳规则')
-  assert.match(card[1]!, /background:\s*var\(--ui-surface-raised\);/, '卡身仍用 raised 表面')
-  assert.match(card[1]!, /box-shadow:\s*var\(--ui-shadow-card\);/, '卡身落影走卡片专用柔和层')
-  assert.doesNotMatch(card[1]!, /\bborder:\s*[^;]*solid\s+var\(--ui-border\)/, '卡身不加满强度边框，避免双框')
-  assert.doesNotMatch(card[1]!, /--ui-shadow-(mid|pop)/, '卡身不用浮层级的强影')
-  assert.match(slots, /\.dock-card\[data-flash='1'\]\s*\{[^}]*box-shadow:\s*var\(--ui-shadow-card\), 0 0 0 2px var\(--ui-accent\);/,
-    '闪烁描边时保留卡片落影')
+  assert.match(card[1]!, /background:\s*transparent;/, '工具段直接写在槽纸上')
+  assert.doesNotMatch(card[1]!, /box-shadow|border:/, '工具段没有影与框')
+  assert.match(slots, /\.dock-card\[data-window='1'\]\s*\{[^}]*background:\s*var\(--ui-surface-raised\);[^}]*box-shadow:\s*0 0 0 var\(--ui-sep\) var\(--ui-border-subtle\);/, '装着一篇内容的块窗口才抬起来：亮底＋一条发丝线')
+  assert.match(slots, /\.dock-card\[data-window='1'\]\[data-flash='1'\]\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--ui-accent\);/, '定位闪烁仍有描边')
 
   const body = slots.match(/\.dock-card-body\s*\{([^}]*)\}/)
   assert.ok(body, '存在卡片身体规则')
-  assert.match(body[1]!, /padding:\s*var\(--ui-gap-2\)\s+var\(--ui-gap-2\)\s+var\(--ui-gap-3\);/, '卡身顶部给色带下沿留一档呼吸')
+  assert.match(body[1]!, /padding:\s*var\(--ui-gap-2\)\s+var\(--ui-gap-2\)\s+var\(--ui-gap-3\);/, '身体内距不变')
   assert.doesNotMatch(slots, /var\(--c-/, '侧槽样式只引用 --ui-* 语义 token')
 })
 

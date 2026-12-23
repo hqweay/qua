@@ -10,20 +10,7 @@ import {
   type AssistantChildThreadMeta, type AssistantSessionGroupKind, type AssistantSessionMention,
   type AssistantSessionMessageAttachment,
 } from '../../core/ai/assistant-sessions.ts'
-import {
-  ASSISTANT_MINIMAP_HIT_TOLERANCE, ASSISTANT_MINIMAP_MIN_ITEMS,
-  ASSISTANT_MINIMAP_NAV_REACH, ASSISTANT_MINIMAP_PREVIEW_INSET,
-  deriveAssistantMinimapItems, groupAssistantMinimapMarks,
-  resolveAssistantMinimapCurrentIndex, resolveAssistantMinimapGeometry,
-  resolveAssistantMinimapIndexFromPointer,
-  resolveAssistantMinimapMarkCount, resolveAssistantMinimapMarkIndex,
-  resolveAssistantMinimapNaturalHeight,
-  resolveAssistantMinimapPreviewMaxWidth, resolveAssistantMinimapPreviewTop,
-  resolveAssistantMinimapScrollTop, resolveAssistantMinimapTopPercent, stepAssistantMinimapIndex,
-  type AssistantMinimapItem,
-} from '../../core/ai/assistant-minimap.ts'
-import { forwardAssistantMinimapWheel, stopAssistantMinimapWheel } from './assistant-minimap-wheel.ts'
-import { truncateAssistantPlainText } from '../../core/ai/markdown.ts'
+import { AssistantMinimapView, prefersReducedMotion } from './assistant-minimap.ts'
 import {
   attachmentKindOf, isAttachmentSourceId,
   type AssistantAttachmentRawFile, type AssistantAttachmentSummary,
@@ -60,10 +47,13 @@ import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
   assistantMessageClock, assistantMessageDateTime, assistantOutputSpeedLabel, assistantOutputSpeedText,
-  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer, formatWorkDuration,
-  renderAssistantMarkdownElement, renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView,
-  type MarkdownStreamRenderer,
+  assistantWorkSummary, createAssistantWorkView, formatWorkDuration,
+  type AssistantWorkSnapshot, type AssistantWorkView,
 } from './assistant-work.ts'
+import {
+  copyWithFeedback, createMarkdownStreamRenderer, renderAssistantMarkdownElement, renderMarkdownInto,
+  type MarkdownStreamRenderer,
+} from './assistant-markdown.ts'
 import { dismissAssistantCompletion } from './assistant-completion.ts'
 import {
   mountAssistantReasoning, reasoningShortLabel, type AssistantReasoningState, type AssistantReasoningView,
@@ -198,6 +188,11 @@ export interface AssistantControls {
   updateQueueItem: (id: string, text: string) => boolean
   queueItemNow: (id: string) => boolean
   resumeQueue: () => void
+  /** 宽页签左侧会话栏是否常驻（设备态，用户自己收起过就记住） */
+  sessionRail?: () => boolean
+  setSessionRail?: (open: boolean) => void
+  /** 把一段回答作为块写进当前笔记（一笔撤销）；没有可写落点时返回 false */
+  insertIntoNote?: (markdown: string) => boolean
   /** 打开独立侧聊；侧聊自己的 composer 不提供此动作 */
   askInSideChat?: (text: string) => boolean
 }
@@ -214,6 +209,11 @@ export function forwardAssistantAdd(
 
 /** 面板并排所需的最小卡片宽度（再窄就变卡片内抽屉） */
 const SUBAGENT_PANEL_WIDE_MIN = 760
+/** 会话栏常驻所需的最小卡片宽度：232 的栏之外，对话列还能留住一行舒服的字数 */
+const SESSION_RAIL_MIN = 820
+/** 问题超过这么长就先折叠 */
+const LONG_QUESTION_CHARS = 600
+const LONG_QUESTION_LINES = 10
 
 /** 与 overlays.css 的窄窗助手独占列断点一致（max-width 839） */
 const NARROW_MAX_WIDTH = 839
@@ -538,32 +538,18 @@ export class BatchCard {
   private scrollEnd = el('div', '', 'batch-scroll-end')
   private scrollEndBtn = el('button', '', 'batch-scroll-end-btn')
   private scrollEndShown = false
-  private minimap = el('div', '', 'batch-minimap')
-  private minimapStage = el('div', '', 'batch-minimap-stage')
-  private minimapPrev = el('button', '', 'batch-minimap-nav batch-minimap-nav-prev')
-  private minimapNext = el('button', '', 'batch-minimap-nav batch-minimap-nav-next')
-  private minimapRail = el('button', '', 'batch-minimap-rail')
-  private minimapTrack = el('span', '', 'batch-minimap-track')
-  private minimapPreview = el('div', '', 'batch-minimap-preview')
-  private minimapPreviewQuestion = el('span', '', 'batch-minimap-preview-question ui-ellipsis')
-  private minimapPreviewAnswer = el('span', '', 'batch-minimap-preview-answer')
-  private minimapItems: AssistantMinimapItem[] = []
-  private minimapMarksKey = ''
-  private minimapMarkCount = 0
-  private minimapPreviewIndex: number | null = null
-  private minimapCurrentIndex: number | null = null
-  private minimapAtEnd = false
-  private minimapVisibleItems = new Set<number>()
-  private minimapPreviewLeft = 0
-  private minimapSessionId: string | null | undefined = undefined
-  private minimapRaf: number | null = null
-  private minimapLayoutRaf: number | null = null
-  private minimapResizeObserver: ResizeObserver | null = null
-  private minimapJumpTimer: number | null = null
-  private minimapJumpTarget: HTMLElement | null = null
-  private minimapPointerId: number | null = null
-  private minimapPointerStartY = 0
-  private minimapDragging = false
+  private readonly minimapView = new AssistantMinimapView({
+    root: this.root,
+    body: this.body,
+    chatWrap: this.chatWrap,
+    sessionId: () => this.controls?.sessions().activeId ?? null,
+    history: () => this.history,
+    pendingQuestion: () => (this.state === 'generating' ? this.pendingQuestion : ''),
+    onResize: () => {
+      if (this.scrollEndShown) this.syncScrollEndButton()
+      else if (this.state === 'input' || this.state === 'generating') this.scrollBottom()
+    },
+  })
   private quoteHighlightTimer: number | null = null
   private sourcePreviewEl: HTMLElement | null = null
   private sourcePreviewAnchor: HTMLElement | null = null
@@ -573,7 +559,7 @@ export class BatchCard {
     if (!this.root.hidden) {
       this.autoGrow()
       this.quoteEditor?.refresh()
-      this.scheduleMinimapLayoutRefresh()
+      this.minimapView.scheduleLayout()
       this.refreshHeaderOverflow()
       this.syncSubagentLayout()
     }
@@ -634,12 +620,14 @@ export class BatchCard {
     this.root.setAttribute('aria-label', title)
 
     this.sessionsToggleBtn = iconButton('list', t('ui.ai.sessions.toggle'), () => {
-      this.setSessionsPanelOpen(!this.sessionsPanelOpen)
+      const open = !this.sessionsPanelOpen
+      if (this.sessionsDocked) this.controls?.setSessionRail?.(open)
+      this.setSessionsPanelOpen(open)
     }, 'batch-icon-btn batch-sessions-toggle')
     this.sessionsToggleBtn.setAttribute('aria-expanded', 'false')
     this.sessionsToggleBtn.setAttribute('aria-controls', this.sessionsPanelId)
     this.newChatBtn = iconButton('message-square-plus', t('ui.ai.assistant.newChat'), () => {
-      this.setSessionsPanelOpen(false)
+      if (!this.sessionsDocked) this.setSessionsPanelOpen(false)
       this.controls?.newSession()
     })
     this.subagentsToggleBtn = iconButton('bot', t('ui.ai.subagentPanel.toggle'), () => {
@@ -671,7 +659,10 @@ export class BatchCard {
     sessionsHead.append(
       el('strong', t('ui.ai.sessions.title'), 'batch-sessions-title'),
       this.sessionsCount,
-      iconButton('x', t('ui.ai.sessions.close'), () => this.setSessionsPanelOpen(false), 'batch-icon-btn batch-sessions-close'),
+      iconButton('x', t('ui.ai.sessions.close'), () => {
+        if (this.sessionsDocked) this.controls?.setSessionRail?.(false)
+        this.setSessionsPanelOpen(false)
+      }, 'batch-icon-btn batch-sessions-close'),
     )
     const sessionsSearchWrap = el('div', '', 'batch-sessions-search')
     const sessionsSearchIco = el('span', '', 'batch-sessions-search-ico')
@@ -689,7 +680,9 @@ export class BatchCard {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        this.setSessionsPanelOpen(false, true)
+        // 常驻栏不是浮层：Esc 只把键盘还给输入框，不把它关掉
+        if (this.sessionsDocked) this.focusView()
+        else this.setSessionsPanelOpen(false, true)
       } else if (e.key === 'ArrowDown') {
         const first = this.sessionsList.querySelector<HTMLButtonElement>('.batch-session-pick')
         if (first) {
@@ -702,7 +695,7 @@ export class BatchCard {
     this.sessionsPanel.append(sessionsHead, sessionsSearchWrap, this.sessionsList)
 
     this.buildComposer()
-    this.buildMinimap()
+    this.buildChat()
     this.refreshModels()
     this.composerResize.observe(this.composer)
 
@@ -772,9 +765,12 @@ export class BatchCard {
         } else if (this.titleMenuOpen) {
           e.preventDefault()
           this.closeTitleMenu(true)
-        } else if (this.sessionsPanelOpen && (!this.sessionsDocked || !this.subagentPanelOpen || this.sessionsPanel.contains(e.target as Node))) {
+        } else if (this.sessionsPanelOpen && !this.sessionsDocked) {
           e.preventDefault()
           this.setSessionsPanelOpen(false, true)
+        } else if (this.sessionsPanelOpen && this.sessionsPanel.contains(e.target as Node)) {
+          e.preventDefault()
+          this.focusView()
         } else if (this.subagentPanelOpen) {
           e.preventDefault()
           if (!this.subagentsView.closeDetail(true)) this.setSubagentPanelOpen(false, true)
@@ -848,11 +844,7 @@ export class BatchCard {
     this.cancelHeaderTitleRename()
     this.quotaPopover?.close(false)
     this.permissionView?.close()
-    this.clearMinimapPreview()
-    if (this.minimapRaf !== null) {
-      cancelAnimationFrame(this.minimapRaf)
-      this.minimapRaf = null
-    }
+    this.minimapView.park()
     this.root.hidden = true
     if (this.root.parentElement !== document.body) document.body.append(this.root)
   }
@@ -885,6 +877,16 @@ export class BatchCard {
     }
   }
 
+  /** 行尾的短时间：当天只写钟点；收藏组混着各天，写日期才分得清 */
+  private formatSessionStamp(item: AssistantSessionItem, kind: AssistantSessionGroupKind, now: number): string {
+    if (kind === 'favorite' && assistantSessionDayBucket(now, item.createdAt) !== 'today') {
+      return this.formatSessionDate(assistantSessionDayKey(item.createdAt), now)
+    }
+    return new Date(item.createdAt).toLocaleTimeString(document.documentElement.lang || undefined, {
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    })
+  }
+
   private formatSessionCreated(item: AssistantSessionItem, now: number): string {
     const time = new Date(item.createdAt).toLocaleTimeString(document.documentElement.lang || undefined, {
       hour: '2-digit',
@@ -901,7 +903,19 @@ export class BatchCard {
   }
 
   private get sessionsDocked(): boolean {
-    return this.root.dataset.view === 'tab' && this.root.clientWidth >= 1060
+    // 右边还开着子任务面板时，三栏至少要这么宽对话才不挤
+    const min = this.subagentPanelOpen ? 1060 : SESSION_RAIL_MIN
+    return this.root.dataset.view === 'tab' && this.root.clientWidth >= min
+  }
+
+  /**
+   * 宽页签里会话栏默认常驻：装得下就摆出来，装不下自己收起，都不改用户的选择。
+   * 只有一个会话时没有东西可切，不占那一栏。
+   */
+  private syncSessionRail(): void {
+    if (this.root.hidden || this.sessionsPanelOpen || !this.sessionsDocked) return
+    if (this.controls?.sessionRail?.() !== true || this.controls.sessions().items.length < 2) return
+    this.setSessionsPanelOpen(true, false, false)
   }
 
   private positionSessionsPanel(): void {
@@ -934,7 +948,7 @@ export class BatchCard {
     this.setSessionsPanelOpen(false)
   }
 
-  private setSessionsPanelOpen(open: boolean, focusToggle = false): void {
+  private setSessionsPanelOpen(open: boolean, focusToggle = false, focusSearch = true): void {
     if (this.sessionsPanelOpen === open) {
       if (open) {
         this.renderSessionsPanel()
@@ -951,7 +965,7 @@ export class BatchCard {
       document.addEventListener('pointerdown', this.onSessionsOutside, true)
       this.renderSessionsPanel()
       this.positionSessionsPanel()
-      if (!narrowLayout()) this.sessionsSearch.focus({ preventScroll: true })
+      if (focusSearch && !narrowLayout()) this.sessionsSearch.focus({ preventScroll: true })
     } else {
       document.removeEventListener('pointerdown', this.onSessionsOutside, true)
       this.editingSessionId = null
@@ -970,7 +984,7 @@ export class BatchCard {
     if (this.sessionsPanelOpen) {
       if (!this.sessionsDocked && this.sessionsPanel.dataset.placement === 'rail') this.setSessionsPanelOpen(false)
       else this.positionSessionsPanel()
-    }
+    } else this.syncSessionRail()
     const wide = !narrowLayout() && this.root.clientWidth >= SUBAGENT_PANEL_WIDE_MIN
     const next: 'wide' | 'drawer' = wide ? 'wide' : 'drawer'
     this.root.dataset.subagentsLayout = next
@@ -1099,6 +1113,8 @@ export class BatchCard {
       this.stopSubagentTimer()
     }
     this.refreshSubagentPanel()
+    // 三栏宽度变了：会话栏该让位就让位，该回来就回来
+    this.syncSubagentLayout()
     if (open) this.subagentsView.focusClose()
     else if (focusToggle && !this.root.hidden) this.subagentsToggleBtn.focus({ preventScroll: true })
   }
@@ -1599,15 +1615,10 @@ export class BatchCard {
           status.dataset.tip = t('ui.ai.sessions.busy')
           top.append(status)
         }
-        if (item.favorite) {
-          const mark = el('span', '', 'batch-session-fav')
-          mark.setAttribute('aria-hidden', 'true')
-          renderIcon(mark, 'lucide:star', 'star', 'sm')
-          top.append(mark)
-        }
         top.append(el('span', item.title, 'batch-session-title ui-ellipsis'))
-        pick.append(top)
-        pick.append(el('span', this.formatSessionCreated(item, now), 'batch-session-created ui-ellipsis'))
+        const created = el('span', this.formatSessionStamp(item, group.kind, now), 'batch-session-created')
+        created.dataset.tip = this.formatSessionCreated(item, now)
+        pick.append(top, created)
         pick.onclick = () => {
           if (!this.sessionsDocked) this.setSessionsPanelOpen(false)
           this.controls?.selectSession(item.id)
@@ -1633,11 +1644,6 @@ export class BatchCard {
         }, 'batch-icon-btn batch-session-action batch-session-delete')
         actions.append(favoriteBtn, renameBtn, deleteBtn)
         row.append(pick, actions)
-        if (item.active) {
-          const check = el('span', '', 'batch-session-check')
-          renderIcon(check, 'lucide:check', 'check', 'sm')
-          row.append(check)
-        }
         section.append(row)
       }
       list.append(section)
@@ -1647,31 +1653,11 @@ export class BatchCard {
 
   /** 会话列表在别处（新增/切换/重命名/删除/后台完成）变化后刷新打开的面板。 */
   refreshSessions(): void {
+    this.syncSessionRail()
     this.renderSessionsPanel()
   }
 
-  private buildMinimap(): void {
-    this.minimap.dataset.minimap = '1'
-    this.minimap.dataset.zone = 'none'
-    this.minimap.hidden = true
-    this.minimapTrack.setAttribute('aria-hidden', 'true')
-    this.minimapPreview.hidden = true
-    this.minimapPreview.setAttribute('aria-hidden', 'true')
-    this.minimapPreview.append(this.minimapPreviewQuestion, this.minimapPreviewAnswer)
-    this.minimapRail.type = 'button'
-    this.minimapRail.setAttribute('aria-label', t('ui.ai.minimap.label'))
-    const setupNav = (button: HTMLButtonElement, direction: 'previous' | 'next', icon: 'chevron-up' | 'chevron-down') => {
-      button.type = 'button'
-      const label = t(direction === 'previous' ? 'ui.ai.minimap.previous' : 'ui.ai.minimap.next')
-      button.setAttribute('aria-label', label)
-      button.dataset.tip = label
-      renderIcon(button, `lucide:${icon}`, icon, 'sm')
-      button.addEventListener('click', () => this.stepMinimap(direction === 'previous' ? -1 : 1))
-    }
-    setupNav(this.minimapPrev, 'previous', 'chevron-up')
-    setupNav(this.minimapNext, 'next', 'chevron-down')
-    this.minimapStage.append(this.minimapTrack, this.minimapRail, this.minimapPrev, this.minimapNext)
-    this.minimap.append(this.minimapStage)
+  private buildChat(): void {
     const scrollEndLabel = t('ui.ai.chat.scrollToEnd')
     this.scrollEnd.hidden = true
     this.scrollEndBtn.type = 'button'
@@ -1682,577 +1668,13 @@ export class BatchCard {
     this.scrollEndBtn.append(scrollEndIco, el('span', scrollEndLabel, 'batch-scroll-end-text'))
     this.scrollEndBtn.addEventListener('click', () => this.scrollToEnd())
     this.scrollEnd.append(this.scrollEndBtn)
-    this.chatWrap.append(this.body, this.minimap, this.minimapPreview, this.scrollEnd)
-    this.minimapRail.addEventListener('pointerdown', this.onMinimapPointerDown)
-    this.minimapRail.addEventListener('pointerup', this.onMinimapPointerUp)
-    this.minimapRail.addEventListener('pointercancel', this.onMinimapPointerCancel)
-    this.minimapRail.addEventListener('mousedown', this.onMinimapMouseDown)
-    this.minimapRail.addEventListener('click', this.onMinimapClick)
-    this.minimapRail.addEventListener('keydown', this.onMinimapKeyDown)
-    this.minimapRail.addEventListener('focus', this.onMinimapFocus)
-    this.minimapRail.addEventListener('blur', this.onMinimapBlur)
-    this.minimap.addEventListener('pointermove', this.onMinimapPointerMove)
-    this.minimap.addEventListener('pointerleave', this.onMinimapPointerLeave)
-    this.minimap.addEventListener('wheel', this.onMinimapWheel, { passive: false })
-    this.body.addEventListener('scroll', this.onMinimapScroll, { passive: true })
+    this.chatWrap.append(this.body, ...this.minimapView.elements, this.scrollEnd)
     this.body.addEventListener('scroll', this.onChatScroll, { passive: true })
-    if (typeof ResizeObserver === 'function') {
-      this.minimapResizeObserver = new ResizeObserver(() => {
-        if (this.root.hidden) return
-        if (this.scrollEndShown) this.syncScrollEndButton()
-        else if (this.state === 'input' || this.state === 'generating') this.scrollBottom()
-        if (this.minimap.hidden) return
-        this.refreshMinimapLayout()
-        this.syncMinimapCurrentIndex()
-      })
-      this.minimapResizeObserver.observe(this.chatWrap)
-      this.minimapResizeObserver.observe(this.body)
-    }
-  }
-
-  private prefersReducedMotion(): boolean {
-    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-
-  private resetMinimap(): void {
-    this.cancelMinimapJump()
-    this.minimapPointerId = null
-    this.minimapDragging = false
-    this.setMinimapZone('none')
-    stopAssistantMinimapWheel(this.body)
-    this.clearMinimapPreview()
-    if (this.minimapRaf !== null) {
-      cancelAnimationFrame(this.minimapRaf)
-      this.minimapRaf = null
-    }
-    this.minimapItems = []
-    this.minimapMarkCount = 0
-    this.minimapMarksKey = ''
-    this.minimapVisibleItems = new Set()
-    this.minimapAtEnd = false
-    this.minimapTrack.replaceChildren()
-    this.minimap.hidden = true
-    this.minimapCurrentIndex = null
-    this.minimapSessionId = null
-  }
-
-  /** 从历史与待答问题派生刻度；流式更新不会调用，只有轮次/会话/布局变化才重建。 */
-  private refreshMinimap(options: { reset?: boolean } = {}): void {
-    let reset = options.reset === true
-    const sessionId = this.controls?.sessions().activeId ?? null
-    if (this.minimapSessionId !== sessionId) {
-      this.minimapSessionId = sessionId
-      reset = true
-    }
-    if (reset) {
-      this.cancelMinimapJump()
-      this.clearMinimapPreview()
-      this.minimapCurrentIndex = null
-      this.minimapAtEnd = false
-      this.minimapVisibleItems = new Set()
-    }
-    const pending = this.state === 'generating' ? this.pendingQuestion : ''
-    this.minimapItems = deriveAssistantMinimapItems(this.history, pending)
-    if (this.root.hidden) {
-      // 停靠时仍清掉旧刻度/预览文本，避免切会话或新消息在隐藏实例里残留旧会话数据
-      this.clearMinimapPreview()
-      this.minimapTrack.replaceChildren()
-      this.minimapMarksKey = ''
-      this.minimapMarkCount = 0
-      this.minimapCurrentIndex = null
-      this.minimapAtEnd = false
-      this.minimapVisibleItems = new Set()
-      this.minimap.hidden = true
-      this.setMinimapZone('none')
-      this.refreshMinimapNav()
-      return
-    }
-    const show = this.minimapItems.length >= ASSISTANT_MINIMAP_MIN_ITEMS
-    this.minimap.hidden = !show
-    if (!show) {
-      this.clearMinimapPreview()
-      this.minimapTrack.replaceChildren()
-      this.minimapMarksKey = ''
-      this.minimapMarkCount = 0
-      this.minimapCurrentIndex = null
-      this.minimapAtEnd = false
-      this.minimapVisibleItems = new Set()
-      this.setMinimapZone('none')
-      this.refreshMinimapNav()
-      return
-    }
-    this.refreshMinimapLayout()
-    this.syncMinimapCurrentIndex()
-    if (this.minimapPreviewIndex !== null) this.showMinimapPreview(this.minimapPreviewIndex)
-  }
-
-  private syncMinimapBounds(): void {
-    const chatRect = this.chatWrap.getBoundingClientRect()
-    const bodyRect = this.body.getBoundingClientRect()
-    const top = Math.max(0, Math.round(bodyRect.top - chatRect.top))
-    const bottom = Math.max(0, Math.round(chatRect.bottom - bodyRect.bottom))
-    const topCss = CSS.px(top).toString()
-    const bottomCss = CSS.px(bottom).toString()
-    if (this.minimap.style.top !== topCss) this.minimap.style.top = topCss
-    if (this.minimap.style.bottom !== bottomCss) this.minimap.style.bottom = bottomCss
-  }
-
-  private setMinimapCssVar(name: string, value: number): void {
-    const css = CSS.px(value).toString()
-    if (this.minimap.style.getPropertyValue(name) !== css) this.minimap.style.setProperty(name, css)
-  }
-
-  /** 左侧沟只决定几何（窄沟整体内缩、热区贴合可用沟宽），不再控制刻度显隐。 */
-  private syncMinimapGeometry(): void {
-    const chatRect = this.chatWrap.getBoundingClientRect()
-    const bodyRect = this.body.getBoundingClientRect()
-    const paddingLeft = Number.parseFloat(getComputedStyle(this.body).paddingLeft) || 0
-    const sideGutter = Math.max(0, bodyRect.left + paddingLeft - chatRect.left)
-    const geometry = resolveAssistantMinimapGeometry(sideGutter)
-    this.minimapPreviewLeft = geometry.previewLeft
-    this.setMinimapCssVar('--ui-minimap-rail-left', geometry.railLeft)
-    this.setMinimapCssVar('--ui-minimap-strip-width', geometry.stripWidth)
-    this.setMinimapCssVar('--ui-minimap-hit-offset-left', geometry.hotOffsetLeft)
-    this.setMinimapCssVar('--ui-minimap-hit-width', geometry.hotWidth)
-    this.setMinimapCssVar('--ui-minimap-nav-left', geometry.navOffsetLeft)
-  }
-
-  private refreshMinimapLayout(): void {
-    if (this.root.hidden || this.minimap.hidden) return
-    const count = this.minimapItems.length
-    if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    this.syncMinimapBounds()
-    this.syncMinimapGeometry()
-    this.setMinimapCssVar('--ui-minimap-rail-natural', resolveAssistantMinimapNaturalHeight(count))
-    const trackHeight = this.minimapTrack.getBoundingClientRect().height
-    if (trackHeight <= 0) {
-      this.refreshMinimapNav()
-      return
-    }
-    const markCount = resolveAssistantMinimapMarkCount(count, trackHeight)
-    this.minimapMarkCount = markCount
-    const key = `${count}:${markCount}`
-    if (key !== this.minimapMarksKey) {
-      this.minimapMarksKey = key
-      const fragment = document.createDocumentFragment()
-      for (const group of groupAssistantMinimapMarks(count, markCount)) {
-        const mark = document.createElement('span')
-        mark.className = 'batch-minimap-mark'
-        mark.dataset.markIndex = String(group.markIndex)
-        mark.style.top = `${group.topPercent}%`
-        fragment.append(mark)
-      }
-      this.minimapTrack.replaceChildren(fragment)
-    }
-    this.applyMinimapEmphasis()
-    this.refreshMinimapNav()
-  }
-
-  private applyMinimapEmphasis(): void {
-    const count = this.minimapItems.length
-    const markCount = this.minimapMarkCount
-    const activeMark = this.minimapPreviewIndex === null || markCount <= 0
-      ? null
-      : resolveAssistantMinimapMarkIndex(this.minimapPreviewIndex, count, markCount)
-    const currentMark = this.minimapCurrentIndex === null || markCount <= 0
-      ? null
-      : resolveAssistantMinimapMarkIndex(this.minimapCurrentIndex, count, markCount)
-    const visibleMarks = new Set<number>()
-    if (markCount > 0) {
-      for (const itemIndex of this.minimapVisibleItems) {
-        visibleMarks.add(resolveAssistantMinimapMarkIndex(itemIndex, count, markCount))
-      }
-    }
-    for (const child of Array.from(this.minimapTrack.children)) {
-      const mark = child as HTMLElement
-      const markIndex = Number(mark.dataset.markIndex)
-      if (markIndex === currentMark) mark.dataset.current = '1'
-      else delete mark.dataset.current
-      if (visibleMarks.has(markIndex)) mark.dataset.inView = '1'
-      else delete mark.dataset.inView
-      if (activeMark === null) {
-        delete mark.dataset.emphasis
-        continue
-      }
-      const distance = Math.abs(markIndex - activeMark)
-      if (distance <= 2) mark.dataset.emphasis = String(distance)
-      else delete mark.dataset.emphasis
-    }
-  }
-
-  private syncMinimapCurrentIndex(): void {
-    if (this.minimapItems.length === 0) {
-      this.minimapVisibleItems = new Set()
-      this.minimapAtEnd = false
-      this.setMinimapCurrentIndex(null)
-      return
-    }
-    const bodyRect = this.body.getBoundingClientRect()
-    const elements = new Map<string, HTMLElement>()
-    for (const el of Array.from(this.body.querySelectorAll<HTMLElement>('.batch-msg-user[data-turn-index]'))) {
-      const key = el.dataset.turnIndex
-      if (key !== undefined && !elements.has(key)) elements.set(key, el)
-    }
-    const itemTops = this.minimapItems.map(item => {
-      const el = elements.get(String(item.turnIndex))
-      return el ? el.getBoundingClientRect().top : bodyRect.bottom + 100000
-    })
-    const visible = new Set<number>()
-    for (let index = 0; index < itemTops.length; index += 1) {
-      const startTop = itemTops[index] ?? bodyRect.bottom + 100000
-      const nextTop = itemTops[index + 1] ?? bodyRect.bottom + 100000
-      // 一轮从用户消息到下一轮用户消息，视区内露出任意一段就算在视区。
-      if (startTop < bodyRect.bottom && nextTop > bodyRect.top) visible.add(index)
-    }
-    this.minimapVisibleItems = visible
-    const atEnd = this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight <= 1
-    this.minimapAtEnd = atEnd
-    this.setMinimapCurrentIndex(resolveAssistantMinimapCurrentIndex({
-      itemTops,
-      viewportCenter: bodyRect.top + this.body.clientHeight / 2,
-      atEnd,
-    }))
-  }
-
-  private setMinimapCurrentIndex(index: number | null): void {
-    const next = index !== null && index >= 0 && index < this.minimapItems.length ? index : null
-    this.minimapCurrentIndex = next
-    this.applyMinimapEmphasis()
-    this.refreshMinimapNav()
-  }
-
-  private refreshMinimapNav(): void {
-    const count = this.minimapItems.length
-    const current = this.minimapCurrentIndex
-    const prevIndex = current === null ? null : current - 1
-    const nextIndex = current === null || this.minimapAtEnd ? null : current + 1
-    const prevDisabled = prevIndex === null || prevIndex < 0 || prevIndex >= count
-    const nextDisabled = nextIndex === null || nextIndex < 0 || nextIndex >= count
-    this.minimapPrev.disabled = prevDisabled
-    this.minimapNext.disabled = nextDisabled
-    this.setMinimapCssVar(
-      '--ui-minimap-hit-extend-top',
-      prevDisabled ? ASSISTANT_MINIMAP_HIT_TOLERANCE : ASSISTANT_MINIMAP_NAV_REACH,
-    )
-    this.setMinimapCssVar(
-      '--ui-minimap-hit-extend-bottom',
-      nextDisabled ? ASSISTANT_MINIMAP_HIT_TOLERANCE : ASSISTANT_MINIMAP_NAV_REACH,
-    )
-    const zone = this.minimap.dataset.zone
-    if ((prevDisabled && zone === 'prev') || (nextDisabled && zone === 'next')) {
-      this.setMinimapZone('none')
-    }
-  }
-
-  private stepMinimap(direction: -1 | 1): void {
-    const count = this.minimapItems.length
-    if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    const current = this.minimapCurrentIndex
-    if (current === null) return
-    if (direction > 0 && this.minimapAtEnd) return
-    const next = current + direction
-    if (next < 0 || next >= count) return
-    this.jumpToMinimapIndex(next)
-  }
-
-  private showMinimapPreview(index: number): void {
-    const item = this.minimapItems[index]
-    if (!item || this.minimap.hidden) {
-      this.clearMinimapPreview()
-      return
-    }
-    this.minimapPreviewIndex = index
-    const title = item.userText || t('ui.ai.minimap.userMessage')
-    this.minimapPreviewQuestion.textContent = title
-    this.minimapPreviewAnswer.textContent = item.assistantText ?? ''
-    this.minimapPreviewAnswer.hidden = !item.assistantText
-    this.minimapPreview.hidden = false
-    this.minimapRail.setAttribute('aria-label', t('ui.ai.minimap.jumpTo', {
-      text: truncateAssistantPlainText(title, 60),
-    }))
-    const trackRect = this.minimapTrack.getBoundingClientRect()
-    const chatRect = this.chatWrap.getBoundingClientRect()
-    const bodyRect = this.body.getBoundingClientRect()
-    const left = this.minimapPreviewLeft
-    const maxWidth = resolveAssistantMinimapPreviewMaxWidth(chatRect.width, left)
-    this.minimapPreview.style.left = CSS.px(Math.round(left)).toString()
-    this.minimapPreview.style.maxWidth = CSS.px(Math.round(maxWidth)).toString()
-    const boundsTop = Math.max(bodyRect.top, 0)
-    const boundsBottom = Math.min(bodyRect.bottom, window.innerHeight)
-    const maxHeight = Math.max(0, boundsBottom - boundsTop - ASSISTANT_MINIMAP_PREVIEW_INSET * 2)
-    this.minimapPreview.style.maxHeight = CSS.px(Math.round(maxHeight)).toString()
-    const anchorY = trackRect.top
-      + (resolveAssistantMinimapTopPercent(index, this.minimapItems.length) / 100) * trackRect.height
-    const previewHeight = this.minimapPreview.offsetHeight
-    const top = resolveAssistantMinimapPreviewTop({
-      anchorY,
-      previewHeight,
-      boundsTop,
-      boundsBottom,
-    })
-    this.minimapPreview.style.top = CSS.px(Math.round(top - chatRect.top)).toString()
-    this.applyMinimapEmphasis()
-  }
-
-  private clearMinimapPreview(): void {
-    this.minimapPreviewIndex = null
-    if (!this.minimapPreview.hidden) this.minimapPreview.hidden = true
-    this.minimapPreviewQuestion.textContent = ''
-    this.minimapPreviewAnswer.textContent = ''
-    this.minimapPreviewAnswer.hidden = true
-    if (this.minimapRail.getAttribute('aria-label') !== t('ui.ai.minimap.label')) {
-      this.minimapRail.setAttribute('aria-label', t('ui.ai.minimap.label'))
-    }
-    this.applyMinimapEmphasis()
-  }
-
-  private minimapIndexFromClientY(clientY: number): number | null {
-    const rect = this.minimapTrack.getBoundingClientRect()
-    return resolveAssistantMinimapIndexFromPointer({
-      itemCount: this.minimapItems.length,
-      railTop: rect.top,
-      railHeight: rect.height,
-      pointerY: clientY,
-    })
-  }
-
-  private jumpToMinimapIndex(index: number, options: { instant?: boolean } = {}): void {
-    const item = this.minimapItems[index]
-    if (!item) return
-    const target = this.body.querySelector<HTMLElement>(`.batch-msg-user[data-turn-index="${item.turnIndex}"]`)
-    if (!target) return
-    const bodyRect = this.body.getBoundingClientRect()
-    const targetRect = target.getBoundingClientRect()
-    const top = resolveAssistantMinimapScrollTop({
-      elementTop: targetRect.top - bodyRect.top + this.body.scrollTop,
-      elementHeight: targetRect.height,
-      viewportHeight: this.body.clientHeight,
-      scrollHeight: this.body.scrollHeight,
-    })
-    this.body.scrollTo({
-      top,
-      behavior: options.instant || this.prefersReducedMotion() ? 'auto' : 'smooth',
-    })
-    this.setMinimapCurrentIndex(index)
-    this.highlightMinimapJump(target)
-  }
-
-  private highlightMinimapJump(target: HTMLElement): void {
-    this.cancelMinimapJump()
-    this.minimapJumpTarget = target
-    target.dataset.jumped = '1'
-    this.minimapJumpTimer = window.setTimeout(() => {
-      this.minimapJumpTimer = null
-      const current = this.minimapJumpTarget
-      this.minimapJumpTarget = null
-      if (current?.isConnected && current.dataset.jumped === '1') delete current.dataset.jumped
-    }, 1500)
-  }
-
-  private cancelMinimapJump(): void {
-    if (this.minimapJumpTimer !== null) {
-      window.clearTimeout(this.minimapJumpTimer)
-      this.minimapJumpTimer = null
-    }
-    const current = this.minimapJumpTarget
-    this.minimapJumpTarget = null
-    if (current?.isConnected && current.dataset.jumped === '1') delete current.dataset.jumped
-  }
-
-  private scheduleMinimapLayoutRefresh(): void {
-    if (this.root.hidden || this.minimap.hidden || this.minimapLayoutRaf !== null) return
-    const run = () => {
-      this.minimapLayoutRaf = null
-      if (this.root.hidden || this.minimap.hidden) return
-      this.refreshMinimapLayout()
-      this.syncMinimapCurrentIndex()
-      if (this.minimapPreviewIndex !== null) this.showMinimapPreview(this.minimapPreviewIndex)
-    }
-    if (typeof requestAnimationFrame === 'function') this.minimapLayoutRaf = requestAnimationFrame(run)
-    else run()
-  }
-
-  private minimapZoneFromClientY(clientY: number): 'track' | 'prev' | 'next' | 'none' {
-    const rect = this.minimapTrack.getBoundingClientRect()
-    if (rect.height <= 0) return 'none'
-    if (clientY >= rect.top - ASSISTANT_MINIMAP_HIT_TOLERANCE && clientY <= rect.bottom + ASSISTANT_MINIMAP_HIT_TOLERANCE) {
-      return 'track'
-    }
-    if (clientY < rect.top - ASSISTANT_MINIMAP_HIT_TOLERANCE) {
-      return this.minimapPrev.disabled ? 'none' : 'prev'
-    }
-    return this.minimapNext.disabled ? 'none' : 'next'
-  }
-
-  private setMinimapZone(zone: 'track' | 'prev' | 'next' | 'none'): void {
-    if (this.minimap.dataset.zone !== zone) this.minimap.dataset.zone = zone
-  }
-
-  private updateMinimapHover(clientY: number): void {
-    const zone = this.minimapZoneFromClientY(clientY)
-    this.setMinimapZone(zone)
-    if (zone === 'track') {
-      const index = this.minimapIndexFromClientY(clientY)
-      if (index === null) this.clearMinimapPreview()
-      else this.showMinimapPreview(index)
-    } else if (this.minimapPreviewIndex !== null) {
-      this.clearMinimapPreview()
-    }
-  }
-
-  private readonly onMinimapPointerDown = (event: PointerEvent): void => {
-    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    if (event.button !== 0) return
-    const zone = this.minimapZoneFromClientY(event.clientY)
-    if (zone !== 'track') {
-      event.preventDefault()
-      return
-    }
-    event.preventDefault()
-    this.setMinimapZone('track')
-    this.minimapPointerId = event.pointerId
-    this.minimapPointerStartY = event.clientY
-    this.minimapDragging = false
-    try {
-      this.minimapRail.setPointerCapture(event.pointerId)
-    } catch {
-      // 老环境不支持指针捕获时仍可点击，拖动仅在轨道内生效
-    }
-    const index = this.minimapIndexFromClientY(event.clientY)
-    if (index !== null) this.showMinimapPreview(index)
-  }
-
-  private readonly onMinimapPointerMove = (event: PointerEvent): void => {
-    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    if (this.minimapPointerId === event.pointerId) {
-      if (!this.minimapDragging && Math.abs(event.clientY - this.minimapPointerStartY) >= 2) {
-        this.minimapDragging = true
-      }
-      if (this.minimapDragging) {
-        this.setMinimapZone('track')
-        const index = this.minimapIndexFromClientY(event.clientY)
-        if (index === null) return
-        this.showMinimapPreview(index)
-        this.jumpToMinimapIndex(index, { instant: true })
-      }
-      return
-    }
-    if (event.buttons !== 0) return
-    this.updateMinimapHover(event.clientY)
-  }
-
-  private readonly onMinimapPointerUp = (event: PointerEvent): void => {
-    if (this.minimapPointerId !== event.pointerId) return
-    const dragging = this.minimapDragging
-    this.minimapPointerId = null
-    this.minimapDragging = false
-    try {
-      if (this.minimapRail.hasPointerCapture(event.pointerId)) {
-        this.minimapRail.releasePointerCapture(event.pointerId)
-      }
-    } catch {
-      // 指针捕获可能已由浏览器释放
-    }
-    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    const index = this.minimapIndexFromClientY(event.clientY)
-    if (index === null) return
-    this.showMinimapPreview(index)
-    this.jumpToMinimapIndex(index, { instant: dragging })
-    if (this.minimapZoneFromClientY(event.clientY) !== 'track') {
-      this.setMinimapZone('none')
-      this.clearMinimapPreview()
-    } else {
-      this.setMinimapZone('track')
-    }
-  }
-
-  private readonly onMinimapPointerCancel = (event: PointerEvent): void => {
-    if (this.minimapPointerId !== event.pointerId) return
-    this.minimapPointerId = null
-    this.minimapDragging = false
-    try {
-      if (this.minimapRail.hasPointerCapture(event.pointerId)) {
-        this.minimapRail.releasePointerCapture(event.pointerId)
-      }
-    } catch {
-      // 指针捕获可能已由浏览器释放
-    }
-    this.setMinimapZone('none')
-    this.clearMinimapPreview()
-  }
-
-  private readonly onMinimapPointerLeave = (): void => {
-    if (this.minimapPointerId !== null) return
-    this.setMinimapZone('none')
-    if (this.minimapPreviewIndex !== null) this.clearMinimapPreview()
-  }
-
-  private readonly onMinimapMouseDown = (event: MouseEvent): void => {
-    event.preventDefault()
-  }
-
-  private readonly onMinimapClick = (event: MouseEvent): void => {
-    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    // 指针点击由 pointerup 处理，保证点击、拖动与悬停预览使用同一轨道解析；这里只接键盘/辅助技术触发的 click。
-    if (event.detail !== 0) return
-    const index = this.minimapPreviewIndex ?? this.minimapCurrentIndex ?? 0
-    this.jumpToMinimapIndex(index)
-  }
-
-  private readonly onMinimapFocus = (): void => {
-    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    if (this.minimapPreviewIndex === null) this.showMinimapPreview(this.minimapCurrentIndex ?? 0)
-  }
-
-  private readonly onMinimapBlur = (): void => {
-    if (this.minimapPreviewIndex !== null) this.clearMinimapPreview()
-  }
-
-  private readonly onMinimapKeyDown = (event: KeyboardEvent): void => {
-    const count = this.minimapItems.length
-    if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    if (event.key === 'Escape') {
-      if (this.minimapPreviewIndex === null) return
-      event.preventDefault()
-      event.stopPropagation()
-      this.clearMinimapPreview()
-      return
-    }
-    let next: number | null = null
-    if (event.key === 'ArrowDown') {
-      next = stepAssistantMinimapIndex(this.minimapPreviewIndex ?? this.minimapCurrentIndex, 1, count)
-    } else if (event.key === 'ArrowUp') {
-      next = stepAssistantMinimapIndex(this.minimapPreviewIndex ?? this.minimapCurrentIndex, -1, count)
-    } else if (event.key === 'Home') {
-      next = 0
-    } else if (event.key === 'End') {
-      next = count - 1
-    }
-    if (next === null) return
-    event.preventDefault()
-    event.stopPropagation()
-    this.showMinimapPreview(next)
-  }
-
-  private readonly onMinimapWheel = (event: WheelEvent): void => {
-    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    forwardAssistantMinimapWheel(event, this.body)
   }
 
   private readonly onChatScroll = (): void => {
     this.hideSourcePreview()
     this.syncScrollEndButton()
-  }
-
-  private readonly onMinimapScroll = (): void => {
-    if (this.root.hidden || this.minimap.hidden || this.minimapRaf !== null) return
-    const run = () => {
-      this.minimapRaf = null
-      if (this.root.hidden || this.minimap.hidden) return
-      this.syncMinimapCurrentIndex()
-    }
-    if (typeof requestAnimationFrame === 'function') this.minimapRaf = requestAnimationFrame(run)
-    else run()
   }
 
   private resetQueueView(): void {
@@ -2286,7 +1708,7 @@ export class BatchCard {
     this.readingPositions.clear()
     this.renderedSessionId = null
     this.lastHistoryCount = 0
-    this.resetMinimap()
+    this.minimapView.reset()
     this.root.dataset.state = 'empty'
     this.footer.hidden = true
     this.footer.replaceChildren()
@@ -2347,8 +1769,8 @@ export class BatchCard {
     if (!this.root.hidden) {
       this.syncSubagentLayout()
       this.refreshSubagentPanel()
-      this.refreshMinimap()
-      this.scheduleMinimapLayoutRefresh()
+      this.minimapView.refresh()
+      this.minimapView.scheduleLayout()
       this.syncScrollEndButton()
     }
   }
@@ -3786,7 +3208,7 @@ export class BatchCard {
 
   private scrollToEnd(): void {
     const top = Math.max(0, this.body.scrollHeight - this.body.clientHeight)
-    const reduced = this.prefersReducedMotion()
+    const reduced = prefersReducedMotion()
     this.body.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' })
     if (reduced) this.syncScrollEndButton()
   }
@@ -3796,7 +3218,7 @@ export class BatchCard {
     if (this.scrollEndShown === show) return
     this.scrollEndShown = show
     this.scrollEnd.hidden = !show
-    this.scheduleMinimapLayoutRefresh()
+    this.minimapView.scheduleLayout()
   }
 
   private workOpenKey(index: number): string {
@@ -4367,7 +3789,7 @@ export class BatchCard {
     const target = startEl?.closest<HTMLElement>('.batch-msg-answer') ?? startEl
     target?.scrollIntoView({
       block: 'center',
-      behavior: this.prefersReducedMotion() ? 'auto' : 'smooth',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     })
     if (target) target.dataset.quoteSource = '1'
     const registry = (globalThis as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights
@@ -4588,14 +4010,17 @@ export class BatchCard {
     }
     const leftovers = snapshots.filter(item => !usedAttachments.has(item.id))
     const missingMentions = (turn.mentions ?? []).filter(item => item.id !== '' && !usedMentions.has(item.id))
+    const reusable = snapshots.length === 0 && (turn.mentions ?? []).length === 0
+    bubble.append(content)
+    this.foldLongQuestion(bubble, content, turn.question)
     if (!leftovers.length && !missingMentions.length) {
-      bubble.append(content, this.messageActions(copyText, {
+      bubble.append(this.messageActions(copyText, {
         from: 'user',
+        ...(reusable ? { reuseText: turn.question } : {}),
         ...(turn.askedAt !== undefined ? { time: turn.askedAt } : {}),
       }))
       return bubble
     }
-    bubble.append(content)
     if (leftovers.length) {
       const row = el('div', '', 'batch-msg-user-attachments')
       for (const snapshot of leftovers) row.append(this.renderMessageAttachment(snapshot))
@@ -4648,20 +4073,28 @@ export class BatchCard {
     return chip
   }
 
-  private copyMessage(btn: HTMLButtonElement, text: string): void {
-    const writing = navigator.clipboard?.writeText(text)
-    if (!writing) return
-    void writing.then(() => {
-      btn.dataset.copied = '1'
-      btn.setAttribute('aria-label', t('ui.ai.assistant.copied'))
-      btn.dataset.tip = t('ui.ai.assistant.copied')
-      window.setTimeout(() => {
-        if (!btn.isConnected) return
-        delete btn.dataset.copied
-        btn.setAttribute('aria-label', t('ui.ai.assistant.copy'))
-        btn.dataset.tip = t('ui.ai.assistant.copy')
-      }, 1200)
-    }).catch(() => {})
+  /** 把问过的话放回输入框改一改再问；已有草稿接在后面，不覆盖用户正写着的字 */
+  private reuseQuestion(text: string): void {
+    if (this.quoteActionsLocked()) return
+    const draft = this.question.value.replace(/\s+$/, '')
+    const value = draft === '' ? text : `${draft}\n\n${text}`
+    this.replaceQuestionText(value, value.length)
+  }
+
+  /** 贴进来的长文先收成几行：回看对话时翻的是问题，不是整篇材料 */
+  private foldLongQuestion(bubble: HTMLElement, content: HTMLElement, text: string): void {
+    if (text.length < LONG_QUESTION_CHARS && text.split('\n').length <= LONG_QUESTION_LINES) return
+    content.dataset.folded = '1'
+    const toggle = el('button', t('ui.ai.assistant.showAll'), 'batch-user-fold')
+    toggle.type = 'button'
+    toggle.setAttribute('aria-expanded', 'false')
+    toggle.addEventListener('click', () => {
+      const folded = content.dataset.folded === '1'
+      content.dataset.folded = folded ? '0' : '1'
+      toggle.setAttribute('aria-expanded', String(folded))
+      toggle.textContent = t(folded ? 'ui.ai.assistant.showLess' : 'ui.ai.assistant.showAll')
+    })
+    bubble.append(toggle)
   }
 
   private applyMessageActionState(btn: HTMLButtonElement): void {
@@ -4697,15 +4130,35 @@ export class BatchCard {
   private messageActions(text: string, options: {
     from: 'user' | 'assistant'
     answerText?: string
+    /** 可以原样再问一遍的问题文本（带附件/提及的轮次不给：材料不会跟着回来） */
+    reuseText?: string
     time?: number
     speed?: AiOutputSpeed
   }): HTMLElement {
     const assistant = options.from === 'assistant'
     const actions = el('div', '', assistant ? 'batch-msg-actions batch-msg-actions-assistant' : 'batch-msg-actions batch-msg-actions-user')
-    const copy = iconButton('copy', t('ui.ai.assistant.copy'), () => this.copyMessage(copy, text), 'batch-icon-btn batch-msg-action')
+    const copy = iconButton('copy', t('ui.ai.assistant.copy'), () => copyWithFeedback(copy, text), 'batch-icon-btn batch-msg-action')
     copy.dataset.msgAction = 'copy'
     actions.append(copy)
+    const reuse = options.reuseText?.trim() ?? ''
+    if (!assistant && reuse !== '') {
+      const edit = iconButton('pencil', t('ui.ai.assistant.reuseQuestion'), () => this.reuseQuestion(reuse), 'batch-icon-btn batch-msg-action')
+      edit.dataset.msgAction = 'reuse'
+      edit.dataset.msgLockable = '1'
+      edit.dataset.actionLabel = t('ui.ai.assistant.reuseQuestion')
+      edit.dataset.actionTip = t('ui.ai.assistant.reuseQuestion')
+      actions.append(edit)
+      this.applyMessageActionState(edit)
+    }
     const answer = options.answerText ?? text
+    const insert = this.controls?.insertIntoNote
+    if (assistant && answer.trim() !== '' && insert) {
+      const add = iconButton('file-plus', t('ui.ai.assistant.insertIntoNote'), () => {
+        insert(answer)
+      }, 'batch-icon-btn batch-msg-action')
+      add.dataset.msgAction = 'insert'
+      actions.append(add)
+    }
     if (assistant && answer.trim() !== '') {
       const quote = iconButton('quote', t('ui.ai.assistant.quoteResponse'), () => this.quoteAssistantResponse(answer), 'batch-icon-btn batch-msg-action')
       quote.dataset.msgAction = 'quote'
@@ -4736,13 +4189,13 @@ export class BatchCard {
     if (pending) row.classList.add('batch-msg-pending')
     const quoteBlocks = this.renderUserQuoteBlocks(quotes)
     if (quoteBlocks) row.append(quoteBlocks)
-    row.append(
-      el('div', text, 'batch-user-bubble batch-msg-user-content'),
-      this.messageActions(assistantQuotedMessageText(text, quotes), {
-        from: 'user',
-        ...(askedAt !== undefined ? { time: askedAt } : {}),
-      }),
-    )
+    const content = el('div', text, 'batch-user-bubble batch-msg-user-content')
+    row.append(content)
+    this.foldLongQuestion(row, content, text)
+    row.append(this.messageActions(assistantQuotedMessageText(text, quotes), {
+      from: 'user',
+      ...(askedAt !== undefined ? { time: askedAt } : {}),
+    }))
     return row
   }
 
@@ -5008,6 +4461,10 @@ export class BatchCard {
 
   private renderEmpty(materials: readonly AssistantMaterialChip[]): void {
     const empty = el('div', '', 'batch-empty')
+    const mark = el('span', '', 'batch-welcome-mark')
+    mark.setAttribute('aria-hidden', 'true')
+    renderIcon(mark, 'lucide:sparkles', 'sparkles', 'md')
+    empty.append(mark)
     const title = document.createElement('h1')
     title.className = 'batch-empty-title'
     title.textContent = t('ui.ai.assistant.emptyTitle')
@@ -5023,13 +4480,17 @@ export class BatchCard {
     }
     empty.append(el('p', t('ui.ai.assistant.emptyHint'), 'batch-empty-hint'))
     const suggestions = el('div', '', 'batch-suggestions')
-    for (const text of [
-      t('ui.ai.assistant.example1'),
-      t('ui.ai.assistant.example2'),
-      t('ui.ai.assistant.example3'),
-    ]) {
-      const item = el('button', text, 'batch-suggestion')
+    const examples: readonly [IconName, string][] = [
+      ['text-search', t('ui.ai.assistant.example1')],
+      ['lightbulb', t('ui.ai.assistant.example2')],
+      ['list-tree', t('ui.ai.assistant.example3')],
+    ]
+    for (const [icon, text] of examples) {
+      const item = el('button', '', 'batch-suggestion')
       item.type = 'button'
+      const ico = el('span', '', 'batch-suggestion-ico')
+      renderIcon(ico, `lucide:${icon}`, icon, 'sm')
+      item.append(ico, el('span', text, 'batch-suggestion-text'))
       item.onclick = () => {
         this.question.value = text
         this.question.dispatchEvent(new Event('input'))
@@ -5038,7 +4499,32 @@ export class BatchCard {
       suggestions.append(item)
     }
     empty.append(suggestions)
+    const recent = this.renderRecentSessions()
+    if (recent) empty.append(recent)
     this.body.append(empty)
+  }
+
+  /** 空对话里顺手回到最近聊过的几个；左栏常驻时它们就在旁边，样式里收起这一份 */
+  private renderRecentSessions(): HTMLElement | null {
+    const items = (this.controls?.sessions().items ?? []).filter(item => !item.active && item.preview !== '').slice(0, 3)
+    if (items.length === 0) return null
+    const now = Date.now()
+    const box = el('div', '', 'batch-empty-recent')
+    box.append(el('span', t('ui.ai.assistant.recentTitle'), 'batch-empty-recent-title'))
+    for (const item of items) {
+      const row = el('button', '', 'batch-empty-recent-item')
+      row.type = 'button'
+      const ico = el('span', '', 'batch-suggestion-ico')
+      renderIcon(ico, 'lucide:message-square', 'message-square', 'sm')
+      row.append(
+        ico,
+        el('span', item.title, 'batch-empty-recent-name ui-ellipsis'),
+        el('span', this.formatSessionStamp(item, 'favorite', now), 'batch-session-created'),
+      )
+      row.onclick = () => this.controls?.selectSession(item.id)
+      box.append(row)
+    }
+    return box
   }
 
   private renderInputBody(materials: readonly AssistantMaterialChip[] = []): void {
@@ -5182,17 +4668,7 @@ export class BatchCard {
     this.questionAnswerStates.clear()
     this.questionPanelView = undefined
     this.workOpen.clear()
-    this.cancelMinimapJump()
-    this.minimapResizeObserver?.disconnect()
-    this.minimapResizeObserver = null
-    if (this.minimapRaf !== null) {
-      cancelAnimationFrame(this.minimapRaf)
-      this.minimapRaf = null
-    }
-    if (this.minimapLayoutRaf !== null) {
-      cancelAnimationFrame(this.minimapLayoutRaf)
-      this.minimapLayoutRaf = null
-    }
+    this.minimapView.destroy()
     this.closeModelMenu()
     this.closeTitleMenu(false)
     this.cancelHeaderTitleRename()
@@ -5384,7 +4860,7 @@ export class BatchCard {
     }
     if (this.history.length) this.restoreReadingPosition()
     else this.body.scrollTop = 0
-    this.refreshMinimap({ reset: sessionChange !== null })
+    this.minimapView.refresh({ reset: sessionChange !== null })
     this.syncScrollEndButton()
   }
 
@@ -5415,7 +4891,7 @@ export class BatchCard {
     this.refreshSubagentPanel()
     if (switching) this.restoreReadingPosition()
     else this.scrollBottom()
-    this.refreshMinimap()
+    this.minimapView.refresh()
     this.syncScrollEndButton()
   }
 
@@ -5518,7 +4994,7 @@ export class BatchCard {
     }
     content.append(details)
     update()
-    this.refreshMinimap({ reset: true })
+    this.minimapView.refresh({ reset: true })
     this.refreshControls()
     if (this.history.length) content.scrollIntoView({ block: 'start' })
     if (this.root.contains(document.activeElement) || document.activeElement === document.body) details.querySelector('summary')?.focus()
@@ -5586,7 +5062,7 @@ export class BatchCard {
     const discardBtn = button(t('ui.ai.proposal.discard'), discard)
     discardBtn.dataset.proposalDiscard = ''
     this.footer.replaceChildren(applyBtn, discardBtn)
-    this.refreshMinimap({ reset: true })
+    this.minimapView.refresh({ reset: true })
     this.refreshControls()
     if (this.history.length > 0) content.scrollIntoView({ block: 'start' })
     if (this.root.contains(document.activeElement) || document.activeElement === document.body) {
@@ -5611,7 +5087,7 @@ export class BatchCard {
     this.body.replaceChildren()
     this.renderMessages()
     this.setStatus(t('ui.ai.batch.submitting'))
-    this.refreshMinimap()
+    this.minimapView.refresh()
     this.refreshControls()
     this.syncScrollEndButton()
   }
@@ -5637,7 +5113,7 @@ export class BatchCard {
     this.renderMessages()
     this.setStatus(message)
     if (undo) this.body.append(el('small', t('ui.ai.batch.undoHint')))
-    this.refreshMinimap({ reset: true })
+    this.minimapView.refresh({ reset: true })
     this.refreshControls()
     if (document.activeElement === document.body) actions[0]?.focus()
     this.syncScrollEndButton()

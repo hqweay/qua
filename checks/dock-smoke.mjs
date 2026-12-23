@@ -2870,8 +2870,8 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
     assert(op.head === 1 && op.close > 0, `${c.id}：悬停这张卡应显形按钮，关闭不可见时不得是单颗透明：${JSON.stringify(op)}`)
   }
 
-  // 静置头的文字只报「正文看不出的上下文」：自明卡（quiet）闭嘴只剩把手标，
-  // 窗口卡的块路径留守——判据看 opacity，不看有没有字
+  // 工具段没有卡框，段名就是分段本身 ⇒ 静置常写；窗口卡正文第一行就是它的名字 ⇒ 静置不写第二遍。
+  // 判据看 opacity，不看有没有字；把手标两边都随 hover 才显
   const rest = await page.evaluate(() => {
     const read = (card) => ({
       title: Number(getComputedStyle(card.querySelector(':scope > .dock-card-head > .dock-card-title')).opacity),
@@ -2884,10 +2884,10 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
       ?? document.querySelector('#dock-right-stack > .dock-card[data-window="1"]')
     return { quiet: quietCard ? read(quietCard) : null, win: windowCard ? read(windowCard) : null }
   })
-  assert(rest.quiet && rest.quiet.title === 0 && rest.quiet.grip === 0,
-    `自明卡静置应只剩卡身、标题与把手都收起（「日历」不压着月份导航再报一遍名字）：${JSON.stringify(rest.quiet)}`)
-  assert(rest.win && rest.win.title > 0 && rest.win.grip === 0,
-    `窗口卡的路径是正文看不出的上下文，静置留守标题、把手标随 hover 显：${JSON.stringify(rest.win)}`)
+  assert(rest.quiet && rest.quiet.title === 1 && rest.quiet.grip === 0,
+    `工具段静置应写段名、把手收起：${JSON.stringify(rest.quiet)}`)
+  assert(rest.win && rest.win.title === 0 && rest.win.grip === 0,
+    `窗口卡静置不重复正文第一行的名字，把手标随 hover 显：${JSON.stringify(rest.win)}`)
 
   const columns = { left: { close: new Set(), solo: new Set() }, right: { close: new Set(), solo: new Set() } }
   for (const c of m) {

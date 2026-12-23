@@ -25,7 +25,7 @@ import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import {
   isMirrorCollapseShortcut,
-  isMirrorDeleteBlockShortcut,
+  isMirrorHostRowShortcut,
   isMirrorGlobalShortcut,
 } from './mirror-boundary-keys.ts'
 import {
@@ -243,9 +243,9 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       !composing &&
       !tagTyping &&
       !deps.keysBlocked?.() &&
-      isMirrorDeleteBlockShortcut(e, deps.getEditor()?.ctxKeys(), IS_MAC)
+      isMirrorHostRowShortcut(e, deps.getEditor()?.ctxKeys(), IS_MAC)
     ) {
-      // 删除块命令（含自定义键）走全局派发：尾格不拦这一键
+      // 作用在宿主行上的命令（含自定义键）走全局派发：尾格不拦这一键
       return
     }
     if (e.isComposing || composing) {

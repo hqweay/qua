@@ -30,7 +30,7 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   assert.match(tabs, /const label = t\('ui\.dock\.addPanel'\)/, '`+` 的提示是添加面板')
 
   assert.match(slots, /\.dock-tab \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '页签是圆角胶囊')
-  assert.match(slots, /\.dock-tab\[data-active='1'\] \{[\s\S]*?background: var\(--ui-accent-soft\);[^}]*color: var\(--ui-accent\);/, '激活态实底强调色')
+  assert.match(slots, /\.dock-tab\[data-active='1'\] \{[\s\S]*?background: var\(--ui-bg-current\);[^}]*color: var\(--ui-text\);/, '当前页签走「你在这里」的中性底，强调色不拿来标位置')
   assert.match(slots, /\.dock-tab:hover \{[\s\S]*?background: var\(--ui-bg-hover\);/, '悬停轻反馈')
   assert.match(slots, /\.dock-tab-icon \{[\s\S]*?width: var\(--ui-icon-md\);[\s\S]*?height: var\(--ui-icon-md\);/, '前置图标槽＝图标本档（md 方槽，与菜单行同层级）')
   assert.doesNotMatch(slots, /\.dock-tab-close|\.dock-tab-lead|data-closable/, '不再有悬停切换关闭 × 的节点与规则')

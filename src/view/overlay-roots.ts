@@ -12,6 +12,8 @@ const roots = new Set<HTMLElement>()
 const listeners = new Set<() => void>()
 
 export function registerOverlayRoot(el: HTMLElement): void {
+  // 没人问「谁在最上层」时，只靠查询时清理会让关掉的浮层整棵留在内存里：新浮层登记时顺手清一遍
+  for (const old of [...roots]) if (!old.isConnected) roots.delete(old)
   roots.add(el)
   for (const fn of [...listeners]) fn()
 }

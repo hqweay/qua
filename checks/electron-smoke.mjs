@@ -2971,7 +2971,7 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
       const trail = document.getElementById('crumbs-trail')
       const pins = document.getElementById('topbar-pins')
       const topBtn = document.getElementById('dock-right-collapse')
-      const iconLg = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-icon-lg')) || 0
+      const iconMd = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-icon-md')) || 0
       const centerBtns = [...document.querySelectorAll('#center-head .topbar-btn, #center-head .center-filter')]
         .filter((el) => el.getClientRects().length > 0)
         .map((el) => phys(el))
@@ -2991,7 +2991,7 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
         filter: filter && !filter.hidden ? phys(filter) : null,
         toggle: toggle && !toggle.hidden ? phys(toggle) : null,
         topBtn: phys(topBtn),
-        iconLg,
+        iconMd,
         centerBtns,
         centerIcons,
         hasToggle: Boolean(toggle && !toggle.hidden),
@@ -3025,8 +3025,8 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
       }
     }
     const centerIconMax = Math.max(...s.centerIcons.map((r) => Math.max(r.w, r.h)))
-    if (s.centerIcons.length > 0 && Math.abs(centerIconMax - s.iconLg) > 0.6) {
-      bad.push(`第二行图标最大=${centerIconMax.toFixed(2)}DIP，应保持 --ui-icon-lg=${s.iconLg}DIP 不随缩放变化`)
+    if (s.centerIcons.length > 0 && Math.abs(centerIconMax - s.iconMd) > 0.6) {
+      bad.push(`第二行图标最大=${centerIconMax.toFixed(2)}DIP，应保持 --ui-icon-md=${s.iconMd}DIP 不随缩放变化`)
     }
     const rightEdges = [s.toggle, s.filter].filter(Boolean)
     if (rightEdges.length > 0 && s.head) {
@@ -3041,7 +3041,7 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
     }
     assert(bad.length === 0, `${label} 后第二行抬头应保持固定图标档与按钮上限且不挡面包屑：${bad.join('；')}；实测 ${JSON.stringify(s)}`)
     results.push(
-      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${centerIconMax.toFixed(1)}DIP(--ui-icon-lg=${s.iconLg})/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
+      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${centerIconMax.toFixed(1)}DIP(--ui-icon-md=${s.iconMd})/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
     )
   }
   await app.close()

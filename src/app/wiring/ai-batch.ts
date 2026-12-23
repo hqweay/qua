@@ -238,6 +238,10 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   loadSkillBody?: (skill: AgentSkill) => Promise<SkillBodyResult | null | undefined> | SkillBodyResult | null | undefined
   sessions: () => AssistantSessionsState
   saveSessions: (state: AssistantSessionsState) => void
+  /** 宽页签左侧会话栏的常驻开关（设备态） */
+  sessionRail: { get: () => boolean; set: (open: boolean) => void }
+  /** 把 Markdown 作为块插到当前笔记的光标处（一笔撤销）；落点与只读判定都归编辑器 */
+  insertIntoNote: (markdown: string) => boolean
   confirm: (options: AssistantConfirmOptions) => void
   ask: (
     target: AiTarget,
@@ -4709,6 +4713,9 @@ export function batchEntry(d: Deps): AssistantEntry {
     queueItemNow: sessionItemId => activeRuntime()?.queueItemNow(sessionItemId) === true,
     resumeQueue: () => activeRuntime()?.resumeQueue(),
     askInSideChat: text => askInSideChat(text),
+    sessionRail: () => d.sessionRail.get(),
+    setSessionRail: open => d.sessionRail.set(open),
+    insertIntoNote: markdown => d.insertIntoNote(markdown),
     sessions: () => sessionList(),
     selectSession: sessionId => selectSession(sessionId),
     renameSession: (sessionId, title) => renameSession(sessionId, title),

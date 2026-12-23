@@ -127,6 +127,11 @@ export const BINDINGS: Binding[] = [
   { command: 'core.tab/prev', kind: 'keymap', key: 'ctrl+shift+tab', when: '', layer: 'core' },
   { command: 'core.tab/prev', kind: 'keymap', key: 'mod+shift+tab', when: '', layer: 'core' },
   { command: 'core.tab/close', kind: 'keymap', key: 'mod+w', when: '', layer: 'core' },
+  // 分屏：⌘\ 向右、⌘⇧\ 向下（与代码编辑器同一组键）；F6 在各屏之间走
+  { command: 'core.split/right', kind: 'keymap', key: 'mod+\\', when: '', layer: 'core' },
+  { command: 'core.split/down', kind: 'keymap', key: 'mod+shift+\\', when: '', layer: 'core' },
+  { command: 'core.split/focus-next', kind: 'keymap', key: 'f6', when: '', layer: 'core' },
+  { command: 'core.tab/reopen-closed', kind: 'keymap', key: 'mod+shift+t', when: '', layer: 'core' },
   // `when` 为空 ⇒ 总是可用：命令面板是键盘可达性的兜底。`⌘P` 是命令面板的行业默认键位。
   { command: 'core.command-palette/show', kind: 'keymap', key: 'mod+p', when: '', layer: 'core' },
   // 全文检索：`⌘K`（同为行业默认）；菜单没有原生 Find／Print role，不会抢。

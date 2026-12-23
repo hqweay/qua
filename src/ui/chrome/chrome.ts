@@ -70,6 +70,11 @@ export interface Chrome {
   centerTabAddEl: HTMLButtonElement
   /** 「全部页签」集合入口：多于一屏才露出，点开由装配层用 Layers 列出 */
   centerTabListEl: HTMLButtonElement
+  /** 垂直页签栏（横排时隐藏） */
+  tabRailEl: HTMLElement
+  /** 分屏舞台与常驻的主面板 */
+  centerStageEl: HTMLElement
+  centerMainEl: HTMLElement
   /**
    * **这一屏的筛选漏斗**（中心列抬头右端，跟着页签走）。
    *
@@ -130,6 +135,9 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   const centerTabsEl = must('center-tabs')
   const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
   const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
+  const tabRailEl = must('tab-rail')
+  const centerStageEl = must('center-stage')
+  const centerMainEl = must('center-main')
   const centerFilterEl = must<HTMLButtonElement>('center-filter')
   const centerSurfaceEl = must('center-surface')
   const dockRightStackEl = must('dock-right-stack')
@@ -272,6 +280,9 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
     centerTabsEl,
     centerTabAddEl,
     centerTabListEl,
+    tabRailEl,
+    centerStageEl,
+    centerMainEl,
     centerFilterEl,
     centerSurfaceEl,
     dockRightStackEl,

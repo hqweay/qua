@@ -116,6 +116,11 @@
             不存在不可编辑的「标题」位置；面包屑只说明光标当前所在块的路径。
       -->
       <main class="dock" id="dock-center" data-dock="center">
+        <!-- 垂直页签栏：默认隐藏；切到竖排时 #center-tabs 整条搬进来（同一份 DOM，不另画一条） -->
+        <aside id="tab-rail" class="tab-rail" hidden></aside>
+        <!-- 舞台：主面板常驻，分屏时副面板与分隔条由装配层加进来 -->
+        <div id="center-stage" class="center-stage">
+        <section id="center-main" class="split-pane" data-pane="main">
         <!-- 第二行编辑器抬头：编辑器自带 32px 工具行（正文纸色、宽度跟随正文 measure、正文从其下方开始），只在编辑区显示（默认 hidden，装配层按编辑区判据翻转）；光标路径面包屑（顶层单块时 hidden）→ 中间命令条（不摆添加入口）→ AI 助手（装配层插在过滤前）→ 当前屏漏斗 -->
         <div id="center-head" class="center-head" hidden>
           <div id="crumbs-trail" hidden></div>
@@ -139,6 +144,8 @@
           块 tab 不用它——那份内容住编辑器；哪一个 tab 在前由 tab 状态层说，这里只收容。
         -->
         <div id="center-surface" class="center-surface" hidden></div>
+        </section>
+        </div>
       </main>
 
       <section class="dock" id="dock-right" data-dock="right">
