@@ -713,10 +713,19 @@
   opacity: 0;
   transition: opacity 120ms ease;
 }
+/* 带身份色（标签/自定义色）的折叠/悬停块标：圆盘底色跟随 --identity-c，靠伪元素自身 opacity 出半透明底盘 */
+.marker[style*='--identity-c']::after {
+  background: var(--identity-c);
+}
 .blk[data-collapsed='1'] > .left > .marker::after,
 .blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after,
 .marker:hover::after {
   opacity: 1;
+}
+.blk[data-collapsed='1'] > .left > .marker[style*='--identity-c']::after,
+.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker[style*='--identity-c']::after,
+.marker[style*='--identity-c']:hover::after {
+  opacity: 0.28;
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {
