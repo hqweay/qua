@@ -90,8 +90,29 @@ export type MountHost = { kind: 'block'; blockId: string } | { kind: 'journal' }
  * **规范顺序**：这个数组同时是「没拖过时的默认序」。拖过的顺序住 `_mounts` 的数组位
  * （整条 tab 条一条顺序）；派生栏没有配置，落进去的只是位置标记。
  */
-export const DERIVED_SOURCES = ['usedBy', 'members', 'refs', 'created', 'notes', 'same', 'mentions'] as const
+export const DERIVED_SOURCES = ['usedBy', 'members', 'refs', 'membersRefs', 'created', 'notes', 'same', 'mentions'] as const
 export type DerivedSource = (typeof DERIVED_SOURCES)[number]
+
+/**
+ * 来源的**天然顺序**（镜头没写 sort 时用）：内置派生栏统一按创建时间从新到旧
+ * （同刻保持文档序）。逐栏镜头写 sort 时覆盖；用户查询栏不在此口径内。
+ */
+const DERIVED_TIME_DESC: readonly SortKey[] = [{ by: 'created', dir: 'desc' }]
+const DERIVED_NATURAL_SORT: Readonly<Record<DerivedSource, readonly SortKey[]>> = {
+  usedBy: DERIVED_TIME_DESC,
+  members: DERIVED_TIME_DESC,
+  refs: DERIVED_TIME_DESC,
+  membersRefs: DERIVED_TIME_DESC,
+  created: DERIVED_TIME_DESC,
+  notes: DERIVED_TIME_DESC,
+  same: DERIVED_TIME_DESC,
+  mentions: DERIVED_TIME_DESC,
+}
+
+/** 这一栏此刻生效的排序：镜头 sort 优先，缺省回落到来源天然顺序。 */
+export function derivedSortOf(source: DerivedSource, lens: DerivedLens = {}): readonly SortKey[] | undefined {
+  return lens.sort && lens.sort.length > 0 ? lens.sort : DERIVED_NATURAL_SORT[source]
+}
 
 /**
  * **派生栏的镜头**：基条件仍由宿主现算（反链/成员/同类不会冻结），
@@ -459,7 +480,7 @@ const SPEC_MENTIONS: QuerySpec = { where: { all: [{ text: '$self' }, { not: { re
  * 不是把这一栏藏掉（否则「重排之后才出现的栏」就没有落点）。
  *
  * 集合：
- *   · 标签块／页：成员 → 引用 → 备注 → （页）同类 → 提及；
+ *   · 标签块／页：成员 → 引用 → 成员与反链 → 备注 → （页）同类 → 提及；
  *   · 普通块：引用 → 备注 → 同类 → 提及；
  *   · 日记：引用 → 当日新建 → 备注 → 提及（日期身份不参与标签归属，不挂一个永远空的「同类」；
  *     「当日新建」是复盘那个问题——「这一天我新开了什么」——的落点）。
@@ -483,9 +504,11 @@ export function derivedEntriesOf(host: Block): Extract<MountEntry, { kind: 'deri
   const out: Extract<MountEntry, { kind: 'derived' }>[] = []
   // 属性定义页的**主视图**：谁在用这一条声明（含声明了没填的块）。全 kind 通用
   if (isPropDef(host)) out.push({ id: derivedTabId('usedBy'), kind: 'derived', source: 'usedBy' })
-  if (hasList(host, 'tag') || hasList(host, 'page'))
-    out.push({ id: derivedTabId('members'), kind: 'derived', source: 'members' })
+  const hasMemberFace = hasList(host, 'tag') || hasList(host, 'page')
+  if (hasMemberFace) out.push({ id: derivedTabId('members'), kind: 'derived', source: 'members' })
   out.push({ id: derivedTabId('refs'), kind: 'derived', source: 'refs' })
+  // 成员与反链：只在有成员面的宿主给的**纯查看**并集栏（两块各一支问题，不合并语义与动作）。
+  if (hasMemberFace) out.push({ id: derivedTabId('membersRefs'), kind: 'derived', source: 'membersRefs' })
   if (isJournal(host)) out.push({ id: derivedTabId('created'), kind: 'derived', source: 'created' })
   out.push({ id: derivedTabId('notes'), kind: 'derived', source: 'notes' })
   if (!isJournal(host)) out.push({ id: derivedTabId('same'), kind: 'derived', source: 'same' })
@@ -513,6 +536,10 @@ export function derivedSpecOf(host: Block, forest: readonly Block[], source: Der
    */
   if (source === 'usedBy') return { where: { prop: { id: host.id, exists: true } } }
   if (source === 'refs') return SPEC_REFS
+  if (source === 'membersRefs') {
+    const members = memberSpecOf(host, forest)
+    return { where: members ? { any: [SPEC_REFS.where, members.where] } : { ref: '$self' } }
+  }
   if (source === 'created') return isJournal(host) ? createdSpecOf(host) : null
   if (source === 'mentions') return displayTextOf(host) === '' ? null : SPEC_MENTIONS
   if (source === 'members') return memberSpecOf(host, forest)
@@ -603,8 +630,9 @@ export function derivedRecordsOf(
   source: DerivedSource,
   lens: DerivedLens = {},
 ): ViewRecord[] {
+  const sortKeys = derivedSortOf(source, lens)
   const sort = (records: ViewRecord[]): ViewRecord[] =>
-    lens.sort && lens.sort.length > 0 ? sortRecords(records, lens.sort) : records
+    sortKeys && sortKeys.length > 0 ? sortRecords(records, sortKeys) : records
 
   // 备注栏：直读 annotates 边（谁在评论我），不走 QuerySpec
   if (source === 'notes') {
@@ -676,7 +704,8 @@ function noteRecordsForIds(
     hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
   }
   const rows = resolveRows(hits, kb)
-  return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
+  const sortKeys = derivedSortOf('notes', lens)
+  return sortKeys && sortKeys.length > 0 ? sortRecords(rows, sortKeys) : rows
 }
 
 /** 已命中查询页的记录化解：分页流只传本页 hits，装饰专门不逐页求第二份。 */
@@ -688,7 +717,8 @@ export function derivedRecordsFromHits(
   lens: DerivedLens = {},
 ): ViewRecord[] {
   const rows = decorateDerivedRows(host, kb, source, resolveRows(hits, kb))
-  return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
+  const sortKeys = derivedSortOf(source, lens)
+  return sortKeys && sortKeys.length > 0 ? sortRecords(rows, sortKeys) : rows
 }
 
 function decorateDerivedRows(
@@ -698,6 +728,7 @@ function decorateDerivedRows(
   rows: ViewRecord[],
 ): ViewRecord[] {
   if (source === 'refs') return refRecords(host, kb, rows)
+  if (source === 'membersRefs') return memberRecords(host, kb, refRecords(host, kb, rows))
   if (source === 'created') return rows
   if (source === 'members') return memberRecords(host, kb, rows)
   if (source === 'mentions') return mentionRecords(host, rows)
@@ -770,7 +801,15 @@ function refRecords(host: Block, kb: KbClient, rows: readonly ViewRecord[]): Vie
       if (!m.kinds.has(kind)) continue
       labels.push(...REF_KIND_LABELS[kind](m, names))
     }
-    return { ...r, derived: { refCount: m.count, relKinds: labels, relKindKeys: REFERENCE_KINDS.filter((k) => m.kinds.has(k)) } }
+    return {
+      ...r,
+      derived: {
+        ...(r.derived ?? {}),
+        refCount: m.count,
+        relKinds: labels,
+        relKindKeys: REFERENCE_KINDS.filter((k) => m.kinds.has(k)),
+      },
+    }
   })
 }
 
@@ -785,8 +824,8 @@ function memberRecords(host: Block, kb: KbClient, rows: readonly ViewRecord[]): 
   }
   return rows.map((r) => {
     const names = r.tags.map((x) => plainText(x.content).trim()).filter((n) => allowed.has(n))
-    if (names.includes(selfName)) return { ...r, derived: { viaDirect: true } }
-    return names.length === 0 ? r : { ...r, derived: { viaTags: names } }
+    if (names.includes(selfName)) return { ...r, derived: { ...(r.derived ?? {}), viaDirect: true } }
+    return names.length === 0 ? r : { ...r, derived: { ...(r.derived ?? {}), viaTags: names } }
   })
 }
 
@@ -880,7 +919,8 @@ export function derivedTemplateOf(
   // 冻结成独立查询：把当前镜头一起焊进 spec（之后它不再跟宿主现算）。
   // 无切片时也要拷一份再写 sort——`SPEC_REFS` 这类基条件是共享常量，不能原地改。
   const spec: QuerySpec = lens.filter ? slicedSpec(base, lens.filter) : { ...base }
-  if (lens.sort && lens.sort.length > 0) spec.sort = lens.sort.map((s) => ({ ...s }))
+  const sort = derivedSortOf(source, lens)
+  if (sort && sort.length > 0) spec.sort = sort.map((s) => ({ ...s }))
   /**
    * 这里**仍默认表格**，与「＋ 新建栏」的缺省大纲不同，不是漏改：物化出来的栏带着
    * 现算好的非空条件与本源的派生列（引用次数／命中词／共同标签），表格是那些列的载体；
@@ -905,9 +945,11 @@ export function derivedDisplayProps(source: DerivedSource): string[] {
       ? []
       : source === 'refs'
         ? [REL_KINDS_COLUMN, REF_COUNT_COLUMN]
-        : source === 'members'
-          ? [VIA_COLUMN]
-          : source === 'mentions'
+        : source === 'membersRefs'
+          ? [REL_KINDS_COLUMN, REF_COUNT_COLUMN, VIA_COLUMN]
+          : source === 'members'
+            ? [VIA_COLUMN]
+            : source === 'mentions'
             ? [MATCHED_COLUMN]
             : source === 'created'
               ? [CREATED_COLUMN]

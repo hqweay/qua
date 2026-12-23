@@ -212,7 +212,7 @@ export function createNameChoice(
    */
   const rowFor = (b: Block, query: string): Row => {
     const icon = iconOf(b) ?? ''
-    const name = rowName(b)
+    const name = blockLabel(b, (id) => byId.get(id))
     /**
      * 行显**命中的那个名字**，落点仍报 canonical 主名——展示与载荷分家。
      *

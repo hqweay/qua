@@ -388,7 +388,7 @@ export function setupPages(deps: PagesDeps) {
     // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
     if (tab.feed) return t('ui.tabs.feed')
     const b = kb.get(tab.activeId)
-    if (b) return blockLabel(b)
+    if (b) return blockLabel(b, (id) => kb.get(id))
     const date = tabShellDate(tab)
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }

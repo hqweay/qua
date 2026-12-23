@@ -8,7 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deletionCostOf, journalId, mkBlock, needsConfirm, todayISO, type Block } from '../src/core/index.ts'
+import { deletionCostOf, isBlankWritableSlot, journalId, mkBlock, needsConfirm, todayISO, type Block } from '../src/core/index.ts'
 import { deleteCommands } from '../src/app/commands/delete.ts'
 import type { PageDeps } from '../src/app/commands/types.ts'
 
@@ -78,6 +78,8 @@ function stub(
     derivedRoot?: (id: string) => boolean
     /** 「这一块是哪一天唯一活着的子块」：模拟日期行那一屏，返回那一天块 */
     soleDayOf?: (id: string) => Block | null
+    /** 摘行是否成功：默认 false（走库级软删），单块清空用例传 true 模拟真编辑器 */
+    spliceOut?: (id: string) => boolean
   } = {},
 ): Stub {
   const log: string[] = []
@@ -127,9 +129,9 @@ function stub(
       }
       return { ops: [], result: fn(tx) }
     },
-    spliceOut: () => {
+    spliceOut: (id) => {
       log.push('splice')
-      return false
+      return opts.spliceOut?.(id) ?? false
     },
     derivedRoot: (id) => opts.derivedRoot?.(id) ?? false,
     soleDayOf: (id) => opts.soleDayOf?.(id) ?? null,
@@ -268,11 +270,12 @@ test('派生面里的唯一根：库级软删，不摘行、不换落点（删�
   )
 })
 
-test('一天的最后一块：非今天映射为删除这一天；今天仍拒绝并说一句', () => {
+test('一天的最后一块：非今天映射为删除这一天；今天有内容照删（清空今天），空槽仍拒绝', () => {
   /**
-   * 日期行只读、写入漏斗（`keepWritableSlots`）会在删空后补一块空块 ⇒ 删最后一块
-   * 等价于删掉这一天的 journal 块（与点日期块标删除同一条路径、一步撤销）；
-   * 今天的 journal 本人不许删，所以今天仍拒绝并说清原因。
+   * 日期行只读、写入漏斗（`keepWritableSlots`）会在删空后补一块空块：
+   *   · 非今天：删最后一块等价于删掉这一天的 journal 块（空天不单独存在）；
+   *   · 今天：天不许删，但唯一块有内容时照常删（写出口同笔补空槽＝清空今天）；
+   *     只有这一块本来就是空槽时删除才是空转 ⇒ 拒绝并说清原因。
    */
   const day = mkBlock('', { props: { _date: '2020-01-02' } })
   const only = mkBlock('')
@@ -288,10 +291,24 @@ test('一天的最后一块：非今天映射为删除这一天；今天仍拒�
   todayDay.children.push(todayOnly)
   const st = stub([todayDay], { soleDayOf: (id) => (id === todayOnly.id ? todayDay : null) })
   const cmdsToday = deleteCommands(st.deps, landing(st))
-  assert.equal(cmdsToday.deleteBlock(todayOnly.id), false, '今天的最后一块仍拒绝，不报成功')
+  assert.equal(cmdsToday.deleteBlock(todayOnly.id), false, '今天的空槽删除是空转，仍拒绝，不报成功')
   assert.ok(st.log.some((x) => x.startsWith('toast:')), `拒绝要说得出口：${JSON.stringify(st.log)}`)
   assert.ok(!st.log.includes(`remove:${todayDay.id}`), `今天的天不许删：${JSON.stringify(st.log)}`)
   assert.ok(!st.log.includes(`remove:${todayOnly.id}`), `拒绝就不许真删子块：${JSON.stringify(st.log)}`)
+
+  // 今天：唯一块有内容 ⇒ 走编辑器摘行（写出口同笔补空槽）；删的仍是这一块，不是这一天
+  const todayContentDay = mkBlock('', { props: { _date: todayISO() } })
+  const todayContent = mkBlock('今天的正文')
+  todayContentDay.children.push(todayContent)
+  const sc = stub([todayContentDay], {
+    soleDayOf: (id) => (id === todayContent.id ? todayContentDay : null),
+    spliceOut: (id) => id === todayContent.id,
+  })
+  const cmdsContent = deleteCommands(sc.deps, landing(sc))
+  assert.equal(cmdsContent.deleteBlock(todayContent.id), true, '有内容的唯一块照常删')
+  assert.ok(sc.log.includes('splice'), `走编辑器摘行（写出口补空槽）：${JSON.stringify(sc.log)}`)
+  assert.ok(!sc.log.includes(`remove:${todayContentDay.id}`), `不删今天这一天：${JSON.stringify(sc.log)}`)
+  assert.ok(!sc.log.includes(`remove:${todayContent.id}`), `不绕库级软删另走一条：${JSON.stringify(sc.log)}`)
 
   // 同一天里还有别的块时照常删单块，不把整天带走
   const second = mkBlock('还有别的')
@@ -304,7 +321,7 @@ test('一天的最后一块：非今天映射为删除这一天；今天仍拒�
   assert.ok(!s2.log.includes(`remove:${day2.id}`), `多块的一天不删天：${JSON.stringify(s2.log)}`)
 })
 
-test('批量删除：某天的最后一块同样映射为删这一天，并按目标去重', () => {
+test('批量删除：某天的最后一块同样映射为删这一天，并按目标去重；今天的空槽跳过、有内容照删', () => {
   const day = mkBlock('', { props: { _date: '2020-01-02' } })
   const only = mkBlock('')
   day.children.push(only)
@@ -316,7 +333,7 @@ test('批量删除：某天的最后一块同样映射为删这一天，并按�
   assert.ok(!s.log.includes(`txRemove:${only.id}`), `不单独删子块：${JSON.stringify(s.log)}`)
   assert.ok(s.log.includes(`txRemove:${leaf.id}`), `其它目标照删：${JSON.stringify(s.log)}`)
 
-  // 今天：最后一块跳过、不删天
+  // 今天：空槽跳过、不删天
   const todayDay = mkBlock('', { props: { _date: todayISO() } })
   const todayOnly = mkBlock('')
   todayDay.children.push(todayOnly)
@@ -324,6 +341,28 @@ test('批量删除：某天的最后一块同样映射为删这一天，并按�
   assert.equal(deleteCommands(st.deps, landing(st)).deleteBlocks([todayOnly.id]), false)
   assert.ok(!st.log.includes(`txRemove:${todayDay.id}`))
   assert.ok(!st.log.includes(`txRemove:${todayOnly.id}`))
+
+  // 今天：唯一块有内容 ⇒ 目标仍是这一块（写出口同笔补空槽），不删今天这一天
+  const todayContentDay = mkBlock('', { props: { _date: todayISO() } })
+  const todayContent = mkBlock('今天的正文')
+  todayContentDay.children.push(todayContent)
+  const sc = stub([todayContentDay], {
+    soleDayOf: (id) => (id === todayContent.id ? todayContentDay : null),
+  })
+  assert.equal(deleteCommands(sc.deps, landing(sc)).deleteBlocks([todayContent.id]), true)
+  assert.ok(sc.log.includes(`txRemove:${todayContent.id}`), `删的是唯一子块：${JSON.stringify(sc.log)}`)
+  assert.ok(!sc.log.includes(`txRemove:${todayContentDay.id}`), `不删今天这一天：${JSON.stringify(sc.log)}`)
+})
+
+test('isBlankWritableSlot：只有真空可写槽算删除空转，行样式不算内容', () => {
+  assert.equal(isBlankWritableSlot(mkBlock('')), true)
+  assert.equal(isBlankWritableSlot(mkBlock('', { props: { _style: 'p' } })), true)
+  assert.equal(isBlankWritableSlot(mkBlock('字')), false, '有正文')
+  assert.equal(isBlankWritableSlot(mkBlock('', { props: { _tags: ['t'] } })), false, '带属性')
+  const withChild = mkBlock('')
+  withChild.children.push(mkBlock('子'))
+  assert.equal(isBlankWritableSlot(withChild), false, '带子块')
+  assert.equal(isBlankWritableSlot(page('页')), false, '带身份')
 })
 
 test('批量删除：祖先去重、一笔事务、一次确认', () => {

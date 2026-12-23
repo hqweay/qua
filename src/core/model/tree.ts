@@ -15,6 +15,7 @@ import {
   DISPLAY_PROP,
   LISTS_PROP,
   VIEWS_PROP,
+  STYLE_PROP,
   startOf,
   styleOf,
   hasIdentity,
@@ -946,6 +947,20 @@ export function isQuietMarkerRow(
  */
 export function isBlankPlaceholder(b: Block): boolean {
   return isEmptyContent(b.content) && !hasLiveChildren(b) && canWriteText(b) && !hasBody(b)
+}
+
+/**
+ * **删掉它等于没删的空可写槽**：空块占位，且不带身份／属性（行样式不算）。
+ *
+ * 写入漏斗会在 loaded 的 journal 天失去唯一子块时补回一个空槽 ⇒ 对「今天唯一子块」
+ * 来说，删一个真正的空槽只是把它换成一个等价的空块。带子块、身体、身份或任何用户
+ * 属性（标签／字段值等）的块都不算空转——删它是在清内容。
+ */
+export function isBlankWritableSlot(b: Block | undefined): boolean {
+  if (!b || !isBlankPlaceholder(b) || hasIdentity(b)) return false
+  const props = b.props
+  if (!props) return true
+  return Object.keys(props).every((k) => k === STYLE_PROP)
 }
 
 /**

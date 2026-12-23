@@ -261,6 +261,8 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
     { table: 'Block', op: 'update', key: { id: 'MENTION' }, values: { content: runs('Needle here') } },
     row('MREF', null, null),
     { table: 'Block', op: 'update', key: { id: 'MREF' }, values: { content: runs('Needle ', { to: 'MHOST' }) } },
+    row('MREF_TAG', null, null),
+    { table: 'Block', op: 'update', key: { id: 'MREF_TAG' }, values: { content: runs('看 ', { to: 'TAG' }) } },
   ]
   applyRowWrites(db, rows)
   applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
@@ -271,7 +273,7 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
   view.workset.loadDoc(readDocRows(db, ['J']).rows, ['J'])
   view.workset.loadDoc(readDocRows(db, ['MHOST']).rows, ['MHOST'])
   const client = readClient(db)
-  const mk = (hostId: string, source: 'members' | 'same' | 'usedBy' | 'created' | 'mentions') =>
+  const mk = (hostId: string, source: 'members' | 'membersRefs' | 'same' | 'usedBy' | 'created' | 'mentions') =>
     createDerivedRowStream(
       {
         client,
@@ -286,6 +288,7 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
     )
   for (const [hostId, source, expected] of [
     ['TAG', 'members', 3],
+    ['TAG', 'membersRefs', 4],
     ['HOST', 'same', 2],
     ['DEF', 'usedBy', 1],
     ['J', 'created', 1],

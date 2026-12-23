@@ -35,6 +35,7 @@ import {
   embedBodyOf,
   findByAlias,
   iconOf,
+  isBlankWritableSlot,
   isDeleted,
   isFolded,
   isPropDef,
@@ -57,7 +58,6 @@ import {
   writeBlockContent,
   withMirrorFolded,
   sameFoldState,
-  removableBySplice,
   singleValueOf,
   todayISO,
   valueListOf,
@@ -1549,9 +1549,9 @@ function viewEvents(
         // 子块仍删子块自己；不再另摆「移除这次露面」——同一个删除动作不出现两种说法。
         // 聚焦的唯一内容根另有一档：删完会退出聚焦到父块，行上预告后果——
         // 不弹确认框（代价按连带算，空块零连带），但点在删除前就知道屏幕上会发生什么。
-        // 一天的最后一个块是第三档：删了写入漏斗会当场补一块空块（日期行不接光标），
-        // 保留原名入口只会让用户以为「删了又回来」⇒ 换成「写明原因、点不动」的一行。
-        // 判据与删除入口同一份：只拦**会触发补块**的内容块（有身份的块走库级软删）。
+        // 一天的最后一个块是第三档：**只有它本来就是空槽时**删除才是空转（写入口会补回
+        // 等价空块，日期行只读）⇒ 保留「写明原因、点不动」一行；有内容／子树／属性时
+        // 走普通「删除」，写漏斗同笔补空槽＝清空今天。
         ...(appearanceHost
           ? {
               /**
@@ -1618,7 +1618,7 @@ function viewEvents(
                   },
                 ],
               }
-            : soleDay && journalDate(soleDay) === todayISO() && removableBySplice(blocks.find(blockId))
+            : soleDay && journalDate(soleDay) === todayISO() && isBlankWritableSlot(blocks.find(blockId))
               ? {
                   omitCommands: ['core.block/delete'],
                   extraRows: [

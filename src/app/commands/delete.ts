@@ -24,6 +24,7 @@ import {
   deletionCostOf,
   displayNameOf,
   hasList,
+  isBlankWritableSlot,
   isJournal,
   journalDate,
   needsConfirm,
@@ -139,15 +140,16 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
       return false
     }
     /**
-     * **删的是某一天唯一活着的块**：等价于删这一天（日期行只读，删了最后一块后
-     * 写入漏斗会补回空块，用户看到的是「删了又回来」）。今天仍拒绝——今天本来就
-     * 不许删；其它天把目标换成 day/journal 块，和点日期块标删是同一条路径、一步撤销。
+     * **删的是某一天唯一活着的块**：非今天仍等价于删这一天（空天不单独存在，整天进
+     * 回收站、一步撤销）。今天的天不许删，但唯一块有内容／子树／属性时照常删——
+     * 写入漏斗会在同一笔事务里补回一个空槽，结果就是「清空今天」；只有这一块本来就
+     * 是空槽时，删除等于空转（删掉又补回同样的空白块），仍拒绝并说一句。
      */
     let target = b
     const soleDay = d.soleDayOf(b.id)
     if (soleDay) {
       if (journalDate(soleDay) === todayISO()) {
-        if (removableBySplice(b)) {
+        if (isBlankWritableSlot(b)) {
           d.toast(t('ui.toast.dayLastBlock'), 'warn')
           return false
         }
@@ -219,10 +221,7 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
       const soleDay = d.soleDayOf(b.id)
       if (soleDay) {
         if (journalDate(soleDay) === todayISO()) {
-          if (removableBySplice(b)) {
-            d.toast(t('ui.toast.dayLastBlock'), 'warn')
-            continue
-          }
+          if (isBlankWritableSlot(b)) continue
         } else {
           target = soleDay
         }

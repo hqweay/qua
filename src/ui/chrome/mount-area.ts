@@ -367,6 +367,7 @@ export const BUILTIN_LABEL: Record<DerivedSource, MsgId> = {
   created: 'ui.mount.created',
   notes: 'ui.mount.notes',
   members: 'ui.mount.members',
+  membersRefs: 'ui.mount.membersRefs',
   same: 'ui.mount.same',
   mentions: 'ui.mount.mentions',
 }
@@ -378,6 +379,7 @@ const DERIVED_WHY: Record<DerivedSource, MsgId> = {
   created: 'ui.mount.why.created',
   notes: 'ui.mount.why.notes',
   members: 'ui.mount.why.members',
+  membersRefs: 'ui.mount.why.membersRefs',
   same: 'ui.mount.why.same',
   mentions: 'ui.mount.why.mentions',
 }
@@ -480,7 +482,7 @@ export class MountArea {
    */
   private readonly foldSeeded = new Set<string>()
   /** 当前大纲是否在跑「首行会话记忆 + 第二层同步正文」；空＝别的栏沿用旧折叠 */
-  private firstLineFold: { source: 'refs' | 'members'; rootIds: ReadonlySet<string> } | null = null
+  private firstLineFold: { source: 'refs' | 'members' | 'membersRefs'; rootIds: ReadonlySet<string> } | null = null
   /** 上一次对过帐的折叠快照（编辑器的 doc 与外部差量对账用） */
   private mountFoldSnap: FoldSnapshot = { folded: {}, bodyFolded: {} }
   private readonly offFolds: (() => void) | null = null
@@ -2024,14 +2026,17 @@ export class MountArea {
     this.emptyEl.hidden = true
     this.editorEl.hidden = false
     delete this.editorEl.dataset.empty
-    const firstLineSource: 'refs' | 'members' | null =
-      entry.kind === 'derived' && (entry.source === 'refs' || entry.source === 'members') ? entry.source : null
+    const firstLineSource: 'refs' | 'members' | 'membersRefs' | null =
+      entry.kind === 'derived' &&
+      (entry.source === 'refs' || entry.source === 'members' || entry.source === 'membersRefs')
+        ? entry.source
+        : null
     let folded: FoldState | undefined
     let bodyFolded: FoldState | undefined
     if (firstLineSource !== null) {
       /**
-       * 反链／成员栏：首行默认折，正文只有一枚块引用（可附块标签）时默认展开；
-       * 手动翻过的首行只在本次运行按〔库／位置／栏／块〕记，重启清空。
+       * 反链／成员／成员与反链栏：首行默认折，正文只有一枚块引用（可附块标签）时默认展开
+       * （传递型引用在并集栏同样展开）；手动翻过的首行只在本次运行按〔库／位置／栏／块〕记。
        * 第二层起用正文那份折叠表，并在 `reportMountFolds`／`applyMainFoldDelta` 两边同步。
        */
       const rootIds = new Set(plan.roots.map((b) => b.id))

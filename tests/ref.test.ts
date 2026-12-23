@@ -165,6 +165,16 @@ test('blockLabel：图片/查询/自动化/露面空标题给各自的脸，不�
   assert.equal(blockLabel(gone, finder([gone])), '无标题')
 })
 
+test('blockLabel：空正文只有块标签 ⇒ 名字取首枚标签名（显示名，不是地址）', () => {
+  const tag = named('t1', '日记', '', { props: { _lists: ['tag'] } })
+  const group = b('g1', '', { props: { _tags: ['t1'] } })
+  assert.equal(blockLabel(group, finder([tag, group])), '日记')
+  assert.equal(blockLabel(group), '无标题', '无查找器解析不到标签 ⇒ 仍走旧兜底')
+  assert.equal(blockLabel(b('g2', '我的日记', { props: { _tags: ['t1'] } }), finder([tag])), '我的日记', '自己的正文/别名仍优先')
+  assert.equal(blockLabel(b('g3', '', { props: { _tags: ['missing'] } }), finder([tag])), '无标题', '悬空标签不冒充名字')
+  assert.equal(blockLabel(tag, finder([tag, group])), '日记', '标签块自己的名字不受影响')
+})
+
 test('resolveRefs：按 atomId 返回（不是按位置，顺序变了也不会张冠李戴）', () => {
   const forest = [named('p1', '甲'), named('p2', '乙')]
   const find = finder(forest)

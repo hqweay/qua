@@ -44,7 +44,7 @@ import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
-import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
+import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
@@ -5222,7 +5222,17 @@ function runTxPolicy<R>(
         ? { mode: 'none' }
         : { mode: 'action', action: trail.action }
     : undefined
-  const r = txRun(fn, mainEd, { origin, ...(undo ? { undo } : {}) })
+  const r = txRun(
+    (tx) => {
+      const result = fn(tx)
+      // 命令层的库级写也要守住「已装载的 journal 天至少留一个可写子块」；
+      // 单块摘行走编辑器自身的写漏斗，这里覆盖批量删除等绕过编辑器的路径。
+      keepWritableSlotsInLiveEditors(tx)
+      return result
+    },
+    mainEd,
+    { origin, ...(undo ? { undo } : {}) },
+  )
   if (r.ops.length > 0 && !kernelClient) {
     if (trail === 'entry') {
       if (!ed.absorbGroupedCapture(r.undo)) blocks.record(r.undo, sel, 'other', Date.now())

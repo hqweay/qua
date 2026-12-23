@@ -26,6 +26,8 @@ import {
   groupChoicesOf,
   fieldTextOf,
   REF_COUNT_COLUMN,
+  REL_KINDS_COLUMN,
+  VIA_COLUMN,
   MATCHED_COLUMN,
   SHARED_TAGS_COLUMN,
   CREATED_COLUMN,
@@ -225,7 +227,7 @@ test('当日新建：条件＝身份（页∨标签）∧ created 落在宿主�
   assert.equal(derivedSpecOf(host, blocks, 'created'), null, '非日记宿主没有「那一天」可指')
   // 物化：条件可编辑（条件树认 role 与 stamp 行），表格默认带创建时间列
   const tpl = derivedTemplateOf(journal, blocks, 'created')
-  assert.deepEqual(tpl?.spec, spec)
+  assert.deepEqual(tpl?.spec, { ...spec, sort: [{ by: 'created', dir: 'desc' }] })
   assert.ok(tpl?.views[0]!.displayProps?.includes(CREATED_COLUMN), '当日新建模板带创建时间列')
 })
 
@@ -258,13 +260,14 @@ test('物化模板：条件＝内置 spec，视图带本源默认列；维度不
   const { host, blocks, tag } = fixture()
   // 引用：条件就是 `{ref:'$self'}`，视图带「次数/类型」列
   const refs = derivedTemplateOf(host, blocks, 'refs')
-  assert.deepEqual(refs?.spec, { where: { ref: '$self' } })
+  assert.deepEqual(refs?.spec, { where: { ref: '$self' }, sort: [{ by: 'created', dir: 'desc' }] })
   assert.equal(refs?.views.length, 1)
   assert.ok(refs?.views[0]!.displayProps?.includes(REF_COUNT_COLUMN), '引用模板带次数列')
   // 提及：物化的是组合条件（文本 ∧ 非引用），带命中列
   const mentions = derivedTemplateOf(host, blocks, 'mentions')
   assert.deepEqual(mentions?.spec, {
     where: { all: [{ text: '$self' }, { not: { ref: '$self' } }] },
+    sort: [{ by: 'created', dir: 'desc' }],
   })
   assert.ok(mentions?.views[0]!.displayProps?.includes(MATCHED_COLUMN), '提及模板带命中列')
   // 成员：条件按标签名现算（物化是快照，改名不追——代价在注释里）
@@ -317,7 +320,34 @@ test('标签块的「成员」用的是它自己的 id：条件＝{tag: 标签�
   const tag = mkTagBlock('人物')
   const members = derivedSpecOf(tag, [tag], 'members')
   assert.deepEqual(members, { where: { tag: tag.id } }, '只有一个标签时就是它自己那一条')
-  assert.deepEqual(SOURCES(derivedEntriesOf(tag)), ['members', 'refs', 'notes', 'same', 'mentions'], '成员第一')
+  assert.deepEqual(SOURCES(derivedEntriesOf(tag)), ['members', 'refs', 'membersRefs', 'notes', 'same', 'mentions'], '成员第一')
+})
+
+test('成员与反链：并集条件、只挂在有成员面的宿主、默认表格列齐全', () => {
+  const tag = mkTagBlock('项目')
+  const tagged = b('m1', '成员', { props: { _tags: [tag.id] } })
+  assert.deepEqual(derivedSpecOf(tag, [tag, tagged], 'membersRefs'), {
+    where: { any: [{ ref: '$self' }, { tag: tag.id }] },
+  })
+  const page = b('p', 'blog', { props: { _aliases: ['blog'], _lists: ['page'] } })
+  const post = b('post', '图片', { props: { _belongsTo: [page.id] } })
+  assert.deepEqual(derivedSpecOf(page, [page, post], 'membersRefs'), {
+    where: { any: [{ ref: '$self' }, { prop: { id: '_belongsTo', contains: page.id } }] },
+  })
+  assert.deepEqual(derivedSpecOf(page, [page], 'membersRefs'), { where: { ref: '$self' } }, '没有成员半边＝反链')
+  const plain = b('plain', '普通块')
+  assert.deepEqual(SOURCES(derivedEntriesOf(plain)), ['refs', 'notes', 'same', 'mentions'], '普通块不加并集栏')
+  assert.equal(
+    SOURCES(derivedEntriesOf(tag)).includes('membersRefs'),
+    true,
+    '标签块：「成员 → 反链 → 成员与反链」里第三栏是纯查看并集',
+  )
+  const journal = b('j', '', { props: { _date: '2026-10-26' } })
+  assert.equal(SOURCES(derivedEntriesOf(journal)).includes('membersRefs'), false, '日记不挂并集栏')
+  const tpl = derivedTemplateOf(tag, [tag, tagged], 'membersRefs')
+  assert.ok(tpl?.views[0]?.displayProps?.includes(REL_KINDS_COLUMN), '并集模板带引用的类型列')
+  assert.ok(tpl?.views[0]?.displayProps?.includes(REF_COUNT_COLUMN), '并集模板带引用的次数列')
+  assert.ok(tpl?.views[0]?.displayProps?.includes(VIA_COLUMN), '并集模板带成员的经由列')
 })
 
 test('兼位块（既带标签又是标签）：成员与同类各答各的', () => {
@@ -356,7 +386,7 @@ test('页也挂成员栏：条件＝归属边反查（通用属性槽，不造�
   const post = b('post', '图片', { props: { _belongsTo: [page.id] } })
   assert.deepEqual(
     SOURCES(derivedEntriesOf(page)),
-    ['members', 'refs', 'notes', 'same', 'mentions'],
+    ['members', 'refs', 'membersRefs', 'notes', 'same', 'mentions'],
     '页的 tab 条与标签块同款，成员第一',
   )
   assert.deepEqual(derivedSpecOf(page, [page, post], 'members'), {
@@ -617,6 +647,76 @@ test('派生栏记录：提及填命中词、同类填共同标签；两者都�
   assert.deepEqual(Object.keys(kb.get('m')!.props ?? {}), ['_tags'])
 })
 
+test('成员与反链记录：成员 ∪ 反链一块一行，两枚徽标各记各的（纯查看，不落盘）', async () => {
+  const tag = mkTagBlock('项目')
+  const withRef = (id: string, text: string, to: string): Block => {
+    const block = b(id, text)
+    block.content.push({ id: `${id}-r`, t: 'ref', to, label: '项目' })
+    return block
+  }
+  const member = b('m-1', '打标', { props: { _tags: [tag.id] } })
+  const refSrc = withRef('r-1', '引用', tag.id)
+  const both = withRef('both', '又打标又引用', tag.id)
+  both.props = { ...(both.props ?? {}), _tags: [tag.id] }
+  const store = new BlockStore([tag, member, refSrc, both] as Block[])
+  const kb = new MemoryKb(store)
+
+  const rows = derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs')
+  assert.deepEqual(rows.map((r) => r.block.id).sort(), ['both', 'm-1', 'r-1'], '两块来源取并集、一块一行')
+  const byId = new Map(rows.map((r) => [r.block.id, r]))
+  const memberRow = byId.get('m-1')!
+  assert.equal(memberRow.derived?.viaDirect, true, '成员行带直接成员标记')
+  assert.equal(memberRow.derived?.refCount, undefined, '成员行不冒引用次数')
+  const refRow = byId.get('r-1')!
+  assert.equal(refRow.derived?.refCount, 1, '引用行带引用次数')
+  assert.deepEqual(refRow.derived?.relKindKeys, ['inline'], '引用行带 kind')
+  assert.equal(refRow.derived?.viaDirect, undefined, '引用行不冒成员标记')
+  const bothRow = byId.get('both')!
+  assert.equal(bothRow.derived?.viaDirect, true, '两边都命中：成员徽标还在')
+  assert.equal(bothRow.derived?.refCount, 1, '两边都命中：引用徽标也还在')
+  assert.deepEqual(bothRow.derived?.relKindKeys, ['inline'])
+  assert.equal(fieldTextOf(bothRow, REL_KINDS_COLUMN), '正文')
+  assert.equal(fieldTextOf(memberRow, VIA_COLUMN), '直接')
+})
+
+test('内置派生栏默认按创建时间从新到旧（同刻保文档序），镜头排序可覆盖', async () => {
+  const tag = mkTagBlock('项目')
+  const withRef = (id: string, created: number): Block => {
+    const block = b(id, id, { created, modified: created })
+    block.content.push({ id: `${id}-r`, t: 'ref', to: tag.id, label: '项目' })
+    return block
+  }
+  const memberA = b('m-a', '成员甲', { props: { _tags: [tag.id] }, created: 20, modified: 20 })
+  const memberB = b('m-b', '成员乙', { props: { _tags: [tag.id] }, created: 40, modified: 40 })
+  const refA = withRef('r-a', 10)
+  const refB = withRef('r-b', 30)
+  const store = new BlockStore([tag, memberA, memberB, refA, refB] as Block[])
+  const kb = new MemoryKb(store)
+
+  // 文档序是成员在前；并集栏不按来源分组，按创建时间从新到旧交错。
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs').map((r) => r.block.id),
+    ['m-b', 'r-b', 'm-a', 'r-a'],
+  )
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'membersRefs', { sort: [{ by: 'created', dir: 'asc' }] }).map((r) => r.block.id),
+    ['r-a', 'm-a', 'r-b', 'm-b'],
+    '镜头写了 sort 就压过天然顺序',
+  )
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'members').map((r) => r.block.id),
+    ['m-b', 'm-a'],
+    '成员栏也按创建时间从新到旧',
+  )
+  assert.deepEqual(
+    derivedRecordsOf(kb.get(tag.id)!, kb, 'refs').map((r) => r.block.id),
+    ['r-b', 'r-a'],
+    '反链栏也按创建时间从新到旧',
+  )
+  const tpl = derivedTemplateOf(tag, store.blocks, 'membersRefs')
+  assert.deepEqual(tpl?.spec.sort, [{ by: 'created', dir: 'desc' }], '物化快照保住默认顺序')
+})
+
 test('派生栏记录：当日新建＝那一天创建的页与标签；无身份的子弹与别天的页不进', async () => {
   const day = '2026-10-26'
   const at = dayStartMs(day) + 3_600_000
@@ -787,7 +887,7 @@ test('U15 标记指向的来源不存在 ⇒ 跳过但留住；来源回来时�
   host.props = { ...(host.props ?? {}), _lists: ['tag'] }
   assert.deepEqual(
     SOURCES(mountEntriesOf(host, { now: NOW })),
-    ['members', 'refs', 'notes', 'same', 'mentions'],
+    ['members', 'refs', 'membersRefs', 'notes', 'same', 'mentions'],
     '变成标签块：成员回第一位（标记一个字节没丢）',
   )
 })

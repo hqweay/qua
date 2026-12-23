@@ -46,6 +46,20 @@ test('首行默认：有可收内容先折；正文只有一枚块引用（可�
   assert.equal(firstLineDefaultFolded(mkBlock('正文有字')), false, '叶子不记折叠')
 })
 
+test('首行只有块标签（无自身正文）的成员默认摊开：折了只剩一枚标签，读不到这一条', () => {
+  assert.equal(
+    firstLineDefaultFolded(withChild(mkBlock([], { props: { _tags: ['tag-id'] } }))),
+    false,
+    '空正文 + 有子块 + 有标签 ⇒ 摊开',
+  )
+  assert.equal(
+    firstLineDefaultFolded(withChild(mkBlock('有正文', { props: { _tags: ['tag-id'] } }))),
+    true,
+    '有自身正文的成员照旧默认折',
+  )
+  assert.equal(firstLineDefaultFolded(withChild(mkBlock([]))), true, '无标签的空正文照旧默认折')
+})
+
 test('单枚行内标签或日期引用默认折叠，手动展开优先于默认值', () => {
   const tag = withChild(mkBlock([{ ...ref('tag'), flavor: 'tag' }]))
   const capsule = withChild(mkBlock([{ ...ref('tag3'), flavor: 'obj' }]))
