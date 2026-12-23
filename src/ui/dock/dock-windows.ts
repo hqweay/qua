@@ -364,6 +364,8 @@ export class DockWindows {
     w.view?.root.remove()
     w.area.dispose()
     w.area.root.remove()
+    // 编辑器订阅着 store、登记在活编辑器表里：不拆它，关掉的窗口会一直跟着每次编辑重画
+    w.block.dispose()
     w.card.remove()
     this.windows.delete(instanceKey)
     this.expandedByCard.delete(instanceKey)

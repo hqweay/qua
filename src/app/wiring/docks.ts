@@ -1842,8 +1842,8 @@ export function setupDocks(deps: DocksDeps) {
    *   · 槽里两张卡之间 ＝ 移出来（走槽 stack 既有的落点，见 `bindCardStack`）。
    * 盘只收叶子：窗口类条目在 accept 处就拒掉（它们上提是**读路径**的兜底，不是通路）。
    *
-   * 卡壳是**复用**的（见 `shellFor`）⇒ 盘头的落点只绑一次（闭包只认 side／trayId，
-   * 两者随壳的 key 固定），盘内 band 每次重画现造，所以它每画一次绑一次。
+   * 卡壳与盘内 band 都是**复用**的（见 `shellFor`）⇒ 两处落点各只绑一次
+   * （闭包只认 side／trayId，随壳的 key 固定）。重画一次绑一次的话，一次松手会落 N 遍。
    */
   function bindTrayDrops(side: 'left' | 'right', trayId: string, cardEl: HTMLElement): void {
     const trayKey = dockKey({ kind: 'tray', id: trayId, cards: [] })
@@ -1876,6 +1876,8 @@ export function setupDocks(deps: DocksDeps) {
         },
       })
     }
+    if (band.dataset.dropBound === '1') return
+    band.dataset.dropBound = '1'
     bindDropTarget(band, {
       kind: 'card',
       effect: 'move',

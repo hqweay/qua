@@ -11,6 +11,9 @@
  * 包装仍是懒的：模块只带构造器与地址，worker 的整份产物在真正 `new` 之前不会被求值。
  *
  * worker 报错或销毁后，所有在途请求如实拒绝，之后的新请求沿用同一条错误。
+ *
+ * 空闲退场（`idleMs`）不是销毁：模型与 WASM 内存只随线程一起还给系统，留着一台闲的就是
+ * 几百 MB 常驻。没有在途请求满 `idleMs` 就结束线程，下一次请求照常懒建。
  */
 export interface WorkerRpcOptions<Req, Res> {
   /** worker 名与错误文案前缀（`<name> worker failed` 等） */
@@ -20,6 +23,8 @@ export interface WorkerRpcOptions<Req, Res> {
   post: (worker: Worker, id: number, req: Req) => void
   /** 解码成功回复（`error` 已由骨架排除） */
   decode: (msg: Record<string, unknown>) => Res
+  /** 没有在途请求多久之后结束线程；省略 ＝ 常驻 */
+  idleMs?: number
 }
 
 export interface WorkerRpc<Req, Res> {
@@ -32,12 +37,28 @@ export function createWorkerRpc<Req, Res>(opts: WorkerRpcOptions<Req, Res>): Wor
   let ctorPromise: Promise<new (options?: { name?: string }) => Worker> | null = null
   let seq = 0
   let dead: string | null = null
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
   const waiting = new Map<number, { resolve: (v: Res) => void; reject: (e: Error) => void }>()
 
   const failAll = (message: string): void => {
     dead = message
     for (const w of waiting.values()) w.reject(new Error(message))
     waiting.clear()
+  }
+
+  const keepAlive = (): void => {
+    if (idleTimer !== null) clearTimeout(idleTimer)
+    idleTimer = null
+  }
+  const settleIdle = (): void => {
+    keepAlive()
+    if (opts.idleMs === undefined || waiting.size > 0 || !worker) return
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (waiting.size > 0) return
+      worker?.terminate()
+      worker = null
+    }, opts.idleMs)
   }
 
   const ensure = async (): Promise<Worker> => {
@@ -54,6 +75,7 @@ export function createWorkerRpc<Req, Res>(opts: WorkerRpcOptions<Req, Res>): Wor
       const slot = waiting.get(msg.id)
       if (!slot) return
       waiting.delete(msg.id)
+      settleIdle()
       if (typeof msg.error === 'string' && msg.error !== '') {
         slot.reject(new Error(msg.error))
         return
@@ -69,6 +91,8 @@ export function createWorkerRpc<Req, Res>(opts: WorkerRpcOptions<Req, Res>): Wor
     call(req) {
       const id = ++seq
       return new Promise<Res>((resolve, reject) => {
+        // 先占住在途名额再等构造：空闲计时器不会在这中间把刚要用的线程收走
+        keepAlive()
         waiting.set(id, { resolve, reject })
         void ensure().then(
           (w) => {
@@ -76,6 +100,7 @@ export function createWorkerRpc<Req, Res>(opts: WorkerRpcOptions<Req, Res>): Wor
               opts.post(w, id, req)
             } catch (e) {
               waiting.delete(id)
+              settleIdle()
               reject(e instanceof Error ? e : new Error(String(e)))
             }
           },
@@ -87,6 +112,7 @@ export function createWorkerRpc<Req, Res>(opts: WorkerRpcOptions<Req, Res>): Wor
       })
     },
     dispose() {
+      keepAlive()
       worker?.terminate()
       worker = null
       failAll(`${opts.name} worker disposed`)

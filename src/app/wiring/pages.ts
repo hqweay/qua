@@ -328,6 +328,18 @@ export function setupPages(deps: PagesDeps) {
     return b ? journalDateInChain(b, path!.slice(0, -1)) : ''
   }
 
+  /** 一张页签记住多少步历史、多少屏的位置：够一天来回翻，又不会跟着使用时长一直涨 */
+  const NAV_MAX = 200
+  const pushBack = (stack: NavPoint[], point: NavPoint): void => {
+    stack.push(point)
+    if (stack.length > NAV_MAX) stack.splice(0, stack.length - NAV_MAX)
+  }
+  const rememberView = (tab: BlockTabState, key: string, state: ViewState): void => {
+    // 先摘再放：Map 按放入先后排，最久没回去过的在最前，超了从那头丢
+    tab.viewStates.delete(key)
+    tab.viewStates.set(key, state)
+    if (tab.viewStates.size > NAV_MAX) tab.viewStates.delete(tab.viewStates.keys().next().value!)
+  }
   const viewKey = (id: string, feed: boolean, viewRootId?: string): string =>
     `${feed ? 'feed' : 'block'}:${id}:${viewRootId && viewRootId !== '' ? viewRootId : 'outline'}`
   /** 这个块当前激活的非大纲视图根 id（没有就 ''）；与 `loadRoots` 的派生规则同源 */
@@ -478,7 +490,7 @@ export function setupPages(deps: PagesDeps) {
     tab.shells = mainEd.shellCols
     tab.layout = mainEd.layout
     tab.state = state
-    tab.viewStates.set(viewKey(tab.activeId, tab.feed, mainEd.doc.viewRootId), state)
+    rememberView(tab, viewKey(tab.activeId, tab.feed, mainEd.doc.viewRootId), state)
     // 离开这一屏/页签：镜像瞬态选中视觉不带去下一屏（焦点态已记进 state）
     mainEd.suspendMirrorVisuals()
     return state
@@ -581,8 +593,9 @@ export function setupPages(deps: PagesDeps) {
     // 重放入场需要一次布局；只读 offsetWidth，不改任何样式
     void el.offsetWidth
     el.classList.add('surface-tab-enter')
-    // 播完摘掉：否则类名常驻，读动画状态分不清「刚播过」和「这次没播」
-    el.addEventListener('animationend', () => el.classList.remove('surface-tab-enter'), { once: true })
+    // 播完摘掉：否则类名常驻，读动画状态分不清「刚播过」和「这次没播」。
+    // 用属性赋值而不是 addEventListener：没播成的那次（面当场又藏起来）不派事件，监听会越攒越多
+    el.onanimationend = () => el.classList.remove('surface-tab-enter')
   }
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块 tab 装编辑器；表面 tab 交给表面宿主 */
@@ -751,8 +764,8 @@ export function setupPages(deps: PagesDeps) {
       return
     }
     s.capture(tabId)
-    tab.viewStates.set(viewKey(tab.activeId, false, tab.doc.viewRootId), tab.state)
-    tab.nav.back.push({ id: tab.activeId, feed: false, state: tab.state })
+    rememberView(tab, viewKey(tab.activeId, false, tab.doc.viewRootId), tab.state)
+    pushBack(tab.nav.back, { id: tab.activeId, feed: false, state: tab.state })
     tab.nav.forward = []
     retargetTab(tab, b)
     tab.state = (hasList(b, 'page') || isJournal(b) ? tab.viewStates.get(viewKey(id, false, tab.doc.viewRootId)) : undefined) ?? emptyViewState()
@@ -1558,7 +1571,7 @@ export function setupPages(deps: PagesDeps) {
       if (!isReplay && tab && (id !== fromId || !sameView) && findInForest(ws.blocks, fromId)) {
         const state = captureActive() ?? emptyViewState()
         const anchorDate = fromFeed ? scrollAnchorDate(deps.getMainEd().doc, state) : ''
-        nav.back.push({ id: fromId, feed: fromFeed, state, ...(anchorDate !== '' ? { anchorDate } : {}) })
+        pushBack(nav.back, { id: fromId, feed: fromFeed, state, ...(anchorDate !== '' ? { anchorDate } : {}) })
         nav.forward = []
       }
       /**
