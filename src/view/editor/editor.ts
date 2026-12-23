@@ -196,7 +196,7 @@ import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, makeCaretAnchor, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, isReadonlyBlock, makeCaretAnchor, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
 import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
@@ -2951,6 +2951,32 @@ export class BlockEditor {
             continue
           }
           flow.removeChild(c)
+        }
+        /**
+         * **原生行尾移动落在正文流边界（标签槽之后）⇒ 归一化回正文槽**。
+         *
+         * `⌘→`／行尾移动把折叠插入点放到不可编辑的标签槽之后时，Chrome 把锚点放在
+         * `.blk-flow` 自己身上（偏移在 `.tx` 之外）。语义上这就是「正文末尾」，
+         * 不是跑丢的插入点——按流边界换算回正文偏移落进 `.tx`，别按模型旧选区
+         * 收回去（收回去表现为「挂了块标签之后 ⌘→ 不移动」）。
+         */
+        if (node === flow) {
+          const id = blk.dataset.blockId
+          const b = id ? this.store.find(id) : null
+          const tx = id && this.blockEl(id) === blk ? rowTxEl(blk) : null
+          if (
+            id &&
+            b &&
+            tx &&
+            tx.dataset.embedSlot !== '1' &&
+            !isReadonlyBlock(b) &&
+            canWriteText(b) &&
+            txShown(tx)
+          ) {
+            const off = Math.max(0, Math.min(this.offsetIn(tx, node, s.anchorOffset), plainLen(b.content)))
+            this.placeCaret(id, off)
+            if (this.caretInWritableTx()) return true
+          }
         }
       }
     }

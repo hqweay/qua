@@ -62424,6 +62424,68 @@ await check('T580 自动镜像元素框选：⌘C 抓宿主行（引用落源、
   return `镜像元素框选：⌘C 引用落源且正文味不抄页根；⌘X 移动载荷是宿主行（不误移源/页根）`
 })
 
+await check('T581 挂了块标签的块：行尾移动落在正文流边界时归一化回正文末尾（⌘→ 不吃移动）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const root = window.__qua.__editor.doc.roots[0]
+    const b = window.__qua.blocks().find(
+      (x) => x.id !== root.id && !x.roles?.includes('journal') && x.text.length > 4,
+    )
+    if (!b) throw new Error('前置：没找到带正文的子块')
+    window.__qua.__editor.addTag(b.id, '探针标签')
+    return { id: b.id, len: b.text.length }
+  })
+  await page.waitForTimeout(250)
+
+  // ① ⌘→ 在 macOS Chrome 的原始落点：标签槽之后的 `.blk-flow` 边界（折叠插入点在 `.tx` 外）
+  const raw = await page.evaluate(({ id }) => {
+    window.__qua.focusBlock(id, 0)
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const flow = row?.querySelector(':scope > .blk-flow')
+    if (!flow) throw new Error('前置：找不到 .blk-flow')
+    const r = document.createRange()
+    r.setStart(flow, flow.childNodes.length)
+    r.collapse(true)
+    const s = document.getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+    return flow.childNodes.length
+  }, setup)
+  await page.waitForTimeout(150)
+  const normalized = await page.evaluate(({ id }) => {
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const tx = row?.querySelector(':scope > .blk-flow > .tx')
+    const s = document.getSelection()
+    const a = s?.anchorNode
+    return { inTx: Boolean(a && tx?.contains(a)), sel: window.__qua.__editor.sel }
+  }, setup)
+  assert(
+    normalized.inTx && normalized.sel?.aBlock === setup.id && normalized.sel?.aOff === setup.len,
+    `落在 .blk-flow 边界的折叠插入点应收进 .tx 正文末尾：${JSON.stringify({ raw, normalized, len: setup.len })}`,
+  )
+
+  // ② 真机 macOS ⌘→：从块首跳到正文末尾
+  if (process.platform === 'darwin') {
+    await page.evaluate(({ id }) => window.__qua.focusBlock(id, 0), setup)
+    await page.waitForTimeout(100)
+    await page.keyboard.press('Meta+ArrowRight')
+    await page.waitForTimeout(150)
+    const moved = await page.evaluate(({ id }) => {
+      const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
+      const s = document.getSelection()
+      return { inTx: Boolean(s?.anchorNode && tx?.contains(s.anchorNode)), sel: window.__qua.__editor.sel }
+    }, setup)
+    assert(
+      moved.inTx && moved.sel?.aOff === setup.len,
+      `⌘→ 应把光标移到挂了块标签的块正文末尾：${JSON.stringify({ moved, len: setup.len })}`,
+    )
+  }
+  await ctx.close()
+  return `块标签不挡行尾移动：流边界插入点归一化进 .tx 末尾（⌘→ 从块首到正文末）`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
