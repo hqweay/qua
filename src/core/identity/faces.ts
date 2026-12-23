@@ -262,8 +262,10 @@ export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'tex
     return `light-dark(color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text)), ${solid})`
   }
   if (variant === 'soft') {
+    // 禁止把 light-dark(...) 再套进 oklch(from ...)：Chromium 不支持嵌套相对色函数会直接丢弃背景色。
+    // 直接从原始 hex 各算亮/暗两臂，暗色保持 25% 透明度和提亮明度，避免标签半透明底发灰或消失。
     return isHexColor(value)
-      ? `oklch(from ${solid} calc(l * 1.2) c h / 0.22)`
+      ? `light-dark(oklch(from ${value} l c h / 0.16), oklch(from ${value} clamp(${INK_L_FLOOR}, calc(l * ${INK_L_SCALE}), ${INK_L_CEILING}) c h / 0.25))`
       : `var(${IDENTITY_VAR_PREFIX}${value}-soft)`
   }
   return solid

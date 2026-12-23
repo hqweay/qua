@@ -327,7 +327,17 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) deps.onRemoveReference?.()
       return
     }
-    if (e.key === 'ArrowRight' || e.key === 'Delete') {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !deps.keysBlocked?.()) {
+        tailWanted = false
+        targetRow()?.removeAttribute('data-mirror-edge')
+        deps.onMoveVertical?.(1)
+      }
+      return
+    }
+    if (e.key === 'Delete') {
       e.preventDefault()
       e.stopPropagation()
       return

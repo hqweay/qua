@@ -183,7 +183,17 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       }
       return
     }
-    if (e.key === 'ArrowLeft' || e.key === 'Delete') {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !deps.keysBlocked?.()) {
+        headWanted = false
+        targetRow()?.removeAttribute('data-mirror-edge')
+        deps.onMoveVertical(-1)
+      }
+      return
+    }
+    if (e.key === 'Delete') {
       e.preventDefault()
       e.stopPropagation()
       return
