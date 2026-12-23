@@ -1,17 +1,22 @@
 /**
  * **挂载区首行折叠的纯逻辑**：反链／成员栏的结果首行默认收起，
- * 正文只有一枚普通块引用（可附块标签）时默认展开；第一层走会话记忆，
- * 第二层起交给正文折叠表（见 `FoldDelta`）。
+ * 正文只有一枚普通块引用（可附块标签）、或首行除标签外没有自己的正文时默认展开；
+ * 第一层走会话记忆，第二层起交给正文折叠表（见 `FoldDelta`）。
  */
 import { hasFoldable } from '../model/tree.ts'
 import type { Block, FoldState } from '../model/model.ts'
 import { ordinaryBlockRef } from '../relations/transparent-ref.ts'
+import { blockSummary } from '../relations/ref.ts'
+import { tagIdsOf } from '../identity/tags.ts'
 import type { FoldDelta } from './fold-sync.ts'
 
-/** 首行默认收不收：没有可收的东西就不记；正文只有一枚普通块引用时摊开 */
+/** 首行默认收不收：没有可收的东西就不记；纯块引用或只有标签（无自身正文）时摊开 */
 export function firstLineDefaultFolded(block: Block): boolean {
   if (!hasFoldable(block)) return false
-  return ordinaryBlockRef(block) === null
+  if (ordinaryBlockRef(block) !== null) return false
+  // 首行除标签外没有自己的正文：折起来只剩一枚标签、读不出这一条是什么 ⇒ 默认摊开。
+  if (tagIdsOf(block).length > 0 && blockSummary(block) === '') return false
+  return true
 }
 
 /**

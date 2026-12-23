@@ -539,6 +539,17 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
   if (isAutomationBlock(b)) return t('ui.automation.untitled')
   // 预置看法容器无名时以看法种类为脸（与查询/代码同族），不落「无标题」
   if (!hasIdentity(b) && !isJournal(b) && activeStoredViewKind(b)) return viewKindLabelOf(b)
+  // 空正文、只有块标签的块（如一段以标签归类的记录）：标签名是它唯一可读的脸——
+  // 落「无标题」会把成员/面包屑/引用里唯一能认出它的信息丢掉。显示名不是地址（不写 `_aliases`）。
+  // 身份块（页/标签/日记/定义等）不借标签名：它们的名字各有判据。
+  if (!hasIdentity(b) && find) {
+    for (const tagId of tagIdsOf(b)) {
+      const tag = find(tagId)
+      if (!tag) continue
+      const name = aliasLeaf(primaryAliasOf(tag))
+      if (name !== '') return name
+    }
+  }
   return t('ui.page.untitled')
 }
 
