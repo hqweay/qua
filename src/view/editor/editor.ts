@@ -2727,6 +2727,8 @@ export class BlockEditor {
       this.restoreSel()
       return
     }
+    // 选区端点落在正文流边界（标签槽之后）时先收进正文槽：折叠＝落光标，扩选＝改端点
+    this.normalizeFlowBoundarySelection()
     // 插入点跑到正文槽之外时先收回来（否则下面的读数会把一处「不存在的位置」当成偏移）
     if (this.reclaimCaret()) return
     const s = this.readSel()
@@ -2961,20 +2963,9 @@ export class BlockEditor {
          * 收回去（收回去表现为「挂了块标签之后 ⌘→ 不移动」）。
          */
         if (node === flow) {
-          const id = blk.dataset.blockId
-          const b = id ? this.store.find(id) : null
-          const tx = id && this.blockEl(id) === blk ? rowTxEl(blk) : null
-          if (
-            id &&
-            b &&
-            tx &&
-            tx.dataset.embedSlot !== '1' &&
-            !isReadonlyBlock(b) &&
-            canWriteText(b) &&
-            txShown(tx)
-          ) {
-            const off = Math.max(0, Math.min(this.offsetIn(tx, node, s.anchorOffset), plainLen(b.content)))
-            this.placeCaret(id, off)
+          const hit = this.flowBoundaryPos(node, s.anchorOffset)
+          if (hit) {
+            this.placeCaret(hit.id, hit.offset)
             if (this.caretInWritableTx()) return true
           }
         }
@@ -2986,6 +2977,57 @@ export class BlockEditor {
     return true
   }
 
+
+  /**
+   * **本行正文流边界（标签槽之后/之前）→ 正文槽内的同一位置**。
+   *
+   * 浏览器原生移动/拖选落在不可编辑标签槽之后时，锚点或焦点在 `.blk-flow` 自己身上
+   * （偏移在 `.tx` 之外）；语义上它仍是正文首/末偏移。只认本编辑器自己的、可写且
+   * `.tx` 可见的行；其它行（露面槽、只读行、镜像岛）返回 null 交给原逻辑。
+   */
+  private flowBoundaryPos(
+    node: Node,
+    off: number,
+  ): { id: string; offset: number; pos: { node: Node; off: number } } | null {
+    if (node.nodeType !== Node.ELEMENT_NODE) return null
+    const el = node as HTMLElement
+    const blk = el.closest<HTMLElement>('.blk[data-block-id]')
+    const id = blk?.dataset.blockId
+    if (!blk || !id || this.blockEl(id) !== blk || rowFlowEl(blk) !== el) return null
+    const b = this.store.find(id)
+    const tx = rowTxEl(blk)
+    if (!b || !tx || tx.dataset.embedSlot === '1' || isReadonlyBlock(b) || !canWriteText(b) || !txShown(tx)) {
+      return null
+    }
+    const offset = Math.max(0, Math.min(this.offsetIn(tx, el, off), plainLen(b.content)))
+    const pos = this.posAt(id, offset)
+    return pos ? { id, offset, pos } : null
+  }
+
+  /**
+   * **把落在正文流边界上的选区端点收进 `.tx`**（折叠与扩选同一条路）。
+   *
+   * 只改锚在流边界上的那个端点，方向与另一端点（可能跨块）原样保留。
+   * 不收紧的话，选区替换/删除会把不可编辑的标签槽连同 `.tx` 壳一起删掉
+   * （`Shift+⌘→` 或拖选越过标签后打字：模型不动、chip 消失）。
+   */
+  private normalizeFlowBoundarySelection(): boolean {
+    const s = document.getSelection()
+    if (!s || s.rangeCount === 0) return false
+    const a = s.anchorNode
+    const f = s.focusNode
+    if (!a || !f || !this.container.contains(a) || !this.container.contains(f)) return false
+    const na = a.nodeType === Node.ELEMENT_NODE ? this.flowBoundaryPos(a, s.anchorOffset) : null
+    const nf = f.nodeType === Node.ELEMENT_NODE ? this.flowBoundaryPos(f, s.focusOffset) : null
+    if (!na && !nf) return false
+    s.setBaseAndExtent(
+      na ? na.pos.node : a,
+      na ? na.pos.off : s.anchorOffset,
+      nf ? nf.pos.node : f,
+      nf ? nf.pos.off : s.focusOffset,
+    )
+    return true
+  }
 
   /** 这一屏的行筛选（provider；`null` ＝ 这个编辑器没有筛选接缝——里层编辑器就是这样） */
   private rowFilter: (() => RowFilter | null) | null = null

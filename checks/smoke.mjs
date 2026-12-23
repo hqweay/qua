@@ -62486,6 +62486,104 @@ await check('T581 挂了块标签的块：行尾移动落在正文流边界时�
   return `块标签不挡行尾移动：流边界插入点归一化进 .tx 末尾（⌘→ 从块首到正文末）`
 })
 
+await check('T582 选区跨过行尾标签（Shift+⌘→ / 拖选）：端点收进正文槽，打字/删除替换选区且标签在', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots[0]
+    const id = ed.insert.insertBlockAfter(root.id, 'abcd')
+    ed.addTag(id, '探针标签')
+    return { id }
+  })
+  await page.waitForTimeout(250)
+
+  const selectAcross = () =>
+    page.evaluate(({ id }) => {
+      window.__qua.focusBlock(id, 0)
+      const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const flow = row?.querySelector(':scope > .blk-flow')
+      const tx = flow?.querySelector(':scope > .tx')
+      const text = tx?.firstChild
+      if (!flow || !text) throw new Error('前置：正文槽/文本节点不在场')
+      const s = document.getSelection()
+      s.setBaseAndExtent(text, 0, flow, flow.childNodes.length)
+    }, setup)
+  const readState = () =>
+    page.evaluate(({ id }) => {
+      const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const flow = row?.querySelector(':scope > .blk-flow')
+      const tx = flow?.querySelector(':scope > .tx')
+      const s = document.getSelection()
+      const inTx = (n) => Boolean(n && tx?.contains(n))
+      return {
+        model: window.__qua.blocks().find((x) => x.id === id)?.text ?? '',
+        dom: tx?.textContent ?? '',
+        chips: row?.querySelectorAll('.blk-tags .tag-chip[data-tag-id]').length ?? 0,
+        stray: [...(flow?.childNodes ?? [])].filter((n) => n.nodeType === 3 && n.textContent.trim() !== '').length,
+        aInTx: inTx(s?.anchorNode),
+        fInTx: inTx(s?.focusNode),
+        collapsed: s?.isCollapsed,
+        sel: window.__qua.__editor.sel,
+      }
+    }, setup)
+
+  // ① 选区锚在正文、焦点在流边界（标签槽之后）⇒ 两端都收进 .tx，模型仍 0..4
+  await selectAcross()
+  await page.waitForTimeout(150)
+  const norm = await readState()
+  assert(
+    norm.aInTx && norm.fInTx && !norm.collapsed && norm.sel?.aOff === 0 && norm.sel?.hOff === 4,
+    `跨过标签的选区端点应全部收进 .tx：${JSON.stringify(norm)}`,
+  )
+
+  // ② 打字覆盖选区：结果写进正文槽、标签保留（不再吞掉 chip 或不动模型）
+  await page.keyboard.type('X')
+  await page.waitForTimeout(200)
+  const typed = await readState()
+  assert(
+    typed.model === 'X' && typed.dom === 'X' && typed.chips === 1 && typed.stray === 0,
+    `打字应替换正文并保留标签：${JSON.stringify(typed)}`,
+  )
+
+  // ③ 退格覆盖同一选区：正文清空、标签仍在
+  await page.evaluate(({ id }) => window.__qua.__editor.insert.setText(id, 'abcd'), setup)
+  await page.waitForTimeout(180)
+  await selectAcross()
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(200)
+  const removed = await readState()
+  assert(
+    removed.model === '' && removed.dom === '' && removed.chips === 1 && removed.stray === 0,
+    `退格应清空正文并保留标签：${JSON.stringify(removed)}`,
+  )
+
+  // ④ 真机 macOS Shift+⌘→：扩选到行尾后打字仍走正文槽
+  if (process.platform === 'darwin') {
+    await page.evaluate(({ id }) => window.__qua.__editor.insert.setText(id, 'abcd'), setup)
+    await page.waitForTimeout(180)
+    await page.evaluate(({ id }) => window.__qua.focusBlock(id, 0), setup)
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Shift+Meta+ArrowRight')
+    await page.waitForTimeout(150)
+    const expanded = await readState()
+    assert(
+      expanded.aInTx && expanded.fInTx && expanded.sel?.aOff === 0 && expanded.sel?.hOff === 4,
+      `Shift+⌘→ 的端点应收进 .tx：${JSON.stringify(expanded)}`,
+    )
+    await page.keyboard.type('Y')
+    await page.waitForTimeout(200)
+    const realTyped = await readState()
+    assert(
+      realTyped.model === 'Y' && realTyped.dom === 'Y' && realTyped.chips === 1,
+      `Shift+⌘→ 后打字应替换正文并保留标签：${JSON.stringify(realTyped)}`,
+    )
+  }
+  await ctx.close()
+  return `跨过标签的选区端点收进 .tx；打字/退格替换正文且标签保留`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
