@@ -389,6 +389,8 @@ export interface Prefs {
    * 的选择值，凭据仍只按 configId 住系统钥匙串，不在这份 JSON 里；不进库、不参与同步。
    */
   assistantSessions: AssistantSessionsState
+  /** 助手宽页签左侧的会话栏是否常驻（设备态） */
+  assistantRail: boolean
   /**
    * User-editable AI recipes (library state): prompt templates, selected context
    * and budget. Built-ins stay in code and are merged for display only.
@@ -580,6 +582,7 @@ export const DEFAULT_PREFS: Prefs = {
   backgroundResident: false,
   ai: EMPTY_AI_PREFS,
   assistantSessions: defaultAssistantSessions(),
+  assistantRail: true,
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
   tabBar: { ...DEFAULT_TAB_BAR },
@@ -985,6 +988,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
     assistantSessions: normalizeAssistantSessions(p.assistantSessions),
+    assistantRail: p.assistantRail !== false,
     aiRecipes: normalizeAiRecipes(p.aiRecipes),
     // 老板键：缺字段/坏键回默认，不让非法加速键进偏好
     bossKey: normalizeBossKey(p.bossKey),

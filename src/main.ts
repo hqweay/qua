@@ -19,6 +19,7 @@ import './styles/assistant-completion.css'
 import './styles/assistant-reasoning.css'
 import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
+import './styles/assistant-markdown.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
 import './styles/assistant-subagents.css'
@@ -205,6 +206,7 @@ import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
 import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
+import { parseMarkdown } from './core/markdown/parse.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, readBlockTree, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode, type ReadLimits } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef, type AssetSource } from './core/model/model.ts'
@@ -6108,6 +6110,23 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
   saveSessions: state => {
     prefs().assistantSessions = state
     scheduleDeviceSave()
+  },
+  sessionRail: {
+    get: () => prefs().assistantRail,
+    set: (open) => {
+      prefs().assistantRail = open
+      scheduleDeviceSave()
+    },
+  },
+  insertIntoNote: (markdown) => {
+    const host = ed.doc.roots[0]
+    const caret = ed.sel?.aBlock
+    const parsed = parseMarkdown(markdown)
+    const at = caret && locate(ed.doc, caret) ? { targetId: caret } : host ? { appendTo: host.id } : null
+    const done = at !== null && ed.clip.pasteParsed(parsed.blocks, parsed.unsupported, at).applied
+    if (done && host) app.toast(t('ui.ai.assistant.inserted', { name: displayNameOf(host) }), 'info')
+    else app.toast(t('ui.ai.assistant.insertNeedsCaret'), 'warn')
+    return done
   },
   skillsSnapshot: () => skillsSnapshotNow(),
   loadSkillBody: (skill) => loadSkillBodyFor(skill),

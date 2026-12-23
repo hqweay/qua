@@ -10,7 +10,8 @@ import type { CliAgentId } from '../../core/ai/agent-defs.ts'
 import type { DelegationAvailability, DelegationBlockReason } from '../../core/ai/delegation.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { formatWorkDuration, renderMarkdownInto } from './assistant-work.ts'
+import { renderMarkdownInto } from './assistant-markdown.ts'
+import { formatWorkDuration } from './assistant-work.ts'
 
 export interface AssistantSubagentsOptions {
   agentForModel: (model: string) => CliAgentId | undefined

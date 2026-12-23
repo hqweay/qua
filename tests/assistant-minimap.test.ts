@@ -313,7 +313,7 @@ test('minimap 指针/键盘/滚动与夹取辅助：边界与比例解析纯逻�
 test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、无障碍与 textContent 安全', () => {
   const pure = read('src/core/ai/assistant-minimap.ts')
   const css = read('src/styles/assistant-chat.css')
-  const ui = read('src/ui/overlay/ai-batch.ts')
+  const ui = read('src/ui/overlay/assistant-minimap.ts') + read('src/ui/overlay/ai-batch.ts')
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
 

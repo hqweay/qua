@@ -4948,9 +4948,9 @@
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-pill);
-  background: linear-gradient(145deg, var(--ui-text) 28%, var(--ui-accent));
+  background: var(--ui-text);
   color: var(--ui-surface);
-  box-shadow: var(--ui-shadow-low);
+  box-shadow: none;
   cursor: pointer;
   transition: transform var(--ui-dur-1) var(--ui-ease-out), background-color var(--ui-dur-1) var(--ui-ease-out), color var(--ui-dur-1) var(--ui-ease-out);
 }
@@ -4965,7 +4965,7 @@
 }
 .ai-batch .batch-send:disabled {
   opacity: 1;
-  background: var(--ui-surface-sunken);
+  background: var(--ui-bg-hover);
   color: var(--ui-text-tertiary);
   box-shadow: none;
   transform: none;

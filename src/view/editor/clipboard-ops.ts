@@ -242,15 +242,17 @@ export class ClipboardOps {
   pasteParsed(
     blocks: readonly ParsedBlock[],
     unsupported: string[],
-    opts?: { targetId?: string },
+    /** `appendTo`：没有光标可参照时接在这一页末尾（末行可能是查询这类不收同级粘贴的块，不能拿它当落点） */
+    opts?: { targetId?: string; appendTo?: string },
   ): { applied: boolean; unsupported: string[]; refused: boolean } {
     if (blocks.length === 0) return { applied: false, unsupported, refused: false }
     if (this.ed.structuralScope === 'roots') return { applied: false, unsupported, refused: true }
     const selIds = opts?.targetId ? [] : this.ed.bsel.hasBlockSelection() ? this.ed.bsel.selectedRootIds() : []
-    const targetId = opts?.targetId ?? selIds[selIds.length - 1] ?? this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
+    const targetId = opts?.appendTo ?? opts?.targetId ?? selIds[selIds.length - 1] ?? this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
     if (!targetId) return { applied: false, unsupported, refused: true }
     const target = this.ed.store.find(targetId) ?? locate(this.ed.doc, targetId)?.block
-    if (!target || isQueryBlock(target) || isAutomationBlock(target) || !canWriteText(target)) {
+    const append = opts?.appendTo !== undefined
+    if (!target || isQueryBlock(target) || isAutomationBlock(target) || (!append && !canWriteText(target))) {
       return { applied: false, unsupported, refused: true }
     }
     const floc = locate({ roots: this.ed.store.blocks } satisfies Doc, targetId)
@@ -258,7 +260,7 @@ export class ClipboardOps {
     const hasChecklist = parsedHasChecklist(blocks)
     if (hasChecklist && todoCheckTrashed(this.ed.store.blocks)) return { applied: false, unsupported, refused: true }
     // 空块且没有子树才让位：否则接管会把已有子块和粘来的节树混成一段
-    const takeover = selIds.length === 0 && isBlankPlaceholder(target) && !target.children.some((c) => !isDeleted(c))
+    const takeover = !append && selIds.length === 0 && isBlankPlaceholder(target) && !target.children.some((c) => !isDeleted(c))
 
     this.ed.beginUndoEntry()
     const inserted: string[] = []
@@ -295,6 +297,8 @@ export class ClipboardOps {
           })
           insertForest(first.children, targetId, 0)
           insertForest(forest.slice(1), floc.parent?.id ?? null, floc.index + 1)
+        } else if (append) {
+          insertForest(forest, target.id, target.children.length)
         } else {
           insertForest(forest, floc.parent?.id ?? null, floc.index + 1)
         }

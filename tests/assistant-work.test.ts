@@ -25,15 +25,15 @@ test('内联工作块摘要：真实实时耗时、工具次数与完成态总�
     startedAt: 1_000,
     reasoning: '先想',
     tools: [{ id: 't1', name: 'qua_read', args: '', status: 'running', output: '' }],
-  }), 13_400), '正在工作… 12 秒，调用 1 次工具')
+  }), 13_400), '正在工作… 12 秒 · 1 步')
 
   const tools = [
     { id: 't1', name: 'qua_read', args: '', status: 'success' as const, output: 'ok' },
     { id: 't2', name: 'qua_update', args: '', status: 'success' as const, output: 'ok' },
   ]
-  assert.equal(assistantWorkSummary(snapshot({ reasoning: '先核对', tools, workMs: 7_650 })), '已思考 7 秒，调用 2 次工具')
+  assert.equal(assistantWorkSummary(snapshot({ reasoning: '先核对', tools, workMs: 7_650 })), '已思考 7 秒 · 2 步')
   assert.equal(assistantWorkSummary(snapshot({ reasoning: '先核对', workMs: 7_650 })), '已思考 7 秒')
-  assert.equal(assistantWorkSummary(snapshot({ tools, workMs: 7_650 })), '已工作 7 秒，调用 2 次工具')
+  assert.equal(assistantWorkSummary(snapshot({ tools, workMs: 7_650 })), '已工作 7 秒 · 2 步')
   assert.equal(assistantWorkSummary(snapshot({ workMs: 65_000 })), '已工作 1 分 5 秒')
   assert.equal(assistantWorkSummary(snapshot({ workMs: 0 })), '', '无内容且 0ms 不显示空耗时行')
   assert.equal(formatWorkDuration(59_999), '59 秒')

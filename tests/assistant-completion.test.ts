@@ -313,7 +313,7 @@ test('聊天来源小块契约：编辑/已发 @ 跳转、出处圆点预览与�
   assert.match(ui, /batch-cite-dot/, '出处小块带编号圆点')
   assert.match(ui, /showSourcePreview\(button, source, sourceNumber\)[\s\S]*?addEventListener\('focus'/, '悬停与键盘聚焦都预览来源')
   assert.match(ui, /this\.sourcePreviewEl && !this\.sourcePreviewEl\.hidden[\s\S]*?this\.hideSourcePreview\(\)/, 'Esc 先关来源预览')
-  assert.match(ui, /if \(!leftovers\.length && !missingMentions\.length\) \{\s*\n\s*bubble\.append\(content, this\.messageActions/, '无剩余材料/附件时保持原有消息操作栏拼装')
+  assert.match(ui, /if \(!leftovers\.length && !missingMentions\.length\) \{\s*\n\s*bubble\.append\(this\.messageActions/, '无剩余材料/附件时保持原有消息操作栏拼装')
   assert.match(css, /\.batch-source-preview\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*var\(--ui-z-tip\);/, '来源预览浮在视口层')
   assert.match(css, /\.ai-batch \.batch-cite-dot\s*\{[^}]*border-radius:\s*var\(--ui-radius-pill\);/, '来源圆点为圆形'
   )
