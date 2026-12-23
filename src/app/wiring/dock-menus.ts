@@ -6,7 +6,7 @@
  * 咬合变成显式的 deps 清单——一半来自 `setupDocks` 的返回（状态的家在那边），
  * 一半是装配层的活引用（换库/焦点切换会变的，一律现取，不传值）。
  */
-import { activeDockTab, aliasesOf, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
+import { activeDockTab, aliasesOf, canFillTab, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, isRecordHost, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -32,6 +32,8 @@ export interface DockMenusDeps {
   addDockEntry: (side: 'left' | 'right', entry: DockEntry) => boolean
   addDerived: (side: 'left' | 'right', id: DerivedCardId) => void
   addUtility: (side: 'left' | 'right', face: UtilityFaceId) => void
+  /** 把一张大卡单独放成一整面 */
+  cardToFull: (side: 'left' | 'right', key: string) => void
   openPluginPanel: (plugin: string, panel: string, side: 'left' | 'right') => void
   /** 启用着的插件带来的面板 */
   pluginPanels: () => readonly { plugin: string; panel: string; title: string; icon: string }[]
@@ -152,6 +154,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
         : []),
       ...(centerOpenable ? [{ id: 'openWide', label: t('ui.dock.openWide'), icon: 'lucide:maximize-2' }] : []),
       ...(isCalendarCard ? [{ id: 'calendarSettings', label: t('ui.dock.calendarSettings'), icon: 'lucide:settings' }] : []),
+      ...(entry && canFillTab(entry) && !tab.full ? [{ id: 'full', label: t('ui.dock.toFull'), icon: 'lucide:panel-left' }] : []),
       { id: 'closeOthers', label: t('ui.dock.closeOtherWindows'), icon: 'lucide:circle-x', disabled: windows.length <= 1 },
       { id: 'closeAll', label: t('ui.dock.closeAllWindows'), icon: 'lucide:x', disabled: windows.length === 0 },
       {
@@ -214,6 +217,9 @@ export function setupCardMenus(deps: DockMenusDeps) {
           case 'calendarSettings':
             void deps.getRegistry().invoke('core.settings/open', { section: 'calendar' }, 'dock')
             return
+          case 'full':
+            deps.cardToFull(side, key)
+            return
           case 'closeOthers':
             deps.closeOtherWindows(side, key)
             return
@@ -238,6 +244,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const rows: Row[] = []
     walkForest(deps.store.blocks, (b) => {
       if (rows.length >= 300) return false
+      if (isRecordHost(b)) return
       const aliases = aliasesOf(b)
       rows.push({
         id: `shortcut-block/${b.id}`,

@@ -157,6 +157,9 @@ input {
   --dock-left-w: var(--ui-dock-w-left);
   --dock-right-w: var(--ui-dock-w-right);
   --dock-center-min: var(--ui-center-min);
+  /* 侧槽窄条占的宽（没有窄条时为 0）：网格整体让出两侧，槽列自己的宽不变 */
+  --dock-rail-w: 0px;
+  padding-inline: var(--dock-rail-w);
   /* 窄缩放（页面 zoom 变小）时侧槽物理宽可能放不下固定尺寸的顶栏抬头；
      槽列与顶栏列共用同一份“不小于抬头物理需要”的宽，二者边界才不漂 */
   --dock-left-fit-min: var(--dock-left-min);
@@ -216,7 +219,7 @@ body {
   /* 顶栏永远贴满窗口：路由/助手让宽工作区时，右端固定工具组与窗控安全区照样稳 */
   min-inline-size: calc(100vw * var(--qua-page-zoom, 1));
   grid-template-columns:
-    minmax(var(--topbar-left-min), calc(var(--dock-left-w) * var(--qua-page-zoom, 1)))
+    minmax(var(--topbar-left-min), calc((var(--dock-left-w) + var(--dock-rail-w)) * var(--qua-page-zoom, 1)))
     minmax(0, 1fr)
     var(--topbar-right-min);
   height: var(--ui-topbar-h);

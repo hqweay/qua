@@ -59,6 +59,8 @@ interface SettingsPrefs {
   enterStyle: 'roam' | 'logseq'
   /** 页签条的摆法（设备态） */
   tabBar: { side: 'top' | 'left' }
+  /** 侧槽窄条（设备态） */
+  dockRail: 'auto' | 'on' | 'off'
   /** 新导入静态图片压成 AVIF（设备态） */
   imageAvif: boolean
   /** 粘贴链接时自动获取网页标题（设备态） */
@@ -138,6 +140,7 @@ export interface SettingsFaceDeps {
   patchEnterStyle: (style: 'roam' | 'logseq') => void
   /** 页签条摆在顶部还是左侧 */
   setTabBarSide: (side: 'top' | 'left') => void
+  setDockRail: (mode: 'auto' | 'on' | 'off') => void
   /** 写「新导入静态图片压成 AVIF」（设备态；装配层落盘，下次导入生效） */
   patchImageAvif: (on: boolean) => void
   /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
@@ -848,6 +851,7 @@ export class SettingsFace {
       this.rowJournalDate(),
       this.rowPropsLine(),
       this.rowTabBar(),
+      this.rowDockRail(),
       this.rowEnterStyle(),
       this.rowImageAvif(),
       this.rowLinkTitle(),
@@ -1149,6 +1153,33 @@ export class SettingsFace {
     return settingRow('ui.settings.tabBar', control, {
       desc: 'ui.settings.tabBarHint',
       settings: 'tab-bar',
+    })
+  }
+
+  private rowDockRail(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
+    const opts = [
+      { value: 'auto', label: 'ui.settings.dockRailAuto' },
+      { value: 'on', label: 'ui.settings.dockRailOn' },
+      { value: 'off', label: 'ui.settings.dockRailOff' },
+    ] as const
+    for (const opt of opts) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.settingsDockRail = opt.value
+      b.textContent = t(opt.label)
+      if (this.deps.prefs().dockRail === opt.value) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.setDockRail(opt.value)
+        this.render()
+      })
+      control.append(b)
+    }
+    return settingRow('ui.settings.dockRail', control, {
+      desc: 'ui.settings.dockRailHint',
+      settings: 'dock-rail',
     })
   }
 

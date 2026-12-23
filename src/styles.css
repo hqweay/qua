@@ -19,6 +19,8 @@
 @import './styles/slots.css';
 @import './styles/center.css';
 @import './styles/tab-rail.css';
+@import './styles/dock-rail.css';
+@import './styles/doctree.css';
 @import './styles/split.css';
 @import './styles/reader.css';
 @import './styles/player.css';

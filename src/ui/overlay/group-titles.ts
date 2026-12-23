@@ -53,6 +53,8 @@ const GROUP_TITLES: Record<string, string> = {
   'sel/2-ref': t('menu.group.ref'),
   'sel/2-convert': t('menu.group.convert'),
   'pick/1': t('menu.group.pickPage'),
+  'doctree/1-recent': t('ui.doctree.recent'),
+  'doctree/2-all': t('ui.doctree.all'),
   'pick/2': t('menu.group.pickTag'),
   // 自动化运行选择器：命中集与「任意块」搜索是两组不同的结果来源
   'pick/1-match': t('menu.group.matched'),

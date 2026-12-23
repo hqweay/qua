@@ -193,6 +193,7 @@ export const LIBRARY_READS = {
    * ⚠️ **引述类型表的块必须在这一段里**：它物化在顶层、没有页/标签露面、也不是字段定义，
    *    doc 与闭包装载永远碰不到它。漏了它，类型表就只在「恰好被打开过」时才读得到，
    *    其余时候读路径静默回退内置七种——用户改过的名字/颜色看起来没保存。
+   *    资料库目录（`_docTree`）同理：漏了它，重启后整棵目录是空的。
    */
   catalogIdentity: `select ${BLOCK_COLUMNS} from ${B} b where b.deleted is not null
     union
@@ -202,7 +203,7 @@ export const LIBRARY_READS = {
     union
     select ${BLOCK_COLUMNS} from ${B} b join ${P} p on p.block = b.id where p.name = '_automation'
     union
-    select ${BLOCK_COLUMNS} from ${B} b join ${P} p on p.block = b.id where p.name = '_calloutTypes'`,
+    select ${BLOCK_COLUMNS} from ${B} b join ${P} p on p.block = b.id where p.name in ('_calloutTypes', '_docTree')`,
 
   /**
    * **依赖方查询**（改名／清除的低频路径）：谁引用了这一块——正文引用、标签成员、

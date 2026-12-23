@@ -98,12 +98,12 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   )
   assert.match(
     shell,
-    /minmax\(var\(--topbar-left-min\),\s*calc\(var\(--dock-left-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)/,
-    '顶栏左列宽应跟随缩放后的左槽物理宽',
+    /minmax\(var\(--topbar-left-min\),\s*calc\(\(var\(--dock-left-w\)\s*\+\s*var\(--dock-rail-w\)\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)/,
+    '顶栏左列宽应跟随缩放后的左槽（含窄条）物理宽',
   )
   assert.match(
     shell,
-    /minmax\(var\(--topbar-left-min\),\s*calc\(var\(--dock-left-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)\s*minmax\(0,\s*1fr\)\s*var\(--topbar-right-min\);/,
+    /minmax\(var\(--topbar-left-min\),\s*calc\(\(var\(--dock-left-w\)\s*\+\s*var\(--dock-rail-w\)\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)\s*minmax\(0,\s*1fr\)\s*var\(--topbar-right-min\);/,
     '顶栏右列只留原生窗口控件安全区，不随右槽宽变化（右端齿轮/工具开关左右槽不漂）',
   )
   const topbarGrid = shell.match(/#topbar\s*\{[\s\S]*?\}/)?.[0] ?? ''

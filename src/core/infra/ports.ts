@@ -1292,6 +1292,11 @@ export interface App {
   setCodeWrap(blockId: string, wrap: boolean): void
   /** 开/关一个槽（槽的开关归槽自己；`side` 只有左右，中心槽常驻） */
   toggleDock(side: 'left' | 'right'): void
+  /** 亮出资料库目录（没有就在左侧开一张整面页签） */
+  showDocTree(): boolean
+  /** 收进资料库的某一页：普通块放镜像，页面和标签放入口；去哪儿由用户挑 */
+  collectToDocTree(ids: readonly string[]): boolean
+  locateInDocTree(): boolean
   /**
    * 收起 / 展开一侧槽里的**所有卡**（槽头那颗按钮的键盘入口）。
    * 判据与按钮同一条：有展开的卡 ⇒ 全收；全收着 ⇒ 全展开。

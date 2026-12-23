@@ -26,6 +26,8 @@ export const STATE_SUBJECT = {
   mountViews: 'library',
   mountGroups: 'library',
   directorySorts: 'library',
+  docTreeOpen: 'library',
+  docTreeRecent: 'library',
   pageMode: 'library',
   journalMounts: 'library',
   palettePins: 'library',
@@ -77,6 +79,7 @@ export const STATE_SUBJECT = {
   quickNoteKey: 'device',
   videoDanmaku: 'device',
   tabBar: 'device',
+  dockRail: 'device',
   // 条目指向库里的块，但「这台机器刚关了什么」不该同步给别的设备；跨库由条目自带的库 id 隔开
   closedTabs: 'device',
 } as const satisfies Record<StateKey, StateSubject>

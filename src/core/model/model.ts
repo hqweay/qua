@@ -608,6 +608,8 @@ export type SystemPropId =
   | typeof CALLOUT_PROP
   // 引述类型表（隐藏单例块上的记录域；读路径回退内置表）
   | typeof CALLOUT_TYPES_PROP
+  // 资料库目录的入口表（隐藏单例块上的记录域；判据住 `doctree/doc-tree.ts`）
+  | '_docTree'
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
   | typeof VIDEO_PROP
@@ -979,6 +981,14 @@ export function isJournalBlock(b: Block | undefined): boolean {
 /** **字段定义块**：有 `_kind`。定义的种类是它自己的数据，不需要第二份声明 */
 export function isPropDefBlock(b: Block | undefined): boolean {
   return b?.props?._kind !== undefined
+}
+
+/**
+ * **记录表的承载块**（引述类型表、资料库目录）：没有正文、没有名字，只装一张表。
+ * 它不是内容：「列出全部」的查询与挑块的清单都不该冒出这一条空行。
+ */
+export function isRecordHost(b: Block): boolean {
+  return b.props?.[CALLOUT_TYPES_PROP] !== undefined || b.props?._docTree !== undefined
 }
 
 /**

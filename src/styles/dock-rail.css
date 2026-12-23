@@ -1,0 +1,114 @@
+/* ---------------------------------------------------------- 侧槽窄条
+   与槽顶那排页签是同一组数据（`renderSlotTabs` 画两次），这里只把它竖过来。
+   窄条在时横排让位：屏上只留一份。 */
+.dock-rail {
+  display: none;
+}
+body[data-dock-rail='1'] #app {
+  --dock-rail-w: var(--ui-dock-rail-w);
+}
+body[data-dock-rail='1'] .dock > .dock-tabs {
+  display: none;
+}
+/* 整面页签的正文直接接在顶栏下面，横排让位后不留空行 */
+body[data-dock-rail='1'] .dock-rail {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  inline-size: var(--ui-dock-rail-w);
+  height: auto;
+  padding: calc(var(--ui-topbar-inset) + var(--ui-gap-2)) 0 var(--ui-gap-4);
+  background: var(--ui-surface-sunken);
+}
+#dock-rail-left {
+  inset-inline-start: 0;
+  border-inline-end: var(--ui-sep) solid var(--ui-border-subtle);
+}
+#dock-rail-right {
+  inset-inline-end: 0;
+  border-inline-start: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.dock-rail > .dock-tabs-view {
+  flex-direction: column;
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 0;
+  gap: var(--ui-gap-2);
+  overflow: hidden auto;
+}
+.dock-rail .dock-tab {
+  flex: none;
+  justify-content: center;
+  inline-size: var(--ui-topbar-btn);
+  min-inline-size: 0;
+  block-size: var(--ui-topbar-btn);
+  padding: 0;
+  border-radius: var(--ui-radius-lg);
+}
+.dock-rail .dock-tab-title {
+  display: none;
+}
+.dock-rail .dock-tab-add {
+  inline-size: var(--ui-topbar-btn);
+  block-size: var(--ui-topbar-btn);
+  border-radius: var(--ui-radius-lg);
+}
+/* 槽收着（或右槽被助手接管）时，没有哪一格是「正在看的」 */
+body[data-dock-left='closed'] #dock-rail-left .dock-tab[data-active='1'],
+body[data-dock-right='closed'] #dock-rail-right .dock-tab[data-active='1'],
+body[data-assistant='dock'] #dock-rail-right .dock-tab[data-active='1'] {
+  background: transparent;
+  color: var(--ui-text-tertiary);
+}
+body[data-assistant='dock']:not([data-dock-right='closed']) .dock-rail-assistant {
+  background: var(--ui-bg-current);
+  color: var(--ui-text);
+}
+.dock-rail .dock-tab[data-tab-drop='before'] {
+  box-shadow: inset 0 2px 0 var(--ui-accent);
+}
+.dock-rail .dock-tab[data-tab-drop='after'] {
+  box-shadow: inset 0 -2px 0 var(--ui-accent);
+}
+/* 左格从窄条顶上开始：开关落在窄条那一列的正中 */
+body[data-dock-rail='1']:not([data-platform='darwin']) {
+  --topbar-left-pad: var(--ui-gap-3);
+}
+
+/* ---------------------------------------------------------- 整面页签
+   一页只放一样东西：卡片外框与排布整个撤掉，内容自己滚。 */
+.dock[data-full='1'] > .dock-stack {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.dock[data-full='1'] > .dock-stack > .dock-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.dock[data-full='1'] > .dock-stack > .dock-card > .dock-card-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--ui-gap-4) var(--ui-gap-5);
+}
+.dock[data-full='1'] > .dock-stack > .dock-card > .dock-card-head {
+  pointer-events: none;
+  padding-inline: var(--ui-gap-4);
+}
+.dock[data-full='1'] > .dock-stack > .dock-card > .dock-card-head > :not(.dock-card-title) {
+  display: none;
+}
+.dock[data-full='1'] > .dock-stack > .dock-card > .dock-card-head > .dock-card-title {
+  opacity: 1;
+}

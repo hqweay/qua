@@ -12,7 +12,7 @@ test('侧栏页签拖拽排序：页签标签可拖动，拖起/经过/落下只
   assert.match(dnd, /export const DOCK_TAB_MIME = 'application\/x-qua-dock-tab'/, '页签拖拽载荷独立 MIME')
   assert.match(tabs, /reorderTab\?\(sourceSide: string, sourceTabId: string, targetTabId: string, place: 'before' \| 'after'\): void/, '槽页签回调暴露排序语义')
   assert.match(tabs, /tabEl\.draggable = true[\s\S]*?addEventListener\('dragstart',[\s\S]*?e\.dataTransfer\.setData\(DOCK_TAB_MIME, JSON\.stringify\(\{[\s\S]*?e\.dataTransfer\.setData\('text\/plain', tabEl\.dataset\.title \|\| tabId\)/, '拖起页签写载荷与可读文本')
-  assert.match(tabs, /tabEl\.addEventListener\('dragover',[\s\S]*?hasDockTabPayload\(e\.dataTransfer\)[\s\S]*?const place = e\.clientX < rect\.left \+ rect\.width \/ 2 \? 'before' : 'after'[\s\S]*?tabEl\.dataset\.tabDrop = place/, '悬停半区决定插入到前/后并显示指示')
+  assert.match(tabs, /tabEl\.addEventListener\('dragover',[\s\S]*?hasDockTabPayload\(e\.dataTransfer\)[\s\S]*?orient === 'v' \? e\.clientY < rect\.top \+ rect\.height \/ 2 : e\.clientX < rect\.left \+ rect\.width \/ 2[\s\S]*?tabEl\.dataset\.tabDrop = place/, '悬停半区决定插入到前/后并显示指示')
   assert.match(tabs, /tabEl\.addEventListener\('drop',[\s\S]*?parseTabDragPayload\(e\.dataTransfer\?\.getData\(DOCK_TAB_MIME\) \?\? ''\)[\s\S]*?handlersOf\.get\(root\)\?\.reorderTab\?\.\(payload\.side, payload\.id, tabEl\.dataset\.tabId \?\? id, place\)/, '落下交给 reorderTab 并阻止卡片落点误处理')
   assert.match(tabs, /tabEl\.addEventListener\('dragend',[\s\S]*?delete tabEl\.dataset\.dragging[\s\S]*?clearTabDropMarks\(root\)/, 'dragend 清理拖拽与指示态')
   assert.doesNotMatch(tabs, /assistant|SlotTabKind|draggedAssistantTab/, '页签条无助手虚拟页签特判')
@@ -31,8 +31,8 @@ test('窗口摆放跨侧共存：从正文新增不搬走对侧，显式拖动�
   assert.doesNotMatch(docks, /跨侧仍唯一|另一侧任何 tab 里有它都搬过来/, 'openWindow 不再跨侧搬走已有摆放')
   assert.match(
     docks,
-    /function openWindowNow\([\s\S]*?const tab = tabOf\(side\)[\s\S]*?if \(!findDock\(tab\.cards, key\)\)[\s\S]*?dock\.pinnedCards\[windowPinKey\(side, tab\.id, entry\)\] = true/,
-    '新增摆放只挂当前侧当前页签，同页签已有不重复、pin 按摆放键存',
+    /function openWindowNow\([\s\S]*?const tab = cardTabOf\(side\)[\s\S]*?if \(!findDock\(tab\.cards, key\)\)[\s\S]*?dock\.pinnedCards\[windowPinKey\(side, tab\.id, entry\)\] = true/,
+    '新增摆放只挂当前侧的普通页签（整面页签只放一样东西，不收第二张），同页签已有不重复、pin 按摆放键存',
   )
   assert.match(docks, /function moveCard\([\s\S]*?moveWindowFold\([\s\S]*?moveCardPin\(/, '显式卡片跨侧/跨页签移动迁移折叠与常驻')
   assert.match(docks, /function dropCardOnTab\([\s\S]*?src\.side !== side[\s\S]*?moveWindowFold[\s\S]*?moveCardPin[\s\S]*?else \{[\s\S]*?copyCardPin/, '跨侧卡片搬家迁移；同侧复制是新摆放')

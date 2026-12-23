@@ -7,7 +7,7 @@ import { t } from '../../core/infra/msg.ts'
 import type { Anchor, Handler } from '../../core/infra/ports.ts'
 import { isSettingsSection } from '../../core/views/surface.ts'
 import { BLOCK_MENU_WIDTH } from '../../ui/overlay/layers.ts'
-import { curBlock, S } from './shared.ts'
+import { curBlock, S, idsOfThisCall } from './shared.ts'
 
 export const VIEW_HANDLERS: Record<string, Handler> = {
   /* ---- zoom ---- */
@@ -181,6 +181,13 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.setPropsLineMode(blockId, S(a.mode, ''))
     return true
   },
+  'core.doctree/show': (_a, app) => app.showDocTree(),
+  'core.doctree/collect': (a, app) => {
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    return ids !== null && app.collectToDocTree(ids)
+  },
+  'core.doctree/add-page': (_a, app) => app.collectToDocTree([app.activePageId()]),
+  'core.doctree/locate': (_a, app) => app.locateInDocTree(),
   'core.dock/toggle-left': (_a, app) => {
     app.toggleDock('left')
     return true

@@ -23,7 +23,7 @@ import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
-import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canFillTab, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
@@ -213,6 +213,10 @@ export interface Prefs {
    * `default` 不写盘——「没选过」与「选了先序」不是一回事，与 `mountViews` 的 `outline` 同口径。
    */
 
+  /** 资料库目录里动过手的展开／收起（缺省：第一层展开、往下收起） */
+  docTreeOpen: Record<string, boolean>
+  /** 最近收录过的几页（「收录到…」排在最前） */
+  docTreeRecent: string[]
   directorySorts: Partial<Record<'page' | 'tag' | 'schema' | 'automation', 'name' | 'time'>>
   /**
    * **新建页的默认模式**（库态）：大纲／文档。首次＝大纲；用户上次选的记在这里，
@@ -412,6 +416,8 @@ export interface Prefs {
   videoDanmaku: boolean
   /** 页签条的摆法：顶部横排／左侧竖排（设备态） */
   tabBar: TabBarPrefs
+  /** 侧槽窄条（设备态）：`auto` ＝有整面页签时才出现，没用过的人看到的界面不变 */
+  dockRail: DockRailMode
   /** 最近关闭的页签（设备态，按关闭时间倒序） */
   closedTabs: ClosedTab[]
 }
@@ -424,6 +430,13 @@ export interface Prefs {
  */
 export function codeWrapsOf(prefs: Pick<Prefs, 'codeNoWrap'>, blockId: string): boolean {
   return prefs.codeNoWrap[blockId] !== true
+}
+
+export type DockRailMode = 'auto' | 'on' | 'off'
+
+export function dockRailShown(prefs: Pick<Prefs, 'dockRail' | 'dock'>): boolean {
+  if (prefs.dockRail !== 'auto') return prefs.dockRail === 'on'
+  return [prefs.dock.left, prefs.dock.right].some((slot) => slot.tabs.some((tab) => tab.full === true))
 }
 
 /** 单个槽的本地状态：宽度/开关归物理槽，卡片按 tab 分成几份 */
@@ -562,6 +575,8 @@ export const DEFAULT_PREFS: Prefs = {
   savedSearches: [],
   mountViews: {},
   directorySorts: {},
+  docTreeOpen: {},
+  docTreeRecent: [],
   mountGroups: {},
   pageMode: 'outline',
   dock: DEFAULT_DOCK,
@@ -595,6 +610,7 @@ export const DEFAULT_PREFS: Prefs = {
   quickNoteKey: '',
   videoDanmaku: true,
   tabBar: { ...DEFAULT_TAB_BAR },
+  dockRail: 'auto',
   closedTabs: [],
 }
 
@@ -631,6 +647,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         ...(icon !== '' ? { icon } : {}),
         cards: tabCards,
         solo: typeof rawSolo === 'string' && tabCards.some((e) => dockKey(e) === rawSolo) ? rawSolo : null,
+        ...(o.full === true && tabCards.length === 1 && canFillTab(tabCards[0]!) ? { full: true as const } : {}),
       }
     }
     const tabs: DockTab[] = rawTabs && rawTabs.length > 0
@@ -946,11 +963,20 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     journalMounts: canonicalMountEntries(p.journalMounts),
     mountViews,
     directorySorts,
+    docTreeOpen: (() => {
+      const raw = p.docTreeOpen
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      return Object.fromEntries(Object.entries(raw).filter(([k, v]) => k !== '' && typeof v === 'boolean'))
+    })(),
+    docTreeRecent: Array.isArray(p.docTreeRecent)
+      ? [...new Set(p.docTreeRecent.filter((x): x is string => typeof x === 'string' && x !== ''))].slice(0, 5)
+      : [],
     mountGroups,
     keys,
     libraryKeys,
     recentCommands,
     tabBar: normalizeTabBar(p.tabBar),
+    dockRail: p.dockRail === 'on' || p.dockRail === 'off' ? p.dockRail : 'auto',
     closedTabs: normalizeClosedTabs(p.closedTabs),
     recentIcons,
     recentColors,

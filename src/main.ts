@@ -82,6 +82,7 @@ import { apiCommands, deleteCommands, devCommands, journalCommands, mentionComma
 import { automationCommands } from './app/commands/automation.ts'
 import { mergeCommands } from './app/commands/merge.ts'
 import { panelTheme } from './app/wiring/panel-theme.ts'
+import { setupDocTree } from './app/wiring/doc-tree.ts'
 import { createPluginCatalog, setupPlugins, type PluginsController } from './app/wiring/plugins.ts'
 import { idsOfThisCall } from './app/handlers/shared.ts'
 import { openNameChoice } from './app/retrieval/name-choice.ts'
@@ -1781,7 +1782,39 @@ function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
   return null
 }
 
-const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, refreshHistoryState } = setupDocks({
+/** 资料库目录：先于侧槽与挂载区装配（两边都要向它要东西）；用到的入口一律调用时现取 */
+const docTree = setupDocTree({
+  kb,
+  store: blocks,
+  run: (fn, opts) => runTx(fn, opts),
+  layers: () => layers,
+  prefs,
+  scheduleDeviceSave: () => scheduleDeviceSave(),
+  activeId: () => ws.activeId,
+  openBlock: (id, place) => app.openBlock(id, place),
+  renamePage: (id, name) => app.renamePage(id, name),
+  deletePage: (id) => void registry.invoke('core.block/delete', { blockId: id }, 'dock'),
+  undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
+  ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
+  showPanel: () => openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() }),
+  syncFaces: () => syncDocTrees(),
+  sections: () =>
+    [...mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')].flatMap((sec) => {
+      const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
+      const host = sec.dataset.sec || sec.dataset.secHost || ''
+      return slot && host !== '' ? [{ host, slot }] : []
+    }),
+  pin: (id) => workset?.pin([id]),
+  taggedIds: (id) =>
+    libraryClient
+      ? libraryClient.dependents(id).then((r) => {
+          if (r.status !== 'ok') throw new Error(r.status)
+          return r.value.tag
+        })
+      : null,
+})
+
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
   assistantPanel: () => {
     const entry = assistantHolder.current
     if (!entry || !(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return null
@@ -1827,6 +1860,8 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
    * 归槽那套（与派生卡同型）。
    */
   plugins: () => plugins,
+  createDocTree: () => docTree.createFace(),
+  setDockOpen: (side, open) => setDockOpen(side, open),
   createSearchCard: (side, key) =>
     new SearchCard({
       faceDeps: searchFaceDeps,
@@ -2283,6 +2318,11 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     scheduleDeviceSave()
   },
   setTabBarSide: (side) => tabBar.setSide(side),
+  setDockRail: (mode) => {
+    prefs().dockRail = mode
+    renderDocks()
+    scheduleDeviceSave()
+  },
   setLibraryThemeDefault: (variant, themeId) => {
     prefs().libraryTheme = { ...prefs().libraryTheme, [variant]: themeId }
     scheduleDeviceSave()
@@ -7516,6 +7556,12 @@ const app: App = {
   },
   toggleVerticalTabs: () => tabBar.toggleVertical(),
   toggleTabRail: () => tabBar.toggleRail(),
+  showDocTree: () => {
+    openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() })
+    return true
+  },
+  collectToDocTree: (ids) => docTree.collect(ids),
+  locateInDocTree: () => docTree.locate(),
   closeOtherTabs: (id) => closeOtherTabs(id),
   closeAllTabs: () => closeAllTabs(),
   closeLeftTabs: (id) => closeLeftTabs(id),
@@ -8533,6 +8579,7 @@ const {
   activateRefsFor,
   recordRecentColor,
 } = setupPanels({
+  syncChildCards: () => docTree.syncSections(),
   blocks,
   kb,
   app,
@@ -9013,6 +9060,7 @@ menus = setupCardMenus({
   openPluginPanel,
   pluginPanels: () => plugins?.panels() ?? [],
   cardStateFor,
+  cardToFull,
   closeCard,
   windowLabel,
   addDockEntry,

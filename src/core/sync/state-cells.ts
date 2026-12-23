@@ -22,6 +22,8 @@ export const STATE_FIELD_KIND = {
   mountViews: 'map',
   mountGroups: 'map',
   directorySorts: 'map',
+  docTreeOpen: 'map',
+  docTreeRecent: 'string-list',
   keys: 'map',
   palettePins: 'string-list',
   slashPins: 'string-list',

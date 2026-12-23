@@ -89,7 +89,7 @@ export const DOCK_INSTANCE_SEP = '@'
 /**
  * 宿主现算的派生卡（闭集；画廊、渲染、旧字节解析共用这一份）。
  */
-export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library'
+export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library' | 'doctree'
 
 /**
  * `utility` ＝ **工具面住进槽**（如搜索卡）。身份就是工具面目录里的那一个 id：
@@ -162,10 +162,34 @@ export interface DockTab {
   cards: DockEntry[]
   /** 这一叠里「只看这一张」的扁平 key */
   solo: string | null
+  /**
+   * **整面页签**：这一页只放一样东西，占满整个高度、没有卡片外框。
+   * 不变量：`full` ⇒ `cards` 恰好一张大卡（`settleFullTabs` 守）；往这一侧加卡一律另找普通页签。
+   */
+  full?: true
 }
 
 /** 旧落盘（没有 tabs 那一层）折出来的那一张；保留扁平收起键的形状 */
 export const DEFAULT_DOCK_TAB_ID = 'home'
+
+/** 能占满一整面的：大卡都行；小卡与收纳盘是一排格子，撑满没有意义 */
+export function canFillTab(entry: DockEntry): boolean {
+  return !isLeafEntry(entry) && entry.kind !== 'tray'
+}
+
+/** 守住整面页签的不变量：里面空了就撤掉这一页（最后一页退回普通页签），多了也退回普通 */
+export function settleFullTabs(slot: { tabs: DockTab[]; activeTab: string }): void {
+  for (const tab of [...slot.tabs]) {
+    if (!tab.full || (tab.cards.length === 1 && canFillTab(tab.cards[0]!))) continue
+    const at = slot.tabs.indexOf(tab)
+    if (tab.cards.length > 0 || slot.tabs.length === 1) {
+      delete tab.full
+      continue
+    }
+    slot.tabs.splice(at, 1)
+    if (slot.activeTab === tab.id) slot.activeTab = slot.tabs[Math.min(at, slot.tabs.length - 1)]!.id
+  }
+}
 
 /** 当前 tab：id 找不到时回第一张（归一保证至少有一张） */
 export function activeDockTab(slot: { tabs: DockTab[]; activeTab: string }): DockTab {
@@ -489,7 +513,7 @@ export function isCardCollapsed(
   tab: DockTab,
   entry: DockEntry,
 ): boolean {
-  if (dock.collapsedCards[cardStateKey(tab.id, entry)] !== true) return false
+  if (tab.full || dock.collapsedCards[cardStateKey(tab.id, entry)] !== true) return false
   return tab.solo !== dockKey(entry)
 }
 
@@ -508,6 +532,7 @@ export interface DerivedCardDecl {
  * 加一张卡时漏掉一边的表现是「画廊里有、点了没反应」。
  */
 export const DERIVED_CARDS: readonly DerivedCardDecl[] = [
+  { id: 'doctree', icon: 'lucide:folder-tree', label: 'ui.doctree.title' },
   { id: 'library', icon: 'lucide:library', label: 'ui.library.title' },
   { id: 'calendar', icon: 'lucide:calendar-days', label: 'ui.cal.title' },
   { id: 'belongs', icon: 'lucide:list-tree', label: 'ui.belongs.treeTitle' },

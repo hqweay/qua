@@ -11,6 +11,7 @@ import { DERIVED_CARDS, type DerivedCardId } from './dock.ts'
 import { UTILITY_FACES } from './utility-face.ts'
 
 export type DockPanelId =
+  | 'doctree'
   | 'assistant'
   | 'search'
   | 'belongs'
@@ -49,6 +50,11 @@ const TRASH = derived('trash')
 
 export function dockPanelItems(facts: DockPanelFacts): DockPanelItem[] {
   const items: DockPanelItem[] = [
+    {
+      id: 'doctree',
+      icon: derived('doctree').icon,
+      label: 'ui.doctree.title',
+    },
     {
       id: 'assistant',
       icon: 'lucide:sparkles',

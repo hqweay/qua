@@ -494,6 +494,8 @@
   /* 三槽宽度 */
   /* 侧槽宽：**可见槽纸宽**（内容再内缩 10px，见 slots.css；手柄/落盘/上限同这个数） */
   --ui-dock-w-left: 236px;
+  /* 侧槽窄条：一格命中区加两侧留白 */
+  --ui-dock-rail-w: 44px;
   --ui-dock-w-right: 360px;
   --ui-dock-min: 180px;
   --ui-center-min: 480px;

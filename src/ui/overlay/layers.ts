@@ -2542,14 +2542,15 @@ export class Layers {
   /* ------------------------------------------------------------ toast */
 
   /**
-   * 一条提示。给了 `action` 就是**可执行提示条**：不急着消失（8s），
+   * 一条提示。给了 `action`（一个或几个）就是**可执行提示条**：不急着消失（8s），
    * 点按钮先跑动作再收起——「说一句」与「给一个出口」是同一条链路。
    */
   toast(
     text: string,
     kind: 'ok' | 'warn' | 'info' = 'info',
-    action?: { label: string; run: () => void },
+    action?: { label: string; run: () => void } | readonly { label: string; run: () => void }[],
   ): void {
+    const actions = action === undefined ? [] : Array.isArray(action) ? (action as readonly { label: string; run: () => void }[]) : [action as { label: string; run: () => void }]
     if (!this.toastEl) {
       const c = document.createElement('div')
       c.className = 'toasts'
@@ -2559,21 +2560,21 @@ export class Layers {
     const t = document.createElement('div')
     t.className = `toast toast-${kind}`
     t.textContent = text
-    if (action) {
+    for (const act of actions) {
       t.dataset.action = '1'
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'toast-action'
-      button.textContent = action.label
+      button.textContent = act.label
       button.addEventListener('click', () => {
-        action.run()
+        act.run()
         t.classList.add('out')
         setTimeout(() => t.remove(), 300)
       })
       t.appendChild(button)
     }
     this.toastEl.appendChild(t)
-    const life = action ? 8000 : 2200
+    const life = actions.length > 0 ? 8000 : 2200
     setTimeout(() => t.classList.add('out'), life)
     setTimeout(() => t.remove(), life + 600)
   }

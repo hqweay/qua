@@ -454,6 +454,11 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.view/set-theme-preset', title: t('cmd.view.set-theme-preset'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { variant: { type: 'string', enum: ['light', 'dark'] }, themeId: { type: 'string' } }, keywords: ['theme', 'preset', 'plugin', 'appearance'], hidden: true },
   { name: 'core.view/set-props-density', title: t('cmd.view.set-props-density'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { density: { type: 'string', enum: ['summary', 'list'] } }, keywords: ['property', 'density', 'layout', 'summary', 'list'] },
   { name: 'core.view/set-props-line-mode', title: t('cmd.view.set-props-line-mode'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string' }, mode: { type: 'string', enum: ['summary', 'list', ''] } }, keywords: ['property', 'expand', 'collapse', 'density'], hidden: true },
+  /* ---- 资料库目录 ---- */
+  { name: 'core.doctree/show', title: t('cmd.doctree.show'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tree', 'collection', 'notebook', 'folder', t('menu.kw.doctree')], tile: { icon: 'lucide:folder-tree' } },
+  { name: 'core.doctree/collect', title: t('cmd.doctree.collect'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['collect', 'mirror', 'tree'], actsOn: 'block' },
+  { name: 'core.doctree/add-page', title: t('cmd.doctree.add-page'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.page'), keywords: ['tree', 'collection', 'place'] },
+  { name: 'core.doctree/locate', title: t('cmd.doctree.locate'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tree', 'reveal', 'locate'] },
   { name: 'core.dock/toggle-left', title: t('cmd.dock.toggle-left'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'left', 'panel'] },
   { name: 'core.dock/toggle-right', title: t('cmd.dock.toggle-right'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'right', 'panel'] },
   /*

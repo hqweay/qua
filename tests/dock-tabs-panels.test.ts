@@ -150,22 +150,22 @@ test('页签图标可显式配置：自定义优先、清空回落内容派生�
   assert.equal(normalizePrefs(undefined).dock.left.tabs[0]!.icon, undefined, '缺省不写 icon，继续按内容派生')
 })
 
-test('面板候选表：顺序固定为助手/搜索/目录/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
+test('面板候选表：顺序固定为资料库/助手/搜索/目录/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
   const items = dockPanelItems({ assistantAvailable: true, hasBlocks: true })
   assert.deepEqual(
     items.map((i) => i.id),
-    ['assistant', 'search', 'belongs', 'library', 'calendar', 'trash', 'shortcut', 'blank-tab'],
+    ['doctree', 'assistant', 'search', 'belongs', 'library', 'calendar', 'trash', 'shortcut', 'blank-tab'],
   )
   assert.equal(items.every((i) => i.disabledReason === undefined), true, '空页签且桌面版可用时都可选')
-  assert.equal(items[0]!.label, 'ui.dock.panel.assistant')
-  assert.equal(items[0]!.icon, 'lucide:sparkles')
-  assert.equal(items[1]!.icon, 'lucide:search')
-  assert.equal(items[2]!.icon, 'lucide:list-tree')
-  assert.equal(items[3]!.icon, 'lucide:library')
-  assert.equal(items[4]!.icon, 'lucide:calendar-days')
-  assert.equal(items[5]!.icon, 'lucide:trash-2')
-  assert.equal(items[6]!.icon, 'lucide:pin')
-  assert.equal(items[7]!.icon, 'lucide:square-plus')
+  assert.equal(items[1]!.label, 'ui.dock.panel.assistant')
+  assert.equal(items[1]!.icon, 'lucide:sparkles')
+  assert.equal(items[2]!.icon, 'lucide:search')
+  assert.equal(items[3]!.icon, 'lucide:list-tree')
+  assert.equal(items[4]!.icon, 'lucide:library')
+  assert.equal(items[5]!.icon, 'lucide:calendar-days')
+  assert.equal(items[6]!.icon, 'lucide:trash-2')
+  assert.equal(items[7]!.icon, 'lucide:pin')
+  assert.equal(items[8]!.icon, 'lucide:square-plus')
 })
 
 test('面板候选表：多实例可重复添加，面板不再因已存在而禁用；助手不可达/无块才禁用', () => {
