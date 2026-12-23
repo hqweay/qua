@@ -460,5 +460,5 @@ test('技能根推导不使用进程 cwd；主进程技能上下文按 sender �
   assert.match(mainHost, /readLocalAgentSkillBody\(raw, \{ cwd: context\.cwd \}\)/, 'read 与 scan 共用同一受信推导')
   const windows = readFileSync(new URL('../electron/library/windows.ts', import.meta.url), 'utf8')
   assert.match(windows, /libraryDirOfSender\(senderId: number\): string \| null/, '库目录按 sender 路由')
-  assert.match(windows, /wc\.send\('qua:library\/changed', \{ id: session\.id \}\)/, '同窗口库绑定变化通知渲染层刷新')
+  assert.match(windows, /wc\.send\('qua:library\/changed', \{ id: libraryId \}\)/, '同窗口库绑定变化通知渲染层刷新')
 })
