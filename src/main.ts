@@ -50,6 +50,7 @@ import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
 import { fillBlockText } from './view/editor/block-dom.ts'
 import { currentDraggedBlockFolds } from './view/dnd.ts'
+import { whenRowsStill } from './view/row-motion.ts'
 import {
   setUserKeys,
   setLibraryKeys,
@@ -5546,6 +5547,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
+    surface.retain(tabs.flatMap((tab) => (tab.surface ? [tab.surface] : [])))
     if (ws.activeId !== pluginPageId) {
       pluginPageId = ws.activeId
       plugins?.emit('page', pluginPageId)
@@ -8503,11 +8505,13 @@ const projectionRefMeta = createProjectionRefMeta(blocks)
  * 把 hover/焦点从上面摘掉。只有标题真的变了才值得重画，60ms 的延迟用户看不出来。
  */
 let tabsTimer: number | null = null
+let cancelTabsWait = (): void => {}
 function scheduleTabs(): void {
   if (tabsTimer !== null) window.clearTimeout(tabsTimer)
   tabsTimer = window.setTimeout(() => {
     tabsTimer = null
-    refreshTabs()
+    cancelTabsWait()
+    cancelTabsWait = whenRowsStill(refreshTabs)
   }, 60)
 }
 
@@ -8524,13 +8528,17 @@ function scheduleTabs(): void {
  *    绕开了订阅、只靠调用点补画，部分装载下完成晚于调用，列表停在清空前）。
  */
 let derivedTimer: number | null = null
+let cancelDerivedWait = (): void => {}
 function scheduleDerivedSurfaces(): void {
   if (derivedTimer !== null) window.clearTimeout(derivedTimer)
   derivedTimer = window.setTimeout(() => {
     derivedTimer = null
-    renderDocks()
-    surface.refreshIfShown()
-    syncCrumbs()
+    cancelDerivedWait()
+    cancelDerivedWait = whenRowsStill(() => {
+      renderDocks()
+      surface.refreshIfShown()
+      syncCrumbs()
+    })
   }, 60)
 }
 

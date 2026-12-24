@@ -1513,7 +1513,7 @@ function viewEvents(
        * 菜单行由 `when` 决定在场与否（选区独有的几行用 `blockSelection`），
        * 命令自己读选区决定规模；这里只负责「这算不算对选区的操作」。
        */
-      const inTextCoverage = ed.bsel.textCoverageRowIds().includes(blockId)
+      const inTextCoverage = ed.bsel.textCoveredIds().includes(blockId)
       if (!ed.bsel.inBlockSelection(blockId) && !inTextCoverage) ed.bsel.clearBlockSelection()
       /**
        * **真光标放进目标块**，而不是只把模型选区指过去：块菜单的命令落点是

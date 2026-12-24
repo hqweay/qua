@@ -122,6 +122,7 @@ import { ViewTab } from '../../ui/views/view-tab.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import { editorRun } from '../../view/editor/editor-run.ts'
+import { whenRowsStill } from '../../view/row-motion.ts'
 import { renderAssetSource, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
 import { planRetarget, applyRetargetPlan, retargetEdgeCount, type RetargetKind } from '../../core/relations/retarget.ts'
@@ -1513,6 +1514,7 @@ export function setupPanels(deps: PanelsDeps) {
    * ⚠️ `blocks.subscribe` 仍要在：改标签/属性值之后行内容要跟着变。
    */
   let propertyTimer: number | null = null
+  let cancelDrawerWait = (): void => {}
   function scheduleDrawer(): void {
     if (propertyTimer !== null) window.clearTimeout(propertyTimer)
     propertyTimer = window.setTimeout(() => {
@@ -1522,7 +1524,8 @@ export function setupPanels(deps: PanelsDeps) {
         scheduleDrawer()
         return
       }
-      renderDrawer()
+      cancelDrawerWait()
+      cancelDrawerWait = whenRowsStill(renderDrawer)
     }, 60)
   }
 

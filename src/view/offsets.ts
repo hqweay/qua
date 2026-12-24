@@ -1,3 +1,4 @@
+import { setRowsMoving } from './row-motion.ts'
 import { ROW_SPRING, stepOffset, type SpringState } from '../core/infra/spring.ts'
 
 /** 弹簧位移场：元素 → 当前偏移，停稳即清掉内联样式 */
@@ -41,6 +42,7 @@ export class Offsets {
     this.raf = 0
     for (const el of this.live.keys()) el.style.transform = ''
     this.live.clear()
+    setRowsMoving(this, false)
   }
 
   private paint(el: HTMLElement, x: number, y: number): void {
@@ -49,6 +51,7 @@ export class Offsets {
 
   private run(): void {
     if (this.raf !== 0 || this.live.size === 0) return
+    setRowsMoving(this, true)
     this.last = performance.now()
     this.raf = requestAnimationFrame(this.frame)
   }
@@ -70,5 +73,6 @@ export class Offsets {
     }
     this.after?.()
     this.raf = moving ? requestAnimationFrame(this.frame) : 0
+    if (!moving) setRowsMoving(this, false)
   }
 }

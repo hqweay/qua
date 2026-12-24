@@ -267,6 +267,16 @@ export class AiConfigPanel {
     }
   }
 
+  /** 停在哪个子页；面板每次离开都重建，位置由设置面记着 */
+  place(): string {
+    return this.activeTab
+  }
+
+  goTo(place: string): void {
+    const tab = AI_TABS.find((x) => x.tab === place)?.tab
+    if (tab) this.selectTab(tab)
+  }
+
   private selectTab(tab: AiTab): void {
     if (tab === this.activeTab) return
     this.activeTab = tab

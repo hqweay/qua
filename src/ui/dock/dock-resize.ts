@@ -8,9 +8,10 @@
  * 交互口径：
  *   · 拖动实时生效（`onResize` 每次移动都调）；
  *   · **双击**恢复默认（`width = null`，交回 CSS token）；
- *   · 拖动期间给 `body` 打 `data-dock-resizing`，由 CSS 关掉文本选中与给 cursor；
+ *   · 拖动期间给 `body` 打 `data-dock-resizing`，由 CSS 点亮手柄、让插件内嵌页让路；光标归盖住整页的透明片；
  *   · 没发生位移的按下（普通单击）不写宽度，避免「点一下也落盘」。
  */
+import { raiseShield } from '../../view/drag-shield.ts'
 export interface DockResizeDeps {
   side: 'left' | 'right'
   handle: HTMLElement
@@ -37,17 +38,21 @@ export function bindDockResize(deps: DockResizeDeps): void {
     const startX = e.clientX
     const startW = deps.width()
     let moved = false
+    /** 动了才盖：按下就盖，双击复位的第二下会点在它身上 */
+    let shield: HTMLElement | null = null
 
     const onMove = (ev: MouseEvent): void => {
       const delta = side === 'left' ? ev.clientX - startX : startX - ev.clientX
       if (Math.abs(delta) >= 1) moved = true
       if (!moved) return
+      shield ??= raiseShield('col-resize')
       deps.onResize(clamp(Math.round(startW + delta), deps.min(), deps.max()))
     }
     const onUp = (): void => {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       delete document.body.dataset.dockResizing
+      shield?.remove()
     }
 
     document.body.dataset.dockResizing = '1'

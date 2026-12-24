@@ -588,12 +588,6 @@ body[data-dock-right='closed'] #dock-right .dock-resize {
     display: none;
   }
 }
-/* 拖动期间不许选中文本、整页给同一种 cursor（避免经过正文时闪成 I 形） */
-body[data-dock-resizing='1'],
-body[data-dock-resizing='1'] * {
-  cursor: col-resize;
-  user-select: none;
-}
 
 /* 页块的一行：由 `ui/block-renderers.ts` 产出（`.page-item` 是对外契约，不许改名） */.page-item {  display: flex;
   align-items: center;

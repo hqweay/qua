@@ -119,9 +119,9 @@
   touch-action: none;
   user-select: none;
 }
-.libf-dragging,
-.libf-dragging * {
-  cursor: grabbing !important;
+/* 拖动时指针被整个面捕获，光标只看它自己 */
+.libf-dragging {
+  cursor: grabbing;
 }
 .libf-face {
   container-type: inline-size;

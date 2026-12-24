@@ -9002,7 +9002,7 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.b)
   await page.keyboard.press('Escape')
   const escB = await selIds()
-  assert(escB.length === 1 && escB[0] === ids.b, `Esc 应只选中 B 本块作锚：${JSON.stringify(escB)}`)
+  assert(JSON.stringify(escB) === JSON.stringify([ids.b, kid]), `Esc 应选中 B 连它看得见的子块：${JSON.stringify(escB)}`)
   await shiftClick(await rect(ids.c))
   const toC = await selIds()
   assert(
@@ -9012,13 +9012,13 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   await shiftClick(await rect(ids.a))
   const toA = await selIds()
   assert(
-    JSON.stringify(toA) === JSON.stringify([ids.a, ids.b]),
-    `再 Shift+点 A 应从锚向另一侧伸（锚不动；B 的子块在区间外不进来）：${JSON.stringify(toA)}`,
+    JSON.stringify(toA) === JSON.stringify([ids.a, ids.b, kid]),
+    `再 Shift+点 A 应从锚向另一侧伸（锚不动；B 仍连着自己的子块）：${JSON.stringify(toA)}`,
   )
   // 点回锚块：这一行正文被选中薄片盖着，命中的是薄片那条收尾路
   await shiftClick(await rect(ids.b))
   const toB = await selIds()
-  assert(JSON.stringify(toB) === JSON.stringify([ids.b]), `Shift+点回锚块应缩回 1 块：${JSON.stringify(toB)}`)
+  assert(JSON.stringify(toB) === JSON.stringify([ids.b, kid]), `Shift+点回锚块应缩回 B 和它的子块：${JSON.stringify(toB)}`)
   await page.keyboard.press('Escape')
   await page.evaluate((id) => window.__qua.focusBlock(id, 1), ids.a)
   await shiftClick(await rect(ids.c))
@@ -24384,7 +24384,7 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
   await page.mouse.move(geom.blkX, geom.y3, { steps: 10 })
   await page.mouse.up()
   await page.waitForTimeout(120)
-  const innerDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  const innerDrag = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds().length)
   assert(innerDrag === 2, `从行内空白拖选应得到两块：${innerDrag}`)
 
   // ④ 行外空白拖到下一行 ⇒ 同一结果
@@ -24395,7 +24395,7 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
   await page.mouse.move(geom.x, geom.y3, { steps: 10 })
   await page.mouse.up()
   await page.waitForTimeout(120)
-  const outerDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  const outerDrag = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds().length)
   assert(outerDrag === 2, `从行外空白拖选应得到两块：${outerDrag}`)
 
   // ⑤ 文档顶上（首行上方）的空带也归首块：按下落首块，往下拖按序选前几块
@@ -24412,7 +24412,7 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
   await page.mouse.move(geom.x, geom.y3, { steps: 10 })
   await page.mouse.up()
   await page.waitForTimeout(120)
-  const topDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  const topDrag = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds().length)
   assert(topDrag === 3, `从首行上方空白往下拖应选中前三块：${topDrag}`)
 
   await ctx.close()
@@ -24456,7 +24456,7 @@ await check('T404 日记日期行上的左空白：落到当天第一个内容�
   await page.mouse.move(geom.x, geom.y2, { steps: 10 })
   await page.mouse.up()
   await page.waitForTimeout(120)
-  const count = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  const count = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds().length)
   assert(count === 2, `从日记日期上方空白往下拖应选中两个内容块：${count}`)
 
   await ctx.close()
@@ -24528,7 +24528,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   assert(day, '前置：需要一条日记日期行与内容行')
   await page.mouse.dblclick(day.x, day.y)
   await page.waitForTimeout(120)
-  const daySel = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  const daySel = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds())
   assert(daySel.length === 1 && daySel[0] === day.first, `日期行上方双击应选中首个内容块：${JSON.stringify({ daySel, day })}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(80)
@@ -24562,7 +24562,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   // ② 行外空白双击 ⇒ 只选中这一行
   await page.mouse.dblclick(geom.outerX, geom.y2)
   await page.waitForTimeout(120)
-  const outer = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  const outer = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds())
   assert(outer.length === 1 && outer[0] === geom.second, `行外空白双击应选中该行：${JSON.stringify({ outer, geom })}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(80)
@@ -24570,7 +24570,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   // ③ 行内 gutter 空白双击 ⇒ 同一行
   await page.mouse.dblclick(geom.innerX, geom.y2)
   await page.waitForTimeout(120)
-  const inner = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  const inner = await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds())
   assert(inner.length === 1 && inner[0] === geom.second, `行内空白双击应选中该行：${JSON.stringify({ inner, geom })}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(80)
@@ -24582,7 +24582,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   assert(textCount === 0, `正文双击不应选中整块：${textCount}`)
 
   await ctx.close()
-  return '行外/行内空白双击都只选中那一行；正文双击不产生块选区；日期行上方双击落到首个内容块'
+  return '行外/行内空白双击都选中那一块；正文双击不产生块选区；日期行上方双击落到首个内容块'
 })
 
 await check('T414 日记流先筛选再往下看：筛后变短时补进更早的天，命中行出现', async () => {
@@ -56863,7 +56863,7 @@ await check('T527 多选包含父子行：逐块写作用于每条选中行（�
   const gc = await gutter(ids.childId)
   await drag(gp, gc)
   assert(
-    (await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds().length)) === 2,
+    (await page.evaluate(() => window.__qua.__editor.bsel.selectedRowIds().length)) === 2,
     '前置：块选区含父子两行',
   )
   await page.evaluate((id) => window.__qua.invoke('core.block/as-page', { blockId: id }), ids.childId)

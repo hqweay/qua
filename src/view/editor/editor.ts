@@ -99,6 +99,7 @@ import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
 import { currentDraggedBlockIds, currentDraggedId } from '../dnd.ts'
+import { withFoldMotion } from './fold-motion.ts'
 import { plateRows } from './row-plate.ts'
 import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
@@ -4810,18 +4811,20 @@ export class BlockEditor {
          * 图片块没有可卸的实例，重画本身就是卸。
          */
         if (kind === 'code' && !bodyVisible(this.doc, id)) {
-          this.paintFold(id)
-          this.embeds.disposeRow(id)
+          withFoldMotion(this, () => {
+            this.paintFold(id)
+            this.embeds.disposeRow(id)
+          })
         } else {
-          this.renderBlock(id)
+          withFoldMotion(this, () => this.renderBlock(id))
         }
       } else {
-        this.paintFold(id)
+        withFoldMotion(this, () => this.paintFold(id))
       }
       this.emitChange('view')
       return
     }
-    this.renderAll()
+    withFoldMotion(this, () => this.renderAll())
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
@@ -4866,8 +4869,9 @@ export class BlockEditor {
      * 收起态不挂身体，两个方向都重画这一行；`keep` 的只藏不卸，快路改属性就够。
      */
     const kind = bodyKindOf(loc.block)
-    if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block)))) this.renderBlock(id)
-    else this.paintFold(id)
+    if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block))))
+      withFoldMotion(this, () => this.renderBlock(id))
+    else withFoldMotion(this, () => this.paintFold(id))
     this.emitChange('view')
   }
 
@@ -4941,7 +4945,7 @@ export class BlockEditor {
      */
     this.commitLeavingLine()
     const lostCaret = this.caretLostByFold()
-    this.renderAll()
+    withFoldMotion(this, () => this.renderAll())
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')

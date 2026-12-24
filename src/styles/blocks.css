@@ -1824,11 +1824,12 @@
 [data-drag-room] .blk[data-drag-lift] .tx {
   caret-color: transparent;
 }
-[data-drag-room] .blk[data-drag-lift] ::selection {
+/* 不带祖先条件：`祖先 ::selection` 一开一关会让整片正文重算样式 */
+.blk[data-drag-lift] ::selection {
   background: transparent;
 }
-/* 别的行不亮抓手：手上已经抓着一行了；一起被抓的行也只留第一行那一个 */
-:root[data-pointer-drag] .blk:not([data-drag-lift='head']) > .left > .marker .grip {
+/* 一起被抓的几行只留第一行那一个抓手 */
+.blk[data-drag-lift]:not([data-drag-lift='head']) > .left > .marker .grip {
   opacity: 0 !important;
 }
 [data-drag-room='out'] .blk[data-drag-lift] {
@@ -1842,23 +1843,34 @@
   border-radius: var(--ui-radius-pill);
   background: var(--ui-accent-soft);
 }
-:root[data-pointer-drag],
-:root[data-pointer-drag] * {
-  cursor: grabbing !important;
-  caret-color: transparent !important;
-  user-select: none;
+/* 自己接管的拖拽：盖住整页，光标与悬停都归它（见 drag-shield.ts） */
+.drag-shield {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-lightbox);
+  cursor: grabbing;
 }
-:root[data-pointer-drag='copy'],
-:root[data-pointer-drag='copy'] * {
-  cursor: copy !important;
+.drag-shield[data-cursor='copy'] {
+  cursor: copy;
 }
-/* 网页内嵌框会把指针事件吃掉，拖过去就断了 */
-:root[data-pointer-drag] :is(iframe, webview) {
-  pointer-events: none;
+.drag-shield[data-cursor='col-resize'] {
+  cursor: col-resize;
 }
 [data-drag-room] .blk:is([data-drop='before'], [data-drop='after']),
 #editor[data-drag-room].drop-end {
   box-shadow: none;
+}
+/* 正在收起的行：副本留在原处，被滑上来的边盖住（见 fold-motion.ts） */
+.fold-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.fold-ghost > .blk {
+  position: absolute;
+  inset-inline: 0;
 }
 /* 空位那一层：盖在正文可视区上，滚出去的部分自己裁掉 */
 .drag-layer {
@@ -8061,10 +8073,17 @@ button.blk-auto-chip {
  * `:hover` 的 opacity 0 → 0.6 读成一次状态变化，于是整片图标淡入一次——那是
  * 节点被打扰，不是指针进入。渲染入口在容器上标 `data-render-settling`，两帧后摘；
  * 只关过渡，存活期间的真实 hover 仍然有过渡。
+ * 逐个点名、不写 `*`：每次改结构都要挂上再摘下，`*` 会让整片正文各重算一遍样式
+ * （新加带过渡的部件要补进来，tests/style-cost.test.ts 对账）。
  */
-[data-render-settling='1'],
-[data-render-settling='1'] *,
-[data-render-settling='1'] *::before,
-[data-render-settling='1'] *::after {
+[data-render-settling]
+  :is(
+    .marker, .grip, .marker-mark, .marker-ring, .fold, .fold .ico, .rail, .blk-insert, .blk-acts, .blk-act .ico, .blk-alias-acts,
+    .blk-props-manage, .blk-props-line, .props-section-ico, .blk-cover-resize, .tx-caret-anchor, .atom-handle-face, .atom-handle-caret,
+    .tag-chip-caret .ico, .shell-row, .mirror-hug-ring, .mirror-sync-badge, .blk-auto-help-caret, .asset-book, .asset-book-act, .asset-resize,
+    .vcol, .vcard, .vcard-sel, .vm-node-actions
+  ),
+[data-render-settling] :is(.marker, .tx-caret-anchor)::before,
+[data-render-settling] :is(.marker, .tx-caret-anchor)::after {
   transition: none !important;
 }

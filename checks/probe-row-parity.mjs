@@ -21,16 +21,30 @@ const KINDS = {
 }
 const OPS = ['转换', '缩进', '反缩进', '拖到前面', '拖到最后', '放进里面', '把别的行放进去', '删下一行', '删自己', '撤销']
 
-const run = async ([kind, make]) => {
+/** `long`：长文档只挂着中间一窗，走另一条增量路径 */
+const run = async ([kind, make, long]) => {
   const { page, ctx, errors } = await freshPage(browser, base, { dsf: 1 })
   page.setDefaultTimeout(4000)
   const bad = []
+  if (long) {
+    await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      let p = ed.doc.roots[0].id
+      for (let i = 0; i < 160; i++) p = ed.insert.insertBlockAfter(p, `垫行 ${i}`)
+    })
+    await page.waitForTimeout(500)
+  }
   for (const op of OPS) {
-    const r = await page.evaluate(async ({ op, make }) => {
+    const r = await page.evaluate(async ({ op, make, long }) => {
       const ed = window.__qua.__editor
       const ins = ed.insert
       const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-      const host = ins.insertBlockAfter(ed.doc.roots[0].id, `组 ${op}`)
+      const host = ins.insertBlockAfter(long ? ed.rows()[50].block.id : ed.doc.roots[0].id, `组 ${op}`)
+      if (long) {
+        ed.render.applyWindow(host)
+        ed.blockEl(host).scrollIntoView({ block: 'center' })
+        await wait(250)
+      }
       const first = ins.insertBlockAfter(host, '前一行')
       ed.struct.indent(first)
       const self = ins.insertBlockAfter(first, '被测的这一行')
@@ -77,11 +91,23 @@ const run = async ([kind, make]) => {
         mark: e.querySelector(':scope > .left .marker')?.textContent ?? '',
         rails: e.querySelectorAll(':scope > .rails > .rail').length + (e.querySelector(':scope > .rail-self') ? '+自己' : ''),
       }))
-      const live = shape()
-      ed.renderAll()
+      /** 段壳、占位、段尾空槽：长文档的头尾占位高度错了，滚动条就跳 */
+      const frame = () => [...document.querySelector('#editor').children].map((e) => e.classList.contains('ph') ? `占位 ${e.dataset.ph} ${e.dataset.count} 行` : `段 ${e.dataset.sec ?? ''}|${e.dataset.secHost ?? ''}|${e.querySelector(':scope > .sec-mount') ? '有空槽' : ''}`)
+      const area = document.querySelector('#scroll')
+      const spot = () => Math.round(ed.blockEl(host).getBoundingClientRect().top)
+      const live = shape(), liveFrame = frame(), liveSpot = spot(), liveTall = area.scrollHeight
+      const span = ed.render.winFrom
+      // 从头重建：`renderAll` 自己也先走增量，拿它当标准等于自己和自己比
+      if (ed.virtualize) ed.render.applyWindow()
+      else ed.renderAll()
       await wait(30)
       const full = shape()
       const out = []
+      if (long && !liveFrame.some((x) => x.startsWith('占位'))) out.push('前置：没有占位，不是长文档的形状')
+      if (Math.abs(spot() - liveSpot) > 1) out.push(`画面跳了 ${spot() - liveSpot}px`)
+      if (Math.abs(area.scrollHeight - liveTall) > 2) out.push(`总高差 ${area.scrollHeight - liveTall}px`)
+      const plain = (f) => f.filter((x) => !x.startsWith('占位')).join()
+      if (span === ed.render.winFrom && plain(liveFrame) !== plain(frame())) out.push(`段壳不同：${liveFrame} / ${frame()}`)
       for (const f of full) {
         const l = live.find((x) => x.id === f.id)
         if (!l) out.push(`「${f.text}」这一行没画出来`)
@@ -93,15 +119,15 @@ const run = async ([kind, make]) => {
       for (const l of live) if (!full.some((f) => f.id === l.id)) out.push(`「${l.text}」这一行早该没了`)
       if (live.map((x) => x.id).join() !== full.map((x) => x.id).join() && out.length === 0) out.push('行的顺序不对')
       return out
-    }, { op, make })
+    }, { op, make, long })
     if (r.length > 0) bad.push(`${op}：${r.slice(0, 4).join('；')}`)
   }
   if (errors.length > 0) bad.push(`报错：${errors[0]}`)
   await ctx.close()
-  return { kind, bad }
+  return { kind: long ? `${kind}（长文档）` : kind, bad }
 }
 
-const results = await Promise.all(Object.entries(KINDS).map((x) => run(x).catch((e) => ({ kind: x[0], bad: [String(e.message).slice(0, 300)] }))))
+const results = await Promise.all([...Object.entries(KINDS), ['圆点', null, true], ['引述', KINDS.引述, true]].map((x) => run(x).catch((e) => ({ kind: x[0], bad: [String(e.message).slice(0, 300)] }))))
 let failed = 0
 for (const { kind, bad } of results) {
   if (bad.length === 0) console.log(`PASS  ${kind}：${OPS.length} 种操作后都与整屏重画一致`)

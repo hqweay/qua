@@ -224,7 +224,7 @@ await check('整行原样跟着指针走，不贴提示文字；松手后不留�
   const seen = await page.evaluate((id) => {
     const e = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
     const r = e.getBoundingClientRect()
-    return { left: r.left, top: r.top, opacity: getComputedStyle(e).opacity, cursor: getComputedStyle(document.body).cursor, hint: document.querySelectorAll('.dnd-hint, .dnd-ghost').length }
+    return { left: r.left, top: r.top, opacity: getComputedStyle(e).opacity, cursor: getComputedStyle(document.elementFromPoint(r.left + 40, r.top + 10)).cursor, hint: document.querySelectorAll('.dnd-hint, .dnd-ghost').length }
   }, s[0].id)
   assert(seen.opacity === '1' && seen.cursor === 'grabbing' && seen.hint === 0 && Math.abs(seen.top - (s[0].top + s[2].top + 5 - at.y)) < 2, JSON.stringify(seen))
   await page.mouse.up()
@@ -586,6 +586,42 @@ await check('选中几行拖进侧栏窗口：整组按原序进去，不只搬�
   await page.waitForTimeout(400)
   const back = (await order(page)).filter((id) => ids.group.includes(id))
   assert((await kids()).length === 0 && JSON.stringify(back) === JSON.stringify(ids.group), `撤销一次没有按原序回来：窗口 ${(await kids()).length} 行，正文 ${back.map((x) => ids.group.indexOf(x))}`)
+})
+
+await check('长文档松手：没动的行还是原来那些节点，滑动时侧栏不跟着重画', async (page) => {
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const out = []
+    let p = ed.doc.roots[0].id
+    for (let i = 0; i < 160; i++) out.push((p = ed.insert.insertBlockAfter(p, `第 ${i} 行`)))
+    return out
+  })
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(700)
+  assert((await page.locator('#editor > .ph').count()) > 0, '前置：没有占位，不是长文档')
+  const at = await grab(page, ids[2])
+  await hoverTo(page, at.x + 4, at.y + 150)
+  await page.waitForTimeout(900)
+  await page.evaluate((ids) => {
+    const own = [...document.querySelectorAll('#editor .blk')]
+    const w = (window.__w = { own, side: [], moving: true, frames: 0 })
+    for (const s of ['#dock-left', '#dock-right']) new MutationObserver((m) => { if (w.frames > 0 && document.querySelector(`#editor .blk[data-block-id="${ids}"]`).style.transform !== '') w.side.push(m.slice(0, 3).map((q) => `${w.frames}帧 ${q.target.className} 加 ${[...q.addedNodes].map((n) => n.className ?? n.nodeName)} 减 ${[...q.removedNodes].map((n) => n.className ?? n.nodeName)}`).join('；')) }).observe(document.querySelector(s), { childList: true, subtree: true })
+    window.addEventListener('drop', () => {
+      const tick = () => {
+        const e = document.querySelector(`#editor .blk[data-block-id="${ids}"]`)
+        if (++w.frames > 3 && e.style.transform === '') return void (w.moving = false)
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, { capture: true, once: true })
+  }, ids[2])
+  await page.mouse.up()
+  await page.waitForTimeout(1200)
+  const r = await page.evaluate(() => ({ gone: window.__w.own.filter((e) => !e.isConnected).length, all: window.__w.own.length, side: window.__w.side, frames: window.__w.frames, moving: window.__w.moving }))
+  assert(!r.moving && r.frames > 6, `没录到滑动：${JSON.stringify(r)}`)
+  assert(r.gone <= 3, `只搬一行，却换掉了 ${r.gone}/${r.all} 行`)
+  assert(r.side.length === 0, `滑动的 ${r.frames} 帧里侧栏重画了：${r.side[0]}`)
+  return `滑动 ${r.frames} 帧，换掉 ${r.gone}/${r.all} 行`
 })
 
 await browser.close()
