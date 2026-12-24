@@ -832,7 +832,7 @@ export class KernelHost {
       if (!raw || raw.byteLength === 0) return { ok: false, error: { code: 'bad-args', message: 'empty asset body' } }
       const meta = await this.session.assets.put(raw, mime)
       this.refreshAssetKinds()
-      this.broadcast('invalidate', { topics: ['assets'] })
+      this.assetsChanged()
       void name
       return {
         ok: true,
@@ -853,6 +853,14 @@ export class KernelHost {
   private refreshAssetKinds(): void {
     const map = new Map(this.session.assets.rows().map((row) => [row.hash, row.mime] as const))
     this.model.kb.setAssetKindOf((hash) => kindOfMime(map.get(hash)))
+  }
+
+  /**
+   * 资产行变了要通知其它面重取索引：索引是随库装载的快照，不通知的话
+   * 别的窗口（便签小窗 ↔ 主窗）会按 `missing` 画新图，直到整页重开。
+   */
+  private assetsChanged(): void {
+    this.broadcast('invalidate', { topics: ['assets'] })
   }
 
   /* ------------------------------------------------------------ FTS */
@@ -1169,6 +1177,7 @@ export class KernelHost {
         try {
           const meta = s.assets.putByHash(hash, raw, mime, d)
           this.refreshAssetKinds()
+          this.assetsChanged()
           return { ok: true, meta }
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -1192,6 +1201,7 @@ export class KernelHost {
         try {
           const meta = await s.assets.put(new Uint8Array(bytes), mime, d)
           this.refreshAssetKinds()
+          this.assetsChanged()
           return { status: 'ok', meta }
         } catch (err) {
           return { status: 'error', error: err instanceof Error ? err.message : String(err) }
@@ -1203,6 +1213,7 @@ export class KernelHost {
         try {
           const meta = await s.assets.putFromPath(path)
           this.refreshAssetKinds()
+          this.assetsChanged()
           return { status: 'ok', meta }
         } catch (err) {
           return { status: 'error', error: err instanceof Error ? err.message : String(err) }
@@ -1214,6 +1225,7 @@ export class KernelHost {
         const list = hashes.filter((h): h is string => typeof h === 'string' && isAssetHash(h))
         try {
           const r = s.assets.deleteUnused(list)
+          if (r.deleted.length > 0) this.assetsChanged()
           return { status: 'ok', deleted: r.deleted, failed: r.failed }
         } catch (err) {
           return { status: 'error', error: err instanceof Error ? err.message : String(err) }

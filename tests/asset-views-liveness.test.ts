@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   assetViewOf,
+  loadAssetIndex,
   markAssetsPending,
   onAssetsChange,
   primeFetchedAssets,
@@ -48,6 +49,41 @@ test('同步下载的资产：登记进索引并通知引用者重画（否则�
     assert.equal(view.state, 'ready')
     assert.equal(view.url, `asset://${HASH}`)
     assert.equal(assetViewOf(HASH2).state, 'ready')
+  } finally {
+    off()
+    useAssetStore(null)
+  }
+})
+
+test('其它窗口入库后重取索引：新行当场变真图并通知引用者，删掉的行也通知', async () => {
+  let list: AssetMeta[] = []
+  const port: AssetStorePort = {
+    put: async () => {
+      throw new Error('not used')
+    },
+    index: async () => list,
+    urlOf: (hash) => `asset://${hash}`,
+    onAddressChange: () => () => {},
+  }
+  useAssetStore(port)
+  const changed: string[][] = []
+  const off = onAssetsChange((hashes) => changed.push([...hashes]))
+  try {
+    await loadAssetIndex()
+    assert.deepEqual(changed, [], '首次装载无变化不通知')
+
+    list = [meta]
+    await loadAssetIndex()
+    assert.deepEqual(changed, [[HASH]], '新到的行通知引用了它的面重画')
+    assert.equal(assetViewOf(HASH).state, 'ready', '不再停在 missing')
+
+    await loadAssetIndex()
+    assert.deepEqual(changed, [[HASH]], '索引没变不重复通知')
+
+    list = []
+    await loadAssetIndex()
+    assert.deepEqual(changed, [[HASH], [HASH]], '删掉的行也要通知')
+    assert.equal(assetViewOf(HASH).state, 'missing')
   } finally {
     off()
     useAssetStore(null)

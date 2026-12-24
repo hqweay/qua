@@ -593,6 +593,9 @@ if (kernelClient) {
       return
     }
     if (ev.event === 'invalidate') {
+      if (ev.body.topics.includes('assets')) {
+        void loadAssetIndex()
+      }
       if (ev.body.topics.includes('search')) {
         void search?.start()
       }
