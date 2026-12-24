@@ -4560,8 +4560,13 @@
 /* 面板隐藏时槽塌成零高：＋留在负偏移会压到上一行（标题气口那颗＋或最后一块的块标）。
    没有面板可对齐，就落到槽下沿——仍在最后一行之后、下一段边界之前。 */
 #editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert,
+#editor[data-presentation='document'] > .sec > .sec-mount:not(:has(> .mount)) > .blk-insert,
 .dock-window-editor > .sec > .sec-mount > .blk-insert {
   top: calc(var(--ui-gap-6) / 2);
+}
+/* 文档的文字列就是左缘：＋对齐文字，不落进字里 */
+#editor[data-presentation='document'] > .sec > .sec-mount > .blk-insert {
+  left: var(--ui-gap-4);
 }
 /* 一颗一屏：根行（标题气口）归上＋，子行与挂载槽归下＋。
    用兄弟选择器 ~ 代替祖先 :has()：鼠标滑过行时不再触发整段 .sec 的 :has() 重算。 */

@@ -192,6 +192,20 @@ await check('文件夹页里把文档卡拖进文件夹：数量加一，左栏�
   assert((await rowNames()).includes('读书笔记'), (await rowNames()).join())
 })
 
+await check('全局搜索找得到文档，并标明来自资料库', async () => {
+  await page.keyboard.press(key('mod+k'))
+  await settle()
+  await page.keyboard.type('马可波罗')
+  await settle(1200)
+  const text = (await page.evaluate(() => document.body.innerText.match(/资料库 › [^\n]+/)?.[0])) ?? '没有来源标注'
+  assert(text.startsWith('资料库 › 看不见的城市'), text)
+  await shot('08-search')
+  await page.keyboard.press('Escape')
+  await settle()
+  await page.keyboard.press('Escape')
+  return text
+})
+
 await check('改名：左栏改了，标签页和文档标题跟着变；和大纲重名也可以', async () => {
   if (!(await rowNames()).includes('看不见的城市')) await row('读书笔记').locator('[data-act="twist"]').click()
   await settle()
