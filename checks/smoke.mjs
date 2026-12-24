@@ -55053,6 +55053,17 @@ await check('T498 统一视频卡与原地播放层：两种来源同一张卡�
 
   await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), ids.vid)
   await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="online"]')), undefined, { timeout: 5000 })
+  const geom = await page.evaluate((id) => {
+    const frame = document.querySelector(`[data-video-slot="${id}"]`).getBoundingClientRect()
+    const stage = document.querySelector('.video-stage')
+    return {
+      frameH: frame.height,
+      stageH: stage.getBoundingClientRect().height,
+      clip: stage.style.clipPath,
+    }
+  }, ids.vid)
+  const clipZero = geom.clip.replace('inset', '').replace(/[()]/g, '').trim().split(/\s+/).every((v) => parseFloat(v) === 0)
+  assert(clipZero && Math.abs(geom.stageH - geom.frameH) <= 1, `播放层应完整盖住封面（不被下边裁掉一截）：${JSON.stringify(geom)}`)
   const open = await page.evaluate(() => ({
     face: document.querySelector('#center-surface')?.getAttribute('data-face'),
     mode: document.querySelector('.video-stage')?.getAttribute('data-mode'),
@@ -55119,6 +55130,17 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
   )
   await page.locator(`[data-video-slot="${vid}"]`).click()
   await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="asset"]')), undefined, { timeout: 5000 })
+  const geom = await page.evaluate((id) => {
+    const frame = document.querySelector(`[data-video-slot="${id}"]`).getBoundingClientRect()
+    const stage = document.querySelector('.video-stage')
+    return {
+      frameH: frame.height,
+      stageH: stage.getBoundingClientRect().height,
+      clip: stage.style.clipPath,
+    }
+  }, vid)
+  const clipZero = geom.clip.replace('inset', '').replace(/[()]/g, '').trim().split(/\s+/).every((v) => parseFloat(v) === 0)
+  assert(clipZero && Math.abs(geom.stageH - geom.frameH) <= 1, `本地视频播放层也应完整盖住封面：${JSON.stringify(geom)}`)
   const open = await page.evaluate(() => {
     const stage = document.querySelector('.video-stage[data-source="asset"]')
     return {

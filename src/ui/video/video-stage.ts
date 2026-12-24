@@ -275,7 +275,7 @@ export class VideoStage {
     root.style.width = CSS.px(rect.width).toString()
     root.style.height = CSS.px(rect.height).toString()
     const cut = (n: number): string => CSS.px(Math.max(0, n)).toString()
-    root.style.clipPath = `inset(${cut(clip.top - rect.top)} ${cut(rect.right - clip.right)} ${cut(clip.bottom - rect.bottom)} ${cut(clip.left - rect.left)})`
+    root.style.clipPath = `inset(${cut(clip.top - rect.top)} ${cut(rect.right - clip.right)} ${cut(rect.bottom - clip.bottom)} ${cut(clip.left - rect.left)})`
   }
 
   private dock(root: HTMLElement, mode: 'mini' | 'max'): void {
