@@ -5,6 +5,8 @@ export class Offsets {
   private readonly live = new Map<HTMLElement, { x: SpringState; y: SpringState; tx: number; ty: number }>()
   private raf = 0
   private last = 0
+  /** 每次画完叫一声：跟着这些行走的东西（层级线）要同一帧对上 */
+  after: (() => void) | null = null
 
   current(el: HTMLElement): { x: number; y: number } {
     const o = this.live.get(el)
@@ -66,6 +68,7 @@ export class Offsets {
       if (o.x.v !== 0 || o.y.v !== 0 || o.x.x !== o.tx || o.y.x !== o.ty) moving = true
       else if (o.tx === 0 && o.ty === 0) this.live.delete(el)
     }
+    this.after?.()
     this.raf = moving ? requestAnimationFrame(this.frame) : 0
   }
 }

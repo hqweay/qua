@@ -434,6 +434,11 @@
   box-shadow: none;
   border-radius: var(--ui-radius-md);
 }
+/* 空位与变色区滑到新位置，和行的让位同一拍 */
+.doctree-slot,
+.doctree-zone {
+  transition: transform 180ms var(--ui-ease-out);
+}
 @media (prefers-reduced-motion: reduce) {
   .doctree-row-in {
     animation: none;

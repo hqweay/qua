@@ -340,6 +340,110 @@ await check('系统减弱动态：不让位，仍是指示线，照样能落', a
   assert(got[2] === s[0].id, '顺序不对')
 }, 'reduce')
 
+/**
+ * 逐帧查层级线：每一列（同一个父块的那条线）从头到尾不许有缝。
+ * 浮在指针上、正滑回去的行不算；横向滑动的行，外层的线必须停在原来那一列。
+ */
+const watchRails = (page, ids) => page.evaluate((ids) => {
+  const want = new Set(ids)
+  window.__rail = { frames: 0, bad: [], max: 0 }
+  let last = performance.now()
+  const tick = (t) => {
+    if (!window.__rail) return
+    const rec = window.__rail
+    if (rec.frames > 1) rec.max = Math.max(rec.max, t - last)
+    last = t
+    rec.frames++
+    const cols = new Map()
+    const add = (x, top, bottom, name) => {
+      const k = [...cols.keys()].find((c) => Math.abs(c - x) < 1.2) ?? x
+      cols.set(k, [...(cols.get(k) ?? []), { top, bottom, name }])
+    }
+    for (const el of document.querySelectorAll('#editor .blk')) {
+      if (!want.has(el.dataset.blockId)) continue
+      for (const r of el.querySelectorAll(':scope > .rails > .rail')) {
+        if (r.style.opacity === '0') continue
+        const b = r.getBoundingClientRect()
+        add(b.left + b.width / 2, b.top, b.bottom, el.dataset.blockId)
+      }
+    }
+    for (const r of document.querySelectorAll('.drag-rails[data-on] .drag-rail')) {
+      const b = r.getBoundingClientRect()
+      add(b.left + b.width / 2, b.top, b.bottom, 'slot')
+    }
+    const base = Math.min(...cols.keys())
+    for (const [x, list] of cols) {
+      // 每一列都该落在缩进格上；歪了就是跟着行一起滑了
+      const off = Math.abs((x - base) / 28 - Math.round((x - base) / 28)) * 28
+      if (off > 1.2) rec.bad.push(`第 ${rec.frames} 帧：线偏了 ${off.toFixed(1)}px`)
+      // 只查一直连着的那两列（外层与父块自己的）
+      if ((x - base) / 28 > 1.5) continue
+      list.sort((a, b) => a.top - b.top)
+      let end = list[0].bottom
+      for (const s of list.slice(1)) {
+        if (s.top - end > 1.5) rec.bad.push(`第 ${rec.frames} 帧：缝 ${(s.top - end).toFixed(1)}px`)
+        end = Math.max(end, s.bottom)
+      }
+    }
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}, ids)
+const railsDone = async (page, what) => {
+  const r = await page.evaluate(() => { const r = window.__rail; window.__rail = null; return r })
+  assert(r.frames > 8, `${what}：只录到 ${r.frames} 帧`)
+  assert(r.bad.length === 0, `${what}：${r.frames} 帧里有 ${r.bad.length} 处断线，如 ${r.bad.slice(0, 3).join('；')}`)
+  return `${what} ${r.frames} 帧`
+}
+/** 一个父块带五个子块 */
+const family = async (page) => {
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const parent = ed.insert.insertBlockAfter(ed.doc.roots[0].id, '父')
+    const out = [parent]
+    for (const s of ['一', '二，这一行写长一点让它折行，'.repeat(6), '三', '四', '五']) {
+      const id = ed.insert.insertBlockAfter(out.at(-1), s)
+      if (out.length === 1) ed.struct.indent(id)
+      out.push(id)
+    }
+    return out
+  })
+  await page.waitForTimeout(400)
+  return ids
+}
+
+await check('拖动与松手：层级线每一帧都连着', async (page) => {
+  const ids = await family(page)
+  const box = (i) => page.locator(`#editor .blk[data-block-id="${ids[i]}"]`).first().boundingBox()
+  const said = []
+  for (const [from, to, dx, name] of [[4, 1, 0, '往上拖'], [1, 5, 0, '往下拖'], [3, 3, 34, '往右成下级']]) {
+    const at = await grab(page, ids[from])
+    const t = await box(to)
+    await watchRails(page, ids.slice(1))
+    await hoverTo(page, at.x + dx, t.y + t.height / 2 + (to > from ? 6 : -6), 16)
+    await page.waitForTimeout(250)
+    await page.mouse.up()
+    await page.waitForTimeout(500)
+    said.push(await railsDone(page, name))
+  }
+  return said.join('，')
+})
+
+await check('Tab 缩进与 Shift+Tab 反缩进：层级线每一帧都停在原列、不断开', async (page) => {
+  const ids = await family(page)
+  const said = []
+  for (const [i, key, name] of [[3, 'Tab', '缩进'], [4, 'Tab', '再缩进一行'], [4, 'Shift+Tab', '反缩进']]) {
+    await page.locator(`#editor .blk[data-block-id="${ids[i]}"] .tx`).first().click()
+    await page.waitForTimeout(250)
+    await watchRails(page, ids.slice(1))
+    await page.waitForTimeout(40)
+    await page.keyboard.press(key)
+    await page.waitForTimeout(420)
+    said.push(await railsDone(page, name))
+  }
+  return said.join('，')
+})
+
 await browser.close()
 server?.close()
 console.log(failed === 0 ? '全部通过' : `${failed} 项失败`)
