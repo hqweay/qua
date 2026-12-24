@@ -10,13 +10,14 @@
 - **Deletion**: soft deletes; the trash restores with one click, or drag a trash row into the document to restore it at the drop position (one undo reverts both), and only emptying the trash is final.
 - **AI keys**: stored only in the system keychain (encrypted with `safeStorage`); they never enter the library or sync, and are never shown back.
 - **Derived data**: OCR text, reading progress, the full-text index, the date-reference index, and rollup/formula results can all be rebuilt; none is a second copy of your content.
+- **Quick note**: window position and pinning live in local `userData/quick-note.json`; the target and mode are library state and sync with the library, and content is written directly into the target block with no draft.
 - **Unused assets**: "Clean up unused assets" (command palette → Diagnostics, or the debug menu) scans the whole library—including unloaded blocks and the trash—against the asset index and, after confirmation showing count and reclaimable size, permanently deletes library assets referenced by no block or property (disk bytes, index rows, OCR text). Assets still referenced from the trash and external links are kept; the deletion cannot be undone, and an undo entry from the current session that still points at a deleted asset will show it as missing if undone.
 
 ## Upgrades and migration
 
 - Desktop upgrades migrate the data format automatically: first a full-library snapshot is written to `backups/` with `VACUUM INTO`; if that backup fails the upgrade aborts.
 - For extra safety, copy the whole library directory ("Documents/Qua") before upgrading; copying the folder is always a complete local backup.
-- An incompatible browser localStorage payload is explicitly discarded and re-seeded.
+- The browser's localStorage payload upgrades automatically across v55–v59 (version lifts; legacy `#` flavors merged into `tag`/`obj`; outer-list values extend to `doc`/`folder`, all zero-rewrite); older versions are explicitly discarded and re-seeded. The current desktop library schema is **v32**; desktop migrations live in `src/kernel/library/migrations.ts` and pure content migrations in `src/core/migrations/` (the README there is the retirement checklist).
 
 ## Sync
 

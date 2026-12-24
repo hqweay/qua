@@ -1,6 +1,6 @@
 # ARCH-断言 · 工程底座自己的账
 
-> 本仓有 **48** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
+> 本仓有 **51** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
 > 以及「视图配置只有一条写路径」这类拥有者模型的约束）。这份文档只回答三个问题：
 > **哪几条真的在跑**、**哪几条只能靠约定＋为什么**、**哪几条等内核**。
 >
@@ -34,8 +34,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
     pnpm build:test         # tsc + vite build（带测试面 → dist/）
     pnpm build:electron     # esbuild（electron/*.ts → dist-electron/*.cjs）
 ③ 冒烟（并发）
-    pnpm check:smoke ×N     # node checks/smoke.mjs，98 条按序切片分给 N 个进程
-    pnpm check:dock         # 真量尺寸的布局断言
+    # 浏览器冒烟（check:smoke／check:dock）暂不维护，gate 默认跳过；脚本保留可手动点射
     pnpm check:electron     # 真 Electron（跑 dist/ + dist-electron/）
 ```
 
@@ -120,7 +119,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | 16 | 换外观不得改 DOM 类名/形状（亮/暗 `data-depth` 一致） | `arch-check` `[16]`（静态确认断言还在）＋ smoke T11 真跑 | **跑** |
 | 17 | 组件不得直改 KB 状态（只经命令） | `arch-check` `[17]` | **跑（只能查一半，见下）** |
 
-额外的十五条（不在 17 条基础清单里，但都是真在跑的硬约束）：
+额外的断言（不在 17 条基础清单里，但都是真在跑的硬约束）：
 
 | # | 断言 | 落地 | 状态 |
 |---|---|---|---|
@@ -144,9 +143,12 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[34]` | **源 × kind 的兼容表只有一份**（`STORED_KINDS_BY_SOURCE`） | `arch-check` `[34]` | **跑** |
 | `[35]` | **页的「字段声明」入口不存在**（能写没人读的值不许留着） | `arch-check` `[35]`（配 smoke T125 的界面一侧） | **跑** |
 | `[36]` | **系统键登记表唯一**：`SystemPropId` 联合与 `SYSTEM_PROP_CHECKS` 判据表一一对应（24 键双向比对；`typeof X` 经 core 全域常量表解析） | `arch-check` `[36]`（漏登记的键在收端等于不设防，掉进 `BlockProperty` 行还能跑） | **跑** |
+| `[37]` | **搜索面的预览只有一台编辑器**：搜索浮层预览与详情不各自挂一台可编辑实例 | `arch-check` `[37]` | **跑** |
+| `[38]` | **图标引用对账**：引用的图标名在目录里存在、生成脚本不残留 `<svg>` 外壳 | `arch-check` `[38]` | **跑** |
 | `[39]` | **内容写入只许走 `writeBlockContent`**（`anno.range` 的唯一维护点） | `arch-check` `[39]`（AST 找 `.content = …`，豁免重放／回滚／落盘编码三类恒等式） | **跑** |
 | `[40]` | **命令调用的参数键与声明表对账**：调用的键 ⊆ `decls.ts` 的 `args` 键，声明的 `required` ⊆ 调用的键（`...spread` 跳过必需键那半） | `arch-check` `[40]`（AST：转发器 `invoke`／`run`／`propWrite` 的 `core.*` 字面量调用；动态载荷归 `Registry.invoke` 的运行时闸） | **跑** |
 | `[41]` | **卡片落点的 `dropEffect` 必须被载荷的 `effectAllowed` 允许**（失配时真拖不 drop，合成事件照样绿） | `arch-check` `[41]`（反证过：把 tab 落点改回 `effect:'copy'` 会红；`copyMove` 等价写法照样过） | **跑** |
+| `[42]` | **指针→行映射只走 `row-hit`**（事件层与块选区不再各自扫 `.blk[data-block-id]`） | `arch-check` `[42]` | **跑** |
 | `[43]` | **TS 里的层级也走 `--ui-z-*`**（`[28]` 只扫 CSS；`style.zIndex = String(1000 + n)` 这类逃逸会静默盖住菜单／确认框／提示条） | `arch-check` `[43]`（AST：`zIndex` 赋值、`setProperty('z-index', …)`、字符串里的 `z-index: <数字>`；读 token 再叠位次的写法不命中。反证过：把浮面栈改回 `1000 + n` 会红） | **跑** |
 | `[44]` | **断言自身要能失败**：`hits` 不许是字面量（永不红＝空转）、`method`／`scope`／`whitelist` 必填、`scope` 要报集合人数（扫描面坏了才看得出来） | `arch-check` `[44]`（AST 扫自己：每条 `add({...})`。落地当天抓到 10 条 `scope` 不报人数、1 条缺 `whitelist`。反证两向：`hits: 0` 与删 `whitelist` 都红；`hits` 走中间变量、`scope` 用带数字的拼接都仍绿） | **跑** |
 | `[46]` | **原生 `<select>` 只许从 `pick-one.ts` 出生**：封闭词表走 pickOne、开放目录走 dir-pick 的按钮＋菜单；消费方不许绕过原语手写 select | `arch-check` `[46]`（AST：`document.createElement('select')` 只许在 `src/ui/chrome/pick-one.ts`。反证两向：临时文件写裸 select 会红并报行号，删掉即绿；全仓走原语的写法绿） | **跑** |
@@ -154,9 +156,11 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 
 | `[47]` | **资产能力判定只有一个家**：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime`）；书卡、块标、阅读面、查询都读同一份 | `arch-check` `[47]`（AST：书 mime 字面量与 `.startsWith('image/')`；豁免判定家与 fixtures 数据。反证两向：临时文件写 3 处违规会红并报行号；换成 `isBookMime(m)`／`isImageMime(m)` 即绿） | **跑** |
 | `[48]` | **圆角只能走 `--ui-radius-*`**（裸像素圆角改档不跟、读成另一副面孔） | `arch-check` `[48]`（CSS 逐项判；`0`／`50%`／`inherit` 放行。反证两向已跑） | **跑** |
+| `[49]` | **反链 readiness 只有一份**：`ui/block-refs` 下只有 `refs-ready.ts` 可以声明或直读那道闸 | `arch-check` `[49]`（消费面只收 `RefsReadyOwner`；反证两向已跑） | **跑** |
+| `[50]` | **源码不许躺字面控制字符**：转义只能写成转义序列（制表/回车/换行除外） | `arch-check` `[50]`（逐行按码点扫；真控制字节进源码是静默三连：diff 不可读、grep 失明、编译仍可能过） | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **50/50 过**（`[12b]` 是如实记账、不拦门的欠账；
-另有 5 条「等内核」，见 §4）。`[37]`／`[38]`／`[42]` 是更早补的静态对账，尚未逐条写进本表。
+**当前基线**：`pnpm arch:check` 硬断言 **51/51 过**（`[12b]` 是如实记账、不拦门的欠账；
+另有 4 条「等内核」，见 §4）。
 
 ---
 
@@ -511,7 +515,7 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[55]` electron 只有明确壳模块可依赖 Electron
 
-- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 10 个壳模块（`quick-note`／`video`／`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
+- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 11 个壳模块（`quick-note`／`video`／`video-guest-preload`／`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
 - **判据**：HTTP/MCP 适配、网关、无窗 CLI、路径与数据适配必须是可独立 Node 运行的纯模块；新增壳依赖必须显式进白名单，否则会静默把无窗能力钉回 Electron 进程。
 - **反证两向**（已跑）：在 `electron/api-server.ts` 顶部加 `import 'electron'` ⇒ `[55]` 红并报 `electron/api-server.ts:1`；还原即绿。
 
