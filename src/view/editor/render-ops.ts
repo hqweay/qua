@@ -82,8 +82,9 @@ import {
   journalSectionGaps,
   type JournalSectionGaps,
 } from './journal-section.ts'
-import { appendRowMeta, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
+import { appendRowMeta, cardScopeRows, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
+import { makeCardBadgeEl } from './card-badge.ts'
 import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
@@ -1716,8 +1717,11 @@ export class RenderOps {
    * 新尾块可能来自没重画的旧行（下滚追加、收成单日、段边插入），旧尾块也要摘掉。
    */
   private syncTailRowAttr(): void {
+    const scope = cardScopeRows(this.ed.rows())
     for (const el of this.ed.ownRowEls()) {
       const id = el.dataset.blockId ?? ''
+      if (scope.has(id)) el.dataset.cardScope = '1'
+      else if (el.dataset.cardScope !== undefined) delete el.dataset.cardScope
       if (id !== '' && this.tailRows.has(id)) el.dataset.tailRow = '1'
       else delete el.dataset.tailRow
     }
@@ -2849,6 +2853,7 @@ export class RenderOps {
          * 事件表那时还没赋上（同 `assetView` 那条实测过的坑）。
          */
         trailing: [
+          r.depth === 0 ? makeCardBadgeEl(r.block.id) : null,
           makeRefBadgeEl(r.block.id, refSourcesOf(this.ed.badgeSourcesOf(r.block.id))),
           // 冲突徽章只在「这一块真有未决冲突」时存在；点击经编辑器的公开入口（补编辑边界）
           makeConflictBadgeEl(r.block.id, entriesOf(r.block).length, (id) => this.ed.openConflictBadge(id)),

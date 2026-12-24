@@ -75,6 +75,7 @@ function assertDefaults(p: Prefs): void {
       middleTools: [
         { kind: 'cmd', command: 'core.search/open' },
         { kind: 'cmd', command: 'core.journal/today' },
+        { kind: 'cmd', command: 'core.card/open' },
         { kind: 'cmd', command: 'core.command-palette/show' },
         { kind: 'cmd', command: 'core.settings/open' },
       ],
@@ -251,10 +252,11 @@ test('device: 新默认卡只补一次——用户移出后，下一次装载不
     [
       'core.search/open',
       'core.journal/today',
+      'core.card/open',
       'core.command-palette/show',
       'core.settings/open',
     ],
-    '第二行中间命令条默认搜索/今天/命令面板/设置',
+    '第二行中间命令条默认搜索/今天/复习/命令面板/设置',
   )
   assert.deepEqual(first.dock.topbar.rightTools, [], '顶部右侧入口区默认空（只有 … 添加入口）')
   assert.equal(first.dock.seededDefaults, 5, '播种版本位升到 5；非桌面路径不播种助手')

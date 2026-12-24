@@ -10,9 +10,10 @@
  */
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf, remoteUrlOf } from '../model/model.ts'
-import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, loneMediaLinkOf, typeDeclOf } from '../model/types.ts'
+import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, canWriteText, CODE_TYPE, isLabelLine, isMathBlock, loneMediaLinkOf, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
-import { assetOnlyHashOf } from '../model/runs.ts'
+import { assetOnlyHashOf, isBlankContent } from '../model/runs.ts'
+import { cardArrowOf } from '../cards/card.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isLibraryDoc } from '../library/library.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
@@ -86,6 +87,10 @@ export function blockMenuCtxOf(
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
     /** 数学块：行是公式；菜单只给它「编辑公式」，不给语言/图片那些没有读者的格子 */
     blockIsMath: isMathBlock(b),
+    /** 能整篇拿来复习的：页面、资料库文档、某一天、标签 */
+    blockIsDeck: page || tag || isLibraryDoc(b) || isJournal(b),
+    blockIsCard: cardArrowOf(b.content) !== undefined,
+    blockCanBeCard: canWriteText(b) && !isLabelLine(b) && !isBlankContent(b.content) && cardArrowOf(b.content) === undefined,
     /**
      * 这一块能不能无损地转成数学块：行留作标题、代码正文搬进公式源；
      * 图片块的身体没处安放，不给入口，免得换骨架时把图丢掉。

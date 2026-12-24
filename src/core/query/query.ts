@@ -15,7 +15,7 @@ import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock
 import { remoteMediaOf } from '../infra/remote-media.ts'
 import { ASSET_TYPE } from '../model/types.ts'
 import { assetKindOf, isAssetKind, type AssetKind } from '../infra/assets.ts'
-import { MARK_KINDS, normMarks, type Content, type Marks } from '../model/runs.ts'
+import { MARK_KINDS, isMarkable, normMarks, type Content, type Marks } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { findPath } from '../model/tree.ts'
 import { tagIdsOf, tagMemberIds } from '../identity/tags.ts'
@@ -1247,7 +1247,7 @@ function valueContains(v: unknown, needle: string): boolean {
  */
 function contentHasMarks(content: Content, want: Marks): boolean {
   for (const r of content) {
-    if (r.t === 'asset' || r.t === 'math') continue
+    if (!isMarkable(r)) continue
     const m = r.marks
     if (!m) continue
     let covered = true

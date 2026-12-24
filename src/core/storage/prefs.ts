@@ -43,7 +43,9 @@ import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.
 import { isThemeId } from '../theme/definition.ts'
 import { normalizeCustomThemes, type CustomTheme } from '../theme/custom.ts'
 import { PLUGIN_ID_RE } from '../plugin/manifest.ts'
+import { DEFAULT_CARD_PREFS, normalizeCardPicks, normalizeCardPrefs, type CardPick, type CardPrefs } from '../cards/prefs.ts'
 export type { BarPins }
+
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -246,6 +248,10 @@ export interface Prefs {
    * 只存原文，不存结果快照，也不在保存时解析语法。
    */
   savedSearches: SavedSearch[]
+  /** 闪卡：每天新卡数、目标记住率、默认顺序与分组 */
+  cardPrefs: CardPrefs
+  /** 闪卡「存为常用」的范围 */
+  cardPicks: CardPick[]
   /**
    * 派生栏（引用／同类／提及）的看法；键的形状见 `mountViewKey`。
    */
@@ -624,6 +630,7 @@ export const DEFAULT_DOCK: DockPrefs = {
     middleTools: [
       { kind: 'cmd', command: 'core.search/open' },
       { kind: 'cmd', command: 'core.journal/today' },
+      { kind: 'cmd', command: 'core.card/open' },
       { kind: 'cmd', command: 'core.command-palette/show' },
       { kind: 'cmd', command: 'core.settings/open' },
     ],
@@ -653,6 +660,8 @@ export const DEFAULT_PREFS: Prefs = {
   filterPresets: [],
   customThemes: [],
   savedSearches: [],
+  cardPrefs: { ...DEFAULT_CARD_PREFS },
+  cardPicks: [],
   mountViews: {},
   directorySorts: {},
   docTreeOpen: {},
@@ -1098,6 +1107,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     filterPresets,
     customThemes: normalizeCustomThemes(p.customThemes),
     savedSearches,
+    cardPrefs: normalizeCardPrefs(p.cardPrefs),
+    cardPicks: normalizeCardPicks(p.cardPicks),
     // 阅读进度：键是块 id，值是「第几页＋页内比例」；坏格丢掉（那一本回到第一页，不猜位置）
     readingProgress: (() => {
       const out: Record<string, ReadingProgress> = {}

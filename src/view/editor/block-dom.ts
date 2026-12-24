@@ -77,7 +77,7 @@ import {
   docModeOf,
 } from '../../core/index.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
-import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
+import { MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { buildCrumbTrail } from '../crumb.ts'
@@ -462,6 +462,16 @@ export function wrapMarks(node: Node, marks: Marks | undefined): Node {
   return node
 }
 
+/** 挖空的外包装：整份格式都在它里面，`readRuns` 按 `data-cloze` 读回同一个 id */
+export function wrapCloze(node: Node, cloze: string | undefined): Node {
+  if (cloze === undefined) return node
+  const wrap = document.createElement('span')
+  wrap.className = 'cloze'
+  wrap.dataset.cloze = cloze
+  wrap.appendChild(node)
+  return wrap
+}
+
 /**
  * 行缘光标锚（`fillBlockText` 的行首/行尾站位件，格式段的「打字侧」出口也复用它）。
  *
@@ -530,25 +540,15 @@ export function fillBlockText(
   }
 
   for (const r of b.content) {
-    if (r.t === 'text') {
-      tx.appendChild(wrapMarks(document.createTextNode(r.v), r.marks))
-      continue
-    }
-    if (r.t === 'ref') {
-      tx.appendChild(wrapMarks(makeRunEl(r, views?.get(r.id) ?? danglingView(r.anchor ?? r.label ?? t('ui.atom.unknown'))), r.marks))
-      continue
-    }
-    if (r.t === 'asset') {
-      // 资产 run 永不携带 marks（模型归一化的形状保证），包装只是走同一入口
-      tx.appendChild(wrapMarks(makeRunEl(r, undefined, assetView?.(r.asset), onAssetError), undefined))
-      continue
-    }
-    if (r.t === 'math') {
-      // 数学式也没有 marks：格式属于 TeX 作用域，不是正文格式
-      tx.appendChild(makeRunEl(r))
-      continue
-    }
-    tx.appendChild(wrapMarks(makeRunEl(r), r.marks))
+    const node =
+      r.t === 'text'
+        ? document.createTextNode(r.v)
+        : r.t === 'ref'
+          ? makeRunEl(r, views?.get(r.id) ?? danglingView(r.anchor ?? r.label ?? t('ui.atom.unknown')))
+          : r.t === 'asset'
+            ? makeRunEl(r, undefined, assetView?.(r.asset), onAssetError)
+            : makeRunEl(r)
+    tx.appendChild(wrapCloze(wrapMarks(node, isMarkable(r) ? r.marks : undefined), clozeOf(r)))
   }
 
   if (tx.childNodes.length === 0) tx.appendChild(document.createElement('br'))

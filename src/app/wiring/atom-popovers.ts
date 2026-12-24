@@ -287,6 +287,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       }
       return
     }
+    if (atom.kind === 'card') {
+      void deps.getRegistry().invoke('core.card/cycle', { atomId: atom.runId }, via)
+      return
+    }
     if (atom.kind !== 'asset' || !atom.hash) {
       // 将来别的行内原子：先给详情（它们的「打开」还没做，别假装做了）
       if (atom.runId)

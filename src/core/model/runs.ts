@@ -130,6 +130,31 @@ export interface TextRun {
   v: string
   /** 格式映射；没有格式就不写这个键 */
   marks?: Marks
+  cloze?: string
+}
+
+/**
+ * **挖空**（`cloze`）：这一段是一张填空卡的答案，值是那张卡的 id。
+ *
+ * 它是 run 的独立一格，不进 `Marks`：公式与资产不许带格式，却可以是答案。
+ * 相邻多段（粗体＋公式＋文字）共用同一个 id ＝ 同一张卡。
+ * ⚠️ id 是复习记录的钥匙，不许按序号现编：删掉前一处挖空会让后面的卡全部串号。
+ */
+
+/** 闪卡箭头的方向：正面→背面／反过来／两个方向各一张 */
+export type CardDir = 'forward' | 'back' | 'both'
+export const CARD_DIRS: readonly CardDir[] = ['forward', 'back', 'both']
+
+/**
+ * 闪卡箭头 run：左边是正面，右边（或下级）是背面。
+ *
+ * 有这一枚 ＝ 这一行是一张卡，没有第二个「是不是卡片」的标记。
+ * 它的 `id` 就是卡的身份：拆行、合并、搬走都跟着这一枚走，复习记录因此不丢。
+ */
+export interface CardRun {
+  id: string
+  t: 'card'
+  dir: CardDir
 }
 
 /**
@@ -169,6 +194,7 @@ export interface RefRun {
    */
   date?: string
   marks?: Marks
+  cloze?: string
 }
 
 /**
@@ -186,6 +212,7 @@ export interface LinkRun {
   url: string
   title?: string
   marks?: Marks
+  cloze?: string
 }
 
 /**
@@ -209,6 +236,7 @@ export interface AssetRun {
   asset: string
   /** 插入时的文件名快照；只在资产缺失时兜底显示 */
   label?: string
+  cloze?: string
 }
 
 /**
@@ -228,13 +256,26 @@ export interface MathRun {
   tex: string
   /** 块级排法；缺省＝行内 */
   display?: true
+  cloze?: string
 }
 
 /** 一个 run。判别键 `t` 开放扩展（插件自定义种类从这型往外长）。 */
-export type Run = TextRun | RefRun | LinkRun | AssetRun | MathRun
+export type Run = TextRun | RefRun | LinkRun | AssetRun | MathRun | CardRun
 
 /** 带身份的 run（原子节点：编辑器按不可分元素对待）。 */
-export type RunWithId = RefRun | LinkRun | AssetRun | MathRun
+export type RunWithId = RefRun | LinkRun | AssetRun | MathRun | CardRun
+
+/** 这一段属于哪张填空卡；箭头不能被挖空 */
+export function clozeOf(r: Run): string | undefined {
+  return r.t === 'card' ? undefined : r.cloze
+}
+
+/** 给一段换挖空 id（`undefined` ＝ 取消挖空）；箭头原样返回 */
+export function withCloze(r: Run, cloze: string | undefined): Run {
+  if (r.t === 'card' || r.cloze === cloze) return r
+  const { cloze: _old, ...rest } = r
+  return (cloze === undefined ? rest : { ...rest, cloze }) as Run
+}
 
 /** 一块的行内内容。空块 ＝ `[]`。 */
 export type Content = readonly Run[]
@@ -311,6 +352,7 @@ export interface RunVisitor {
   link?: (r: LinkRun) => void
   asset?: (r: AssetRun) => void
   math?: (r: MathRun) => void
+  card?: (r: CardRun) => void
 }
 
 export function visitRuns(content: Content, visitor: RunVisitor): void {
@@ -330,6 +372,9 @@ export function visitRuns(content: Content, visitor: RunVisitor): void {
         break
       case 'math':
         visitor.math?.(r)
+        break
+      case 'card':
+        visitor.card?.(r)
         break
       default: {
         // 漏补一种 run 时**编译报错**，而不是静默跳过它。
@@ -442,11 +487,11 @@ export function normalizeRuns(content: Content): Run[] {
       if (r.v === '') continue
       const marks = normMarks(r.marks)
       const last = out[out.length - 1]
-      if (last?.t === 'text' && sameMarks(last.marks, marks)) {
+      if (last?.t === 'text' && last.cloze === r.cloze && sameMarks(last.marks, marks)) {
         last.v += r.v
         continue
       }
-      out.push(marks === undefined ? { t: 'text', v: r.v } : { t: 'text', v: r.v, marks })
+      out.push(textRunOf(r.v, marks, r.cloze))
       continue
     }
     if (r.t === 'asset') {
@@ -461,12 +506,17 @@ export function normalizeRuns(content: Content): Run[] {
       const link: LinkRun = { id: r.id, t: 'link', v: r.v, url: r.url }
       if (r.title !== undefined && r.title !== '') link.title = r.title
       if (marks !== undefined) link.marks = marks
+      if (r.cloze !== undefined) link.cloze = r.cloze
       out.push(link)
       continue
     }
     if (r.t === 'math') {
       // 与资产同一条红线：数学式没有正文格式；写入时剥掉，不靠调用方自觉。
       out.push(withoutMarks(r))
+      continue
+    }
+    if (r.t === 'card') {
+      out.push({ id: r.id, t: 'card', dir: r.dir })
       continue
     }
     const marks = normMarks(r.marks)
@@ -492,14 +542,40 @@ export function singleLineOf(text: string): string {
 }
 
 /** 一段纯文本 → text run（空串 → 空内容）。新块/粘贴/程序化写入的入口。 */
-export function textRuns(v: string, marks?: Marks): Run[] {
-  const m = normMarks(marks)
-  return v === '' ? [] : m ? [{ t: 'text', v, marks: m }] : [{ t: 'text', v }]
+export function textRuns(v: string, marks?: Marks, cloze?: string): Run[] {
+  return v === '' ? [] : [textRunOf(v, normMarks(marks), cloze)]
+}
+
+/** 文本 run 的唯一构造点（键序固定：`sameRuns` 按字节比） */
+function textRunOf(v: string, marks: Marks | undefined, cloze: string | undefined): TextRun {
+  return { t: 'text', v, ...(marks ? { marks } : {}), ...(cloze !== undefined ? { cloze } : {}) }
 }
 
 /** 一枚数学式 run（新块/插入命令的唯一构造点；`display` 只表示布局）。 */
 export function mathRunOf(tex: string, display = false): MathRun {
   return { id: uuidv7Hex(), t: 'math', tex, ...(display ? { display: true as const } : {}) }
+}
+
+/** 箭头的字面（屏幕、摘要、复制、导出同一份） */
+export const CARD_ARROW: Readonly<Record<CardDir, string>> = { forward: '→', back: '←', both: '↔' }
+
+/** 点一下箭头换到的下一个方向 */
+export function nextCardDir(dir: CardDir): CardDir {
+  return CARD_DIRS[(CARD_DIRS.indexOf(dir) + 1) % CARD_DIRS.length]!
+}
+
+/** 一枚闪卡箭头（写卡入口的唯一构造点） */
+export function cardRunOf(dir: CardDir = 'forward'): CardRun {
+  return { id: uuidv7Hex(), t: 'card', dir }
+}
+
+/** 把区间 `[start, end)` 标成一处挖空（`cloze` 为 `undefined` ＝ 取消）。箭头不参与。 */
+export function setCloze(content: Content, start: number, end: number, cloze: string | undefined): Run[] {
+  return normalizeRuns([
+    ...sliceRuns(content, 0, start),
+    ...sliceRuns(content, start, end).map((r) => withCloze(r, cloze)),
+    ...sliceRuns(content, end, plainLen(content)),
+  ])
 }
 
 /* ------------------------------------------------------- run 定位 */
@@ -578,7 +654,7 @@ export function sliceRuns(content: Content, start: number, end: number): Run[] {
       const re = acc + r.v.length
       if (re > s && rs < e) {
         const seg = r.v.slice(Math.max(0, s - rs), Math.min(r.v.length, e - rs))
-        out.push(...textRuns(seg, r.marks))
+        out.push(...textRuns(seg, r.marks, r.cloze))
       }
       acc = re
       continue
@@ -590,10 +666,23 @@ export function sliceRuns(content: Content, start: number, end: number): Run[] {
   return out
 }
 
-/** 在 plain 偏移处切成两半（拆块用）。切点落在原子上 ⇒ 原子归右半。 */
+/**
+ * 在 plain 偏移处切成两半（拆块用）。切点落在原子上 ⇒ 原子归右半。
+ *
+ * 切在挖空中间 ⇒ 右半发新 id：两块共用一个 id 就是两张卡抢同一份复习记录。
+ */
 export function splitRuns(content: Content, off: number): [Run[], Run[]] {
   const o = Math.max(0, Math.min(off, plainLen(content)))
-  return [sliceRuns(content, 0, o), sliceRuns(content, o, plainLen(content))]
+  const left = sliceRuns(content, 0, o)
+  const right = sliceRuns(content, o, plainLen(content))
+  const taken = new Set(left.map(clozeOf))
+  const fresh = new Map<string, string>()
+  return [left, right.map((r) => {
+    const id = clozeOf(r)
+    if (id === undefined || !taken.has(id)) return r
+    if (!fresh.has(id)) fresh.set(id, uuidv7Hex())
+    return withCloze(r, fresh.get(id))
+  })]
 }
 
 /** 拼接两段内容（合并块用）：边界两侧同形的 text run 会并成一个。 */
@@ -612,8 +701,32 @@ export function spliceRuns(content: Content, from: number, to: number, insert: s
   const len = plainLen(content)
   const f = Math.max(0, Math.min(from, len))
   const t = Math.max(f, Math.min(to, len))
-  const ins: Run[] = typeof insert === 'string' ? textRuns(insert, insertFrom(content, f)) : [...insert]
+  const cloze = clozeAround(content, f, t)
+  const ins: Run[] = (typeof insert === 'string' ? textRuns(insert, insertFrom(content, f)) : [...insert]).map((r) =>
+    cloze !== undefined && clozeOf(r) === undefined ? withCloze(r, cloze) : r,
+  )
   return normalizeRuns([...sliceRuns(content, 0, f), ...ins, ...sliceRuns(content, t, len)])
+}
+
+/**
+ * 改动落在哪一处挖空**里面**：被替换的字全在同一处，或插入点两侧是同一处。
+ *
+ * 整段选中答案重打也算里面，否则改一次答案卡片就没了。紧贴挖空外沿的插入不算：
+ * 挖完空接着写下一句话，不该被一起吞进答案。
+ */
+function clozeAround(content: Content, from: number, to: number): string | undefined {
+  const at = (cell: number): string | undefined => {
+    const r = runAtCell(content, cell)
+    return r ? clozeOf(r) : undefined
+  }
+  if (from === to) {
+    const left = at(from - 1)
+    return left !== undefined && left === at(from) ? left : undefined
+  }
+  const first = at(from)
+  if (first === undefined) return undefined
+  for (let i = from + 1; i < to; i++) if (at(i) !== first) return undefined
+  return first
 }
 
 /** 插入点左邻 text run 的格式（插入纯文本时继承它）。 */
@@ -646,6 +759,11 @@ export function removeRunById(content: Content, runId: string): Run[] {
 
 /* ------------------------------------------------------- 格式运算 */
 
+/** 能不能带格式：位图、公式、闪卡箭头都没有格式的对应物 */
+export function isMarkable(r: Run): r is TextRun | RefRun | LinkRun {
+  return r.t === 'text' || r.t === 'ref' || r.t === 'link'
+}
+
 /** 区间 `[start, end)` 是否已被 `patch` 那一格完全覆盖（决定 ⌘B 是加还是取消）。 */
 export function isCovered(content: Content, patch: MarkPatch, start: number, end: number): boolean {
   const p = onePatch(patch)
@@ -669,7 +787,7 @@ export function isCovered(content: Content, patch: MarkPatch, start: number, end
     if (cell >= start && cell + 1 <= end) {
       sawRange = true
       // 资产拿不了格式：区间里有它就永远「未全覆盖」⇒ toggle 走加的一支（它自己仍不动）
-      if (r.t === 'asset' || r.t === 'math' || r.marks?.[k] !== v) coveredAll = false
+      if (!isMarkable(r) || r.marks?.[k] !== v) coveredAll = false
     }
     acc = cell + 1
   }
@@ -699,14 +817,14 @@ export function toggleMark(content: Content, patch: MarkPatch, start: number, en
         continue
       }
       // 至多三段：左（不动）/ 中（覆盖，改格式）/ 右（不动）
-      if (os > rs) out.push(...textRuns(r.v.slice(0, os - rs), r.marks))
-      out.push(...textRuns(r.v.slice(os - rs, oe - rs), flipMarks(r.marks, k, v, removing)))
-      if (oe < re) out.push(...textRuns(r.v.slice(oe - rs), r.marks))
+      if (os > rs) out.push(...textRuns(r.v.slice(0, os - rs), r.marks, r.cloze))
+      out.push(...textRuns(r.v.slice(os - rs, oe - rs), flipMarks(r.marks, k, v, removing), r.cloze))
+      if (oe < re) out.push(...textRuns(r.v.slice(oe - rs), r.marks, r.cloze))
       acc = re
       continue
     }
     const cell = acc
-    if (cell >= start && cell + 1 <= end && r.t !== 'asset' && r.t !== 'math') {
+    if (cell >= start && cell + 1 <= end && isMarkable(r)) {
       out.push({ ...r, marks: flipMarks(r.marks, k, v, removing) } as RunWithId)
     } else {
       out.push(r)
@@ -732,9 +850,9 @@ export function clearMarks(content: Content, start: number, end: number): Run[] 
         acc = re
         continue
       }
-      if (os > rs) out.push(...textRuns(r.v.slice(0, os - rs), r.marks))
-      out.push(...textRuns(r.v.slice(os - rs, oe - rs)))
-      if (oe < re) out.push(...textRuns(r.v.slice(oe - rs), r.marks))
+      if (os > rs) out.push(...textRuns(r.v.slice(0, os - rs), r.marks, r.cloze))
+      out.push(...textRuns(r.v.slice(os - rs, oe - rs), undefined, r.cloze))
+      if (oe < re) out.push(...textRuns(r.v.slice(oe - rs), r.marks, r.cloze))
       acc = re
       continue
     }
@@ -775,7 +893,7 @@ export function marksInRange(content: Content, start: number, end: number): stri
     }
     const cell = acc
     // 资产没有格式可报；写在这里只是让类型收窄，语义等价（它永远没有 marks）
-    if (cell >= start && cell + 1 <= end && r.t !== 'asset' && r.t !== 'math') add(r.marks)
+    if (cell >= start && cell + 1 <= end && isMarkable(r)) add(r.marks)
     acc = cell + 1
   }
   return [...out].sort()
@@ -795,10 +913,17 @@ export function refRunsOf(content: Content): RefRun[] {
  *
  * 复制的是内容不是身份：两枚同名引用是两个独立的行内原子，
  * 各自有自己的「诞生时刻」；共用水久 id 会让「按 run id 删这一枚」
- * 变成「删掉两枚」。
+ * 变成「删掉两枚」。挖空 id 同理：副本是一张新卡，从零学起。
  */
 export function cloneRunsNewIds(content: Content): Run[] {
-  return content.map((r) => (isAtomicRun(r) ? ({ ...r, id: uuidv7Hex() } as RunWithId) : { ...r }))
+  const clozes = new Map<string, string>()
+  return content.map((r) => {
+    const copy = isAtomicRun(r) ? ({ ...r, id: uuidv7Hex() } as RunWithId) : { ...r }
+    const old = clozeOf(copy)
+    if (old === undefined) return copy
+    if (!clozes.has(old)) clozes.set(old, uuidv7Hex())
+    return withCloze(copy, clozes.get(old))
+  })
 }
 
 /* --------------------------------------------------- 投影坐标换算 */
@@ -900,6 +1025,7 @@ export function isRun(x: unknown): x is Run {
   if (!x || typeof x !== 'object') return false
   const r = x as Record<string, unknown>
   if (r.marks !== undefined && !isMarks(r.marks)) return false
+  if (r.cloze !== undefined && (typeof r.cloze !== 'string' || r.cloze === '')) return false
   switch (r.t) {
     case 'text':
       return typeof r.v === 'string'
@@ -935,6 +1061,13 @@ export function isRun(x: unknown): x is Run {
         typeof r.id === 'string' &&
         typeof r.tex === 'string' &&
         (r.display === undefined || r.display === true)
+      )
+    case 'card':
+      return (
+        r.marks === undefined &&
+        r.cloze === undefined &&
+        typeof r.id === 'string' &&
+        (CARD_DIRS as readonly unknown[]).includes(r.dir)
       )
     default:
       return false

@@ -16,6 +16,8 @@ export interface LibraryItemVM extends LibraryPaperVM {
   /** 文件夹：最前面三篇（露在外面的纸）与下面一共几篇 */
   papers: readonly LibraryPaperVM[]
   count: number
+  /** 这一篇连同下级今天该复习几张卡 */
+  due: number
 }
 
 export interface LibraryFolderVM {
@@ -28,6 +30,7 @@ export interface FolderFaceDeps {
   /** 这一层此刻的样子；已经不在 ⇒ null */
   read: (folderId: string) => LibraryFolderVM | null
   open: (id: string, place: OpenAction) => void
+  review: (id: string) => void
   newDoc: (folderId: string) => void
   menu: (id: string, anchor: DOMRect, trigger: HTMLElement) => void
   /** 放进某一篇下面（末尾）；`copy` ＝ 原处也留着 */

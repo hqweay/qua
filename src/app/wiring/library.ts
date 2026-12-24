@@ -3,6 +3,7 @@
  *
  * 判据在 `core/library`；大纲那边（页清单、目录、日记）一处都不经过这里。
  */
+import type { DocNode } from '../../core/cards/groups.ts'
 import {
   LIBRARY_ROOT_ID,
   buildLibraryTree,
@@ -64,6 +65,9 @@ export interface LibraryWiringDeps {
   /** 收掉正看着这几块的页签：删掉的文档不该把人丢到大纲里的某一页 */
   closeTabsOf: (ids: readonly string[]) => void
   undo: () => void
+  /** 这一篇连同下级今天该复习几张卡 */
+  cardsDue: (id: string) => number
+  openCards: (id: string, how: 'review' | 'order' | 'manage') => void
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 隐藏单例不在任何一屏里：钉住，别被工作集预算淘汰 */
   pin: (id: string) => void
@@ -338,6 +342,9 @@ export function setupLibrary(d: LibraryWiringDeps) {
         { id: 'clone', label: t('ui.lib.cloneTo'), icon: 'lucide:copy-plus' },
         { id: 'move', label: t('ui.lib.moveTo'), icon: 'lucide:folder-input' },
         ...(places > 1 ? [{ id: 'takeOut', label: t('ui.lib.takeOut'), icon: 'lucide:unlink' }] : []),
+        { id: 'cards-review', label: t('menu.label.reviewThis'), icon: 'lucide:square-stack', ...(d.cardsDue(n.ref) > 0 ? { hint: String(d.cardsDue(n.ref)) } : {}) },
+        { id: 'cards-order', label: t('ui.card.menuOrder'), icon: 'lucide:list-ordered' },
+        { id: 'cards-manage', label: t('ui.card.menuManage'), icon: 'lucide:list-checks' },
         { id: 'delete', label: places > 1 ? t('ui.lib.deleteAll', { n: places }) : t('ui.lib.delete'), icon: 'lucide:trash-2', danger: true },
       ],
       anchor,
@@ -363,6 +370,12 @@ export function setupLibrary(d: LibraryWiringDeps) {
             return pickParent(now, t('ui.lib.moveTo'), now.entry, (parent) => move(now, { parent }))
           case 'takeOut':
             return takeOut(now)
+          case 'cards-review':
+            return d.openCards(now.ref, 'review')
+          case 'cards-order':
+            return d.openCards(now.ref, 'order')
+          case 'cards-manage':
+            return d.openCards(now.ref, 'manage')
           case 'delete':
             return remove([now.ref])
         }
@@ -486,6 +499,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
         updatedAt: n.block?.modified ?? n.block?.created ?? 0,
         papers: papers.slice(0, 3).map((k) => paper(k)),
         count: n.kids.length > 0 ? libraryBelow(tree(), n.ref).size : 0,
+        due: d.cardsDue(n.ref),
       }
     })
     preload()
@@ -508,6 +522,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
       {
         read: readFolder,
         open: (id, place) => open(id, place, kid(id)),
+        review: (id) => d.openCards(id, 'review'),
         newDoc: (into) => open(create(parentKey(into), '')),
         menu: (id, anchor, trigger) => {
           const n = kid(id)
@@ -580,6 +595,11 @@ export function setupLibrary(d: LibraryWiringDeps) {
     repaint,
     syncSections,
     label,
+    /** 整棵目录的名字与下级（闪卡按文件夹分组用） */
+    outline: (): DocNode[] => {
+      const node = (n: LibraryNode): DocNode => ({ id: n.ref, title: label(n.block), kids: n.kids.map(node) })
+      return tree().roots.map(node)
+    },
     /** 页签上的图标与左栏同一句判据；不是资料库的文档 ⇒ undefined */
     tabIcon: (id: string): string | undefined => {
       const n = nodeOf(id)

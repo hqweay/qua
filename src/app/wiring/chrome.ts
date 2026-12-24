@@ -13,6 +13,7 @@ import type { CtxKeys } from '../../core/index.ts'
 import { flatten } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
+import { isMarkable } from '../../core/model/runs.ts'
 import { createBadge, type BadgeSnapshot } from '../../ui/chrome/badge.ts'
 import { createChrome } from '../../ui/chrome/chrome.ts'
 import { applyDockVisibility, applyDockWidth } from '../../ui/dock/dock.ts'
@@ -240,7 +241,7 @@ export function setupChrome(deps: ChromeDeps) {
         blockSelection: mainEd.bsel.hasBlockSelection(),
         blockSelectionCount: mainEd.bsel.blockSelectionCount(),
         // 行内内容住块上：角标给两个派生计数（带格式的 run 数／原子 run 数；整片森林口径）
-        marks: flatten({ roots: mainEd.store.blocks }).reduce((n, b) => n + b.content.filter((r) => r.t !== 'asset' && r.t !== 'math' && r.marks && Object.keys(r.marks).length > 0).length, 0),
+        marks: flatten({ roots: mainEd.store.blocks }).reduce((n, b) => n + b.content.filter((r) => isMarkable(r) && r.marks && Object.keys(r.marks).length > 0).length, 0),
         atoms: flatten({ roots: mainEd.store.blocks }).reduce((n, b) => n + b.content.filter((r) => r.t !== 'text').length, 0),
         undoDepth: mainEd.undo.depth(),
         redoDepth: mainEd.undo.redoDepth(),

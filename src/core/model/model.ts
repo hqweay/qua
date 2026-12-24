@@ -645,6 +645,9 @@ export type SystemPropId =
   | typeof CALLOUT_TYPES_PROP
   // 资料库目录的入口表（隐藏单例块上的记录域；判据住 `doctree/doc-tree.ts`）
   | '_docTree'
+  // 闪卡：复习记录（只增）与每张卡的标记（见 `cards/record.ts`）
+  | '_reviews'
+  | '_cards'
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
   | typeof REMOTE_PROP

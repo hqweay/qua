@@ -309,6 +309,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/copy-block-url', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 35, layer: 'core', icon: 'lucide:link' },
   { command: 'core.editor/copy-block-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 40, layer: 'core', icon: 'lucide:link-2' },
   { command: 'core.editor/duplicate-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 50, layer: 'core', icon: 'lucide:copy-plus' },
+  { command: 'core.card/open', kind: 'menu', when: 'blockMenuTarget && blockIsDeck', group: 'blockMore/3', order: 40, layer: 'core', icon: 'lucide:square-stack', label: t('menu.label.reviewThis') },
+  { command: 'core.card/make', kind: 'menu', when: 'blockMenuTarget && blockCanBeCard', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:square-stack' },
+  { command: 'core.card/unmake', kind: 'menu', when: 'blockMenuTarget && blockIsCard', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:square-stack' },
   /* 插入（子菜单）：行内原子，落点都是这一块的正文 */
   { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core', icon: 'lucide:tag' },
   { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core', icon: 'lucide:file-plus' },
@@ -545,6 +548,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-image', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 20, layer: 'core', label: t('menu.label.image'), keywords: ['image', 'asset', t('menu.kw.image')], icon: 'lucide:image' },
   // 行内数学式：插在光标处，建出来就打开源编辑器
   { command: 'core.editor/insert-math', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 21, layer: 'core', label: t('menu.label.math'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:variable' },
+  { command: 'core.card/make', kind: 'slash', when: 'editorTextFocus && blockCanBeCard', group: 'slash/2-inline', order: 22, layer: 'core', label: t('menu.label.card'), keywords: ['card', 'flashcard', 'anki', t('menu.kw.card')], icon: 'lucide:square-stack' },
   // 外链：不带 `url` ⇒ 命令打开输入框（`App.showLinkComposer`）；带了 ⇒ 直接插
   { command: 'core.editor/insert-link', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 25, layer: 'core', label: t('menu.label.link'), keywords: ['link', 'url', t('menu.kw.link')], icon: 'lucide:link' },
   // 「标签」开选择器现挑，不插固定名字的标签——哪一个是用户的事，不是菜单的事
@@ -568,6 +572,7 @@ export const BINDINGS: Binding[] = [
   // 选中纯文本 -> 行内公式：与「转为引用」同一道门（单块纯文本），不另开一套选区块判据；
   // 公式不是普通 marks，所以单独成组，避免和加粗/斜体读成同一类格式。
   { command: 'core.editor/selection-to-math', kind: 'selection', when: 'editorTextFocus && selectionRef', group: 'sel/2-convert', order: 10, layer: 'core', icon: 'lucide:variable', label: t('menu.label.math') },
+  { command: 'core.card/cloze', kind: 'selection', when: 'editorTextFocus && !selectionEmpty', group: 'sel/2-convert', order: 20, layer: 'core', icon: 'lucide:rectangle-ellipsis', label: t('menu.label.cloze') },
   // 写备注：与「转为引用」同组（都是「这一段的去处」）。判据同宽：单块纯文本选区才有锚
   { command: 'core.notes/create', kind: 'selection', when: 'editorTextFocus && selectionRef', group: 'sel/2-ref', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   /**

@@ -168,6 +168,7 @@ export const CATEGORY_ICONS: Record<string, string> = {
   [t('menu.cat.editor')]: 'lucide:list',
   [t('menu.cat.inline')]: 'lucide:link',
   [t('menu.cat.format')]: 'lucide:type',
+  [t('menu.cat.card')]: 'lucide:square-stack',
   [t('menu.cat.props')]: 'lucide:sliders-horizontal',
   [t('menu.cat.view')]: 'lucide:layout-grid',
   [t('menu.cat.layer')]: 'lucide:panel-top',

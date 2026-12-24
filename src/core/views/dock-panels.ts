@@ -15,6 +15,7 @@ export type DockPanelId =
   | 'doctree'
   | 'assistant'
   | 'search'
+  | 'cards'
   | 'belongs'
   | 'library'
   | 'calendar'
@@ -72,6 +73,11 @@ export function dockPanelItems(facts: DockPanelFacts): DockPanelItem[] {
       id: 'search',
       icon: SEARCH_ICON,
       label: 'ui.dock.panel.search',
+    },
+    {
+      id: 'cards',
+      icon: 'lucide:square-stack',
+      label: 'ui.card.title',
     },
     {
       id: 'belongs',

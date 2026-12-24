@@ -223,6 +223,11 @@ export interface EditorBridge {
    */
   inputMarker: (data: string) => boolean
   /**
+   * 输入法刚把字写完：中文标点（`》》`、`｝｝`）多半走组合提交，不经过 `inputMarker`，
+   * 不在这里再问一次，中文用户打的写卡记号就永远不生效。
+   */
+  composedMarker: () => void
+  /**
    * **编辑边界**：把这一行的正文当作一次改名提交（撞名则回滚并报给装配层）。
    * 只在「离开这一行」时调 —— 逐字符校验会打死输入法。
    */
@@ -1036,7 +1041,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.syncSel()
     // 组合期不重渲染（否则打断输入法）；合成结束时会补渲染
     br.syncFromDom(id, !br.composing())
-    if (wasComposing && isCommittedTextInput(e)) finishCompositionUndo()
+    if (wasComposing && isCommittedTextInput(e)) {
+      finishCompositionUndo()
+      br.composedMarker()
+    }
     if (!br.composing()) br.emitTrigger(id)
   })
 
@@ -1086,6 +1094,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     br.onChange()
     finishCompositionUndo(cancelled)
+    if (!cancelled) br.composedMarker()
   })
 
   /**

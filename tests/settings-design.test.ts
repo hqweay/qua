@@ -48,12 +48,13 @@ test('设置导航：常用 / 扩展与数据两组，有组标题与 aria-label
   assert.match(face, /\{ group: 1, label: 'ui\.settings\.nav\.extended' \}/)
   assert.match(face, /section\.setAttribute\('role', 'group'\)[\s\S]*?section\.setAttribute\('aria-label', t\(group\.label\)\)/)
   assert.match(face, /b\.setAttribute\('aria-current', 'page'\)/)
-  // 常用组在前（界面/主题/日历/快捷键），扩展与数据在后（插件/AI/同步/机器接口/关于）
+  // 常用组在前（界面/主题/日历/闪卡/快捷键），扩展与数据在后（插件/AI/同步/机器接口/关于）
   const tabs = [...face.matchAll(/\{ tab: '(\w+)', label: 'ui\.settings\.tab\.\w+', icon: '[\w-]+', group: (\d) \}/g)].map((m) => `${m[2]}:${m[1]}`)
   assert.deepEqual(tabs, [
     '0:interface',
     '0:theme',
     '0:calendar',
+    '0:cards',
     '0:keys',
     '1:plugins',
     '1:ai',

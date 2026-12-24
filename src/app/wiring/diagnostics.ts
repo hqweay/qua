@@ -50,7 +50,7 @@ import { readRuns } from '../../view/editor/dom-text.ts'
 import { assetRowCount, assetViewOf, assetsAvailable } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 import { walkForest } from '../../core/model/walk.ts'
-import { markDescriptors, plainText, type RunWithId } from '../../core/model/runs.ts'
+import { CARD_ARROW, markDescriptors, plainText, type RunWithId } from '../../core/model/runs.ts'
 import { DISPLAY_PROP } from '../../core/index.ts'
 import type { App, FixtureName, MenuRequest, PanelKind, Registry } from '../../core/commands/index.ts'
 import type { LoadedWorkspace, Prefs, ThemeMode, Workspace, WorkspaceStore } from '../../core/infra/workspace.ts'
@@ -830,6 +830,8 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
               ? { label: run.label ?? run.asset.slice(0, 8), state: assetViewOf(run.asset).state }
               : run.t === 'math'
                 ? { label: run.tex, state: 'resolved' as const }
+                : run.t === 'card'
+                  ? { label: CARD_ARROW[run.dir], state: 'resolved' as const }
                 : { label: run.v, state: 'resolved' as const }
         return {
           id: run.id,

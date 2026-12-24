@@ -43,6 +43,7 @@ import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
 import { isAutoMirrorBlock, isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
 import { ASSET_TYPE, CODE_TYPE } from './types.ts'
+import { CARD_FLAGS_PROP, REVIEWS_PROP } from '../cards/record.ts'
 import { hasDeclaredFields, splitPropsForEnter } from '../props/props.ts'
 
 /**
@@ -563,6 +564,9 @@ const IDENTITY_PROPS: readonly string[] = [
    * 的格。副本连 id 都换了，带着一批指向原块格的冲突只会让人点开一个解决不了的卡片。
    */
   CONFLICTS_PROP,
+  // 复习进度属于原件那张卡；副本的卡换了新 id，从零学起
+  REVIEWS_PROP,
+  CARD_FLAGS_PROP,
 ]
 
 function contentProps(props: BlockProps): BlockProps | undefined {

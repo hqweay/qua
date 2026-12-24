@@ -16,6 +16,7 @@ import type { Handler } from '../core/infra/ports.ts'
 import { API_HANDLERS } from './handlers/api.ts'
 import { AUTOMATION_HANDLERS } from './handlers/automation.ts'
 import { CALLOUT_HANDLERS } from './handlers/callout.ts'
+import { CARD_HANDLERS } from './handlers/card.ts'
 import { EMBED_HANDLERS } from './handlers/embed.ts'
 import { EXPORT_HANDLERS } from './handlers/export.ts'
 import { STRUCT_HANDLERS } from './handlers/block.ts'
@@ -51,6 +52,7 @@ export const HANDLERS: Record<string, Handler> = {
   ...EXPORT_HANDLERS,
   ...TAGS_HANDLERS,
   ...CALLOUT_HANDLERS,
+  ...CARD_HANDLERS,
   ...PAGE_HANDLERS,
   ...JOURNAL_HANDLERS,
   ...VIEW_HANDLERS,

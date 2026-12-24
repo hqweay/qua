@@ -110,6 +110,8 @@ import {
   clearMarks as clearRunsMarks,
   isEmptyContent,
   MARK_KINDS,
+  CARD_ARROW,
+  clozeOf,
   markDescriptors,
   marksInRange,
   mkAnno,
@@ -217,6 +219,7 @@ import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
 import type { TagNavState } from './tag-nav-core.ts'
+import { tryCardMarker } from './card-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -5142,7 +5145,7 @@ export class BlockEditor {
    * 模型选区一个字节都不动：这是「同一个偏移站在哪一侧」，不是编辑。不入撤销栈、
    * 不广播内容变化；随后的原生打字会照常经 `syncFromDom` 落进模型。
    */
-  private placeCaretDom(pos: DomPos): void {
+  placeCaretDom(pos: DomPos): void {
     this.focusSelf()
     const r = document.createRange()
     r.setStart(pos.node, pos.off)
@@ -5472,13 +5475,17 @@ export class BlockEditor {
       text = run.v
     } else if (run.t === 'math') {
       text = run.display === true ? `$$${run.tex}$$` : `$${run.tex}$`
+    } else if (run.t === 'card') {
+      text = ` ${CARD_ARROW[run.dir]} `
     } else {
       text = run.label ?? run.asset.slice(0, 8)
     }
     if (text === '') return false
+    const cloze = clozeOf(run)
     const next: InlineRun = {
       t: 'text',
       v: text,
+      ...(cloze !== undefined ? { cloze } : {}),
       ...('marks' in run && run.marks && Object.keys(run.marks).length > 0 ? { marks: run.marks } : {}),
     }
     const nextContent = hit.block.content.map((r) => (r.t !== 'text' && r.id === runId ? next : r))
@@ -5852,10 +5859,12 @@ export class BlockEditor {
        */
       inputMarker: (data) => {
         this.syncSel()
-        if (data.trim() === '') return tryQuoteMarker(this) || tryStyleMarker(this)
+        if (data.trim() === '') return tryQuoteMarker(this) || tryStyleMarker(this) || tryCardMarker(this, data)
+        if ('>》＞}｝'.includes(data)) return tryCardMarker(this, data)
         if (data === '-' || data === '*' || data === '_') return tryImmediateDividerMarker(this, data)
         return false
       },
+      composedMarker: () => tryCardMarker(this, ''),
       commitEdit: (id) => {
         this.commitEdit(id)
       },

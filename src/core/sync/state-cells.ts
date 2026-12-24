@@ -33,6 +33,8 @@ export const STATE_FIELD_KIND = {
   filterPresets: 'records',
   customThemes: 'records',
   savedSearches: 'records',
+  cardPrefs: 'map',
+  cardPicks: 'records',
   aiRecipes: 'records',
   conflicts: 'records',
   libraryTheme: 'map',

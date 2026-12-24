@@ -1,0 +1,494 @@
+/**
+ * **闪卡装配**：全库卡片清单、一轮复习、管理动作，和它们的两个落脚处（悬浮窗、页签）。
+ *
+ * 复习写库只经过这里：不进笔记撤销、不改修改时间（见 `core/cards/write.ts`）。
+ */
+import { blockLabel } from '../../core/relations/ref.ts'
+import { t } from '../../core/infra/msg.ts'
+import { uuidv7Hex } from '../../core/model/ids.ts'
+import { hasLiveChildren, isDeleted, type Block } from '../../core/model/model.ts'
+import type { BlockStore } from '../../core/model/store.ts'
+import { journalDateLabel } from '../../core/identity/journal.ts'
+import type { MemoryKb } from '../../core/kb/memory.ts'
+import type { Run } from '../../core/model/runs.ts'
+import type { Prefs } from '../../core/infra/workspace.ts'
+import { cardsOf } from '../../core/cards/card.ts'
+import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
+import type { CardPrefs } from '../../core/cards/prefs.ts'
+import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
+import { reviewsOf, type CardFlags, type RecallGrade } from '../../core/cards/record.ts'
+import { cardRowsOf, learnStateOf, type CardRow } from '../../core/cards/rows.ts'
+import { gradeMemory, isDueToday } from '../../core/cards/schedule.ts'
+import { currentCard, graded, reveal, showMore, skip, startSession, stepBack, type Session } from '../../core/cards/session.ts'
+import { addReview, dropReview, setCardFlag } from '../../core/cards/write.ts'
+import type { TxRun } from '../commands/types.ts'
+import type { Layers, Row } from '../../ui/overlay/layers.ts'
+import { CardFace, type CardPage } from '../../ui/cards/card-face.ts'
+import { gapText } from '../../ui/cards/card-text.ts'
+import type { CardBatch } from '../../ui/cards/manage-view.ts'
+import type { ShownCard } from '../../ui/cards/review-view.ts'
+import { sameScope } from '../../ui/cards/scope-picker.ts'
+
+export interface CardsWiringDeps {
+  kb: MemoryKb
+  store: BlockStore
+  /** 不进撤销、不触发自动化的写 */
+  runQuiet: TxRun
+  /** 只装了一部分块时，全库清单要问宿主；整库都在内存里就没有它 */
+  ask: ((retention: number, known: string | null) => Promise<{ tag: string; rows?: CardRow[] } | null>) | null
+  prefs: () => Prefs
+  scheduleDeviceSave: () => void
+  ensureDoc: (ids: readonly string[]) => Promise<void>
+  /** 资料库的目录 */
+  docs: () => readonly DocNode[]
+  tagName: (id: string) => string | undefined
+  layers: () => Layers
+  openBlock: (id: string) => void
+  openTab: () => void
+  closeTab: () => void
+  drawRuns: (block: Block, runs: readonly Run[], into: HTMLElement) => void
+  drawBlock: (block: Block, into: HTMLElement) => () => void
+  editBlock: (blockId: string, into: HTMLElement) => () => void
+  /** 数字变了：角标、标题旁的入口跟着重画 */
+  onCounts: () => void
+}
+
+export type CardsOpen = { scopes?: readonly CardScope[]; page?: CardPage; mode?: CardMode; place?: 'float' | 'tab' }
+
+const GROUP_LABEL = {
+  doc: 'ui.card.byDoc',
+  tag: 'ui.card.byTag',
+  due: 'ui.card.byDue',
+  at: 'ui.card.byAt',
+  created: 'ui.card.byCreated',
+  none: 'ui.card.byNone',
+} as const satisfies Record<CardGroupBy, string>
+
+/** 库安静下来多久再去问一次清单：打字途中不必每个字都问 */
+const SETTLE_MS = 700
+
+export function setupCards(d: CardsWiringDeps) {
+  const now = (): number => Date.now()
+  let rows: CardRow[] = []
+  let byId = new Map<string, CardRow>()
+  let tag: string | null = null
+  let timer = 0
+  let page: CardPage = 'review'
+  let scopes: readonly CardScope[] = [{ k: 'all' }]
+  let session: Session | null = null
+  let shown: ShownCard | null = null
+  let face: CardFace | null = null
+  /** 打开时清单还没回来：回来后按这个范围开始 */
+  let ready: Promise<void> | null = null
+
+  const conf = (): CardPrefs => d.prefs().cardPrefs
+  const patch = (p: Partial<CardPrefs>): void => {
+    Object.assign(d.prefs().cardPrefs, p)
+    d.scheduleDeviceSave()
+  }
+
+  /* ------------------------------------------------------------ 清单 */
+
+  const setRows = (next: CardRow[]): void => {
+    rows = next
+    byId = new Map(next.map((r) => [r.id, r]))
+    d.onCounts()
+  }
+
+  const pull = async (): Promise<void> => {
+    if (d.ask) {
+      const got = await d.ask(conf().retention, tag)
+      if (!got) return
+      tag = got.tag
+      if (got.rows) setRows(got.rows)
+      return
+    }
+    const find = (id: string): Block | undefined => d.kb.get(id)
+    setRows(cardRowsOf(d.store.blocks, conf().retention, find, (b) => blockLabel(b, find)))
+  }
+
+  const refresh = async (): Promise<void> => {
+    window.clearTimeout(timer)
+    timer = 0
+    await pull()
+    if (!face?.shown || face.isEditing) return
+    if (page === 'review') await loadShown()
+    face.refresh()
+  }
+  const soon = (): void => {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => void refresh(), SETTLE_MS)
+  }
+  d.store.subscribe(() => soon())
+  soon()
+
+  const env = (): ScopeEnv => ({ docsUnder })
+  const docsUnder = (id: string): string[] => {
+    const out: string[] = []
+    const walk = (n: DocNode, on: boolean): void => {
+      const mine = on || n.id === id
+      if (mine) out.push(n.id)
+      for (const k of n.kids) walk(k, mine)
+    }
+    for (const n of d.docs()) walk(n, false)
+    return out.length > 0 ? out : [id]
+  }
+  const left = (): number => newLeft(rows, conf().newPerDay, now())
+  const countIn = (s: readonly CardScope[]): CardCounts => countsOf(rowsIn(rows, s, env()), left(), now())
+  const dueOf = (list: readonly CardRow[]): number => {
+    const c = countsOf(list, left(), now())
+    return c.due + c.fresh
+  }
+
+  /* ------------------------------------------------------------ 一轮复习 */
+
+  /** 卡的正文要整篇装：标题卡的答案在它后面的平级行里 */
+  const loadCard = async (id: string): Promise<ShownCard | null> => {
+    const row = byId.get(id)
+    if (!row) return null
+    await d.ensureDoc([row.home])
+    if (!d.kb.get(row.block)) await d.ensureDoc([row.block])
+    const block = d.kb.get(row.block)
+    if (!block || isDeleted(block)) return null
+    const path = d.kb.pathOf(block.id)
+    const parent = path[path.length - 2]
+    const card = cardsOf(block, parent ? parent.children : d.store.blocks).find((c) => c.id === id)
+    if (!card) return null
+    const above = path.slice(0, -1).map((b) => labelOf(b))
+    const browse = session?.mode === 'order' && row.memory !== undefined && !isDueToday(row.memory, now())
+    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), browse }
+  }
+
+  /** 资料库里的上级文档名（外 → 内，不含自己） */
+  const folderPath = (home: string): string[] => {
+    const hit = (nodes: readonly DocNode[], trail: string[]): string[] | null => {
+      for (const n of nodes) {
+        if (n.id === home) return trail
+        const deep = hit(n.kids, [...trail, n.title])
+        if (deep) return deep
+      }
+      return null
+    }
+    return hit(d.docs(), []) ?? []
+  }
+
+  let loadSeq = 0
+  /** 把眼前这张装好；卡已经不在了就跳到下一张 */
+  const loadShown = async (): Promise<void> => {
+    const seq = ++loadSeq
+    for (;;) {
+      const id = session ? currentCard(session) : null
+      if (id === null) {
+        shown = null
+        return
+      }
+      const got = await loadCard(id)
+      if (seq !== loadSeq) return
+      if (got) {
+        shown = got
+        return
+      }
+      session = { ...skip(session!, now()), back: session!.back }
+    }
+  }
+
+  const go = async (next: Session): Promise<void> => {
+    const same = session !== null && currentCard(session) === currentCard(next)
+    session = next
+    if (!same) shown = null
+    await loadShown()
+    face?.render()
+  }
+
+  const start = async (): Promise<void> => {
+    const queue = queueOf(rows, { mode: conf().mode, now: now(), left: left(), env: env(), scopes })
+    await go(startSession(conf().mode, queue.map((r) => r.id), now()))
+  }
+
+  /** 只换这几张的那几格，不等下一次全库清单 */
+  const patchRows = (ids: readonly string[], change: (r: CardRow) => Partial<CardRow>): void => {
+    const hit = new Set(ids)
+    setRows(
+      rows.map((r) => {
+        if (!hit.has(r.id)) return r
+        const next = { ...r, ...change(r) }
+        for (const k of Object.keys(next) as (keyof CardRow)[]) if (next[k] === undefined) delete next[k]
+        return next
+      }),
+    )
+  }
+  const syncRows = (ids: readonly string[]): void =>
+    patchRows(ids, (r) => {
+      const block = d.kb.get(r.block)
+      if (!block) return {}
+      const mine = reviewsOf(block).filter((x) => x.card === r.id)
+      return { memory: undefined, at: undefined, first: undefined, ...learnStateOf(mine, conf().retention) }
+    })
+
+  const grade = (g: RecallGrade): void => {
+    if (!session || !shown || session.face.t !== 'answer') return
+    const { card } = shown
+    const at = now()
+    const block = d.kb.get(card.block.id)
+    if (!block) return
+    const { result } = d.runQuiet((tx) => addReview(tx, block, card.id, g, at, conf().retention))
+    syncRows([card.id])
+    const again = result.after && result.after.days < 1 ? result.after.due : null
+    void go(graded(session, { card: card.id, review: result.id }, again, at))
+  }
+
+  const undo = (): void => {
+    const back = session ? stepBack(session) : null
+    if (!back) return
+    const row = back.graded && byId.get(back.graded.card)
+    if (back.graded && row) {
+      d.runQuiet((tx) => dropReview(tx, row.block, back.graded!.review))
+      syncRows([row.id])
+    }
+    void go(back.session)
+  }
+
+  const setFlag = (list: readonly CardRow[], flag: keyof Omit<CardFlags, 'id'>, on: boolean): void => {
+    d.runQuiet((tx) => {
+      for (const r of list) setCardFlag(tx, r.block, r.id, flag, on)
+    })
+    patchRows(list.map((r) => r.id), () => ({ [flag]: on ? true : undefined }))
+  }
+
+  const toggle = (flag: 'marked' | 'paused' | 'stepped'): void => {
+    if (!session || !shown) return
+    setFlag([shown.row], flag, shown.row[flag] !== true)
+    if (flag === 'paused') {
+      d.layers().toast(t('ui.card.pausedToast'))
+      void go(skip(session, now()))
+      return
+    }
+    void loadShown().then(() => face?.render())
+  }
+
+  /* ------------------------------------------------------------ 管理 */
+
+  const batch = async (act: CardBatch, list: readonly CardRow[]): Promise<void> => {
+    if (act === 'review') {
+      scopes = [{ k: 'cards', ids: list.map((r) => r.id) }]
+      patch({ mode: 'order' })
+      page = 'review'
+      face?.clearPicked()
+      await start()
+      return
+    }
+    await d.ensureDoc([...new Set(list.map((r) => r.home))])
+    const live = list.filter((r) => d.kb.get(r.block))
+    if (act === 'restart') {
+      const at = now()
+      d.runQuiet((tx) => {
+        for (const r of live) if (r.memory) addReview(tx, d.kb.get(r.block)!, r.id, 0, at, conf().retention)
+      })
+      syncRows(live.map((r) => r.id))
+    } else setFlag(live, act === 'mark' || act === 'unmark' ? 'marked' : 'paused', act === 'mark' || act === 'pause')
+    face?.render()
+  }
+
+  /* ------------------------------------------------------------ 面 */
+
+  const labelOf = (b: Block): string => blockLabel(b, (id) => d.kb.get(id))
+  const groups = (list: readonly CardRow[], by: CardGroupBy): CardGroup[] => groupCards(list, by, { docs: d.docs(), tagName: d.tagName, now: now() })
+
+  const scopeName = (s: CardScope): string => {
+    if (s.k === 'all') return t('ui.card.all')
+    if (s.k === 'tag') return `#${d.tagName(s.id) ?? ''}`
+    if (s.k === 'cards') return t('ui.card.someCards', { n: s.ids.length })
+    const walk = (list: readonly CardGroup[]): string | null => {
+      for (const g of list) {
+        if (sameScope(g.scope, s)) return g.label
+        const deep = walk(g.kids)
+        if (deep) return deep
+      }
+      return null
+    }
+    const hit = walk(groups(rows, 'doc'))
+    if (hit) return hit
+    if (s.k === 'doc') {
+      const b = d.kb.get(s.id)
+      return b ? labelOf(b) : t('ui.card.untitled')
+    }
+    return s.from === s.to ? journalDateLabel(s.from) : `${s.from} – ${s.to}`
+  }
+
+  const pickScopes = (next: readonly CardScope[]): void => {
+    scopes = next
+    face?.clearPicked()
+    void start().then(() => face?.render())
+  }
+
+  const openOptions = (anchor: DOMRect, trigger: HTMLElement): void => {
+    const opts: Row[] =
+      page === 'review'
+        ? (['due', 'order'] as const).map((m) => ({ id: m, label: t(m === 'due' ? 'ui.card.modeDue' : 'ui.card.modeOrder'), hint: t(m === 'due' ? 'ui.card.modeDueHint' : 'ui.card.modeOrderHint'), selected: conf().mode === m }))
+        : CARD_GROUPS.map((g) => ({ id: g, label: t(GROUP_LABEL[g]), selected: conf().groupBy === g }))
+    d.layers().openMenu({
+      rows: opts,
+      anchor,
+      trigger,
+      width: page === 'review' ? 'standard' : 'compact',
+      searchable: false,
+      onPick: (row) => {
+        if (page === 'review') {
+          patch({ mode: row.id as CardMode })
+          void start()
+        } else {
+          patch({ groupBy: row.id as CardGroupBy })
+          face?.render()
+        }
+      },
+    })
+  }
+
+  const close = (): void => {
+    if (face?.floating) face.unfloat()
+    else d.closeTab()
+  }
+
+  const faceOf = (): CardFace =>
+    (face ??= new CardFace({
+      page: () => page,
+      setPage: (p) => {
+        page = p
+        if (p === 'review' && (!session || session.face.t === 'done')) void start()
+        else face?.render()
+      },
+      scopeLabel: () => scopes.map(scopeName).join(' + '),
+      optionLabel: () => (page === 'review' ? t(conf().mode === 'due' ? 'ui.card.modeDue' : 'ui.card.modeOrder') : t(GROUP_LABEL[conf().groupBy])),
+      openOptions,
+      toTab: () => {
+        face?.unfloat(true)
+        d.openTab()
+      },
+      close,
+      captureEscape: (run) => {
+        const layers = d.layers()
+        return layers.captureEscape(() => (layers.menuOpen() ? layers.closeMenu() : run()))
+      },
+      review: {
+        session: () => session,
+        card: () => shown,
+        gaps: () => {
+          const m = shown?.row
+          const at = now()
+          return ([1, 2, 3, 4] as const).map((g) => {
+            const after = gradeMemory(m?.memory, m?.at, g, at, conf().retention)
+            return gapText(after.due - at, after.days)
+          }) as unknown as readonly [string, string, string, string]
+        },
+        reveal: () => session && void go(reveal(session, shown?.row.stepped === true && shown.card.answer.blocks.length > 1)),
+        more: (total) => session && void go(showMore(session, total)),
+        grade,
+        skip: () => session && void go(skip(session, now())),
+        undo,
+        toggle,
+        openSource: () => {
+          const id = shown?.card.block.id
+          if (face?.floating) face.unfloat()
+          if (id) d.openBlock(id)
+        },
+        total: () => rowsIn(rows, scopes, env()).length,
+        startOrder: () => {
+          patch({ mode: 'order' })
+          void start()
+        },
+        close,
+        drawRuns: d.drawRuns,
+        drawBlock: d.drawBlock,
+        editBlock: d.editBlock,
+        loadRef: async (id) => {
+          await d.ensureDoc([id])
+          const b = d.kb.get(id)
+          return b && !isDeleted(b) && (b.content.length > 0 || hasLiveChildren(b) || labelOf(b) !== '') ? b : null
+        },
+        labelOf,
+        openBlock: (id) => {
+          if (face?.floating) face.unfloat()
+          d.openBlock(id)
+        },
+      },
+      manage: {
+        rows: () => rowsIn(rows, scopes, env()),
+        groups,
+        groupBy: () => conf().groupBy,
+        batch: (act, list) => void batch(act, list),
+        open: (r) => {
+          if (face?.floating) face.unfloat()
+          d.openBlock(r.block)
+        },
+        now,
+      },
+      scope: {
+        scopes: () => scopes,
+        docs: () => groups(rows, 'doc'),
+        tags: () => groups(rows, 'tag'),
+        all: () => rows,
+        due: dueOf,
+        dueIn: (s) => {
+          const c = countIn(s)
+          return c.due + c.fresh
+        },
+        saved: () => d.prefs().cardPicks,
+        pick: pickScopes,
+        save: () => {
+          const name = scopes.map(scopeName).join(' + ')
+          const list = d.prefs().cardPicks.filter((p) => p.name !== name)
+          d.prefs().cardPicks = [...list, { id: uuidv7Hex(), name, scopes: [...scopes] }]
+          d.scheduleDeviceSave()
+          face?.render()
+        },
+        unsave: (id) => {
+          d.prefs().cardPicks = d.prefs().cardPicks.filter((p) => p.id !== id)
+          d.scheduleDeviceSave()
+          face?.render()
+        },
+      },
+    }))
+
+  const open = (o: CardsOpen = {}): void => {
+    const f = faceOf()
+    const place = o.place ?? conf().place
+    const fresh = o.scopes !== undefined || session === null || session.face.t === 'done'
+    if (o.scopes) scopes = o.scopes
+    if (o.mode) patch({ mode: o.mode })
+    page = o.page ?? 'review'
+    if (place === 'tab') {
+      f.unfloat(true)
+      d.openTab()
+    } else if (!f.shown) f.float()
+    ready ??= refresh()
+    void ready.then(async () => {
+      if (fresh) await start()
+      else await loadShown()
+      f.render()
+    })
+  }
+
+  return {
+    open,
+    mount: (host: HTMLElement): void => {
+      const f = faceOf()
+      f.mount(host)
+      if (session === null) open({ place: 'tab' })
+    },
+    park: (): void => face?.park(),
+    /** 页签关掉：悬浮窗正开着就别动它 */
+    closed: (): void => {
+      if (!face?.floating) face?.park()
+    },
+    counts: (s: readonly CardScope[] = [{ k: 'all' }]): CardCounts => countIn(s),
+    dueByHome: (): Map<string, number> => dueByHome(rows, d.docs(), left(), now()),
+    groups: (by: CardGroupBy): CardGroup[] => groups(rows, by),
+    dueOf: (g: CardGroup): number => dueOf(rowsOfGroup(g)),
+    /** 目标记住率变了：没连上的历史要按新值重算 */
+    retune: (): void => {
+      tag = null
+      soon()
+    },
+    refresh: (): Promise<void> => refresh(),
+  }
+}
