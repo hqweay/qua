@@ -2901,6 +2901,7 @@ function commandDecls() {
     'electron/updates/index.ts',
     'electron/quick-note.ts',
     'electron/video.ts',
+    'electron/video-guest-preload.ts',
   ])
   const hits = []
   for (const f of electronFiles) {

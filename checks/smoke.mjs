@@ -55155,6 +55155,26 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
   assert(open.face !== 'player', `本地视频播放不再换中心播放面：${JSON.stringify(open)}`)
   assert(open.video && !open.webview, `本地视频应用原生 video，不开 webview：${JSON.stringify(open)}`)
   assert(noteAt >= 0 && dockAt > noteAt, `记一笔与右槽入口应在同一工具栏且记一笔在前：${JSON.stringify(open.controls)}`)
+  const wheelAt = await page.evaluate((id) => {
+    const frame = document.querySelector(`[data-video-slot="${id}"]`)
+    const rect = frame.getBoundingClientRect()
+    let box = frame.parentElement
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+    if (!box) return null
+    box.scrollTop = 0
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, scrollable: box.scrollHeight > box.clientHeight }
+  }, vid)
+  assert(wheelAt && wheelAt.scrollable, `前置失败：视频行不在可滚动容器里 ${JSON.stringify(wheelAt)}`)
+  await page.mouse.move(wheelAt.x, wheelAt.y)
+  await page.mouse.wheel(0, 160)
+  await page.waitForTimeout(120)
+  const scrolled = await page.evaluate((id) => {
+    const frame = document.querySelector(`[data-video-slot="${id}"]`)
+    let box = frame?.parentElement ?? null
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+    return box?.scrollTop ?? 0
+  }, vid)
+  assert(scrolled > 0, `视频上滚轮应仍能滚笔记页，实际 scrollTop=${scrolled}`)
   await page.evaluate(() => window.__qua.invoke('core.player/close'))
   await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
 

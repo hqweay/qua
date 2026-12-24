@@ -5,6 +5,7 @@
  * 都不相通，退出登录就是清掉它。
  */
 import { BrowserWindow, ipcMain, session, shell, type Session, type WebContents } from 'electron'
+import { join } from 'node:path'
 import { isVideoPlayerPage, parseVideoLink, videoPageUrl, type VideoSite } from '../src/core/infra/video-link.ts'
 
 const PARTITION = 'persist:qua-video'
@@ -37,7 +38,8 @@ export function guardVideoGuests(host: WebContents): void {
       return
     }
     videoSession()
-    delete prefs.preload
+    // 只挂项目自己的滚轮转发预加载（外面的 preload 一律清掉）
+    prefs.preload = join(__dirname, 'video-guest-preload.cjs')
     prefs.nodeIntegration = false
     prefs.nodeIntegrationInSubFrames = false
     prefs.contextIsolation = true

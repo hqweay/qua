@@ -69,6 +69,7 @@ export class VideoStage {
   private login = false
   private busy = false
   private pendingAt: number | undefined
+  private scrollTarget: HTMLElement | null = null
 
   constructor(deps: VideoStageDeps) {
     this.deps = deps
@@ -154,6 +155,15 @@ export class VideoStage {
       online.guest.addEventListener('blur', () => {
         if (this.token === token && this.engine === online) void this.syncRate()
       })
+      online.guest.addEventListener('ipc-message', (event) => {
+        if (this.token !== token || this.engine !== online) return
+        const message = event as Event & { channel?: string; args?: unknown[] }
+        if (message.channel !== 'video-wheel') return
+        const payload = message.args?.[0] as { dx?: unknown; dy?: unknown } | undefined
+        const dx = typeof payload?.dx === 'number' && Number.isFinite(payload.dx) ? payload.dx : 0
+        const dy = typeof payload?.dy === 'number' && Number.isFinite(payload.dy) ? payload.dy : 0
+        this.scrollByWheel(dx, dy)
+      })
       screen.append(online.element)
       engine = online
     } else {
@@ -175,9 +185,11 @@ export class VideoStage {
         this.setMode('inline')
       }
     })
+    root.addEventListener('wheel', (e) => this.onWheel(e), { passive: false })
     this.root = root
     this.engine = engine
     document.body.append(root)
+    this.scrollTarget = scrollerOf(blockId, null)
     engine.start(at)
     this.paintBar()
     this.follow()
@@ -204,7 +216,35 @@ export class VideoStage {
     this.login = false
     this.busy = false
     this.pendingAt = undefined
+    this.scrollTarget = null
     return had
+  }
+
+  private onWheel(event: WheelEvent): void {
+    if (event.defaultPrevented || event.ctrlKey) return
+    const target = event.target instanceof Element ? event.target : null
+    const panel = target?.closest<HTMLElement>('.video-stage-panel') ?? null
+    const pageHeight = this.scrollTarget?.clientHeight ?? window.innerHeight
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pageHeight : 1
+    let dx = event.deltaX * scale
+    let dy = event.deltaY * scale
+    if (event.shiftKey && dx === 0) {
+      dx = dy
+      dy = 0
+    }
+    if (dx === 0 && dy === 0) return
+    if (panel !== null && panelCanScroll(panel, dy)) return
+    if (this.scrollByWheel(dx, dy)) event.preventDefault()
+  }
+
+  /** 播放层盖在行上时不吞滚轮：把增量交给这一行所在的滚动区 */
+  private scrollByWheel(dx: number, dy: number): boolean {
+    if (dx === 0 && dy === 0) return false
+    const scroller = scrollerOf(this.blockId, this.scrollTarget)
+    if (scroller === null || scroller.clientHeight === 0) return false
+    this.scrollTarget = scroller
+    scroller.scrollBy({ left: dx, top: dy })
+    return true
   }
 
   private setStatus(text: string | null): void {
@@ -269,7 +309,8 @@ export class VideoStage {
     const spot = this.mode === 'inline' ? visibleSlot(this.blockId) : null
     if (spot === null) return this.dock(root, 'mini')
     root.dataset.mode = 'inline'
-    const { rect, clip } = spot
+    const { rect, clip, scroller } = spot
+    if (scroller !== null) this.scrollTarget = scroller
     root.style.left = CSS.px(rect.left).toString()
     root.style.top = CSS.px(rect.top).toString()
     root.style.width = CSS.px(rect.width).toString()
@@ -539,16 +580,35 @@ function slotsOf(blockId: string): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>(`[data-video-slot="${blockId}"]`)]
 }
 
+function scrollBoxOf(slot: HTMLElement): HTMLElement | null {
+  let box = slot.parentElement
+  while (box !== null && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+  return box
+}
+
+function scrollerOf(blockId: string, fallback: HTMLElement | null): HTMLElement | null {
+  for (const slot of slotsOf(blockId)) {
+    const box = scrollBoxOf(slot)
+    if (box !== null) return box
+  }
+  return fallback !== null && fallback.isConnected ? fallback : null
+}
+
+function panelCanScroll(panel: HTMLElement, dy: number): boolean {
+  if (dy === 0) return false
+  if (dy > 0) return panel.scrollTop + panel.clientHeight < panel.scrollHeight - 1
+  return panel.scrollTop > 0
+}
+
 /** 看得见一半以上的那个空位；没有 ⇒ `null`（该缩成小窗了） */
-function visibleSlot(blockId: string): { rect: DOMRect; clip: DOMRect } | null {
+function visibleSlot(blockId: string): { rect: DOMRect; clip: DOMRect; scroller: HTMLElement | null } | null {
   for (const slot of slotsOf(blockId)) {
     const rect = slot.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) continue
-    let box = slot.parentElement
-    while (box !== null && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
-    const clip = (box ?? document.documentElement).getBoundingClientRect()
+    const scroller = scrollBoxOf(slot)
+    const clip = (scroller ?? document.documentElement).getBoundingClientRect()
     const seen = Math.min(rect.bottom, clip.bottom, window.innerHeight) - Math.max(rect.top, clip.top, 0)
-    if (seen >= rect.height / 2) return { rect, clip }
+    if (seen >= rect.height / 2) return { rect, clip, scroller }
   }
   return null
 }
