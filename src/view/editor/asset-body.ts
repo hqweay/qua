@@ -528,9 +528,11 @@ function localMediaCard(
   const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
   const actionText = t(media === 'audio' ? 'ui.asset.audioOpen' : 'ui.asset.videoOpen')
   const label = fileName ? `${actionText} · ${fileName}` : actionText
+  const poster = posterCoverOf(block)
   const card = createMediaCard({
     blockId: block.id,
-    cover: posterSrcOf(block) ?? coverSrcOf(source, view, externalOnly),
+    cover: poster.present ? poster.url : coverSrcOf(source, view, externalOnly),
+    ...(poster.pending ? { coverPending: true } : {}),
     icon: media === 'audio' ? 'audio-lines' : 'film',
     badge: media === 'audio' ? 'AUDIO' : 'VIDEO',
     detail: view.size !== undefined ? formatBytesOf(view.size) : undefined,
@@ -641,14 +643,20 @@ function hostOf(url: string): string {
   }
 }
 
-/** 媒体块的手动封面（`_poster`）：合法图片引用才画，坏了/缺了回落到解析与站点封面。 */
-function posterSrcOf(block: Block): string | null {
+/**
+ * 媒体块的手动封面状态：`present` 表示设了合法引用（失败也由它占位，不再回落到解析封面）；
+ * `pending` 表示库内地址还没就绪——卡片保留旧封面，别先摘成占位图标。
+ */
+function posterCoverOf(block: Block): { present: boolean; pending: boolean; url: string | null } {
   const ref = posterOf(block)
-  if (ref === '' || !isPosterValue(ref)) return null
+  if (ref === '' || !isPosterValue(ref)) return { present: false, pending: false, url: null }
   const view = assetRefView(ref)
-  if (!assetViewUsable(view)) return null
-  if (view.mime !== undefined && !isImageMime(view.mime)) return null
-  return view.url
+  if (assetViewUsable(view)) {
+    if (view.mime !== undefined && !isImageMime(view.mime)) return { present: true, pending: false, url: null }
+    return { present: true, pending: false, url: view.url }
+  }
+  if (view.state === 'ready' || view.state === 'changed') return { present: true, pending: true, url: null }
+  return { present: true, pending: false, url: null }
 }
 
 /** **远程媒体卡**：站点视频用 webview，直接音频与本地音频共用 HTML audio 引擎。 */
@@ -658,12 +666,13 @@ function remoteMediaCard(
   info: RemoteMediaInfo,
   hooks: AssetBodyHooks,
 ): HTMLElement {
-  const manual = posterSrcOf(block)
+  const poster = posterCoverOf(block)
   if (info.media === 'audio') {
     const activate = hooks.onOpenMedia ? () => hooks.onOpenMedia!(block.id) : undefined
     return createMediaCard({
       blockId: block.id,
-      cover: manual,
+      cover: poster.present ? poster.url : null,
+      ...(poster.pending ? { coverPending: true } : {}),
       icon: 'audio-lines',
       badge: 'AUDIO',
       detail: hostOf(url) || undefined,
@@ -685,7 +694,8 @@ function remoteMediaCard(
       : undefined
   return createMediaCard({
     blockId: block.id,
-    cover: manual ?? (hooks.remoteCover?.(block.id, url) || null),
+    cover: poster.present ? poster.url : hooks.remoteCover?.(block.id, url) || null,
+    ...(poster.pending ? { coverPending: true } : {}),
     noReferrer: true,
     badge: t(info.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube'),
     play: true,
