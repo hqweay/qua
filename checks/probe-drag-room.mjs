@@ -1,6 +1,6 @@
 /**
  * 大纲拖块让位（真鼠标、构建产物 dist）：其余行实时让开、落点稳定不来回跳、松手滑入、Esc 滑回。
- * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/probe-drag-room.mjs
+ * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/probe-drag-room.mjs（ONLY=侧栏 只跑名字里带「侧栏」的）
  */
 import { assert, freshPage, launch, resolveBase } from '../scripts/harness.mjs'
 
@@ -8,6 +8,7 @@ const { base, server } = await resolveBase()
 const browser = await launch()
 let failed = 0
 const check = async (name, fn, media = 'no-preference') => {
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) return
   const { page, ctx, errors } = await freshPage(browser, base, { dsf: 1 })
   try {
     await page.emulateMedia({ reducedMotion: media })
@@ -442,6 +443,149 @@ await check('Tab 缩进与 Shift+Tab 反缩进：层级线每一帧都停在原�
     said.push(await railsDone(page, name))
   }
   return said.join('，')
+})
+
+await check('引述是一整块：转完马上有正文，选中盖住抬头和正文，拖起来只有一个抓手', async (page) => {
+  const q = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const a = ed.insert.insertBlockAfter(ed.doc.roots[0].id, '前一行')
+    const id = ed.insert.insertBlockAfter(a, '引述的正文')
+    ed.insert.insertBlockAfter(id, '后一行')
+    window.__qua.invoke('core.block/set-type', { blockId: id, type: 'core/quote' })
+    return id
+  })
+  await page.waitForTimeout(300)
+  const plates = () => page.evaluate((id) => {
+    const head = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+    const body = head.nextElementSibling
+    const of = (e) => {
+      const s = getComputedStyle(e, '::after')
+      return { on: s.content !== 'none' && s.backgroundColor !== 'rgba(0, 0, 0, 0)', left: Math.round(parseFloat(s.left)), text: e.querySelector('.tx')?.textContent ?? '' }
+    }
+    return { head: of(head), body: of(body), after: of(body.nextElementSibling), marker: Math.round(head.querySelector('.marker').getBoundingClientRect().left - head.getBoundingClientRect().left) }
+  }, q)
+  const before = await plates()
+  assert(before.body.text.includes('引述的正文'), `正文没有马上出来，下一行是「${before.body.text}」`)
+  await page.evaluate((id) => window.__qua.__editor.bsel.selectIds([id]), q)
+  await page.waitForTimeout(150)
+  const sel = await plates()
+  assert(sel.head.on && sel.body.on, `选中没盖全：抬头 ${sel.head.on}，正文 ${sel.body.on}`)
+  assert(!sel.after.on, '底色盖到了后面一行')
+  assert(sel.head.left === sel.body.left, `抬头和正文左边没对齐：${sel.head.left} / ${sel.body.left}`)
+  assert(Math.abs(sel.head.left - sel.marker) <= 16, `底色没从内容左边开始：底色 ${sel.head.left}，块标 ${sel.marker}`)
+  await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
+  await page.waitForTimeout(100)
+  const at = await grab(page, q)
+  await hoverTo(page, at.x, at.y - 40, 10)
+  await page.waitForTimeout(250)
+  const grips = await page.evaluate(() => [...document.querySelectorAll('#editor .blk[data-drag-lift] > .left > .marker .grip')].filter((e) => Number(getComputedStyle(e).opacity) > 0.1).length)
+  const lifted = await page.locator('#editor .blk[data-drag-lift]').count()
+  await page.mouse.up()
+  assert(lifted === 2, `应该两行一起浮起，实际 ${lifted}`)
+  assert(grips === 1, `应该只有一个抓手，实际 ${grips}`)
+  return `底色左边 ${sel.head.left}px，块标 ${sel.marker}px`
+})
+
+/** 一行身上此刻有没有底色（行底板或卡片），以及从哪开始 */
+const plate = (page, ids) => page.evaluate((ids) => ids.map((id) => {
+  const e = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+  const s = getComputedStyle(e, '::after')
+  const on = s.content !== 'none' && s.backgroundColor !== 'rgba(0, 0, 0, 0)'
+  return { on, bg: s.backgroundColor, left: on ? Math.round(parseFloat(s.left)) : null, anim: s.animationName, edge: Math.round(e.getBoundingClientRect().left) }
+}), ids)
+
+for (const [name, pick] of [['块选区', (page, ids) => page.evaluate((ids) => window.__qua.__editor.bsel.selectIds(ids), ids)], ['跨行文字选区', async (page, ids) => {
+  const tx = (id) => page.locator(`#editor .blk[data-block-id="${id}"] .tx`).first().boundingBox()
+  const a = await tx(ids[0]), b = await tx(ids[2])
+  await page.mouse.move(a.x + 2, a.y + a.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(b.x + 12, b.y + b.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(250)
+}]]) {
+  await check(`${name}：父行连同子行选中，按着子行拖，整组按原序搬走，颜色只有一层`, async (page) => {
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const I = ed.insert
+      const top = I.insertBlockAfter(ed.doc.roots[0].id, '上一行')
+      const parent = I.insertBlockAfter(top, '父行')
+      const a = I.insertBlockAfter(parent, '子行一')
+      ed.struct.indent(a)
+      const b = I.insertBlockAfter(a, '子行二')
+      return { top, group: [parent, a, b] }
+    })
+    await page.waitForTimeout(400)
+    await pick(page, ids.group)
+    await page.waitForTimeout(150)
+    const sel = await plate(page, ids.group)
+    assert(sel.every((p) => p.on && p.left === sel[0].left), `选中底色不齐：${JSON.stringify(sel)}`)
+    const last = page.locator(`#editor .blk[data-block-id="${ids.group[2]}"] .tx`).first()
+    const r = await last.boundingBox()
+    const at = { x: r.x + 20, y: r.y + r.height / 2 }
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await page.mouse.move(at.x + 4, at.y - 6, { steps: 3 })
+    await page.waitForTimeout(60)
+    const top = await page.locator(`#editor .blk[data-block-id="${ids.top}"]`).first().boundingBox()
+    await hoverTo(page, at.x + 40, top.y + top.height - 4, 14)
+    await page.waitForTimeout(350)
+    await page.screenshot({ path: '.cache/base/pick-mid.png' })
+    const mid = await plate(page, ids.group)
+    const lifted = await page.locator('#editor .blk[data-drag-lift]').count()
+    assert(lifted === 3, `该三行一起浮起，实际 ${lifted}`)
+    assert(mid[0].on && !mid[1].on && !mid[2].on, `浮起时该只有一张卡片的底：${JSON.stringify(mid)}`)
+    const slot = await page.evaluate(() => [...document.querySelectorAll('.drag-layer > *')].filter((e) => Number(getComputedStyle(e).opacity) > 0.1 && getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)').map((e) => getComputedStyle(e).backgroundColor))
+    assert(slot.length === 1 && slot[0] !== sel[0].bg, `空位该只有一层，且不用选中的颜色：${slot} / 选中 ${sel[0].bg}`)
+    await page.mouse.up()
+    await page.waitForTimeout(120)
+    await page.screenshot({ path: '.cache/base/pick-land.png' })
+    const land = await plate(page, ids.group)
+    assert(land.every((p) => p.on && p.bg === sel[0].bg && p.left === land[0].left && p.anim === 'none'), `松手后该还是同一层选中底色：${JSON.stringify(land)}`)
+    await page.waitForTimeout(1300)
+    const got = (await rows(page)).filter((x) => ids.group.includes(x.id))
+    assert(JSON.stringify(got.map((x) => x.id)) === JSON.stringify(ids.group), '一组被拆散或顺序变了')
+    assert(got[1].depth === got[0].depth + 1 && got[2].depth === got[0].depth + 1, `子行离开了父行：${got.map((x) => x.depth)}`)
+    await page.keyboard.press('Control+z')
+    await page.waitForTimeout(300)
+    const back = (await rows(page)).filter((x) => ids.group.includes(x.id)).map((x) => x.id)
+    assert(JSON.stringify(back) === JSON.stringify(ids.group), '撤销一次没有回到原样')
+  })
+}
+
+await check('选中几行拖进侧栏窗口：整组按原序进去，不只搬手按着的那一行，撤销一次回来', async (page) => {
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const I = ed.insert
+    const host = I.insertBlockAfter(ed.doc.roots[0].id, '窗口里的块')
+    const x = I.insertBlockAfter(host, '甲')
+    const y = I.insertBlockAfter(x, '乙')
+    const z = I.insertBlockAfter(y, '丙')
+    return { host, group: [x, y, z] }
+  })
+  await page.waitForTimeout(300)
+  const drag = (from, to) => page.evaluate(({ from, to }) => {
+    const src = document.querySelector(from), dst = document.querySelector(to)
+    const r = dst.getBoundingClientRect()
+    const dataTransfer = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })
+    src.dispatchEvent(ev('dragstart'))
+    for (const type of ['dragover', 'drop']) dst.dispatchEvent(ev(type))
+    src.dispatchEvent(ev('dragend'))
+  }, { from, to })
+  await drag(`#editor [data-drag-for="${ids.host}"]`, '#dock-right')
+  await page.waitForTimeout(400)
+  await page.evaluate((g) => window.__qua.__editor.bsel.selectIds(g), ids.group)
+  await page.waitForTimeout(150)
+  const kids = () => page.evaluate((id) => (window.__qua.__editor.store.find(id)?.children ?? []).map((b) => b.id), ids.host)
+  await drag(`#editor .blk[data-block-id="${ids.group[1]}"] > .left [data-drag-for]`, `#dock-right .dock-window-editor .blk[data-block-id="${ids.host}"]`)
+  await page.waitForTimeout(500)
+  assert(JSON.stringify(await kids()) === JSON.stringify(ids.group), `窗口里该有三行按原序，实际 ${(await kids()).length} 行`)
+  const shown = await page.locator('#dock-right .dock-window-editor .blk[data-depth="1"]').count()
+  assert(shown === 3, `窗口里画出 ${shown} 行`)
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(400)
+  const back = (await order(page)).filter((id) => ids.group.includes(id))
+  assert((await kids()).length === 0 && JSON.stringify(back) === JSON.stringify(ids.group), `撤销一次没有按原序回来：窗口 ${(await kids()).length} 行，正文 ${back.map((x) => ids.group.indexOf(x))}`)
 })
 
 await browser.close()

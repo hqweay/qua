@@ -9,6 +9,7 @@ import { styleOf, typeDeclOf } from '../../core/index.ts'
 import { Offsets } from '../offsets.ts'
 import { DragSlot } from './drag-slot.ts'
 import { RailStitch, type StitchRow } from './rail-stitch.ts'
+import { joinPlates } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
 
 type Zone = 'before' | 'after' | 'inside'
@@ -243,7 +244,7 @@ export class DragRoom {
     return style !== 'p' && !(style === 'h' && this.ed.presentation === 'document')
   }
 
-  /** 落点变了：把空位开到那里；成为下级时空位跟着缩进，父行一起变色 */
+  /** 落点变了：把空位开到那里；成为下级时空位跟着缩进，父行的块标亮一下 */
   aim(targetId: string | null, zone: Zone, asRef: boolean): void {
     window.clearTimeout(this.releaseTimer)
     const next = this.next
@@ -322,19 +323,14 @@ export class DragRoom {
     }
   }
 
-  /** 落定：在新位置上亮一下再淡掉，眼睛跟得上它去了哪 */
+  /** 落定：在新位置上亮一下再淡掉，眼睛跟得上它去了哪。还选着的行已经有底色，样式表不再叠一层 */
   private land(moved: readonly Item[]): void {
-    const head = moved[0]
-    if (!head) return
-    const { el } = head
-    el.style.setProperty('--lift-x', CSS.px(this.edgeOf(el) - el.getBoundingClientRect().left + this.field.current(el).x).toString())
-    el.style.setProperty('--lift-h', CSS.px(moved.reduce((h, i) => h + i.bottom - i.top, 0)).toString())
-    el.dataset.dropLand = '1'
+    const rows = moved.map((i) => i.el).filter((el) => el.classList.contains('blk'))
+    for (const el of rows) el.dataset.dropLand = '1'
+    joinPlates(this.ed.ownRowEls())
     window.setTimeout(() => {
-      delete el.dataset.dropLand
-      if (el.dataset.dragLift !== undefined) return
-      el.style.removeProperty('--lift-x')
-      el.style.removeProperty('--lift-h')
+      for (const el of rows) delete el.dataset.dropLand
+      joinPlates(this.ed.ownRowEls())
     }, 1100)
   }
 
@@ -422,7 +418,9 @@ export class DragRoom {
 
   /** 内容从哪条线起：文档里段落的抓手挂在文字左边，不算内容 */
   private textLeft(row: HTMLElement | null): number {
-    const flow = this.ed.presentation === 'document' && row?.dataset.docList !== '1' ? row?.querySelector<HTMLElement>(':scope > .blk-flow') : null
+    // 引述的正文行：块标在竖线左边，文字在右边，内容从文字算起
+    const inset = row?.dataset.quoteLine !== undefined || (this.ed.presentation === 'document' && row?.dataset.docList !== '1' && row?.dataset.quoteHead === undefined)
+    const flow = inset ? row?.querySelector<HTMLElement>(':scope > .blk-flow') : null
     const el = flow ?? row?.querySelector<HTMLElement>(':scope > .left') ?? row ?? this.ed.container
     return el.getBoundingClientRect().left
   }
@@ -447,20 +445,26 @@ export class DragRoom {
     const own = rows[base.pos]!.depth
     const row = base.el
     const x = this.field.current(row).x
-    const left = this.edgeOf(row) - x + (depth - own) * this.indent
+    // 引述的一组行共用抬头那一列，正文再往里一档：按行自己的层级推算会偏出一格
+    const quote = row.dataset.quoteHead !== undefined || row.dataset.quoteLine !== undefined ? Number(row.style.getPropertyValue('--quote-depth')) : null
+    const gutter = row.querySelector<HTMLElement>(':scope > .left')?.getBoundingClientRect() ?? row.getBoundingClientRect()
+    const column = quote ?? own
+    const inQuote = quote !== null && depth > quote
+    const left = quote === null ? this.edgeOf(row) - x + (depth - own) * this.indent : (inQuote ? gutter.right + this.railAt - PAD : gutter.left - PAD + (depth - quote) * this.indent) - x
     const right = row.getBoundingClientRect().right - x + PAD
-    const into = next?.zone === 'inside' && next.depth > 1
     // 下一行的线已经往上接过来了；空位只补它没有的那几层
-    const lines: number[] = []
+    const lines: { x: number; quote?: string }[] = []
     if (this.ed.presentation !== 'document') {
       const from = next ? next.until : (rows[this.after()]?.depth ?? 0)
-      const rail = row.querySelector<HTMLElement>(':scope > .left')
-      if (rail) for (let k = from; k < depth; k++) lines.push(rail.getBoundingClientRect().left - x + this.railAt + (k - own) * this.indent)
+      for (let k = from; k < (inQuote ? column : depth); k++) lines.push({ x: gutter.left - x + this.railAt + (k - column) * this.indent })
+    }
+    if (inQuote) {
+      const bar = getComputedStyle(row, '::before')
+      lines.push({ x: row.getBoundingClientRect().left - x + Number.parseFloat(bar.left), quote: bar.backgroundColor })
     }
     this.slot.aim({
       left, top, right, height: this.height, lines,
       above: () => base.bottom + this.field.current(base.el).y + this.field.current(base.sec).y,
-      host: into ? { left: this.edgeOf(row) - x, top: base.top + this.offsetAt(base.pos) } : null,
     })
   }
 

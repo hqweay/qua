@@ -79,6 +79,7 @@ import {
   type CoverPatch,
   type Sel,
 } from '../../core/index.ts'
+import { structuralOf } from '../../core/kb/changes.ts'
 import { isLibraryItem } from '../../core/library/library.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -191,7 +192,9 @@ function commitBlockEdits(ids: readonly string[], edit: (tx: KbTx, b: Block) => 
   }, getMainEd(), { undo: undoFor(sel) })
   if (changed.length === 0) return []
   recordBlockUndo(r.undo, sel)
-  for (const id of changed) repaintBlock(id)
+  // 多了、少了、挪了行（转成引述会插出正文那一行）：只换这几行，新行永远挂不上
+  if (structuralOf(r.ops)) getMainEd().reloadFromStore(true, undefined, true)
+  else for (const id of changed) repaintBlock(id)
   repaintRollupDependents(changed)
   scheduleDrawer()
   scheduleSave()

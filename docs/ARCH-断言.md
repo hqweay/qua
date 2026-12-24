@@ -521,6 +521,13 @@ HEAD index.html 中文片段 9；找不到 1
 - **判据**：约束的是**实现唯一**，不是调用点/实例唯一。多库宿主、App/CLI/daemon 各自实例化同一实现是合法复用；每库唯一写者由 socket bind + 运行时测试保证。
 - **反证两向**（已跑）：临时文件定义 `class MachineGateway {}`、`function createApiServer() {}` ⇒ `[56]` 报行；调用 `new MachineGateway(...)` 不报；删除探针即绿。
 
+### `[57]` 写库出口必须按 op 形状决定重画范围
+
+- **查**：每个 `txRun(…)` 调用所在的具名函数里，必须也调用 `structuralOf(…)`。
+- **为什么**：把一行转成引述会多插一行正文；出口只换改过的那几行，新行就不上屏，拖动、选中也跟着错。
+- **白名单**：`persistence.ts` 的 `run`（只转交结果）；回调只有一句 `tx.patch(…)`（行数不变）。
+- **反证两向**（已跑）：删掉 `commitBlockEdits` 里的判断 ⇒ `[57]` 报 `block-props.ts`；还原即绿，单句 `tx.patch` 的 `patchBlockUndoable` 类写法不报。
+
 ---
 
 ## 7. 维护姿势
