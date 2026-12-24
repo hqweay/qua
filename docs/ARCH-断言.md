@@ -528,6 +528,13 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：`persistence.ts` 的 `run`（只转交结果）；回调只有一句 `tx.patch(…)`（行数不变）。
 - **反证两向**（已跑）：删掉 `commitBlockEdits` 里的判断 ⇒ `[57]` 报 `block-props.ts`；还原即绿，单句 `tx.patch` 的 `patchBlockUndoable` 类写法不报。
 
+### `[58]` 拖行只有一套：落点按「一整屏」算
+
+- **查**：① `editor-events.ts` 里 `acceptDrag`／`dropRefused`／`showDropTarget`／`dropDrag`／`dropTrashDrag` 只能从 `dropAt(e).to` 上调；② `drag-room.ts` 除 `open`／`measure` 外不许调 `rows()`／`rowPosition()`／`blockEl()`；③ `DragRoom` 只由 `drag.ts` 开；④ `mirrorBody: true` 的装载必须带 `embedOwner` 与 `embedHostId`。
+- **为什么**：镜像是另一台编辑器。让位曾归起拖的那一台私有，一跨过镜像的边，另一台就退回蓝色指示线，或把空位留在错的地方。
+- **白名单**：拖文件的处理器（开头就是 `if (!filesOnly(e)) return`）：写进指针底下那一行，不开缝。
+- **反证两向**（已跑）：`at.to.dropDrag` 改回 `br.dropDrag` ⇒ 报 `editor-events.ts`；删掉镜像的 `embedOwner` ⇒ 报 `embed-body.ts`；还原即绿。
+
 ---
 
 ## 7. 维护姿势

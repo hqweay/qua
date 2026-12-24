@@ -2090,7 +2090,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    *    只在落手改就会出现「提示说移进、松手却按后面处理」；只在落手拒绝就会出现
    *    「提示说移进、松手什么都不发生」——后者是本轮真踩到的（⌥ 拖到露面行上没反应）。
    */
-  type DropAt = { targetId: string | null; zone: 'before' | 'after' | 'inside'; place: DropPlace }
+  /** `to`：这个落点归哪台编辑器写（同一屏里镜像与正文是两台） */
+  type DropAt = { targetId: string | null; zone: 'before' | 'after' | 'inside'; place: DropPlace; to: EditorBridge }
   /**
    * **一次解析出落点**：目标行、三区、用户语言里的位置。
    *
@@ -2108,9 +2109,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   const resolveAt = (e: DragEvent): DropAt => {
     // 让位期间由它说了算：纵向挑缝、横向挑层，空位就开在那里
     const hit = br.dragHit?.(e.clientX, e.clientY) ?? null
-    if (hit) return { ...hit, place: hit.zone === 'inside' ? 'inside' : 'between' }
+    if (hit) return { targetId: hit.targetId, zone: hit.zone, place: hit.zone === 'inside' ? 'inside' : 'between', to: hit.ed.bridge }
     const el = rowOf(e)
-    if (!el) return { targetId: null, zone: 'after', place: 'end' }
+    if (!el) return { targetId: null, zone: 'after', place: 'end', to: br }
     const id = el.dataset.blockId ?? ''
     const { prev, next } = br.rowNeighbors(id)
     const res = resolveDropPlace({
@@ -2120,7 +2121,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       next,
       acceptsChildren: br.acceptsChildren(id),
     })
-    return { targetId: res.useNext ? (next?.id ?? id) : id, zone: res.zone, place: res.place }
+    return { targetId: res.useNext ? (next?.id ?? id) : id, zone: res.zone, place: res.place, to: br }
   }
 
   // 拖源只报「我是谁」；载荷形状与悬停记忆在 `view/dnd.ts`（跨组件共用的那一份）
@@ -2166,7 +2167,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       effect: () => (isRefDrag() ? 'copy' : 'move'),
       // 段根（页／天／查询记录）不参与拖拽；未知 id 也不接（别人的载荷可能不是块）
       accept: (id, e) => {
-        if (!br.acceptDrag(id)) return false
         /**
          * 悬停期就拒绝「落手必被拒」的落点：守卫拒绝是静默的，而提示与高亮已经
          * 许诺出去了——「拖到自己／自己的子树上」「段根的前后」这些格子曾经
@@ -2174,7 +2174,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
          * `dropAt` 已经把「后面」改写成下一行的「前面」，这里读的是改写后的同一份。
          */
         const at = dropAt(e)
-        return !br.dropRefused(id, at.targetId, at.zone)
+        return at.to.acceptDrag(id) && !at.to.dropRefused(id, at.targetId, at.zone)
       },
       targetId: (e) => dropAt(e).targetId,
       // 空位已经把落点画出来了，不再贴一句话挡着
@@ -2182,9 +2182,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       // 高亮线由编辑器自己画（模块不认识 CSS 类名）；重定向到下一行时线画在那一行上
       mark: (_id, e) => {
         const at = dropAt(e)
-        const el = at.targetId ? br.rowEl(at.targetId) : null
-        if (el) br.showDropTarget(el, at.zone)
-        else br.showDropTarget(null, null)
+        const el = at.targetId ? at.to.rowEl(at.targetId) : null
+        if (el) at.to.showDropTarget(el, at.zone)
+        else at.to.showDropTarget(null, null)
       },
       unmark: () => br.clearDropTarget(),
       onDrop: (draggedId, _targetId, e) => {
@@ -2197,14 +2197,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
          * ⚠️ 只有**类型声明不许有子块**的目标（分割线／露面）没有「里面」这一区：
          *    它在 `resolveDropPlace` 里就折算成 after（提示与高亮一起折），不在这里偷偷改。
          */
-        br.dropDrag(
+        at.to.dropDrag(
           draggedId,
           at.targetId,
           at.zone,
           // 读**最后一次悬停**刷新下来的那一份：提示说的什么，落手就做什么
           isRefDrag(),
         )
-        br.onMounted()
+        at.to.onMounted()
       },
     }),
   )
@@ -2221,21 +2221,21 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       accept: (id, e) => {
         if (!br.acceptTrashDrag(id)) return false
         const at = dropAt(e)
-        return !br.dropRefused(id, at.targetId, at.zone)
+        return !at.to.dropRefused(id, at.targetId, at.zone)
       },
       targetId: (e) => dropAt(e).targetId,
       hint: (_id, e) => trashDropHint(dropAt(e).place),
       mark: (_id, e) => {
         const at = dropAt(e)
-        const el = at.targetId ? br.rowEl(at.targetId) : null
-        if (el) br.showDropTarget(el, at.zone)
-        else br.showDropTarget(null, null)
+        const el = at.targetId ? at.to.rowEl(at.targetId) : null
+        if (el) at.to.showDropTarget(el, at.zone)
+        else at.to.showDropTarget(null, null)
       },
       unmark: () => br.clearDropTarget(),
       onDrop: (draggedId, _targetId, e) => {
         const at = dropAt(e)
-        br.dropTrashDrag(draggedId, at.targetId, at.zone)
-        br.onMounted()
+        at.to.dropTrashDrag(draggedId, at.targetId, at.zone)
+        at.to.onMounted()
       },
     }),
   )
@@ -2262,7 +2262,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       hint: (tagId) => t('ui.dnd.tagToBlock', { name: br.tagLabel?.(tagId) ?? tagId }),
       mark: (_tagId, e) => {
         const at = dropAt(e)
-        br.showDropTarget(at.targetId ? br.rowEl(at.targetId) : null, at.targetId ? 'inside' : null)
+        at.to.showDropTarget(at.targetId ? at.to.rowEl(at.targetId) : null, at.targetId ? 'inside' : null)
       },
       unmark: () => br.clearDropTarget(),
       onDrop: (tagId, targetId) => {

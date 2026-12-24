@@ -256,6 +256,9 @@ await check('折叠的行带着里面的内容一起走，落到别的折叠行�
   }
   await page.waitForTimeout(400)
   const kids = () => page.evaluate((ids) => ids.map((id) => window.__qua.__editor.store.find(id).children.length), parents.map((r) => r.id))
+  // 测试工具在折叠动画没播完时点击会自己滚页面：先回到顶上再量
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(200)
   const before = await kids()
   const now = await rows(page)
   const [a, b] = parents.map((p) => now.find((r) => r.id === p.id))

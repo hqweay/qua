@@ -10,11 +10,15 @@ import { Offsets } from '../offsets.ts'
 import { DragSlot } from './drag-slot.ts'
 import { RailStitch, type StitchRow } from './rail-stitch.ts'
 import { joinPlates } from './row-plate.ts'
+import { currentDraggedBlockIds } from '../dnd.ts'
+import { mirrorsIn, spotBeside, stageOf, stageRows, type StageRow } from './drag-stage.ts'
 import type { BlockEditor } from './editor.ts'
 
 type Zone = 'before' | 'after' | 'inside'
 /** 落点：接在某一行后面、前面，或成为它的下级 */
 export interface RoomHit {
+  /** 这条缝归哪台编辑器写：镜像里的行与正文的行在同一屏，不一定是指针底下那台 */
+  ed: BlockEditor
   targetId: string
   zone: Zone
 }
@@ -23,14 +27,27 @@ export interface RoomHit {
 const MAX_SLOT = 0.6
 /** 空位与卡片比内容宽出多少 */
 const PAD = 4
+/** 量不到行高时的空位 */
+const ROW_HEIGHT = 28
+/** 可见次序是小数（镜像里的行）：比相邻两行的间隔小得多就行 */
+const EPS = 1e-6
 /** 离开落点多久才合拢：拒绝格一闪而过时不跟着开合 */
 const RELEASE_MS = 120
 
 interface Item {
   el: HTMLElement
-  /** 可见行序；段尾挂载区＝段内最后一行 ＋ 0.9 */
+  /** 量文字与块标用的那一行：镜像的宿主行自己没有块标，看里面的首行 */
+  face: HTMLElement
+  /** 落点认的行；段尾挂载区与镜像的宿主行没有 */
+  row: StageRow | null
+  /** 哪一台编辑器的哪一块（挂载区没有）：结构写完后按它认回同一行 */
+  key: string | null
+  id: string | null
+  /** 可见次序；段尾挂载区＝段内最后一行 ＋ 0.9 */
   pos: number
   sec: HTMLElement
+  /** 装着它的镜像宿主行：位移是叠加的，自己只补差的那一截 */
+  shell: Item | null
   source: boolean
   /** 布局位（去掉正在播的位移），视口坐标 */
   top: number
@@ -42,13 +59,30 @@ const fields = new WeakMap<BlockEditor, { field: Offsets; stitch: RailStitch }>(
 /** 比这更高的一组按这个高度找中线：不然要拖过大半屏才够得着下一行 */
 const PROBE_MAX = 360
 
+/** 被搬的行松手前画在哪；`card` ＝ 由小卡片代表时它停在哪 */
+export interface Carried {
+  at: ReadonlyMap<string, { x: number; y: number }>
+  ids: ReadonlySet<string>
+  card: DOMRect | null
+}
+
 export interface RoomSnapshot {
+  carried: Carried
   /** 结构写完后调用：每一行从刚才画着的地方滑到新的布局位 */
-  settle(): void
+  settle(carried?: Carried): void
+}
+
+let uid = 0
+const uids = new WeakMap<BlockEditor, number>()
+function keyOf(ed: BlockEditor, id: string): string {
+  let n = uids.get(ed)
+  if (n === undefined) uids.set(ed, (n = ++uid))
+  return `${n}/${id}`
 }
 
 export class DragRoom {
   private items: Item[] = []
+  private rows: StageRow[] = []
   /** 空位开在哪一行之前（可见行序）；`home` ＝ 原处 */
   private at: number
   private readonly field: Offsets
@@ -57,6 +91,10 @@ export class DragRoom {
   /** 行的位置量过还有效；滚动、换行之后重量 */
   private fresh = false
   private readonly watch: MutationObserver
+  /** 起拖时量下的源行：拖着滚远了它们会被虚拟化摘掉，高度不能再现量 */
+  private readonly lifted: readonly { pos: number; height: number }[]
+  /** 原处在哪一行之前；自己没有被拎起的行 ⇒ 没有原处 */
+  private readonly home: number
   /** 起拖时被拎起那一组的中线相对指针多高：找落点按卡片的中线，不按手捏在哪 */
   private readonly probe: number
   private readonly scroller: HTMLElement | null
@@ -64,13 +102,13 @@ export class DragRoom {
   private readonly indent: number
   private readonly scrollFrom: number
   /** 此刻瞄准的落点：空位开在第几行之前、哪一层 */
-  private next: (RoomHit & { at: number; depth: number; prev: number; until: number }) | null = null
+  private next: (RoomHit & { at: number; depth: number; prev: StageRow; until: number }) | null = null
   private releaseTimer = 0
+  private hideRaf = 0
 
+  /** 从这一屏里拎起几行。量不出它们多高时返回 null */
   static open(ed: BlockEditor, ids: readonly string[], from: { x: number; y: number }): DragRoom | null {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
-    // 几天并排（行／网格布局）时同一高度有好几列：让位是单列的事，按高度命中会落到别的列
-    if (hasSideBySide(ed.container)) return null
+    if (!canRoom(ed)) return null
     const rows = ed.rows()
     const source = new Set<string>()
     let first = -1
@@ -82,34 +120,38 @@ export class DragRoom {
       for (let j = i + 1; j < rows.length && rows[j]!.depth > rows[i]!.depth; j++) source.add(rows[j]!.block.id)
     }
     let height = 0
-    const lifted: { pos: number; height: number }[] = []
     for (const id of source) {
       const el = ed.blockEl(id)
       // 有一行没挂在 DOM 里（虚拟化）就量不出空位多高
       if (!el) return null
-      const h = el.getBoundingClientRect().height
-      lifted.push({ pos: ed.rowPosition(id) ?? first, height: h })
-      height += h
+      height += el.getBoundingClientRect().height
     }
     if (first < 0 || height <= 0 || height > window.innerHeight * MAX_SLOT) return null
-    return new DragRoom(ed, source, lifted, first, height, from, ids.length === 1)
+    return new DragRoom(stageOf(ed), new Set([...source].map((id) => keyOf(ed, id))), height, from, ids.length === 1)
+  }
+
+  /** 东西从别处拖来，或原来那几行拎不起来：这一屏只开空位，自己的行一条不少 */
+  static guest(stage: BlockEditor, height: number | null): DragRoom | null {
+    if (!canRoom(stage)) return null
+    const room = new DragRoom(stage, new Set(), height ?? 0, { x: 0, y: 0 }, false)
+    if (height === null) {
+      const rows = room.items.filter((i) => i.row !== null && i.row.depth > 0).map((i) => i.bottom - i.top)
+      room.height = rows.length > 0 ? Math.min(...rows) : ROW_HEIGHT
+    }
+    return room
   }
 
   private constructor(
-    private readonly ed: BlockEditor,
+    /** 这一屏最外层那台编辑器 */
+    readonly ed: BlockEditor,
     private readonly source: ReadonlySet<string>,
-    /** 起拖时量下的源行：拖着滚远了它们会被虚拟化摘掉，高度不能再现量 */
-    private readonly lifted: readonly { pos: number; height: number }[],
-    private readonly home: number,
-    private readonly height: number,
+    public height: number,
     private readonly from: { x: number; y: number },
     alone: boolean,
   ) {
-    this.homeDepth = ed.rows()[home]!.depth
     this.scrollFrom = scrollParentOf(ed.container)?.scrollTop ?? 0
     const indent = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-indent'))
     this.indent = Number.isFinite(indent) && indent > 0 ? indent : 28
-    this.at = home
     const kept = fields.get(ed)
     this.field = kept?.field ?? new Offsets()
     this.stitch = kept?.stitch ?? new RailStitch(this.field)
@@ -125,48 +167,65 @@ export class DragRoom {
     this.watch = new MutationObserver(() => (this.fresh = false))
     this.watch.observe(ed.container, { childList: true, subtree: true })
     this.measure()
-    const head = this.items.find((i) => i.source)
+    const movers = this.movers()
+    this.lifted = movers.map((i) => ({ pos: i.pos, height: i.bottom - i.top }))
+    const head = movers[0]
+    this.home = head?.pos ?? Infinity
+    this.homeDepth = this.rows.find((r) => r.pos >= this.home - EPS)?.depth ?? 0
+    this.at = this.home
     // 只对捏着抓手拎一行的拖法：从一片选区里起拖时，手在哪就是要放在哪
     const held = head !== undefined && alone && from.y >= head.top && from.y < head.top + height
     this.probe = held ? head.top + Math.min(height, PROBE_MAX) / 2 - from.y : 0
+    if (this.guest) ed.container.dataset.dragRoom = 'guest'
     // 起拖这一拍不能改被拖行的样式：浏览器会当场取消系统拖拽
-    requestAnimationFrame(() => {
-      // 同一拍里就松手的，等轮到这里早已收场
-      if (this.done || this.ed.container.dataset.dragRoom !== undefined) return
-      this.ed.container.dataset.dragRoom = 'lift'
-      this.lift()
-      this.paintSlot(true)
-    })
+    else
+      requestAnimationFrame(() => {
+        // 同一拍里就松手的，等轮到这里早已收场
+        if (this.done || this.ed.container.dataset.dragRoom !== undefined) return
+        this.ed.container.dataset.dragRoom = 'lift'
+        this.lift()
+        this.paintSlot(true)
+      })
     document.addEventListener('scroll', this.onScroll, true)
+  }
+
+  private get guest(): boolean {
+    return this.source.size === 0
+  }
+
+  /** 整个跟着指针走的那几行：宿主行被拎起时，镜像里的行随它，不单算 */
+  private movers(): Item[] {
+    return this.items.filter((i) => i.source && !i.shell?.source)
   }
 
   /** 给浮起的行垫一张贴着内容的底：几行共用一张，挂在第一行上 */
   private lift(): void {
-    const rows = this.ed.rows()
-    let head: HTMLElement | null = null
-    for (const id of this.source) {
-      const el = this.ed.blockEl(id)
-      if (!el) continue
-      el.dataset.dragLift = '1'
-      if (head) continue
-      head = el
-      el.dataset.dragLift = 'head'
-      el.style.setProperty('--lift-x', CSS.px(this.edgeOf(el) - el.getBoundingClientRect().left).toString())
-      el.style.setProperty('--lift-h', CSS.px(this.height).toString())
-    }
-    this.stitch.set(this.stitchRows(rows[this.home]?.depth ?? 0), true)
+    const movers = this.movers()
+    movers.forEach((i, k) => {
+      i.el.dataset.dragLift = k === 0 ? 'head' : '1'
+      // 宿主行滑动时自成一层，里面浮起的行会被后面的行盖住：整层一起抬
+      if (i.shell) i.shell.el.dataset.dragCarrier = '1'
+      if (k > 0) return
+      i.el.style.setProperty('--lift-x', CSS.px(this.edgeOf(i.face) - i.el.getBoundingClientRect().left).toString())
+      i.el.style.setProperty('--lift-h', CSS.px(this.height).toString())
+    })
+    this.stitch.set(this.stitchRows(this.homeDepth), true)
   }
 
+  /** 正文一列、每个镜像里各一列：线只在自己那一列里往上接 */
   private stitchRows(float: number): StitchRow[] {
+    const own = (i: Item): number => Math.max(0, float - (i.shell ? (i.row?.base ?? 0) : 0))
     return this.items
-      .filter((i) => i.el.classList.contains('blk'))
-      .map((i) => ({ el: i.el, sec: i.sec, top: i.top, bottom: i.bottom, float: i.source ? float : null }))
+      .filter((i) => i.key !== null)
+      .map((i) => ({ el: i.el, sec: i.shell ? null : i.sec, chain: i.shell?.el ?? null, top: i.top, bottom: i.bottom, float: i.source && !i.shell?.source ? own(i) : null }))
+      .sort((a, b) => Number(a.chain !== null) - Number(b.chain !== null))
   }
 
   /**
    * 被拖的行跟着指针走。`lift` 为假（按着 ⌥ 只留引用、指针出了正文）⇒ 行不在指针上，改由小卡片代表。
    */
   carry(x: number, y: number, mode: 'lift' | 'ref' | 'out'): void {
+    if (this.guest) return
     const was = this.ed.container.dataset.dragRoom
     this.ed.container.dataset.dragRoom = mode
     this.measure()
@@ -174,10 +233,7 @@ export class DragRoom {
     const scrolled = (this.scroller?.scrollTop ?? 0) - this.scrollFrom
     const dx = mode === 'lift' ? x - this.from.x : 0
     const dy = mode === 'lift' ? y - this.from.y + scrolled : 0
-    for (const id of this.source) {
-      const el = this.ed.blockEl(id)
-      if (el) this.field.place(el, dx, dy)
-    }
+    for (const i of this.movers()) this.field.place(i.el, dx, dy)
     this.stitch.paint()
   }
 
@@ -188,13 +244,14 @@ export class DragRoom {
   }
 
   /** 指针命中的落点：纵向挑哪条缝，横向挑哪一层 */
-  hit(clientX: number, clientY: number): RoomHit {
+  hit(clientX: number, clientY: number): RoomHit | null {
     window.clearTimeout(this.releaseTimer)
     this.measure()
     const y = clientY + this.probe
-    const rows = this.ed.rows()
-    const blocks = this.items.filter((i) => i.el.classList.contains('blk'))
-    let over = blocks.at(-1)!
+    const { rows } = this
+    const blocks = this.items.filter((i) => i.row !== null)
+    let over = blocks.at(-1)
+    if (!over) return null
     let below = true
     for (const i of blocks) {
       if (y >= i.bottom) continue
@@ -202,9 +259,13 @@ export class DragRoom {
       below = y >= (i.top + i.bottom) / 2
       break
     }
+    const mine = (i: number): boolean => rows[i] !== undefined && this.isSource(rows[i])
+    const index = (pos: number): number => {
+      const i = rows.findIndex((r) => r.pos >= pos - EPS)
+      return i === -1 ? rows.length : i
+    }
     // 缝在第几行之前；悬在被拖的行自己身上就是原处那条缝
-    let at = over.source ? this.home : over.pos + (below ? 1 : 0)
-    const mine = (i: number): boolean => this.source.has(rows[i]?.block.id ?? '')
+    let at = over.source ? index(this.home) : rows.indexOf(over.row!) + (below ? 1 : 0)
     while (mine(at)) at++
     let up = at - 1
     while (up > 0 && mine(up)) up--
@@ -215,38 +276,57 @@ export class DragRoom {
     }
     const prev = rows[up]!
     const next = rows[at]
+    // 从上一行之后算起：段尾挂载区夹在两行之间，空位开在段末时它也要让开
+    const gap = prev.pos + 2 * EPS
     const deeper = next !== undefined && next.depth > prev.depth
     const depth = landingDepth({
       prev: prev.depth,
       // 下一行是另一段的开头（另一天）⇒ 不约束这一段
       next: next && next.depth > 0 ? next.depth : null,
-      nests: prev.depth === 0 || this.nests(prev.block.id),
+      nests: prev.depth === 0 || this.nests(prev),
       floor: 1,
-      want: this.homeDepth + (clientX - this.from.x) / this.indent,
-      held: this.next?.at === at ? this.next.depth : null,
+      want: this.guest ? this.lane(over, clientX, prev.depth) : this.homeDepth + (clientX - this.from.x) / this.indent,
+      held: this.next?.at === gap ? this.next.depth : null,
     })
-    const spot = { at, depth, prev: up, until: next && next.depth > 0 ? next.depth : 0 }
-    if (deeper) this.next = { targetId: next.block.id, zone: 'before', ...spot }
-    else if (depth > prev.depth) this.next = { targetId: prev.block.id, zone: 'inside', ...spot }
+    const spot = { at: gap, depth, prev, until: next && next.depth > 0 ? next.depth : 0 }
+    const beside = (k: number, zone: 'before' | 'after'): RoomHit => {
+      const { ed, id, zone: at } = spotBeside(rows, k, zone, new Set(currentDraggedBlockIds()))
+      return { ed, targetId: id, zone: at }
+    }
+    if (deeper) this.next = { ...beside(at, 'before'), ...spot }
+    else if (depth > prev.depth) this.next = { ed: prev.ed, targetId: prev.id, zone: 'inside', ...spot }
     else {
       let host = up
       while (host > 0 && (rows[host]!.depth > depth || mine(host))) host--
-      this.next = { targetId: rows[host]!.block.id, zone: 'after', ...spot }
+      this.next = { ...beside(host, 'after'), ...spot }
     }
     return this.next
   }
 
+  /** 从别处拖来的没有「原来在哪一层」：指着块标那几列就进那一层，指着文字就和上一行同层 */
+  private lane(over: Item, x: number, sibling: number): number {
+    const gutter = over.face.querySelector<HTMLElement>(':scope > .left')?.getBoundingClientRect() ?? over.face.getBoundingClientRect()
+    const want = over.row!.depth + (x - gutter.left - this.railAt) / this.indent
+    return want > sibling + 1.5 ? sibling : want
+  }
+
+  private isSource(r: StageRow): boolean {
+    return this.source.has(keyOf(r.ed, r.id)) || (r.host !== null && this.source.has(keyOf(this.ed, r.host)))
+  }
+
   /** 横向拖能不能进到它里面：段落与文档标题不收下级，收了会变成谁也没想要的缩进 */
-  private nests(id: string): boolean {
-    const block = this.ed.store.find(id)
+  private nests({ ed, id }: StageRow): boolean {
+    const block = ed.store.find(id)
     if (!block || typeDeclOf(block).children === 'none') return false
     const style = styleOf(block)
-    return style !== 'p' && !(style === 'h' && this.ed.presentation === 'document')
+    return style !== 'p' && !(style === 'h' && ed.presentation === 'document')
   }
 
   /** 落点变了：把空位开到那里；成为下级时空位跟着缩进，父行的块标亮一下 */
   aim(targetId: string | null, zone: Zone, asRef: boolean): void {
     window.clearTimeout(this.releaseTimer)
+    cancelAnimationFrame(this.hideRaf)
+    this.grow(true)
     const next = this.next
     if (asRef || !next || next.targetId !== targetId || next.zone !== zone) {
       // 引用不搬走原块：原块照画，落点回到指示线
@@ -259,78 +339,122 @@ export class DragRoom {
   /** 落点被拒或指针离开：空位先隐去，过一会儿还没回来才合拢 */
   release(): void {
     this.next = null
-    this.paintSlot(false)
     window.clearTimeout(this.releaseTimer)
-    this.releaseTimer = window.setTimeout(() => this.openAt(this.home, false), RELEASE_MS)
+    cancelAnimationFrame(this.hideRaf)
+    // 跨过镜像的边时「离开里面」紧跟着「进到外面」：等一帧，空位才是滑过去而不是闪一下
+    this.hideRaf = requestAnimationFrame(() => this.paintSlot(false))
+    this.releaseTimer = window.setTimeout(() => {
+      this.openAt(this.home, false)
+      this.grow(false)
+    }, RELEASE_MS)
+  }
+
+  /**
+   * 别处来的行会让这一屏多出一截。自己滚动的正文底下有余地；窗口、挂载区的高度贴着内容，
+   * 不先腾出来，最后几行就压到后面的东西上。
+   */
+  private grow(on: boolean): void {
+    if (!this.guest || this.ed.container === this.scroller || this.ed.container.id === 'editor') return
+    const { style } = this.ed.container
+    const want = on ? CSS.px(this.height).toString() : ''
+    if (style.marginBottom === want) return
+    style.marginBottom = want
+    this.fresh = false
   }
 
   /** 收场：记下每一行此刻画在哪，撤掉全部位移与空位。`card` ＝ 代表它的小卡片停在哪 */
   take(card: DOMRect | null): RoomSnapshot {
     const mode = this.ed.container.dataset.dragRoom
     window.clearTimeout(this.releaseTimer)
+    cancelAnimationFrame(this.hideRaf)
     document.removeEventListener('scroll', this.onScroll, true)
     this.watch.disconnect()
     this.done = true
     this.fresh = false
     this.measure()
-    const drawn = new Map<string, { x: number; y: number }>()
-    for (const i of this.items) {
-      const id = i.el.dataset.blockId
-      if (id === undefined || (i.source && mode !== 'lift')) continue
-      const o = this.field.current(i.el)
-      drawn.set(id, { x: i.source ? this.textLeft(i.el) : 0, y: i.top + o.y + this.field.current(i.sec).y })
-    }
-    // 出了正文才松手（多半是取消）：从小卡片那里回来
-    const ghost = mode === 'out' ? card : null
     const { ed, field, stitch } = this
-    const shape = (): string => ed.rows().map((r) => r.block.id + r.depth).join()
+    const drawn = new Map<string, number>()
+    const at = new Map<string, { x: number; y: number }>()
+    for (const i of this.items) {
+      if (i.key === null) continue
+      const y = i.top + this.drift(i)
+      if (!i.source) drawn.set(i.key, y)
+      else if (mode === 'lift') at.set(i.id!, { x: this.textLeft(i.face), y })
+    }
+    // 按着 ⌥ 只留引用：原块没动过，不滑也不亮。出了正文才松手（多半是取消）：从小卡片那里回来
+    const moving = mode === 'ref' ? [] : this.items.filter((i) => i.source && i.id !== null)
+    const carried: Carried = { at, ids: new Set(moving.map((i) => i.id!)), card: mode === 'out' ? card : null }
+    const shape = (): string => stageRows(ed).map((r) => keyOf(r.ed, r.id) + r.depth).join()
     const was = shape()
+    // 先定住空位里那截线，再撤位移：撤完上一行的位置就不是画着的位置了
+    this.slot.close()
     field.after = stitch.paint
     field.clear()
     stitch.clear()
-    this.slot.close()
+    this.grow(false)
     delete ed.container.dataset.dragRoom
-    for (const el of ed.container.querySelectorAll<HTMLElement>('[data-drag-lift]')) {
+    for (const el of ed.container.querySelectorAll<HTMLElement>('[data-drag-lift], [data-drag-carrier]')) {
       delete el.dataset.dragLift
+      delete el.dataset.dragCarrier
       el.style.removeProperty('--lift-x')
       el.style.removeProperty('--lift-h')
     }
     return {
-      settle: () => {
+      carried,
+      settle: (from = carried) => {
         // 先读完所有布局位再写位移，避免逐行强制回流
         this.fresh = false
         this.measure()
-        const rows = ed.rows()
-        const moved = this.items.filter((i) => i.source)
-        const float = Math.min(...moved.map((i) => rows[i.pos]?.depth ?? 0))
+        /** 被搬的行落到这一屏的哪里：原来不在这儿，或原来就是被拎起的那几行 */
+        const landed = (i: Item): boolean => i.id !== null && from.ids.has(i.id) && !drawn.has(i.key!)
+        const moved = this.items.filter(landed)
         const moves: { el: HTMLElement; x: number; y: number }[] = []
+        const shift = new Map<Item, number>()
         let step = 0
         for (const i of this.items) {
-          const id = i.el.dataset.blockId
-          if (id === undefined) continue
-          const from = drawn.get(id)
-          if (from) moves.push({ el: i.el, x: i.source ? from.x - this.textLeft(i.el) : 0, y: from.y - i.top })
-          else if (ghost && i.source) {
-            moves.push({ el: i.el, x: ghost.left - this.textLeft(i.el), y: ghost.top + step - i.top })
+          if (i.key === null) continue
+          const inner = i.shell ? (shift.get(i.shell) ?? 0) : 0
+          let y = drawn.get(i.key)
+          let x = 0
+          // 宿主行带着整个镜像落下：里面的行跟着它，不再各滑各的
+          if (landed(i) || (i.shell && landed(i.shell))) {
+            if (i.shell && landed(i.shell)) continue
+            const spot = from.at.get(i.id!)
+            if (spot) x = spot.x - this.textLeft(i.face)
+            else if (from.card) x = from.card.left - this.textLeft(i.face)
+            y = spot?.y ?? (from.card ? from.card.top + step : undefined)
             step += i.bottom - i.top
           }
+          if (y === undefined) continue
+          shift.set(i, y - i.top)
+          moves.push({ el: i.el, x, y: y - i.top - inner })
         }
         for (const m of moves) field.glide(m.el, m.x, m.y)
+        const float = Math.min(...moved.map((i) => i.row?.depth ?? this.rowAt(i)?.depth ?? 0))
+        for (const i of this.items) i.source = moved.includes(i)
         // 位移先写好再登记：登记时要是都停着，它就当没事可做收工了
-        stitch.set(this.stitchRows(float), false)
-        if (mode === 'lift' && was !== shape()) this.land(moved)
+        stitch.set(this.stitchRows(moved.length > 0 ? float : 0), false)
+        if (moved.length > 0 && was !== shape()) this.land(moved)
       },
     }
   }
 
+  /** 宿主行画的是里面那一行 */
+  private rowAt(i: Item): StageRow | undefined {
+    return this.rows.find((r) => r.pos >= i.pos - EPS)
+  }
+
   /** 落定：在新位置上亮一下再淡掉，眼睛跟得上它去了哪。还选着的行已经有底色，样式表不再叠一层 */
   private land(moved: readonly Item[]): void {
-    const rows = moved.map((i) => i.el).filter((el) => el.classList.contains('blk'))
+    const rows = moved.map((i) => i.face)
+    const join = (): void => {
+      for (const ed of new Set([this.ed, ...moved.flatMap((i) => (i.row ?? this.rowAt(i))?.ed ?? [])])) joinPlates(ed.ownRowEls())
+    }
     for (const el of rows) el.dataset.dropLand = '1'
-    joinPlates(this.ed.ownRowEls())
+    join()
     window.setTimeout(() => {
       for (const el of rows) delete el.dataset.dropLand
-      joinPlates(this.ed.ownRowEls())
+      join()
     }, 1100)
   }
 
@@ -346,8 +470,9 @@ export class DragRoom {
   }
 
   private openAt(at: number, on: boolean): void {
-    this.at = this.source.has(this.ed.rows()[at]?.block.id ?? '') ? this.home : at
     this.measure()
+    const row = this.rows.find((r) => r.pos >= at - EPS)
+    this.at = row && at !== Infinity && this.isSource(row) ? this.home : at
     this.shift()
     this.paintSlot(on)
   }
@@ -359,32 +484,56 @@ export class DragRoom {
   private measure(): void {
     if (this.fresh) return
     this.fresh = true
+    const { ed } = this
+    const mirrors = mirrorsIn(ed)
+    this.rows = stageRows(ed, mirrors)
+    const byKey = new Map(this.rows.map((r) => [keyOf(r.ed, r.id), r]))
     const items: Item[] = []
-    for (const sec of this.ed.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
+    const add = (el: HTMLElement, o: Pick<Item, 'row' | 'key' | 'id' | 'pos' | 'sec' | 'shell' | 'source'>): Item => {
+      const r = el.getBoundingClientRect()
+      const item: Item = { el, face: el, top: 0, bottom: 0, ...o }
+      const y = this.drift(item)
+      item.top = r.top - y
+      item.bottom = r.bottom - y
+      items.push(item)
+      return item
+    }
+    for (const sec of ed.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
       let pos = -1
-      const shift = this.field.current(sec).y
-      const add = (el: HTMLElement, at: number, source: boolean): void => {
-        const r = el.getBoundingClientRect()
-        const y = shift + this.field.current(el).y
-        items.push({ el, pos: at, sec, source, top: r.top - y, bottom: r.bottom - y })
-      }
       for (const el of sec.children) {
         if (!(el instanceof HTMLElement)) continue
         const id = el.classList.contains('blk') ? el.dataset.blockId : undefined
-        if (id !== undefined) {
-          const at = this.ed.rowPosition(id)
-          if (at === undefined) continue
-          pos = at
-          add(el, at, this.source.has(id))
-        } else if (el.classList.contains('sec-mount') && pos >= 0) add(el, pos + 0.9, false)
+        if (id === undefined) {
+          if (el.classList.contains('sec-mount') && pos >= 0) add(el, { row: null, key: null, id: null, pos: pos + 0.9, sec, shell: null, source: false })
+          continue
+        }
+        const at = ed.rowPosition(id)
+        if (at === undefined) continue
+        pos = at
+        const key = keyOf(ed, id)
+        const item = add(el, { row: byKey.get(key) ?? null, key, id, pos: at, sec, shell: null, source: this.source.has(key) })
+        const inner = mirrors.get(id)
+        for (const r of inner?.rows() ?? []) {
+          const own = keyOf(inner!, r.block.id)
+          const row = byKey.get(own)
+          const rowEl = inner!.blockEl(r.block.id)
+          if (!row || !rowEl) continue
+          const child = add(rowEl, { row, key: own, id: row.id, pos: row.pos, sec, shell: item, source: item.source || this.source.has(own) })
+          if (r.depth === 0) item.face = child.el
+        }
       }
     }
     this.items = items
   }
 
+  /** 这一行此刻被位移带离布局位多少（段、宿主行、自己叠在一起） */
+  private drift(i: Pick<Item, 'el' | 'sec' | 'shell'>): number {
+    return this.field.current(i.sec).y + (i.shell ? this.field.current(i.shell.el).y : 0) + this.field.current(i.el).y
+  }
+
   /** 这个位置最终要挪多少：上面的源行收走 −高，空位开在它上面 ＋高 */
   private offsetAt(pos: number): number {
-    let y = pos >= this.at - 0.1 ? this.height : 0
+    let y = pos >= this.at - EPS ? this.height : 0
     for (const s of this.lifted) if (s.pos < pos) y -= s.height
     return y
   }
@@ -405,14 +554,15 @@ export class DragRoom {
         secs.set(i.sec, o)
         this.field.aim(i.sec, o)
       }
-      if (!i.source) this.field.aim(i.el, this.offsetAt(i.pos) - secs.get(i.sec)!)
+      // 镜像里的行只补与宿主行差的那一截
+      if (!i.source) this.field.aim(i.el, this.offsetAt(i.pos) - (i.shell ? this.offsetAt(i.shell.pos) : secs.get(i.sec)!))
     }
   }
 
   private slotTop(): number | null {
-    const next = this.items.find((i) => !i.source && i.pos >= this.at - 0.1)
+    const next = this.items.find((i) => !i.source && i.pos >= this.at - EPS)
     if (next) return next.top + this.offsetAt(next.pos) - this.height
-    const prev = this.items.filter((i) => !i.source && i.pos < this.at).at(-1)
+    const prev = this.items.filter((i) => !i.source && i.pos < this.at - EPS).at(-1)
     return prev ? prev.bottom + this.offsetAt(prev.pos) : null
   }
 
@@ -437,16 +587,17 @@ export class DragRoom {
     this.showing = on
     const top = on ? this.slotTop() : null
     if (top === null) return this.slot.hide()
-    const rows = this.ed.rows()
     const next = this.next
-    const base = this.items.find((i) => i.pos === (next ? next.prev : this.home))
-    if (!base) return this.slot.hide()
+    const base = next
+      ? this.items.find((i) => i.row?.ed === next.prev.ed && i.row.id === next.prev.id)
+      : this.items.find((i) => i.row !== null && i.pos >= this.home - EPS)
+    if (!base?.row) return this.slot.hide()
     const depth = next?.depth ?? this.homeDepth
-    const own = rows[base.pos]!.depth
+    const own = base.row.depth
     const row = base.el
     const x = this.field.current(row).x
     // 引述的一组行共用抬头那一列，正文再往里一档：按行自己的层级推算会偏出一格
-    const quote = row.dataset.quoteHead !== undefined || row.dataset.quoteLine !== undefined ? Number(row.style.getPropertyValue('--quote-depth')) : null
+    const quote = row.dataset.quoteHead !== undefined || row.dataset.quoteLine !== undefined ? base.row.base + Number(row.style.getPropertyValue('--quote-depth')) : null
     const gutter = row.querySelector<HTMLElement>(':scope > .left')?.getBoundingClientRect() ?? row.getBoundingClientRect()
     const column = quote ?? own
     const inQuote = quote !== null && depth > quote
@@ -455,7 +606,7 @@ export class DragRoom {
     // 下一行的线已经往上接过来了；空位只补它没有的那几层
     const lines: { x: number; quote?: string }[] = []
     if (this.ed.presentation !== 'document') {
-      const from = next ? next.until : (rows[this.after()]?.depth ?? 0)
+      const from = next ? next.until : (this.after()?.depth ?? 0)
       for (let k = from; k < (inQuote ? column : depth); k++) lines.push({ x: gutter.left - x + this.railAt + (k - column) * this.indent })
     }
     if (inQuote) {
@@ -464,20 +615,23 @@ export class DragRoom {
     }
     this.slot.aim({
       left, top, right, height: this.height, lines,
-      above: () => base.bottom + this.field.current(base.el).y + this.field.current(base.sec).y,
+      above: () => base.bottom + this.drift(base),
     })
   }
 
   /** 被拖那一组后面的第一行 */
-  private after(): number {
-    const rows = this.ed.rows()
-    let i = this.home
-    while (this.source.has(rows[i]?.block.id ?? '')) i++
-    return i
+  private after(): StageRow | undefined {
+    return this.rows.find((r) => r.pos >= this.home - EPS && !this.isSource(r))
   }
 
   /** 层级线在块标槽里的横向位置（槽中心） */
   private readonly railAt = 10
+}
+
+function canRoom(ed: BlockEditor): boolean {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false
+  // 几天并排（行／网格布局）时同一高度有好几列：让位是单列的事，按高度命中会落到别的列
+  return !ed.noStructure && !hasSideBySide(stageOf(ed).container)
 }
 
 function hasSideBySide(container: HTMLElement): boolean {

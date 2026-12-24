@@ -69,6 +69,10 @@ export class DragSlot {
   /** 松手：空位原地淡掉，行滑进来；补的那截线等行落定、接上自己的线再撤 */
   close(): void {
     delete this.slot.dataset.on
+    if (this.spot) {
+      const y = this.spot.above()
+      this.spot = { ...this.spot, above: () => y }
+    }
     window.setTimeout(() => delete this.rails.dataset.on, 180)
     const { layer } = this
     window.setTimeout(() => {
