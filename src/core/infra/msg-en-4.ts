@@ -581,6 +581,8 @@ export const EN4 = {
   'ui.boot.corruptDevHint': '(The debug menu has a one-click back up and rebuild)',
   'ui.boot.storageError': 'Local storage cannot be accessed: read-only demo mode is active; changes from this session will not be saved.',
   'ui.boot.expired': 'The local database is an old version (v{version}); new demo data has been loaded.',
+  'ui.boot.closeNotice': 'Dismiss this notice',
+  'ui.boot.versionSkew': 'The interface and the background service are different versions, so some content cannot be saved. Quit the app completely and reopen it; when running from source, rebuild both.',
   'ui.boot.saveFailed': 'Save failed: {message}. The changes from this session were not written to local storage.',
   'ui.toast.blockDuplicated': 'Block duplicated (including subtree, **new id**)',
   'ui.toast.deleted': 'Deleted',

@@ -714,6 +714,9 @@ body[data-axis='wide'] .blk-act[data-block-act='wide'] {
 
 /* 启动级持久告警（数据只读 / 保存失败）：固定在中上，不参与三槽布局 */
 .boot-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-gap-3);
   position: fixed;
   inset-block-start: var(--ui-gap-4);
   inset-inline: 0;
@@ -730,4 +733,23 @@ body[data-axis='wide'] .blk-act[data-block-act='wide'] {
   font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-normal);
   box-shadow: var(--ui-shadow-mid);
+}
+.boot-notice-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ui-row-h);
+  block-size: var(--ui-row-h);
+  margin: calc(var(--ui-gap-2) * -1) calc(var(--ui-gap-3) * -1) calc(var(--ui-gap-2) * -1) auto;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.boot-notice-close:hover,
+.boot-notice-close:focus-visible {
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
 }

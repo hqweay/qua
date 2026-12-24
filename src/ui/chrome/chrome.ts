@@ -21,6 +21,7 @@
 import { blockLabel, docModeOf, hasLiveChildren, openActionOf, tabIconOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
 import { isEmptyContent } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { buildCrumbTrail } from '../../view/crumb.ts'
 
 export interface Chrome {
@@ -97,8 +98,8 @@ export interface Chrome {
    */
   /** 空态提示（编辑器为空时的引导文案） */
   renderEmptyHint: (host: Block) => void
-  /** 启动级持久告警（数据只读 / 保存失败）；传 null 收起 */
-  showNotice: (text: string | null) => void
+  /** 常驻告警；传 null 收起。给了 `onClose` 才画关闭键：只读这类还在生效的状态不许关掉 */
+  showNotice: (text: string | null, onClose?: () => void) => void
   /**
    * **导航装载中的细线**：只在装载超过一帧（120ms）还没回来时才可见，
    * 短装载不会闪一下。它只染顶栏下缘，不占布局、不改任何按钮的可用态。
@@ -240,9 +241,17 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   const centerSurfaceEl = must('center-surface')
   const dockRightStackEl = must('dock-right-stack')
 
-  function showNotice(text: string | null): void {
+  function showNotice(text: string | null, onClose?: () => void): void {
     noticeEl.textContent = text ?? ''
     noticeEl.hidden = text === null || text === ''
+    if (noticeEl.hidden || !onClose) return
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.className = 'boot-notice-close'
+    close.setAttribute('aria-label', t('ui.boot.closeNotice'))
+    renderIcon(close, undefined, 'x', 'sm')
+    close.addEventListener('click', onClose)
+    noticeEl.append(close)
   }
 
   const { render: renderCrumbs, relayout: syncTrailLayout } = createCrumbBar(trailEl, handlers)

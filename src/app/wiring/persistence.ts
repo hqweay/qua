@@ -4,6 +4,7 @@
  * store／deviceStore 的实例由装配入口创建并注入；这里不认识 `ws` 的当前值
  * （换库会整体替换），一律经 getter 现取。
  */
+import { sameKernelShape } from '../../core/kernel/shape-stamp.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { FoldState } from '../../core/index.ts'
 import type { Op, Tx, Change, TxOrigin } from '../../core/kb/types.ts'
@@ -113,16 +114,51 @@ export function setupPersistence(deps: PersistenceDeps) {
     return ak.length === Object.keys(b).length && ak.every((id) => b[id] === true)
   }
 
-  let saveFailureShown = false
+  /**
+   * **此刻还没解决的保存失败**，按「怎样才算解决」分三种：
+   * 库与设备状态会自己重试，存成了就算解决；`refused` ＝ 内核拒收，那一笔已经从屏幕上退回去，
+   * 不会再试，只能等人看过、自己关掉；`skew` ＝ 界面与内核版本不同，重开应用才会好。
+   */
+  type SaveFailure = 'library' | 'device' | 'refused' | 'skew'
+  const failures = new Map<SaveFailure, { text: string; closedAt: number | null }>()
+  /** 关掉之后还是一直存不进去：隔这么久再提醒一次，不能让人以为已经好了 */
+  const REMIND_MS = 60_000
 
-  /** 保存失败**必须让用户看见**（Electron 里 console 是隐形的）；同一次会话只提示一次，避免刷屏 */
-  function warnSaveFailed(error: unknown): void {
-    if (saveFailureShown) return
-    saveFailureShown = true
-    const text = t('ui.boot.saveFailed', { message: errText(error) })
+  function paintSaveNotice(): void {
+    const open = [...failures].filter(([, f]) => f.closedAt === null).at(-1)
+    if (!open) return deps.getChrome().showNotice(deps.bootState.readOnly ? deps.bootState.notice : null)
+    const [kind, failure] = open
+    deps.getChrome().showNotice(failure.text, () => {
+      if (kind === 'library' || kind === 'device') failure.closedAt = Date.now()
+      else failures.delete(kind)
+      paintSaveNotice()
+    })
+  }
+
+  /** 保存失败**必须让用户看见**（Electron 里 console 是隐形的）；同一件事重试时不重复弹 */
+  function warnSaveFailed(kind: SaveFailure, error: unknown): void {
+    warn(kind, t('ui.boot.saveFailed', { message: errText(error) }))
+  }
+
+  function warn(kind: SaveFailure, text: string): void {
+    const had = failures.get(kind)
+    if (had?.text === text && (had.closedAt === null || Date.now() - had.closedAt < REMIND_MS)) return
+    failures.delete(kind)
+    failures.set(kind, { text, closedAt: null })
     if (!deps.isQuiet()) layers.toast(text, 'warn')
-    // 持久告警：toast 会消失，但「这次没写进去」必须一直可见
-    deps.getChrome().showNotice(text)
+    // toast 会消失，「这次没写进去」要留到解决或被关掉
+    paintSaveNotice()
+  }
+
+  // 旧内核不认识新内容时只会一笔一笔拒收，看不出是版本的事：开机就问清楚
+  if (kernelClient) {
+    void kernelClient.request({ op: 'hello' }).then((hello) => {
+      if (!sameKernelShape(hello)) warn('skew', t('ui.boot.versionSkew'))
+    }, () => {})
+  }
+
+  function saveRecovered(kind: SaveFailure): void {
+    if (failures.delete(kind)) paintSaveNotice()
   }
 
   /**
@@ -267,7 +303,7 @@ export function setupPersistence(deps: PersistenceDeps) {
           saveNow()
         }, SAVE_RETRY_MS)
       }
-      warnSaveFailed(error)
+      warnSaveFailed('library', error)
     }
     const p = Promise.resolve()
       .then(() => persist(batch, replace, false, { roots: batchRoots, all: batchAll }, batchPurged))
@@ -288,6 +324,7 @@ export function setupPersistence(deps: PersistenceDeps) {
           for (const id of batchPurged) pendingPurged.delete(id)
           genesis = false
           savedSwap = swapAtStart
+          saveRecovered('library')
           // 替换批次不消费墓碑；在途期间也可能来了新的：排一笔只落墓碑的增量
           if (pendingPurged.size > 0) scheduleSave()
           // 落盘期间又攒了 op：再排一批（防抖窗口会把连续编辑并回去）
@@ -386,7 +423,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       savedSwap = swapAt
       deps.bootState.readOnly = false
       deps.bootState.notice = null
-      saveFailureShown = false
+      failures.clear()
       return { ok: true }
     }
     // 这次是显式整份替换：清掉失败重试，避免它和替换并发
@@ -412,7 +449,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     deps.bootState.readOnly = false
     deps.bootState.notice = null
     // 上一次失败的告警不该跟着新库继续挂着
-    saveFailureShown = false
+    failures.clear()
     if (pendingOps.length > 0) scheduleSave()
     return { ok: true }
   }
@@ -441,9 +478,10 @@ export function setupPersistence(deps: PersistenceDeps) {
     }
     const p: Promise<boolean> = deviceStore.save(device).then((saved) => {
       if (!saved.ok) {
-        warnSaveFailed(saved.error)
+        warnSaveFailed('device', saved.error)
         return false
       }
+      saveRecovered('device')
       return true
     })
     deviceInFlight = p
@@ -513,7 +551,7 @@ export function setupPersistence(deps: PersistenceDeps) {
         if (res.extraOps && res.extraOps.length > 0) deps.applyKernelOps?.(res.extraOps)
       } catch (e) {
         if (capture) rollbackProjection(capture)
-        warnSaveFailed(e)
+        warnSaveFailed('refused', e)
       }
     }).finally(() => {
       kernelPending--

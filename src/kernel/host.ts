@@ -113,6 +113,7 @@ import type {
   KernelUndo,
   KernelUndoResult,
 } from '../core/kernel/protocol.ts'
+import { kernelShape } from '../core/kernel/shape-stamp.ts'
 
 const PAGE_LIMIT_MAX = 2000
 const API_IDEMPOTENCY_KEY = 'api-idempotency'
@@ -515,6 +516,7 @@ export class KernelHost {
             libraryId: this.session.id,
             dir: this.session.dir,
             name: this.init.name ?? this.session.id,
+            shape: kernelShape(),
             restoreErrors: this.restoreErrors,
           })
         case 'ping':

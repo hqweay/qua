@@ -6,6 +6,7 @@
  */
 import type { Change, Op, TxOrigin } from '../kb/types.ts'
 import type { UndoKind } from '../model/undo.ts'
+import type { KernelShape } from './shape-stamp.ts'
 
 export const KERNEL_PROTOCOL_VERSION = 1
 
@@ -136,6 +137,8 @@ export interface KernelHelloResult {
   libraryId: string
   dir: string
   name: string
+  /** 这个内核认得哪些数据；老内核没有这一格（见 `shape-stamp.ts`） */
+  shape?: KernelShape
   restoreErrors?: string[]
 }
 
