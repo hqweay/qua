@@ -2328,7 +2328,10 @@ export class BlockEditor {
     if (this.deferWhileComposing()) return
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel
-    this.applyWindow(anchor)
+    const caretRow = sel ? this.blockEl(sel.aBlock) : null
+    if (anchor === undefined || !this.render.reconcileRows(false, true, anchor)) this.applyWindow(anchor)
+    // 光标那一行原样留着：选区没动过，写回去只会打断正在进行的滚动
+    if (caretRow !== null && sel && this.blockEl(sel.aBlock) === caretRow) return
     if (focused && sel && this.render.mounted.has(sel.aBlock)) {
       this.sel = sel
       this.restoreSel()

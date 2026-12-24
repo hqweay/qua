@@ -1566,7 +1566,8 @@ export class RenderOps {
     const el = this.ed.blockEl(anchor.blockId)
     if (el) {
       const cur = el.getBoundingClientRect().top - area.getBoundingClientRect().top
-      if (cur !== anchor.delta) area.scrollTop += cur - anchor.delta
+      // 不到半像素不写：写一次滚动位就会打断正在滑的滚轮
+      if (Math.abs(cur - anchor.delta) >= 0.5) area.scrollTop += cur - anchor.delta
       return
     }
     const max = Math.max(0, area.scrollHeight - area.clientHeight)
@@ -2184,7 +2185,7 @@ export class RenderOps {
    * 返回 `false` 表示这一种渲染模型（虚拟化窗口／重复行 id 的投影）还没接这条
    * 原语，调用方退回旧的全量挂载。
    */
-  reconcileRows(live = false, keepWindow = true): boolean {
+  reconcileRows(live = false, keepWindow = true, slideTo?: string): boolean {
     if (!live && this.ed.deferWhileComposing()) return true
     const allRows = this.ed.rows()
     let from = 0
@@ -2196,7 +2197,8 @@ export class RenderOps {
      * 虚拟化窗口一次只挂一窗行。两种形状走增量：
      *  · **窗口本来就覆盖全部可见行**（短文/单日）：没有头尾占位，形状与全挂载一致，
      *    增长控制在 1 行以内；
-     *  · **长文档**：窗口不挪，只对账窗里这一段，头尾占位按新行集改高度。
+     *  · **长文档**：只对账窗里这一段，头尾占位按新行集改高度。改结构时窗口不挪；
+     *    滚动时（`slideTo`）窗口跟着视口挪，两窗重叠的行原样留用，只搭新露出来的那几行。
      *    整窗拆掉重建要几十毫秒，松手、回车、缩进那一下就是肉眼看得见的一顿。
      * 其余形状（换页、窗口盖不住视口）退回 `applyWindow` 换窗。
      * 把已挂着的行（含 `.sec-mount`／`.blk-insert`／`.fold`）原样留下，不整片重建。
@@ -2206,7 +2208,7 @@ export class RenderOps {
       const ph = (which: string): HTMLElement | null => this.ed.container.querySelector<HTMLElement>(`:scope > .ph[data-ph="${which}"]`)
       const head = ph('head')
       const tail = ph('tail')
-      if (head || tail) {
+      if (slideTo !== undefined || head || tail) {
         if (!keepWindow || this.ed.shells.length > 0 || (this.ed.doc.groupHeads?.length ?? 0) > 0) return false
         const before = this.winTo + Number(tail?.dataset.count ?? 0)
         from = this.winFrom
@@ -2219,10 +2221,11 @@ export class RenderOps {
         const opts = { viewport: this.ed.blankArea.clientHeight, radius: this.ed.radius }
         const { index } = this.ensureHeightIndex()
         const inRow = Math.max(0, -anchor.delta)
-        if (needsRecenterWindow(index, at, { from, to }, opts, inRow)) return false
-        // 一直往里加行，窗口会越留越长，直到整篇都挂着：长出一截就换窗收回来
         const want = windowAroundRow(index, at, opts, inRow)
-        if (to - from > (want.to - want.from) * WINDOW_SLACK) return false
+        if (slideTo !== undefined) ({ from, to } = want)
+        else if (needsRecenterWindow(index, at, { from, to }, opts, inRow)) return false
+        // 一直往里加行，窗口会越留越长，直到整篇都挂着：长出一截就换窗收回来
+        else if (to - from > (want.to - want.from) * WINDOW_SLACK) return false
         windowed = { anchor, head, tail }
       } else {
         const mounted = this.ed.ownRowEls().length
@@ -2265,10 +2268,17 @@ export class RenderOps {
       propsSame: boolean
     }
     const plans: RowPlan[] = []
+    const painted = String(this.ed.store.revision)
     for (const r of rows) {
       const id = r.block.id
-      const key = this.rowKey(r)
       const oldEl = oldById.get(id) ?? null
+      const had = this.rowMeta.get(id)
+      // 只是滚动，而这一行画完之后库没变过：不用再对一遍
+      if (slideTo !== undefined && !forceAll && oldEl?.dataset.rev === painted && had !== undefined && this.rowRefs.has(id)) {
+        plans.push({ r, id, key: had, mode: 'keep', oldEl, propsSame: true })
+        continue
+      }
+      const key = this.rowKey(r)
       const oldMeta = this.rowMeta.get(id)
       const ref = this.rowRefs.get(id)
       let mode: RowMode = 'keep'
@@ -2301,7 +2311,8 @@ export class RenderOps {
     }
     for (const id of removedIds) {
       disposeOld(id)
-      this.forgetHeight(id)
+      // 只是滚出了窗口的行还在文档里：量过的高留着，占位才准，滚动条不跳
+      if (this.ed.rowPosition(id) === undefined) this.forgetHeight(id)
       this.ed.dropRowEl(id)
     }
     for (const p of plans) {
@@ -2414,11 +2425,16 @@ export class RenderOps {
     if (cur) closeSec(cur, to >= allRows.length)
     for (const head of groupHeads) if (head.beforeRootId === '') pushHead(head)
     for (const col of this.ed.shells) if (col.beforeRootId === null) pushShell(col)
+    let headPh: HTMLElement | null = null
     let tailPh: HTMLElement | null = null
     if (windowed) {
-      if (windowed.head) top.unshift(windowed.head)
+      if (from > 0) {
+        headPh = windowed.head ?? this.placeholder(from, 'head')
+        headPh.dataset.count = String(from)
+        top.unshift(headPh)
+      }
       if (to < allRows.length) {
-        tailPh = windowed.tail!
+        tailPh = windowed.tail ?? this.placeholder(allRows.length - to, 'tail')
         tailPh.dataset.count = String(allRows.length - to)
         top.push(tailPh)
       }
@@ -2438,7 +2454,7 @@ export class RenderOps {
     for (const p of plans) {
       const el = rowElById.get(p.id)
       if (!el) throw new Error('reconcileRows: row plan lost its DOM node')
-      el.dataset.rev = rev
+      if (el.dataset.rev !== rev) el.dataset.rev = rev
       this.ed.setRowEl(p.id, el)
       mounted.add(p.id)
       this.rowMeta.set(p.id, p.key)
@@ -2451,9 +2467,10 @@ export class RenderOps {
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()
     if (windowed) {
-      this.measureRows(this.mounted)
+      // 滚动时留用的行早量过了，只量新露出来的
+      this.measureRows(slideTo === undefined ? this.mounted : buildPlans.map((p) => p.id))
       const { index } = this.ensureHeightIndex()
-      if (windowed.head) windowed.head.style.height = CSS.px(index.prefix(from)).toString()
+      if (headPh) headPh.style.height = CSS.px(index.prefix(from)).toString()
       if (tailPh) tailPh.style.height = CSS.px(index.total - index.prefix(to)).toString()
       this.scheduleOffscreenMeasure()
     }
@@ -3348,7 +3365,21 @@ export class RenderOps {
     const to = Math.max(from, Math.min(this.winTo, rows.length))
     this.probe.topRowRows += to - from
     if (!this.viewportTopInPlaceholder(box)) {
-      for (let i = from; i < to; i++) {
+      // 行从上到下排着，折半找第一条底边过了视口顶的：滚动每一帧都要问，逐行量是滚动里最贵的一项
+      let lo = from
+      let hi = to
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        const el = this.ed.blockEl(rows[mid]!.block.id)
+        // 中间有没挂出来的行就没法折半，老实从头找
+        if (!el) {
+          lo = from
+          break
+        }
+        if (el.getBoundingClientRect().bottom > box.top) hi = mid
+        else lo = mid + 1
+      }
+      for (let i = lo; i < to; i++) {
         const r = rows[i]!
         const el = this.ed.blockEl(r.block.id)
         if (!el) continue
