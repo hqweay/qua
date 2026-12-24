@@ -2246,7 +2246,8 @@ export const MSG = {
   /** 发现性：内容像文章时的一次邀请；点了才写，不自动改 */
   'ui.doc.offerHint': '这一块有正文和标题，像一篇文章。按文档模式打开？',
   'ui.doc.offerAction': '按文档模式打开',
-  'ui.doc.untitled': '未命名文档',
+  'ui.doc.untitled': '请输入标题',
+  'ui.doc.bodyHint': '输入 / 快速插入内容',
   'ui.doc.convertHint': '这一块还有大纲项。转为文档会把这一层的有子块行写成标题、其余写成正文；⌘Z 可还原。',
   'ui.doc.convertAction': '转为文档',
   /* ------------------------------------------------------------ 面包屑 / 上下文 */
@@ -4767,6 +4768,9 @@ export const MSG = {
   'ui.lib.deleted': '「{name}」已移到回收站',
   'ui.lib.deletedMany': '「{name}」和里面的 {n} 篇已移到回收站',
   'ui.lib.cycle': '不能放进它自己里面',
+  'ui.lib.legacyText': '旧资料库里有 {n} 个笔记本',
+  'ui.lib.legacyRun': '搬过来',
+  'ui.lib.legacyDone': '已搬来 {folders} 个文件夹、{docs} 篇文档',
   'ui.lib.rootUndeletable': '「我的资料库」删不了，可以删里面的文档和文件夹',
   'ui.lib.gone': '这个文件夹已经不在了',
   'ui.lib.newDocIn': '在这里新建文档',

@@ -67,7 +67,7 @@ const run = async (page, n = 4) => {
 await check('往下拖：中间的行上移让位，松手落到空位里，其余行画面上不跳', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, s[2].bottom - 3, 12)
+  await hoverTo(page, at.x + 4, s[2].bottom - 3, 12)
   await page.waitForTimeout(500)
   const mid = await rows(page)
   const top = (list, id) => list.find((r) => r.id === id).top
@@ -109,7 +109,7 @@ await check('往下拖：中间的行上移让位，松手落到空位里，其�
 await check('指针停着不动，落点不来回跳', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[3].id)
-  await hoverTo(page, at.x + 40, s[1].top + 4, 10)
+  await hoverTo(page, at.x + 4, s[1].top + 4, 10)
   const flips = await page.evaluate(async () => {
     let n = 0
     let last = null
@@ -133,10 +133,10 @@ await check('慢慢扫过每一行，松手的位置就是空位的位置', asyn
   const s = await run(page)
   const at = await grab(page, s[0].id)
   for (let y = s[0].top + 8; y < s[3].bottom - 2; y += 4) {
-    await page.mouse.move(at.x + 40, y)
+    await page.mouse.move(at.x + 4, y)
     await page.waitForTimeout(16)
   }
-  await hoverTo(page, at.x + 40, s[3].bottom - 3, 1)
+  await hoverTo(page, at.x + 4, s[3].bottom - 3, 1)
   await page.waitForTimeout(400)
   const slotTop = await page.evaluate(() => document.querySelector('.drag-slot')?.getBoundingClientRect().top)
   await page.mouse.up()
@@ -145,10 +145,10 @@ await check('慢慢扫过每一行，松手的位置就是空位的位置', asyn
   assert(Math.abs(now.top - slotTop) < 2, `空位在 ${slotTop}，落定在 ${now.top}`)
 })
 
-await check('放到行中间＝成为子块：行不再挪，目标行高亮', async (page) => {
+await check('往右拖出一格＝成为上一行的下级：空位缩进，上一行变色', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, (s[2].top + s[2].bottom) / 2, 12)
+  await hoverTo(page, at.x + 34, s[2].bottom - 6, 12)
   await page.waitForTimeout(350)
   const t = await page.evaluate(() => {
     const e = document.querySelector('.blk[data-drop="inside"]')
@@ -167,7 +167,7 @@ await check('按住 ⌥ 拖：原块留在原处，落点里多一条指向它�
   const s = await run(page)
   const at = await grab(page, s[3].id)
   await page.keyboard.down('Alt')
-  await hoverTo(page, at.x + 40, (s[1].top + s[1].bottom) / 2, 12)
+  await hoverTo(page, at.x + 4, (s[1].top + s[1].bottom) / 2, 12)
   await page.waitForTimeout(350)
   await page.mouse.up()
   await page.keyboard.up('Alt')
@@ -186,7 +186,7 @@ await check('Esc 取消：回到原位，不留位移与空位', async (page) =>
   const before = await order(page)
   const s = await run(page)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, s[2].bottom - 3, 8)
+  await hoverTo(page, at.x + 4, s[2].bottom - 3, 8)
   await page.waitForTimeout(200)
   await page.keyboard.press('Escape')
   await page.mouse.up()
@@ -195,23 +195,40 @@ await check('Esc 取消：回到原位，不留位移与空位', async (page) =>
   assert(JSON.stringify(left) === '{"slot":0,"room":0,"src":0}', JSON.stringify(left))
   const now = await rows(page)
   assert(now.every((r) => r.shift === ''), '留下了位移')
-  return JSON.stringify(before) === JSON.stringify(now.map((r) => r.id)) ? '顺序没变' : '（无头浏览器不派 Esc 取消，按松手处理）'
+  assert(JSON.stringify(before) === JSON.stringify(now.map((r) => r.id)), `Esc 之后顺序变了：${before.length} 行 → ${now.length} 行，头一处不同在第 ${before.findIndex((id, i) => id !== now[i]?.id)} 行`)
 })
 
-await check('先悬到某一行里，再回到空位松手：落在空位，不进那一行', async (page) => {
+await check('往右拖成下级，再拖回左边松手：落回同一层的空位', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, s[2].top + 3)
+  await hoverTo(page, at.x + 34, s[2].bottom - 6)
   await page.waitForTimeout(350)
-  const gap = await page.evaluate(() => document.querySelector('.drag-slot').getBoundingClientRect().top)
-  await hoverTo(page, at.x + 40, (s[3].top + s[3].bottom) / 2, 1)
-  assert(await page.locator('#editor .blk[data-drop="inside"]').count(), '前置：没有悬进行里')
-  // 一步移回：慢慢移会经过别的行的边缘，空位本来就该跟着换地方
-  await hoverTo(page, at.x + 40, gap + 14, 1)
+  const slot = () => page.evaluate(() => document.querySelector('.drag-slot').getBoundingClientRect().toJSON())
+  const inner = await slot()
+  assert(await page.locator('#editor .blk[data-drop="inside"]').count(), '前置：没有缩进成下级')
+  await hoverTo(page, at.x + 2, s[2].bottom - 6)
+  await page.waitForTimeout(200)
+  const outer = await slot()
+  assert(inner.left - outer.left > 20, `空位该退回一格：${inner.left} → ${outer.left}`)
   await page.mouse.up()
   await page.waitForTimeout(700)
   const me = (await rows(page)).find((r) => r.id === s[0].id)
-  assert(me?.depth === s[0].depth && Math.abs(me.top - gap) < 2, `该落在空位 ${gap}：${JSON.stringify(me)}`)
+  assert(me?.depth === s[0].depth && Math.abs(me.top - outer.top) < 2, `该落在空位 ${outer.top}：${JSON.stringify(me)}`)
+})
+
+await check('整行原样跟着指针走，不贴提示文字；松手后不留点击', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 20, s[2].top + 5)
+  const seen = await page.evaluate((id) => {
+    const e = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+    const r = e.getBoundingClientRect()
+    return { left: r.left, top: r.top, opacity: getComputedStyle(e).opacity, cursor: getComputedStyle(document.body).cursor, hint: document.querySelectorAll('.dnd-hint, .dnd-ghost').length }
+  }, s[0].id)
+  assert(seen.opacity === '1' && seen.cursor === 'grabbing' && seen.hint === 0 && Math.abs(seen.top - (s[0].top + s[2].top + 5 - at.y)) < 2, JSON.stringify(seen))
+  await page.mouse.up()
+  await page.waitForTimeout(400)
+  assert(await page.locator('.layer-item').count() === 0, '松手被当成点击，弹了菜单')
 })
 
 await check('拖到全文最后一行下面：落到末尾', async (page) => {
@@ -221,7 +238,7 @@ await check('拖到全文最后一行下面：落到末尾', async (page) => {
   const all = await rows(page)
   const src = all.find((r, i) => i > 0 && all[i + 1] && all[i + 1].depth <= r.depth)
   const at = await grab(page, src.id)
-  await hoverTo(page, at.x + 40, all.at(-1).bottom + 30)
+  await hoverTo(page, at.x + 4, all.at(-1).bottom + 30)
   await page.mouse.up()
   await page.waitForTimeout(600)
   assert((await order(page)).at(-1) === src.id, '没有落到末尾')
@@ -243,7 +260,7 @@ await check('折叠的行带着里面的内容一起走，落到别的折叠行�
   const [a, b] = parents.map((p) => now.find((r) => r.id === p.id))
   assert(now[now.indexOf(a) + 1].depth === 1, '前置：没有折起来')
   const at = await grab(page, a.id)
-  await hoverTo(page, at.x + 40, b.bottom - 3)
+  await hoverTo(page, at.x + 4, b.bottom - 3)
   await page.mouse.up()
   await page.waitForTimeout(600)
   const ids = await order(page)
@@ -260,7 +277,7 @@ await check('隔着选的几行一起拖：按原序落在一起', async (page) 
   }, [s[0].id, s[2].id])
   assert(picked.length === 2, `前置：没有选上两行（${picked.length}）`)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, s[3].bottom - 3)
+  await hoverTo(page, at.x + 4, s[3].bottom - 3)
   await page.waitForTimeout(300)
   const slot = await page.evaluate(() => { const r = document.querySelector('.drag-slot')?.getBoundingClientRect(); return r && { top: r.top, h: r.height } })
   await page.mouse.up()
@@ -274,7 +291,7 @@ await check('隔着选的几行一起拖：按原序落在一起', async (page) 
 await check('拖着滚远再在外面松手：不留空位与标记', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, s[2].top + 3)
+  await hoverTo(page, at.x + 4, s[2].top + 3)
   await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 6000 })
   await page.waitForTimeout(300)
   await page.mouse.move(60, 20, { steps: 4 })
@@ -313,7 +330,7 @@ await check('几天并排：在第 2 列里拖，仍落在第 2 列', async (pag
 await check('系统减弱动态：不让位，仍是指示线，照样能落', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[0].id)
-  await hoverTo(page, at.x + 40, s[2].bottom - 3, 8)
+  await hoverTo(page, at.x + 4, s[2].bottom - 3, 8)
   await page.waitForTimeout(150)
   assert((await rows(page)).every((r) => r.shift === ''), '减弱动态下行不该动')
   assert(await page.locator('#editor .blk[data-drop]').count(), '该有指示线')

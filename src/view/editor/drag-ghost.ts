@@ -76,6 +76,10 @@ export class DragGhost {
     this.move(x, y)
   }
 
+  get shown(): boolean {
+    return this.el !== null
+  }
+
   move(x: number, y: number): void {
     if (!this.el) return
     this.el.style.transform = `translate3d(${x - GRAB_X}px, ${y - GRAB_Y}px, 0)`

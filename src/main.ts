@@ -77,6 +77,7 @@ import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { editInlineAlias } from './ui/block-ui/config-sections.ts'
+import { installPointerDrag } from './view/pointer-drag.ts'
 import { isLibraryFolder } from './core/library/library.ts'
 import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
@@ -5280,6 +5281,7 @@ createBlockPeek({
 /* ------------------------------------------------------------ 键位派发（接线） */
 
 /** 按键派发的接线在 wiring/keys（逻辑在 core/infra/dispatch）；trace 写回探针队列 */
+installPointerDrag()
 const dispatchEnv = installDispatch({
   uiCtx,
   isMac,
@@ -5926,7 +5928,7 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   const caret = firstEditableRoot(roots[0])
   mainEd.loadPage({ roots, folded: device.folded, bodyFolded: device.bodyFolded }, { blockId: caret?.id ?? '', off: 0 }, undefined, feed.shells)
   renderMounts()
-  chrome.renderEmptyHint(activeBlock().children)
+  chrome.renderEmptyHint(activeBlock())
   initTabs(isJournal(p))
   syncCrumbs(false, true)
   if (save) saveNow()
@@ -8572,7 +8574,7 @@ ed.events = viewEvents(
     scheduleSave()
     // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给共享 bridge 的订阅者
     if (kind !== 'text') foldSync.notifyFromMain()
-    chrome.renderEmptyHint(activeBlock().children)
+    chrome.renderEmptyHint(activeBlock())
     const t1 = performance.now()
     scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）
     const t2 = performance.now()
@@ -9393,7 +9395,7 @@ renderDocks()
   if (ids.length > 0) ensureDocsLoaded(ids, () => renderDocks())
 }
 syncCrumbs()
-chrome.renderEmptyHint(activeBlock().children)
+chrome.renderEmptyHint(activeBlock())
 applyDebugOverlay()
 if (prefs().debugOverlay && prefs().badgeOpen) badge.toggle(true)
 badge.update()

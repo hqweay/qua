@@ -5905,7 +5905,7 @@ export class BlockEditor {
         return b ? typeDeclOf(b).children !== 'none' : false
       },
       beginDrag: (id, source, origin) => this.drag.begin(id, source, origin),
-      dragHit: (clientY) => this.drag.hit(clientY),
+      dragHit: (x, y) => this.drag.hit(x, y),
       showDropTarget: (el, zone) => this.drag.showDropTarget(el, zone),
       clearDropTarget: () => this.drag.clearDropTarget(),
       rowNeighbors: (id) => {

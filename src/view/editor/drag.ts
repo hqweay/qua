@@ -23,7 +23,15 @@ export class Drag {
   private readonly ghost = new DragGhost()
   /** 行让位（弹簧）；这次拖拽不适用时为 null，落点照旧画指示线 */
   private room: DragRoom | null = null
-  private readonly trackOver = (e: DragEvent): void => this.ghost.move(e.clientX, e.clientY)
+  private showGhost: ((x: number, y: number) => void) | null = null
+  /** 被拖的行自己跟着指针；只留引用、或指针出了正文时换成小卡片 */
+  private readonly trackOver = (e: DragEvent): void => {
+    const mode = this.room === null || e.altKey ? 'ref' : this.room.covers(e.clientX, e.clientY) ? 'lift' : 'out'
+    if (mode === 'lift') this.ghost.remove()
+    else if (!this.ghost.shown) this.showGhost?.(e.clientX, e.clientY)
+    else this.ghost.move(e.clientX, e.clientY)
+    this.room?.carry(e.clientX, e.clientY, mode)
+  }
   /** 预览在 window 捕获阶段就收掉，落手逻辑要晚一步才跑：先记下它停在哪 */
   private landed: DOMRect | null = null
   private readonly hideOnDrop = (): void => {
@@ -42,8 +50,8 @@ export class Drag {
   constructor(private readonly ed: BlockEditor) {}
 
   /** 指针落在哪一行：让位期间按行**最终**的位置答，动画中途的位置会让落点来回跳 */
-  hit(clientY: number): RoomHit | null {
-    return this.room !== null && !isRefDrag() ? this.room.hit(clientY) : null
+  hit(clientX: number, clientY: number): RoomHit | null {
+    return this.room !== null && !isRefDrag() ? this.room.hit(clientX, clientY) : null
   }
 
   /** 让位收场：先记下此刻画面上的位置并撤掉位移，结构写完再从那里滑到新位置 */
@@ -86,8 +94,10 @@ export class Drag {
       const block = this.ed.store.find(blockId) ?? locate(this.ed.doc, blockId)?.block
       return block ? blockLabel(block, (x) => this.ed.store.find(x)) : ''
     })
-    this.ghost.show(cards, origin?.x ?? 0, origin?.y ?? 0)
-    this.room = DragRoom.open(this.ed, this.dragIds)
+    const from = { x: origin?.x ?? 0, y: origin?.y ?? 0 }
+    this.room = DragRoom.open(this.ed, this.dragIds, from)
+    this.showGhost = (x, y) => this.ghost.show(cards, x, y)
+    if (this.room === null) this.showGhost(from.x, from.y)
     window.addEventListener('dragover', this.trackOver, true)
     window.addEventListener('drop', this.hideOnDrop, true)
     window.addEventListener('dragend', this.onWindowDragEnd, true)

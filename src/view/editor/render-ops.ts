@@ -2452,6 +2452,8 @@ export class RenderOps {
         refMeta,
       )
     }
+    if (this.ed.presentation === 'document' && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
+    else delete tx.dataset.hint
     if (isEmptyContent(b.content)) {
       if (
         this.ed.presentation === 'document' &&

@@ -20,6 +20,12 @@ export class Offsets {
     this.run()
   }
 
+  /** 直接放到这里（跟着指针走，不走弹簧） */
+  place(el: HTMLElement, x: number, y: number): void {
+    this.live.set(el, { x: { x, v: 0 }, y: { x: y, v: 0 }, tx: x, ty: y })
+    this.paint(el, x, y)
+  }
+
   /** 从偏移处滑回布局位 */
   glide(el: HTMLElement, x: number, y: number): void {
     if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) return

@@ -357,6 +357,26 @@
   color: var(--ui-text);
   font-weight: var(--ui-fw-normal);
 }
+.doctree-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2) var(--ui-gap-3);
+  flex: none;
+  margin: 0 var(--ui-gap-3) var(--ui-gap-3);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.doctree-notice[hidden] {
+  display: none;
+}
+.doctree-notice > button {
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
 .doctree-row-in {
   animation: doctree-row-in var(--ui-dur-1) ease;
 }
@@ -365,9 +385,43 @@
     opacity: 0;
   }
 }
-/* 拎起的行在指针上，原处只剩空位 */
+/* 拎起的行浮在指针上，原处只剩空位；带着的下级收成一个数 */
 .doctree-row[data-lifted='1'] {
+  z-index: var(--ui-z-rail);
+  background: var(--ui-surface-raised);
+  box-shadow: 0 0 0 1px var(--ui-border), var(--ui-shadow-mid);
+  border-radius: var(--ui-radius-md);
+  pointer-events: none;
+}
+.doctree-row[data-tucked='1'] {
   opacity: 0;
+}
+.doctree-row[data-extra]::after {
+  content: attr(data-extra);
+  margin-inline: auto var(--ui-gap-2);
+  padding-inline: var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+}
+.doctree-zone {
+  position: absolute;
+  inset-inline: calc(var(--depth, 0) * var(--ui-gap-5)) 0;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-hover);
+  pointer-events: none;
+}
+/* 整组已经变色，不再给文件夹那一行单独描框 */
+.doctree-list:has(> .doctree-zone) .doctree-row[data-drop='into'] {
+  background: none;
+  box-shadow: none;
+}
+:root[data-pointer-drag] .doctree-row:not([data-lifted='1']):hover {
+  background: none;
+}
+:root[data-pointer-drag] .doctree-acts {
+  visibility: hidden;
 }
 .doctree-slot {
   position: absolute;

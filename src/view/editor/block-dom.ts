@@ -2108,6 +2108,8 @@ export function makeBlockEl(
     // 占位只留给调用方显式给的（抬头等名字格子）与空文档根（全篇唯一 H1）。
     tx.dataset.ph = opts.placeholder ?? t('ui.doc.untitled')
   }
+  // 只有整篇就这一行空段落时才显示（样式判），所以这里不用管别的行
+  if (documentMode && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
 
   /**
    * **kind 徽章**（属性定义独有）：定义块＝（名字，kind，格式…），树里这一行是它在
