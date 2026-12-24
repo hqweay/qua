@@ -39,6 +39,10 @@ export const STATE_SUBJECT = {
   libraryKeys: 'library',
   aiRecipes: 'library',
   aiMenuRecipes: 'library',
+  quickNoteTarget: 'library',
+  quickNoteMode: 'library',
+  quickNoteRecent: 'library',
+  quickNoteLast: 'library',
 
   // 本机：这台机器怎么看/怎么用/信什么/读到哪
   theme: 'device',

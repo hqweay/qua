@@ -1,0 +1,154 @@
+/* 快捷录入面：一张悬在透明小窗里的纸；正文仍是主窗口同一套块编辑器 */
+body[data-capture='1'] {
+  overflow: hidden;
+  background: transparent !important;
+}
+body[data-capture='1'] #app,
+body[data-capture='1'] #badge,
+body[data-capture='1'] #badge-panel,
+body[data-capture='1'] #state-menu-btn {
+  display: none !important;
+}
+#capture {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  padding: var(--ui-gap-5);
+  background: transparent;
+  color: var(--ui-text);
+}
+.capture-paper {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-pop);
+  overflow: hidden;
+}
+.capture-head {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-2);
+  min-block-size: var(--ui-topbar-btn);
+  padding: var(--ui-gap-4) var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-5);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.capture-target-btn {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: var(--ui-gap-2);
+  min-inline-size: 0;
+  min-block-size: var(--ui-topbar-btn);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-ctl-sm);
+  background: none;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  text-align: start;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.capture-target-btn:hover {
+  background: var(--ui-bg-hover);
+}
+.capture-target-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+.capture-target-ico {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--ui-ok);
+}
+.capture-target-prefix {
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
+  white-space: nowrap;
+}
+.capture-target-value {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  color: var(--ui-text);
+  font-weight: 500;
+}
+.capture-target-caret {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
+}
+.capture-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-2);
+  margin-inline-start: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.capture-mode {
+  display: inline-flex;
+  align-items: center;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-ctl-sm);
+  overflow: hidden;
+}
+.capture-mode-btn {
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-3);
+  border: 0;
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.capture-mode-btn:hover:not([aria-pressed='true']) {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.capture-mode-btn[aria-pressed='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.capture-mode-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+.capture-head .topbar-btn {
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.capture-pin[aria-pressed='true'] {
+  color: var(--ui-accent);
+}
+.capture-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--ui-gap-2) var(--ui-gap-5) var(--ui-gap-5);
+}
+.capture-editor {
+  flex: 1 1 auto;
+  min-block-size: 100%;
+  outline: none;
+}
+.capture-error {
+  padding: var(--ui-gap-4) 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}

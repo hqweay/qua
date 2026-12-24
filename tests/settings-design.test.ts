@@ -313,7 +313,7 @@ test('外观 token 与作用域：界面字号只改 --ui-fs 阶梯；文档字�
   assert.match(tokens, /body\[data-ui-fontsize='small'\]\s*\{[^}]*--ui-fs-md:\s*13\.5px;/s)
   assert.match(tokens, /body\[data-ui-fontsize='large'\]\s*\{[^}]*--ui-fs-md:\s*16px;/s)
   const blocks = read('src/styles/blocks.css')
-  assert.match(blocks, /:is\(#editor, \.dock-window-editor\)\s*\{[^}]*--doc-font:\s*var\(--doc-font-user, var\(--ui-font-system-stack\)\);[^}]*--doc-fs:\s*var\(--doc-fs-user, var\(--doc-fs-default\)\);/s)
+  assert.match(blocks, /:is\(#editor, \.dock-window-editor(?:, \.capture-editor)?\)\s*\{[^}]*--doc-font:\s*var\(--doc-font-user, var\(--ui-font-system-stack\)\);[^}]*--doc-fs:\s*var\(--doc-fs-user, var\(--doc-fs-default\)\);/s)
   assert.match(blocks, /\.blk\s*\{[^}]*--blk-fs:\s*var\(--doc-fs\);[^}]*font-family:\s*var\(--doc-font\);[^}]*line-height:\s*var\(--doc-lh\);[^}]*--blk-lh:\s*calc\(var\(--blk-fs\) \* var\(--doc-lh\)\);/s)
   assert.match(blocks, /\.blk\[data-code='1'\] > \.blk-flow\s*\{[^}]*font-family:\s*var\(--doc-code-font\);/s)
   assert.match(blocks, /\.mk-code\s*\{[^}]*font-family:\s*var\(--doc-code-font\);/s)

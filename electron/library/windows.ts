@@ -307,6 +307,39 @@ export class LibraryManager {
     return null
   }
 
+  /** 为一个库拉起宿主（不建库窗口）：快捷录入没有主窗时也要能写 */
+  async ensureHost(id: string): Promise<boolean> {
+    const loaded = loadRegistry(this.deps.io)
+    let entry = loaded.registry.libraries.find((l) => l.id === id)
+    if (!entry) return false
+    let dir = libraryDir(this.deps.io, entry)
+    if (!hasLibraryManifest(dir)) {
+      const copies = findLibraryDirsById(this.deps.io, id)
+      if (copies.length !== 1) return false
+      dir = copies[0]!
+      entry = { ...entry, path: dir }
+      saveRegistry(this.deps.io, {
+        ...loaded.registry,
+        libraries: loaded.registry.libraries.map((l) => (l.id === id ? entry! : l)),
+      })
+      this.deps.onRegistryChanged?.()
+    }
+    const started = await this.startHost(id, dir, entry.name)
+    return started.ok
+  }
+
+  /** 把一个库客户端窗口（快捷录入）登记到 sender→库 的路由表，不进 `windows`（不是主库窗） */
+  bindClient(win: BrowserWindow, libraryId: string): void {
+    const wc = win.webContents
+    this.ofContents.set(wc.id, libraryId)
+    this.byWindow.set(wc.id, libraryId)
+    win.on('focus', () => this.deps.onActive?.(libraryId))
+    wc.on('destroyed', () => {
+      this.ofContents.delete(wc.id)
+      this.byWindow.delete(wc.id)
+    })
+  }
+
   /* ------------------------------------------------------------ 绑定与关闭 */
 
   private bind(win: BrowserWindow, libraryId: string): void {

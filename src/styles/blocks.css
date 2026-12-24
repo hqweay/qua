@@ -1,7 +1,7 @@
 /* ---------------------------------------------------------- 块 */
 
 /* 文档排版 token 的用户覆盖：只挂在文档编辑区根上，界面 chrome 不读 */
-:is(#editor, .dock-window-editor) {
+:is(#editor, .dock-window-editor, .capture-editor) {
   --doc-font: var(--doc-font-user, var(--ui-font-system-stack));
   --doc-code-font: var(--doc-code-font-user, var(--ui-font-mono));
   --doc-fs: var(--doc-fs-user, var(--doc-fs-default));

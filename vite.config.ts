@@ -213,8 +213,7 @@ export default defineConfig(({ command, mode }) => ({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      // 便签小窗是单独的一页（`electron/quick-note.ts`）
-      input: ['index.html', 'note.html'],
+      input: ['index.html'],
       output: {
         /**
          * 图标 path 数据（纯数据、约 1M 源文本）拆成独立 chunk：

@@ -40,10 +40,29 @@ try {
     await page.keyboard.press(key)
     await page.waitForTimeout(250)
   }
+  /**
+   * CDP 的 keyboard.type 偶发单次 >1s 的派发延迟，会被 1200ms 合并窗口当成用户停顿，
+   * 把同一段连续输入误拆成两步撤销。逐字走同步编辑命令：仍触发同一 input/撤销路径，
+   * 但派发间隔由探针自己掌握。
+   */
+  const type = async (chars) => {
+    for (const ch of chars) {
+      const ok = await page.evaluate((c) => document.execCommand('insertText', false, c), ch)
+      if (!ok) throw new Error(`insertText failed: ${ch}`)
+      await page.waitForTimeout(40)
+    }
+  }
+  const erase = async (count) => {
+    for (let i = 0; i < count; i++) {
+      const ok = await page.evaluate(() => document.execCommand('delete'))
+      if (!ok) throw new Error('execCommand delete failed')
+      await page.waitForTimeout(40)
+    }
+  }
 
-  await page.keyboard.type('hello world', { delay: 40 })
+  await type('hello world')
   await page.waitForTimeout(1500)
-  await page.keyboard.type(' again', { delay: 40 })
+  await type(' again')
   await page.waitForTimeout(300)
   check(await text(), 'hello world again', '前置')
   await press('ControlOrMeta+z')
@@ -56,7 +75,7 @@ try {
   check(await text(), 'hello world again', '再重做应回到停手那一刻')
 
   // 连删同理；删与打不并在一起
-  for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace')
+  await erase(6)
   await page.waitForTimeout(300)
   check(await text(), 'hello world', '连删六下')
   await press('ControlOrMeta+z')

@@ -434,6 +434,14 @@ export interface Prefs {
   bossKey: string
   /** 便签小窗的全局呼出键（设备态，与老板键同一套键形与校验）；空串＝不用。系统级快捷键会占掉别的软件的键，所以默认不占 */
   quickNoteKey: string
+  /** 快捷录入落点（库态）：`journal` 或目标块 id */
+  quickNoteTarget: string
+  /** 快捷录入打开方式（库态）：`new` 每次新建一块／`append` 在上一次内容上补充 */
+  quickNoteMode: 'new' | 'append'
+  /** 最近用过的目标块（库态，最多 6 个） */
+  quickNoteRecent: string[]
+  /** 每个目标上一次写入的块 id（库态，按目标键；有界） */
+  quickNoteLast: Record<string, string>
   /** 看 B 站视频时显示弹幕（设备态） */
   videoDanmaku: boolean
   /** 页签条的摆法：顶部横排／左侧竖排（设备态） */
@@ -652,6 +660,10 @@ export const DEFAULT_PREFS: Prefs = {
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
   quickNoteKey: '',
+  quickNoteTarget: 'journal',
+  quickNoteMode: 'new',
+  quickNoteRecent: [],
+  quickNoteLast: {},
   videoDanmaku: true,
   tabBar: { ...DEFAULT_TAB_BAR },
   motion: 'low',
@@ -1096,6 +1108,35 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 老板键：缺字段/坏键回默认，不让非法加速键进偏好
     bossKey: normalizeBossKey(p.bossKey),
     quickNoteKey: normalizeBossKey(p.quickNoteKey, ''),
+    quickNoteTarget: (() => {
+      const raw = p.quickNoteTarget
+      return typeof raw === 'string' && raw !== '' && raw.length <= 128 && !/\s/.test(raw) ? raw : 'journal'
+    })(),
+    quickNoteMode: p.quickNoteMode === 'append' ? 'append' : 'new',
+    quickNoteRecent: (() => {
+      if (!Array.isArray(p.quickNoteRecent)) return []
+      const out: string[] = []
+      for (const raw of p.quickNoteRecent) {
+        if (typeof raw !== 'string' || raw === '' || raw === 'journal' || raw.length > 128 || /\s/.test(raw)) continue
+        if (out.includes(raw)) continue
+        out.push(raw)
+        if (out.length >= 6) break
+      }
+      return out
+    })(),
+    quickNoteLast: (() => {
+      const raw = p.quickNoteLast
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      const out: Record<string, string> = {}
+      let n = 0
+      for (const [key, value] of Object.entries(raw)) {
+        if (key === '' || key.length > 128 || /\s/.test(key)) continue
+        if (typeof value !== 'string' || value === '' || value.length > 128 || /\s/.test(value)) continue
+        out[key] = value
+        if (++n >= 64) break
+      }
+      return out
+    })(),
     videoDanmaku: p.videoDanmaku !== false,
     aiMenuRecipes: (() => {
       const raw = p.aiMenuRecipes

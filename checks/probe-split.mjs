@@ -379,6 +379,11 @@ later('副面板的路径住抬头', async (h) => {
   await h.settle()
   s = await state()
   check(s.labels === '甲页', `路径应跟着光标：${JSON.stringify(s)}`)
+  // 窄窗：左槽展开时副面板可能只剩约 240px，路径仍须完整可见并贴正文栏
+  await h.page.setViewportSize({ width: 900, height: 820 })
+  await h.settle()
+  s = await state()
+  check(s.labels === '甲页' && s.left !== null && s.left < 12, `窄窗路径左缘应与正文栏对齐：${JSON.stringify(s)}`)
 })
 later('抬头那排按钮跟着聚焦走', async (h) => {
   await h.make(['甲页', '乙页'])
