@@ -35,10 +35,6 @@ export class DragSlot {
     document.body.appendChild(this.layer)
   }
 
-  get attached(): boolean {
-    return this.layer.isConnected
-  }
-
   aim(spot: SlotSpot): void {
     // 刚淡入（或正淡着）时直接落在新位置：从老远滑过来会像另有一行在动
     if (!this.now || this.slot.dataset.on === undefined) {

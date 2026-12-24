@@ -91,7 +91,7 @@ export class DragRoom {
       height += h
     }
     if (first < 0 || height <= 0 || height > window.innerHeight * MAX_SLOT) return null
-    return new DragRoom(ed, source, lifted, first, height, from)
+    return new DragRoom(ed, source, lifted, first, height, from, ids.length === 1)
   }
 
   private constructor(
@@ -102,6 +102,7 @@ export class DragRoom {
     private readonly home: number,
     private readonly height: number,
     private readonly from: { x: number; y: number },
+    alone: boolean,
   ) {
     this.homeDepth = ed.rows()[home]!.depth
     this.scrollFrom = scrollParentOf(ed.container)?.scrollTop ?? 0
@@ -124,10 +125,13 @@ export class DragRoom {
     this.watch.observe(ed.container, { childList: true, subtree: true })
     this.measure()
     const head = this.items.find((i) => i.source)
-    this.probe = head ? head.top + Math.min(height, PROBE_MAX) / 2 - from.y : 0
+    // 只对捏着抓手拎一行的拖法：从一片选区里起拖时，手在哪就是要放在哪
+    const held = head !== undefined && alone && from.y >= head.top && from.y < head.top + height
+    this.probe = held ? head.top + Math.min(height, PROBE_MAX) / 2 - from.y : 0
     // 起拖这一拍不能改被拖行的样式：浏览器会当场取消系统拖拽
     requestAnimationFrame(() => {
-      if (!this.slot.attached || this.ed.container.dataset.dragRoom !== undefined) return
+      // 同一拍里就松手的，等轮到这里早已收场
+      if (this.done || this.ed.container.dataset.dragRoom !== undefined) return
       this.ed.container.dataset.dragRoom = 'lift'
       this.lift()
       this.paintSlot(true)
@@ -265,6 +269,7 @@ export class DragRoom {
     window.clearTimeout(this.releaseTimer)
     document.removeEventListener('scroll', this.onScroll, true)
     this.watch.disconnect()
+    this.done = true
     this.fresh = false
     this.measure()
     const drawn = new Map<string, { x: number; y: number }>()
@@ -428,6 +433,7 @@ export class DragRoom {
   }
 
   private showing = false
+  private done = false
 
   private paintSlot(on: boolean): void {
     this.showing = on
