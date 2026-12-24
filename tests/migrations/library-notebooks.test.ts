@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  buildLibraryTree, codeTextOf, blockTypeOf, isLibraryDoc, isLibraryFolder, libraryTitleOf, listsOf, mkBlock, mkPageBlock, styleOf, type Block, type DocTreeEntry,
+  buildLibraryTree, codeTextOf, blockTypeOf, isLibraryDoc, libraryTitleOf, listsOf, mkBlock, mkPageBlock, styleOf, type Block, type DocTreeEntry,
 } from '../../src/core/index.ts'
 import { isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyHeadings, planLegacyLibrary } from '../../src/core/migrations/library-notebooks.ts'
 
@@ -26,20 +26,19 @@ function old() {
   return { nb, map, pyro, plain, outline, blocks }
 }
 
-test('笔记本变文件夹、文档变文档；有下级的文档装进同名文件夹；别的大纲目录不动', () => {
+test('笔记本与文档都变文档，原来的层级不变；放了几处的照样几处；别的大纲目录不动', () => {
   const { nb, map, pyro, plain, outline, blocks } = old()
   assert.ok(isLegacyNotebook(nb) && !isLegacyNotebook(plain))
-  const plan = planLegacyLibrary({ notebooks: [nb], outline, library: [], get: (id) => blocks.get(id), titleOf: () => '学习地图' })
-  assert.deepEqual([plan.folders, plan.docs, plan.outline.map((e) => e.ref)], [[nb.id], [map.id, pyro.id], [plain.id]])
-  for (const f of plan.extraFolders) blocks.set(f.id, f)
-  legacyPageInto(nb, 'folder', 'Houdini')
-  legacyPageInto(map, 'doc', '学习地图')
-  legacyPageInto(pyro, 'doc', 'Pyro')
-  assert.ok(isLibraryFolder(nb) && isLibraryDoc(map) && libraryTitleOf(pyro) === 'Pyro')
+  const twice: DocTreeEntry[] = [...outline, { id: 'e', ref: pyro.id, parent: 'a', ord: 'a1' }]
+  const plan = planLegacyLibrary({ notebooks: [nb], outline: twice, library: [], get: (id) => blocks.get(id) })
+  assert.deepEqual([plan.docs, plan.outline.map((e) => e.ref)], [[nb.id, map.id, pyro.id], [plain.id]])
+  legacyPageInto(nb, 'Houdini')
+  legacyPageInto(map, '学习地图')
+  legacyPageInto(pyro, 'Pyro')
+  assert.ok([nb, map, pyro].every(isLibraryDoc) && libraryTitleOf(pyro) === 'Pyro')
   assert.deepEqual([listsOf(map), map.props?._aliases, nb.props?.lfNotebook, nb.props?._icon], [['doc'], undefined, undefined, undefined])
-  const tree = buildLibraryTree(plan.library, (id) => blocks.get(id))
-  const inner = tree.roots[0]!.kids[0]!
-  assert.deepEqual([tree.roots.map((n) => n.ref), inner.ref, inner.kids.map((n) => n.ref)], [[nb.id], plan.extraFolders[0]!.id, [map.id, pyro.id]])
+  const root = buildLibraryTree(plan.library, (id) => blocks.get(id)).roots[0]!
+  assert.deepEqual([root.ref, root.kids.map((n) => n.ref), root.kids[0]!.kids.map((n) => n.ref)], [nb.id, [map.id, pyro.id], [pyro.id]])
 })
 
 test('旧笔记本下的标签不搬成文档；页兼标签时只换 page 露面', () => {
@@ -56,11 +55,11 @@ test('旧笔记本下的标签不搬成文档；页兼标签时只换 page 露�
     { id: 'b', ref: doc.id, parent: 'a', ord: 'a0' },
     { id: 'c', ref: tag.id, parent: 'a', ord: 'a1' },
   ]
-  const plan = planLegacyLibrary({ notebooks: [nb], outline, library: [], get: (id) => blocks.get(id), titleOf: () => '文档' })
-  assert.deepEqual([plan.folders, plan.docs], [[nb.id], [doc.id]])
+  const plan = planLegacyLibrary({ notebooks: [nb], outline, library: [], get: (id) => blocks.get(id) })
+  assert.deepEqual(plan.docs, [nb.id, doc.id])
   assert.deepEqual(plan.outline.map((e) => e.ref), [tag.id])
   assert.equal(plan.library.some((e) => e.ref === tag.id), false)
-  legacyPageInto(both, 'doc', '双身份')
+  legacyPageInto(both, '双身份')
   assert.deepEqual(listsOf(both), ['tag', 'doc'])
 })
 

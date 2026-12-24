@@ -25,9 +25,9 @@ import { isSafeAssetRelPath } from '../infra/safe-path.ts'
  * 「这一行有没有身份」用 `hasIdentity`（名字 ∪ 列表 ∪ 由数据派生的身份），
  * 别拿「列表非空」当判据 —— 日记／定义／查询块的列表集合是空的。
  */
-export const BLOCK_LISTS = ['page', 'tag', 'doc', 'folder'] as const
+export const BLOCK_LISTS = ['page', 'tag', 'doc'] as const
 /**
- * `page`／`tag` 是大纲世界的露面；`doc`／`folder` 是**资料库**的露面（`core/library`）。
+ * `page`／`tag` 是大纲世界的露面；`doc` 是**资料库**的露面（`core/library`），下面装没装东西都是它。
  * 两边互不包含：资料库的文档不戴 `page`，所以大纲的页清单、候选、目录天生看不见它。
  */
 export type BlockList = (typeof BLOCK_LISTS)[number]

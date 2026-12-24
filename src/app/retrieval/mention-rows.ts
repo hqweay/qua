@@ -30,7 +30,7 @@ import {
   walkForest,
   type Block,
 } from '../../core/index.ts'
-import { isLibraryDoc, isLibraryFolder, libraryTitleOf } from '../../core/library/library.ts'
+import { isLibraryDoc, isLibraryRoot, libraryTitleOf } from '../../core/library/library.ts'
 import { t } from '../../core/infra/msg.ts'
 import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
 import { identityFacetOf, type IdentityFacet } from '../../core/search/identity-name.ts'
@@ -75,7 +75,7 @@ function idOfPick(row: Row): string {
 function mentionTargetOf(b: Block): 'page' | 'tag' | 'block' | null {
   const facet = identityFacetOf(b)
   if (facet === 'page') return 'page'
-  if (isJournal(b) || isLibraryFolder(b)) return null
+  if (isJournal(b) || isLibraryRoot(b)) return null
   if (facet === 'tag') return 'tag'
   return 'block'
 }

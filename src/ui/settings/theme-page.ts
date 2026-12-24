@@ -28,7 +28,7 @@ import type { ThemeApi, ThemeItem, ThemeSnapshot } from '../../core/theme/api.ts
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { COMMON_FONT_FAMILIES } from '../../core/infra/font-family.ts'
-import type { UiFontSizePref } from '../../core/storage/prefs.ts'
+import type { LibraryDocPrefs, UiFontSizePref } from '../../core/storage/prefs.ts'
 import { settingGroup, settingRow } from './setting-row.ts'
 import '../../styles/settings-theme.css'
 
@@ -43,7 +43,10 @@ export interface AppearanceState {
   docLineHeight: number
   docParaGap: number
   docShowInfo: boolean
+  libraryDoc: LibraryDocPrefs
 }
+
+type TypeState = Pick<LibraryDocPrefs, 'fontSize' | 'lineHeight' | 'paraGap'>
 
 export interface ThemePageDeps {
   api: ThemeApi
@@ -159,7 +162,7 @@ export class ThemePage {
     this.sig = JSON.stringify(snap)
     const body = this.root.closest<HTMLElement>('.settings-body')
     const keep = body?.scrollTop
-    this.root.replaceChildren(this.appearanceCard(snap), this.interfaceCard(), this.documentCard(), this.library(snap))
+    this.root.replaceChildren(this.appearanceCard(snap), this.interfaceCard(), this.documentCard(), this.libraryDocCard(), this.library(snap))
     if (body && keep !== undefined) body.scrollTop = keep
   }
 
@@ -385,6 +388,81 @@ export class ThemePage {
     return settingGroup({ title: 'ui.settings.appearanceUiGroup', name: 'interface-appearance' }, [uiFont, uiSizeRow])
   }
 
+  /** 字号／行高／段间距三行：「文档」与「资料库」两组同一份 */
+  private typeRows(kind: 'doc' | 'lib', now: TypeState, patch: (v: Partial<TypeState>) => void): HTMLElement[] {
+    const attr = kind === 'doc' ? 'settingsDoc' : 'settingsLib'
+    const sizePresets: readonly { value: number; label: MsgId }[] = [
+      { value: 13, label: 'ui.settings.fontSizeSmall' },
+      { value: 14.5, label: 'ui.settings.fontSizeDefault' },
+      { value: 16, label: 'ui.settings.fontSizeLarge' },
+      { value: 18, label: 'ui.settings.fontSizeXLarge' },
+    ]
+    const sizeVal = sizePresets.find((p) => Math.abs(p.value - now.fontSize) < 0.001)?.value
+    const sizeCtl = el('div', 'theme-ctl')
+    sizeCtl.append(
+      this.seg(
+        `${attr}FontSize`,
+        sizePresets.map((p) => ({ value: String(p.value), label: p.label })),
+        sizeVal !== undefined ? String(sizeVal) : null,
+        (v) => patch({ fontSize: Number(v) }),
+      ),
+      this.numInput(`${kind}-font-size`, now.fontSize, 12, 20, 0.5, t('ui.settings.docFontSize'), (v) => patch({ fontSize: v })),
+    )
+    const sizeRow = settingRow({
+      title: 'ui.settings.docFontSize',
+      desc: 'ui.settings.docFontSizeHint',
+      control: sizeCtl,
+      settings: `${kind}-font-size`,
+    })
+
+    const lhPresets: readonly { value: number; label: MsgId }[] = [
+      { value: 1.6, label: 'ui.settings.sizeCompact' },
+      { value: 1.85, label: 'ui.settings.fontSizeDefault' },
+      { value: 2.1, label: 'ui.settings.sizeRelaxed' },
+    ]
+    const lhVal = lhPresets.find((p) => Math.abs(p.value - now.lineHeight) < 0.001)?.value
+    const lhCtl = el('div', 'theme-ctl')
+    lhCtl.append(
+      this.seg(
+        `${attr}LineHeight`,
+        lhPresets.map((p) => ({ value: String(p.value), label: p.label })),
+        lhVal !== undefined ? String(lhVal) : null,
+        (v) => patch({ lineHeight: Number(v) }),
+      ),
+      this.numInput(`${kind}-line-height`, now.lineHeight, 1.4, 2.4, 0.05, t('ui.settings.docLineHeight'), (v) => patch({ lineHeight: v })),
+    )
+    const lhRow = settingRow({
+      title: 'ui.settings.docLineHeight',
+      desc: 'ui.settings.docLineHeightHint',
+      control: lhCtl,
+      settings: `${kind}-line-height`,
+    })
+
+    const gapPresets: readonly { value: number; label: MsgId }[] = [
+      { value: 0, label: 'ui.settings.sizeCompact' },
+      { value: 6, label: 'ui.settings.fontSizeDefault' },
+      { value: 12, label: 'ui.settings.sizeRelaxed' },
+    ]
+    const gapVal = gapPresets.find((p) => Math.abs(p.value - now.paraGap) < 0.001)?.value
+    const gapCtl = el('div', 'theme-ctl')
+    gapCtl.append(
+      this.seg(
+        `${attr}ParaGap`,
+        gapPresets.map((p) => ({ value: String(p.value), label: p.label })),
+        gapVal !== undefined ? String(gapVal) : null,
+        (v) => patch({ paraGap: Number(v) }),
+      ),
+      this.numInput(`${kind}-para-gap`, now.paraGap, 0, 24, 2, t('ui.settings.docParaGap'), (v) => patch({ paraGap: v })),
+    )
+    const gapRow = settingRow({
+      title: 'ui.settings.docParaGap',
+      desc: 'ui.settings.docParaGapHint',
+      control: gapCtl,
+      settings: `${kind}-para-gap`,
+    })
+    return [sizeRow, lhRow, gapRow]
+  }
+
   private documentCard(): HTMLElement {
     const a = this.deps.appearance()
     const patch = (p: Partial<AppearanceState>): void => {
@@ -416,75 +494,13 @@ export class ThemePage {
       (v) => this.deps.patchAppearance({ docFallbackFont: v }),
     )
 
-    const sizePresets: readonly { value: number; label: MsgId }[] = [
-      { value: 13, label: 'ui.settings.fontSizeSmall' },
-      { value: 14.5, label: 'ui.settings.fontSizeDefault' },
-      { value: 16, label: 'ui.settings.fontSizeLarge' },
-      { value: 18, label: 'ui.settings.fontSizeXLarge' },
-    ]
-    const sizeVal = sizePresets.find((p) => Math.abs(p.value - a.docFontSize) < 0.001)?.value
-    const sizeCtl = el('div', 'theme-ctl')
-    sizeCtl.append(
-      this.seg(
-        'settingsDocFontSize',
-        sizePresets.map((p) => ({ value: String(p.value), label: p.label })),
-        sizeVal !== undefined ? String(sizeVal) : null,
-        (v) => patch({ docFontSize: Number(v) }),
-      ),
-      this.numInput('doc-font-size', a.docFontSize, 12, 20, 0.5, t('ui.settings.docFontSize'), (v) => patch({ docFontSize: v })),
+    const rows = this.typeRows('doc', { fontSize: a.docFontSize, lineHeight: a.docLineHeight, paraGap: a.docParaGap }, (v) =>
+      patch({
+        ...(v.fontSize !== undefined ? { docFontSize: v.fontSize } : {}),
+        ...(v.lineHeight !== undefined ? { docLineHeight: v.lineHeight } : {}),
+        ...(v.paraGap !== undefined ? { docParaGap: v.paraGap } : {}),
+      }),
     )
-    const sizeRow = settingRow({
-      title: 'ui.settings.docFontSize',
-      desc: 'ui.settings.docFontSizeHint',
-      control: sizeCtl,
-      settings: 'doc-font-size',
-    })
-
-    const lhPresets: readonly { value: number; label: MsgId }[] = [
-      { value: 1.6, label: 'ui.settings.sizeCompact' },
-      { value: 1.85, label: 'ui.settings.fontSizeDefault' },
-      { value: 2.1, label: 'ui.settings.sizeRelaxed' },
-    ]
-    const lhVal = lhPresets.find((p) => Math.abs(p.value - a.docLineHeight) < 0.001)?.value
-    const lhCtl = el('div', 'theme-ctl')
-    lhCtl.append(
-      this.seg(
-        'settingsDocLineHeight',
-        lhPresets.map((p) => ({ value: String(p.value), label: p.label })),
-        lhVal !== undefined ? String(lhVal) : null,
-        (v) => patch({ docLineHeight: Number(v) }),
-      ),
-      this.numInput('doc-line-height', a.docLineHeight, 1.4, 2.4, 0.05, t('ui.settings.docLineHeight'), (v) => patch({ docLineHeight: v })),
-    )
-    const lhRow = settingRow({
-      title: 'ui.settings.docLineHeight',
-      desc: 'ui.settings.docLineHeightHint',
-      control: lhCtl,
-      settings: 'doc-line-height',
-    })
-
-    const gapPresets: readonly { value: number; label: MsgId }[] = [
-      { value: 0, label: 'ui.settings.sizeCompact' },
-      { value: 6, label: 'ui.settings.fontSizeDefault' },
-      { value: 12, label: 'ui.settings.sizeRelaxed' },
-    ]
-    const gapVal = gapPresets.find((p) => Math.abs(p.value - a.docParaGap) < 0.001)?.value
-    const gapCtl = el('div', 'theme-ctl')
-    gapCtl.append(
-      this.seg(
-        'settingsDocParaGap',
-        gapPresets.map((p) => ({ value: String(p.value), label: p.label })),
-        gapVal !== undefined ? String(gapVal) : null,
-        (v) => patch({ docParaGap: Number(v) }),
-      ),
-      this.numInput('doc-para-gap', a.docParaGap, 0, 24, 2, t('ui.settings.docParaGap'), (v) => patch({ docParaGap: v })),
-    )
-    const gapRow = settingRow({
-      title: 'ui.settings.docParaGap',
-      desc: 'ui.settings.docParaGapHint',
-      control: gapCtl,
-      settings: 'doc-para-gap',
-    })
 
     const label = el('label', 'settings-toggle')
     const box = el('input')
@@ -505,10 +521,47 @@ export class ThemePage {
       docFont,
       codeFont,
       fallbackFont,
-      sizeRow,
-      lhRow,
-      gapRow,
+      ...rows,
       infoRow,
+    ])
+  }
+
+  private libraryDocCard(): HTMLElement {
+    const now = this.deps.appearance().libraryDoc
+    const patch = (p: Partial<LibraryDocPrefs>): void => {
+      this.deps.patchAppearance({ libraryDoc: { ...this.deps.appearance().libraryDoc, ...p } })
+      this.render()
+    }
+    const label = el('label', 'settings-toggle')
+    const box = el('input')
+    box.type = 'checkbox'
+    box.checked = now.own
+    box.dataset.settingsLibOwn = ''
+    box.setAttribute('aria-label', t('ui.settings.libOwn'))
+    box.addEventListener('change', () => patch({ own: box.checked }))
+    label.append(box)
+    return settingGroup({ title: 'ui.settings.appearanceLibGroup', name: 'library-appearance' }, [
+      settingRow({
+        title: 'ui.settings.libCards',
+        desc: 'ui.settings.libCardsHint',
+        control: this.seg(
+          'settingsLibCards',
+          [
+            { value: 'below', label: 'ui.settings.libCardsBelow' },
+            { value: 'above', label: 'ui.settings.libCardsAbove' },
+          ],
+          now.cards,
+          (cards) => patch({ cards }),
+        ),
+        settings: 'lib-cards',
+      }),
+      settingRow({ title: 'ui.settings.libOwn', desc: 'ui.settings.libOwnHint', control: label, settings: 'lib-own' }),
+      ...(now.own
+        ? [
+            this.fontRow('ui.settings.docFont', 'ui.settings.libFontHint', 'lib-font', now.fontFamily, 'ui.settings.docFontFollowUi', (v) => patch({ fontFamily: v })),
+            ...this.typeRows('lib', now, patch),
+          ]
+        : []),
     ])
   }
 

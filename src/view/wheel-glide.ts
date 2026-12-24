@@ -5,6 +5,8 @@
  * 连着滚时速度是连续的（弹簧，不是每格重播一段缓动）。整个应用所有滚动区走同一处。
  * 触控板与高精度滚轮送来的是连续小步，本来就顺，再加一层只会变迟钝，原样放行。
  */
+import { FrameClock } from '../core/infra/spring.ts'
+
 /** 越大越跟手：50 ⇒ 36ms 过半，约 140ms 到位 */
 const OMEGA = 50
 /** Windows 一格滚轮的刻度；不是它的整数倍就不是一格一格的滚轮 */
@@ -31,7 +33,7 @@ export function isNotch(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 
 let el: HTMLElement | null = null
 let left = 0
 let v = 0
-let last = 0
+const clock = new FrameClock()
 let raf = 0
 /** 滚动位只存到物理像素，零头攒着下一帧用，慢慢滑的那一段才不会停住 */
 let carry = 0
@@ -45,8 +47,7 @@ function stop(): void {
 
 function frame(now: number): void {
   if (!el?.isConnected) return stop()
-  const next = glideStep(left, v, Math.min(64, Math.max(0, now - last)))
-  last = now
+  const next = glideStep(left, v, clock.tick(now) * 1000)
   const done = Math.abs(next.left) < 0.4 && Math.abs(next.v) < 0.02
   const move = left - (done ? 0 : next.left) + carry
   left = done ? 0 : next.left
@@ -66,7 +67,7 @@ export function glideBy(target: HTMLElement, dy: number): void {
   el = target
   left += dy
   if (raf !== 0) return
-  last = performance.now()
+  clock.start()
   raf = requestAnimationFrame(frame)
 }
 

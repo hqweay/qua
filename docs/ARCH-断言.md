@@ -535,6 +535,20 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：拖文件的处理器（开头就是 `if (!filesOnly(e)) return`）：写进指针底下那一行，不开缝。
 - **反证两向**（已跑）：`at.to.dropDrag` 改回 `br.dropDrag` ⇒ 报 `editor-events.ts`；删掉镜像的 `embedOwner` ⇒ 报 `embed-body.ts`；还原即绿。
 
+### `[59]` 逐帧动画按真实时间走
+
+- **查**：① `Math.min(数字, …dt／now - last…)` 这种把长帧截短的写法；② `core/infra/spring.ts` 之外直接调 `stepSpring`；③ 用了弹簧步进又有 `requestAnimationFrame` 的文件必须 `new FrameClock()`。
+- **为什么**：每帧最多算 32ms 时，动画是按帧数走的。电脑一忙，松手后本该 0.4 秒的落定拖到 3 秒多，行还在滑，看着像没收拾干净。
+- **白名单**：`spring.ts`（唯一定义处）；`library-proto/motion.ts` 的 `springReachMs`（只量到位时间，不画）。
+- **反证两向**（已跑）：`offsets.ts` 写回截短 ⇒ 报该行；换成 `clock.tick(now)` ⇒ 绿。
+
+### `[60]` 资料库的位置表只走 `core/library` 的改法
+
+- **查**：碰资料库位置表的文件里不许出现大纲目录的改法（`addDocTreeEntry`／`moveDocTreeEntry`／`removeDocTreeEntry`／`docTreeRefusal`／`setDocTreeRule`／`pinDocTreeEntry`）。
+- **为什么**：两张表的记录同形，`parent` 的意思却不同：大纲指上级那一行，资料库指上级那一篇。混用时类型通得过、也不报错，只是克隆的那一处下面少了东西。
+- **白名单**：无。
+- **反证两向**（已跑）：`wiring/library.ts` 引回 `moveDocTreeEntry` ⇒ 报该行；还原即绿。
+
 ---
 
 ## 7. 维护姿势

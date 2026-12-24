@@ -213,8 +213,9 @@ import {
  * v57 → v58：**历史 `flavor:'#'` 显式合并**（标签类/普通目标 → `tag`，实例目标 → `obj`）。
  *            v55–v57 由 `migrateWorkspace` 一次到位；正式版随迁移步一并删掉旧风味兼容。
  * v58 → v59：**露面值域加 `doc`／`folder`**（资料库的文档与文件夹）；无损抬版，内容零改写。
+ * v59 → v60：**资料库只剩文档一种**：`folder` 并进 `doc`，位置表的上级改指文档；由 `migrateWorkspace` 搬。
  */
-export const WORKSPACE_VERSION = 59
+export const WORKSPACE_VERSION = 60
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {

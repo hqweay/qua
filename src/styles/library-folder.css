@@ -1,14 +1,23 @@
-/* 资料库文件夹页：只用 --ui-* token；开合与下沉由卡自己的 --libf-* 变量驱动。 */
+/* 资料库的卡片：只用 --ui-* token；文件夹的姿态每帧由 folder-pose.ts 算好写进来。
+   卡里的长度一律跟着卡宽走（cqw），窄列里也是同一张卡。 */
 
 .libf {
+  container: libf / inline-size;
   position: relative;
   box-sizing: border-box;
   height: 100%;
   overflow: hidden auto;
-  padding: var(--ui-gap-4) var(--ui-gap-6) var(--ui-gap-7);
-  background: var(--ui-lib-paper);
+  padding: var(--ui-gap-5) var(--ui-gap-6) var(--ui-gap-7);
   color: var(--ui-lib-fg);
   font-size: var(--ui-fs-sm);
+}
+/* 住在文档里：不自己滚，左沿与正文对齐 */
+.libf[data-embedded] {
+  height: auto;
+  overflow: visible;
+  margin-block: var(--ui-gap-6) var(--ui-gap-5);
+  padding: 0;
+  user-select: none;
 }
 .libf *,
 .libf *::before,
@@ -28,6 +37,24 @@
   width: 0;
   height: 0;
 }
+.libf-fill-back-0 {
+  stop-color: var(--ui-lib-folder-back-a);
+}
+.libf-fill-back-1 {
+  stop-color: var(--ui-lib-folder-back-b);
+}
+.libf-fill-glass-0 {
+  stop-color: var(--ui-lib-glass-a);
+}
+.libf-fill-glass-1 {
+  stop-color: var(--ui-lib-glass-b);
+}
+.libf-fill-tint-0 {
+  stop-color: var(--ui-lib-glass-tint-a);
+}
+.libf-fill-tint-1 {
+  stop-color: var(--ui-lib-glass-tint-b);
+}
 .libf-ic {
   display: inline-flex;
   flex: none;
@@ -39,35 +66,29 @@
   display: flex;
   align-items: center;
   gap: var(--ui-gap-3);
+  height: 32px;
   margin-bottom: var(--ui-gap-5);
 }
-.libf-crumbs {
+.libf-heading {
   flex: 1;
   min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  overflow: hidden;
-  white-space: nowrap;
+  font-size: var(--ui-fs-md);
+}
+[data-embedded] > .libf-head {
+  height: 28px;
+  margin-bottom: var(--ui-gap-4);
+}
+[data-embedded] > .libf-head > .libf-heading {
   color: var(--ui-lib-muted-fg);
+  font-size: var(--ui-fs-sm);
 }
-.libf-crumb {
-  min-width: 2em;
-  max-width: 14em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: var(--ui-gap-1) var(--ui-gap-2);
-  border: 0;
-  border-radius: var(--ui-radius-lib-row);
-  background: none;
-  cursor: pointer;
+/* 住在文档里时工具平时藏起，不和正文抢 */
+[data-embedded] > .libf-head > .libf-tools {
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
 }
-.libf .libf-crumb {
-  color: var(--ui-lib-muted-fg);
-}
-.libf .libf-crumb[aria-current] {
-  color: var(--ui-lib-fg);
-  font-weight: 600;
+[data-embedded]:is(:hover, :focus-within) > .libf-head > .libf-tools {
+  opacity: 1;
 }
 .libf-tools {
   display: flex;
@@ -78,6 +99,7 @@
 .libf-more {
   display: inline-grid;
   place-items: center;
+  flex: none;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -89,7 +111,6 @@
 .libf .libf-btn {
   color: var(--ui-lib-muted-fg);
 }
-.libf-crumb:hover,
 .libf-btn:hover,
 .libf-btn[aria-pressed='true'] {
   background: var(--ui-lib-hover);
@@ -107,9 +128,19 @@
 .libf-grid {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: var(--ui-gap-6) var(--ui-gap-5);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr));
+  gap: var(--ui-gap-6);
   align-content: start;
+}
+/* 放得下四列以上：一张卡 240 宽，正文读得清 */
+@container libf (min-width: 1032px) {
+  .libf:not([data-embedded]) > .libf-grid:not([data-mode='list']) {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  }
+}
+[data-embedded] > .libf-grid:not([data-mode='list']) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: var(--ui-gap-6) var(--ui-gap-5);
 }
 .libf-item {
   position: relative;
@@ -118,6 +149,11 @@
   cursor: pointer;
   touch-action: none;
   user-select: none;
+  transform-origin: 0 0;
+}
+.libf-item:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 4px;
 }
 /* 拖动时指针被整个面捕获，光标只看它自己 */
 .libf-dragging {
@@ -126,147 +162,186 @@
 .libf-face {
   container-type: inline-size;
   position: relative;
-  aspect-ratio: 200 / 232;
+  aspect-ratio: 5 / 6;
 }
 .libf-title {
-  display: block;
-  font-weight: 600;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-weight: 700;
+  line-height: 1.4;
 }
 .libf-excerpt {
-  margin: var(--ui-gap-2) 0 0;
+  margin: 0;
   overflow: hidden;
   white-space: pre-line;
   color: var(--ui-lib-muted-fg);
-  line-height: 1.55;
+  line-height: 1.6;
 }
-.libf-paper {
-  display: flex;
-  flex-direction: column;
-  /* 自己就是容器，cqw 会去量外层：内边距用百分比（同样按卡宽算） */
-  padding: 10% 9%;
-  overflow: hidden;
-  border-radius: var(--ui-radius-lib-card);
-  background: light-dark(var(--ui-lib-paper), var(--ui-lib-paper-back));
-  box-shadow: var(--ui-lib-shadow-paper);
-}
-.libf-paper > .libf-title {
-  flex: none;
-  font-size: max(var(--ui-fs-sm), 7cqw);
-}
-.libf-paper > .libf-excerpt {
-  flex: 1;
-  min-height: 0;
-  font-size: max(var(--ui-fs-2xs), 5.6cqw);
-  mask-image: linear-gradient(var(--ui-lib-fg) 75%, transparent);
-}
-.libf-item:hover > .libf-paper {
-  box-shadow: var(--ui-lib-shadow-pop);
+.libf-excerpt[data-blank] {
+  color: var(--ui-text-tertiary);
 }
 
-/* 文件夹：背板 → 三张纸 → 毛玻璃前板 → 名字 */
-.libf-folder {
-  /* 弹簧每帧写的值，只在这一张卡上；静息全是 0 */
-  --libf-open: 0;
-  --libf-p0: 0;
-  --libf-p1: 0;
-  --libf-p2: 0;
-  --libf-dip: 0;
-  perspective: 600px;
-  transform: translateY(calc(var(--libf-dip, 0) * 1px));
+/* 文档：一张摊开的纸 */
+.libf-paper {
+  border-radius: var(--ui-radius-lib-card);
+  background: light-dark(var(--ui-lib-paper), var(--ui-lib-paper-back));
+  box-shadow: var(--ui-lib-shadow-sheet);
 }
-.libf-back {
+@supports (corner-shape: squircle) {
+  .libf-paper,
+  .libf-paper::after {
+    border-radius: var(--ui-radius-lib-squircle);
+    corner-shape: squircle;
+  }
+}
+.libf-paper::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px var(--ui-lib-ring);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+  pointer-events: none;
+}
+.libf-item:is(:hover, :focus-visible, :has(:focus-visible)) > .libf-paper::after {
+  opacity: 1;
+}
+.libf-paper > .libf-title {
+  margin: 0 9cqw 3.4cqw;
+  padding-top: 9cqw;
+  font-size: clamp(13px, 5.6cqw, 15px);
+}
+.libf-paper > .libf-excerpt {
+  height: calc(120cqw - 9cqw - clamp(13px, 5.6cqw, 15px) * 1.4 - 3.4cqw);
+  margin-inline: 9cqw;
+  font-size: clamp(11px, 4.6cqw, 12.5px);
+  mask-image: linear-gradient(var(--ui-lib-fg) 62%, transparent 94%);
+}
+
+/* 文件夹：背板 → 三张纸 → 投影 → 玻璃前板 → 名字 */
+:is(.libf-back, .libf-front) {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  fill: light-dark(var(--ui-lib-selected), var(--ui-lib-muted));
-  filter: drop-shadow(0 2px 4px var(--ui-lib-border));
+  overflow: visible;
+  pointer-events: none;
 }
-.libf-into .libf-back {
-  fill: var(--ui-lib-folder-into);
+.libf-back-fill {
+  fill: url(#libf-fill-back);
+}
+.libf-glass {
+  fill: url(#libf-fill-glass);
+}
+.libf-tint {
+  fill: url(#libf-fill-tint);
+}
+.libf-hair {
+  fill: none;
+  stroke: var(--ui-lib-glass-hair);
+  vector-effect: non-scaling-stroke;
+}
+.libf-lit {
+  fill: none;
+  stroke: var(--ui-lib-glass-lit);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.libf-shade {
+  position: absolute;
+  inset: 58% 3% 0;
+  border-radius: var(--ui-radius-lib-card);
+  box-shadow: var(--ui-lib-shadow-folder);
 }
 .libf-sheet {
   position: absolute;
-  top: 17%;
-  left: 10%;
-  width: 80%;
-  height: 68%;
-  padding: 6cqw;
+  top: 0;
+  left: 10cqw;
+  width: 80cqw;
+  height: 76.8cqw;
   overflow: hidden;
-  border-radius: var(--ui-radius-lib-row);
+  border-radius: var(--ui-radius-lib-ctl);
   background: light-dark(var(--ui-lib-paper), var(--ui-lib-selected));
   box-shadow: var(--ui-lib-shadow-paper);
-  transform-origin: 50% 90%;
 }
 .libf-sheet > .libf-title {
-  font-size: 6.6cqw;
+  margin: 6cqw 6cqw 2.4cqw;
+  font-size: 5.8cqw;
+  -webkit-line-clamp: 2;
 }
 .libf-sheet > .libf-excerpt {
-  font-size: 4.6cqw;
+  margin-inline: 6cqw;
+  font-size: 4.4cqw;
 }
-.libf-sheet[data-s='0'] {
-  transform: translateY(calc(var(--libf-p0, 0) * -13%)) rotate(calc(var(--libf-p0, 0) * -4deg));
-}
-.libf-sheet[data-s='1'] {
-  transform: translateY(calc(-3.2% + var(--libf-p1, 0) * -9%)) rotate(calc(2.4deg + var(--libf-p1, 0) * 5deg));
-}
-.libf-sheet[data-s='2'] {
-  transform: translateY(calc(-6% + var(--libf-p2, 0) * -6%)) rotate(calc(-2.8deg + var(--libf-p2, 0) * -7deg));
-}
+/* 手上的纸从左上角放大缩小，坐标才对得上 */
 .libf-incoming {
-  transform-origin: 0 0;
-}
-.libf-front {
-  position: absolute;
-  right: 0;
-  bottom: 0;
   left: 0;
-  height: 53%;
-  transform: rotateX(calc(var(--libf-open, 0) * -24deg));
-  transform-origin: 50% 100%;
-  filter: drop-shadow(0 -1px 2px var(--ui-lib-border));
-}
-.libf-glass {
-  position: absolute;
-  inset: 0;
-  clip-path: url(#libf-front-clip);
-  background: var(--ui-lib-folder-front);
-  backdrop-filter: blur(5px);
+  transform-origin: 0 0;
 }
 .libf-label {
   position: absolute;
-  right: 6%;
-  bottom: 8%;
-  left: 9%;
+  inset: auto 6cqw 6.4cqw 8cqw;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ui-gap-2);
+}
+.libf-label-text {
+  flex: 1;
   min-width: 0;
+}
+.libf-label .libf-name {
+  display: block;
+  font-size: clamp(13px, 6.6cqw, 15px);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.libf-label .libf-meta {
+  display: block;
+  color: var(--ui-lib-muted-fg);
+  font-size: clamp(11px, 5.2cqw, 12px);
+  line-height: 1.5;
+}
+.libf-label > .libf-more {
+  border: 1px solid var(--ui-lib-border);
+  border-radius: 50%;
+  background: var(--ui-lib-paper);
+  color: var(--ui-lib-muted-fg);
+}
+.libf-label > .libf-more:hover {
+  background: var(--ui-lib-hover);
+}
+/* 平时不占名字的地方 */
+.libf-item:not(:hover, :focus-visible, :has(:focus-visible)) .libf-label > .libf-more {
+  position: absolute;
+  right: 0;
+  bottom: 0;
   pointer-events: none;
 }
-.libf-label > .libf-name {
-  display: block;
-  font-size: max(var(--ui-fs-sm), 7.4cqw);
-}
-.libf-label > .libf-meta {
-  color: var(--ui-lib-muted-fg);
-  font-size: max(var(--ui-fs-2xs), 6cqw);
-}
-
-.libf-more {
+.libf-item > .libf-more {
   position: absolute;
-  top: var(--ui-gap-2);
-  right: var(--ui-gap-2);
+  top: 8px;
+  right: 8px;
+  border-radius: 50%;
   background: var(--ui-lib-paper);
   box-shadow: var(--ui-lib-shadow-sheet);
   opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
 }
-.libf-item:hover > .libf-more,
-.libf-item:focus-within > .libf-more {
+.libf-item:is(:hover, :focus-visible, :has(:focus-visible)) > .libf-more {
   opacity: 1;
 }
 .libf-dragging .libf-item > .libf-more {
   opacity: 0;
 }
+/* 拿走之后原处是一个空位，不留半透明的影子 */
 .libf-away {
-  opacity: 0.25;
+  background: var(--ui-lib-hover);
+}
+.libf-away > * {
+  visibility: hidden;
 }
 
 /* ------------------------------------------------ 列表 */
@@ -312,22 +387,63 @@
   box-shadow: none;
 }
 
-/* ------------------------------------------------ 飞纸与插入线 */
+/* ------------------------------------------------ 手上的纸与插入线 */
 .libf-fly {
   position: fixed;
   top: 0;
   left: 0;
   z-index: var(--ui-z-drag);
-  width: 112px;
-  height: 132px;
-  padding: var(--ui-gap-4);
+  width: 110px;
+  height: 123px;
   overflow: hidden;
   border-radius: var(--ui-radius-lib-ctl);
   background: light-dark(var(--ui-lib-paper), var(--ui-lib-selected));
   box-shadow: var(--ui-lib-shadow-pop);
-  font-size: var(--ui-fs-2xs);
   pointer-events: none;
   transform-origin: 0 0;
+}
+.libf-fly > .libf-title {
+  margin: 10px 10px 4px;
+  font-size: 9.5px;
+}
+.libf-fly > .libf-excerpt {
+  margin-inline: 10px;
+  font-size: 7px;
+}
+.libf-fly[data-kind='folder'] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 240px;
+  height: 40px;
+  padding-inline: 12px;
+}
+.libf-fly[data-kind='folder'] > .libf-title {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+}
+.libf-fly[data-kind='folder'] > .libf-meta {
+  color: var(--ui-lib-muted-fg);
+  font-size: var(--ui-fs-xs);
+}
+.libf-fly[data-copy]::after {
+  content: '+';
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  color: var(--ui-lib-paper);
+  font-size: var(--ui-fs-sm);
+  line-height: 1;
 }
 .libf-mark {
   position: absolute;
@@ -366,4 +482,28 @@
 }
 .libf-cta:hover {
   background: var(--ui-lib-hover);
+}
+
+/* ------------------------------------------------ 卡片在正文上面：标题行腾出一块，卡片钉在那里 */
+body[data-library-cards='above'] #editor[data-library]:has(.libf[data-embedded]) {
+  position: relative;
+}
+body[data-library-cards='above'] #editor[data-library] > .sec:has(.libf[data-embedded]) > .blk[data-doc-root='1'] {
+  anchor-name: --lib-title;
+  padding-bottom: calc(var(--lib-cards-h, 0px) + var(--ui-gap-6) + var(--ui-gap-4));
+}
+/* 定位的参照要是整个编辑区：标题行不在段尾里面 */
+body[data-library-cards='above'] #editor[data-library] > .sec > .sec-mount:has(> .libf[data-embedded]) {
+  position: static;
+}
+body[data-library-cards='above'] #editor[data-library] > .sec > .sec-mount:has(> .libf[data-embedded]) > .blk-insert {
+  display: none;
+}
+body[data-library-cards='above'] #editor[data-library] .libf[data-embedded] {
+  position: absolute;
+  position-anchor: --lib-title;
+  bottom: calc(anchor(bottom) + var(--ui-gap-6));
+  left: anchor(left);
+  right: anchor(right);
+  margin: 0;
 }

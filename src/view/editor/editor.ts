@@ -94,6 +94,7 @@ import {
   type VisibleRow,
 } from '../../core/index.ts'
 import { indexPathOf } from '../../core/infra/index-port.ts'
+import { isLibraryDoc } from '../../core/library/library.ts'
 import type { KernelUndo } from '../../core/kernel/protocol.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { resolveRef } from '../../core/relations/ref.ts'
@@ -1373,9 +1374,9 @@ export class BlockEditor {
      * `doc.roots` 重载成空 ——正文看起来被清空了，而块其实还在 store 里。
      */
     this.viewRootIds = o.doc.roots.map((b) => b.id)
+    this.store = o.store ?? new BlockStore(o.doc.roots)
     // 冷启动也是一次装载（走构造参数，不经过 `loadPage`）⇒ 聚焦位同样按形状给上
     this.syncFocusRoot()
-    this.store = o.store ?? new BlockStore(o.doc.roots)
     this.offStore =
       o.autoReload === false
         ? () => {}
@@ -1536,6 +1537,10 @@ export class BlockEditor {
     if (root && docModeOf(root) && activeView(root) === null) next = 'document'
     this._presentation = next
     this.container.dataset.presentation = next
+    // 聚焦到文中某一块时仍是资料库的文档
+    const top = this.doc.roots.length === 1 ? indexPathOf(this.store.index, this.doc.roots[0]!.id)[0] : undefined
+    if (isLibraryDoc(top)) this.container.dataset.library = '1'
+    else delete this.container.dataset.library
   }
 
   /* ------------------------------------------------------------ 快照 */

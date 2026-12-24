@@ -338,24 +338,78 @@
   padding: 0;
   overflow: hidden;
 }
+/* 抬头也是一行：和下面每一行同高、同字号，图标一列、文字一列 */
 .doctree[data-skin='longlib'] .doctree-head {
-  padding-inline: var(--ui-gap-4) var(--ui-gap-3);
+  padding: var(--ui-gap-2) var(--ui-gap-3) 1px;
+}
+.doctree[data-skin='longlib'] :is(.doctree-title, .doctree-row) {
+  gap: var(--ui-gap-lib-row);
+  padding-inline-start: calc(var(--ui-gap-lib-row) + var(--depth, 0) * 16px);
+  border-radius: var(--ui-radius-lib-row);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
 }
 .doctree[data-skin='longlib'] .doctree-title {
-  height: var(--ui-row-h);
-  padding-inline: var(--ui-gap-3);
-  border-radius: var(--ui-radius-md);
+  display: flex;
+  align-items: center;
+  height: calc(var(--ui-row-h) - 1px);
   text-align: left;
-  color: var(--ui-text);
 }
 .doctree[data-skin='longlib'] button.doctree-title:hover {
   background: var(--ui-bg-hover);
 }
 .doctree[data-skin='longlib'] .doctree-row {
-  height: calc(var(--ui-row-h) - 2px);
-  padding-inline-start: calc(var(--ui-gap-2) + var(--depth, 0) * 14px);
-  color: var(--ui-text);
-  font-weight: var(--ui-fw-normal);
+  height: calc(var(--ui-row-h) - 1px);
+}
+.doctree[data-skin='longlib'] .doctree-icon {
+  width: 18px;
+  height: 18px;
+  /* 与箭头叠在同一格：点下去要落到箭头上 */
+  pointer-events: none;
+  color: var(--ui-text-secondary);
+}
+.doctree[data-skin='longlib'] .doctree-icon svg {
+  width: 17px;
+  height: 17px;
+}
+/* 箭头不占列：平时是图标，指针移上来（或键盘停在这一行）才换成箭头 */
+.doctree[data-skin='longlib'] .doctree-twist {
+  position: absolute;
+  inset-inline-start: calc(var(--ui-gap-lib-row) + var(--depth, 0) * 16px);
+  width: 18px;
+  height: 100%;
+  opacity: 0;
+}
+.doctree[data-skin='longlib'] :is(.doctree-twist, .doctree-icon) {
+  transition: opacity var(--ui-dur-1) ease;
+}
+.doctree[data-skin='longlib'] .doctree-row[aria-expanded]:hover .doctree-twist,
+.doctree[data-skin='longlib'] .doctree-scroll:focus-visible .doctree-row[aria-expanded][data-cursor='1'] .doctree-twist {
+  opacity: 1;
+}
+.doctree[data-skin='longlib'] .doctree-row[aria-expanded]:hover .doctree-icon,
+.doctree[data-skin='longlib'] .doctree-scroll:focus-visible .doctree-row[aria-expanded][data-cursor='1'] .doctree-icon {
+  opacity: 0;
+}
+/* 同一篇放在别处的那几行 */
+.doctree[data-skin='longlib'] .doctree-row[data-same='1'] {
+  background: var(--ui-bg-hover);
+}
+.doctree-row[data-copy='1']::before {
+  content: '+';
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--ui-gap-2));
+  top: calc(-1 * var(--ui-gap-2));
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  color: var(--ui-lib-paper);
+  font-size: var(--ui-fs-xs);
+  line-height: 1;
 }
 .doctree-notice {
   display: flex;

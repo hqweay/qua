@@ -14,7 +14,7 @@ import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathB
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
-import { isLibraryItem } from '../library/library.ts'
+import { isLibraryDoc } from '../library/library.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
 import { isImageMime, isVideoMime } from '../infra/assets.ts'
@@ -76,7 +76,7 @@ export function blockMenuCtxOf(
     blockHasPageRole: page,
     blockHasTagRole: tag,
     /** 资料库的文档不能再标成页／标签：两边的清单互不相干 */
-    blockInLibraryTree: isLibraryItem(b),
+    blockInLibraryTree: isLibraryDoc(b),
     /** 换骨架的准入：名字/日期不住在正文里的块不给转换入口（否则菜单是死行） */
     blockCanConvertType: canConvertBlockType(b),
     /** 行样式的准入：只有正文块可排版（页/标签/查询/自动化/定义/日记不挂 `_style`） */

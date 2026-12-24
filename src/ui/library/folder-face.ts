@@ -1,23 +1,20 @@
 /**
- * 资料库的**文件夹页**：卡片/列表两种排布、开合弹簧、指针拖动（换位与放进文件夹）。
+ * 资料库的卡片：卡片/列表两种排布、文件夹的开合弹簧、指针拖动（换位与放进去）。
+ * 「我的资料库」那一页是它，带下级的文档正文旁边那一片也是它（`embedded`）。
  *
- * 只写各张卡自己的 CSS 变量与 transform，数据一律经 `deps`；`sync()` 按 id 对账，没变的卡不重建。
+ * 只写各张卡自己的 transform 与路径，数据一律经 `deps`；`sync()` 按 id 对账，没变的卡不重建。
  */
 import { openActionOf } from '../../core/index.ts'
-import { ROW_SPRING, stepOffset, stepSpring, type SpringParams, type SpringState } from '../../core/infra/spring.ts'
+import { FrameClock, ROW_SPRING, stepOffset, stepUnit, type SpringParams, type SpringState } from '../../core/infra/spring.ts'
 import { t } from '../../core/infra/msg.ts'
-import { LIB_SPRINGS, REDUCED_MOTION_QUERY } from '../../core/library-proto/motion.ts'
+import { backPath, CARD_H, CARD_W, folderLift, frontPath, paperPose, PAPER_W, pulled, type FolderPhase } from '../../core/library-proto/folder-pose.ts'
+import { DIP_KICK, LIB_SPRINGS, REDUCED_MOTION_QUERY } from '../../core/library-proto/motion.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { FolderFaceDeps, LibraryFolderVM, LibraryItemVM } from './types.ts'
 
-const DRAG_THRESHOLD = 4
-/** 放进文件夹时它张得比悬停更开 */
-const OPEN_DROP = 1.35
-const PAPER_DELAY = 0.045
-const DIP_KICK = 170
+const DRAG_THRESHOLD = 5
 const EDGE = 48
 const EDGE_SPEED = 620
-/** 与 library-folder.css 里三张纸的排布一一对应 */
 const PAPERS = 3
 
 /* ------------------------------------------------------------------ 落点（纯函数） */
@@ -84,29 +81,19 @@ export function dragTarget(input: DragTargetInput): DragTarget {
 interface Spring {
   s: SpringState
   target: number
-  wait: number
   step: (s: SpringState, target: number, dt: number) => SpringState
   apply: (x: number) => void
   done: (() => void) | null
 }
 
-/** 0..1 量级的进度弹簧：像素那套吸附阈值对它太粗 */
-function unitStep(p: SpringParams): Spring['step'] {
-  return (s, target, dtSec) => {
-    const dt = Math.min(dtSec, 0.032) / 4
-    let next = s
-    for (let i = 0; i < 4; i++) next = stepSpring(next, target, p, dt)
-    return Math.abs(next.x - target) < 0.002 && Math.abs(next.v) < 0.03 ? { x: target, v: 0 } : next
-  }
-}
-
+const unitStep = (p: SpringParams): Spring['step'] => (s, target, dt) => stepUnit(s, target, dt, p)
 const pixelStep = (p: SpringParams): Spring['step'] => (s, target, dt) => stepOffset(s, target, dt, p)
 
 class Motion {
   private readonly springs = new Map<string, Spring>()
   private readonly live = new Set<Spring>()
   private raf = 0
-  private last = 0
+  private readonly clock = new FrameClock()
   /** 拖动期间每帧要做的事（贴边自动滚）；返回 false 就不再续帧 */
   frameHook: ((dt: number) => boolean) | null = null
 
@@ -119,7 +106,7 @@ class Motion {
   /** 当场定到某个值 */
   set(key: string, x: number, step: Spring['step'], apply: (x: number) => void): void {
     this.drop(key)
-    this.springs.set(key, { s: { x, v: 0 }, target: x, wait: 0, step, apply, done: null })
+    this.springs.set(key, { s: { x, v: 0 }, target: x, step, apply, done: null })
     apply(x)
   }
 
@@ -128,14 +115,13 @@ class Motion {
     target: number,
     step: Spring['step'],
     apply: (x: number) => void,
-    opts: { delay?: number; kick?: number; done?: () => void } = {},
+    opts: { kick?: number; done?: () => void } = {},
   ): void {
     let sp = this.springs.get(key)
     if (!sp) {
-      sp = { s: { x: 0, v: 0 }, target: 0, wait: 0, step, apply, done: null }
+      sp = { s: { x: 0, v: 0 }, target: 0, step, apply, done: null }
       this.springs.set(key, sp)
     }
-    if (sp.target !== target) sp.wait = opts.delay ?? 0
     sp.target = target
     sp.step = step
     sp.apply = apply
@@ -173,7 +159,7 @@ class Motion {
 
   run(): void {
     if (this.raf !== 0) return
-    this.last = performance.now()
+    this.clock.start()
     this.raf = requestAnimationFrame(this.frame)
   }
 
@@ -185,14 +171,9 @@ class Motion {
 
   private readonly frame = (now: number): void => {
     this.raf = 0
-    const dt = Math.min(Math.max(0, (now - this.last) / 1000), 0.032)
-    this.last = now
+    const dt = this.clock.tick(now)
     for (const sp of [...this.live]) {
       if (!this.live.has(sp)) continue
-      if (sp.wait > 0) {
-        sp.wait -= dt
-        continue
-      }
       sp.s = sp.step(sp.s, sp.target, dt)
       const settled = sp.s.v === 0 && sp.s.x === sp.target
       if (settled) this.live.delete(sp)
@@ -230,43 +211,49 @@ function iconButton(name: string, fallback: IconName, label: string, run: () => 
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
-const CLIP_ID = 'libf-front-clip'
+const DEFS_ID = 'libf-defs'
 
-function svgPath(viewBox: string, d: string): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg')
-  svg.setAttribute('viewBox', viewBox)
-  svg.setAttribute('preserveAspectRatio', 'none')
-  svg.setAttribute('aria-hidden', 'true')
-  const path = document.createElementNS(SVG_NS, 'path')
-  path.setAttribute('d', d)
-  svg.appendChild(path)
-  return svg
+function svg(cls: string, paths: readonly string[]): SVGSVGElement {
+  const el = document.createElementNS(SVG_NS, 'svg')
+  el.setAttribute('viewBox', `0 0 ${CARD_W} ${CARD_H}`)
+  el.setAttribute('class', cls)
+  el.setAttribute('aria-hidden', 'true')
+  for (const name of paths) {
+    const path = document.createElementNS(SVG_NS, 'path')
+    path.setAttribute('class', name)
+    el.appendChild(path)
+  }
+  return el
 }
 
-/** 前板玻璃的页签轮廓：全页面一份，样式表按固定 id 引用 */
-function ensureClip(): void {
-  if (document.getElementById(CLIP_ID)) return
-  const svg = document.createElementNS(SVG_NS, 'svg')
-  svg.setAttribute('class', 'libf-defs')
-  svg.setAttribute('aria-hidden', 'true')
-  const clip = document.createElementNS(SVG_NS, 'clipPath')
-  clip.id = CLIP_ID
-  clip.setAttribute('clipPathUnits', 'objectBoundingBox')
-  const path = document.createElementNS(SVG_NS, 'path')
-  path.setAttribute(
-    'd',
-    'M0,.11C0,.05 .04,0 .11,0H.34C.45,0 .46,.1 .58,.1H.89C.96,.1 1,.15 1,.21V.9C1,.96 .96,1 .89,1H.11C.04,1 0,.96 0,.9Z',
-  )
-  clip.appendChild(path)
-  svg.appendChild(clip)
-  document.body.appendChild(svg)
+/** 玻璃与背板的渐变：全页面一份，样式表按固定 id 引用 */
+function ensureDefs(): void {
+  if (document.getElementById(DEFS_ID)) return
+  const el = document.createElementNS(SVG_NS, 'svg')
+  el.id = DEFS_ID
+  el.setAttribute('class', 'libf-defs')
+  el.setAttribute('aria-hidden', 'true')
+  for (const [id, stops] of [['libf-fill-back', ['0', '1']], ['libf-fill-glass', ['0', '.42']], ['libf-fill-tint', ['0', '1']]] as const) {
+    const fill = document.createElementNS(SVG_NS, 'linearGradient')
+    fill.id = id
+    for (const [k, v] of [['x2', '0'], ['y2', '1']] as const) fill.setAttribute(k, v)
+    stops.forEach((at, i) => {
+      const stop = document.createElementNS(SVG_NS, 'stop')
+      stop.setAttribute('offset', at)
+      stop.setAttribute('class', `${id}-${i}`)
+      fill.appendChild(stop)
+    })
+    el.appendChild(fill)
+  }
+  document.body.appendChild(el)
 }
 
-const titleOf = (title: string, folder: boolean): string =>
-  title.trim() !== '' ? title : t(folder ? 'ui.lib.untitledFolder' : 'ui.lib.untitledDoc')
+const titleOf = (title: string): string => (title.trim() !== '' ? title : t('ui.lib.untitledDoc'))
 
 function paperBody(title: string, excerpt: string): [HTMLElement, HTMLElement] {
-  return [el('b', 'libf-title ui-ellipsis', titleOf(title, false)), el('p', 'libf-excerpt', excerpt)]
+  const body = el('p', 'libf-excerpt', excerpt.trim() === '' ? t('ui.lib.blank') : excerpt)
+  if (excerpt.trim() === '') body.dataset.blank = '1'
+  return [el('b', 'libf-title', titleOf(title)), body]
 }
 
 /* ------------------------------------------------------------------ 卡 */
@@ -280,8 +267,11 @@ interface Card {
   focus: boolean
   x: number
   y: number
+  /** 从手上的小纸长回一张卡：1 ＝ 原大 */
+  scale: number
+  phase: { open: number; mouth: number; dip: number; papers: [number, number, number] }
   /** 正在滑进这只文件夹的那张纸；在场时内容先不换，落定后再画新纸 */
-  incoming: HTMLElement | null
+  incoming: { el: HTMLElement; from: { x: number; y: number; s: number }; at: number } | null
 }
 
 interface Drag {
@@ -291,6 +281,8 @@ interface Drag {
   startY: number
   x: number
   y: number
+  /** 按着 ⌥：原处也留着 */
+  copy: boolean
   lifted: null | {
     cards: Card[]
     slots: SlotRect[]
@@ -298,10 +290,12 @@ interface Drag {
     k: number
     into: number
     fly: HTMLElement
+    size: { w: number; h: number }
+    /** 按住的是卡上的哪一点（0–1）：拿在手上仍是那一点 */
+    grab: { x: number; y: number }
     /** 飞纸零位时的视口坐标：祖先带 transform 时 fixed 的原点不在视口左上 */
     originX: number
     originY: number
-    from: DOMRect
     mark: HTMLElement | null
     scroller: HTMLElement | null
   }
@@ -309,7 +303,7 @@ interface Drag {
 
 export class FolderFace {
   readonly root: HTMLElement
-  private readonly crumbs = el('nav', 'libf-crumbs')
+  private readonly name = el('span', 'libf-heading')
   private readonly tools = el('div', 'libf-tools')
   private readonly input = el('input', 'libf-search')
   private readonly searchBtn: HTMLButtonElement
@@ -319,7 +313,6 @@ export class FolderFace {
   private readonly note = el('p', 'libf-note')
   private readonly cards = new Map<string, Card>()
   private readonly motion = new Motion(() => matchMedia(REDUCED_MOTION_QUERY).matches)
-  private crumbSig = ''
   private viewSig = ''
   private query = ''
   private drag: Drag | null = null
@@ -329,8 +322,15 @@ export class FolderFace {
   constructor(
     private readonly deps: FolderFaceDeps,
     private readonly folderId: string,
+    private readonly embedded = false,
   ) {
     this.root = el('div', 'libf')
+    if (embedded) {
+      this.root.dataset.embedded = '1'
+      // 住在编辑器里：卡片不是正文，光标、选区与编辑器的指针处理都不该进来
+      this.root.contentEditable = 'false'
+      for (const type of ['pointerdown', 'mousedown', 'click', 'keydown', 'dragover', 'contextmenu'] as const) this.root.addEventListener(type, (e) => e.stopPropagation())
+    }
     const head = el('header', 'libf-head')
     this.input.type = 'text'
     this.input.hidden = true
@@ -360,12 +360,10 @@ export class FolderFace {
     })
     const newDoc = iconButton('lucide:plus', 'plus', t('ui.lib.newDoc'), () => this.deps.newDoc(this.folderId))
     newDoc.dataset.act = 'new-doc'
-    const newFolder = iconButton('lucide:folder-plus', 'plus', t('ui.lib.newFolder'), () => this.deps.newFolder(this.folderId))
-    newFolder.dataset.act = 'new-folder'
     this.viewBtn.dataset.act = 'view'
     this.searchBtn.dataset.act = 'search'
-    this.tools.append(this.input, newDoc, newFolder, this.viewBtn, this.searchBtn)
-    head.append(this.crumbs, this.tools)
+    this.tools.append(this.input, newDoc, this.viewBtn, this.searchBtn)
+    head.append(this.name, this.tools)
 
     const make = el('button', 'libf-cta', t('ui.lib.newDoc'))
     make.type = 'button'
@@ -378,16 +376,15 @@ export class FolderFace {
     this.root.append(head, this.grid, this.empty, this.note)
   }
 
-  mount(host: HTMLElement): void {
-    ensureClip()
-    host.appendChild(this.root)
+  mount(host: HTMLElement, before: Node | null = null): void {
+    ensureDefs()
+    host.insertBefore(this.root, before)
     this.sync()
   }
 
   sync(): void {
     const vm = this.deps.read(this.folderId)
     this.tools.hidden = vm === null
-    this.crumbs.hidden = vm === null
     if (!vm) {
       this.endDrag(false, false)
       for (const card of [...this.cards.values()]) this.remove(card)
@@ -403,7 +400,7 @@ export class FolderFace {
     } else if (!lifted && this.drag && !vm.items.some((item) => item.id === this.drag!.card.vm.id)) {
       this.endDrag(false)
     }
-    this.syncCrumbs(vm)
+    this.name.textContent = this.embedded ? t('ui.lib.below') : vm.title
     this.syncItems(vm)
   }
 
@@ -416,22 +413,6 @@ export class FolderFace {
   }
 
   /* ---------------------------------------------------------------- 渲染 */
-
-  private syncCrumbs(vm: LibraryFolderVM): void {
-    const chain = [...vm.crumbs, { id: vm.id, title: vm.title }]
-    const sig = JSON.stringify(chain)
-    if (sig === this.crumbSig) return
-    this.crumbSig = sig
-    this.crumbs.replaceChildren()
-    chain.forEach((crumb, i) => {
-      if (i > 0) this.crumbs.appendChild(icon('lucide:chevron-right', 'chevron-right'))
-      const b = el('button', 'libf-crumb', titleOf(crumb.title, true))
-      b.type = 'button'
-      if (i === chain.length - 1) b.setAttribute('aria-current', 'page')
-      b.addEventListener('click', () => this.deps.open(crumb.id, 'center'))
-      this.crumbs.appendChild(b)
-    })
-  }
 
   private syncItems(vm: LibraryFolderVM): void {
     const mode = this.deps.viewMode()
@@ -481,7 +462,10 @@ export class FolderFace {
     node.setAttribute('role', 'group')
     node.dataset.id = item.id
     node.dataset.kind = item.kind
-    const card: Card = { uid: ++this.serial, el: node, vm: item, sig: '', hover: false, focus: false, x: 0, y: 0, incoming: null }
+    const card: Card = {
+      uid: ++this.serial, el: node, vm: item, sig: '', hover: false, focus: false, x: 0, y: 0, scale: 1,
+      phase: { open: 0, mouth: 0, dip: 0, papers: [0, 0, 0] }, incoming: null,
+    }
     this.cards.set(item.id, card)
 
     const more = el('button', 'libf-more')
@@ -505,15 +489,30 @@ export class FolderFace {
     } else {
       const face = el('div', item.kind === 'folder' ? 'libf-face libf-folder' : 'libf-face libf-paper')
       if (item.kind === 'folder') {
-        const back = svgPath('0 0 200 232', 'M0 18Q0 3 17 3H66C80 3 82 20 98 20H183Q200 20 200 37V215Q200 232 183 232H17Q0 232 0 215Z')
-        back.setAttribute('class', 'libf-back')
-        const front = el('div', 'libf-front')
+        const add = el('button', 'libf-more')
+        add.type = 'button'
+        add.tabIndex = -1
+        add.dataset.act = 'add'
+        add.setAttribute('aria-label', t('ui.lib.newDocIn'))
+        add.dataset.tip = t('ui.lib.newDocIn')
+        add.appendChild(icon('lucide:plus', 'plus'))
+        add.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.deps.newDoc(card.vm.id)
+        })
+        const text = el('div', 'libf-label-text')
+        text.append(el('strong', 'libf-name ui-ellipsis'), el('small', 'libf-meta'))
         const label = el('div', 'libf-label')
-        label.append(el('strong', 'libf-name ui-ellipsis'), el('small', 'libf-meta'))
-        front.appendChild(el('div', 'libf-glass'))
-        face.append(back, el('div', 'libf-sheets'), front, label)
-      }
-      node.append(face, more)
+        label.append(text, add, more)
+        face.append(
+          svg('libf-back', ['libf-back-fill']),
+          el('div', 'libf-sheets'),
+          el('div', 'libf-shade'),
+          svg('libf-front', ['libf-glass', 'libf-tint', 'libf-hair', 'libf-lit']),
+          label,
+        )
+        node.append(face)
+      } else node.append(face, more)
     }
 
     node.addEventListener('click', (e) => this.deps.open(card.vm.id, openActionOf(e)))
@@ -531,6 +530,7 @@ export class FolderFace {
       card.hover = false
       this.aimFolder(card)
     })
+    this.paintFolder(card)
     node.addEventListener('focus', () => {
       card.focus = node.matches(':focus-visible')
       this.aimFolder(card)
@@ -549,7 +549,7 @@ export class FolderFace {
     const sig = JSON.stringify([item.title, item.excerpt, item.updatedAt, item.count, item.papers])
     if (sig === card.sig) return
     card.sig = sig
-    const name = titleOf(item.title, folder)
+    const name = titleOf(item.title)
     const count = t('ui.lib.count', { n: item.count })
     card.el.setAttribute('aria-label', folder ? `${name} · ${count}` : name)
     const set = (selector: string, text: string): void => {
@@ -577,11 +577,12 @@ export class FolderFace {
       return sheet
     })
     card.el.querySelector('.libf-sheets')!.replaceChildren(...sheets.reverse())
+    this.paintFolder(card)
   }
 
   private remove(card: Card): void {
-    for (const channel of ['x', 'y', 'open', 'dip', 'land', 'p0', 'p1', 'p2']) this.motion.drop(`${card.uid}:${channel}`)
-    card.incoming?.remove()
+    for (const channel of ['x', 'y', 'scale', 'open', 'mouth', 'dip', 'land', 'p0', 'p1', 'p2']) this.motion.drop(`${card.uid}:${channel}`)
+    card.incoming?.el.remove()
     card.el.remove()
     this.cards.delete(card.vm.id)
   }
@@ -602,7 +603,7 @@ export class FolderFace {
     let shown = 0
     for (const card of this.cards.values()) {
       const item = card.vm
-      const hit = this.query === '' || `${titleOf(item.title, item.kind === 'folder')}\n${item.excerpt}`.toLowerCase().includes(this.query)
+      const hit = this.query === '' || `${titleOf(item.title)}\n${item.excerpt}`.toLowerCase().includes(this.query)
       card.el.hidden = !hit
       if (hit) shown++
     }
@@ -641,28 +642,63 @@ export class FolderFace {
 
   /* ---------------------------------------------------------------- 弹簧落到元素上 */
 
-  private paintVar(node: HTMLElement, name: string, value: number): void {
-    if (value === 0) node.style.removeProperty(name)
-    else node.style.setProperty(name, value.toFixed(4))
+  /** 文件夹卡的一帧：背板、三张纸、前板都从同一组进度算出来 */
+  private paintFolder(card: Card): void {
+    const face = card.el.querySelector<HTMLElement>('.libf-folder')
+    if (!face) return
+    const p: FolderPhase = card.phase
+    const lift = folderLift(p)
+    const front = frontPath(p)
+    const d = (cls: string, path: string): void => face.querySelector(cls)!.setAttribute('d', path)
+    d('.libf-back-fill', backPath(lift))
+    for (const cls of ['.libf-glass', '.libf-tint', '.libf-hair']) d(cls, front.face)
+    d('.libf-lit', front.edge)
+    for (const sheet of face.querySelectorAll<HTMLElement>('.libf-sheets > .libf-sheet')) {
+      const at = paperPose(Number(sheet.dataset.s) as 0 | 1 | 2, p)
+      sheet.style.transform = `translate(${unit(at.dx)}, ${unit(at.top)}) rotate(${at.deg.toFixed(3)}deg)`
+    }
+    if (card.incoming) this.paintIncoming(card)
+    const label = face.querySelector<HTMLElement>('.libf-label')!
+    label.style.transform = `translateY(${unit(lift)})`
+    // 两颗按钮跟着悬停浮出来，手上拿着东西时不冒
+    const reveal = Math.min(1, Math.max(0, p.open - p.mouth))
+    for (const b of label.querySelectorAll<HTMLElement>('.libf-more')) {
+      b.style.opacity = reveal.toFixed(3)
+      b.style.transform = `scale(${(0.7 + 0.3 * reveal).toFixed(3)})`
+    }
+    const shade = face.querySelector<HTMLElement>('.libf-shade')!
+    shade.style.transform = `translateY(${unit(lift)})`
+    shade.style.opacity = (0.6 + 0.4 * Math.min(1, Math.max(0, p.open))).toFixed(3)
   }
 
   private aimFolder(card: Card): void {
     if (card.vm.kind !== 'folder' || this.viewSig !== 'card') return
     const lifted = this.drag?.lifted
     const drop = card.incoming !== null || (lifted !== undefined && lifted !== null && lifted.cards[lifted.into] === card)
-    const open = drop ? OPEN_DROP : !lifted && (card.hover || card.focus) ? 1 : 0
-    const front = (v: number): void => this.paintVar(card.el, '--libf-open', v)
-    this.motion.to(`${card.uid}:open`, open, unitStep(LIB_SPRINGS.open), front)
-    LIB_SPRINGS.papers.forEach((spring, i) => {
-      this.motion.to(`${card.uid}:p${i}`, open, unitStep(spring), (v) => this.paintVar(card.el, `--libf-p${i}`, v), {
-        delay: open > 0 ? i * PAPER_DELAY : 0,
+    const open = drop || (!lifted && (card.hover || card.focus)) ? 1 : 0
+    const mouth = drop ? 1 : 0
+    const go = (key: string, target: number, spring: SpringParams, write: (v: number) => void): void =>
+      this.motion.to(`${card.uid}:${key}`, target, unitStep(spring), (v) => {
+        write(v)
+        this.paintFolder(card)
       })
-    })
+    go('open', open, LIB_SPRINGS.open, (v) => (card.phase.open = v))
+    go('mouth', mouth, LIB_SPRINGS.mouth, (v) => (card.phase.mouth = v))
+    LIB_SPRINGS.papers.forEach((spring, i) => go(`p${i}`, open + 0.35 * mouth, spring, (v) => (card.phase.papers[i] = v)))
+  }
+
+  /** 推前板一把，自己弹回来 */
+  private dip(card: Card, kick: number): void {
+    if (card.vm.kind !== 'folder' || this.viewSig !== 'card') return
+    this.motion.to(`${card.uid}:dip`, 0, unitStep(LIB_SPRINGS.dip), (v) => {
+      card.phase.dip = v
+      this.paintFolder(card)
+    }, { kick })
   }
 
   private paintOffset(card: Card): void {
-    card.el.style.transform =
-      card.x === 0 && card.y === 0 ? '' : `translate(${CSS.px(card.x).toString()}, ${CSS.px(card.y).toString()})`
+    const move = card.x === 0 && card.y === 0 ? '' : `translate(${CSS.px(card.x).toString()}, ${CSS.px(card.y).toString()})`
+    card.el.style.transform = card.scale === 1 ? move : `${move} scale(${card.scale.toFixed(4)})`
     if (card.el.getAttribute('style') === '') card.el.removeAttribute('style')
   }
 
@@ -685,7 +721,21 @@ export class FolderFace {
     this.aimOffset(card, 0, 0)
   }
 
+  /** 手上那张小纸长回一张卡：从它停着的地方、那么大，滑回原位 */
+  private grow(card: Card, from: DOMRect): void {
+    const home = card.el.getBoundingClientRect()
+    this.glide(card, from.left - home.left + card.x, from.top - home.top + card.y)
+    const apply = (v: number): void => {
+      card.scale = v
+      this.paintOffset(card)
+    }
+    this.motion.set(`${card.uid}:scale`, from.width / home.width, unitStep(ROW_SPRING), apply)
+    this.motion.to(`${card.uid}:scale`, 1, unitStep(ROW_SPRING), apply)
+  }
+
   private settleNow(card: Card): void {
+    this.motion.drop(`${card.uid}:scale`)
+    card.scale = 1
     this.motion.drop(`${card.uid}:x`)
     this.motion.drop(`${card.uid}:y`)
     card.x = 0
@@ -698,7 +748,8 @@ export class FolderFace {
   private press(e: PointerEvent, card: Card): void {
     if (e.button !== 0 || !e.isPrimary || this.drag || this.query !== '' || !this.input.hidden) return
     if ((e.target as Element).closest('.libf-more')) return
-    this.drag = { pointerId: e.pointerId, card, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, lifted: null }
+    this.drag = { pointerId: e.pointerId, card, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, copy: e.altKey, lifted: null }
+    this.dip(card, DIP_KICK.press)
     window.addEventListener('pointermove', this.onMove)
     window.addEventListener('pointerup', this.onUp)
     window.addEventListener('pointercancel', this.onCancel)
@@ -711,6 +762,7 @@ export class FolderFace {
     if (!drag || e.pointerId !== drag.pointerId) return
     drag.x = e.clientX
     drag.y = e.clientY
+    drag.copy = e.altKey
     if (!drag.lifted) {
       if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < DRAG_THRESHOLD) return
       // 按下后在别处松手收不到 pointerup 时，别把悬停当拖动
@@ -724,6 +776,7 @@ export class FolderFace {
 
   private readonly onUp = (e: PointerEvent): void => {
     if (!this.drag || e.pointerId !== this.drag.pointerId) return
+    this.drag.copy = e.altKey
     if (this.drag.lifted) this.swallowClick(false)
     this.endDrag(true)
   }
@@ -784,9 +837,10 @@ export class FolderFace {
     const item = drag.card.vm
     const fly = el('div', 'libf-fly')
     fly.setAttribute('aria-hidden', 'true')
-    fly.dataset.kind = item.kind
-    if (item.kind === 'folder') {
-      fly.append(icon('lucide:folder', 'file-text'), el('b', 'libf-title ui-ellipsis', titleOf(item.title, true)), el('p', 'libf-excerpt', t('ui.lib.count', { n: item.count })))
+    const chip = item.kind === 'folder' || this.viewSig === 'list'
+    fly.dataset.kind = chip ? 'folder' : 'doc'
+    if (chip) {
+      fly.append(icon(item.kind === 'folder' ? 'lucide:folder' : 'lucide:file-text', 'file-text'), el('b', 'libf-title ui-ellipsis', titleOf(item.title)), el('small', 'libf-meta', t('ui.lib.count', { n: item.count })))
     } else {
       fly.append(...paperBody(item.title, item.excerpt))
     }
@@ -805,9 +859,10 @@ export class FolderFace {
       k: source,
       into: -1,
       fly,
+      size: { w: fly.offsetWidth, h: fly.offsetHeight },
+      grab: { x: (drag.startX - rects[source]!.left) / rects[source]!.width, y: item.kind === 'folder' || this.viewSig === 'list' ? 0.5 : (drag.startY - rects[source]!.top) / rects[source]!.height },
       originX: origin.left,
       originY: origin.top,
-      from: rects[source]!,
       mark,
       scroller: scrollParentOf(this.root),
     }
@@ -818,29 +873,41 @@ export class FolderFace {
     this.root.addEventListener('lostpointercapture', this.onCancel)
     this.root.setPointerCapture(drag.pointerId)
     document.addEventListener('scroll', this.onScroll, true)
-    this.motion.set('lift', 0, unitStep(ROW_SPRING), () => this.paintFly(drag))
-    this.motion.to('lift', 1, unitStep(ROW_SPRING), () => this.paintFly(drag))
+    // 从原卡的位置与大小收成手上的小纸；之后一直由弹簧追着指针，不是贴死在指针上
+    const from = rects[source]!
+    const { w } = drag.lifted.size
+    const paint = (): void => this.paintFly(drag)
+    this.motion.set('fly:x', from.left, pixelStep(ROW_SPRING), paint)
+    this.motion.set('fly:y', from.top, pixelStep(ROW_SPRING), paint)
+    this.motion.set('fly:s', fly.dataset.kind === 'doc' ? from.width / w : 1, unitStep(ROW_SPRING), paint)
+    this.motion.to('fly:s', 1, unitStep(ROW_SPRING), paint)
+    this.aimFly(drag)
     this.motion.frameHook = (dt) => this.autoscroll(dt)
   }
 
-  /** 从原卡的位置与大小收成指针下的小纸 */
+  private aimFly(drag: Drag): void {
+    const lifted = drag.lifted!
+    const { size, grab } = lifted
+    let at = { x: drag.x - Math.min(Math.max(grab.x * size.w, 16), size.w - 16), y: drag.y - grab.y * size.h }
+    const over = this.viewSig === 'card' ? lifted.cards[lifted.into] : undefined
+    if (over) at = pulled(at, size, over.el.getBoundingClientRect())
+    const paint = (): void => this.paintFly(drag)
+    this.motion.to('fly:x', at.x, pixelStep(ROW_SPRING), paint)
+    this.motion.to('fly:y', at.y, pixelStep(ROW_SPRING), paint)
+  }
+
   private paintFly(drag: Drag): void {
     const lifted = drag.lifted
     if (!lifted) return
-    const { fly, from, originX, originY } = lifted
-    const p = this.motion.value('lift')
-    const w = fly.offsetWidth
-    const startScale = Math.min(from.width / w, 1.6)
-    const x = from.left + (drag.x - drag.startX) + (drag.x - w / 2 - from.left - (drag.x - drag.startX)) * p - originX
-    const y = from.top + (drag.y - drag.startY) + (drag.y - 18 - from.top - (drag.y - drag.startY)) * p - originY
-    const scale = startScale + (1 - startScale) * p
-    fly.style.transform = `translate(${CSS.px(x).toString()}, ${CSS.px(y).toString()}) scale(${scale.toFixed(4)})`
+    const at = (key: string): number => this.motion.value(`fly:${key}`)
+    lifted.fly.style.transform = `translate(${CSS.px(at('x') - lifted.originX).toString()}, ${CSS.px(at('y') - lifted.originY).toString()}) scale(${at('s').toFixed(4)})`
   }
 
   private track(drag: Drag): void {
     const lifted = drag.lifted
     if (!lifted) return
-    this.paintFly(drag)
+    lifted.fly.toggleAttribute('data-copy', drag.copy)
+    this.aimFly(drag)
     const { cards, slots, source } = lifted
     const base = this.grid.getBoundingClientRect()
     const view = this.root.getBoundingClientRect()
@@ -863,6 +930,7 @@ export class FolderFace {
     lifted.k = next.k
     lifted.into = next.into
     if (before !== next.into) {
+      if (next.into >= 0) this.dip(cards[next.into]!, DIP_KICK.over)
       for (const i of [before, next.into]) {
         const card = cards[i]
         if (!card) continue
@@ -870,6 +938,7 @@ export class FolderFace {
         this.aimFolder(card)
       }
     }
+    this.aimFly(drag)
     if (lifted.mark) this.paintMark(lifted)
     else if (moved) {
       arrange(cards.length, source, next.k).forEach((i, n) => {
@@ -925,7 +994,7 @@ export class FolderFace {
     document.removeEventListener('scroll', this.onScroll, true)
     if (this.root.hasPointerCapture(drag.pointerId)) this.root.releasePointerCapture(drag.pointerId)
     this.motion.frameHook = null
-    this.motion.drop('lift')
+    for (const key of ['fly:x', 'fly:y', 'fly:s']) this.motion.drop(key)
     const { cards, source, k, into, fly, mark } = lifted
     const card = drag.card
     const flyRect = fly.getBoundingClientRect()
@@ -940,19 +1009,22 @@ export class FolderFace {
     const drawn = new Map(cards.map((c) => [c, c.el.getBoundingClientRect()]))
     drawn.set(card, flyRect)
 
+    const calm = matchMedia(REDUCED_MOTION_QUERY).matches
     let paper: HTMLElement | null = null
-    if (folder && animate && this.viewSig === 'card' && !matchMedia(REDUCED_MOTION_QUERY).matches) {
+    if (folder && animate && this.viewSig === 'card' && !calm) {
       paper = el('div', 'libf-sheet libf-incoming')
       paper.append(...paperBody(card.vm.title, card.vm.excerpt))
-      folder.el.querySelector('.libf-front')!.before(paper)
-      // 在模型换内容之前占住：count 与新纸等这张落定再画
-      folder.incoming = paper
+      folder.el.querySelector('.libf-shade')!.before(paper)
+      const box = folder.el.getBoundingClientRect()
+      const k = CARD_W / box.width
+      // 在模型换内容之前占住：数量与新纸等这张落定再画
+      folder.incoming = { el: paper, from: { x: (flyRect.left - box.left) * k, y: (flyRect.top - box.top) * k, s: (flyRect.width * k) / PAPER_W }, at: 0 }
     }
     fly.remove()
 
     if (commit && (folder || k !== source)) {
       for (const c of cards) this.settleNow(c)
-      if (folder) this.deps.moveInto(card.vm.id, folder.vm.id)
+      if (folder) this.deps.moveInto(card.vm.id, folder.vm.id, drag.copy)
       else {
         const order = arrange(cards.length, source, k)
         const after = cards[order[k + 1] ?? -1]
@@ -961,24 +1033,22 @@ export class FolderFace {
       }
       this.sync()
       if (animate) {
-        const gone = !this.cards.has(card.vm.id)
+        const went = folder !== undefined && (drag.copy || !this.cards.has(card.vm.id))
         // 没搬成（比如放进自己里面）：纸不滑了，卡从指针处回原位
-        if (folder && paper && !gone) this.land(folder, false)
+        if (folder && paper && !went) this.land(folder)
         for (const c of cards) {
           if (this.cards.get(c.vm.id) !== c) continue
           const was = drawn.get(c)!
           const now = c.el.getBoundingClientRect()
-          if (c === card) this.glide(c, was.left + was.width / 2 - now.left - now.width / 2, was.top - now.top)
-          else this.glide(c, was.left - now.left, was.top - now.top)
+          if (c === card && !(went && drag.copy)) this.grow(c, was)
+          else if (c !== card) this.glide(c, was.left - now.left, was.top - now.top)
         }
-        if (folder && paper && gone) this.slideIn(folder, paper, flyRect)
+        if (folder && paper && went) this.slideIn(folder)
       }
     } else if (animate) {
       for (const c of cards) {
-        if (c === card) {
-          const home = c.el.getBoundingClientRect()
-          this.glide(c, flyRect.left + flyRect.width / 2 - home.left - home.width / 2 + c.x, flyRect.top - home.top + c.y)
-        } else this.aimOffset(c, 0, 0)
+        if (c === card) this.grow(c, flyRect)
+        else this.aimOffset(c, 0, 0)
       }
     } else {
       for (const c of cards) this.settleNow(c)
@@ -986,34 +1056,37 @@ export class FolderFace {
     for (const c of this.cards.values()) this.aimFolder(c)
   }
 
-  /** 纸从指针处滑到玻璃后面的纸位 */
-  private slideIn(folder: Card, paper: HTMLElement, from: DOMRect): void {
+  /** 纸从手上滑到玻璃后面；目标是最前面那张纸此刻的位置，袋口还在动也对得上 */
+  private slideIn(folder: Card): void {
     this.aimFolder(folder)
-    const to = paper.getBoundingClientRect()
-    const dx = from.left - to.left
-    const dy = from.top - to.top
-    const s = from.width / to.width
+    this.dip(folder, DIP_KICK.drop)
     const apply = (v: number): void => {
-      const scale = s + (1 - s) * v
-      paper.style.transform = `translate(${CSS.px(dx * (1 - v)).toString()}, ${CSS.px(dy * (1 - v)).toString()}) scale(${scale.toFixed(4)})`
+      if (folder.incoming) folder.incoming.at = v
+      this.paintFolder(folder)
     }
     const key = `${folder.uid}:land`
     this.motion.set(key, 0, unitStep(ROW_SPRING), apply)
-    this.motion.to(key, 1, unitStep(ROW_SPRING), apply, { done: () => this.land(folder, true) })
+    this.motion.to(key, 1, unitStep(ROW_SPRING), apply, { done: () => this.land(folder) })
   }
 
-  private land(folder: Card, dip: boolean): void {
+  private paintIncoming(card: Card): void {
+    const { el: paper, from, at } = card.incoming!
+    const to = paperPose(0, card.phase)
+    const mix = (a: number, b: number): number => a + (b - a) * at
+    paper.style.transform = `translate(${unit(mix(from.x, (CARD_W - PAPER_W) / 2 + to.dx))}, ${unit(mix(from.y, to.top))}) scale(${mix(from.s, 1).toFixed(4)})`
+  }
+
+  private land(folder: Card): void {
     this.motion.drop(`${folder.uid}:land`)
-    folder.incoming?.remove()
+    folder.incoming?.el.remove()
     folder.incoming = null
     this.fill(folder)
     this.aimFolder(folder)
-    if (!dip) return
-    this.motion.to(`${folder.uid}:dip`, 0, pixelStep(LIB_SPRINGS.dip), (v) => this.paintVar(folder.el, '--libf-dip', v), {
-      kick: DIP_KICK,
-    })
   }
 }
+
+/** 卡坐标 → 随卡宽缩放的长度 */
+const unit = (x: number): string => `${((x / CARD_W) * 100).toFixed(3)}cqw`
 
 function scrollParentOf(from: HTMLElement): HTMLElement | null {
   for (let p: HTMLElement | null = from; p; p = p.parentElement) {

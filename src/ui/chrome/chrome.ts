@@ -113,6 +113,8 @@ function must<T extends HTMLElement>(id: string): T {
 }
 
 export interface ChromeHandlers {
+  /** 资料库的文档：下面装了东西的画成文件夹；不归资料库管 ⇒ undefined */
+  libraryIcon?: (id: string) => string | undefined
   /** 点祖先面包屑：落点由唯一路由分流（普通＝返回；Shift＝右槽；⌘/Ctrl＝新 tab） */
   onCrumb?: (blockId: string, place: OpenAction) => void
   /** 点面包屑分隔符：展开前一块的直接子块（同级选择器，锚在分隔符上） */
@@ -145,7 +147,7 @@ export function createCrumbBar(trailEl: HTMLElement, handlers: ChromeHandlers = 
   function renderCrumbs(ancestors: readonly Block[], find?: FindBlock, current: Block | null = null): void {
     const show = ancestors.length > 0
     const ancestorLabels = show ? ancestors.map((b) => blockLabel(b, find)) : []
-    const ancestorIcons = show ? ancestors.map((b) => tabIconOf(b, { find })) : []
+    const ancestorIcons = show ? ancestors.map((b) => handlers.libraryIcon?.(b.id) ?? tabIconOf(b, { find })) : []
     const currentLabel = show && current ? blockLabel(current, find) : ''
     const sig = show
       ? `${ancestors.map((b) => b.id).join('\u0000')}\u0001${ancestorLabels.join('\u0000')}\u0001${ancestorIcons.join('\u0000')}\u0001${current?.id ?? ''}\u0001${currentLabel}`

@@ -102,13 +102,15 @@ export const LIBRARY_FORMAT = 1
  * 内容行改写，派生/检索表打回 `pending`。
  * v32 露面（`BlockList.list`）值域加 `doc`／`folder`（资料库的文档与文件夹）：旧行零改写，只抬版本，
  * 好让旧版本拒绝打开，而不是读成坏块。
+ * v33 资料库只剩文档一种：`folder` 露面并进 `doc`（补一段空正文）；位置表 `_docTree` 的上级
+ * 由「上级那一行」改指「上级那一篇」，同一篇放在几处时下面的东西才一致。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 32
+export const DB_SCHEMA_VERSION = 33
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
@@ -116,7 +118,7 @@ export const DB_SCHEMA_VERSION = 32
  * 与 DB schema 分开：库结构没变但同步格域／值域变化（`l:` 库编排格；行内 `flavor:'tag'`／`'obj'`）
  * 也要 bump，这样新客户端能拒绝比自己新的远端包／清单，而不是静默丢掉不认识的格。
  */
-export const SYNC_SCHEMA_VERSION = 30
+export const SYNC_SCHEMA_VERSION = 31
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

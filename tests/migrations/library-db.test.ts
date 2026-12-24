@@ -17,7 +17,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DB_CONTENT_TABLES, DB_SCHEMA_VERSION, DB_TABLES, META_KEYS } from '../../src/core/identity/library.ts'
-import { mkBlock } from '../../src/core/model/model.ts'
+import { docTreeEntriesOf } from '../../src/core/doctree/doc-tree.ts'
+import { LIBRARY_ROOT_ID } from '../../src/core/library/library.ts'
+import { folderBodyId } from '../../src/core/migrations/library-folders.ts'
+import { listsOf, mkBlock } from '../../src/core/model/model.ts'
 import { BlockStore } from '../../src/core/model/store.ts'
 import { MemoryKb } from '../../src/core/kb/memory.ts'
 import { rowWritesFor, rowsToWorkspace, workspaceToRowWrites, type StoredWorkspace } from '../../src/core/storage/db-rows.ts'
@@ -836,3 +839,42 @@ test('撤销一次插入后重开 ⇒ 块不进回收站（purged 删行，不�
   db.close()
 })
 
+test('v32 → v33：资料库的文件夹并进文档，位置表的上级改指文档；没有文件夹的库不重建检索', () => {
+  const file = tmpDb()
+  const made = openLibraryDb(file)
+  assert.ok('db' in made)
+  if (!('db' in made)) return
+  const db = made.db
+  const block = db.prepare(`insert into ${DB_TABLES.block} (id, content, parent, ord, created, modified) values (?, ?, ?, 'a0', 5, 6)`)
+  const list = db.prepare(`insert into ${DB_TABLES.list} (block, list) values (?, ?)`)
+  const prop = db.prepare(`insert into ${DB_TABLES.property} (block, name, pos, multi, value) values (?, '_docTree', ?, 1, ?)`)
+  block.run('f1', '[{"t":"text","v":"读书"}]', null)
+  block.run('f2', '[]', null)
+  block.run('kid', '[]', 'f2')
+  block.run('d1', '[]', null)
+  list.run('f1', 'folder')
+  list.run('f2', 'folder')
+  list.run('d1', 'doc')
+  block.run(LIBRARY_ROOT_ID, '[]', null)
+  const entries = [{ id: 'e1', ref: 'f1', parent: '', ord: 'a0' }, { id: 'e2', ref: 'd1', parent: 'e1', ord: 'a0' }]
+  entries.forEach((e, i) => prop.run(LIBRARY_ROOT_ID, i, JSON.stringify(e)))
+  writeMeta(db, META_KEYS.ftsState, 'ready')
+  db.exec('pragma user_version = 32')
+  db.close()
+
+  const up = openLibraryDb(file)
+  assert.ok('db' in up, up.status)
+  if (!('db' in up)) return
+  const got = new Map(rowsToWorkspace(readContentRows(up.db)).blocks.map((b) => [b.id, b]))
+  assert.deepEqual([listsOf(got.get('f1')), listsOf(got.get('f2')), listsOf(got.get('d1'))], [['doc'], ['doc'], ['doc']])
+  assert.deepEqual([got.get('f1')?.props?._docMode, got.get('f1')?.children.map((b) => [b.id, b.props])], [true, [[folderBodyId('f1'), { _style: 'p' }]]])
+  assert.deepEqual(got.get('f2')?.children.map((b) => b.id), ['kid'], '有正文的不再补')
+  assert.deepEqual(docTreeEntriesOf(got.get(LIBRARY_ROOT_ID)).map((e) => e.parent), ['', 'f1'])
+  assert.equal(readMeta(up.db, META_KEYS.ftsState), 'pending')
+  up.db.exec('pragma user_version = 32')
+  writeMeta(up.db, META_KEYS.ftsState, 'ready')
+  up.db.close()
+  const again = openLibraryDb(file)
+  assert.ok('db' in again && readMeta(again.db, META_KEYS.ftsState) === 'ready')
+  if ('db' in again) again.db.close()
+})

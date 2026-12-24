@@ -25,7 +25,7 @@
  * ⚠️ 本文件零 DOM：`core` 不认识 tab 条长什么样，只回答「该有哪几栏、每栏是什么」。
  *    tab 上的字：local 用它自己的 label，derived 由 UI 按 `source` 查字典。
  */
-import { isLibraryItem } from '../library/library.ts'
+import { isLibraryDoc } from '../library/library.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import { dayStartMs, isJournal, journalDate, shiftISO, todayISO } from '../identity/journal.ts'
 import { displayTextOf } from '../identity/alias.ts'
@@ -499,7 +499,7 @@ const SPEC_MENTIONS: QuerySpec = { where: { all: [{ text: '$self' }, { not: { re
  */
 export function mountsAllowedFor(roots: readonly Block[]): boolean {
   // 资料库的文档是一张干净的纸：反链、同类这些是大纲世界的面板
-  if (roots.length === 1 && isLibraryItem(roots[0])) return false
+  if (roots.length === 1 && isLibraryDoc(roots[0])) return false
   return roots.length <= 1 || roots.every((r) => isJournal(r))
 }
 

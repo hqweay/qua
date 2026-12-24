@@ -17024,8 +17024,11 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.waitForTimeout(250)
   await page.locator('.layer-sub .layer-item', { hasText: '块配置' }).first().click()
   await page.waitForSelector('.popover')
-  const cfg = await page.evaluate(() => {
-    const r = document.querySelector('.popover').getBoundingClientRect()
+  // 入场时它从下方几像素处滑上来：量的是停稳后的位置
+  const cfg = await page.evaluate(async () => {
+    const el = document.querySelector('.popover')
+    await Promise.all(el.getAnimations().map((a) => a.finished))
+    const r = el.getBoundingClientRect()
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), cx: Math.round(innerWidth / 2), vw: innerWidth, vh: innerHeight }
   })
   const lo = 8
@@ -35631,6 +35634,15 @@ await check('T251 浮层预览内 ↵：活动编辑器是预览、模型新增�
  * 为什么不用固定等待：装载后的首次绘制是同步的，DOM 变化后的补画走 rAF——
  * 断言用 `waitForFunction` 等 `CSS.highlights` 自己出现，不给时长。
  */
+/** 行重画后高亮要下一帧才补上：等它出来，两秒还没有才算没有 */
+const until = async (read) => {
+  for (const end = Date.now() + 2000; ; ) {
+    const got = await read()
+    if (got || Date.now() > end) return got
+    await new Promise((ok) => setTimeout(ok, 30))
+  }
+}
+
 await check('T258 提及栏大纲高亮命中：区间落在命中字上、切走摘掉、切回重画', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -35659,7 +35671,8 @@ await check('T258 提及栏大纲高亮命中：区间落在命中字上、切�
   await page.waitForFunction(
     () => {
       const key = [...(CSS.highlights?.keys() ?? [])].find((k) => k.startsWith('mention-hit'))
-      return Boolean(key && CSS.highlights.get(key).size >= 2)
+      // 行刚重画时旧区间会塌成空串，下一帧补上
+      return Boolean(key && CSS.highlights.get(key).size >= 2 && [...CSS.highlights.get(key)].every((r) => r.toString() !== ''))
     },
     null,
     { timeout: 5000 },
@@ -35918,7 +35931,7 @@ await check('T260 转引用守卫：受保护块 toast 不写库；块菜单只�
       }
       return null
     }, id)
-  const hitA = await hitOf('mention-guard-a')
+  const hitA = await until(() => hitOf('mention-guard-a'))
   assert(hitA && hitA.text === NAME, `前置：A 要有一处命中高亮：${JSON.stringify(hitA)}`)
   await page.mouse.click(hitA.x, hitA.y)
   await page.waitForFunction(
@@ -36129,7 +36142,7 @@ await check('T262 提及命中 hover 提示：点提示才转换；点命中字�
       return null
     }, { id, word })
 
-  const hit = await hitOf('mention-hover-a')
+  const hit = await until(() => hitOf('mention-hover-a'))
   assert(hit && hit.text === NAME, `前置：A 要有一处命中高亮：${JSON.stringify(hit)}`)
   const before = await contentOf('mention-hover-a')
 
@@ -40372,8 +40385,10 @@ const noteFx = async (page, texts) => {
   }, texts)
 }
 
+/** 标记在下一帧才画：等两帧再读，「该有」与「不该有」都读得准 */
 const annoHighlight = (page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
     const hit = [...CSS.highlights.entries()].find(([k]) => k.startsWith('anno-mark-'))
     return hit ? { key: hit[0], size: hit[1].size } : null
   })
@@ -40533,7 +40548,7 @@ await check('T295 宿主改字锚跟走：前缀插入平移区间、淡标记�
   assert(after.hostAnnos?.[0]?.range.start === 1 && after.hostAnnos[0].range.end === 4,
     `区间应整体平移一格：${JSON.stringify(after.hostAnnos)}`)
   assert(after.hostAnnos?.[0]?.quote?.exact === '红句子', '引文快照不该被写字动过')
-  assert(after.noteText === '这是备注', '备注正文在浮窗外编辑后原样保留')
+  assert(after.noteText === '这是备注', `备注正文在浮窗外编辑后原样保留：${JSON.stringify([before.noteText, after.noteText])}`)
   const mark = await annoHighlight(page)
   assert(mark && mark.size >= 1, '淡标记应跟字走（宿主改字后仍亮）')
 
@@ -55608,6 +55623,8 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   const row = `.blk[data-block-id="${made.id}"]`
   await page.waitForSelector(row)
   const tx = page.locator(`${row} > .blk-flow > .tx`)
+  // 刚重画的两帧里过渡是关着的（data-render-settling），样式要等它摘掉再读
+  await page.waitForFunction(() => !document.querySelector('[data-render-settling]'))
   const box = await tx.boundingBox()
   assert(box && box.width > 100, `前置：线的行盒量得到：${JSON.stringify(box)}`)
 

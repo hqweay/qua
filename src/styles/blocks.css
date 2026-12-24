@@ -8,6 +8,13 @@
   --doc-lh: var(--doc-lh-user, var(--ui-lh-relaxed));
   --doc-gap: var(--doc-gap-user, 0px);
 }
+/* 资料库的文档可以有自己的一套；没设过的那一项照旧跟着上面走 */
+:is(#editor, .dock-window-editor, .fold-ghost)[data-library] {
+  --doc-font: var(--lib-font-user, var(--doc-font-user, var(--ui-font-system-stack)));
+  --doc-fs: var(--lib-fs-user, var(--doc-fs-user, var(--doc-fs-default)));
+  --doc-lh: var(--lib-lh-user, var(--doc-lh-user, var(--ui-lh-relaxed)));
+  --doc-gap: var(--lib-gap-user, var(--doc-gap-user, 0px));
+}
 .blk {
   display: flex;
   align-items: flex-start;

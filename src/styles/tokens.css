@@ -637,6 +637,10 @@
   --doc-code-font-user: initial;
   --doc-fs-user: initial;
   --doc-lh-user: initial;
+  --lib-font-user: initial;
+  --lib-fs-user: initial;
+  --lib-lh-user: initial;
+  --lib-gap-user: initial;
   --doc-gap-user: initial;
   /* 标题相对正文字号的倍率：默认 14.5 时仍是 24 / 19 / 16.5 */
   --doc-h1-scale: 1.655;
@@ -669,14 +673,26 @@
   --ui-lib-accent: var(--c-accent);
   --ui-lib-accent-soft: var(--c-accent-soft);
   /* 拖着文档悬在文件夹上：背板染一层强调色 */
-  --ui-lib-folder-into: color-mix(in srgb, var(--c-accent) 32%, var(--ui-lib-selected));
-  --ui-lib-folder-front: light-dark(rgba(255, 255, 255, 0.74), rgba(36, 36, 36, 0.76));
+  /* 文件夹卡：背板上深下浅；前板上沿半透（看得见纸），到名字那里几乎不透；上沿一道迎光 */
+  --ui-lib-folder-back-a: light-dark(rgba(10, 12, 16, 0.12), rgba(255, 255, 255, 0.17));
+  --ui-lib-folder-back-b: light-dark(rgba(10, 12, 16, 0.075), rgba(255, 255, 255, 0.11));
+  --ui-lib-glass-a: light-dark(rgba(255, 255, 255, 0.78), rgba(42, 42, 43, 0.78));
+  --ui-lib-glass-b: light-dark(rgba(255, 255, 255, 0.97), rgba(42, 42, 43, 0.97));
+  --ui-lib-glass-tint-a: light-dark(rgba(10, 12, 16, 0.012), rgba(255, 255, 255, 0.012));
+  --ui-lib-glass-tint-b: light-dark(rgba(10, 12, 16, 0.035), rgba(255, 255, 255, 0.035));
+  --ui-lib-glass-hair: light-dark(rgba(10, 12, 16, 0.075), rgba(255, 255, 255, 0.1));
+  --ui-lib-glass-lit: light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.18));
+  --ui-lib-shadow-folder: 0 8px 22px -2px light-dark(rgba(10, 12, 16, 0.1), rgba(0, 0, 0, 0.42));
+  --ui-lib-ring: light-dark(rgba(10, 12, 16, 0.07), rgba(255, 255, 255, 0.1));
   --ui-lib-shadow-sheet: 0 0 0 0.5px var(--ui-lib-paper-edge), 0 1px 2px light-dark(rgba(15, 18, 24, 0.06), rgba(0, 0, 0, 0.4));
   --ui-lib-shadow-paper: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.1), rgba(255, 255, 255, 0.12)), 0 2px 6px light-dark(rgba(15, 18, 24, 0.08), rgba(0, 0, 0, 0.42));
   --ui-lib-shadow-pop: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.14)), 0 8px 24px light-dark(rgba(15, 18, 24, 0.14), rgba(0, 0, 0, 0.55));
   --ui-radius-lib-row: 8px;
+  --ui-gap-lib-row: 8px;
   --ui-radius-lib-ctl: 10px;
-  --ui-radius-lib-card: 16px;
+  --ui-radius-lib-card: 18px;
+  /* 方圆角：同样的数看着比圆角小一圈 */
+  --ui-radius-lib-squircle: 32px;
 
   /*
     ══════ ③ 层叠层级 --ui-z-* ══════

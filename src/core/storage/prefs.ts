@@ -134,6 +134,33 @@ export const normalizeDocFontSize = (raw: unknown): number => clampStep(raw, 12,
 export const normalizeDocLineHeight = (raw: unknown): number => clampStep(raw, 1.4, 2.4, 0.05, 1.85)
 export const normalizeDocParaGap = (raw: unknown): number => clampStep(raw, 0, 24, 2, 0)
 
+export interface LibraryDocPrefs {
+  /** false ＝ 跟着「文档」那一组走，下面四项不生效 */
+  own: boolean
+  fontFamily: string
+  fontSize: number
+  lineHeight: number
+  paraGap: number
+  /** 下级卡片放在正文下面还是上面 */
+  cards: 'below' | 'above'
+}
+
+/** 单独设置时的起点：读长文用的，比大纲疏朗一档 */
+export const DEFAULT_LIBRARY_DOC: LibraryDocPrefs = { own: false, fontFamily: '', fontSize: 16, lineHeight: 1.8, paraGap: 6, cards: 'below' }
+
+export function normalizeLibraryDoc(raw: unknown): LibraryDocPrefs {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Partial<LibraryDocPrefs>
+  const base = DEFAULT_LIBRARY_DOC
+  return {
+    own: p.own === true,
+    fontFamily: normalizeFontFamily(p.fontFamily),
+    fontSize: clampStep(p.fontSize, 12, 20, 0.5, base.fontSize),
+    lineHeight: clampStep(p.lineHeight, 1.4, 2.4, 0.05, base.lineHeight),
+    paraGap: clampStep(p.paraGap, 0, 24, 2, base.paraGap),
+    cards: p.cards === 'above' ? 'above' : 'below',
+  }
+}
+
 /** 动效档位（设备态）：克制＝切换即时、只有拖拽带动画；丰富＝开合/展开/悬停也带动画 */
 export type MotionPref = 'low' | 'high'
 /** 界面字号阶梯（设备态，三档；只改界面字号 token，不动文档） */
@@ -466,6 +493,8 @@ export interface Prefs {
   docParaGap: number
   /** 文档信息（设备态，默认关）：文档模式根标题下显示创建与最近修改时间 */
   docShowInfo: boolean
+  /** 资料库的文档：排版与下级卡片的位置（设备态） */
+  libraryDoc: LibraryDocPrefs
   /** 侧槽窄条（设备态）：`auto` ＝有整面页签时才出现，没用过的人看到的界面不变 */
   dockRail: DockRailMode
   /** 最近关闭的页签（设备态，按关闭时间倒序） */
@@ -676,6 +705,7 @@ export const DEFAULT_PREFS: Prefs = {
   docLineHeight: 1.85,
   docParaGap: 0,
   docShowInfo: false,
+  libraryDoc: { ...DEFAULT_LIBRARY_DOC },
   dockRail: 'auto',
   closedTabs: [],
   splitLayouts: {},
@@ -1056,6 +1086,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     docLineHeight: normalizeDocLineHeight(p.docLineHeight),
     docParaGap: normalizeDocParaGap(p.docParaGap),
     docShowInfo: typeof p.docShowInfo === 'boolean' ? p.docShowInfo : false,
+    libraryDoc: normalizeLibraryDoc(p.libraryDoc),
     dockRail: p.dockRail === 'on' || p.dockRail === 'off' ? p.dockRail : 'auto',
     closedTabs: normalizeClosedTabs(p.closedTabs),
     splitLayouts: normalizeSplitLayouts(p.splitLayouts),
