@@ -31,6 +31,10 @@ import {
   type DocTreeSpot,
   type OpenAction,
 } from '../../core/index.ts'
+import { DOC_TREE_BLOCK_ID, docTreeEntriesOf } from '../../core/doctree/doc-tree.ts'
+import { hasLegacyKind, isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyLibrary } from '../../core/migrations/library-notebooks.ts'
+import { displayNameOf } from '../../core/index.ts'
+import { walkForest } from '../../core/model/walk.ts'
 import { writeDocTreeInTx } from '../../core/doctree/write.ts'
 import { faceOfByFind } from '../../core/identity/faces.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -221,6 +225,50 @@ export function setupLibrary(d: LibraryWiringDeps) {
     say(docs > 0 ? t('ui.lib.deletedMany', { name, n: docs }) : t('ui.lib.deleted', { name }))
   }
 
+  /* ------------------------------------------------------------ 旧资料库 */
+
+  const legacyNotebooks = (): Block[] => kb.pages().filter(isLegacyNotebook)
+
+  const adoptLegacy = (): void => {
+    const plan = planLegacyLibrary({
+      notebooks: legacyNotebooks(),
+      outline: docTreeEntriesOf(kb.getIncludingDeleted(DOC_TREE_BLOCK_ID)),
+      library: libraryEntriesOf((id) => kb.getIncludingDeleted(id)),
+      get: find,
+      titleOf: displayNameOf,
+    })
+    const pages = [...plan.folders, ...plan.docs]
+    // 正文没装载时子块是空的：先读全，否则旧排版转不过来
+    const unread = pages.filter((id) => kb.needsDoc(id))
+    if (unread.length > 0) {
+      return d.ensureDoc(unread, () => {
+        if (unread.some((id) => kb.needsDoc(id))) d.layers().toast(t('ui.toast.openIncomplete'), 'warn')
+        else adoptLegacy()
+      })
+    }
+    const kinds: string[] = []
+    walkForest(pages.flatMap((id) => find(id) ?? []), (b) => void (hasLegacyKind(b) && kinds.push(b.id)))
+    const folders = new Set(plan.folders)
+    d.closeTabsOf(pages)
+    write(
+      () => plan.library,
+      (tx) => {
+        for (const id of pages) {
+          const title = displayNameOf(find(id)!)
+          tx.patch(id, (b) => legacyPageInto(b, folders.has(id) ? 'folder' : 'doc', title))
+        }
+        for (const id of kinds) {
+          let inner: Block | null = null
+          tx.patch(id, (b) => void (inner = legacyKindInto(b, (x) => find(x) !== undefined)))
+          if (inner) tx.insert(inner, id, 0)
+        }
+        for (const f of plan.extraFolders) tx.insert(f, null, kb.roots().length)
+        writeDocTreeInTx(kb, tx, () => plan.outline)
+      },
+    )
+    say(t('ui.lib.legacyDone', { folders: plan.folders.length + plan.extraFolders.length, docs: plan.docs.length }))
+  }
+
   /* ------------------------------------------------------------ 菜单 */
 
   const pickFolder = (n: DocTreeNode): void => {
@@ -325,6 +373,10 @@ export function setupLibrary(d: LibraryWiringDeps) {
       { icon: 'lucide:file-plus', fallback: 'plus', label: t('ui.lib.newDoc'), run: () => open(create('', '', 'doc')) },
     ],
     searchable: false,
+    notice: () => {
+      const n = legacyNotebooks().length
+      return n === 0 ? null : { text: t('ui.lib.legacyText', { n }), label: t('ui.lib.legacyRun'), run: adoptLegacy }
+    },
     rowActs: (n) => (isFolder(n) ? ['add', 'menu'] : ['menu']),
     childKind: 'doc',
     addLabel: t('ui.lib.newDocIn'),
