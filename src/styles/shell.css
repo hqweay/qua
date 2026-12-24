@@ -71,12 +71,47 @@ body[data-platform]:not([data-platform='darwin']) :is(::-webkit-scrollbar-track,
   background: transparent;
 }
 body[data-platform]:not([data-platform='darwin']) ::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
+  border: 1.5px solid transparent;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-border) content-box;
 }
 body[data-platform]:not([data-platform='darwin']) ::-webkit-scrollbar-thumb:hover {
   background: var(--ui-text-tertiary) content-box;
+}
+/* 正文自己画滑块（view/scroll-thumb.ts）：原生那条只留位置，沟宽不变 */
+body:not([data-platform]) [data-own-thumb] {
+  scrollbar-color: transparent transparent;
+}
+body[data-platform] [data-own-thumb]::-webkit-scrollbar-thumb,
+body[data-platform] [data-own-thumb]::-webkit-scrollbar-thumb:hover {
+  background: transparent;
+}
+.scroll-thumb {
+  position: absolute;
+  z-index: var(--ui-z-sticky-head);
+  width: 11px;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  touch-action: none;
+}
+.scroll-thumb[data-on] {
+  opacity: 1;
+}
+/* 能抓的范围比看得见的宽：细条不难点中 */
+.scroll-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-text-tertiary);
+  opacity: 0.35;
+  transition: opacity 150ms ease;
+}
+.scroll-thumb:hover::before {
+  opacity: 0.6;
+}
+.scroll-thumb[data-held]::before {
+  opacity: 0.85;
 }
 button {
   font: inherit;

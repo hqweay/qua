@@ -51,6 +51,8 @@ import { editorRun } from './view/editor/editor-run.ts'
 import { fillBlockText } from './view/editor/block-dom.ts'
 import { currentDraggedBlockFolds } from './view/dnd.ts'
 import { whenRowsStill } from './view/row-motion.ts'
+import { installScrollThumb } from './view/scroll-thumb.ts'
+import { installWheelGlide } from './view/wheel-glide.ts'
 import {
   setUserKeys,
   setLibraryKeys,
@@ -5283,6 +5285,8 @@ createBlockPeek({
 
 /** 按键派发的接线在 wiring/keys（逻辑在 core/infra/dispatch）；trace 写回探针队列 */
 installPointerDrag()
+installScrollThumb(chrome.scrollEl)
+installWheelGlide()
 const dispatchEnv = installDispatch({
   uiCtx,
   isMac,
