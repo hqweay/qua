@@ -1972,6 +1972,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
     if (!IS_CAPTURE) LIBRARY_BRIDGE?.quickNoteTheme?.(panelTheme())
   },
   bootNotice,
+  bootReadOnly: bootState.readOnly,
   shortId,
   uiCtx,
   getActiveBlock: () => activeBlock(),

@@ -3218,6 +3218,8 @@ export const MSG = {
   'ui.boot.corruptDevHint': '（调试菜单里可以一键备份并重建）',
   'ui.boot.storageError': '无法访问本地存储，已进入只读演示模式：本次改动不会保存。',
   'ui.boot.expired': '本地库是旧版本（v{version}），已载入新的演示数据。',
+  'ui.boot.closeNotice': '关掉这条提示',
+  'ui.boot.versionSkew': '界面和后台不是同一个版本，有些内容会存不进去。请完全退出应用再打开；从源码运行的话，两边都要重新构建。',
   'ui.boot.saveFailed': '保存失败：{message}。本次改动没有写入本地存储。',
 
   /* ---------------------------------------------------------------- toast */

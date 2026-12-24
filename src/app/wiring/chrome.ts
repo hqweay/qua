@@ -27,6 +27,7 @@ export type ChromeDeps = {
   applyThemeAppearance: (appearance: ThemeAppearance) => void
   /** 启动读盘的异常提示（没有异常为 null）；有则挂成常驻告警 */
   bootNotice: string | null
+  bootReadOnly: boolean
   shortId: (id: string) => string
   uiCtx: () => CtxKeys
   getActiveBlock: () => import('../../core/index.ts').Block
@@ -202,8 +203,8 @@ export function setupChrome(deps: ChromeDeps) {
 
   const editorEl = chrome.editorEl
 
-  // 读盘异常 / 首屏保存失败：持久告警常驻，不随 toast 消失
-  if (deps.bootNotice) chrome.showNotice(deps.bootNotice)
+  // 只读还在生效，不许关掉；只是告知一声的可以关
+  if (deps.bootNotice) chrome.showNotice(deps.bootNotice, deps.bootReadOnly ? undefined : () => chrome.showNotice(null))
 
   /* ------------------------------------------------------------ 角标（诊断面） */
 

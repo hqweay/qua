@@ -14,6 +14,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setupPersistence } from '../src/app/wiring/persistence.ts'
+import { kernelShape, sameKernelShape } from '../src/core/kernel/shape-stamp.ts'
 import type { Op } from '../src/core/kb/types.ts'
 
 type CommitResult = { ok: true } | { ok: false; error: unknown }
@@ -22,9 +23,11 @@ type Call = { ops: Op[]; replace: boolean }
 /** 一个最小装配：真 `setupPersistence`，假 store／DOM／提示链路 */
 function harness(
   commit: (ops: readonly Op[], replace: boolean) => Promise<CommitResult>,
-  opts: { loadedFromDisk?: boolean } = {},
+  opts: { loadedFromDisk?: boolean; kernel?: unknown } = {},
 ) {
   const calls: Call[] = []
+  /** 常驻提示此刻的样子 */
+  const notice: { text: string | null; close?: () => void } = { text: null }
   const g = globalThis as unknown as {
     window: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout; addEventListener: () => void }
     document: { addEventListener: () => void }
@@ -54,14 +57,15 @@ function harness(
     bootOps: [],
     errText: (e: unknown) => String(e),
     layers: { toast: () => {} },
-    getChrome: () => ({ showNotice: () => {} }),
+    getChrome: () => ({ showNotice: (text: string | null, close?: () => void) => { notice.text = text; notice.close = close } }),
+    ...(opts.kernel ? { kernel: opts.kernel } : {}),
     getWs: () => ws,
     getMainEd: () => undefined,
     isQuiet: () => true,
   }
   // setupPersistence 的依赖面比这里列的多；测试只碰落盘路径，其余保持空实现
   const p = setupPersistence(deps as never)
-  return { p, calls }
+  return { p, calls, notice }
 }
 
 const op = (id: string): Op => ({ e: 'block', id, op: 'exist', state: 'deleted', at: 1 })
@@ -178,3 +182,70 @@ for (const oldFailed of [false, true]) {
     p.clearPendingOps()
   })
 }
+
+test('存失败的提示在存成之后自己收起；再失败会再提示，不是一次会话只说一次', async () => {
+  let fail = true
+  const { p, notice } = harness(async () => (fail ? { ok: false, error: new Error('disk') } : { ok: true }))
+  p.addOps([op('a')])
+  p.saveNow()
+  await flush()
+  assert.match(notice.text ?? '', /disk/)
+  fail = false
+  p.saveNow()
+  await flush()
+  assert.equal(notice.text, null, '已经存进去了，提示不该还挂着')
+  fail = true
+  p.addOps([op('b')])
+  p.saveNow()
+  await flush()
+  assert.match(notice.text ?? '', /disk/, '第二次失败也要说')
+  p.clearPendingOps()
+})
+
+test('提示能关掉；关掉后重试又失败不马上弹回来', async () => {
+  const { p, notice } = harness(async () => ({ ok: false, error: new Error('disk') }))
+  p.addOps([op('a')])
+  p.saveNow()
+  await flush()
+  notice.close!()
+  assert.equal(notice.text, null)
+  p.saveNow()
+  await flush()
+  assert.equal(notice.text, null)
+  p.clearPendingOps()
+})
+
+test('内核拒收：提示留到被关掉，之后别的内容存成不会替它收起', async () => {
+  let refuse = true
+  const kernel = {
+    request: async () => ({ shape: kernelShape() }),
+    tx: async () => { if (refuse) throw new Error('op batch rejected'); return { extraOps: [] } },
+    flush: async () => {},
+  }
+  const { p, notice } = harness(async () => ({ ok: true }), { kernel })
+  p.addOps([op('a')])
+  await p.flushSave()
+  assert.match(notice.text ?? '', /rejected/)
+  refuse = false
+  p.addOps([op('b')])
+  await p.flushSave()
+  assert.match(notice.text ?? '', /rejected/, '那一笔并没有补存，不能悄悄收起')
+  notice.close!()
+  assert.equal(notice.text, null)
+  refuse = true
+  p.addOps([op('c')])
+  await p.flushSave()
+  assert.match(notice.text ?? '', /rejected/, '关掉之后再被拒收要重新提示')
+})
+
+test('界面与内核认得的数据不一样：开机就说清楚', async () => {
+  const mine = kernelShape()
+  assert.equal(sameKernelShape({ shape: mine }), true)
+  assert.equal(sameKernelShape({ protocol: 1 }), false, '老内核不报这一格')
+  assert.equal(sameKernelShape({ shape: { ...mine, props: mine.props.filter((x) => x !== '_remote') } }), false)
+  const { notice } = harness(async () => ({ ok: true }), { kernel: { request: async () => ({ protocol: 1 }) } })
+  await flush()
+  assert.notEqual(notice.text, null)
+  notice.close!()
+  assert.equal(notice.text, null)
+})

@@ -113,6 +113,8 @@ import type {
   KernelUndo,
   KernelUndoResult,
 } from '../core/kernel/protocol.ts'
+import { KERNEL_PROTOCOL_VERSION } from '../core/kernel/protocol.ts'
+import { kernelShape } from '../core/kernel/shape-stamp.ts'
 
 const PAGE_LIMIT_MAX = 2000
 const API_IDEMPOTENCY_KEY = 'api-idempotency'
@@ -232,13 +234,18 @@ export class KernelHost {
     })().catch((e) => console.warn('[kernel] startup index build failed', e))
     this.restoreErrors = restoreErrors
     return {
-      hello: {
-        protocol: 1,
-        libraryId: this.session.id,
-        dir: this.session.dir,
-        name: init.name ?? this.session.id,
-      },
+      hello: this.hello(init),
       restoreErrors,
+    }
+  }
+
+  private hello(init: HostInit): KernelHelloResult {
+    return {
+      protocol: KERNEL_PROTOCOL_VERSION,
+      libraryId: this.session.id,
+      dir: this.session.dir,
+      name: init.name ?? this.session.id,
+      shape: kernelShape(),
     }
   }
 
@@ -510,13 +517,7 @@ export class KernelHost {
     try {
       switch (req.op) {
         case 'hello':
-          return this.reply(req.id, {
-            protocol: 1,
-            libraryId: this.session.id,
-            dir: this.session.dir,
-            name: this.init.name ?? this.session.id,
-            restoreErrors: this.restoreErrors,
-          })
+          return this.reply(req.id, { ...this.hello(this.init), restoreErrors: this.restoreErrors })
         case 'ping':
           return this.reply(req.id, req.payload ?? null)
         case 'subscribe':

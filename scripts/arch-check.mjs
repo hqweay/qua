@@ -3111,6 +3111,55 @@ function commandDecls() {
   })
 }
 
+/* [63] 提示要有收场：常驻的能关或会自己收，「只说一次」的开关要有地方复位 */
+{
+  const hits = []
+  let notices = 0
+  let onces = 0
+  /** 这件事确实要重启才会好，这次打开期间说一次就够 */
+  const ONCE_OK = new Set(['src/app/wiring/ai-batch.ts:nativeMetadataWarned'])
+  const SAYS = /\b(toast|warn|showNotice|showHint)\w*\(/
+  for (const f of srcFiles) {
+    const name = rel(f)
+    const text = readFileSync(f, 'utf8')
+    const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true)
+    const line = (n) => sf.getLineAndCharacterOfPosition(n.getStart()).line + 1
+    const visit = (n) => {
+      if (ts.isCallExpression(n) && /(^|\.)showNotice$/.test(n.expression.getText())) {
+        notices++
+        const [what, close] = n.arguments
+        const clears = what?.kind === ts.SyntaxKind.NullKeyword
+        // 只读还在生效时才留着、不再只读就收起：这一种本来就不许关
+        const whileReadOnly = what && ts.isConditionalExpression(what) && /readOnly/i.test(what.condition.getText()) && what.whenFalse.kind === ts.SyntaxKind.NullKeyword
+        if (!clears && !whileReadOnly && !close) hits.push(`${name}:${line(n)} ${n.getText().slice(0, 60)}：没给关闭的办法，会一直挂着`)
+      }
+      if (ts.isBlock(n) && n.statements.length > 2) {
+        const [first, second] = n.statements
+        const flag = ts.isIfStatement(first) && /^\{?\s*return;?\s*\}?$/.test(first.thenStatement.getText()) ? first.expression.getText() : ''
+        if (/^(this\.)?\w+$/.test(flag) && second.getText().replace(/;$/, '') === `${flag} = true` && n.statements.slice(2).some((s) => SAYS.test(s.getText()))) {
+          onces++
+          const bare = flag.replace('this.', '')
+          // 声明那一处不算复位
+          const resets = [...text.matchAll(new RegExp(`(let |const |private |[\\w.]*)\\b${bare}\\b(: boolean)? = false`, 'g'))].filter((m) => !/^(let|const|private) /.test(m[0]))
+          if (resets.length === 0 && !ONCE_OK.has(`${name}:${bare}`)) hits.push(`${name}:${line(first)} ${bare}：说过一次就再也不说，后面的失败会被瞒住`)
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  add({
+    id: 63,
+    title: '提示要有收场：常驻提示能关或会自己收；「只说一次」的开关要有地方复位',
+    method: 'TypeScript AST：① `showNotice(文字)` 没给第二个参数（关闭），又不是 `readOnly ? … : null` ⇒ 命中；② `if (flag) return; flag = true` 之后弹提示，而 flag 全文件没有一处写回 false ⇒ 命中',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${notices} 处常驻提示，${onces} 处只说一次）`,
+    whitelist: '`ai-batch.ts` 的 `nativeMetadataWarned`：要重启才会好，本次打开说一次就够',
+    hits: notices === 0 ? 1 : hits.length,
+    detail: notices === 0 ? ['一处 showNotice 都没扫到：函数改名了，本条在空转'] : hits,
+    note: '反证：persistence.ts 去掉 showNotice 的关闭回调、或写回 `if (saveFailureShown) return` ⇒ 各报一行；还原即绿。行为由 tests/persistence-queue.test.ts 守',
+  })
+}
+
 /* [60] 资料库的位置表：上级指文档。大纲目录那套（上级指那一行）的改法不许用到它身上 */
 {
   const hits = []
