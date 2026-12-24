@@ -82,7 +82,7 @@ import {
 } from './journal-section.ts'
 import { appendRowMeta, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
@@ -1975,7 +1975,8 @@ export class RenderOps {
       for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value)
       old.replaceChildren(...Array.from(next.childNodes))
     }
-    const aliasName = el.querySelector<HTMLElement>(':scope > .blk-alias > .blk-alias-name')
+    if (el.dataset.inlineAlias) el.dataset.inlineAlias = inlineDescription(block)
+    const aliasName = el.querySelector<HTMLElement>(':scope > .blk-alias > .blk-alias-name, :scope > .blk-flow > .blk-alias > .blk-alias-name')
     if (aliasName) {
       const name = displayNameOf(block)
       if (aliasName.textContent !== name) aliasName.textContent = name
@@ -2014,7 +2015,7 @@ export class RenderOps {
         const flow = el.querySelector<HTMLElement>(':scope > .blk-flow')
         if (flow) {
           const tail = flow.querySelector<HTMLElement>(':scope > .mirror-tail-slot, :scope > .mirror-tail')
-          flow.insertBefore(fresh, tail)
+          flow.insertBefore(fresh, el.dataset.inlineAlias ? rowTxEl(el) : tail)
         } else {
           const alias = el.querySelector<HTMLElement>(':scope > .blk-alias')
           if (alias) alias.appendChild(fresh)
@@ -2429,6 +2430,7 @@ export class RenderOps {
     const tx = rowTxEl(el)
     if (!tx) return false
     const find = (id: string) => this.ed.store.find(id)
+    if (el.dataset.inlineAlias) el.dataset.inlineAlias = inlineDescription(b)
     const next = b.content
     const only = next.length === 1 ? next[0] : undefined
     const plain = only && only.t === 'text' && only.marks === undefined && only.v !== '' ? only.v : null
@@ -2721,6 +2723,7 @@ export class RenderOps {
         presentation: this.ed.presentation,
         headingOffset: this.ed.headingOffset,
         docBadge: this.ed.focusSurface,
+        showDocInfo: this.ed.showDocInfo?.() === true,
         ancestors: this.ancestors.get(r.block.id) ?? [],
         dyeColor: this.dyeOf()(r.block),
         quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),

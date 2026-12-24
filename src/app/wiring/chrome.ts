@@ -78,6 +78,8 @@ export function setupChrome(deps: ChromeDeps) {
 
   /** 系统外观：只用来**记账与诊断**，颜色本身由 CSS 决定 —— 不做 JS 切类 */
   const resolvedTheme = (): 'light' | 'dark' => resolveTheme(prefs().theme, darkQuery.matches)
+  /** 系统「减少动态效果」：开启时强制按克制档呈现（设置里的动效档位不改写，只不生效） */
+  const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   /** 启动完成前不碰 DOM 诊断（`ed` 还没建好） */
   let booted = false
 
@@ -88,6 +90,7 @@ export function setupChrome(deps: ChromeDeps) {
     chrome.renderDebugState()
     if (booted) scheduleBadge()
   })
+  reduceQuery.addEventListener('change', () => applyChrome())
 
   /* ------------------------------------------------------------ 渲染 */
 
@@ -104,7 +107,13 @@ export function setupChrome(deps: ChromeDeps) {
     const themeChanged = document.body.dataset.theme !== theme
     const writeTheme = (): void => {
       // 值没变就不写：同值写入照样惊动监听者（桌面壳据此重读一次整页颜色）
-      const next = { theme, themeMode: theme, themePreset: appearance.themeId, themeResolved: appearance.variant }
+      const next = {
+        theme,
+        themeMode: theme,
+        themePreset: appearance.themeId,
+        themeResolved: appearance.variant,
+        motion: reduceQuery.matches ? 'low' : prefs().motion,
+      }
       for (const [k, v] of Object.entries(next)) if (document.body.dataset[k] !== v) document.body.dataset[k] = v
       deps.applyThemeAppearance(appearance)
     }

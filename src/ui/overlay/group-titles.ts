@@ -12,6 +12,8 @@ const GROUP_TITLES: Record<string, string> = {
   // 「这一块」：它是什么、摆在哪、长什么样、属于谁
   'block/2-block': t('menu.group.structure'),
   'block/4-inline': t('menu.group.inline'),
+  // 卡片菜单底部：关闭行前只有分隔线、不画组名（组标题与行标签同词，合成一条分隔线）
+  'dock/card-close': t('ui.dock.closeCardMenu'),
 
   'block/0-belongs': t('menu.group.belongs'),
   // 「子块显示与引用继承」菜单顶部的策略段：与属性清单分开，同属显示继承
@@ -44,6 +46,7 @@ const GROUP_TITLES: Record<string, string> = {
   'blockKind/1': t('menu.group.blockKind'),
   'blockKind/2': t('menu.group.blockStyle'),
   'codeLang/1': t('menu.group.language'),
+  'slash/0-common': t('menu.group.common'),
   'slash/1-structure': t('menu.group.structure'),
   'slash/2-inline': t('menu.group.inlineAtom'),
   // 斜杠尾部的「我显式加入的手动自动化」组：与命令面板自动化组（palette/我的自动化）同一词

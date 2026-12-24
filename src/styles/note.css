@@ -38,7 +38,7 @@ button {
   -webkit-app-region: no-drag;
 }
 button:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
-button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+button:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
 #pin[aria-pressed='true'], #save { color: var(--ui-accent); }
 svg { width: 1.2em; height: 1.2em; }
 textarea {

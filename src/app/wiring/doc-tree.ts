@@ -77,6 +77,8 @@ export interface DocTreeDeps {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 打开（或亮出）目录面板 */
   showPanel: () => void
+  /** 目录空态次入口：去今日日记流（由装配层注入） */
+  goJournal?: () => void
   /** 已经摆出来的目录面重画 */
   syncFaces: () => void
   /** 正文各段末尾的挂载位（宿主块 id → 槽） */
@@ -741,6 +743,7 @@ export function setupDocTree(d: DocTreeDeps) {
         menu: (n, anchor, trigger) => showMenu(made, n, anchor, trigger),
         moreMenu: (anchor, trigger) => moreMenu(made, anchor, trigger),
         locate: () => void locate(),
+        ...(d.goJournal ? { goJournal: d.goJournal } : {}),
         canDrop,
         drop,
       })

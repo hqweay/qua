@@ -178,6 +178,8 @@ export type DocksDeps = {
   createSearchCard: (side: 'left' | 'right', key: string) => SearchCard
   /** 资料库目录：展开与搜索是每个实例自己的视图状态，树本身只有一份 */
   createDocTree: () => { sync: () => DockCard }
+  /** 独立「资料库」体验面（Quiet 复刻）：整窗专属面；sync 时贴到 body，关闭时摘掉并关掉这张整面页签 */
+  createLibraryProto: (close: () => void) => { sync: () => DockCard; dispose?: () => void }
   /** 侧槽开合的唯一写路径（窄条点当前那一格＝收起） */
   setDockOpen: (side: 'left' | 'right', open: boolean) => void
   /** 库卡工厂：与搜索卡同型——每个库卡实例一份持久卡壳，回调都从装配层现取 */
@@ -524,6 +526,8 @@ export function setupDocks(deps: DocksDeps) {
     },
     loadDoc: (id, then) => deps.ensureDoc([id], whenDocLoaded(deps.kb, id, then)),
     onTrashToggled: () => renderDocks(),
+    goJournal: () => void deps.getRegistry().invoke('core.journal/today', {}, 'dock'),
+    goLibrary: () => openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() }),
     confirm: (o) => deps.confirm(o),
   }
 
@@ -610,6 +614,18 @@ export function setupDocks(deps: DocksDeps) {
     const id = viewKey(side, tabId, key)
     const inst = docTrees.get(id) ?? deps.createDocTree()
     docTrees.set(id, inst)
+    return inst
+  }
+
+  const libraryProtos = new Map<string, { sync: () => DockCard; dispose?: () => void }>()
+
+  function ensureLibraryProto(side: 'left' | 'right', tabId: string, key: string): { sync: () => DockCard; dispose?: () => void } {
+    const id = viewKey(side, tabId, key)
+    let inst = libraryProtos.get(id)
+    if (!inst) {
+      inst = deps.createLibraryProto(() => closeCard(side, key))
+      libraryProtos.set(id, inst)
+    }
     return inst
   }
 
@@ -1367,6 +1383,9 @@ export function setupDocks(deps: DocksDeps) {
       if (bridge?.active) bridge.hide()
     }
     switch (id) {
+      case 'longlib':
+        openFullPanel(side, { kind: 'derived', card: 'longlib' })
+        return
       case 'doctree':
         openFullPanel(side, { kind: 'derived', card: 'doctree', instance: uuidv7Hex() })
         return
@@ -1873,6 +1892,8 @@ export function setupDocks(deps: DocksDeps) {
     })
     // 穷举：`DERIVED_CARDS` 加一张、这里没接 ⇒ 编译期红（早先是三元链，漏了只是「点了没反应」）
     switch (card) {
+      case 'longlib':
+        return finish(ensureLibraryProto(side, tabId, key).sync())
       case 'doctree':
         return finish(ensureDocTree(side, tabId, key).sync())
       case 'library':

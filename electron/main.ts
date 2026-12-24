@@ -42,6 +42,7 @@ import { installCliCommand } from './cli-install.ts'
 import { APP_ID, resolveQuaDataRoot } from './data-paths.ts'
 import { machineMcpUrl } from '../src/core/api/addressing.ts'
 import { LanServer } from './lan-server.ts'
+import { listSystemFonts } from './fonts.ts'
 import { randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stat as statAsync } from 'node:fs/promises'
@@ -1246,6 +1247,7 @@ const apiSettingsInfo = (senderId: number, token: string | null) => {
 ipcMain.handle('qua:api/info', (e) => apiSettingsInfo(e.sender.id, apiTokenStore?.token() ?? null))
 ipcMain.handle('qua:api/rotate', (e) => apiSettingsInfo(e.sender.id, apiTokenStore?.rotate() ?? null))
 ipcMain.handle('qua:lan/info', () => ensureLanServer()?.info() ?? null)
+ipcMain.handle('qua:app/fonts', async () => listSystemFonts())
 ipcMain.handle('qua:lan/set-enabled', async (_e, enabled: unknown) => {
   if (typeof enabled !== 'boolean') return null
   const server = ensureLanServer()

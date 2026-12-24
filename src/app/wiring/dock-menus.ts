@@ -136,6 +136,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
               id: 'pin',
               label: st.pinned ? t('ui.dock.unpinCard') : t('ui.dock.pinCard'),
               icon: st.pinned ? 'lucide:pin-off' : 'lucide:pin',
+              selected: st.pinned === true,
             },
             { id: 'top', label: t('cmd.dock.topWindow'), icon: 'lucide:arrow-up-to-line' },
             { id: 'focus', label: t('ui.dock.focusInEditor'), icon: 'lucide:square-pen' },
@@ -161,6 +162,14 @@ export function setupCardMenus(deps: DockMenusDeps) {
         id: 'foldAll',
         label: anyExpanded ? t('ui.dock.foldAll') : t('ui.dock.unfoldAll'),
         icon: anyExpanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up',
+      },
+      // 关闭沉底：红色危险行，组 id 同词 => 浮层只画一条分隔线，不重复组名。
+      {
+        id: 'close',
+        label: t('ui.dock.closeCardMenu'),
+        icon: 'lucide:x',
+        danger: true,
+        group: 'dock/card-close',
       },
     ]
     /** 派生/工具卡的「在中心打开」：条目里存的是目录 id，这里翻成命令参数 */
@@ -228,6 +237,11 @@ export function setupCardMenus(deps: DockMenusDeps) {
             return
           case 'foldAll':
             deps.toggleFoldAll(side)
+            return
+          case 'close':
+            // 盘头的关闭是「解散盘」：成员留在原位，不能借 closeCard 把成员一起带走。
+            if (entry?.kind === 'tray') deps.dissolveTray(side, key)
+            else deps.closeCard(side, key, tab.id)
             return
         }
       },

@@ -89,7 +89,7 @@ export const DOCK_INSTANCE_SEP = '@'
 /**
  * 宿主现算的派生卡（闭集；画廊、渲染、旧字节解析共用这一份）。
  */
-export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library' | 'doctree'
+export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library' | 'doctree' | 'longlib'
 
 /**
  * `utility` ＝ **工具面住进槽**（如搜索卡）。身份就是工具面目录里的那一个 id：
@@ -532,6 +532,7 @@ export interface DerivedCardDecl {
  * 加一张卡时漏掉一边的表现是「画廊里有、点了没反应」。
  */
 export const DERIVED_CARDS: readonly DerivedCardDecl[] = [
+  { id: 'longlib', icon: 'lucide:library', label: 'ui.longlib.title' },
   { id: 'doctree', icon: 'lucide:folder-tree', label: 'ui.doctree.title' },
   { id: 'library', icon: 'lucide:library', label: 'ui.library.title' },
   { id: 'calendar', icon: 'lucide:calendar-days', label: 'ui.cal.title' },

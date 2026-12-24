@@ -381,8 +381,8 @@ select.qt-value {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--ui-gap-1);
-  padding: var(--ui-gap-2) var(--ui-gap-2);
-  color: var(--ui-text-tertiary);
+  padding: var(--ui-gap-3) var(--ui-gap-3);
+  color: var(--ui-text-secondary);
 }
 .qt-empty-title {
   color: var(--ui-text);
@@ -391,6 +391,7 @@ select.qt-value {
 }
 .qt-empty-hint {
   font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
 }
 
 /* 拆不动的形状：只读 JSON ＋ 一句提示（不静默吞掉编辑） */

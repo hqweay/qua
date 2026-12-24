@@ -43,7 +43,7 @@ test('侧栏窗口编辑宿主：鼠标点进 contenteditable 不画 UA 焦点�
   assert.match(center, /#editor\s*\{\s*outline:\s*none;\s*\}/, '正文编辑器同一口径')
   assert.match(blocks, /\.mount-editor\s*\{[^}]*outline:\s*none;/, '挂载区编辑器同一口径')
   assert.doesNotMatch(slots, /(^|\n)\s*\*\s*\{[^}]*outline:\s*none;/, '不得全局去掉 outline')
-  assert.match(slots, /\.dock-tile-main:focus-visible[\s\S]*?outline:\s*2px solid var\(--ui-accent\);/, '键盘焦点环保留')
+  assert.match(slots, /\.dock-tile-main:focus-visible[\s\S]{0,160}?outline:\s*2px solid var\(--ui-focus-ring-color\);/, '键盘焦点环保留（统一灰环）')
   assert.match(slots, /\.dock-card:focus-within > \.dock-card-head > button[\s\S]*?opacity:\s*1;/, '卡头悬停/键盘焦点显形规则保留')
 })
 

@@ -14,6 +14,7 @@ import { matchedNameOf } from '../../core/search/match-source.ts'
 import { clearDragBlock, currentDraggedBlockIds, currentDraggedId, draggedBlockId, hasBlockPayload, hasInternalPayload } from '../../view/dnd.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { syncChildren } from '../../view/reconcile.ts'
+import { emptyState } from '../chrome/empty-state.ts'
 import type { DockCard } from '../dock/dock.ts'
 import { QueryGate } from '../overlay/query-gate.ts'
 
@@ -41,6 +42,8 @@ export interface DocTreeFaceDeps {
   moreMenu: (anchor: DOMRect, trigger: HTMLElement) => void
   /** 正文里打开着的那一页在树上的位置：展开到它；不在树上由装配层说一句 */
   locate: () => void
+  /** 空态次入口「先去看看日记流」：去今日日记（不开新机制，走 journal today 命令） */
+  goJournal?: () => void
   canDrop: (from: DropSource, to: DocTreeNode, place: DropPlace) => boolean
   drop: (from: DropSource, to: DocTreeNode, place: DropPlace) => void
 }
@@ -201,18 +204,27 @@ export class DocTreeFace {
     this.scrollEl.hidden = none
     this.searchEl.hidden = none && q === ''
     if (!none) return
-    const text = document.createElement('p')
-    text.textContent = t(q === '' ? 'ui.doctree.empty' : 'ui.doctree.noMatch')
     if (q !== '') {
-      this.emptyEl.replaceChildren(text)
+      this.emptyEl.replaceChildren(
+        emptyState({
+          title: t('ui.doctree.noMatchTitle'),
+          hint: t('ui.doctree.noMatchHint'),
+          primary: { label: t('ui.doctree.clearSearch'), onClick: () => this.clearSearch() },
+        }),
+      )
       return
     }
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'ui-btn'
-    btn.textContent = t('ui.doctree.newNotebook')
-    btn.addEventListener('click', () => this.startDraft(null))
-    this.emptyEl.replaceChildren(text, btn)
+    this.emptyEl.replaceChildren(
+      emptyState({
+        title: t('ui.doctree.emptyTitle'),
+        hint: t('ui.doctree.empty'),
+        icon: 'lucide:inbox',
+        primary: { label: t('ui.doctree.newNotebook'), onClick: () => this.startDraft(null) },
+        ...(this.deps.goJournal
+          ? { secondary: { label: t('ui.doctree.goJournal'), onClick: () => this.deps.goJournal?.() } }
+          : {}),
+      }),
+    )
   }
 
   private rowHeight(): number {

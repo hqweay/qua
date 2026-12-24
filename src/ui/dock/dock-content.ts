@@ -20,7 +20,8 @@ import { entriesOf } from '../../core/sync/conflicts.ts'
 import { createIcon } from '../../view/icons.ts'
 import { setDragTrashBlock } from '../../view/dnd.ts'
 import type { DockCard } from './dock.ts'
-import { cardList, cardNote, emptyCardList } from '../chrome/card-parts.ts'
+import { cardList, cardNote } from '../chrome/card-parts.ts'
+import { emptyState } from '../chrome/empty-state.ts'
 import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
 
 /** 清空的口径：全部条目，或只有「空块」（判据在 core，`isBlankTrashEntry`） */
@@ -69,6 +70,9 @@ export interface DockContentDeps {
   loadDoc: (id: string, then: () => void) => void
   /** 展开/收起变了：宿主重画（切口径同一条路） */
   onTrashToggled: () => void
+  /** 空态出口：去日记流 / 打开资料库（由装配层注入；未注入时只显示空态说明） */
+  goJournal?: () => void
+  goLibrary?: () => void
   /** 后果性操作的确认框（`Layers.confirm`）：清空前的最后一道闸 */
   confirm: (o: TrashConfirm) => void
 }
@@ -182,9 +186,18 @@ export class TrashCard {
     this.toolsEl.appendChild(this.clearBtn)
 
     this.listEl = cardList()
-    // 空态两句各建一次（文案locale内恒定；locale切换走整页重载）
-    this.emptyEl = emptyCardList(t('ui.dock.trashEmpty'))
-    this.emptyEl.appendChild(cardNote(t('ui.dock.trashHint')))
+    // 空态（设计稿 05）：标题＋一句解释＋紫色主按钮（去写日记）＋次入口（去资料库）
+    this.emptyEl = emptyState({
+      title: t('ui.dock.trashEmpty'),
+      hint: t('ui.dock.trashHint'),
+      icon: 'lucide:trash-2',
+      ...(this.deps.goJournal
+        ? { primary: { label: t('ui.dock.trashGoJournal'), onClick: () => this.deps.goJournal?.() } }
+        : {}),
+      ...(this.deps.goLibrary
+        ? { secondary: { label: t('ui.dock.trashGoLibrary'), onClick: () => this.deps.goLibrary?.() } }
+        : {}),
+    })
     this.scopeEmptyEl = cardNote(t('ui.dock.trashScopeBlankEmpty'))
   }
 

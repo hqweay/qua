@@ -5,8 +5,8 @@
 }
 .blk[data-video-block='1'] > .blk-video-body {
   flex: 0 0 auto;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   min-width: 0;
   margin-block-end: var(--ui-gap-3);
 }

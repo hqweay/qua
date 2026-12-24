@@ -31,6 +31,8 @@
 import {
   embedBodyOf,
   hasLiveChildren,
+  isBlankWritableSlot,
+  liveChildren,
   inheritedMirrorFolded,
   isAutoMirrorBlock,
   isAutoMirrorAliasRoot,
@@ -534,10 +536,30 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   island.root.addEventListener('mousedown', onAtomicPointer, true)
   island.root.addEventListener('click', onAtomicClickGuard, true)
   island.root.addEventListener('dragstart', onDragAtomic, true)
+  const insertChildInSource = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    // 岛里可能还留着上一次编辑的光标；这一步从宿主蓝框出发，撤销要回蓝框而不是那处旧光标
+    ed.setSel(null)
+    return ed.insert.insertChild(target.id) !== null
+  }
   const toggleFold = (): boolean => {
     const ed = island?.ed
     if (!ed) return false
+    const source = deps.store.find(target.id)
+    if (!source || isDeleted(source)) return false
+    const selected = hostEditor()?.mirrorSel === host.id
+    const children = selected ? liveChildren(source) : undefined
+    // 部分装载时没有看到子块不代表源块为空。
+    if (children?.length === 0 && deps.store.childrenKnown(target.id)) {
+      return insertChildInSource()
+    }
+    const blank = children?.length === 1 && isBlankWritableSlot(children[0]) ? children[0] : undefined
     ed.toggleCollapse(target.id)
+    if (blank && !isFolded(ed.doc, target.id)) {
+      ed.focusSelf({ preventScroll: true })
+      ed.focusAt(blank.id, 0)
+    }
     return true
   }
   const moveMirrorBoundary = (dir: -1 | 1): void => {
@@ -830,13 +852,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       titleHandle?.refreshVisual()
       hugHandle?.refreshVisual()
     },
-    insertChildInSource: () => {
-      const ed = island?.ed
-      if (!ed) return false
-      // 岛里可能还留着上一次编辑的光标；这一步从宿主蓝框出发，撤销要回蓝框而不是那处旧光标
-      ed.setSel(null)
-      return ed.insert.insertChild(target.id) !== null
-    },
+    insertChildInSource,
     focusSource: (id, offset) => {
       const ed = island?.ed
       if (!ed || !deps.store.find(id)) return false

@@ -323,7 +323,7 @@ test('标签块的「成员」用的是它自己的 id：条件＝{tag: 标签�
   assert.deepEqual(SOURCES(derivedEntriesOf(tag)), ['members', 'refs', 'membersRefs', 'notes', 'same', 'mentions'], '成员第一')
 })
 
-test('成员与反链：并集条件、只挂在有成员面的宿主、默认表格列齐全', () => {
+test('关联：并集条件、只挂在有成员面的宿主、默认表格列齐全', () => {
   const tag = mkTagBlock('项目')
   const tagged = b('m1', '成员', { props: { _tags: [tag.id] } })
   assert.deepEqual(derivedSpecOf(tag, [tag, tagged], 'membersRefs'), {
@@ -340,7 +340,7 @@ test('成员与反链：并集条件、只挂在有成员面的宿主、默认�
   assert.equal(
     SOURCES(derivedEntriesOf(tag)).includes('membersRefs'),
     true,
-    '标签块：「成员 → 反链 → 成员与反链」里第三栏是纯查看并集',
+    '标签块：「成员 → 反链 → 关联」里第三栏是纯查看并集',
   )
   const journal = b('j', '', { props: { _date: '2026-10-26' } })
   assert.equal(SOURCES(derivedEntriesOf(journal)).includes('membersRefs'), false, '日记不挂并集栏')
@@ -647,7 +647,7 @@ test('派生栏记录：提及填命中词、同类填共同标签；两者都�
   assert.deepEqual(Object.keys(kb.get('m')!.props ?? {}), ['_tags'])
 })
 
-test('成员与反链记录：成员 ∪ 反链一块一行，两枚徽标各记各的（纯查看，不落盘）', async () => {
+test('关联记录：成员 ∪ 反链一块一行，两枚徽标各记各的（纯查看，不落盘）', async () => {
   const tag = mkTagBlock('项目')
   const withRef = (id: string, text: string, to: string): Block => {
     const block = b(id, text)

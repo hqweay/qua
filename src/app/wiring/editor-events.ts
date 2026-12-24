@@ -182,17 +182,19 @@ export function createEditorEvents(deps: EditorEventsDeps) {
    * 改档写的是设备偏好：写点会发一条失效信号（见 `props-line.ts`），读态卡按
    * 那一张重画——所以读态也带 `⋯`，点了当场跟变。
    */
-  const propsLineRenderer = (block: Block, data: BelowFields, into: HTMLElement): void => {
-    const mode = propsLineModeOf(block.id)
+  const propsDensity = (id: string, result: boolean) => result ? 'summary' : propsLineModeOf(id).effective
+  const propsLineRenderer = (block: Block, data: BelowFields, into: HTMLElement, result = false): void => {
     renderPropsLine(block.id, data, into, {
       inspect: (id, propId) => getApp().openPropertiesDrawer(id, propId),
       refLabel: refLabelOf,
       openUrl: (url) => {
         assets.openExternalUrl(url)
       },
-      density: mode.effective,
-      onSetMode: (id, next) => getApp().setPropsLineMode(id, next),
-      onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
+      density: propsDensity(block.id, result),
+      ...(result ? { cap: 6 } : {
+        onSetMode: (id, next) => getApp().setPropsLineMode(id, next),
+        onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
+      }),
     })
   }
 
@@ -651,6 +653,7 @@ function viewEvents(
   bodies?: RowBodyOverrides,
 ): ViewEvents {
   const active = () => editor()
+  const resultOutline = () => active().container.matches('.mount-editor, .queryview-editor')
   /**
    * **把「当前编辑器」切到这一台**。
    *
@@ -1329,12 +1332,12 @@ function viewEvents(
      * 两者合成**这一块此刻的排布**，与虚拟化的估高（`propsRows`）吃同一份判据。
      * 点一项 ⇒ 打开属性面板并聚焦那一栏；点 `+N` ⇒ 就地展开；写入仍走同一条命令。
      */
-    propsLine: propsLineRenderer,
+    propsLine: (block, data, into) => propsLineRenderer(block, data, into, resultOutline()),
     /**
      * **块下属性区画几行**（虚拟化估高用）：与上面那次渲染同一个判据
      * （`belowFieldsRows`），所以「可见区」与「占位」不会各算一遍而漂。
      */
-    propsRows: (id: string, data: BelowFields) => belowFieldsRows(data, propsLineModeOf(id).effective),
+    propsRows: (id: string, data: BelowFields) => belowFieldsRows(data, propsDensity(id, resultOutline())),
     // 空天格子里落笔：复盘格中心＝物化并回到复盘；单日/回收站格中心＝物化/恢复并进这一天；
     // Shift/⌘＝同一天开右槽/新 tab（显式开到别的面 ⇒ 按「打开这一天」物化）。
     shellWrite: (date, place, kind = 'review') => {

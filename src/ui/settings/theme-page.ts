@@ -26,7 +26,24 @@ import {
 } from '../../core/theme/palette.ts'
 import type { ThemeApi, ThemeItem, ThemeSnapshot } from '../../core/theme/api.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
+import { pickOne } from '../chrome/pick-one.ts'
+import { COMMON_FONT_FAMILIES } from '../../core/infra/font-family.ts'
+import type { UiFontSizePref } from '../../core/storage/prefs.ts'
+import { settingGroup, settingRow } from './setting-row.ts'
 import '../../styles/settings-theme.css'
+
+/** 主题页里「界面 / 文档」两组的设备偏好（字段与 core/storage/prefs 同形） */
+export interface AppearanceState {
+  uiFontFamily: string
+  uiFontSize: UiFontSizePref
+  docFontFamily: string
+  codeFontFamily: string
+  docFallbackFont: string
+  docFontSize: number
+  docLineHeight: number
+  docParaGap: number
+  docShowInfo: boolean
+}
 
 export interface ThemePageDeps {
   api: ThemeApi
@@ -35,6 +52,14 @@ export interface ThemePageDeps {
   confirm?: (o: { title: string; body?: string; confirmLabel: string; danger?: boolean; onConfirm: () => void }) => void
   setLibraryThemeDefault?: (variant: ThemeVariant, themeId: string) => void
   followLibraryTheme?: (variant: ThemeVariant) => void
+  /** 当前动效档位（设备偏好；系统减动效时呈现仍按克制，这里回显用户自己的选择） */
+  motion: () => 'low' | 'high'
+  patchMotion: (motion: 'low' | 'high') => void
+  /** 界面 / 文档外观偏好（设备态） */
+  appearance: () => AppearanceState
+  patchAppearance: (patch: Partial<AppearanceState>) => void
+  /** 桌面壳枚举到的本机字体族（只读 IPC）；缺席＝只用通用清单 */
+  listFonts?: () => Promise<string[]>
 }
 
 interface Draft {
@@ -55,6 +80,10 @@ const MODES: readonly { mode: Mode; label: MsgId }[] = [
   { mode: 'light', label: 'ui.theme.mode.light' },
   { mode: 'dark', label: 'ui.theme.mode.dark' },
 ]
+const MOTIONS: readonly { value: 'low' | 'high'; label: MsgId }[] = [
+  { value: 'low', label: 'ui.settings.motionLow' },
+  { value: 'high', label: 'ui.settings.motionHigh' },
+]
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const n = document.createElement(tag)
@@ -70,11 +99,33 @@ export class ThemePage {
   private errors: ThemeIssue[] = []
   private readonly unsub: () => void
   private sig = ''
+  private fonts: string[] = [...COMMON_FONT_FAMILIES]
+  private fontsLoaded = false
+  private fontsRequested = false
 
   constructor(deps: ThemePageDeps) {
     this.deps = deps
     this.unsub = deps.api.subscribe(() => this.onChange())
+    this.loadFonts()
     this.render()
+  }
+
+  private loadFonts(): void {
+    if (this.fontsRequested || !this.deps.listFonts) return
+    this.fontsRequested = true
+    void this.deps
+      .listFonts()
+      .then((list) => {
+        const names = [...new Set([...list, ...COMMON_FONT_FAMILIES].filter((x) => typeof x === 'string' && x.trim() !== ''))]
+        names.sort((a, b) => a.localeCompare(b))
+        this.fonts = names
+        this.fontsLoaded = true
+        this.render()
+      })
+      .catch(() => {
+        this.fontsLoaded = true
+        this.render()
+      })
   }
 
   dispose(): void {
@@ -93,7 +144,7 @@ export class ThemePage {
     this.sig = JSON.stringify(snap)
     const body = this.root.closest<HTMLElement>('.settings-body')
     const keep = body?.scrollTop
-    this.root.replaceChildren(this.modeTiles(snap), this.library(snap))
+    this.root.replaceChildren(this.appearanceCard(snap), this.interfaceCard(), this.documentCard(), this.library(snap))
     if (body && keep !== undefined) body.scrollTop = keep
   }
 
@@ -116,50 +167,334 @@ export class ThemePage {
     for (const [k, v] of Object.entries(colors)) if (themeTokenValueOk(v)) w.style.setProperty(k, v)
   }
 
-  private wireOf(snap: ThemeSnapshot, variant: ThemeVariant): HTMLElement {
-    const id = variant === 'light' ? snap.lightTheme : snap.darkTheme
-    return this.wire(variant, id, snap.themes.find((x) => x.id === id)?.colors)
-  }
-
   /** 把一张缩略图**实际画出来的**十格颜色读成十六进制（变量、oklch、继承值都在浏览器那边算好） */
   private readPalette(w: HTMLElement): ThemePalette {
-    const probe = w.appendChild(el('i'))
     const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })
     const out = {} as ThemePalette
     for (const k of THEME_COLOR_TOKENS) {
+      // 每格换一颗新探针：实测 Chromium 里反复改同一颗元素的 `color: var(--k)` 会读到上一格的颜色（新建主题变全白）
+      const probe = w.appendChild(el('i'))
       probe.style.setProperty('color', `var(${k})`)
       ctx!.fillStyle = getComputedStyle(probe).color
       ctx!.fillRect(0, 0, 1, 1)
       const [r, g, b] = ctx!.getImageData(0, 0, 1, 1).data
+      probe.remove()
       out[k] = rgbToHex([r!, g!, b!])
     }
-    probe.remove()
     return out
   }
 
-  /* ---------------------------------------------------------- 外观档位 */
+  /* ---------------------------------------------------------- 外观卡片 */
 
-  private modeTiles(snap: ThemeSnapshot): HTMLElement {
-    const sec = el('section', 'theme-modes')
-    sec.dataset.settings = 'theme'
-    sec.setAttribute('role', 'group')
-    sec.setAttribute('aria-label', t('ui.settings.appearance'))
+  /**
+   * 「外观」卡片：外观模式（实时双色块 + 三档分段）与动效（克制 / 丰富）收在同一张卡里。
+   * 双色块就是两块真的 `.theme-wire`：当前亮/暗主题各一块，预设或自定义颜色都走同一份 token。
+   */
+  private appearanceCard(snap: ThemeSnapshot): HTMLElement {
+    const swatch = el('span', 'theme-swatch')
+    swatch.setAttribute('aria-hidden', 'true')
+    for (const variant of ['light', 'dark'] as const) {
+      const half = el('span', 'theme-wire')
+      half.dataset.variant = variant
+      half.dataset.themePreset = variant === 'light' ? snap.lightTheme : snap.darkTheme
+      swatch.append(half)
+    }
+    const modeSeg = el('div', 'settings-theme')
+    modeSeg.setAttribute('role', 'group')
+    modeSeg.setAttribute('aria-label', t('ui.settings.appearanceMode'))
     for (const m of MODES) {
-      const b = el('button', 'theme-tile')
+      const b = el('button', 'settings-theme-opt', t(m.label))
       b.type = 'button'
       b.dataset.settingsTheme = m.mode
-      b.setAttribute('aria-pressed', String(snap.mode === m.mode))
-      const view = el('span', 'theme-tile-view')
-      if (m.mode !== 'dark') view.append(this.wireOf(snap, 'light'))
-      if (m.mode !== 'light') view.append(this.wireOf(snap, 'dark'))
-      b.append(view, el('span', 'theme-tile-name', t(m.label)))
+      const on = snap.mode === m.mode
+      b.setAttribute('aria-pressed', String(on))
+      if (on) b.classList.add('settings-theme-opt--on')
       b.addEventListener('click', () => {
         this.deps.invoke('core.view/set-theme', { mode: m.mode })
         this.render()
       })
-      sec.append(b)
+      modeSeg.append(b)
     }
-    return sec
+    const modeCtl = el('div', 'theme-ctl')
+    modeCtl.append(swatch, modeSeg)
+    const modeRow = settingRow({
+      title: 'ui.settings.appearanceMode',
+      desc: 'ui.settings.appearanceModeHint',
+      control: modeCtl,
+      settings: 'appearance-mode',
+    })
+
+    const current = this.deps.motion()
+    const motionSeg = el('div', 'settings-theme')
+    motionSeg.setAttribute('role', 'group')
+    motionSeg.setAttribute('aria-label', t('ui.settings.motion'))
+    for (const m of MOTIONS) {
+      const b = el('button', 'settings-theme-opt', t(m.label))
+      b.type = 'button'
+      b.dataset.settingsMotion = m.value
+      const on = current === m.value
+      b.setAttribute('aria-pressed', String(on))
+      if (on) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        if (current === m.value) return
+        this.deps.patchMotion(m.value)
+        this.render()
+      })
+      motionSeg.append(b)
+    }
+    const motionRow = settingRow({
+      title: 'ui.settings.motion',
+      desc: 'ui.settings.motionHint',
+      control: motionSeg,
+      settings: 'motion',
+    })
+    return settingGroup({ title: 'ui.settings.appearanceCard', name: 'appearance' }, [modeRow, motionRow])
+  }
+
+  /* ---------------------------------------------------------- 界面 / 文档外观 */
+
+  private seg<T extends string>(
+    attr: string,
+    opts: readonly { value: T; label: MsgId }[],
+    current: T | null,
+    onPick: (value: T) => void,
+  ): HTMLElement {
+    const control = el('div', 'settings-theme')
+    control.setAttribute('role', 'group')
+    for (const opt of opts) {
+      const b = el('button', 'settings-theme-opt', t(opt.label))
+      b.type = 'button'
+      b.dataset[attr] = opt.value
+      const on = current === opt.value
+      b.setAttribute('aria-pressed', String(on))
+      if (on) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        if (on) return
+        onPick(opt.value)
+      })
+      control.append(b)
+    }
+    return control
+  }
+
+  private fontRow(
+    title: MsgId,
+    desc: MsgId,
+    settings: string,
+    value: string,
+    defaultLabel: MsgId,
+    pick: (value: string) => void,
+  ): HTMLElement {
+    const families = value !== '' && !this.fonts.includes(value) ? [value, ...this.fonts] : this.fonts
+    const options = [
+      { value: '', label: t(defaultLabel) },
+      ...families.map((f) => ({ value: f, label: f })),
+    ]
+    const select = pickOne({
+      options,
+      value,
+      className: 'theme-font-pick',
+      ariaLabel: t(title),
+      onChange: (v) => {
+        pick(v)
+        this.render()
+      },
+    })
+    select.dataset.settingsFont = settings
+    const row = settingRow({ title, desc, control: select, settings })
+    if (value !== '' && this.fontsLoaded && !this.fonts.includes(value)) {
+      const main = row.querySelector<HTMLElement>('.settings-row-main')
+      if (main) main.append(this.hint(t('ui.settings.fontMissing'), true))
+    }
+    return row
+  }
+
+  private numInput(
+    settings: string,
+    value: number,
+    min: number,
+    max: number,
+    step: number,
+    ariaLabel: string,
+    pick: (value: number) => void,
+  ): HTMLInputElement {
+    const input = el('input', 'ui-field theme-num')
+    input.type = 'number'
+    input.min = String(min)
+    input.max = String(max)
+    input.step = String(step)
+    input.value = String(value)
+    input.setAttribute('aria-label', ariaLabel)
+    input.dataset.settingsNum = settings
+    input.addEventListener('change', () => {
+      const n = Number.parseFloat(input.value)
+      if (!Number.isFinite(n)) {
+        input.value = String(value)
+        return
+      }
+      pick(n)
+      this.render()
+    })
+    return input
+  }
+
+  private interfaceCard(): HTMLElement {
+    const a = this.deps.appearance()
+    const uiFont = this.fontRow(
+      'ui.settings.uiFont',
+      'ui.settings.uiFontHint',
+      'ui-font',
+      a.uiFontFamily,
+      'ui.settings.uiFontSystem',
+      (v) => this.deps.patchAppearance({ uiFontFamily: v }),
+    )
+    const uiSize = this.seg<'small' | 'default' | 'large'>(
+      'settingsUiFontSize',
+      [
+        { value: 'small', label: 'ui.settings.fontSizeSmall' },
+        { value: 'default', label: 'ui.settings.fontSizeDefault' },
+        { value: 'large', label: 'ui.settings.fontSizeLarge' },
+      ],
+      a.uiFontSize,
+      (v) => {
+        this.deps.patchAppearance({ uiFontSize: v })
+        this.render()
+      },
+    )
+    const uiSizeRow = settingRow({
+      title: 'ui.settings.uiFontSize',
+      desc: 'ui.settings.uiFontSizeHint',
+      control: uiSize,
+      settings: 'ui-font-size',
+    })
+    return settingGroup({ title: 'ui.settings.appearanceUiGroup', name: 'interface-appearance' }, [uiFont, uiSizeRow])
+  }
+
+  private documentCard(): HTMLElement {
+    const a = this.deps.appearance()
+    const patch = (p: Partial<AppearanceState>): void => {
+      this.deps.patchAppearance(p)
+      this.render()
+    }
+    const docFont = this.fontRow(
+      'ui.settings.docFont',
+      'ui.settings.docFontHint',
+      'doc-font',
+      a.docFontFamily,
+      'ui.settings.docFontFollowUi',
+      (v) => this.deps.patchAppearance({ docFontFamily: v }),
+    )
+    const codeFont = this.fontRow(
+      'ui.settings.codeFont',
+      'ui.settings.codeFontHint',
+      'code-font',
+      a.codeFontFamily,
+      'ui.settings.codeFontDefault',
+      (v) => this.deps.patchAppearance({ codeFontFamily: v }),
+    )
+    const fallbackFont = this.fontRow(
+      'ui.settings.docFallbackFont',
+      'ui.settings.docFallbackFontHint',
+      'doc-fallback-font',
+      a.docFallbackFont,
+      'ui.settings.docFallbackFontNone',
+      (v) => this.deps.patchAppearance({ docFallbackFont: v }),
+    )
+
+    const sizePresets: readonly { value: number; label: MsgId }[] = [
+      { value: 13, label: 'ui.settings.fontSizeSmall' },
+      { value: 14.5, label: 'ui.settings.fontSizeDefault' },
+      { value: 16, label: 'ui.settings.fontSizeLarge' },
+      { value: 18, label: 'ui.settings.fontSizeXLarge' },
+    ]
+    const sizeVal = sizePresets.find((p) => Math.abs(p.value - a.docFontSize) < 0.001)?.value
+    const sizeCtl = el('div', 'theme-ctl')
+    sizeCtl.append(
+      this.seg(
+        'settingsDocFontSize',
+        sizePresets.map((p) => ({ value: String(p.value), label: p.label })),
+        sizeVal !== undefined ? String(sizeVal) : null,
+        (v) => patch({ docFontSize: Number(v) }),
+      ),
+      this.numInput('doc-font-size', a.docFontSize, 12, 20, 0.5, t('ui.settings.docFontSize'), (v) => patch({ docFontSize: v })),
+    )
+    const sizeRow = settingRow({
+      title: 'ui.settings.docFontSize',
+      desc: 'ui.settings.docFontSizeHint',
+      control: sizeCtl,
+      settings: 'doc-font-size',
+    })
+
+    const lhPresets: readonly { value: number; label: MsgId }[] = [
+      { value: 1.6, label: 'ui.settings.sizeCompact' },
+      { value: 1.85, label: 'ui.settings.fontSizeDefault' },
+      { value: 2.1, label: 'ui.settings.sizeRelaxed' },
+    ]
+    const lhVal = lhPresets.find((p) => Math.abs(p.value - a.docLineHeight) < 0.001)?.value
+    const lhCtl = el('div', 'theme-ctl')
+    lhCtl.append(
+      this.seg(
+        'settingsDocLineHeight',
+        lhPresets.map((p) => ({ value: String(p.value), label: p.label })),
+        lhVal !== undefined ? String(lhVal) : null,
+        (v) => patch({ docLineHeight: Number(v) }),
+      ),
+      this.numInput('doc-line-height', a.docLineHeight, 1.4, 2.4, 0.05, t('ui.settings.docLineHeight'), (v) => patch({ docLineHeight: v })),
+    )
+    const lhRow = settingRow({
+      title: 'ui.settings.docLineHeight',
+      desc: 'ui.settings.docLineHeightHint',
+      control: lhCtl,
+      settings: 'doc-line-height',
+    })
+
+    const gapPresets: readonly { value: number; label: MsgId }[] = [
+      { value: 0, label: 'ui.settings.sizeCompact' },
+      { value: 6, label: 'ui.settings.fontSizeDefault' },
+      { value: 12, label: 'ui.settings.sizeRelaxed' },
+    ]
+    const gapVal = gapPresets.find((p) => Math.abs(p.value - a.docParaGap) < 0.001)?.value
+    const gapCtl = el('div', 'theme-ctl')
+    gapCtl.append(
+      this.seg(
+        'settingsDocParaGap',
+        gapPresets.map((p) => ({ value: String(p.value), label: p.label })),
+        gapVal !== undefined ? String(gapVal) : null,
+        (v) => patch({ docParaGap: Number(v) }),
+      ),
+      this.numInput('doc-para-gap', a.docParaGap, 0, 24, 2, t('ui.settings.docParaGap'), (v) => patch({ docParaGap: v })),
+    )
+    const gapRow = settingRow({
+      title: 'ui.settings.docParaGap',
+      desc: 'ui.settings.docParaGapHint',
+      control: gapCtl,
+      settings: 'doc-para-gap',
+    })
+
+    const label = el('label', 'settings-toggle')
+    const box = el('input')
+    box.type = 'checkbox'
+    box.checked = a.docShowInfo
+    box.dataset.settingsDocShowInfo = ''
+    box.setAttribute('aria-label', t('ui.settings.docShowInfo'))
+    box.addEventListener('change', () => patch({ docShowInfo: box.checked }))
+    label.append(box)
+    const infoRow = settingRow({
+      title: 'ui.settings.docShowInfo',
+      desc: 'ui.settings.docShowInfoHint',
+      control: label,
+      settings: 'doc-show-info',
+    })
+
+    return settingGroup({ title: 'ui.settings.appearanceDocGroup', name: 'document-appearance' }, [
+      docFont,
+      codeFont,
+      fallbackFont,
+      sizeRow,
+      lhRow,
+      gapRow,
+      infoRow,
+    ])
   }
 
   /* ---------------------------------------------------------- 卡片墙 */
@@ -193,6 +528,8 @@ export class ThemePage {
   private library(snap: ThemeSnapshot): HTMLElement {
     const sec = el('section', 'theme-library')
     sec.dataset.settings = 'theme-plugins'
+    const head = el('div', 'theme-library-head')
+    head.append(el('h2', 'settings-sec-title', t('ui.settings.themeGroup')))
     const bar = el('div', 'theme-bar')
     const file = el('input')
     file.type = 'file'
@@ -206,7 +543,8 @@ export class ThemePage {
     const load = this.button('ui.theme.page.import', 'download', () => file.click())
     load.dataset.themeImport = ''
     bar.append(add, load, file)
-    sec.append(bar)
+    head.append(bar)
+    sec.append(head)
     if (snap.active.fallback) {
       const why = this.hint(t(`ui.theme.runtime.fallback.${snap.active.fallback}`), true)
       why.dataset.themeFallback = snap.active.fallback
@@ -214,7 +552,9 @@ export class ThemePage {
     }
     for (const issue of this.errors) sec.append(this.hint(themeIssueText(issue), true))
     if (this.draft) sec.append(this.editor(this.draft, snap))
-    sec.append(this.shelf(snap, 'light'), this.shelf(snap, 'dark'))
+    const shelves = el('div', 'theme-shelves')
+    shelves.append(this.shelf(snap, 'light'), this.shelf(snap, 'dark'))
+    sec.append(shelves)
     return sec
   }
 
@@ -224,7 +564,8 @@ export class ThemePage {
     const box = el('section', 'theme-shelf')
     box.dataset.settings = light ? 'theme-light' : 'theme-dark'
     const head = el('div', 'theme-shelf-head')
-    head.append(el('h2', 'settings-sec-title', t(light ? 'ui.theme.page.light' : 'ui.theme.page.dark')))
+    head.append(el('h3', 'theme-shelf-title', t(light ? 'ui.theme.page.light' : 'ui.theme.page.dark')))
+    head.append(el('span', 'theme-shelf-hint', t('ui.settings.themeWallHint')))
     const lib = el('div', 'theme-shelf-lib')
     if (snap.libraryTheme[variant] !== current) {
       const set = this.button('ui.settings.themeSetLibraryDefault', null, () => {
@@ -243,7 +584,7 @@ export class ThemePage {
       follow.dataset.themeFollowLibrary = variant
       lib.append(follow)
     }
-    head.append(lib)
+    if (lib.childElementCount > 0) head.append(lib)
     const grid = el('div', 'theme-grid')
     grid.dataset.settingsThemeSlotButtons = variant
     grid.setAttribute('role', 'group')

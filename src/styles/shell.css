@@ -248,6 +248,10 @@ body[data-dock-left='closed'] #topbar {
   padding-inline: var(--ui-gap-4);
   background: transparent;
 }
+/* 设置页激活：顶栏页签条由 surface 渐隐到 sunken，底缘接上紧邻的设置导航，消除 42px 硬切；其他面保持透明 */
+body:has(#center-surface[data-face='settings']) .topbar-main {
+  background: linear-gradient(to bottom, var(--ui-surface) 0%, var(--ui-surface-sunken) 100%);
+}
 /* 第一行中部页签区：占满剩余宽度、内容左对齐；溢出仍由 .center-tabs 渐隐与全部页签集合处理 */
 .topbar-tabs {
   display: flex;

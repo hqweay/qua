@@ -182,6 +182,7 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     return true
   },
   'core.doctree/show': (_a, app) => app.showDocTree(),
+  'core.longlib/open': (_a, app) => app.showLongLibrary(),
   'core.doctree/collect': (a, app) => {
     const ids = idsOfThisCall(a, app, { allRows: true })
     return ids !== null && app.collectToDocTree(ids)

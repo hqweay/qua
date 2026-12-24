@@ -12,10 +12,24 @@
     opacity: 0;
   }
 }
+/* 菜单/浮层统一进场（设计稿 06：100ms 淡入 + 8px 位移）；位移走 --ui-overlay-shift */
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-overlay-shift));
+  }
+}
 @keyframes panel-in {
   from {
     opacity: 0;
-    transform: scale(0.98) translateY(-3px);
+    transform: translateY(var(--ui-overlay-shift));
+  }
+}
+/* Toast 从底部滑入（400ms，设计稿 06） */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-toast-shift));
   }
 }
 @keyframes drawer-in {
@@ -65,15 +79,12 @@
   border-radius: var(--ui-radius-float);
   box-shadow: var(--ui-shadow-float);
   overflow: hidden;
-  /* 菜单默认**不进场**（即时出现）；独立面板由 `.layer-panel` 带微缩进场（见下） */
+  /* 菜单统一一档：100ms 淡入 + 8px 位移（设计稿 06）；级联子面板 .layer-sub 不重播 */
+  animation: float-in var(--ui-dur-overlay) var(--ui-ease-out);
 }
-/*
-  **独立面板**（命令面板）：不属于任何一处的整窗级浮层，保留一段微缩进场——
-  140ms（`--ui-dur-1` 档），transform-origin 在顶部（placeNear 无锚点时落在视口上部）。
-  菜单（锚定、上下文）不用它：原生菜单的手感是「指哪来哪、立刻在」。
-*/
+/* 独立面板（命令面板）：同一份 100ms + 8px 进场，不再单独一条慢档 */
 .layer.layer-panel {
-  animation: panel-in var(--ui-dur-1) var(--ui-ease-out);
+  animation: float-in var(--ui-dur-overlay) var(--ui-ease-out);
   transform-origin: 50% 0;
 }
 /*
@@ -222,16 +233,17 @@
 .layer-item {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-4);
+  gap: var(--ui-gap-3);
   width: 100%;
-  height: 30px;
+  height: var(--ui-menu-row-h);
   padding: 0 var(--ui-gap-3);
   margin-inline: var(--ui-gap-1);
-  /* 行自身圆角比浮层壳小一档：高亮块贴着壳里缘转角，不与壳的圆角打架 */
-  border-radius: var(--ui-radius-md);
+  /* 菜单行：32 行高 / 8 圆角（设计稿 03），与浮层壳同圆角 */
+  border-radius: var(--ui-radius-menu-row);
   text-align: left;
   color: var(--ui-text);
   font-size: var(--ui-fs-sm);
+  transition: background-color var(--ui-dur-state) var(--ui-ease-out);
 }
 /* 键盘/指针正停在哪一行：是位置不是圈选，走中性底；强调色只留给下面「当前选中」那一条 */
 .layer-item[data-active='1'] {
@@ -289,10 +301,30 @@
   font-family: var(--ui-font-mono);
   max-width: 58%;
 }
+/* 快捷键键帽：等宽小键帽、右对齐、可读（设计稿 03：不弱成看不清的灰字）。
+   走 surface-sunken 底 + 细边 + text-secondary 字，和正文标签同级可读。 */
 .layer-key {
   flex: 0 0 auto;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  margin-inline-start: auto;
+  padding: 0 var(--ui-gap-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+/* 带 hint 的行：keycap 仍贴右缘；hint 被 label 的 grow 推到右侧 */
+.layer-hint + .layer-key {
+  margin-inline-start: 0;
 }
 /* 会开下一层的行尾箭头：只是「还有一层」的信号，不参与点击
    （点击整行＝开子菜单；再给箭头挂事件就是同一动作的第二个入口） */
@@ -303,10 +335,21 @@
   line-height: 1;
 }
 .layer-empty {
-  padding: var(--ui-gap-5);
+  padding: var(--ui-gap-4);
   text-align: center;
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-sm);
+}
+.layer-empty-title {
+  display: block;
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+.layer-empty-hint {
+  display: block;
+  margin-top: var(--ui-gap-1);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
 }
 /* 列表底部的一行键位提示：与列表同宽、小字、压一条上分隔线（不抢候选行） */
 .layer-foot {
@@ -318,7 +361,7 @@
 }
 /* `#`/`##` 检索：无分组标题的单一紧凑列表；名称优先，右侧短提示窄宽先让位 */
 .layer-compact .layer-item {
-  height: var(--ui-row-h);
+  height: var(--ui-menu-row-h);
   gap: var(--ui-gap-3);
 }
 .layer-compact .layer-ico {
@@ -412,7 +455,7 @@
   气泡每次刷新都是整颗重建，动画若挂在 `.selbar` 上，点色轴就会重放一遍淡入 —— 看着像闪一下。
 */
 .selbar.selbar-enter {
-  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
+  animation: float-in var(--ui-dur-overlay) var(--ui-ease-out);
 }
 /*
   二级画在主条之前（column 顺序）⇒ 视觉上向上长；placeNear 读到变高的 boxH
@@ -545,7 +588,7 @@
   box-shadow: var(--ui-shadow-float);
   padding: var(--ui-gap-4);
   font-size: var(--ui-fs-sm);
-  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
+  animation: float-in var(--ui-dur-overlay) var(--ui-ease-out);
 }
 
 /*
@@ -1074,8 +1117,8 @@
   color: var(--ui-accent);
 }
 .popover.datepick-pop button:not(.ui-btn):not(.prop-clear):focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .popover.datepick-pop button.datepick-today {
   padding: var(--ui-gap-1) var(--ui-gap-2);
@@ -1166,6 +1209,18 @@
   padding: 0;
   color: inherit;
   background: transparent;
+}
+/* 搜索无结果的「新建页」是统一空态的紫色主按钮：权重压过上一行搜索面通用复位，保留紫底白字 */
+.popover.search-overlay .ui-empty button.ui-empty-primary {
+  height: var(--ui-ctl-h-sm);
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-accent);
+  color: var(--ui-paper);
+}
+.popover.search-overlay .ui-empty button.ui-empty-primary:hover {
+  filter: brightness(0.93);
 }
 /* 行本身是列表行，不是卡片：通用 `.popover button` 的边框在这里必须复位。
    选择器要与 `.popover button:not(.ui-btn):not(.prop-clear)` 同权重，且写在其后。 */
@@ -1873,18 +1928,19 @@
 .toast {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-3);
+  gap: 8px;
   background: var(--ui-surface-raised);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-pill);
-  padding: var(--ui-gap-3) var(--ui-gap-5);
+  padding: 6px 16px 6px 10px;
   box-shadow: var(--ui-shadow-pop);
   font-size: var(--ui-fs-sm);
   /* 长文案兜底：不封顶会折成一颗胖胶囊；封顶后允许折行（省略号会吃掉结果反馈本身） */
   max-width: min(560px, calc(100vw - var(--ui-gap-6) * 2));
-  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
+  /* Toast 单独一档：400ms 从底部滑入（设计稿 06） */
+  animation: toast-in var(--ui-dur-toast) var(--ui-ease-out);
   opacity: 1;
-  transition: opacity var(--ui-dur-2) ease, transform var(--ui-dur-2) ease;
+  transition: opacity var(--ui-dur-state) ease, transform var(--ui-dur-state) ease;
 }
 /* 可执行提示条：容器本身不吃事件（见 `.toasts`），有动作时才把这一条放出来 */
 .toast[data-action='1'] {
@@ -1901,6 +1957,31 @@
 .toast-action:hover {
   background: var(--ui-accent-soft);
 }
+/* 带色点的胶囊：点色说明结果类型（成功绿 / 提醒橙 / 说明灰），文字仍是主角 */
+.toast-dot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ui-text-tertiary);
+  color: var(--ui-paper);
+}
+.toast-dot .ico {
+  width: 11px;
+  height: 11px;
+}
+.toast-ok .toast-dot {
+  background: var(--ui-ok);
+}
+.toast-warn .toast-dot {
+  background: var(--ui-warn);
+}
+.toast-msg {
+  min-width: 0;
+}
 .toast-ok {
   border-color: var(--ui-ok);
 }
@@ -1909,7 +1990,7 @@
 }
 .toast.out {
   opacity: 0;
-  transform: translateY(6px);
+  transform: translateY(12px);
 }
 
 /*
@@ -2475,8 +2556,9 @@
 /* ============================================================ 确认框 */
 
 /*
- * 后果性动作的最后一道闸。形状刻意小：它是**一句问**，不是一张表单——
- * 后果文案 ＋ 两颗按钮，没有第三个内容槽（要选择的是菜单，不是确认框）。
+ * 后果性动作的最后一道闸。一句问 ＋ 后果说明 ＋ 两颗 36 高按钮：
+ * 左侧 34px 图标块（危险＝红底红图标）＋ 16px 问句标题；遮罩只把身后压后半步（--ui-scrim-soft）。
+ * 形状刻意小：没有第三个内容槽（要选择的是菜单，不是确认框）。
  */
 .confirm-backdrop {
   position: fixed;
@@ -2484,51 +2566,102 @@
   z-index: var(--ui-z-confirm);
   display: grid;
   place-items: center;
-  background: var(--ui-scrim);
-  animation: overlay-in var(--ui-dur-1) var(--ui-ease-out);
+  background: var(--ui-scrim-soft);
+  animation: overlay-in var(--ui-dur-overlay) var(--ui-ease-out);
 }
 .confirm {
-  width: min(360px, calc(100vw - 32px));
+  width: min(388px, calc(100vw - 32px));
   background: var(--ui-surface-raised);
-  /* 遮罩之上也是「临时面」：影分层，不叠实边框（遮罩已经把身后压暗了） */
-  border-radius: var(--ui-radius-float);
-  box-shadow: var(--ui-shadow-float);
-  padding: var(--ui-gap-4) var(--ui-gap-5);
+  border-radius: var(--ui-radius-dialog);
+  box-shadow: var(--ui-shadow-dialog);
+  padding: 20px 24px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: float-in var(--ui-dur-overlay) var(--ui-ease-out);
+}
+.confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.confirm-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.confirm[data-danger='1'] .confirm-icon {
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
 }
 .confirm-title {
-  font-weight: 600;
-  font-size: var(--ui-fs-sm);
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: var(--ui-fw-medium);
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--ui-text);
 }
 .confirm-body {
-  margin-top: var(--ui-gap-2);
+  margin-top: 0;
   color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-xs);
-  line-height: 1.5;
+  font-size: var(--ui-fs-sm);
+  line-height: 1.65;
 }
 .confirm-actions {
   display: flex;
   justify-content: flex-end;
-  gap: var(--ui-gap-2);
-  margin-top: var(--ui-gap-4);
+  gap: var(--ui-gap-3);
+  margin-top: 6px;
+}
+.confirm-cancel,
+.confirm-ok {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ui-ctl-h);
+  padding: 0 16px;
+  border-radius: var(--ui-radius-ctl);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.confirm-cancel {
+  border: var(--ui-sep) solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-low);
+}
+.confirm-cancel:hover {
+  background: var(--ui-bg-hover);
 }
 .confirm-ok {
   border: 0;
   background: var(--ui-accent);
-  color: var(--ui-surface);
-  font: inherit;
-  font-size: var(--ui-fs-xs);
-  font-weight: 600;
-  padding: 4px var(--ui-gap-4);
-  border-radius: var(--ui-radius-sm);
-  cursor: pointer;
+  color: var(--ui-paper);
 }
-/* 危险动作：确认钮说同一种话（警示色），后果已经在文案里写明 */
+.confirm-ok:hover {
+  filter: brightness(0.93);
+}
+/* 危险动作：确认钮说同一种话（--ui-danger），后果已经在文案里写明 */
 .confirm[data-danger='1'] .confirm-ok {
   background: var(--ui-danger);
 }
+.confirm[data-danger='1'] .confirm-ok:hover {
+  filter: brightness(0.93);
+}
+.confirm-cancel:focus-visible,
 .confirm-ok:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
 
 /* ============================================================ 图标选择器
@@ -3059,7 +3192,7 @@
   color: var(--ui-accent);
 }
 .ai-batch .batch-title-text:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 .ai-batch .batch-title-input {
@@ -3117,8 +3250,8 @@
   color: var(--ui-text);
 }
 .ai-batch .batch-title-menu-item:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .ai-batch .batch-title-menu-item[data-danger='1'] {
   color: var(--ui-danger);
@@ -3166,8 +3299,8 @@
   color: var(--ui-text);
 }
 .ai-batch .batch-icon-btn:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .ai-batch .batch-icon-btn:active:not(:disabled) {
   transform: scale(0.97);
@@ -3263,8 +3396,8 @@
   display: none;
 }
 .ai-batch .batch-delegated-summary:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .ai-batch .batch-delegated-item[data-static='1'] .batch-delegated-summary {
   cursor: default;
@@ -3539,7 +3672,7 @@
   cursor: pointer;
 }
 .ai-batch .batch-cite:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
-.ai-batch .batch-cite:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.ai-batch .batch-cite:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
 .ai-batch .batch-cite-disabled { cursor: default; opacity: var(--ui-soft); }
 .ai-batch .batch-cite-disabled:hover { background: var(--ui-surface-sunken); color: var(--ui-text-secondary); }
 .ai-batch .batch-cite-main {
@@ -3895,8 +4028,8 @@
 }
 .ai-batch .batch-chip-name:hover:not(:disabled) { color: var(--ui-accent); }
 .ai-batch .batch-chip-name:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .ai-batch .batch-chip-name:disabled { opacity: var(--ui-faint); cursor: default; }
 .ai-batch .batch-chip-remove {
@@ -3907,7 +4040,7 @@
   color: var(--ui-text-tertiary);
 }
 .ai-batch .batch-chip-remove:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 0;
 }
 .ai-batch .batch-question-wrap {
@@ -4012,8 +4145,8 @@
   color: var(--ui-text);
 }
 .ai-batch .batch-config-btn:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .ai-batch .batch-config-btn:disabled { opacity: var(--ui-faint); cursor: default; }
 .ai-batch .batch-composer-bottom {
@@ -4124,8 +4257,8 @@
   color: var(--ui-text);
 }
 .batch-model:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .batch-model:disabled { opacity: var(--ui-faint); cursor: default; }
 .batch-model[data-invalid='1'] {
@@ -4475,7 +4608,11 @@
 .batch-model-option:hover,
 .batch-model-option[data-active='1'] { background: var(--ui-bg-hover); }
 .batch-model-option:focus { outline: none; }
-.batch-model-option:focus-visible { box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent); }
+.batch-model-option:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
+  box-shadow: none;
+}
 .batch-model-option[data-disabled='1'] {
   cursor: default;
   opacity: var(--ui-faint);
@@ -4591,7 +4728,11 @@
   cursor: pointer;
 }
 .batch-model-section:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
-.batch-model-section:focus-visible { outline: none; box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent); }
+.batch-model-section:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
+  box-shadow: none;
+}
 .batch-model-section-chev {
   display: inline-flex;
   align-items: center;
@@ -4760,8 +4901,8 @@
   color: var(--ui-text);
 }
 .batch-mode-option:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .batch-mode-option[data-selected='1'] {
   background: var(--ui-accent-soft);
@@ -4972,7 +5113,7 @@
 }
 .ai-batch .batch-send:active:not(:disabled) { transform: scale(0.97); }
 .ai-batch .batch-send:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 .ai-batch .batch-send:disabled {
@@ -5010,8 +5151,8 @@
   color: var(--ui-text);
 }
 .ai-batch .batch-composer .assistant-attachment-add:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .ai-batch .batch-composer .assistant-attachment-add .ico {
   inline-size: var(--ui-icon-md);
@@ -5128,7 +5269,7 @@
 }
 .ai-batch .ui-btn { max-width: 100%; overflow: hidden; }
 .ai-batch .ui-btn:disabled { opacity: var(--ui-faint); cursor: default; }
-.ai-batch :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.ai-batch :focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
 .ai-batch .batch-question:focus-visible { outline: none; }
 .ai-batch .batch-model-search-input:focus,
 .ai-batch .batch-model-search-input:focus-visible { outline: none; }

@@ -578,6 +578,8 @@ export interface ViewOpts {
    * （槽卡的收起是**另一个轴**，走 `collapsedCards`，不是这张折叠表）。
    */
   focusSurface?: boolean
+  /** 文档模式根标题下显示创建/最近修改时间；装配层读设备偏好 */
+  showDocInfo?: () => boolean
   /**
    * **空块占位文案**（省略＝不挂占位，空行就是空行）。
    *
@@ -1238,6 +1240,7 @@ export class BlockEditor {
   readonly embeds: EmbedBodies
   /** 这一面是不是「一屏就是这一块」的聚焦面（见 `ViewOpts.focusSurface`） */
   readonly focusSurface: boolean
+  readonly showDocInfo?: () => boolean
   /** 空块占位（见 `ViewOpts.emptyPlaceholder`；省略＝默认）；渲染协作对象画行时读它 */
   readonly emptyPlaceholder: string | undefined
   /**
@@ -1342,6 +1345,7 @@ export class BlockEditor {
     this.mirrorBody = o.mirrorBody === true
     this.returnEmbedMirror = o.returnEmbedMirror
     this.focusSurface = o.focusSurface === true
+    this.showDocInfo = o.showDocInfo
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
     this.embedOwner = o.embedOwner
@@ -2138,6 +2142,12 @@ export class BlockEditor {
     this.prefetchRefBadges()
   }
 
+  /** 外观（文档字体/字号/行高/段距/文档信息）变了：作废行高实测与前缀索引后整屏重画 */
+  refreshAppearance(): void {
+    this.render.invalidateHeights()
+    this.renderAll()
+  }
+
   /**
    * **引用角标的全库口径**：工作集模式只认共享缓存——未命中 = 还没到齐，先不画角标，
    * 不拿工作集子集数冒充总数（先小后大的半截数比没有更坏；缓存只在派生表 ready 时填入，
@@ -2240,6 +2250,7 @@ export class BlockEditor {
       (id) => !refBadgeCache.has(id) || refBadgePendingRefresh.has(id),
     )
     if (ids.length === 0) return
+    const epoch = this.viewEpoch
     this.relationsPending = true
     void loadRefBadges(ids)
       .then(() => {
@@ -2251,6 +2262,8 @@ export class BlockEditor {
       .catch((e) => console.warn(`[editor] ref badge prefetch failed: ${e instanceof Error ? e.message : String(e)}`))
       .finally(() => {
         this.relationsPending = false
+        // 在途批次只覆盖旧视图，切栏后要补齐新结果的引用数。
+        if (epoch !== this.viewEpoch && liveEditors.has(this)) this.prefetchRefBadges()
       })
   }
 
@@ -6168,6 +6181,7 @@ export class BlockEditor {
       }
     }
     this.render.renderAll({ resetViewport: true })
+    if (this.store.partial) this.prefetchRefBadges()
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')

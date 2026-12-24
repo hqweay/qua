@@ -25,8 +25,8 @@ import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
 import type { ThemeApi } from '../../core/theme/api.ts'
 import { PluginPage } from './plugin-page.ts'
-import { settingRow } from './setting-row.ts'
-import { ThemePage, type ThemePageDeps } from './theme-page.ts'
+import { settingGroup, settingRow } from './setting-row.ts'
+import { ThemePage, type AppearanceState, type ThemePageDeps } from './theme-page.ts'
 import type { PluginAdminApi } from '../../core/plugin/api.ts'
 import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
 import type { LanAccessInfo } from '../../core/kernel/lan.ts'
@@ -60,6 +60,18 @@ interface SettingsPrefs {
   enterStyle: 'roam' | 'logseq'
   /** 页签条的摆法（设备态） */
   tabBar: { side: 'top' | 'left' }
+  /** 动效档位（设备态）：克制／丰富 */
+  motion: 'low' | 'high'
+  /** 界面 / 文档外观偏好（设备态） */
+  uiFontFamily: string
+  uiFontSize: 'small' | 'default' | 'large'
+  docFontFamily: string
+  codeFontFamily: string
+  docFallbackFont: string
+  docFontSize: number
+  docLineHeight: number
+  docParaGap: number
+  docShowInfo: boolean
   /** 侧槽窄条（设备态） */
   dockRail: 'auto' | 'on' | 'off'
   /** 新导入静态图片压成 AVIF（设备态） */
@@ -141,6 +153,12 @@ export interface SettingsFaceDeps {
   patchUpdatesAuto: (auto: boolean) => void
   /** 写「Enter 拆块风格」（设备态；装配层落盘，下次 Enter 生效） */
   patchEnterStyle: (style: 'roam' | 'logseq') => void
+  /** 写「动效档位」（设备态；装配层落盘并写 body[data-motion]，系统减动效时强制 low） */
+  patchMotion: (motion: 'low' | 'high') => void
+  /** 写「界面 / 文档外观偏好」（设备态；装配层落盘并刷新 CSS 变量 / 重画文档） */
+  patchAppearance: (patch: Partial<AppearanceState>) => void
+  /** 桌面壳枚举本机字体族（只读 IPC）；网页版缺席 */
+  listFonts?: () => Promise<string[]>
   /** 页签条摆在顶部还是左侧 */
   setTabBarSide: (side: 'top' | 'left') => void
   setDockRail: (mode: 'auto' | 'on' | 'off') => void
@@ -191,16 +209,26 @@ export interface SettingsFaceDeps {
   plugins?: PluginAdminApi
 }
 
+/**
+ * 页内导航：按「常用 / 扩展与数据」两组排。组序与组内序就是界面上的顺序；
+ * 每组有组标题，当前项由 `paintTabs` 标 `aria-current="page"`。
+ */
 const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
   { tab: 'theme', label: 'ui.settings.tab.theme', icon: 'palette', group: 0 },
-  { tab: 'plugins', label: 'ui.settings.tab.plugins', icon: 'puzzle', group: 0 },
   { tab: 'calendar', label: 'ui.settings.tab.calendar', icon: 'calendar', group: 0 },
   { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
-  { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 0 },
+  { tab: 'plugins', label: 'ui.settings.tab.plugins', icon: 'puzzle', group: 1 },
+  { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 1 },
   { tab: 'sync', label: 'ui.settings.tab.sync', icon: 'cloud-sync', group: 1 },
   { tab: 'api', label: 'ui.settings.tab.api', icon: 'terminal', group: 1 },
   { tab: 'about', label: 'ui.settings.tab.about', icon: 'info', group: 1 },
+]
+
+/** 导航分组的标题（与 TABS 的 group 编号一一对应） */
+const NAV_GROUPS: readonly { group: 0 | 1; label: MsgId }[] = [
+  { group: 0, label: 'ui.settings.nav.common' },
+  { group: 1, label: 'ui.settings.nav.extended' },
 ]
 
 /** 关于页的来源链接（应用事实，不随库走） */
@@ -241,20 +269,28 @@ export class SettingsFace {
   private readonly tabs: typeof TABS
   readonly root: HTMLElement
   private readonly deps: SettingsFaceDeps
-  /** 正在捕获新键的行（同一时刻至多一行）；Esc 或失焦取消 */
-  private capturingId: string | null = null
-  /** 老板键的捕获/冲突确认（与命令键位分开：它的合法性判据与冲突口径不同） */
-  /** 正在录哪一颗全局键 */
-  private capturingBoss: GlobalKeyId | null = null
-  private confirmBossConflict: string | null = null
+  /**
+   * 键位录制状态（同一时刻至多一行；Esc／取消／失焦退出且不改键）。
+   * 状态机：idle → capturing（已按出草稿键）→ conflict（草稿被别的行占用）→ confirmed（回车或再按一遍保存）。
+   * `rowId`：命令键 ＝ bindings 行 id；全局键 ＝ `global:boss` / `global:note`。
+   */
+  private capture: {
+    /** 本次录制会话号：每次重画（按出草稿/冲突/退格）换新号，旧录制框被摘除时的 blur 不误取消新会话 */
+    seq: number
+    rowId: string
+    global: boolean
+    /** 已按出的草稿键（canonical）；null ＝ 还没按 */
+    draft: string | null
+    /** 冲突时已再按一遍确认的占用者 id；换草稿键即清空 */
+    confirmOwner: string | null
+  } | null = null
+  private captureSeq = 0
   /** 快捷键页检索词：活在这一台面内（面关即弃），切页回来还在 */
   private keysQuery = ''
-  /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 bodyKeys 的 paintList） */
+  /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 keysPage 的 paintList） */
   private keysHighlightId: string | null = null
   /** 深链落页后把焦点交给检索框一次（等输入框进文档再聚焦） */
   private keysFocusPending = false
-  /** 捕获冲突时已提示过的占用者（再按一遍才确认）；换行或取消即作废 */
-  private confirmConflict: string | null = null
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
   /** 当前页：默认「界面」（最常用、最短的一页） */
   private activeTab: SettingsSection = 'interface'
@@ -331,27 +367,22 @@ export class SettingsFace {
   ): void {
     this.leavePanels(tab)
     this.activeTab = tab
-    this.capturingBoss = null
-    this.confirmBossConflict = null
+    this.capture = null
     this.wantNotesOpen = opts?.expandNotes === true
     // 深链意图（自动化卡键位格）：查询词预填、目标行高亮；焦点落在检索框，落页即可直接搜/改词
     if (opts?.keysQuery !== undefined) this.keysQuery = opts.keysQuery
     if (opts?.keysQuery !== undefined || opts?.keysActionId) this.keysFocusPending = true
     if (opts?.keysActionId) {
       this.keysHighlightId = opts.keysActionId
-      this.capturingId = null
-      this.confirmConflict = null
+      this.capture = null
     }
     if (this.root.isConnected) this.render()
     this.bodyEl.scrollTop = 0
   }
 
   dispose(): void {
-    this.capturingId = null
-    this.confirmConflict = null
+    this.capture = null
     this.keysFocusPending = false
-    this.capturingBoss = null
-    this.confirmBossConflict = null
     this.themePage?.dispose()
     this.themePage = null
     this.pluginPage?.dispose()
@@ -384,16 +415,20 @@ export class SettingsFace {
       let currentGroup: number | null = null
       for (const def of this.tabs) {
         if (currentGroup !== def.group) {
-          if (groupEl) {
-            const sep = document.createElement('div')
-            sep.className = 'settings-nav-sep'
-            sep.setAttribute('role', 'presentation')
-            this.tabsEl.append(sep)
-          }
+          const group = NAV_GROUPS.find((g) => g.group === def.group)
+          const section = document.createElement('div')
+          section.className = 'settings-nav-section'
+          section.setAttribute('role', 'group')
+          if (group) section.setAttribute('aria-label', t(group.label))
+          const cap = document.createElement('div')
+          cap.className = 'settings-nav-cap'
+          cap.setAttribute('aria-hidden', 'true')
+          if (group) cap.textContent = t(group.label)
           groupEl = document.createElement('div')
           groupEl.className = 'settings-nav-group'
           groupEl.setAttribute('role', 'presentation')
-          this.tabsEl.append(groupEl)
+          section.append(cap, groupEl)
+          this.tabsEl.append(section)
           currentGroup = def.group
         }
         const b = document.createElement('button')
@@ -419,8 +454,13 @@ export class SettingsFace {
   private paintTabs(): void {
     for (const [tab, b] of this.tabButtons) {
       const on = tab === this.activeTab
-      if (on) b.dataset.on = '1'
-      else delete b.dataset.on
+      if (on) {
+        b.dataset.on = '1'
+        b.setAttribute('aria-current', 'page')
+      } else {
+        delete b.dataset.on
+        b.removeAttribute('aria-current')
+      }
       b.setAttribute('aria-selected', String(on))
       b.tabIndex = on ? 0 : -1
     }
@@ -448,8 +488,7 @@ export class SettingsFace {
     if (tab === this.activeTab) return
     this.leavePanels(tab)
     this.activeTab = tab
-    this.capturingBoss = null
-    this.confirmBossConflict = null
+    this.capture = null
     // 只换身体：导航按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
     this.renderBody()
@@ -512,13 +551,18 @@ export class SettingsFace {
     page.dataset.settingsPage = this.activeTab
     switch (this.activeTab) {
       case 'interface':
-        page.append(this.pageHead('ui.settings.tab.interface'), this.sectionInterface())
+        page.append(this.pageHead('ui.settings.tab.interface', 'ui.settings.desc.interface'), this.sectionInterface())
         break
       case 'theme':
         page.classList.add('settings-page--wide')
-        page.append(this.pageHead('ui.settings.tab.theme'))
+        page.append(this.pageHead('ui.settings.themePageTitle'))
         if (this.deps.themes) {
-          this.themePage ??= new ThemePage({ ...this.deps, api: this.deps.themes })
+          this.themePage ??= new ThemePage({
+            ...this.deps,
+            api: this.deps.themes,
+            motion: () => this.deps.prefs().motion,
+            appearance: () => this.deps.prefs(),
+          })
           page.append(this.themePage.root)
         }
         break
@@ -532,9 +576,11 @@ export class SettingsFace {
       case 'calendar':
         page.append(this.pageHead('ui.settings.tab.calendar'), this.sectionCalendar())
         break
-      case 'keys':
-        page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
+      case 'keys': {
+        const [head, body] = this.keysPage()
+        page.append(head, body)
         break
+      }
       case 'sync':
         page.append(this.pageHead('ui.settings.tab.sync'), this.sectionSync())
         break
@@ -550,7 +596,10 @@ export class SettingsFace {
         page.append(this.pageHead('ui.settings.tab.about'), this.sectionAbout())
         break
     }
+    const keep = this.bodyEl.scrollTop
     this.bodyEl.replaceChildren(page)
+    // 行内动作（切档/录制/重画）不丢滚动位置；切页/深链由调用方在 render 后显式归零
+    this.bodyEl.scrollTop = keep
   }
 
   /* ---------------------------------------------------------- 机器接口 */
@@ -599,7 +648,7 @@ export class SettingsFace {
       inp.spellcheck = false
       inp.dataset[dataset] = ''
       const row = document.createElement('div')
-      row.className = 'settings-row settings-row--field'
+      row.className = 'settings-row'
       const main = document.createElement('div')
       main.className = 'settings-row-main'
       main.append(lab)
@@ -614,7 +663,7 @@ export class SettingsFace {
     const tokenEl = field('ui.settings.api.token', 'apiToken')
 
     const mcpRow = document.createElement('div')
-    mcpRow.className = 'settings-row settings-row--field'
+    mcpRow.className = 'settings-row'
     const mcpMain = document.createElement('div')
     mcpMain.className = 'settings-row-main'
     const mcpLabel = document.createElement('label')
@@ -781,18 +830,14 @@ export class SettingsFace {
     codeInput.readOnly = true
     codeInput.spellcheck = false
     codeInput.dataset.lanCode = ''
-    const urlRow = settingRow('ui.settings.lan.url', urlInput, { settings: 'lan-url', modifier: 'settings-row--field' })
-    const codeRow = settingRow('ui.settings.lan.code', codeInput, { settings: 'lan-code', modifier: 'settings-row--field' })
+    const urlRow = settingRow({ title: 'ui.settings.lan.url', control: urlInput, settings: 'lan-url' })
+    const codeRow = settingRow({ title: 'ui.settings.lan.code', control: codeInput, settings: 'lan-code' })
     urlRow.hidden = true
     codeRow.hidden = true
 
     sec.append(
       hint,
-      settingRow('ui.settings.lan.toggle', toggle.label, {
-        desc: 'ui.settings.lan.toggleHint',
-        settings: 'lan-toggle',
-        modifier: 'settings-row--toggle',
-      }),
+      settingRow({ title: 'ui.settings.lan.toggle', desc: 'ui.settings.lan.toggleHint', control: toggle.label, settings: 'lan-toggle' }),
       statusRow,
       urlRow,
       codeRow,
@@ -846,21 +891,26 @@ export class SettingsFace {
   /* ---------------------------------------------------------- 界面 */
 
   private sectionInterface(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-rows'
+    const sec = document.createElement('div')
+    sec.className = 'settings-groups'
     sec.dataset.settings = 'interface'
     sec.append(
-      this.rowLanguage(),
-      this.rowJournalDate(),
-      this.rowPropsLine(),
-      this.rowTabBar(),
-      this.rowDockRail(),
-      this.rowEnterStyle(),
-      this.rowImageAvif(),
-      this.rowLinkTitle(),
-      this.rowLinkFavicons(),
-      this.rowBackgroundResident(),
-      this.rowDebugOverlay(),
+      settingGroup({ title: 'ui.settings.sec.language', name: 'language' }, [this.rowLanguage(), this.rowJournalDate()]),
+      settingGroup({ title: 'ui.settings.sec.layout', name: 'layout' }, [
+        this.rowPropsLine(),
+        this.rowTabBar(),
+        this.rowDockRail(),
+        this.rowEnterStyle(),
+      ]),
+      settingGroup({ title: 'ui.settings.sec.links', name: 'links' }, [
+        this.rowImageAvif(),
+        this.rowLinkTitle(),
+        this.rowLinkFavicons(),
+      ]),
+      settingGroup({ title: 'ui.settings.sec.background', name: 'background' }, [
+        this.rowBackgroundResident(),
+        this.rowDebugOverlay(),
+      ]),
     )
     return sec
   }
@@ -870,31 +920,19 @@ export class SettingsFace {
    * 农历/节日行只在中文界面出现（英文日历按既有口径只留公历）。
    */
   private sectionCalendar(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-rows'
-    sec.dataset.settings = 'calendar'
-    const control = document.createElement('div')
-    control.className = 'settings-theme'
     const current = this.deps.prefs().calendar.weekStart
-    for (const opt of CALENDAR_WEEK_STARTS) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.calendarWeekStart = opt.value
-      b.textContent = t(opt.label)
-      if (current === opt.value) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.patchCalendarDisplay({ weekStart: opt.value })
+    const control = this.segmented(
+      'calendarWeekStart',
+      CALENDAR_WEEK_STARTS.map((o) => ({ value: o.value, label: o.label })),
+      current,
+      (weekStart) => {
+        this.deps.patchCalendarDisplay({ weekStart })
         this.render()
-      })
-      control.append(b)
-    }
-    sec.append(
-      settingRow('ui.settings.calendarWeekStart', control, {
-        desc: 'ui.settings.calendarWeekStartHint',
-        settings: 'calendar-week-start',
-      }),
+      },
     )
+    const rows: HTMLElement[] = [
+      settingRow({ title: 'ui.settings.calendarWeekStart', desc: 'ui.settings.calendarWeekStartHint', control, settings: 'calendar-week-start' }),
+    ]
     const weekNumbers = this.toggleInput(
       'settingsCalendarWeekNumbers',
       this.deps.prefs().calendar.weekNumbers !== 'off',
@@ -902,13 +940,7 @@ export class SettingsFace {
       false,
       (on) => this.deps.patchCalendarDisplay({ weekNumbers: on ? 'auto' : 'off' }),
     )
-    sec.append(
-      settingRow('ui.settings.calendarWeekNumbers', weekNumbers.label, {
-        desc: 'ui.settings.calendarWeekNumbersHint',
-        settings: 'calendar-week-numbers',
-        modifier: 'settings-row--toggle',
-      }),
-    )
+    rows.push(settingRow({ title: 'ui.settings.calendarWeekNumbers', desc: 'ui.settings.calendarWeekNumbersHint', control: weekNumbers.label, settings: 'calendar-week-numbers' }))
     if (getLocale() === 'zh') {
       const lunar = this.toggleInput(
         'settingsCalendarLunar',
@@ -924,47 +956,54 @@ export class SettingsFace {
         false,
         (on) => this.deps.patchCalendarDisplay({ festivals: on }),
       )
-      sec.append(
-        settingRow('ui.settings.calendarLunar', lunar.label, {
-          desc: 'ui.settings.calendarLunarHint',
-          settings: 'calendar-lunar',
-          modifier: 'settings-row--toggle',
-        }),
-        settingRow('ui.settings.calendarFestivals', festivals.label, {
-          desc: 'ui.settings.calendarFestivalsHint',
-          settings: 'calendar-festivals',
-          modifier: 'settings-row--toggle',
-        }),
+      rows.push(
+        settingRow({ title: 'ui.settings.calendarLunar', desc: 'ui.settings.calendarLunarHint', control: lunar.label, settings: 'calendar-lunar' }),
+        settingRow({ title: 'ui.settings.calendarFestivals', desc: 'ui.settings.calendarFestivalsHint', control: festivals.label, settings: 'calendar-festivals' }),
       )
     }
+    const sec = document.createElement('div')
+    sec.className = 'settings-groups'
+    sec.dataset.settings = 'calendar'
+    sec.append(settingGroup({ title: 'ui.settings.sec.calendar', name: 'calendar' }, rows))
     return sec
   }
 
-  /** 普通设置行：左名+说明，右控件；行间由 CSS 的极淡分隔线分开，不套卡片 */
-  private rowLanguage(): HTMLElement {
+  /** 分段控件：统一 36 高槽 + 28 高滑块，当前档 aria-pressed 与 --on 同时标 */
+  private segmented<T extends string>(
+    attr: string,
+    opts: readonly { value: T; label: MsgId }[],
+    current: T | null,
+    onPick: (value: T) => void,
+  ): HTMLElement {
     const control = document.createElement('div')
     control.className = 'settings-theme'
-    const current = this.deps.prefs().locale
-    const options: readonly { locale: 'zh' | 'en'; label: 'ui.locale.zh' | 'ui.locale.en' }[] = [
-      { locale: 'zh', label: 'ui.locale.zh' },
-      { locale: 'en', label: 'ui.locale.en' },
-    ]
-    for (const opt of options) {
+    control.setAttribute('role', 'group')
+    for (const opt of opts) {
       const b = document.createElement('button')
       b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.settingsLocale = opt.locale
+      b.className = 'settings-theme-opt'
+      b.dataset[attr] = opt.value
       b.textContent = t(opt.label)
-      if (current === opt.locale) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.invoke('core.view/set-locale', { locale: opt.locale })
-      })
+      const on = current === opt.value
+      b.setAttribute('aria-pressed', String(on))
+      if (on) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => onPick(opt.value))
       control.append(b)
     }
-    return settingRow('ui.settings.language', control, {
-      desc: 'ui.settings.languageHint',
-      settings: 'language',
-    })
+    return control
+  }
+
+  private rowLanguage(): HTMLElement {
+    const control = this.segmented<'zh' | 'en'>(
+      'settingsLocale',
+      [
+        { value: 'zh', label: 'ui.locale.zh' },
+        { value: 'en', label: 'ui.locale.en' },
+      ],
+      this.deps.prefs().locale,
+      (locale) => this.deps.invoke('core.view/set-locale', { locale }),
+    )
+    return settingRow({ title: 'ui.settings.language', desc: 'ui.settings.languageHint', control, settings: 'language' })
   }
 
   /**
@@ -975,23 +1014,8 @@ export class SettingsFace {
    * 落盘走装配层回调（与主题/语言同一类设备偏好，不进库、不进撤销栈）。
    */
   private rowJournalDate(): HTMLElement {
-    const outer = document.createElement('div')
-    outer.className = 'settings-row settings-row--format'
-    const main = document.createElement('div')
-    main.className = 'settings-row-main'
-    const title = document.createElement('h2')
-    title.className = 'settings-row-name'
-    title.textContent = t('ui.settings.journalDate')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.journalDateHint')
-    main.append(title, hint)
-
-    const control = document.createElement('div')
-    control.className = 'settings-row-control'
-    const row = document.createElement('div')
-    row.className = 'settings-format'
-    row.dataset.settings = 'journal-date'
+    const line = document.createElement('div')
+    line.className = 'settings-format'
     const input = document.createElement('input')
     input.className = 'ui-field'
     input.type = 'text'
@@ -1018,7 +1042,7 @@ export class SettingsFace {
     const paint = (): void => {
       const pattern = input.value.trim()
       const issue = datePatternIssue(pattern)
-      row.classList.toggle('settings-format--bad', issue !== null)
+      line.classList.toggle('settings-format--bad', issue !== null)
       reset.hidden = pattern === ''
       if (issue) {
         preview.textContent =
@@ -1062,10 +1086,16 @@ export class SettingsFace {
     })
 
     paint()
-    row.append(input, reset)
-    control.append(row, preview)
-    outer.append(main, control)
-    return outer
+    line.append(input, reset)
+    const stack = document.createElement('div')
+    stack.className = 'settings-format-stack'
+    stack.append(line, preview)
+    return settingRow({
+      title: 'ui.settings.journalDate',
+      desc: 'ui.settings.journalDateHint',
+      settings: 'journal-date',
+      control: stack,
+    })
   }
 
   /* ---------------------------------------------------------- 块下属性 */
@@ -1078,26 +1108,16 @@ export class SettingsFace {
    * 而且用户要为每一条属性回答同一个排版问题。定义页管的是值与格式。
    */
   private rowPropsLine(): HTMLElement {
-    const control = document.createElement('div')
-    control.className = 'settings-theme'
-    const current = this.deps.prefs().propsDensity
-    for (const opt of DENSITIES) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.propsDensity = opt.density
-      b.textContent = t(opt.label)
-      if (current === opt.density) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.invoke('core.view/set-props-density', { density: opt.density })
+    const control = this.segmented(
+      'propsDensity',
+      DENSITIES.map((o) => ({ value: o.density, label: o.label })),
+      this.deps.prefs().propsDensity,
+      (density) => {
+        this.deps.invoke('core.view/set-props-density', { density })
         this.render()
-      })
-      control.append(b)
-    }
-    return settingRow('ui.settings.propsLine', control, {
-      desc: 'ui.settings.propsLineHint',
-      settings: 'props-line',
-    })
+      },
+    )
+    return settingRow({ title: 'ui.settings.propsLine', desc: 'ui.settings.propsLineHint', control, settings: 'props-line' })
   }
 
   /**
@@ -1106,84 +1126,52 @@ export class SettingsFace {
    * 只影响段落中间按 Enter 的归属与落点；块尾、空块反缩进、块首与根块两档一致。
    */
   private rowEnterStyle(): HTMLElement {
-    const control = document.createElement('div')
-    control.className = 'settings-theme'
-    const current = this.deps.prefs().enterStyle
-    const opts: readonly { value: 'roam' | 'logseq'; label: MsgId }[] = [
-      { value: 'roam', label: 'ui.settings.enterStyleRoam' },
-      { value: 'logseq', label: 'ui.settings.enterStyleLogseq' },
-    ]
-    for (const opt of opts) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.settingsEnterStyle = opt.value
-      b.textContent = t(opt.label)
-      if (current === opt.value) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.patchEnterStyle(opt.value)
+    const control = this.segmented<'roam' | 'logseq'>(
+      'settingsEnterStyle',
+      [
+        { value: 'roam', label: 'ui.settings.enterStyleRoam' },
+        { value: 'logseq', label: 'ui.settings.enterStyleLogseq' },
+      ],
+      this.deps.prefs().enterStyle,
+      (style) => {
+        this.deps.patchEnterStyle(style)
         this.render()
-      })
-      control.append(b)
-    }
-    return settingRow('ui.settings.enterStyle', control, {
-      desc: 'ui.settings.enterStyleHint',
-      settings: 'enter-style',
-    })
+      },
+    )
+    return settingRow({ title: 'ui.settings.enterStyle', desc: 'ui.settings.enterStyleHint', control, settings: 'enter-style' })
   }
 
   private rowTabBar(): HTMLElement {
-    const control = document.createElement('div')
-    control.className = 'settings-theme'
-    const current = this.deps.prefs().tabBar.side
-    const opts: readonly { value: 'top' | 'left'; label: MsgId }[] = [
-      { value: 'top', label: 'ui.settings.tabBarTop' },
-      { value: 'left', label: 'ui.settings.tabBarLeft' },
-    ]
-    for (const opt of opts) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.settingsTabBar = opt.value
-      b.textContent = t(opt.label)
-      if (current === opt.value) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.setTabBarSide(opt.value)
+    const control = this.segmented<'top' | 'left'>(
+      'settingsTabBar',
+      [
+        { value: 'top', label: 'ui.settings.tabBarTop' },
+        { value: 'left', label: 'ui.settings.tabBarLeft' },
+      ],
+      this.deps.prefs().tabBar.side,
+      (side) => {
+        this.deps.setTabBarSide(side)
         this.render()
-      })
-      control.append(b)
-    }
-    return settingRow('ui.settings.tabBar', control, {
-      desc: 'ui.settings.tabBarHint',
-      settings: 'tab-bar',
-    })
+      },
+    )
+    return settingRow({ title: 'ui.settings.tabBar', desc: 'ui.settings.tabBarHint', control, settings: 'tab-bar' })
   }
 
   private rowDockRail(): HTMLElement {
-    const control = document.createElement('div')
-    control.className = 'settings-theme'
-    const opts = [
-      { value: 'auto', label: 'ui.settings.dockRailAuto' },
-      { value: 'on', label: 'ui.settings.dockRailOn' },
-      { value: 'off', label: 'ui.settings.dockRailOff' },
-    ] as const
-    for (const opt of opts) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn settings-theme-opt'
-      b.dataset.settingsDockRail = opt.value
-      b.textContent = t(opt.label)
-      if (this.deps.prefs().dockRail === opt.value) b.classList.add('settings-theme-opt--on')
-      b.addEventListener('click', () => {
-        this.deps.setDockRail(opt.value)
+    const control = this.segmented<'auto' | 'on' | 'off'>(
+      'settingsDockRail',
+      [
+        { value: 'auto', label: 'ui.settings.dockRailAuto' },
+        { value: 'on', label: 'ui.settings.dockRailOn' },
+        { value: 'off', label: 'ui.settings.dockRailOff' },
+      ],
+      this.deps.prefs().dockRail,
+      (mode) => {
+        this.deps.setDockRail(mode)
         this.render()
-      })
-      control.append(b)
-    }
-    return settingRow('ui.settings.dockRail', control, {
-      desc: 'ui.settings.dockRailHint',
-      settings: 'dock-rail',
-    })
+      },
+    )
+    return settingRow({ title: 'ui.settings.dockRail', desc: 'ui.settings.dockRailHint', control, settings: 'dock-rail' })
   }
 
   /** 设置开关本体：只画胶囊开关，说明归左侧行名/简短 hint，不再重复一段按钮文案。 */
@@ -1221,11 +1209,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchImageAvif(on),
     )
-    return settingRow('ui.settings.imageAvif', control.label, {
-      desc: 'ui.settings.imageAvifHint',
-      settings: 'image-avif',
-      modifier: 'settings-row--toggle',
-    })
+    return settingRow({ title: 'ui.settings.imageAvif', desc: 'ui.settings.imageAvifHint', control: control.label, settings: 'image-avif' })
   }
 
   /* ---------------------------------------------------------- 链接粘贴 */
@@ -1242,11 +1226,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchLinkTitleOnPaste(on),
     )
-    return settingRow('ui.settings.linkTitle', control.label, {
-      desc: 'ui.settings.linkTitleHint',
-      settings: 'link-title',
-      modifier: 'settings-row--toggle',
-    })
+    return settingRow({ title: 'ui.settings.linkTitle', desc: 'ui.settings.linkTitleHint', control: control.label, settings: 'link-title' })
   }
 
   /** 链接前站点图标（设备态开关）：默认关，开启后异步取图标并显示地球兜底。 */
@@ -1258,11 +1238,7 @@ export class SettingsFace {
       false,
       on => this.deps.patchLinkFavicons(on),
     )
-    return settingRow('ui.settings.linkFavicon', control.label, {
-      desc: 'ui.settings.linkFaviconHint',
-      settings: 'link-favicons',
-      modifier: 'settings-row--toggle',
-    })
+    return settingRow({ title: 'ui.settings.linkFavicon', desc: 'ui.settings.linkFaviconHint', control: control.label, settings: 'link-favicons' })
   }
 
   /* ---------------------------------------------------------- 后台常驻 */
@@ -1290,10 +1266,11 @@ export class SettingsFace {
         )
       })
     }
-    return settingRow('ui.settings.backgroundResident', control.label, {
+    return settingRow({
+      title: 'ui.settings.backgroundResident',
       desc: patch ? 'ui.settings.backgroundResidentHint' : 'ui.settings.backgroundResidentWeb',
+      control: control.label,
       settings: 'background-resident',
-      modifier: 'settings-row--toggle',
     })
   }
 
@@ -1311,39 +1288,26 @@ export class SettingsFace {
       false,
       on => this.deps.patchDebugOverlay(on),
     )
-    return settingRow('ui.settings.debugOverlay', control.label, {
-      desc: 'ui.settings.debugOverlayHint',
-      settings: 'debug-overlay',
-      modifier: 'settings-row--toggle',
-    })
+    return settingRow({ title: 'ui.settings.debugOverlay', desc: 'ui.settings.debugOverlayHint', control: control.label, settings: 'debug-overlay' })
   }
 
   /* ---------------------------------------------------------- 老板键（全局） */
 
   /**
-   * **老板键**：放在快捷键页最上方但不是命令键位——
-   * 它由桌面壳注册全局快捷键（应用外也生效），网页版没有这条桥。
-   * 行形与下面的键位行同构；注册失败时状态行写明未生效（不静默）。
+   * **老板键 / 便签键**：放在快捷键页最上方但不是命令键位——
+   * 它们由桌面壳注册全局快捷键（应用外也生效），网页版没有这条桥。
+   * 行形与下面的键位行同构（同一套录制态 / 冲突态）；注册失败时状态行写明未生效（不静默）。
    */
   private bossKeySection(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'boss-key'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.bossKeyGroup')
-    sec.append(title)
-
     if (!this.deps.patchBossKey) {
       const hint = document.createElement('p')
-      hint.className = 'settings-hint'
+      hint.className = 'settings-hint settings-keys-global-hint'
       hint.textContent = t('ui.settings.bossKeyWeb')
-      sec.append(hint)
-      return sec
+      return hint
     }
-
-    for (const spec of this.globalKeys()) this.globalKeyRow(sec, spec)
-    return sec
+    const rows: HTMLElement[] = []
+    for (const spec of this.globalKeys()) this.globalKeyRow(rows, spec)
+    return settingGroup({ title: 'ui.settings.bossKeyGroup', name: 'boss-key' }, rows)
   }
 
   private globalKeys(): GlobalKeySpec[] {
@@ -1359,42 +1323,30 @@ export class SettingsFace {
     return out
   }
 
-  private globalKeyRow(sec: HTMLElement, spec: GlobalKeySpec): void {
+  private globalKeyRow(rows: HTMLElement[], spec: GlobalKeySpec): void {
+    const rowId = `global:${spec.id}`
+    const active = this.capture?.rowId === rowId
     const row = document.createElement('div')
-    row.className = 'settings-key-row'
+    row.className = active ? 'settings-key-row settings-key-row--capturing' : 'settings-key-row'
     if (spec.id === 'boss') row.dataset.settingsBossKey = ''
     else row.dataset.settingsNoteKey = ''
+    const top = active ? document.createElement('div') : row
+    if (active) {
+      top.className = 'settings-key-top'
+      row.append(top)
+    }
 
     const name = document.createElement('span')
     name.className = 'settings-key-name ui-ellipsis'
     name.textContent = t(spec.label)
-    row.append(name)
+    top.append(name)
 
     const scope = document.createElement('span')
     scope.className = 'settings-key-scope ui-ellipsis'
     scope.textContent = t('ui.settings.bossKeyScope')
-    row.append(scope)
+    top.append(scope)
 
-    const keys = document.createElement('span')
-    keys.className = 'settings-key-keys'
-    if (this.capturingBoss === spec.id) {
-      keys.append(this.bossCaptureChip(spec))
-    } else {
-      const chip = document.createElement('button')
-      chip.type = 'button'
-      chip.className = 'settings-key-chip'
-      chip.textContent = spec.current === '' ? t('ui.settings.keyNone') : keyLabel(spec.current, this.isMac)
-      chip.dataset.tip = t('ui.settings.keysHint')
-      chip.addEventListener('click', () => {
-        this.capturingBoss = spec.id
-        this.confirmBossConflict = null
-        this.render()
-      })
-      keys.append(chip)
-    }
-    row.append(keys)
-
-    if (spec.current !== spec.fallback) {
+    if (!active && spec.current !== spec.fallback) {
       const reset = document.createElement('button')
       reset.type = 'button'
       reset.className = 'settings-key-reset'
@@ -1402,106 +1354,75 @@ export class SettingsFace {
       reset.setAttribute('aria-label', t('ui.settings.keysReset'))
       renderIcon(reset, 'lucide:rotate-ccw', 'rotate-ccw')
       reset.addEventListener('click', () => {
-        this.capturingBoss = null
-        this.confirmBossConflict = null
+        this.capture = null
         void spec.patch(spec.fallback).then(
           () => this.render(),
           () => this.render(),
         )
       })
-      row.append(reset)
+      top.append(reset)
     }
-    sec.append(row)
+
+    const keys = document.createElement('span')
+    keys.className = 'settings-key-keys'
+    if (active) {
+      keys.append(this.captureField(rowId, true))
+    } else {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = spec.current === '' ? 'settings-key-chip settings-key-chip--empty' : 'settings-key-chip'
+      chip.dataset.tip = t('ui.settings.keysHint')
+      if (spec.current === '') chip.textContent = t('ui.settings.keyNone')
+      else chip.append(...this.keycapSpans(spec.current))
+      chip.addEventListener('click', () => this.startCapture(rowId, true))
+      keys.append(chip)
+    }
+    top.append(keys)
+    if (active) row.append(this.capturePanel(rowId))
+    rows.push(row)
 
     const hint = document.createElement('p')
-    hint.className = 'settings-hint'
+    hint.className = 'settings-key-note settings-keys-global-note'
     hint.textContent = t(spec.hint, { key: keyLabel(spec.suggest, this.isMac) })
-    sec.append(hint)
+    rows.push(hint)
 
     if (spec.failed) {
       const bad = document.createElement('p')
-      bad.className = 'settings-hint'
-      bad.dataset.bad = '1'
+      bad.className = 'settings-key-note settings-key-err'
+      bad.setAttribute('role', 'alert')
       bad.textContent = t('ui.settings.bossKeyFailedHint', { key: keyLabel(spec.current, this.isMac) })
-      sec.append(bad)
+      rows.push(bad)
     }
-  }
-
-  private bossCaptureChip(spec: GlobalKeySpec): HTMLButtonElement {
-    const chip = document.createElement('button')
-    chip.type = 'button'
-    chip.className = 'settings-key-chip settings-key-chip--capture'
-    chip.dataset.settingsCapture = '1'
-    chip.textContent = t('ui.settings.capture')
-    chip.addEventListener('keydown', (e) => {
-      if (e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift') return
-      e.preventDefault()
-      e.stopPropagation()
-      if (e.key === 'Escape') {
-        this.capturingBoss = null
-        this.confirmBossConflict = null
-        this.render()
-        return
-      }
-      const v = validateBossKey(eventKeyId(e, this.isMac))
-      if (!v.ok) {
-        const reason: MsgId =
-          v.reason === 'modifier'
-            ? 'ui.keys.needModifier'
-            : v.reason === 'reserved'
-              ? 'ui.keys.reserved'
-              : 'ui.settings.bossKeyUnsupported'
-        this.deps.toast?.(t(reason), 'warn')
-        return
-      }
-      const owner = keyOwnerOf(v.key)
-      if (owner !== null) {
-        const target = keymapSettingsRows().find((r) => r.id === owner)
-        const ownerName = target?.title ?? owner
-        if (this.confirmBossConflict !== owner) {
-          this.confirmBossConflict = owner
-          this.deps.toast?.(
-            t('ui.settings.bossKeyConflict', { key: keyLabel(v.key, this.isMac), name: ownerName }),
-            'warn',
-          )
-          return
-        }
-      }
-      this.capturingBoss = null
-      this.confirmBossConflict = null
-      void spec.patch(v.key).then(
-        () => this.render(),
-        () => this.render(),
-      )
-      this.render()
-    })
-    chip.addEventListener('blur', () => {
-      if (!this.capturingBoss) return
-      this.capturingBoss = null
-      this.confirmBossConflict = null
-      this.render()
-    })
-    window.setTimeout(() => chip.focus())
-    return chip
   }
 
   /* ---------------------------------------------------------- 快捷键 */
 
-  private bodyKeys(): HTMLElement {
+  /**
+   * 快捷键页：标题行（右挂搜索框 + 录制筛选钮）＋ 全局键卡片 ＋ 清单卡片（组标题旁报计数）。
+   * 返回值是 `[页头, 正文]`：搜索框住在标题行右侧，不占正文第一行。
+   */
+  private keysPage(): [HTMLElement, HTMLElement] {
     // 自动化可能新建/改名/删掉：打开这一页时重建动作表，清单与解析都跟当前库一致
     this.deps.refreshKeyActions?.()
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec settings-keys-section'
-    // 页标题与操作提示由壳画在页头；检索行紧贴清单
-    const list = document.createElement('div')
-    list.className = 'settings-keys'
-    list.dataset.settings = 'keys'
 
-    /* 检索行：名字／命令／键位三形合一（判据在 bindings 的 matchKeySettingsRow）；
+    const head = document.createElement('div')
+    head.className = 'settings-page-head settings-keys-head'
+    const h1 = document.createElement('h1')
+    h1.className = 'settings-page-title'
+    h1.textContent = t('ui.settings.tab.keys')
+    head.append(h1)
+
+    /* 检索：名字／命令／键位三形合一（判据在 bindings 的 matchKeySettingsRow）；
        录入钮让「⌘↵ 归谁」直接按 chord 问，不用先把字形拼出来。
        输入时只重画清单、不整面重画——整面重画会把输入框换掉、焦点与光标一起丢。 */
-    const searchRow = document.createElement('div')
-    searchRow.className = 'settings-keys-search-row'
+    const tools = document.createElement('div')
+    tools.className = 'settings-keys-tools'
+    const search = document.createElement('label')
+    search.className = 'settings-search'
+    const searchIcon = document.createElement('span')
+    searchIcon.className = 'settings-search-icon'
+    searchIcon.setAttribute('aria-hidden', 'true')
+    renderIcon(searchIcon, 'lucide:search', 'search', 'sm')
     const input = document.createElement('input')
     input.className = 'ui-field settings-keys-search'
     input.type = 'text'
@@ -1511,19 +1432,40 @@ export class SettingsFace {
     input.placeholder = t('ui.settings.keysSearch')
     input.setAttribute('aria-label', t('ui.settings.keysSearch'))
     input.value = this.keysQuery
+    search.append(searchIcon, input)
     const recordBtn = document.createElement('button')
     recordBtn.type = 'button'
-    recordBtn.className = 'settings-key-reset settings-keys-record'
+    recordBtn.className = 'settings-keys-record'
     recordBtn.dataset.settingsKeysRecord = ''
     recordBtn.dataset.tip = t('ui.settings.keysRecord')
     recordBtn.setAttribute('aria-label', t('ui.settings.keysRecord'))
     recordBtn.setAttribute('aria-pressed', 'false')
     renderIcon(recordBtn, 'lucide:keyboard', 'keyboard')
+    tools.append(search, recordBtn)
+    head.append(tools)
+
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec settings-keys-section'
+    sec.dataset.settings = 'keys'
     const count = document.createElement('span')
     count.className = 'settings-keys-count'
     count.dataset.settingsKeysCount = ''
-    searchRow.append(input, recordBtn, count)
-    sec.append(this.bossKeySection(), searchRow, list)
+    const groupHead = document.createElement('div')
+    groupHead.className = 'settings-group-head'
+    const cap = document.createElement('h2')
+    cap.className = 'settings-sec-title'
+    cap.textContent = t('ui.settings.keys')
+    groupHead.append(cap, count)
+    const list = document.createElement('div')
+    list.className = 'settings-keys'
+    const card = document.createElement('div')
+    card.className = 'settings-card settings-keys-card'
+    card.append(list)
+    const group = document.createElement('div')
+    group.className = 'settings-group'
+    group.dataset.settingsGroup = 'keys'
+    group.append(groupHead, card)
+    sec.append(this.bossKeySection(), group)
 
     let recording = false
     const paintList = (): void => {
@@ -1541,15 +1483,33 @@ export class SettingsFace {
       }
       list.replaceChildren()
       if (filtered.length === 0) {
-        const empty = document.createElement('p')
+        const empty = document.createElement('div')
         empty.className = 'settings-keys-empty'
         empty.dataset.settingsKeysEmpty = ''
-        empty.textContent = t('ui.settings.keysNoMatch')
+        const text = document.createElement('p')
+        text.className = 'settings-keys-empty-text'
+        text.textContent = t('ui.settings.keysNoMatch')
+        empty.append(text)
+        if (this.keysQuery.trim() !== '') {
+          const clear = document.createElement('button')
+          clear.type = 'button'
+          clear.className = 'ui-btn settings-keys-clear'
+          clear.dataset.settingsKeysClear = ''
+          clear.textContent = t('ui.settings.keysClearSearch')
+          clear.addEventListener('click', () => {
+            this.keysQuery = ''
+            input.value = ''
+            this.keysHighlightId = null
+            paintList()
+            input.focus()
+          })
+          empty.append(clear)
+        }
         list.append(empty)
       } else {
         for (const row of filtered) list.append(this.keyRow(row))
       }
-      count.textContent = this.keysQuery.trim() === '' ? '' : `${filtered.length} / ${rows.length}`
+      count.textContent = `${filtered.length} / ${rows.length}`
       if (this.keysHighlightId !== null) {
         const target = [...list.children].find(
           (el) => el instanceof HTMLElement && el.dataset.settingsKey === this.keysHighlightId,
@@ -1611,55 +1571,58 @@ export class SettingsFace {
         input.select()
       })
     }
-    return sec
+    return [head, sec]
   }
 
   private keyRow(row: ReturnType<typeof keymapSettingsRows>[number]): HTMLElement {
     const el = document.createElement('div')
-    el.className = 'settings-key-row'
+    const active = this.capture?.rowId === row.id
+    el.className = active ? 'settings-key-row settings-key-row--capturing' : 'settings-key-row'
     el.dataset.settingsKey = row.id
     // 深链落点：这一行就是从自动化卡带过来的那条，落页那一帧先亮出来（消费后不再带）
     if (row.id === this.keysHighlightId) el.dataset.flash = '1'
+    const top = active ? document.createElement('div') : el
+    if (active) {
+      top.className = 'settings-key-top'
+      el.append(top)
+    }
 
     const name = document.createElement('span')
     name.className = 'settings-key-name ui-ellipsis'
     name.textContent = row.title
-    el.append(name)
+    top.append(name)
 
     // 归属是派生事实（引用了什么），不是开关：一行小字说明，用户改不了
     const scope = document.createElement('span')
     scope.className = 'settings-key-scope ui-ellipsis'
     scope.textContent = t(row.scope === 'library' ? 'ui.keys.scope.library' : 'ui.keys.scope.device')
-    el.append(scope)
+    top.append(scope)
 
     if (row.override !== undefined) {
       const mark = document.createElement('span')
       mark.className = 'settings-key-mark'
       mark.textContent = t(row.override === null ? 'ui.settings.removed' : 'ui.settings.customized')
-      el.append(mark)
+      top.append(mark)
     }
 
     const keys = document.createElement('span')
     keys.className = 'settings-key-keys'
-    if (this.capturingId === row.id) {
-      keys.append(this.captureChip(row.id))
+    if (active) {
+      keys.append(this.captureField(row.id, false))
     } else if (row.keys.length === 0) {
       const none = document.createElement('button')
       none.type = 'button'
       none.className = 'settings-key-chip settings-key-chip--empty'
       none.textContent = '—'
       none.dataset.tip = t('ui.settings.keysHint')
-      none.addEventListener('click', () => {
-        this.capturingId = row.id
-        this.render()
-      })
+      none.addEventListener('click', () => this.startCapture(row.id, false))
       keys.append(none)
     } else {
       for (const k of row.keys) keys.append(this.keyChip(row.id, k))
     }
-    el.append(keys)
+    top.append(keys)
 
-    if (row.override !== undefined) {
+    if (!active && row.override !== undefined) {
       const reset = document.createElement('button')
       reset.type = 'button'
       reset.className = 'settings-key-reset'
@@ -1667,14 +1630,16 @@ export class SettingsFace {
       reset.setAttribute('aria-label', t('ui.settings.keysReset'))
       renderIcon(reset, 'lucide:rotate-ccw', 'rotate-ccw')
       reset.addEventListener('click', () => {
+        this.capture = null
         const p = this.deps.prefs()
         const next = { ...(row.scope === 'library' ? p.libraryKeys : p.keys) }
         delete next[row.id]
         this.deps.patchKeys(row.scope, next)
         this.render()
       })
-      el.append(reset)
+      top.append(reset)
     }
+    if (active) el.append(this.capturePanel(row.id))
     return el
   }
 
@@ -1682,70 +1647,235 @@ export class SettingsFace {
     const chip = document.createElement('button')
     chip.type = 'button'
     chip.className = 'settings-key-chip'
-    chip.textContent = keyLabel(key, this.isMac)
     chip.dataset.tip = t('ui.settings.keysHint')
-    chip.addEventListener('click', () => {
-      this.capturingId = rowId
-      this.render()
-    })
+    chip.append(...this.keycapSpans(key))
+    chip.addEventListener('click', () => this.startCapture(rowId, false))
     return chip
   }
 
+  /* ---------------------------------------------------------- 键位录制 */
+
   /**
-   * 捕获态的那颗：拿到焦点后**下一颗按键**就是新键位。
+   * 键帽逐颗画：Windows 写法 `Ctrl+Shift+Z` 按 `+` 拆、Mac 写法 `⌘⇧K` 按修饰符字形拆；
+   * 单键（`Esc`/`↑`）就是一枚。每颗是一个 `.settings-kbd`。
+   */
+  private keycapSpans(key: string): HTMLElement[] {
+    const tokens = keyLabel(key, this.isMac).match(/[⌘⇧⌥⌃]|[^⌘⇧⌥⌃+\s]+/g) ?? []
+    return tokens.map((tok) => {
+      const k = document.createElement('span')
+      k.className = 'settings-kbd'
+      k.textContent = tok
+      return k
+    })
+  }
+
+  private startCapture(rowId: string, global: boolean): void {
+    this.captureSeq += 1
+    this.capture = { seq: this.captureSeq, rowId, global, draft: null, confirmOwner: null }
+    this.render()
+  }
+
+  private cancelCapture(): void {
+    if (!this.capture) return
+    this.capture = null
+    this.render()
+  }
+
+  /** 草稿键的占用者（命令键不包括本行自己；全局键只要命令占着就算冲突） */
+  private captureConflictOwner(rowId: string, global: boolean, key: string): string | null {
+    const owner = keyOwnerOf(key)
+    if (owner === null) return null
+    if (!global && owner === rowId) return null
+    return owner
+  }
+
+  private keyOwnerName(owner: string): string {
+    return keymapSettingsRows().find((r) => r.id === owner)?.title ?? owner
+  }
+
+  /**
+   * 录制框本体：焦点落在这里后**下一颗按键**就是草稿键。
    *
    * ⚠️ 捕获期整份按键归这一行：`stopPropagation` 挡住全局派发（命令不会半路触发）；
-   * Esc 只取消捕获、不写覆盖。校验不过给一句实话，捕获不退出（可以再按一次）。
+   * Esc 只取消、不改键；回车或「保存」才落盘；退格清掉草稿重输。
    */
-  private captureChip(rowId: string): HTMLButtonElement {
-    const chip = document.createElement('button')
-    chip.type = 'button'
-    chip.className = 'settings-key-chip settings-key-chip--capture'
-    chip.dataset.settingsCapture = '1'
-    chip.textContent = t('ui.settings.capture')
-    chip.addEventListener('keydown', (e) => {
-      // 修饰键先于主键 keydown（⌘U 会先来一颗 key='Meta'）：忽略它，等真正的那颗
+  private captureField(rowId: string, global: boolean): HTMLButtonElement {
+    const cap = this.capture
+    const draft = cap?.draft ?? null
+    const owner = cap && draft !== null ? this.captureConflictOwner(rowId, global, draft) : null
+    const confirmed = owner !== null && cap?.confirmOwner === owner
+    const conflict = owner !== null && !confirmed
+    const field = document.createElement('button')
+    field.type = 'button'
+    field.className =
+      draft === null
+        ? 'settings-key-field'
+        : conflict
+          ? 'settings-key-field settings-key-field--bad'
+          : 'settings-key-field settings-key-field--rec'
+    field.dataset.settingsCapture = '1'
+    field.setAttribute('aria-label', t('ui.settings.capture'))
+    if (conflict) {
+      field.dataset.conflict = '1'
+      field.setAttribute('aria-invalid', 'true')
+    }
+    if (draft === null) field.textContent = t('ui.settings.capture')
+    else field.append(...this.keycapSpans(draft))
+    field.addEventListener('keydown', (e) => {
       if (e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift') return
       e.preventDefault()
       e.stopPropagation()
+      const cur = this.capture
+      if (!cur || cur.rowId !== rowId) return
       if (e.key === 'Escape') {
-        this.capturingId = null
-        this.confirmConflict = null
+        this.cancelCapture()
+        return
+      }
+      if (e.key === 'Enter') {
+        if (cur.draft !== null) this.commitCapture()
+        return
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && cur.draft !== null) {
+        this.captureSeq += 1
+        this.capture = { ...cur, seq: this.captureSeq, draft: null, confirmOwner: null }
         this.render()
         return
       }
-      const v = validateUserKey(eventKeyId(e, this.isMac))
+      const raw = eventKeyId(e, this.isMac)
+      if (global) {
+        const v = validateBossKey(raw)
+        if (!v.ok) {
+          const reason: MsgId =
+            v.reason === 'modifier'
+              ? 'ui.keys.needModifier'
+              : v.reason === 'reserved'
+                ? 'ui.keys.reserved'
+                : 'ui.settings.bossKeyUnsupported'
+          this.deps.toast?.(t(reason), 'warn')
+          return
+        }
+        this.applyDraft(cur, v.key, true)
+        return
+      }
+      const v = validateUserKey(raw)
       if (!v.ok) {
         this.deps.toast?.(t(v.reason), 'warn')
         return
       }
-      // 冲突不硬拦：第一次按下先说清会盖掉谁，再按一遍才算确认（同键多义是允许的）
-      const owner = keyOwnerOf(v.key)
-      if (owner !== null && owner !== rowId) {
-        const target = keymapSettingsRows().find((r) => r.id === owner)
-        const name = target?.title ?? owner
-        if (this.confirmConflict !== owner) {
-          this.confirmConflict = owner
-          this.deps.toast?.(t('ui.keys.conflict', { key: keyLabel(v.key, this.isMac), name }), 'warn')
-          return
-        }
+      this.applyDraft(cur, v.key, false)
+    })
+    // 点保存/取消时按钮已 preventDefault 保住焦点；其余失焦（点到别处）= 取消录制且不改键。
+    // ⚠️ 重画会摘掉旧录制框，摘除时同步来的 blur 仍带着旧会话号——不是用户离开，不能取消新会话
+    const seq = cap?.seq ?? -1
+    field.addEventListener('blur', (e) => {
+      if (this.capture?.seq !== seq) return
+      // 焦点落到快捷键页里的别的按钮/输入（点另一行键位、搜索框）交给它们自己接管；
+      // 落到页外才取消，免得按下另一颗键位的瞬间整页重画把这次点击吞掉
+      const to = e.relatedTarget
+      if (to instanceof HTMLElement && to.closest('.settings-keys-section')) return
+      this.capture = null
+      this.render()
+    })
+    // 渲染在游离树里 focus 不到：等进文档再要焦点
+    window.setTimeout(() => {
+      if (field.isConnected) field.focus()
+    })
+    return field
+  }
+
+  /** 按下一颗合法组合：不冲突＝紫边草稿；冲突＝红边 + 行内红字 + toast，再按同一颗才算确认覆盖 */
+  private applyDraft(cap: NonNullable<SettingsFace['capture']>, key: string, global: boolean): void {
+    const owner = this.captureConflictOwner(cap.rowId, global, key)
+    this.captureSeq += 1
+    if (owner === null) {
+      this.capture = { ...cap, seq: this.captureSeq, draft: key, confirmOwner: null }
+      this.render()
+      return
+    }
+    if (cap.draft === key && cap.confirmOwner === null) {
+      this.capture = { ...cap, seq: this.captureSeq, draft: key, confirmOwner: owner }
+      this.commitCapture()
+      return
+    }
+    this.capture = { ...cap, seq: this.captureSeq, draft: key, confirmOwner: null }
+    this.deps.toast?.(
+      t(global ? 'ui.settings.bossKeyConflict' : 'ui.keys.conflict', {
+        key: keyLabel(key, this.isMac),
+        name: this.keyOwnerName(owner),
+      }),
+      'warn',
+    )
+    this.render()
+  }
+
+  /** 行内展开的第二行：草稿态＝说明 + 保存/取消；冲突态＝红字错误（role=alert） */
+  private capturePanel(rowId: string): HTMLElement {
+    const cap = this.capture
+    const sub = document.createElement('div')
+    sub.className = 'settings-key-sub'
+    if (!cap) return sub
+    const draft = cap.draft
+    const owner = draft !== null ? this.captureConflictOwner(rowId, cap.global, draft) : null
+    const confirmed = owner !== null && cap.confirmOwner === owner
+    if (owner !== null && !confirmed && draft !== null) {
+      const err = document.createElement('p')
+      err.className = 'settings-key-err'
+      err.setAttribute('role', 'alert')
+      err.textContent = t('ui.settings.keysConflict', { key: keyLabel(draft, this.isMac), name: this.keyOwnerName(owner) })
+      sub.append(err)
+      return sub
+    }
+    const note = document.createElement('p')
+    note.className = 'settings-key-note'
+    note.textContent = t('ui.settings.keysNote')
+    const save = this.captureAction('ui.settings.keysSave', 'save', () => {
+      if (this.capture?.draft !== null) this.commitCapture()
+    })
+    save.disabled = draft === null
+    const cancel = this.captureAction('ui.settings.keysCancel', 'cancel', () => this.cancelCapture())
+    sub.append(note, save, cancel)
+    return sub
+  }
+
+  private captureAction(label: MsgId, act: 'save' | 'cancel', run: () => void): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = act === 'save' ? 'settings-key-act settings-key-act--save' : 'settings-key-act'
+    b.dataset.settingsCaptureAction = act
+    b.textContent = t(label)
+    // 保住录制框焦点：mousedown 一旦把焦点拿走，blur 会先取消录制、按钮还没等到 click 就被换掉
+    b.addEventListener('mousedown', (e) => e.preventDefault())
+    b.addEventListener('click', run)
+    return b
+  }
+
+  /** 保存草稿键：命令键写对应归属的覆盖表；全局键经装配层注册（失败保留旧键并 toast） */
+  private commitCapture(): void {
+    const cap = this.capture
+    if (!cap || cap.draft === null) return
+    const { rowId, global, draft } = cap
+    this.capture = null
+    if (global) {
+      const spec = this.globalKeys().find((s) => `global:${s.id}` === rowId)
+      if (!spec) {
+        this.render()
+        return
       }
-      const scope = keymapSettingsRows().find((r) => r.id === rowId)?.scope ?? 'device'
-      const p = this.deps.prefs()
-      this.deps.patchKeys(scope, { ...(scope === 'library' ? p.libraryKeys : p.keys), [rowId]: v.key })
-      this.confirmConflict = null
-      this.capturingId = null
+      void spec.patch(draft).then(
+        () => this.render(),
+        () => this.render(),
+      )
       this.render()
-    })
-    chip.addEventListener('blur', () => {
-      if (this.capturingId !== rowId) return
-      this.capturingId = null
-      this.confirmConflict = null
+      return
+    }
+    const target = keymapSettingsRows().find((r) => r.id === rowId)
+    if (!target) {
       this.render()
-    })
-    // 渲染在游离树里 focus 不到：等进文档再要焦点（与搜索面同一时刻差）
-    window.setTimeout(() => chip.focus())
-    return chip
+      return
+    }
+    const p = this.deps.prefs()
+    this.deps.patchKeys(target.scope, { ...(target.scope === 'library' ? p.libraryKeys : p.keys), [rowId]: draft })
+    this.render()
   }
 
   /* ---------------------------------------------------------- 同步 */

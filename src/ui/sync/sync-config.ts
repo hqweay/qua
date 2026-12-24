@@ -152,7 +152,7 @@ export class SyncConfigPanel {
         if (!this.disposed) this.render()
       })
     })
-    return settingRow('ui.sync.auto', toggle, { desc: 'ui.sync.autoHint', modifier: 'settings-row--toggle' })
+    return settingRow({ title: 'ui.sync.auto', desc: 'ui.sync.autoHint', control: toggle })
   }
 
   dispose(): void {

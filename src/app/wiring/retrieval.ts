@@ -21,7 +21,7 @@ import { createHashLoader, type HashLoader } from '../../app/boot/hash-load.ts'
 import type { QueryLoadDeps } from '../../app/boot/query-load.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
-import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
+import { keyLabel, resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
 import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
@@ -393,6 +393,10 @@ const triggerDeps: TriggerDeps = {
   recentIds: () => prefs().recentMentions ?? [],
   // 斜杠尾部的显式自动化行（名单与投影现算：换库/增删规则后这里必须看到新库）
   slashAutomations: (q) => slashAutomationEntries(q),
+  // 待办快捷键：默认库的切换待办自动化绑在 mod+enter；键帽走同一份键位字形
+  todoKeyHint: keyLabel('mod+enter', isMac()),
+  // 首屏「完整菜单（旧版）」入口：原地换成全量旧列表
+  slashFull: showSlashFull,
 }
 
 const triggers = createTriggers(triggerDeps)
@@ -572,6 +576,29 @@ function showSelectionRefPicker(): void {
 }
 
 /**
+ * 斜杠菜单当前是不是「完整菜单（旧版）」口径（设计稿 03）：首屏默认常用六项，
+ * 点底部入口/按旧习惯继续打字时切到全量或全量过滤。关菜单复位。
+ */
+let slashFull = false
+
+function slashFooter(full: boolean): string {
+  return t(full ? 'ui.slash.fullFooter' : 'ui.slash.footer')
+}
+
+/**
+ * 首屏「完整菜单（旧版，命令全保留）」：原地把同一张菜单换成全量旧列表（不清输入、不重开）。
+ * 从触发源现取全量行，旧命令一条不少。
+ */
+function showSlashFull(): void {
+  const trigger = triggers.get('/')
+  if (!trigger || !layers.open) return
+  slashFull = true
+  layers.setTitle(t('menu.title.slash'))
+  layers.setRows(trigger.source('', { full: true }), undefined, true)
+  layers.setFooter(slashFooter(true))
+}
+
+/**
  * **打开检索浮层**（三个触发字符共用这一个入口）。
  *
  * 行为与原来的斜杠菜单同形：不抢焦点（`focusSearch:false`）、`searchable:false`
@@ -589,6 +616,7 @@ function openTrigger(
   if (!trigger) return
   asyncSeq += 1
   triggerCh = ch
+  if (ch === '/') slashFull = false
   lastQuery = query
   lastInstanceOnly = instanceOnly
   activeInstanceOnly = ch === '#' && instanceOnly
@@ -596,7 +624,9 @@ function openTrigger(
   const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
   const initialComplete = !needAsync
   const res = trigger.result ? trigger.result(query, { instanceOnly, complete: initialComplete }) : undefined
-  const rawRows = res ? res.rows : trigger.source(query)
+  const rawRows = res
+    ? res.rows
+    : trigger.source(query, ch === '/' ? { full: slashFull } : undefined)
   const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
   const resolvedTitle =
     title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
@@ -607,7 +637,9 @@ function openTrigger(
       ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' })
       : ch === '#'
         ? hashFooterOf(res, instanceOnly ? 'instance' : 'tag')
-        : resultCountFooter(res)
+        : ch === '/'
+          ? slashFooter(slashFull)
+          : resultCountFooter(res)
   layers.openMenu({
     rows,
     anchor,
@@ -630,6 +662,7 @@ function openTrigger(
       asyncSeq += 1
       if (!landing.mirror) dismissCurrent()
       triggerCh = null
+      slashFull = false
       lastInstanceOnly = false
       if (activeLanding.key === landing.key) activeLanding = editorLanding
       landing.restore?.()
@@ -654,7 +687,9 @@ function refreshTrigger(
   activeLanding = landing
   const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
   const res = trigger.result ? trigger.result(query, { instanceOnly, complete: !needAsync }) : undefined
-  const rawRows = res ? res.rows : trigger.source(query)
+  const rawRows = res
+    ? res.rows
+    : trigger.source(query, ch === '/' ? { full: slashFull } : undefined)
   const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
   layers.setRows(rows)
   if (ch === '#') {

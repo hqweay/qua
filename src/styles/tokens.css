@@ -359,6 +359,8 @@
   /* 全屏遮罩（lightbox）：压暗页面，让唯一该看的东西浮起来。
      比 `--c-n-900` 更暗一档 —— 遮罩要盖住内容，不是与它同色。 */
   --ui-scrim: light-dark(rgba(20, 22, 26, 0.72), rgba(0, 0, 0, 0.82));
+  /* 确认框遮罩：只需把身后压后半步，不把整页压黑（2026-12-24 设置设计稿：72% → 32%） */
+  --ui-scrim-soft: light-dark(rgba(20, 22, 26, 0.32), rgba(0, 0, 0, 0.5));
   /* 遮罩上的字：遮罩在亮暗两套主题下都暗，所以它是**固定**的浅色，不是 `--ui-text` */
   --ui-text-inverse: light-dark(#f4f5f6, #e7e9ed);
   /* 遮罩上**退后半步**的字（lightbox 副标题）：降档走色不走 opacity——
@@ -397,8 +399,20 @@
     ⚠️ 三层影在浅色主题下最容易糊成一根灰边：内描边 .10 是上限，再加就脏。
   */
   --ui-radius-float: 8px;
+  /* 菜单行与浮层同圆角（设计稿 03：32 行高 / 8 圆角），单列出来便于行与壳同源 */
+  --ui-radius-menu-row: 8px;
   --ui-radius-xl: 16px;
   --ui-radius-bubble: var(--ui-radius-xl);
+  /* 设置面控件与卡片（2026-12-24 设置设计稿）：滑块 8 / 控件 10 / 卡片 12 / 弹窗 14 */
+  --ui-radius-ctl-sm: 8px;
+  --ui-radius-ctl: 10px;
+  --ui-radius-card: 12px;
+  --ui-radius-dialog: 14px;
+  /* 控件高档：分段 36、输入/按钮/录制框 32、弹窗按钮 36 */
+  --ui-ctl-h: 36px;
+  --ui-ctl-h-sm: 32px;
+  --ui-shadow-dialog: 0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.1), rgba(0, 0, 0, 0.55)),
+    0 24px 60px light-dark(rgba(20, 22, 26, 0.28), rgba(0, 0, 0, 0.6));
   --ui-shadow-float: 0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.1), rgba(0, 0, 0, 0.55)),
     0 8px 20px light-dark(rgba(20, 22, 26, 0.13), rgba(0, 0, 0, 0.5)),
     0 28px 64px light-dark(rgba(20, 22, 26, 0.22), rgba(0, 0, 0, 0.65));
@@ -430,15 +444,26 @@
   --ui-quiet: 0.5;
   --ui-soft: 0.8;
   /*
-    动效时长：**两档**。这是操作工具，动效只服务反馈与状态，档位多了
-    「该用哪档」就变成猜：`--ui-dur-1`（120ms）＝即时反馈（hover/激活的底色、退场）、
-    `--ui-dur-2`（200ms）＝状态切换（浮层进场）。**退场比进场快**——
-    用户决定离开的东西，没有理由再留半拍。
-    缓动只有一条减速曲线：开场快、收尾缓，读作「稳稳到位」；弹跳/回弹在工具里读作晃。
+    动效语义档（设计稿 06）：
+    · 浮层单独一档：菜单/浮层 100ms 淡入 + 8px 位移（`--ui-dur-overlay` / `--ui-overlay-shift`）；
+    · Tooltip 150ms（`--ui-dur-tip`）；Toast 400ms 从底部滑入（`--ui-dur-toast`）；
+    · 状态切换 120ms（`--ui-dur-state`，同时是旧 `--ui-dur-1` 的值）。
+    默认「克制」档就用这组基准；「丰富」档只在树行/卡片悬停加弹簧（`--ui-ease-spring`）；
+    系统减弱动态由 CSS `prefers-reduced-motion` 统一压到 1ms（不进 `data-motion` 偏好）。
   */
-  --ui-dur-1: 120ms;
+  --ui-dur-overlay: 100ms;
+  --ui-dur-tip: 150ms;
+  --ui-dur-toast: 400ms;
+  --ui-dur-state: 120ms;
+  --ui-overlay-shift: 8px;
+  /* Toast 从底部滑入的起点距离（设计稿 06） */
+  --ui-toast-shift: 24px;
+  --ui-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ui-dur-1: var(--ui-dur-state);
   --ui-dur-2: 200ms;
   --ui-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* 菜单行高：菜单项统一 32（`--ui-menu-row-h`），与 `--ui-row-h`（列表密度）分家 */
+  --ui-menu-row-h: 32px;
   /* 字号：7 档阶梯。**阶梯不是抓取单**——每个组件只许从下面四个角色里取：
    *   · 行         fs-sm  text          标签与值同行同级（字段行、轻值行、chip）
    *   · 段标题     fs-xs  text-secondary 分区的名字（段头、小节标题）——比行小一档、退一档灰度
@@ -533,7 +558,11 @@
   --ui-marker-slot: 20px;
   /* 块标本体盒宽：18px 在 20px 槽内两侧各留 1px 居中（总槽宽 20 不变，正文左缘不动） */
   --ui-marker-box: 18px;
-  --ui-bullet-size: 4px;
+  --ui-bullet-size: 6px;
+  /* 块标→正文的收紧量：块标列不动，正文左缘相对旧口径（marker-slot + gap-4）左移这么多。 */
+  --ui-marker-tighten: 12px;
+  /* 正文列相对 `.blk` 左内缘的起点：块下属性行／别名头／身体／引述线都读它，不再各写 marker-slot + gap-4。 */
+  --ui-content-offset: calc(var(--ui-marker-slot) + var(--ui-gap-4) - var(--ui-marker-tighten));
   /*
     **行首头**（别名头 / 面包屑）的行高。
 
@@ -592,8 +621,27 @@
   */
   --ui-marker-halo-size: 18px;
   --ui-marker-halo: color-mix(in srgb, var(--ui-text-tertiary) 12%, transparent);
-  --ui-font-body: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --ui-font-system-stack: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+  --ui-font-body: var(--ui-font-system-stack);
   --ui-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  /* 文档排版 token：默认值＝现状（正文 14.5 / 行高 1.85 / 段距 0）；由外观设置按 body 上的
+     用户变量覆盖，只作用文档编辑区，不动界面字号阶梯。 */
+  --doc-font: var(--ui-font-system-stack);
+  --doc-code-font: var(--ui-font-mono);
+  --doc-fs-default: 14.5px;
+  --doc-fs: var(--doc-fs-default);
+  --doc-lh: var(--ui-lh-relaxed);
+  --doc-gap: 0px;
+  /* 用户覆盖槽（运行时由装配层写到 body 内联样式；未设置即 initial ⇒ 走上面的默认） */
+  --doc-font-user: initial;
+  --doc-code-font-user: initial;
+  --doc-fs-user: initial;
+  --doc-lh-user: initial;
+  --doc-gap-user: initial;
+  /* 标题相对正文字号的倍率：默认 14.5 时仍是 24 / 19 / 16.5 */
+  --doc-h1-scale: 1.655;
+  --doc-h2-scale: 1.31;
+  --doc-h3-scale: 1.138;
   /* 图标尺寸（view/icons.ts 的内联 SVG 只认这三档；颜色一律 currentColor）。
      与字阶同拍长大：24 网格 2px 描边缩到 12px 只剩 1px（发丝线），
      14/16/20 下描边 1.17/1.33/1.67px，配 11/12/13/14.5/16.5 的字阶不再偏细。
@@ -604,6 +652,49 @@
   --ui-icon-lg: 20px;
   /* 块链接悬浮预览浮面的宽（380 在 360–420 的可读带里，够一行正文加缩进；窄视口由浮面求解钳位） */
   --ui-peek-w: 380px;
+  /*
+    ══════ ②b 资料库 Quiet 体验面 --ui-lib-* ══════
+    Quiet 的「安静」：中性浅灰窗口底 + 纸面 + 0.5px 细环 + 柔和投影；紫强调跟随 Qua 主题（--c-accent）。
+    外观三档由 .lf[data-look] 覆盖（见 token 段尾）：默认跟随系统亮暗、暖纸、深色。
+  */
+  --ui-lib-window: light-dark(#efeff1, #1c1c1c);
+  --ui-lib-paper: light-dark(#ffffff, #1c1c1c);
+  --ui-lib-paper-edge: light-dark(#e5e5e5, rgba(255, 255, 255, 0.1));
+  --ui-lib-paper-back: light-dark(#f6f6f7, #252525);
+  --ui-lib-fg: light-dark(#0a0a0a, #fafafa);
+  --ui-lib-muted-fg: light-dark(#737373, #a1a1a1);
+  --ui-lib-faint-fg: light-dark(#a1a1a1, #737373);
+  --ui-lib-muted: light-dark(#f5f5f5, #262626);
+  --ui-lib-hover: light-dark(#f0f0f1, #2b2b2b);
+  --ui-lib-selected: light-dark(#e9e9eb, #313131);
+  --ui-lib-border: light-dark(#e5e5e5, rgba(255, 255, 255, 0.1));
+  --ui-lib-border-strong: light-dark(#d4d4d4, rgba(255, 255, 255, 0.16));
+  --ui-lib-ring: light-dark(#a1a1a1, #737373);
+  --ui-lib-ring-strong: light-dark(#8a8a8a, #9a9a9a);
+  --ui-lib-accent: var(--c-accent);
+  --ui-lib-accent-soft: var(--c-accent-soft);
+  --ui-lib-on-accent: #ffffff;
+  --ui-lib-danger: light-dark(#e7000b, #ff6467);
+  --ui-lib-danger-soft: light-dark(rgba(231, 0, 11, 0.08), rgba(255, 100, 103, 0.14));
+  --ui-lib-folder-bg: light-dark(#f2f2f3, #242424);
+  --ui-lib-folder-front: light-dark(rgba(255, 255, 255, 0.74), rgba(36, 36, 36, 0.76));
+  --ui-lib-scrim: light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.52));
+  --ui-lib-code-bg: light-dark(#f7f7f8, #242424);
+  --ui-lib-quote-line: light-dark(#bbbfc4, #4a4a4a);
+  --ui-lib-shadow-plane: -14px 0 36px -20px light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.7));
+  --ui-lib-shadow-sheet: 0 0 0 0.5px var(--ui-lib-paper-edge), 0 1px 2px light-dark(rgba(15, 18, 24, 0.06), rgba(0, 0, 0, 0.4));
+  --ui-lib-shadow-frame: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.12)), 0 1px 2px light-dark(rgba(15, 18, 24, 0.06), rgba(0, 0, 0, 0.36));
+  --ui-lib-shadow-paper: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.1), rgba(255, 255, 255, 0.12)), 0 2px 6px light-dark(rgba(15, 18, 24, 0.08), rgba(0, 0, 0, 0.42));
+  --ui-lib-shadow-pop: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.14)), 0 8px 24px light-dark(rgba(15, 18, 24, 0.14), rgba(0, 0, 0, 0.55));
+  --ui-lib-shadow-dialog: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.14)), 0 24px 48px light-dark(rgba(15, 18, 24, 0.2), rgba(0, 0, 0, 0.6));
+  --ui-lib-shadow-toast: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.1), rgba(255, 255, 255, 0.14)), 0 4px 12px light-dark(rgba(15, 18, 24, 0.12), rgba(0, 0, 0, 0.5));
+  --ui-lib-shadow-folder: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.08), rgba(255, 255, 255, 0.08)), 0 1px 2px light-dark(rgba(15, 18, 24, 0.04), rgba(0, 0, 0, 0.3));
+  --ui-radius-lib-row: 8px;
+  --ui-radius-lib-ctl: 10px;
+  --ui-radius-lib-seg: 12px;
+  --ui-radius-lib-card: 16px;
+  --ui-radius-lib-toast: 20px;
+
   /*
     ══════ ③ 层叠层级 --ui-z-* ══════
 
@@ -638,6 +729,7 @@
   --ui-z-drag: 82; /* 拖拽预览：跟手，压过结果反馈但低于落点提示 */
   --ui-z-hint: 85; /* 拖拽落点提示：跟着指针，不能有任何东西盖住它 */
   --ui-z-lightbox: 90; /* 全屏看图：唯一该看的东西 */
+  --ui-z-library: 96; /* 独立「资料库」体验面（整窗 Quiet 复刻）：在 Qua 全部 chrome 之上，关掉即回到应用 */
 }
 
 /* 页面缩放时顶栏在页面坐标系里要占的高度：顶栏本身反向缩放到固定 DIP，
@@ -650,6 +742,30 @@ body {
     若在 :root 上求值，预设会拿到默认主题的混合结果、与自己的色系对不上。
   */
   --ui-seg-thumb: light-dark(var(--ui-surface-raised), color-mix(in srgb, var(--ui-text) 16%, var(--ui-surface-raised)));
+  /* 键盘焦点统一：向外扩 2px 的灰色空心环（不涂底），只在 :focus-visible 出现；写进 body 让主题预设覆盖生效 */
+  --ui-focus-ring-color: light-dark(#8e9196, #9a9da3);
+  --ui-focus-ring: 0 0 0 2px var(--ui-focus-ring-color);
+  --ui-danger-ring: 0 0 0 2px color-mix(in srgb, var(--ui-danger) 30%, transparent);
+  /* 当前项的紫环（主题卡片等）：2px 实环，比焦点环轻一档 */
+  --ui-select-ring: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 24%, transparent);
+}
+
+/* 界面字号三档：只动 --ui-fs-* 阶梯，行高、按钮/行高定值不动；文档正文读 --doc-fs 不跟着变 */
+body[data-ui-fontsize='small'] {
+  --ui-fs-2xs: 10px;
+  --ui-fs-xs: 11px;
+  --ui-fs-sm: 12px;
+  --ui-fs-md: 13.5px;
+  --ui-fs-lg: 15.5px;
+  --ui-fs-xl: 18px;
+}
+body[data-ui-fontsize='large'] {
+  --ui-fs-2xs: 12px;
+  --ui-fs-xs: 13px;
+  --ui-fs-sm: 14.5px;
+  --ui-fs-md: 16px;
+  --ui-fs-lg: 18px;
+  --ui-fs-xl: 21px;
 }
 
 /* 紧凑密度：**只改 token**，组件规则一行不动（原型 v5 的实证） */
@@ -696,5 +812,71 @@ body[data-theme-resolved='light'] {
 body[data-theme-resolved='dark'] {
   color-scheme: dark;
   --atom-hover: brightness(1.2);
+}
+
+/* 资料库外观三档（只覆盖 --ui-lib-*；默认 = 跟随系统亮暗的 Quiet Neutral） */
+.lf[data-look='warm'] {
+  color-scheme: light;
+  --ui-lib-window: #ebe2d0;
+  --ui-lib-paper: #fbf6ea;
+  --ui-lib-paper-edge: #e3d6be;
+  --ui-lib-paper-back: #f3ebdb;
+  --ui-lib-fg: #2c2418;
+  --ui-lib-muted-fg: #6f604b;
+  --ui-lib-faint-fg: #9c8d76;
+  --ui-lib-muted: #f1e8d7;
+  --ui-lib-hover: #ede2cd;
+  --ui-lib-selected: #e6d9c0;
+  --ui-lib-border: #e0d2b8;
+  --ui-lib-border-strong: #d3c1a0;
+  --ui-lib-ring: #a99a80;
+  --ui-lib-ring-strong: #8f7f63;
+  --ui-lib-folder-bg: #f2e9d7;
+  --ui-lib-folder-front: rgba(251, 246, 234, 0.78);
+  --ui-lib-code-bg: #f4ecdc;
+  --ui-lib-quote-line: #c9b795;
+  --ui-lib-danger: #c23a2b;
+  --ui-lib-danger-soft: rgba(194, 58, 43, 0.1);
+  --ui-lib-scrim: rgba(60, 40, 10, 0.3);
+  --ui-lib-shadow-sheet: 0 0 0 0.5px var(--ui-lib-paper-edge), 0 1px 2px rgba(60, 40, 10, 0.08);
+  --ui-lib-shadow-frame: 0 0 0 0.5px rgba(92, 68, 30, 0.18), 0 1px 2px rgba(60, 40, 10, 0.08);
+  --ui-lib-shadow-paper: 0 0 0 0.5px rgba(92, 68, 30, 0.16), 0 2px 6px rgba(60, 40, 10, 0.1);
+  --ui-lib-shadow-pop: 0 0 0 0.5px rgba(92, 68, 30, 0.18), 0 8px 24px rgba(60, 40, 10, 0.16);
+  --ui-lib-shadow-dialog: 0 0 0 0.5px rgba(92, 68, 30, 0.18), 0 24px 48px rgba(60, 40, 10, 0.22);
+  --ui-lib-shadow-toast: 0 0 0 0.5px rgba(92, 68, 30, 0.16), 0 4px 12px rgba(60, 40, 10, 0.14);
+  --ui-lib-shadow-plane: -14px 0 36px -20px rgba(80, 55, 20, 0.3);
+  --ui-lib-shadow-folder: 0 0 0 0.5px rgba(92, 68, 30, 0.12), 0 1px 2px rgba(60, 40, 10, 0.05);
+}
+.lf[data-look='dark'] {
+  color-scheme: dark;
+  --ui-lib-window: #161616;
+  --ui-lib-paper: #1c1c1c;
+  --ui-lib-paper-edge: rgba(255, 255, 255, 0.1);
+  --ui-lib-paper-back: #262626;
+  --ui-lib-fg: #fafafa;
+  --ui-lib-muted-fg: #a1a1a1;
+  --ui-lib-faint-fg: #737373;
+  --ui-lib-muted: #262626;
+  --ui-lib-hover: #2a2a2a;
+  --ui-lib-selected: #303030;
+  --ui-lib-border: rgba(255, 255, 255, 0.1);
+  --ui-lib-border-strong: rgba(255, 255, 255, 0.16);
+  --ui-lib-ring: #737373;
+  --ui-lib-ring-strong: #9a9a9a;
+  --ui-lib-folder-bg: #232323;
+  --ui-lib-folder-front: rgba(34, 34, 34, 0.76);
+  --ui-lib-code-bg: #242424;
+  --ui-lib-quote-line: #4a4a4a;
+  --ui-lib-danger: #ff6467;
+  --ui-lib-danger-soft: rgba(255, 100, 103, 0.14);
+  --ui-lib-scrim: rgba(0, 0, 0, 0.56);
+  --ui-lib-shadow-sheet: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-lib-shadow-frame: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.36);
+  --ui-lib-shadow-paper: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 2px 6px rgba(0, 0, 0, 0.42);
+  --ui-lib-shadow-pop: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.55);
+  --ui-lib-shadow-dialog: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 24px 48px rgba(0, 0, 0, 0.6);
+  --ui-lib-shadow-toast: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.5);
+  --ui-lib-shadow-plane: -14px 0 36px -20px rgba(0, 0, 0, 0.7);
+  --ui-lib-shadow-folder: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 /* @token:end */

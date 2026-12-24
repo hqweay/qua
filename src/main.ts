@@ -76,6 +76,7 @@ import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
+import { editInlineAlias } from './ui/block-ui/config-sections.ts'
 import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
@@ -83,6 +84,7 @@ import { automationCommands } from './app/commands/automation.ts'
 import { mergeCommands } from './app/commands/merge.ts'
 import { panelTheme } from './app/wiring/panel-theme.ts'
 import { setupDocTree } from './app/wiring/doc-tree.ts'
+import { setupLibraryProto } from './app/wiring/library-proto.ts'
 import { createPluginCatalog, setupPlugins, type PluginsController } from './app/wiring/plugins.ts'
 import { idsOfThisCall } from './app/handlers/shared.ts'
 import { openNameChoice } from './app/retrieval/name-choice.ts'
@@ -194,6 +196,7 @@ import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
+import { applyAppearancePrefs } from './app/wiring/appearance.ts'
 import { setupThemes, type ThemesController } from './app/wiring/themes.ts'
 import type { ThemeAppearance } from './core/theme/api.ts'
 import {
@@ -278,7 +281,8 @@ import {
   type WorkspaceStore,
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
-import { readingFractionOf } from './core/storage/prefs.ts'
+import { readingFractionOf, normalizeDocFontSize, normalizeDocLineHeight, normalizeDocParaGap, normalizeUiFontSize } from './core/storage/prefs.ts'
+import { normalizeFontFamily } from './core/infra/font-family.ts'
 import { libraryStateOf, mergeLibraryState, type LibraryState } from './core/storage/state-subject.ts'
 import { cellsOfLibraryState } from './core/sync/state-cells.ts'
 import { keepStateConflict, takeStateConflict } from './core/sync/state-conflicts.ts'
@@ -1802,6 +1806,7 @@ const docTree = setupDocTree({
   undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   showPanel: () => openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() }),
+  goJournal: () => void registry.invoke('core.journal/today', {}, 'doctree'),
   syncFaces: () => syncDocTrees(),
   sections: () =>
     [...mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')].flatMap((sec) => {
@@ -1817,6 +1822,21 @@ const docTree = setupDocTree({
           return r.value.tag
         })
       : null,
+})
+
+/** 独立「资料库」体验面（Quiet 复刻）：笔记本/文档/引用日记块都投影自现有块与目录树，写回走 runTx */
+const libProto = setupLibraryProto({
+  kb,
+  store: blocks,
+  run: (fn) => {
+    runTx(fn)
+  },
+  ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
+  pin: (id) => workset?.pin([id]),
+  openBlock: (id, place) => app.openBlock(id, place),
+  undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
+  redo: () => void registry.invoke('core.history/redo', {}, 'dock'),
+  now: () => Date.now(),
 })
 
 const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
@@ -1866,6 +1886,7 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
    */
   plugins: () => plugins,
   createDocTree: () => docTree.createFace(),
+  createLibraryProto: (close) => libProto.createFace(close),
   setDockOpen: (side, open) => setDockOpen(side, open),
   createSearchCard: (side, key) =>
     new SearchCard({
@@ -2163,6 +2184,15 @@ const apiBridge = (): SettingsFaceDeps['api'] => {
   }
 }
 
+const fontsBridge = (): SettingsFaceDeps['listFonts'] => {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.fontsList) return undefined
+  return async () => {
+    const r = await bridge.fontsList!()
+    return Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []
+  }
+}
+
 const lanBridge = (): SettingsFaceDeps['lan'] => {
   const bridge = LIBRARY_BRIDGE
   if (!bridge?.lanInfo || !bridge.lanSetEnabled) return undefined
@@ -2306,6 +2336,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   updates: updatesBridge(),
   api: apiBridge(),
   lan: lanBridge(),
+  ...(fontsBridge() ? { listFonts: fontsBridge()! } : {}),
   patchUpdatesAuto: (auto) => {
     prefs().updatesAuto = auto
     scheduleDeviceSave()
@@ -2320,6 +2351,66 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   patchEnterStyle: (style) => {
     if (prefs().enterStyle === style) return
     prefs().enterStyle = style
+    scheduleDeviceSave()
+  },
+  patchMotion: (motion) => {
+    if (prefs().motion === motion) return
+    prefs().motion = motion
+    applyChrome()
+    scheduleDeviceSave()
+  },
+  patchAppearance: (patch) => {
+    const p = prefs()
+    let changed = false
+    if (patch.uiFontFamily !== undefined) {
+      const v = normalizeFontFamily(patch.uiFontFamily)
+      if (p.uiFontFamily !== v) { p.uiFontFamily = v; changed = true }
+    }
+    if (patch.uiFontSize !== undefined) {
+      const v = normalizeUiFontSize(patch.uiFontSize)
+      if (p.uiFontSize !== v) { p.uiFontSize = v; changed = true }
+    }
+    if (patch.docFontFamily !== undefined) {
+      const v = normalizeFontFamily(patch.docFontFamily)
+      if (p.docFontFamily !== v) { p.docFontFamily = v; changed = true }
+    }
+    if (patch.codeFontFamily !== undefined) {
+      const v = normalizeFontFamily(patch.codeFontFamily)
+      if (p.codeFontFamily !== v) { p.codeFontFamily = v; changed = true }
+    }
+    if (patch.docFallbackFont !== undefined) {
+      const v = normalizeFontFamily(patch.docFallbackFont)
+      if (p.docFallbackFont !== v) { p.docFallbackFont = v; changed = true }
+    }
+    if (patch.docFontSize !== undefined) {
+      const v = normalizeDocFontSize(patch.docFontSize)
+      if (p.docFontSize !== v) { p.docFontSize = v; changed = true }
+    }
+    if (patch.docLineHeight !== undefined) {
+      const v = normalizeDocLineHeight(patch.docLineHeight)
+      if (p.docLineHeight !== v) { p.docLineHeight = v; changed = true }
+    }
+    if (patch.docParaGap !== undefined) {
+      const v = normalizeDocParaGap(patch.docParaGap)
+      if (p.docParaGap !== v) { p.docParaGap = v; changed = true }
+    }
+    if (patch.docShowInfo !== undefined && p.docShowInfo !== patch.docShowInfo) {
+      p.docShowInfo = patch.docShowInfo
+      changed = true
+    }
+    if (!changed) return
+    applyAppearancePrefs(p)
+    if (
+      patch.docFontFamily !== undefined ||
+      patch.codeFontFamily !== undefined ||
+      patch.docFallbackFont !== undefined ||
+      patch.docFontSize !== undefined ||
+      patch.docLineHeight !== undefined ||
+      patch.docParaGap !== undefined ||
+      patch.docShowInfo !== undefined
+    ) {
+      ;(ed as BlockEditor | undefined)?.refreshAppearance()
+    }
     scheduleDeviceSave()
   },
   setTabBarSide: (side) => tabBar.setSide(side),
@@ -7583,6 +7674,10 @@ const app: App = {
     openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() })
     return true
   },
+  showLongLibrary: () => {
+    openFullPanel('left', { kind: 'derived', card: 'longlib' })
+    return true
+  },
   collectToDocTree: (ids) => docTree.collect(ids),
   locateInDocTree: () => docTree.locate(),
   closeOtherTabs: (id) => closeOtherTabs(id),
@@ -8208,6 +8303,7 @@ ed = new BlockEditor({
   doc: { roots: bootRoots, folded: device.folded, bodyFolded: device.bodyFolded },
   shells: bootShells,
   focusSurface: true,
+  showDocInfo: () => prefs().docShowInfo,
   /**
    * 写入事务入口。source 由**编辑器自己**注入（见 `Run`）；`mainEd` 只是兜底
    * （编辑器外的直写，比如迁移期）。
@@ -8824,7 +8920,10 @@ document.addEventListener('click', (e) => {
   const row = action.closest<HTMLElement>('.blk[data-block-id]')
   const blockId = row?.dataset.blockId
   if (!blockId) return
-  if (action.dataset.aliasAction === 'props') panels.openPropertiesDrawer(blockId)
+  if (action.dataset.aliasAction === 'rename') {
+    const block = kb.get(blockId)
+    if (block) editInlineAlias(action, block, (id, name) => app.renamePage(id, name))
+  } else if (action.dataset.aliasAction === 'props') panels.openPropertiesDrawer(blockId)
   else panels.openBlockConfig(blockId, { anchor: action })
 })
 
@@ -9268,6 +9367,7 @@ if (pluginCatalog?.loading && themes.appearance().fallback === 'missing') {
   await Promise.race([pluginCatalog.ready, new Promise((done) => window.setTimeout(done, 400))])
 }
 applyChrome()
+applyAppearancePrefs(prefs())
 chrome.renderDebugState()
 renderDocks()
 // 常驻窗口卡：首帧只按 id 拿到块（裸块）时先补子树，装完重画一次卡身

@@ -49,7 +49,7 @@ test('侧栏页签与页列表：图标 md、图标槽同尺寸方槽，命中�
   assert.match(slots, /\.dock-tab \{[\s\S]*?padding: 0 var\(--ui-gap-3\);/, '页签前置图标内缩与行前图标对齐')
   assert.match(slots, /\.dock-tab \{[\s\S]*?height: 24px;/, '页签命中区不变')
   assert.match(slots, /\.dock-tab-add \{[\s\S]*?width: 22px;[\s\S]*?height: 22px;/, '`+` 命中区不变')
-  assert.match(slots, /\.dock-card-btn \{[\s\S]*?width: 20px;[\s\S]*?height: 20px;/, '卡头按钮命中区不变')
+  assert.match(slots, /\.dock-card-btn \{[\s\S]*?width: 28px;[\s\S]*?height: 28px;/, '卡头按钮热区 28×28（右上按钮规范）')
 })
 
 test('菜单行前图标与侧栏同档：16px 方槽、行内垂直居中', () => {

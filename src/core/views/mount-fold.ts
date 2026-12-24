@@ -3,6 +3,7 @@
  * 正文只有一枚普通块引用（可附块标签）、或首行除标签外没有自己的正文时默认展开；
  * 第一层走会话记忆，第二层起交给正文折叠表（见 `FoldDelta`）。
  */
+import { isAutoMirrorAliasRoot } from './mirror-title.ts'
 import { hasFoldable } from '../model/tree.ts'
 import type { Block, FoldState } from '../model/model.ts'
 import { ordinaryBlockRef } from '../relations/transparent-ref.ts'
@@ -13,6 +14,7 @@ import type { FoldDelta } from './fold-sync.ts'
 /** 首行默认收不收：没有可收的东西就不记；纯块引用或只有标签（无自身正文）时摊开 */
 export function firstLineDefaultFolded(block: Block): boolean {
   if (!hasFoldable(block)) return false
+  if (isAutoMirrorAliasRoot(block)) return true
   if (ordinaryBlockRef(block) !== null) return false
   // 首行除标签外没有自己的正文：折起来只剩一枚标签、读不出这一条是什么 ⇒ 默认摊开。
   if (tagIdsOf(block).length > 0 && blockSummary(block) === '') return false
@@ -39,6 +41,18 @@ export function mergeOutlineFirstLineFolds(
     if (explicit ?? firstLineDefaultFolded(b)) out[b.id] = true
   }
   return out
+}
+
+/** 只给新进入结果列的具名页面和标签设默认值，留在列中的行保留用户的展开选择。 */
+export function foldNewNamedRows(doc: { roots: readonly Block[]; folded?: FoldState }, roots: readonly Block[]): FoldState {
+  const previous = new Set(doc.roots.map(b => b.id))
+  let next: FoldState | undefined
+  for (const b of roots) {
+    if (previous.has(b.id) || doc.folded?.[b.id] || !isAutoMirrorAliasRoot(b) || !hasFoldable(b)) continue
+    next ??= { ...doc.folded }
+    next[b.id] = true
+  }
+  return next ?? doc.folded ?? {}
 }
 
 /** 去掉首行 id 的折叠表（第二层的身体折叠来自正文，首行不借正文的位） */

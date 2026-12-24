@@ -18,6 +18,7 @@ import {
   iconOf,
   identityDotColor,
   identityRingGradient,
+  isAutoMirrorAliasRoot,
   isPropDefBlock,
   isQueryBlock,
   type Block,
@@ -84,7 +85,7 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   }
   /*
    * 镜像根行折叠态的 M 标记：折叠把源的脸藏了，中心固定画 M（Mirror 首字母）说明
-   * 这一行是镜像，与源块的脸无关（自动／显式／页镜像共用）。始终渲染、由 CSS 控显隐
+   * 这一行是镜像，与源块的脸无关（具名页面与标签的自动镜像只留圆点）。始终渲染、由 CSS 控显隐
    * （展开隐藏、折叠未悬停显出）；marker.ts 不知道折叠态，折叠是 DOM 上的 data-collapsed。
    * 图标走 sm（14px），落在与普通块标同一个 18px 底盘/外圈里；用 letter-m 而非
    * circle-letter-m——后者自带一个环，会和外圈虚线叠成双环。
@@ -92,7 +93,8 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    * 必须画在 markerText 的提前 return 之前：镜像标题块（H1-H6／¶／序号）走的正是
    * 那条分支，放后面就永远执行不到——折叠时 H2 隐去、M 又没渲染，只剩空圈。
    */
-  if (o.mirrorMark === true) {
+  const titleMirror = o.mirrorRoot && isAutoMirrorAliasRoot(b)
+  if (o.mirrorMark === true && !titleMirror) {
     const mirrorMark = document.createElement('span')
     mirrorMark.className = 'marker-mirror-mark'
     renderIcon(mirrorMark, 'lucide:letter-m', 'letter-m', 'sm')
@@ -130,7 +132,7 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   const faceBlock = o.source ?? b
   let face =
     o.mirrorRoot === true
-      ? explicitFaceOfByFind(faceBlock, o.find)
+      ? (titleMirror ? undefined : explicitFaceOfByFind(faceBlock, o.find))
       : (faceOfByFind(faceBlock, o.find) ?? (o.source ? iconOf(o.source) : undefined))
   /**
    * **资产子类是 mime 分支**：没有显式脸时用图/书形回答「这是哪类东西」。

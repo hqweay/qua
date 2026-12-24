@@ -1294,6 +1294,8 @@ export interface App {
   toggleDock(side: 'left' | 'right'): void
   /** 亮出资料库目录（没有就在左侧开一张整面页签） */
   showDocTree(): boolean
+  /** 打开/亮出独立「资料库」体验面（Quiet 风格整窗：侧栏 + 首页卡堆 + 长文文档页） */
+  showLongLibrary(): boolean
   /** 收进资料库的某一页：普通块放镜像，页面和标签放入口；去哪儿由用户挑 */
   collectToDocTree(ids: readonly string[]): boolean
   locateInDocTree(): boolean

@@ -12,7 +12,7 @@ import { currentLibraryIdOf, libraryEntriesOf, type LibraryEntry } from '../../c
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
 import { cardList, cardNote } from '../chrome/card-parts.ts'
-import { applyDockCardState, buildDockCard, type DockCardState } from '../dock/dock.ts'
+import { applyDockCardState, buildDockCard, setDockCardTitle, type DockCardState } from '../dock/dock.ts'
 
 export interface LibraryCardDeps {
   id: string
@@ -41,7 +41,6 @@ export class LibraryCard {
   readonly el: HTMLElement
   private readonly body: HTMLElement
   private readonly deps: LibraryCardDeps
-  private readonly titleEl: HTMLElement | null
   private readonly onFocus = (): void => { void this.refresh() }
   private generation = 0
   private disposed = false
@@ -58,7 +57,6 @@ export class LibraryCard {
       },
       deps.state(),
     )
-    this.titleEl = this.el.querySelector<HTMLElement>(':scope > .dock-card-head > .dock-card-title')
     window.addEventListener('focus', this.onFocus)
     void this.refresh()
   }
@@ -177,7 +175,8 @@ export class LibraryCard {
     this.body.replaceChildren(list)
   }
 
+  /** 卡头标题就是当前库名；没有当前库时退回卡名（不额外叠固定标签或副标题） */
   private setTitle(current: LibraryEntry | null): void {
-    if (this.titleEl) this.titleEl.textContent = current?.name ?? this.deps.title
+    setDockCardTitle(this.el, current?.name ?? this.deps.title)
   }
 }

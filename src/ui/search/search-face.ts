@@ -47,6 +47,7 @@ import { pickAfterRemoval, pickSelection, sharedHintOf, sharedHintPrefix } from 
 import { faceChrome } from './face-chrome.ts'
 import { claimHighlightKey } from './highlight-key.ts'
 import { PreviewPane } from './preview-pane.ts'
+import { emptyState, type EmptyAction } from '../chrome/empty-state.ts'
 
 /** 输入防抖窗口（ms）：见 `debounce` 字段的取值理由 */
 const SEARCH_INPUT_DEBOUNCE_MS = 140
@@ -1197,20 +1198,16 @@ export class SearchFace {
     this.selectedId = ''
     this.rowChrome = []
     this.listLayer.replaceChildren()
-    this.listLayer.appendChild(this.emptyNote(t('ui.search.empty')))
-    this.syncExpand()
-    this.syncPromote()
     // 创建入口沿引用浮层的先例：同名地址已经存在 ⇒ 不给（建第二个同名块是假话）
     // 组合期的中间串不是提交的词，不能拿它建页。
     const exists = !allowCreate || this.deps.kb.resolveAlias(q)
-    if (!exists) {
-      const create = document.createElement('button')
-      create.type = 'button'
-      create.className = 'search-face-create'
-      create.textContent = t('ui.search.createPage', { name: q })
-      create.addEventListener('click', () => this.deps.createPage(q))
-      this.listLayer.appendChild(create)
-    }
+    const create: EmptyAction | undefined = exists
+      ? undefined
+      : { label: t('ui.search.createPage', { name: q }), onClick: () => this.deps.createPage(q) }
+    // 空态（设计稿 05）：标题说清没结果、一句解释、能建页时给紫色主按钮
+    this.listLayer.appendChild(this.emptyNote(t('ui.search.empty'), create))
+    this.syncExpand()
+    this.syncPromote()
     this.pane.sync(this.queriedTerm)
   }
 
@@ -1357,11 +1354,14 @@ export class SearchFace {
     }
   }
 
-  private emptyNote(text: string): HTMLElement {
-    const el = document.createElement('div')
-    el.className = 'search-face-note'
-    el.textContent = text
-    return el
+  /** 搜索无结果空态：沿用 `.search-face-note` 钩子（冒烟按它取文案），内部走统一空态 */
+  private emptyNote(text: string, primary?: EmptyAction): HTMLElement {
+    return emptyState({
+      title: text,
+      hint: t('ui.search.emptyHint'),
+      className: 'search-face-note',
+      ...(primary ? { primary } : {}),
+    })
   }
 }
 

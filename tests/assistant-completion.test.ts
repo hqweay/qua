@@ -290,7 +290,7 @@ test('消息内 @ 引用是点击/键盘可达跳转按钮；无 id 降级不可
   assert.match(ui, /const token = el\('span', segment\.text, 'batch-msg-inline-token batch-msg-inline-token-mention'\)\s*\n\s*token\.dataset\.kind = segment\.mentionKind\s*\n\s*content\.append\(token\)/, '无 id 的 mention 降级为不可点 span')
   assert.match(ui, /const copyText = assistantQuotedMessageText\(turn\.question, turn\.quotes\)/, '复制仍取原文纯文本，不被按钮 DOM 改变')
   assert.match(css, /\.batch-msg-inline-token-mention\.batch-msg-mention-link:hover\s*\{[^}]*text-decoration:\s*underline;/, '链接有 hover 样式')
-  assert.match(css, /\.batch-msg-inline-token-mention\.batch-msg-mention-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '链接有焦点可见样式')
+  assert.match(css, /\.batch-msg-inline-token-mention\.batch-msg-mention-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ui-focus-ring-color\);/, '链接有焦点可见样式（统一灰环）')
   assert.ok(zh.includes("'ui.ai.mention.jump'"), '中文跳转提示存在')
   assert.ok(en.includes("'ui.ai.mention.jump'"), '英文跳转提示存在')
 })

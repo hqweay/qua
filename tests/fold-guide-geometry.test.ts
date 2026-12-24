@@ -32,8 +32,15 @@ test('几何基准：20px 槽中心承载 块标/导轨/折叠钮，indent 恰�
   assert.ok(shift > 0, '行首整组向左偏移')
 })
 
-test('行首整组左移而正文左缘不变：.left 负左距由等量右距补回', () => {
-  assert.match(css, /\.blk \.left\s*\{[\s\S]*?margin-left:\s*calc\(-1 \* var\(--ui-gutter-shift\)\);[\s\S]*?margin-right:\s*var\(--ui-gutter-shift\);/, '.left 左右 margin 等量抵消；不得改用 transform（会和缩进动效的 transform 冲突）')
+test('行首整组左移、正文列按 tighten 收紧：.left 右距 = gutter-shift − marker-tighten', () => {
+  assert.match(
+    css,
+    /\.blk \.left\s*\{[\s\S]*?margin-left:\s*calc\(-1 \* var\(--ui-gutter-shift\)\);[\s\S]*?margin-right:\s*calc\(var\(--ui-gutter-shift\) - var\(--ui-marker-tighten\)\);/,
+    '.left 左移不变，右距减去收紧量（不得改用 transform，会和缩进动效的 transform 冲突）',
+  )
+  const tighten = px('--ui-marker-tighten')
+  assert.ok(tighten > 0 && tighten < px('--ui-marker-slot'), '收紧量落在槽内：块标列不动，只压缩到正文的空白')
+  assert.match(tokens, /--ui-content-offset:\s*calc\(var\(--ui-marker-slot\) \+ var\(--ui-gap-4\) - var\(--ui-marker-tighten\)\);/, '正文列起点由唯一 token 给出')
   const markerRule = /\.marker\s*\{[\s\S]*?width:\s*var\(--ui-marker-box\);\s*\n\s*margin-inline:\s*calc\(\(var\(--ui-marker-slot\) - var\(--ui-marker-box\)\) \/ 2\);/.exec(css)
   assert.ok(markerRule, '.marker 盒宽与槽宽同源，两侧等距 margin-inline 居中于 20px 槽（总槽宽不变）')
   assert.doesNotMatch(css, /\.marker\s*\{[^}]*margin-inline-end:/, '不再把留白全堆右侧（否则图形偏心 1px）')

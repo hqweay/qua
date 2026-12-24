@@ -10,6 +10,7 @@ import { mkBlock, type Block } from '../src/core/index.ts'
 import {
   firstLineDefaultFolded,
   firstLineFoldKey,
+  foldNewNamedRows,
   mergeOutlineFirstLineFolds,
   splitFoldDeltaByFirstLine,
   withoutFoldIds,
@@ -127,4 +128,15 @@ test('firstLineFoldKey：库/页面位置/栏/块任一不同都分开记', () =
     firstLineFoldKey('lib', 'dock:right:home:b', 'refs', 'b'),
   )
   assert.notEqual(firstLineFoldKey('lib1', 'center:p', 'refs', 'b'), firstLineFoldKey('lib2', 'center:p', 'refs', 'b'))
+})
+
+test('页面和标签的别名本身就是标题，只有标签和空白子行也默认折叠，重画保留手动展开', () => {
+  for (const list of ['page', 'tag'] as const) {
+    const row = mkBlock('', { props: { _lists: [list], _aliases: ['番剧'], _tags: ['分类'] } })
+    row.children.push(mkBlock(''))
+    assert.equal(firstLineDefaultFolded(row), true)
+    assert.deepEqual(foldNewNamedRows({ roots: [] }, [row]), { [row.id]: true })
+    assert.deepEqual(foldNewNamedRows({ roots: [row] }, [row]), {})
+    assert.deepEqual(mergeOutlineFirstLineFolds({}, [row], () => false), {})
+  }
 })

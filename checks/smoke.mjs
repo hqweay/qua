@@ -4396,9 +4396,10 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
   const r = await page.evaluate(() => {
     const blk = document.querySelector('#editor .blk')
     const marker = blk.querySelector('.marker')
+    const bulletMarker = document.querySelector('#editor .blk .marker:not(.marker-face):not(.marker-text)')
     const fold = blk.querySelector('.fold')
     const grip = blk.querySelector('.marker .grip')
-    const cs = (el) => (el ? getComputedStyle(el) : null)
+    const cs = (el, pseudo) => (el ? getComputedStyle(el, pseudo) : null)
     return {
       // D4：同一元素带两个契约 class
       markerClasses: marker ? [...marker.classList].sort().join(' ') : '(none)',
@@ -4407,6 +4408,8 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
       foldOpacity: cs(fold)?.opacity ?? '',
       gripOpacity: cs(grip)?.opacity ?? '',
       bulletSize: cs(document.documentElement).getPropertyValue('--ui-bullet-size').trim(),
+      bulletW: cs(bulletMarker, '::before')?.width ?? '',
+      bulletH: cs(bulletMarker, '::before')?.height ?? '',
       caretSize: cs(document.documentElement).getPropertyValue('--ui-caret-size').trim(),
     }
   })
@@ -4421,7 +4424,8 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
   assert(r.foldPosition === 'absolute', `三角应绝对定位不占位（D2），实际 ${r.foldPosition}`)
   assert(Number(r.foldOpacity) < 0.05, `静止态三角应不可见（D2），实际 opacity=${r.foldOpacity}`)
   assert(Number(r.gripOpacity) < 0.05, `静止态抓手应不可见（hover 才换 grip），实际 opacity=${r.gripOpacity}`)
-  assert(r.bulletSize === '4px' && r.caretSize === '10px', `token 取值应对齐设计稿（4px / 10px）：${r.bulletSize}/${r.caretSize}`)
+  assert(r.bulletSize === '6px' && r.caretSize === '10px', `token 取值应对齐设计稿（6px / 10px）：${r.bulletSize}/${r.caretSize}`)
+  assert(r.bulletW === '6px' && r.bulletH === '6px', `块标圆点计算尺寸应为 6px×6px：${r.bulletW}×${r.bulletH}`)
 
   // R2：**既无子块也无身体**的行不生成 `.fold` 节点（不是 visibility:hidden）。
   //
@@ -4749,7 +4753,33 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   await page.keyboard.press('Enter')
   await page.keyboard.type('/')
   const slashRows = await page.locator('.layer-item').count()
-  assert(slashRows >= 5, `斜杠菜单应有条目，实际 ${slashRows}`)
+  assert(slashRows === 7, `斜杠首屏应为常用 6 项 + 完整旧菜单入口（7 行），实际 ${slashRows}`)
+  const compactLabels = await page.locator('.layer .layer-item').allInnerTexts()
+  for (const label of ['行内引用', '待办项', '引文', '代码块', '分割线', '插入查询块', '完整菜单（旧版，命令全保留）']) {
+    assert(
+      compactLabels.some((t) => t.includes(label)),
+      `斜杠首屏应有「${label}」行：${JSON.stringify(compactLabels)}`,
+    )
+  }
+  // 键帽右对齐显示（等宽键帽，不是灰字）：行内引用 ⌘⇧K / 待办项 ⌘⏎
+  const keys = await page.locator('.layer .layer-item .layer-key').allInnerTexts()
+  const wantKeys = process.platform === 'win32' ? ['Ctrl+Shift+K', 'Ctrl+↵'] : ['⌘⇧K', '⌘⏎']
+  assert(wantKeys.every((k) => keys.includes(k)), `常用项应显示清晰键帽 ${JSON.stringify(wantKeys)}：${JSON.stringify(keys)}`)
+  const keyStyle = await page.evaluate(() => {
+    const k = document.querySelector('.layer .layer-item .layer-key')
+    const row = k?.closest('.layer-item')
+    if (!k || !row) return null
+    const cs = getComputedStyle(k)
+    const rs = getComputedStyle(row)
+    return { border: cs.borderTopWidth, radius: rs.borderTopLeftRadius, height: rs.height }
+  })
+  assert(keyStyle?.border === '1px', `键帽应有细边：${JSON.stringify(keyStyle)}`)
+  assert(keyStyle?.height === '32px', `菜单行高应为 32px：${JSON.stringify(keyStyle)}`)
+  assert(keyStyle?.radius === '8px', `菜单行圆角应为 8px：${JSON.stringify(keyStyle)}`)
+  // 完整旧菜单入口：点了原地换成全量旧列表，不删旧能力
+  await page.locator('.layer .layer-item', { hasText: '完整菜单（旧版，命令全保留）' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.layer .layer-item').length > 10, null, { timeout: 2000 })
+  assert((await page.locator('.layer').count()) === 1, '点完整菜单入口不关菜单，原地换全量')
   /**
    * **「收藏」不是一种可插入的内容**（它的入口只有槽）。
    *
@@ -4771,13 +4801,13 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     `斜杠菜单不该有「正文块」（等价于 ↵）：${JSON.stringify(slashLabels)}`,
   )
   /**
-   * 行样式三行在斜杠里（变换当前行）：文本/有序列表/标题是 ↵ 给不出的读法。
+   * 行样式三行在完整旧菜单里（变换当前行）：文本/有序列表/标题是 ↵ 给不出的读法。
    * 「无序列表」反向钉：大纲里它就是 ↵ 本身，与「正文块」同罪。行为断言在 T9c。
    */
   for (const label of ['文本', '有序列表', '标题']) {
     assert(
       slashLabels.some((t) => t.includes(label)),
-      `斜杠应有「${label}」行：${JSON.stringify(slashLabels)}`,
+      `完整旧菜单应有「${label}」行：${JSON.stringify(slashLabels)}`,
     )
   }
   assert(
@@ -27279,6 +27309,9 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
     '点键位 chip 要进捕获态',
   )
   await page.keyboard.press(`${MOD}+u`)
+  await page.waitForTimeout(150)
+  // 新录制流：按出草稿键 → 回车保存（Esc 取消、退格重输）
+  await page.keyboard.press('Enter')
   await page.waitForTimeout(300)
   const row = await page.evaluate(
     (sel) => ({
@@ -27496,6 +27529,8 @@ await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自�
   }, ids.ruleId)
   await page.waitForTimeout(300)
   await page.keyboard.press(`${MOD}+Shift+9`)
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Enter')
   await page.waitForTimeout(400)
   const bound = await page.evaluate((ruleId) => {
     const want = `core.automation/run|{"automationId":"${ruleId}"}`
@@ -43816,10 +43851,11 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
 
   const host = await page.evaluate(() => {
     const b = window.__qua.blocks().find((x) => x.roles.length === 0 && x.text.length > 2)
+    const longValue = '这是一段很长的作者简介用来验证一栏一行时长值在值列内自动换行且续行仍从值列左缘开始'.repeat(3)
     for (const [i, name] of ['作者', '译者', '出版社', '年份'].entries()) {
       window.__qua.invoke('core.props/create-def', { blockId: b.id, label: name, kind: 'text', target: 'own' })
       const def = window.__qua.propDefs().find((d) => d.label === name)
-      window.__qua.invoke('core.props/set-value', { blockId: b.id, propId: def.id, value: '值' + i })
+      window.__qua.invoke('core.props/set-value', { blockId: b.id, propId: def.id, value: i === 0 ? longValue : '值' + i })
     }
     // 再声明一条**没填**的：块下读投影不画它，也不报待填；入口只在编辑面
     window.__qua.invoke('core.props/create-def', { blockId: b.id, label: '备注', kind: 'text', target: 'own' })
@@ -43879,29 +43915,61 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   assert(!expanded.drawer, '+N 不该顺手打开属性抽屉：' + JSON.stringify(expanded))
   assert(expanded.h > summary.h + 40, '四栏应明显高于一行：' + JSON.stringify({ s: summary.h, l: expanded.h }))
 
-  // ②a **列几何**：图标＋属性名贴左成组，全列名字同一左缘；值靠右同一右缘。
-  //     旧实现用 `justify-content: space-between` 排三件，中间的名字被推到整行中央，
-  //     多栏名字各自随值宽度漂、左缘对不齐。
+  // ②a **列几何**：图标＋属性名＋「：」＋值从左往右；名字共左缘、冒号共列、值共起点；
+  //     值不再被 margin auto 甩到最右；长值在值列内换行，续行左缘仍对齐值列。
   const cols = await page.evaluate((id) => {
     const rows = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .blk-props-line .blk-prop--row`)]
     return rows.map((r) => {
       const ico = r.querySelector('.blk-prop-ico')?.getBoundingClientRect()
       const name = r.querySelector('.blk-prop-name')?.getBoundingClientRect()
-      const val = r.querySelector('.blk-prop-value')?.getBoundingClientRect()
-      return ico && name && val
-        ? { icoR: ico.right, nameL: name.left, valR: val.right }
+      const colon = r.querySelector('.blk-prop-colon')?.getBoundingClientRect()
+      const valEl = r.querySelector('.blk-prop-value')
+      const val = valEl?.getBoundingClientRect()
+      const text = [...(valEl?.childNodes ?? [])].find((n) => n.nodeType === Node.TEXT_NODE)
+      const lineLefts = []
+      if (text) {
+        const range = document.createRange()
+        range.selectNodeContents(text)
+        for (const rect of range.getClientRects()) lineLefts.push(rect.left)
+      }
+      const row = r.getBoundingClientRect()
+      return ico && name && colon && val && valEl
+        ? {
+            icoR: ico.right,
+            nameL: name.left,
+            colonL: colon.left,
+            colonR: colon.right,
+            valL: val.left,
+            valR: val.right,
+            textAlign: getComputedStyle(valEl).textAlign,
+            rowH: row.height,
+            lineLefts,
+          }
         : null
     })
   }, host)
-  assert(cols.length === 4 && cols.every(Boolean), '四栏都应量到图标/名字/值矩形：' + JSON.stringify(cols))
+  assert(cols.length === 4 && cols.every(Boolean), '四栏都应量到图标/名字/冒号/值矩形：' + JSON.stringify(cols))
   const nameLefts = cols.map((c) => c.nameL)
-  const valRights = cols.map((c) => c.valR)
+  const colonLefts = cols.map((c) => c.colonL)
+  const valLefts = cols.map((c) => c.valL)
   assert(Math.max(...nameLefts) - Math.min(...nameLefts) <= 2,
     `一栏一行时名字应共用同一左缘：${JSON.stringify(nameLefts)}`)
   assert(cols.every((c) => c.nameL - c.icoR >= 0 && c.nameL - c.icoR <= 24),
     `名字应跟在自己的图标旁而不是漂到行中间：${JSON.stringify(cols)}`)
-  assert(Math.max(...valRights) - Math.min(...valRights) <= 2,
-    `一栏一行时值应共用同一右缘：${JSON.stringify(valRights)}`)
+  assert(Math.max(...colonLefts) - Math.min(...colonLefts) <= 2,
+    `一栏一行时冒号应落在同一列：${JSON.stringify(colonLefts)}`)
+  assert(cols.every((c) => c.colonL >= c.nameL), `冒号应在属性名之后：${JSON.stringify(cols)}`)
+  assert(Math.max(...valLefts) - Math.min(...valLefts) <= 2,
+    `一栏一行时值应共用同一左缘：${JSON.stringify(valLefts)}`)
+  assert(cols.every((c) => c.valL - c.colonR >= -2 && c.valL - c.colonR <= 8),
+    `值应从冒号后的统一值列起笔，而不是被甩到最右：${JSON.stringify(cols)}`)
+  assert(cols.every((c) => c.textAlign === 'start' || c.textAlign === 'left'),
+    `值列应按左对齐起笔而非旧右对齐：${JSON.stringify(cols.map((c) => c.textAlign))}`)
+  const wrapped = cols.find((c) => c.lineLefts.length >= 2)
+  assert(wrapped, `长值应自动换行成多行：${JSON.stringify(cols.map((c) => c.lineLefts))}`)
+  assert(wrapped.rowH > 20, `换行的那一行应自然长高超过基础行高 20：${wrapped.rowH}`)
+  assert(wrapped.lineLefts.every((x) => Math.abs(x - wrapped.valL) <= 2),
+    `长值换行的每一行（含续行）左缘都应等于值列左缘：${JSON.stringify(wrapped)}`)
 
   /**
    * ②b **`⋯` 不许压在值上**（真机报过：一栏一行时两者重叠）。

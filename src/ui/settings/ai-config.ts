@@ -458,7 +458,7 @@ export class AiConfigPanel {
       this.deps.saveAi(next)
       paint()
     })
-    return settingRow(o.label, toggle, { desc: o.hint, modifier: 'settings-row--toggle' })
+    return settingRow({ title: o.label, desc: o.hint, control: toggle })
   }
 
   private assistantRows(): HTMLElement {

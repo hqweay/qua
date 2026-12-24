@@ -119,11 +119,11 @@
   grid-auto-rows: max-content;
   align-content: start;
   /*
-   * 行间距是**面与面**：10px 只够字↔面的呼吸，盘／日历／目录会读成一整条；
-   * 放宽到 gap-5（默认 16px，紧凑密度随 token 收窄）让卡头色带与柔和落影各有落点。
+   * 行间距是**卡与卡**：软卡片自己已有 1px 边、柔影与 12px 圆角，10px 就够分开相邻卡；
+   * 再大段留白会读成两段内容。槽上下留白仍是 16px（与页签条／组间同一档）。
    * 列间距仍是格内密排（同一排小卡是一组，4px 才读成一组）。
    */
-  row-gap: var(--ui-gap-5);
+  row-gap: var(--ui-gap-4);
   column-gap: var(--ui-gap-2);
 }
 /* 指针进槽即显形（见 `.dock-stack` 的说明）：thumb 回全局规则那一档结构线色 */
@@ -154,18 +154,32 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 }
 
 /*
- * 侧槽是**一张纸上的几段**，不是一摞卡：日历、目录、库这些工具段直接写在槽纸上，
- * 靠段名与留白分开，没有各自的底、影、框——少一层面，眼睛就少读一层。
- * 真正装着一篇内容的窗口卡（块窗口）是另一张纸，才抬起来：亮底＋一条发丝线。
+ * 侧槽里每一张卡都是**同一张软卡片**：比槽纸（sunken）抬一档的纸面 ＋ 1px 发丝边
+ * ＋ 柔影 ＋ 12px 圆角。不再按种类分「透明段」和「窗口纸」——窗口卡与派生卡同一材质。
+ * 状态只动边与影：悬停/聚焦升到 --ui-border ＋ shadow-mid；单卡只换 1px accent 边，不染底；
+ * 选中按钮的 accent-soft 由按钮自己说（同卡可同时有多个按钮态）。
  */
 .dock-card {
-  background: transparent;
-  border-radius: var(--ui-radius-float);
+  position: relative;
+  background: var(--ui-surface-raised);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-low);
+  transition:
+    border-color var(--ui-dur-1) var(--ui-ease-out),
+    box-shadow var(--ui-dur-1) var(--ui-ease-out);
   overflow: hidden;
 }
-.dock-card[data-window='1'] {
-  background: var(--ui-surface-raised);
-  box-shadow: 0 0 0 var(--ui-sep) var(--ui-border-subtle);
+.dock-card:hover,
+.dock-card:focus-within {
+  border-color: var(--ui-border);
+  box-shadow: var(--ui-shadow-mid);
+}
+.dock-stack[data-solo='1'] > .dock-card[data-solo-card='1'],
+.dock-stack[data-solo='1'] > .dock-card[data-solo-card='1']:hover,
+.dock-stack[data-solo='1'] > .dock-card[data-solo-card='1']:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-shadow-low);
 }
 /*
  * 大卡**独占一整行**：小卡的列数由 `--dock-tile-cols` 决定，大卡不去猜那个数字，
@@ -282,7 +296,7 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 }
 .dock-tile-main:focus-visible,
 .dock-tile-x:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 /* 命令不可用：置灰但**不移除**——位置稳定优先于可用性过滤 */
@@ -314,55 +328,46 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   background: var(--ui-bg-hover);
 }
 /*
- * 块卡头：卡片**自己的 chrome**，不是「块」——块在 body 里由 `block-renderers` 画。
- * 头是卡片的**拖源**：整头可拖（按钮除外），拖的是「这张卡」，不是块。
+ * 块卡头：卡片自己的 chrome。整头是拖源（按钮与 ⋯ 除外），拖的是「这张卡」。
  *
- * **静置只剩名字**：卡头不能整条消失（头在流内、按钮在位，浮层把手会压住正文第一行——
- * 日历的月份导航、窗口卡的首行都会被隐形把手截走点击），但静置时也**不该是一排图标**：
- * 按钮淡出、名字留守（低对比）——那条留白成为标签，不是死空间。
- * 按钮**永远占位**（纪律 2 的「永远占位」支）：显形前后列与右缘不动，
- * 没有半颗按钮藏出来的虚边。悬停这张卡／键盘聚焦时按钮进场；
- * 收起卡也一样——只常驻「展开」箭头（否则收起态没有展开暗示），右侧动作仍悬停/聚焦才显形；
- * 触屏无悬停时按钮常驻可点。
+ * 布局（DOM 顺序即视觉顺序）：[点阵把手][标题 副标题][计数]……[收起][只看这张][⋯]。
+ *   · 把手在标题左缘，静息隐形、悬停/聚焦/靠近才显——它不再是动作区里的一颗图标；
+ *   · 右侧只留三颗真按钮：收起、只看这张、⋯（关闭/常驻住进菜单）；按钮之间不画竖线；
+ *   · 静息只留标题、按钮隐去但占位；悬停/聚焦按钮进场；
+ *   · 收起态只剩最右的展开箭头，与展开态最右 ⋯ 共用同一条右对齐线（其余两颗 display:none）；
+ *   · 触屏无悬停时按钮常驻可点。
+ * 卡头 padding 4px 6px 4px 10px；展开态下缘一条 1px 发丝线，折叠态没有。
  */
 .dock-card-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-2);
-  /*
-   * 左右与 body 同一条内边距：静置只剩名字时，名字与正文**共左缘**（不然孤零零一条
-   * 小字还往里缩，看着像错位）；右边同理——最右那颗按钮的右缘 ＝ 内容区右缘。
-   * 没有色带也没有底线：段名自己就是分界。
-   */
-  padding: var(--ui-gap-1) var(--ui-gap-2);
-  /* 名字用「安静标签」的那一档（与槽空态同口径）：它现在独自代表整条头，太小太重都突兀 */
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-  font-weight: 500;
+  gap: var(--ui-gap-1);
+  min-height: 38px;
+  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-4);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
   cursor: grab;
 }
-/*
- * 段名排头、把手与收起跟在后面：它们静置时看不见却占着位，排在前面就把段名
- * 挤成缩进的一小截。solo／关闭仍在最右——跨卡对齐的那两列不动。
- */
-.dock-card-head > :is(.dock-card-grip, [data-dock-action='collapse'], [data-dock-action='pin']) {
-  order: 1;
-}
-.dock-card-head > :is([data-dock-action='solo'], [data-dock-action='close'], button:not([data-dock-action])) {
-  order: 2;
+.dock-card:not([data-collapsed='1']) > .dock-card-head {
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
 }
 .dock-card-head > button {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ui-dur-1) ease;
 }
-/* 收起态的「展开」箭头是唯一的展开暗示，继续常驻；右侧展开/关闭等动作仍要悬停/聚焦才露。 */
+/* 收起态的「展开」箭头是唯一的展开暗示，继续常驻；展开/单卡等动作仍要悬停/聚焦才露。 */
 .dock-card:hover > .dock-card-head > button,
 .dock-card:focus-within > .dock-card-head > button,
 .dock-card[data-collapsed='1'] > .dock-card-head > [data-dock-action='collapse'],
 .dock-card-head > button:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+/* 收起态只留展开箭头：单卡 / ⋯ 不占位，箭头才真正贴右、与展开态最右按钮同线。 */
+.dock-card[data-collapsed='1'] > .dock-card-head > :is([data-dock-action='solo'], [data-dock-action='more']) {
+  display: none;
 }
 @media (hover: none) {
   .dock-card-head > button {
@@ -371,13 +376,16 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   }
 }
 /*
- * 把手标（grip）：静息隐藏，仅悬停这张卡、指针落在 grip 周围约 1.2 倍感应区、或键盘焦点进卡时显形。
- * 1.2x 只是**显示触发范围**（由 dock.ts 只切 `data-grip-near`），不是图标缩放，也不扩大命中树：
- * 图标保持原尺寸，pointer-events:none 让真实点击/拖动热区仍是卡头原尺寸，不挡相邻按钮与焦点可达。
- * 每段都写段名，自明的卡（日历／树／搜索…）也写：槽里没有卡框了，段名就是分段本身。
+ * 把手标（grip）：标题左缘的拖拽暗示，静息隐藏；悬停卡片、键盘焦点进卡、或指针靠近
+ * grip 的 1.2x 感应区时显形（`data-grip-near` 由 dock.ts 切）。pointer-events:none 不挡点击/拖头。
  */
 .dock-card-grip {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-icon-md);
+  height: var(--ui-gap-6);
   color: var(--ui-text-tertiary);
   opacity: 0;
   pointer-events: none;
@@ -393,6 +401,7 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
+  .dock-card,
   .dock-card-head > button,
   .dock-card-grip {
     transition: none;
@@ -401,12 +410,32 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 .dock-card-head:active {
   cursor: grabbing;
 }
-/* 单行省略 ＋ 占满剩余宽度 */
+/* 标题一行：主名可省略，副标题不参与省略（资料库卡固定名 + 当前库名） */
 .dock-card-title {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-gap-2);
+  color: inherit;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
 }
+.dock-card-sub {
+  flex: 0 0 auto;
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-normal);
+  white-space: nowrap;
+}
+.dock-card-sub:empty,
+.dock-card-sub[hidden] {
+  display: none;
+}
+/* 正文内距 8px 10px 10px（8 = gap-4 − gap-1，不新造字面量） */
 .dock-card-body {
-  padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3);
+  padding: calc(var(--ui-gap-4) - var(--ui-gap-1)) var(--ui-gap-4) var(--ui-gap-4);
 }
 /*
  * 侧槽窗口 body 尾部的挂载区：块底那台组件原样搬来，样式沿用 `.mount`。
@@ -423,12 +452,22 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   min-height: var(--ui-line-h);
   outline: none;
 }
-/* 卡头的按钮比槽头小一档：一排要放收起/动作/单卡/关闭 */
+/* 右上按钮规范：热区 28×28、图标 16px、圆角 8px；选中态用 accent-soft（不整卡染紫）。 */
 .dock-card-btn {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ui-radius-menu-row);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
+}
+.dock-card-btn[aria-pressed='true'],
+.dock-card-btn[aria-pressed='true']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
 /*
@@ -1045,8 +1084,8 @@ button.ghost.wide {
   color: var(--ui-accent);
 }
 .cal-title:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .cal-actions {
   display: flex;
@@ -1071,8 +1110,8 @@ button.ghost.wide {
 }
 .cal-today:focus-visible,
 .cal-nav:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .cal-chips {
   display: flex;
@@ -1106,8 +1145,8 @@ button.ghost.wide {
   font-weight: var(--ui-fw-medium);
 }
 .cal-chip:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 /* 月份信息格复用 .cal-label 的跳转语义，但尺寸回到信息格（.cal-label 给选择器是整行标签） */
 .cal-chip.cal-label {
@@ -1239,8 +1278,8 @@ button.ghost.wide {
   color: var(--ui-text);
 }
 .cal-cell:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 /* 今天：强调字色＋细环；选中：实底一档。两者同时成立时选中的软底说话（今天环让位） */
 .cal-cell[data-today='1'] {
@@ -1531,8 +1570,8 @@ button.ghost.wide {
   box-shadow: inset -2px 0 0 var(--ui-accent);
 }
 .dock-tab:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .dock-tab-icon {
   display: inline-grid;
@@ -1570,8 +1609,8 @@ button.ghost.wide {
   color: var(--ui-text);
 }
 .dock-tab-add:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------- 空页签「打开面板」启动器 */
@@ -1608,8 +1647,8 @@ button.ghost.wide {
   border-radius: var(--ui-radius-lg);
 }
 .dock-launcher:focus-visible .dock-launcher-inner {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .dock-launcher-title {
   margin: 0;
@@ -1649,10 +1688,10 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 新页签一开就有键盘落点：细环＋软底，说得清又不像一只报错的框 */
+/* 新页签一开就有键盘落点：统一灰环＋软底，说得清又不像一只报错的框 */
 .dock-launcher-item:focus-visible {
-  outline: var(--ui-sep) solid var(--ui-accent);
-  outline-offset: calc(var(--ui-sep) * -1);
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }

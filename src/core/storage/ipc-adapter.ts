@@ -100,6 +100,7 @@ export interface LibraryBridge {
   apiRotateToken?(): Promise<unknown>
   /** 局域网访问（设置面）：开关与配对信息（只有桌面壳有） */
   lanInfo?(): Promise<unknown>
+  fontsList?(): Promise<unknown>
   lanSetEnabled?(enabled: boolean): Promise<unknown>
   libraryInfo(): Promise<unknown>
   /** 本机库注册表（只读）；库卡列条目、标当前库 */

@@ -87,6 +87,11 @@ export interface Row {
   /** 这一行会开下一层（子菜单或表单），只为画行尾箭头；动作仍在 `onActivate` */
   opensChild?: boolean
   /**
+   * 只画行尾箭头（不参与「会开下一层」的悬停开子面板判据）：
+   * 用于「完整菜单」这种在 onActivate 里原地替换行集、而不是开子层的入口。
+   */
+  chevron?: boolean
+  /**
    * 悬停这一行就经 `onActivate` 开下一层（与静态子菜单的悬停同一条路）。
    * 只给「开层本身没有别的副作用」的行：开层前会先弹提示或执行动作的行不设——
    * 悬停掠过就会误触发它们，只能靠点击进。
@@ -324,6 +329,8 @@ interface MenuLevel {
   /** 未过滤的全部行（过滤必须从这里取，否则第二次搜索会搜「上一次的结果」） */
   allRows: Row[]
   active: number
+  /** 当前高亮是不是指针停出来的：指针离开行时要把高亮全部收掉（键盘选中的保留） */
+  pointerActive: boolean
   gate: QueryGate
   child: MenuLevel | null
   parent: { level: MenuLevel; row: Row; rowEl: HTMLElement } | null
@@ -834,14 +841,19 @@ export class Layers {
     return this.menuGeneration
   }
 
-  /** 斜杠菜单：编辑器里继续打字 ⇒ 只更新行，不重建、不抢焦点 */
-  setRows(rows: Row[], query?: string): void {
+  /**
+   * 斜杠菜单：编辑器里继续打字 ⇒ 只更新行，不重建、不抢焦点。
+   * `resetActive`：整批换成另一张清单（如切到「完整菜单（旧版）」）时回到第一项，
+   * 不沿用上一张清单的高亮下标。
+   */
+  setRows(rows: Row[], query?: string, resetActive = false): void {
     const root = this.levels[0]
     if (!this.open || !root) return
     root.allRows = rows
     root.rows = rows
-    const at = Math.min(root.active, Math.max(0, rows.length - 1))
+    const at = resetActive ? 0 : Math.min(root.active, Math.max(0, rows.length - 1))
     root.active = rows[at] && !rows[at]!.disabled ? at : firstEnabledIndex(rows)
+    root.pointerActive = false
     if (query !== undefined && root.inputEl) root.inputEl.value = query
     this.renderRows(root)
   }
@@ -859,6 +871,7 @@ export class Layers {
     root.rows = rows
     const at = kept >= 0 ? kept : Math.min(root.active, Math.max(0, rows.length - 1))
     root.active = rows[at] && !rows[at]!.disabled ? at : firstEnabledIndex(rows)
+    root.pointerActive = false
     if (query !== undefined && root.inputEl) root.inputEl.value = query
     this.renderRows(root)
   }
@@ -1004,6 +1017,7 @@ export class Layers {
       rows: o.rows,
       allRows: o.rows,
       active: firstEnabledIndex(o.rows),
+      pointerActive: false,
       gate: new QueryGate(),
       child: null,
       parent: o.parent,
@@ -1089,6 +1103,7 @@ export class Layers {
         ? level.allRows
         : level.allRows.filter((r) => fieldsTermsMatch([r.label, r.hint ?? '', r.command ?? '', r.search ?? ''], q))
     level.active = firstEnabledIndex(level.rows)
+    level.pointerActive = false
     this.renderRows(level)
   }
 
@@ -1097,7 +1112,13 @@ export class Layers {
     if (level.rows.length === 0) {
       const d = document.createElement('div')
       d.className = 'layer-empty'
-      d.textContent = level.emptyText
+      const title = document.createElement('span')
+      title.className = 'layer-empty-title'
+      title.textContent = level.emptyText
+      const hint = document.createElement('span')
+      hint.className = 'layer-empty-hint'
+      hint.textContent = t('ui.empty.tryAnother')
+      d.append(title, hint)
       level.listEl.appendChild(d)
       return
     }
@@ -1174,10 +1195,12 @@ export class Layers {
         key.textContent = r.keyHint
         item.appendChild(key)
       }
-      if (this.hasChildren(r)) {
+      if (this.hasChildren(r) || r.chevron === true) {
         // 会开下一层：行尾一枚箭头（别让用户点了才发现还有一层）
-        item.setAttribute('aria-haspopup', 'menu')
-        item.setAttribute('aria-expanded', 'false')
+        if (this.hasChildren(r)) {
+          item.setAttribute('aria-haspopup', 'menu')
+          item.setAttribute('aria-expanded', 'false')
+        }
         const chev = document.createElement('span')
         chev.className = 'layer-chev'
         chev.textContent = '›'
@@ -1188,6 +1211,7 @@ export class Layers {
         if (r.disabled) return
         this.clearHoverTimers()
         level.active = i
+        level.pointerActive = true
         this.renderActive(level)
         this.onRowEnter(level, r, item)
       })
@@ -1198,6 +1222,7 @@ export class Layers {
         e.stopPropagation()
         this.closeDeeper(level)
         level.active = i
+        level.pointerActive = false
         this.renderActive(level)
         this.pickActive({ altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })
       })
@@ -1223,6 +1248,7 @@ export class Layers {
   }
 
   private scrollActiveIntoView(level: MenuLevel): void {
+    if (level.active < 0) return
     const el = level.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${level.active}"]`)
     el?.scrollIntoView({ block: 'nearest' })
     this.syncScrollHints(level)
@@ -1231,9 +1257,12 @@ export class Layers {
   private move(delta: number): void {
     const level = this.topLevel()
     if (!level || level.rows.length === 0) return
-    const next = stepEnabledIndex(level.rows, level.active, delta)
+    // 指针刚离开、整列没有高亮时：↑ 从最后一项开始、↓ 从第一项开始，不让 ↑ 落到倒数第二项
+    const from = level.active < 0 ? (delta > 0 ? -1 : 0) : level.active
+    const next = stepEnabledIndex(level.rows, from, delta)
     if (next < 0) return
     level.active = next
+    level.pointerActive = false
     this.renderActive(level)
     this.scrollActiveIntoView(level)
   }
@@ -1245,6 +1274,8 @@ export class Layers {
   private pickActive(mods: PickMods = NO_MODS): void {
     const level = this.topLevel()
     if (!level) return
+    // 指针离开后高亮全无时按 ↵：视为从第一项开始选，而不是没反应
+    if (level.active < 0 && level.rows.length > 0) level.active = firstEnabledIndex(level.rows)
     const row = level.rows[level.active]
     if (!row || row.disabled) return
     const children = this.childrenOf(row)
@@ -1517,6 +1548,12 @@ export class Layers {
 
   private onRowLeave(level: MenuLevel, row: Row): void {
     this.clearHoverTimers()
+    // 指针离开：这一行的高亮收掉；整列没有一格亮着（键盘选中的高亮不受影响）
+    if (level.pointerActive) {
+      level.pointerActive = false
+      level.active = -1
+      this.renderActive(level)
+    }
     if (level.child?.parent?.row.id === row.id) {
       this.hoverCloseTimer = setTimeout(() => this.closeChild(level), HOVER_CLOSE_MS)
     }
@@ -2476,10 +2513,18 @@ export class Layers {
     box.setAttribute('role', 'alertdialog')
     if (o.danger) box.dataset.danger = '1'
 
+    const head = document.createElement('div')
+    head.className = 'confirm-head'
+    const icon = document.createElement('span')
+    icon.className = 'confirm-icon'
+    icon.setAttribute('aria-hidden', 'true')
+    const iconName = o.danger ? 'trash-2' : 'info'
+    renderIcon(icon, `lucide:${iconName}`, iconName, 'md')
     const title = document.createElement('div')
     title.className = 'confirm-title'
     title.textContent = o.title
-    box.appendChild(title)
+    head.append(icon, title)
+    box.appendChild(head)
     if (o.body) {
       const body = document.createElement('div')
       body.className = 'confirm-body'
@@ -2491,7 +2536,7 @@ export class Layers {
     row.className = 'confirm-actions'
     const cancel = document.createElement('button')
     cancel.type = 'button'
-    cancel.className = 'ghost'
+    cancel.className = 'confirm-cancel'
     cancel.textContent = o.cancelLabel ?? t('ui.confirm.cancel')
     cancel.addEventListener('click', () => this.closeConfirm())
     const ok = document.createElement('button')
@@ -2559,7 +2604,16 @@ export class Layers {
     }
     const t = document.createElement('div')
     t.className = `toast toast-${kind}`
-    t.textContent = text
+    // 带色点的胶囊反馈：结果类型由点色说明（成功绿 / 提醒橙 / 说明灰），文字仍是主角
+    const dot = document.createElement('span')
+    dot.className = 'toast-dot'
+    dot.setAttribute('aria-hidden', 'true')
+    const dotIcon = kind === 'ok' ? 'check' : 'info'
+    renderIcon(dot, `lucide:${dotIcon}`, dotIcon, 'sm')
+    const msg = document.createElement('span')
+    msg.className = 'toast-msg'
+    msg.textContent = text
+    t.append(dot, msg)
     for (const act of actions) {
       t.dataset.action = '1'
       const button = document.createElement('button')
@@ -2574,7 +2628,7 @@ export class Layers {
       t.appendChild(button)
     }
     this.toastEl.appendChild(t)
-    const life = actions.length > 0 ? 8000 : 2200
+    const life = actions.length > 0 ? 8000 : 4000
     setTimeout(() => t.classList.add('out'), life)
     setTimeout(() => t.remove(), life + 600)
   }

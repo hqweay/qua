@@ -155,14 +155,13 @@
   粗细与颜色两套方言；「焦点现在在哪」是键盘用户唯一的信息来源，它不能有两种说法。
 
   · `:focus-visible` 只在**键盘导航**时亮：鼠标点按不画环（指针用户已经看得见落点）；
-  · `:where()` 把权重压到 0：有自己的焦点语言的控件（`.ui-field` 换边框色、
-    `.layer-input` 亮分隔线、表格属性格亮内描边）想覆盖随时覆盖；
-  · 环画在**内侧**（offset -1px）：密集列表里相邻按钮的环不会互相压，
-    也永远不会被容器裁掉。
+  · `:where()` 把权重压到 0：有自己的焦点语言的控件想覆盖随时覆盖；
+  · 环是**灰色空心**、在元素外扩 2px（设计稿 05）：不涂底、不贴边，焦点和按钮边框分得开；
+    offset 仍给小部分贴边控件留出覆盖口（表格属性格等在自己的规则里收）。
 */
-:where(button, [tabindex], select.ui-pick):focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -1px;
+:where(button, [tabindex], select.ui-pick, a[href], summary):focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 
 /* ------------------------------------------------ 单行省略 */
@@ -235,7 +234,8 @@
   pointer-events: none;
   box-shadow: var(--ui-shadow-low);
   opacity: 0;
-  transition: opacity var(--ui-dur-1) ease;
+  /* Tooltip 单独一档 150ms（设计稿 06） */
+  transition: opacity var(--ui-dur-tip) ease;
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-tip {
@@ -306,7 +306,7 @@
   transform: translateX(16px);
 }
 .ui-switch:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 .ui-switch:disabled {
@@ -344,7 +344,7 @@
 .settings-toggle input[type='checkbox']:focus-visible,
 .settings-about-auto input[type='checkbox']:focus-visible,
 .ai-cap-check input[type='checkbox']:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 .settings-toggle input[type='checkbox']:disabled,
@@ -361,5 +361,133 @@
   .settings-about-auto input[type='checkbox'],
   .ai-cap-check input[type='checkbox'] {
     transition: none;
+  }
+}
+
+/* ------------------------------------------------ 空状态（标题 + 一句解释 + 主按钮 + 次入口） */
+
+/*
+  设计稿 05 的统一空态：每处空面都要说清**缺什么**（标题）、**为什么**（一句解释），
+  再给**下一步**（紫色主按钮）和**另一个出口**（次入口）。只在有地方可去时给按钮；
+  没有动作的纯信息空面（例如菜单搜索无结果）只留标题与解释。
+*/
+.ui-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-6) var(--ui-gap-5);
+  text-align: center;
+  color: var(--ui-text-secondary);
+  line-height: var(--ui-lh-normal);
+}
+.ui-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: var(--ui-gap-1);
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+}
+.ui-empty-title {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+.ui-empty-hint {
+  max-width: 34em;
+  margin: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+.ui-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-3);
+  margin-top: var(--ui-gap-2);
+}
+.ui-empty-primary,
+.ui-empty-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  height: var(--ui-ctl-h-sm);
+  padding: 0 var(--ui-gap-4);
+  border-radius: var(--ui-radius-ctl);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ui-empty-primary {
+  border: 0;
+  background: var(--ui-accent);
+  color: var(--ui-paper);
+}
+.ui-empty-primary:hover {
+  filter: brightness(0.93);
+}
+.ui-empty-secondary {
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-weight: var(--ui-fw-normal);
+}
+.ui-empty-secondary:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.ui-empty--compact {
+  align-items: flex-start;
+  padding: var(--ui-gap-4);
+  text-align: left;
+}
+.ui-empty--compact .ui-empty-actions {
+  justify-content: flex-start;
+}
+
+/* ------------------------------------------------ 动效档位（body[data-motion]） */
+
+/*
+  默认「克制」（low）：全部走上面的基准档——浮层 100ms、Tooltip 150ms、Toast 400ms、
+  状态切换 120ms；没有额外的悬停位移。
+  「丰富」（high）：只给树行与卡片悬停加一点弹簧（translate/scale 用独立属性，不覆盖
+  虚拟化行的 inline transform）。
+  系统「减少动态效果」：由下面的 @media 统一压到 1ms，不进用户偏好（装配层仍写 low，
+  但真正让它「直接到位」的是这条媒体查询，不依赖 data-motion 的值）。
+  ⚠️ 用 1ms 而不是 `animation: none` / `transition: none`：等 animationend 收尾的地方仍能收到事件。
+*/
+body[data-motion='high'] .doctree-row,
+body[data-motion='high'] .doctree-card {
+  transition:
+    translate var(--ui-dur-state) var(--ui-ease-spring),
+    scale var(--ui-dur-state) var(--ui-ease-spring),
+    background-color var(--ui-dur-1) var(--ui-ease-out);
+}
+body[data-motion='high'] .doctree-row:hover {
+  translate: 0 -1px;
+  scale: 1.01;
+}
+body[data-motion='high'] .doctree-card:hover {
+  translate: 0 -2px;
+  scale: 1.005;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }

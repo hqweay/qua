@@ -12,6 +12,7 @@
  *    内建只保留一种「中性现代大纲」。观感要调就改 token，不再按皮肤分叉。
  */
 import { normalizeSplitLayouts, type SplitNode } from '../views/split-layout.ts'
+import { normalizeFontFamily } from '../infra/font-family.ts'
 import { normalizeClosedTabs, type ClosedTab } from '../views/closed-tabs.ts'
 import { DEFAULT_TAB_BAR, normalizeTabBar, type TabBarPrefs } from '../views/tab-bar.ts'
 import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
@@ -119,6 +120,24 @@ export interface SavedSearch {
   query: string
   name?: string
 }
+
+/** 数值偏好归一：坏值回默认，夹到 [min, max] 并吸附到步进 */
+function clampStep(raw: unknown, min: number, max: number, step: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback
+  const clamped = Math.min(max, Math.max(min, raw))
+  const snapped = Math.round(clamped / step) * step
+  return Number(snapped.toFixed(4))
+}
+export const normalizeUiFontSize = (raw: unknown): UiFontSizePref =>
+  raw === 'small' || raw === 'large' ? raw : 'default'
+export const normalizeDocFontSize = (raw: unknown): number => clampStep(raw, 12, 20, 0.5, 14.5)
+export const normalizeDocLineHeight = (raw: unknown): number => clampStep(raw, 1.4, 2.4, 0.05, 1.85)
+export const normalizeDocParaGap = (raw: unknown): number => clampStep(raw, 0, 24, 2, 0)
+
+/** 动效档位（设备态）：克制＝切换即时、只有拖拽带动画；丰富＝开合/展开/悬停也带动画 */
+export type MotionPref = 'low' | 'high'
+/** 界面字号阶梯（设备态，三档；只改界面字号 token，不动文档） */
+export type UiFontSizePref = 'small' | 'default' | 'large'
 
 export interface Prefs {
   /** 主题三档；设备状态，不入 KB */
@@ -417,6 +436,26 @@ export interface Prefs {
   videoDanmaku: boolean
   /** 页签条的摆法：顶部横排／左侧竖排（设备态） */
   tabBar: TabBarPrefs
+  /** 动效档位（设备态，默认克制）；系统「减少动态效果」开启时由装配层强制按 low 呈现 */
+  motion: MotionPref
+  /** 界面字体（设备态）：空串＝跟随系统栈；只作用界面 chrome，不碰文档 */
+  uiFontFamily: string
+  /** 界面字号（设备态）：小/标准/大，只改 --ui-fs-* 阶梯 */
+  uiFontSize: UiFontSizePref
+  /** 文档字体（设备态）：空串＝跟随界面字体；只作用文档编辑区 */
+  docFontFamily: string
+  /** 代码字体（设备态）：空串＝默认等宽栈 */
+  codeFontFamily: string
+  /** 第二字体（设备态）：文档/代码缺字时的中文回退；空串＝系统回退 */
+  docFallbackFont: string
+  /** 正文字号（设备态，px，12–20，默认 14.5） */
+  docFontSize: number
+  /** 行高（设备态，1.4–2.4，默认 1.85） */
+  docLineHeight: number
+  /** 段间距（设备态，px，0–24，默认 0） */
+  docParaGap: number
+  /** 文档信息（设备态，默认关）：文档模式根标题下显示创建与最近修改时间 */
+  docShowInfo: boolean
   /** 侧槽窄条（设备态）：`auto` ＝有整面页签时才出现，没用过的人看到的界面不变 */
   dockRail: DockRailMode
   /** 最近关闭的页签（设备态，按关闭时间倒序） */
@@ -612,6 +651,16 @@ export const DEFAULT_PREFS: Prefs = {
   quickNoteKey: '',
   videoDanmaku: true,
   tabBar: { ...DEFAULT_TAB_BAR },
+  motion: 'low',
+  uiFontFamily: '',
+  uiFontSize: 'default',
+  docFontFamily: '',
+  codeFontFamily: '',
+  docFallbackFont: '',
+  docFontSize: 14.5,
+  docLineHeight: 1.85,
+  docParaGap: 0,
+  docShowInfo: false,
   dockRail: 'auto',
   closedTabs: [],
   splitLayouts: {},
@@ -979,6 +1028,18 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     libraryKeys,
     recentCommands,
     tabBar: normalizeTabBar(p.tabBar),
+    // 动效只认两档；坏值回默认克制（不猜用户想要更多动画）
+    motion: p.motion === 'high' ? 'high' : 'low',
+    // 界面/文档外观：字体名归一（非法字符丢弃）、字号/行高/段距夹在合法区间
+    uiFontFamily: normalizeFontFamily(p.uiFontFamily),
+    uiFontSize: normalizeUiFontSize(p.uiFontSize),
+    docFontFamily: normalizeFontFamily(p.docFontFamily),
+    codeFontFamily: normalizeFontFamily(p.codeFontFamily),
+    docFallbackFont: normalizeFontFamily(p.docFallbackFont),
+    docFontSize: normalizeDocFontSize(p.docFontSize),
+    docLineHeight: normalizeDocLineHeight(p.docLineHeight),
+    docParaGap: normalizeDocParaGap(p.docParaGap),
+    docShowInfo: typeof p.docShowInfo === 'boolean' ? p.docShowInfo : false,
     dockRail: p.dockRail === 'on' || p.dockRail === 'off' ? p.dockRail : 'auto',
     closedTabs: normalizeClosedTabs(p.closedTabs),
     splitLayouts: normalizeSplitLayouts(p.splitLayouts),

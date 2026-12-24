@@ -11,6 +11,7 @@ import { DERIVED_CARDS, type DerivedCardId } from './dock.ts'
 import { UTILITY_FACES } from './utility-face.ts'
 
 export type DockPanelId =
+  | 'longlib'
   | 'doctree'
   | 'assistant'
   | 'search'
@@ -51,9 +52,14 @@ const TRASH = derived('trash')
 export function dockPanelItems(facts: DockPanelFacts): DockPanelItem[] {
   const items: DockPanelItem[] = [
     {
+      id: 'longlib',
+      icon: derived('longlib').icon,
+      label: 'ui.longlib.title',
+    },
+    {
       id: 'doctree',
       icon: derived('doctree').icon,
-      label: 'ui.doctree.title',
+      label: 'ui.dock.panel.doctree',
     },
     {
       id: 'assistant',

@@ -22,6 +22,9 @@ import {
   displayNameOf,
   exclusiveTagOf,
   hasList,
+  mirrorRenamedPrimaryAlias,
+  mirrorTitleLeaf,
+  primaryAliasOf,
   normalizeAlias,
   prop,
   removeAlias,
@@ -523,4 +526,29 @@ export function belongsContent(ctx: ConfigSectionsCtx): HTMLElement {
     value.appendChild(add)
   }
   return value
+}
+
+export function editInlineAlias(label: HTMLElement, block: Block, rename: (id: string, name: string) => void): void {
+  const input = document.createElement('input')
+  input.className = 'ui-field blk-alias-input'
+  input.value = mirrorTitleLeaf(block)
+  input.spellcheck = false
+  input.setAttribute('aria-label', t('ui.alias.rename'))
+  const primary = primaryAliasOf(block)
+  onCommitKeys(input, {
+    commit: () => input.blur(),
+    cancel: () => {
+      input.value = ''
+      input.blur()
+    },
+    stop: true,
+  })
+  input.addEventListener('blur', () => {
+    input.replaceWith(label)
+    const next = mirrorRenamedPrimaryAlias(primary, input.value)
+    if (next && next !== primary && primaryAliasOf(block) === primary) rename(block.id, next)
+  }, { once: true })
+  label.replaceWith(input)
+  input.focus()
+  input.select()
 }

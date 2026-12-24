@@ -480,7 +480,7 @@ const SPEC_MENTIONS: QuerySpec = { where: { all: [{ text: '$self' }, { not: { re
  * 不是把这一栏藏掉（否则「重排之后才出现的栏」就没有落点）。
  *
  * 集合：
- *   · 标签块／页：成员 → 引用 → 成员与反链 → 备注 → （页）同类 → 提及；
+ *   · 标签块／页：成员 → 反链 → 关联 → 备注 → （页）同类 → 提及；
  *   · 普通块：引用 → 备注 → 同类 → 提及；
  *   · 日记：引用 → 当日新建 → 备注 → 提及（日期身份不参与标签归属，不挂一个永远空的「同类」；
  *     「当日新建」是复盘那个问题——「这一天我新开了什么」——的落点）。
@@ -507,7 +507,7 @@ export function derivedEntriesOf(host: Block): Extract<MountEntry, { kind: 'deri
   const hasMemberFace = hasList(host, 'tag') || hasList(host, 'page')
   if (hasMemberFace) out.push({ id: derivedTabId('members'), kind: 'derived', source: 'members' })
   out.push({ id: derivedTabId('refs'), kind: 'derived', source: 'refs' })
-  // 成员与反链：只在有成员面的宿主给的**纯查看**并集栏（两块各一支问题，不合并语义与动作）。
+  // 关联：只在有成员面的宿主给的**纯查看**并集栏（两块各一支问题，不合并语义与动作）。
   if (hasMemberFace) out.push({ id: derivedTabId('membersRefs'), kind: 'derived', source: 'membersRefs' })
   if (isJournal(host)) out.push({ id: derivedTabId('created'), kind: 'derived', source: 'created' })
   out.push({ id: derivedTabId('notes'), kind: 'derived', source: 'notes' })

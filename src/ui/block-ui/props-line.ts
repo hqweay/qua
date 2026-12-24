@@ -5,8 +5,9 @@
  * 现算；写入仍然只有一条路（属性面板里的值控件 → `core.props/set-value`）。
  * 这就是它与「把属性写成正文」（`key:: value`）的分界 —— 位置变了，真相没变。
  *
- * 为什么点一下是开面板而不是就地出输入框：行在正文里、只有一行高（虚拟化按定高估），
- * 常驻输入框会把「一行字」变成一排控件，还要处理焦点、IME、重排换掉正在输入的节点。
+ * 为什么点一下是开面板而不是就地出输入框：行在正文里、按行高估占位（list 长值可换行，
+ * 窗口内由实测回填），常驻输入框会把「一行字」变成一排控件，还要处理焦点、IME、
+ * 重排换掉正在输入的节点。
  * 面板里的值控件是现成的，点过去就落在那一栏上（`focusPropId`）。
  *
  * ⚠️ **值是引用时，值那一段不是「标签」而是「露面」**：它带 `data-ref-to`，
@@ -121,12 +122,12 @@ export function renderPropsLine(
 
   if (list) {
     /**
-     * **一栏一行**：名字与值各占一段，值靠右（`ui-ellipsis` 截断）。
-     * 这一档存在的理由是「读全」——所以不设 cap，也不再有 `+N`；
-     * 唯一的多余入口是「收起」（只在这个 list 来自单块展开时出现）。
+     * **一栏一行**：图标 + 属性名 + 「：」 + 值从左往右排；列宽由 CSS grid 统一
+     * （父格 subgrid），冒号落同列、值列起点一致，长值在值列内换行。
+     * 这一档存在的理由是「读全」——所以不设 cap，也不再有 `+N`。
      */
     for (const row of rows) {
-      const pair = pairOf(blockId, row, deps)
+      const pair = pairOf(blockId, row, deps, true)
       pair.classList.add('blk-prop--row')
       into.appendChild(pair)
     }
@@ -180,7 +181,7 @@ export function renderPropsLine(
     btn.className = 'blk-prop-more'
     btn.dataset.propExpand = blockId
     btn.textContent = t('ui.props.lineMore', { n: more })
-    btn.dataset.tip = t('ui.props.lineMoreHint')
+    btn.dataset.tip = t(deps.onSetMode ? 'ui.props.lineMoreHint' : 'ui.block.properties')
     btn.addEventListener('click', () => {
       if (deps.onSetMode) deps.onSetMode(blockId, 'list')
       else deps.inspect(blockId)
@@ -216,11 +217,12 @@ function appendModeButton(blockId: string, into: HTMLElement, deps: PropsLineDep
  * 抽出来的原因是命中区：值那一段可能是引用（`data-ref-to`），整对按钮让位给它——
  * 两条画法各写一遍，迟早有一条忘了让位，症状是「点值开面板了」。
  */
-function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElement {
+function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, withColon = false): HTMLElement {
   const pair = document.createElement('button')
   pair.type = 'button'
   pair.className = 'blk-prop'
   pair.dataset.propId = row.propId
+  pair.dataset.tip = row.label
   const ico = document.createElement('span')
   ico.className = 'prop-field-ico blk-prop-ico'
   ico.setAttribute('aria-hidden', 'true')
@@ -237,7 +239,16 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
     inspect: deps.inspect,
     surface: 'line',
   })
-  pair.append(ico, name, value)
+  if (withColon) {
+    // 冒号是 list 档的对齐锚：它独占 grid 一列，落在属性名列右端（summary 不生成，外观不变）
+    const colon = document.createElement('span')
+    colon.className = 'blk-prop-colon'
+    colon.setAttribute('aria-hidden', 'true')
+    colon.textContent = '：'
+    pair.append(ico, name, colon, value)
+  } else {
+    pair.append(ico, name, value)
+  }
   pair.addEventListener('click', (e) => {
     const hit = e.target as HTMLElement | null
     // 值那一段是引用：点击归事件层（去目标块），整对按钮不抢这一下

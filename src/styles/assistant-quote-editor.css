@@ -74,7 +74,7 @@
 .ai-batch .batch-reply-remove:focus-visible,
 .ai-batch .batch-chip-quote .batch-chip-edit:focus-visible,
 .ai-batch .batch-chip-quote .batch-chip-remove:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 0;
 }
 
@@ -185,8 +185,8 @@
 
 .ai-batch .batch-quote-editor-input:focus-visible {
   border-color: var(--ui-accent);
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 
 .ai-batch .batch-quote-editor-input[aria-invalid='true'] {
@@ -232,8 +232,8 @@
 }
 
 .ai-batch .batch-chip-quote-name:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
   border-radius: var(--ui-radius-xs);
 }
 
