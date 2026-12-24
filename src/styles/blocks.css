@@ -7361,7 +7361,7 @@ button.blk-auto-chip {
 .blk[data-asset='1'] > .blk-asset-body {
   position: relative;
 }
-.blk[data-asset='1']:not([data-video-block='1']) > .blk-asset-body::before {
+.blk[data-asset='1']:not([data-media-block='1']) > .blk-asset-body::before {
   content: '';
   position: absolute;
   left: calc(

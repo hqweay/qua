@@ -6,7 +6,7 @@
  */
 import type { SubtitleLine, VideoLink } from '../../core/infra/video-link.ts'
 import PLAYER_CSS from '../../styles/video-guest.css?raw'
-import type { VideoGuest } from './video-engine.ts'
+import type { VideoGuest } from './media-engine.ts'
 
 export interface SubtitleResult {
   lines: SubtitleLine[]

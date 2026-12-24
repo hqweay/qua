@@ -1,12 +1,12 @@
 /**
- * **视频卡**：本地视频资产与在线视频共用的一张封面卡。
+ * **媒体卡**：本地媒体资产与远程媒体的同一张卡。
  *
  * 来源只改徽标与元信息（站点名/文件大小/资产状态）；点击后的播放层统一在
- * `ui/video/video-stage.ts`，按卡框架上的 `data-video-slot` 贴上去原地播放。
+ * `ui/media/media-stage.ts`，按卡框架上的 `data-media-slot` 贴上去原地播放。
  */
 import { createIcon } from './icons.ts'
 
-export interface VideoCardModel {
+export interface MediaCardModel {
   blockId: string
   cover?: string | null
   /** 封面来自外站图床（B 站）时禁 referrer */
@@ -24,18 +24,18 @@ export interface VideoCardModel {
   activate?: () => void
 }
 
-export function createVideoCard(model: VideoCardModel): HTMLElement {
+export function createMediaCard(model: MediaCardModel): HTMLElement {
   const card = document.createElement('span')
-  card.className = model.activate ? 'video-card video-card-open' : 'video-card'
+  card.className = model.activate ? 'media-card media-card-open' : 'media-card'
   card.contentEditable = 'false'
 
   const frame = document.createElement('span')
-  frame.className = 'video-card-frame'
-  frame.dataset.videoSlot = model.blockId
+  frame.className = 'media-card-frame'
+  frame.dataset.mediaSlot = model.blockId
   frame.append(createIcon('film'))
   if (model.cover) {
     const img = document.createElement('img')
-    img.className = 'video-card-cover'
+    img.className = 'media-card-cover'
     img.alt = ''
     img.draggable = false
     img.loading = 'lazy'
@@ -46,27 +46,27 @@ export function createVideoCard(model: VideoCardModel): HTMLElement {
   }
   if (model.play) {
     const play = document.createElement('span')
-    play.className = 'video-card-play'
+    play.className = 'media-card-play'
     play.append(createIcon('play'))
     frame.append(play)
   }
 
   const head = document.createElement('span')
-  head.className = 'video-card-head'
+  head.className = 'media-card-head'
   const badge = document.createElement('span')
-  badge.className = 'video-card-badge'
+  badge.className = 'media-card-badge'
   badge.textContent = model.badge
   head.append(badge)
   if (model.detail) {
     const detail = document.createElement('span')
-    detail.className = 'video-card-detail ui-ellipsis ui-ellipsis-grow'
+    detail.className = 'media-card-detail ui-ellipsis ui-ellipsis-grow'
     detail.textContent = model.detail
     head.append(detail)
   }
   for (const extra of model.badges ?? []) head.append(extra)
   if (model.action) {
     const act = document.createElement('span')
-    act.className = 'video-card-act'
+    act.className = 'media-card-act'
     act.setAttribute('aria-hidden', 'true')
     act.textContent = model.action
     head.append(act)

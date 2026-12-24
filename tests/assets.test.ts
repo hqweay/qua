@@ -30,7 +30,8 @@ import {
   sniffBookMime,
   sniffImageDims,
   sniffImageMime,
-  VIDEO_FACE_ICON,
+  MEDIA_FACE_ICON,
+  mediaKindOfMime,
 } from '../src/core/infra/assets.ts'
 import { prepareAssetBlob } from '../src/core/storage/asset-prepare.ts'
 import {
@@ -46,12 +47,15 @@ import {
 
 const bytes = (...xs: number[]): Uint8Array => Uint8Array.from(xs)
 
-test('assetFaceIcon：图片/书/视频各归其形，视频与在线视频共用 VIDEO_FACE_ICON', () => {
+test('assetFaceIcon：图片/书/媒体各归其形，视频与音频共用 MEDIA_FACE_ICON', () => {
   assert.equal(assetFaceIcon('image/png'), 'lucide:image')
   assert.equal(assetFaceIcon('image/svg+xml'), 'lucide:image')
   assert.equal(assetFaceIcon('application/pdf'), 'lucide:book-open')
   assert.equal(assetFaceIcon('application/epub+zip'), 'lucide:book-text')
-  assert.equal(assetFaceIcon('video/mp4'), VIDEO_FACE_ICON)
+  assert.equal(assetFaceIcon('video/mp4'), MEDIA_FACE_ICON.video)
+  assert.equal(assetFaceIcon('audio/mpeg'), MEDIA_FACE_ICON.audio)
+  assert.equal(mediaKindOfMime('video/mp4'), 'video')
+  assert.equal(mediaKindOfMime('audio/mpeg'), 'audio')
   assert.equal(assetFaceIcon(undefined), undefined)
 })
 

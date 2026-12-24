@@ -1,5 +1,5 @@
 /**
- * **视频播放层**：视频块在行里只留一个封面空位，真正的播放器住在这一层，贴着空位画。
+ * **媒体播放层**：媒体块在行里只留一个封面空位，真正的播放器住在这一层，贴着空位画。
  *
  * 为什么不放进行里：播放容器只要在 DOM 里挪一次就会整个重新加载，而打一个字就会重画那一行。
  * 放在固定的一层还顺带得到另外两件事：滚走了自动缩成角落的小窗，放大只是换个尺寸，播放都不断。
@@ -17,14 +17,14 @@ import {
   type VideoLink,
 } from '../../core/infra/video-link.ts'
 import { createIcon, type IconName } from '../../view/icons.ts'
-import { videoSourceKeyOf, type VideoSource } from '../../view/video-source.ts'
+import { mediaCapabilitiesOf, mediaSourceKeyOf, type MediaSource } from '../../view/media-source.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { MEDIA, mountSitePlayer, readSubtitles, setDanmaku, type SubtitleResult } from './video-guest.ts'
-import { AssetEngine, OnlineEngine, type VideoEngine } from './video-engine.ts'
+import { createMediaEngine, type ActiveMediaEngine, type WebviewMediaEngine } from './media-engine.ts'
 
-export interface VideoStageDeps {
-  /** 此刻这一块可播的来源：本机资产字节或网页视频地址；没有 ⇒ null */
-  source: (id: string) => VideoSource | null
+export interface MediaStageDeps {
+  /** 此刻这一块可播的来源：本地资产/外部文件/远程媒体页；没有 ⇒ null */
+  source: (id: string) => MediaSource | null
   copy: (value: string) => void
   writeImage: (blob: Blob) => void
   editDescription: (id: string) => void
@@ -51,14 +51,13 @@ const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 
 type Mode = 'inline' | 'mini' | 'max'
 
-export class VideoStage {
-  private readonly deps: VideoStageDeps
+export class MediaStage {
+  private readonly deps: MediaStageDeps
   private root: HTMLElement | null = null
-  private engine: VideoEngine | null = null
-  private source: VideoSource | null = null
+  private engine: ActiveMediaEngine | null = null
+  private source: MediaSource | null = null
   private sourceKey = ''
   private blockId = ''
-  private link: VideoLink | null = null
   private mode: Mode = 'inline'
   private frame = 0
   private token = 0
@@ -71,7 +70,7 @@ export class VideoStage {
   private pendingAt: number | undefined
   private scrollTarget: HTMLElement | null = null
 
-  constructor(deps: VideoStageDeps) {
+  constructor(deps: MediaStageDeps) {
     this.deps = deps
   }
 
@@ -84,12 +83,12 @@ export class VideoStage {
     return this.root === null ? '' : this.blockId
   }
 
-  private get online(): OnlineEngine | null {
-    return this.engine?.kind === 'online' ? this.engine : null
+  private get webview(): WebviewMediaEngine | null {
+    return this.engine?.kind === 'webview' ? this.engine : null
   }
 
-  private get local(): AssetEngine | null {
-    return this.engine?.kind === 'asset' ? this.engine : null
+  private get link(): VideoLink | null {
+    return this.source?.kind === 'remote' ? this.source.link : null
   }
 
   /** 块或来源变了：同一个来源不动；换了来源重挂；没了/不可播就收掉 */
@@ -100,8 +99,8 @@ export class VideoStage {
       this.close()
       return
     }
-    if (videoSourceKeyOf(next) === this.sourceKey) return
-    if (next.kind === 'online' && parseVideoLink(next.url) === null) {
+    if (mediaSourceKeyOf(next) === this.sourceKey) return
+    if (next.kind === 'remote' && parseVideoLink(next.url) === null) {
       this.close()
       return
     }
@@ -114,13 +113,12 @@ export class VideoStage {
       if (this.blockId === blockId) this.close()
       return false
     }
-    const key = videoSourceKeyOf(source)
+    const key = mediaSourceKeyOf(source)
     if (this.root !== null && this.blockId === blockId && this.sourceKey === key) {
       if (at !== undefined) void this.engine?.seek(at)
       return true
     }
-    const link = source.kind === 'online' ? parseVideoLink(source.url) : null
-    if (source.kind === 'online' && link === null) {
+    if (source.kind === 'remote' && parseVideoLink(source.url) === null) {
       if (this.blockId === blockId) this.close()
       return false
     }
@@ -130,33 +128,38 @@ export class VideoStage {
     this.source = source
     this.sourceKey = key
     this.mode = 'inline'
-    this.pendingAt = source.kind === 'online' ? at : undefined
+    this.pendingAt = source.kind === 'remote' ? at : undefined
+    const caps = mediaCapabilitiesOf(source)
     const root = document.createElement('div')
-    root.className = 'video-stage'
+    root.className = 'media-stage'
     root.dataset.source = source.kind
+    if (source.kind === 'remote') root.dataset.site = source.site
     const screen = document.createElement('div')
-    screen.className = 'video-stage-screen'
+    screen.className = 'media-stage-screen'
     this.bar = document.createElement('div')
-    this.bar.className = 'video-stage-bar'
+    this.bar.className = 'media-stage-bar'
     this.panel = document.createElement('div')
-    this.panel.className = 'video-stage-panel'
+    this.panel.className = 'media-stage-panel'
     this.panel.hidden = true
-    let engine: VideoEngine
-    if (source.kind === 'online') {
-      const onlineLink = link!
-      const online = new OnlineEngine(onlineLink, this.deps.danmaku, () => {
-        if (this.token === token) this.deps.failed()
+    let engine: ActiveMediaEngine
+    if (caps.engine === 'webview') {
+      const webview = createMediaEngine(source, {
+        danmaku: this.deps.danmaku,
+        failed: () => {
+          if (this.token === token) this.deps.failed()
+        },
+      }) as WebviewMediaEngine
+      webview.guest.addEventListener('dom-ready', () => {
+        if (this.token === token && this.engine === webview) {
+          const link = this.link
+          if (link !== null) void this.inspect(webview, link)
+        }
       })
-      this.link = onlineLink
-      root.dataset.site = onlineLink.site
-      online.guest.addEventListener('dom-ready', () => {
-        if (this.token === token && this.engine === online) void this.inspect(online, onlineLink)
+      webview.guest.addEventListener('blur', () => {
+        if (this.token === token && this.engine === webview) void this.syncRate()
       })
-      online.guest.addEventListener('blur', () => {
-        if (this.token === token && this.engine === online) void this.syncRate()
-      })
-      online.guest.addEventListener('ipc-message', (event) => {
-        if (this.token !== token || this.engine !== online) return
+      webview.guest.addEventListener('ipc-message', (event) => {
+        if (this.token !== token || this.engine !== webview) return
         const message = event as Event & { channel?: string; args?: unknown[] }
         if (message.channel !== 'video-wheel') return
         const payload = message.args?.[0] as { dx?: unknown; dy?: unknown } | undefined
@@ -164,19 +167,23 @@ export class VideoStage {
         const dy = typeof payload?.dy === 'number' && Number.isFinite(payload.dy) ? payload.dy : 0
         this.scrollByWheel(dx, dy)
       })
-      screen.append(online.element)
-      engine = online
+      screen.append(webview.element)
+      engine = webview
     } else {
-      this.link = null
       const statusEl = document.createElement('div')
-      statusEl.className = 'video-stage-status'
+      statusEl.className = 'media-stage-status'
       statusEl.textContent = t('ui.player.loading')
       this.statusEl = statusEl
-      const local = new AssetEngine(source.url, (text) => {
-        if (this.token === token) this.setStatus(text)
+      engine = createMediaEngine(source, {
+        danmaku: this.deps.danmaku,
+        failed: () => {
+          if (this.token === token) this.deps.failed()
+        },
+        status: (text) => {
+          if (this.token === token) this.setStatus(text)
+        },
       })
-      screen.append(local.element, statusEl)
-      engine = local
+      screen.append(engine.element, statusEl)
     }
     root.append(this.bar, screen, this.panel)
     root.addEventListener('keydown', (e) => {
@@ -207,7 +214,6 @@ export class VideoStage {
     this.engine = null
     this.source = null
     this.sourceKey = ''
-    this.link = null
     this.blockId = ''
     this.bar = null
     this.panel = null
@@ -223,7 +229,7 @@ export class VideoStage {
   private onWheel(event: WheelEvent): void {
     if (event.defaultPrevented || event.ctrlKey) return
     const target = event.target instanceof Element ? event.target : null
-    const panel = target?.closest<HTMLElement>('.video-stage-panel') ?? null
+    const panel = target?.closest<HTMLElement>('.media-stage-panel') ?? null
     const pageHeight = this.scrollTarget?.clientHeight ?? window.innerHeight
     const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pageHeight : 1
     let dx = event.deltaX * scale
@@ -259,27 +265,27 @@ export class VideoStage {
   }
 
   /** 播放器就绪后问一次：有没有字幕、登录没有。没字幕就什么入口都不摆 */
-  private async inspect(online: OnlineEngine, link: VideoLink): Promise<void> {
-    if (this.engine !== online) return
+  private async inspect(webview: WebviewMediaEngine, link: VideoLink): Promise<void> {
+    if (this.engine !== webview) return
     try {
-      await mountSitePlayer(online.guest, this.deps.danmaku())
+      await mountSitePlayer(webview.guest, this.deps.danmaku())
     } catch {
-      if (this.engine === online) this.deps.failed()
+      if (this.engine === webview) this.deps.failed()
       return
     }
-    if (this.engine !== online) return
+    if (this.engine !== webview) return
     const login = await this.deps.loggedIn(link.site).catch(() => false)
-    if (this.engine !== online) return
+    if (this.engine !== webview) return
     this.login = login
     this.paintBar()
     if (this.pendingAt !== undefined) {
       const at = this.pendingAt
       this.pendingAt = undefined
-      void online.seek(at)
+      void webview.seek(at)
     }
     void this.syncRate()
-    const subs = await readSubtitles(online.guest, link)
-    if (this.engine !== online) return
+    const subs = await readSubtitles(webview.guest, link)
+    if (this.engine !== webview) return
     this.subs = subs
     this.paintBar()
     this.paintPanel()
@@ -326,7 +332,7 @@ export class VideoStage {
   }
 
   private editUrl(bar: HTMLElement): void {
-    const current = this.source?.kind === 'online' ? this.source.url : ''
+    const current = this.source?.kind === 'remote' ? this.source.url : ''
     const form = document.createElement('form')
     const input = document.createElement('input')
     input.className = 'ui-field'
@@ -361,32 +367,32 @@ export class VideoStage {
   }
 
   private async copyTime(link: VideoLink): Promise<void> {
-    const online = this.online
-    if (!online) return
-    const time = await online.currentTime()
-    if (this.engine !== online) return
+    const webview = this.webview
+    if (!webview) return
+    const time = await webview.currentTime()
+    if (this.engine !== webview) return
     if (time === null) return this.deps.failed()
     this.deps.copy(videoPageUrl({ ...link, start: Math.floor(time) }))
   }
 
   private async capture(): Promise<void> {
-    const online = this.online
-    if (!online) return
+    const webview = this.webview
+    if (!webview) return
     try {
-      const image = await online.guest.capturePage()
-      if (this.engine !== online) return
+      const image = await webview.guest.capturePage()
+      if (this.engine !== webview) return
       const bytes = new Uint8Array(image.toPNG())
       if (!bytes.length) return this.deps.failed()
       this.deps.writeImage(new Blob([bytes], { type: 'image/png' }))
     } catch {
-      if (this.engine === online) this.deps.failed()
+      if (this.engine === webview) this.deps.failed()
     }
   }
 
   private speedControl(): HTMLSelectElement {
     const label = t('ui.video.speed')
     const select = pickOne({
-      className: 'video-stage-btn video-stage-speed',
+      className: 'media-stage-btn media-stage-speed',
       ariaLabel: label,
       options: RATES.map(rate => ({ value: String(rate), label: rate + '×' })),
       value: '1',
@@ -398,23 +404,23 @@ export class VideoStage {
   }
 
   private async syncRate(rate?: number): Promise<void> {
-    const online = this.online
+    const webview = this.webview
     const select = this.bar?.querySelector('select')
-    if (!online || !select) return
+    if (!webview || !select) return
     const change = rate !== undefined && RATES.includes(rate)
     const code = change ? 'v.playbackRate=' + String(rate) + ';' : ''
     try {
-      const actual = await online.guest.executeJavaScript(
+      const actual = await webview.guest.executeJavaScript(
         `(()=>{const v=${MEDIA};if(!v)return null;${code}return v.playbackRate})()`, true,
       )
-      if (!select.isConnected || this.engine !== online) return
+      if (!select.isConnected || this.engine !== webview) return
       if (typeof actual === 'number' && Number.isFinite(actual)) {
         if (!Array.from(select.options).some(o => o.value === String(actual))) select.add(new Option(actual + '×', String(actual)))
         select.value = String(actual)
         if (change && actual !== rate) this.deps.failed()
       } else if (change) this.deps.failed()
     } catch {
-      if (change && this.engine === online) this.deps.failed()
+      if (change && this.engine === webview) this.deps.failed()
     }
   }
 
@@ -422,13 +428,14 @@ export class VideoStage {
     const bar = this.bar
     const source = this.source
     if (!bar || !source || bar.querySelector('form')) return
+    const caps = mediaCapabilitiesOf(source)
     const left = document.createElement('span')
-    left.className = 'video-stage-tools'
+    left.className = 'media-stage-tools'
     const right = document.createElement('span')
-    right.className = 'video-stage-tools'
+    right.className = 'media-stage-tools'
 
-    if (source.kind === 'online' && this.link !== null) {
-      const link = this.link
+    if (caps.site && source.kind === 'remote') {
+      const link = source.link
       const speed = bar.querySelector('select') ?? this.speedControl()
       left.append(
         this.button('account', this.login ? 'ui.video.logout' : this.subs?.needLogin ? 'ui.video.loginForSubs' : 'ui.video.loginHint',
@@ -449,7 +456,7 @@ export class VideoStage {
         left.append(
           this.button('danmaku', on ? 'ui.video.danmakuOff' : 'ui.video.danmakuOn', 'message-square', () => {
             this.deps.setDanmaku(!on)
-            if (this.online) void setDanmaku(this.online.guest, !on)
+            if (this.webview) void setDanmaku(this.webview.guest, !on)
             this.paintBar()
           }, on),
         )
@@ -468,7 +475,7 @@ export class VideoStage {
           left.append(go)
         }
       }
-    } else if (source.kind === 'asset') {
+    } else if (caps.timeNote) {
       left.append(
         this.button('description', 'ui.video.description', 'align-left', () => {
           this.back()
@@ -497,30 +504,30 @@ export class VideoStage {
   }
 
   private async captureNote(): Promise<void> {
-    const local = this.local
-    if (!local) return
-    local.pause()
-    const at = await local.currentTime()
-    if (this.engine !== local || at === null) return
+    const engine = this.engine
+    if (!engine || engine.kind === 'webview') return
+    engine.pause()
+    const at = await engine.currentTime()
+    if (this.engine !== engine || at === null) return
     this.deps.captureNote(this.blockId, Math.floor(at))
   }
 
   private async account(link: VideoLink, on: boolean): Promise<void> {
-    const online = this.online
-    if (!online) return
+    const webview = this.webview
+    if (!webview) return
     const login = on ? await this.deps.login(link.site) : await this.deps.logout(link.site).then(() => false)
-    if (this.engine !== online || login === this.login) return
+    if (this.engine !== webview || login === this.login) return
     this.login = login
     // 换了身份要重新载入，清晰度和字幕才会变
     this.subs = null
     this.paintPanel()
-    const at = await online.currentTime()
-    if (this.engine !== online) return
+    const at = await webview.currentTime()
+    if (this.engine !== webview) return
     const start = at !== null ? Math.floor(at) : link.start
     const url = videoPlayerUrl({ ...link, start }, this.deps.danmaku())
-    online.guest.style.opacity = '0'
-    if (online.guest.src === url) online.guest.reload()
-    else online.guest.src = url
+    webview.guest.style.opacity = '0'
+    if (webview.guest.src === url) webview.guest.reload()
+    else webview.guest.src = url
     this.paintBar()
   }
 
@@ -533,15 +540,15 @@ export class VideoStage {
       ...lines.map((l) => {
         const row = document.createElement('button')
         row.type = 'button'
-        row.className = 'video-stage-line'
+        row.className = 'media-stage-line'
         const at = document.createElement('span')
-        at.className = 'video-stage-at'
+        at.className = 'media-stage-at'
         at.textContent = videoClock(l.at)
         const text = document.createElement('span')
         text.textContent = l.text
         row.append(at, text)
         row.addEventListener('click', () => {
-          if (this.online) void this.online.seek(l.at)
+          if (this.webview) void this.webview.seek(l.at)
         })
         return row
       }),
@@ -549,13 +556,13 @@ export class VideoStage {
   }
 
   private async summarize(lines: readonly SubtitleLine[]): Promise<void> {
-    const online = this.online
+    const webview = this.webview
     this.busy = true
     this.paintBar()
     try {
       await this.deps.summarize(this.blockId, subtitleText(lines))
     } finally {
-      if (this.engine === online) {
+      if (this.engine === webview) {
         this.busy = false
         this.paintBar()
       }
@@ -565,8 +572,8 @@ export class VideoStage {
   private button(id: string, label: MsgId, icon: IconName, run: () => void, on = false, tip: MsgId = label): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = 'video-stage-btn'
-    b.dataset.video = id
+    b.className = 'media-stage-btn'
+    b.dataset.media = id
     b.dataset.tip = t(tip)
     b.setAttribute('aria-label', t(label))
     if (on) b.dataset.on = '1'
@@ -577,7 +584,7 @@ export class VideoStage {
 }
 
 function slotsOf(blockId: string): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>(`[data-video-slot="${blockId}"]`)]
+  return [...document.querySelectorAll<HTMLElement>(`[data-media-slot="${blockId}"]`)]
 }
 
 function scrollBoxOf(slot: HTMLElement): HTMLElement | null {

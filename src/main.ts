@@ -6122,7 +6122,7 @@ blocks.subscribe(() => video.stage.syncSource())
 
 /** 视频：行在屏上就原地开层；不在才导航到那一块，装载后由 `onPlayer` 接回播放层 */
 function playVideo(id: string, at?: number): boolean {
-  if (document.querySelector(`[data-video-slot="${id}"]`) !== null) return video.stage.open(id, at)
+  if (document.querySelector(`[data-media-slot="${id}"]`) !== null) return video.stage.open(id, at)
   return openPlayer(id, at)
 }
 

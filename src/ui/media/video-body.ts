@@ -1,11 +1,11 @@
 /**
  * **视频块在行里的样子**：没地址 ⇒ 一格输入框；有地址 ⇒ 封面，点一下就地播放。
- * 播放器本身不在这里，见 `video-stage.ts`。
+ * 播放器本身不在这里，见 `media-stage.ts`。
  */
 import { t } from '../../core/infra/msg.ts'
 import { videoUrlOf, type Block } from '../../core/model/model.ts'
 import { parseVideoLink } from '../../core/infra/video-link.ts'
-import { createVideoCard } from '../../view/video-card.ts'
+import { createMediaCard } from '../../view/media-card.ts'
 
 export interface VideoBodyDeps {
   /** 这台机器能不能就地播（网页版没有播放容器 ⇒ 点了去浏览器） */
@@ -26,7 +26,7 @@ export function drawVideoBody(b: Block, into: HTMLElement, deps: VideoBodyDeps):
   }
   const action = t(deps.canPlay ? 'ui.video.play' : 'ui.video.openExternal')
   into.replaceChildren(
-    createVideoCard({
+    createMediaCard({
       blockId: b.id,
       cover: deps.coverOf(b.id, url) || null,
       noReferrer: true,

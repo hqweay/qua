@@ -44,7 +44,7 @@ import {
 import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
 import { ensureSourceProbe, sourceProbeAvailable } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
-import { createVideoCard } from '../video-card.ts'
+import { createMediaCard } from '../media-card.ts'
 
 export interface AssetBodyHooks {
   /**
@@ -500,7 +500,7 @@ function videoCard(
   if (state) badges.push(state)
   const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
   const label = fileName ? `${t('ui.asset.videoOpen')} · ${fileName}` : t('ui.asset.videoOpen')
-  const card = createVideoCard({
+  const card = createMediaCard({
     blockId: block.id,
     cover: coverSrcOf(source, view, externalOnly),
     badge: 'VIDEO',

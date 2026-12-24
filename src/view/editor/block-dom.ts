@@ -1965,7 +1965,7 @@ export function makeBlockEl(
      *    一张长截图不该为一行说明留一棵已解码的图。
      */
     el.dataset.asset = '1'
-    if (assetNameKind === 'video') el.dataset.videoBlock = '1'
+    if (assetNameKind === 'video') el.dataset.mediaBlock = '1'
     // 图片的说明是图注：画在图的正下方、跟着图的宽度与对齐（收起态没有图，说明就是这一行的脸）
     if (assetNameKind === 'image' && !bodyHidden) {
       el.dataset.figure = assetAlignOf(b)
@@ -2004,7 +2004,7 @@ export function makeBlockEl(
     const mount = opts[BODY_MOUNT.math]
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
   } else if (isVideoBlock(b)) {
-    el.dataset.videoBlock = '1'
+    el.dataset.mediaBlock = '1'
     if (isEmptyContent(b.content)) {
       const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph

@@ -10,9 +10,9 @@ import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { LibraryBridge } from '../../core/storage/ipc-adapter.ts'
 import type { TxRun } from '../commands/types.ts'
-import { drawVideoBody } from '../../ui/video/video-body.ts'
-import { VideoStage } from '../../ui/video/video-stage.ts'
-import { videoSourceOf } from '../../view/video-source.ts'
+import { drawVideoBody } from '../../ui/media/video-body.ts'
+import { MediaStage } from '../../ui/media/media-stage.ts'
+import { mediaSourceOf } from '../../view/media-source.ts'
 
 export interface VideoDeps {
   bridge: Partial<LibraryBridge> | null
@@ -50,7 +50,7 @@ interface VideoInfo {
 export function setupVideo(deps: VideoDeps): {
   draw: (b: Block, into: HTMLElement) => void
   insert: App['insertVideo']
-  stage: VideoStage
+  stage: MediaStage
 } {
   const { bridge } = deps
   /** 地址 → 标题与封面（问不到也记着，不反复问） */
@@ -77,10 +77,10 @@ export function setupVideo(deps: VideoDeps): {
     return p
   }
 
-  const stage = new VideoStage({
+  const stage = new MediaStage({
     source: id => {
       const block = deps.find(id)
-      return block && !isDeleted(block) ? videoSourceOf(block) : null
+      return block && !isDeleted(block) ? mediaSourceOf(block) : null
     },
     copy: deps.copy,
     writeImage: deps.writeImage,

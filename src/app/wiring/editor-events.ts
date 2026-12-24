@@ -1236,7 +1236,7 @@ function viewEvents(
       drawMathBody(block, into, {
         onEdit: (id) => void getRegistry().invoke('core.editor/open-math', { blockId: id }, 'view', uiCtx()),
       }),
-    /** **视频块的身体**：封面与空位（播放器在独立一层，见 `ui/video/video-stage.ts`） */
+    /** **视频块的身体**：封面与空位（播放器在独立一层，见 `ui/media/media-stage.ts`） */
     videoBody: (block, into) => deps.drawVideo(block, into),
     /**
      * **图片块的身体**（那张图）：没有实例、没有编辑器，所以不进缓存表；

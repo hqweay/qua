@@ -42,7 +42,7 @@ import {
   type Block,
 } from '../model/model.ts'
 import { CODE_TYPE, MATH_TYPE, VIDEO_TYPE } from '../model/types.ts'
-import { VIDEO_FACE_ICON } from '../infra/assets.ts'
+import { MEDIA_FACE_ICON } from '../infra/assets.ts'
 import { resolveTagIds, tagIdsOf } from './tags.ts'
 import type { FindBlock } from '../relations/ref.ts'
 
@@ -60,7 +60,7 @@ const STRUCTURAL_FACE: Record<string, string> = {
   def: 'lucide:sliders-horizontal',
   code: 'lucide:code',
   math: 'lucide:sigma',
-  video: VIDEO_FACE_ICON,
+  video: MEDIA_FACE_ICON.video,
 }
 
 /** 全角色默认：指位回落集（页与日记也进集——入口行要靠图标认出「这是哪类东西」） */

@@ -55030,19 +55030,19 @@ await check('T498 统一视频卡与原地播放层：两种来源同一张卡�
     return { vid, asset }
   })
   await page.waitForFunction(
-    (ids) => Boolean(document.querySelector(`[data-video-slot="${ids.vid}"]`) && document.querySelector(`[data-video-slot="${ids.asset}"]`)),
+    (ids) => Boolean(document.querySelector(`[data-media-slot="${ids.vid}"]`) && document.querySelector(`[data-media-slot="${ids.asset}"]`)),
     ids,
     { timeout: 5000 },
   )
   const cards = await page.evaluate((ids) => {
     const read = (id) => {
-      const slot = document.querySelector(`[data-video-slot="${id}"]`)
-      const card = slot?.closest('.video-card')
+      const slot = document.querySelector(`[data-media-slot="${id}"]`)
+      const card = slot?.closest('.media-card')
       return {
         card: Boolean(card),
-        open: card?.classList.contains('video-card-open') ?? false,
-        badge: card?.querySelector('.video-card-badge')?.textContent ?? '',
-        action: card?.querySelector('.video-card-act')?.textContent ?? '',
+        open: card?.classList.contains('media-card-open') ?? false,
+        badge: card?.querySelector('.media-card-badge')?.textContent ?? '',
+        action: card?.querySelector('.media-card-act')?.textContent ?? '',
         badges: card ? card.querySelectorAll('.asset-source-badge').length : 0,
       }
     }
@@ -55055,7 +55055,7 @@ await check('T498 统一视频卡与原地播放层：两种来源同一张卡�
       const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
       return {
         icon: blk?.querySelector('.marker .marker-ico')?.getAttribute('data-icon') ?? '',
-        videoBlock: blk?.getAttribute('data-video-block') ?? '',
+        mediaBlock: blk?.getAttribute('data-media-block') ?? '',
       }
     }
     return { vid: read(ids.vid), asset: read(ids.asset) }
@@ -55066,10 +55066,10 @@ await check('T498 统一视频卡与原地播放层：两种来源同一张卡�
   )
 
   await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), ids.vid)
-  await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="online"]')), undefined, { timeout: 5000 })
+  await page.waitForFunction(() => Boolean(document.querySelector('.media-stage[data-source="remote"]')), undefined, { timeout: 5000 })
   const geom = await page.evaluate((id) => {
-    const frame = document.querySelector(`[data-video-slot="${id}"]`).getBoundingClientRect()
-    const stage = document.querySelector('.video-stage')
+    const frame = document.querySelector(`[data-media-slot="${id}"]`).getBoundingClientRect()
+    const stage = document.querySelector('.media-stage')
     return {
       frameH: frame.height,
       stageH: stage.getBoundingClientRect().height,
@@ -55080,14 +55080,14 @@ await check('T498 统一视频卡与原地播放层：两种来源同一张卡�
   assert(clipZero && Math.abs(geom.stageH - geom.frameH) <= 1, `播放层应完整盖住封面（不被下边裁掉一截）：${JSON.stringify(geom)}`)
   const open = await page.evaluate(() => ({
     face: document.querySelector('#center-surface')?.getAttribute('data-face'),
-    mode: document.querySelector('.video-stage')?.getAttribute('data-mode'),
-    controls: [...document.querySelectorAll('.video-stage .video-stage-btn')].map((b) => b.getAttribute('data-video')),
+    mode: document.querySelector('.media-stage')?.getAttribute('data-mode'),
+    controls: [...document.querySelectorAll('.media-stage .media-stage-btn')].map((b) => b.getAttribute('data-media')),
   }))
   assert(open.face !== 'player', `播放不应再切中心播放面：${JSON.stringify(open)}`)
   assert(open.controls.includes('close') && open.controls.includes('delete'), `统一层应有共同的关闭/删除控制：${JSON.stringify(open)}`)
   assert(!open.controls.includes('note') && !open.controls.includes('dock'), `在线视频不该挂本地资产的时间锚/右槽工具：${JSON.stringify(open)}`)
   await page.evaluate(() => window.__qua.invoke('core.player/close'))
-  await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
+  await page.waitForFunction(() => !document.querySelector('.media-stage'), undefined, { timeout: 3000 })
   await ctx.close()
   return '两种来源共用一张封面卡；在线视频进入固定播放层并原地贴位，关层回原屏'
 })
@@ -55138,7 +55138,7 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
     return id
   }, hash)
   await page.waitForFunction(
-    (id) => document.querySelector(`[data-video-slot="${id}"]`)?.closest('.video-card')?.classList.contains('video-card-open'),
+    (id) => document.querySelector(`[data-media-slot="${id}"]`)?.closest('.media-card')?.classList.contains('media-card-open'),
     vid,
     { timeout: 5000 },
   )
@@ -55147,17 +55147,17 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
     const body = blk?.querySelector('.blk-asset-body')
     return {
       icon: blk?.querySelector('.marker .marker-ico')?.getAttribute('data-icon') ?? '',
-      videoBlock: blk?.getAttribute('data-video-block') ?? '',
+      mediaBlock: blk?.getAttribute('data-media-block') ?? '',
       rail: body ? getComputedStyle(body, '::before').content : '',
     }
   }, vid)
   assert(localFace.icon === 'lucide:video', `本地视频块标应画视频图标：${JSON.stringify(localFace)}`)
-  assert(localFace.videoBlock === '1' && localFace.rail === 'none', `本地视频应走视频块形态且不画资产竖线：${JSON.stringify(localFace)}`)
-  await page.locator(`[data-video-slot="${vid}"]`).click()
-  await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="asset"]')), undefined, { timeout: 5000 })
+  assert(localFace.mediaBlock === '1' && localFace.rail === 'none', `本地视频应走视频块形态且不画资产竖线：${JSON.stringify(localFace)}`)
+  await page.locator(`[data-media-slot="${vid}"]`).click()
+  await page.waitForFunction(() => Boolean(document.querySelector('.media-stage[data-source="owned"]')), undefined, { timeout: 5000 })
   const geom = await page.evaluate((id) => {
-    const frame = document.querySelector(`[data-video-slot="${id}"]`).getBoundingClientRect()
-    const stage = document.querySelector('.video-stage')
+    const frame = document.querySelector(`[data-media-slot="${id}"]`).getBoundingClientRect()
+    const stage = document.querySelector('.media-stage')
     return {
       frameH: frame.height,
       stageH: stage.getBoundingClientRect().height,
@@ -55167,12 +55167,12 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
   const clipZero = geom.clip.replace('inset', '').replace(/[()]/g, '').trim().split(/\s+/).every((v) => parseFloat(v) === 0)
   assert(clipZero && Math.abs(geom.stageH - geom.frameH) <= 1, `本地视频播放层也应完整盖住封面：${JSON.stringify(geom)}`)
   const open = await page.evaluate(() => {
-    const stage = document.querySelector('.video-stage[data-source="asset"]')
+    const stage = document.querySelector('.media-stage[data-source="owned"]')
     return {
       face: document.querySelector('#center-surface')?.getAttribute('data-face'),
-      video: Boolean(stage?.querySelector('video.video-stage-video')),
+      video: Boolean(stage?.querySelector('video.media-stage-video')),
       webview: Boolean(stage?.querySelector('webview')),
-      controls: [...stage.querySelectorAll('.video-stage-btn')].map((b) => b.getAttribute('data-video')),
+      controls: [...stage.querySelectorAll('.media-stage-btn')].map((b) => b.getAttribute('data-media')),
     }
   })
   const noteAt = open.controls.indexOf('note')
@@ -55181,7 +55181,7 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
   assert(open.video && !open.webview, `本地视频应用原生 video，不开 webview：${JSON.stringify(open)}`)
   assert(noteAt >= 0 && dockAt > noteAt, `记一笔与右槽入口应在同一工具栏且记一笔在前：${JSON.stringify(open.controls)}`)
   const wheelAt = await page.evaluate((id) => {
-    const frame = document.querySelector(`[data-video-slot="${id}"]`)
+    const frame = document.querySelector(`[data-media-slot="${id}"]`)
     const rect = frame.getBoundingClientRect()
     let box = frame.parentElement
     while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
@@ -55194,23 +55194,23 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
   await page.mouse.wheel(0, 160)
   await page.waitForTimeout(120)
   const scrolled = await page.evaluate((id) => {
-    const frame = document.querySelector(`[data-video-slot="${id}"]`)
+    const frame = document.querySelector(`[data-media-slot="${id}"]`)
     let box = frame?.parentElement ?? null
     while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
     return box?.scrollTop ?? 0
   }, vid)
   assert(scrolled > 0, `视频上滚轮应仍能滚笔记页，实际 scrollTop=${scrolled}`)
   await page.evaluate(() => window.__qua.invoke('core.player/close'))
-  await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
+  await page.waitForFunction(() => !document.querySelector('.media-stage'), undefined, { timeout: 3000 })
 
   const other = await page.evaluate(() => window.__qua.pages()[1]?.id ?? '')
   if (other !== '') {
     await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), other)
     await page.waitForTimeout(300)
     await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), vid)
-    await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="asset"]')), undefined, { timeout: 5000 })
+    await page.waitForFunction(() => Boolean(document.querySelector('.media-stage[data-source="owned"]')), undefined, { timeout: 5000 })
     await page.evaluate(() => window.__qua.invoke('core.player/close'))
-    await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
+    await page.waitForFunction(() => !document.querySelector('.media-stage'), undefined, { timeout: 3000 })
   }
   await ctx.close()
   return '本地资产视频点卡即原地开层（原生 video），记一笔/右槽入口在统一工具栏；行不在屏上时先导航再开层；关闭即销毁'

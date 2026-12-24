@@ -234,19 +234,36 @@ export function assetKindOf(mime: string | undefined): AssetKind | null {
   return null
 }
 
-/** 视频块标图标：在线 `core/video` 与本地视频资产共用这一枚。 */
-export const VIDEO_FACE_ICON = 'lucide:video'
+/** 媒体种类：本地媒体与在线媒体共用这张表（块标、能力、引擎选择都从这里读）。 */
+export type MediaKind = 'video' | 'audio'
+
+/** 媒体种类 → 块标图标：本地字节与在线来源同一种媒体共用同一枚。加音频只多一行。 */
+export const MEDIA_FACE_ICON: Record<MediaKind, string> = {
+  video: 'lucide:video',
+  audio: 'lucide:audio-lines',
+}
+
+export function isAudioMime(mime: string | undefined): mime is string {
+  return typeof mime === 'string' && mime.startsWith('audio/')
+}
+
+/** MIME → 媒体种类（不认识的 ⇒ `null`）；`isVideoMime` 的 allowlist 仍只有视频一种真相。 */
+export function mediaKindOfMime(mime: string | undefined): MediaKind | null {
+  if (isVideoMime(mime)) return 'video'
+  if (isAudioMime(mime)) return 'audio'
+  return null
+}
 
 /**
- * 资产子类的块标图标（完整 `lucide:` 名）：书、图、视频共用 `core/asset` 骨架，
- * 块类型分不出来，只能按 MIME 分家。视频与在线视频共用 `VIDEO_FACE_ICON`。
+ * 资产子类的块标图标（完整 `lucide:` 名）：书、图、媒体共用 `core/asset` 骨架，
+ * 块类型分不出来，只能按 MIME 分家。媒体走 `MEDIA_FACE_ICON`，与在线媒体共用同一格。
  */
 export function assetFaceIcon(mime: string | undefined): string | undefined {
   const book = bookKindOf(mime)
   if (book !== null) return `lucide:${bookIconName(book)}`
   if (isImageMime(mime)) return 'lucide:image'
-  if (isVideoMime(mime)) return VIDEO_FACE_ICON
-  return undefined
+  const media = mediaKindOfMime(mime)
+  return media === null ? undefined : MEDIA_FACE_ICON[media]
 }
 
 /** 64 位小写 hex：内容寻址地址的形状。 */
