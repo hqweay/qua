@@ -18,7 +18,7 @@
  * ⇒ 这个组件**仍不需要任何宿主能力**（没有按钮要 invoke、没有档位要读），
  *   构造参数也随之为空。
  */
-import { blockLabel, hasLiveChildren, openActionOf, tabIconOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
+import { blockLabel, docModeOf, hasLiveChildren, openActionOf, tabIconOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
 import { isEmptyContent } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
 import { buildCrumbTrail } from '../../view/crumb.ts'
@@ -96,7 +96,7 @@ export interface Chrome {
    *    这一层也就取不到 —— 那是「一个位置只能属于一段」的直接后果。
    */
   /** 空态提示（编辑器为空时的引导文案） */
-  renderEmptyHint: (roots: Block[]) => void
+  renderEmptyHint: (host: Block) => void
   /** 启动级持久告警（数据只读 / 保存失败）；传 null 收起 */
   showNotice: (text: string | null) => void
   /**
@@ -245,9 +245,11 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
 
   const { render: renderCrumbs, relayout: syncTrailLayout } = createCrumbBar(trailEl, handlers)
 
-  function renderEmptyHint(roots: Block[]): void {
+  function renderEmptyHint(host: Block): void {
+    const roots = host.children
     const first = roots[0]
-    const empty = roots.length <= 1 && isEmptyContent(first?.content ?? []) && (!first || !hasLiveChildren(first))
+    // 文档自己在标题与正文上带提示，不再叠一句
+    const empty = docModeOf(host) !== true && roots.length <= 1 && isEmptyContent(first?.content ?? []) && (!first || !hasLiveChildren(first))
     emptyHintEl.hidden = !empty
     if (empty) emptyHintEl.innerHTML = t('ui.emptyHint')
   }

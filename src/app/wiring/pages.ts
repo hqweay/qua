@@ -20,7 +20,9 @@ import {
   iconOf,
   isEmbedBlock,
   isJournal,
+  isLibraryDoc,
   isLibraryFolder,
+  libraryTitleOf,
   journalDate,
   journalDateInChain,
   journalDateLabel,
@@ -397,6 +399,7 @@ export function setupPages(deps: PagesDeps) {
     if (tab.feed) return t('ui.tabs.feed')
     if (tab.activeId === LIBRARY_ROOT_ID) return t('ui.lib.root')
     const b = kb.get(tab.activeId)
+    if (isLibraryDoc(b)) return libraryTitleOf(b) || t('ui.lib.untitledDoc')
     if (b) return blockLabel(b, (id) => kb.get(id))
     const date = tabShellDate(tab)
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')

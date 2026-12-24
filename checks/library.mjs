@@ -158,6 +158,50 @@ await check('抓手保持一致：各种类型的行一样大、同一列、写�
   return `${seen.length} 种行都在 x=${seen[0].x}，宽 ${seen[0].w}`
 })
 
+await check('新建文档：标题与正文都有提示，光标在标题上，打字即写', async () => {
+  await headBtn('新建文档').click()
+  await settle(700)
+  const seen = await page.evaluate(() => {
+    const tx = [...document.querySelectorAll('#editor .blk .tx')].slice(0, 2)
+    return { hints: tx.map((e) => getComputedStyle(e, '::before').content), tab: document.querySelector('.center-tab[data-active="1"] .center-tab-title').textContent, idle: document.getElementById('empty-hint').hidden }
+  })
+  assert(seen.hints[0].includes('请输入标题') && seen.hints[1].includes('快速插入') && seen.tab === '未命名文档' && seen.idle, JSON.stringify(seen))
+  await shot('09-new')
+  await page.keyboard.type('随手记')
+  await settle(300)
+  assert((await rowNames()).includes('随手记'), '打的字没进标题')
+})
+
+await check('左栏拖动：停在收起的文件夹上自动展开并整组变色，松手放进去；Esc 取消不动', async () => {
+  const drag = async (to, frac, wait) => {
+    const a = await row('随手记').boundingBox()
+    const t = await row(to).boundingBox()
+    await page.mouse.move(a.x + 60, a.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(a.x + 62, a.y + 17, { steps: 3 })
+    await page.mouse.move(a.x + 60, t.y + t.height * frac, { steps: 10 })
+    await settle(wait)
+  }
+  await row('读书笔记').locator('[data-act="twist"]').click()
+  await settle(300)
+  const before = (await rowNames()).join()
+  await drag('读书笔记', 0.5, 200)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await settle(500)
+  assert((await rowNames()).join() === before, `Esc 之后变了：${await rowNames()}`)
+  await drag('读书笔记', 0.5, 900)
+  assert(await side().locator('.doctree-zone').count() === 1, '目标文件夹没有整组变色')
+  await shot('10-zone')
+  await page.mouse.up()
+  await settle(600)
+  assert(await row('随手记').getAttribute('aria-level') === '2', `没放进文件夹：${await rowNames()}`)
+  assert(await side().locator('[data-lifted], .doctree-zone, .doctree-slot').count() === 0, '留下了残影')
+  await row('随手记').click({ button: 'right' })
+  await page.locator('.layer-item[data-id="delete"]').click()
+  await settle(500)
+})
+
 await check('大纲看不见资料库：页面清单、命令面板、目录都没有它', async () => {
   const seen = await page.evaluate(() => ({ pages: window.__qua.pages().map((p) => p.title), lists: window.__qua.allBlocks().filter((b) => b.lists.length > 0 && /读书笔记|工作$|看不见/.test(b.text ?? '')).map((b) => b.lists) }))
   assert(!seen.pages.some((x) => /看不见|读书笔记|^工作$/.test(x)), JSON.stringify(seen.pages))
