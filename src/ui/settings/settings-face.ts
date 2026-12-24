@@ -26,6 +26,7 @@ import type { SettingsSection } from '../../core/views/surface.ts'
 import { themeIssueText } from '../../core/infra/theme.ts'
 import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
 import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
+import type { SnippetApi } from '../../core/snippets/api.ts'
 import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
 import type { LanAccessInfo } from '../../core/kernel/lan.ts'
 
@@ -172,11 +173,16 @@ export interface SettingsFaceDeps {
   createAiPanel?: () => SettingsAiPanel
   /** 主题插件（装配层给：插件注册/启停/卸载/载入、JS 运行态；面不碰宿主机/存储/Worker） */
   themePlugins?: ThemePluginApi
+  /** 本机代码片段（设置入口展示摘要；实际操作走共享管理器弹窗） */
+  snippets?: SnippetApi
+  /** 打开共享代码片段管理器弹窗（装配层注入，设置面不持有实例） */
+  openSnippets?: () => void
 }
 
 const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
   { tab: 'calendar', label: 'ui.settings.tab.calendar', icon: 'calendar', group: 0 },
+  { tab: 'snippets', label: 'ui.settings.tab.snippets', icon: 'braces', group: 0 },
   { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
   { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 0 },
   { tab: 'sync', label: 'ui.settings.tab.sync', icon: 'cloud-sync', group: 1 },
@@ -482,6 +488,9 @@ export class SettingsFace {
         break
       case 'calendar':
         page.append(this.pageHead('ui.settings.tab.calendar'), this.sectionCalendar())
+        break
+      case 'snippets':
+        page.append(this.pageHead('ui.settings.tab.snippets', 'ui.snippets.settingsLauncherHint'), this.sectionSnippets())
         break
       case 'keys':
         page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
@@ -1008,6 +1017,42 @@ export class SettingsFace {
       if (main) main.append(this.themeBadgeLine(t(`ui.theme.runtime.fallback.${snap.active.fallback}`)))
     }
     return row
+  }
+
+  /* ---------------------------------------------------------- 代码片段 */
+
+  private sectionSnippets(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec snippets-settings-launcher'
+    sec.dataset.settings = 'snippets'
+    const api = this.deps.snippets
+    const open = this.deps.openSnippets
+    if (!api || !open) {
+      const empty = document.createElement('p')
+      empty.className = 'settings-hint'
+      empty.textContent = t('ui.snippets.unavailable')
+      sec.append(empty)
+      return sec
+    }
+    const snap = api.snapshot()
+    const row = document.createElement('div')
+    row.className = 'snippets-settings-row'
+    const summary = document.createElement('span')
+    summary.className = 'settings-hint snippets-settings-summary'
+    summary.textContent = t('ui.snippets.settingsSummary', {
+      css: String(snap.snippets.filter((s) => s.type === 'css').length),
+      js: String(snap.snippets.filter((s) => s.type === 'js').length),
+      groups: String(snap.groups.length),
+    })
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'ui-btn snippets-save'
+    btn.dataset.snippetsOpenDialog = ''
+    btn.textContent = t('ui.snippets.openManager')
+    btn.addEventListener('click', () => open())
+    row.append(summary, btn)
+    sec.append(row)
+    return sec
   }
 
   /* ---------------------------------------------------------- 主题插件 */

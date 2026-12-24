@@ -96,6 +96,8 @@ const qua = {
   themePluginsInstall: (input: unknown): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/install', input),
   themePluginsRemove: (sourceKey: string): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/remove', sourceKey),
   themePluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/reveal'),
+  /** Gist 读取：固定 GitHub API，仅 GET、无凭据/无 Token */
+  gistFetch: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:gist/fetch', id),
   /** 后台常驻（设置·界面）：设备偏好经主进程建/收系统托盘，回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:background/set', enabled),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {

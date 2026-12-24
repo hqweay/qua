@@ -407,6 +407,8 @@ export interface App {
    * 那一枚自己就是锚点（它重画时也按自己算，所以仍传元素而不是矩形）。
    */
   openConflictPopover(blockId: string, trigger?: HTMLElement): void
+  /** 代码片段小浮窗：顶栏按钮触发时贴近按钮；命令面板/快捷键等非按钮入口由 App 给合适锚点 */
+  openSnippets(trigger?: HTMLElement | null): boolean
   /**
    * **打开日期选择器**（`core.editor/insert-date-ref` 不带 `date` 时的那条路）。
    *

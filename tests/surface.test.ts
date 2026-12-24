@@ -74,10 +74,11 @@ test('表面 tab 的固定名取自目录（字典 id）；不在目录里的给
   assert.equal(surfaceTitleOf({ kind: 'utility', face: 'widgets' }), null, '目录外 ⇒ 没有名字可取')
 })
 
-test('设置页是闭集：七页放行（界面/日历/快捷键/同步/AI/机器接口/关于），别的值在守卫处挡下', () => {
+test('设置页是闭集：八页放行（界面/日历/代码片段/快捷键/同步/AI/机器接口/关于），别的值在守卫处挡下', () => {
   for (const s of SETTINGS_SECTIONS) assert.equal(isSettingsSection(s), true)
-  assert.equal(SETTINGS_SECTIONS.length, 7)
+  assert.equal(SETTINGS_SECTIONS.length, 8)
   assert.equal(isSettingsSection('calendar'), true)
+  assert.equal(isSettingsSection('snippets'), true)
   assert.equal(isSettingsSection('api'), true)
   assert.equal(isSettingsSection('nope'), false)
   assert.equal(isSettingsSection(42), false)

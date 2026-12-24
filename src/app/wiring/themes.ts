@@ -14,8 +14,8 @@
  *   · JS 仅在编辑后的插件在本机显式信任（代码指纹）后运行；异常/超时/切换/停用会终止 Worker
  *     并清掉 JS 覆盖，静态主题 CSS 与默认界面不受影响。
  */
-import { createBlobUrl, revokeBlobUrl } from '../../core/infra/blob-url.ts'
 import { darkQuery, themeOptionsOf } from '../../core/infra/theme.ts'
+import { browserWorker } from './sandbox-worker.ts'
 import {
   isThemeJsTrusted,
   themeJsFingerprint,
@@ -88,32 +88,6 @@ export interface ThemesController {
 const STATIC_STYLE_ID = 'qua-theme-css'
 const JS_STYLE_ID = 'qua-theme-js-css'
 const TICK_MS = 60_000
-
-function browserWorker(source: string): ThemeWorkerLike {
-  const url = createBlobUrl(new Blob([source], { type: 'text/javascript' }))
-  let worker: Worker
-  try {
-    worker = new Worker(url)
-  } catch (err) {
-    revokeBlobUrl(url)
-    throw err
-  }
-  let revoked = false
-  const revoke = (): void => {
-    if (revoked) return
-    revoked = true
-    revokeBlobUrl(url)
-  }
-  return {
-    postMessage: (m) => worker.postMessage(m),
-    terminate: () => {
-      worker.terminate()
-      revoke()
-    },
-    addEventListener: (type, listener) => worker.addEventListener(type, listener as EventListener),
-    removeEventListener: (type, listener) => worker.removeEventListener(type, listener as EventListener),
-  }
-}
 
 function writeStyle(id: string, css: string): void {
   if (typeof document === 'undefined') return

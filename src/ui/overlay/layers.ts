@@ -2455,6 +2455,10 @@ export class Layers {
     cancelLabel?: string
     /** 危险动作：确认钮用警示色（删除类） */
     danger?: boolean
+    /** 局部样式标识（写到 `.confirm[data-kind]` 上；不改变其它确认框） */
+    kind?: string
+    /** 默认焦点；安全确认可先落取消钮（避免回车即丢内容） */
+    initialFocus?: 'confirm' | 'cancel'
     onConfirm: () => void
     /** 取消／Esc／点背板关闭时回调（确认钮关闭不触发） */
     onCancel?: () => void
@@ -2472,6 +2476,7 @@ export class Layers {
     box.className = 'confirm'
     box.setAttribute('role', 'alertdialog')
     if (o.danger) box.dataset.danger = '1'
+    if (o.kind) box.dataset.kind = o.kind
 
     const title = document.createElement('div')
     title.className = 'confirm-title'
@@ -2503,11 +2508,12 @@ export class Layers {
     row.append(cancel, ok)
     box.appendChild(row)
 
-    // Enter ＝ 确认（焦点在确认钮上时浏览器本来就会做；这里把整框变成键盘可完成的）
+    // Enter = 当前焦点按钮（明确落在取消钮时走取消，避免回车即丢内容）
     box.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing) return
       e.preventDefault()
-      ok.click()
+      if (document.activeElement === cancel) cancel.click()
+      else ok.click()
     })
 
     backdrop.appendChild(box)
@@ -2516,7 +2522,8 @@ export class Layers {
     this.confirmEl = backdrop
     this.confirmFocus = captureFocus()
     this.confirmCancel = o.onCancel ?? null
-    requestAnimationFrame(() => ok.focus())
+    const initial = o.initialFocus === 'cancel' ? cancel : ok
+    requestAnimationFrame(() => initial.focus())
   }
 
   closeConfirm(cancel = true): void {

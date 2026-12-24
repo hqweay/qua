@@ -66,6 +66,8 @@ export interface LibraryBridge {
   themePluginsInstall?(input: unknown): Promise<unknown>
   themePluginsRemove?(sourceKey: string): Promise<unknown>
   themePluginsReveal?(): Promise<unknown>
+  /** 代码片段 Gist 读取：主进程固定 GitHub API（无 Token/无任意 URL） */
+  gistFetch?(id: string): Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */

@@ -214,6 +214,7 @@ export function buildThemeWorkerSource(javaScript: string): string {
       };
     }
   });
+  var snippet = __api;
   function __user(theme, ${shadowParams()}) {
     'use strict';
 ${javaScript}

@@ -2433,6 +2433,7 @@ export function setupDocks(deps: DocksDeps) {
       void deps.getRegistry().invoke(entry.command, {
         ...(entry.args ?? {}),
         ...(place === 'center' ? {} : { place }),
+        ...(e?.currentTarget instanceof HTMLElement ? { trigger: e.currentTarget } : {}),
       }, 'topbar')
       return
     }

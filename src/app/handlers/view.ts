@@ -97,6 +97,9 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
         : undefined,
     ),
   'core.sync/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'sync' }),
+  // 代码片段命令：顶栏按钮触发时带上 trigger 元素用于锚定小浮窗；命令面板/快捷键无 trigger 由 App 给合适定位
+  'core.snippets/open': (a, app) =>
+    app.openSnippets(typeof a.trigger === 'object' && a.trigger !== null ? (a.trigger as HTMLElement) : null),
   // 调试菜单那一行与顶栏红点、设置·关于共用主进程同一次检查
   'core/updates/check': (_a, app) => app.checkUpdates(),
   /**

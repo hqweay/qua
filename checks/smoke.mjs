@@ -5853,6 +5853,493 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   return '内置预设切换/系统槽 ✓ · 坏包隔离/重复 id ✓ · 导入插件进切换器并真实改色 ✓ · 本机存储/不写库块 ✓ · JS 默认不信任→信任后 Worker 影子/构造器/受控 token ✓ · 停用/重载/卸载回退并清覆盖 ✓'
 })
 
+await check('T554 代码片段：标准命令浮窗 + 大编辑弹窗；CSS 校验/实时预览/保存注入/启停；JS 本机信任后沙箱输出；持久化重开', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  eq(await page.locator('[data-snippets-launcher]').count(), 0, '硬编码底部快捷按钮应已撤掉')
+  await page.evaluate(() => window.__qua.invoke('core.snippets/open'))
+  await page.waitForSelector('[data-snippets-popover]')
+  eq(await page.locator('[data-snippets-new]').getAttribute('aria-label'), '新建 CSS 片段', '默认新建 CSS 片段')
+
+  // 非法 CSS 不落盘、不注入，就地说明原因
+  await page.locator('[data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.locator('[data-snippets-name]').fill('BadCss')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type('@import url(x.css);')
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-snippets-issues] [data-bad="1"]')))
+  eq(await page.locator('.snippets-pop-row').count(), 0, '非法 CSS 不应保存成片段')
+  eq(await page.evaluate(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length), 0, '非法 CSS 不应注入')
+  await page.locator('[data-snippets-cancel]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm-ok').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0)
+
+  // 合法 CSS：编辑时实时预览；保存后独立 style 生效；启停与类型总开关联动
+  await page.locator('[data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.locator('[data-snippets-name]').fill('AccentSmoke')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type('body { --ui-smoke: red; } .smoke-probe { outline: 1px solid red; }')
+  await page.waitForFunction(() => (document.getElementById('qua-snippet-preview')?.textContent ?? '').includes('--ui-smoke'))
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0 && document.querySelectorAll('.snippets-pop-row').length === 1)
+  eq(await page.evaluate(() => document.getElementById('qua-snippet-preview')?.textContent ?? null), null, '保存后关闭实时预览')
+  const cssStyle = () => page.evaluate(() => [...document.querySelectorAll('style[id^="qua-snippet-css-"]')].map((s) => s.textContent ?? ''))
+  eq((await cssStyle()).length, 1, '保存后注入一条 CSS 样式')
+  assert((await cssStyle())[0].includes('--ui-smoke'), 'CSS 样式内容与保存一致')
+  eq(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--ui-smoke').trim()), 'red', 'CSS 片段真实生效')
+  await page.locator('.snippets-pop-row [data-snippets-toggle]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 0)
+  await page.locator('.snippets-pop-row [data-snippets-toggle]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 1)
+  await page.locator('[data-snippets-type-toggle="css"]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 0)
+  await page.locator('[data-snippets-type-toggle="css"]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 1)
+
+  // JS：未信任不起沙箱/不注入；勾选本机信任后 Worker 受控 token 输出到独立样式
+  await page.locator('[data-snippets-type="js"]').click()
+  await page.locator('[data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.locator('[data-snippets-name]').fill('JsSmoke')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type("snippet.setToken('--ui-smoke-js', 'blue')")
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0 && document.querySelectorAll('.snippets-pop-row').length === 1)
+  await page.waitForSelector('.snippets-pop-row [data-snippets-trust]')
+  eq(await page.locator('.snippets-pop-row [data-snippets-trust]').isChecked(), false, '新 JS 默认不信任')
+  eq(await page.evaluate(() => document.querySelectorAll('style[id^="qua-snippet-js-"]').length), 0, '未信任 JS 不得注入')
+  await page.locator('.snippets-pop-row [data-snippets-trust]').click()
+  await page.waitForFunction(() => (document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '').includes('--ui-smoke-js'))
+  assert((await page.evaluate(() => document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '')).includes('--ui-smoke-js: blue'), '受控沙箱 token 应写入 JS 样式')
+  await page.waitForTimeout(450)
+
+  // 关页重开：片段、启用状态、本机 JS 信任与注入都恢复（设备态，不写库块）
+  const reopened = await reopenPage(browser, ctx, base, page)
+  await reopened.page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 1 && document.querySelectorAll('style[id^="qua-snippet-js-"]').length === 1)
+  assert((await reopened.page.evaluate(() => document.querySelector('style[id^="qua-snippet-css-"]')?.textContent ?? '')).includes('--ui-smoke'), '重开后 CSS 片段重新应用')
+  assert((await reopened.page.evaluate(() => document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '')).includes('--ui-smoke-js'), '重开后信任过的 JS 片段重新应用')
+  const prefsShape = await reopened.page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem('qua.device') || '{}')
+    const state = raw?.data ?? raw
+    const workspace = JSON.parse(localStorage.getItem('qua.workspace') || '{}')
+    const blocks = workspace?.data?.blocks ?? []
+    return {
+      snippets: state?.prefs?.snippets?.length ?? -1,
+      jsTrust: Object.keys(state?.prefs?.snippetJsTrust ?? {}).length,
+      leaked: blocks.some((b) => b?.props?._snippet !== undefined),
+    }
+  })
+  eq(prefsShape.snippets, 2, '重开后两条片段仍在设备偏好')
+  eq(prefsShape.jsTrust, 1, '重开后本机 JS 信任仍在设备偏好')
+  eq(prefsShape.leaked, false, '代码片段不应写进库块')
+  await reopened.ctx.close()
+  return '标准命令浮窗/编辑弹窗 ✓ · CSS 校验拒绝/实时预览/注入与启停 ✓ · JS 未信任不跑→信任后沙箱 token ✓ · 重开持久化且不写库块 ✓'
+})
+
+await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录选择/ZIP 覆盖备份/Gist API 入口与手动发布', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  await page.evaluate(() => {
+    window.__fetchCalls = 0
+    const orig = window.fetch.bind(window)
+    window.fetch = (...args) => {
+      window.__fetchCalls++
+      return orig(...args)
+    }
+  })
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'snippets' }))
+  await page.waitForSelector('[data-settings="snippets"] [data-snippets-open-dialog]')
+  await page.locator('[data-snippets-open-dialog]').click()
+  await page.waitForSelector('[data-snippets-dialog]')
+
+  const bundle = JSON.stringify({
+    kind: 'qua-snippets',
+    schema: 1,
+    snippets: [
+      { id: 'snip-a-1', name: 'b10', type: 'css', content: '.a { color: red; }', enabled: true },
+      { id: 'snip-a-2', name: 'a2', type: 'css', content: '.b { color: blue; }', enabled: true },
+      { id: 'snip-a-3', name: 'a10', type: 'css', content: '.c { color: green; }', enabled: false },
+      { id: 'snip-fmt-1', name: 'messy', type: 'css', content: '.m{color:red;\n color:blue;}', enabled: true },
+    ],
+  })
+  // JSON 文件导入（Gist 是独立入口，这里只用常规导入）
+  await page.locator('[data-snippets-import-file]').setInputFiles({
+    name: 'seed.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(bundle, 'utf8'),
+  })
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
+  eq(await page.evaluate(() => window.__fetchCalls), 0, '本地导入不得发网络请求')
+
+  const openMoreAction = async (label) => {
+    await page.locator('[data-snippets-more]').click()
+    await page.locator('.layer-item', { hasText: label }).click()
+  }
+  const sortAndCheck = async (label, expected) => {
+    await page.locator('[data-snippets-sort-menu]').click()
+    await page.locator('.layer-item', { hasText: label }).click()
+    await page.waitForFunction((exp) => {
+      return JSON.stringify([...document.querySelectorAll('.snippets-item-title')].map((e) => e.textContent ?? '')) === JSON.stringify(exp)
+    }, expected)
+  }
+  await sortAndCheck('自然 A→Z', ['a2', 'a10', 'b10', 'messy'])
+  await sortAndCheck('名称 A→Z', ['a10', 'a2', 'b10', 'messy'])
+  await sortAndCheck('自定义', ['b10', 'a2', 'a10', 'messy'])
+
+  // 拖拽排序（未分组自定义序）：把 a2 拖到 a10 之后
+  const dragRowToRow = async (sourceId, targetId, after) => {
+    await page.evaluate(({ src, tgt, aft }) => {
+      const item = document.querySelector(`.snippets-item[data-snippet-id="${src}"]`)
+      const target = document.querySelector(`.snippets-item[data-snippet-id="${tgt}"]`)
+      const dt = new DataTransfer()
+      item.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }))
+      const r = target.getBoundingClientRect()
+      const y = aft ? r.bottom - 2 : r.top + 2
+      target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }))
+      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }))
+      item.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
+    }, { src: sourceId, tgt: targetId, aft: after })
+  }
+  await dragRowToRow('snip-a-2', 'snip-a-3', true)
+  await page.waitForFunction(() => JSON.stringify([...document.querySelectorAll('.snippets-item-title')].map((e) => e.textContent ?? '')) === JSON.stringify(['b10', 'a10', 'a2', 'messy']))
+
+  // 分组：新建、拖入、折叠/展开、重命名
+  await page.locator('[data-snippets-group-add]').click()
+  await page.waitForSelector('.snippets-group-header:not([data-snippets-group="ungrouped"])')
+  const gid = await page.evaluate(() => document.querySelector('.snippets-group-header:not([data-snippets-group="ungrouped"])')?.dataset.snippetsGroup ?? '')
+  assert(gid.startsWith('grp-'), '新建分组 id 应以 grp- 开头')
+  await page.evaluate((groupId) => {
+    const item = document.querySelector('.snippets-item[data-snippet-id="snip-a-1"]')
+    const header = document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)
+    const dt = new DataTransfer()
+    item.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }))
+    const r = header.getBoundingClientRect()
+    header.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + r.height / 2 }))
+    header.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + r.height / 2 }))
+    item.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
+  }, gid)
+  await page.waitForFunction((groupId) => document.querySelector('.snippets-item[data-snippet-id="snip-a-1"]')?.dataset.snippetGroup === groupId, gid)
+  await page.locator(`.snippets-group-header[data-snippets-group="${gid}"] [data-snippets-group-toggle]`).click()
+  await page.waitForFunction((groupId) => document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)?.dataset.collapsed === '1', gid)
+  eq(await page.locator('.snippets-item[data-snippet-id="snip-a-1"]').count(), 0, '折叠后组内片段不渲染')
+  await page.locator(`.snippets-group-header[data-snippets-group="${gid}"] [data-snippets-group-toggle]`).click()
+  await page.waitForFunction((groupId) => document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)?.dataset.collapsed === '0', gid)
+  eq(await page.locator('.snippets-item[data-snippet-id="snip-a-1"]').count(), 1, '展开后组内片段回来')
+  await page.locator(`.snippets-group-header[data-snippets-group="${gid}"] [data-snippets-group-rename]`).click()
+  await page.locator('[data-snippets-group-rename-input]').fill('Renamed Group')
+  await page.locator('[data-snippets-group-rename-save]').click()
+  await page.waitForFunction((groupId) => (document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)?.textContent ?? '').includes('Renamed Group'), gid)
+
+  // 键盘导航：↓ 切到下一个可见项；→/← 切类型
+  await page.locator('.snippets-item').first().focus()
+  const firstFocus = await page.evaluate(() => document.activeElement?.dataset?.snippetId ?? '')
+  await page.keyboard.press('ArrowDown')
+  const nextFocus = await page.evaluate(() => document.activeElement?.dataset?.snippetId ?? '')
+  assert(nextFocus !== firstFocus, 'ArrowDown 应移动到下一个可见行')
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(() => document.querySelector('[data-snippets-type="js"]')?.classList.contains('snippets-tab--on'))
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForFunction(() => document.querySelector('[data-snippets-type="css"]')?.classList.contains('snippets-tab--on'))
+
+  // 格式化：编辑态点格式化后保存，CSS 缩进规范化落到注入样式
+  await page.locator('.snippets-item[data-snippet-id="snip-fmt-1"] [data-snippets-edit]').click()
+  await page.waitForSelector('[data-snippets-format]')
+  await page.locator('[data-snippets-format]').click()
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => (document.querySelector('style#qua-snippet-css-snip-fmt-1')?.textContent ?? '').includes('\n  color:blue;'))
+
+  // 覆盖导入前先备份，恢复备份回到原列表（低频动作走更多菜单）
+  await openMoreAction('覆盖现有片段')
+  await page.locator('[data-snippets-import-file]').setInputFiles({
+    name: 'over.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      kind: 'qua-snippets',
+      schema: 1,
+      snippets: [{ id: 'snip-over-1', name: 'only', type: 'css', content: '.o{}', enabled: true }],
+    }), 'utf8'),
+  })
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 1)
+  await page.waitForTimeout(150)
+  await openMoreAction('恢复备份')
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
+  await openMoreAction('覆盖现有片段')
+
+  // 文件夹监听：用户主动选择（注入假目录句柄），读到内容并应用；可停止
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'showDirectoryPicker', {
+      configurable: true,
+      value: async () => ({
+        name: 'demo-folder',
+        values: async function* () {
+          yield {
+            kind: 'file',
+            name: 'dir.css',
+            getFile: async () => new File(['.dir { color: rgb(1, 2, 3); }'], 'dir.css', { type: 'text/css' }),
+          }
+        },
+      }),
+    })
+  })
+  await openMoreAction('文件夹监听')
+  await page.waitForSelector('[data-snippets-folder-choose]')
+  await page.locator('[data-snippets-folder-choose]').click()
+  await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('demo-folder'))
+  await page.waitForFunction(() => [...document.querySelectorAll('.snippets-item-title')].some((e) => (e.textContent ?? '').includes('dir.css')))
+  await page.waitForFunction(() => Boolean(document.querySelector('style[id^="qua-snippet-css-dir-css-"]')))
+  assert((await page.locator('[data-snippets-folder-stop]').isVisible()), '目录监听应显示停止按钮')
+  await page.locator('[data-snippets-folder-stop]').click()
+  await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('未选择文件夹'))
+  await page.locator('[data-snippets-back]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-folder-choose]').length === 0)
+
+  // Gist 导入入口：桌面固定 API 通道（web 冒烟显示不可用）；不联网
+  await openMoreAction('Gist 导入')
+  await page.waitForSelector('[data-snippets-gist-url]')
+  await page.locator('[data-snippets-gist-url]').fill('abcdef0123456789abcdef0123456789')
+  await page.locator('[data-snippets-gist-fetch]').click()
+  await page.waitForFunction(() => (document.querySelector('[data-snippets-gist-status]')?.textContent ?? '').includes('仅桌面版'))
+  eq(await page.evaluate(() => window.__fetchCalls), 0, 'web 无 Gist 读取通道时不得发网络请求')
+  await page.locator('[data-snippets-back]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-gist-url]').length === 0)
+
+  // Gist 发布入口（手动回退）：选片段/选可见性/确认后只复制+打开固定 Gist 新建页
+  await openMoreAction('Gist 发布')
+  await page.waitForSelector('[data-snippets-gist-pick]')
+  assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未选片段不可提交')
+  await page.locator('[data-snippets-gist-pick="snip-a-1"]').check()
+  assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未选可见性不可提交')
+  await page.locator('[data-snippets-gist-visibility="secret"]').click()
+  assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未勾选确认不可提交')
+  const summary = await page.locator('[data-snippets-gist-publish-summary]').innerText()
+  assert(summary.includes('秘密 Gist') && summary.includes('1'), '预览应显示选中数量与明确可见性')
+  await page.locator('[data-snippets-gist-confirm]').check()
+  assert(!(await page.locator('[data-snippets-gist-manual-submit]').isDisabled()), '选择/可见性/确认都满足后可提交')
+  const out = await page.locator('[data-snippets-gist-output]').inputValue()
+  assert(out.includes('"snip-a-1"') && !out.includes('"snip-a-2"'), '发布预览只包含用户选中的片段')
+  await page.evaluate(() => {
+    window.__opened = []
+    window.open = (url) => {
+      window.__opened.push(String(url))
+      return null
+    }
+  })
+  await page.locator('[data-snippets-gist-manual-submit]').click()
+  await page.waitForFunction(() => (window.__opened ?? []).includes('https://gist.github.com/new'))
+  await page.waitForTimeout(150)
+  eq(await page.evaluate(() => window.__fetchCalls), 0, 'Gist 发布入口不得发网络请求')
+
+  await ctx.close()
+  return '多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录监听/ZIP 与备份/Gist API 入口与手动发布 ✓'
+})
+
+await check('T563 代码片段标准命令：命令面板/顶栏固定/小浮窗定位/大编辑弹窗/键盘/未保存/关闭归焦/窄屏', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  eq(await page.locator('#status-tools, [data-snippets-launcher]').count(), 0, '硬编码底部快捷入口应已撤掉')
+
+  // 1. 标准命令可从命令面板执行：打开小浮窗（不是大管理器）
+  await page.evaluate(() => window.__qua.invoke('core.command-palette/show', {}))
+  await page.waitForSelector('.layer .layer-input')
+  await page.locator('.layer .layer-input').fill('代码片段')
+  await page.waitForFunction(() => [...document.querySelectorAll('.layer-item .layer-label')].some((e) => (e.textContent ?? '').includes('代码片段')))
+  await page.locator('.layer-item').filter({ hasText: '代码片段' }).first().click()
+  await page.waitForSelector('[data-snippets-popover]')
+  eq(await page.locator('[data-snippets-dialog]').count(), 0, '命令入口先开小浮窗，不直接开大管理器')
+  const fallbackRect = await page.evaluate(() => {
+    const r = document.querySelector('.popover').getBoundingClientRect()
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, vw: window.innerWidth, vh: window.innerHeight }
+  })
+  assert(fallbackRect.left >= 8 && fallbackRect.top >= 8 && fallbackRect.right <= fallbackRect.vw - 8 && fallbackRect.bottom <= fallbackRect.vh - 8, `非按钮入口浮窗应在视口内合适定位：${JSON.stringify(fallbackRect)}`)
+  assert(fallbackRect.w <= 380, `小浮窗宽度应紧凑：${fallbackRect.w}`)
+  for (const sel of ['[data-snippets-type="css"]', '[data-snippets-type="js"]', '[data-snippets-pop-search]', '[data-snippets-pop-settings]', '[data-snippets-pop-refresh]', '[data-snippets-group-add]', '[data-snippets-new]', '[data-snippets-type-toggle]']) {
+    assert((await page.locator(sel).count()) > 0, `小浮窗应包含真实入口 ${sel}`)
+  }
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-popover]').length === 0)
+
+  // 2. 按项目机制固定到顶栏；固定后点击 </> 贴近按钮开小浮窗；再点收起
+  await page.click('#topbar-right-pins .pin-add')
+  await page.waitForSelector('.layer-item')
+  await page.locator('.layer-item').filter({ hasText: '代码片段' }).first().click()
+  await page.waitForFunction(() => (document.querySelector('.layer-head')?.textContent ?? '').includes('放到哪里'))
+  await page.locator('.layer-item').filter({ hasText: '放到右侧' }).first().click()
+  const pinSel = '#topbar-right-pins .pin-btn[data-pin-id="cmd:core.snippets/open"]'
+  await page.waitForSelector(pinSel)
+  const pinInfo = await page.evaluate((sel) => {
+    const b = document.querySelector(sel)
+    return { icon: b?.dataset.icon ?? '', tip: b?.dataset.tip ?? '', aria: b?.getAttribute('aria-label') ?? '' }
+  }, pinSel)
+  eq(pinInfo.icon, 'lucide:braces', '顶栏固定按钮用 </> 图标')
+  eq(pinInfo.tip, '代码片段', '顶栏按钮 tooltip')
+  eq(pinInfo.aria, '代码片段', '顶栏按钮 aria-label')
+  const pin = page.locator(pinSel)
+  await pin.click()
+  await page.waitForSelector('[data-snippets-popover]')
+  const anchored = await page.evaluate((sel) => {
+    const b = document.querySelector(sel).getBoundingClientRect()
+    const p = document.querySelector('.popover').getBoundingClientRect()
+    return { btn: { left: b.left, right: b.right, top: b.top, bottom: b.bottom }, pop: { left: p.left, right: p.right, top: p.top, bottom: p.bottom, w: p.width } }
+  }, pinSel)
+  assert(anchored.pop.top >= anchored.btn.bottom - 1 && anchored.pop.top - anchored.btn.bottom <= 20, `浮窗应贴近按钮下方：${JSON.stringify(anchored)}`)
+  assert(anchored.pop.left < anchored.btn.right + 80 && anchored.pop.right > anchored.btn.left - 80, `浮窗应贴近按钮水平位置：${JSON.stringify(anchored)}`)
+  await pin.click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-popover]').length === 0)
+  eq(await page.evaluate((sel) => document.activeElement?.matches(sel) ?? false, pinSel), true, '关闭浮窗后焦点归还顶栏按钮')
+  await pin.click()
+  await page.waitForSelector('[data-snippets-popover]')
+
+  // 3. 新建 → 大编辑弹窗（图2）：顶部名称/开关、主体 CM、底部右对齐取消/格式化/保存
+  await page.locator('[data-snippets-popover] [data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  eq(await page.locator('[data-snippets-edit-delete]').count(), 0, '新建时无删除按钮')
+  assert((await page.locator('[data-snippets-edit-enabled]').count()) === 1, '顶部应有启用开关')
+  eq(await page.evaluate(() => document.querySelector('[data-snippets-edit-dialog]').contains(document.querySelector('[data-snippets-name]'))), true, '名称输入在编辑弹窗内')
+  const footerGeom = await page.evaluate(() => {
+    const dlg = document.querySelector('[data-snippets-edit-dialog]').getBoundingClientRect()
+    const rect = (sel) => document.querySelector(sel).getBoundingClientRect()
+    return {
+      cancel: rect('[data-snippets-cancel]'),
+      format: rect('[data-snippets-format]'),
+      save: rect('[data-snippets-save]'),
+      right: dlg.right,
+      bottom: dlg.bottom,
+    }
+  })
+  assert(footerGeom.cancel.left < footerGeom.format.left && footerGeom.format.left < footerGeom.save.left, '底部按钮顺序应为取消→格式化→保存')
+  assert(footerGeom.save.right > footerGeom.right - 80 && footerGeom.save.bottom > footerGeom.bottom - 80, '底部按钮右对齐')
+  await page.locator('[data-snippets-name]').fill('PopCss')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type('body { --ui-pop: rgb(1, 2, 3); }')
+  await page.waitForFunction(() => (document.getElementById('qua-snippet-preview')?.textContent ?? '').includes('--ui-pop'))
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0)
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-pop-row').length === 1)
+  await page.waitForFunction(() => Boolean(document.querySelector('style[id^="qua-snippet-css-"]')))
+
+  // 4. JS 行：行级启用 + 本机信任开关；编辑已有行检查顶部删除/开关
+  await page.locator('[data-snippets-popover] [data-snippets-type="js"]').click()
+  await page.locator('[data-snippets-popover] [data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.locator('[data-snippets-name]').fill('PopJs')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type("snippet.setToken('--ui-pop-js', 'blue')")
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0 && document.querySelectorAll('.snippets-pop-row').length === 1)
+  await page.waitForSelector('.snippets-pop-row [data-snippets-trust]')
+  eq(await page.locator('.snippets-pop-row [data-snippets-trust]').isChecked(), false, '新 JS 默认不信任')
+  await page.locator('.snippets-pop-row [data-snippets-trust]').click()
+  await page.waitForFunction(() => (document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '').includes('--ui-pop-js'))
+  await page.locator('.snippets-pop-row .snippets-item-title').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  assert((await page.locator('[data-snippets-edit-delete]').count()) === 1, '编辑已有片段应显示删除按钮')
+  eq(await page.locator('[data-snippets-edit-dialog] [data-snippets-trust]').isChecked(), true, '编辑 JS 顶部信任开关反映真实状态')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' ')
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-snippets-edit-dialog] [data-snippets-dirty]:not([hidden])')))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm .ghost').click()
+  await page.waitForFunction(() => document.querySelectorAll('.confirm').length === 0)
+  assert(await page.locator('[data-snippets-edit-dialog]').isVisible(), '继续编辑保留编辑弹窗')
+  await page.locator('[data-snippets-cancel]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm-ok').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0)
+  eq(await page.locator('[data-snippets-popover]').isVisible(), true, '丢弃编辑后小浮窗仍在')
+
+  // 5. 浮窗键盘导航 + 搜索/刷新/分组/总开关真实行为
+  await page.locator('[data-snippets-popover] [data-snippets-type="css"]').click()
+  await page.locator('[data-snippets-popover] [data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.locator('[data-snippets-name]').fill('PopCss2')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type('.p {}')
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0 && document.querySelectorAll('.snippets-pop-row').length === 2)
+  await page.locator('.snippets-pop-row .snippets-item-title').first().focus()
+  const firstTitle = await page.evaluate(() => document.activeElement?.textContent ?? '')
+  await page.keyboard.press('ArrowDown')
+  const secondTitle = await page.evaluate(() => document.activeElement?.textContent ?? '')
+  assert(secondTitle !== firstTitle, `浮窗列表 ↑/↓ 应移动焦点：${firstTitle} → ${secondTitle}`)
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0)
+  eq(await page.evaluate(() => document.querySelector('[data-snippets-popover]')?.contains(document.activeElement) ?? false), true, '关闭编辑弹窗焦点归还浮窗内')
+
+  await page.locator('[data-snippets-pop-search]').click()
+  await page.waitForSelector('[data-snippets-popover] [data-snippets-search]')
+  await page.locator('[data-snippets-popover] [data-snippets-search]').fill('PopCss2')
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-pop-row').length === 1)
+  await page.locator('[data-snippets-popover] [data-snippets-search]').fill('')
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-pop-row').length === 2)
+  await page.locator('[data-snippets-pop-search]').click()
+  await page.locator('[data-snippets-pop-refresh]').click()
+  await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((e) => (e.textContent ?? '').includes('刷新')))
+  await page.locator('[data-snippets-group-add]').click()
+  await page.waitForSelector('.snippets-pop-group:not([data-snippets-group="ungrouped"])')
+  await page.locator('[data-snippets-type-toggle]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 0)
+  await page.locator('[data-snippets-type-toggle]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 2)
+
+  // 6. 设置按钮/设置入口共用高级管理器；共用分类状态；关闭归焦到顶栏按钮
+  await page.locator('[data-snippets-pop-settings]').click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  eq(await page.locator('[data-snippets-popover]').count(), 0, '打开高级管理器前先收起小浮窗')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 0)
+  eq(await page.evaluate((sel) => document.activeElement?.matches(sel) ?? false, pinSel), true, '高级管理器关闭后焦点归还入口')
+
+  // 7. 未保存保护与小浮窗关闭归焦
+  await pin.click()
+  await page.waitForSelector('[data-snippets-popover]')
+  await page.locator('[data-snippets-popover] [data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  await page.locator('[data-snippets-name]').fill('UnsavedNew')
+  await page.locator('.snippets-edit-cm .cm-content').click()
+  await page.keyboard.type('.u { color: red; }')
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-snippets-edit-dialog] [data-snippets-dirty]:not([hidden])')))
+  await page.locator('[data-snippets-cancel]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm-ok').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0)
+  eq(await page.locator('.snippets-pop-row').count(), 2, '丢弃未保存后不新增片段')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-popover]').length === 0)
+  eq(await page.evaluate((sel) => document.activeElement?.matches(sel) ?? false, pinSel), true, 'Esc 关闭浮窗焦点归还顶栏按钮')
+
+  // 8. 窄屏：小浮窗适配视口，编辑弹窗 96vw 宽
+  await page.setViewportSize({ width: 520, height: 800 })
+  await pin.click()
+  await page.waitForSelector('[data-snippets-popover]')
+  const narrowPop = await page.evaluate(() => {
+    const r = document.querySelector('.popover').getBoundingClientRect()
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight }
+  })
+  assert(narrowPop.left >= 8 && narrowPop.right <= narrowPop.vw - 8 && narrowPop.top >= 8 && narrowPop.bottom <= narrowPop.vh - 8, `窄屏浮窗应在视口内：${JSON.stringify(narrowPop)}`)
+  await page.locator('[data-snippets-popover] [data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-edit-dialog]')
+  const narrowEdit = await page.evaluate(() => {
+    const r = document.querySelector('[data-snippets-edit-dialog]').getBoundingClientRect()
+    return { w: r.width, h: r.height, vw: window.innerWidth, vh: window.innerHeight }
+  })
+  assert(narrowEdit.w <= 0.96 * narrowEdit.vw + 1 && narrowEdit.h <= 0.86 * narrowEdit.vh + 1, `窄屏编辑弹窗应适配：${JSON.stringify(narrowEdit)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-edit-dialog]').length === 0)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-popover]').length === 0)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await ctx.close()
+  return '命令面板/顶栏固定/小浮窗贴近按钮与非按钮定位/大编辑弹窗/行级开关/键盘/未保存/关闭归焦/窄屏 ✓'
+})
+
+
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {
   const { ctx, page } = await freshPage(browser, base)
   /**

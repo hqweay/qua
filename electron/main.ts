@@ -81,6 +81,7 @@ import { LibraryManager, type OpenFailure } from './library/windows.ts'
 import { KernelRegistry } from './kernel-registry.ts'
 import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
+import { fetchGistById } from './gist.ts'
 import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
 import { trayIconCandidates, trayIconRepresentations } from './tray-icon.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
@@ -1007,6 +1008,9 @@ ipcMain.handle('qua:theme-plugins/reveal', async () => {
   const err = await shell.openPath(themePluginStore.dir)
   return err === '' ? { ok: true } : { ok: false, reason: 'reveal' }
 })
+/* ------------------------------------------------------------ Gist（固定读取通道，无凭据） */
+/** 只读固定 GitHub Gist API；不读/不存 Token，不允许任意 URL。 */
+ipcMain.handle('qua:gist/fetch', (_e, id: unknown) => fetchGistById(http.fetch, id))
 
 /* ------------------------------------------------------------ 块链接：外部 deep link */
 

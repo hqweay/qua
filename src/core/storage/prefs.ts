@@ -37,6 +37,20 @@ import {
 } from '../migrations/prefs.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
+import {
+  normalizeSnippetBackups,
+  normalizeSnippetCollapsed,
+  normalizeSnippetGroups,
+  normalizeSnippetSort,
+  normalizeSnippetTrust,
+  normalizeSnippetTypeEnabled,
+  normalizeSnippets,
+  type Snippet,
+  type SnippetBackup,
+  type SnippetGroup,
+  type SnippetSortMode,
+  type SnippetTypeEnabled,
+} from '../snippets/snippet.ts'
 export type { BarPins }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -138,6 +152,26 @@ export interface Prefs {
   themeJsTrust: Record<string, string>
   /** 本机停用的主题插件 id 集合（设备态）：停用后不注册进主题切换器，也不执行 JS */
   themePluginsDisabled: Record<string, true>
+  /**
+   * **本机代码片段**（设备态）：CSS / JS 片段列表。与主题插件同一条本机边界：
+   * 不写进库、不随 S3 同步；换机器需要导入/导出 JSON 包。
+   */
+  snippets: Snippet[]
+  /** 按类型的总开关（设备态）：CSS / JS 片段各自的全局启停 */
+  snippetsTypeEnabled: SnippetTypeEnabled
+  /** 片段分组（设备态）：组内 snippetIds 为组内顺序权威；未分组按 snippets 数组序 */
+  snippetGroups: SnippetGroup[]
+  /** 片段排序方式（设备态）：custom 按自身顺序；其它仅影响无用户分组时的平铺/未分组区段 */
+  snippetSort: SnippetSortMode
+  /** 分组折叠状态（设备态）：键为 `type:groupId|ungrouped`，只记折叠为 true */
+  snippetCollapsed: Record<string, true>
+  /** 覆盖/替换前备份（设备态，最多保留最近 2 份；不包含 JS 信任） */
+  snippetBackups: SnippetBackup[]
+  /**
+   * **本机信任过的 JS 片段指纹**（设备态）：key 是片段 id、value 是
+   * `snippetJsFingerprint(content)`。内容一改旧信任自动失效。
+   */
+  snippetJsTrust: Record<string, string>
   /**
    * **界面语言**（设备态）：`null` ＝ 跟系统语言（首次启动自动选），`zh`／`en` ＝ 用户显式选过。
    *
@@ -536,6 +570,13 @@ export const DEFAULT_PREFS: Prefs = {
   themeCustomized: { light: false, dark: false },
   themeJsTrust: {},
   themePluginsDisabled: {},
+  snippets: [],
+  snippetsTypeEnabled: { css: true, js: true },
+  snippetGroups: [],
+  snippetSort: 'custom',
+  snippetCollapsed: {},
+  snippetBackups: [],
+  snippetJsTrust: {},
   locale: null,
   journalDateFormat: '',
   calendar: { ...DEFAULT_CALENDAR_DISPLAY },
@@ -879,6 +920,14 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       }
       return out
     })(),
+    // 本机代码片段：只收形状合法的条目，坏条目丢弃、按 id 去重、有界
+    snippets: normalizeSnippets(p.snippets),
+    snippetsTypeEnabled: normalizeSnippetTypeEnabled(p.snippetsTypeEnabled),
+    snippetGroups: normalizeSnippetGroups(p.snippetGroups, normalizeSnippets(p.snippets)),
+    snippetSort: normalizeSnippetSort(p.snippetSort),
+    snippetCollapsed: normalizeSnippetCollapsed(p.snippetCollapsed),
+    snippetBackups: normalizeSnippetBackups(p.snippetBackups),
+    snippetJsTrust: normalizeSnippetTrust(p.snippetJsTrust),
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西
     journalDateFormat: typeof p.journalDateFormat === 'string' ? p.journalDateFormat.trim() : '',
