@@ -531,7 +531,7 @@ export function isVideoMime(mime: string | undefined): mime is VideoMime {
  * 从字节头判视频容器。
  *
  * 只认容器不认编码：MP4 里也可能装 HEVC 等编码，WebM 里也可能装不支持的编码。
- * 入库/引用时先按容器收，播放器真放不出来时由播放面给「无法播放」——
+ * 入库/引用时先按容器收，播放器真放不出来时由播放层给「无法播放」——
  * 在头部猜编码会把「容器对、编码不支持」误判成「不是视频」。
  */
 export function sniffVideoMime(bytes: Uint8Array): VideoMime | null {

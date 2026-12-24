@@ -12,6 +12,7 @@ import type { LibraryBridge } from '../../core/storage/ipc-adapter.ts'
 import type { TxRun } from '../commands/types.ts'
 import { drawVideoBody } from '../../ui/video/video-body.ts'
 import { VideoStage } from '../../ui/video/video-stage.ts'
+import { videoSourceOf } from '../../view/video-source.ts'
 
 export interface VideoDeps {
   bridge: Partial<LibraryBridge> | null
@@ -22,6 +23,10 @@ export interface VideoDeps {
   editDescription: (id: string) => void
   remove: (id: string) => void
   repaint: (id: string) => void
+  /** 把当前播放时刻记成视频块的子块 */
+  captureNote: (blockId: string, at: number) => void
+  /** 在右槽打开这一块的笔记列 */
+  openInDock: (blockId: string) => void
   danmaku: () => boolean
   setDanmaku: (on: boolean) => void
   canSummarize: () => boolean
@@ -75,7 +80,7 @@ export function setupVideo(deps: VideoDeps): {
   const stage = new VideoStage({
     source: id => {
       const block = deps.find(id)
-      return block && !isDeleted(block) && isVideoBlock(block) ? videoUrlOf(block) : ''
+      return block && !isDeleted(block) ? videoSourceOf(block) : null
     },
     copy: deps.copy,
     writeImage: deps.writeImage,
@@ -101,6 +106,8 @@ export function setupVideo(deps: VideoDeps): {
       }
     },
     openExternal: deps.openExternal,
+    captureNote: deps.captureNote,
+    openInDock: deps.openInDock,
   })
 
   /** 放好之后补标题；用户已经写了就不动 */
@@ -148,7 +155,7 @@ export function setupVideo(deps: VideoDeps): {
     draw: (b, into) =>
       drawVideoBody(b, into, {
         canPlay: bridge?.videoInfo !== undefined,
-        play: (id, url) => stage.play(id, url),
+        play: (id) => void stage.open(id),
         openExternal: deps.openExternal,
         setUrl: (blockId, url) => void insert({ blockId, url }),
         coverOf: (id, url) => {

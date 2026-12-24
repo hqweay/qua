@@ -1,10 +1,10 @@
 /**
- * **视频播放层**：视频块在行里只留一个空位，真正的播放器住在这一层，贴着空位画。
+ * **视频播放层**：视频块在行里只留一个封面空位，真正的播放器住在这一层，贴着空位画。
  *
  * 为什么不放进行里：播放容器只要在 DOM 里挪一次就会整个重新加载，而打一个字就会重画那一行。
  * 放在固定的一层还顺带得到另外两件事：滚走了自动缩成角落的小窗，放大只是换个尺寸，播放都不断。
  *
- * 同一时刻只放一个：每个播放器是一个独立进程，开着几个很快就把内存吃光。
+ * 同一时刻只放一个：每个在线播放器是一个独立进程，开着几个很快就把内存吃光。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import {
@@ -17,20 +17,14 @@ import {
   type VideoLink,
 } from '../../core/infra/video-link.ts'
 import { createIcon, type IconName } from '../../view/icons.ts'
+import { videoSourceKeyOf, type VideoSource } from '../../view/video-source.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { MEDIA, mountSitePlayer, readSubtitles, setDanmaku, type SubtitleResult } from './video-guest.ts'
-
-/** `<webview>` 里用到的那几件（渲染层没有 Electron 的类型） */
-export interface VideoGuest extends HTMLElement {
-  src: string
-  reload(): void
-  insertCSS(css: string): Promise<string>
-  capturePage(): Promise<{ toPNG(): Uint8Array }>
-  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
-}
+import { AssetEngine, OnlineEngine, type VideoEngine } from './video-engine.ts'
 
 export interface VideoStageDeps {
-  source: (id: string) => string
+  /** 此刻这一块可播的来源：本机资产字节或网页视频地址；没有 ⇒ null */
+  source: (id: string) => VideoSource | null
   copy: (value: string) => void
   writeImage: (blob: Blob) => void
   editDescription: (id: string) => void
@@ -47,6 +41,10 @@ export interface VideoStageDeps {
   /** 总结并写进这一块下面 */
   summarize: (blockId: string, transcript: string) => Promise<void>
   openExternal: (url: string) => void
+  /** 本机视频的当前时刻记成子块（`_cite.locator.video{at}`） */
+  captureNote: (blockId: string, at: number) => void
+  /** 在右槽打开这一块的笔记列 */
+  openInDock: (blockId: string) => void
 }
 
 const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -56,17 +54,21 @@ type Mode = 'inline' | 'mini' | 'max'
 export class VideoStage {
   private readonly deps: VideoStageDeps
   private root: HTMLElement | null = null
-  private guest: VideoGuest | null = null
+  private engine: VideoEngine | null = null
+  private source: VideoSource | null = null
+  private sourceKey = ''
   private blockId = ''
-  private url = ''
   private link: VideoLink | null = null
   private mode: Mode = 'inline'
   private frame = 0
+  private token = 0
   private bar: HTMLElement | null = null
   private panel: HTMLElement | null = null
+  private statusEl: HTMLElement | null = null
   private subs: SubtitleResult | null = null
   private login = false
   private busy = false
+  private pendingAt: number | undefined
 
   constructor(deps: VideoStageDeps) {
     this.deps = deps
@@ -76,48 +78,96 @@ export class VideoStage {
     return this.root !== null && this.blockId === blockId
   }
 
-  syncSource(): void {
-    if (!this.guest) return
-    const url = this.deps.source(this.blockId)
-    if (url === this.url) return
-    if (parseVideoLink(url)) this.play(this.blockId, url)
-    else this.close()
+  /** 正在播放的块 id；没有 ⇒ 空串（Esc 与 close 判据） */
+  openBlockId(): string {
+    return this.root === null ? '' : this.blockId
   }
 
-  play(blockId: string, url: string): void {
-    const link = parseVideoLink(url)
-    if (link === null) return
-    if (this.playing(blockId) && this.url === url) return
+  private get online(): OnlineEngine | null {
+    return this.engine?.kind === 'online' ? this.engine : null
+  }
+
+  private get local(): AssetEngine | null {
+    return this.engine?.kind === 'asset' ? this.engine : null
+  }
+
+  /** 块或来源变了：同一个来源不动；换了来源重挂；没了/不可播就收掉 */
+  syncSource(): void {
+    if (this.root === null || this.source === null) return
+    const next = this.deps.source(this.blockId)
+    if (next === null) {
+      this.close()
+      return
+    }
+    if (videoSourceKeyOf(next) === this.sourceKey) return
+    if (next.kind === 'online' && parseVideoLink(next.url) === null) {
+      this.close()
+      return
+    }
+    this.open(this.blockId)
+  }
+
+  open(blockId: string, at?: number): boolean {
+    const source = this.deps.source(blockId)
+    if (source === null) {
+      if (this.blockId === blockId) this.close()
+      return false
+    }
+    const key = videoSourceKeyOf(source)
+    if (this.root !== null && this.blockId === blockId && this.sourceKey === key) {
+      if (at !== undefined) void this.engine?.seek(at)
+      return true
+    }
+    const link = source.kind === 'online' ? parseVideoLink(source.url) : null
+    if (source.kind === 'online' && link === null) {
+      if (this.blockId === blockId) this.close()
+      return false
+    }
     this.close()
+    const token = ++this.token
     this.blockId = blockId
-    this.url = url
-    this.link = link
+    this.source = source
+    this.sourceKey = key
     this.mode = 'inline'
+    this.pendingAt = source.kind === 'online' ? at : undefined
     const root = document.createElement('div')
     root.className = 'video-stage'
-    root.dataset.site = link.site
+    root.dataset.source = source.kind
     const screen = document.createElement('div')
     screen.className = 'video-stage-screen'
-    const guest = document.createElement('webview') as unknown as VideoGuest
-    guest.className = 'video-stage-guest'
-    guest.style.opacity = '0'
-    guest.addEventListener('did-fail-load', event => {
-      const failure = event as Event & { isMainFrame: boolean; errorCode: number }
-      if (failure.isMainFrame && failure.errorCode !== -3 && this.guest === guest) this.deps.failed()
-    })
-    guest.setAttribute('partition', 'persist:qua-video')
-    guest.setAttribute('allowfullscreen', '')
-    guest.setAttribute('src', videoPlayerUrl(link, this.deps.danmaku()))
-    guest.addEventListener('dom-ready', () => void this.inspect(guest))
-    guest.addEventListener('blur', () => {
-      if (this.guest === guest) void this.syncRate()
-    })
-    screen.append(guest)
     this.bar = document.createElement('div')
     this.bar.className = 'video-stage-bar'
     this.panel = document.createElement('div')
     this.panel.className = 'video-stage-panel'
     this.panel.hidden = true
+    let engine: VideoEngine
+    if (source.kind === 'online') {
+      const onlineLink = link!
+      const online = new OnlineEngine(onlineLink, this.deps.danmaku, () => {
+        if (this.token === token) this.deps.failed()
+      })
+      this.link = onlineLink
+      root.dataset.site = onlineLink.site
+      online.guest.addEventListener('dom-ready', () => {
+        if (this.token === token && this.engine === online) void this.inspect(online, onlineLink)
+      })
+      online.guest.addEventListener('blur', () => {
+        if (this.token === token && this.engine === online) void this.syncRate()
+      })
+      screen.append(online.element)
+      engine = online
+    } else {
+      this.link = null
+      const statusEl = document.createElement('div')
+      statusEl.className = 'video-stage-status'
+      statusEl.textContent = t('ui.player.loading')
+      this.statusEl = statusEl
+      const local = new AssetEngine(source.url, (text) => {
+        if (this.token === token) this.setStatus(text)
+      })
+      screen.append(local.element, statusEl)
+      engine = local
+    }
     root.append(this.bar, screen, this.panel)
     root.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.mode === 'max') {
@@ -126,44 +176,70 @@ export class VideoStage {
       }
     })
     this.root = root
-    this.guest = guest
+    this.engine = engine
     document.body.append(root)
+    engine.start(at)
     this.paintBar()
     this.follow()
+    return true
   }
 
-  close(): void {
+  close(): boolean {
+    const had = this.root !== null
+    this.token++
     cancelAnimationFrame(this.frame)
+    this.frame = 0
+    this.engine?.dispose()
     this.root?.remove()
     this.root = null
-    this.guest = null
+    this.engine = null
+    this.source = null
+    this.sourceKey = ''
+    this.link = null
+    this.blockId = ''
     this.bar = null
     this.panel = null
+    this.statusEl = null
     this.subs = null
     this.login = false
-    this.link = null
     this.busy = false
-    this.blockId = ''
+    this.pendingAt = undefined
+    return had
+  }
+
+  private setStatus(text: string | null): void {
+    const el = this.statusEl
+    if (!el) return
+    if (text === null) {
+      el.hidden = true
+      return
+    }
+    el.hidden = false
+    el.textContent = text
   }
 
   /** 播放器就绪后问一次：有没有字幕、登录没有。没字幕就什么入口都不摆 */
-  private async inspect(guest: VideoGuest): Promise<void> {
-    const link = this.link
-    if (link === null || this.guest !== guest) return
+  private async inspect(online: OnlineEngine, link: VideoLink): Promise<void> {
+    if (this.engine !== online) return
     try {
-      await mountSitePlayer(guest, this.deps.danmaku())
+      await mountSitePlayer(online.guest, this.deps.danmaku())
     } catch {
-      if (this.guest === guest) this.deps.failed()
+      if (this.engine === online) this.deps.failed()
       return
     }
-    if (this.guest !== guest) return
+    if (this.engine !== online) return
     const login = await this.deps.loggedIn(link.site).catch(() => false)
-    if (this.guest !== guest) return
+    if (this.engine !== online) return
     this.login = login
     this.paintBar()
+    if (this.pendingAt !== undefined) {
+      const at = this.pendingAt
+      this.pendingAt = undefined
+      void online.seek(at)
+    }
     void this.syncRate()
-    const subs = await readSubtitles(guest, link)
-    if (this.guest !== guest) return
+    const subs = await readSubtitles(online.guest, link)
+    if (this.engine !== online) return
     this.subs = subs
     this.paintBar()
     this.paintPanel()
@@ -199,7 +275,7 @@ export class VideoStage {
     root.style.width = CSS.px(rect.width).toString()
     root.style.height = CSS.px(rect.height).toString()
     const cut = (n: number): string => CSS.px(Math.max(0, n)).toString()
-    root.style.clipPath = `inset(${cut(clip.top - rect.top)} ${cut(rect.right - clip.right)} ${cut(rect.bottom - clip.bottom)} ${cut(clip.left - rect.left)})`
+    root.style.clipPath = `inset(${cut(clip.top - rect.top)} ${cut(rect.right - clip.right)} ${cut(clip.bottom - rect.bottom)} ${cut(clip.left - rect.left)})`
   }
 
   private dock(root: HTMLElement, mode: 'mini' | 'max'): void {
@@ -209,11 +285,12 @@ export class VideoStage {
   }
 
   private editUrl(bar: HTMLElement): void {
+    const current = this.source?.kind === 'online' ? this.source.url : ''
     const form = document.createElement('form')
     const input = document.createElement('input')
     input.className = 'ui-field'
     input.setAttribute('aria-label', t('ui.video.editUrl'))
-    input.value = this.url
+    input.value = current
     const finish = (): void => {
       form.remove()
       this.paintBar()
@@ -234,7 +311,7 @@ export class VideoStage {
     form.addEventListener('submit', e => {
       e.preventDefault()
       const url = input.value.trim()
-      if (url && url !== this.url) this.deps.setUrl(this.blockId, url)
+      if (url && url !== current) this.deps.setUrl(this.blockId, url)
       if (this.bar === bar) finish()
     })
     bar.replaceChildren(form)
@@ -243,24 +320,25 @@ export class VideoStage {
   }
 
   private async copyTime(link: VideoLink): Promise<void> {
-    const guest = this.guest
-    const time = await guest?.executeJavaScript(`${MEDIA}?.currentTime`).catch(() => null)
-    if (!guest || guest !== this.guest) return
-    if (typeof time !== 'number' || !Number.isFinite(time)) return this.deps.failed()
+    const online = this.online
+    if (!online) return
+    const time = await online.currentTime()
+    if (this.engine !== online) return
+    if (time === null) return this.deps.failed()
     this.deps.copy(videoPageUrl({ ...link, start: Math.floor(time) }))
   }
 
   private async capture(): Promise<void> {
-    const guest = this.guest
-    if (!guest) return
+    const online = this.online
+    if (!online) return
     try {
-      const image = await guest.capturePage()
-      if (guest !== this.guest) return
+      const image = await online.guest.capturePage()
+      if (this.engine !== online) return
       const bytes = new Uint8Array(image.toPNG())
       if (!bytes.length) return this.deps.failed()
       this.deps.writeImage(new Blob([bytes], { type: 'image/png' }))
     } catch {
-      if (guest === this.guest) this.deps.failed()
+      if (this.engine === online) this.deps.failed()
     }
   }
 
@@ -279,74 +357,87 @@ export class VideoStage {
   }
 
   private async syncRate(rate?: number): Promise<void> {
-    const guest = this.guest
+    const online = this.online
     const select = this.bar?.querySelector('select')
-    if (!guest || !select) return
+    if (!online || !select) return
     const change = rate !== undefined && RATES.includes(rate)
     const code = change ? 'v.playbackRate=' + String(rate) + ';' : ''
     try {
-      const actual = await guest.executeJavaScript(
+      const actual = await online.guest.executeJavaScript(
         `(()=>{const v=${MEDIA};if(!v)return null;${code}return v.playbackRate})()`, true,
       )
-      if (!select.isConnected || guest !== this.guest) return
+      if (!select.isConnected || this.engine !== online) return
       if (typeof actual === 'number' && Number.isFinite(actual)) {
         if (!Array.from(select.options).some(o => o.value === String(actual))) select.add(new Option(actual + '×', String(actual)))
         select.value = String(actual)
         if (change && actual !== rate) this.deps.failed()
       } else if (change) this.deps.failed()
     } catch {
-      if (change && guest === this.guest) this.deps.failed()
+      if (change && this.engine === online) this.deps.failed()
     }
   }
 
   private paintBar(): void {
     const bar = this.bar
-    const link = this.link
-    if (!bar || !link || bar.querySelector('form')) return
-    const speed = bar.querySelector('select') ?? this.speedControl()
+    const source = this.source
+    if (!bar || !source || bar.querySelector('form')) return
     const left = document.createElement('span')
     left.className = 'video-stage-tools'
     const right = document.createElement('span')
     right.className = 'video-stage-tools'
 
-    left.append(
-      this.button('account', this.login ? 'ui.video.logout' : this.subs?.needLogin ? 'ui.video.loginForSubs' : 'ui.video.loginHint',
-        this.login ? 'lock' : 'info', () => void this.account(link, !this.login)),
-      this.button('description', 'ui.video.description', 'align-left', () => {
-        this.back()
-        this.deps.editDescription(this.blockId)
-      }),
-      this.button('edit', 'ui.video.editUrl', 'pencil', () => this.editUrl(bar)),
-      this.button('external', 'ui.video.openExternal', 'external-link', () => this.deps.openExternal(this.url)),
-      this.button('copy', 'ui.video.copyUrl', 'copy', () => this.deps.copy(this.url)),
-      this.button('timestamp', 'ui.video.timestamp', 'flag', () => void this.copyTime(link)),
-      this.button('capture', 'ui.video.capture', 'scan', () => void this.capture()),
-      speed,
-    )
-    if (link.site === 'bilibili') {
-      const on = this.deps.danmaku()
+    if (source.kind === 'online' && this.link !== null) {
+      const link = this.link
+      const speed = bar.querySelector('select') ?? this.speedControl()
       left.append(
-        this.button('danmaku', on ? 'ui.video.danmakuOff' : 'ui.video.danmakuOn', 'message-square', () => {
-          this.deps.setDanmaku(!on)
-          if (this.guest) void setDanmaku(this.guest, !on)
-          this.paintBar()
-        }, on),
+        this.button('account', this.login ? 'ui.video.logout' : this.subs?.needLogin ? 'ui.video.loginForSubs' : 'ui.video.loginHint',
+          this.login ? 'lock' : 'info', () => void this.account(link, !this.login)),
+        this.button('description', 'ui.video.description', 'align-left', () => {
+          this.back()
+          this.deps.editDescription(this.blockId)
+        }),
+        this.button('edit', 'ui.video.editUrl', 'pencil', () => this.editUrl(bar)),
+        this.button('external', 'ui.video.openExternal', 'external-link', () => this.deps.openExternal(source.url)),
+        this.button('copy', 'ui.video.copyUrl', 'copy', () => this.deps.copy(source.url)),
+        this.button('timestamp', 'ui.video.timestamp', 'flag', () => void this.copyTime(link)),
+        this.button('capture', 'ui.video.capture', 'scan', () => void this.capture()),
+        speed,
       )
-    }
-    const lines = this.subs?.lines ?? []
-    if (lines.length > 0) {
-      left.append(
-        this.button('subs', 'ui.video.subtitles', 'list', () => {
-          this.panel!.hidden = !this.panel!.hidden
-          this.paintBar()
-        }, this.panel?.hidden === false),
-      )
-      if (this.deps.canSummarize()) {
-        const go = this.button('summary', this.busy ? 'ui.video.summarizing' : 'ui.video.summarize', 'sparkles', () => void this.summarize(lines))
-        go.disabled = this.busy
-        left.append(go)
+      if (link.site === 'bilibili') {
+        const on = this.deps.danmaku()
+        left.append(
+          this.button('danmaku', on ? 'ui.video.danmakuOff' : 'ui.video.danmakuOn', 'message-square', () => {
+            this.deps.setDanmaku(!on)
+            if (this.online) void setDanmaku(this.online.guest, !on)
+            this.paintBar()
+          }, on),
+        )
       }
+      const lines = this.subs?.lines ?? []
+      if (lines.length > 0) {
+        left.append(
+          this.button('subs', 'ui.video.subtitles', 'list', () => {
+            this.panel!.hidden = !this.panel!.hidden
+            this.paintBar()
+          }, this.panel?.hidden === false),
+        )
+        if (this.deps.canSummarize()) {
+          const go = this.button('summary', this.busy ? 'ui.video.summarizing' : 'ui.video.summarize', 'sparkles', () => void this.summarize(lines))
+          go.disabled = this.busy
+          left.append(go)
+        }
+      }
+    } else if (source.kind === 'asset') {
+      left.append(
+        this.button('description', 'ui.video.description', 'align-left', () => {
+          this.back()
+          this.deps.editDescription(this.blockId)
+        }),
+        this.button('note', 'ui.player.captureNote', 'notebook-pen', () => void this.captureNote(), false, 'ui.player.captureNoteTip'),
+        this.button('dock', 'ui.player.dockTip', 'panel-right-open', () => this.deps.openInDock(this.blockId)),
+      )
     }
+
     if (this.mode === 'inline') right.append(this.button('mini', 'ui.video.mini', 'minimize-2', () => this.setMode('mini')))
     else right.append(this.button('back', 'ui.video.back', 'arrow-left', () => this.back()))
     if (this.mode !== 'max') right.append(this.button('max', 'ui.video.max', 'maximize-2', () => this.setMode('max')))
@@ -364,21 +455,31 @@ export class VideoStage {
     slotsOf(this.blockId)[0]?.scrollIntoView({ block: 'center' })
   }
 
+  private async captureNote(): Promise<void> {
+    const local = this.local
+    if (!local) return
+    local.pause()
+    const at = await local.currentTime()
+    if (this.engine !== local || at === null) return
+    this.deps.captureNote(this.blockId, Math.floor(at))
+  }
+
   private async account(link: VideoLink, on: boolean): Promise<void> {
-    const guest = this.guest
+    const online = this.online
+    if (!online) return
     const login = on ? await this.deps.login(link.site) : await this.deps.logout(link.site).then(() => false)
-    if (this.guest !== guest || guest === null || login === this.login) return
+    if (this.engine !== online || login === this.login) return
     this.login = login
     // 换了身份要重新载入，清晰度和字幕才会变
     this.subs = null
     this.paintPanel()
-    const at = await guest.executeJavaScript(`${MEDIA}?.currentTime`).catch(() => null)
-    if (this.guest !== guest) return
-    const start = typeof at === 'number' && Number.isFinite(at) ? Math.floor(at) : link.start
+    const at = await online.currentTime()
+    if (this.engine !== online) return
+    const start = at !== null ? Math.floor(at) : link.start
     const url = videoPlayerUrl({ ...link, start }, this.deps.danmaku())
-    guest.style.opacity = '0'
-    if (guest.src === url) guest.reload()
-    else guest.src = url
+    online.guest.style.opacity = '0'
+    if (online.guest.src === url) online.guest.reload()
+    else online.guest.src = url
     this.paintBar()
   }
 
@@ -399,7 +500,7 @@ export class VideoStage {
         text.textContent = l.text
         row.append(at, text)
         row.addEventListener('click', () => {
-          void this.guest?.executeJavaScript(`{const v=${MEDIA};if(v)v.currentTime=${l.at}}`, true)
+          if (this.online) void this.online.seek(l.at)
         })
         return row
       }),
@@ -407,25 +508,25 @@ export class VideoStage {
   }
 
   private async summarize(lines: readonly SubtitleLine[]): Promise<void> {
-    const guest = this.guest
+    const online = this.online
     this.busy = true
     this.paintBar()
     try {
       await this.deps.summarize(this.blockId, subtitleText(lines))
     } finally {
-      if (this.guest === guest) {
+      if (this.engine === online) {
         this.busy = false
         this.paintBar()
       }
     }
   }
 
-  private button(id: string, label: MsgId, icon: IconName, run: () => void, on = false): HTMLButtonElement {
+  private button(id: string, label: MsgId, icon: IconName, run: () => void, on = false, tip: MsgId = label): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'video-stage-btn'
     b.dataset.video = id
-    b.dataset.tip = t(label)
+    b.dataset.tip = t(tip)
     b.setAttribute('aria-label', t(label))
     if (on) b.dataset.on = '1'
     b.append(createIcon(icon, 'sm'))

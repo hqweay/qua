@@ -327,7 +327,7 @@ export const COMMANDS: CommandDecl[] = [
   // 阅读面：书 tab 的第二个面（不是第四种 tab）。打开按块 id，回大纲也算一条命令（Esc 绑它）
   { name: 'core.reader/open', title: t('cmd.reader.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['read', 'book', 'pdf', 'epub'] },
   { name: 'core.reader/close', title: t('cmd.reader.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['read', 'outline', 'book'] },
-  // 播放面：视频块 tab 的第二个面；打开按块 id，回大纲也算命令（Esc 绑它）
+  // 视频播放层：原地贴住封面卡（不换中心面）；关闭命令供 Esc 与按钮共用
   { name: 'core.player/open', title: t('cmd.player.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' }, at: { type: 'number' } }, keywords: ['play', 'video', 'media'], actsOn: 'block' },
   { name: 'core.player/close', title: t('cmd.player.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['play', 'outline', 'video'], hidden: true },
   { name: 'core.reader/dock-book', title: t('cmd.reader.dockBook'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'side', 'right', 'notes', 'book'] },

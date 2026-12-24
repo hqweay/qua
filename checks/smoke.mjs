@@ -54961,7 +54961,7 @@ await check('T496 引用原子之后敲 `@`／`#` 仍实时弹候选（贴原子
   return '@ 与 # 都在引用原子之后实时弹出'
 })
 
-await check('T497 书卡点击进入阅读面（开阅读面时播放面那条「不在前」不许把面清掉）', async () => {
+await check('T497 书卡点击进入阅读面（开阅读面时不许被别的面清掉）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
   const target = await page.evaluate(() => window.__qua.pages().find((p) => (p.title ?? '').includes('写作示范')) ?? window.__qua.pages()[1])
@@ -54986,42 +54986,167 @@ await check('T497 书卡点击进入阅读面（开阅读面时播放面那条�
   return '阅读面在场、编辑器让位；点书不再只剩 tab'
 })
 
-await check('T498 播放面抬头：记一笔在前、右槽开笔记列在最右一格，与阅读面同一条右缘', async () => {
+await check('T498 统一视频卡与原地播放层：两种来源同一张卡，播放不换中心 tab 面', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
-  const target = await page.evaluate(() => window.__qua.pages().find((p) => (p.title ?? '').includes('写作示范')) ?? window.__qua.pages()[1])
-  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), target.id)
-  await page.waitForTimeout(400)
-  const bookId = await page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._type === 'core/asset' && (b.text || '').includes('卡片盒'))?.id)
-  assert(typeof bookId === 'string' && bookId !== '', '前置失败：写作示范页里没有书块')
-
-  await page.evaluate((id) => window.__qua.invoke('core.reader/open', { blockId: id }), bookId)
-  await page.waitForFunction(() => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader', undefined, { timeout: 8000 })
-  const readerGap = await page.evaluate(() => {
-    const bar = document.querySelector('.reader-face .reader-bar')
-    const tools = [...bar.querySelectorAll('.reader-tool')]
-    const dock = tools[tools.length - 1]
-    return { gap: Math.round(bar.getBoundingClientRect().right - dock.getBoundingClientRect().right), tip: dock.getAttribute('aria-label') }
+  await openFirstPage(page)
+  await page.waitForTimeout(300)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots[0]
+    const now = Date.now()
+    const vid = crypto.randomUUID().replace(/-/g, '')
+    const asset = crypto.randomUUID().replace(/-/g, '')
+    ed.write((tx) => {
+      tx.insert(
+        {
+          id: vid,
+          content: [{ t: 'text', v: '在线视频样本' }],
+          children: [],
+          created: now,
+          modified: now,
+          props: { _type: 'core/video', _video: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+        },
+        root.id,
+        0,
+      )
+      tx.insert(
+        {
+          id: asset,
+          content: [{ t: 'text', v: '本地视频样本' }],
+          children: [],
+          created: now,
+          modified: now,
+          props: {
+            _type: 'core/asset',
+            _ref: { root: 'smoke-root', path: 'clip.mp4', mime: 'video/mp4', size: 1024, mtime: 1 },
+          },
+        },
+        root.id,
+        1,
+      )
+    })
+    ed.renderAll()
+    return { vid, asset }
   })
+  await page.waitForFunction(
+    (ids) => Boolean(document.querySelector(`[data-video-slot="${ids.vid}"]`) && document.querySelector(`[data-video-slot="${ids.asset}"]`)),
+    ids,
+    { timeout: 5000 },
+  )
+  const cards = await page.evaluate((ids) => {
+    const read = (id) => {
+      const slot = document.querySelector(`[data-video-slot="${id}"]`)
+      const card = slot?.closest('.video-card')
+      return {
+        card: Boolean(card),
+        open: card?.classList.contains('video-card-open') ?? false,
+        badge: card?.querySelector('.video-card-badge')?.textContent ?? '',
+        action: card?.querySelector('.video-card-act')?.textContent ?? '',
+        badges: card ? card.querySelectorAll('.asset-source-badge').length : 0,
+      }
+    }
+    return { vid: read(ids.vid), asset: read(ids.asset) }
+  }, ids)
+  assert(cards.vid.card && cards.vid.badge === 'YouTube' && cards.vid.action !== '', `在线视频应走统一视频卡：${JSON.stringify(cards.vid)}`)
+  assert(cards.asset.card && cards.asset.badge === 'VIDEO' && cards.asset.badges >= 1, `本地视频应走同一张视频卡并带外部状态徽标：${JSON.stringify(cards.asset)}`)
 
-  await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), bookId)
-  await page.waitForFunction(() => document.querySelector('#center-surface')?.getAttribute('data-face') === 'player', undefined, { timeout: 8000 })
-  const player = await page.evaluate(() => {
-    const bar = document.querySelector('.player-face .reader-bar')
-    const dock = bar.lastElementChild
-    const capture = bar.querySelector('.player-note')
+  await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), ids.vid)
+  await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="online"]')), undefined, { timeout: 5000 })
+  const open = await page.evaluate(() => ({
+    face: document.querySelector('#center-surface')?.getAttribute('data-face'),
+    mode: document.querySelector('.video-stage')?.getAttribute('data-mode'),
+    controls: [...document.querySelectorAll('.video-stage .video-stage-btn')].map((b) => b.getAttribute('data-video')),
+  }))
+  assert(open.face !== 'player', `播放不应再切中心播放面：${JSON.stringify(open)}`)
+  assert(open.controls.includes('close') && open.controls.includes('delete'), `统一层应有共同的关闭/删除控制：${JSON.stringify(open)}`)
+  assert(!open.controls.includes('note') && !open.controls.includes('dock'), `在线视频不该挂本地资产的时间锚/右槽工具：${JSON.stringify(open)}`)
+  await page.evaluate(() => window.__qua.invoke('core.player/close'))
+  await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
+  await ctx.close()
+  return '两种来源共用一张封面卡；在线视频进入固定播放层并原地贴位，关层回原屏'
+})
+
+
+await check('T498L 本地视频资产也进原地播放层：点卡播放、记一笔与右槽入口在统一工具栏', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
+  const hash = 'a5'.repeat(32)
+  await page.evaluate(async (hash) => {
+    const db = await new Promise((resolve, reject) => {
+      const r = indexedDB.open('qua.assets', 3)
+      r.onupgradeneeded = () => {
+        const d = r.result
+        for (const name of ['meta', 'bytes']) if (d.objectStoreNames.contains(name)) d.deleteObjectStore(name)
+        d.createObjectStore('meta', { keyPath: 'hash' })
+        d.createObjectStore('bytes')
+      }
+      r.onsuccess = () => resolve(r.result)
+      r.onerror = () => reject(r.error)
+    })
+    const bytes = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 24])
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(['meta', 'bytes'], 'readwrite')
+      tx.objectStore('meta').put({ hash, mime: 'video/mp4', size: bytes.byteLength, createdAt: Date.now() })
+      tx.objectStore('bytes').put(bytes.buffer, hash)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  }, hash)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
+  await openFirstPage(page)
+  await page.waitForTimeout(300)
+  const vid = await page.evaluate((hash) => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots[0]
+    const now = Date.now()
+    const id = crypto.randomUUID().replace(/-/g, '')
+    ed.write((tx) => {
+      tx.insert(
+        { id, content: [{ t: 'text', v: '本地视频原地播放' }], children: [], created: now, modified: now, props: { _type: 'core/asset', _asset: hash } },
+        root.id,
+        0,
+      )
+    })
+    ed.renderAll()
+    return id
+  }, hash)
+  await page.waitForFunction(
+    (id) => document.querySelector(`[data-video-slot="${id}"]`)?.closest('.video-card')?.classList.contains('video-card-open'),
+    vid,
+    { timeout: 5000 },
+  )
+  await page.locator(`[data-video-slot="${vid}"]`).click()
+  await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="asset"]')), undefined, { timeout: 5000 })
+  const open = await page.evaluate(() => {
+    const stage = document.querySelector('.video-stage[data-source="asset"]')
     return {
-      dockCls: dock.className,
-      dockLabel: dock.getAttribute('aria-label'),
-      captureBeforeDock: capture !== null && capture.nextElementSibling === dock,
-      gap: Math.round(bar.getBoundingClientRect().right - dock.getBoundingClientRect().right),
+      face: document.querySelector('#center-surface')?.getAttribute('data-face'),
+      video: Boolean(stage?.querySelector('video.video-stage-video')),
+      webview: Boolean(stage?.querySelector('webview')),
+      controls: [...stage.querySelectorAll('.video-stage-btn')].map((b) => b.getAttribute('data-video')),
     }
   })
-  assert(player.dockCls === 'reader-tool' && player.captureBeforeDock, `记一笔应在开槽之前、开槽是工具格：${JSON.stringify(player)}`)
-  assert(player.dockLabel === '在右槽打开笔记列', `开槽键要说明打开的是笔记列：${JSON.stringify(player)}`)
-  assert(player.gap === readerGap.gap, `播放面的开槽键应与阅读面同一条右缘：${JSON.stringify({ player: player.gap, reader: readerGap.gap })}`)
+  const noteAt = open.controls.indexOf('note')
+  const dockAt = open.controls.indexOf('dock')
+  assert(open.face !== 'player', `本地视频播放不再换中心播放面：${JSON.stringify(open)}`)
+  assert(open.video && !open.webview, `本地视频应用原生 video，不开 webview：${JSON.stringify(open)}`)
+  assert(noteAt >= 0 && dockAt > noteAt, `记一笔与右槽入口应在同一工具栏且记一笔在前：${JSON.stringify(open.controls)}`)
+  await page.evaluate(() => window.__qua.invoke('core.player/close'))
+  await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
+
+  const other = await page.evaluate(() => window.__qua.pages()[1]?.id ?? '')
+  if (other !== '') {
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), other)
+    await page.waitForTimeout(300)
+    await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), vid)
+    await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="asset"]')), undefined, { timeout: 5000 })
+    await page.evaluate(() => window.__qua.invoke('core.player/close'))
+    await page.waitForFunction(() => !document.querySelector('.video-stage'), undefined, { timeout: 3000 })
+  }
   await ctx.close()
-  return `记一笔在左；开槽键最右，距右缘 ${player.gap}px（与阅读面一致）`
+  return '本地资产视频点卡即原地开层（原生 video），记一笔/右槽入口在统一工具栏；行不在屏上时先导航再开层；关闭即销毁'
 })
 
 /**

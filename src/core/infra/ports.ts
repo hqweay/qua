@@ -1225,11 +1225,11 @@ export interface App {
    */
   openReader(blockId: string, locator?: CiteLocator): boolean
   /**
-   * **打开视频的播放面**（块 tab 的第二个面）：播放器住稳定的面里，不在行里。
+   * **打开视频的原地播放层**：行里只留封面卡，播放器住固定层；行不在屏上会先导航过去。
    * `at` 是秒数（引用/时刻回跳）；没有就不跳。
    */
   openPlayer(blockId: string, at?: number): boolean
-  /** 回大纲面；当前不在播放面 ⇒ `false`（Esc 与抬头返回键共用） */
+  /** 关闭视频播放层；没有开着 ⇒ `false`（Esc 与关闭入口共用） */
   closePlayer(): boolean
   /**
    * **从摘录回到原文**：读这条摘录的 `_cite`，打开书的阅读面并跳到那一段。

@@ -248,7 +248,7 @@ export const BINDINGS: Binding[] = [
    * 第一次 Esc 先把宽度还给用户，第二次才离开这本书。
    */
   { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive && !readerRegion', layer: 'core' },
-  { command: 'core.player/close', kind: 'keymap', key: 'escape', when: 'playerFace && !axisActive', layer: 'core' },
+  { command: 'core.player/close', kind: 'keymap', key: 'escape', when: 'videoStage && !axisActive', layer: 'core' },
   // 框选是阅读面内的临时状态（比「退面」更内层）：Esc 先退它，再退档位/退面
   { command: 'core.reader/cancel-region', kind: 'keymap', key: 'escape', when: 'readerFace && readerRegion', layer: 'core' },
   // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）

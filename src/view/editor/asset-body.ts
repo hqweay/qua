@@ -44,6 +44,7 @@ import {
 import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
 import { ensureSourceProbe, sourceProbeAvailable } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
+import { createVideoCard } from '../video-card.ts'
 
 export interface AssetBodyHooks {
   /**
@@ -65,7 +66,7 @@ export interface AssetBodyHooks {
   onOpenBook?: (blockId: string) => void
   /** 这本书的阅读进度（0..1）；没有读过／不是书 ⇒ `null`（不画进度条） */
   bookProgress?: (blockId: string) => number | null
-  /** 点视频卡进播放面。不接 ⇒ 卡不可点（静态投影没有可换的面）。 */
+  /** 点视频卡进原地播放层。不接 ⇒ 卡不可点（静态投影没有可换的面）。 */
   onOpenVideo?: (blockId: string) => void
   /** 离线/无权限：显式再探一次（用户的「连接/重试」动作）。 */
   onRetry?: (blockId: string) => void
@@ -481,8 +482,8 @@ function bookCard(
 }
 
 /**
- * **视频卡**：封面 ＋ 播放键。不内联 `<video>`——播放器住稳定的「面」里，
- * 行只做索引；否则长文档虚拟化/重画会把播放实例一起换掉。
+ * **视频卡**：与在线视频共用一张封面卡；点开后的播放器统一在固定层，
+ * 行里不内联 `<video>`（重画一行不会换掉播放实例）。
  */
 function videoCard(
   block: Block,
@@ -491,79 +492,27 @@ function videoCard(
   hooks: AssetBodyHooks,
   externalOnly = false,
 ): HTMLElement {
-  const card = document.createElement('span')
-  card.className = 'asset-video'
-  card.dataset.assetAlign = assetAlignOf(block)
-  card.contentEditable = 'false'
-
-  const frame = document.createElement('span')
-  frame.className = 'asset-video-frame'
-  frame.appendChild(createIcon('film'))
-  const coverImg = document.createElement('img')
-  coverImg.className = 'asset-cover-img'
-  coverImg.alt = ''
-  coverImg.draggable = false
-  coverImg.loading = 'lazy'
-  const coverSrc = coverSrcOf(source, view, externalOnly)
-  if (coverSrc !== null) {
-    coverImg.src = coverSrc
-    coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
-  }
-  frame.appendChild(coverImg)
-  const play = document.createElement('span')
-  play.className = 'asset-video-play'
-  play.appendChild(createIcon('play', 'sm'))
   const usable = assetViewUsable(view)
-  if (usable) frame.appendChild(play)
-
-  const head = document.createElement('span')
-  head.className = 'asset-video-head'
-  const badge = document.createElement('span')
-  badge.className = 'asset-book-badge'
-  badge.textContent = 'VIDEO'
-  head.appendChild(badge)
-  if (view.size !== undefined) {
-    const size = document.createElement('span')
-    size.className = 'asset-book-size ui-ellipsis ui-ellipsis-grow'
-    size.textContent = formatBytesOf(view.size)
-    head.appendChild(size)
-  }
-  if (source.kind === 'external') head.appendChild(externalBadge())
-  if (externalOnly) head.appendChild(stateBadge(t('ui.asset.stateDesktopOnly'), 'desktop'))
+  const badges: HTMLElement[] = []
+  if (source.kind === 'external') badges.push(externalBadge())
+  if (externalOnly) badges.push(stateBadge(t('ui.asset.stateDesktopOnly'), 'desktop'))
   const state = stateBadgeOf(view)
-  if (state) head.appendChild(state)
-  if (usable) {
-    const act = document.createElement('span')
-    act.className = 'asset-book-act'
-    act.setAttribute('aria-hidden', 'true')
-    act.textContent = t('ui.asset.videoOpen')
-    head.appendChild(act)
-  }
-
-  card.append(frame, head)
+  if (state) badges.push(state)
+  const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
+  const label = fileName ? `${t('ui.asset.videoOpen')} · ${fileName}` : t('ui.asset.videoOpen')
+  const card = createVideoCard({
+    blockId: block.id,
+    cover: coverSrcOf(source, view, externalOnly),
+    badge: 'VIDEO',
+    detail: view.size !== undefined ? formatBytesOf(view.size) : undefined,
+    badges,
+    play: usable,
+    action: usable ? t('ui.asset.videoOpen') : undefined,
+    label,
+    ...(usable && hooks.onOpenVideo ? { activate: () => hooks.onOpenVideo!(block.id) } : {}),
+  })
   const recover = recoveryActions(block, source, view, hooks)
   if (recover) card.append(recover)
-  if (hooks.onOpenVideo && usable) {
-    const open = (): void => hooks.onOpenVideo!(block.id)
-    card.classList.add('asset-video-open')
-    card.setAttribute('role', 'button')
-    card.tabIndex = 0
-    const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
-    const label = fileName ? `${t('ui.asset.videoOpen')} · ${fileName}` : t('ui.asset.videoOpen')
-    card.title = label
-    card.setAttribute('aria-label', label)
-    card.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      open()
-    })
-    card.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return
-      e.preventDefault()
-      e.stopPropagation()
-      open()
-    })
-  }
   return card
 }
 

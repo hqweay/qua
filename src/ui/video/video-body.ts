@@ -5,12 +5,12 @@
 import { t } from '../../core/infra/msg.ts'
 import { videoUrlOf, type Block } from '../../core/model/model.ts'
 import { parseVideoLink } from '../../core/infra/video-link.ts'
-import { createIcon } from '../../view/icons.ts'
+import { createVideoCard } from '../../view/video-card.ts'
 
 export interface VideoBodyDeps {
   /** 这台机器能不能就地播（网页版没有播放容器 ⇒ 点了去浏览器） */
   canPlay: boolean
-  play: (blockId: string, url: string) => void
+  play: (blockId: string) => void
   openExternal: (url: string) => void
   setUrl: (blockId: string, url: string) => void
   /** 封面地址；还没问到 ⇒ 空串，问到了会重画这一行 */
@@ -24,37 +24,22 @@ export function drawVideoBody(b: Block, into: HTMLElement, deps: VideoBodyDeps):
     into.replaceChildren(urlInput(b.id, url, deps))
     return
   }
-  const slot = document.createElement('button')
-  slot.type = 'button'
-  slot.className = 'video-slot'
-  slot.dataset.videoSlot = b.id
-  slot.setAttribute('aria-label', t(deps.canPlay ? 'ui.video.play' : 'ui.video.openExternal'))
-  const cover = deps.coverOf(b.id, url)
-  if (cover !== '') {
-    const img = document.createElement('img')
-    img.className = 'video-slot-cover'
-    img.alt = ''
-    img.draggable = false
-    // B 站的图床会拒绝带来源的请求
-    img.referrerPolicy = 'no-referrer'
-    img.src = cover
-    img.addEventListener('error', () => img.remove(), { once: true })
-    slot.append(img)
-  }
-  const play = document.createElement('span')
-  play.className = 'video-slot-play'
-  play.append(createIcon('play'))
-  const site = document.createElement('span')
-  site.className = 'video-slot-site'
-  site.textContent = t(link.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube')
-  slot.append(play, site)
-  slot.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (deps.canPlay) deps.play(b.id, url)
-    else deps.openExternal(url)
-  })
-  into.replaceChildren(slot)
+  const action = t(deps.canPlay ? 'ui.video.play' : 'ui.video.openExternal')
+  into.replaceChildren(
+    createVideoCard({
+      blockId: b.id,
+      cover: deps.coverOf(b.id, url) || null,
+      noReferrer: true,
+      badge: t(link.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube'),
+      play: true,
+      action,
+      label: action,
+      activate: () => {
+        if (deps.canPlay) deps.play(b.id)
+        else deps.openExternal(url)
+      },
+    }),
+  )
 }
 
 function urlInput(blockId: string, url: string, deps: VideoBodyDeps): HTMLElement {

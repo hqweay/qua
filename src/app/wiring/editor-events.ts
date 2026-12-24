@@ -1264,7 +1264,7 @@ function viewEvents(
         /** 书卡：点它进这本书的阅读面（书不是另一台编辑器，不进实例缓存） */
         onOpenBook: (id) => getApp().openReader(id),
         bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
-        /** 视频卡：点它进播放面（播放器住面里，行里没有活视频实例） */
+        /** 视频卡：点它进原地播放层（播放器住固定层，行里没有活视频实例） */
         onOpenVideo: (id) => getApp().openPlayer(id),
         /** 外部来源不可用时的三个恢复动作（选文件/弹目录归装配层） */
         onRetry: (id) => getApp().retryExternalBlock(id),

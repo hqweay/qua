@@ -257,7 +257,7 @@ import { composeExportSurface, type ExportSurfaceDeps } from './ui/export/surfac
 import { ExportImageTooLarge, rasterizeExportSurface } from './ui/export/raster.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, isVideoMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
 import type { LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource, FtsState } from './core/storage/fts-port.ts'
@@ -1744,6 +1744,9 @@ let fillFeed: () => void = () => {}
 let registry: Registry
 /** 截图/自检时静音 toast（产品行为不变，只是不弹提示） */
 let quiet = false
+/** 视频播放层晚于键位与页签装配：两处经 getter 走同一台实例 */
+let openVideoStage: ((blockId: string, at?: number) => boolean) | null = null
+let videoStageOpen: () => boolean = () => false
 
 const isMac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform)
 /** 短 id：uuidv7 前 12 位是时间戳（同一毫秒创建的块会撞），所以要短就取**尾部随机段** */
@@ -1774,7 +1777,7 @@ const { keyHints, uiCtx } = setupKeys({
   canGoForward: () => canGoForward(),
   axisActive: () => axis.mode() !== 'normal',
   readerFace: () => surface.showingReader() !== null,
-  playerFace: () => surface.showingPlayer() !== null,
+  videoStage: () => videoStageOpen(),
   readerRegion: () => surface.readerRegionPicking(),
 })
 
@@ -4555,7 +4558,7 @@ function annotateExcerpt(bookId: string, text: string, locator: CiteLocator): bo
 }
 
 /**
- * **记一笔**：把播放面的当前时刻记成视频块的子块（位置即归属）。
+ * **记一笔**：把本机视频播放层的当前时刻记成视频块的子块（位置即归属）。
  *
  * 复用摘录那条插入通路（children 末尾、一笔撤销、整屏重排），不另立第二套落点判据；
  * 右槽开视频卡是为了让用户当场写——中栏继续播/停，笔记列在旁边。
@@ -4607,23 +4610,6 @@ const surface = setupSurface({
   settingsDeps: settingsFaceDeps,
   readerDeps: readerFaceDeps,
   mountAssistant: host => assistantHolder.current?.mountTab(host) ?? (() => {}),
-  playerDeps: () => ({
-    title: (id) => {
-      const b = kb.get(id)
-      return b ? blockLabel(b, (mid) => kb.get(mid)) : ''
-    },
-    video: (id) => {
-      const b = kb.get(id)
-      if (!b) return null
-      const source = assetSourceOf(b)
-      const view = source ? sourceViewOf(source) : null
-      if (!view || !assetViewUsable(view) || !isVideoMime(view.mime)) return null
-      return { url: view.url, mime: view.mime }
-    },
-    onCaptureNote: (id, at) => captureVideoNote(id, at),
-    onOpenInDock: (id) => app.openInDock(id, 'right'),
-    onExit: () => void closePlayer(),
-  }),
   confirm: (o) => layers.confirm(o),
   newTabDeps,
   calendarDeps: () => ({
@@ -5508,7 +5494,7 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
   split: () => splitView?.port ?? null,
   kb,
   loadDocThen: ensureDocsLoaded,
@@ -5574,10 +5560,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     outlineFilter?.render()
   },
   /**
-   * 阅读面与播放面是**两个来源、一个落点**：换面时 pages 会把两条通道各发一遍
-   * （打开阅读面时同时说「播放面不在前」）。若把「不在前」无条件翻成 `show(null)`，
-   * 就会把刚挂上的那一面立刻收掉——点书只剩 tab、正文还留在编辑器。
-   * ⇒ 提面永远直接切；**清面只让「自己正当前面」的那条通道做**。
+   * 阅读面与视频层是两个落点：换面时 pages 只发阅读面那条通道；
+   * 视频层由 `onPlayer` 在导航装载完成后单独开，不进中心表面。
    */
   onReader: (ref) => {
     if (ref) surface.show({ kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) })
@@ -5586,8 +5570,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     outlineFilter?.render()
   },
   onPlayer: (ref) => {
-    if (ref) surface.show({ kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) })
-    else if (surface.showingPlayer() !== null) surface.show(null)
+    openVideoStage?.(ref.blockId, ref.at)
     syncCenterHeadVisibility()
     outlineFilter?.render()
   },
@@ -6128,10 +6111,20 @@ const video = setupVideo({
     return id
   },
   openExternal: (url) => void app.openExternal(url),
+  captureNote: (id, at) => captureVideoNote(id, at),
+  openInDock: (id) => app.openInDock(id, 'right'),
   toast: (text, kind) => app.toast(text, kind),
 })
 
+openVideoStage = (blockId, at) => video.stage.open(blockId, at)
+videoStageOpen = () => video.stage.openBlockId() !== ''
 blocks.subscribe(() => video.stage.syncSource())
+
+/** 视频：行在屏上就原地开层；不在才导航到那一块，装载后由 `onPlayer` 接回播放层 */
+function playVideo(id: string, at?: number): boolean {
+  if (document.querySelector(`[data-video-slot="${id}"]`) !== null) return video.stage.open(id, at)
+  return openPlayer(id, at)
+}
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
   drawVideo: (block, into) => video.draw(block, into),
@@ -7762,8 +7755,8 @@ const app: App = {
     return app.openReader(cite.block, cite.locator)
   },
   closeReader: () => closeReader(),
-  openPlayer: (id, at) => openPlayer(id, at),
-  closePlayer: () => closePlayer(),
+  openPlayer: (id, at) => playVideo(id, at),
+  closePlayer: () => video.stage.close(),
   cancelReaderRegion: () => surface.cancelReaderRegion(),
   nextTab: () => nextTab(),
   prevTab: () => prevTab(),
@@ -8782,7 +8775,7 @@ const {
       },
       onOpenBook: (id) => openReader(id),
       bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
-      onOpenVideo: (id) => openPlayer(id),
+      onOpenVideo: (id) => app.openPlayer(id),
       onRetry: (id) => app.retryExternalBlock(id),
       onRelink: (id) => void app.relinkExternalBlock(id),
       onReimport: (id) => void app.reimportExternalBlock(id),

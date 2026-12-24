@@ -64,7 +64,7 @@ const GLOBAL_PROBE_CTX = {
   popoverOpen: false,
   axisActive: false,
   readerFace: false,
-  playerFace: false,
+  videoStage: false,
   readerRegion: false,
   canGoBack: true,
   canGoForward: true,

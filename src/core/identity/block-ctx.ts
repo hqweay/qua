@@ -10,7 +10,7 @@
  */
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf } from '../model/model.ts'
-import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, loneVideoLinkOf, typeDeclOf } from '../model/types.ts'
+import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, isVideoBlock, loneVideoLinkOf, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
@@ -103,15 +103,16 @@ export function blockMenuCtxOf(
         const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
         return mime === undefined ? true : isImageMime(mime)
       })(),
-    /** 视频块：菜单只给它「播放」这类有读者的动作；外部引用按 `_ref.mime` 认。 */
+    /** 视频块：菜单只给它「播放」这类有读者的动作；外部引用按 `_ref.mime` 认，在线视频按类型认。 */
     blockIsVideo:
-      blockTypeOf(b) === ASSET_TYPE &&
-      (() => {
-        const source = assetSourceOf(b)
-        if (!source) return false
-        const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
-        return mime !== undefined && isVideoMime(mime)
-      })(),
+      isVideoBlock(b) ||
+      (blockTypeOf(b) === ASSET_TYPE &&
+        (() => {
+          const source = assetSourceOf(b)
+          if (!source) return false
+          const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
+          return mime !== undefined && isVideoMime(mime)
+        })()),
     /**
      * **资产来源轴**：这块的字节在库里（owned）还是库外文件（external）。
      * 互转菜单只在对应一侧在场——菜单行本身就是当前状态的声明，不必另画一枚状态徽标。

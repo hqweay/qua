@@ -28,8 +28,8 @@ export interface KeysDeps {
   axisActive: () => boolean
   /** 块 tab 的阅读面在前吗（Esc 归「回大纲」）；晚于本节装配 ⇒ getter */
   readerFace: () => boolean
-  /** 块 tab 的播放面在前吗（Esc 归「回大纲」）；晚于本节装配 ⇒ getter */
-  playerFace: () => boolean
+  /** 视频播放层开着吗（Esc 归关层）；晚于本节装配 ⇒ getter */
+  videoStage: () => boolean
   /** 阅读面正在框选吗（Esc 先退框选，再退档位/退面）；晚于本节装配 ⇒ getter */
   readerRegion: () => boolean
 }
@@ -95,7 +95,7 @@ export function setupKeys(deps: KeysDeps) {
       // 档位轴在宽屏/全屏上（Esc 退一档绑定的 when；常规档为假 ⇒ Esc 归关浮层那条）
       axisActive: deps.axisActive(),
       readerFace: deps.readerFace(),
-      playerFace: deps.playerFace(),
+      videoStage: deps.videoStage(),
       readerRegion: deps.readerRegion(),
       isMac: deps.isMac(),
     }
