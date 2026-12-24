@@ -1,5 +1,5 @@
 /**
- * **快捷录入**：全局快捷键呼出的置顶小窗，渲染的是当前库今日日志下的真实块。
+ * **快捷录入**：全局快捷键呼出的置顶小窗，渲染的是当前库真实块（落点与打开方式可配）。
  *
  * 小窗不是单独的一套输入面：它加载主页面（`?capture=1`）并挂到同一个库宿主上，
  * 块由渲染层经既有事务写入；壳只负责窗口、呼出键与置顶。关窗前让渲染层收尾
@@ -24,8 +24,8 @@ export interface QuickNoteDeps {
   load: (w: BrowserWindow, pinned: boolean) => void
 }
 
-const WIDTH = 420
-const HEIGHT = 320
+const WIDTH = 520
+const HEIGHT = 400
 const CLOSE_WAIT_MS = 1500
 
 export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void } {
@@ -73,9 +73,10 @@ export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void 
         height: HEIGHT,
         x: area.x + area.width - WIDTH - 24,
         y: area.y + area.height - HEIGHT - 24,
-        minWidth: 280,
-        minHeight: 200,
+        minWidth: 380,
+        minHeight: 280,
         frame: false,
+        transparent: true,
         skipTaskbar: true,
         maximizable: false,
         fullscreenable: false,

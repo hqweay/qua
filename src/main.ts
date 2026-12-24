@@ -68,7 +68,7 @@ import {
   Registry,
   type App,
 } from './core/commands/index.ts'
-import { Layers, MENU_WIDTHS } from './ui/overlay/layers.ts'
+import { Layers, MENU_WIDTHS, type Row } from './ui/overlay/layers.ts'
 import { DockWindows } from './ui/dock/dock-windows.ts'
 import { LibraryCard } from './ui/cards/library-card.ts'
 import { SearchCard } from './ui/cards/search-card.ts'
@@ -9474,6 +9474,7 @@ if (!IS_CAPTURE && LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) 
 }
 function startQuickCapture(pinned: boolean): Promise<void> {
   return (async () => {
+    const TARGET_JOURNAL = 'journal'
     const root = document.createElement('div')
     root.id = 'capture'
     const wear = (theme: unknown): void => {
@@ -9489,14 +9490,43 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       }
     }
     LIBRARY_BRIDGE?.onQuickNoteTheme?.(wear)
+    const paper = document.createElement('div')
+    paper.className = 'capture-paper'
     const head = document.createElement('header')
     head.className = 'capture-head'
-    const title = document.createElement('span')
-    title.className = 'capture-title'
-    title.textContent = t('note.title')
-    const target = document.createElement('span')
-    target.className = 'capture-target ui-ellipsis'
-    target.textContent = t('note.toJournal')
+    const targetBtn = document.createElement('button')
+    targetBtn.type = 'button'
+    targetBtn.className = 'capture-target-btn'
+    targetBtn.setAttribute('aria-haspopup', 'menu')
+    const targetIco = document.createElement('span')
+    targetIco.className = 'capture-target-ico'
+    targetIco.append(createIcon('circle-check'))
+    const targetPrefix = document.createElement('span')
+    targetPrefix.className = 'capture-target-prefix'
+    targetPrefix.textContent = t('note.appendTo')
+    const targetValue = document.createElement('span')
+    targetValue.className = 'capture-target-value ui-ellipsis'
+    const targetCaret = document.createElement('span')
+    targetCaret.className = 'capture-target-caret'
+    targetCaret.append(createIcon('chevron-down'))
+    targetBtn.append(targetIco, targetPrefix, targetValue, targetCaret)
+    const actions = document.createElement('div')
+    actions.className = 'capture-actions'
+    const modeGroup = document.createElement('div')
+    modeGroup.className = 'capture-mode'
+    modeGroup.setAttribute('role', 'group')
+    modeGroup.setAttribute('aria-label', t('note.modeLabel'))
+    const modeNew = document.createElement('button')
+    modeNew.type = 'button'
+    modeNew.className = 'capture-mode-btn'
+    modeNew.textContent = t('note.modeNew')
+    modeNew.title = t('note.modeNewTip')
+    const modeAppend = document.createElement('button')
+    modeAppend.type = 'button'
+    modeAppend.className = 'capture-mode-btn'
+    modeAppend.textContent = t('note.modeAppend')
+    modeAppend.title = t('note.modeAppendTip')
+    modeGroup.append(modeNew, modeAppend)
     const pin = document.createElement('button')
     pin.type = 'button'
     pin.className = 'topbar-btn capture-pin'
@@ -9510,36 +9540,268 @@ function startQuickCapture(pinned: boolean): Promise<void> {
     close.append(createIcon('x'))
     close.title = t('note.close')
     close.setAttribute('aria-label', t('note.close'))
-    head.append(title, target, pin, close)
+    actions.append(modeGroup, pin, close)
+    head.append(targetBtn, actions)
     const body = document.createElement('div')
     body.className = 'capture-body'
+    const errorEl = document.createElement('div')
+    errorEl.className = 'capture-error'
+    errorEl.hidden = true
+    body.append(errorEl)
     const host = document.createElement('div')
     host.className = 'capture-editor'
-    root.append(head, body)
+    paper.append(head, body)
+    root.append(paper)
     document.body.append(root)
     document.title = t('note.title')
 
     let closing = false
+    let bindSeq = 0
+    let pickerSeq = 0
     let captureId = ''
     let island: EditableBlock | null = null
-    const closeCapture = async (): Promise<void> => {
-      if (closing) return
-      closing = true
-      island?.flush()
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-      const b = captureId === '' ? undefined : blocks.find(captureId)
-      if (b && plainText(b.content).trim() === '' && !hasLiveChildren(b)) {
-        run((tx) => tx.remove(captureId))
-      }
-      await flushSave()
-      LIBRARY_BRIDGE?.quickNoteClose?.()
+    let currentTarget = prefs().quickNoteTarget || TARGET_JOURNAL
+    let currentMode: 'new' | 'append' = prefs().quickNoteMode
+    const createdThisSession = new Set<string>()
+
+    const setError = (message: string): void => {
+      errorEl.textContent = message
+      errorEl.hidden = message === ''
+      host.hidden = message !== ''
     }
+    const isOwnedEmpty = (id: string): boolean => {
+      const b = blocks.find(id)
+      return b !== undefined && !isDeleted(b) && plainText(b.content).trim() === '' && !hasLiveChildren(b)
+    }
+    const rememberLast = (target: string, id: string): void => {
+      if (prefs().quickNoteLast[target] === id) return
+      prefs().quickNoteLast = { ...prefs().quickNoteLast, [target]: id }
+      scheduleDeviceSave()
+    }
+    const removeOwnedEmpty = (id: string, target: string): void => {
+      run((tx) => tx.remove(id))
+      createdThisSession.delete(id)
+      if (prefs().quickNoteLast[target] === id) {
+        const next = { ...prefs().quickNoteLast }
+        delete next[target]
+        prefs().quickNoteLast = next
+        scheduleDeviceSave()
+      }
+    }
+    const paintHeader = (): void => {
+      const b = currentTarget === TARGET_JOURNAL ? undefined : blocks.find(currentTarget)
+      const label = currentTarget === TARGET_JOURNAL
+        ? t('note.targetJournal')
+        : b && !isDeleted(b)
+          ? blockLabel(b, kbGet)
+          : t('note.targetJournal')
+      targetValue.textContent = label
+      targetBtn.title = `${t('note.appendTo')}${label}`
+      modeNew.setAttribute('aria-pressed', String(currentMode === 'new'))
+      modeAppend.setAttribute('aria-pressed', String(currentMode === 'append'))
+    }
+    const resolveTargetBlock = async (target: string): Promise<Block | null> => {
+      const id = target === TARGET_JOURNAL ? todayId : target
+      await ensureDocComplete([id])
+      const b = blocks.find(id) ?? kb.get(id)
+      return b && !isDeleted(b) ? b : null
+    }
+    const pickBlock = async (): Promise<{ block: Block; caretEnd: boolean } | null> => {
+      let targetBlock = await resolveTargetBlock(currentTarget)
+      if (!targetBlock && currentTarget !== TARGET_JOURNAL) {
+        currentTarget = TARGET_JOURNAL
+        prefs().quickNoteTarget = TARGET_JOURNAL
+        scheduleDeviceSave()
+        paintHeader()
+        app.toast(t('note.targetMissing'), 'warn')
+        targetBlock = await resolveTargetBlock(currentTarget)
+      }
+      if (!targetBlock) {
+        setError(t('note.failed'))
+        return null
+      }
+      paintHeader()
+      if (currentMode === 'append') {
+        const lastId = prefs().quickNoteLast[currentTarget]
+        const last = lastId ? blocks.find(lastId) : undefined
+        if (last && !isDeleted(last) && targetBlock.children.some((c) => c.id === lastId && !isDeleted(c))) {
+          return { block: last, caretEnd: true }
+        }
+      }
+      const parent = blocks.find(targetBlock.id) ?? targetBlock
+      const made = run((tx) => {
+        const b = mkBlock('')
+        tx.insert(b, parent.id, parent.children.length)
+        return b
+      })
+      createdThisSession.add(made.id)
+      return { block: blocks.find(made.id) ?? made, caretEnd: false }
+    }
+    const loadIntoCaret = (block: Block, caretEnd: boolean): void => {
+      const ed2 = island?.ed
+      if (!ed2) return
+      const live = blocks.find(block.id) ?? block
+      ed2.loadPage({ roots: [live], folded: ed2.doc.folded })
+      const off = caretEnd ? plainText(live.content).length : 0
+      requestAnimationFrame(() => {
+        if (captureId !== block.id) return
+        const ce = island?.ed
+        if (!ce) return
+        ce.focusSelf()
+        ce.focusAt(block.id, off)
+      })
+    }
+    const switchTo = async (nextTarget: string, nextMode: 'new' | 'append'): Promise<void> => {
+      if (nextTarget === currentTarget && nextMode === currentMode) return
+      const prevTarget = currentTarget
+      island?.flush()
+      if (captureId !== '') {
+        const empty = isOwnedEmpty(captureId)
+        if (empty && createdThisSession.has(captureId)) removeOwnedEmpty(captureId, prevTarget)
+        else if (!empty) rememberLast(prevTarget, captureId)
+      }
+      captureId = ''
+      currentTarget = nextTarget
+      currentMode = nextMode
+      prefs().quickNoteTarget = nextTarget
+      prefs().quickNoteMode = nextMode
+      if (nextTarget !== TARGET_JOURNAL) {
+        const recent = [nextTarget, ...prefs().quickNoteRecent.filter((x) => x !== nextTarget)].slice(0, 6)
+        if (recent.join('\u0000') !== prefs().quickNoteRecent.join('\u0000')) prefs().quickNoteRecent = recent
+      }
+      scheduleDeviceSave()
+      paintHeader()
+      const seq = ++bindSeq
+      const next = await pickBlock()
+      if (seq !== bindSeq) return
+      if (!next) return
+      captureId = next.block.id
+      setError('')
+      loadIntoCaret(next.block, next.caretEnd)
+    }
+    const openBlockPicker = (): void => {
+      const gen = ++pickerSeq
+      let querySeq = 0
+      const pageRows = (): Row[] => {
+        const pages = kb.pages().slice().sort((a, b) => blockLabel(a, kbGet).localeCompare(blockLabel(b, kbGet)))
+        return pages.slice(0, 300).map((b) => ({
+          id: `qnote-pick:${b.id}`,
+          label: blockLabel(b, kbGet),
+          icon: 'lucide:file-text',
+          selected: currentTarget === b.id,
+        }))
+      }
+      const runQuery = async (q: string, qSeq: number): Promise<void> => {
+        if (gen !== pickerSeq) return
+        const text = q.trim()
+        if (text === '') {
+          if (qSeq === querySeq) layers.setRows(pageRows(), q)
+          return
+        }
+        if (!search) return
+        let rows: Row[] = []
+        try {
+          const res = await search.query(text, 30)
+          if (gen !== pickerSeq || qSeq !== querySeq) return
+          const seen = new Set<string>()
+          for (const hit of res.hits) {
+            if (seen.has(hit.blockId)) continue
+            const b = blocks.find(hit.blockId) ?? kb.get(hit.blockId)
+            if (!b || isDeleted(b)) continue
+            seen.add(hit.blockId)
+            rows.push({
+              id: `qnote-pick:${b.id}`,
+              label: blockLabel(b, kbGet),
+              icon: 'lucide:file-text',
+              selected: currentTarget === b.id,
+            })
+          }
+        } catch (err) {
+          console.warn('[quick-note] target search failed:', err)
+        }
+        if (gen !== pickerSeq || qSeq !== querySeq) return
+        layers.setRows(rows, q)
+      }
+      layers.openMenu({
+        rows: pageRows(),
+        anchor: targetBtn.getBoundingClientRect(),
+        trigger: targetBtn,
+        title: t('note.targetPickTitle'),
+        searchable: true,
+        focusSearch: true,
+        emptyText: t('note.targetPickEmpty'),
+        width: MENU_WIDTHS.standard,
+        onQuery: (q) => {
+          const qSeq = ++querySeq
+          void runQuery(q, qSeq)
+        },
+        onPick: (row) => {
+          const id = row.id.startsWith('qnote-pick:') ? row.id.slice('qnote-pick:'.length) : ''
+          if (id !== '') void switchTo(id, currentMode)
+        },
+      })
+    }
+    const openTargetMenu = async (): Promise<void> => {
+      pickerSeq++
+      const recent = prefs().quickNoteRecent.filter((id) => id !== TARGET_JOURNAL && id !== '')
+      const ids = [...new Set([...(currentTarget !== TARGET_JOURNAL ? [currentTarget] : []), ...recent])]
+      const missing = ids.filter((id) => !blocks.isLoaded(id))
+      if (missing.length > 0) await loadBlocksById(missing)
+      const rows = [
+        { id: 'qnote-target:journal', label: t('note.targetJournal'), icon: 'lucide:calendar-days', selected: currentTarget === TARGET_JOURNAL },
+        ...ids.flatMap((id) => {
+          const b = blocks.find(id)
+          if (!b || isDeleted(b)) return []
+          return [{ id: `qnote-target:block:${id}`, label: blockLabel(b, kbGet), icon: 'lucide:file-text', selected: currentTarget === id }]
+        }),
+        { id: 'qnote-target:pick', label: t('note.targetPick'), icon: 'lucide:search' },
+      ]
+      layers.openMenu({
+        rows,
+        anchor: targetBtn.getBoundingClientRect(),
+        trigger: targetBtn,
+        width: MENU_WIDTHS.standard,
+        onPick: (row) => {
+          if (row.id === 'qnote-target:journal') {
+            void switchTo(TARGET_JOURNAL, currentMode)
+            return
+          }
+          if (row.id === 'qnote-target:pick') {
+            openBlockPicker()
+            return
+          }
+          if (row.id.startsWith('qnote-target:block:')) {
+            void switchTo(row.id.slice('qnote-target:block:'.length), currentMode)
+          }
+        },
+      })
+    }
+    targetBtn.addEventListener('click', () => void openTargetMenu())
+    modeNew.addEventListener('click', () => void switchTo(currentTarget, 'new'))
+    modeAppend.addEventListener('click', () => void switchTo(currentTarget, 'append'))
     pin.addEventListener('click', () => {
       pinned = !pinned
       pin.setAttribute('aria-pressed', String(pinned))
       LIBRARY_BRIDGE?.quickNotePin?.(pinned)
       host.querySelector<HTMLElement>('[contenteditable="true"]')?.focus()
     })
+    const closeCapture = async (): Promise<void> => {
+      if (closing) return
+      closing = true
+      island?.flush()
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      if (captureId !== '') {
+        const b = blocks.find(captureId)
+        if (b) {
+          const empty = isOwnedEmpty(captureId)
+          if (empty && createdThisSession.has(captureId)) removeOwnedEmpty(captureId, currentTarget)
+          else if (!empty) rememberLast(currentTarget, captureId)
+        }
+      }
+      await flushSave()
+      await flushDeviceSave()
+      LIBRARY_BRIDGE?.quickNoteClose?.()
+    }
     close.addEventListener('click', () => void closeCapture())
     LIBRARY_BRIDGE?.onQuickNoteCloseRequest?.(() => void closeCapture())
     window.addEventListener('keydown', (e) => {
@@ -9550,22 +9812,11 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       void closeCapture()
     }, true)
 
-    await new Promise<void>((resolve) => ensureDocsLoaded([todayId], resolve))
-    const journal = blocks.find(todayId) ?? kb.get(todayId)
-    if (!journal || isDeleted(journal)) {
-      const err = document.createElement('div')
-      err.className = 'capture-error'
-      err.textContent = t('note.failed')
-      host.append(err)
-      return
-    }
-    const block = run((tx) => {
-      const b = mkBlock('')
-      tx.insert(b, todayId, journal.children.length)
-      return b
-    })
-    captureId = block.id
-    const live = blocks.find(captureId) ?? block
+    paintHeader()
+    const initial = await pickBlock()
+    if (!initial) return
+    captureId = initial.block.id
+    const live = blocks.find(captureId) ?? initial.block
     island = new EditableBlock({
       host,
       store: blocks,
@@ -9588,16 +9839,18 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       },
       onChange: () => {
         scheduleSave()
+        if (captureId !== '' && !isOwnedEmpty(captureId)) rememberLast(currentTarget, captureId)
       },
       area: root,
     })
     body.append(host)
     island.ensureEditor()
+    const initialCaret = initial.caretEnd ? plainText(live.content).length : 0
     requestAnimationFrame(() => {
       const ce = island?.ed
       if (!ce) return
       ce.focusSelf()
-      ce.focusAt(captureId, 0)
+      ce.focusAt(captureId, initialCaret)
     })
   })()
 }

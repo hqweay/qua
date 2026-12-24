@@ -35,6 +35,10 @@ export const STATE_FIELD_KIND = {
   aiRecipes: 'records',
   conflicts: 'records',
   libraryTheme: 'map',
+  quickNoteTarget: 'scalar',
+  quickNoteMode: 'scalar',
+  quickNoteRecent: 'string-list',
+  quickNoteLast: 'map',
 } as const satisfies Record<keyof LibraryState, StateFieldKind>
 
 export type StateField = keyof LibraryState

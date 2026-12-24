@@ -136,8 +136,17 @@ try {
     check(!noteFile.includes('便签探针'), '不再把正文写进本机草稿文件')
     await page.evaluate(() => window.__qua.invoke('core.view/set-theme-preset', { variant: 'light', themeId: 'paper-light' }))
     await settle(300)
-    const bg = (w) => w.evaluate(() => getComputedStyle(document.body).backgroundColor)
-    check((await bg(note)) === (await bg(page)), `快捷录入小窗跟着应用的主题：${await bg(note)} / ${await bg(page)}`)
+    const raised = (w) => w.evaluate(() => {
+      const el = document.createElement('div')
+      el.style.background = 'var(--ui-surface-raised)'
+      document.body.append(el)
+      const color = getComputedStyle(el).backgroundColor
+      el.remove()
+      return color
+    })
+    check((await raised(note)) === (await raised(page)), `快捷录入小窗跟着应用的主题：${await raised(note)} / ${await raised(page)}`)
+    const paperBg = await note.evaluate(() => getComputedStyle(document.querySelector('#capture .capture-paper')).backgroundColor)
+    check(paperBg !== 'rgba(0, 0, 0, 0)' && paperBg !== 'transparent', `快捷录入纸张不透明：${paperBg}`)
     await note.locator('.capture-close').click()
     await settle(500)
   }
