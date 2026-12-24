@@ -453,6 +453,12 @@ export function setupPages(deps: PagesDeps) {
   const emitTabs = (): void => {
     deps.onTabsChanged?.(listTabs())
   }
+  /** 排列换了，抬头的宽度也跟着换：正文与抬头是兄弟，写在 body 上两边都认得到 */
+  function layMain(mode: SecLayout): void {
+    document.body.dataset.mainLayout = mode
+    deps.getMainEd().setLayout(mode)
+  }
+
   function syncNav(): void {
     const tab = currentTab()
     // 表面 tab 是终点面：没有自己的历史可接（前进/后退按钮与键位都归零）
@@ -603,7 +609,7 @@ export function setupPages(deps: PagesDeps) {
     activeTabId = tab.id
     syncNav()
     // 排列归页签但不经 loadTab（目标内容由 loadRoots 装）：在装载前先落 editor 的 data-layout
-    deps.getMainEd().setLayout(tab.layout)
+    layMain(tab.layout)
     return tab
   }
 
@@ -651,7 +657,7 @@ export function setupPages(deps: PagesDeps) {
       }
     }
     mainEd.loadPage(tab.doc, undefined, undefined, tab.shells)
-    mainEd.setLayout(tab.layout)
+    layMain(tab.layout)
     tab.doc = mainEd.doc
     const { renderMounts, renderDrawer } = deps.getPanels()
     // 挂载区也是这一屏的高度：先把它挂回去，再恢复滚动位（否则恢复时面板高度还没算进来）
@@ -1691,7 +1697,7 @@ export function setupPages(deps: PagesDeps) {
     // 日记流装载的视图配置：偏好只读（写入走 core.journal/feed-layout），编辑器由装配层持有
     feedLayoutPref: () => deps.prefs().feedLayout,
     applyLayout: (mode) => {
-      deps.getMainEd().setLayout(mode)
+      layMain(mode)
       // 排列换了＝折叠摘要的口径也换了：只重算那一行，不重建 tab/body、不抢焦点
       deps.getPanels().refreshMountSummaries()
     },

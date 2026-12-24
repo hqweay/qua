@@ -153,8 +153,7 @@
     calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1))
   );
 }
-#dock-center:has(#editor[data-layout='row']),
-#dock-center:has(#editor[data-layout='grid']) {
+body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   --center-doc-w: calc(100% - var(--ui-doc-pad) * 2);
   --center-head-w: calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1));
 }

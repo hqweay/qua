@@ -1163,6 +1163,9 @@ button.queryview-chip:hover {
   min-width: 0;
   min-height: 4.5rem;
   overflow: hidden;
+  /* 看板与画廊把结果全挂上：屏外的卡不算样式也不排版，几百张卡时别处动一下才不会跟着卡 */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 6rem;
 }
 .vcard {
   transition: border-color var(--ui-dur-1) var(--ui-ease-out), box-shadow var(--ui-dur-1) var(--ui-ease-out);

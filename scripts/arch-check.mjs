@@ -3137,6 +3137,72 @@ function commandDecls() {
   })
 }
 
+/* [61] 大范围 `:has()`：挂在外层容器上，插一行就让整页的行重算样式 */
+{
+  const hits = []
+  let seen = 0
+  const WIDE = /(^|[^\w-])(html|body|:root|#dock-center|#center-surface|#scroll|#editor|\.sec|\.dock-window-editor)(?![\w-])/
+  for (const f of cssFiles) {
+    const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    for (let at = src.indexOf(':has('); at !== -1; at = src.indexOf(':has(', at + 1)) {
+      seen++
+      // 它挂在哪一节上：往回走到括号外的组合符
+      let from = at
+      for (let depth = 0; from > 0; from--) {
+        const c = src[from - 1]
+        if (c === ')' || c === ']') depth++
+        else if (c === '(' || c === '[') {
+          if (depth === 0) {
+            // 还在 `:not(`／`:is(` 里面：继续往外认主体
+            continue
+          }
+          depth--
+        } else if (depth === 0 && /[\s>+~,{};]/.test(c)) break
+      }
+      let to = at + 5
+      for (let depth = 1; depth > 0 && to < src.length; to++) depth += src[to] === '(' ? 1 : src[to] === ')' ? -1 : 0
+      const host = src.slice(from, at)
+      const arg = src.slice(at + 5, to - 1)
+      const why = WIDE.test(host) ? '挂在外层容器上' : /^\s*[~+]/.test(arg) ? '往后面的兄弟里找' : ''
+      if (why) hits.push(`${rel(f)}:${src.slice(0, at).split('\n').length} ${src.slice(from, to).trim().slice(0, 80)}：${why}`)
+    }
+  }
+  add({
+    id: 61,
+    title: '不许大范围 `:has()`：外层容器、往后找兄弟都不行，改由代码写一个属性',
+    method: '扫 src/**/*.css 每个 `:has(`：它挂的那一节是 html／body／:root／#dock-center／#center-surface／#scroll／#editor／.sec／.dock-window-editor，或参数以 `~`／`+` 起头 ⇒ 命中',
+    scope: `src/**/*.css（${cssFiles.length} 个文件，${seen} 处 :has）`,
+    whitelist: '无。小部件自己身上的 `:has()`（一张卡、一行设置）照用',
+    hits: seen === 0 ? 1 : hits.length,
+    detail: seen === 0 ? ['一处 :has 都没扫到：扫描坏了，本条在空转'] : hits,
+    note: '反证：shell.css 写回 `body:has(#center-surface[data-face=…])` ⇒ 报该行；还原即绿。行为由 checks/probe-many-blocks.mjs 守（插一行只动几个元素）',
+  })
+}
+
+/* [62] 编辑器的视口只问 `port`：嵌入面的 blankArea 是它自己，高度等于内容高 */
+{
+  const hits = []
+  let uses = 0
+  for (const f of srcFiles) {
+    const name = rel(f)
+    if (!name.startsWith('src/view/editor/')) continue
+    readFileSync(f, 'utf8').split('\n').forEach((l, i) => {
+      if (/\bport\.(height|box|shown)\b/.test(l)) uses++
+      if (/\bblankArea\.(clientHeight|offsetHeight|getBoundingClientRect)\b/.test(l)) hits.push(`${name}:${i + 1} ${l.trim().slice(0, 80)}`)
+    })
+  }
+  add({
+    id: 62,
+    title: '编辑器的视口只问 `ed.port`，不拿 `blankArea` 的高度当视口',
+    method: 'src/view/editor/** 里出现 `blankArea.clientHeight`／`offsetHeight`／`getBoundingClientRect` ⇒ 命中',
+    scope: `src/view/editor/**（port 用了 ${uses} 处）`,
+    whitelist: '`view/scroll-port.ts`（唯一定义处，不在扫描范围里）',
+    hits: uses === 0 ? 1 : hits.length,
+    detail: uses === 0 ? ['没有一处用 port：改名了，本条在空转'] : hits,
+    note: '查询结果、镜像、侧槽窗口的 blankArea 就是内容本身：拿它当视口，几百行一次挂满。反证：render-ops.ts 写回 `viewport: this.ed.blankArea.clientHeight` ⇒ 报该行',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

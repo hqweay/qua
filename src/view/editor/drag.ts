@@ -8,6 +8,7 @@
 import { blockLabel, canonicalEmbedSourceId, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
 import { currentDraggedBlockIds, currentDraggedId, currentDraggedTrashBlockId, isRefDrag, setDragBlockGroup } from '../dnd.ts'
 import { DragGhost, dragGhostModel } from './drag-ghost.ts'
+import { setRowsMoving } from '../row-motion.ts'
 import { DragRoom, type RoomHit } from './drag-room.ts'
 import { besideOf, mirrorsIn, stageOf } from './drag-stage.ts'
 import type { BlockEditor } from './editor.ts'
@@ -51,7 +52,14 @@ function land(ed: BlockEditor, write: () => void): void {
   const from = source?.takeRoom() ?? null
   const there = guest?.room?.take(null) ?? null
   live.guest = null
-  write()
+  // 滑进去的第一帧紧跟着写库：查询、派生栏的重算等行停稳，别挤在这一帧里
+  setRowsMoving(land, true)
+  try {
+    write()
+  } catch (e) {
+    setRowsMoving(land, false)
+    throw e
+  }
   source?.end()
   // 同一块在镜像与原处各画一份：写的那台当场重排，其余的平时要等一会儿才跟上，会看见搬走的行又闪回来
   const stage = stageOf(ed)
@@ -61,6 +69,7 @@ function land(ed: BlockEditor, write: () => void): void {
   const carried = from?.carried ?? (source ? { at: new Map(), ids: new Set(source.lastIds), card: source.landed } : undefined)
   from?.settle()
   there?.settle(carried)
+  setRowsMoving(land, false)
 }
 
 export class Drag {

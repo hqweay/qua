@@ -76,7 +76,7 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
   const removed = before.filter((s) => !now.has(s.key))
   if (added.length === 0 && removed.length === 0 && after.every((s) => Math.abs(was.get(s.key)!.top - s.top) < 0.5)) return
 
-  const view = ed.blankArea.getBoundingClientRect()
+  const view = ed.port.box()
   const animations: Animation[] = []
   const shifts = after.flatMap((s) => (was.has(s.key) ? [was.get(s.key)!.top - s.top] : []))
   const far = shifts.reduce((m, d) => (Math.abs(d) > Math.abs(m) ? d : m), 0)
