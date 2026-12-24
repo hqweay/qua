@@ -9,6 +9,9 @@
 // 文案字典在命令表求值时就要选好语言 ⇒ 定档必须是第一处 import
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
+const PAGE_QUERY = new URLSearchParams(location.search)
+const IS_CAPTURE = PAGE_QUERY.get('capture') === '1'
+if (IS_CAPTURE) document.body.dataset.capture = '1'
 import './styles.css'
 // 数学式渲染器的样式与字体：只在有数学内容时真正用到字体；KaTeX 的 CSS 引用 dist/fonts，
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
@@ -75,14 +78,15 @@ import { createIcon, hasIconName, loadIconCatalog, searchIconNames } from './vie
 import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
+import { panelTheme } from './app/wiring/panel-theme.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
+import { EditableBlock } from './ui/block-ui/editable-block.ts'
 import { editInlineAlias } from './ui/block-ui/config-sections.ts'
 import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
 import { mergeCommands } from './app/commands/merge.ts'
-import { panelTheme } from './app/wiring/panel-theme.ts'
 import { setupDocTree } from './app/wiring/doc-tree.ts'
 import { setupLibraryProto } from './app/wiring/library-proto.ts'
 import { createPluginCatalog, setupPlugins, type PluginsController } from './app/wiring/plugins.ts'
@@ -217,7 +221,7 @@ import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
-import { t, tEvery, type MsgId } from './core/infra/msg.ts'
+import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
 import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
@@ -783,7 +787,7 @@ if (worksetBoot && LIBRARY_BRIDGE && !kernelClient && store) {
   const needFts =
     worksetBoot.catalog.meta.ftsState !== 'ready' ||
     worksetBoot.catalog.meta.ftsTokenizer !== FTS_TOKENIZER_VERSION
-  if (needDerived || needFts) {
+  if (!IS_CAPTURE && (needDerived || needFts)) {
     indexBackfillTimer = window.setTimeout(() => {
       indexBackfillTimer = null
       if (indexRebuildBusy) return
@@ -1031,7 +1035,7 @@ const ocrCommit = createOcrCommit({
   plan: async (ids) => (search ? search.indexer.planOcrTexts(ws, ids) : null),
   cache: ocrTextCache,
 })
-const ocrManager: OcrManager | null = LIBRARY_BRIDGE?.save || kernelClient
+const ocrManager: OcrManager | null = !IS_CAPTURE && (LIBRARY_BRIDGE?.save || kernelClient)
   ? createOcrManager({
       port: createOcrClient(),
       store: ocrStore,
@@ -1147,7 +1151,7 @@ const libraryDependents: LibraryDependents = async (id) => {
  *
  * 失败不拦启动：入库失败只影响那一张图（`missing`），取索引失败才整库 `unavailable`。
  */
-if (!bootState.readOnly) await ensureSeedAssets(assetStore)
+if (!IS_CAPTURE && !bootState.readOnly) await ensureSeedAssets(assetStore)
 await loadAssetIndex()
 
 /**
@@ -1944,7 +1948,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   applyThemeAppearance: (appearance) => {
     themesController?.apply(appearance)
     plugins?.emit('theme')
-    LIBRARY_BRIDGE?.quickNoteTheme?.(panelTheme())
+    if (!IS_CAPTURE) LIBRARY_BRIDGE?.quickNoteTheme?.(panelTheme())
   },
   bootNotice,
   shortId,
@@ -2256,7 +2260,7 @@ function initUpdateUi(): void {
   }
 }
 
-initUpdateUi()
+if (!IS_CAPTURE) initUpdateUi()
 
 /**
  * 老板键同步：把设备偏好里的 canonical 键形交给主进程注册 globalShortcut。
@@ -3270,6 +3274,7 @@ window.addEventListener(
 let applyingRemote = false
 const autoSync = createAutoSync({
   pace: () => {
+    if (IS_CAPTURE) return null
     const kind = syncStatusCache.targetKind
     if (kind === null || !syncStatusCache.targetComplete || !syncStatusCache.unlocked) return null
     return syncStatusCache.target?.auto === false ? null : SYNC_PACE[kind]
@@ -9451,34 +9456,14 @@ LIBRARY_BRIDGE?.onAiDelegation?.((raw) => {
   assistant.delegatedWake(raw)
 })
 
-// 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）
-if (LIBRARY_BRIDGE?.bossKeySet) {
+// 老板键 / 快捷录入呼出键 / 后台常驻都是壳级资源：只有主库窗口登记，快捷录入窗不重复注册
+if (!IS_CAPTURE && LIBRARY_BRIDGE?.bossKeySet) {
   void syncBossKeyToShell(prefs().bossKey).then((ok) => {
     if (!ok) app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(prefs().bossKey, isMac()) }), 'warn')
   })
 }
-
-// 便签小窗：注册呼出键；写好的便签由这个窗口落库（今天的日志，或一张叫「便签」的页）
-if (LIBRARY_BRIDGE?.quickNoteSetKey) void syncQuickNoteKey(prefs().quickNoteKey)
-LIBRARY_BRIDGE?.onQuickNote?.(async ({ text, target }) => {
-  // 一行一块；已经写了列表／标题记号的行照原样解析
-  const markdown = text
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
-    .map((line) => (/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s/.test(line) ? line : line.replace(/^(\s*)/, '$1- ')))
-    .join('\n')
-  // 这一页是库里的内容，名字不能跟着界面语言变：换过语言也接着写进原来那张
-  const names = target === 'page' ? tEvery('note.pageName') : []
-  if (names.length > 0) await kb.prepareAlias(names)
-  const page = names.find((n) => kb.resolveAlias(n)) ?? names[0] ?? ''
-  const parent = target === 'page' ? { alias: page } : { date: todayISO() }
-  const id = parent.date !== undefined ? journalId(parent.date) : kb.resolveAlias(page)?.id
-  if (id !== undefined) await new Promise<void>((done) => ensureDocsLoaded([id], done))
-  return app.apiInsertMarkdown({ parent, markdown }).ok
-})
-
-// 后台常驻：默认关（主进程初始即关闭，不主动建托盘）；只有偏好显式为 true 才同步开启
-if (LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {
+if (!IS_CAPTURE && LIBRARY_BRIDGE?.quickNoteSetKey) void syncQuickNoteKey(prefs().quickNoteKey)
+if (!IS_CAPTURE && LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {
   void syncBackgroundResidentToShell(true).then((ok) => {
     if (!ok) {
       prefs().backgroundResident = false
@@ -9487,5 +9472,139 @@ if (LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {
     }
   })
 }
-const linkedBlock = new URLSearchParams(location.search).get('block')
-if (linkedBlock) openLinkedBlock(linkedBlock)
+function startQuickCapture(pinned: boolean): Promise<void> {
+  return (async () => {
+    const root = document.createElement('div')
+    root.id = 'capture'
+    const wear = (theme: unknown): void => {
+      if (typeof theme !== 'object' || theme === null) return
+      const scheme = 'scheme' in theme && typeof theme.scheme === 'string' ? theme.scheme : null
+      const tokens = 'tokens' in theme && typeof theme.tokens === 'object' && theme.tokens !== null ? theme.tokens : null
+      const style = document.documentElement.style
+      if (scheme !== null) style.colorScheme = scheme
+      if (tokens !== null) {
+        for (const [key, value] of Object.entries(tokens)) {
+          if (key.startsWith('--') && typeof value === 'string') style.setProperty(key, value)
+        }
+      }
+    }
+    LIBRARY_BRIDGE?.onQuickNoteTheme?.(wear)
+    const head = document.createElement('header')
+    head.className = 'capture-head'
+    const title = document.createElement('span')
+    title.className = 'capture-title'
+    title.textContent = t('note.title')
+    const target = document.createElement('span')
+    target.className = 'capture-target ui-ellipsis'
+    target.textContent = t('note.toJournal')
+    const pin = document.createElement('button')
+    pin.type = 'button'
+    pin.className = 'topbar-btn capture-pin'
+    pin.append(createIcon('pin'))
+    pin.title = t('note.pin')
+    pin.setAttribute('aria-label', t('note.pin'))
+    pin.setAttribute('aria-pressed', String(pinned))
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.className = 'topbar-btn capture-close'
+    close.append(createIcon('x'))
+    close.title = t('note.close')
+    close.setAttribute('aria-label', t('note.close'))
+    head.append(title, target, pin, close)
+    const body = document.createElement('div')
+    body.className = 'capture-body'
+    const host = document.createElement('div')
+    host.className = 'capture-editor'
+    root.append(head, body)
+    document.body.append(root)
+    document.title = t('note.title')
+
+    let closing = false
+    let captureId = ''
+    let island: EditableBlock | null = null
+    const closeCapture = async (): Promise<void> => {
+      if (closing) return
+      closing = true
+      island?.flush()
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      const b = captureId === '' ? undefined : blocks.find(captureId)
+      if (b && plainText(b.content).trim() === '' && !hasLiveChildren(b)) {
+        run((tx) => tx.remove(captureId))
+      }
+      await flushSave()
+      LIBRARY_BRIDGE?.quickNoteClose?.()
+    }
+    pin.addEventListener('click', () => {
+      pinned = !pinned
+      pin.setAttribute('aria-pressed', String(pinned))
+      LIBRARY_BRIDGE?.quickNotePin?.(pinned)
+      host.querySelector<HTMLElement>('[contenteditable="true"]')?.focus()
+    })
+    close.addEventListener('click', () => void closeCapture())
+    LIBRARY_BRIDGE?.onQuickNoteCloseRequest?.(() => void closeCapture())
+    window.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.key !== 'Escape') return
+      if (layers.anyOpen()) return
+      e.preventDefault()
+      e.stopPropagation()
+      void closeCapture()
+    }, true)
+
+    await new Promise<void>((resolve) => ensureDocsLoaded([todayId], resolve))
+    const journal = blocks.find(todayId) ?? kb.get(todayId)
+    if (!journal || isDeleted(journal)) {
+      const err = document.createElement('div')
+      err.className = 'capture-error'
+      err.textContent = t('note.failed')
+      host.append(err)
+      return
+    }
+    const block = run((tx) => {
+      const b = mkBlock('')
+      tx.insert(b, todayId, journal.children.length)
+      return b
+    })
+    captureId = block.id
+    const live = blocks.find(captureId) ?? block
+    island = new EditableBlock({
+      host,
+      store: blocks,
+      write: editorRun(run, () => mainEd),
+      initialRoots: [live],
+      structuralScope: 'roots',
+      allowRootRemove: false,
+      embedBodies: false,
+      emptyPlaceholder: t('note.placeholder'),
+      load: (ed2, ids) => {
+        if (!ed2) return
+        if (ids && ids.length > 0 && !ids.includes(captureId)) return
+        const b = blocks.find(captureId)
+        if (!b || isDeleted(b)) ed2.loadPage({ roots: [], folded: ed2.doc.folded })
+        else ed2.loadPage({ roots: [b], folded: ed2.doc.folded })
+      },
+      wire: (ed2, change) => wireViewEditor(ed2, change, 'quick-note'),
+      onFocus: (next) => {
+        ed = next
+      },
+      onChange: () => {
+        scheduleSave()
+      },
+      area: root,
+    })
+    body.append(host)
+    island.ensureEditor()
+    requestAnimationFrame(() => {
+      const ce = island?.ed
+      if (!ce) return
+      ce.focusSelf()
+      ce.focusAt(captureId, 0)
+    })
+  })()
+}
+
+if (IS_CAPTURE) {
+  void startQuickCapture(PAGE_QUERY.get('pinned') !== '0')
+} else {
+  const linkedBlock = PAGE_QUERY.get('block')
+  if (linkedBlock) openLinkedBlock(linkedBlock)
+}

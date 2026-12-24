@@ -511,7 +511,7 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[55]` electron 只有明确壳模块可依赖 Electron
 
-- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 11 个壳模块（`note-preload`／`quick-note`／`video`／`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
+- **检查方式**：TypeScript AST 扫全部 `electron/**/*.ts` 的 import/export-from：除 10 个壳模块（`quick-note`／`video`／`main`／`preload`／`kernel-registry`／`library/windows`／`external/covers`／`external/roots`／`sync/key-store`／`updates/index`）外，`electron` 只允许 `import type`。
 - **判据**：HTTP/MCP 适配、网关、无窗 CLI、路径与数据适配必须是可独立 Node 运行的纯模块；新增壳依赖必须显式进白名单，否则会静默把无窗能力钉回 Electron 进程。
 - **反证两向**（已跑）：在 `electron/api-server.ts` 顶部加 `import 'electron'` ⇒ `[55]` 红并报 `electron/api-server.ts:1`；还原即绿。
 

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron } from 'playwright-core'
+import { journalId, todayISO } from '../src/core/identity/journal.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const dir = mkdtempSync(join(tmpdir(), 'qua-editing-'))
@@ -104,23 +105,42 @@ try {
 
   await invoke('core.note/quick')
   let note
-  for (let i = 0; i < 40 && !note; i++) {
-    note = app.windows().find((w) => w.url().includes('note.html'))
+  for (let i = 0; i < 80 && !note; i++) {
+    note = app.windows().find((w) => w.url().includes('capture=1'))
     await settle(100)
   }
-  check(Boolean(note), '便签小窗应打开')
+  check(Boolean(note), '快捷录入小窗应打开')
   check(!(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+N'))), '便签默认不占系统级快捷键')
-  await page.evaluate(() => window.__qua.invoke('core.view/set-theme-preset', { variant: 'light', themeId: 'paper-light' }))
-  await settle(300)
-  const bg = (w) => w.evaluate(() => getComputedStyle(document.body).backgroundColor)
-  check((await bg(note)) === (await bg(page)), `便签跟着应用的主题：${await bg(note)} / ${await bg(page)}`)
-  await note?.fill('textarea', '便签探针一\n便签探针二')
-  await settle(700)
-  check(readFileSync(join(dir, 'quick-note.json'), 'utf8').includes('便签探针二'), '边写边存：不关窗，草稿也已经在盘上')
-  await note?.click('#save').catch(() => {})
-  await settle(900)
-  const saved = await page.evaluate(() => window.__qua.allBlocks().filter((b) => /^便签探针/.test(b.text ?? '')).length)
-  check(saved === 2, `便签应一行一块存进库：${saved}`)
+  if (note) {
+    await note.waitForFunction(() => Boolean(window.__qua), null, { timeout: 30000 })
+    await note.waitForSelector('#capture .blk')
+    await settle(400)
+    const blockId = await note.evaluate(() => document.querySelector('#capture .blk')?.dataset.blockId ?? '')
+    check(blockId !== '', '快捷录入面应直接渲染一个真实块')
+    await note.locator('#capture .blk').first().click({ position: { x: 120, y: 14 } })
+    await note.keyboard.type('便签探针一')
+    await settle(500)
+    const today = journalId(todayISO())
+    const saved = await page.evaluate(([id, day]) => {
+      const q = window.__qua
+      const inJournal = q.__editor.store.find(day)?.children.some((c) => c.id === id && !c.props?._deletedAt) === true
+      const text = q.allBlocks().find((b) => b.id === id)?.text ?? ''
+      return { inJournal, text }
+    }, [blockId, today])
+    check(saved.inJournal, '快捷录入写进今日日志下的块')
+    check(saved.text === '便签探针一', `录入内容进入块正文：${JSON.stringify(saved.text)}`)
+    let noteFile = ''
+    try {
+      noteFile = readFileSync(join(dir, 'quick-note.json'), 'utf8')
+    } catch {}
+    check(!noteFile.includes('便签探针'), '不再把正文写进本机草稿文件')
+    await page.evaluate(() => window.__qua.invoke('core.view/set-theme-preset', { variant: 'light', themeId: 'paper-light' }))
+    await settle(300)
+    const bg = (w) => w.evaluate(() => getComputedStyle(document.body).backgroundColor)
+    check((await bg(note)) === (await bg(page)), `快捷录入小窗跟着应用的主题：${await bg(note)} / ${await bg(page)}`)
+    await note.locator('.capture-close').click()
+    await settle(500)
+  }
 } catch (e) {
   failed++
   console.error(`FAIL ${String(e).slice(0, 500)}`)

@@ -1,0 +1,64 @@
+/* 快捷录入面：与主窗口同一套 token 与块编辑器；只负责把外壳收成一个小窗 */
+body[data-capture='1'] {
+  overflow: hidden;
+}
+body[data-capture='1'] #app,
+body[data-capture='1'] #badge,
+body[data-capture='1'] #badge-panel,
+body[data-capture='1'] #state-menu-btn {
+  display: none !important;
+}
+#capture {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.capture-head {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-2);
+  min-block-size: var(--ui-topbar-btn);
+  padding: var(--ui-gap-1) var(--ui-gap-1) var(--ui-gap-1) var(--ui-gap-4);
+  border-block-end: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.capture-title {
+  flex: 0 0 auto;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+.capture-target {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}
+.capture-head .topbar-btn {
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.capture-pin[aria-pressed='true'] {
+  color: var(--ui-accent);
+}
+.capture-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--ui-gap-4);
+}
+.capture-editor {
+  min-block-size: 100%;
+  outline: none;
+}
+.capture-error {
+  padding: var(--ui-gap-4);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}

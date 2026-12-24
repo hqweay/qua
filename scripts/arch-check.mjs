@@ -2899,7 +2899,6 @@ function commandDecls() {
     'electron/preload.ts',
     'electron/sync/key-store.ts',
     'electron/updates/index.ts',
-    'electron/note-preload.ts',
     'electron/quick-note.ts',
     'electron/video.ts',
   ])
