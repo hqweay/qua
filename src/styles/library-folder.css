@@ -1,0 +1,369 @@
+/* 资料库文件夹页：只用 --ui-* token；开合与下沉由卡自己的 --libf-* 变量驱动。 */
+
+.libf {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden auto;
+  padding: var(--ui-gap-4) var(--ui-gap-6) var(--ui-gap-7);
+  background: var(--ui-lib-paper);
+  color: var(--ui-lib-fg);
+  font-size: var(--ui-fs-sm);
+}
+.libf *,
+.libf *::before,
+.libf *::after {
+  box-sizing: border-box;
+}
+.libf [hidden] {
+  display: none !important;
+}
+.libf button,
+.libf input {
+  font: inherit;
+  color: inherit;
+}
+.libf-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.libf-ic {
+  display: inline-flex;
+  flex: none;
+  line-height: 0;
+}
+
+/* ------------------------------------------------ 抬头 */
+.libf-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  margin-bottom: var(--ui-gap-5);
+}
+.libf-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ui-lib-muted-fg);
+}
+.libf-crumb {
+  min-width: 2em;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-lib-row);
+  background: none;
+  cursor: pointer;
+}
+.libf .libf-crumb {
+  color: var(--ui-lib-muted-fg);
+}
+.libf .libf-crumb[aria-current] {
+  color: var(--ui-lib-fg);
+  font-weight: 600;
+}
+.libf-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.libf-btn,
+.libf-more {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-lib-row);
+  background: none;
+  cursor: pointer;
+}
+.libf .libf-btn {
+  color: var(--ui-lib-muted-fg);
+}
+.libf-crumb:hover,
+.libf-btn:hover,
+.libf-btn[aria-pressed='true'] {
+  background: var(--ui-lib-hover);
+}
+.libf-search {
+  width: 11em;
+  min-width: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border: 1px solid var(--ui-lib-border-strong);
+  border-radius: var(--ui-radius-lib-ctl);
+  background: var(--ui-lib-paper);
+}
+
+/* ------------------------------------------------ 网格与卡 */
+.libf-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--ui-gap-6) var(--ui-gap-5);
+  align-content: start;
+}
+.libf-item {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--ui-radius-lib-card);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.libf-dragging,
+.libf-dragging * {
+  cursor: grabbing !important;
+}
+.libf-face {
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 200 / 232;
+}
+.libf-title {
+  display: block;
+  font-weight: 600;
+}
+.libf-excerpt {
+  margin: var(--ui-gap-2) 0 0;
+  overflow: hidden;
+  white-space: pre-line;
+  color: var(--ui-lib-muted-fg);
+  line-height: 1.55;
+}
+.libf-paper {
+  display: flex;
+  flex-direction: column;
+  /* 自己就是容器，cqw 会去量外层：内边距用百分比（同样按卡宽算） */
+  padding: 10% 9%;
+  overflow: hidden;
+  border-radius: var(--ui-radius-lib-card);
+  background: light-dark(var(--ui-lib-paper), var(--ui-lib-paper-back));
+  box-shadow: var(--ui-lib-shadow-paper);
+}
+.libf-paper > .libf-title {
+  flex: none;
+  font-size: max(var(--ui-fs-sm), 7cqw);
+}
+.libf-paper > .libf-excerpt {
+  flex: 1;
+  min-height: 0;
+  font-size: max(var(--ui-fs-2xs), 5.6cqw);
+  mask-image: linear-gradient(var(--ui-lib-fg) 75%, transparent);
+}
+.libf-item:hover > .libf-paper {
+  box-shadow: var(--ui-lib-shadow-pop);
+}
+
+/* 文件夹：背板 → 三张纸 → 毛玻璃前板 → 名字 */
+.libf-folder {
+  /* 弹簧每帧写的值，只在这一张卡上；静息全是 0 */
+  --libf-open: 0;
+  --libf-p0: 0;
+  --libf-p1: 0;
+  --libf-p2: 0;
+  --libf-dip: 0;
+  perspective: 600px;
+  transform: translateY(calc(var(--libf-dip, 0) * 1px));
+}
+.libf-back {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: light-dark(var(--ui-lib-selected), var(--ui-lib-muted));
+  filter: drop-shadow(0 2px 4px var(--ui-lib-border));
+}
+.libf-into .libf-back {
+  fill: var(--ui-lib-folder-into);
+}
+.libf-sheet {
+  position: absolute;
+  top: 17%;
+  left: 10%;
+  width: 80%;
+  height: 68%;
+  padding: 6cqw;
+  overflow: hidden;
+  border-radius: var(--ui-radius-lib-row);
+  background: light-dark(var(--ui-lib-paper), var(--ui-lib-selected));
+  box-shadow: var(--ui-lib-shadow-paper);
+  transform-origin: 50% 90%;
+}
+.libf-sheet > .libf-title {
+  font-size: 6.6cqw;
+}
+.libf-sheet > .libf-excerpt {
+  font-size: 4.6cqw;
+}
+.libf-sheet[data-s='0'] {
+  transform: translateY(calc(var(--libf-p0, 0) * -13%)) rotate(calc(var(--libf-p0, 0) * -4deg));
+}
+.libf-sheet[data-s='1'] {
+  transform: translateY(calc(-3.2% + var(--libf-p1, 0) * -9%)) rotate(calc(2.4deg + var(--libf-p1, 0) * 5deg));
+}
+.libf-sheet[data-s='2'] {
+  transform: translateY(calc(-6% + var(--libf-p2, 0) * -6%)) rotate(calc(-2.8deg + var(--libf-p2, 0) * -7deg));
+}
+.libf-incoming {
+  transform-origin: 0 0;
+}
+.libf-front {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 53%;
+  transform: rotateX(calc(var(--libf-open, 0) * -24deg));
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 -1px 2px var(--ui-lib-border));
+}
+.libf-glass {
+  position: absolute;
+  inset: 0;
+  clip-path: url(#libf-front-clip);
+  background: var(--ui-lib-folder-front);
+  backdrop-filter: blur(5px);
+}
+.libf-label {
+  position: absolute;
+  right: 6%;
+  bottom: 8%;
+  left: 9%;
+  min-width: 0;
+  pointer-events: none;
+}
+.libf-label > .libf-name {
+  display: block;
+  font-size: max(var(--ui-fs-sm), 7.4cqw);
+}
+.libf-label > .libf-meta {
+  color: var(--ui-lib-muted-fg);
+  font-size: max(var(--ui-fs-2xs), 6cqw);
+}
+
+.libf-more {
+  position: absolute;
+  top: var(--ui-gap-2);
+  right: var(--ui-gap-2);
+  background: var(--ui-lib-paper);
+  box-shadow: var(--ui-lib-shadow-sheet);
+  opacity: 0;
+}
+.libf-item:hover > .libf-more,
+.libf-item:focus-within > .libf-more {
+  opacity: 1;
+}
+.libf-dragging .libf-item > .libf-more {
+  opacity: 0;
+}
+.libf-away {
+  opacity: 0.25;
+}
+
+/* ------------------------------------------------ 列表 */
+.libf-grid[data-mode='list'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-gap-1);
+}
+[data-mode='list'] > .libf-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-4);
+  height: 38px;
+  padding: 0 var(--ui-gap-2) 0 var(--ui-gap-4);
+  border-radius: var(--ui-radius-lib-row);
+}
+[data-mode='list'] > .libf-item:hover {
+  background: var(--ui-lib-hover);
+}
+[data-mode='list'] > .libf-into {
+  background: var(--ui-lib-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-lib-accent);
+}
+[data-mode='list'] .libf-name {
+  flex: 0 1 16em;
+  min-width: 6em;
+}
+[data-mode='list'] .libf-meta,
+.libf-date {
+  color: var(--ui-lib-muted-fg);
+  font-size: var(--ui-fs-xs);
+}
+[data-mode='list'] .libf-meta {
+  flex: 1;
+  min-width: 0;
+}
+.libf-date {
+  flex: none;
+}
+[data-mode='list'] .libf-more {
+  position: static;
+  flex: none;
+  background: none;
+  box-shadow: none;
+}
+
+/* ------------------------------------------------ 飞纸与插入线 */
+.libf-fly {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--ui-z-drag);
+  width: 112px;
+  height: 132px;
+  padding: var(--ui-gap-4);
+  overflow: hidden;
+  border-radius: var(--ui-radius-lib-ctl);
+  background: light-dark(var(--ui-lib-paper), var(--ui-lib-selected));
+  box-shadow: var(--ui-lib-shadow-pop);
+  font-size: var(--ui-fs-2xs);
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.libf-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--ui-lib-accent);
+  pointer-events: none;
+}
+
+/* ------------------------------------------------ 空与提示 */
+.libf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-7) var(--ui-gap-5);
+  text-align: center;
+}
+.libf-empty-title {
+  font-size: var(--ui-fs-lg);
+}
+.libf-empty-hint,
+.libf-note {
+  color: var(--ui-lib-muted-fg);
+}
+.libf-note {
+  text-align: center;
+  padding: var(--ui-gap-6) 0;
+}
+.libf-cta {
+  padding: var(--ui-gap-3) var(--ui-gap-5);
+  border: 1px solid var(--ui-lib-border-strong);
+  border-radius: var(--ui-radius-lib-ctl);
+  background: var(--ui-lib-paper);
+  cursor: pointer;
+}
+.libf-cta:hover {
+  background: var(--ui-lib-hover);
+}

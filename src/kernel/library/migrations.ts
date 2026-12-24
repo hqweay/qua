@@ -589,6 +589,15 @@ export const MIGRATIONS: Migration[] = [
       db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
     },
   },
+  {
+    to: 32,
+    up: () => {
+      /**
+       * **露面值域加 `doc`／`folder`**（资料库的文档与文件夹）。只扩合法值域：旧行零改写、
+       * 派生表不动；版本号由开库事务抬到 32（迁移前已拍快照）。
+       */
+    },
+  },
 ]
 
 /**

@@ -654,46 +654,29 @@
   --ui-peek-w: 380px;
   /*
     ══════ ②b 资料库 Quiet 体验面 --ui-lib-* ══════
-    Quiet 的「安静」：中性浅灰窗口底 + 纸面 + 0.5px 细环 + 柔和投影；紫强调跟随 Qua 主题（--c-accent）。
-    外观三档由 .lf[data-look] 覆盖（见 token 段尾）：默认跟随系统亮暗、暖纸、深色。
+    Quiet 的「安静」：纸面 + 0.5px 细环 + 柔和投影，亮暗跟随系统；紫强调跟随 Qua 主题（--c-accent）。
   */
-  --ui-lib-window: light-dark(#efeff1, #1c1c1c);
   --ui-lib-paper: light-dark(#ffffff, #1c1c1c);
   --ui-lib-paper-edge: light-dark(#e5e5e5, rgba(255, 255, 255, 0.1));
   --ui-lib-paper-back: light-dark(#f6f6f7, #252525);
   --ui-lib-fg: light-dark(#0a0a0a, #fafafa);
   --ui-lib-muted-fg: light-dark(#737373, #a1a1a1);
-  --ui-lib-faint-fg: light-dark(#a1a1a1, #737373);
   --ui-lib-muted: light-dark(#f5f5f5, #262626);
   --ui-lib-hover: light-dark(#f0f0f1, #2b2b2b);
   --ui-lib-selected: light-dark(#e9e9eb, #313131);
   --ui-lib-border: light-dark(#e5e5e5, rgba(255, 255, 255, 0.1));
   --ui-lib-border-strong: light-dark(#d4d4d4, rgba(255, 255, 255, 0.16));
-  --ui-lib-ring: light-dark(#a1a1a1, #737373);
-  --ui-lib-ring-strong: light-dark(#8a8a8a, #9a9a9a);
   --ui-lib-accent: var(--c-accent);
   --ui-lib-accent-soft: var(--c-accent-soft);
-  --ui-lib-on-accent: #ffffff;
-  --ui-lib-danger: light-dark(#e7000b, #ff6467);
-  --ui-lib-danger-soft: light-dark(rgba(231, 0, 11, 0.08), rgba(255, 100, 103, 0.14));
-  --ui-lib-folder-bg: light-dark(#f2f2f3, #242424);
+  /* 拖着文档悬在文件夹上：背板染一层强调色 */
+  --ui-lib-folder-into: color-mix(in srgb, var(--c-accent) 32%, var(--ui-lib-selected));
   --ui-lib-folder-front: light-dark(rgba(255, 255, 255, 0.74), rgba(36, 36, 36, 0.76));
-  --ui-lib-scrim: light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.52));
-  --ui-lib-code-bg: light-dark(#f7f7f8, #242424);
-  --ui-lib-quote-line: light-dark(#bbbfc4, #4a4a4a);
-  --ui-lib-shadow-plane: -14px 0 36px -20px light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.7));
   --ui-lib-shadow-sheet: 0 0 0 0.5px var(--ui-lib-paper-edge), 0 1px 2px light-dark(rgba(15, 18, 24, 0.06), rgba(0, 0, 0, 0.4));
-  --ui-lib-shadow-frame: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.12)), 0 1px 2px light-dark(rgba(15, 18, 24, 0.06), rgba(0, 0, 0, 0.36));
   --ui-lib-shadow-paper: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.1), rgba(255, 255, 255, 0.12)), 0 2px 6px light-dark(rgba(15, 18, 24, 0.08), rgba(0, 0, 0, 0.42));
   --ui-lib-shadow-pop: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.14)), 0 8px 24px light-dark(rgba(15, 18, 24, 0.14), rgba(0, 0, 0, 0.55));
-  --ui-lib-shadow-dialog: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.12), rgba(255, 255, 255, 0.14)), 0 24px 48px light-dark(rgba(15, 18, 24, 0.2), rgba(0, 0, 0, 0.6));
-  --ui-lib-shadow-toast: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.1), rgba(255, 255, 255, 0.14)), 0 4px 12px light-dark(rgba(15, 18, 24, 0.12), rgba(0, 0, 0, 0.5));
-  --ui-lib-shadow-folder: 0 0 0 0.5px light-dark(rgba(15, 18, 24, 0.08), rgba(255, 255, 255, 0.08)), 0 1px 2px light-dark(rgba(15, 18, 24, 0.04), rgba(0, 0, 0, 0.3));
   --ui-radius-lib-row: 8px;
   --ui-radius-lib-ctl: 10px;
-  --ui-radius-lib-seg: 12px;
   --ui-radius-lib-card: 16px;
-  --ui-radius-lib-toast: 20px;
 
   /*
     ══════ ③ 层叠层级 --ui-z-* ══════
@@ -729,7 +712,6 @@
   --ui-z-drag: 82; /* 拖拽预览：跟手，压过结果反馈但低于落点提示 */
   --ui-z-hint: 85; /* 拖拽落点提示：跟着指针，不能有任何东西盖住它 */
   --ui-z-lightbox: 90; /* 全屏看图：唯一该看的东西 */
-  --ui-z-library: 96; /* 独立「资料库」体验面（整窗 Quiet 复刻）：在 Qua 全部 chrome 之上，关掉即回到应用 */
 }
 
 /* 页面缩放时顶栏在页面坐标系里要占的高度：顶栏本身反向缩放到固定 DIP，
@@ -812,71 +794,5 @@ body[data-theme-resolved='light'] {
 body[data-theme-resolved='dark'] {
   color-scheme: dark;
   --atom-hover: brightness(1.2);
-}
-
-/* 资料库外观三档（只覆盖 --ui-lib-*；默认 = 跟随系统亮暗的 Quiet Neutral） */
-.lf[data-look='warm'] {
-  color-scheme: light;
-  --ui-lib-window: #ebe2d0;
-  --ui-lib-paper: #fbf6ea;
-  --ui-lib-paper-edge: #e3d6be;
-  --ui-lib-paper-back: #f3ebdb;
-  --ui-lib-fg: #2c2418;
-  --ui-lib-muted-fg: #6f604b;
-  --ui-lib-faint-fg: #9c8d76;
-  --ui-lib-muted: #f1e8d7;
-  --ui-lib-hover: #ede2cd;
-  --ui-lib-selected: #e6d9c0;
-  --ui-lib-border: #e0d2b8;
-  --ui-lib-border-strong: #d3c1a0;
-  --ui-lib-ring: #a99a80;
-  --ui-lib-ring-strong: #8f7f63;
-  --ui-lib-folder-bg: #f2e9d7;
-  --ui-lib-folder-front: rgba(251, 246, 234, 0.78);
-  --ui-lib-code-bg: #f4ecdc;
-  --ui-lib-quote-line: #c9b795;
-  --ui-lib-danger: #c23a2b;
-  --ui-lib-danger-soft: rgba(194, 58, 43, 0.1);
-  --ui-lib-scrim: rgba(60, 40, 10, 0.3);
-  --ui-lib-shadow-sheet: 0 0 0 0.5px var(--ui-lib-paper-edge), 0 1px 2px rgba(60, 40, 10, 0.08);
-  --ui-lib-shadow-frame: 0 0 0 0.5px rgba(92, 68, 30, 0.18), 0 1px 2px rgba(60, 40, 10, 0.08);
-  --ui-lib-shadow-paper: 0 0 0 0.5px rgba(92, 68, 30, 0.16), 0 2px 6px rgba(60, 40, 10, 0.1);
-  --ui-lib-shadow-pop: 0 0 0 0.5px rgba(92, 68, 30, 0.18), 0 8px 24px rgba(60, 40, 10, 0.16);
-  --ui-lib-shadow-dialog: 0 0 0 0.5px rgba(92, 68, 30, 0.18), 0 24px 48px rgba(60, 40, 10, 0.22);
-  --ui-lib-shadow-toast: 0 0 0 0.5px rgba(92, 68, 30, 0.16), 0 4px 12px rgba(60, 40, 10, 0.14);
-  --ui-lib-shadow-plane: -14px 0 36px -20px rgba(80, 55, 20, 0.3);
-  --ui-lib-shadow-folder: 0 0 0 0.5px rgba(92, 68, 30, 0.12), 0 1px 2px rgba(60, 40, 10, 0.05);
-}
-.lf[data-look='dark'] {
-  color-scheme: dark;
-  --ui-lib-window: #161616;
-  --ui-lib-paper: #1c1c1c;
-  --ui-lib-paper-edge: rgba(255, 255, 255, 0.1);
-  --ui-lib-paper-back: #262626;
-  --ui-lib-fg: #fafafa;
-  --ui-lib-muted-fg: #a1a1a1;
-  --ui-lib-faint-fg: #737373;
-  --ui-lib-muted: #262626;
-  --ui-lib-hover: #2a2a2a;
-  --ui-lib-selected: #303030;
-  --ui-lib-border: rgba(255, 255, 255, 0.1);
-  --ui-lib-border-strong: rgba(255, 255, 255, 0.16);
-  --ui-lib-ring: #737373;
-  --ui-lib-ring-strong: #9a9a9a;
-  --ui-lib-folder-bg: #232323;
-  --ui-lib-folder-front: rgba(34, 34, 34, 0.76);
-  --ui-lib-code-bg: #242424;
-  --ui-lib-quote-line: #4a4a4a;
-  --ui-lib-danger: #ff6467;
-  --ui-lib-danger-soft: rgba(255, 100, 103, 0.14);
-  --ui-lib-scrim: rgba(0, 0, 0, 0.56);
-  --ui-lib-shadow-sheet: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-lib-shadow-frame: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.36);
-  --ui-lib-shadow-paper: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 2px 6px rgba(0, 0, 0, 0.42);
-  --ui-lib-shadow-pop: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.55);
-  --ui-lib-shadow-dialog: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 24px 48px rgba(0, 0, 0, 0.6);
-  --ui-lib-shadow-toast: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 4px 12px rgba(0, 0, 0, 0.5);
-  --ui-lib-shadow-plane: -14px 0 36px -20px rgba(0, 0, 0, 0.7);
-  --ui-lib-shadow-folder: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 /* @token:end */

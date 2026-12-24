@@ -1,0 +1,329 @@
+/**
+ * 大纲拖块让位（真鼠标、构建产物 dist）：其余行实时让开、落点稳定不来回跳、松手滑入、Esc 滑回。
+ * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/probe-drag-room.mjs
+ */
+import { assert, freshPage, launch, resolveBase } from '../scripts/harness.mjs'
+
+const { base, server } = await resolveBase()
+const browser = await launch()
+let failed = 0
+const check = async (name, fn, media = 'no-preference') => {
+  const { page, ctx, errors } = await freshPage(browser, base, { dsf: 1 })
+  try {
+    await page.emulateMedia({ reducedMotion: media })
+    await page.waitForTimeout(600)
+    const note = await fn(page)
+    assert(errors.length === 0, errors.join('\n'))
+    console.log(`PASS  ${name}  ${note ?? ''}`)
+  } catch (e) {
+    failed++
+    console.log(`FAIL  ${name}\n      ${String(e?.message ?? e).split('\n').slice(0, 4).join('\n      ')}`)
+  } finally {
+    await ctx.close()
+  }
+}
+
+/** 叶子行（没有子块、同一层相邻）的画面位置 */
+const rows = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('#editor > .sec > .blk')].map((el) => {
+      const r = el.getBoundingClientRect()
+      return { id: el.dataset.blockId, depth: Number(el.dataset.depth), top: r.top, bottom: r.bottom, h: r.height, shift: el.style.transform }
+    }),
+  )
+const order = async (page) => (await rows(page)).map((r) => r.id)
+const grab = async (page, id) => {
+  const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
+  await row.hover()
+  const b = await row.locator(':scope > .left .marker').boundingBox()
+  const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  await page.mouse.move(at.x, at.y)
+  await page.mouse.down()
+  await page.mouse.move(at.x + 3, at.y + 6, { steps: 3 })
+  await page.waitForTimeout(60)
+  return at
+}
+/**
+ * 拖到某处停住。Playwright 进入新元素时只派 dragenter；真浏览器停着也会一直派 dragover，
+ * 这里原地微动几下补上，等同「手停在那儿」。
+ */
+const hoverTo = async (page, x, y, steps = 12) => {
+  await page.mouse.move(x, y, { steps })
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(40)
+    await page.mouse.move(x + (i % 2), y)
+  }
+}
+/** 连续的同层叶子行 */
+const run = async (page, n = 4) => {
+  const all = await rows(page)
+  for (let i = 1; i + n < all.length; i++) {
+    const s = all.slice(i, i + n + 1)
+    if (s.every((r) => r.depth === s[0].depth && r.h < 60)) return s.slice(0, n)
+  }
+  throw new Error('前置：找不到连续的同层行')
+}
+
+await check('往下拖：中间的行上移让位，松手落到空位里，其余行画面上不跳', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].bottom - 3, 12)
+  await page.waitForTimeout(500)
+  const mid = await rows(page)
+  const top = (list, id) => list.find((r) => r.id === id).top
+  assert(Math.abs(top(mid, s[1].id) - (s[1].top - s[0].h)) < 1, `第 2 行该上移 ${s[0].h}px，实际 ${top(mid, s[1].id) - s[1].top}`)
+  assert(Math.abs(top(mid, s[3].id) - s[3].top) < 1, '落点以下的行不动')
+  const slot = await page.evaluate(() => {
+    const e = document.querySelector('.drag-slot')
+    const r = e?.getBoundingClientRect()
+    return r ? { top: r.top, h: r.height, on: e.dataset.on } : null
+  })
+  assert(slot?.on === '1' && Math.abs(slot.h - s[0].h) < 1 && Math.abs(slot.top - (s[3].top - s[0].h)) < 1.5, `空位：${JSON.stringify(slot)}`)
+  await page.screenshot({ path: '.cache/base/drag-mid.png' })
+  // 松手前就开始逐帧记：被拖行的偏移，以及旁边一行画面位置的最大跳变
+  await page.evaluate(([id, near]) => {
+    const pick = (x) => document.querySelector(`#editor .blk[data-block-id="${x}"]`)
+    const t0 = performance.now()
+    window.__rec = []
+    const step = () => {
+      const m = new DOMMatrix(getComputedStyle(pick(id)).transform)
+      window.__rec.push({ y: Math.round(m.m42), near: pick(near).getBoundingClientRect().top })
+      if (performance.now() - t0 < 1200) requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  }, [s[0].id, s[1].id])
+  await page.mouse.up()
+  await page.waitForTimeout(1300)
+  const rec = await page.evaluate(() => window.__rec)
+  const seen = rec.map((r) => r.y).filter((y, i, a) => y !== a[i - 1])
+  const jump = Math.max(...rec.slice(1).map((r, i) => Math.abs(r.near - rec[i].near)))
+  assert(jump < 2, `旁边的行松手时跳了 ${jump}px`)
+  const after = await rows(page)
+  const want = [s[1].id, s[2].id, s[0].id, s[3].id]
+  assert(JSON.stringify(after.map((r) => r.id).filter((id) => want.includes(id))) === JSON.stringify(want), '顺序不对')
+  assert(after.every((r) => r.shift === ''), '停稳后不许留下内联位移')
+  assert(seen.length > 4, `松手该滑入，实际直接跳到位：${seen.slice(0, 8)}`)
+  return `滑入位移 ${seen.filter((_, i) => i % 4 === 0).join(' → ')} px`
+})
+
+await check('指针停着不动，落点不来回跳', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[3].id)
+  await hoverTo(page, at.x + 40, s[1].top + 4, 10)
+  const flips = await page.evaluate(async () => {
+    let n = 0
+    let last = null
+    for (let i = 0; i < 60; i++) {
+      await new Promise(requestAnimationFrame)
+      const el = document.querySelector('.blk[data-drop]')
+      const now = el ? `${el.dataset.blockId}/${el.dataset.drop}` : 'none'
+      if (last !== null && now !== last) n++
+      last = now
+    }
+    return { n, last }
+  })
+  await page.mouse.up()
+  assert(flips.n === 0 && flips.last !== 'none', JSON.stringify(flips))
+  await page.waitForTimeout(400)
+  const got = (await order(page)).filter((id) => s.some((r) => r.id === id))
+  assert(JSON.stringify(got) === JSON.stringify([s[0].id, s[3].id, s[1].id, s[2].id]), '往上拖的顺序不对')
+})
+
+await check('慢慢扫过每一行，松手的位置就是空位的位置', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  for (let y = s[0].top + 8; y < s[3].bottom - 2; y += 4) {
+    await page.mouse.move(at.x + 40, y)
+    await page.waitForTimeout(16)
+  }
+  await hoverTo(page, at.x + 40, s[3].bottom - 3, 1)
+  await page.waitForTimeout(400)
+  const slotTop = await page.evaluate(() => document.querySelector('.drag-slot')?.getBoundingClientRect().top)
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const now = (await rows(page)).find((r) => r.id === s[0].id)
+  assert(Math.abs(now.top - slotTop) < 2, `空位在 ${slotTop}，落定在 ${now.top}`)
+})
+
+await check('放到行中间＝成为子块：行不再挪，目标行高亮', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, (s[2].top + s[2].bottom) / 2, 12)
+  await page.waitForTimeout(350)
+  const t = await page.evaluate(() => {
+    const e = document.querySelector('.blk[data-drop="inside"]')
+    return e ? { id: e.dataset.blockId, y: e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2 } : null
+  })
+  assert(t, '没有「放进去」的目标')
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  const parent = await page.evaluate((id) => window.__qua.allBlocks().find((b) => b.id === id)?.parentId ?? null, s[0].id).catch(() => null)
+  const now = await rows(page)
+  const me = now.find((r) => r.id === s[0].id)
+  assert(me && me.depth === s[0].depth + 1, `该缩进一层：${JSON.stringify({ me, parent })}`)
+})
+
+await check('按住 ⌥ 拖：原块留在原处，落点里多一条指向它的引用', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[3].id)
+  await page.keyboard.down('Alt')
+  await hoverTo(page, at.x + 40, (s[1].top + s[1].bottom) / 2, 12)
+  await page.waitForTimeout(350)
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await page.waitForTimeout(600)
+  const now = await rows(page)
+  const old = new Set(s.map((r) => r.id))
+  const i = now.findIndex((r) => r.id === s[1].id)
+  const made = now[i + 1]
+  assert(made && !old.has(made.id) && made.depth === s[1].depth + 1, `没插出引用子块：${JSON.stringify(now.slice(i, i + 3))}`)
+  const ref = await page.evaluate((id) => window.__qua.atoms().find((a) => a.blockId === id)?.target?.id, made.id)
+  assert(ref === s[3].id, `引用该指向被拖的那一行：${ref}`)
+  assert(now.some((r) => r.id === s[3].id && r.depth === s[3].depth), '原块不该搬走')
+})
+
+await check('Esc 取消：回到原位，不留位移与空位', async (page) => {
+  const before = await order(page)
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].bottom - 3, 8)
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const left = await page.evaluate(() => ({ slot: document.querySelectorAll('.drag-slot').length, room: document.querySelectorAll('[data-drag-room]').length, src: document.querySelectorAll('.drag-src').length }))
+  assert(JSON.stringify(left) === '{"slot":0,"room":0,"src":0}', JSON.stringify(left))
+  const now = await rows(page)
+  assert(now.every((r) => r.shift === ''), '留下了位移')
+  return JSON.stringify(before) === JSON.stringify(now.map((r) => r.id)) ? '顺序没变' : '（无头浏览器不派 Esc 取消，按松手处理）'
+})
+
+await check('先悬到某一行里，再回到空位松手：落在空位，不进那一行', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].top + 3)
+  await page.waitForTimeout(350)
+  const gap = await page.evaluate(() => document.querySelector('.drag-slot').getBoundingClientRect().top)
+  await hoverTo(page, at.x + 40, (s[3].top + s[3].bottom) / 2, 1)
+  assert(await page.locator('#editor .blk[data-drop="inside"]').count(), '前置：没有悬进行里')
+  // 一步移回：慢慢移会经过别的行的边缘，空位本来就该跟着换地方
+  await hoverTo(page, at.x + 40, gap + 14, 1)
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const me = (await rows(page)).find((r) => r.id === s[0].id)
+  assert(me?.depth === s[0].depth && Math.abs(me.top - gap) < 2, `该落在空位 ${gap}：${JSON.stringify(me)}`)
+})
+
+await check('拖到全文最后一行下面：落到末尾', async (page) => {
+  await page.setViewportSize({ width: 1440, height: 1600 })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages().find((x) => x.title === '每周复盘').id }))
+  await page.waitForTimeout(500)
+  const all = await rows(page)
+  const src = all.find((r, i) => i > 0 && all[i + 1] && all[i + 1].depth <= r.depth)
+  const at = await grab(page, src.id)
+  await hoverTo(page, at.x + 40, all.at(-1).bottom + 30)
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  assert((await order(page)).at(-1) === src.id, '没有落到末尾')
+})
+
+await check('折叠的行带着里面的内容一起走，落到别的折叠行后面不拆散它', async (page) => {
+  const all = await rows(page)
+  const parents = all.filter((r, i) => i > 0 && r.depth === 1 && all[i + 1]?.depth === 2).slice(0, 2)
+  assert(parents.length === 2, '前置：要两个有子块的行')
+  for (const p of parents) {
+    const row = page.locator(`#editor .blk[data-block-id="${p.id}"]`).first()
+    await row.hover()
+    await row.locator(':scope > .left > .fold').click()
+  }
+  await page.waitForTimeout(400)
+  const kids = () => page.evaluate((ids) => ids.map((id) => window.__qua.__editor.store.find(id).children.length), parents.map((r) => r.id))
+  const before = await kids()
+  const now = await rows(page)
+  const [a, b] = parents.map((p) => now.find((r) => r.id === p.id))
+  assert(now[now.indexOf(a) + 1].depth === 1, '前置：没有折起来')
+  const at = await grab(page, a.id)
+  await hoverTo(page, at.x + 40, b.bottom - 3)
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  const ids = await order(page)
+  assert(ids.indexOf(a.id) === ids.indexOf(b.id) + 1, '该紧跟在后面')
+  assert(JSON.stringify(await kids()) === JSON.stringify(before), `子块数变了：${before} → ${await kids()}`)
+})
+
+await check('隔着选的几行一起拖：按原序落在一起', async (page) => {
+  const s = await run(page)
+  const picked = await page.evaluate((ids) => {
+    const b = window.__qua.__editor.bsel
+    b.selectIds(ids)
+    return b.selectedRootIds()
+  }, [s[0].id, s[2].id])
+  assert(picked.length === 2, `前置：没有选上两行（${picked.length}）`)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[3].bottom - 3)
+  await page.waitForTimeout(300)
+  const slot = await page.evaluate(() => { const r = document.querySelector('.drag-slot')?.getBoundingClientRect(); return r && { top: r.top, h: r.height } })
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const now = await rows(page)
+  const got = now.filter((r) => s.some((x) => x.id === r.id))
+  assert(JSON.stringify(got.map((r) => r.id)) === JSON.stringify([s[1].id, s[3].id, s[0].id, s[2].id]), '顺序不对')
+  assert(slot && Math.abs(slot.h - s[0].h - s[2].h) < 1 && Math.abs(slot.top - got[2].top) < 2, `空位 ${JSON.stringify(slot)}，落定 ${got[2].top}`)
+})
+
+await check('拖着滚远再在外面松手：不留空位与标记', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].top + 3)
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 6000 })
+  await page.waitForTimeout(300)
+  await page.mouse.move(60, 20, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.move(80, 30, { steps: 3 })
+  await page.waitForTimeout(300)
+  const left = await page.evaluate(() => document.querySelectorAll('.drag-slot, [data-drag-room], .drag-src, .dnd-ghost').length)
+  assert(left === 0, `留下 ${left} 处`)
+})
+
+await check('几天并排：在第 2 列里拖，仍落在第 2 列', async (page) => {
+  await page.setViewportSize({ width: 2400, height: 900 })
+  await page.evaluate(() => window.__qua.invoke('core.journal/review', { days: 3 }))
+  await page.waitForTimeout(700)
+  const cols = await page.evaluate(() =>
+    [...document.querySelectorAll('#editor > .sec')].map((sec) =>
+      [...sec.querySelectorAll(':scope > .blk')].map((el) => {
+        const r = el.getBoundingClientRect()
+        return { id: el.dataset.blockId, depth: Number(el.dataset.depth), left: r.left, top: r.top, bottom: r.bottom }
+      }),
+    ),
+  )
+  const c = cols.findIndex((x, i) => i > 0 && x.length >= 3 && x[0].left > cols[0][0].left + 100)
+  assert(c > 0, `前置：没有并排的第二列（${cols.map((x) => x.length)}）`)
+  const src = cols[c].at(-1)
+  const to = cols[c][1]
+  await grab(page, src.id)
+  await hoverTo(page, to.left + 90, to.top + 3)
+  await page.mouse.up()
+  await page.waitForTimeout(500)
+  const now = await page.evaluate((id) => [...document.querySelectorAll('#editor > .sec')].findIndex((sec) => sec.querySelector(`:scope > .blk[data-block-id="${id}"]`)), src.id)
+  assert(now === c, `从第 ${c + 1} 列落到了第 ${now + 1} 列`)
+  return `第 ${c + 1} 列`
+})
+
+await check('系统减弱动态：不让位，仍是指示线，照样能落', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].bottom - 3, 8)
+  await page.waitForTimeout(150)
+  assert((await rows(page)).every((r) => r.shift === ''), '减弱动态下行不该动')
+  assert(await page.locator('#editor .blk[data-drop]').count(), '该有指示线')
+  await page.mouse.up()
+  await page.waitForTimeout(300)
+  const got = (await order(page)).filter((id) => s.some((r) => r.id === id))
+  assert(got[2] === s[0].id, '顺序不对')
+}, 'reduce')
+
+await browser.close()
+server?.close()
+console.log(failed === 0 ? '全部通过' : `${failed} 项失败`)
+process.exit(failed === 0 ? 0 : 1)

@@ -24,7 +24,7 @@
  */
 import { walkForest } from '../model/walk.ts'
 import { rootsOfOrder, type SyncRootRange } from './sync-order.ts'
-import { DELETED_AT_PROP, aliasesOf, hasList, isDeleted, type Block } from '../model/model.ts'
+import { DELETED_AT_PROP, aliasesOf, listsOf, isDeleted, type Block } from '../model/model.ts'
 import { journalDate, journalDateRefsOf, isJournal } from '../identity/journal.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
 import { sameValue } from '../infra/same-value.ts'
@@ -202,8 +202,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
             b.props?.['_automation'] !== undefined ||
             b.props?.['_calloutTypes'] !== undefined ||
             b.props?.['_docTree'] !== undefined ||
-            hasList(b, 'page') ||
-            hasList(b, 'tag')
+            listsOf(b).length > 0
           ) {
             ids.push(b.id)
           }

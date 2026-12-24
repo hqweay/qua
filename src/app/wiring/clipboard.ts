@@ -11,6 +11,7 @@
 import { inlinePayloadFromHtml, mdFromHtml, refsFromHtml } from '../../view/editor/clipboard-flavor.ts'
 import { clipboardLinkFromExtras, pasteLinkAnchorHtml, type PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { t } from '../../core/infra/msg.ts'
+import { isImageMime } from '../../core/infra/assets.ts'
 import type { App } from '../../core/infra/ports.ts'
 
 export interface ClipboardDeps {
@@ -119,9 +120,15 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       let text = ''
       let html = ''
       let uriList = ''
+      const files: File[] = []
       let got = false
       try {
-        const item = (await navigator.clipboard?.read?.())?.[0]
+        const items = (await navigator.clipboard?.read?.()) ?? []
+        for (const [i, it] of items.entries()) {
+          const type = it.types.find(isImageMime)
+          if (type !== undefined) files.push(new File([await it.getType(type)], `image-${i + 1}.${type.slice(6)}`, { type }))
+        }
+        const item = items[0]
         if (item) {
           got = true
           if (item.types.includes('text/html')) {
@@ -164,7 +171,7 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
           fromMd = true
         }
       }
-      return { refs, text, html, fromMd, uriList }
+      return { refs, text, html, fromMd, uriList, files }
     },
     /**
      * 读剪贴板文本：命令层不直接碰浏览器全局（与 `copy` 对称）。

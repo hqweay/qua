@@ -40011,6 +40011,8 @@ await check('T286 拖到无子块的块中间 ⇒ 真的成为子块（不是折
   assert(JSON.stringify(after.order) === JSON.stringify(['IN-B', 'IN-C', 'IN-A']), `A 应落到 C 之后：${JSON.stringify(after.order)}`)
 
   /* ③ ⌥ 同一个落点 ⇒ 在 B 的子树里插一枚指向 C 的引用（C 不动） */
+  // 上一次松手的行还在滑回布局位，此刻量到的坐标是动画中途的
+  await page.waitForTimeout(400)
   const ref = await page.evaluate((a) => {
     const el = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)
     const tgt = el(a.b)
@@ -51985,6 +51987,8 @@ await check('T394 拖拽缝隙：同层/父子合并成一条线；降层按层�
   )
 
   // 父→首子的真实落手：A 应成为 B 的第一个孩子（在 B1 前面），不是「B 后面」
+  // 前面几次悬停让行挪了位：等它们停稳再读坐标，量到的才是画面上的那一行
+  await page.waitForTimeout(400)
   await page.evaluate(({ b }) => {
     const el = document.querySelector(`.blk[data-block-id="${b}"]`)
     const r = el.getBoundingClientRect()

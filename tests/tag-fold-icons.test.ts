@@ -48,7 +48,7 @@ test('块标折叠态：默认圆点+底盘无阴影，隐藏自定义/继承/�
   assert.doesNotMatch(blocksCss, /box-shadow:\s*var\(--ui-marker-fold-shadow\)/, '折叠底盘不施阴影')
   assert.doesNotMatch(tokensCss, /--ui-marker-fold-shadow:/, '阴影 token 已退役')
   const collapsedStates = String.raw`:is\(\s*\.blk\[data-collapsed='1'\],\s*\.blk\[data-body-collapsed='1'\]:not\(\[data-has-children='1'\]\)\s*\) > \.left > \.marker`
-  const dotRule = new RegExp(`${collapsedStates}:not\\(:hover\\)::before\\s*\\{[^}]*display:\\s*block;[^}]*opacity:\\s*var\\(--ui-quiet\\);`)
+  const dotRule = new RegExp(`${collapsedStates}:not\\(:hover\\)::before\\s*\\{[^}]*display:\\s*block;[^}]*opacity:\\s*var\\(--marker-dot-rest, var\\(--ui-quiet\\)\\);`)
   assert.match(blocksCss, dotRule, '折叠态统一回默认圆点（任何身份都在这一态退场，悬停让位抓手）')
   assert.match(ruleBody(blocksCss, '\n.marker::before {'), /flex:\s*0 0 auto;/, '圆点不随槽内身份文字挤压，折叠态块标大小一致')
   const icoHide = blocksCss.match(new RegExp(`${collapsedStates} > \\.marker-ico\\s*\\{([^}]*)\\}`))

@@ -12,9 +12,9 @@ const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.
 test('资料库卡：卡头标题就是当前库名，不再叠固定「资料库」主标签或同名副标题', () => {
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
-  // 词典项保留给组件画廊/入口名用；资料库卡头不再拿它当固定主标签
-  assert.match(zh, /'ui\.library\.title':\s*'资料库'/, '中文面板/入口名仍是「资料库」')
-  assert.match(en, /'ui\.library\.title':\s*'Library'/, '英文面板/入口名仍是 Library')
+  // 入口名说的是动作：「资料库」这个名字归文档区（`ui.lib.title`），两个入口不能同名
+  assert.match(zh, /'ui\.library\.title':\s*'切换库'/, '中文入口名是「切换库」')
+  assert.match(en, /'ui\.library\.title':\s*'Switch library'/, '英文入口名')
 
   const lib = read('src/ui/cards/library-card.ts')
   assert.doesNotMatch(lib, /subtitle:/, '建卡时不挂副标题槽：不同时显示「资料库 + 库名」')

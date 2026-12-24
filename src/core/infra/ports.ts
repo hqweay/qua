@@ -468,9 +468,9 @@ export interface App {
   confirmGrab(ids: readonly string[], label: string): void
   /**
    * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的粘贴用：那边没有光标，走命令路径）。
-   * 解析链与 paste 事件同序：HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
+   * 解析链与 paste 事件同序：文件 → HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
    */
-  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string; fromMd: boolean; uriList: string }>
+  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string; fromMd: boolean; uriList: string; files: File[] }>
   /**
    * 把一份标签引用挂到目标块：一批＝一步撤销；目标已有值不覆盖。
    * `payload` 由 paste 事件／拖拽落点现给；没给就从剪贴板读（批量菜单那条路）。
@@ -617,7 +617,8 @@ export interface App {
   insertDroppedFiles(
     files: File[],
     point?: { blockId: string; offset: number },
-    opts?: { anchor?: { x: number; y: number } },
+    /** `afterBlock`：块选区态没有光标，图片各成一块、依次排在这一块后面 */
+    opts?: { anchor?: { x: number; y: number }; afterBlock?: string },
   ): Promise<boolean>
   /** 来源互转与打开（external↔owned 都是一笔撤销；路径解析归壳） */
   copyAssetIntoLibrary(blockId: string): Promise<boolean>

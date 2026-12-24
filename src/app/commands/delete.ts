@@ -47,6 +47,8 @@ export interface DeleteDeps {
    * 内容块的「家」是它的父块；页清单只在没有父块时兜底。
    */
   openParent: (id: string) => void
+  /** 资料库的文档与文件夹由它自己删；返回剩下的 */
+  removeLibraryItems: (ids: readonly string[]) => string[]
 }
 
 export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlock' | 'deleteBlocks'> {
@@ -121,6 +123,7 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
    * （把「没装」当「没有子块」会给出一个骗人的确认框）。
    */
   const deleteBlock = (id: string): boolean => {
+    if (x.removeLibraryItems([id]).length === 0) return true
     if (!d.kb.isLoaded(id)) {
       d.loadDocThen([id], () => {
         // 补读没成功就不再递归（否则同一块在「再装一次」上死循环，点了没反应）
@@ -201,7 +204,7 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
    * 确认按合计代价问一次（单块逐个问会把一次批量变成一串弹窗）。
    */
   const deleteBlocks = (ids: readonly string[]): boolean => {
-    const unique = [...new Set(ids)]
+    const unique = x.removeLibraryItems([...new Set(ids)])
     const set = new Set(unique)
     if (set.size === 0) return false
     const roots = unique.filter((id) => {

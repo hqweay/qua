@@ -54,7 +54,7 @@ export function dockPanelItems(facts: DockPanelFacts): DockPanelItem[] {
     {
       id: 'longlib',
       icon: derived('longlib').icon,
-      label: 'ui.longlib.title',
+      label: 'ui.lib.title',
     },
     {
       id: 'doctree',

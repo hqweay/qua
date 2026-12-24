@@ -5,7 +5,7 @@
  * 块页签且当前停在大纲面（页／日记／zoom／块编辑）。表面页签（设置／搜索／助手／回收站）
  * 与块页签的阅读面／播放面都不是编辑器，整行隐藏。
  */
-export type CenterTabFace = 'outline' | 'reader' | 'player'
+export type CenterTabFace = 'outline' | 'reader' | 'player' | 'folder'
 
 export interface CenterFaceFacts {
   active: boolean

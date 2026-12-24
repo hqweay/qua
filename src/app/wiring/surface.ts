@@ -23,6 +23,7 @@ import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
 import { ReaderFace, type ReaderFaceDeps } from '../../ui/reader/reader-face.ts'
 import { PlayerFace, type PlayerFaceDeps } from '../../ui/player/player-face.ts'
+import type { FolderFace } from '../../ui/library/folder-face.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
 
@@ -50,6 +51,8 @@ export interface SurfaceDeps {
   readerDeps: () => ReaderFaceDeps
   /** 播放面的依赖（来源地址/标题／回大纲——同样全在装配层） */
   playerDeps: () => PlayerFaceDeps
+  /** 资料库的文件夹页（块、写入与打开全在装配层） */
+  mountFolder: (folderId: string) => FolderFace
   /** 中心日历面的依赖（系统日历记录/打开/日期选择/设置入口） */
   calendarDeps: () => CenterCalendarDeps
   /** 空白页签起步面的依赖（动作表与执行全在装配层） */
@@ -63,6 +66,7 @@ type CenterFace =
   | CenterBodyRef
   | { kind: 'reader'; block: string; locator?: CiteLocator }
   | { kind: 'player'; block: string; at?: number }
+  | { kind: 'folder'; block: string }
 
 export function setupSurface(deps: SurfaceDeps) {
   let current: CenterFace | null = null
@@ -72,6 +76,9 @@ export function setupSurface(deps: SurfaceDeps) {
   /** 播放面实例：同一块在前期间复用一个 `<video>`；换块/回大纲即收掉。 */
   let playerFace: PlayerFace | null = null
   let playerBlock = ''
+  /** 文件夹页实例：同一个文件夹在前期间活着（悬停弹簧、搜索词不丢），换一个就重建 */
+  let folderFace: FolderFace | null = null
+  let folderBlock = ''
   /** 搜索面实例：只有当前在前时活着；离开就收掉（终点面不保留位置与词） */
   let searchFace: SearchFace | null = null
   /** 设置面实例：同一条寿命（终点面不保留状态，回来现读偏好） */
@@ -174,6 +181,11 @@ export function setupSurface(deps: SurfaceDeps) {
       playerFace = null
       playerBlock = ''
     }
+    if (current?.kind !== 'folder') {
+      folderFace?.dispose()
+      folderFace = null
+      folderBlock = ''
+    }
     if (!(current?.kind === 'derived' && current.card === 'calendar')) {
       calendarFace?.dispose()
       calendarFace = null
@@ -228,6 +240,19 @@ export function setupSurface(deps: SurfaceDeps) {
       } else if (current.at !== undefined) {
         playerFace.goTo(current.at)
       }
+      return
+    }
+    if (current.kind === 'folder') {
+      if (!folderFace || folderBlock !== current.block) {
+        folderFace?.dispose()
+        folderFace = deps.mountFolder(current.block)
+        folderBlock = current.block
+        el.replaceChildren()
+        el.dataset.face = 'folder'
+        el.hidden = false
+        chrome.scrollEl.hidden = true
+        folderFace.mount(el)
+      } else folderFace.sync()
       return
     }
     /**
@@ -322,7 +347,8 @@ export function setupSurface(deps: SurfaceDeps) {
       readerFace?.refreshCites()
       return
     }
-    if (current.kind === 'player') return
+    // 文件夹页自己听资料库的变化（装配层去抖），这里再画就是第二遍
+    if (current.kind === 'player' || current.kind === 'folder') return
     // 空白页签的起步动作是固定命令表：库变化不改它，更不能重画抢走焦点
     if (current.kind === 'newtab') return
     // 工具面是**有状态的组件**，库变化不重画：搜索面重跑会打断输入（重画归面上的显式动作），
@@ -364,13 +390,20 @@ export function setupSurface(deps: SurfaceDeps) {
     refreshSearchIfShown,
     /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读／播放／空白起步面不算表面） */
     showing(): SurfaceRef | null {
-      return current && current.kind !== 'reader' && current.kind !== 'player' && current.kind !== 'newtab'
+      return current && current.kind !== 'reader' && current.kind !== 'player' && current.kind !== 'folder' && current.kind !== 'newtab'
         ? current
         : null
     },
     /** 现在前面是不是某本书的阅读面（Esc 的 `when` 用）；不是 ⇒ `null` */
     showingReader(): string | null {
       return current?.kind === 'reader' ? current.block : null
+    },
+    showingFolder(): string | null {
+      return current?.kind === 'folder' ? current.block : null
+    },
+    /** 资料库变了：正看着文件夹页就重画 */
+    syncFolder(): void {
+      folderFace?.sync()
     },
     /** 现在前面是不是某个视频的播放面；不是 ⇒ `null` */
     showingPlayer(): string | null {

@@ -62,5 +62,6 @@ export function migrateWorkspace(raw: unknown, target: number): unknown {
       ? { ...cur, version: 58, blocks: mergeLegacyBlocks(cur.blocks, legacyTargetKinds(cur.blocks)) }
       : { ...cur, version: 58 }
   }
+  if (cur.version === 58 && target >= 59) cur = { ...cur, version: 59 }
   return cur === ws ? raw : cur
 }

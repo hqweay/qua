@@ -31,9 +31,9 @@ const valid = (patch: Record<string, unknown> = {}): string =>
   })
 
 test('parseWorkspace: 旧版本 ⇒ expired（显式作废分支；仅支持 v55–v57 合并迁移）', () => {
-  assert.deepEqual(parseWorkspace(valid({ version: WORKSPACE_VERSION - 4 })), {
+  assert.deepEqual(parseWorkspace(valid({ version: 54 })), {
     status: 'expired',
-    version: WORKSPACE_VERSION - 4,
+    version: 54,
   })
 })
 
@@ -48,7 +48,7 @@ test('parseWorkspace: v55–v57 → 当前：历史 # 按目标身份显式合�
   const targetTag = blk({ id: 't1', props: { _aliases: ['标签'], _lists: ['tag'] } })
   const targetInst = blk({ id: 'rec1', props: { _aliases: ['记录'], _tags: ['t1'] } })
   const targetPage = blk({ id: 'p1', props: { _aliases: ['页'], _lists: ['page'] } })
-  for (const version of [WORKSPACE_VERSION - 3, WORKSPACE_VERSION - 2, WORKSPACE_VERSION - 1]) {
+  for (const version of [55, 56, 57]) {
     const raw = valid({
       version,
       blocks: [blk({ content: oldContent }), targetTag, targetInst, targetPage],
@@ -87,7 +87,7 @@ test('mergeLegacyRefFlavor：直接调用同一规则（只改 #，其它 run �
 })
 
 test('load: v55–v57 旧库迁移到当前版本（历史 # 显式合并为 tag/obj）', async () => {
-  for (const version of [WORKSPACE_VERSION - 3, WORKSPACE_VERSION - 2, WORKSPACE_VERSION - 1]) {
+  for (const version of [55, 56, 57]) {
     resetMemoryLocalStorage()
     const old = {
       version,

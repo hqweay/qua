@@ -7,7 +7,13 @@
  */
 const TAG = '$qua'
 
+/** 引擎自带的 base64（图片等大载荷快一个量级）；旧引擎没有就走下面的逐字节版本 */
+type NativeBase64 = { toBase64?: () => string }
+type NativeFromBase64 = { fromBase64?: (text: string) => Uint8Array }
+
 function bytesToBase64(bytes: Uint8Array): string {
+  const native = bytes as Uint8Array & NativeBase64
+  if (typeof native.toBase64 === 'function') return native.toBase64()
   let binary = ''
   for (let i = 0; i < bytes.length; i += 0x4000) {
     const end = Math.min(i + 0x4000, bytes.length)
@@ -19,6 +25,8 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function base64ToBytes(text: string): Uint8Array {
+  const native = Uint8Array as unknown as NativeFromBase64
+  if (typeof native.fromBase64 === 'function') return native.fromBase64(text)
   const binary = atob(text)
   const out = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
@@ -52,15 +60,14 @@ export function encodeWire(value: unknown): unknown {
   }
   if (!isPlainObject(value)) throw new TypeError('kernel wire: unsupported object')
   const record = value as Record<string, unknown>
-  const entries: [string, unknown][] = [[TAG, 'o']]
-  for (const [k, v] of Object.entries(record)) entries.push([k, encodeWire(v)])
-  if (!Object.prototype.hasOwnProperty.call(record, TAG)) {
-    // 普通对象保持普通对象形状，只有撞标签键才走转义信封
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(record)) out[k] = encodeWire(v)
-    return out
+  // 普通对象保持普通对象形状，只有撞标签键才走转义信封。
+  // 每个值只许编码一次：这里多编一遍，嵌套 n 层就是 2^n 遍
+  if (Object.prototype.hasOwnProperty.call(record, TAG)) {
+    return { [TAG]: 'o', v: Object.entries(record).map(([k, v]) => [k, encodeWire(v)]) }
   }
-  return { [TAG]: 'o', v: entries.slice(1).map(([k, v]) => [k, v]) }
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(record)) out[k] = encodeWire(v)
+  return out
 }
 
 export function decodeWire(value: unknown): unknown {

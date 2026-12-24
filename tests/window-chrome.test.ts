@@ -352,7 +352,7 @@ test('第二行左侧光标路径面包屑：Chrome 自持/阈值让位 + main �
   assert.match(crumb, /tabIconOf\(b, \{ find: input\.find \}\)/, '图标走既有 tabIconOf 链（显式 _icon／身份／类型）')
   assert.doesNotMatch(crumb, /crumb-here/, '当前选中块自身不再进面包屑')
   assert.match(crumb, /here\.setAttribute\('aria-current', 'location'\)/, '当前块以视觉隐藏节点保留读屏位置标记')
-  assert.match(main, /chrome\.renderCrumbs\(path\.slice\(0, -1\), kbGet, path\[path\.length - 1\]!\)/, '祖先可点、当前块不显示但交 Chrome 留读屏标记')
+  assert.match(main, /chrome\.renderCrumbs\(\[\.\.\.folders, \.\.\.path\.slice\(0, -1\)\], kbGet, path\[path\.length - 1\]!\)/, '祖先可点、当前块不显示但交 Chrome 留读屏标记')
   assert.match(chrome, /ancestors\.length > 0/, '没有祖先（顶层页根自身）整条隐藏')
   assert.match(chrome, /CRUMB_MIN_VISIBLE_WIDTH = 160/, '挤到最小可读宽度以下整条让位')
   assert.match(chrome, /trailEl\.offsetWidth < CRUMB_MIN_VISIBLE_WIDTH/, '阈值按本地未缩放坐标（物理 DIP）比较，页面缩放不改面包屑让位点')

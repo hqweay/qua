@@ -164,6 +164,7 @@ function stub(
 const landing = (s: Stub) => ({
   openTodayFeed: () => void s.log.push('today'),
   openParent: (id: string) => void s.log.push(`parent:${id}`),
+  removeLibraryItems: (ids: readonly string[]) => [...ids],
 })
 test('落点三档：邻页 → 任一页 → 今日日记流（删掉最后一页落在今日，不是空白）', () => {
   const a = page('A')

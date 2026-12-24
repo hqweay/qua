@@ -36,6 +36,8 @@ export interface TabIconContext {
   doc?: Doc
   /** 查标签块（借主标签的显式 `_icon`）；不给则跳过借形档 */
   find?: FindBlock
+  /** 呈现级别已经算好时直接给（文档行的抓手）；不给就从 `doc` 里现算 */
+  headingLevel?: number
 }
 
 /**
@@ -75,8 +77,9 @@ export function tabIconOf(b: Block, ctx: TabIconContext = {}): string {
   if (borrowed !== undefined) return borrowed
   const style = styleOf(b)
   if (style === 'h') {
-    if (!ctx.doc || !pathTo(ctx.doc, b.id)) return 'lucide:heading'
-    const level = Math.min(6, Math.max(1, presentedHeadingLevelAt(ctx.doc, b.id)))
+    const shown = ctx.headingLevel ?? (ctx.doc && pathTo(ctx.doc, b.id) ? presentedHeadingLevelAt(ctx.doc, b.id) : undefined)
+    if (shown === undefined) return 'lucide:heading'
+    const level = Math.min(6, Math.max(1, shown))
     return HEADING_ICONS[level - 1]!
   }
   if (style === 'ol') return 'lucide:list-ordered'

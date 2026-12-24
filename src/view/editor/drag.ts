@@ -6,8 +6,9 @@
  * 是 core 的纯函数，落手统一走 `structuralMove` 一条路，这里不发明第二条。
  */
 import { blockLabel, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
-import { setDragBlockGroup } from '../dnd.ts'
+import { isRefDrag, setDragBlockGroup } from '../dnd.ts'
 import { DragGhost, dragGhostModel } from './drag-ghost.ts'
+import { DragRoom, type RoomHit, type RoomSnapshot } from './drag-room.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 落点三态（与事件层 `showDropTarget`／`dropDrag` 的同一份形状） */
@@ -20,11 +21,38 @@ export class Drag {
   private dragFromText = false
   private dropEl: HTMLElement | null = null
   private readonly ghost = new DragGhost()
+  /** 行让位（弹簧）；这次拖拽不适用时为 null，落点照旧画指示线 */
+  private room: DragRoom | null = null
   private readonly trackOver = (e: DragEvent): void => this.ghost.move(e.clientX, e.clientY)
-  private readonly hideOnDrop = (): void => this.ghost.remove()
+  /** 预览在 window 捕获阶段就收掉，落手逻辑要晚一步才跑：先记下它停在哪 */
+  private landed: DOMRect | null = null
+  private readonly hideOnDrop = (): void => {
+    this.landed = this.ghost.rect()
+    this.ghost.remove()
+  }
   private readonly onWindowDragEnd = (): void => this.end()
+  /**
+   * 拖着滚远后起拖的行会被虚拟化摘掉，`dragend` 派给已脱离文档的节点，window 收不到。
+   * 原生拖拽期间没有 pointermove，所以松着键的移动就说明拖拽已经结束。
+   */
+  private readonly onPointerBack = (e: PointerEvent): void => {
+    if (e.buttons === 0) this.end()
+  }
 
   constructor(private readonly ed: BlockEditor) {}
+
+  /** 指针落在哪一行：让位期间按行**最终**的位置答，动画中途的位置会让落点来回跳 */
+  hit(clientY: number): RoomHit | null {
+    return this.room !== null && !isRefDrag() ? this.room.hit(clientY) : null
+  }
+
+  /** 让位收场：先记下此刻画面上的位置并撤掉位移，结构写完再从那里滑到新位置 */
+  private takeRoom(): RoomSnapshot | null {
+    const snap = this.room?.take(this.ghost.rect() ?? this.landed) ?? null
+    this.room = null
+    this.landed = null
+    return snap
+  }
 
   /** 有没有正在进行的拖拽（此刻的 DOM 选区不是插入点，reclaimCaret 据此让路） */
   get active(): boolean {
@@ -59,12 +87,15 @@ export class Drag {
       return block ? blockLabel(block, (x) => this.ed.store.find(x)) : ''
     })
     this.ghost.show(cards, origin?.x ?? 0, origin?.y ?? 0)
+    this.room = DragRoom.open(this.ed, this.dragIds)
     window.addEventListener('dragover', this.trackOver, true)
     window.addEventListener('drop', this.hideOnDrop, true)
     window.addEventListener('dragend', this.onWindowDragEnd, true)
+    window.addEventListener('pointermove', this.onPointerBack, true)
   }
 
   showDropTarget(el: HTMLElement | null, zone: DropZone | null): void {
+    this.room?.aim(el?.dataset.blockId ?? null, zone ?? 'after', isRefDrag())
     this.setDropEl(el)
     if (!el) {
       this.ed.container.classList.add('drop-end')
@@ -80,12 +111,19 @@ export class Drag {
    * 那会一边画禁行光标、一边在编辑器底部亮着「会落到末尾」的线。
    */
   clearDropTarget(): void {
+    this.room?.release()
     if (this.dropEl) delete this.dropEl.dataset.drop
     this.dropEl = null
     this.ed.container.classList.remove('drop-end')
   }
 
   drop(draggedId: string | null, targetId: string | null, zone: DropZone, asRef = false): void {
+    const from = this.takeRoom()
+    this.applyDrop(draggedId, targetId, zone, asRef)
+    from?.settle()
+  }
+
+  private applyDrop(draggedId: string | null, targetId: string | null, zone: DropZone, asRef: boolean): void {
     const id = draggedId
     if (!id) return
     /**
@@ -189,6 +227,7 @@ export class Drag {
   }
 
   end(): void {
+    const from = this.takeRoom()
     const ids = this.dragIds
     this.dragId = null
     this.dragIds = []
@@ -197,11 +236,14 @@ export class Drag {
     window.removeEventListener('dragover', this.trackOver, true)
     window.removeEventListener('drop', this.hideOnDrop, true)
     window.removeEventListener('dragend', this.onWindowDragEnd, true)
+    window.removeEventListener('pointermove', this.onPointerBack, true)
     this.ed.container.classList.remove('dragging', 'drop-end')
     if (this.dropEl) delete this.dropEl.dataset.drop
     this.dropEl = null
     for (const el of Array.from(this.ed.container.querySelectorAll<HTMLElement>('.blk[data-drop]'))) delete el.dataset.drop
     for (const x of ids) this.ed.blockEl(x)?.classList.remove('drag-src')
+    // 没落手就收场（Esc／拖出窗口）：原路滑回去
+    from?.settle()
   }
 
   private setDropEl(el: HTMLElement | null): void {

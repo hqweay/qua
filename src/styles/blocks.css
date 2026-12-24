@@ -671,19 +671,22 @@
   /* 身份色走行上的局部槽（--identity-c，由渲染层按 colorOf 写 token 引用）；
      没有配色的块回落中性——无颜色是合法态。色环（≥2 有色标签）也是这一槽的值 */
   background: var(--identity-c, var(--ui-text-tertiary));
-  opacity: var(--ui-quiet);
+  /* 状态只改 `--marker-dot-rest`，不直接写 opacity：同特异性的状态规则会盖掉悬停让位，
+     点就和抓手叠在一起（tests/marker-hover.test.ts 拦） */
+  opacity: var(--marker-dot-rest, var(--ui-quiet));
   /* 槽里其余件都是绝对定位；在流内的身份文字不许把圆点挤窄 */
   flex: 0 0 auto;
   transition: opacity 120ms ease, transform 120ms ease;
 }
-/* 悬停：抓手替换点（`.grip` 默认隐藏，见下） */
-.marker:hover::before {
+/* 悬停：抓手替换点与多标签色环（`.grip` 默认隐藏，见下） */
+.marker:hover::before,
+.marker:hover .marker-ring {
   opacity: 0;
 }
 /* 带身份色的点是「这一块是谁」的信息，不吃静息 chrome 的半透明：
    暗底上 50% 透明会把彩点压成发灰的暗点（用户对比图的核心差异）。 */
-.marker[style*='--identity-c']::before {
-  opacity: 1;
+.marker[style*='--identity-c'] {
+  --marker-dot-rest: 1;
 }
 /* 可拖动块标/抓手：悬停即抓手手势，拖动期间保持 grabbing，不显示成可点击 pointer。 */
 .marker.handle,
@@ -797,14 +800,7 @@
   .blk[data-body-collapsed='1']:not([data-has-children='1'])
 ) > .left > .marker:not(:hover)::before {
   display: block;
-  opacity: var(--ui-quiet);
-}
-/* 折叠态同样不压暗淡身份色点（选择器权重须盖过上一组折叠规则） */
-:is(
-  .blk[data-collapsed='1'],
-  .blk[data-body-collapsed='1']:not([data-has-children='1'])
-) > .left > .marker[style*='--identity-c']:not(:hover)::before {
-  opacity: 1;
+  opacity: var(--marker-dot-rest, var(--ui-quiet));
 }
 :is(
   .blk[data-collapsed='1'],
@@ -823,6 +819,7 @@
   .marker.marker-text .marker-mark,
   .marker::before,
   .marker .grip,
+  .marker .marker-ring,
   .marker::after {
     transition: none;
   }
@@ -1682,6 +1679,24 @@
     gap: var(--ui-gap-2);
   }
 }
+/* 卡片／分栏窗口的标题跟**自己的宽度**走：窗口再宽，侧槽里也只有三百来像素，
+   视口媒体查询够不着它。文档呈现的根标题同一条口径。 */
+@container qua-window (max-width: 560px) {
+  .dock-window-editor .blk[data-subject-root='1'][data-alias='1'] {
+    --subject-title-fs: var(--ui-fs-xl);
+  }
+  .dock-window-editor[data-presentation='document'] .blk[data-doc-root='1'] {
+    --doc-root-fs: var(--ui-fs-xl);
+  }
+}
+@container qua-window (max-width: 400px) {
+  .dock-window-editor .blk[data-subject-root='1'][data-alias='1'] {
+    --subject-title-fs: var(--ui-fs-lg);
+  }
+  .dock-window-editor[data-presentation='document'] .blk[data-doc-root='1'] {
+    --doc-root-fs: var(--ui-fs-lg);
+  }
+}
 .blk.drag-src {
   opacity: var(--ui-faint);
 }
@@ -1701,6 +1716,28 @@
 }
 #editor.drop-end {
   box-shadow: inset 0 -2px 0 0 var(--ui-accent);
+}
+/* 行让位期间：被拖的行已经在指针上，原处不留影；空位本身就是落点，不再画线 */
+[data-drag-room] .blk.drag-src {
+  opacity: 0;
+}
+[data-drag-room] .blk:is([data-drop='before'], [data-drop='after']),
+#editor[data-drag-room].drop-end {
+  box-shadow: none;
+}
+.drag-slot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--ui-z-rail);
+  pointer-events: none;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-hover);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+}
+.drag-slot[data-on='1'] {
+  opacity: 1;
 }
 /* ---------------- 属性段
    一个平铺列表：同一 propId 只出现一次、来源并列；声明未填的显示「待填」。
@@ -4523,8 +4560,13 @@
 /* 面板隐藏时槽塌成零高：＋留在负偏移会压到上一行（标题气口那颗＋或最后一块的块标）。
    没有面板可对齐，就落到槽下沿——仍在最后一行之后、下一段边界之前。 */
 #editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert,
+#editor[data-presentation='document'] > .sec > .sec-mount:not(:has(> .mount)) > .blk-insert,
 .dock-window-editor > .sec > .sec-mount > .blk-insert {
   top: calc(var(--ui-gap-6) / 2);
+}
+/* 文档的文字列就是左缘：＋对齐文字，不落进字里 */
+#editor[data-presentation='document'] > .sec > .sec-mount > .blk-insert {
+  left: var(--ui-gap-4);
 }
 /* 一颗一屏：根行（标题气口）归上＋，子行与挂载槽归下＋。
    用兄弟选择器 ~ 代替祖先 :has()：鼠标滑过行时不再触发整段 .sec 的 :has() 重算。 */
@@ -6035,6 +6077,7 @@
   border-radius: var(--ui-radius-pill);
   background: var(--identity-ring);
   opacity: var(--ui-quiet);
+  transition: opacity 120ms ease;
 }
 .marker.marker-query::before,
 .marker.marker-schema::before,
@@ -7530,9 +7573,11 @@ button.blk-auto-chip {
 :is(#editor, .dock-window-editor)[data-presentation='document'] {
   /* 可读宽度是**文字**宽度：两侧至少留出块标列，标记挂在文字列左侧 */
   padding-inline: max(
-    calc(var(--ui-marker-slot) + var(--ui-gap-4)),
+    calc(var(--doc-handle-w) + var(--ui-caret-size) + var(--ui-gap-5)),
     calc((100% - var(--ui-doc-measure)) / 2)
   );
+  /* 抓手胶囊：类型图标 ＋ 六点 */
+  --doc-handle-w: 42px;
   /* 文档列表的标记列宽：与层级缩进同一格，嵌套正文段落才能与父列表文字对齐 */
   --doc-list-marker-col: var(--ui-indent);
 }
@@ -7600,7 +7645,7 @@ button.blk-auto-chip {
   flex-basis: 100%;
 }
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
-  font-size: calc(var(--doc-fs) * var(--doc-h1-scale));
+  font-size: var(--doc-root-fs, calc(var(--doc-fs) * var(--doc-h1-scale)));
   font-weight: 600;
 }
 /* 页根/有名字的根的正文是副标题，不跟标题一起放大 */
@@ -7639,6 +7684,7 @@ button.blk-auto-chip {
  */
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='p'] .marker-mark,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='h'] .marker-mark,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-quote-head='1'] .marker::before,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker::before,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker::before,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
@@ -7647,8 +7693,50 @@ button.blk-auto-chip {
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ring {
   opacity: 0;
 }
-:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .marker .grip {
-  opacity: var(--ui-soft);
+/*
+ * **抓手胶囊**：悬停整行就在文字列左边浮出（光标所在行不常驻，写字时左边是干净的）。
+ * 它是 `.marker` 的子件，拖动与点击沿用块标那一套；列表的圆点是正文，留在原处不让位。
+ */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-doc] {
+  right: calc(100% - var(--ui-marker-box) + var(--ui-gap-1) + var(--doc-handle-shift, 0px));
+  width: var(--doc-handle-w);
+  height: 26px;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  box-shadow: 0 0 0 1px var(--ui-border), var(--ui-shadow-low);
+  color: var(--ui-text-tertiary);
+}
+:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-doc] > * {
+  flex: 0 0 auto;
+  margin-inline: var(--ui-gap-1);
+}
+/* 列表的圆点与编号占着正文列：抓手退回段落那一列，同一层的抓手上下对齐、也不压编号 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
+  --doc-handle-shift: calc(var(--ui-content-offset) + var(--ui-gutter-shift));
+}
+/* 折叠三角让到抓手外侧：有没有下级，抓手都停在同一列 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-doc-root='1']) > .left > .fold {
+  left: calc(var(--ui-marker-slot) - var(--doc-handle-w) - var(--ui-caret-size) - var(--ui-gap-2) - var(--doc-handle-shift, 0px));
+}
+:is(#editor, .dock-window-editor)[data-presentation='document']:not(.dragging) .blk:hover > .left > .marker .grip[data-doc] {
+  opacity: 1;
+}
+:is(#editor, .dock-window-editor)[data-presentation='document'] .marker:hover .grip[data-doc] {
+  background: var(--ui-bg-hover);
+}
+/* 胶囊自己就是底盘；圆点与编号是正文，悬停时不让位 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-collapsed='1']) > .left > .marker:hover::after {
+  opacity: 0;
+}
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1'] > .left > .marker.bullet:not(.marker-text):hover::before {
+  opacity: var(--marker-dot-rest, var(--ui-quiet));
+}
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1'] > .left > .marker.marker-text:hover .marker-mark {
+  opacity: 1;
+}
+/* 空行也有抓手：静息隐藏的是圆点，不是手柄 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-marker-quiet='1']:hover > .left > .marker {
+  opacity: 1;
 }
 
 /* 导轨是结构 chrome：文档阅读面默认不画 */
