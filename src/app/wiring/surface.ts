@@ -153,6 +153,13 @@ export function setupSurface(deps: SurfaceDeps) {
   function render(): void {
     const chrome = deps.getChrome()
     const el = chrome.centerSurfaceEl
+    /** 顶栏也要认这一面：写在 body 上，样式不必从最外层用 `:has()` 反查整页 */
+    const setFace = (face: string | null): void => {
+      for (const [host, key] of [[el, 'face'], [document.body, 'centerFace']] as const) {
+        if (face === null) delete host.dataset[key]
+        else host.dataset[key] = face
+      }
+    }
     // 每次换面先收回上一张面的挂载：助手只是把同一会话视图挪走，不销毁会话
     assistantCleanup?.()
     assistantCleanup = null
@@ -174,7 +181,7 @@ export function setupSurface(deps: SurfaceDeps) {
       el.hidden = true
       el.replaceChildren()
       // 外框的「这一面要不要整面滚」由面自己说（搜索面是主从布局，左右各自滚）
-      delete el.dataset.face
+      setFace(null)
       chrome.scrollEl.hidden = false
       return
     }
@@ -188,7 +195,7 @@ export function setupSurface(deps: SurfaceDeps) {
         readerFace = new ReaderFace(deps.readerDeps(), current.block, current.locator)
         readerBook = current.block
         el.replaceChildren()
-        el.dataset.face = 'reader'
+        setFace('reader')
         el.hidden = false
         chrome.scrollEl.hidden = true
         void readerFace.mount(el)
@@ -204,7 +211,7 @@ export function setupSurface(deps: SurfaceDeps) {
         folderFace = deps.mountFolder(current.block)
         folderBlock = current.block
         el.replaceChildren()
-        el.dataset.face = 'folder'
+        setFace('folder')
         el.hidden = false
         chrome.scrollEl.hidden = true
         folderFace.mount(el)
@@ -218,7 +225,7 @@ export function setupSurface(deps: SurfaceDeps) {
     if (current.kind === 'utility' && current.face === 'search') {
       const face = openSearchFace()
       if (face.root.parentElement !== el) el.replaceChildren()
-      el.dataset.face = current.face
+      setFace(current.face)
       el.hidden = false
       chrome.scrollEl.hidden = true
       face.mount(el)
@@ -226,7 +233,7 @@ export function setupSurface(deps: SurfaceDeps) {
     }
     if (current.kind === 'utility' && current.face === 'assistant') {
       el.replaceChildren()
-      el.dataset.face = current.face
+      setFace(current.face)
       el.hidden = false
       chrome.scrollEl.hidden = true
       const host = document.createElement('div')
@@ -242,7 +249,7 @@ export function setupSurface(deps: SurfaceDeps) {
     if (current.kind === 'newtab') {
       if (!newTabFace) newTabFace = new NewTabFace(deps.newTabDeps())
       if (newTabFace.root.parentElement !== el) el.replaceChildren(newTabFace.root)
-      el.dataset.face = 'newtab'
+      setFace('newtab')
       el.hidden = false
       chrome.scrollEl.hidden = true
       if (!newTabFace.root.contains(document.activeElement)) newTabFace.focus()
@@ -263,7 +270,7 @@ export function setupSurface(deps: SurfaceDeps) {
         pendingKeysActionId = undefined
       }
       el.replaceChildren()
-      el.dataset.face = current.face
+      setFace(current.face)
       el.hidden = false
       chrome.scrollEl.hidden = true
       face.mount(el)
@@ -279,8 +286,8 @@ export function setupSurface(deps: SurfaceDeps) {
     // 同一具身体再画：syncChildren 同序零触碰（replaceChildren 会把已挂着的
     // 节点摘下重挂，指针下那颗折叠钮照样闪）
     syncChildren(el, [body])
-    if (current.kind === 'utility') el.dataset.face = current.face
-    else delete el.dataset.face
+    if (current.kind === 'utility') setFace(current.face)
+    else setFace(null)
     el.hidden = false
     chrome.scrollEl.hidden = true
   }

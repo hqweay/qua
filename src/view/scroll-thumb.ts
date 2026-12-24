@@ -59,15 +59,22 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
   const queue = (): void => {
     if (raf === 0) raf = requestAnimationFrame(paint)
   }
+  /** 上一次贴在哪：正文长高只改滑块，不必每回重新定位、逼浏览器当场排两次版 */
+  let pinned = ''
   const measure = (): void => {
     view = scroller.clientHeight
     content = scroller.scrollHeight
     if (view > 0) {
       const box = scroller.getBoundingClientRect()
+      const from = host.getBoundingClientRect()
+      const spot = [box.right, box.top, from.left, from.top].join()
+      if (spot === pinned) return paint()
       el.style.left = '0'
       el.style.top = '0'
       el.style.transform = ''
       const at = el.getBoundingClientRect()
+      // 滑块藏着时量不到自己有多宽，这次的位置不作数
+      pinned = at.width > 0 ? spot : ''
       el.style.left = CSS.px(box.right - at.left - at.width).toString()
       el.style.top = CSS.px(box.top - at.top).toString()
     }

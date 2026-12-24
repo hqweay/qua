@@ -12,6 +12,7 @@
  * （折叠箭头／圆点／拖拽把手）、拖拽重排（HTML5 DnD，before/after/inside 三区）。
  * 键盘**一个都不在这里处理**——全部交给绑定表。
  */
+import { ScrollPort } from '../scroll-port.ts'
 import {
   BlockStore,
   CommandLog,
@@ -1189,6 +1190,8 @@ export class BlockEditor {
   private edited = new Set<string>()
   /** 事件监听面：比 container 大一圈（点空白、拖拽落点都在它上面），见 `ViewOpts.blankArea` */
   blankArea: HTMLElement
+  /** 真正露在屏幕上的那块：窗口化、换窗、定位都按它，不按 `blankArea` 的高度 */
+  readonly port: ScrollPort
   /**
    * 这一面画不画段边的插入标记（＋）。
    * ⚠️ 公开：渲染层要按它决定**页/日记根行有没有标题-正文气口**（`data-title-gap`）
@@ -1304,6 +1307,7 @@ export class BlockEditor {
     liveEditors.add(this)
     this.container = o.container
     this.blankArea = o.blankArea ?? o.container
+    this.port = new ScrollPort(o.container, () => this.blankArea)
     this.allowInsertMarks = o.allowInsertMarks !== false
     this.rowSelection = o.rowSelection
     this.allowRootRemove = o.allowRootRemove !== false
@@ -2372,8 +2376,7 @@ export class BlockEditor {
         this.syncWindowOnScroll()
       })
     }
-    this.blankArea.addEventListener('scroll', onScroll, { passive: true })
-    return () => this.blankArea.removeEventListener('scroll', onScroll)
+    return this.port.onScroll(onScroll)
   }
 
   /**
@@ -2420,6 +2423,7 @@ export class BlockEditor {
      *    组合结束后的下一次滚动再补。
      */
     if (this.composingNow()) return
+    if (this.render.coversAll() || (this.port.nested && !this.port.shown)) return
     const anchor = this.render.topRowId()
     if (anchor === null) return
     if (!this.render.needsRecenter(anchor)) return
@@ -3260,7 +3264,7 @@ export class BlockEditor {
     if (!this.blockEl(id) && this.virtualize && this.rowPosition(id) !== undefined) this.applyWindow(id)
     const el = this.blockEl(id)
     if (!el) return
-    const area = this.blankArea.getBoundingClientRect()
+    const area = this.port.box()
     const box = el.getBoundingClientRect()
     if (box.top < area.top || box.bottom > area.bottom) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }

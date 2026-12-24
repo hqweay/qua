@@ -69,6 +69,8 @@ import { isEmptyContent, plainText } from '../../core/model/runs.ts'
 import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
+import type { PortBox } from '../scroll-port.ts'
+import { whenRowsStill } from '../row-motion.ts'
 import { needsRecenterWindow, windowAroundRow } from './virtual-window.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -126,6 +128,17 @@ const ROW_CHROME_CLASSES = [
   'blk-def-body',
 ] as const
 
+/** 日记那一段自己有边界；写在段上，样式不必反过来用 `:has()` 问里面装着什么 */
+function markJournalSec(sec: HTMLElement, head: Node | undefined): void {
+  const role = head instanceof HTMLElement && head.dataset.depth === '0' ? (head.dataset.role ?? '') : ''
+  if (role.split(' ').includes('journal')) sec.dataset.journal = '1'
+  else delete sec.dataset.journal
+}
+
+/** 离屏预量一批最多占多久、最多几行 */
+const OFFSCREEN_BUDGET_MS = 5
+const MAX_IDLE_BATCH = 64
+
 export class RenderOps {
   private readonly epoch: LayoutEpoch
   private readonly mountObserver: ResizeObserver | null
@@ -140,7 +153,8 @@ export class RenderOps {
       isActive: () => this.ed.virtualize && this.ed.layout === 'column',
       widthSettled: (width) => this.applyWidthChange(width),
       heightSettled: () => this.syncViewportHeight(),
-      measureOffscreen: () => this.measureOffscreenBatch(),
+      // 拖着、滑着的时候让路：这一批晚几百毫秒没人察觉，卡一帧看得见
+      measureOffscreen: () => whenRowsStill(() => this.measureOffscreenBatch()),
     })
     this.mountObserver =
       typeof ResizeObserver === 'undefined'
@@ -719,7 +733,7 @@ export class RenderOps {
     if (!this.ed.virtualize || this.ed.layout !== 'column' || !(width > 0)) return
     this.invalidateHeights(width)
     this.syncMountedSectionMounts()
-    if (!(this.ed.blankArea.clientHeight > 0)) return
+    if (!this.ed.port.shown) return
     this.measureRows(this.mounted)
     this.refreshPlaceholderHeights()
     this.syncWindowToViewport()
@@ -796,9 +810,11 @@ export class RenderOps {
      */
     const batch: VisibleRow[] = []
     const onScreen: string[] = []
+    const shown = new Set(this.ed.ownRowEls().map((el) => el.dataset.blockId))
     for (const r of slice) {
-      if (this.ed.blockEl(r.block.id)) onScreen.push(r.block.id)
-      else batch.push(r)
+      if (shown.has(r.block.id)) onScreen.push(r.block.id)
+      // 为量一个高把整张看板、整个镜像建出来，比滚到它时再量贵几百倍；先用估算
+      else if (!this.hasLiveBody(r)) batch.push(r)
     }
     this.measureRows(onScreen)
     if (batch.length === 0) {
@@ -806,6 +822,7 @@ export class RenderOps {
       if (this.measureCursor < this.measureQueue.length) this.scheduleOffscreenMeasure()
       return
     }
+    const began = performance.now()
     const host = document.createElement('div')
     /**
      * ⚠️ **必须同时带上 id 与类名**：行高的来源不只是 `.blk` 自己的 CSS——
@@ -875,6 +892,7 @@ export class RenderOps {
       }
     }
     host.remove()
+    this.tuneIdleBatch(batch.length, performance.now() - began)
     /**
      * 量完要**回写占位**：头尾那两个 `.ph` 的高度是按旧表算的，不回写就还是旧数。
      * 只改样式高度，不重挂 DOM（不闪、不动滚动位）。
@@ -896,8 +914,15 @@ export class RenderOps {
     }
   }
 
-  /** 一次空闲批次量多少行（`requestIdleCallback` 的单次预算内量得完的量级） */
-  private idleBatch = 64
+  /**
+   * 一次空闲批次量多少行，按上一批的耗时调：一行正文与一行带查询结果的块差几十倍，
+   * 按行数定死，内容一重「空闲时」的活就占掉好几帧。
+   */
+  private idleBatch = 16
+  private tuneIdleBatch(rows: number, ms: number): void {
+    const fit = ms > 0 ? Math.floor((rows * OFFSCREEN_BUDGET_MS) / ms) : MAX_IDLE_BATCH
+    this.idleBatch = Math.max(1, Math.min(MAX_IDLE_BATCH, this.idleBatch * 2, fit))
+  }
   /** 每份文档最多预量多少行（超过就按「滚到哪量到哪」，见 `measureOffscreenBatch`） */
   private readonly offscreenMaxRows = 2000
 
@@ -1317,7 +1342,6 @@ export class RenderOps {
       this.renderAll()
       return
     }
-    const area = this.ed.blankArea
     const anchorTop = oldEl.getBoundingClientRect().top
     // 重画会把旧行从树上摘下来一瞬（`textContent = ''`）：焦点若在旧行里（里层编辑岛
     // 正在输入），那一刻就被Chrome交给 body，插回去也不会自己回来 —— 正在输入的表面
@@ -1371,7 +1395,7 @@ export class RenderOps {
     const keptRow = this.ed.blockEl(anchorId)
     if (keptRow) {
       const delta = keptRow.getBoundingClientRect().top - anchorTop
-      if (delta !== 0) area.scrollTop += delta
+      if (delta !== 0) this.ed.port.scrollBy(delta)
     }
     // 旧行是原样换回的：光标标记与块选区漆层按换回后的 DOM 重打一遍
     this.repaintOverlays()
@@ -1527,9 +1551,10 @@ export class RenderOps {
    */
   private captureViewportAnchor(): ViewportAnchor | null {
     const area = this.ed.blankArea
-    const box = area.getBoundingClientRect()
+    const { port } = this.ed
     const rows = this.ed.rows()
-    if (rows.length === 0) return null
+    if (rows.length === 0 || (port.nested && !port.shown)) return null
+    const box = port.box()
     if (!this.viewportTopInPlaceholder(box)) {
       for (const el of this.ed.ownRowEls()) {
         const id = el.dataset.blockId
@@ -1548,7 +1573,7 @@ export class RenderOps {
   }
 
   /** 视口顶是否落在头/尾占位里（此时按高度索引反查行，不能拿窗口里碰巧露出的行当锚） */
-  private viewportTopInPlaceholder(box: DOMRect): boolean {
+  private viewportTopInPlaceholder(box: PortBox): boolean {
     const first = this.ed.container.firstElementChild
     const last = this.ed.container.lastElementChild
     for (const child of first === last ? [first] : [first, last]) {
@@ -1565,11 +1590,13 @@ export class RenderOps {
     const area = this.ed.blankArea
     const el = this.ed.blockEl(anchor.blockId)
     if (el) {
-      const cur = el.getBoundingClientRect().top - area.getBoundingClientRect().top
+      const cur = el.getBoundingClientRect().top - this.ed.port.box().top
       // 不到半像素不写：写一次滚动位就会打断正在滑的滚轮
-      if (Math.abs(cur - anchor.delta) >= 0.5) area.scrollTop += cur - anchor.delta
+      if (Math.abs(cur - anchor.delta) >= 0.5) this.ed.port.scrollBy(cur - anchor.delta)
       return
     }
+    // 像素坐标只对自己的滚动盒子有意义；外面那层滚到哪由外面说了算
+    if (this.ed.port.nested) return
     const max = Math.max(0, area.scrollHeight - area.clientHeight)
     area.scrollTop = Math.min(Math.max(0, anchor.top), max)
   }
@@ -1754,6 +1781,7 @@ export class RenderOps {
     sec.className = 'sec'
     sec.dataset.shell = col.date
     sec.dataset.shellKind = col.kind
+    sec.dataset.journal = '1'
     const head = document.createElement('div')
     head.className = 'blk'
     head.dataset.depth = '0'
@@ -1917,6 +1945,7 @@ export class RenderOps {
       const rowEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id))
       this.noteRowMeta(r)
       sec.appendChild(rowEl)
+      if (r.depth === 0) markJournalSec(sec, rowEl)
       // 行表只收真行：占位节点没有 `data-block-id`（rebuildWith 随后会换回真行并登记）
       if (rowEl.dataset.blockId === r.block.id) this.ed.setRowEl(r.block.id, rowEl)
     }
@@ -2218,7 +2247,7 @@ export class RenderOps {
         const at = anchor ? this.ed.rowPosition(anchor.blockId) : undefined
         if (!anchor || at === undefined) return false
         // 窗里的行换过之后还盖得住视口才留用；盖不住就换窗
-        const opts = { viewport: this.ed.blankArea.clientHeight, radius: this.ed.radius }
+        const opts = { viewport: this.ed.port.height, radius: this.ed.radius }
         const { index } = this.ensureHeightIndex()
         const inRow = Math.max(0, -anchor.delta)
         const want = windowAroundRow(index, at, opts, inRow)
@@ -2234,7 +2263,7 @@ export class RenderOps {
         const anchorId = this.ed.sel?.aBlock ?? allRows[0]?.block.id
         const anchor = anchorId !== undefined ? (this.ed.rowPosition(anchorId) ?? 0) : 0
         const coversAll = windowAroundRow(heights.index, anchor, {
-          viewport: this.ed.blankArea.clientHeight,
+          viewport: this.ed.port.height,
           radius: this.ed.radius,
         })
         if (coversAll.from !== 0 || coversAll.to < allRows.length) return false
@@ -2370,6 +2399,7 @@ export class RenderOps {
         if (!slot) born.push((slot = this.makeMountSlot(sec.rootId !== '' ? sec.rootId : null)))
         sec.children.push(slot)
       }
+      markJournalSec(sec.el, sec.children[0])
       syncChildren(sec.el, sec.children)
     }
     const openSec = (rootId: string): SecPlan => {
@@ -3291,12 +3321,7 @@ export class RenderOps {
        * 身体看得见才占高 —— 两层折叠位都要看（`bodyVisible`）：只判 `isFolded`
        * 会让「只收了身体」的行在虚拟化里仍按带身体算，滚动条系统性偏大。
        */
-      (Boolean(this.ed.events.viewBody || this.ed.events.automationBody || this.ed.events.defBody) &&
-        rowHasInlineViewBody(r) &&
-        bodyVisible(this.ed.doc, r.block.id)) ||
-        (Boolean(this.ed.events.embedBody) &&
-          rowHasEmbedViewBody(r.block, (id) => this.ed.store.find(id)) &&
-          bodyVisible(this.ed.doc, r.block.id)),
+      this.hasLiveBody(r),
       // 行数由装配层给（密度档 ＋ 单块展开）；没有这一格 ⇒ 不画属性区
       manage > 0 ? 0 : propsRows(r.block.id, below?.get(r.block.id)),
       // 主体根行的那一档取代块下行（同一格的两个角色，装配层只给一个）
@@ -3317,20 +3342,33 @@ export class RenderOps {
     return height + (sectionGap ? JOURNAL_SECTION_GAP_H : 0) + mountExtra + rowExtra
   }
 
+  /** 行里装着另一张视图（查询结果、自动化、镜像），而且没收起 */
+  private hasLiveBody(r: VisibleRow): boolean {
+    const { events } = this.ed
+    const inline = Boolean(events.viewBody || events.automationBody || events.defBody) && rowHasInlineViewBody(r)
+    const embed = Boolean(events.embedBody) && rowHasEmbedViewBody(r.block, (id) => this.ed.store.find(id))
+    return (inline || embed) && bodyVisible(this.ed.doc, r.block.id)
+  }
+
+  /** 全部行都挂着：怎么滚都不用换窗 */
+  coversAll(): boolean {
+    return this.winFrom === 0 && this.winTo >= this.ed.rows().length
+  }
+
   /** 这一行是不是已经贴着窗口边（虚拟化的滚动联动据此决定换不换窗） */
   needsRecenter(blockId: string): boolean {
     // 行下标查表（O(1)）：滚动事件里每次都问，`rows().findIndex` 是 O(全量行)
     const i = this.ed.rowPosition(blockId)
     if (i === undefined) return false
     const heights = this.ensureHeightIndex()
-    const viewport = this.ed.blankArea.clientHeight
+    const viewport = this.ed.port.height
     let anchorOffset = 0
     if (viewport > 0 && i >= this.winFrom && i < this.winTo) {
       const el = this.ed.blockEl(blockId)
       if (el) {
         anchorOffset = Math.max(
           0,
-          this.ed.blankArea.getBoundingClientRect().top - el.getBoundingClientRect().top,
+          this.ed.port.box().top - el.getBoundingClientRect().top,
         )
       }
     }
@@ -3353,8 +3391,7 @@ export class RenderOps {
     const rows = this.ed.rows()
     this.probe.topRowCalls++
     if (rows.length === 0) return null
-    const area = this.ed.blankArea
-    const box = area.getBoundingClientRect()
+    const box = this.ed.port.box()
     /**
      * 只扫**已挂载的窗口**：窗口外的行没有 DOM，`blockEl` 对每一行都是一次
      * 全容器选择器查询——旧写法在滚动事件里对全量行做这件事，是滚动路径上的 O(N)。
@@ -3429,7 +3466,7 @@ export class RenderOps {
         heights.index,
         ci,
         {
-          viewport: this.ed.blankArea.clientHeight,
+          viewport: this.ed.port.height,
           radius: this.ed.radius,
         },
         anchorOffset,

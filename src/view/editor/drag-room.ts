@@ -7,6 +7,7 @@
 import { landingDepth } from '../../core/model/landing.ts'
 import { styleOf, typeDeclOf } from '../../core/index.ts'
 import { Offsets } from '../offsets.ts'
+import { setRowsMoving } from '../row-motion.ts'
 import { DragSlot } from './drag-slot.ts'
 import { RailStitch, type StitchRow } from './rail-stitch.ts'
 import { joinPlates } from './row-plate.ts'
@@ -90,6 +91,7 @@ export class DragRoom {
   private readonly slot: DragSlot
   /** 行的位置量过还有效；滚动、换行之后重量 */
   private fresh = false
+  private measured = 0
   private readonly watch: MutationObserver
   /** 起拖时量下的源行：拖着滚远了它们会被虚拟化摘掉，高度不能再现量 */
   private readonly lifted: readonly { pos: number; height: number }[]
@@ -187,6 +189,8 @@ export class DragRoom {
         this.paintSlot(true)
       })
     document.addEventListener('scroll', this.onScroll, true)
+    // 手还没松就一直算在动：后台的活夹在两次让位之间照样看得见一顿
+    setRowsMoving(this, true)
   }
 
   private get guest(): boolean {
@@ -370,6 +374,7 @@ export class DragRoom {
     document.removeEventListener('scroll', this.onScroll, true)
     this.watch.disconnect()
     this.done = true
+    setRowsMoving(this, false)
     this.fresh = false
     this.measure()
     const { ed, field, stitch } = this
@@ -469,8 +474,14 @@ export class DragRoom {
     this.paintSlot(this.showing)
   }
 
+  /** 上一次开在哪；指针在同一格里挪动时一样，不必重写一遍再逼浏览器当场排版 */
+  private opened = ''
+
   private openAt(at: number, on: boolean): void {
     this.measure()
+    const key = [at, on, this.height, this.next?.depth, this.next?.until, this.next?.prev.id, this.measured].join()
+    if (key === this.opened && this.showing === on) return
+    this.opened = key
     const row = this.rows.find((r) => r.pos >= at - EPS)
     this.at = row && at !== Infinity && this.isSource(row) ? this.home : at
     this.shift()
@@ -484,6 +495,7 @@ export class DragRoom {
   private measure(): void {
     if (this.fresh) return
     this.fresh = true
+    this.measured++
     const { ed } = this
     const mirrors = mirrorsIn(ed)
     this.rows = stageRows(ed, mirrors)

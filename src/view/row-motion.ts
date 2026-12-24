@@ -23,6 +23,10 @@ export function setRowsMoving(owner: object, on: boolean): void {
   else if (moving.delete(owner) && moving.size === 0) release()
 }
 
+export function rowsMoving(): boolean {
+  return moving.size > 0
+}
+
 /** 行停着就立刻做，动着就等停稳；返回取消函数 */
 export function whenRowsStill(fn: () => void): () => void {
   if (moving.size === 0) {

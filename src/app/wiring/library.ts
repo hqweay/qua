@@ -554,10 +554,13 @@ export function setupLibrary(d: LibraryWiringDeps) {
       sections.set(host, face)
       if (face.root.parentElement === slot) face.sync()
       else face.mount(slot, slot.querySelector(':scope > .mount'))
+      const sec = slot.closest<HTMLElement>('.sec')
+      if (sec) sec.dataset.libCards = '1'
     }
     for (const [host, face] of sections) {
       if (live.has(host)) continue
       room.unobserve(face.root)
+      delete face.root.closest<HTMLElement>('.sec')?.dataset.libCards
       face.dispose()
       sections.delete(host)
     }

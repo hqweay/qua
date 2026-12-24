@@ -149,7 +149,7 @@ test('快捷键页：搜索/录制钮固定在标题行右侧、计数在组标�
 test('设置页顶栏渐隐过渡：仅设置面激活时 .topbar-main 从 surface 渐变到 sunken，底端接设置导航', () => {
   assert.match(
     shell,
-    /body:has\(#center-surface\[data-face='settings'\]\) \.topbar-main\s*\{[^}]*background:\s*linear-gradient\(to bottom,\s*var\(--ui-surface\) 0%,\s*var\(--ui-surface-sunken\) 100%\);/s,
+    /body\[data-center-face='settings'\] \.topbar-main\s*\{[^}]*background:\s*linear-gradient\(to bottom,\s*var\(--ui-surface\) 0%,\s*var\(--ui-surface-sunken\) 100%\);/s,
     '仅设置面激活时顶栏页签条走 surface → sunken 渐变',
   )
   assert.match(shell, /\.topbar-main\s*\{[^}]*background:\s*transparent;/s, '默认顶栏仍透明')

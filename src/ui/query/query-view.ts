@@ -140,6 +140,7 @@ import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
 import { DeferredFlush } from '../../view/editor/deferred-flush.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { rowsMoving, whenRowsStill } from '../../view/row-motion.ts'
 import { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { mountTitleEditor, type TitleEditor } from '../block-ui/title-editor.ts'
@@ -920,6 +921,7 @@ export class ViewHost {
   private title: TitleEditor | null = null
   /** 查询视图自己的 stale 订阅（只点亮提示、不重排——冻结成员是 D4） */
   private readonly offStale: () => void
+  private cancelStill = (): void => {}
   /** 记录面的块菜单委托（右键一行/一张卡；拆台时摘掉） */
   private readonly offContextMenu: () => void
   private readonly offMarkerClick: () => void
@@ -1225,6 +1227,17 @@ export class ViewHost {
         this.sync()
         return
       }
+      // 行正滑进落点：这里一次重算几十毫秒，等它停稳再做，动画不缺帧
+      if (rowsMoving()) {
+        this.noteTouched(ids)
+        this.cancelStill()
+        this.cancelStill = whenRowsStill(() => {
+          this.sync()
+          this.reconcileSelection()
+          this.paintSelection()
+        })
+        return
+      }
       if (ids.length > 0 || labelIds.length > 0) {
         /**
          * **拥有者自己的配置变了**（`_query`／`_views`／`_activeView`／名字）⇒ 重读重画。
@@ -1387,6 +1400,7 @@ export class ViewHost {
     this.offContextMenu()
     this.offMarkerClick()
     this.offStale()
+    this.cancelStill()
     // 这一台宿主拆了，镜头浮层不能还挂着一份旧面板（关层会回调 onClose 清引用）
     if (this.optionsHost?.isConnected) this.deps.closeLens?.()
     this.optionsHost = null

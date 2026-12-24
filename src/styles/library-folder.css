@@ -485,10 +485,10 @@
 }
 
 /* ------------------------------------------------ 卡片在正文上面：标题行腾出一块，卡片钉在那里 */
-body[data-library-cards='above'] #editor[data-library]:has(.libf[data-embedded]) {
+body[data-library-cards='above'] #editor[data-library] {
   position: relative;
 }
-body[data-library-cards='above'] #editor[data-library] > .sec:has(.libf[data-embedded]) > .blk[data-doc-root='1'] {
+body[data-library-cards='above'] #editor[data-library] > .sec[data-lib-cards='1'] > .blk[data-doc-root='1'] {
   anchor-name: --lib-title;
   padding-bottom: calc(var(--lib-cards-h, 0px) + var(--ui-gap-6) + var(--ui-gap-4));
 }
