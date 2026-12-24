@@ -205,7 +205,7 @@ function ocrRuntimeAssets(): Plugin {
   }
 }
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
   base: './',
   plugins: [inlineWasm(), pdfjsAssets(), ocrDetectionNormalization(), ocrRuntimeAssets()],
   build: {
@@ -213,6 +213,8 @@ export default defineConfig(({ command }) => ({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
+      // 便签小窗是单独的一页（`electron/quick-note.ts`）
+      input: ['index.html', 'note.html'],
       output: {
         /**
          * 图标 path 数据（纯数据、约 1M 源文本）拆成独立 chunk：
@@ -232,15 +234,15 @@ export default defineConfig(({ command }) => ({
    * 反过来，产品构建不带这个 flag ⇒ 整个测试面在打包时就没了，不是「藏起来」而是不存在。
    */
   define: {
-    __QUA_TEST__: JSON.stringify(process.env.VITE_QUA_TEST === '1'),
+    __QUA_TEST__: JSON.stringify(mode === 'test' || process.env.VITE_QUA_TEST === '1'),
     __QUA_VERSION__: JSON.stringify(VERSION),
     /**
      * 「测试面在不在这次构建里」的**唯一**编译期判据：dev server（command === 'serve'）
-     * 恒真，构建产物看 `VITE_QUA_TEST`。消费方就地写 `const DEV_SURFACE = __QUA_DEV_SURFACE__`
+     * 恒真，构建产物看 test 模式或 `VITE_QUA_TEST`。消费方就地写 `const DEV_SURFACE = __QUA_DEV_SURFACE__`
      * ——define 注入的是字面量，esbuild 折叠、rollup 把假分支整个摇出产物；
      * 经参数传布尔做不到这一点（运行时值不参与摇树）。
      */
-    __QUA_DEV_SURFACE__: JSON.stringify(command === 'serve' || process.env.VITE_QUA_TEST === '1'),
+    __QUA_DEV_SURFACE__: JSON.stringify(command === 'serve' || mode === 'test' || process.env.VITE_QUA_TEST === '1'),
   },
   /**
    * `jieba-wasm` 的 web 构建用 `new URL('…wasm', import.meta.url)` 延迟取 wasm。
@@ -267,6 +269,7 @@ export default defineConfig(({ command }) => ({
    */
   worker: { format: 'iife', plugins: () => [inlineWasm(), ocrDetectionNormalization(), ocrRuntimeAssets()] },
   // 固定端口 5180（README 写死的那个）
-  server: { port: 5180, strictPort: true },
+  // 本机工具与临时文件都在 .cache：监视它会撞上被占用的文件，整个 dev 就崩
+  server: { port: 5180, strictPort: true, watch: { ignored: ['**/.cache/**'] } },
   preview: { port: 5180, strictPort: true },
 }))

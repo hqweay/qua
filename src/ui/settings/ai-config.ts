@@ -40,6 +40,7 @@ import type { AssistantModelChoice } from '../overlay/assistant-model-picker.ts'
 
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
+import { settingRow } from './setting-row.ts'
 import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
 import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
 import { AgentDetectionStore } from './agent-detection.ts'
@@ -138,15 +139,15 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge, AiAcpBridg
 
 type AiTab = 'providers' | 'agents' | 'quota' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
 
-const AI_TABS: readonly { tab: AiTab; label: MsgId; icon: IconName }[] = [
-  { tab: 'providers', label: 'ui.ai.tab.providers', icon: 'plug' },
-  { tab: 'agents', label: 'ui.ai.tab.agents', icon: 'bot' },
-  { tab: 'quota', label: 'ui.ai.tab.quota', icon: 'gauge' },
-  { tab: 'model', label: 'ui.ai.tab.model', icon: 'cpu' },
-  { tab: 'recipes', label: 'ui.ai.tab.recipes', icon: 'wand-sparkles' },
-  { tab: 'skills', label: 'ui.ai.tab.skills', icon: 'book-open' },
-  { tab: 'mcp', label: 'ui.ai.tab.mcp', icon: 'server' },
-  { tab: 'web', label: 'ui.ai.tab.web', icon: 'globe' },
+const AI_TABS: readonly { tab: AiTab; label: MsgId }[] = [
+  { tab: 'providers', label: 'ui.ai.tab.providers' },
+  { tab: 'agents', label: 'ui.ai.tab.agents' },
+  { tab: 'quota', label: 'ui.ai.tab.quota' },
+  { tab: 'model', label: 'ui.ai.tab.model' },
+  { tab: 'recipes', label: 'ui.ai.tab.recipes' },
+  { tab: 'skills', label: 'ui.ai.tab.skills' },
+  { tab: 'mcp', label: 'ui.ai.tab.mcp' },
+  { tab: 'web', label: 'ui.ai.tab.web' },
 ]
 
 export class AiConfigPanel {
@@ -222,7 +223,7 @@ export class AiConfigPanel {
   private buildTabs(): void {
     this.tabsEl.replaceChildren()
     this.tabButtons.clear()
-    for (const { tab, label, icon } of AI_TABS) {
+    for (const { tab, label } of AI_TABS) {
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'ai-config-tab'
@@ -230,14 +231,10 @@ export class AiConfigPanel {
       b.dataset.aiTab = tab
       b.setAttribute('role', 'tab')
       b.setAttribute('aria-controls', this.bodyEl.id)
-      const iconEl = document.createElement('span')
-      iconEl.className = 'ai-config-tab-icon'
-      iconEl.setAttribute('aria-hidden', 'true')
-      renderIcon(iconEl, `lucide:${icon}`, icon, 'sm')
       const labelEl = document.createElement('span')
       labelEl.className = 'ai-config-tab-label'
       labelEl.textContent = t(label)
-      b.append(iconEl, labelEl)
+      b.append(labelEl)
       b.addEventListener('click', () => this.selectTab(tab))
       b.addEventListener('keydown', (e) => this.onTabKey(e))
       this.tabsEl.append(b)
@@ -302,11 +299,10 @@ export class AiConfigPanel {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-providers-sec'
         sec.dataset.settings = 'ai-configs'
-        // 全局系统提示词放在提供商列表之前：每次对话/Agent 调用都从 system 最前面注入
-        sec.append(this.globalPromptCard(), this.delegationCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
         const host = document.createElement('div')
         host.className = 'ai-providers-host'
-        sec.append(host)
+        // 先接上模型，别的才有意义
+        sec.append(sectionHead('ui.ai.section', 'ui.ai.sectionHint'), host, this.assistantRows(), this.globalPromptCard())
         this.bodyEl.replaceChildren(sec)
         this.providers.mount(host)
         break
@@ -446,45 +442,51 @@ export class AiConfigPanel {
     return card
   }
 
-  private delegationCard(): HTMLElement {
-    const enabled = this.deps.ai().delegation === true
-    const card = document.createElement('section')
-    card.className = 'ai-cap-card ai-delegation-card'
-    card.dataset.aiDelegationCard = ''
-    const title = document.createElement('h3')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.ai.delegation.title')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.ai.delegation.hint')
-    const row = document.createElement('div')
-    row.className = 'sync-row'
-    const label = document.createElement('span')
-    label.className = 'settings-label'
-    label.textContent = t('ui.ai.delegation.toggleLabel')
+  /** 一颗开关一行：`on` 现读，`set` 写回一份偏好 */
+  private toggleRow(o: { name: string; label: MsgId; hint: MsgId; on: (ai: AiPrefs) => boolean; set: (ai: AiPrefs, on: boolean) => void }): HTMLElement {
     const toggle = document.createElement('button')
     toggle.type = 'button'
     toggle.className = 'ui-switch'
-    toggle.dataset.aiDelegationToggle = ''
+    toggle.dataset.aiToggle = o.name
     toggle.setAttribute('role', 'switch')
-    const paint = (on: boolean): void => {
-      toggle.setAttribute('aria-checked', String(on))
-      const tip = `${t(on ? 'ui.ai.skills.toggleOff' : 'ui.ai.skills.toggleOn')} · ${t('ui.ai.delegation.toggleLabel')}`
-      toggle.setAttribute('aria-label', tip)
-      toggle.dataset.tip = tip
-    }
-    paint(enabled)
+    toggle.setAttribute('aria-label', t(o.label))
+    const paint = (): void => toggle.setAttribute('aria-checked', String(o.on(this.deps.ai())))
+    paint()
     toggle.addEventListener('click', () => {
-      const on = this.deps.ai().delegation === true
       const next: AiPrefs = { ...this.deps.ai() }
-      if (on) delete next.delegation
-      else next.delegation = true
+      o.set(next, !o.on(next))
       this.deps.saveAi(next)
-      paint(!on)
+      paint()
     })
-    row.append(label, toggle)
-    card.append(title, hint, row)
-    return card
+    return settingRow({ title: o.label, desc: o.hint, control: toggle })
+  }
+
+  private assistantRows(): HTMLElement {
+    const rows = document.createElement('div')
+    rows.className = 'settings-rows'
+    rows.append(
+      this.toggleRow({
+        name: 'page',
+        label: 'ui.ai.page.label',
+        hint: 'ui.ai.page.hint',
+        on: (ai) => ai.startWithPage !== false,
+        set: (ai, on) => {
+          if (on) delete ai.startWithPage
+          else ai.startWithPage = false
+        },
+      }),
+      this.toggleRow({
+        name: 'delegation',
+        label: 'ui.ai.delegation.toggleLabel',
+        hint: 'ui.ai.delegation.hint',
+        on: (ai) => ai.delegation === true,
+        set: (ai, on) => {
+          if (on) ai.delegation = true
+          else delete ai.delegation
+        },
+      }),
+    )
+    return rows
   }
 
 /* ---------------------------------------------------------- 模型 */

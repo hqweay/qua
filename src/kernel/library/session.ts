@@ -26,7 +26,7 @@
  * 那正是「往用户的项目目录里撒 qua.db」的形状。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   ASSETS_DIR,
   BACKUPS_DIR,
@@ -44,6 +44,7 @@ import { createFolderAssetStore, type AssetStore } from './assets.ts'
 import {
   readAliasTargets as readAliasTargetsFor,
   readAssetBlockRefs as readAssetBlockRefsFor,
+  readMentions,
   readBlockRows,
   readBlockTreeRows,
   readCandidatePage,
@@ -246,7 +247,7 @@ export function openSession(dir: string, opts: { expectId?: string } = {}): Open
   }
 
   const manifest: LibraryManifest = parsed.manifest
-  const dirName = dir.split('/').pop() ?? ''
+  const dirName = basename(dir)
   const dirId = /^[0-9a-f]{32}$/.test(dirName) ? dirName : undefined
 
   if (opts.expectId && opts.expectId !== manifest.id) {
@@ -498,6 +499,11 @@ export function readFtsMap(session: RepoSession, blockIds: readonly string[]): {
  */
 export function readAssetRefBlocks(session: RepoSession, hashes: readonly string[]): string[] {
   return readAssetBlockRefsFor(session.db, hashes)
+}
+
+/** 哪些活块里写着这个 id（合并页面时改指针用） */
+export function readMentionIds(session: RepoSession, targetId: string): string[] {
+  return readMentions(session.db, targetId)
 }
 
 /** 依赖方查询（全库口径；改名／清除的 FTS 重铺用） */

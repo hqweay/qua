@@ -16,7 +16,7 @@
  *     点了立即生效不关浮层——色与脸是两条轴，一次只动一条。
  */
 import { IDENTITY_COLORS } from '../../core/index.ts'
-import { ICON_PATHS, createIcon, hasIconName, isIconRef } from '../../view/icons.ts'
+import { ICON_PATHS, createIcon, hasIconName, isIconRef, loadIconCatalog } from '../../view/icons.ts'
 import { identityColorCss } from '../../core/identity/faces.ts'
 import type { Layers } from './layers.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -62,6 +62,18 @@ const emojiReady: Promise<EmojiEntry[]> = import('./emoji-catalog.ts').then((m) 
   emojiData = m.EMOJI_ENTRIES
   return emojiData
 })
+
+let iconCatalogData: Record<string, string> | null = null
+let iconCatalogReady: Promise<Record<string, string>> | null = null
+function ensureIconCatalog(): Promise<Record<string, string>> {
+  if (!iconCatalogReady) {
+    iconCatalogReady = loadIconCatalog().then((cat) => {
+      iconCatalogData = cat
+      return iconCatalogData
+    })
+  }
+  return iconCatalogReady
+}
 
 interface Cell {
   /** 图标槽的值（`lucide:<name>` 或字面）；'' ＝ ⊘ 摘键 */
@@ -245,7 +257,9 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
     // 计数进占位符：全量目录有多大、搜索是过滤入口——一条字带两个信息增量，不加新 chrome
     search.placeholder =
       tab === 'vector'
-        ? t('ui.iconPicker.searchVectorPlaceholder', { n: String(Object.keys(ICON_PATHS).length) })
+        ? t('ui.iconPicker.searchVectorPlaceholder', {
+            n: String(Object.keys(iconCatalogData ?? ICON_PATHS).length),
+          })
         : t('ui.iconPicker.searchPlaceholder')
     catsRow.hidden = tab !== 'emoji'
     const hasRecent = recentOf().length > 0
@@ -318,7 +332,8 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
     } else {
       // catalog 本来就是全量，截断只是把「浏览」砍成了「翻不到底的字母序前几十个」；
       // 全量铺开 ⇒ 视口外的布局/绘制成本由 content-visibility 兜住（CSS 侧），搜索仍是过滤入口
-      const names = Object.keys(ICON_PATHS).filter((n) => n.includes(query))
+      const table = iconCatalogData ?? ICON_PATHS
+      const names = Object.keys(table).filter((n) => n.includes(query))
       for (const n of names) {
         const cell = mkCell(`lucide:${n}`, n)
         cells.push(cell)
@@ -341,6 +356,16 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
   // emoji chunk 到了就补网格（默认 tab 是 emoji，不劫持用户正在打的搜索）
   void emojiReady.then(() => {
     if (tab === 'emoji') renderGrid()
+  })
+  // 打开选择器时才按需加载全量矢量图标 chunk，到达后补计数、最近使用和网格
+  void ensureIconCatalog().then(() => {
+    renderRecent()
+    if (tab === 'vector') {
+      search.placeholder = t('ui.iconPicker.searchVectorPlaceholder', {
+        n: String(Object.keys(iconCatalogData ?? ICON_PATHS).length),
+      })
+      renderGrid()
+    }
   })
 
   /* ------------------------------------------------------------ 手动面 */

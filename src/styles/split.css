@@ -1,0 +1,153 @@
+/* ---------------------------------------------------------- 分屏
+   面板用舞台内比例定位：`--split-*` 只写在各面板自己身上，换布局不搬 DOM。 */
+.split-pane {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  inset-inline-start: calc(var(--split-x, 0) * 100%);
+  inset-block-start: calc(var(--split-y, 0) * 100%);
+  inline-size: calc(var(--split-w, 1) * 100%);
+  block-size: calc(var(--split-h, 1) * 100%);
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+  background: var(--ui-surface);
+  container-type: inline-size;
+}
+/* 这一屏太窄，路径和命令条放不下：留路径，命令仍可从命令面板调用 */
+@container (max-width: 340px) {
+  .split-head > .topbar-pins {
+    display: none;
+  }
+}
+/* 当前屏：顶缘一道细线。分屏才有「哪一屏」的问题，单屏不画 */
+.split-pane[data-focused='1']::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: var(--ui-z-resize);
+  block-size: 2px;
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+.split-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-2);
+  /* 与主屏第二行同一条 measure（反向 zoom 下乘回页面缩放）：路径左缘与正文栏对齐 */
+  inline-size: min(
+    calc(var(--ui-editor-w) * var(--qua-page-zoom, 1)),
+    calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1))
+  );
+  margin-inline: auto;
+  block-size: var(--ui-topbar-btn);
+  zoom: var(--qua-page-zoom-inv, 1);
+  cursor: grab;
+}
+.split-head .topbar-btn:disabled {
+  opacity: var(--ui-quiet);
+  cursor: default;
+}
+.split-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding-block-end: var(--ui-gap-7);
+}
+.split-doc {
+  inline-size: min(var(--ui-editor-w), 100% - var(--ui-doc-pad) * 2);
+  margin-inline: auto;
+  padding-block-start: var(--ui-gap-6);
+}
+/* 副面板借窗口卡的身体，不要它的壳：抬头由面板自己画 */
+.split-doc > .dock-card {
+  display: block;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.split-doc > .dock-card > .dock-card-head {
+  display: none;
+}
+.split-doc > .dock-card > .dock-card-body {
+  padding: 0;
+}
+/* 单列流里段不产生盒子，与主编辑器同一条（见 center.css 的 `#editor .sec`） */
+.split-doc .dock-window-editor .sec {
+  display: contents;
+}
+.split-doc .dock-window-body > .mount {
+  margin-block-start: var(--ui-gap-6);
+  margin-inline: calc(var(--ui-blk-gutter) - var(--ui-gutter-shift)) 0;
+  padding-inline: var(--ui-marker-slot);
+}
+.split-main-close {
+  flex: 0 0 auto;
+}
+.split-divider {
+  position: absolute;
+  z-index: var(--ui-z-resize);
+  inset-inline-start: calc(var(--split-x) * 100%);
+  inset-block-start: calc(var(--split-y) * 100%);
+  touch-action: none;
+}
+.split-divider[data-dir='row'] {
+  inline-size: 9px;
+  block-size: calc(var(--split-h) * 100%);
+  margin-inline-start: -4px;
+  cursor: col-resize;
+}
+.split-divider[data-dir='col'] {
+  inline-size: calc(var(--split-w) * 100%);
+  block-size: 9px;
+  margin-block-start: -4px;
+  cursor: row-resize;
+}
+.split-divider::before {
+  content: '';
+  position: absolute;
+  background: var(--ui-border);
+  transition: background-color var(--ui-dur-1) linear;
+}
+.split-divider[data-dir='row']::before {
+  inset: 0 auto 0 4px;
+  inline-size: 1px;
+}
+.split-divider[data-dir='col']::before {
+  inset: 4px 0 auto;
+  block-size: 1px;
+}
+.split-divider:hover::before,
+.split-divider[data-active='1']::before {
+  background: var(--ui-accent);
+}
+.split-drop {
+  position: absolute;
+  z-index: var(--ui-z-resize);
+  inset-inline-start: calc(var(--split-x) * 100% + var(--ui-gap-2));
+  inset-block-start: calc(var(--split-y) * 100% + var(--ui-gap-2));
+  inline-size: calc(var(--split-w) * 100% - var(--ui-gap-2) * 2);
+  block-size: calc(var(--split-h) * 100% - var(--ui-gap-2) * 2);
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-accent-soft);
+  pointer-events: none;
+}
+/* 在别的面板里露着的页签：底边一道短线，区别于键盘所在的当前页 */
+.center-tab[data-shown='1']:not([data-active='1']) {
+  color: var(--ui-text);
+}
+.center-tab[data-shown='1']:not([data-active='1'])::before {
+  content: '';
+  position: absolute;
+  inset: auto var(--ui-gap-3) 0;
+  block-size: 2px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border);
+  pointer-events: none;
+}

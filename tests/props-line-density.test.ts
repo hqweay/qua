@@ -7,9 +7,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { belowFieldsRows, constrainBelowFields, type BelowFields } from '../src/core/index.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { PROP_LINE_H, MANAGE_ROW_H, visibleRowHeight } from '../src/view/editor/block-dom.ts'
+
+const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
 const fields = (n: number, pending = 0): Pick<BelowFields, 'rows' | 'pendingRows'> => ({
   rows: Array.from({ length: n }, () => ({}) as never),
@@ -84,4 +87,43 @@ test('管理档是另一档高度：一行编辑控件 ≠ 一行小字投影', 
   assert.equal(one - visibleRowHeight(b, 0, false, 0), MANAGE_ROW_H, '管理档一行按自己的常数算')
   assert.notEqual(MANAGE_ROW_H, PROP_LINE_H, '两档数值不许并成一份：并了就必然有一边偏')
   assert.equal(visibleRowHeight(b, 0, false, 0, 0), visibleRowHeight(b, 0, false, 0), '0 行不占高')
+})
+
+test('list 档 CSS/DOM 契约：五列 grid+subgrid 共用列轨、冒号独占一列、值列换行左对齐、末列留 ⋯ 槽', () => {
+  const css = read('src/styles/blocks.css')
+  const start = css.indexOf(".blk-props-line[data-props-density='list'] {")
+  const end = css.indexOf('**这一块怎么排**', start)
+  assert.ok(start > 0 && end > start, 'list 档样式段存在')
+  const section = css.slice(start, end)
+
+  assert.match(
+    section,
+    /\.blk-props-line\[data-props-density='list'\]\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*auto auto auto minmax\(0,\s*1fr\) var\(--props-mode-slot\);[^}]*gap:\s*0;/,
+    '父格五列：图标｜名｜冒号｜值 1fr｜⋯ 槽；列轨共用同一份',
+  )
+  assert.match(
+    section,
+    /\.blk-props-line\[data-props-density='list'\] \.blk-prop\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*subgrid;[^}]*min-height:\s*20px;[^}]*height:\s*auto;[^}]*line-height:\s*20px;/,
+    '每行 subgrid 共用列轨；基础行高 20px 与 PROP_LINE_H 同源、多行自然长高',
+  )
+  assert.match(section, /\.blk-prop-ico\s*\{[^}]*height:\s*1lh;[^}]*margin-inline-end:\s*var\(--ui-gap-2\)/, '图标对齐首行并给名字留缝')
+  assert.match(section, /\.blk-prop-name\s*\{[^}]*white-space:\s*nowrap;/, '属性名单行完整展开，列宽按最长名自适应')
+  assert.match(section, /\.blk-prop-colon\s*\{[^}]*justify-self:\s*start;/, '冒号独占一列、各行落在同一 x')
+  assert.match(
+    section,
+    /\.blk-prop-value\s*\{[^}]*max-width:\s*none;[^}]*margin-inline-start:\s*0;[^}]*text-align:\s*start;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+    '值从统一值列左对齐起笔、长值可换行且续行回到值列',
+  )
+  assert.doesNotMatch(section, /margin-inline-start:\s*auto/, 'list 档不再把值甩到最右')
+  assert.match(
+    section,
+    /\.blk-prop-more\s*\{[^}]*grid-column:\s*1 \/ -1;[^}]*height:\s*20px;/,
+    '待填聚合行跨列且与值行同高 20px',
+  )
+  assert.doesNotMatch(section, /var\(--c-/, '只用语义 --ui-* token')
+
+  const ts = read('src/ui/block-ui/props-line.ts')
+  assert.match(ts, /colon\.className = 'blk-prop-colon'/, 'list 档行内生成冒号元素')
+  assert.match(ts, /pair\.append\(ico, name, colon, value\)/, 'list 档 DOM 顺序：图标 → 名 → 冒号 → 值')
+  assert.match(ts, /const pair = pairOf\(blockId, row, deps, true\)/, '只有 list 档带冒号；summary 不生成，外观不变')
 })

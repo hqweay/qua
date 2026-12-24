@@ -46,6 +46,7 @@ import {
   resolveFrozen,
   resolveBoundView,
   sourceOf,
+  foldNewNamedRows,
   unfoldForContext,
   usesSelf,
   usesToday,
@@ -3593,7 +3594,8 @@ export class ViewHost {
     this.covers = plan.covers
     this.rows = plan.roots
     this.hitSet = new Set(this.records().map((r) => r.block.id))
-    const folded = unfoldForContext(this.outline?.ed?.doc.folded ?? {}, plan.covers, (id) => this.deps.kb.pathOf(id))
+    const initial = foldNewNamedRows(this.outline?.ed?.doc ?? { roots: [] }, plan.roots)
+    const folded = unfoldForContext(initial, plan.covers, (id) => this.deps.kb.pathOf(id))
     // 默认看法的显示白名单（`_defaultDisplayProps`）：大纲的块下行由它覆写。
     // 命名视图没有大纲，这一格只属于「没有激活视图」的那一张
     const defaultDisplay = this.view === null ? this.deps.owners.read(this.writeOwner)?.defaultDisplayProps : undefined

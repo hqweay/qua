@@ -80,10 +80,14 @@ function evidenceOf(label, out) {
 
 /* ------------------------------------------------------------------ 跑一个子进程 */
 
-function spawnStep(cmd, args, env) {
+function runScript(script, env, params = []) {
   return new Promise((resolve) => {
     const t0 = Date.now()
-    const child = spawn(cmd, args, {
+    // Windows 的 pnpm.cmd 不能直接 spawn。用同一个 Node 运行包脚本，避免经 shell 拼接测试路径。
+    const native = process.platform === 'win32'
+    const command = native ? process.execPath : 'pnpm'
+    const args = native ? ['--run', script, '--', ...params] : ['-s', 'run', script, ...params]
+    const child = spawn(command, args, {
       cwd: ROOT,
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -111,7 +115,7 @@ function spawnStep(cmd, args, env) {
  */
 const step = (label, script, env = {}) => ({
   label,
-  run: () => spawnStep('pnpm', ['-s', 'run', script], env),
+  run: () => runScript(script, env),
 })
 
 const BROWSER = { QUA_NO_DEV: '1' }
@@ -149,7 +153,7 @@ async function runSmoke() {
   const t0 = Date.now()
   const rs = await Promise.all(
     Array.from({ length: SHARDS }, async (_, i) => {
-      const r = await spawnStep('pnpm', ['-s', 'run', 'check:smoke'], {
+      const r = await runScript('check:smoke', {
         ...BROWSER,
         QUA_SMOKE_SHARD: `${i}/${SHARDS}`,
         QUA_SMOKE_REPORT: join(dir, `s${i}.json`),
@@ -225,7 +229,7 @@ async function runSmoke() {
     await writeFile(FAILURES_FILE, JSON.stringify({ savedAt: new Date().toISOString(), names: failures.map((c) => c.name) }, null, 2))
     console.log(`    ↻ 失败 ${failures.length} 条 → 按名单只重跑这一轮（checks/.smoke-failures.json）`)
     const dir2 = await mkdtemp(join(tmpdir(), 'qua-gate-retry-'))
-    const r2 = await spawnStep('pnpm', ['-s', 'run', 'check:smoke'], {
+    const r2 = await runScript('check:smoke', {
       ...BROWSER,
       QUA_SMOKE_ONLY_FAILED: '1',
       QUA_SMOKE_REPORT: join(dir2, 'retry.json'),
@@ -468,7 +472,7 @@ function stepFor(key) {
     const files = plan.testFiles
     return {
       label: `test:core（${files.length} 个文件）`,
-      run: () => spawnStep('pnpm', ['-s', 'run', 'test:one', ...files]),
+      run: () => runScript('test:one', {}, files),
     }
   }
   return { ...STEPS[key] }

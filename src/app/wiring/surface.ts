@@ -114,6 +114,7 @@ export function setupSurface(deps: SurfaceDeps) {
       deps.renderDocks()
       refreshIfShown()
     },
+    goJournal: () => void deps.getRegistry().invoke('core.journal/today', {}, 'surface'),
     confirm: (o) => deps.confirm(o),
   }
 

@@ -1,5 +1,13 @@
 /* ---------------------------------------------------------- 块 */
 
+/* 文档排版 token 的用户覆盖：只挂在文档编辑区根上，界面 chrome 不读 */
+:is(#editor, .dock-window-editor) {
+  --doc-font: var(--doc-font-user, var(--ui-font-system-stack));
+  --doc-code-font: var(--doc-code-font-user, var(--ui-font-mono));
+  --doc-fs: var(--doc-fs-user, var(--doc-fs-default));
+  --doc-lh: var(--doc-lh-user, var(--ui-lh-relaxed));
+  --doc-gap: var(--doc-gap-user, 0px);
+}
 .blk {
   display: flex;
   align-items: flex-start;
@@ -8,9 +16,10 @@
      页名靠 600 字重区分，不靠字号；普通块聚焦不再放大。
      **标题的派生级别只改 `--blk-fs`**（见下面的 `[data-style='h']`）：`.tx` 与 `.left`
      都从 `.blk` 继承，块标列与正文不会两截字号。 */
-  --blk-fs: var(--ui-fs-md);
+  --blk-fs: var(--doc-fs);
+  font-family: var(--doc-font);
   font-size: var(--blk-fs);
-  line-height: var(--ui-lh-relaxed);
+  line-height: var(--doc-lh);
   /*
    * **这一行首行行盒的高度**（`--blk-lh`）：字号 × 行高，与上面两行同源。
    *
@@ -21,7 +30,7 @@
    * ⇒ 行盒高度在**决定字号的那一处**算一次，旁注件读同一个 token。
    *    `.left` 的 `height: 1lh` 之所以对，正是因为它不改自己的字号。
    */
-  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
+  --blk-lh: calc(var(--blk-fs) * var(--doc-lh));
   /*
    * ⚠️ **通用块样式里不许有 padding-block / margin**（S2／：间距所有权归容器）。
    *    块的垂直留白只来自「渲染器的 inset」与容器的 gap ——
@@ -39,26 +48,26 @@
 .blk[data-depth='0'][data-role~='journal'] {
   --blk-fs: var(--ui-fs-lg);
   /* 与上一行的字号同源：只有日记日期行用大字，行盒跟着大 */
-  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
+  --blk-lh: calc(var(--blk-fs) * var(--doc-lh));
 }
 /* 标题：级别由标题祖先数派生（`data-heading-level`），字号只改 `--blk-fs` */
 .blk[data-style='h'] {
   font-weight: 600;
 }
 .blk[data-style='h'][data-heading-level='1'] {
-  --blk-fs: var(--ui-fs-2xl);
+  --blk-fs: calc(var(--doc-fs) * var(--doc-h1-scale));
 }
 .blk[data-style='h'][data-heading-level='2'] {
-  --blk-fs: var(--ui-fs-xl);
+  --blk-fs: calc(var(--doc-fs) * var(--doc-h2-scale));
 }
 .blk[data-style='h'][data-heading-level='3'] {
-  --blk-fs: var(--ui-fs-lg);
+  --blk-fs: calc(var(--doc-fs) * var(--doc-h3-scale));
 }
 /* 4 级以后与正文同字号，只靠字重区分：再小就排在正文下面 */
 .blk[data-style='h'][data-heading-level='4'],
 .blk[data-style='h'][data-heading-level='5'],
 .blk[data-style='h'][data-heading-level='6'] {
-  --blk-fs: var(--ui-fs-md);
+  --blk-fs: var(--doc-fs);
 }
 /*
  * **别名头**（有名字且这一行选择「显示别名」时）。
@@ -83,6 +92,123 @@
    * 那条线就会再次从头里冒出来（断言 A23 量真实矩形，会抓到）。
    */
   height: var(--ui-head-h);
+  color: var(--ui-text-secondary);
+}
+.blk[data-inline-alias] > .blk-flow > .blk-alias {
+  display: inline-flex;
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  vertical-align: middle;
+  font-size: inherit;
+  line-height: inherit;
+  height: auto;
+}
+.blk-alias .blk-alias-input {
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 100%;
+  font: inherit;
+}
+.blk[data-inline-alias]:not([data-inline-alias='description']):not([data-caret]) > .blk-flow > .tx,
+.blk[data-inline-alias='repeat'][data-caret] > .blk-flow > .blk-alias > .blk-alias-name {
+  display: none;
+}
+.blk[data-inline-alias]:not([data-inline-alias='description'])[data-caret] > .blk-flow {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.blk[data-inline-alias='repeat'][data-caret] > .blk-flow > .tx {
+  order: -1;
+  min-width: 0;
+}
+/* 挂载栏已从正文块标列开始且有内边距。选择列在块标左边，不再把整列内容往右推。 */
+#editor > .sec > .sec-mount > .mount :is(.mount-editor, .queryview-editor) {
+  margin-inline-start: calc(var(--ui-indent) + var(--ui-gutter-shift) - var(--ui-marker-slot) - var(--ui-blk-gutter));
+}
+/* 结果根和展开的后代是同一段里的平级行，卡片边界由整段决定。 */
+:is(.mount-editor, .queryview-editor) > .sec,
+:is(#editor, .split-doc) :is(.mount-editor, .queryview-editor) > .sec {
+  display: block;
+  position: relative;
+  /* 卡片文字左缘对到正文块标列（块标圆心），整条面板随之左移；外圆点再让出卡片外一寸。 */
+  --ref-panel-shift: calc(var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) - var(--ui-content-offset));
+  --ref-card-pad: calc(var(--ui-gap-4) + var(--ui-gutter-shift));
+  --ref-card-start: calc(var(--ui-blk-gutter) + var(--ui-content-offset) - var(--ref-card-pad));
+  --ref-dot-shift: calc(
+    var(--ui-blk-gutter) - var(--ui-gutter-shift) + var(--ui-marker-slot) / 2 -
+      (var(--ref-card-start) - var(--ref-card-pad))
+  );
+  --result-count-w: 4ch;
+  --result-inset: var(--ui-gap-3);
+  --result-gap: var(--ui-gap-4);
+  margin-inline: var(--ref-panel-shift) calc(-1 * var(--ref-panel-shift));
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk {
+  padding-inline-end: calc(var(--result-count-w) + var(--ui-gap-4));
+}
+/* 只有根块标和第 0 层导轨在卡片外，子块的折叠钮随正文缩进。 */
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .left,
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-embed-body[data-embed-body='mirror'] > .blk-embed-holder > .editable-block > .embed-mirror > .sec > .blk[data-depth='0'] > .left {
+  margin-left: calc(-1 * var(--ui-gutter-shift) - var(--ref-dot-shift));
+  margin-right: calc(var(--ui-gutter-shift) - var(--ui-marker-tighten) + var(--ref-dot-shift));
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .rail-self,
+:is(.mount-editor, .queryview-editor) > .sec > .blk:not([data-depth='0']) > .left > .blk-sel {
+  margin-inline-start: calc(-1 * var(--ref-dot-shift));
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk > .rails > .rail {
+  margin-inline-start: calc(min(0, var(--rail-depth) - 1) * var(--ref-dot-shift));
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] {
+  padding-block-start: var(--result-inset);
+}
+:is(.mount-editor, .queryview-editor) > .sec > :nth-last-child(1 of .blk) {
+  padding-block-end: calc(var(--result-inset) + var(--result-gap));
+}
+:is(.mount-editor, .queryview-editor) > .sec > :nth-last-child(1 of .blk) > :is(.rails, .rail-self) {
+  bottom: calc(var(--result-inset) + var(--result-gap));
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk > .blk-context {
+  padding-inline-start: var(--ui-content-offset);
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk > .blk-context > .blk-context-cell {
+  color: var(--ui-text-tertiary);
+  font-size: inherit;
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk > .blk-context > .blk-context-cell:first-child {
+  padding-inline-start: 0;
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-meta {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(var(--result-inset) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+  justify-content: flex-start;
+  min-inline-size: var(--result-count-w);
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-meta > .ref-badge {
+  color: var(--ui-ok);
+  background: var(--ui-surface-raised);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+:is(.mount-editor, .queryview-editor) > .sec::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-block: 0 var(--result-gap);
+  inset-inline: var(--ref-card-start) calc(var(--result-count-w) + var(--ui-gap-1));
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-xl);
+}
+:is(.mount-editor, .queryview-editor) .blk-props-line[data-props-density='summary'] :is(.blk-prop-name, .blk-prop-ico) {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+:is(.mount-editor, .queryview-editor) .blk-props-line[data-props-density='summary'] .blk-prop-value {
   color: var(--ui-text-secondary);
 }
 .blk-alias-name {
@@ -260,9 +386,9 @@
    */
   height: 1lh;
   user-select: none;
-  /* 行首整组左移；右侧 margin 同量补回，保证正文与身体列一像素不动 */
+  /* 行首整组左移；右距只补回一部分：块标列不动，正文列按 --ui-marker-tighten 左移收紧 */
   margin-left: calc(-1 * var(--ui-gutter-shift));
-  margin-right: var(--ui-gutter-shift);
+  margin-right: calc(var(--ui-gutter-shift) - var(--ui-marker-tighten));
   /* 折叠三角盒的定位锚：三角要贴**这一行自己的块标**，不能贴整行的最左 */
   position: relative;
 }
@@ -495,6 +621,8 @@
   stroke: none;
 }
 .blk .fold .ico {
+  width: calc(var(--ui-caret-size) - 2px);
+  height: calc(var(--ui-caret-size) - 2px);
   transform: rotate(90deg);
   transition: transform 120ms ease;
 }
@@ -511,7 +639,7 @@
  * **块标 ＝ 把手**（D4）：`.marker` 是唯一参与 flex 布局的 gutter 件，
  * 同时带着旧契约 class `.bullet`／`.handle`（主题与插件的选择器继续有效）。
  *
- * · 静止：5px 点，tertiary 60%；
+ * · 静止：6px 点（`--ui-bullet-size`），tertiary 60%；
  * · 悬停：点换成 grip，并浮一个 18px 圆底；
  * · **已折叠**：点外加一圈 2px 实心环—— 折叠态不能只靠箭头，
  *   箭头是悬停件——常驻箭头是反例，占位又会与块标抢空间。
@@ -551,6 +679,11 @@
 /* 悬停：抓手替换点（`.grip` 默认隐藏，见下） */
 .marker:hover::before {
   opacity: 0;
+}
+/* 带身份色的点是「这一块是谁」的信息，不吃静息 chrome 的半透明：
+   暗底上 50% 透明会把彩点压成发灰的暗点（用户对比图的核心差异）。 */
+.marker[style*='--identity-c']::before {
+  opacity: 1;
 }
 /* 可拖动块标/抓手：悬停即抓手手势，拖动期间保持 grabbing，不显示成可点击 pointer。 */
 .marker.handle,
@@ -666,6 +799,13 @@
   display: block;
   opacity: var(--ui-quiet);
 }
+/* 折叠态同样不压暗淡身份色点（选择器权重须盖过上一组折叠规则） */
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker[style*='--identity-c']:not(:hover)::before {
+  opacity: 1;
+}
 :is(
   .blk[data-collapsed='1'],
   .blk[data-body-collapsed='1']:not([data-has-children='1'])
@@ -711,10 +851,19 @@
   opacity: 0;
   transition: opacity 120ms ease;
 }
+/* 带身份色（标签/自定义色）的折叠/悬停块标：圆盘底色跟随 --identity-c，靠伪元素自身 opacity 出半透明底盘 */
+.marker[style*='--identity-c']::after {
+  background: var(--identity-c);
+}
 .blk[data-collapsed='1'] > .left > .marker::after,
 .blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after,
 .marker:hover::after {
   opacity: 1;
+}
+.blk[data-collapsed='1'] > .left > .marker[style*='--identity-c']::after,
+.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker[style*='--identity-c']::after,
+.marker[style*='--identity-c']:hover::after {
+  opacity: 0.28;
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {
@@ -1117,7 +1266,7 @@
   /* 让开行首头：面包屑/别名不是引述体（见上一条注释） */
   top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
-  left: calc(var(--ui-blk-gutter) + var(--quote-depth, var(--depth)) * var(--ui-indent) + var(--ui-marker-slot) + var(--ui-gap-4));
+  left: calc(var(--ui-blk-gutter) + var(--quote-depth, var(--depth)) * var(--ui-indent) + var(--ui-content-offset));
   width: var(--callout-rule, 3px);
   background: var(--callout-c);
   pointer-events: none;
@@ -1167,9 +1316,14 @@
     而 gutter 的高度（`1lh`）是按 `.blk` 的字号算的 —— 两份字号一旦不一致，
     块标就会与正文首行错位，且**只在部分行**错位，看起来像随机漂移。
 */
-.blk[data-depth='0'][data-role~='page'] .tx,
+.blk[data-depth='0'][data-role~='page']:not([data-inline-alias]) .tx,
 .blk[data-depth='0'][data-role~='journal'] .tx {
   font-weight: 600;
+}
+.blk[data-inline-alias='description'] > .blk-flow > .tx {
+  display: block;
+  font-weight: var(--ui-fw-normal);
+  color: var(--blk-tint, var(--ui-text-secondary));
 }
 /*
   日记流：多天同屏时，每一天是一段，日期行是段头。
@@ -1280,7 +1434,7 @@
   outline: none;
 }
 .blk-cover-frame:focus-visible {
-  box-shadow: 0 0 0 2px var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
 }
 .blk-cover[data-cover-dragging='y'] .blk-cover-frame {
   cursor: grabbing;
@@ -1342,7 +1496,7 @@
   box-shadow: var(--ui-shadow-low);
 }
 .blk-cover-resize:focus-visible .blk-cover-resize-bar {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 .blk-cover-fallback {
@@ -1377,8 +1531,8 @@
   background: var(--ui-bg-hover);
 }
 .blk-cover-action:focus-visible {
-  outline: var(--ui-sep) solid var(--ui-accent);
-  outline-offset: var(--ui-sep);
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 @media (hover: none) {
   .blk-cover-resize {
@@ -1402,8 +1556,8 @@
   --subject-title-lh: calc(var(--subject-title-fs) * var(--ui-lh-tight));
 }
 .blk[data-subject-root='1'][data-alias='1'] > .blk-alias {
-  flex: 0 0 calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  flex: 0 0 calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   height: var(--subject-title-lh);
   gap: var(--ui-gap-3);
   font-size: var(--subject-title-fs);
@@ -1424,9 +1578,6 @@
   flex: 0 0 auto;
   opacity: 0;
   transition: opacity var(--ui-dur-1) ease;
-}
-.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-alias-acts {
-  margin-inline-start: auto;
 }
 .blk[data-subject-root='1'][data-alias='1'] .blk-alias:hover .blk-alias-acts,
 .blk[data-subject-root='1'][data-alias='1'] .blk-alias:focus-within .blk-alias-acts {
@@ -1464,7 +1615,7 @@
 .blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .tag-chip {
   flex: 0 0 auto;
 }
-/* 徽章靠标题行最右缘：标签槽吃掉剩余宽度，动作组与徽章槽依次贴在右端 */
+/* 徽章靠标题行最右缘：动作组紧跟标题名，标签槽吃掉剩余宽度把徽章槽顶到最右端 */
 .blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-meta {
   flex: 0 0 auto;
   min-height: 0;
@@ -1497,8 +1648,8 @@
 .blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .blk-flow {
   order: 3;
   flex: 0 0 auto;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
 }
 .blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > :not(.blk-cover):not(.blk-context):not(.blk-alias):not(.left):not(.blk-flow) {
   order: 4;
@@ -2812,8 +2963,8 @@
   color: var(--ui-text);
 }
 .props-section-head--collapsible:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .props-section-head--collapsible .props-section-ico {
   transition: transform var(--ui-dur-1) ease;
@@ -3626,8 +3777,10 @@
 /*
  * **块下属性行**：有值、且没画成块标后图标的属性（`select`/`checkbox` 有图标就不重复）。
  *
- * 形状：一行小字、定高、不换行。超出收成 `+N`（虚拟化按 `PROP_LINE_H` 估高度，
- * 自由换行会让滚动条系统性偏小）。对齐 `.tx` 的起点——与别名头、查询体同一条几何口径。
+ * 形状：summary 一行小字、定高、不换行（超出收成 `+N`）；list 一栏一行，长值在值列内换行。
+ * 对齐 `.tx` 的起点——与别名头、查询体同一条几何口径。
+ * 虚拟化估高按 `PROP_LINE_H`（基础行高 20）算：换行的行在窗口内由 HeightCache 实测回填，
+ * 窗口外未量到的折行仍按一行估，是已知的近似代价（不是完全精确）。
  *
  * 它是一排**按钮**（点一项开属性面板），所以整格 `contenteditable=false` 且标成编辑岛：
  * 否则 `ownFocus()` 会把「焦点在按钮上」判成「本视图在编辑」，把光标抢回正文。
@@ -3637,8 +3790,8 @@
   position: relative;
   /* 「这一块怎么排」那颗 `⋯` 的槽宽：list 档每栏右侧留出这么宽，按钮落进去 */
   --props-mode-slot: 26px;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   height: var(--ui-props-h);
   display: flex;
   align-items: center;
@@ -3662,7 +3815,7 @@
   cursor: pointer;
   display: inline-flex;
   align-items: baseline;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
   min-width: 0;
   max-width: 100%;
 }
@@ -3674,8 +3827,8 @@
 }
 .blk-props-line .blk-prop:focus-visible,
 .blk-props-line .blk-prop-more:focus-visible {
-  outline: 1px solid var(--ui-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
   border-radius: var(--ui-radius-xs);
 }
 .blk-props-line .blk-prop-name {
@@ -3686,52 +3839,80 @@
   color: var(--ui-text-tertiary);
 }
 /*
-  **一栏一行**（`list` 档与「单块就地展开」）：每栏占一整行、名字靠左值靠右。
+  **一栏一行**（`list` 档与「单块就地展开」）：图标＋属性名＋「：」＋值从左往右，
+  名字/冒号/值各占一列——父格五列（图标｜名｜冒号｜值 1fr｜`⋯` 槽），
+  每行 `subgrid` 共用同一组列轨 ⇒ 名字共左缘、冒号共列、值共起点，
+  列宽按本块最长属性名自适应；长值在值列内换行，续行自然对齐值列。
 
-  ⚠️ 每行高度写死 `20px` ＝ `block-dom.ts` 的 `PROP_LINE_H`（虚拟化估高那个常量）。
-     两份数值是同一件事：改一处必须改另一处，否则长文档的滚动条会系统性偏小/偏大。
-     不在 list 档里用 `--ui-props-h`（16.1）而写 20，是为了让「估高」在多的行上**精确相等**，
-     而不是每行都高估 3.9px（10 行就差 39px）。
+  ⚠️ 基础行高 20px（`line-height` 同值）＝ `block-dom.ts` 的 `PROP_LINE_H`；
+     虚拟化窗口外按 `PROP_LINE_H` 估算，折行实际高度只在窗口内由 HeightCache
+     实测回填——未量到的折行行估高会偏小，是允许换行的已知代价。
+     末列 `var(--props-mode-slot)` 就是 `⋯` 的槽（绝对定位不占行，靠这一列留位）；
+     值列在末列左侧结束，所以 `⋯` 不会压住值。
 */
 .blk-props-line[data-props-density='list'] {
   height: auto;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) var(--props-mode-slot);
   align-items: stretch;
   gap: 0;
   overflow: visible;
   white-space: normal;
 }
 .blk-props-line[data-props-density='list'] .blk-prop {
-  height: 20px;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+  gap: 0;
+  min-height: 20px;
+  height: auto;
   width: 100%;
+  line-height: 20px;
+}
+.blk-props-line[data-props-density='list'] .blk-prop-ico {
+  align-self: start;
   align-items: center;
-  /*
-   * 列几何：图标与属性名成一组贴左，值靠右。`space-between` 会把中间的
-   * 属性名推到整行中央，各栏名字各自居中、左缘永远对不齐；这里让值吃掉
-   * 剩余空间，名字跟在图标后面，全列共用一条左缘线。
-   */
-  justify-content: flex-start;
-  /*
-   * 给 `⋯` 留槽：它是绝对定位（不能占行，否则估高多一行 ⇒ 滚动条偏小），
-   * 而值靠右 ⇒ 不预留的话最末一行必然被压住。**每栏都留**而不是只留末行：
-   * 只留末行要判「哪一栏是最后一行」，那条判断会随档位/待填行变化而漏。
-   */
-  padding-inline-end: var(--props-mode-slot);
+  height: 1lh;
+  margin-inline-end: var(--ui-gap-2);
+}
+.blk-props-line[data-props-density='list'] .blk-prop-name {
+  align-self: start;
+  justify-self: start;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  color: var(--ui-text-secondary);
+}
+.blk-props-line[data-props-density='list'] .blk-prop-colon {
+  align-self: start;
+  justify-self: start;
+  color: var(--ui-text-secondary);
+  user-select: none;
 }
 .blk-props-line[data-props-density='list'] .blk-prop-value {
-  max-width: 60%;
-  margin-inline-start: auto;
-  text-align: end;
+  align-self: start;
+  min-width: 0;
+  max-width: none;
+  margin-inline-start: 0;
+  text-align: start;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 /* 待填聚合行与值行同一高（20px ＝ `PROP_LINE_H`，估高按行数算） */
 .blk-props-line[data-props-density='list'] .blk-prop-more {
+  grid-column: 1 / -1;
   height: 20px;
   align-items: center;
   padding-inline-end: var(--props-mode-slot);
 }
-/* 多值的值容器是 flex：右对齐由 justify 管，`text-align` 对它不生效 */
+/* 多值的值容器是 flex：值列左对齐，chip 多时在值列内换行 */
 .blk-props-line[data-props-density='list'] .blk-prop-value.blk-prop-multi {
-  justify-content: flex-end;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  row-gap: var(--ui-gap-1);
 }
 /*
    **这一块怎么排**（`⋯`，三态菜单的入口）：悬停/聚焦才显形。
@@ -4013,7 +4194,7 @@
   max-width: 100%;
 }
 .blk-props-line[data-props-density='list'] .blk-prop-value.blk-prop-progress {
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 
 /* 定义页的从属配置组：比卡片沉一档的底把「同一父问题的子项」收成一个视觉档。
@@ -4150,8 +4331,8 @@
 }
 .blk-props-manage {
   flex: 0 0 auto;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   min-width: 0;
 }
 /* 内容被清空的那一拍：宿主先藏自己（行重画随后把这一格整块摘掉） */
@@ -4200,9 +4381,9 @@
 }
 .blk-view-body {
   flex: 0 0 auto;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
   /* 对齐 `.tx` 的起点：gutter 已由 `.blk` 的 padding 让出，这里只补 marker 槽 ＋ gap */
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  margin-inline-start: var(--ui-content-offset);
   display: flex;
   flex-direction: column;
   height: auto;
@@ -4331,24 +4512,24 @@
  *    的段尾，在那一台里插入不归外层管，渲染层也不给它们画＋。判据是「这一段是不是
  *    主编辑面的段」，不是「在不在 #editor 里面」。
  */
-#editor > .sec > .sec-mount {
+:is(#editor, .dock-window-editor) > .sec > .sec-mount {
   position: relative;
 }
-#editor > .sec > .sec-mount > .blk-insert {
+:is(#editor, .dock-window-editor) > .sec > .sec-mount > .blk-insert {
   left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift));
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
 }
 /* 面板隐藏时槽塌成零高：＋留在负偏移会压到上一行（标题气口那颗＋或最后一块的块标）。
    没有面板可对齐，就落到槽下沿——仍在最后一行之后、下一段边界之前。 */
-#editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert {
+#editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert,
+.dock-window-editor > .sec > .sec-mount > .blk-insert {
   top: calc(var(--ui-gap-6) / 2);
 }
 /* 一颗一屏：根行（标题气口）归上＋，子行与挂载槽归下＋。
-   `#editor:hover` 会让整页段尾＋一起浮出来（hover 一处，满天星），所以只认本段的行/槽。
-   两颗都是段级入口（插首/插尾），同一刻只亮一颗。 */
-#editor > .sec:has(> .blk:not([data-title-gap='1']):hover) > .sec-mount > .blk-insert,
-#editor > .sec > .sec-mount:hover > .blk-insert {
+   用兄弟选择器 ~ 代替祖先 :has()：鼠标滑过行时不再触发整段 .sec 的 :has() 重算。 */
+:is(#editor, .dock-window-editor) > .sec > .blk:not([data-title-gap='1']):hover ~ .sec-mount > .blk-insert,
+:is(#editor, .dock-window-editor) > .sec > .sec-mount:hover > .blk-insert {
   opacity: 0.6;
 }
 .mount {
@@ -4695,7 +4876,7 @@
   text-decoration-line: line-through;
 }
 .mk-code {
-  font-family: var(--ui-font-mono);
+  font-family: var(--doc-code-font);
   font-size: 0.92em;
   background: var(--ui-code-bg);
   border-radius: var(--ui-radius-sm);
@@ -5605,7 +5786,7 @@
   outline: none;
   white-space: pre-wrap;
   vertical-align: baseline;
-  caret-color: var(--ui-text);
+  caret-color: var(--ui-accent);
 }
 .blk .blk-flow .mirror-head:empty {
   min-width: 0.8ch;
@@ -5623,7 +5804,7 @@
   outline: none;
   white-space: pre-wrap;
   vertical-align: baseline;
-  caret-color: var(--ui-text);
+  caret-color: var(--ui-accent);
 }
 .blk .blk-flow .mirror-tail:empty {
   min-width: 0.8ch;
@@ -5707,11 +5888,27 @@
   position: absolute;
   box-sizing: border-box;
   pointer-events: none;
-  border: 1.5px solid var(--ui-identity-blue);
+  border: 1.5px solid var(--ui-accent);
   border-radius: var(--ui-radius-md);
   opacity: 0;
   transition: opacity var(--ui-dur-1) var(--ui-ease-out);
   z-index: var(--ui-z-plate);
+}
+@keyframes mirror-edge-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+/* 镜像块处于行首/行末光标落点时，以主题色缓慢呼吸提示当前不在源正文里 */
+.blk[data-mirror-edge] > .blk-flow > .tx,
+.blk[data-mirror-edge] > .blk-flow > .mirror-title-slot > .mirror-title {
+  color: var(--ui-accent);
+  animation: mirror-edge-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk[data-mirror-edge] > .blk-flow > .tx,
+  .blk[data-mirror-edge] > .blk-flow > .mirror-title-slot > .mirror-title {
+    animation: none;
+  }
 }
 :is(
   .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
@@ -6563,7 +6760,7 @@ button.blk-auto-chip {
   font-size: var(--ui-fs-xs);
 }
 .blk-auto-rule code {
-  font-family: var(--ui-font-mono);
+  font-family: var(--doc-code-font);
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-secondary);
   overflow-wrap: anywhere;
@@ -6647,8 +6844,8 @@ button.blk-auto-chip {
 }
 .blk[data-code='1'] > .blk-code-host {
   flex: 0 0 auto;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   min-width: 0;
 }
 /*
@@ -6780,11 +6977,11 @@ button.blk-auto-chip {
   background: var(--ui-code-bg);
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
-  font-family: var(--ui-font-mono);
+  font-family: var(--doc-code-font);
 }
 /* 代码块的标题行读作代码文档的一行（等宽），与身体同一条视觉语言 */
 .blk[data-code='1'] > .blk-flow {
-  font-family: var(--ui-font-mono);
+  font-family: var(--doc-code-font);
 }
 /*
  * **盒面上的占位是代码首行**，而代码行可以很长（终端框头、长语句）。标题槽按正文折行，
@@ -6831,7 +7028,7 @@ button.blk-auto-chip {
 .blk-code-read {
   margin: 0;
   padding: var(--ui-gap-3) var(--ui-gap-4);
-  font-family: var(--ui-font-mono);
+  font-family: var(--doc-code-font);
   font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-tight);
   color: var(--ui-text);
@@ -6928,7 +7125,7 @@ button.blk-auto-chip {
   --pele-accent: var(--ui-accent);
   --pele-critical: var(--ui-danger);
   --pele-font: var(--ui-font-body);
-  --pele-font-mono: var(--ui-font-mono);
+  --pele-font-mono: var(--doc-code-font);
   --pele-radius: var(--ui-radius-sm);
   --pele-series-1: var(--ui-ink-blue);
   --pele-series-2: var(--ui-ink-orange);
@@ -6954,8 +7151,8 @@ button.blk-auto-chip {
   flex: 0 0 auto;
   /** 宿主永远是**整列**宽：占多宽是图的属性（`--asset-w` 在下面的 figure 上生效），
    *  宿主缩了就没法把图往右/居中放（对齐要有余量才看得出来）。 */
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   min-width: 0;
   /**
    * **图与下一块之间的身体底缝**：图片是“面”，不是一行字；两张图贴着会读成一张
@@ -6988,6 +7185,76 @@ button.blk-auto-chip {
   width: var(--ui-rail-w);
   background: var(--ui-rail);
   pointer-events: none;
+}
+/*
+ * **图注**：图在上、说明在正下方居中。只换画的次序（`order`），`.tx` 仍是这一行的正文——
+ * 光标、撤销、搜索、导出都不必知道它住在下面。块标出流，留在图的左上角。
+ */
+.blk[data-figure] > .left {
+  position: absolute;
+  top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+}
+.blk[data-figure] > .blk-asset-body {
+  --asset-bottom-gap: var(--ui-gap-1);
+}
+.blk[data-figure] > .blk-flow {
+  --figure-col: calc(100% - var(--ui-content-offset));
+  --figure-indent: var(--ui-content-offset);
+  /* 图注和图一样宽（小图不放大）；图太窄时至少留出一句话的宽，不把字挤成一条 */
+  --figure-w: max(min(var(--figure-col) * var(--asset-w, 1), var(--figure-max, 100%)), min(var(--figure-col), 240px));
+  order: 1;
+  flex: 0 0 auto;
+  width: var(--figure-w);
+  margin-inline: var(--figure-indent) 0;
+  margin-block-end: var(--ui-gap-4);
+  font-size: var(--ui-fs-sm);
+  text-align: center;
+}
+/* 比图宽时靠图的那一侧对齐，不然字会飘到图外面去 */
+.blk[data-figure='l'][data-figure-small] > .blk-flow {
+  text-align: start;
+}
+.blk[data-figure='r'][data-figure-small] > .blk-flow {
+  text-align: end;
+}
+.blk[data-figure] > .blk-flow > .tx {
+  color: var(--ui-text-tertiary);
+}
+.blk[data-figure='c'] > .blk-flow {
+  margin-inline-start: calc(var(--figure-indent) + (var(--figure-col) - var(--figure-w)) / 2);
+}
+.blk[data-figure='r'] > .blk-flow {
+  margin-inline-start: calc(var(--figure-indent) + var(--figure-col) - var(--figure-w));
+}
+.blk[data-figure] > :is(.blk-props-line, .blk-props-manage) {
+  order: 2;
+}
+.blk[data-figure] > .blk-acts {
+  position: absolute;
+  inset-block-end: var(--ui-gap-4);
+  inset-inline-end: 0;
+}
+/* 没写说明的图不占那一行；指到图上时在图底浮出入口，点它就把光标放进说明 */
+.blk[data-figure][data-name-hidden='1']:not([data-caret='1']) > .blk-asset-body {
+  --asset-bottom-gap: var(--ui-gap-4);
+}
+.blk[data-figure][data-name-hidden='1']:not([data-caret='1']):hover > .blk-flow {
+  display: block;
+  position: absolute;
+  z-index: var(--ui-z-rail);
+  inset-block-end: calc(var(--ui-gap-4) * 2);
+  width: var(--figure-w);
+  margin-block-end: 0;
+  pointer-events: none;
+}
+.blk[data-figure][data-name-hidden='1']:not([data-caret='1']):hover > .blk-flow > .tx {
+  display: inline-block;
+  padding-inline: var(--ui-gap-4);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  cursor: text;
+  pointer-events: auto;
 }
 /*
  * **静止的空名字图片：补线不能从身体顶起**。身体顶就是行顶，块标在行顶下一半行盒；
@@ -7200,9 +7467,9 @@ button.blk-auto-chip {
   align-items: center;
   min-height: var(--blk-lh);
   padding-inline: var(--ui-gap-2);
-  font-family: var(--ui-font-mono);
+  font-family: var(--doc-code-font);
   font-size: var(--ui-fs-2xs);
-  line-height: var(--ui-lh-relaxed);
+  line-height: var(--doc-lh);
   color: var(--ui-text-tertiary);
   white-space: nowrap;
   cursor: pointer;
@@ -7260,7 +7527,7 @@ button.blk-auto-chip {
  */
 
 /* 可读宽度：一层 padding-inline，不为它加 wrapper（现有行/段选择器依赖 #editor > .sec > .blk） */
-#editor[data-presentation='document'] {
+:is(#editor, .dock-window-editor)[data-presentation='document'] {
   /* 可读宽度是**文字**宽度：两侧至少留出块标列，标记挂在文字列左侧 */
   padding-inline: max(
     calc(var(--ui-marker-slot) + var(--ui-gap-4)),
@@ -7271,12 +7538,12 @@ button.blk-auto-chip {
 }
 
 /* 文字列＝measure 边缘（按列表祖先数缩进）；列表项另把标记放进正文列（见下） */
-#editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
   padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
 }
 /* 非列表行的块标列悬挂在文字列左侧：块标/抓手/折叠三角在左侧留白里，正文不右移 */
-#editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
-  margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
+  margin-left: calc(-1 * (var(--ui-content-offset) + var(--ui-gutter-shift)));
 }
 /*
  * 列表的圆点/编号是**正文内容**，不是 chrome：放在正文列里，列表外左缘与段落
@@ -7284,59 +7551,80 @@ button.blk-auto-chip {
  * 祖先数缩进 ⇒ 嵌套段落与父列表文字落在同一列。`.left` 脱离正文流（折叠三角/
  * 抓手留在标记左侧），只有它自己定位回层左缘；不改变整行其他直接子的间距。
  */
-#editor[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) {
   padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent) + var(--doc-list-marker-col));
 }
-#editor[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
   position: absolute;
   top: 0;
   left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
   margin: 0;
 }
 
+/* 段间距（D6）：文档正文里相邻段落 / 列表项之间加 margin-top；标题、引用、代码不参与 */
+:is(#editor, .dock-window-editor) .blk[data-style='p']:not([data-doc-root='1']) + .blk[data-style='p'],
+:is(#editor, .dock-window-editor) .blk[data-style='p']:not([data-doc-root='1']) + .blk[data-doc-list='1'],
+:is(#editor, .dock-window-editor) .blk[data-doc-list='1'] + .blk[data-style='p']:not([data-doc-root='1']),
+:is(#editor, .dock-window-editor) .blk[data-doc-list='1'] + .blk[data-doc-list='1'] {
+  margin-top: var(--doc-gap);
+}
+/* 文档信息（D10）：文档模式根标题下一行只读小字，取根块 created / modified，不进正文 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1']:has(> .blk-doc-info) {
+  flex-wrap: wrap;
+}
+.blk > .blk-doc-info {
+  flex: 0 0 100%;
+  margin: 0 0 var(--ui-gap-2);
+  font-family: var(--ui-font-body);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text-tertiary);
+  user-select: none;
+  -webkit-user-select: none;
+}
 /* 聚焦根是这一屏的标题（H1）：普通块用正文，有别名用别名 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'] {
-  --blk-fs: var(--ui-fs-2xl);
-  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] {
+  --blk-fs: calc(var(--doc-fs) * var(--doc-h1-scale));
+  --blk-lh: calc(var(--blk-fs) * var(--doc-lh));
   font-weight: 600;
   padding-top: var(--ui-gap-4);
   padding-bottom: var(--ui-gap-5);
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
   height: auto;
   /* 文档标题与正文同一条文字左缘：别名头从 measure 边缘起排（不套大纲根行的 marker 槽缩进） */
   padding-left: 0;
   margin-inline-start: 0;
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-alias {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-alias {
   flex-basis: 100%;
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
-  font-size: var(--ui-fs-2xl);
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
+  font-size: calc(var(--doc-fs) * var(--doc-h1-scale));
   font-weight: 600;
 }
 /* 页根/有名字的根的正文是副标题，不跟标题一起放大 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .blk-flow > .tx {
-  font-size: var(--ui-fs-md);
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .blk-flow > .tx {
+  font-size: var(--doc-fs);
   font-weight: 400;
   color: var(--ui-text-secondary);
 }
 /* 别名头占掉第一行之后，块标站的是**副标题那一行**：gutter 的行盒（`1lh`）也得按
    副标题的档算，否则仍按行字号（2xl）算 ⇒ 块标比副标题低一截。 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .left {
   font-size: var(--ui-fs-md);
 }
 /* 副标题行：负 margin 会把 `.left` 的外尺寸变负，和 100% 的标题塞进同一 flex 行
    （块标跑到右边）⇒ 这里把块标改成相对偏移挂到左侧，正文槽用同一负 margin 让回
    起笔列；隐藏正文行（标题行内含块标）仍走上面的序规则。 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
   margin-left: 0;
-  left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
+  left: calc(-1 * (var(--ui-content-offset) + var(--ui-gutter-shift)));
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
-  margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift)));
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
+  margin-inline-start: calc(-1 * (var(--ui-content-offset) + var(--ui-gutter-shift)));
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
   opacity: 0;
 }
 
@@ -7349,23 +7637,23 @@ button.blk-auto-chip {
  * 藏的是圆点／结构脸／色环本身——阅读面靠等宽标题与图自己分身份，
  * 块标的抓手仍由 hover／聚焦浮出（见下一条）。
  */
-#editor[data-presentation='document'] .blk[data-style='p'] .marker-mark,
-#editor[data-presentation='document'] .blk[data-style='h'] .marker-mark,
-#editor[data-presentation='document'] .blk[data-code='1'] .marker::before,
-#editor[data-presentation='document'] .blk[data-asset='1'] .marker::before,
-#editor[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
-#editor[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ico,
-#editor[data-presentation='document'] .blk[data-code='1'] .marker .marker-ring,
-#editor[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ring {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='p'] .marker-mark,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='h'] .marker-mark,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker::before,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker::before,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ico,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker .marker-ring,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ring {
   opacity: 0;
 }
-#editor[data-presentation='document'] .blk:focus-within .marker .grip {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .marker .grip {
   opacity: var(--ui-soft);
 }
 
 /* 导轨是结构 chrome：文档阅读面默认不画 */
-#editor[data-presentation='document'] .blk .rails,
-#editor[data-presentation='document'] .blk .rail-self {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .rails,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .rail-self {
   display: none;
 }
 
@@ -7378,9 +7666,9 @@ button.blk-auto-chip {
  *
  * 文档根（`[data-doc-root]` 那条）有自己的呼吸，这里不叠第二份。
  */
-#editor[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']),
-#editor[data-presentation='document'] .blk[data-code='1']:not([data-doc-root='1']),
-#editor[data-presentation='document'] .blk[data-asset='1']:not([data-doc-root='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']),
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1']:not([data-doc-root='1']),
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1']:not([data-doc-root='1']) {
   padding-block: var(--ui-gap-1) var(--ui-gap-3);
 }
 
@@ -7390,26 +7678,26 @@ button.blk-auto-chip {
  * `.left` 负边距），`.tx` 起点就是 measure 边缘 ⇒ 身体再缩一格会比正文
  * 右凸一格。豁免与上面几何条同一组（引述行／露面行列宽另有来源）。
  */
-#editor[data-presentation='document'] .blk[data-code='1']:not([data-quote-line]):not([data-embed='1']) > .blk-code-host,
-#editor[data-presentation='document'] .blk[data-asset='1']:not([data-quote-line]):not([data-embed='1']) > .blk-asset-body {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1']:not([data-quote-line]):not([data-embed='1']) > .blk-code-host,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1']:not([data-quote-line]):not([data-embed='1']) > .blk-asset-body {
   width: 100%;
   margin-inline-start: 0;
 }
-#editor[data-presentation='document'] .blk[data-style='h']:not([data-doc-root='1']) {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='h']:not([data-doc-root='1']) {
   padding-top: var(--ui-gap-3);
 }
 
 /* 属性行默认藏；悬停/聚焦这一行时才出现（阅读面不摆元数据） */
-#editor[data-presentation='document'] .blk .blk-props-manage,
-#editor[data-presentation='document'] .blk .blk-props-line {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .blk-props-manage,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk .blk-props-line {
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
 }
-#editor[data-presentation='document'] .blk:hover .blk-props-manage,
-#editor[data-presentation='document'] .blk:focus-within .blk-props-manage,
-#editor[data-presentation='document'] .blk:hover .blk-props-line,
-#editor[data-presentation='document'] .blk:focus-within .blk-props-line {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:hover .blk-props-manage,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .blk-props-manage,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:hover .blk-props-line,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:focus-within .blk-props-line {
   opacity: 1;
   pointer-events: auto;
 }
@@ -7500,8 +7788,8 @@ button.blk-auto-chip {
 }
 .blk[data-math='1'] > .blk-math-body {
   flex: 0 0 auto;
-  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
-  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  width: calc(100% - var(--ui-content-offset));
+  margin-inline-start: var(--ui-content-offset);
   min-width: 0;
   margin-block-end: var(--ui-gap-3);
   border-radius: var(--ui-radius-sm);

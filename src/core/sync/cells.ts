@@ -95,6 +95,7 @@ export const SET_PROPS: Readonly<Record<string, string>> = {
 export const RECORD_SET_PROPS: Readonly<Record<string, string>> = {
   _choices: 'choice',
   _calloutTypes: 'calloutType',
+  _docTree: 'docEntry',
   _mounts: 'mount',
   _views: 'view',
   _annotates: 'annotate',

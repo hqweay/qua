@@ -41,7 +41,7 @@ import {
   prop,
   type Block,
 } from '../model/model.ts'
-import { CODE_TYPE, MATH_TYPE } from '../model/types.ts'
+import { CODE_TYPE, MATH_TYPE, VIDEO_TYPE } from '../model/types.ts'
 import { resolveTagIds, tagIdsOf } from './tags.ts'
 import type { FindBlock } from '../relations/ref.ts'
 
@@ -59,6 +59,7 @@ const STRUCTURAL_FACE: Record<string, string> = {
   def: 'lucide:sliders-horizontal',
   code: 'lucide:code',
   math: 'lucide:sigma',
+  video: 'lucide:video',
 }
 
 /** 全角色默认：指位回落集（页与日记也进集——入口行要靠图标认出「这是哪类东西」） */
@@ -99,6 +100,7 @@ export function faceOf(b: Block, byId?: ReadonlyMap<string, Block>): string | un
   if (isPropDefBlock(b)) return STRUCTURAL_FACE.def
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
+  if (blockTypeOf(b) === VIDEO_TYPE) return STRUCTURAL_FACE.video
   if (byId) {
     const first = resolveTagIds(b, byId)[0]
     if (first) {
@@ -164,6 +166,7 @@ export function iconOf(b: Block): string | undefined {
   if (role) return ROLE_ICON[role]
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
+  if (blockTypeOf(b) === VIDEO_TYPE) return STRUCTURAL_FACE.video
   return undefined
 }
 
@@ -257,10 +260,15 @@ export const TEXT_TINT_IDENTITY_PCT = 70
 
 export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'text' = 'solid'): string {
   const solid = isHexColor(value) ? inkPairOf(value) : `var(${IDENTITY_VAR_PREFIX}${value})`
-  if (variant === 'text') return `color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text))`
+  // 亮色混入 30% 正文色保小字对比度；暗色 solid 已在 OKLCH 中提亮到 ≥4.6:1，直接输出以保留彩度、不发灰。
+  if (variant === 'text') {
+    return `light-dark(color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text)), ${solid})`
+  }
   if (variant === 'soft') {
+    // 软底取**原始色 × 1.2**（不是暗色提亮后的 solid）：solid 暗色已 ×1.3，再 ×1.2 是双提亮，
+    // 底会过亮发黄。与 tokens.css 的 `--c-*-soft` 同一条规则（禁止嵌套 light-dark 进相对色函数）。
     return isHexColor(value)
-      ? `color-mix(in srgb, ${solid} 15%, transparent)`
+      ? `oklch(from ${value} calc(l * 1.2) c h / 0.22)`
       : `var(${IDENTITY_VAR_PREFIX}${value}-soft)`
   }
   return solid

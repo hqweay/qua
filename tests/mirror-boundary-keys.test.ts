@@ -14,7 +14,7 @@ import {
 import type { CtxKeys } from '../src/core/index.ts'
 import {
   isMirrorCollapseShortcut,
-  isMirrorDeleteBlockShortcut,
+  isMirrorHostRowShortcut,
   isMirrorGlobalShortcut,
 } from '../src/ui/block-ui/mirror-boundary-keys.ts'
 
@@ -94,14 +94,14 @@ test('镜像宿主删除块命令：蓝框/首尾上下文复用绑定表（含�
       const key = isMac ? ev('D', { metaKey: true, shiftKey: true }) : ev('D', { ctrlKey: true, shiftKey: true })
       assert.equal(resolveKey(key, blue, isMac).hit?.command, 'core.block/delete', '蓝框选中命中删除块')
       assert.equal(resolveKey(key, base, isMac).hit?.command, 'core.block/delete', '首尾格宿主上下文同样命中')
-      assert.equal(isMirrorDeleteBlockShortcut(key, blue, isMac), true)
-      assert.equal(isMirrorDeleteBlockShortcut(ev('Backspace'), blue, isMac), false, '退格不是删除块命令')
+      assert.equal(isMirrorHostRowShortcut(key, blue, isMac), true)
+      assert.equal(isMirrorHostRowShortcut(ev('Backspace'), blue, isMac), false, '退格不是删除块命令')
     }
-    assert.equal(isMirrorDeleteBlockShortcut(ev('D', { ctrlKey: true, shiftKey: true, isComposing: true }), blue, false), false, 'IME 组合期不抢')
+    assert.equal(isMirrorHostRowShortcut(ev('D', { ctrlKey: true, shiftKey: true, isComposing: true }), blue, false), false, 'IME 组合期不抢')
 
     setUserKeys({ [bindingIdOf(delBinding)]: 'mod+alt+d' })
-    assert.equal(isMirrorDeleteBlockShortcut(ev('d', { ctrlKey: true, altKey: true }), base, false), true, '自定义删除块键在宿主上下文命中')
-    assert.equal(isMirrorDeleteBlockShortcut(ev('D', { ctrlKey: true, shiftKey: true }), base, false), false, '旧键被覆盖后不再命中')
+    assert.equal(isMirrorHostRowShortcut(ev('d', { ctrlKey: true, altKey: true }), base, false), true, '自定义删除块键在宿主上下文命中')
+    assert.equal(isMirrorHostRowShortcut(ev('D', { ctrlKey: true, shiftKey: true }), base, false), false, '旧键被覆盖后不再命中')
   } finally {
     setKeyActions([])
     setUserKeys({})

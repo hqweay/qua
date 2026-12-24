@@ -5,7 +5,7 @@
  * 缩进通过 `.blk` 的 `padding-left` 表达，`.blk` 自身左缘不动，所以视觉横坐标必须读
  * `getBoundingClientRect().left + paddingLeft`（同时包含在播 transform 与布局缩进，
  * 也能跨越 `reconcileRows` 的行节点替换）。只量调用方传入的「被搬块＋子树」，
- * 不扫整棵树/整屏行；prefers-reduced-motion 直接收掉旧动画并跳过测量与新动画。
+ * 不扫整棵树/整屏行。
  */
 import type { BlockEditor } from './editor.ts'
 
@@ -24,10 +24,6 @@ interface RowStart {
   id: string
   el: HTMLElement
   x: number
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 function motionEasing(): string {
@@ -59,13 +55,6 @@ function cancelOwn(el: HTMLElement): void {
 export function captureIndentMotion(ed: BlockEditor, ids: readonly string[]): IndentMotion {
   const uniqueIds = [...new Set(ids)]
   if (uniqueIds.length === 0 || !globalThis.document?.documentElement) {
-    return { finish() {}, abort() {} }
-  }
-  if (prefersReducedMotion()) {
-    for (const id of uniqueIds) {
-      const el = ed.blockEl(id)
-      if (el) cancelOwn(el)
-    }
     return { finish() {}, abort() {} }
   }
   const rows: RowStart[] = []

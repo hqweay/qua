@@ -23,12 +23,13 @@
         父 CSP 与 iframe 内的 meta 取交集，只加 iframe 那份不够。
       · font-src 的 qua-app: 是 pdf.js 的 standard_fonts（它把取回的字体地址再写成
         @font-face，font-src 管的是那一步；connect-src 只管取回字节）。
+      · frame-src 的 qua-plugin: 是插件面板（没有同源权限的隔离页面，见 `core/plugin/panel.ts`）；
       · font-src 的 data: 给数学块：KaTeX 的样式表把字体以内联 data URI 声明，
         不放行就会出现「公式排版了、字形却退回系统字体」并伴随一条字体加载报错。
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: qua-file: qua-thumb: http: https:; media-src 'self' blob: qua-asset: qua-file:; font-src 'self' data: blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app: qua-file: qua-thumb:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: qua-file: qua-thumb: http: https:; media-src 'self' blob: qua-asset: qua-file:; font-src 'self' data: blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app: qua-file: qua-thumb:; frame-src 'self' qua-plugin:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <!--
       首屏兜底：在 styles.css / main.ts 到位**之前**就按系统外观定色，冷启动不闪。
@@ -98,6 +99,10 @@
         </div>
       </header>
 
+      <!-- 窄条：同一组槽页签竖着画（槽收起后仍可点开）；默认只在有整面页签时出现 -->
+      <nav class="dock-rail" id="dock-rail-left" data-dock-side="left"></nav>
+      <nav class="dock-rail" id="dock-rail-right" data-dock-side="right"></nav>
+
       <section class="dock" id="dock-left" data-dock="left">
         <div class="dock-stack" id="dock-left-stack"></div>
         <!-- 内侧边缘的宽度手柄：位置（哪条边）由 JS 按 side 标，样式只读 token -->
@@ -116,6 +121,11 @@
             不存在不可编辑的「标题」位置；面包屑只说明光标当前所在块的路径。
       -->
       <main class="dock" id="dock-center" data-dock="center">
+        <!-- 垂直页签栏：默认隐藏；切到竖排时 #center-tabs 整条搬进来（同一份 DOM，不另画一条） -->
+        <aside id="tab-rail" class="tab-rail" hidden></aside>
+        <!-- 舞台：主面板常驻，分屏时副面板与分隔条由装配层加进来 -->
+        <div id="center-stage" class="center-stage">
+        <section id="center-main" class="split-pane" data-pane="main">
         <!-- 第二行编辑器抬头：编辑器自带 32px 工具行（正文纸色、宽度跟随正文 measure、正文从其下方开始），只在编辑区显示（默认 hidden，装配层按编辑区判据翻转）；光标路径面包屑（顶层单块时 hidden）→ 中间命令条（不摆添加入口）→ AI 助手（装配层插在过滤前）→ 当前屏漏斗 -->
         <div id="center-head" class="center-head" hidden>
           <div id="crumbs-trail" hidden></div>
@@ -139,6 +149,8 @@
           块 tab 不用它——那份内容住编辑器；哪一个 tab 在前由 tab 状态层说，这里只收容。
         -->
         <div id="center-surface" class="center-surface" hidden></div>
+        </section>
+        </div>
       </main>
 
       <section class="dock" id="dock-right" data-dock="right">

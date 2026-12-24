@@ -3,7 +3,7 @@
  *
  * ## 一句话
  *
- * 一次同步 ＝ 拿到 RK（钥匙串或刚解锁）→ 从连接器造一个 `S3Store` → 引擎 push／pull。
+ * 一次同步 ＝ 拿到 RK（钥匙串或刚解锁）→ 按配置造一个存储 → 引擎 push／pull。
  * 本文件是唯一知道「钥匙从哪来、桶在哪」的地方。
  *
  * ## 三条口径
@@ -27,6 +27,7 @@ import type { LibraryKeyState } from './keys.ts'
 import { createLibraryKey, importKey, keyStateFromRootKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
 import {
   clearKeychain,
+  clearKeyState,
   keychainStatus,
   readKeyState,
   readKeychain,
@@ -35,19 +36,22 @@ import {
   writeKeyState,
   writeSyncSecret,
 } from './key-store.ts'
-import type { S3Config } from './s3-store.ts'
-import { probeFailureReason, S3Store } from './s3-store.ts'
+import { createTarget, targetFailureReason, type SyncTarget } from './target.ts'
 import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME, META_GEN_SETTING, WRITER_ID_SETTING } from './meta.ts'
 import {
-  emptyS3Values,
-  isS3Complete,
-  parseS3Stored,
-  splitS3Values,
-  SYNC_S3_SETTING,
-  validateS3Values,
-  type S3Stored,
-  type S3Values,
-} from '../../src/core/sync/s3-config.ts'
+  isTargetComplete,
+  LEGACY_S3_SETTING,
+  parseTargetStored,
+  splitTargetValues,
+  SYNC_TARGET_SETTING,
+  SYNC_TARGETS,
+  targetValuesOf,
+  validateTarget,
+  type TargetIssue,
+  type TargetKind,
+  type TargetStored,
+  type TargetValues,
+} from '../../src/core/sync/target.ts'
 import { isLogicalLibraryId, logicalLibraryId } from '../../src/core/identity/library.ts'
 import {
   ASSET_MANIFEST_PREFIX,
@@ -79,18 +83,6 @@ export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: fal
  */
 const JOIN_PENDING_FILE = 'sync-join-pending'
 
-/** 库配置 ＋ 密钥 → S3 协议形状（折算只在这一处，别让 `S3Store` 认识库设置） */
-function s3ConfigOf(stored: S3Stored, secret: string): S3Config {
-  return {
-    endpoint: stored.endpoint,
-    region: stored.region || 'us-east-1',
-    bucket: stored.bucket,
-    accessKeyId: stored.accessKeyId,
-    secretAccessKey: secret,
-    forcePathStyle: stored.forcePathStyle !== 'false',
-  }
-}
-
 /** 主进程侧的同步状态（**不含 RK**） */
 export interface SyncStatus {
   /** 这个库有没有钥匙状态文件 */
@@ -121,10 +113,10 @@ export interface SyncStatus {
   logicalId: string
   /** 这个库实例的写入者 id（日志前缀／HLC tie-break；与装机 deviceId 分开） */
   writerId: string
-  /** S3 配置是否已存在（库设置里有那一格） */
-  s3Configured: boolean
-  /** S3 配置是否完整（必填齐 ＋ 本机钥匙串里有密钥） */
-  s3Complete: boolean
+  /** 在用哪种存储；没配 ⇒ `null` */
+  targetKind: TargetKind | null
+  /** 配置是否完整（必填齐 ＋ 需要的密钥在本机钥匙串里） */
+  targetComplete: boolean
 }
 
 /**
@@ -138,12 +130,12 @@ export class SyncService {
   private readonly userDataDir: string
   private readonly libraryId: string
   /**
-   * **当前生效的 S3 存储**（由这个库自己的配置造出来；没配／不可用 ⇒ `null`）。
+   * **当前生效的存储**（由这个库自己的配置造出来；没配／不可用 ⇒ `null`）。
    *
    * 缓存按**配置内容**认：配置改了就换、没改就复用。配置是库级的一份，
    * 没有「选中了哪一条」这层，换桶也就不会漏作废。
    */
-  private store: { key: string; value: S3Store } | null = null
+  private store: { key: string; value: SyncTarget } | null = null
 
   /** 本次会话解开的 RK（进程退出即消失） */
   private rootKey: Uint8Array | null = null
@@ -183,40 +175,56 @@ export class SyncService {
     this.http = args.http
   }
 
-  /** 这个库的 S3 非密钥配置（没配 ⇒ `null`） */
-  s3Stored(): S3Stored | null {
-    return parseS3Stored(this.getSetting(SYNC_S3_SETTING))
+  /** 这个库存到哪（非密钥；没配 ⇒ `null`） */
+  targetStored(): TargetStored | null {
+    return parseTargetStored(this.getSetting(SYNC_TARGET_SETTING), this.getSetting(LEGACY_S3_SETTING))
   }
 
-  /** 这个库的 S3 密钥（钥匙串；没有 ⇒ `null`） */
-  private s3Secret(): string | null {
-    return readSyncSecret({ userDataDir: this.userDataDir }, this.libraryId)
+  /** 某种存储的密钥（钥匙串；没有 ⇒ `null`） */
+  private secretOf(kind: TargetKind): string | null {
+    return readSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, kind)
   }
 
-  /** 给同步页的一份读数：非密钥值（密钥位置留空）＋ 密钥有没有 */
-  s3View(): { values: S3Values; hasSecret: boolean } {
-    const stored = this.s3Stored()
-    const values: S3Values = stored ? { ...stored, secretAccessKey: '' } : emptyS3Values()
-    return { values, hasSecret: this.s3Secret() !== null }
+  /** 给同步页的一份读数：在用哪种、每种填过什么、哪几种有密钥（密钥本身不出主进程） */
+  targetView(): { kind: TargetKind | null; auto: boolean; values: Record<string, TargetValues>; secrets: TargetKind[] } {
+    const stored = this.targetStored()
+    const values: Record<string, TargetValues> = {}
+    for (const { kind } of SYNC_TARGETS) values[kind] = targetValuesOf(kind, stored?.values[kind])
+    return {
+      kind: stored?.kind ?? null,
+      auto: stored?.auto !== false,
+      values,
+      secrets: SYNC_TARGETS.map((d) => d.kind).filter((kind) => this.secretOf(kind) !== null),
+    }
   }
 
   /**
-   * **保存 S3 配置**（整份）：非密钥进库设置，密钥进钥匙串。
+   * **保存一种存储并改用它**（整份）：非密钥进库设置，密钥进钥匙串。
    *
    * 空密钥 ＝ **不改**：表单从不回显密钥，「这一格没填」与「用户想清空」是两件事。
    */
-  saveS3(
-    values: S3Values,
-  ): { ok: true } | { ok: false; issues?: { field: string | null; message: string }[]; error?: string } {
-    const hasSecret = this.s3Secret() !== null
-    const issues = validateS3Values(values, hasSecret)
+  saveTarget(kind: TargetKind, values: TargetValues): { ok: true } | { ok: false; issues?: TargetIssue[]; error?: string } {
+    const issues = validateTarget(kind, values, this.secretOf(kind) !== null)
     if (issues.length > 0) return { ok: false, issues }
-    const { stored, secret } = splitS3Values(values)
-    if (secret !== '' && !writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, secret)) {
+    const { stored, secret } = splitTargetValues(kind, values)
+    if (secret !== '' && !writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, kind, secret)) {
       return { ok: false, error: 'keychain' }
     }
+    const cur = this.targetStored()
+    return this.writeTarget({ ...cur, kind, values: { ...cur?.values, [kind]: stored } })
+  }
+
+  /** 自动同步的开关（这个库在这台机器上） */
+  setAuto(on: boolean): { ok: true } | { ok: false; error: string } {
+    const cur = this.targetStored()
+    if (cur === null) return { ok: false, error: 'no-target' }
+    const { auto: _, ...rest } = cur
+    return this.writeTarget(on ? rest : { ...rest, auto: false })
+  }
+
+  private writeTarget(next: TargetStored): { ok: true } | { ok: false; error: string } {
     try {
-      this.setSetting(SYNC_S3_SETTING, JSON.stringify(stored))
+      this.setSetting(SYNC_TARGET_SETTING, JSON.stringify(next))
     } catch {
       // 密钥可能已经写进去了；配置没落库就按失败报，用户重按一次即可（动作幂等）
       return { ok: false, error: 'store' }
@@ -225,27 +233,27 @@ export class SyncService {
     return { ok: true }
   }
 
-  /** 这个库的 S3 配置能不能拿去同步（字段齐 ＋ 密钥在） */
-  s3Complete(): boolean {
-    return isS3Complete(this.s3Stored(), this.s3Secret() !== null)
+  /** 在用的那种能不能拿去同步（字段齐 ＋ 需要的密钥在） */
+  targetComplete(): boolean {
+    const stored = this.targetStored()
+    return stored !== null && isTargetComplete(stored, this.secretOf(stored.kind) !== null)
   }
 
-  /** 从库配置造一个存储（**不要求 RK**；「加入」时要在解锁前探一眼桶） */
-  private configuredStore(): S3Store | null {
-    const stored = this.s3Stored()
-    const secret = this.s3Secret()
-    if (!stored || secret === null) return null
-    return new S3Store(s3ConfigOf(stored, secret), this.http ? { fetch: this.http } : {})
+  /** 从库配置造一个存储（**不要求 RK**；「加入」时要在解锁前探一眼） */
+  private configuredStore(): SyncTarget | null {
+    const stored = this.targetStored()
+    if (stored === null || !this.targetComplete()) return null
+    return createTarget(stored.kind, stored.values[stored.kind] ?? {}, this.secretOf(stored.kind) ?? '', this.http)
   }
 
-  currentStore(): S3Store | null {
+  currentStore(): SyncTarget | null {
     if (!this.rootKey) return null
-    const stored = this.s3Stored()
+    const stored = this.targetStored()
     if (!stored) {
       this.store = null
       return null
     }
-    // 缓存按**配置内容**认：配置改了就换（saveS3 也会清，这里是第二道）
+    // 缓存按**配置内容**认：配置改了就换（保存时也会清，这里是第二道）
     const key = JSON.stringify(stored)
     if (this.store?.key === key) return this.store.value
     const built = this.configuredStore()
@@ -287,8 +295,8 @@ export class SyncService {
       joinPending: this.joinPending(),
       logicalId: this.logicalId(),
       writerId: this.writerId(),
-      s3Configured: this.s3Stored() !== null,
-      s3Complete: this.s3Complete(),
+      targetKind: this.targetStored()?.kind ?? null,
+      targetComplete: this.targetComplete(),
     }
   }
 
@@ -402,7 +410,7 @@ export class SyncService {
       this.setSetting(META_GEN_SETTING, meta.gen)
       return { ok: true, id: meta.id }
     } catch (err) {
-      return { ok: false, id: local, reason: err instanceof Error ? err.message : String(err) }
+      return { ok: false, id: local, reason: targetFailureReason(err) }
     }
   }
 
@@ -446,7 +454,7 @@ export class SyncService {
   async probeKey(
     raw: string,
   ): Promise<
-    { ok: true; empty: boolean } | { ok: false; reason: 'bad-key' | 'no-store' | 'wrong-key' | 'wrong-layout' | 'store-error' }
+    { ok: true; empty: boolean } | { ok: false; reason: 'bad-key' | 'no-store' | 'wrong-key' | 'wrong-layout' | 'not-arrived' | 'store-error' }
   > {
     const rootKey = importKey(raw)
     if (!rootKey) return { ok: false, reason: 'bad-key' }
@@ -461,6 +469,11 @@ export class SyncService {
          * （端点/寻址指错，或旧版本把对象写到了别的前缀）。后者必须拒绝：
          * 当成空桶会让加入「成功」，随后本地内容推上去、远端内容永远看不见。
          */
+        // 文件夹是空的多半是网盘还没送到；当成新库加入，两边会各写一份身份、互相打架
+        const local = this.targetStored()?.kind === 'folder'
+        if (local && ((await store.get(LIBRARY_META_NAME)) !== undefined || !(await store.hasAnyObject()))) {
+          return { ok: false, reason: 'not-arrived' }
+        }
         if (await store.hasAnyObject()) return { ok: false, reason: 'wrong-layout' }
         return { ok: true, empty: true }
       }
@@ -549,27 +562,25 @@ export class SyncService {
    */
   readyToSync(): SyncRunResult {
     if (!this.rootKey) return { ok: false, reason: 'locked' }
-    if (!this.s3Stored()) return { ok: false, reason: 'no-s3' }
-    if (!this.s3Complete()) return { ok: false, reason: 's3-incomplete' }
-    if (!this.currentStore()) return { ok: false, reason: 's3-broken' }
+    if (!this.targetStored()) return { ok: false, reason: 'no-target' }
+    if (!this.currentStore()) return { ok: false, reason: 'target-incomplete' }
     return { ok: true, packs: 0, ops: 0 }
   }
 
   /**
-   * **测这个库的 S3 配置能不能用**（同步页「测试连接」）。
+   * **试一下在用的那种存储**：地址、凭据、读写权限；顺带看里面是不是已经有一个 Qua 库。
    *
-   * 判据是「用同步真会用的那一份」：库设置里的非密钥字段 ＋ 钥匙串里的密钥。
-   * 不要求 RK：测的是网络与凭据，与这把库钥匙无关；未解锁时也该能先验桶。
+   * 不要求 RK：测的是网络与凭据，与这把库钥匙无关。`hasLibrary` 决定设置页下一步是
+   * 「生成密钥」（第一台电脑）还是「用已有的密钥加入」（第二台），用户不用自己判断。
    */
-  async testConnector(): Promise<{ ok: true } | { ok: false; reason: string }> {
-    if (!this.s3Complete()) return { ok: false, reason: 'incomplete' }
+  async testConnector(): Promise<{ ok: true; hasLibrary: boolean } | { ok: false; reason: string }> {
     const store = this.configuredStore()
     if (!store) return { ok: false, reason: 'incomplete' }
     try {
       await store.probe()
-      return { ok: true }
+      return { ok: true, hasLibrary: (await store.get(LIBRARY_META_NAME)) !== undefined }
     } catch (err) {
-      return { ok: false, reason: probeFailureReason(err) }
+      return { ok: false, reason: targetFailureReason(err) }
     }
   }
 
@@ -635,7 +646,7 @@ export class SyncService {
    * 把全部 manifest 读一遍：每份一次 GET、彼此串行（实测 1000 份、每个请求 40ms
    * 往返 ⇒ 44 秒）。两条路的取舍写在这里，不留给读代码的人自己猜。
    */
-  private async readAssetNames(store: S3Store): Promise<Set<string>> {
+  private async readAssetNames(store: SyncTarget): Promise<Set<string>> {
     const out = new Set<string>()
     for (const name of await store.list(ASSET_MANIFEST_PREFIX)) {
       const hash = name.slice(ASSET_MANIFEST_PREFIX.length)
@@ -656,7 +667,7 @@ export class SyncService {
    * 停在「资产缺失」。下载侧会把它归进结果的 `unreadable` 报出去，上传侧无从发现。
    * 要自愈，上传侧就得知道内容可不可读——那笔账记在 `readAssetNames`。
    */
-  private async readAssetManifest(store: S3Store, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
+  private async readAssetManifest(store: SyncTarget, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
     const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)
     if (!bytes) return null
     const sealer = this.sealerFor(rk)
@@ -672,7 +683,7 @@ export class SyncService {
     }
   }
 
-  private async writeAssetManifestTo(store: S3Store, rk: Uint8Array, manifest: AssetManifest): Promise<void> {
+  private async writeAssetManifestTo(store: SyncTarget, rk: Uint8Array, manifest: AssetManifest): Promise<void> {
     const sealer = this.sealerFor(rk)
     const plain = new TextEncoder().encode(JSON.stringify(manifest))
     const sealed = await sealer.sealContent('blob', this.keyState()?.epoch ?? 1, plain)
@@ -729,8 +740,24 @@ export class SyncService {
     return v !== null && v !== '' ? v : null
   }
 
-  /** 恢复完成：清掉待办标记 */
-  clearRestorePending(): void {
+  /**
+   * **恢复完成：和原来的存储脱开**，从此是一个独立的库。
+   *
+   * 副本用原库的钥匙和存储只是为了把那份快照读出来。留着不断开的话，下一轮同步会把
+   * 快照之后的改动又拉回来（等于没恢复），在副本里写的也会推进原来的库。
+   * 要同步副本，重新选一个存放的地方就行。
+   */
+  finishRestore(): void {
+    const kind = this.targetStored()?.kind
+    if (kind !== undefined) writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, kind, '')
+    for (const key of [SYNC_TARGET_SETTING, LEGACY_S3_SETTING, LIBRARY_ID_SETTING, META_GEN_SETTING, WRITER_ID_SETTING, PENDING_ASSETS_SETTING]) {
+      this.setSetting(key, '')
+    }
+    this.resetBookkeeping()
+    this.revoke()
+    clearKeyState(this.libraryDir)
+    this.store = null
+    this.lastSyncAt = null
     this.setSetting(RESTORE_SNAPSHOT_SETTING, '')
   }
 
@@ -755,14 +782,14 @@ export class SyncService {
    * 只交给主进程里的 fork 流程；渲染层永远拿不到这些值（`rootKeyOrNull` 只在主进程用）。
    */
   forkMaterial():
-    | { keyState: LibraryKeyState; rootKey: Uint8Array; s3: { stored: S3Stored; secret: string } | null }
+    | { keyState: LibraryKeyState; rootKey: Uint8Array; target: { stored: TargetStored; secret: string } | null }
     | null {
     const keyState = this.keyState()
     const rootKey = this.rootKey
     if (!keyState || !rootKey) return null
-    const stored = this.s3Stored()
-    const secret = this.s3Secret()
-    return { keyState, rootKey, s3: stored && secret !== null ? { stored, secret } : null }
+    const stored = this.targetStored()
+    const target = stored !== null && this.targetComplete() ? { stored, secret: this.secretOf(stored.kind) ?? '' } : null
+    return { keyState, rootKey, target }
   }
 
   /**
@@ -775,7 +802,7 @@ export class SyncService {
   adoptFork(args: {
     keyState: LibraryKeyState
     rootKey: Uint8Array
-    s3: { stored: S3Stored; secret: string } | null
+    target: { stored: TargetStored; secret: string } | null
     /**
      * 恢复待办。**通常已经由 `markRestorePending` 在建窗之前写好**；这里只在它还没写时补。
      * 留着这一格是为了让「收养」在没有建窗的调用面上也能独立成立。
@@ -785,9 +812,9 @@ export class SyncService {
     try {
       writeKeyState(this.libraryDir, args.keyState)
       writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, args.rootKey)
-      if (args.s3) {
-        this.setSetting(SYNC_S3_SETTING, JSON.stringify(args.s3.stored))
-        writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, args.s3.secret)
+      if (args.target) {
+        this.setSetting(SYNC_TARGET_SETTING, JSON.stringify(args.target.stored))
+        writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, args.target.stored.kind, args.target.secret)
       }
       if (args.restoreName !== undefined && args.restoreName !== '') {
         this.setSetting(RESTORE_SNAPSHOT_SETTING, args.restoreName)
@@ -803,10 +830,5 @@ export class SyncService {
   /** 供装配层：库目录里有没有 `sync-key.json`（不读内容，只判存在） */
   hasKeyFile(): boolean {
     return existsSync(join(this.libraryDir, 'sync-key.json'))
-  }
-
-  /** 供装配层：造一个指向这个库的 S3 存储（引擎要它） */
-  storeFor(cfg: S3Config): S3Store {
-    return new S3Store(cfg, this.http ? { fetch: this.http } : {})
   }
 }

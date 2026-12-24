@@ -22,10 +22,11 @@
  *     `--strict`**——改 token 后未达标对自然退场，攒齐后用 `--strict-contrast` 升格；
  *     合成/装饰性的边框与色块不在枚举内，元素级 `opacity` 也不建模（读取态是 hover 的 1.0）。
  */
+import { fileURLToPath } from 'node:url'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const ROOT = new URL('../src/styles/', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('../src/styles/', import.meta.url))
 const STRICT = process.argv.includes('--strict')
 
 /**

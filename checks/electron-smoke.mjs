@@ -19,8 +19,13 @@ import { createHash, randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runProbe } from './run-probe.mjs'
+import { DOC_TREE_BLOCK_ID, DOC_TREE_PROP } from '../src/core/doctree/doc-tree.ts'
+import { mkPageBlock } from '../src/core/identity/pages.ts'
+import { mkBlock } from '../src/core/model/model.ts'
+import { ordsBetween } from '../src/core/model/order.ts'
 
 // Windows 下带尾反斜杠的参数会转义 Playwright 添加的结束引号，吞掉后面的测试库路径。
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
@@ -66,6 +71,12 @@ async function check(name, fn) {
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg)
+}
+
+async function clearInitialSource(card) {
+  const initial = card.locator('.batch-materials .batch-chip-remove')
+  if (await initial.count()) await initial.first().click()
+  await initial.waitFor({ state: 'detached' })
 }
 
 let seq = 0
@@ -266,8 +277,10 @@ await check('E3 应用菜单：中文、macOS 规范、⌘Q/⇧⌘W/⌘H/⌘M �
   // ⚠️ Electron 给 role 的默认加速键**写法本身不统一**：多数是 `CommandOrControl+*`，
   // 而 `hide` 直接给 `Command+H`。两种在 macOS 上都解析成 ⌘，所以两边都收。
   // 关闭窗口显式传了 accelerator：实际生效的是 `item.accel`，不是 role 默认的 `CommandOrControl+W`。
+  const quit = find('相', '退出 相')
+  assert(quit?.role === 'quit', '退出必须走系统 quit role')
   const want = [
-    ['相', '退出 相', 'roleAccel', ['CommandOrControl+Q']],
+    ...(process.platform === 'darwin' ? [['相', '退出 相', 'roleAccel', ['CommandOrControl+Q']]] : []),
     ['文件', '关闭窗口', 'accel', ['CommandOrControl+Shift+W']],
     ['相', '隐藏 相', 'roleAccel', ['Command+H', 'CommandOrControl+H']],
     ['窗口', '最小化', 'roleAccel', ['CommandOrControl+M']],
@@ -328,6 +341,13 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
     await new Promise((r2) => setTimeout(r2, 400))
     return r
   })
+  if (process.platform !== 'darwin') {
+    assert(viaApi, 'minimize 应真正最小化窗口')
+    const exited = app.waitForEvent('close', { timeout: 8000 })
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close() })
+    await exited
+    return '原生菜单 role 正确，最小化有效，最后一个窗口关闭后进程退出'
+  }
   // role=close 背后的动作：关窗后窗口归零，而 app 仍活着（macOS 惯例）
   const closed = await app.evaluate(async ({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].close()
@@ -657,7 +677,7 @@ await check('E3g 运行期检查：不开关于页也能发现新版本；顶栏
  * 下载目录用 `QUA_UPDATE_DOWNLOAD_DIR` 注入——自检不许往用户真实的「下载」文件夹里写东西。
  */
 const UPDATE_BYTES = Buffer.from('fake-installer-bytes-for-smoke-'.repeat(2048))
-const UPDATE_ASSET = `Qua-9.9.9-${process.arch}.dmg`
+const UPDATE_ASSET = `Qua-9.9.9-${process.arch}.${process.platform === 'win32' ? 'exe' : 'dmg'}`
 const UPDATE_DIGEST = createHash('sha256').update(UPDATE_BYTES).digest('hex')
 
 function startUpdateServer() {
@@ -894,7 +914,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   // ⌘P ＝ 命令面板
   await page.evaluate(() => window.__qua.focus())
   const logBeforeF = await page.evaluate(() => window.__qua.commandLog().length)
-  await page.keyboard.press('Meta+p')
+  await page.keyboard.press('ControlOrMeta+p')
   await new Promise((r) => setTimeout(r, 250))
   const afterP = await page.evaluate(() => ({
     logDelta: window.__qua.commandLog().length,
@@ -909,7 +929,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   await page.evaluate(() => window.__qua.focus())
   await page.evaluate(() => document.activeElement?.blur())
   const logBeforeK = await page.evaluate(() => window.__qua.commandLog().length)
-  await page.keyboard.press('Meta+k')
+  await page.keyboard.press('ControlOrMeta+k')
   await new Promise((r) => setTimeout(r, 250))
   const afterK = await page.evaluate(() => ({
     logDelta: window.__qua.commandLog().length,
@@ -928,7 +948,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   })
   await page.waitForFunction(() => Boolean(window.__qua.snapshot().selection))
   const logBeforeA = await page.evaluate(() => window.__qua.commandLog().length)
-  await page.keyboard.press('Meta+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await new Promise((r) => setTimeout(r, 250))
   const afterA = await page.evaluate(() => {
     const s = window.getSelection()
@@ -957,7 +977,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   await page2.evaluate(() => window.__qua.quiet(true))
   const n0 = await page2.evaluate(() => window.__qua.blocks().length)
   await page2.evaluate(() => window.__qua.focus())
-  await page2.keyboard.press('Meta+a')
+  await page2.keyboard.press('ControlOrMeta+a')
   await page2.keyboard.type('X')
   await new Promise((r) => setTimeout(r, 300))
   const destroyed = await page2.evaluate(() => ({
@@ -969,7 +989,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   await page2.evaluate(() => window.__qua.loadState('seed'))
   const n1 = await page2.evaluate(() => window.__qua.blocks().length)
   await page2.evaluate(() => window.__qua.focus())
-  await page2.keyboard.press('Meta+a')
+  await page2.keyboard.press('ControlOrMeta+a')
   await page2.keyboard.press('Backspace')
   await new Promise((r) => setTimeout(r, 300))
   const deleted = await page2.evaluate(() => ({
@@ -1966,7 +1986,7 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   assert(listedB?.libraries?.some((l) => l.id === LIB_B_ID && l.name === '库 B'),
     `新建库应落注册表：${JSON.stringify(listedB?.libraries)}`)
   const LIB_B_PATH = listedB?.libraries?.find((l) => l.id === LIB_B_ID)?.path
-  assert(typeof LIB_B_PATH === 'string' && existsSync(LIB_B_PATH) && LIB_B_PATH.split('/').pop().startsWith('库-B-'),
+  assert(typeof LIB_B_PATH === 'string' && existsSync(LIB_B_PATH) && basename(LIB_B_PATH).startsWith('库-B-'),
     `新建库应落在固定数据根下、目录名带库名 slug：${LIB_B_PATH}`)
 
   await first.page.bringToFront()
@@ -2021,8 +2041,8 @@ await check('E13b 库目录找回：注册表里的路径失效时，按 manifes
   const dir = join(CACHE, '13b-missing-path')
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  const first = await launch('missing-path', { userData: dir })
-  const app = first.app
+  let first = await launch('missing-path', { userData: dir })
+  let app = first.app
   const data = join(first.dir, 'qua-data')
 
   const LIB_B_ID = 'ee'.repeat(16)
@@ -2053,7 +2073,19 @@ await check('E13b 库目录找回：注册表里的路径失效时，按 manifes
   const renamed = join(data, 'repos', '改名副本')
   const libBPath = (await first.page.evaluate(() => window.qua.libraryList()))?.libraries?.find((l) => l.id === LIB_B_ID)?.path
   assert(typeof libBPath === 'string' && libBPath !== '', `注册表应给出库 B 的目录：${libBPath}`)
+  // 关窗不会释放库宿主的数据库句柄，Windows 只允许在退出后搬目录。
+  if (process.platform === 'win32') {
+    const original = await first.page.evaluate(() => window.qua.libraryInfo())
+    await app.close()
+    // 从库 A 冷启，避免启动 B 自动找回路径、绕过本用例要测的「加入已有库」。
+    const registry = join(data, 'app.json')
+    writeFileSync(registry, JSON.stringify({ ...JSON.parse(readFileSync(registry, 'utf8')), lastOpenedId: original.id }))
+  }
   renameSync(libBPath, renamed)
+  if (process.platform === 'win32') {
+    first = await launch('missing-path', { userData: dir })
+    app = first.app
+  }
 
   await first.page.bringToFront()
   await first.page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -2254,7 +2286,7 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   // 上面刚在正文里打过字（编辑器聚焦＝⌘K 归插链接），先失焦再按
   await page.evaluate(() => document.activeElement?.blur())
   await page.waitForTimeout(100)
-  await page.keyboard.press('Meta+k')
+  await page.keyboard.press('ControlOrMeta+k')
   await page.waitForSelector('.popover.search-overlay .search-face-input')
   await page.waitForFunction(() => document.activeElement?.classList.contains('search-face-input'))
   await page.keyboard.type('内容寻址')
@@ -2271,7 +2303,7 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   // Esc 关掉浮层后焦点归还正文（⌘K 在聚焦态归插链接），再失焦一次
   await page.evaluate(() => document.activeElement?.blur())
   await page.waitForTimeout(100)
-  await page.keyboard.press('Meta+k')
+  await page.keyboard.press('ControlOrMeta+k')
   await page.waitForSelector('.popover.search-overlay .search-face-input')
   await page.waitForFunction(() => document.activeElement?.classList.contains('search-face-input'))
   await page.keyboard.type('内容寻址')
@@ -2318,11 +2350,11 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
    */
   await page.evaluate(() => document.activeElement?.blur())
   await page.waitForTimeout(100)
-  await page.keyboard.press('Meta+k')
+  await page.keyboard.press('ControlOrMeta+k')
   await page.waitForSelector('.popover.search-overlay .search-face-input')
   await page.waitForFunction(() => document.activeElement?.classList.contains('search-face-input'))
   // 先清空：浮层可能带着上一次的词；不清就分不清「预览命中」与「旧结果还挂着」
-  await page.keyboard.press('Meta+a')
+  await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.press('Backspace')
   await page.waitForTimeout(200)
   const cdp = await page.context().newCDPSession(page)
@@ -2843,6 +2875,9 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
         rightGap: (layoutW - rr.right) * z,
         rightHeadW,
         rightDockW,
+        narrow: matchMedia('(max-width: 839px)').matches,
+        dockMin: num('--ui-dock-min', 0),
+        dockWidth: num('--ui-dock-w-left', 0),
         leftHeadW,
         leftDockW,
         contentTop: leftContent.getBoundingClientRect().top * z,
@@ -2876,9 +2911,13 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
     }
     if (Math.abs(s.leftGap - pads.left) > 1.5) bad.push(`左让位=${s.leftGap.toFixed(2)}≠${pads.left.toFixed(2)}`)
     if (Math.abs(s.rightGap - (pads.right + s.gap4)) > 1.5) bad.push(`右让位=${s.rightGap.toFixed(2)}≠${(pads.right + s.gap4).toFixed(2)}`)
-    if (Math.abs(s.leftHeadW - s.leftDockW) > 1.5) bad.push(`左槽抬头宽=${s.leftHeadW.toFixed(2)}≠槽宽${s.leftDockW.toFixed(2)}`)
+    // 窄窗侧槽浮在中心列上，顶栏按最小槽宽分格，浮层还要让出编辑器工具行。
+    const headWidth = s.narrow ? s.dockMin * factor : s.leftDockW
+    const contentTop = s.narrow ? 42 + s.btnSize : 42
+    if (s.narrow && Math.abs(s.leftDockW - Math.min(s.dockWidth, s.layoutW / 2) * factor) > 1.5) bad.push(`浮动左槽宽异常=${s.leftDockW}`)
+    if (Math.abs(s.leftHeadW - headWidth) > 1.5) bad.push(`左槽抬头宽=${s.leftHeadW.toFixed(2)}≠${headWidth.toFixed(2)}`)
     if (Math.abs(s.rightHeadW - pads.right) > 1.5) bad.push(`右侧窗控安全区宽=${s.rightHeadW.toFixed(2)}≠${pads.right.toFixed(2)}`)
-    if (Math.abs(s.contentTop - 42) > 1) bad.push(`槽内容起点=${s.contentTop.toFixed(2)}≠42`)
+    if (Math.abs(s.contentTop - contentTop) > 1) bad.push(`槽内容起点=${s.contentTop.toFixed(2)}≠${contentTop}`)
     return bad
   }
   const waitStable = async (factor) => {
@@ -2971,7 +3010,7 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
       const trail = document.getElementById('crumbs-trail')
       const pins = document.getElementById('topbar-pins')
       const topBtn = document.getElementById('dock-right-collapse')
-      const iconLg = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-icon-lg')) || 0
+      const iconMd = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-icon-md')) || 0
       const centerBtns = [...document.querySelectorAll('#center-head .topbar-btn, #center-head .center-filter')]
         .filter((el) => el.getClientRects().length > 0)
         .map((el) => phys(el))
@@ -2991,7 +3030,7 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
         filter: filter && !filter.hidden ? phys(filter) : null,
         toggle: toggle && !toggle.hidden ? phys(toggle) : null,
         topBtn: phys(topBtn),
-        iconLg,
+        iconMd,
         centerBtns,
         centerIcons,
         hasToggle: Boolean(toggle && !toggle.hidden),
@@ -3025,8 +3064,8 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
       }
     }
     const centerIconMax = Math.max(...s.centerIcons.map((r) => Math.max(r.w, r.h)))
-    if (s.centerIcons.length > 0 && Math.abs(centerIconMax - s.iconLg) > 0.6) {
-      bad.push(`第二行图标最大=${centerIconMax.toFixed(2)}DIP，应保持 --ui-icon-lg=${s.iconLg}DIP 不随缩放变化`)
+    if (s.centerIcons.length > 0 && Math.abs(centerIconMax - s.iconMd) > 0.6) {
+      bad.push(`第二行图标最大=${centerIconMax.toFixed(2)}DIP，应保持 --ui-icon-md=${s.iconMd}DIP 不随缩放变化`)
     }
     const rightEdges = [s.toggle, s.filter].filter(Boolean)
     if (rightEdges.length > 0 && s.head) {
@@ -3041,7 +3080,7 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
     }
     assert(bad.length === 0, `${label} 后第二行抬头应保持固定图标档与按钮上限且不挡面包屑：${bad.join('；')}；实测 ${JSON.stringify(s)}`)
     results.push(
-      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${centerIconMax.toFixed(1)}DIP(--ui-icon-lg=${s.iconLg})/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
+      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${centerIconMax.toFixed(1)}DIP(--ui-icon-md=${s.iconMd})/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
     )
   }
   await app.close()
@@ -3647,6 +3686,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     const card = page.locator('.ai-batch:not([hidden])')
     await card.waitFor()
     await waitHidden(false)
+    await clearInitialSource(card)
     await page.evaluate((ids) => {
       const input = document.querySelector('.ai-batch textarea.batch-question')
       if (!input) throw new Error('助手输入框未挂出')
@@ -4139,6 +4179,8 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await baseUrlInput.blur()
     const keyInput = page.locator('[data-ai-secret]')
     assert(await keyInput.inputValue() === '', '零密钥起点：密钥输入框应为空')
+    // 并行实例可能占用启动快捷键，先等启动通知退场，再观察拉取模型产生的通知。
+    await page.locator('.toast').first().waitFor({ state: 'detached' })
     const fetchStart = local.requests.length
     await page.locator('[data-ai-fetch]').click()
     await page.waitForFunction(() => {
@@ -4208,6 +4250,7 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await topAssistant.click()
     const card = page.locator('.ai-batch:not([hidden])')
     await card.waitFor()
+    await clearInitialSource(card)
     await page.evaluate((ids) => {
       const input = document.querySelector('.ai-batch textarea.batch-question')
       if (!input) throw new Error('助手输入框未挂出')
@@ -4504,6 +4547,7 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
     await page.locator('#assistant-toggle').click()
     const card = page.locator('.ai-batch:not([hidden])')
     await card.waitFor()
+    await clearInitialSource(card)
     await page.evaluate((ids) => {
       const input = document.querySelector('.ai-batch textarea.batch-question')
       if (!input) throw new Error('助手输入框未挂出')
@@ -4632,6 +4676,7 @@ await check('E29 助手刻度：两轮后常驻可见、热区不压正文、悬
     await page.locator('#assistant-toggle').click()
     const card = page.locator('.ai-batch:not([hidden])')
     await card.waitFor()
+    await clearInitialSource(card)
     await page.evaluate((ids) => {
       const input = document.querySelector('.ai-batch textarea.batch-question')
       if (!input) throw new Error('助手输入框未挂出')
@@ -4787,6 +4832,181 @@ await check('E30 局域网访问：配对后远程浏览器连同一库，双向
     await app.close().catch(() => {})
   }
 })
+
+await check('E31 资料库：拖入文件、网页确认、窄窗覆盖、导出与重载', async () => {
+  const { app, page } = await launch('collections')
+  try {
+    await page.evaluate(() => window.__qua.invoke('core.doctree/show'))
+    const face = page.locator('#dock-left .doctree')
+    await face.locator('.doctree-head [data-tip="新建笔记本"]').click()
+    await face.locator('.doctree-input').fill('收集箱')
+    await face.locator('.doctree-input').press('Enter')
+    const book = face.locator('.doctree-row').filter({ hasText: '收集箱' })
+    await book.waitFor()
+    const bookId = await page.evaluate(() => window.__qua.snapshot().activeId)
+    const drop = (kind) => book.evaluate((row, kind) => {
+      const dataTransfer = new DataTransfer()
+      if (kind === 'file') dataTransfer.items.add(new File(['collection file'], '资料.txt', { type: 'text/plain' }))
+      else dataTransfer.setData('text/uri-list', 'https://example.org/article')
+      const rect = row.getBoundingClientRect()
+      for (const type of ['dragover', 'drop']) {
+        row.dispatchEvent(new DragEvent(type, {
+          dataTransfer, clientY: rect.top + rect.height / 2, bubbles: true, cancelable: true,
+        }))
+      }
+    }, kind)
+    await drop('file')
+    await face.getByText('资料.txt', { exact: true }).waitFor({ timeout: 6000 })
+    const source = mkBlock('只收录镜像')
+    const original = await page.evaluate(b => {
+      const q = window.__qua
+      const owner = q.snapshot().activeId
+      q.__editor.write(tx => tx.insert(b, owner, 0))
+      q.__editor.renderAll()
+      return owner
+    }, source)
+    const marker = page.locator('#editor .blk[data-block-id="' + source.id + '"] .handle').first()
+    await marker.dragTo(book, { timeout: 6000 })
+    await page.waitForFunction(({ bookId, id }) => window.__qua.__editor.store.find(bookId)?.children
+      .some(b => b.props?._embed?.block === id), { bookId, id: source.id }, { timeout: 6000 })
+    assert(await page.evaluate(({ original, id }) => window.__qua.__editor.store.find(original)?.children
+      .some(b => b.id === id), { original, id: source.id }), '收录后原块仍应在原页')
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('qua:link/archive')
+      globalThis.archiveCalls = []
+      ipcMain.handle('qua:link/archive', (_, url) => {
+        globalThis.archiveCalls.push(url)
+        return { ok: true, title: '摘录页', url, text: '页面正文', truncated: false }
+      })
+    })
+    await drop('link')
+    await page.locator('.confirm-actions .ghost').click()
+    assert(await app.evaluate(() => globalThis.archiveCalls.length === 0), '取消网页存档不得联网')
+    await drop('link')
+    await page.locator('.confirm-ok').click()
+    await face.getByText('摘录页', { exact: true }).waitFor({ timeout: 6000 })
+    assert(await app.evaluate(() => globalThis.archiveCalls.join() === 'https://example.org/article'), '只读取一次确认过的网址')
+    await page.setViewportSize({ width: 720, height: 640 })
+    const overlap = await page.evaluate(() => {
+      const left = document.querySelector('#dock-left').getBoundingClientRect()
+      const center = document.querySelector('#dock-center').getBoundingClientRect()
+      return left.width > 0 && left.left === center.left && center.width > left.width
+    })
+    assert(overlap, '窄窗展开资料库时正文须保留完整宽度')
+    await page.evaluate(() => {
+      const click = HTMLAnchorElement.prototype.click
+      HTMLAnchorElement.prototype.click = function () {
+        if (!this.download.endsWith('.zip')) return click.call(this)
+        HTMLAnchorElement.prototype.click = click
+        window.__export = fetch(this.href).then(r => r.text())
+      }
+    })
+    await face.locator('.doctree-head [data-tip="更多"]').click()
+    await page.locator('[data-id="export"]').click()
+    await page.waitForFunction(() => Boolean(window.__export), null, { timeout: 6000 })
+    const zip = await page.evaluate(() => window.__export)
+    assert(['index.md', 'collection file', 'https://example.org/article', '页面正文'].every(text => zip.includes(text)), '导出的压缩包应有目录、附件和网页全文')
+    await page.reload()
+    await face.getByText('摘录页', { exact: true }).waitFor({ timeout: 8000 })
+    await face.getByText('资料.txt', { exact: true }).waitFor({ timeout: 8000 })
+    return '文件字节与网页正文可离线导出，取消不请求，重载后子页仍在'
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E32 分屏：混排重启恢复，关屏不复活，最近关闭与竖排偏好保留', async () => {
+  const userData = join(CACHE, 'split-restart')
+  let { app, page } = await launch('split', { userData })
+  try {
+    await page.evaluate(() => {
+      const q = window.__qua
+      for (const name of ['左屏', '下屏', '主屏']) {
+        q.invoke('core.tab/new')
+        q.invoke('core.page/create', { name })
+      }
+      q.invoke('core.tab/toggle-vertical')
+    })
+    const place = async (title, side) => {
+      const tabId = await page.locator('.center-tab').filter({ hasText: title }).getAttribute('data-tab-id')
+      await page.evaluate(args => window.__qua.invoke('core.split/place', args), { tabId, side })
+    }
+    await place('左屏', 'left')
+    await place('下屏', 'bottom')
+    const layout = async () => {
+      await page.waitForFunction(() => document.querySelectorAll('.split-doc .blk').length >= 2, null, { timeout: 6000 })
+      return page.evaluate(() => [...document.querySelectorAll('.split-pane')].map(el => {
+        const r = el.getBoundingClientRect()
+        return [el.dataset.pane === 'main' ? 'main' : el.getAttribute('aria-label'), r.x, r.y, r.width, r.height]
+      }).sort())
+    }
+    const before = await layout()
+    assert(before.length === 3, '应有三个分屏')
+    await app.close()
+    ;({ app, page } = await launch('split', { userData }))
+    const after = await layout()
+    assert(JSON.stringify(before) === JSON.stringify(after), `分屏重启前后布局应一致 ${JSON.stringify({ before, after })}`)
+    await page.locator('#tab-rail').waitFor()
+    await page.evaluate(() => window.__qua.invoke('core.split/only'))
+    await page.locator('.split-doc').waitFor({ state: 'detached' })
+    await page.locator('.center-tab').filter({ hasText: '下屏' }).click()
+    await page.keyboard.press('ControlOrMeta+w')
+    await page.locator('.center-tab').filter({ hasText: '下屏' }).waitFor({ state: 'detached' })
+    await app.close()
+    ;({ app, page } = await launch('split', { userData }))
+    await page.keyboard.press('ControlOrMeta+Shift+t')
+    await page.locator('.center-tab').filter({ hasText: '下屏' }).waitFor({ timeout: 6000 })
+    assert(await page.locator('.split-pane').count() === 1, '收回单屏后重启不应重新拆屏')
+    return '三屏几何与内容恢复，单屏和最近关闭分别跨进程保留'
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+await check('E33 资料库：一万个展开入口只挂载可见行，滚到底后能回到第一行', async () => {
+  const { app, page } = await launch('collections-large')
+  try {
+    const ord = ordsBetween(null, null, 100)
+    const books = ord.map((_, i) => mkPageBlock('笔记本' + i))
+    const pages = ord.slice(1).map((_, i) => mkPageBlock('资料页' + i))
+    const entries = books.flatMap((book, i) => [
+      { id: 'book' + i, ref: book.id, parent: '', ord: ord[i] },
+      ...pages.map((p, j) => ({ id: i + '-' + j, ref: p.id, parent: 'book' + i, ord: ord[j] })),
+    ])
+    const table = { ...mkBlock('', { props: { [DOC_TREE_PROP]: entries } }), id: DOC_TREE_BLOCK_ID }
+    await page.evaluate(blocks => {
+      const q = window.__qua
+      q.__editor.write(tx => {
+        for (const b of blocks) tx.insert(b, null, 0)
+      })
+      q.invoke('core.doctree/show')
+    }, [...books, ...pages, table])
+    const scroll = page.locator('#dock-left .doctree-scroll')
+    const rowCount = async id => {
+      await scroll.locator('[data-entry="' + id + '"]').waitFor({ timeout: 6000 })
+      const n = await scroll.locator('.doctree-row').count()
+      assert(n > 0 && n < 100, '目录窗口挂载行数异常 ' + n)
+      return n
+    }
+    const top = await rowCount('book0')
+    const height = await scroll.evaluate(el => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollHeight
+    })
+    assert(height >= 10000 * 20, '展开入口应全部占位')
+    const bottom = await rowCount('99-98')
+    await scroll.evaluate(el => { el.scrollTop = 0 })
+    await rowCount('book0')
+    return '10000 个入口，首屏和末屏分别挂载 ' + top + ' 和 ' + bottom + ' 行'
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E34 桌面探针 · 连续打字合并撤销', () => runProbe('undo-merge-electron', true))
+await check('E35 桌面探针 · 最近关闭跨重启恢复', () => runProbe('tab-restart-electron', true))
+await check('E36 桌面探针 · 助手对话与过程面板', () => runProbe('assistant-ui', true))
+await check('E37 桌面探针 · 分屏操作与编辑', () => runProbe('split', true))
 
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length

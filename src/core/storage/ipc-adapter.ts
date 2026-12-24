@@ -59,19 +59,34 @@ export interface LibraryBridge {
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
   /** 老板键（设备偏好）：主进程注册/换键 globalShortcut；回执 `{ok, reason?}` */
   bossKeySet?: (key: string) => Promise<unknown>
+  /** 便签小窗：换全局呼出键（回执同老板键）／打开／收下一张便签（返回存没存成） */
+  quickNoteSetKey?: (key: string) => Promise<unknown>
+  quickNoteOpen?: () => void
+  /** 小窗跟着应用此刻的配色 */
+  quickNoteTheme?: (theme: unknown) => void
+  onQuickNote?: (cb: (note: { text: string; target: string }) => Promise<boolean>) => void
   /** 后台常驻（设备偏好）：主进程建/收系统托盘；回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet?: (enabled: boolean) => Promise<unknown>
-  /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO（校验在渲染层 core） */
-  themePluginsList?(): Promise<unknown>
-  themePluginsInstall?(input: unknown): Promise<unknown>
-  themePluginsRemove?(sourceKey: string): Promise<unknown>
-  themePluginsReveal?(): Promise<unknown>
+  /** 插件：包文件、各自的数据、代发网络请求 */
+  pluginsList?(): Promise<unknown>
+  pluginsInstall?(files: unknown, replace: boolean, dev: boolean): Promise<unknown>
+  onPluginsChanged?(cb: () => void): void
+  pluginsRemove?(key: string): Promise<unknown>
+  pluginsReveal?(): Promise<unknown>
+  pluginsDataGet?(key: string): Promise<unknown>
+  pluginsDataSet?(key: string, name: string, value: unknown): Promise<unknown>
+  pluginsFetch?(key: string, url: string, init: unknown): Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */
   onOpenSettings?(cb: (section: string, expandNotes: boolean) => void): void
+  archiveLink?(url: string): Promise<import('../ai/web.ts').WebFetchOutcome>
   /** 取网页标题：桌面壳出站 HTTP 解析 `<title>`（仅显式动作；web 宿主没有这一格） */
   fetchLinkTitle?(url: string): Promise<unknown>
+  videoInfo?(url: string): Promise<unknown>
+  videoLoggedIn?(site: string): Promise<unknown>
+  videoLogin?(site: string): Promise<unknown>
+  videoLogout?(site: string): Promise<unknown>
   /** 取链接站点图标：桌面壳出站 HTTP，回受控 data URL 或封闭失败码 */
   fetchLinkFavicon?(url: string): Promise<unknown>
   /** macOS 浏览器私有带标题链接格式原样回传（macOS Edge 等；标准 text/html 看不到） */
@@ -85,6 +100,7 @@ export interface LibraryBridge {
   apiRotateToken?(): Promise<unknown>
   /** 局域网访问（设置面）：开关与配对信息（只有桌面壳有） */
   lanInfo?(): Promise<unknown>
+  fontsList?(): Promise<unknown>
   lanSetEnabled?(enabled: boolean): Promise<unknown>
   libraryInfo(): Promise<unknown>
   /** 本机库注册表（只读）；库卡列条目、标当前库 */
@@ -133,11 +149,13 @@ export interface LibraryBridge {
   syncMarkJoinPending?(): Promise<unknown>
   syncClearJoinPending?(): Promise<unknown>
   syncExportKey?(): Promise<unknown>
-  /** 这个库的 S3 配置（非密钥值 ＋ 密钥有没有） */
-  syncS3Get?(): Promise<unknown>
-  /** 保存 S3 配置（密钥进钥匙串、非密钥进库设置） */
-  syncS3Set?(values: unknown): Promise<unknown>
-  /** 测这个库的 S3 配置（主进程发一次探针） */
+  /** 同步存到哪（非密钥值 ＋ 哪几种有密钥） */
+  syncTargetGet?(): Promise<unknown>
+  /** 保存一种存储并改用它（密钥进钥匙串、非密钥进库设置） */
+  syncTargetSet?(kind: string, values: unknown): Promise<unknown>
+  syncAutoSet?(on: boolean): Promise<unknown>
+  syncPickFolder?(): Promise<unknown>
+  /** 试一下在用的存储 */
   syncTestConnector?(): Promise<unknown>
   /**
    * **AI 调用**（主进程发请求；CSP 的 `connect-src 'self'` 让渲染层到不了外部端点）。
@@ -320,6 +338,8 @@ export interface LibraryBridge {
   ftsMap?(ids: readonly string[]): Promise<unknown>
   /** 依赖方查询（正文引用/标签成员/属性值三路分类） */
   dependents?(targetId: string): Promise<unknown>
+  /** 哪些活块里写着这个 id（合并页面时改指针用） */
+  mentions?(targetId: string): Promise<unknown>
   /** 顶层根清单（派生表流式重建用） */
   roots?(): Promise<unknown>
   /** 入向关系按目标批查（引用角标的全库计数；未 ready 时 ready:false） */

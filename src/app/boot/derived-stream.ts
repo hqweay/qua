@@ -153,7 +153,7 @@ function memoryStream(
   if (source === 'notes') return memoryNotesStream(deps, host, req)
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
-  // 「成员与反链」是纯查看并集：引用栏的 kind chip 不作用在它上面。
+  // 「关联」是纯查看并集：反链栏的 kind chip 不作用在它上面。
   const sorted = (derivedSortOf(source, lens)?.length ?? 0) > 0
   let cachedSorted: { revision: number; rows: ViewRecord[] } | null = null
   const allSorted = (): ViewRecord[] => {

@@ -37,6 +37,8 @@ import {
   setBlockType,
   MATH_TYPE,
   MATH_TEXT_PROP,
+  VIDEO_PROP,
+  VIDEO_TYPE,
   isEmbedBlock,
   typeDeclOf,
   writeBlockContent,
@@ -368,6 +370,14 @@ export class InsertOps {
       // 行＝标题（空），身体＝`_math`；公式不再住 content 的 display MathRun。
       writeBlockContent(b, [])
       if (source !== '') b.props = { ...(b.props ?? {}), [MATH_TEXT_PROP]: source }
+    })
+  }
+
+  /** 插入一个**视频块**；不给地址 ⇒ 先出一格输入框 */
+  insertVideoAfter(id: string, url = '', title = ''): string | null {
+    return this.insertTypedAfter(id, VIDEO_TYPE, (b) => {
+      writeBlockContent(b, title === '' ? [] : textRuns(title))
+      if (url !== '') b.props = { ...(b.props ?? {}), [VIDEO_PROP]: url }
     })
   }
 

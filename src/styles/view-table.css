@@ -431,6 +431,12 @@
 .tv-cell.tv-title:focus-within > .tv-title-inner {
   box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
 }
+/* 这一格只有一颗「＋」：正文列的左右留白和省略号会把它挤成半个 */
+.tv-head > .tv-actions {
+  padding: 0;
+  text-align: center;
+  text-overflow: clip;
+}
 .tv-rename,
 .tv-add-col {
   border: 0;
@@ -559,24 +565,32 @@
   display: none;
 }
 .tv-empty {
-  margin-bottom: var(--ui-gap-2);
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
+  margin-bottom: var(--ui-gap-1);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
 }
 .tv-empty-hint {
   margin-bottom: var(--ui-gap-2);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
 }
+/* 空表主动作也是统一紫色主按钮（设计稿 05：紫色主按钮是下一步动作） */
 .tv-empty-action {
-  color: var(--ui-text);
+  display: inline-flex;
+  align-items: center;
+  height: var(--ui-ctl-h-sm);
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-accent);
+  color: var(--ui-paper);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
   opacity: 1;
-  border: var(--ui-sep) solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
 }
 .tv-empty-action:hover {
-  border-color: var(--ui-accent);
+  filter: brightness(0.93);
 }
 .tv-add-row {
   border: 0;
@@ -818,14 +832,17 @@
 }
 .lt-empty {
   padding: var(--ui-gap-5) var(--ui-gap-4);
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
 }
 .lt-empty-hint {
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
+  font-weight: var(--ui-fw-normal);
+  color: var(--ui-text-secondary);
 }
 
 /* ---------------------------------------------------------------- 条件 chip 条
@@ -951,7 +968,7 @@ button.queryview-chip:hover {
 .vl-empty {
   margin: 0;
   padding: var(--ui-gap-3) var(--ui-gap-2);
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-sm);
 }
 
@@ -960,7 +977,8 @@ button.queryview-chip:hover {
    卡片本体只有一份；差别全在容器（`data-layout`）与封面位的有无。 */
 .vcards[data-layout='columns'] {
   display: flex;
-  gap: var(--ui-gap-3);
+  /* 列＝组：组与组之间 16px（卡与卡之间 10px 见 .vcol-cards） */
+  gap: var(--ui-gap-5);
   align-items: flex-start;
   overflow-x: auto;
   padding-bottom: var(--ui-gap-2);
@@ -1046,7 +1064,7 @@ button.queryview-chip:hover {
 .vcol-cards {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-4);
 }
 /* 列尾「新建」：ghost 行——常显但压低，悬停才升到正文色（与列头 ＋ 同一档） */
 .vcol-new {
@@ -1130,17 +1148,16 @@ button.queryview-chip:hover {
 .vtabs-editor {
   min-width: 0;
 }
-/* 卡：两副面孔共用同一份身体（正文 ＋ 块下属性行 ＋ 可选封面）。
-   默认就有**边框 ＋ 投影**：卡片是「一张能拿起来的东西」，不是靠 hover 才显形的一块底。
-   没有这两笔，网格里一多卡片就退化成一片文字——相邻卡的边界只能靠间距猜。 */
+/* 软卡片外壳（与侧槽卡同一套材质）：卡底抬一档 raised（比面板亮一档）、1px 发丝边、
+   shadow-low、12px 圆角。内容卡没有卡头/三颗按钮——状态仍由选择框、悬停与选中底色表达。 */
 .vcard {
   position: relative;
   display: flex;
   flex-direction: column;
   padding: 0;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-raised);
   box-shadow: var(--ui-shadow-low);
   cursor: pointer;
   min-width: 0;
@@ -1190,13 +1207,9 @@ button.queryview-chip:hover {
   margin: 0;
   cursor: pointer;
 }
-.vcards .vcard:hover {
-  border-color: var(--ui-border);
-  box-shadow: var(--ui-shadow-mid);
-}
-/* 正在编辑的那张：焦点环给整张卡（不是给里面那台编辑器的某一行） */
+.vcards .vcard:hover,
 .vcard:focus-within {
-  border-color: var(--ui-accent);
+  border-color: var(--ui-border);
   box-shadow: var(--ui-shadow-mid);
 }
 /* 选中是**卡自己的状态**，不是 hover 的副产物：底色落 accent-soft，与 hover 的中性反馈分家。
@@ -1362,8 +1375,8 @@ button.queryview-chip:hover {
   color: var(--ui-text-tertiary);
 }
 .vcard-gallery .vcard-prop:focus-visible {
-  outline: 1px solid var(--ui-accent);
-  outline-offset: -1px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .vcard-gallery .vcard-prop .blk-prop-ref,
 .vcard-gallery .vcard-prop .blk-prop-url {
@@ -1590,7 +1603,7 @@ button.queryview-chip:hover {
 }
 /* 整格是键盘网格的一格（roving tabindex）：焦点格要有比「今天」描边更强的一圈，
    否则键盘用户分不出焦点格与今天格（两个状态不能共用同一枚信号） */
-.vc-year-day:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.vc-year-day:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
 
 /* 周/日：全天行与小时轴分开，日粒度值不假装发生在零点 */
 .vc-lanes { --vc-gutter: 2.75rem; display: flex; flex-direction: column; gap: var(--ui-gap-1); }

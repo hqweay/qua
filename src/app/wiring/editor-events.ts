@@ -68,7 +68,6 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
-import { takenWhere } from '../../app/commands-impl.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
 import { codeWrapsOf, readingFractionOf } from '../../core/storage/prefs.ts'
 import { openChoicePicker } from '../../app/choice-picker.ts'
@@ -93,6 +92,7 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { MirrorTriggerRequest } from '../../app/wiring/retrieval.ts'
 
 export interface EditorEventsDeps {
+  drawVideo: (block: Block, into: HTMLElement) => void
   setEd: (e: BlockEditor) => void
   getRegistry: () => Registry
   layers: Layers
@@ -182,17 +182,19 @@ export function createEditorEvents(deps: EditorEventsDeps) {
    * 改档写的是设备偏好：写点会发一条失效信号（见 `props-line.ts`），读态卡按
    * 那一张重画——所以读态也带 `⋯`，点了当场跟变。
    */
-  const propsLineRenderer = (block: Block, data: BelowFields, into: HTMLElement): void => {
-    const mode = propsLineModeOf(block.id)
+  const propsDensity = (id: string, result: boolean) => result ? 'summary' : propsLineModeOf(id).effective
+  const propsLineRenderer = (block: Block, data: BelowFields, into: HTMLElement, result = false): void => {
     renderPropsLine(block.id, data, into, {
       inspect: (id, propId) => getApp().openPropertiesDrawer(id, propId),
       refLabel: refLabelOf,
       openUrl: (url) => {
         assets.openExternalUrl(url)
       },
-      density: mode.effective,
-      onSetMode: (id, next) => getApp().setPropsLineMode(id, next),
-      onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
+      density: propsDensity(block.id, result),
+      ...(result ? { cap: 6 } : {
+        onSetMode: (id, next) => getApp().setPropsLineMode(id, next),
+        onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
+      }),
     })
   }
 
@@ -651,6 +653,7 @@ function viewEvents(
   bodies?: RowBodyOverrides,
 ): ViewEvents {
   const active = () => editor()
+  const resultOutline = () => active().container.matches('.mount-editor, .queryview-editor')
   /**
    * **把「当前编辑器」切到这一台**。
    *
@@ -986,7 +989,7 @@ function viewEvents(
             if (state.kind === 'owned' && state.id !== liveTarget.id) {
               const holder = state.loaded ? blocks.find(state.id) : undefined
               if (holder) {
-                getApp().toast(t('ui.toast.nameTaken', { name: nextFull, where: takenWhere(holder) }), 'warn')
+                getApp().nameTaken(liveTarget.id, nextFull, holder)
               } else {
                 getApp().toast(t('ui.toast.aliasUnloaded'), 'warn')
               }
@@ -1096,13 +1099,6 @@ function viewEvents(
 
   return {
     change,
-    /**
-     * **编辑边界上撞名**：正文已经被编辑器回滚成改名前那个值，这里只负责说一句为什么。
-     * 拒绝发生在用户离开这一行的那一刻，途中没有可以放确认框的位置 —— 提示是唯一的出口。
-     */
-    editRejected: (name, conflict) => {
-      getApp().toast(t('ui.toast.nameTaken', { name, where: takenWhere(conflict) }), 'warn')
-    },
     // 划选气泡（顶部工具栏作废后的落点）：选区一变就重算「该不该在、装哪几颗」
     selChange: () => {
       refreshSelectionBar()
@@ -1240,6 +1236,8 @@ function viewEvents(
       drawMathBody(block, into, {
         onEdit: (id) => void getRegistry().invoke('core.editor/open-math', { blockId: id }, 'view', uiCtx()),
       }),
+    /** **视频块的身体**：封面与空位（播放器在独立一层，见 `ui/video/video-stage.ts`） */
+    videoBody: (block, into) => deps.drawVideo(block, into),
     /**
      * **图片块的身体**（那张图）：没有实例、没有编辑器，所以不进缓存表；
      * 与代码块同一条门（块的真实位置与结果行都画——图不是另一台编辑器，没有递归面）。
@@ -1334,12 +1332,12 @@ function viewEvents(
      * 两者合成**这一块此刻的排布**，与虚拟化的估高（`propsRows`）吃同一份判据。
      * 点一项 ⇒ 打开属性面板并聚焦那一栏；点 `+N` ⇒ 就地展开；写入仍走同一条命令。
      */
-    propsLine: propsLineRenderer,
+    propsLine: (block, data, into) => propsLineRenderer(block, data, into, resultOutline()),
     /**
      * **块下属性区画几行**（虚拟化估高用）：与上面那次渲染同一个判据
      * （`belowFieldsRows`），所以「可见区」与「占位」不会各算一遍而漂。
      */
-    propsRows: (id: string, data: BelowFields) => belowFieldsRows(data, propsLineModeOf(id).effective),
+    propsRows: (id: string, data: BelowFields) => belowFieldsRows(data, propsDensity(id, resultOutline())),
     // 空天格子里落笔：复盘格中心＝物化并回到复盘；单日/回收站格中心＝物化/恢复并进这一天；
     // Shift/⌘＝同一天开右槽/新 tab（显式开到别的面 ⇒ 按「打开这一天」物化）。
     shellWrite: (date, place, kind = 'review') => {
@@ -1602,7 +1600,7 @@ function viewEvents(
                   id: 'appearance-views',
                   label: t('ui.embed.viewMenuRow'),
                   tip: t('ui.embed.viewChoiceHint'),
-                  group: 'block/5-view',
+                  group: 'block/0-open',
                   // 这一行的级联子层要认**露面壳**（指针在壳上）；不写就只有 `blockId`
                   // 默认的源块，子层会去改源。`onPick` 仍留给「没有子层时」的旧口径。
                   args: { blockId: appearanceHost },

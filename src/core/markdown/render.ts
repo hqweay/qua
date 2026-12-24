@@ -24,6 +24,8 @@ export const MARKDOWN_FORMATS = ['markdown-outline', 'markdown-document'] as con
 export type MarkdownFormat = (typeof MARKDOWN_FORMATS)[number]
 
 export interface MarkdownOptions {
+  pagePaths?: WriteOptions['pagePaths']
+  assetPath?: WriteOptions['assetPath']
   /** 按 id 找块；缺省 ⇒ 引用退回锚文本/快照名（不假装解析成功） */
   find?: FindBlock
   /**
@@ -67,6 +69,8 @@ const writeOptions = (
   level: number,
   roots?: readonly Block[],
 ): WriteOptions => ({
+  ...(opts.pagePaths ? { pagePaths: opts.pagePaths } : {}),
+  ...(opts.assetPath ? { assetPath: opts.assetPath } : {}),
   ...(opts.find ? { find: opts.find } : {}),
   ...(opts.logicalLibraryId ? { logicalLibraryId: opts.logicalLibraryId } : {}),
   spread,

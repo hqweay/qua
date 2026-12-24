@@ -127,7 +127,7 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string): void {
     kind: 'card',
     effect: 'move', // 载荷只许 move；同侧复制一份摆放是落手处做的事
     targetId: () => id,
-    accept: () => true,
+    accept: () => tabEl.dataset.full !== '1',
     hint: () => t('ui.dock.tabDropCard'),
     onDrop: (cardId) => handlersOf.get(root)?.dropCard(id, cardId),
   })
@@ -154,7 +154,9 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string): void {
     e.stopImmediatePropagation()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
     const rect = tabEl.getBoundingClientRect()
-    const place = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+    // 窄条是同一组页签竖着排：前后按上下判
+    const before = root.dataset.orient === 'v' ? e.clientY < rect.top + rect.height / 2 : e.clientX < rect.left + rect.width / 2
+    const place = before ? 'before' : 'after'
     if (tabEl.dataset.tabDrop !== place) {
       clearTabDropMarks(root)
       tabEl.dataset.tabDrop = place
@@ -197,6 +199,8 @@ function createTab(root: HTMLElement, id: string): HTMLElement {
 function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   el.dataset.tabId = tab.id
   el.dataset.title = tab.title
+  if (tab.full) el.dataset.full = '1'
+  else delete el.dataset.full
   if (ordinal === undefined) delete el.dataset.ordinal
   else el.dataset.ordinal = String(ordinal)
   if (tab.active) el.dataset.active = '1'

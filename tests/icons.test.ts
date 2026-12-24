@@ -3,7 +3,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hasIconName, searchIconNames } from '../src/view/icons.ts'
+import { hasIconName, loadIconCatalog, searchIconNames } from '../src/view/icons.ts'
+
+await loadIconCatalog()
 
 test('图标名：原型链上的键不是图标名', () => {
   assert.equal(hasIconName('rocket'), true)

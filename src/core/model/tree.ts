@@ -34,7 +34,7 @@ import {
   type FoldState,
   type Located,
 } from './model.ts'
-import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
+import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, VIDEO_TYPE, typeDeclOf } from './types.ts'
 import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
@@ -873,7 +873,7 @@ export type InsertSite =
  *   · 视图身体的冻结／stale／刷新（渲染器自己的生命周期）；
  *   · `folded` 与 `bodyFolded` 两位折叠态（视图实例态，不进库内容）。
  */
-export const BODY_KINDS = ['view', 'automation', 'def', 'embed', 'code', 'asset', 'math'] as const
+export const BODY_KINDS = ['view', 'automation', 'def', 'embed', 'code', 'asset', 'math', 'video'] as const
 export type BodyKind = (typeof BODY_KINDS)[number]
 
 /**
@@ -895,6 +895,7 @@ export function bodyKindOf(b: Block): BodyKind | null {
   if (blockTypeOf(b) === CODE_TYPE) return 'code'
   if (blockTypeOf(b) === ASSET_TYPE) return 'asset'
   if (blockTypeOf(b) === MATH_TYPE) return 'math'
+  if (blockTypeOf(b) === VIDEO_TYPE) return 'video'
   if (isAutomationBlock(b)) return 'automation'
   if (hasChildrenViewBody(b)) return 'view'
   if (isPropDefBlock(b) || hasDeclaredFields(b)) return 'def'
@@ -1067,7 +1068,8 @@ function pairMergePlan(doc: Doc, upper: Block, lower: Block): MergePlan | null {
       removed: lower.id,
       at: plainLen(upper.content),
       content: joinRuns(upper.content, lower.content),
-      children: lower.children.map((b) => b.id),
+      // 只搬活着的：删除是原位软删，已删块按 id 找不到，搬它会让整笔抛错回滚
+      children: liveChildren(lower).map((b) => b.id),
       kidsAt: upper.children.length,
     }
   }
@@ -1083,7 +1085,7 @@ function pairMergePlan(doc: Doc, upper: Block, lower: Block): MergePlan | null {
     removed: upper.id,
     at: plainLen(upper.content),
     content: joinRuns(upper.content, lower.content),
-    children: upper.children.map((b) => b.id),
+    children: liveChildren(upper).map((b) => b.id),
     kidsAt: 0,
   }
 }
@@ -1273,7 +1275,8 @@ export function blockSpanPlan(doc: Doc, startId: string, startOff: number, endId
   return {
     headId: head.id,
     content: joinRuns(sliceRuns(head.content, 0, startOff), sliceRuns(tail.content, endOff, plainLen(tail.content))),
-    removeIds: list.slice(from + 1, to + 1).map((b) => b.id),
+    // 区间里早先删过的行已经不在了，再删一次找不到块
+    removeIds: list.slice(from + 1, to + 1).filter((b) => !isDeleted(b)).map((b) => b.id),
   }
 }
 

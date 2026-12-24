@@ -99,6 +99,13 @@ export interface TriggerDeps {
    * 查询词已在提供方滤过（按自动化名）；当前块不可运行的行带 hint 并置灰。
    */
   slashAutomations: (query: string) => readonly SlashAutomationEntry[]
+  /**
+   * 斜杠首屏「完整菜单（旧版，命令全保留）」入口：把当前浮层原地切到全量旧列表。
+   * 未注入（测试夹具）时该入口仍显示，只是点击不做任何事。
+   */
+  slashFull?: () => void
+  /** 「待办」行的键位徽标（默认库的切换待办自动化绑在 mod+enter） */
+  todoKeyHint?: string
 }
 
 /** 斜杠里一条显式加入的手动自动化（提供方已滤过加入名单与查询词，源只管挂 pick） */
@@ -117,8 +124,8 @@ export interface Trigger {
   title: string
   /** 一行都没有时的说法（**不是**「没有匹配项」那类通用话） */
   emptyText: string
-  /** 这次要列哪些行（随输入重建）*/
-  source: (query: string) => Row[]
+  /** 这次要列哪些行（随输入重建）；`full`＝斜杠菜单的「完整菜单（旧版）」全量口径 */
+  source: (query: string, opts?: { full?: boolean }) => Row[]
   /** 带总量信息与成员模式（`##`）的查询 */
   result?: (query: string, opts?: { instanceOnly?: boolean; complete?: boolean }) => HashRowResult
 }
@@ -132,7 +139,65 @@ export interface Trigger {
  * `core.automation/run`——目标解析（当前块／块选区）与光标快照都在命令 handler 里，
  * 源不预先算目标（算了也是第二份答案）。加入名单与可运行性由装配层提供方现算。
  */
-function slashRows(query: string, deps: TriggerDeps): Row[] {
+/**
+ * 斜杠菜单 **常用六项**（设计稿 03）：首屏只摆短名单，名字干净、键帽右对齐；
+ * 组名走「常用 / 结构」。其余命令不消失：继续打字按全量过滤，或点底部「完整菜单（旧版）」。
+ * 每项用旧绑定行的真实 command/args 找回，不另写一份命令——旧菜单永远是全量那一份。
+ */
+const SLASH_COMMON: readonly { group: string; hint?: string; match: (r: Row) => boolean }[] = [
+  { group: 'slash/0-common', match: (r) => r.command === 'core.editor/insert-page-ref' },
+  {
+    group: 'slash/0-common',
+    match: (r) => r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'todo',
+  },
+  {
+    group: 'slash/0-common',
+    match: (r) => r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'quote',
+  },
+  {
+    group: 'slash/1-structure',
+    hint: 'code',
+    match: (r) =>
+      r.command === 'core.editor/insert-block' &&
+      (r.args as { type?: string; lang?: string } | undefined)?.type === 'code' &&
+      (r.args as { lang?: string } | undefined)?.lang === undefined,
+  },
+  {
+    group: 'slash/1-structure',
+    hint: 'hr',
+    match: (r) => r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'divider',
+  },
+  { group: 'slash/1-structure', hint: 'query', match: (r) => r.command === 'core.query/insert' },
+]
+
+function slashCommonRows(all: readonly Row[], deps: TriggerDeps): Row[] {
+  const out: Row[] = []
+  for (const spec of SLASH_COMMON) {
+    const found = all.find(spec.match)
+    if (!found) continue
+    const isTodo =
+      found.command === 'core.editor/insert-block' && (found.args as { type?: string } | undefined)?.type === 'todo'
+    out.push({
+      ...found,
+      group: spec.group,
+      hint: spec.hint,
+      // 「待办」的 ⌘⏎ 来自默认库的切换待办自动化键位；其它行沿用绑定表 keyHints 现算的键帽
+      ...(isTodo && deps.todoKeyHint ? { keyHint: deps.todoKeyHint } : {}),
+    })
+  }
+  out.push({
+    id: 'slash/full-menu',
+    label: t('ui.slash.fullMenu'),
+    group: 'slash/4-full',
+    icon: 'lucide:ellipsis',
+    chevron: true,
+    keepOpen: true,
+    onActivate: () => deps.slashFull?.(),
+  })
+  return out
+}
+
+function slashRows(query: string, deps: TriggerDeps, full = false): Row[] {
   const bound = rowsFromBindings(resolveBindings('slash', deps.ctx(), { query }), deps.keyHints(), {
     showKeywords: true,
     query,
@@ -153,7 +218,10 @@ function slashRows(query: string, deps: TriggerDeps): Row[] {
       pick: { kind: 'command', command: 'core.automation/run', args: { automationId: e.automationId } },
     }),
   )
-  return [...bound, ...autos]
+  const all = [...bound, ...autos]
+  // 首屏（空查询且未切完整菜单）＝常用短名单；继续打字照旧搜全量，兼容旧的一键入命令习惯
+  if (!full && query.trim() === '') return slashCommonRows(all, deps)
+  return all
 }
 
 /* ------------------------------------------------------------ 标签（`#` / `##` 源）*/
@@ -516,7 +584,7 @@ export function createTriggers(deps: TriggerDeps): ReadonlyMap<TriggerChar, Trig
       ch: '/',
       title: t('menu.title.slashFilter'),
       emptyText: t('ui.slash.empty'),
-      source: (query) => slashRows(query, deps),
+      source: (query, opts) => slashRows(query, deps, opts?.full === true),
     },
     {
       ch: '#',

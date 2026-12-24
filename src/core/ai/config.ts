@@ -156,6 +156,8 @@ export interface AiPrefs {
   globalSystemPrompt?: string
   /** 用户显式启用助手委派子任务与父会话自动续跑；缺省 false（不擅发） */
   delegation?: boolean
+  /** 新对话默认带上当前页；只存关掉的那一档，缺省就是带 */
+  startWithPage?: false
 }
 
 export const EMPTY_AI_PREFS: AiPrefs = { configs: [], authMode: 'ask' }
@@ -402,6 +404,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
     ...(web ? { web } : {}),
     ...(globalSystemPrompt !== '' ? { globalSystemPrompt } : {}),
     ...(bag.delegation === true ? { delegation: true } : {}),
+    ...(bag.startWithPage === false ? { startWithPage: false as const } : {}),
   }
   return syncAcpConfigs(normalized)
 }

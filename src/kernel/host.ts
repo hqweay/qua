@@ -60,6 +60,7 @@ import {
   readCatalog,
   readCandidates,
   readDependentIds,
+  readMentionIds,
   readDoc,
   readDocWindow,
   readFtsMap,
@@ -545,7 +546,9 @@ export class KernelHost {
         case 'redo':
           return this.reply(req.id, await this.handleUndo(clientId, 'redo', req.sel))
         case 'undo/action-finish':
-          this.model.store.undoStack.finishAction(req.action, req.kind ?? 'other', req.at ?? Date.now())
+          this.model.store.undoStack.finishAction(
+            req.action, req.kind ?? 'other', req.at ?? Date.now(), { standalone: req.standalone !== false },
+          )
           return this.reply(req.id, { ok: true })
         case 'undo/action-abort':
           this.model.store.undoStack.dropAction(req.action)
@@ -1090,6 +1093,15 @@ export class KernelHost {
         if (typeof targetId !== 'string' || targetId === '') return { status: 'bad-args' }
         try {
           return { status: 'ok', dependents: readDependentIds(s, targetId) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'mentions': {
+        const targetId = args[0]
+        if (typeof targetId !== 'string' || targetId === '') return { status: 'bad-args' }
+        try {
+          return { status: 'ok', ids: readMentionIds(s, targetId) }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }

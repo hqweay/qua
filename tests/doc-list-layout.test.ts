@@ -34,11 +34,11 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
 
   const scope = ":not([data-quote-line]):not([data-embed='1'])"
   assert.match(
-    ruleBody("#editor[data-presentation='document']"),
+    ruleBody(":is(#editor, .dock-window-editor)[data-presentation='document']"),
     /--doc-list-marker-col:\s*var\(--ui-indent\);/,
     '文档列表标记列是显式变量（＝一个层级缩进格），不靠 marker/gap token 数值巧合凑出',
   )
-  const row = `#editor[data-presentation='document'] .blk[data-doc-list='1']${scope}`
+  const row = `:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']${scope}`
   assert.match(
     ruleBody(row),
     /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\) \+ var\(--doc-list-marker-col\)\);/,
@@ -50,6 +50,6 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
     /position:\s*absolute;[\s\S]*?left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);[\s\S]*?margin:\s*0;/,
     '只有标记与 chrome 这一列绝对定位回该层左缘，不参与正文流',
   )
-  const nonList = ruleBody(`#editor[data-presentation='document'] .blk${scope}`)
+  const nonList = ruleBody(`:is(#editor, .dock-window-editor)[data-presentation='document'] .blk${scope}`)
   assert.match(nonList, /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/, '非列表正文仍从层左缘起排')
 })

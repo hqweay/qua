@@ -152,7 +152,7 @@ test('连续 Tab 打断：在 padding-left 递增与节点替换下从当前视�
   })
 })
 
-test('reduced-motion：不量矩形、不产生新动画，并收掉旧动画', () => {
+test('系统 reduced-motion 下仍保留缩进滑动反馈', () => {
   withEnv(TOKENS, true, () => {
     const el = new FakeEl(276, 60)
     const ed = fakeEd({ a: el })
@@ -162,8 +162,9 @@ test('reduced-motion：不量矩形、不产生新动画，并收掉旧动画', 
     el.paddingLeft = 84
     m.finish()
     assert.equal(old.cancelled, true)
-    assert.equal(el.rectCalls, 0)
-    assert.equal(el.calls.length, 1, '只有测试自己模拟的旧动画，没有新动画')
+    assert.equal(el.rectCalls, 2)
+    assert.equal(el.calls.length, 2)
+    assert.deepEqual(el.calls[1]!.keyframes, [{ transform: 'translateX(-34px)' }, { transform: 'translateX(0)' }])
   })
 })
 

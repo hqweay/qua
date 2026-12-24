@@ -219,6 +219,7 @@ export interface PageDeps {
    */
   ensureDockCard: (side: 'left' | 'right', id: DerivedCardId) => void
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  nameTaken: (blockId: string, name: string, holder: Block) => void
   /**
    * **后果性操作的确认框**（会话层 `Layers.confirm` 的接口子集）。
    *

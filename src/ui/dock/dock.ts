@@ -26,6 +26,8 @@ export interface DockCard {
   id: string
   /** 块卡标题；空串 ＝ 不画标题文字（仍保留头，因为动作住在这里） */
   title: string
+  /** 标题旁的副标题（如资料库卡的当前库名）；不写＝没有副标题 */
+  subtitle?: string
   /**
    * 关闭入口：**每一张卡都有**（窗口／组件／派生）——关掉只是从 `cards` 里摘掉这一次露面，
    * 回程是槽头的「添加组件」。
@@ -53,21 +55,11 @@ export interface DockCard {
    */
   count?: string
   /**
-   * 静置时卡头**闭嘴**：只留把手标（grip），标题随 hover 进场。
-   *
-   * 静置文字的唯一职责是说出**正文看不出的上下文**（窗口卡的块路径、盘的小卡数）——
-   * 正文自己已经报过名字的卡（日历／归属树／反链／回收站／检视／搜索）不该再报一遍：
-   * 那会让卡顶叠出两套对齐语法的「头」，名字读作漂浮的碎字（「日历」压在月份导航上）。
-   * 没有字的把手条由 grip 站出来——它就是这条带的职能本身。
+   * 静置时不写段名，悬停/收起时才说。给两种卡用：没起名的收纳盘（名字是默认值）、
+   * 块窗口（正文第一行就是它的名字）。侧槽没有卡框，段名就是分段本身，
+   * 其余段（日历／目录／反链／搜索…）一律写出来。
    */
   quietHead?: boolean
-}
-
-export interface DockCardAction {
-  /** 图标名（`lucide:<name>`）；与图标槽同一套解析 */
-  label: string
-  title?: string
-  onClick: () => void
 }
 
 /**
@@ -337,24 +329,30 @@ export function buildDockCard(card: DockCard, state: DockCardState): HTMLElement
     cardStates.get(el)?.onDragStart?.(e)
   })
 
-  // 把手标常驻：静置时它就是这条带的职能本身（可拖、可动手），没有字也不空
+  // 点阵在标题左缘：先于标题入场，悬停/聚焦/靠近才显形，不再是动作区里的一颗图标按钮。
   head.appendChild(gripMark())
-  // 常驻放在**左侧**（紧挨收起）：solo／关闭的 x 是跨卡对齐的（A24 的列不变量），
-  // pin 插在右侧会把家具卡的这两颗推去别的列；插在左边，错位只发生在「卡状态」簇内。
-  head.appendChild(collapseButton())
-  if (card.pinnable) head.appendChild(pinButton())
   const title = document.createElement('span')
   title.className = 'dock-card-title ui-ellipsis ui-ellipsis-grow'
-  title.textContent = card.title
   head.appendChild(title)
+  const label = document.createElement('span')
+  label.className = 'dock-card-label ui-ellipsis'
+  title.appendChild(label)
+  if (card.subtitle !== undefined) {
+    const sub = document.createElement('span')
+    sub.className = 'dock-card-sub'
+    title.appendChild(sub)
+  }
+  paintDockCardTitle(head, card.title, card.subtitle)
   if (card.count !== undefined) {
     const count = document.createElement('span')
     count.className = 'dock-card-count'
     count.textContent = card.count
     head.appendChild(count)
   }
+  // 右缘固定三颗：收起／只看这张／⋯（关闭与常驻住进 ⋯ 菜单）；收起态由 CSS 只留最右那颗箭头。
+  head.appendChild(collapseButton())
   head.appendChild(soloButton())
-  if (card.close) head.appendChild(actionButton({ label: 'lucide:x', ...card.close }))
+  if (state.onHeadMenu) head.appendChild(moreButton())
   bindHeadToggle(head)
 
   const body = document.createElement('div')
@@ -377,9 +375,11 @@ export function syncDockCard(el: HTMLElement, card: DockCard, state: DockCardSta
   if (card.quietHead) el.dataset.quietHead = '1'
   else delete el.dataset.quietHead
   const head = el.querySelector<HTMLElement>(':scope > .dock-card-head')
-  if (head) head.draggable = card.draggable !== false
+  if (head) {
+    head.draggable = card.draggable !== false
+    paintDockCardTitle(head, card.title, card.subtitle)
+  }
   const title = el.querySelector<HTMLElement>(':scope > .dock-card-head .dock-card-title')
-  if (title && title.textContent !== card.title) title.textContent = card.title
   const oldCount = el.querySelector<HTMLElement>(':scope > .dock-card-head .dock-card-count')
   if (card.count !== undefined) {
     const count = oldCount ?? document.createElement('span')
@@ -416,14 +416,46 @@ function bindHeadToggle(head: HTMLElement): void {
   })
 }
 
+/**
+ * 就地写标题与副标题（不重建 title 节点）：标题主名与副标题是同一行里的两段，
+ * 主名可省略、副标题不参与省略；资料库卡的副标题随当前库切换时只改这一格。
+ */
+export function setDockCardTitle(el: HTMLElement, title: string, subtitle?: string): void {
+  const head = el.querySelector<HTMLElement>(':scope > .dock-card-head')
+  if (head) paintDockCardTitle(head, title, subtitle)
+}
+
+function paintDockCardTitle(head: HTMLElement, title: string, subtitle: string | undefined): void {
+  const titleEl = head.querySelector<HTMLElement>(':scope > .dock-card-title')
+  if (!titleEl) return
+  let label = titleEl.querySelector<HTMLElement>(':scope > .dock-card-label')
+  if (!label) {
+    label = document.createElement('span')
+    label.className = 'dock-card-label ui-ellipsis'
+    titleEl.prepend(label)
+  }
+  if (label.textContent !== title) label.textContent = title
+  let sub = titleEl.querySelector<HTMLElement>(':scope > .dock-card-sub')
+  if (subtitle === undefined) {
+    sub?.remove()
+    return
+  }
+  if (!sub) {
+    sub = document.createElement('span')
+    sub.className = 'dock-card-sub'
+    titleEl.appendChild(sub)
+  }
+  if (sub.textContent !== subtitle) sub.textContent = subtitle
+}
+
 /* ------------------------------------------------------------ 卡片内部 */
 
-/** 把手标：静息隐藏的拖拽提示（不是按钮——它没有自己的动作，整条头都是把手） */
+/** 把手标：标题左缘的拖拽提示（不是按钮——整条头都可拖；悬停显形） */
 function gripMark(): HTMLElement {
   const grip = document.createElement('span')
   grip.className = 'dock-card-grip'
   grip.setAttribute('aria-hidden', 'true')
-  renderIcon(grip, 'lucide:grip-vertical', 'grip-vertical')
+  renderIcon(grip, 'lucide:grip-vertical', 'grip-vertical', 'sm')
   return grip
 }
 
@@ -495,35 +527,20 @@ function soloButton(): HTMLButtonElement {
   return btn
 }
 
-/** 常驻开关：pin 了重启保留，没 pin 重启即清。视觉口径与关闭键一致（未 pin 低对比） */
-function pinButton(): HTMLButtonElement {
+/** 卡头最右的 ⋯：打开这张卡的菜单（收起/只看/常驻/关闭都在里面） */
+function moreButton(): HTMLButtonElement {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'dock-btn dock-card-btn'
-  btn.dataset.dockAction = 'pin'
-  btn.setAttribute('aria-pressed', 'false')
-  renderIcon(btn, 'lucide:pin-off', 'pin')
+  btn.dataset.dockAction = 'more'
+  btn.dataset.tip = t('ui.dock.moreActions')
+  btn.setAttribute('aria-label', t('ui.dock.moreActions'))
+  btn.setAttribute('aria-haspopup', 'menu')
+  renderIcon(btn, 'lucide:ellipsis', 'ellipsis')
   btn.addEventListener('click', (e) => {
     e.stopPropagation()
     const card = btn.closest<HTMLElement>('.dock-card')
-    if (card) cardStates.get(card)?.onTogglePin?.()
-  })
-  return btn
-}
-
-function actionButton(a: DockCardAction): HTMLButtonElement {
-  const btn = document.createElement('button')
-  btn.type = 'button'
-  btn.className = 'dock-btn dock-card-btn'
-  if (a.label === 'lucide:x') btn.dataset.dockAction = 'close'
-  renderIcon(btn, a.label, 'square')
-  if (a.title) {
-    btn.dataset.tip = a.title
-    btn.setAttribute('aria-label', a.title)
-  }
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    a.onClick()
+    if (card) cardStates.get(card)?.onHeadMenu?.(btn.getBoundingClientRect(), btn)
   })
   return btn
 }
@@ -552,13 +569,7 @@ export function applyDockCardState(el: HTMLElement, state: DockCardState): void 
     const icon = state.solo ? 'lucide:minimize-2' : 'lucide:maximize-2'
     if (solo.dataset.icon !== icon) renderIcon(solo, icon, 'maximize-2')
   }
-  const pin = el.querySelector<HTMLButtonElement>(`:scope > .dock-card-head [${ACTION_ATTR}="pin"]`)
-  if (pin) {
-    pin.setAttribute('aria-pressed', state.pinned ? 'true' : 'false')
-    pin.dataset.tip = state.pinned ? t('ui.dock.unpinCard') : t('ui.dock.pinCard')
-    const icon = state.pinned ? 'lucide:pin' : 'lucide:pin-off'
-    if (pin.dataset.icon !== icon) renderIcon(pin, icon, 'pin')
-  }
+  // 常驻开关住进 ⋯ 菜单：卡头不再有 pin 按钮，状态由菜单行现读 st.pinned。
 }
 
 /* ------------------------------------------------------------ 槽的排布 */

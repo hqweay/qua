@@ -162,6 +162,8 @@ export type PanelsDeps = {
   activeBlock: () => Block
   run: <R>(fn: (tx: Tx) => R, source?: unknown) => R
   syncSections: () => void
+  /** 段尾挂载位重排之后，把子页卡片放回各自那一段 */
+  syncChildCards: () => void
   scheduleSave: () => void
   scheduleBadge: () => void
   /**
@@ -704,6 +706,7 @@ export function setupPanels(deps: PanelsDeps) {
         repaint()
       },
       toast: (text, kind) => app.toast(text, kind),
+      nameTaken: (name, holder) => app.nameTaken(blockId, name, holder),
       shortId: (id) => shortId(id),
       removeTag: (tagId) => run('core.tags/remove', { blockId, tagId }),
       reorderTags: (orderedIds) => run('core.tags/reorder', { blockId, tagIds: orderedIds }),
@@ -3019,6 +3022,7 @@ export function setupPanels(deps: PanelsDeps) {
       if (prevHost) (mountInstances.get(focusedMountId) ?? parkedMounts.get(focusedMountId))?.area.setOpen(expandedFor(prevHost))
     }
     focusedMountId = focusedJournalId
+    deps.syncChildCards()
   }
 
   /**

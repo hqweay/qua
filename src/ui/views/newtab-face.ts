@@ -18,6 +18,8 @@ export interface NewTabActionItem {
 export interface NewTabFaceDeps {
   actions: readonly NewTabActionItem[]
   choose: (id: string) => void
+  /** 最近关闭的几张（空就不画这一段） */
+  recent?: { title: string; items: readonly NewTabActionItem[]; open: (id: string) => void }
 }
 
 export class NewTabFace {
@@ -31,9 +33,30 @@ export class NewTabFace {
     this.root.setAttribute('role', 'group')
     this.root.setAttribute('aria-label', t('ui.tabs.blankTitle'))
 
+    this.root.append(this.section(deps.actions, deps.choose))
+    if (deps.recent && deps.recent.items.length > 0) {
+      const title = document.createElement('div')
+      title.className = 'newtab-recent-title'
+      title.textContent = deps.recent.title
+      this.root.append(title, this.section(deps.recent.items, deps.recent.open))
+    }
+
+    this.root.addEventListener('keydown', (e) => {
+      const action = menuKeyAction({ key: e.key, isComposing: e.isComposing, shiftKey: e.shiftKey })
+      if (action !== 'down' && action !== 'up') return
+      if (this.buttons.length === 0) return
+      const at = this.buttons.indexOf(document.activeElement as HTMLButtonElement)
+      const next = (at + (action === 'down' ? 1 : -1) + this.buttons.length) % this.buttons.length
+      e.preventDefault()
+      e.stopPropagation()
+      this.buttons[next]!.focus({ preventScroll: true })
+    })
+  }
+
+  private section(items: readonly NewTabActionItem[], choose: (id: string) => void): HTMLElement {
     const list = document.createElement('div')
     list.className = 'dock-launcher-list'
-    for (const item of deps.actions) {
+    for (const item of items) {
       const el = document.createElement('button')
       el.type = 'button'
       el.className = 'dock-launcher-item'
@@ -55,22 +78,11 @@ export class NewTabFace {
       // 焦点＝高亮：共用启动器行的 [data-active='1'] 规则，不另写一套 focus 样式
       el.addEventListener('focus', () => el.setAttribute('data-active', '1'))
       el.addEventListener('blur', () => el.removeAttribute('data-active'))
-      el.addEventListener('click', () => deps.choose(item.id))
+      el.addEventListener('click', () => choose(item.id))
       this.buttons.push(el)
       list.append(el)
     }
-    this.root.append(list)
-
-    this.root.addEventListener('keydown', (e) => {
-      const action = menuKeyAction({ key: e.key, isComposing: e.isComposing, shiftKey: e.shiftKey })
-      if (action !== 'down' && action !== 'up') return
-      if (this.buttons.length === 0) return
-      const at = this.buttons.indexOf(document.activeElement as HTMLButtonElement)
-      const next = (at + (action === 'down' ? 1 : -1) + this.buttons.length) % this.buttons.length
-      e.preventDefault()
-      e.stopPropagation()
-      this.buttons[next]!.focus({ preventScroll: true })
-    })
+    return list
   }
 
   /** 焦点落进空态：隐藏正文若还留着焦点，方向键／回车就会改到看不见的行 */

@@ -131,7 +131,7 @@ test('镜像框选视觉契约：一份实现；有子块展开时不叠外层�
   assert.match(ringHead, /\[data-mirror-page-root='1'\]/, '页镜像共用同一份规则')
   const ringBody = css.slice(ringIdx, css.indexOf('}', ringIdx) + 1)
   assert.match(ringBody, /box-sizing:\s*border-box/, '边框对称内距，避免位移跳动')
-  assert.match(ringBody, /border:\s*1\.5px solid var\(--ui-identity-blue\)/, '细蓝圆角框沿用语义 token')
+  assert.match(ringBody, /border:\s*1\.5px solid var\(--ui-accent\)/, '圆角框沿用主题语义 token')
   assert.match(css, /\[data-mirror-state='selected'\]:not\(\[data-has-children='1'\]\)/, '无子块镜像保留单元素框选')
   assert.match(css, /\[data-mirror-state='selected'\]\[data-collapsed='1'\]/, '折叠后恢复单元素框选')
   assert.match(css, /\.blk\[data-mirror-page-root='1'\]\[data-mirror-state='editing'\]::before/, '别名编辑反馈保留')

@@ -98,12 +98,12 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   )
   assert.match(
     shell,
-    /minmax\(var\(--topbar-left-min\),\s*calc\(var\(--dock-left-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)/,
-    '顶栏左列宽应跟随缩放后的左槽物理宽',
+    /minmax\(var\(--topbar-left-min\),\s*calc\(\(var\(--dock-left-w\)\s*\+\s*var\(--dock-rail-w\)\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)/,
+    '顶栏左列宽应跟随缩放后的左槽（含窄条）物理宽',
   )
   assert.match(
     shell,
-    /minmax\(var\(--topbar-left-min\),\s*calc\(var\(--dock-left-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)\s*minmax\(0,\s*1fr\)\s*var\(--topbar-right-min\);/,
+    /minmax\(var\(--topbar-left-min\),\s*calc\(\(var\(--dock-left-w\)\s*\+\s*var\(--dock-rail-w\)\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)\s*minmax\(0,\s*1fr\)\s*var\(--topbar-right-min\);/,
     '顶栏右列只留原生窗口控件安全区，不随右槽宽变化（右端齿轮/工具开关左右槽不漂）',
   )
   const topbarGrid = shell.match(/#topbar\s*\{[\s\S]*?\}/)?.[0] ?? ''
@@ -320,7 +320,7 @@ test('顶栏图标不另开一档：三档 token 是唯一尺寸源，命中区�
   assert.doesNotMatch(tokens, /--ui-icon-topbar/, '不再有覆盖三档的容器图标档 token（第二真相）')
   assert.match(tokens, /--ui-topbar-btn:\s*32px;/, '顶栏/第二行工具按钮命中区应放大到 32px')
   assert.match(tokens, /--ui-tab-h:\s*34px;/, '页签高度应放大到 34px')
-  assert.match(tokens, /--ui-fs-topbar:\s*14\.5px;/, '顶栏 chrome 字号应有独立 token（不搭正文档 --ui-fs-md）')
+  assert.match(tokens, /--ui-fs-topbar:\s*14px;/, '顶栏 chrome 字号应有独立 token（不搭正文档 --ui-fs-md）')
   const compact = tokens.match(/body\[data-density='compact'\]\s*\{[^}]*\}/)?.[0] ?? ''
   assert.doesNotMatch(compact, /--ui-fs-topbar/, '紧凑密度不得缩顶栏 chrome 字号')
   assert.match(
@@ -333,11 +333,7 @@ test('顶栏图标不另开一档：三档 token 是唯一尺寸源，命中区�
     /#topbar \.ico\s*\{/,
     '工具栏不得整面覆盖 `.ico` 档位：否则同层级图标在顶栏 20px、在侧栏与菜单 16px',
   )
-  assert.match(
-    shell,
-    /#center-head \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-lg\);[^}]*block-size:\s*var\(--ui-icon-lg\);/,
-    '第二行编辑器抬头（本轮明确排除）仍钉在 20px 抬头档',
-  )
+  assert.doesNotMatch(shell, /#center-head \.ico\s*\{/, '第二行编辑器抬头与第一行同一档图标')
   assert.match(
     shell,
     /\.topbar-btn,\s*\.center-filter\s*\{[^}]*width:\s*var\(--ui-topbar-btn\);[^}]*height:\s*var\(--ui-topbar-btn\);/,

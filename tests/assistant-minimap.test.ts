@@ -313,7 +313,7 @@ test('minimap 指针/键盘/滚动与夹取辅助：边界与比例解析纯逻�
 test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、无障碍与 textContent 安全', () => {
   const pure = read('src/core/ai/assistant-minimap.ts')
   const css = read('src/styles/assistant-chat.css')
-  const ui = read('src/ui/overlay/ai-batch.ts')
+  const ui = read('src/ui/overlay/assistant-minimap.ts') + read('src/ui/overlay/ai-batch.ts')
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
 
@@ -363,7 +363,7 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
   assert.doesNotMatch(css, /data-gutter/, '宽窄沟均常驻显示，不再用 data-gutter 控制显隐')
   assert.doesNotMatch(css, /\.batch-minimap:hover \.batch-minimap-nav/, '悬停任意刻度不再让上下箭头全亮')
   assert.match(css, /\.ai-batch \.batch-minimap-rail\s*\{[^}]*top:\s*calc\(-1 \* var\(--ui-minimap-hit-extend-top, 26px\)\);[^}]*bottom:\s*calc\(-1 \* var\(--ui-minimap-hit-extend-bottom, 26px\)\);[^}]*left:\s*var\(--ui-minimap-hit-offset-left, -4px\);[^}]*width:\s*var\(--ui-minimap-hit-width, 24px\);[^}]*pointer-events:\s*auto;/, '热区与视觉轨道分离，按上下延伸与可用沟宽定位')
-  assert.match(css, /\.ai-batch \.batch-minimap-stage:has\(\.batch-minimap-rail:focus-visible\) \.batch-minimap-track\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '刻度区键盘聚焦轮廓画在可见轨道上')
+  assert.match(css, /\.ai-batch \.batch-minimap-stage:has\(\.batch-minimap-rail:focus-visible\) \.batch-minimap-track\s*\{[^}]*outline:\s*2px solid var\(--ui-focus-ring-color\);/, '刻度区键盘聚焦轮廓画在可见轨道上（统一灰环）')
   assert.match(css, /\.ai-batch \.batch-minimap-nav\s*\{[^}]*left:\s*var\(--ui-minimap-nav-left, 4px\);[^}]*width:\s*20px;[^}]*height:\s*20px;[^}]*transform:\s*translateX\(-50%\);/, '20px 导航钮中心对准静止 8px 短条中线（零沟时由 nav-left 右移夹到 0）')
   assert.match(css, /\.ai-batch \.batch-minimap-nav-prev\s*\{[^}]*bottom:\s*calc\(100% \+ 6px\);/, '上方导航贴在轨道上方')
   assert.match(css, /\.ai-batch \.batch-minimap-nav-next\s*\{[^}]*top:\s*calc\(100% \+ 6px\);/, '下方导航贴在轨道下方')

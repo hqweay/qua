@@ -14,6 +14,7 @@
   · 不用框/底色区分层级；字号保持 --ui-fs-sm；路径过长时从左边裁掉最老祖先、
     保留最近祖先，最左缘渐隐；被右侧入口条挤到窄于阈值（`data-collapsed`）时整条隐去，按钮优先
 */
+.split-head > .split-crumbs,
 .center-head > #crumbs-trail {
   display: flex;
   align-items: center;
@@ -21,6 +22,8 @@
   flex: 0 1000 auto;
   min-inline-size: 0;
   max-inline-size: min(50%, 380px);
+  /* 命令条跟着聚焦搬走时，路径仍靠左 */
+  margin-inline-end: auto;
   height: 100%;
   gap: var(--ui-gap-2);
   overflow: hidden;
@@ -29,15 +32,18 @@
   line-height: var(--ui-lh-tight);
   color: var(--ui-text-tertiary);
 }
+.split-crumbs[hidden],
 #crumbs-trail[hidden] {
   display: none;
 }
+.split-crumbs[data-fade='start'],
 #crumbs-trail[data-fade='start'] {
   mask-image: linear-gradient(to right, transparent 0, var(--ui-surface) var(--ui-gap-5));
 }
 #crumbs-trail[data-collapsed='1'] {
   display: none;
 }
+.split-crumbs .crumb,
 #crumbs-trail .crumb {
   flex: 0 0 auto;
   max-width: 12em;
@@ -45,6 +51,7 @@
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-secondary);
 }
+.split-crumbs .crumb:hover,
 #crumbs-trail .crumb:hover {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
@@ -52,7 +59,7 @@
 .crumb {
   display: inline-flex;
   align-items: center;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
   max-width: 24em;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
@@ -68,6 +75,7 @@
   block-size: var(--ui-icon-sm);
 }
 /* #center-head 的通用图标档是顶栏 20px；路径格字号保持 sm 档，图标跟它同拍 */
+.split-crumbs .crumb-ico .ico,
 #crumbs-trail .crumb-ico .ico {
   inline-size: var(--ui-icon-sm);
   block-size: var(--ui-icon-sm);
@@ -175,15 +183,28 @@
   background: var(--ui-surface);
 }
 /* 命令条占满助手星标左侧整条（窄时仍可收缩），内容靠右成组；整条都是拖拽落点 */
+.split-head > .topbar-pins,
 .center-head > .topbar-pins {
   flex: 1 1 auto;
   justify-content: flex-end;
   min-width: 0;
 }
 /* 命令条根缘已不是图标簇左缘：空左段落点由光标线按实际插入处标出，不在窗口左缘画假线 */
+.split-head .topbar-pins[data-drop-end='left'],
 .center-head .topbar-pins[data-drop-end='left'] {
   box-shadow: none;
 }
+/* 副面板窄：先把命令条收进「更多」，路径留住 */
+.split-head > .split-crumbs {
+  flex-shrink: 1;
+  max-inline-size: 60%;
+}
+.split-head > .topbar-pins {
+  flex-shrink: 1000;
+  min-width: var(--ui-topbar-btn);
+}
+.split-head > .center-filter,
+.split-head > [data-assistant-toggle],
 .center-head > .center-filter,
 .center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
@@ -252,12 +273,12 @@
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 .center-tab[data-active='1'] {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-current);
   color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
 }
 .center-tab[data-active='1']:hover {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-current);
 }
 .center-tab[data-dragging='1'] {
   opacity: 0.45;
@@ -324,8 +345,8 @@
   height: 24px;
   padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   line-height: 1;
   cursor: pointer;
@@ -335,6 +356,7 @@
   color: var(--ui-text);
 }
 /* 助手入口第二行编辑器抬头（紧贴过滤左侧，中间命令条在它左边）；展开态与顶栏开关同一条静默强调 */
+.split-head > [data-assistant-toggle][aria-expanded='true'],
 .center-head > [data-assistant-toggle][aria-expanded='true'] {
   color: var(--ui-text-secondary);
 }
@@ -407,7 +429,7 @@
 }
 .newtab-face {
   margin: auto;
-  width: min(280px, 100%);
+  width: min(320px, 100%);
   min-width: 0;
 }
 /*
@@ -780,15 +802,13 @@
   }
 }
 .search-face-note {
-  padding: var(--ui-gap-3) 0;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-sm);
+  padding: var(--ui-gap-5) var(--ui-gap-4);
 }
 .search-face-create {
   align-self: flex-start;
   padding: var(--ui-gap-2) var(--ui-gap-3);
   border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-ctl);
   color: var(--ui-text-secondary);
 }
 .search-face-create:hover {
@@ -1224,7 +1244,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-5);
+  gap: var(--ui-gap-4);
   padding: var(--ui-gap-5) var(--ui-gap-4);
   background: var(--ui-surface-sunken);
   border-right: var(--ui-sep) solid var(--ui-border-subtle);
@@ -1244,8 +1264,20 @@
 .settings-tabs {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-3);
+  gap: var(--ui-gap-4);
   min-height: 0;
+}
+.settings-nav-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+}
+.settings-nav-cap {
+  padding: 0 var(--ui-gap-3) var(--ui-gap-1);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  letter-spacing: 0.3px;
+  color: var(--ui-text-tertiary);
 }
 .settings-nav-group {
   display: flex;
@@ -1253,19 +1285,18 @@
   gap: var(--ui-gap-1);
 }
 .settings-nav-sep {
-  height: var(--ui-sep);
-  margin: 0 var(--ui-gap-2);
-  background: var(--ui-border-subtle);
+  display: none;
 }
-/* 导航行：线性图标 + 名称；当前页浅底 + 字重，未选中退一档文字色 */
+/* 导航行：线性图标 + 名称；当前页＝紫底紫字 + 左侧 3px 紫条（位置不是圈选，但这一项是「我在哪」） */
 .settings-tab {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--ui-gap-3);
   width: 100%;
-  min-height: 34px;
+  min-height: 32px;
   padding: 0 var(--ui-gap-4);
-  border-radius: var(--ui-radius-md);
+  border-radius: var(--ui-radius-float);
   font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-tight);
   color: var(--ui-text-secondary);
@@ -1275,10 +1306,24 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+.settings-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
 .settings-tab[data-on='1'] {
   background: var(--ui-accent-soft);
-  color: var(--ui-text);
+  color: var(--ui-accent);
   font-weight: var(--ui-fw-medium);
+}
+.settings-tab[data-on='1']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-accent);
 }
 .settings-tab-icon {
   display: inline-flex;
@@ -1287,9 +1332,11 @@
   flex: 0 0 auto;
   color: var(--ui-text-tertiary);
 }
-.settings-tab:hover .settings-tab-icon,
-.settings-tab[data-on='1'] .settings-tab-icon {
+.settings-tab:hover .settings-tab-icon {
   color: var(--ui-text);
+}
+.settings-tab[data-on='1'] .settings-tab-icon {
+  color: var(--ui-accent);
 }
 .settings-tab-label {
   min-width: 0;
@@ -1305,11 +1352,11 @@
 }
 .settings-page {
   width: 100%;
-  max-width: 880px;
+  max-width: 760px;
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: var(--ui-gap-6);
   min-width: 0;
 }
 .settings-row {
@@ -1321,16 +1368,21 @@
 }
 .settings-page-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-3);
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2) var(--ui-gap-4);
   min-width: 0;
 }
 .settings-page-title {
   margin: 0;
-  font-size: var(--ui-fs-xl);
+  font-size: 20px;
   font-weight: var(--ui-fw-medium);
-  line-height: var(--ui-lh-tight);
+  line-height: 1.35;
   color: var(--ui-text);
+}
+.settings-page-head > .settings-hint {
+  font-size: var(--ui-fs-xs);
 }
 /* AI 页：面板自己带标题，壳不重复标题；根面板撑满内容宽 */
 .settings-page--ai {
@@ -1344,83 +1396,113 @@
   width: 100%;
   min-width: 0;
 }
-/* 普通设置行：左名+说明、右控件；行间极淡分隔，不做卡片套卡片 */
+/* 设置分组：组标题（h2.settings-sec-title）+ 圆角 12 卡片；页面根是 .settings-groups */
+.settings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.settings-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  min-height: 24px;
+  padding: 0 var(--ui-gap-2);
+}
+.settings-group-head .settings-sec-title {
+  font-size: var(--ui-fs-sm);
+  line-height: 1.4;
+  color: var(--ui-text-secondary);
+}
+.settings-group-meta {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.settings-group-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.settings-card {
+  background: var(--ui-surface);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  overflow: hidden;
+  box-shadow: var(--ui-shadow-low);
+}
 .settings-rows {
   display: flex;
   flex-direction: column;
   gap: 0;
   min-width: 0;
 }
+/* 直接挂在页面下的旧式行清单（机器接口 / 局域网）也收进同一张圆角 12 卡片 */
+.settings-page > .settings-rows {
+  background: var(--ui-surface);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  overflow: hidden;
+  box-shadow: var(--ui-shadow-low);
+}
+/* 统一的一行：标题 14/600 + 说明 13 灰 + 右侧控件；padding 12×16、行间柔和 1px 线 */
 .settings-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--ui-gap-6);
-  padding: var(--ui-gap-5) 0;
+  gap: var(--ui-gap-5);
+  padding: 12px 16px;
+  min-height: 56px;
   min-width: 0;
-}
-.settings-row:first-child {
-  padding-top: 0;
-}
-.settings-row:last-child {
-  padding-bottom: 0;
 }
 .settings-row + .settings-row {
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
-.settings-row--format {
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 320px);
+.settings-row[hidden] {
+  display: none;
 }
-.settings-row--field {
+/* 宽输入（端点 / 令牌 / 地址）：控件列给到 160–360，不收成按钮宽 */
+.settings-row:has(> .settings-row-control > input.ui-field) {
   grid-template-columns: minmax(0, 1fr) minmax(160px, 360px);
 }
 .settings-row-main {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
   min-width: 0;
 }
 .settings-row-name {
   margin: 0;
-  font-size: var(--ui-fs-sm);
+  font-size: 14px;
   font-weight: var(--ui-fw-medium);
-  line-height: var(--ui-lh-tight);
+  line-height: 1.4;
   color: var(--ui-text);
+}
+.settings-row-desc {
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  color: var(--ui-text-tertiary);
 }
 .settings-row-control {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-3);
   min-width: 0;
-}
-.settings-row--toggle {
-  padding: var(--ui-gap-4) 0;
-}
-.settings-row--toggle .settings-row-main {
-  gap: var(--ui-gap-1);
-}
-.settings-row--toggle .settings-hint {
-  font-size: var(--ui-fs-xs);
-  line-height: var(--ui-lh-normal);
-}
-.settings-row--toggle .settings-toggle {
-  gap: 0;
+  max-width: 100%;
 }
 .settings-row-control .settings-theme {
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-wrap: nowrap;
 }
-.settings-row--format .settings-row-control {
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--ui-gap-2);
-  width: 100%;
-}
-.settings-row--format .settings-format-preview {
-  text-align: right;
-}
-.settings-row--field .settings-row-control .ui-field {
+.settings-row-control > input.ui-field {
   width: 100%;
 }
 .settings-sec {
@@ -1526,158 +1608,108 @@
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
-/* 主题／语言／块下属性：一组分段控件（同一浅底槽内选一格），不再每格一颗小方按钮 */
+/* 设置面控件：分段 36 高槽 ＋ 28 高滑块、输入/按钮 32、弹窗按钮 36；圆角 8/10/12、焦点 3px 紫环、禁用 40% */
 .settings-theme {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--ui-gap-1);
+  height: var(--ui-ctl-h);
   max-width: 100%;
-  padding: var(--ui-gap-1);
-  border-radius: var(--ui-radius-md);
+  padding: 3px;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-ctl);
   background: var(--ui-surface-sunken);
+}
+.settings-theme:has(:focus-visible) {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
 }
 .settings-theme-opt {
   flex: 0 0 auto;
-  height: var(--ui-row-h);
-  padding: 0 var(--ui-gap-4);
-  border-color: transparent;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ui-radius-ctl-sm);
   background: transparent;
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-sm);
+  line-height: 1;
+  white-space: nowrap;
 }
 .settings-theme-opt:hover {
-  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 当前档：强调软底 + 中等字重；悬停也保持选中态 */
+.settings-theme-opt:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+.settings-theme-opt:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+/* 当前档：从槽里抬起来的一枚滑块（分段控件的通行画法）；悬停也保持选中态 */
 .settings-theme .settings-theme-opt--on,
 .settings-theme .settings-theme-opt--on:hover {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  background: var(--ui-seg-thumb);
+  color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
+  box-shadow: var(--ui-shadow-low);
 }
-.settings-theme-select {
-  min-width: 180px;
-  max-width: 100%;
+.settings-face input.ui-field:not([type='checkbox']):not([type='color']),
+.settings-face select.ui-pick {
+  height: var(--ui-ctl-h-sm);
+  padding: 0 10px;
+  border-radius: var(--ui-radius-ctl);
+  font-size: var(--ui-fs-sm);
 }
-/* 主题按钮列表：内置预设与已导入主题都注册成一排可选按钮 */
-.settings-row--theme .settings-row-main {
-  gap: var(--ui-gap-1);
+.settings-face .ui-field:focus {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
 }
-.settings-row--theme .settings-row-control {
-  max-width: 100%;
+.settings-face .ui-field:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
 }
-.settings-theme-options {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-/* 主题集市：导入/刷新动作 + 已导入主题的紧凑列表 */
-.settings-theme-plugins {
+.settings-face .ui-btn {
+  height: var(--ui-ctl-h-sm);
+  padding: 0 12px;
   gap: var(--ui-gap-3);
+  border-radius: var(--ui-radius-ctl);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  box-shadow: var(--ui-shadow-low);
 }
-.settings-theme-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
+.settings-face .ui-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
-.settings-theme-plugins-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  min-width: 0;
+.settings-face .ui-btn:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
 }
-.settings-theme-runtime {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-1);
-  padding: var(--ui-gap-3) var(--ui-gap-4);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-sunken);
+.settings-face .settings-toggle input[type='checkbox']:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
-.settings-theme-runtime .settings-hint {
-  font-size: var(--ui-fs-xs);
+.settings-face .settings-toggle input[type='checkbox']:disabled {
+  opacity: var(--ui-faint);
 }
-.settings-theme-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-2);
-}
-.settings-theme-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-}
-.settings-theme-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--ui-gap-3);
-  padding: var(--ui-gap-3) 0;
-  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
-}
-.settings-theme-item:last-child {
-  border-bottom: 0;
-}
-.settings-theme-item-main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  flex: 1 1 220px;
-  min-width: 0;
-}
-.settings-theme-item-name {
-  overflow-wrap: anywhere;
-}
-.settings-theme-plugin-info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-}
-.settings-theme-badges {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-1);
-}
-.settings-theme-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
-  line-height: var(--ui-lh-tight);
-}
-.settings-theme-badge--on {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
-}
-.settings-theme-plugin-side {
+/* 日期写法：左边是「怎么写」（等宽，模式串），下面一行是「读出来是什么」。
+   错误只改输入框边框与预览色，不另弹一层提示——错的那串就在眼前。 */
+.settings-format-stack {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: var(--ui-gap-2);
+  width: 100%;
   min-width: 0;
 }
-.settings-theme-item-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--ui-gap-1);
+.settings-row:has(.settings-format-stack) {
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 320px);
 }
-.settings-theme-trust {
-  align-items: flex-start;
-  max-width: 280px;
-  text-align: left;
-}
-/* 日期写法：左边是「怎么写」（等宽，模式串），下面一行是「读出来是什么」。
-   错误只改输入框边框与预览色，不另弹一层提示——错的那串就在眼前。 */
 .settings-format {
   display: flex;
   align-items: center;
@@ -1692,6 +1724,7 @@
 }
 .settings-format--bad .ui-field {
   border-color: var(--ui-danger);
+  box-shadow: var(--ui-danger-ring);
 }
 .settings-format-preview {
   margin: 0;
@@ -1705,28 +1738,118 @@
   font-weight: var(--ui-fw-normal);
   color: var(--ui-danger);
 }
-/* 快捷键行：命令名 …… 键位。行高与正文同源，悬停只亮行、不做第二套控件样式 */
+
+/* ---- 快捷键页：标题行右侧搜索 + 录制筛选；清单装进圆角卡片 ---- */
+.settings-keys-head {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--ui-gap-4);
+}
+.settings-keys-head .settings-page-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-keys-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+}
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  width: 208px;
+  max-width: 100%;
+  height: var(--ui-ctl-h-sm);
+  padding: 0 10px;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.settings-search:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+.settings-search-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.settings-search .settings-keys-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--ui-fs-sm);
+}
+.settings-keys-record {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: var(--ui-ctl-h-sm);
+  padding: 0;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-low);
+}
+.settings-keys-record:hover {
+  background: var(--ui-bg-hover);
+}
+.settings-keys-record:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+.settings-keys-record[aria-pressed='true'] {
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent);
+}
 .settings-keys-section {
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-5);
 }
 .settings-keys {
   display: flex;
   flex-direction: column;
 }
+.settings-keys-count {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+/* 快捷键行：命令名 …… 归属 ＋ 自定义徽标 ＋ 键帽（每颗键一枚键帽）＋ 恢复默认 */
 .settings-key-row {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-3);
-  min-height: var(--ui-row-h);
-  padding: 0 var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 16px;
 }
 .settings-key-row:hover {
   background: var(--ui-bg-hover);
 }
+.settings-key-row + .settings-key-row {
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
 .settings-key-name {
   flex: 1 1 auto;
   min-width: 0;
+  font-size: 14px;
+  font-weight: var(--ui-fw-medium);
+  line-height: 1.4;
+  color: var(--ui-text);
 }
 /* 归属是派生事实：固定窄槽、弱色，不与命令名抢注意力；窄了先省略它 */
 .settings-key-scope {
@@ -1735,74 +1858,225 @@
   max-width: 9em;
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
+  white-space: nowrap;
 }
 .settings-key-mark {
   flex: 0 0 auto;
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 11.5px;
+  font-weight: var(--ui-fw-medium);
+  white-space: nowrap;
 }
 .settings-key-keys {
   flex: 0 0 auto;
   display: inline-flex;
-  gap: var(--ui-gap-1);
+  align-items: center;
+  gap: var(--ui-gap-2);
 }
-.settings-key-chip {
-  min-width: 2.4em;
-  padding: 2px var(--ui-gap-2);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
+.settings-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
   font-family: var(--ui-font-mono);
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text);
+  line-height: 1;
+  white-space: nowrap;
+}
+.settings-key-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: inherit;
   cursor: pointer;
 }
-.settings-key-chip:hover {
+.settings-key-chip:hover .settings-kbd {
   border-color: var(--ui-accent);
+}
+.settings-key-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
 }
 .settings-key-chip--empty {
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-sunken);
   color: var(--ui-text-tertiary);
-}
-.settings-key-chip--capture {
-  border-color: var(--ui-accent);
-  color: var(--ui-accent);
-  background: var(--ui-accent-soft);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
 }
 .settings-key-reset {
   flex: 0 0 auto;
   display: inline-flex;
-  padding: var(--ui-gap-1);
-  border-radius: var(--ui-radius-sm);
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--ui-radius-lg);
   color: var(--ui-text-tertiary);
 }
 .settings-key-reset:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 检索行：输入吃中段，录入钮与计数收尾；计数是元信息，不与命令名抢档位 */
-.settings-keys-search-row {
+.settings-key-reset:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+/* 录制行：行内展开成「顶行 + 第二行（说明/红字 + 保存/取消）」 */
+.settings-key-row--capturing {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 0;
+  padding: 9px 16px 10px;
+}
+.settings-key-row--capturing:hover {
+  background: transparent;
+}
+.settings-key-top {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-2);
+  gap: 10px;
+  min-width: 0;
+  min-height: 32px;
 }
-.settings-keys-search {
+.settings-key-field {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  flex: none;
+  min-width: 164px;
+  height: var(--ui-ctl-h-sm);
+  padding: 0 10px;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  white-space: nowrap;
+  cursor: default;
+}
+.settings-key-field:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+.settings-key-field--rec,
+.settings-key-field--rec:focus-visible {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+  color: var(--ui-text);
+}
+.settings-key-field--rec .settings-kbd {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.settings-key-field--bad,
+.settings-key-field--bad:focus-visible {
+  border-color: var(--ui-danger);
+  box-shadow: var(--ui-danger-ring);
+  color: var(--ui-danger);
+}
+.settings-key-field--bad .settings-kbd {
+  border-color: var(--ui-danger);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+.settings-key-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 2px;
+}
+.settings-key-note {
+  margin: 0;
   flex: 1 1 auto;
   min-width: 0;
-}
-.settings-keys-record[aria-pressed='true'] {
-  color: var(--ui-accent);
-  background: var(--ui-accent-soft);
-}
-.settings-keys-count {
-  flex: 0 0 auto;
   font-size: var(--ui-fs-xs);
+  line-height: 1.5;
   color: var(--ui-text-tertiary);
-  font-variant-numeric: tabular-nums;
 }
-.settings-keys-empty {
+.settings-key-err {
   margin: 0;
-  padding: var(--ui-gap-3) var(--ui-gap-2);
-  font-size: var(--ui-fs-xs);
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ui-danger);
+}
+.settings-key-act {
+  flex: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
+  white-space: nowrap;
+}
+.settings-key-act--save {
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
+.settings-key-act:hover {
+  background: var(--ui-bg-hover);
+}
+.settings-key-act:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.settings-key-act:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-focus-ring);
+}
+/* 全局键卡片里每行下面的小字说明（人话解释，不占行高） */
+.settings-card > .settings-key-note {
+  padding: 0 16px 10px;
+}
+.settings-key-note.settings-key-err {
+  color: var(--ui-danger);
+}
+.settings-keys-global-hint {
+  padding: 0 var(--ui-gap-2);
+}
+/* 空态：居中一句话 + 清空搜索出口 */
+.settings-keys-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-3);
+  padding: 28px 16px;
+  text-align: center;
+}
+.settings-keys-empty-text {
+  margin: 0;
+  font-size: var(--ui-fs-sm);
   color: var(--ui-text-tertiary);
 }
 /* 深链落点行（自动化卡键位格带过来）：落页那一帧用选中软底认出是哪一行 */
@@ -1834,7 +2108,7 @@
     flex: 1 1 auto;
     flex-direction: row;
     align-items: center;
-    gap: var(--ui-gap-2);
+    gap: var(--ui-gap-3);
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
@@ -1843,39 +2117,44 @@
   .settings-tabs::-webkit-scrollbar {
     display: none;
   }
+  .settings-nav-section {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--ui-gap-2);
+  }
+  .settings-nav-cap {
+    padding: 0 var(--ui-gap-2) 0 0;
+    white-space: nowrap;
+  }
   .settings-nav-group {
     flex: 0 0 auto;
     flex-direction: row;
     gap: var(--ui-gap-1);
-  }
-  .settings-nav-sep {
-    flex: 0 0 var(--ui-sep);
-    width: var(--ui-sep);
-    height: auto;
-    align-self: stretch;
-    margin: var(--ui-gap-2) var(--ui-gap-2);
   }
   .settings-tab {
     flex: 0 0 auto;
     width: auto;
     padding: 0 var(--ui-gap-3);
   }
+  .settings-tab[data-on='1']::before {
+    display: none;
+  }
   .settings-body {
     padding-top: var(--ui-gap-5);
   }
 }
 
-/* 容器窄于 480：普通设置行纵排（左名+说明在上，控件在下） */
+/* 容器窄于 480：统一设置行纵排（左名+说明在上，控件在下） */
 @container settings (max-width: 480px) {
   .settings-row,
-  .settings-row--format,
-  .settings-row--field {
+  .settings-row:has(> .settings-row-control > input.ui-field),
+  .settings-row:has(.settings-format-stack) {
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
     gap: var(--ui-gap-3);
   }
-  .settings-row-control,
-  .settings-row--format .settings-row-control {
+  .settings-row-control {
     align-items: flex-start;
     justify-content: flex-start;
     justify-self: stretch;
@@ -1883,14 +2162,23 @@
   .settings-row-control .settings-theme {
     justify-content: flex-start;
   }
-  .settings-row--format .settings-format-preview {
-    text-align: left;
+  .settings-format-stack {
+    align-items: flex-start;
+  }
+  .settings-keys-head {
+    flex-wrap: wrap;
+  }
+  .settings-keys-tools {
+    flex: 1 1 100%;
+  }
+  .settings-search {
+    flex: 1 1 auto;
+    width: auto;
   }
 }
 
 /* ---------------------------------------------------------------- 同步面 */
 /* 纸面一档：常驻、不自己消失 ⇒ low 影与结构线，不用浮层那套 */
-/* 配置面板：嵌在同步面里与设置面里是同一份间距（两块：S3、钥匙） */
 .sync-config {
   display: flex;
   flex-direction: column;
@@ -1918,11 +2206,26 @@
   flex-direction: column;
   gap: var(--ui-gap-1);
 }
-/* S3 表单：一行一字段，竖向堆叠；保存/测试在表单末尾 */
-.sync-s3-form {
+/* 存储表单：一行一字段，竖向堆叠；动作在表单末尾 */
+.sync-target-form,
+.sync-more[open] {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
+}
+.sync-more > summary {
+  width: fit-content;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+}
+.sync-folder-path {
+  align-self: center;
+  min-width: 0;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
 }
 .sync-row--bad .ui-field {
   border-color: var(--ui-danger);

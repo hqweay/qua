@@ -55,7 +55,7 @@ export type KernelRequest =
   | { id: string; op: 'tx'; ops: readonly Op[]; meta?: KernelTxMeta }
   | { id: string; op: 'undo'; sel?: unknown }
   | { id: string; op: 'redo'; sel?: unknown }
-  | { id: string; op: 'undo/action-finish'; action: string; kind?: UndoKind; at?: number }
+  | { id: string; op: 'undo/action-finish'; action: string; kind?: UndoKind; at?: number; standalone?: boolean }
   | { id: string; op: 'undo/action-abort'; action: string }
   | { id: string; op: 'undo/device-record'; token: string; at?: number }
   | {

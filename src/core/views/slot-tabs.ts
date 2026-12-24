@@ -17,6 +17,8 @@ export interface SlotTabModel {
   closable: boolean
   renamable: boolean
   droppable: boolean
+  /** 整面页签（只放一样东西）：改回卡片／拖卡判据读它 */
+  full: boolean
 }
 
 export interface SlotTabSource {
@@ -25,6 +27,7 @@ export interface SlotTabSource {
   /** 显式配置的页签图标；缺省/空串＝按内容派生 */
   icon?: string
   cards: readonly DockEntry[]
+  full?: true
 }
 
 /**
@@ -35,18 +38,21 @@ export function slotTabsModel(
   tabs: readonly SlotTabSource[],
   activeTab: string,
   resolveCardIcon?: DockTabIconResolver,
+  /** 整面页签没起过名时，用它装的那一样东西的名字 */
+  resolveTitle?: (entry: DockEntry) => string,
 ): SlotTabModel[] {
   return tabs.map((tab) => {
     const custom = typeof tab.icon === 'string' ? tab.icon.trim() : ''
     return {
       id: tab.id,
-      title: tab.title,
+      title: tab.title.trim() === '' && tab.full && tab.cards[0] ? (resolveTitle?.(tab.cards[0]) ?? '') : tab.title,
       icon: custom !== '' ? custom : dockTabIcon(tab.cards, resolveCardIcon),
       customIcon: custom !== '',
       active: tab.id === activeTab,
       closable: tabs.length > 1,
       renamable: true,
-      droppable: true,
+      droppable: tab.full !== true,
+      full: tab.full === true,
     }
   })
 }

@@ -27,6 +27,49 @@ export type BossKeyApplyResult =
   | { ok: true; accelerator: string }
   | { ok: false; reason: 'invalid' | 'unavailable' }
 
+/** 一枚系统级快捷键：老板键与便签各用一枚，登记规则同一份 */
+export interface GlobalKey {
+  /** 换键：新键注册成功后才注销旧键，失败保留旧键；空串＝不用 */
+  apply: (raw: unknown) => BossKeyApplyResult
+  unregister: () => void
+}
+
+export function createGlobalKey(deps: Pick<BossKeyControllerDeps, 'shortcuts' | 'platform'>, onTrigger: () => void): GlobalKey {
+  let active: string | null = null
+  const drop = (): void => {
+    if (active === null) return
+    try {
+      deps.shortcuts.unregister(active)
+    } catch {
+      // 旧键取消失败不挡住新键；退出时主进程还会再清一次
+    }
+    active = null
+  }
+  return {
+    apply: (raw) => {
+      if (raw === '') {
+        drop()
+        return { ok: true, accelerator: '' }
+      }
+      const valid = validateBossKey(raw)
+      const accelerator = valid.ok ? bossKeyAccelerator(valid.key, deps.platform) : null
+      if (accelerator === null) return { ok: false, reason: 'invalid' }
+      if (accelerator === active) return { ok: true, accelerator }
+      let registered = false
+      try {
+        registered = deps.shortcuts.register(accelerator, onTrigger)
+      } catch {
+        registered = false
+      }
+      if (!registered) return { ok: false, reason: 'unavailable' }
+      drop()
+      active = accelerator
+      return { ok: true, accelerator }
+    },
+    unregister: drop,
+  }
+}
+
 export interface BossKeyController {
   /** 换键：新键注册成功后才注销旧键，失败保留旧键 */
   apply: (raw: unknown) => BossKeyApplyResult
@@ -39,7 +82,6 @@ export interface BossKeyController {
 }
 
 export function createBossKeyController(deps: BossKeyControllerDeps): BossKeyController {
-  let active: string | null = null
   let hidden: BossHiddenState | null = null
 
   function toggle(): 'hide' | 'restore' | 'none' {
@@ -48,33 +90,7 @@ export function createBossKeyController(deps: BossKeyControllerDeps): BossKeyCon
     return result.action
   }
 
-  const onTrigger = (): void => {
-    toggle()
-  }
-
-  const apply = (raw: unknown): BossKeyApplyResult => {
-    const valid = validateBossKey(raw)
-    if (!valid.ok) return { ok: false, reason: 'invalid' }
-    const accelerator = bossKeyAccelerator(valid.key, deps.platform)
-    if (accelerator === null) return { ok: false, reason: 'invalid' }
-    if (accelerator === active) return { ok: true, accelerator }
-    let registered = false
-    try {
-      registered = deps.shortcuts.register(accelerator, onTrigger)
-    } catch {
-      registered = false
-    }
-    if (!registered) return { ok: false, reason: 'unavailable' }
-    if (active !== null) {
-      try {
-        deps.shortcuts.unregister(active)
-      } catch {
-        // 旧键取消失败不挡住新键；退出时主进程还会再清一次
-      }
-    }
-    active = accelerator
-    return { ok: true, accelerator }
-  }
+  const key = createGlobalKey(deps, () => void toggle())
 
   const revealHidden = (): boolean => {
     if (hidden === null) return false
@@ -82,16 +98,9 @@ export function createBossKeyController(deps: BossKeyControllerDeps): BossKeyCon
   }
 
   const unregister = (): void => {
-    if (active !== null) {
-      try {
-        deps.shortcuts.unregister(active)
-      } catch {
-        // 退出阶段没有更好的补救；不把异常抛到 before-quit
-      }
-    }
-    active = null
+    key.unregister()
     hidden = null
   }
 
-  return { apply, toggle, revealHidden, unregister }
+  return { apply: key.apply, toggle, revealHidden, unregister }
 }

@@ -29,7 +29,7 @@ const common = {
 
 // `qua-cli.ts` 进同一个 bundle，安装包里的 `dist-electron/qua-cli.cjs` 可由
 // `ELECTRON_RUN_AS_NODE=1` 直接执行终端 CLI（见 docs/机器接口-API.md）。
-const entries = [`${root}electron/main.ts`, `${root}electron/preload.ts`, `${root}electron/qua-cli.ts`, `${root}electron/kernel.ts`]
+const entries = [`${root}electron/main.ts`, `${root}electron/preload.ts`, `${root}electron/note-preload.ts`, `${root}electron/qua-cli.ts`, `${root}electron/kernel.ts`]
 
 /** jieba 的 node wasm 与 kernel.cjs 同目录（`__dirname` 查找）；不随 bundle 内联。 */
 const wasmCopy = [

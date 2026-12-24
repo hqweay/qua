@@ -578,6 +578,8 @@ export interface ViewOpts {
    * （槽卡的收起是**另一个轴**，走 `collapsedCards`，不是这张折叠表）。
    */
   focusSurface?: boolean
+  /** 文档模式根标题下显示创建/最近修改时间；装配层读设备偏好 */
+  showDocInfo?: () => boolean
   /**
    * **空块占位文案**（省略＝不挂占位，空行就是空行）。
    *
@@ -824,6 +826,7 @@ export interface ViewEvents {
    * 点击进源浮层的动作由装配层在回调里接。
    */
   mathBody?: (block: Block, into: HTMLElement) => void
+  videoBody?: (block: Block, into: HTMLElement) => void
   /**
    * **代码块语言徽章的落点**：点它换语言（`anchor` 是徽章自己的矩形）。
    *
@@ -916,14 +919,6 @@ export interface ViewEvents {
    */
   shellWrite?: (date: string, place?: OpenAction, kind?: ShellCol['kind']) => void
   /**
-   * **一次改名被拒**（编辑边界上撞到已有地址，正文已回滚）。
-   *
-   * 为什么从编辑器里报、而不是让每个调用方看返回值：三个边界入口都可能撞名，
-   * 各处自己弹提示就会漏一处或重复弹一次；提交是同一个函数，拒绝也就只有一个出口。
-   * `name` 是**用户敲的那个名字**（回滚前取），`conflict` 是已经占用它的块。
-   */
-  editRejected?: (name: string, conflict: Block) => void
-  /**
    * **撤销/重做产出的 op**（装配层据此并进待落盘队列）。
    *
    * 为什么走事件表而不是让编辑器自己落盘：撤销的 op 与一次普通编辑的 op 是**同一种东西**
@@ -986,6 +981,10 @@ export interface MirrorPlacementController {
   forgetFocus?(): void
   /** 离开这一屏/页签时收掉瞬态视觉，不抢焦点 */
   suspendVisual?(): void
+  /** 在镜像的最终源块下新建子块（供蓝框态 Shift+Enter 直接落到源块） */
+  insertChildInSource?(): boolean
+  /** 在这座岛的源子树里落光标（重做的落点在源里）；块不在这棵子树里返回 false */
+  focusSource?(id: string, offset: number): boolean
 }
 
 export class BlockEditor {
@@ -1241,6 +1240,7 @@ export class BlockEditor {
   readonly embeds: EmbedBodies
   /** 这一面是不是「一屏就是这一块」的聚焦面（见 `ViewOpts.focusSurface`） */
   readonly focusSurface: boolean
+  readonly showDocInfo?: () => boolean
   /** 空块占位（见 `ViewOpts.emptyPlaceholder`；省略＝默认）；渲染协作对象画行时读它 */
   readonly emptyPlaceholder: string | undefined
   /**
@@ -1312,7 +1312,7 @@ export class BlockEditor {
       try {
         const undo: KernelUndo | undefined = remoteUndoBackend
           ? this.remoteAction
-            ? { mode: 'action', action: this.remoteAction }
+            ? { mode: 'action', action: this.remoteAction, ...(this.entrySel ? { sel: this.entrySel } : {}) }
             : { mode: 'entry', kind: 'other', ...(this.sel ? { sel: this.sel } : {}) }
           : undefined
         const r = o.write(task, source ?? this, {
@@ -1345,6 +1345,7 @@ export class BlockEditor {
     this.mirrorBody = o.mirrorBody === true
     this.returnEmbedMirror = o.returnEmbedMirror
     this.focusSurface = o.focusSurface === true
+    this.showDocInfo = o.showDocInfo
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
     this.embedOwner = o.embedOwner
@@ -1547,8 +1548,21 @@ export class BlockEditor {
     if (this.entryDepth > 1) return
     this.entryCap = null
     // 块选区态动作前 `this.sel` 为空（没有文本光标）：调用方可显式给撤销后该还原的落点。
-    this.entrySel = entrySel !== undefined ? entrySel : this.sel
+    this.entrySel = entrySel !== undefined ? entrySel : (this.mirrorEntryAnchor() ?? this.sel)
     this.remoteAction = remoteUndoBackend ? remoteUndoBackend.begin() : null
+  }
+
+  /**
+   * 蓝框与首尾格没有文本选区，撤销条目却必须记得「从哪儿出发」：落点记成宿主行，
+   * 撤销时由 `undoRedoStep` 还原成蓝框。镜像岛自己没有光标时（蓝框 ⇧↵ 在源里建子块）同理。
+   */
+  private mirrorEntryAnchor(): Sel | null {
+    if (this.bsel.hasBlockSelection()) return null
+    const host =
+      this.mirrorSel !== null && this.isMirrorAtomicRow(this.mirrorSel)
+        ? this.mirrorSel
+        : (this.mirrorHostOfChromeFocus() ?? (this.mirrorBody && this.sel === null ? (this.embedHostId ?? null) : null))
+    return host === null ? null : { aBlock: host, aOff: 0, hBlock: host, hOff: 0 }
   }
 
   /**
@@ -2128,6 +2142,12 @@ export class BlockEditor {
     this.prefetchRefBadges()
   }
 
+  /** 外观（文档字体/字号/行高/段距/文档信息）变了：作废行高实测与前缀索引后整屏重画 */
+  refreshAppearance(): void {
+    this.render.invalidateHeights()
+    this.renderAll()
+  }
+
   /**
    * **引用角标的全库口径**：工作集模式只认共享缓存——未命中 = 还没到齐，先不画角标，
    * 不拿工作集子集数冒充总数（先小后大的半截数比没有更坏；缓存只在派生表 ready 时填入，
@@ -2230,6 +2250,7 @@ export class BlockEditor {
       (id) => !refBadgeCache.has(id) || refBadgePendingRefresh.has(id),
     )
     if (ids.length === 0) return
+    const epoch = this.viewEpoch
     this.relationsPending = true
     void loadRefBadges(ids)
       .then(() => {
@@ -2241,6 +2262,8 @@ export class BlockEditor {
       .catch((e) => console.warn(`[editor] ref badge prefetch failed: ${e instanceof Error ? e.message : String(e)}`))
       .finally(() => {
         this.relationsPending = false
+        // 在途批次只覆盖旧视图，切栏后要补齐新结果的引用数。
+        if (epoch !== this.viewEpoch && liveEditors.has(this)) this.prefetchRefBadges()
       })
   }
 
@@ -3245,7 +3268,7 @@ export class BlockEditor {
       this.mirrorPlacementOf(id)?.enterFrom(offset > 0 ? -1 : 1)
       return
     }
-    const b = locate(this.doc, id)?.block ?? this.store.find(id)
+    const b = this.store.find(id) ?? locate(this.doc, id)?.block
     if (!b || !canWriteText(b)) return
     const pos = this.posAt(id, offset)
     if (!pos) return
@@ -3517,8 +3540,8 @@ export class BlockEditor {
       this.selDirection = null
       return
     }
-    const a = locate(this.doc, s.aBlock)?.block ?? this.store.find(s.aBlock)
-    const h = locate(this.doc, s.hBlock)?.block ?? this.store.find(s.hBlock)
+    const a = this.store.find(s.aBlock) ?? locate(this.doc, s.aBlock)?.block
+    const h = this.store.find(s.hBlock) ?? locate(this.doc, s.hBlock)?.block
     if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
       this.sel = null
       this.selDirection = null
@@ -3605,7 +3628,7 @@ export class BlockEditor {
   setStyle(target: string | readonly string[], style: BlockStyle): boolean {
     const ids = typeof target === 'string' ? [target] : target
     const targets = [...new Set(ids)]
-      .map((id) => locate(this.doc, id)?.block ?? this.store.find(id))
+      .map((id) => this.store.find(id) ?? locate(this.doc, id)?.block)
       .filter((b): b is Block => b !== undefined && styleBlockReason(b, style) === null && styleOf(b) !== style)
     if (targets.length === 0) return false
     this.beginUndoEntry()
@@ -3631,7 +3654,7 @@ export class BlockEditor {
   toggleDocMode(id?: string): boolean {
     const target = id ?? this.doc.focusRootId
     if (!target) return false
-    const b = locate(this.doc, target)?.block ?? this.store.find(target)
+    const b = this.store.find(target) ?? locate(this.doc, target)?.block
     if (!b) return false
     const on = !docModeOf(b)
     this.beginUndoEntry()
@@ -3701,7 +3724,7 @@ export class BlockEditor {
   toDocumentLayer(rootId?: string): number {
     const id = rootId ?? this.doc.focusRootId ?? (this.doc.roots.length === 1 ? this.doc.roots[0]!.id : undefined)
     if (!id) return 0
-    const root = locate(this.doc, id)?.block ?? this.store.find(id)
+    const root = this.store.find(id) ?? locate(this.doc, id)?.block
     if (!root) return 0
     const targets = unstyledDirectChildren(root)
     if (targets.length === 0) return 0
@@ -3754,6 +3777,7 @@ export class BlockEditor {
     this.editBase = null
     const prevCaretId = this.caretBlock()
     const prevParentId = prevCaretId ? (locate(this.doc, prevCaretId)?.parent?.id ?? null) : null
+    const prevRow = prevCaretId ? this.rowPosition(prevCaretId) : undefined
     const applyResult = (selResult: Sel | null | undefined): void => {
       /**
        * 撤销改的是**模型**，不该顺手把块选区换成光标：选区是这次动作的主人（删了哪几块、
@@ -3772,11 +3796,14 @@ export class BlockEditor {
             : null)
       // 焦点在里层编辑岛（镜像标题/尾格）时撤销只刷数据，不把光标抢回宿主
       if (!this.nestedEditorActive()) {
-        if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
+        if (this.landAcrossMirror(nextSel)) {
+          // 落点在镜像边界的另一侧，已由那一侧接管
+        } else if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
           if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
           else this.restoreSel()
         } else {
           this.restoreSel()
+          this.landAfterHistory(prevCaretId, prevRow)
         }
       }
       // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
@@ -3795,6 +3822,59 @@ export class BlockEditor {
     if (!r) return
     this.events.undoOps?.(r.ops)
     applyResult(r.sel)
+  }
+
+  /**
+   * 撤销/重做的落点跨过镜像边界时交给另一侧：
+   *   · 岛里撤销、条目从宿主蓝框出发 ⇒ 收回原子态并还给宿主蓝框；
+   *   · 岛里撤销、这面镜像本身没了 ⇒ 光标落回外层那一行；
+   *   · 宿主里重做、落点是源子树里的块 ⇒ 进那座岛落光标。
+   */
+  private landAcrossMirror(sel: Sel | null): boolean {
+    if (!sel || this.bsel.hasBlockSelection()) return false
+    if (this.mirrorBody && this.embedHostId === sel.aBlock) {
+      const host = this.store.find(sel.aBlock)
+      if (host && isAutoMirrorBlock(host)) return this.returnMirrorToAtomic()
+    }
+    if (locate(this.doc, sel.aBlock)) return false
+    // 这一步把镜像本身撤掉了：岛马上被拆，光标归外层编辑器
+    const owner = this.embedOwner
+    if (owner && owner !== this && locate(owner.doc, sel.aBlock)) {
+      this.sel = null
+      this.container.blur()
+      owner.reloadFromStore(true)
+      owner.placeCaretAndFocus(sel.aBlock, sel.aOff)
+      return true
+    }
+    for (const placement of this.mirrorPlacements.values()) {
+      if (placement.focusSource?.(sel.aBlock, sel.aOff)) {
+        this.sel = null
+        return true
+      }
+    }
+    return false
+  }
+
+  /** 蓝框只在原子态成立：源有子块且正展开时先收起，再把焦点交回宿主 */
+  private returnMirrorToAtomic(): boolean {
+    const root = this.doc.roots[0]
+    if (!root || !this.returnEmbedMirror) return false
+    this.sel = null
+    if (hasLiveChildren(root) && !isFolded(this.doc, root.id)) this.toggleCollapse(root.id)
+    return this.returnEmbedMirror()
+  }
+
+  /** 光标所在块被这一步撤掉、条目又没记落点 ⇒ 落到原位置上方最近的可写行，键盘不许悬空 */
+  private landAfterHistory(prevCaretId: string | null, prevRow: number | undefined): void {
+    if (this.sel !== null || this.mirrorSel !== null || this.bsel.hasBlockSelection()) return
+    if (prevCaretId === null || prevRow === undefined || locate(this.doc, prevCaretId)) return
+    const rows = this.rows()
+    for (let i = Math.min(prevRow - 1, rows.length - 1); i >= 0; i--) {
+      const b = rows[i]!.block
+      if (!canWriteText(b) && !this.isLiveAutoMirrorRow(b.id)) continue
+      this.placeCaretAndFocus(b.id, plainLen(b.content))
+      return
+    }
   }
 
   /** 当前显式分组在宿主账本里的 action id（内核模式下供外部事务并入同一条撤销） */
@@ -4254,7 +4334,7 @@ export class BlockEditor {
      * **一次都没执行过**：`#tag` 的「编辑边界才算敲完」与「修改时间」都静默失效，
      * 而且不报错（看起来像「边界逻辑没写」）。
      */
-    const b = locate(this.doc, id)?.block ?? this.store.find(id)
+    const b = this.store.find(id) ?? locate(this.doc, id)?.block
     if (!b) {
       this.editBase = null
       return { ok: true }
@@ -4492,14 +4572,20 @@ export class BlockEditor {
     })
     const caret = this.sel ? this.sel.aOff : null
     this.finishUndoEntry(kind, at)
-    if (reRender) {
-      this.renderBlock(id, true)
+    // 普通打字/退格不传 reRender，但「普通引用 ↔ 自动镜像」身份翻转时必须重画该行，
+    // 否则删掉前后文字后 DOM 会停留在普通块引用，不会恢复为镜像块。
+    const updatedBlock = this.store.find(id) ?? block
+    const mirrorFlipped = wasAutoMirror !== isAutoMirrorBlock(updatedBlock)
+    if (reRender || mirrorFlipped) {
+      // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
+      // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
+      this.renderBlock(id, !mirrorFlipped)
       if (!wasAutoMirror && this.isLiveAutoMirrorRow(id)) {
         // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
         if (this.selectMirrorElement(id)) this.focusSelf({ preventScroll: true })
-        else if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+        else if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
       } else if (caret !== null) {
-        this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+        this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
       }
     }
     // 文本改了哪一块是已知的：带上 id，查询视图据此判断「结果里的内容变没变」
@@ -4877,6 +4963,7 @@ export class BlockEditor {
       code: e.codeBody !== undefined,
       asset: e.assetBody !== undefined,
       math: e.mathBody !== undefined,
+      video: e.videoBody !== undefined,
     }
   }
 
@@ -5814,7 +5901,7 @@ export class BlockEditor {
         // 结构闸：这一台不做结构写 ⇒ 任何目标都没有「里面」这一区（悬停期就折算成后面）
         if (this.noStructure) return false
         // store 是共享的：目标行属于另一个露面（镜像／挂载区／槽里的卡）时也答得出来
-        const b = locate(this.doc, id)?.block ?? this.store.find(id)
+        const b = this.store.find(id) ?? locate(this.doc, id)?.block
         return b ? typeDeclOf(b).children !== 'none' : false
       },
       beginDrag: (id, source, origin) => this.drag.begin(id, source, origin),
@@ -5889,7 +5976,7 @@ export class BlockEditor {
           }
         }
       },
-      blockContent: (id) => locate(this.doc, id)?.block.content ?? [],
+      blockContent: (id) => (this.store.find(id) ?? locate(this.doc, id)?.block)?.content ?? [],
       restoreBlockContent: (id, content) => {
         if (!locate(this.doc, id)) return
         this.beginUndoEntry()
@@ -6072,7 +6159,7 @@ export class BlockEditor {
     this.applySecCols()
     // 行内内容住块上：换视图只换 roots，没有第二份锚点数组要替换。
     // **不清 undo**——undo 是 store 全局的，加载反链/查询视图不能清掉正文的撤销栈。
-    const caretBlock = caret ? (locate(doc, caret.blockId)?.block ?? this.store.find(caret.blockId)) : undefined
+    const caretBlock = caret ? (this.store.find(caret.blockId) ?? locate(doc, caret.blockId)?.block) : undefined
     this.sel = caret && caretBlock && canWriteText(caretBlock)
       ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off }
       : null
@@ -6094,6 +6181,7 @@ export class BlockEditor {
       }
     }
     this.render.renderAll({ resetViewport: true })
+    if (this.store.partial) this.prefetchRefBadges()
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
@@ -6247,8 +6335,8 @@ export class BlockEditor {
       return
     }
     const sel = state.sel
-    const selBlock = sel ? (locate(this.doc, sel.aBlock)?.block ?? this.store.find(sel.aBlock)) : undefined
-    const selBlockEnd = sel ? (locate(this.doc, sel.hBlock)?.block ?? this.store.find(sel.hBlock)) : undefined
+    const selBlock = sel ? (this.store.find(sel.aBlock) ?? locate(this.doc, sel.aBlock)?.block) : undefined
+    const selBlockEnd = sel ? (this.store.find(sel.hBlock) ?? locate(this.doc, sel.hBlock)?.block) : undefined
     // 保存的选区两端必须都落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
     const known = Boolean(sel && selBlock && selBlockEnd && canWriteText(selBlock) && canWriteText(selBlockEnd))
     if (sel && known) {
@@ -6318,6 +6406,31 @@ export class BlockEditor {
     for (let i = at + 1; i < rows.length; i++) if (writable(rows[i]!)) return rows[i]!.block.id
     for (let i = (at >= 0 ? at : rows.length) - 1; i >= 0; i--) if (writable(rows[i]!)) return rows[i]!.block.id
     return null
+  }
+
+  /**
+   * 删除块后统一落光标（单块删除与批量删除共用同一份判据）：
+   * 按可见行序选锚点，经 `writableCaretRowId` 跳过折叠/只读/隐藏 `.tx` 行；
+   * 若删掉的是末尾行（锚点退回前一行），光标落到行尾，否则落到行首；
+   * 没有可写行时仍把焦点留给编辑器，绝不失焦。
+   */
+  settleCaretAfterDelete(firstVisible: number): void {
+    const rowsAfter = this.rows().filter((r) => !r.hidden)
+    if (rowsAfter.length === 0) {
+      this.focusSelf({ preventScroll: true })
+      return
+    }
+    const fellBack = firstVisible >= rowsAfter.length
+    const idx = Math.min(Math.max(0, firstVisible), rowsAfter.length - 1)
+    const anchorId = rowsAfter[idx]?.block.id
+    const caretId = this.writableCaretRowId(anchorId)
+    if (!caretId) {
+      this.focusSelf({ preventScroll: true })
+      return
+    }
+    const loc = locate(this.doc, caretId)
+    const off = fellBack && loc ? plainLen(loc.block.content) : 0
+    this.placeCaretAndFocus(caretId, off)
   }
 
   /** 把焦点交给编辑器并落到第一条可写可见行；没有可写行就不造光标。 */

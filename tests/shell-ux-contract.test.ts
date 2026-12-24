@@ -43,7 +43,7 @@ test('侧栏窗口编辑宿主：鼠标点进 contenteditable 不画 UA 焦点�
   assert.match(center, /#editor\s*\{\s*outline:\s*none;\s*\}/, '正文编辑器同一口径')
   assert.match(blocks, /\.mount-editor\s*\{[^}]*outline:\s*none;/, '挂载区编辑器同一口径')
   assert.doesNotMatch(slots, /(^|\n)\s*\*\s*\{[^}]*outline:\s*none;/, '不得全局去掉 outline')
-  assert.match(slots, /\.dock-tile-main:focus-visible[\s\S]*?outline:\s*2px solid var\(--ui-accent\);/, '键盘焦点环保留')
+  assert.match(slots, /\.dock-tile-main:focus-visible[\s\S]{0,160}?outline:\s*2px solid var\(--ui-focus-ring-color\);/, '键盘焦点环保留（统一灰环）')
   assert.match(slots, /\.dock-card:focus-within > \.dock-card-head > button[\s\S]*?opacity:\s*1;/, '卡头悬停/键盘焦点显形规则保留')
 })
 
@@ -99,7 +99,7 @@ test('第二行编辑器抬头只在编辑区整行显示：整行 hidden、助�
   for (const hook of ['onTabsChanged', 'onSurface', 'onReader', 'onPlayer', 'onLoaded']) {
     assert.match(main, new RegExp(`${hook}:[\\s\\S]*?syncCenterHeadVisibility\\(\\)`), `${hook} 实时刷新整行可见性`)
   }
-  assert.match(main, /nonEditorShown: \(\) => !editorFaceActive\(listTabs\(\)\)/, '当前屏漏斗同样只在编辑区可用')
+  assert.match(main, /nonEditorShown: \(\) => \(splitView\?\.focusedEditor\(\) \?\? null\) === null && !editorFaceActive\(listTabs\(\)\)/, '当前屏漏斗同样只在编辑区可用')
   assert.match(main, /assistantToggleEl = toggle/, '装配层持有入口节点')
   assert.match(shell, /\[hidden\]\s*\{\s*display:\s*none !important;/, 'hidden 属性彻底移出布局，不留空行/占位/额外 spacing')
   assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '入口样式仍挂在第二行编辑器抬头')

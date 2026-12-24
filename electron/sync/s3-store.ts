@@ -27,9 +27,11 @@
  * 任何实现了四个基本动作的 S3 兼容服务都能用。
  */
 import { createHash, createHmac } from 'node:crypto'
-import type { RemoteStore } from '../../src/core/sync/engine.ts'
 import type { Transport } from '../net/transport.ts'
 import { withRetry, type RetryBudget, type RetryClock } from './retry.ts'
+import { timeoutFor } from './request-timeout.ts'
+import type { SyncTarget } from './target.ts'
+import { decodeXmlEntities } from './xml.ts'
 
 /** 连接配置（未来由「连接器」面板填；这里只定形状） */
 export interface S3Config {
@@ -169,7 +171,7 @@ function amzDates(now: Date): { amzDate: string; dateStamp: string } {
  * 多工作区靠换桶而不是换目录）。桶根的固定命名空间：`logs/`、`snapshots/`、
  * `logs/`、`snapshots/`、`chunks/`（资产块）、`segments/`（快照分片）、`assets/`（资产清单）、`lib/meta`。
  */
-export class S3Store implements RemoteStore {
+export class S3Store implements SyncTarget {
   private readonly cfg: S3Config
   private readonly now: () => Date
   private readonly fetchImpl: Transport
@@ -279,7 +281,7 @@ export class S3Store implements RemoteStore {
       method: args.method,
       headers: signed.headers,
       body: args.body,
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutFor(args.body?.length ?? 0, this.timeoutMs)),
     })
   }
 
@@ -451,21 +453,8 @@ export class S3Store implements RemoteStore {
     params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     const query = params.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&')
 
-    const url = this.bucketRoot()
-    const { amzDate, dateStamp } = amzDates(this.now())
-    const signed = signRequest({
-      method: 'GET',
-      url,
-      query,
-      headers: {},
-      bodyHash: EMPTY_SHA256,
-      accessKeyId: this.cfg.accessKeyId,
-      secretAccessKey: this.cfg.secretAccessKey,
-      region: this.cfg.region,
-      amzDate,
-      dateStamp,
-    })
-    const r = await this.fetchImpl(`${signed.url}?${query}`, { method: 'GET', headers: signed.headers })
+    // 和读写走同一条路：有超时、会重试。列举挂住不返回，整轮同步就永远是「正在同步」
+    const r = await this.sendRetrying({ method: 'GET', key: '', query })
     if (!r.ok) throw new S3Error(r.status, 'ListObjectsV2', await r.text())
     return r.text()
   }
@@ -520,32 +509,4 @@ function xmlEscape(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
-}
-
-/** XML 里的五个实体（S3 的 key 只可能出现这几种） */
-function decodeXmlEntities(s: string): string {
-  return s
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-}
-
-/**
- * **探针失败 → 给用户看的「哪一类」**（返回键，渲染层翻译）。
- *
- * 三类失败对用户是三件事，不该压成一句「连不上」：
- *   · `auth`（403）：凭据或区域不对——填错 key／secret，或 region 与桶不在一处；
- *   · `not-found`（404）：桶名或端点不对；
- *   · `network`：连不到端点（网络／域名拼错）。
- * 认不出的状态码如实带出来，不猜。
- */
-export function probeFailureReason(err: unknown): string {
-  if (err instanceof S3Error) {
-    if (err.status === 403) return 'auth'
-    if (err.status === 404) return 'not-found'
-    return `s3 ${err.status}`
-  }
-  return 'network'
 }

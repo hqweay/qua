@@ -64,7 +64,9 @@ test('根正文行判据：空或与主名/叶子重复才隐藏，真实描述�
 test('估高：单主体屏根行按大标题算，隐藏正文行不占 LINE_H，封面/管理档同源', () => {
   const page = mkPageBlock('标题')
   const base = visibleRowHeight(page)
-  assert.equal(base, LINE_H + ALIAS_HEAD_H, '普通行估高不变')
+  assert.equal(base, LINE_H, '列表里的页面标题与重复正文只占一行')
+  assert.equal(visibleRowHeight(mkTagBlock('分类')), LINE_H, '列表中的标签只占一行')
+  assert.equal(visibleRowHeight(mkBlock('正文')), LINE_H, '普通块仍按一行估算')
   assert.equal(subjectHeight(page), SUBJECT_TITLE_HEAD_H, '冗余正文行隐藏：只计大标题头高')
   assert.ok(SUBJECT_TITLE_HEAD_H > ALIAS_HEAD_H, '大标题头比旧别名头更高')
 
@@ -77,6 +79,7 @@ test('估高：单主体屏根行按大标题算，隐藏正文行不占 LINE_H�
 
   const described = mkPageBlock('标题')
   described.content = textRuns('真实描述')
+  assert.equal(visibleRowHeight(described), 2 * LINE_H, '列表中的独立描述另占一行')
   assert.equal(subjectHeight(described), SUBJECT_TITLE_HEAD_H + LINE_H, '真实描述作为副标题行继续占 LINE_H')
   assert.equal(subjectHeight(described) - subjectHeight(page), LINE_H)
 
@@ -109,14 +112,19 @@ test('DOM 契约：大标题/按钮收进标题行、标签槽挂入标题行、
   assert.match(blockDom, /name\.className = 'blk-alias-name ui-ellipsis'/, '大标题保留单行省略策略与全名 tip')
   assert.match(
     blockDom,
-    /if \(subjectRootRow\) \{\s*\n\s*const acts = document\.createElement\('span'\)\s*\n\s*acts\.className = 'blk-alias-acts'\s*\n\s*acts\.append\(config, props\)/,
-    '根行把配置/属性按钮收进 .blk-alias-acts（悬停显形）',
+    /if \(subjectRootRow\) \{\s*\n\s*const acts = document\.createElement\('span'\)\s*\n\s*acts\.className = 'blk-alias-acts'\s*\n\s*acts\.append\(config, props\)\s*\n\s*head\.appendChild\(acts\)/,
+    '根行把配置/属性按钮收进 .blk-alias-acts 并挂进 head（悬停显形）',
+  )
+  assert.match(
+    blockDom,
+    /head\.appendChild\(name\)[\s\S]*?acts\.append\(config, props\)\s*\n\s*head\.appendChild\(acts\)/,
+    'DOM 位于 title name 后（不再挂到标题行尾部）',
   )
   assert.match(blockDom, /\} else \{\s*\n\s*head\.append\(config, props\)\s*\n\s*\}/, '普通行按钮仍直接排在名字后')
   assert.match(
     blockDom,
-    /if \(hostTags\) titleHead\.appendChild\(hostTags\)\s*\n\s*if \(aliasActs\) titleHead\.appendChild\(aliasActs\)\s*\n\s*if \(hostMeta\) titleHead\.appendChild\(hostMeta\)/,
-    '根行标题行按 标签 → 动作 → 徽章 排',
+    /if \(aliasActs\) titleHead\.appendChild\(aliasActs\)\s*\n\s*if \(hostTags\) titleHead\.appendChild\(hostTags\)\s*\n\s*if \(hostMeta\) titleHead\.appendChild\(hostMeta\)/,
+    '根行标题行按 动作 → 标签 → 徽章 排（动作紧跟标题名）',
   )
   assert.match(blockDom, /if \(hostTags && !tagsInFlow\) el\.appendChild\(hostTags\)/, '无正文流的异常行退回行级标签槽')
   assert.match(blockDom, /if \(hostMeta\) el\.appendChild\(hostMeta\)/, '行尾徽章槽挂在行级')
@@ -153,6 +161,16 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
   )
   assert.match(section, /\.blk-alias-name\s*\{[^}]*flex:\s*0 1 auto;[^}]*font-size:\s*inherit;/, '标题名继承大标题字号并在窄屏可收缩省略')
   assert.match(section, /\.blk-alias-acts\s*\{[^}]*opacity:\s*0;/, '根行别名动作按钮默认隐去')
+  assert.doesNotMatch(
+    section,
+    /\.blk-alias-acts\s*\{[^}]*margin-inline-start:\s*auto/,
+    '动作组不再用 auto margin 被甩到标题行最右端',
+  )
+  assert.doesNotMatch(
+    section,
+    /\] > \.blk-alias > \.blk-alias-acts\s*\{/,
+    '不再有单独把动作组推离标题名的覆盖规则',
+  )
   assert.match(section, /\.blk-alias:hover \.blk-alias-acts,\s*\n\.blk\[data-subject-root='1'\]\[data-alias='1'\] \.blk-alias:focus-within \.blk-alias-acts\s*\{[^}]*opacity:\s*1;/, '悬停/键盘焦点显形')
   assert.match(
     section,
@@ -199,12 +217,12 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
 
   assert.match(
     css,
-    /#editor\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\] > \.left\s*\{\s*\n\s*font-size:\s*var\(--ui-fs-md\);\s*\n\}/,
+    /:is\(#editor, \.dock-window-editor\)\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\] > \.left\s*\{\s*\n\s*font-size:\s*var\(--ui-fs-md\);\s*\n\}/,
     '文档模式仍保留副标题行块标字号规则',
   )
   assert.match(
     css,
-    /#editor\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\]:not\(\[data-root-desc-hidden='1'\]\) > \.left\s*\{[^}]*margin-left:\s*0;[^}]*left:\s*calc\(-1 \* \(var\(--ui-marker-slot\) \+ var\(--ui-gap-4\) \+ var\(--ui-gutter-shift\)\)\);/,
+    /:is\(#editor, \.dock-window-editor\)\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\]:not\(\[data-root-desc-hidden='1'\]\) > \.left\s*\{[^}]*margin-left:\s*0;[^}]*left:\s*calc\(-1 \* \(var\(--ui-content-offset\) \+ var\(--ui-gutter-shift\)\)\);/,
     '文档模式副标题行：块标悬挂不把标题挤出行',
   )
   // 非根普通行仍走原有小头；标签槽在正文流里 inline（不再吃行宽）

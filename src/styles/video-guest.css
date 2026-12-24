@@ -1,0 +1,29 @@
+/* 客页不继承宿主的层级变量，播放器须盖过原站浮层。 */
+html, body { min-width: 0 !important; margin: 0 !important; overflow: hidden !important }
+body { visibility: hidden !important }
+:is(#bilibili-player, #movie_player) {
+  visibility: visible !important;
+  position: fixed !important;
+  inset: 0 !important;
+  --ui-z-site-player: 2147483647;
+  z-index: var(--ui-z-site-player) !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  transform: none !important;
+}
+#bilibili-player :is(.bpx-player-container, .bpx-player-primary-area, .bpx-player-video-area) {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+}
+#bilibili-player .bpx-player-sending-area { display: none !important }
+#movie_player video.html5-main-video {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+}

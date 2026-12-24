@@ -210,13 +210,15 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'write',
     version: '1.0',
     description:
-      'Update one block in a single transaction: text (single-line inline Markdown), tags (whole membership), natural property values (null clears), aliases (whole address list; page/tag must stay non-empty) and/or docMode (document presentation flag). Submit tags and all requested props together in ONE call; validateOnly checks without writing. Returns the updated block summary, changed and created.',
+      'Update one block in a single transaction: text (single-line inline Markdown), addTags/removeTags or tags (whole list), natural property values (null clears), aliases (whole address list; page/tag must stay non-empty) and/or docMode (document presentation flag). Submit everything in ONE call; validateOnly checks without writing. Returns the updated block summary, changed and created.',
     input: {
       type: 'object',
       properties: {
         block: blockRefSchema('Target block.'),
         text: str('New body/description as single-line inline Markdown (pages/tags update description; use aliases to rename).'),
-        tags: nameRefListSchema('Replacement tag membership; [] clears. Include existing tags when adding; batched with props.'),
+        addTags: nameRefListSchema('Tags to add; existing tags stay. Missing names create tags.'),
+        removeTags: nameRefListSchema('Tags to remove; other tags stay.'),
+        tags: nameRefListSchema('Replacement tag membership; [] clears. To add or remove, use addTags/removeTags instead.'),
         props: naturalPropsSchema('Prop name/id -> natural value (select label or id; array = multi; null clears). Batch all props in one call.'),
         aliases: {
           type: 'array',

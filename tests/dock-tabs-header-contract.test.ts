@@ -30,14 +30,15 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   assert.match(tabs, /const label = t\('ui\.dock\.addPanel'\)/, '`+` 的提示是添加面板')
 
   assert.match(slots, /\.dock-tab \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '页签是圆角胶囊')
-  assert.match(slots, /\.dock-tab\[data-active='1'\] \{[\s\S]*?background: var\(--ui-accent-soft\);[^}]*color: var\(--ui-accent\);/, '激活态实底强调色')
+  assert.match(slots, /\.dock-tab\[data-active='1'\] \{[\s\S]*?background: var\(--ui-bg-current\);[^}]*color: var\(--ui-text\);/, '当前页签走「你在这里」的中性底，强调色不拿来标位置')
   assert.match(slots, /\.dock-tab:hover \{[\s\S]*?background: var\(--ui-bg-hover\);/, '悬停轻反馈')
   assert.match(slots, /\.dock-tab-icon \{[\s\S]*?width: var\(--ui-icon-md\);[\s\S]*?height: var\(--ui-icon-md\);/, '前置图标槽＝图标本档（md 方槽，与菜单行同层级）')
   assert.doesNotMatch(slots, /\.dock-tab-close|\.dock-tab-lead|data-closable/, '不再有悬停切换关闭 × 的节点与规则')
   assert.match(slots, /\.dock-tab-add \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '`+` 与胶囊页签同族')
   assert.match(slots, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.dock-tab,[\s\S]*?\.dock-tab-add,[\s\S]*?\.dock-launcher-item[\s\S]*?transition: none;/, '减动效时页签过渡关掉')
 
-  assert.match(docks, /renderSlotTabs\(slot\.tabsEl, tabModels, \{/, '槽渲染改用统一模型')
+  assert.match(docks, /renderSlotTabs\(slot\.tabsEl, tabModels, tabHandlersOf\(side, tabModels\)\)/, '槽渲染改用统一模型')
+  assert.match(docks, /renderSlotTabs\(rail, models, \{\s*\.\.\.tabHandlersOf\(side, models\)/, '窄条画的是同一组模型、同一组动作')
   assert.match(docks, /create: \(trigger\) => openAddPanelMenu\(side, trigger\)/, '`+` 打开紧凑添加面板菜单')
   assert.match(
     docks,
@@ -56,7 +57,7 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   )
   assert.match(
     docks,
-    /const tabModels = slotTabsModel\(\s*slotOf\(side\)\.tabs,\s*slotOf\(side\)\.activeTab,\s*cardTabIcon,\s*\)/,
+    /slotTabsModel\(\s*slotOf\(side\)\.tabs,\s*slotOf\(side\)\.activeTab,\s*cardTabIcon,\s*panelTitle,\s*\)/,
     '页签条只画普通页签模型并带单卡图标解析器（助手是整槽接管，不是页签）',
   )
   assert.doesNotMatch(docks, /ASSISTANT_SLOT_TAB_ID|assistantTabIndex|assistantTabPresent|reorderSlotTabOrder/, '装配层不再维护助手虚拟页签/插入位/拖排特例')

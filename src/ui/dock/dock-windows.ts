@@ -60,6 +60,8 @@ export interface DockWindowInstance {
   blockId: string
   /** 所属 tab id：卡片状态与回调作用在这一叠上 */
   tabId?: string
+  /** 这一份自己的滚动容器（分屏副面板给；侧槽随整槽滚动，不给） */
+  scroller?: HTMLElement
 }
 
 export interface DockWindowsDeps {
@@ -113,6 +115,8 @@ export class DockWindows {
     card: HTMLElement
     view: ViewHost | null
     area: MountArea
+    /** 行首画不画路径：分屏副面板的路径由面板抬头画，正文里不再重复 */
+    ownsPath: boolean
     /** 这台编辑器上一次对过帐的折叠快照（上下文投影也在内） */
     folds: FoldSnapshot
   }>()
@@ -152,7 +156,7 @@ export class DockWindows {
     for (const entry of entries) {
       const block = this.deps.kb.get(entry.blockId)
       if (!block) continue
-      const w = this.ensure(entry.key, entry.blockId, entry.tabId, block)
+      const w = this.ensure(entry.key, entry.blockId, entry.tabId, block, entry.scroller)
       // 头＝身份（块名）：改名后跟着走（只改文本，不重建头）
       const title = w.card.querySelector<HTMLElement>('.dock-card-title')
       const name = this.deps.label(entry.blockId)
@@ -168,6 +172,7 @@ export class DockWindows {
     blockId: string,
     tabId: string | undefined,
     block: Block,
+    scroller?: HTMLElement,
   ): { blockId: string; block: EditableBlock; card: HTMLElement } {
     const had = this.windows.get(instanceKey)
     if (had) return had
@@ -193,6 +198,7 @@ export class DockWindows {
 
     const win = new EditableBlock({
       host,
+      ...(scroller ? { scroller, focusSurface: true } : {}),
       store: this.deps.store,
       write: this.deps.write,
       // 窗口不是「真实兄弟序」：点空白不建块、删段根不删块（只是同一批块的一个视图）。
@@ -250,6 +256,8 @@ export class DockWindows {
       {
         id: blockId,
         title: this.deps.label(blockId),
+        // 正文第一行就是这个块的名字
+        quietHead: true,
         body,
         draggable: true,
         // 只有窗口卡有「常驻」开关：派生卡／组件卡／命令小卡是槽的家具，永远保留
@@ -267,6 +275,7 @@ export class DockWindows {
       card,
       view,
       area,
+      ownsPath: scroller === undefined,
       folds: foldSnapshotOf(win.ed!.doc),
     }
     this.windows.set(instanceKey, w)
@@ -347,6 +356,11 @@ export class DockWindows {
     return true
   }
 
+  /** 某一份摆放的编辑器（还没建／已拆 ⇒ null） */
+  editorOf(instanceKey: string): BlockEditor | null {
+    return this.windows.get(instanceKey)?.block.ed ?? null
+  }
+
   private dispose(instanceKey: string): void {
     const w = this.windows.get(instanceKey)
     if (!w) return
@@ -355,6 +369,8 @@ export class DockWindows {
     w.view?.root.remove()
     w.area.dispose()
     w.area.root.remove()
+    // 编辑器订阅着 store、登记在活编辑器表里：不拆它，关掉的窗口会一直跟着每次编辑重画
+    w.block.dispose()
     w.card.remove()
     this.windows.delete(instanceKey)
     this.expandedByCard.delete(instanceKey)
@@ -414,6 +430,7 @@ export class DockWindows {
       bodyFolded: { ...source.bodyFolded },
       contexts: plan.contexts,
       expandedRoots: plan.contextRoots,
+      ...(entry.ownsPath ? {} : { paths: false as const }),
       ...(viewRootId ? { viewRootId } : {}),
       ...(displayProps !== undefined ? { displayProps } : {}),
     })

@@ -10,10 +10,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { openLibraryDb, applyRowWrites, type Db, type RowWrite } from '../src/kernel/library/sqlite.ts'
+import { tempLibrary } from './temp-library.ts'
+import { applyRowWrites, type Db, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readDocRows, readDocWindow } from '../src/kernel/library/reads.ts'
 import { DOC_WINDOW, finishDocWindows, pendingOf, readFirstWindows, withAncestors } from '../src/app/boot/doc-windows.ts'
 import { loadWorksetBoot } from '../src/app/boot/workset-boot.ts'
@@ -26,17 +24,9 @@ import { fingerprint } from '../src/core/infra/index-port.ts'
 import type { LibraryDocRows } from '../src/core/storage/library-reads.ts'
 import { journalId, mkJournalBlock, shiftISO } from '../src/core/index.ts'
 
-const dirs: string[] = []
 function db(): Db {
-  const d = mkdtempSync(join(tmpdir(), 'qua-docwin-'))
-  dirs.push(d)
-  const r = openLibraryDb(join(d, 'qua.db'))
-  assert.equal(r.status, 'created')
-  return r.db!
+  return tempLibrary('qua-docwin-').db
 }
-process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
 
 const text = (v: string): string => JSON.stringify([{ t: 'text', v }])
 const seg = (n: number): string => String(n).padStart(6, '0')

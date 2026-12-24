@@ -20,6 +20,8 @@ export interface OcrClient extends OcrPort {
 export function createOcrClient(): OcrClient {
   const rpc = createWorkerRpc<OcrRequest, OcrLine[]>({
     name: 'ocr',
+    // 模型＋推理内存约 400MB：连着认图时不重装（一张之间只隔几十毫秒），认完就还给系统
+    idleMs: 15_000,
     load: () => import('./worker.ts?worker').then((m) => m.default),
     post: (worker, id, req) => {
       // transfer 而非复制：裁剪图可能不小，字节交出去后这边不再用

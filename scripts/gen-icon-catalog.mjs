@@ -23,12 +23,15 @@ const entries = []
 for (const f of readdirSync(ICONS_DIR).sort()) {
   if (!f.endsWith('.svg')) continue
   const svg = readFileSync(join(ICONS_DIR, f), 'utf8')
-  // 内联内容 = <svg …> 与 </svg> 之间；属性（viewBox/描边/圆头）由运行时的 createIcon 统一给
+  // 内联内容 = <svg …> 与 </svg> 之间；文件开头有 license 注释，必须匹配 <svg ...> 而不是第一个 '>'
   // ⚠️ 剥掉标签间的空白：svg 里的换行会进宿主的 textContent，把断言与读数都搅了
-  const inner = svg
-    .slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'))
-    .replace(/>\s+</g, '><')
-    .trim()
+  const startTag = svg.match(/<svg\b[^>]*>/)
+  const inner = startTag
+    ? svg
+        .slice(startTag.index + startTag[0].length, svg.lastIndexOf('</svg>'))
+        .replace(/>\s+</g, '><')
+        .trim()
+    : ''
   if (!inner) continue
   const name = f.replace(/\.svg$/, '')
   entries.push([name, inner])

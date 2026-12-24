@@ -69,7 +69,7 @@ import type { BlockEditor } from './editor.ts'
  * 只认 store 会让那些块上的输入规则**静默不生效**（与 `commitEdit` 同一条教训）。
  */
 function markerHostOf(ed: BlockEditor, id: string): Block | null {
-  const b = locate(ed.doc, id)?.block ?? ed.store.find(id)
+  const b = ed.store.find(id) ?? locate(ed.doc, id)?.block
   if (!b) return null
   if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return null
   if (!canConvertBlockType(b)) return null

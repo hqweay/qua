@@ -15,7 +15,9 @@
  */
 import {
   ASSET_TYPE,
+  assetAlignOf,
   assetOf,
+  assetWidthOf,
   CODE_TYPE,
   CALLOUT_PROP,
   calloutTypeOf,
@@ -43,10 +45,12 @@ import {
   isEmbedBlock,
   isListStyle,
   isAutoMirrorBlock,
+  isAutoMirrorAliasRoot,
   autoMirrorRef,
   traceEmbed,
   isDeleted,
   isMathBlock,
+  isVideoBlock,
   isPropDefBlock,
   isQuietMarkerRow,
   propKindOf,
@@ -130,9 +134,19 @@ export const SUBJECT_TITLE_GAP_H = 10
  */
 export function rootDescriptionHidden(b: Block): boolean {
   if (aliasesOf(b).length === 0 || prop<string>(b, DISPLAY_PROP) === 'text') return false
+  if (b.content.some(run => run.t !== 'text')) return false
   const text = plainText(b.content).trim()
   if (text === '') return true
   return text === primaryAliasOf(b).trim() || text === displayNameOf(b).trim()
+}
+
+export function inlineDescription(b: Block): 'empty' | 'repeat' | 'description' {
+  if (!rootDescriptionHidden(b)) return 'description'
+  return isEmptyContent(b.content) ? 'empty' : 'repeat'
+}
+
+function inlineAlias(b: Block, subjectRoot: boolean): boolean {
+  return !subjectRoot && blockTypeOf(b) === DEFAULT_BLOCK_TYPE && isAutoMirrorAliasRoot(b) && !isEmbedBlock(b)
 }
 
 /**
@@ -174,9 +188,10 @@ export const VIEW_BODY_INSET = 4
  * （＝ `--ui-gap-1`，2）＝ 20。与 `ALIAS_HEAD_H`／`VIEW_BODY_GAP` 同一条纪律：
  * 视觉走 token，虚拟化走这个数；改那行的高度就要两边一起改。
  *
- * ⚠️ **每行都是定高、行数由派生给出**（`belowFieldsRows`）：`summary` 档恒 1 行，
- *    `list` 档＝有值的栏数。所以「多高」是可算的，不依赖宽度与内容——
- *    让属性行自由换行会让占位估算彻底失效（滚动条系统性偏小）。
+ * ⚠️ 行数由派生给出（`belowFieldsRows`）：`summary` 档恒 1 行，`list` 档＝有值的栏数。
+ *    `PROP_LINE_H` 是**基础行高**：`list` 档长值允许在值列内换行，实际行高会超过 20；
+ *    窗口内量到的行由 HeightCache 实测回填，窗口外未量到的折行仍按一行估——
+ *    这是允许换行后的已知近似（滚动条可能略偏小），不是精确等高。
  */
 export const PROP_LINE_H = 20
 
@@ -255,7 +270,7 @@ export function rowHasInlineViewBody(r: VisibleRow): boolean {
  * 而不是在构造函数里再分一次支。类名**暂不动**：三个壳各有自己的几何，改一处类名
  * 要连带改几十条 CSS 与按类名选行的断言，那是另一件事。
  */
-const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' | 'mathBodyFor' }> = {
+const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' | 'mathBodyFor' | 'videoBodyFor' }> = {
   view: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   automation: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   def: { className: 'blk-view-body', forKey: 'viewBodyFor' },
@@ -263,6 +278,7 @@ const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | '
   code: { className: 'blk-code-host', forKey: 'codeBodyFor' },
   asset: { className: 'blk-asset-body', forKey: 'assetBodyFor' },
   math: { className: 'blk-math-body', forKey: 'mathBodyFor' },
+  video: { className: 'blk-video-body', forKey: 'videoBodyFor' },
 }
 
 /** 造一个身体宿主：类名与归属键查 `BODY_HOST`，岛标记对五种身体一样 */
@@ -285,6 +301,7 @@ const BODY_MOUNT = {
   code: 'codeBody',
   asset: 'assetBody',
   math: 'mathBody',
+  video: 'videoBody',
 } as const satisfies Record<BodyKind, string>
 
 /**
@@ -306,6 +323,7 @@ export const BODY_HIDDEN_LIFECYCLE = {
   code: 'unmount',
   asset: 'unmount',
   math: 'unmount',
+  video: 'unmount',
 } as const satisfies Record<BodyKind, 'keep' | 'unmount'>
 
 /** 全部身体宿主的 `:scope >` 选择器，从 `BODY_HOST` 派生——按 class 找身体格的地方用它，别再手抄一份壳清单 */
@@ -342,7 +360,8 @@ export function visibleRowHeight(
   /** 单主体屏根行（大标题 + 冗余正文行隐藏；与渲染层同一份判据） */
   subjectRoot = false,
 ): number {
-  const aliasHead = aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
+  const inlineName = inlineAlias(b, subjectRoot)
+  const aliasHead = !inlineName && aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
   const subjectTitle = subjectRoot && aliasHead === 1
   const subjectDescHidden = subjectTitle && rootDescriptionHidden(b)
   const extra = viewBody ? VIEW_BODY_H + VIEW_BODY_GAP + VIEW_BODY_INSET : 0
@@ -366,6 +385,7 @@ export function visibleRowHeight(
     mathExtra +
     coverHeight +
     (aliasHead + extraHeads) * ALIAS_HEAD_H +
+    (inlineName && !rootDescriptionHidden(b) ? LINE_H : 0) +
     (subjectTitle ? SUBJECT_TITLE_HEAD_H - ALIAS_HEAD_H : 0) +
     (subjectTitle && manageRows > 0 ? SUBJECT_TITLE_GAP_H : 0) -
     (subjectDescHidden ? LINE_H : 0) +
@@ -710,6 +730,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-cite',
   'blk-props-line',
   'blk-props-manage',
+  'blk-doc-info',
   'blk-acts',
   'mirror-hug-ring',
   'mirror-sync-badge',
@@ -960,6 +981,9 @@ export function quoteCtxOf(ancestors: readonly string[], find?: FindBlock): Quot
   return null
 }
 
+/** 图比这窄时，图注按 `blocks.css` 里的最小宽排，不再和图同宽 */
+const FIGURE_MIN = 240
+
 /**
  * **这一行块标的呈现元数据**（标题级别／列表序号／图例文字／空行是否静默）。
  *
@@ -1088,6 +1112,8 @@ export function makeBlockEl(
      * 换行时整块重画；点击进源浮层的动作由装配层在回调里接。
      */
     mathBody?: (b: Block, into: HTMLElement) => void
+    /** **视频块的身体**：封面与空位；播放器住在独立一层，不随行换 */
+    videoBody?: (b: Block, into: HTMLElement) => void
     /**
      * **代码块语言徽章的落点**（点它换语言）。
      *
@@ -1156,6 +1182,8 @@ export function makeBlockEl(
      * 只有主编辑面给：侧槽／镜像／查询结果不是「这一块的家」，不画。
      */
     docBadge?: boolean
+    /** 文档模式根标题下显示创建 / 最近修改时间（取根块 created / modified，只读） */
+    showDocInfo?: boolean
     /**
      * **块下属性行**：有值、且没画在块标后的属性（派生见 `belowFieldsFor`）。
      *
@@ -1472,11 +1500,13 @@ export function makeBlockEl(
    */
   const aliasNames = aliasesOf(b)
   // 自动镜像页根行不画重复页头与常驻工具按钮；页名由行内 `.mirror-title` 承担并安全写回主别名
+  const inlineName = !mirrorPageRootRow && inlineAlias(b, subjectRootRow)
   const aliasShown = !mirrorPageRootRow && aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text'
   let aliasHead: HTMLElement | null = null
   let aliasActs: HTMLElement | null = null
   if (aliasShown) {
-    el.dataset.alias = '1'
+    if (inlineName) el.dataset.inlineAlias = inlineDescription(b)
+    else el.dataset.alias = '1'
     const head = document.createElement('div')
     head.className = 'blk-alias'
     head.contentEditable = 'false'
@@ -1484,7 +1514,7 @@ export function makeBlockEl(
 
     const name = document.createElement('span')
     name.className = 'blk-alias-name ui-ellipsis'
-    name.dataset.aliasAction = 'config'
+    name.dataset.aliasAction = inlineName ? 'rename' : 'config'
     // 显示叶子（`A/B` ⇒ `B`）；全名放进 title，路径语义不挤占行宽
     name.textContent = displayNameOf(b)
     name.dataset.tip = t('ui.alias.fullName', { name: primaryAliasOf(b) })
@@ -1506,8 +1536,8 @@ export function makeBlockEl(
     const config = makeBtn('config', t('ui.blockConfig.title'), 'sliders-horizontal')
     const props = makeBtn('props', t('ui.block.properties'), 'panel-right')
     /**
-     * 单主体屏根行：按钮收进 `.blk-alias-acts`（稍后挂进标题行的标签槽，悬停/聚焦显形）；
-     * 普通行保持原结构（两个按钮直接跟在名字后）。
+     * 单主体屏根行：按钮收进 `.blk-alias-acts`，紧贴标题名之后（悬停/聚焦显形）；
+     * 顺序与普通行一致（名字 → 动作），不再被推到标题行最右端。
      */
     if (subjectRootRow) {
       const acts = document.createElement('span')
@@ -1518,7 +1548,7 @@ export function makeBlockEl(
     } else {
       head.append(config, props)
     }
-    el.appendChild(head)
+    if (!inlineName) el.appendChild(head)
     aliasHead = head
   }
   if (subjectRootRow && aliasShown && rootDescriptionHidden(b)) el.dataset.rootDescHidden = '1'
@@ -1807,6 +1837,7 @@ export function makeBlockEl(
    */
   const flow = document.createElement('div')
   flow.className = ROW_FLOW_CLASS
+  if (inlineName && aliasHead) flow.appendChild(aliasHead)
   flow.appendChild(tx)
   /**
    * **正文染色**：色已在调用方按唯一判据解析好（`makeDyeResolver`，含祖先与传递型
@@ -1932,6 +1963,16 @@ export function makeBlockEl(
      *    一张长截图不该为一行说明留一棵已解码的图。
      */
     el.dataset.asset = '1'
+    // 图片的说明是图注：画在图的正下方、跟着图的宽度与对齐（收起态没有图，说明就是这一行的脸）
+    if (assetNameKind === 'image' && !bodyHidden) {
+      el.dataset.figure = assetAlignOf(b)
+      el.style.setProperty('--asset-w', String(assetWidthOf(b)))
+      const natural = assetViewOf(assetOf(b)).w
+      if (natural !== undefined) {
+        el.style.setProperty('--figure-max', `${natural}px`)
+        el.toggleAttribute('data-figure-small', natural < FIGURE_MIN)
+      }
+    }
     if (isEmptyContent(b.content)) {
       const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph
@@ -1958,6 +1999,18 @@ export function makeBlockEl(
     if (bodyHidden) body.dataset.folded = '1'
     embedBodyEl = body
     const mount = opts[BODY_MOUNT.math]
+    embedMount = bodyHidden || !mount ? null : () => mount(b, body)
+  } else if (isVideoBlock(b)) {
+    el.dataset.videoBlock = '1'
+    if (isEmptyContent(b.content)) {
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
+      if (ph !== null) tx.dataset.ph = ph
+    }
+    fill(tx)
+    const body = makeBodyHost('video', b.id)
+    if (bodyHidden) body.dataset.folded = '1'
+    embedBodyEl = body
+    const mount = opts[BODY_MOUNT.video]
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
   } else if (blockTypeOf(b) === DIVIDER_TYPE) {
     /**
@@ -2146,26 +2199,27 @@ export function makeBlockEl(
   const hostTags = embedLive ? null : tags
   const hostMeta = embedLive ? null : meta
   /**
-   * **单主体屏根行有别名**：标签槽与行尾徽章挂进标题行；标题名 → 标签 → 悬停动作 →
-   * 徽章，标签紧跟标题、徽章仍在最右端。
+   * **单主体屏根行有别名**：挂载顺序＝标题名 → 悬停动作 → 标签槽 → 行尾徽章；
+   * 动作紧跟标题名，标签槽 `flex: 1` 吃掉剩余宽度把徽章顶到最右端。
    */
   const titleHead = subjectRootRow ? aliasHead : null
   const nestedTitleChrome = titleHead !== null
   if (titleHead) {
-    if (hostTags) titleHead.appendChild(hostTags)
     if (aliasActs) titleHead.appendChild(aliasActs)
+    if (hostTags) titleHead.appendChild(hostTags)
     if (hostMeta) titleHead.appendChild(hostMeta)
   }
   const quoteHeadRow = el.dataset.quoteHead === '1'
   const dividerRow = blockTypeOf(b) === DIVIDER_TYPE
-  const tagsInFlow = Boolean(hostTags) && !embedBodyEl && !quoteHeadRow && !dividerRow && !nestedTitleChrome
+  const tagsInFlow = Boolean(hostTags) && (inlineName || (!embedBodyEl && !quoteHeadRow && !dividerRow && !nestedTitleChrome))
   if (tagsInFlow && hostTags) {
     // `<br>` 会让同级的标签槽掉到下一行：空前块换零宽光标锚，标签仍在同一行尾
     const only = tx.childNodes.length === 1 ? tx.firstChild : null
     if (only && only.nodeType === Node.ELEMENT_NODE && (only as Element).tagName === 'BR') {
       tx.replaceChild(makeCaretAnchor(), only)
     }
-    flow.appendChild(hostTags)
+    if (inlineName) flow.insertBefore(hostTags, tx)
+    else flow.appendChild(hostTags)
   }
 
   if (embedBodyEl) {
@@ -2306,6 +2360,24 @@ export function makeBlockEl(
   if (nameHidden) {
     const rowChrome = Boolean(tags || codeLangChip || docBadgeEl || citeChip || kindBadge)
     el.dataset.rowChrome = rowChrome ? 'flow' : 'none'
+  }
+  if (docRoot && opts.showDocInfo === true) {
+    const fmt = (ts: number): string => {
+      const d = new Date(ts)
+      const p = (n: number): string => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+    }
+    const parts: string[] = []
+    if (typeof b.created === 'number' && b.created > 0) parts.push(t('ui.settings.docInfoCreated', { time: fmt(b.created) }))
+    if (typeof b.modified === 'number' && b.modified > 0) parts.push(t('ui.settings.docInfoModified', { time: fmt(b.modified) }))
+    if (parts.length > 0) {
+      const info = document.createElement('div')
+      info.className = 'blk-doc-info'
+      info.contentEditable = 'false'
+      info.setAttribute(EDIT_ISLAND_ATTR, '1')
+      info.textContent = parts.join(' · ')
+      el.appendChild(info)
+    }
   }
   return el
 }

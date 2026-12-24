@@ -17,7 +17,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 import { openSession } from '../src/kernel/library/session.ts'
@@ -197,7 +197,7 @@ test('listBackups：按时间**倒序**（最近的在最前），且只认 .db'
 
   const list = listBackups(dir)
   assert.deepEqual(
-    list.map((b) => b.file.split('/').pop()),
+    list.map((b) => basename(b.file)),
     ['3000-c.db', '2000-b.db', '1000-a.db'],
     `应按 epoch 倒序：${JSON.stringify(list.map((b) => b.file))}`,
   )

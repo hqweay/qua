@@ -9,9 +9,18 @@ import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import {
   isMirrorCollapseShortcut,
-  isMirrorDeleteBlockShortcut,
+  isMirrorHostRowShortcut,
   isMirrorGlobalShortcut,
 } from './mirror-boundary-keys.ts'
+import {
+  createMirrorEdgeDom,
+  ensureMirrorEdgeAttached,
+  mirrorEdgeRowFlow,
+  mirrorEdgeTargetRow,
+  observeMirrorEdgeSlot,
+  placeCaretAtEdgeEnd,
+  stopMirrorEdgePassiveEvents,
+} from './mirror-edge-core.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -31,6 +40,8 @@ export interface MirrorHeadDeps {
   /** 内层镜像编辑器（读取当前键位解析上下文） */
   getEditor?: () => BlockEditor | null
   onHeadFocusChange?: (focused: boolean) => void
+  /** 首格按 Enter：在宿主行上方插入同级空块（不改源块、不拆镜像） */
+  onEnterBefore?: () => boolean
   /** 首格行首按退格：遵从普通行首语义（有上一块则合并，根/首块吞掉） */
   onBackspaceStart?: () => boolean
   /** 进入首格前先关掉开着的一次性菜单（与尾格同一条） */
@@ -46,63 +57,34 @@ export interface MirrorHeadHandle {
 }
 
 export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
-  const head = document.createElement('span')
-  head.className = 'mirror-head'
-  head.dataset.mirrorHead = '1'
-  head.contentEditable = 'true'
-  head.spellcheck = false
-
-  // 同样隔一层 contenteditable="false" 断链，避免 Chromium 把焦点归给外层 .embed-mirror
-  const headSlot = document.createElement('span')
-  headSlot.className = 'mirror-head-slot'
-  headSlot.contentEditable = 'false'
-  headSlot.setAttribute('data-edit-island', '1')
-  headSlot.appendChild(head)
+  const { input: head, slot: headSlot } = createMirrorEdgeDom({
+    className: 'mirror-head',
+    slotClassName: 'mirror-head-slot',
+    dataAttr: 'mirrorHead',
+  })
 
   let composing = false
   let headWanted = false
   let committed = false
 
-  const targetRow = (): HTMLElement | null => {
-    const row = deps.islandRoot.querySelector<HTMLElement>('.blk[data-depth="0"]')
-    return row?.dataset.blockId === deps.targetId ? row : null
-  }
-  const rowFlow = (row: HTMLElement): HTMLElement | null =>
-    row.querySelector<HTMLElement>(':scope > .blk-flow')
+  const targetRow = (): HTMLElement | null => mirrorEdgeTargetRow(deps.islandRoot, deps.targetId)
+  const rowFlow = mirrorEdgeRowFlow
+  const putCaretAtEnd = (): void => placeCaretAtEdgeEnd(head)
 
-  const putCaretAtEnd = (): void => {
-    if (document.activeElement !== head) return
-    const sel = document.getSelection()
-    if (!sel) return
-    const range = document.createRange()
-    range.selectNodeContents(head)
-    range.collapse(false)
-    sel.removeAllRanges()
-    sel.addRange(range)
-  }
-
-  const ensureAttached = (): boolean => {
-    const row = targetRow()
-    const flow = row ? rowFlow(row) : null
-    if (!flow) return false
-    if (deps.isActive && !deps.isActive()) {
-      if (headSlot.parentElement) headSlot.remove()
-      if (headWanted || document.activeElement === head) {
-        headWanted = false
-        deps.onHeadFocusChange?.(false)
-      }
-      return false
-    }
-    if (headSlot.parentElement !== flow || flow.firstElementChild !== headSlot) {
-      const hadFocus = headWanted || document.activeElement === head
-      flow.insertBefore(headSlot, flow.firstChild)
-      if (hadFocus) {
-        head.focus({ preventScroll: true })
-        putCaretAtEnd()
-      }
-    }
-    return true
-  }
+  const ensureAttached = (): boolean =>
+    ensureMirrorEdgeAttached({
+      islandRoot: deps.islandRoot,
+      targetId: deps.targetId,
+      input: head,
+      slot: headSlot,
+      position: 'first',
+      ...(deps.isActive ? { isActive: deps.isActive } : {}),
+      isWanted: () => headWanted,
+      setWanted: (v) => {
+        headWanted = v
+      },
+      onFocusLost: () => deps.onHeadFocusChange?.(false),
+    })
 
   const focusHead = (): boolean => {
     if (!ensureAttached()) return false
@@ -122,19 +104,16 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     if (!deps.prependHead(deps.hostId, text)) committed = false
   }
 
-  const stop = (e: Event): void => {
-    e.stopPropagation()
-  }
-  for (const type of ['focus', 'focusin', 'focusout', 'mouseup', 'click', 'dblclick', 'keyup', 'copy', 'cut'] as const) {
-    head.addEventListener(type, stop)
-  }
+  stopMirrorEdgePassiveEvents(head)
 
   head.addEventListener('focus', () => {
     headWanted = true
+    targetRow()?.setAttribute('data-mirror-edge', 'head')
     deps.onHeadFocusChange?.(true)
     putCaretAtEnd()
   })
   head.addEventListener('blur', () => {
+    targetRow()?.removeAttribute('data-mirror-edge')
     if (head.isConnected && document.activeElement !== head) {
       headWanted = false
       deps.onHeadFocusChange?.(false)
@@ -151,9 +130,9 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       !e.isComposing &&
       !composing &&
       !deps.keysBlocked?.() &&
-      isMirrorDeleteBlockShortcut(e, deps.getEditor?.()?.ctxKeys(), IS_MAC)
+      isMirrorHostRowShortcut(e, deps.getEditor?.()?.ctxKeys(), IS_MAC)
     ) {
-      // 删除块命令（含自定义键）走全局派发：首格不拦这一键
+      // 作用在宿主行上的命令（含自定义键）走全局派发：首格不拦这一键
       return
     }
     if (e.isComposing || composing) {
@@ -194,7 +173,27 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) deps.onBackspaceStart?.()
       return
     }
-    if (e.key === 'ArrowLeft' || e.key === 'Delete' || e.key === 'Enter') {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        headWanted = false
+        targetRow()?.removeAttribute('data-mirror-edge')
+        deps.onEnterBefore?.()
+      }
+      return
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !deps.keysBlocked?.()) {
+        headWanted = false
+        targetRow()?.removeAttribute('data-mirror-edge')
+        deps.onMoveVertical(-1)
+      }
+      return
+    }
+    if (e.key === 'Delete') {
       e.preventDefault()
       e.stopPropagation()
       return
@@ -300,14 +299,14 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
   deps.islandRoot.addEventListener('mousedown', onDown, true)
   deps.islandRoot.addEventListener('click', onClick, true)
 
-  const mo =
-    typeof MutationObserver !== 'undefined'
-      ? new MutationObserver((records) => {
-          if (records.every((r) => headSlot.contains(r.target))) return
-          ensureAttached()
-        })
-      : null
-  mo?.observe(deps.islandRoot, { childList: true, subtree: true })
+  const mo = observeMirrorEdgeSlot({
+    islandRoot: deps.islandRoot,
+    targetId: deps.targetId,
+    slot: headSlot,
+    position: 'first',
+    ...(deps.isActive ? { isActive: deps.isActive } : {}),
+    ensureAttached,
+  })
   ensureAttached()
 
   return {

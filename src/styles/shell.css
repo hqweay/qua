@@ -54,6 +54,30 @@ label :is(input, select, textarea) {
   scrollbar-width: thin;
   scrollbar-color: var(--ui-border) transparent;
 }
+/*
+ * Windows／Linux 的经典细条两端带箭头钮，和整套界面不是一个年代的东西。
+ * 标准属性管不到箭头，只能换成 WebKit 伪元素——它与 `scrollbar-width/color` 互斥，
+ * 所以先把标准属性还原。macOS 是系统的浮动条，一碰伪元素就退化成占位的粗条，不动它。
+ */
+:where(body[data-platform]:not([data-platform='darwin'])) :where(*) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+body[data-platform]:not([data-platform='darwin']) ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+body[data-platform]:not([data-platform='darwin']) :is(::-webkit-scrollbar-track, ::-webkit-scrollbar-corner) {
+  background: transparent;
+}
+body[data-platform]:not([data-platform='darwin']) ::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border) content-box;
+}
+body[data-platform]:not([data-platform='darwin']) ::-webkit-scrollbar-thumb:hover {
+  background: var(--ui-text-tertiary) content-box;
+}
 button {
   font: inherit;
   color: inherit;
@@ -133,6 +157,9 @@ input {
   --dock-left-w: var(--ui-dock-w-left);
   --dock-right-w: var(--ui-dock-w-right);
   --dock-center-min: var(--ui-center-min);
+  /* 侧槽窄条占的宽（没有窄条时为 0）：网格整体让出两侧，槽列自己的宽不变 */
+  --dock-rail-w: 0px;
+  padding-inline: var(--dock-rail-w);
   /* 窄缩放（页面 zoom 变小）时侧槽物理宽可能放不下固定尺寸的顶栏抬头；
      槽列与顶栏列共用同一份“不小于抬头物理需要”的宽，二者边界才不漂 */
   --dock-left-fit-min: var(--dock-left-min);
@@ -192,7 +219,7 @@ body {
   /* 顶栏永远贴满窗口：路由/助手让宽工作区时，右端固定工具组与窗控安全区照样稳 */
   min-inline-size: calc(100vw * var(--qua-page-zoom, 1));
   grid-template-columns:
-    minmax(var(--topbar-left-min), calc(var(--dock-left-w) * var(--qua-page-zoom, 1)))
+    minmax(var(--topbar-left-min), calc((var(--dock-left-w) + var(--dock-rail-w)) * var(--qua-page-zoom, 1)))
     minmax(0, 1fr)
     var(--topbar-right-min);
   height: var(--ui-topbar-h);
@@ -220,6 +247,10 @@ body[data-dock-left='closed'] #topbar {
   height: 100%;
   padding-inline: var(--ui-gap-4);
   background: transparent;
+}
+/* 设置页激活：顶栏页签条由 surface 渐隐到 sunken，底缘接上紧邻的设置导航，消除 42px 硬切；其他面保持透明 */
+body:has(#center-surface[data-face='settings']) .topbar-main {
+  background: linear-gradient(to bottom, var(--ui-surface) 0%, var(--ui-surface-sunken) 100%);
 }
 /* 第一行中部页签区：占满剩余宽度、内容左对齐；溢出仍由 .center-tabs 渐隐与全部页签集合处理 */
 .topbar-tabs {
@@ -275,6 +306,7 @@ body[data-topbar-drop-active='1'] .topbar-left-tools {
   min-width: 0;
   pointer-events: none;
 }
+.split-head .pin-gap,
 .center-head .pin-gap {
   flex: 0 0 0;
 }
@@ -314,6 +346,8 @@ body[data-topbar-drop-active='1'] .topbar-left-tools {
 }
 #dock-left-head {
   min-width: 0;
+  /* 与左槽内侧那条发丝线接成一条，从窗口顶边一直到底 */
+  box-shadow: inset calc(-1 * var(--ui-sep)) 0 0 var(--ui-border-subtle);
   padding-inline: var(--topbar-left-pad) var(--ui-gap-4);
 }
 /* 最右格只让出系统窗控安全区：不画底（让底下的槽纸透出）、不放按钮 */
@@ -324,6 +358,7 @@ body[data-topbar-drop-active='1'] .topbar-left-tools {
 /* 左槽收起后左格只剩固定开关那一截：底色撤掉，红绿灯/窗口控件不压在灰块上 */
 body[data-dock-left='closed'] #dock-left-head {
   background: transparent;
+  box-shadow: none;
 }
 /* 左槽与顶栏左区同宽：缩小页面时槽列也不能窄于固定尺寸的左区抬头（开关＋工具容器） */
 body:not([data-dock-left='closed']) #app {
@@ -387,14 +422,9 @@ body[data-menu-open='1'] #topbar {
   app-region: no-drag;
 }
 /*
- * 图标三档（--ui-icon-sm|md|lg）是唯一尺寸源：`#topbar` 不整面覆盖 `.ico` 档位，
- * 否则同一层级（按钮 / 页签前 / 菜单行）的图标在工具栏是 20px、在侧栏与菜单是 16px。
- * 第二行编辑器抬头 `#center-head` 保持抬头档 20px（与 lg 同值）：它不在这次统一里。
+ * 图标三档（--ui-icon-sm|md|lg）是唯一尺寸源：两行顶栏都不整面覆盖 `.ico` 档位，
+ * 工具按钮、页签前、侧栏、菜单行同一层级全是 16px；命中区另走 --ui-topbar-btn，不随图标缩。
  */
-#center-head .ico {
-  inline-size: var(--ui-icon-lg);
-  block-size: var(--ui-icon-lg);
-}
 /* 顶栏左区的固定槽开关：展开态略深一档（与第一行右槽开关同一条） */
 #topbar .dock-toggle[aria-expanded='true'] {
   color: var(--ui-text-secondary);
@@ -563,12 +593,38 @@ body[data-dock-right='closed'] #app {
   --dock-right-min: 0px;
   --dock-right-w: 0px;
 }
-/* 压缩区间：两侧已在下限，中心槽不再保底；侧槽也锁在下限（不回弹到默认宽） */
+/* 窄窗沿用槽开关，普通侧槽叠在中心列上，助手保留独占布局。 */
 @media (max-width: 839px) {
   #app {
     --dock-center-min: 0px;
     --dock-left-w: var(--ui-dock-min);
     --dock-right-w: var(--ui-dock-min);
+  }
+  body:not([data-assistant='dock'], [data-assistant='tab']) {
+    #app {
+      grid-template-columns: 0 minmax(0, 1fr) 0;
+    }
+    #app > .dock {
+      grid-area: 1 / 2;
+    }
+    #app > .dock:not(#dock-center) {
+      z-index: var(--ui-z-sticky-head);
+      margin-block-start: calc(var(--ui-topbar-inset) + var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
+      padding-top: 0;
+      box-shadow: var(--ui-shadow-mid);
+      max-inline-size: 100%;
+    }
+    #dock-left {
+      justify-self: start;
+      inline-size: var(--ui-dock-w-left);
+    }
+    #dock-right {
+      justify-self: end;
+      inline-size: var(--ui-dock-w-right);
+    }
+    &:not([data-dock-left='closed'], [data-dock-right='closed']) #app > .dock:not(#dock-center) {
+      max-inline-size: 50%;
+    }
   }
 }
 body[data-dock-left='closed'] #dock-left,

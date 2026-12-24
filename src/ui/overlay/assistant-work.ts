@@ -1,6 +1,6 @@
-import { renderAssistantMarkdown, splitMarkdownStreamBlocks } from '../../core/ai/markdown.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { AiToolInfo, AiToolStatus } from '../../core/ai/stream.ts'
+import { toolCallDetail, toolLabelId } from '../../core/ai/tool-label.ts'
 import { outputSpeedRate, type AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { AiQuestionCard } from '../../core/ai/question.ts'
@@ -105,7 +105,7 @@ export function assistantWorkStatusLine(snapshot: AssistantWorkSnapshot, now = D
   if (snapshot.approvalTool) return t('ui.ai.work.waitingApproval', { tool: snapshot.approvalTool })
   if (snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
   const running = snapshot.tools.find(tool => tool.status === 'running' || tool.status === 'awaiting-approval')
-  if (running) return t('ui.ai.work.callingToolName', { name: running.name })
+  if (running) return t('ui.ai.work.callingToolName', { name: toolDisplayName(running.name) })
   const runningSubagent = subagentsOf(snapshot).find(item => item.status === 'running')
   if (runningSubagent) {
     return t('ui.ai.work.callingSubagent', { name: runningSubagent.name ?? runningSubagent.id })
@@ -123,6 +123,12 @@ export function toolStatusLabel(status: AiToolStatus): string {
     case 'failed': return t('ui.ai.work.status.failed')
     case 'denied': return t('ui.ai.work.status.denied')
   }
+}
+
+/** 认得的工具说人话，认不得的显示原名（原名始终在悬停说明里） */
+export function toolDisplayName(name: string): string {
+  const id = toolLabelId(name)
+  return id ? t(id) : name
 }
 
 /** 工具行主图标按工具类别选（状态另由颜色/文字表达），命令行固定 terminal。 */
@@ -313,76 +319,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = ''):
   return node
 }
 
-export function renderAssistantMarkdownElement(text: string, cls = 'batch-answer-text batch-markdown'): HTMLElement {
-  const box = el('div', '', cls)
-  box.innerHTML = renderAssistantMarkdown(text)
-  return box
-}
-
-export function renderMarkdownInto(box: HTMLElement, text: string): void {
-  const html = renderAssistantMarkdown(text)
-  if (box.innerHTML !== html) box.innerHTML = html
-}
-
-export interface MarkdownStreamRenderer {
-  update(text: string): void
-  reset(): void
-}
-
-/**
- * T3 式流式 Markdown 容器：已闭合块只追加一次 DOM，未闭合 tail 每次只重渲染自己；
- * 不回写整段 innerHTML，避免每个 token 反复解析已完成段落与重建已完成节点。
- */
-export function createMarkdownStreamRenderer(box: HTMLElement): MarkdownStreamRenderer {
-  let finished: string[] = []
-  let tailNodes: Node[] = []
-  let lastTail: string | null = null
-  const clearTail = (): void => {
-    for (const node of tailNodes) node.parentNode?.removeChild(node)
-    tailNodes = []
-    lastTail = null
-  }
-  const reset = (): void => {
-    while (box.firstChild) box.removeChild(box.firstChild)
-    finished = []
-    tailNodes = []
-    lastTail = null
-  }
-  const nodesFor = (text: string): Node[] => {
-    const template = document.createElement('template')
-    template.innerHTML = renderAssistantMarkdown(text)
-    return Array.from(template.content.childNodes)
-  }
-  return {
-    reset,
-    update(text: string): void {
-      const next = splitMarkdownStreamBlocks(text)
-      let continues = next.finished.length >= finished.length
-      if (continues) {
-        for (let index = 0; index < finished.length; index += 1) {
-          if (finished[index] !== next.finished[index]) {
-            continues = false
-            break
-          }
-        }
-      }
-      if (!continues) reset()
-      const tailStart = tailNodes[0] ?? null
-      for (let index = finished.length; index < next.finished.length; index += 1) {
-        for (const node of nodesFor(next.finished[index]!)) box.insertBefore(node, tailStart)
-      }
-      finished = next.finished
-      if (next.tail === lastTail) return
-      clearTail()
-      if (next.tail !== '') {
-        tailNodes = nodesFor(next.tail)
-        for (const node of tailNodes) box.append(node)
-      }
-      lastTail = next.tail
-    },
-  }
-}
-
 export interface AssistantWorkViewOptions {
   now?: number
   open?: boolean
@@ -402,6 +338,7 @@ interface ToolRow {
   el: HTMLDetailsElement
   ico: HTMLElement
   name: HTMLElement
+  detail: HTMLElement
   status: HTMLElement
   ms: HTMLElement
   fail: HTMLElement
@@ -428,7 +365,9 @@ function createToolRow(): ToolRow {
   const ico = el('span', '', 'batch-tool-ico')
   const title = el('span', '', 'batch-tool-title')
   const name = el('span', '', 'batch-tool-name ui-ellipsis')
-  title.append(name)
+  const detail = el('span', '', 'batch-tool-detail ui-ellipsis')
+  detail.hidden = true
+  title.append(name, detail)
   const meta = el('span', '', 'batch-tool-meta')
   const status = el('span', '', 'batch-tool-status')
   const ms = el('span', '', 'batch-tool-ms')
@@ -451,7 +390,7 @@ function createToolRow(): ToolRow {
   body.append(argsRow, outputRow, empty)
   details.append(summary, body)
   return {
-    el: details, ico, name, status, ms, fail, chev, argsRow, argsValue, outputRow, outputValue, empty,
+    el: details, ico, name, detail, status, ms, fail, chev, argsRow, argsValue, outputRow, outputValue, empty,
     iconName: '', nameText: '', msText: '', argsText: '', outputText: '',
   }
 }
@@ -461,11 +400,11 @@ function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
   row.el.dataset.status = tool.status
   const iconName = toolIconName(tool.name)
   if (row.iconName !== iconName) {
-    renderIcon(row.ico, `lucide:${iconName}`, iconName, 'md')
+    renderIcon(row.ico, `lucide:${iconName}`, iconName, 'sm')
     row.iconName = iconName
   }
   if (row.nameText !== tool.name) {
-    row.name.textContent = tool.name
+    row.name.textContent = toolDisplayName(tool.name)
     row.name.title = tool.name
     row.name.dataset.tip = tool.name
     row.nameText = tool.name
@@ -473,8 +412,10 @@ function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
   const label = toolStatusLabel(tool.status)
   if (row.status.textContent !== label) row.status.textContent = label
   row.status.dataset.status = tool.status
+  // 顺利完成是常态：每行都写一遍「成功」只会淹没真正出错的那一行
+  row.status.hidden = tool.status === 'success'
   row.fail.hidden = tool.status !== 'failed' && tool.status !== 'denied'
-  const msText = typeof tool.ms === 'number' && tool.ms >= 0 ? formatWorkDuration(tool.ms) : ''
+  const msText = typeof tool.ms === 'number' && tool.ms >= 1000 ? formatWorkDuration(tool.ms) : ''
   if (row.msText !== msText) {
     row.ms.textContent = msText
     row.ms.hidden = msText === ''
@@ -484,6 +425,9 @@ function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
   row.argsRow.hidden = args === ''
   if (row.argsText !== tool.args) {
     row.argsValue.textContent = tool.args
+    const detail = toolCallDetail(tool.args)
+    row.detail.textContent = detail
+    row.detail.hidden = detail === ''
     row.argsText = tool.args
   }
   const output = tool.output.trim()
@@ -554,7 +498,7 @@ export function createAssistantWorkView(
     const iconName = workHeaderIcon(next)
     if (headerIconName === iconName) return
     headerIconName = iconName
-    renderIcon(ico, `lucide:${iconName}`, iconName, 'md')
+    renderIcon(ico, `lucide:${iconName}`, iconName, 'sm')
   }
 
   const syncOpen = (): void => {

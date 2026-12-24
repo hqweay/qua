@@ -70,6 +70,11 @@ export interface Chrome {
   centerTabAddEl: HTMLButtonElement
   /** 「全部页签」集合入口：多于一屏才露出，点开由装配层用 Layers 列出 */
   centerTabListEl: HTMLButtonElement
+  /** 垂直页签栏（横排时隐藏） */
+  tabRailEl: HTMLElement
+  /** 分屏舞台与常驻的主面板 */
+  centerStageEl: HTMLElement
+  centerMainEl: HTMLElement
   /**
    * **这一屏的筛选漏斗**（中心列抬头右端，跟着页签走）。
    *
@@ -114,31 +119,17 @@ export interface ChromeHandlers {
   onCrumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
 }
 
-export function createChrome(handlers: ChromeHandlers = {}): Chrome {
-  // —— 自持的 DOM（装配层不再看得到它们）——
-  /** 光标路径面包屑（第二行编辑器抬头左侧）：**只有这一条**，不再兼任「页名／标题」 */
-  const trailEl = must('crumbs-trail')
-  const scrollEl = must('scroll')
-  const editorEl = must('editor')
-  const topbarEl = must('topbar')
-  const emptyHintEl = must('empty-hint')
-  const noticeEl = must('boot-notice')
-  const centerHeadEl = must('center-head')
-  const pinBarEl = must('topbar-pins')
-  const leftToolsEl = must('topbar-left-tools')
-  const rightPinsEl = must('topbar-right-pins')
-  const centerTabsEl = must('center-tabs')
-  const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
-  const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
-  const centerFilterEl = must<HTMLButtonElement>('center-filter')
-  const centerSurfaceEl = must('center-surface')
-  const dockRightStackEl = must('dock-right-stack')
+export interface CrumbBar {
+  render: (ancestors: readonly Block[], find?: FindBlock, current?: Block | null) => void
+  /** 可用宽度变了：重算渐隐与让位 */
+  relayout: () => void
+}
 
-  function showNotice(text: string | null): void {
-    noticeEl.textContent = text ?? ''
-    noticeEl.hidden = text === null || text === ''
-  }
-
+/**
+ * 抬头里的一条光标路径：主屏第二行与分屏副面板的抬头同一份。
+ * 主屏太窄时整条让位给同一行的命令条；副面板路径优先，只裁不藏（命令条先收，见 split.css）。
+ */
+export function createCrumbBar(trailEl: HTMLElement, handlers: ChromeHandlers = {}): CrumbBar {
   /**
    * 右侧入口条与路径抢宽时的最小可读宽度（DIP）：挤到更窄就整条让位（按钮优先）。
    * 抬头带反向 zoom；offsetWidth 是本地（未缩放）坐标＝物理 DIP，不受页面缩放影响。
@@ -206,12 +197,53 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
     const box = trailEl.getBoundingClientRect()
     const first = trailEl.firstElementChild
     const clipped = Boolean(first && box.width > 0 && first.getBoundingClientRect().left < box.left - 0.5)
-    const collapsed = clipped && trailEl.offsetWidth < CRUMB_MIN_VISIBLE_WIDTH
+    const yields = Boolean(trailEl.parentElement?.querySelector(':scope > #topbar-pins')) && trailEl.id === 'crumbs-trail'
+    const collapsed = yields && clipped && trailEl.offsetWidth < CRUMB_MIN_VISIBLE_WIDTH
     if (collapsed) trailEl.dataset.collapsed = '1'
     else delete trailEl.dataset.collapsed
     if (clipped && !collapsed) trailEl.dataset.fade = 'start'
     else delete trailEl.dataset.fade
   }
+
+  /** 窄到阈值以下整条让位（`display:none` 把宽度还给入口条）；空间回来时重试一次。 */
+  function syncTrailLayout(): void {
+    if (trailEl.hidden) return
+    if (trailEl.dataset.collapsed === '1') delete trailEl.dataset.collapsed
+    syncTrailOverflow()
+  }
+
+  return { render: renderCrumbs, relayout: syncTrailLayout }
+}
+
+export function createChrome(handlers: ChromeHandlers = {}): Chrome {
+  // —— 自持的 DOM（装配层不再看得到它们）——
+  /** 光标路径面包屑（第二行编辑器抬头左侧）：**只有这一条**，不再兼任「页名／标题」 */
+  const trailEl = must('crumbs-trail')
+  const scrollEl = must('scroll')
+  const editorEl = must('editor')
+  const topbarEl = must('topbar')
+  const emptyHintEl = must('empty-hint')
+  const noticeEl = must('boot-notice')
+  const centerHeadEl = must('center-head')
+  const pinBarEl = must('topbar-pins')
+  const leftToolsEl = must('topbar-left-tools')
+  const rightPinsEl = must('topbar-right-pins')
+  const centerTabsEl = must('center-tabs')
+  const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
+  const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
+  const tabRailEl = must('tab-rail')
+  const centerStageEl = must('center-stage')
+  const centerMainEl = must('center-main')
+  const centerFilterEl = must<HTMLButtonElement>('center-filter')
+  const centerSurfaceEl = must('center-surface')
+  const dockRightStackEl = must('dock-right-stack')
+
+  function showNotice(text: string | null): void {
+    noticeEl.textContent = text ?? ''
+    noticeEl.hidden = text === null || text === ''
+  }
+
+  const { render: renderCrumbs, relayout: syncTrailLayout } = createCrumbBar(trailEl, handlers)
 
   function renderEmptyHint(roots: Block[]): void {
     const first = roots[0]
@@ -230,13 +262,6 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
    */
   function renderDebugState(): void {
     // 无 chrome 可画（顶栏不放调试开关）；皮肤与主题只影响 CSS 变量与调试菜单的勾选
-  }
-
-  /** 窄到阈值以下整条让位（`display:none` 把宽度还给入口条）；空间回来时重试一次。 */
-  function syncTrailLayout(): void {
-    if (trailEl.hidden) return
-    if (trailEl.dataset.collapsed === '1') delete trailEl.dataset.collapsed
-    syncTrailOverflow()
   }
 
   if (typeof ResizeObserver !== 'undefined') {
@@ -272,6 +297,9 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
     centerTabsEl,
     centerTabAddEl,
     centerTabListEl,
+    tabRailEl,
+    centerStageEl,
+    centerMainEl,
     centerFilterEl,
     centerSurfaceEl,
     dockRightStackEl,

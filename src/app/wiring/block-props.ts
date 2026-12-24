@@ -34,6 +34,10 @@ import {
   CODE_TEXT_PROP,
   MATH_TYPE,
   MATH_TEXT_PROP,
+  VIDEO_PROP,
+  VIDEO_TYPE,
+  loneVideoLinkOf,
+  videoUrlOf,
   mathBodyOf,
   mathRunOf,
   codeTextOf,
@@ -692,6 +696,26 @@ function applyBlockTypeTx(tx: KbTx, b: Block, typeId: string, lang?: string): bo
       if (Object.keys(props).length === 0) delete x.props
       else x.props = props
       writeBlockContent(x, [...x.content, ...(source === '' ? [] : [mathRunOf(source, false)])])
+    })
+    return true
+  }
+  /** 整行就一条视频链接 ⇒ 变成视频块；反过来，地址回到行里当链接，标题当它的字 */
+  if (typeId === VIDEO_TYPE) {
+    const link = loneVideoLinkOf(b)
+    if (link === null) return false
+    tx.patch(b.id, (x) => {
+      setBlockType(x, VIDEO_TYPE)
+      writeBlockContent(x, link.text === link.url || link.text === '' ? [] : textRuns(link.text))
+      x.props = { ...(x.props ?? {}), [VIDEO_PROP]: link.url }
+    })
+    return true
+  }
+  if (blockTypeOf(b) === VIDEO_TYPE) {
+    const url = videoUrlOf(b)
+    tx.patch(b.id, (x) => {
+      const title = plainText(x.content).trim()
+      setBlockType(x, typeId)
+      if (url !== '') writeBlockContent(x, [{ id: uuidv7Hex(), t: 'link', v: title === '' ? url : title, url }])
     })
     return true
   }

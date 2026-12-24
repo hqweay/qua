@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "word-count",
+  "name": { "zh": "字数统计", "en": "Word count" },
+  "version": "1.0.0",
+  "description": { "zh": "在侧栏看当前页写了多少字，也能把统计插进笔记", "en": "See how much you have written on this page, or insert the count into your notes" },
+  "author": "Qua",
+  "icon": "lucide:letter-m",
+  "permissions": ["read", "write"],
+  "panels": [
+    { "id": "count", "title": { "zh": "字数统计", "en": "Word count" }, "icon": "lucide:letter-m", "file": "panel.html" }
+  ],
+  "settings": [
+    { "key": "goal", "type": "number", "title": { "zh": "每页目标字数", "en": "Goal per page" }, "hint": { "zh": "填 0 就不显示进度", "en": "0 hides the progress bar" }, "default": 1000 }
+  ]
+}

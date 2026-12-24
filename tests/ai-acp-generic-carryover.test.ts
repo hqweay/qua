@@ -82,11 +82,9 @@ process.stdin.on('data', (chunk) => {
         setTimeout(() => {
           send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: root, update: { sessionUpdate: 'tool_call_update', toolCallId: 'task-call-1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'late-task-' + label } }], rawOutput: { metadata: { sessionID: taskChild, status: 'completed' } } } } })
         }, 100)
-      } else if (promptCount === 1 && mode === 'normal') {
-        setTimeout(() => {
+      } else if (promptCount === 2 && mode === 'normal') {
           send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'root-' + other() + '-1', update: { sessionUpdate: 'subagent_update', sessionId: 'child-' + other() + '-1', state: { state: 'idle', stopReason: 'end_turn' }, text: 'spoof-late' } } })
           send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: childId(), update: { sessionUpdate: 'state_update', state: { state: 'idle', stopReason: 'end_turn' }, text: 'late-' + label } } })
-        }, 100)
       } else if (promptCount === 1 && mode === 'exit') {
         setTimeout(() => process.exit(0), 80)
       } else if (promptCount === 1 && mode === 'hold') {

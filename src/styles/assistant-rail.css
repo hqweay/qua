@@ -3,12 +3,15 @@
  * 激活态只表达「当前视图在槽或标签页可见」。右槽共享面板的宽度与开关都由右槽自己的槽列/手柄承担，
  * 这里不再改 #app 宽度。
  */
+.split-head [data-assistant-toggle][data-active='1'],
+.split-head [data-assistant-toggle][data-active='1']:hover,
 #center-head [data-assistant-toggle][data-active='1'],
 #center-head [data-assistant-toggle][data-active='1']:hover {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
 }
+.split-head [data-assistant-toggle]:focus-visible,
 #center-head [data-assistant-toggle]:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }

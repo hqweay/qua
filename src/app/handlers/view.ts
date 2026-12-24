@@ -4,10 +4,10 @@
  * 这里只表达意图——真正换 token、开浮层、画面板都由门面交装配层落地。
  */
 import { t } from '../../core/infra/msg.ts'
-import type { Handler } from '../../core/infra/ports.ts'
+import type { Anchor, Handler } from '../../core/infra/ports.ts'
 import { isSettingsSection } from '../../core/views/surface.ts'
 import { BLOCK_MENU_WIDTH } from '../../ui/overlay/layers.ts'
-import { curBlock, S } from './shared.ts'
+import { curBlock, S, idsOfThisCall } from './shared.ts'
 
 export const VIEW_HANDLERS: Record<string, Handler> = {
   /* ---- zoom ---- */
@@ -60,6 +60,20 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   'core.tab/close-all': (_a, app) => app.closeAllTabs(),
   'core.tab/close-left': (a, app) => app.closeLeftTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/close-right': (a, app) => app.closeRightTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
+  'core.split/right': (_a, app) => app.splitWith('right'),
+  'core.split/down': (_a, app) => app.splitWith('bottom'),
+  'core.split/close': (_a, app) => app.closeSplitPane(),
+  'core.split/only': (_a, app) => app.onlySplitPane(),
+  'core.split/focus-next': (_a, app) => app.focusNextPane(),
+  'core.split/place': (a, app) => {
+    const side = a.side
+    if (side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom') return false
+    return typeof a.tabId === 'string' && a.tabId !== '' && app.splitPlace(a.tabId, side)
+  },
+  'core.tab/reopen-closed': (a, app) => app.reopenClosedTab(typeof a.key === 'string' && a.key !== '' ? a.key : undefined),
+  'core.tab/recently-closed': (a, app) => app.showClosedTabs(a.anchor as Anchor | undefined),
+  'core.tab/toggle-vertical': (_a, app) => app.toggleVerticalTabs(),
+  'core.tab/toggle-rail': (_a, app) => app.toggleTabRail(),
   'core.tab/toggle-pin': (a, app) => app.togglePinTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/rename': (a, app) =>
     app.renameTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined, typeof a.title === 'string' ? a.title : ''),
@@ -84,6 +98,8 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   },
   // 设置：工具面直开（⌘, 与命令面板共用这一条；目录守卫在 openSurface 里）
   // 带 section 的入口（同步）在下一行：同一个面，不同页
+  'core.note/quick': (_a, app) => app.openQuickNote(),
+  'core.settings/shortcuts': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'keys', keysQuery: '' }),
   'core.settings/open': (a, app) =>
     app.openSurface(
       { kind: 'utility', id: 'settings' },
@@ -165,6 +181,14 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.setPropsLineMode(blockId, S(a.mode, ''))
     return true
   },
+  'core.doctree/show': (_a, app) => app.showDocTree(),
+  'core.longlib/open': (_a, app) => app.showLongLibrary(),
+  'core.doctree/collect': (a, app) => {
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    return ids !== null && app.collectToDocTree(ids)
+  },
+  'core.doctree/add-page': (_a, app) => app.collectToDocTree([app.activePageId()]),
+  'core.doctree/locate': (_a, app) => app.locateInDocTree(),
   'core.dock/toggle-left': (_a, app) => {
     app.toggleDock('left')
     return true

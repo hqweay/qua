@@ -23,6 +23,7 @@ interface TokenizeRow {
 export function createTokenizerClient(): TokenizerClient {
   const rpc = createWorkerRpc<readonly { id: string; text: string }[], Map<string, TokenizedText>>({
     name: 'fts',
+    idleMs: 60_000,
     load: () => import('./fts-worker.ts?worker').then((m) => m.default),
     post: (worker, id, items) => worker.postMessage({ id, items: items.map((x) => ({ id: x.id, text: x.text })) }),
     decode: (msg) => {

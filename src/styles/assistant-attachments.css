@@ -235,7 +235,7 @@
   color: var(--ui-text-tertiary);
 }
 .ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip .batch-chip-remove:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 0;
 }
 .ai-batch .batch-composer .assistant-attachments-list .assistant-attachment-chip[data-kind='image'] {

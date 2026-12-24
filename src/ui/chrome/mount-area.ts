@@ -42,6 +42,7 @@ import {
   rowStreamRevision,
   diffFoldSnapshots,
   firstLineDefaultFolded,
+  foldNewNamedRows,
   firstLineFoldKey,
   foldSnapshotOf,
   hasFoldDelta,
@@ -2035,7 +2036,7 @@ export class MountArea {
     let bodyFolded: FoldState | undefined
     if (firstLineSource !== null) {
       /**
-       * 反链／成员／成员与反链栏：首行默认折，正文只有一枚块引用（可附块标签）时默认展开
+       * 成员／反链／关联栏：首行默认折，正文只有一枚块引用（可附块标签）时默认展开
        * （传递型引用在并集栏同样展开）；手动翻过的首行只在本次运行按〔库／位置／栏／块〕记。
        * 第二层起用正文那份折叠表，并在 `reportMountFolds`／`applyMainFoldDelta` 两边同步。
        */
@@ -2058,7 +2059,7 @@ export class MountArea {
         }
         ed.doc.folded = seeded
       }
-      folded = unfoldForContext(ed.doc.folded, plan.covers, (id) => this.deps.kb.pathOf(id))
+      folded = unfoldForContext(foldNewNamedRows(ed.doc, plan.roots), plan.covers, (id) => this.deps.kb.pathOf(id))
     }
     const viewAnchor = ed.topRowId()
     ed.loadPage({

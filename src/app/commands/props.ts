@@ -74,6 +74,7 @@ import {
   propKindOf,
   propLabel,
   setChoices,
+  isFieldHidden,
   setFieldHidden,
   setRepresentativeField,
   setValue,
@@ -730,18 +731,20 @@ export function propsCommands(
     },
 
     /**
-     * **显示开关**：隐藏只撤掉这个声明在成员块下的那份贡献；声明、定义与值都不动。
-     * 传播面与排序同一条（在场成员一起重画）。
+     * **显示开关**：隐藏只撤掉这条属性在成员块下的那一行；声明、定义与值都不动。
+     * 同一条属性可能被几个标签声明，成员块上却只有一行——开关跟着属性走，一次写齐所有声明它的
+     * 标签（一笔撤销），否则关了这个标签、行还因为另一个标签留着，看起来像开关没用。
      */
     setDeclaredPropHidden: (blockId, propId, hidden) => {
       const b = find(blockId)
       if (!b) return
-      let changed = false
-      d.write(blockId, () => {
-        changed = setFieldHidden(b, propId, hidden)
+      const owners = d.kb.tags().filter((tag) => declaredFieldIds(tag).includes(propId) && isFieldHidden(tag, propId) !== hidden)
+      if (owners.length === 0) return
+      d.run((tx) => {
+        for (const owner of owners) tx.patch(owner.id, (x) => void setFieldHidden(x, propId, hidden))
       })
-      if (!changed) return
-      d.repaintBlocks([...tagMemberIds(blockId, d.kb.roots())])
+      const roots = d.kb.roots()
+      d.repaintBlocks([...new Set(owners.flatMap((owner) => [owner.id, ...tagMemberIds(owner.id, roots)]))])
     },
 
     /* ---------------------------------------------------------- 选项 */

@@ -1,0 +1,223 @@
+/*
+ * 助手消息正文的排版：历史回答、流式回答、用户气泡、子任务结果共用一份。
+ * 装点节点（`.md-code`／`.md-table`／`.md-task`）由 `ui/overlay/assistant-markdown.ts` 包上去。
+ *
+ * 侧栏窄、宽页签宽：字号只在根上换一档，其余全部按 em 与间距 token 跟着走。
+ */
+.ai-batch .batch-markdown {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-normal);
+}
+
+.ai-batch[data-view='tab'] .batch-answer-text.batch-markdown {
+  font-size: var(--ui-fs-md);
+}
+
+.ai-batch .batch-markdown > :first-child {
+  margin-top: 0;
+}
+
+.ai-batch .batch-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.ai-batch .batch-markdown p {
+  margin: 0 0 0.75em;
+  line-height: inherit;
+}
+
+.ai-batch .batch-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.5em 0 0.5em;
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-markdown h1 {
+  font-size: 1.3em;
+}
+
+.ai-batch .batch-markdown h2 {
+  font-size: 1.15em;
+}
+
+.ai-batch .batch-markdown :is(h3, h4, h5, h6) {
+  font-size: 1em;
+}
+
+.ai-batch .batch-markdown :is(ul, ol) {
+  margin: 0 0 0.75em;
+  padding-inline-start: 1.5em;
+}
+
+.ai-batch .batch-markdown li {
+  margin-block: 0.25em;
+  padding-inline-start: var(--ui-gap-1);
+}
+
+.ai-batch .batch-markdown li > :is(p, ul, ol) {
+  margin-block: 0 0.25em;
+}
+
+.ai-batch .batch-markdown li::marker {
+  color: var(--ui-text-tertiary);
+}
+
+/* 待办自带勾选框，圆点让位；框对齐首行文字的中线 */
+.ai-batch .batch-markdown li.md-task {
+  position: relative;
+  list-style: none;
+}
+
+.ai-batch .batch-markdown .md-task-box {
+  position: absolute;
+  top: calc((1lh - var(--ui-icon-sm)) / 2);
+  inset-inline-start: -1.4em;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-icon-sm);
+  height: var(--ui-icon-sm);
+  border: var(--ui-sep) solid var(--ui-text-tertiary);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-surface-raised);
+}
+
+.ai-batch .batch-markdown .md-task[data-done='1'] > .md-task-box,
+.ai-batch .batch-markdown .md-task[data-done='1'] > p > .md-task-box {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+}
+
+.ai-batch .batch-markdown .md-task[data-done='1'] {
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-markdown blockquote {
+  margin: 0.75em 0;
+  padding: 0 0 0 var(--ui-gap-5);
+  border-inline-start: 2px solid var(--ui-border);
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.ai-batch .batch-markdown code {
+  padding: 0.1em 0.35em;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-code-bg);
+  font-family: var(--ui-font-mono);
+  font-size: 0.88em;
+}
+
+/* 代码块：语言条与正文同一块底，复制钮常驻但低对比，悬停整块时才提起来 */
+.ai-batch .batch-markdown .md-code {
+  margin: 0.9em 0;
+  overflow: hidden;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-code-bg);
+}
+
+.ai-batch .batch-markdown .md-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-3);
+  min-height: var(--ui-row-h);
+  padding: var(--ui-gap-1) var(--ui-gap-2) 0 var(--ui-gap-5);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  user-select: none;
+}
+
+.ai-batch .batch-markdown .md-code-copy {
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+}
+
+.ai-batch .batch-markdown .md-code-copy[data-copied='1'] {
+  color: var(--ui-ok);
+}
+
+.ai-batch .batch-markdown pre {
+  margin: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-5) var(--ui-gap-5);
+  overflow-x: auto;
+}
+
+.ai-batch .batch-markdown pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+}
+
+/* 表格：只留横线。宽了在自己的框里滚，不把整列对话撑开 */
+.ai-batch .batch-markdown .md-table {
+  max-width: 100%;
+  margin: 0.9em 0;
+  overflow-x: auto;
+}
+
+.ai-batch .batch-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-markdown :is(th, td) {
+  padding: var(--ui-gap-3) var(--ui-gap-5) var(--ui-gap-3) 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+
+.ai-batch .batch-markdown :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.ai-batch .batch-markdown th {
+  border-bottom-color: var(--ui-border);
+  color: var(--ui-text-secondary);
+  font-size: 0.92em;
+  font-weight: var(--ui-fw-medium);
+  white-space: nowrap;
+}
+
+.ai-batch .batch-markdown hr {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+
+.ai-batch .batch-markdown a {
+  color: var(--ui-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--ui-accent-soft);
+  text-underline-offset: 3px;
+}
+
+.ai-batch .batch-markdown a:hover {
+  text-decoration-color: currentColor;
+}
+
+.ai-batch .batch-markdown strong {
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+
+.ai-batch .batch-markdown mark {
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-accent-soft);
+  color: inherit;
+}

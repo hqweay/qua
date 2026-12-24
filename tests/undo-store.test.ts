@@ -252,6 +252,32 @@ test('动作袋：同一动作的写就首尾状态；动作期间用户的写�
   assert.equal(plainText(a.content), '甲')
 })
 
+test('动作袋：连续击键各走一袋也要合并；缺省与粘贴仍独占一步', () => {
+  const { a, store, kb } = fixture()
+  const type = (action: string, text: string, at: number, standalone?: boolean): void => {
+    const r = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns(text))))
+    store.absorbAction(action, r.undo, null)
+    store.undoStack.finishAction(action, 'insert', at, standalone === undefined ? {} : { standalone })
+  }
+  type('k1', '甲h', 1000, false)
+  type('k2', '甲he', 1100, false)
+  type('k3', '甲hey', 1200, false)
+  assert.equal(store.undoStack.depth(), 1, '同一口气打的字是一步')
+  type('paste', '甲hey粘贴', 1300, true)
+  type('k4', '甲hey粘贴!', 1400, false)
+  assert.equal(store.undoStack.depth(), 3, '粘贴两边都不并')
+  type('agent', '甲hey粘贴!助', 1450)
+  assert.equal(store.undoStack.depth(), 4, '不声明就是独立一步（Agent 一轮）')
+  type('k5', '甲hey粘贴!助?', 9000, false)
+  assert.equal(store.undoStack.depth(), 5, '停顿超过合并窗口另起一步')
+  for (let i = 0; i < 4; i += 1) store.undo('me', null)
+  assert.equal(plainText(a.content), '甲hey')
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲', '一次退回开始打字之前')
+  store.redo('me', null)
+  assert.equal(plainText(a.content), '甲hey')
+})
+
 test('动作袋：清栈一并清袋；没写过的动作完成是 no-op 且不切断 redo', () => {
   const { a, store, kb } = fixture()
   const r = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('改'))))

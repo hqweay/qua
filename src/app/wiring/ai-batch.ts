@@ -1,11 +1,11 @@
-import { batchInput, BatchIssue, changedInputs, parseBatch, refreshBatch, type BatchReview } from '../../core/ai/batch.ts'
+import { batchInput, BatchIssue, changedInputs, pageBatchScope, parseBatch, refreshBatch, type BatchReview } from '../../core/ai/batch.ts'
 import {
-  addAssistantMaterials, pruneAssistantMaterials, removeAssistantMaterial,
+  addAssistantMaterials, parseAssistantAdd, pruneAssistantMaterials, removeAssistantMaterial,
   type AssistantMaterialInput, type AssistantMaterialRef,
 } from '../../core/ai/assistant-material.ts'
 import { assistantMentionPlaceholder, removeAssistantInlinePlaceholder } from '../../core/ai/assistant-tokens.ts'
 import {
-  assistantAttachmentImagePayload, assistantAttachmentSourceId, attachmentConsentKey,
+  ASSISTANT_ATTACHMENT_MAX_FILES, assistantAttachmentImagePayload, assistantAttachmentSourceId, attachmentConsentKey,
   attachmentPlaceholderOf, attachmentSummaries, attachmentTextPreview,
   buildAttachmentSendSnapshot, cancelAttachmentConsent, confirmAttachmentConsent, formatAttachmentBytes,
   IDLE_ATTACHMENT_CONSENT, importAssistantAttachments, invalidateAttachmentConsent, requestAttachmentConsent,
@@ -97,7 +97,8 @@ import {
 } from '../../core/ai/question.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { uuidv7Hex } from '../../core/model/ids.ts'
-import { authoredTextOf } from '../../core/model/model.ts'
+import { authoredTextOf, hasList, isDeleted } from '../../core/model/model.ts'
+import { blockLabel } from '../../core/relations/ref.ts'
 import {
   agentSkillsSnapshot, enabledAgentSkills,
   type AgentSkill, type AgentSkillsSnapshot, type SkillBodyResult,
@@ -222,6 +223,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   send?: BatchWriter['send']
   libraryId: string
   currentPage: () => string | undefined
+  /** 这些块（含子树）里的图片，读成附件；没有图片返回空 */
+  imagesOf?: (ids: readonly string[]) => Promise<AssistantAttachmentRawFile[]>
   ai: () => AiPrefs
   saveAi: (next: AiPrefs) => void
   /** 读取一条模型配置的实际额度（助手工具栏额度弹窗复用设置页读取） */
@@ -238,6 +241,10 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   loadSkillBody?: (skill: AgentSkill) => Promise<SkillBodyResult | null | undefined> | SkillBodyResult | null | undefined
   sessions: () => AssistantSessionsState
   saveSessions: (state: AssistantSessionsState) => void
+  /** 宽页签左侧会话栏的常驻开关（设备态） */
+  sessionRail: { get: () => boolean; set: (open: boolean) => void }
+  /** 把 Markdown 作为块插到当前笔记的光标处（一笔撤销）；落点与只读判定都归编辑器 */
+  insertIntoNote: (markdown: string) => boolean
   confirm: (options: AssistantConfirmOptions) => void
   ask: (
     target: AiTarget,
@@ -444,6 +451,8 @@ interface SessionRuntime {
   addMaterial: (detail: unknown) => boolean
   removeMaterial: (id: string) => boolean
   pruneInvalidMaterials: () => boolean
+  /** 材料仍是「当前页」时换成此刻这一页 */
+  followPage: () => void
   reasoning: () => AssistantReasoningState | null
   selectReasoning: (value: string) => void
   permission: () => AssistantPermissionState
@@ -1297,9 +1306,24 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (transcriptChanged) refreshDelegatedTasks()
   }
 
+  function currentPageMaterials(): Materials | null {
+    const pageId = d.currentPage()
+    const page = pageId === undefined ? undefined : d.kb.get(pageId)
+    if (!page || isDeleted(page) || !d.kb.childrenKnown(page.id)) return null
+    const name = blockLabel(page, id => d.kb.get(id)).trim()
+    try {
+      return { kind: 'page', pageId: page.id, name, scope: pageBatchScope(page) }
+    } catch (e) {
+      // 块数超过逐块上限：把整页当一份来源带上，正文由统一读取投影按字数截断
+      if (!(e instanceof BatchIssue) || e.code !== 'limit') return null
+      const scope = [{ id: page.id, via: [] }]
+      return { kind: 'explicit', scope, refs: [{ id: page.id, kind: hasList(page, 'page') ? 'page' : 'block', name, scope }] }
+    }
+  }
+
   function defaultMaterials(): { materials: Materials; error: string } {
-    // 新会话默认不绑定材料：直接自由聊天，需要时再 @/拖入/加入页面材料。
-    return { materials: { kind: 'explicit', scope: [] }, error: '' }
+    // 新会话默认带上当前页（材料条上看得见、可以去掉）；没有可用的页就空着直接聊
+    return { materials: (d.ai().startWithPage === false ? null : currentPageMaterials()) ?? { kind: 'explicit', scope: [] }, error: '' }
   }
 
   function commitSessionRecord(record: AssistantSessionRecord, error = ''): SessionRuntime | undefined {
@@ -1837,6 +1861,10 @@ export function batchEntry(d: Deps): AssistantEntry {
     let round: AssistantRound | undefined
     let closed = false
     let materials: Materials = cloneMaterials(record.materials)
+    /** 材料还是「当前页」这一档：换页跟着换；用户自己增删过材料就不再动它 */
+    let autoRef = record.messages.length === 0 && materials.refs?.length === 1 && materials.refs[0]!.id === d.currentPage() ? materials.refs[0]!.id : null
+    const followsPage = (): boolean =>
+      materials.kind === 'page' ? !materials.refs?.length : autoRef !== null && materials.refs?.length === 1 && materials.refs[0]!.id === autoRef
     let attachments: AssistantAttachment[] = cloneAttachments(record.attachments)
     let attachmentError = ''
     let consent: AssistantAttachmentConsentState = IDLE_ATTACHMENT_CONSENT
@@ -3101,6 +3129,19 @@ export function batchEntry(d: Deps): AssistantEntry {
       })
     }
 
+    function followPage(): void {
+      if (closed || phase.kind !== 'input' || !followsPage()) return
+      const next = currentPageMaterials()
+      if (!next || JSON.stringify(next) === JSON.stringify(materials)) return
+      materials = next
+      autoRef = next.refs?.[0]?.id ?? null
+      invalidateConsent()
+      round = undefined
+      excluded.clear()
+      persist()
+      compose()
+    }
+
     function removeMaterial(blockId: string): boolean {
       if (closed) return false
       if (phase.kind !== 'input') {
@@ -3158,6 +3199,14 @@ export function batchEntry(d: Deps): AssistantEntry {
         return false
       }
       materials = { kind: 'explicit', scope: result.scope, refs: result.refs }
+      const added = parseAssistantAdd(detail)
+      // 图片块：说明走正文材料，图本身作为图片附件一起带上
+      if (added?.kind === 'blocks') {
+        void d.imagesOf?.(added.ids).then((files) => {
+          const room = ASSISTANT_ATTACHMENT_MAX_FILES - attachments.length
+          if (files.length > 0 && room > 0) importAttachments(files.slice(0, room))
+        })
+      }
       invalidateConsent()
       round = undefined
       excluded.clear()
@@ -3197,6 +3246,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         sourceCount: materials.scope.length,
         recipient,
         submit: q => {
+          // 发出那一刻的页面内容：打开面板之后又写的行也要算进去
+          followPage()
           submitFromInput(q)
         },
         configure: () => d.configure(),
@@ -4541,6 +4592,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       addMaterial,
       removeMaterial,
       pruneInvalidMaterials,
+      followPage,
       reasoning: reasoningNow,
       selectReasoning,
       permission: () => permission,
@@ -4709,6 +4761,9 @@ export function batchEntry(d: Deps): AssistantEntry {
     queueItemNow: sessionItemId => activeRuntime()?.queueItemNow(sessionItemId) === true,
     resumeQueue: () => activeRuntime()?.resumeQueue(),
     askInSideChat: text => askInSideChat(text),
+    sessionRail: () => d.sessionRail.get(),
+    setSessionRail: open => d.sessionRail.set(open),
+    insertIntoNote: markdown => d.insertIntoNote(markdown),
     sessions: () => sessionList(),
     selectSession: sessionId => selectSession(sessionId),
     renameSession: (sessionId, title) => renameSession(sessionId, title),
@@ -4746,6 +4801,7 @@ export function batchEntry(d: Deps): AssistantEntry {
 
   const refresh = () => {
     syncBodyAssistant()
+    activeRuntime()?.followPage()
     publish()
   }
 

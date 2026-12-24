@@ -82,7 +82,7 @@ import {
 } from './journal-section.ts'
 import { appendRowMeta, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
@@ -783,6 +783,25 @@ export class RenderOps {
     // 行宽由编辑器盒子决定；滚动容器还带左右内边距，拿它当宽度会系统性少折行
     const width = this.ed.container.getBoundingClientRect().width
     if (width <= 0) return
+    const slice = this.measureQueue.slice(this.measureCursor, this.measureCursor + this.idleBatch)
+    this.measureCursor += slice.length
+    /**
+     * 屏上的行**就地量**，绝不另造一份：行身体（代码岛、露面镜像、嵌入视图）按块缓存、
+     * 只有一份，离屏再造一行就把它从可见行里搬走了——刚插入、正在写的代码块当场被清空，
+     * 焦点掉到 body，接着打的字全丢。
+     */
+    const batch: VisibleRow[] = []
+    const onScreen: string[] = []
+    for (const r of slice) {
+      if (this.ed.blockEl(r.block.id)) onScreen.push(r.block.id)
+      else batch.push(r)
+    }
+    this.measureRows(onScreen)
+    if (batch.length === 0) {
+      this.refreshPlaceholderHeights()
+      if (this.measureCursor < this.measureQueue.length) this.scheduleOffscreenMeasure()
+      return
+    }
     const host = document.createElement('div')
     /**
      * ⚠️ **必须同时带上 id 与类名**：行高的来源不只是 `.blk` 自己的 CSS——
@@ -808,8 +827,6 @@ export class RenderOps {
     sec.className = 'sec'
     sec.dataset.sec = ''
     host.appendChild(sec)
-    const batch = this.measureQueue.slice(this.measureCursor, this.measureCursor + this.idleBatch)
-    this.measureCursor += batch.length
     this.probe.offscreenBatches++
     this.probe.offscreenRows += batch.length
     // 与在线渲染同一条批级路径：扫库一次、单块判据一次
@@ -960,7 +977,7 @@ export class RenderOps {
   private renderedWithEvents = false
   private eventsPresent(): boolean {
     const ev = this.ed.events
-    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.mathBody || ev.propsLine || ev.assetView))
+    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.mathBody || ev.videoBody || ev.propsLine || ev.assetView))
   }
 
   /**
@@ -1610,6 +1627,8 @@ export class RenderOps {
     }, 900)
   }
 
+  private readonly pulseTimers = new WeakMap<HTMLElement, number>()
+
   /**
    * 剪切确认：被抓进剪贴板的行**抖一下**。⌘X 不改文档（移动发生在粘贴那一刻），
    * 屏幕上什么都没变——没有这一下，用户不知道按没按上。
@@ -1621,10 +1640,18 @@ export class RenderOps {
     for (const id of ids) {
       const el = this.ed.blockEl(id)
       if (!el) continue
+      const prev = this.pulseTimers.get(el)
+      if (prev !== undefined) {
+        // 上一次还没抖完：摘掉标记并强制一次样式结算，否则同名动画不会重播
+        window.clearTimeout(prev)
+        delete el.dataset.pulse
+        void el.offsetWidth
+      }
       el.dataset.pulse = '1'
-      window.setTimeout(() => {
-        if (el.isConnected) delete el.dataset.pulse
-      }, 400)
+      this.pulseTimers.set(el, window.setTimeout(() => {
+        this.pulseTimers.delete(el)
+        delete el.dataset.pulse
+      }, 400))
     }
   }
 
@@ -1930,7 +1957,10 @@ export class RenderOps {
       if (activeInRow || selInRow || mirrorRow) {
         this.patchRowLabelsInPlace(el, block)
         el.dataset.rev = String(this.ed.store.revision)
-        this.noteRowMeta(row)
+        // 这里只换了标签：正文/属性也变了的行不许登记成「已画好」，否则随后的行对账会把它跳过
+        // （镜像里打 `1. `：记号已从模型吃掉，屏上还留着 `1.`，下一笔打字又把它写回正文）
+        const ref = this.rowRefs.get(id)
+        if (ref && ref.content === block.content && ref.propsJson === this.propsJsonOf(block.props)) this.noteRowMeta(row)
         continue
       }
       this.renderBlock(id)
@@ -1945,7 +1975,8 @@ export class RenderOps {
       for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value)
       old.replaceChildren(...Array.from(next.childNodes))
     }
-    const aliasName = el.querySelector<HTMLElement>(':scope > .blk-alias > .blk-alias-name')
+    if (el.dataset.inlineAlias) el.dataset.inlineAlias = inlineDescription(block)
+    const aliasName = el.querySelector<HTMLElement>(':scope > .blk-alias > .blk-alias-name, :scope > .blk-flow > .blk-alias > .blk-alias-name')
     if (aliasName) {
       const name = displayNameOf(block)
       if (aliasName.textContent !== name) aliasName.textContent = name
@@ -1984,7 +2015,7 @@ export class RenderOps {
         const flow = el.querySelector<HTMLElement>(':scope > .blk-flow')
         if (flow) {
           const tail = flow.querySelector<HTMLElement>(':scope > .mirror-tail-slot, :scope > .mirror-tail')
-          flow.insertBefore(fresh, tail)
+          flow.insertBefore(fresh, el.dataset.inlineAlias ? rowTxEl(el) : tail)
         } else {
           const alias = el.querySelector<HTMLElement>(':scope > .blk-alias')
           if (alias) alias.appendChild(fresh)
@@ -2399,6 +2430,7 @@ export class RenderOps {
     const tx = rowTxEl(el)
     if (!tx) return false
     const find = (id: string) => this.ed.store.find(id)
+    if (el.dataset.inlineAlias) el.dataset.inlineAlias = inlineDescription(b)
     const next = b.content
     const only = next.length === 1 ? next[0] : undefined
     const plain = only && only.t === 'text' && only.marks === undefined && only.v !== '' ? only.v : null
@@ -2691,6 +2723,7 @@ export class RenderOps {
         presentation: this.ed.presentation,
         headingOffset: this.ed.headingOffset,
         docBadge: this.ed.focusSurface,
+        showDocInfo: this.ed.showDocInfo?.() === true,
         ancestors: this.ancestors.get(r.block.id) ?? [],
         dyeColor: this.dyeOf()(r.block),
         quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),
@@ -2741,6 +2774,7 @@ export class RenderOps {
       assetBody: (b, into) => this.ed.events.assetBody?.(b, into),
       /** 数学身体：没有实例要回收，直接转给装配层（点击进源浮层在回调里接）。 */
       mathBody: (b, into) => this.ed.events.mathBody?.(b, into),
+      videoBody: (b, into) => this.ed.events.videoBody?.(b, into),
 
         // 身体块行头的动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),

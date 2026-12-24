@@ -16,6 +16,7 @@ import type {
   KernelUndoResult,
 } from '../core/kernel/protocol.ts'
 import type { LibraryBridge } from '../core/storage/ipc-adapter.ts'
+import type { Workspace } from '../core/storage/shape.ts'
 
 export interface KernelLinkLike {
   post(message: unknown): void
@@ -30,6 +31,12 @@ export interface KernelClient {
   request(message: Record<string, unknown>, timeoutMs?: number): Promise<unknown>
   call(method: string, ...args: unknown[]): Promise<unknown>
   callLong(method: string, args: readonly unknown[], timeoutMs: number): Promise<unknown>
+  /**
+   * 整份替换与整库备份单独成方法：`call` 的参数没有类型，曾经多包一层数组，宿主回
+   * 「参数不对」，「加入已有库／清空／重置」在桌面版一直失败而没有任何编译错误。
+   */
+  replaceWorkspace(ws: Workspace): Promise<{ status?: unknown; error?: unknown } | null>
+  backupLibrary(label: string): Promise<{ status?: unknown; path?: unknown; error?: unknown } | null>
   tx(ops: readonly Op[], meta?: {
     origin?: TxOrigin
     undo?: unknown
@@ -41,7 +48,8 @@ export interface KernelClient {
   }): Promise<KernelTxResult>
   undo(sel?: unknown): Promise<KernelUndoResult>
   redo(sel?: unknown): Promise<KernelUndoResult>
-  actionFinish(action: string, kind?: string, at?: number): Promise<void>
+  /** `standalone: false` ＝ 连续编辑的一拍，交给宿主的合并窗口；缺省独占一步 */
+  actionFinish(action: string, kind?: string, at?: number, standalone?: boolean): Promise<void>
   actionAbort(action: string): Promise<void>
   deviceRecord(token: string): Promise<void>
   invoke(command: string, args?: Record<string, unknown>, opts?: {
@@ -130,12 +138,20 @@ export function createKernelClient(link: KernelLinkLike): KernelClient {
     request,
     call,
     callLong,
+    replaceWorkspace: (ws) => callLong('replaceWorkspace', [ws], 60_000) as ReturnType<KernelClient['replaceWorkspace']>,
+    backupLibrary: (label) => callLong('backupLibrary', [label], 60_000) as ReturnType<KernelClient['backupLibrary']>,
     tx: (ops, meta = {}) =>
       request({ op: 'tx', ops, meta }, 30_000) as Promise<KernelTxResult>,
     undo: (sel) => request({ op: 'undo', ...(sel !== undefined ? { sel } : {}) }, 30_000) as Promise<KernelUndoResult>,
     redo: (sel) => request({ op: 'redo', ...(sel !== undefined ? { sel } : {}) }, 30_000) as Promise<KernelUndoResult>,
-    actionFinish: async (action, kind, at) => {
-      await request({ op: 'undo/action-finish', action, ...(kind ? { kind } : {}), ...(at !== undefined ? { at } : {}) })
+    actionFinish: async (action, kind, at, standalone) => {
+      await request({
+        op: 'undo/action-finish',
+        action,
+        ...(kind ? { kind } : {}),
+        ...(at !== undefined ? { at } : {}),
+        ...(standalone !== undefined ? { standalone } : {}),
+      })
     },
     actionAbort: async (action) => {
       await request({ op: 'undo/action-abort', action })
@@ -182,6 +198,7 @@ export function createKernelClient(link: KernelLinkLike): KernelClient {
   setCall('identity', 'identity')
   setCall('ftsMap', 'ftsMap')
   setCall('dependents', 'dependents')
+  setCall('mentions', 'mentions')
   setCall('roots', 'roots')
   setCall('relations', 'relations')
   setCall('indexRows', 'indexRows')

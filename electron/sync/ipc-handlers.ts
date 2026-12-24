@@ -1,5 +1,5 @@
 /**
- * **同步 IPC 的主进程侧**：把六个动作接到钥匙、S3、SQLite 上。
+ * **同步 IPC 的主进程侧**：把六个动作接到钥匙、存储、SQLite 上。
  *
  * ## 为什么在这里而不在 `service.ts`
  *
@@ -18,7 +18,7 @@
 import type { Db } from '../../src/kernel/library/sqlite.ts'
 import type { LibraryKeyState } from './keys.ts'
 import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './envelope.ts'
-import type { S3Store } from './s3-store.ts'
+import { targetFailureReason, type SyncTarget } from './target.ts'
 import { packCtxLookup, readClock, writeClock } from '../../src/kernel/library/sync-store.ts'
 import {
   beginFullBook,
@@ -37,8 +37,8 @@ import {
 export interface SyncIpcDeps {
   /** 这个库的 db（簿记住这里） */
   db: Db
-  /** 这个库的 S3 存储（凭据来自选中的连接器；没选 ⇒ `null`） */
-  store: () => S3Store | null
+  /** 这个库在用的存储（没选 ⇒ `null`） */
+  store: () => SyncTarget | null
   /** 本次会话解开的 RK；没解锁 ⇒ `null` */
   rootKey: () => Uint8Array | null
   /** 这个库的钥匙状态（拿 `epoch` 与 `kid`） */
@@ -143,7 +143,7 @@ export async function handleStorePut(deps: SyncIpcDeps, name: unknown, bytesRaw:
     await store.put(name, bytes)
     return { ok: true }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 
@@ -156,7 +156,7 @@ export async function handleStoreGet(deps: SyncIpcDeps, name: unknown): Promise<
     // 「没有」必须与「读失败」分开：前者是 `missing`，后者是 `ok:false`
     return bytes ? bytesReply(bytes) : { ok: false, missing: true }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 
@@ -171,7 +171,7 @@ export async function handleStoreList(deps: SyncIpcDeps, prefix: unknown, startA
     const startAfter = typeof startAfterRaw === 'string' && startAfterRaw !== '' ? startAfterRaw : undefined
     return { ok: true, names: await store.list(prefix, startAfter !== undefined ? { startAfter } : undefined) }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 
@@ -189,7 +189,7 @@ export async function handleStoreListWithTime(deps: SyncIpcDeps, prefix: unknown
   try {
     return { ok: true, items: await store.listWithTime(prefix) }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 
@@ -200,7 +200,7 @@ export async function handleStoreListPrefixes(deps: SyncIpcDeps, prefix: unknown
   try {
     return { ok: true, prefixes: await store.listPrefixes(prefix) }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 
@@ -212,7 +212,7 @@ export async function handleStoreDelete(deps: SyncIpcDeps, name: unknown): Promi
     await store.delete(name)
     return { ok: true }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 
@@ -232,7 +232,7 @@ export async function handleStoreDeleteMany(deps: SyncIpcDeps, namesRaw: unknown
     await store.deleteMany(namesRaw as string[])
     return { ok: true }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: targetFailureReason(err) }
   }
 }
 

@@ -42,6 +42,18 @@ export class Registry {
     for (const [n, h] of Object.entries(handlers)) this.handlers.set(n, h)
   }
 
+  /** 运行中加一条命令（插件）；返回撤销登记。同名不覆盖——内置命令不许被顶掉 */
+  register(decl: CommandDecl, handler: Handler): () => void {
+    if (this.decls.has(decl.name)) return () => {}
+    this.decls.set(decl.name, decl)
+    this.handlers.set(decl.name, handler)
+    return () => {
+      if (this.decls.get(decl.name) !== decl) return
+      this.decls.delete(decl.name)
+      this.handlers.delete(decl.name)
+    }
+  }
+
   list(): CommandDecl[] {
     return [...this.decls.values()]
   }

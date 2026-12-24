@@ -141,14 +141,17 @@ export class UndoStack {
   }
 
   /**
-   * 动作边界（如一轮 Agent run 结束）：袋里的写合成一条独立条目（不参与连续编辑合并）。
+   * 动作边界（如一轮 Agent run 结束）：袋里的写合成一条，缺省是独立条目（不参与连续编辑合并）。
    * 袋为空 ⇒ 不建条目、也不切断 redo（与 `record(null)` 同口径）。
+   *
+   * `standalone: false`：桌面版编辑器的**每次击键**也走动作袋（写在宿主进程，动作边界由面侧报），
+   * 它们是连续编辑，要照常进合并窗口——否则一次 ⌘Z 只退一个字。
    */
-  finishAction(action: string, kind: UndoKind = 'other', at = Date.now()): boolean {
+  finishAction(action: string, kind: UndoKind = 'other', at = Date.now(), opts: { standalone?: boolean } = {}): boolean {
     const bag = this.actions.get(action)
     if (!bag) return false
     this.actions.delete(action)
-    return this.record(bag.capture, bag.sel, kind, at, { standalone: true })
+    return this.record(bag.capture, bag.sel, kind, at, { standalone: opts.standalone !== false })
   }
 
   /** 放弃一个尚未收口的动作袋（候选取消 / 预编辑回滚）：不落条目、不碰 redo。 */

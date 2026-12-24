@@ -34,6 +34,8 @@ import {
   CODE_TEXT_PROP,
   MATH_TEXT_PROP,
   isMathTextValue,
+  VIDEO_PROP,
+  isVideoUrlValue,
   COLOR_PROP,
   CONFLICTS_PROP,
   DYE_PROP,
@@ -109,6 +111,7 @@ import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { MOUNTS_PROP, isMountsValue } from '../views/mount.ts'
 import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
+import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
 
 /**
  * 键 → 值判据。**这张表就是「系统键总清单」的运行时权威**（与 `model.ts` 的
@@ -130,8 +133,10 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CALLOUT_PROP]: (v) => typeof v === 'string' && v.trim() !== '',
   // 引述类型表（隐藏单例块上的记录域）：与 `_choices` 同一份形状判据
   [CALLOUT_TYPES_PROP]: isChoicesValue,
+  [DOC_TREE_PROP]: isDocTreeValue,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
+  [VIDEO_PROP]: isVideoUrlValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
   // 外部来源：根 id ＋ 相对路径 ＋ 引用时版本快照；字节在库外，不随库走

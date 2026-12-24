@@ -11,6 +11,10 @@
  * ⚠️ **不再有 `skin`**（2026-10-20）：甲／乙／丙三套内建皮肤整体删除，
  *    内建只保留一种「中性现代大纲」。观感要调就改 token，不再按皮肤分叉。
  */
+import { normalizeSplitLayouts, type SplitNode } from '../views/split-layout.ts'
+import { normalizeFontFamily } from '../infra/font-family.ts'
+import { normalizeClosedTabs, type ClosedTab } from '../views/closed-tabs.ts'
+import { DEFAULT_TAB_BAR, normalizeTabBar, type TabBarPrefs } from '../views/tab-bar.ts'
 import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
 import { normalizeAiRecipes, type AiRecipe } from '../ai/recipe.ts'
 import { defaultAssistantSessions, normalizeAssistantSessions, type AssistantSessionsState } from '../ai/assistant-sessions.ts'
@@ -21,7 +25,7 @@ import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
-import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canFillTab, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
@@ -37,6 +41,8 @@ import {
 } from '../migrations/prefs.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
+import { normalizeCustomThemes, type CustomTheme } from '../theme/custom.ts'
+import { PLUGIN_ID_RE } from '../plugin/manifest.ts'
 export type { BarPins }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -115,12 +121,29 @@ export interface SavedSearch {
   name?: string
 }
 
+/** 数值偏好归一：坏值回默认，夹到 [min, max] 并吸附到步进 */
+function clampStep(raw: unknown, min: number, max: number, step: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback
+  const clamped = Math.min(max, Math.max(min, raw))
+  const snapped = Math.round(clamped / step) * step
+  return Number(snapped.toFixed(4))
+}
+export const normalizeUiFontSize = (raw: unknown): UiFontSizePref =>
+  raw === 'small' || raw === 'large' ? raw : 'default'
+export const normalizeDocFontSize = (raw: unknown): number => clampStep(raw, 12, 20, 0.5, 14.5)
+export const normalizeDocLineHeight = (raw: unknown): number => clampStep(raw, 1.4, 2.4, 0.05, 1.85)
+export const normalizeDocParaGap = (raw: unknown): number => clampStep(raw, 0, 24, 2, 0)
+
+/** 动效档位（设备态）：克制＝切换即时、只有拖拽带动画；丰富＝开合/展开/悬停也带动画 */
+export type MotionPref = 'low' | 'high'
+/** 界面字号阶梯（设备态，三档；只改界面字号 token，不动文档） */
+export type UiFontSizePref = 'small' | 'default' | 'large'
+
 export interface Prefs {
   /** 主题三档；设备状态，不入 KB */
   theme: ThemeMode
   /**
-   * 亮色槽选中的主题 id（内置预设或已启用的本机主题插件）；设备态、不进库/不随同步走。
-   * 主题插件包本身也保存在本机（桌面插件目录/浏览器本机存储），不随库同步。
+   * 亮色时用的主题 id（内置、自己调的或插件带来的）；设备态，不随库走。
    * 缺省＝内置默认亮色（旧设备字节没有这两格时按缺省）。
    */
   lightTheme: string
@@ -131,13 +154,12 @@ export interface Prefs {
   /** 本机是否显式选过亮/暗槽主题（设备态）：true ⇒ 本机覆盖优先于库默认 */
   themeCustomized: { light: boolean; dark: boolean }
   /**
-   * **本机信任过的主题插件 JS 指纹**（设备态）：key 是插件 id、value 是
-   * `themeJsFingerprint(js)`。只有指纹与当前插件 JS 完全一致才允许 Worker 运行；
-   * 新导入/重新加载/改过的 JS 都自动变回未信任，必须在本机显式再允许。
+   * **本机启用的插件**（设备态）：插件文件夹名 → 启用那一刻整个包的指纹。
+   * 指纹对不上 ＝ 文件变过，要重新确认才跑；换设备也要各自确认。
    */
-  themeJsTrust: Record<string, string>
-  /** 本机停用的主题插件 id 集合（设备态）：停用后不注册进主题切换器，也不执行 JS */
-  themePluginsDisabled: Record<string, true>
+  pluginsEnabled: Record<string, string>
+  /** 插件设置项的现值（设备态）：插件文件夹名 → 键 → 值；类型与取值范围在读的时候按声明核 */
+  pluginSettings: Record<string, Record<string, string | number | boolean>>
   /**
    * **界面语言**（设备态）：`null` ＝ 跟系统语言（首次启动自动选），`zh`／`en` ＝ 用户显式选过。
    *
@@ -188,6 +210,8 @@ export interface Prefs {
    * 不是块内容、不进撤销栈，也不是「这一台机器」的偏好。
    */
   filterPresets: FilterPreset[]
+  /** **自己调的主题**（库态）：跟着库同步，换设备、网页版都能用；用不用、用哪套仍是本机的选择 */
+  customThemes: CustomTheme[]
   /**
    * **保存的搜索**（库态）：搜索框里用户主动留下的原始查询串，最近保存的在前。
    *
@@ -209,6 +233,10 @@ export interface Prefs {
    * `default` 不写盘——「没选过」与「选了先序」不是一回事，与 `mountViews` 的 `outline` 同口径。
    */
 
+  /** 资料库目录里动过手的展开／收起（缺省：第一层展开、往下收起） */
+  docTreeOpen: Record<string, boolean>
+  /** 最近收录过的几页（「收录到…」排在最前） */
+  docTreeRecent: string[]
   directorySorts: Partial<Record<'page' | 'tag' | 'schema' | 'automation', 'name' | 'time'>>
   /**
    * **新建页的默认模式**（库态）：大纲／文档。首次＝大纲；用户上次选的记在这里，
@@ -387,6 +415,8 @@ export interface Prefs {
    * 的选择值，凭据仍只按 configId 住系统钥匙串，不在这份 JSON 里；不进库、不参与同步。
    */
   assistantSessions: AssistantSessionsState
+  /** 助手宽页签左侧的会话栏是否常驻（设备态） */
+  assistantRail: boolean
   /**
    * User-editable AI recipes (library state): prompt templates, selected context
    * and budget. Built-ins stay in code and are merged for display only.
@@ -400,6 +430,37 @@ export interface Prefs {
    * 是这台机器的系统快捷键，不进库、不参与同步。
    */
   bossKey: string
+  /** 便签小窗的全局呼出键（设备态，与老板键同一套键形与校验）；空串＝不用。系统级快捷键会占掉别的软件的键，所以默认不占 */
+  quickNoteKey: string
+  /** 看 B 站视频时显示弹幕（设备态） */
+  videoDanmaku: boolean
+  /** 页签条的摆法：顶部横排／左侧竖排（设备态） */
+  tabBar: TabBarPrefs
+  /** 动效档位（设备态，默认克制）；系统「减少动态效果」开启时由装配层强制按 low 呈现 */
+  motion: MotionPref
+  /** 界面字体（设备态）：空串＝跟随系统栈；只作用界面 chrome，不碰文档 */
+  uiFontFamily: string
+  /** 界面字号（设备态）：小/标准/大，只改 --ui-fs-* 阶梯 */
+  uiFontSize: UiFontSizePref
+  /** 文档字体（设备态）：空串＝跟随界面字体；只作用文档编辑区 */
+  docFontFamily: string
+  /** 代码字体（设备态）：空串＝默认等宽栈 */
+  codeFontFamily: string
+  /** 第二字体（设备态）：文档/代码缺字时的中文回退；空串＝系统回退 */
+  docFallbackFont: string
+  /** 正文字号（设备态，px，12–20，默认 14.5） */
+  docFontSize: number
+  /** 行高（设备态，1.4–2.4，默认 1.85） */
+  docLineHeight: number
+  /** 段间距（设备态，px，0–24，默认 0） */
+  docParaGap: number
+  /** 文档信息（设备态，默认关）：文档模式根标题下显示创建与最近修改时间 */
+  docShowInfo: boolean
+  /** 侧槽窄条（设备态）：`auto` ＝有整面页签时才出现，没用过的人看到的界面不变 */
+  dockRail: DockRailMode
+  /** 最近关闭的页签（设备态，按关闭时间倒序） */
+  closedTabs: ClosedTab[]
+  splitLayouts: Record<string, SplitNode>
 }
 
 /**
@@ -410,6 +471,13 @@ export interface Prefs {
  */
 export function codeWrapsOf(prefs: Pick<Prefs, 'codeNoWrap'>, blockId: string): boolean {
   return prefs.codeNoWrap[blockId] !== true
+}
+
+export type DockRailMode = 'auto' | 'on' | 'off'
+
+export function dockRailShown(prefs: Pick<Prefs, 'dockRail' | 'dock'>): boolean {
+  if (prefs.dockRail !== 'auto') return prefs.dockRail === 'on'
+  return [prefs.dock.left, prefs.dock.right].some((slot) => slot.tabs.some((tab) => tab.full === true))
 }
 
 /** 单个槽的本地状态：宽度/开关归物理槽，卡片按 tab 分成几份 */
@@ -534,8 +602,8 @@ export const DEFAULT_PREFS: Prefs = {
   darkTheme: DEFAULT_DARK_THEME_ID,
   libraryTheme: {},
   themeCustomized: { light: false, dark: false },
-  themeJsTrust: {},
-  themePluginsDisabled: {},
+  pluginsEnabled: {},
+  pluginSettings: {},
   locale: null,
   journalDateFormat: '',
   calendar: { ...DEFAULT_CALENDAR_DISPLAY },
@@ -544,9 +612,12 @@ export const DEFAULT_PREFS: Prefs = {
   palettePins: [],
   slashPins: [],
   filterPresets: [],
+  customThemes: [],
   savedSearches: [],
   mountViews: {},
   directorySorts: {},
+  docTreeOpen: {},
+  docTreeRecent: [],
   mountGroups: {},
   pageMode: 'outline',
   dock: DEFAULT_DOCK,
@@ -574,8 +645,25 @@ export const DEFAULT_PREFS: Prefs = {
   backgroundResident: false,
   ai: EMPTY_AI_PREFS,
   assistantSessions: defaultAssistantSessions(),
+  assistantRail: true,
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
+  quickNoteKey: '',
+  videoDanmaku: true,
+  tabBar: { ...DEFAULT_TAB_BAR },
+  motion: 'low',
+  uiFontFamily: '',
+  uiFontSize: 'default',
+  docFontFamily: '',
+  codeFontFamily: '',
+  docFallbackFont: '',
+  docFontSize: 14.5,
+  docLineHeight: 1.85,
+  docParaGap: 0,
+  docShowInfo: false,
+  dockRail: 'auto',
+  closedTabs: [],
+  splitLayouts: {},
 }
 
 /**
@@ -611,6 +699,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         ...(icon !== '' ? { icon } : {}),
         cards: tabCards,
         solo: typeof rawSolo === 'string' && tabCards.some((e) => dockKey(e) === rawSolo) ? rawSolo : null,
+        ...(o.full === true && tabCards.length === 1 && canFillTab(tabCards[0]!) ? { full: true as const } : {}),
       }
     }
     const tabs: DockTab[] = rawTabs && rawTabs.length > 0
@@ -855,26 +944,24 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     darkTheme,
     libraryTheme,
     themeCustomized,
-    // 本机 JS 信任表：只收「插件 id → 非空指纹」，坏格丢掉、有界
-    themeJsTrust: (() => {
+    pluginsEnabled: (() => {
       const out: Record<string, string> = {}
-      const raw = p.themeJsTrust
+      const raw = p.pluginsEnabled
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        for (const [id, fp] of Object.entries(raw)) {
-          if (isThemeId(id) && typeof fp === 'string' && fp !== '') out[id] = fp
-          if (Object.keys(out).length >= 256) break
+        for (const [key, digest] of Object.entries(raw)) {
+          if (PLUGIN_ID_RE.test(key) && typeof digest === 'string' && digest !== '') out[key] = digest
         }
       }
       return out
     })(),
-    // 本机停用的插件：只收合法 id 且值为 true 的键，有界
-    themePluginsDisabled: (() => {
-      const out: Record<string, true> = {}
-      const raw = p.themePluginsDisabled
+    pluginSettings: (() => {
+      const out: Record<string, Record<string, string | number | boolean>> = {}
+      const raw = p.pluginSettings
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        for (const [id, v] of Object.entries(raw)) {
-          if (isThemeId(id) && v === true) out[id] = true
-          if (Object.keys(out).length >= 256) break
+        for (const [key, values] of Object.entries(raw)) {
+          if (!PLUGIN_ID_RE.test(key) || !values || typeof values !== 'object' || Array.isArray(values)) continue
+          const ok = Object.entries(values).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+          if (ok.length > 0) out[key] = Object.fromEntries(ok) as Record<string, string | number | boolean>
         }
       }
       return out
@@ -928,16 +1015,41 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     journalMounts: canonicalMountEntries(p.journalMounts),
     mountViews,
     directorySorts,
+    docTreeOpen: (() => {
+      const raw = p.docTreeOpen
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      return Object.fromEntries(Object.entries(raw).filter(([k, v]) => k !== '' && typeof v === 'boolean'))
+    })(),
+    docTreeRecent: Array.isArray(p.docTreeRecent)
+      ? [...new Set(p.docTreeRecent.filter((x): x is string => typeof x === 'string' && x !== ''))].slice(0, 5)
+      : [],
     mountGroups,
     keys,
     libraryKeys,
     recentCommands,
+    tabBar: normalizeTabBar(p.tabBar),
+    // 动效只认两档；坏值回默认克制（不猜用户想要更多动画）
+    motion: p.motion === 'high' ? 'high' : 'low',
+    // 界面/文档外观：字体名归一（非法字符丢弃）、字号/行高/段距夹在合法区间
+    uiFontFamily: normalizeFontFamily(p.uiFontFamily),
+    uiFontSize: normalizeUiFontSize(p.uiFontSize),
+    docFontFamily: normalizeFontFamily(p.docFontFamily),
+    codeFontFamily: normalizeFontFamily(p.codeFontFamily),
+    docFallbackFont: normalizeFontFamily(p.docFallbackFont),
+    docFontSize: normalizeDocFontSize(p.docFontSize),
+    docLineHeight: normalizeDocLineHeight(p.docLineHeight),
+    docParaGap: normalizeDocParaGap(p.docParaGap),
+    docShowInfo: typeof p.docShowInfo === 'boolean' ? p.docShowInfo : false,
+    dockRail: p.dockRail === 'on' || p.dockRail === 'off' ? p.dockRail : 'auto',
+    closedTabs: normalizeClosedTabs(p.closedTabs),
+    splitLayouts: normalizeSplitLayouts(p.splitLayouts),
     recentIcons,
     recentColors,
     recentMentions,
     palettePins,
     slashPins,
     filterPresets,
+    customThemes: normalizeCustomThemes(p.customThemes),
     savedSearches,
     // 阅读进度：键是块 id，值是「第几页＋页内比例」；坏格丢掉（那一本回到第一页，不猜位置）
     readingProgress: (() => {
@@ -975,9 +1087,12 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
     assistantSessions: normalizeAssistantSessions(p.assistantSessions),
+    assistantRail: p.assistantRail !== false,
     aiRecipes: normalizeAiRecipes(p.aiRecipes),
     // 老板键：缺字段/坏键回默认，不让非法加速键进偏好
     bossKey: normalizeBossKey(p.bossKey),
+    quickNoteKey: normalizeBossKey(p.quickNoteKey, ''),
+    videoDanmaku: p.videoDanmaku !== false,
     aiMenuRecipes: (() => {
       const raw = p.aiMenuRecipes
       if (!Array.isArray(raw)) return undefined

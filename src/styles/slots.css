@@ -119,16 +119,23 @@
   grid-auto-rows: max-content;
   align-content: start;
   /*
-   * 行间距是**面与面**：10px 只够字↔面的呼吸，盘／日历／目录会读成一整条；
-   * 放宽到 gap-5（默认 16px，紧凑密度随 token 收窄）让卡头色带与柔和落影各有落点。
+   * 行间距是**卡与卡**：软卡片自己已有 1px 边、柔影与 12px 圆角，10px 就够分开相邻卡；
+   * 再大段留白会读成两段内容。槽上下留白仍是 16px（与页签条／组间同一档）。
    * 列间距仍是格内密排（同一排小卡是一组，4px 才读成一组）。
    */
-  row-gap: var(--ui-gap-5);
+  row-gap: var(--ui-gap-4);
   column-gap: var(--ui-gap-2);
 }
 /* 指针进槽即显形（见 `.dock-stack` 的说明）：thumb 回全局规则那一档结构线色 */
 .dock-stack:hover {
   scrollbar-color: var(--ui-border) transparent;
+}
+/* 自绘细条的平台（见 shell.css）走伪元素：同样静息藏、进槽显形 */
+body[data-platform]:not([data-platform='darwin']) .dock-stack {
+  scrollbar-color: auto;
+}
+body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webkit-scrollbar-thumb {
+  background-color: transparent;
 }
 /*
  * **右下角让给调试浮窗**：`#badge` 只在设置显式开启调试浮窗时出现（fixed 贴右下、横跨右槽）。
@@ -138,18 +145,41 @@
 #dock-right {
   padding-bottom: var(--ui-corner-inset);
 }
+/* 槽纸与正文只差一档灰，部分屏幕上几乎读不出：内侧补一条发丝线（inset 影，不占宽度） */
+#dock-left {
+  box-shadow: inset calc(-1 * var(--ui-sep)) 0 0 var(--ui-border-subtle);
+}
+#dock-right {
+  box-shadow: inset var(--ui-sep) 0 0 var(--ui-border-subtle);
+}
 
 /*
- * 块卡：用**柔和落影 + 明亮底色**从侧槽里浮起来（深度 ≥2 不再出现 border/shadow——
- * 这一层是深度 1，允许一层"面"）。卡片回到大圆角＋柔和影：细描边＋小圆角会把
- * 纸面读成硬盒子，和「一列可以拿起来的小卡」不是同一种材质。卡身不配满强度边框，
- * 避免与落影叠成双框。
+ * 侧槽里每一张卡都是**同一张软卡片**：比槽纸（sunken）抬一档的纸面 ＋ 1px 发丝边
+ * ＋ 柔影 ＋ 12px 圆角。不再按种类分「透明段」和「窗口纸」——窗口卡与派生卡同一材质。
+ * 状态只动边与影：悬停/聚焦升到 --ui-border ＋ shadow-mid；单卡只换 1px accent 边，不染底；
+ * 选中按钮的 accent-soft 由按钮自己说（同卡可同时有多个按钮态）。
  */
 .dock-card {
+  position: relative;
   background: var(--ui-surface-raised);
-  border-radius: var(--ui-radius-md);
-  box-shadow: var(--ui-shadow-card);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-shadow-low);
+  transition:
+    border-color var(--ui-dur-1) var(--ui-ease-out),
+    box-shadow var(--ui-dur-1) var(--ui-ease-out);
   overflow: hidden;
+}
+.dock-card:hover,
+.dock-card:focus-within {
+  border-color: var(--ui-border);
+  box-shadow: var(--ui-shadow-mid);
+}
+.dock-stack[data-solo='1'] > .dock-card[data-solo-card='1'],
+.dock-stack[data-solo='1'] > .dock-card[data-solo-card='1']:hover,
+.dock-stack[data-solo='1'] > .dock-card[data-solo-card='1']:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-shadow-low);
 }
 /*
  * 大卡**独占一整行**：小卡的列数由 `--dock-tile-cols` 决定，大卡不去猜那个数字，
@@ -160,11 +190,15 @@
   grid-column: 1 / -1;
   margin: 0;
 }
-.dock-stack > .dock-empty {
-  grid-column: 1 / -1;
+.dock-empty {
   margin: 0;
+  padding: var(--ui-gap-1) 0;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+}
+.dock-stack > .dock-empty {
+  grid-column: 1 / -1;
 }
 /*
  * 卡头的计数位（收纳盘的「n 张小卡」）：壳的扫视信息，跟收起状态无关。
@@ -240,7 +274,7 @@
   justify-content: center;
   border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-raised);
-  box-shadow: var(--ui-shadow-low);
+  box-shadow: 0 0 0 var(--ui-sep) var(--ui-border-subtle);
   color: var(--ui-text-secondary);
 }
 .dock-tile-main:hover {
@@ -262,7 +296,7 @@
 }
 .dock-tile-main:focus-visible,
 .dock-tile-x:focus-visible {
-  outline: 2px solid var(--ui-accent);
+  outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: 2px;
 }
 /* 命令不可用：置灰但**不移除**——位置稳定优先于可用性过滤 */
@@ -294,48 +328,46 @@
   background: var(--ui-bg-hover);
 }
 /*
- * 块卡头：卡片**自己的 chrome**，不是「块」——块在 body 里由 `block-renderers` 画。
- * 头是卡片的**拖源**：整头可拖（按钮除外），拖的是「这张卡」，不是块。
+ * 块卡头：卡片自己的 chrome。整头是拖源（按钮与 ⋯ 除外），拖的是「这张卡」。
  *
- * **静置只剩名字**：卡头不能整条消失（头在流内、按钮在位，浮层把手会压住正文第一行——
- * 日历的月份导航、窗口卡的首行都会被隐形把手截走点击），但静置时也**不该是一排图标**：
- * 按钮淡出、名字留守（低对比）——那条留白成为标签，不是死空间。
- * 按钮**永远占位**（纪律 2 的「永远占位」支）：显形前后列与右缘不动，
- * 没有半颗按钮藏出来的虚边。悬停这张卡／键盘聚焦时按钮进场；
- * 收起卡也一样——只常驻「展开」箭头（否则收起态没有展开暗示），右侧动作仍悬停/聚焦才显形；
- * 触屏无悬停时按钮常驻可点。
+ * 布局（DOM 顺序即视觉顺序）：[点阵把手][标题 副标题][计数]……[收起][只看这张][⋯]。
+ *   · 把手在标题左缘，静息隐形、悬停/聚焦/靠近才显——它不再是动作区里的一颗图标；
+ *   · 右侧只留三颗真按钮：收起、只看这张、⋯（关闭/常驻住进菜单）；按钮之间不画竖线；
+ *   · 静息只留标题、按钮隐去但占位；悬停/聚焦按钮进场；
+ *   · 收起态只剩最右的展开箭头，与展开态最右 ⋯ 共用同一条右对齐线（其余两颗 display:none）；
+ *   · 触屏无悬停时按钮常驻可点。
+ * 卡头 padding 4px 6px 4px 10px；展开态下缘一条 1px 发丝线，折叠态没有。
  */
 .dock-card-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-2);
-  /*
-   * 左右与 body 同一条内边距：静置只剩名字时，名字与正文**共左缘**（不然孤零零一条
-   * 小字还往里缩，看着像错位）；右边同理——最右那颗按钮的右缘 ＝ 内容区右缘。
-   * 顶栏独占一条色带（--ui-card-head-bg），底缘一条极淡分隔线把色带与卡身分开；
-   * 线走 inset shadow 不占高度，收起卡的卡头高与展开态保持一致。
-   */
-  padding: var(--ui-gap-3) var(--ui-gap-2);
-  background: var(--ui-card-head-bg);
-  box-shadow: inset 0 calc(-1 * var(--ui-sep)) 0 var(--ui-border-subtle);
-  /* 名字用「安静标签」的那一档（与槽空态同口径）：它现在独自代表整条头，太小太重都突兀 */
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-  font-weight: 500;
+  gap: var(--ui-gap-1);
+  min-height: 38px;
+  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-4);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
   cursor: grab;
+}
+.dock-card:not([data-collapsed='1']) > .dock-card-head {
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
 }
 .dock-card-head > button {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ui-dur-1) ease;
 }
-/* 收起态的「展开」箭头是唯一的展开暗示，继续常驻；右侧展开/关闭等动作仍要悬停/聚焦才露。 */
+/* 收起态的「展开」箭头是唯一的展开暗示，继续常驻；展开/单卡等动作仍要悬停/聚焦才露。 */
 .dock-card:hover > .dock-card-head > button,
 .dock-card:focus-within > .dock-card-head > button,
 .dock-card[data-collapsed='1'] > .dock-card-head > [data-dock-action='collapse'],
 .dock-card-head > button:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+/* 收起态只留展开箭头：单卡 / ⋯ 不占位，箭头才真正贴右、与展开态最右按钮同线。 */
+.dock-card[data-collapsed='1'] > .dock-card-head > :is([data-dock-action='solo'], [data-dock-action='more']) {
+  display: none;
 }
 @media (hover: none) {
   .dock-card-head > button {
@@ -344,14 +376,16 @@
   }
 }
 /*
- * 把手标（grip）：静息隐藏，仅悬停这张卡、指针落在 grip 周围约 1.2 倍感应区、或键盘焦点进卡时显形。
- * 1.2x 只是**显示触发范围**（由 dock.ts 只切 `data-grip-near`），不是图标缩放，也不扩大命中树：
- * 图标保持原尺寸，pointer-events:none 让真实点击/拖动热区仍是卡头原尺寸，不挡相邻按钮与焦点可达。
- * 自明的卡（日历／树／搜索…）标题随 hover 进场（data-quiet-head='1'）：
- * 名字压在正文自己的头上（「日历」叠着月份导航）读作漂浮的碎字。
+ * 把手标（grip）：标题左缘的拖拽暗示，静息隐藏；悬停卡片、键盘焦点进卡、或指针靠近
+ * grip 的 1.2x 感应区时显形（`data-grip-near` 由 dock.ts 切）。pointer-events:none 不挡点击/拖头。
  */
 .dock-card-grip {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-icon-md);
+  height: var(--ui-gap-6);
   color: var(--ui-text-tertiary);
   opacity: 0;
   pointer-events: none;
@@ -362,31 +396,46 @@
 .dock-card[data-grip-near='1'] > .dock-card-head > .dock-card-grip {
   opacity: 1;
 }
-.dock-card[data-quiet-head='1'] > .dock-card-head > .dock-card-title {
+/* 没起名的收纳盘与块窗口：名字在下面已经看得见，悬停/收起时才说第二遍 */
+.dock-card[data-quiet-head='1']:not(:hover, :focus-within, [data-collapsed='1']) > .dock-card-head > .dock-card-title {
   opacity: 0;
-  transition: opacity var(--ui-dur-1) ease;
-}
-.dock-card[data-quiet-head='1']:hover > .dock-card-head > .dock-card-title,
-.dock-card[data-quiet-head='1']:focus-within > .dock-card-head > .dock-card-title,
-.dock-card[data-quiet-head='1'][data-collapsed='1'] > .dock-card-head > .dock-card-title {
-  opacity: 1;
 }
 @media (prefers-reduced-motion: reduce) {
+  .dock-card,
   .dock-card-head > button,
-  .dock-card-grip,
-  .dock-card[data-quiet-head='1'] > .dock-card-head > .dock-card-title {
+  .dock-card-grip {
     transition: none;
   }
 }
 .dock-card-head:active {
   cursor: grabbing;
 }
-/* 单行省略 ＋ 占满剩余宽度 */
+/* 标题一行：主名可省略，副标题不参与省略（资料库卡固定名 + 当前库名） */
 .dock-card-title {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-gap-2);
+  color: inherit;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
 }
+.dock-card-sub {
+  flex: 0 0 auto;
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-normal);
+  white-space: nowrap;
+}
+.dock-card-sub:empty,
+.dock-card-sub[hidden] {
+  display: none;
+}
+/* 正文内距 8px 10px 10px（8 = gap-4 − gap-1，不新造字面量） */
 .dock-card-body {
-  padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3);
+  padding: calc(var(--ui-gap-4) - var(--ui-gap-1)) var(--ui-gap-4) var(--ui-gap-4);
 }
 /*
  * 侧槽窗口 body 尾部的挂载区：块底那台组件原样搬来，样式沿用 `.mount`。
@@ -403,12 +452,22 @@
   min-height: var(--ui-line-h);
   outline: none;
 }
-/* 卡头的按钮比槽头小一档：一排要放收起/动作/单卡/关闭 */
+/* 右上按钮规范：热区 28×28、图标 16px、圆角 8px；选中态用 accent-soft（不整卡染紫）。 */
 .dock-card-btn {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ui-radius-menu-row);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
+}
+.dock-card-btn[aria-pressed='true'],
+.dock-card-btn[aria-pressed='true']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
 /*
@@ -450,8 +509,9 @@
 }
 
 /* 打开一个窗口后短暂描边：Shift+点/拖进来必须「看得见」；保留落影不塌平面 */
-.dock-card[data-flash='1'] {
-  box-shadow: var(--ui-shadow-card), 0 0 0 2px var(--ui-accent);
+.dock-card[data-flash='1'],
+.dock-card[data-window='1'][data-flash='1'] {
+  box-shadow: 0 0 0 2px var(--ui-accent);
 }
 
 /* 窗口的编辑器宿主：与旧 pin-editor 同一条：吃满卡宽，不产生横向溢出 */
@@ -551,7 +611,7 @@ body[data-dock-resizing='1'] * {
   color: var(--ui-text);
 }
 .page-item[data-active='1'] {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-current);
   color: var(--ui-text);
   font-weight: 600;
 }
@@ -896,7 +956,7 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
 }
 .library-row[aria-current='true'] {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-current);
   color: var(--ui-text);
 }
 .library-main {
@@ -1024,8 +1084,8 @@ button.ghost.wide {
   color: var(--ui-accent);
 }
 .cal-title:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .cal-actions {
   display: flex;
@@ -1050,8 +1110,8 @@ button.ghost.wide {
 }
 .cal-today:focus-visible,
 .cal-nav:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .cal-chips {
   display: flex;
@@ -1085,8 +1145,8 @@ button.ghost.wide {
   font-weight: var(--ui-fw-medium);
 }
 .cal-chip:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 /* 月份信息格复用 .cal-label 的跳转语义，但尺寸回到信息格（.cal-label 给选择器是整行标签） */
 .cal-chip.cal-label {
@@ -1218,8 +1278,8 @@ button.ghost.wide {
   color: var(--ui-text);
 }
 .cal-cell:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 /* 今天：强调字色＋细环；选中：实底一档。两者同时成立时选中的软底说话（今天环让位） */
 .cal-cell[data-today='1'] {
@@ -1487,13 +1547,13 @@ button.ghost.wide {
 .dock-tab[data-active='1'] {
   flex-shrink: 0;
   max-width: 200px;
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  background: var(--ui-bg-current);
+  color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
 }
 .dock-tab[data-active='1']:hover {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  background: var(--ui-bg-current);
+  color: var(--ui-text);
 }
 .dock-tab[data-drop='1'] {
   background: var(--ui-bg-hover);
@@ -1510,8 +1570,8 @@ button.ghost.wide {
   box-shadow: inset -2px 0 0 var(--ui-accent);
 }
 .dock-tab:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .dock-tab-icon {
   display: inline-grid;
@@ -1549,8 +1609,8 @@ button.ghost.wide {
   color: var(--ui-text);
 }
 .dock-tab-add:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------- 空页签「打开面板」启动器 */
@@ -1587,8 +1647,8 @@ button.ghost.wide {
   border-radius: var(--ui-radius-lg);
 }
 .dock-launcher:focus-visible .dock-launcher-inner {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
 }
 .dock-launcher-title {
   margin: 0;
@@ -1628,9 +1688,12 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+/* 新页签一开就有键盘落点：统一灰环＋软底，说得清又不像一只报错的框 */
 .dock-launcher-item:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: 2px;
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
 }
 .dock-launcher-item:disabled {
   opacity: var(--ui-quiet);
