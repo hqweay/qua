@@ -671,19 +671,22 @@
   /* 身份色走行上的局部槽（--identity-c，由渲染层按 colorOf 写 token 引用）；
      没有配色的块回落中性——无颜色是合法态。色环（≥2 有色标签）也是这一槽的值 */
   background: var(--identity-c, var(--ui-text-tertiary));
-  opacity: var(--ui-quiet);
+  /* 状态只改 `--marker-dot-rest`，不直接写 opacity：同特异性的状态规则会盖掉悬停让位，
+     点就和抓手叠在一起（tests/marker-hover.test.ts 拦） */
+  opacity: var(--marker-dot-rest, var(--ui-quiet));
   /* 槽里其余件都是绝对定位；在流内的身份文字不许把圆点挤窄 */
   flex: 0 0 auto;
   transition: opacity 120ms ease, transform 120ms ease;
 }
-/* 悬停：抓手替换点（`.grip` 默认隐藏，见下） */
-.marker:hover::before {
+/* 悬停：抓手替换点与多标签色环（`.grip` 默认隐藏，见下） */
+.marker:hover::before,
+.marker:hover .marker-ring {
   opacity: 0;
 }
 /* 带身份色的点是「这一块是谁」的信息，不吃静息 chrome 的半透明：
    暗底上 50% 透明会把彩点压成发灰的暗点（用户对比图的核心差异）。 */
-.marker[style*='--identity-c']::before {
-  opacity: 1;
+.marker[style*='--identity-c'] {
+  --marker-dot-rest: 1;
 }
 /* 可拖动块标/抓手：悬停即抓手手势，拖动期间保持 grabbing，不显示成可点击 pointer。 */
 .marker.handle,
@@ -797,14 +800,7 @@
   .blk[data-body-collapsed='1']:not([data-has-children='1'])
 ) > .left > .marker:not(:hover)::before {
   display: block;
-  opacity: var(--ui-quiet);
-}
-/* 折叠态同样不压暗淡身份色点（选择器权重须盖过上一组折叠规则） */
-:is(
-  .blk[data-collapsed='1'],
-  .blk[data-body-collapsed='1']:not([data-has-children='1'])
-) > .left > .marker[style*='--identity-c']:not(:hover)::before {
-  opacity: 1;
+  opacity: var(--marker-dot-rest, var(--ui-quiet));
 }
 :is(
   .blk[data-collapsed='1'],
@@ -823,6 +819,7 @@
   .marker.marker-text .marker-mark,
   .marker::before,
   .marker .grip,
+  .marker .marker-ring,
   .marker::after {
     transition: none;
   }
@@ -1680,6 +1677,24 @@
   }
   .blk[data-subject-root='1'][data-alias='1'] > .blk-alias {
     gap: var(--ui-gap-2);
+  }
+}
+/* 卡片／分栏窗口的标题跟**自己的宽度**走：窗口再宽，侧槽里也只有三百来像素，
+   视口媒体查询够不着它。文档呈现的根标题同一条口径。 */
+@container qua-window (max-width: 560px) {
+  .dock-window-editor .blk[data-subject-root='1'][data-alias='1'] {
+    --subject-title-fs: var(--ui-fs-xl);
+  }
+  .dock-window-editor[data-presentation='document'] .blk[data-doc-root='1'] {
+    --doc-root-fs: var(--ui-fs-xl);
+  }
+}
+@container qua-window (max-width: 400px) {
+  .dock-window-editor .blk[data-subject-root='1'][data-alias='1'] {
+    --subject-title-fs: var(--ui-fs-lg);
+  }
+  .dock-window-editor[data-presentation='document'] .blk[data-doc-root='1'] {
+    --doc-root-fs: var(--ui-fs-lg);
   }
 }
 .blk.drag-src {
@@ -6035,6 +6050,7 @@
   border-radius: var(--ui-radius-pill);
   background: var(--identity-ring);
   opacity: var(--ui-quiet);
+  transition: opacity 120ms ease;
 }
 .marker.marker-query::before,
 .marker.marker-schema::before,
@@ -7600,7 +7616,7 @@ button.blk-auto-chip {
   flex-basis: 100%;
 }
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
-  font-size: calc(var(--doc-fs) * var(--doc-h1-scale));
+  font-size: var(--doc-root-fs, calc(var(--doc-fs) * var(--doc-h1-scale)));
   font-weight: 600;
 }
 /* 页根/有名字的根的正文是副标题，不跟标题一起放大 */

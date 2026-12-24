@@ -517,6 +517,8 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 /* 窗口的编辑器宿主：与旧 pin-editor 同一条：吃满卡宽，不产生横向溢出 */
 .dock-window-editor {
   min-width: 0;
+  /* 窗口里的标题按这个宽度换档（blocks.css 的 `@container qua-window`） */
+  container: qua-window / inline-size;
 }
 /* 焦点就是光标：contenteditable 宿主在鼠标点击时会被浏览器画一圈 UA 焦点框，
    与正文 #editor / 挂载区 .mount-editor / 查询 .queryview-editor 同一口径去掉；
