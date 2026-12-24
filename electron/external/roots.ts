@@ -20,6 +20,7 @@ import { app, dialog, type BrowserWindow, type OpenDialogOptions } from 'electro
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { Stats } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { open as openFile, realpath, stat, access } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
@@ -241,9 +242,10 @@ export async function pickExternalMedia(win: BrowserWindow | null): Promise<Exte
     title: t('ui.asset.referenceLocal'),
     properties: ['openFile'],
     filters: [
-      { name: 'Media', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'mp4', 'webm', 'mov', 'm4v', 'pdf', 'epub'] },
+      { name: 'Media', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'mp4', 'webm', 'mov', 'm4v', 'mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'pdf', 'epub'] },
       { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'] },
       { name: 'Videos', extensions: ['mp4', 'webm', 'mov', 'm4v'] },
+      { name: 'Audio', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'] },
       { name: 'Books', extensions: ['pdf', 'epub'] },
       { name: 'All files', extensions: ['*'] },
     ],
@@ -258,7 +260,8 @@ export async function registerExternalFile(filePath: string): Promise<ExternalPi
   let realFile: string
   let st: Stats
   try {
-    realFile = await withTimeout(realpath(filePath), IO_TIMEOUT_MS)
+    const expanded = filePath.startsWith('~/') ? join(homedir(), filePath.slice(2)) : filePath
+    realFile = await withTimeout(realpath(expanded), IO_TIMEOUT_MS)
     st = await withTimeout(stat(realFile), IO_TIMEOUT_MS)
   } catch (e) {
     const code = errnoOf(e)

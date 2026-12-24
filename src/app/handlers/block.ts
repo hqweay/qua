@@ -17,6 +17,7 @@ import {
   journalDate,
   journalDateLabel,
   journalId,
+  loneMediaLinkOf,
   plainLen,
   rejectText,
   resolveRef,
@@ -708,18 +709,24 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
 
   /**
-   * **插入文件块**（图片/PDF/EPUB/Markdown 独占一块）：选文件 → 校验 → 入库 → 落成一块。
+   * **插入媒体/文件块**（唯一块级入口）：
+   *   · 不带 url/pick ⇒ 在落点建一个无来源草稿块并聚焦原地输入框；
+   *   · 带 url ⇒ 远程媒体块（机器接口与链接变身走这一支）；
+   *   · 带 pick ⇒ 选本地文件（`owned` 复制入库／`external` 只引用）。
    *
-   * 与 `insert-image` 的分别是**落点形状**：那条把图放进当前这一行（行内原子），
-   * 这条让文件成为一块（自己的说明、尺寸与折叠）。`blockId` 由块菜单灌（右键的那一行）；
-   * 没灌就按光标所在块。入库是异步的，所以这条同样只能交给门面。
+   * 人走的那条同样先问后建块：不会留下一个空壳块等用户贴 URL。
    */
-  'core.editor/insert-file-block': (a, app) => {
-    app.insertFileBlock(a.blockId === undefined ? undefined : S(a.blockId))
-    return true
-  },
-  'core.editor/reference-media': (a, app) => {
-    app.referenceMedia(a.blockId === undefined ? undefined : S(a.blockId))
+  'core.editor/insert-media': (a, app) => {
+    const id = targetBlock(a, app)
+    if (!id) return false
+    if (a.url !== undefined) return app.insertMedia({ afterId: id, url: S(a.url) })
+    if (a.pick === 'owned' || a.pick === 'external') {
+      app.pickMediaFile(id, a.pick)
+      return true
+    }
+    const made = app.ed.insert.insertMediaDraftAfter(id)
+    if (made === null) return false
+    app.focusMediaInput(made)
     return true
   },
   /** 并入资产库／改为引用：换来源是一笔撤销，字节搬运在装配层（门面）异步完成 */
@@ -757,23 +764,20 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return runId !== null
   },
 
-  /** 视频块：不带地址就先出一格输入框 */
-  'core.editor/insert-video': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    if (a.url === undefined) {
-      const made = app.ed.insert.insertVideoAfter(id)
-      if (made === null) return false
-      app.focusVideoUrl(made)
-      return true
+  /** 把正文里一枚远程媒体链接（或整行只有它一条的块）变成 `core/asset` 媒体块 */
+  'core.link/to-media': (a, app) => {
+    if (a.atomId !== undefined) {
+      const hit = app.ed.findRun(S(a.atomId))
+      if (!hit || hit.run.t !== 'link') return false
+      return app.insertMedia({ linkId: hit.run.id, url: hit.run.url })
     }
-    return app.insertVideo({ afterId: id, url: S(a.url) })
-  },
-  'core.block/set-video': (a, app) => app.insertVideo({ blockId: S(a.blockId), url: S(a.url) }),
-  'core.link/to-video': (a, app) => {
-    const hit = app.ed.findRun(S(a.atomId))
-    if (!hit || hit.run.t !== 'link') return false
-    return app.insertVideo({ linkId: hit.run.id, url: hit.run.url })
+    if (a.blockId === undefined) return false
+    const b = app.ed.store.find(S(a.blockId))
+    const link = b ? loneMediaLinkOf(b) : null
+    if (!b || link === null) return false
+    const run = b.content.find((r) => r.t === 'link')
+    if (!run || run.t !== 'link') return false
+    return app.insertMedia({ linkId: run.id, url: link.url })
   },
 
   /**

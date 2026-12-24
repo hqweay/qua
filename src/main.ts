@@ -184,9 +184,10 @@ import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
 import { isTargetKind, type TargetIssue, type TargetKind } from './core/sync/target.ts'
 import { createAutoSync } from './app/sync/auto-sync.ts'
-import { setupVideo } from './app/wiring/video.ts'
-import { loneVideoLinkOf, VIDEO_TYPE } from './core/model/types.ts'
-import { VIDEO_PROP, writeBlockContent } from './core/model/model.ts'
+import { setupMedia } from './app/wiring/media.ts'
+import { classifyMediaInput } from './core/infra/media-input.ts'
+import { loneMediaLinkOf } from './core/model/types.ts'
+import { writeBlockContent, writeBlockSource } from './core/model/model.ts'
 import { textRuns } from './core/model/runs.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps, diff } from './core/kb/diff.ts'
@@ -233,7 +234,7 @@ import { propValueIssue } from './app/commands/props.ts'
 import { parseMarkdown } from './core/markdown/parse.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, readBlockTree, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode, type ReadLimits } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
-import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef, type AssetSource } from './core/model/model.ts'
+import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, type AssetRef, type AssetSource } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
@@ -260,7 +261,7 @@ import { composeExportSurface, type ExportSurfaceDeps } from './ui/export/surfac
 import { ExportImageTooLarge, rasterizeExportSurface } from './ui/export/raster.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, isVideoMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
 import type { LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource, FtsState } from './core/storage/fts-port.ts'
@@ -1747,6 +1748,9 @@ let fillFeed: () => void = () => {}
 let registry: Registry
 /** 截图/自检时静音 toast（产品行为不变，只是不弹提示） */
 let quiet = false
+/** 媒体播放层晚于键位与页签装配：两处经 getter 走同一台实例 */
+let openMediaStage: ((blockId: string, at?: number) => boolean) | null = null
+let mediaStageOpen: () => boolean = () => false
 
 const isMac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform)
 /** 短 id：uuidv7 前 12 位是时间戳（同一毫秒创建的块会撞），所以要短就取**尾部随机段** */
@@ -1777,7 +1781,7 @@ const { keyHints, uiCtx } = setupKeys({
   canGoForward: () => canGoForward(),
   axisActive: () => axis.mode() !== 'normal',
   readerFace: () => surface.showingReader() !== null,
-  playerFace: () => surface.showingPlayer() !== null,
+  mediaStage: () => mediaStageOpen(),
   readerRegion: () => surface.readerRegionPicking(),
 })
 
@@ -4568,7 +4572,7 @@ function annotateExcerpt(bookId: string, text: string, locator: CiteLocator): bo
 }
 
 /**
- * **记一笔**：把播放面的当前时刻记成视频块的子块（位置即归属）。
+ * **记一笔**：把媒体播放层的当前时刻记成媒体块的子块（位置即归属）。
  *
  * 复用摘录那条插入通路（children 末尾、一笔撤销、整屏重排），不另立第二套落点判据；
  * 右槽开视频卡是为了让用户当场写——中栏继续播/停，笔记列在旁边。
@@ -4620,23 +4624,6 @@ const surface = setupSurface({
   settingsDeps: settingsFaceDeps,
   readerDeps: readerFaceDeps,
   mountAssistant: host => assistantHolder.current?.mountTab(host) ?? (() => {}),
-  playerDeps: () => ({
-    title: (id) => {
-      const b = kb.get(id)
-      return b ? blockLabel(b, (mid) => kb.get(mid)) : ''
-    },
-    video: (id) => {
-      const b = kb.get(id)
-      if (!b) return null
-      const source = assetSourceOf(b)
-      const view = source ? sourceViewOf(source) : null
-      if (!view || !assetViewUsable(view) || !isVideoMime(view.mime)) return null
-      return { url: view.url, mime: view.mime }
-    },
-    onCaptureNote: (id, at) => captureVideoNote(id, at),
-    onOpenInDock: (id) => app.openInDock(id, 'right'),
-    onExit: () => void closePlayer(),
-  }),
   confirm: (o) => layers.confirm(o),
   newTabDeps,
   calendarDeps: () => ({
@@ -5127,7 +5114,7 @@ const assets = setupAssets({
   replaceAssetSource: (blockId, source) => {
     const b = kb.get(blockId)
     if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
-    writeProps(blockId, () => writeAssetSource(b, source))
+    writeProps(blockId, () => writeBlockSource(b, source))
     return true
   },
   relocateRoot: relocateExternalRoot,
@@ -5138,6 +5125,16 @@ const assets = setupAssets({
   turnBlankIntoAssetBlock: (blockId, source, title) => ed.insert.turnBlankIntoAssetBlock(blockId, source, title),
   /** 显式「插入资产块」：空行原地变身，有字则在下面新建一块 */
   insertAssetBlockAfter: (blockId, source, title) => ed.insert.insertAssetBlockAfter(blockId, source, title),
+  /** 媒体草稿原地输入框：把来源填进这一块（不新建块） */
+  fillMediaDraft: (blockId, source, title) => {
+    const b = kb.get(blockId)
+    if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
+    writeProps(blockId, () => {
+      writeBlockSource(b, source)
+      if (title !== undefined && title.trim() !== '') writeBlockContent(b, textRuns(title.trim()))
+    })
+    return true
+  },
   pickExternalRef,
   registerExternalPath: LIBRARY_BRIDGE?.externalRegisterPath ? registerExternalPathViaBridge : undefined,
   copyIntoLibraryRef: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? copyIntoLibraryRef : undefined,
@@ -5523,7 +5520,7 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
   split: () => splitView?.port ?? null,
   kb,
   loadDocThen: ensureDocsLoaded,
@@ -5590,10 +5587,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     outlineFilter?.render()
   },
   /**
-   * 阅读面与播放面是**两个来源、一个落点**：换面时 pages 会把两条通道各发一遍
-   * （打开阅读面时同时说「播放面不在前」）。若把「不在前」无条件翻成 `show(null)`，
-   * 就会把刚挂上的那一面立刻收掉——点书只剩 tab、正文还留在编辑器。
-   * ⇒ 提面永远直接切；**清面只让「自己正当前面」的那条通道做**。
+   * 阅读面与视频层是两个落点：换面时 pages 只发阅读面那条通道；
+   * 视频层由 `onPlayer` 在导航装载完成后单独开，不进中心表面。
    */
   onReader: (ref) => {
     if (ref) surface.show({ kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) })
@@ -5602,8 +5597,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     outlineFilter?.render()
   },
   onPlayer: (ref) => {
-    if (ref) surface.show({ kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) })
-    else if (surface.showingPlayer() !== null) surface.show(null)
+    openMediaStage?.(ref.blockId, ref.at)
     syncCenterHeadVisibility()
     outlineFilter?.render()
   },
@@ -6101,8 +6095,8 @@ const automationTargetDeps = (automationId: string) => ({
   query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId], today: todayISO() }).map((h) => h.blockId),
 })
 
-/** 视频块：行里画封面，播放器在独立一层 */
-const video = setupVideo({
+/** 媒体块：行里画卡片，播放器在独立一层 */
+const media = setupMedia({
   copy: clipboard.copy,
   writeImage: clipboard.writeImage,
   editDescription: id => ed.focusAt(id, 0),
@@ -6129,29 +6123,40 @@ const video = setupVideo({
     const parsed = parseMarkdown(markdown)
     return ed.clip.pasteParsed(parsed.blocks, parsed.unsupported, { appendTo: parentId }).applied
   },
-  insertAfter: (id, url) => ed.insert.insertVideoAfter(id, url),
+  insertAfter: (id, url) => ed.insert.insertAssetBlockAfter(id, { kind: 'remote', url }),
   fromLink: (linkId, url) => {
     const hit = ed.findRun(linkId)
     if (!hit || hit.run.t !== 'link') return null
     const title = hit.run.v === hit.run.url ? '' : hit.run.v
-    // 句子里的链接不动它，播放器放到下一行；整行就这一条才原地变
-    if (loneVideoLinkOf(hit.block) === null) return ed.insert.insertVideoAfter(hit.block.id, url, title)
+    // 句子里的链接不动它，媒体块放到下一行；整行就这一条才原地变
+    if (loneMediaLinkOf(hit.block) === null) return ed.insert.insertAssetBlockAfter(hit.block.id, { kind: 'remote', url }, title)
     const id = hit.block.id
     runTx((tx) => tx.patch(id, (b) => {
-      setBlockType(b, VIDEO_TYPE)
+      setBlockType(b, ASSET_TYPE)
       writeBlockContent(b, title === '' ? [] : textRuns(title))
-      b.props = { ...(b.props ?? {}), [VIDEO_PROP]: url }
+      writeBlockSource(b, { kind: 'remote', url })
     }), { repaint: true })
     return id
   },
   openExternal: (url) => void app.openExternal(url),
+  captureNote: (id, at) => captureVideoNote(id, at),
+  openInDock: (id) => app.openInDock(id, 'right'),
   toast: (text, kind) => app.toast(text, kind),
 })
 
-blocks.subscribe(() => video.stage.syncSource())
+openMediaStage = (blockId, at) => media.stage.open(blockId, at)
+mediaStageOpen = () => media.stage.openBlockId() !== ''
+blocks.subscribe(() => media.stage.syncSource())
+
+/** 媒体：行在屏上就原地开层；不在才导航到那一块，装载后由 `onPlayer` 接回播放层 */
+function playMedia(id: string, at?: number): boolean {
+  if (document.querySelector(`[data-media-slot="${id}"]`) !== null) return media.stage.open(id, at)
+  return openPlayer(id, at)
+}
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
-  drawVideo: (block, into) => video.draw(block, into),
+  mediaCover: (blockId, url) => media.coverOf(blockId, url),
+  mediaCanPlay: () => media.canPlay(),
   getRegistry: () => registry,
   uiCtx,
   isMac,
@@ -7339,11 +7344,38 @@ const app: App = {
    * 原生对话框只在主进程有，而这条路浏览器里也能走通，没必要分两套。
    */
   pickImage: () => assets.pickImageViaFileInput(),
-  /** 插入**文件块**（图片/PDF/EPUB/Markdown 独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
-  insertFileBlock: (blockId) => assets.pickFileBlock(blockId),
-  /** 引用本机媒体：只登记来源，不拷贝字节 */
-  referenceMedia: (blockId) => assets.pickExternalMediaBlock(blockId),
+  /** 聚焦媒体草稿块的原地输入框 */
+  focusMediaInput: (id) => {
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLInputElement>(`[data-media-input="${id}"]`)
+      if (!el) return
+      el.focus()
+      el.select()
+    })
+  },
+  /** 原地输入框提交：自动识别在线视频/音频链接、本机路径 */
+  submitMediaInput: (blockId, raw) => {
+    const parsed = classifyMediaInput(raw)
+    if (parsed.kind === 'remote') return media.insert({ blockId, url: parsed.url })
+    if (parsed.kind === 'local') {
+      void assets.fillMediaDraftFromPath(blockId, parsed.path)
+      return true
+    }
+    if (parsed.kind === 'unsupported-url') {
+      app.toast(t('ui.video.badUrl'), 'warn')
+      return false
+    }
+    app.toast(t('ui.media.inputBad'), 'warn')
+    return false
+  },
+  /** 粘贴文件/路径到媒体输入框：填进草稿块 */
+  fillMediaDraftFiles: (blockId, files) => {
+    void assets.fillMediaDraftFiles(blockId, files)
+  },
+  /** 媒体/文件块选文件：`owned` 复制入库，`external` 只登记来源 */
+  pickMediaFile: (blockId, mode) => assets.pickMediaFile(blockId, mode),
   pickAssetValue: (onPick, opts) => assets.pickAssetValue(onPick, opts),
+  openMediaCoverPicker: (blockId, anchor, trigger) => panels.openPosterSource(blockId, anchor, trigger),
   ingestAssetFiles: (files, onPick) => assets.ingestAssetFiles(files, onPick),
   insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
   retryExternalBlock: (blockId) => assets.retryExternalBlock(blockId),
@@ -7365,10 +7397,7 @@ const app: App = {
    * web 下就是浏览器的新标签。两处都不在 app 里开一个裸窗口。
    */
   openExternal: (url) => assets.openExternalUrl(url),
-  insertVideo: (o) => video.insert(o),
-  focusVideoUrl: (id) => {
-    requestAnimationFrame(() => document.querySelector<HTMLInputElement>(`[data-video-url="${id}"]`)?.focus())
-  },
+  insertMedia: (o) => media.insert(o),
   fetchLinkTitle: (runId) => fetchLinkTitleRun(runId),
   autoFetchLinkTitle: (runId) =>
     prefs().linkTitleOnPaste && LIBRARY_BRIDGE?.fetchLinkTitle ? fetchLinkTitleRun(runId) : false,
@@ -7775,8 +7804,8 @@ const app: App = {
     return app.openReader(cite.block, cite.locator)
   },
   closeReader: () => closeReader(),
-  openPlayer: (id, at) => openPlayer(id, at),
-  closePlayer: () => closePlayer(),
+  openPlayer: (id, at) => playMedia(id, at),
+  closePlayer: () => media.stage.close(),
   cancelReaderRegion: () => surface.cancelReaderRegion(),
   nextTab: () => nextTab(),
   prevTab: () => prevTab(),
@@ -8736,6 +8765,7 @@ const {
   openPropertiesDrawer,
   isDrawerOriginPress,
   openBlockConfig,
+  openPosterSource,
   mountBlockView,
   mountEmbedView,
   viewShown,
@@ -8804,7 +8834,11 @@ const {
       },
       onOpenBook: (id) => openReader(id),
       bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
-      onOpenVideo: (id) => openPlayer(id),
+      onOpenMedia: (id) => app.openPlayer(id),
+      onSetCover: (id, trigger) => app.openMediaCoverPicker(id, trigger.getBoundingClientRect(), trigger),
+      canPlayMedia: () => media.canPlay(),
+      remoteCover: (id, url) => media.coverOf(id, url),
+      onOpenExternal: (url) => void app.openExternal(url),
       onRetry: (id) => app.retryExternalBlock(id),
       onRelink: (id) => void app.relinkExternalBlock(id),
       onReimport: (id) => void app.reimportExternalBlock(id),
@@ -8848,6 +8882,7 @@ panels = {
   openPropertiesDrawer,
   isDrawerOriginPress,
   openBlockConfig,
+  openPosterSource,
   mountBlockView,
   mountEmbedView,
   viewShown,

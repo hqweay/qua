@@ -839,7 +839,6 @@ export interface ViewEvents {
    * 点击进源浮层的动作由装配层在回调里接。
    */
   mathBody?: (block: Block, into: HTMLElement) => void
-  videoBody?: (block: Block, into: HTMLElement) => void
   /**
    * **代码块语言徽章的落点**：点它换语言（`anchor` 是徽章自己的矩形）。
    *
@@ -4987,7 +4986,6 @@ export class BlockEditor {
       code: e.codeBody !== undefined,
       asset: e.assetBody !== undefined,
       math: e.mathBody !== undefined,
-      video: e.videoBody !== undefined,
     }
   }
 

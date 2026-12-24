@@ -527,7 +527,6 @@ export const EN3 = {
   'menu.label.image': 'Image',
   'menu.label.imageBlock': 'Image block',
   'menu.label.fileBlock': 'File block',
-  'menu.label.referenceMedia': 'Reference local file (not copied into library)',
   'menu.label.imageSize': 'Size & alignment',
   'menu.label.imageFull': 'Full width',
   'menu.label.imageW75': '75% width',

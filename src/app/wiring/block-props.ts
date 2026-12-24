@@ -34,14 +34,11 @@ import {
   CODE_TEXT_PROP,
   MATH_TYPE,
   MATH_TEXT_PROP,
-  VIDEO_PROP,
-  VIDEO_TYPE,
-  loneVideoLinkOf,
-  videoUrlOf,
   mathBodyOf,
   mathRunOf,
   codeTextOf,
   assetOf,
+  remoteUrlOf,
   uuidv7Hex,
   untitledAliasOf,
   claimAlias,
@@ -704,26 +701,6 @@ function applyBlockTypeTx(tx: KbTx, b: Block, typeId: string, lang?: string): bo
     })
     return true
   }
-  /** 整行就一条视频链接 ⇒ 变成视频块；反过来，地址回到行里当链接，标题当它的字 */
-  if (typeId === VIDEO_TYPE) {
-    const link = loneVideoLinkOf(b)
-    if (link === null) return false
-    tx.patch(b.id, (x) => {
-      setBlockType(x, VIDEO_TYPE)
-      writeBlockContent(x, link.text === link.url || link.text === '' ? [] : textRuns(link.text))
-      x.props = { ...(x.props ?? {}), [VIDEO_PROP]: link.url }
-    })
-    return true
-  }
-  if (blockTypeOf(b) === VIDEO_TYPE) {
-    const url = videoUrlOf(b)
-    tx.patch(b.id, (x) => {
-      const title = plainText(x.content).trim()
-      setBlockType(x, typeId)
-      if (url !== '') writeBlockContent(x, [{ id: uuidv7Hex(), t: 'link', v: title === '' ? url : title, url }])
-    })
-    return true
-  }
   /**
    * **整行只有一张图** ⇒ 可以把它提成图片块（hash 从行里搬到 `_asset`，
    * 行上的文件名快照搬成说明）。这是「空行贴图变图片块」的逆动作。
@@ -755,8 +732,15 @@ function applyBlockTypeTx(tx: KbTx, b: Block, typeId: string, lang?: string): bo
      */
     if (wasAsset && !willAsset) {
       const hash = assetOf(x)
+      const remote = remoteUrlOf(x)
+      const title = plainText(x.content).trim()
       setBlockType(x, typeId)
-      if (hash !== '') writeBlockContent(x, [...x.content, { id: uuidv7Hex(), t: 'asset', asset: hash }])
+      if (remote !== '') {
+        // 远程媒体换回正文：地址变回普通链接（不静默把用户贴的地址丢掉）
+        writeBlockContent(x, [{ id: uuidv7Hex(), t: 'link', v: title === '' ? remote : title, url: remote }])
+      } else if (hash !== '') {
+        writeBlockContent(x, [...x.content, { id: uuidv7Hex(), t: 'asset', asset: hash }])
+      }
     } else if (!wasCode && willCode) {
       /**
        * **行文本与代码文档换家**（判定见 `CODE_TEXT_PROP`）：转成代码 ⇒ 这一行的字

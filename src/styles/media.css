@@ -72,53 +72,6 @@
   z-index: var(--ui-z-rail);
 }
 
-.asset-video {
-  display: inline-flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  width: min(100%, 320px);
-  max-width: 320px;
-}
-
-.asset-video-open {
-  cursor: pointer;
-}
-
-.asset-video-frame {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-sunken);
-  color: var(--ui-text-tertiary);
-}
-
-.asset-video-frame > svg {
-  position: absolute;
-  pointer-events: none;
-}
-
-.asset-video-play {
-  position: absolute;
-  z-index: var(--ui-z-sticky-cell);
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  box-shadow: var(--ui-shadow-low);
-  transition: opacity var(--ui-dur-1) ease;
-}
-
-.asset-video-open:hover .asset-video-play {
-  opacity: 0.82;
-}
-
 /*
  * 离线/无权限的图片：外面包一层列，让「最后已知的脸」和「现在怎么找回来」上下排。
  * 宽度归宿主，比例仍归 `.asset-figure`（它读 `--asset-w`）——这一层不再乘一次。
@@ -203,13 +156,6 @@
 .asset-recover-act:disabled {
   opacity: var(--ui-faint);
   cursor: default;
-}
-
-.asset-video-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-width: 0;
 }
 
 .asset-source-badge {

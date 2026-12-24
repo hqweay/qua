@@ -167,8 +167,8 @@ export type PagesDeps = {
    * **同一张块 tab 的另一面**——tab 身份、doc、历史都还在，只是编辑器让位给阅读器。
    */
   onReader?: (ref: { blockId: string; locator?: CiteLocator } | null) => void
-  /** 块 tab 的第三个面：视频播放面（回到大纲传 `null`）。 */
-  onPlayer?: (ref: { blockId: string; at?: number } | null) => void
+  /** 视频播放层请求：导航装载完成后打开这一块的原地播放层（可带起播秒数）。 */
+  onPlayer?: (ref: { blockId: string; at?: number }) => void
   /** 这张块 tab 正看着资料库的文件夹（由那一块的身份推出，不存在 tab 上）；不是就传 `null` */
   onFolder?: (id: string | null) => void
   /** 资料库的文档：下面装了东西的画成文件夹；不归资料库管 ⇒ undefined */
@@ -201,8 +201,8 @@ export type TabInfo = {
   blockId: string | null
   /** 日记流页签：标题是表面名，不前缀「哪一天」 */
   feed: boolean
-  /** 块页签当前面（大纲＝编辑区；阅读／播放不是）；表面页签没有面 */
-  face: 'outline' | 'reader' | 'player' | 'folder' | null
+  /** 块页签当前面（大纲＝编辑区；阅读不是）；表面页签没有面 */
+  face: 'outline' | 'reader' | 'folder' | null
   /** 表面页签的身份（派生/工具面）；块页签没有 */
   surface?: SurfaceRef
   /** 空白页签（新页签）：没有块也没有表面，尚未去任何地方 */
@@ -217,6 +217,8 @@ export function setupPages(deps: PagesDeps) {
    * 期间用户又点了别处（或切了 tab）⇒ 旧那次晚到不得把新屏盖回去。
    */
   let navSeq = 0
+  /** 播放请求：目标 tab 真正装载上屏后才交给播放层，免得原地贴位找不到行而缩成小窗 */
+  let pendingPlay: { blockId: string; at?: number } | null = null
 
   /** 画屏前先装齐宿主派生栏，装齐（或预算到）再提交；并发导航只保留最后一次。 */
   function warmThen(hosts: readonly Block[], commit: () => void, settled?: (committed: boolean) => void): void {
@@ -293,9 +295,7 @@ export function setupPages(deps: PagesDeps) {
      * 面不是新 tab：身份／标题／关闭／历史全复用；`activeId` 一变就回大纲
      * （否则回退一步会拿阅读面盖住别的块）。会话态、不写 prefs。
      */
-    face: 'outline' | 'reader' | 'player'
-    /** 进播放面时的一次性跳转（秒）；离开面即清。 */
-    playerAt?: number
+    face: 'outline' | 'reader'
     doc: Doc
     shells: readonly ShellCol[]
     layout: SecLayout
@@ -388,6 +388,14 @@ export function setupPages(deps: PagesDeps) {
   /** 看着「我的资料库」这一层的 tab：它没有正文，编辑器让位给卡片页 */
   const folderOf = (tab: TabState | null | undefined): string | null =>
     tab?.kind === 'block' && !tab.feed && isLibraryRoot(kb.get(tab.activeId)) ? tab.activeId : null
+  /** 当前这次导航落定后，若请求播放的就是这张块 tab，就把请求交给播放层；过期请求一并丢掉 */
+  function flushPlay(tab: TabState | undefined): void {
+    const req = pendingPlay
+    if (req === null) return
+    pendingPlay = null
+    if (tab?.kind !== 'block' || tab.activeId !== req.blockId || tab.face !== 'outline' || folderOf(tab) !== null) return
+    deps.onPlayer?.({ blockId: req.blockId, ...(req.at !== undefined ? { at: req.at } : {}) })
+  }
 
   const tabShellDate = (tab: TabState): string => {
     if (tab.kind !== 'block' || tab.feed) return ''
@@ -624,6 +632,7 @@ export function setupPages(deps: PagesDeps) {
       enterTabSurface(deps.getChrome().centerSurfaceEl)
       deps.syncCrumbs(true)
       deps.renderDocks()
+      flushPlay(undefined)
       syncNav()
       emitTabs()
       return
@@ -661,8 +670,8 @@ export function setupPages(deps: PagesDeps) {
      * （编辑器构造/装载要量 DOM，隐藏着量会量成 0 宽）。
      */
     deps.onReader?.(tab.face === 'reader' ? { blockId: tab.activeId } : null)
-    deps.onPlayer?.(tab.face === 'player' ? { blockId: tab.activeId, ...(tab.playerAt !== undefined ? { at: tab.playerAt } : {}) } : null)
     deps.onFolder?.(folderOf(tab))
+    flushPlay(tab)
     syncNav()
     emitTabs()
   }
@@ -1295,8 +1304,8 @@ export function setupPages(deps: PagesDeps) {
     // 换库之后第一屏总是块视图：表面宿主要回到编辑器，别把旧面的身体留在中心
     deps.onSurface?.(null)
     deps.onReader?.(null)
-    deps.onPlayer?.(null)
     deps.onFolder?.(null)
+    pendingPlay = null
     emitTabs()
   }
 
@@ -1391,12 +1400,8 @@ export function setupPages(deps: PagesDeps) {
      * 任何一次「换这一屏的内容」都回到大纲面：阅读面属于**这一本书**，不是 tab 的
      * 持久属性。漏这一步，回退一步／点链接之后会拿阅读面盖住别的块。
      */
-    if (tab) {
-      tab.face = 'outline'
-      tab.playerAt = undefined
-    }
+    if (tab) tab.face = 'outline'
     deps.onReader?.(null)
-    deps.onPlayer?.(null)
     deps.onFolder?.(folderOf(tab))
     // 装载边界：空 journal 天在这里补首子块（经事务、一条 op）——
     // 所有「打开」命令共用的唯一归一落点，`rootsFor`／命令层只选择、不写库
@@ -1936,10 +1941,8 @@ export function setupPages(deps: PagesDeps) {
     if (tab.face !== 'reader') {
       captureActive()
       tab.face = 'reader'
-      tab.playerAt = undefined
     }
     deps.onReader?.({ blockId: id, ...(locator ? { locator } : {}) })
-    deps.onPlayer?.(null)
     return true
   }
 
@@ -1951,16 +1954,15 @@ export function setupPages(deps: PagesDeps) {
     const tab = currentTab()
     if (!tab || tab.kind !== 'block' || tab.face !== 'reader') return false
     tab.face = 'outline'
-    tab.playerAt = undefined
     deps.onReader?.(null)
-    deps.onPlayer?.(null)
     deps.getMainEd().restoreViewState(tab.state, { focus: hasMirrorFocus(tab.state), fallbackCaret: false })
     return true
   }
 
   /**
-   * **打开视频的播放面**：与阅读面同一条 tab 去重；面属于这一块，`activeId` 一变即回大纲。
-   * 播放器实例归表面宿主，行里不挂 `<video>`。
+   * **打开视频（原地播放层）**：与阅读面同一条 tab 去重。
+   * 先把这块的视图装上前台；真正开层在 `flushPlay`（装载完成、行挂出来之后），
+   * 否则原地贴位找不到那一行会被播放层当成滚走而缩成小窗。
    */
   function openPlayer(id: string, at?: number): boolean {
     initTabs()
@@ -1968,39 +1970,23 @@ export function setupPages(deps: PagesDeps) {
       deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openPlayer(id, at)))
       return true
     }
+    pendingPlay = { blockId: id, ...(at !== undefined ? { at } : {}) }
     const existing = tabs.find((tab) => tabShowsView(tab, id, false))
     split()?.focusMain()
-    if (existing) bringToMain(existing.id)
-    else if (!openInNewTab(id, false)) return false
-    const tab = currentTab()
-    if (!tab || tab.kind !== 'block' || tab.activeId !== id) return false
-    if (tab.face !== 'player') {
-      captureActive()
-      tab.face = 'player'
-      tab.playerAt = at
-    } else if (at !== undefined) {
-      tab.playerAt = at
+    if (existing) {
+      bringToMain(existing.id)
+      const tab = currentTab()
+      if (tab && tab.kind === 'block' && tab.activeId === id) {
+        if (tab.face === 'reader') closeReader()
+        flushPlay(tab)
+      }
+      return true
     }
-    deps.onReader?.(null)
-    deps.onPlayer?.({ blockId: id, ...(tab.playerAt !== undefined ? { at: tab.playerAt } : {}) })
+    if (!openInNewTab(id, false)) {
+      pendingPlay = null
+      return false
+    }
     return true
-  }
-
-  /** 回大纲面（Esc／抬头返回键共用）。当前不在播放面 ⇒ `false`。 */
-  function closePlayer(): boolean {
-    const tab = currentTab()
-    if (!tab || tab.kind !== 'block' || tab.face !== 'player') return false
-    tab.face = 'outline'
-    tab.playerAt = undefined
-    deps.onPlayer?.(null)
-    deps.getMainEd().restoreViewState(tab.state, { focus: hasMirrorFocus(tab.state), fallbackCaret: false })
-    return true
-  }
-
-  /** 当前块 tab 是不是停在播放面（Esc 的 `when` 与诊断用） */
-  function playerFaceBlock(): string | null {
-    const tab = currentTab()
-    return tab && tab.kind === 'block' && tab.face === 'player' ? tab.activeId : null
   }
 
   /** 当前块 tab 是不是停在阅读面（Esc 的 `when` 与诊断用） */
@@ -2044,8 +2030,6 @@ export function setupPages(deps: PagesDeps) {
     closeReader,
     readerFaceBlock,
     openPlayer,
-    closePlayer,
-    playerFaceBlock,
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
     canGoBack: () => (paneTab()?.nav ?? nav).back.length > 0,

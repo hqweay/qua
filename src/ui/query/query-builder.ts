@@ -57,6 +57,7 @@ const ASSET_TEXT: Record<AssetKind, MsgId> = {
   image: 'ui.query.asset.image',
   book: 'ui.query.asset.book',
   video: 'ui.query.asset.video',
+  audio: 'ui.query.asset.audio',
 }
 
 export function assetText(kind: AssetKind): string {

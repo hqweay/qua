@@ -3600,6 +3600,13 @@
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
 }
+.poster-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-gap-1);
+}
 /* 2. 块配置段里，轻动作行（脸／露面／显示）贴着标签；富值行（别名／标签／属于）
  *    走 `data-stack`，标签单独一行。
  *    字段标签走「小节标题」角色（fs-xs ＋ secondary，与弹窗的段标题同一份——
@@ -7385,7 +7392,7 @@ button.blk-auto-chip {
 .blk[data-asset='1'] > .blk-asset-body {
   position: relative;
 }
-.blk[data-asset='1'] > .blk-asset-body::before {
+.blk[data-asset='1']:not([data-media-block='1']) > .blk-asset-body::before {
   content: '';
   position: absolute;
   left: calc(

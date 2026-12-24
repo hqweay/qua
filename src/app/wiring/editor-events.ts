@@ -92,7 +92,10 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { MirrorTriggerRequest } from '../../app/wiring/retrieval.ts'
 
 export interface EditorEventsDeps {
-  drawVideo: (block: Block, into: HTMLElement) => void
+  /** 远程媒体封面（按块与地址查；未问到 ⇒ 空串，问到后由 media wiring 重画） */
+  mediaCover: (blockId: string, url: string) => string
+  /** 这台机器能不能内联播媒体（web 无壳时远程视频退化为浏览器打开） */
+  mediaCanPlay: () => boolean
   setEd: (e: BlockEditor) => void
   getRegistry: () => Registry
   layers: Layers
@@ -1236,12 +1239,9 @@ function viewEvents(
       drawMathBody(block, into, {
         onEdit: (id) => void getRegistry().invoke('core.editor/open-math', { blockId: id }, 'view', uiCtx()),
       }),
-    /** **视频块的身体**：封面与空位（播放器在独立一层，见 `ui/video/video-stage.ts`） */
-    videoBody: (block, into) => deps.drawVideo(block, into),
     /**
-     * **图片块的身体**（那张图）：没有实例、没有编辑器，所以不进缓存表；
-     * 与代码块同一条门（块的真实位置与结果行都画——图不是另一台编辑器，没有递归面）。
-     * 宽度把手松手时写一次 `_w`（`≥ 0.99` 视为铺满，写侧摘键）。
+     * **媒体/文件块的身体**：图片、书、本地视频/音频与远程视频共用这一份分派；
+     * 没有编辑器实例、没有 dispose，原地播放器仍住独立一层（`ui/media/media-stage.ts`）。
      */
     assetBody: (block, into) =>
       drawAssetBody(block, into, {
@@ -1264,8 +1264,16 @@ function viewEvents(
         /** 书卡：点它进这本书的阅读面（书不是另一台编辑器，不进实例缓存） */
         onOpenBook: (id) => getApp().openReader(id),
         bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
-        /** 视频卡：点它进播放面（播放器住面里，行里没有活视频实例） */
-        onOpenVideo: (id) => getApp().openPlayer(id),
+        /** 媒体卡（本地视频/音频与远程视频）：点它进原地播放层 */
+        onOpenMedia: (id) => getApp().openPlayer(id),
+        onSetCover: (id, trigger) => void getApp().openMediaCoverPicker(id, trigger.getBoundingClientRect(), trigger),
+        canPlayMedia: () => deps.mediaCanPlay(),
+        remoteCover: (id, url) => deps.mediaCover(id, url),
+        onOpenExternal: (url) => void getApp().openExternal(url),
+        /** 无来源媒体草稿的原地输入：粘贴自动识别，或按钮选文件 */
+        onMediaInput: (id, value) => void getApp().submitMediaInput(id, value),
+        onMediaInputFiles: (id, files) => getApp().fillMediaDraftFiles(id, files),
+        onMediaPickFile: (id, mode) => getApp().pickMediaFile(id, mode),
         /** 外部来源不可用时的三个恢复动作（选文件/弹目录归装配层） */
         onRetry: (id) => getApp().retryExternalBlock(id),
         onRelink: (id) => void getApp().relinkExternalBlock(id),

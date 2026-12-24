@@ -981,7 +981,7 @@ export class RenderOps {
   private renderedWithEvents = false
   private eventsPresent(): boolean {
     const ev = this.ed.events
-    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.mathBody || ev.videoBody || ev.propsLine || ev.assetView))
+    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.mathBody || ev.propsLine || ev.assetView))
   }
 
   /**
@@ -2851,7 +2851,6 @@ export class RenderOps {
       assetBody: (b, into) => this.ed.events.assetBody?.(b, into),
       /** 数学身体：没有实例要回收，直接转给装配层（点击进源浮层在回调里接）。 */
       mathBody: (b, into) => this.ed.events.mathBody?.(b, into),
-      videoBody: (b, into) => this.ed.events.videoBody?.(b, into),
 
         // 身体块行头的动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),

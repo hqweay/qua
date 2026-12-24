@@ -10,7 +10,7 @@
  * `createImageBitmap` ⇒ 尺寸读不出（`undefined`），守卫自然跳过——
  * 断言只关心 hash 与嗅探，不依赖尺寸。
  */
-import { MAX_IMAGE_PIXELS, isMarkdownFileName, sha256Hex, sniffAssetMime, sniffImageMime } from '../infra/assets.ts'
+import { MAX_IMAGE_PIXELS, isMarkdownFileName, mimeOfExt, sha256Hex, sniffAssetMime, sniffImageMime } from '../infra/assets.ts'
 
 /** 一份已通过入库前检查的字节（两个 `put` 实现共用的中间形状）。 */
 export interface PreparedAsset {
@@ -58,7 +58,15 @@ export async function prepareAssetBlob(blob: Blob): Promise<PreparedAsset> {
   const name = (blob as Blob & { name?: unknown }).name
   // Markdown 没有魔数：显式文件名才认，不按内容猜（字节仍是身份，文件名只补 mime）
   const named = sniffed === null && typeof name === 'string' && isMarkdownFileName(name)
-  const mime = sniffed ?? (named ? 'text/markdown' : blob.type || 'application/octet-stream')
+  // 音频没有魔数嗅探：浏览器给的 `File.type` 为空时用后缀兜底，避免音频落成任意文件
+  const fallback = sniffed === null && typeof name === 'string' ? mimeOfExt(name) : null
+  const mime =
+    sniffed ??
+    (named
+      ? 'text/markdown'
+      : blob.type && blob.type !== 'application/octet-stream'
+        ? blob.type
+        : fallback ?? (blob.type || 'application/octet-stream'))
   let w: number | undefined
   let h: number | undefined
   if (sniffImageMime(bytes)) {

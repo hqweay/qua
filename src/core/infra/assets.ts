@@ -207,12 +207,12 @@ export function bookIconName(kind: BookKind): 'book-open' | 'book-text' {
  * pdf 与 epub 合成 `book`：阅读面由同一个引擎族接、同一套摘录语义；把格式漏进
  * 条件语言，用户就会去问「哪些是 pdf」——那是资产详情，不是块的事实。
  */
-export type AssetKind = 'image' | 'book' | 'video'
+export type AssetKind = 'image' | 'book' | 'video' | 'audio'
 
-export const ASSET_KINDS = ['image', 'book', 'video'] as const
+export const ASSET_KINDS = ['image', 'book', 'video', 'audio'] as const
 
 export function isAssetKind(v: unknown): v is AssetKind {
-  return v === 'image' || v === 'book' || v === 'video'
+  return v === 'image' || v === 'book' || v === 'video' || v === 'audio'
 }
 
 /**
@@ -231,18 +231,40 @@ export function assetKindOf(mime: string | undefined): AssetKind | null {
   if (bookKindOf(mime) !== null) return 'book'
   if (isImageMime(mime)) return 'image'
   if (isVideoMime(mime)) return 'video'
+  if (isAudioMime(mime)) return 'audio'
+  return null
+}
+
+/** 媒体种类：本地媒体与在线媒体共用这张表（块标、能力、引擎选择都从这里读）。 */
+export type MediaKind = 'video' | 'audio'
+
+/** 媒体种类 → 块标图标：本地字节与在线来源同一种媒体共用同一枚。加音频只多一行。 */
+export const MEDIA_FACE_ICON: Record<MediaKind, string> = {
+  video: 'lucide:video',
+  audio: 'lucide:audio-lines',
+}
+
+export function isAudioMime(mime: string | undefined): mime is string {
+  return typeof mime === 'string' && mime.startsWith('audio/')
+}
+
+/** MIME → 媒体种类（不认识的 ⇒ `null`）；`isVideoMime` 的 allowlist 仍只有视频一种真相。 */
+export function mediaKindOfMime(mime: string | undefined): MediaKind | null {
+  if (isVideoMime(mime)) return 'video'
+  if (isAudioMime(mime)) return 'audio'
   return null
 }
 
 /**
- * 资产子类的块标图标：书与图共用 `core/asset` 骨架，块类型分不出来，只能按 MIME 分家。
- * 返回裸名，调用方按通道补前缀（`renderIcon` 要 `lucide:`）；视频不在这里——它自己的封面就是脸。
+ * 资产子类的块标图标（完整 `lucide:` 名）：书、图、媒体共用 `core/asset` 骨架，
+ * 块类型分不出来，只能按 MIME 分家。媒体走 `MEDIA_FACE_ICON`，与在线媒体共用同一格。
  */
-export function assetFaceIconName(mime: string | undefined): 'image' | 'book-open' | 'book-text' | undefined {
+export function assetFaceIcon(mime: string | undefined): string | undefined {
   const book = bookKindOf(mime)
-  if (book !== null) return bookIconName(book)
-  if (isImageMime(mime)) return 'image'
-  return undefined
+  if (book !== null) return `lucide:${bookIconName(book)}`
+  if (isImageMime(mime)) return 'lucide:image'
+  const media = mediaKindOfMime(mime)
+  return media === null ? undefined : MEDIA_FACE_ICON[media]
 }
 
 /** 64 位小写 hex：内容寻址地址的形状。 */
@@ -358,6 +380,10 @@ export function extOf(mime: string): string {
       return 'ogg'
     case 'audio/mp4':
       return 'm4a'
+    case 'audio/aac':
+      return 'aac'
+    case 'audio/flac':
+      return 'flac'
     case 'text/plain':
       return 'txt'
     case 'text/markdown':
@@ -406,6 +432,10 @@ export function mimeOfExt(filename: string): string | null {
       return 'audio/ogg'
     case 'm4a':
       return 'audio/mp4'
+    case 'aac':
+      return 'audio/aac'
+    case 'flac':
+      return 'audio/flac'
     case 'txt':
       return 'text/plain'
     case 'md':
@@ -531,7 +561,7 @@ export function isVideoMime(mime: string | undefined): mime is VideoMime {
  * 从字节头判视频容器。
  *
  * 只认容器不认编码：MP4 里也可能装 HEVC 等编码，WebM 里也可能装不支持的编码。
- * 入库/引用时先按容器收，播放器真放不出来时由播放面给「无法播放」——
+ * 入库/引用时先按容器收，播放器真放不出来时由播放层给「无法播放」——
  * 在头部猜编码会把「容器对、编码不支持」误判成「不是视频」。
  */
 export function sniffVideoMime(bytes: Uint8Array): VideoMime | null {

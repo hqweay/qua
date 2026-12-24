@@ -25,9 +25,14 @@ import {
   assetWidthOf,
   plainText,
   assetSourceOf,
+  posterOf,
+  isPosterValue,
+  remoteUrlOf,
   type AssetSource,
   type Block,
 } from '../../core/index.ts'
+import { remoteMediaOf, type RemoteMediaInfo } from '../../core/infra/remote-media.ts'
+import { classifyMediaInput } from '../../core/infra/media-input.ts'
 import {
   assetKindOf,
   assetThumbUrl,
@@ -41,9 +46,10 @@ import {
   type AssetView,
   type BookKind,
 } from '../../core/infra/assets.ts'
-import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
+import { assetRefView, formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
 import { ensureSourceProbe, sourceProbeAvailable } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
+import { createMediaCard } from '../media-card.ts'
 
 export interface AssetBodyHooks {
   /**
@@ -65,8 +71,20 @@ export interface AssetBodyHooks {
   onOpenBook?: (blockId: string) => void
   /** 这本书的阅读进度（0..1）；没有读过／不是书 ⇒ `null`（不画进度条） */
   bookProgress?: (blockId: string) => number | null
-  /** 点视频卡进播放面。不接 ⇒ 卡不可点（静态投影没有可换的面）。 */
-  onOpenVideo?: (blockId: string) => void
+  /** 点媒体卡进原地播放层（本地视频/音频与远程视频同一条）。不接 ⇒ 卡不可点。 */
+  onOpenMedia?: (blockId: string) => void
+  /** 当前机器能不能内联播媒体（web 无壳时远程视频退化为浏览器打开） */
+  canPlayMedia?: () => boolean
+  /** 远程媒体的封面（按地址查，未问到 ⇒ 空串）；问到后由装配层重画这一行 */
+  remoteCover?: (blockId: string, url: string) => string
+  /** 远程媒体在不能内联播时用浏览器打开 */
+  onOpenExternal?: (url: string) => void
+  /** 媒体卡右上角的封面入口（打开来源浮层：上传/链接/粘贴） */
+  onSetCover?: (blockId: string, trigger: HTMLElement) => void
+  /** 无来源草稿块的原地输入：提交、粘贴文件、选文件 */
+  onMediaInput?: (blockId: string, value: string) => void
+  onMediaInputFiles?: (blockId: string, files: readonly File[]) => void
+  onMediaPickFile?: (blockId: string, mode: 'owned' | 'external') => void
   /** 离线/无权限：显式再探一次（用户的「连接/重试」动作）。 */
   onRetry?: (blockId: string) => void
   /** 缺失：选一个本机文件，把这一块的 `_ref` 换过去（一笔撤销）。 */
@@ -92,13 +110,19 @@ const warming = new Set<HTMLImageElement>()
 
 export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks = {}): void {
   into.textContent = ''
-  const w = assetWidthOf(b)
-  into.style.setProperty('--asset-w', String(w))
-  const source = assetSourceOf(b)
-  if (!source) {
-    into.appendChild(placeholder('image-off', t('ui.asset.blockNoHash')))
+  const remote = remoteUrlOf(b)
+  if (remote !== '') {
+    const info = remoteMediaOf(remote)
+    into.appendChild(info === null ? placeholder('file', t('ui.video.badUrl')) : remoteMediaCard(b, remote, info, hooks))
     return
   }
+  const source = assetSourceOf(b)
+  if (!source) {
+    into.appendChild(mediaInput(b, hooks))
+    return
+  }
+  const w = assetWidthOf(b)
+  into.style.setProperty('--asset-w', String(w))
   const view = sourceViewOf(source)
   /**
    * 画**哪种卡**看来源声明（外部引用总带着 `_ref.mime`），画**哪一态**看
@@ -120,8 +144,8 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
       return
     }
   }
-  if (kind === 'video') {
-    into.appendChild(videoCard(b, view, source, hooks, externalOnly))
+  if (kind === 'video' || kind === 'audio') {
+    into.appendChild(localMediaCard(b, view, source, hooks, externalOnly, kind))
     return
   }
   if (!assetViewUsable(view) || !isImageMime(view.mime)) {
@@ -480,91 +504,235 @@ function bookCard(
   return card
 }
 
+function setCoverProps(block: Block, hooks: AssetBodyHooks): { onSetCover?: (trigger: HTMLElement) => void } {
+  return hooks.onSetCover ? { onSetCover: (trigger) => hooks.onSetCover!(block.id, trigger) } : {}
+}
+
 /**
- * **视频卡**：封面 ＋ 播放键。不内联 `<video>`——播放器住稳定的「面」里，
- * 行只做索引；否则长文档虚拟化/重画会把播放实例一起换掉。
+ * **本地媒体卡**（视频/音频）：点开后的播放器统一在固定层，行里不内联 `<video>`/`<audio>`。
  */
-function videoCard(
+function localMediaCard(
   block: Block,
   view: AssetView,
   source: AssetSource,
   hooks: AssetBodyHooks,
-  externalOnly = false,
+  externalOnly: boolean,
+  media: 'video' | 'audio',
 ): HTMLElement {
-  const card = document.createElement('span')
-  card.className = 'asset-video'
-  card.dataset.assetAlign = assetAlignOf(block)
-  card.contentEditable = 'false'
-
-  const frame = document.createElement('span')
-  frame.className = 'asset-video-frame'
-  frame.appendChild(createIcon('film'))
-  const coverImg = document.createElement('img')
-  coverImg.className = 'asset-cover-img'
-  coverImg.alt = ''
-  coverImg.draggable = false
-  coverImg.loading = 'lazy'
-  const coverSrc = coverSrcOf(source, view, externalOnly)
-  if (coverSrc !== null) {
-    coverImg.src = coverSrc
-    coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
-  }
-  frame.appendChild(coverImg)
-  const play = document.createElement('span')
-  play.className = 'asset-video-play'
-  play.appendChild(createIcon('play', 'sm'))
   const usable = assetViewUsable(view)
-  if (usable) frame.appendChild(play)
-
-  const head = document.createElement('span')
-  head.className = 'asset-video-head'
-  const badge = document.createElement('span')
-  badge.className = 'asset-book-badge'
-  badge.textContent = 'VIDEO'
-  head.appendChild(badge)
-  if (view.size !== undefined) {
-    const size = document.createElement('span')
-    size.className = 'asset-book-size ui-ellipsis ui-ellipsis-grow'
-    size.textContent = formatBytesOf(view.size)
-    head.appendChild(size)
-  }
-  if (source.kind === 'external') head.appendChild(externalBadge())
-  if (externalOnly) head.appendChild(stateBadge(t('ui.asset.stateDesktopOnly'), 'desktop'))
+  const badges: HTMLElement[] = []
+  if (source.kind === 'external') badges.push(externalBadge())
+  if (externalOnly) badges.push(stateBadge(t('ui.asset.stateDesktopOnly'), 'desktop'))
   const state = stateBadgeOf(view)
-  if (state) head.appendChild(state)
-  if (usable) {
-    const act = document.createElement('span')
-    act.className = 'asset-book-act'
-    act.setAttribute('aria-hidden', 'true')
-    act.textContent = t('ui.asset.videoOpen')
-    head.appendChild(act)
-  }
-
-  card.append(frame, head)
+  if (state) badges.push(state)
+  const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
+  const actionText = t(media === 'audio' ? 'ui.asset.audioOpen' : 'ui.asset.videoOpen')
+  const label = fileName ? `${actionText} · ${fileName}` : actionText
+  const poster = posterCoverOf(block)
+  const card = createMediaCard({
+    blockId: block.id,
+    cover: poster.present ? poster.url : coverSrcOf(source, view, externalOnly),
+    ...(poster.pending ? { coverPending: true } : {}),
+    icon: media === 'audio' ? 'audio-lines' : 'film',
+    badge: media === 'audio' ? 'AUDIO' : 'VIDEO',
+    detail: view.size !== undefined ? formatBytesOf(view.size) : undefined,
+    badges,
+    play: usable,
+    action: usable ? actionText : undefined,
+    label,
+    ...(usable && hooks.onOpenMedia ? { activate: () => hooks.onOpenMedia!(block.id) } : {}),
+    ...setCoverProps(block, hooks),
+  })
   const recover = recoveryActions(block, source, view, hooks)
   if (recover) card.append(recover)
-  if (hooks.onOpenVideo && usable) {
-    const open = (): void => hooks.onOpenVideo!(block.id)
-    card.classList.add('asset-video-open')
-    card.setAttribute('role', 'button')
-    card.tabIndex = 0
-    const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
-    const label = fileName ? `${t('ui.asset.videoOpen')} · ${fileName}` : t('ui.asset.videoOpen')
-    card.title = label
-    card.setAttribute('aria-label', label)
-    card.addEventListener('click', (e) => {
+  return card
+}
+
+/** **无来源媒体草稿的原地输入**：粘贴自动识别 URL/本地路径，Enter 提交，选文件走同一块。 */
+function mediaInput(block: Block, hooks: AssetBodyHooks): HTMLElement {
+  const form = document.createElement('form')
+  form.className = 'media-input'
+  form.dataset.mediaInputForm = block.id
+  const input = document.createElement('input')
+  input.type = 'text'
+  input.className = 'ui-field media-input-field'
+  input.dataset.mediaInput = block.id
+  input.placeholder = t('ui.media.inputPlaceholder')
+  input.spellcheck = false
+  input.autocomplete = 'off'
+  const error = document.createElement('div')
+  error.className = 'media-input-error'
+  error.hidden = true
+  const showError = (msg: string | null): void => {
+    error.hidden = msg === null
+    error.textContent = msg ?? ''
+    if (msg === null) input.removeAttribute('aria-invalid')
+    else input.setAttribute('aria-invalid', 'true')
+  }
+  const submit = (): void => {
+    const raw = input.value.trim()
+    if (raw === '') return
+    const parsed = classifyMediaInput(raw)
+    if (parsed.kind === 'remote' || parsed.kind === 'local') {
+      showError(null)
+      hooks.onMediaInput?.(block.id, raw)
+      return
+    }
+    showError(parsed.kind === 'unsupported-url' ? t('ui.video.badUrl') : t('ui.media.inputBad'))
+  }
+  const pick = (mode: 'owned' | 'external', icon: 'folder-open' | 'link-2', tipKey: 'ui.media.pickFileTip' | 'ui.media.pickReferenceTip'): HTMLButtonElement => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'media-input-btn'
+    b.dataset.mediaInputPick = mode
+    b.dataset.tip = t(tipKey)
+    b.setAttribute('aria-label', t(tipKey))
+    b.append(createIcon(icon, 'sm'))
+    b.addEventListener('click', () => hooks.onMediaPickFile?.(block.id, mode))
+    return b
+  }
+  form.append(input, pick('owned', 'folder-open', 'ui.media.pickFileTip'), pick('external', 'link-2', 'ui.media.pickReferenceTip'), error)
+  const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+  form.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    form.dataset.drop = '1'
+  })
+  form.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer !== null) e.dataTransfer.dropEffect = 'copy'
+    form.dataset.drop = '1'
+  })
+  form.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return
+    if (e.relatedTarget instanceof Node && form.contains(e.relatedTarget)) return
+    delete form.dataset.drop
+  })
+  form.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    delete form.dataset.drop
+    const files = [...(e.dataTransfer?.files ?? [])]
+    if (files.length === 0) return
+    showError(null)
+    hooks.onMediaInputFiles?.(block.id, files)
+  })
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    submit()
+  })
+  input.addEventListener('input', () => {
+    if (!error.hidden) showError(null)
+  })
+  input.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files ?? [])]
+    if (files.length > 0) {
       e.preventDefault()
-      e.stopPropagation()
-      open()
-    })
-    card.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return
-      e.preventDefault()
-      e.stopPropagation()
-      open()
+      showError(null)
+      hooks.onMediaInputFiles?.(block.id, files)
+      return
+    }
+    const text = e.clipboardData?.getData('text/plain')?.trim() ?? ''
+    if (text === '') return
+    e.preventDefault()
+    input.value = text
+    const parsed = classifyMediaInput(text)
+    if (parsed.kind === 'remote' || parsed.kind === 'local') {
+      showError(null)
+      hooks.onMediaInput?.(block.id, text)
+    } else {
+      showError(parsed.kind === 'unsupported-url' ? t('ui.video.badUrl') : t('ui.media.inputBad'))
+    }
+  })
+  input.addEventListener('blur', () => {
+    if (!form.isConnected || input.value.trim() === '') return
+    const parsed = classifyMediaInput(input.value)
+    if (parsed.kind === 'remote' || parsed.kind === 'local') submit()
+  })
+  form.addEventListener('keydown', (e) => {
+    e.stopPropagation()
+    if (e.key === 'Escape') {
+      input.value = ''
+      showError(null)
+      input.blur()
+    }
+  })
+  return form
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 媒体块的手动封面状态：`present` 表示设了合法引用（失败也由它占位，不再回落到解析封面）；
+ * `pending` 表示库内地址还没就绪——卡片保留旧封面，别先摘成占位图标。
+ */
+function posterCoverOf(block: Block): { present: boolean; pending: boolean; url: string | null } {
+  const ref = posterOf(block)
+  if (ref === '' || !isPosterValue(ref)) return { present: false, pending: false, url: null }
+  const view = assetRefView(ref)
+  if (assetViewUsable(view)) {
+    if (view.mime !== undefined && !isImageMime(view.mime)) return { present: true, pending: false, url: null }
+    return { present: true, pending: false, url: view.url }
+  }
+  if (view.state === 'ready' || view.state === 'changed') return { present: true, pending: true, url: null }
+  return { present: true, pending: false, url: null }
+}
+
+/** **远程媒体卡**：站点视频用 webview，直接音频与本地音频共用 HTML audio 引擎。 */
+function remoteMediaCard(
+  block: Block,
+  url: string,
+  info: RemoteMediaInfo,
+  hooks: AssetBodyHooks,
+): HTMLElement {
+  const poster = posterCoverOf(block)
+  if (info.media === 'audio') {
+    const activate = hooks.onOpenMedia ? () => hooks.onOpenMedia!(block.id) : undefined
+    return createMediaCard({
+      blockId: block.id,
+      cover: poster.present ? poster.url : null,
+      ...(poster.pending ? { coverPending: true } : {}),
+      icon: 'audio-lines',
+      badge: 'AUDIO',
+      detail: hostOf(url) || undefined,
+      play: true,
+      action: t('ui.asset.audioOpen'),
+      label: t('ui.asset.audioOpen'),
+      ...(activate ? { activate } : {}),
+      ...setCoverProps(block, hooks),
     })
   }
-  return card
+  const canPlay = hooks.canPlayMedia?.() ?? false
+  const action = t(canPlay ? 'ui.video.play' : 'ui.video.openExternal')
+  const activate = canPlay
+    ? hooks.onOpenMedia
+      ? () => hooks.onOpenMedia!(block.id)
+      : undefined
+    : hooks.onOpenExternal
+      ? () => hooks.onOpenExternal!(url)
+      : undefined
+  return createMediaCard({
+    blockId: block.id,
+    cover: poster.present ? poster.url : hooks.remoteCover?.(block.id, url) || null,
+    ...(poster.pending ? { coverPending: true } : {}),
+    noReferrer: true,
+    badge: t(info.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube'),
+    play: true,
+    action,
+    label: action,
+    ...(activate ? { activate } : {}),
+    ...setCoverProps(block, hooks),
+  })
 }
 
 /** 「外部」徽标：外部文件不随库备份/同步，必须在卡上说出来。 */

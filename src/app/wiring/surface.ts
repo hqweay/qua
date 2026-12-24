@@ -22,7 +22,6 @@ import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
 import { ReaderFace, type ReaderFaceDeps } from '../../ui/reader/reader-face.ts'
-import { PlayerFace, type PlayerFaceDeps } from '../../ui/player/player-face.ts'
 import type { FolderFace } from '../../ui/library/folder-face.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
@@ -49,8 +48,6 @@ export interface SurfaceDeps {
   settingsDeps: () => SettingsFaceDeps
   /** 阅读面的依赖（书字节/进度/摘录／回大纲——同样全在装配层） */
   readerDeps: () => ReaderFaceDeps
-  /** 播放面的依赖（来源地址/标题／回大纲——同样全在装配层） */
-  playerDeps: () => PlayerFaceDeps
   /** 资料库的文件夹页（块、写入与打开全在装配层） */
   mountFolder: (folderId: string) => FolderFace
   /** 中心日历面的依赖（系统日历记录/打开/日期选择/设置入口） */
@@ -61,11 +58,10 @@ export interface SurfaceDeps {
   mountAssistant: (host: HTMLElement) => () => void
 }
 
-/** 中心这一刻在前的「面」：表面 tab、空白页签的起步面，或块 tab 的阅读／播放面 */
+/** 中心这一刻在前的「面」：表面 tab、空白页签的起步面，或块 tab 的阅读面 */
 type CenterFace =
   | CenterBodyRef
   | { kind: 'reader'; block: string; locator?: CiteLocator }
-  | { kind: 'player'; block: string; at?: number }
   | { kind: 'folder'; block: string }
 
 export function setupSurface(deps: SurfaceDeps) {
@@ -73,9 +69,6 @@ export function setupSurface(deps: SurfaceDeps) {
   /** 阅读面实例：同一本书在前期间活着；换书/回大纲就收掉（位置住设备进度，不住实例） */
   let readerFace: ReaderFace | null = null
   let readerBook = ''
-  /** 播放面实例：同一块在前期间复用一个 `<video>`；换块/回大纲即收掉。 */
-  let playerFace: PlayerFace | null = null
-  let playerBlock = ''
   /** 文件夹页实例：同一个文件夹在前期间活着（悬停弹簧、搜索词不丢），换一个就重建 */
   let folderFace: FolderFace | null = null
   let folderBlock = ''
@@ -171,11 +164,6 @@ export function setupSurface(deps: SurfaceDeps) {
       readerFace = null
       readerBook = ''
     }
-    if (current?.kind !== 'player') {
-      playerFace?.dispose()
-      playerFace = null
-      playerBlock = ''
-    }
     if (current?.kind !== 'folder') {
       folderFace?.dispose()
       folderFace = null
@@ -207,25 +195,6 @@ export function setupSurface(deps: SurfaceDeps) {
       } else if (current.locator) {
         // 同一本书已经在阅读面：再来一次出处 → 直接跳（点同一枚 chip 也应当重新定位/闪）
         readerFace.goTo(current.locator)
-      }
-      return
-    }
-    /**
-     * **播放面**：块 tab 的第三个面。同一块在前期间复用一个 `<video>`；
-     * 换块才重建。布局属性先落定再挂，避免视频量到 0 宽。
-     */
-    if (current.kind === 'player') {
-      if (!playerFace || playerBlock !== current.block) {
-        playerFace?.dispose()
-        playerFace = new PlayerFace(deps.playerDeps(), current.block, current.at)
-        playerBlock = current.block
-        el.replaceChildren()
-        el.dataset.face = 'player'
-        el.hidden = false
-        chrome.scrollEl.hidden = true
-        playerFace.mount(el)
-      } else if (current.at !== undefined) {
-        playerFace.goTo(current.at)
       }
       return
     }
@@ -329,7 +298,7 @@ export function setupSurface(deps: SurfaceDeps) {
       return
     }
     // 文件夹页自己听资料库的变化（装配层去抖），这里再画就是第二遍
-    if (current.kind === 'player' || current.kind === 'folder') return
+    if (current.kind === 'folder') return
     // 空白页签的起步动作是固定命令表：库变化不改它，更不能重画抢走焦点
     if (current.kind === 'newtab') return
     // 工具面是**有状态的组件**，库变化不重画：搜索面重跑会打断输入（重画归面上的显式动作），
@@ -385,9 +354,9 @@ export function setupSurface(deps: SurfaceDeps) {
     },
     refreshIfShown,
     refreshSearchIfShown,
-    /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读／播放／空白起步面不算表面） */
+    /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读／空白起步面不算表面） */
     showing(): SurfaceRef | null {
-      return current && current.kind !== 'reader' && current.kind !== 'player' && current.kind !== 'folder' && current.kind !== 'newtab'
+      return current && current.kind !== 'reader' && current.kind !== 'folder' && current.kind !== 'newtab'
         ? current
         : null
     },
@@ -401,10 +370,6 @@ export function setupSurface(deps: SurfaceDeps) {
     /** 资料库变了：正看着文件夹页就重画 */
     syncFolder(): void {
       folderFace?.sync()
-    },
-    /** 现在前面是不是某个视频的播放面；不是 ⇒ `null` */
-    showingPlayer(): string | null {
-      return current?.kind === 'player' ? current.block : null
     },
     /** 阅读面正在框选吗（Esc 第六层的上下文键） */
     readerRegionPicking(): boolean {

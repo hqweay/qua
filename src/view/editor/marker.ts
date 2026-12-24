@@ -24,9 +24,8 @@ import {
   type Block,
   type FindBlock,
 } from '../../core/index.ts'
-import { assetFaceIconName } from '../../core/infra/assets.ts'
 import { createIcon, renderIcon } from '../icons.ts'
-import { assetViewOf, sourceMimeOf } from '../asset-views.ts'
+import { assetFaceIconOf, assetViewOf } from '../asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 
 export interface MarkerOpts {
@@ -146,15 +145,15 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   /**
    * **资产子类是 mime 分支**：没有显式脸时用图/书形回答「这是哪类东西」。
    *
-   * 判据与身体分派同一份（`assetFaceIconName` ← 来源的 mime）——不落盘、不改模型：
-   * 同一份字节换个格式（不可能原地换 hash）才换脸。显式 `_icon`／借形仍优先：
-   * 用户给的脸比结构信号更具体。库内字节没就绪时不猜 mime（等身体加载再画）。
+   * 判据与身体分派同一份（`assetFaceIcon` ← 来源的 mime）——不落盘、不改模型：
+   * 同一份字节换个格式（不可能原地换 hash）才换脸；视频与在线视频共用同一常量。
+   * 显式 `_icon`／借形仍优先：用户给的脸比结构信号更具体。库内字节没就绪时不猜 mime。
    */
   if (o.mirrorRoot !== true && face === undefined) {
     const hash = assetOf(faceBlock)
     const ready = hash === '' || assetViewOf(hash).state === 'ready'
-    const icon = ready ? assetFaceIconName(sourceMimeOf(faceBlock)) : undefined
-    if (icon !== undefined) face = `lucide:${icon}`
+    const icon = ready ? assetFaceIconOf(faceBlock) : undefined
+    if (icon !== undefined) face = icon
   }
   if (face !== undefined) {
     marker.classList.add(isPropDefBlock(faceBlock) ? 'marker-schema' : isQueryBlock(faceBlock) ? 'marker-query' : 'marker-face')

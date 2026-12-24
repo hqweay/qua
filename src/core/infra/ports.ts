@@ -506,12 +506,10 @@ export interface App {
    */
   fetchLinkTitle(runId: string): boolean
   /**
-   * **放一个视频块**：已有的视频块换地址／某块后面新建／把正文里那条链接变过去。
-   * 认不出是哪家的视频 ⇒ 提示一句，什么都不改。
+   * **放一个远程媒体块**（`core/asset` + `_remote`）：已有块换地址／某块后面新建／
+   * 把正文里那条链接变过去。认不出是哪家的视频 ⇒ 提示一句，什么都不改。
    */
-  insertVideo(o: { url: string } & ({ blockId: string } | { afterId: string } | { linkId: string })): boolean
-  /** 新视频块的地址输入框 */
-  focusVideoUrl(blockId: string): void
+  insertMedia(o: { url: string } & ({ blockId: string } | { afterId: string } | { linkId: string })): boolean
   /**
    * **粘贴链接后自动取网页标题**（受设备偏好开关控制）：与 `fetchLinkTitle` 共用目标校验、
    * 提示与 `set-link` 写回；只在桌面宿主且开关打开时发起，网页版或关闭时直接返回 false。
@@ -536,20 +534,20 @@ export interface App {
    * 失败（拒绝的类型／超限／解码失败／块被删）都给用户一句明确文案，不静默。
    */
   pickImage(): void
+  /** 聚焦媒体块的原地输入框（`core.editor/insert-media` 建出草稿块后） */
+  focusMediaInput(blockId: string): void
   /**
-   * **插入一个文件块**（图片/PDF/EPUB/Markdown 独占一块）：空行原地变身，有字则在下面新建一块。
-   *
-   * 与 `pickImage` 的分界：那条路把图放进**这一行**（行内原子，可以夹在句子里），
-   * 这条路把文件变成**一块**（自己的说明、尺寸与折叠）。两条共用同一份校验与入库。
+   * **提交媒体块原地输入框里的字**：自动识别在线视频链接 / 本机路径；
+   * valid ⇒ 填进草稿块并变成可播放媒体；认不出 ⇒ 提示一句，块不动。
    */
-  insertFileBlock(blockId?: string): void
+  submitMediaInput(blockId: string, raw: string): boolean
+  /** 把粘贴进来的文件填进媒体草稿块（同一次动作入库后换来源） */
+  fillMediaDraftFiles(blockId: string, files: readonly File[]): void
   /**
-   * **引用本机媒体**（图片/视频/书）：只登记来源，不拷贝字节。
-   *
-   * 与 `insertFileBlock` 的分界是**拥有关系**：那条把字节复制进库（随库备份/同步），
-   * 这条把设备上的文件记成来源（不随库走）。落点与图片块同一条（空行原地／下方新建）。
+   * **给媒体/文件块选文件**：`owned` 复制入库（默认），`external` 只登记来源（不随库走）。
+   * 目标若是媒体草稿块（无来源的 `core/asset`），选中后直接填进这一块，不另开块。
    */
-  referenceMedia(blockId?: string): void
+  pickMediaFile(blockId: string | undefined, mode: 'owned' | 'external'): void
   /**
    * **图片块的显示宽度**（占文本列的比例，`1` ＝ 铺满）：拖把手松手时写一次。
    * 只写这一块的 `_w`——同一张图两处露面可以不同大小。
@@ -578,7 +576,12 @@ export interface App {
    * 一次选中的全部文件按同一批入库、一次回调（写值仍是一笔）。
    * 命令 handler 不碰文件对话框，所以入口仍在装配层；组件只接一个「选好了」的 hash 列表。
    */
-  pickAssetValue(onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }): void
+  pickAssetValue(onPick: (hashes: string[]) => void, opts?: { multiple?: boolean; imagesOnly?: boolean }): void
+  /**
+   * **打开媒体封面来源浮层**（上传／链接／粘贴，与图片属性同一个组件）：
+   * 卡片上的封面入口与块配置行共用；写入走 `_poster` 事务。
+   */
+  openMediaCoverPicker(blockId: string, anchor: DOMRect, trigger: HTMLElement): void
   /**
    * **属性值粘贴图片**：把一次粘贴里的图片全部入库，把内容 hash 列表交给回调。
    *
@@ -1225,11 +1228,11 @@ export interface App {
    */
   openReader(blockId: string, locator?: CiteLocator): boolean
   /**
-   * **打开视频的播放面**（块 tab 的第二个面）：播放器住稳定的面里，不在行里。
+   * **打开视频的原地播放层**：行里只留封面卡，播放器住固定层；行不在屏上会先导航过去。
    * `at` 是秒数（引用/时刻回跳）；没有就不跳。
    */
   openPlayer(blockId: string, at?: number): boolean
-  /** 回大纲面；当前不在播放面 ⇒ `false`（Esc 与抬头返回键共用） */
+  /** 关闭视频播放层；没有开着 ⇒ `false`（Esc 与关闭入口共用） */
   closePlayer(): boolean
   /**
    * **从摘录回到原文**：读这条摘录的 `_cite`，打开书的阅读面并跳到那一段。

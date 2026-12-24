@@ -20,6 +20,7 @@
 import {
   ASSET_PROP,
   COLOR_PROP,
+  POSTER_PROP,
   ICON_PROP,
   isDeleted,
   hasList,
@@ -781,6 +782,7 @@ export function assetRefsOf(value: unknown): string[] {
  */
 export function blockRefsAsset(b: Block, hash: string): boolean {
   if (b.props?.[ASSET_PROP] === hash) return true
+  if (b.props?.[POSTER_PROP] === hash) return true
   if (b.content.some((r) => r.t === 'asset' && r.asset === hash)) return true
   return Object.values(b.props ?? {}).some((v) =>
     typeof v === 'string' ? v === hash : Array.isArray(v) && v.includes(hash),

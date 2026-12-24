@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { editorFaceActive, type CenterFaceFacts } from '../src/core/views/center-face.ts'
 
-const block = (active: boolean, face: 'outline' | 'reader' | 'player' = 'outline', blockId = 'b1'): CenterFaceFacts => ({
+const block = (active: boolean, face: 'outline' | 'reader' | 'folder' = 'outline', blockId = 'b1'): CenterFaceFacts => ({
   active,
   blockId,
   face,
@@ -18,7 +18,7 @@ test('编辑区判据：只有激活的块页签大纲面（页/日记/zoom/块�
   assert.equal(editorFaceActive([block(true), block(false, 'outline', 'b2')]), true, '当前块页签的大纲面是编辑区')
   assert.equal(editorFaceActive([block(true, 'outline', 'journal-day')]), true, '日记/任意块根的大纲面同样是编辑区')
   assert.equal(editorFaceActive([block(true, 'reader')]), false, '阅读面不是编辑区')
-  assert.equal(editorFaceActive([block(true, 'player')]), false, '播放面不是编辑区')
+  assert.equal(editorFaceActive([block(true, 'folder')]), false, '文件夹页不是编辑区')
   assert.equal(editorFaceActive([block(true, 'outline', '')]), false, '无文档（没有根块）时不显示编辑器抬头')
   assert.equal(editorFaceActive([]), false, '没有页签时不显示')
 })

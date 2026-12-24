@@ -50,4 +50,13 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 - `Shift+click` opens a window in the side dock, `⌥+click` opens the **referenced block's** property drawer; a reference's own details live in its right-click menu under "View details".
 - **Double-clicking a row's side blank selects that block** (same rule as `Esc`, the row only, not its subtree).
 
+## System-wide shortcuts (desktop)
+
+Work even when another app has focus; change them in Settings → Shortcuts → Global shortcut. `F1`–`F24` can be used alone; other keys need Ctrl/Alt/⌘.
+
+| Action | Default |
+| --- | --- |
+| Boss key: hide / restore all windows | `Ctrl+Alt+B` |
+| Open the quick-note window | `Ctrl+Alt+N` |
+
 ![Slash menu: type / at the start of a line to insert a to-do, callout, code block, query, or image](../shots/overlay-斜杠菜单.png)

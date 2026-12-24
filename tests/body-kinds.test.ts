@@ -48,7 +48,6 @@ const SAMPLES: Record<BodyKind, () => Block> = {
   code,
   asset,
   math,
-  video: () => mkBlock('一段视频', { props: { _type: 'core/video', _video: 'https://youtu.be/dQw4w9WgXcQ' } }),
 }
 
 const docOf = (b: Block): Doc => ({ roots: [b], folded: {}, bodyFolded: {} })

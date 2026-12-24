@@ -24,7 +24,7 @@ import {
   VIEWS_PROP,
   isDeleted,
   mkBlock,
-  writeAssetSource,
+  writeBlockSource,
   type Block,
 } from '../model/model.ts'
 import { mkViewId } from '../views/view.ts'
@@ -171,7 +171,7 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
     if (only.t === 'asset') {
       const b = mkBlock(textRuns(only.label ?? ''))
       setBlockType(b, ASSET_TYPE)
-      writeAssetSource(b, { kind: 'owned', hash: only.asset })
+      writeBlockSource(b, { kind: 'owned', hash: only.asset })
       b.children = node.children.map((c) => blockOf(c, deps, opts))
       return b
     }

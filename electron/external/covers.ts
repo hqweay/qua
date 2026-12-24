@@ -10,8 +10,10 @@
  */
 import { app, nativeImage } from 'electron'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { isAudioMime, mimeOfExt } from '../../src/core/infra/assets.ts'
+import { extractAudioCover, type AudioByteSource } from '../../src/core/infra/audio-cover.ts'
 import { externalVersionKey, resolveExternalFile } from './roots.ts'
 
 export type CoverResult =
@@ -35,6 +37,49 @@ export function createCoverService(deps: CoverServiceDeps) {
       mkdirSync(dir, { recursive: true })
     }
     return dir
+  }
+
+  function fileSource(path: string): { source: AudioByteSource; close: () => void } | null {
+    try {
+      const fd = openSync(path, 'r')
+      const size = fstatSync(fd).size
+      return {
+        source: {
+          size,
+          read(offset, length) {
+            if (offset < 0 || length < 0 || offset + length > size) return null
+            const buf = Buffer.allocUnsafe(length)
+            const n = readSync(fd, buf, 0, length, offset)
+            return n === length ? new Uint8Array(buf.buffer, buf.byteOffset, n) : null
+          },
+        },
+        close: () => closeSync(fd),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * **音频封面从字节里解析**：不是 QuickLook 的通用文件图标，而是标签里的专辑/播客图。
+   * 解析不到（没有嵌入封面）⇒ `null`，卡片退回音频图标。
+   */
+  function renderAudioCover(path: string): Buffer | null {
+    const opened = fileSource(path)
+    if (opened === null) return null
+    try {
+      const cover = extractAudioCover(opened.source)
+      if (cover === null) return null
+      const image = nativeImage.createFromBuffer(Buffer.from(cover.bytes))
+      if (image.isEmpty()) return null
+      const size = image.getSize()
+      const resized = size.width > THUMB_WIDTH ? image.resize({ width: THUMB_WIDTH, quality: 'good' }) : image
+      return resized.toJPEG(82)
+    } catch {
+      return null
+    } finally {
+      opened.close()
+    }
   }
 
   async function renderThumb(path: string): Promise<Buffer | null> {
@@ -68,13 +113,19 @@ export function createCoverService(deps: CoverServiceDeps) {
     }
   }
 
-  async function coverFor(key: string, path: string, cache: 'immutable' | 'no-cache', etag: string): Promise<CoverResult> {
+  async function coverFor(
+    key: string,
+    path: string,
+    cache: 'immutable' | 'no-cache',
+    etag: string,
+    audio = false,
+  ): Promise<CoverResult> {
     const hit = cached(key, cache, etag)
     if (hit) return hit
     const pending = inflight.get(key)
     if (pending) return pending
     const job = (async (): Promise<CoverResult> => {
-      const bytes = await renderThumb(path)
+      const bytes = audio ? renderAudioCover(path) : await renderThumb(path)
       if (!bytes) return { status: 'unsupported' }
       try {
         const tmp = `${cacheFile(key)}.tmp-${process.pid}`
@@ -98,7 +149,7 @@ export function createCoverService(deps: CoverServiceDeps) {
     const hit = await deps.locateOwned(hash)
     if (!hit) return { status: 'missing' }
     const etag = `"a-${hash}"`
-    return coverFor(`a-${hash.slice(0, 32)}`, hit.path, 'immutable', etag)
+    return coverFor(`a2-${hash.slice(0, 32)}`, hit.path, 'immutable', etag, isAudioMime(hit.mime))
   }
 
   async function external(
@@ -124,13 +175,19 @@ export function createCoverService(deps: CoverServiceDeps) {
         // 请求的是旧版本而文件已经换版：那张脸不属于这一格，拒绝而非张冠李戴
         return { status: 'missing' }
       }
-      return coverFor(key, res.path, 'no-cache', `"${v}"`)
+      return coverFor(key, res.path, 'no-cache', `"${v}"`, isAudioMime(mimeOfExt(basename(res.path)) ?? ''))
     }
 
     const res = await resolveExternalFile(rootId, relPath)
     if (res.status !== 'ok') return { status: 'missing' }
     const v = externalVersionKey(rootId, relPath, res.size, res.mtime)
-    return coverFor(keyOf(res.size, res.mtime), res.path, 'no-cache', `"${v}"`)
+    return coverFor(
+      keyOf(res.size, res.mtime),
+      res.path,
+      'no-cache',
+      `"${v}"`,
+      isAudioMime(mimeOfExt(basename(res.path)) ?? ''),
+    )
   }
 
   return { owned, external }

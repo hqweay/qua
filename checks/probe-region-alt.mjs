@@ -42,7 +42,7 @@ try {
   await page.evaluate(() => window.__qua.focus())
   // 入库一本 PDF 书卡：显式「插入文件块」命令 + 真 filechooser（字节由 node 侧给）
   const chooserPromise = page.waitForEvent('filechooser', { timeout: 15000 })
-  await page.evaluate(() => window.__qua.invoke('core.editor/insert-file-block', {}))
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-media', { pick: 'owned' }))
   const chooser = await chooserPromise
   await chooser.setFiles({ name: '探针.pdf', mimeType: 'application/pdf', buffer: pdf })
   await page.waitForTimeout(800)

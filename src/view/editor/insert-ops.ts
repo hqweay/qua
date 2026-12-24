@@ -37,8 +37,6 @@ import {
   setBlockType,
   MATH_TYPE,
   MATH_TEXT_PROP,
-  VIDEO_PROP,
-  VIDEO_TYPE,
   isEmbedBlock,
   typeDeclOf,
   writeBlockContent,
@@ -55,10 +53,10 @@ import {
   descendants,
   hasDescendant,
   unfoldBlock,
-  writeAssetSource,
+  writeBlockSource,
   flatten,
-  type AssetSource,
   type Block,
+  type BlockSource,
   type Located,
   type QuerySpec,
 } from '../../core/index.ts'
@@ -373,14 +371,6 @@ export class InsertOps {
     })
   }
 
-  /** 插入一个**视频块**；不给地址 ⇒ 先出一格输入框 */
-  insertVideoAfter(id: string, url = '', title = ''): string | null {
-    return this.insertTypedAfter(id, VIDEO_TYPE, (b) => {
-      writeBlockContent(b, title === '' ? [] : textRuns(title))
-      if (url !== '') b.props = { ...(b.props ?? {}), [VIDEO_PROP]: url }
-    })
-  }
-
   /**
    * 在给定落点插一枚**行内数学式**（`$...$`）。落点显式给，理由同 `insertAssetAt`：
    * 异步/跨入口的动作不能按「此刻光标」猜，先捕获，再插。
@@ -407,21 +397,27 @@ export class InsertOps {
   }
 
   /**
-   * 插入一个**资产块**（图片或书；行是名字、身体是资产）：空行原地变身，有字则在下面新建。
-   *
-   * 与 `insertEditableTypeAfter` 同一条落点与撤销纪律，差别只在身带上 `_asset` ——
-   * 身体的值槽（hash）就是这一块与行内原子唯一的不同。
-   *
-   * **名字只由调用方给**：图片不写（文件名是机器名，说明由作者写；空行就是空行，
-   * 面包屑读派生脸）；书由加入路径从元数据/文件名生成一个**书名**写进来——
-   * 书卡不画第二遍书名，行才是它的脸。
+   * 建一个**无来源的媒体块草稿**（空的 `core/asset`）：行内身体由装配层画原地输入框，
+   * 用户粘贴/选文件/填路径之后才落来源；与旧在线视频「先出输入框」同一形状，但骨架统一。
    */
-  insertAssetBlockAfter(id: string, source: AssetSource, title?: string): string | null {
+  insertMediaDraftAfter(id: string): string | null {
+    return this.insertTypedAfter(id, ASSET_TYPE, (b) => {
+      writeBlockContent(b, [])
+    })
+  }
+
+  /**
+   * 插入一个**媒体/文件块**（行是标题/说明，身体是来源）：空行原地变身，有字则在下面新建。
+   *
+   * 来源三种（owned/external/remote）走同一个 `BlockSource`，块类型一律 `core/asset`；
+   * 机身差异只在来源与 mime，不再有第二种视频块骨架。
+   */
+  insertAssetBlockAfter(id: string, source: BlockSource, title?: string): string | null {
     const created = this.insertEditableTypedAfter(id, ASSET_TYPE, (b) => {
-      writeAssetSource(b, source)
+      writeBlockSource(b, source)
       /**
-       * 书的名字在加入时写进行（图片不写：文件名是机器名，说明由作者写）。
-       * 传进来的是已判过 mime 的书名；这里不再判“图/书”——落点只解释意图。
+       * 书/媒体的名字由调用方给（图片不写：文件名是机器名，说明由作者写）。
+       * 传进来的是已判过 mime 的名字；这里不再判种类——落点只解释意图。
        */
       if (title !== undefined && title.trim() !== '') writeBlockContent(b, textRuns(title.trim()))
     })
@@ -430,17 +426,17 @@ export class InsertOps {
   }
 
   /**
-   * **只把空白行变成资产块**（贴图/贴书走的这一条）：非空白行不动，返回 `false`
-   * 让调用方退回「行内原子」——图在句子里，不另开一块。
+   * **只把空白行变成媒体/文件块**：非空白行不动，返回 `false`
+   * 让调用方退回行内原子（图在句子里仍按行内放，媒体不走行内）。
    */
-  turnBlankIntoAssetBlock(id: string, source: AssetSource, title?: string): boolean {
+  turnBlankIntoAssetBlock(id: string, source: BlockSource, title?: string): boolean {
     const loc = locate(this.ed.doc, id)
     if (!loc || !isBlankPlaceholder(loc.block)) return false
     this.ed.beginUndoEntry()
     const ok = this.ed.write((tx) => {
       tx.patch(loc.block.id, (b) => {
         setBlockType(b, ASSET_TYPE)
-        writeAssetSource(b, source)
+        writeBlockSource(b, source)
         if (title !== undefined && title.trim() !== '') writeBlockContent(b, textRuns(title.trim()))
       })
       return true

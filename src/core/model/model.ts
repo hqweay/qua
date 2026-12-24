@@ -4,7 +4,7 @@
  */
 
 import { uuidv7Hex } from './ids.ts'
-import { parseVideoLink } from '../infra/video-link.ts'
+import { remoteMediaOf } from '../infra/remote-media.ts'
 import { isHexColor, mathTextOf, normalizeRuns, plainText, textRuns, type Anno, type Run } from './runs.ts'
 import { mapAnnos } from './annos.ts'
 import { isSafeAssetRelPath } from '../infra/safe-path.ts'
@@ -87,15 +87,32 @@ export function isCodeTextValue(v: unknown): boolean {
  */
 export const MATH_TEXT_PROP = '_math' as const
 
-/** 视频块的身体：B 站／YouTube 的网页地址（空串或没有 ＝ 还没填） */
-export const VIDEO_PROP = '_video' as const
+/**
+ * **远程媒体来源**（`_remote`）：B 站／YouTube 等站点的播放页地址，或直接可播的音频 URL。
+ *
+ * 与 `_asset`／`_ref` 同属「这块身体从哪来」的三种 scheme，但字节不在库里：
+ * 它只是一条引用，不建资产行、不随库同步字节、不参与 GC。站点与播放器能力从地址现推。
+ */
+export const REMOTE_PROP = '_remote' as const
 
-export function isVideoUrlValue(v: unknown): boolean {
-  return typeof v === 'string' && parseVideoLink(v) !== null
+/**
+ * **媒体块的封面图**（`_poster`）：一条图片资产引用，只在媒体卡上覆盖解析/站点封面。
+ * 与根行横幅的 `_cover` 分家：那条是「按某格图片属性取封面 + 高度/位置」的配置，
+ * 这条是媒体本身的一张海报；同一条录音在别的块被引用时不影响它的封面。
+ */
+export const POSTER_PROP = '_poster' as const
+
+export function posterOf(b: Block): string {
+  const v = prop<string>(b, POSTER_PROP)
+  return typeof v === 'string' ? v.trim() : ''
 }
 
-export function videoUrlOf(b: Block): string {
-  const v = prop<string>(b, VIDEO_PROP)
+export function isRemoteMediaUrlValue(v: unknown): boolean {
+  return typeof v === 'string' && remoteMediaOf(v) !== null
+}
+
+export function remoteUrlOf(b: Block): string {
+  const v = prop<string>(b, REMOTE_PROP)
   return typeof v === 'string' ? v : ''
 }
 
@@ -391,10 +408,14 @@ export type AssetSource =
   | { kind: 'external'; ref: AssetRef }
 
 /**
- * **这一块的来源是谁**：`_ref` 赢，否则 `_asset`，否则没有。
+ * **媒体/文件块的来源**：库内资产、外部文件引用、远程媒体页；三者互斥。
  *
- * 两个键并存是坏形状（`shape.ts` 拒绝）；读侧仍只回答一个，不让调用方各猜一次。
+ * 存储承诺由 kind 决定：owned 随库同步/备份/GC；external 只登记设备路径；
+ * remote 只是一条网页引用。资产子系统只看 `assetSourceOf` 的前两支。
  */
+export type BlockSource = AssetSource | { kind: 'remote'; url: string }
+
+/** 资产来源（owned/external）：`_ref` 赢，否则 `_asset`，否则没有。 */
 export function assetSourceOf(b: Block): AssetSource | null {
   const ref = prop<unknown>(b, REF_PROP)
   if (isAssetRefValue(ref)) return { kind: 'external', ref }
@@ -402,17 +423,24 @@ export function assetSourceOf(b: Block): AssetSource | null {
   return hash !== '' ? { kind: 'owned', hash } : null
 }
 
-/** 把来源写进块（另一个 scheme 的槽清掉）；写路径只经这里，避免两份并存。 */
-export function writeAssetSource(b: Block, source: AssetSource): void {
+/** 这一块身体的来源：远程 URL，或本地资产 owned/external；没有 ⇒ `null`。 */
+export function blockSourceOf(b: Block): BlockSource | null {
+  const url = remoteUrlOf(b)
+  if (url !== '') return { kind: 'remote', url }
+  return assetSourceOf(b)
+}
+
+/** 把来源写进块（另外两个 scheme 的槽清掉）；写路径只经这里，避免两份并存。 */
+export function writeBlockSource(b: Block, source: BlockSource): void {
   const props = { ...(b.props ?? {}) }
-  if (source.kind === 'owned') {
-    props[ASSET_PROP] = source.hash
-    delete props[REF_PROP]
-  } else {
-    props[REF_PROP] = source.ref
-    delete props[ASSET_PROP]
-  }
-  b.props = props
+  delete props[ASSET_PROP]
+  delete props[REF_PROP]
+  delete props[REMOTE_PROP]
+  if (source.kind === 'owned') props[ASSET_PROP] = source.hash
+  else if (source.kind === 'external') props[REF_PROP] = source.ref
+  else props[REMOTE_PROP] = source.url
+  if (Object.keys(props).length === 0) delete b.props
+  else b.props = props
 }
 
 /**
@@ -619,7 +647,7 @@ export type SystemPropId =
   | '_docTree'
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
-  | typeof VIDEO_PROP
+  | typeof REMOTE_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP
   // 外部来源：根 id ＋ 相对路径 ＋ 引用时的版本快照（字节不进库）
@@ -637,6 +665,8 @@ export type SystemPropId =
   | typeof DISPLAY_PROP
   // 单主体屏根行封面配置（见 core/views/cover.ts）：来源属性 + 高度 + 垂直位置
   | '_cover'
+  // 媒体块的封面图（见 core/views/poster.ts）：直接图片引用
+  | typeof POSTER_PROP
   | '_query'
   // 视图配置（见 `core/view.ts`）：一个块怎么看，与它是什么是两件事
   | typeof VIEWS_PROP

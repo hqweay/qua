@@ -32,7 +32,7 @@ import {
   tagIdsOf,
   uuidv7Hex,
   walkForest,
-  writeAssetSource,
+  writeBlockSource,
   type Block,
   type DocTree,
   type DocTreeEntry,
@@ -566,7 +566,7 @@ export function setupDocTree(d: DocTreeDeps) {
       const meta = await d.putFile(file)
       if (!meta) continue
       const body = mkBlock(file.name, { props: { _type: ASSET_TYPE } })
-      writeAssetSource(body, { kind: 'owned', hash: meta.hash })
+      writeBlockSource(body, { kind: 'owned', hash: meta.hash })
       await create(parent, meta.title || file.name, [body])
     }
   }

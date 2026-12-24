@@ -68,11 +68,13 @@ test('「转为…」是子菜单行，正文/引文共用同一条命令且各�
     const a = b.args
     return a && typeof a === 'object' && 'type' in a && typeof a.type === 'string' ? a.type : ''
   }
-  const rows = BINDINGS.filter((b) => b.kind === 'menu' && b.group === 'blockKind/1')
-  assert.deepEqual(rows.map(typeArg), ['outline', 'core/quote', 'core/code', 'core/math', 'core/video', 'core/asset'])
+  const rows = BINDINGS.filter((b) => b.kind === 'menu' && b.group === 'blockKind/1' && b.command === 'core.block/set-type')
+  assert.deepEqual(rows.map(typeArg), ['outline', 'core/quote', 'core/code', 'core/math', 'core/asset'])
   const anchor = BINDINGS.find((b) => b.kind === 'menu' && b.submenu === 'blockKind/')
   assert.ok(anchor?.actsOn, '子菜单锚点要自己声明作用域')
   assert.ok(rows.every((b) => b.actsOn === 'block'), '换骨架按 id 执行，记录面也要出现')
+  const media = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.link/to-media')
+  assert.equal(media?.when, 'blockMenuTarget && blockCanBecomeMedia')
 })
 
 test('块级 ctx：嵌套的页也只留「删页」——身份决定，不按装载根', () => {

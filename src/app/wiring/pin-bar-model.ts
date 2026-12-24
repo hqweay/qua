@@ -18,8 +18,7 @@ import type { Prefs } from '../../core/infra/workspace.ts'
 import { aiRecipeLabel, resolveAiRecipe } from '../../core/ai/recipe.ts'
 import { automationName } from '../../core/automation/automation.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assetFaceIconName, assetKindOf } from '../../core/infra/assets.ts'
-import { sourceMimeOf } from '../../view/asset-views.ts'
+import { assetFaceIconOf } from '../../view/asset-views.ts'
 import { tileGlyph } from '../../ui/dock/dock.ts'
 
 export interface EntryView {
@@ -104,10 +103,7 @@ export function cmdEntryView(command: string, args: Record<string, unknown> | un
 export function blockIdentityIconOf(block: Block): string | undefined {
   const role = iconOf(block)
   if (role !== undefined) return role
-  const mime = sourceMimeOf(block)
-  const face = assetFaceIconName(mime)
-  if (face !== undefined) return `lucide:${face}`
-  return assetKindOf(mime) === 'video' ? 'lucide:video' : undefined
+  return assetFaceIconOf(block)
 }
 
 export function shortcutEntryView(blockId: string, deps: EntryViewDeps): EntryView {

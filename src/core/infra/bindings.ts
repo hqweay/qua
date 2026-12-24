@@ -248,7 +248,7 @@ export const BINDINGS: Binding[] = [
    * 第一次 Esc 先把宽度还给用户，第二次才离开这本书。
    */
   { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive && !readerRegion', layer: 'core' },
-  { command: 'core.player/close', kind: 'keymap', key: 'escape', when: 'playerFace && !axisActive', layer: 'core' },
+  { command: 'core.player/close', kind: 'keymap', key: 'escape', when: 'mediaStage && !axisActive', layer: 'core' },
   // 框选是阅读面内的临时状态（比「退面」更内层）：Esc 先退它，再退档位/退面
   { command: 'core.reader/cancel-region', kind: 'keymap', key: 'escape', when: 'readerFace && readerRegion', layer: 'core' },
   // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）
@@ -313,12 +313,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core', icon: 'lucide:tag' },
   { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core', icon: 'lucide:file-plus' },
   { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core', icon: 'lucide:image' },
-  /* 文件块：图片／PDF／EPUB／Markdown 独占一块（与上一行的行内图片是两种露面，落点不同） */
-  { command: 'core.editor/insert-file-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:file' },
-  /* 引用本机媒体：与上一行只差拥有关系——不拷贝字节，来源留在设备上 */
-  { command: 'core.editor/reference-media', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 32, layer: 'core', icon: 'lucide:folder-open' },
-  /* 数学：行内数学式与数学块是同一枚 run 的两种布局，入口分两行（与图片同构） */
-  { command: 'core.editor/insert-video', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 33, layer: 'core', icon: 'lucide:video' },
+  /* 媒体/文件块：本地文件与在线视频共用一个入口，来源在表单里选（不再按文件/视频分两行） */
+  { command: 'core.editor/insert-media', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:film' },
   { command: 'core.editor/insert-math', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 34, layer: 'core', icon: 'lucide:variable' },
   { command: 'core.editor/insert-math-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 35, layer: 'core', icon: 'lucide:sigma' },
   { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core', icon: 'lucide:link' },
@@ -344,7 +340,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block', icon: 'lucide:quote' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block', icon: 'lucide:code' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeMath', group: 'blockKind/1', order: 35, args: { type: 'core/math' }, layer: 'core', label: t('menu.label.mathBlock'), actsOn: 'block', icon: 'lucide:sigma' },
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeVideo', group: 'blockKind/1', order: 37, args: { type: 'core/video' }, layer: 'core', label: t('menu.label.videoBlock'), actsOn: 'block', icon: 'lucide:video' },
+  { command: 'core.link/to-media', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeMedia', group: 'blockKind/1', order: 37, layer: 'core', label: t('cmd.link.to-media'), actsOn: 'block', icon: 'lucide:film' },
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:image' },
   /**
@@ -405,7 +401,7 @@ export const BINDINGS: Binding[] = [
   // 块配置（名字／露面／显示模式／脸）：一个块只有一个配置面，任何聚焦块都能打开
   { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'blockProps/1', order: 20, layer: 'core', icon: 'lucide:settings-2' },
   { command: 'core.editor/open-math', kind: 'menu', when: 'blockMenuTarget && blockIsMath', group: 'block/2-block', order: 65, layer: 'core', label: t('ui.math.editTitle'), icon: 'lucide:sigma', actsOn: 'block' },
-  { command: 'core.player/open', kind: 'menu', when: 'blockMenuTarget && blockIsVideo', group: 'block/2-block', order: 66, layer: 'core', label: t('ui.asset.videoOpen'), icon: 'lucide:play', actsOn: 'block' },
+  { command: 'core.player/open', kind: 'menu', when: 'blockMenuTarget && blockIsMedia', group: 'block/2-block', order: 66, layer: 'core', label: t('ui.asset.videoOpen'), icon: 'lucide:play', actsOn: 'block' },
   // 来源互转：菜单行按来源轴只出现一条——在场本身就是当前状态的声明（外部块看得到「并入」，库内块看得到「改引用」）
   { command: 'core.editor/asset-into-library', kind: 'menu', when: 'blockMenuTarget && blockAssetExternal', group: 'block/2-block', order: 67, layer: 'core', icon: 'lucide:database', actsOn: 'block' },
   { command: 'core.editor/asset-reference-locally', kind: 'menu', when: 'blockMenuTarget && blockAssetOwned', group: 'block/2-block', order: 68, layer: 'core', icon: 'lucide:link-2', actsOn: 'block' },
@@ -520,8 +516,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18, layer: 'core', label: t('menu.label.codeBlock'), args: { type: 'code' }, keywords: ['code', 'snippet'], icon: 'lucide:code' },
   // 图表：代码块的一种语言（读态渲染成图，写态还是源码）；插入带最小模板，落块即进写态
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('ui.code.diagram.name'), args: { type: 'code', lang: 'mermaid', text: MERMAID_TEMPLATE }, keywords: ['mermaid', 'diagram', 'chart', 'graph', t('menu.kw.mermaid')], icon: 'lucide:workflow' },
-  // 数学块：行就是公式（不是「代码块的一种语言」——它有独立骨架与源编辑器）
-  { command: 'core.editor/insert-video', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.7, layer: 'core', label: t('menu.label.videoBlock'), keywords: ['video', 'bilibili', 'youtube', t('menu.kw.video')], icon: 'lucide:video' },
+  // 媒体/文件块：本地视频/音频/图片/书与在线视频共用这一个入口
+  { command: 'core.editor/insert-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.7, layer: 'core', label: t('menu.label.mediaBlock'), keywords: ['media', 'video', 'audio', 'bilibili', 'youtube', 'file', 'image', 'book', 'asset', t('menu.kw.video'), t('menu.kw.file'), t('menu.kw.image')], icon: 'lucide:film' },
   { command: 'core.editor/insert-math-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.5, layer: 'core', label: t('menu.label.mathBlock'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:sigma' },
   // 分割线：没有正文的块，插完光标要落到它下面那一行（见 insertDividerAfter）
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 20, layer: 'core', label: t('menu.label.divider'), args: { type: 'divider' }, keywords: ['divider', 'hr', 'line', t('menu.kw.divider')], icon: 'lucide:minus' },
@@ -549,11 +545,6 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-image', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 20, layer: 'core', label: t('menu.label.image'), keywords: ['image', 'asset', t('menu.kw.image')], icon: 'lucide:image' },
   // 行内数学式：插在光标处，建出来就打开源编辑器
   { command: 'core.editor/insert-math', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 21, layer: 'core', label: t('menu.label.math'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:variable' },
-  // 文件**块**（图片／PDF／EPUB／Markdown 独占一块）：与上一行是两种露面——这一条把文件变成一块，不放进句子里。
-  // 归「结构」轴：它答的是「这一行变成什么」（与代码块/引文同一组），不是「往行里放什么」。
-  { command: 'core.editor/insert-file-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('menu.label.fileBlock'), keywords: ['image', 'file', 'document', 'book', 'markdown', 'pdf', 'epub', 'md', 'block', 'asset', t('menu.kw.file'), t('menu.kw.image')], icon: 'lucide:file' },
-  // 引用本机媒体：视频/图片/书共用一条入口；`/video` 等只是关键词，不另开一行
-  { command: 'core.editor/reference-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 20, layer: 'core', label: t('menu.label.referenceMedia'), keywords: ['video', 'media', 'reference', 'file', 'external', 'image', 'book'], icon: 'lucide:folder-open' },
   // 外链：不带 `url` ⇒ 命令打开输入框（`App.showLinkComposer`）；带了 ⇒ 直接插
   { command: 'core.editor/insert-link', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 25, layer: 'core', label: t('menu.label.link'), keywords: ['link', 'url', t('menu.kw.link')], icon: 'lucide:link' },
   // 「标签」开选择器现挑，不插固定名字的标签——哪一个是用户的事，不是菜单的事
