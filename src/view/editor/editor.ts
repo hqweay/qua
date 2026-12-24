@@ -385,6 +385,14 @@ export function remeasureBlockInLiveEditors(id: string): void {
 }
 
 /**
+ * 外观（文档字体/字号/行高/段距/文档信息）变了：每台活编辑器都作废行高缓存并重画。
+ * 只刷当前焦点那台会漏掉分屏、侧槽窗口与挂载区里还开着的编辑器。
+ */
+export function refreshAppearanceInLiveEditors(): void {
+  for (const ed of liveEditors) ed.refreshAppearance()
+}
+
+/**
  * **命令事务出口的可写槽兜底**：命令层绕过编辑器 `write`（批量删除、库级软删等）
  * 直接提交事务时，装在活编辑器里的 journal 天同样不能在写完后失去唯一可写子块。
  * 与编辑器写出口共用 `StructOps.keepWritableSlots` 一份判据；已在编辑器漏斗里补过

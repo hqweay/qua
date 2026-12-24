@@ -32,7 +32,7 @@ import {
   type OpenAction,
 } from '../../core/index.ts'
 import { DOC_TREE_BLOCK_ID, docTreeEntriesOf } from '../../core/doctree/doc-tree.ts'
-import { hasLegacyKind, isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyLibrary } from '../../core/migrations/library-notebooks.ts'
+import { hasLegacyKind, isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyHeadings, planLegacyLibrary } from '../../core/migrations/library-notebooks.ts'
 import { displayNameOf } from '../../core/index.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { writeDocTreeInTx } from '../../core/doctree/write.ts'
@@ -112,7 +112,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
     }
     for (const id of ids) {
       const b = kb.getIncludingDeleted(id)
-      if (id === LIBRARY_ROOT_ID || !b || isLibraryItem(b)) {
+      const wasItem = cached?.byRef.has(id) === true
+      if (id === LIBRARY_ROOT_ID || !b || wasItem || isLibraryItem(b)) {
         cached = null
         return soon()
       }
@@ -194,7 +195,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
   }
 
   const move = (n: DocTreeNode, spot: DocTreeSpot): void => {
-    if (docTreeRefusal(tree(), n.ref, spot.parent, n.id)) return d.layers().toast(t('ui.lib.cycle'), 'warn')
+    const refusal = docTreeRefusal(tree(), n.ref, spot.parent, n.id)
+    if (refusal) return d.layers().toast(t(refusal.reason === 'duplicate' ? 'ui.lib.duplicate' : 'ui.lib.cycle'), 'warn')
     const same = (n.parent?.id ?? '') === spot.parent
     // 邻居可能是从已删文件夹里提上来的：先认它现在这一层，否则夹不到它旁边
     const beside = (e: DocTreeEntry): DocTreeEntry => (e.id === spot.near?.id ? { ...e, parent: spot.parent } : e)
@@ -248,6 +250,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
     }
     const kinds: string[] = []
     walkForest(pages.flatMap((id) => find(id) ?? []), (b) => void (hasLegacyKind(b) && kinds.push(b.id)))
+    const headingMoves = plan.docs.flatMap((id) => planLegacyHeadings(id, find(id)?.children ?? []))
     const folders = new Set(plan.folders)
     d.closeTabsOf(pages)
     write(
@@ -262,6 +265,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
           tx.patch(id, (b) => void (inner = legacyKindInto(b, (x) => find(x) !== undefined)))
           if (inner) tx.insert(inner, id, 0)
         }
+        for (const m of headingMoves) tx.move(m.id, m.parent, m.index)
         for (const f of plan.extraFolders) tx.insert(f, null, kb.roots().length)
         writeDocTreeInTx(kb, tx, () => plan.outline)
       },

@@ -400,6 +400,8 @@ export class FolderFace {
     const lifted = this.drag?.lifted
     if (lifted && (vm.items.length !== lifted.cards.length || vm.items.some((item, i) => lifted.cards[i]!.vm.id !== item.id))) {
       this.endDrag(false)
+    } else if (!lifted && this.drag && !vm.items.some((item) => item.id === this.drag!.card.vm.id)) {
+      this.endDrag(false)
     }
     this.syncCrumbs(vm)
     this.syncItems(vm)
@@ -770,11 +772,15 @@ export class FolderFace {
   }
 
   private lift(drag: Drag): void {
-    const cards = [...this.grid.children].map((node) => this.cards.get((node as HTMLElement).dataset.id!)!)
+    const cards = [...this.grid.children].map((node) => this.cards.get((node as HTMLElement).dataset.id!)).filter((c): c is Card => c !== undefined)
+    const source = cards.indexOf(drag.card)
+    if (source < 0) {
+      this.endDrag(false)
+      return
+    }
     for (const card of cards) this.settleNow(card)
     const base = this.grid.getBoundingClientRect()
     const rects = cards.map((c) => c.el.getBoundingClientRect())
-    const source = cards.indexOf(drag.card)
     const item = drag.card.vm
     const fly = el('div', 'libf-fly')
     fly.setAttribute('aria-hidden', 'true')

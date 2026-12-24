@@ -91,21 +91,14 @@ const qua = {
   updatesSetAuto: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/set-auto', enabled),
   /** 老板键（设置·快捷键）：尺寸与校验归主进程，注册失败会如实回 `{ok:false}` */
   bossKeySet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:boss-key/set', key),
-  /** 便签小窗：换呼出键／从应用里打开／收下一张写好的便签并回执存没存成 */
+  /** 快捷录入小窗：换呼出键／打开／关闭与置顶（收尾归窗口自己，壳只接结果） */
   quickNoteSetKey: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:quick-note/set-key', key),
   quickNoteOpen: (): void => ipcRenderer.send('qua:quick-note/open'),
+  quickNoteClose: (): void => ipcRenderer.send('qua:quick-note/close'),
+  quickNotePin: (pinned: boolean): void => ipcRenderer.send('qua:quick-note/pin', pinned),
   quickNoteTheme: (theme: unknown): void => ipcRenderer.send('qua:quick-note/theme', theme),
-  onQuickNote: (cb: (note: { text: string; target: string }) => Promise<boolean>): void => {
-    ipcRenderer.on('qua:quick-note/add', (_e, raw: unknown) => {
-      const note = raw as { id?: unknown; text?: unknown; target?: unknown } | null
-      if (!note || typeof note.id !== 'number' || typeof note.text !== 'string') return
-      const id = note.id
-      void cb({ text: note.text, target: String(note.target) }).then(
-        (ok) => ipcRenderer.send('qua:quick-note/ack', id, ok),
-        () => ipcRenderer.send('qua:quick-note/ack', id, false),
-      )
-    })
-  },
+  onQuickNoteCloseRequest: (cb: () => void): void => void ipcRenderer.on('qua:quick-note/close-request', () => cb()),
+  onQuickNoteTheme: (cb: (theme: unknown) => void): void => void ipcRenderer.on('qua:quick-note/theme', (_e, theme: unknown) => cb(theme)),
   /** 插件：包文件、各自的数据、代发网络请求（权限在渲染层判，网址名单在主进程判） */
   pluginsList: (): Promise<unknown> => ipcRenderer.invoke('qua:plugins/list'),
   pluginsInstall: (files: unknown, replace: boolean, dev: boolean): Promise<unknown> => ipcRenderer.invoke('qua:plugins/install', files, replace, dev),

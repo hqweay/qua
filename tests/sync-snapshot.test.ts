@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
-import { textRuns } from '../src/core/model/runs.ts'
+import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -174,6 +174,10 @@ class MemoryBook implements SyncBookkeeping {
   }
   private own = 0
   private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
+  /** 测试专用：模拟本地簿记已有序号（新存储位置/远端清空后接着写） */
+  setOwn(n: number): void {
+    this.own = n
+  }
   async load(): Promise<BookkeepingSnapshot> {
     return {
       cursors: () => {
@@ -1242,6 +1246,57 @@ test('缺口：网盘把后写的包先送到时，等前一包到了再一起�
   assert.equal(second.packs, 2)
   assert.deepEqual(second.waiting, [])
   assert.equal(forestFingerprint(b.forest.blocks), forestFingerprint(a.forest.blocks))
+})
+
+test('缺口：对端明说没有更早的包（prev=0）时，序号跳号不当作缺口', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const book = new MemoryBook()
+  book.setOwn(4)
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), book })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed() })
+  await editAndPush(a, 'b1', '新桶首包')
+  const pack = remote.packs()[0]!
+  assert.ok(pack.endsWith('000000000005'), `前置：包序号应跳号：${pack}`)
+  const r = await b.engine.pull()
+  assert.deepEqual(r.waiting, [])
+  assert.equal(r.packs, 1)
+  assert.equal(plainText(b.forest.blocks.find((x) => x.id === 'b1')!.content), '新桶首包')
+})
+
+test('缺口：快照补一台设备时，另一台设备迟到的缺口不能被连带跳过', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: seed(), now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed(), now: () => now })
+  await editAndPush(a, 'b1', 'A-1')
+  await editAndPush(c, 'b2', 'C-1')
+  await b.engine.pull()
+
+  // A 连续写一包、拍快照、截断旧包，再写一包：B 的 A 游标落后，只能靠快照补
+  await editAndPush(a, 'b1', 'A-2')
+  await a.engine.snapshot()
+  now += 20_000
+  assert.ok((await a.engine.collect({ graceMs: 10_000 })).deleted.length > 0)
+  await editAndPush(a, 'b1', 'A-3')
+
+  // C 连写两包，扣住中间的包 2：B 只见过 C 的包 1
+  await editAndPush(c, 'b2', 'C-2')
+  await editAndPush(c, 'b2', 'C-3')
+  const held = remote.packs().find((n) => n.startsWith('logs/dev-c/') && n.endsWith('000000000002'))!
+  const heldBytes = remote.getSync(held)!
+  await remote.delete(held)
+
+  const r = await b.engine.pull()
+  assert.ok(r.waiting.includes('dev-c'), `另一台设备仍应在等迟到缺口：${JSON.stringify(r.waiting)}`)
+  assert.equal(plainText(b.forest.blocks.find((x) => x.id === 'b2')!.content), 'C-1', '缺口没补齐前不该应用 C-3')
+
+  await remote.put(held, heldBytes)
+  await b.engine.pull()
+  assert.equal(plainText(b.forest.blocks.find((x) => x.id === 'b2')!.content), 'C-3')
+  assert.equal(plainText(b.forest.blocks.find((x) => x.id === 'b1')!.content), 'A-3')
 })
 
 test('缺口：拍快照占掉的序号不是缺口', async () => {

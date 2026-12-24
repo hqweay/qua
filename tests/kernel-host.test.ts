@@ -80,6 +80,28 @@ test('宿主契约：唯一写者提交成功后广播，提交方不回放；�
   assert.equal(seedRead.result.rows.blocks.length, 1)
 })
 
+test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
+  const { events, ask } = await fixture(t)
+  const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
+  const res = await ask('win-a', {
+    op: 'call',
+    method: 'assetPut',
+    args: [bytes.buffer, 'image/png'],
+  })
+  assert.equal(res.ok, true)
+  assert.equal(res.result.status, 'ok')
+  assert.equal(res.result.meta.size, bytes.byteLength)
+  const invalidations = events.b!.filter(
+    (e) => e.type === 'event' && e.event === 'invalidate' && e.body.topics.includes('assets'),
+  )
+  assert.equal(invalidations.length, 1, '其他订阅面实时收到资产变更通知')
+  const before = events.a!.length
+  const refused = await ask('win-b', { op: 'call', method: 'assetPut', args: ['not-bytes', 'image/png'] })
+  assert.equal(refused.ok, true)
+  assert.equal(refused.result.status, 'bad-args')
+  assert.equal(events.a!.length, before, '失败调用不广播')
+})
+
 test('宿主契约：撤销/重做由宿主账本执行并广播 op；动作袋按 action 合并', async (t) => {
   const { events, ask } = await fixture(t)
   const added = mkBlock('undo-me')

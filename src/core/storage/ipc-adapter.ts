@@ -59,12 +59,14 @@ export interface LibraryBridge {
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
   /** 老板键（设备偏好）：主进程注册/换键 globalShortcut；回执 `{ok, reason?}` */
   bossKeySet?: (key: string) => Promise<unknown>
-  /** 便签小窗：换全局呼出键（回执同老板键）／打开／收下一张便签（返回存没存成） */
+  /** 快捷录入小窗：换全局呼出键（回执同老板键）／打开／关闭／置顶／关闭收尾请求 */
   quickNoteSetKey?: (key: string) => Promise<unknown>
   quickNoteOpen?: () => void
-  /** 小窗跟着应用此刻的配色 */
+  quickNoteClose?: () => void
+  quickNotePin?: (pinned: boolean) => void
   quickNoteTheme?: (theme: unknown) => void
-  onQuickNote?: (cb: (note: { text: string; target: string }) => Promise<boolean>) => void
+  onQuickNoteCloseRequest?: (cb: () => void) => void
+  onQuickNoteTheme?: (cb: (theme: unknown) => void) => void
   /** 后台常驻（设备偏好）：主进程建/收系统托盘；回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet?: (enabled: boolean) => Promise<unknown>
   /** 插件：包文件、各自的数据、代发网络请求 */

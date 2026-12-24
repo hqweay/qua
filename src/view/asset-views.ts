@@ -92,8 +92,30 @@ export async function loadAssetIndex(): Promise<void> {
   }
   try {
     const list = await store.index()
+    const next = new Map(list.map((m) => [m.hash, m] as const))
+    const changed = new Set<string>()
+    if (broken) {
+      broken = false
+      for (const hash of rows.keys()) changed.add(hash)
+    }
+    for (const [hash, meta] of next) {
+      const prev = rows.get(hash)
+      if (
+        !prev ||
+        prev.mime !== meta.mime ||
+        prev.size !== meta.size ||
+        prev.w !== meta.w ||
+        prev.h !== meta.h
+      ) {
+        changed.add(hash)
+        gone.delete(hash)
+        pending.delete(hash)
+      }
+    }
+    for (const hash of rows.keys()) if (!next.has(hash)) changed.add(hash)
     rows.clear()
-    for (const m of list) rows.set(m.hash, m)
+    for (const [hash, meta] of next) rows.set(hash, meta)
+    notify([...changed])
   } catch {
     broken = true
   }

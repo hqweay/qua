@@ -970,14 +970,26 @@ const manager = new LibraryManager({
 
 manager.installIpc()
 
-/** 便签小窗：库归应用窗口管，这里只告诉它哪些窗口装着库（当前库的优先） */
+/** 快捷录入：库宿主独立于窗口；小窗是当前库的客户端，装主页面 `?capture=1` */
 const quickNote = installQuickNote({
-  appWindows: () =>
-    BrowserWindow.getAllWindows()
-      .filter((w) => !w.isDestroyed() && manager.libraryOfSender(w.webContents.id) !== null)
-      .sort((a, b) => Number(manager.libraryOfSender(b.webContents.id) === activeLibraryId) - Number(manager.libraryOfSender(a.webContents.id) === activeLibraryId)),
-  preload: join(__dirname, 'note-preload.cjs'),
-  load: (w) => void (DEV_URL ? w.loadURL(`${DEV_URL}note.html`) : w.loadFile(join(__dirname, '..', 'dist', 'note.html'))),
+  libraryId: () => {
+    if (activeLibraryId) return activeLibraryId
+    const reg = loadRegistry(REGISTRY_IO).registry
+    return reg.lastOpenedId ?? reg.libraries[0]?.id ?? null
+  },
+  ensureLibrary: (id) => manager.ensureHost(id),
+  bindWindow: (w, id) => manager.bindClient(w, id),
+  preload: join(__dirname, 'preload.cjs'),
+  load: (w, pinned) => {
+    if (DEV_URL) {
+      const url = new URL(DEV_URL)
+      url.searchParams.set('capture', '1')
+      url.searchParams.set('pinned', pinned ? '1' : '0')
+      void w.loadURL(url.toString())
+    } else {
+      void w.loadFile(join(__dirname, '..', 'dist', 'index.html'), { query: { capture: '1', pinned: pinned ? '1' : '0' } })
+    }
+  },
 })
 
 /** 封面服务：库内按 hash、库外按当前文件版本；缓存住 userData/covers。 */

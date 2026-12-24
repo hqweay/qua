@@ -18,7 +18,7 @@ export const PANEL_TOKENS: readonly string[] = [
   '--ui-gap-1', '--ui-gap-2', '--ui-gap-3', '--ui-gap-4', '--ui-gap-5',
 ]
 
-/** 应用此刻的外观：给隔离页面（插件面板、便签小窗）穿上同一套颜色 */
+/** 应用此刻的外观：给隔离页面（插件面板）穿上同一套颜色 */
 export interface PanelTheme {
   scheme: string
   tokens: Record<string, string>

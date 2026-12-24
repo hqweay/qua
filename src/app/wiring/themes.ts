@@ -8,7 +8,7 @@ import type { ThemeApi, ThemeAppearance, ThemeItem } from '../../core/theme/api.
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../../core/theme/builtin.ts'
 import { tameThemeCss, themeCssCosts, themeCssIssues } from '../../core/theme/css.ts'
 import { customThemeIssues, CUSTOM_THEMES_MAX, themePackage, themesInFile, type CustomTheme } from '../../core/theme/custom.ts'
-import { normalizeThemeName, type ThemeDefinition } from '../../core/theme/definition.ts'
+import { isThemeId, normalizeThemeName, type ThemeDefinition } from '../../core/theme/definition.ts'
 import { themeColorsIn } from '../../core/theme/palette.ts'
 import { effectiveThemeSelection, resolveActiveTheme } from '../../core/theme/resolve.ts'
 import { darkQuery } from '../../core/infra/theme.ts'
@@ -97,7 +97,7 @@ export function setupThemes(deps: ThemeWiringDeps): ThemesController {
       const mine = deps.prefs().customThemes
       const id = source.id ?? newId()
       const theme: CustomTheme = { id, name: normalizeThemeName(source.name), variant: source.variant, css: source.css }
-      const issues = customThemeIssues(theme)
+      const issues = [...(isThemeId(id) ? [] : [{ code: 'id' as const }]), ...customThemeIssues(theme)]
       const known = mine.some((t) => t.id === id)
       if (!known && mine.length >= CUSTOM_THEMES_MAX) issues.push({ code: 'too-many' })
       if (issues.length > 0) return { ok: false, issues }
