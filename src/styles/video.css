@@ -116,6 +116,28 @@
 .media-card-open:hover .media-card-play {
   color: var(--ui-accent);
 }
+.media-card-cover-btn {
+  position: absolute;
+  top: var(--ui-gap-1);
+  inset-inline-end: var(--ui-gap-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  padding: 0;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+  opacity: 0.82;
+}
+.media-card-cover-btn:hover,
+.media-card-cover-btn:focus-visible {
+  color: var(--ui-text);
+  opacity: 1;
+}
 .media-card-head {
   display: flex;
   align-items: center;

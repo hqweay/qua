@@ -1266,6 +1266,7 @@ function viewEvents(
         bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
         /** 媒体卡（本地视频/音频与远程视频）：点它进原地播放层 */
         onOpenMedia: (id) => getApp().openPlayer(id),
+        onSetCover: (id, trigger) => void getApp().openMediaCoverPicker(id, trigger.getBoundingClientRect(), trigger),
         canPlayMedia: () => deps.mediaCanPlay(),
         remoteCover: (id, url) => deps.mediaCover(id, url),
         onOpenExternal: (url) => void getApp().openExternal(url),

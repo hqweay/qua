@@ -834,7 +834,6 @@ export const MSG = {
   'ui.poster.pick': '选择图片…',
   'ui.poster.replace': '更换图片…',
   'ui.poster.empty': '未设置',
-  'ui.poster.missing': '封面图不可用',
   'ui.poster.notImage': '请选择图片文件作为封面',
   'ui.cover.imageLabel': '封面图片：上下拖动或按方向键调整垂直位置',
   'ui.cover.resizeLabel': '调整封面高度（上下拖动或按方向键，Shift 加速）',

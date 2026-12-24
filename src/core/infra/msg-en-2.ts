@@ -33,7 +33,6 @@ export const EN2 = {
   'ui.poster.pick': 'Choose image…',
   'ui.poster.replace': 'Replace image…',
   'ui.poster.empty': 'Not set',
-  'ui.poster.missing': 'Cover image unavailable',
   'ui.poster.notImage': 'Choose an image file as the cover',
   'ui.cover.imageLabel': 'Cover image: drag vertically or use arrow keys to adjust vertical position',
   'ui.cover.resizeLabel': 'Resize cover (drag up/down or use arrow keys; Shift for larger steps)',

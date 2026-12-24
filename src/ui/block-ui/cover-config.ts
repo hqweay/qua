@@ -21,8 +21,9 @@ import {
   type Block,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assetViewUsable, isImageMime, mediaKindOfMime } from '../../core/infra/assets.ts'
-import { assetMetaOf, assetRefView } from '../../view/asset-views.ts'
+import { mediaKindOfMime } from '../../core/infra/assets.ts'
+import { assetMetaOf } from '../../view/asset-views.ts'
+import { makeAssetThumb } from './asset-value.ts'
 import { labeledRow } from './props-chrome.ts'
 import { scopeSegment, type ScopeSegmentOption } from './scope-segment.ts'
 import type { ConfigSectionsCtx } from './config-sections.ts'
@@ -54,37 +55,18 @@ function posterRow(ctx: ConfigSectionsCtx, b: Block): HTMLElement | null {
     empty.textContent = t('ui.poster.empty')
     value.appendChild(empty)
   } else {
-    const view = assetRefView(ref)
-    if (assetViewUsable(view) && (view.mime === undefined || isImageMime(view.mime))) {
-      const img = document.createElement('img')
-      img.className = 'poster-thumb'
-      img.src = view.url
-      img.alt = ''
-      img.draggable = false
-      value.appendChild(img)
-    } else {
-      const missing = document.createElement('span')
-      missing.className = 'prop-cover-empty'
-      missing.textContent = t('ui.poster.missing')
-      value.appendChild(missing)
-    }
+    value.appendChild(makeAssetThumb(ref, { size: 'panel', onRemove: () => ctx.clearPoster?.() }))
   }
   const pick = document.createElement('button')
   pick.type = 'button'
   pick.className = 'ui-btn poster-pick'
   pick.dataset.posterAction = 'pick'
   pick.textContent = t(ref === '' ? 'ui.poster.pick' : 'ui.poster.replace')
-  pick.addEventListener('click', () => ctx.pickPoster?.())
+  pick.addEventListener('click', (e) => {
+    const trigger = e.currentTarget instanceof HTMLElement ? e.currentTarget : pick
+    ctx.pickPoster?.(trigger.getBoundingClientRect(), trigger)
+  })
   value.appendChild(pick)
-  if (ref !== '') {
-    const clear = document.createElement('button')
-    clear.type = 'button'
-    clear.className = 'ui-btn poster-clear'
-    clear.dataset.posterAction = 'clear'
-    clear.textContent = t('ui.cover.clear')
-    clear.addEventListener('click', () => ctx.clearPoster?.())
-    value.appendChild(clear)
-  }
   const row = labeledRow('prop-poster', t('ui.poster.row'), value, 'lucide:image')
   row.dataset.mediaPoster = '1'
   return row

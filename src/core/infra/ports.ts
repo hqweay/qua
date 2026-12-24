@@ -578,6 +578,11 @@ export interface App {
    */
   pickAssetValue(onPick: (hashes: string[]) => void, opts?: { multiple?: boolean; imagesOnly?: boolean }): void
   /**
+   * **打开媒体封面来源浮层**（上传／链接／粘贴，与图片属性同一个组件）：
+   * 卡片上的封面入口与块配置行共用；写入走 `_poster` 事务。
+   */
+  openMediaCoverPicker(blockId: string, anchor: DOMRect, trigger: HTMLElement): void
+  /**
    * **属性值粘贴图片**：把一次粘贴里的图片全部入库，把内容 hash 列表交给回调。
    *
    * 与 `pickAssetValue` 同一条校验／去重／登记路径，只是字节从剪贴板来；

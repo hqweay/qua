@@ -79,6 +79,8 @@ export interface AssetBodyHooks {
   remoteCover?: (blockId: string, url: string) => string
   /** 远程媒体在不能内联播时用浏览器打开 */
   onOpenExternal?: (url: string) => void
+  /** 媒体卡右上角的封面入口（打开来源浮层：上传/链接/粘贴） */
+  onSetCover?: (blockId: string, trigger: HTMLElement) => void
   /** 无来源草稿块的原地输入：提交、粘贴文件、选文件 */
   onMediaInput?: (blockId: string, value: string) => void
   onMediaInputFiles?: (blockId: string, files: readonly File[]) => void
@@ -502,6 +504,10 @@ function bookCard(
   return card
 }
 
+function setCoverProps(block: Block, hooks: AssetBodyHooks): { onSetCover?: (trigger: HTMLElement) => void } {
+  return hooks.onSetCover ? { onSetCover: (trigger) => hooks.onSetCover!(block.id, trigger) } : {}
+}
+
 /**
  * **本地媒体卡**（视频/音频）：点开后的播放器统一在固定层，行里不内联 `<video>`/`<audio>`。
  */
@@ -533,6 +539,7 @@ function localMediaCard(
     action: usable ? actionText : undefined,
     label,
     ...(usable && hooks.onOpenMedia ? { activate: () => hooks.onOpenMedia!(block.id) } : {}),
+    ...setCoverProps(block, hooks),
   })
   const recover = recoveryActions(block, source, view, hooks)
   if (recover) card.append(recover)
@@ -664,6 +671,7 @@ function remoteMediaCard(
       action: t('ui.asset.audioOpen'),
       label: t('ui.asset.audioOpen'),
       ...(activate ? { activate } : {}),
+      ...setCoverProps(block, hooks),
     })
   }
   const canPlay = hooks.canPlayMedia?.() ?? false
@@ -684,6 +692,7 @@ function remoteMediaCard(
     action,
     label: action,
     ...(activate ? { activate } : {}),
+    ...setCoverProps(block, hooks),
   })
 }
 

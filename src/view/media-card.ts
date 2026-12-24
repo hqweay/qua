@@ -4,6 +4,7 @@
  * 来源只改徽标与元信息（站点名/文件大小/资产状态）；点击后的播放层统一在
  * `ui/media/media-stage.ts`，按卡框架上的 `data-media-slot` 贴上去原地播放。
  */
+import { t } from '../core/infra/msg.ts'
 import { createIcon } from './icons.ts'
 
 export interface MediaCardModel {
@@ -24,6 +25,8 @@ export interface MediaCardModel {
   title?: string
   /** 有 ⇒ 整卡可点、可键盘激活；不接就是只读状态卡 */
   activate?: () => void
+  /** 卡片右上角的封面入口：传入触发按钮作浮层锚点 */
+  onSetCover?: (trigger: HTMLElement) => void
 }
 
 export function createMediaCard(model: MediaCardModel): HTMLElement {
@@ -51,6 +54,23 @@ export function createMediaCard(model: MediaCardModel): HTMLElement {
     play.className = 'media-card-play'
     play.append(createIcon('play'))
     frame.append(play)
+  }
+  if (model.onSetCover) {
+    const setCover = document.createElement('button')
+    setCover.type = 'button'
+    setCover.className = 'media-card-cover-btn'
+    setCover.dataset.tip = t('ui.cover.configure')
+    setCover.setAttribute('aria-label', t('ui.cover.configure'))
+    setCover.append(createIcon('image-plus', 'sm'))
+    setCover.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      model.onSetCover!(setCover)
+    })
+    setCover.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+    })
+    frame.append(setCover)
   }
 
   const head = document.createElement('span')

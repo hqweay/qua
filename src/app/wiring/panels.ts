@@ -92,6 +92,8 @@ import {
   systemFieldChoices,
   openActionOf,
   applyPosterPatch,
+  assetRefKindOf,
+  posterOf,
 } from '../../core/index.ts'
 import type { PropCreateMode, PropTarget, ViewOptionsMount } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -285,6 +287,59 @@ export function setupPanels(deps: PanelsDeps) {
       undefined,
       { el: o.trigger },
     )
+  }
+
+  /** 写一张媒体封面：库内引用必须是图片；外链交给 <img> 现算成败。 */
+  const applyPosterRef = (blockId: string, ref: string, after?: () => void): void => {
+    const cur = findInForest(deps.getWs().blocks, blockId)
+    if (!cur) return
+    if (assetRefKindOf(ref) === 'internal') {
+      const meta = assetMetaOf(ref)
+      if (!meta || !isImageMime(meta.mime)) {
+        app.toast(t('ui.poster.notImage'), 'warn')
+        return
+      }
+    }
+    deps.writeBlock(blockId, () => {
+      applyPosterPatch(cur, ref)
+    })
+    after?.()
+    // Web 的资产地址从 IndexedDB 异步就绪：到了再刷一次封面行
+    if (assetRefKindOf(ref) === 'internal' && !assetViewUsable(assetRefView(ref))) {
+      const off = onAssetsChange((keys) => {
+        if (!keys.includes(ref)) return
+        off()
+        after?.()
+      })
+    }
+  }
+
+  /**
+   * **媒体封面来源**：与图片属性值共用同一个来源浮层（上传／链接／粘贴／拖入），
+   * 同一份校验与写入；卡片上的入口与配置行都走这里，不各写一套选图。
+   */
+  const openPosterSource = (blockId: string, anchor: DOMRect, trigger: HTMLElement, after?: () => void): void => {
+    const cur = findInForest(deps.getWs().blocks, blockId)
+    if (!cur) return
+    openAssetSourceMenu({
+      anchor,
+      trigger,
+      many: false,
+      hasValue: posterOf(cur) !== '',
+      pick: (onPick, opts) => app.pickAssetValue(onPick, { ...(opts ?? {}), imagesOnly: true }),
+      onFiles: (files) => {
+        const first = files[0]
+        if (!first) return
+        app.ingestAssetFiles([first], (hashes) => {
+          const ref = hashes[0]
+          if (ref) applyPosterRef(blockId, ref, after)
+        })
+      },
+      onAdd: (refs) => {
+        const ref = refs[0]
+        if (ref) applyPosterRef(blockId, ref, after)
+      },
+    })
   }
 
   /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
@@ -797,34 +852,7 @@ export function setupPanels(deps: PanelsDeps) {
       setRefDisplayInherit: (on) => run('core.props/set-ref-display-inherit', { blockId, on }),
       setRefDisplayFollow: (mode) => run('core.props/set-ref-display-follow', { blockId, mode }),
       recentColors: () => deps.prefs().recentColors,
-      pickPoster: () => {
-        app.pickAssetValue(
-          (hashes) => {
-            const ref = hashes[0]
-            if (!ref) return
-            const meta = assetMetaOf(ref)
-            if (!meta || !isImageMime(meta.mime)) {
-              app.toast(t('ui.poster.notImage'), 'warn')
-              return
-            }
-            const cur = b()
-            if (!cur) return
-            deps.writeBlock(blockId, () => {
-              applyPosterPatch(cur, ref)
-            })
-            repaint()
-            // Web 的资产地址从 IndexedDB 异步就绪：到了再刷一次配置里的缩略图
-            if (!assetViewUsable(assetRefView(ref))) {
-              const off = onAssetsChange((keys) => {
-                if (!keys.includes(ref)) return
-                off()
-                repaint()
-              })
-            }
-          },
-          { imagesOnly: true },
-        )
-      },
+      pickPoster: (anchor, trigger) => openPosterSource(blockId, anchor, trigger, repaint),
       clearPoster: () => {
         const cur = b()
         if (!cur) return
@@ -3105,6 +3133,7 @@ export function setupPanels(deps: PanelsDeps) {
     openPropertiesDrawer,
     isDrawerOriginPress,
     openBlockConfig,
+    openPosterSource,
     mountBlockView,
     mountEmbedView,
     viewShown,

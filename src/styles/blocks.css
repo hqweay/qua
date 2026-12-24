@@ -3583,13 +3583,6 @@
   justify-content: flex-end;
   gap: var(--ui-gap-1);
 }
-.poster-thumb {
-  width: 36px;
-  height: 36px;
-  object-fit: cover;
-  border: var(--ui-sep) solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-}
 /* 2. 块配置段里，轻动作行（脸／露面／显示）贴着标签；富值行（别名／标签／属于）
  *    走 `data-stack`，标签单独一行。
  *    字段标签走「小节标题」角色（fs-xs ＋ secondary，与弹窗的段标题同一份——
