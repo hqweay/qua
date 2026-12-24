@@ -51985,6 +51985,8 @@ await check('T394 拖拽缝隙：同层/父子合并成一条线；降层按层�
   )
 
   // 父→首子的真实落手：A 应成为 B 的第一个孩子（在 B1 前面），不是「B 后面」
+  // 前面几次悬停让行挪了位：等它们停稳再读坐标，量到的才是画面上的那一行
+  await page.waitForTimeout(400)
   await page.evaluate(({ b }) => {
     const el = document.querySelector(`.blk[data-block-id="${b}"]`)
     const r = el.getBoundingClientRect()

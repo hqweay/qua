@@ -116,6 +116,8 @@ function leaving(to: Element | null): boolean {
 
 export function installTooltips(): () => void {
   const over = (e: MouseEvent) => {
+    // 按着键移动＝拖拽或划选：说明会盖在拖拽预览与落点上，且拖拽期间没有事件来收掉它
+    if (e.buttons !== 0) return hide()
     const t = e.target instanceof Element ? e.target.closest('[data-tip]') : null
     // 块链接的鼠标 hover 是预览，不是说明：预览在场时不再叠一层 tip（focusin 分支照旧，键盘用户仍能读到说明）。
     // 行尾标签 chip 的普通 hover 不弹大窗 ⇒ 它的说明照常出现；按住 ⌘/Ctrl 走显式预览时再让位。

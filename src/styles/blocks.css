@@ -1717,6 +1717,28 @@
 #editor.drop-end {
   box-shadow: inset 0 -2px 0 0 var(--ui-accent);
 }
+/* 行让位期间：被拖的行已经在指针上，原处不留影；空位本身就是落点，不再画线 */
+[data-drag-room] .blk.drag-src {
+  opacity: 0;
+}
+[data-drag-room] .blk:is([data-drop='before'], [data-drop='after']),
+#editor[data-drag-room].drop-end {
+  box-shadow: none;
+}
+.drag-slot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--ui-z-rail);
+  pointer-events: none;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-hover);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+}
+.drag-slot[data-on='1'] {
+  opacity: 1;
+}
 /* ---------------- 属性段
    一个平铺列表：同一 propId 只出现一次、来源并列；声明未填的显示「待填」。
    宿主是**抽屉**（`.props-drawer`）与行下管理档（`.blk-manage`），这里只管行本身；

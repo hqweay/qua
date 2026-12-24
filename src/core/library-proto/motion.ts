@@ -6,10 +6,9 @@
  * 三张纸 90% 到位约 133 / 158 / 183ms；浮层/开关走固定时长。
  */
 
-export interface SpringParams {
-  readonly k: number
-  readonly c: number
-}
+import { stepSpring, type SpringParams, type SpringState } from '../infra/spring.ts'
+
+export { stepSpring, type SpringParams, type SpringState }
 
 export const LIB_SPRINGS = {
   open: { k: 260, c: 21 },
@@ -33,18 +32,6 @@ export const LIB_DURATIONS = {
   toast: 400,
   toastHold: 4000,
 } as const
-
-export interface SpringState {
-  x: number
-  v: number
-}
-
-/** 半隐式欧拉一步：稳定、可中断；dt 单位秒。 */
-export function stepSpring(s: SpringState, target: number, p: SpringParams, dt: number): SpringState {
-  const a = -p.k * (s.x - target) - p.c * s.v
-  const v = s.v + a * dt
-  return { x: s.x + v * dt, v }
-}
 
 /** 从 0 出发、朝 1 走，首次达到 threshold 的毫秒数（1ms 步长）。 */
 export function springReachMs(p: SpringParams, threshold = 0.9): number {

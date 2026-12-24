@@ -579,7 +579,7 @@ if (typeof document !== 'undefined') {
 }
 
 /** 拖拽时的目标区域判定：竖直三分（上 1/4 before、下 1/4 after、中间 inside） */
-export function dropZone(el: HTMLElement, y: number): 'before' | 'after' | 'inside' {
+export function dropZone(el: { getBoundingClientRect(): { top: number; bottom: number; height: number } }, y: number): 'before' | 'after' | 'inside' {
   const r = el.getBoundingClientRect()
   const q = r.height / 4
   if (y < r.top + q) return 'before'

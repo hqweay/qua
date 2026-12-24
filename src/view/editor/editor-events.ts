@@ -34,6 +34,7 @@ import { offsetAtPoint, txContentRect } from './hit-paint.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { domCaretAt } from './code-body.ts'
 import { hideNativeDragImage } from './drag-ghost.ts'
+import type { RoomHit } from './drag-room.ts'
 import { bindRailHot } from './rail-hot.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
@@ -346,6 +347,8 @@ export interface EditorBridge {
   rows: () => readonly VisibleRow[]
   /** 按 id 取可见行（命中行索引 O(1)） */
   rowOf: (id: string) => VisibleRow | undefined
+  /** 行让位期间指针命中谁；没有在让位 ⇒ null，按事件目标判 */
+  dragHit?: (clientY: number) => RoomHit | null
   /** 开始拖某块或跨块文字选区覆盖的整组（编辑器负责加 `.drag-src`） */
   beginDrag: (id: string, source?: 'block' | 'text', origin?: { x: number; y: number; rowId?: string }) => void
   /**
@@ -2088,13 +2091,23 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * ——「和上一行同层」与「和下一行同层」。判据在 `resolveDropPlace`（纯函数），这里只负责
    * 把「要不要换成下一行」落到具体 id 与行元素上。
    */
+  let settled: DropAt | null = null
+  let cached: { e: DragEvent; at: DropAt } | null = null
+  /** 一次事件只判一次：判完会让行让位，同一事件里再判就读到了挪动后的行 */
   const dropAt = (e: DragEvent): DropAt => {
-    const el = rowOf(e)
+    if (cached?.e !== e) cached = { e, at: resolveAt(e) }
+    return cached.at
+  }
+  const resolveAt = (e: DragEvent): DropAt => {
+    const hit = br.dragHit?.(e.clientY) ?? null
+    // 指针在让出来的空位里 ⇒ 落点不变（周围的行就是为它让开的）
+    if (hit?.kind === 'slot' && settled) return settled
+    const el = hit?.kind === 'row' ? hit.el : hit?.kind === 'end' ? null : rowOf(e)
     if (!el) return { targetId: null, zone: 'after', place: 'end' }
     const id = el.dataset.blockId ?? ''
     const { prev, next } = br.rowNeighbors(id)
     const res = resolveDropPlace({
-      zone: dropZone(el, e.clientY),
+      zone: hit?.kind === 'row' ? hit.zone : dropZone(el, e.clientY),
       depth: Number(el.dataset.depth ?? 0),
       prev,
       next,
@@ -2116,6 +2129,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 只接**从块标/把手/选区薄片起拖**这一条：`.tx` 内按下拖过块边界是选区那条路，
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
+    settled = null
     setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
     setDragBlockFolds(br.dragFoldSnapshot?.() ?? null)
     // 预览换页面内 ghost（原生拖影是静态位图，补不了聚合动画）；系统拖影只留透明像素
@@ -2160,6 +2174,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       // 高亮线由编辑器自己画（模块不认识 CSS 类名）；重定向到下一行时线画在那一行上
       mark: (_id, e) => {
         const at = dropAt(e)
+        settled = at
         const el = at.targetId ? br.rowEl(at.targetId) : null
         if (el) br.showDropTarget(el, at.zone)
         else br.showDropTarget(null, null)
