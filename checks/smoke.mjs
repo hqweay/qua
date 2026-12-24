@@ -9082,6 +9082,8 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
  */
 await check('T35b 多选块拖拽：拖组里任一行的块标，整组按原序一起落；一次撤销回原序', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位与横向缩进由 probe-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   await page.waitForTimeout(150)
   const ids = await page.evaluate(() => {
@@ -17138,6 +17140,8 @@ await check('T106 拖拽一条缝：普通文字与坏载荷都不被当成块�
 
 await check('T107 三个落点的 hint 各说各的（正文「移到」／归属树「归到」／侧槽「在这里打开」）', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位与横向缩进由 probe-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   const r = await page.evaluate(() => {
     const src = window.__qua.blocks()[2].id
@@ -39674,6 +39678,8 @@ await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、
  */
 await check('T284 ⌥ 拖＝插引用：悬停按 ⌥ 即生效（普通拖仍一笔 move）／原块不动／无露面／一次撤销；整组 N 枚同笔事务', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位与横向缩进由 probe-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
     const ed = window.__qua.__editor
@@ -39923,6 +39929,8 @@ await check('T284 ⌥ 拖＝插引用：悬停按 ⌥ 即生效（普通拖仍�
  */
 await check('T286 拖到无子块的块中间 ⇒ 真的成为子块（不是折成 after）；下沿仍是后面；⌥ 同落点插子引用', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位与横向缩进由 probe-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
     const ed = window.__qua.__editor
@@ -40237,6 +40245,8 @@ await check('T290 ⌥ 拖进折叠的块：引用真的插进去，且**父块�
 
 await check('T289 拖拽的可落性预告：拖到自己／自己的子块上，悬停不给提示不给高亮，落手 0 变动（⌥ 与普通拖同判）；换正常目标仍照常', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位与横向缩进由 probe-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
 
   const ids = await page.evaluate(() => {
@@ -51894,6 +51904,8 @@ await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点�
  */
 await check('T394 拖拽缝隙：同层/父子合并成一条线；降层按层提示；父→首子落在第一个子块', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位与横向缩进由 probe-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   await page.waitForTimeout(150)
   const ids = await page.evaluate(() => {
@@ -57190,6 +57202,8 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
     window.__dt = dt
     window.__dragSrc = src
     src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 120, clientY: 140 }))
+    // 普通拖时整行自己浮起；按着 ⌥ 只留引用，原块不走，才由小卡片代表
+    src.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 120, clientY: 140, altKey: true }))
     const ghost = document.querySelector('.dnd-ghost')
     if (!ghost) return { missing: true, calls }
     const cards = [...ghost.querySelectorAll('.dnd-ghost-card')].sort((x, y) => Number(x.dataset.layer) - Number(y.dataset.layer))
@@ -57256,6 +57270,7 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
         dataTransfer: window.__dt,
         clientX: 300,
         clientY: 320,
+        altKey: true,
       }),
     )
     return document.querySelector('.dnd-ghost')?.style.transform ?? ''
@@ -57315,6 +57330,7 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
     window.__dt = dt
     window.__dragSrc = handle
     handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 60, clientY: 60 }))
+    handle.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 60, clientY: 60, altKey: true }))
     const ghost = document.querySelector('.dnd-ghost')
     const out = {
       cards: ghost?.querySelectorAll('.dnd-ghost-card').length ?? 0,

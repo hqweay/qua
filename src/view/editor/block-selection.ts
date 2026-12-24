@@ -19,6 +19,7 @@ import {
   type Block,
   type Sel,
 } from '../../core/index.ts'
+import { joinPlates, plateRows } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
@@ -911,6 +912,7 @@ export class BlockSelection {
       if (id && covered.has(id)) el.dataset.textselBlock = '1'
       else delete el.dataset.textselBlock
     }
+    joinPlates(this.ed.ownRowEls())
     if (this.textSelecting || this.blockSel || !sel || rows.length === 0) return
     const roots = this.textCoverageIds()
     if (roots.length === 0) return
@@ -1032,6 +1034,12 @@ export class BlockSelection {
         el.querySelector(':scope > .blocksel-sheet')?.remove()
       }
     }
+    const body = new Set<HTMLElement>([...sel].flatMap((id) => plateRows(this.ed, id).slice(1)))
+    for (const el of this.ed.ownRowEls()) {
+      if (body.has(el)) el.dataset.plateBody = '1'
+      else delete el.dataset.plateBody
+    }
+    joinPlates(this.ed.ownRowEls())
     const boxes = picks.map(({ blk, tx }) => this.sheetBox(blk, tx))
     picks.forEach((p, i) => this.paintSheet(p.blk, p.id, boxes[i]!))
   }

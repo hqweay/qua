@@ -44,6 +44,7 @@ import {
   isJournal,
   isEmbedBlock,
   isListStyle,
+  tabIconOf,
   isAutoMirrorBlock,
   isAutoMirrorAliasRoot,
   autoMirrorRef,
@@ -1735,12 +1736,13 @@ export function makeBlockEl(
       ...(opts.mirrorMark === true || opts.autoMirrorAliasRoot === true ? { mirrorMark: true } : {}),
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
+      ...(documentMode && !docRoot ? { docIcon: tabIconOf(b, { find: opts.find, headingLevel }) } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
       ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
     })
     // 层级不常驻：gutter 只写同级序号，完整路径在悬停/聚焦时按需给出
     if (listPath && listPath.length > 1) {
-      marker.dataset.tip = `${listPath.join('.')}. · ${t('ui.block.focusHint')}`
+      marker.dataset.tip = `${listPath.join('.')}. · ${t(documentMode ? 'ui.block.docHandleHint' : 'ui.block.focusHint')}`
     }
     left.appendChild(marker)
   }
@@ -2106,6 +2108,8 @@ export function makeBlockEl(
     // 占位只留给调用方显式给的（抬头等名字格子）与空文档根（全篇唯一 H1）。
     tx.dataset.ph = opts.placeholder ?? t('ui.doc.untitled')
   }
+  // 只有整篇就这一行空段落时才显示（样式判），所以这里不用管别的行
+  if (documentMode && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
 
   /**
    * **kind 徽章**（属性定义独有）：定义块＝（名字，kind，格式…），树里这一行是它在

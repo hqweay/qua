@@ -82,13 +82,15 @@ import { panelTheme } from './app/wiring/panel-theme.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { EditableBlock } from './ui/block-ui/editable-block.ts'
 import { editInlineAlias } from './ui/block-ui/config-sections.ts'
+import { installPointerDrag } from './view/pointer-drag.ts'
+import { isLibraryFolder } from './core/library/library.ts'
 import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
 import { mergeCommands } from './app/commands/merge.ts'
 import { setupDocTree } from './app/wiring/doc-tree.ts'
-import { setupLibraryProto } from './app/wiring/library-proto.ts'
+import { setupLibrary } from './app/wiring/library.ts'
 import { createPluginCatalog, setupPlugins, type PluginsController } from './app/wiring/plugins.ts'
 import { idsOfThisCall } from './app/handlers/shared.ts'
 import { openNameChoice } from './app/retrieval/name-choice.ts'
@@ -1828,19 +1830,24 @@ const docTree = setupDocTree({
       : null,
 })
 
-/** 独立「资料库」体验面（Quiet 复刻）：笔记本/文档/引用日记块都投影自现有块与目录树，写回走 runTx */
-const libProto = setupLibraryProto({
+/** 资料库：左栏的文档树与编辑区的文件夹页；与大纲同一个库、互不混入（`core/library`） */
+const library = setupLibrary({
   kb,
   store: blocks,
-  run: (fn) => {
-    runTx(fn)
+  run: (fn, opts) => runTx(fn, opts),
+  runQuiet: (fn, opts) => runTxPolicy('machine', 'none', fn, opts),
+  layers: () => layers,
+  prefs,
+  scheduleDeviceSave: () => scheduleDeviceSave(),
+  activeId: () => ws.activeId,
+  openBlock: (id, place) => app.openBlock(id, place),
+  closeTabsOf: (ids) => {
+    for (const tab of listTabs()) if (typeof tab.blockId === 'string' && ids.includes(tab.blockId)) closeTab(tab.id)
   },
+  undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   pin: (id) => workset?.pin([id]),
-  openBlock: (id, place) => app.openBlock(id, place),
-  undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
-  redo: () => void registry.invoke('core.history/redo', {}, 'dock'),
-  now: () => Date.now(),
+  syncFolder: () => surface.syncFolder(),
 })
 
 const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
@@ -1890,7 +1897,7 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
    */
   plugins: () => plugins,
   createDocTree: () => docTree.createFace(),
-  createLibraryProto: (close) => libProto.createFace(close),
+  createLibraryTree: () => library.createFace(),
   setDockOpen: (side, open) => setDockOpen(side, open),
   createSearchCard: (side, key) =>
     new SearchCard({
@@ -4588,6 +4595,7 @@ const assistantHolder: { current: AssistantEntry | null } = { current: null }
 
 const surface = setupSurface({
   kb,
+  mountFolder: (id) => library.mountFolder(id),
   getRegistry: () => registry,
   renderDocks: () => renderDocks(),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
@@ -5257,7 +5265,8 @@ createBlockPeek({
   }),
   pathOf: (id) => kb.pathOf(id),
   labelOf: (b) => blockLabel(b, (mid) => kb.get(mid)),
-  blockOf: (id) => kb.get(id),
+  // 文件夹没有正文可预览：浮层里是编辑器，在那儿打字会改掉它的名字
+  blockOf: (id) => (isLibraryFolder(kb.get(id)) ? undefined : kb.get(id)),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   docReady: (id) => !kb.needsDoc(id),
   ready: refReady.owner(),
@@ -5277,6 +5286,7 @@ createBlockPeek({
 /* ------------------------------------------------------------ 键位派发（接线） */
 
 /** 按键派发的接线在 wiring/keys（逻辑在 core/infra/dispatch）；trace 写回探针队列 */
+installPointerDrag()
 const dispatchEnv = installDispatch({
   uiCtx,
   isMac,
@@ -5578,6 +5588,12 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     syncCenterHeadVisibility()
     outlineFilter?.render()
   },
+  onFolder: (id) => {
+    if (id !== null) surface.show({ kind: 'folder', block: id })
+    else if (surface.showingFolder() !== null) surface.show(null)
+    syncCenterHeadVisibility()
+    outlineFilter?.render()
+  },
   onLoaded: () => {
     outlineFilter?.render()
     // 换到一屏之后也补满：这一屏可能带着筛选（只剩几行），没有滚动条就加载不了更早的天
@@ -5642,8 +5658,10 @@ function syncCrumbs(forceHide = false, reset = false): void {
   if (live !== null) crumbsCaretId = live
   const targetId = crumbsCaretId ?? active.id
   const path = kb.pathOf(targetId)
+  // 资料库的文档：块的祖先链到文档为止，再往外是它所在的文件夹
+  const folders = library.foldersAbove(path[0]?.id ?? active.id)
   if (path.length > 0) {
-    chrome.renderCrumbs(path.slice(0, -1), kbGet, path[path.length - 1]!)
+    chrome.renderCrumbs([...folders, ...path.slice(0, -1)], kbGet, path[path.length - 1]!)
     return
   }
   chrome.renderCrumbs(activeTrail(), kbGet, active)
@@ -5799,7 +5817,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                   args: { tabId: id },
                 },
               ]),
-          ...(tab.blockId
+          ...(tab.blockId && tab.face !== 'folder'
             ? [
                 {
                   id: 'tab/dock',
@@ -5915,7 +5933,7 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   const caret = firstEditableRoot(roots[0])
   mainEd.loadPage({ roots, folded: device.folded, bodyFolded: device.bodyFolded }, { blockId: caret?.id ?? '', off: 0 }, undefined, feed.shells)
   renderMounts()
-  chrome.renderEmptyHint(activeBlock().children)
+  chrome.renderEmptyHint(activeBlock())
   initTabs(isJournal(p))
   syncCrumbs(false, true)
   if (save) saveNow()
@@ -7016,6 +7034,7 @@ const app: App = {
   ...deleteCommands(pageDeps, {
     openTodayFeed: () => app.journalToday(),
     openParent: (id) => app.zoomTo(id, false, 'saved'),
+    removeLibraryItems: (ids) => library.removeOwned(ids),
   }),
   ...zoomCommands(pageDeps),
   ...moveCommands(pageDeps),
@@ -8560,7 +8579,7 @@ ed.events = viewEvents(
     scheduleSave()
     // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给共享 bridge 的订阅者
     if (kind !== 'text') foldSync.notifyFromMain()
-    chrome.renderEmptyHint(activeBlock().children)
+    chrome.renderEmptyHint(activeBlock())
     const t1 = performance.now()
     scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）
     const t2 = performance.now()
@@ -9381,7 +9400,7 @@ renderDocks()
   if (ids.length > 0) ensureDocsLoaded(ids, () => renderDocks())
 }
 syncCrumbs()
-chrome.renderEmptyHint(activeBlock().children)
+chrome.renderEmptyHint(activeBlock())
 applyDebugOverlay()
 if (prefs().debugOverlay && prefs().badgeOpen) badge.toggle(true)
 badge.update()

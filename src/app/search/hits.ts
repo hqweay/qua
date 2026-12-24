@@ -4,7 +4,8 @@
  * 单独成一份的原因：⌘K 浮层与中心搜索面是**同一份搜索的两个尺寸**——
  * 行怎么说只有这一份答案；两处各拼一遍，高亮口径与「住哪」的兜底迟早分叉。
  */
-import { blockLabel, copyTextOf, type Block } from '../../core/index.ts'
+import { blockLabel, copyTextOf, isLibraryItem, type Block } from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { tagNamesOf } from '../../core/search/document.ts'
 import { identityFacetOf } from '../../core/search/identity-name.ts'
@@ -163,14 +164,16 @@ export function describeHit(
     ]
   }
   const parts = merged(rawParts)
-  const trail = kb
-    .pathOf(b.id)
+  const path = kb.pathOf(b.id)
+  const trail = path
     .slice(0, -1)
     .map((x) => blockLabel(x, kbGet))
     .filter((x) => x !== '')
   const identity = hit.group === 'identity' || identityFacetOf(b) !== null
   // 只有行上已经显示块名（名字命中）的顶层页/标签才省掉 hint；正文/属性命中的片段不含名字，仍要报出身份名
-  const hint = trail.length > 0 ? trail.join(' › ') : identity && named !== null ? '' : blockLabel(b, kbGet)
+  const where = trail.length > 0 ? trail.join(' › ') : identity && named !== null ? '' : blockLabel(b, kbGet)
+  // 资料库的文档和大纲分开放：同一个词两边都命中时，来路要一眼分得出
+  const hint = isLibraryItem(path[0] ?? b) ? `${t('ui.lib.searchTag')} › ${where}` : where
   /**
    * 拼音命中：查询里有拉丁词，而**至少一个查询词**只能靠发音命中（字面来源里没有它）。
    * 多词可以一个走字面、一个走拼音，查询混汉字也不例外（`日本 rb` 的 rb 只走发音；

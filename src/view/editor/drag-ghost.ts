@@ -76,9 +76,18 @@ export class DragGhost {
     this.move(x, y)
   }
 
+  get shown(): boolean {
+    return this.el !== null
+  }
+
   move(x: number, y: number): void {
     if (!this.el) return
     this.el.style.transform = `translate3d(${x - GRAB_X}px, ${y - GRAB_Y}px, 0)`
+  }
+
+  /** 此刻画在哪（没在画就是 null）：落手后行从这里滑进空位 */
+  rect(): DOMRect | null {
+    return this.el?.getBoundingClientRect() ?? null
   }
 
   remove(): void {

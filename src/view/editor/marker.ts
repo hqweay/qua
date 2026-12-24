@@ -66,18 +66,27 @@ export interface MarkerOpts {
    * 展开态不显示，仍由源的脸说话。
    */
   mirrorMark?: boolean
+  /** 文档呈现：抓手是悬停整行才浮出的胶囊，前半截画这一行是什么类型，点它开菜单 */
+  docIcon?: string
 }
 
 export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   const marker = document.createElement('span')
   marker.className = 'marker bullet'
   marker.dataset.focusFor = o.targetId
-  marker.dataset.tip = t('ui.block.focusHint')
+  marker.dataset.tip = t(o.docIcon !== undefined ? 'ui.block.docHandleHint' : 'ui.block.focusHint')
   if (o.handle === true) {
     marker.classList.add('handle')
     // 抓手图标：**悬停才现**（块标 hover 时把点换成 grip）
     const grip = document.createElement('span')
     grip.className = 'grip'
+    if (o.docIcon !== undefined) {
+      grip.dataset.doc = '1'
+      const kind = document.createElement('span')
+      kind.className = 'grip-kind'
+      renderIcon(kind, o.docIcon, 'list', 'sm')
+      grip.appendChild(kind)
+    }
     grip.appendChild(createIcon('grip-vertical', 'sm'))
     marker.appendChild(grip)
     marker.draggable = true

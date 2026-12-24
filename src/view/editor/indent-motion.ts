@@ -8,6 +8,7 @@
  * 不扫整棵树/整屏行。
  */
 import type { BlockEditor } from './editor.ts'
+import { outer } from './rail-stitch.ts'
 
 const INDENT_MOTION_ID = 'qua-indent'
 /** 缩进横移独立取 260ms，不拉长全局 --ui-dur-2（200ms，服务浮层/抽屉） */
@@ -46,7 +47,10 @@ function ownAnimations(el: HTMLElement): Animation[] {
 
 function cancelOwn(el: HTMLElement): void {
   for (const a of ownAnimations(el)) a.cancel()
+  for (const rail of railsOf(el, Infinity)) for (const a of ownAnimations(rail)) a.cancel()
 }
+
+const railsOf = (el: HTMLElement, depth: number): HTMLElement[] => (typeof el.querySelectorAll === 'function' ? outer(el, depth) : [])
 
 /**
  * 捕获受影响行当前的视觉横坐标并取消其旧缩进动画（在结构写之前调用）。
@@ -89,12 +93,17 @@ export function captureIndentMotion(ed: BlockEditor, ids: readonly string[]): In
         if (Math.abs(dx) < 0.5) continue
         movers.push({ el, dx })
       }
+      const root = Math.min(...movers.map((m) => Number(m.el.dataset?.depth ?? 0)))
       for (const { el, dx } of movers) {
         const anim = el.animate(
           [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
           { duration: INDENT_MOTION_DURATION_MS, easing },
         )
         anim.id = INDENT_MOTION_ID
+        // 外层的层级线是别人的，不跟着这一行滑：反向抵消，它就一直停在自己那一列
+        for (const rail of railsOf(el, root)) {
+          rail.animate([{ transform: `translateX(${-dx}px)` }, { transform: 'translateX(0)' }], { duration: INDENT_MOTION_DURATION_MS, easing }).id = INDENT_MOTION_ID
+        }
       }
     },
     abort() {

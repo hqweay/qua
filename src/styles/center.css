@@ -283,6 +283,10 @@
 .center-tab[data-dragging='1'] {
   opacity: 0.45;
 }
+/* 其余页签已让出空位：原来那张不再画，空位就是它 */
+.center-tab[data-dragging='lift'] {
+  opacity: 0;
+}
 /* 拖动排序的插入线：贴目标页签左右缘，不挤动行内几何 */
 .center-tab[data-drop-before='1']::before,
 .center-tab[data-drop-after='1']::after {

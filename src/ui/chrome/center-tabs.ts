@@ -14,6 +14,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { TabRoom } from './tab-room.ts'
 
 export interface CenterTabInfo {
   id: string
@@ -55,7 +56,8 @@ export function draggedCenterTab(): string | null {
 }
 /** 从别处拖起一张页签（副面板抬头）：登记之后，页签条与舞台都照常接 */
 export function setDraggedCenterTab(id: string | null): void {
-  draggedTabId = id
+  if (id === null) endDrag()
+  else draggedTabId = id
 }
 
 function clearDropMarks(root: HTMLElement): void {
@@ -126,9 +128,77 @@ function fitToActive(root: HTMLElement): void {
   paintFade(root)
 }
 
+let room: { root: HTMLElement; id: string; at: TabRoom } | null = null
+
+function roomOf(root: HTMLElement, id: string): TabRoom | null {
+  if (room?.root === root && room.id === id) return room.at
+  room?.at.finish()
+  const at = TabRoom.open(root, id, isVertical(root))
+  room = at && { root, id, at }
+  return at
+}
+
+function endDrag(el?: HTMLElement): void {
+  draggedTabId = null
+  room?.at.finish()
+  room = null
+  if (!el) return
+  delete el.dataset.dragging
+  if (el.parentElement) clearDropMarks(el.parentElement)
+}
+
+/** 减弱动态时没有让位：指针压着谁，就在谁的那一侧画插入线 */
+function lineTarget(root: HTMLElement, e: DragEvent): { id: string; place: 'before' | 'after'; el: HTMLElement } | null {
+  const el = e.target instanceof Element ? e.target.closest<HTMLElement>('.center-tab') : null
+  if (!el?.dataset.tabId || el.dataset.tabId === draggedTabId) return null
+  const r = el.getBoundingClientRect()
+  const before = isVertical(root) ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2
+  return { id: el.dataset.tabId, place: before ? 'before' : 'after', el }
+}
+
+/** 页签拖动排序：接在条上而不是每张页签上——页签让开以后，指针底下常常是空位 */
+function wireReorder(root: HTMLElement): void {
+  const reorder = (): CenterTabsHandlers['reorder'] => {
+    const any = root.querySelector<HTMLElement>('.center-tab')
+    return any ? rowSpecs.get(any)?.handlers.reorder : undefined
+  }
+  root.addEventListener('dragover', (e) => {
+    if (!draggedTabId || !reorder()) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    const at = roomOf(root, draggedTabId)
+    if (at) return at.aim(e)
+    clearDropMarks(root)
+    const line = lineTarget(root, e)
+    if (line) line.el.dataset[line.place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
+  })
+  root.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget instanceof Node && root.contains(e.relatedTarget)) return
+    if (room?.root === root) room.at.release()
+    clearDropMarks(root)
+  })
+  root.addEventListener('drop', (e) => {
+    const from = draggedTabId
+    const run = reorder()
+    if (!from || !run) return
+    e.preventDefault()
+    const at = roomOf(root, from)
+    const to = at ? at.target() : lineTarget(root, e)
+    draggedTabId = null
+    room = null
+    clearDropMarks(root)
+    const apply = (): void => {
+      if (to) run(from, to.id, to.place)
+    }
+    if (at) at.finish(apply, e)
+    else apply()
+  })
+}
+
 function ensureWired(root: HTMLElement): void {
   if (wired.has(root)) return
   wired.add(root)
+  wireReorder(root)
   root.onscroll = () => paintFade(root)
   // 窗口变窄／侧槽宽度变化都会改这条的可用宽度；只观察元素自身
   new ResizeObserver(() => fitToActive(root)).observe(root)
@@ -194,56 +264,12 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
     if (!spec) return
     draggedTabId = spec.id
     el.dataset.dragging = '1'
+    // 拖动中被关掉的那张收不到自己的 dragend 冒泡，挂在 window 上才一定收场
+    window.addEventListener('dragend', () => endDrag(el), { once: true, capture: true })
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = 'move'
       e.dataTransfer.setData('text/plain', spec.id)
     }
-  })
-  el.addEventListener('dragend', () => {
-    draggedTabId = null
-    delete el.dataset.dragging
-    const root = el.parentElement
-    if (root) clearDropMarks(root)
-  })
-  const dropPlaceAt = (e: DragEvent): 'before' | 'after' => {
-    const r = el.getBoundingClientRect()
-    const root = el.parentElement
-    if (root && isVertical(root)) return e.clientY < r.top + r.height / 2 ? 'before' : 'after'
-    return e.clientX < r.left + r.width / 2 ? 'before' : 'after'
-  }
-  el.addEventListener('dragover', (e) => {
-    if (!draggedTabId || draggedTabId === el.dataset.tabId) return
-    const spec = rowSpecs.get(el)
-    if (!spec?.handlers.reorder) return
-    e.preventDefault()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-    const root = el.parentElement
-    if (root) clearDropMarks(root)
-    const place = dropPlaceAt(e)
-    el.dataset[place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
-  })
-  el.addEventListener('dragleave', (e) => {
-    const next = e.relatedTarget as Node | null
-    if (next && el.contains(next)) return
-    delete el.dataset.dropBefore
-    delete el.dataset.dropAfter
-  })
-  el.addEventListener('drop', (e) => {
-    if (!draggedTabId || draggedTabId === el.dataset.tabId) return
-    const spec = rowSpecs.get(el)
-    if (!spec?.handlers.reorder) return
-    e.preventDefault()
-    const place = dropPlaceAt(e)
-    const from = draggedTabId
-    draggedTabId = null
-    const root = el.parentElement
-    if (root) {
-      clearDropMarks(root)
-      for (const row of root.querySelectorAll<HTMLElement>('.center-tab[data-dragging="1"]')) {
-        delete row.dataset.dragging
-      }
-    }
-    spec.handlers.reorder(from, spec.id, place)
   })
 }
 

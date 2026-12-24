@@ -2966,6 +2966,54 @@ function commandDecls() {
   })
 }
 
+{
+  /**
+   * 写库之后「换几行」还是「整屏重画」只能看 op 形状。自己挑着重画的出口漏了这一问，
+   * 多出来的行（转成引述插出的正文）就永远不上屏，刷新才出现。
+   */
+  const PASS = new Set(['src/app/wiring/persistence.ts'])
+  const hits = []
+  let sites = 0
+  for (const f of srcFiles) {
+    const r = rel(f)
+    const { sf } = tsFile(f)
+    /** 只有一句 `tx.patch(...)`：改的是一块自己的字段，行数不会变 */
+    const singlePatch = (fn) => {
+      if (!fn || !ts.isArrowFunction(fn)) return false
+      const b = fn.body
+      return ts.isCallExpression(b) && ts.isPropertyAccessExpression(b.expression) && b.expression.name.text === 'patch'
+    }
+    const visit = (n, owner) => {
+      const next = ts.isFunctionLike(n) && n.body && !ts.isArrowFunction(n) ? n : owner
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'txRun') {
+        sites++
+        let asks = false
+        const look = (m) => {
+          if (ts.isCallExpression(m) && ts.isIdentifier(m.expression) && m.expression.text === 'structuralOf') asks = true
+          ts.forEachChild(m, look)
+        }
+        if (owner) look(owner)
+        if (!PASS.has(r) && !singlePatch(n.arguments[0]) && !asks) {
+          const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+          hits.push(`${r}:${line}  写完库没问 structuralOf(r.ops)：多了、少了、挪了行时屏幕跟不上`)
+        }
+      }
+      ts.forEachChild(n, (c) => visit(c, next))
+    }
+    visit(sf, null)
+  }
+  add({
+    id: 57,
+    title: '写库出口必须按 op 形状决定重画范围（`structuralOf`），不许自己挑几行换',
+    method: 'TypeScript AST 找每个 `txRun(…)` 调用，所在具名函数里必须也调用 `structuralOf(…)`；回调只有一句 `tx.patch(…)` 的放行',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${sites} 个 txRun 调用点）`,
+    whitelist: 'persistence.ts（`run` 只转交结果，重画由调用方负责）；单句 tx.patch（只改一块自己的字段，行数不变）',
+    hits: sites === 0 ? 1 : hits.length,
+    detail: sites === 0 ? ['一个 txRun 调用点都没扫到：函数改名了，本条在空转'] : hits,
+    note: '反证：删掉 block-props.ts `commitBlockEdits` 里的 structuralOf 判断 ⇒ 报一行；还原即绿。行为由 checks/probe-row-parity.mjs 守',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

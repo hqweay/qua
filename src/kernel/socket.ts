@@ -60,6 +60,34 @@ function parseLine(line: string): unknown {
   return decodeWire(JSON.parse(line))
 }
 
+/**
+ * 按换行切帧，只扫**新到的**那一段：一张大图是一行几十 MB 的 JSON，分几百段到达，
+ * 每段都从头找换行就是平方级（27MB 图实测 4.9 秒，超过请求超时就是「贴不上」）。
+ */
+export class LineSplitter {
+  private readonly decoder = new StringDecoder('utf8')
+  private parts: string[] = []
+
+  push(chunk: Buffer): string[] {
+    const pieces = this.decoder.write(chunk).split('\n')
+    const tail = pieces.pop() ?? ''
+    if (pieces.length === 0) {
+      if (tail !== '') this.parts.push(tail)
+      return []
+    }
+    pieces[0] = this.parts.join('') + pieces[0]
+    this.parts = tail === '' ? [] : [tail]
+    return pieces
+  }
+
+  /** 对端收尾：没有换行的最后一段 */
+  end(): string {
+    const rest = this.parts.join('') + this.decoder.end()
+    this.parts = []
+    return rest
+  }
+}
+
 function writeLine(socket: Socket, message: unknown): void {
   if (socket.destroyed) return
   try {
@@ -85,11 +113,10 @@ interface PendingClient {
 }
 
 function wrapSocket(socket: Socket, socketPath: string): SocketKernelLink {
-  const decoder = new StringDecoder('utf8')
+  const lines = new LineSplitter()
   const pending = new Map<string, PendingClient>()
   const messageCbs = new Set<(message: unknown) => void>()
   const closeCbs = new Set<() => void>()
-  let buffer = ''
   let closed = false
 
   const failPending = (message: string): void => {
@@ -143,18 +170,11 @@ function wrapSocket(socket: Socket, socketPath: string): SocketKernelLink {
   }
 
   socket.on('data', (chunk: Buffer) => {
-    buffer += decoder.write(chunk)
-    for (;;) {
-      const index = buffer.indexOf('\n')
-      if (index === -1) break
-      const line = buffer.slice(0, index)
-      buffer = buffer.slice(index + 1)
-      consume(line)
-    }
+    for (const line of lines.push(chunk)) consume(line)
   })
   socket.on('end', () => {
-    buffer += decoder.end()
-    if (buffer !== '') consume(buffer)
+    const rest = lines.end()
+    if (rest !== '') consume(rest)
     socket.end()
   })
   socket.on('error', () => {
@@ -331,8 +351,7 @@ export async function listenKernelSocket(
     sockets.add(socket)
     const clientId = `sock-${++seq}`
     socket.setNoDelay(true)
-    const decoder = new StringDecoder('utf8')
-    let buffer = ''
+    const lines = new LineSplitter()
     host.attachClient({
       id: clientId,
       post: (message) => writeLine(socket, message),
@@ -344,12 +363,7 @@ export async function listenKernelSocket(
       if (sockets.size === 0) scheduleIdle()
     }
     socket.on('data', (chunk: Buffer) => {
-      buffer += decoder.write(chunk)
-      for (;;) {
-        const index = buffer.indexOf('\n')
-        if (index === -1) break
-        const line = buffer.slice(0, index)
-        buffer = buffer.slice(index + 1)
+      for (const line of lines.push(chunk)) {
         if (line.trim() === '') continue
         let request: unknown
         try {
@@ -368,7 +382,6 @@ export async function listenKernelSocket(
       }
     })
     socket.on('end', () => {
-      buffer += decoder.end()
       socket.end()
     })
     socket.on('error', () => {

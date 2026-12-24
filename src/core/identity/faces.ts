@@ -164,6 +164,8 @@ export function iconOf(b: Block): string | undefined {
   if (explicit !== undefined && explicit.trim() !== '') return explicit
   const role = roleOf(b)
   if (role) return ROLE_ICON[role]
+  if (hasList(b, 'folder')) return 'lucide:folder'
+  if (hasList(b, 'doc')) return 'lucide:file-text'
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
   if (blockTypeOf(b) === VIDEO_TYPE) return STRUCTURAL_FACE.video

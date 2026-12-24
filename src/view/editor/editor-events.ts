@@ -34,6 +34,7 @@ import { offsetAtPoint, txContentRect } from './hit-paint.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { domCaretAt } from './code-body.ts'
 import { hideNativeDragImage } from './drag-ghost.ts'
+import type { RoomHit } from './drag-room.ts'
 import { bindRailHot } from './rail-hot.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
@@ -346,7 +347,11 @@ export interface EditorBridge {
   rows: () => readonly VisibleRow[]
   /** 按 id 取可见行（命中行索引 O(1)） */
   rowOf: (id: string) => VisibleRow | undefined
+  /** 行让位期间指针命中谁；没有在让位 ⇒ null，按事件目标判 */
+  dragHit?: (clientX: number, clientY: number) => RoomHit | null
   /** 开始拖某块或跨块文字选区覆盖的整组（编辑器负责加 `.drag-src`） */
+  /** 从这一行起拖实际搬的那几块（最上层根，文档序） */
+  dragRoots: (id: string, source: 'block' | 'text') => readonly string[]
   beginDrag: (id: string, source?: 'block' | 'text', origin?: { x: number; y: number; rowId?: string }) => void
   /**
    * 这个 id 能不能落到正文里。
@@ -1640,6 +1645,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       }
     }
     const marker = path.find((n): n is HTMLElement => n instanceof HTMLElement && 'focusFor' in n.dataset)
+    // 文档里的抓手＝这一段的操作入口（点开菜单、拖着移动）；带修饰键仍按「开到别处」走
+    if (marker?.dataset.focusFor && c.dataset.presentation === 'document' && openActionOf(e) === 'center') {
+      e.preventDefault()
+      br.onBlockMenu(marker.dataset.focusFor, (marker.querySelector('.grip') ?? marker).getBoundingClientRect(), marker.closest<HTMLElement>('.blk')?.dataset.blockId, marker)
+      return
+    }
     if (marker?.dataset.focusFor) {
       // Shift+左键 ⇒ 右槽；⌘/Ctrl+左键 ⇒ 新页签；⌥+左键 ⇒ 看这一块的属性；
       // ⌘/Ctrl+⌥+左键 ⇒ 在父块中打开并定位（同一份 openActionOf）。
@@ -2088,7 +2099,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * ——「和上一行同层」与「和下一行同层」。判据在 `resolveDropPlace`（纯函数），这里只负责
    * 把「要不要换成下一行」落到具体 id 与行元素上。
    */
+  let cached: { e: DragEvent; at: DropAt } | null = null
+  /** 一次事件只判一次：判完会让行让位，同一事件里再判就读到了挪动后的行 */
   const dropAt = (e: DragEvent): DropAt => {
+    if (cached?.e !== e) cached = { e, at: resolveAt(e) }
+    return cached.at
+  }
+  const resolveAt = (e: DragEvent): DropAt => {
+    // 让位期间由它说了算：纵向挑缝、横向挑层，空位就开在那里
+    const hit = br.dragHit?.(e.clientX, e.clientY) ?? null
+    if (hit) return { ...hit, place: hit.zone === 'inside' ? 'inside' : 'between' }
     const el = rowOf(e)
     if (!el) return { targetId: null, zone: 'after', place: 'end' }
     const id = el.dataset.blockId ?? ''
@@ -2116,11 +2136,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 只接**从块标/把手/选区薄片起拖**这一条：`.tx` 内按下拖过块边界是选区那条路，
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
-    setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
+    const lead = br.dragRoots(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block')[0]!
+    setDragBlock(e.dataTransfer, lead, clickModsOf(e).altKey)
     setDragBlockFolds(br.dragFoldSnapshot?.() ?? null)
     // 预览换页面内 ghost（原生拖影是静态位图，补不了聚合动画）；系统拖影只留透明像素
     hideNativeDragImage(e.dataTransfer)
-    br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block', {
+    br.beginDrag(lead, fromTextSelection ? 'text' : 'block', {
       x: e.clientX,
       y: e.clientY,
       rowId: handle.closest<HTMLElement>('.blk')?.dataset.blockId,
@@ -2156,7 +2177,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         return !br.dropRefused(id, at.targetId, at.zone)
       },
       targetId: (e) => dropAt(e).targetId,
-      hint: (_id, e) => dropHint(dropAt(e).place, isRefDrag()),
+      // 空位已经把落点画出来了，不再贴一句话挡着
+      hint: (_id, e) => (br.dragHit?.(e.clientX, e.clientY) ? '' : dropHint(dropAt(e).place, isRefDrag())),
       // 高亮线由编辑器自己画（模块不认识 CSS 类名）；重定向到下一行时线画在那一行上
       mark: (_id, e) => {
         const at = dropAt(e)

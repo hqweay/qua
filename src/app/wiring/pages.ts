@@ -5,6 +5,7 @@
  * 面板分片晚于本节装配，重画入口经 `getPanels` 延迟取用。
  */
 import {
+  LIBRARY_ROOT_ID,
   activeView,
   aliasesOf,
   blockLabel,
@@ -19,6 +20,9 @@ import {
   iconOf,
   isEmbedBlock,
   isJournal,
+  isLibraryDoc,
+  isLibraryFolder,
+  libraryTitleOf,
   journalDate,
   journalDateInChain,
   journalDateLabel,
@@ -165,6 +169,8 @@ export type PagesDeps = {
   onReader?: (ref: { blockId: string; locator?: CiteLocator } | null) => void
   /** 块 tab 的第三个面：视频播放面（回到大纲传 `null`）。 */
   onPlayer?: (ref: { blockId: string; at?: number } | null) => void
+  /** 这张块 tab 正看着资料库的文件夹（由那一块的身份推出，不存在 tab 上）；不是就传 `null` */
+  onFolder?: (id: string | null) => void
   /**
    * **装载之后**的一拍（中心这一屏换好了）。
    *
@@ -194,7 +200,7 @@ export type TabInfo = {
   /** 日记流页签：标题是表面名，不前缀「哪一天」 */
   feed: boolean
   /** 块页签当前面（大纲＝编辑区；阅读／播放不是）；表面页签没有面 */
-  face: 'outline' | 'reader' | 'player' | null
+  face: 'outline' | 'reader' | 'player' | 'folder' | null
   /** 表面页签的身份（派生/工具面）；块页签没有 */
   surface?: SurfaceRef
   /** 空白页签（新页签）：没有块也没有表面，尚未去任何地方 */
@@ -377,6 +383,10 @@ export function setupPages(deps: PagesDeps) {
   const isSurfaceTab = (tab: TabState): tab is SurfaceTabState => tab.kind === 'derived' || tab.kind === 'utility'
   const isBlankTab = (tab: TabState): tab is BlankTabState => tab.kind === 'blank'
 
+  /** 看着资料库文件夹的 tab：编辑器让位给文件夹页 */
+  const folderOf = (tab: TabState | null | undefined): string | null =>
+    tab?.kind === 'block' && !tab.feed && isLibraryFolder(kb.get(tab.activeId)) ? tab.activeId : null
+
   const tabShellDate = (tab: TabState): string => {
     if (tab.kind !== 'block' || tab.feed) return ''
     return tab.shells.find((c) => journalId(c.date) === tab.activeId)?.date ?? ''
@@ -387,7 +397,9 @@ export function setupPages(deps: PagesDeps) {
     if (isSurfaceTab(tab)) return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
     // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
     if (tab.feed) return t('ui.tabs.feed')
+    if (tab.activeId === LIBRARY_ROOT_ID) return t('ui.lib.root')
     const b = kb.get(tab.activeId)
+    if (isLibraryDoc(b)) return libraryTitleOf(b) || t('ui.lib.untitledDoc')
     if (b) return blockLabel(b, (id) => kb.get(id))
     const date = tabShellDate(tab)
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
@@ -399,6 +411,7 @@ export function setupPages(deps: PagesDeps) {
     if (isSurfaceTab(tab)) return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
     const b = kb.get(tab.activeId)
     if (tab.feed) return FEED_TAB_ICON
+    if (tab.activeId === LIBRARY_ROOT_ID) return 'lucide:library'
     if (!b) return 'lucide:file'
     return tabIconOf(b, { doc: tab.doc, find: tabFind })
   }
@@ -422,7 +435,7 @@ export function setupPages(deps: PagesDeps) {
         pinned: tab.pinned === true,
         blockId: tab.kind === 'block' ? tab.activeId : null,
         feed: tab.kind === 'block' && tab.feed,
-        face: tab.kind === 'block' ? tab.face : null,
+        face: tab.kind === 'block' ? (folderOf(tab) !== null ? 'folder' : tab.face) : null,
         blank: tab.kind === 'blank',
         ...(isSurfaceTab(tab) ? { surface: surfaceRefOf(tab) } : {}),
       }
@@ -647,6 +660,7 @@ export function setupPages(deps: PagesDeps) {
      */
     deps.onReader?.(tab.face === 'reader' ? { blockId: tab.activeId } : null)
     deps.onPlayer?.(tab.face === 'player' ? { blockId: tab.activeId, ...(tab.playerAt !== undefined ? { at: tab.playerAt } : {}) } : null)
+    deps.onFolder?.(folderOf(tab))
     syncNav()
     emitTabs()
   }
@@ -693,7 +707,7 @@ export function setupPages(deps: PagesDeps) {
 
   /** 副面板放得下的页签：一块的大纲面。日记流／表面／阅读与播放都要主编辑器或表面宿主 */
   function paneCapable(tab: TabState | undefined): tab is BlockTabState {
-    if (!tab || tab.kind !== 'block' || tab.feed || tab.face !== 'outline' || tab.shells.length > 0) return false
+    if (!tab || tab.kind !== 'block' || tab.feed || tab.face !== 'outline' || tab.shells.length > 0 || folderOf(tab) !== null) return false
     return !blockGone(tab.activeId)
   }
 
@@ -1223,6 +1237,7 @@ export function setupPages(deps: PagesDeps) {
     deps.onSurface?.(null)
     deps.onReader?.(null)
     deps.onPlayer?.(null)
+    deps.onFolder?.(null)
     emitTabs()
   }
 
@@ -1323,6 +1338,7 @@ export function setupPages(deps: PagesDeps) {
     }
     deps.onReader?.(null)
     deps.onPlayer?.(null)
+    deps.onFolder?.(folderOf(tab))
     // 装载边界：空 journal 天在这里补首子块（经事务、一条 op）——
     // 所有「打开」命令共用的唯一归一落点，`rootsFor`／命令层只选择、不写库
     materializeEditableRoots(roots)

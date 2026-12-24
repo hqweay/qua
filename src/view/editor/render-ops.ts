@@ -90,6 +90,7 @@ import { coverDisplayForView } from './cover-preview.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
+import { plateRows } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { KeyedNodes, syncChildren } from '../reconcile.ts'
@@ -1621,9 +1622,10 @@ export class RenderOps {
     // ⚠️ 只在这一个跳转点选 smooth：打字时的滚动到光标必须瞬时，不走 CSS 全局 scroll-behavior。
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
     el.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
-    el.dataset.flash = '1'
+    const rows = plateRows(this.ed, id)
+    for (const x of rows) x.dataset.flash = '1'
     window.setTimeout(() => {
-      if (el.isConnected) delete el.dataset.flash
+      for (const x of rows) delete x.dataset.flash
     }, 900)
   }
 
@@ -2452,6 +2454,8 @@ export class RenderOps {
         refMeta,
       )
     }
+    if (this.ed.presentation === 'document' && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
+    else delete tx.dataset.hint
     if (isEmptyContent(b.content)) {
       if (
         this.ed.presentation === 'document' &&

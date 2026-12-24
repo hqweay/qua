@@ -199,7 +199,7 @@ export const LIBRARY_READS = {
     union
     select ${BLOCK_COLUMNS} from ${B} b where b.kind is not null
     union
-    select ${BLOCK_COLUMNS} from ${B} b join ${L} l on l.block = b.id where l.list in ('page','tag')
+    select ${BLOCK_COLUMNS} from ${B} b join ${L} l on l.block = b.id where l.list in ('page','tag','doc','folder')
     union
     select ${BLOCK_COLUMNS} from ${B} b join ${P} p on p.block = b.id where p.name = '_automation'
     union

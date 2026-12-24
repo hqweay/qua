@@ -30,6 +30,7 @@ import {
   walkForest,
   type Block,
 } from '../../core/index.ts'
+import { isLibraryDoc, isLibraryFolder, libraryTitleOf } from '../../core/library/library.ts'
 import { t } from '../../core/infra/msg.ts'
 import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
 import { identityFacetOf, type IdentityFacet } from '../../core/search/identity-name.ts'
@@ -74,7 +75,7 @@ function idOfPick(row: Row): string {
 function mentionTargetOf(b: Block): 'page' | 'tag' | 'block' | null {
   const facet = identityFacetOf(b)
   if (facet === 'page') return 'page'
-  if (isJournal(b)) return null
+  if (isJournal(b) || isLibraryFolder(b)) return null
   if (facet === 'tag') return 'tag'
   return 'block'
 }
@@ -109,7 +110,12 @@ function snippet(text: string): string {
 
 /** 块行的出处：来源根名 ＋ 被引次数（0 次不占位）——同一段字可能出现在几处，用户要能分清 */
 function blockHint(b: Block, root: Block | undefined, deps: MentionDeps): string {
-  const rootName = root && root.id !== b.id && hasList(root, 'page') ? displayNameOf(root) : ''
+  const top = root ?? b
+  const rootName = isLibraryDoc(top)
+    ? [t('ui.lib.searchTag'), top.id === b.id ? '' : libraryTitleOf(top)].filter(Boolean).join(' › ')
+    : top.id !== b.id && hasList(top, 'page')
+      ? displayNameOf(top)
+      : ''
   const refs = deps.refCount(b.id)
   return refs > 0 ? [rootName, t('ui.retrieval.refCount', { n: refs })].filter(Boolean).join(' · ') : rootName
 }
