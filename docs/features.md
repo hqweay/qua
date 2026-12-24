@@ -51,7 +51,7 @@ Paragraphs land as nestable outline blocks by default; pasted into a document-mo
 
 ## Local media and audio/video
 
-Everything media-like is one media/file block: local video and audio, images, PDFs/EPUBs/Markdown and other files, and online video. Use the single **Media…** entry in the slash or block menu: it inserts an inline input in the note. Paste a Bilibili/YouTube URL or a local file path (auto-detected), paste a file, press Enter, or use the inline buttons to choose a file to copy into the library or explicitly reference a local file. Unrecognized text stays in the input with an inline hint instead of creating a media block.
+Everything media-like is one media/file block: local video and audio, images, PDFs/EPUBs/Markdown and other files, and online video. Use the single **Media…** entry in the slash or block menu: it inserts an inline input in the note. Paste a Bilibili/YouTube URL, a local file path, or a file (auto-detected), press Enter, or use the inline buttons to choose a file to copy into the library or explicitly reference a local file. Unrecognized text stays in the input with an inline hint instead of creating a media block.
 
 After authorizing one or more root folders in Settings, "Reference local file (not synced)" turns images, videos, audio, PDFs, and EPUBs on disk into reference blocks—only this device's root mapping and relative path are registered, bytes are never copied. These references explicitly do not sync; on another computer they show an external-link-missing prompt instead of a broken video/file and can be converted to owned in one step with "Find file and copy into library…".
 
