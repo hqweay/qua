@@ -163,6 +163,25 @@ await check('放到行中间＝成为子块：行不再挪，目标行高亮', a
   assert(me && me.depth === s[0].depth + 1, `该缩进一层：${JSON.stringify({ me, parent })}`)
 })
 
+await check('按住 ⌥ 拖：原块留在原处，落点里多一条指向它的引用', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[3].id)
+  await page.keyboard.down('Alt')
+  await hoverTo(page, at.x + 40, (s[1].top + s[1].bottom) / 2, 12)
+  await page.waitForTimeout(350)
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await page.waitForTimeout(600)
+  const now = await rows(page)
+  const old = new Set(s.map((r) => r.id))
+  const i = now.findIndex((r) => r.id === s[1].id)
+  const made = now[i + 1]
+  assert(made && !old.has(made.id) && made.depth === s[1].depth + 1, `没插出引用子块：${JSON.stringify(now.slice(i, i + 3))}`)
+  const ref = await page.evaluate((id) => window.__qua.atoms().find((a) => a.blockId === id)?.target?.id, made.id)
+  assert(ref === s[3].id, `引用该指向被拖的那一行：${ref}`)
+  assert(now.some((r) => r.id === s[3].id && r.depth === s[3].depth), '原块不该搬走')
+})
+
 await check('Esc 取消：回到原位，不留位移与空位', async (page) => {
   const before = await order(page)
   const s = await run(page)

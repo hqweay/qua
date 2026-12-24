@@ -40011,6 +40011,8 @@ await check('T286 拖到无子块的块中间 ⇒ 真的成为子块（不是折
   assert(JSON.stringify(after.order) === JSON.stringify(['IN-B', 'IN-C', 'IN-A']), `A 应落到 C 之后：${JSON.stringify(after.order)}`)
 
   /* ③ ⌥ 同一个落点 ⇒ 在 B 的子树里插一枚指向 C 的引用（C 不动） */
+  // 上一次松手的行还在滑回布局位，此刻量到的坐标是动画中途的
+  await page.waitForTimeout(400)
   const ref = await page.evaluate((a) => {
     const el = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)
     const tgt = el(a.b)
