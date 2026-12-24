@@ -2,7 +2,7 @@
  * 拖行时的空位：一层盖在正文可视区上的浮层，里面是空位、空位里补的层级线。
  * 位置走弹簧、显隐走淡入淡出；滚动时跟着内容走，不掉队。
  */
-import { stepOffset, type SpringState } from '../../core/infra/spring.ts'
+import { FrameClock, stepOffset, type SpringState } from '../../core/infra/spring.ts'
 
 export interface SlotSpot {
   left: number
@@ -24,7 +24,7 @@ export class DragSlot {
   private spot: SlotSpot | null = null
   private now: Record<Key, SpringState> | null = null
   private raf = 0
-  private last = 0
+  private readonly clock = new FrameClock()
   private clip = { left: 0, top: 0 }
 
   constructor(private readonly view: () => DOMRect) {
@@ -112,15 +112,14 @@ export class DragSlot {
 
   private run(): void {
     if (this.raf !== 0) return
-    this.last = performance.now()
+    this.clock.start()
     this.raf = requestAnimationFrame(this.frame)
   }
 
   private readonly frame = (t: number): void => {
     const { now, spot } = this
     if (!now || !spot) return
-    const dt = Math.max(0, (t - this.last) / 1000)
-    this.last = t
+    const dt = this.clock.tick(t)
     let moving = false
     for (const k of ['left', 'top', 'right'] as const) {
       now[k] = stepOffset(now[k], spot[k], dt)

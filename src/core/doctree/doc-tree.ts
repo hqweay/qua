@@ -94,15 +94,13 @@ export interface DocTreeEnv {
   get: (id: string) => Block | undefined
   /** 全部页面与标签（自动收录的候选） */
   targets: () => readonly Block[]
-  /** 哪些块可以是一行；缺省＝页面与标签（资料库用同一套记录，挂的是文档与文件夹） */
-  isTarget?: (b: Block | undefined) => boolean
 }
 
 export interface DocTree {
   roots: DocTreeNode[]
-  byId: ReadonlyMap<string, DocTreeNode>
+  byId: { get: (id: string) => DocTreeNode | undefined }
   /** 一个页面的全部入口，按树上的先后 */
-  byRef: ReadonlyMap<string, readonly DocTreeNode[]>
+  byRef: { get: (ref: string) => readonly DocTreeNode[] | undefined }
 }
 
 /**
@@ -133,7 +131,6 @@ const byOrd = (a: DocTreeEntry, b: DocTreeEntry): number =>
   a.ord !== b.ord ? (a.ord < b.ord ? -1 : 1) : a.id < b.id ? -1 : 1
 
 export function buildDocTree(entries: readonly DocTreeEntry[], env: DocTreeEnv): DocTree {
-  const isTarget = env.isTarget ?? isDocTreeTarget
   const parent = parentsOf(entries)
   const under = new Map<string, DocTreeEntry[]>()
   for (const e of entries) {
@@ -170,7 +167,7 @@ export function buildDocTree(entries: readonly DocTreeEntry[], env: DocTreeEnv):
     const out: DocTreeNode[] = []
     const make = (group: readonly DocTreeEntry[], ref: string, virtualId: string | null): void => {
       const block = env.get(ref)
-      const live = isTarget(block)
+      const live = isDocTreeTarget(block)
       const manual = group.some((e) => e.auto !== true)
       const tag = group.find((e) => e.tag !== undefined)?.tag
       const node: DocTreeNode = {
@@ -182,7 +179,7 @@ export function buildDocTree(entries: readonly DocTreeEntry[], env: DocTreeEnv):
         kids: [],
         origin: !live ? 'missing' : manual ? 'manual' : matched.has(ref) ? 'auto' : 'kept',
         virtual: virtualId !== null,
-        rule: tag === undefined ? null : { tag, gone: !isTarget(env.get(tag)), count: 0 },
+        rule: tag === undefined ? null : { tag, gone: !isDocTreeTarget(env.get(tag)), count: 0 },
       }
       const own = group.map((e) => e.id)
       node.kids = childrenOf(own.length > 0 ? own : [node.id], node, new Set([...above, ref]), node.rule?.gone === false ? tag : undefined)

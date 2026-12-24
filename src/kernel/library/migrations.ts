@@ -16,6 +16,9 @@ import {
 } from '../../core/identity/library.ts'
 import { normalizeAlias } from '../../core/identity/address-key.ts'
 import { ordKeysForSiblings } from '../../core/storage/ord-keys.ts'
+import { LIBRARY_ROOT_ID } from '../../core/library/library.ts'
+import { entryParentsToDocs, folderBodyId } from '../../core/migrations/library-folders.ts'
+import { ordBetween } from '../../core/model/order.ts'
 import { mergeLegacyRefFlavor } from '../../core/migrations/ref-flavor-legacy.ts'
 import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { writeMeta } from './meta.ts'
@@ -596,6 +599,51 @@ export const MIGRATIONS: Migration[] = [
        * **露面值域加 `doc`／`folder`**（资料库的文档与文件夹）。只扩合法值域：旧行零改写、
        * 派生表不动；版本号由开库事务抬到 32（迁移前已拍快照）。
        */
+    },
+  },
+  {
+    to: 33,
+    up: (db) => {
+      /**
+       * **资料库只剩文档一种**：文件夹并进文档，没有正文的补一段空的；位置表的上级改指文档。
+       * 一个文件夹都没有的库，派生表与检索不必重建。
+       */
+      const entries = (
+        db.prepare(`select pos, value from ${DB_TABLES.property} where block = ? and name = '_docTree' order by pos`).all(LIBRARY_ROOT_ID) as {
+          pos: number
+          value: string
+        }[]
+      ).map((r) => ({ pos: r.pos, item: JSON.parse(r.value) as { id: string; ref: string; parent: string } }))
+      const setEntry = db.prepare(`update ${DB_TABLES.property} set value = ? where block = ? and name = '_docTree' and pos = ?`)
+      entryParentsToDocs(entries.map((e) => e.item)).forEach((item, i) => {
+        if (item !== entries[i]!.item) setEntry.run(JSON.stringify(item), LIBRARY_ROOT_ID, entries[i]!.pos)
+      })
+
+      const folders = db
+        .prepare(
+          `select b.id, b.created, b.modified, exists (select 1 from ${DB_TABLES.block} k where k.parent = b.id) as filled
+             from ${DB_TABLES.block} b join ${DB_TABLES.list} l on l.block = b.id where l.list = 'folder'`,
+        )
+        .all() as { id: string; created: number; modified: number; filled: number }[]
+      const setProp = db.prepare(`insert or replace into ${DB_TABLES.property} (block, name, pos, multi, value) values (?, ?, 0, 0, ?)`)
+      const addBody = db.prepare(`insert or ignore into ${DB_TABLES.block} (id, content, parent, ord, created, modified) values (?, '[]', ?, ?, ?, ?)`)
+      for (const f of folders) {
+        db.prepare(`insert or ignore into ${DB_TABLES.list} (block, list) values (?, 'doc')`).run(f.id)
+        setProp.run(f.id, '_docMode', 'true')
+        if (f.filled) continue
+        addBody.run(folderBodyId(f.id), f.id, ordBetween(null, null), f.created, f.modified)
+        setProp.run(folderBodyId(f.id), '_style', '"p"')
+      }
+      db.exec(`delete from ${DB_TABLES.list} where list = 'folder'`)
+      if (folders.length > 0) {
+        for (const table of [DB_TABLES.blockIndex, DB_TABLES.blockRelation, DB_TABLES.blockDateRef, DB_TABLES.blockFts, DB_TABLES.blockGram, DB_TABLES.blockFtsMap]) {
+          db.exec(`delete from ${table}`)
+        }
+        writeMeta(db, META_KEYS.derivedState, 'pending')
+        writeMeta(db, META_KEYS.ftsState, 'pending')
+        writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+      }
+      if (folders.length + entries.length > 0) db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
     },
   },
 ]

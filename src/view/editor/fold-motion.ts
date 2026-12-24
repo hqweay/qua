@@ -194,7 +194,7 @@ function ghostLayer(container: HTMLElement, host: HTMLElement, top: number, heig
   layer.className = 'fold-ghost'
   layer.setAttribute('aria-hidden', 'true')
   layer.inert = true
-  if (container.dataset.presentation) layer.dataset.presentation = container.dataset.presentation
+  for (const key of ['presentation', 'library'] as const) if (container.dataset[key]) layer.dataset[key] = container.dataset[key]
   host.append(layer)
   const box = container.getBoundingClientRect()
   const at = layer.getBoundingClientRect()

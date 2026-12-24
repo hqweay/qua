@@ -3,8 +3,10 @@
  *
  * v55 → v56：`RefRun` 新增互斥风味 `'tag'`；v56 → v57：新增 `'obj'`（均只抬版本）。
  * v57 → v58：历史 `flavor:'#'` 显式合并——标签类/普通目标 → `tag`，实例目标 → `obj`
- * （保住原屏幕呈现）；其余风味一个字节不动。正式版随迁移步整段删除。
+ * （保住原屏幕呈现）；其余风味一个字节不动。v59 → v60：资料库的文件夹并进文档。正式版随迁移步整段删除。
  */
+import { LIBRARY_ROOT_ID } from '../library/library.ts'
+import { foldersToDocsInBlocks } from './library-folders.ts'
 import { mergeLegacyRefFlavor } from './ref-flavor-legacy.ts'
 
 type RawRecord = Record<string, unknown>
@@ -63,5 +65,8 @@ export function migrateWorkspace(raw: unknown, target: number): unknown {
       : { ...cur, version: 58 }
   }
   if (cur.version === 58 && target >= 59) cur = { ...cur, version: 59 }
+  if (cur.version === 59 && target >= 60) {
+    cur = { ...cur, version: 60, ...(Array.isArray(cur.blocks) ? { blocks: foldersToDocsInBlocks(cur.blocks, LIBRARY_ROOT_ID) } : {}) }
+  }
   return cur === ws ? raw : cur
 }

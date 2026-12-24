@@ -130,7 +130,7 @@ export function setupDocTree(d: DocTreeDeps) {
     for (const id of ids) {
       const b = kb.getIncludingDeleted(id)
       // 曾经在树里、现在失去 page/tag 露面 ⇒ 旧树还留着那一行，也得作废
-      const wasTarget = cached?.byRef.has(id) === true
+      const wasTarget = cached?.byRef.get(id) !== undefined
       // 认不出来的（刚删、刚清除）按可能相关算；普通块打字到这里就结束
       if (id === DOC_TREE_BLOCK_ID || !b || wasTarget || isDocTreeTarget(b)) return invalidate()
       if (previewed.has(id)) return invalidate()
@@ -562,7 +562,7 @@ export function setupDocTree(d: DocTreeDeps) {
 
   const importFiles = async (parent: DocTreeNode, files: readonly File[]): Promise<void> => {
     for (const file of files) {
-      if (!tree().byId.has(parent.id)) return
+      if (tree().byId.get(parent.id) === undefined) return
       const meta = await d.putFile(file)
       if (!meta) continue
       const body = mkBlock(file.name, { props: { _type: ASSET_TYPE } })

@@ -1,6 +1,6 @@
 /**
- * 资料库主链路（真鼠标、构建产物 dist）：左栏整栏、建文件夹与文档、标签页编辑、贴图、
- * 与大纲互不可见、拖拽、改名、删除撤销、重开还在。
+ * 资料库主链路（真鼠标、构建产物 dist）：左栏整栏、文档套文档、标签页编辑、贴图、克隆与移出、
+ * 与大纲互不可见、拖拽、改名、删除撤销、单独的排版设置、重开还在。
  * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/library.mjs
  */
 import { join } from 'node:path'
@@ -55,14 +55,24 @@ await check('左栏「＋」里打开资料库：铺满整栏、没有卡框，�
   await shot('01-empty')
 })
 
-await check('新建文件夹（就地起名）与文档；文档开成自己的标签页，日记流还在', async () => {
-  for (const name of ['读书笔记', '工作']) {
-    await headBtn('新建文件夹').click()
-    await page.keyboard.type(name)
-    await page.keyboard.press('Enter')
-    await settle(200)
-  }
+/** 左栏此刻的样子：缩进表示层级，带 `*` 的是画成文件夹的 */
+const outline = () => side().locator('.doctree-row[data-entry]').evaluateAll((l) => l.map((e) => [new DOMMatrix(getComputedStyle(e).transform).m42, '-'.repeat(+e.getAttribute('aria-level') - 1) + e.querySelector('.doctree-name').textContent]).sort((a, b) => a[0] - b[0]).map((x) => x[1]).join())
+const newDoc = async (name) => { await headBtn('新建文档').click(); await settle(600); await page.keyboard.type(name); await settle(250) }
+const pickMenu = async (name, id, i = 0) => { await row(name).nth(i).click({ button: 'right' }); await page.locator(`.layer-item[data-id="${id}"]`).click(); await settle(250) }
+const toastUndo = async () => { await page.locator('.toast button', { hasText: '撤销' }).last().click(); await settle(500) }
+
+await check('抬头与每一行对齐：同高同字号，图标一列、文字一列；只有一个「＋」', async () => {
+  for (const name of ['读书笔记', '工作']) await newDoc(name)
   assert(JSON.stringify(await rowNames()) === '["读书笔记","工作"]', JSON.stringify(await rowNames()))
+  const g = await side().evaluate((e) => {
+    const at = (el) => { const i = el.querySelector('.doctree-icon svg').getBoundingClientRect(); const range = document.createRange(); range.selectNodeContents(el.querySelector('.doctree-name') ?? el.lastChild); return { icon: Math.round(i.left), text: Math.round(range.getBoundingClientRect().left), h: Math.round(el.getBoundingClientRect().height), fs: getComputedStyle(el).fontSize } }
+    return { rows: [e.querySelector('.doctree-title'), ...e.querySelectorAll('.doctree-row[data-entry]')].map(at), buttons: e.querySelectorAll('.doctree-head .dock-btn').length }
+  })
+  assert(g.buttons === 1 && g.rows.length === 3 && g.rows.every((x) => JSON.stringify(x) === JSON.stringify(g.rows[0])), JSON.stringify(g))
+  return `图标 x=${g.rows[0].icon}，文字 x=${g.rows[0].text}，行高 ${g.rows[0].h}`
+})
+
+await check('在一篇下面新建：它画成文件夹；新的一篇开成自己的标签页，日记流还在', async () => {
   await row('读书笔记').hover()
   await row('读书笔记').locator('[data-act="add"]').click()
   await page.keyboard.type('看不见的城市')
@@ -202,13 +212,86 @@ await check('左栏拖动：停在收起的文件夹上自动展开并整组变�
   await settle(500)
 })
 
+await check('克隆到另一处：两处是同一篇，在一处改名、往下加，另一处跟着变；撤销一次回来', async () => {
+  await pickMenu('看不见的城市', 'clone')
+  await page.keyboard.type('工作')
+  await settle(200)
+  await page.keyboard.press('Enter')
+  await settle(500)
+  await row('工作').locator('[data-act="twist"]').click().catch(() => {})
+  await settle(400)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作,-看不见的城市', await outline())
+  assert((await row('看不见的城市').first().locator('.doctree-mark').textContent()) === '2 处', '没标出放在几处')
+  await row('看不见的城市').nth(1).hover()
+  await row('看不见的城市').nth(1).locator('[data-act="add"]').click()
+  await page.keyboard.type('威尼斯')
+  await page.keyboard.press('Enter')
+  await settle(700)
+  await row('看不见的城市').first().hover()
+  await settle(200)
+  if ((await row('看不见的城市').first().getAttribute('aria-expanded')) === 'false') await row('看不见的城市').first().locator('[data-act="twist"]').click()
+  await settle(400)
+  assert((await outline()) === '读书笔记,-看不见的城市,--威尼斯,工作,-看不见的城市,--威尼斯', await outline())
+  await row('威尼斯').first().click()
+  await settle(500)
+  assert((await side().locator('.doctree-row[data-active="1"]').count()) === 1 && (await side().locator('.doctree-row[data-same="1"]').count()) === 1, '另一处没有认出是同一篇')
+  await shot('11-clone')
+})
+
+await check('放不进自己里面：菜单里不列，拖过去也不收', async () => {
+  await pickMenu('看不见的城市', 'move')
+  const names = await page.locator('.layer-item').allTextContents()
+  await page.keyboard.press('Escape')
+  await settle(250)
+  assert(!names.some((x) => x.includes('威尼斯')) && names.some((x) => x.includes('我的资料库')), names.join())
+})
+
+await check('从一处移出：别处还在，文档一个字没动；只剩一处时才是删除', async () => {
+  await pickMenu('看不见的城市', 'takeOut', 1)
+  await settle(500)
+  assert((await outline()) === '读书笔记,-看不见的城市,--威尼斯,工作', await outline())
+  await row('看不见的城市').click({ button: 'right' })
+  assert((await page.locator('.layer-item[data-id="takeOut"]').count()) === 0, '只剩一处了还能移出')
+  await page.keyboard.press('Escape')
+  await settle(250)
+  await toastUndo()
+  assert((await outline()) === '读书笔记,-看不见的城市,--威尼斯,工作,-看不见的城市,--威尼斯', await outline())
+  await pickMenu('工作', 'delete')
+  await settle(500)
+  assert((await outline()) === '读书笔记,-看不见的城市,--威尼斯', `别处还放着的不该跟着删：${await outline()}`)
+  await toastUndo()
+  await pickMenu('看不见的城市', 'takeOut', 1)
+  await pickMenu('威尼斯', 'delete')
+  await settle(400)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
+})
+
+await check('按着 ⌥ 拖到另一篇上：原处留着，那里多一处', async () => {
+  const a = await row('看不见的城市').boundingBox()
+  const b = await row('工作').boundingBox()
+  await page.mouse.move(a.x + 60, a.y + 14)
+  await page.mouse.down()
+  await page.keyboard.down('Alt')
+  await page.mouse.move(a.x + 62, a.y + 20, { steps: 3 })
+  await page.waitForTimeout(80)
+  await hoverTo(b.x + 60, b.y + 14)
+  const badge = await side().locator('.doctree-row[data-copy="1"]').count()
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await settle(700)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作,-看不见的城市', await outline())
+  assert(badge === 1, '拖的时候没有「＋」')
+  await toastUndo()
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
+})
+
 await check('大纲看不见资料库：页面清单、命令面板、目录都没有它', async () => {
   const seen = await page.evaluate(() => ({ pages: window.__qua.pages().map((p) => p.title), lists: window.__qua.allBlocks().filter((b) => b.lists.length > 0 && /读书笔记|工作$|看不见/.test(b.text ?? '')).map((b) => b.lists) }))
   assert(!seen.pages.some((x) => /看不见|读书笔记|^工作$/.test(x)), JSON.stringify(seen.pages))
   return `大纲页面 ${seen.pages.length} 个`
 })
 
-await check('点文件夹开文件夹页：卡片、数量、面包屑；点卡片进文档', async () => {
+await check('「我的资料库」是一页卡片；点带下级的文档：正文能写，子文档是卡片', async () => {
   await side().locator('.doctree-title').click()
   await face().waitFor({ state: 'visible' })
   await settle(700)
@@ -217,12 +300,60 @@ await check('点文件夹开文件夹页：卡片、数量、面包屑；点卡�
   assert(await page.locator('#center-head').isHidden(), '编辑器工具行该隐藏')
   await shot('04-root')
   await row('读书笔记').click()
-  await settle(500)
-  assert((await face().textContent()).includes('我的资料库'), '没有面包屑')
-  await shot('05-folder')
+  await settle(600)
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').first().click()
+  await page.keyboard.type('今年想读完的')
+  await settle(300)
+  const seen = await page.evaluate(() => {
+    const r = (e) => e.getBoundingClientRect()
+    const card = document.querySelector('#editor .libf[data-embedded] .libf-item')
+    const body = [...document.querySelectorAll('#editor .blk[data-depth="1"] .tx')].at(-1)
+    return { text: document.querySelector('#editor').textContent, under: r(card).top > r(body).bottom, left: Math.round(r(card).left - r(body).left), tab: document.querySelector('.center-tab[data-active="1"]').textContent }
+  })
+  assert(seen.text.includes('今年想读完的') && seen.text.includes('看不见的城市') && seen.under && seen.left === 0, JSON.stringify(seen))
+  await shot('05-parent')
+  await page.locator('#editor .libf-item').first().click()
+  await settle(600)
+  assert((await page.locator('#editor .blk[data-doc-root="1"]').textContent()).includes('看不见的城市'), '点卡片没进那一篇')
 })
 
-await check('左栏拖拽：把文档拖进另一个文件夹，再拖到第一层；其余行让位', async () => {
+await check('设置里给资料库单独排版：只有资料库的文档变，大纲不变；卡片可以挪到正文上面', async () => {
+  const sizes = () => page.evaluate(() => getComputedStyle(document.querySelector('#editor .blk[data-depth="1"]')).fontSize)
+  const before = await sizes()
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))
+  await settle(700)
+  await page.locator('[data-settings-lib-own]').check()
+  await settle(200)
+  await page.locator('[data-settings-lib-font-size="18"]').click()
+  await page.locator('[data-settings-lib-cards="above"]').click()
+  await settle(300)
+  await page.locator('[data-settings="lib-own"]').scrollIntoViewIfNeeded()
+  await shot('12-settings')
+  await row('读书笔记').click()
+  await settle(700)
+  const lib = await sizes()
+  const above = await page.evaluate(() => {
+    const r = (e) => e.getBoundingClientRect()
+    const cards = r(document.querySelector('#editor .libf[data-embedded]'))
+    return { title: r(document.querySelector('#editor .blk[data-doc-root="1"] .tx')).bottom, top: cards.top, bottom: cards.bottom, body: r(document.querySelector('#editor .blk[data-depth="1"] .tx')).top }
+  })
+  await shot('13-above')
+  assert(lib === '18px' && before !== '18px', `${before} → ${lib}`)
+  assert(above.title <= above.top && above.bottom <= above.body, `卡片没夹在标题与正文之间：${JSON.stringify(above)}`)
+  await page.locator('#center-tabs .center-tab-title', { hasText: '日记流' }).click()
+  await settle(500)
+  assert((await page.evaluate(() => getComputedStyle(document.querySelector('#editor .blk')).getPropertyValue('--doc-fs').trim())) !== '18px', '大纲也跟着变了')
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))
+  await settle(500)
+  await page.locator('[data-settings-lib-cards="below"]').click()
+  await page.locator('[data-settings-lib-own]').uncheck()
+  await settle(200)
+  await row('读书笔记').click()
+  await settle(500)
+  assert((await sizes()) === before, '关掉之后没跟回去')
+})
+
+await check('左栏拖拽：把文档拖进另一篇，再拖到第一层；其余行让位', async () => {
   const from = await row('看不见的城市').boundingBox()
   const into = await row('工作').boundingBox()
   await page.mouse.move(from.x + 60, from.y + 14)
@@ -233,6 +364,7 @@ await check('左栏拖拽：把文档拖进另一个文件夹，再拖到第一�
   await shot('06-tree-drag')
   await page.mouse.up()
   await settle(700)
+  assert((await outline()) === '读书笔记,工作,-看不见的城市', await outline())
   assert((await rowNames()).join() === '读书笔记,工作,看不见的城市', (await rowNames()).join())
   const a = await row('看不见的城市').boundingBox()
   const top = await row('读书笔记').boundingBox()
@@ -249,12 +381,15 @@ await check('左栏拖拽：把文档拖进另一个文件夹，再拖到第一�
   assert(await side().locator('.doctree-slot, [data-lifted]').count() === 0, '留下了空位')
 })
 
-await check('文件夹页里把文档卡拖进文件夹：数量加一，左栏同步', async () => {
+await check('卡片页里把一张卡拖进文件夹：袋口张开、纸滑进去叠在最上面、数量加一', async () => {
+  await pickMenu('工作', 'doc')
+  await page.keyboard.type('周会')
+  await settle(300)
   await side().locator('.doctree-title').click()
   await settle(700)
   const card = (name) => face().locator('[data-id], .libf-card').filter({ hasText: name }).first()
   const a = await card('看不见的城市').boundingBox()
-  const b = await card('读书笔记').boundingBox()
+  const b = await card('工作').boundingBox()
   await page.mouse.move(a.x + a.width / 2, a.y + 50)
   await page.mouse.down()
   await page.mouse.move(a.x + a.width / 2 + 10, a.y + 56, { steps: 4 })
@@ -263,11 +398,22 @@ await check('文件夹页里把文档卡拖进文件夹：数量加一，左栏�
   await shot('07-card-drag')
   await page.mouse.up()
   await settle(900)
-  const text = await card('读书笔记').textContent()
-  assert(text.includes('1 篇'), text)
-  await row('读书笔记').locator('[data-act="twist"]').click().catch(() => {})
-  await settle()
-  assert((await rowNames()).includes('读书笔记'), (await rowNames()).join())
+  const top = await card('工作').locator('.libf-sheet[data-s="0"]').textContent()
+  const text = await card('工作').textContent()
+  assert(text.includes('2 篇') && top.includes('看不见的城市'), `${text} ／ 最上面：${top}`)
+  assert((await face().locator('.libf-incoming, .libf-fly, .libf-away').count()) === 0, '留下了残影')
+  await pickMenu('工作', 'open')
+  await settle(500)
+  await pickMenu('周会', 'delete')
+  await pickMenu('看不见的城市', 'move')
+  await page.keyboard.type('读书笔记')
+  await settle(200)
+  await page.keyboard.press('Enter')
+  await settle(500)
+  await row('读书笔记').hover()
+  if ((await row('读书笔记').getAttribute('aria-expanded')) === 'false') await row('读书笔记').locator('[data-act="twist"]').click()
+  await settle(400)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
 })
 
 await check('全局搜索找得到文档，并标明来自资料库', async () => {
@@ -299,7 +445,7 @@ await check('改名：左栏改了，标签页和文档标题跟着变；和大�
   assert((await tabs()).some((x) => x === '每周复盘') && title.includes('每周复盘'), JSON.stringify([await tabs(), title]))
 })
 
-await check('删文件夹：里面的一起进回收站；撤销后原样回来', async () => {
+await check('删一篇：只放在它下面的一起进回收站；撤销后原样回来', async () => {
   await row('读书笔记').click({ button: 'right' })
   await page.locator('.layer-item[data-id="delete"]').click()
   await settle(600)
@@ -309,10 +455,10 @@ await check('删文件夹：里面的一起进回收站；撤销后原样回来'
   assert((await rowNames()).join() === '读书笔记,每周复盘,工作', (await rowNames()).join())
 })
 
-await check('文件夹在哪儿打开都是文件夹页：按住 Shift 点也不会变成能乱改的编辑器', async () => {
+await check('按住 Shift 点：在右侧打开，也能编辑', async () => {
   await row('工作').click({ modifiers: ['Shift'] })
   await settle(700)
-  assert((await face().count()) === 1 && (await page.locator('#dock-right .blk').count()) === 0, '侧栏里出现了文件夹的编辑器')
+  assert((await page.locator('#dock-right .dock-window-editor .blk').count()) > 0, '右侧没有打开')
 })
 
 await check('「我的资料库」这一层删不掉', async () => {

@@ -183,7 +183,7 @@ test('Toast：底部胶囊带色点（成功绿/提醒橙），4 秒自动消失
 
 test('主题与外观：外观卡片含外观模式（实时双色块 + 分段）与动效分段；亮/暗两架各 4 列，紫环标当前', () => {
   assert.match(face, /page\.append\(this\.pageHead\('ui\.settings\.themePageTitle'\)\)/)
-  assert.match(theme, /this\.root\.replaceChildren\(this\.appearanceCard\(snap\), this\.interfaceCard\(\), this\.documentCard\(\), this\.library\(snap\)\)/, '主题页顺序：外观 → 界面 → 文档 → 主题卡片墙')
+  assert.match(theme, /this\.root\.replaceChildren\(this\.appearanceCard\(snap\), this\.interfaceCard\(\), this\.documentCard\(\), this\.libraryDocCard\(\), this\.library\(snap\)\)/, '主题页顺序：外观 → 界面 → 文档 → 主题卡片墙')
   assert.match(theme, /const swatch = el\('span', 'theme-swatch'\)/)
   assert.match(theme, /half\.dataset\.variant = variant[\s\S]*?half\.dataset\.themePreset = variant === 'light' \? snap\.lightTheme : snap\.darkTheme/, '双色块用当前亮/暗主题的真实预设')
   assert.match(theme, /b\.dataset\.settingsTheme = m\.mode/, '外观模式分段保留 data-settings-theme')
@@ -273,17 +273,25 @@ test('主题页新外观偏好：默认值 / 归一 / 设备态；未确认的 Q
   }
 })
 
+test('资料库可以有自己的排版：默认跟着「文档」走，坏值夹回合法区间，设备态', () => {
+  const base = normalizePrefs(undefined).libraryDoc
+  assert.deepEqual([base.own, base.cards], [false, 'below'])
+  const bad = normalizePrefs({ libraryDoc: { own: 'yes', fontSize: 99, lineHeight: 0, paraGap: 7, cards: 'left', fontFamily: 'Bad;x' } as never }).libraryDoc
+  assert.deepEqual(bad, { own: false, fontFamily: '', fontSize: 20, lineHeight: 1.4, paraGap: 8, cards: 'below' })
+  assert.match(read('src/core/storage/state-subject.ts'), /libraryDoc: 'device'/)
+})
+
 test('主题页分组顺序与设置项：外观 → 界面（字体/字号）→ 文档（字体/代码/第二字体/字号/行高/段距/文档信息）→ 主题卡片墙；块下属性留在界面布局', () => {
-  assert.match(theme, /replaceChildren\(this\.appearanceCard\(snap\), this\.interfaceCard\(\), this\.documentCard\(\), this\.library\(snap\)\)/)
+  assert.match(theme, /replaceChildren\(this\.appearanceCard\(snap\), this\.interfaceCard\(\), this\.documentCard\(\), this\.libraryDocCard\(\), this\.library\(snap\)\)/)
   for (const s of [
     "'ui-font'",
     "'ui-font-size'",
     "'doc-font'",
     "'code-font'",
     "'doc-fallback-font'",
-    "'doc-font-size'",
-    "'doc-line-height'",
-    "'doc-para-gap'",
+    '`${kind}-font-size`',
+    '`${kind}-line-height`',
+    '`${kind}-para-gap`',
     "'doc-show-info'",
   ]) {
     assert.ok(theme.includes(s), `主题页缺 ${s}`)

@@ -12,7 +12,7 @@
 import { docTreePath, type DocTree, type DocTreeNode } from '../../core/index.ts'
 import type { Block, OpenAction } from '../../core/index.ts'
 import { openActionOf } from '../../core/index.ts'
-import { stepOffset, type SpringState } from '../../core/infra/spring.ts'
+import { FrameClock, stepOffset, type SpringState } from '../../core/infra/spring.ts'
 import { landingDepth } from '../../core/model/landing.ts'
 import { t } from '../../core/infra/msg.ts'
 import { matchedNameOf } from '../../core/search/match-source.ts'
@@ -29,7 +29,8 @@ const ENTRY_MIME = 'application/x-qua-doc-entry'
 let draggingEntry: string | null = null
 
 export type DropPlace = 'before' | 'after' | 'into'
-export type DropSource = { kind: 'entry'; id: string } | { kind: 'blocks'; ids: readonly string[] }
+/** `copy` ＝ 按着 ⌥：原处也留着（认不认由皮肤那边的 `drop` 决定） */
+export type DropSource = { kind: 'entry'; id: string; copy: boolean } | { kind: 'blocks'; ids: readonly string[] }
   | { kind: 'files'; files: readonly File[] } | { kind: 'link'; url: string }
 
 export interface DocTreeFaceDeps {
@@ -52,6 +53,8 @@ export interface DocTreeFaceDeps {
   goJournal?: () => void
   canDrop: (from: DropSource, to: DocTreeNode, place: DropPlace) => boolean
   drop: (from: DropSource, to: DocTreeNode, place: DropPlace) => void
+  /** 「放在几处」的提示：说清楚都在哪儿 */
+  placesTip?: (n: DocTreeNode) => string
 }
 
 /** 同一棵树的不同面孔：抬头、空态、哪些行能加下级；行为全在组件里 */
@@ -60,6 +63,7 @@ export interface DocTreeSkin {
   id: 'doctree' | 'longlib'
   cardTitle: string
   title: string
+  titleIcon?: string
   onTitle?: () => void
   head: readonly { icon: string; fallback: IconName; label: string; run: (face: DocTreeFace, el: HTMLElement) => void }[]
   searchable: boolean
@@ -126,7 +130,7 @@ export class DocTreeFace {
   /** 落点所在的那一组（文件夹连同里面的行）整片变色 */
   private readonly zoneEl = document.createElement('div')
   private raf = 0
-  private last = 0
+  private readonly clock = new FrameClock()
   /** 下一次画是手势引起的：行滑过去；`from` ＝ 新露出来的行从哪一行后面出来 */
   private glide: { from: string | null } | null = null
 
@@ -141,6 +145,12 @@ export class DocTreeFace {
     const title = document.createElement(this.skin.onTitle ? 'button' : 'span')
     title.className = 'doctree-title ui-ellipsis'
     title.textContent = this.skin.title
+    if (this.skin.titleIcon) {
+      const icon = document.createElement('span')
+      icon.className = 'doctree-icon'
+      renderIcon(icon, this.skin.titleIcon, 'file-text')
+      title.prepend(icon)
+    }
     if (this.skin.onTitle) title.addEventListener('click', this.skin.onTitle)
     head.append(title, ...this.skin.head.map((b) => this.headButton(b.icon, b.fallback, b.label, (el) => b.run(this, el))))
 
@@ -327,6 +337,7 @@ export class DocTreeFace {
       if (lifted && i === this.lift!.home && this.lift!.keys.size > 1) el.dataset.extra = String(this.lift!.keys.size - 1)
       else delete el.dataset.extra
       flag(el, 'tucked', lifted && i !== this.lift!.home)
+      if (!lifted) flag(el, 'copy', false)
       if (lifted) this.follow(row, i * h)
       this.place(row)
       desired.push(el)
@@ -385,13 +396,12 @@ export class DocTreeFace {
 
   private run(): void {
     if (this.raf !== 0 || ![...this.rows.values()].some((r) => r.y.x !== r.ty || (r.x.x !== 0 && r.el.dataset.lifted === undefined))) return
-    this.last = performance.now()
+    this.clock.start()
     this.raf = requestAnimationFrame(this.frame)
   }
 
   private readonly frame = (now: number): void => {
-    const dt = Math.max(0, (now - this.last) / 1000)
-    this.last = now
+    const dt = this.clock.tick(now)
     let moving = false
     for (const row of this.rows.values()) {
       if (row.el.dataset.lifted !== undefined || (row.y.x === row.ty && row.y.v === 0 && row.x.x === 0)) continue
@@ -444,6 +454,8 @@ export class DocTreeFace {
     if (n.kids.length > 0) el.setAttribute('aria-expanded', String(open))
     else el.removeAttribute('aria-expanded')
     flag(el, 'active', n.id === current)
+    // 同一篇放在别处的那几行：看着这一处，也认得出那几处
+    flag(el, 'same', n.id !== current && current !== null && this.deps.tree().byId.get(current)?.ref === n.ref)
     flag(el, 'cursor', n.id === this.cursor)
     flag(el, 'root', n.depth === 0)
     if (this.dropMark?.id === n.id) el.dataset.drop = this.dropMark.place
@@ -514,7 +526,7 @@ export class DocTreeFace {
     }
     if (places < 2) return null
     el.textContent = t('ui.doctree.places', { n: places })
-    el.dataset.tip = t('ui.doctree.placesTip', { n: places })
+    el.dataset.tip = this.deps.placesTip?.(n) ?? t('ui.doctree.placesTip', { n: places })
     return el
   }
 
@@ -661,7 +673,7 @@ export class DocTreeFace {
     const dropping = e.type === 'drop'
     if (data.types.includes(ENTRY_MIME)) {
       const id = dropping ? data.getData(ENTRY_MIME) : draggingEntry
-      return id ? { kind: 'entry', id } : null
+      return id ? { kind: 'entry', id, copy: e.altKey } : null
     }
     if (hasBlockPayload(data)) {
       const id = dropping ? draggedBlockId(data) : currentDraggedId()
@@ -710,6 +722,7 @@ export class DocTreeFace {
       if (row) {
         this.follow(row, i * h)
         this.place(row)
+        flag(row.el, 'copy', e.altKey && i === this.lift.home)
       }
       i++
     }

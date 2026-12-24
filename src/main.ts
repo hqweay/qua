@@ -86,7 +86,7 @@ import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-pop
 import { EditableBlock } from './ui/block-ui/editable-block.ts'
 import { editInlineAlias } from './ui/block-ui/config-sections.ts'
 import { installPointerDrag } from './view/pointer-drag.ts'
-import { isLibraryFolder } from './core/library/library.ts'
+import { isLibraryRoot } from './core/library/library.ts'
 import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
@@ -290,7 +290,7 @@ import {
   type WorkspaceStore,
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
-import { readingFractionOf, normalizeDocFontSize, normalizeDocLineHeight, normalizeDocParaGap, normalizeUiFontSize } from './core/storage/prefs.ts'
+import { readingFractionOf, normalizeDocFontSize, normalizeDocLineHeight, normalizeDocParaGap, normalizeLibraryDoc, normalizeUiFontSize } from './core/storage/prefs.ts'
 import { normalizeFontFamily } from './core/infra/font-family.ts'
 import { libraryStateOf, mergeLibraryState, type LibraryState } from './core/storage/state-subject.ts'
 import { cellsOfLibraryState } from './core/sync/state-cells.ts'
@@ -1799,6 +1799,14 @@ function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
 }
 
 /** 资料库目录：先于侧槽与挂载区装配（两边都要向它要东西）；用到的入口一律调用时现取 */
+/** 编辑区里每一段的段尾：页面与文档把自己的下级卡片放在这里 */
+const docSections = (): { host: string; slot: HTMLElement }[] =>
+  [...mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')].flatMap((sec) => {
+    const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
+    const host = sec.dataset.sec || sec.dataset.secHost || ''
+    return slot && host !== '' ? [{ host, slot }] : []
+  })
+
 const docTree = setupDocTree({
   putFile: (file) => assets.putAssetBlob(file),
   archiveLink: LIBRARY_BRIDGE?.archiveLink,
@@ -1820,12 +1828,7 @@ const docTree = setupDocTree({
   showPanel: () => openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() }),
   goJournal: () => void registry.invoke('core.journal/today', {}, 'doctree'),
   syncFaces: () => syncDocTrees(),
-  sections: () =>
-    [...mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')].flatMap((sec) => {
-      const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
-      const host = sec.dataset.sec || sec.dataset.secHost || ''
-      return slot && host !== '' ? [{ host, slot }] : []
-    }),
+  sections: () => docSections(),
   pin: (id) => workset?.pin([id]),
   taggedIds: (id) =>
     libraryClient
@@ -1854,6 +1857,7 @@ const library = setupLibrary({
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   pin: (id) => workset?.pin([id]),
   syncFolder: () => surface.syncFolder(),
+  sections: () => docSections(),
 })
 
 const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
@@ -1977,6 +1981,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   axisSlotOpen: (side) => axis.slotOpen(side),
   openBlock: (blockId, place) => app.openBlock(blockId, place, { restore: 'saved' }),
   openCrumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
+  libraryIcon: (id) => library.tabIcon(id),
   // 顶栏同步指示器：状态与参数都由装配层给（面不认识存储／引擎）
   syncChrome: () => syncChromeFacts(),
   onSyncNow: () => {
@@ -2415,6 +2420,10 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
       p.docShowInfo = patch.docShowInfo
       changed = true
     }
+    if (patch.libraryDoc !== undefined) {
+      p.libraryDoc = normalizeLibraryDoc(patch.libraryDoc)
+      changed = true
+    }
     if (!changed) return
     applyAppearancePrefs(p)
     if (
@@ -2424,7 +2433,8 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
       patch.docFontSize !== undefined ||
       patch.docLineHeight !== undefined ||
       patch.docParaGap !== undefined ||
-      patch.docShowInfo !== undefined
+      patch.docShowInfo !== undefined ||
+      patch.libraryDoc !== undefined
     ) {
       refreshAppearanceInLiveEditors()
     }
@@ -5271,8 +5281,8 @@ createBlockPeek({
   }),
   pathOf: (id) => kb.pathOf(id),
   labelOf: (b) => blockLabel(b, (mid) => kb.get(mid)),
-  // 文件夹没有正文可预览：浮层里是编辑器，在那儿打字会改掉它的名字
-  blockOf: (id) => (isLibraryFolder(kb.get(id)) ? undefined : kb.get(id)),
+  // 「我的资料库」这一层没有正文可预览，浮层里却是编辑器
+  blockOf: (id) => (isLibraryRoot(kb.get(id)) ? undefined : kb.get(id)),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   docReady: (id) => !kb.needsDoc(id),
   ready: refReady.owner(),
@@ -5597,6 +5607,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     syncCenterHeadVisibility()
     outlineFilter?.render()
   },
+  libraryIcon: (id) => library.tabIcon(id),
   onFolder: (id) => {
     if (id !== null) surface.show({ kind: 'folder', block: id })
     else if (surface.showingFolder() !== null) surface.show(null)
@@ -6691,14 +6702,6 @@ const app: App = {
           },
           placeholder: t('ui.note.placeholder'),
         })
-        // 焦点落进备注行：浮窗已挂进文档（render 返回后 openPopover 才 append）⇒ 推迟一帧再落
-        requestAnimationFrame(() => {
-          const ed2 = handle?.editor()
-          if (ed2) {
-            ed2.focusSelf()
-            ed2.focusAt(noteId, 0)
-          }
-        })
       },
       () => mainEd.annoRect(sig.blockId, sig.annoId),
       () => {
@@ -6709,6 +6712,10 @@ const app: App = {
         handle = null
       },
     )
+    // 浮窗一挂上就落光标：推迟一帧，点完马上打的头一两个字就没处去
+    const opened = (handle as NotePopoverHandle | null)?.editor()
+    opened?.focusSelf()
+    opened?.focusAt(noteId, 0)
   },
 
   /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
@@ -8737,7 +8744,10 @@ const {
   activateRefsFor,
   recordRecentColor,
 } = setupPanels({
-  syncChildCards: () => docTree.syncSections(),
+  syncChildCards: () => {
+    docTree.syncSections()
+    library.syncSections()
+  },
   blocks,
   kb,
   app,

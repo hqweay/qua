@@ -21,7 +21,7 @@ import {
   isEmbedBlock,
   isJournal,
   isLibraryDoc,
-  isLibraryFolder,
+  isLibraryRoot,
   libraryTitleOf,
   journalDate,
   journalDateInChain,
@@ -171,6 +171,8 @@ export type PagesDeps = {
   onPlayer?: (ref: { blockId: string; at?: number } | null) => void
   /** 这张块 tab 正看着资料库的文件夹（由那一块的身份推出，不存在 tab 上）；不是就传 `null` */
   onFolder?: (id: string | null) => void
+  /** 资料库的文档：下面装了东西的画成文件夹；不归资料库管 ⇒ undefined */
+  libraryIcon?: (id: string) => string | undefined
   /**
    * **装载之后**的一拍（中心这一屏换好了）。
    *
@@ -383,9 +385,9 @@ export function setupPages(deps: PagesDeps) {
   const isSurfaceTab = (tab: TabState): tab is SurfaceTabState => tab.kind === 'derived' || tab.kind === 'utility'
   const isBlankTab = (tab: TabState): tab is BlankTabState => tab.kind === 'blank'
 
-  /** 看着资料库文件夹的 tab：编辑器让位给文件夹页 */
+  /** 看着「我的资料库」这一层的 tab：它没有正文，编辑器让位给卡片页 */
   const folderOf = (tab: TabState | null | undefined): string | null =>
-    tab?.kind === 'block' && !tab.feed && isLibraryFolder(kb.get(tab.activeId)) ? tab.activeId : null
+    tab?.kind === 'block' && !tab.feed && isLibraryRoot(kb.get(tab.activeId)) ? tab.activeId : null
 
   const tabShellDate = (tab: TabState): string => {
     if (tab.kind !== 'block' || tab.feed) return ''
@@ -413,7 +415,7 @@ export function setupPages(deps: PagesDeps) {
     if (tab.feed) return FEED_TAB_ICON
     if (tab.activeId === LIBRARY_ROOT_ID) return 'lucide:library'
     if (!b) return 'lucide:file'
-    return tabIconOf(b, { doc: tab.doc, find: tabFind })
+    return deps.libraryIcon?.(b.id) ?? tabIconOf(b, { doc: tab.doc, find: tabFind })
   }
   /** 页签最后一次叫得出名字时的样子：块被删掉之后再关页签，名单里仍写得出它是谁 */
   const lastFace = new Map<string, { title: string; icon: string }>()

@@ -1,8 +1,8 @@
 /**
- * 「资料库长文原型」动效参数（纯数值，无 DOM）。
+ * 资料库动效参数（纯数值，无 DOM）。
  *
  * 纸叠卡三张纸的弹簧取自 Quiet 学习报告实测参数：
- *   open(260, 21) · papers(320, 21)/(230, 18)/(170, 15.5) · dip(520, 15)
+ *   open(260, 21) · mouth(300, 23) · papers(320, 21)/(230, 18)/(170, 15.5) · dip(520, 15)
  * 三张纸 90% 到位约 133 / 158 / 183ms；浮层/开关走固定时长。
  */
 
@@ -12,6 +12,7 @@ export { stepSpring, type SpringParams, type SpringState }
 
 export const LIB_SPRINGS = {
   open: { k: 260, c: 21 },
+  mouth: { k: 300, c: 23 },
   papers: [
     { k: 320, c: 21 },
     { k: 230, c: 18 },
@@ -20,9 +21,13 @@ export const LIB_SPRINGS = {
   dip: { k: 520, c: 15 },
 } as const satisfies {
   open: SpringParams
+  mouth: SpringParams
   papers: readonly SpringParams[]
   dip: SpringParams
 }
+
+/** 推一把的力道：按下、东西悬到上面（先往上迎）、东西落进去 */
+export const DIP_KICK = { press: 2.2, over: -1.6, drop: 5.5 } as const
 
 /** 浮层/开关的固定时长（ms）；Toast 从底滑入。 */
 export const LIB_DURATIONS = {

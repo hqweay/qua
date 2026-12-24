@@ -7,6 +7,7 @@
  *   · **一行一件事**：快捷键行读成「命令名 …… 键位」，改键位＝点键位、按新的。
  *     捕获期间整份按键归这一行（Esc 取消），别的命令不能被半路触发。
  */
+import type { LibraryDocPrefs } from '../../core/storage/prefs.ts'
 import '../../styles/settings-mcp.css'
 import {
   eventKeyId,
@@ -76,6 +77,7 @@ interface SettingsPrefs {
   docLineHeight: number
   docParaGap: number
   docShowInfo: boolean
+  libraryDoc: LibraryDocPrefs
   /** 侧槽窄条（设备态） */
   dockRail: 'auto' | 'on' | 'off'
   /** 新导入静态图片压成 AVIF（设备态） */

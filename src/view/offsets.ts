@@ -1,11 +1,11 @@
 import { setRowsMoving } from './row-motion.ts'
-import { ROW_SPRING, stepOffset, type SpringState } from '../core/infra/spring.ts'
+import { FrameClock, ROW_SPRING, stepOffset, type SpringState } from '../core/infra/spring.ts'
 
 /** 弹簧位移场：元素 → 当前偏移，停稳即清掉内联样式 */
 export class Offsets {
   private readonly live = new Map<HTMLElement, { x: SpringState; y: SpringState; tx: number; ty: number }>()
   private raf = 0
-  private last = 0
+  private readonly clock = new FrameClock()
   /** 每次画完叫一声：跟着这些行走的东西（层级线）要同一帧对上 */
   after: (() => void) | null = null
 
@@ -52,13 +52,12 @@ export class Offsets {
   private run(): void {
     if (this.raf !== 0 || this.live.size === 0) return
     setRowsMoving(this, true)
-    this.last = performance.now()
+    this.clock.start()
     this.raf = requestAnimationFrame(this.frame)
   }
 
   private readonly frame = (now: number): void => {
-    const dt = Math.max(0, (now - this.last) / 1000)
-    this.last = now
+    const dt = this.clock.tick(now)
     let moving = false
     for (const [el, o] of this.live) {
       if (!el.isConnected) {

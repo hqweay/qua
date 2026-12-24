@@ -59,9 +59,11 @@ await Promise.all([
     const end = rec.at(-1)[1]
     assert(Math.abs(end - 120) <= 1, `该走 120px，走了 ${end}`)
     assert(rec.every((r, k) => k === 0 || r[1] >= rec[k - 1][1]), '中途往回走了')
-    const at = rec.filter((r) => r[0] - t0 <= 60).at(-1)[1]
+    // 每帧开头读到的是上一帧画的位置：无头浏览器只有 30 帧，不把这一帧算进去就会差一截
+    const beat = rec.slice(1).map((r, k) => r[0] - rec[k][0]).sort((a, b) => a - b)[rec.length >> 1]
+    const at = rec.filter((r) => r[0] - t0 <= 60 + beat).at(-1)[1]
     assert(at > 60, `60ms 才走了 ${at}`)
-    assert(rec.filter((r) => r[1] > 0 && r[1] < end - 1).length >= 5, '没有中间帧，是跳过去的')
+    assert(rec.filter((r) => r[1] > 0 && r[1] < end - 1).length >= Math.floor(100 / beat), '没有中间帧，是跳过去的')
     return `60ms 走了 ${Math.round(at)}px`
   }),
   check('连着滚过大半篇：留用的行不重搭，视口里不露空白，画面与从头重建一致', async (page) => {

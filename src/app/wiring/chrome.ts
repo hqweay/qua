@@ -40,6 +40,8 @@ export type ChromeDeps = {
   /** 点面包屑：落点由唯一路由分流（普通＝返回；Shift＝右槽；⌘/Ctrl＝新 tab） */
   openBlock: (blockId: string, place: import('../../core/index.ts').OpenAction) => void
   /** 点面包屑分隔符：展开前一块的直接子块（与行首上下文同一颗 `›` 同一个口） */
+  /** 资料库的文档：下面装了东西的画成文件夹（见 ChromeHandlers） */
+  libraryIcon?: (id: string) => string | undefined
   openCrumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /**
    * 这一侧槽**此刻**看得见吗（档位轴的 overlay 判据，纯判据在 core）。
@@ -195,6 +197,7 @@ export function setupChrome(deps: ChromeDeps) {
     // 面包屑一格 ＝「回到这个祖先」：普通＝返回上次位置；Shift＝右槽；⌘/Ctrl＝新 tab
     onCrumb: (blockId, place) => deps.openBlock(blockId, place),
     ...(deps.openCrumbSiblings ? { onCrumbSiblings: deps.openCrumbSiblings } : {}),
+    ...(deps.libraryIcon ? { libraryIcon: deps.libraryIcon } : {}),
   })
 
   const editorEl = chrome.editorEl

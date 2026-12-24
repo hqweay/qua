@@ -82,6 +82,7 @@ export const STATE_SUBJECT = {
   docLineHeight: 'device',
   docParaGap: 'device',
   docShowInfo: 'device',
+  libraryDoc: 'device',
   motion: 'device',
   imageAvif: 'device',
   linkTitleOnPaste: 'device',

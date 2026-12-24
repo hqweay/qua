@@ -3067,6 +3067,75 @@ function commandDecls() {
   })
 }
 
+/* [59] 逐帧动画按真实时间走：长帧不许截短，每帧过了多久只问 FrameClock */
+{
+  const hits = []
+  let loops = 0
+  const STEPS = new Set(['stepOffset', 'stepUnit', 'advanceSpring', 'glideStep'])
+  const HOME = 'src/core/infra/spring.ts'
+  /** 只在量「多久到位」，不逐帧画 */
+  const MEASURE = 'src/core/library-proto/motion.ts'
+  for (const f of srcFiles) {
+    const name = rel(f)
+    if (name === HOME) continue
+    const text = readFileSync(f, 'utf8')
+    const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true)
+    const line = (n) => sf.getLineAndCharacterOfPosition(n.getStart()).line + 1
+    let steps = false
+    const visit = (n) => {
+      if (ts.isCallExpression(n)) {
+        const callee = n.expression.getText()
+        if (STEPS.has(callee)) steps = true
+        if (callee === 'stepSpring' && name !== MEASURE) hits.push(`${name}:${line(n)} 直接调 stepSpring：一步太长会发散，用 advanceSpring／stepOffset／stepUnit`)
+        if (callee === 'Math.min' && n.arguments.some((a) => ts.isNumericLiteral(a)) && n.arguments.some((a) => /\b(dt|dtSec|elapsed)\b|\bnow\b[^,]*-|-\s*(this\.)?last\b/.test(a.getText()))) {
+          hits.push(`${name}:${line(n)} ${n.getText().slice(0, 60)}：把长帧截短，动画就按帧数走，电脑一忙拖成慢镜头`)
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    if (!steps || !/requestAnimationFrame\(/.test(text)) continue
+    loops++
+    if (!/new FrameClock\(\)/.test(text)) hits.push(`${name} 自己算每帧过了多久：用 FrameClock（头一帧与离开很久都在那里处理）`)
+  }
+  add({
+    id: 59,
+    title: '逐帧动画按真实时间走：不许把长帧截短，时间只问 `FrameClock`',
+    method: 'TypeScript AST：`Math.min(数字, …dt／now - last…)`、spring.ts 之外直接调 `stepSpring` ⇒ 命中；用了弹簧步进又有 requestAnimationFrame 的文件必须 `new FrameClock()`',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${loops} 处弹簧循环）`,
+    whitelist: '`core/infra/spring.ts`（唯一定义处）· `core/library-proto/motion.ts` 的 `springReachMs`（1ms 步长量到位时间，不画）',
+    hits: loops === 0 ? 1 : hits.length,
+    detail: loops === 0 ? ['一处弹簧循环都没扫到：函数改名了，本条在空转'] : hits,
+    note: '反证：offsets.ts 里写回 `Math.min((now - this.last) / 1000, 0.032)` ⇒ 报该行；还原即绿。行为由 tests/motion-springs.test.ts 守',
+  })
+}
+
+/* [60] 资料库的位置表：上级指文档。大纲目录那套（上级指那一行）的改法不许用到它身上 */
+{
+  const hits = []
+  const OUTLINE = /\b(addDocTreeEntry|moveDocTreeEntry|removeDocTreeEntry|docTreeRefusal|setDocTreeRule|pinDocTreeEntry)\b/
+  let writers = 0
+  for (const f of srcFiles) {
+    const name = rel(f)
+    const text = readFileSync(f, 'utf8')
+    if (!/\b(placeInLibrary|moveInLibrary|takeFromLibrary|buildLibraryTree)\b/.test(text)) continue
+    writers++
+    text.split('\n').forEach((l, i) => {
+      if (OUTLINE.test(l)) hits.push(`${name}:${i + 1} ${l.trim().slice(0, 80)}`)
+    })
+  }
+  add({
+    id: 60,
+    title: '资料库的位置表只走 `core/library` 的改法（`parent` 指文档，不指那一行）',
+    method: '凡用到 placeInLibrary／moveInLibrary／takeFromLibrary／buildLibraryTree 的文件，不许再出现大纲目录的改法（addDocTreeEntry 等六个）',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，其中 ${writers} 个碰资料库的位置表）`,
+    whitelist: '无',
+    hits: writers === 0 ? 1 : hits.length,
+    detail: writers === 0 ? ['没有文件碰资料库的位置表：函数改名了，本条在空转'] : hits,
+    note: '两张表的记录同形、类型也通得过，混用时不报错，只是克隆的那一处下面少东西。反证：在 wiring/library.ts 里引回 moveDocTreeEntry ⇒ 报该行',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
