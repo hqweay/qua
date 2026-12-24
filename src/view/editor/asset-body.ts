@@ -29,7 +29,7 @@ import {
   type AssetSource,
   type Block,
 } from '../../core/index.ts'
-import { parseVideoLink, type VideoLink } from '../../core/infra/video-link.ts'
+import { remoteMediaOf, type RemoteMediaInfo } from '../../core/infra/remote-media.ts'
 import { classifyMediaInput } from '../../core/infra/media-input.ts'
 import {
   assetKindOf,
@@ -108,8 +108,8 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
   into.textContent = ''
   const remote = remoteUrlOf(b)
   if (remote !== '') {
-    const link = parseVideoLink(remote)
-    into.appendChild(link === null ? placeholder('file', t('ui.video.badUrl')) : remoteMediaCard(b, remote, link, hooks))
+    const info = remoteMediaOf(remote)
+    into.appendChild(info === null ? placeholder('file', t('ui.video.badUrl')) : remoteMediaCard(b, remote, info, hooks))
     return
   }
   const source = assetSourceOf(b)
@@ -624,13 +624,34 @@ function mediaInput(block: Block, hooks: AssetBodyHooks): HTMLElement {
   return form
 }
 
-/** **远程媒体卡**：与本地媒体共用一张卡；播放层由 `MediaStage` 承载。 */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+/** **远程媒体卡**：站点视频用 webview，直接音频与本地音频共用 HTML audio 引擎。 */
 function remoteMediaCard(
   block: Block,
   url: string,
-  link: VideoLink,
+  info: RemoteMediaInfo,
   hooks: AssetBodyHooks,
 ): HTMLElement {
+  if (info.media === 'audio') {
+    const activate = hooks.onOpenMedia ? () => hooks.onOpenMedia!(block.id) : undefined
+    return createMediaCard({
+      blockId: block.id,
+      icon: 'audio-lines',
+      badge: 'AUDIO',
+      detail: hostOf(url) || undefined,
+      play: true,
+      action: t('ui.asset.audioOpen'),
+      label: t('ui.asset.audioOpen'),
+      ...(activate ? { activate } : {}),
+    })
+  }
   const canPlay = hooks.canPlayMedia?.() ?? false
   const action = t(canPlay ? 'ui.video.play' : 'ui.video.openExternal')
   const activate = canPlay
@@ -644,7 +665,7 @@ function remoteMediaCard(
     blockId: block.id,
     cover: hooks.remoteCover?.(block.id, url) || null,
     noReferrer: true,
-    badge: t(link.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube'),
+    badge: t(info.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube'),
     play: true,
     action,
     label: action,

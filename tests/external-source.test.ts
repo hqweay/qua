@@ -84,6 +84,10 @@ test('落盘形状：来源三槽 `_asset`／`_ref`／`_remote` 互斥', () => {
   assert.equal(parseWorkspaceValue(ws).status, 'corrupt')
   const remote = mkBlock('r', { props: { _type: ASSET_TYPE, [REMOTE_PROP]: 'https://youtu.be/dQw4w9WgXcQ' } })
   assert.equal(remoteUrlOf(remote), 'https://youtu.be/dQw4w9WgXcQ')
+  const remoteAudio = mkBlock('a', {
+    props: { _type: ASSET_TYPE, [REMOTE_PROP]: 'https://cdn.example.com/podcast.mp3' },
+  })
+  assert.equal(parseWorkspaceValue({ ...ws, blocks: [remoteAudio] }).status, 'ok')
   const mixed = mkBlock('m', {
     props: { _type: ASSET_TYPE, [REMOTE_PROP]: 'https://youtu.be/dQw4w9WgXcQ', [ASSET_PROP]: 'a'.repeat(64) },
   })

@@ -6,7 +6,8 @@
  * 给出的来源与能力，不再按块类型分叉。
  */
 import { assetViewUsable, mediaKindOfMime, type MediaKind } from '../core/infra/assets.ts'
-import { parseVideoLink, type VideoLink, type VideoSite } from '../core/infra/video-link.ts'
+import { remoteMediaOf } from '../core/infra/remote-media.ts'
+import type { VideoLink, VideoSite } from '../core/infra/video-link.ts'
 import { blockSourceOf, blockTypeOf, isDeleted, type AssetRef, type Block } from '../core/model/model.ts'
 import { ASSET_TYPE } from '../core/model/types.ts'
 import { sourceViewOf } from './asset-views.ts'
@@ -27,14 +28,18 @@ export type MediaSource =
   | { kind: 'owned'; url: string; mime: string; media: MediaKind; hash: string }
   | { kind: 'external'; url: string; mime: string; media: MediaKind; ref: AssetRef }
   | { kind: 'remote'; url: string; media: 'video'; site: VideoSite; link: VideoLink }
+  | { kind: 'remote'; url: string; media: 'audio' }
 
 export function mediaSourceOf(b: Block): MediaSource | null {
   if (isDeleted(b) || blockTypeOf(b) !== ASSET_TYPE) return null
   const source = blockSourceOf(b)
   if (!source) return null
   if (source.kind === 'remote') {
-    const link = parseVideoLink(source.url)
-    return link === null ? null : { kind: 'remote', url: source.url, media: 'video', site: link.site, link }
+    const info = remoteMediaOf(source.url)
+    if (info === null) return null
+    return info.media === 'video'
+      ? { kind: 'remote', url: source.url, media: 'video', site: info.site, link: info.link }
+      : { kind: 'remote', url: source.url, media: 'audio' }
   }
   const view = sourceViewOf(source)
   if (!view) return null
@@ -56,7 +61,11 @@ export function mediaSourceKeyOf(source: MediaSource): string {
 
 /** 能力从来源种类/媒体种类派生：播放层与卡片只读这一份，不认块类型 */
 export function mediaCapabilitiesOf(source: MediaSource): MediaCapabilities {
-  if (source.kind === 'remote') return { engine: 'webview', visual: true, site: true, timeNote: false }
+  if (source.kind === 'remote') {
+    return source.media === 'video'
+      ? { engine: 'webview', visual: true, site: true, timeNote: false }
+      : { engine: 'html-audio', visual: false, site: false, timeNote: false }
+  }
   if (source.media === 'audio') return { engine: 'html-audio', visual: false, site: false, timeNote: false }
   return { engine: 'html-video', visual: true, site: false, timeNote: true }
 }

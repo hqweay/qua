@@ -18,7 +18,7 @@ import { isLibraryItem } from '../library/library.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
 import { isImageMime, mediaKindOfMime } from '../infra/assets.ts'
-import { parseVideoLink } from '../infra/video-link.ts'
+import { remoteMediaOf } from '../infra/remote-media.ts'
 import { activeView } from '../views/view.ts'
 
 export interface BlockMenuCtxOpts {
@@ -104,9 +104,9 @@ export function blockMenuCtxOf(
         const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
         return mime === undefined ? true : isImageMime(mime)
       })(),
-    /** 媒体块（本地视频/音频与在线视频）：菜单只给它「播放」这类有读者的动作。 */
+    /** 媒体块（本地/在线视频与音频）：菜单只给它「播放」这类有读者的动作。 */
     blockIsMedia:
-      (remoteUrlOf(b) !== '' && parseVideoLink(remoteUrlOf(b)) !== null) ||
+      remoteMediaOf(remoteUrlOf(b)) !== null ||
       (blockTypeOf(b) === ASSET_TYPE &&
         (() => {
           const source = assetSourceOf(b)

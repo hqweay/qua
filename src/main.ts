@@ -7340,7 +7340,7 @@ const app: App = {
       el.select()
     })
   },
-  /** 原地输入框提交：自动识别在线视频链接 / 本机路径 */
+  /** 原地输入框提交：自动识别在线视频/音频链接、本机路径 */
   submitMediaInput: (blockId, raw) => {
     const parsed = classifyMediaInput(raw)
     if (parsed.kind === 'remote') return media.insert({ blockId, url: parsed.url })

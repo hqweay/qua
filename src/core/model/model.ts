@@ -4,7 +4,7 @@
  */
 
 import { uuidv7Hex } from './ids.ts'
-import { parseVideoLink } from '../infra/video-link.ts'
+import { remoteMediaOf } from '../infra/remote-media.ts'
 import { isHexColor, mathTextOf, normalizeRuns, plainText, textRuns, type Anno, type Run } from './runs.ts'
 import { mapAnnos } from './annos.ts'
 import { isSafeAssetRelPath } from '../infra/safe-path.ts'
@@ -88,7 +88,7 @@ export function isCodeTextValue(v: unknown): boolean {
 export const MATH_TEXT_PROP = '_math' as const
 
 /**
- * **远程媒体来源**（`_remote`）：B 站／YouTube 等站点的播放页地址。
+ * **远程媒体来源**（`_remote`）：B 站／YouTube 等站点的播放页地址，或直接可播的音频 URL。
  *
  * 与 `_asset`／`_ref` 同属「这块身体从哪来」的三种 scheme，但字节不在库里：
  * 它只是一条引用，不建资产行、不随库同步字节、不参与 GC。站点与播放器能力从地址现推。
@@ -96,7 +96,7 @@ export const MATH_TEXT_PROP = '_math' as const
 export const REMOTE_PROP = '_remote' as const
 
 export function isRemoteMediaUrlValue(v: unknown): boolean {
-  return typeof v === 'string' && parseVideoLink(v) !== null
+  return typeof v === 'string' && remoteMediaOf(v) !== null
 }
 
 export function remoteUrlOf(b: Block): string {

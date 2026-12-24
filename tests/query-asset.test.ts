@@ -71,6 +71,24 @@ test('否定与组合：不是书 ≠ 不是资产', () => {
   assert.deepEqual(ids({ prop: { id: '_type', eq: ASSET_TYPE } }, true).sort(), ['book', 'external-video', 'image', 'unknown'])
 })
 
+test('远程来源同样按媒体能力命中：视频与直接音频分开', () => {
+  const remoteVideo: Block = {
+    ...mkBlock('视频', {
+      props: { _type: ASSET_TYPE, _remote: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+    }),
+    id: 'remote-video',
+  }
+  const remoteAudio: Block = {
+    ...mkBlock('播客', {
+      props: { _type: ASSET_TYPE, _remote: 'https://cdn.example.com/podcast.mp3' },
+    }),
+    id: 'remote-audio',
+  }
+  const rows = [remoteVideo, remoteAudio]
+  assert.deepEqual(runQuery({ where: { asset: 'video' } }, { blocks: rows }).map((h) => h.blockId), ['remote-video'])
+  assert.deepEqual(runQuery({ where: { asset: 'audio' } }, { blocks: rows }).map((h) => h.blockId), ['remote-audio'])
+})
+
 test('没有资产索引读面 ⇒ 不命中（不知道 ≠ 不是）', () => {
   assert.deepEqual(ids({ asset: 'book' }, false), [])
 })

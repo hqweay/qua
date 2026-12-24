@@ -34,7 +34,7 @@ import {
   type Block,
 } from './model.ts'
 import { plainLen, type Run } from './runs.ts'
-import { parseVideoLink } from '../infra/video-link.ts'
+import { remoteMediaOf } from '../infra/remote-media.ts'
 
 /**
  * 一个类型的**声明**：纯数据、可序列化、无函数。
@@ -141,7 +141,7 @@ export function loneMediaLinkOf(b: Block): { url: string; text: string } | null 
   ) return null
   const runs = b.content.filter((r) => r.t !== 'text' || r.v.trim() !== '')
   const only = runs.length === 1 ? runs[0]! : null
-  if (only === null || only.t !== 'link' || parseVideoLink(only.url) === null) return null
+  if (only === null || only.t !== 'link' || remoteMediaOf(only.url) === null) return null
   return { url: only.url, text: only.v }
 }
 

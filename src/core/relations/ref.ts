@@ -34,6 +34,7 @@ import { isEmptyContent, visitRuns, type AssetRun, type Content, type RefRun } f
 import { hasRefFlavor, refRunKind, type RefFlavor, type RefTargetKind } from '../model/ref-flavor.ts'
 import { mathBodyOf } from '../model/model.ts'
 import { assetKindOf, isImageMime, type AssetView } from '../infra/assets.ts'
+import { remoteMediaOf } from '../infra/remote-media.ts'
 
 /** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态；`pending` 是日期天尚未物化） */
 export interface RefView {
@@ -534,7 +535,10 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
     return tex !== '' ? tex : t('ui.math.untitled')
   }
   if (blockTypeOf(b) === ASSET_TYPE) {
-    if (remoteUrlOf(b) !== '') return t('ui.video.untitled')
+    const remote = remoteUrlOf(b)
+    if (remote !== '') {
+      return t(remoteMediaOf(remote)?.media === 'audio' ? 'ui.asset.audioUntitled' : 'ui.video.untitled')
+    }
     const source = assetSourceOf(b)
     const kind = source?.kind === 'external' ? assetKindOf(source.ref.mime) : null
     if (kind === 'video') return t('ui.asset.videoUntitled')

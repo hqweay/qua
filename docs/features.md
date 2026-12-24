@@ -51,11 +51,12 @@ Paragraphs land as nestable outline blocks by default; pasted into a document-mo
 
 ## Local media and audio/video
 
-Everything media-like is one media/file block: local video and audio, images, PDFs/EPUBs/Markdown and other files, and online video. Use the single **Media…** entry in the slash or block menu: it inserts an inline input in the note. Paste a Bilibili/YouTube URL, a local file path, or a file (auto-detected), press Enter, or use the inline buttons to choose a file to copy into the library or explicitly reference a local file. Unrecognized text stays in the input with an inline hint instead of creating a media block.
+Everything media-like is one media/file block: local video and audio, images, PDFs/EPUBs/Markdown and other files, online video, and direct audio URLs. Use the single **Media…** entry in the slash or block menu: it inserts an inline input in the note. Paste a Bilibili/YouTube URL, a direct audio URL, a local file path, or a file (auto-detected), press Enter, or use the inline buttons to choose a file to copy into the library or explicitly reference a local file. Unrecognized text stays in the input with an inline hint instead of creating a media block.
 
 After authorizing one or more root folders in Settings, "Reference local file (not synced)" turns images, videos, audio, PDFs, and EPUBs on disk into reference blocks—only this device's root mapping and relative path are registered, bytes are never copied. These references explicitly do not sync; on another computer they show an external-link-missing prompt instead of a broken video/file and can be converted to owned in one step with "Find file and copy into library…".
 
 - Videos get a player surface: "Take a note" pauses first, then creates a child block with a time anchor under the current block; the source chip at the line end reads `mm:ss`, and clicking it jumps back to that moment.
+- Direct audio URLs (podcast MP3/M4A/OGG/WAV and similar) play in place with the browser audio engine; they stay remote references and do not create asset rows.
 - When a root is offline, a file has moved, access is denied, or the external link arrives on another computer without its root, the row states what happened (and that external links do not sync) and offers retry / relocate folder / relink / find-file-and-copy-into-library in place, as one undoable action.
 - Large files are streamed into the library by path, so the renderer never touches the whole payload; type sniffing reads only the file header.
 - Media walls, transcription, frame capture, and drift notices are deliberately not built; SMB credentials and a global root-management screen are also deliberately out of scope.

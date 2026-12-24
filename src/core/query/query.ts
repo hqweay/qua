@@ -12,7 +12,7 @@
  *    的 `queryByIndex`；`QuerySpec` 仍是那个 canonical JSON。
  */
 import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, isRecordHost, assetSourceOf, remoteUrlOf, type Block, type IdentityKind } from '../model/model.ts'
-import { parseVideoLink } from '../infra/video-link.ts'
+import { remoteMediaOf } from '../infra/remote-media.ts'
 import { ASSET_TYPE } from '../model/types.ts'
 import { assetKindOf, isAssetKind, type AssetKind } from '../infra/assets.ts'
 import { MARK_KINDS, normMarks, type Content, type Marks } from '../model/runs.ts'
@@ -1202,14 +1202,14 @@ function roleMatches(role: string, b: Block): boolean {
 /**
  * `{asset}` 的判定：媒体/文件块**此刻是什么能力**等于查询值。
  *
- * 来源按同一个联合分派：owned 查资产索引、external 读引用快照、remote 从站点链接
- * 派生为 `video`。资产库没有读面时 owned 不命中（不能把「不知道」说成「不是」）。
+ * 来源按同一个联合分派：owned 查资产索引、external 读引用快照、remote 从地址
+ * 派生为 `video`／`audio`。资产库没有读面时 owned 不命中（不能把「不知道」说成「不是」）。
  */
 function assetKindMatches(kind: string, b: Block, env: QueryEnv): boolean {
   if (!isAssetKind(kind)) return false
   if (blockTypeOf(b) !== ASSET_TYPE) return false
   const remote = remoteUrlOf(b)
-  if (remote !== '') return kind === 'video' && parseVideoLink(remote) !== null
+  if (remote !== '') return remoteMediaOf(remote)?.media === kind
   const source = assetSourceOf(b)
   if (!source) return false
   const actual =

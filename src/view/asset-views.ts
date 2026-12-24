@@ -31,7 +31,7 @@ import {
   type AssetView,
 } from '../core/infra/assets.ts'
 import { blockTypeOf, sourceKeyOf, assetSourceOf, remoteUrlOf, type AssetSource } from '../core/model/model.ts'
-import { parseVideoLink } from '../core/infra/video-link.ts'
+import { remoteMediaOf } from '../core/infra/remote-media.ts'
 import { ASSET_TYPE } from '../core/model/types.ts'
 import type { AssetNameKind } from '../core/relations/ref.ts'
 import type { Block } from '../core/model/model.ts'
@@ -292,7 +292,8 @@ export function clearSourceMissingForRoot(rootId: string): void {
  */
 export function assetNameKindOf(b: Block): AssetNameKind | undefined {
   if (blockTypeOf(b) !== ASSET_TYPE) return undefined
-  if (remoteUrlOf(b) !== '' && parseVideoLink(remoteUrlOf(b)) !== null) return 'video'
+  const remote = remoteUrlOf(b)
+  if (remote !== '') return remoteMediaOf(remote)?.media
   const source = assetSourceOf(b)
   if (!source) return undefined
   const mime = source.kind === 'external' ? source.ref.mime : assetMetaOf(source.hash)?.mime
@@ -306,7 +307,11 @@ export function assetNameKindOf(b: Block): AssetNameKind | undefined {
 /** 媒体/文件块的块标图标：远程按站点、本地按 MIME；没有来源 ⇒ `undefined`。 */
 export function assetFaceIconOf(b: Block): string | undefined {
   if (blockTypeOf(b) !== ASSET_TYPE) return undefined
-  if (remoteUrlOf(b) !== '' && parseVideoLink(remoteUrlOf(b)) !== null) return MEDIA_FACE_ICON.video
+  const remote = remoteUrlOf(b)
+  if (remote !== '') {
+    const media = remoteMediaOf(remote)?.media
+    return media === undefined ? undefined : MEDIA_FACE_ICON[media]
+  }
   const source = assetSourceOf(b)
   if (!source) return undefined
   const mime = source.kind === 'external' ? source.ref.mime : assetMetaOf(source.hash)?.mime

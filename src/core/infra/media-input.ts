@@ -1,16 +1,17 @@
 /**
- * **粘贴到媒体输入框里的一段字是什么**（纯判据）：本地路径、站点视频链接、
+ * **粘贴到媒体输入框里的一段字是什么**（纯判据）：本地路径、在线视频/音频链接、
  * 还是别的网址/认不出的字。输入框与门面共用这一份，不各自猜。
  */
-import { isShortVideoLink, parseVideoLink } from './video-link.ts'
+import { remoteMediaOf } from './remote-media.ts'
+import { isShortVideoLink } from './video-link.ts'
 
 export type MediaInputKind =
-  /** 认得出的远程视频页（含 B 站短链：调用侧再解析成播放页） */
+  /** 认得出的远程媒体（站点视频页，含 B 站短链；或直接音频 URL） */
   | { kind: 'remote'; url: string }
+  /** http(s) 网址，但不是当前支持的站点视频或直接音频 */
+  | { kind: 'unsupported-url'; url: string }
   /** 本机文件路径（file:// 已解码成路径） */
   | { kind: 'local'; path: string }
-  /** http(s) 网址，但不是当前支持的视频站点 */
-  | { kind: 'unsupported-url'; url: string }
   | { kind: 'invalid' }
 
 function localPathOf(raw: string): string | null {
@@ -44,7 +45,7 @@ export function classifyMediaInput(raw: string): MediaInputKind {
   const local = localPathOf(value)
   if (local !== null) return { kind: 'local', path: local }
   if (/^https?:\/\//i.test(value)) {
-    if (parseVideoLink(value) !== null || isShortVideoLink(value)) return { kind: 'remote', url: value }
+    if (remoteMediaOf(value) !== null || isShortVideoLink(value)) return { kind: 'remote', url: value }
     return { kind: 'unsupported-url', url: value }
   }
   return { kind: 'invalid' }

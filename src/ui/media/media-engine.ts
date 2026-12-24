@@ -45,9 +45,8 @@ export interface HtmlMediaEngine extends MediaEngine {
 }
 
 function createHtmlMediaEngine(source: MediaSource, hooks: MediaEngineHooks): HtmlMediaEngine {
-  if (source.kind === 'remote') throw new Error('remote media needs webview engine')
   const engine = mediaCapabilitiesOf(source).engine
-  if (engine === 'webview') throw new Error('remote media needs webview engine')
+  if (engine === 'webview') throw new Error('remote video needs webview engine')
   const audio = engine === 'html-audio'
   const media: HTMLVideoElement | HTMLAudioElement = audio
     ? document.createElement('audio')
@@ -108,7 +107,7 @@ function createHtmlMediaEngine(source: MediaSource, hooks: MediaEngineHooks): Ht
 }
 
 function createWebviewMediaEngine(source: MediaSource, hooks: MediaEngineHooks): WebviewMediaEngine {
-  if (source.kind !== 'remote') throw new Error('webview engine needs remote source')
+  if (source.kind !== 'remote' || source.media !== 'video') throw new Error('webview engine needs a remote video source')
   const link: VideoLink = source.link
   const guest = document.createElement('webview') as unknown as VideoGuest
   guest.className = 'media-stage-guest'

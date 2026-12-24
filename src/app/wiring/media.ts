@@ -15,6 +15,7 @@ import {
 } from '../../core/model/model.ts'
 import { ASSET_TYPE } from '../../core/model/types.ts'
 import { textRuns } from '../../core/model/runs.ts'
+import { remoteMediaOf } from '../../core/infra/remote-media.ts'
 import { isShortVideoLink, parseVideoLink, videoPageUrl } from '../../core/infra/video-link.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { LibraryBridge } from '../../core/storage/ipc-adapter.ts'
@@ -144,11 +145,12 @@ export function setupMedia(deps: MediaDeps): {
       } else if ('afterId' in o) id = deps.insertAfter(o.afterId, url)
       else id = deps.fromLink(o.linkId, url)
       if (id === null) return false
-      fillTitle(id, url)
+      if (remoteMediaOf(url)?.media === 'video') fillTitle(id, url)
       return true
     }
     const link = parseVideoLink(o.url)
     if (link !== null) return place(videoPageUrl(link))
+    if (remoteMediaOf(o.url)?.media === 'audio') return place(o.url)
     if (!isShortVideoLink(o.url) || !bridge?.videoInfo) {
       deps.toast(t('ui.video.badUrl'), 'warn')
       return true

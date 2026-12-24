@@ -8,7 +8,6 @@
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import {
-  parseVideoLink,
   subtitleText,
   videoClock,
   videoPlayerUrl,
@@ -88,7 +87,7 @@ export class MediaStage {
   }
 
   private get link(): VideoLink | null {
-    return this.source?.kind === 'remote' ? this.source.link : null
+    return this.source?.kind === 'remote' && this.source.media === 'video' ? this.source.link : null
   }
 
   /** 块或来源变了：同一个来源不动；换了来源重挂；没了/不可播就收掉 */
@@ -100,10 +99,6 @@ export class MediaStage {
       return
     }
     if (mediaSourceKeyOf(next) === this.sourceKey) return
-    if (next.kind === 'remote' && parseVideoLink(next.url) === null) {
-      this.close()
-      return
-    }
     this.open(this.blockId)
   }
 
@@ -118,10 +113,6 @@ export class MediaStage {
       if (at !== undefined) void this.engine?.seek(at)
       return true
     }
-    if (source.kind === 'remote' && parseVideoLink(source.url) === null) {
-      if (this.blockId === blockId) this.close()
-      return false
-    }
     this.close()
     const token = ++this.token
     this.blockId = blockId
@@ -133,7 +124,7 @@ export class MediaStage {
     const root = document.createElement('div')
     root.className = 'media-stage'
     root.dataset.source = source.kind
-    if (source.kind === 'remote') root.dataset.site = source.site
+    if (source.kind === 'remote' && source.media === 'video') root.dataset.site = source.site
     const screen = document.createElement('div')
     screen.className = 'media-stage-screen'
     this.bar = document.createElement('div')
@@ -434,7 +425,7 @@ export class MediaStage {
     const right = document.createElement('span')
     right.className = 'media-stage-tools'
 
-    if (caps.site && source.kind === 'remote') {
+    if (caps.site && source.kind === 'remote' && source.media === 'video') {
       const link = source.link
       const speed = bar.querySelector('select') ?? this.speedControl()
       left.append(
@@ -475,6 +466,11 @@ export class MediaStage {
           left.append(go)
         }
       }
+    } else if (source.kind === 'remote') {
+      left.append(
+        this.button('edit', 'ui.video.editUrl', 'pencil', () => this.editUrl(bar)),
+        this.button('external', 'ui.video.openExternal', 'external-link', () => this.deps.openExternal(source.url)),
+      )
     } else if (caps.timeNote) {
       left.append(
         this.button('description', 'ui.video.description', 'align-left', () => {
