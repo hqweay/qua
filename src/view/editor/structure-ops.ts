@@ -619,6 +619,14 @@ export class StructOps {
     if (roots.length === 0) return false
     const locOf = new Map(roots.map((id) => [id, byId.get(id)] as const))
     if (locOf.size === 0) return false
+    /** 从别的编辑器拖来的那几块：不在这份 doc 里，自环与原位置都要问 store */
+    const outside = roots.filter((id) => locOf.get(id) === undefined)
+    for (const id of outside) {
+      const b = this.ed.store.find(id)
+      if (!b || (targetId !== null && (id === targetId || descendants(b).some((x) => x.id === targetId)))) return false
+    }
+    // 窗口卡的根行没有兄弟位：放在它前后只能是「进它里面」（与单块那一支 `dropMoveExternal` 同一条）
+    if (outside.length > 0 && targetId !== null && byId.get(targetId)?.parent === null) zone = 'inside'
     /**
      * **落点父块是段落**：先问一次「转为列表项并继续」，不静默塞进去。
      * `before/after` 的新父是目标的父；`inside` 的新父就是目标自己。
@@ -684,6 +692,11 @@ export class StructOps {
         const loc = locOf.get(id)
         const parent = loc?.parent?.id
         if (parent) tx.move(id, parent, loc!.index)
+      }
+      for (const id of outside) {
+        const parent = this.ed.store.parentIdInTree(id) ?? null
+        const at = parent === null ? -1 : (this.ed.store.find(parent)?.children.findIndex((x) => x.id === id) ?? -1)
+        if (at >= 0) tx.move(id, parent, at)
       }
       // ① 先按文档序追加到目标父末尾，得到一个有序的 run
       for (const id of roots) tx.move(id, parentId, Number.MAX_SAFE_INTEGER)

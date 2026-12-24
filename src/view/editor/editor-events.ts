@@ -350,6 +350,8 @@ export interface EditorBridge {
   /** 行让位期间指针命中谁；没有在让位 ⇒ null，按事件目标判 */
   dragHit?: (clientX: number, clientY: number) => RoomHit | null
   /** 开始拖某块或跨块文字选区覆盖的整组（编辑器负责加 `.drag-src`） */
+  /** 从这一行起拖实际搬的那几块（最上层根，文档序） */
+  dragRoots: (id: string, source: 'block' | 'text') => readonly string[]
   beginDrag: (id: string, source?: 'block' | 'text', origin?: { x: number; y: number; rowId?: string }) => void
   /**
    * 这个 id 能不能落到正文里。
@@ -2134,11 +2136,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 只接**从块标/把手/选区薄片起拖**这一条：`.tx` 内按下拖过块边界是选区那条路，
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
-    setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
+    const lead = br.dragRoots(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block')[0]!
+    setDragBlock(e.dataTransfer, lead, clickModsOf(e).altKey)
     setDragBlockFolds(br.dragFoldSnapshot?.() ?? null)
     // 预览换页面内 ghost（原生拖影是静态位图，补不了聚合动画）；系统拖影只留透明像素
     hideNativeDragImage(e.dataTransfer)
-    br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block', {
+    br.beginDrag(lead, fromTextSelection ? 'text' : 'block', {
       x: e.clientX,
       y: e.clientY,
       rowId: handle.closest<HTMLElement>('.blk')?.dataset.blockId,

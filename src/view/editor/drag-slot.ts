@@ -1,5 +1,5 @@
 /**
- * 拖行时的空位：一层盖在正文可视区上的浮层，里面是空位、父行的底色、空位里补的层级线。
+ * 拖行时的空位：一层盖在正文可视区上的浮层，里面是空位、空位里补的层级线。
  * 位置走弹簧、显隐走淡入淡出；滚动时跟着内容走，不掉队。
  */
 import { stepOffset, type SpringState } from '../../core/infra/spring.ts'
@@ -9,10 +9,8 @@ export interface SlotSpot {
   top: number
   right: number
   height: number
-  /** 成为谁的下级：它那一行连同空位一起变色 */
-  host: { left: number; top: number } | null
-  /** 空位里要补的层级线的横坐标 */
-  lines: readonly number[]
+  /** 空位里要补的层级线；`quote` ＝ 引述的竖线，值是它的颜色 */
+  lines: readonly { x: number; quote?: string }[]
   /** 上一行此刻画到哪：补的线从那里接起，行还在滑也不露缝 */
   above: () => number
 }
@@ -22,7 +20,6 @@ type Key = 'left' | 'top' | 'right'
 export class DragSlot {
   private readonly layer = part('drag-layer')
   private readonly slot = part('drag-slot')
-  private readonly zone = part('drag-zone')
   private readonly rails = part('drag-rails')
   private spot: SlotSpot | null = null
   private now: Record<Key, SpringState> | null = null
@@ -31,7 +28,7 @@ export class DragSlot {
   private clip = { left: 0, top: 0 }
 
   constructor(private readonly view: () => DOMRect) {
-    this.layer.append(this.zone, this.slot, this.rails)
+    this.layer.append(this.slot, this.rails)
     document.body.appendChild(this.layer)
   }
 
@@ -42,13 +39,13 @@ export class DragSlot {
     }
     this.spot = spot
     this.slot.dataset.on = '1'
-    if (spot.host) this.zone.dataset.on = '1'
-    else delete this.zone.dataset.on
-    if (spot.host) this.slot.dataset.into = '1'
-    else delete this.slot.dataset.into
     this.rails.replaceChildren(
-      ...spot.lines.map((x) => {
+      ...spot.lines.map(({ x, quote }) => {
         const line = part('drag-rail')
+        if (quote !== undefined) {
+          line.dataset.quote = '1'
+          line.style.setProperty('--callout-c', quote)
+        }
         line.style.transform = `translateX(${CSS.px(x - spot.left).toString()})`
         return line
       }),
@@ -59,7 +56,7 @@ export class DragSlot {
   }
 
   hide(): void {
-    for (const el of [this.slot, this.zone, this.rails]) delete el.dataset.on
+    for (const el of [this.slot, this.rails]) delete el.dataset.on
   }
 
   /** 内容滚了多少，空位当场跟多少 */
@@ -72,7 +69,6 @@ export class DragSlot {
   /** 松手：空位原地淡掉，行滑进来；补的那截线等行落定、接上自己的线再撤 */
   close(): void {
     delete this.slot.dataset.on
-    delete this.zone.dataset.on
     window.setTimeout(() => delete this.rails.dataset.on, 180)
     const { layer } = this
     window.setTimeout(() => {
@@ -108,11 +104,6 @@ export class DragSlot {
     const from = spot.above()
     this.rails.style.transform = `translate(${CSS.px(spot.left - this.clip.left).toString()}, ${CSS.px(from - this.clip.top).toString()})`
     this.rails.style.height = CSS.px(Math.max(0, spot.top + spot.height - from)).toString()
-    if (!spot.host) return
-    const top = spot.host.top - this.clip.top
-    this.zone.style.transform = `translate(${CSS.px(spot.host.left - this.clip.left).toString()}, ${CSS.px(top).toString()})`
-    this.zone.style.width = CSS.px(Math.max(0, now.right.x - spot.host.left)).toString()
-    this.zone.style.height = CSS.px(Math.max(0, y + spot.height - top)).toString()
   }
 
   private run(): void {

@@ -55,6 +55,10 @@ export class RailStitch {
       const gap = above === null ? 0 : r.top + y - above - rest
       rest = 0
       above = r.bottom + y
+      // 引述的竖线也是一行画一段：只接同一组里的上一行
+      const quoted = r.el.dataset.quoteLine !== undefined || (r.el.dataset.quote !== undefined && r.el.dataset.quoteHead === undefined)
+      if (quoted && Math.abs(gap) >= 0.05) r.el.style.setProperty('--quote-stretch', CSS.px(gap).toString())
+      else r.el.style.removeProperty('--quote-stretch')
       if (!rails || height <= 0) continue
       rails.style.transform = Math.abs(gap) < 0.05 ? '' : `scaleY(${Math.max(0, (height + gap) / height)})`
     }
@@ -80,6 +84,7 @@ function hide(rail: HTMLElement, on: boolean): void {
 }
 
 function reset(row: HTMLElement): void {
+  row.style.removeProperty('--quote-stretch')
   const rails = row.querySelector<HTMLElement>(':scope > .rails')
   if (!rails) return
   rails.style.transform = ''

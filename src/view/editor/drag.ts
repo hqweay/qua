@@ -6,7 +6,7 @@
  * 是 core 的纯函数，落手统一走 `structuralMove` 一条路，这里不发明第二条。
  */
 import { blockLabel, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
-import { isRefDrag, setDragBlockGroup } from '../dnd.ts'
+import { currentDraggedBlockIds, currentDraggedId, isRefDrag, setDragBlockGroup } from '../dnd.ts'
 import { DragGhost, dragGhostModel } from './drag-ghost.ts'
 import { DragRoom, type RoomHit, type RoomSnapshot } from './drag-room.ts'
 import type { BlockEditor } from './editor.ts'
@@ -19,6 +19,8 @@ export class Drag {
   /** 这一次拖的**整组**（多选或跨块文字覆盖时是一组最上层根；单选时只有一个） */
   private dragIds: readonly string[] = []
   private dragFromText = false
+  /** 从选区里起拖：落手后这几行还选着，只有一个根时也一样 */
+  private dragPicked = false
   private dropEl: HTMLElement | null = null
   private readonly ghost = new DragGhost()
   /** 行让位（弹簧）；这次拖拽不适用时为 null，落点照旧画指示线 */
@@ -67,6 +69,24 @@ export class Drag {
     return this.dragId !== null
   }
 
+  /**
+   * 从这一行起拖，搬的是哪几块。落点认的 id 必须取自这里的第一块：
+   * 手可能按在组里的子行上，按那一行去判、去搬，就只搬走子行、把一组拆散。
+   */
+  rootsFor(id: string, source: 'block' | 'text' = 'block'): readonly string[] {
+    const { bsel } = this.ed
+    const text = source === 'text' ? bsel.textCoverageIds() : []
+    if (text.length > 0) return text
+    const picked = bsel.hasBlockSelection() && bsel.inBlockSelection(id) ? bsel.selectedRootIds() : []
+    return picked.length > 0 ? picked : [id]
+  }
+
+  /** 这次落手要搬的整组；从别的编辑器拖来的，整组记在共用的悬停记忆里 */
+  private moving(draggedId: string): readonly string[] {
+    if (this.dragId !== null) return this.dragIds
+    return draggedId === currentDraggedId() ? currentDraggedBlockIds() : [draggedId]
+  }
+
   begin(id: string, source: 'block' | 'text' = 'block', origin?: { x: number; y: number; rowId?: string }): void {
     if (this.dragId !== null) this.end()
     /**
@@ -78,14 +98,14 @@ export class Drag {
      * 实际上只搬走一块）。
      */
     const bsel = this.ed.bsel
-    const textRoots = source === 'text' ? bsel.textCoverageIds() : []
-    const fromText = textRoots.length > 0
+    const roots = this.rootsFor(id, source)
+    const fromText = source === 'text' && bsel.textCoverageIds().length > 0
     const grouped = fromText || (bsel.hasBlockSelection() && bsel.inBlockSelection(id))
-    const roots = fromText ? textRoots : grouped ? bsel.selectedRootIds() : []
     if (!grouped && bsel.hasBlockSelection()) bsel.clearBlockSelection()
     this.dragFromText = fromText
-    this.dragId = id
-    this.dragIds = roots.length > 0 ? roots : [id]
+    this.dragPicked = grouped
+    this.dragId = roots[0]!
+    this.dragIds = roots
     // 整组语义只从这里派给悬停记忆：跨组件落点（助手材料）读同一份，不另算一次选区
     setDragBlockGroup(this.dragIds)
     this.ed.container.classList.add('dragging')
@@ -134,8 +154,9 @@ export class Drag {
   }
 
   private applyDrop(draggedId: string | null, targetId: string | null, zone: DropZone, asRef: boolean): void {
-    const id = draggedId
-    if (!id) return
+    if (!draggedId) return
+    const group = [...this.moving(draggedId)]
+    const id = group[0]!
     /**
      * **引用式拖拽**（悬停时按着 ⌥）：原块不动，在落点插一枚指向它的 `RefRun`。
      *
@@ -144,7 +165,6 @@ export class Drag {
      * 这一支**不从别的露面接**：⌥ 状态只由正文落点每次悬停刷新，别的组件起拖/悬停时不改它。
      */
     if (asRef) {
-      const group = this.dragIds.length > 0 ? [...this.dragIds] : [id]
       const saved = this.dragFromText ? this.ed.sel : null
       this.end()
       const inserted = this.ed.insert.insertRefDrop(group, targetId, zone)
@@ -157,10 +177,8 @@ export class Drag {
     }
     /**
      * **整组拖拽**：多选时 `dragIds` 是那一组最上层根，落手走编辑器的批量落点。
-     * 组里的块全在本 doc 里（选区只收可见行），所以不走跨容器那一支。
      */
-    if (this.dragFromText || this.dragIds.length > 1) {
-      const group = [...this.dragIds]
+    if (this.dragPicked || group.length > 1) {
       this.end()
       this.ed.struct.moveBlocksTo(group, targetId, zone)
       return
@@ -242,6 +260,7 @@ export class Drag {
     this.dragId = null
     this.dragIds = []
     this.dragFromText = false
+    this.dragPicked = false
     this.ghost.remove()
     window.removeEventListener('dragover', this.trackOver, true)
     window.removeEventListener('drop', this.hideOnDrop, true)

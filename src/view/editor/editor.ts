@@ -98,6 +98,8 @@ import type { KernelUndo } from '../../core/kernel/protocol.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
+import { currentDraggedBlockIds, currentDraggedId } from '../dnd.ts'
+import { plateRows } from './row-plate.ts'
 import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
 import { RowProjection, type RowFilter } from './row-projection.ts'
@@ -2489,9 +2491,10 @@ export class BlockEditor {
       if (started) return
       started = true
       if (!el.isConnected) return
-      el.dataset.land = '1'
+      const rows = plateRows(this, el.dataset.blockId ?? '')
+      for (const x of rows) x.dataset.land = '1'
       window.setTimeout(() => {
-        if (el.isConnected) delete el.dataset.land
+        for (const x of rows) delete x.dataset.land
       }, 1800)
     }
     if (typeof IntersectionObserver === 'undefined') {
@@ -5895,7 +5898,8 @@ export class BlockEditor {
         return this.store.find(id) !== undefined
       },
       acceptTrashDrag: (id) => this.struct.isTrashBlock(id),
-      dropRefused: (draggedId, targetId, zone) => dropRefused(this.doc, draggedId, targetId, zone),
+      dropRefused: (draggedId, targetId, zone) =>
+        (draggedId === currentDraggedId() ? currentDraggedBlockIds() : [draggedId]).some((id) => dropRefused(this.doc, id, targetId, zone)),
       acceptsChildren: (id) => {
         if (id === '') return false
         // 结构闸：这一台不做结构写 ⇒ 任何目标都没有「里面」这一区（悬停期就折算成后面）
@@ -5904,6 +5908,7 @@ export class BlockEditor {
         const b = this.store.find(id) ?? locate(this.doc, id)?.block
         return b ? typeDeclOf(b).children !== 'none' : false
       },
+      dragRoots: (id, source) => this.drag.rootsFor(id, source),
       beginDrag: (id, source, origin) => this.drag.begin(id, source, origin),
       dragHit: (x, y) => this.drag.hit(x, y),
       showDropTarget: (el, zone) => this.drag.showDropTarget(el, zone),
