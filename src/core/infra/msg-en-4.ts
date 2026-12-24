@@ -93,7 +93,7 @@ export const EN4 = {
   'cmd.editor.insert-media': 'Insert media…',
   'cmd.link.to-media': 'Turn into media block',
   'menu.label.mediaBlock': 'Media',
-  'ui.media.inputPlaceholder': 'Paste a link, local path, or file (images / audio & video / books / any file)…',
+  'ui.media.inputPlaceholder': 'Paste an online video URL, local path, or file (images / audio & video / books / other files)…',
   'ui.media.inputBad': 'Not recognized. Supported: Bilibili/YouTube links, local paths, and images, audio, video, books, or other files',
   'ui.media.pickFileTip': 'Choose file (copy into library)',
   'ui.media.pickReferenceTip': 'Reference local file (not synced)',
