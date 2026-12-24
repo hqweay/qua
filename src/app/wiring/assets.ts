@@ -340,11 +340,15 @@ export function setupAssets(deps: AssetsDeps) {
    * 校验与上限由 `putAssetBlob` 一处回答；accept 只是对话框的默认过滤：「插入图片」
    * 是图片语义就收窄到图与书，属性值是任意文件就放开（用户仍可切所有文件）。
    */
-  function openAssetFileInput(onFiles: (files: File[]) => void, anyFile = false, multiple = false): void {
+  function openAssetFileInput(onFiles: (files: File[]) => void, anyFile = false, multiple = false, imagesOnly = false): void {
     const input = document.createElement('input')
     input.type = 'file'
     input.multiple = multiple
-    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST, '.md', '.markdown'].join(',')
+    input.accept = imagesOnly
+      ? [...IMAGE_MIME_ALLOWLIST].join(',')
+      : anyFile
+        ? ''
+        : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST, '.md', '.markdown'].join(',')
     input.addEventListener('change', () => {
       const files = [...(input.files ?? [])]
       input.remove()
@@ -368,7 +372,7 @@ export function setupAssets(deps: AssetsDeps) {
   /** **属性值的选文件入口**：只入库，不碰正文光标；拿到 hash 列表交回调写 `props[propId]` */
   function pickAssetValue(
     onPick: (hashes: string[]) => void,
-    opts?: { multiple?: boolean },
+    opts?: { multiple?: boolean; imagesOnly?: boolean },
   ): void {
     openAssetFileInput(
       (files) => {
@@ -378,6 +382,7 @@ export function setupAssets(deps: AssetsDeps) {
       },
       true,
       opts?.multiple === true,
+      opts?.imagesOnly === true,
     )
   }
 

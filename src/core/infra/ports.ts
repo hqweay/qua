@@ -576,7 +576,7 @@ export interface App {
    * 一次选中的全部文件按同一批入库、一次回调（写值仍是一笔）。
    * 命令 handler 不碰文件对话框，所以入口仍在装配层；组件只接一个「选好了」的 hash 列表。
    */
-  pickAssetValue(onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }): void
+  pickAssetValue(onPick: (hashes: string[]) => void, opts?: { multiple?: boolean; imagesOnly?: boolean }): void
   /**
    * **属性值粘贴图片**：把一次粘贴里的图片全部入库，把内容 hash 列表交给回调。
    *

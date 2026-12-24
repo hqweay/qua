@@ -95,6 +95,18 @@ export const MATH_TEXT_PROP = '_math' as const
  */
 export const REMOTE_PROP = '_remote' as const
 
+/**
+ * **媒体块的封面图**（`_poster`）：一条图片资产引用，只在媒体卡上覆盖解析/站点封面。
+ * 与根行横幅的 `_cover` 分家：那条是「按某格图片属性取封面 + 高度/位置」的配置，
+ * 这条是媒体本身的一张海报；同一条录音在别的块被引用时不影响它的封面。
+ */
+export const POSTER_PROP = '_poster' as const
+
+export function posterOf(b: Block): string {
+  const v = prop<string>(b, POSTER_PROP)
+  return typeof v === 'string' ? v.trim() : ''
+}
+
 export function isRemoteMediaUrlValue(v: unknown): boolean {
   return typeof v === 'string' && remoteMediaOf(v) !== null
 }
@@ -653,6 +665,8 @@ export type SystemPropId =
   | typeof DISPLAY_PROP
   // 单主体屏根行封面配置（见 core/views/cover.ts）：来源属性 + 高度 + 垂直位置
   | '_cover'
+  // 媒体块的封面图（见 core/views/poster.ts）：直接图片引用
+  | typeof POSTER_PROP
   | '_query'
   // 视图配置（见 `core/view.ts`）：一个块怎么看，与它是什么是两件事
   | typeof VIEWS_PROP

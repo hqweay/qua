@@ -90,6 +90,9 @@ export interface ConfigSectionsCtx {
   setRefDisplayFollow: (mode: 'follow' | 'on' | 'off') => void
   /** 最近自定义色（设备态）——色行的快捷段（记账归 `setFace` 一侧） */
   recentColors?: () => readonly string[]
+  /** 媒体块手动封面：选择图片入库并写 `_poster` / 清除；缺省 ⇒ 不画媒体封面行 */
+  pickPoster?: () => void
+  clearPoster?: () => void
   /** 浮层装配（脸选择器内嵌用——弹窗已经占着 popover 位） */
   layers?: Layers
 }

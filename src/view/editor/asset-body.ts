@@ -25,6 +25,8 @@ import {
   assetWidthOf,
   plainText,
   assetSourceOf,
+  posterOf,
+  isPosterValue,
   remoteUrlOf,
   type AssetSource,
   type Block,
@@ -44,7 +46,7 @@ import {
   type AssetView,
   type BookKind,
 } from '../../core/infra/assets.ts'
-import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
+import { assetRefView, formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
 import { ensureSourceProbe, sourceProbeAvailable } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
 import { createMediaCard } from '../media-card.ts'
@@ -522,7 +524,7 @@ function localMediaCard(
   const label = fileName ? `${actionText} · ${fileName}` : actionText
   const card = createMediaCard({
     blockId: block.id,
-    cover: media === 'audio' ? null : coverSrcOf(source, view, externalOnly),
+    cover: posterSrcOf(block) ?? coverSrcOf(source, view, externalOnly),
     icon: media === 'audio' ? 'audio-lines' : 'film',
     badge: media === 'audio' ? 'AUDIO' : 'VIDEO',
     detail: view.size !== undefined ? formatBytesOf(view.size) : undefined,
@@ -632,6 +634,16 @@ function hostOf(url: string): string {
   }
 }
 
+/** 媒体块的手动封面（`_poster`）：合法图片引用才画，坏了/缺了回落到解析与站点封面。 */
+function posterSrcOf(block: Block): string | null {
+  const ref = posterOf(block)
+  if (ref === '' || !isPosterValue(ref)) return null
+  const view = assetRefView(ref)
+  if (!assetViewUsable(view)) return null
+  if (view.mime !== undefined && !isImageMime(view.mime)) return null
+  return view.url
+}
+
 /** **远程媒体卡**：站点视频用 webview，直接音频与本地音频共用 HTML audio 引擎。 */
 function remoteMediaCard(
   block: Block,
@@ -639,10 +651,12 @@ function remoteMediaCard(
   info: RemoteMediaInfo,
   hooks: AssetBodyHooks,
 ): HTMLElement {
+  const manual = posterSrcOf(block)
   if (info.media === 'audio') {
     const activate = hooks.onOpenMedia ? () => hooks.onOpenMedia!(block.id) : undefined
     return createMediaCard({
       blockId: block.id,
+      cover: manual,
       icon: 'audio-lines',
       badge: 'AUDIO',
       detail: hostOf(url) || undefined,
@@ -663,7 +677,7 @@ function remoteMediaCard(
       : undefined
   return createMediaCard({
     blockId: block.id,
-    cover: hooks.remoteCover?.(block.id, url) || null,
+    cover: manual ?? (hooks.remoteCover?.(block.id, url) || null),
     noReferrer: true,
     badge: t(info.site === 'bilibili' ? 'ui.video.bilibili' : 'ui.video.youtube'),
     play: true,

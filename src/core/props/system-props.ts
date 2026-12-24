@@ -35,6 +35,7 @@ import {
   MATH_TEXT_PROP,
   isMathTextValue,
   REMOTE_PROP,
+  POSTER_PROP,
   isRemoteMediaUrlValue,
   COLOR_PROP,
   CONFLICTS_PROP,
@@ -111,6 +112,7 @@ import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { MOUNTS_PROP, isMountsValue } from '../views/mount.ts'
 import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
+import { isPosterValue } from '../views/poster.ts'
 import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
 
 /**
@@ -137,6 +139,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
   [REMOTE_PROP]: isRemoteMediaUrlValue,
+  [POSTER_PROP]: isPosterValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
   // 外部来源：根 id ＋ 相对路径 ＋ 引用时版本快照；字节在库外，不随库走

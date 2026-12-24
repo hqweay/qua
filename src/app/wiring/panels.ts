@@ -91,6 +91,7 @@ import {
   type ViewSurface,
   systemFieldChoices,
   openActionOf,
+  applyPosterPatch,
 } from '../../core/index.ts'
 import type { PropCreateMode, PropTarget, ViewOptionsMount } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -112,6 +113,8 @@ import { PropertiesPanel, makeCellEditor, type AssetSourceRequest, type Properti
 import { openCalcFlow as openCalcFlowShared } from '../../ui/block-ui/calc-flow.ts'
 import type { ValueExpr } from '../../core/index.ts'
 import { activateAssetRef } from '../../ui/block-ui/asset-value.ts'
+import { assetMetaOf, assetRefView, onAssetsChange } from '../../view/asset-views.ts'
+import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
 import { isAssetGalleryDragging } from '../../ui/block-ui/asset-drag.ts'
 import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block-config.ts'
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
@@ -794,6 +797,42 @@ export function setupPanels(deps: PanelsDeps) {
       setRefDisplayInherit: (on) => run('core.props/set-ref-display-inherit', { blockId, on }),
       setRefDisplayFollow: (mode) => run('core.props/set-ref-display-follow', { blockId, mode }),
       recentColors: () => deps.prefs().recentColors,
+      pickPoster: () => {
+        app.pickAssetValue(
+          (hashes) => {
+            const ref = hashes[0]
+            if (!ref) return
+            const meta = assetMetaOf(ref)
+            if (!meta || !isImageMime(meta.mime)) {
+              app.toast(t('ui.poster.notImage'), 'warn')
+              return
+            }
+            const cur = b()
+            if (!cur) return
+            deps.writeBlock(blockId, () => {
+              applyPosterPatch(cur, ref)
+            })
+            repaint()
+            // Web 的资产地址从 IndexedDB 异步就绪：到了再刷一次配置里的缩略图
+            if (!assetViewUsable(assetRefView(ref))) {
+              const off = onAssetsChange((keys) => {
+                if (!keys.includes(ref)) return
+                off()
+                repaint()
+              })
+            }
+          },
+          { imagesOnly: true },
+        )
+      },
+      clearPoster: () => {
+        const cur = b()
+        if (!cur) return
+        deps.writeBlock(blockId, () => {
+          applyPosterPatch(cur, null)
+        })
+        repaint()
+      },
       layers,
     }
   }

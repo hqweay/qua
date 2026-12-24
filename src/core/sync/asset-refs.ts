@@ -27,7 +27,7 @@
  * `asset` 的值可以是 `http(s)://…`（外态链接）。那不需要同步字节——远端也没有。
  * 判据用 `assetRefKindOf`，与显示面同一条：内链才是「要搬的字节」。
  */
-import { ASSET_PROP, type Block } from '../model/model.ts'
+import { ASSET_PROP, POSTER_PROP, type Block } from '../model/model.ts'
 import { assetRefKindOf, assetRefsOf } from '../props/props.ts'
 import { walkForest } from '../model/walk.ts'
 
@@ -59,8 +59,9 @@ export function assetRefsOfForest(forest: readonly Block[], opts: AssetRefOption
   walkForest(
     forest,
     (b) => {
-      // ① 图片块的身体
+      // ① 图片块的身体与媒体块的手动封面
       add(b.props?.[ASSET_PROP])
+      add(b.props?.[POSTER_PROP])
       // ② 正文里的行内原子
       walkRuns(b.content)
       // ③ asset 类属性（单值与多值同一条读法）

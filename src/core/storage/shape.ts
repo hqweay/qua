@@ -11,6 +11,7 @@
  */
 import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, REMOTE_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isRemoteMediaUrlValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
+import { POSTER_PROP, isPosterValue } from '../views/poster.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
 import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
 import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
@@ -339,6 +340,8 @@ function isBlock(x: unknown): x is Block {
   if (dye !== undefined && !isDyeConfig(dye)) return false
   const cover = b.props[COVER_PROP]
   if (cover !== undefined && !isCoverConfig(cover)) return false
+  const poster = b.props[POSTER_PROP]
+  if (poster !== undefined && !isPosterValue(poster)) return false
   const kind = b.props['_kind']
   if (kind !== undefined && !isPropKind(kind)) return false
   const format = b.props[FORMAT_PROP]
