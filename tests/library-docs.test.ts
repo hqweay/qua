@@ -29,6 +29,8 @@ import {
   type Block,
   type DocTreeEntry,
 } from '../src/core/index.ts'
+import { blockMenuCtxOf } from '../src/core/identity/block-ctx.ts'
+import { BINDINGS } from '../src/core/infra/bindings.ts'
 import { migrateWorkspace } from '../src/core/migrations/workspace.ts'
 import { rowsToWorkspace, workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
 import { WORKSPACE_VERSION, parseWorkspaceValue } from '../src/core/storage/shape.ts'
@@ -112,5 +114,22 @@ test('桌面库：存进去再读出来，启动时的身份清单里有文档�
   } finally {
     opened.session.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('父文件夹没了、文档还在 ⇒ 提到最近一层活着的文件夹；记录不改，文件夹恢复后各回原位', () => {
+  const { entries, get, folder, doc } = sample()
+  const without = (id: string) => (id === folder.id ? undefined : get(id))
+  assert.deepEqual(buildLibraryTree(entries, without).roots.map((n) => n.ref), [doc.id])
+  assert.deepEqual(buildLibraryTree(entries, get).byRef.get(folder.id)?.[0]?.kids.map((n) => n.ref), [doc.id])
+})
+
+test('块菜单：资料库的文档认得出自己，「标记为页／标签」据此不出现', () => {
+  const { doc, folder } = sample()
+  const inLibrary = (b: Block) => blockMenuCtxOf(b, [], { isDocRoot: true, isForestRoot: true }).blockInLibraryTree
+  assert.deepEqual([inLibrary(doc), inLibrary(folder), inLibrary(mkPageBlock('页'))], [true, true, false])
+  for (const command of ['core.block/as-page', 'core.block/as-tag']) {
+    const row = BINDINGS.find((b) => 'command' in b && b.command === command && b.kind === 'menu')
+    assert.match(String(row?.when), /!blockInLibraryTree/)
   }
 })

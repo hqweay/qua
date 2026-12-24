@@ -77,6 +77,7 @@ import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { editInlineAlias } from './ui/block-ui/config-sections.ts'
+import { isLibraryFolder } from './core/library/library.ts'
 import { focusMirrorHeadIn, focusMirrorSourceIn, focusMirrorTailIn, toggleMirrorFoldIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
@@ -5258,7 +5259,8 @@ createBlockPeek({
   }),
   pathOf: (id) => kb.pathOf(id),
   labelOf: (b) => blockLabel(b, (mid) => kb.get(mid)),
-  blockOf: (id) => kb.get(id),
+  // 文件夹没有正文可预览：浮层里是编辑器，在那儿打字会改掉它的名字
+  blockOf: (id) => (isLibraryFolder(kb.get(id)) ? undefined : kb.get(id)),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   docReady: (id) => !kb.needsDoc(id),
   ready: refReady.owner(),
@@ -5808,7 +5810,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                   args: { tabId: id },
                 },
               ]),
-          ...(tab.blockId
+          ...(tab.blockId && tab.face !== 'folder'
             ? [
                 {
                   id: 'tab/dock',
@@ -7025,6 +7027,7 @@ const app: App = {
   ...deleteCommands(pageDeps, {
     openTodayFeed: () => app.journalToday(),
     openParent: (id) => app.zoomTo(id, false, 'saved'),
+    removeLibraryItems: (ids) => library.removeOwned(ids),
   }),
   ...zoomCommands(pageDeps),
   ...moveCommands(pageDeps),

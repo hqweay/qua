@@ -395,12 +395,12 @@ export const BINDINGS: Binding[] = [
    */
   { submenu: 'blockProps/', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 50, layer: 'core', label: t('menu.group.tagsProps'), icon: 'lucide:tag', actsOn: 'block' },
   { submenu: 'blockMore/', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-more', order: 20, layer: 'core', label: t('menu.group.more'), icon: 'lucide:ellipsis', actsOn: 'block' },
-  { command: 'core.block/as-page', kind: 'menu', when: 'blockMenuTarget && !blockHasPageRole', group: 'blockProps/2', order: 10, layer: 'core', actsOn: 'block', icon: 'lucide:file' },
+  { command: 'core.block/as-page', kind: 'menu', when: 'blockMenuTarget && !blockHasPageRole && !blockInLibraryTree', group: 'blockProps/2', order: 10, layer: 'core', actsOn: 'block', icon: 'lucide:file' },
   { command: 'core.block/unpage', kind: 'menu', when: 'blockMenuTarget && blockHasPageRole', group: 'blockProps/2', order: 11, layer: 'core', actsOn: 'block', icon: 'lucide:file' },
   { command: 'core.block/extract-to-page', kind: 'menu', when: 'blockMenuTarget && blockCanExtractPage', group: 'blockProps/2', order: 12, layer: 'core', actsOn: 'block', icon: 'lucide:square-arrow-out-up-right' },
   { command: 'core.block/merge-into', kind: 'menu', when: 'blockMenuTarget && blockHasPageRole', group: 'blockProps/2', order: 13, layer: 'core', actsOn: 'block', icon: 'lucide:git-merge' },
   { command: 'core.block/merge-into', kind: 'menu', when: 'blockMenuTarget && blockHasTagRole && !blockHasPageRole', group: 'blockProps/2', order: 13, layer: 'core', actsOn: 'block', icon: 'lucide:git-merge' },
-  { command: 'core.block/as-tag', kind: 'menu', when: 'blockMenuTarget && !blockHasTagRole', group: 'blockProps/2', order: 20, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
+  { command: 'core.block/as-tag', kind: 'menu', when: 'blockMenuTarget && !blockHasTagRole && !blockInLibraryTree', group: 'blockProps/2', order: 20, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
   { command: 'core.block/untag', kind: 'menu', when: 'blockMenuTarget && blockHasTagRole', group: 'blockProps/2', order: 21, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
   // 块配置（名字／露面／显示模式／脸）：一个块只有一个配置面，任何聚焦块都能打开
   { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'blockProps/1', order: 20, layer: 'core', icon: 'lucide:settings-2' },

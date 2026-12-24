@@ -1960,6 +1960,7 @@ export const EN4 = {
   'ui.lib.deleted': 'Moved “{name}” to Trash',
   'ui.lib.deletedMany': 'Moved “{name}” and {n} documents to Trash',
   'ui.lib.cycle': 'A folder can’t go inside itself',
+  'ui.lib.rootUndeletable': 'My Library can’t be deleted; delete the documents or folders inside it instead',
   'ui.lib.gone': 'This folder no longer exists',
   'ui.lib.newDocIn': 'New document here',
   'ui.lib.searchTag': 'Library',

@@ -9,6 +9,7 @@ import {
   buildLibraryTree,
   docTreePath,
   docTreeRefusal,
+  isDeleted,
   isLibraryFolder,
   isLibraryItem,
   libraryEntriesOf,
@@ -89,7 +90,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
   let writes = 0
   /** 卡片上念过正文的那几篇：里面改了字，摘要要跟着变 */
   const read = new Set<string>()
-  const tree = (): DocTree => (cached ??= buildLibraryTree(libraryEntriesOf(find), find))
+  const tree = (): DocTree => (cached ??= buildLibraryTree(libraryEntriesOf((id) => kb.getIncludingDeleted(id)), find))
   const repaint = (): void => {
     window.clearTimeout(timer)
     timer = 0
@@ -146,7 +147,17 @@ export function setupLibrary(d: LibraryWiringDeps) {
 
   /* ------------------------------------------------------------ 写入 */
 
+  /** 「我的资料库」这一层必须活着；不进撤销栈，免得撤销把它又删掉 */
+  const ensureRoot = (): void => {
+    const root = kb.getIncludingDeleted(LIBRARY_ROOT_ID)
+    if (root && !isDeleted(root)) return
+    d.runQuiet((tx) => (root ? tx.restore(LIBRARY_ROOT_ID) : tx.insert(mkLibraryRoot(Date.now()), null, kb.roots().length)))
+    d.pin(LIBRARY_ROOT_ID)
+    cached = null
+  }
+
   const write = (mutate: (e: DocTreeEntry[]) => DocTreeEntry[], also?: (tx: Tx) => void): void => {
+    ensureRoot()
     d.run((tx) => {
       also?.(tx)
       writeDocTreeInTx(kb, tx, mutate, LIBRARY_ROOT_ID)
@@ -181,7 +192,9 @@ export function setupLibrary(d: LibraryWiringDeps) {
   const move = (n: DocTreeNode, spot: DocTreeSpot): void => {
     if (docTreeRefusal(tree(), n.ref, spot.parent, n.id)) return d.layers().toast(t('ui.lib.cycle'), 'warn')
     const same = (n.parent?.id ?? '') === spot.parent
-    write((e) => moveDocTreeEntry(e, tree(), n.id, spot))
+    // 邻居可能是从已删文件夹里提上来的：先认它现在这一层，否则夹不到它旁边
+    const beside = (e: DocTreeEntry): DocTreeEntry => (e.id === spot.near?.id ? { ...e, parent: spot.parent } : e)
+    write((e) => moveDocTreeEntry(e.map(beside), tree(), n.id, spot))
     if (same) return
     const into = tree().byId.get(spot.parent)
     if (into) setOpen(into, true)
@@ -193,10 +206,12 @@ export function setupLibrary(d: LibraryWiringDeps) {
   }
 
   /** 删文件夹＝里面的一起进回收站；入口留着，撤销或恢复时原位回来 */
-  const remove = (n: DocTreeNode): void => {
-    const ids = librarySubtreeRefs([n])
-    const docs = ids.filter((id) => id !== n.ref && !isLibraryFolder(find(id))).length
-    const name = label(n.block)
+  const remove = (nodes: readonly DocTreeNode[]): void => {
+    const picked = new Set(nodes.map((n) => n.ref))
+    const ids = librarySubtreeRefs(nodes)
+    if (ids.length === 0) return
+    const docs = ids.filter((id) => !picked.has(id) && !isLibraryFolder(find(id))).length
+    const name = nodes.map((n) => label(n.block)).join(', ')
     d.closeTabsOf(ids)
     d.run((tx) => {
       for (const id of ids) tx.remove(id)
@@ -272,7 +287,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
           case 'move':
             return pickFolder(now)
           case 'delete':
-            return remove(now)
+            return remove([now])
         }
       },
     })
@@ -451,11 +466,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
     )
 
   const openRoot = (): void => {
-    if (!kb.getIncludingDeleted(LIBRARY_ROOT_ID)) {
-      d.runQuiet((tx) => tx.insert(mkLibraryRoot(Date.now()), null, kb.roots().length))
-      d.pin(LIBRARY_ROOT_ID)
-      cached = null
-    }
+    ensureRoot()
     open(LIBRARY_ROOT_ID)
   }
 
@@ -465,6 +476,16 @@ export function setupLibrary(d: LibraryWiringDeps) {
     openRoot,
     repaint,
     label,
+    /**
+     * 通用的「删除这块」删到资料库的东西时走这里：删文件夹要带走里面的，而那层关系只在入口表里。
+     * 返回剩下的、不归资料库管的。
+     */
+    removeOwned: (ids: readonly string[]): string[] => {
+      if (ids.includes(LIBRARY_ROOT_ID)) d.layers().toast(t('ui.lib.rootUndeletable'), 'warn')
+      const nodes = ids.flatMap((id) => nodeOfRef(id) ?? [])
+      if (nodes.length > 0) remove(nodes)
+      return ids.filter((id) => id !== LIBRARY_ROOT_ID && !nodes.some((n) => n.ref === id))
+    },
     /** 这一篇放在哪几层文件夹里（外 → 内）；不是资料库的文档 ⇒ 空 */
     foldersAbove: (id: string): Block[] => {
       const n = nodeOfRef(id)

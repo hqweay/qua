@@ -4,6 +4,7 @@
  * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/library.mjs
  */
 import { join } from 'node:path'
+import { LIBRARY_ROOT_ID } from '../src/core/library/library.ts'
 import { assert, freshPage, key, launch, reopenPage, resolveBase } from '../scripts/harness.mjs'
 
 const SHOTS = process.env.QUA_LIBRARY_SHOTS ?? ''
@@ -228,6 +229,20 @@ await check('删文件夹：里面的一起进回收站；撤销后原样回来'
   assert((await rowNames()).join() === '工作', (await rowNames()).join())
   await page.locator('.toast button', { hasText: '撤销' }).last().click()
   await settle(700)
+  assert((await rowNames()).join() === '读书笔记,每周复盘,工作', (await rowNames()).join())
+})
+
+await check('文件夹在哪儿打开都是文件夹页：按住 Shift 点也不会变成能乱改的编辑器', async () => {
+  await row('工作').click({ modifiers: ['Shift'] })
+  await settle(700)
+  assert((await face().count()) === 1 && (await page.locator('#dock-right .blk').count()) === 0, '侧栏里出现了文件夹的编辑器')
+})
+
+await check('「我的资料库」这一层删不掉', async () => {
+  await side().locator('.doctree-title').click()
+  await settle(500)
+  await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), LIBRARY_ROOT_ID)
+  await settle(500)
   assert((await rowNames()).join() === '读书笔记,每周复盘,工作', (await rowNames()).join())
 })
 

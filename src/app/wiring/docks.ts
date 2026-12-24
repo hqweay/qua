@@ -27,6 +27,7 @@ import {
   dockPanelItems,
   findDock,
   findInForest,
+  isLibraryFolder,
   findByAlias,
   insertBarEntry,
   isBarEntry,
@@ -806,6 +807,8 @@ export function setupDocks(deps: DocksDeps) {
     sourceSnapshot?: FoldSnapshot | null,
   ): void {
     if (!findInForest(deps.getWs().blocks, blockId)) return
+    // 窗口卡里是块编辑器，在那儿编辑文件夹会改掉名字、写出谁也看不见的子块 ⇒ 开成它自己的那一页
+    if (isLibraryFolder(kb.get(blockId))) return deps.openBlock(blockId, 'tab')
     // 来源折叠快照在落地那一刻一次性取（异步补读/预热前）；已有摆放不需要也不覆盖
     const key = dockKey({ kind: 'block', block: blockId })
     const source =

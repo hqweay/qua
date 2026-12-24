@@ -37,9 +37,28 @@ export function mkLibraryRoot(now: number): Block {
 }
 
 export function buildLibraryTree(entries: readonly DocTreeEntry[], get: (id: string) => Block | undefined): DocTree {
-  return buildDocTree(entries, { get, targets: () => [], isTarget: isLibraryItem })
+  return buildDocTree(liftOrphans(entries, get), { get, targets: () => [], isTarget: isLibraryItem })
 }
 
+/**
+ * 上级文件夹没了（单独恢复了里面一篇、另一台设备删了它）⇒ 还活着的提到最近一层活着的文件夹，
+ * 否则文档还在、却哪一页都找不到。只改读法不改记录：文件夹恢复后各回原位。
+ */
+function liftOrphans(entries: readonly DocTreeEntry[], get: (id: string) => Block | undefined): DocTreeEntry[] {
+  const byId = new Map(entries.map((e) => [e.id, e]))
+  const alive = new Set(entries.filter((e) => isLibraryItem(get(e.ref))).map((e) => e.id))
+  return entries.flatMap((e) => {
+    if (!alive.has(e.id)) return []
+    let parent = e.parent
+    for (const seen = new Set<string>(); byId.has(parent) && !alive.has(parent) && !seen.has(parent); ) {
+      seen.add(parent)
+      parent = byId.get(parent)!.parent
+    }
+    return [parent === e.parent ? e : { ...e, parent }]
+  })
+}
+
+/** `get` 要含软删：入口表的宿主就算进了回收站（另一端的旧版本删的），文档也得找得到 */
 export const libraryEntriesOf = (get: (id: string) => Block | undefined): DocTreeEntry[] => docTreeEntriesOf(get(LIBRARY_ROOT_ID))
 
 /** 一个文件夹里直接放着什么；`LIBRARY_ROOT_ID` ＝ 第一层；不在树上 ⇒ null */

@@ -79,6 +79,7 @@ import {
   type CoverPatch,
   type Sel,
 } from '../../core/index.ts'
+import { isLibraryItem } from '../../core/library/library.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { KernelUndo } from '../../core/kernel/protocol.ts'
@@ -259,7 +260,8 @@ function addBlockRole(target: BlockTarget, role: 'page' | 'tag'): boolean {
   let needNameId: string | null = null
   let conflict: { name: string; where: string } | null = null
   commitBlockEdits(ids, (tx, b) => {
-    if (hasList(b, role)) return false
+    // 资料库的东西不进大纲的页／标签清单
+    if (hasList(b, role) || isLibraryItem(b)) return false
     let name = primaryAliasOf(b).trim()
     if (name === '') {
       const text = plainText(b.content).trim()

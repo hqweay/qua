@@ -24,6 +24,7 @@ import {
   summaryText,
   type Block,
 } from '../../core/index.ts'
+import { isLibraryDoc, isLibraryFolder } from '../../core/library/library.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { identityFacetOf } from '../../core/search/identity-name.ts'
@@ -48,14 +49,15 @@ export interface SelectionRefRowsDeps {
 export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) => Row[] {
   const { kb, selfId } = deps
   const find = (id: string) => kb.get(id)
-  const all = flatten({ roots: [...kb.roots()] }).filter((b) => b.id !== selfId)
+  const all = flatten({ roots: [...kb.roots()] }).filter((b) => b.id !== selfId && !isLibraryFolder(b))
   const nameOf = (b: Block): string => displayNameOf(b).trim() || blockLabel(b, find) || snippet(summaryText(b.content, find))
   const trailOf = (b: Block): string => {
-    const trail = kb
-      .pathOf(b.id)
+    const path = kb.pathOf(b.id)
+    const trail = path
       .slice(0, -1)
       .map((x) => blockLabel(x, find))
       .filter((x) => x !== '')
+    if (isLibraryDoc(path[0])) trail.unshift(t('ui.lib.searchTag'))
     return trail.length > 0 ? trail.join(' › ') : nameOf(b)
   }
 

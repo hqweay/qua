@@ -4767,6 +4767,7 @@ export const MSG = {
   'ui.lib.deleted': '「{name}」已移到回收站',
   'ui.lib.deletedMany': '「{name}」和里面的 {n} 篇已移到回收站',
   'ui.lib.cycle': '不能放进它自己里面',
+  'ui.lib.rootUndeletable': '「我的资料库」删不了，可以删里面的文档和文件夹',
   'ui.lib.gone': '这个文件夹已经不在了',
   'ui.lib.newDocIn': '在这里新建文档',
   'ui.lib.searchTag': '资料库',
