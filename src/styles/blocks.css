@@ -7573,10 +7573,10 @@ button.blk-auto-chip {
 :is(#editor, .dock-window-editor)[data-presentation='document'] {
   /* 可读宽度是**文字**宽度：两侧至少留出块标列，标记挂在文字列左侧 */
   padding-inline: max(
-    calc(var(--doc-handle-w) + var(--ui-gap-5)),
+    calc(var(--doc-handle-w) + var(--ui-caret-size) + var(--ui-gap-5)),
     calc((100% - var(--ui-doc-measure)) / 2)
   );
-  /* 抓手胶囊：类型记号 ＋ 六点 */
+  /* 抓手胶囊：类型图标 ＋ 六点 */
   --doc-handle-w: 42px;
   /* 文档列表的标记列宽：与层级缩进同一格，嵌套正文段落才能与父列表文字对齐 */
   --doc-list-marker-col: var(--ui-indent);
@@ -7684,6 +7684,7 @@ button.blk-auto-chip {
  */
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='p'] .marker-mark,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-style='h'] .marker-mark,
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-quote-head='1'] .marker::before,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker::before,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-asset='1'] .marker::before,
 :is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
@@ -7696,8 +7697,8 @@ button.blk-auto-chip {
  * **抓手胶囊**：悬停整行就在文字列左边浮出（光标所在行不常驻，写字时左边是干净的）。
  * 它是 `.marker` 的子件，拖动与点击沿用块标那一套；列表的圆点是正文，留在原处不让位。
  */
-:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-glyph] {
-  right: calc(100% - var(--ui-marker-box) + var(--ui-gap-1));
+:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-doc] {
+  right: calc(100% - var(--ui-marker-box) + var(--ui-gap-1) + var(--doc-handle-shift, 0px));
   width: var(--doc-handle-w);
   height: 26px;
   border-radius: var(--ui-radius-md);
@@ -7705,33 +7706,22 @@ button.blk-auto-chip {
   box-shadow: 0 0 0 1px var(--ui-border), var(--ui-shadow-low);
   color: var(--ui-text-tertiary);
 }
-:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-glyph]::before {
-  content: attr(data-glyph);
-  flex: 1 1 0;
-  font-size: var(--ui-fs-2xs);
-  font-weight: 500;
-  line-height: 1;
-  text-align: center;
-  color: var(--ui-text-secondary);
-}
-:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-glyph=''] {
-  width: 22px;
-}
-:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-glyph='']::before {
-  content: none;
-}
-:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-glyph] > * {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .marker .grip[data-doc] > * {
   flex: 0 0 auto;
   margin-inline: var(--ui-gap-1);
 }
-/* 有下级的行：折叠三角贴着文字，胶囊再往左让一格 */
-:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-has-children='1'] > .left > .marker .grip[data-glyph] {
-  right: calc(100% - var(--ui-marker-box) + var(--ui-caret-out) + var(--ui-gap-2));
+/* 列表的圆点与编号占着正文列：抓手退回段落那一列，同一层的抓手上下对齐、也不压编号 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
+  --doc-handle-shift: calc(var(--ui-content-offset) + var(--ui-gutter-shift));
 }
-:is(#editor, .dock-window-editor)[data-presentation='document']:not(.dragging) .blk:hover > .left > .marker .grip[data-glyph] {
+/* 折叠三角让到抓手外侧：有没有下级，抓手都停在同一列 */
+:is(#editor, .dock-window-editor)[data-presentation='document'] .blk:not([data-doc-root='1']) > .left > .fold {
+  left: calc(var(--ui-marker-slot) - var(--doc-handle-w) - var(--ui-caret-size) - var(--ui-gap-2) - var(--doc-handle-shift, 0px));
+}
+:is(#editor, .dock-window-editor)[data-presentation='document']:not(.dragging) .blk:hover > .left > .marker .grip[data-doc] {
   opacity: 1;
 }
-:is(#editor, .dock-window-editor)[data-presentation='document'] .marker:hover .grip[data-glyph] {
+:is(#editor, .dock-window-editor)[data-presentation='document'] .marker:hover .grip[data-doc] {
   background: var(--ui-bg-hover);
 }
 /* 胶囊自己就是底盘；圆点与编号是正文，悬停时不让位 */

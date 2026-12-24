@@ -125,6 +125,39 @@ await check('文档每一行悬停都有抓手：点开菜单，拖着换段落'
   assert(first === '第二段', `第一段现在是「${first}」`)
 })
 
+await check('抓手保持一致：各种类型的行一样大、同一列、写着自己的类型，不压编号', async () => {
+  await headBtn('新建文档').click()
+  await settle(700)
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').first().click()
+  for (const line of ['正文', '# 标题', '- 圆点', '1. 编号', '> 引述']) {
+    await page.keyboard.type(line)
+    await page.keyboard.press('Enter')
+    await settle(120)
+  }
+  const list = page.locator('#editor .blk[data-depth="1"]')
+  const seen = []
+  for (let i = 0; i < (await list.count()); i++) {
+    const r = list.nth(i)
+    const box = await r.boundingBox()
+    await page.mouse.move(box.x + 200, box.y + box.height / 2, { steps: 3 })
+    await settle(200)
+    seen.push(await r.evaluate((e) => {
+      const g = e.querySelector(':scope > .left .grip')
+      const b = g.getBoundingClientRect()
+      const mark = e.dataset.docList === '1' ? e.querySelector(':scope > .left .marker-mark')?.getBoundingClientRect() : undefined
+      const fold = e.querySelector(':scope > .left > .fold')?.getBoundingClientRect()
+      return { x: Math.round(b.left), w: Math.round(b.width), on: getComputedStyle(g).opacity, kind: g.querySelector('.grip-kind')?.innerHTML ?? '', clear: (!mark || mark.left >= b.right) && (!fold || fold.right <= b.left) }
+    }))
+  }
+  const brief = JSON.stringify(seen.map(({ kind, ...x }) => ({ ...x, kind: kind.length })))
+  assert(seen.length === 5 && seen.every((x) => x.x === seen[0].x && x.w === seen[0].w && x.on === '1' && x.clear), brief)
+  assert(new Set(seen.map((x) => x.kind)).size === 5 && seen.every((x) => x.kind !== ''), `五种行该有五个不同的图标：${brief}`)
+  await row('未命名文档').click({ button: 'right' })
+  await page.locator('.layer-item[data-id="delete"]').click()
+  await settle(500)
+  return `${seen.length} 种行都在 x=${seen[0].x}，宽 ${seen[0].w}`
+})
+
 await check('大纲看不见资料库：页面清单、命令面板、目录都没有它', async () => {
   const seen = await page.evaluate(() => ({ pages: window.__qua.pages().map((p) => p.title), lists: window.__qua.allBlocks().filter((b) => b.lists.length > 0 && /读书笔记|工作$|看不见/.test(b.text ?? '')).map((b) => b.lists) }))
   assert(!seen.pages.some((x) => /看不见|读书笔记|^工作$/.test(x)), JSON.stringify(seen.pages))

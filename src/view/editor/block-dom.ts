@@ -44,6 +44,7 @@ import {
   isJournal,
   isEmbedBlock,
   isListStyle,
+  tabIconOf,
   isAutoMirrorBlock,
   isAutoMirrorAliasRoot,
   autoMirrorRef,
@@ -1735,7 +1736,7 @@ export function makeBlockEl(
       ...(opts.mirrorMark === true || opts.autoMirrorAliasRoot === true ? { mirrorMark: true } : {}),
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
-      ...(documentMode && !docRoot ? { docGlyph: isListStyle(rowStyle) ? '•' : (markerText ?? '') } : {}),
+      ...(documentMode && !docRoot ? { docIcon: tabIconOf(b, { find: opts.find, headingLevel }) } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
       ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
     })
