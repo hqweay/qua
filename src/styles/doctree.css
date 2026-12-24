@@ -417,12 +417,6 @@
   background: none;
   box-shadow: none;
 }
-:root[data-pointer-drag] .doctree-row:not([data-lifted='1']):hover {
-  background: none;
-}
-:root[data-pointer-drag] .doctree-acts {
-  visibility: hidden;
-}
 .doctree-slot {
   position: absolute;
   inset-inline: calc(var(--depth, 0) * var(--ui-gap-5)) 0;

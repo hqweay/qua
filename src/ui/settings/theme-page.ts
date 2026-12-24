@@ -99,6 +99,7 @@ export class ThemePage {
   private errors: ThemeIssue[] = []
   private readonly unsub: () => void
   private sig = ''
+  private parked = false
   private fonts: string[] = [...COMMON_FONT_FAMILIES]
   private fontsLoaded = false
   private fontsRequested = false
@@ -133,8 +134,22 @@ export class ThemePage {
     this.deps.api.draft(null)
   }
 
+  /** 切走时草稿留着，但界面恢复成真正在用的主题 */
+  park(): void {
+    this.parked = true
+    this.deps.api.draft(null)
+  }
+
+  resume(): void {
+    if (!this.parked) return
+    this.parked = false
+    if (this.draft) this.pushDraft()
+    else this.render()
+  }
+
   /** 编辑中不重画：会把正在拖的取色器和正在打的字冲掉 */
   private onChange(): void {
+    if (this.parked) return
     if (this.draft) this.pushDraft()
     else if (JSON.stringify(this.deps.api.snapshot()) !== this.sig) this.render()
   }

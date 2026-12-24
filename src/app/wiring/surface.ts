@@ -3,13 +3,13 @@
  *
  * 分工：**哪一个 tab 在前**归 tab 状态层（`wiring/pages`），它经由 `show`/`hide`
  * 说话；这里只管「把当前这张面的身体画出来」，不认识 tab、不认识导航历史
- * （表面是**终点面**：没有「上次看到哪」，关闭即回）。
+ * （表面不进导航历史，关闭即回）。
  *
  * 身体的产地与侧槽**同一份**：派生卡的渲染分支在这里与 `wiring/docks` 各有一个
  * case，但身体构造函数共用（回收站 = `ui/dock-content` 的 `TrashCard`，两处
  * 各持一台持久实例对账）——两处各造一份渲染器就会出现两种回收站。
- * 工具面（搜索）的身体是**有状态的组件**，
- * 只有当前在前的那一份活着；离开就收掉（终点面没有位置恢复），回到词为空的空态。
+ * 工具面（搜索、设置）与日历是**有状态的组件**：切到别的页签只是停放（`park`），
+ * 切回来还在原来那一栏、那个词、那一天；页签关掉才真的拆（`retain`）。
  */
 import { type CenterBodyRef, type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
@@ -79,9 +79,9 @@ export function setupSurface(deps: SurfaceDeps) {
   /** 文件夹页实例：同一个文件夹在前期间活着（悬停弹簧、搜索词不丢），换一个就重建 */
   let folderFace: FolderFace | null = null
   let folderBlock = ''
-  /** 搜索面实例：只有当前在前时活着；离开就收掉（终点面不保留位置与词） */
+  /** 搜索面实例：页签开着就留着，切走时从屏上摘下（词、列表、选中都在） */
   let searchFace: SearchFace | null = null
-  /** 设置面实例：同一条寿命（终点面不保留状态，回来现读偏好） */
+  /** 设置面实例：同一条寿命；回来时偏好现读，停在离开时那一栏 */
   let settingsFace: SettingsFace | null = null
   /** 助手表面挂载的清理器：表面让位时把同一会话视图收回（会话本身不销毁） */
   let assistantCleanup: (() => void) | null = null
@@ -94,7 +94,7 @@ export function setupSurface(deps: SurfaceDeps) {
   /** 回收站面实例：与侧槽卡同一类、各自一份身体（两个宿主不能共用一个 DOM）；
    *  面内重画只 sync 对账——现造身体会让正被点的折叠钮闪烁 */
   let trashFace: TrashCard | null = null
-  /** 中心日历面：同一张面在前期间保住锚日/粒度；离开即收掉 */
+  /** 中心日历面：页签开着就保住锚日/粒度 */
   let calendarFace: CenterCalendarFace | null = null
   /** 空白页签起步面：每次进入现造（无状态），离开即弃 */
   let newTabFace: NewTabFace | null = null
@@ -125,14 +125,13 @@ export function setupSurface(deps: SurfaceDeps) {
     confirm: (o) => deps.confirm(o),
   }
 
-  /** 搜索面：造一台新的（旧的先收掉）；词随打开带一次，不做 live 双写 */
-  function buildSearchFace(): SearchFace {
-    searchFace?.dispose()
-    const face = new SearchFace(deps.searchDeps())
-    searchFace = face
+  /** 搜索面：页签还开着就接着用那一台；词随打开带一次，不做 live 双写 */
+  function openSearchFace(): SearchFace {
+    const fresh = searchFace === null
+    const face = (searchFace ??= new SearchFace(deps.searchDeps()))
     const term = pendingTerm
     pendingTerm = null
-    face.setTerm(term ?? '')
+    if (fresh || term !== null) face.setTerm(term ?? '')
     window.setTimeout(() => {
       // 只在它还是当前那一台时抢焦点（可能已经切走/收掉）
       if (face === searchFace) face.focusInput()
@@ -164,12 +163,8 @@ export function setupSurface(deps: SurfaceDeps) {
     // 每次换面先收回上一张面的挂载：助手只是把同一会话视图挪走，不销毁会话
     assistantCleanup?.()
     assistantCleanup = null
-    // 设置面离开即销毁：否则直接切到助手/其它面时旧实例留在内存里，
-    // 下次 requestSettingsSection 只会改到脱钩的旧实例，重新打开的标签页丢目标页名。
-    if (current?.kind !== 'utility' || current.face !== 'settings') {
-      settingsFace?.dispose()
-      settingsFace = null
-    }
+    if (current?.kind !== 'utility' || current.face !== 'settings') settingsFace?.park()
+    if (current?.kind !== 'utility' || current.face !== 'search') searchFace?.unmount()
     // 离开阅读面：实例收掉（位置住设备进度，不住实例）
     if (current?.kind !== 'reader') {
       readerFace?.dispose()
@@ -186,16 +181,8 @@ export function setupSurface(deps: SurfaceDeps) {
       folderFace = null
       folderBlock = ''
     }
-    if (!(current?.kind === 'derived' && current.card === 'calendar')) {
-      calendarFace?.dispose()
-      calendarFace = null
-    }
     if (current?.kind !== 'newtab') newTabFace = null
     if (!current) {
-      searchFace?.dispose()
-      searchFace = null
-      settingsFace?.dispose()
-      settingsFace = null
       el.hidden = true
       el.replaceChildren()
       // 外框的「这一面要不要整面滚」由面自己说（搜索面是主从布局，左右各自滚）
@@ -260,8 +247,8 @@ export function setupSurface(deps: SurfaceDeps) {
      * 布局属性（`data-face` / `hidden`）必须**先**落定再挂编辑器——`BlockEditor` 构造时会量 DOM。
      */
     if (current.kind === 'utility' && current.face === 'search') {
-      const face = buildSearchFace()
-      el.replaceChildren()
+      const face = openSearchFace()
+      if (face.root.parentElement !== el) el.replaceChildren()
       el.dataset.face = current.face
       el.hidden = false
       chrome.scrollEl.hidden = true
@@ -293,8 +280,7 @@ export function setupSurface(deps: SurfaceDeps) {
       return
     }
     if (current.kind === 'utility' && current.face === 'settings') {
-      settingsFace?.dispose()
-      const face = new SettingsFace(deps.settingsDeps())
+      const face = (settingsFace ??= new SettingsFace(deps.settingsDeps()))
       if (pendingSettingsSection) {
         // 先落页名再挂载：挂载那一帧就画在目标页上，不闪一下「界面」
         face.openSection(pendingSettingsSection, {
@@ -307,7 +293,6 @@ export function setupSurface(deps: SurfaceDeps) {
         pendingKeysQuery = undefined
         pendingKeysActionId = undefined
       }
-      settingsFace = face
       el.replaceChildren()
       el.dataset.face = current.face
       el.hidden = false
@@ -319,10 +304,6 @@ export function setupSurface(deps: SurfaceDeps) {
     if (!body) {
       // 守卫挡住了不认识的面 ⇒ 回到编辑器（不摆一张空面）
       current = null
-      searchFace?.dispose()
-      searchFace = null
-      settingsFace?.dispose()
-      settingsFace = null
       render()
       return
     }
@@ -367,6 +348,22 @@ export function setupSurface(deps: SurfaceDeps) {
     show(ref: CenterFace | null): void {
       current = ref
       render()
+    },
+    /** 页签还开着哪几张面：关掉的那几张在这里真的拆，没提交的输入与订阅一起收掉 */
+    retain(open: readonly SurfaceRef[]): void {
+      const has = (test: (ref: SurfaceRef) => boolean): boolean => open.some(test)
+      if (settingsFace && !has((r) => r.kind === 'utility' && r.face === 'settings')) {
+        settingsFace.dispose()
+        settingsFace = null
+      }
+      if (searchFace && !has((r) => r.kind === 'utility' && r.face === 'search')) {
+        searchFace.dispose()
+        searchFace = null
+      }
+      if (calendarFace && !has((r) => r.kind === 'derived' && r.card === 'calendar')) {
+        calendarFace.dispose()
+        calendarFace = null
+      }
     },
     /** 浮层「展开为面板」把词带过去：在打开命令之前调，进面那一刻消费掉 */
     setPendingTerm(term: string): void {

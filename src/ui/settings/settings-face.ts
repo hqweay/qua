@@ -40,7 +40,11 @@ export interface SettingsSyncPanel {
 }
 
 /** AI 配置面板的最小接口（`AiConfigPanel` 结构上满足；同上） */
-export type SettingsAiPanel = SettingsSyncPanel
+export type SettingsAiPanel = SettingsSyncPanel & {
+  /** 停在哪个子页；重建后用 `goTo` 回到那里 */
+  place?(): string
+  goTo?(place: string): void
+}
 
 /**
  * 面只消费的**两格偏好**（结构最小依赖：不 import 偏好层——组件不认识落盘形状，
@@ -285,7 +289,7 @@ export class SettingsFace {
     confirmOwner: string | null
   } | null = null
   private captureSeq = 0
-  /** 快捷键页检索词：活在这一台面内（面关即弃），切页回来还在 */
+  /** 快捷键页检索词：活在这一台面内（页签关即弃），切页回来还在 */
   private keysQuery = ''
   /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 keysPage 的 paintList） */
   private keysHighlightId: string | null = null
@@ -302,6 +306,9 @@ export class SettingsFace {
   private syncPanel: SettingsSyncPanel | null = null
   /** AI 配置面板：同上，只在「AI」页活着 */
   private aiPanel: SettingsAiPanel | null = null
+  /** AI 页里停在哪一个子页：面板离开就拆，位置留在这里 */
+  private aiPlace: string | null = null
+  private parkedScroll = 0
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
   private apiSeq = 0
@@ -353,7 +360,35 @@ export class SettingsFace {
 
   mount(host: HTMLElement): void {
     host.replaceChildren(this.root)
+    this.themePage?.resume()
     this.render()
+    this.bodyEl.scrollTop = this.parkedScroll
+    this.parkedScroll = 0
+  }
+
+  /**
+   * 切到别的页签：这一台留着，回来还在原来那一栏、那个位置。
+   * 恢复码、正在填的密钥不留在看不见的页里；改了一半的主题留着草稿，但不再染整个界面。
+   */
+  park(): void {
+    if (!this.root.isConnected) return
+    this.parkedScroll = this.bodyEl.scrollTop
+    this.capture = null
+    this.keysFocusPending = false
+    this.themePage?.park()
+    this.dropSecrets()
+    this.clearApiMcpCopyTimer()
+    this.aboutToken += 1
+    this.aboutBusy = false
+    this.root.remove()
+  }
+
+  private dropSecrets(): void {
+    this.syncPanel?.dispose()
+    this.syncPanel = null
+    this.aiPlace = this.aiPanel?.place?.() ?? this.aiPlace
+    this.aiPanel?.dispose()
+    this.aiPanel = null
   }
 
   /**
@@ -378,6 +413,7 @@ export class SettingsFace {
     }
     if (this.root.isConnected) this.render()
     this.bodyEl.scrollTop = 0
+    this.parkedScroll = 0
   }
 
   dispose(): void {
@@ -513,6 +549,7 @@ export class SettingsFace {
       this.syncPanel = null
     }
     if (this.activeTab === 'ai' && next !== 'ai') {
+      this.aiPlace = this.aiPanel?.place?.() ?? this.aiPlace
       this.aiPanel?.dispose()
       this.aiPanel = null
     }
@@ -1934,6 +1971,7 @@ export class SettingsFace {
     }
     if (!this.aiPanel) {
       this.aiPanel = this.deps.createAiPanel()
+      if (this.aiPlace !== null) this.aiPanel.goTo?.(this.aiPlace)
       this.aiPanel.render()
       // 密钥「有没有」是异步问主进程的：先画一帧，问到再重画
       void this.aiPanel.refresh()

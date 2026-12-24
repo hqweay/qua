@@ -107,6 +107,9 @@ import { tagHasFields, tagChipColor, tagChipIcon, makeTaggedChip, wireTagChipDra
 /** 未量过的段尾挂载区按折叠摘要一行占位（24 顶距 + 6×2 内距 + 小字行；量到后换实测） */
 const SECTION_MOUNT_ESTIMATE_H = 56
 
+/** 留用的窗口最多比该有的长出多少倍 */
+const WINDOW_SLACK = 1.3
+
 /** 全量重排前抓的「视口正看着哪一行、它距视口顶多少」；找回位置不靠裸像素 */
 interface ViewportAnchor {
   blockId: string
@@ -1445,12 +1448,12 @@ export class RenderOps {
      */
     if (this.ed.deferWhileComposing()) return
     this.probe.renderAllCalls++
-    this.markRenderSettling()
     /**
      * 常态布局先走 keyed 行对账：结构写入（增删行/段壳/组头）默认不碰未变行的 DOM。
-     * 只有虚拟化窗口、重复行 id、筛选空态这些尚未接原语的形状才落回旧全量挂载。
+     * 只有重复行 id、筛选空态、窗口盖不住视口这些形状才落回旧全量挂载。
      */
-    if (this.reconcileRows()) return
+    if (this.reconcileRows(false, opts.resetViewport !== true)) return
+    this.markRenderSettling()
     // 虚拟化单列：清空/重建全交给 applyWindow（它自己抓/还视口锚，这里不能先清 DOM）
     if (this.ed.virtualize && this.ed.layout === 'column') {
       this.rowMeta.clear()
@@ -2133,7 +2136,6 @@ export class RenderOps {
     }
     // 单行重画也是「一批」：gutter 与块下行共用一份扫库结果
     const derive = this.deriveOf()
-    this.markRenderSettling()
     this.ed.embeds.disposeRow(id)
     const nextEl = this.makeBlockEl(
       row,
@@ -2154,6 +2156,7 @@ export class RenderOps {
       el.replaceWith(nextEl)
       this.ed.setRowEl(id, nextEl)
     }
+    this.markRenderSettling([keepGutter ? el : nextEl])
     // 行内控件的键盘焦点交给新行里的同一控件（封面方向键每按一次会重画整行）
     if (rowFocusKey !== '') {
       this.ed
@@ -2181,35 +2184,60 @@ export class RenderOps {
    * 返回 `false` 表示这一种渲染模型（虚拟化窗口／重复行 id 的投影）还没接这条
    * 原语，调用方退回旧的全量挂载。
    */
-  reconcileRows(live = false): boolean {
+  reconcileRows(live = false, keepWindow = true): boolean {
     if (!live && this.ed.deferWhileComposing()) return true
-    this.markRenderSettling()
-    const rows = this.ed.rows()
+    const allRows = this.ed.rows()
+    let from = 0
+    let to = allRows.length
+    /** 长文档只挂着中间一窗：头尾各有占位，对账只管窗里这一段 */
+    let windowed: { anchor: ViewportAnchor; head: HTMLElement | null; tail: HTMLElement | null } | null = null
     const rowsAll = this.ed.rowsAll()
     /**
-     * 虚拟化窗口平时一次只挂一窗行，按全量行做对账会把它拉回全挂载。唯一能走
-     * 增量的是**窗口本来就覆盖全部可见行**（短文/单日）：此时没有头尾占位，
-     * DOM 形状与普通全挂载一致；把「在新尾块后建一块」「首字符建块」这类增长
-     * 控制在 1 行以内，其余形状（换页、长文插入）仍退回 `applyWindow` 换窗。
+     * 虚拟化窗口一次只挂一窗行。两种形状走增量：
+     *  · **窗口本来就覆盖全部可见行**（短文/单日）：没有头尾占位，形状与全挂载一致，
+     *    增长控制在 1 行以内；
+     *  · **长文档**：窗口不挪，只对账窗里这一段，头尾占位按新行集改高度。
+     *    整窗拆掉重建要几十毫秒，松手、回车、缩进那一下就是肉眼看得见的一顿。
+     * 其余形状（换页、窗口盖不住视口）退回 `applyWindow` 换窗。
      * 把已挂着的行（含 `.sec-mount`／`.blk-insert`／`.fold`）原样留下，不整片重建。
      */
     if (this.ed.virtualize) {
-      if (this.ed.layout !== 'column' || this.winFrom !== 0) return false
-      const mounted = this.ed.ownRowEls().length
-      if (rows.length < mounted || rows.length > mounted + 1) return false
-      for (const child of this.ed.container.children) {
-        if (child instanceof HTMLElement && child.classList.contains('ph')) return false
+      if (this.ed.layout !== 'column' || this.renderedDoc !== this.ed.doc) return false
+      const ph = (which: string): HTMLElement | null => this.ed.container.querySelector<HTMLElement>(`:scope > .ph[data-ph="${which}"]`)
+      const head = ph('head')
+      const tail = ph('tail')
+      if (head || tail) {
+        if (!keepWindow || this.ed.shells.length > 0 || (this.ed.doc.groupHeads?.length ?? 0) > 0) return false
+        const before = this.winTo + Number(tail?.dataset.count ?? 0)
+        from = this.winFrom
+        to = tail ? this.winTo + allRows.length - before : allRows.length
+        if (to <= from || (from > 0) !== (head !== null)) return false
+        const anchor = this.captureViewportAnchor()
+        const at = anchor ? this.ed.rowPosition(anchor.blockId) : undefined
+        if (!anchor || at === undefined) return false
+        // 窗里的行换过之后还盖得住视口才留用；盖不住就换窗
+        const opts = { viewport: this.ed.blankArea.clientHeight, radius: this.ed.radius }
+        const { index } = this.ensureHeightIndex()
+        const inRow = Math.max(0, -anchor.delta)
+        if (needsRecenterWindow(index, at, { from, to }, opts, inRow)) return false
+        // 一直往里加行，窗口会越留越长，直到整篇都挂着：长出一截就换窗收回来
+        const want = windowAroundRow(index, at, opts, inRow)
+        if (to - from > (want.to - want.from) * WINDOW_SLACK) return false
+        windowed = { anchor, head, tail }
+      } else {
+        const mounted = this.ed.ownRowEls().length
+        if (this.winFrom !== 0 || allRows.length < mounted || allRows.length > mounted + 1) return false
+        const heights = this.ensureHeightIndex()
+        const anchorId = this.ed.sel?.aBlock ?? allRows[0]?.block.id
+        const anchor = anchorId !== undefined ? (this.ed.rowPosition(anchorId) ?? 0) : 0
+        const coversAll = windowAroundRow(heights.index, anchor, {
+          viewport: this.ed.blankArea.clientHeight,
+          radius: this.ed.radius,
+        })
+        if (coversAll.from !== 0 || coversAll.to < allRows.length) return false
       }
-      if (this.renderedDoc !== this.ed.doc) return false
-      const heights = this.ensureHeightIndex()
-      const anchorId = this.ed.sel?.aBlock ?? rows[0]?.block.id
-      const anchor = anchorId !== undefined ? (this.ed.rowPosition(anchorId) ?? 0) : 0
-      const coversAll = windowAroundRow(heights.index, anchor, {
-        viewport: this.ed.blankArea.clientHeight,
-        radius: this.ed.radius,
-      })
-      if (coversAll.from !== 0 || coversAll.to < rows.length) return false
     }
+    const rows = windowed ? allRows.slice(from, to) : allRows
     // 筛选空态是独立于行的 chrome，仍由整页那条路画。
     if (rows.length === 0 && rowsAll.length > 0) return false
     const oldRows = this.ed.ownRowEls()
@@ -2312,6 +2340,8 @@ export class RenderOps {
       }
     }
     const top: Node[] = []
+    const born: HTMLElement[] = []
+    for (const p of buildPlans) born.push(rowElById.get(p.id)!)
     const liveSec = new Set<string>()
     const liveShell = new Set<string>()
     const liveHead = new Set<string>()
@@ -2322,9 +2352,11 @@ export class RenderOps {
       children: Node[]
     }
     let cur: SecPlan | null = null
-    const closeSec = (sec: SecPlan): void => {
-      if (sec.rootId !== '') {
-        const slot = sec.el.querySelector<HTMLElement>(':scope > .sec-mount') ?? this.makeMountSlot(sec.rootId)
+    // 段尾在窗口外的那一段不挂空槽：它的位置在尾占位里
+    const closeSec = (sec: SecPlan, complete = true): void => {
+      if (complete && (sec.rootId !== '' || sec.el.dataset.secHost)) {
+        let slot = sec.el.querySelector<HTMLElement>(':scope > .sec-mount')
+        if (!slot) born.push((slot = this.makeMountSlot(sec.rootId !== '' ? sec.rootId : null)))
         sec.children.push(slot)
       }
       syncChildren(sec.el, sec.children)
@@ -2369,16 +2401,30 @@ export class RenderOps {
           for (const head of groupHeads) if (head.beforeRootId === r.block.id) pushHead(head)
         }
         cur = openSec(r.depth === 0 ? r.block.id : '')
+        // 段根在窗口外：空槽靠它认宿主（与 `renderRows` 同一条）
+        const host = r.depth > 0 ? (this.ancestors.get(r.block.id)?.[0] ?? '') : ''
+        if (windowed && host !== '') cur.el.dataset.secHost = host
+        else delete cur.el.dataset.secHost
         top.push(cur.el)
       }
       const node = rowElById.get(r.block.id)
       if (!node) throw new Error('reconcileRows: row plan lost its DOM node')
       cur.children.push(node)
     }
-    if (cur) closeSec(cur)
+    if (cur) closeSec(cur, to >= allRows.length)
     for (const head of groupHeads) if (head.beforeRootId === '') pushHead(head)
     for (const col of this.ed.shells) if (col.beforeRootId === null) pushShell(col)
+    let tailPh: HTMLElement | null = null
+    if (windowed) {
+      if (windowed.head) top.unshift(windowed.head)
+      if (to < allRows.length) {
+        tailPh = windowed.tail!
+        tailPh.dataset.count = String(allRows.length - to)
+        top.push(tailPh)
+      }
+    }
     syncChildren(this.ed.container, top)
+    this.markRenderSettling([...born, ...this.underPointer()])
     this.pruneMountSlotObservers()
     this.secPool.retain(liveSec)
     this.shellPool.retain(liveShell)
@@ -2399,16 +2445,26 @@ export class RenderOps {
       this.rowRefs.set(p.id, { content: p.r.block.content, props: p.r.block.props, propsJson: this.propsJsonOf(p.r.block.props) })
     }
     this.mounted = mounted
-    this.winFrom = 0
-    this.winTo = rows.length
+    this.winFrom = from
+    this.winTo = to
     this.renderedDoc = this.ed.doc
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()
+    if (windowed) {
+      this.measureRows(this.mounted)
+      const { index } = this.ensureHeightIndex()
+      if (windowed.head) windowed.head.style.height = CSS.px(index.prefix(from)).toString()
+      if (tailPh) tailPh.style.height = CSS.px(index.total - index.prefix(to)).toString()
+      this.scheduleOffscreenMeasure()
+    }
     this.syncTailRowAttr()
     this.repaintOverlays()
     this.ed.events.mounted?.()
     this.paintAnnoMarks()
-    if (this.ed.virtualize) {
+    if (windowed) {
+      this.syncMountedSectionMounts()
+      this.restoreViewportAnchor(windowed.anchor)
+    } else if (this.ed.virtualize) {
       // 窗口内实测高回填缓存；行集换代后前缀索引丢弃，下一次查询按新 rows 重建
       this.measureRows(this.mounted)
       this.heightIndex = null
@@ -3058,18 +3114,38 @@ export class RenderOps {
    * `opacity 0 → 0.6` 当作一次状态变化播放——节点本来是带着 hover 状态出生的，
    * 不该淡入一次（后退/前进/新建块时整片图标「闪一下」就是它）。
    *
+   * 只换了几行时只标那几行：标整个容器会让一屏的块标各重算两遍样式。
    * 只关这一拍，两帧后摘掉；节点存活之后的真实 hover 过渡不受影响。用 token
    * 而不是定时器：渲染密集时每次重排都刷新起点，不会在两次重排之间过早放开。
    */
   private settleToken = 0
   private settleQueued = false
-  private markRenderSettling(): void {
-    const container = this.ed.container
-    container.dataset.renderSettling = '1'
+  /** 行一增一减，指针没动、底下却换了行：悬停的那一行和它的邻居、段尾空槽也不播过渡 */
+  private underPointer(): HTMLElement[] {
+    const out = [...this.ed.container.querySelectorAll<HTMLElement>(':scope > .sec > .sec-mount')]
+    const at = this.ed.container.querySelector<HTMLElement>(':scope > .sec > :hover')
+    for (const dir of ['previousElementSibling', 'nextElementSibling'] as const) {
+      let el: Element | null = at
+      for (let i = 0; i < 4 && el instanceof HTMLElement; i++, el = el[dir]) out.push(el)
+    }
+    return out
+  }
+
+  private readonly settling = new Set<HTMLElement>()
+  private markRenderSettling(targets: readonly HTMLElement[] = [this.ed.container]): void {
+    for (const el of targets) {
+      el.dataset.renderSettling = '1'
+      this.settling.add(el)
+    }
+    if (this.settling.size === 0) return
+    const release = (): void => {
+      for (const el of this.settling) delete el.dataset.renderSettling
+      this.settling.clear()
+    }
     const token = ++this.settleToken
     if (this.settleQueued) return
     if (typeof requestAnimationFrame === 'undefined') {
-      delete container.dataset.renderSettling
+      release()
       return
     }
     this.settleQueued = true
@@ -3090,7 +3166,7 @@ export class RenderOps {
           return
         }
         this.settleQueued = false
-        delete container.dataset.renderSettling
+        release()
       })
     }
     step(0, token)
@@ -3304,9 +3380,10 @@ export class RenderOps {
      *    那一下就把输入法的组合锚点摘掉了。
      */
     if (this.ed.deferWhileComposing()) return
-    this.markRenderSettling()
     const resetViewport = opts.resetViewport === true
     this.withViewportAnchor(resetViewport, (anchor) => {
+      // 抓完锚再标：先标的话，抓锚那次读几何会替马上要拆掉的行白算一遍样式
+      this.markRenderSettling()
       const t0 = performance.now()
       const rows = this.ed.rows()
       this.probe.applyWindowCalls++

@@ -26,13 +26,19 @@ import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
 import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
 import { planBlockExpansion } from './select-all-plan.ts'
+import { coverSubtrees, stepHead } from './subtree-cover.ts'
 
 /** 块选区从哪来：Esc 退出时要还原的那一格，或跨块划字的整段（`ed.sel` 在选区态为空，别处拿不到） */
 export type BlockSelOrigin = { kind: 'caret'; blockId: string; off: number } | { kind: 'text'; sel: Sel }
 
 export interface BlockSel {
+  /** 手势真正经过的行。逐块写属性（标签、颜色、类型）只落在这些行上 */
+  picked: readonly string[]
+  /** 画面上选中的行＝`picked` 补齐各自看得见的子树；`paintBlockSel` 按此刻的行重算 */
   ids: string[]
   anchor: string
+  /** 活动端：⇧↑/⇧↓ 与拖动挪的是它。补齐子树之后它不一定在 `ids` 的边上，推不出来 */
+  head?: string
   origin?: BlockSelOrigin
 }
 
@@ -75,10 +81,10 @@ export class BlockSelection {
   }
 
   /** 建块选区的唯一入口：正文里那条路也必须经它，来路才能被记住 */
-  private enterBlockSelection(ids: readonly string[], anchor: string, origin?: BlockSelOrigin): boolean {
+  private enterBlockSelection(ids: readonly string[], anchor: string, origin?: BlockSelOrigin, head?: string): boolean {
     if (ids.length === 0) return false
     this.ed.clearMirrorSelection()
-    this.blockSel = { ids: [...ids], anchor, origin }
+    this.blockSel = { picked: [...ids], ids: [...ids], anchor, origin, head }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
     this.ed.markCaret()
@@ -94,9 +100,14 @@ export class BlockSelection {
     return this.blockSelRoots().map((b) => b.id)
   }
 
-  /** 块选区里选中的全部可见行（含父子）：逐块属性写要每一行都落，不能只留最上层根 */
+  /** 手势经过的全部行（含父子）：逐块属性写要每一行都落，不能只留最上层根；也不扩到只是跟着父块亮起来的子块 */
   selectedRowIds(): string[] {
-    return this.blockSelectionIds()
+    return this.blockSel ? [...this.blockSel.picked] : []
+  }
+
+  /** 跨块文字选区画出来的行：结构命令带着子树走，所以父块覆盖到了，看得见的子块一起亮 */
+  textCoveredIds(): string[] {
+    return coverSubtrees(this.ed.rows(), this.textCoverageRowIds())
   }
 
   /** 跨块文字选区覆盖的全部可见块（含父子） */
@@ -285,7 +296,7 @@ export class BlockSelection {
     const visible = new Set(this.visibleIds())
     const ids = sel.ids.filter((id) => visible.has(id))
     if (ids.length === sel.ids.length) return false
-    this.blockSel = ids.length === 0 ? null : { ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]!, origin: sel.origin }
+    this.blockSel = ids.length === 0 ? null : { picked: sel.picked.filter((id) => visible.has(id)), ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]!, origin: sel.origin, head: sel.head !== undefined && visible.has(sel.head) ? sel.head : undefined }
     this.paintBlockSel()
     this.ed.events.selChange?.()
     return true
@@ -332,23 +343,25 @@ export class BlockSelection {
     if (!this.blockSel) return false
     // 同 `moveAdjacentBlock`：焦点不在光标面上就不是块选区的键（输入框里的 ⇧↑ 归它自己）
     if (!this.ed.ownsCaretSurface()) return false
-    const ids = this.visibleIds()
-    const { ids: selIds, anchor } = this.blockSel
+    const rows = this.ed.rows()
+    const { ids: selIds, anchor, head } = this.blockSel
     const movingEnd =
-      selIds[0] === anchor
+      head ?? (selIds[0] === anchor
         ? selIds[selIds.length - 1]
         : selIds[selIds.length - 1] === anchor
           ? selIds[0]
           : dir > 0
             ? selIds[selIds.length - 1]
-            : selIds[0]
-    const ei = movingEnd ? ids.indexOf(movingEnd) : -1
-    if (ei < 0) return true
-    const ni = ei + dir
-    if (ni < 0 || ni >= ids.length) return true
-    const next = this.blockRange(anchor, ids[ni]!)
+            : selIds[0])
+    const from = this.ed.rowPosition(anchor)
+    const at = movingEnd === undefined ? undefined : this.ed.rowPosition(movingEnd)
+    if (from === undefined || at === undefined) return true
+    const to = stepHead(rows, from, at, dir)
+    if (to === null) return true
+    const id = rows[to]!.block.id
+    const next = this.blockRange(anchor, id)
     if (next.length === 0) return true
-    this.enterBlockSelection(next, anchor, this.blockSel?.origin)
+    this.enterBlockSelection(next, anchor, this.blockSel?.origin, id)
     return true
   }
 
@@ -366,7 +379,7 @@ export class BlockSelection {
     if (!sel) return false
     const ids = this.rowsBetween(sel.anchor, id)
     if (ids.length === 0) return false
-    this.enterBlockSelection(ids, sel.anchor, sel.origin)
+    this.enterBlockSelection(ids, sel.anchor, sel.origin, id)
     if (drag) {
       this.mouseSel = { startId: sel.anchor, startX: drag.x, startY: drag.y, active: true }
       this.ed.container.classList.add('blocksel-drag')
@@ -556,7 +569,7 @@ export class BlockSelection {
     // 正文第一行再往上是页标题（不是可落光标的行）：光标留在原地，别换成一枚整页选区
     if (!handOff && dir < 0 && loc && !hasBody(loc.block) && this.ed.rowOf(next)?.depth === 0) return 'stop'
     this.ed.clearMirrorSelection()
-    this.blockSel = { ids: [next], anchor: next }
+    this.blockSel = { picked: [next], ids: [next], anchor: next }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
     this.ed.markCaret()
@@ -717,9 +730,10 @@ export class BlockSelection {
       this.ed.sel = null
       document.getSelection()?.removeAllRanges()
     }
-    const ids = this.blockRange(d.startId, hit?.id ?? d.startId)
+    const head = hit?.id ?? d.startId
+    const ids = this.blockRange(d.startId, head)
     if (ids.length) {
-      this.blockSel = { ids, anchor: d.startId, origin: this.blockSel?.origin }
+      this.blockSel = { picked: ids, ids, anchor: d.startId, origin: this.blockSel?.origin, head }
       this.paintBlockSel()
     }
     return true
@@ -900,7 +914,7 @@ export class BlockSelection {
    */
   paintTextCoverage(force = false): void {
     const sel = this.ed.sel
-    const rows = this.textCoverageRowIds()
+    const rows = this.textCoveredIds()
     const key = rows.join(',')
     if (!force && key === this.coverageKey) return
     this.coverageKey = key
@@ -1018,6 +1032,7 @@ export class BlockSelection {
   /** 把 `data-blocksel` 刷到当前挂载的 `.blk` 上（虚拟化下只染已挂载行） */
   /** 编辑器在每次重排收尾都要重染（渲染归编辑器，漆层归这里） */
   paintBlockSel(): void {
+    if (this.blockSel) this.blockSel.ids = coverSubtrees(this.ed.rows(), this.blockSel.picked)
     this.paintTextCoverage(true)
     const sel = new Set(this.blockSel?.ids ?? [])
     /** 先只盖章、摘旧片（写），再统一量几何（读），最后建片（写）——避免逐行读写交替触发重排 */

@@ -4,6 +4,8 @@
  * 系统拖拽期间光标归系统管（箭头＋小方块），也读不到键盘；要「抓着一行走」的手感只能自己来。
  * 只接编辑器的抓手与目录行；文件、页签、图片仍走系统拖拽（要能拖出窗口）。
  */
+import { raiseShield } from './drag-shield.ts'
+
 const SOURCES = '.marker.handle[data-drag-for], .doctree-row[data-entry]'
 /** 离滚动区边缘多近开始自动滚、每帧最多滚多少（px） */
 const EDGE = 48
@@ -39,7 +41,7 @@ function run(source: HTMLElement, start: DragEvent): void {
   // 自己造的 DataTransfer 不认 dropEffect 的写入（恒为 none），而落点靠它说「收不收、是不是留一份」
   Object.defineProperty(data, 'dropEffect', { value: 'none', writable: true })
   Object.defineProperty(data, 'effectAllowed', { value: 'all', writable: true })
-  const root = document.documentElement
+  const shield = raiseShield('grabbing')
   let at: Point = start
   let over: Element | null = null
   let accepted = false
@@ -55,7 +57,8 @@ function run(source: HTMLElement, start: DragEvent): void {
     return e
   }
   const hover = (): void => {
-    const next = document.elementFromPoint(at.clientX, at.clientY)
+    // 内嵌网页会吃掉指针，落点按装它的那一格算
+    const next = document.elementsFromPoint(at.clientX, at.clientY).find((el) => el !== shield && !el.matches('iframe, webview')) ?? null
     if (next !== over) {
       const prev = over
       over = next
@@ -69,7 +72,7 @@ function run(source: HTMLElement, start: DragEvent): void {
     // 与系统拖拽一致：落点不表态就按「移动」算，要拒绝的自己写 none
     data.dropEffect = 'move'
     accepted = fire(next, 'dragover').defaultPrevented && (data.dropEffect as string) !== 'none'
-    root.dataset.pointerDrag = accepted && (data.dropEffect as string) === 'copy' ? 'copy' : 'move'
+    shield.dataset.cursor = accepted && (data.dropEffect as string) === 'copy' ? 'copy' : 'grabbing'
   }
   /** 系统拖拽自带的贴边滚动，这里补上；滚过之后指针底下换了行，要重新判一次 */
   const edge = (): void => {
@@ -94,7 +97,7 @@ function run(source: HTMLElement, start: DragEvent): void {
     if (over) fire(over.isConnected ? over : document.body, drop && accepted ? 'drop' : 'dragleave')
     // 拖着滚远后起拖的那一行可能已经被虚拟化摘掉：收场必须有人收得到
     fire(source.isConnected ? source : document.body, 'dragend')
-    delete root.dataset.pointerDrag
+    shield.remove()
     onKey = null
     running = false
   }
@@ -142,7 +145,7 @@ function run(source: HTMLElement, start: DragEvent): void {
   }
   onKey = keys
 
-  root.dataset.pointerDrag = 'move'
+  on('selectstart', swallow)
   if (fire(source, 'dragstart').defaultPrevented) return end(false)
   raf = requestAnimationFrame(edge)
 }

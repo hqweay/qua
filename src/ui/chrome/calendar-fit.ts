@@ -109,6 +109,10 @@ export interface CalendarFitterOptions {
   prefs: () => CalendarFitPrefs
 }
 
+/** 量过的字宽：每量一个字串就强制排版一次，一版月历上百次。几张月历共用一份 */
+const measured = new Map<string, { width: number; height: number }>()
+let measuredFace = ''
+
 /**
  * 把一个 grid 的显隐裁决绑到实测 DOM：写 `data-weeknums` / `data-lunar-line` /
  * `data-festival-line` 三个属性，CSS 只按属性显隐（不自己猜阈值）。
@@ -154,6 +158,13 @@ export class CalendarFitter {
 
   fit(): void {
     if (this.disposed) return
+    // 字体、缩放变了探针的盒子就变，量过的宽度作废
+    const box = this.sentinel.getBoundingClientRect()
+    const face = `${box.width}x${box.height}`
+    if (face !== measuredFace) {
+      measuredFace = face
+      measured.clear()
+    }
     const grid = this.grid
     const width = grid.getBoundingClientRect().width
     if (width <= 0) return
@@ -290,6 +301,10 @@ export class CalendarFitter {
   }
 
   private textSize(text: string, style: CSSStyleDeclaration): { width: number; height: number } {
+    const font = [style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.letterSpacing, style.lineHeight, style.fontVariantNumeric]
+    const key = `${text}|${font.join('|')}`
+    const known = measured.get(key)
+    if (known) return known
     const probe = this.measure
     probe.textContent = text
     probe.style.fontFamily = style.fontFamily
@@ -300,6 +315,9 @@ export class CalendarFitter {
     probe.style.lineHeight = style.lineHeight
     probe.style.fontVariantNumeric = style.fontVariantNumeric
     const rect = probe.getBoundingClientRect()
-    return { width: rect.width, height: rect.height }
+    const size = { width: rect.width, height: rect.height }
+    // 探针还没挂上时量到的是 0，记住就永远错了
+    if (rect.width > 0) measured.set(key, size)
+    return size
   }
 }
