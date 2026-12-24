@@ -2174,7 +2174,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       // 高亮线由编辑器自己画（模块不认识 CSS 类名）；重定向到下一行时线画在那一行上
       mark: (_id, e) => {
         const at = dropAt(e)
-        settled = at
+        // 空位只认「行与行之间」：放进某一行里不开空位，指针回到空位时不能还落进那一行
+        if (at.zone !== 'inside') settled = at
         const el = at.targetId ? br.rowEl(at.targetId) : null
         if (el) br.showDropTarget(el, at.zone)
         else br.showDropTarget(null, null)

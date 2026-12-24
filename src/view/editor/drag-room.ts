@@ -106,6 +106,8 @@ export class DragRoom {
 
   static open(ed: BlockEditor, ids: readonly string[]): DragRoom | null {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
+    // 几天并排（行／网格布局）时同一高度有好几列：让位是单列的事，按高度命中会落到别的列
+    if (hasSideBySide(ed.container)) return null
     const rows = ed.rows()
     const source = new Set<string>()
     let first = -1
@@ -359,6 +361,18 @@ export class DragRoom {
 
 function zoneIn(r: { top: number; bottom: number }, y: number): Zone {
   return dropZone({ getBoundingClientRect: () => ({ ...r, height: r.bottom - r.top }) }, y)
+}
+
+function hasSideBySide(container: HTMLElement): boolean {
+  let bottom = -Infinity
+  for (const sec of container.querySelectorAll<HTMLElement>(':scope > .sec')) {
+    // `.sec` 缺省是 display: contents，自己没有盒子：量段首那一行
+    const r = sec.querySelector<HTMLElement>(':scope > .blk')?.getBoundingClientRect()
+    if (!r) continue
+    if (r.top < bottom - 1) return true
+    bottom = r.bottom
+  }
+  return false
 }
 
 function scrollParentOf(el: HTMLElement): HTMLElement | null {

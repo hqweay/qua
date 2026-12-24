@@ -179,6 +179,118 @@ await check('Esc 取消：回到原位，不留位移与空位', async (page) =>
   return JSON.stringify(before) === JSON.stringify(now.map((r) => r.id)) ? '顺序没变' : '（无头浏览器不派 Esc 取消，按松手处理）'
 })
 
+await check('先悬到某一行里，再回到空位松手：落在空位，不进那一行', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].top + 3)
+  await page.waitForTimeout(350)
+  const gap = await page.evaluate(() => document.querySelector('.drag-slot').getBoundingClientRect().top)
+  await hoverTo(page, at.x + 40, (s[3].top + s[3].bottom) / 2, 1)
+  assert(await page.locator('#editor .blk[data-drop="inside"]').count(), '前置：没有悬进行里')
+  // 一步移回：慢慢移会经过别的行的边缘，空位本来就该跟着换地方
+  await hoverTo(page, at.x + 40, gap + 14, 1)
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const me = (await rows(page)).find((r) => r.id === s[0].id)
+  assert(me?.depth === s[0].depth && Math.abs(me.top - gap) < 2, `该落在空位 ${gap}：${JSON.stringify(me)}`)
+})
+
+await check('拖到全文最后一行下面：落到末尾', async (page) => {
+  await page.setViewportSize({ width: 1440, height: 1600 })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages().find((x) => x.title === '每周复盘').id }))
+  await page.waitForTimeout(500)
+  const all = await rows(page)
+  const src = all.find((r, i) => i > 0 && all[i + 1] && all[i + 1].depth <= r.depth)
+  const at = await grab(page, src.id)
+  await hoverTo(page, at.x + 40, all.at(-1).bottom + 30)
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  assert((await order(page)).at(-1) === src.id, '没有落到末尾')
+})
+
+await check('折叠的行带着里面的内容一起走，落到别的折叠行后面不拆散它', async (page) => {
+  const all = await rows(page)
+  const parents = all.filter((r, i) => i > 0 && r.depth === 1 && all[i + 1]?.depth === 2).slice(0, 2)
+  assert(parents.length === 2, '前置：要两个有子块的行')
+  for (const p of parents) {
+    const row = page.locator(`#editor .blk[data-block-id="${p.id}"]`).first()
+    await row.hover()
+    await row.locator(':scope > .left > .fold').click()
+  }
+  await page.waitForTimeout(400)
+  const kids = () => page.evaluate((ids) => ids.map((id) => window.__qua.__editor.store.find(id).children.length), parents.map((r) => r.id))
+  const before = await kids()
+  const now = await rows(page)
+  const [a, b] = parents.map((p) => now.find((r) => r.id === p.id))
+  assert(now[now.indexOf(a) + 1].depth === 1, '前置：没有折起来')
+  const at = await grab(page, a.id)
+  await hoverTo(page, at.x + 40, b.bottom - 3)
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  const ids = await order(page)
+  assert(ids.indexOf(a.id) === ids.indexOf(b.id) + 1, '该紧跟在后面')
+  assert(JSON.stringify(await kids()) === JSON.stringify(before), `子块数变了：${before} → ${await kids()}`)
+})
+
+await check('隔着选的几行一起拖：按原序落在一起', async (page) => {
+  const s = await run(page)
+  const picked = await page.evaluate((ids) => {
+    const b = window.__qua.__editor.bsel
+    b.selectIds(ids)
+    return b.selectedRootIds()
+  }, [s[0].id, s[2].id])
+  assert(picked.length === 2, `前置：没有选上两行（${picked.length}）`)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[3].bottom - 3)
+  await page.waitForTimeout(300)
+  const slot = await page.evaluate(() => { const r = document.querySelector('.drag-slot')?.getBoundingClientRect(); return r && { top: r.top, h: r.height } })
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const now = await rows(page)
+  const got = now.filter((r) => s.some((x) => x.id === r.id))
+  assert(JSON.stringify(got.map((r) => r.id)) === JSON.stringify([s[1].id, s[3].id, s[0].id, s[2].id]), '顺序不对')
+  assert(slot && Math.abs(slot.h - s[0].h - s[2].h) < 1 && Math.abs(slot.top - got[2].top) < 2, `空位 ${JSON.stringify(slot)}，落定 ${got[2].top}`)
+})
+
+await check('拖着滚远再在外面松手：不留空位与标记', async (page) => {
+  const s = await run(page)
+  const at = await grab(page, s[0].id)
+  await hoverTo(page, at.x + 40, s[2].top + 3)
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 6000 })
+  await page.waitForTimeout(300)
+  await page.mouse.move(60, 20, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.move(80, 30, { steps: 3 })
+  await page.waitForTimeout(300)
+  const left = await page.evaluate(() => document.querySelectorAll('.drag-slot, [data-drag-room], .drag-src, .dnd-ghost').length)
+  assert(left === 0, `留下 ${left} 处`)
+})
+
+await check('几天并排：在第 2 列里拖，仍落在第 2 列', async (page) => {
+  await page.setViewportSize({ width: 2400, height: 900 })
+  await page.evaluate(() => window.__qua.invoke('core.journal/review', { days: 3 }))
+  await page.waitForTimeout(700)
+  const cols = await page.evaluate(() =>
+    [...document.querySelectorAll('#editor > .sec')].map((sec) =>
+      [...sec.querySelectorAll(':scope > .blk')].map((el) => {
+        const r = el.getBoundingClientRect()
+        return { id: el.dataset.blockId, depth: Number(el.dataset.depth), left: r.left, top: r.top, bottom: r.bottom }
+      }),
+    ),
+  )
+  const c = cols.findIndex((x, i) => i > 0 && x.length >= 3 && x[0].left > cols[0][0].left + 100)
+  assert(c > 0, `前置：没有并排的第二列（${cols.map((x) => x.length)}）`)
+  const src = cols[c].at(-1)
+  const to = cols[c][1]
+  await grab(page, src.id)
+  await hoverTo(page, to.left + 90, to.top + 3)
+  await page.mouse.up()
+  await page.waitForTimeout(500)
+  const now = await page.evaluate((id) => [...document.querySelectorAll('#editor > .sec')].findIndex((sec) => sec.querySelector(`:scope > .blk[data-block-id="${id}"]`)), src.id)
+  assert(now === c, `从第 ${c + 1} 列落到了第 ${now + 1} 列`)
+  return `第 ${c + 1} 列`
+})
+
 await check('系统减弱动态：不让位，仍是指示线，照样能落', async (page) => {
   const s = await run(page)
   const at = await grab(page, s[0].id)

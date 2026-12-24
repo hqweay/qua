@@ -31,6 +31,13 @@ export class Drag {
     this.ghost.remove()
   }
   private readonly onWindowDragEnd = (): void => this.end()
+  /**
+   * 拖着滚远后起拖的行会被虚拟化摘掉，`dragend` 派给已脱离文档的节点，window 收不到。
+   * 原生拖拽期间没有 pointermove，所以松着键的移动就说明拖拽已经结束。
+   */
+  private readonly onPointerBack = (e: PointerEvent): void => {
+    if (e.buttons === 0) this.end()
+  }
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -84,6 +91,7 @@ export class Drag {
     window.addEventListener('dragover', this.trackOver, true)
     window.addEventListener('drop', this.hideOnDrop, true)
     window.addEventListener('dragend', this.onWindowDragEnd, true)
+    window.addEventListener('pointermove', this.onPointerBack, true)
   }
 
   showDropTarget(el: HTMLElement | null, zone: DropZone | null): void {
@@ -228,6 +236,7 @@ export class Drag {
     window.removeEventListener('dragover', this.trackOver, true)
     window.removeEventListener('drop', this.hideOnDrop, true)
     window.removeEventListener('dragend', this.onWindowDragEnd, true)
+    window.removeEventListener('pointermove', this.onPointerBack, true)
     this.ed.container.classList.remove('dragging', 'drop-end')
     if (this.dropEl) delete this.dropEl.dataset.drop
     this.dropEl = null
