@@ -92,3 +92,21 @@ test('save 失败 ⇒ 抛出（调度器据此让游标下次再选它，不冒�
   })
   await assert.rejects(() => commit([{ hash: H1, text: 'x', rev: 1 }]), /ocr save failed/)
 })
+
+test('内核模式没有 save 桥也能提交：整批交给宿主', async () => {
+  const calls: unknown[][] = []
+  const kernel = { callLong: async (...a: unknown[]) => (calls.push(a), { ok: true }) }
+  const commit = createOcrCommit({
+    save: null,
+    kernel: kernel as never,
+    refBlocks: async () => assert.fail('内核模式不走本地路径'),
+    texts: async () => new Map(),
+    loadBlocks: async () => {},
+    find: () => undefined,
+    plan: async () => null,
+    cache: { merge: () => {} } as never,
+  })
+  const rows = [{ hash: H1, text: '合同号 123' }] as never
+  await commit(rows)
+  assert.deepEqual(calls, [['ocrCommit', [rows], 120_000]])
+})

@@ -265,9 +265,10 @@ export function setupAssets(deps: AssetsDeps) {
   async function insertAssetBlobs(
     files: File[],
     point?: { blockId: string; offset: number },
+    afterBlock?: string,
   ): Promise<boolean> {
     if (files.length === 0) return false
-    const where = point ?? deps.getEd().insert.caretPoint()
+    const where = point ?? (afterBlock !== undefined ? { blockId: afterBlock, offset: 0 } : deps.getEd().insert.caretPoint())
     if (!where) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
       return false
@@ -293,10 +294,11 @@ export function setupAssets(deps: AssetsDeps) {
        * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
        * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
        */
-        if (deps.turnBlankIntoAssetBlock(where.blockId, { kind: 'owned', hash: first.hash }, first.title || undefined)) {
-        placed = 1
+      const asBlocks = afterBlock !== undefined
+      if (asBlocks || deps.turnBlankIntoAssetBlock(where.blockId, { kind: 'owned', hash: first.hash }, first.title || undefined)) {
+        placed = asBlocks ? 0 : 1
         let tail = where.blockId
-        for (const m of metas.slice(1)) {
+        for (const m of metas.slice(placed)) {
           const id = deps.insertAssetBlockAfter(tail, { kind: 'owned', hash: m.hash }, m.title || undefined)
           if (!id) break
           tail = id
@@ -785,9 +787,9 @@ export function setupAssets(deps: AssetsDeps) {
   async function insertDroppedFiles(
     files: File[],
     point?: { blockId: string; offset: number },
-    _opts?: { anchor?: { x: number; y: number } },
+    opts?: { anchor?: { x: number; y: number }; afterBlock?: string },
   ): Promise<boolean> {
-    return insertAssetBlobs(files, point)
+    return insertAssetBlobs(files, point, opts?.afterBlock)
   }
 
   return {

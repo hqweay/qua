@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { KernelHost } from '../src/kernel/host.ts'
-import { connectKernelSocket, kernelSocketPath, listenKernelSocket } from '../src/kernel/socket.ts'
+import { LineSplitter, connectKernelSocket, kernelSocketPath, listenKernelSocket } from '../src/kernel/socket.ts'
 import { openSession, saveContent } from '../src/kernel/library/session.ts'
 import { libraryId } from '../src/core/identity/library.ts'
 import { mkBlock } from '../src/core/model/model.ts'
@@ -70,4 +70,30 @@ test('库宿主 socket：两客户端共用同一宿主；提交广播、重复�
 
   await server.close()
   assert.equal(await connectKernelSocket(socketPath, 150).then(() => false, () => true), true)
+})
+
+test('切帧：跨段的行、一段多行、被切开的多字节字都还原', () => {
+  const lines = ['{"a":"相"}', '', 'x'.repeat(10), '末行']
+  const raw = Buffer.from(lines.join('\n') + '\n尾', 'utf8')
+  for (let size = 1; size <= raw.length; size++) {
+    const s = new LineSplitter()
+    const got: string[] = []
+    for (let i = 0; i < raw.length; i += size) got.push(...s.push(raw.subarray(i, i + size)))
+    assert.deepEqual(got, lines, `段长 ${size}`)
+    assert.equal(s.end(), '尾')
+  }
+})
+
+test('切帧：一行大载荷的耗时随体积线性增长，不是平方级', () => {
+  const cost = (mb: number): number => {
+    const chunk = Buffer.alloc(16 * 1024, 97)
+    const s = new LineSplitter()
+    const t0 = performance.now()
+    for (let i = 0; i < mb * 64; i++) s.push(chunk)
+    assert.equal(s.push(Buffer.from('\n'))[0]?.length, mb * 1024 * 1024)
+    return performance.now() - t0
+  }
+  cost(8)
+  // 32MB 从头扫的实现要扫 32GB；线性实现几十毫秒，给足慢机器余量
+  assert.ok(cost(32) < 2000)
 })

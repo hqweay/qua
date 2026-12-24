@@ -44,7 +44,6 @@ export interface OcrCommitDeps {
 
 export function createOcrCommit(deps: OcrCommitDeps) {
   return async function commit(rows: readonly OcrCommitRow[]): Promise<void> {
-    if (!deps.save) throw new Error('ocr commit: no library bridge')
     if (rows.length === 0) return
     const hashes = [...new Set(rows.map((r) => r.hash))]
 
@@ -55,6 +54,8 @@ export function createOcrCommit(deps: OcrCommitDeps) {
       if (!reply || reply.ok !== true) throw new Error(`ocr save failed: ${String(reply?.error ?? 'unknown')}`)
       return
     }
+    // 内核模式没有 `save` 桥：这道检查只属于下面的本地路径，放在内核分支前面会让桌面版永远存不下
+    if (!deps.save) throw new Error('ocr commit: no library bridge')
 
     // ① 候选块（超集）——没有反查面就只落标记，索引等重建
     const candidates = await deps.refBlocks(hashes)
