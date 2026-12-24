@@ -592,6 +592,35 @@ function mediaInput(block: Block, hooks: AssetBodyHooks): HTMLElement {
     return b
   }
   form.append(input, pick('owned', 'folder-open', 'ui.media.pickFileTip'), pick('external', 'link-2', 'ui.media.pickReferenceTip'), error)
+  const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+  form.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    form.dataset.drop = '1'
+  })
+  form.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer !== null) e.dataTransfer.dropEffect = 'copy'
+    form.dataset.drop = '1'
+  })
+  form.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return
+    if (e.relatedTarget instanceof Node && form.contains(e.relatedTarget)) return
+    delete form.dataset.drop
+  })
+  form.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    delete form.dataset.drop
+    const files = [...(e.dataTransfer?.files ?? [])]
+    if (files.length === 0) return
+    showError(null)
+    hooks.onMediaInputFiles?.(block.id, files)
+  })
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     submit()

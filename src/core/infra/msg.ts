@@ -2629,7 +2629,7 @@ export const MSG = {
   'cmd.editor.insert-media': '插入媒体…',
   'cmd.link.to-media': '变成媒体块',
   'menu.label.mediaBlock': '媒体',
-  'ui.media.inputPlaceholder': '粘贴在线视频/音频链接、本机路径或文件（图片 / 音视频 / 书 / 其他文件）…',
+  'ui.media.inputPlaceholder': '粘贴或拖入在线视频/音频链接、本机路径或文件（图片 / 音视频 / 书 / 其他文件）…',
   'ui.media.inputBad': '认不出：支持 B 站/YouTube 视频链接、直接音频链接、本机路径，以及图片、音频、视频、书或其他文件',
   'ui.media.pickFileTip': '选择文件（复制进库）',
   'ui.media.pickReferenceTip': '引用本机文件（不随库同步）',
