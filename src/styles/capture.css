@@ -41,7 +41,7 @@ body[data-capture='1'] #state-menu-btn {
 .capture-target-btn {
   display: flex;
   align-items: center;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   gap: var(--ui-gap-2);
   min-inline-size: 0;
   min-block-size: var(--ui-topbar-btn);
@@ -90,6 +90,9 @@ body[data-capture='1'] #state-menu-btn {
   align-items: center;
   flex: 0 0 auto;
   gap: var(--ui-gap-2);
+  margin-inline-start: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 .capture-mode {
   display: inline-flex;

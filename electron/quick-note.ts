@@ -31,15 +31,26 @@ const CLOSE_WAIT_MS = 1500
 export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void } {
   const file = join(app.getPath('userData'), 'quick-note.json')
   let pinned = true
+  let position: { x: number; y: number } | null = null
   try {
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as { pinned?: unknown }
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as { pinned?: unknown; x?: unknown; y?: unknown }
     if (raw.pinned === false) pinned = false
+    if (
+      typeof raw.x === 'number' && Number.isFinite(raw.x) &&
+      typeof raw.y === 'number' && Number.isFinite(raw.y)
+    ) {
+      position = { x: raw.x, y: raw.y }
+    }
   } catch {
     // 没有配置就用默认（置顶）
   }
   const persist = (): void => {
     try {
-      writeFileSync(file, JSON.stringify({ pinned }))
+      if (win && !win.isDestroyed()) {
+        const bounds = win.getBounds()
+        position = { x: bounds.x, y: bounds.y }
+      }
+      writeFileSync(file, JSON.stringify({ pinned, ...(position ? { x: position.x, y: position.y } : {}) }))
     } catch {
       // 置顶偏好写不进盘时本次会话仍生效
     }
@@ -67,12 +78,28 @@ export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void 
       if (!libraryId) return
       if (!(await deps.ensureLibrary(libraryId))) return
       if (win && !win.isDestroyed()) return
-      const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      const cursorArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      let x = cursorArea.x + cursorArea.width - WIDTH - 24
+      let y = cursorArea.y + cursorArea.height - HEIGHT - 24
+      if (position) {
+        const saved = position
+        const display = screen.getAllDisplays().find((d) => {
+          const a = d.workArea
+          const visibleW = Math.min(saved.x + WIDTH, a.x + a.width) - Math.max(saved.x, a.x)
+          const visibleH = Math.min(saved.y + HEIGHT, a.y + a.height) - Math.max(saved.y, a.y)
+          return visibleW >= 80 && visibleH >= 48
+        })
+        if (display) {
+          const a = display.workArea
+          x = Math.min(Math.max(saved.x, a.x), Math.max(a.x, a.x + a.width - WIDTH))
+          y = Math.min(Math.max(saved.y, a.y), Math.max(a.y, a.y + a.height - HEIGHT))
+        }
+      }
       const w = new BrowserWindow({
         width: WIDTH,
         height: HEIGHT,
-        x: area.x + area.width - WIDTH - 24,
-        y: area.y + area.height - HEIGHT - 24,
+        x,
+        y,
         minWidth: 380,
         minHeight: 280,
         frame: false,
@@ -101,7 +128,14 @@ export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void 
           w.focus()
         }
       }, 2000)
+      const trackPosition = (): void => {
+        if (w.isDestroyed()) return
+        const bounds = w.getBounds()
+        position = { x: bounds.x, y: bounds.y }
+      }
+      w.on('move', trackPosition)
       w.on('close', (e) => {
+        trackPosition()
         if (closing || quitting) return
         e.preventDefault()
         w.webContents.send('qua:quick-note/close-request')
