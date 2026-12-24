@@ -685,8 +685,17 @@ export class DocTreeFace {
     while (end < this.lines.length && this.lines[end]!.depth > n.depth) end++
     const keys = new Set(this.lines.slice(first, end).map((l) => (l.kind === 'node' ? l.node.id : ' draft')))
     window.addEventListener('dragover', this.carry, true)
+    window.addEventListener('dragend', this.onLiftDragEnd, true)
     const from = { depth: n.depth, x, y: y - this.listEl.getBoundingClientRect().top }
     this.lift = { keys, home: first, slot: first, depth: n.depth, from, dx: 0, dy: 0 }
+  }
+
+  /** 被拎起的行滚出窗口后会被摘掉 DOM：dragend 到不了 listEl，要在 window 收口 */
+  private readonly onLiftDragEnd = (): void => {
+    draggingEntry = null
+    this.landRow()
+    this.dropMark = null
+    this.paintWindow()
   }
 
   private readonly carry = (e: DragEvent): void => {
@@ -712,6 +721,7 @@ export class DocTreeFace {
     if (!lift) return
     this.settleDwell(null)
     window.removeEventListener('dragover', this.carry, true)
+    window.removeEventListener('dragend', this.onLiftDragEnd, true)
     this.lift = null
     this.slide()
   }

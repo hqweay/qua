@@ -4776,6 +4776,7 @@ export const MSG = {
   'ui.lib.deleted': '「{name}」已移到回收站',
   'ui.lib.deletedMany': '「{name}」和里面的 {n} 篇已移到回收站',
   'ui.lib.cycle': '不能放进它自己里面',
+  'ui.lib.duplicate': '这里已经有一份了',
   'ui.lib.legacyText': '旧资料库里有 {n} 个笔记本',
   'ui.lib.legacyRun': '搬过来',
   'ui.lib.legacyDone': '已搬来 {folders} 个文件夹、{docs} 篇文档',

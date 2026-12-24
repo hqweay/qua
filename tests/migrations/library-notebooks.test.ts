@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   buildLibraryTree, codeTextOf, blockTypeOf, isLibraryDoc, isLibraryFolder, libraryTitleOf, listsOf, mkBlock, mkPageBlock, styleOf, type Block, type DocTreeEntry,
 } from '../../src/core/index.ts'
-import { isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyLibrary } from '../../src/core/migrations/library-notebooks.ts'
+import { isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyHeadings, planLegacyLibrary } from '../../src/core/migrations/library-notebooks.ts'
 
 const lf = (text: string, meta: Record<string, unknown>): Block => mkBlock(text, { props: { lf: meta } })
 
@@ -40,6 +40,47 @@ test('笔记本变文件夹、文档变文档；有下级的文档装进同名�
   const tree = buildLibraryTree(plan.library, (id) => blocks.get(id))
   const inner = tree.roots[0]!.kids[0]!
   assert.deepEqual([tree.roots.map((n) => n.ref), inner.ref, inner.kids.map((n) => n.ref)], [[nb.id], plan.extraFolders[0]!.id, [map.id, pyro.id]])
+})
+
+test('旧笔记本下的标签不搬成文档；页兼标签时只换 page 露面', () => {
+  const nb = mkPageBlock('Houdini')
+  nb.props = { ...nb.props, lfNotebook: true }
+  const doc = mkPageBlock('Houdini/文档')
+  doc.content = mkBlock('文档').content
+  const tag = mkBlock('标签', { props: { _lists: ['tag'] } })
+  const both = mkPageBlock('双身份')
+  both.props = { ...both.props, _lists: ['page', 'tag'] }
+  const blocks = new Map([nb, doc, tag, both].map((b) => [b.id, b]))
+  const outline: DocTreeEntry[] = [
+    { id: 'a', ref: nb.id, parent: '', ord: 'a0' },
+    { id: 'b', ref: doc.id, parent: 'a', ord: 'a0' },
+    { id: 'c', ref: tag.id, parent: 'a', ord: 'a1' },
+  ]
+  const plan = planLegacyLibrary({ notebooks: [nb], outline, library: [], get: (id) => blocks.get(id), titleOf: () => '文档' })
+  assert.deepEqual([plan.folders, plan.docs], [[nb.id], [doc.id]])
+  assert.deepEqual(plan.outline.map((e) => e.ref), [tag.id])
+  assert.equal(plan.library.some((e) => e.ref === tag.id), false)
+  legacyPageInto(both, 'doc', '双身份')
+  assert.deepEqual(listsOf(both), ['tag', 'doc'])
+})
+
+test('旧长文标题按 h1/h2/h3 搬成嵌套，段落跟着最近的标题', () => {
+  const doc = mkPageBlock('长文')
+  const h1 = lf('一级', { k: 'h1' })
+  const p1 = lf('正文一', { k: 'p' })
+  const h2 = lf('二级', { k: 'h2' })
+  const p2 = lf('正文二', { k: 'p' })
+  const h3 = lf('三级', { k: 'h3' })
+  const p3 = lf('正文三', { k: 'p' })
+  const h1b = lf('又一个一级', { k: 'h1' })
+  const moves = planLegacyHeadings(doc.id, [h1, p1, h2, p2, h3, p3, h1b])
+  assert.deepEqual(moves, [
+    { id: p1.id, parent: h1.id, index: 0 },
+    { id: h2.id, parent: h1.id, index: 1 },
+    { id: p2.id, parent: h2.id, index: 0 },
+    { id: h3.id, parent: h2.id, index: 1 },
+    { id: p3.id, parent: h3.id, index: 0 },
+  ])
 })
 
 test('旧排版种类换成真实的样式与类型，字一个不丢', () => {

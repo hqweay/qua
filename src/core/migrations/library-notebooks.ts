@@ -52,6 +52,8 @@ export function planLegacyLibrary(o: {
   }
   const visit = (nodes: readonly DocTreeNode[], parent: string): void => {
     for (const n of nodes) {
+      // 目录里的标签不是旧资料库的文档：原样留在大纲，不能换成资料库条目
+      if (n.block && !hasList(n.block, 'page')) continue
       gone.add(n.id)
       // 同一页放在好几处：资料库里一篇只有一个位置，取第一处
       if (!n.block || seen.has(n.ref)) {
@@ -92,14 +94,47 @@ export function planLegacyLibrary(o: {
 
 /** 旧页 → 文件夹／文档：名字只住正文，不再占大纲的地址 */
 export function legacyPageInto(b: Block, list: 'doc' | 'folder', title: string): void {
-  const { _aliases: _a, _display: _d, _icon: icon, [NOTEBOOK]: _n, [LISTS_PROP]: _l, ...rest } = b.props ?? {}
+  const { _aliases: _a, _display: _d, _icon: icon, [NOTEBOOK]: _n, [LISTS_PROP]: rawLists, ...rest } = b.props ?? {}
   if (plainText(b.content).trim() === '') writeBlockContent(b, mkBlock(title).content)
+  const previous = Array.isArray(rawLists) ? rawLists.filter((x): x is string => typeof x === 'string') : []
+  const lists = [...previous.filter((x) => x !== 'page' && x !== 'doc' && x !== 'folder'), list]
   b.props = {
     ...rest,
     ...(icon !== undefined && icon !== 'lucide:notebook' ? { _icon: icon } : {}),
-    [LISTS_PROP]: [list],
+    [LISTS_PROP]: lists,
     ...(list === 'doc' ? { [DOC_MODE_PROP]: true } : {}),
   }
+}
+
+export interface LegacyHeadingMove {
+  id: string
+  parent: string
+  index: number
+}
+
+/**
+ * 旧长文的 h1/h2/h3 是平级兄弟；新模型按标题祖先推导级别，不搬成嵌套就会全落到同一级。
+ * 返回需要移进前一个标题下的块（只移动会变父的，原顺序不变）。
+ */
+export function planLegacyHeadings(docId: string, children: readonly Block[]): LegacyHeadingMove[] {
+  const stack: { id: string; level: number }[] = []
+  const counts = new Map<string, number>()
+  const moves: LegacyHeadingMove[] = []
+  for (const b of children) {
+    const raw = b.props?.[LF]
+    const kind = raw && typeof raw === 'object' && 'k' in raw ? (raw as { k?: unknown }).k : undefined
+    const level = kind === 'h1' ? 1 : kind === 'h2' ? 2 : kind === 'h3' ? 3 : 0
+    if (level > 0) while (stack.length > 0 && stack[stack.length - 1]!.level >= level) stack.pop()
+    const parent = stack[stack.length - 1]?.id ?? docId
+    if (parent !== docId) {
+      if (!counts.has(parent)) counts.set(parent, children.find((c) => c.id === parent)?.children.length ?? 0)
+      const index = counts.get(parent)!
+      moves.push({ id: b.id, parent, index })
+      counts.set(parent, index + 1)
+    }
+    if (level > 0) stack.push({ id: b.id, level })
+  }
+  return moves
 }
 
 export const hasLegacyKind = (b: Block): boolean => b.props?.[LF] !== undefined
