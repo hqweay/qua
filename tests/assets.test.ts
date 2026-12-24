@@ -32,6 +32,7 @@ import {
   sniffImageMime,
   MEDIA_FACE_ICON,
   mediaKindOfMime,
+  assetKindOf,
 } from '../src/core/infra/assets.ts'
 import { prepareAssetBlob } from '../src/core/storage/asset-prepare.ts'
 import {
@@ -56,6 +57,8 @@ test('assetFaceIcon：图片/书/媒体各归其形，视频与音频共用 MEDI
   assert.equal(assetFaceIcon('audio/mpeg'), MEDIA_FACE_ICON.audio)
   assert.equal(mediaKindOfMime('video/mp4'), 'video')
   assert.equal(mediaKindOfMime('audio/mpeg'), 'audio')
+  assert.equal(assetKindOf('video/mp4'), 'video')
+  assert.equal(assetKindOf('audio/mpeg'), 'audio')
   assert.equal(assetFaceIcon(undefined), undefined)
 })
 

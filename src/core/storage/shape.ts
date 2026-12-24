@@ -9,7 +9,7 @@
  * 适配器只负责**字节的进与出**（见 `local-storage.ts` 的信封）；
  * 「这些字节是不是一份能打开的库」归这里。
  */
-import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, VIDEO_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, REMOTE_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isRemoteMediaUrlValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
 import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
@@ -322,15 +322,17 @@ function isBlock(x: unknown): x is Block {
   if (codeText !== undefined && !isCodeTextValue(codeText)) return false
   const mathText = b.props[MATH_TEXT_PROP]
   if (mathText !== undefined && !isMathTextValue(mathText)) return false
-  const video = b.props[VIDEO_PROP]
-  if (video !== undefined && typeof video !== 'string') return false
   /**
-   * 外部来源：根 id ＋ 相对路径 ＋ 版本快照。与 `_asset` **至多一个**——
-   * 并存时 `sourceOf` 只能选一个，另一个会「改了却不生效」。
+   * 来源三槽（`_asset`／`_ref`／`_remote`）互斥：并存时读侧只能选一个，
+   * 另一个会「改了却不生效」。远程地址只认可解析的站点播放页。
    */
+  const remote = b.props[REMOTE_PROP]
+  if (remote !== undefined && !isRemoteMediaUrlValue(remote)) return false
   const ref = b.props[REF_PROP]
   if (ref !== undefined && !isAssetRefValue(ref)) return false
-  if (ref !== undefined && typeof b.props['_asset'] === 'string' && b.props['_asset'] !== '') return false
+  const hasAsset = typeof b.props['_asset'] === 'string' && b.props['_asset'] !== ''
+  if (ref !== undefined && hasAsset) return false
+  if (remote !== undefined && (hasAsset || ref !== undefined)) return false
   const color = b.props[COLOR_PROP]
   if (color !== undefined && !isColorValue(color)) return false
   const dye = b.props[DYE_PROP]

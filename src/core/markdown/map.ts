@@ -22,13 +22,13 @@ import {
   isPropDefBlock,
   isQueryBlock,
   mathBodyOf,
-  videoUrlOf,
+  remoteUrlOf,
   docModeOf,
   prop,
   startOf,
   styleOf,
 } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer, isVideoBlock } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { refRunKind } from '../model/ref-flavor.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
@@ -696,7 +696,6 @@ function isSpecialBlock(b: Block, ctx: WriteCtx): boolean {
     type === CODE_TYPE ||
     type === ASSET_TYPE ||
     type === MATH_TYPE ||
-    isVideoBlock(b) ||
     isQuoteContainer(b) ||
     hasList(b, 'page') ||
     hasList(b, 'tag') ||
@@ -739,22 +738,23 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     return [itemWithChildren([...(title.length > 0 ? [paragraphOf(title)] : []), code], kids, ctx)]
   }
   if (type === ASSET_TYPE) {
-    const source = assetSourceOf(b)
+    const remote = remoteUrlOf(b)
     const caption = inlineToMdast(b.content, ctx)
+    if (remote !== '') {
+      // 远程媒体写成一条普通链接：别处打得开；读回来也只是链接，不替用户变成播放器
+      const text = plainInlineText(caption)
+      const line: MdInline[] = [
+        { type: 'link', url: remote, title: null, children: [{ type: 'text', value: text === '' ? remote : text }] },
+      ]
+      const kids = blockNodes(liveChildren(b, ctx), ctx)
+      return kids.length === 0 ? [paragraphOf(line)] : [itemWithChildren([paragraphOf(line)], kids, ctx)]
+    }
+    const source = assetSourceOf(b)
     // 外部挂接的文件留在原处，导出只带说明或文件名，避免把本机路径写进分享包。
     const file: MdInline = source?.kind === 'external'
       ? { type: 'text', value: plainInlineText(caption) || source.ref.path.split('/').at(-1) || '' }
       : assetNode(source?.hash ?? '', plainInlineText(caption), ctx)
     return [itemWithChildren([paragraphOf([file])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
-  }
-  if (isVideoBlock(b)) {
-    // 写成一条普通链接：别处打得开；读回来也只是链接，不替用户变成播放器
-    const url = videoUrlOf(b)
-    const title = inlineToMdast(b.content, ctx)
-    const text = plainInlineText(title)
-    const line: MdInline[] = url === '' ? title : [{ type: 'link', url, title: null, children: [{ type: 'text', value: text === '' ? url : text }] }]
-    const kids = blockNodes(liveChildren(b, ctx), ctx)
-    return kids.length === 0 ? [paragraphOf(line)] : [itemWithChildren([paragraphOf(line)], kids, ctx)]
   }
   if (isMathBlock(b)) {
     /**

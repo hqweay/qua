@@ -2,7 +2,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock } from '../src/core/model/model.ts'
+import { ASSET_TYPE } from '../src/core/model/types.ts'
 import { mediaCapabilitiesOf, mediaSourceKeyOf, mediaSourceOf, type MediaSource } from '../src/view/media-source.ts'
+import { classifyMediaInput } from '../src/core/infra/media-input.ts'
 
 test('媒体能力：视频/音频/远程各一格（引擎、画面、站点工具、时间锚）', () => {
   const video: MediaSource = {
@@ -32,9 +34,22 @@ test('媒体能力：视频/音频/远程各一格（引擎、画面、站点工
   assert.notEqual(mediaSourceKeyOf(video), mediaSourceKeyOf(audio))
 })
 
+test('媒体输入自动识别：在线视频链接/本机路径/不支持的网址/无效字', () => {
+  assert.deepEqual(classifyMediaInput('https://www.bilibili.com/video/BV1GJ411x7h7?p=2'), {
+    kind: 'remote',
+    url: 'https://www.bilibili.com/video/BV1GJ411x7h7?p=2',
+  })
+  assert.equal(classifyMediaInput('https://b23.tv/AbC123').kind, 'remote')
+  assert.deepEqual(classifyMediaInput('/Users/me/Movies/a.mp4'), { kind: 'local', path: '/Users/me/Movies/a.mp4' })
+  assert.deepEqual(classifyMediaInput('~/Music/a.flac'), { kind: 'local', path: '~/Music/a.flac' })
+  assert.deepEqual(classifyMediaInput('file:///Users/me/a%20b.m4a'), { kind: 'local', path: '/Users/me/a b.m4a' })
+  assert.equal(classifyMediaInput('https://example.com/x').kind, 'unsupported-url')
+  assert.deepEqual(classifyMediaInput('普通文字'), { kind: 'invalid' })
+})
+
 test('mediaSourceOf：在线视频块给远程来源；普通块没有媒体来源', () => {
   const online = mkBlock('视频', {
-    props: { _type: 'core/video', _video: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+    props: { _type: ASSET_TYPE, _remote: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
   })
   const source = mediaSourceOf(online)
   assert.equal(source?.kind, 'remote')

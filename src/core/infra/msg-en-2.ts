@@ -551,6 +551,7 @@ export const EN2 = {
   'ui.query.asset.image': 'Image',
   'ui.query.asset.book': 'Book',
   'ui.query.asset.video': 'Video',
+  'ui.query.asset.audio': 'Audio',
   'ui.query.kind.ref': 'References',
   'ui.query.kind.mark': 'Formatting',
   'ui.query.kind.link': 'External link',

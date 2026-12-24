@@ -9,6 +9,8 @@ import { createIcon } from './icons.ts'
 export interface MediaCardModel {
   blockId: string
   cover?: string | null
+  /** 无封面时占位图标（默认 film；音频用 audio-lines） */
+  icon?: string
   /** 封面来自外站图床（B 站）时禁 referrer */
   noReferrer?: boolean
   badge: string
@@ -32,7 +34,7 @@ export function createMediaCard(model: MediaCardModel): HTMLElement {
   const frame = document.createElement('span')
   frame.className = 'media-card-frame'
   frame.dataset.mediaSlot = model.blockId
-  frame.append(createIcon('film'))
+  frame.append(createIcon(model.icon ?? 'film'))
   if (model.cover) {
     const img = document.createElement('img')
     img.className = 'media-card-cover'

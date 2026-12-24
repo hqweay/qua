@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isShortVideoLink, parseVideoLink, subtitleText, videoClock, videoPageUrl, videoPlayerUrl } from '../src/core/infra/video-link.ts'
-import { mkBlock, videoUrlOf } from '../src/core/model/model.ts'
-import { loneVideoLinkOf, setBlockType, VIDEO_TYPE } from '../src/core/model/types.ts'
+import { mkBlock, remoteUrlOf } from '../src/core/model/model.ts'
+import { ASSET_TYPE, loneMediaLinkOf, setBlockType } from '../src/core/model/types.ts'
 import { renderMarkdown } from '../src/core/markdown/render.ts'
 
 const page = (raw: string): string | null => {
@@ -39,21 +39,21 @@ const link = (url: string, v = url) => ({ id: 'l'.repeat(32), t: 'link' as const
 
 test('只有整行就一条视频链接才算「可以变」，夹在句子里的不算', () => {
   const url = 'https://youtu.be/dQw4w9WgXcQ'
-  assert.deepEqual(loneVideoLinkOf(mkBlock([link(url, '歌')])), { url, text: '歌' })
-  assert.notEqual(loneVideoLinkOf(mkBlock([link(url), { t: 'text', v: ' ' }])), null)
-  assert.equal(loneVideoLinkOf(mkBlock([{ t: 'text', v: '看这个 ' }, link(url)])), null)
-  assert.equal(loneVideoLinkOf(mkBlock([link('https://example.test/')])), null)
+  assert.deepEqual(loneMediaLinkOf(mkBlock([link(url, '歌')])), { url, text: '歌' })
+  assert.notEqual(loneMediaLinkOf(mkBlock([link(url), { t: 'text', v: ' ' }])), null)
+  assert.equal(loneMediaLinkOf(mkBlock([{ t: 'text', v: '看这个 ' }, link(url)])), null)
+  assert.equal(loneMediaLinkOf(mkBlock([link('https://example.test/')])), null)
 })
 
-test('换成别的类型时地址不会留成没人读的旧值', () => {
-  const b = mkBlock('标题', { props: { _type: VIDEO_TYPE, _video: 'https://youtu.be/dQw4w9WgXcQ' } })
-  assert.notEqual(videoUrlOf(b), '')
+test('换成别的类型时远程地址不会留成没人读的旧值', () => {
+  const b = mkBlock('标题', { props: { _type: ASSET_TYPE, _remote: 'https://youtu.be/dQw4w9WgXcQ' } })
+  assert.notEqual(remoteUrlOf(b), '')
   setBlockType(b, 'core/quote')
-  assert.equal(videoUrlOf(b), '')
+  assert.equal(remoteUrlOf(b), '')
 })
 
 test('导出成普通链接，标题就是链接的字', () => {
-  const b = mkBlock('标题', { props: { _type: VIDEO_TYPE, _video: 'https://youtu.be/dQw4w9WgXcQ' } })
+  const b = mkBlock('标题', { props: { _type: ASSET_TYPE, _remote: 'https://youtu.be/dQw4w9WgXcQ' } })
   assert.match(renderMarkdown('markdown-outline', b), /\[标题\]\(<?https:\/\/youtu\.be\/dQw4w9WgXcQ>?\)/)
 })
 

@@ -3,12 +3,12 @@
  *
  * 存储/身份仍按「字节 vs 引用」分家：本地来源来自资产库/外部引用（同步、GC、恢复归资产层），
  * 远程来源只是网页地址（不进资产索引、不随库同步）。卡片、块标、播放层、入口只读这里
- * 给出的来源与能力，不再按 `core/asset` / `core/video` 分叉。
+ * 给出的来源与能力，不再按块类型分叉。
  */
 import { assetViewUsable, mediaKindOfMime, type MediaKind } from '../core/infra/assets.ts'
 import { parseVideoLink, type VideoLink, type VideoSite } from '../core/infra/video-link.ts'
-import { assetSourceOf, blockTypeOf, isDeleted, videoUrlOf, type AssetRef, type Block } from '../core/model/model.ts'
-import { ASSET_TYPE, isVideoBlock } from '../core/model/types.ts'
+import { blockSourceOf, blockTypeOf, isDeleted, type AssetRef, type Block } from '../core/model/model.ts'
+import { ASSET_TYPE } from '../core/model/types.ts'
 import { sourceViewOf } from './asset-views.ts'
 
 export type MediaEngineKind = 'html-video' | 'html-audio' | 'webview'
@@ -29,15 +29,13 @@ export type MediaSource =
   | { kind: 'remote'; url: string; media: 'video'; site: VideoSite; link: VideoLink }
 
 export function mediaSourceOf(b: Block): MediaSource | null {
-  if (isDeleted(b)) return null
-  if (isVideoBlock(b)) {
-    const url = videoUrlOf(b)
-    const link = parseVideoLink(url)
-    return link === null ? null : { kind: 'remote', url, media: 'video', site: link.site, link }
-  }
-  if (blockTypeOf(b) !== ASSET_TYPE) return null
-  const source = assetSourceOf(b)
+  if (isDeleted(b) || blockTypeOf(b) !== ASSET_TYPE) return null
+  const source = blockSourceOf(b)
   if (!source) return null
+  if (source.kind === 'remote') {
+    const link = parseVideoLink(source.url)
+    return link === null ? null : { kind: 'remote', url: source.url, media: 'video', site: link.site, link }
+  }
   const view = sourceViewOf(source)
   if (!view) return null
   if (!assetViewUsable(view)) return null

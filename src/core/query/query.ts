@@ -11,7 +11,8 @@
  *    （候选迭代）共用同一份 matcher／`applySort`／回退判据；索引路径见 `index-port.ts`
  *    的 `queryByIndex`；`QuerySpec` 仍是那个 canonical JSON。
  */
-import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, isRecordHost, assetSourceOf, type Block, type IdentityKind } from '../model/model.ts'
+import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, isRecordHost, assetSourceOf, remoteUrlOf, type Block, type IdentityKind } from '../model/model.ts'
+import { parseVideoLink } from '../infra/video-link.ts'
 import { ASSET_TYPE } from '../model/types.ts'
 import { assetKindOf, isAssetKind, type AssetKind } from '../infra/assets.ts'
 import { MARK_KINDS, normMarks, type Content, type Marks } from '../model/runs.ts'
@@ -1199,15 +1200,16 @@ function roleMatches(role: string, b: Block): boolean {
 }
 
 /**
- * `{asset}` 的判定：**块形状是资产**且**字节的能力**等于查询值。
+ * `{asset}` 的判定：媒体/文件块**此刻是什么能力**等于查询值。
  *
- * 只认 `core/asset` 与 `_asset` 槽：`_asset` 写歪在普通块上不构成身体（与身体分派
- * 同一条判据——渲染与查询不许对「这块有没有身体」给两个答案）。
- * 没有读面（资产索引没注入）⇒ 不命中：把「不知道」说成「不是」会让条件静默变空。
+ * 来源按同一个联合分派：owned 查资产索引、external 读引用快照、remote 从站点链接
+ * 派生为 `video`。资产库没有读面时 owned 不命中（不能把「不知道」说成「不是」）。
  */
 function assetKindMatches(kind: string, b: Block, env: QueryEnv): boolean {
   if (!isAssetKind(kind)) return false
   if (blockTypeOf(b) !== ASSET_TYPE) return false
+  const remote = remoteUrlOf(b)
+  if (remote !== '') return kind === 'video' && parseVideoLink(remote) !== null
   const source = assetSourceOf(b)
   if (!source) return false
   const actual =

@@ -22,9 +22,8 @@ import {
   tagsById,
   type Block,
 } from '../src/core/index.ts'
-import { CODE_TYPE, MATH_TYPE, VIDEO_TYPE } from '../src/core/model/types.ts'
+import { CODE_TYPE, MATH_TYPE } from '../src/core/model/types.ts'
 import { IDENTITY_COLORS, isColorValue } from '../src/core/model/model.ts'
-import { MEDIA_FACE_ICON } from '../src/core/infra/assets.ts'
 
 const block = (props: Block['props'], children: Block[] = []): Block => ({
   id: `b-${Math.random().toString(36).slice(2, 8)}`,
@@ -48,7 +47,6 @@ test('faceOf：结构旗回落——标签→hash／日记→calendar／查询�
   assert.equal(faceOf(block({ _kind: 'select' })), 'lucide:sliders-horizontal')
   assert.equal(faceOf(block({ _type: CODE_TYPE })), 'lucide:code')
   assert.equal(faceOf(block({ _type: MATH_TYPE })), 'lucide:sigma')
-  assert.equal(faceOf(block({ _type: VIDEO_TYPE })), MEDIA_FACE_ICON.video)
 })
 
 test('faceOf：自位回落集比指位小一档——页/普通块没有结构旗（圆点兜底）', () => {

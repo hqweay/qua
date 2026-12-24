@@ -1,20 +1,67 @@
-/* 视频块：行里是一格空位（封面），播放器住在独立一层贴着它画 */
+/* 媒体块：行里是一张封面卡，播放器住在独立一层贴着它画 */
 .blk[data-media-block='1'] {
   flex-wrap: wrap;
   row-gap: var(--ui-gap-1);
 }
-.blk[data-media-block='1'] > .blk-video-body {
+.blk[data-media-block='1'] > .blk-asset-body {
   flex: 0 0 auto;
   width: calc(100% - var(--ui-content-offset));
   margin-inline-start: var(--ui-content-offset);
   min-width: 0;
   margin-block-end: var(--ui-gap-3);
 }
-.blk-video-body[data-folded='1'] {
-  display: none;
-}
-.video-url {
+.media-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1);
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+}
+.media-input:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus-ring);
+}
+.media-input-field {
+  flex: 1 1 200px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+.media-input-field:focus {
+  border-color: transparent;
+}
+.media-input-field[aria-invalid='true'] {
+  color: var(--ui-danger);
+}
+.media-input-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+}
+.media-input-btn:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.media-input-error {
+  flex: 1 0 100%;
+  padding-inline: var(--ui-gap-2);
+  color: var(--ui-danger);
+  font-size: var(--ui-fs-xs);
 }
 .media-card {
   display: inline-flex;

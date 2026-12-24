@@ -20,15 +20,18 @@
  *      等字节回来再重画」。
  */
 import {
+  assetFaceIcon,
   bookKindOf,
   assetViewUsable,
   externalFileUrl,
   isImageMime,
-  isVideoMime,
+  mediaKindOfMime,
+  MEDIA_FACE_ICON,
   type AssetMeta,
   type AssetView,
 } from '../core/infra/assets.ts'
-import { blockTypeOf, sourceKeyOf, assetSourceOf, type AssetSource } from '../core/model/model.ts'
+import { blockTypeOf, sourceKeyOf, assetSourceOf, remoteUrlOf, type AssetSource } from '../core/model/model.ts'
+import { parseVideoLink } from '../core/infra/video-link.ts'
 import { ASSET_TYPE } from '../core/model/types.ts'
 import type { AssetNameKind } from '../core/relations/ref.ts'
 import type { Block } from '../core/model/model.ts'
@@ -289,13 +292,25 @@ export function clearSourceMissingForRoot(rootId: string): void {
  */
 export function assetNameKindOf(b: Block): AssetNameKind | undefined {
   if (blockTypeOf(b) !== ASSET_TYPE) return undefined
+  if (remoteUrlOf(b) !== '' && parseVideoLink(remoteUrlOf(b)) !== null) return 'video'
   const source = assetSourceOf(b)
   if (!source) return undefined
   const mime = source.kind === 'external' ? source.ref.mime : assetMetaOf(source.hash)?.mime
   if (bookKindOf(mime) !== null) return 'book'
-  if (isVideoMime(mime)) return 'video'
+  const media = mediaKindOfMime(mime)
+  if (media !== null) return media
   if (isImageMime(mime)) return 'image'
   return undefined
+}
+
+/** 媒体/文件块的块标图标：远程按站点、本地按 MIME；没有来源 ⇒ `undefined`。 */
+export function assetFaceIconOf(b: Block): string | undefined {
+  if (blockTypeOf(b) !== ASSET_TYPE) return undefined
+  if (remoteUrlOf(b) !== '' && parseVideoLink(remoteUrlOf(b)) !== null) return MEDIA_FACE_ICON.video
+  const source = assetSourceOf(b)
+  if (!source) return undefined
+  const mime = source.kind === 'external' ? source.ref.mime : assetMetaOf(source.hash)?.mime
+  return assetFaceIcon(mime)
 }
 
 /** 这一块来源的 MIME（外部看快照，库内看索引）；没有来源 ⇒ `undefined`。 */

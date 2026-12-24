@@ -653,7 +653,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       if (writable) {
         // 链接就是链接；只有视频地址才多给这一条，由用户决定
         if (parseVideoLink(run.url) !== null || isShortVideoLink(run.url)) {
-          add('atom/to-video', t('cmd.link.to-video'), 'core.link/to-video', { atomId: run.id }, 'lucide:video')
+          add('atom/to-media', t('cmd.link.to-media'), 'core.link/to-media', { atomId: run.id }, 'lucide:film')
         }
         rows.push({ id: ATOM_ROW_EDIT_LINK, label: t('ui.atomMenu.editLink'), icon: 'lucide:pencil' })
         if (deps.canFetchLinkTitle) {

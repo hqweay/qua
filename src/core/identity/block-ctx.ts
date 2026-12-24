@@ -9,15 +9,16 @@
  * 由调用方补（编辑器补它那一份；记录面补空选区）。
  */
 import type { Block } from '../model/model.ts'
-import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf } from '../model/model.ts'
-import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, isVideoBlock, loneVideoLinkOf, typeDeclOf } from '../model/types.ts'
+import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf, remoteUrlOf } from '../model/model.ts'
+import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, CODE_TYPE, isMathBlock, loneMediaLinkOf, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isLibraryItem } from '../library/library.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
-import { isImageMime, isVideoMime } from '../infra/assets.ts'
+import { isImageMime, mediaKindOfMime } from '../infra/assets.ts'
+import { parseVideoLink } from '../infra/video-link.ts'
 import { activeView } from '../views/view.ts'
 
 export interface BlockMenuCtxOpts {
@@ -90,7 +91,7 @@ export function blockMenuCtxOf(
      * 图片块的身体没处安放，不给入口，免得换骨架时把图丢掉。
      */
     blockCanBecomeMath: canBecomeMathBlock(b),
-    blockCanBecomeVideo: loneVideoLinkOf(b) !== null,
+    blockCanBecomeMedia: loneMediaLinkOf(b) !== null,
     /**
      * 图片块才有尺寸/对齐/OCR：这些值只对图片有读者。书（PDF/EPUB）也是 asset 骨架，
      * 只看块类型会把它读成图片——用资产 MIME 分家；MIME 未知时保留旧行为（不误伤缺图的图）。
@@ -103,15 +104,15 @@ export function blockMenuCtxOf(
         const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
         return mime === undefined ? true : isImageMime(mime)
       })(),
-    /** 视频块：菜单只给它「播放」这类有读者的动作；外部引用按 `_ref.mime` 认，在线视频按类型认。 */
-    blockIsVideo:
-      isVideoBlock(b) ||
+    /** 媒体块（本地视频/音频与在线视频）：菜单只给它「播放」这类有读者的动作。 */
+    blockIsMedia:
+      (remoteUrlOf(b) !== '' && parseVideoLink(remoteUrlOf(b)) !== null) ||
       (blockTypeOf(b) === ASSET_TYPE &&
         (() => {
           const source = assetSourceOf(b)
           if (!source) return false
           const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
-          return mime !== undefined && isVideoMime(mime)
+          return mime !== undefined && mediaKindOfMime(mime) !== null
         })()),
     /**
      * **资产来源轴**：这块的字节在库里（owned）还是库外文件（external）。

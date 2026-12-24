@@ -8,11 +8,13 @@ import assert from 'node:assert/strict'
 import {
   ASSET_PROP,
   REF_PROP,
+  REMOTE_PROP,
   assetSourceOf,
   isAssetRefValue,
   mkBlock,
+  remoteUrlOf,
   sourceKeyOf,
-  writeAssetSource,
+  writeBlockSource,
   type AssetRef,
 } from '../src/core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from '../src/core/model/types.ts'
@@ -54,7 +56,7 @@ test('来源：owned 与 external 互斥；通知键不撞内容 hash', () => {
   assert.deepEqual(assetSourceOf(owned), { kind: 'owned', hash: 'a'.repeat(64) })
   const ext = mkBlock('视频', { props: { _type: ASSET_TYPE, [REF_PROP]: ref() } })
   assert.deepEqual(assetSourceOf(ext), { kind: 'external', ref: ref() })
-  writeAssetSource(ext, { kind: 'owned', hash: 'b'.repeat(64) })
+  writeBlockSource(ext, { kind: 'owned', hash: 'b'.repeat(64) })
   assert.equal(ext.props?.[ASSET_PROP], 'b'.repeat(64))
   assert.equal(ext.props?.[REF_PROP], undefined, '写 owned 清掉外部槽')
   assert.equal(sourceKeyOf({ kind: 'external', ref: ref() }), 'x:a1b2c3d4:media/lecture 01.mp4')
@@ -76,10 +78,16 @@ test('视频像图不像书：文件名不进正文，空标题在身体展开�
   assert.equal(nameRowHidden(book, false, 'book'), false)
 })
 
-test('落盘形状：`_asset` 与 `_ref` 不许并存', () => {
+test('落盘形状：来源三槽 `_asset`／`_ref`／`_remote` 互斥', () => {
   const both = mkBlock('x', { props: { _type: ASSET_TYPE, [ASSET_PROP]: 'a'.repeat(64), [REF_PROP]: ref() } })
   const ws = { version: WORKSPACE_VERSION, blocks: [both], activeId: both.id, savedAt: 0 }
   assert.equal(parseWorkspaceValue(ws).status, 'corrupt')
+  const remote = mkBlock('r', { props: { _type: ASSET_TYPE, [REMOTE_PROP]: 'https://youtu.be/dQw4w9WgXcQ' } })
+  assert.equal(remoteUrlOf(remote), 'https://youtu.be/dQw4w9WgXcQ')
+  const mixed = mkBlock('m', {
+    props: { _type: ASSET_TYPE, [REMOTE_PROP]: 'https://youtu.be/dQw4w9WgXcQ', [ASSET_PROP]: 'a'.repeat(64) },
+  })
+  assert.equal(parseWorkspaceValue({ ...ws, blocks: [mixed] }).status, 'corrupt')
   const ext = mkBlock('y', { props: { _type: ASSET_TYPE, [REF_PROP]: ref() } })
   assert.equal(parseWorkspaceValue({ ...ws, blocks: [ext] }).status, 'ok')
 })

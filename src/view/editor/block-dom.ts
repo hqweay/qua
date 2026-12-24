@@ -30,6 +30,7 @@ import {
   DISPLAY_PROP,
   LANG_PROP,
   aliasesOf,
+  blockSourceOf,
   blockTypeOf,
   bodyKindOf,
   canSetBlockStyle,
@@ -51,7 +52,6 @@ import {
   traceEmbed,
   isDeleted,
   isMathBlock,
-  isVideoBlock,
   isPropDefBlock,
   isQuietMarkerRow,
   propKindOf,
@@ -271,7 +271,7 @@ export function rowHasInlineViewBody(r: VisibleRow): boolean {
  * 而不是在构造函数里再分一次支。类名**暂不动**：三个壳各有自己的几何，改一处类名
  * 要连带改几十条 CSS 与按类名选行的断言，那是另一件事。
  */
-const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' | 'mathBodyFor' | 'videoBodyFor' }> = {
+const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' | 'mathBodyFor' }> = {
   view: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   automation: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   def: { className: 'blk-view-body', forKey: 'viewBodyFor' },
@@ -279,7 +279,6 @@ const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | '
   code: { className: 'blk-code-host', forKey: 'codeBodyFor' },
   asset: { className: 'blk-asset-body', forKey: 'assetBodyFor' },
   math: { className: 'blk-math-body', forKey: 'mathBodyFor' },
-  video: { className: 'blk-video-body', forKey: 'videoBodyFor' },
 }
 
 /** 造一个身体宿主：类名与归属键查 `BODY_HOST`，岛标记对五种身体一样 */
@@ -302,7 +301,6 @@ const BODY_MOUNT = {
   code: 'codeBody',
   asset: 'assetBody',
   math: 'mathBody',
-  video: 'videoBody',
 } as const satisfies Record<BodyKind, string>
 
 /**
@@ -324,7 +322,6 @@ export const BODY_HIDDEN_LIFECYCLE = {
   code: 'unmount',
   asset: 'unmount',
   math: 'unmount',
-  video: 'unmount',
 } as const satisfies Record<BodyKind, 'keep' | 'unmount'>
 
 /** 全部身体宿主的 `:scope >` 选择器，从 `BODY_HOST` 派生——按 class 找身体格的地方用它，别再手抄一份壳清单 */
@@ -1113,8 +1110,6 @@ export function makeBlockEl(
      * 换行时整块重画；点击进源浮层的动作由装配层在回调里接。
      */
     mathBody?: (b: Block, into: HTMLElement) => void
-    /** **视频块的身体**：封面与空位；播放器住在独立一层，不随行换 */
-    videoBody?: (b: Block, into: HTMLElement) => void
     /**
      * **代码块语言徽章的落点**（点它换语言）。
      *
@@ -1965,7 +1960,8 @@ export function makeBlockEl(
      *    一张长截图不该为一行说明留一棵已解码的图。
      */
     el.dataset.asset = '1'
-    if (assetNameKind === 'video') el.dataset.mediaBlock = '1'
+    // 媒体块（本地/远程视频与音频，以及无来源草稿的原地输入）用媒体形态；图注/导轨不套在媒体上
+    if (assetNameKind === 'video' || assetNameKind === 'audio' || blockSourceOf(b) === null) el.dataset.mediaBlock = '1'
     // 图片的说明是图注：画在图的正下方、跟着图的宽度与对齐（收起态没有图，说明就是这一行的脸）
     if (assetNameKind === 'image' && !bodyHidden) {
       el.dataset.figure = assetAlignOf(b)
@@ -2002,18 +1998,6 @@ export function makeBlockEl(
     if (bodyHidden) body.dataset.folded = '1'
     embedBodyEl = body
     const mount = opts[BODY_MOUNT.math]
-    embedMount = bodyHidden || !mount ? null : () => mount(b, body)
-  } else if (isVideoBlock(b)) {
-    el.dataset.mediaBlock = '1'
-    if (isEmptyContent(b.content)) {
-      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
-      if (ph !== null) tx.dataset.ph = ph
-    }
-    fill(tx)
-    const body = makeBodyHost('video', b.id)
-    if (bodyHidden) body.dataset.folded = '1'
-    embedBodyEl = body
-    const mount = opts[BODY_MOUNT.video]
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
   } else if (blockTypeOf(b) === DIVIDER_TYPE) {
     /**

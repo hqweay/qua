@@ -24,9 +24,8 @@ import {
   type Block,
   type FindBlock,
 } from '../../core/index.ts'
-import { assetFaceIcon } from '../../core/infra/assets.ts'
 import { createIcon, renderIcon } from '../icons.ts'
-import { assetViewOf, sourceMimeOf } from '../asset-views.ts'
+import { assetFaceIconOf, assetViewOf } from '../asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 
 export interface MarkerOpts {
@@ -153,7 +152,7 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   if (o.mirrorRoot !== true && face === undefined) {
     const hash = assetOf(faceBlock)
     const ready = hash === '' || assetViewOf(hash).state === 'ready'
-    const icon = ready ? assetFaceIcon(sourceMimeOf(faceBlock)) : undefined
+    const icon = ready ? assetFaceIconOf(faceBlock) : undefined
     if (icon !== undefined) face = icon
   }
   if (face !== undefined) {

@@ -21,6 +21,7 @@ import {
   isBookMime,
   isImageMime,
   isMarkdownFileName,
+  mediaKindOfMime,
   shortAssetHash,
   sniffAssetMime,
   type AssetMeta,
@@ -30,7 +31,7 @@ import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.
 import { t } from '../../core/infra/msg.ts'
 import { compressImageToAvif } from '../assets/avif.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { blockRefsAsset, flatten, isAssetRefValue, plainText, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
+import { ASSET_TYPE, blockRefsAsset, blockTypeOf, flatten, isAssetRefValue, plainText, remoteUrlOf, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource, type BlockSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
 import {
   assetMetaOf,
@@ -94,9 +95,11 @@ export interface AssetsDeps {
    * 为什么由装配层给：判据（是不是空行）与写路径（`_type` ＋ `_asset` 一笔事务）
    * 都在编辑器那一侧；资产这片只管「字节落库了没有」。
    */
-  turnBlankIntoAssetBlock: (blockId: string, source: AssetSource, title?: string) => boolean
-  /** 显式「插入资产块」：空白行原地变身，有字则在下面新建（返回新块 id；书/视频带名字） */
-  insertAssetBlockAfter: (blockId: string, source: AssetSource, title?: string) => string | null
+  turnBlankIntoAssetBlock: (blockId: string, source: BlockSource, title?: string) => boolean
+  /** 显式「插入媒体/文件块」：空白行原地变身，有字则在下面新建（返回新块 id；书/媒体带名字） */
+  insertAssetBlockAfter: (blockId: string, source: BlockSource, title?: string) => string | null
+  /** 把来源填进一个无来源的媒体草稿块（原地输入框提交/选文件/粘贴路径共用） */
+  fillMediaDraft: (blockId: string, source: BlockSource, title?: string) => boolean
   /** 主进程选一个本机文件并登记成外部引用；web 无此能力 ⇒ `null` */
   pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
   /** 已知路径（拖放的 File 经 `pathOfFile`）直接登记成外部引用；Alt 拖放走这条 */
@@ -274,17 +277,17 @@ export function setupAssets(deps: AssetsDeps) {
       return false
     }
     // 先把字节全部入库（任何一张失败都只是少一张，不影响其它）
-    const metas: { hash: string; title: string; label: string }[] = []
+    const metas: { hash: string; mime: string; title: string; label: string }[] = []
     for (const f of files) {
       const meta = await putAssetBlob(f)
       if (!meta) continue
-      // 书与任意文件靠文件名认得出是谁（行才是名）；图/视频仍不拿文件名当说明行
+      // 书与任意文件靠文件名认得出是谁（行才是名）；图/视频/音频仍不拿文件名当说明行
       const title = isBookMime(meta.mime)
         ? (meta.title || titleFromFileName(f.name))
         : assetKindOf(meta.mime) === null
           ? titleFromFileName(f.name)
           : ''
-      metas.push({ hash: meta.hash, title, label: f.name || t('ui.asset.pastedName') })
+      metas.push({ hash: meta.hash, mime: meta.mime, title, label: f.name || t('ui.asset.pastedName') })
     }
     if (metas.length === 0) return false
     let placed = 0
@@ -306,9 +309,20 @@ export function setupAssets(deps: AssetsDeps) {
         }
         return
       }
-      // 有字的行：全部当行内原子，依次插在同一行（偏移递增）
+      /**
+       * 有字的行：图片/普通文件当行内原子；**视频/音频永远落成媒体块**（视频/音频没有行内
+       * 原子这个露面），插在落点块后面。否则给正文塞一枚 video 原子，点的却是文件 chip。
+       */
       let off = where.offset
+      let tail = where.blockId
       for (const m of metas) {
+        if (mediaKindOfMime(m.mime) !== null) {
+          const id = deps.insertAssetBlockAfter(tail, { kind: 'owned', hash: m.hash }, m.title || undefined)
+          if (!id) break
+          tail = id
+          placed++
+          continue
+        }
         if (deps.getEd().insert.insertAssetAt(where.blockId, off, m.hash, { label: m.label }) === null) break
         off += 1
         placed++
@@ -406,13 +420,29 @@ export function setupAssets(deps: AssetsDeps) {
     })
   }
 
+  /** 这一块是不是一个还没来源的媒体草稿（原地输入框所在的那一块） */
+  function isMediaDraft(blockId: string): boolean {
+    const b = blocks.find(blockId)
+    return Boolean(b && blockTypeOf(b) === ASSET_TYPE && assetSourceOf(b) === null && remoteUrlOf(b) === '')
+  }
+
+  function mediaTitleFor(mime: string, name: string, metaTitle = ''): string {
+    if (isBookMime(mime)) return metaTitle || titleFromFileName(name)
+    return assetKindOf(mime) === null ? titleFromFileName(name) : ''
+  }
+
   /**
-   * **「插入文件块」入口**：图片/PDF/EPUB/Markdown 空行原地变身，有字则在下面新建一块。
+   * **媒体/文件块的统一选文件入口**：本地视频、音频、图片、书与任意文件都在这里入库后
+   * 成为 `core/asset` 块（`owned` 复制进库，或显式 `external` 引用本机文件）。
    *
-   * `blockId` 由块菜单灌进来（用户右键的那一行）；没有就从光标取 —— 两条都是显式目标，
-   * 不把「当前打开的那一屏」当成落点。
+   * `blockId` 若是无来源草稿块 ⇒ 直接把来源填进这一块；否则是插入锚点（右键那一行或光标所在块）。
    */
-  function pickFileBlock(blockId?: string): void {
+  function pickMediaFile(blockId?: string, mode: 'owned' | 'external' = 'owned'): void {
+    if (mode === 'external') {
+      pickExternalMediaBlock(blockId)
+      return
+    }
+    const draft = blockId !== undefined && isMediaDraft(blockId)
     const at = blockId
       ? { blockId, offset: 0 }
       : deps.getEd().insert.caretPoint()
@@ -426,12 +456,45 @@ export function setupAssets(deps: AssetsDeps) {
       void (async () => {
         const meta = await putAssetBlob(file)
         if (!meta) return
-        const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(file.name)) : ''
-        if (deps.insertAssetBlockAfter(at.blockId, { kind: 'owned', hash: meta.hash }, title || undefined) === null) {
-          deps.toast(t('ui.asset.caretGone'), 'warn')
-        }
+        const title = mediaTitleFor(meta.mime, file.name, meta.title)
+        const ok = draft
+          ? deps.fillMediaDraft(blockId!, { kind: 'owned', hash: meta.hash }, title || undefined)
+          : deps.insertAssetBlockAfter(at.blockId, { kind: 'owned', hash: meta.hash }, title || undefined) !== null
+        if (!ok) deps.toast(t('ui.asset.caretGone'), 'warn')
       })()
-    })
+    }, true)
+  }
+
+  /** 粘贴进媒体输入框的字节：首个文件入库后填进草稿块 */
+  async function fillMediaDraftFiles(blockId: string, files: readonly File[]): Promise<boolean> {
+    if (!isMediaDraft(blockId)) return false
+    const file = files[0]
+    if (!file) return false
+    const meta = await putAssetBlob(file)
+    if (!meta) return false
+    const title = mediaTitleFor(meta.mime, file.name, meta.title)
+    return deps.fillMediaDraft(blockId, { kind: 'owned', hash: meta.hash }, title || undefined)
+  }
+
+  /**
+   * 粘贴进媒体输入框的本机路径：注册来源 → 流式复制进库 → 填进草稿块（owned）。
+   * 默认复制入库，与拖放/粘贴文件同一条承诺；只有「引用本机文件」按钮才登记 external。
+   */
+  async function fillMediaDraftFromPath(blockId: string, path: string): Promise<boolean> {
+    if (!isMediaDraft(blockId)) return false
+    if (!deps.registerExternalPath || !deps.copyIntoLibraryRef) {
+      deps.toast(t('ui.media.localPathUnsupported'), 'warn')
+      return false
+    }
+    const ref = await deps.registerExternalPath(path)
+    if (!ref) return false
+    const meta = await deps.copyIntoLibraryRef(ref)
+    if (!meta) return false
+    primeAsset(meta)
+    deps.onAssetImported?.()
+    const name = ref.path.split('/').pop() ?? ''
+    const title = mediaTitleFor(meta.mime, name, meta.title)
+    return deps.fillMediaDraft(blockId, { kind: 'owned', hash: meta.hash }, title || undefined)
   }
 
   /**
@@ -580,6 +643,7 @@ export function setupAssets(deps: AssetsDeps) {
    * `rootId + 相对路径 + 版本快照`；web 没有这条能力，明确说而不是静默失败。
    */
   function pickExternalMediaBlock(blockId?: string): void {
+    const draft = blockId !== undefined && isMediaDraft(blockId)
     const at = blockId ? { blockId, offset: 0 } : deps.getEd().insert.caretPoint()
     if (!at) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
@@ -594,8 +658,11 @@ export function setupAssets(deps: AssetsDeps) {
       }
       const source: AssetSource = { kind: 'external', ref: picked.ref }
       // 图和视频都是脸，不拿文件名当标题；书与任意文件的名字是身份，允许文件名兜底。
-      const title =
-        isBookMime(picked.ref.mime) || assetKindOf(picked.ref.mime) === null ? titleFromFileName(picked.name) : ''
+      const title = mediaTitleFor(picked.ref.mime, picked.name)
+      if (draft) {
+        if (!deps.fillMediaDraft(blockId!, source, title || undefined)) deps.toast(t('ui.asset.caretGone'), 'warn')
+        return
+      }
       if (deps.turnBlankIntoAssetBlock(at.blockId, source, title || undefined)) return
       if (deps.insertAssetBlockAfter(at.blockId, source, title || undefined) === null) {
         deps.toast(t('ui.asset.caretGone'), 'warn')
@@ -800,8 +867,9 @@ export function setupAssets(deps: AssetsDeps) {
     pickAssetValue,
     ingestAssetFiles,
     pickImageViaFileInput,
-    pickFileBlock,
-    pickExternalMediaBlock,
+    pickMediaFile,
+    fillMediaDraftFiles,
+    fillMediaDraftFromPath,
     openExternalUrl,
     retryExternalBlock,
     reimportExternalBlock,

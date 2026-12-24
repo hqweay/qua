@@ -207,12 +207,12 @@ export function bookIconName(kind: BookKind): 'book-open' | 'book-text' {
  * pdf 与 epub 合成 `book`：阅读面由同一个引擎族接、同一套摘录语义；把格式漏进
  * 条件语言，用户就会去问「哪些是 pdf」——那是资产详情，不是块的事实。
  */
-export type AssetKind = 'image' | 'book' | 'video'
+export type AssetKind = 'image' | 'book' | 'video' | 'audio'
 
-export const ASSET_KINDS = ['image', 'book', 'video'] as const
+export const ASSET_KINDS = ['image', 'book', 'video', 'audio'] as const
 
 export function isAssetKind(v: unknown): v is AssetKind {
-  return v === 'image' || v === 'book' || v === 'video'
+  return v === 'image' || v === 'book' || v === 'video' || v === 'audio'
 }
 
 /**
@@ -231,6 +231,7 @@ export function assetKindOf(mime: string | undefined): AssetKind | null {
   if (bookKindOf(mime) !== null) return 'book'
   if (isImageMime(mime)) return 'image'
   if (isVideoMime(mime)) return 'video'
+  if (isAudioMime(mime)) return 'audio'
   return null
 }
 
@@ -379,6 +380,10 @@ export function extOf(mime: string): string {
       return 'ogg'
     case 'audio/mp4':
       return 'm4a'
+    case 'audio/aac':
+      return 'aac'
+    case 'audio/flac':
+      return 'flac'
     case 'text/plain':
       return 'txt'
     case 'text/markdown':
@@ -427,6 +432,10 @@ export function mimeOfExt(filename: string): string | null {
       return 'audio/ogg'
     case 'm4a':
       return 'audio/mp4'
+    case 'aac':
+      return 'audio/aac'
+    case 'flac':
+      return 'audio/flac'
     case 'txt':
       return 'text/plain'
     case 'md':

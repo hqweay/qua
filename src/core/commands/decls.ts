@@ -132,15 +132,10 @@ export const COMMANDS: CommandDecl[] = [
   // `preset` 只是验收/演示用的旁路（`ready` / `missing`）；不传 ⇒ 选一张真图入库
   { name: 'core.editor/insert-image', title: t('cmd.editor.insert-image'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { preset: { type: 'string', enum: ['ready', 'missing'] } }, keywords: ['image', 'asset', t('menu.kw.image')] },
   /**
-   * 插入**文件块**（图片／PDF／EPUB／Markdown 独占一块）：与 `insert-image` 共用校验与入库，落点不同
-   * —— 前者把图放进这一行，这条把文件变成一块。`blockId` 由块菜单灌（右键的那一行）。
+   * **插入媒体/文件块**（统一入口）：本地视频/音频/图片/书/文件与在线视频都落成
+   * 同一个 `core/asset` 骨架；来源先选再建块（URL、文件复制入库、显式引用本机文件）。
    */
-  { name: 'core.editor/insert-file-block', title: t('cmd.editor.insert-file-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'file', 'document', 'book', 'markdown', 'pdf', 'epub', 'block', 'asset', t('menu.kw.file'), t('menu.kw.image')] },
-  /**
-   * 引用本机媒体（图片/视频/书）：只登记来源，不拷贝字节。
-   * 与 `insert-file-block` 的分界是拥有关系，不是格式。
-   */
-  { name: 'core.editor/reference-media', title: t('cmd.editor.referenceMedia'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['media', 'video', 'image', 'book', 'reference', 'file', 'external'], actsOn: 'block' },
+  { name: 'core.editor/insert-media', title: t('cmd.editor.insert-media'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' }, url: { type: 'string' }, pick: { type: 'string', enum: ['owned', 'external'] } }, keywords: ['media', 'video', 'audio', 'image', 'file', 'book', 'bilibili', 'youtube', 'document', 'asset', 'reference', 'external', t('menu.kw.video'), t('menu.kw.file'), t('menu.kw.image')] },
   /**
    * **并入资产库**：external→owned，把引用的一份本机文件流式复制进库并换来源（一笔撤销）。
    * 与卡上的同名按钮同一动作；块菜单按来源轴在场（`blockAssetExternal`）。
@@ -156,9 +151,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/selection-to-math', title: t('cmd.editor.selection-to-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), keywords: ['math', 'latex', 'tex', 'convert'] },
   { name: 'core.editor/open-math', title: t('ui.math.editTitle'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' } }, hidden: true, actsOn: 'block' },
   /** 数学块：空行原地变身，有内容在下面新建；同样建出来就打开源编辑器 */
-  { name: 'core.editor/insert-video', title: t('cmd.editor.insert-video'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' }, url: { type: 'string' } }, keywords: ['video', 'bilibili', 'youtube', t('menu.kw.video')] },
-  { name: 'core.block/set-video', title: t('cmd.block.set-video'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { required: ['blockId', 'url'], blockId: { type: 'string', ref: 'block' }, url: { type: 'string' } }, hidden: true },
-  { name: 'core.link/to-video', title: t('cmd.link.to-video'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { required: ['atomId'], atomId: { type: 'string' } }, hidden: true },
+  { name: 'core.link/to-media', title: t('cmd.link.to-media'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['video', 'media', 'bilibili', 'youtube', t('menu.kw.video')], hidden: true, actsOn: 'block' },
   { name: 'core.editor/insert-math-block', title: t('cmd.editor.insert-math-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', 'block', t('menu.kw.math')] },
   // 外链：`url` 必填（协议白名单在 `core/link.ts`）、`text` 是这个链接显示的字（省略 ⇒ 显示地址）
   { name: 'core.editor/insert-link', title: t('cmd.editor.insert-link'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { url: { type: 'string' }, text: { type: 'string' } }, keywords: ['link', 'url', t('menu.kw.link')] },
