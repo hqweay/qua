@@ -3508,7 +3508,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
   await page.waitForSelector('.confirm', { state: 'attached', timeout: 8000 })
   const asked = await page.locator('.confirm .confirm-body').textContent()
   assert((asked ?? '').includes('永久删除'), `确认框应说明永久删除：${asked}`)
-  await page.locator('.confirm .ghost').click()
+  await page.locator('.confirm .confirm-cancel').click()
   await page.waitForTimeout(200)
   const afterCancel =
     (await page.evaluate(() => window.qua.assetIndex()))?.rows ?? []
@@ -4880,7 +4880,7 @@ await check('E31 资料库：拖入文件、网页确认、窄窗覆盖、导出
       })
     })
     await drop('link')
-    await page.locator('.confirm-actions .ghost').click()
+    await page.locator('.confirm-actions .confirm-cancel').click()
     assert(await app.evaluate(() => globalThis.archiveCalls.length === 0), '取消网页存档不得联网')
     await drop('link')
     await page.locator('.confirm-ok').click()

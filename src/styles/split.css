@@ -63,6 +63,18 @@
   margin-inline: auto;
   padding-block-start: var(--ui-gap-6);
 }
+@container (max-width: 340px) {
+  /* 窄屏仍是正文 measure 的左缘：同一条窄 pad 给抬头与正文，路径才装得下 4 颗按钮 */
+  .split-head {
+    inline-size: min(
+      calc(var(--ui-editor-w) * var(--qua-page-zoom, 1)),
+      calc(100% - var(--ui-gap-5) * 2 * var(--qua-page-zoom, 1))
+    );
+  }
+  .split-doc {
+    inline-size: min(var(--ui-editor-w), 100% - var(--ui-gap-5) * 2);
+  }
+}
 /* 副面板借窗口卡的身体，不要它的壳：抬头由面板自己画 */
 .split-doc > .dock-card {
   display: block;
