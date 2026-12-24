@@ -47,7 +47,7 @@ import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
-import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
+import { BlockEditor, clearRefBadgeCache, refreshAppearanceInLiveEditors, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
@@ -2423,7 +2423,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
       patch.docParaGap !== undefined ||
       patch.docShowInfo !== undefined
     ) {
-      ;(ed as BlockEditor | undefined)?.refreshAppearance()
+      refreshAppearanceInLiveEditors()
     }
     scheduleDeviceSave()
   },

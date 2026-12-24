@@ -1,5 +1,6 @@
 /** 主题不合格的原因（稳定错误码；文案在 `infra/theme.ts`） */
 export type ThemeIssueCode =
+  | 'id'
   | 'name'
   | 'css-too-long'
   | 'css-nul'

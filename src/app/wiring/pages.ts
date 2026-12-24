@@ -789,12 +789,68 @@ export function setupPages(deps: PagesDeps) {
 
   /** 副面板里的前进／后退：跳过已删的块与只有主面板放得下的日记流 */
   function paneHistory(tab: BlockTabState, dir: 'back' | 'forward'): boolean {
+    const pinned = tab.pinned === true
     const from = tab.nav[dir]
     const to = tab.nav[dir === 'back' ? 'forward' : 'back']
-    while (from.length > 0) {
-      const point = from.pop()!
+    const stack = pinned ? [...from] : from
+    let removed = false
+    const skip = (): void => {
+      if (pinned) stack.pop()
+      else {
+        from.pop()
+        removed = true
+      }
+    }
+    while (stack.length > 0) {
+      const point = stack[stack.length - 1]!
+      if (point.feed || point.id === tab.activeId) {
+        skip()
+        continue
+      }
       const b = kb.get(point.id)
-      if (point.feed || !b || isDeleted(b) || point.id === tab.activeId) continue
+      if (!b) {
+        if (!kb.isLoaded(point.id)) {
+          if (!pinned) {
+            from.pop()
+            removed = true
+          }
+          deps.loadDocThen([point.id], () => {
+            if (!tabs.includes(tab)) return
+            if (!kb.isLoaded(point.id)) {
+              console.warn('[doc] history target still missing; skip:', point.id)
+              if (removed) emitTabs()
+              return
+            }
+            if (!paneHistory(tab, dir) && removed) emitTabs()
+          })
+          return true
+        }
+        skip()
+        continue
+      }
+      if (isDeleted(b)) {
+        skip()
+        continue
+      }
+      if (pinned) {
+        // 钉住页签的历史只读：不开改它，目标另开一张未钉住的页签（与主面板同口径）
+        const existing = tabs.find((x) => x.id !== tab.id && tabShowsView(x, point.id, false))
+        if (existing) {
+          activateTab(existing.id)
+          emitTabs()
+          return true
+        }
+        const made = makeTabWithRoots(point.id, false, rootsFor(b))
+        if (!made || made.kind !== 'block') return false
+        made.state = point.state ?? emptyViewState()
+        const at = tabs.indexOf(tab)
+        if (at < 0) return false
+        tabs.splice(at + 1, 0, made)
+        split()?.showTab(made.id)
+        emitTabs()
+        return true
+      }
+      from.pop()
       const s = split()
       s?.capture(tab.id)
       to.push({ id: tab.activeId, feed: false, state: tab.state })
@@ -804,6 +860,7 @@ export function setupPages(deps: PagesDeps) {
       emitTabs()
       return true
     }
+    if (removed) emitTabs()
     return false
   }
 

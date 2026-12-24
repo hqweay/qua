@@ -731,6 +731,7 @@ export const EN3 = {
   'ui.theme.mode.system': 'Follow system',
   'ui.theme.mode.light': 'Light',
   'ui.theme.mode.dark': 'Dark',
+  'ui.theme.issue.id': 'The theme id is not valid',
   'ui.theme.issue.name': 'Give the theme a name (up to 80 characters)',
   'ui.theme.issue.css-too-long': 'The CSS is too long (200,000 characters at most)',
   'ui.theme.issue.css-nul': 'The CSS has an unsupported character',

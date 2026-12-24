@@ -2267,6 +2267,7 @@ export const MSG = {
   'ui.theme.mode.system': '跟随系统',
   'ui.theme.mode.light': '亮',
   'ui.theme.mode.dark': '暗',
+  'ui.theme.issue.id': '主题编号不合法',
   'ui.theme.issue.name': '主题要有名字，最多 80 个字',
   'ui.theme.issue.css-too-long': '样式太长了（最多 20 万字）',
   'ui.theme.issue.css-nul': '样式里有不能用的字符',

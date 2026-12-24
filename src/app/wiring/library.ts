@@ -112,7 +112,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
     }
     for (const id of ids) {
       const b = kb.getIncludingDeleted(id)
-      if (id === LIBRARY_ROOT_ID || !b || isLibraryItem(b)) {
+      const wasItem = cached?.byRef.has(id) === true
+      if (id === LIBRARY_ROOT_ID || !b || wasItem || isLibraryItem(b)) {
         cached = null
         return soon()
       }

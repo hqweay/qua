@@ -826,7 +826,7 @@ export class SyncEngine {
    * `start-after`**（从自己的游标之后开始，与新增包数同阶）。旧写法把整个日志区
    * 列一遍再筛——成本随历史线性增长，而历史正是截断要对付的东西。
    */
-  async pull(opts: { includeOwn?: boolean; catchUp?: boolean } = {}): Promise<PullResult> {
+  async pull(opts: { includeOwn?: boolean; caught?: Readonly<Record<string, number>> } = {}): Promise<PullResult> {
     const snap = await this.bookSnapshot()
     const cursors = snap.cursors()
     const prefixes = await this.store.listPrefixes('logs/')
@@ -841,7 +841,7 @@ export class SyncEngine {
      * **还没见过任何别的设备时，先看有没有快照**：第一次同步写的是一份基线快照，
      * 不写日志，只看 `logs/` 会以为对面什么都没有（换了存储位置、账本作废之后就是这样）。
      */
-    if (opts.catchUp !== false && !Object.keys(cursors).some((d) => d !== this.opts.dev)) {
+    if (opts.caught === undefined && !Object.keys(cursors).some((d) => d !== this.opts.dev)) {
       for (const prefix of await this.store.listPrefixes('snapshots/')) {
         const dev = prefix.split('/')[1]
         if (dev !== undefined && dev !== '' && dev !== this.opts.dev) behind.set(dev, 0)
@@ -898,8 +898,10 @@ export class SyncEngine {
       for (const [i, { parsed }] of candidates.entries()) {
         const pack = loaded[i]
         if (pack === null || pack === undefined) continue // 坏包：由它后面那一包发现缺口
-        const missing = pack.prev !== undefined && pack.prev > 0 ? (pack.prev > at ? pack.prev : 0) : parsed.seq - 1 > at ? parsed.seq - 1 : 0
-        if (missing > 0 && opts.catchUp !== false) {
+        // `prev === 0` 是发送方明说「远端没有更早的包」，不是缺口；只有旧包不带 prev 才按序号猜
+        const missing =
+          pack.prev !== undefined ? (pack.prev > at ? pack.prev : 0) : parsed.seq - 1 > at ? parsed.seq - 1 : 0
+        if (missing > 0 && (opts.caught?.[dev] ?? 0) < missing) {
           const why = await gaps.why(dev, at, missing, pack.prev !== undefined && pack.prev > 0)
           if (why === 'covered') {
             behind.set(dev, missing)
@@ -971,15 +973,23 @@ export class SyncEngine {
      */
     if (behind.size === 0) return { packs: applied, ops: opsApplied, conflicts, waiting }
     const merged = new Set<string>()
+    const covered: Record<string, number> = { ...(opts.caught ?? {}) }
     for (const [dev, seq] of behind) {
       const m = await gaps.covering(dev, seq)
       if (m === null || merged.has(`${m.dev}/${m.seq}`)) continue
       merged.add(`${m.dev}/${m.seq}`)
+      const reach = m.dev === dev ? Math.max(m.seq, m.cur[dev] ?? 0) : (m.cur[dev] ?? 0)
+      if (reach > 0) covered[dev] = Math.max(covered[dev] ?? 0, reach)
       opsApplied += await this.applySnapshot(m)
     }
-    const rest = await this.pull({ ...opts, catchUp: false })
+    const rest = await this.pull({ ...opts, caught: covered })
     for (const [k, v] of rest.conflicts) conflicts.set(k, v)
-    return { packs: applied + rest.packs, ops: opsApplied + rest.ops, conflicts, waiting: [...waiting, ...rest.waiting] }
+    return {
+      packs: applied + rest.packs,
+      ops: opsApplied + rest.ops,
+      conflicts,
+      waiting: [...new Set([...waiting, ...rest.waiting])],
+    }
   }
 
   /**
@@ -1907,7 +1917,9 @@ export class SyncEngine {
     const saved = await this.lib.flush()
     if (!saved) throw new Error('sync: local save failed; snapshot cursors not advanced')
     this.appliedDirty = false
-    this.delta.cursors = mergeCtx(this.delta.cursors ?? {}, m.cur)
+    const merged = mergeCtx(this.delta.cursors ?? {}, m.cur)
+    // 快照序号本身也是这一设备消费掉的槽位；不记进游标，下一轮会把同一份快照判成缺口再拉一遍
+    this.delta.cursors = { ...merged, [m.dev]: Math.max(merged[m.dev] ?? 0, m.seq) }
     await this.commit()
     return ops
   }

@@ -531,7 +531,9 @@ export function setupSplit(deps: SplitWiringDeps) {
     close: (id) => void closePane(id),
     history: (id, dir) => {
       const p = panes.get(id)
-      if (p) tabs.paneHistory(p.tabId, dir)
+      if (!p) return
+      setFocused(id)
+      tabs.paneHistory(p.tabId, dir)
     },
     menu: openPaneMenu,
     dragStart: (id, e) => {

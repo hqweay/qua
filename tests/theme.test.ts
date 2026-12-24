@@ -75,6 +75,8 @@ test('自己调的主题：存、改、删、导出再导入；删掉正在用�
   assert.deepEqual(api.save({ id: r.id, name: '雨天', variant: 'light', css: ':root{--ui-accent:red}' }), { ok: true, id: r.id, name: '雨天' })
   assert.equal(prefs.customThemes.length, 1, '改是改那一份，不多出一份')
   assert.deepEqual(api.save({ name: '', variant: 'light', css: '@import "x"' }), { ok: false, issues: [{ code: 'name' }, { code: 'css-at-import' }] })
+  assert.deepEqual(api.save({ id: 'Not Valid!', name: '坏编号', variant: 'light', css: CSS }), { ok: false, issues: [{ code: 'id' }] })
+  assert.equal(prefs.customThemes.length, 1, '非法编号不落盘')
   assert.deepEqual(api.snapshot().themes.map((t) => [t.name, t.plugin]), [['雨天', undefined], ['插件的', '某插件']])
 
   assert.equal(api.exportFile('pack--a'), null, '别人的插件不从这里转手')

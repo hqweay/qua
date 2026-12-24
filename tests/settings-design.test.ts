@@ -332,5 +332,5 @@ test('外观 token 与作用域：界面字号只改 --ui-fs 阶梯；文档字�
   assert.match(blockDom, /ui\.settings\.docInfoCreated/)
   assert.match(blockDom, /ui\.settings\.docInfoModified/)
   assert.match(main, /showDocInfo: \(\) => prefs\(\)\.docShowInfo/)
-  assert.match(main, /refreshAppearance\(\)/)
+  assert.match(main, /refreshAppearanceInLiveEditors\(\)/)
 })

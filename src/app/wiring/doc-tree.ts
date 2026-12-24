@@ -129,8 +129,10 @@ export function setupDocTree(d: DocTreeDeps) {
     if (!ids) return invalidate()
     for (const id of ids) {
       const b = kb.getIncludingDeleted(id)
+      // 曾经在树里、现在失去 page/tag 露面 ⇒ 旧树还留着那一行，也得作废
+      const wasTarget = cached?.byRef.has(id) === true
       // 认不出来的（刚删、刚清除）按可能相关算；普通块打字到这里就结束
-      if (id === DOC_TREE_BLOCK_ID || !b || isDocTreeTarget(b)) return invalidate()
+      if (id === DOC_TREE_BLOCK_ID || !b || wasTarget || isDocTreeTarget(b)) return invalidate()
       if (previewed.has(id)) return invalidate()
     }
   })
