@@ -532,7 +532,7 @@ export interface DerivedCardDecl {
  * 加一张卡时漏掉一边的表现是「画廊里有、点了没反应」。
  */
 export const DERIVED_CARDS: readonly DerivedCardDecl[] = [
-  { id: 'longlib', icon: 'lucide:library', label: 'ui.longlib.title' },
+  { id: 'longlib', icon: 'lucide:library', label: 'ui.lib.title' },
   { id: 'doctree', icon: 'lucide:folder-tree', label: 'ui.doctree.title' },
   { id: 'library', icon: 'lucide:library', label: 'ui.library.title' },
   { id: 'calendar', icon: 'lucide:calendar-days', label: 'ui.cal.title' },

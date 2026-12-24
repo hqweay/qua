@@ -17,6 +17,7 @@ export type StateFieldKind = 'scalar' | 'set' | 'string-list' | 'records' | 'map
 export const STATE_FIELD_KIND = {
   dock: 'scalar',
   pageMode: 'scalar',
+  libraryView: 'scalar',
   folded: 'set',
   bodyFolded: 'set',
   mountViews: 'map',

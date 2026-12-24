@@ -150,14 +150,14 @@ test('页签图标可显式配置：自定义优先、清空回落内容派生�
   assert.equal(normalizePrefs(undefined).dock.left.tabs[0]!.icon, undefined, '缺省不写 icon，继续按内容派生')
 })
 
-test('面板候选表：顺序固定为资料库（Quiet 体验面）/资料库目录/助手/搜索/目录归属/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
+test('面板候选表：顺序固定为资料库/资料库目录/助手/搜索/目录归属/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
   const items = dockPanelItems({ assistantAvailable: true, hasBlocks: true })
   assert.deepEqual(
     items.map((i) => i.id),
     ['longlib', 'doctree', 'assistant', 'search', 'belongs', 'library', 'calendar', 'trash', 'shortcut', 'blank-tab'],
   )
   assert.equal(items.every((i) => i.disabledReason === undefined), true, '空页签且桌面版可用时都可选')
-  assert.equal(items[0]!.label, 'ui.longlib.title')
+  assert.equal(items[0]!.label, 'ui.lib.title')
   assert.equal(items[0]!.icon, 'lucide:library')
   assert.equal(items[1]!.label, 'ui.dock.panel.doctree')
   assert.equal(items[2]!.label, 'ui.dock.panel.assistant')
@@ -198,7 +198,7 @@ test('页签/启动器文案键中英齐全', () => {
   for (const key of [
     'ui.dock.addPanel',
     'ui.dock.launcherTitle',
-    'ui.longlib.title',
+    'ui.lib.title',
     'ui.dock.panel.doctree',
     'ui.dock.panel.assistant',
     'ui.dock.panel.search',

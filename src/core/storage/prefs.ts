@@ -235,6 +235,8 @@ export interface Prefs {
 
   /** 资料库目录里动过手的展开／收起（缺省：第一层展开、往下收起） */
   docTreeOpen: Record<string, boolean>
+  /** 资料库文件夹页怎么摆 */
+  libraryView: 'card' | 'list'
   /** 最近收录过的几页（「收录到…」排在最前） */
   docTreeRecent: string[]
   directorySorts: Partial<Record<'page' | 'tag' | 'schema' | 'automation', 'name' | 'time'>>
@@ -617,6 +619,7 @@ export const DEFAULT_PREFS: Prefs = {
   mountViews: {},
   directorySorts: {},
   docTreeOpen: {},
+  libraryView: 'card',
   docTreeRecent: [],
   mountGroups: {},
   pageMode: 'outline',
@@ -1015,6 +1018,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     journalMounts: canonicalMountEntries(p.journalMounts),
     mountViews,
     directorySorts,
+    libraryView: p.libraryView === 'list' ? 'list' : 'card',
     docTreeOpen: (() => {
       const raw = p.docTreeOpen
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}

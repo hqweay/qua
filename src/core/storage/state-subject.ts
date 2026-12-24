@@ -27,6 +27,7 @@ export const STATE_SUBJECT = {
   mountGroups: 'library',
   directorySorts: 'library',
   docTreeOpen: 'library',
+  libraryView: 'library',
   docTreeRecent: 'library',
   pageMode: 'library',
   journalMounts: 'library',

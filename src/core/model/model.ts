@@ -25,7 +25,14 @@ import { isSafeAssetRelPath } from '../infra/safe-path.ts'
  * 「这一行有没有身份」用 `hasIdentity`（名字 ∪ 列表 ∪ 由数据派生的身份），
  * 别拿「列表非空」当判据 —— 日记／定义／查询块的列表集合是空的。
  */
-export type BlockList = 'page' | 'tag'
+export const BLOCK_LISTS = ['page', 'tag', 'doc', 'folder'] as const
+/**
+ * `page`／`tag` 是大纲世界的露面；`doc`／`folder` 是**资料库**的露面（`core/library`）。
+ * 两边互不包含：资料库的文档不戴 `page`，所以大纲的页清单、候选、目录天生看不见它。
+ */
+export type BlockList = (typeof BLOCK_LISTS)[number]
+
+export const isBlockList = (v: unknown): v is BlockList => (BLOCK_LISTS as readonly unknown[]).includes(v)
 
 /** 这一块以哪些身份露面（`props._lists`）。无序集合；重复不承载语义。 */
 export const LISTS_PROP = '_lists' as const
@@ -47,10 +54,10 @@ export const DISPLAY_PROP = '_display' as const
  */
 export const ICON_PROP = '_icon' as const
 
-/** `_lists` 的形状判据（读路径与落盘校验共用同一份）：值 ∈ {page,tag}、无重复 */
+/** `_lists` 的形状判据（读路径与落盘校验共用同一份）：值 ∈ `BLOCK_LISTS`、无重复 */
 export function isListsValue(v: unknown): boolean {
   if (!Array.isArray(v)) return false
-  if (!v.every((l) => l === 'page' || l === 'tag')) return false
+  if (!v.every(isBlockList)) return false
   return new Set(v).size === v.length
 }
 
@@ -888,7 +895,7 @@ export interface Block {
 export function listsOf(b: Block | undefined): BlockList[] {
   const raw = b?.props?.[LISTS_PROP]
   if (!Array.isArray(raw)) return []
-  return raw.filter((x): x is BlockList => x === 'page' || x === 'tag')
+  return raw.filter(isBlockList)
 }
 
 /**
@@ -907,7 +914,7 @@ export function hasList(b: Block | undefined, list: BlockList): boolean {
  * 「是不是纯页/纯标」与「戴没戴」是两个问题（`hasList` 只答后者）；纯度的判据只留
  * 这一份，各处别再内联 `hasList(x) && !hasList(y)`——那正是兼位形状被整块漏掉的写法。
  */
-export function pureListOf(b: Block | undefined): BlockList | null {
+export function pureListOf(b: Block | undefined): 'page' | 'tag' | null {
   const page = hasList(b, 'page')
   if (page === hasList(b, 'tag')) return null
   return page ? 'page' : 'tag'
@@ -1087,7 +1094,8 @@ export type IdentityKind = (typeof IDENTITY_KINDS)[number]
  *    会让每个有名内容块都长出一行 `data-role`，样式与冒烟都跟着被污染。
  */
 export function identityTags(b: Block | undefined): IdentityKind[] {
-  const tags: IdentityKind[] = [...listsOf(b)]
+  // 资料库的露面不进外观标记：那是大纲行首 chrome 的事，文档页自己有一套
+  const tags: IdentityKind[] = listsOf(b).filter((l): l is 'page' | 'tag' => l === 'page' || l === 'tag')
   if (isJournalBlock(b)) tags.push('journal')
   if (isPropDefBlock(b)) tags.push('schema')
   if (isQueryBlock(b)) tags.push('query')

@@ -49,7 +49,7 @@
  *    结果改按**表面实例**冻结（内存里，重开重算），不再是块上的一格数据。
  *    落盘侧因此没有「这一格缺席」这回事 —— 缺席是唯一形状。
  */
-import { ALIASES_PROP, DELETED_AT_PROP, DISPLAY_PROP, LISTS_PROP, type Block, type BlockList } from '../model/model.ts'
+import { ALIASES_PROP, DELETED_AT_PROP, DISPLAY_PROP, LISTS_PROP, isBlockList, type Block, type BlockList } from '../model/model.ts'
 import { META_KEYS } from '../identity/library.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
 import { normalizeOrds } from '../model/order.ts'
@@ -321,7 +321,7 @@ function listWrites(b: Block): RowWrite[] {
 
 function listRows(block: string, raw: unknown): RowWrite[] {
   if (!Array.isArray(raw)) return []
-  return [...new Set(raw.filter((x): x is BlockList => x === 'page' || x === 'tag'))].map((list) => ({
+  return [...new Set(raw.filter(isBlockList))].map((list) => ({
     table: 'BlockList' as const,
     op: 'upsert' as const,
     key: { block, list },
@@ -666,7 +666,7 @@ export function rowsToWorkspace(raw: RawLibraryRows): StoredWorkspace {
   for (const r of raw.lists) {
     const b = blocks.get(str(r.block)!)
     const list = str(r.list)
-    if (!b || (list !== 'page' && list !== 'tag')) continue
+    if (!b || !isBlockList(list)) continue
     const prev = (b.props?.[LISTS_PROP] as BlockList[] | undefined) ?? []
     b.props = { ...(b.props ?? {}), [LISTS_PROP]: [...prev, list] }
   }

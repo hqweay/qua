@@ -212,8 +212,9 @@ import {
  *            旧 `'#'`\/`'tag'` 语义不变、不重分类；同样无损抬版（内容零改写）。
  * v57 → v58：**历史 `flavor:'#'` 显式合并**（标签类/普通目标 → `tag`，实例目标 → `obj`）。
  *            v55–v57 由 `migrateWorkspace` 一次到位；正式版随迁移步一并删掉旧风味兼容。
+ * v58 → v59：**露面值域加 `doc`／`folder`**（资料库的文档与文件夹）；无损抬版，内容零改写。
  */
-export const WORKSPACE_VERSION = 58
+export const WORKSPACE_VERSION = 59
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {
@@ -356,10 +357,10 @@ function isBlock(x: unknown): x is Block {
   if (refDisplayInherit !== undefined && !isRefDisplayInheritValue(refDisplayInherit)) return false
   const uiPosition = b.props[UI_POSITION_PROP]
   if (uiPosition !== undefined && !isUiPositionValue(uiPosition)) return false
-  // 不变量：在列表里 ⇒ 至少有一个名字（不能出现在页/标签列表里却没有任何地址）。
+  // 不变量：在页/标签列表里 ⇒ 至少有一个名字（资料库的文档靠正文第一行叫名字，没有地址）。
   // 这里只拦「有列表、完全没有 _aliases」；别名数组本身的空/空串已在上面判 corrupt。
   const listsCell = b.props[LISTS_PROP]
-  if (Array.isArray(listsCell) && listsCell.length > 0 && !Array.isArray(b.props[ALIASES_PROP])) return false
+  if (Array.isArray(listsCell) && (listsCell.includes('page') || listsCell.includes('tag')) && !Array.isArray(b.props[ALIASES_PROP])) return false
   /**
    * 不变量：**源的声明互斥**（`_query`／`_items`／`_embed` 只许有一个）。
    *

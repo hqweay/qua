@@ -1643,6 +1643,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       }
     }
     const marker = path.find((n): n is HTMLElement => n instanceof HTMLElement && 'focusFor' in n.dataset)
+    // 文档里的抓手＝这一段的操作入口（点开菜单、拖着移动）；带修饰键仍按「开到别处」走
+    if (marker?.dataset.focusFor && c.dataset.presentation === 'document' && openActionOf(e) === 'center') {
+      e.preventDefault()
+      br.onBlockMenu(marker.dataset.focusFor, (marker.querySelector('.grip') ?? marker).getBoundingClientRect(), marker.closest<HTMLElement>('.blk')?.dataset.blockId, marker)
+      return
+    }
     if (marker?.dataset.focusFor) {
       // Shift+左键 ⇒ 右槽；⌘/Ctrl+左键 ⇒ 新页签；⌥+左键 ⇒ 看这一块的属性；
       // ⌘/Ctrl+⌥+左键 ⇒ 在父块中打开并定位（同一份 openActionOf）。
