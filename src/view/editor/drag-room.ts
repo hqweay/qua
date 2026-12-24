@@ -4,8 +4,8 @@
  * 只写行的 `transform`，不碰布局、数据与行序：落点仍由事件层判、结构仍由 `struct` 写。
  * 命中按每一行**最终会停在哪**算：按动画中途的位置算，行一动指针底下就换了人，落点来回跳。
  */
-import { ROW_SPRING, stepOffset, type SpringState } from '../../core/infra/spring.ts'
 import { dropZone } from '../dnd.ts'
+import { Offsets } from '../offsets.ts'
 import type { BlockEditor } from './editor.ts'
 
 type Zone = 'before' | 'after' | 'inside'
@@ -22,68 +22,6 @@ interface Item {
   pos: number
   sec: HTMLElement
   source: boolean
-}
-
-/** 弹簧位移场：元素 → 当前偏移，停稳即清掉内联样式 */
-class Offsets {
-  private readonly live = new Map<HTMLElement, { x: SpringState; y: SpringState; ty: number }>()
-  private raf = 0
-  private last = 0
-
-  current(el: HTMLElement): { x: number; y: number } {
-    const o = this.live.get(el)
-    return { x: o?.x.x ?? 0, y: o?.y.x ?? 0 }
-  }
-
-  aim(el: HTMLElement, ty: number): void {
-    const o = this.live.get(el)
-    if (o) o.ty = ty
-    else if (ty !== 0) this.live.set(el, { x: { x: 0, v: 0 }, y: { x: 0, v: 0 }, ty })
-    this.run()
-  }
-
-  /** 从偏移处滑回布局位 */
-  glide(el: HTMLElement, x: number, y: number): void {
-    if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) return
-    this.live.set(el, { x: { x, v: 0 }, y: { x: y, v: 0 }, ty: 0 })
-    this.paint(el, x, y)
-    this.run()
-  }
-
-  clear(): void {
-    if (this.raf !== 0) cancelAnimationFrame(this.raf)
-    this.raf = 0
-    for (const el of this.live.keys()) el.style.transform = ''
-    this.live.clear()
-  }
-
-  private paint(el: HTMLElement, x: number, y: number): void {
-    el.style.transform = x === 0 && y === 0 ? '' : `translate(${CSS.px(x).toString()}, ${CSS.px(y).toString()})`
-  }
-
-  private run(): void {
-    if (this.raf !== 0 || this.live.size === 0) return
-    this.last = performance.now()
-    this.raf = requestAnimationFrame(this.frame)
-  }
-
-  private readonly frame = (now: number): void => {
-    const dt = Math.max(0, (now - this.last) / 1000)
-    this.last = now
-    let moving = false
-    for (const [el, o] of this.live) {
-      if (!el.isConnected) {
-        this.live.delete(el)
-        continue
-      }
-      o.x = stepOffset(o.x, 0, dt, ROW_SPRING)
-      o.y = stepOffset(o.y, o.ty, dt, ROW_SPRING)
-      this.paint(el, o.x.x, o.y.x)
-      if (o.x.v !== 0 || o.y.v !== 0 || o.x.x !== 0 || o.y.x !== o.ty) moving = true
-      else if (o.ty === 0) this.live.delete(el)
-    }
-    this.raf = moving ? requestAnimationFrame(this.frame) : 0
-  }
 }
 
 /** 每个编辑器一份：落定的余动画要能被下一次拖拽接住 */
