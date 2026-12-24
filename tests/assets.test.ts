@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  assetFaceIconName,
+  assetFaceIcon,
   bookKindOf,
   extOf,
   isAssetHash,
@@ -30,6 +30,7 @@ import {
   sniffBookMime,
   sniffImageDims,
   sniffImageMime,
+  VIDEO_FACE_ICON,
 } from '../src/core/infra/assets.ts'
 import { prepareAssetBlob } from '../src/core/storage/asset-prepare.ts'
 import {
@@ -45,13 +46,13 @@ import {
 
 const bytes = (...xs: number[]): Uint8Array => Uint8Array.from(xs)
 
-test('assetFaceIconName：图片块标画 image，书仍按格式分家，视频/未知格式不抢块标', () => {
-  assert.equal(assetFaceIconName('image/png'), 'image')
-  assert.equal(assetFaceIconName('image/svg+xml'), 'image')
-  assert.equal(assetFaceIconName('application/pdf'), 'book-open')
-  assert.equal(assetFaceIconName('application/epub+zip'), 'book-text')
-  assert.equal(assetFaceIconName('video/mp4'), undefined)
-  assert.equal(assetFaceIconName(undefined), undefined)
+test('assetFaceIcon：图片/书/视频各归其形，视频与在线视频共用 VIDEO_FACE_ICON', () => {
+  assert.equal(assetFaceIcon('image/png'), 'lucide:image')
+  assert.equal(assetFaceIcon('image/svg+xml'), 'lucide:image')
+  assert.equal(assetFaceIcon('application/pdf'), 'lucide:book-open')
+  assert.equal(assetFaceIcon('application/epub+zip'), 'lucide:book-text')
+  assert.equal(assetFaceIcon('video/mp4'), VIDEO_FACE_ICON)
+  assert.equal(assetFaceIcon(undefined), undefined)
 })
 
 test('sha256Hex：已知向量（空串 / abc）', async () => {
@@ -228,7 +229,7 @@ test('Markdown 是第三种书：无魔数、靠显式后缀认；外部引用�
   assert.equal(sniffAssetMime(new TextEncoder().encode('# 标题\n\n正文')), null, '字节嗅探不出 Markdown')
   assert.equal(bookKindOf('text/markdown'), 'markdown')
   assert.equal(isBookMime('text/markdown'), true)
-  assert.equal(assetFaceIconName('text/markdown'), 'book-text')
+  assert.equal(assetFaceIcon('text/markdown'), 'lucide:book-text')
   assert.equal(isMarkdownFileName('note.md'), true)
   assert.equal(isMarkdownFileName('/tmp/Note.MARKDOWN'), true)
   assert.equal(isMarkdownFileName('note.md.txt'), false)

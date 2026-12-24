@@ -55050,6 +55050,20 @@ await check('T498 统一视频卡与原地播放层：两种来源同一张卡�
   }, ids)
   assert(cards.vid.card && cards.vid.badge === 'YouTube' && cards.vid.action !== '', `在线视频应走统一视频卡：${JSON.stringify(cards.vid)}`)
   assert(cards.asset.card && cards.asset.badge === 'VIDEO' && cards.asset.badges >= 1, `本地视频应走同一张视频卡并带外部状态徽标：${JSON.stringify(cards.asset)}`)
+  const icons = await page.evaluate((ids) => {
+    const read = (id) => {
+      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+      return {
+        icon: blk?.querySelector('.marker .marker-ico')?.getAttribute('data-icon') ?? '',
+        videoBlock: blk?.getAttribute('data-video-block') ?? '',
+      }
+    }
+    return { vid: read(ids.vid), asset: read(ids.asset) }
+  }, ids)
+  assert(
+    icons.vid.icon === 'lucide:video' && icons.asset.icon === icons.vid.icon,
+    `本地视频与在线视频块标应共用同一枚视频图标：${JSON.stringify(icons)}`,
+  )
 
   await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), ids.vid)
   await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="online"]')), undefined, { timeout: 5000 })
@@ -55128,6 +55142,17 @@ await check('T498L 本地视频资产也进原地播放层：点卡播放、记�
     vid,
     { timeout: 5000 },
   )
+  const localFace = await page.evaluate((id) => {
+    const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const body = blk?.querySelector('.blk-asset-body')
+    return {
+      icon: blk?.querySelector('.marker .marker-ico')?.getAttribute('data-icon') ?? '',
+      videoBlock: blk?.getAttribute('data-video-block') ?? '',
+      rail: body ? getComputedStyle(body, '::before').content : '',
+    }
+  }, vid)
+  assert(localFace.icon === 'lucide:video', `本地视频块标应画视频图标：${JSON.stringify(localFace)}`)
+  assert(localFace.videoBlock === '1' && localFace.rail === 'none', `本地视频应走视频块形态且不画资产竖线：${JSON.stringify(localFace)}`)
   await page.locator(`[data-video-slot="${vid}"]`).click()
   await page.waitForFunction(() => Boolean(document.querySelector('.video-stage[data-source="asset"]')), undefined, { timeout: 5000 })
   const geom = await page.evaluate((id) => {

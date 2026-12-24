@@ -234,14 +234,18 @@ export function assetKindOf(mime: string | undefined): AssetKind | null {
   return null
 }
 
+/** 视频块标图标：在线 `core/video` 与本地视频资产共用这一枚。 */
+export const VIDEO_FACE_ICON = 'lucide:video'
+
 /**
- * 资产子类的块标图标：书与图共用 `core/asset` 骨架，块类型分不出来，只能按 MIME 分家。
- * 返回裸名，调用方按通道补前缀（`renderIcon` 要 `lucide:`）；视频不在这里——它自己的封面就是脸。
+ * 资产子类的块标图标（完整 `lucide:` 名）：书、图、视频共用 `core/asset` 骨架，
+ * 块类型分不出来，只能按 MIME 分家。视频与在线视频共用 `VIDEO_FACE_ICON`。
  */
-export function assetFaceIconName(mime: string | undefined): 'image' | 'book-open' | 'book-text' | undefined {
+export function assetFaceIcon(mime: string | undefined): string | undefined {
   const book = bookKindOf(mime)
-  if (book !== null) return bookIconName(book)
-  if (isImageMime(mime)) return 'image'
+  if (book !== null) return `lucide:${bookIconName(book)}`
+  if (isImageMime(mime)) return 'lucide:image'
+  if (isVideoMime(mime)) return VIDEO_FACE_ICON
   return undefined
 }
 
