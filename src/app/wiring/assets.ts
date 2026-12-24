@@ -472,13 +472,27 @@ export function setupAssets(deps: AssetsDeps) {
 
   /** 粘贴进媒体输入框的字节：首个文件入库后填进草稿块 */
   async function fillMediaDraftFiles(blockId: string, files: readonly File[]): Promise<boolean> {
-    if (!isMediaDraft(blockId)) return false
-    const file = files[0]
-    if (!file) return false
-    const meta = await putAssetBlob(file)
-    if (!meta) return false
-    const title = mediaTitleFor(meta.mime, file.name, meta.title)
-    return deps.fillMediaDraft(blockId, { kind: 'owned', hash: meta.hash }, title || undefined)
+    if (!isMediaDraft(blockId) || files.length === 0) return false
+    const metas: { hash: string; title: string }[] = []
+    for (const file of files) {
+      const meta = await putAssetBlob(file)
+      if (!meta) continue
+      metas.push({ hash: meta.hash, title: mediaTitleFor(meta.mime, file.name, meta.title) })
+    }
+    if (metas.length === 0) return false
+    let filled = false
+    deps.runGroup(() => {
+      const first = metas[0]!
+      filled = deps.fillMediaDraft(blockId, { kind: 'owned', hash: first.hash }, first.title || undefined)
+      if (!filled) return
+      let tail = blockId
+      for (const item of metas.slice(1)) {
+        const id = deps.insertAssetBlockAfter(tail, { kind: 'owned', hash: item.hash }, item.title || undefined)
+        if (id === null) break
+        tail = id
+      }
+    })
+    return filled
   }
 
   /**
