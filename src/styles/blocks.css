@@ -1027,7 +1027,27 @@
      光标放进去只是为了把块菜单的命令指向它；照旧藏掉会让日期**当场消失**，
      用户看到的是「右键一下，这一天的日期没了」。
 */
-.blk[data-caret='1'] .tx[data-ph]:not([data-ph-readonly])::before {
+.blk[data-caret='1']:not([data-doc-root='1']) .tx[data-ph]:not([data-ph-readonly])::before {
+  content: none;
+}
+/*
+  文档的标题与唯一那行空正文例外：新建出来就停在标题上，提示藏掉整页读作「没打开」。
+  浮动且不占宽，光标仍画在最前面；组字时字还没进模型，先收掉免得叠在一起。
+*/
+.blk[data-doc-root='1'] .tx[data-ph]:not([data-ph-readonly])::before,
+.blk[data-doc-root='1'] + .blk[data-style='p']:not(:has(~ .blk)) .tx[data-hint]::before {
+  float: left;
+  width: 0;
+  height: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.blk[data-doc-root='1'] + .blk[data-style='p']:not(:has(~ .blk)) .tx[data-hint]::before {
+  content: attr(data-hint);
+  color: var(--ui-text-tertiary);
+}
+[data-composing='1'] .blk[data-doc-root='1'][data-caret='1'] .tx[data-ph]::before,
+[data-composing='1'] .blk[data-caret='1'] .tx[data-hint]::before {
   content: none;
 }
 /*
@@ -1717,9 +1737,58 @@
 #editor.drop-end {
   box-shadow: inset 0 -2px 0 0 var(--ui-accent);
 }
-/* 行让位期间：被拖的行已经在指针上，原处不留影；空位本身就是落点，不再画线 */
-[data-drag-room] .blk.drag-src {
+/* 行让位期间：被拖的行浮在指针上跟着走；空位本身就是落点，不再画线 */
+[data-drag-room='lift'] .blk[data-drag-lift] {
+  z-index: var(--ui-z-drag);
+  opacity: 1;
+  background: var(--ui-surface-raised);
+  box-shadow: 0 0 0 1px var(--ui-border), var(--ui-shadow-mid);
+  border-radius: var(--ui-radius-md);
+  pointer-events: none;
+}
+/* 几行一起浮起时读作一张纸：中间不留接缝与圆角 */
+[data-drag-room='lift'] .blk[data-drag-lift]:has(+ [data-drag-lift]) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+[data-drag-room='lift'] [data-drag-lift] + .blk[data-drag-lift] {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+  clip-path: inset(0 -80px -40px);
+}
+[data-drag-room='lift'] .blk[data-drag-lift] > .left > .marker .grip {
+  opacity: 1;
+}
+/* 指针经过的别的行不亮抓手：手上已经抓着一行了 */
+:root[data-pointer-drag] .blk:not([data-drag-lift]) > .left > .marker .grip {
+  opacity: 0 !important;
+}
+[data-drag-room='out'] .blk[data-drag-lift] {
   opacity: 0;
+}
+[data-drag-room] .blk[data-drop='inside']:not([data-depth='0']) {
+  outline: none;
+  border-radius: var(--ui-radius-md) var(--ui-radius-md) 0 0;
+  background: var(--ui-accent-soft);
+}
+[data-drag-room] .blk[data-drop='inside'][data-depth='0'] {
+  outline: none;
+}
+.drag-slot[data-into='1'] {
+  background: var(--ui-accent-soft);
+}
+:root[data-pointer-drag],
+:root[data-pointer-drag] * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+:root[data-pointer-drag='copy'],
+:root[data-pointer-drag='copy'] * {
+  cursor: copy !important;
+}
+/* 网页内嵌框会把指针事件吃掉，拖过去就断了 */
+:root[data-pointer-drag] :is(iframe, webview) {
+  pointer-events: none;
 }
 [data-drag-room] .blk:is([data-drop='before'], [data-drop='after']),
 #editor[data-drag-room].drop-end {

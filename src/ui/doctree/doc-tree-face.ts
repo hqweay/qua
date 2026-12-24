@@ -13,10 +13,11 @@ import { docTreePath, type DocTree, type DocTreeNode } from '../../core/index.ts
 import type { Block, OpenAction } from '../../core/index.ts'
 import { openActionOf } from '../../core/index.ts'
 import { stepOffset, type SpringState } from '../../core/infra/spring.ts'
+import { landingDepth } from '../../core/model/landing.ts'
 import { t } from '../../core/infra/msg.ts'
 import { matchedNameOf } from '../../core/search/match-source.ts'
 import { clearDragBlock, currentDraggedBlockIds, currentDraggedId, draggedBlockId, hasBlockPayload, hasInternalPayload } from '../../view/dnd.ts'
-import { DragGhost, hideNativeDragImage } from '../../view/editor/drag-ghost.ts'
+import { hideNativeDragImage } from '../../view/editor/drag-ghost.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { syncChildren } from '../../view/reconcile.ts'
 import { emptyState } from '../chrome/empty-state.ts'
@@ -68,6 +69,8 @@ export interface DocTreeSkin {
   addLabel: string
   draftIcon: (kind: string, parent: DocTreeNode | null) => string
   empty: (face: DocTreeFace) => Parameters<typeof emptyState>[0]
+  /** 树上面的一句话加一个按钮；没有要说的 ⇒ null */
+  notice?: () => { text: string; label: string; run: () => void } | null
 }
 
 type Line = { kind: 'node'; node: DocTreeNode; depth: number } | { kind: 'draft'; parent: DocTreeNode | null; depth: number }
@@ -75,7 +78,8 @@ type Editing = { kind: 'draft'; parent: string | null; what: string } | { kind: 
 interface RowState {
   el: HTMLElement
   sig: string
-  /** 此刻画在哪 */
+  /** 此刻画在哪；`x` 只有被拎起过的行才不是 0 */
+  x: SpringState
   y: SpringState
   /** 该停在哪 */
   ty: number
@@ -86,10 +90,17 @@ interface Lift {
   home: number
   slot: number
   depth: number
+  /** 起拖时的层级与指针（列表坐标），行据此跟着指针走 */
+  from: { depth: number; x: number; y: number }
+  dx: number
+  dy: number
 }
+type Mark = { id: string; place: DropPlace; slot?: number; depth?: number }
 
 /** 视口上下各多画几行：滚动时不露白 */
 const OVERSCAN = 8
+/** 停在收起的文件夹上多久自动展开（ms） */
+const DWELL = 450
 
 export class DocTreeFace {
   readonly root = document.createElement('div')
@@ -98,6 +109,7 @@ export class DocTreeFace {
   private readonly scrollEl = document.createElement('div')
   private readonly listEl = document.createElement('div')
   private readonly emptyEl = document.createElement('div')
+  private readonly noticeEl = document.createElement('div')
   private readonly inputEl = document.createElement('input')
   private readonly gate = new QueryGate()
   private query = ''
@@ -105,12 +117,14 @@ export class DocTreeFace {
   private editing: Editing | null = null
   /** 键盘停在哪一行；鼠标点过的也算 */
   private cursor: string | null = null
-  private dropMark: { id: string; place: DropPlace } | null = null
+  private dropMark: Mark | null = null
+  private dwell: { id: string; timer: number } | null = null
   private readonly rows = new Map<string, RowState>()
   private readonly skin: DocTreeSkin
   private lift: Lift | null = null
   private readonly slotEl = document.createElement('div')
-  private readonly ghost = new DragGhost()
+  /** 落点所在的那一组（文件夹连同里面的行）整片变色 */
+  private readonly zoneEl = document.createElement('div')
   private raf = 0
   private last = 0
   /** 下一次画是手势引起的：行滑过去；`from` ＝ 新露出来的行从哪一行后面出来 */
@@ -168,11 +182,14 @@ export class DocTreeFace {
     new ResizeObserver(() => this.paintWindow()).observe(this.scrollEl)
 
     this.slotEl.className = 'doctree-slot'
+    this.zoneEl.className = 'doctree-zone'
     this.emptyEl.className = 'doctree-empty'
+    this.noticeEl.className = 'doctree-notice'
+    this.noticeEl.hidden = true
     this.inputEl.className = 'doctree-input'
     this.inputEl.setAttribute('aria-label', t('ui.doctree.name'))
     this.bindInput()
-    this.root.append(head, ...(this.skin.searchable ? [this.searchEl] : []), this.scrollEl, this.emptyEl)
+    this.root.append(head, ...(this.skin.searchable ? [this.searchEl] : []), this.noticeEl, this.scrollEl, this.emptyEl)
   }
 
   sync(): DockCard {
@@ -238,8 +255,23 @@ export class DocTreeFace {
       walk(tree.roots)
       if (draft && draft.parent === null) this.lines.push({ kind: 'draft', parent: null, depth: 0 })
     }
+    this.paintNotice()
     this.paintEmpty(q)
     this.paintWindow()
+  }
+
+  private paintNotice(): void {
+    const n = this.skin.notice?.() ?? null
+    this.noticeEl.hidden = n === null
+    if (!n || this.noticeEl.dataset.text === n.text) return
+    this.noticeEl.dataset.text = n.text
+    const text = document.createElement('span')
+    text.textContent = n.text
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = n.label
+    btn.addEventListener('click', () => this.skin.notice?.()?.run())
+    this.noticeEl.replaceChildren(text, btn)
   }
 
   private paintEmpty(q: string): void {
@@ -284,13 +316,18 @@ export class DocTreeFace {
       row.ty = this.restY(key, i, h)
       if (!this.glide) {
         // 滚动、改名、勾选这类重画不带动画；正在滑的行只换目标，不打断
-        if (fresh || this.raf === 0) row.y = { x: row.ty, v: 0 }
+        if ((fresh || this.raf === 0) && this.lift?.keys.has(key) !== true) row.y = { x: row.ty, v: 0 }
       } else if (fresh) {
         const from = this.glide.from === null ? undefined : this.rows.get(this.glide.from)
         row.y = { x: from && from.ty < row.ty ? from.y.x : row.ty, v: 0 }
         el.classList.add('doctree-row-in')
       }
-      flag(el, 'lifted', this.lift?.keys.has(key) === true)
+      const lifted = this.lift?.keys.has(key) === true
+      flag(el, 'lifted', lifted)
+      if (lifted && i === this.lift!.home && this.lift!.keys.size > 1) el.dataset.extra = String(this.lift!.keys.size - 1)
+      else delete el.dataset.extra
+      flag(el, 'tucked', lifted && i !== this.lift!.home)
+      if (lifted) this.follow(row, i * h)
       this.place(row)
       desired.push(el)
     }
@@ -298,7 +335,7 @@ export class DocTreeFace {
       this.slotEl.style.height = CSS.px(this.lift.keys.size * h).toString()
       this.slotEl.style.transform = `translateY(${CSS.px(this.lift.slot * h).toString()})`
       this.slotEl.style.setProperty('--depth', String(this.lift.depth))
-      desired.unshift(this.slotEl)
+      desired.unshift(...(this.placeZone(h) ? [this.zoneEl] : []), this.slotEl)
     }
     syncChildren(this.listEl, desired)
     for (const key of this.rows.keys()) if (!live.has(key)) this.rows.delete(key)
@@ -315,11 +352,39 @@ export class DocTreeFace {
   }
 
   private place(row: RowState): void {
-    row.el.style.transform = `translateY(${CSS.px(row.y.x).toString()})`
+    const y = CSS.px(row.y.x).toString()
+    row.el.style.transform = row.x.x === 0 ? `translateY(${y})` : `translate(${CSS.px(row.x.x).toString()}, ${y})`
+  }
+
+  /** 被拎起的行就在指针上 */
+  private follow(row: RowState, home: number): void {
+    const { dx, dy } = this.lift!
+    row.x = { x: dx, v: 0 }
+    row.y = { x: home + dy, v: 0 }
+    row.ty = row.y.x
+  }
+
+  private placeZone(h: number): boolean {
+    const lift = this.lift!
+    const mark = this.dropMark
+    const n = mark ? this.deps.tree().byId.get(mark.id) : undefined
+    const host = mark?.place === 'into' ? n : n?.parent
+    if (!host) return false
+    const rest = this.lines.filter((l) => l.kind === 'node' && !lift.keys.has(l.node.id))
+    const top = rest.findIndex((l) => l.kind === 'node' && l.node === host)
+    if (top < 0) return false
+    let end = top + 1
+    while (end < rest.length && rest[end]!.depth > host.depth) end++
+    const holds = mark?.slot !== undefined && lift.slot > top && lift.slot <= end
+    const from = (top + (lift.slot <= top ? lift.keys.size : 0)) * h
+    this.zoneEl.style.transform = `translateY(${CSS.px(from).toString()})`
+    this.zoneEl.style.height = CSS.px((end - top + (holds ? lift.keys.size : 0)) * h).toString()
+    this.zoneEl.style.setProperty('--depth', String(host.depth))
+    return true
   }
 
   private run(): void {
-    if (this.raf !== 0 || ![...this.rows.values()].some((r) => r.y.x !== r.ty)) return
+    if (this.raf !== 0 || ![...this.rows.values()].some((r) => r.y.x !== r.ty || (r.x.x !== 0 && r.el.dataset.lifted === undefined))) return
     this.last = performance.now()
     this.raf = requestAnimationFrame(this.frame)
   }
@@ -329,10 +394,11 @@ export class DocTreeFace {
     this.last = now
     let moving = false
     for (const row of this.rows.values()) {
-      if (row.y.x === row.ty && row.y.v === 0) continue
+      if (row.el.dataset.lifted !== undefined || (row.y.x === row.ty && row.y.v === 0 && row.x.x === 0)) continue
       row.y = stepOffset(row.y, row.ty, dt)
+      row.x = stepOffset(row.x, 0, dt)
       this.place(row)
-      if (row.y.x !== row.ty || row.y.v !== 0) moving = true
+      if (row.y.x !== row.ty || row.y.v !== 0 || row.x.x !== 0) moving = true
     }
     this.raf = moving ? requestAnimationFrame(this.frame) : 0
   }
@@ -345,7 +411,7 @@ export class DocTreeFace {
   private rowFor(key: string, line: Line, current: string | null): HTMLElement {
     let row = this.rows.get(key)
     if (!row) {
-      row = { el: document.createElement('div'), sig: '', y: { x: 0, v: 0 }, ty: 0 }
+      row = { el: document.createElement('div'), sig: '', x: { x: 0, v: 0 }, y: { x: 0, v: 0 }, ty: 0 }
       row.el.addEventListener('animationend', (e) => (e.currentTarget as HTMLElement).classList.remove('doctree-row-in'))
       row.el.className = 'doctree-row'
       row.el.setAttribute('role', 'treeitem')
@@ -618,85 +684,123 @@ export class DocTreeFace {
     let end = first + 1
     while (end < this.lines.length && this.lines[end]!.depth > n.depth) end++
     const keys = new Set(this.lines.slice(first, end).map((l) => (l.kind === 'node' ? l.node.id : ' draft')))
-    this.ghost.show({ cards: [this.deps.label(n.block)], extra: keys.size - 1 }, x, y)
-    window.addEventListener('dragover', this.followGhost, true)
-    this.lift = { keys, home: first, slot: first, depth: n.depth }
+    window.addEventListener('dragover', this.carry, true)
+    const from = { depth: n.depth, x, y: y - this.listEl.getBoundingClientRect().top }
+    this.lift = { keys, home: first, slot: first, depth: n.depth, from, dx: 0, dy: 0 }
   }
 
-  private readonly followGhost = (e: DragEvent): void => this.ghost.move(e.clientX, e.clientY)
+  private readonly carry = (e: DragEvent): void => {
+    if (!this.lift) return
+    const dx = e.clientX - this.lift.from.x
+    const dy = e.clientY - this.listEl.getBoundingClientRect().top - this.lift.from.y
+    this.lift = { ...this.lift, dx, dy }
+    const h = this.rowHeight()
+    let i = this.lift.home
+    for (const key of this.lift.keys) {
+      const row = this.rows.get(key)
+      if (row) {
+        this.follow(row, i * h)
+        this.place(row)
+      }
+      i++
+    }
+  }
 
-  /** 放下（或取消）：被拎起的行从预览那里滑进新位置，其余行从此刻画着的地方滑过去 */
+  /** 放下（或取消）：被拎起的行从指针那里滑进新位置，其余行从此刻画着的地方滑过去 */
   private landRow(): void {
     const lift = this.lift
     if (!lift) return
-    const at = this.ghost.rect()
-    this.ghost.remove()
-    window.removeEventListener('dragover', this.followGhost, true)
+    this.settleDwell(null)
+    window.removeEventListener('dragover', this.carry, true)
     this.lift = null
-    const top = at ? at.top - this.listEl.getBoundingClientRect().top : null
-    let i = 0
-    for (const key of lift.keys) {
-      const row = this.rows.get(key)
-      if (row && top !== null) row.y = { x: top + i * this.rowHeight(), v: 0 }
-      i++
-    }
     this.slide()
   }
 
   /**
-   * 拎着行时指针指着哪里。按每行**最终**停的位置算（动画中途的位置会让落点来回跳）；
-   * 指针在空位里 ⇒ 保持上一个落点。
+   * 拎着行时指针指着哪里。按起拖前的行位算（动画中途的位置会让落点来回跳）：
+   * 文件夹正中 ⇒ 放进去；其余在行与行的缝里，横向位置挑层级，往左拖就退出文件夹。
    */
-  private aim(e: DragEvent, from: DropSource): { id: string; place: DropPlace } | null | 'hold' {
+  private aim(e: DragEvent, from: DropSource): Mark | null {
     const lift = this.lift!
-    const h = this.rowHeight()
-    const y = (e.clientY - this.listEl.getBoundingClientRect().top) / h
-    const n = lift.keys.size
-    if (y >= lift.slot && y < lift.slot + n) return lift.slot === lift.home ? null : 'hold'
-    const rest = this.lines.filter((l): l is Extract<Line, { kind: 'node' }> => l.kind === 'node' && !lift.keys.has(l.node.id))
-    const rank = Math.floor(y < lift.slot ? y : y - n)
-    if (rank >= rest.length) {
-      const last = this.deps.tree().roots.filter((r) => !lift.keys.has(r.id)).at(-1)
-      return last && this.deps.canDrop(from, last, 'after') ? { id: last.id, place: 'after' } : null
+    const y = (e.clientY - this.listEl.getBoundingClientRect().top) / this.rowHeight()
+    const index = Math.max(0, Math.min(Math.floor(y), this.lines.length - 1))
+    const part = y - index
+    const mine = (l: Line | undefined): boolean => l?.kind === 'node' && lift.keys.has(l.node.id)
+    const over = this.lines[index]
+    if (over?.kind === 'node' && !mine(over) && part > 0.3 && part < 0.7 && !this.showsKids(over.node) && this.deps.canDrop(from, over.node, 'into')) {
+      return { id: over.node.id, place: 'into' }
     }
-    const line = rest[Math.max(0, rank)]!
-    const part = y - Math.floor(y)
-    const order: DropPlace[] = part < 0.28 ? ['before', 'into'] : part > 0.72 ? ['after', 'into'] : ['into', part < 0.5 ? 'before' : 'after']
-    for (const place of order) {
-      // 展开着的行下沿＝它第一个下级的上面：视觉上就是那条缝，不该跳到整段之后
-      const kid = rest[rank + 1]
-      const to = place === 'after' && kid?.node.parent?.id === line.node.id ? { n: kid.node, place: 'before' as const } : { n: line.node, place }
-      if (this.deps.canDrop(from, to.n, to.place)) return { id: to.n.id, place: to.place }
-    }
-    return null
+    let at = mine(over) ? lift.home : index + (part >= (over?.kind === 'node' && this.showsKids(over.node) ? 0.3 : 0.5) ? 1 : 0)
+    while (mine(this.lines[at])) at++
+    let up = at - 1
+    while (mine(this.lines[up])) up--
+    const prev = this.lines[up]
+    const next = this.lines[at]
+    const slot = this.lines.slice(0, at).filter((l) => !mine(l)).length
+    const above = prev?.kind === 'node' ? prev.node : null
+    const depth = landingDepth({
+      prev: above?.depth ?? null,
+      next: next?.depth ?? null,
+      nests: above !== null && this.deps.canDrop(from, above, 'into'),
+      floor: 0,
+      want: lift.from.depth + lift.dx / 14,
+      held: lift.slot === slot ? lift.depth : null,
+    })
+    const to = ((): { n: DocTreeNode; place: DropPlace } | null => {
+      if (next?.kind === 'node' && next.depth === depth && (!above || above.depth < depth)) return { n: next.node, place: 'before' }
+      if (!above) return null
+      if (depth > above.depth) return { n: above, place: 'into' }
+      let host = above
+      while (host.depth > depth && host.parent) host = host.parent
+      return { n: host, place: 'after' }
+    })()
+    return to && this.deps.canDrop(from, to.n, to.place) ? { id: to.n.id, place: to.place, slot, depth } : null
   }
 
-  private openSlot(mark: { id: string; place: DropPlace }): void {
+  private readonly showsKids = (n: DocTreeNode): boolean => n.kids.length > 0 && this.deps.isOpen(n)
+
+  private openSlot(mark: Mark): void {
     const lift = this.lift
-    if (!lift || mark.place === 'into') return
-    const rest = this.lines.filter((l) => l.kind === 'node' && !lift.keys.has(l.node.id))
-    const at = rest.findIndex((l) => l.kind === 'node' && l.node.id === mark.id)
-    if (at < 0) return
-    let slot = at
-    if (mark.place === 'after') {
-      slot = at + 1
-      while (slot < rest.length && rest[slot]!.depth > rest[at]!.depth) slot++
-    }
-    if (slot === lift.slot && rest[at]!.depth === lift.depth) return
-    this.lift = { ...lift, slot, depth: rest[at]!.depth }
+    if (!lift || mark.slot === undefined || mark.depth === undefined) return
+    if (mark.slot === lift.slot && mark.depth === lift.depth) return
+    this.lift = { ...lift, slot: mark.slot, depth: mark.depth }
     this.slide()
+  }
+
+  /** 停在收起的文件夹上一会儿 ⇒ 展开它，好放到里面的某两行之间 */
+  private settleDwell(id: string | null): void {
+    if (this.dwell?.id === id) return
+    if (this.dwell) window.clearTimeout(this.dwell.timer)
+    this.dwell = null
+    if (id === null) return
+    const timer = window.setTimeout(() => {
+      this.dwell = null
+      const n = this.deps.tree().byId.get(id)
+      if (!this.lift || !n || n.kids.length === 0 || this.deps.isOpen(n)) return
+      const first = this.lines[this.lift.home]
+      this.deps.setOpen(n, true)
+      this.slide(id)
+      this.paint()
+      // 展开的行可能在原处上面：原处与空位都跟着往下挪
+      const home = this.lines.findIndex((l) => l.kind === 'node' && first?.kind === 'node' && l.node.id === first.node.id)
+      if (home < 0) return
+      this.lift = { ...this.lift, slot: this.lift.slot + Math.max(0, home - this.lift.home), home }
+      this.slide()
+      this.paintWindow()
+    }, DWELL)
+    this.dwell = { id, timer }
   }
 
   private bindDrag(): void {
     const list = this.listEl
-    const mark = (next: { id: string; place: DropPlace } | null): void => {
-      if (next?.id === this.dropMark?.id && next?.place === this.dropMark?.place) return
+    const mark = (next: Mark | null): void => {
+      this.settleDwell(next?.place === 'into' && next.slot === undefined ? next.id : null)
+      const was = this.dropMark
+      if (next?.id === was?.id && next?.place === was?.place && next?.slot === was?.slot && next?.depth === was?.depth) return
       this.dropMark = next
       if (next) this.openSlot(next)
       this.paintWindow()
     }
-    /** 指针在空位里时沿用它；悬进某个文件夹时不改（空位没动） */
-    let gap: { id: string; place: DropPlace } | null = null
     list.addEventListener('dragstart', (e) => {
       const n = this.nodeAt(e)
       if (!n || !e.dataTransfer) return
@@ -705,7 +809,6 @@ export class DocTreeFace {
       e.dataTransfer.setData(ENTRY_MIME, n.id)
       e.dataTransfer.setData('text/plain', this.deps.label(n.block))
       e.dataTransfer.effectAllowed = 'copyMove'
-      gap = null
       if (calm() || this.query !== '') return
       hideNativeDragImage(e.dataTransfer)
       const { clientX, clientY } = e
@@ -728,10 +831,8 @@ export class DocTreeFace {
       // 目录自己认领这次悬停：外层侧槽的落点含义是「开一扇窗口」，两种含义不能同时亮
       e.stopPropagation()
       if (this.lift && from.kind === 'entry') {
-        const hit = this.aim(e, from)
-        const at = hit === 'hold' ? gap : hit
+        const at = this.aim(e, from)
         if (!at) return mark(null)
-        if (at.place !== 'into') gap = at
         e.preventDefault()
         return mark(at)
       }
