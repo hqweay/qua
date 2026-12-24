@@ -9,6 +9,8 @@ import type { Offsets } from '../offsets.ts'
 export interface StitchRow {
   el: HTMLElement
   sec: HTMLElement | null
+  /** 属于哪一列（镜像的宿主行；正文是 null）：线只接同一列的上一行 */
+  chain?: HTMLElement | null
   /** 布局位（去掉位移），同一次测量里彼此可比即可 */
   top: number
   bottom: number
@@ -41,7 +43,14 @@ export class RailStitch {
     let bottom: number | null = null
     let rest = 0
     let still = true
+    let chain: HTMLElement | null = null
     for (const r of this.rows) {
+      if ((r.chain ?? null) !== chain) {
+        chain = r.chain ?? null
+        above = null
+        bottom = null
+        rest = 0
+      }
       if (bottom !== null) rest += r.top - bottom
       bottom = r.bottom
       const own = this.field.current(r.el)

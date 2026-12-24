@@ -1780,6 +1780,10 @@
   background: none;
   pointer-events: none;
 }
+/* 镜像里浮起的行：装它的宿主行整层抬起，不然会被后面的行盖住 */
+[data-drag-room='lift'] .blk[data-drag-carrier] {
+  z-index: var(--ui-z-drag);
+}
 /* 浮起来的几行只有卡片这一层底：选中底色叠在上面就成了两套颜色 */
 .blk[data-drag-lift]:not([data-drag-lift='head'])::after {
   content: none;
@@ -1835,11 +1839,11 @@
 [data-drag-room='out'] .blk[data-drag-lift] {
   opacity: 0;
 }
-[data-drag-room] .blk[data-drop='inside'] {
+[data-drag-room]:not([data-drag-room='ref']) .blk[data-drop='inside'] {
   outline: none;
 }
 /* 要成为谁的下级：只亮它的块标。整行再铺一层底，会和空位、选中底色混成一片 */
-[data-drag-room='lift'] .blk[data-drop='inside'] > .left > .marker {
+[data-drag-room]:not([data-drag-room='ref']) .blk[data-drop='inside'] > .left > .marker {
   border-radius: var(--ui-radius-pill);
   background: var(--ui-accent-soft);
 }
@@ -1856,8 +1860,9 @@
 .drag-shield[data-cursor='col-resize'] {
   cursor: col-resize;
 }
-[data-drag-room] .blk:is([data-drop='before'], [data-drop='after']),
-#editor[data-drag-room].drop-end {
+/* 按着 ⌥ 只留引用：原块不动，也就没有空位，仍用指示线说落在哪 */
+[data-drag-room]:not([data-drag-room='ref']) .blk:is([data-drop='before'], [data-drop='after']),
+#editor[data-drag-room]:not([data-drag-room='ref']).drop-end {
   box-shadow: none;
 }
 /* 正在收起的行：副本留在原处，被滑上来的边盖住（见 fold-motion.ts） */

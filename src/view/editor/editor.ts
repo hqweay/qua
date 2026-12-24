@@ -206,6 +206,7 @@ import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
 import { blockIdOf, isCaretAnchorText, isTagChip, offsetIn, readRuns, textEndOff } from './dom-text.ts'
 import { Drag } from "./drag.ts"
+import { registerStageEditor } from './drag-stage.ts'
 import { EmbedBodies } from "./embed-bodies.ts"
 import { BlockSelection } from "./block-selection.ts"
 import { planSelectAll, selectAllFocusTarget } from './select-all-plan.ts'
@@ -229,7 +230,7 @@ import { InsertOps } from './insert-ops.ts'
 import { StructOps } from './structure-ops.ts'
 import { RenderOps } from './render-ops.ts'
 import { onCoverPreviewChange } from './cover-preview.ts'
-import { bindEditorEvents, type AtomMenuHit, type RefClickHit, type RefClickMods, type TriggerQuery } from './editor-events.ts'
+import { bindEditorEvents, type AtomMenuHit, type EditorBridge, type RefClickHit, type RefClickMods, type TriggerQuery } from './editor-events.ts'
 
 /**
  * **结构闸哨兵**（`ViewOpts.noStructure`）：单块编辑面的结构写（建块／移动／删除）在
@@ -5811,8 +5812,12 @@ export class BlockEditor {
    * 事件接线：**全部委托给 `view/editor-events`**。
    * 这里只把编辑器的能力面递过去——事件逻辑不需要认识 `doc`／`undo`／`marks`。
    */
+  /** 事件层认的能力面：落点可能归同一屏的另一台编辑器，那一台的也从这里取 */
+  bridge!: EditorBridge
+
   private bind(): () => void {
-    return bindEditorEvents({
+    registerStageEditor(this)
+    this.bridge = {
       container: this.container,
       blockOf: (n) => this.blockOf(n),
       dragFoldSnapshot: () => effectiveFoldSnapshotOf(this.doc),
@@ -5914,7 +5919,13 @@ export class BlockEditor {
       },
       acceptTrashDrag: (id) => this.struct.isTrashBlock(id),
       dropRefused: (draggedId, targetId, zone) =>
-        (draggedId === currentDraggedId() ? currentDraggedBlockIds() : [draggedId]).some((id) => dropRefused(this.doc, id, targetId, zone)),
+        (draggedId === currentDraggedId() ? currentDraggedBlockIds() : [draggedId]).some((id) => {
+          if (dropRefused(this.doc, id, targetId, zone)) return true
+          if (targetId === null || locate(this.doc, id)) return false
+          // 镜像里画着的可能正是被拖那一块的下级：落进去会成环
+          const outside = this.store.find(id)
+          return outside !== undefined && (id === targetId || descendants(outside).some((b) => b.id === targetId))
+        }),
       acceptsChildren: (id) => {
         if (id === '') return false
         // 结构闸：这一台不做结构写 ⇒ 任何目标都没有「里面」这一区（悬停期就折算成后面）
@@ -6122,7 +6133,8 @@ export class BlockEditor {
         else this.markCaret()
         this.scheduleRowFilterRepaint()
       },
-    })
+    }
+    return bindEditorEvents(this.bridge)
   }
 
 

@@ -5,14 +5,63 @@
  * 高亮落点在哪个元素），落点判定与搬移都经 `ed`——`dropMove`／`dropMoveExternal`
  * 是 core 的纯函数，落手统一走 `structuralMove` 一条路，这里不发明第二条。
  */
-import { blockLabel, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
-import { currentDraggedBlockIds, currentDraggedId, isRefDrag, setDragBlockGroup } from '../dnd.ts'
+import { blockLabel, canonicalEmbedSourceId, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
+import { currentDraggedBlockIds, currentDraggedId, currentDraggedTrashBlockId, isRefDrag, setDragBlockGroup } from '../dnd.ts'
 import { DragGhost, dragGhostModel } from './drag-ghost.ts'
-import { DragRoom, type RoomHit, type RoomSnapshot } from './drag-room.ts'
+import { DragRoom, type RoomHit } from './drag-room.ts'
+import { besideOf, mirrorsIn, stageOf } from './drag-stage.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 落点三态（与事件层 `showDropTarget`／`dropDrag` 的同一份形状） */
 type DropZone = 'before' | 'after' | 'inside'
+
+/**
+ * 同一时刻只有一次拖拽，但起拖的编辑器、指针底下的编辑器、写结构的编辑器可以是三台
+ * （正文、镜像、侧槽窗口）。让位的房间跟着**指针所在的那一屏**走，不归起拖的那一台私有。
+ */
+const live: {
+  source: Drag | null
+  /** 指针到了别的一屏：那边开的房间（开不了记 null，不必每次悬停再试） */
+  guest: { stage: BlockEditor; room: DragRoom | null } | null
+  marked: Drag | null
+} = { source: null, guest: null, marked: null }
+
+function roomOver(ed: BlockEditor): DragRoom | null {
+  const stage = stageOf(ed)
+  const own = live.source?.room ?? null
+  if (own?.ed === stage) return own
+  if (live.guest?.stage === stage) return live.guest.room
+  if (currentDraggedId() === null && currentDraggedTrashBlockId() === null) return null
+  live.guest?.room?.take(null).settle()
+  live.guest = { stage, room: DragRoom.guest(stage, own?.height ?? null) }
+  // 从卡片、回收站起拖的没有起拖编辑器替它收场
+  window.addEventListener('dragend', closeGuest, true)
+  return live.guest.room
+}
+
+function closeGuest(): void {
+  window.removeEventListener('dragend', closeGuest, true)
+  live.guest?.room?.take(null).settle()
+  live.guest = null
+}
+
+/** 落手：两边的位移一起撤，写完结构再从画着的地方滑到新位置 */
+function land(ed: BlockEditor, write: () => void): void {
+  const { source, guest } = live
+  const from = source?.takeRoom() ?? null
+  const there = guest?.room?.take(null) ?? null
+  live.guest = null
+  write()
+  source?.end()
+  // 同一块在镜像与原处各画一份：写的那台当场重排，其余的平时要等一会儿才跟上，会看见搬走的行又闪回来
+  const stage = stageOf(ed)
+  const others = new Set([stage, ...mirrorsIn(stage).values(), ...(source ? [source.ed, ...mirrorsIn(stageOf(source.ed)).values()] : [])])
+  others.delete(ed)
+  for (const other of others) other.reloadFromStore(false, undefined, true)
+  const carried = from?.carried ?? (source ? { at: new Map(), ids: new Set(source.lastIds), card: source.landed } : undefined)
+  from?.settle()
+  there?.settle(carried)
+}
 
 export class Drag {
   private dragId: string | null = null
@@ -24,7 +73,9 @@ export class Drag {
   private dropEl: HTMLElement | null = null
   private readonly ghost = new DragGhost()
   /** 行让位（弹簧）；这次拖拽不适用时为 null，落点照旧画指示线 */
-  private room: DragRoom | null = null
+  room: DragRoom | null = null
+  /** 这一次搬的整组：收场之后落点那边还要认它们 */
+  lastIds: readonly string[] = []
   private showGhost: ((x: number, y: number) => void) | null = null
   /** 被拖的行自己跟着指针；只留引用、或指针出了正文时换成小卡片 */
   private readonly trackOver = (e: DragEvent): void => {
@@ -35,7 +86,7 @@ export class Drag {
     this.room?.carry(e.clientX, e.clientY, mode)
   }
   /** 预览在 window 捕获阶段就收掉，落手逻辑要晚一步才跑：先记下它停在哪 */
-  private landed: DOMRect | null = null
+  landed: DOMRect | null = null
   private readonly hideOnDrop = (): void => {
     this.landed = this.ghost.rect()
     this.ghost.remove()
@@ -49,18 +100,18 @@ export class Drag {
     if (e.buttons === 0) this.end()
   }
 
-  constructor(private readonly ed: BlockEditor) {}
+  constructor(readonly ed: BlockEditor) {}
 
   /** 指针落在哪一行：让位期间按行**最终**的位置答，动画中途的位置会让落点来回跳 */
   hit(clientX: number, clientY: number): RoomHit | null {
-    return this.room !== null && !isRefDrag() ? this.room.hit(clientX, clientY) : null
+    return isRefDrag() ? null : (roomOver(this.ed)?.hit(clientX, clientY) ?? null)
   }
 
   /** 让位收场：先记下此刻画面上的位置并撤掉位移，结构写完再从那里滑到新位置 */
-  private takeRoom(): RoomSnapshot | null {
-    const snap = this.room?.take(this.ghost.rect() ?? this.landed) ?? null
+  takeRoom(): ReturnType<DragRoom['take']> | null {
+    this.landed = this.ghost.rect() ?? this.landed
+    const snap = this.room?.take(this.landed) ?? null
     this.room = null
-    this.landed = null
     return snap
   }
 
@@ -74,6 +125,9 @@ export class Drag {
    * 手可能按在组里的子行上，按那一行去判、去搬，就只搬走子行、把一组拆散。
    */
   rootsFor(id: string, source: 'block' | 'text' = 'block'): readonly string[] {
+    // 镜像首行的块标就是镜像自己的抓手：搬的是这一处镜像，源块留在它原来的地方
+    const lead = besideOf(this.ed, id)
+    if (lead.ed !== this.ed) return lead.ed.drag.rootsFor(lead.id)
     const { bsel } = this.ed
     const text = source === 'text' ? bsel.textCoverageIds() : []
     if (text.length > 0) return text
@@ -88,7 +142,9 @@ export class Drag {
   }
 
   begin(id: string, source: 'block' | 'text' = 'block', origin?: { x: number; y: number; rowId?: string }): void {
-    if (this.dragId !== null) this.end()
+    if (this.ed.embedOwner && id === this.ed.embedHostId) return this.ed.embedOwner.drag.begin(id, source, origin)
+    live.source?.end()
+    closeGuest()
     /**
      * **拖动多选里的一块＝拖动整组**：选区是一次显式的「这组东西」；
      * 从其中任一行的块标/薄片起拖，都不该只搬走按下的那一块。
@@ -106,6 +162,9 @@ export class Drag {
     this.dragPicked = grouped
     this.dragId = roots[0]!
     this.dragIds = roots
+    this.lastIds = roots
+    this.landed = null
+    live.source = this
     // 整组语义只从这里派给悬停记忆：跨组件落点（助手材料）读同一份，不另算一次选区
     setDragBlockGroup(this.dragIds)
     this.ed.container.classList.add('dragging')
@@ -125,7 +184,9 @@ export class Drag {
   }
 
   showDropTarget(el: HTMLElement | null, zone: DropZone | null): void {
-    this.room?.aim(el?.dataset.blockId ?? null, zone ?? 'after', isRefDrag())
+    if (live.marked !== this) live.marked?.unmark()
+    live.marked = this
+    roomOver(this.ed)?.aim(el?.dataset.blockId ?? null, zone ?? 'after', isRefDrag())
     this.setDropEl(el)
     if (!el) {
       this.ed.container.classList.add('drop-end')
@@ -141,16 +202,21 @@ export class Drag {
    * 那会一边画禁行光标、一边在编辑器底部亮着「会落到末尾」的线。
    */
   clearDropTarget(): void {
-    this.room?.release()
+    live.source?.room?.release()
+    live.guest?.room?.release()
+    live.marked?.unmark()
+    live.marked = null
+    this.unmark()
+  }
+
+  private unmark(): void {
     if (this.dropEl) delete this.dropEl.dataset.drop
     this.dropEl = null
     this.ed.container.classList.remove('drop-end')
   }
 
   drop(draggedId: string | null, targetId: string | null, zone: DropZone, asRef = false): void {
-    const from = this.takeRoom()
-    this.applyDrop(draggedId, targetId, zone, asRef)
-    from?.settle()
+    land(this.ed, () => this.applyDrop(draggedId, targetId, zone, asRef))
   }
 
   private applyDrop(draggedId: string | null, targetId: string | null, zone: DropZone, asRef: boolean): void {
@@ -167,7 +233,7 @@ export class Drag {
     if (asRef) {
       const saved = this.dragFromText ? this.ed.sel : null
       this.end()
-      const inserted = this.ed.insert.insertRefDrop(group, targetId, zone)
+      const inserted = this.ed.insert.insertRefDrop(group.map((x) => canonicalEmbedSourceId(x, (y) => this.ed.store.find(y))), targetId, zone)
       if (inserted && saved) {
         this.ed.sel = saved
         this.ed.reprojectSel()
@@ -251,11 +317,15 @@ export class Drag {
       this.ed.requestParagraphParent(parent, () => this.dropTrash(draggedId, targetId, zone))
       return
     }
-    this.ed.struct.restoreFromTrashAt(draggedId, targetId, zone)
+    land(this.ed, () => this.ed.struct.restoreFromTrashAt(draggedId, targetId, zone))
   }
 
   end(): void {
     const from = this.takeRoom()
+    if (live.source === this) {
+      live.source = null
+      closeGuest()
+    }
     const ids = this.dragIds
     this.dragId = null
     this.dragIds = []

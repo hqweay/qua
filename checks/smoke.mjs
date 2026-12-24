@@ -11788,6 +11788,8 @@ await check('T217 从正文拖块到卡片堆栈的空隙 ⇒ 窗口卡插到那
 await check('T218 从正文拖块到某张窗口卡的正文区 ⇒ 移进那张卡的子树；真实指针序列下正文实时刷新', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
+  // 提示文字与指示线这一套只在减弱动态时用；让位由 probe-mirror-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
     const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
@@ -17053,6 +17055,8 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
 
 await check('T105 拖拽一条缝：从侧槽拖一个块到正文 ⇒ 写树（不是空操作）', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 提示文字与指示线这一套只在减弱动态时用；让位由 probe-mirror-drag-room 真鼠标验
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
     const bs = window.__qua.blocks()

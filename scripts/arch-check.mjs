@@ -3014,6 +3014,59 @@ function commandDecls() {
   })
 }
 
+/* [58] 拖行：落点归哪台编辑器写，由「一整屏」答，不由指针底下那台自己答 */
+{
+  const hits = []
+  let calls = 0
+  const LANDING = new Set(['acceptDrag', 'dropRefused', 'showDropTarget', 'dropDrag', 'dropTrashDrag'])
+  /** 房间只有这两处可以按「一台编辑器」取行：起拖时量源行、逐屏量行 */
+  const PER_EDITOR = new Set(['open', 'measure'])
+  const parse = (f) => ts.createSourceFile(f, readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true)
+  const line = (sf, n) => sf.getLineAndCharacterOfPosition(n.getStart()).line + 1
+  /** 拖文件进来是写进指针底下那一行，不开缝 */
+  const forFiles = (n) => {
+    for (let up = n.parent; up; up = up.parent) if (ts.isArrowFunction(up)) return /^\{\s*if \(!filesOnly\(e\)\) return/.test(up.body.getText())
+    return false
+  }
+  for (const f of srcFiles) {
+    const name = rel(f)
+    const sf = parse(f)
+    const visit = (n, method) => {
+      const next = ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) ? n.name.text : method
+      if (name === 'src/view/editor/editor-events.ts' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && LANDING.has(n.expression.name.text)) {
+        calls++
+        if (ts.isIdentifier(n.expression.expression) && !forFiles(n)) hits.push(`${name}:${line(sf, n)} ${n.expression.getText()}：落点要走 dropAt(e).to，镜像与正文是两台编辑器`)
+      }
+      if (name === 'src/view/editor/drag-room.ts' && ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['rows', 'rowPosition', 'blockEl'].includes(n.expression.name.text) && !PER_EDITOR.has(next ?? '')) {
+        hits.push(`${name}:${line(sf, n)} ${n.expression.getText()}：按一台编辑器取行会漏掉镜像里的行，用 this.rows／this.items`)
+      }
+      if (name !== 'src/view/editor/drag.ts' && name !== 'src/view/editor/drag-room.ts' && ((ts.isNewExpression(n) && n.expression.getText() === 'DragRoom') || (ts.isCallExpression(n) && /^DragRoom\./.test(n.expression.getText())))) {
+        hits.push(`${name}:${line(sf, n)} 房间只由 drag.ts 开：同一时刻只有一次拖拽`)
+      }
+      if (ts.isObjectLiteralExpression(n)) {
+        // `...(x ? { mirrorBody: true } : {})`：宿主写在外面那一层
+        let whole = n
+        for (let up = n.parent; up && (ts.isParenthesizedExpression(up) || ts.isConditionalExpression(up) || ts.isSpreadAssignment(up)); up = up.parent) if (ts.isSpreadAssignment(up)) whole = up.parent
+        const has = (key) => whole.properties.some((p) => (ts.isSpreadAssignment(p) ? new RegExp(`\\b${key}\\b`).test(p.getText()) : p.name?.getText() === key))
+        const body = n.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'mirrorBody' && p.initializer.kind === ts.SyntaxKind.TrueKeyword)
+        if (body && !(has('embedOwner') && has('embedHostId'))) hits.push(`${name}:${line(sf, body)} 镜像编辑器没报宿主（embedOwner／embedHostId）：拖行时它会自成一屏，退回旧指示线`)
+      }
+      ts.forEachChild(n, (c) => visit(c, next))
+    }
+    visit(sf, null)
+  }
+  add({
+    id: 58,
+    title: '拖行只有一套：落点经 `dropAt(e).to`，让位按「一整屏」取行，镜像必须报宿主',
+    method: 'TypeScript AST：editor-events 里落点类调用不许直接挂在 `br` 上；drag-room 除 open／measure 外不许按单台编辑器取行；`DragRoom` 只由 drag.ts 开；`mirrorBody: true` 的装载必须带 embedOwner 与 embedHostId',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${calls} 处落点调用）`,
+    whitelist: '拖文件的处理器（开头就是 `if (!filesOnly(e)) return`）：写进指针底下那一行，不开缝',
+    hits: calls === 0 ? 1 : hits.length,
+    detail: calls === 0 ? ['一处落点调用都没扫到：函数改名了，本条在空转'] : hits,
+    note: '反证：把 at.to.dropDrag 改回 br.dropDrag ⇒ 报一行；还原即绿。行为由 checks/probe-mirror-drag-room.mjs 守',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
