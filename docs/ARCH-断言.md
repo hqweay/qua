@@ -546,6 +546,14 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：`spring.ts`（唯一定义处）；`library-proto/motion.ts` 的 `springReachMs`（只量到位时间，不画）。
 - **反证两向**（已跑）：`offsets.ts` 写回截短 ⇒ 报该行；换成 `clock.tick(now)` ⇒ 绿。
 
+### `[63]` 提示要有收场
+
+- **查**：① 常驻提示 `showNotice(文字)` 没给关闭的办法（只读还在生效时那一种除外）；② 「说过一次就不再说」的开关全文件没有一处复位。
+- **为什么**：保存失败的提示两样都占了：报错挂在屏幕上去不掉，之后再存失败反而一声不吭，人以为已经存上了。
+- **白名单**：`ai-batch.ts` 的 `nativeMetadataWarned`（要重启才会好，本次打开说一次就够）。
+- **反证两向**（已跑）：`persistence.ts` 去掉关闭回调、写回 `saveFailureShown` 那种开关 ⇒ 各报一行；还原即绿。
+- **配套**：内核握手要报的版本格 `shape` 是必填类型，漏报编译不过，不另设断言。
+
 ### `[60]` 资料库的位置表只走 `core/library` 的改法
 
 - **查**：碰资料库位置表的文件里不许出现大纲目录的改法（`addDocTreeEntry`／`moveDocTreeEntry`／`removeDocTreeEntry`／`docTreeRefusal`／`setDocTreeRule`／`pinDocTreeEntry`）。

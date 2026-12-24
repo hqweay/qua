@@ -137,8 +137,8 @@ export interface KernelHelloResult {
   libraryId: string
   dir: string
   name: string
-  /** 这个内核认得哪些数据；老内核没有这一格（见 `shape-stamp.ts`） */
-  shape?: KernelShape
+  /** 这个内核认得哪些数据：必填，漏报会被界面当成旧内核（见 `shape-stamp.ts`） */
+  shape: KernelShape
   restoreErrors?: string[]
 }
 
