@@ -3331,20 +3331,22 @@ function commandDecls() {
   for (const f of cssFiles) {
     const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
     for (const m of src.matchAll(/\{[^{}]*\}/g)) {
-      if (!/outline:[^;}]*--ui-focus-ring-color/.test(m[0])) continue
-      rings++
       const line = src.slice(0, m.index).split('\n').length
       const selector = src.slice(0, m.index).split(/[{};]/).at(-1).trim().replace(/\s+/g, ' ').slice(0, 70)
+      const ring = /[{;\s]outline(?:-color)?:\s*([^;}]+)/.exec(m[0])?.[1].trim() ?? 'none'
+      if (/:focus/.test(selector) && !/^(none|0)$/.test(ring) && !/--ui-focus-ring-color|--ui-text-inverse/.test(ring)) hits.push(`${rel(f)}:${line} ${selector}：outline: ${ring}，颜色该用 --ui-focus-ring-color`)
+      if (!ring.includes('--ui-focus-ring-color')) continue
+      rings++
       const offset = /outline-offset:\s*([^;}]+)/.exec(m[0])?.[1].trim()
       if (offset && /^\+?(\d*\.)?\d*[1-9]/.test(offset)) hits.push(`${rel(f)}:${line} ${selector}：outline-offset: ${offset}`)
     }
   }
   add({
     id: 66,
-    title: '焦点框离控件多远只问 `--ui-focus-offset`，不写死往外几像素',
-    method: '扫 src/**/*.css：声明块里 outline 用了 `--ui-focus-ring-color`，而 `outline-offset` 是正的字面长度 ⇒ 命中（0 与负值画在控件边上或里面，不会被裁）',
+    title: '焦点框一种颜色、一个距离：`--ui-focus-ring-color` 与 `--ui-focus-offset`',
+    method: '扫 src/**/*.css：声明块里 outline 用了 `--ui-focus-ring-color`，而 `outline-offset` 是正的字面长度 ⇒ 命中（0 与负值画在控件边上或里面，不会被裁）；`:focus` 规则里 outline 用了别的颜色 ⇒ 命中',
     scope: `src/**/*.css（${cssFiles.length} 个文件，${rings} 处焦点框）`,
-    whitelist: '无',
+    whitelist: '`--ui-text-inverse`：看图浮层是黑底，灰环看不清',
     hits: rings === 0 ? 1 : hits.length,
     detail: rings === 0 ? ['一处焦点框都没扫到：token 改名了，本条在空转'] : hits,
     note: '贴边又裁切的窄条在 primitives.css 登记一次，里面的控件全部改成往里画；写死的那一处收不到。反证：primitives.css 写回 `outline-offset: 2px` ⇒ 报该行；还原即绿。有没有真被裁由 checks/probe-focus-ring.mjs 逐面量',

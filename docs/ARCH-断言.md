@@ -590,13 +590,13 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：透明的拖动挡板与截图窗不铺遮罩色，不在此列。
 - **反证**（已跑）：删掉 `.card-veil` 的进场、no-drag 登记、`getAnimations` 那句 ⇒ 各报一条；还原即绿。
 
-### `[66]` 焦点框离控件多远只问 `--ui-focus-offset`
+### `[66]` 焦点框一种颜色、一个距离
 
-- **查**：用 `--ui-focus-ring-color` 画的 outline，`outline-offset` 写了正的字面长度。
+- **查**：用 `--ui-focus-ring-color` 画的 outline，`outline-offset` 写了正的字面长度；或 `:focus` 规则里的 outline 用了别的颜色。
 - **为什么**：环画在控件外面 4px，顶栏、页签条、侧栏页签这些贴边又裁切的窄条会把它切掉一截；巡检第一次跑，主界面就有十种控件中招。
 - **改法**：窄条在 `primitives.css` 登记一次，变量改成负值，里面的控件都把环画在自己里面；不逐个补留白。
-- **白名单**：无。
-- **反证两向**（已跑）：`primitives.css` 写回 `outline-offset: 2px` ⇒ 报该行；还原即绿。
+- **白名单**：`--ui-text-inverse`（看图浮层是黑底，灰环看不清）。
+- **反证两向**（已跑）：`primitives.css` 写回 `outline-offset: 2px`、`cards.css` 写回 `var(--ui-accent)` ⇒ 报该行；还原即绿。
 - **配套**：静态查不出「哪条窄条忘了登记」，由 `checks/probe-focus-ring.mjs` 把二十个面上的控件逐个聚焦量出来。
 
 ---
