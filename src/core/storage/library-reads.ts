@@ -475,7 +475,7 @@ export type CandidatePlan =
    * **全部**分支都要子标签 ⇒ 展开支才可能「精确」（见 `planIsExact`）。
    */
   | { k: 'tags'; ids: string[]; expand: boolean; allDesc: boolean }
-  | { k: 'list'; list: 'page' | 'tag' }
+  | { k: 'list'; list: 'page' | 'tag' | 'doc' }
   | { k: 'journal' }
   | { k: 'note' }
   | { k: 'ref'; to?: string; kinds: string[] }
@@ -572,7 +572,7 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
         typeof v.allDesc === 'boolean'
       )
     case 'list':
-      return v.list === 'page' || v.list === 'tag'
+      return v.list === 'page' || v.list === 'tag' || v.list === 'doc'
     case 'journal':
     case 'note':
       return true

@@ -1295,6 +1295,7 @@ export const MSG = {
   'ui.query.sysField.aliases': '别名',
   'ui.query.sysField.tags': '标签',
   'ui.query.sysField.belongsTo': '归属上级',
+  'ui.query.sysField.docMode': '文档模式',
   // 条件 chip 里的人话（某一天那一行）
   'ui.query.row.today': '今天',
   'ui.query.row.todayOffset': '今天 {delta} 天',
@@ -1378,6 +1379,7 @@ export const MSG = {
   'ui.query.role.journal': '日记',
   'ui.query.role.page': '页',
   'ui.query.role.tag': '标签',
+  'ui.query.role.doc': '资料库文档',
   'ui.query.role.note': '备注',
   'ui.query.role.schema': '属性定义',
   'ui.query.role.query': '查询视图',

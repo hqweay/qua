@@ -77,5 +77,5 @@ test('声明覆盖了求值白名单与下拉的全部系统槽（两张投影�
   const queryable = SYSTEM_FIELDS.filter((d) => d.queryable === true).map((d) => d.id)
   const exposed = SYSTEM_FIELDS.filter((d) => d.exposed === true).map((d) => d.id)
   assert.ok(queryable.length >= exposed.length)
-  assert.deepEqual(exposed, ['_date', '_aliases', '_type', '_callout', '_lang'], '下拉顺序＝声明顺序（固定殿后）')
+  assert.deepEqual(exposed, ['_date', '_aliases', '_type', '_callout', '_lang', '_docMode'], '下拉顺序＝声明顺序（固定殿后）')
 })

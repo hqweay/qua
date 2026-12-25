@@ -34,9 +34,11 @@ import {
   ALIASES_PROP,
   CALLOUT_PROP,
   DEFAULT_BLOCK_TYPE,
+  DOC_MODE_PROP,
   LANG_PROP,
   aliasesOf,
   blockTypeOf,
+  docModeOf,
   isPropDefBlock,
   prop,
   type Block,
@@ -134,7 +136,7 @@ export interface SystemFieldDecl {
    * 缺键读成 `default`。记录投影与候选计划都从这一格推，不再各写一条。
    */
   ownerType?: string
-  /** 缺键读出来的值（`ownerType` 必须同时给：不然「缺键」没有语义） */
+  /** 缺键／缺行读出来的值（`ownerType` 限定拥有者；`mandatory` 的 props 槽表示缺行也读它） */
   default?: unknown
   /** 值归一（`ts` → `typescript`）：只改**读出来的值**，不改盘上的键 */
   normalize?: (value: string) => string | undefined
@@ -288,6 +290,20 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     queryable: true,
     exposed: true,
     choices: () => codeLangChoices(),
+  },
+  {
+    /**
+     * 文档模式是布尔 props：缺键＝false；恒声明（`mandatory`），所以不给 exists／empty。
+     */
+    id: DOC_MODE_PROP,
+    label: 'ui.query.sysField.docMode',
+    kind: 'checkbox',
+    store: 'prop',
+    default: false,
+    mandatory: true,
+    queryable: true,
+    exposed: true,
+    read: (block) => ({ declared: true, value: docModeOf(block) }),
   },
   {
     id: '_kind',

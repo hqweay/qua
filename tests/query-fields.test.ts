@@ -26,7 +26,7 @@ test('字段候选：属性定义在前（带 kind／基数），系统槽在后
   ]
   const fields = queryFieldsOf([...defs, b('plain', '普通一行')])
   const ids = fields.map((f) => f.id)
-  assert.deepEqual(ids, ['p-check', 'p-many', '_date', '_aliases', '_type', '_callout', '_lang'])
+  assert.deepEqual(ids, ['p-check', 'p-many', '_date', '_aliases', '_type', '_callout', '_lang', '_docMode'])
   assert.deepEqual(fields[0], { id: 'p-check', label: '状态', kind: 'checkbox' })
   assert.equal(fields[1]?.kind, 'select')
   assert.equal(fields[1]?.cardinality, 'many')
@@ -36,6 +36,7 @@ test('字段候选：属性定义在前（带 kind／基数），系统槽在后
   assert.deepEqual(fields[4], { id: '_type', label: '块类型', kind: 'select', open: true })
   assert.deepEqual(fields[5], { id: '_callout', label: '引述类型', kind: 'select' })
   assert.deepEqual(fields[6], { id: '_lang', label: '代码语言', kind: 'select', open: true })
+  assert.deepEqual(fields[7], { id: '_docMode', label: '文档模式', kind: 'checkbox' })
 })
 
 test('字段候选：names 带定义块的全部地址（副别名是搜索名，不只是主名）', () => {
@@ -56,7 +57,7 @@ test('软删的标签与定义不进候选（与构建器「库里有什么」�
   const def = mkPropDef('旧的', 'text', {}, 'p-old')
   const trashed: Block = { ...def, props: { ...(def.props ?? {}), _deletedAt: 1 } }
   const fields = queryFieldsOf([trashed])
-  assert.deepEqual(fields.map((f) => f.id), ['_date', '_aliases', '_type', '_callout', '_lang'])
+  assert.deepEqual(fields.map((f) => f.id), ['_date', '_aliases', '_type', '_callout', '_lang', '_docMode'])
 })
 
 /* ------------------------------------------------------------ 覆盖率排序（候选来自结果） */
@@ -90,6 +91,7 @@ test('有覆盖率的字段排前（覆盖率降序），没人有的殿后，�
       ['_type', undefined, undefined],
       ['_callout', undefined, undefined],
       ['_lang', undefined, undefined],
+      ['_docMode', undefined, undefined],
     ],
   )
 })
@@ -97,17 +99,17 @@ test('有覆盖率的字段排前（覆盖率降序），没人有的殿后，�
 test('同覆盖率保持库序（排序是稳定的，不因计数并列而洗牌）', () => {
   const defs = [mkPropDef('甲', 'text', {}, 'p-a'), mkPropDef('乙', 'text', {}, 'p-b')]
   const fields = queryFieldsOf(defs, fieldCoverageOf([rec({ 'p-a': 1, 'p-b': 2 }), rec({ 'p-a': 3, 'p-b': 4 })]))
-  assert.deepEqual(fields.map((f) => f.id), ['p-a', 'p-b', '_date', '_aliases', '_type', '_callout', '_lang'], '甲乙都 2／2：按库序；系统槽殿后不参与排序')
+  assert.deepEqual(fields.map((f) => f.id), ['p-a', 'p-b', '_date', '_aliases', '_type', '_callout', '_lang', '_docMode'], '甲乙都 2／2：按库序；系统槽殿后不参与排序')
 })
 
 test('空结果 ⇒ undefined ⇒ 回落全量平铺（没有可数的答案不假装知道）', () => {
   const defs = [mkPropDef('甲', 'text', {}, 'p-a')]
   assert.equal(fieldCoverageOf([]), undefined)
   const fields = queryFieldsOf(defs, fieldCoverageOf([]))
-  assert.deepEqual(fields.map((f) => f.id), ['p-a', '_date', '_aliases', '_type', '_callout', '_lang'], '与不传覆盖率逐字节同形')
+  assert.deepEqual(fields.map((f) => f.id), ['p-a', '_date', '_aliases', '_type', '_callout', '_lang', '_docMode'], '与不传覆盖率逐字节同形')
   // 只有空值的记录算不出任何覆盖 ⇒ 全体殿后（仍是原库序），不下假推荐
   const empty = fieldCoverageOf([rec({ 'p-a': '' }), rec({ 'p-a': [] })])
   assert.equal(empty?.total, 2)
   assert.equal(empty?.counts.size, 0)
-  assert.deepEqual(queryFieldsOf(defs, empty).map((f) => f.id), ['p-a', '_date', '_aliases', '_type', '_callout', '_lang'])
+  assert.deepEqual(queryFieldsOf(defs, empty).map((f) => f.id), ['p-a', '_date', '_aliases', '_type', '_callout', '_lang', '_docMode'])
 })

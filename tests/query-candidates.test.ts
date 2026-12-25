@@ -49,7 +49,7 @@ const alias = (name: string, b: string, pos = 0): RowWrite => ({
   // 归一化键是写入契约的一部分：漏写在这里就该炸（`sqlOf` 有闸）
   values: { block: b, pos, norm: normalizeAlias(name) },
 })
-const list = (b: string, name: 'page' | 'tag'): RowWrite => ({ table: 'BlockList', op: 'upsert', key: { block: b, list: name } })
+const list = (b: string, name: 'page' | 'tag' | 'doc'): RowWrite => ({ table: 'BlockList', op: 'upsert', key: { block: b, list: name } })
 
 /** 正文 JSON：文本 run 与引用 run（列出的形状是 run 编码的最小面） */
 const runs = (...rs: (string | { to: string; flavor?: string })[]): string =>
@@ -115,8 +115,15 @@ function seed(): RowWrite[] {
     block('QUOTE_DEF', null, null, { type: 'core/quote' }),
     block('QUOTE_INFO', null, null, { type: 'core/quote' }),
     prop('QUOTE_INFO', '_callout', 0, 'info'),
+    block('DOC_MODE_ON', null, null),
+    prop('DOC_MODE_ON', '_docMode', 0, true),
+    block('DOC_MODE_FALSE', null, null),
+    prop('DOC_MODE_FALSE', '_docMode', 0, false),
+    block('LIB_DOC', null, null),
+    prop('LIB_DOC', '_docMode', 0, true),
+    list('LIB_DOC', 'doc'),
     /**
-     * 三种**派生身份**各一块（`{role}` 的七值里三格要它们在场）。
+     * 三种**派生身份**各一块（`{role}` 的八值里三格要它们在场）。
      * `BROKEN_Q` 是**合法状态**，不是坏数据：`_query` 的读侧刻意不判 corrupt
      * （旧条件读不出是设计的降级态）⇒ 列非空、但 props 里没有可读的 `where`。
      * 它就是「候选超集 ⊋ matcher」的活样本：`{role:'query'}` 不命中它，但 `query` 列非空。
@@ -317,6 +324,7 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
   { name: 'role: page', spec: { where: { role: 'page' } } },
   { name: 'role: journal', spec: { where: { role: 'journal' } } },
   { name: 'role: tag', spec: { where: { role: 'tag' } } },
+  { name: 'role: doc', spec: { where: { role: 'doc' } } },
   { name: 'role: schema', spec: { where: { role: 'schema' } } },
   { name: 'role: query', spec: { where: { role: 'query' } } },
   { name: 'role: automation', spec: { where: { role: 'automation' } } },
@@ -359,6 +367,10 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
   { name: 'prop _lang exists:false', spec: { where: { prop: { id: '_lang', exists: false } } } },
   { name: 'prop _lang empty:true', spec: { where: { prop: { id: '_lang', empty: true } } } },
   { name: 'prop _lang empty:false', spec: { where: { prop: { id: '_lang', empty: false } } } },
+  { name: 'prop 系统槽 _docMode eq:true', spec: { where: { prop: { id: '_docMode', eq: true } } } },
+  { name: 'prop 系统槽 _docMode eq:false（缺行＝false）', spec: { where: { prop: { id: '_docMode', eq: false } } } },
+  { name: 'prop 系统槽 _docMode neq:true（缺行＝false）', spec: { where: { prop: { id: '_docMode', neq: true } } } },
+  { name: 'prop 系统槽 _docMode exists:true（恒声明）', spec: { where: { prop: { id: '_docMode', exists: true } } } },
   { name: 'not: prop _type eq 代码块（精确子集）', spec: { where: { not: { prop: { id: '_type', eq: 'core/code' } } } } },
   { name: 'up 日记天', spec: { where: { up: { role: 'journal' } } } },
   { name: 'up 指名块之下', spec: { where: { up: { is: 'PAGE_DAY' } } } },
@@ -671,11 +683,12 @@ test('mark／link 的「下推进页查询」与计划 SQL 同集（同一份谓
  * 这条把「不许退化成全域」变成断言，并且比的是**完整对象**（`{k:'list', list:'tag'}`
  * 的 `k` 也是 `list`，只比 `.k` 抓不到）。
  */
-test('身份七值的候选计划：完整对象相等，且不许退化成 visible', () => {
+test('身份八值的候选计划：完整对象相等，且不许退化成 visible', () => {
   const expected: Record<RoleKind, Record<string, unknown>> = {
     journal: { k: 'journal' },
     page: { k: 'list', list: 'page' },
     tag: { k: 'list', list: 'tag' },
+    doc: { k: 'list', list: 'doc' },
     note: { k: 'note' },
     schema: { k: 'kind' },
     query: { k: 'query' },

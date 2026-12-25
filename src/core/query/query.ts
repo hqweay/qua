@@ -109,11 +109,11 @@ export function refKindsOf(ref: string | RefTarget): readonly RefKind[] {
  *
  * 与外观面 `IDENTITY_KINDS` 的关系见文件下方的两条类型断言。
  */
-export const ROLE_KINDS = ['journal', 'page', 'tag', 'note', 'schema', 'query', 'automation'] as const
+export const ROLE_KINDS = ['journal', 'page', 'tag', 'doc', 'note', 'schema', 'query', 'automation'] as const
 export type RoleKind = (typeof ROLE_KINDS)[number]
 
 /**
- * 编译期集合断言：**外观面身份 ⊆ 查询值域**，且查询专有的差集恰好只有备注一格。
+ * 编译期集合断言：**外观面身份 ⊆ 查询值域**，且查询专有的差集恰好只有备注与资料库文档两格。
  *
  * 加一种身份却忘了让它可查 ⇒ 编译错；多出一种「不是身份的查询专有值」⇒ 也编译错
  * （要求显式决定它算不算身份）。
@@ -125,8 +125,14 @@ export type RoleKind = (typeof ROLE_KINDS)[number]
 export type Assert<T extends true> = T
 export type QueryOnlyRole = Exclude<RoleKind, IdentityKind>
 export type RoleKindsCoverIdentity = Assert<Exclude<IdentityKind, RoleKind> extends never ? true : false>
-export type QueryOnlyRolesAreJustNote = Assert<
-  Exclude<QueryOnlyRole, 'note'> extends never ? ('note' extends QueryOnlyRole ? true : false) : false
+export type QueryOnlyRolesAreNoteAndDoc = Assert<
+  Exclude<QueryOnlyRole, 'note' | 'doc'> extends never
+    ? 'note' extends QueryOnlyRole
+      ? 'doc' extends QueryOnlyRole
+        ? true
+        : false
+      : false
+    : false
 >
 
 /** 是不是一个已知身份值（读侧对未知值降级成只读 JSON，不猜着拆） */
@@ -249,11 +255,11 @@ export type QueryNode =
    *    不再是 `{journal:日期}`，而是 `{up:{all:[{role:'journal'},{prop:{_date,eq}}]}}`：
    *    方向与条件正交之后，它可进 `any`／`not`，也不偷换候选集。
    * ⚠️ 逐值分发到**既有唯一判据**，不另设第二份答案：journal 的判据只有「`_date` 在不在」，
-   *    page／tag 的判据只有「`_lists` 里有没有对应露面」——身份由数据推出，查询问的就是这份判据。
+   *    page／tag／doc 的判据只有「`_lists` 里有没有对应露面」——身份由数据推出，查询问的就是这份判据。
    *    `tag` 的续支由日记的内置栏「当日新建」兑现（它要问「今天开的页或标签」）。
    *    `note`（备注）的判据只有「`_annotates` 在不在」——与日记同构，不认类型标记。
    *    `schema`／`query`／`automation` 是三种由数据派生的身份（`_kind`／`_query`／`_automation`）。
-   *    ⇒ 备注可查但**不是身份块**，所以它是查询专有的一格（见文件头的断言）。
+   *    ⇒ 备注与资料库文档可查但**不是外观身份**，是查询专有的两格（见文件头的断言）。
    */
   | { role: RoleKind }
   /**
@@ -1210,6 +1216,7 @@ const ROLE_MATCHERS: Record<RoleKind, (b: Block) => boolean> = {
   journal: isJournalBlock,
   page: (b) => hasList(b, 'page'),
   tag: (b) => hasList(b, 'tag'),
+  doc: (b) => hasList(b, 'doc'),
   note: (b) => annotatesPairsOf(b).length > 0,
   schema: isPropDefBlock,
   query: isQueryBlock,
