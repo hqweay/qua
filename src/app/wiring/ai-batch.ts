@@ -130,6 +130,8 @@ import type { AssistantUsagePanelDeps } from '../../ui/overlay/assistant-usage-p
 import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
+import { whenDockStill } from '../../ui/dock/dock-motion.ts'
+import { arrive } from '../../ui/motion.ts'
 import type { AssistantAgentViewState } from '../../ui/overlay/assistant-model-picker.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
@@ -1676,15 +1678,29 @@ export function batchEntry(d: Deps): AssistantEntry {
     const hostEl = d.placement.dockHost()
     if (!hostEl) return
     const step = assistantSideReduce(sideState, { type: 'open', slotVisible: d.placement.dockOpen() })
+    const wasShown = sideVisible()
     sideState = step.state
+    // 先换面孔再开槽：开槽那一刻就要量它多宽、画它进场，量到的不能是原来那几张卡
+    setDockAssistant(true)
     applySlot(step.slot)
     ensureActiveRuntime()
     if (!dockCard) dockCard = createView()
-    setDockAssistant(true)
     dockCard.mountIn(hostEl, 'dock')
     syncBodyAssistant()
+    // 槽本来就开着才淡入；槽正滑进来时它自己就是进场，里面不再叠一段
+    const card = hostEl.querySelector<HTMLElement>(':scope > .ai-batch')
+    if (!wasShown && card && hostEl.dataset.moving === undefined) arrive(card, 0)
     if (focus) dockCard.focusView()
     publish()
+  }
+
+  /** 右槽还给原来的卡片：槽正在滑走就等它滑完，滑走的一直是助手；半路又打开了就不还 */
+  function giveBackSlot(): void {
+    whenDockStill(() => {
+      if (sideState.active) return
+      setDockAssistant(false)
+      if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
+    })
   }
 
   /**
@@ -1695,10 +1711,9 @@ export function batchEntry(d: Deps): AssistantEntry {
     closeSideChat(false)
     const step = assistantSideReduce(sideState, { type: 'close' })
     sideState = step.state
-    setDockAssistant(false)
-    if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
     applySlot(step.slot)
     syncBodyAssistant()
+    giveBackSlot()
     if (focus) {
       if (tabCard && d.placement.tabActive()) tabCard.focusView()
       else d.focus()
@@ -1721,13 +1736,10 @@ export function batchEntry(d: Deps): AssistantEntry {
     const wasActive = sideState.active
     const step = assistantSideReduce(sideState, { type: 'slot-toggle', slotVisible: d.placement.dockOpen() })
     sideState = step.state
-    if (wasActive) {
-      closeSideChat(false)
-      setDockAssistant(false)
-      if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
-    }
+    if (wasActive) closeSideChat(false)
     applySlot(step.slot)
     syncBodyAssistant()
+    if (wasActive) giveBackSlot()
     publish()
   }
 

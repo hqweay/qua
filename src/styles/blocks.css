@@ -418,6 +418,11 @@
     animation: none;
   }
 }
+/* 抖的那一格自成图层，排在它后面画的文字会全部丢掉彩色平滑、一起变灰（Windows）：
+   把这一行挪到最后画，后面就没有文字可连累 */
+.blk[data-pulse='1'] {
+  z-index: var(--ui-z-sticky-head);
+}
 @keyframes blk-pulse {
   0%,
   100% {

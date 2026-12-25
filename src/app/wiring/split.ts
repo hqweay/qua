@@ -34,6 +34,7 @@ import { SplitView } from '../../ui/chrome/split-view.ts'
 import { DockWindows, type DockWindowsDeps } from '../../ui/dock/dock-windows.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { arrive } from '../../ui/motion.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { RowFilter } from '../../view/editor/row-projection.ts'
 import type { setupPages, SplitPort } from './pages.ts'
@@ -570,7 +571,11 @@ export function setupSplit(deps: SplitWiringDeps) {
     },
     focusedTab: () => (focused === MAIN_PANE ? null : (panes.get(focused)?.tabId ?? null)),
     focusMain: () => setFocused(MAIN_PANE),
-    showTab: (tabId) => put(focused, tabId, true),
+    showTab: (tabId, from) => {
+      put(focused, tabId, true)
+      const ed = editorIn(focused)
+      if (ed) arrive(ed.container, from)
+    },
     reload: (tabId) => {
       for (const [id, p] of panes) if (p.tabId === tabId) mount(id, true)
     },

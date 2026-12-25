@@ -9,8 +9,8 @@ export interface SlotSpot {
   top: number
   right: number
   height: number
-  /** 成为谁的下级：目标那一行连同空位一起亮底 */
-  host: { left: number; top: number } | null
+  /** 成为谁的下级：目标那一行连同空位一起亮底。`top` 问的是它此刻画在哪，行还在滑时底色跟着 */
+  host: { left: number; top: () => number } | null
   /** 空位里要补的层级线；`quote` ＝ 引述的竖线，值是它的颜色 */
   lines: readonly { x: number; quote?: string }[]
   /** 上一行此刻画到哪：补的线从那里接起，行还在滑也不露缝 */
@@ -79,7 +79,9 @@ export class DragSlot {
     delete this.zone.dataset.on
     if (this.spot) {
       const y = this.spot.above()
-      this.spot = { ...this.spot, above: () => y }
+      const { host } = this.spot
+      const top = host?.top() ?? 0
+      this.spot = { ...this.spot, above: () => y, host: host && { ...host, top: () => top } }
     }
     window.setTimeout(() => delete this.rails.dataset.on, 180)
     const { layer } = this
@@ -101,7 +103,7 @@ export class DragSlot {
 
   /** 行又画了一帧：线跟上（弹簧各走各的，不能等空位自己那一拍） */
   sync(): void {
-    if (this.rails.dataset.on !== undefined) this.paint()
+    if (this.rails.dataset.on !== undefined || this.zone.dataset.on !== undefined) this.paint()
   }
 
   private paint(): void {
@@ -117,7 +119,7 @@ export class DragSlot {
     this.rails.style.transform = `translate(${CSS.px(spot.left - this.clip.left).toString()}, ${CSS.px(from - this.clip.top).toString()})`
     this.rails.style.height = CSS.px(Math.max(0, spot.top + spot.height - from)).toString()
     if (!spot.host) return
-    const top = spot.host.top - this.clip.top
+    const top = spot.host.top() - this.clip.top
     this.zone.style.transform = `translate(${CSS.px(spot.host.left - this.clip.left).toString()}, ${CSS.px(top).toString()})`
     this.zone.style.width = CSS.px(Math.max(0, now.right.x - spot.host.left)).toString()
     this.zone.style.height = CSS.px(Math.max(0, y + spot.height - top)).toString()
