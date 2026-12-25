@@ -153,7 +153,7 @@
 }
 .libf-item:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 4px;
+  outline-offset: calc(var(--ui-focus-offset) + 2px);
 }
 /* 拖动时指针被整个面捕获，光标只看它自己 */
 .libf-dragging {

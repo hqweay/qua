@@ -130,11 +130,13 @@ test('03 菜单：「完整菜单（旧版）」原地切换全量；关菜单�
   assert.match(retrieval, /todoKeyHint: keyLabel\('mod\+enter', isMac\(\)\)/)
 })
 
-test('05 焦点：统一为向外扩 2px 的灰色空心环，只在 :focus-visible 出现，不涂底', () => {
+test('05 焦点：统一为向外扩 2px 的灰色空心环（贴边的窄条里往内画），只在 :focus-visible 出现，不涂底', () => {
   assert.match(tokens, /--ui-focus-ring-color:\s*light-dark\(#8e9196, #9a9da3\);/)
+  assert.match(tokens, /--ui-focus-offset:\s*2px;/)
   assert.match(tokens, /--ui-focus-ring:\s*0 0 0 2px var\(--ui-focus-ring-color\);/)
-  assert.match(primitives, /:where\(button, \[tabindex\], select\.ui-pick, a\[href\], summary\):focus-visible \{\s*outline: 2px solid var\(--ui-focus-ring-color\);\s*outline-offset: 2px;\s*\}/)
-  assert.match(primitives, /\.ui-switch:focus-visible \{\s*outline: 2px solid var\(--ui-focus-ring-color\);\s*outline-offset: 2px;\s*\}/)
+  assert.match(primitives, /:where\(button, \[tabindex\], select\.ui-pick, a\[href\], summary\):focus-visible \{\s*outline: 2px solid var\(--ui-focus-ring-color\);\s*outline-offset: var\(--ui-focus-offset\);\s*\}/)
+  assert.match(primitives, /\.ui-switch:focus-visible \{\s*outline: 2px solid var\(--ui-focus-ring-color\);\s*outline-offset: var\(--ui-focus-offset\);\s*\}/)
+  assert.match(primitives, /\.topbar-right-pins[^{}]*\{\s*--ui-focus-offset: -2px;/, '贴边又裁切的窄条要往内画，否则环被切掉')
   // 其余 :focus-visible 规则不再画主题色描边
   for (const f of ['src/styles/overlays.css', 'src/styles/slots.css', 'src/styles/center.css', 'src/styles/blocks.css', 'src/styles/assistant-chat.css']) {
     const css = read(f)

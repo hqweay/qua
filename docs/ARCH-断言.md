@@ -583,6 +583,15 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：`cards/record.ts`（定义处）、`cards/write.ts`（写入口）、`cards/follow.ts`（记录跟着卡搬家）、`model.ts`（系统键清单）、`wiring/cards.ts`（唯一调用方）、`cards/schedule.ts`（算法）。
 - **反证两向**（已跑）：`wiring/library.ts` 里加一句 `addReview(` ⇒ 报该行；还原即绿。
 
+### `[65]` 焦点框离控件多远只问 `--ui-focus-offset`
+
+- **查**：用 `--ui-focus-ring-color` 画的 outline，`outline-offset` 写了正的字面长度。
+- **为什么**：环画在控件外面 4px，顶栏、页签条、侧栏页签这些贴边又裁切的窄条会把它切掉一截；巡检第一次跑，主界面就有十种控件中招。
+- **改法**：窄条在 `primitives.css` 登记一次，变量改成负值，里面的控件都把环画在自己里面；不逐个补留白。
+- **白名单**：无。
+- **反证两向**（已跑）：`primitives.css` 写回 `outline-offset: 2px` ⇒ 报该行；还原即绿。
+- **配套**：静态查不出「哪条窄条忘了登记」，由 `checks/probe-focus-ring.mjs` 把二十个面上的控件逐个聚焦量出来。
+
 ---
 
 ## 7. 维护姿势

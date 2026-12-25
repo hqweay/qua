@@ -274,7 +274,7 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   justify-content: center;
   border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-raised);
-  box-shadow: 0 0 0 var(--ui-sep) var(--ui-border-subtle);
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-border-subtle);
   color: var(--ui-text-secondary);
 }
 .dock-tile-main:hover {
@@ -297,7 +297,7 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 .dock-tile-main:focus-visible,
 .dock-tile-x:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 /* 命令不可用：置灰但**不移除**——位置稳定优先于可用性过滤 */
 .dock-tile[data-missing='1'] .dock-tile-main {
@@ -1081,7 +1081,7 @@ button.ghost.wide {
 }
 .cal-title:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .cal-actions {
   display: flex;
@@ -1107,7 +1107,7 @@ button.ghost.wide {
 .cal-today:focus-visible,
 .cal-nav:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .cal-chips {
   display: flex;
@@ -1142,7 +1142,7 @@ button.ghost.wide {
 }
 .cal-chip:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 /* 月份信息格复用 .cal-label 的跳转语义，但尺寸回到信息格（.cal-label 给选择器是整行标签） */
 .cal-chip.cal-label {
@@ -1275,7 +1275,7 @@ button.ghost.wide {
 }
 .cal-cell:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 /* 今天：强调字色＋细环；选中：实底一档。两者同时成立时选中的软底说话（今天环让位） */
 .cal-cell[data-today='1'] {
@@ -1567,7 +1567,7 @@ button.ghost.wide {
 }
 .dock-tab:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .dock-tab-icon {
   display: inline-grid;
@@ -1606,7 +1606,7 @@ button.ghost.wide {
 }
 .dock-tab-add:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 /* ---------------------------------------------------------- 空页签「打开面板」启动器 */
@@ -1644,7 +1644,7 @@ button.ghost.wide {
 }
 .dock-launcher:focus-visible .dock-launcher-inner {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .dock-launcher-title {
   margin: 0;
@@ -1687,7 +1687,7 @@ button.ghost.wide {
 /* 新页签一开就有键盘落点：统一灰环＋软底，说得清又不像一只报错的框 */
 .dock-launcher-item:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }

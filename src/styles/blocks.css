@@ -1557,7 +1557,7 @@
 }
 .blk-cover-resize:focus-visible .blk-cover-resize-bar {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .blk-cover-fallback {
   box-sizing: border-box;
@@ -1592,7 +1592,7 @@
 }
 .blk-cover-action:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 @media (hover: none) {
   .blk-cover-resize {
@@ -3193,7 +3193,7 @@
 }
 .props-section-head--collapsible:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .props-section-head--collapsible .props-section-ico {
   transition: transform var(--ui-dur-1) ease;
@@ -4064,7 +4064,7 @@
 .blk-props-line .blk-prop:focus-visible,
 .blk-props-line .blk-prop-more:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   border-radius: var(--ui-radius-xs);
 }
 .blk-props-line .blk-prop-name {

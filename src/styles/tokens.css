@@ -745,6 +745,8 @@ body {
   --ui-seg-thumb: light-dark(var(--ui-surface-raised), color-mix(in srgb, var(--ui-text) 16%, var(--ui-surface-raised)));
   /* 键盘焦点统一：向外扩 2px 的灰色空心环（不涂底），只在 :focus-visible 出现；写进 body 让主题预设覆盖生效 */
   --ui-focus-ring-color: light-dark(#8e9196, #9a9da3);
+  /* 环离控件边多远；贴着边又裁切的窄条改成负值，环画在控件里面（见 primitives.css） */
+  --ui-focus-offset: 2px;
   --ui-focus-ring: 0 0 0 2px var(--ui-focus-ring-color);
   --ui-danger-ring: 0 0 0 2px color-mix(in srgb, var(--ui-danger) 30%, transparent);
   /* 当前项的紫环（主题卡片等）：2px 实环，比焦点环轻一档 */

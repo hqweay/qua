@@ -87,7 +87,7 @@
 .ai-batch .batch-session-pick:focus-visible,
 .ai-batch .batch-session-action:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-queue-send .ico {
@@ -483,7 +483,7 @@
 
 .ai-batch .batch-user-fold:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-msg-inline-token-mention.batch-msg-mention-link {
@@ -505,7 +505,7 @@
 
 .ai-batch .batch-msg-inline-token-mention.batch-msg-mention-link:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-msg-mention-disabled {
@@ -546,7 +546,7 @@
 }
 .ai-batch .batch-msg-ref-link:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-msg-ref-disabled {
   opacity: var(--ui-soft);
@@ -763,7 +763,7 @@
 
 .ai-batch :is(.batch-suggestion, .batch-empty-recent-item):focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-suggestion-ico {
@@ -933,7 +933,7 @@
 
 .ai-batch .batch-work-head:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-work-ico {
@@ -1064,7 +1064,7 @@
 
 .ai-batch .batch-subagent-summary:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-subagent[data-static='1'] .batch-subagent-summary {
@@ -1248,7 +1248,7 @@
 
 .ai-batch .batch-tool-summary:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   border-radius: var(--ui-radius-lg);
 }
 
@@ -1474,7 +1474,7 @@
 
 .ai-batch .batch-scroll-end-btn:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-scroll-end-ico {
@@ -1531,7 +1531,7 @@
 
 .ai-batch .batch-minimap-stage:has(.batch-minimap-rail:focus-visible) .batch-minimap-track {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   border-radius: var(--ui-radius-pill);
 }
 
@@ -1630,7 +1630,7 @@
 
 .ai-batch .batch-minimap-nav:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-minimap-nav:disabled {
@@ -1786,7 +1786,7 @@
 
 .assistant-selbar-btn:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .assistant-selbar-btn:disabled {
@@ -1883,7 +1883,7 @@
 
 .ai-batch .batch-msg-quote-card:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-msg-quote-ico {
@@ -2232,7 +2232,7 @@
 
 .ai-batch .batch-queue-edit:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-queue-more {

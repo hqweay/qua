@@ -1379,7 +1379,7 @@ button.queryview-chip:hover {
 }
 .vcard-gallery .vcard-prop:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .vcard-gallery .vcard-prop .blk-prop-ref,
 .vcard-gallery .vcard-prop .blk-prop-url {
@@ -1606,7 +1606,7 @@ button.queryview-chip:hover {
 }
 /* 整格是键盘网格的一格（roving tabindex）：焦点格要有比「今天」描边更强的一圈，
    否则键盘用户分不出焦点格与今天格（两个状态不能共用同一枚信号） */
-.vc-year-day:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
+.vc-year-day:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: var(--ui-focus-offset); }
 
 /* 周/日：全天行与小时轴分开，日粒度值不假装发生在零点 */
 .vc-lanes { --vc-gutter: 2.75rem; display: flex; flex-direction: column; gap: var(--ui-gap-1); }

@@ -161,7 +161,17 @@
 */
 :where(button, [tabindex], select.ui-pick, a[href], summary):focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
+}
+/*
+  控件贴着边、自己又裁切的窄条：环往外画会被切掉一截，改画在控件里面。
+  新加这样的条就登记到这里，不逐个补留白（留白会挤走按钮）；漏了由 checks/probe-focus-ring.mjs 报。
+*/
+:where(
+  .topbar-left-tools, .topbar-right-pins, .topbar-pins, .center-tabs, .center-head, #crumbs-trail,
+  .dock-tabs-view, .dock-tile, .belongs-list, .doctree-head
+) {
+  --ui-focus-offset: -2px;
 }
 
 /* ------------------------------------------------ 单行省略 */
@@ -307,7 +317,7 @@
 }
 .ui-switch:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ui-switch:disabled {
   opacity: var(--ui-faint);
@@ -345,7 +355,7 @@
 .settings-about-auto input[type='checkbox']:focus-visible,
 .ai-cap-check input[type='checkbox']:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .settings-toggle input[type='checkbox']:disabled,
 .settings-about-auto input[type='checkbox']:disabled,

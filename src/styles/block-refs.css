@@ -171,7 +171,7 @@
 }
 .block-peek-pending-write:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .block-peek-pending-note {
   padding: var(--ui-gap-3) 0;

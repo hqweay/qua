@@ -3285,6 +3285,33 @@ function commandDecls() {
   })
 }
 
+/* [65] 焦点框离控件多远只问 --ui-focus-offset：写死往外几像素，放进贴边的窄条就被切掉一截 */
+{
+  const hits = []
+  let rings = 0
+  for (const f of cssFiles) {
+    const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    for (const m of src.matchAll(/\{[^{}]*\}/g)) {
+      if (!/outline:[^;}]*--ui-focus-ring-color/.test(m[0])) continue
+      rings++
+      const line = src.slice(0, m.index).split('\n').length
+      const selector = src.slice(0, m.index).split(/[{};]/).at(-1).trim().replace(/\s+/g, ' ').slice(0, 70)
+      const offset = /outline-offset:\s*([^;}]+)/.exec(m[0])?.[1].trim()
+      if (offset && /^\+?(\d*\.)?\d*[1-9]/.test(offset)) hits.push(`${rel(f)}:${line} ${selector}：outline-offset: ${offset}`)
+    }
+  }
+  add({
+    id: 65,
+    title: '焦点框离控件多远只问 `--ui-focus-offset`，不写死往外几像素',
+    method: '扫 src/**/*.css：声明块里 outline 用了 `--ui-focus-ring-color`，而 `outline-offset` 是正的字面长度 ⇒ 命中（0 与负值画在控件边上或里面，不会被裁）',
+    scope: `src/**/*.css（${cssFiles.length} 个文件，${rings} 处焦点框）`,
+    whitelist: '无',
+    hits: rings === 0 ? 1 : hits.length,
+    detail: rings === 0 ? ['一处焦点框都没扫到：token 改名了，本条在空转'] : hits,
+    note: '贴边又裁切的窄条在 primitives.css 登记一次，里面的控件全部改成往里画；写死的那一处收不到。反证：primitives.css 写回 `outline-offset: 2px` ⇒ 报该行；还原即绿。有没有真被裁由 checks/probe-focus-ring.mjs 逐面量',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
