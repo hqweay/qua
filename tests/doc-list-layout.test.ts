@@ -29,12 +29,13 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
 
   assert.match(
     dom,
-    /if \(!docRoot && isListStyle\(rowStyle\) && canSetBlockStyle\(b\)\) el\.dataset\.docList = '1'/,
-    '只有文档模式的普通列表行才标 data-doc-list（根行/代码/图片/身份块不参与）',
+    /if \(!docRoot && !embedRes && isListStyle\(rowStyle\) && canSetBlockStyle\(b\)\) el\.dataset\.docList = '1'/,
+    '文档模式的普通列表行才标 data-doc-list（根行/露面行/代码/图片/身份块不参与；露面行的标记由岛首行承担）',
   )
 
-  const scope = ":not([data-quote-line]):not([data-embed='1'])"
   const documentScope = ":is(#editor, .dock-window-editor)[data-presentation='document']"
+  const ownRow = `${documentScope} > .sec > .blk`
+  const scope = ':not([data-quote-line])'
   assert.match(
     css,
     /:is\(#editor,\s*\.dock-window-editor,\s*\.capture-editor\)\s*\{/,
@@ -45,7 +46,7 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
     /--doc-list-marker-col:\s*var\(--ui-indent\);/,
     '文档列表标记列是显式变量（＝一个层级缩进格），不靠 marker/gap token 数值巧合凑出',
   )
-  const row = `${documentScope} .blk[data-doc-list='1']${scope}`
+  const row = `${ownRow}[data-doc-list='1']${scope}`
   assert.match(
     ruleBody(row),
     /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/,
@@ -59,6 +60,17 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
     /margin-left:\s*0;[\s\S]*?margin-right:\s*calc\(var\(--doc-list-marker-col\) - var\(--ui-marker-slot\) - var\(--ui-gap-4\)\);/,
     '没有身份图标时，块标槽 + 行间距 + 负 margin 正好一个标记列',
   )
-  const nonList = ruleBody(`${documentScope} .blk${scope}`)
+  const nonList = ruleBody(`${ownRow}${scope}`)
   assert.match(nonList, /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/, '非列表正文仍从层左缘起排')
+  assert.match(
+    ruleBody(`${ownRow}${scope} > .left`),
+    /margin-left:\s*calc\(-1 \* \(var\(--ui-content-offset\) \+ var\(--ui-gutter-shift\)\)\);/,
+    '非列表行块标悬挂在文字列左侧（露面宿主行同样适用）',
+  )
+  const mirrorBody = ruleBody(`${ownRow}[data-embed='1'] > .blk-embed-body[data-embed-body='mirror']`)
+  assert.match(
+    mirrorBody,
+    /margin-left:\s*calc\(-1 \* \(var\(--ui-blk-gutter\) \+ var\(--ui-content-offset\)\)\);/,
+    '镜像岛的 outline 根行起点左移一格，岛首行正文与文档文字列对齐、块标落进文档块标列',
+  )
 })
