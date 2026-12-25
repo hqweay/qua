@@ -7,6 +7,7 @@
  */
 import {
   blockIdsOf,
+  canWriteText,
   flatten,
   hasBody,
   isDividerBlock,
@@ -22,6 +23,7 @@ import {
 import { joinPlates, plateRows } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
 import { enterCodeBody } from './code-body.ts'
+import { offsetIn } from './dom-text.ts'
 import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
 import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
@@ -61,6 +63,12 @@ export type AdjacentMove = 'native' | 'moved' | 'stop'
 export class BlockSelection {
   blockSel: BlockSel | null = null
   mouseSel: { startId: string; startX: number; startY: number; active: boolean } | null = null
+  /**
+   * 原子边缘按下后的拖选锚（`caretAtAtomEdge` 已把光标落在原子边，模型 `sel` 就是锚格）。
+   * 越过阈值才升级成文字选区：原子边缘是光标可达的正文位置，拖离它应是选字，
+   * 不是什么都不发生；原子内部仍走块选区（见 `beginMouseSelect` 的 blockIntent）。
+   */
+  edgeTextDrag: { blockId: string; off: number; startX: number; startY: number; active: boolean } | null = null
   private coverageKey = ''
   /** 正文里正在按住拖出原生文字选区：薄片要等松手才铺，否则会挡在指针下 */
   private textSelecting = false
@@ -687,6 +695,7 @@ export class BlockSelection {
    * @returns 是否接管了这次点击（调用方据此 preventDefault 并压掉紧随的 click 导航）
    */
   beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, blockIntent = false): boolean {
+    this.edgeTextDrag = null
     const loc = locate(this.ed.doc, id)
     if (!loc || !rowSelectable(loc.block)) return false
     if (shiftKey && this.blockSel) return this.extendBlockSelectionTo(id, { x, y })
@@ -711,8 +720,56 @@ export class BlockSelection {
     return false
   }
 
+  /** 原子边缘按下：把已落好的光标记成拖选锚。拖动由 `updateMouseSelect` 延伸成文字选区。 */
+  armAtomEdgeTextDrag(startX: number, startY: number): void {
+    const s = this.ed.sel
+    this.edgeTextDrag = s ? { blockId: s.aBlock, off: s.aOff, startX, startY, active: false } : null
+  }
+
+  /** 指针位置 → 拖选焦点（块 ＋ 模型偏移）；不在本编辑器可写行 ⇒ null */
+  private edgeTextFocusAt(x: number, y: number): { blockId: string; off: number } | null {
+    const host: RowHost = { rows: () => this.ed.rows(), rowOf: (id) => this.ed.rowOf(id), rowEl: (id) => this.ed.blockEl(id) }
+    const id = this.rowIdAtPoint(x, y) ?? rowHitByY(host, y, 'selectable')?.id
+    if (!id) return null
+    const b = this.ed.store.find(id) ?? locate(this.ed.doc, id)?.block
+    if (!b || !rowSelectable(b) || !canWriteText(b)) return null
+    const tx = rowTxEl(this.ed.blockEl(id))
+    if (!tx) return null
+    const len = plainLen(b.content)
+    const clamp = (v: number): number => Math.max(0, Math.min(v, len))
+    /**
+     * 原子优先：`caretRangeFromPoint` 落在不可编辑的 label 里时，`offsetIn` 读不回
+     * 原子前/后的格位（会走完整篇），按指针在盒内左右半直接取原子前/后。
+     */
+    for (const atom of tx.querySelectorAll<HTMLElement>('[data-atom-id]')) {
+      const before = offsetIn(tx, atom, 0)
+      const rects = [...atom.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
+      for (const r of rects) {
+        if (y < r.top || y > r.bottom || x < r.left - 2 || x > r.right + 2) continue
+        return { blockId: id, off: clamp(x < (r.left + r.right) / 2 ? before : before + 1) }
+      }
+    }
+    const at = offsetAtPoint(tx, x, y)
+    if (at !== null) return { blockId: id, off: clamp(at) }
+    const r = tx.getBoundingClientRect()
+    return { blockId: id, off: x < r.left ? 0 : len }
+  }
+
   /** 返回 true 表示已进入块选区（事件层据此 preventDefault） */
   updateMouseSelect(x: number, y: number): boolean {
+    const edge = this.edgeTextDrag
+    if (edge) {
+      if (!edge.active) {
+        if (Math.abs(x - edge.startX) + Math.abs(y - edge.startY) <= 4) return false
+        edge.active = true
+        this.textSelecting = true
+        this.clearBlockSelection()
+        this.ed.clearMirrorSelection()
+      }
+      const focus = this.edgeTextFocusAt(x, y)
+      if (focus) this.ed.dragTextRange({ blockId: edge.blockId, off: edge.off }, focus)
+      return true
+    }
     const d = this.mouseSel
     if (!d) return false
     const host: RowHost = { rows: () => this.ed.rows(), rowOf: (id) => this.ed.rowOf(id), rowEl: (id) => this.ed.blockEl(id) }
@@ -740,9 +797,12 @@ export class BlockSelection {
   }
 
   endMouseSelect(): void {
+    const edge = this.edgeTextDrag
+    this.edgeTextDrag = null
     const d = this.mouseSel
     this.mouseSel = null
     this.ed.container.classList.remove('blocksel-drag')
+    if (edge?.active) this.ed.syncSel()
     if (d?.active) {
       this.paintBlockSel()
       this.ed.events.selChange?.()
@@ -805,6 +865,7 @@ export class BlockSelection {
     this.ed.finishUndoEntry('structural')
     this.blockSel = null
     this.mouseSel = null
+    this.edgeTextDrag = null
     this.ed.container.classList.remove('blocksel-drag')
     this.paintBlockSel()
     this.ed.renderAll()

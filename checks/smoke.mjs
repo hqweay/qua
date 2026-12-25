@@ -24262,6 +24262,115 @@ await check('T508 引用后紧跟正文：从正文首字起拖能选中，原�
   return '引用与外链后的正文都能从首字起拖选；原子右缘仍吸附在原子之后'
 })
 
+/**
+ * T508b｜**块尾是原子时，光标在文本最后仍要能从后往前拖选**。
+ *
+ * 原子边缘吸附挡原生放置时会 `preventDefault`；过去这就把从原子边起手的拖选
+ * 一并吞了。块尾没有正文可起手（右缘就是光标停的那一格），于是「光标在块文本
+ * 最后时从后往前拖」整条手势什么都不选。修法是把吸附后的光标格记成拖选锚，
+ * 拖动越阈值延伸文字选区；原子内部起拖仍是块选区（T400 的契约）。
+ */
+await check('T508b 块尾原子：光标在文本最后时从后往前拖选能选回正文；原子内部起拖仍是块选区', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const pageId = hex(0xa50801)
+    const target = hex(0xa50802)
+    const leaf = hex(0xa50803)
+    const rowA = hex(0xa50804)
+    const rowEnd = hex(0xa50805)
+    const mk = (id, content, props = {}, children = []) => ({ id, content, children, created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(mk(target, [{ t: 'text', v: '目标块' }], { _aliases: ['目标块'], _lists: ['page'] }, [
+        mk(leaf, [{ t: 'text', v: '目标叶子' }], { _aliases: ['目标叶子'] }),
+      ]))
+      forest.push(
+        mk(pageId, [{ t: 'text', v: '选区探针页' }], { _aliases: ['选区探针页'], _lists: ['page'] }, [
+          mk(rowA, [{ t: 'text', v: 'alpha111' }]),
+          mk(rowEnd, [{ t: 'text', v: 'abcdefgh' }, { id: hex(0xa50810), t: 'ref', to: leaf, label: '目标叶子' }]),
+        ]),
+      )
+    })
+    return { page: pageId, leaf, rowA, rowEnd }
+  })
+  await page.waitForTimeout(400)
+  const openPage = async () => {
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.page)
+    await page.waitForTimeout(350)
+  }
+  await openPage()
+  const geom = await page.evaluate(({ rowA, rowEnd }) => {
+    const r = (sel, id) => {
+      const el = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+      const n = el?.querySelector(sel)?.getBoundingClientRect()
+      return n ? { l: n.left, r: n.right, t: n.top, b: n.bottom } : null
+    }
+    const tx = document.querySelector(`#editor .blk[data-block-id="${rowEnd}"] .tx`)
+    const t = tx?.firstChild
+    const range = document.createRange()
+    range.setStart(t, 0); range.setEnd(t, 1)
+    const textLeft = range.getBoundingClientRect().left
+    return { atom: r('.atom', rowEnd), aText: r('.tx', rowA), textLeft }
+  }, ids)
+  assert(geom.atom && geom.aText, `前置：两行在 DOM 里要画出来：${JSON.stringify(geom)}`)
+  const yEnd = (geom.atom.t + geom.atom.b) / 2
+  const read = () =>
+    page.evaluate(() => {
+      const s = document.getSelection()
+      return { text: s?.toString() ?? '', collapsed: s?.isCollapsed, sel: window.__qua.snapshot().selection, bs: window.__qua.snapshot().blockSelectionCount }
+    })
+
+  // ① 点在原子右缘（块文本最后）落光标在原子后；随后从同一处往回拖 ⇒ 选回正文与原子
+  await page.mouse.click(geom.atom.r - 2, yEnd)
+  await page.waitForTimeout(120)
+  const atEnd = await page.evaluate(() => window.__qua.snapshot().selection)
+  assert(atEnd?.aBlock === ids.rowEnd && atEnd?.aOff === 9, `块尾原子右缘应吸附到原子之后：${JSON.stringify(atEnd)}`)
+  await page.mouse.move(geom.atom.r - 2, yEnd)
+  await page.mouse.down()
+  await page.mouse.move(geom.textLeft + 2, yEnd, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const back = await read()
+  assert(!back.collapsed && back.text.includes('abcdefgh'), `从块文本最后往回拖应选中正文：${JSON.stringify(back)}`)
+  assert(back.sel?.aBlock === ids.rowEnd && back.sel?.aOff === 0 && back.sel?.hBlock === ids.rowEnd && back.sel?.hOff === 9 && back.bs === 0, `拖选应是文字选区 0..9、不是块选区：${JSON.stringify(back)}`)
+
+  // ② 原子左缘（文本末尾、原子之前）往回拖：只选原子之前的正文
+  await openPage()
+  await page.mouse.move(geom.atom.l + 2, yEnd)
+  await page.mouse.down()
+  await page.mouse.move(geom.textLeft + 2, yEnd, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const beforeAtom = await read()
+  assert(beforeAtom.sel?.aOff === 0 && beforeAtom.sel?.hOff === 8 && beforeAtom.bs === 0, `原子左缘往回拖应只选正文 0..8：${JSON.stringify(beforeAtom)}`)
+
+  // ③ 反向验证：原子内部起拖仍是整块选区（别把 T400 的口径放宽成「原子边=原子」）
+  await openPage()
+  const mid = (geom.atom.l + geom.atom.r) / 2
+  await page.mouse.move(mid, yEnd)
+  await page.mouse.down()
+  await page.mouse.move(geom.textLeft + 2, yEnd, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const inside = await read()
+  assert(inside.bs === 1, `原子内部起拖仍应得到这一块的块选区：${JSON.stringify(inside)}`)
+
+  // ④ 跨块往回拖：从块尾原子右缘拖到上一行文字 ⇒ 跨块文字选区
+  await openPage()
+  const yA = (geom.aText.t + geom.aText.b) / 2
+  await page.mouse.move(geom.atom.r - 2, yEnd)
+  await page.mouse.down()
+  await page.mouse.move(geom.aText.l + 2, yA, { steps: 14 })
+  await page.mouse.up()
+  await page.waitForTimeout(180)
+  const cross = await read()
+  assert(cross.sel?.aBlock === ids.rowA && cross.sel?.aOff === 0 && cross.sel?.hBlock === ids.rowEnd && cross.sel?.hOff === 9 && cross.bs === 0, `块尾原子边往回拖应跨块选中上两行：${JSON.stringify(cross)}`)
+
+  await ctx.close()
+  return '块尾原子：右缘/左缘往回拖都选回正文（同块与跨块），原子内部起拖仍是块选区'
+})
+
 await check('T401 长引用折行：点显示名末尾，光标落在引用之后（不是回到前面）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
