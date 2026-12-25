@@ -7,7 +7,7 @@ import { t } from '../../core/infra/msg.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { Card } from '../../core/cards/card.ts'
 import type { RecallGrade } from '../../core/cards/record.ts'
-import { questionRunsOf, type CardRow } from '../../core/cards/rows.ts'
+import { CLOZE_GAP, questionRunsOf, type CardRow } from '../../core/cards/rows.ts'
 import { remaining, type Session } from '../../core/cards/session.ts'
 import { CARD_ARROW, isBlankContent, type Run } from '../../core/model/runs.ts'
 import { createIcon } from '../../view/icons.ts'
@@ -177,9 +177,17 @@ export class ReviewView {
         this.deps.drawRuns(card.block, inline, a)
         line.append(a)
       }
+      if (!answer && inline.length > 0) line.append(this.slot())
     }
+    if (!answer && card.kind === 'cloze') this.fillGap(line)
     box.append(line)
-    if (blocksFirst) for (const b of card.answer.blocks) this.block(b, box)
+    if (!answer && card.kind === 'forward' && card.answer.blocks.length > 0) {
+      box.append(this.slot(t('ui.card.hidden', { n: card.answer.blocks.length })))
+    }
+    if (blocksFirst) {
+      for (const b of card.answer.blocks) this.block(b, box)
+      if (!answer) box.append(this.slot())
+    }
     if (!answer) {
       // 题目里的引用锁住：悬停预览、点开都会把答案露出来
       for (const r of box.querySelectorAll<HTMLElement>('[data-ref-to]')) {
@@ -187,6 +195,28 @@ export class ReviewView {
         delete r.dataset.tip
         r.classList.add('card-locked')
       }
+    }
+  }
+
+  /** 答案待着的空框：看得出缺一块、缺在哪，点它也能翻开 */
+  private slot(text = ''): HTMLElement {
+    const b = el('button', text === '' ? 'card-slot' : 'card-slot card-slot-wide', text) as HTMLButtonElement
+    b.type = 'button'
+    b.setAttribute('aria-label', t('ui.card.reveal'))
+    b.addEventListener('click', () => this.deps.reveal())
+    return b
+  }
+
+  /** 挖空题：句子里那个缺口换成同一种空框 */
+  private fillGap(line: HTMLElement): void {
+    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+      const at = n.data.indexOf(CLOZE_GAP)
+      if (at < 0) continue
+      const tail = n.splitText(at)
+      tail.data = tail.data.slice(CLOZE_GAP.length)
+      tail.before(this.slot())
+      return
     }
   }
 

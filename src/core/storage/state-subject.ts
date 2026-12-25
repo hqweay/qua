@@ -62,6 +62,7 @@ export const STATE_SUBJECT = {
   debugOverlay: 'device',
   updatesAuto: 'device',
   updatesSeenVersion: 'device',
+  cardWindow: 'device',
   readingProgress: 'device',
   readerFontScale: 'device',
   apiIdempotency: 'device',

@@ -43,6 +43,7 @@ import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.
 import { isThemeId } from '../theme/definition.ts'
 import { normalizeCustomThemes, type CustomTheme } from '../theme/custom.ts'
 import { PLUGIN_ID_RE } from '../plugin/manifest.ts'
+import { normalizeFrame, type WindowFrame } from '../infra/window-frame.ts'
 import { DEFAULT_CARD_PREFS, normalizeCardPicks, normalizeCardPrefs, type CardPick, type CardPrefs } from '../cards/prefs.ts'
 export type { BarPins }
 
@@ -250,6 +251,8 @@ export interface Prefs {
   savedSearches: SavedSearch[]
   /** 闪卡：每天新卡数、目标记住率、默认顺序与分组 */
   cardPrefs: CardPrefs
+  /** 闪卡悬浮窗的位置和大小（设备态）：说的是这块屏幕，换台机器没有意义 */
+  cardWindow: WindowFrame
   /** 闪卡「存为常用」的范围 */
   cardPicks: CardPick[]
   /**
@@ -662,6 +665,7 @@ export const DEFAULT_PREFS: Prefs = {
   savedSearches: [],
   cardPrefs: { ...DEFAULT_CARD_PREFS },
   cardPicks: [],
+  cardWindow: {},
   mountViews: {},
   directorySorts: {},
   docTreeOpen: {},
@@ -1109,6 +1113,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     savedSearches,
     cardPrefs: normalizeCardPrefs(p.cardPrefs),
     cardPicks: normalizeCardPicks(p.cardPicks),
+    cardWindow: normalizeFrame(p.cardWindow),
     // 阅读进度：键是块 id，值是「第几页＋页内比例」；坏格丢掉（那一本回到第一页，不猜位置）
     readingProgress: (() => {
       const out: Record<string, ReadingProgress> = {}
