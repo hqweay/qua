@@ -326,13 +326,46 @@ const forceRefresh = (page) => page.evaluate(() => document.querySelector('.quer
 /** 从条件树里取属性节点：缺省种子的方向条件会把它包在 `all` 里 */
 const propOf = (where) => where?.prop ?? where?.all?.find((n) => n?.prop)?.prop
 
-/** 往条件里加一条：点「添加」，在目录里挑问什么。`row:*` → 那一类；`row:prop:字段名` 直接挑属性 */
+/** 条件行的行种类 → 它住的一级维度（`axis:<维度>`） */
+const qtRowAxis = {
+  tag: 'tag',
+  mark: 'content',
+  link: 'content',
+  ref: 'relation',
+  children: 'relation',
+  is: 'relation',
+  day: 'time',
+  stamp: 'time',
+  role: 'identity',
+  asset: 'identity',
+}
+/** 条件行的行种类 → 它在二级里的选项 id */
+const qtRowId = {
+  tag: 'axis:tag:any',
+  mark: 'axis:content:mark',
+  link: 'axis:content:link',
+  ref: 'axis:relation:ref',
+  children: 'axis:relation:children',
+  is: 'axis:relation:is',
+  day: 'axis:time:day',
+  stamp: 'axis:time:stamp',
+  role: 'axis:identity:role:journal',
+  asset: 'axis:identity:asset:book',
+}
+
+/**
+ * 往条件里加一条：点「添加」→ 一级六个维度里悬停展开二级 → 挑那一项。
+ * `row:prop:字段名` → 属性维度里按名字挑字段；`row:<行种类>` → 它住的维度里点对应的叶子。
+ */
 const qtAdd = async (page, pick) => {
   await page.locator('.queryview-tree [data-qt="add"]').first().click()
   await page.waitForTimeout(150)
   const [kind, name] = pick.slice('row:'.length).split(':')
+  const axis = kind === 'prop' ? 'prop' : qtRowAxis[kind]
+  await page.locator(`.layer .layer-item[data-id="axis:${axis}"]`).hover()
+  await page.waitForTimeout(450)
   if (kind === 'prop') await page.locator('.layer .layer-item', { hasText: name }).first().click()
-  else await page.locator(`.layer .layer-item[data-id="kind:${kind}"]`).click()
+  else await page.locator(`.layer .layer-item[data-id="${qtRowId[kind]}"]`).click()
   await page.waitForTimeout(250)
 }
 
@@ -27010,16 +27043,30 @@ await check('B8 系统槽入口：字段下拉里有「日记日期」「别名�
   const propRow = '.queryview-tree .qt-row[data-qt-row="prop"]'
   await page.locator('.queryview-tree [data-qt="add"]').click()
   await page.waitForTimeout(150)
+  // 一级只有六个维度：字段名不在第一层摆出来
+  const axes = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
+  )
+  assert(
+    axes.some((o) => o.includes('属性')) && !axes.some((o) => o.includes('日记日期') || o.includes('别名')),
+    `一级只摆维度，字段在属性二级：${JSON.stringify(axes)}`,
+  )
+  await page.locator('.layer .layer-item[data-id="axis:prop"]').hover()
+  await page.waitForTimeout(450)
   const opts = await page.evaluate(() =>
     [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
   )
-  assert(opts.some((o) => o.includes('日记日期')) && opts.some((o) => o.includes('别名')), `系统槽要进下拉：${JSON.stringify(opts)}`)
+  assert(opts.some((o) => o.includes('日记日期')) && opts.some((o) => o.includes('别名')), `系统槽要进属性二级：${JSON.stringify(opts)}`)
+  assert(
+    !opts.some((o) => o.includes('块类型')),
+    `块类型改住「身份 → 块类型」，不在属性里列第二遍：${JSON.stringify(opts)}`,
+  )
   assert(
     !opts.some((o) => o.includes('创建于') || o.includes('修改于')),
     `引擎属性不进下拉（毫秒填不进日期控件）：${JSON.stringify(opts)}`,
   )
-  await page.keyboard.press('Escape')
-  await qtAdd(page, 'row:prop:日记日期')
+  await page.locator('.layer .layer-item', { hasText: '日记日期' }).first().click()
+  await page.waitForTimeout(250)
   await page.locator(`${propRow} [data-qt="value"]`).fill('2026-10-20')
   await qtCommit(page)
   await page.waitForTimeout(450)
@@ -27111,6 +27158,113 @@ await check('B9 时间范围：字段 ＋ 问法 ＋ 日期，就在这一天＝
 
   await ctx.close()
   return '默认「创建时间·就在这一天·今天」；落成 gte/lt 两条；换「早于这一天」结果换一侧'
+})
+
+await check('B10 添加条件菜单：值层封顶＋六个维度两级；全库标签可搜、搜索跨级直达', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const qid = await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props) => ({
+      id,
+      content: text ? [{ t: 'text', v: text }] : [],
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(
+        mk('add-tag-hot', '设计', { _aliases: ['设计'], _lists: ['tag'] }),
+        mk('add-tag-cold', '读书', { _aliases: ['读书'], _lists: ['tag'] }),
+        mk('add-note-1', '项目笔记一', { _tags: ['add-tag-hot'] }),
+        mk('add-note-2', '另一条普通笔记'),
+      )
+    })
+    window.__qua.invoke('core.query/create', { name: '添加菜单验收', spec: { where: { text: '笔记' } } })
+    return String(window.__qua.snapshot().activeId)
+  })
+  assert(qid !== '', '前置：应能建出查询块')
+  await page.waitForTimeout(600)
+  await ensureTree(page)
+
+  const addBtn = '.queryview-tree [data-qt="add"]'
+  await page.locator(addBtn).click()
+  await page.waitForTimeout(150)
+  const root = await page.evaluate(() => ({
+    ids: [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''),
+    groups: [...document.querySelectorAll('.layer-group')].map((e) => e.textContent ?? ''),
+    texts: [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
+  }))
+  assert(
+    ['axis:content', 'axis:tag', 'axis:prop', 'axis:relation', 'axis:time', 'axis:identity'].every((id) => root.ids.includes(id)),
+    `一级应有六个维度：${JSON.stringify(root.ids)}`,
+  )
+  assert(root.groups.includes('现成的') && root.groups.includes('按什么找'), `值层与问题层分开：${JSON.stringify(root.groups)}`)
+  assert(
+    root.ids.includes('dir/0-tags:add-tag-hot') && !root.ids.includes('dir/0-tags:add-tag-cold'),
+    `现成的只摆这批结果里有的标签：${JSON.stringify(root.ids)}`,
+  )
+  assert(
+    !root.texts.some((x) => x.includes('日记日期') || x.includes('其他问法')),
+    `字段名与旧杂项不在第一层平铺：${JSON.stringify(root.texts)}`,
+  )
+
+  // 标签二级：全库（含当前结果里没有的那枚）都在；任意标签压轴
+  await page.locator('.layer-item[data-id="axis:tag"]').hover()
+  await page.waitForTimeout(450)
+  const tagKids = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')]
+      .map((e) => e.dataset.id ?? '')
+      .filter((id) => id.startsWith('dir/0-tags:') || id === 'axis:tag:any'),
+  )
+  assert(
+    tagKids.includes('dir/0-tags:add-tag-hot') &&
+      tagKids.includes('dir/0-tags:add-tag-cold') &&
+      tagKids[tagKids.length - 1] === 'axis:tag:any',
+    `二级标签＝全库＋任意标签压轴：${JSON.stringify(tagKids)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+
+  // 搜索跨级直达：当前结果外的标签也搜得到，点中即落成填好的条件
+  await page.locator(addBtn).click()
+  await page.waitForTimeout(150)
+  await page.locator('.layer-input').fill('读书')
+  await page.waitForTimeout(200)
+  const hits = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''))
+  assert(hits.includes('dir/0-tags:add-tag-cold'), `结果外的标签在搜索里能直达：${JSON.stringify(hits)}`)
+  await page.locator('.layer-item[data-id="dir/0-tags:add-tag-cold"]').click()
+  await page.waitForTimeout(350)
+  const tagRow = page.locator('.queryview-tree .qt-row[data-qt-row="tag"]')
+  assert(
+    (await tagRow.count()) === 1 && ((await tagRow.first().textContent()) ?? '').includes('读书'),
+    '点中即落成带这个标签的条件行',
+  )
+
+  // 身份 → 块类型：搜索直达「分割线」，落成 {prop:{_type, eq:'divider'}}
+  await page.locator(addBtn).click()
+  await page.waitForTimeout(150)
+  await page.locator('.layer-input').fill('分割线')
+  await page.waitForTimeout(200)
+  const typeHit = page.locator('.layer-item[data-id="axis:identity:type:core/divider"]')
+  assert((await typeHit.count()) === 1, '块类型值在搜索里直达（住在身份，不在属性里列第二遍）')
+  await typeHit.click()
+  await page.waitForTimeout(350)
+  const where = await page.evaluate(
+    (id) => window.__qua.__editor.store.find(id)?.props?._query?.where ?? null,
+    qid,
+  )
+  const data = JSON.stringify(where ?? {})
+  assert(
+    data.includes('"tag":"add-tag-cold"') && data.includes('"id":"_type"') && data.includes('"eq":"core/divider"'),
+    `两条条件都落进查询：${data}`,
+  )
+
+  await ctx.close()
+  return '值层＋六维两级；全库标签与块类型值都能搜到并落成条件'
 })
 
 /* ---------------------------------------------------------------- 相对日期（C1） */
@@ -34407,7 +34561,7 @@ await check('T239 筛选（块窗口 body 的挂载区·引用栏）：候选带
       return e ?? null
     }, setup.P)
 
-  // 点筛选：条件区展开，目录直接打开，来源页都在里面
+  // 点筛选：条件区展开；再点条件行的添加开目录，来源页都在现成那一层里
   const tree = page.locator(`${card} .queryview-tree`).first()
   const addPage = async (name) => {
     if ((await page.locator('.layer .layer-item').count()) === 0) await tree.locator('[data-qt="add"]').click()
@@ -34417,6 +34571,8 @@ await check('T239 筛选（块窗口 body 的挂载区·引用栏）：候选带
   }
   await page.locator(`${card} .mount-derived-lens`).click()
   await page.waitForTimeout(250)
+  await tree.locator('[data-qt="add"]').click()
+  await page.waitForTimeout(150)
   const offered = await page.locator('.layer .layer-item[data-id^="page:"]').allTextContents()
   assert(offered.length === 2, `候选应只有两个来源页：${JSON.stringify(offered)}`)
   assert(offered.every((x) => /1 条$/.test(x.trim())), `两页各带计数 1：${JSON.stringify(offered)}`)
@@ -34427,7 +34583,8 @@ await check('T239 筛选（块窗口 body 的挂载区·引用栏）：候选带
   assert(e1?.filter, `筛选要写到这一栏条目的 filter 上：${JSON.stringify(e1)}`)
 
   // 是 → 不是：换成另一页的一行；再删掉这条 ⇒ 全部回来
-  const row = tree.locator('.qt-row').first()
+  // 第一条是这一栏的默认范围（ref 行），用户加的页条件在最后
+  const row = tree.locator('.qt-row').last()
   await row.locator('[data-qt="not"]').click()
   await page.waitForTimeout(300)
   assert((await rowCount()) === 1, '反着问后剩另一页的一行')

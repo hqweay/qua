@@ -245,6 +245,8 @@ function openSpecPopover(opts: {
       pickRef: (b, propId, current, onPick, rect, trigger, opts) => getPanels().pickRefValue(b, propId, current, onPick, rect, trigger, opts),
       pickTag: getPanels().pickTagValue,
       tagLabel: getPanels().tagLabel,
+      // 标签维度的二级名单：与全库标签同源（别名进搜索名），不只当前结果里现成的那些
+      allTags: () => kb.tags().map((b) => ({ id: b.id, label: blockLabel(b, kbGet), names: aliasesOf(b) })),
       targetColor: (id) => {
         const b = kb.get(id)
         return b ? prop<string>(b, COLOR_PROP) : undefined

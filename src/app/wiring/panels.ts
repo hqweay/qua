@@ -1839,6 +1839,7 @@ export function setupPanels(deps: PanelsDeps) {
       return b ? prop<string>(b, COLOR_PROP) : undefined
     },
     tagHasChildren: (id) => descendantTagIds(id, kb.roots()).size > 1,
+    allTags: () => kb.tags().map((b) => ({ id: b.id, label: blockLabel(b, (id) => kb.get(id)), names: aliasesOf(b) })),
   })
 
   const openViewSelectionMenu = (ids: readonly string[], anchor: DOMRect, trigger: HTMLElement, action: PickAction = 'more'): void => {
