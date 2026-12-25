@@ -121,7 +121,6 @@ test('入口/命令/右键提供标签页打开路径，配置模型不关闭助
   const decls = read('src/core/commands/decls.ts')
   const tags = read('src/app/handlers/tags.ts')
   const wiring = read('src/app/wiring/ai-batch.ts')
-  const ui = read('src/ui/overlay/ai-batch.ts')
 
   assert.match(main, /toggle\.addEventListener\('contextmenu'/, '助手入口右键提供在标签页打开')
   assert.match(main, /assistant\.openInTab\(\)/, '右键/展开共用同一 openInTab 入口')
