@@ -198,6 +198,7 @@ export function rowsFromBindings(
       // 关键词只在**斜杠菜单**里露出来（那就是它的搜索别名）；块菜单里只留键位，别吵
       hint: opts.showKeywords ? (b.keywords?.join(' · ') ?? decl?.keywords?.join(' · ')) : undefined,
       icon: b.icon,
+      ...(b.iconColor ? { iconColor: b.iconColor } : {}),
       group: b.group,
       command: b.command,
       submenu: b.submenu,

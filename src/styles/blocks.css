@@ -999,6 +999,13 @@
   flex: 1;
   min-width: 0;
 }
+/* 整块底色：铺在正文这一格，块标和缩进线不染。左右外扩由负边距抵掉，加不加底色文字都不挪位 */
+.blk[data-fill] > .blk-flow {
+  background: var(--blk-fill);
+  margin-inline: calc(var(--ui-gap-1) * -1);
+  padding-inline: var(--ui-gap-1);
+  border-radius: var(--ui-radius-md);
+}
 .blk .tx {
   display: inline;
   white-space: pre-wrap;

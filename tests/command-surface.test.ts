@@ -162,6 +162,7 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
     [
       'blockAi/:block',
       'blockCopy/:block',
+      'blockFill/:block',
       'blockImage/:block',
       'blockInsert/:editor',
       'blockKind/:block',

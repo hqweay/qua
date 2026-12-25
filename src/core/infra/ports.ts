@@ -18,7 +18,7 @@ import type { ClipboardTagPayload } from './clipboard-payload.ts'
  */
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { RowFilterInput } from '../../view/editor/row-projection.ts'
-import type { ColorAxis, CtxKeys } from '../index.ts'
+import type { ColorAxis, ColorSlot, CtxKeys } from '../index.ts'
 import type { CoverPatch } from '../views/cover.ts'
 import type { UndoKind } from '../model/undo.ts'
 import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
@@ -896,6 +896,8 @@ export interface App {
    * 色板外的值拒绝——值域由判据登记表把守，未知值渲染中性是读侧的宽容，不是写侧的口子。
    */
   setBlockColor(blockId: BlockTarget, color: string | null): boolean
+  /** 整块底色（`_fill`）：`null` ＝ 去掉。不能排版的块跳过；一块都没改返回假 */
+  setBlockFill(blockId: BlockTarget, fill: ColorSlot | null): boolean
   /**
    * **设正文染色范围**（`_dye`，住色源块上）：
    * patch 里 `undefined` ＝ 不动该项、`null` ＝ 关（删键）、`line|tree` ＝ 开。

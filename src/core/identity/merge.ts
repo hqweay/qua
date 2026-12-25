@@ -18,6 +18,7 @@ import {
   aliasesOf,
   COLOR_PROP,
   DYE_PROP,
+  FILL_PROP,
   ICON_PROP,
   isPropDefBlock,
   LISTS_PROP,
@@ -100,7 +101,7 @@ const countId = (v: unknown, id: string): number => {
 }
 
 /** B 没有才从 A 继承的几格外观；其余系统槽各有自己的归并规则，或者不该跟过来 */
-const INHERIT = [ICON_PROP, COLOR_PROP, DYE_PROP, '_cover'] as const
+const INHERIT = [ICON_PROP, COLOR_PROP, DYE_PROP, FILL_PROP, '_cover'] as const
 /** 两边取并集的清单：标签声明的字段等 */
 const UNION = ['_fieldDefs', '_fieldHidden', '_ownProps', '_childProps', '_mounts'] as const
 

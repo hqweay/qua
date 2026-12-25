@@ -34,6 +34,7 @@ import {
   blockTypeOf,
   bodyKindOf,
   canSetBlockStyle,
+  fillOf,
   canonicalLang,
   codeLangLabel,
   displayNameOf,
@@ -78,7 +79,7 @@ import {
 } from '../../core/index.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { masksOf } from '../../core/cards/masks.ts'
-import { MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
+import { COLOR_SLOT_CSS, MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { buildCrumbTrail } from '../crumb.ts'
@@ -1346,6 +1347,11 @@ export function makeBlockEl(
    */
   const typeId = blockTypeOf(b)
   if (typeId !== DEFAULT_BLOCK_TYPE) el.dataset.type = typeId
+  const fillSlot = fillOf(b)
+  if (fillSlot !== undefined) {
+    el.dataset.fill = fillSlot
+    el.style.setProperty('--blk-fill', COLOR_SLOT_CSS[fillSlot].bg)
+  }
   if (folded && foldable) el.dataset.collapsed = '1'
   /**
    * **只收身体**（第二层折叠）：与 `data-collapsed` 分开一位。

@@ -1818,7 +1818,7 @@ function commandDecls() {
     '_type', '_lang', '_callout', '_calloutTypes', '_cards', '_reviews', '_masks', '_quiz', '_asks', '_docTree', '_code', '_math', '_remote', '_poster', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
     '_embed', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_refDisplayFollow', '_refDisplayInherit', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
-    '_style', '_start', '_docMode', '_dye', '_cover',
+    '_style', '_start', '_docMode', '_fill', '_dye', '_cover',
   ])
   const hits = []
   const unionKeys = new Set()
