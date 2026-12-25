@@ -4,9 +4,12 @@
  * 全应用只有一台。悬浮窗和页签是它的两个落脚处，搬家不重建，所以「在页签打开」不丢进度。
  */
 import { t } from '../../core/infra/msg.ts'
-import { createIcon } from '../../view/icons.ts'
+import type { WindowFrame } from '../../core/infra/window-frame.ts'
+import { createIcon, renderIcon } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
+import { captureFocus, type FocusReturn } from '../overlay/focus-return.ts'
 import { dismissFloating } from '../overlay/overlay-dismiss.ts'
+import { bindWindowFrame } from '../overlay/window-frame.ts'
 import { ManageView, type ManageDeps } from './manage-view.ts'
 import { ReviewView, type ReviewDeps } from './review-view.ts'
 import { renderScopePicker, type ScopePickerDeps } from './scope-picker.ts'
@@ -21,10 +24,13 @@ export interface CardFaceDeps {
   setPage: (p: CardPage) => void
   scopeLabel: () => string
   /** 右上角那颗：复习页换顺序，管理页换分组 */
-  optionLabel: () => string
+  option: () => { icon: string; label: string }
   openOptions: (anchor: DOMRect, trigger: HTMLElement) => void
   toTab: () => void
   close: () => void
+  frame: { read: () => WindowFrame; save: (f: WindowFrame) => void }
+  /** 上面还开着菜单吗：点空白先收菜单，不连窗口一起关 */
+  menuOpen: () => boolean
   /** 登记一次 Esc；返回解除函数 */
   captureEscape: (close: () => void) => () => void
 }
@@ -39,6 +45,8 @@ export class CardFace {
   private picker: HTMLElement | null = null
   private veil: HTMLElement | null = null
   private offEsc: (() => void) | null = null
+  private offFrame: (() => void) | null = null
+  private focusBack: FocusReturn | null = null
 
   constructor(deps: CardFaceDeps) {
     this.deps = deps
@@ -68,8 +76,9 @@ export class CardFace {
     return this.veil !== null
   }
 
+  /** 正在淡出的不算：它还在文档里，但用户已经关了，不该再抢焦点，也不该挡住下一次打开 */
   get shown(): boolean {
-    return this.root.isConnected
+    return this.root.isConnected && this.root.closest('.is-out') === null
   }
 
   get isEditing(): boolean {
@@ -119,21 +128,25 @@ export class CardFace {
     }
     const gap = document.createElement('span')
     gap.className = 'card-head-gap'
-    const option = document.createElement('button')
-    option.type = 'button'
-    option.className = 'card-head-btn'
-    option.append(this.deps.optionLabel(), createIcon('chevron-down', 'sm'))
-    option.addEventListener('click', () => this.deps.openOptions(option.getBoundingClientRect(), option))
-    const plain = (label: string, run: () => void): HTMLElement => {
+    const iconBtn = (act: string, icon: string, label: string, run: (b: HTMLElement) => void): HTMLElement => {
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'card-head-btn'
-      b.textContent = label
-      b.addEventListener('click', run)
+      b.dataset.act = act
+      b.dataset.tip = label
+      b.setAttribute('aria-label', label)
+      renderIcon(b, icon, 'circle-help', 'sm')
+      b.addEventListener('click', () => run(b))
       return b
     }
-    this.head.replaceChildren(scope, seg, gap, option)
-    if (this.floating) this.head.append(plain(t('ui.card.toTab'), () => this.deps.toTab()), plain(t('ui.card.close'), () => this.deps.close()))
+    const o = this.deps.option()
+    this.head.replaceChildren(scope, seg, gap, iconBtn('option', o.icon, o.label, (b) => this.deps.openOptions(b.getBoundingClientRect(), b)))
+    if (this.floating) {
+      this.head.append(
+        iconBtn('tab', 'lucide:external-link', t('ui.card.toTab'), () => this.deps.toTab()),
+        iconBtn('close', 'lucide:x', t('ui.card.close'), () => this.deps.close()),
+      )
+    }
   }
 
   private openPicker(): void {
@@ -163,7 +176,7 @@ export class CardFace {
 
   /* ------------------------------------------------------------ 落脚处 */
 
-  /** 悬浮：背后整个界面模糊，点背后不关（评分点偏一下不该丢掉这一屏） */
+  /** 悬浮：背后整个界面模糊；点背后就关，进度留着，再打开接着来 */
   float(): void {
     if (this.veil) return
     const veil = document.createElement('div')
@@ -175,7 +188,27 @@ export class CardFace {
     win.setAttribute('aria-label', t('ui.card.review'))
     win.append(this.root)
     veil.append(win)
+    this.focusBack = captureFocus()
+    /**
+     * 按下和松开都在空白处才算「点空白」：从窗口里拖选文字、滑到外面松手，不该把窗口关掉。
+     * 按下那一刻先记住菜单开没开：菜单自己会收，等到松手再问就永远是「没开」。
+     */
+    let armed = false
+    const arm = (e: PointerEvent): void => {
+      armed = e.target === veil && !this.deps.menuOpen()
+    }
+    window.addEventListener('pointerdown', arm, true)
+    veil.addEventListener('click', (e) => {
+      if (!armed || e.target !== veil) return
+      if (this.picker) this.closePicker()
+      else this.deps.close()
+    })
     document.body.append(veil)
+    const offFrame = bindWindowFrame(win, { handle: this.head, min: { w: 480, h: 320 }, ...this.deps.frame })
+    this.offFrame = () => {
+      offFrame()
+      window.removeEventListener('pointerdown', arm, true)
+    }
     registerOverlayRoot(veil)
     this.veil = veil
     this.offEsc = this.deps.captureEscape(() => {
@@ -194,11 +227,20 @@ export class CardFace {
     this.veil = null
     this.offEsc?.()
     this.offEsc = null
+    this.offFrame?.()
+    this.offFrame = null
     this.closePicker()
+    // 正在就地改的那几个字先交出去，再拆窗口
+    if (this.review.isEditing) this.review.endEdit()
     if (keep) {
       this.root.remove()
       veil.remove()
-    } else dismissFloating(veil, () => this.root.remove())
+    } else {
+      this.focusBack?.restore(veil)
+      // 淡出途中又打开：根节点已经搬去新窗口，这里不能再把它摘走
+      dismissFloating(veil, () => veil.contains(this.root) && this.root.remove())
+    }
+    this.focusBack = null
   }
 
   mount(host: HTMLElement): void {

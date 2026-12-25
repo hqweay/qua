@@ -47,19 +47,73 @@
   place-items: center;
   background: var(--ui-cards-veil);
   backdrop-filter: blur(7px);
+  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
 }
 .card-window {
+  position: relative;
   display: flex;
   width: min(820px, calc(100vw - 48px));
   min-height: min(430px, calc(100vh - 48px));
-  max-height: min(640px, calc(100vh - 48px));
+  max-height: min(640px, calc(100vh - 48px), var(--win-room, 100vh));
   border-radius: var(--ui-radius-dialog);
   background: var(--ui-surface);
   box-shadow: var(--ui-shadow-dialog);
-  overflow: hidden;
+  animation: float-in var(--ui-dur-2) var(--ui-ease-out);
+}
+.card-window[data-placed] {
+  position: absolute;
+}
+.card-window[data-sized] {
+  min-height: 0;
+  max-height: none;
+}
+.card-window .card-head {
+  cursor: grab;
+  user-select: none;
+}
+.card-window .card-head:active {
+  cursor: grabbing;
+}
+/* 改大小的把手：骑在边上，里外各占一点，边框本身仍是一根细线 */
+.window-grip {
+  position: absolute;
+  z-index: var(--ui-z-sticky-head);
+  touch-action: none;
+}
+.window-grip:is([data-edge='n'], [data-edge='s']) {
+  inset-inline: 10px;
+  height: 8px;
+  cursor: ns-resize;
+}
+.window-grip:is([data-edge='e'], [data-edge='w']) {
+  inset-block: 10px;
+  width: 8px;
+  cursor: ew-resize;
+}
+.window-grip:is([data-edge='ne'], [data-edge='nw'], [data-edge='se'], [data-edge='sw']) {
+  width: 14px;
+  height: 14px;
+}
+.window-grip[data-edge^='n'] {
+  top: -4px;
+}
+.window-grip[data-edge^='s'] {
+  bottom: -4px;
+}
+.window-grip[data-edge$='e'] {
+  right: -4px;
+}
+.window-grip[data-edge$='w'] {
+  left: -4px;
+}
+.window-grip:is([data-edge='nw'], [data-edge='se']) {
+  cursor: nwse-resize;
+}
+.window-grip:is([data-edge='ne'], [data-edge='sw']) {
+  cursor: nesw-resize;
 }
 .card-window:has(.card-face[data-page='manage']) {
-  height: min(640px, calc(100vh - 48px));
+  height: min(640px, calc(100vh - 48px), var(--win-room, 100vh));
 }
 .card-face {
   position: relative;
@@ -73,7 +127,9 @@
   font-size: var(--ui-fs-sm);
 }
 .card-window .card-face {
+  overflow: hidden;
   height: auto;
+  border-radius: inherit;
 }
 .card-head {
   display: flex;
@@ -202,6 +258,31 @@
 .card-arrow {
   margin: 0 0.4em;
   color: var(--ui-accent);
+}
+/* 答案的空框：虚线框住缺的那块 */
+.card-slot {
+  display: inline-block;
+  width: 5.5em;
+  height: 1.5em;
+  padding: 0;
+  border: 1px dashed var(--ui-accent);
+  border-radius: var(--ui-radius-ctl-sm);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font: inherit;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.card-front .card-slot {
+  margin: 0 0.15em;
+}
+.card-slot-wide {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 12px;
+  padding: 16px;
+  font-size: var(--ui-fs-sm);
 }
 .card-answer {
   color: var(--ui-accent);

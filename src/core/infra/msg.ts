@@ -1945,6 +1945,7 @@ export const MSG = {
   'ui.card.reveal': '显示答案',
   'ui.card.space': '空格',
   'ui.card.more': '显示下一条（{n} / {total}）',
+  'ui.card.hidden': '答案有 {n} 段',
   'ui.card.rest': '答案还有 {n} 段',
   'ui.card.next': '下一张',
   'ui.card.g1': '忘了',
