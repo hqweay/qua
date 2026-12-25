@@ -1356,9 +1356,10 @@
   padding-left: calc(var(--ui-blk-gutter) + var(--quote-depth, var(--depth)) * var(--ui-indent));
   column-gap: var(--ui-gap-4);
 }
-/* 固定宽：竖线右侧那一格始终给属性图标留着——图标有无都不推正文 */
+/* 最小宽：竖线右侧那一格始终给属性图标留着——图标有无都不推正文；多值图标超宽时按内容让开 */
 .blk[data-quote-line] > .left {
-  width: calc(var(--ui-marker-slot) + var(--callout-icon-slot, 32px));
+  min-width: calc(var(--ui-marker-slot) + var(--callout-icon-slot, 32px));
+  gap: 0;
 }
 .blk[data-quote-line] > .left .marker::before {
   opacity: 0;
