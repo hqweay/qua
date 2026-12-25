@@ -406,7 +406,8 @@ export function treeOfSpec(spec: QuerySpec): TreeDraft | null {
     }
   }
   return {
-    root: { kind: 'group', mode: 'all', not: single.not, items: [{ ...single, not: false }] },
+    // 「非」留在这一条自己身上：挂到根上，再加一条就成了「不是（甲且乙）」
+    root: { kind: 'group', mode: 'all', not: false, items: [single] },
     synthesizedRoot: true,
     ...common,
   }
@@ -611,6 +612,7 @@ const plain = (g: TreeGroup): boolean => !g.not && g.dir === undefined
 /**
  * 收拾结构：空组摘掉，只剩一条的普通组拆开，根下只有一个普通组就让它当根。
  * 挂着「非」或方向的组不拆——那一格说的是整组。
+ * 界面上看不见根组，所以改过之后根只剩一条就按单条存：`{tag:'a'}` 不会变成 `{all:[{tag:'a'}]}`。
  */
 export function tidyTree(draft: TreeDraft): void {
   const visit = (g: TreeGroup): void => {
@@ -622,8 +624,11 @@ export function tidyTree(draft: TreeDraft): void {
     })
   }
   visit(draft.root)
+  // 删光了就是从头来：根上的「非」与方向不能留给下一条
+  if (draft.root.items.length === 0) draft.root = { kind: 'group', mode: 'all', not: false, items: [] }
   const only = draft.root.items[0]
   if (draft.root.items.length === 1 && only?.kind === 'group' && plain(draft.root) && plain(only)) draft.root = only
+  draft.synthesizedRoot = true
 }
 
 /** 把一条（或一组）挪到另一条旁边或叠上去；挪不了（目标在自己里面、原地不动）返回 `false` */
@@ -641,7 +646,6 @@ export function moveTreeNode(draft: TreeDraft, node: TreeNode, target: TreeNode,
     to.items.splice(slot, 0, node)
     if (from === to && slot === before) return false
   }
-  draft.synthesizedRoot = false
   tidyTree(draft)
   return true
 }

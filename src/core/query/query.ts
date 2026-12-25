@@ -1771,7 +1771,8 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
     ...(refTables && usesRefAny(q.where) ? { refFroms: refTables.froms } : {}),
     tags: collectTags(q.where, input.blocks),
     fields,
-    ...(usesMatch(q.where) ? { find: findIn(input.blocks) } : {}),
+    // 汇总属性自己的条件里也可能问「内容含…」
+    ...(usesMatch(q.where) || fields.rollups.size > 0 ? { find: findIn(input.blocks) } : {}),
     ...(input.assetKindOf ? { assetKindOf: input.assetKindOf } : {}),
     ...(input.today ? { today: input.today } : {}),
     ...(input.excludeIds && input.excludeIds.length > 0 ? { excludeIds: new Set(input.excludeIds) } : {}),

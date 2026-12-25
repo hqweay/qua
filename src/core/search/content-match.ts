@@ -16,19 +16,25 @@ export interface ContentMatch {
   exact?: true
 }
 
-/** 一串输入 → 词：空格分开，引号里的不拆 */
+/** 一串输入 → 词：空格分开，引号里的不拆。同一种引号配对，配不上再认混着打的（`“…"`） */
 export function matchWords(input: string): string[] {
   const out: string[] = []
-  for (const m of input.matchAll(/["“”]([^"“”]+)["“”]|[^\s"“”]+/g)) {
-    const word = (m[1] ?? m[0]).trim()
+  for (const m of input.matchAll(/"([^"]*)"|“([^”]*)”|["“”]([^"“”]*)["“”]|[^\s"“”]+/g)) {
+    const word = (m[1] ?? m[2] ?? m[3] ?? m[0]).trim()
     if (word !== '') out.push(word)
   }
   return out
 }
 
-/** `matchWords` 的逆：带空白的词补上引号，否则存下去再读回来就散了 */
+/** `matchWords` 的逆：带空白或引号的词用它里面没有的那种引号包住，否则存下去再读回来就散了 */
 export function joinMatchWords(words: readonly string[]): string {
-  return words.map((w) => (/\s/.test(w) ? `"${w}"` : w)).join(' ')
+  return words
+    .map((w) => {
+      if (!/[\s"“”]/.test(w)) return w
+      if (!w.includes('"')) return `"${w}"`
+      return /[“”]/.test(w) ? `"${w.replaceAll('"', '')}"` : `“${w}”`
+    })
+    .join(' ')
 }
 
 const fold = (s: string): string => s.normalize('NFKC').toLowerCase()

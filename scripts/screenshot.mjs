@@ -204,8 +204,8 @@ const taskPage = async (p, kind) => {
       [{ kind: 'block', blockId: id }, viewId, statusProp],
     )
   }
-  // 整屏打开的查询默认摊开条件树；图里让它收成一条 chip，结果区占满一屏
-  await p.evaluate(() => document.querySelectorAll('[data-qt="close"]').forEach((b) => b.click()))
+  // 整屏打开的查询默认摊开条件；图里收起，结果区占满一屏
+  await p.evaluate(() => document.querySelectorAll('.queryview-filter[aria-expanded="true"]').forEach((b) => b.click()))
   await p.waitForTimeout(150)
   return id
 }
@@ -262,10 +262,10 @@ await scene(
     const id = await blockByText(p, '本页的待办')
     await p.evaluate((bid) => window.__qua.invoke('core.block/focus-block', { blockId: bid }), id)
     await p.waitForTimeout(300)
-    // 行内体的条件默认收成一条 chip：点它就地在抬头下摊开（整屏查询则是默认展开的）
+    // 行内体的条件默认收起：点筛选图标就地在抬头下摊开（整屏查询则是默认展开的）
     await p.evaluate(() => {
-      const chip = [...document.querySelectorAll('[data-query-chip="summary"]')].find((el) => el.offsetHeight > 0)
-      chip?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      const btn = [...document.querySelectorAll('.queryview-filter')].find((el) => el.offsetHeight > 0)
+      if (btn?.getAttribute('aria-expanded') !== 'true') btn?.click()
     })
     await p.waitForTimeout(200)
   },

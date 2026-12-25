@@ -90,11 +90,8 @@ export interface ViewAxesWrite {
 }
 
 export interface ViewAxesDeps {
-  /**
-   * 只画哪一半：`filter`＝「筛选」弹层，`view`＝「更多设置」弹层；缺省全画（抽屉、块菜单）。
-   * 仍是同一台面板——拆成两张是为了点开筛选时眼前只有筛选。
-   */
-  part?: 'filter' | 'view'
+  /** `view`＝「更多设置」弹层，不带筛选；缺省全画（抽屉、块菜单） */
+  part?: 'view'
   read: () => ViewAxesRead
   write: ViewAxesWrite
   /** 开放目录取值（排序字段/分组键/日期列/封面列）：装配层开可搜索菜单，面板不认 Layers 实例 */
@@ -195,10 +192,8 @@ export class ViewAxesPanel {
     const memberKeys = view === null && read.source.kind === 'query' ? read.memberSort : undefined
     const viewSort = view !== null && axes.includes('sort') ? () => this.renderViewSort(view) : undefined
     const memberSort = memberKeys !== undefined ? () => this.renderMemberSort(memberKeys) : undefined
-    const part = this.deps.part
-    if (part === 'filter') return { filter: axes.includes('filter') ? () => this.renderFilter() : undefined }
     return {
-      filter: axes.includes('filter') && part !== 'view' ? () => this.renderFilter() : undefined,
+      filter: axes.includes('filter') && this.deps.part !== 'view' ? () => this.renderFilter() : undefined,
       sort: viewSort ?? memberSort,
       group: axes.includes('group') ? () => this.renderGroup() : undefined,
       time: axes.includes('time') ? () => this.renderTime() : undefined,
@@ -266,9 +261,7 @@ export class ViewAxesPanel {
       t('ui.view.opt.filterHint'),
       ...(source.kind === 'children' ? [t('ui.view.opt.maskHint')] : []),
     ].join(' ')
-    const alone = this.deps.part === 'filter'
-    // 单独一张时整张就是筛选，不必再写一个「筛选」标题
-    const body = alone ? this.root.appendChild(document.createElement('div')) : this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
+    const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
     const chips = chipsOfFilter(filter)
     const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
     const candidates = this.deps.candidates?.()
@@ -308,7 +301,6 @@ export class ViewAxesPanel {
           }
         : {}),
       search: true,
-      ...(alone ? { barOutside: true } : {}),
       // 每敲一个字都要数一遍：候选只取一次，别让查询跟着逐键重跑
       textCount: (q) => {
         const find = this.deps.findBlock ?? (() => undefined)

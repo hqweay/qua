@@ -14,7 +14,8 @@ import {
 import type { Block } from '../src/core/model/model.ts'
 import { shownOptions } from '../src/ui/views/arrange-panel.ts'
 import { arrangeText, sortAxisOf } from '../src/ui/views/arrange-model.ts'
-import { groupedPlan, outlineGroupsOf, toggleGroups } from '../src/ui/views/outline-groups.ts'
+import { expandContexts } from '../src/core/views/context-expand.ts'
+import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../src/ui/views/outline-groups.ts'
 import { contentMatchesIn } from '../src/ui/query/content-hits.ts'
 
 const a: QueryNode = { tag: 'a' }
@@ -129,4 +130,58 @@ test('排序：点一下按它排，再点换方向；时间类先看新的', ()
 test('高亮只取正着问的词：被排除的不标', () => {
   const m = { match: '计划' }
   assert.deepEqual(contentMatchesIn({ all: [{ text: m }, { not: { text: { match: '周会' } } }] }, null), [m])
+})
+
+test('改过之后只剩一条：按单条存，不多包一层', () => {
+  const draft = treeOfSpec({ where: { all: [{ tag: 'a' }, { tag: 'b' }] } })!
+  draft.root.items.pop()
+  tidyTree(draft)
+  assert.deepEqual(specOfTree(draft).where, { tag: 'a' })
+  draft.root.items.pop()
+  tidyTree(draft)
+  assert.deepEqual(specOfTree(draft).where, { any: [] }, '删光＝还没有条件，不是「全都要」')
+  const not = treeOfSpec({ where: { not: { all: [{ tag: 'a' }, { tag: 'b' }] } } })!
+  not.root.items.pop()
+  tidyTree(not)
+  assert.deepEqual(specOfTree(not).where, { not: { tag: 'a' } }, '整组的「不满足」留着')
+})
+
+test('「不是甲」再加一条：是「不是甲，且乙」，不是「不能同时是甲和乙」；删光后「非」不留给下一条', () => {
+  const draft = treeOfSpec({ where: { not: { tag: 'a' } } })!
+  assert.deepEqual(specOfTree(draft).where, { not: { tag: 'a' } })
+  draft.root.items.push({ kind: 'leaf', not: false, row: { kind: 'tag', value: 'b' } })
+  assert.deepEqual(specOfTree(draft).where, { all: [{ not: { tag: 'a' } }, { tag: 'b' }] })
+  const group = treeOfSpec({ where: { not: { any: [{ tag: 'a' }, { tag: 'b' }] } } })!
+  group.root.items = []
+  tidyTree(group)
+  group.root.items.push({ kind: 'leaf', not: false, row: { kind: 'tag', value: 'c' } })
+  assert.deepEqual(specOfTree(group).where, { tag: 'c' })
+})
+
+const nest = (id: string, tags: string[], children: Block[] = []): Block =>
+  ({ id, content: [], children, props: { _tags: tags } }) as unknown as Block
+
+test('两组的条目有同一个上级：展开后上级只装一次，组头不重复', () => {
+  const p1 = nest('p1', ['host'])
+  const p2 = nest('p2', ['t1', 't1'])
+  const top = nest('P', [], [p1, p2])
+  const contexts = new Map<string, readonly Block[]>([['p1', [top]], ['p2', [top]]])
+  const recs = [p1, p2].map((block) => ({ block, path: [top], tags: [], values: { _tags: block.props?._tags } })) as unknown as ViewRecord[]
+  const g = outlineGroupsOf({ roots: [p1, p2], contexts }, '_tags', {
+    records: recs,
+    icon: 'i',
+    pageLabel: () => '',
+    choices: () => [{ id: 'host', label: '项目' }, { id: 't1', label: '会议' }],
+  })
+  assert.deepEqual(g.map((x) => x.roots.map((r) => r.id)), [['p1'], ['p2']], '同一个标签写了两遍也只算一条')
+  const paths: Record<string, Block[]> = { P: [top], p1: [top, p1], p2: [top, p2] }
+  const { plan, heads } = groupedPlan(g, new Set(), (b) => expandContexts(b, new Set(['P']), (id) => paths[id] ?? []))
+  assert.deepEqual(plan.roots.map((r) => r.id), ['P'])
+  assert.deepEqual(heads.map((h) => [h.label, h.beforeRootId]), [['项目', 'P'], ['会议', '']])
+})
+
+test('分组后的上下顺序：按屏幕上从上到下，收起来的组不进 Shift 连选', () => {
+  const g = groups('host')
+  assert.deepEqual(groupedOrder(g, records), ['x', 'w', 'y', 'z'])
+  assert.deepEqual(groupedOrder(g, records, new Set([g[1]!.key])), ['x', 'w', 'z'])
 })

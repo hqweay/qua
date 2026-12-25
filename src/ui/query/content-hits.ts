@@ -29,6 +29,8 @@ export class ContentHits {
   private matches: readonly ContentMatch[] = []
   private sig = ''
   private frame = 0
+  /** 每一格的命中位置：打字只改一格，别的格不必重算（转拼音不便宜） */
+  private found = new WeakMap<HTMLElement, { text: string; at: [number, number][] }>()
 
   constructor(root: HTMLElement) {
     this.root = root
@@ -40,6 +42,7 @@ export class ContentHits {
     if (sig === this.sig) return
     this.sig = sig
     this.matches = matches
+    this.found = new WeakMap()
     this.observer.disconnect()
     if (matches.length === 0) {
       cancelAnimationFrame(this.frame)
@@ -69,11 +72,14 @@ export class ContentHits {
     for (const spot of this.root.querySelectorAll<HTMLElement>(TEXT_SPOTS)) {
       const text = spot.textContent ?? ''
       if (text === '') continue
-      for (const m of this.matches) {
-        for (const [from, to] of contentMatchRanges(text, m)) {
-          const r = rangeIn(spot, from, to)
-          if (r) ranges.push(r)
-        }
+      let hit = this.found.get(spot)
+      if (hit?.text !== text) {
+        hit = { text, at: this.matches.flatMap((m) => contentMatchRanges(text, m)) }
+        this.found.set(spot, hit)
+      }
+      for (const [from, to] of hit.at) {
+        const r = rangeIn(spot, from, to)
+        if (r) ranges.push(r)
       }
     }
     setHighlight(this.key, ranges)

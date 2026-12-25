@@ -346,7 +346,6 @@ export class QueryTree {
   private edit(fn: () => void, focus?: { node: TreeNode; what: string }): void {
     if (!this.draft) return
     fn()
-    this.draft.synthesizedRoot = false
     tidyTree(this.draft)
     if (focus) this.focusAt = focus
     this.paint()
@@ -618,7 +617,7 @@ export class QueryTree {
       const node: TreeLeaf = { kind: 'leaf', not: false, row, ...(dir ? { dir } : {}) }
       const done = treeNodeOfRow(row) !== null
       root.items.push(node)
-      this.draft!.synthesizedRoot = false
+      this.draft!.synthesizedRoot = true
       this.focusAt = { node, what: done ? 'grip' : 'value' }
       this.paint()
       // 填好的一条落下就能接着加下一条
@@ -855,7 +854,8 @@ export class QueryTree {
       })
       return b
     }
-    if (row.value === SELF) return this.selfChip(this.selfLabel('text'))
+    // 只有存量形态认 `$self`；「内容含 $self」就是在找这几个字
+    if (row.how === undefined && row.value === SELF) return this.selfChip(this.selfLabel('text'))
     return this.wordsEl(leaf, row)
   }
 
@@ -867,19 +867,22 @@ export class QueryTree {
     const wrap = document.createElement('span')
     wrap.className = 'qt-words'
     const legacy = row.how === undefined
-    const words = legacy ? (row.value === '' ? [] : [row.value]) : matchWords(row.value)
+    // 现读：失焦收口只改草稿不重画，这里的按钮随后还会被点到
+    const now = (): string[] => (row.how !== undefined ? matchWords(row.value) : row.value === '' ? [] : [row.value])
+    const words = now()
     const write = (next: readonly string[], focus = 'value'): void => {
       this.edit(() => {
         row.value = joinMatchWords(next)
         row.how ??= 'smart'
       }, { node: leaf, what: focus })
     }
-    words.forEach((w, i) => {
+    const chip = (w: string, i: number): HTMLElement => {
       const b = buttonEl(w, 'qt-value qt-chip-btn qt-slot', 'word')
       b.dataset.tip = t('ui.query.tree.wordDrop')
-      b.addEventListener('click', () => write(words.filter((_, k) => k !== i)))
-      wrap.append(b)
-    })
+      b.addEventListener('click', () => write(now().filter((_, k) => k !== i)))
+      return b
+    }
+    wrap.append(...words.map(chip))
     if (legacy && row.value === '') {
       const any = document.createElement('span')
       any.className = 'qt-subject'
@@ -899,23 +902,37 @@ export class QueryTree {
       const more = matchWords(input.value)
       if (more.length === 0) return
       input.value = ''
-      write([...words, ...more])
+      write([...now(), ...more])
+    }
+    /**
+     * 失焦、浮层关闭：打了一半没按空格的词也算数。这里不能重画——失焦往往正是因为在点旁边的
+     * 按钮，重画会把那颗按钮换掉（点击落空），还会把焦点从正文抢回来。
+     */
+    const settle = (): void => {
+      const more = matchWords(input.value)
+      if (more.length === 0) return
+      const had = now()
+      input.value = ''
+      row.value = joinMatchWords([...had, ...more])
+      row.how ??= 'smart'
+      input.before(...more.map((w, k) => chip(w, had.length + k)))
+      input.dataset.more = '1'
+      this.syncRow(input, row)
     }
     input.addEventListener('input', (e) => {
       if (e instanceof InputEvent && e.isComposing) return
       // 引号没关上之前，空格是词的一部分
       if (/\s$/.test(input.value) && (input.value.match(/["“”]/g)?.length ?? 0) % 2 === 0) seal()
     })
-    // 失焦、浮层关闭都从这里收口：打了一半没按空格的词也算数
-    input.addEventListener('change', seal)
+    input.addEventListener('change', settle)
     input.addEventListener('keydown', (e) => {
       if (e.isComposing) return
       if (e.key === 'Enter') {
         e.preventDefault()
         seal()
-      } else if (e.key === 'Backspace' && input.value === '' && words.length > 0) {
+      } else if (e.key === 'Backspace' && input.value === '' && now().length > 0) {
         e.preventDefault()
-        write(words.slice(0, -1))
+        write(now().slice(0, -1))
       }
     })
     wrap.append(input)
@@ -927,7 +944,7 @@ export class QueryTree {
       b.dataset.tip = t(how === 'smart' ? 'ui.query.how.smartHint' : 'ui.query.how.exactHint')
       b.addEventListener('click', () =>
         this.edit(() => {
-          if (legacy) row.value = joinMatchWords(words)
+          if (row.how === undefined) row.value = joinMatchWords(now())
           row.how = how
         }, { node: leaf, what: how }),
       )

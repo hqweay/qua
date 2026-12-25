@@ -198,22 +198,3 @@ export function pageGroupsOf(base: ContextBase): PageGroup[] {
   }
   return [...groups.values()]
 }
-
-/** 把各组各展各的装载计划接成一份（组序即根序；展开 id／覆盖表并集） */
-export function mergeContextPlans(plans: readonly ContextPlan[]): ContextPlan {
-  const roots: Block[] = []
-  const contexts = new Map<string, readonly Block[]>()
-  const contextRoots = new Set<string>()
-  const covers = new Map<string, string[]>()
-  const expanded = new Set<string>()
-  let focusId: string | null = null
-  for (const p of plans) {
-    roots.push(...p.roots)
-    for (const [k, v] of p.contexts) contexts.set(k, v)
-    for (const id of p.contextRoots) contextRoots.add(id)
-    for (const [k, v] of p.covers) covers.set(k, v)
-    for (const id of p.expanded) expanded.add(id)
-    if (focusId === null && p.focusId !== null) focusId = p.focusId
-  }
-  return { roots, contexts, contextRoots, covers, expanded, focusId }
-}

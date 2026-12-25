@@ -295,55 +295,68 @@ const openSlotAdd = async (page, side) => {
 
 /**
  * 保证条件树是展开的：整屏打开查询时默认展开；内联体／挂载栏默认收起（不撑爆结果区），
- * 点一下那条摘要 chip 就地展开。测试不关心这一层几何，只关心树本身。
+ * 点筛选图标就地展开。测试不关心这一层几何，只关心树本身。
  */
 const ensureTree = async (page) => {
   const open = await page.evaluate(() => document.querySelector('.queryview-tree')?.hidden === false)
   if (open) return
-  const chip = page.locator('.queryview-filters [data-query-chip="summary"]').first()
-  if ((await chip.count()) > 0) {
-    await chip.click()
-    await page.waitForTimeout(250)
-  }
+  await page.locator('.queryview-filter').first().click()
+  await page.waitForTimeout(250)
+}
+
+/** 收起条件：图标收起后焦点回正文，⌘Z 才有落点 */
+const closeTree = async (page) => {
+  await page.locator('.queryview-filter').first().click()
+  await page.waitForTimeout(250)
 }
 
 /**
- * 切看法：点抬头那颗**下拉**，再点菜单里的一项。
- * 下拉与块菜单共用同一份「视图…」菜单，所以这里只认菜单行、不认视图按钮。
+ * 切看法：点抬头的视图图标，再点四格（或下面列出的已存视图）里的一项。
  */
 const switchView = async (page, scope, label) => {
   await page.locator(`${scope} .qv-view-current`).first().click()
   await page.waitForTimeout(180)
-  await page.locator('.layer .layer-item', { hasText: label }).first().click()
+  await page.locator('.viewgrid [data-view-pick]', { hasText: label }).first().click()
   await page.waitForTimeout(400)
 }
+
+/** 刷新平时藏着（结果可能过期才出现）；这里验的是刷新本身，直接触发它 */
+const forceRefresh = (page) => page.evaluate(() => document.querySelector('.queryview-refresh').click())
 
 /** 从条件树里取属性节点：缺省种子的方向条件会把它包在 `all` 里 */
 const propOf = (where) => where?.prop ?? where?.all?.find((n) => n?.prop)?.prop
 
-/**
- * 往条件树的某个组里加一条：点「添加条件」，在目录里挑问什么。
- * - `group:*` → 一组条件（再按需改组头的满足全部／任一、不满足）
- * - `row:*`   → 那一类条件；`row:prop:字段名` 直接挑属性
- */
-const qtAdd = async (page, groupSelector, pick) => {
-  await page.locator(`${groupSelector} > .qt-children > .qt-actions > [data-qt="add"]`).click()
+/** 往条件里加一条：点「添加」，在目录里挑问什么。`row:*` → 那一类；`row:prop:字段名` 直接挑属性 */
+const qtAdd = async (page, pick) => {
+  await page.locator('.queryview-tree [data-qt="add"]').first().click()
   await page.waitForTimeout(150)
-  if (pick.startsWith('group:')) {
-    await page.locator('.layer .layer-item[data-id="group"]').click()
-    const head = page.locator(`${groupSelector} > .qt-children > .qt-group`).last().locator(':scope > .qt-group-head')
-    if (pick === 'group:not') {
-      await head.hover()
-      await head.locator('[data-qt="not"]').click()
-    } else {
-      await head.locator('[data-qt="mode"]').selectOption(pick === 'group:any' ? 'any' : 'all')
-    }
-  } else {
-    const [kind, name] = pick.slice('row:'.length).split(':')
-    if (kind === 'prop') await page.locator('.layer .layer-item', { hasText: name }).first().click()
-    else await page.locator(`.layer .layer-item[data-id="kind:${kind}"]`).click()
-  }
+  const [kind, name] = pick.slice('row:'.length).split(':')
+  if (kind === 'prop') await page.locator('.layer .layer-item', { hasText: name }).first().click()
+  else await page.locator(`.layer .layer-item[data-id="kind:${kind}"]`).click()
   await page.waitForTimeout(250)
+}
+
+/** 直接打字加一条「内容」条件 */
+const qtType = async (page, words) => {
+  await page.locator('.queryview-tree [data-qt="add"]').first().click()
+  await page.waitForTimeout(150)
+  await page.keyboard.type(words)
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(400)
+}
+
+/** 把第 from 条拖到第 to 条正中：合成一组 */
+const qtJoin = async (page, from, to) => {
+  const rows = page.locator('.queryview-tree .qt-row')
+  const a = await rows.nth(from).boundingBox()
+  const b = await rows.nth(to).boundingBox()
+  await page.mouse.move(a.x + 8, a.y + a.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(a.x + 20, a.y + a.height / 2 + 6, { steps: 3 })
+  await page.mouse.move(b.x + 40, b.y + b.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(450)
 }
 
 /** 条件改了就生效：输入框在失焦那一刻算改完 */
@@ -377,13 +390,12 @@ const mountTab = async (page, kind) => {
   await page.waitForTimeout(180)
 }
 
-/** 派生栏的看法在抬头下拉里（与查询栏「当前看法」同一颗形状、同一张菜单渲染器） */
-const DERIVED_VIEW_LABEL = { outline: '大纲', table: '表格', cards: '卡片', calendar: '日历' }
+/** 派生栏换视图：抬头的视图图标，四格里点一格 */
 const pickDerivedView = async (page, kind) => {
   // 派生抬头现在有两个表面都有（中心段尾＋右槽卡）：切看法指名**中心**那一台
   await page.locator('#editor .mount-derived-view-btn').first().click()
   await page.waitForTimeout(150)
-  await page.locator('.layer .layer-item', { hasText: DERIVED_VIEW_LABEL[kind] }).click()
+  await page.locator(`.viewgrid [data-view-pick="${kind}"]`).click()
   await page.waitForTimeout(250)
 }
 
@@ -5463,17 +5475,18 @@ await check('T9e 级联菜单外点关闭：左键点栈外必关（触发元素
   assert(qid, '前置：查询块应建出来')
   await page.evaluate((qid2) => window.__qua.invoke('core.block/focus-block', { blockId: qid2 }), qid)
   await page.waitForTimeout(600)
-  const viewBtn = page.locator(`.queryview[data-view-owner="b:${qid}"] .qv-view-btn`)
+  const viewBtn = page.locator(`.queryview[data-view-owner="b:${qid}"] .qv-view-current`)
+  const grids = () => page.locator('.viewgrid').count()
   assert((await viewBtn.count()) === 1, '前置：查询视图头应有一颗看法按钮')
   await viewBtn.click()
   await page.waitForTimeout(300)
-  assert((await layers()) === 1, `点看法按钮应开菜单：${await layers()}`)
+  assert((await grids()) === 1, `点视图图标应打开四格：${await grids()}`)
   await viewBtn.click()
   await page.waitForTimeout(300)
-  assert((await layers()) === 0, `再点看法按钮应 toggle 关（不许关了又开）：${await layers()}`)
+  assert((await grids()) === 0, `再点视图图标应 toggle 关（不许关了又开）：${await grids()}`)
   await viewBtn.click()
   await page.waitForTimeout(300)
-  assert((await layers()) === 1, `第三次点看法按钮应重开（令牌不能残留误吞）：${await layers()}`)
+  assert((await grids()) === 1, `第三次点应重开（令牌不能残留误吞）：${await grids()}`)
 
   await ctx.close()
   return `外点必关（触发元素不豁免）、右键同块 toggle、按钮开关三态不被抢关`
@@ -5999,7 +6012,7 @@ await check('T192 当前块建查询块：空块原地转、有正文插在下�
       caretChildren: caret?.children.length ?? -1,
       caretHasQuery: Boolean(caret?.props?._query),
       blocks: window.__qua.snapshot().totalBlocks,
-      chip: Boolean(document.querySelector('.queryview-filters .queryview-chip')),
+      tool: Boolean(document.querySelector('.queryview-filter:not([hidden])')),
     }
   }, root)
   assert(made.hasQuery, `前置：新块应是查询块：${JSON.stringify(made)}`)
@@ -6007,19 +6020,21 @@ await check('T192 当前块建查询块：空块原地转、有正文插在下�
   assert(made.caret !== '' && made.caret !== made.qid, '查询块后面要留一个空块做光标落点')
   assert(made.caretChildren === 0 && !made.caretHasQuery, '落点是一个空块（不是第二份查询）')
   assert(made.blocks === before + 2, `一次建两块（查询 ＋ 落点）：${before} → ${made.blocks}`)
-  assert(made.chip, `建完当场看到条件条（不用再点一次）：${JSON.stringify(made)}`)
-  // 内联体默认收起条件树（不撑爆结果区）；点 chip 就地在抬头下展开
+  assert(made.tool, `建完当场有筛选图标（不用再点一次）：${JSON.stringify(made)}`)
+  // 内联体默认收起条件（不撑爆结果区）；点图标就地在抬头下展开
   await page
-    .locator(`.blk[data-block-id="${made.qid}"] .blk-view-body .queryview-filters [data-query-chip="summary"]`)
+    .locator(`.blk[data-block-id="${made.qid}"] .blk-view-body .queryview-filter`)
     .click()
   await page.waitForTimeout(250)
   assert(
     await page.evaluate(
-      (id) => Boolean(document.querySelector(`.blk[data-block-id="${id}"] .blk-view-body .queryview-tree.qt`)),
+      (id) => Boolean(document.querySelector(`.blk[data-block-id="${id}"] .blk-view-body .queryview-tree .qt`)),
       made.qid,
     ),
-    '点条件 chip 应在正文里就地展开条件树（不是弹层）',
+    '点筛选图标应在正文里就地展开条件树（不是弹层）',
   )
+  // 空条件一展开就开着目录：先收起它，后面的 ⌘Z 才归正文
+  await page.keyboard.press('Escape')
 
   /*
    * ② **空块 ⇒ 原地变成查询块**（与「/待办」「/分割线」同一条口径）：
@@ -6194,7 +6209,7 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
   const head = () =>
     page.evaluate(() => ({
       count: document.querySelector('#editor .mount-derived-count')?.textContent ?? '',
-      active: document.querySelector('#editor .mount-derived-lens')?.dataset.view ?? '',
+      active: document.querySelector('#editor .mount-derived-view-btn')?.getAttribute('aria-label')?.split('：').pop() ?? '',
       why: document.querySelector('#editor .mount-derived-why')?.textContent ?? '',
     }))
   const tableOf = () =>
@@ -6218,7 +6233,7 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
   await pickDerivedView(page, 'table')
   await page.waitForTimeout(450)
   const refsTable = await tableOf()
-  assert(refsHead.active === 'outline', `前置：缺省是大纲（${refsHead.active}）`)
+  assert(refsHead.active === '大纲', `前置：缺省是大纲（${refsHead.active}）`)
   assert(refsTable.rows === refsCount, `切表格不改变成员：${refsCount} → ${refsTable.rows}`)
   assert(refsTable.cols.includes('path') && refsTable.cols.includes('refCount'), `引用表要有路径与次数：${JSON.stringify(refsTable.cols)}`)
   assert(refsTable.cells.some((c) => /^\d+$/.test(c) && Number(c) >= 1), `引用次数要画出来：${JSON.stringify(refsTable.cells)}`)
@@ -6232,10 +6247,10 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
   await page2.waitForTimeout(450)
   await mountTab(page2, 'refs')
   const persisted = await page2.evaluate(() => ({
-    active: document.querySelector('#editor .mount-derived-lens')?.dataset.view ?? '',
+    active: document.querySelector('#editor .mount-derived-view-btn')?.getAttribute('aria-label')?.split('：').pop() ?? '',
     rows: document.querySelectorAll('#editor .mount-view .tv-row').length,
   }))
-  assert(persisted.active === 'table', `派生栏的看法要落设备状态（重开仍是 table）：${JSON.stringify(persisted)}`)
+  assert(persisted.active === '表格', `派生栏的看法要落设备状态（重开仍是 table）：${JSON.stringify(persisted)}`)
   assert(persisted.rows === refsCount, `重开后成员一致：${refsCount} → ${persisted.rows}`)
 
   // ③ 提及 / 同类：命中词与共同标签各自落在表里
@@ -6483,7 +6498,7 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
   assert((await page.locator('#editor .mount-view .tv-row').count()) === 3, '清除后行集回到原样')
 
   // 表格的细调：更多设置里有分组与排序，没有筛选
-  await openViewSettings(page, '#editor .mount', '.mount-derived-view-btn')
+  await openViewSettings(page, '#editor .mount', '.mount-derived-arrange')
   const lens = await page.evaluate(() => ({
     group: Boolean(document.querySelector('.popover.lenspop .vopt-group')),
     filter: Boolean(document.querySelector('.popover.lenspop .quick-filter')),
@@ -6505,7 +6520,7 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
   assert(back.rows > 0 && back.tableRows === 0, `身体应切回大纲：${JSON.stringify(back)}`)
 
   // 大纲的排序落回这一栏的 sort；选了就写，不用再按「应用」
-  await openViewSettings(page, '#editor .mount', '.mount-derived-view-btn')
+  await openViewSettings(page, '#editor .mount', '.mount-derived-arrange')
   await page.locator('.popover.lenspop .qsp-add').first().click()
   await page.waitForTimeout(150)
   await page.locator('.layer-item', { hasText: '修改时间' }).first().click()
@@ -6693,7 +6708,7 @@ await check('T195 查询在正文内联渲染：不打开就在原位出结果�
       return {
         roots: window.__qua.__editor.doc.roots.map((b) => b.id),
         caret: window.__qua.__editor.caretBlock(),
-        active: body?.querySelector('.qv-view-current-label')?.textContent ?? '',
+        active: body?.querySelector('.qv-view-current')?.getAttribute('aria-label')?.split('：').pop() ?? '',
         table: Boolean(body?.querySelector('.tv-rows')),
       }
     }, qid)
@@ -6708,7 +6723,7 @@ await check('T195 查询在正文内联渲染：不打开就在原位出结果�
   assert(added.roots.length === 1 && added.roots[0] === pageRow, `新建视图不换屏（页还是这一屏）：${JSON.stringify(added.roots)}`)
   assert(added.caret === pageRow, `新建视图不动光标：${JSON.stringify(added.caret)}`)
   assert(added.active === '表格' && added.table, `内联体当场换成表格：${JSON.stringify(added)}`)
-  await switchView(page, `.blk[data-block-id="${qid}"]`, '默认（无视图）')
+  await switchView(page, `.blk[data-block-id="${qid}"]`, '大纲')
   const backToOutline = await switchState()
   assert(backToOutline.roots[0] === pageRow, `切回大纲也不换屏：${JSON.stringify(backToOutline.roots)}`)
   assert(backToOutline.caret === pageRow, `切回大纲不动光标：${JSON.stringify(backToOutline.caret)}`)
@@ -6791,11 +6806,9 @@ await check('T216 挂载栏本地查询：缺省大纲仍有抬头/条件 chip�
     page.evaluate(() => {
       const m = document.querySelector('#editor .mount')
       return {
-        // 读数收窄到查询自己的抬头：派生抬头（.mount-derived-head）现在也画一颗
-        // 同款看法按钮（复用 qv-view-current-label 类名），隐藏态仍会被裸 querySelector 抓到
-        current: m?.querySelector('.queryview-head .qv-view-current-label')?.textContent ?? '',
+        current: m?.querySelector('.queryview-head .qv-view-current')?.getAttribute('aria-label')?.split('：').pop() ?? '',
         headVisible: !(m?.querySelector('.queryview-head')?.hidden ?? true),
-        chip: m?.querySelector('.queryview-filters .queryview-chip')?.textContent ?? '',
+        tool: Boolean(m?.querySelector('.queryview-filter:not([hidden])')),
         titleHidden: m?.querySelector('.queryview-title')?.hidden ?? true,
         count: m?.querySelector('.queryview-count')?.textContent ?? '',
         table: Boolean(m?.querySelector('.tv-rows')),
@@ -6813,7 +6826,7 @@ await check('T216 挂载栏本地查询：缺省大纲仍有抬头/条件 chip�
    */
   assert(fresh.headVisible, `缺省大纲仍要有抬头：${JSON.stringify(fresh)}`)
   assert(/\d+\s*条/.test(fresh.count), `0 条仍要在抬头报数：${JSON.stringify(fresh)}`)
-  assert(fresh.chip !== '', `缺省大纲仍要有条件 chip（点开可重开构建器）：${JSON.stringify(fresh)}`)
+  assert(fresh.tool, `缺省大纲仍要有筛选图标（点开可重开构建器）：${JSON.stringify(fresh)}`)
   /**
    * 挂载栏挂在块底下：块名已经在 tab 上，结果抬头不再重复一遍。
    * 留下的是「条数」——那是这一栏自己的信息。
@@ -6828,36 +6841,27 @@ await check('T216 挂载栏本地查询：缺省大纲仍有抬头/条件 chip�
   const table = await mountState()
   assert(table.current === '表格' && !table.table && table.tableHidden === true && table.headVisible, `切到表格：0 条不画骨架但抬头仍在：${JSON.stringify(table)}`)
 
-  await switchView(page, '#editor .mount', '默认（无视图）')
+  await switchView(page, '#editor .mount', '大纲')
   const back = await mountState()
   assert(!back.table && back.headVisible && back.current === '大纲', `从表格能切回大纲、抬头不丢：${JSON.stringify(back)}`)
-  assert(back.chip !== '', `大纲也要有条件 chip（可点开改条件）：${JSON.stringify(back)}`)
+  assert(back.tool, `大纲也要有筛选图标（可点开改条件）：${JSON.stringify(back)}`)
 
-  /**
-   * 空条件：根组没有子项时，不摆「且／或 ＋ 非」——那是在给不存在的子项选关系。
-   * 空态本身也不摆占位大图；选项是一组字段（标签在上、控件在下）。
-   * 这一下点的是**缺省大纲态**的 chip：顺带钉住「关掉构建器后还有重入口」。
-   */
-  await page.locator('#editor .mount .queryview-filters .queryview-chip').first().click()
+  // 空条件：展开就是要加一条，目录直接打开，不摆组合方式也不摆占位图
+  await page.locator('#editor .mount .queryview-filter').first().click()
   await page.waitForTimeout(350)
   const empty = await page.evaluate(() => {
     const tree = document.querySelector('#editor .mount .queryview-tree')
-    const root = tree?.querySelector('.qt-group[data-qt-depth="0"]')
     return {
-      rootHeadHidden: root?.querySelector('.qt-group-head')?.hidden ?? false,
-      emptyRoot: root?.dataset.qtEmptyRoot === '1',
-      icon: Boolean(tree?.querySelector('.qt-empty-icon')),
-      labels: [...(tree?.querySelectorAll('.qt-opt-label') ?? [])].map((e) => e.textContent ?? ''),
-      limit: tree?.querySelector('.qt-limit')?.getAttribute('placeholder') ?? '',
+      rows: tree?.querySelectorAll('.qt-row').length ?? -1,
+      joins: tree?.querySelectorAll('button[data-qt="join"]').length ?? -1,
+      picking: document.querySelectorAll('.layer .layer-item').length,
     }
   })
-  assert(empty.rootHeadHidden && empty.emptyRoot, `空条件不该显示组合方式：${JSON.stringify(empty)}`)
-  assert(!empty.icon, `空态不摆占位大图：${JSON.stringify(empty)}`)
-  assert(empty.labels.join() === '最多', `选项要有可读的字段名（排序移去了抬头面板，选项行只剩上限）：${JSON.stringify(empty.labels)}`)
-  assert(empty.limit === '不限', `限数无值时应说「不限」，不是一个空框：${JSON.stringify(empty.limit)}`)
+  assert(empty.rows === 0 && empty.joins === 0, `空条件不该显示组合方式：${JSON.stringify(empty)}`)
+  assert(empty.picking > 0, `展开空条件就该能直接挑：${JSON.stringify(empty)}`)
 
   await ctx.close()
-  return `缺省大纲＋抬头/chip 仍在；表格可切可回；挂载栏不重复块名；空条件隐藏组合头（${empty.labels.join(' / ')}）`
+  return `缺省大纲＋抬头/chip 仍在；表格可切可回；挂载栏不重复块名；空条件展开即可挑`
 })
 
 await check('T196 查询块在右槽窗口也画结果：同一台 ViewHost；折叠收的是身体', async () => {
@@ -6951,7 +6955,7 @@ await check('T196 查询块在右槽窗口也画结果：同一台 ViewHost；�
     return {
       roots: window.__qua.__editor.doc.roots.map((b) => b.id),
       activeId: window.__qua.snapshot().activeId,
-      tabs: [card?.querySelector('.qv-view-current-label')?.textContent ?? ''].filter(Boolean),
+      tabs: [card?.querySelector('.qv-view-current')?.getAttribute('aria-label')?.split('：').pop() ?? ''].filter(Boolean),
       table: Boolean(card?.querySelector('.tv-rows')),
     }
   }, qid)
@@ -7003,7 +7007,7 @@ await check('T197 露面的身体由源决定：查询块露面出结果；$self
         titleHidden: view?.querySelector('.queryview-title')?.hidden ?? true,
         title: el?.querySelector('.embed-title-row')?.textContent ?? '',
         count: view?.querySelector('.queryview-count')?.textContent ?? '',
-        tabs: [...(view?.querySelectorAll('.qv-view-btn') ?? [])].map((b) => b.textContent),
+        tools: [...(view?.querySelectorAll('.queryview-views .qv-tool') ?? [])].map((b) => b.classList[0]),
         chips: view?.querySelector('.queryview-filters')?.hidden ?? null,
         rows: [...(view?.querySelectorAll('.queryview-editor .blk .tx') ?? [])].map((e) => e.textContent),
         table: Boolean(body?.querySelector('.tv-rows')),
@@ -7041,7 +7045,7 @@ await check('T197 露面的身体由源决定：查询块露面出结果；$self
   assert(a.title !== '', `投影的名字占块标那一行：${JSON.stringify(a)}`)
   assert(a.titleHidden === true, `面板抬头不再重复名字（同一句话同屏两遍是噪声）：${JSON.stringify(a)}`)
   assert(a.count.includes('1'), `锚在源所在的页 ⇒ ${a.count}`)
-  assert(a.tabs.join() === '看法', `投影只有一颗「看法」，不是 tab 条（tab 会写源、连坐所有跟随者）：${JSON.stringify(a.tabs)}`)
+  assert(a.tools.join() === 'qv-embed-view', `投影只有一颗视图图标（换的是这一处，不写源）：${JSON.stringify(a.tools)}`)
   assert(a.chips === true, `投影不画条件条（那一行占一扇 168px 的窗太贵，条件属于源块）：${JSON.stringify(a.chips)}`)
   const shortH = Number.parseFloat(a.height)
   assert(shortH > 0 && shortH <= 168, `短结果的投影按内容高、不预留空白：${a.height}`)
@@ -10442,7 +10446,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   // 其它看法空态同形：表格零条不画骨架（槽藏起，与大纲真空同形）；日历留脚手架但空全天行不占高
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-derived-view-btn').click()
   await page.waitForTimeout(200)
-  await page.locator('.layer .layer-item', { hasText: '表格' }).click()
+  await page.locator('.viewgrid [data-view-pick="table"]').click()
   await page.waitForTimeout(400)
   const tableEmpty = await page.evaluate(() => {
     const el = document.querySelector('#editor .sec > .sec-mount .mount[data-open="1"]')
@@ -10460,7 +10464,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   )
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-derived-view-btn').click()
   await page.waitForTimeout(200)
-  await page.locator('.layer .layer-item', { hasText: '日历' }).click()
+  await page.locator('.viewgrid [data-view-pick="calendar"]').click()
   await page.waitForTimeout(400)
   // 日历留脚手架：先点今日格钻到日视图（月格本身也是脚手架，空着照画）
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .vc-day[data-today="1"]').click()
@@ -10476,7 +10480,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   assert(calendarEmpty.head === true && calendarEmpty.allday === false && calendarEmpty.hours === 24, `日历留脚手架（抬头与时刻在）但空全天行不占高：${JSON.stringify(calendarEmpty)}`)
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-derived-view-btn').click()
   await page.waitForTimeout(200)
-  await page.locator('.layer .layer-item', { hasText: '大纲' }).click()
+  await page.locator('.viewgrid [data-view-pick="outline"]').click()
   await page.waitForTimeout(350)
 
   // 收为一件：local 栏（今天的待办）的 ViewHost 抬头整件进 tab 行右簇（与派生簇同一槽），
@@ -18708,8 +18712,11 @@ await check('T121 块窗口 body 的挂载区引用栏与正文同一种东西�
    * 开回来 ⇒ 路径回、条目上的字段摘掉（缺省不存恒真）。只关显示：展开栈与上下文照算。
    */
   const togglePaths = async () => {
-    await page.locator(`${card} .mount-derived-view-btn`).click()
-    await page.locator('.layer .layer-item[data-id="view/paths"]').click()
+    await page.locator(`${card} .mount-derived-arrange`).click()
+    await page.locator('.arrange [data-arrange="act:options"]').click()
+    await page.waitForTimeout(150)
+    await page.locator('.popover.lenspop [data-paths-opt]:not([data-active="1"])').first().click()
+    await page.keyboard.press('Escape')
   }
   await togglePaths()
   await page.waitForTimeout(500) // 重载带 200ms 防抖：等它过完再读
@@ -22454,7 +22461,7 @@ await check('T151 平表：行＝直接子块、正文只画根行、切回大�
   assert(k2.all === k1.all, `删除是**软删**（块还在树上，可恢复）：${JSON.stringify(k2)}`)
 
   // 切回大纲：摘掉视图宿主、正文恢复子树，撤销栈原样（并且多出「切回大纲」这一步）
-  await switchView(page, '.queryview', '默认（无视图）')
+  await switchView(page, '.queryview', '大纲')
   const outline = await viewState(page)
   assert(!outline.visible, '切回大纲后视图宿主应摘掉（不是藏一台还在订阅的）')
   assert(outline.rootBlks > 1, `切回大纲正文要重新装子树：${outline.rootBlks}`)
@@ -23137,7 +23144,7 @@ await check('T158 查询源也能是表格：行＝冻结命中（不折叠祖�
   const table = await page.evaluate(() => ({
     rows: [...document.querySelectorAll('.tv-row')].map((r) => r.dataset.blockId ?? ''),
     newRow: !document.querySelector('.queryview-newrow')?.hidden,
-    refresh: !document.querySelector('.queryview-refresh')?.hidden,
+    refresh: document.querySelector('.queryview-refresh')?.hidden === true,
     count: document.querySelector('.queryview-count')?.textContent ?? '',
   }))
   assert(table.rows.length === hits.frozen.length, `行＝冻结命中：${table.rows.length} vs ${hits.frozen.length}`)
@@ -23146,11 +23153,11 @@ await check('T158 查询源也能是表格：行＝冻结命中（不折叠祖�
     `每一行都来自冻结集合：${JSON.stringify(table.rows)}`,
   )
   assert(!table.newRow, '查询源没有「新建一行」（行是命中，不是这里能长出来的块）')
-  assert(table.refresh, '查询源的刷新按钮还在（冻结/过期仍是它的机制）')
+  assert(table.refresh, '结果没过期 ⇒ 不摆刷新')
   assert(table.count.length > 0, '抬头要报条数')
 
   // 刷新不变成员：还是那几条（判据与大纲分支同一套）
-  await page.locator('.queryview-refresh').click()
+  await forceRefresh(page)
   await page.waitForTimeout(450)
   const after = await page.evaluate(() => [...document.querySelectorAll('.tv-row')].map((r) => r.dataset.blockId ?? ''))
   assert(JSON.stringify(after) === JSON.stringify(table.rows), `刷新后成员与顺序不变：${JSON.stringify(after)}`)
@@ -26346,7 +26353,7 @@ await check('T183 冻结按实例：两个表面各持一份；刷新不动 modi
 
   // 刷新：条数不变、`modified` 不变、没有 op
   const opsBefore = await page.evaluate(() => JSON.stringify(window.__qua.lastOps()))
-  await page.locator('.queryview-refresh').click()
+  await forceRefresh(page)
   await page.waitForTimeout(400)
   const after = await snap()
   const opsAfter = await page.evaluate((prev) => {
@@ -26510,7 +26517,7 @@ await check('T187 稳定 id：摘掉第一栏之后，激活的是原来那一�
  * 这条钉的是「界面拼出来的条件必须与手写 JSON 逐字节相同」——不同的表现是
  * 「界面上一行改完、结果没变」，而那时用户不会怀疑是翻译层丢了算子。
  */
-await check('T188 条件树：就地展开、拆成一行一句话；应用一次＝一轮撤销；收起只剩一条 chip', async () => {
+await check('T188 条件树：就地展开、拆成一行一句话；应用一次＝一轮撤销；收起不留摘要行', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const qid = await page.evaluate(() => {
@@ -26540,23 +26547,16 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
     const tree = root?.querySelector('.queryview-tree')
     return {
       treeVisible: Boolean(tree) && tree?.hidden === false,
-      groups: root?.querySelectorAll('.queryview-tree .qt-group').length ?? 0,
       rows: [...(root?.querySelectorAll('.queryview-tree .qt-row') ?? [])].map((e) => e.textContent ?? ''),
-      chipsHidden: root?.querySelector('.queryview-filters')?.hidden ?? null,
       popover: Boolean(document.querySelector('.popover .qt')),
       oldForm: document.querySelectorAll('.qb-row, .qb-mode, [data-qb-row]').length,
-      modeText: [...(root?.querySelectorAll('.queryview-tree .qt-mode option') ?? [])].map((e) => e.textContent ?? ''),
-      notSwitch: Boolean(root?.querySelector('.queryview-tree .qt-group-head [data-qt="not"]')),
     }
   })
   assert(open.treeVisible, `条件树应在抬头下就地展开（不是弹层）：${JSON.stringify(open)}`)
-  assert(open.groups >= 1 && open.rows.length > 0, `树上要有组与叶子行：${JSON.stringify(open)}`)
+  assert(open.rows.length > 0, `条件一条一行：${JSON.stringify(open)}`)
   assert(open.rows.some((r) => r.includes('任务状态')), `叶子行要读成人话（字段名可见）：${JSON.stringify(open.rows)}`)
-  assert(open.chipsHidden === true, `树展开时抬头不再重复条件 chip：${JSON.stringify(open)}`)
   assert(!open.popover, '正常打开查询块时不该出现条件弹层')
   assert(open.oldForm === 0, `旧三列表单必须已经不存在：${open.oldForm}`)
-  assert(open.modeText.includes('满足全部') && open.modeText.includes('满足任一'), `组头说人话，不用「且／或」：${JSON.stringify(open.modeText)}`)
-  assert(open.notSwitch, '组头要有「不满足」开关')
 
   // 种子的条件是「任务状态 ≠ 完成」（值是选项块 id）：neq 的值就是「完成」的 id，
   // 后面 ②④ 把它改成「＝ 完成」，③ 撤销回这一份。
@@ -26587,7 +26587,7 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
   assert(after.treeVisible && !after.applyBtn, '改了就生效：树仍常驻、没有「应用」按钮')
 
   // ③ 点「完成」焦点交回正文（否则 ⌘Z 进不了编辑器）；撤销能回到改之前
-  await page.locator('.queryview-tree [data-qt="close"]').click()
+  await closeTree(page)
   await page.waitForTimeout(200)
   const focused = await page.evaluate(() => ({
     inEditor: Boolean(document.activeElement?.closest('#editor, .queryview-editor')),
@@ -26609,26 +26609,25 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
   await page.waitForTimeout(150)
   await qtCommit(page)
   await page.waitForTimeout(350)
-  await page.locator('.queryview-tree [data-qt="close"]').click()
+  await closeTree(page)
   await page.waitForTimeout(250)
   const collapsed = await page.evaluate(() => ({
     treeHidden: document.querySelector('.queryview-tree')?.hidden ?? false,
-    chips: [...(document.querySelectorAll('.queryview-filters .queryview-chip') ?? [])].map((e) => e.textContent ?? ''),
+    filters: (document.querySelector('.queryview-filters')?.textContent ?? '').trim(),
+    tip: document.querySelector('.queryview-filter')?.getAttribute('aria-label') ?? '',
   }))
-  assert(collapsed.treeHidden, `收起后树要隐藏：${JSON.stringify(collapsed)}`)
-  assert(collapsed.chips.length === 1, `收起后只剩一条 chip：${JSON.stringify(collapsed.chips)}`)
-  assert(collapsed.chips[0].includes('完成'), `那条 chip 要直接说条件本身，不是「条件 · N 条」这种数数：${JSON.stringify(collapsed.chips)}`)
-  await page.locator('.queryview-filters [data-query-chip="summary"]').click()
-  await page.waitForTimeout(250)
-  assert(await page.evaluate(() => document.querySelector('.queryview-tree')?.hidden === false), '点 chip 应重新展开条件树')
+  assert(collapsed.treeHidden && collapsed.filters === '', `收起后条件和摘要都不占位：${JSON.stringify(collapsed)}`)
+  assert(/\d/.test(collapsed.tip), `图标说明要报得出有几条条件：${JSON.stringify(collapsed)}`)
+  await ensureTree(page)
+  assert(await page.evaluate(() => document.querySelector('.queryview-tree')?.hidden === false), '再点图标应重新展开')
 
   await ctx.close()
-  return `树就地展开（${open.rows.length} 行）→ 应用「已完成」→ 收起只剩 1 条 chip → 一次 ⌘Z 复原`
+  return `树就地展开（${open.rows.length} 行）→ 应用「已完成」→ 收起不占位 → 一次 ⌘Z 复原`
 })
 
 /* ---------------------------------------------------------------- 条件树（B1–B6） */
 
-await check('B1 条件树就地展开在抬头下一格；折叠后只剩一条 chip', async () => {
+await check('B1 条件树就地展开在抬头下一格；折叠后不留摘要行', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const qid = await openSeedQuery(page)
@@ -26645,24 +26644,22 @@ await check('B1 条件树就地展开在抬头下一格；折叠后只剩一条 
     return {
       treeVisible: Boolean(tree) && tree?.hidden === false,
       directlyUnderHead: prev?.classList.contains('queryview-head') ?? false,
-      groups: root?.querySelectorAll('.queryview-tree .qt-group').length ?? 0,
+      rows: root?.querySelectorAll('.queryview-tree .qt-row').length ?? 0,
       popover: Boolean(document.querySelector('.popover')),
-      chipsHidden: root?.querySelector('.queryview-filters')?.hidden ?? null,
     }
   })
-  assert(open.treeVisible && open.groups > 0, `树要在抬头下就地展开：${JSON.stringify(open)}`)
+  assert(open.treeVisible && open.rows > 0, `树要在抬头下就地展开：${JSON.stringify(open)}`)
   assert(open.directlyUnderHead, `树要贴在抬头下一格，不是别处：${JSON.stringify(open)}`)
   assert(!open.popover, '默认不是弹层')
-  assert(open.chipsHidden === true, '树展开时抬头不重复条件 chip')
 
-  await page.locator('.queryview-tree [data-qt="close"]').click()
+  await closeTree(page)
   await page.waitForTimeout(250)
   const folded = await page.evaluate(() => ({
     treeHidden: document.querySelector('.queryview-tree')?.hidden ?? false,
     chips: [...document.querySelectorAll('.queryview-filters .queryview-chip')].map((e) => e.textContent ?? ''),
   }))
   assert(folded.treeHidden, '折叠后树要隐藏')
-  assert(folded.chips.length === 1, `折叠后只剩一条 chip：${JSON.stringify(folded.chips)}`)
+  assert(folded.chips.length === 0, `折叠后不留条件摘要：${JSON.stringify(folded.chips)}`)
 
   // 整屏打开一个查询（不是别人身体里的内联体）⇒ 条件树默认展开
   const centerId = await page.evaluate(() => {
@@ -26678,7 +26675,7 @@ await check('B1 条件树就地展开在抬头下一格；折叠后只剩一条 
     const views = [...document.querySelectorAll('.queryview')].map((v) => ({
       surface: v.dataset.surface ?? '',
       hidden: v.hidden,
-      tree: Boolean(v.querySelector('.queryview-tree.qt')),
+      tree: Boolean(v.querySelector('.queryview-tree .qt')),
       treeHidden: v.querySelector('.queryview-tree')?.hidden ?? true,
     }))
     return { views, active: window.__qua.snapshot().activeId }
@@ -26689,10 +26686,10 @@ await check('B1 条件树就地展开在抬头下一格；折叠后只剩一条 
   )
 
   await ctx.close()
-  return '抬头下就地展开；折叠后只剩 1 条 chip；整屏查询默认展开'
+  return '抬头下就地展开；折叠后不留摘要；整屏查询默认展开'
 })
 
-await check('B2 树上加嵌套组 → 结果变 → 一次 ⌘Z 全部回滚', async () => {
+await check('B2 打字加一条、拖到另一条上合成「或」 → 结果变 → ⌘Z 逐步退回', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const qid = await openSeedQuery(page)
@@ -26708,37 +26705,34 @@ await check('B2 树上加嵌套组 → 结果变 → 一次 ⌘Z 全部回滚', 
     qid,
   )
 
-  const root = '.queryview-tree .qt-group[data-qt-depth="0"]'
-  await qtAdd(page, root, 'group:all')
-  const nested = '.queryview-tree .qt-group[data-qt-depth="1"]'
-  assert((await page.locator(nested).count()) === 1, '应出现一个嵌套的组')
-  assert((await countOf()) === before, '刚加的空组不该把结果清空')
-  await qtAdd(page, nested, 'row:text')
-  const whereMid = await page.evaluate((id) => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._query?.where), qid)
-  await page
-    .locator(`${nested} .qt-row[data-qt-row="text"] [data-qt="value"]`)
-    .fill('不存在的词')
-  await page.waitForTimeout(250)
-  await qtCommit(page)
-  await page.waitForTimeout(450)
-  const after = await countOf()
-  assert(after === 0, `嵌套组要改变结果（加上「正文含不存在的词」后应为 0，实际 ${after}）`)
+  const whereOf = () =>
+    page.evaluate((id) => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._query?.where), qid)
+  await qtType(page, '不存在的词')
+  assert((await countOf()) === 0, `多一条「内容含不存在的词」后应为 0：${await countOf()}`)
+  const typed = await whereOf()
+  assert(typed.includes('"match":"不存在的词"'), `打字落成内容条件：${typed}`)
 
-  // 打一个词只算一步：点「完成」回到正文 ⇒ 一次 ⌘Z 回滚（不是逐字撤销）
-  await page.locator('.queryview-tree [data-qt="close"]').click()
-  await page.waitForTimeout(200)
+  const rows = await page.locator('.queryview-tree .qt-row').count()
+  await qtJoin(page, rows - 1, rows - 2)
+  const joined = await page.evaluate(() => ({
+    group: document.querySelectorAll('.queryview-tree .qt-group[data-qt-depth="1"]').length,
+    any: document.querySelectorAll('.queryview-tree .qt-group [data-qt="join"][data-mode="any"]').length,
+  }))
+  const joinedWhere = await whereOf()
+  assert(joined.group === 1 && joined.any === 1, `叠上去应成一组「或」：${JSON.stringify(joined)} ${joinedWhere}`)
+  assert((await countOf()) >= before, `「或」只会放宽：${await countOf()}`)
+
+  await closeTree(page)
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(450)
+  assert((await whereOf()) === typed, `第一次 ⌘Z 退回拖动之前：${await whereOf()}`)
   await page.keyboard.press(kbd('mod+z'))
   await page.waitForTimeout(450)
   const undone = await countOf()
-  const where = await page.evaluate(
-    (id) => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._query?.where),
-    qid,
-  )
-  assert(undone === before, `一次 ⌘Z 要回到 ${before} 条（实际 ${undone}）`)
-  assert(where === whereMid || where === where0, `条件也要回滚到打字之前：${where}`)
+  assert((await whereOf()) === where0 && undone === before, `第二次 ⌘Z 回到最初：${await whereOf()}`)
 
   await ctx.close()
-  return `加嵌套组：${before} → ${after}；一次 ⌘Z → ${undone}`
+  return `打字加一条：${before} → 0；拖成「或」；两次 ⌘Z → ${undone}`
 })
 
 await check('B3 旧三列表单已不存在；命令入口打开的也是同一棵条件树', async () => {
@@ -26762,7 +26756,7 @@ await check('B3 旧三列表单已不存在；命令入口打开的也是同一�
     popovers: document.querySelectorAll('.popover').length,
     tree: Boolean(document.querySelector('.popover.qt')),
     old: document.querySelectorAll('.popover .qb-row, .popover .qb-mode, .popover .qb-tab').length,
-    groups: document.querySelectorAll('.popover .qt-group').length,
+    groups: document.querySelectorAll('.popover .qt-row').length,
     text: (document.querySelector('.popover')?.textContent ?? '').slice(0, 160),
   }))
   assert(pop.tree && pop.groups > 0, `命令入口打开的应是同一棵树：${JSON.stringify(pop)}`)
@@ -26773,54 +26767,55 @@ await check('B3 旧三列表单已不存在；命令入口打开的也是同一�
   return '正文与命令入口都是条件树；旧表单类名 0 命中'
 })
 
-await check('B4 组头是「满足全部／满足任一」＋「不满足」开关，没有勾选框', async () => {
+await check('B4 条件之间写「且／或」，点一下这一组一起换；是／不是也点一下就换', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const qid = await openSeedQuery(page)
   assert(qid !== '', '前置：种子里应有一个查询块')
 
   await ensureTree(page)
-  const st = await page.evaluate(() => {
-    const root = document.querySelector('.queryview-tree .qt-group[data-qt-depth="0"]')
-    const head = root?.querySelector('.qt-group-head')
-    return {
-      modes: [...(root?.querySelectorAll('.qt-mode option') ?? [])].map((e) => e.textContent ?? ''),
-      not: Boolean(root?.querySelector('.qt-group-head [data-qt="not"]')),
-      head: head?.textContent ?? '',
-    }
-  })
-  assert(st.modes.join() === '满足全部,满足任一', `组头说人话：${JSON.stringify(st.modes)}`)
-  assert(st.not, '每层要有「不满足」开关')
+  await qtType(page, '甲')
+  const joins = () => page.locator('.queryview-tree button[data-qt="join"]').allTextContents()
+  const before = await joins()
+  assert(before.length > 0 && before.every((x) => x === '且'), `缺省都要满足：${JSON.stringify(before)}`)
+  await page.locator('.queryview-tree button[data-qt="join"]').first().click()
+  await page.waitForTimeout(300)
+  const after = await joins()
+  assert(after.length === before.length && after.every((x) => x === '或'), `同一组一起换：${JSON.stringify(after)}`)
+
+  const word = page.locator('.queryview-tree .qt-row[data-qt-row="text"] [data-qt="not"]')
+  assert((await word.getAttribute('aria-pressed')) === 'false', '缺省正着问')
+  await word.click()
+  await page.waitForTimeout(300)
+  assert((await word.getAttribute('aria-pressed')) === 'true', '点一下变成反着问')
+  assert((await page.locator('.queryview-tree input[type="checkbox"]').count()) === 0, '条件里没有勾选框')
 
   await ctx.close()
-  return `组头：${st.modes.join(' / ')} ＋ 不满足`
+  return `${before.join('')} → ${after.join('')}；是／不是一点就换`
 })
 
-await check('B5 最外层不缩进，套在里面的组每级缩进正好等于 --ui-indent（量真实 rect）', async () => {
+await check('B5 条件左缘对齐成一列；合成的组整体往里收，组内仍对齐（量真实 rect）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const qid = await openSeedQuery(page)
   assert(qid !== '', '前置：种子里应有一个查询块')
 
   await ensureTree(page)
-  const root = '.queryview-tree .qt-group[data-qt-depth="0"]'
-  await qtAdd(page, root, 'group:all')
-  await qtAdd(page, '.queryview-tree .qt-group[data-qt-depth="1"]', 'group:any')
-  await page.waitForTimeout(200)
-  const st = await page.evaluate(() => {
-    const at = (d) =>
-      document.querySelector(`.queryview-tree .qt-group[data-qt-depth="${d}"]`)?.getBoundingClientRect().left ?? NaN
-    const indent = Number.parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue('--ui-indent').trim() || '0',
+  await qtType(page, '甲')
+  await qtType(page, '乙')
+  const lefts = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.queryview-tree .qt-row')].map((e) => Math.round(e.getBoundingClientRect().left)),
     )
-    return { d0: at(0), d1: at(1), d2: at(2), indent }
-  })
-  assert(Number.isFinite(st.d0) && Number.isFinite(st.d1) && Number.isFinite(st.d2), `要能量到三级组：${JSON.stringify(st)}`)
-  assert(Math.abs(st.d1 - st.d0) < 0.5, `最外层的子项不缩进：${JSON.stringify(st)}`)
-  assert(Math.abs(st.d2 - st.d1 - st.indent) < 0.5, `二级缩进应＝${st.indent}px：${JSON.stringify(st)}`)
+  const flat = await lefts()
+  assert(new Set(flat).size === 1, `同级左缘是一列：${JSON.stringify(flat)}`)
+  await qtJoin(page, flat.length - 1, flat.length - 2)
+  const nested = await lefts()
+  const inner = nested.slice(-2)
+  assert(inner[0] === inner[1] && inner[0] > nested[0], `组内对齐且比外面靠里：${JSON.stringify(nested)}`)
 
   await ctx.close()
-  return `每级 ${st.indent}px：${st.d0} → ${st.d1} → ${st.d2}`
+  return `同级 ${flat[0]}；组内 ${inner[0]}`
 })
 
 await check('B6 拆不动的形状显示只读 JSON ＋ 一句提示（不静默吞掉编辑）', async () => {
@@ -26859,7 +26854,7 @@ await check('B6 拆不动的形状显示只读 JSON ＋ 一句提示（不静默
   return '方向套方向：只读 JSON ＋ 提示；0 行、0 可编辑控件、无应用'
 })
 
-await check('B7 方向是节点上的一格：叶子与组都能挂，up 不含自己 / near 含自己', async () => {
+await check('B7 问自己还是问上下级：点关系词换，up 不含自己 / near 含自己', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   /**
@@ -26897,32 +26892,23 @@ await check('B7 方向是节点上的一格：叶子与组都能挂，up 不含�
         hits: [...document.querySelectorAll('.queryview .queryview-editor .blk[data-block-id]')].map(
           (e) => e.dataset.blockId ?? '',
         ),
-        rowDir: row?.querySelector('[data-qt="dir"]')?.value ?? 'none',
-        groupDir: document.querySelector('.queryview-tree .qt-group-head [data-qt="dir"]')?.value ?? 'none',
-        dirOptions: [...(document.querySelector('.queryview-tree .qt-group-head [data-qt="dir"]')?.querySelectorAll('option') ?? [])].map(
-          (e) => e.textContent ?? '',
-        ),
+        rowDir: row?.querySelector('[data-qt="dir"]')?.textContent ?? '',
       }
     })
 
   const up = await shot()
-  assert(up.rowDir === 'up', `「引用某块」行挂「在…之下」要拆成方向那一格＝up：${JSON.stringify(up)}`)
-  assert(up.groupDir === '', `组头也有同一格（缺省「—」＝没有关系）：${JSON.stringify(up)}`)
-  assert(
-    up.dirOptions.join('/').includes('—') &&
-      up.dirOptions.join('/').includes('在…之下') &&
-      up.dirOptions.join('/').includes('其下有…') &&
-      up.dirOptions.join('/').includes('链上有…'),
-    `方向那一格＝缺省「—」＋三个关系短语：${JSON.stringify(up.dirOptions)}`,
-  )
+  assert(up.rowDir !== '', `「引用某块」行挂着关系词：${JSON.stringify(up)}`)
   assert(
     up.hits.sort().join(',') === 'c1,c2',
     `上级引用 X ⇒ 只出 p 的子块，不出 p 自己：${JSON.stringify(up.hits)}`,
   )
 
   // 换成「链条」⇒ 自己也在（near 含自己、up/down 不含）
-  await page.selectOption('.queryview-tree .qt-row[data-qt-row="ref"] [data-qt="dir"]', 'near')
-  await qtCommit(page)
+  await page.locator('.queryview-tree .qt-row[data-qt-row="ref"] [data-qt="dir"]').click()
+  await page.waitForTimeout(150)
+  const places = await page.locator('.layer .layer-item').evaluateAll((els) => els.map((e) => e.dataset.id ?? ''))
+  assert(['self', 'up', 'down', 'near'].every((d) => places.includes(d)), `自己与三种关系都能选：${JSON.stringify(places)}`)
+  await page.locator('.layer .layer-item[data-id="near"]').click()
   await page.waitForTimeout(500)
   const near = await shot()
   assert(
@@ -26936,7 +26922,7 @@ await check('B7 方向是节点上的一格：叶子与组都能挂，up 不含�
   assert(saved === '{"near":{"ref":"X"}}', `落库形状应是 {near:{ref:X}}：${saved}`)
 
   await ctx.close()
-  return '叶子方向：up ⇒ 子块、near ⇒ 连自己；组头同一格；落库 {near:{ref}}'
+  return '叶子方向：up ⇒ 子块、near ⇒ 连自己；落库 {near:{ref}}'
 })
 
 await check('B8 系统槽入口：字段下拉里有「日记日期」「别名」，选它写出的条件求值认', async () => {
@@ -26964,7 +26950,7 @@ await check('B8 系统槽入口：字段下拉里有「日记日期」「别名�
   await ensureTree(page)
 
   const propRow = '.queryview-tree .qt-row[data-qt-row="prop"]'
-  await page.locator('.queryview-tree .qt-group[data-qt-depth="0"] > .qt-children > .qt-actions > [data-qt="add"]').click()
+  await page.locator('.queryview-tree [data-qt="add"]').click()
   await page.waitForTimeout(150)
   const opts = await page.evaluate(() =>
     [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
@@ -26975,7 +26961,7 @@ await check('B8 系统槽入口：字段下拉里有「日记日期」「别名�
     `引擎属性不进下拉（毫秒填不进日期控件）：${JSON.stringify(opts)}`,
   )
   await page.keyboard.press('Escape')
-  await qtAdd(page, '.queryview-tree .qt-group[data-qt-depth="0"]', 'row:prop:日记日期')
+  await qtAdd(page, 'row:prop:日记日期')
   await page.locator(`${propRow} [data-qt="value"]`).fill('2026-10-20')
   await qtCommit(page)
   await page.waitForTimeout(450)
@@ -27021,7 +27007,7 @@ await check('B9 时间范围：字段 ＋ 问法 ＋ 日期，就在这一天＝
   await page.waitForTimeout(600)
   await ensureTree(page)
 
-  await qtAdd(page, '.queryview-tree .qt-group[data-qt-depth="0"]', 'row:stamp')
+  await qtAdd(page, 'row:stamp')
   const rowSel = '.queryview-tree .qt-row[data-qt-row="stamp"]'
   const initial = await page.evaluate(() => {
     const row = document.querySelector('.queryview-tree .qt-row[data-qt-row="stamp"]')
@@ -29352,9 +29338,9 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
 
   // ③b 年视图：有值格印计数、月合计与抬头年总计同口径、键盘网格单停靠＋方向键走格
   const selAllInCal = await page.evaluate(async () => {
-    document.querySelector('.queryview .qv-view-current')?.click()
+    document.querySelector('.queryview .queryview-arrange')?.click()
     await new Promise((r) => setTimeout(r, 250))
-    const has = Boolean(document.querySelector('.layer .layer-item[data-id="view/pick"]'))
+    const has = Boolean(document.querySelector('.arrange [data-arrange="act:pick"]'))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     return has
   })
@@ -29613,9 +29599,9 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   const cardsBefore = await page.evaluate(() => document.querySelectorAll('.vcard').length)
   assert(cardsBefore === gallery.cards, `前置：切回卡片仍有 ${gallery.cards} 张：${cardsBefore}`)
   const selAllInCards = await page.evaluate(async () => {
-    document.querySelector('.queryview .qv-view-current')?.click()
+    document.querySelector('.queryview .queryview-arrange')?.click()
     await new Promise((r) => setTimeout(r, 250))
-    const has = Boolean(document.querySelector('.layer .layer-item[data-id="view/pick"]'))
+    const has = Boolean(document.querySelector('.arrange [data-arrange="act:pick"]'))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     return has
   })
@@ -29628,9 +29614,9 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   }))
   assert(outlineAgain.rows > 0 && outlineAgain.cards === 0, `切回大纲：结果行回来、卡片让位：${JSON.stringify(outlineAgain)}`)
   const selAllInOutline = await page.evaluate(async () => {
-    document.querySelector('.queryview .qv-view-current')?.click()
+    document.querySelector('.queryview .queryview-arrange')?.click()
     await new Promise((r) => setTimeout(r, 250))
-    const has = Boolean(document.querySelector('.layer .layer-item[data-id="view/pick"]'))
+    const has = Boolean(document.querySelector('.arrange [data-arrange="act:pick"]'))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     return has
   })
@@ -29841,7 +29827,7 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   /**
    * 视图菜单里能建到页签（children 源）；查询源建不到（命中是平的）由同一张源×kind 表判。
    */
-  await page.locator('.queryview .qv-view-current').first().click()
+  await page.locator('.queryview .qv-view-current').first().click({ button: 'right' })
   await page.waitForTimeout(220)
   const menu = await layerRows(page)
   assert(
@@ -30092,7 +30078,7 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
   return `露面行菜单：看法归视图组、删除组用普通删除行一步删宿主；源不动`
 })
 
-await check('T197 全部收起／全部展开：一个按钮、文案随状态变；只作用于顶层行；非大纲视图下隐藏', async () => {
+await check('T197 全部折叠／全部展开：一个按钮、文案随状态变；只作用于顶层行；非大纲视图下隐藏', async () => {
   const { ctx, page } = await freshPage(browser, base)
   // ① 打开「欢迎使用相」页里那个查询块（条件＝本页之下未完成的待办）
   const qid = await page.evaluate(() => {
@@ -30116,18 +30102,30 @@ await check('T197 全部收起／全部展开：一个按钮、文案随状态�
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
   await page.waitForTimeout(320)
 
-  const shot = () =>
-    page.evaluate(() => {
+  // 「全部折叠／展开」住在「分组和排序」面板底下：看一眼再收起
+  const shot = async () => {
+    await page.locator('.queryview .queryview-arrange').first().click()
+    await page.waitForTimeout(150)
+    const got = await page.evaluate(() => {
       const root = document.querySelector('.queryview')
-      const btn = root?.querySelector('.queryview-foldall')
+      const btn = document.querySelector('.arrange [data-arrange="act:fold"]')
       return {
         rows: [...(root?.querySelectorAll('.queryview-editor .blk[data-block-id]') ?? [])].map(
           (e) => e.dataset.blockId ?? '',
         ),
-        btnVisible: Boolean(btn) && !btn?.hidden,
+        btnVisible: Boolean(btn),
         btnText: btn?.textContent ?? '',
       }
     })
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
+    return got
+  }
+  const foldAll = async () => {
+    await page.locator('.queryview .queryview-arrange').first().click()
+    await page.locator('.arrange [data-arrange="act:fold"]').click()
+    await page.keyboard.press('Escape')
+  }
 
   const before = await shot()
   assert(before.rows.length >= 1, `前置：查询应有命中：${JSON.stringify(before.rows)}`)
@@ -30152,31 +30150,31 @@ await check('T197 全部收起／全部展开：一个按钮、文案随状态�
   await page.waitForTimeout(300)
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
   await page.waitForTimeout(320)
-  await page.locator('.queryview-refresh').click()
+  await forceRefresh(page)
   await page.waitForTimeout(360)
 
-  // ② 顶层行有了子块 ⇒ 按钮出现，且此刻说「全部收起」（因为都还展开着）
+  // ② 顶层行有了子块 ⇒ 按钮出现，且此刻说「全部折叠」（因为都还展开着）
   const armed = await shot()
   assert(armed.btnVisible, `顶层行有子块 ⇒ 按钮应出现：${JSON.stringify(armed)}`)
-  assert(armed.btnText.includes('收起'), `都展开着 ⇒ 应说「全部收起」：${armed.btnText}`)
+  assert(armed.btnText.includes('折叠'), `都展开着 ⇒ 应说「全部折叠」：${armed.btnText}`)
   assert(armed.rows.length >= 2, `顶层行与它的子块都该画出来：${JSON.stringify(armed.rows)}`)
 
   // ③ 点一下 ⇒ 顶层行折起来（子块不再画），按钮改口说「全部展开」
-  await page.locator('.queryview-foldall').click()
+  await foldAll()
   await page.waitForTimeout(320)
   const folded = await shot()
   assert(folded.rows.length === 1, `收起后只剩顶层行那一排：${JSON.stringify(folded.rows)}`)
   assert(folded.btnText.includes('展开'), `都收着 ⇒ 应说「全部展开」：${folded.btnText}`)
 
   // ④ 再点一下 ⇒ 回到全部展开（同一个按钮，文案跟着变回来）
-  await page.locator('.queryview-foldall').click()
+  await foldAll()
   await page.waitForTimeout(320)
   const back = await shot()
   assert(
     JSON.stringify(back.rows) === JSON.stringify(armed.rows),
     `再点一次应还原：${JSON.stringify(back.rows)} vs ${JSON.stringify(armed.rows)}`,
   )
-  assert(back.btnText.includes('收起'), `展开着 ⇒ 又说回「全部收起」：${back.btnText}`)
+  assert(back.btnText.includes('折叠'), `展开着 ⇒ 又说回「全部折叠」：${back.btnText}`)
 
   // ⑤ 切到表格 ⇒ 那里没有行折叠，按钮必须隐藏（显示了就是点了没反应的按钮）
   await page.evaluate(
@@ -30416,8 +30414,9 @@ await check('T199 关联型引用默认折叠、传递型默认摊开：引用�
    *    再点一下全部展开。方向随现状翻面（此刻无折着的关联 ⇒ 这一下是「折叠」）。
    */
   const foldAll = async (scope) => {
-    await page.locator(`${scope} .mount-derived-view-btn`).first().click()
-    await page.locator('.layer .layer-item[data-id="view/fold-all"]').click()
+    await page.locator(`${scope} .mount-derived-arrange`).first().click()
+    await page.locator('.arrange [data-arrange="act:fold"]').click()
+    await page.keyboard.press('Escape')
   }
   await foldAll('#editor .mount')
   await page.waitForTimeout(300)
@@ -32318,95 +32317,51 @@ await check('T219 视图切片：基础条件 ∩ 切片；菜单按名列出并
   const plainCount = await count()
   assert(plainCount === 2, `无切片视图应仍是 2 条（基础条件照旧）：${plainCount}`)
 
-  // 回到带切片的那张，检查抬头 chip：切片与基础条件分开画
+  // 回到带切片的那张：两层条件分开画，各写各的
   await switchView(page, '.queryview', '只看甲')
-  await page.waitForTimeout(400)
-  const chips = await page.evaluate(() => {
-    const s = document.querySelector('.queryview .filter-bar .filter-word')
-    return {
-      slice: s ? s.textContent : '',
-      tag: s ? s.tagName : '',
-      base: document.querySelector('.queryview-filters [data-query-chip="summary"]')?.textContent ?? '',
-    }
-  })
-  assert(chips.slice.includes('含「甲」'), `筛选词应常驻在结果上方：${JSON.stringify(chips)}`)
-  assert(!chips.slice.includes('切片甲探针'), `筛选词只说叠加的那一层，不把基础条件抄进来：${chips.slice}`)
-  assert(chips.tag === 'BUTTON', `切片 chip 必须可点（基础条件那颗就是按钮）：${JSON.stringify(chips)}`)
+  await ensureTree(page)
+  const layers = await page.evaluate(() =>
+    [...document.querySelectorAll('.queryview .queryview-tree .qt')]
+      .filter((e) => !e.hidden)
+      .map((e) => ({ rows: e.querySelectorAll('.qt-row').length, text: e.textContent ?? '' })),
+  )
+  assert(layers.length === 2, `查询的条件与只在这张视图里的筛选各一块：${JSON.stringify(layers)}`)
+  assert(layers[0].text.includes('切片') && !layers[1].text.includes('切片'), `两层不互相抄：${JSON.stringify(layers)}`)
+  assert(layers[1].text.includes('只在这个视图') || layers[1].text.includes('视图'), `第二块要说清只管这张视图：${JSON.stringify(layers[1])}`)
 
-  // 菜单：按名列出 ＋ 当前视图的管理行
-  await page.locator('.queryview .qv-view-current').first().click()
-  await page.waitForTimeout(250)
-  let rows = await layerRows(page)
-  assert(rows.some((r) => r.label === '全部'), `菜单按名列出无切片视图：${JSON.stringify(rows.map((r) => r.label))}`)
-  const slicedRows = rows.filter((r) => r.label === '只看甲')
-  assert(slicedRows.length === 1, `菜单按名列出带切片视图：${JSON.stringify(rows.map((r) => r.label))}`)
-  assert(slicedRows[0].hint.includes('切片'), `带切片的视图行要标出「切片」：${JSON.stringify(slicedRows[0])}`)
-  assert(rows.some((r) => r.label === '重命名这一视图…'), `管理入口：改名：${JSON.stringify(rows.map((r) => r.label))}`)
-  assert(rows.some((r) => r.label === '编辑切片…'), `管理入口：编辑切片：${JSON.stringify(rows.map((r) => r.label))}`)
-  assert(rows.some((r) => r.label === '删除这一视图'), `管理入口：删除：${JSON.stringify(rows.map((r) => r.label))}`)
-
-  // 编辑切片：同一棵条件树，但没有 limit／sort 那一排（切片只是 QueryNode）
-  await page.locator('.layer-item', { hasText: '编辑切片…' }).first().click()
-  await page.waitForTimeout(400)
-  const tree = await page.evaluate(() => {
-    const value = document.querySelector('.popover .qt-row[data-qt-row="text"] [data-qt="value"]')
-    return {
-      open: Boolean(document.querySelector('.popover.qt')),
-      options: document.querySelectorAll('.popover .qt-opts, .popover .qt-opt-label').length,
-      value: value ? value.value : '',
-    }
-  })
-  assert(tree.open, `编辑切片应打开同一棵条件树：${JSON.stringify(tree)}`)
-  assert(tree.options === 0, `切片树不该有 limit/sort 那一排（存不进去）：${JSON.stringify(tree)}`)
-  assert(tree.value === '甲', `切片树应预填现值：${JSON.stringify(tree)}`)
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
-
-  // 点筛选词就去掉 ⇒ `filter` 键消失、结果回到 2 条
-  await page.locator('.queryview .filter-bar .filter-word').first().click()
+  // 删掉切片那一条 ⇒ `filter` 键消失、结果回到 2 条
+  await page.locator('.queryview .queryview-tree .qt').nth(1).locator('[data-qt="del"]').first().click()
   await page.waitForTimeout(500)
   const cleared = await page.evaluate((id) => {
     const b = window.__qua.__editor.store.find(id)
     const v = (b?.props?._views ?? []).find((x) => x.name === '只看甲')
-    return {
-      hasFilter: Boolean(v?.filter),
-      keys: Object.keys(v ?? {}),
-      count: document.querySelector('.queryview-count')?.textContent ?? '',
-      chip: document.querySelector('.queryview .filter-bar')?.hidden === false,
-    }
+    return { keys: Object.keys(v ?? {}), count: document.querySelector('.queryview-count')?.textContent ?? '' }
   }, qid)
-  assert(cleared.hasFilter === false && !cleared.keys.includes('filter'), `空树应用 ⇒ 切片键应删掉：${JSON.stringify(cleared)}`)
+  assert(!cleared.keys.includes('filter'), `删光 ⇒ 切片键应删掉：${JSON.stringify(cleared)}`)
   assert((cleared.count.match(/\d+/)?.[0] ?? '') === '2', `清掉切片后结果回到 2 条：${JSON.stringify(cleared)}`)
-  assert(cleared.chip === false, `没有切片就不再画切片 chip：${JSON.stringify(cleared)}`)
 
-  // 改名：同一份菜单里的输入框，落盘走命令面
-  await page.locator('.queryview .qv-view-current').first().click()
-  await page.waitForTimeout(250)
-  await page.locator('.layer-item', { hasText: '重命名这一视图…' }).first().click()
-  await page.waitForTimeout(300)
-  const prompt = await page.evaluate(() => {
-    const input = document.querySelector('[data-name-prompt]')
-    return { there: Boolean(input), value: input ? input.value : '' }
-  })
-  assert(prompt.there, `重命名应弹出输入框：${JSON.stringify(prompt)}`)
-  assert(prompt.value === '只看甲', `输入框预填当前名：${JSON.stringify(prompt)}`)
+  // 改名、删除：右键视图图标
+  const manage = async (label) => {
+    await page.locator('.queryview .qv-view-current').first().click({ button: 'right' })
+    await page.waitForTimeout(250)
+    await page.locator('.layer-item', { hasText: label }).first().click()
+    await page.waitForTimeout(300)
+  }
+  await manage('重命名这一视图…')
+  assert((await page.locator('[data-name-prompt]').inputValue()) === '只看甲', '重命名预填当前名')
   await page.locator('[data-name-prompt]').fill('甲视图')
   await page.locator('.popover button[type="submit"]').first().click()
   await page.waitForTimeout(450)
-  const renamed = await page.evaluate((id) => {
-    const b = window.__qua.__editor.store.find(id)
-    const names = (b?.props?._views ?? []).map((v) => v.name ?? '')
-    return { names, current: document.querySelector('.qv-view-current-label')?.textContent ?? '' }
-  }, qid)
-  assert(renamed.names.includes('甲视图'), `改名应写进模型：${JSON.stringify(renamed)}`)
-  assert(!renamed.names.includes('只看甲'), `旧名应消失：${JSON.stringify(renamed)}`)
-  assert(renamed.current === '甲视图', `抬头应立即显示新名：${JSON.stringify(renamed)}`)
+  const renamed = await page.evaluate((id) => ({
+    names: (window.__qua.__editor.store.find(id)?.props?._views ?? []).map((v) => v.name ?? ''),
+    current: document.querySelector('.qv-view-current')?.getAttribute('aria-label') ?? '',
+  }), qid)
+  assert(renamed.names.includes('甲视图') && !renamed.names.includes('只看甲'), `改名应写进模型：${JSON.stringify(renamed)}`)
+  assert(renamed.current.endsWith('甲视图'), `图标说明应立即换成新名：${JSON.stringify(renamed)}`)
 
   // 删除激活视图：回落到相邻那张（无切片），结果回到 2 条
-  await page.locator('.queryview .qv-view-current').first().click()
-  await page.waitForTimeout(250)
-  await page.locator('.layer-item', { hasText: '删除这一视图' }).first().click()
-  await page.waitForTimeout(450)
+  await manage('删除这一视图')
+  await page.waitForTimeout(200)
   const after = await page.evaluate((id) => {
     const b = window.__qua.__editor.store.find(id)
     return {
@@ -32419,7 +32374,7 @@ await check('T219 视图切片：基础条件 ∩ 切片；菜单按名列出并
   assert((after.count.match(/\d+/)?.[0] ?? '') === '2', `删掉激活视图后回落相邻视图＝2 条：${JSON.stringify(after)}`)
 
   await ctx.close()
-  return `基础∩切片：${plainCount}→${slicedCount}；菜单按名列出、上行标「切片」；chip 可点；空树应用删键回 2 条；改名/删除都落盘`
+  return `基础∩切片：${plainCount}→${slicedCount}；两层条件分开画；删光删键回 2 条；改名/删除都落盘`
 })
 
 await check('T221 挂载区的查询栏可以改名：双击 → 输入 → 落盘；空名字被挡住；块数不变', async () => {
@@ -34345,7 +34300,7 @@ await check('T237 候选引用：片段行高亮名字出现处、一键转成�
   return `提及 ${before.rows} 行（片段高亮＋按钮）→ 一键转换提及消失/引用出现（1 op）→ ⌘Z 换回来`
 })
 
-await check('T239 快速筛选（块窗口 body 的挂载区·引用栏）：候选带计数、点击加入/Shift 排除、加摘可逆；筛选写在这一栏条目上', async () => {
+await check('T239 筛选（块窗口 body 的挂载区·引用栏）：候选带计数、是／不是一点就换、删光复原；筛选写在这一栏条目上', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   // 两个不同页各有一条块引用**没有既有反链的最后一页** ⇒ 卡里两行、来源两页（每页各命中 1 行）
@@ -34389,57 +34344,41 @@ await check('T239 快速筛选（块窗口 body 的挂载区·引用栏）：候
       return e ?? null
     }, setup.P)
 
-  // 打开弹层：候选＝结果集里出现过的页，各带计数 1
+  // 点筛选：条件区展开，目录直接打开，来源页都在里面
+  const tree = page.locator(`${card} .queryview-tree`).first()
+  const addPage = async (name) => {
+    if ((await page.locator('.layer .layer-item').count()) === 0) await tree.locator('[data-qt="add"]').click()
+    await page.waitForTimeout(150)
+    await page.locator('.layer .layer-item[data-id^="page:"]', { hasText: name }).first().click()
+    await page.waitForTimeout(300)
+  }
   await page.locator(`${card} .mount-derived-lens`).click()
-  await page.waitForTimeout(200)
-  // 右槽是 320px 窄列：镜头面板必须向主内容一侧开，不许盖住被调的那一列
-  const geo = await page.evaluate((sel) => {
-    const pop = document.querySelector('.popover.lenspop')?.getBoundingClientRect()
-    const dock = document.querySelector(sel)?.getBoundingClientRect()
-    return pop && dock ? { popRight: pop.right, dockLeft: dock.left } : null
-  }, card)
-  assert(
-    geo !== null && geo.popRight <= geo.dockLeft + 1,
-    `右槽的镜头面板要外开、不盖住这一栏：${JSON.stringify(geo)}`,
-  )
-  const candidateChips = page.locator('.popover .quick-filter-pages .quick-filter-chip')
-  assert((await candidateChips.count()) === 2, `候选应只有两个来源页：${await candidateChips.count()}`)
-  const chipN = async (loc) => Number((await loc.locator('.quick-filter-chip-n').textContent()) ?? '0')
-  const qChip = candidateChips.filter({ hasText: setup.q })
-  const rChip = candidateChips.filter({ hasText: setup.r })
-  assert((await chipN(qChip)) === 1 && (await chipN(rChip)) === 1, `两颗候选各带计数 1`)
-
-  // 点击 → 加入「包含」：只留那一页的一行；候选不缩（计数是结果集的事实，不随手势变）
-  await qChip.click()
   await page.waitForTimeout(250)
-  assert((await rowCount()) === 1, `加入包含后只剩那一页的一行`)
-  assert((await candidateChips.count()) === 2, `候选与计数不随筛选缩`)
-  const colOf = (col) => page.locator(`${card} .filter-word[data-side="${col}"]`)
-  assert((await colOf('include').count()) === 1, `包含列有一颗已选 chip`)
+  const offered = await page.locator('.layer .layer-item[data-id^="page:"]').allTextContents()
+  assert(offered.length === 2, `候选应只有两个来源页：${JSON.stringify(offered)}`)
+  assert(offered.every((x) => /1 条$/.test(x.trim())), `两页各带计数 1：${JSON.stringify(offered)}`)
+
+  await addPage(setup.q)
+  assert((await rowCount()) === 1, '加入一页后只剩那一页的一行')
   const e1 = await lensEntry()
   assert(e1?.filter, `筛选要写到这一栏条目的 filter 上：${JSON.stringify(e1)}`)
 
-  // Shift+点另一颗 → 加入「排除」：并集里没有它，行数不变；chip 落排除列
-  await rChip.click({ modifiers: ['Shift'] })
-  await page.waitForTimeout(250)
-  assert((await rowCount()) === 1, `排除另一页不改变现有行（它已被包含列藏掉）`)
-  assert((await colOf('remove').count()) === 1, `排除列有一颗已选 chip`)
+  // 是 → 不是：换成另一页的一行；再删掉这条 ⇒ 全部回来
+  const row = tree.locator('.qt-row').first()
+  await row.locator('[data-qt="not"]').click()
+  await page.waitForTimeout(300)
+  assert((await rowCount()) === 1, '反着问后剩另一页的一行')
+  assert(JSON.stringify((await lensEntry())?.filter ?? {}).includes('"not"'), '反着问要写成 not')
+  await row.locator('[data-qt="del"]').click()
+  await page.waitForTimeout(300)
+  assert((await rowCount()) === 2 && !(await lensEntry())?.filter, '删光条件＝无筛选：行集回到原样')
 
-  // 摘掉包含（点已选 chip）→ 另一页回来了；再摘排除 → 全部回来（可逆）
-  await page.keyboard.press('Escape')
-  await colOf('include').click()
-  await page.waitForTimeout(250)
-  assert((await rowCount()) === 1, `摘掉包含后剩另一页的一行`)
-  await colOf('remove').click()
-  await page.waitForTimeout(250)
-  assert((await rowCount()) === 2, `两列摘空＝无筛选：行集回到原样`)
-
-  await page.locator(`${card} .mount-derived-lens`).click()
-  await page.waitForTimeout(200)
-  // 排除到全空：不画空态句（条数 0 在簇里报空；筛选在不在看镜头钮状态）
-  await candidateChips.filter({ hasText: setup.q }).click({ modifiers: ['Shift'] })
-  await candidateChips.filter({ hasText: setup.r }).click({ modifiers: ['Shift'] })
-  await page.waitForTimeout(250)
+  // 两页都排除：没有行，也不画空态句
+  for (const name of [setup.q, setup.r]) {
+    await addPage(name)
+    await tree.locator('.qt-row').last().locator('[data-qt="not"]').click()
+    await page.waitForTimeout(300)
+  }
   const emptied = await page.evaluate((sel) => ({
     rows: document.querySelectorAll(`${sel} .blk[data-depth="0"]`).length,
     note: document.querySelector(`${sel} .mount-empty`)?.textContent ?? '',
@@ -34455,10 +34394,10 @@ await check('T239 快速筛选（块窗口 body 的挂载区·引用栏）：候
   )
 
   await ctx.close()
-  return `窗口 body：候选两页各带计数 1；包含→1 行、Shift 排除→落排除列、逐颗摘除两行全回；筛空不画空态句（条数 0）；筛选写在这一栏条目上`
+  return `窗口 body：候选两页各带计数 1；是／不是各剩 1 行、删光两行全回；都排除时不画空态句；筛选写在这一栏条目上`
 })
 
-await check('T240 快速筛选（引用栏）：大纲筛行；切到表格是同一份 chips；摘空＝无筛选；筛选写在这栏条目上', async () => {
+await check('T240 筛选（引用栏）：大纲筛行；切到表格是同一份条件；删光＝无筛选；筛选写在这栏条目上', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const setup = await page.evaluate(() => {
@@ -34493,19 +34432,11 @@ await check('T240 快速筛选（引用栏）：大纲筛行；切到表格是�
       return e ?? null
     }, setup.P)
 
-  // 弹层 → 包含其中一页：大纲的行与抬头数字一起变
+  // 展开条件 → 挑其中一页：大纲的行与抬头数字一起变
   await page.locator('#editor .mount .mount-derived-lens').first().click()
-  await page.waitForTimeout(200)
-  const candidateChips = page.locator('.popover .quick-filter-pages .quick-filter-chip')
-  // 字打到一半去点候选：焦点留在弹层里，没打完的字还在
-  await page.locator('.popover .quick-filter-search').fill(setup.q.slice(0, 1))
-  await candidateChips.filter({ hasText: setup.q }).click()
   await page.waitForTimeout(250)
-  const kept = await page.evaluate(() => ({
-    word: document.querySelector('.popover .quick-filter-search')?.value ?? '',
-    inside: Boolean(document.activeElement?.closest('.popover')),
-  }))
-  assert(kept.word === setup.q.slice(0, 1) && kept.inside, `重画弹层不该丢字和焦点：${JSON.stringify(kept)}`)
+  await page.locator('.layer .layer-item[data-id^="page:"]', { hasText: setup.q }).first().click()
+  await page.waitForTimeout(350)
   assert((await countText()).includes('1'), `筛后抬头＝1：${await countText()}`)
   assert((await mountRows(page)) === 1, `大纲只剩那一页的一行`)
   const e1 = await lensEntry()
@@ -34513,24 +34444,20 @@ await check('T240 快速筛选（引用栏）：大纲筛行；切到表格是�
     JSON.stringify(e1?.filter ?? {}).includes(setup.Q),
     `筛选要写到这一栏条目的 filter 上：${JSON.stringify(e1)}`,
   )
-  const includeLabel = await page.evaluate(
-    () =>
-      document.querySelector('#editor .mount .filter-word[data-side="include"]')
-        ?.textContent ?? '',
-  )
-  assert(includeLabel === setup.q, `已选页 chip 要显示页名，不显示 id：${includeLabel}`)
+  const row = page.locator('#editor .mount .queryview-tree .qt-row').first()
+  assert(((await row.textContent()) ?? '').includes(setup.q), `条件要显示页名，不显示 id：${await row.textContent()}`)
 
-  // 切到表格：同一份 chips 也在生效（两处各算各的就会出现两批行）
+  // 切到表格：同一份条件也在生效（两处各算各的就会出现两批行）
   await pickDerivedView(page, 'table')
   await page.waitForTimeout(450)
   const tableRows = await page.evaluate(() => document.querySelectorAll('#editor .mount-view .tv-row').length)
   assert(tableRows === 1, `表格看法读到同一份筛选（1 行）：${tableRows}`)
 
-  // 回大纲：筛选词一直在结果上方，点它就摘
+  // 回大纲：条件还摊着，删掉就复原
   await pickDerivedView(page, 'outline')
   await page.waitForTimeout(250)
 
-  await page.locator('#editor .mount .filter-word[data-side="include"]').click()
+  await row.locator('[data-qt="del"]').click()
   await page.waitForTimeout(250)
   assert((await countText()).includes('2'), `摘空后抬头＝2：${await countText()}`)
   assert((await mountRows(page)) === 2, `摘空后两行都回来`)
@@ -34538,7 +34465,7 @@ await check('T240 快速筛选（引用栏）：大纲筛行；切到表格是�
   assert(!e2?.filter, `摘空后条目上的 filter 应删掉：${JSON.stringify(e2)}`)
 
   await ctx.close()
-  return `引用栏：包含一页→抬头与大纲同减；表格看法同一份 chips（1 行）；摘空＝无筛选；筛选写在这一栏条目上`
+  return `引用栏：包含一页→抬头与大纲同减；表格看法同一份条件（1 行）；删光＝无筛选；筛选写在这一栏条目上`
 })
 
 await check('T241 搜索面右预览：就地编辑落盘、Enter 建子块并看得见、↑↓ 换选中不重建编辑器、⌘↵ 打开、离开后活动编辑器回到正文', async () => {
@@ -42205,7 +42132,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
       boxes: box?.querySelectorAll('.mount-editor input[type="checkbox"]').length ?? 0,
       // 批量条在这面不显示：它住在（被整条隐藏的）派生抬头里，`offsetParent` 判「没上屏」
       barGone: (() => {
-        const el = box?.querySelector('.queryview-selbar')
+        const el = box?.querySelector('.pickbar')
         return !el || el.offsetParent === null
       })(),
     }
@@ -42283,8 +42210,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
 
   // ⑤ 底部反链栏切到表格：hover 浮层仍按默认大纲呈现（预览不跟随工作面的看法/镜头）
   await page.locator('#editor .sec-mount .mount-derived-view-btn').click()
-  await page.waitForSelector('.layer .layer-item', { timeout: 3000 })
-  await page.locator('.layer .layer-item', { hasText: '表格' }).first().click()
+  await page.locator('.viewgrid [data-view-pick="table"]').click()
   await page.waitForTimeout(400)
   const barTable = await page.evaluate(() => {
     const mount = document.querySelector('#editor .sec-mount .mount')
@@ -45723,7 +45649,7 @@ await check('T326 `@` 新建页行的第二落点：⌥↵ 建普通块（宿主
 
 /* ------------------------------------------------- 条件树：含子标签 */
 
-await check('T330 条件树的「含子标签」：desc 读回、取消压回字符串；chip 读得出这一档', async () => {
+await check('T330 条件树的「及下级」：desc 读回、点掉压回字符串', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -45754,53 +45680,18 @@ await check('T330 条件树的「含子标签」：desc 读回、取消压回字
   await page.waitForTimeout(400)
   await ensureTree(page)
 
-  // ① 树上读得出这一档：开关在、且是勾上的（模型 → UI 的方向）
-  const row = await page.evaluate(() => {
-    const el = document.querySelector('.queryview-tree .qt-row[data-qt-row="tag"]')
-    const box = el?.querySelector('[data-qt="desc"]')
-    return { text: el?.textContent ?? '', hasBox: Boolean(box), checked: box?.checked ?? null }
-  })
-  assert(row.hasBox, `标签行应有「含子标签」开关：${JSON.stringify(row)}`)
-  assert(row.checked === true, `库里存的 desc:true 应让开关是勾上的：${JSON.stringify(row)}`)
+  const desc = page.locator('.queryview-tree .qt-row[data-qt-row="tag"] [data-qt="desc"]')
+  assert((await desc.getAttribute('aria-pressed')) === 'true', '库里存的 desc:true 应读成「及下级」亮着')
 
-  // ② 收起态 chip 必须说出这一档（否则两枚「#人物」同形不同义）
-  await page.locator('.queryview-tree [data-qt="close"]').click()
-  await page.waitForTimeout(250)
-  const chipOn = await page.evaluate(
-    () => document.querySelector('.queryview-filters [data-query-chip="summary"]')?.textContent ?? '',
-  )
-  assert(chipOn.includes('含子标签'), `收起态 chip 要写出「含子标签」：${JSON.stringify(chipOn)}`)
-  // 收起态的 `#人物` 不是句中字符：它是一枚行内标签 token（与正文同一份语法）
-  const summaryToken = await page.evaluate(() => {
-    const t = document.querySelector('.queryview-filters [data-query-chip="summary"] .atom-tag')
-    return t ? { text: t.textContent ?? '', weight: getComputedStyle(t).fontWeight } : null
-  })
-  assert(
-    summaryToken !== null && summaryToken.text === '#人物' && Number(summaryToken.weight) >= 600,
-    `收起态摘要里的标签要画成行内标签 token：${JSON.stringify(summaryToken)}`,
-  )
-
-  // ③ 取消勾选 ⇒ 应用后压回字符串形态（只算直读）；chip 不再带那一句（UI → 模型的方向）
-  await page.locator('.queryview-filters [data-query-chip="summary"]').click()
-  await page.waitForTimeout(250)
-  await page.locator('.queryview-tree .qt-row[data-qt-row="tag"] [data-qt="desc"]').uncheck()
-  await page.waitForTimeout(150)
-  await qtCommit(page)
+  // 点掉 ⇒ 压回字符串形态（只算直读）
+  await desc.click()
   await page.waitForTimeout(400)
-  const after = await page.evaluate((q) => {
-    const where = window.__qua.__editor.store.find(q)?.props?._query?.where
-    return { tag: where?.tag ?? null }
-  }, qid)
-  assert(after.tag === tagIds['人物'], `取消后条件应压回字符串形态（只算直读）：${JSON.stringify(after)}`)
-  await page.locator('.queryview-tree [data-qt="close"]').click()
-  await page.waitForTimeout(250)
-  const chipOff = await page.evaluate(
-    () => document.querySelector('.queryview-filters [data-query-chip="summary"]')?.textContent ?? '',
-  )
-  assert(!chipOff.includes('含子标签'), `取消后 chip 不该再说含子标签：${JSON.stringify(chipOff)}`)
+  const after = await page.evaluate((q) => window.__qua.__editor.store.find(q)?.props?._query?.where?.tag ?? null, qid)
+  assert(after === tagIds['人物'], `点掉后条件应压回字符串形态：${JSON.stringify(after)}`)
+  assert((await desc.getAttribute('aria-pressed')) !== 'true', '点掉后「及下级」不再亮着')
 
   await ctx.close()
-  return `开关读回 desc:true → chip「${chipOn}」；取消后条件回字符串形态`
+  return '读回 desc:true；点掉后条件回字符串形态'
 })
 
 await check('T499 筛选行内标签：正文 #名 进候选只命中提及行；条件树引用行 kind 读回行内标签', async () => {
@@ -51085,9 +50976,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
       }),
     { ownerId: anchor.pageId, viewId: added, propId: pid },
   )
-  await page.waitForSelector('.queryview .filter-word', { timeout: 4000 })
-  const word = await page.locator('.queryview .filter-word').first().textContent()
-  assert(word === '有 画廊属性探针', `属性筛选要读得出问的是「有没有」：${word}`)
+  await page.waitForSelector('.queryview .queryview-filter[data-active="1"]', { timeout: 4000 })
   const propCheck = page.locator('.queryview-optionspanel .qsp-row', { hasText: '画廊属性探针' }).locator('[data-pick-remove]')
   await propCheck.click()
   await page.waitForTimeout(500)
@@ -51377,16 +51266,13 @@ await check('T389 大纲表格正确性：假排序入口收起、排序就地�
   await page.waitForTimeout(450)
 
   // ① 选项面板不再画「按属性键排序」：列是位置，正确入口在视图…菜单
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel', { timeout: 4000 })
-  const opt = await page.evaluate(() => {
-    const sections = [...(document.querySelector('.queryview-optionspanel')?.querySelectorAll('.vopt-section') ?? [])].map(
-      (s) => (s.textContent ?? '').trim(),
-    )
-    return { sort: sections.some((s) => s.startsWith('排序')), sections }
+  const sortEntry = await page.evaluate(() => {
+    const btn = document.querySelector('.queryview .queryview-arrange')
+    if (btn?.hidden === false) btn.click()
+    return document.querySelectorAll('.arrange [data-arrange^="sort"]').length
   })
-  assert(!opt.sort, `大纲表格不该有按属性键排序的假入口：${JSON.stringify(opt)}`)
-  await openViewSettings(page)
+  assert(sortEntry === 0, `大纲表格不该有按属性键排序的假入口：${sortEntry}`)
+  await page.keyboard.press('Escape')
 
   // ② 三级子块增删 ⇒「＋N 项」与展开区当场跟着变
   const cellOf = (state, id) => state.rows.flatMap((r) => r.cells).find((c) => c.block === id)
@@ -52752,16 +52638,16 @@ await check('T420 未核定零引用：点查看使用者不弹空列表，直�
 })
 
 /** 排序、分组、显示哪些属性这些细调：右上角菜单 → 更多设置 */
-async function openViewSettings(page, scope = '.queryview', trigger = '.qv-view-current') {
+async function openViewSettings(page, scope = '.queryview', trigger = '.queryview-arrange') {
   await page.locator(`${scope} ${trigger}`).first().click()
-  await page.locator('.layer .layer-item[data-id="view/more"]').click()
+  await page.locator('.arrange [data-arrange="act:options"]').click()
   await page.waitForTimeout(150)
 }
 
-/** 进入批量选择：右上角菜单里那一行（查询块与反链面板同一张菜单） */
-async function enterPick(page, scope, trigger = '.qv-view-current') {
+/** 进入多选：「分组和排序」面板底下那颗（查询块与反链面板同一张面板） */
+async function enterPick(page, scope, trigger = '.queryview-arrange') {
   await page.locator(`${scope} ${trigger}`).first().click()
-  await page.locator('.layer .layer-item[data-id="view/pick"]').click()
+  await page.locator('.arrange [data-arrange="act:pick"]').click()
   await page.waitForTimeout(200)
 }
 
@@ -52804,17 +52690,17 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   const state = () =>
     page.evaluate((qsel) => {
       const q = document.querySelector(qsel)
-      const all = q?.querySelector('.queryview-selall')
+      const all = q?.querySelector('[data-pickbar="all"]')
       return {
-        bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
-        selecting: q?.querySelector('.queryview-head')?.dataset.selecting === '1',
+        bar: q?.querySelector('.pickbar-count')?.textContent ?? '',
+        selecting: q?.querySelector('.pickbar')?.hidden === false,
         rows: q?.querySelectorAll('.tv-row, .vcard').length ?? 0,
         on: q?.querySelectorAll('.tv-row[data-selected="1"], .vcard[data-selected="1"]').length ?? 0,
         picked: q?.querySelectorAll('.queryview-editor .blk[data-row-selected]').length ?? 0,
         cards: q?.querySelectorAll('.queryview-editor > .sec[data-picked]').length ?? 0,
         boxes: q?.querySelectorAll('input[type="checkbox"]').length ?? 0,
-        allDone: all?.disabled ?? null,
-        opsOff: q?.querySelector('.queryview-selops')?.disabled ?? null,
+        allDone: all?.textContent === '取消全选',
+        opsOff: q?.querySelector('[data-pickbar="more"]')?.disabled ?? null,
       }
     }, qsel)
 
@@ -52824,7 +52710,7 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   await enterPick(page, qsel)
   const begun = await state()
   assert(begun.selecting && begun.on === 0 && begun.opsOff === true, `刚进来：一条没选、操作不可点：${JSON.stringify(begun)}`)
-  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.locator(`${qsel} [data-pickbar="all"]`).click()
   await page.waitForTimeout(250)
   const all = await state()
   assert(all.on === all.rows && all.bar.includes(String(all.rows)) && all.allDone === true, `全选应覆盖整张表：${JSON.stringify(all)}`)
@@ -52832,7 +52718,7 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   await page.waitForTimeout(250)
   const partial = await state()
   assert(partial.on === all.rows - 1 && partial.allDone === false, `再点一行应取消它，且不进入编辑：${JSON.stringify(partial)}`)
-  await page.locator(`${qsel} .queryview-selops`).click()
+  await page.locator(`${qsel} [data-pickbar="more"]`).click()
   await page.waitForTimeout(250)
   const menu = await page.evaluate(() => [...document.querySelectorAll('.layer .layer-item')].map((e) => e.dataset.id ?? ''))
   assert(
@@ -52841,9 +52727,9 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   )
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
-  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.locator(`${qsel} [data-pickbar="exit"]`).click()
   await page.waitForTimeout(200)
-  assert(!(await state()).selecting, '「完成」应退出批量选择')
+  assert(!(await state()).selecting, '× 应退出多选')
 
   // ② 卡片：点卡是选它，不是打开它；进入批量选择不推内容
   await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }), qid)
@@ -52862,11 +52748,9 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   await page.waitForTimeout(200)
 
   // ③ 大纲：点展开的子块算选中它上面那条；光标不落进正文
-  await page.locator(`${qsel} .qv-view-current`).click()
-  await page.waitForTimeout(250)
-  await page.locator('.layer .layer-item[data-id="view//default"]').click()
+  await switchView(page, qsel, '大纲')
   await page.waitForTimeout(450)
-  if ((await state()).selecting) await page.locator(`${qsel} .queryview-selclear`).click()
+  if ((await state()).selecting) await page.locator(`${qsel} [data-pickbar="exit"]`).click()
   await enterPick(page, qsel)
   await page.locator(`${qsel} .queryview-editor .blk[data-block-id="${childId}"] .tx`).click()
   await page.waitForTimeout(250)
@@ -52874,7 +52758,7 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   const which = await page.evaluate((qsel) => document.querySelector(`${qsel} .blk[data-row-selected]`)?.dataset.blockId, qsel)
   const inText = await page.evaluate((qsel) => Boolean(document.activeElement?.closest(`${qsel} .queryview-editor`)), qsel)
   assert(outline.picked === 1 && outline.cards === 1 && which === parentId && !inText, `点子块应选中它所在的结果：${JSON.stringify({ outline, which, inText })}`)
-  await page.locator(`${qsel} .queryview-selclear`).focus()
+  await page.locator(`${qsel} [data-pickbar="exit"]`).focus()
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   assert(!(await state()).selecting, 'Esc 应退出批量选择')
@@ -52887,7 +52771,7 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   await page.waitForTimeout(200)
   const byKey = await state()
   assert(byKey.picked === 1 && byKey.bar.includes('1'), `空格应选中这一条：${JSON.stringify(byKey)}`)
-  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.locator(`${qsel} [data-pickbar="all"]`).click()
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   assert(!(await state()).selecting, '点完全选，Esc 仍应能退出')
@@ -52898,11 +52782,11 @@ await check('T421 批量选择：没有逐行复选框；进入后点哪条选�
   await foldRow.locator('.fold').click()
   await page.waitForTimeout(350)
   await enterPick(page, qsel)
-  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.locator(`${qsel} [data-pickbar="all"]`).click()
   await page.waitForTimeout(300)
   const folded = await state()
   assert(Number(folded.bar.match(/\d+/)?.[0] ?? 0) > folded.picked && folded.allDone === true, `全选应包含被折叠藏起的命中：${JSON.stringify(folded)}`)
-  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.locator(`${qsel} [data-pickbar="exit"]`).click()
   await page.waitForTimeout(200)
 
   // ⑤ 键盘：正文里 Esc 选块仍是进入批量选择的加速器
@@ -52967,11 +52851,11 @@ await check('T422 批量属性：级联菜单不销毁一级；设置/清除各�
     page.evaluate((id) => window.__qua.allBlocks().filter((b) => b.props?.[id] !== undefined).length, propId)
   const firstLevel = () => page.locator('.layer:not(.layer-sub):not(.layer-form)')
   const openOps = async () => {
-    if (!(await page.locator(`${qsel} .queryview-selclear`).isVisible())) await enterPick(page, qsel)
-    const all = page.locator(`${qsel} .queryview-selall`)
-    if (await all.isEnabled()) await all.click()
+    if (!(await page.locator(`${qsel} [data-pickbar="exit"]`).isVisible())) await enterPick(page, qsel)
+    const all = page.locator(`${qsel} [data-pickbar="all"]`)
+    if ((await all.textContent()) === '全选') await all.click()
     await page.waitForTimeout(250)
-    await page.locator(`${qsel} .queryview-selops`).click()
+    await page.locator(`${qsel} [data-pickbar="more"]`).click()
     await page.waitForTimeout(250)
   }
 
@@ -53124,35 +53008,21 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
   const rowY0 = await page.evaluate(
     () => document.querySelector('.mount-editor .blk[data-block-id]')?.getBoundingClientRect().y ?? 0,
   )
-  await enterPick(page, '.mount', '.mount-derived-view-btn')
-  await page.locator('.mount-derived-head .queryview-selall').click()
+  await enterPick(page, '.mount', '.mount-derived-arrange')
+  await page.locator('.mount .pickbar [data-pickbar="all"]').click()
   await page.waitForTimeout(300)
   const rowY1 = await page.evaluate(
     () => document.querySelector('.mount-editor .blk[data-block-id]')?.getBoundingClientRect().y ?? 0,
   )
   assert(Math.abs(rowY1 - rowY0) <= 1, `挂载栏的选择态不该推动行：${rowY0} → ${rowY1}`)
-  const headMode = await page.evaluate(() => {
-    const head = document.querySelector('.mount-derived-head')
-    const count = document.querySelector('.mount .mount-derived-count')
-    const bar = head?.querySelector('.queryview-selbar')
-    return {
-      selecting: head?.dataset.selecting === '1',
-      countHidden: !count?.offsetParent,
-      barVisible: bar ? getComputedStyle(bar).display !== 'none' : false,
-    }
-  })
-  assert(
-    headMode.selecting && headMode.countHidden && headMode.barVisible,
-    `挂载栏的选择态应是抬头换内容：${JSON.stringify(headMode)}`,
-  )
-  const barSel = '.mount-derived-head .queryview-selbar'
+  const barSel = '.mount .pickbar'
   const selected = await page.evaluate(
     (bar) => {
       const el = document.querySelector(bar)
       const cs = el ? getComputedStyle(el) : null
       return {
         visible: Boolean(cs && cs.display !== 'none' && cs.visibility !== 'hidden'),
-        bar: el?.querySelector('.queryview-selcount')?.textContent ?? '',
+        bar: el?.querySelector('.pickbar-count')?.textContent ?? '',
         checked: document.querySelectorAll('.mount-editor .blk[data-row-selected]').length,
       }
     },
@@ -53162,7 +53032,7 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
     selected.visible && selected.bar.includes(String(headSel.rows)) && selected.checked === headSel.rows,
     `成员抬头三态应覆盖全部可见成员：${JSON.stringify(selected)}`,
   )
-  await page.locator(`${barSel} .queryview-selops`).click()
+  await page.locator(`${barSel} [data-pickbar="more"]`).click()
   await page.waitForTimeout(300)
   const menuIds = await page.evaluate(() =>
     [...document.querySelectorAll('.layer:not(.layer-sub):not(.layer-form) .layer-item')].map((e) => e.dataset.id ?? ''),
@@ -55284,7 +55154,7 @@ await check('T513 改指向按 kind chip 收窄：只迁正文引用，属性引
   await page.waitForTimeout(400)
   await mountTab(page, 'refs')
   await page.waitForTimeout(250)
-  await page.locator('#editor .mount-derived-lens').first().click()
+  await openViewSettings(page, '#editor .mount', '.mount-derived-arrange')
   await page.waitForTimeout(200)
   await page.locator('.popover.lenspop .mount-derived-kind[data-kind="inline"]').click()
   await page.waitForTimeout(250)
@@ -55298,8 +55168,8 @@ await check('T513 改指向按 kind chip 收窄：只迁正文引用，属性引
   assert(pre.hasInline && !pre.hasProp, `前置：正文 chip 下应只见正文源：${JSON.stringify(pre)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
-  await page.locator('#editor .mount .mount-derived-view-btn').first().click()
-  const retarget = page.locator('.layer .layer-item[data-id="view/retarget"]')
+  await page.locator('#editor .mount .mount-derived-arrange').first().click()
+  const retarget = page.locator('.arrange [data-arrange="act:retarget"]')
   assert((await retarget.textContent()).includes('筛选内'), '筛选挂着时「改指向」要自报范围')
   await retarget.click()
   await page.waitForTimeout(350)
@@ -59934,29 +59804,22 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
   const qsel = `.queryview[data-view-owner="b:${fx.qid}"]`
   assert((await page.locator(qsel).count()) === 1, '前置：查询块应有一台 ViewHost')
 
-  // ① 视图切换：当前项持续高亮、带视图图标，且当前态不靠 keyHint 文案兼职
+  // ① 视图切换：当前那格按下、带图标；另起名字的那张也找得到
   await page.locator(`${qsel} .qv-view-current`).first().click()
   await page.waitForTimeout(220)
-  const menu = await page.evaluate((name) => {
-    const items = [...document.querySelectorAll('.layer-item')]
-    const cur = items.find((e) => e.querySelector('.layer-label')?.textContent === name)
-    return {
-      current: cur?.dataset.selected ?? '',
-      aria: cur?.getAttribute('aria-current') ?? '',
-      defSelected: items.find((e) => e.dataset.id === 'view//default')?.dataset.selected ?? '',
-      icon: Boolean(cur?.querySelector('.layer-ico svg')),
-    }
-  }, '卡片视图超长名字用于窄栏省略验证')
-  assert(
-    menu.current === '1' && menu.aria === 'true' && menu.defSelected === '' && menu.icon,
-    `当前视图行应有持续选中态与图标：${JSON.stringify(menu)}`,
-  )
-  await page.locator(`.layer .layer-item[data-id="view//${fx.tableId}"]`).click()
+  const menu = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.viewgrid-cell')]
+    const cur = cells.filter((e) => e.getAttribute('aria-pressed') === 'true')
+    return { cells: cells.map((e) => e.dataset.viewPick), cur: cur.map((e) => e.dataset.viewPick), icon: Boolean(cur[0]?.querySelector('svg')) }
+  })
+  assert(menu.cells.join() === 'outline,cards,table,calendar', `固定四格：${JSON.stringify(menu)}`)
+  assert(menu.cur.join() === 'cards' && menu.icon, `当前视图那格应按下且有图标：${JSON.stringify(menu)}`)
+  await page.locator('.viewgrid [data-view-pick="table"]').click()
   await page.waitForTimeout(450)
 
   // ② 选中反馈：行 data-selected ＋ 强调底；抬头选择态换内容，但不藏视图切换（切看法仍可达）
   await enterPick(page, qsel)
-  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.locator(`${qsel} [data-pickbar="all"]`).click()
   await page.waitForTimeout(250)
   const selected = await page.evaluate((sel) => {
     const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
@@ -59966,7 +59829,7 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
       rows: rows.length,
       checked: checked.length,
       bg: checked[0] ? getComputedStyle(checked[0]).backgroundColor : '',
-      headSelecting: q?.querySelector('.queryview-head')?.dataset.selecting ?? '',
+      headSelecting: q?.querySelector('.pickbar')?.hidden === false ? '1' : '',
       headBg: q?.querySelector('.queryview-head') ? getComputedStyle(q.querySelector('.queryview-head')).backgroundColor : '',
       viewBtnVisible: q?.querySelector('.qv-view-current') ? getComputedStyle(q.querySelector('.qv-view-current')).display !== 'none' : false,
     }
@@ -59980,7 +59843,7 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
       selected.viewBtnVisible,
     `选中行与抬头要有可见反馈且仍能切视图：${JSON.stringify(selected)}`,
   )
-  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.locator(`${qsel} [data-pickbar="exit"]`).click()
   await page.waitForTimeout(220)
 
   // ③ 筛选、排序与命名视图配置在来回切换后原样保留
@@ -60055,23 +59918,24 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
       )
       const view = card?.querySelector(`.queryview[data-view-owner="${owner}"]`)
       const head = view?.querySelector('.queryview-head')
-      const label = view?.querySelector('.qv-view-current-label')
+      const tools = [...(head?.querySelectorAll('.qv-tool') ?? [])].map((e) => e.getBoundingClientRect())
+      const box = head?.getBoundingClientRect()
       return {
         viewSw: view?.scrollWidth ?? -1,
         viewCw: view?.clientWidth ?? -1,
         headSw: head?.scrollWidth ?? -1,
         headCw: head?.clientWidth ?? -1,
-        labelOverflow: label ? label.scrollWidth > label.clientWidth : false,
-        labelEllipsis: label ? getComputedStyle(label).textOverflow : '',
+        tools: tools.length,
+        toolsInside: Boolean(box) && tools.every((x) => x.width > 0 && x.right <= box.right + 1),
       }
     }, `b:${fx.qid}`)
   const cardsNarrow = await narrow()
   assert(
     cardsNarrow.viewSw <= cardsNarrow.viewCw + 1 &&
       cardsNarrow.headSw <= cardsNarrow.headCw + 1 &&
-      cardsNarrow.labelOverflow &&
-      cardsNarrow.labelEllipsis === 'ellipsis',
-    `窄槽卡片视图不应横向溢出，长视图名应省略：${JSON.stringify(cardsNarrow)}`,
+      cardsNarrow.tools === 3 &&
+      cardsNarrow.toolsInside,
+    `窄槽卡片视图不应横向溢出，三颗图标都看得见：${JSON.stringify(cardsNarrow)}`,
   )
   await page.evaluate(({ id, viewId }) =>
     window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId }),
@@ -60085,7 +59949,7 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
   )
 
   await ctx.close()
-  return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，长名省略'
+  return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，三颗图标都在'
 })
 
 await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduced-motion 瞬切、不挤布局', async () => {

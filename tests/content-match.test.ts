@@ -82,3 +82,15 @@ test('拼音缓存装得下两万条以上的库：再搜一次不会全部重�
   const first = run()
   assert.ok(run() < first / 2, '第二遍该走缓存')
 })
+
+test('空引号不吞后面的词组；词里自带引号，存下去再读回来不散', () => {
+  assert.deepEqual(matchWords('"" "hello world"'), ['hello world'])
+  assert.deepEqual(matchWords('“” “本周 计划”'), ['本周 计划'])
+  for (const words of [['say "hi"'], ['他说“好 的”'], ['a', 'b c']]) assert.deepEqual(matchWords(joinMatchWords(words)), words)
+})
+
+test('汇总属性的条件里问「内容含…」也读得到标签名', () => {
+  const sum = mk('p-sum', '', { _aliases: ['会议数'], _kind: 'number', _rollup: { domain: { kind: 'children' }, measure: { kind: 'count', where: { text: { match: '会议' } } } } })
+  const forest = [...blocks, sum, { ...mk('host', '父'), children: [mk('k', '周四', { _tags: ['t-meeting'] })] } as Block]
+  assert.deepEqual(runQuery({ where: { prop: { id: 'p-sum', gte: 1 } } }, { blocks: forest }).map((h) => h.blockId), ['host'])
+})

@@ -103,7 +103,7 @@ import {
   type ViewRecord,
   type ViewSurface,
 } from '../../core/index.ts'
-import type { FoldState } from '../../core/index.ts'
+import { firstLineDefaultFolded, type FoldState } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { onOverlayRootOpen, topOverlayRoot } from '../../view/overlay-roots.ts'
@@ -121,7 +121,7 @@ import { QueryTree, suggestRows, type ConditionDeps } from '../query/query-tree.
 import { iconTool, paintIconTool } from './icon-tool.ts'
 import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
-import { groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
+import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
 import { renderViewGrid, VIEW_CELLS } from '../views/view-grid.ts'
 import { repaintPanel } from './quick-filter.ts'
 import { placeNear } from '../../view/place.ts'
@@ -539,6 +539,8 @@ export class MountArea {
   private refKind: 'all' | RefKind = 'all'
   /** 派生栏镜头面板现在挂在哪个浮层宿主里（`null` ＝ 没开） */
   private lensHost: HTMLElement | null = null
+  /** 「分组和排序」「换视图」此刻开着的那张，和它说的是哪一栏 */
+  private pop: { box: HTMLElement; key: string; repaint?: () => void } | null = null
   /**
    * **提及栏的高亮**：块 id → plain 区间（`derived.mentionSpots` 原样搬来）。
    * 派生值，不落盘；切栏时清空。
@@ -650,6 +652,7 @@ export class MountArea {
       selection: this.selection,
       body: this.editorEl,
       order: () => this.derivedRecordOrder,
+      visible: () => this.groupOrder ?? this.derivedRecordOrder,
       run: (action, ids, el) => this.deps.openSelectionMenu?.(ids, el.getBoundingClientRect(), el, action),
     })
     this.offRowPick = bindRowPick(this.editorEl, {
@@ -657,7 +660,7 @@ export class MountArea {
       canBegin: () => this.canPickOutline(),
       targets: () => this.derivedRecordIds,
       pick: (id, extend) => {
-        this.selection.pick(id, extend, this.derivedRecordOrder)
+        this.selection.pick(id, extend, this.groupOrder ?? this.derivedRecordOrder)
         this.block.ed?.bsel.clearBlockSelection()
       },
     })
@@ -912,6 +915,7 @@ export class MountArea {
     window.removeEventListener('scroll', this.onHitScroll, true)
     window.removeEventListener('scroll', this.onDerivedScroll, true)
     this.offOverlayTip()
+    this.closePop()
     this.offRowPick()
     this.hits.dispose()
     this.hideTip()
@@ -1039,6 +1043,7 @@ export class MountArea {
     this.dirty = false
     if (this.lensHost?.isConnected) this.deps.closePopover?.()
     this.lensHost = null
+    this.closePop()
     this.hideTip()
   }
 
@@ -1129,7 +1134,9 @@ export class MountArea {
       this.localHeadOf.clear()
       this.derivedViewKeys.clear()
       this.condOpen.clear()
-      this.condUi = null
+      this.dropConditions()
+      this.groupCollapsed.clear()
+      this.groupKeys = []
     }
     this.root.hidden = false
     this.entries = this.entriesFor(host)
@@ -1154,6 +1161,7 @@ export class MountArea {
 
     // 栏可能被摘掉：激活项不在了就回落到第一栏，而不是留一个空 body
     if (!this.entries.some((e) => e.id === this.active)) this.active = this.entries[0]?.id ?? ''
+    if (this.pop?.key !== this.popKey()) this.closePop()
     const activeAt = this.entries.findIndex((e) => e.id === this.active)
 
     // 无折叠档不允许停在收起态：实例在流里建折叠、进聚焦后档位翻转时，当场展开（不靠外部 setOpen 先到）
@@ -1181,6 +1189,7 @@ export class MountArea {
       return
     }
     this.load(host, this.entries[activeAt]!, focusHint)
+    this.repaintPanels()
   }
 
   /* ------------------------------------------------------------ tab 条 */
@@ -1837,6 +1846,8 @@ export class MountArea {
      * 首屏未到 ⇒ 只画待定（条数「—」、body 留白），不把「正在分页」画成真空态。
      * 第一页到后行按页出现；后续页只在滚动接近尾部时追加。
      */
+    this.groupKeys = []
+    this.groupOrder = null
     if (!snap.loadedOnce || this.derivedPending(host, entry.source)) {
       this.derivedRecordOrder = []
       this.derivedRecordIds.clear()
@@ -1892,6 +1903,8 @@ export class MountArea {
   /** 此刻装在编辑器里的栏（组头点击路由用；点击落在 chrome 上，事件里没有栏上下文） */
   private groupEntryId = ''
   private groupKeys: readonly string[] = []
+  /** 分了组的大纲：看得见的条，从上到下；没分组是 `null` */
+  private groupOrder: readonly string[] | null = null
 
   private prepareGroupedOutline(
     host: Block,
@@ -1914,6 +1927,7 @@ export class MountArea {
       valueLabel: (id, raw) => (kind === 'ref' && typeof raw === 'string' && id === by ? pick?.refLabel(raw) : undefined),
     })
     this.groupKeys = groups.map((g) => g.key)
+    this.groupOrder = groupedOrder(groups, records, this.groupCollapsed.get(entry.id))
     return groupedPlan(groups, this.groupCollapsed.get(entry.id) ?? new Set(), (g) =>
       expandContexts(g, this.expandedFor(entry.id), (id) => this.deps.kb.pathOf(id), focusHint),
     )
@@ -1995,7 +2009,10 @@ export class MountArea {
       }
     }
     const ed = this.block.ed
-    const ids = outermostHits(this.displayedDerivedRecords(host, entry.source).records).roots.filter(hasLiveChildren).map((b) => b.id)
+    // 引用栏里只有引用的那种行，内容全在下级：折了就只剩一个光链接，所以不动它
+    const ids = outermostHits(this.displayedDerivedRecords(host, entry.source).records)
+      .roots.filter((b) => hasLiveChildren(b) && (entry.source !== 'refs' || firstLineDefaultFolded(b)))
+      .map((b) => b.id)
     if (!ed || ids.length === 0) return null
     const folded: FoldState = ed.doc.folded ?? {}
     const open = ids.some((id) => folded[id] !== true)
@@ -2212,6 +2229,7 @@ export class MountArea {
     if (!open || !pick) return
     const key = `${host.id}:${entry.id}`
     if (this.condUi?.key !== key) {
+      this.dropConditions()
       const box = document.createElement('div')
       this.condEl.replaceChildren(box)
       this.condUi = {
@@ -2235,6 +2253,13 @@ export class MountArea {
       }
     }
     this.condUi.tree.render()
+  }
+
+  /** 换栏、换页：打了一半的字归原来那一栏；正在重画，等这一轮画完再写 */
+  private dropConditions(): void {
+    const tree = this.condUi?.tree
+    this.condUi = null
+    if (tree) queueMicrotask(() => tree.flush())
   }
 
   private toggleConditions(): void {
@@ -2307,12 +2332,28 @@ export class MountArea {
     return t(labels[kind])
   }
 
+  /** 面板开着时别处改了这一栏的配置：照现状重画 */
+  private repaintPanels(): void {
+    if (this.pop?.box.isConnected) this.pop.repaint?.()
+  }
+
+  private popKey(): string {
+    return this.open ? `${this.hostId}|${this.active}` : ''
+  }
+
+  /** 换了页、换了栏、收起了：开着的面板说的已经不是眼前这一栏 */
+  private closePop(): void {
+    if (this.pop?.box.isConnected) this.deps.closePopover?.()
+    this.pop = null
+  }
+
   /** 右上角「换视图」：四种看法各一格 */
   private openViews(btn: HTMLElement): void {
     const at = this.headOf
     if (!at) return
     this.deps.openPopover?.(
-      (box) =>
+      (box) => {
+        this.pop = { box, key: this.popKey() }
         renderViewGrid(
           box,
           VIEW_CELLS.filter((k) => DERIVED_VIEW_KINDS.includes(k)).map((k) => ({
@@ -2324,7 +2365,8 @@ export class MountArea {
           })),
           [],
           () => this.deps.closePopover?.(),
-        ),
+        )
+      },
       () => btn.getBoundingClientRect(),
       { el: btn },
       this.deps.surface === 'dock' ? 'left' : 'below',
@@ -2362,8 +2404,9 @@ export class MountArea {
     if (!open) return
     const close = (): void => this.deps.closePopover?.()
     this.deps.openPopover?.(
-      (box) =>
-        renderArrange(
+      (box) => {
+        const key = this.popKey()
+        const repaint = renderArrange(
           box,
           () => {
             const at = this.headOf ?? open
@@ -2399,7 +2442,9 @@ export class MountArea {
             }
           },
           close,
-        ),
+        )
+        this.pop = { box, key, repaint }
+      },
       () => btn.getBoundingClientRect(),
       { el: btn },
       this.deps.surface === 'dock' ? 'left' : 'below',

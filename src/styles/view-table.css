@@ -1767,6 +1767,12 @@ body[data-axis='wide'] .vm-viewall { display: none; }
   height: var(--ui-sep);
   background: var(--ui-border-subtle);
 }
+.vgroup-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
 .vgroup-name {
   min-width: 0;
 }

@@ -159,7 +159,7 @@ import { ContentHits, contentMatchesIn } from './content-hits.ts'
 import { iconTool, paintIconTool } from '../chrome/icon-tool.ts'
 import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
-import { groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
+import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
 import { renderViewGrid, VIEW_CELLS } from '../views/view-grid.ts'
 import { STRUCTURE_GROUP } from '../views/view-axes.ts'
 import { scrollParentOf } from '../scroll.ts'
@@ -682,6 +682,12 @@ export class ViewHost {
   private optionsUi: ViewOptionsPanel | null = null
   /** 面板现在挂在哪个浮层宿主里（`null` ＝ 没开；关层时由 `onClose` 清） */
   private optionsHost: HTMLElement | null = null
+  /** 「分组和排序」「换视图」此刻开着的那张 */
+  private popHost: HTMLElement | null = null
+  private popRepaint: (() => void) | null = null
+  private popWatch: IntersectionObserver | null = null
+  /** 分了组的大纲：看得见的条，从上到下；没分组是 `null` */
+  private groupOrder: readonly string[] | null = null
   private calendar: ViewCalendar | null = null
   private mindmap: ViewMindmap | null = null
   /** 分组包装（表格带 `groupBy` 时）：段头归它、段身仍是表格 */
@@ -855,8 +861,8 @@ export class ViewHost {
   /** 条件树（查询源；懒建，收起只隐藏不清空草稿） */
   /** 查询自己的条件 */
   private baseTree: QueryTree | null = null
-  /** 只在这张视图上再筛的那一层 */
-  private sliceTree: QueryTree | null = null
+  /** 只在这张视图里的那一层筛选；换视图就换一棵，草稿不带过去 */
+  private sliceTree: { tree: QueryTree; host: HTMLElement; viewId: string } | null = null
   private pickBar: PickBar | null = null
   private readonly hits: ContentHits
   private groupKeys: readonly string[] = []
@@ -948,10 +954,12 @@ export class ViewHost {
     if (this.selection) {
       const selection = this.selection
       const order = (): readonly string[] => this.selectionOrder()
+      const visible = (): readonly string[] => this.groupOrder ?? this.selectionOrder()
       this.pickBar = new PickBar({
         selection,
         body: els.body,
         order,
+        visible,
         run: (action, ids, el) => deps.openSelectionMenu?.(ids, el.getBoundingClientRect(), el, action),
       })
       els.root.append(this.pickBar.root)
@@ -960,7 +968,7 @@ export class ViewHost {
         canBegin: () => this.canPick(),
         targets: () => new Set(order()),
         pick: (id, extend) => {
-          selection.pick(id, extend, order())
+          selection.pick(id, extend, visible())
           // 点选不靠块选区投影：清掉残留的可见行高亮，别让两种视觉各说一套
           this.outline?.ed?.bsel.clearBlockSelection()
         },
@@ -1204,7 +1212,10 @@ export class ViewHost {
   /** 全选/三态的作用域：查询结果命中集合（三个 tab 同一份；大纲展开的子块不是命中） */
   private selectionOrder(): readonly string[] {
     const view = this.defaultView()
-    if (view?.kind === 'table' && this.table) return this.table.selectionOrder()
+    if (view?.kind === 'table') {
+      if (this.table) return this.table.selectionOrder()
+      if (this.grouped) return this.grouped.selectionOrder()
+    }
     return this.records().map((r) => r.block.id)
   }
 
@@ -1308,6 +1319,7 @@ export class ViewHost {
     // 这一台宿主拆了，镜头浮层不能还挂着一份旧面板（关层会回调 onClose 清引用）
     if (this.optionsHost?.isConnected) this.deps.closeLens?.()
     this.optionsHost = null
+    this.closePop()
     this.derivedFlush.dispose()
     this.queryWindow?.dispose()
     this.queryWindow = null
@@ -2106,6 +2118,7 @@ export class ViewHost {
     // 大纲折叠的次要文案由 `render()` 现算（它才知道这一屏画了几行）；其余分支没有折叠
     if (!query || view !== null) this.els.topCount.hidden = true
     this.paintTools()
+    this.repaintPanels()
     // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新；
     // 导图的「新项」归到节点上（每个节点一颗＋新增子块），抬头再加一行只落到根末尾
     this.els.newRow.hidden = Boolean(derived) || query || view?.kind === 'mindmap'
@@ -2267,8 +2280,9 @@ export class ViewHost {
   private openArrange(): void {
     const btn = this.els.arrangeBtn
     this.deps.openLens?.({
-      render: (box) =>
-        renderArrange(
+      render: (box) => {
+        this.holdPop(box)
+        this.popRepaint = renderArrange(
           box,
           () => {
             const src = this.source
@@ -2308,11 +2322,40 @@ export class ViewHost {
             }
           },
           () => this.deps.closeLens?.(),
-        ),
+        )
+      },
       anchor: this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
     })
+  }
+
+  /**
+   * 切走页面时这一台只是离屏、不销毁（行身体有缓存），所以按「还在不在屏上」关面板。
+   * 整屏重画会先摘后挂，回调在那之后才到，不会误关。
+   */
+  private holdPop(box: HTMLElement): void {
+    this.popWatch?.disconnect()
+    this.popHost = box
+    this.popRepaint = null
+    this.popWatch = new IntersectionObserver(() => {
+      if (!this.els.root.isConnected) this.closePop()
+    })
+    this.popWatch.observe(this.els.root)
+  }
+
+  /** 面板开着时换了视图、别处改了配置：照现状重画 */
+  private repaintPanels(): void {
+    this.repaintOptions()
+    if (this.popHost?.isConnected) this.popRepaint?.()
+  }
+
+  /** 这一台拆了，它开着的面板跟着关：留在屏上点了只会写错地方 */
+  private closePop(): void {
+    this.popWatch?.disconnect()
+    this.popWatch = null
+    if (this.popHost?.isConnected) this.deps.closeLens?.()
+    this.popHost = null
   }
 
   /** 默认大纲按什么分段（`''` ＝ 不分）；命名视图的分组在它自己身上 */
@@ -2481,7 +2524,8 @@ export class ViewHost {
   /** 能在这张视图上再筛一层：没有自己条件的面全靠它；有条件的查询只在已经用了时露出来 */
   private hasSlice(): boolean {
     if (this.deps.derived || !axesFor(this.source, this.view?.kind ?? 'outline').includes('filter')) return false
-    return this.baseSpec() === null || filterNodeActive(this.activeFilter)
+    // 正在改的那一层改空了也先留着：换个词、换个属性的中途它就是空的
+    return this.baseSpec() === null || filterNodeActive(this.activeFilter) || this.sliceTree?.viewId === (this.view?.id ?? '')
   }
 
   private conditionsOpen(): boolean {
@@ -2502,7 +2546,7 @@ export class ViewHost {
   private setConditionsOpen(open: boolean): void {
     if (!open) {
       this.baseTree?.flush()
-      this.sliceTree?.flush()
+      this.sliceTree?.tree.flush()
     }
     treeOpen.set(treeKeyOf(this.writeOwner, this.deps.surface), open)
     this.repaintChrome()
@@ -2516,7 +2560,7 @@ export class ViewHost {
     if (!open) return
     const base = this.baseSpec()
     // 还没有条件：展开就是要加一条，直接能打字
-    if (base ? isEmptyWhere(base.where) : !filterNodeActive(this.activeFilter)) (base ? this.baseTree : this.sliceTree)?.openAdd()
+    if (base ? isEmptyWhere(base.where) : !filterNodeActive(this.activeFilter)) (base ? this.baseTree : this.sliceTree?.tree)?.openAdd()
   }
 
   /** 只重画抬头与条件树，不重建正文（打开/收起条件不该重置滚动与表格） */
@@ -2539,11 +2583,19 @@ export class ViewHost {
     const open = this.conditionsOpen()
     this.hits.set(this.deps.derived ? [] : contentMatchesIn(base?.where, this.activeFilter))
     box.hidden = !open
+    const viewId = this.view?.id ?? ''
+    if (this.sliceTree && (!open || this.sliceTree.viewId !== viewId)) {
+      const { tree, host } = this.sliceTree
+      this.sliceTree = null
+      host.remove()
+      // 打了一半的字归原来那张视图；正在重画，等这一轮画完再写
+      queueMicrotask(() => tree.flush())
+    }
     if (!open) return
-    const make = (o: Pick<QueryTreeDeps, 'spec' | 'apply' | 'note'>): QueryTree => {
+    const make = (o: Pick<QueryTreeDeps, 'spec' | 'apply' | 'note'>): { tree: QueryTree; host: HTMLElement } => {
       const host = document.createElement('div')
       box.append(host)
-      return new QueryTree(host, {
+      const tree = new QueryTree(host, {
         ...this.deps.conditionDeps(),
         ...o,
         live: true,
@@ -2552,25 +2604,27 @@ export class ViewHost {
         openDirMenu: this.deps.openDirMenu,
         suggest: () => this.conditionSuggest(),
       })
+      return { tree, host }
     }
     if (base && !this.baseTree) {
       this.baseTree = make({
         spec: () => (this.source.kind === 'query' ? this.source.spec : { where: { any: [] } }),
         apply: (next) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: next }),
-      })
+      }).tree
     }
     if (slice && !this.sliceTree) {
-      this.sliceTree = make({
+      const owner = this.writeOwner
+      const made = make({
         ...(base ? { note: t('ui.query.tree.sliceNote') } : {}),
         spec: () => ({ where: this.activeFilter ?? { any: [] } }),
         apply: (next) =>
-          this.deps.invoke('core.view/set-filter', { owner: this.writeOwner, viewId: this.view?.id ?? '', filter: filterOfSpec(next) }),
+          this.deps.invoke('core.view/set-filter', { owner, viewId, filter: filterOfSpec(next) }),
       })
+      this.sliceTree = { ...made, viewId }
     }
     this.baseTree?.setHidden(!base)
-    this.sliceTree?.setHidden(!slice)
     if (base) this.baseTree?.render()
-    if (slice) this.sliceTree?.render()
+    if (slice) this.sliceTree?.tree.render()
   }
 
   /** 现成的条件从「这块查询此刻的结果」里找；一条结果都没有就给全部标签 */
@@ -2658,7 +2712,8 @@ export class ViewHost {
       const own = active?.kind === kind ? active : views.find((v) => v.kind === kind)
       return {
         id: kind,
-        label: t(`ui.view.kind.${kind}`),
+        // 用户给这张起过名字就用那个名字
+        label: own ? nameOf(own) : t(`ui.view.kind.${kind}`),
         icon: VIEW_KIND_ICON[kind],
         on: active?.kind === kind,
         run: () => (own ? go(own.id) : this.deps.invoke('core.view/add', { owner, kind })),
@@ -2668,13 +2723,15 @@ export class ViewHost {
     const inCells = new Set(cells.map((c) => c.own))
     const rest = views.filter((v) => !inCells.has(v.id))
     this.deps.openLens?.({
-      render: (box) =>
+      render: (box) => {
+        this.holdPop(box)
         renderViewGrid(
           box,
           [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
           rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
           () => this.deps.closeLens?.(),
-        ),
+        )
+      },
       anchor: this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
@@ -2816,6 +2873,7 @@ export class ViewHost {
   }
 
   private showBody(view: ViewConfig): void {
+    this.groupOrder = null
     this.outline?.dispose()
     this.outline = null
     this.els.editor.hidden = true
@@ -3559,9 +3617,11 @@ export class ViewHost {
         valueLabel: (id, raw) => this.groupValueLabel(id, raw),
       })
       this.groupKeys = groups.map((g) => g.key)
+      this.groupOrder = groupedOrder(groups, this.records(), this.groupCollapsed)
       ;({ plan, heads } = groupedPlan(groups, this.groupCollapsed, expand))
     } else {
       this.groupKeys = []
+      this.groupOrder = null
       plan = expand(base)
     }
     this.expanded = plan.expanded

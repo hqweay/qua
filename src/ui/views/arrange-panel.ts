@@ -62,7 +62,8 @@ export function shownOptions(axis: ArrangeAxis, max: number): ArrangeOption[] {
   return out
 }
 
-export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close: () => void): void {
+/** 返回「照现状重画」：别处改了分组、换了视图时由宿主调 */
+export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close: () => void): () => void {
   host.classList.add('arrange')
   let more: AxisKey | '' = ''
   let query = ''
@@ -249,4 +250,10 @@ export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close
     if (focus !== undefined) host.querySelector<HTMLElement>(`[data-arrange="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true })
   }
   paint()
+  return () => {
+    const at = document.activeElement
+    const key = at instanceof HTMLElement && host.contains(at) ? at.dataset.arrange : undefined
+    // 正在打字找属性：重画会把输入法里没打完的字冲掉
+    if (key !== 'find') paint(key)
+  }
 }

@@ -38,6 +38,11 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
       root.dataset.dragging = '1'
     }
     const move = (ev: PointerEvent): void => {
+      // 拖着的时候条件被别处改了、面板关了：这一行已经不在屏上，收手
+      if (!from.isConnected) {
+        stop(false)
+        return
+      }
       if (!ghost) {
         if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return
         begin()
@@ -48,7 +53,7 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
       unmark()
       line!.hidden = true
       hit = null
-      const rows = [...root.querySelectorAll<HTMLElement>(deps.row)].filter((r) => r !== ghost)
+      const rows = [...root.querySelectorAll<HTMLElement>(deps.row)].filter((r) => r !== ghost && r.offsetHeight > 0)
       const at = rows.map((r) => r.getBoundingClientRect())
       let i = at.findIndex((r) => ev.clientY >= r.top && ev.clientY < r.bottom)
       if (i < 0) i = ev.clientY < (at[0]?.top ?? 0) ? 0 : rows.length - 1
@@ -80,7 +85,7 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
       // 松手那一下还会补一个 click：别让它落到底下的词上
       window.addEventListener('click', swallow, { capture: true, once: true })
       setTimeout(() => window.removeEventListener('click', swallow, true))
-      if (land && hit) deps.onDrop(from, hit.to, hit.drop)
+      if (land && hit && from.isConnected && hit.to.isConnected) deps.onDrop(from, hit.to, hit.drop)
     }
     const swallow = (ev: Event): void => {
       ev.stopPropagation()

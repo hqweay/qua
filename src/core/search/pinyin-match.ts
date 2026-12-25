@@ -89,12 +89,26 @@ export function warmPinyinForms(text: string, syllables: readonly string[]): voi
   setForms(text, formsFromSyllables(syllables))
 }
 
+/** 音节边界是递增的：二分找，长文本里短词命中很多次时不必每次从头扫 */
+function isBound(bounds: ArrayLike<number>, at: number): boolean {
+  let lo = 0
+  let hi = bounds.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const v = bounds[mid]!
+    if (v === at) return true
+    if (v < at) lo = mid + 1
+    else hi = mid - 1
+  }
+  return false
+}
+
 /** joined 里词的全部音节边界起点（按出现顺序）——命中判定与高亮区间共用的同一份找法 */
-function boundaryStartsOf(joined: string, bounds: { includes(at: number): boolean }, t: string): number[] {
+function boundaryStartsOf(joined: string, bounds: ArrayLike<number>, t: string): number[] {
   const starts: number[] = []
   let at = joined.indexOf(t)
   while (at >= 0) {
-    if (bounds.includes(at)) starts.push(at)
+    if (isBound(bounds, at)) starts.push(at)
     at = joined.indexOf(t, at + 1)
   }
   return starts
@@ -194,7 +208,7 @@ export function pinyinMatchRange(text: string, term: string): [number, number] |
     // 边界出现可能不止一处（`ji` 同时是 jing 的前缀与 ji 的整音节）：先要词尾也落边界的完整对齐，
     // 没有才用词首子串的兜底——否则高亮会标错到前面那个「碰巧同前缀」的字上
     const boundaryStarts = boundaryStartsOf(joined, bounds, t)
-    const chosen = boundaryStarts.find((p) => bounds.includes(p + t.length)) ?? boundaryStarts[0]
+    const chosen = boundaryStarts.find((p) => isBound(bounds, p + t.length)) ?? boundaryStarts[0]
     if (chosen !== undefined) {
       const fromSyl = bounds.indexOf(chosen)
       const endPos = chosen + t.length

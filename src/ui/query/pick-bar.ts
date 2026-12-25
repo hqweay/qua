@@ -13,7 +13,10 @@ export type PickAction = 'tag' | 'prop' | 'copy' | 'delete' | 'more'
 export interface PickBarDeps {
   selection: ViewSelection
   body: HTMLElement
+  /** 全部结果（全选用） */
   order: () => readonly string[]
+  /** 看得见的那些，从上到下（方向键与 `Shift` 连选用） */
+  visible: () => readonly string[]
   run: (action: PickAction, ids: readonly string[], trigger: HTMLElement) => void
 }
 
@@ -43,8 +46,8 @@ export class PickBar {
     this.count = document.createElement('span')
     this.count.className = 'pickbar-count'
     bindPickKeys(this.count, deps.body, {
-      order: deps.order,
-      pick: (id, extend) => deps.selection.pick(id, extend, deps.order()),
+      order: deps.visible,
+      pick: (id, extend) => deps.selection.pick(id, extend, deps.visible()),
     })
     this.all = this.button('all', () => {
       const order = deps.order()

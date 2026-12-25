@@ -3447,6 +3447,32 @@ const blankComments = (s) =>
   })
 }
 
+/* [71] 设置面板开着时，画面一重画它就跟着重画 */
+{
+  const hits = []
+  const HOSTS = [
+    ['src/ui/query/query-view.ts', 'private paintChrome('],
+    ['src/ui/chrome/mount-area.ts', 'render(focusHint?: string): void {'],
+  ]
+  for (const [file, head] of HOSTS) {
+    const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+    const at = src.indexOf(head)
+    const body = at < 0 ? '' : src.slice(at, src.indexOf('\n  }\n', at))
+    if (body === '') hits.push(`${file} 找不到 ${head}：改名了，本条在空转`)
+    else if (!/\bthis\.repaintPanels\(\)/.test(body)) hits.push(`${file}:${src.slice(0, at).split('\n').length} 重画后没有刷新开着的面板`)
+  }
+  add({
+    id: 71,
+    title: '设置面板开着时，画面一重画它就跟着重画',
+    method: '查询宿主的 `paintChrome` 与反链面板的 `render` 里必须调 `this.repaintPanels()`',
+    scope: `${HOSTS.map(([f]) => f).join('、')}（${HOSTS.length} 处宿主）`,
+    whitelist: '无',
+    hits: hits.length,
+    detail: hits,
+    note: '漏掉时面板停在旧视图上：从卡片切到表格，「标签」那一项仍按卡片的规矩灰着点不了。反证：删掉 paintChrome 里那一行 ⇒ 报该处；还原即绿',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
