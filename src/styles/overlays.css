@@ -1120,7 +1120,7 @@
 }
 .popover.datepick-pop button:not(.ui-btn):not(.prop-clear):focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .popover.datepick-pop button.datepick-today {
   padding: var(--ui-gap-1) var(--ui-gap-2);
@@ -3200,7 +3200,7 @@
 }
 .ai-batch .batch-title-text:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-title-input {
   flex: 1 1 auto;
@@ -3258,7 +3258,7 @@
 }
 .ai-batch .batch-title-menu-item:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-title-menu-item[data-danger='1'] {
   color: var(--ui-danger);
@@ -3307,7 +3307,7 @@
 }
 .ai-batch .batch-icon-btn:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-icon-btn:active:not(:disabled) {
   transform: scale(0.97);
@@ -3404,7 +3404,7 @@
 }
 .ai-batch .batch-delegated-summary:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-delegated-item[data-static='1'] .batch-delegated-summary {
   cursor: default;
@@ -3679,7 +3679,7 @@
   cursor: pointer;
 }
 .ai-batch .batch-cite:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
-.ai-batch .batch-cite:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
+.ai-batch .batch-cite:focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: var(--ui-focus-offset); }
 .ai-batch .batch-cite-disabled { cursor: default; opacity: var(--ui-soft); }
 .ai-batch .batch-cite-disabled:hover { background: var(--ui-surface-sunken); color: var(--ui-text-secondary); }
 .ai-batch .batch-cite-main {
@@ -4036,7 +4036,7 @@
 .ai-batch .batch-chip-name:hover:not(:disabled) { color: var(--ui-accent); }
 .ai-batch .batch-chip-name:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-chip-name:disabled { opacity: var(--ui-faint); cursor: default; }
 .ai-batch .batch-chip-remove {
@@ -4153,7 +4153,7 @@
 }
 .ai-batch .batch-config-btn:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-config-btn:disabled { opacity: var(--ui-faint); cursor: default; }
 .ai-batch .batch-composer-bottom {
@@ -4265,7 +4265,7 @@
 }
 .batch-model:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .batch-model:disabled { opacity: var(--ui-faint); cursor: default; }
 .batch-model[data-invalid='1'] {
@@ -4617,7 +4617,7 @@
 .batch-model-option:focus { outline: none; }
 .batch-model-option:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   box-shadow: none;
 }
 .batch-model-option[data-disabled='1'] {
@@ -4737,7 +4737,7 @@
 .batch-model-section:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
 .batch-model-section:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   box-shadow: none;
 }
 .batch-model-section-chev {
@@ -4909,7 +4909,7 @@
 }
 .batch-mode-option:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .batch-mode-option[data-selected='1'] {
   background: var(--ui-accent-soft);
@@ -5121,7 +5121,7 @@
 .ai-batch .batch-send:active:not(:disabled) { transform: scale(0.97); }
 .ai-batch .batch-send:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-send:disabled {
   opacity: 1;
@@ -5159,7 +5159,7 @@
 }
 .ai-batch .batch-composer .assistant-attachment-add:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-composer .assistant-attachment-add .ico {
   inline-size: var(--ui-icon-md);
@@ -5276,7 +5276,7 @@
 }
 .ai-batch .ui-btn { max-width: 100%; overflow: hidden; }
 .ai-batch .ui-btn:disabled { opacity: var(--ui-faint); cursor: default; }
-.ai-batch :focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: 2px; }
+.ai-batch :focus-visible { outline: 2px solid var(--ui-focus-ring-color); outline-offset: var(--ui-focus-offset); }
 .ai-batch .batch-question:focus-visible { outline: none; }
 .ai-batch .batch-model-search-input:focus,
 .ai-batch .batch-model-search-input:focus-visible { outline: none; }

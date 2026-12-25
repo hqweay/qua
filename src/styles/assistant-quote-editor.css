@@ -186,7 +186,7 @@
 .ai-batch .batch-quote-editor-input:focus-visible {
   border-color: var(--ui-accent);
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-quote-editor-input[aria-invalid='true'] {
@@ -233,7 +233,7 @@
 
 .ai-batch .batch-chip-quote-name:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
   border-radius: var(--ui-radius-xs);
 }
 

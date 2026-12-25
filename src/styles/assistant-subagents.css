@@ -213,7 +213,7 @@
 
 .ai-batch .batch-subagent-row:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-subagent-avatar {
@@ -514,7 +514,7 @@
 
 .ai-batch .batch-subagents-stop:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-subagents-stop:disabled {
@@ -550,7 +550,7 @@
 
 .ai-batch .batch-subagents-open-chat:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-subagents-open-chat-ico {
@@ -593,7 +593,7 @@
 
 .ai-batch .batch-child-back:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 
 .ai-batch .batch-child-mode {

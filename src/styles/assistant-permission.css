@@ -32,7 +32,7 @@
 }
 .assistant-permission-trigger:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .assistant-permission-trigger:disabled {
   opacity: var(--ui-faint);
@@ -121,7 +121,7 @@
 }
 .assistant-permission-option:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
-  outline-offset: 2px;
+  outline-offset: var(--ui-focus-offset);
 }
 .assistant-permission-option[aria-checked='true'] {
   background: var(--ui-surface-raised);
