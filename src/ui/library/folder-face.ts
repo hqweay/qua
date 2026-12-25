@@ -546,7 +546,7 @@ export class FolderFace {
     if (card.incoming) return
     const item = card.vm
     const folder = item.kind === 'folder'
-    const sig = JSON.stringify([item.title, item.excerpt, item.updatedAt, item.count, item.papers])
+    const sig = JSON.stringify([item.title, item.excerpt, item.updatedAt, item.count, item.papers, item.due])
     if (sig === card.sig) return
     card.sig = sig
     const name = titleOf(item.title)
@@ -555,6 +555,18 @@ export class FolderFace {
     const set = (selector: string, text: string): void => {
       const node = card.el.querySelector(selector)
       if (node) node.textContent = text
+    }
+    card.el.querySelector(':scope > .libf-due')?.remove()
+    if (item.due > 0) {
+      const due = document.createElement('button')
+      due.type = 'button'
+      due.className = 'libf-due'
+      due.textContent = t('ui.card.dueCount', { n: item.due })
+      due.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.deps.review(item.id)
+      })
+      card.el.append(due)
     }
     if (this.viewSig === 'list') {
       set('.libf-name', name)

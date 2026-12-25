@@ -114,6 +114,7 @@ import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { isPosterValue } from '../views/poster.ts'
 import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
+import { CARD_FLAGS_PROP, REVIEWS_PROP, isCardFlagList, isReviewList } from '../cards/record.ts'
 
 /**
  * 键 → 值判据。**这张表就是「系统键总清单」的运行时权威**（与 `model.ts` 的
@@ -136,6 +137,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 引述类型表（隐藏单例块上的记录域）：与 `_choices` 同一份形状判据
   [CALLOUT_TYPES_PROP]: isChoicesValue,
   [DOC_TREE_PROP]: isDocTreeValue,
+  [REVIEWS_PROP]: isReviewList,
+  [CARD_FLAGS_PROP]: isCardFlagList,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
   [REMOTE_PROP]: isRemoteMediaUrlValue,

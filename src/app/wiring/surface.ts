@@ -54,6 +54,8 @@ export interface SurfaceDeps {
   calendarDeps: () => CenterCalendarDeps
   /** 空白页签起步面的依赖（动作表与执行全在装配层） */
   newTabDeps: () => NewTabFaceDeps
+  /** 闪卡面：全应用一台，页签只是它的落脚处 */
+  cards: { mount: (host: HTMLElement) => void; park: () => void; closed: () => void }
   /** 助手的单一会话视图挂到中心表面；返回值在切走/关闭表面时把视图收回隐藏位 */
   mountAssistant: (host: HTMLElement) => () => void
 }
@@ -165,6 +167,7 @@ export function setupSurface(deps: SurfaceDeps) {
     assistantCleanup = null
     if (current?.kind !== 'utility' || current.face !== 'settings') settingsFace?.park()
     if (current?.kind !== 'utility' || current.face !== 'search') searchFace?.unmount()
+    if (current?.kind !== 'utility' || current.face !== 'cards') deps.cards.park()
     // 离开阅读面：实例收掉（位置住设备进度，不住实例）
     if (current?.kind !== 'reader') {
       readerFace?.dispose()
@@ -229,6 +232,13 @@ export function setupSurface(deps: SurfaceDeps) {
       el.hidden = false
       chrome.scrollEl.hidden = true
       face.mount(el)
+      return
+    }
+    if (current.kind === 'utility' && current.face === 'cards') {
+      el.dataset.face = current.face
+      el.hidden = false
+      chrome.scrollEl.hidden = true
+      deps.cards.mount(el)
       return
     }
     if (current.kind === 'utility' && current.face === 'assistant') {
@@ -336,6 +346,7 @@ export function setupSurface(deps: SurfaceDeps) {
         searchFace.dispose()
         searchFace = null
       }
+      if (!has((r) => r.kind === 'utility' && r.face === 'cards')) deps.cards.closed()
       if (calendarFace && !has((r) => r.kind === 'derived' && r.card === 'calendar')) {
         calendarFace.dispose()
         calendarFace = null

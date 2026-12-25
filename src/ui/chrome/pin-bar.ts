@@ -25,6 +25,8 @@ export interface PinBarItem {
   icon: string
   missing?: boolean
   disabled?: boolean
+  /** 右上角的数字；0 或缺席不画 */
+  count?: number
 }
 
 export interface PinBarHandlers {
@@ -206,6 +208,8 @@ function paintButton(el: HTMLButtonElement, item: PinBarItem): void {
   else delete el.dataset.missing
   if (item.disabled) el.setAttribute('aria-disabled', 'true')
   else el.removeAttribute('aria-disabled')
+  if (item.count) el.dataset.count = item.count > 99 ? '99+' : String(item.count)
+  else delete el.dataset.count
   el.setAttribute('aria-label', item.title)
   el.dataset.tip = item.title
   if (item.kind === 'tray') el.setAttribute('aria-haspopup', 'true')

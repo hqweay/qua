@@ -36,6 +36,8 @@ export const STATE_SUBJECT = {
   filterPresets: 'library',
   customThemes: 'library',
   savedSearches: 'library',
+  cardPrefs: 'library',
+  cardPicks: 'library',
   libraryKeys: 'library',
   aiRecipes: 'library',
   aiMenuRecipes: 'library',

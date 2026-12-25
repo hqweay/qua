@@ -1815,7 +1815,7 @@ function commandDecls() {
   const MODEL = join(ROOT, 'src/core/model/model.ts')
   const REGISTRY = join(ROOT, 'src/core/props/system-props.ts')
   const EXPECTED = new Set([
-    '_type', '_lang', '_callout', '_calloutTypes', '_docTree', '_code', '_math', '_remote', '_poster', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
+    '_type', '_lang', '_callout', '_calloutTypes', '_cards', '_reviews', '_docTree', '_code', '_math', '_remote', '_poster', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
     '_embed', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_refDisplayFollow', '_refDisplayInherit', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
     '_style', '_start', '_docMode', '_dye', '_cover',
@@ -3249,6 +3249,39 @@ function commandDecls() {
     hits: uses === 0 ? 1 : hits.length,
     detail: uses === 0 ? ['没有一处用 port：改名了，本条在空转'] : hits,
     note: '查询结果、镜像、侧槽窗口的 blankArea 就是内容本身：拿它当视口，几百行一次挂满。反证：render-ops.ts 写回 `viewport: this.ed.blankArea.clientHeight` ⇒ 报该行',
+  })
+}
+
+/* [64] 复习数据：一个写入口，一处排期 */
+{
+  const RULES = [
+    { what: '写复习数据', re: /\bput(?:Reviews|CardFlags)\(/, home: ['src/core/cards/record.ts', 'src/core/cards/write.ts', 'src/core/cards/follow.ts'] },
+    { what: '自己拼复习数据的键', re: /['"]_(?:reviews|cards)['"]/, home: ['src/core/cards/record.ts', 'src/core/model/model.ts'] },
+    { what: '绕开装配层记评分', re: /\b(?:addReview|dropReview|setCardFlag)\(/, home: ['src/core/cards/write.ts', 'src/app/wiring/cards.ts'] },
+    { what: '直接用排期算法库', re: /from ['"]ts-fsrs['"]/, home: ['src/core/cards/schedule.ts'] },
+  ]
+  const hits = []
+  const seen = new Set()
+  for (const f of srcFiles) {
+    const name = rel(f)
+    readFileSync(f, 'utf8').split('\n').forEach((l, i) => {
+      for (const r of RULES) {
+        if (!r.re.test(l)) continue
+        seen.add(r.what)
+        if (!r.home.includes(name)) hits.push(`${name}:${i + 1} ${r.what}：${l.trim().slice(0, 80)}`)
+      }
+    })
+  }
+  const idle = RULES.filter((r) => !seen.has(r.what)).map((r) => `「${r.what}」一处都没找到：函数改名了，本条在空转`)
+  add({
+    id: 64,
+    title: '复习数据只有一个写入口，排期算法只有一处引用',
+    method: '逐行扫四种写法：putReviews／putCardFlags、键名字面量、addReview／dropReview／setCardFlag、import ts-fsrs，各自只许出现在名单里的文件',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件）`,
+    whitelist: RULES.map((r) => `${r.what}：${r.home.join('、')}`).join('；'),
+    hits: hits.length + idle.length,
+    detail: [...hits, ...idle],
+    note: '绕开入口写 `_reviews` 不报错，坏法是刷一遍卡把笔记全顶到「最近修改」，或 Ctrl+Z 退掉昨晚的复习。反证：在 wiring/library.ts 里调 addReview ⇒ 报该行',
   })
 }
 

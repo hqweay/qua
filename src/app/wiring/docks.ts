@@ -177,6 +177,10 @@ export type DocksDeps = {
   /** 插件运行时（桌面版才有；装配晚于槽，所以是函数） */
   plugins: () => PluginsController | null
   createSearchCard: (side: 'left' | 'right', key: string) => SearchCard
+  /** 复习卡片的身体（按实例一份，数字变了自己重画） */
+  deckCard: (key: string) => HTMLElement
+  /** 入口按钮右上角的数字（没有就不画） */
+  commandCount: (command: string) => number
   /** 资料库目录：展开与搜索是每个实例自己的视图状态，树本身只有一份 */
   createDocTree: () => { sync: () => DockCard }
   /** 独立「资料库」体验面（Quiet 复刻）：整窗专属面；sync 时贴到 body，关闭时摘掉并关掉这张整面页签 */
@@ -1395,6 +1399,9 @@ export function setupDocks(deps: DocksDeps) {
       case 'search':
         addUtility(side, 'search')
         return
+      case 'cards':
+        addUtility(side, 'cards')
+        return
       case 'belongs':
       case 'library':
       case 'calendar':
@@ -1635,6 +1642,13 @@ export function setupDocks(deps: DocksDeps) {
     switch (entry.face) {
       case 'search':
         return ensureSearch(side, tabId, key).sync()
+      case 'cards':
+        return shellFor(side, key, {
+          id: key,
+          title: t('ui.card.title'),
+          body: deps.deckCard(viewKey(side, tabId, key)),
+          close: { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, key) },
+        })
       case 'settings':
         // 设置不进槽：没有「钉着看设置」的场景，它只住中心（画廊也不给添加行）
         return null
@@ -2542,6 +2556,7 @@ export function setupDocks(deps: DocksDeps) {
       icon: view.icon,
       ...(view.missing ? { missing: true } : {}),
       ...(view.disabled ? { disabled: true } : {}),
+      ...(entry.kind === 'cmd' ? { count: deps.commandCount(entry.command) } : {}),
     }
   }
 

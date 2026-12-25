@@ -35,10 +35,10 @@ test('中心派生卡守卫：接得住的放行，槽绑定的持久卡与未�
   assert.equal(centerDerivedOpenable('nope'), false)
 })
 
-test('工具面目录是闭集：搜索／设置／助手三行；清单外的 id 一律不认', () => {
-  assert.deepEqual(UTILITY_FACES.map((d) => d.id), ['search', 'settings', 'assistant'])
-  // 槽卡身是逐面声明的：只有搜索能钉进槽（设置是「一次性的动作面」，助手住右槽共享面板/中心 tab 的同一会话挂载）
-  assert.deepEqual(UTILITY_FACES.filter((d) => d.slot === true).map((d) => d.id), ['search'])
+test('工具面目录是闭集：搜索／设置／闪卡／助手四行；清单外的 id 一律不认', () => {
+  assert.deepEqual(UTILITY_FACES.map((d) => d.id), ['search', 'settings', 'cards', 'assistant'])
+  // 槽卡身是逐面声明的：搜索与闪卡能钉进槽（设置是「一次性的动作面」，助手住右槽共享面板/中心 tab 的同一会话挂载）
+  assert.deepEqual(UTILITY_FACES.filter((d) => d.slot === true).map((d) => d.id), ['search', 'cards'])
   assert.equal(isUtilityFaceId('search'), true)
   assert.equal(isUtilityFaceId('settings'), true)
   assert.equal(isUtilityFaceId('assistant'), true)
@@ -76,7 +76,7 @@ test('表面 tab 的固定名取自目录（字典 id）；不在目录里的给
 
 test('设置页是闭集：九页放行（界面/主题/插件/日历/快捷键/同步/AI/机器接口/关于），别的值在守卫处挡下', () => {
   for (const s of SETTINGS_SECTIONS) assert.equal(isSettingsSection(s), true)
-  assert.equal(SETTINGS_SECTIONS.length, 9)
+  assert.equal(SETTINGS_SECTIONS.length, 10)
   assert.equal(isSettingsSection('calendar'), true)
   assert.equal(isSettingsSection('api'), true)
   assert.equal(isSettingsSection('nope'), false)

@@ -5,10 +5,13 @@
  * 旧行不会变样），所以逐批并入「这一批自己算出的结果」与全量重算等价；
  * `tests/row-meta.test.ts` 钉住这条等价性。
  */
+import { cardSidesOf } from '../../core/cards/card.ts'
+import { isBlankContent } from '../../core/model/runs.ts'
 import {
   ancestorsByBlockId,
   quoteTailIds,
   sectionTailIds,
+  styleOf,
   type VisibleRow,
 } from '../../core/index.ts'
 
@@ -40,6 +43,25 @@ export function rowMetaOf(rows: readonly VisibleRow[]): RowMeta {
     quoteTails: quoteTailIds(rows),
     tailRows: sectionTailIds(rows),
   }
+}
+
+/**
+ * 标题卡的答案范围：这一行后面、到下一个同级或更高的标题为止。
+ *
+ * 判据与 `answerBlocksOf` 同一条，只是按可见行说：标题的答案常常与标题平级，
+ * 不画出来就没人知道哪几段算答案。
+ */
+export function cardScopeRows(rows: readonly VisibleRow[]): Set<string> {
+  const out = new Set<string>()
+  let from: number | null = null
+  for (const r of rows) {
+    if (from !== null && (r.depth < from || (r.depth === from && styleOf(r.block) === 'h'))) from = null
+    if (from !== null) out.add(r.block.id)
+    if (styleOf(r.block) !== 'h') continue
+    const sides = cardSidesOf(r.block.content)
+    if (sides && isBlankContent(sides.right)) from ??= r.depth
+  }
+  return out
 }
 
 /** 顶端追加一批可见行：只算新增行，结果并入已有集合。 */

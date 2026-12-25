@@ -31,7 +31,7 @@ import './styles/assistant-quota.css'
 import './styles/assistant-usage.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, autoMirrorRef, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, autoMirrorRef, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalDate, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -134,6 +134,12 @@ import { createRefPeek } from './ui/block-refs/popover.ts'
 import { createBlockPeek } from './ui/block-refs/block-peek.ts'
 import { createRefsReady } from './ui/block-refs/refs-ready.ts'
 import { BlockPane } from './ui/block-refs/block-pane.ts'
+import { renderBlockRows } from './ui/block-ui/block-rows.ts'
+import { paintDeckCard, type DeckCardDeps } from './ui/cards/deck-card.ts'
+import { setupCards } from './app/wiring/cards.ts'
+import { setCardBadgeSource } from './view/editor/card-badge.ts'
+import type { CardScope } from './core/cards/queue.ts'
+import type { CardRow } from './core/cards/rows.ts'
 import { routeFieldAffordance } from './view/editor/field-affordance.ts'
 import { setupFeed } from './app/wiring/feed.ts'
 import { installDispatch, setupKeys } from './app/wiring/keys.ts'
@@ -1858,10 +1864,109 @@ const library = setupLibrary({
     for (const tab of listTabs()) if (typeof tab.blockId === 'string' && ids.includes(tab.blockId)) closeTab(tab.id)
   },
   undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
+  cardsDue: (id) => cardCountsSeen.get(id) ?? 0,
+  openCards: (id, how) => void app.openCards({ blockId: id, page: how === 'manage' ? 'manage' : 'review', ...(how === 'order' ? { order: true } : {}) }),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   pin: (id) => workset?.pin([id]),
   syncFolder: () => surface.syncFolder(),
   sections: () => docSections(),
+})
+
+/** 闪卡：清单问宿主（只装了一部分块时面上答不出全库的数），复习写库不进笔记撤销 */
+const cardDecks = new Map<string, HTMLElement>()
+let cardCountsSeen = new Map<string, number>()
+const paintDecks = (): void => {
+  for (const el of cardDecks.values()) paintDeckCard(el, deckDeps)
+}
+const deckDeps: DeckCardDeps = {
+  total: () => cardsDue([{ k: 'all' }]),
+  groups: () => [...cards.groups('doc'), ...cards.groups('tag').filter((g) => g.scope.k === 'tag')],
+  dueOf: (g) => cards.dueOf(g),
+  review: (scope) => cards.open({ scopes: [scope] }),
+  manage: () => cards.open({ page: 'manage', scopes: [{ k: 'all' }] }),
+}
+const cardScopeOf = (id: string): CardScope => {
+  const b = kb.get(id)
+  if (b && isJournal(b)) return { k: 'days', from: journalDate(b), to: journalDate(b) }
+  return b && hasList(b, 'tag') && !hasList(b, 'page') ? { k: 'tag', id } : { k: 'doc', id }
+}
+const cardsDue = (scopes: readonly CardScope[]): number => {
+  const c = cards.counts(scopes)
+  return c.due + c.fresh
+}
+const cards = setupCards({
+  kb,
+  store: blocks,
+  runQuiet: (fn, opts) => runTxPolicy('machine', 'none', fn, opts),
+  ask: kernelClient
+    ? async (retention, known) => {
+        await kernelTxDone()
+        const r = (await kernelClient.call('cards', retention, known)) as { status?: string; tag: string; rows?: CardRow[] } | null
+        return r?.status === 'ok' ? r : null
+      }
+    : null,
+  prefs,
+  scheduleDeviceSave: () => scheduleDeviceSave(),
+  ensureDoc: (ids) => ensureDocComplete(ids),
+  docs: () => library.outline(),
+  tagName: (id) => {
+    const b = kb.get(id)
+    return b ? blockLabel(b, (x) => kb.get(x)) : undefined
+  },
+  layers: () => layers,
+  openBlock: (id) => app.openBlock(id, 'center'),
+  openTab: () => void app.openSurface({ kind: 'utility', id: 'cards' }),
+  closeTab: () => {
+    const tab = listTabs().find((x) => x.surface?.kind === 'utility' && x.surface.face === 'cards')
+    if (tab) closeTab(tab.id)
+  },
+  drawRuns: (b, runs, into) => fillBlockText(into, { ...b, content: [...runs] }, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
+  drawBlock: (b, into) => {
+    const rows = renderBlockRows(b, exportSurfaceDeps([b]))
+    into.append(rows.el)
+    return () => rows.dispose()
+  },
+  editBlock: (id, into) => {
+    const slot = faceEditorSlot()
+    const pane = new BlockPane({
+      store: blocks,
+      write: editorRun(run, slot.target),
+      wire: (editor, change) => wireViewEditor(editor, change, 'ref-peek', true),
+      onChange: () => {
+        syncSections()
+        scheduleSave()
+        scheduleTabs()
+        scheduleBadge()
+      },
+      onFocus: slot.onFocus,
+      blockOf: (x) => kb.get(x),
+    })
+    into.append(pane.el)
+    pane.load(id)
+    pane.mount()
+    pane.editor?.focusSelf()
+    pane.editor?.focusAt(id, 0)
+    return () => {
+      pane.flush()
+      if (pane.editor) slot.onDispose(pane.editor)
+      pane.dispose()
+    }
+  },
+  onCounts: () => {
+    // 只重画数字真的变了的那几行标题
+    const old = cardCountsSeen
+    cardCountsSeen = cards.dueByHome()
+    const changed = [...new Set([...old.keys(), ...cardCountsSeen.keys()])].filter((id) => (old.get(id) ?? 0) !== (cardCountsSeen.get(id) ?? 0))
+    paintDecks()
+    if (changed.length === 0) return
+    for (const id of changed) repaintBlockInLiveEditors(id)
+    refreshHistoryState()
+    library.repaint()
+  },
+})
+setCardBadgeSource({
+  count: (id) => cardCountsSeen.get(id) ?? 0,
+  open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
 
 const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
@@ -1913,6 +2018,16 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
   createDocTree: () => docTree.createFace(),
   createLibraryTree: () => library.createFace(),
   setDockOpen: (side, open) => setDockOpen(side, open),
+  deckCard: (key) => {
+    let el = cardDecks.get(key)
+    if (!el) {
+      el = document.createElement('div')
+      cardDecks.set(key, el)
+      paintDeckCard(el, deckDeps)
+    }
+    return el
+  },
+  commandCount: (command) => (command === 'core.card/open' ? cardsDue([{ k: 'all' }]) : 0),
   createSearchCard: (side, key) =>
     new SearchCard({
       faceDeps: searchFaceDeps,
@@ -2374,6 +2489,11 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     if (prefs().imageAvif === on) return
     prefs().imageAvif = on
     scheduleDeviceSave()
+  },
+  patchCardPrefs: (p) => {
+    Object.assign(prefs().cardPrefs, p)
+    scheduleDeviceSave()
+    cards.retune()
   },
   patchEnterStyle: (style) => {
     if (prefs().enterStyle === style) return
@@ -4624,6 +4744,7 @@ const surface = setupSurface({
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
   readerDeps: readerFaceDeps,
+  cards,
   mountAssistant: host => assistantHolder.current?.mountTab(host) ?? (() => {}),
   confirm: (o) => layers.confirm(o),
   newTabDeps,
@@ -6726,6 +6847,16 @@ const app: App = {
 
   /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
   openConflictPopover: (blockId, trigger) => conflicts.open(blockId, trigger),
+  openCards: (o = {}) => {
+    const scopes: CardScope[] | undefined = o.tagId ? [{ k: 'tag', id: o.tagId }] : o.blockId ? [cardScopeOf(o.blockId)] : undefined
+    cards.open({
+      ...(scopes ? { scopes } : {}),
+      ...(o.page ? { page: o.page } : {}),
+      ...(o.order ? { mode: 'order' as const } : {}),
+      ...(o.place ? { place: o.place } : {}),
+    })
+    return true
+  },
 
   /**
    * **一步撤销**（命令分组 API 的历史语义）：组内所有写入共用一个撤销条目。

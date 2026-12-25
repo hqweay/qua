@@ -40,7 +40,7 @@ import { ASSET_SCHEME, isAssetHash } from '../infra/assets.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
 import { checklistCheckedOf, isChecklistBlock } from '../props/props.ts'
 import { taskMarkerOf } from './task-marker.ts'
-import { isBlankContent, type Content, type Marks, type Run } from '../model/runs.ts'
+import { CARD_ARROW, isBlankContent, isMarkable, type Content, type Marks, type Run } from '../model/runs.ts'
 import type { DecodedBlock, DecodedInline, MdBlock, MdInline, MdRoot } from './decode.ts'
 import type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
 
@@ -523,7 +523,7 @@ function blockHref(b: Block, ctx: WriteCtx): Link {
 type WrapMark = 'underline' | 'strike' | 'italic' | 'bold'
 
 function wrapMarksOf(r: Run): readonly WrapMark[] {
-  if (r.t === 'asset' || r.t === 'math') return []
+  if (!isMarkable(r)) return []
   const m = r.marks
   if (!m) return []
   const out: WrapMark[] = []
@@ -566,6 +566,7 @@ function runLeaf(r: Run, ctx: WriteCtx): MdInline {
     // 一种 mdast 不认识的节点。导入端要把它读回 MathRun 时，判据在 decode/map 那一步。
     return { type: 'text', value: r.display === true ? `$$${r.tex}$$` : `$${r.tex}$` }
   }
+  if (r.t === 'card') return { type: 'text', value: ` ${CARD_ARROW[r.dir]} ` }
   const unhandled: never = r
   void unhandled
   return { type: 'text', value: '' }

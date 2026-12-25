@@ -30,7 +30,7 @@ import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } fr
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import { isEmptyContent, visitRuns, type AssetRun, type Content, type RefRun } from '../model/runs.ts'
+import { CARD_ARROW, isEmptyContent, visitRuns, type AssetRun, type Content, type RefRun } from '../model/runs.ts'
 import { hasRefFlavor, refRunKind, type RefFlavor, type RefTargetKind } from '../model/ref-flavor.ts'
 import { mathBodyOf } from '../model/model.ts'
 import { assetKindOf, isImageMime, type AssetView } from '../infra/assets.ts'
@@ -199,6 +199,7 @@ function inlineTextOf(
     // 数学源是作者写的字：复制/摘要必须带上定界符，否则公式在粘贴/面包屑里静默消失。
     // 定界符是投影（`display` 决定 `$` 还是 `$$`），不是内容。
     math: (r) => parts.push(r.display === true ? `$$${r.tex}$$` : `$${r.tex}$`),
+    card: (r) => parts.push(` ${CARD_ARROW[r.dir]} `),
     ref: (r) => {
       const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
       const name = view?.label ?? refSnapshot(r)
@@ -293,6 +294,7 @@ export function inlineVisibleTextOf(
     else if (r.t === 'ref') parts.push(refRunVisibleText(r, resolveRef(find, r)))
     else if (r.t === 'asset') parts.push(assetRunVisibleText(r, assetView?.(r.asset)))
     else if (r.t === 'math') parts.push(r.tex)
+    else parts.push(CARD_ARROW[r.dir])
   }
   return parts.join('')
 }

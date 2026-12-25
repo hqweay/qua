@@ -8,13 +8,20 @@
  * （`view-table`／`view-cards`／`mark-picker`），不必先造一行。
  */
 import { assetRunVisibleText, identityColorCss, refRunKind, showsTargetName, type RefView } from '../../core/index.ts'
-import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../core/model/runs.ts'
+import { CARD_ARROW, isHexColor, type AssetRun, type CardDir, type MarkKind, type RunWithId } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../icons.ts'
 import { attachLinkFavicon } from '../link-favicons.ts'
 import { renderMathInto } from '../math.ts'
 import type { RefSummary } from '../../core/views/ref-sources.ts'
+
+const CARD_DIR_TIP = {
+  forward: 'ui.card.dirForward',
+  back: 'ui.card.dirBack',
+  both: 'ui.card.dirBoth',
+} as const satisfies Record<CardDir, string>
+
 /**
  * 格式键 → 语义标签：core 五种用语义标签（复制出去也是对的），带值两种用 `span`。
  * 描述表替代 switch：加一种格式＝加一行，不是加一支分支。
@@ -57,7 +64,9 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
       ? r.v
       : r.t === 'math'
         ? r.tex
-        : (view?.label ?? (r.t === 'ref' ? r.label : undefined) ?? (r.t === 'asset' ? (r.label ?? '') : ''))
+        : r.t === 'card'
+          ? CARD_ARROW[r.dir]
+          : (view?.label ?? (r.t === 'ref' ? r.label : undefined) ?? (r.t === 'asset' ? (r.label ?? '') : ''))
   /**
    * 三种「标签样」的露面必须能一眼分清：
    *   · `tag`  —— 行内标签（指向标签类，`#名`，无底色）；
@@ -149,6 +158,8 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
         )
       : kind === 'math'
         ? t('ui.math.atomTitle', { tex: label })
+        : r.t === 'card'
+          ? t(CARD_DIR_TIP[r.dir])
         : kind === 'obj'
           ? t(view?.state === 'dangling' ? 'ui.atom.objDanglingTitle' : 'ui.atom.objTitle', { label: tipLabel })
           : kind === 'tag'
@@ -259,6 +270,10 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
       text.append(name)
     }
     el.append(text)
+  } else if (r.t === 'card') {
+    // 方向是数据，字形跟着它走；点击换方向归事件层（`handleAtomClick`）
+    el.dataset.cardDir = r.dir
+    el.textContent = label
   } else {
     /**
      * 新增一种 run 类型时**编译报错**，而不是静默掉进「页引用」那一支被画成 `[[ ]]`。

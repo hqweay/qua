@@ -41,6 +41,7 @@ import { displayDeriveOf, type QueryHit, type QuerySpec } from '../query/query.t
 import type { AssetKind } from '../infra/assets.ts'
 import type { BlockStore, DeriveStamp } from '../model/store.ts'
 import { changesOf } from './changes.ts'
+import { followCards } from '../cards/follow.ts'
 import { applyOps, cellsOf, diffTouched, type BeforeBlock, type Placement, type TouchedBlock } from './diff.ts'
 import { captureOf } from './scoped.ts'
 import type { UndoCapture } from './scoped.ts'
@@ -566,6 +567,7 @@ export class MemoryKb implements KbClient {
        * 每个 `Tx` 方法只改内存，不再各自 `ops.push` —— 完备性由构造保证：
        * 新加一个方法的人没有地方可以「忘记发 op」。
        */
+      followCards([...touched.values()])
       const ops = diffTouched(touched.values())
       const changes = changesOf(ops)
       /**

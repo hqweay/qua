@@ -51,7 +51,7 @@ test('演示盘是追加，不是改写：共享的 `DEFAULT_DOCK` 不被污染'
   assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.some((e) => e.kind === 'tray'), false, '默认布局不该长出演示盘')
   assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.length, 5, '默认左槽是两颗快捷＋库／日历／归属树；其余窗口级命令住顶栏')
   assert.equal(DEFAULT_DOCK.topbar.leftTools.length, 2, '默认顶部左侧区：前进后退')
-  assert.equal(DEFAULT_DOCK.topbar.middleTools.length, 4, '默认第二行中间命令条：搜索、今天、命令面板、设置')
+  assert.equal(DEFAULT_DOCK.topbar.middleTools.length, 5, '默认第二行中间命令条：搜索、今天、复习、命令面板、设置')
   assert.equal(DEFAULT_DOCK.topbar.rightTools.length, 0, '默认顶部右侧区为空（只有 … 添加入口）')
 })
 

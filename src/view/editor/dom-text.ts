@@ -15,6 +15,7 @@ import {
   isColorMarkValue,
   isHexColor,
   normalizeRuns,
+  textRuns,
   type ColorMarkValue,
   type Marks,
   type RefRun,
@@ -148,19 +149,19 @@ export function offsetIn(root: HTMLElement, node: Node, off: number): number {
  */
 export function readRuns(tx: HTMLElement, prev: readonly Run[]): Run[] {
   const segs: (
-    | { text: string; marks: Marks }
+    | { text: string; marks: Marks; cloze?: string }
     | { atomId: string; label: string; kind?: string; hash?: string }
   )[] = []
   const byId = new Map<string, RunWithId>()
   for (const r of prev) if (r.t !== 'text') byId.set(r.id, r)
 
-  const walk = (n: Node, marks: Marks): void => {
+  const walk = (n: Node, marks: Marks, cloze?: string): void => {
     if (isTagChip(n)) return
     if (n.nodeType === Node.TEXT_NODE) {
       let v = n.textContent ?? ''
       // 锚里那一个零宽空格是光标的站位件，不进模型；打进锚里的字照常读回
       if (isCaretAnchorText(n)) v = v.replace('\u200B', '')
-      if (v !== '') segs.push({ text: v, marks: { ...marks } })
+      if (v !== '') segs.push({ text: v, marks: { ...marks }, ...(cloze !== undefined ? { cloze } : {}) })
       return
     }
     if (n.nodeType !== Node.ELEMENT_NODE) return
@@ -176,7 +177,7 @@ export function readRuns(tx: HTMLElement, prev: readonly Run[]): Run[] {
       return
     }
     const next: Marks = { ...marks, ...markOfEl(el) }
-    for (const c of Array.from(el.childNodes)) walk(c, next)
+    for (const c of Array.from(el.childNodes)) walk(c, next, el.dataset.cloze ?? cloze)
   }
   for (const c of Array.from(tx.childNodes)) walk(c, {})
 
@@ -196,7 +197,7 @@ export function readRuns(tx: HTMLElement, prev: readonly Run[]): Run[] {
       continue
     }
     if (seg.text === '') continue
-    out.push(Object.keys(seg.marks).length === 0 ? { t: 'text', v: seg.text } : { t: 'text', v: seg.text, marks: seg.marks })
+    out.push(...textRuns(seg.text, seg.marks, seg.cloze))
   }
   return normalizeRuns(out)
 }

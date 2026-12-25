@@ -646,6 +646,8 @@ export const MIGRATIONS: Migration[] = [
       if (folders.length + entries.length > 0) db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
     },
   },
+  // 闪卡只新增形状，旧行原样有效
+  { to: 34, up: () => {} },
 ]
 
 /**

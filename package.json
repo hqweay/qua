@@ -161,6 +161,7 @@
     "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "6.5.438",
     "pele": "1.13.0",
-    "pinyin-pro": "3.29.5"
+    "pinyin-pro": "3.29.5",
+    "ts-fsrs": "5.4.1"
   }
 }

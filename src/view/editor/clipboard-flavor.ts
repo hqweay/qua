@@ -20,7 +20,7 @@ import {
   type ClipboardRefs,
   type ClipboardTagPayload,
 } from '../../core/infra/clipboard-payload.ts'
-import { cloneRunsNewIds, isRun, normMarks, normalizeRuns, type AssetRun, type LinkRun, type MathRun, type RefRun, type Run } from '../../core/model/runs.ts'
+import { clozeOf, cloneRunsNewIds, isRun, normMarks, normalizeRuns, type AssetRun, type LinkRun, type MathRun, type RefRun, type Run, withCloze } from '../../core/model/runs.ts'
 
 export type { ClipboardInlinePayload, ClipboardPayload, ClipboardRefs, ClipboardTagPayload }
 export { isTagPayload }
@@ -33,8 +33,13 @@ const MAX_RUN_ID = 128
 
 /** 剪贴板里的 run 也要按当前形状守卫：坏载荷或未来类型退回纯文本，不写半截进库 */
 function inlineRunOf(raw: unknown): Run | null {
-  if (!isRun(raw)) return null
-  const o = raw
+  const run = isRun(raw) ? plainRunOf(raw) : null
+  if (!run) return null
+  const cloze = clozeOf(raw as Run)
+  return cloze !== undefined && cloze.length <= MAX_RUN_ID ? withCloze(run, cloze) : run
+}
+
+function plainRunOf(o: Run): Run | null {
   const long = (s: string | undefined): boolean => s !== undefined && s.length > MAX_INLINE_STRING
   if (o.t === 'text') {
     if (o.v === '' || long(o.v)) return null
@@ -74,6 +79,7 @@ function inlineRunOf(raw: unknown): Run | null {
     if (o.display === true) math.display = true
     return math
   }
+  if (o.t === 'card') return { id: o.id, t: 'card', dir: o.dir }
   return null
 }
 

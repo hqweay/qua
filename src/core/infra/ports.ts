@@ -416,6 +416,10 @@ export interface App {
    */
   openConflictPopover(blockId: string, trigger?: HTMLElement): void
   /**
+   * 打开闪卡面。`blockId` ＝ 只看这一篇（含下级文档）；日记块 ＝ 只看那一天；不给 ＝ 接着上次的范围。
+   */
+  openCards(o?: { blockId?: string; tagId?: string; page?: 'review' | 'manage'; order?: boolean; place?: 'float' | 'tab' }): boolean
+  /**
    * **打开日期选择器**（`core.editor/insert-date-ref` 不带 `date` 时的那条路）。
    *
    * 与 `showRefPicker` 同一条理由：选择日期要一个浮层，而命令 handler 不碰 DOM。

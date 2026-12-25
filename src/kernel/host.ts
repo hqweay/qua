@@ -51,6 +51,7 @@ import { applyBatch } from '../app/wiring/ai-batch-write.ts'
 import { createOcrCommit } from '../app/ocr/commit.ts'
 import { createOcrTextCache } from '../app/ocr/text-cache.ts'
 import type { BatchReview } from '../core/ai/batch.ts'
+import { createCardsReader } from './library/cards.ts'
 import { commitReviewed, reviewedReceipt } from './library/reviewed.ts'
 import {
   openSession,
@@ -191,6 +192,7 @@ export class KernelHost {
   private subscribed = new Set<string>()
   private queue = createSerialQueue()
   private ftsRebuilding: Promise<void> | null = null
+  private readonly readCards = createCardsReader(() => this.model)
   private derivedRebuilding: Promise<void> | null = null
   private idempotencyEntries: ApiIdempotencyEntry[] = []
   private pendingIdempotency: ApiIdempotencyEntry[] | null = null
@@ -1281,6 +1283,11 @@ export class KernelHost {
         } catch (err) {
           return { status: 'error', error: err instanceof Error ? err.message : String(err) }
         }
+      }
+      case 'cards': {
+        const [retention, known] = args
+        if (typeof retention !== 'number' || !(retention > 0 && retention < 1) || !isNullableId(known)) return { status: 'bad-args' }
+        return this.readCards(retention, known)
       }
       case 'assetRefBlocks': {
         const hashes = args[0]

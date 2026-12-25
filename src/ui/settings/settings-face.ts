@@ -29,6 +29,8 @@ import { PluginPage } from './plugin-page.ts'
 import { settingGroup, settingRow } from './setting-row.ts'
 import { ThemePage, type AppearanceState, type ThemePageDeps } from './theme-page.ts'
 import type { PluginAdminApi } from '../../core/plugin/api.ts'
+import { CARD_RETENTIONS, type CardPrefs } from '../../core/cards/prefs.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
 import type { LanAccessInfo } from '../../core/kernel/lan.ts'
 
@@ -63,6 +65,7 @@ interface SettingsPrefs {
   propsDensity: 'summary' | 'list'
   /** Enter 拆块风格（设备态）：默认档 */
   enterStyle: 'roam' | 'logseq'
+  cardPrefs: CardPrefs
   /** 页签条的摆法（设备态） */
   tabBar: { side: 'top' | 'left' }
   /** 动效档位（设备态）：克制／丰富 */
@@ -159,6 +162,7 @@ export interface SettingsFaceDeps {
   patchUpdatesAuto: (auto: boolean) => void
   /** 写「Enter 拆块风格」（设备态；装配层落盘，下次 Enter 生效） */
   patchEnterStyle: (style: 'roam' | 'logseq') => void
+  patchCardPrefs: (p: Partial<CardPrefs>) => void
   /** 写「动效档位」（设备态；装配层落盘并写 body[data-motion]，系统减动效时强制 low） */
   patchMotion: (motion: 'low' | 'high') => void
   /** 写「界面 / 文档外观偏好」（设备态；装配层落盘并刷新 CSS 变量 / 重画文档） */
@@ -223,6 +227,7 @@ const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group
   { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
   { tab: 'theme', label: 'ui.settings.tab.theme', icon: 'palette', group: 0 },
   { tab: 'calendar', label: 'ui.settings.tab.calendar', icon: 'calendar', group: 0 },
+  { tab: 'cards', label: 'ui.settings.tab.cards', icon: 'square-stack', group: 0 },
   { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
   { tab: 'plugins', label: 'ui.settings.tab.plugins', icon: 'puzzle', group: 1 },
   { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 1 },
@@ -612,6 +617,9 @@ export class SettingsFace {
           page.append(this.pluginPage.root)
         }
         break
+      case 'cards':
+        page.append(this.pageHead('ui.settings.tab.cards'), this.sectionCards())
+        break
       case 'calendar':
         page.append(this.pageHead('ui.settings.tab.calendar'), this.sectionCalendar())
         break
@@ -958,6 +966,17 @@ export class SettingsFace {
    * **日历设置**：周起始、周数、农历/节日开关（设备态），同一份驱动日历卡/日期选择器/查询日历。
    * 农历/节日行只在中文界面出现（英文日历按既有口径只留公历）。
    */
+  private sectionCards(): HTMLElement {
+    const sec = document.createElement('div')
+    sec.className = 'settings-groups'
+    sec.dataset.settings = 'cards'
+    sec.append(
+      settingGroup({ title: 'ui.settings.sec.cardPlan', name: 'card-plan' }, [this.rowCardNew(), this.rowCardRetention()]),
+      settingGroup({ title: 'ui.settings.sec.cardWindow', name: 'card-window' }, [this.rowCardPlace()]),
+    )
+    return sec
+  }
+
   private sectionCalendar(): HTMLElement {
     const current = this.deps.prefs().calendar.weekStart
     const control = this.segmented(
@@ -1178,6 +1197,50 @@ export class SettingsFace {
       },
     )
     return settingRow({ title: 'ui.settings.enterStyle', desc: 'ui.settings.enterStyleHint', control, settings: 'enter-style' })
+  }
+
+  private rowCardNew(): HTMLElement {
+    const control = document.createElement('input')
+    control.type = 'number'
+    control.className = 'ui-field'
+    control.min = '0'
+    control.max = '9999'
+    control.inputMode = 'numeric'
+    control.value = String(this.deps.prefs().cardPrefs.newPerDay)
+    control.setAttribute('aria-label', t('ui.settings.cardNew'))
+    control.addEventListener('change', () => {
+      const n = Math.round(Number(control.value))
+      if (control.value !== '' && n >= 0 && n <= 9999) this.deps.patchCardPrefs({ newPerDay: n })
+      control.value = String(this.deps.prefs().cardPrefs.newPerDay)
+    })
+    return settingRow({ title: 'ui.settings.cardNew', desc: 'ui.settings.cardNewHint', control, settings: 'card-new' })
+  }
+
+  private rowCardRetention(): HTMLElement {
+    const now = this.deps.prefs().cardPrefs.retention
+    const control = pickOne({
+      options: [...new Set([...CARD_RETENTIONS, now])].sort().map((v) => ({ value: String(v), label: `${Math.round(v * 100)}%` })),
+      value: String(now),
+      ariaLabel: t('ui.settings.cardRetention'),
+      onChange: (v) => this.deps.patchCardPrefs({ retention: Number(v) }),
+    })
+    return settingRow({ title: 'ui.settings.cardRetention', desc: 'ui.settings.cardRetentionHint', control, settings: 'card-retention' })
+  }
+
+  private rowCardPlace(): HTMLElement {
+    const control = this.segmented<'float' | 'tab'>(
+      'settingsCardPlace',
+      [
+        { value: 'float', label: 'ui.settings.cardFloat' },
+        { value: 'tab', label: 'ui.settings.cardTab' },
+      ],
+      this.deps.prefs().cardPrefs.place,
+      (place) => {
+        this.deps.patchCardPrefs({ place })
+        this.render()
+      },
+    )
+    return settingRow({ title: 'ui.settings.cardPlace', desc: 'ui.settings.cardPlaceHint', control, settings: 'card-place' })
   }
 
   private rowTabBar(): HTMLElement {
