@@ -3421,6 +3421,74 @@ const blankComments = (s) =>
   })
 }
 
+/* [72] 拖拽与侧槽的动效各只有一份：跟手走 Follower，侧槽开合走 withDockMotion，时长取 token */
+{
+  const hits = []
+  const ts = walk(join(ROOT, 'src'), ['.ts'])
+  const at = (src, i) => src.slice(0, i).split('\n').length
+  // 手上拿着东西的几处：少一处接上，就又有一种贴死在指针上的拖法
+  const HELD = ['src/view/editor/drag-room.ts', 'src/view/editor/drag-ghost.ts', 'src/ui/doctree/doc-tree-face.ts', 'src/ui/query/row-drag.ts', 'src/ui/library/folder-face.ts']
+  for (const p of HELD) {
+    const f = join(ROOT, p)
+    if (!existsSync(f) || !/new Follower\(/.test(blankComments(readFileSync(f, 'utf8')))) hits.push(`${p} 没有接 Follower：手上的东西会贴死在指针上`)
+  }
+  let docks = 0
+  for (const f of ts) {
+    const src = blankComments(readFileSync(f, 'utf8'))
+    for (const m of src.matchAll(/\.style\.(?:transform|translate)\s*=[^\n]*\bclient[XY]\b/g)) hits.push(`${rel(f)}:${at(src, m.index)} 位移直接写成指针坐标，该走 Follower`)
+    for (const m of src.matchAll(/(?<!function )\bapplyDockVisibility\(/g)) {
+      docks++
+      const open = src.lastIndexOf('withDockMotion(', m.index)
+      if (open < 0 || /\n {2}\}/.test(src.slice(open, m.index))) hits.push(`${rel(f)}:${at(src, m.index)} 改侧槽开合没包在 withDockMotion 里：会直切`)
+    }
+  }
+  let rules = 0
+  for (const f of cssFiles) {
+    const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    for (const m of src.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
+      if (!/drag-(?!shield)|dragging|-ghost|libf-(?:fly|away|incoming)|data-lifted|#dock-(?:left|right)\b|\.dock\[data-moving/.test(m[1])) continue
+      rules++
+      const raw = /(?:transition|animation)[^:;]*:[^;]*?\b(\d+(?:\.\d+)?m?s)\b/.exec(m[2])
+      if (raw) hits.push(`${rel(f)}:${at(src, m.index + m[1].length)} ${m[1].trim().replace(/\s+/g, ' ').slice(0, 60)}：时长写死 ${raw[1]}，该用 --ui-dur-*`)
+    }
+  }
+  const idle = docks === 0 || rules < 10
+  add({
+    id: 72,
+    title: '拖拽与侧槽的动效各只有一份：跟手走 `Follower`，开合走 `withDockMotion`，时长取 `--ui-dur-*`',
+    method: '五处拖拽必须 `new Follower(`；`style.transform` 不许直接写 clientX／clientY；`applyDockVisibility(` 只在 `withDockMotion(` 里调；拖拽与侧槽选择器的 transition／animation 不许写死时长',
+    scope: `src/**/*.ts（${ts.length} 个文件，${docks} 处改侧槽开合）＋ ${cssFiles.length} 个 css（${rules} 条相关规则）`,
+    whitelist: '系统拖影（页签、文件、入口按钮）由操作系统画，管不到；落定高亮 data-drop-land 是提示停留多久，不是动作时长',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到侧槽开合或相关样式：改名了，本条在空转'] : hits,
+    note: '块曾贴死在指针上，资料库的卡却用弹簧追，停手时一个晃一个不晃',
+  })
+}
+
+/* [73] 入口按钮的角标不伸出按钮：装它的入口条会裁切 */
+{
+  const hits = []
+  let badges = 0
+  for (const f of cssFiles) {
+    const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    for (const m of src.matchAll(/([^{};]*\.(?:pin-btn|topbar-btn)[^{};]*::(?:before|after)[^{};]*)\{([^{}]*)\}/g)) {
+      badges++
+      const out = /(?:^|[;\s])(?:top|right|bottom|left|inset[a-z-]*):\s*[^;]*-(?:\d|\.)/.exec(m[2])
+      if (out) hits.push(`${rel(f)}:${src.slice(0, m.index + m[1].length).split('\n').length} ${m[1].trim()}：${out[0].trim()}`)
+    }
+  }
+  add({
+    id: 73,
+    title: '顶栏入口按钮的角标不伸出按钮',
+    method: '`.pin-btn`／`.topbar-btn` 的伪元素里，top／right／bottom／left／inset 出现负值 ⇒ 命中',
+    scope: `src/**/*.css（${cssFiles.length} 个文件，${badges} 处伪元素）`,
+    whitelist: '无',
+    hits: badges === 0 ? 1 : hits.length,
+    detail: badges === 0 ? ['一处角标都没扫到：类名改了，本条在空转'] : hits,
+    note: '入口条 overflow: hidden，伸出去的那一截看不见',
+  })
+}
+
 /* [70] 结果抬头的刷新不数结果、不扫字段：它跟着每一次按键走 */
 {
   const hits = []

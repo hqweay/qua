@@ -916,8 +916,9 @@
 .pin-btn[data-count]::after {
   content: attr(data-count);
   position: absolute;
+  /* 不许伸出按钮：入口条会裁切，伸出去的那一截看不见 */
   top: 0;
-  right: -2px;
+  right: 0;
   min-width: 15px;
   padding: 0 3px;
   box-sizing: border-box;

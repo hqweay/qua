@@ -6,6 +6,7 @@
  */
 import { openActionOf } from '../../core/index.ts'
 import { FrameClock, ROW_SPRING, stepOffset, stepUnit, type SpringParams, type SpringState } from '../../core/infra/spring.ts'
+import { Follower } from '../../view/follow.ts'
 import { t } from '../../core/infra/msg.ts'
 import { backPath, CARD_H, CARD_W, folderLift, frontPath, paperPose, PAPER_W, pulled, type FolderPhase } from '../../core/library-proto/folder-pose.ts'
 import { DIP_KICK, LIB_SPRINGS, REDUCED_MOTION_QUERY } from '../../core/library-proto/motion.ts'
@@ -316,6 +317,12 @@ export class FolderFace {
   private viewSig = ''
   private query = ''
   private drag: Drag | null = null
+  /** 手上那张纸此刻的左上角（视口坐标） */
+  private held = { x: 0, y: 0 }
+  private readonly hand = new Follower((x, y) => {
+    this.held = { x, y }
+    if (this.drag) this.paintFly(this.drag)
+  })
   private unswallow: (() => void) | null = null
   private serial = 0
 
@@ -889,9 +896,8 @@ export class FolderFace {
     const from = rects[source]!
     const { w } = drag.lifted.size
     const paint = (): void => this.paintFly(drag)
-    this.motion.set('fly:x', from.left, pixelStep(ROW_SPRING), paint)
-    this.motion.set('fly:y', from.top, pixelStep(ROW_SPRING), paint)
     this.motion.set('fly:s', fly.dataset.kind === 'doc' ? from.width / w : 1, unitStep(ROW_SPRING), paint)
+    this.hand.jump(from.left, from.top)
     this.motion.to('fly:s', 1, unitStep(ROW_SPRING), paint)
     this.aimFly(drag)
     this.motion.frameHook = (dt) => this.autoscroll(dt)
@@ -903,16 +909,15 @@ export class FolderFace {
     let at = { x: drag.x - Math.min(Math.max(grab.x * size.w, 16), size.w - 16), y: drag.y - grab.y * size.h }
     const over = this.viewSig === 'card' ? lifted.cards[lifted.into] : undefined
     if (over) at = pulled(at, size, over.el.getBoundingClientRect())
-    const paint = (): void => this.paintFly(drag)
-    this.motion.to('fly:x', at.x, pixelStep(ROW_SPRING), paint)
-    this.motion.to('fly:y', at.y, pixelStep(ROW_SPRING), paint)
+    this.hand.aim(at.x, at.y)
+    // 贴边自动滚挂在这条帧循环上，手一动就让它看一眼
+    this.motion.run()
   }
 
   private paintFly(drag: Drag): void {
     const lifted = drag.lifted
     if (!lifted) return
-    const at = (key: string): number => this.motion.value(`fly:${key}`)
-    lifted.fly.style.transform = `translate(${CSS.px(at('x') - lifted.originX).toString()}, ${CSS.px(at('y') - lifted.originY).toString()}) scale(${at('s').toFixed(4)})`
+    lifted.fly.style.transform = `translate(${CSS.px(this.held.x - lifted.originX).toString()}, ${CSS.px(this.held.y - lifted.originY).toString()}) scale(${this.motion.value('fly:s').toFixed(4)})`
   }
 
   private track(drag: Drag): void {
@@ -1006,7 +1011,8 @@ export class FolderFace {
     document.removeEventListener('scroll', this.onScroll, true)
     if (this.root.hasPointerCapture(drag.pointerId)) this.root.releasePointerCapture(drag.pointerId)
     this.motion.frameHook = null
-    for (const key of ['fly:x', 'fly:y', 'fly:s']) this.motion.drop(key)
+    this.hand.stop()
+    this.motion.drop('fly:s')
     const { cards, source, k, into, fly, mark } = lifted
     const card = drag.card
     const flyRect = fly.getBoundingClientRect()

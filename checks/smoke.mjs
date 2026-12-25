@@ -7949,13 +7949,11 @@ await check('T12 空态 / 稀疏态 / 降级态都能看（超长块与全英文
   await page.evaluate(() => window.__qua.loadState('empty'))
   const empty = await snap(page)
   assert(empty.blocks === 1, `空态应是「一个空块」：${empty.blocks}`)
-  assert(await page.locator('#empty-hint:visible').count() === 1, '空态应给提示')
   await page.evaluate(() => window.__qua.loadState('sparse'))
   const sparse = await snap(page)
   // ⚠️ 稀疏态的形状**两种都合法**（2026-10-20）：装载口径修好后，页块自己也是根 ⇒ 渲染「页名 ＋ 一个子块」＝ 2 行。
   //    旧口径把 `children` 当 roots ⇒ 1 行。这里只钉「这个库里只有一页、内容不超过这两行」，不再钉死行数。
   assert(sparse.pageCount === 1 && sparse.blocks <= 2 && sparse.blocks >= 1, `稀疏态：1 页 不超过 2 行，实际 ${JSON.stringify(sparse)}`)
-  assert(await page.locator('#empty-hint:visible').count() === 0, '稀疏态不该再显示空态提示')
   await page.evaluate(() => window.__qua.loadState('degraded'))
   const deg = await page.evaluate(() => ({
     blocks: window.__qua.blocks(),
@@ -57170,7 +57168,7 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
     `聚拢后的三张卡应有可见叠层位移与真实尺寸：${JSON.stringify(stacked)}`,
   )
 
-  const moved = await page.evaluate((targetId) => {
+  await page.evaluate((targetId) => {
     const el = document.querySelector(`.blk[data-block-id="${targetId}"]`)
     el.dispatchEvent(
       new DragEvent('dragover', {
@@ -57182,8 +57180,10 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
         altKey: true,
       }),
     )
-    return document.querySelector('.dnd-ghost')?.style.transform ?? ''
   }, ids[3])
+  // 卡片由弹簧追着指针：等它停稳再量终点
+  await page.waitForTimeout(800)
+  const moved = await page.evaluate(() => document.querySelector('.dnd-ghost')?.style.transform ?? '')
   const nums = (s) => {
     const m = s.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px/)
     return m ? [Number(m[1]), Number(m[2])] : []

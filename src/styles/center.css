@@ -1052,7 +1052,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 }
 /*
   文档栏：**面包屑 ＋ 正文共用一条 measure**。
-  宽度只在这里算一次，`#editor`／`#empty-hint` 直接撑满 ⇒ 左边缘必然对齐
+  宽度只在这里算一次，`#editor` 直接撑满 ⇒ 左边缘必然对齐
   （间距所有权在容器）。
 */
 #doc {
@@ -1060,8 +1060,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   margin: 0 auto;
   padding-top: var(--ui-gap-6);
 }
-#editor,
-#empty-hint {
+#editor {
   width: 100%;
 }
 #editor {
@@ -1218,19 +1217,6 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   */
   min-height: var(--doc-tail-h, 200px);
   border-bottom: 1px solid transparent;
-}
-#empty-hint {
-  margin-top: var(--ui-gap-5);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-sm);
-  text-align: center;
-}
-#empty-hint kbd {
-  font-family: var(--ui-font-mono);
-  padding: 1px 5px;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
-  font-size: var(--ui-fs-xs);
 }
 /* 筛选把所有行藏掉时的出口：不是「这一页空了」，是「镜头挡住了」。
    点击可建一块继续写（新块进入本次编辑会话的保护集），或直接清除筛选。 */
