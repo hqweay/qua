@@ -550,7 +550,7 @@ export const EN2 = {
   'ui.query.role.journal': 'Journal',
   'ui.query.role.page': 'Page',
   'ui.query.role.tag': 'Tag',
-  'ui.query.role.doc': 'Library document',
+  'ui.query.role.doc': 'Document',
   'ui.query.role.note': 'Note',
   'ui.query.role.schema': 'Property definition',
   'ui.query.role.query': 'Query view',

@@ -1372,7 +1372,7 @@ export const MSG = {
   'ui.query.role.journal': '日记',
   'ui.query.role.page': '页',
   'ui.query.role.tag': '标签',
-  'ui.query.role.doc': '资料库文档',
+  'ui.query.role.doc': '文档',
   'ui.query.role.note': '备注',
   'ui.query.role.schema': '属性定义',
   'ui.query.role.query': '查询视图',
