@@ -5,8 +5,12 @@
  */
 import type { DocNode } from '../../core/cards/groups.ts'
 import {
+  EMBED_PROP,
+  EMBED_TYPE,
   LIBRARY_ROOT_ID,
+  blockLabel,
   buildLibraryTree,
+  canonicalEmbedSourceId,
   docTreePath,
   isDeleted,
   isLibraryDoc,
@@ -35,6 +39,7 @@ import {
 import { DOC_TREE_BLOCK_ID, docTreeEntriesOf, type DocTreeNode } from '../../core/doctree/doc-tree.ts'
 import { hasLegacyKind, isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyHeadings, planLegacyLibrary } from '../../core/migrations/library-notebooks.ts'
 import { displayNameOf } from '../../core/index.ts'
+import { ordBetween } from '../../core/model/order.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { writeDocTreeInTx } from '../../core/doctree/write.ts'
 import { iconOf } from '../../core/identity/faces.ts'
@@ -198,11 +203,42 @@ export function setupLibrary(d: LibraryWiringDeps) {
     repaint()
   }
 
-  const say = (text: string): void => {
+  const say = (text: string, see?: () => void): void => {
     const at = writes
     d.layers().toast(text, 'ok', [
+      ...(see ? [{ label: t('ui.doctree.see'), run: see }] : []),
       { label: t('cmd.history.undo'), run: () => (writes === at ? d.undo() : d.layers().toast(t('ui.doctree.undoLater'), 'info')) },
     ])
+  }
+
+  /** 把块拖进资料库目录：在目标下面生一篇文档，正文放一枚源块的镜像；源块留在原处 */
+  const collectInto = (ids: readonly string[], into: LibraryNode): void => {
+    const sources = [...new Set(ids.map((id) => canonicalEmbedSourceId(id, find)))].filter((id) => {
+      const b = find(id)
+      return b !== undefined && !isDeleted(b)
+    })
+    if (sources.length === 0) return
+    const docs = sources.map((id) => {
+      const source = find(id)!
+      const doc = mkLibraryDoc(blockLabel(source, find))
+      const embed = mkBlock('', { props: { _type: EMBED_TYPE, [EMBED_PROP]: { block: id, view: '' } } })
+      doc.children = [embed, ...doc.children]
+      return doc
+    })
+    let ord = (libraryKidsOf(tree(), into.ref) ?? []).at(-1)?.ord ?? null
+    const added: DocTreeEntry[] = docs.map((doc) => {
+      ord = ordBetween(ord, null)
+      return { id: uuidv7Hex(), ref: doc.id, parent: into.ref, ord }
+    })
+    const at = kb.roots().length
+    setOpen(into, true)
+    write(
+      (entries) => [...entries, ...added],
+      (tx) => {
+        docs.forEach((doc, i) => tx.insert(doc, null, at + i))
+      },
+    )
+    say(t('ui.doctree.collected', { n: sources.length, name: label(find(into.ref)) }), () => open(into.ref, 'center', into))
   }
 
   /** 第一层在位置表里是空串 */
@@ -470,10 +506,15 @@ export function setupLibrary(d: LibraryWiringDeps) {
     at === 'into' ? { parent: to.ref } : { parent: to.parent?.ref ?? '', near: { entry: to.entry, place: at } }
 
   const canDrop = (from: DropSource, target: DocTreeNode, at: DropPlace): boolean => {
+    const to = tree().byId.get(target.id)
+    if (!to) return false
+    if (from.kind === 'blocks') {
+      const block = to.block
+      return at === 'into' && block !== undefined && !isDeleted(block) && isLibraryDoc(block)
+    }
     if (from.kind !== 'entry') return false
     const n = tree().byId.get(from.id)
-    const to = tree().byId.get(target.id)
-    if (!n || !to || (n === to && !from.copy)) return false
+    if (!n || (n === to && !from.copy)) return false
     return libraryRefusal(tree(), n.ref, spotOf(to, at).parent, from.copy ? undefined : n.entry) === null
   }
 
@@ -524,13 +565,20 @@ export function setupLibrary(d: LibraryWiringDeps) {
         locate: () => {},
         canDrop,
         drop: (from, target, at) => {
-          const n = from.kind === 'entry' ? tree().byId.get(from.id) : undefined
           const to = tree().byId.get(target.id)
-          if (!n || !to) return
+          if (!to) return
+          if (from.kind === 'blocks') {
+            if (at === 'into') collectInto(from.ids, to)
+            return
+          }
+          if (from.kind !== 'entry') return
+          const n = tree().byId.get(from.id)
+          if (!n) return
           if (at === 'into') setOpen(to, true)
-          if (from.kind === 'entry' && from.copy) mirrorInto(n.ref, spotOf(to, at), to)
+          if (from.copy) mirrorInto(n.ref, spotOf(to, at), to)
           else move(n, spotOf(to, at))
         },
+        docRefOf: (n) => n.ref,
         placesTip: (n) =>
           (tree().byRef.get(n.ref) ?? []).map((x) => [t('ui.lib.root'), ...docTreePath(x).map((p) => label(p.block))].join(' / ')).join('\n'),
         clip: {

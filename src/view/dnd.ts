@@ -23,6 +23,9 @@ import { cloneFoldSnapshot, type FoldSnapshot } from '../core/views/fold-sync.ts
 /** 块载荷的 MIME：只有它能被当成「拖的是一个块」 */
 export const BLOCK_MIME = 'application/x-qua-block'
 
+/** 目录行拖进正文时的引用载荷：值是文档块 id（树内重排仍用行 id，见 ENTRY_MIME） */
+export const DOC_REF_MIME = 'application/x-qua-doc-ref'
+
 /**
  * 回收站已删块载荷的 MIME：与普通块分开。
  *
@@ -58,6 +61,8 @@ export function isBlockId(v: unknown): v is string {
 
 /** 此刻正在拖的那个块/那张卡（`dragover` 期间唯一可得的来源） */
 let draggingBlock: string | null = null
+/** 资料库目录行拖出的文档引用（只在资料库注入） */
+let draggingDocRef: string | null = null
 /** 这次块拖拽的整组（多选时为选区最上层根；单选时缺省 `[draggingBlock]`） */
 let draggingBlockIds: readonly string[] = []
 /** 这次块拖拽的源编辑器生效折叠快照（含根/隐藏后代/身体表）；无实际编辑器的来源为 null */
@@ -103,6 +108,13 @@ export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false)
   dt.setData(TEXT_MIME, id)
   // 同一个块可以移（正文）、可以建关系（面板）、可以钉住（侧槽）⇒ 三种都允许
   dt.effectAllowed = 'all'
+}
+
+/** 目录行的引用载荷：与 ENTRY_MIME（行 id）分开；正文只认这个文档块 id */
+export function setDragDocRef(dt: DataTransfer | null, id: string): void {
+  draggingDocRef = id
+  if (!dt) return
+  dt.setData(DOC_REF_MIME, id)
 }
 
 /**
@@ -219,6 +231,11 @@ export function clearDragBlock(): void {
   hideHint()
 }
 
+export function clearDragDocRef(): void {
+  draggingDocRef = null
+  hideHint()
+}
+
 export function clearDragTrashBlock(): void {
   draggingTrashBlock = null
   hideHint()
@@ -252,6 +269,7 @@ export function clearDrag(): void {
   draggingBlock = null
   draggingBlockIds = []
   draggingBlockFolds = null
+  draggingDocRef = null
   draggingTrashBlock = null
   draggingCard = null
   draggingPin = null
@@ -266,6 +284,10 @@ export function clearDrag(): void {
 
 export function currentDraggedId(): string | null {
   return draggingBlock
+}
+
+export function currentDraggedDocRefId(): string | null {
+  return draggingDocRef
 }
 
 /** 此刻从回收站拖出的已删块 id（没有就是 null） */
@@ -304,6 +326,11 @@ export function hasBlockPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(BLOCK_MIME) ?? false
 }
 
+/** 载荷里是不是目录行的文档引用（只按 MIME 判，不看内容） */
+export function hasDocRefPayload(dt: DataTransfer | null): boolean {
+  return dt?.types?.includes(DOC_REF_MIME) ?? false
+}
+
 /** 载荷里是不是回收站已删块（只按 MIME 判，不看内容） */
 export function hasTrashPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(TRASH_MIME) ?? false
@@ -333,7 +360,7 @@ export function hasTagPayload(dt: DataTransfer | null): boolean {
 
 /** 内部载荷总判据：任一自家 MIME 在场（悬停期读 `types` 即可） */
 export function hasInternalPayload(dt: DataTransfer | null): boolean {
-  return hasBlockPayload(dt) || hasTrashPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt) || hasDockTabPayload(dt)
+  return hasBlockPayload(dt) || hasDocRefPayload(dt) || hasTrashPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt) || hasDockTabPayload(dt)
 }
 
 /**
@@ -344,6 +371,11 @@ export function hasInternalPayload(dt: DataTransfer | null): boolean {
  */
 export function draggedBlockId(dt: DataTransfer | null): string | null {
   const raw = dt?.getData(BLOCK_MIME) ?? ''
+  return isBlockId(raw) ? raw : null
+}
+
+export function draggedDocRefId(dt: DataTransfer | null): string | null {
+  const raw = dt?.getData(DOC_REF_MIME) ?? ''
   return isBlockId(raw) ? raw : null
 }
 
@@ -420,7 +452,7 @@ export interface DropTargetOpts {
    * 载荷种类：`block`（缺省）＝块 id；`card`＝侧槽卡片实例 id；
    * `tab`＝挂载区那一栏的稳定 id。三种载荷分开判 MIME。
    */
-  kind?: 'block' | 'trash' | 'card' | 'pin' | 'tab' | 'tag'
+  kind?: 'block' | 'docRef' | 'trash' | 'card' | 'pin' | 'tab' | 'tag'
   /**
    * 这一刻拖到这儿代表谁（`null` ＝ 不指向具体块）。
    *
@@ -473,6 +505,7 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
   /** 三种载荷各自的四件：悬停期读谁、怎么判载荷、松手期怎么读、事后怎么清（一张表，不写三元链） */
   const KINDS = {
     block: { now: currentDraggedId, has: hasBlockPayload, read: draggedBlockId, clear: clearDragBlock },
+    docRef: { now: currentDraggedDocRefId, has: hasDocRefPayload, read: draggedDocRefId, clear: clearDragDocRef },
     trash: { now: currentDraggedTrashBlockId, has: hasTrashPayload, read: draggedTrashBlockId, clear: clearDragTrashBlock },
     card: { now: currentDraggedCardId, has: hasCardPayload, read: draggedCardId, clear: clearDragCard },
     pin: { now: currentDraggedPinId, has: hasPinPayload, read: draggedPinId, clear: clearDragPin },

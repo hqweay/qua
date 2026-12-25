@@ -17,7 +17,7 @@ import { Follower } from '../../view/follow.ts'
 import { landingDepth } from '../../core/model/landing.ts'
 import { t } from '../../core/infra/msg.ts'
 import { matchedNameOf } from '../../core/search/match-source.ts'
-import { clearDragBlock, currentDraggedBlockIds, currentDraggedId, draggedBlockId, hasBlockPayload, hasInternalPayload } from '../../view/dnd.ts'
+import { clearDragBlock, currentDraggedBlockIds, currentDraggedId, draggedBlockId, hasBlockPayload, hasInternalPayload, setDragDocRef } from '../../view/dnd.ts'
 import { hideNativeDragImage } from '../../view/editor/drag-ghost.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { syncChildren } from '../../view/reconcile.ts'
@@ -56,6 +56,11 @@ export interface DocTreeFaceDeps {
   drop: (from: DropSource, to: DocTreeNode, place: DropPlace) => void
   /** 「放在几处」的提示：说清楚都在哪儿 */
   placesTip?: (n: DocTreeNode) => string
+  /**
+   * 一行拖到正文里可以当引用目标：返回它指向的文档块 id。
+   * 没接 ⇒ 不提供引用载荷（大纲目录不参与正文引用拖拽）。
+   */
+  docRefOf?: (n: DocTreeNode) => string | null
   /**
    * 目录行的剪贴板键位（只有资料库注入；没接 ⇒ 键仍归浏览器）。
    * `paste` 的落点是当前聚焦行；没有行 ⇒ 第一层。
@@ -881,6 +886,8 @@ export class DocTreeFace {
       draggingEntry = n.id
       e.dataTransfer.setData(ENTRY_MIME, n.id)
       e.dataTransfer.setData('text/plain', this.deps.label(n.block))
+      const docRef = this.deps.docRefOf?.(n)
+      if (docRef) setDragDocRef(e.dataTransfer, docRef)
       e.dataTransfer.effectAllowed = 'copyMove'
       if (calm() || this.query !== '') return
       hideNativeDragImage(e.dataTransfer)

@@ -401,6 +401,10 @@ export interface EditorBridge {
   ) => void
   /** 回收站已删块落手：恢复并移动到落点（单笔事务／一次撤销） */
   dropTrashDrag: (draggedId: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => void
+  /** 目录行文档拖进正文的可落性（目标在这份 doc 里即可；插引用不查源子树） */
+  acceptDocRef: (docRef: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => boolean
+  /** 目录行文档落手：在落点插一枚指向该文档的引用块，不搬动文档 */
+  dropDocRef: (docRef: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => void
   /** 结束拖拽（清掉预览）*/
   endDrag: () => void
   /** 当前是否处于组合期 */
@@ -2259,6 +2263,30 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       onDrop: (draggedId, _targetId, e) => {
         const at = dropAt(e)
         at.to.dropTrashDrag(draggedId, at.targetId, at.zone)
+        at.to.onMounted()
+      },
+    }),
+  )
+  off.push(
+    bindDropTarget(c, {
+      kind: 'docRef',
+      targetId: (e) => dropAt(e).targetId,
+      accept: (id, e) => {
+        const at = dropAt(e)
+        return at.to.acceptDocRef(id, at.targetId, at.zone)
+      },
+      effect: () => 'copy',
+      hint: (_id, e) => (br.dragHit?.(e.clientX, e.clientY) ? '' : dropHint(dropAt(e).place, true)),
+      mark: (_id, e) => {
+        const at = dropAt(e)
+        const el = at.targetId ? at.to.rowEl(at.targetId) : null
+        if (el) at.to.showDropTarget(el, at.zone)
+        else at.to.showDropTarget(null, null)
+      },
+      unmark: () => br.clearDropTarget(),
+      onDrop: (draggedId, _targetId, e) => {
+        const at = dropAt(e)
+        at.to.dropDocRef(draggedId, at.targetId, at.zone)
         at.to.onMounted()
       },
     }),

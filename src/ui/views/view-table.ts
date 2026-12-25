@@ -54,6 +54,7 @@ import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/prop
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { onAssetsChange } from '../../view/asset-views.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
+import { clearDragBlock, setDragBlock } from '../../view/dnd.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
   CHILDREN_COLUMN,
@@ -944,13 +945,11 @@ export class ViewTable {
       if (this.root.dataset.rowDrag !== '1') return
       e.stopPropagation()
       this.draggingRow = r.block.id
-      if (e.dataTransfer) {
-        e.dataTransfer.setData('text/plain', r.block.id)
-        e.dataTransfer.effectAllowed = 'move'
-      }
+      setDragBlock(e.dataTransfer, r.block.id)
     })
     marker.addEventListener('dragend', () => {
       this.draggingRow = ''
+      clearDragBlock()
       this.clearDropMarks()
     })
     left.appendChild(marker)
@@ -959,6 +958,7 @@ export class ViewTable {
     row.addEventListener('dragover', (e) => {
       if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return
       e.preventDefault()
+      e.stopPropagation()
       const rect = row.getBoundingClientRect()
       this.clearDropMarks()
       row.dataset.drop = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
@@ -969,9 +969,11 @@ export class ViewTable {
     row.addEventListener('drop', (e) => {
       if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return
       e.preventDefault()
+      e.stopPropagation()
       const place = row.dataset.drop ?? 'after'
       const from = this.draggingRow
       this.draggingRow = ''
+      clearDragBlock()
       this.clearDropMarks()
       if (!from || from === r.block.id) return
       const index = this.deps.host().children.findIndex((c) => c.id === r.block.id)

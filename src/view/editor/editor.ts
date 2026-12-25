@@ -5996,6 +5996,9 @@ export class BlockEditor {
        */
       dropDrag: (draggedId, targetId, zone, asRef) => this.drag.drop(draggedId, targetId, zone, asRef),
       dropTrashDrag: (draggedId, targetId, zone) => this.drag.dropTrash(draggedId, targetId, zone),
+      acceptDocRef: (docRef, targetId) =>
+        this.store.find(docRef) !== undefined && (targetId === null || locate(this.doc, targetId) !== undefined),
+      dropDocRef: (docRef, targetId, zone) => this.drag.dropDocRef(docRef, targetId, zone),
       endDrag: () => this.drag.end(),
 
       /**
