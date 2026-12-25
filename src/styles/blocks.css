@@ -147,12 +147,12 @@
       (var(--ref-card-start) - var(--ref-card-pad))
   );
   --result-count-w: 4ch;
-  --result-inset: var(--ui-gap-3);
+  --result-inset: var(--ui-gap-4);
   --result-gap: var(--ui-gap-4);
   margin-inline: var(--ref-panel-shift) calc(-1 * var(--ref-panel-shift));
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk {
-  padding-inline-end: calc(var(--result-count-w) + var(--ui-gap-4));
+  padding-inline-end: calc(var(--result-count-w) + 2 * var(--ui-gap-4));
 }
 /* 只有根块标和第 0 层导轨在卡片外，子块的折叠钮随正文缩进。 */
 :is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .left,
@@ -160,8 +160,7 @@
   margin-left: calc(-1 * var(--ui-gutter-shift) - var(--ref-dot-shift));
   margin-right: calc(var(--ui-gutter-shift) - var(--ui-marker-tighten) + var(--ref-dot-shift));
 }
-:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .rail-self,
-:is(.mount-editor, .queryview-editor) > .sec > .blk:not([data-depth='0']) > .left > .blk-sel {
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .rail-self {
   margin-inline-start: calc(-1 * var(--ref-dot-shift));
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk > .rails > .rail {
@@ -188,14 +187,14 @@
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-meta {
   position: absolute;
-  inset-inline-end: 0;
+  inset-inline-end: var(--ui-gap-4);
   top: calc(var(--result-inset) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
-  justify-content: flex-start;
+  justify-content: flex-end;
   min-inline-size: var(--result-count-w);
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .blk-meta > .ref-badge {
-  color: var(--ui-ok);
-  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  background: var(--ui-bg-hover);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -204,9 +203,33 @@
   position: absolute;
   pointer-events: none;
   inset-block: 0 var(--result-gap);
-  inset-inline: var(--ref-card-start) calc(var(--result-count-w) + var(--ui-gap-1));
+  inset-inline: var(--ref-card-start) 0;
   border: var(--ui-sep) solid var(--ui-border);
   border-radius: var(--ui-radius-xl);
+}
+/*
+ * 批量选择：整张卡是点击目标，选中就是整张卡变色。
+ * 行自己的底板在这里退场：同一次选中不画两层底色。
+ */
+:is([data-picking='1'].mount-editor, [data-picking='1'] .queryview-editor) > .sec > .blk {
+  cursor: pointer;
+}
+:is([data-picking='1'].mount-editor, [data-picking='1'] .queryview-editor) > .sec:hover::after {
+  border-color: var(--ui-accent);
+}
+/* 键盘走到哪一条 */
+:is(.mount-editor, .queryview-editor) > .sec[data-pick-cursor]::after,
+:is(.tv-row, .vcard)[data-pick-cursor] {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: -2px;
+}
+:is(.mount-editor, .queryview-editor) > .sec[data-picked]::after {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-row-selected]::after {
+  background: none;
 }
 :is(.mount-editor, .queryview-editor) .blk-props-line[data-props-density='summary'] :is(.blk-prop-name, .blk-prop-ico) {
   position: absolute;
@@ -330,10 +353,6 @@
 .blk[data-textsel-block]::after {
   background: var(--ui-textsel-block-bg);
 }
-/* 勾了框的行左侧多一道短线，和块选区区分 */
-.blk[data-row-selected]::after {
-  box-shadow: inset 2px 0 0 var(--ui-accent);
-}
 /* 自动镜像单块选中：改由岛首行贴合内容的细蓝圆角框表达，不叠整行淡蓝底 */
 .blk[data-mirror='auto'][data-blocksel-single]:not([data-drag-lift])::after {
   background: none;
@@ -436,39 +455,11 @@
   position: relative;
 }
 
-/* 查询大纲的行首选择列：只在接了批量面的视图里让出 20px；块标/导轨的 x
-   随同一个 --ui-blk-gutter 平移，行首几何仍只有一条来源。
-   选择列右缘之外先让折叠钮热区（caret-out）再回补行首左移：depth 0 的折叠钮
-   左缘 = gutter - shift - caret-out 必须 ≥ 选择列宽，否则压进选框 2px。 */
-.queryview-editor[data-sel='1'],
-.mount-editor[data-sel='1'] {
-  --ui-blk-gutter: calc(var(--ui-select-w) + var(--ui-caret-out) + var(--ui-gutter-shift));
-}
-.blk-sel {
-  position: absolute;
-  /* 行首选择列在整个 indent 之外（与表格的选择列同一位置）：深度不改变它，
-     也不会盖住祖先导轨。 */
-  left: calc(var(--ui-gutter-shift) - var(--ui-blk-gutter) - var(--depth, 0) * var(--ui-indent));
-  top: 0;
-  height: 100%;
-  width: var(--ui-select-w);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  pointer-events: none;
-}
-.blk:hover > .left > .blk-sel,
-.blk-sel:has(input:checked),
-.blk-sel:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-.blk-sel input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  cursor: pointer;
+/* 结果卡的圆点与折叠钮摆在卡外左侧：这一列的地方由编辑器自己留够，
+   不留就会伸出查询体，被它的 `overflow: hidden` 裁掉——看不见，也点不到。 */
+.queryview-editor,
+.mount-editor {
+  --ui-blk-gutter: calc(var(--ui-marker-slot) + var(--ui-caret-out) + var(--ui-gutter-shift));
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -3705,15 +3696,11 @@
 .queryview-head {
   min-height: var(--ui-row-h);
 }
-.queryview-head[data-selecting='1'] {
-  background: var(--ui-accent-soft);
-  border-radius: var(--ui-radius-sm);
-  box-shadow: inset 2px 0 0 var(--ui-accent);
-}
 .queryview-head[data-selecting='1'] .queryview-count,
 .queryview-head[data-selecting='1'] .queryview-topcount,
 .queryview-head[data-selecting='1'] .queryview-stale,
 .queryview-head[data-selecting='1'] .queryview-options,
+.queryview-head[data-selecting='1'] .queryview-views,
 .queryview-head[data-selecting='1'] .queryview-hidden,
 .queryview-head[data-selecting='1'] .queryview-refresh,
 .queryview-head[data-selecting='1'] .queryview-foldall,
@@ -3729,8 +3716,17 @@
   display: flex;
 }
 .queryview-head .queryview-selcount {
-  /* 行内不抢宽：让条件摘要那一格吃掉空白，把操作推到右端（与正常态同一条收缩律） */
-  flex: none;
+  /* 把「全选／操作／完成」推到右端 */
+  flex: 1;
+}
+/* 工具一律靠右，条件摘要在不在都不挪：没有刷新的面由筛选、再由看法那颗接手推开 */
+.queryview-head > .queryview-refresh,
+.queryview-refresh[hidden] ~ .queryview-options,
+.queryview-options[hidden] ~ .queryview-views {
+  margin-left: auto;
+}
+.queryview-refresh:not([hidden]) ~ .queryview-views {
+  margin-left: 0;
 }
 .queryview-count,
 .queryview-stale,
@@ -3754,15 +3750,75 @@
   gap: var(--ui-gap-2);
   min-width: 0;
 }
+/* 筛选词一行：条件是上下文，不是工具——一颗词就是一条，点它去掉 */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding-top: var(--ui-gap-4);
+  font-size: var(--ui-fs-sm);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.filter-bar[hidden] {
+  display: none;
+}
+.filter-bar button {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ui-btn-h);
+  max-width: 100%;
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  padding: 0 var(--ui-gap-4);
+  background: none;
+  font: inherit;
+  color: var(--ui-text);
+  cursor: pointer;
+}
+.filter-bar .filter-word {
+  gap: var(--ui-gap-2);
+  background: var(--chip-bg, var(--ui-accent-soft));
+}
+.filter-bar .filter-word[data-side='remove'] {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-tertiary);
+}
+.filter-word-x {
+  display: inline-flex;
+  opacity: var(--ui-quiet);
+}
+.filter-word:hover .filter-word-x {
+  opacity: 1;
+}
+.filter-bar .filter-mode {
+  border-radius: var(--ui-radius-md);
+  padding: 0 var(--ui-gap-3);
+  background: var(--ui-bg-hover);
+}
+.filter-bar .filter-act {
+  border-radius: var(--ui-radius-md);
+  padding: 0 var(--ui-gap-3);
+  color: var(--ui-text-tertiary);
+}
+.filter-bar .filter-act:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
 /* 派生抬头里的批量条：正常态不占位；选择态换内容（全选保留，「这一栏是什么」让位）。 */
 .mount-derived-head > .queryview-selbar {
   display: none;
   flex: 1;
 }
+.mount-derived-head[data-selecting='1'] {
+  flex: 1;
+}
 .mount-derived-head[data-selecting='1'] > .queryview-selbar {
   display: flex;
 }
-.mount-derived-head[data-selecting='1'] > :not(.queryview-selbar):not(.queryview-selall) {
+.mount-derived-head[data-selecting='1'] > :not(.queryview-selbar),
+.mount-tabs[data-selecting='1'] > :not(.mount-derived-head) {
   display: none;
 }
 .queryview-selcount {
@@ -3772,31 +3828,33 @@
   font-weight: var(--ui-fw-medium);
   color: var(--ui-text);
 }
+.queryview-selall,
 .queryview-selops,
 .queryview-selclear {
   border: 0;
   background: none;
-  padding: 0 var(--ui-gap-1);
+  padding: 0 var(--ui-gap-3);
   min-width: 24px;
-  height: 24px;
-  border-radius: var(--ui-radius-sm);
+  height: var(--ui-btn-h);
+  border-radius: var(--ui-radius-md);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
   color: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.queryview-selops:hover,
+.queryview-selall:disabled,
+.queryview-selops:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.queryview-selall:enabled:hover,
+.queryview-selops:enabled:hover,
 .queryview-selclear:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
-}
-.queryview-selall {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--ui-accent);
-  cursor: pointer;
 }
 .queryview-title {
   font-weight: 600;
@@ -3919,27 +3977,21 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: var(--ui-gap-2);
+  height: var(--ui-btn-h);
   background: none;
   border: 0;
-  padding: 0;
+  border-radius: var(--ui-radius-md);
+  padding: 0 var(--ui-gap-3);
   font: inherit;
+  font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
   cursor: pointer;
 }
 .queryview-options:hover,
 .mount-derived-lens:hover {
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
-}
-/* 派生栏的镜头生效（筛选/分组/看法/类型）：一点状态色——它没有条件 pill 可承接 */
-.mount-derived-lens[data-active='1']::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--ui-accent);
 }
 .queryview-refresh {
   margin-left: auto;
@@ -4667,24 +4719,25 @@
   height: auto;
 }
 /*
-  **内联体是正文里的一块面板**，不是正文的续行：查询结果与手写正文同字号、同缩进、
-  同一条左边缘时，读者会把结果读成「这块自己的内容」。抬一层底色 ＋ 圆角 ＋ 边线，
-  让它和上面那一行（查询块本身）分成「问题」与「答案」两层。
+  **内联体不垫底、不描边**：与反链面板同一副样子——结果各自是一张描边的卡，
+  外面再套一层框就是框里套框。问题（查询块那一行）与答案靠抬头这一行分开。
 */
-/* 挂载面＝非中心表面（与侧槽同一档）：tab 条就是这一栏的抬头，不再叠 24px 让位，
-   结构线仍在（与 `.mount-derived-head` 同一套几何，切栏不跳变）。 */
+/* 挂载面＝非中心表面（与侧槽同一档）：tab 条就是这一栏的抬头，不再叠让位与结构线。 */
 .queryview[data-surface='mount'] {
-  margin-top: var(--ui-gap-3);
-  padding-top: var(--ui-gap-2);
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 .queryview[data-surface='inline'] {
   margin-top: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-  background: var(--ui-surface-sunken);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
+  padding: 0 0 var(--ui-gap-2);
+  border: 0;
   display: flex;
   flex-direction: column;
+}
+/* 查询体贴着这一行的正文左缘，折叠钮还要再往左伸一点 */
+.queryview[data-surface='inline'] .queryview-editor {
+  margin-inline-start: var(--ui-gap-4);
 }
 .queryview[data-surface='inline'] .queryview-body {
   flex: 1 1 auto;
@@ -4704,9 +4757,8 @@
 /* ---------------------------------------------------------- 挂载区（块底）
    一条 tab 条 ＋ 一个 body：箱子是块的 chrome，列表是共享 store 的活块（可原地编辑）。
 
-   **它是一块面板，不是正文的一行**：正文可以一直往下读，挂载区是「这一屏/这一天
-   下面另开的一栏」。所以它用底色 ＋ 圆角 ＋ 边线从正文里浮出来（2026-11-20 试过
-   平铺无底色的版本，用户看两版后拍板**保留卡片脸**）。
+   **不垫底色**：每条结果自己有边框，外面再铺一层灰就是框里套框（2026-12-25 用户拍板
+   去掉；11-20 那次保留底色时，结果还没有各自的边框）。与正文的分界由上方留白与标签条承担。
    ⚠️ 间距仍归容器：块自己的 padding/margin 不变，这里是面板自己的内边距。
 
    **对齐要跟着正文的竖线走**：左外缘落在块标列（`--ui-blk-gutter`）——
@@ -4780,10 +4832,7 @@
      正文越过它读作「溢出」。左右各贴各的竖线，不对称是对的。 */
   margin-inline: calc(var(--ui-blk-gutter) - var(--ui-gutter-shift)) 0;
   padding: var(--ui-gap-3);
-  background: var(--ui-surface-sunken);
   container: mount / inline-size;
-  /* 挂载区是正文里的一段 chrome，不是卡片：边界由底色差与竖线对齐承担，不另画框。 */
-  border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-sm);
 }
 /* 中心段尾才有「正文竖线」可对：内容边从温和档（10px）收到文本列（12＋20＝32px）。
@@ -4813,8 +4862,10 @@
   -webkit-user-select: none;
 }
 .mount-tabs {
+  --mount-head-h: 32px;
   display: flex;
   align-items: center;
+  min-height: var(--mount-head-h);
   gap: var(--ui-gap-1);
   flex-wrap: nowrap;
   min-width: 0;
@@ -4824,7 +4875,7 @@
 .mount-tabscroll {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-5);
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
@@ -4839,21 +4890,21 @@
 .mount-empty[hidden] {
   display: none;
 }
-/* 一栏 ＝ 一个 tab ＋（用户栏才有）一个 ×。两条按钮同一个盒子，靠底色表达激活。 */
+/* 一栏 ＝ 一个 tab ＋（用户栏才有）一个 ×。两条按钮同一个盒子。 */
 .mount-tabwrap {
   display: flex;
   align-items: center;
-  border-radius: var(--ui-radius-sm);
-  color: var(--ui-text-secondary);
+  height: var(--mount-head-h);
+  color: var(--ui-text-tertiary);
 }
 .mount-tabwrap:hover {
-  /* 悬停是中性反馈，用半透明覆盖：面板自身有底色，再铺一层同色就看不见了 */
-  background: var(--ui-bg-hover);
-}
-.mount-tabwrap[data-active='1'] {
-  /* 激活＝「我圈定了这一栏」，与页列表／中心 tab 用同一个语义色，不靠同色深浅 */
-  background: var(--ui-accent-soft);
   color: var(--ui-text);
+}
+/* 激活那一栏：字变重，脚下一道线。线画在内侧，横滚槽裁不到它 */
+.mount-tabwrap[data-active='1'] {
+  color: var(--ui-text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 0 var(--ui-accent);
 }
 /*
  * 拖拽换序：拖动中的那一栏淡出，落点画一条**左/右插入线**（tab 条是横排的，上下线会被误读成「换行」）。
@@ -4871,8 +4922,10 @@
 .mount-tab {
   background: none;
   border: 0;
-  padding: var(--ui-gap-1) var(--ui-gap-3);
+  height: 100%;
+  padding: 0 var(--ui-gap-1);
   font: inherit;
+  font-size: var(--ui-fs-md);
   color: inherit;
   cursor: pointer;
   border-radius: var(--ui-radius-sm);
@@ -4916,7 +4969,7 @@
   color: var(--ui-text);
 }
 .mount-body {
-  margin-top: var(--ui-gap-2);
+  margin-top: var(--ui-gap-4);
   /* 建 BFC：子元素（.queryview 的 24px 上外距等）收进盒内算高，不许塌穿到父级——
      换栏时首子元素在「带外距的视图宿主」与「无外距的派生抬头」之间换人，
      塌穿会让身体顶边漂移，整页高度跟着变（换栏抖动的又一来源）。 */
@@ -4928,14 +4981,12 @@
 .mount-derived-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   justify-content: flex-end;
-  flex: 0 1 auto;
-  min-width: 0;
+  /* 不缩不换行：地方不够时让页签那一槽横滚，「筛选」与看法始终在同一行 */
+  flex: none;
   max-width: 100%;
   margin-left: auto;
   gap: var(--ui-gap-2);
-  row-gap: var(--ui-gap-1);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
@@ -4952,6 +5003,10 @@
   max-width: 100%;
 }
 .mount-derived-count {
+  margin-inline-start: var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-normal);
+  font-variant-numeric: tabular-nums;
   color: var(--ui-text-tertiary);
 }
 .mount-derived-kinds {
@@ -4963,58 +5018,14 @@
 .mount-derived-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ui-gap-2);
-  row-gap: var(--ui-gap-1);
   margin-left: auto;
   min-width: 0;
   max-width: 100%;
 }
-/* 改指向（反链／成员栏抬头）：与「大纲」同型——有边框的轻按钮。
-   独立类名：抬头按钮各是测试锚点，共用类名会让按类名点「第二颗」的用例撞上。 */
-.mount-derived-retarget {
-  display: inline-flex;
-  align-items: center;
-  height: var(--ui-btn-h);
-  padding: 0 var(--ui-gap-2);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-sm);
-  font-weight: var(--ui-fw-normal);
-}
-.mount-derived-retarget:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
 .mount-derived-lens[data-active='1'] {
   color: var(--ui-accent);
-}
-/*
-  一键折/展（引用栏抬头）：与「筛选」同观感但**独立类名**——抬头的按钮各有自己的
-  断言锚点，共用类名会让按类名点「筛选」的测试撞上第二颗。装的是图标，收紧内距、垂直居中；
-  方向由 JS 换图标（折 ⇄ 展），样式不随方向变。
-*/
-.mount-derived-bulkfold {
-  background: none;
-  border: 0;
-  padding: 0 var(--ui-gap-1);
-  font: inherit;
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-  border-radius: var(--ui-radius-sm);
-  display: inline-flex;
-  align-items: center;
-}
-.mount-derived-bulkfold:hover {
-  color: var(--ui-text);
-  background: var(--ui-bg-hover);
-}
-.mount-derived-bulkfold .ico {
-  width: var(--ui-icon-md);
-  height: var(--ui-icon-md);
 }
 .mount-editor {
   min-height: var(--ui-line-h);
@@ -8100,7 +8111,7 @@ button.blk-auto-chip {
     .marker, .grip, .marker-mark, .marker-ring, .fold, .fold .ico, .rail, .blk-insert, .blk-acts, .blk-act .ico, .blk-alias-acts,
     .blk-props-manage, .blk-props-line, .props-section-ico, .blk-cover-resize, .tx-caret-anchor, .atom-handle-face, .atom-handle-caret,
     .tag-chip-caret .ico, .shell-row, .mirror-hug-ring, .mirror-sync-badge, .blk-auto-help-caret, .asset-book, .asset-book-act, .asset-resize,
-    .vcol, .vcard, .vcard-sel, .vm-node-actions
+    .vcol, .vcard, .vm-node-actions
   ),
 [data-render-settling] :is(.marker, .tx-caret-anchor)::before,
 [data-render-settling] :is(.marker, .tx-caret-anchor)::after {

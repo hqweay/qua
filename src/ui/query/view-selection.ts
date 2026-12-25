@@ -15,10 +15,26 @@ export class ViewSelection {
   private ids = new Set<string>()
   /** Shift 连选的起点；单击/切换后落到那一行 */
   private anchor: string | null = null
+  /**
+   * 在不在批量选择里。不能用「选中数 > 0」代替：刚进来时一条都没选，
+   * 点结果却已经是「选它」而不是「打开它」。
+   */
+  private on = false
   private readonly onChange: () => void
 
   constructor(onChange: () => void) {
     this.onChange = onChange
+  }
+
+  get picking(): boolean {
+    return this.on
+  }
+
+  /** 进入批量选择（还没选任何一条） */
+  begin(): void {
+    if (this.on) return
+    this.on = true
+    this.onChange()
   }
 
   has(id: string): boolean {
@@ -38,11 +54,12 @@ export class ViewSelection {
   toggle(id: string): void {
     if (this.ids.has(id)) this.ids.delete(id)
     else this.ids.add(id)
+    this.on = true
     this.anchor = id
     this.onChange()
   }
 
-  /** 点一行（`extend` ＝ Shift 连选）：表格/卡片/大纲行首 checkbox 共用这一条 */
+  /** 点一行（`extend` ＝ Shift 连选）：表格/卡片/大纲共用这一条 */
   pick(id: string, extend: boolean, order: readonly string[]): void {
     if (extend) this.extendTo(id, order)
     else this.toggle(id)
@@ -59,18 +76,22 @@ export class ViewSelection {
     }
     const [lo, hi] = i <= j ? [i, j] : [j, i]
     for (let k = lo; k <= hi; k++) this.ids.add(order[k]!)
+    this.on = true
     this.onChange()
   }
 
   /** 表头三态：全选当前 order；再点一次由调用方判「全选 ⇒ 清空」 */
   selectAll(order: readonly string[]): void {
     this.ids = new Set(order)
+    this.on = true
     this.anchor = order[0] ?? null
     this.onChange()
   }
 
+  /** 清空并退出批量选择 */
   clear(): void {
-    if (this.ids.size === 0 && this.anchor === null) return
+    if (!this.on && this.ids.size === 0 && this.anchor === null) return
+    this.on = false
     this.ids.clear()
     this.anchor = null
     this.onChange()
@@ -84,6 +105,7 @@ export class ViewSelection {
     const next = new Set(ids)
     if (next.size === this.ids.size && [...next].every((id) => this.ids.has(id))) return
     this.ids = next
+    this.on = next.size > 0
     this.anchor = ids[0] ?? null
     this.onChange()
   }
@@ -97,7 +119,14 @@ export class ViewSelection {
         changed = true
       }
     }
+    // 结果空了就没有东西可选：别留一条「点一条，选一条」对着空白
+    if (valid.size === 0 && this.on && !changed) {
+      this.clear()
+      return true
+    }
     if (changed) {
+      // 选中的都没了：没有目标的批量条留着也没用
+      if (this.ids.size === 0) this.on = false
       if (this.anchor !== null && !this.ids.has(this.anchor)) this.anchor = this.ids.values().next().value ?? null
       this.onChange()
     }

@@ -2192,7 +2192,7 @@ export function setupPanels(deps: PanelsDeps) {
           trigger ? { el: trigger } : undefined,
         ),
       // 视图切换是下拉：贴着按钮弹「视图…」菜单（行仍由装配层现画）
-      openViewMenu: (owner, anchor, trigger) => app.openViewMenu(owner, anchor, trigger),
+      openViewMenu: (owner, anchor, trigger, extra) => app.openViewMenu(owner, anchor, trigger, extra ? { extra } : undefined),
       openSlice: (owner, viewId, anchor) => app.openViewSlice(owner, viewId, anchor),
       // 镜头面板：宽面下开、右槽左开（`placement` 由 ViewHost 按表面给）；
       // 宿主面：面板里的目录格开菜单住在面板之上，不拆面板
@@ -2841,6 +2841,9 @@ export function setupPanels(deps: PanelsDeps) {
     mount: () => vh.mount(),
     sync: () => vh.sync(),
     dispose: () => vh.dispose(),
+    beginPick: () => vh.beginPick(),
+    endPick: () => vh.endPick(),
+    canPick: () => vh.canPick(),
   })
 
   /**

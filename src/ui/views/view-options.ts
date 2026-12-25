@@ -12,6 +12,8 @@ import { ViewAxesPanel } from './view-axes.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 
 export interface ViewOptionsDeps {
+  /** 见 `ViewAxesDeps.part` */
+  part?: 'filter' | 'view'
   owner: ViewOwnerRef
   /** 配哪一张：命名视图 id；`''` ＝ 默认看法（活读：切视图不换面板） */
   viewId: () => string
@@ -81,6 +83,7 @@ export interface ViewOptionsSurface {
 }
 
 export interface ViewOptionsArgs {
+  part?: 'filter' | 'view'
   owner: ViewOwnerRef
   viewId: () => string
   invoke: ViewOptionsDeps['invoke']
@@ -94,6 +97,7 @@ export interface ViewOptionsArgs {
 
 export class ViewOptionsPanel {
   readonly root: HTMLElement
+  readonly part: 'filter' | 'view' | undefined
   private readonly deps: ViewOptionsDeps
   private readonly axes: ViewAxesPanel
   /** 上次整面画的读数签名（不含显示白名单）与白名单签名：只有白名单变了就只刷显示段 */
@@ -102,7 +106,9 @@ export class ViewOptionsPanel {
 
   constructor(deps: ViewOptionsDeps) {
     this.deps = deps
+    this.part = deps.part
     this.axes = new ViewAxesPanel({
+      ...(deps.part ? { part: deps.part } : {}),
       read: () => {
         const r = deps.read()
         const common = {
@@ -268,6 +274,7 @@ export class ViewOptionsPanel {
  */
 export function makeViewOptionsDeps(args: ViewOptionsArgs): ViewOptionsDeps {
   return {
+    ...(args.part ? { part: args.part } : {}),
     owner: args.owner,
     viewId: args.viewId,
     invoke: args.invoke,

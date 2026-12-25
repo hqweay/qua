@@ -9,7 +9,7 @@
  */
 import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { capturePanelFocus, renderQuickFilter, restorePanelFocus } from '../chrome/quick-filter.ts'
+import { renderQuickFilter, repaintPanel } from '../chrome/quick-filter.ts'
 import { renderCalendarTime, type CalendarTimeValue } from './calendar-time.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, focusDirPick, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -44,7 +44,8 @@ import type { QueryNode } from '../../core/query/query.ts'
 import type { ViewRecord } from '../../core/views/records.ts'
 import type { SortKey } from '../../core/query/query.ts'
 import { t } from '../../core/infra/msg.ts'
-import { isImageAssetRow, withCoverage } from '../../core/index.ts'
+import {
+  authoredTextOf, isImageAssetRow, withCoverage } from '../../core/index.ts'
 
 /** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
 export const STRUCTURE_GROUP = '\u0000structure'
@@ -87,12 +88,17 @@ export interface ViewAxesWrite {
 }
 
 export interface ViewAxesDeps {
+  /**
+   * 只画哪一半：`filter`＝「筛选」弹层，`view`＝「更多设置」弹层；缺省全画（抽屉、块菜单）。
+   * 仍是同一台面板——拆成两张是为了点开筛选时眼前只有筛选。
+   */
+  part?: 'filter' | 'view'
   read: () => ViewAxesRead
   write: ViewAxesWrite
   /** 开放目录取值（排序字段/分组键/日期列/封面列）：装配层开可搜索菜单，面板不认 Layers 实例 */
   openDirMenu: OpenDirMenu
   /** 写成功后重画这一面（拥有者重画选项面板，派生栏重画镜头） */
-  refresh: () => void
+  refresh: () => HTMLElement | void
   fields: () => readonly {
     id: string
     label: string
@@ -146,8 +152,10 @@ export class ViewAxesPanel {
 
   /** 按 `axesFor` 现画支持的轴；`inserts` 让宿主在某一轴前塞自己的专属段 */
   render(inserts: readonly ViewAxesInsert[] = []): void {
-    // 整面重画前记焦点身份、画完寻回：否则每次配置写入都把焦点扔回正文（与筛选面板同一条缝）
-    const focusKey = capturePanelFocus(this.root)
+    repaintPanel(this.root, () => this.paint(inserts))
+  }
+
+  private paint(inserts: readonly ViewAxesInsert[]): void {
     const read = this.deps.read()
     const axes = axesFor(read.source, read.view?.kind ?? 'outline')
     const paints = this.painters(read, axes)
@@ -172,7 +180,6 @@ export class ViewAxesPanel {
       note.textContent = t('ui.view.optionsNone')
       this.root.append(note)
     }
-    restorePanelFocus(this.root, focusKey)
   }
 
   /**
@@ -184,8 +191,10 @@ export class ViewAxesPanel {
     const memberKeys = view === null && read.source.kind === 'query' ? read.memberSort : undefined
     const viewSort = view !== null && axes.includes('sort') ? () => this.renderViewSort(view) : undefined
     const memberSort = memberKeys !== undefined ? () => this.renderMemberSort(memberKeys) : undefined
+    const part = this.deps.part
+    if (part === 'filter') return { filter: axes.includes('filter') ? () => this.renderFilter() : undefined }
     return {
-      filter: axes.includes('filter') ? () => this.renderFilter() : undefined,
+      filter: axes.includes('filter') && part !== 'view' ? () => this.renderFilter() : undefined,
       sort: viewSort ?? memberSort,
       group: axes.includes('group') ? () => this.renderGroup() : undefined,
       time: axes.includes('time') ? () => this.renderTime() : undefined,
@@ -219,8 +228,9 @@ export class ViewAxesPanel {
     return body
   }
 
-  private refresh(): void {
-    this.deps.refresh()
+  /** 返回重画后真在屏上的那一台：派生栏每次写入都换一台新面板，`this.root` 已经离开文档 */
+  private refresh(): HTMLElement {
+    return this.deps.refresh() ?? this.root
   }
 
   /**
@@ -252,10 +262,13 @@ export class ViewAxesPanel {
       t('ui.view.opt.filterHint'),
       ...(source.kind === 'children' ? [t('ui.view.opt.maskHint')] : []),
     ].join(' ')
-    const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
+    const alone = this.deps.part === 'filter'
+    // 单独一张时整张就是筛选，不必再写一个「筛选」标题
+    const body = alone ? this.root.appendChild(document.createElement('div')) : this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
     const chips = chipsOfFilter(filter)
     const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
     const candidates = this.deps.candidates?.()
+    let texts: string[] | null = null
     renderQuickFilter(body, {
       records: () => this.deps.filterCandidates(),
       ...(candidates !== undefined ? { candidates: () => candidates } : {}),
@@ -291,6 +304,9 @@ export class ViewAxesPanel {
           }
         : {}),
       search: true,
+      ...(alone ? { barOutside: true } : {}),
+      // 每敲一个字都要数一遍：正文只取一次，别让查询跟着逐键重跑
+      textCount: (q) => (texts ??= this.deps.filterCandidates().map((r) => authoredTextOf(r.block))).filter((x) => x.includes(q)).length,
     })
   }
 
@@ -320,18 +336,18 @@ export class ViewAxesPanel {
   private renderViewSort(view: ViewConfig): void {
     if (view.kind === 'list-table') return
     const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
-    paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
+    paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft, refocus) => {
       this.deps.write.sort(draft)
-      this.refresh()
+      refocus(this.refresh())
     }, this.deps.openDirMenu)
   }
 
   /** 查询的成员顺序：改的是取哪些、按什么序，不是视图的显示序 */
   private renderMemberSort(memberKeys: readonly SortKey[]): void {
     const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'), 'lucide:arrow-up-down')
-    paintSortRows(body, this.sortKeys(), memberKeys.map((s) => ({ ...s })), (draft) => {
+    paintSortRows(body, this.sortKeys(), memberKeys.map((s) => ({ ...s })), (draft, refocus) => {
       this.deps.write.memberSort?.(draft)
-      this.refresh()
+      refocus(this.refresh())
     }, this.deps.openDirMenu)
   }
 

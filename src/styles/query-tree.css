@@ -2,13 +2,12 @@
    就地展开的「组 ＋ 叶子行」：缩进与竖线复用块编辑器的 token。
 
    它是一块**卡片**：条件与结果回答两个问题（「选哪些」与「选出来什么」），
-   同底色会让它们连成一片。卡片给一层边框与内边距，把条件从结果区里分出来。 */
+   同底色会让它们连成一片。结果是一张张描边的卡，条件就用一块浅底、不描边。 */
 .queryview-tree {
-  margin: var(--ui-gap-2) 0 var(--ui-gap-1);
-  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-3);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface);
+  margin: var(--ui-gap-2) 0 var(--ui-gap-4);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-sunken);
   /*
    * 条件树是表单：说明句（note／empty／jsonhint）与行标签是 chrome，
    * 不参与正文选区。输入控件与只读 JSON 例外——那是用户要编辑/复制的字节。
@@ -36,24 +35,12 @@
   align-items: center;
   gap: var(--ui-gap-2);
   min-height: 24px;
-  padding-bottom: var(--ui-gap-1);
-  border-bottom: 1px solid var(--ui-border-subtle);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
-}
-.qt-body {
-  padding-top: var(--ui-gap-1);
 }
 .qt-title {
   color: var(--ui-text-secondary);
   font-weight: var(--ui-fw-medium);
-}
-.qt-count {
-  font-variant-numeric: tabular-nums;
-}
-/* 取消/收起：几何（高/内距/居中）归 `.ui-btn` 原语，这里只把它推到行尾 */
-.qt-close {
-  margin-left: auto;
 }
 
 .qt-group {
@@ -73,59 +60,74 @@
 /* 组头只放短词：且／或 ＋ 非。长句在树上重复 N 次就是噪声。
    「且／或」是一个**看得见的下拉**（保留原生箭头）：它是控件，不是一段紫字。 */
 .qt-mode {
-  height: 22px;
+  height: 24px;
   padding: 0 var(--ui-gap-1);
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--ui-text-secondary);
+  color: var(--ui-text);
   font: inherit;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
   cursor: pointer;
 }
 .qt-mode:hover {
   background: var(--ui-bg-hover);
-  border-color: var(--ui-border-subtle);
 }
 /* 方向是**修饰**：缺省「—」是句子的无标状态（没有关系，不是第四个选项名）⇒ 压到几乎看不见；
    挂上关系短语（在…之下／其下有…／链上有…）才是真信息，恢复常色。hover/focus 亮起来，保证可发现。 */
 .qt-dir {
   color: var(--ui-text-tertiary);
-  opacity: var(--ui-quiet);
 }
 .qt-dir[data-set='1'] {
   color: var(--ui-text-secondary);
   opacity: 1;
 }
-.qt-row:hover .qt-dir[data-set='0'],
-.qt-row:focus-within .qt-dir[data-set='0'],
-.qt-group-head:hover .qt-dir[data-set='0'],
-.qt-group-head:focus-within .qt-dir[data-set='0'] {
-  opacity: 1;
+/* 「不满足」：开着才常显；没开的那些只在这一行被碰到时出来 */
+button.qt-not {
+  height: 24px;
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
 }
-/* 「非」是一枚开关：勾上时整枚变强调色，而不是只有一个 12px 的小方框 */
-.qt-not {
+button.qt-not:hover {
+  background: var(--ui-bg-hover);
+}
+button.qt-not[aria-pressed='true'] {
+  color: var(--ui-warn);
+  font-weight: var(--ui-fw-medium);
+}
+/* 「含子标签」开关 */
+label.qt-not {
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
-  height: 22px;
-  padding: 0 var(--ui-gap-2);
-  border-radius: var(--ui-radius-pill);
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   cursor: pointer;
 }
-.qt-not:hover {
-  background: var(--ui-bg-hover);
-}
-.qt-not:has(input:checked) {
-  background: var(--ui-accent-soft);
-  color: var(--ui-text);
-}
-.qt-not input {
+label.qt-not input {
   width: 13px;
   height: 13px;
   margin: 0;
   accent-color: var(--ui-accent);
+}
+/* 缺省的方向词与没开的「不满足」不占位：句子从主语读起 */
+.qt-dir[data-set='0'],
+button.qt-not[aria-pressed='false'] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+:is(.qt-row, .qt-group-head):is(:hover, :focus-within) > :is(.qt-dir[data-set='0'], button.qt-not[aria-pressed='false']) {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* 每级缩进 = --ui-indent；竖线用伪元素画，不占布局（否则缩进会多 1px） */
@@ -147,11 +149,11 @@
   width: 1px;
   background: var(--ui-rail);
 }
-/* 空条件没有组头，也就没有「子项」：竖线与缩进都没有指代对象，去掉 */
-.qt-group[data-qt-empty-root='1'] > .qt-children {
+/* 最外层就是这一块本身，不缩进也不画线；竖线只用来圈出套在里面的那一组 */
+.qt-group[data-qt-depth='0'] > .qt-children {
   margin-left: 0;
 }
-.qt-group[data-qt-empty-root='1'] > .qt-children::before {
+.qt-group[data-qt-depth='0'] > .qt-children::before {
   display: none;
 }
 
@@ -246,8 +248,22 @@ select.qt-value {
   background: var(--ui-surface);
   outline: none;
 }
-.qt-value.ui-input {
+/* 值是句子里唯一有底的一段：扫一眼就知道每条填了什么 */
+.qt .qt-value {
   width: auto;
+  border-radius: var(--ui-radius-pill);
+  padding: 0 var(--ui-gap-4);
+  background: var(--ui-surface);
+}
+.qt input.qt-value:not([type='date'], [type='number']) {
+  min-width: 8rem;
+}
+.qt .qt-kind {
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+.qt input[type='date']::-webkit-calendar-picker-indicator {
+  opacity: var(--ui-quiet);
 }
 .qt-kind,
 .qt-field,
@@ -335,18 +351,21 @@ select.qt-value {
   opacity: 1;
 }
 
-/* 「加」动作行：两个直接动作并列、恒定在场，间距离开不挤。
-   点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不随交互跳变。
-   按钮几何一律归 `.ui-btn` 原语（与浮层其它按钮同高/同内距/文字居中）。 */
-.qt-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-2);
-  align-items: center;
-  margin-top: var(--ui-gap-1);
+/* 加一条：每组末尾一颗安静的字，挑什么在它打开的目录里 */
+.qt-add {
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
 }
-.qt-actions .ui-btn {
-  white-space: nowrap;
+.qt-add:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
 }
 
 /* 「最多」与「应用」都收在抬头：条件卡的 body 只剩条件本身，不再有分隔线和表单脚 */
@@ -599,10 +618,6 @@ select.qt-value {
 .qsp-add {
   align-self: flex-start;
   min-width: 0;
-}
-
-.qsp-apply {
-  align-self: flex-end;
 }
 
 /* ---------------------------------------------------------- 格式行（{mark}） */

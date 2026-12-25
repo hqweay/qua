@@ -307,3 +307,9 @@ test('存在量化行是完整条件：空值行不进「未完成」（应用�
   assert.equal(treeOfSpec({ where: { text: '' } as unknown as QuerySpec['where'] }), null)
   assert.equal(treeOfSpec({ where: { children: false } as unknown as QuerySpec['where'] }), null)
 })
+
+test('刚加的空组算没填完：当场写进去会先变成一条都不命中；根组空着是「还没有条件」', () => {
+  const root = { kind: 'group' as const, mode: 'all' as const, not: false, items: [] }
+  assert.equal(treeIncomplete(root), false)
+  assert.equal(treeIncomplete({ ...root, items: [{ ...root, mode: 'any' as const }] }), true)
+})

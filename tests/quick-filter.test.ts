@@ -143,15 +143,15 @@ test('逆投影：认得出的形状原样读回来（往返逐字节相等，�
 })
 
 test('逆投影：认不出的形状返回 null（树里拼的复杂条件不许被画成两颗 chip）', () => {
-  assert.equal(chipsOfFilter({ text: '读书' }), null, '按正文的条件不属于 chips 的词表')
-  assert.equal(chipsOfFilter({ all: [{ text: 'a' }, pageAtom('a-page')] }), null, '混进一颗认不出的就整份不认')
+  assert.equal(chipsOfFilter({ text: { nonempty: true } }), null, '「有正文」不属于 chips 的词表')
+  assert.equal(chipsOfFilter({ all: [{ text: { nonempty: true } }, pageAtom('a-page')] }), null, '混进一颗认不出的就整份不认')
   assert.equal(
     chipsOfFilter({ not: { any: [pageAtom('a-page'), pageAtom('b-page')] } }),
     null,
     '排除只认单个原子（复合取反不是 chips 的词表）',
   )
   assert.equal(chipsOfFilter({ any: [] }), null, '空 any 不冒充「或」chips')
-  assert.equal(chipsOfFilter({ any: [pageAtom('a-page'), { text: '读书' }] }), null, 'any 组里混进非原子就是复合条件')
+  assert.equal(chipsOfFilter({ any: [pageAtom('a-page'), { text: { nonempty: true } }] }), null, 'any 组里混进非原子就是复合条件')
   assert.equal(
     chipsOfFilter({ all: [pageAtom('a-page'), { any: [tagAtom('任务'), tagAtom('想法')] }] }),
     null,
@@ -162,6 +162,18 @@ test('逆投影：认不出的形状返回 null（树里拼的复杂条件不许
     null,
     '根层出现多组 any 不冒充单组或',
   )
+})
+
+test('直接打的字也是一颗 chip：原样往返、能切或、能排除；宿主哨兵不冒充打的字', () => {
+  const typed = { text: '读书' }
+  assert.deepEqual(chipsOfFilter(typed), { include: [typed], remove: [], mode: 'all' })
+  const both = filterAddAtom(typed, tagAtom('任务'), 'include').node
+  assert.deepEqual(both, { all: [typed, tagAtom('任务')] })
+  assert.deepEqual(filterSetMode(both, 'any').node, { any: [typed, tagAtom('任务')] })
+  assert.deepEqual(filterAddAtom(both, typed, 'remove').node, { all: [tagAtom('任务'), { not: typed }] }, '挪到排除')
+  assert.deepEqual(filterAddAtom(typed, { text: '读书' }, 'include').changed, false, '同样的字不重复加')
+  assert.equal(chipsOfFilter({ text: '$self' }), null, '`$self` 是宿主的名字，不能摆成一颗「含 $self」')
+  assert.equal(chipsOfFilter({ text: '' }), null)
 })
 
 /* ------------------------------------------------------------ 候选 */
@@ -404,7 +416,7 @@ test('切换且／或：chips 树即时重投影，单颗也记住模式；复�
     '带排除时切或＝根 all 里 any 组＋根层 not',
   )
 
-  const complex: QueryNode = { any: [a, { text: '读书' }] }
+  const complex: QueryNode = { any: [a, { text: { nonempty: true } }] }
   assert.deepEqual(filterSetMode(complex, 'all'), { node: complex, changed: false }, '复合条件不被切换拆开')
   assert.deepEqual(filterSetMode(null, 'any'), { node: null, changed: false }, '没有条件不产生模式状态')
   const onlyRemove = { not: a }
@@ -480,7 +492,7 @@ test('任意条件树上的 chip 编辑：追加进根 all，挪列是改手势�
   assert.deepEqual(moved.node, { all: [b, { not: a }] }, '挪列不是并存')
 
   // 复杂条件不被拆开：整棵树当作一个子项，新 chip 追加
-  const complex: QueryNode = { any: [pageAtom('a-page'), { text: '读书' }] }
+  const complex: QueryNode = { any: [pageAtom('a-page'), { text: { nonempty: true } }] }
   const appended = filterAddAtom(complex, a, 'include')
   assert.deepEqual(appended.node, { all: [complex, a] })
 

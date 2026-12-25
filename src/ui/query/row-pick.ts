@@ -1,0 +1,88 @@
+/**
+ * **批量选择时，整条结果就是点击目标**：大纲、表格、卡片共用这一份手势。
+ *
+ * 结果行是活的（正文能写、标签能点、卡片一点就打开），所以在捕获阶段整个接走——
+ * 等到冒泡再处理，光标已经落进正文、那一块也已经打开了。没在批量选择时一律放行。
+ */
+import { t } from '../../core/infra/msg.ts'
+
+export interface RowPickDeps {
+  picking: () => boolean
+  /** 哪些 id 是一条结果（展开出来的上下文子块不是）；点下去那一刻取一次 */
+  targets: () => ReadonlySet<string>
+  pick: (id: string, extend: boolean) => void
+}
+
+/** 只吞指针手势：滚轮、右键菜单照旧 */
+const SWALLOW = ['pointerdown', 'mousedown', 'click', 'dblclick', 'dragstart'] as const
+
+export function bindRowPick(root: HTMLElement, deps: RowPickDeps): () => void {
+  const onEvent = (e: Event): void => {
+    if (!deps.picking()) return
+    if (e instanceof MouseEvent && e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.type !== 'click' || !(e.target instanceof Element)) return
+    const targets = deps.targets()
+    const id = pickedIdAt(e.target, (x) => targets.has(x))
+    if (id !== null) deps.pick(id, (e as MouseEvent).shiftKey)
+  }
+  for (const type of SWALLOW) root.addEventListener(type, onEvent, true)
+  return () => {
+    for (const type of SWALLOW) root.removeEventListener(type, onEvent, true)
+  }
+}
+
+/**
+ * 点在哪条结果上。
+ *
+ * 大纲是扁平 DOM：展开的子块是结果行的**后续兄弟**，不在它里面，所以先往前找、再往外找。
+ */
+export function pickedIdAt(from: Element, target: (id: string) => boolean): string | null {
+  for (let host = from.closest<HTMLElement>('[data-block-id]'); host; host = host.parentElement?.closest<HTMLElement>('[data-block-id]') ?? null) {
+    let row: Element | null = host
+    while (row) {
+      const id = row.getAttribute('data-block-id')
+      if (id !== null && target(id)) return id
+      row = host.classList.contains('blk') ? row.previousElementSibling : null
+    }
+  }
+  return null
+}
+
+/**
+ * 键盘那一半：焦点在「已选 N 项」上，↑↓ 在结果间移动，空格或回车选，`Shift` 连选。
+ * 移到哪条画一圈，并把那条的文字念出来（这一格是 `aria-live`）。
+ */
+export function bindPickKeys(
+  bar: HTMLElement,
+  body: HTMLElement,
+  deps: { order: () => readonly string[]; pick: (id: string, extend: boolean) => void },
+): void {
+  bar.tabIndex = 0
+  bar.setAttribute('aria-live', 'polite')
+  bar.dataset.tip = t('ui.view.pickKeys')
+  let at = ''
+  const unmark = (): void => body.querySelectorAll('[data-pick-cursor]').forEach((el) => el.removeAttribute('data-pick-cursor'))
+  bar.addEventListener('blur', () => {
+    unmark()
+    bar.removeAttribute('aria-label')
+  })
+  bar.addEventListener('keydown', (e) => {
+    const order = deps.order()
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const i = order.indexOf(at)
+      const next = e.key === 'ArrowDown' ? Math.min(i + 1, order.length - 1) : Math.max(i - 1, 0)
+      at = order[next] ?? ''
+      unmark()
+      const row = at === '' ? null : body.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(at)}"]`)
+      const card = row?.classList.contains('blk') ? (row.closest<HTMLElement>('.sec') ?? row) : row
+      card?.setAttribute('data-pick-cursor', '')
+      card?.scrollIntoView({ block: 'nearest' })
+      bar.setAttribute('aria-label', `${bar.textContent ?? ''} · ${(row?.textContent ?? '').trim().slice(0, 60)}`)
+    } else if ((e.key === ' ' || e.key === 'Enter') && order.includes(at)) deps.pick(at, e.shiftKey)
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+  })
+}

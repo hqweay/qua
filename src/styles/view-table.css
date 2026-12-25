@@ -10,7 +10,6 @@
   align-items: center;
   gap: var(--ui-gap-2);
   /* 视图切换贴着抬头右侧：它是这一栏最常点的东西 */
-  margin-left: auto;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
@@ -47,11 +46,11 @@
   gap: var(--ui-gap-1);
   min-width: 0;
   max-width: 100%;
-  height: 24px;
-  padding: 0 var(--ui-gap-2);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: none;
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-sm);
   font-weight: var(--ui-fw-normal);
@@ -253,7 +252,6 @@
 .tv {
   --tv-row-h: 36px;
   --tv-gutter-w: 22px;
-  --tv-sel-w: 28px;
   --tv-act-w: 28px;
   --qv-cols: 240px;
   margin-top: var(--ui-gap-2);
@@ -270,8 +268,6 @@
   overscroll-behavior-x: contain;
   /* 表自己滚：不这样，长表会把整页拉长，而页面滚动时窗口化的账算不准 */
   max-height: min(60vh, 640px);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
   background: var(--ui-surface);
 }
 .tv-head,
@@ -281,23 +277,12 @@
   align-items: center;
   min-width: min-content;
 }
-.tv[data-sel='1'] .tv-head,
-.tv[data-sel='1'] .tv-row {
-  grid-template-columns: var(--tv-sel-w) var(--tv-gutter-w) var(--qv-cols) var(--tv-act-w);
-}
-.tv[data-sel='1'] .tv-row > .tv-gutter {
-  left: var(--tv-sel-w);
-}
-.tv[data-sel='1'] .tv-head > .tv-title,
-.tv[data-sel='1'] .tv-row > .tv-title {
-  left: calc(var(--tv-sel-w) + var(--tv-gutter-w));
-}
 .tv-head {
   position: sticky;
   top: 0;
   z-index: var(--ui-z-sticky-head);
   height: var(--ui-row-h);
-  background: var(--ui-surface-sunken);
+  background: var(--ui-surface);
   border-bottom: 1px solid var(--ui-border-subtle);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
@@ -323,38 +308,6 @@
 }
 .tv-cell {
   padding: 0 var(--ui-gap-4);
-}
-/* 选择列：常驻命中区、checkbox 只在 hover/已选时显形（阅读是主任务） */
-.tv-head > .tv-sel,
-.tv-row > .tv-sel {
-  position: sticky;
-  left: 0;
-  z-index: var(--ui-z-sticky-cell);
-  background: var(--ui-surface);
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.tv-head > .tv-sel {
-  background: var(--ui-surface-sunken);
-}
-.tv-row:hover > .tv-sel {
-  background: var(--ui-surface-sunken);
-}
-.tv-sel > input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  cursor: pointer;
-  opacity: 0;
-}
-.tv-row:hover .tv-sel > input,
-.tv-sel > input:checked,
-.tv-sel > input:indeterminate,
-.tv-head:hover .tv-sel > input,
-.tv-sel > input:focus-visible {
-  opacity: 1;
 }
 /* 首列（标题）与行首那一格都钉住：横向滚到右边时还知道这一行是谁 */
 .tv-head > .tv-title,
@@ -388,16 +341,14 @@
 .tv-row[data-selected='1']:hover {
   background: var(--ui-accent-soft);
 }
-.tv-row[data-selected='1'] > .tv-sel,
 .tv-row[data-selected='1'] > .tv-title,
 .tv-row[data-selected='1'] > .tv-gutter,
-.tv-row[data-selected='1']:hover > .tv-sel,
 .tv-row[data-selected='1']:hover > .tv-title,
 .tv-row[data-selected='1']:hover > .tv-gutter {
   background-color: var(--ui-surface);
   background-image: linear-gradient(var(--ui-accent-soft), var(--ui-accent-soft));
 }
-.tv[data-sel='1'] .tv-row[data-selected='1'] > .tv-sel {
+.tv-row[data-selected='1'] > .tv-gutter {
   box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 .tv-head > .tv-h {
@@ -1186,30 +1137,6 @@ button.queryview-chip:hover {
   /* 两格之间的空气不该吃掉卡身的点击（格自己声明 pointer-events） */
   pointer-events: none;
 }
-/* 卡角选择框：只在 hover/已选时显形。放右上角是为了不压块标（左上角是行首）。 */
-.vcard-sel {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--ui-gap-1);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
-}
-.vcard:hover .vcard-sel,
-.vcard-sel:has(input:checked),
-.vcard-sel:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-.vcard-sel input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  cursor: pointer;
-}
 .vcards .vcard:hover,
 .vcard:focus-within {
   border-color: var(--ui-border);
@@ -1454,7 +1381,7 @@ button.queryview-chip:hover {
 .vc-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: var(--ui-gap-1);
+  gap: var(--ui-sep);
 }
 .vc-grid[data-weeknums='1'] {
   grid-template-columns: auto repeat(7, minmax(0, 1fr));
@@ -1487,9 +1414,8 @@ button.queryview-chip:hover {
   flex-direction: column;
   gap: var(--ui-gap-1);
   min-height: 4.5rem;
-  padding: var(--ui-gap-1);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
+  padding: var(--ui-gap-2);
+  box-shadow: 0 0 0 var(--ui-sep) var(--ui-border-subtle);
   min-width: 0;
   cursor: pointer;
 }
@@ -1498,9 +1424,14 @@ button.queryview-chip:hover {
 .vc-day[data-other='1'] {
   opacity: var(--ui-quiet);
 }
-/* 今天有描边：一个没有「当前」的网格里，第一眼要找的就是今天 */
-.vc-day[data-today='1'] {
-  outline: 1px solid var(--ui-accent);
+/* 今天的日期反白成一颗圆：一个没有「当前」的网格里，第一眼要找的就是今天 */
+.vc-day[data-today='1'] .vc-day-num {
+  align-self: flex-start;
+  min-width: 1.6em;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  color: var(--ui-surface);
+  text-align: center;
 }
 .vc-day-num {
   color: var(--ui-text-tertiary);
@@ -1952,14 +1883,19 @@ body[data-axis='wide'] .vm-viewall { display: none; }
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-xs);
-  padding: var(--ui-gap-1) var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  padding: var(--ui-gap-2) 0;
+}
+/* 组名后面一道线拉到头：说清这一组管到哪，不必铺底色 */
+.vgroup-head::after {
+  content: '';
+  flex: 1;
+  height: var(--ui-sep);
+  background: var(--ui-border-subtle);
 }
 .vgroup-name {
-  flex: 1;
   min-width: 0;
 }
 .vgroup-count {

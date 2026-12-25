@@ -33,6 +33,7 @@ import {
   passThroughRefTarget,
   prop,
   quickFilterAtomId,
+  quickFilterAtomText,
   quickFilterAtomIsUnder,
   queryFieldsOf,
   viewQuickFilterCandidates,
@@ -238,6 +239,8 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     })
 
   const labelOf = (atom: QuickFilterAtom): string => {
+    const typed = quickFilterAtomText(atom)
+    if (typed !== null) return t('ui.filter.textWord', { q: typed })
     const id = quickFilterAtomId(atom)
     const b = deps.kb.get(id)
     const label = b ? displayTextOf(b) || id.slice(-4) : id.slice(-4)

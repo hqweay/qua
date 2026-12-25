@@ -93,16 +93,8 @@ export interface EditableBlockDeps {
    * 按集合判等去重。
    */
   onBlockSelection?: (ids: readonly string[]) => void
-  /**
-   * **行首选择槽**（查询视图的批量面）：给 `has/pick` 就交给编辑器在每行画一个
-   * hover checkbox；省略＝不画。全选与批量动作归承载它的视图宿主。
-   */
-  rowSelection?: {
-    has: (id: string) => boolean
-    /** 只在这些 id 上画 checkbox（省略 ⇒ 每一行都画） */
-    target?: (id: string) => boolean
-    pick: (id: string, extend: boolean) => void
-  }
+  /** 批量选择的选中态；点选、全选与批量动作归承载它的视图宿主 */
+  rowSelection?: { has: (id: string) => boolean }
   /**
    * 结构动作能在哪一层寻址（见 `ViewOpts.structuralScope`）。
    * 反链/查询结果/镜像的根是派生的，传 `'roots'`；正文不传。

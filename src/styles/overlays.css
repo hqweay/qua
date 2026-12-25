@@ -1131,21 +1131,44 @@
 }
 /* 分段按钮（看法／显示路径）与「类型」都挂 `.ui-btn` 原语：
    选中态只有一种（accent），这里不再各画一套——复位规则也因 ui-btn 而不必 */
-.popover.lenspop .quick-filter-chip {
+/* 选择器带上 `button`：上面那条复位更具体，少这一格边框与内距就全被清掉 */
+.popover.lenspop button.quick-filter-chip:not(.ui-btn) {
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
   max-width: 100%;
+  height: 26px;
   border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
-  padding: 0 var(--ui-gap-2);
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
-  line-height: 1.6;
-}
-.popover.lenspop .quick-filter-chip:hover {
+  border-radius: var(--ui-radius-pill);
+  padding: 0 var(--ui-gap-4);
+  font-size: var(--ui-fs-sm);
   color: var(--ui-text);
-  background: var(--ui-bg-hover);
+}
+.popover.lenspop button.quick-filter-chip:not(.ui-btn):hover {
+  border-color: var(--ui-accent);
+}
+.popover.lenspop button.quick-filter-chip[data-on='include']:not(.ui-btn) {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+.popover.lenspop button.quick-filter-chip[data-on='remove']:not(.ui-btn) {
+  border-color: var(--ui-warn);
+  background: var(--ui-warn-border);
+}
+.popover.lenspop .quick-filter-group {
+  gap: var(--ui-gap-3);
+}
+.popover.lenspop[data-part='filter'] {
+  min-width: 24rem;
+}
+.popover.lenspop .quick-filter-chip .atom-tag {
+  background: none;
+  padding: 0;
+  font-weight: var(--ui-fw-normal);
+}
+.popover.lenspop .quick-filter-chip-n {
+  min-width: 0;
+  font-size: var(--ui-fs-xs);
 }
 .popover.lenspop .quick-filter-clear,
 .popover.lenspop .quick-filter-edit {
