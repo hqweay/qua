@@ -929,10 +929,13 @@ export class RenderOps {
     const heights = this.ensureHeightIndex()
     const head = this.ed.container.querySelector<HTMLElement>('.ph[data-ph="head"]')
     const tail = this.ed.container.querySelector<HTMLElement>('.ph[data-ph="tail"]')
+    const anchor = head || tail ? this.captureViewportAnchor() : null
     if (head && this.winFrom > 0) head.style.height = `${heights.index.prefix(this.winFrom)}px`
     if (tail && this.winTo < rows.length) {
       tail.style.height = `${heights.index.total - heights.index.prefix(this.winTo)}px`
     }
+    // 后台量到窗口外的行会改头占位高度；头占位在视口上方，不改滚位正在看的行会自己漂走
+    this.restoreViewportAnchor(anchor)
   }
 
   /**
