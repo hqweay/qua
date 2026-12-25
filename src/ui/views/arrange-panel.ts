@@ -220,18 +220,14 @@ export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close
         ...m.actions.map((a) => {
           const b = document.createElement('button')
           b.type = 'button'
-          b.className = 'arrange-chip ui-bare'
+          b.className = 'arrange-chip arrange-act ui-bare'
           b.dataset.arrange = `act:${a.id}`
+          b.setAttribute('aria-label', a.label)
+          b.dataset.tip = a.hint ? `${a.label}（${a.hint}）` : a.label
           const ico = document.createElement('span')
           ico.className = 'arrange-ico'
           renderIcon(ico, a.icon, 'circle-help', 'sm')
-          b.append(ico, document.createTextNode(a.label))
-          if (a.hint) {
-            const h = document.createElement('span')
-            h.className = 'arrange-count'
-            h.textContent = a.hint
-            b.append(h)
-          }
+          b.append(ico)
           b.addEventListener('click', () => {
             if (a.stay) {
               a.run()

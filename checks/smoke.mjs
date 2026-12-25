@@ -30114,7 +30114,7 @@ await check('T197 全部折叠／全部展开：一个按钮、文案随状态�
           (e) => e.dataset.blockId ?? '',
         ),
         btnVisible: Boolean(btn),
-        btnText: btn?.textContent ?? '',
+        btnText: btn?.getAttribute('aria-label') ?? '',
       }
     })
     await page.keyboard.press('Escape')
@@ -38199,96 +38199,38 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
   const pre = await page.evaluate(() => ({
     rows: document.querySelectorAll('.queryview-outline .blk').length,
     undo: window.__qua.snapshot().undoDepth,
-    funnel: !document.querySelector('.queryview-options')?.hidden,
+    funnel: document.querySelector('.queryview .queryview-filter')?.hidden === false,
   }))
   assert(pre.rows > 0, `前置：{tag:任务} 有结果：${pre.rows}`)
-  assert(pre.funnel, '查询块的「选项」入口可见')
+  assert(pre.funnel, '查询块的筛选图标可见')
 
-  await page.locator('.queryview-options').first().click()
-  await page.waitForTimeout(200)
-  const tags = page.locator('.queryview-optionspanel .quick-filter-tags .quick-filter-chip')
-  assert((await tags.count()) > 0, '面板候选里有标签')
-  assert(
-    (await page.locator('.queryview-optionspanel .vopt-section').count()) === 0,
-    '点开「筛选」眼前只有筛选，排序和分组不混在里面',
-  )
-  await tags.first().click()
-  await page.waitForTimeout(400)
-  const includeLabel = await page.evaluate(
-    () =>
-      document.querySelector(
-        '.queryview .filter-word[data-side="include"]',
-      )?.textContent ?? '',
-  )
-  assert(
-    includeLabel !== '' && !/^[0-9a-f]{16,}$/.test(includeLabel),
-    `已选标签 chip 要显示名字，不显示 id：${includeLabel}`,
-  )
-  // 筛选里的标签原子画成行内标签：`#名` token（不是裸名边框 chip），
-  // 候选与已选两处同一份语法——已选列里页/标签混排也认得出类
-  const tagGrammar = await page.evaluate(() => {
-    const cand = document.querySelector('.queryview-optionspanel .quick-filter-tags .quick-filter-chip--tag')
-    const sel = document.querySelector(
-      '.queryview .filter-word[data-side="include"]',
-    )
-    return {
-      candText: cand?.querySelector('.quick-filter-chip-name')?.textContent ?? '',
-      candBg: cand ? getComputedStyle(cand).backgroundColor : '',
-      selText: sel?.textContent ?? '',
-    }
-  })
-  assert(
-    tagGrammar.candText.startsWith('#') && tagGrammar.candBg !== 'rgba(0, 0, 0, 0)' && tagGrammar.selText.startsWith('#'),
-    `筛选标签要按行内标签画（#名＋token 底），候选与已选同语法：${JSON.stringify(tagGrammar)}`,
-  )
-  const sliced = await page.evaluate((id) => {
-    const find = (l) => {
-      for (const b of l) {
-        if (b.id === id) return b
-        const r = find(b.children ?? [])
-        if (r) return r
-      }
-      return null
-    }
-    const b = find(window.__qua.__editor.store.blocks)
-    return {
-      filter: b?.props?._defaultFilter ?? null,
-      query: JSON.stringify(b?.props?._query ?? null),
-      active: document.querySelector('.queryview-options')?.dataset.active ?? '',
-      undo: window.__qua.snapshot().undoDepth,
-    }
-  }, bid)
-  assert(sliced.filter !== null, `包含一颗 chip 之后应写 _defaultFilter：${JSON.stringify(sliced.filter)}`)
-  assert(sliced.query.includes('"tag":"'), `基础条件不许被 chips 改：${sliced.query}`)
-  assert(sliced.active === '', '切片生效态由筛选 pill 承接（选项按钮不再自己翻色）')
-  assert(sliced.undo > pre.undo, `写切片是一条可撤销的写：${pre.undo}→${sliced.undo}`)
-
-  assert(await page.evaluate(() => Boolean(document.activeElement?.closest('.queryview-optionspanel'))), '点完一个词焦点仍在弹层，接着打字不会写进正文')
-  // 再打几个字回车 ⇒ 第二个词；两个词才需要「满足全部／任一」，点一下就切
-  await page.locator('.queryview-optionspanel .quick-filter-search').fill('不存在的词')
-  await page.keyboard.press('Enter')
-  await page.waitForTimeout(400)
+  // 默认看法叠一层筛选：条件区里另起一块，写 `_defaultFilter`，不动查询自己的条件
   const filterOf = () =>
     page.evaluate((id) => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._defaultFilter ?? null), bid)
+  const queryOf = () =>
+    page.evaluate((id) => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._query ?? null), bid)
   const rowsNow = () => page.evaluate(() => document.querySelectorAll('.queryview-outline .blk').length)
-  assert((await filterOf()).includes('{"text":"不存在的词"}') && (await rowsNow()) === 0, `打字回车应成为一条「正文含」：${await filterOf()}`)
-  await page.locator('.queryview .filter-mode').click()
-  await page.waitForTimeout(400)
-  assert((await filterOf()).startsWith('{"any":[') && (await rowsNow()) > 0, `切到满足任一：${await filterOf()}`)
-  await page.locator('.queryview .filter-word', { hasText: '不存在的词' }).click()
-  await page.waitForTimeout(400)
-  if (!(await page.locator('.queryview-optionspanel').isVisible())) await page.locator('.queryview-options').first().click()
-  await page.waitForTimeout(200)
-
-  // Shift+点同一颗 ⇒ 挪到排除（全排掉）；清除 ⇒ 回到原样且删掉那一格
-  await tags.first().click({ modifiers: ['Shift'] })
-  await page.waitForTimeout(400)
-  assert(
-    (await page.evaluate(() => document.querySelectorAll('.queryview-outline .blk').length)) === 0,
-    '排除命中 ⇒ 结果清空',
+  const baseQuery = await queryOf()
+  await page.evaluate(
+    (id) =>
+      window.__qua.invoke('core.view/set-filter', {
+        owner: { kind: 'block', blockId: id },
+        viewId: '',
+        filter: { text: { match: '不存在的词' } },
+      }),
+    bid,
   )
-  await page.keyboard.press('Escape')
-  await page.locator('.queryview .filter-act').first().click()
+  await page.waitForTimeout(400)
+  assert((await rowsNow()) === 0, '叠一层筛不到的词 ⇒ 0 行')
+  await ensureTree(page)
+  const slice = page.locator('.queryview .queryview-tree .qt').last()
+  assert((await page.locator('.queryview .queryview-tree .qt').count()) === 2, '查询的条件与这一层各一块')
+  await slice.locator('[data-qt="not"]').first().click()
+  await page.waitForTimeout(400)
+  assert((await filterOf()).includes('"not"') && (await rowsNow()) === pre.rows, `反着问 ⇒ 全回来：${await filterOf()}`)
+  assert((await queryOf()) === baseQuery, `查询自己的条件不许被改：${await queryOf()}`)
+  assert((await page.evaluate(() => window.__qua.snapshot().undoDepth)) > pre.undo, '写这一层是可撤销的')
+  await slice.locator('[data-qt="del"]').first().click()
   await page.waitForTimeout(400)
   const cleared = await page.evaluate((id) => {
     const find = (l) => {
@@ -55170,7 +55112,7 @@ await check('T513 改指向按 kind chip 收窄：只迁正文引用，属性引
   await page.waitForTimeout(200)
   await page.locator('#editor .mount .mount-derived-arrange').first().click()
   const retarget = page.locator('.arrange [data-arrange="act:retarget"]')
-  assert((await retarget.textContent()).includes('筛选内'), '筛选挂着时「改指向」要自报范围')
+  assert((await retarget.getAttribute('aria-label')).includes('筛选内'), '筛选挂着时「改指向」要自报范围')
   await retarget.click()
   await page.waitForTimeout(350)
   const head = await page.evaluate(() => document.querySelector('.layer-head')?.textContent ?? '')

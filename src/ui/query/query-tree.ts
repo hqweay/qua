@@ -989,7 +989,8 @@ export class QueryTree {
       })
     }
     out.push(
-      this.fieldSelect(fieldOptions, row.field, (next) => {
+      // 句子里只说名字；「几条有」留在挑属性的列表里
+      this.fieldSelect(fieldOptions, row.field, fields.find((f) => f.id === row.field)?.label, (next) => {
         row.field = next
         row.value = ''
         this.paint()
@@ -1027,11 +1028,12 @@ export class QueryTree {
   private fieldSelect(
     options: readonly { value: string; label: string; system: boolean; names?: readonly string[] }[],
     current: string,
+    name: string | undefined,
     onChange: (next: string) => void,
   ): HTMLButtonElement {
     const btn = dirPickButton({
       className: 'qt-field ui-bare',
-      label: options.find((o) => o.value === current)?.label ?? current,
+      label: name ?? options.find((o) => o.value === current)?.label ?? current,
       onOpen: (trigger) => {
         // paint() 会整行重画（旧按钮被摘）：先记位序，挑完把焦点送回同位序的新按钮
         const idx = [...this.box.querySelectorAll('[data-qt="field"]')].indexOf(btn)

@@ -470,6 +470,11 @@
   width: 100%;
   max-width: none;
 }
+.popover.arrange button.arrange-act {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+}
 .arrange-empty {
   margin: 0;
   padding: var(--ui-gap-3) var(--ui-gap-4);
@@ -482,10 +487,6 @@
   margin-top: var(--ui-gap-2);
   padding-top: var(--ui-gap-2);
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
-}
-.arrange-foot .arrange-count {
-  margin-inline-start: 0;
-  padding-inline-start: 0;
 }
 
 /* ---------------------------------------------------------------- 换视图：四格 */
