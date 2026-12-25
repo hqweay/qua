@@ -1769,8 +1769,10 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点带�
   await page.waitForTimeout(250)
   assert(!(await read()).trailHidden, '前置：回到子块路径应重新出现')
 
-  // ④ 多次从第一行 … 添加命令放到中间：17 颗（默认 4＋13）在 760px 行内仍放得下；
+  // ④ 多次从第一行 … 添加命令放到中间：默认那几颗再加 13 颗，在 760px 行内仍放得下；
   //    路径只含祖先链、更窄，与入口条相邻不重叠；挤不下时路径先于按钮让位
+  // 默认有几颗会随功能增减，先数再加
+  const before = (await read()).totalPins
   let added = 0
   for (let i = 0; i < 13; i++) {
     await page.click('#topbar-right-pins .pin-add')
@@ -1794,26 +1796,26 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点带�
   assert(added === 13, `应添加 13 颗中间入口：${added}`)
   await page.waitForTimeout(450)
   const filled = await read()
-  assert(filled.totalPins === 17, `默认 4＋13 应共 17 颗：${JSON.stringify({ total: filled.totalPins })}`)
+  assert(before > 0 && filled.totalPins === before + added, `原有 ${before} 颗再加 ${added} 颗，实际共 ${filled.totalPins} 颗`)
   assert(
     filled.collapsed === '1' ? filled.rect.w === 0 : filled.rect.r <= filled.pins.l + 0.5,
     `路径与入口条不得重叠（挤不下时整条让位、display:none 不占宽）：${JSON.stringify(filled)}`,
   )
   assert(
-    filled.hiddenPins === 0 && !filled.more && filled.visiblePins === 17,
-    `760px 行内 17 颗按钮仍应全部显示（路径先让位，不提前把按钮收进 …）：${JSON.stringify(filled)}`,
+    filled.hiddenPins === 0 && !filled.more && filled.visiblePins === filled.totalPins,
+    `760px 行内 ${filled.totalPins} 颗按钮仍应全部显示（路径先让位，不提前把按钮收进 …）：${JSON.stringify(filled)}`,
   )
   assert(
     filled.pins.l >= filled.head.l - 0.5 && filled.pins.r <= filled.filter.l + 0.5 && !filled.overlaps && !filled.docOverflow,
     `路径与入口条不重叠不溢出：${JSON.stringify(filled)}`,
   )
 
-  // ⑤ 收窄到 1280：入口条自己放不下 17 颗 ⇒ 现有 fit() 把尾项收进 …，点 … 能看到隐藏项；路径仍保持让位
+  // ⑤ 收窄到 1280：入口条自己放不下 ⇒ 现有 fit() 把尾项收进 …，点 … 能看到隐藏项；路径仍保持让位
   await page.setViewportSize({ width: 1280, height: 760 })
   await page.waitForTimeout(450)
   const narrow = await read()
   assert(
-    narrow.collapsed === '1' && narrow.display === 'none' && narrow.more && narrow.hiddenPins > 0 && narrow.visiblePins + narrow.hiddenPins === 17,
+    narrow.collapsed === '1' && narrow.display === 'none' && narrow.more && narrow.hiddenPins > 0 && narrow.visiblePins + narrow.hiddenPins === filled.totalPins,
     `入口条自身超宽时应收尾进 …，路径保持让位：${JSON.stringify(narrow)}`,
   )
   assert(!narrow.overlaps && !narrow.docOverflow, `收进 … 后按钮不得重叠或溢出：${JSON.stringify(narrow)}`)
@@ -1824,7 +1826,7 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点带�
   await page.keyboard.press('Escape')
 
   await ctx.close()
-  return `路径「${root.title}」祖先按钮带图标、当前块不显示；换块/顶层隐藏；17 颗入口时按钮全显不重叠，1280 窄行由 … 列 ${moreRows} 项`
+  return `路径「${root.title}」祖先按钮带图标、当前块不显示；换块/顶层隐藏；${filled.totalPins} 颗入口时按钮全显不重叠，1280 窄行由 … 列 ${moreRows} 项`
 })
 
 await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {
