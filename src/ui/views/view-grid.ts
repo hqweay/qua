@@ -2,7 +2,9 @@
  * **换个样子看**：一排带图标的按钮，点一下就换。
  *
  * 常用的四种在格子里；用户另起了名字的视图、导图这类少见的，有才列在下面。
+ * 最后是和「长什么样」有关的动作（显示哪些内容、全部折叠），带字，不让人猜图标。
  */
+import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 
 /** 四格的次序，两个面同一份 */
@@ -16,14 +18,37 @@ export interface ViewGridItem {
   run: () => void
 }
 
-export function renderViewGrid(host: HTMLElement, items: readonly ViewGridItem[], extra: readonly ViewGridItem[], close: () => void): void {
+export interface ViewGridAction {
+  id: string
+  label: string
+  icon: string
+  run: () => void
+}
+
+export const foldAction = (fold: { open: boolean; run: () => void }): ViewGridAction => ({
+  id: 'fold',
+  icon: fold.open ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down',
+  label: t(fold.open ? 'ui.view.arrange.fold' : 'ui.view.arrange.unfold'),
+  run: fold.run,
+})
+
+export function renderViewGrid(
+  host: HTMLElement,
+  items: readonly ViewGridItem[],
+  extra: readonly ViewGridItem[],
+  actions: readonly ViewGridAction[],
+  close: () => void,
+): void {
   host.classList.add('viewgrid')
-  const button = (it: ViewGridItem, cls: string): HTMLButtonElement => {
+  const button = (it: ViewGridItem | ViewGridAction, cls: string): HTMLButtonElement => {
+    const on = 'on' in it && it.on
     const b = document.createElement('button')
     b.type = 'button'
     b.className = `${cls} ui-bare`
-    b.dataset.viewPick = it.id
-    b.setAttribute('aria-pressed', it.on ? 'true' : 'false')
+    if ('on' in it) {
+      b.dataset.viewPick = it.id
+      b.setAttribute('aria-pressed', on ? 'true' : 'false')
+    } else b.dataset.viewAct = it.id
     const ico = document.createElement('span')
     ico.className = 'viewgrid-ico'
     renderIcon(ico, it.icon, 'circle-help')
@@ -33,7 +58,7 @@ export function renderViewGrid(host: HTMLElement, items: readonly ViewGridItem[]
     b.append(ico, name)
     b.addEventListener('click', () => {
       close()
-      if (!it.on) it.run()
+      if (!on) it.run()
     })
     return b
   }
@@ -41,10 +66,11 @@ export function renderViewGrid(host: HTMLElement, items: readonly ViewGridItem[]
   grid.className = 'viewgrid-cells'
   grid.append(...items.map((it) => button(it, 'viewgrid-cell')))
   host.replaceChildren(grid)
-  if (extra.length > 0) {
+  for (const rows of [extra, actions]) {
+    if (rows.length === 0) continue
     const list = document.createElement('div')
     list.className = 'viewgrid-list'
-    list.append(...extra.map((it) => button(it, 'viewgrid-row')))
+    list.append(...rows.map((it) => button(it, 'viewgrid-row')))
     host.append(list)
   }
   host.addEventListener('keydown', (e) => {

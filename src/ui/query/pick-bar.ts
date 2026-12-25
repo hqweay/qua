@@ -8,7 +8,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { bindPickKeys } from './row-pick.ts'
 import type { ViewSelection } from './view-selection.ts'
 
-export type PickAction = 'tag' | 'prop' | 'copy' | 'delete' | 'more'
+export type PickAction = 'tag' | 'prop' | 'retarget' | 'copy' | 'delete' | 'more'
 
 export interface PickBarDeps {
   selection: ViewSelection
@@ -17,12 +17,15 @@ export interface PickBarDeps {
   order: () => readonly string[]
   /** 看得见的那些，从上到下（方向键与 `Shift` 连选用） */
   visible: () => readonly string[]
+  /** 只有某些结果才有的动作（改指向只对「指向这一块」的结果有意义）；不给＝没有 */
+  can?: (action: 'retarget') => boolean
   run: (action: PickAction, ids: readonly string[], trigger: HTMLElement) => void
 }
 
 const ACTIONS: readonly { id: PickAction; label: MsgId; icon: string }[] = [
   { id: 'tag', label: 'cmd.tags.add', icon: 'lucide:hash' },
   { id: 'prop', label: 'ui.view.setProperty', icon: 'lucide:list-filter' },
+  { id: 'retarget', label: 'ui.mount.retarget', icon: 'lucide:replace' },
   { id: 'copy', label: 'cmd.editor.copy-block-text', icon: 'lucide:clipboard' },
   { id: 'delete', label: 'cmd.block.delete', icon: 'lucide:trash' },
   { id: 'more', label: 'ui.view.bar.more', icon: 'lucide:ellipsis' },
@@ -102,6 +105,9 @@ export class PickBar {
     const n = this.deps.selection.size
     this.count.textContent = n > 0 ? t('ui.view.bar.count', { count: n }) : t('ui.view.bar.none')
     this.all.textContent = t(this.deps.selection.allOf(this.deps.order()) ? 'ui.view.bar.noneAll' : 'ui.view.bar.all')
-    for (const b of this.acts) b.disabled = n === 0
+    for (const b of this.acts) {
+      b.disabled = n === 0
+      if (b.dataset.pickbar === 'retarget') b.hidden = this.deps.can?.('retarget') !== true
+    }
   }
 }

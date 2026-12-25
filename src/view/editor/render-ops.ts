@@ -586,6 +586,23 @@ export class RenderOps {
     this.shellHeights.clear()
   }
 
+  /**
+   * 换了一批根：两批里都在的那几棵，行还是原来的行，实测高接着用。
+   * 整表清掉的话，列表只是重排一下，总高就会先塌成估算、再一帧帧长回来。
+   */
+  retainHeights(roots: readonly Block[]): void {
+    const rows = new Set<string>()
+    walkForest(roots, (b) => {
+      rows.add(b.id)
+    })
+    const rootIds = new Set(roots.map((b) => b.id))
+    this.heights.retain(rows)
+    for (const id of this.mountHeights.keys()) if (!rootIds.has(id)) this.mountHeights.delete(id)
+    this.heightIndex = null
+    this.measureQueueFor = null
+    this.shellHeights.clear()
+  }
+
   /** 换虚拟化档前把当前全挂载 DOM 里量到的段尾挂载区高度带进新档 */
   captureMountedSectionMounts(): void {
     this.syncMountedSectionMounts()

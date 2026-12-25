@@ -191,7 +191,7 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
   assert.ok(COMMANDS.find((c) => c.name === 'core.automation/menu')?.hidden, '菜单 opener 需要目标，面板不裸列')
   assert.ok(COMMANDS.find((c) => c.name === 'core.automation/pin')?.hidden, '固定命令由身体调用，面板不裸列')
   // 顶层要短：没有特殊身份的普通块只看得到这些行
-  const plain = menu.filter((b) => !/blockIs|blockFoldable|blockCanHaveView|blockSelection|mentionHit|selectionEmpty|blockAsset/.test((b.when ?? '').replace('!blockIsRoot', '')))
+  const plain = menu.filter((b) => !/blockIs|blockInResults|blockFoldable|blockCanHaveView|blockSelection|mentionHit|selectionEmpty|blockAsset/.test((b.when ?? '').replace('!blockIsRoot', '')))
   assert.ok(plain.length <= 10, `普通块的右键顶层不超过 10 行：${plain.map((b) => b.submenu ?? b.command).join()}`)
   // 「有目标块」不是「编辑器有焦点」：块菜单行只读 blockMenuTarget，记录面才借得到同一张表
   for (const b of menu) {

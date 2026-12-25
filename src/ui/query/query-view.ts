@@ -32,7 +32,6 @@ import {
   expandContexts,
   hasLiveChildren,
   axesFor,
-  hasViewOptions,
   isEmptyWhere,
   isOwnEdit,
   isQueryBlock,
@@ -160,7 +159,8 @@ import { iconTool, paintIconTool } from '../chrome/icon-tool.ts'
 import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
 import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
-import { renderViewGrid, VIEW_CELLS } from '../views/view-grid.ts'
+import { hasDisplayOptions, type OptionsPart } from '../views/view-axes.ts'
+import { foldAction, renderViewGrid, VIEW_CELLS, type ViewGridAction } from '../views/view-grid.ts'
 import { STRUCTURE_GROUP } from '../views/view-axes.ts'
 import { scrollParentOf } from '../scroll.ts'
 import { armArrivedIn } from '../motion.ts'
@@ -466,8 +466,10 @@ export interface DerivedMode {
   displayOverride?: string[]
   /** 这一栏的分组键（设备状态；'' ＝ 没分组）。与看法同层：派生栏没有可写的视图配置 */
   groupBy: string
-  /** 这一栏的排序（条目上的镜头；与查询的 `sort` 同一形状） */
-  sort?: SortKey[]
+  /** 这一栏此刻的排序。现读：烤进来的话，换一次排序就得把整张表拆掉重建，画面会闪 */
+  sort: () => readonly SortKey[] | undefined
+  /** 把选中的来源块改指到别处；只有反链与成员栏给 */
+  retarget?: (ids: readonly string[], trigger: HTMLElement) => void
   /** 日历时间轴（条目上的镜头；派生栏没有可写的 `ViewConfig`） */
   calendar?: ViewConfig['calendar']
   /** 卡片形式（条目上的镜头） */
@@ -680,6 +682,7 @@ export class ViewHost {
   private maskIds: Set<string> | null = null
   /** 镜头面板（四轴一个面；懒建一台，切视图只换它读到的活配置） */
   private optionsUi: ViewOptionsPanel | null = null
+  private optionsPart: OptionsPart = 'view'
   /** 面板现在挂在哪个浮层宿主里（`null` ＝ 没开；关层时由 `onClose` 清） */
   private optionsHost: HTMLElement | null = null
   /** 「分组和排序」「换视图」此刻开着的那张 */
@@ -960,13 +963,18 @@ export class ViewHost {
         body: els.body,
         order,
         visible,
-        run: (action, ids, el) => deps.openSelectionMenu?.(ids, el.getBoundingClientRect(), el, action),
+        can: () => deps.derived?.retarget !== undefined,
+        run: (action, ids, el) => {
+          if (action === 'retarget') deps.derived?.retarget?.(ids, el)
+          else deps.openSelectionMenu?.(ids, el.getBoundingClientRect(), el, action)
+        },
       })
       els.root.append(this.pickBar.root)
       this.offRowPick = bindRowPick(els.body, {
         picking: () => selection.picking && this.canPick(),
         canBegin: () => this.canPick(),
         targets: () => new Set(order()),
+        focusBar: () => this.pickBar?.focus(),
         pick: (id, extend) => {
           selection.pick(id, extend, visible())
           // 点选不靠块选区投影：清掉残留的可见行高亮，别让两种视觉各说一套
@@ -1017,7 +1025,7 @@ export class ViewHost {
     this.els.emptyAdd.textContent = `＋ ${t('ui.query.tree.add')}`
     this.els.emptyAdd.addEventListener('click', () => {
       this.setConditionsOpen(true)
-      this.baseTree?.openAdd()
+      this.baseTree?.startAdd()
     })
     /**
      * **一台就地编辑器**：一次只编辑一处，装进被点的那一格（不是浮层）。
@@ -1238,13 +1246,6 @@ export class ViewHost {
     return this.selection !== null && (kind === undefined || kind === 'table' || kind === 'cards') && this.selectionOrder().length > 0
   }
 
-  /** 进入批量选择；焦点交给批量条，方向键能挑、Esc 能退 */
-  beginPick(): void {
-    if (!this.canPick()) return
-    this.selection?.begin()
-    this.pickBar?.focus()
-  }
-
   endPick(): void {
     this.selection?.clear()
   }
@@ -1287,7 +1288,9 @@ export class ViewHost {
     if (!(target instanceof Element)) return
     if (target.closest('input, textarea, select')) return
     if (target.closest('[data-atom-id], [data-tag-id], [data-ref-to], [data-prop-id]')) return
-    if (inForeignIsland(e, this.els.root)) return
+    // 卡片正文平时是只读的行，虽然圈在岛里，却没有自己的菜单：右键仍归这张卡
+    const readRow = target.closest('.block-rows') !== null && !(target as HTMLElement).isContentEditable
+    if (!readRow && inForeignIsland(e, this.els.root)) return
     const el = target.closest<HTMLElement>('[data-block-id]')
     if (!el?.dataset.blockId || !this.els.root.contains(el)) return
     e.preventDefault()
@@ -1489,11 +1492,12 @@ export class ViewHost {
   private derivedView(): ViewConfig | null {
     const d = this.deps.derived!
     if (d.kind === 'outline') return null
+    const sort = d.sort()
     const fallback = this.deps.kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date'
     const base = derivedPanelView(
       d.kind,
       {
-        ...(d.sort ? { sort: d.sort } : {}),
+        ...(sort && sort.length > 0 ? { sort: [...sort] } : {}),
         ...(d.calendar ? { calendar: d.calendar } : {}),
         ...(d.cards ? { cards: d.cards } : {}),
         ...(d.displayOverride ? { displayProps: d.displayOverride } : {}),
@@ -2206,7 +2210,7 @@ export class ViewHost {
       this.els.filterBtn.setAttribute('aria-expanded', this.conditionsOpen() ? 'true' : 'false')
     }
     const outline = view === null && src.kind === 'query'
-    this.els.arrangeBtn.hidden = derived || (!outline && !hasViewOptions(src, view?.kind ?? 'outline'))
+    this.els.arrangeBtn.hidden = derived || (!outline && src.kind !== 'query' && !axes.includes('sort') && !axes.includes('group'))
     if (!this.els.arrangeBtn.hidden) {
       const group = view === null ? this.outlineGroup() : groupsByStructure(view) ? '' : (view.groupBy ?? '')
       const sort = (view ? view.sort : src.kind === 'query' ? src.spec.sort : undefined) ?? []
@@ -2260,6 +2264,7 @@ export class ViewHost {
             sort: sortAxisOf({
               keys: (view ? view.sort : src.kind === 'query' ? src.spec.sort : undefined) ?? [],
               fields,
+              multi: () => this.openLens(this.els.arrangeBtn, 'sort'),
               write: (next) => {
                 if (view) {
                   this.deps.invoke('core.view/set-sort', { owner, viewId: view.id, sort: next })
@@ -2286,7 +2291,6 @@ export class ViewHost {
           box,
           () => {
             const src = this.source
-            const fold = this.foldAll()
             return {
               ...this.arrangeAxes(),
               ...(src.kind === 'query'
@@ -2302,26 +2306,8 @@ export class ViewHost {
                     },
                   }
                 : {}),
-              actions: [
-                ...(fold
-                  ? [{
-                      id: 'fold',
-                      icon: fold.open ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down',
-                      label: t(fold.open ? 'ui.view.arrange.fold' : 'ui.view.arrange.unfold'),
-                      stay: true,
-                      run: fold.run,
-                    }]
-                  : []),
-                ...(this.canPick()
-                  ? [{ id: 'pick', icon: 'lucide:list-checks', label: t('ui.view.arrange.pick'), hint: t('ui.view.arrange.pickHint'), run: () => this.beginPick() }]
-                  : []),
-                ...(hasViewOptions(src, this.view?.kind ?? 'outline')
-                  ? [{ id: 'options', icon: 'lucide:sliders-horizontal', label: t('ui.view.arrange.options'), run: () => this.openLens(btn) }]
-                  : []),
-              ],
             }
           },
-          () => this.deps.closeLens?.(),
         )
       },
       anchor: this.lensAnchor(btn),
@@ -2380,13 +2366,14 @@ export class ViewHost {
   }
 
   /**
-   * 镜头面板：**一个入口、四个轴**。宽面从图标下方开；右槽（`dock`）向主内容
+   * 显示哪些内容（`view`）与按多个属性排（`sort`）共用的浮层。宽面从图标下方开；右槽（`dock`）向主内容
    * 一侧开——320px 的列里放不下四节面板，弹层盖住结果就看不见「点一颗 chip 行怎么变」。
    */
-  private openLens(btn: HTMLElement): void {
+  private openLens(btn: HTMLElement, part: OptionsPart): void {
     if (!this.deps.openLens) return
     // 每次打开都重建：候选只在打开时算一次，沿用旧的那台会一直是第一次打开时的结果
     this.optionsUi = null
+    this.optionsPart = part
     this.deps.openLens({
       render: (host) => {
         // 旧断言按 `.queryview-optionspanel` 找面板；这个类只是浮层宿主的定位钩子，
@@ -2412,7 +2399,7 @@ export class ViewHost {
     const candidates = () => (cachedCandidates ??= this.filterCandidates())
     if (!this.optionsUi) {
       this.optionsUi = createViewOptionsPanel({
-        part: 'view',
+        part: this.optionsPart,
         owner: this.writeOwner,
         viewId: () => this.view?.id ?? '',
         invoke: (name, args) => this.deps.invoke(name, args),
@@ -2555,12 +2542,7 @@ export class ViewHost {
   }
 
   private toggleConditions(): void {
-    const open = !this.conditionsOpen()
-    this.setConditionsOpen(open)
-    if (!open) return
-    const base = this.baseSpec()
-    // 还没有条件：展开就是要加一条，直接能打字
-    if (base ? isEmptyWhere(base.where) : !filterNodeActive(this.activeFilter)) (base ? this.baseTree : this.sliceTree?.tree)?.openAdd()
+    this.setConditionsOpen(!this.conditionsOpen())
   }
 
   /** 只重画抬头与条件树，不重建正文（打开/收起条件不该重置滚动与表格） */
@@ -2701,6 +2683,17 @@ export class ViewHost {
     box.appendChild(btn)
   }
 
+  /** 和「长什么样」有关的动作：分了组时整批折叠在组标题上，这里就不再给一份 */
+  private viewActions(btn: HTMLElement): ViewGridAction[] {
+    const fold = this.groupKeys.length > 0 ? null : this.foldAll()
+    return [
+      ...(fold ? [foldAction(fold)] : []),
+      ...(hasDisplayOptions(this.source, this.view?.kind ?? 'outline')
+        ? [{ id: 'options', icon: 'lucide:sliders-horizontal', label: t('ui.view.arrange.options'), run: () => this.openLens(btn, 'view') }]
+        : []),
+    ]
+  }
+
   /** 换视图：大纲、卡片、表格、日历各一格；已有的直接切过去，没有的当场建一张 */
   private openViews(btn: HTMLElement): void {
     const owner = this.writeOwner
@@ -2729,6 +2722,7 @@ export class ViewHost {
           box,
           [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
           rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
+          this.viewActions(btn),
           () => this.deps.closeLens?.(),
         )
       },

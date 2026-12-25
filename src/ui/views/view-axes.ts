@@ -89,9 +89,24 @@ export interface ViewAxesWrite {
   }) => void
 }
 
+/**
+ * 只画哪一部分；缺省全画（抽屉、块菜单）。
+ * `view`＝「显示哪些内容」：筛选、分组、排序各有自己的入口，不在这里再摆一遍；
+ * `sort`＝按多个属性排，从排序面板的「更多」进来。
+ */
+export type OptionsPart = 'view' | 'sort'
+
+const PART_AXES: Record<OptionsPart, ReadonlySet<ViewAxis>> = {
+  view: new Set(['time', 'paths', 'display']),
+  sort: new Set(['sort']),
+}
+
+/** 「显示哪些内容」在这张看法里有没有东西可调 */
+export const hasDisplayOptions = (source: Source, kind: Parameters<typeof axesFor>[1]): boolean =>
+  axesFor(source, kind).some((a) => PART_AXES.view.has(a))
+
 export interface ViewAxesDeps {
-  /** `view`＝「更多设置」弹层，不带筛选；缺省全画（抽屉、块菜单） */
-  part?: 'view'
+  part?: OptionsPart
   read: () => ViewAxesRead
   write: ViewAxesWrite
   /** 开放目录取值（排序字段/分组键/日期列/封面列）：装配层开可搜索菜单，面板不认 Layers 实例 */
@@ -164,7 +179,7 @@ export class ViewAxesPanel {
     let painted = 0
     for (const axis of AXIS_ORDER) {
       const paint = paints[axis]
-      if (!paint) continue
+      if (!paint || (this.deps.part && !PART_AXES[this.deps.part].has(axis))) continue
       painted += 1
       for (const ins of inserts) if (ins.before === axis) ins.render(this.root)
       paint()
@@ -193,7 +208,7 @@ export class ViewAxesPanel {
     const viewSort = view !== null && axes.includes('sort') ? () => this.renderViewSort(view) : undefined
     const memberSort = memberKeys !== undefined ? () => this.renderMemberSort(memberKeys) : undefined
     return {
-      filter: axes.includes('filter') && this.deps.part !== 'view' ? () => this.renderFilter() : undefined,
+      filter: axes.includes('filter') ? () => this.renderFilter() : undefined,
       sort: viewSort ?? memberSort,
       group: axes.includes('group') ? () => this.renderGroup() : undefined,
       time: axes.includes('time') ? () => this.renderTime() : undefined,

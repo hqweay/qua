@@ -2,6 +2,7 @@
  * **分组和排序**：一块面板，选项直接摊开，点了当场生效、面板不关。
  *
  * 属性再多，外面也只有一行：填得最多的几个放外面，其余进「更多」（能搜、认拼音，写着几条有）。
+ * 这里只有「怎么分、怎么排」：折叠、多选、改指向各有各的地方，不往这儿塞。
  * 此刻正用着的那个一定在外面——被收进「更多」就看不出现在按什么排的了。
  */
 import { t } from '../../core/infra/msg.ts'
@@ -31,23 +32,14 @@ export interface ArrangeAxis {
   custom?: string
   dir?: 'asc' | 'desc'
   pick: (id: string) => void
-}
-
-export interface ArrangeAction {
-  id: string
-  icon: string
-  label: string
-  hint?: string
-  /** 做完留在面板里（折叠／展开） */
-  stay?: boolean
-  run: () => void
+  /** 按好几个一起排：另开一张能拖先后的清单 */
+  multi?: () => void
 }
 
 export interface ArrangeModel {
   group?: ArrangeAxis
   sort?: ArrangeAxis
   limit?: { value: number; write: (n: number) => void }
-  actions: readonly ArrangeAction[]
 }
 
 type AxisKey = 'group' | 'sort'
@@ -63,7 +55,7 @@ export function shownOptions(axis: ArrangeAxis, max: number): ArrangeOption[] {
 }
 
 /** 返回「照现状重画」：别处改了分组、换了视图时由宿主调 */
-export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close: () => void): () => void {
+export function renderArrange(host: HTMLElement, read: () => ArrangeModel): () => void {
   host.classList.add('arrange')
   let more: AxisKey | '' = ''
   let query = ''
@@ -122,7 +114,7 @@ export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close
         : { ...o, label: `${o.label} ${axis.dir === 'desc' ? '↓' : '↑'}`, tip: t('ui.view.arrange.flip') }
     const chips: HTMLElement[] = [
       chip(`${key}:`, { id: '', label: axis.none }, axis.current === '' && axis.custom === undefined, () => pick(key, '')),
-      ...(axis.custom !== undefined ? [chip(`${key}:custom`, { id: '', label: axis.custom }, true, () => undefined)] : []),
+      ...(axis.custom !== undefined ? [chip(`${key}:custom`, { id: '', label: axis.custom }, true, () => axis.multi?.())] : []),
       ...shown.map((o) => chip(`${key}:${o.id}`, label(o), o.id === axis.current, () => pick(key, o.id))),
     ]
     if (rest > 0) {
@@ -196,6 +188,11 @@ export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close
     })
     fill()
     box.append(input, list)
+    if (axis.multi) {
+      const b = chip(`${key}:multi`, { id: '', label: t('ui.view.arrange.multiSort'), icon: 'lucide:list-ordered' }, false, () => undefined)
+      b.addEventListener('click', axis.multi)
+      box.append(b)
+    }
     return box
   }
 
@@ -212,35 +209,6 @@ export function renderArrange(host: HTMLElement, read: () => ArrangeModel, close
           chip(`limit:${n}`, { id: String(n), label: n === 0 ? t('ui.view.arrange.all') : t('ui.view.arrange.first', { n }) }, n === value, () => write(n)),
         )),
       )
-    }
-    if (m.actions.length > 0) {
-      const foot = document.createElement('div')
-      foot.className = 'arrange-foot'
-      foot.append(
-        ...m.actions.map((a) => {
-          const b = document.createElement('button')
-          b.type = 'button'
-          b.className = 'arrange-chip arrange-act ui-bare'
-          b.dataset.arrange = `act:${a.id}`
-          b.setAttribute('aria-label', a.label)
-          b.dataset.tip = a.hint ? `${a.label}（${a.hint}）` : a.label
-          const ico = document.createElement('span')
-          ico.className = 'arrange-ico'
-          renderIcon(ico, a.icon, 'circle-help', 'sm')
-          b.append(ico)
-          b.addEventListener('click', () => {
-            if (a.stay) {
-              a.run()
-              paint(`act:${a.id}`)
-              return
-            }
-            close()
-            a.run()
-          })
-          return b
-        }),
-      )
-      parts.push(foot)
     }
     host.replaceChildren(...parts)
     if (focus !== undefined) host.querySelector<HTMLElement>(`[data-arrange="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true })

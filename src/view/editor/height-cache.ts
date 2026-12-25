@@ -63,6 +63,11 @@ export class HeightCache {
     this.table.clear()
   }
 
+  /** 换了一批行：还在的那些照旧用实测，别的作废 */
+  retain(ids: ReadonlySet<string>): void {
+    for (const id of this.table.keys()) if (!ids.has(id)) this.table.delete(id)
+  }
+
   /** 这一行的高度不再可信（DOM 被换掉）：只删这一格，不动其余 */
   forget(id: string): void {
     this.table.delete(id)

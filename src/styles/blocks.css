@@ -3820,8 +3820,7 @@
 .title-editor .tx[data-ph]::before {
   font-weight: 400;
 }
-.queryview-count,
-.mount-derived-count {
+.queryview-count {
   color: var(--ui-text-tertiary);
 }
 /* 「结果可能已过期」（待定-日记流 #1）：只是提示，不拦编辑、不改变排版 */
@@ -4877,13 +4876,6 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-}
-.mount-derived-count {
-  margin-inline-start: var(--ui-gap-2);
-  font-size: var(--ui-fs-xs);
-  font-weight: var(--ui-fw-normal);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-tertiary);
 }
 .mount-derived-kinds {
   display: flex;

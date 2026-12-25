@@ -292,6 +292,8 @@ export const BINDINGS: Binding[] = [
    */
   { command: 'core.editor/cut-blocks', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 12, layer: 'core', keywords: ['cut', 'move'], icon: 'lucide:scissors' },
   /** 跨块备注：块选区整段锚，一条备注带走全部（空块锚不出来，自动跳过）；只属于选区 */
+  /** 反链、查询这些结果里的一条：从它开始多选（键盘党用 Ctrl＋点击） */
+  { command: 'core.view/pick', kind: 'menu', when: 'blockInResults', group: 'block/1-basic', order: 11, layer: 'core', icon: 'lucide:list-checks', actsOn: 'block' },
   { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 14, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   { command: 'core.doctree/collect', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 60, layer: 'core', icon: 'lucide:folder-input', actsOn: 'block' },
   { command: 'core.doctree/collect', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 13, layer: 'core', icon: 'lucide:folder-input' },
