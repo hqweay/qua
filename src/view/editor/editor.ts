@@ -219,7 +219,7 @@ import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
 import type { TagNavState } from './tag-nav-core.ts'
-import { tryCardMarker } from './card-ops.ts'
+import { braceCloze, tryCardMarker } from './card-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -5861,6 +5861,7 @@ export class BlockEditor {
         this.syncSel()
         if (data.trim() === '') return tryQuoteMarker(this) || tryStyleMarker(this) || tryCardMarker(this, data)
         if ('>》＞}｝'.includes(data)) return tryCardMarker(this, data)
+        if (data === '{' || data === '｛') return braceCloze(this)
         if (data === '-' || data === '*' || data === '_') return tryImmediateDividerMarker(this, data)
         return false
       },

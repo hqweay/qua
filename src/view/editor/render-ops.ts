@@ -70,6 +70,7 @@ import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import type { PortBox } from '../scroll-port.ts'
+import { answersBelow } from '../../core/cards/card.ts'
 import { whenRowsStill } from '../row-motion.ts'
 import { needsRecenterWindow, windowAroundRow } from './virtual-window.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
@@ -1724,6 +1725,9 @@ export class RenderOps {
       else if (el.dataset.cardScope !== undefined) delete el.dataset.cardScope
       if (id !== '' && this.tailRows.has(id)) el.dataset.tailRow = '1'
       else delete el.dataset.tailRow
+      const block = this.ed.store.find(id)
+      if (block && answersBelow(block)) el.dataset.cardBelow = '1'
+      else if (el.dataset.cardBelow !== undefined) delete el.dataset.cardBelow
     }
   }
 

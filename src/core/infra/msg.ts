@@ -3172,7 +3172,7 @@ export const MSG = {
   'ui.reader.fontSmaller': '缩小字号',
   'ui.reader.fontLarger': '放大字号',
   'ui.reader.region': '框选摘录',
-  'ui.reader.regionTip': '框选图片或表格（⌥+拖动 / Esc 退出）',
+  'ui.reader.regionTip': '框选图片或表格（{key}拖动 / Esc 退出）',
   'ui.reader.excerptImage': '摘录图片',
   'ui.reader.copyImage': '复制图片',
   'ui.reader.excerptText': '摘录文字',

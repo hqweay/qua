@@ -451,7 +451,7 @@ export const EN4 = {
   'ui.reader.citeTipBook': 'Back to original: {book}',
   'ui.reader.noFile': 'This block does not point to any book.',
   'ui.reader.region': 'Select region',
-  'ui.reader.regionTip': 'Select an image or table region (⌥+drag / Esc to cancel)',
+  'ui.reader.regionTip': 'Select an image or table region ({key}drag / Esc to cancel)',
   'ui.reader.excerptImage': 'Excerpt image',
   'ui.reader.copyImage': 'Copy image',
   'ui.reader.excerptText': 'Excerpt text',

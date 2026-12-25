@@ -1,12 +1,12 @@
 /** 写卡记号、分组、全库清单的缓存，和标题卡的范围线。 */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cardMarkerAt, toggleCloze } from '../src/core/cards/marker.ts'
+import { cardMarkerAt, cardMarkerOnEnter, toggleCloze } from '../src/core/cards/marker.ts'
 import { groupCards, rowsOfGroup } from '../src/core/cards/groups.ts'
 import { normalizeCardPicks, normalizeCardPrefs, DEFAULT_CARD_PREFS } from '../src/core/cards/prefs.ts'
 import { cardRowsOf, type CardRow } from '../src/core/cards/rows.ts'
 import { addReview } from '../src/core/cards/write.ts'
-import { cardArrowOf } from '../src/core/cards/card.ts'
+import { answersBelow, cardArrowOf, contextRunsOf } from '../src/core/cards/card.ts'
 import { dayStartMs, mkJournalBlock } from '../src/core/identity/journal.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { mkBlock, type Block } from '../src/core/model/model.ts'
@@ -39,6 +39,37 @@ test('不该转的不转：没有题目、行中间、行内代码、已经是�
   assert.equal(cardMarkerAt([...textRuns('问'), cardRunOf(), ...textRuns('答 >>')], 6), null)
   assert.equal(at('法国 #cards '), null)
   assert.equal(at('网址#card '), null)
+})
+
+test(':: 考两个方向，;; 考一个；空格或回车才算写完，中文符号同样认', () => {
+  for (const [mark, dir] of [['::', 'both'], ['：：', 'both'], [';;', 'forward'], ['；；', 'forward']] as const) {
+    for (const hit of [at(`汉堡包 ${mark} `)!, cardMarkerOnEnter(textRuns(`汉堡包${mark}`))!]) {
+      assert.equal(shape(hit.content), '汉堡包→')
+      assert.equal(cardArrowOf(hit.content)!.dir, dir)
+      assert.equal(hit.caret, 4)
+    }
+    assert.equal(at(`汉堡包${mark}`), null, '还没按空格：可能是 std:: 这样的字')
+  }
+  assert.equal(at('std::vector '), null)
+  assert.equal(at(':: '), null)
+  assert.equal(cardMarkerOnEnter(textRuns('普通一行')), null)
+  assert.equal(cardMarkerOnEnter([...textRuns('问'), cardRunOf(), ...textRuns('答;;')]), null)
+})
+
+test('答案整个在下面才朝下指；给别的卡当上下文时不替自己报答案', () => {
+  const line = (runs: Run[], kids: Block[] = []): Block => {
+    const b = mkBlock('')
+    b.content = runs
+    b.children = kids
+    return b
+  }
+  const kid = mkBlock('煎肉')
+  assert.equal(answersBelow(line([...textRuns('配料'), cardRunOf()], [kid])), true)
+  assert.equal(answersBelow(line([...textRuns('配料'), cardRunOf()])), false)
+  assert.equal(answersBelow(line([...textRuns('配料'), cardRunOf(), ...textRuns('肉')], [kid])), false)
+  assert.equal(answersBelow(line([...textRuns('配料'), cardRunOf('both')], [kid])), false)
+  assert.equal(shape(contextRunsOf(line([...textRuns('汉堡包'), cardRunOf('both'), ...textRuns('肉夹馍')]))), '汉堡包')
+  assert.equal(shape(contextRunsOf(line(textRuns('普通一行')))), '普通一行')
 })
 
 test('{{ }} 收成挖空，花括号不留；空的、没写完的不转', () => {

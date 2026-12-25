@@ -18,6 +18,18 @@
 .atom-card:hover {
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
+/* 答案写在下面：箭头朝下。字还是那一格字，光标和偏移不受影响 */
+.blk[data-card-below] > .blk-flow .atom-card {
+  position: relative;
+  color: transparent;
+}
+.blk[data-card-below] > .blk-flow .atom-card::after {
+  content: '↓';
+  position: absolute;
+  inset: 0;
+  color: var(--ui-accent);
+  text-align: center;
+}
 .cloze {
   border-bottom: 1px solid var(--ui-accent);
   background: var(--ui-accent-soft);
@@ -245,6 +257,15 @@
 .card-flagged,
 .card-flag[aria-pressed='true'] {
   color: var(--ui-warn);
+}
+/* 这张卡挂在哪一行下面：紧贴题目，读起来是一句话 */
+.card-above {
+  margin-top: 14px;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-md);
+}
+.card-above + .card-front {
+  margin-top: 2px;
 }
 .card-front {
   margin-top: 14px;

@@ -8,11 +8,11 @@ import { t } from '../../core/infra/msg.ts'
 import { uuidv7Hex } from '../../core/model/ids.ts'
 import { hasLiveChildren, isDeleted, type Block } from '../../core/model/model.ts'
 import type { BlockStore } from '../../core/model/store.ts'
-import { journalDateLabel } from '../../core/identity/journal.ts'
+import { isJournal, journalDateLabel } from '../../core/identity/journal.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Run } from '../../core/model/runs.ts'
 import type { Prefs } from '../../core/infra/workspace.ts'
-import { cardsOf } from '../../core/cards/card.ts'
+import { cardsOf, contextRunsOf } from '../../core/cards/card.ts'
 import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
 import type { CardPrefs } from '../../core/cards/prefs.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
@@ -154,9 +154,12 @@ export function setupCards(d: CardsWiringDeps) {
     const parent = path[path.length - 2]
     const card = cardsOf(block, parent ? parent.children : d.store.blocks).find((c) => c.id === id)
     if (!card) return null
-    const above = path.slice(0, -1).map((b) => docTitle(b.id) ?? labelOf(b))
+    // 上一行自己也是卡：只带它的题目，答案留给它自己那一张
+    const nameOf = (b: Block): string => docTitle(b.id) ?? labelOf({ ...b, content: [...contextRunsOf(b)] })
+    const hung = parent !== undefined && parent.id !== row.home && !isJournal(parent) && path.length > 2
+    const above = path.slice(0, hung ? -2 : -1).map(nameOf)
     const browse = session?.mode === 'order' && row.memory !== undefined && !isDueToday(row.memory, now())
-    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), browse }
+    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), above: hung ? nameOf(parent) : null, browse }
   }
 
   /** 资料库里的上级文档名（外 → 内，不含自己） */
