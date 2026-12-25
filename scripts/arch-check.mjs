@@ -3184,7 +3184,7 @@ function commandDecls() {
     whitelist: '无',
     hits: writers === 0 ? 1 : hits.length,
     detail: writers === 0 ? ['没有文件碰资料库的位置表：函数改名了，本条在空转'] : hits,
-    note: '两张表的记录同形、类型也通得过，混用时不报错，只是克隆的那一处下面少东西。反证：在 wiring/library.ts 里引回 moveDocTreeEntry ⇒ 报该行',
+    note: '两张表的记录同形、类型也通得过，混用时不报错，只是镜像的那一处下面少东西。反证：在 wiring/library.ts 里引回 moveDocTreeEntry ⇒ 报该行',
   })
 }
 

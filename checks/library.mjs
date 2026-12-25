@@ -1,5 +1,5 @@
 /**
- * 资料库主链路（真鼠标、构建产物 dist）：左栏整栏、文档套文档、标签页编辑、贴图、克隆与移出、
+ * 资料库主链路（真鼠标、构建产物 dist）：左栏整栏、文档套文档、标签页编辑、贴图、镜像与移出、
  * 与大纲互不可见、拖拽、改名、删除撤销、单独的排版设置、重开还在。
  * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/library.mjs
  */
@@ -219,14 +219,13 @@ await check('左栏拖动：停在收起的文件夹上自动展开并整组变�
   await settle(500)
 })
 
-await check('克隆到另一处：两处是同一篇，在一处改名、往下加，另一处跟着变；撤销一次回来', async () => {
-  await pickMenu('看不见的城市', 'clone')
+await check('镜像到另一处：两处是同一篇，在一处改名、往下加，另一处跟着变；撤销一次回来', async () => {
+  await pickMenu('看不见的城市', 'mirror')
   await page.keyboard.type('工作')
   await settle(200)
   await page.keyboard.press('Enter')
   await settle(500)
-  await row('工作').locator('[data-act="twist"]').click().catch(() => {})
-  await settle(400)
+  assert((await row('工作').getAttribute('aria-expanded')) === 'true', '镜像后目标文档应展开露出新的一处')
   assert((await outline()) === '读书笔记,-看不见的城市,工作,-看不见的城市', await outline())
   assert((await row('看不见的城市').first().locator('.doctree-mark').textContent()) === '2 处', '没标出放在几处')
   await row('看不见的城市').nth(1).hover()
@@ -242,7 +241,7 @@ await check('克隆到另一处：两处是同一篇，在一处改名、往下�
   await row('威尼斯').first().click()
   await settle(500)
   assert((await side().locator('.doctree-row[data-active="1"]').count()) === 1 && (await side().locator('.doctree-row[data-same="1"]').count()) === 1, '另一处没有认出是同一篇')
-  await shot('11-clone')
+  await shot('11-mirror')
 })
 
 await check('放不进自己里面：菜单里不列，拖过去也不收', async () => {
@@ -290,6 +289,71 @@ await check('按着 ⌥ 拖到另一篇上：原处留着，那里多一处', as
   assert(badge === 1, '拖的时候没有「＋」')
   await toastUndo()
   assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
+})
+
+await check('目录键盘：⌘C 复制引用、⌘V 镜像到聚焦文档下面；⌘X 剪下这一处、⌘V 移走；Esc 取消剪切', async () => {
+  const cursorName = () => side().evaluate((e) => e.querySelector('.doctree-row[data-cursor="1"] .doctree-name')?.textContent ?? '')
+  const selectRow = async (name) => {
+    await side().locator('.doctree-scroll').focus()
+    for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowUp')
+    for (let i = 0; i < 40; i++) {
+      if ((await cursorName()) === name) return
+      await page.keyboard.press('ArrowDown')
+    }
+    assert(false, `键盘选不到「${name}」：停在「${await cursorName()}」`)
+  }
+  const toastText = () => page.locator('.toast').last().textContent()
+
+  await selectRow('看不见的城市')
+  await page.keyboard.press(key('mod+c'))
+  await settle(250)
+  assert((await page.evaluate(() => navigator.clipboard.readText())) === '看不见的城市', '系统剪贴板没拿到文档名')
+  assert((await toastText()).includes('已复制「看不见的城市」'), `复制没有反馈：${await toastText()}`)
+
+  await selectRow('工作')
+  await page.keyboard.press(key('mod+v'))
+  await settle(600)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作,-看不见的城市', `⌘V 没镜像到聚焦文档下面：${await outline()}`)
+  assert((await row('看不见的城市').count()) === 2, '镜像后应有两处')
+  assert((await toastText()).includes('已镜像到「工作」'), `镜像没有反馈：${await toastText()}`)
+  await toastUndo()
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
+
+  await selectRow('看不见的城市')
+  await page.keyboard.press(key('mod+v'))
+  await settle(350)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', '镜像不能放进自己里面')
+  assert((await toastText()).includes('不能放进它自己里面'), `拒绝原因没说出来：${await toastText()}`)
+
+  await selectRow('工作')
+  await page.keyboard.press(key('mod+x'))
+  await settle(350)
+  assert((await side().locator('.doctree-row[data-cut="1"] .doctree-name').textContent()) === '工作', '剪下的那一处没标出来')
+  assert((await toastText()).includes('已剪下「工作」'), await toastText())
+  await page.keyboard.press('Escape')
+  await settle(350)
+  assert((await side().locator('.doctree-row[data-cut="1"]').count()) === 0, 'Esc 之后还留着剪下态')
+  assert((await toastText()).includes('已取消剪切'), await toastText())
+
+  await selectRow('工作')
+  await page.keyboard.press(key('mod+x'))
+  await settle(250)
+  await selectRow('读书笔记')
+  await page.keyboard.press(key('mod+v'))
+  await settle(600)
+  assert((await outline()) === '读书笔记,-看不见的城市,-工作', `⌘X→⌘V 没把这一处移进目标：${await outline()}`)
+  assert((await side().locator('.doctree-row[data-cut="1"]').count()) === 0, '移完还留着剪下态')
+  await toastUndo()
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
+
+  await selectRow('看不见的城市')
+  await page.keyboard.press(key('mod+c'))
+  await settle(200)
+  await selectRow('读书笔记')
+  await page.keyboard.press(key('mod+v'))
+  await settle(350)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', '同一处不能镜像两次')
+  assert((await toastText()).includes('这里已经有一份了'), `重复镜像没说明原因：${await toastText()}`)
 })
 
 await check('大纲看不见资料库：页面清单、命令面板、目录都没有它', async () => {

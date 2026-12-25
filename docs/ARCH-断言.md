@@ -587,7 +587,7 @@ HEAD index.html 中文片段 9；找不到 1
 ### `[60]` 资料库的位置表只走 `core/library` 的改法
 
 - **查**：碰资料库位置表的文件里不许出现大纲目录的改法（`addDocTreeEntry`／`moveDocTreeEntry`／`removeDocTreeEntry`／`docTreeRefusal`／`setDocTreeRule`／`pinDocTreeEntry`）。
-- **为什么**：两张表的记录同形，`parent` 的意思却不同：大纲指上级那一行，资料库指上级那一篇。混用时类型通得过、也不报错，只是克隆的那一处下面少了东西。
+- **为什么**：两张表的记录同形，`parent` 的意思却不同：大纲指上级那一行，资料库指上级那一篇。混用时类型通得过、也不报错，只是镜像的那一处下面少了东西。
 - **白名单**：无。
 - **反证两向**（已跑）：`wiring/library.ts` 引回 `moveDocTreeEntry` ⇒ 报该行；还原即绿。
 

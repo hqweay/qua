@@ -1,6 +1,6 @@
 /**
  * 探针（真 Electron、临时目录）：上一版的资料库（v32：文件夹是另一种块，位置表指上级那一行）
- * 打开后自动升级——名字、层级、内容都在，原来的文件夹能写字；克隆一处，关掉重开还在。
+ * 打开后自动升级——名字、层级、内容都在，原来的文件夹能写字；镜像一处，关掉重开还在。
  * 跑法：`pnpm build:test && pnpm build:electron` 后 `node checks/probe-library-upgrade-electron.mjs`（SHOT=<png> 存图）
  */
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
@@ -78,14 +78,14 @@ try {
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').first().click()
   await page.keyboard.type('今年想读完的', { delay: 30 })
   await row(page, '看不见的城市').click({ button: 'right' })
-  await page.locator('.layer-item[data-id="clone"]').click()
+  await page.locator('.layer-item[data-id="mirror"]').click()
   await page.waitForTimeout(300)
   await page.keyboard.type('工作', { delay: 30 })
   await page.waitForTimeout(300)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(600)
   await expand(page, '工作')
-  check(await outline(page), '读书笔记,-看不见的城市,工作,-看不见的城市', '克隆到另一处')
+  check(await outline(page), '读书笔记,-看不见的城市,工作,-看不见的城市', '镜像到另一处')
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
   await page.waitForTimeout(1200)
   await run.app.close()
@@ -101,7 +101,7 @@ try {
   check((await body(page)).includes('今年想读完的'), true, '写在原来文件夹里的字还在')
   await row(page, '看不见的城市', 1).click()
   await page.waitForTimeout(700)
-  check((await body(page)).includes('马可波罗'), true, '从克隆的那一处打开，是同一篇正文')
+  check((await body(page)).includes('马可波罗'), true, '从镜像的那一处打开，是同一篇正文')
   const db = new DatabaseSync(file, { readOnly: true })
   check(db.prepare("select count(*) as n from BlockList where list = 'folder'").get().n, 0, '库里不再有文件夹这种块')
   db.close()

@@ -1862,6 +1862,7 @@ const library = setupLibrary({
   scheduleDeviceSave: () => scheduleDeviceSave(),
   activeId: () => ws.activeId,
   openBlock: (id, place) => app.openBlock(id, place),
+  copyText: (text, label) => app.copy(text, label),
   closeTabsOf: (ids) => {
     for (const tab of listTabs()) if (typeof tab.blockId === 'string' && ids.includes(tab.blockId)) closeTab(tab.id)
   },
