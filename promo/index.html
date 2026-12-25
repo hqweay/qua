@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>相 Qua · 去湖边看日出</title>
+<style>
+  body { margin: 0; display: grid; place-items: center; height: 100vh; background: #101b18 }
+  canvas { width: min(100vw, 177.7778vh); cursor: pointer }
+  button { position: fixed; bottom: 8%; border: 1px solid #fff7; background: #143731d9; border-radius: 3em;
+    color: white; padding: .6em 1.3em; cursor: pointer; font: 18px sans-serif }
+</style>
+<canvas width="1920" height="1080" aria-label="相 Qua 三十秒短片"></canvas>
+<audio src="./mix.m4a" preload="auto"></audio>
+<button>▶　播放短片</button>
+<script src="paint.js"></script>
+<script src="lake.js"></script>
+<script src="film.js"></script>
+<script>
+  const sound = document.querySelector('audio')
+  const play = document.querySelector('button')
+  function toggle() {
+    if (sound.paused) sound.play()
+    else sound.pause()
+  }
+  function refresh() {
+    frame(sound.currentTime)
+    if (!sound.paused) requestAnimationFrame(refresh)
+  }
+  sound.onplay = () => { play.hidden = true; refresh() }
+  sound.onpause = () => { play.hidden = false }
+  play.onclick = canvas.onclick = toggle
+  document.onkeydown = e => {
+    if (e.code === 'Space') { e.preventDefault(); toggle() }
+  }
+  frame(0)
+</script>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>相 Qua · 流星雨</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{margin:0;background:#02030a;display:grid;place-items:center;height:100dvh;overflow:hidden}
+canvas{width:min(100vw,177.77778vh);cursor:pointer}
+button{position:absolute;bottom:7%;padding:12px 32px;border-radius:32px;font:bold 17px sans-serif;color:#efffff;background:#091526cc;border:1px solid #acdcff99;cursor:pointer}
+</style>
+<canvas id="screen" width="1920" height="1080"></canvas>
+<audio src="mix.m4a" preload="auto"></audio>
+<button>▶　播放短片</button>
+<script src="space.js"></script>
+<script src="optics.js"></script>
+<script src="stage.js"></script>
+<script src="flow.js"></script>
+<script src="type.js"></script>
+<script src="story.js"></script>
+<script>
+const sound=document.querySelector('audio'), button=document.querySelector('button')
+function playFrame() {
+  frame(sound.currentTime)
+  if(!sound.paused) requestAnimationFrame(playFrame)
+}
+function toggle(){if(sound.paused)sound.play();else sound.pause()}
+sound.onplay=()=>{button.hidden=true;playFrame()}
+sound.onpause=()=>{button.hidden=false}
+button.onclick=display.onclick=toggle
+document.onkeydown=e=>{
+  if(e.code==='Space'){e.preventDefault();toggle()}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    sound.currentTime=Math.max(0,Math.min(60,sound.currentTime+(e.key==='ArrowRight'?2:-2)))
+    if(sound.paused)frame(sound.currentTime)
+  }
+}
+frame(0)
+</script>
+</html>
