@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { curveAt, foldDuration, ghostBoxOf } from '../src/view/editor/fold-motion.ts'
+import { curveAt, foldDuration } from '../src/view/editor/fold-motion.ts'
 
 test('曲线：从 0 到 1 一路向前不回弹，起步快、收尾慢', () => {
   assert.equal(curveAt(0), 0)
@@ -21,19 +21,3 @@ test('时长随距离走，不超过 300ms；收起比展开快', () => {
   assert.ok(foldDuration(200, false) < foldDuration(200, true))
 })
 
-test('折叠副本落在容器内容盒：文档模式退掉两侧行内留白与边框后，与原地行同一条起笔线', () => {
-  const plain = { borderLeftWidth: '0px', borderRightWidth: '0px', paddingLeft: '0px', paddingRight: '0px' }
-  assert.deepEqual(ghostBoxOf({ left: 100, width: 720 }, plain), { left: 100, width: 720 })
-  assert.deepEqual(
-    ghostBoxOf({ left: 100, width: 720 }, { borderLeftWidth: '0px', borderRightWidth: '0px', paddingLeft: '140px', paddingRight: '140px' }),
-    { left: 240, width: 440 },
-  )
-  assert.deepEqual(
-    ghostBoxOf({ left: 100, width: 720 }, { borderLeftWidth: '1px', borderRightWidth: '1px', paddingLeft: '20px', paddingRight: '24px' }),
-    { left: 121, width: 674 },
-  )
-  assert.deepEqual(
-    ghostBoxOf({ left: 100, width: 60 }, { borderLeftWidth: '0px', borderRightWidth: '0px', paddingLeft: '40px', paddingRight: '40px' }),
-    { left: 140, width: 0 },
-  )
-})

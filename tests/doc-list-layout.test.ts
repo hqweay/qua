@@ -34,11 +34,11 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
   )
 
   const scope = ":not([data-quote-line]):not([data-embed='1'])"
-  const documentScope = ":is(#editor, .dock-window-editor, .fold-ghost)[data-presentation='document']"
+  const documentScope = ":is(#editor, .dock-window-editor)[data-presentation='document']"
   assert.match(
     css,
-    /:is\(#editor,\s*\.dock-window-editor,\s*\.capture-editor,\s*\.fold-ghost\)\s*\{/,
-    '折叠副本与文档编辑区共用排版 token 覆盖（它挂在容器外）',
+    /:is\(#editor,\s*\.dock-window-editor,\s*\.capture-editor\)\s*\{/,
+    '文档编辑区共用排版 token 覆盖',
   )
   assert.match(
     ruleBody(documentScope),

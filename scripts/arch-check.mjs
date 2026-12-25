@@ -3581,33 +3581,6 @@ const blankComments = (s) =>
   })
 }
 
-/* [76] 收身体要告诉折叠动画收的是哪一行 */
-{
-  const hits = []
-  const p = 'src/view/editor/editor.ts'
-  const src = blankComments(readFileSync(join(ROOT, p), 'utf8'))
-  let calls = 0
-  for (const m of src.matchAll(/\bwithFoldMotion\(/g)) {
-    let depth = 1
-    let i = m.index + m[0].length
-    const from = i
-    for (; i < src.length && depth > 0; i++) depth += src[i] === '(' ? 1 : src[i] === ')' ? -1 : 0
-    const call = src.slice(from, i - 1)
-    calls++
-    if (/\b(?:paintFold|renderBlock|disposeRow)\(/.test(call) && !/,\s*id\s*$/.test(call)) hits.push(`${p}:${src.slice(0, m.index).split('\n').length} 收身体没有传是哪一行：身体会当场消失，层级线断一截`)
-  }
-  add({
-    id: 76,
-    title: '收起身体的折叠动画知道收的是哪一行',
-    method: '`withFoldMotion(` 里调了 `paintFold`／`renderBlock`／`disposeRow` 的，最后一个参数必须是 `id`',
-    scope: `${p}（${calls} 处折叠）`,
-    whitelist: '只增减子行的折叠（renderAll）：行增减自己认得出来',
-    hits: calls < 5 ? 1 : hits.length,
-    detail: calls < 5 ? ['折叠入口少于五处：改名了，本条在空转'] : hits,
-    note: '那一行的节点会被就地改掉，不先抄下旧样子就没有东西可演',
-  })
-}
-
 /* [77] 换页动效只有一个出口 */
 {
   const hits = []
