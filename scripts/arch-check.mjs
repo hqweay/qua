@@ -2554,6 +2554,7 @@ function commandDecls() {
    *
    * 合法值：`var(--ui-radius-…)`、`0`（直角是形状选择）、`50%`（正圆：点/头像）、
    * `inherit`（跟宿主圆角）；多值简写逐项判（`0 var(--ui-radius-sm) …`）。
+   * `!important` 是优先级修饰而非档位，先剥掉再逐项判（修主题/宿主层叠时要用）。
    */
   const hits = []
   for (const f of cssFiles) {
@@ -2568,6 +2569,7 @@ function commandDecls() {
       const m = code.match(/border-radius\s*:\s*([^;]+);?/)
       if (!m) return
       const bad = m[1]
+        .replace(/\s*!\s*important\s*$/i, '')
         .trim()
         .split(/\s+/)
         .filter((tok) => tok !== '' && tok !== '0' && tok !== '50%' && tok !== 'inherit' && !tok.startsWith('var(--ui-radius-'))
@@ -2579,12 +2581,12 @@ function commandDecls() {
   add({
     id: 48,
     title: '圆角只能走 `--ui-radius-*`（不许裸像素圆角；`0`/`50%`/`inherit` 除外）',
-    method: '扫 src/**/*.css 的非 token 段，找 `border-radius:` 声明：值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`（先剥注释再判，同 [28]）',
+    method: '扫 src/**/*.css 的非 token 段，找 `border-radius:` 声明：先剥末尾 `!important`，值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`（先剥注释再判，同 [28]）',
     scope: `src/**/*.css 的非 token 段（${cssFiles.length} 个文件）`,
-    whitelist: 'token 段（`/* @token:begin */`…`/* @token:end */`，`--ui-radius-*` 的唯一定义处）；`0`（直角）/`50%`（正圆）/`inherit`（跟宿主）是几何而非圆角档位',
+    whitelist: 'token 段（`/* @token:begin */`…`/* @token:end */`，`--ui-radius-*` 的唯一定义处）；`0`（直角）/`50%`（正圆）/`inherit`（跟宿主）是几何而非圆角档位；`!important` 是优先级修饰，先剥再判',
     hits: hits.length,
     detail: hits,
-    note: '档位按角色定（xs 微件/sm 行内/md 卡片/lg 容器/float 浮层/pill 胶囊），不按当前像素抄近路；新尺寸先进 tokens 再引用。反证两向：临时样式写 `border-radius: 7px` ⇒ 本条红并报行号；`var(--ui-radius-sm)`、`0`、`50%`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0` 并排放 ⇒ 不命中',
+    note: '档位按角色定（xs 微件/sm 行内/md 卡片/lg 容器/float 浮层/pill 胶囊），不按当前像素抄近路；新尺寸先进 tokens 再引用。反证两向：临时样式写 `border-radius: 7px`、`border-radius: 7px !important` 都 ⇒ 本条红并报行号；`var(--ui-radius-sm)`、`0`、`50%`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0`、`0 !important` 并排放 ⇒ 不命中',
   })
 }
 

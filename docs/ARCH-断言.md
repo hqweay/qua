@@ -155,7 +155,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[45]` | **阅读引擎的包只许从 `src/view/reader/` 出生**：pdf.js 与 foliate 各带一份文档生命周期，第二个 import 点不报错，只会多开一份文档／worker | `arch-check` `[45]`（AST：静态 import 与 `import()`；`pdfjs-dist`／`foliate-js` 两个包。反证两向：临时文件写 `import { EPUB } from 'foliate-js/epub.js'` 会红并报行号；放进适配器目录的等价写法仍绿） | **跑** |
 
 | `[47]` | **资产能力判定只有一个家**：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime`）；书卡、块标、阅读面、查询都读同一份 | `arch-check` `[47]`（AST：书 mime 字面量与 `.startsWith('image/')`；豁免判定家与 fixtures 数据。反证两向：临时文件写 3 处违规会红并报行号；换成 `isBookMime(m)`／`isImageMime(m)` 即绿） | **跑** |
-| `[48]` | **圆角只能走 `--ui-radius-*`**（裸像素圆角改档不跟、读成另一副面孔） | `arch-check` `[48]`（CSS 逐项判；`0`／`50%`／`inherit` 放行。反证两向已跑） | **跑** |
+| `[48]` | **圆角只能走 `--ui-radius-*`**（裸像素圆角改档不跟、读成另一副面孔） | `arch-check` `[48]`（CSS 逐项判；`0`／`50%`／`inherit` 放行，`!important` 是修饰先剥。反证两向已跑） | **跑** |
 | `[49]` | **反链 readiness 只有一份**：`ui/block-refs` 下只有 `refs-ready.ts` 可以声明或直读那道闸 | `arch-check` `[49]`（消费面只收 `RefsReadyOwner`；反证两向已跑） | **跑** |
 | `[50]` | **源码不许躺字面控制字符**：转义只能写成转义序列（制表/回车/换行除外） | `arch-check` `[50]`（逐行按码点扫；真控制字节进源码是静默三连：diff 不可读、grep 失明、编译仍可能过） | **跑** |
 
@@ -485,9 +485,9 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[48]` 圆角只能走 `--ui-radius-*`
 
-- **检查方式**：逐行扫 `src/**/*.css` 非 token 段（先剥注释再判，同 `[28]`）：`border-radius:` 声明的值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`，多值简写逐项判。
+- **检查方式**：逐行扫 `src/**/*.css` 非 token 段（先剥注释再判，同 `[28]`）：`border-radius:` 声明先剥末尾的 `!important` 修饰，值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`，多值简写逐项判。
 - **判据**：圆角是按角色命名的形状语言（xs 微件 / sm 行内 / md 卡片 / lg 容器 / float 浮层 / pill 胶囊），与颜色、间距同一族 token 纪律（`[19]`）。裸像素圆角改一档时不跟、读起来像另一副面孔，且不报错。档位按角色定、不按当前像素抄近路：20px 以下的微件（热力格、记号条、内联背景）用 xs，4px 在那个尺寸上圆过头；新尺寸先进 `tokens.css` 再引用。
-- **反证两向**（已跑）：本条落地前全仓 12 处字面量圆角（2px 热力格/标记条、4px 色板格、带 fallback 的两处）逐一报行号并红；迁完 token 后绿。临时探针文件写 `border-radius: 7px` ⇒ 仅该行红；`var(--ui-radius-sm)`、`0`、`50%`、`inherit`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0` 并排放 ⇒ 不命中。删探针即全绿。
+- **反证两向**（已跑）：本条落地前全仓 12 处字面量圆角（2px 热力格/标记条、4px 色板格、带 fallback 的两处）逐一报行号并红；迁完 token 后绿。临时探针文件写 `border-radius: 7px` ⇒ 仅该行红；`var(--ui-radius-sm)`、`0`、`50%`、`inherit`、`0 !important`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0` 并排放 ⇒ 不命中；`border-radius: 7px !important` 仍红（`!important` 只省优先级，不收窄值域）。删探针即全绿。
 
 ### `[51]` Markdown 行末空格保真只许模板一处开启
 
