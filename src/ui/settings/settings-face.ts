@@ -399,6 +399,11 @@ export class SettingsFace {
     this.aiPanel = null
   }
 
+  /** 现在停在哪一页（历史快照用：离开时把这一格记进历史点，回来落在同一页） */
+  section(): SettingsSection {
+    return this.activeTab
+  }
+
   /**
    * 命令带页名进来时用（同步入口落「连接」页）；面没挂着也只是记下页名。
    * `expandNotes` ＝ 进来就把发布说明展开（「查看更新说明」这条入口用），

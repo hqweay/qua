@@ -90,7 +90,7 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   'core.player/close': (_a, app) => app.closePlayer(),
   'core.reader/cancel-region': (_a, app) => app.cancelReaderRegion(),
   'core.reader/dock-book': (_a, app) => app.openReaderInDock(),
-  // 表面 tab（派生/工具面）：id 归两张目录守卫，不认识的在这里挡下
+  // 系统面（派生/工具面）：在当前页签导航过去；id 归两张目录守卫，不认识的在这里挡下
   'core.surface/open': (a, app) => {
     const id = typeof a.id === 'string' ? a.id : ''
     if (!id) return false

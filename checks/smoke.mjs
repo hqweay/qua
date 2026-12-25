@@ -33883,7 +33883,7 @@ await check('T232 Esc 浮层优先于退档；档位期间手动开槽以他为�
   return '浮层优先；以他为准贯穿退出'
 })
 
-await check('T233 回收站在中心打开：卡留在槽里（同一份数据两个尺寸）；派生 tab 按 kind 去重；关闭即回编辑器；中心里可恢复', async () => {
+await check('T233 面是位置：回收站在当前页签里打开（卡留在槽、同一份数据两个尺寸）；⌘[ 回编辑器、⌘] 再回回收站；中心里可恢复；关页签回编辑器', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
 
@@ -33905,38 +33905,33 @@ await check('T233 回收站在中心打开：卡留在槽里（同一份数据�
       scrollVisible: !document.getElementById('scroll').hidden,
       surfaceRows: document.querySelectorAll('#center-surface [data-trash-row]').length,
       slotRows: document.querySelectorAll('#dock-right [data-trash-row]').length,
+      nav: window.__qua.snapshot().nav,
     }))
 
   await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'derived', id: 'trash' }, 'api'))
   let now = await state()
-  assert(
-    now.tabs.some((t) => t.title === '回收站' && t.active),
-    `回收站应成为中心的活动 tab：${JSON.stringify(now.tabs)}`,
-  )
+  assert(now.tabs.length === 1 && now.tabs.some((t) => t.title === '回收站' && t.active), `面在当前页签里打开（标题跟着换）：${JSON.stringify(now.tabs)}`)
   assert(now.surfaceVisible && now.surfaceRows >= 1, `中心表面应显示回收站行（${now.surfaceRows}）`)
-  assert(now.scrollVisible === false, '表面 tab 在前 ⇒ 编辑器让位')
+  assert(now.scrollVisible === false, '面在前 ⇒ 编辑器让位')
   assert(now.slotRows >= 1, `卡留在槽里——同一份数据两个尺寸（槽里 ${now.slotRows} 行）`)
 
-  // kind 去重：再开一次不产生第二张
+  // 同一张面再开一次：同处不新开页签，也不压一步历史
   await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'derived', id: 'trash' }, 'api'))
-  now = await state()
-  assert(now.tabs.filter((t) => t.title === '回收站').length === 1, `同一张面全局一张 tab：${JSON.stringify(now.tabs)}`)
+  const again = await state()
+  assert(again.tabs.length === 1 && again.tabs.filter((t) => t.title === '回收站').length === 1, `同一张面再开不产生第二张：${JSON.stringify(again.tabs)}`)
+  assert(again.nav.canGoBack && again.nav.back.length === now.nav.back.length && !again.nav.canGoForward, `同处再开不压历史：${JSON.stringify(again.nav)}`)
+  assert(again.nav.back[0] !== 'surface:derived:trash', `有来路可退（退出不会落在面上）：${JSON.stringify(again.nav)}`)
 
-  // 终点面：没有历史（前进/后退都不可用）；切走再切回，身体重新现算
-  // （⌘T 现在是回今日、会顶掉表面 tab——切走用 ⇧⌘[，tab 保留才能切回）
-  const navable = await page.evaluate(() => window.__qua.ctxKeys())
-  assert(!navable.canGoBack && !navable.canGoForward, '终点面没有内部历史')
-  await page.keyboard.press(kbd('mod+Shift+['))
+  // 面进历史：⌘[ 回编辑器，⌘] 再回回收站（面内位置还在）
+  await page.evaluate(() => window.__qua.invoke('core.history/back', {}, 'api'))
   await page.waitForTimeout(150)
   now = await state()
-  assert(now.scrollVisible && !now.surfaceVisible, '切到块 tab ⇒ 编辑器回来')
-  await page.evaluate(() => {
-    const el = [...document.querySelectorAll('.center-tab')].find((t) => t.dataset.tip === '回收站')
-    el.click()
-  })
-  await page.waitForTimeout(120)
+  assert(now.scrollVisible && !now.surfaceVisible, `⌘[ 从面退回编辑器：${JSON.stringify(now.tabs)}`)
+  assert(now.tabs.some((t) => t.title !== '回收站' && t.active), `退回来页签标题回到文档：${JSON.stringify(now.tabs)}`)
+  await page.evaluate(() => window.__qua.invoke('core.history/forward', {}, 'api'))
+  await page.waitForTimeout(150)
   now = await state()
-  assert(now.surfaceVisible && now.surfaceRows >= 1, '切回回收站 tab ⇒ 身体重新现算')
+  assert(now.surfaceVisible && now.surfaceRows >= 1, '⌘] 再进回收站：面内位置还在（列表行还在）')
 
   // 中心里恢复：行当场少一条（身体重画），槽里的卡同拍跟上
   await page.evaluate(() => document.querySelector('#center-surface .trash-restore').click())
@@ -33945,17 +33940,17 @@ await check('T233 回收站在中心打开：卡留在槽里（同一份数据�
   assert(now.surfaceRows === 0, `恢复后中心列表应清空（${now.surfaceRows}）`)
   assert(now.slotRows === 0, `槽里的回收站卡同拍跟上（${now.slotRows}）`)
 
-  // 关闭即回：终点面关闭后不回「上一次的位置」，直接回到编辑器
+  // 关页签回到编辑器
   await page.evaluate(() => {
     const el = [...document.querySelectorAll('.center-tab')].find((t) => t.dataset.tip === '回收站')
     el.querySelector('.center-tab-close').click()
   })
   await page.waitForTimeout(120)
   now = await state()
-  assert(now.scrollVisible && !now.surfaceVisible, `关闭表面 tab ⇒ 回编辑器（${JSON.stringify(now.tabs)}）`)
+  assert(now.scrollVisible && !now.surfaceVisible, `关掉页签 ⇒ 回编辑器（${JSON.stringify(now.tabs)}）`)
 
   await ctx.close()
-  return '卡留在槽、kind 去重、终点面无历史、中心可恢复'
+  return '卡留在槽、面在当前页签进历史（⌘[/⌘] 来回）、中心可恢复、关页签回编辑器'
 })
 
 /* ---------------------------------------------------------------- 搜索面 */
@@ -34232,13 +34227,13 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   const axisAfterDown = await page.evaluate(() => document.body.dataset.axis ?? '')
   assert(axisAfterDown === '', `Esc 退档：${axisAfterDown}`)
 
-  // 行尾「打开」＝ 导航：终点面让位（tab 摘掉），导航落到块；esc 档位无关
+  // 行尾「打开」＝ 导航：面进后退栈、所在的同一页签落到块；esc 档位无关
   await page.evaluate((id) => document.querySelector(`#center-surface [data-search-row="${id}"] .search-row-goto`).click(), probeId)
   await page.waitForTimeout(250)
   now = await face()
   assert(!now.surfaceVisible, '导航 ⇒ 编辑器回来')
   assert(now.faceAttr === '', `离开搜索面 ⇒ 外框不再标 face（否则外框一直不滚）：${now.faceAttr}`)
-  assert(!now.tabs.some((t) => t.title === '搜索'), `导航离开终点面 ＝ 关闭它：${JSON.stringify(now.tabs)}`)
+  assert(!now.tabs.some((t) => t.title === '搜索'), `导航离开面 ⇒ 页签落到块（标题不再叫搜索）：${JSON.stringify(now.tabs)}`)
   const onProbe = await page.evaluate(() => window.__qua.snapshot().activeId)
   assert(onProbe === probeId, `导航应落到探针块：${onProbe}`)
 
@@ -39441,17 +39436,17 @@ await check('T282j 同一视图只开一张 tab：未钉住导航到既开视图
     `从钉住 A 打开已开的 C 应切到既有 C：${JSON.stringify(pinnedAfter)}`,
   )
 
-  // ③ 表面页签让位到已开的 A：摘掉表面、激活 A，不新增/不重装
+  // ③ 面是位置：钉住页签上打开设置 ⇒ 另开一张未钉住的面页签；从面导航到已开的 A ⇒ 切到既有的钉住 A，面页签留在后台（不摘掉）
   await invoke('core.page/open', { pageId: pageIds[0] })
   await page.waitForTimeout(180)
   await invoke('core.settings/open')
   await page.waitForTimeout(220)
   const surface = await snap()
-  assert(surface.some((t) => t.active) && !surface[surface.length - 1].pinned, `前置：设置表面应作为新页签激活：${JSON.stringify(surface)}`)
+  assert(surface.some((t) => t.active) && !surface[surface.length - 1].pinned, `前置：设置面应在未钉住的新页签激活：${JSON.stringify(surface)}`)
   await invoke('core.page/open', { pageId: pageIds[0] })
   await page.waitForTimeout(220)
   const final = await snap()
-  assert(final.length === surface.length - 1, `表面导航离开后应摘掉且不新增：${JSON.stringify({ surface, final })}`)
+  assert(final.length === surface.length, `从面导航到已开 A 不新增也不摘掉面页签：${JSON.stringify({ surface, final })}`)
   assert(
     final.filter((t) => t.tip === aTitle).length === 1 && final.some((t) => t.tip === aTitle && t.active && t.pinned),
     `应激活既有的钉住 A：${JSON.stringify(final)}`,
@@ -63141,6 +63136,118 @@ await check('T589 文档模式：空正文的斜杠提示在中文组合期收�
 
   await ctx.close()
   return '文档模式空正文提示：静息显示；中文组合期收起、取消候选恢复；提交后逐帧无叠字、提示消失'
+})
+
+/* ---------------------------------------------------------------- 面是位置：与文档同一条前进后退 */
+
+await check('T590 面是位置：设置/搜索在页签时间线里（⌘[ 回文档、⌘] 回离开那一刻的面内位置）；关闭重开回到同一张面', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const docTitle = await page.locator('#center-tabs .center-tab-title').first().textContent()
+  const aid = await page.evaluate(() => window.__qua.snapshot().activeId)
+  const pick = await page.evaluate(() => {
+    const bs = window.__qua.blocks().filter((b) => b.id !== window.__qua.snapshot().activeId && b.text?.length > 1)
+    return bs[Math.floor(bs.length / 2)]?.id ?? ''
+  })
+  assert(pick, `前置：页里要有一块可聚焦：${pick}`)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), pick)
+  await page.evaluate(() => {
+    document.getElementById('scroll').scrollTop = 80
+  })
+  await page.waitForTimeout(120)
+  const saved = await page.evaluate(() => ({
+    scrollTop: document.getElementById('scroll').scrollTop,
+    caret: window.__qua.__editor.caretBlock(),
+    off: window.__qua.__editor.sel?.aOff ?? 0,
+  }))
+  const nav = () => page.evaluate(() => window.__qua.snapshot().nav)
+  const where = () =>
+    page.evaluate(() => ({
+      surface: !document.getElementById('center-surface').hidden,
+      face: document.getElementById('center-surface').dataset.face ?? '',
+      tabs: [...document.querySelectorAll('.center-tab')].map((t) => ({ title: t.dataset.tip, active: t.dataset.active === '1' })),
+      section: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+      term: document.querySelector('#center-surface .search-face-input')?.value ?? null,
+    }))
+
+  const baseNav = await nav()
+
+  // ① 从文档打开设置：在当前页签里导航过去，页签标题跟着换；同处再开不压历史
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', {}, 'api'))
+  await page.waitForTimeout(300)
+  let now = await where()
+  assert(
+    now.surface && now.face === 'settings' && now.tabs.length === 1 && now.tabs[0].title === '设置' && now.tabs[0].active,
+    `设置应在当前页签里打开：${JSON.stringify(now)}`,
+  )
+  let n = await nav()
+  assert(n.canGoBack && !n.canGoForward && n.back.length === baseNav.back.length + 1, `从文档打开设置 ⇒ 压一步历史：${JSON.stringify(n)}`)
+  await page.locator('[data-settings-tab="keys"]').click()
+  await page.waitForTimeout(150)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'keys' }, 'api'))
+  await page.waitForTimeout(150)
+  n = await nav()
+  assert(n.back.length === baseNav.back.length + 1 && !n.canGoForward, `同面再开不压历史：${JSON.stringify(n)}`)
+
+  // ② ⌘[ 回文档；⌘] 回到设置（离开那一刻在快捷键页）
+  await page.evaluate(() => window.__qua.invoke('core.history/back', {}, 'api'))
+  await page.waitForTimeout(320)
+  now = await where()
+  assert(!now.surface && now.tabs.length === 1 && now.tabs[0].title === docTitle, `⌘[ 从设置退回文档：${JSON.stringify(now)}`)
+  const backPos = await page.evaluate(() => ({
+    activeId: window.__qua.snapshot().activeId,
+    scrollTop: document.getElementById('scroll').scrollTop,
+    caret: window.__qua.__editor.caretBlock(),
+    off: window.__qua.__editor.sel?.aOff ?? 0,
+  }))
+  assert(
+    backPos.activeId === aid && Math.abs(backPos.scrollTop - saved.scrollTop) <= 4 && backPos.caret === saved.caret && backPos.off === saved.off,
+    `从设置退回要回到离开那一刻的文档位置（视口＋光标）：${JSON.stringify({ saved, backPos })}`,
+  )
+  await page.evaluate(() => window.__qua.invoke('core.history/forward', {}, 'api'))
+  await page.waitForTimeout(300)
+  now = await where()
+  assert(now.surface && now.face === 'settings' && now.section === 'keys', `⌘] 回到设置同一节：${JSON.stringify(now)}`)
+
+  // ③ 在设置里换到主题页再离开：前进回到离开那一刻的主题页（面内位置是快照）
+  await page.locator('[data-settings-tab="theme"]').click()
+  await page.waitForTimeout(150)
+  await page.evaluate(() => window.__qua.invoke('core.history/back', {}, 'api'))
+  await page.waitForTimeout(250)
+  await page.evaluate(() => window.__qua.invoke('core.history/forward', {}, 'api'))
+  await page.waitForTimeout(300)
+  now = await where()
+  assert(now.surface && now.section === 'theme', `前进回到离开那一刻的页（主题）：${JSON.stringify(now)}`)
+
+  // ④ 面→面也是导航：从设置打开搜索并输入词；⌘[ 回设置（同一节）、⌘] 回搜索（词还在）
+  await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'utility', id: 'search' }, 'api'))
+  await page.waitForTimeout(300)
+  await page.fill('#center-surface .search-face-input', '探针词')
+  await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.invoke('core.history/back', {}, 'api'))
+  await page.waitForTimeout(250)
+  now = await where()
+  assert(now.surface && now.face === 'settings' && now.section === 'theme', `⌘[ 从搜索退回设置（同一节）：${JSON.stringify(now)}`)
+  await page.evaluate(() => window.__qua.invoke('core.history/forward', {}, 'api'))
+  await page.waitForTimeout(350)
+  now = await where()
+  assert(now.surface && now.face === 'search' && now.term === '探针词', `⌘] 回到搜索且词是离开那一刻的：${JSON.stringify(now)}`)
+
+  // ⑤ 在面上关页签 → 最近关闭重开：回到同一张面、同一节（面内位置跟着会话走）
+  await page.evaluate(() => window.__qua.invoke('core.history/back', {}, 'api'))
+  await page.waitForTimeout(250)
+  now = await where()
+  assert(now.face === 'settings' && now.section === 'theme', `前置：停在设置主题页：${JSON.stringify(now)}`)
+  await page.evaluate(() => window.__qua.invoke('core.tab/close', {}, 'api'))
+  await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.invoke('core.tab/reopen-closed', {}, 'api'))
+  await page.waitForTimeout(400)
+  now = await where()
+  assert(now.surface && now.face === 'settings' && now.section === 'theme', `重开关闭的页签回到同一张面、同一节：${JSON.stringify(now)}`)
+
+  await ctx.close()
+  return '设置/搜索与文档同一条时间线；⌘[/⌘] 回来且面内位置是快照；关闭重开回到同一张面'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

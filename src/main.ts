@@ -1940,7 +1940,9 @@ const cards = setupCards({
   openTab: () => void app.openSurface({ kind: 'utility', id: 'cards' }),
   closeTab: () => {
     const tab = listTabs().find((x) => x.surface?.kind === 'utility' && x.surface.face === 'cards')
-    if (tab) closeTab(tab.id)
+    if (!tab) return
+    if (tab.active) leaveSurface()
+    else closeTab(tab.id)
   },
   drawRuns: (b, runs, into) => fillBlockText(into, { ...b, content: [...runs] }, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
   drawBlock: (b, into) => {
@@ -5686,7 +5688,7 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfacePlace, leaveSurface, liveSurfaceRefs, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
   split: () => splitView?.port ?? null,
   kb,
   loadDocThen: ensureDocsLoaded,
@@ -5732,7 +5734,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
-    surface.retain(tabs.flatMap((tab) => (tab.surface ? [tab.surface] : [])))
+    // 面是位置：当前落点或任一页签的前进/后退栈里还引用着的面实例才留着
+    surface.retain(liveSurfaceRefs())
     if (ws.activeId !== pluginPageId) {
       pluginPageId = ws.activeId
       plugins?.emit('page', pluginPageId)
@@ -5749,8 +5752,12 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     surface.show(ref)
     assistantHolder.current?.refresh()
     syncCenterHeadVisibility()
-    // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
+    // 面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
+  },
+  surfacePlace: {
+    capture: (ref) => surface.capturePlace(ref),
+    restore: (ref, state) => surface.restorePlace(ref, state),
   },
   /**
    * 阅读面与视频层是两个落点：换面时 pages 只发阅读面那条通道；
@@ -6476,7 +6483,9 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
       const tab = listTabs().find(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant')
-      if (tab) closeTab(tab.id)
+      if (!tab) return
+      if (tab.active) leaveSurface()
+      else closeTab(tab.id)
     },
     tabExists: () => listTabs().some(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
     tabActive: () => listTabs().some(entry => entry.active && entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
@@ -7848,7 +7857,7 @@ const app: App = {
 
   // tab：一个 tab 一份保存的视图（Doc + 位置 + 自己的历史）
   openInNewTab: (id, feed) => openInNewTab(id, feed),
-  // 表面 tab（派生/工具面）：目录守卫在这里，状态层不再验第二遍
+  // 系统面（派生/工具面）：目录守卫在这里，状态层不再验第二遍；落在当前页签（面是位置）
   openSurface: (ref, opts) => {
     const valid = validSurfaceRef(ref)
     if (!valid) return false
@@ -7859,7 +7868,7 @@ const app: App = {
         keysActionId: opts.keysActionId,
       })
     }
-    return openSurfaceTab(valid)
+    return openSurfacePlace(valid)
   },
   checkUpdates: () => {
     const bridge = LIBRARY_BRIDGE

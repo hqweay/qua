@@ -157,10 +157,13 @@ export function setupLibrary(d: LibraryWiringDeps) {
     return null
   }
 
-  /** 资料库里的东西各开各的页签，不顶掉正在看的日记 */
-  const open = (id: string, place: OpenAction = 'tab', from?: LibraryNode): void => {
+  /**
+   * 普通点击＝在当前页签里导航过去（和打开一页／点链接同一条时间线：⌘[ 退回刚才看的，
+   * 看日记时点开文档也能一步回来）；⌘+点 / 右键「在新标签页打开」另开一张 tab 并行看。
+   */
+  const open = (id: string, place: OpenAction = 'center', from?: LibraryNode): void => {
     if (from) opened = from.id
-    d.openBlock(id, place === 'center' ? 'tab' : place)
+    d.openBlock(id, place)
     repaint()
   }
 
@@ -336,6 +339,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
     d.layers().openMenu({
       rows: [
         { id: 'open', label: t('ui.lib.open'), icon: iconFor(n.block, n.kids.length > 0, true) },
+        { id: 'openTab', label: t('ui.lib.openTab'), icon: 'lucide:square-plus' },
         { id: 'dock', label: t('ui.lib.openDock'), icon: 'lucide:panel-right' },
         { id: 'doc', label: t('ui.lib.newDocIn'), icon: 'lucide:file-plus' },
         { id: 'rename', label: t('ui.lib.rename'), icon: 'lucide:pencil', ...(face ? { keyHint: 'F2' } : {}) },
@@ -357,6 +361,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
         if (!now) return
         switch (row.id) {
           case 'open':
+            return open(now.ref, 'center', now)
+          case 'openTab':
             return open(now.ref, 'tab', now)
           case 'dock':
             return open(now.ref, 'dock')

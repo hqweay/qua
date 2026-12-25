@@ -72,7 +72,7 @@ await check('抬头与每一行对齐：同高同字号，图标一列、文字�
   return `图标 x=${g.rows[0].icon}，文字 x=${g.rows[0].text}，行高 ${g.rows[0].h}`
 })
 
-await check('在一篇下面新建：它画成文件夹；新的一篇开成自己的标签页，日记流还在', async () => {
+await check('在一篇下面新建：它画成文件夹；新的一篇在当前页签打开，⌘[ 退上一处、⌘] 再回来', async () => {
   await row('读书笔记').hover()
   await row('读书笔记').locator('[data-act="add"]').click()
   await page.keyboard.type('看不见的城市')
@@ -80,7 +80,14 @@ await check('在一篇下面新建：它画成文件夹；新的一篇开成自�
   await settle(700)
   const st = { rows: await rowNames(), tabs: await tabs(), mode: await page.locator('#editor').getAttribute('data-presentation') }
   assert(st.rows.join() === '读书笔记,看不见的城市,工作' && st.mode === 'document', JSON.stringify(st))
-  assert(st.tabs.includes('日记流') && st.tabs.some((x) => x.startsWith('看不见')), JSON.stringify(st.tabs))
+  assert(st.tabs.length === 1 && st.tabs[0].startsWith('看不见'), `新文档应在当前页签打开（不另开页签）：${JSON.stringify(st.tabs)}`)
+  await page.keyboard.press(key('mod+BracketLeft'))
+  await settle(500)
+  const back = await tabs()
+  assert(back.includes('工作'), `⌘[ 应退回打开新文档之前那一篇：${JSON.stringify(back)}`)
+  await page.keyboard.press(key('mod+BracketRight'))
+  await settle(500)
+  assert((await tabs()).some((x) => x.startsWith('看不见')), `⌘] 应回到新文档：${JSON.stringify(await tabs())}`)
   return st.tabs.join(' | ')
 })
 
@@ -100,7 +107,7 @@ await check('在文档里写字、回车分段、贴图；切走再回来内容�
   await page.keyboard.press(key('mod+v'))
   await page.waitForFunction(() => [...document.querySelectorAll('#editor img')].some((i) => i.naturalWidth === 480), null, { timeout: 5000 })
   await shot('02-doc')
-  await page.locator('#center-tabs .center-tab-title', { hasText: '日记流' }).click()
+  await page.keyboard.press(key('mod+BracketLeft'))
   await settle()
   await row('看不见的城市').click()
   await settle()
@@ -340,7 +347,7 @@ await check('设置里给资料库单独排版：只有资料库的文档变，�
   await shot('13-above')
   assert(lib === '18px' && before !== '18px', `${before} → ${lib}`)
   assert(above.title <= above.top && above.bottom <= above.body, `卡片没夹在标题与正文之间：${JSON.stringify(above)}`)
-  await page.locator('#center-tabs .center-tab-title', { hasText: '日记流' }).click()
+  await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
   await settle(500)
   assert((await page.evaluate(() => getComputedStyle(document.querySelector('#editor .blk')).getPropertyValue('--doc-fs').trim())) !== '18px', '大纲也跟着变了')
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))

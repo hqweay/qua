@@ -100,14 +100,15 @@ export function setupSplit(deps: SplitWiringDeps) {
     },
     folds: {
       read: (tabId) => {
-        const doc = tabId === undefined ? undefined : tabs.blockTab(tabId)?.doc
+        const doc = tabId === undefined ? undefined : tabs.docOf(tabId) ?? undefined
         return { folded: { ...(doc?.folded ?? {}) }, bodyFolded: { ...(doc?.bodyFolded ?? {}) } }
       },
       commit: (tabId, _blockId, delta) => {
-        const tab = tabId === undefined ? null : tabs.blockTab(tabId)
-        if (!tab) return
-        const next = applyFoldDeltaToSnapshot({ folded: tab.doc.folded ?? {}, bodyFolded: tab.doc.bodyFolded ?? {} }, delta)
-        tab.doc = { ...tab.doc, folded: next.folded, bodyFolded: next.bodyFolded }
+        if (tabId === undefined) return
+        const doc = tabs.docOf(tabId)
+        if (!doc) return
+        const next = applyFoldDeltaToSnapshot({ folded: doc.folded ?? {}, bodyFolded: doc.bodyFolded ?? {} }, delta)
+        tabs.setDoc(tabId, { ...doc, folded: next.folded, bodyFolded: next.bodyFolded })
       },
     },
     onClose: () => {},
@@ -126,7 +127,7 @@ export function setupSplit(deps: SplitWiringDeps) {
 
   const blockIn = (id: PaneId): string | null => {
     const p = panes.get(id)
-    return (p && tabs.blockTab(p.tabId)?.activeId) ?? null
+    return (p && tabs.blockIdOf(p.tabId)) ?? null
   }
   const blockOf = (editor: BlockEditor): string | null => {
     for (const id of panes.keys()) if (editorIn(id) === editor) return blockIn(id)
@@ -158,7 +159,7 @@ export function setupSplit(deps: SplitWiringDeps) {
       const p = panes.get(id)
       const info = p ? tabs.info(p.tabId) : null
       if (!p || !info) return null
-      const nav = tabs.blockTab(p.tabId)?.nav
+      const nav = tabs.navOf(p.tabId)
       return { title: info.title, canBack: (nav?.back.length ?? 0) > 0, canForward: (nav?.forward.length ?? 0) > 0 }
     })
     if (focused !== MAIN_PANE) placeTools()
@@ -171,7 +172,7 @@ export function setupSplit(deps: SplitWiringDeps) {
     for (const [id, p] of panes) {
       const live = editorIn(id)?.caretBlock()
       if (live) p.caret = live
-      const own = tabs.blockTab(p.tabId)?.activeId
+      const own = tabs.blockIdOf(p.tabId) ?? undefined
       let path = p.caret === undefined ? [] : kb.pathOf(p.caret)
       if (path.length === 0 && own !== undefined) path = kb.pathOf(own)
       view.setCrumbs(id, path.slice(0, -1), (x) => kb.get(x), path.at(-1) ?? null)
@@ -187,17 +188,16 @@ export function setupSplit(deps: SplitWiringDeps) {
 
   function capture(tabId: string): void {
     const id = paneOf(tabId)
-    const tab = tabs.blockTab(tabId)
     const ed = id === null || id === MAIN_PANE ? null : editorIn(id)
-    if (ed && tab) tab.state = ed.captureViewState()
+    if (ed && tabs.docOf(tabId)) tabs.setState(tabId, ed.captureViewState())
   }
 
   /** 按当前登记把各副面板的内容挂齐；拆掉的实例由 `sync` 收尾 */
   function syncWindows(): void {
     const cards = windows.sync(
       [...panes].flatMap(([id, p]) => {
-        const tab = tabs.blockTab(p.tabId)
-        return tab ? [{ key: p.key, blockId: tab.activeId, tabId: p.tabId, scroller: view.scroller(id) }] : []
+        const blockId = tabs.blockIdOf(p.tabId)
+        return blockId !== null ? [{ key: p.key, blockId, tabId: p.tabId, scroller: view.scroller(id) }] : []
       }),
     )
     for (const [id, p] of panes) {
@@ -219,10 +219,10 @@ export function setupSplit(deps: SplitWiringDeps) {
   function restore(layout: SplitNode): void {
     const original = root
     const main = tabs.mainId()
-    const initialBlock = tabs.blockTab(main)?.activeId
+    const initialBlock = tabs.blockIdOf(main)
     const ids = paneIds(layout).filter(id => id !== MAIN_PANE)
     deps.loadDocThen(ids, () => {
-      if (root !== original || tabs.mainId() !== main || tabs.blockTab(main)?.activeId !== initialBlock) return
+      if (root !== original || tabs.mainId() !== main || tabs.blockIdOf(main) !== initialBlock) return
       const restored = new Map<string, PaneId>()
       let next = layout
       for (const block of ids) {
@@ -245,8 +245,9 @@ export function setupSplit(deps: SplitWiringDeps) {
   /** （重新）挂载一格：先定几何再建编辑器——窗口化按滚动容器的真实高度算首屏 */
   function mount(id: PaneId, focus: boolean): void {
     const p = panes.get(id)
-    const tab = p ? tabs.blockTab(p.tabId) : null
-    if (!p || !tab) return
+    const blockId = p ? tabs.blockIdOf(p.tabId) : null
+    if (!p || blockId === null) return
+    const state = tabs.stateOf(p.tabId) ?? { scroll: null, sel: null }
     p.key = `${id}#${++seq}`
     delete p.caret
     remember()
@@ -258,11 +259,11 @@ export function setupSplit(deps: SplitWiringDeps) {
       if (!ed) return
       // 编辑器构造时还没进文档，量不到自己在滚动容器里的位置：接上之后重画一次首屏
       ed.renderAll()
-      ed.restoreViewState(tab.state, { focus, fallbackCaret: true })
+      ed.restoreViewState(tabs.stateOf(p.tabId) ?? state, { focus, fallbackCaret: true })
       if (focus && !ed.container.contains(document.activeElement)) ed.focusSelf({ preventScroll: true })
       syncCrumbs()
     }
-    if (deps.windows.kb.needsDoc(tab.activeId)) deps.loadDocThen([tab.activeId], start)
+    if (deps.windows.kb.needsDoc(blockId)) deps.loadDocThen([blockId], start)
     else start()
   }
 

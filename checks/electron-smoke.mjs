@@ -3679,7 +3679,8 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     await page.waitForTimeout(200)
     await page.screenshot({ path: shot('e26-01-settings-ai-wide.png') })
 
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     const editorTabId = await page.locator('#center-tabs .center-tab[data-active="1"]').getAttribute('data-tab-id')
     const assistantEntry = page.locator('#assistant-toggle')
     await assistantEntry.waitFor()
@@ -4251,7 +4252,8 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.waitForTimeout(100)
 
     // 切回编辑页再开桌面助手；材料走与真实拖拽相同的接收事件，零密钥问答
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     const topAssistant = page.locator('#assistant-toggle')
     await topAssistant.waitFor()
     await topAssistant.click()
@@ -4409,7 +4411,8 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.screenshot({ path: shot('e27-03-settings-two-providers-wide.png') })
 
     // 四、回到助手 340 窄屏看问答（保留真实问答与引文）
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     if (await page.evaluate(() => document.querySelector('.ai-batch')?.hidden !== false)) {
       await page.locator('#assistant-toggle').click()
     }
@@ -4550,7 +4553,8 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
       ed.renderAll()
       return { ids, owner, tag: tag.id, field: defs[0].id }
     })
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     await page.locator('#assistant-toggle').click()
     const card = page.locator('.ai-batch:not([hidden])')
     await card.waitFor()
@@ -4663,7 +4667,8 @@ await check('E29 助手刻度：两轮后常驻可见、热区不压正文、悬
     await page.locator('[data-ai-field="defaultModel"]').fill('qa-model')
     await page.locator('[data-ai-field="defaultModel"]').press('Enter')
     await page.waitForFunction(() => [...document.querySelectorAll('[data-ai-provider] .ai-provider-sub')].some((el) => (el.textContent ?? '').includes('qa-model')))
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     const materialId = await page.evaluate(() => {
       const q = window.__qua
       const ed = q.__editor

@@ -42,8 +42,10 @@ import {
   tagIdsOf,
   tagMemberIds,
   treeProbe,
+  surfaceRefKey,
   type Block,
   type CtxKeys,
+  type SurfaceRef,
 } from '../../core/index.ts'
 import type { BlockProps } from '../../core/model/model.ts'
 import { readRuns } from '../../view/editor/dom-text.ts'
@@ -79,6 +81,11 @@ function dockEntryKey(e: DockEntry): string | { tray: string; title: string | nu
  */
 const DEV_SURFACE = __QUA_DEV_SURFACE__
 
+/** 导航点的诊断投影：块取 id、面取 `surface:<key>`（给断言看「能退到哪」） */
+type NavPointSnapshot = { kind: 'block'; id: string; feed: boolean } | { kind: 'surface'; ref: SurfaceRef }
+const navSnapshotOf = (point: NavPointSnapshot): string =>
+  point.kind === 'block' ? point.id : `surface:${surfaceRefKey(point.ref)}`
+
 export type DiagnosticsDeps = {
   store: WorkspaceStore | null
   boot: LoadedWorkspace
@@ -107,7 +114,7 @@ export type DiagnosticsDeps = {
   shortId: (id: string) => string
   activeBlock: () => Block
   pageTitle: (p: Block) => string
-  nav: { back: { id: string; feed: boolean }[]; forward: { id: string; feed: boolean }[] }
+  nav: { back: readonly NavPointSnapshot[]; forward: readonly NavPointSnapshot[] }
   /** 导航装载的读数（计数只增；`samples` 是最近 50 次的毫秒数） */
   navProbe: {
     openCalls: number
@@ -608,7 +615,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
           },
         },
         // 导航历史（不是 undo 栈）：给断言看「能退到哪 / 能进到哪」
-        nav: { back: nav.back.map((p) => p.id), forward: nav.forward.map((p) => p.id), canGoBack: nav.back.length > 0, canGoForward: nav.forward.length > 0 },
+        nav: { back: nav.back.map(navSnapshotOf), forward: nav.forward.map(navSnapshotOf), canGoBack: nav.back.length > 0, canGoForward: nav.forward.length > 0 },
       }
     },
     text() {

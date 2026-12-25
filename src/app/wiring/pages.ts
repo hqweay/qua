@@ -40,6 +40,7 @@ import {
   pushClosedTabs,
   reorderTabIds,
   resolveTabTitle,
+  sameCenterPlace,
   sameCenterView,
   surfaceRefKey,
   surfaceIconOf,
@@ -49,13 +50,14 @@ import {
   todayISO,
   type Block,
   type CenterBodyRef,
+  type CenterPlace,
   type ClosedTab,
   type DerivedCardId,
   type Doc,
   type SecLayout,
   type ShellCol,
+  type SurfacePlaceState,
   type SurfaceRef,
-  type UtilityFaceId,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
@@ -157,16 +159,24 @@ export type PagesDeps = {
   /** tab 条是 UI：状态变化时把「有哪些 tab／哪个活跃／叫什么」交给装配层重画 */
   onTabsChanged?: (tabs: readonly TabInfo[]) => void
   /**
-   * 中心前面现在是哪张**表面**（null ＝ 块编辑器；`{kind:'newtab'}` ＝ 空白页签的起步面）。
-   * 表面 tab 与空白页签的身体都归表面宿主，tab 状态层只说「谁在前」；
-   * 切回块 tab 时必须通知（编辑器重新可见）。
+   * 中心前面现在是不是一张**系统面**（null ＝ 块视图；`{kind:'newtab'}` ＝ 空白页签的起步面）。
+   * 面是 tab 的一个落点（和块视图并列）；面与空白页签的身体都归表面宿主，
+   * 这里只说「谁在前」；回到块落点时必须通知（编辑器重新可见）。
    */
   onSurface?: (ref: CenterBodyRef | null) => void
   /**
-   * 块 tab 的**第二个面**：阅读面（`{blockId}`）或回到大纲（`null`）。
+   * 系统面的**面内位置**（设置哪一节、搜索词、日历哪一天）：面是位置，历史点要回到
+   * 离开那一刻的同一页。没有面内位置的面（回收站/卡片/助手）`capture` 答 `undefined`。
+   */
+  surfacePlace: {
+    capture: (ref: SurfaceRef) => SurfacePlaceState | undefined
+    restore: (ref: SurfaceRef, state: SurfacePlaceState) => void
+  }
+  /**
+   * 块落点的**第二个面**：阅读面（`{blockId}`）或回到大纲（`null`）。
    *
-   * 与 `onSurface` 分开：表面 tab 是**终点面**（没有 doc、没有历史），阅读面是
-   * **同一张块 tab 的另一面**——tab 身份、doc、历史都还在，只是编辑器让位给阅读器。
+   * 与 `onSurface` 分开：阅读面是**同一块落点的另一面**——tab 身份、doc、历史都还在，
+   * 只是编辑器让位给阅读器（它不单独进历史）；系统面则是与块视图并列的另一个落点。
    */
   onReader?: (ref: { blockId: string; locator?: CiteLocator } | null) => void
   /** 视频播放层请求：导航装载完成后打开这一块的原地播放层（可带起播秒数）。 */
@@ -199,15 +209,15 @@ export type TabInfo = {
   /** 此刻露在屏上（主面板或任一副面板） */
   shown: boolean
   pinned: boolean
-  /** 块页签指向的块（复制/右槽打开的目标）；表面页签没有根块，为 null */
+  /** 块落点指向的块（复制/右槽打开的目标）；面落点没有根块，为 null */
   blockId: string | null
-  /** 日记流页签：标题是表面名，不前缀「哪一天」 */
+  /** 日记流落点：标题是表面名，不前缀「哪一天」 */
   feed: boolean
-  /** 块页签当前面（大纲＝编辑区；阅读不是）；表面页签没有面 */
+  /** 块落点当前面（大纲＝编辑区；阅读不是）；面落点没有面 */
   face: 'outline' | 'reader' | 'folder' | null
-  /** 表面页签的身份（派生/工具面）；块页签没有 */
+  /** 面落点身份（派生/工具面）；块落点没有 */
   surface?: SurfaceRef
-  /** 空白页签（新页签）：没有块也没有表面，尚未去任何地方 */
+  /** 空白页签（新页签）：没有块也没有面，尚未去任何地方 */
   blank: boolean
 }
 
@@ -246,14 +256,20 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
-   * **导航历史**（中心槽的「当前对象」先后）。与 undo/redo 是两套：
+   * **导航历史**（中心槽的「我在哪」的先后）。与 undo/redo 是两套：
    *   · undo 管**数据**（块树/锚点/原子的快照）；
-   *   · 这里管**走到哪**（打开页、点链接、zoom、面包屑都算一次导航）。
+   *   · 这里管**走到哪**（打开页、点链接、zoom、面包屑、打开设置／搜索、资料库切文档
+   *     都算一次导航）。
    *
    * **每个 tab 一份历史**；`nav` 是当前 tab 的那一份（tab 切换时重新指向）。
-   * 左右槽显式钉住、不跟随导航，所以历史只记中心槽的 `activeId`。
+   * 左右槽显式钉住、不跟随导航，所以历史只记中心槽。
    * 回放由一份临时 `pendingReplay` 令牌标记（见 `historyGo`）：异步装载期间用户导航
    * 不会把它当成普通入栈，令牌也会在那次导航开始前作废。
+   *
+   * **落点有两种**：块视图或系统面（设置、搜索、卡片…）。两者都是「我在哪」：
+   *   · 块落点带 `feed` 形态与离开那一刻的 `ViewState`/`anchorDate`；
+   *   · 面落点带面内位置快照（设置哪一节、搜索词、日历哪一天）。
+   * 「同一处」按块身份／面身份认；同处换面内位置只更新位置，不压一步历史。
    *
    * ⚠️ **同一个 id 可以有两种形态**：今天的 journal 既可能以「日记流入口」打开，
    *    也可能以「只看这一天」聚焦。历史只存 id 会把两者压成一种（回退后 feed 消失），
@@ -263,7 +279,9 @@ export function setupPages(deps: PagesDeps) {
    * ⚠️ 日记流另带 `anchorDate`（离开时视口锚点所属的那一天）：回放时靠它把装载窗口
    *    重新装到那一天；不重算是因为工作集里那块可能已被淘汰。
    */
-  type NavPoint = { id: string; feed: boolean; state?: ViewState; anchorDate?: string }
+  type BlockNavPoint = { kind: 'block'; id: string; feed: boolean; state?: ViewState; anchorDate?: string }
+  type SurfaceNavPoint = { kind: 'surface'; ref: SurfaceRef; state?: SurfacePlaceState }
+  type NavPoint = BlockNavPoint | SurfaceNavPoint
   type TabNav = { back: NavPoint[]; forward: NavPoint[] }
   type PendingReplay = {
     id: string
@@ -278,42 +296,37 @@ export function setupPages(deps: PagesDeps) {
     pinned?: boolean
     /** 自定义显示名（覆盖派生默认名）；会话态，关掉这张页签即消失 */
     customTitle?: string
+    /** 这个 tab 自己的前进/后退（tab 是时间线，不是并行编辑器） */
+    nav: TabNav
   }
   /**
-   * **一个块 tab ＝ 一份保存的视图**（不是一台并行编辑器）：
+   * **一个块视图 ＝ 一份保存的视图**（不是一台并行编辑器）：
    * `doc` 是装载单位（roots／folded／contexts／expandedRoots／viewRootId），
    * `state` 是位置（视口锚＋选区），`viewStates` 是「在这个 tab 里访问过的视图 →
-   * 离开时最后的位置」，`nav` 是这个 tab 自己的前进/后退。
+   * 离开时最后的位置」。
    *
-   * 表面 tab（派生/工具面）只有身份：**终点面**——没有 doc、没有位置、没有历史，
-   * 名字取自目录（固定名），按 kind 去重，关闭即回。
+   * `face` 是**这张 tab 的哪一个面在前**：大纲 ↔ 阅读。面不是新落点：身份／标题／
+   * 关闭／历史全复用；块落点一变就回大纲（否则回退一步会拿阅读面盖住别的块）。
    */
-  type BlockTabState = TabCommon & {
-    kind: 'block'
-    activeId: string
-    feed: boolean
-    /**
-     * **这张 tab 的哪一个面在前**：大纲 ↔ 阅读。
-     *
-     * 面不是新 tab：身份／标题／关闭／历史全复用；`activeId` 一变就回大纲
-     * （否则回退一步会拿阅读面盖住别的块）。会话态、不写 prefs。
-     */
+  type BlockView = {
     face: 'outline' | 'reader'
     doc: Doc
     shells: readonly ShellCol[]
     layout: SecLayout
     state: ViewState
     viewStates: Map<string, ViewState>
-    nav: TabNav
   }
-  type SurfaceTabState = TabCommon &
-    (
-      | { kind: 'derived'; card: DerivedCardId }
-      | { kind: 'utility'; face: UtilityFaceId }
-    )
-  /** 空白页签：无块、无表面、无 doc／位置／历史；只是「还没决定去哪」的一格 */
-  type BlankTabState = TabCommon & { kind: 'blank' }
-  type TabState = BlockTabState | SurfaceTabState | BlankTabState
+  /**
+   * **一个 tab ＝ 一条浏览时间线**：当前停在哪（`place`）＋ 走过的路（`nav`）＋ 编辑器那一半（`view`）。
+   *
+   * 块视图与系统面都是**落点**（`CenterPlace`）：打开设置 / 搜索 / 回收站在那里发生，
+   * 和打开一页、点一条引用一样进历史。`view` 是块视图那一半；停在面上时它是最后看过的
+   * 块视图（编辑器原样留着，折叠与「最后位置」表不丢）。空白页签还没有 `view`。
+   */
+  type TabState = TabCommon & {
+    place: CenterPlace
+    view: BlockView | null
+  }
   const emptyViewState = (): ViewState => ({ scroll: null, sel: null })
   const tabs: TabState[] = []
   let activeTabId = ''
@@ -345,11 +358,13 @@ export function setupPages(deps: PagesDeps) {
     stack.push(point)
     if (stack.length > NAV_MAX) stack.splice(0, stack.length - NAV_MAX)
   }
-  const rememberView = (tab: BlockTabState, key: string, state: ViewState): void => {
+  const rememberView = (tab: TabState, key: string, state: ViewState): void => {
+    const mine = tab.view?.viewStates
+    if (!mine) return
     // 先摘再放：Map 按放入先后排，最久没回去过的在最前，超了从那头丢
-    tab.viewStates.delete(key)
-    tab.viewStates.set(key, state)
-    if (tab.viewStates.size > NAV_MAX) tab.viewStates.delete(tab.viewStates.keys().next().value!)
+    mine.delete(key)
+    mine.set(key, state)
+    if (mine.size > NAV_MAX) mine.delete(mine.keys().next().value!)
   }
   const viewKey = (id: string, feed: boolean, viewRootId?: string): string =>
     `${feed ? 'feed' : 'block'}:${id}:${viewRootId && viewRootId !== '' ? viewRootId : 'outline'}`
@@ -363,55 +378,74 @@ export function setupPages(deps: PagesDeps) {
   /** 键盘所在那一屏的页签：没点名对象的页签命令都作用在它上 */
   const focusedTabId = (): string => split()?.focusedTab() ?? activeTabId
   /** 焦点在副面板时那张块页签（副面板只承载块页签） */
-  const paneTab = (): BlockTabState | null => {
+  const paneTab = (): TabState | null => {
     const id = split()?.focusedTab() ?? null
     const tab = id === null ? undefined : tabs.find((x) => x.id === id)
-    return tab?.kind === 'block' ? tab : null
+    return tab?.place.kind === 'block' ? tab : null
   }
   /** 同一视图只开一张 tab 的唯一去重口径：块页签按（id，feed 形态）认视图 */
-  const tabShowsView = (tab: TabState, id: string, feed: boolean): tab is BlockTabState =>
-    tab.kind === 'block' && sameCenterView({ id: tab.activeId, feed: tab.feed }, { id, feed })
+  const tabShowsView = (tab: TabState, id: string, feed: boolean): boolean =>
+    tab.place.kind === 'block' && sameCenterView({ id: tab.place.id, feed: tab.place.feed }, { id, feed })
 
-  /** 所有打开着的块 tab 引用到的段根（会话缓存只许留这些） */
+  /** 所有打开着的 tab 还留着的段根（会话缓存只许留这些） */
   function liveRootIds(): Set<string> {
     const out = new Set<string>()
     for (const t of tabs) {
-      if (t.kind !== 'block') continue
-      for (const r of t.doc.roots) out.add(r.id)
+      for (const r of t.view?.doc.roots ?? []) out.add(r.id)
     }
     return out
   }
 
-  /** 一张表面 tab 的身份（读出口按 kind 分派；块 tab／空白页签不用它） */
-  const surfaceRefOf = (tab: SurfaceTabState): SurfaceRef =>
-    tab.kind === 'derived' ? { kind: 'derived', card: tab.card } : { kind: 'utility', face: tab.face }
-  const isSurfaceTab = (tab: TabState): tab is SurfaceTabState => tab.kind === 'derived' || tab.kind === 'utility'
-  const isBlankTab = (tab: TabState): tab is BlankTabState => tab.kind === 'blank'
+  /**
+   * 还被哪些面引用着（当前落点或前进/后退栈）：没人引用的面实例才拆。
+   * 与「一个视图一张 tab」不同，面是位置——同一张面可以在多个 tab 的位置/历史里。
+   */
+  function liveSurfaceRefs(): SurfaceRef[] {
+    const out: SurfaceRef[] = []
+    const seen = new Set<string>()
+    const add = (ref: SurfaceRef): void => {
+      const key = surfaceRefKey(ref)
+      if (seen.has(key)) return
+      seen.add(key)
+      out.push(ref)
+    }
+    for (const tab of tabs) {
+      if (tab.place.kind === 'surface') add(tab.place.ref)
+      for (const point of tab.nav.back) if (point.kind === 'surface') add(point.ref)
+      for (const point of tab.nav.forward) if (point.kind === 'surface') add(point.ref)
+    }
+    return out
+  }
 
   /** 看着「我的资料库」这一层的 tab：它没有正文，编辑器让位给卡片页 */
-  const folderOf = (tab: TabState | null | undefined): string | null =>
-    tab?.kind === 'block' && !tab.feed && isLibraryRoot(kb.get(tab.activeId)) ? tab.activeId : null
+  const folderOf = (tab: TabState | null | undefined): string | null => {
+    const place = tab?.place
+    return place?.kind === 'block' && !place.feed && isLibraryRoot(kb.get(place.id)) ? place.id : null
+  }
   /** 当前这次导航落定后，若请求播放的就是这张块 tab，就把请求交给播放层；过期请求一并丢掉 */
   function flushPlay(tab: TabState | undefined): void {
     const req = pendingPlay
     if (req === null) return
     pendingPlay = null
-    if (tab?.kind !== 'block' || tab.activeId !== req.blockId || tab.face !== 'outline' || folderOf(tab) !== null) return
+    const place = tab?.place
+    if (place?.kind !== 'block' || place.id !== req.blockId || tab?.view?.face !== 'outline' || folderOf(tab) !== null) return
     deps.onPlayer?.({ blockId: req.blockId, ...(req.at !== undefined ? { at: req.at } : {}) })
   }
 
   const tabShellDate = (tab: TabState): string => {
-    if (tab.kind !== 'block' || tab.feed) return ''
-    return tab.shells.find((c) => journalId(c.date) === tab.activeId)?.date ?? ''
+    const place = tab.place
+    if (place.kind !== 'block' || place.feed || !tab.view) return ''
+    return tab.view.shells.find((c) => journalId(c.date) === place.id)?.date ?? ''
   }
   const defaultTabTitle = (tab: TabState): string => {
-    if (tab.kind === 'blank') return t('ui.tabs.blankTitle')
-    // 表面 tab 的名字是目录里的**字典 id**（固定名）：这里取字；不在目录里才兜底
-    if (isSurfaceTab(tab)) return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
-    // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
-    if (tab.feed) return t('ui.tabs.feed')
-    if (tab.activeId === LIBRARY_ROOT_ID) return t('ui.lib.root')
-    const b = kb.get(tab.activeId)
+    const place = tab.place
+    if (place.kind === 'blank') return t('ui.tabs.blankTitle')
+    // 面的名字是目录里的**字典 id**（固定名）：这里取字；不在目录里才兜底
+    if (place.kind === 'surface') return t(surfaceTitleOf(place.ref) ?? 'ui.page.untitled')
+    // 页签是**当前落点**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
+    if (place.feed) return t('ui.tabs.feed')
+    if (place.id === LIBRARY_ROOT_ID) return t('ui.lib.root')
+    const b = kb.get(place.id)
     if (isLibraryDoc(b)) return libraryTitleOf(b) || t('ui.lib.untitledDoc')
     if (b) return blockLabel(b, (id) => kb.get(id))
     const date = tabShellDate(tab)
@@ -420,19 +454,21 @@ export function setupPages(deps: PagesDeps) {
   const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
   const tabFind = (id: string) => kb.get(id)
   const tabIcon = (tab: TabState): string => {
-    if (tab.kind === 'blank') return 'lucide:square-plus'
-    if (isSurfaceTab(tab)) return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
-    const b = kb.get(tab.activeId)
-    if (tab.feed) return FEED_TAB_ICON
-    if (tab.activeId === LIBRARY_ROOT_ID) return 'lucide:library'
+    const place = tab.place
+    if (place.kind === 'blank') return 'lucide:square-plus'
+    if (place.kind === 'surface') return surfaceIconOf(place.ref) ?? 'lucide:file'
+    const b = kb.get(place.id)
+    if (place.feed) return FEED_TAB_ICON
+    if (place.id === LIBRARY_ROOT_ID) return 'lucide:library'
     if (!b) return 'lucide:file'
-    return deps.libraryIcon?.(b.id) ?? tabIconOf(b, { doc: tab.doc, find: tabFind })
+    return deps.libraryIcon?.(b.id) ?? tabIconOf(b, { doc: tab.view?.doc, find: tabFind })
   }
   /** 页签最后一次叫得出名字时的样子：块被删掉之后再关页签，名单里仍写得出它是谁 */
   const lastFace = new Map<string, { title: string; icon: string }>()
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
-      const b = tab.kind === 'block' ? kb.get(tab.activeId) : undefined
+      const place = tab.place
+      const b = place.kind === 'block' ? kb.get(place.id) : undefined
       const names = b ? aliasesOf(b) : []
       const title = tabTitle(tab)
       const icon = tabIcon(tab)
@@ -446,11 +482,11 @@ export function setupPages(deps: PagesDeps) {
         current: tab.id === focusedTabId(),
         shown: tab.id === activeTabId || split()?.hasTab(tab.id) === true,
         pinned: tab.pinned === true,
-        blockId: tab.kind === 'block' ? tab.activeId : null,
-        feed: tab.kind === 'block' && tab.feed,
-        face: tab.kind === 'block' ? (folderOf(tab) !== null ? 'folder' : tab.face) : null,
-        blank: tab.kind === 'blank',
-        ...(isSurfaceTab(tab) ? { surface: surfaceRefOf(tab) } : {}),
+        blockId: place.kind === 'block' ? place.id : null,
+        feed: place.kind === 'block' && place.feed,
+        face: place.kind === 'block' ? (folderOf(tab) !== null ? 'folder' : (tab.view?.face ?? 'outline')) : null,
+        blank: place.kind === 'blank',
+        ...(place.kind === 'surface' ? { surface: place.ref } : {}),
       }
     })
   const emitTabs = (): void => {
@@ -464,8 +500,7 @@ export function setupPages(deps: PagesDeps) {
 
   function syncNav(): void {
     const tab = currentTab()
-    // 表面 tab 是终点面：没有自己的历史可接（前进/后退按钮与键位都归零）
-    if (!tab || tab.kind !== 'block') {
+    if (!tab) {
       nav.back = []
       nav.forward = []
       return
@@ -475,16 +510,31 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
-   * 当前中心视图是不是「日记流入口」：按 tab 的视图形态，不再靠根数（视口窗口可能只有 1 天）。
-   * 表面／空白页签不是块视图 ⇒ 恒 false（隐藏编辑器里的上一份文档不作数）。
+   * 当前中心视图是不是「日记流入口」：按 tab 的落点形态，不再靠根数（视口窗口可能只有 1 天）。
+   * 面／空白页签不是块视图 ⇒ 恒 false（隐藏编辑器里的上一份文档不作数）。
    */
   function isFeedView(): boolean {
     const tab = currentTab()
-    if (tab) return tab.kind === 'block' && tab.feed
+    if (tab) return tab.place.kind === 'block' && tab.place.feed
     const mainEd = deps.getMainEd()
     if (!mainEd) return false
     const roots = mainEd.doc.roots
     return roots.length > 0 && roots.every((b) => isJournal(b))
+  }
+
+  /** 块视图那一半：还没有（空白起步的面落点第一次进块）就按当前编辑器造一份空壳 */
+  function ensureView(tab: TabState): BlockView {
+    if (tab.view) return tab.view
+    const mainEd = deps.getMainEd()
+    tab.view = {
+      face: 'outline',
+      doc: { roots: [], folded: { ...mainEd.doc.folded }, bodyFolded: { ...(mainEd.doc.bodyFolded ?? {}) } },
+      shells: [],
+      layout: tab.place.kind === 'block' && tab.place.feed ? deps.prefs().feedLayout : 'column',
+      state: emptyViewState(),
+      viewStates: new Map(),
+    }
+    return tab.view
   }
 
   /** 第一个 tab 用启动时已经装载好的那台编辑器；之后由 tab 条/命令新建。 */
@@ -493,17 +543,17 @@ export function setupPages(deps: PagesDeps) {
     const mainEd = deps.getMainEd()
     if (!mainEd) return
     tabsReady = true
-    const tab: BlockTabState = {
-      kind: 'block',
+    const tab: TabState = {
       id: `tab-${++tabSeq}`,
-      activeId: deps.getWs().activeId || (mainEd.doc.roots[0]?.id ?? ''),
-      feed: feedHint ?? isFeedView(),
-      face: 'outline',
-      doc: mainEd.doc,
-      shells: mainEd.shellCols,
-      layout: mainEd.layout,
-      state: mainEd.captureViewState(),
-      viewStates: new Map(),
+      place: { kind: 'block', id: deps.getWs().activeId || (mainEd.doc.roots[0]?.id ?? ''), feed: feedHint ?? isFeedView() },
+      view: {
+        face: 'outline',
+        doc: mainEd.doc,
+        shells: mainEd.shellCols,
+        layout: mainEd.layout,
+        state: mainEd.captureViewState(),
+        viewStates: new Map(),
+      },
       nav: { back: [], forward: [] },
     }
     tabs.push(tab)
@@ -513,20 +563,63 @@ export function setupPages(deps: PagesDeps) {
     emitTabs()
   }
 
-  /** 保存当前 tab 的 Doc／shells／layout／位置；导航与切 tab 共用这一处。表面 tab 没有可保存的 */
+  /**
+   * 保存当前 tab 的落点：块视图收 Doc／shells／layout／位置，面收面内位置。
+   * 导航、切 tab、关 tab 共用这一处；空白页签没有状态可收。
+   */
   function captureActive(): ViewState | null {
     const mainEd = deps.getMainEd()
     const tab = currentTab()
-    if (!mainEd || !tab || tab.kind !== 'block') return null
+    if (!mainEd || !tab) return null
+    if (tab.place.kind === 'surface') {
+      const state = deps.surfacePlace.capture(tab.place.ref)
+      if (state !== undefined) tab.place.state = state
+      return null
+    }
+    if (tab.place.kind !== 'block' || !tab.view) return null
+    const view = tab.view
     const state = mainEd.captureViewState()
-    tab.doc = mainEd.doc
-    tab.shells = mainEd.shellCols
-    tab.layout = mainEd.layout
-    tab.state = state
-    rememberView(tab, viewKey(tab.activeId, tab.feed, mainEd.doc.viewRootId), state)
+    view.doc = mainEd.doc
+    view.shells = mainEd.shellCols
+    view.layout = mainEd.layout
+    view.state = state
+    rememberView(tab, viewKey(tab.place.id, tab.place.feed, mainEd.doc.viewRootId), state)
     // 离开这一屏/页签：镜像瞬态选中视觉不带去下一屏（焦点态已记进 state）
     mainEd.suspendMirrorVisuals()
     return state
+  }
+
+  /**
+   * 离开这一刻的落点快照（历史点）：块视图带位置状态与日记锚日，面带面内位置。
+   * 空白页签没有状态可记（它还没去过任何地方）⇒ null。
+   */
+  function capturePlace(tab: TabState): NavPoint | null {
+    const place = tab.place
+    if (place.kind === 'block') {
+      const state = captureActive() ?? emptyViewState()
+      const anchorDate = place.feed ? scrollAnchorDate(deps.getMainEd().doc, state) : ''
+      return { kind: 'block', id: place.id, feed: place.feed, state, ...(anchorDate !== '' ? { anchorDate } : {}) }
+    }
+    if (place.kind === 'surface') {
+      const state = deps.surfacePlace.capture(place.ref)
+      return { kind: 'surface', ref: place.ref, ...(state !== undefined ? { state } : {}) }
+    }
+    return null
+  }
+
+  /** 让当前页签落到一张面：先回放面内位置（历史点有快照时），再交给表面宿主画 */
+  function showSurface(tab: TabState, point: { ref: SurfaceRef; state?: SurfacePlaceState }): void {
+    invalidateWarm()
+    deps.setEd(deps.getMainEd())
+    tab.place = { kind: 'surface', ref: point.ref, ...(point.state !== undefined ? { state: point.state } : {}) }
+    if (point.state !== undefined) deps.surfacePlace.restore(point.ref, point.state)
+    deps.onSurface?.(point.ref)
+    deps.syncCrumbs(true)
+    deps.renderDocks()
+    flushPlay(undefined)
+    syncNav()
+    emitTabs()
+    settleIn()
   }
 
   /** 日记流装载器要的视口与折叠态（命令层经 PageDeps 现取，不碰 DOM） */
@@ -567,16 +660,16 @@ export function setupPages(deps: PagesDeps) {
       ...(viewRootId ? { viewRootId } : {}),
     }
     return {
-      kind: 'block',
       id: `tab-${++tabSeq}`,
-      activeId: id,
-      feed,
-      face: 'outline',
-      doc,
-      shells: [...shells],
-      layout: feed ? deps.prefs().feedLayout : 'column',
-      state: emptyViewState(),
-      viewStates: new Map(),
+      place: { kind: 'block', id, feed },
+      view: {
+        face: 'outline',
+        doc,
+        shells: [...shells],
+        layout: feed ? deps.prefs().feedLayout : 'column',
+        state: emptyViewState(),
+        viewStates: new Map(),
+      },
       nav: { back: [], forward: [] },
     }
   }
@@ -586,44 +679,60 @@ export function setupPages(deps: PagesDeps) {
    * `loadRoots`（命令层的 `setActiveId` 与 `loadPage` 总在同一条同步路径里）。
    * `keepId` 只给「空白页签原地转成块页签」一处用（保留那张页签的 id／格子）。
    */
-  function makePendingTab(id: string, feed: boolean, keepId?: string): BlockTabState {
+  function makePendingTab(id: string, feed: boolean, keepId?: string): TabState {
     const mainEd = deps.getMainEd()
     return {
-      kind: 'block',
       id: keepId ?? `tab-${++tabSeq}`,
-      activeId: id,
-      feed,
-      face: 'outline',
-      doc: {
-        roots: [],
-        folded: { ...mainEd.doc.folded },
-        bodyFolded: { ...(mainEd.doc.bodyFolded ?? {}) },
+      place: { kind: 'block', id, feed },
+      view: {
+        face: 'outline',
+        doc: {
+          roots: [],
+          folded: { ...mainEd.doc.folded },
+          bodyFolded: { ...(mainEd.doc.bodyFolded ?? {}) },
+        },
+        shells: [],
+        layout: feed ? deps.prefs().feedLayout : 'column',
+        state: emptyViewState(),
+        viewStates: new Map(),
       },
-      shells: [],
-      layout: feed ? deps.prefs().feedLayout : 'column',
-      state: emptyViewState(),
-      viewStates: new Map(),
       nav: { back: [], forward: [] },
     }
   }
 
-  function pushPendingTab(id: string, feed: boolean): BlockTabState {
+  /** 新开一张停在面上的页签（钉住页签分叉、重开关闭的页签用）；还没有块视图那一半 */
+  function makeSurfaceTab(ref: SurfaceRef, state?: SurfacePlaceState): TabState {
+    return {
+      id: `tab-${++tabSeq}`,
+      place: { kind: 'surface', ref, ...(state !== undefined ? { state } : {}) },
+      view: null,
+      nav: { back: [], forward: [] },
+    }
+  }
+
+  function pushPendingTab(id: string, feed: boolean): TabState {
     const tab = makePendingTab(id, feed)
     tabs.push(tab)
     activeTabId = tab.id
     syncNav()
     // 排列归页签但不经 loadTab（目标内容由 loadRoots 装）：在装载前先落 editor 的 data-layout
-    layMain(tab.layout)
+    layMain(ensureView(tab).layout)
     return tab
   }
 
   /** 上一次露面的是哪一屏、排在第几张页签；历史前进后退自己指定方向 */
   let shown: { key: string; at: number } | null = null
   let toward: -1 | 0 | 1 = 0
-  const screenOf = (tab: TabState): { key: string; at: number } => ({
-    key: tab.kind !== 'block' ? tab.id : `${tab.id}/${tab.feed ? 'feed' : tab.activeId}`,
-    at: tabs.indexOf(tab),
-  })
+  const screenOf = (tab: TabState): { key: string; at: number } => {
+    const place = tab.place
+    const key =
+      place.kind === 'blank'
+        ? `${tab.id}/blank`
+        : place.kind === 'surface'
+          ? `${tab.id}/surface:${surfaceRefKey(place.ref)}`
+          : `${tab.id}/${place.feed ? 'feed' : place.id}`
+    return { key, at: tabs.indexOf(tab) }
+  }
 
   /**
    * 中心这一屏装好了：真的换了一屏才滑进来。
@@ -642,14 +751,20 @@ export function setupPages(deps: PagesDeps) {
     arrive(centerSurfaceEl.hidden && doc instanceof HTMLElement ? doc : centerSurfaceEl, dir)
   }
 
-  /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块 tab 装编辑器；表面 tab 交给表面宿主 */
+  /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块落点装编辑器；面／空白交给表面宿主 */
   function loadTab(tab: TabState): void {
     invalidateWarm()
     const mainEd = deps.getMainEd()
     deps.setEd(mainEd)
-    if (tab.kind !== 'block') {
-      // 终点面／起步面：编辑器保持上一份块视图原样（回来时原位恢复），身体归表面宿主
-      deps.onSurface?.(tab.kind === 'blank' ? { kind: 'newtab' } : surfaceRefOf(tab))
+    const place = tab.place
+    if (place.kind !== 'block') {
+      // 面／起步面：编辑器保持上一份块视图原样，身体归表面宿主；面内位置按这张 tab 记着的回放
+      if (place.kind === 'surface') {
+        if (place.state !== undefined) deps.surfacePlace.restore(place.ref, place.state)
+        deps.onSurface?.(place.ref)
+      } else {
+        deps.onSurface?.({ kind: 'newtab' })
+      }
       deps.syncCrumbs(true)
       deps.renderDocks()
       flushPlay(undefined)
@@ -659,24 +774,25 @@ export function setupPages(deps: PagesDeps) {
       return
     }
     deps.onSurface?.(null)
-    deps.getWs().activeId = tab.activeId
+    deps.getWs().activeId = place.id
+    const view = ensureView(tab)
     // 某个空天壳的 tab 停着期间，那一天可能已被别处物化/恢复：跟到真实的块，别留旧壳
-    if (tab.kind === 'block' && tab.doc.roots.length === 0 && tab.shells.length === 1) {
-      const b = kb.get(tab.activeId)
+    if (view.doc.roots.length === 0 && view.shells.length === 1) {
+      const b = kb.get(place.id)
       if (b) {
-        tab.doc = { ...tab.doc, roots: rootsFor(b) }
-        tab.shells = []
-        materializeEditableRoots(tab.doc.roots)
+        view.doc = { ...view.doc, roots: rootsFor(b) }
+        view.shells = []
+        materializeEditableRoots(view.doc.roots)
       }
     }
-    mainEd.loadPage(tab.doc, undefined, undefined, tab.shells)
-    layMain(tab.layout)
-    tab.doc = mainEd.doc
+    mainEd.loadPage(view.doc, undefined, undefined, view.shells)
+    layMain(view.layout)
+    view.doc = mainEd.doc
     const { renderMounts, renderDrawer } = deps.getPanels()
     // 挂载区也是这一屏的高度：先把它挂回去，再恢复滚动位（否则恢复时面板高度还没算进来）
     renderMounts()
     renderDrawer()
-    mainEd.restoreViewState(tab.state, { focus: true, fallbackCaret: true })
+    mainEd.restoreViewState(view.state, { focus: true, fallbackCaret: true })
     deps.syncCrumbs()
     deps.renderDocks()
     deps.scheduleSave()
@@ -685,7 +801,7 @@ export function setupPages(deps: PagesDeps) {
      * 回来时这张 tab 停在哪个面：阅读面在**编辑器装载完之后**才让位
      * （编辑器构造/装载要量 DOM，隐藏着量会量成 0 宽）。
      */
-    deps.onReader?.(tab.face === 'reader' ? { blockId: tab.activeId } : null)
+    deps.onReader?.(view.face === 'reader' ? { blockId: place.id } : null)
     deps.onFolder?.(folderOf(tab))
     flushPlay(tab)
     syncNav()
@@ -726,7 +842,7 @@ export function setupPages(deps: PagesDeps) {
       if (!inPane) return false
       const mainEd = deps.getMainEd()
       deps.setEd(mainEd)
-      if (tab.kind === 'block' && tab.face === 'outline') mainEd.focusSelf({ preventScroll: true })
+      if (tab.place.kind === 'block' && tab.view?.face === 'outline') mainEd.focusSelf({ preventScroll: true })
       emitTabs()
       return true
     }
@@ -734,10 +850,13 @@ export function setupPages(deps: PagesDeps) {
     return true
   }
 
-  /** 副面板放得下的页签：一块的大纲面。日记流／表面／阅读与播放都要主编辑器或表面宿主 */
-  function paneCapable(tab: TabState | undefined): tab is BlockTabState {
-    if (!tab || tab.kind !== 'block' || tab.feed || tab.face !== 'outline' || tab.shells.length > 0 || folderOf(tab) !== null) return false
-    return !blockGone(tab.activeId)
+  /** 副面板放得下的页签：一个块的大纲面。日记流／面落点／阅读与播放都要主编辑器或表面宿主 */
+  function paneCapable(tab: TabState | undefined): boolean {
+    const place = tab?.place
+    if (!tab || !place || place.kind !== 'block' || place.feed) return false
+    const view = tab.view
+    if (!view || view.face !== 'outline' || view.shells.length > 0 || folderOf(tab) !== null) return false
+    return !blockGone(place.id)
   }
 
   /** 块确实没了（删除／清除）。只是工作集里没装的不算：那种要先补读，不能当成删掉 */
@@ -770,15 +889,16 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /** 副面板里的块页签换到另一块：文档单位按新块重给，折叠表照旧跟着这张页签 */
-  function retargetTab(tab: BlockTabState, b: Block): void {
+  function retargetTab(tab: TabState, b: Block): void {
+    const view = ensureView(tab)
     const roots = rootsFor(b)
     materializeEditableRoots(roots)
     const viewRootId = activeView(b) && !isEmbedBlock(b) ? b.id : ''
-    tab.activeId = b.id
-    tab.doc = {
+    tab.place = { kind: 'block', id: b.id, feed: false }
+    view.doc = {
       roots,
-      folded: { ...tab.doc.folded },
-      bodyFolded: { ...(tab.doc.bodyFolded ?? {}) },
+      folded: { ...view.doc.folded },
+      bodyFolded: { ...(view.doc.bodyFolded ?? {}) },
       ...(viewRootId ? { viewRootId } : {}),
     }
   }
@@ -792,7 +912,8 @@ export function setupPages(deps: PagesDeps) {
     const tab = tabs.find((x) => x.id === tabId)
     const b = kb.get(id)
     const s = split()
-    if (!s || !b || tab?.kind !== 'block') return
+    if (!s || !b || !tab || tab.place.kind !== 'block') return
+    const place = tab.place
     const existing = tabs.find((x) => tabShowsView(x, id, false))
     if (existing) {
       activateTab(existing.id)
@@ -807,17 +928,21 @@ export function setupPages(deps: PagesDeps) {
       return
     }
     s.capture(tabId)
-    rememberView(tab, viewKey(tab.activeId, false, tab.doc.viewRootId), tab.state)
-    pushBack(tab.nav.back, { id: tab.activeId, feed: false, state: tab.state })
+    const view = ensureView(tab)
+    rememberView(tab, viewKey(place.id, false, view.doc.viewRootId), view.state)
+    pushBack(tab.nav.back, { kind: 'block', id: place.id, feed: false, state: view.state })
     tab.nav.forward = []
     retargetTab(tab, b)
-    tab.state = (hasList(b, 'page') || isJournal(b) ? tab.viewStates.get(viewKey(id, false, tab.doc.viewRootId)) : undefined) ?? emptyViewState()
+    const next = ensureView(tab)
+    next.state = (hasList(b, 'page') || isJournal(b) ? next.viewStates.get(viewKey(id, false, next.doc.viewRootId)) : undefined) ?? emptyViewState()
     s.reload(tabId)
     emitTabs()
   }
 
-  /** 副面板里的前进／后退：跳过已删的块与只有主面板放得下的日记流 */
-  function paneHistory(tab: BlockTabState, dir: 'back' | 'forward'): boolean {
+  /** 副面板里的前进／后退：跳过已删的块、只有主面板放得下的日记流，以及够不着的面落点 */
+  function paneHistory(tab: TabState, dir: 'back' | 'forward'): boolean {
+    if (tab.place.kind !== 'block') return false
+    const placeId = tab.place.id
     const pinned = tab.pinned === true
     const from = tab.nav[dir]
     const to = tab.nav[dir === 'back' ? 'forward' : 'back']
@@ -832,7 +957,7 @@ export function setupPages(deps: PagesDeps) {
     }
     while (stack.length > 0) {
       const point = stack[stack.length - 1]!
-      if (point.feed || point.id === tab.activeId) {
+      if (point.kind !== 'block' || point.feed || point.id === placeId) {
         skip()
         continue
       }
@@ -870,8 +995,8 @@ export function setupPages(deps: PagesDeps) {
           return true
         }
         const made = makeTabWithRoots(point.id, false, rootsFor(b))
-        if (!made || made.kind !== 'block') return false
-        made.state = point.state ?? emptyViewState()
+        if (!made) return false
+        ensureView(made).state = point.state ?? emptyViewState()
         const at = tabs.indexOf(tab)
         if (at < 0) return false
         tabs.splice(at + 1, 0, made)
@@ -882,9 +1007,10 @@ export function setupPages(deps: PagesDeps) {
       from.pop()
       const s = split()
       s?.capture(tab.id)
-      to.push({ id: tab.activeId, feed: false, state: tab.state })
+      const view = ensureView(tab)
+      to.push({ kind: 'block', id: placeId, feed: false, state: view.state })
       retargetTab(tab, b)
-      tab.state = point.state ?? emptyViewState()
+      ensureView(tab).state = point.state ?? emptyViewState()
       s?.reload(tab.id)
       emitTabs()
       return true
@@ -897,20 +1023,30 @@ export function setupPages(deps: PagesDeps) {
    * **最近关闭**：名单（去哪儿、怎么摆、视口锚点）落设备态、跨重启；历史与每屏位置只在本次会话里
    * 跟着名单活——不留 `doc`：它握着整棵子树的活块引用，关掉的页签不该继续占着内存。
    */
-  type ReopenPlan = { index: number; through: string; prepare: (tab: BlockTabState) => void }
-  const closedSession = new Map<string, Pick<BlockTabState, 'state' | 'viewStates' | 'nav' | 'layout'>>()
+  type ReopenPlan = { index: number; through: string; prepare: (tab: TabState) => void }
+  type ClosedSession = {
+    nav: TabNav
+    /** 块视图那一半（不含 doc）：位置、每屏位置表、布局，重开接着用 */
+    view: { state: ViewState; viewStates: Map<string, ViewState>; layout: SecLayout } | null
+    /** 关的时候停在面上：面内位置记着，重开落回同一页/同一个词 */
+    surfaceState?: SurfacePlaceState
+  }
+  const closedSession = new Map<string, ClosedSession>()
 
   function rememberClosed(closed: readonly { tab: TabState; index: number }[]): void {
     const lib = deps.closedTabs.lib()
     const entries: ClosedTab[] = []
     for (const { tab, index } of closed) {
-      if (isBlankTab(tab)) continue
-      const block = tab.kind === 'block' ? tab : null
-      const face = block && !kb.get(block.activeId) ? lastFace.get(tab.id) : undefined
+      const place = tab.place
+      if (place.kind === 'blank') continue
+      const blockPlace = place.kind === 'block' ? place : null
+      const gone = blockPlace !== null && !kb.get(blockPlace.id)
+      const face = gone ? lastFace.get(tab.id) : undefined
       lastFace.delete(tab.id)
-      const anchorDate = block?.feed ? scrollAnchorDate(block.doc, block.state) : ''
+      const view = tab.view
+      const anchorDate = blockPlace?.feed && view ? scrollAnchorDate(view.doc, view.state) : ''
       const entry: ClosedTab = {
-        target: isSurfaceTab(tab) ? { kind: 'surface', ref: surfaceRefOf(tab) } : { kind: 'block', id: tab.activeId, feed: tab.feed },
+        target: place.kind === 'surface' ? { kind: 'surface', ref: place.ref } : { kind: 'block', id: place.id, feed: place.feed },
         lib,
         title: face?.title ?? tabTitle(tab),
         icon: face?.icon ?? tabIcon(tab),
@@ -918,13 +1054,15 @@ export function setupPages(deps: PagesDeps) {
         at: Date.now(),
         ...(tab.pinned ? { pinned: true as const } : {}),
         ...(tab.customTitle !== undefined ? { customTitle: tab.customTitle } : {}),
-        ...(block?.state.scroll ? { scroll: { ...block.state.scroll } } : {}),
+        ...(blockPlace && view?.state.scroll ? { scroll: { ...view.state.scroll } } : {}),
         ...(anchorDate !== '' ? { anchorDate } : {}),
       }
       entries.push(entry)
-      if (block) {
-        closedSession.set(closedTabKey(entry), { state: block.state, viewStates: block.viewStates, nav: block.nav, layout: block.layout })
-      }
+      closedSession.set(closedTabKey(entry), {
+        nav: tab.nav,
+        view: view ? { state: view.state, viewStates: view.viewStates, layout: view.layout } : null,
+        ...(place.kind === 'surface' && place.state !== undefined ? { surfaceState: place.state } : {}),
+      })
     }
     if (entries.length > 0) writeClosed(pushClosedTabs(deps.closedTabs.read(), entries))
   }
@@ -935,11 +1073,11 @@ export function setupPages(deps: PagesDeps) {
     deps.closedTabs.write(next)
   }
 
-  /** 本库可恢复的名单：又被打开的视图、已经删掉的块不列（撤销删除后它自己会回到名单里） */
+  /** 本库可恢复的名单：又被打开的落点、已经删掉的块不列（撤销删除后它自己会回到名单里） */
   function listClosedTabs(): ClosedTab[] {
     return closedTabsOf(deps.closedTabs.read(), deps.closedTabs.lib()).filter(({ target }) =>
       target.kind === 'surface'
-        ? !tabs.some((tab) => isSurfaceTab(tab) && surfaceRefKey(surfaceRefOf(tab)) === surfaceRefKey(target.ref))
+        ? !tabs.some((tab) => tab.place.kind === 'surface' && surfaceRefKey(tab.place.ref) === surfaceRefKey(target.ref))
         : !blockGone(target.id) && !tabs.some((tab) => tabShowsView(tab, target.id, target.feed)),
     )
   }
@@ -960,15 +1098,33 @@ export function setupPages(deps: PagesDeps) {
       if (entry.pinned) tab.pinned = true
       if (entry.customTitle !== undefined) tab.customTitle = entry.customTitle
     }
-    if (entry.target.kind === 'surface') {
-      openSurfaceTab(entry.target.ref)
-      const tab = currentTab()
-      if (tab && isSurfaceTab(tab)) {
-        dress(tab)
-        tabs.splice(tabs.indexOf(tab), 1)
-        tabs.splice(Math.min(entry.index, tabs.length), 0, tab)
-        emitTabs()
+    /** 把关掉时的会话（历史＋位置＋每屏位置表）接到新页签上；不留 doc，块重开时现取 */
+    const restoreSession = (tab: TabState): void => {
+      if (!session) return
+      tab.nav = session.nav
+      if (!session.view) return
+      if (tab.view) {
+        tab.view.state = session.view.state
+        tab.view.viewStates = session.view.viewStates
+        tab.view.layout = session.view.layout
+        return
       }
+      const mainEd = deps.getMainEd()
+      tab.view = {
+        face: 'outline',
+        doc: { roots: [], folded: { ...mainEd.doc.folded }, bodyFolded: { ...(mainEd.doc.bodyFolded ?? {}) } },
+        shells: [],
+        layout: session.view.layout,
+        state: session.view.state,
+        viewStates: session.view.viewStates,
+      }
+    }
+    if (entry.target.kind === 'surface') {
+      const made = makeSurfaceTab(entry.target.ref, session?.surfaceState)
+      dress(made)
+      restoreSession(made)
+      tabs.splice(Math.min(entry.index, tabs.length), 0, made)
+      activateTab(made.id)
       return true
     }
     const { id, feed } = entry.target
@@ -983,8 +1139,8 @@ export function setupPages(deps: PagesDeps) {
         through: feed ? (entry.anchorDate ?? '') : '',
         prepare: (tab) => {
           dress(tab)
-          if (session) Object.assign(tab, session)
-          else if (entry.scroll) tab.state = { scroll: { ...entry.scroll }, sel: null }
+          if (session) restoreSession(tab)
+          else if (entry.scroll && tab.view) tab.view.state = { scroll: { ...entry.scroll }, sel: null }
         },
       })
     }
@@ -1026,7 +1182,7 @@ export function setupPages(deps: PagesDeps) {
         }
         const made = makeTabWithRoots(id, feed, roots, shells)
         if (!made) return
-        if (reopen && made.kind === 'block') reopen.prepare(made)
+        if (reopen) reopen.prepare(made)
         tabs.splice(Math.min(reopen?.index ?? tabs.length, tabs.length), 0, made)
         activateTab(made.id)
       })
@@ -1060,13 +1216,13 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
-   * 空白页签被目标消费的唯一落点（块视图导航与表面打开共用）：
+   * 空白页签被目标消费的落点（块视图导航用）：
    *   · 目标已由别的页签承载 ⇒ 摘掉空白（零状态可留）并切过去，返回 `switched`；
    *   · 否则把这一格（同一 tab id、原位置）换成 `make` 造的目标页签，返回 `replaced`。
-   * `replaced` 不在这里装载：块视图由 `setActiveId` 的调用方随后 `loadPage`，表面由 `openSurfaceTab` `loadTab`。
+   * `replaced` 不在这里装载：块视图由 `setActiveId` 的调用方随后 `loadPage`。
    */
   function consumeBlankTab(
-    blank: BlankTabState,
+    blank: TabState,
     existing: TabState | undefined,
     make: (tabId: string) => TabState,
   ): { kind: 'switched' } | { kind: 'replaced'; tab: TabState } {
@@ -1091,55 +1247,69 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
-   * 打开一张**表面 tab**（派生/工具面）。按 kind 去重：同一张面全局只有一张，
-   * 已经开着 ⇒ 切过去。终点面：没有历史、没有位置，关闭即回。
-   * 能不能开由目录守卫（`isValidSurfaceRef`）说了算；这里不再验第二遍。
+   * 打开一张**系统面**（派生/工具面）：在当前页签里导航过去，与打开一页／点链接同一条时间线。
+   *
+   *   · 已经在这张面 ⇒ 无事可做（面内切页由入口先在面上施加）；
+   *   · 空白页签 ⇒ 原地变成这张面（没有状态可记）；
+   *   · 钉住页签 ⇒ 原页签不动，目标另开一张未钉住的页签；
+   *   · 其余 ⇒ 当前位置压进后退栈、清掉前进栈，当前页签落到这张面。
+   * 能不能开由目录守卫（`validSurfaceRef`）说了算；这里不再验第二遍。
    */
-  function openSurfaceTab(ref: SurfaceRef): boolean {
+  function openSurfacePlace(ref: SurfaceRef): boolean {
     initTabs()
-    const key = surfaceRefKey(ref)
-    const existing = tabs.find((tab) => isSurfaceTab(tab) && surfaceRefKey(surfaceRefOf(tab)) === key)
     split()?.focusMain()
-    const cur = currentTab()
-    if (cur && isBlankTab(cur)) {
-      const take = consumeBlankTab(cur, existing, (tabId): SurfaceTabState =>
-        ref.kind === 'derived'
-          ? { kind: 'derived', id: tabId, card: ref.card }
-          : { kind: 'utility', id: tabId, face: ref.face },
-      )
-      if (take.kind === 'replaced') loadTab(take.tab)
+    const tab = currentTab()
+    if (!tab) return false
+    if (tab.place.kind === 'surface' && sameCenterPlace(tab.place, { kind: 'surface', ref })) return true
+    if (tab.place.kind === 'blank') {
+      showSurface(tab, { ref })
       return true
     }
-    if (existing) return activateTab(existing.id)
-    captureActive()
-    const tab: SurfaceTabState =
-      ref.kind === 'derived'
-        ? { kind: 'derived', id: `tab-${++tabSeq}`, card: ref.card }
-        : { kind: 'utility', id: `tab-${++tabSeq}`, face: ref.face }
-    tabs.push(tab)
-    activeTabId = tab.id
-    syncNav()
-    loadTab(tab)
+    if (tab.pinned === true) {
+      const made = makeSurfaceTab(ref)
+      tabs.push(made)
+      activateTab(made.id)
+      return true
+    }
+    // 新导航：在途的历史回放作废（旧令牌不许把晚到的块盖到这张面上）
+    pendingReplay = null
+    pendingRestore = null
+    const point = capturePlace(tab)
+    if (point) {
+      pushBack(tab.nav.back, point)
+      tab.nav.forward = []
+    }
+    showSurface(tab, { ref })
     return true
+  }
+
+  /**
+   * 离开当前这张面（面自己的「关闭／收起」动作走这一条）：面是位置，离开＝回到打开它之前
+   * 那一处（后退一步）；没有来路（空白页签直接变成的面）才关掉这张页签。
+   */
+  function leaveSurface(): boolean {
+    const tab = currentTab()
+    if (tab?.place.kind === 'surface' && tab.nav.back.length > 0) return historyGo('back')
+    return closeTab()
   }
 
   /**
    * `+`：开一张**空白页签**（没有块、不写库）。
    *
    * 空白页签没有状态（零滚动／光标／历史），所以全局只留一张：已开着就切过去
-   * （已是当前 ⇒ 由 UI 闪一下）；从它出发的任何落地占用这一格（见 `setActiveId`／`openSurfaceTab`）。
+   * （已是当前 ⇒ 由 UI 闪一下）；从它出发的任何落地占用这一格（见 `setActiveId`／`openSurfacePlace`）。
    */
   function newTab(): boolean {
     initTabs()
     if (!deps.getMainEd()) return false
     split()?.focusMain()
-    const existing = tabs.find(isBlankTab)
+    const existing = tabs.find((tab) => tab.place.kind === 'blank')
     if (existing) {
       if (existing.id !== activeTabId) activateTab(existing.id)
       return true
     }
     captureActive()
-    const tab: BlankTabState = { kind: 'blank', id: `tab-${++tabSeq}` }
+    const tab: TabState = { id: `tab-${++tabSeq}`, place: { kind: 'blank' }, view: null, nav: { back: [], forward: [] } }
     tabs.push(tab)
     activeTabId = tab.id
     syncNav()
@@ -1270,7 +1440,7 @@ export function setupPages(deps: PagesDeps) {
   function togglePinTab(id?: string): boolean {
     initTabs()
     const tab = tabs.find((x) => x.id === (id ?? focusedTabId()))
-    if (!tab || isBlankTab(tab)) return false
+    if (!tab || tab.place.kind === 'blank') return false
     tab.pinned = tab.pinned !== true
     emitTabs()
     return true
@@ -1280,7 +1450,7 @@ export function setupPages(deps: PagesDeps) {
   function renameTab(id: string | undefined, title: string): boolean {
     initTabs()
     const tab = tabs.find((x) => x.id === (id ?? focusedTabId()))
-    if (!tab || isBlankTab(tab)) return false
+    if (!tab || tab.place.kind === 'blank') return false
     const cleaned = cleanTabTitle(title)
     if (cleaned === undefined) delete tab.customTitle
     else tab.customTitle = cleaned
@@ -1411,14 +1581,15 @@ export function setupPages(deps: PagesDeps) {
     invalidateWarm()
     const mainEd = deps.getMainEd()
     const cur = currentTab()
-    const tab = cur?.kind === 'block' ? cur : undefined
-    // 装载总是落进编辑器 ⇒ 表面（若在前）让位；表面不在前时这是一次幂等的空操作
+    const tab = cur && cur.place.kind === 'block' ? cur : undefined
+    const view = tab ? ensureView(tab) : null
+    // 装载总是落进编辑器 ⇒ 面（若在前）让位；面不在前时这是一次幂等的空操作
     deps.onSurface?.(null)
     /**
      * 任何一次「换这一屏的内容」都回到大纲面：阅读面属于**这一本书**，不是 tab 的
      * 持久属性。漏这一步，回退一步／点链接之后会拿阅读面盖住别的块。
      */
-    if (tab) tab.face = 'outline'
+    if (view) view.face = 'outline'
     deps.onReader?.(null)
     deps.onFolder?.(folderOf(tab))
     // 装载边界：空 journal 天在这里补首子块（经事务、一条 op）——
@@ -1429,12 +1600,12 @@ export function setupPages(deps: PagesDeps) {
     const only = roots.length === 1 ? roots[0] : undefined
     const viewRootId = only && activeView(only) && !isEmbedBlock(only) ? only.id : ''
     // 折叠态是**视图**的一份：当前 tab 的那份（拿不到 tab 时退回编辑器手上的那份）
-    const folded = tab ? { ...tab.doc.folded } : mainEd.doc.folded
+    const folded = view ? { ...view.doc.folded } : mainEd.doc.folded
     /**
      * **第二层折叠表同样要跟着装载走**：只带 `folded` 会让「只收身体」的那些行
      * 每次换页／重开都回到展开态（表在 `device` 里，读得到却没人递给编辑器）。
      */
-    const bodyFolded = tab ? { ...(tab.doc.bodyFolded ?? {}) } : (mainEd.doc.bodyFolded ?? {})
+    const bodyFolded = view ? { ...(view.doc.bodyFolded ?? {}) } : (mainEd.doc.bodyFolded ?? {})
     /**
      * **默认看法的显示白名单**（`_defaultDisplayProps`）：单根块自己的那一份。
      * 命名视图激活时它不生效——那批 children 归视图宿主画，默认大纲不是这一屏的看法。
@@ -1447,9 +1618,9 @@ export function setupPages(deps: PagesDeps) {
       ...(viewRootId ? { viewRootId } : {}),
       ...(defaultDisplay !== undefined ? { displayProps: defaultDisplay } : {}),
     }, undefined, only?.id, shells)
-    if (tab) {
-      tab.doc = mainEd.doc
-      tab.shells = shells
+    if (view) {
+      view.doc = mainEd.doc
+      view.shells = shells
     }
     // 装载之后才建挂载区：它按**段根**建实例，而段是 `loadPage` 造出来的
     renderMounts()
@@ -1566,17 +1737,21 @@ export function setupPages(deps: PagesDeps) {
      *    上面那样包过一次，属性命令那条路径就漏了，表现为「加了属性、模型有了、屏幕没变」。
      */
     write: writeProps,
-    activeId: () => paneTab()?.activeId ?? deps.getWs().activeId,
+    activeId: () => {
+      const pane = paneTab()
+      return (pane && pane.place.kind === 'block' ? pane.place.id : null) ?? deps.getWs().activeId
+    },
     activeJournalDate,
     setActiveId: (id, view): boolean => {
       /**
-       * **记录导航历史**：只有「真的换了落点（或视图形态）」且旧落点还在森林里才记。
+       * **记录导航历史**：只有「真的换了落点（或视图形态）」且旧块落点还在森林里才记。
        * 历史回放由 `pendingReplay` 令牌识别（不看瞬时布尔）：回放期间不再入栈，
        * 否则前进/后退会自己套自己。
        *
        * 位置状态在这里捕获（旧视图还在屏幕上）：
        *   · 历史点存**快照**（回放时要回到离开那一刻）；
        *   · 当前 tab 的 `viewStates` 也存一份（直接返回时用它最后一次的位置）。
+       * 从面落点导航到块，同样把面（连同面内位置）压进后退栈。
        */
       initTabs()
       const feed = view?.feed === true
@@ -1600,78 +1775,45 @@ export function setupPages(deps: PagesDeps) {
        * 中心导航的唯一落点判据（`centerNavPlan`）：
        *   · 目标视图已在别的页签开着 ⇒ 切过去，当前页签原样留在后台（一个视图只有一张 tab）；
        *   · 空白页签 ⇒ 目标原地占这一格（同一 id；空白没有状态可留），目标已开着则收掉空白再切过去；
-       *   · 未钉住的块 tab／目标就是钉住页签自己 ⇒ 在当前页签里换内容或刷新；
-       *   · 未钉住的表面 tab 是终点面 ⇒ 摘掉它，落到相邻页签再判（历史与位置不保留）；
-       *   · 当前页签被钉住且目标不是它自己 ⇒ 原页签文档/位置/历史原样不动，
-       *     目标已开在别的页签就切过去，否则另开一张未钉住的页签。
+       *   · 未钉住的页签（块或面）⇒ 在当前页签里换内容或刷新；面落点进后退栈；
+       *   · 当前页签被钉住且目标不是它自己 ⇒ 原页签文档/位置/历史原样不动，另开一张未钉住的页签。
        *
        * 返回 `false` ⇒ 已切到承载目标视图的既存页签：调用方的 `loadPage` 与后续刷新必须跳过，
        * 否则会把那张页签的文档/位置重新装载一遍。
        */
-      for (;;) {
-        const active = currentTab()
-        if (!active) break
-        if (active.kind === 'block') {
-          const existing = tabs.find((tab) => tab.id !== activeTabId && tabShowsView(tab, id, feed))
-          if (existing) {
-            activateTab(existing.id)
-            return false
-          }
-        }
+      const active = currentTab()
+      if (!active) return false
+      const existing = tabs.find((tab) => tab.id !== activeTabId && tabShowsView(tab, id, feed))
+      if (active.place.kind === 'blank') {
+        // 空白页签：目标已开着 ⇒ 收掉空白切过去；否则原地转成块页签（同一 id／同一格），后续流程只填内容
+        const take = consumeBlankTab(active, existing, (tabId) => makePendingTab(id, feed, tabId))
+        if (take.kind === 'switched') return false
+      } else if (existing) {
+        activateTab(existing.id)
+        return false
+      } else {
         const plan = centerNavPlan(
-          active.kind === 'block'
-            ? { kind: 'block' as const, activeId: active.activeId, feed: active.feed, pinned: active.pinned === true }
-            : active.kind === 'blank'
-              ? { kind: 'blank' as const }
-              : { kind: 'surface' as const, pinned: active.pinned === true },
+          active.place.kind === 'block'
+            ? { kind: 'block' as const, activeId: active.place.id, feed: active.place.feed, pinned: active.pinned === true }
+            : { kind: 'surface' as const, pinned: active.pinned === true },
           { id, feed },
         )
-        if (plan === 'current') break
-        if (plan === 'replace' && active.kind === 'blank') {
-          // 空白页签：目标已开着 ⇒ 收掉空白切过去；否则原地转成块页签（同一 id／同一格），后续流程只填内容
-          const existing = tabs.find((tab) => tabShowsView(tab, id, feed))
-          const take = consumeBlankTab(active, existing, (tabId) => makePendingTab(id, feed, tabId))
-          if (take.kind === 'switched') return false
-          break
-        }
-        if (plan === 'fork') {
-          const existing = tabs.find((tab) => tabShowsView(tab, id, feed))
-          if (existing) {
-            activateTab(existing.id)
-            return false
-          }
-          openTargetTabBesidePinned(id, feed)
-          break
-        }
-        const at = tabs.indexOf(active)
-        tabs.splice(at, 1)
-        // 摘完一张块 tab 都不剩 ⇒ 按导航目标补一张未钉住的新页签（导航总要有地方落）
-        if (tabs.length === 0) {
-          pushPendingTab(id, feed)
-          break
-        }
-        const next = nextMainTab(at)
-        if (!next) {
-          pushPendingTab(id, feed)
-          break
-        }
-        activeTabId = ''
-        switchMain(next)
-        // 表面页签让出的落点本来就显示目标 ⇒ 只切屏，不再重装它的文档与位置
-        if (tabShowsView(next, id, feed)) return false
+        if (plan === 'fork') openTargetTabBesidePinned(id, feed)
       }
-      // 表面 tab 上没有「当前块」可换；历史也只记块 tab 的
-      const cur = currentTab()
-      const tab = cur?.kind === 'block' ? cur : undefined
-      const ws = deps.getWs()
-      const fromId = tab?.activeId ?? ws.activeId
-      const fromFeed = tab?.feed ?? isFeedView()
-      const sameView = feed === fromFeed
-      if (!isReplay && tab && (id !== fromId || !sameView) && findInForest(ws.blocks, fromId)) {
-        const state = captureActive() ?? emptyViewState()
-        const anchorDate = fromFeed ? scrollAnchorDate(deps.getMainEd().doc, state) : ''
-        pushBack(nav.back, { id: fromId, feed: fromFeed, state, ...(anchorDate !== '' ? { anchorDate } : {}) })
-        nav.forward = []
+      const tab = currentTab()
+      if (!tab) return false
+      // 导航入栈（回放不入栈）：只有真的换了落点才记；旧块落点已删除就不值得退回去
+      if (!isReplay) {
+        const place = tab.place
+        const same = place.kind === 'block' && sameCenterView({ id: place.id, feed: place.feed }, { id, feed })
+        const lost = place.kind === 'block' && findInForest(deps.getWs().blocks, place.id) === undefined
+        if (!same && !lost) {
+          const point = capturePlace(tab)
+          if (point) {
+            pushBack(tab.nav.back, point)
+            tab.nav.forward = []
+          }
+        }
       }
       /**
        * 恢复意图：
@@ -1679,32 +1821,30 @@ export function setupPages(deps: PagesDeps) {
        *   · `'saved'` ＝ 回到这个视图的最后位置（面包屑／左槽页／翻日）；
        *   · `'none'`  ＝ 明确从顶部开始（新建页）。
        */
+      const viewSync = tab.view
       if (isReplay) {
         pendingRestore = pendingReplay!.restore ? { ...pendingReplay!.restore } : null
         toward = pendingReplay!.toward
         pendingReplay = null
-      } else if (view?.restore === 'saved' && tab) {
-        const saved = tab.viewStates.get(viewKey(id, feed, activeViewRootId(id)))
+      } else if (view?.restore === 'saved' && viewSync) {
+        const saved = viewSync.viewStates.get(viewKey(id, feed, activeViewRootId(id)))
         pendingRestore = saved
           ? { state: saved, focus: view.focusRestore !== false, fallbackCaret: view.fallbackCaret === true }
           : null
       } else if (view?.restore === 'none') {
         pendingRestore = null
       }
-      if (tab) {
-        tab.activeId = id
-        tab.feed = feed
-      }
-      ws.activeId = id
+      tab.place = { kind: 'block', id, feed }
+      deps.getWs().activeId = id
       emitTabs()
       return true
     },
-    // 表面／空白页签不是块视图：隐藏编辑器里的上一份根不作数（否则「聚焦同一块」会早退成没反应）
+    // 面／空白落点不是块视图：隐藏编辑器里的上一份根不作数（否则「聚焦同一块」会早退成没反应）
     rootIds: () => {
       const inPane = paneTab()
-      if (inPane) return [inPane.activeId]
+      if (inPane && inPane.place.kind === 'block') return [inPane.place.id]
       const cur = currentTab()
-      if (cur && cur.kind !== 'block') return []
+      if (cur && cur.place.kind !== 'block') return []
       return deps.getMainEd().doc.roots.map((b) => b.id)
     },
     replayFeedThrough: () => pendingReplay?.through ?? '',
@@ -1860,33 +2000,31 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
-   * 前进 / 后退：从栈里取一个**仍然存在**的落点，再用「聚焦到此块」那条命令换当前对象。
-   *
-   * 为什么走 zoomTo 而不是直接 `setActiveId`：zoom、面包屑、链接点击、历史回放必须是
-   * **同一条**换落点路径（刷新列表/标题/面包屑/落盘都在里面）；再写一份就分叉了。
-   * 这里直接用 `zoomTo`（`focus-block` handler 也是转给它）是为了拿完成回调：
-   * 工作集补读、暖装和日记流体窗口都可能晚于这次调用返回，回放令牌必须活到那次
-   * `setActiveId`／`loadRoots` 真正消费它（否则回放会被记成新历史、前进栈被清）。
+   * 前进 / 后退：从栈里取一个**仍然存在**的落点，回到那儿。
+   *   · 块落点走「聚焦到此块」那条命令（`zoomTo`）：zoom、面包屑、链接点击、历史回放
+   *     必须是**同一条**换落点路径（刷新列表/标题/面包屑/落盘都在里面）；再写一份就分叉了。
+   *     这里直接用 `zoomTo`（`focus-block` handler 也是转给它）是为了拿完成回调：
+   *     工作集补读、暖装和日记流体窗口都可能晚于这次调用返回，回放令牌必须活到那次
+   *     `setActiveId`／`loadRoots` 真正消费它（否则回放会被记成新历史、前进栈被清）。
+   *   · 面落点直接在当前页签里落回去：面内位置按历史点快照回放。
    */
   function historyGo(dir: 'back' | 'forward'): boolean {
     initTabs()
     const inPane = paneTab()
     if (inPane) return paneHistory(inPane, dir)
-    // 表面 tab 是终点面：没有历史可走（它的 nav 恒空）
-    const cur = currentTab()
-    const tab = cur?.kind === 'block' ? cur : undefined
-    if (!tab) return false
-    const from = dir === 'back' ? nav.back : nav.forward
-    const to = dir === 'back' ? nav.forward : nav.back
+    const tab = currentTab()
+    if (!tab || tab.place.kind === 'blank') return false
+    const from = dir === 'back' ? tab.nav.back : tab.nav.forward
+    const to = dir === 'back' ? tab.nav.forward : tab.nav.back
     const pinned = tab.pinned === true
-    const replay = (point: NavPoint): void => {
-      // 钉住页签的历史栈也是它固定住的一部分：不改栈、不把起点压进另一栈；
-      // 回放出的目标是新开的未钉住页签，自带一份空历史。
-      if (!pinned) {
-        const state = captureActive() ?? emptyViewState()
-        const anchorDate = tab.feed ? scrollAnchorDate(deps.getMainEd().doc, state) : ''
-        to.push({ id: tab.activeId, feed: tab.feed, state, ...(anchorDate !== '' ? { anchorDate } : {}) })
-      }
+    /** 把离开的这一处快照压进反向栈（钉住页签的历史只读：不改栈） */
+    const pushLeaving = (): void => {
+      if (pinned) return
+      const leaving = capturePlace(tab)
+      if (leaving) to.push(leaving)
+    }
+    const replayBlock = (point: BlockNavPoint): void => {
+      pushLeaving()
       /**
        * 历史点带回离开那一刻的 `state`：
        *   · 有选区 ⇒ 回放时把焦点与光标一起交回正文；
@@ -1913,12 +2051,32 @@ export function setupPages(deps: PagesDeps) {
       })
       scheduleBadge()
     }
+    const replaySurface = (point: SurfaceNavPoint): void => {
+      if (pinned) {
+        // 钉住页签的历史栈只读：回放出的目标另开一张未钉住的页签，自带一份空历史
+        const made = makeSurfaceTab(point.ref, point.state)
+        const at = tabs.indexOf(tab)
+        if (at < 0) return
+        tabs.splice(at + 1, 0, made)
+        activateTab(made.id)
+        emitTabs()
+        return
+      }
+      pushLeaving()
+      toward = dir === 'back' ? -1 : 1
+      showSurface(tab, point)
+      scheduleBadge()
+    }
     const source = pinned ? [...from] : from
     while (source.length > 0) {
       const point = source.pop()!
-      const feed = tab.feed
+      if (point.kind === 'surface') {
+        if (tab.place.kind === 'surface' && sameCenterPlace(tab.place, point)) continue
+        replaySurface(point)
+        return true
+      }
       // 同 id 但形态不同（feed ↔ 单日）也是一次真实导航，不能跳过
-      if (point.id === tab.activeId && point.feed === feed) continue
+      if (tab.place.kind === 'block' && point.id === tab.place.id && point.feed === tab.place.feed) continue
       const inForest = findInForest(deps.getWs().blocks, point.id) !== undefined
       if (!inForest && deps.kb.isLoaded(point.id)) continue // 已装载还找不到 ⇒ 真被删了：跳过，别把人送到空处
       if (!inForest) {
@@ -1929,11 +2087,11 @@ export function setupPages(deps: PagesDeps) {
             console.warn('[doc] history target still missing; skip:', point.id)
             return
           }
-          replay(point)
+          replayBlock(point)
         })
         return true
       }
-      replay(point)
+      replayBlock(point)
       return true
     }
     return false
@@ -1957,11 +2115,12 @@ export function setupPages(deps: PagesDeps) {
     if (existing) bringToMain(existing.id)
     else if (!openInNewTab(id, false)) return false
     const tab = currentTab()
-    if (!tab || tab.kind !== 'block' || tab.activeId !== id) return false
-    // 进面之前先把编辑器位置收进 tab.state：回大纲时原位恢复
-    if (tab.face !== 'reader') {
+    if (!tab || tab.place.kind !== 'block' || tab.place.id !== id) return false
+    const view = ensureView(tab)
+    // 进面之前先把编辑器位置收进 view：回大纲时原位恢复
+    if (view.face !== 'reader') {
       captureActive()
-      tab.face = 'reader'
+      view.face = 'reader'
     }
     deps.onReader?.({ blockId: id, ...(locator ? { locator } : {}) })
     return true
@@ -1973,10 +2132,11 @@ export function setupPages(deps: PagesDeps) {
   /** 回大纲面（Esc／抬头返回键共用）。当前不在阅读面 ⇒ `false`（不假装成功） */
   function closeReader(): boolean {
     const tab = currentTab()
-    if (!tab || tab.kind !== 'block' || tab.face !== 'reader') return false
-    tab.face = 'outline'
+    if (!tab || tab.place.kind !== 'block' || !tab.view || tab.view.face !== 'reader') return false
+    const view = tab.view
+    view.face = 'outline'
     deps.onReader?.(null)
-    deps.getMainEd().restoreViewState(tab.state, { focus: hasMirrorFocus(tab.state), fallbackCaret: false })
+    deps.getMainEd().restoreViewState(view.state, { focus: hasMirrorFocus(view.state), fallbackCaret: false })
     return true
   }
 
@@ -1997,8 +2157,8 @@ export function setupPages(deps: PagesDeps) {
     if (existing) {
       bringToMain(existing.id)
       const tab = currentTab()
-      if (tab && tab.kind === 'block' && tab.activeId === id) {
-        if (tab.face === 'reader') closeReader()
+      if (tab && tab.place.kind === 'block' && tab.place.id === id) {
+        if (tab.view?.face === 'reader') closeReader()
         flushPlay(tab)
       }
       return true
@@ -2013,7 +2173,7 @@ export function setupPages(deps: PagesDeps) {
   /** 当前块 tab 是不是停在阅读面（Esc 的 `when` 与诊断用） */
   function readerFaceBlock(): string | null {
     const tab = currentTab()
-    return tab && tab.kind === 'block' && tab.face === 'reader' ? tab.activeId : null
+    return tab && tab.place.kind === 'block' && tab.view?.face === 'reader' ? tab.place.id : null
   }
 
   return {
@@ -2033,8 +2193,12 @@ export function setupPages(deps: PagesDeps) {
     listTabs,
     activateTab,
     openInNewTab,
-    /** 表面 tab（派生/工具面）：按 kind 去重、固定名、无历史 */
-    openSurfaceTab,
+    /** 打开一张系统面（派生/工具面）：在当前页签里导航过去（和打开一页同一条时间线） */
+    openSurfacePlace,
+    /** 离开当前这张面：有来路后退一步，没有来路才关页签 */
+    leaveSurface,
+    /** 还被哪些面引用着（当前落点或历史栈）：表面宿主按它决定拆不拆面实例 */
+    liveSurfaceRefs,
     newTab,
     closeTab,
     listClosedTabs,
@@ -2053,8 +2217,14 @@ export function setupPages(deps: PagesDeps) {
     openPlayer,
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
-    canGoBack: () => (paneTab()?.nav ?? nav).back.length > 0,
-    canGoForward: () => (paneTab()?.nav ?? nav).forward.length > 0,
+    canGoBack: () => {
+      const tab = paneTab() ?? currentTab()
+      return (tab?.nav.back.length ?? 0) > 0
+    },
+    canGoForward: () => {
+      const tab = paneTab() ?? currentTab()
+      return (tab?.nav.forward.length ?? 0) > 0
+    },
     /** 分屏装配要的页签面（状态仍只在这里，分屏只读它、换它露在哪） */
     splitTabs: {
       mainId: () => activeTabId,
@@ -2071,13 +2241,34 @@ export function setupPages(deps: PagesDeps) {
       ids: () => tabs.map((tab) => tab.id),
       info: (id: string): TabInfo | null => listTabs().find((tab) => tab.id === id) ?? null,
       capable: (id: string) => paneCapable(tabs.find((tab) => tab.id === id)),
-      blockTab: (id: string) => {
+      /** 副面板只承载块落点的页签：以下读写口只对它们有效（否则 null / no-op） */
+      blockIdOf: (id: string): string | null => {
         const tab = tabs.find((x) => x.id === id)
-        return tab?.kind === 'block' ? tab : null
+        return tab?.place.kind === 'block' ? tab.place.id : null
+      },
+      docOf: (id: string): Doc | null => {
+        const tab = tabs.find((x) => x.id === id)
+        return tab?.place.kind === 'block' && tab.view ? tab.view.doc : null
+      },
+      setDoc: (id: string, doc: Doc): void => {
+        const tab = tabs.find((x) => x.id === id)
+        if (tab?.place.kind === 'block' && tab.view) tab.view.doc = doc
+      },
+      stateOf: (id: string): ViewState | null => {
+        const tab = tabs.find((x) => x.id === id)
+        return tab?.place.kind === 'block' && tab.view ? tab.view.state : null
+      },
+      setState: (id: string, state: ViewState): void => {
+        const tab = tabs.find((x) => x.id === id)
+        if (tab?.place.kind === 'block' && tab.view) tab.view.state = state
+      },
+      navOf: (id: string): TabNav | null => {
+        const tab = tabs.find((x) => x.id === id)
+        return tab?.place.kind === 'block' ? tab.nav : null
       },
       paneHistory: (id: string, dir: 'back' | 'forward') => {
         const tab = tabs.find((x) => x.id === id)
-        return tab?.kind === 'block' && paneHistory(tab, dir)
+        return tab?.place.kind === 'block' && paneHistory(tab, dir)
       },
       captureMain: () => void captureActive(),
       showInMain: (id: string) => {
@@ -2088,7 +2279,7 @@ export function setupPages(deps: PagesDeps) {
       /** 块页签指向的块已经没了 */
       gone: (id: string) => {
         const tab = tabs.find((x) => x.id === id)
-        return tab?.kind === 'block' && !tab.feed && blockGone(tab.activeId)
+        return tab?.place.kind === 'block' && !tab.place.feed && blockGone(tab.place.id)
       },
     },
     /** 块改名/切换后 tab 标题要跟上（装配层的 change 钩子调它） */

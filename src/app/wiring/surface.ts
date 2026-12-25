@@ -1,17 +1,17 @@
 /**
- * 中心表面宿主：派生/工具面的 tab 身体住这里，与 `#scroll`（编辑器）二选一可见。
+ * 中心表面宿主：派生/工具面的身体住这里，与 `#scroll`（编辑器）二选一可见。
  *
- * 分工：**哪一个 tab 在前**归 tab 状态层（`wiring/pages`），它经由 `show`/`hide`
- * 说话；这里只管「把当前这张面的身体画出来」，不认识 tab、不认识导航历史
- * （表面不进导航历史，关闭即回）。
+ * 分工：**当前哪个落点在前**归 tab 状态层（`wiring/pages`），它经由 `show`/`hide`
+ * 说话；这里只管「把当前这张面的身体画出来」与**面内位置的快照**（设置哪一节、
+ * 搜索词、日历哪一天）：面是 tab 的一个落点，历史回放要落在离开那一刻的同一页。
  *
  * 身体的产地与侧槽**同一份**：派生卡的渲染分支在这里与 `wiring/docks` 各有一个
  * case，但身体构造函数共用（回收站 = `ui/dock-content` 的 `TrashCard`，两处
  * 各持一台持久实例对账）——两处各造一份渲染器就会出现两种回收站。
- * 工具面（搜索、设置）与日历是**有状态的组件**：切到别的页签只是停放（`park`），
- * 切回来还在原来那一栏、那个词、那一天；页签关掉才真的拆（`retain`）。
+ * 工具面（搜索、设置）与日历是**有状态的组件**：切到别的落点只是停放（`park`），
+ * 切回来还在原来那一栏、那个词、那一天；当前落点与前进/后退栈都不再引用它才真的拆（`retain`）。
  */
-import { type CenterBodyRef, type SettingsSection, type SurfaceRef } from '../../core/index.ts'
+import { type CalendarMode, type CenterBodyRef, type SettingsSection, type SurfacePlaceState, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { TrashCard, type DockContentDeps } from '../../ui/dock/dock-content.ts'
@@ -60,7 +60,7 @@ export interface SurfaceDeps {
   mountAssistant: (host: HTMLElement) => () => void
 }
 
-/** 中心这一刻在前的「面」：表面 tab、空白页签的起步面，或块 tab 的阅读面 */
+/** 中心这一刻在前的「面」：系统面、空白页签的起步面，或块落点的阅读／文件夹面 */
 type CenterFace =
   | CenterBodyRef
   | { kind: 'reader'; block: string; locator?: CiteLocator }
@@ -96,6 +96,8 @@ export function setupSurface(deps: SurfaceDeps) {
   /** 深链到快捷键页的意图（自动化卡键位格）：查询词＋目标行，随打开带一次 */
   let pendingKeysQuery: string | undefined = undefined
   let pendingKeysActionId: string | undefined = undefined
+  /** 日历面的面内位置：面还没造时记着，构造那一刻消费（历史回放先于面实例存在） */
+  let pendingCalendar: { date: string; mode: CalendarMode } | null = null
 
   const dockDeps: DockContentDeps = {
     kb: deps.kb,
@@ -142,8 +144,13 @@ export function setupSurface(deps: SurfaceDeps) {
           trashFace ??= new TrashCard(dockDeps)
           return trashFace.sync().body
         case 'calendar':
-          if (!calendarFace) calendarFace = new CenterCalendarFace(deps.calendarDeps())
-          else calendarFace.refresh()
+          if (!calendarFace) {
+            calendarFace = new CenterCalendarFace(deps.calendarDeps())
+            if (pendingCalendar) {
+              calendarFace.restorePlace(pendingCalendar)
+              pendingCalendar = null
+            }
+          } else calendarFace.refresh()
           return calendarFace.root
       }
       return null
@@ -329,13 +336,60 @@ export function setupSurface(deps: SurfaceDeps) {
     if (current?.kind === 'utility' && current.face === 'search') searchFace?.refresh()
   }
 
+  /**
+   * **面内位置快照**（历史点用）：面现在停在哪儿。没有面内位置的面（回收站/卡片/助手）
+   * 答 `undefined` —— 它们的位置就是面本身。
+   */
+  function capturePlace(ref: SurfaceRef): SurfacePlaceState | undefined {
+    if (ref.kind === 'utility' && ref.face === 'settings') {
+      return settingsFace ? { kind: 'settings', section: settingsFace.section() } : undefined
+    }
+    if (ref.kind === 'utility' && ref.face === 'search') {
+      return searchFace ? { kind: 'search', term: searchFace.term() } : undefined
+    }
+    if (ref.kind === 'derived' && ref.card === 'calendar') {
+      if (!calendarFace) return undefined
+      return { kind: 'calendar', ...calendarFace.placeState() }
+    }
+    return undefined
+  }
+
+  /**
+   * 回到离开那一刻的面内位置（历史回放／切回各页签自己的面位置）。
+   * 面还没造 ⇒ 记到构造那一刻；形状与当前面不符 ⇒ 不应用（坏历史点不能把别的面串过来）。
+   */
+  function restorePlace(ref: SurfaceRef, state: SurfacePlaceState): void {
+    if (state.kind === 'settings') {
+      if (ref.kind !== 'utility' || ref.face !== 'settings') return
+      if (settingsFace) settingsFace.openSection(state.section)
+      else {
+        pendingSettingsSection = state.section
+        pendingSettingsNotes = false
+        pendingKeysQuery = undefined
+        pendingKeysActionId = undefined
+      }
+      return
+    }
+    if (state.kind === 'search') {
+      if (ref.kind !== 'utility' || ref.face !== 'search') return
+      if (searchFace) searchFace.setTerm(state.term)
+      else pendingTerm = state.term
+      return
+    }
+    if (ref.kind !== 'derived' || ref.card !== 'calendar') return
+    if (calendarFace) calendarFace.restorePlace({ date: state.date, mode: state.mode })
+    else pendingCalendar = { date: state.date, mode: state.mode }
+  }
+
   return {
     /** tab 状态层说「现在前面是这张面」（null ＝ 回到块编辑器；`{kind:'reader'}` ＝ 块 tab 的阅读面） */
     show(ref: CenterFace | null): void {
       current = ref
       render()
     },
-    /** 页签还开着哪几张面：关掉的那几张在这里真的拆，没提交的输入与订阅一起收掉 */
+    capturePlace,
+    restorePlace,
+    /** 还有哪些面被引用着（当前位置或前进/后退栈）：没人引用的在这里真的拆，没提交的输入与订阅一起收掉 */
     retain(open: readonly SurfaceRef[]): void {
       const has = (test: (ref: SurfaceRef) => boolean): boolean => open.some(test)
       if (settingsFace && !has((r) => r.kind === 'utility' && r.face === 'settings')) {
@@ -372,7 +426,7 @@ export function setupSurface(deps: SurfaceDeps) {
     },
     refreshIfShown,
     refreshSearchIfShown,
-    /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读／空白起步面不算表面） */
+    /** 现在前面是不是一张**系统面**（tab 状态层与诊断用；阅读／空白起步面不算面） */
     showing(): SurfaceRef | null {
       return current && current.kind !== 'reader' && current.kind !== 'folder' && current.kind !== 'newtab'
         ? current

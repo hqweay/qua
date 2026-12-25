@@ -224,6 +224,17 @@ export class CenterCalendarFace {
     this.render()
   }
 
+  /** 面内位置（历史快照用）：看的是哪一天 / 哪种粒度 */
+  placeState(): { date: string; mode: CalendarMode } {
+    return { date: this.anchorRef.date, mode: this.mode }
+  }
+
+  restorePlace(state: { date: string; mode: CalendarMode }): void {
+    this.anchorRef.date = state.date
+    this.mode = state.mode
+    this.render()
+  }
+
   dispose(): void {
     this.calendar.dispose()
   }
