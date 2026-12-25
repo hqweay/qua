@@ -3544,7 +3544,14 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     const shotDir = join(CACHE, 'screenshots')
     mkdirSync(shotDir, { recursive: true })
     const shot = (name) => join(shotDir, name)
-    const readLayout = (blockId) => page.evaluate((id) => {
+    const readLayout = (blockId) => page.evaluate(async (id) => {
+      await Promise.race([
+        Promise.all(document.getAnimations().filter((a) => {
+          const timing = a.effect?.getComputedTiming?.()
+          return a.playState === 'running' && timing !== undefined && Number.isFinite(timing.endTime)
+        }).map((a) => a.finished.catch(() => {}))),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ])
       const rect = (target) => {
         const el = typeof target === 'string' ? document.querySelector(target) : target
         if (!el) return null
@@ -4845,7 +4852,7 @@ await check('E30 局域网访问：配对后远程浏览器连同一库，双向
   }
 })
 
-await check('E31 资料库：拖入文件、网页确认、窄窗覆盖、导出与重载', async () => {
+await check('E31 资料库：拖入文件、网页确认、窄窗独占工作区、导出与重载', async () => {
   const { app, page } = await launch('collections')
   try {
     await page.evaluate(() => window.__qua.invoke('core.doctree/show'))
@@ -4899,12 +4906,14 @@ await check('E31 资料库：拖入文件、网页确认、窄窗覆盖、导出
     await face.getByText('摘录页', { exact: true }).waitFor({ timeout: 6000 })
     assert(await app.evaluate(() => globalThis.archiveCalls.join() === 'https://example.org/article'), '只读取一次确认过的网址')
     await page.setViewportSize({ width: 720, height: 640 })
-    const overlap = await page.evaluate(() => {
+    const narrow = await page.evaluate(() => {
       const left = document.querySelector('#dock-left').getBoundingClientRect()
       const center = document.querySelector('#dock-center').getBoundingClientRect()
-      return left.width > 0 && left.left === center.left && center.width > left.width
+      const app = document.querySelector('#app').getBoundingClientRect()
+      return { leftW: left.width, centerW: center.width, appW: app.width, full: document.body.dataset.dockFullLeft ?? '' }
     })
-    assert(overlap, '窄窗展开资料库时正文须保留完整宽度')
+    assert(narrow.full === '1' && narrow.leftW > narrow.appW * 0.8 && narrow.centerW === 0,
+      `窄窗展开资料库（整面页签）时独占工作区：${JSON.stringify(narrow)}`)
     await page.evaluate(() => {
       const click = HTMLAnchorElement.prototype.click
       HTMLAnchorElement.prototype.click = function () {

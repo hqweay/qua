@@ -232,14 +232,16 @@ later('日记流换位、收起与收编', async (h) => {
     p = await h.panes()
     check(p.length === 2 && p[1].title === '[settings]', `打开设置只换主面板：${JSON.stringify(p)}`)
     await h.shot('split-settings')
-    // 关主面板的页签 ⇒ 副面板被收编成整屏
+    // 关主面板的页签 ⇒ 副面板被收编成整屏（面是位置：设置在这张页签里打开，⌘W 关的是整张页签）
     await h.page.keyboard.press(key('mod+w'))
     await h.settle()
     p = await h.panes()
     check(p.length === 1 && p[0].w === 1 && p[0].title.includes('笔记'), `关掉主面板页签后另一屏铺满：${JSON.stringify(p)}`)
-    check((await h.tabs()).includes(feed), '日记流页签还在条里')
+    check(!(await h.tabs()).includes(feed), `面是位置：设置与日记流同一张页签，关掉即整张没了：${await h.tabs()}`)
     // 再分，收起副面板（页签留着）
-    await h.invoke('core.split/place', { tabId: await h.tabId(feed), side: 'left' })
+    await h.make(['另一页'])
+    await h.settle()
+    await h.invoke('core.split/place', { tabId: await h.tabId('笔记'), side: 'left' })
     await h.settle()
     await h.invoke('core.split/focus-next')
     await h.invoke('core.split/close')
