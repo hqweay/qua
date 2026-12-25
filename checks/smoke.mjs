@@ -45414,6 +45414,7 @@ await check('T325 卡片是块的容器：行用正文那一份渲染器；点�
       markers: card.querySelectorAll('.marker').length,
       openButtons: card.querySelectorAll('.vcard-open').length,
       textLeft: text?.getBoundingClientRect().left ?? -1,
+      identityRight: row?.querySelector(':scope > .left > .identity')?.getBoundingClientRect().right ?? -1,
       txPad: text ? getComputedStyle(text).paddingLeft : '',
       txKids: text?.childNodes.length ?? -1,
       cardLeft: card.getBoundingClientRect().left,
@@ -45427,6 +45428,10 @@ await check('T325 卡片是块的容器：行用正文那一份渲染器；点�
   assert(idle.markers >= 1, `行上有块标（正文那一份行的契约）：${JSON.stringify(idle)}`)
   assert(idle.openButtons === 0, `卡片上没有打开键（打开靠修饰键）：${JSON.stringify(idle)}`)
   assert(idle.textLeft > idle.cardLeft + 1, `正文在卡片内（有内边距＋gutter）：${JSON.stringify(idle)}`)
+  assert(
+    idle.identityRight < 0 || idle.textLeft - idle.identityRight >= 1.5,
+    `卡片状态图标不许压住正文（图标与正文之间要有呼吸）：${JSON.stringify(idle)}`,
+  )
 
   // ② 点正文 ⇒ 进编辑；正文左缘不位移
   const textBox = await page.locator(`.vcard[data-block-id="${idle.id}"] .block-rows .blk[data-block-id] .tx`).first().boundingBox()
