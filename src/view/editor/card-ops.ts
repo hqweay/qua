@@ -3,10 +3,10 @@
  *
  * 判据全在 `core/cards`；这里只管时机、撤销分组和光标。
  */
-import { canWriteText, isLabelLine, locate, styleOf, type Block } from '../../core/index.ts'
-import { cardArrowOf, cardSidesOf } from '../../core/cards/card.ts'
+import { canWriteText, isLabelLine, locate, styleOf, primaryAliasOf, tagIdsOf, type Block } from '../../core/index.ts'
+import { autoTagOf, cardArrowOf, cardSidesOf } from '../../core/cards/card.ts'
 import { cardMarkerAt, cardMarkerOnEnter, clozeIdsOf, mergeClozes, toggleCloze, withArrow } from '../../core/cards/marker.ts'
-import { clozeOf, isBlankContent, nextCardDir, plainLen, removeRunById, runAtCell, sliceRuns, spliceRuns } from '../../core/model/runs.ts'
+import { clozeOf, isBlankContent, nextCardDir, plainLen, removeRunById, runAtCell, sliceRuns, spliceRuns, type Run } from '../../core/model/runs.ts'
 import type { BlockEditor } from './editor.ts'
 import { outsidePosOf, runBoxAtCell } from './mark-caret.ts'
 
@@ -18,6 +18,34 @@ export function canBeCard(b: Block): boolean {
 function hostOf(ed: BlockEditor, id: string): Block | null {
   const b = ed.store.find(id) ?? locate(ed.doc, id)?.block
   return b && canBeCard(b) ? b : null
+}
+
+/**
+ * 改箭头，连同顺手加的标签算**一步**撤销：按一次 Ctrl+Z 就回到原样，不用先退标签再退箭头。
+ *
+ * 方向一换，上次加的那个就不对了，一起换掉；用户自己加的别的标签不碰。
+ */
+function commitArrow(ed: BlockEditor, id: string, next: readonly Run[], caret?: number): void {
+  const names = ed.events.cardTags?.() ?? null
+  if (!names) {
+    ed.beginUndoEntry()
+    ed.commitContent(id, next, 'other', caret)
+    return
+  }
+  ed.beginUndoGroup()
+  ed.beginUndoEntry()
+  ed.commitContent(id, next, 'other', caret)
+  const loc = locate(ed.doc, id)
+  if (loc) {
+    const want = autoTagOf(loc.block, loc.parent, names)
+    for (const tagId of [...tagIdsOf(loc.block)]) {
+      const tag = ed.store.find(tagId)
+      const name = tag ? primaryAliasOf(tag) : ''
+      if (name !== want && (name === names.both || name === names.under) && name !== '') ed.removeTag(id, tagId)
+    }
+    if (want !== '' && ed.addTag(id, want) && caret !== undefined) ed.placeCaret(id, caret)
+  }
+  ed.endUndoGroup('other')
 }
 
 /** 光标刚好停在一处挖空的右边 ⇒ 挪到包装外面，接下来写的字不进答案 */
@@ -51,8 +79,11 @@ export function tryCardMarker(ed: BlockEditor, typed: string): boolean {
     ed.beginUndoEntry()
     ed.commitContent(b.id, raw, 'insert', off)
   }
-  ed.beginUndoEntry()
-  ed.commitContent(b.id, hit.content, 'other', hit.caret)
+  if (cardArrowOf(hit.content) && !cardArrowOf(raw)) commitArrow(ed, b.id, hit.content, hit.caret)
+  else {
+    ed.beginUndoEntry()
+    ed.commitContent(b.id, hit.content, 'other', hit.caret)
+  }
   leaveCloze(ed, b.id, hit.caret)
   ed.triggers.emitTrigger(b.id)
   return true
@@ -67,10 +98,7 @@ export function cardEnter(ed: BlockEditor, id: string, offset: number): boolean 
   const b = hostOf(ed, id)
   if (!b || offset !== plainLen(b.content)) return false
   const hit = cardMarkerOnEnter(b.content)
-  if (hit) {
-    ed.beginUndoEntry()
-    ed.commitContent(id, hit.content, 'other', hit.caret)
-  }
+  if (hit) commitArrow(ed, id, hit.content, hit.caret)
   const sides = cardSidesOf(hit?.content ?? b.content)
   if (!sides || !isBlankContent(sides.right) || styleOf(b) === 'h') return false
   return ed.insert.insertChild(id) !== null
@@ -93,8 +121,7 @@ export function makeCard(ed: BlockEditor, id: string): boolean {
   const end = plainLen(b.content)
   const next = withArrow(b.content, end, end)
   if (!next) return false
-  ed.beginUndoEntry()
-  ed.commitContent(id, next.content, 'other', next.caret)
+  commitArrow(ed, id, next.content, next.caret)
   return true
 }
 
@@ -102,8 +129,7 @@ export function unmakeCard(ed: BlockEditor, id: string): boolean {
   const b = hostOf(ed, id)
   const arrow = b ? cardArrowOf(b.content) : undefined
   if (!b || !arrow) return false
-  ed.beginUndoEntry()
-  ed.commitContent(id, removeRunById(b.content, arrow.id), 'other')
+  commitArrow(ed, id, removeRunById(b.content, arrow.id))
   return true
 }
 
@@ -157,7 +183,6 @@ export function cycleArrow(ed: BlockEditor, runId: string): boolean {
   const hit = ed.findRun(runId)
   if (!hit || hit.run.t !== 'card') return false
   const dir = nextCardDir(hit.run.dir)
-  ed.beginUndoEntry()
-  ed.commitContent(hit.block.id, hit.block.content.map((r) => (r.t === 'card' && r.id === runId ? { ...r, dir } : r)), 'other')
+  commitArrow(ed, hit.block.id, hit.block.content.map((r) => (r.t === 'card' && r.id === runId ? { ...r, dir } : r)))
   return true
 }
