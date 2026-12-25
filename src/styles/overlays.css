@@ -2649,6 +2649,7 @@
  * 后果性动作的最后一道闸。一句问 ＋ 后果说明 ＋ 两颗 36 高按钮：
  * 左侧 34px 图标块（危险＝红底红图标）＋ 16px 问句标题；遮罩只把身后压后半步（--ui-scrim-soft）。
  * 形状刻意小：没有第三个内容槽（要选择的是菜单，不是确认框）。
+ * 长正文只让正文槽自己滚：标题与动作钉在视口内，确认钮永远点得到。
  */
 .confirm-backdrop {
   position: fixed;
@@ -2661,6 +2662,7 @@
 }
 .confirm {
   width: min(388px, calc(100vw - 32px));
+  max-height: min(calc(100dvh - 32px), 44rem);
   background: var(--ui-surface-raised);
   border-radius: var(--ui-radius-dialog);
   box-shadow: var(--ui-shadow-dialog);
@@ -2671,6 +2673,7 @@
   animation: float-in var(--ui-dur-overlay) var(--ui-ease-out);
 }
 .confirm-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -2700,11 +2703,18 @@
 }
 .confirm-body {
   margin-top: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-sm);
   line-height: 1.65;
 }
 .confirm-actions {
+  flex: none;
   display: flex;
   justify-content: flex-end;
   gap: var(--ui-gap-3);

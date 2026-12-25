@@ -28882,7 +28882,7 @@ await check('M3k AI 配方：事件命中先弹确认，点击前零请求、点
     const mk = (id, content, props = {}) => ({ id, content, children: [], created: 1, modified: 1, props })
     window.__qua.forceForest((forest) => {
       forest.push(mk(tagId, [{ t: 'text', v: '事件配方标签' }], { _aliases: ['事件配方标签'], _lists: ['tag'] }))
-      forest.push(mk(targetId, [{ t: 'text', v: '事件配方目标' }]))
+      forest.push(mk(targetId, [{ t: 'text', v: `事件配方目标 ${'很长的数据'.repeat(200)}` }]))
       forest.push(mk(ruleId, [{ t: 'text', v: '事件配方规则' }], {
         _automation: {
           enabled: true,
@@ -28898,14 +28898,38 @@ await check('M3k AI 配方：事件命中先弹确认，点击前零请求、点
   await page.evaluate(({ tagId, targetId }) => window.__qua.invoke('core.tags/add', { blockId: targetId, tagId }), ids)
   await page.locator('.confirm').waitFor({ timeout: 5000 })
 
-  const before = await page.evaluate(() => ({
-    calls: window.__aiCalls,
-    title: document.querySelector('.confirm-title')?.textContent ?? '',
-    body: document.querySelector('.confirm-body')?.textContent ?? '',
-  }))
+  const before = await page.evaluate(() => {
+    const box = document.querySelector('.confirm')?.getBoundingClientRect()
+    const body = document.querySelector('.confirm-body')
+    const ok = document.querySelector('.confirm-ok')?.getBoundingClientRect()
+    return {
+      calls: window.__aiCalls,
+      title: document.querySelector('.confirm-title')?.textContent ?? '',
+      body: body?.textContent ?? '',
+      viewportH: window.innerHeight,
+      boxTop: box?.top ?? -1,
+      boxBottom: box?.bottom ?? -1,
+      bodyOverflowY: body ? getComputedStyle(body).overflowY : '',
+      bodyScrolls: body ? body.scrollHeight > body.clientHeight : false,
+      okTop: ok?.top ?? -1,
+      okBottom: ok?.bottom ?? -1,
+    }
+  })
   assert(before.calls === 0, `确认前不许调用 AI：${before.calls}`)
   assert(before.title.includes('确认'), `应弹调用前确认：${before.title}`)
   assert(before.body.includes('事件配方目标'), `确认要显示将发内容：${before.body.slice(0, 200)}`)
+  assert(
+    before.boxTop >= 0 && before.boxBottom <= before.viewportH,
+    `长正文确认框不许超出视口：top=${before.boxTop} bottom=${before.boxBottom} viewport=${before.viewportH}`,
+  )
+  assert(
+    before.bodyOverflowY === 'auto' && before.bodyScrolls,
+    `长正文要在正文槽内滚动：overflowY=${before.bodyOverflowY} scrolls=${before.bodyScrolls}`,
+  )
+  assert(
+    before.okTop >= 0 && before.okBottom <= before.viewportH,
+    `长正文时确认按钮仍须在视口内可点：top=${before.okTop} bottom=${before.okBottom}`,
+  )
 
   await page.locator('.confirm-ok').click()
   await page.locator('[data-ai-steps-ready]').waitFor({ timeout: 5000 })
