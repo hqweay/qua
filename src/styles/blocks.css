@@ -5403,14 +5403,15 @@
   视觉口径：**无描边 soft/中性底**（未配色用 `--ui-surface-sunken`；显式配色换
   soft 底＋色字，`--chip-*` 由唯一着色器写进行上）——比正文退半档，不抢正文；
   字号比正文小一档（xs）、字重 500；与正文之间留 10px（`--ui-gap-4`），chip 之间 4px。
-  ⚠️ **垂直对齐按标签文字基线**：行内流里 chip 是 inline-block，基线取自己的最后一行
-     （标签文字）⇒ 有/无字段三角的 chip 框同高共基线；若用 inline-flex，baseline 会被
-     首个子节点（三角图标）带偏 2px，有三角与无三角的 chip 顶边错开。
+  ⚠️ **三槽共一条中线**：chip 是 inline-flex + align-items:center，三角/图标/名称
+     的盒子中心重合；`::before` 零宽文字把行内流的基线锚在文字上，否则 inline-flex
+     的基线会随首个子节点（三角/图标）漂移，有三角与无三角的 chip 顶边错开。
   ⚠️ chip 可点开（左键开中心、Shift+左键开右槽）⇒ pointer 与悬停下划线保留。
 */
 .tag-chip {
   position: relative;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   padding: var(--ui-gap-1) var(--ui-gap-3);
   border-radius: var(--ui-radius-md);
   background: var(--chip-bg, var(--ui-surface-sunken));
@@ -5423,6 +5424,11 @@
   user-select: none;
   -webkit-user-select: none;
   cursor: pointer;
+}
+.tag-chip::before {
+  content: '\200B';
+  width: 0;
+  flex: 0 0 auto;
 }
 .tag-chip:hover {
   /* 未配色时加深到正文级；配色时保持它自己的色（`--chip-c` 已写进行上） */
@@ -5514,7 +5520,7 @@
   }
 }
 /* 行尾元数据徽章与标签不同族：无描边、更小、保持旧密度（标签才是分类 token）；
-   它们自身是图标/数字组（gap 与居中），保留 inline-flex，不并入标签的 inline-block 基线排法 */
+   gap 与居中由本规则显式给出 */
 .tag-chip.ref-badge,
 .tag-chip.conflict-badge {
   display: inline-flex;
@@ -5566,7 +5572,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  vertical-align: middle;
   color: inherit;
   flex: 0 0 auto;
 }

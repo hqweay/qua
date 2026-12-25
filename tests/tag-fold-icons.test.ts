@@ -43,6 +43,18 @@ test('块标签 chip 样式：三角与图标流式排列不重叠，仅名称�
   assert.doesNotMatch(ruleBody(blocksCss, '.tag-chip:hover {'), /text-decoration:\s*underline/, '下划线只挂名称不挂三角/图标')
 })
 
+test('块标签 chip 三槽共中线：图标/三角/名称盒子中心重合，零宽文字锚住行内流基线', () => {
+  const chip = ruleBody(blocksCss, '\n.tag-chip {')
+  assert.match(chip, /display:\s*inline-flex/, '三槽共用一个 flex 行')
+  assert.match(chip, /align-items:\s*center/, '三槽按中心对齐，不靠 vertical-align 补半档')
+  assert.match(chip, /vertical-align:\s*baseline/, 'chip 在正文行内流里仍按基线对齐')
+  const strut = ruleBody(blocksCss, '\n.tag-chip::before {')
+  assert.match(strut, /content:\s*['"]\\200B['"]/, '零宽文字把 inline-flex 基线固定在文字上，有/无三角同基线')
+  assert.match(strut, /width:\s*0/, '基线锚不占宽')
+  const caretAndIco = ruleBody(blocksCss, '.tag-chip-caret,\n.tag-chip-ico')
+  assert.doesNotMatch(caretAndIco, /vertical-align:\s*middle/, 'middle 会让图标盒中心比文字中心低半档')
+})
+
 test('块标折叠态：默认圆点+底盘无阴影，隐藏自定义/继承/默认图标并直取本行；镜像保留外层虚线圈', () => {
   assert.match(ruleBody(blocksCss, '\n.marker .marker-ico {'), /z-index:\s*var\(--ui-z-rail\)/, '图标层级高于底盘 --ui-z-plate')
   assert.doesNotMatch(blocksCss, /box-shadow:\s*var\(--ui-marker-fold-shadow\)/, '折叠底盘不施阴影')
