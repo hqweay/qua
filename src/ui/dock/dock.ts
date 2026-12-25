@@ -700,6 +700,14 @@ export function applyDockVisibility(open: { left: boolean; right: boolean }): vo
   document.body.dataset.dockRight = open.right ? 'open' : 'closed'
   paintSlotToggle('left', open.left)
   paintSlotToggle('right', open.right)
+  // 槽里正在看整面内容（full 页签或系统面）：窄窗下这一侧独占工作区（与槽开合同拍刷新）
+  for (const side of ['left', 'right'] as const) {
+    const root = document.getElementById(`dock-${side}`)
+    const full = open[side] && (root?.dataset.full === '1' || root?.dataset.surface === '1')
+    const key = side === 'left' ? 'dockFullLeft' : 'dockFullRight'
+    if (full) document.body.dataset[key] = '1'
+    else delete document.body.dataset[key]
+  }
 }
 
 /** 压缩区间起点：CSS 的 `@media (max-width: 839px)` 必须与它一致 */

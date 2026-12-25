@@ -3089,58 +3089,36 @@
 }
 
 /*
- * AI 助手：右槽共享面板——打开时只在右槽内切换内容面，不另占第二列、不改右槽
- * tab/卡片/宽度偏好，宽度仍由右槽同一条 `.dock-resize` 手柄调；展开时同一实例
- * 搬到中心标签页的 `#center-surface`。两处都是正常文档流，不再用 fixed 浮层，
- * 因此不会盖住顶栏、正文或其它面板。
+ * AI 助手：槽的系统面（surface）——占满槽的内容区，底态页签摆放原样保留；
+ * 页签条照常可见、不触发整面页签的窄条；宽度仍由右槽 `.dock-resize` 手柄调；
+ * 展开时同一会话另挂中心标签页 `#center-surface`。都是正常文档流，不是 fixed 浮层。
  */
-#dock-right[data-assistant='1'] {
-  background: var(--ui-surface);
+.dock[data-surface='1'] > .dock-stack {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.dock[data-surface='1'] > .dock-stack > .dock-surface-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
   /* 让出右下角常驻角标 + 调试状态按钮，避免固定 chrome 压住助手底部工具行 */
   padding-bottom: calc(var(--ui-corner-inset) + var(--ui-row-h));
 }
-/*
- * 窄窗（<840，三槽已进压缩区间）助手独占可见工作区：仍是同一列网格里的正常流，
- * 只把其余列归零——不是 fixed 覆盖层，顶栏照常在上、其它面板不会叠在下面或上面。
- */
-@media (max-width: 839px) {
-  body[data-assistant='dock']:not([data-dock-right='closed']) #app {
-    --dock-left-min: 0px;
-    --dock-left-w: 0px;
-    --dock-center-min: 0px;
-    --dock-right-min: 100vw;
-    --dock-right-w: 100vw;
-    grid-template-columns: 0 0 minmax(0, 1fr);
-  }
-  body[data-assistant='tab'] #app {
-    --dock-left-min: 0px;
-    --dock-left-w: 0px;
-    --dock-center-min: 0px;
-    --dock-right-min: 0px;
-    --dock-right-w: 0px;
-    grid-template-columns: 0 minmax(0, 1fr) 0;
-  }
-}
-/* 助手接管整个右槽：页签条与卡片栈一起隐藏，只显示助手；退出助手一并收起右槽，重开右槽恢复原页签与卡片栈 */
-#dock-right[data-assistant='1'] > .dock-tabs,
-#dock-right[data-assistant='1'] > .dock-stack {
-  display: none;
-}
-#dock-right[data-assistant='1'] > .ai-batch {
+.dock-surface-host > .ai-batch {
   flex: 1 1 auto;
+  min-height: 0;
 }
 /* 侧边助手与编辑区之间留一条清晰细线；画在助手内缘，不改槽宽也不拦截 .dock-resize 手柄。 */
-#dock-right[data-assistant='1'] > .ai-batch[data-view='dock'] {
+#dock-right .dock-surface-host > .ai-batch[data-view='dock'] {
   border-inline-start: var(--ui-sep) solid var(--ui-border);
 }
-#dock-left[data-assistant='1'] > .ai-batch[data-view='dock'] {
-  border-inline-end: var(--ui-sep) solid var(--ui-border);
-}
 @media (max-width: 839px) {
-  #dock-right[data-assistant='1'] > .ai-batch[data-view='dock'],
-  #dock-left[data-assistant='1'] > .ai-batch[data-view='dock'] {
+  #dock-right .dock-surface-host > .ai-batch[data-view='dock'] {
     border-inline-start: 0;
-    border-inline-end: 0;
   }
 }
 #center-surface[data-face='assistant'] {

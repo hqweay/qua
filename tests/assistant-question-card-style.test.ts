@@ -46,11 +46,7 @@ test('侧边助手分割线与模型菜单推理底部：不挡拖宽、保留�
 
   assert.match(
     overlays,
-    /#dock-right\[data-assistant='1'\]\s*>\s*\.ai-batch\[data-view='dock'\]\s*\{[^}]*border-inline-start:\s*var\(--ui-sep\)\s+solid\s+var\(--ui-border\);/, '右侧助手与编辑区之间有清晰细分割线',
-  )
-  assert.match(
-    overlays,
-    /#dock-left\[data-assistant='1'\]\s*>\s*\.ai-batch\[data-view='dock'\]\s*\{[^}]*border-inline-end:/, '左侧助手对称分割线',
+    /#dock-right\s+\.dock-surface-host\s*>\s*\.ai-batch\[data-view='dock'\]\s*\{[^}]*border-inline-start:\s*var\(--ui-sep\)\s+solid\s+var\(--ui-border\);/, '右侧助手与编辑区之间有清晰细分割线',
   )
   assert.doesNotMatch(
     overlays,

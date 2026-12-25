@@ -2007,17 +2007,12 @@ setCardBadgeSource({
   open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
 
-const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
-  assistantPanel: () => {
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, syncDocTrees, refreshHistoryState } = setupDocks({
+  assistantAvailable: () => {
     const entry = assistantHolder.current
-    if (!entry || !(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return null
-    return {
-      active: entry.state().sideOpen,
-      open: () => entry.openSide(),
-      // 同槽切换到普通面板/页签：只隐藏助手，保留右槽（不是用户关闭助手）
-      hide: () => entry.hideSide(),
-    }
+    return Boolean(entry && (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId)
   },
+  mountAssistantDock: host => assistantHolder.current?.mountDock(host),
   pinBarEl: () => chrome.pinBarEl,
   leftToolsEl: () => chrome.leftToolsEl,
   rightPinsEl: () => chrome.rightPinsEl,
@@ -5682,9 +5677,11 @@ let assistantToggleEl: HTMLButtonElement | null = null
  */
 const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   if (axis.slotOpen(side) === open) return
+  const clearedSurface = !open && clearDockSurface(side)
   prefs().dock[side].open = open
   axis.noteSlotChanged(side)
   applyChrome()
+  if (clearedSurface) renderDocks()
   scheduleDeviceSave()
   scheduleBadge()
 }
@@ -6507,7 +6504,9 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     setDockOpen: open => setDockOpen('right', open),
-    dockHost: () => document.getElementById('dock-right'),
+    openDock: () => openAssistantDock(),
+    closeDock: () => closeAssistantDock(),
+    dockActive: () => assistantDockActive(),
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
       const tab = listTabs().find(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant')
@@ -7997,7 +7996,6 @@ const app: App = {
     applyChrome,
     axisSlotOpen: (side) => axis.slotOpen(side),
     setDockOpen,
-    toggleRightDock: () => assistant.toggleRightSlot(),
     // 槽头按钮的键盘入口：状态与落盘的家都是 `toggleFoldAll`，命令只按侧转发
     toggleDockFoldAll: (side) => toggleFoldAll(side),
     openDockGallery: (side) => {

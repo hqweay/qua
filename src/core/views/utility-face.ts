@@ -21,6 +21,8 @@ export interface UtilityFaceDecl {
   label: MsgId
   /** 能不能钉进槽（有槽卡身）。没有卡身的面只住中心——画廊不给「添加到槽」的行 */
   slot?: boolean
+  /** 系统面：占满槽的内容区、不进页签条、不参与整面页签的窄条 */
+  surface?: true
 }
 
 /**
@@ -29,9 +31,9 @@ export interface UtilityFaceDecl {
 export const UTILITY_FACES: readonly UtilityFaceDecl[] = [
   { id: 'search', icon: 'lucide:search', label: 'ui.surface.search', slot: true },
   { id: 'settings', icon: 'lucide:settings', label: 'ui.surface.settings' },
-  /* 助手住右槽的共享面板，不进组件画廊（没有可拖进槽的卡身）；中心 tab 是同一会话的另一挂载 */
   { id: 'cards', icon: 'lucide:square-stack', label: 'ui.card.title', slot: true },
-  { id: 'assistant', icon: 'lucide:sparkles', label: 'cmd.ai.assistant' },
+  /* 助手是槽的系统面（占满槽内容区、不进页签条、不触发窄条）；中心 tab 是同一会话的另一挂载 */
+  { id: 'assistant', icon: 'lucide:sparkles', label: 'cmd.ai.assistant', surface: true },
 ]
 
 export function isUtilityFaceId(v: unknown): v is UtilityFaceId {

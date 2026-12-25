@@ -1777,9 +1777,11 @@ export class BatchCard {
 
   focusView() {
     if (this.root.hidden) return
-    if (this.state === 'input' || this.state === 'generating') this.question.focus()
-    else if (this.state === 'empty') this.body.querySelector<HTMLElement>('.batch-empty-action')?.focus()
-    else this.footer.querySelector<HTMLElement>('button')?.focus()
+    // 槽滑入动画期间焦点落进输入框：不让浏览器为了「露出」被 translate 到边外的面板而横向滚整页
+    const opts = { preventScroll: true }
+    if (this.state === 'input' || this.state === 'generating') this.question.focus(opts)
+    else if (this.state === 'empty') this.body.querySelector<HTMLElement>('.batch-empty-action')?.focus(opts)
+    else this.footer.querySelector<HTMLElement>('button')?.focus(opts)
   }
 
   private buildComposer() {

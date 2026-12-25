@@ -177,6 +177,11 @@ export function canFillTab(entry: DockEntry): boolean {
   return !isLeafEntry(entry) && entry.kind !== 'tray'
 }
 
+/** 系统面条目：占满槽的内容区，但不进页签条、不占页签顺序（如助手） */
+export function isSurfaceEntry(entry: DockEntry | undefined): boolean {
+  return entry?.kind === 'utility' && UTILITY_FACES.some((d) => d.id === entry.face && d.surface === true)
+}
+
 /** 守住整面页签的不变量：里面空了就撤掉这一页（最后一页退回普通页签），多了也退回普通 */
 export function settleFullTabs(slot: { tabs: DockTab[]; activeTab: string }): void {
   for (const tab of [...slot.tabs]) {

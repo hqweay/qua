@@ -82,16 +82,12 @@ export function viewCommands(
 
     /** 槽的开关归槽自己：`⌘⌥1/2`、顶栏按钮与命令走同一条 */
     toggleDock: (side) => {
-      if (side === 'right') {
-        d.toggleRightDock()
-        return
-      }
       /**
        * 取反的是**屏幕上这一侧现在的样子**，不是落盘那一位——
        * 两者在档位期间会分叉（档位强制收起的槽，prefs 里仍是开着的）。
        * 档位在场时顺带让这一侧脱离强制收起：用户显式动了，以他这次为准。
        */
-      d.setDockOpen('left', !d.axisSlotOpen('left'))
+      d.setDockOpen(side, !d.axisSlotOpen(side))
     },
 
     /**

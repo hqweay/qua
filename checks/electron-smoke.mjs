@@ -3560,7 +3560,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
       return {
         vw: innerWidth, vh: innerHeight, app: rect('#app'), center: rect('#dock-center'), right: rect('#dock-right'), card: rect(cardEl), editor: rect('#editor'),
         body: rect('.batch-body'), composer: rect('.batch-composer'), topbar: rect('#topbar'), block: rect(id ? document.querySelector(`#editor .blk[data-block-id="${id}"]`) : null),
-        cardCount: document.querySelectorAll('.ai-batch').length, parentId: cardEl?.parentElement?.id, sameInstance: Boolean(cardEl && cardEl === window.__e26Card),
+        cardCount: document.querySelectorAll('.ai-batch').length, parentId: cardEl?.parentElement?.id, parentClass: cardEl?.parentElement?.className ?? '', surface: dock?.dataset.surface ?? null, sameInstance: Boolean(cardEl && cardEl === window.__e26Card),
         view: cardEl?.dataset.view, hidden: cardEl?.hidden, cardVisible: shown(cardEl), answers: cardEl?.querySelectorAll('.batch-msg-answer').length, cites: cardEl?.querySelectorAll('.batch-cite').length,
         columnCount: getComputedStyle(document.querySelector('#app')).gridTemplateColumns.split(' ').length, dockVisibility: getComputedStyle(dock).visibility,
         tabsDisplay: getComputedStyle(dock.querySelector('.dock-tabs')).display, tabsVisible: shown(dock.querySelector('.dock-tabs')),
@@ -3652,8 +3652,10 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     await page.waitForTimeout(150)
 
     const layoutBefore = await readLayout()
+    // 系统面激活时卡片栈被系统面宿主顶替（DOM 里没有 .dock-card），但底态页签与卡片数据原样保留：
+    // 激活期间比页签/开关，退出或切回卡片面后再比卡片集合
     const sameRight = (l) => l.rightState === layoutBefore.rightState
-      && JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs) && JSON.stringify(l.rightCards) === JSON.stringify(layoutBefore.rightCards)
+      && JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs)
     const sameRightContent = (l) => JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs)
       && JSON.stringify(l.rightCards) === JSON.stringify(layoutBefore.rightCards)
     assert(layoutBefore.rightState !== 'closed' && layoutBefore.columnCount === 3
@@ -3701,15 +3703,15 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     assert(await materialNames.count() === 3, `加入 3 个源块后材料 chip 应为 3 条：${await materialNames.count()}`)
     await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch') })
     const docked = await readLayout()
-    assert(docked.cardCount === 1 && docked.parentId === 'dock-right' && docked.sameInstance, `助手应单实例挂在现有右槽：#${docked.parentId}/${docked.cardCount}`)
+    assert(docked.cardCount === 1 && docked.parentClass === 'dock-surface-host' && docked.sameInstance, `助手应单实例挂在右槽系统面宿主：${docked.parentClass}/${docked.cardCount}`)
     assert(near(docked.app.width, layoutBefore.app.width) && near(docked.app.right, layoutBefore.app.right) && near(docked.editor.width, layoutBefore.editor.width)
-      && docked.columnCount === 3, `助手接管时 #app/正文宽应保持且仍为三槽：${JSON.stringify({ before: layoutBefore.app, after: docked.app, editor: docked.editor.width, cols: docked.columnCount })}`)
+      && docked.columnCount === 3, `助手系统面时 #app/正文宽应保持且仍为三槽：${JSON.stringify({ before: layoutBefore.app, after: docked.app, editor: docked.editor.width, cols: docked.columnCount })}`)
     assert(near(docked.card.left, docked.right.left) && near(docked.card.right, docked.right.right) && near(docked.card.right, 1440)
       && near(docked.center.width, layoutBefore.center.width), `助手应占右槽列且不移动中心列：${JSON.stringify({ card: docked.card, right: docked.right, center: docked.center })}`)
-    assert(docked.dockVisibility !== 'hidden' && docked.tabsDisplay === 'none' && !docked.tabsVisible
-      && docked.stackDisplay === 'none' && !docked.stackVisible && docked.rightToggleExpanded === 'true',
-      `助手接管整个右槽时应同时隐藏页签条与卡片栈：${JSON.stringify({ v: docked.dockVisibility, tabs: docked.tabsDisplay, tabsVisible: docked.tabsVisible, stack: docked.stackDisplay, stackVisible: docked.stackVisible, toggle: docked.rightToggleExpanded })}`)
-    assert(sameRight(docked), '接管助手不得改动原右槽 tab/开合/卡片状态')
+    assert(docked.dockVisibility !== 'hidden' && docked.surface === '1' && docked.tabsVisible
+      && docked.stackVisible && docked.rightToggleExpanded === 'true',
+      `助手系统面应占满槽内容区并保留页签条：${JSON.stringify({ v: docked.dockVisibility, surface: docked.surface, tabs: docked.tabsVisible, stack: docked.stackVisible, toggle: docked.rightToggleExpanded })}`)
+    assert(sameRight(docked), '助手系统面不得改动原右槽 tab/开合状态')
     assert(docked.expand?.visible && docked.expand.label === '展开助手' && docked.expand.tip === '展开助手'
       && docked.expand.expanded === 'false' && docked.expand.icon === 'lucide:maximize-2', `停靠标题栏应有展开按钮：${JSON.stringify(docked.expand)}`)
     assert(docked.exit?.visible && docked.exit.label === '退出助手' && docked.exit.tip === '退出助手'
@@ -3861,23 +3863,26 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
 
     await page.locator('#dock-right-collapse').click()
     await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).visibility === 'hidden')
     const layoutClosed = await readLayout()
-    assert(layoutClosed.rightState === 'closed' && layoutClosed.dockVisibility === 'hidden' && layoutClosed.rightToggleExpanded === 'false', '前置：右槽应已关闭且右槽开关收起')
+    assert(layoutClosed.rightState === 'closed' && layoutClosed.dockVisibility === 'hidden' && layoutClosed.rightToggleExpanded === 'false', `前置：右槽应已关闭且右槽开关收起：${JSON.stringify({ state: layoutClosed.rightState, vis: layoutClosed.dockVisibility, toggle: layoutClosed.rightToggleExpanded })}`)
 
     await assistantEntry.click()
     await waitHidden(false)
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).transform === 'none' && getComputedStyle(document.getElementById('dock-center')).transform === 'none')
     const dockedClosed = await readLayout()
-    assert(dockedClosed.parentId === 'dock-right' && dockedClosed.cardCount === 1 && dockedClosed.sameInstance
+    assert(dockedClosed.parentClass === 'dock-surface-host' && dockedClosed.cardCount === 1 && dockedClosed.sameInstance
       && dockedClosed.rightState === 'open' && dockedClosed.rightToggleExpanded === 'true' && sameRight(dockedClosed),
-      '原右槽关闭时开助手应经右槽开关重新打开右槽并单实例接管助手')
-    assert(dockedClosed.dockVisibility !== 'hidden' && dockedClosed.tabsDisplay === 'none' && !dockedClosed.tabsVisible
-      && dockedClosed.stackDisplay === 'none' && !dockedClosed.stackVisible,
-      `原右槽关闭时开助手也应整槽接管并隐藏页签条与卡片栈：${JSON.stringify({ v: dockedClosed.dockVisibility, tabs: dockedClosed.tabsDisplay, tabsVisible: dockedClosed.tabsVisible, stack: dockedClosed.stackDisplay, stackVisible: dockedClosed.stackVisible })}`)
+      '原右槽关闭时开助手应经右槽开关重新打开右槽并单实例显示助手系统面')
+    assert(dockedClosed.dockVisibility !== 'hidden' && dockedClosed.surface === '1' && dockedClosed.tabsVisible
+      && dockedClosed.stackVisible,
+      `原右槽关闭时开助手也应占满槽内容区并保留页签条：${JSON.stringify({ v: dockedClosed.dockVisibility, surface: dockedClosed.surface, tabs: dockedClosed.tabsVisible, stack: dockedClosed.stackVisible })}`)
     assert(dockedClosed.card.width > 300 && near(dockedClosed.card.right, 1440) && near(dockedClosed.card.left, dockedClosed.right.left) && near(dockedClosed.card.right, dockedClosed.right.right), `原本关闭时助手也应完整显示在右槽：${JSON.stringify({ card: dockedClosed.card, right: dockedClosed.right })}`)
     assert(dockedClosed.columnCount === 3 && dockedClosed.center.width <= layoutClosed.center.width - 300, `原本关闭时助手应使用右槽列而非第四列：${JSON.stringify({ cols: dockedClosed.columnCount, center: dockedClosed.center.width, closed: layoutClosed.center.width })}`)
     await expectPreserved('原右槽关闭时')
 
     await exitBtn()
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).visibility === 'hidden')
     const restoredClosed = await readLayout()
     assert(restoredClosed.rightState === 'closed' && restoredClosed.dockVisibility === 'hidden'
       && restoredClosed.rightToggleExpanded === 'false' && !restoredClosed.tabsVisible && !restoredClosed.stackVisible
@@ -3892,14 +3897,16 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     await page.locator('#dock-right-collapse').click()
     await waitHidden(true)
     await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).visibility === 'hidden')
     const slotClosed = await readLayout()
     assert(slotClosed.rightState === 'closed' && slotClosed.dockVisibility === 'hidden' && slotClosed.hidden === true && sameRightContent(slotClosed),
       '助手接管时点槽按钮应关闭右槽并让助手让位')
     await page.locator('#dock-right-collapse').click()
     await page.waitForFunction(() => document.body.dataset.dockRight === 'open')
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).transform === 'none' && getComputedStyle(document.getElementById('dock-center')).transform === 'none')
     await page.waitForTimeout(80)
     const slotReopened = await readLayout()
-    assert(slotReopened.rightState === 'open' && slotReopened.tabsVisible && slotReopened.stackVisible && slotReopened.hidden === true && sameRight(slotReopened),
+    assert(slotReopened.rightState === 'open' && slotReopened.tabsVisible && slotReopened.stackVisible && slotReopened.hidden === true && sameRightContent(slotReopened),
       '槽按钮再开右槽应显示普通卡片而不是回到助手')
 
     await topOpen()
