@@ -33,12 +33,18 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
   )
 
   const scope = ":not([data-quote-line]):not([data-embed='1'])"
+  const documentScope = ":is(#editor, .dock-window-editor, .fold-ghost)[data-presentation='document']"
   assert.match(
-    ruleBody(":is(#editor, .dock-window-editor)[data-presentation='document']"),
+    css,
+    /:is\(#editor,\s*\.dock-window-editor,\s*\.capture-editor,\s*\.fold-ghost\)\s*\{/,
+    '折叠副本与文档编辑区共用排版 token 覆盖（它挂在容器外）',
+  )
+  assert.match(
+    ruleBody(documentScope),
     /--doc-list-marker-col:\s*var\(--ui-indent\);/,
     '文档列表标记列是显式变量（＝一个层级缩进格），不靠 marker/gap token 数值巧合凑出',
   )
-  const row = `:is(#editor, .dock-window-editor)[data-presentation='document'] .blk[data-doc-list='1']${scope}`
+  const row = `${documentScope} .blk[data-doc-list='1']${scope}`
   assert.match(
     ruleBody(row),
     /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\) \+ var\(--doc-list-marker-col\)\);/,
@@ -50,6 +56,6 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
     /position:\s*absolute;[\s\S]*?left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);[\s\S]*?margin:\s*0;/,
     '只有标记与 chrome 这一列绝对定位回该层左缘，不参与正文流',
   )
-  const nonList = ruleBody(`:is(#editor, .dock-window-editor)[data-presentation='document'] .blk${scope}`)
+  const nonList = ruleBody(`${documentScope} .blk${scope}`)
   assert.match(nonList, /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/, '非列表正文仍从层左缘起排')
 })

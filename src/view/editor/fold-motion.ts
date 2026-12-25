@@ -188,6 +188,17 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
   running.set(container, stop)
 }
 
+/** 折叠副本的容器内容盒：文档模式的可读宽度在容器 padding 内，副本挂在容器外必须自己让出来 */
+export function ghostBoxOf(
+  rect: { left: number; width: number },
+  style: { borderLeftWidth: string; borderRightWidth: string; paddingLeft: string; paddingRight: string },
+): { left: number; width: number } {
+  const pxOf = (v: string): number => Number.parseFloat(v) || 0
+  const insetLeft = pxOf(style.borderLeftWidth) + pxOf(style.paddingLeft)
+  const insetRight = pxOf(style.borderRightWidth) + pxOf(style.paddingRight)
+  return { left: rect.left + insetLeft, width: Math.max(0, rect.width - insetLeft - insetRight) }
+}
+
 /** 与正文同一个父级：字体、变量、滚动都跟着走，滚出去也由同一个滚动区裁掉 */
 function ghostLayer(container: HTMLElement, host: HTMLElement, top: number, height: number): HTMLElement {
   const layer = document.createElement('div')
@@ -196,8 +207,8 @@ function ghostLayer(container: HTMLElement, host: HTMLElement, top: number, heig
   layer.inert = true
   for (const key of ['presentation', 'library'] as const) if (container.dataset[key]) layer.dataset[key] = container.dataset[key]
   host.append(layer)
-  const box = container.getBoundingClientRect()
   const at = layer.getBoundingClientRect()
+  const box = ghostBoxOf(container.getBoundingClientRect(), getComputedStyle(container))
   layer.style.left = CSS.px(box.left - at.left).toString()
   layer.style.top = CSS.px(top - at.top).toString()
   layer.style.width = CSS.px(box.width).toString()
