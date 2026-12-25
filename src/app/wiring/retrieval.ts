@@ -1090,6 +1090,7 @@ function menuCtxOf(req: MenuRequest): CtxKeys {
           selectionEmpty: true,
           selectionCount: 0,
           selectionRef: false,
+          selectionClozes: false,
           mentionHit: false,
         }
       : {}),

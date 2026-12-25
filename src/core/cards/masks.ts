@@ -23,6 +23,8 @@ export interface Mask {
 export type QuizRest = 'hide' | 'show'
 export interface Quiz {
   rest?: QuizRest
+  /** 答案是一串分点时，一条算一张卡 */
+  each?: true
 }
 
 /** 再小就点不中、也看不出盖住了什么 */
@@ -42,8 +44,9 @@ export function isMaskList(v: unknown): boolean {
 
 export function isQuiz(v: unknown): boolean {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-  const { rest } = v as Record<string, unknown>
-  return rest === 'hide' || rest === 'show'
+  const { rest, each } = v as Record<string, unknown>
+  if (rest === undefined && each === undefined) return false
+  return (rest === undefined || rest === 'hide' || rest === 'show') && (each === undefined || each === true)
 }
 
 export function masksOf(b: Block): Mask[] {
@@ -53,8 +56,21 @@ export function masksOf(b: Block): Mask[] {
 
 /** 这一块自己定的；没定过就是 `undefined`，跟着设置走 */
 export function quizRestOf(b: Block): QuizRest | undefined {
+  return quizOf(b).rest
+}
+
+export function quizOf(b: Block): Quiz {
   const raw = b.props?.[QUIZ_PROP]
-  return isQuiz(raw) ? (raw as Quiz).rest : undefined
+  return isQuiz(raw) ? (raw as Quiz) : {}
+}
+
+/** 改其中一格（`undefined` ＝ 去掉）；一格不剩返回 `null`，整条属性不留 */
+export function patchQuiz(b: Block, change: { rest?: QuizRest | undefined; each?: true | undefined }): Quiz | null {
+  const next: Quiz = {}
+  const { rest, each } = { ...quizOf(b), ...change }
+  if (rest !== undefined) next.rest = rest
+  if (each !== undefined) next.each = each
+  return Object.keys(next).length > 0 ? next : null
 }
 
 /** 复制出来的图是另一张图：框换新 id，进度从零起，不和原图那几张卡混在一起 */

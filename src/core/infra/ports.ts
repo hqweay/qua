@@ -420,6 +420,10 @@ export interface App {
    */
   /** 在这张图上画遮挡；不是图、或图还打不开 ⇒ false */
   openMasks(blockId: string): boolean
+  /** 这一行的卡（行旁小窗）；`ask` ＝ 直接把光标放进「换个问法」 */
+  openCardPanel(blockId: string, ask: boolean): boolean
+  /** 按住 Ctrl/⌘ 点挖空：挑几处合成一张 */
+  pickCloze(blockId: string, cloze: string): boolean
   openCards(o?: { blockId?: string; tagId?: string; page?: 'review' | 'manage'; order?: boolean; place?: 'float' | 'tab' }): boolean
   /**
    * **打开日期选择器**（`core.editor/insert-date-ref` 不带 `date` 时的那条路）。

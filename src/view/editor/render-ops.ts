@@ -71,6 +71,7 @@ import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import type { PortBox } from '../scroll-port.ts'
 import { answersBelow } from '../../core/cards/card.ts'
+import { clozeOf } from '../../core/model/runs.ts'
 import { whenRowsStill } from '../row-motion.ts'
 import { needsRecenterWindow, windowAroundRow } from './virtual-window.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
@@ -85,7 +86,8 @@ import {
 } from './journal-section.ts'
 import { appendRowMeta, cardScopeRows, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { makeCardBadgeEl } from './card-badge.ts'
+import { makeCardBadgeEl, syncCardChip } from './card-badge.ts'
+import { numberClozes } from './card-ops.ts'
 import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
@@ -1728,6 +1730,9 @@ export class RenderOps {
       const block = this.ed.store.find(id)
       if (block && answersBelow(block)) el.dataset.cardBelow = '1'
       else if (el.dataset.cardBelow !== undefined) delete el.dataset.cardBelow
+      const tx = block?.content.some((r) => clozeOf(r) !== undefined) ? rowTxEl(el) : null
+      if (tx) numberClozes(tx)
+      if (block) syncCardChip(el, block, () => locate(this.ed.doc, id)?.parent?.children ?? this.ed.store.blocks)
     }
   }
 

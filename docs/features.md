@@ -27,6 +27,10 @@ The body is an editable tree of blocks. Bold, italic, highlight, underline, stri
 
 - Make a card: type `>>` after a sentence, then the answer. `::` and a space asks both ways, `;;` and a space asks one way. Press Enter right after the arrow to write the answer one level down; the arrow then points down.
 - Cloze: select words and press `{`, choose Cloze in the bubble, or wrap them in `{{ }}` as you type. The slash menu’s Flashcard item and `#card` plus a space at the end of a line do the same as `>>`. Press Ctrl/⌘+Z once to get your text back.
+- Several cards on one line: hover the line and click “N cards” at its end, or right-click › Insert › Cards on this line.
+  - Merge clozes by ticking them there, by Ctrl/⌘-clicking them in the text, or by selecting across them. Merged clozes are asked together and share a number. Split them any time; the first keeps its progress.
+  - When the answer is a list, make it one card or one card per item. Items keep their own progress even if you reorder them.
+  - Ask it another way: add another question whose answer is that line. The question stays out of your text.
 - Click the arrow to change direction: `→` front to back, `←` the other way, `↔` one card each way.
 - The answer can sit on the same line or one level below. After a heading, the answer is the text under it up to the next heading, marked by a thin line on the left.
 - The question shows the line it hangs under, such as “Net weight” under “Hamburger”. If that line is a card too, only its question shows.

@@ -5,7 +5,7 @@
  */
 import { hasList, type Block } from '../model/model.ts'
 import { refEdgeIsTagMention } from '../model/ref-flavor.ts'
-import { clozeOf, refRunsOf, type Run } from '../model/runs.ts'
+import { clozeOf, clozePartsOf, refRunsOf, type Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { journalDate, isJournal } from '../identity/journal.ts'
 import { tagIdsOf } from '../identity/tags.ts'
@@ -71,7 +71,7 @@ export function questionRunsOf(card: Pick<Card, 'id' | 'kind'>, block: Block): R
   if (card.kind === 'mask') return [...block.content]
   if (card.kind !== 'cloze') {
     const sides = cardSidesOf(block.content)
-    return sides ? (card.kind === 'forward' ? sides.left : sides.right) : []
+    return sides ? (card.kind === 'back' ? sides.right : sides.left) : []
   }
   const out: Run[] = []
   let hidden = false
@@ -88,19 +88,24 @@ export function questionRunsOf(card: Pick<Card, 'id' | 'kind'>, block: Block): R
 }
 
 function frontOf(card: Card, find: (id: string) => Block | undefined): string {
+  if (card.ask !== undefined) return card.ask
   if (card.kind === 'mask') {
     const n = masksOf(card.block).findIndex((m) => m.id === card.id) + 1
     return t('ui.mask.front', { name: summaryText(card.block.content, find) || t('ui.mask.image'), n })
   }
   const line = summaryText(questionRunsOf(card, card.block), find)
+  if (card.items) return t('ui.card.itemFront', { name: line, n: card.items.indexOf(card.answer.blocks[0]!) + 1 })
   if (line !== '') return line
   // 反向卡的答案在下级时，题目就是那几行
   return card.answer.blocks.map((b) => summaryText(b.content, find)).join(' / ')
 }
 
-function backOf(card: Card, find: (id: string) => Block | undefined): string {
+/** 答案的一行字（管理页、行尾小窗同一份） */
+export function cardBackOf(card: Card, find: (id: string) => Block | undefined): string {
   // 盖住的是图，说不成一行字
   if (card.kind === 'mask') return ''
+  if (card.kind === 'item') return summaryText(card.answer.blocks[0]!.content, find)
+  if (card.kind === 'cloze') return clozePartsOf(card.block.content, card.id).map((runs) => summaryText(runs, find)).join('、')
   if (card.kind === 'back') return summaryText(cardSidesOf(card.block.content)!.left, find)
   if (card.answer.inline.length > 0) return summaryText(card.answer.inline, find)
   return t('ui.card.parts', { n: card.answer.blocks.length })
@@ -149,7 +154,7 @@ export function cardRowsOf(
         block: b.id,
         kind: card.kind,
         front: clip(frontOf(card, find)),
-        back: clip(backOf(card, find)),
+        back: clip(cardBackOf(card, find)),
         home: home.id,
         homeTitle: titleOf(home),
         ...(day ? { day: journalDate(day) } : {}),

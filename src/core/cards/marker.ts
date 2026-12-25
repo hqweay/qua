@@ -7,6 +7,7 @@
 import {
   cardRunOf,
   clozeOf,
+  clozePartsOf,
   isBlankContent,
   normalizeRuns,
   plainLen,
@@ -14,6 +15,7 @@ import {
   setCloze,
   sliceRuns,
   spliceRuns,
+  withCloze,
   type CardDir,
   type Content,
   type Run,
@@ -72,6 +74,36 @@ function clozeMarker(content: Content, text: string, off: number): { content: Ru
 /** 箭头不能是答案；已经是答案的字也不再套一层 */
 function canCloze(runs: Content): boolean {
   return runs.every((r) => r.t !== 'card' && clozeOf(r) === undefined)
+}
+
+/** 这一行里的挖空 id，按出现先后；合并过的只算一个 */
+export function clozeIdsOf(content: Content): string[] {
+  return [...new Set(content.map(clozeOf).filter((x): x is string => x !== undefined))]
+}
+
+/** 几处挖空合成一张卡：一起盖住、一起答。沿用排在最前那处的 id，它的进度留着 */
+export function mergeClozes(content: Content, ids: readonly string[]): Run[] | null {
+  const mine = clozeIdsOf(content).filter((id) => ids.includes(id))
+  if (mine.length < 2) return null
+  const first = mine[0]!
+  return normalizeRuns(content.map((r) => (mine.includes(clozeOf(r) ?? '') ? withCloze(r, first) : r)))
+}
+
+/** 拆回一处一张：第一处留着原来的 id 和进度，其余是新卡 */
+export function splitCloze(content: Content, id: string): Run[] | null {
+  if (clozePartsOf(content, id).length < 2) return null
+  let own: string | null = null
+  let part = -1
+  return normalizeRuns(
+    content.map((r) => {
+      if (clozeOf(r) !== id) {
+        own = null
+        return r
+      }
+      if (own === null) own = ++part === 0 ? id : uuidv7Hex()
+      return withCloze(r, own)
+    }),
+  )
 }
 
 /** 划选后挖空／取消：选区已经全是答案 ⇒ 取消，否则挖成一处 */

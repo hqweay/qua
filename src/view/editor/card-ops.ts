@@ -5,7 +5,7 @@
  */
 import { canWriteText, isLabelLine, locate, styleOf, type Block } from '../../core/index.ts'
 import { cardArrowOf, cardSidesOf } from '../../core/cards/card.ts'
-import { cardMarkerAt, cardMarkerOnEnter, toggleCloze, withArrow } from '../../core/cards/marker.ts'
+import { cardMarkerAt, cardMarkerOnEnter, clozeIdsOf, mergeClozes, toggleCloze, withArrow } from '../../core/cards/marker.ts'
 import { clozeOf, isBlankContent, nextCardDir, plainLen, removeRunById, runAtCell, sliceRuns, spliceRuns } from '../../core/model/runs.ts'
 import type { BlockEditor } from './editor.ts'
 import { outsidePosOf, runBoxAtCell } from './mark-caret.ts'
@@ -119,6 +119,37 @@ export function clozeSelection(ed: BlockEditor): boolean {
   ed.commitContent(b.id, next, 'mark', end)
   leaveCloze(ed, b.id, end)
   return true
+}
+
+/** 选中的这一段碰到了哪几处挖空 */
+export function selectedClozes(ed: BlockEditor): string[] {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff === s.hOff) return []
+  const b = ed.store.find(s.aBlock)
+  return b ? clozeIdsOf(sliceRuns(b.content, Math.min(s.aOff, s.hOff), Math.max(s.aOff, s.hOff))) : []
+}
+
+export function mergeSelected(ed: BlockEditor): boolean {
+  const id = ed.sel?.aBlock
+  const b = id === undefined ? null : hostOf(ed, id)
+  const next = b ? mergeClozes(b.content, selectedClozes(ed)) : null
+  if (!b || !next) return false
+  ed.beginUndoEntry()
+  ed.commitContent(b.id, next, 'mark')
+  return true
+}
+
+/** 挖空的编号：一行里不止一处、或几处合成一张时才标，同号就是同一张卡 */
+export function numberClozes(tx: HTMLElement): void {
+  const all = [...tx.querySelectorAll<HTMLElement>('.cloze')]
+  const ids = [...new Set(all.map((c) => c.dataset.cloze))]
+  all.forEach((c, i) => {
+    // 同一处里格式不同会分成几段，只在最后一段后面标
+    const last = all[i + 1]?.dataset.cloze !== c.dataset.cloze || c.nextSibling !== all[i + 1]
+    const n = all.length > 1 && last && (ids.length > 1 || all.length > 1) ? String(ids.indexOf(c.dataset.cloze) + 1) : undefined
+    if (n === undefined) delete c.dataset.n
+    else c.dataset.n = n
+  })
 }
 
 /** 点一下箭头：→ ← ↔ 轮着换 */

@@ -114,6 +114,7 @@ import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { isPosterValue } from '../views/poster.ts'
 import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
+import { ASKS_PROP, isAskList } from '../cards/asks.ts'
 import { MASKS_PROP, QUIZ_PROP, isMaskList, isQuiz } from '../cards/masks.ts'
 import { CARD_FLAGS_PROP, REVIEWS_PROP, isCardFlagList, isReviewList } from '../cards/record.ts'
 
@@ -142,6 +143,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CARD_FLAGS_PROP]: isCardFlagList,
   [MASKS_PROP]: isMaskList,
   [QUIZ_PROP]: isQuiz,
+  [ASKS_PROP]: isAskList,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
   [REMOTE_PROP]: isRemoteMediaUrlValue,

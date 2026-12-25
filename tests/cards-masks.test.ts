@@ -64,5 +64,5 @@ test('画框：反着拖一样，拖出图外收在边上，点一下不算；�
 
 test('上一版的库无损抬版', () => {
   const blocks = [mkBlock('原样')]
-  assert.deepEqual(migrateWorkspace({ version: 61, blocks }, 62), { version: 62, blocks })
+  assert.deepEqual(migrateWorkspace({ version: 61, blocks }, 63), { version: 63, blocks })
 })
