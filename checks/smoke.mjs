@@ -62528,6 +62528,7 @@ await check('T579 文档模式列表几何：圆点/编号进正文列并与段�
   return `文档模式：列表标记列/有序标记列与段落左缘对齐（±2px）、文字落 ${doc.indent}px、嵌套层与嵌套段落逐列对齐、折叠三角留在圆点左侧；退出文档模式回大纲同列`
 })
 
+
 await check('T580 自动镜像元素框选：⌘C 抓宿主行（引用落源、正文味不抄页根）、⌘X 移动载荷是宿主行（不误移源/页根）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -62772,6 +62773,86 @@ await check('T585 回归探针 · 镜像焦点与撤销', () => runProbe('mirror
 await check('T586 回归探针 · 页签条', () => runProbe('tab-bar'))
 await check('T587 回归探针 · 三屏导航与编辑', () => runProbe('split'))
 await check('T588 回归探针 · 高频操作后 DOM 与监听器释放', () => runProbe('memory'))
+
+await check('T589 文档模式：空正文的斜杠提示在中文组合期收起、取消候选恢复、提交后消失', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props, children = []) => ({
+      id,
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(mk('T589-page', '233', { _aliases: ['233'], _lists: ['page'] }, [mk('T589-body', '', { _style: 'p' })]))
+    })
+    window.__qua.invoke('core.block/focus-block', { blockId: 'T589-page' })
+  })
+  await page.waitForFunction(() => window.__qua.__editor.doc.focusRootId === 'T589-page')
+  await page.evaluate(() => window.__qua.invoke('core.block/toggle-doc-mode', { blockId: 'T589-page' }))
+  await page.waitForFunction(
+    () => document.querySelector('#editor')?.dataset.presentation === 'document' && document.querySelector('#editor .blk[data-block-id="T589-body"] .tx'),
+  )
+  await page.evaluate(() => window.__qua.focusBlock('T589-body', 0))
+  await page.waitForTimeout(150)
+
+  const hint = () =>
+    page.evaluate(() => {
+      const row = document.querySelector('#editor .blk[data-block-id="T589-body"]')
+      const tx = row?.querySelector('.tx')
+      return {
+        before: tx ? getComputedStyle(tx, '::before').content : null,
+        composing: document.querySelector('#editor')?.dataset.composing ?? '',
+        caret: row?.dataset.caret ?? '',
+        domText: tx?.textContent ?? '',
+        model: window.__qua.blocks().find((b) => b.id === 'T589-body')?.text ?? null,
+      }
+    })
+  const empty = await hint()
+  assert(empty.before !== 'none', `前置：空正文应显示斜杠提示：${JSON.stringify(empty)}`)
+  assert(empty.composing === '' && empty.caret === '1', `前置：光标应落在空正文行上且不在组合期：${JSON.stringify(empty)}`)
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'wen', selectionStart: 3, selectionEnd: 3 })
+  await page.waitForFunction(() => window.__qua.__editor.probe.isComposing === true)
+  await page.waitForTimeout(120)
+  const composing = await hint()
+  assert(composing.before === 'none', `组合期提示必须收起（不能和预编辑串叠字）：${JSON.stringify(composing)}`)
+
+  await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await page.waitForFunction(
+    () =>
+      window.__qua.__editor.probe.isComposing === false &&
+      (window.__qua.blocks().find((b) => b.id === 'T589-body')?.text ?? '') === '',
+  )
+  // 组合期欠下的渲染在组合结束后补做（armFlush），提示随这次补画恢复。
+  await page.waitForFunction(() => Boolean(document.querySelector('#editor .blk[data-block-id="T589-body"] .tx')?.dataset.hint), null, {
+    timeout: 2000,
+  })
+  await page.waitForTimeout(50)
+  const cancelled = await hint()
+  assert(cancelled.before !== 'none', `候选取消、正文仍空时应恢复提示：${JSON.stringify(cancelled)}`)
+
+  await cdp.send('Input.imeSetComposition', { text: 'wen', selectionStart: 3, selectionEnd: 3 })
+  await page.waitForFunction(() => window.__qua.__editor.probe.isComposing === true)
+  await cdp.send('Input.insertText', { text: '问' })
+  await page.waitForFunction(
+    () =>
+      window.__qua.__editor.probe.isComposing === false &&
+      (window.__qua.blocks().find((b) => b.id === 'T589-body')?.text ?? '') === '问',
+  )
+  await page.waitForTimeout(200)
+  const committed = await hint()
+  assert(committed.before === 'none' && committed.model === '问', `提交后正文已有字，提示不得再出现：${JSON.stringify(committed)}`)
+
+  await ctx.close()
+  return '文档模式空正文提示：静息显示；中文组合期收起（不与预编辑串叠字）；取消候选恢复；提交后消失'
+})
 
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length

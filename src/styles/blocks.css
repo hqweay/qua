@@ -1084,16 +1084,18 @@
 /*
   文档的标题与唯一那行空正文例外：新建出来就停在标题上，提示藏掉整页读作「没打开」。
   浮动且不占宽，光标仍画在最前面；组字时字还没进模型，先收掉免得叠在一起。
+  ⚠️ 正文提示的「在哪显示」压到 `:where()` 低特异性：状态规则（`data-composing`／`data-caret`）
+     必须能盖过它；否则高特异性的 `content: attr(data-hint)` 会把组字隐藏规则压回去。
 */
 .blk[data-doc-root='1'] .tx[data-ph]:not([data-ph-readonly])::before,
-.blk[data-doc-root='1'] + .blk[data-style='p'][data-tail-row='1'] .tx[data-hint]::before {
+:where(.blk[data-doc-root='1'] + .blk[data-style='p'][data-tail-row='1']) .tx[data-hint]::before {
   float: left;
   width: 0;
   height: 0;
   white-space: nowrap;
   pointer-events: none;
 }
-.blk[data-doc-root='1'] + .blk[data-style='p'][data-tail-row='1'] .tx[data-hint]::before {
+:where(.blk[data-doc-root='1'] + .blk[data-style='p'][data-tail-row='1']) .tx[data-hint]::before {
   content: attr(data-hint);
   color: var(--ui-text-tertiary);
 }
