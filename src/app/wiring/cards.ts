@@ -154,7 +154,7 @@ export function setupCards(d: CardsWiringDeps) {
     const parent = path[path.length - 2]
     const card = cardsOf(block, parent ? parent.children : d.store.blocks).find((c) => c.id === id)
     if (!card) return null
-    const above = path.slice(0, -1).map((b) => labelOf(b))
+    const above = path.slice(0, -1).map((b) => docTitle(b.id) ?? labelOf(b))
     const browse = session?.mode === 'order' && row.memory !== undefined && !isDueToday(row.memory, now())
     return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), browse }
   }
@@ -170,6 +170,18 @@ export function setupCards(d: CardsWiringDeps) {
       return null
     }
     return hit(d.docs(), []) ?? []
+  }
+
+  /** 资料库的文档用资料库里的名字：没起名的那篇，别处叫「未命名文档」，这里不能又叫「无标题」 */
+  const docTitle = (id: string): string | undefined => {
+    const hit = (nodes: readonly DocNode[]): string | undefined => {
+      for (const n of nodes) {
+        const got = n.id === id ? n.title : hit(n.kids)
+        if (got !== undefined) return got
+      }
+      return undefined
+    }
+    return hit(d.docs())
   }
 
   let loadSeq = 0
@@ -358,7 +370,18 @@ export function setupCards(d: CardsWiringDeps) {
         else face?.render()
       },
       scopeLabel: () => scopes.map(scopeName).join(' + '),
-      optionLabel: () => (page === 'review' ? t(conf().mode === 'due' ? 'ui.card.modeDue' : 'ui.card.modeOrder') : t(GROUP_LABEL[conf().groupBy])),
+      option: () =>
+        page === 'review'
+          ? { icon: conf().mode === 'due' ? 'lucide:arrow-up-down' : 'lucide:list-ordered', label: t(conf().mode === 'due' ? 'ui.card.modeDue' : 'ui.card.modeOrder') }
+          : { icon: 'lucide:layers', label: t(GROUP_LABEL[conf().groupBy]) },
+      frame: {
+        read: () => d.prefs().cardWindow,
+        save: (f) => {
+          d.prefs().cardWindow = f
+          d.scheduleDeviceSave()
+        },
+      },
+      menuOpen: () => d.layers().menuOpen(),
       openOptions,
       toTab: () => {
         face?.unfloat(true)

@@ -63,7 +63,7 @@ try {
   await page.keyboard.press('Space')
   await face(page, 'answer')
   await page.keyboard.press('4')
-  check('走到挖空那张', await until(page, () => document.querySelector('.card-front')?.textContent.includes('［…］')), await front(page))
+  check('走到挖空那张', await until(page, () => document.querySelector('.card-front')?.textContent.startsWith('首都是') && document.querySelector('.card-front .card-slot') !== null), await front(page))
   await page.keyboard.press('z')
   check('撤销回到上一张的答案', (await face(page, 'answer')) && (await front(page)).endsWith('叶绿体'), await front(page))
   for (let i = 0; i < 2; i++) {

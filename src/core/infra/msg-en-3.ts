@@ -446,6 +446,7 @@ export const EN3 = {
   'ui.card.reveal': 'Show answer',
   'ui.card.space': 'Space',
   'ui.card.more': 'Show next ({n} / {total})',
+  'ui.card.hidden': 'Answer: {n} parts',
   'ui.card.rest': '{n} more parts',
   'ui.card.next': 'Next',
   'ui.card.g1': 'Forgot',

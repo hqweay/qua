@@ -3285,6 +3285,45 @@ function commandDecls() {
   })
 }
 
+/* [65] 盖满全屏的浮层：进退场和不参与拖窗，漏一条都不报错，只是手感坏了 */
+{
+  const hits = []
+  let veils = 0
+  let exits = 0
+  const css = cssFiles.map((f) => ({ name: rel(f), text: readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')) }))
+  const rules = css.flatMap(({ name, text }) =>
+    [...text.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map((m) => ({ name, line: text.slice(0, m.index + m[0].indexOf(m[1].trim())).split('\n').length, sels: m[1].split(',').map((s) => s.trim()), body: m[2] })),
+  )
+  const noDrag = new Set(rules.filter((r) => /(^|[^-])app-region:\s*no-drag/.test(r.body)).flatMap((r) => r.sels))
+  for (const r of rules) {
+    if (!/position:\s*fixed/.test(r.body) || !/inset:\s*0\s*;/.test(r.body) || !/background:\s*var\(--ui-[\w-]*(?:scrim|veil)/.test(r.body)) continue
+    for (const sel of r.sels) {
+      veils++
+      if (!/animation:\s*overlay-in\b/.test(r.body)) hits.push(`${r.name}:${r.line} ${sel} 没有统一的进场（animation: overlay-in …）`)
+      if (!noDrag.has(sel)) hits.push(`${r.name}:${r.line} ${sel} 没登记 app-region: no-drag：压在顶栏上的那一条点了没反应`)
+    }
+  }
+  if (!rules.some((r) => r.sels.includes('.is-out') && /animation:/.test(r.body))) hits.push('没有 `.is-out` 的默认退场：新浮层忘了写就会一下子消失')
+  for (const f of srcFiles) {
+    const name = rel(f)
+    const text = readFileSync(f, 'utf8')
+    if (name === 'src/ui/overlay/overlay-dismiss.ts') {
+      exits++
+      if (!text.includes('getAnimations()')) hits.push(`${name} 摘节点前没问「有没有动画可等」：漏写退场的浮层会卡满兜底时限`)
+    } else if (/classList\.add\([^)]*['"]is-out['"]/.test(text)) hits.push(`${name} 自己挂 is-out：退场只走 dismissFloating`)
+  }
+  add({
+    id: 65,
+    title: '盖满全屏的浮层：统一进场、默认退场、不参与拖窗',
+    method: '扫 CSS：`position: fixed`＋`inset: 0`＋遮罩色（--ui-*scrim／--ui-*veil）的规则，必须有 overlay-in 进场，且选择器在 app-region: no-drag 名单里；必须有 `.is-out` 默认退场；TS 里只有 overlay-dismiss.ts 能挂 is-out，且要先问 getAnimations()',
+    scope: `src/**/*.css（${cssFiles.length} 个文件，${veils} 个全屏浮层）· src/**/*.ts`,
+    whitelist: '透明的拖动挡板、截图窗不铺遮罩色，不在此列',
+    hits: veils === 0 || exits === 0 ? 1 : hits.length,
+    detail: veils === 0 || exits === 0 ? ['一个全屏浮层或 overlay-dismiss.ts 都没找到：扫描坏了，本条在空转'] : hits,
+    note: '漏写不报错：退场会卡 400ms，顶栏那一条点不动。反证：删掉 .card-veil 的进场或 no-drag 登记 ⇒ 各报一条',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
