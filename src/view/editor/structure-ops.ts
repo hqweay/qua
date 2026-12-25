@@ -58,6 +58,7 @@ import { mapAnnos, splitAnnos } from '../../core/model/annos.ts'
 import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
+import { cardEnter } from './card-ops.ts'
 import { tryDividerMarker, tryFenceMarker } from './input-rules.ts'
 import { captureIndentMotion, type IndentMotion } from './indent-motion.ts'
 
@@ -88,6 +89,7 @@ export class StructOps {
      * 走到这里的只剩整串到达的行。围栏仍是纯 Enter 边界：它后面还能跟语言。
      */
     if (tryDividerMarker(this.ed, id, offset)) return
+    if (cardEnter(this.ed, id, offset)) return
     /**
      * **标题不是正文的行不拆标题**：字段定义的名字 / 日记投影（正文不是内容），
      * 以及**有身体的块**（查询/自动化/代码/露面）——后者的那一行是它们的标题，

@@ -57,6 +57,16 @@ try {
   await page.keyboard.press('Enter')
   await page.keyboard.type('首都是{{北京}}')
   check('角标数得出两张', await badgeIs(page, '2'), await badge(page))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('配料;;')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('煎肉')
+  check(';; 加回车：答案写在下一级，箭头朝下', await until(page, () => {
+    const row = document.querySelector('#editor .blk[data-card-below]')
+    return row?.textContent.includes('配料') === true && row.nextElementSibling?.textContent.includes('煎肉') === true
+  }), null)
+  for (let i = 0; i < 6; i++) await invoke(page, 'core.history/undo')
+  check('撤销后还是两张', await badgeIs(page, '2'), await badge(page))
 
   await invoke(page, 'core.card/open')
   check('先看题，不露答案', (await face(page, 'question')) && (await front(page)) === '光合作用在哪里进行→', await front(page))

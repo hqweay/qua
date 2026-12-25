@@ -5,7 +5,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import type { Block } from '../../core/model/model.ts'
-import type { Card } from '../../core/cards/card.ts'
+import { answersBelow, type Card } from '../../core/cards/card.ts'
 import type { RecallGrade } from '../../core/cards/record.ts'
 import { CLOZE_GAP, questionRunsOf, type CardRow } from '../../core/cards/rows.ts'
 import { remaining, type Session } from '../../core/cards/session.ts'
@@ -18,6 +18,8 @@ export interface ShownCard {
   row: CardRow
   /** 上级文档一路下来的名字 */
   path: readonly string[]
+  /** 直接挂在哪一行下面；就在文档最外层则没有 */
+  above: string | null
   /** 顺序复习里还没到期的卡：只看不评，免得把排期打乱 */
   browse: boolean
 }
@@ -131,6 +133,7 @@ export class ReviewView {
       head.append(flag)
     }
     box.append(head)
+    if (shown.above !== null) box.append(el('div', 'card-above', shown.above))
     const answer = s.face.t === 'answer'
     this.renderQuestion(box, shown, answer)
     const units = answer ? this.renderAnswer(box, shown, s.face.t === 'answer' ? s.face.shown : null) : 0
@@ -170,7 +173,7 @@ export class ReviewView {
       for (const c of line.querySelectorAll<HTMLElement>('.cloze')) c.classList.toggle('card-own', c.dataset.cloze === card.id)
     } else if (!blocksFirst) {
       this.deps.drawRuns(card.block, questionRunsOf(card, card.block), line)
-      line.append(el('span', 'card-arrow', card.kind === 'back' ? CARD_ARROW.back : CARD_ARROW.forward))
+      line.append(el('span', 'card-arrow', card.kind === 'back' ? CARD_ARROW.back : answersBelow(card.block) ? '↓' : CARD_ARROW.forward))
       const inline = this.inlineAnswer(card)
       if (answer && inline.length > 0) {
         const a = el('span', 'card-answer')

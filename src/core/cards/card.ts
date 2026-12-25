@@ -76,6 +76,19 @@ export function answerBlocksOf(block: Block, siblings: readonly Block[]): Block[
   return [...out, ...after]
 }
 
+/** 答案整个写在这一行下面：同一行的箭头要朝下指 */
+export function answersBelow(block: Block): boolean {
+  if (cardArrowOf(block.content)?.dir !== 'forward') return false
+  const sides = cardSidesOf(block.content)
+  return sides !== null && isBare(sides.right) && (styleOf(block) === 'h' || liveChildren(block).length > 0)
+}
+
+/** 这一行给别的卡当上下文时露出的字：它自己也是卡的话，只露题目，不替它报答案 */
+export function contextRunsOf(block: Block): Content {
+  const sides = cardSidesOf(block.content)
+  return sides && !isBare(sides.left) ? sides.left : block.content
+}
+
 /** 这一行的卡（按出现次序）。`siblings` 是它那一层的全部兄弟（含自己） */
 export function cardsOf(block: Block, siblings: readonly Block[]): Card[] {
   const out: Card[] = []

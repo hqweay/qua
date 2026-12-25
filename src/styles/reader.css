@@ -177,11 +177,11 @@
 .reader-face.reader-cite-hover .reader-text-layer br {
   cursor: pointer;
 }
-/* 按住 ⌥ 还没起拖：指针先换 crosshair 预告「这次拖动是框选」——选文字时它仍是 text（排在 pointer 之后 ⇒ 两者在场时⌥胜） */
-.reader-face.reader-alt-down .reader-page,
-.reader-face.reader-alt-down .reader-text-layer,
-.reader-face.reader-alt-down .reader-text-layer span,
-.reader-face.reader-alt-down .reader-text-layer br {
+/* 按住框选键还没起拖：指针先换 crosshair 预告「这次拖动是框选」——选文字时它仍是 text（排在 pointer 之后 ⇒ 两者在场时框选胜） */
+.reader-face.reader-region-key .reader-page,
+.reader-face.reader-region-key .reader-text-layer,
+.reader-face.reader-region-key .reader-text-layer span,
+.reader-face.reader-region-key .reader-text-layer br {
   cursor: crosshair;
 }
 

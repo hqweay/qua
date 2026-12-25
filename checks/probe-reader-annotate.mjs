@@ -59,7 +59,7 @@ try {
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.focus())
 
-  // —— PDF：⌥框选 → 气泡点「批注图片」——
+  // —— PDF：按住主修饰键框选 → 气泡点「批注图片」——
   const chooserPromise = page.waitForEvent('filechooser', { timeout: 15000 })
   await page.evaluate(() => window.__qua.invoke('core.editor/insert-media', { pick: 'owned' }))
   await (await chooserPromise).setFiles({ name: '探针.pdf', mimeType: 'application/pdf', buffer: pdf })
@@ -74,11 +74,11 @@ try {
   const sx = pageBox.x + pageBox.width * 0.15
   const sy = pageBox.y + pageBox.height * 0.18
   await page.mouse.move(sx, sy)
-  await page.keyboard.down('Alt')
+  await page.keyboard.down(process.platform === 'darwin' ? 'Meta' : 'Control')
   await page.mouse.down()
   await page.mouse.move(sx + 160, sy + 100, { steps: 12 })
   await page.mouse.up()
-  await page.keyboard.up('Alt')
+  await page.keyboard.up(process.platform === 'darwin' ? 'Meta' : 'Control')
   await page.waitForFunction(() => document.querySelector('.selbar'), null, { timeout: 10000 })
   out.pdfAnnotateBtn = await page.locator('.sel-btn[data-tip="批注图片"]').count()
   await page.locator('.sel-btn[data-tip="批注图片"]').click()

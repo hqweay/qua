@@ -3,10 +3,10 @@
  *
  * 判据全在 `core/cards`；这里只管时机、撤销分组和光标。
  */
-import { canWriteText, isLabelLine, locate, type Block } from '../../core/index.ts'
-import { cardArrowOf } from '../../core/cards/card.ts'
-import { cardMarkerAt, toggleCloze, withArrow } from '../../core/cards/marker.ts'
-import { clozeOf, nextCardDir, plainLen, removeRunById, runAtCell, spliceRuns } from '../../core/model/runs.ts'
+import { canWriteText, isLabelLine, locate, styleOf, type Block } from '../../core/index.ts'
+import { cardArrowOf, cardSidesOf } from '../../core/cards/card.ts'
+import { cardMarkerAt, cardMarkerOnEnter, toggleCloze, withArrow } from '../../core/cards/marker.ts'
+import { clozeOf, isBlankContent, nextCardDir, plainLen, removeRunById, runAtCell, sliceRuns, spliceRuns } from '../../core/model/runs.ts'
 import type { BlockEditor } from './editor.ts'
 import { outsidePosOf, runBoxAtCell } from './mark-caret.ts'
 
@@ -56,6 +56,34 @@ export function tryCardMarker(ed: BlockEditor, typed: string): boolean {
   leaveCloze(ed, b.id, hit.caret)
   ed.triggers.emitTrigger(b.id)
   return true
+}
+
+/**
+ * 在箭头后面按回车：答案还没写，这一下就是「答案写在下面」，直接开一个下级。
+ *
+ * 标题除外——它的答案是后面的平级行，照常往下拆就对。
+ */
+export function cardEnter(ed: BlockEditor, id: string, offset: number): boolean {
+  const b = hostOf(ed, id)
+  if (!b || offset !== plainLen(b.content)) return false
+  const hit = cardMarkerOnEnter(b.content)
+  if (hit) {
+    ed.beginUndoEntry()
+    ed.commitContent(id, hit.content, 'other', hit.caret)
+  }
+  const sides = cardSidesOf(hit?.content ?? b.content)
+  if (!sides || !isBlankContent(sides.right) || styleOf(b) === 'h') return false
+  return ed.insert.insertChild(id) !== null
+}
+
+/** 选中一段字再按 `{`：把它挖空，不是替换掉。代码里的花括号就是花括号 */
+export function braceCloze(ed: BlockEditor): boolean {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff === s.hOff) return false
+  const b = hostOf(ed, s.aBlock)
+  if (!b) return false
+  const picked = sliceRuns(b.content, Math.min(s.aOff, s.hOff), Math.max(s.aOff, s.hOff))
+  return picked.every((r) => r.t !== 'text' || r.marks?.code !== true) && clozeSelection(ed)
 }
 
 /** 菜单与斜杠的「做成闪卡」：行尾补一枚箭头，光标停在它后面等着写答案 */
