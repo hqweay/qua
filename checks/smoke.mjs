@@ -62840,18 +62840,41 @@ await check('T589 文档模式：空正文的斜杠提示在中文组合期收�
 
   await cdp.send('Input.imeSetComposition', { text: 'wen', selectionStart: 3, selectionEnd: 3 })
   await page.waitForFunction(() => window.__qua.__editor.probe.isComposing === true)
+  await page.evaluate(() => {
+    window.__hintFrames = []
+    window.__hintSampling = true
+    const tick = () => {
+      if (!window.__hintSampling) return
+      const tx = document.querySelector('#editor .blk[data-block-id="T589-body"] .tx')
+      if (tx) {
+        window.__hintFrames.push({
+          text: (tx.textContent ?? '').replace(/\u200B/g, ''),
+          before: getComputedStyle(tx, '::before').content,
+        })
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
   await cdp.send('Input.insertText', { text: '问' })
   await page.waitForFunction(
     () =>
       window.__qua.__editor.probe.isComposing === false &&
       (window.__qua.blocks().find((b) => b.id === 'T589-body')?.text ?? '') === '问',
   )
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(350)
+  const frames = await page.evaluate(() => {
+    window.__hintSampling = false
+    return window.__hintFrames ?? []
+  })
+  const overlapped = frames.filter((f) => f.text !== '' && f.before !== 'none')
+  assert(frames.length >= 3, `前置：提交后应采到 rAF 帧：${JSON.stringify(frames)}`)
+  assert(overlapped.length === 0, `提交后正文已有字时提示不得再出现（有几帧重叠）：${JSON.stringify(overlapped.slice(0, 3))}`)
   const committed = await hint()
   assert(committed.before === 'none' && committed.model === '问', `提交后正文已有字，提示不得再出现：${JSON.stringify(committed)}`)
 
   await ctx.close()
-  return '文档模式空正文提示：静息显示；中文组合期收起（不与预编辑串叠字）；取消候选恢复；提交后消失'
+  return '文档模式空正文提示：静息显示；中文组合期收起、取消候选恢复；提交后逐帧无叠字、提示消失'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

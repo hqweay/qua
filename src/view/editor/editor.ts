@@ -4612,7 +4612,7 @@ export class BlockEditor {
 
   /**
    * 组合期模型随预编辑串更新、DOM 不重画；结束那一拍 runs 可能已相同，
-   * 但空内容派生的 DOM 形状（分割线零宽锚／空块占位）仍是旧的。
+   * 但空内容派生的 DOM 形状（分割线零宽锚／空块占位／文档正文提示）仍是旧的。
    * 这种形状差异必须在提示重新显形前换掉，不能等延时的补渲染。
    */
   private contentShapeStale(id: string, block: Block): boolean {
@@ -4625,6 +4625,8 @@ export class BlockEditor {
       // 空块上静默的块标（普通可写行）在组合提交里被写成有字后也要恢复常驻：
       // 组合期不重渲染，`contentShapeStale` 是这一格唯一的补画信号
       if (el.dataset.markerQuiet === '1') return true
+      // 正文提示同理：有字后 `data-hint` 还挂着，等到延时补画就会在提交后叠几帧字
+      if (tx.dataset.hint !== undefined) return true
     }
     return false
   }
