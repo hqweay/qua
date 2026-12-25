@@ -7653,17 +7653,15 @@ button.blk-auto-chip {
 /*
  * 列表的圆点/编号是**正文内容**，不是 chrome：放在正文列里，列表外左缘与段落
  * 文字左缘对齐，文字从标记列后起排一个 `--doc-list-marker-col`；嵌套层仍按列表
- * 祖先数缩进 ⇒ 嵌套段落与父列表文字落在同一列。`.left` 脱离正文流（折叠三角/
- * 抓手留在标记左侧），只有它自己定位回层左缘；不改变整行其他直接子的间距。
+ * 祖先数缩进 ⇒ 嵌套段落与父列表文字落在同一列。`.left` 留在正文流：没有身份
+ * 图标时负 margin 让出的总宽正好一个标记列，状态图标/多值图标参与占宽、正文右让。
  */
 :is(#editor, .dock-window-editor, .fold-ghost)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) {
-  padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent) + var(--doc-list-marker-col));
+  padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
 }
 :is(#editor, .dock-window-editor, .fold-ghost)[data-presentation='document'] .blk[data-doc-list='1']:not([data-quote-line]):not([data-embed='1']) > .left {
-  position: absolute;
-  top: 0;
-  left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
-  margin: 0;
+  margin-left: 0;
+  margin-right: calc(var(--doc-list-marker-col) - var(--ui-marker-slot) - var(--ui-gap-4));
 }
 
 /* 段间距（D6）：文档正文里相邻段落 / 列表项之间加 margin-top；标题、引用、代码不参与 */

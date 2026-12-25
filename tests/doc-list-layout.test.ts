@@ -2,6 +2,7 @@
  * 文档模式的列表几何：圆点/编号是正文内容，住在正文列左缘并与段落文字对齐；
  * 列表文字从标记列后起排（一个缩进格），嵌套仍按列表祖先数缩进。
  * 折叠三角/抓手是 chrome，绝对定位，不参与正文左缘计算。
+ * `.left` 留在正文流里：状态/多值图标参与占宽，正文右让不叠字。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -47,14 +48,16 @@ test('文档模式列表：标记列对齐段落左缘，文字落一个缩进�
   const row = `${documentScope} .blk[data-doc-list='1']${scope}`
   assert.match(
     ruleBody(row),
-    /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\) \+ var\(--doc-list-marker-col\)\);/,
-    '列表正文从层左缘右移一个标记列',
+    /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/,
+    '列表行从层左缘起排（标记列由 .left 的负 margin 让出）',
   )
   assert.doesNotMatch(ruleBody(row), /column-gap/, '不靠改整行直接子间距来让位')
+  const gutter = ruleBody(`${row} > .left`)
+  assert.doesNotMatch(gutter, /position:\s*absolute/, '块标列留在正文流：状态/多值图标才能推着正文右让')
   assert.match(
-    ruleBody(`${row} > .left`),
-    /position:\s*absolute;[\s\S]*?left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);[\s\S]*?margin:\s*0;/,
-    '只有标记与 chrome 这一列绝对定位回该层左缘，不参与正文流',
+    gutter,
+    /margin-left:\s*0;[\s\S]*?margin-right:\s*calc\(var\(--doc-list-marker-col\) - var\(--ui-marker-slot\) - var\(--ui-gap-4\)\);/,
+    '没有身份图标时，块标槽 + 行间距 + 负 margin 正好一个标记列',
   )
   const nonList = ruleBody(`${documentScope} .blk${scope}`)
   assert.match(nonList, /padding-left:\s*calc\(var\(--doc-list-depth, 0\) \* var\(--ui-indent\)\);/, '非列表正文仍从层左缘起排')
