@@ -3720,6 +3720,7 @@
   flex: 1;
 }
 /* 工具一律靠右，条件摘要在不在都不挪：没有刷新的面由筛选、再由看法那颗接手推开 */
+.queryview-head > .queryview-refresh,
 .queryview-refresh[hidden] ~ .queryview-options,
 .queryview-options[hidden] ~ .queryview-views {
   margin-left: auto;

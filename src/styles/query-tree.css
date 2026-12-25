@@ -4,7 +4,7 @@
    它是一块**卡片**：条件与结果回答两个问题（「选哪些」与「选出来什么」），
    同底色会让它们连成一片。结果是一张张描边的卡，条件就用一块浅底、不描边。 */
 .queryview-tree {
-  margin: var(--ui-gap-2) 0 var(--ui-gap-1);
+  margin: var(--ui-gap-2) 0 var(--ui-gap-4);
   padding: var(--ui-gap-3) var(--ui-gap-4);
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface-sunken);
