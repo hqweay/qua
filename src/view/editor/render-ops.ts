@@ -2898,6 +2898,7 @@ export class RenderOps {
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
         // 图片工具条的“图内文字”：复制/识别归装配层，视图只报目标
         ocrAction: (blockId) => this.ed.events.ocrAction?.(blockId),
+        ...(this.ed.events.maskAction ? { maskAction: (blockId: string) => this.ed.events.maskAction?.(blockId) } : {}),
         /**
          * 摘录的出处 chip：`_cite` 现算（不在书下就带书名，书没了就灰着）。
          * 点击回到装配层——它开阅读面并 `goTo`，`view` 不认识引擎。

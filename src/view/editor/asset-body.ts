@@ -32,6 +32,7 @@ import {
   type Block,
 } from '../../core/index.ts'
 import { remoteMediaOf, type RemoteMediaInfo } from '../../core/infra/remote-media.ts'
+import { masksOf } from '../../core/cards/masks.ts'
 import { classifyMediaInput } from '../../core/infra/media-input.ts'
 import {
   assetKindOf,
@@ -49,6 +50,7 @@ import {
 import { assetRefView, formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
 import { ensureSourceProbe, sourceProbeAvailable } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
+import { maskEl } from '../mask-layer.ts'
 import { createMediaCard } from '../media-card.ts'
 
 export interface AssetBodyHooks {
@@ -226,6 +228,7 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
    */
   img.addEventListener('error', () => markSourceMissing(source), { once: true })
   fig.appendChild(img)
+  masksOf(b).forEach((m, i) => fig.appendChild(maskEl(m, 'mask-mark', String(i + 1))))
   const badges = figureBadges(source, view)
   if (badges) fig.appendChild(badges)
   /**

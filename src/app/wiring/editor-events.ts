@@ -7,6 +7,7 @@
  * 本片闭包经 deps 注入——`setEd` 之所以存在：露面体里获得焦点的编辑器成为「活动编辑器」，
  * 这是装配层的单槽语义，不是本片的状态。
  */
+import { masksOf } from '../../core/cards/masks.ts'
 import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import type { PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
@@ -1257,7 +1258,15 @@ function viewEvents(
           const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
           const size = view.size !== undefined ? formatBytesOf(view.size) : ''
           getPopovers().openLightbox(
-            { url: view.url, subtitle: [dims, size].filter((x) => x !== '').join(' · ') },
+            {
+              url: view.url,
+              subtitle: [dims, size].filter((x) => x !== '').join(' · '),
+              next: {
+                label: t(masksOf(block).length > 0 ? 'ui.mask.edit' : 'cmd.card.masks'),
+                icon: 'lucide:rectangle-ellipsis',
+                run: () => void getRegistry().invoke('core.card/masks', { blockId: block.id }, 'menu'),
+              },
+            },
             anchor,
           )
         },
@@ -1430,6 +1439,7 @@ function viewEvents(
       target.toggleBodyCollapse(id)
     },
     /** 图片工具条的“图内文字”：smart 动作归命令层（有文本复制，没有就识别并开面板） */
+    maskAction: (blockId) => void getRegistry().invoke('core.card/masks', { blockId }, 'menu'),
     ocrAction: (blockId) => void getRegistry().invoke('core.image/ocr', { blockId }, 'menu'),
     /**
      * **代码块的语言徽章**：点开一张语言单子，选中即写 `_lang`。

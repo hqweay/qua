@@ -199,7 +199,7 @@ export class ManageView {
     front.textContent = r.front
     const back = document.createElement('span')
     back.className = 'card-back'
-    back.textContent = `${CARD_ARROW.forward} ${r.back}`
+    back.textContent = r.back === '' ? '' : `${CARD_ARROW.forward} ${r.back}`
     front.append(back)
     open.append(front)
     open.addEventListener('click', () => this.deps.open(r))

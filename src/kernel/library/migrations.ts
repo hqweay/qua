@@ -648,6 +648,8 @@ export const MIGRATIONS: Migration[] = [
   },
   // 闪卡只新增形状，旧行原样有效
   { to: 34, up: () => {} },
+  // 图片遮挡同理
+  { to: 35, up: () => {} },
 ]
 
 /**

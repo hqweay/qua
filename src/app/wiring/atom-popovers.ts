@@ -37,7 +37,7 @@ import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { AtomMenuHit, RefClickHit, RefClickMods } from '../../view/editor/editor-events.ts'
 import { clearOpenTagFields, setOpenTagFields } from '../../view/editor/tag-fields-open.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
-import { openImageLightbox } from '../../ui/overlay/lightbox.ts'
+import { openImageLightbox, type LightboxOptions } from '../../ui/overlay/lightbox.ts'
 import {
   openDrawerFor as panelDrawer,
   showAtomPopover as panelPopover,
@@ -240,10 +240,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 打开 lightbox。副标题由判据给（尺寸 · 字节 · hash 短码，三样都能帮人确认
    * 「这是我以为的那张图」）；标题用 run 上的文件名快照。
    */
-  const openLightbox = (action: { url: string; subtitle: string }, el: HTMLElement): void => {
+  const openLightbox = (action: { url: string; subtitle: string; next?: LightboxOptions['next'] }, el: HTMLElement): void => {
     const run = findRunOrNull(el.dataset.atomId ?? '')
     const label = (run?.t === 'asset' ? run.label : undefined) ?? t('ui.asset.unnamed')
-    openImageLightbox({ url: action.url, label, subtitle: action.subtitle })
+    openImageLightbox({ url: action.url, label, subtitle: action.subtitle, ...(action.next ? { next: action.next } : {}) })
   }
 
   /**

@@ -7,10 +7,12 @@ import { t } from '../../core/infra/msg.ts'
 import type { Block } from '../../core/model/model.ts'
 import { answersBelow, type Card } from '../../core/cards/card.ts'
 import type { CardSwitch, RecallGrade } from '../../core/cards/record.ts'
-import { CLOZE_GAP, questionRunsOf, type CardRow } from '../../core/cards/rows.ts'
+import { masksOf, type QuizRest } from '../../core/cards/masks.ts'
+import { questionRunsOf, type CardRow } from '../../core/cards/rows.ts'
 import { remaining, type Session } from '../../core/cards/session.ts'
-import { CARD_ARROW, isBlankContent, type Run } from '../../core/model/runs.ts'
+import { CARD_ARROW, clozeOf, isBlankContent, type Run } from '../../core/model/runs.ts'
 import { createIcon } from '../../view/icons.ts'
+import { maskEl } from '../../view/mask-layer.ts'
 
 /** 眼前这张卡：正文已经装好才有 */
 export interface ShownCard {
@@ -44,6 +46,10 @@ export interface ReviewDeps {
   clearFix: (row: CardRow) => void
   /** 备注跟着答案出来，还是按了才看 */
   notesWithAnswer: () => boolean
+  /** 考这一处时另外几处怎么办（这一块自己定的，或设置里的） */
+  rest: (card: Card) => QuizRest
+  imageOf: (b: Block) => string | null
+  editMasks: (blockId: string) => void
   openSource: () => void
   /** 这个范围里一共有几张卡（空态要分清「没有卡」和「都复习完了」） */
   total: () => number
@@ -93,7 +99,7 @@ export class ReviewView {
   /** 展开着的引用原文 */
   private opened = new Map<string, HTMLElement>()
   /** 这张卡上临时打开的两样；翻到下一张自动作废 */
-  private extra: { card: string; notes: boolean; why: boolean } = { card: '', notes: false, why: false }
+  private extra: { card: string; notes: boolean; why: boolean; rest: QuizRest | null } = { card: '', notes: false, why: false, rest: null }
 
   constructor(deps: ReviewDeps) {
     this.deps = deps
@@ -140,7 +146,7 @@ export class ReviewView {
       this.scroller.append(el('p', 'card-hint', t('ui.card.loading')))
       return
     }
-    if (this.extra.card !== shown.card.id) this.extra = { card: shown.card.id, notes: false, why: false }
+    if (this.extra.card !== shown.card.id) this.extra = { card: shown.card.id, notes: false, why: false, rest: null }
     const box = el('div', 'card-body')
     const head = el('div', 'card-path', shown.path.join(' › '))
     head.append(el('span', 'card-left', t('ui.card.left', { n: remaining(s) })))
@@ -216,16 +222,26 @@ export class ReviewView {
 
   private toggleNotes(): void {
     this.extra.notes = !this.extra.notes
+    this.redraw()
+  }
+
+  /** 重画会把刚点的那颗按钮换掉：焦点收回来，不然空格和数字键就没人接了 */
+  private redraw(): void {
     this.render()
+    this.root.focus({ preventScroll: true })
   }
 
   private renderQuestion(box: HTMLElement, shown: ShownCard, answer: boolean): void {
     const { card } = shown
     const line = el('div', 'card-front')
     const blocksFirst = card.kind === 'back' && card.answer.inline.length === 0
-    if (card.kind === 'cloze') {
-      this.deps.drawRuns(card.block, answer ? card.block.content : questionRunsOf(card, card.block), line)
-      for (const c of line.querySelectorAll<HTMLElement>('.cloze')) c.classList.toggle('card-own', c.dataset.cloze === card.id)
+    if (card.kind === 'mask') {
+      this.renderPicture(box, card, answer)
+      this.deps.drawRuns(card.block, card.block.content, line)
+      if (isBlankContent(card.block.content)) return
+    } else if (card.kind === 'cloze') {
+      this.deps.drawRuns(card.block, card.block.content, line)
+      this.coverClozes(line, card, answer)
     } else if (!blocksFirst) {
       this.deps.drawRuns(card.block, questionRunsOf(card, card.block), line)
       line.append(el('span', 'card-arrow', card.kind === 'back' ? CARD_ARROW.back : answersBelow(card.block) ? '↓' : CARD_ARROW.forward))
@@ -237,7 +253,6 @@ export class ReviewView {
       }
       if (!answer && inline.length > 0) line.append(this.slot())
     }
-    if (!answer && card.kind === 'cloze') this.fillGap(line)
     box.append(line)
     if (!answer && card.kind === 'forward' && card.answer.blocks.length > 0) {
       box.append(this.slot(t('ui.card.hidden', { n: card.answer.blocks.length })))
@@ -265,17 +280,51 @@ export class ReviewView {
     return b
   }
 
-  /** 挖空题：句子里那个缺口换成同一种空框 */
-  private fillGap(line: HTMLElement): void {
-    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
-    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
-      const at = n.data.indexOf(CLOZE_GAP)
-      if (at < 0) continue
-      const tail = n.splitText(at)
-      tail.data = tail.data.slice(CLOZE_GAP.length)
-      tail.before(this.slot())
+  private restOf(card: Card): QuizRest {
+    return this.extra.rest ?? this.deps.rest(card)
+  }
+
+  /** 挖空题：考的那处换成空框，另外几处按「怎么办」盖住或照常露着 */
+  private coverClozes(line: HTMLElement, card: Card, answer: boolean): void {
+    const hide = this.restOf(card) === 'hide'
+    let lastId = ''
+    let lastCover: HTMLElement | null = null
+    for (const c of line.querySelectorAll<HTMLElement>('.cloze')) {
+      const id = c.dataset.cloze ?? ''
+      const own = id === card.id
+      if (own && answer) c.classList.add('card-own')
+      if (own ? answer : !hide) continue
+      // 一处里格式不同会分成几段，盖上只该是一个框
+      if (lastId === id && lastCover?.nextSibling === c) c.remove()
+      else {
+        const cover = own ? this.slot() : el('span', 'card-covered')
+        c.replaceWith(cover)
+        lastId = id
+        lastCover = cover
+      }
+    }
+  }
+
+  /** 遮挡题：答案露出来以后另外几处还盖着，它们是别的卡 */
+  private renderPicture(box: HTMLElement, card: Card, answer: boolean): void {
+    const url = this.deps.imageOf(card.block)
+    if (url === null) {
+      box.append(el('p', 'card-hint', t('ui.mask.gone')))
       return
     }
+    const pic = el('div', 'mask-pic card-picture')
+    const img = el('img', '') as HTMLImageElement
+    img.src = url
+    img.alt = ''
+    img.draggable = false
+    pic.append(img)
+    const hide = this.restOf(card) === 'hide'
+    for (const m of masksOf(card.block)) {
+      if (m.id === card.id) pic.append(maskEl(m, answer ? 'mask-open' : 'mask-ask', answer ? '' : '?'))
+      else if (hide) pic.append(maskEl(m, 'mask-cover'))
+    }
+    if (!answer) pic.addEventListener('click', () => this.deps.reveal())
+    box.append(pic)
   }
 
   /** 写在同一行的答案 */
@@ -288,7 +337,7 @@ export class ReviewView {
   /** @returns 答案一共几条（逐条显示用） */
   private renderAnswer(box: HTMLElement, shown: ShownCard, upto: number | null): number {
     const { card } = shown
-    if (card.kind === 'cloze') return 1
+    if (card.kind === 'cloze' || card.kind === 'mask') return 1
     if (card.kind === 'back') {
       if (card.answer.inline.length === 0) {
         const line = el('div', 'card-front card-answer')
@@ -375,8 +424,20 @@ export class ReviewView {
     if (shown.card.kind === 'forward' && shown.card.answer.blocks.length > 1) {
       bar.append(button('card-tool', t(shown.row.stepped ? 'ui.card.unstep' : 'ui.card.step'), null, () => this.deps.toggle('stepped')))
     }
+    if (!answer && this.hasRest(shown.card)) {
+      const hidden = this.restOf(shown.card) === 'hide'
+      bar.append(button('card-tool', t(hidden ? 'ui.card.showRest2' : 'ui.card.hideRest'), null, () => {
+        this.extra.rest = hidden ? 'show' : 'hide'
+        this.redraw()
+      }))
+    }
     bar.append(button('card-tool', t('ui.card.openSource'), null, () => this.deps.openSource()))
     this.foot.append(bar)
+  }
+
+  private hasRest(card: Card): boolean {
+    if (card.kind === 'mask') return masksOf(card.block).length > 1
+    return card.kind === 'cloze' && card.block.content.some((r) => clozeOf(r) !== undefined && clozeOf(r) !== card.id)
   }
 
   private renderDone(s: Session): void {
@@ -418,6 +479,7 @@ export class ReviewView {
 
   private async editFix(r: CardRow, item: HTMLElement): Promise<void> {
     if (!(await this.deps.loadRef(r.block)) || !item.isConnected) return
+    if (r.kind === 'mask') return this.deps.editMasks(r.block)
     this.editing?.()
     this.scroller.querySelector('.card-edit')?.remove()
     const host = el('div', 'card-edit')
@@ -430,6 +492,7 @@ export class ReviewView {
     const shown = this.deps.card()
     const box = this.scroller.querySelector<HTMLElement>('.card-body')
     if (!shown || !box || this.editing) return
+    if (shown.card.kind === 'mask') return this.deps.editMasks(shown.card.block.id)
     const host = el('div', 'card-edit')
     box.replaceChildren(host)
     const off = this.deps.editBlock(shown.card.block.id, host)
@@ -446,8 +509,7 @@ export class ReviewView {
       return
     }
     if (!this.editing) return
-    this.render()
-    this.root.focus({ preventScroll: true })
+    this.redraw()
   }
 
   /** @returns 吃掉了这一下按键 */

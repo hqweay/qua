@@ -418,6 +418,8 @@ export interface App {
   /**
    * 打开闪卡面。`blockId` ＝ 只看这一篇（含下级文档）；日记块 ＝ 只看那一天；不给 ＝ 接着上次的范围。
    */
+  /** 在这张图上画遮挡；不是图、或图还打不开 ⇒ false */
+  openMasks(blockId: string): boolean
   openCards(o?: { blockId?: string; tagId?: string; page?: 'review' | 'manage'; order?: boolean; place?: 'float' | 'tab' }): boolean
   /**
    * **打开日期选择器**（`core.editor/insert-date-ref` 不带 `date` 时的那条路）。

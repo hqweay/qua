@@ -7,8 +7,9 @@
 import { isDeleted, liveChildren, styleOf, type Block } from '../model/model.ts'
 import { clozeOf, isBlankContent, type CardRun, type Content, type Run } from '../model/runs.ts'
 import { refRunKind } from '../model/ref-flavor.ts'
+import { masksOf } from './masks.ts'
 
-export type CardKind = 'forward' | 'back' | 'cloze'
+export type CardKind = 'forward' | 'back' | 'cloze' | 'mask'
 
 /** 答案：同一行的字（可空）＋ 下面的整块。至少有一样，否则不成卡 */
 export interface CardAnswer {
@@ -109,5 +110,6 @@ export function cardsOf(block: Block, siblings: readonly Block[]): Card[] {
     seen.add(id)
     out.push({ id, kind: 'cloze', block, answer: { inline: block.content.filter((x) => clozeOf(x) === id), blocks: [] } })
   }
+  for (const m of masksOf(block)) out.push({ id: m.id, kind: 'mask', block, answer: { inline: [], blocks: [] } })
   return out
 }
