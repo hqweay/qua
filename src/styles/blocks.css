@@ -1327,6 +1327,13 @@
   /* 类型记录没给颜色（中性）或这一格没人写时的缺省强调色 */
   --callout-c: var(--ui-text-secondary);
 }
+/* 引述是好几行拼成的一组，行盒又从最左的留白起：主题给「引述块」画整行卡片，只框得住抬头那一行，
+   还压过层级线。整行的底一律归行底板（`::after`），主题改引述用 `--callout-c` */
+.blk[data-quote] {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
+}
 /* 这一列 = 容器深度的正文左缘（gutter + depth*indent），与徽章的竖线同一 x */
 .blk[data-quote]::before {
   content: '';

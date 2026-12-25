@@ -3611,6 +3611,31 @@ const blankComments = (s) =>
   })
 }
 
+/* [78] 引述的行不画自己的底，分屏的格子不重复铺纸 */
+{
+  const hits = []
+  const read = (p) => readFileSync(join(ROOT, p), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+  const guard = /\n\.blk\[data-quote\] \{([^{}]*)\}/.exec(read('src/styles/blocks.css').replace(/,\n\.blk\[data-quote\] \{/g, ''))
+  for (const k of ['background: none', 'border: 0', 'border-radius: 0']) if (!guard?.[1].includes(`${k} !important`)) hits.push(`src/styles/blocks.css .blk[data-quote] 缺 ${k} !important：主题的整行卡片会只框住引述抬头`)
+  let panes = 0
+  for (const f of cssFiles) {
+    for (const m of read(rel(f)).matchAll(/(?:^|[}\n])\s*\.split-pane\s*\{([^{}]*)\}/g)) {
+      panes++
+      if (/\bbackground(?:-color)?:/.test(m[1])) hits.push(`${rel(f)} .split-pane 又铺了一层底：底下已经是同一张纸，主题的背景会被它盖住`)
+    }
+  }
+  add({
+    id: 78,
+    title: '引述的行不画自己的底，分屏的格子不重复铺纸',
+    method: '`.blk[data-quote]` 必须用 !important 撤掉 background／border／border-radius；`.split-pane` 不许写 background',
+    scope: `src/styles/blocks.css ＋ src/**/*.css（${panes} 处 .split-pane）`,
+    whitelist: '无',
+    hits: panes === 0 ? 1 : hits.length,
+    detail: panes === 0 ? ['没扫到 .split-pane：改名了，本条在空转'] : hits,
+    note: '引述的抬头与正文是分开的行，整行卡片只框得住抬头，还从最左边压过层级线',
+  })
+}
+
 /* [70] 结果抬头的刷新不数结果、不扫字段：它跟着每一次按键走 */
 {
   const hits = []
