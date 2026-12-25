@@ -62,21 +62,27 @@ const STRUCTURAL_FACE: Record<string, string> = {
 }
 
 /** 全角色默认：指位回落集（页与日记也进集——入口行要靠图标认出「这是哪类东西」） */
-const ROLE_ICON: Record<string, string> = {
+const ROLE_ICON: Record<IdentityRole, string> = {
   tag: 'lucide:hash',
   journal: 'lucide:calendar',
   page: 'lucide:file',
+  doc: 'lucide:file-text',
   query: 'lucide:list-filter',
   def: 'lucide:sliders-horizontal',
 }
 
+/** 不是「一段正文」的那几种东西；顺序就是类型下拉里的顺序 */
+export const IDENTITY_ROLES = ['journal', 'page', 'tag', 'doc', 'query', 'def'] as const
+export type IdentityRole = (typeof IDENTITY_ROLES)[number]
+
 /** 这个块的派生身份对应哪一档角色（兼位按「越本质越靠前」：标签 > 日记 > 页 > 结构） */
-function roleOf(b: Block): string | undefined {
+export function roleOf(b: Block): IdentityRole | undefined {
   if (hasList(b, 'tag')) return 'tag'
   if (isJournalBlock(b)) return 'journal'
   if (hasList(b, 'page')) return 'page'
   if (isQueryBlock(b)) return 'query'
   if (isPropDefBlock(b)) return 'def'
+  if (hasList(b, 'doc')) return 'doc'
   return undefined
 }
 
@@ -162,7 +168,6 @@ export function iconOf(b: Block): string | undefined {
   if (explicit !== undefined && explicit.trim() !== '') return explicit
   const role = roleOf(b)
   if (role) return ROLE_ICON[role]
-  if (hasList(b, 'doc')) return 'lucide:file-text'
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
   return undefined

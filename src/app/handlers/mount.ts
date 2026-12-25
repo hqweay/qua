@@ -5,7 +5,7 @@
  * 日记宿主写设备状态），那是模型层的事，不属于命令面。
  */
 import type { Handler } from '../../core/infra/ports.ts'
-import { isDerivedSource, readCardsLens, sortKeysOfRaw, type CalendarMode, type QueryNode } from '../../core/index.ts'
+import { isDerivedSource, isQueryNode, readCardsLens, sortKeysOfRaw, type CalendarMode, type QueryNode } from '../../core/index.ts'
 import type { QuerySpec } from '../../core/query/query.ts'
 import { hostArg, S } from './shared.ts'
 
@@ -75,8 +75,7 @@ export const MOUNT_HANDLERS: Record<string, Handler> = {
     return app.setMountTabView(host, tabId, S(a.view))
   },
   /**
-   * 派生栏的镜头：`filter` / `sort` 只传要改的那一格；`null` 是清掉。
-   * 基条件不在这条命令里——它永远由 `derivedSpecOf` 现算，不能从 UI 替换。
+   * 派生栏的镜头：只传要改的那一格；`null` 是清掉。`where` 换掉整条默认规则，清掉就回到默认。
    */
   'core.mount/set-derived-lens': (a, app) => {
     const host = hostArg(a.host)
@@ -95,7 +94,9 @@ export const MOUNT_HANDLERS: Record<string, Handler> = {
     if (displayProps === undefined && 'displayProps' in a) return false
     const cards = 'cards' in a ? (a.cards === null ? null : readCardsLens(a.cards)) : undefined
     if (cards === undefined && 'cards' in a) return false
+    if ('where' in a && a.where !== null && !isQueryNode(a.where)) return false
     return app.setDerivedLens(host, source, {
+      ...('where' in a ? { where: a.where as QueryNode | null } : {}),
       ...('filter' in a ? { filter: a.filter === null ? null : (a.filter as QueryNode) } : {}),
       ...('sort' in a ? { sort: a.sort === null ? null : sortKeysOfRaw(a.sort) } : {}),
       ...('showPaths' in a ? { showPaths: a.showPaths === null ? null : a.showPaths !== false } : {}),

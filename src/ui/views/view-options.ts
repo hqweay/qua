@@ -8,12 +8,12 @@
 import type { Source, ViewConfig, ViewOwnerRef, ViewRecord } from '../../core/index.ts'
 import type { QueryNode } from '../../core/query/query.ts'
 import type { QuickFilterAtom, QuickFilterCandidates } from '../../core/views/quick-filter.ts'
-import { ViewAxesPanel } from './view-axes.ts'
+import { type OptionsPart, ViewAxesPanel } from './view-axes.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 
 export interface ViewOptionsDeps {
   /** 见 `ViewAxesDeps.part` */
-  part?: 'view'
+  part?: OptionsPart
   owner: ViewOwnerRef
   /** 配哪一张：命名视图 id；`''` ＝ 默认看法（活读：切视图不换面板） */
   viewId: () => string
@@ -83,7 +83,7 @@ export interface ViewOptionsSurface {
 }
 
 export interface ViewOptionsArgs {
-  part?: 'view'
+  part?: OptionsPart
   owner: ViewOwnerRef
   viewId: () => string
   invoke: ViewOptionsDeps['invoke']
@@ -97,7 +97,7 @@ export interface ViewOptionsArgs {
 
 export class ViewOptionsPanel {
   readonly root: HTMLElement
-  readonly part: 'view' | undefined
+  readonly part: OptionsPart | undefined
   private readonly deps: ViewOptionsDeps
   private readonly axes: ViewAxesPanel
   /** 上次整面画的读数签名（不含显示白名单）与白名单签名：只有白名单变了就只刷显示段 */

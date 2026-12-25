@@ -626,9 +626,58 @@ export function tidyTree(draft: TreeDraft): void {
   visit(draft.root)
   // 删光了就是从头来：根上的「非」与方向不能留给下一条
   if (draft.root.items.length === 0) draft.root = { kind: 'group', mode: 'all', not: false, items: [] }
+  if (draft.root.items.length === 1 && plain(draft.root)) draft.root.mode = 'all'
   const only = draft.root.items[0]
-  if (draft.root.items.length === 1 && only?.kind === 'group' && plain(draft.root) && plain(only)) draft.root = only
+  if (draft.root.items.length === 1 && only?.kind === 'group' && only.mode === 'all' && plain(only)) draft.root = only
   draft.synthesizedRoot = true
+  boxRoot(draft)
+}
+
+/**
+ * 界面上最外层永远是「全部满足」：整条规则是「满足任意一条」（或整组反着问）时，把它收成里面的一组。
+ * 不收的话，「再加一条」会加进那个「任意」里——本想缩小范围，结果反而变多。
+ * 只换草稿的摆法：没改过就拼回去，字节与原来一样。
+ */
+export function boxRoot(draft: TreeDraft): void {
+  const root = draft.root
+  if (root.items.length === 0 || (root.mode === 'all' && plain(root))) return
+  const only = root.items[0]!
+  // 收拾到只剩一条：「非」与方向落到这一条自己身上，不为它单套一组
+  if (draft.synthesizedRoot && root.items.length === 1 && !only.not && only.dir === undefined) {
+    only.not = root.not
+    if (root.dir) only.dir = root.dir
+    draft.root = { kind: 'group', mode: 'all', not: false, items: [only] }
+    return
+  }
+  draft.root = { kind: 'group', mode: 'all', not: false, items: [root] }
+  draft.synthesizedRoot = true
+}
+
+/** 给一条配一个伴：外面是「全部满足」就合成「任意一条」，反过来同理；已经在组里的加进那组用组尾那颗 */
+export function pairTreeNode(draft: TreeDraft, node: TreeNode, added: TreeNode): boolean {
+  const parent = parentIn(draft.root, node)
+  if (!parent) return false
+  parent.items[parent.items.indexOf(node)] = { kind: 'group', mode: parent.mode === 'all' ? 'any' : 'all', not: false, items: [node, added] }
+  return true
+}
+
+/** 一组怎么算数。「不全满足」（非且）界面上不给选，但库里有就照实说 */
+export type GroupRule = 'all' | 'any' | 'none' | 'notAll'
+
+export const groupRuleOf = (g: TreeGroup): GroupRule => (g.not ? (g.mode === 'any' ? 'none' : 'notAll') : g.mode)
+
+export function setGroupRule(g: TreeGroup, rule: 'all' | 'any' | 'none'): void {
+  g.not = rule === 'none'
+  g.mode = rule === 'all' ? 'all' : 'any'
+}
+
+/** 把一组拆回外面那层；挂着「非」或方向的组拆了意思就变了，不拆 */
+export function splitTreeGroup(draft: TreeDraft, group: TreeGroup): boolean {
+  const parent = parentIn(draft.root, group)
+  if (!parent || !plain(group)) return false
+  parent.items.splice(parent.items.indexOf(group), 1, ...group.items)
+  tidyTree(draft)
+  return true
 }
 
 /** 把一条（或一组）挪到另一条旁边或叠上去；挪不了（目标在自己里面、原地不动）返回 `false` */

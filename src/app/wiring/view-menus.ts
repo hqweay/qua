@@ -7,6 +7,7 @@
  * 兄弟方法互相**直呼**（本片内的 function 声明）；panels 的三件（pickRef/pickTag/tagLabel）
  * 与 registry、pageDeps 都晚于本片装配——闭包运行期才解引用。
  */
+import { pickAimed } from '../../ui/query/row-pick.ts'
 import { collatorLocale } from '../../core/infra/locale.ts'
 import { sameValue } from '../../core/infra/same-value.ts'
 import { QueryTree } from '../../ui/query/query-tree.ts'
@@ -1068,6 +1069,7 @@ function showTagPicker(targetIds: readonly string[]): void {
     decorateBlockViewRows,
     openSpecPopover,
     openViewMenu,
+    pickResult: pickAimed,
     mountViewOptions,
     showViewOptions,
     openViewSlice,

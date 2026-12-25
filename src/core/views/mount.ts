@@ -39,6 +39,7 @@ import { plainText } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import type { QueryHit, QueryNode, QuerySpec, SortKey } from '../query/query.ts'
 import { canonicalNode, isEmptyWhere, isQueryNode, isQuerySpec } from '../query/query.ts'
+import { treeRowOf } from '../query/query-tree.ts'
 import { isRefKind, REFERENCE_KINDS, type RefKind } from '../relations/relations.ts'
 import { BELONGS_TO_PROP } from '../relations/hierarchy.ts'
 import { mentionSnippet, mentionSpotsOf } from '../relations/mention.ts'
@@ -123,7 +124,12 @@ export function derivedSortOf(source: DerivedSource, lens: DerivedLens = {}): re
  * 空／缺省＝原样。`sort` 与 `QuerySpec.sort` 同一个形状：成员顺序。
  */
 export interface DerivedLens {
-  /** 叠加在派生基条件上的切片；缺省＝不筛 */
+  /**
+   * 用户改过的**整条规则**，顶替这一栏的默认规则；缺省＝默认规则（跟着宿主现算）。
+   * `{any:[]}` ＝规则删光了，和查询块「还没有条件」是同一个形状。
+   */
+  where?: QueryNode
+  /** 叠加在规则上的切片；缺省＝不筛 */
   filter?: QueryNode
   /** 成员顺序；缺省＝来源的天然顺序 */
   sort?: SortKey[]
@@ -200,6 +206,7 @@ export function cloneMountEntries(entries: readonly MountEntry[]): MountEntry[] 
       : {
           ...e,
           // 镜头也要深拷：复制一栏不能与原件共享同一份条件/排序对象
+          ...(e.where ? { where: JSON.parse(JSON.stringify(e.where)) as QueryNode } : {}),
           ...(e.filter ? { filter: JSON.parse(JSON.stringify(e.filter)) as QueryNode } : {}),
           ...(e.sort ? { sort: e.sort.map((s) => ({ ...s })) } : {}),
           ...(e.calendar ? { calendar: { ...e.calendar } } : {}),
@@ -268,6 +275,7 @@ export function derivedTabId(source: DerivedSource): string {
 export function derivedLensOf(entry: Extract<MountEntry, { kind: 'derived' }> | undefined): DerivedLens {
   if (!entry) return {}
   return {
+    ...(entry.where ? { where: entry.where } : {}),
     ...(entry.filter ? { filter: entry.filter } : {}),
     ...(entry.sort ? { sort: entry.sort } : {}),
     ...(entry.showPaths !== undefined ? { showPaths: entry.showPaths } : {}),
@@ -315,28 +323,24 @@ export function derivedPanelView(
   return { id: `derived:${kind}`, kind, ...sort, ...display, ...group }
 }
 
-/**
- * 把一份镜头补丁写回一栏。返回 `null` ＝这一栏不在列表里／补丁没造成变化
- * （调用方据此决定「要不要产生一次可撤销动作」）。
- *
- * 只动派生栏；`filter`/`sort` 传 `null` ＝清掉。基条件不在这里，也不可清。
- */
-export function withDerivedLens(
-  entries: readonly MountEntry[],
-  source: DerivedSource,
-  patch: {
-    filter?: QueryNode | null
-    sort?: SortKey[] | null
-    showPaths?: boolean | null
-    calendar?: DerivedLens['calendar'] | null
-    displayProps?: string[] | null
-    cards?: DerivedLens['cards'] | null
-  },
-): MountEntry[] | null {
-  const at = entries.findIndex((e) => e.kind === 'derived' && e.source === source)
-  if (at < 0) return null
-  const current = entries[at] as Extract<MountEntry, { kind: 'derived' }>
-  const next: Extract<MountEntry, { kind: 'derived' }> = { ...current }
+/** 一次镜头改动：只传要改的那几格，`null` ＝清掉（`where` 清掉＝回到默认规则） */
+export interface DerivedLensPatch {
+  where?: QueryNode | null
+  filter?: QueryNode | null
+  sort?: SortKey[] | null
+  showPaths?: boolean | null
+  calendar?: DerivedLens['calendar'] | null
+  displayProps?: string[] | null
+  cards?: DerivedLens['cards'] | null
+}
+
+/** 把补丁合进一份镜头：落盘的那份与过去日记天的会话态共用，免得一边认得的格子另一边漏掉 */
+export function patchDerivedLens<T extends DerivedLens>(current: T, patch: DerivedLensPatch): T {
+  const next: T = { ...current }
+  if (patch.where !== undefined) {
+    if (patch.where !== null) next.where = canonicalNode(patch.where)
+    else delete next.where
+  }
   if (patch.filter !== undefined) {
     if (patch.filter !== null && !isEmptyWhere(patch.filter)) next.filter = canonicalNode(patch.filter)
     else delete next.filter
@@ -360,16 +364,28 @@ export function withDerivedLens(
     else delete next.displayProps
   }
   if (patch.cards !== undefined) {
-    if (patch.cards === null) {
-      delete next.cards
-    } else {
-      const cards = readCardsLens(patch.cards)
-      if (cards !== undefined) {
-        if (Object.keys(cards).length > 0) next.cards = cards
-        else delete next.cards
-      }
+    const cards = patch.cards === null ? {} : readCardsLens(patch.cards)
+    if (cards !== undefined) {
+      if (Object.keys(cards).length > 0) next.cards = cards
+      else delete next.cards
     }
   }
+  return next
+}
+
+/**
+ * 把一份镜头补丁写回一栏。返回 `null` ＝这一栏不在列表里／补丁没造成变化
+ * （调用方据此决定「要不要产生一次可撤销动作」）。
+ */
+export function withDerivedLens(
+  entries: readonly MountEntry[],
+  source: DerivedSource,
+  patch: DerivedLensPatch,
+): MountEntry[] | null {
+  const at = entries.findIndex((e) => e.kind === 'derived' && e.source === source)
+  if (at < 0) return null
+  const current = entries[at] as Extract<MountEntry, { kind: 'derived' }>
+  const next = patchDerivedLens(current, patch)
   if (sameValue(next, current)) return null
   return entries.map((e, i) => (i === at ? next : e))
 }
@@ -508,10 +524,12 @@ export function derivedEntriesOf(host: Block): Extract<MountEntry, { kind: 'deri
   // 属性定义页的**主视图**：谁在用这一条声明（含声明了没填的块）。全 kind 通用
   if (isPropDef(host)) out.push({ id: derivedTabId('usedBy'), kind: 'derived', source: 'usedBy' })
   const hasMemberFace = hasList(host, 'tag') || hasList(host, 'page')
-  if (hasMemberFace) out.push({ id: derivedTabId('members'), kind: 'derived', source: 'members' })
+  // 第一栏就是打开时停的那一栏：标签和页先看「归在它名下的 ＋ 引用它的」，再各自单看
+  if (hasMemberFace) {
+    out.push({ id: derivedTabId('membersRefs'), kind: 'derived', source: 'membersRefs' })
+    out.push({ id: derivedTabId('members'), kind: 'derived', source: 'members' })
+  }
   out.push({ id: derivedTabId('refs'), kind: 'derived', source: 'refs' })
-  // 关联：只在有成员面的宿主给的**纯查看**并集栏（两块各一支问题，不合并语义与动作）。
-  if (hasMemberFace) out.push({ id: derivedTabId('membersRefs'), kind: 'derived', source: 'membersRefs' })
   if (isJournal(host)) out.push({ id: derivedTabId('created'), kind: 'derived', source: 'created' })
   out.push({ id: derivedTabId('notes'), kind: 'derived', source: 'notes' })
   if (!isJournal(host)) out.push({ id: derivedTabId('same'), kind: 'derived', source: 'same' })
@@ -541,7 +559,9 @@ export function derivedSpecOf(host: Block, forest: readonly Block[], source: Der
   if (source === 'refs') return SPEC_REFS
   if (source === 'membersRefs') {
     const members = memberSpecOf(host, forest)
-    return { where: members ? { any: [SPEC_REFS.where, members.where] } : { ref: '$self' } }
+    if (!members) return SPEC_REFS
+    const own = 'any' in members.where ? members.where.any : [members.where]
+    return { where: { any: [...own, SPEC_REFS.where] } }
   }
   if (source === 'created') return isJournal(host) ? createdSpecOf(host) : null
   if (source === 'mentions') return displayTextOf(host) === '' ? null : SPEC_MENTIONS
@@ -564,7 +584,8 @@ export function derivedSpecOf(host: Block, forest: readonly Block[], source: Der
 function memberSpecOf(host: Block, forest: readonly Block[]): QuerySpec | null {
   const nodes: QueryNode[] = []
   if (hasList(host, 'tag') || referencedTagIds(forest).has(host.id)) {
-    for (const id of descendantTagIds(host.id, forest)) nodes.push({ tag: id })
+    // 有下级标签时说成一条「标签 是 它 及下级」：规则会直接摆给用户看，不能一个下级摊一行
+    nodes.push({ tag: descendantTagIds(host.id, forest).size > 1 ? { id: host.id, desc: true } : host.id })
   }
   if (forest.some((b) => prop<string[]>(b, BELONGS_TO_PROP)?.includes(host.id))) {
     nodes.push({ prop: { id: BELONGS_TO_PROP, contains: host.id } })
@@ -622,9 +643,68 @@ export function derivedQuerySpecOf(
   lens: DerivedLens = {},
 ): QuerySpec | null {
   if (source === 'notes') return null
-  const base = derivedSpecOf(host, forest, source)
+  const base = derivedBaseOf(host, forest, source, lens)
   if (!base) return null
   return lens.filter ? slicedSpec(base, lens.filter) : base
+}
+
+/** 这一栏此刻的规则：用户改过就用改过的，没改过用默认的。求值、候选、计数都从这里取 */
+export function derivedBaseOf(
+  host: Block,
+  forest: readonly Block[],
+  source: DerivedSource,
+  lens: DerivedLens = {},
+): QuerySpec | null {
+  return lens.where ? { where: lens.where } : derivedSpecOf(host, forest, source)
+}
+
+/**
+ * 条件编辑里看到的整条规则：默认规则与用户加的条件并排摆，和查询块读起来一样。
+ * 备注这类没有规则的栏只有用户加的那些。
+ */
+export function derivedRuleOf(
+  host: Block,
+  forest: readonly Block[],
+  source: DerivedSource,
+  lens: DerivedLens = {},
+): QueryNode {
+  const base = derivedBaseOf(host, forest, source, lens)?.where
+  if (!base) return lens.filter ?? { any: [] }
+  if (!lens.filter) return base
+  return { all: [...conjuncts(base), ...conjuncts(lens.filter)] }
+}
+
+/** 改完的整条规则怎么存：默认规则还原样在里面，就只存多出来的条件——它才能继续跟着宿主变 */
+export function derivedRulePatch(
+  host: Block,
+  forest: readonly Block[],
+  source: DerivedSource,
+  rule: QueryNode,
+): Pick<DerivedLensPatch, 'where' | 'filter'> {
+  const base = derivedSpecOf(host, forest, source)?.where
+  if (!base) {
+    // 备注没有规则，条件只能叠着筛；「同类」「提及」只是此刻没有默认规则，写下的就是整条
+    const own = isEmptyWhere(rule) ? null : rule
+    return source === 'notes' ? { where: null, filter: own } : { where: own, filter: null }
+  }
+  const rest = conjuncts(rule)
+  for (const part of conjuncts(base)) {
+    const at = rest.findIndex((x) => sameValue(canonicalNode(x), canonicalNode(part)))
+    if (at < 0) return { where: rule, filter: null }
+    rest.splice(at, 1)
+  }
+  return { where: null, filter: rest.length === 0 ? null : rest.length === 1 ? rest[0]! : { all: rest } }
+}
+
+/** 这一条是不是这一栏默认规则里的（界面上标成「范围」） */
+export function isDefaultRule(host: Block, forest: readonly Block[], source: DerivedSource, node: QueryNode): boolean {
+  const base = derivedSpecOf(host, forest, source)?.where
+  return base !== undefined && conjuncts(base).some((x) => sameValue(canonicalNode(x), canonicalNode(node)))
+}
+
+/** 顶层并列的那几条；「某一天」「就在这天」在界面上是一条，不拆 */
+function conjuncts(node: QueryNode): QueryNode[] {
+  return 'all' in node && treeRowOf(node) === null ? [...node.all] : [node]
 }
 
 export function derivedRecordsOf(
@@ -917,7 +997,7 @@ export function derivedTemplateOf(
   source: DerivedSource,
   lens: DerivedLens = {},
 ): { spec: QuerySpec; views: ViewConfig[] } | null {
-  const base = derivedSpecOf(host, forest, source)
+  const base = derivedBaseOf(host, forest, source, lens)
   if (!base) return null
   // 冻结成独立查询：把当前镜头一起焊进 spec（之后它不再跟宿主现算）。
   // 无切片时也要拷一份再写 sort——`SPEC_REFS` 这类基条件是共享常量，不能原地改。
@@ -1017,16 +1097,7 @@ export function mountEntriesOf(host: Block, opts: MountReadOpts = {}): MountEntr
     const d = bySource.get(e.source)
     if (d) {
       // 位置标记可以带**镜头**：基条件仍取内置那一条，filter/sort/showPaths 从存储条目上叠回来
-      const merged: Extract<MountEntry, { kind: 'derived' }> = { ...d }
-      if (e.filter) merged.filter = e.filter
-      if (e.sort) merged.sort = e.sort
-      if (e.showPaths === false) merged.showPaths = false
-      if (e.calendar) merged.calendar = { ...e.calendar }
-      if (e.displayProps) merged.displayProps = [...e.displayProps]
-      if (e.cards && Object.keys(e.cards).length > 0) {
-        merged.cards = { ...e.cards, ...(e.cards.gallery ? { gallery: { ...e.cards.gallery } } : {}) }
-      }
-      out.push(merged)
+      out.push({ ...d, ...derivedLensOf(e) })
     }
   }
   const missing = live.filter((d) => !markers.some((m) => m.source === d.source))
@@ -1102,6 +1173,8 @@ export function canonicalMountEntries(raw: unknown): MountEntry[] {
       seen.add(id)
       const entry: Extract<MountEntry, { kind: 'derived' }> = { id, kind: 'derived', source }
       // 镜头是可选字段：形状坏了只丢那一格，**不丢整栏**（那一栏的基条件仍然有效）。
+      const where = (e as { where?: unknown }).where
+      if (isQueryNode(where)) entry.where = canonicalNode(where)
       const filter = (e as { filter?: unknown }).filter
       if (isQueryNode(filter) && !isEmptyWhere(filter)) entry.filter = canonicalNode(filter)
       const sort = sortKeysOfRaw((e as { sort?: unknown }).sort)

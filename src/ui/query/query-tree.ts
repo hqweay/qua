@@ -1,6 +1,8 @@
 /**
- * **条件编辑**：一条读成一句话（`标签 是 #项目 及下级`），就地改，改了就生效。
+ * **条件编辑**：最上面是搜索，下面一行一个条件，读成一句话，就地改，改了就生效。
  *
+ *   · 行与行同时满足；「或」写在行里面，不为它套框、不留一列空白；
+ *   · 只有值带底色。次要的词（全部引用、智能／精准）与手柄、删除，指到那一条才出现；
  *   · 词就是控件：「是／不是」「且／或」「及下级」点一下就换，不摆复选框和下拉；
  *   · 拖一条到两条之间换位置，叠到另一条上合成「满足一条就行」（`row-drag.ts`）；
  *   · 加条件只有一处入口：直接打字，或挑标签、属性值，一步落成一条填好的条件；
@@ -16,6 +18,8 @@ import {
   SELF,
   specKeyOf,
   specOfTree,
+  queryNodeOfTree,
+  type QueryNode,
   treeIncomplete,
   treeLeafCount,
   treeOfSpec,
@@ -26,6 +30,12 @@ import {
   matchWords,
   moveTreeNode,
   tidyTree,
+  boxRoot,
+  pairTreeNode,
+  groupRuleOf,
+  setGroupRule,
+  splitTreeGroup,
+  type GroupRule,
   ROLE_KINDS,
   isRoleKind,
   isQueryableSystemProp,
@@ -124,6 +134,12 @@ export interface QueryTreeDeps {
   live?: boolean
   /** 把此刻的筛选存成一份独立查询；没有这回事的面不给 */
   onSave?: (anchor: HTMLElement) => void
+  /** 「所在块」此刻就是哪一块：知道是谁就写它的名字，不让人猜 */
+  selfName?: () => string
+  /** 这几条是这一面的默认范围：打头写「范围」，去掉它就是搜索全库 */
+  isScope?: (node: QueryNode) => boolean
+  /** 这一面自带默认规则：改过就给一颗「恢复默认」 */
+  reset?: { changed: () => boolean; run: () => void }
   /** 收起内联树／关掉弹层 */
   close?: () => void
   /** 内联树：收起按钮；弹层：关闭按钮 */
@@ -204,6 +220,13 @@ const RELATION: Record<Exclude<TreeRowKind, 'prop'>, readonly [MsgId, MsgId]> = 
   stamp: ['ui.query.rel.is', 'ui.query.rel.isNot'],
   mark: ['ui.query.rel.is', 'ui.query.rel.isNot'],
   link: ['ui.query.rel.has', 'ui.query.rel.hasNot'],
+}
+
+const GROUP_RULE_TEXT: Record<GroupRule, MsgId> = {
+  any: 'ui.query.tree.ruleAny',
+  all: 'ui.query.tree.ruleAll',
+  none: 'ui.query.tree.ruleNone',
+  notAll: 'ui.query.tree.ruleNotAll',
 }
 
 const DIR_TEXT: Record<TreeDir, MsgId> = { up: 'ui.query.dir.up', down: 'ui.query.dir.down', near: 'ui.query.dir.near' }
@@ -304,6 +327,7 @@ export class QueryTree {
     if (!force && this.painted && key === this.key) return
     this.key = key
     this.draft = treeOfSpec(spec)
+    if (this.draft) boxRoot(this.draft)
     this.json = JSON.stringify(canonicalSpec(spec), null, 2)
     this.painted = true
     this.paint()
@@ -340,6 +364,7 @@ export class QueryTree {
     this.deps.apply(spec)
     // 应用完这一刻草稿又与 spec 相同了：按钮要跟着回到不可点
     this.syncApply()
+    this.syncFoot()
   }
 
   /** 改结构（删、反、换且或）：收拾完空组再重画 */
@@ -399,7 +424,7 @@ export class QueryTree {
     const body = document.createElement('div')
     body.className = 'qt-body'
     this.nodeOf = new WeakMap()
-    body.append(...this.groupEl(this.draft.root, 0), this.addEl(this.draft.root))
+    body.append(this.addEl(), ...this.groupEl(this.draft.root), ...this.footEl(this.draft.root))
     this.box.append(body)
     if (!this.deps.live) this.box.append(this.headEl())
     // 加行／删行／换组这些手势走 paint()，不经过 syncRow —— 重画后要重算一次按钮
@@ -491,50 +516,83 @@ export class QueryTree {
 
   /* ---------------------------------------------------------- 组 */
 
-  /** 一组条件：根直接铺开；套在里面的用一条竖线圈住 */
-  private groupEl(group: TreeGroup, depth: number): HTMLElement[] {
-    const words = [
-      ...(group.dir ? [this.dirWord(group)] : []),
-      ...(group.not ? [this.notWord(group)] : []),
-    ]
-    const rows = group.items.map((child, i) => {
+  /** 一组条件：最外层一条一行；套在里面的写成一句，用「或」「且」接起来 */
+  private groupEl(group: TreeGroup): HTMLElement[] {
+    return group.items.map((child, i) => {
       if (child.kind === 'leaf') return this.rowEl(child, group, i)
       const el = document.createElement('div')
       el.className = 'qt-group'
       el.dataset.qt = 'group'
-      el.dataset.qtDepth = String(depth + 1)
       this.nodeOf.set(el, child)
-      const inner = document.createElement('div')
-      inner.className = 'qt-children'
-      inner.append(...this.groupEl(child, depth + 1))
-      el.append(this.joinEl(group, i), inner)
+      el.append(...this.leadEl(group, i))
+      if (child.dir) el.append(this.dirWord(child))
+      // 「任意一条」「全部」由中间的「或」「且」说清楚；反着问才需要多说一句
+      if (child.not) el.append(this.ruleWord(child, t(GROUP_RULE_TEXT[groupRuleOf(child)])))
+      const add = buttonEl(t(child.mode === 'any' ? 'ui.query.tree.addOr' : 'ui.query.tree.addAnd'), 'qt-more', 'addIn')
+      add.addEventListener('click', () => this.openAdd(add, (node) => child.items.push(node)))
+      el.append(...this.groupEl(child), add, this.delEl(child, group, i))
       return el
     })
-    if (words.length === 0) return rows
-    const line = document.createElement('div')
-    line.className = 'qt-groupwords'
-    line.append(...words)
-    return [line, ...rows]
   }
 
-  /** 与上一条的关系：点一下，这一组的「且」「或」一起换 */
-  private joinEl(parent: TreeGroup, index: number): HTMLElement {
-    if (index === 0) {
-      const gap = document.createElement('span')
-      gap.className = 'qt-join'
-      return gap
-    }
-    const any = parent.mode === 'any'
-    const b = buttonEl(t(any ? 'ui.query.group.or' : 'ui.query.group.and'), 'qt-join', 'join')
-    b.dataset.mode = parent.mode
-    b.dataset.tip = t(any ? 'ui.query.tree.orHint' : 'ui.query.tree.andHint')
-    const node = parent.items[index]!
-    b.addEventListener('click', () =>
-      this.edit(() => {
-        parent.mode = any ? 'all' : 'any'
-      }, { node, what: 'join' }),
-    )
+  private ruleWord(group: TreeGroup, text: string): HTMLButtonElement {
+    const b = buttonEl(text, 'qt-join', 'rule')
+    b.dataset.mode = group.mode
+    b.setAttribute('aria-haspopup', 'menu')
+    b.dataset.tip = t('ui.query.tree.rule')
+    b.addEventListener('click', () => this.openRule(group, b))
     return b
+  }
+
+  private delEl(node: TreeNode, parent: TreeGroup, index: number): HTMLButtonElement {
+    const del = buttonEl('', 'qt-del', 'del')
+    renderIcon(del, 'lucide:x', 'x', 'sm')
+    const label = t(this.scoped(node, parent) ? 'ui.query.tree.dropScope' : 'ui.query.builder.removeRow')
+    del.setAttribute('aria-label', label)
+    del.dataset.tip = label
+    del.addEventListener('click', () => {
+      this.edit(() => parent.items.splice(index, 1))
+      this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
+    })
+    return del
+  }
+
+  private scoped(node: TreeNode, parent: TreeGroup): boolean {
+    if (parent !== this.draft?.root || !this.deps.isScope) return false
+    const q = queryNodeOfTree(node)
+    return q !== null && this.deps.isScope(q)
+  }
+
+  /** 这一组怎么算数：任意一条、全部、都不；不要这一组了就拆开 */
+  private openRule(group: TreeGroup, trigger: HTMLElement): void {
+    const plain = !group.not && group.dir === undefined
+    this.deps.openDirMenu({
+      trigger,
+      title: t('ui.query.tree.rule'),
+      current: groupRuleOf(group),
+      options: [
+        ...(['any', 'all', 'none'] as const).map((id) => ({ id, label: t(GROUP_RULE_TEXT[id]) })),
+        ...(plain ? [{ id: 'split', label: t('ui.query.tree.split') }] : []),
+      ],
+      onPick: (id) =>
+        this.edit(() => {
+          if (id === 'split') splitTreeGroup(this.draft!, group)
+          else if (id === 'any' || id === 'all' || id === 'none') setGroupRule(group, id)
+        }, { node: group, what: 'rule' }),
+    })
+  }
+
+  /** 打头的那个词：最外层写「范围」或「且」；组里面写「或」「且」，点它改这一组怎么算 */
+  private leadEl(parent: TreeGroup, index: number): HTMLElement[] {
+    if (parent !== this.draft?.root) {
+      return index === 0 ? [] : [this.ruleWord(parent, t(parent.mode === 'any' ? 'ui.query.group.or' : 'ui.query.group.and'))]
+    }
+    const key = this.scoped(parent.items[index]!, parent) ? 'ui.query.tree.scope' : index > 0 ? 'ui.query.group.and' : null
+    if (key === null) return []
+    const word = document.createElement('span')
+    word.className = 'qt-lead'
+    word.textContent = t(key)
+    return [word]
   }
 
   /** 点一下就换的词 */
@@ -545,7 +603,7 @@ export class QueryTree {
     return b
   }
 
-  /** 整组（或属性行）反着问时才出现；点掉就回到正着问 */
+  /** 属性行反着问时才出现；点掉就回到正着问 */
   private notWord(node: TreeNode): HTMLElement {
     const b = this.wordEl(t('ui.query.tree.not'), 'not', node, () => {
       node.not = false
@@ -562,7 +620,8 @@ export class QueryTree {
   }
 
   /** 问的是这一块自己，还是它的上级、下级 */
-  private openPlace(node: TreeNode, trigger: HTMLElement): void {
+  private openPlace(node: TreeNode, trigger: HTMLElement, parent?: TreeGroup): void {
+    const pair = node.kind === 'leaf' && parent !== undefined && parent !== this.draft?.root
     this.deps.openDirMenu({
       trigger,
       title: t('ui.query.tree.place'),
@@ -570,65 +629,102 @@ export class QueryTree {
       options: [
         { id: 'self', label: t('ui.query.tree.placeSelf') },
         ...(['up', 'down', 'near'] as const).map((d) => ({ id: d, label: t(DIR_TEXT[d]) })),
+        ...(pair ? [{ id: 'pair', label: t(parent.mode === 'any' ? 'ui.query.tree.pairAndHint' : 'ui.query.tree.pairOrHint') }] : []),
       ],
-      onPick: (id) =>
+      onPick: (id) => {
+        if (id === 'pair') {
+          this.openAdd(trigger, (added) => pairTreeNode(this.draft!, node, added))
+          return
+        }
         this.edit(() => {
           if (id === 'up' || id === 'down' || id === 'near') node.dir = id
           else delete node.dir
-        }, { node, what: 'grip' }),
+        }, { node, what: 'grip' })
+      },
     })
   }
 
   /**
-   * 加一条：打字就是「内容含…」，挑标签或属性值直接落成一条填好的条件；
+   * 搜索：打字就是「内容含…」，挑标签或属性值直接落成一条填好的条件；
    * 只挑属性名或问法的，落行后焦点进值位接着填。
    */
-  private addEl(root: TreeGroup): HTMLElement {
-    const b = buttonEl(t(root.items.length === 0 ? 'ui.query.tree.addFirst' : 'ui.query.tree.addMore'), 'qt-add', 'add')
-    b.addEventListener('click', () => this.openAdd())
-    const foot = document.createElement('div')
-    foot.className = 'qt-foot'
-    foot.append(b)
+  private addEl(): HTMLElement {
+    const b = buttonEl('', 'qt-add', 'add')
+    renderIcon(b, 'lucide:search', 'search', 'sm')
+    b.append(document.createTextNode(t('ui.query.tree.addFirst')))
+    b.addEventListener('click', () => this.openAdd(b))
+    return b
+  }
+
+  /** 收尾那一行看的是**存下来的**条件（改没改过默认规则）：先画后存，存完要重画它 */
+  private syncFoot(): void {
+    const body = this.box.querySelector('.qt-body')
+    if (!body || !this.draft) return
+    body.querySelector(':scope > .qt-foot')?.remove()
+    body.append(...this.footEl(this.draft.root))
+  }
+
+  /** 对整份条件做的事；一件都没有就不占这一行 */
+  private footEl(root: TreeGroup): HTMLElement[] {
+    const acts: HTMLElement[] = []
+    if (this.deps.reset?.changed()) {
+      const reset = buttonEl(t('ui.query.tree.reset'), 'qt-word', 'reset')
+      reset.addEventListener('click', () => this.deps.reset?.run())
+      acts.push(reset)
+    }
     if (root.items.length > 0 && this.deps.live) {
-      const clear = buttonEl(t('ui.filter.clearAll'), 'qt-word', 'clear')
-      clear.addEventListener('click', () => {
-        this.edit(() => {
-          root.items = []
+      if (root.items.some((x) => !this.scoped(x, root))) {
+        const clear = buttonEl(t('ui.filter.clearAll'), 'qt-word', 'clear')
+        clear.addEventListener('click', () => {
+          this.edit(() => {
+            // 范围不是用户加的条件，清除时留着；不要范围点它自己的 ×
+            root.items = root.items.filter((x) => this.scoped(x, root))
+          })
+          this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
         })
-        this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
-      })
-      foot.append(clear)
+        acts.push(clear)
+      }
       if (this.deps.onSave) {
         const save = buttonEl(t('ui.mount.materialize'), 'qt-word', 'save')
         save.addEventListener('click', () => this.deps.onSave?.(save))
-        foot.append(save)
+        acts.push(save)
       }
     }
-    return foot
+    if (acts.length === 0) return []
+    const foot = document.createElement('div')
+    foot.className = 'qt-foot'
+    foot.append(...acts)
+    return [foot]
   }
 
-  /** 打开「添加条件」；空条件的面一展开就该是它 */
-  openAdd(): void {
+  /** 用户点了「添加条件」：直接开始加第一条。展开条件编辑不许顺手调它——那是替用户弹窗 */
+  startAdd(): void {
     const trigger = this.box.querySelector<HTMLElement>('[data-qt="add"]')
-    if (!trigger || !this.draft) return
+    if (trigger) this.openAdd(trigger)
+  }
+
+  /** 打开「添加条件」；`place` 决定新的一条落在哪，缺省落在最外层 */
+  private openAdd(trigger: HTMLElement, place?: (node: TreeLeaf) => void): void {
+    if (!this.draft) return
     const add = (row: TreeRow, dir?: TreeDir): void => {
       const root = this.draft?.root
       if (!root) return
       const node: TreeLeaf = { kind: 'leaf', not: false, row, ...(dir ? { dir } : {}) }
       const done = treeNodeOfRow(row) !== null
-      root.items.push(node)
+      if (place) place(node)
+      else root.items.push(node)
       this.draft!.synthesizedRoot = true
       this.focusAt = { node, what: done ? 'grip' : 'value' }
       this.paint()
       // 填好的一条落下就能接着加下一条
-      if (done) this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
+      if (done && !place) this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
     }
     const ready = this.deps.suggest?.() ?? []
     const fields = this.deps.fields(this.batchSpec())
     const kinds = TREE_ROW_KINDS.filter((k) => k !== 'prop' && k !== 'text')
     this.deps.openDirMenu({
       trigger,
-      over: true,
+      ...(place ? {} : { over: true }),
       placeholder: t('ui.query.tree.addHint'),
       compose: (q) => [{ id: 'text', label: t('ui.query.tree.addText', { q }), icon: 'lucide:type' }],
       options: [
@@ -667,7 +763,7 @@ export class QueryTree {
     renderIcon(grip, 'lucide:grip-vertical', 'grip-vertical', 'sm')
     grip.setAttribute('aria-label', t('ui.query.tree.grip'))
     grip.dataset.tip = t('ui.query.tree.grip')
-    grip.addEventListener('click', () => this.openPlace(leaf, grip))
+    grip.addEventListener('click', () => this.openPlace(leaf, grip, parent))
     el.addEventListener('keydown', (e) => {
       if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
       const to = parent.items[index + (e.key === 'ArrowUp' ? -1 : 1)]
@@ -678,8 +774,12 @@ export class QueryTree {
       this.focusAt = { node: leaf, what: 'grip' }
       this.paint()
     })
+    // 点这一条的空处就是选中它：收着的次要选项这时摊开（悬停不摊，免得一行字跟着鼠标跳）
+    el.addEventListener('click', (e) => {
+      if (e.target instanceof Element && !e.target.closest('button, input, select, a')) grip.focus({ preventScroll: true })
+    })
     const shell = el
-    shell.append(grip, this.joinEl(parent, index))
+    shell.append(grip, ...this.leadEl(parent, index))
     const say = document.createElement('span')
     say.className = 'qt-say'
     shell.append(say)
@@ -766,15 +866,14 @@ export class QueryTree {
         break
     }
 
-    const del = buttonEl('', 'qt-del', 'del')
-    renderIcon(del, 'lucide:x', 'x', 'sm')
-    del.setAttribute('aria-label', t('ui.query.builder.removeRow'))
-    del.dataset.tip = t('ui.query.builder.removeRow')
-    del.addEventListener('click', () => {
-      this.edit(() => parent.items.splice(index, 1))
-      this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
-    })
-    shell.append(del)
+    // 套组合只有这一处入口：不用先建空组再往里填，也不用知道能拖。组里的那几条走手柄菜单
+    if (parent === this.draft?.root) {
+      const pair = buttonEl(t('ui.query.tree.addOr'), 'qt-more', 'pair')
+      pair.dataset.tip = t('ui.query.tree.pairOrHint')
+      pair.addEventListener('click', () => this.openAdd(pair, (node) => pairTreeNode(this.draft!, leaf, node)))
+      shell.append(pair)
+    }
+    shell.append(this.delEl(leaf, parent, index))
     /**
      * 格式行的编辑面**独占一行**：条件行只留 [方向][种类][×]，按钮条与预览挪到下一行——
      * 行内控件宽窄悬殊时混排会歪，删行钮也会被挤到孤行。
@@ -803,6 +902,7 @@ export class QueryTree {
   /** `$self` 的人话随主语变（查询宿主／被数的候选块）；两种说法各有一组文案 */
   private selfLabel(kind: 'tag' | 'text' | 'prop' | 'date' | 'block'): string {
     const candidate = this.deps.subject === 'candidate'
+    if (kind === 'block' && !candidate && this.deps.selfName) return this.deps.selfName()
     if (kind === 'block') return t(candidate ? 'ui.query.rootBlockCandidate' : 'ui.query.rootBlock')
     if (kind === 'tag') return t(candidate ? 'ui.query.selfTagCandidate' : 'ui.query.selfTag')
     if (kind === 'text') return t(candidate ? 'ui.query.selfTextCandidate' : 'ui.query.selfText')
@@ -938,6 +1038,7 @@ export class QueryTree {
     wrap.append(input)
     const seg = document.createElement('span')
     seg.className = 'qt-how'
+    if (row.how === 'smart') seg.dataset.default = '1'
     for (const how of ['smart', 'exact'] as const) {
       const b = buttonEl(t(how === 'smart' ? 'ui.query.how.smart' : 'ui.query.how.exact'), 'qt-word', how)
       b.setAttribute('aria-pressed', row.how === how ? 'true' : 'false')
@@ -1213,13 +1314,13 @@ export class QueryTree {
     if (kinds !== undefined && single === '') {
       options.push({ value: 'multi', label: kinds.map((k) => t(`ui.query.refkind.${k}` as MsgId)).join('／') })
     }
-    out.push(
-      selectEl(options, kinds === undefined ? '' : single === '' ? 'multi' : single, (next) => {
-        if (next === '' || next === 'multi') delete row.kinds
-        else row.kinds = [next as RefKind]
-        this.paint()
-      }, 'qt-refkind', 'refkind'),
-    )
+    const kind = selectEl(options, kinds === undefined ? '' : single === '' ? 'multi' : single, (next) => {
+      if (next === '' || next === 'multi') delete row.kinds
+      else row.kinds = [next as RefKind]
+      this.paint()
+    }, 'qt-refkind', 'refkind')
+    if (kinds === undefined) kind.dataset.default = '1'
+    out.push(kind)
     const label =
       row.target === ''
         ? t('ui.query.tree.refAny')

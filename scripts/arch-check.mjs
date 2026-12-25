@@ -3688,6 +3688,104 @@ const blankComments = (s) =>
   })
 }
 
+/* [79] 点「筛选」只展开条件，不替用户弹窗、不抢焦点 */
+{
+  const hits = []
+  let sites = 0
+  for (const f of walk(join(ROOT, 'src/ui'), ['.ts'])) {
+    const src = blankComments(readFileSync(f, 'utf8'))
+    for (const m of src.matchAll(/\bprivate toggleConditions\(\): void \{/g)) {
+      sites++
+      const body = src.slice(m.index, src.indexOf('\n  }\n', m.index))
+      for (const h of body.matchAll(/\b(?:startAdd|openAdd|openDirMenu|openPopover|openLens|focus)\(/g)) {
+        hits.push(`${rel(f)}:${src.slice(0, m.index + h.index).split('\n').length} 展开条件时顺手弹窗或抢焦点：${h[0]}`)
+      }
+    }
+  }
+  add({
+    id: 79,
+    title: '点「筛选」只展开条件，不弹窗、不抢焦点',
+    method: '扫 src/ui 里每个 `toggleConditions()` 的函数体：出现打开浮层、开始添加、移焦点的调用 ⇒ 命中',
+    scope: `src/ui/**/*.ts（${sites} 处）`,
+    whitelist: '无：要加条件，用户自己点搜索那一行',
+    hits: sites < 2 ? 1 : hits.length,
+    detail: sites < 2 ? ['少于两处：反链面板或查询宿主改名了，本条在空转'] : hits,
+    note: '想看一眼现在按什么筛的，却先被弹窗挡住。反证：在 toggleConditions 末尾加一句 `this.baseTree?.startAdd()` ⇒ 报该行；还原即绿',
+  })
+}
+
+/* [80] 派生栏的规则只有一个出口：用户改过的规则不能在某条路上被默认规则盖回去 */
+{
+  const hits = []
+  let users = 0
+  for (const f of walk(join(ROOT, 'src'), ['.ts'])) {
+    const path = rel(f).replaceAll('\\', '/')
+    const src = blankComments(readFileSync(f, 'utf8'))
+    if (/\bderived(?:BaseOf|QuerySpecOf|RuleOf)\(/.test(src)) users++
+    if (path === 'src/core/views/mount.ts') continue
+    for (const m of src.matchAll(/\bderivedSpecOf\b/g)) hits.push(`${path}:${src.slice(0, m.index).split('\n').length} 直接读默认规则，漏掉用户改过的那份`)
+  }
+  add({
+    id: 80,
+    title: '底部各栏的规则只从 derivedBaseOf／derivedQuerySpecOf 取',
+    method: '扫 src：`core/views/mount.ts` 之外出现 `derivedSpecOf` ⇒ 命中',
+    scope: `src/**/*.ts（${users} 个文件在取规则）`,
+    whitelist: 'src/core/views/mount.ts（默认规则自己的家）',
+    hits: users < 3 ? 1 : hits.length,
+    detail: users < 3 ? ['取规则的文件少于三个：函数改名了，本条在空转'] : hits,
+    note: '结果、分页候选、计数各取一次规则，漏一处就是「条件改了，结果还是旧的」。反证：把 derived-stream 的 derivedBaseOf 换成 derivedSpecOf ⇒ 报该行；还原即绿',
+  })
+}
+
+/* [81] 栏名后面不写条数；排序面板里不塞别的动作 */
+{
+  const hits = []
+  const mount = blankComments(readFileSync(join(ROOT, 'src/ui/chrome/mount-area.ts'), 'utf8'))
+  const panel = blankComments(readFileSync(join(ROOT, 'src/ui/views/arrange-panel.ts'), 'utf8'))
+  const lineOf = (src, at) => src.slice(0, at).split('\n').length
+  for (const m of mount.matchAll(/mount-derived-count|\bfetchCount\(/g)) hits.push(`src/ui/chrome/mount-area.ts:${lineOf(mount, m.index)} 栏名后面又在数条数`)
+  const model = panel.match(/export interface ArrangeModel \{([\s\S]*?)\n\}/)?.[1] ?? ''
+  const keys = [...model.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1])
+  for (const k of keys) if (!['group', 'sort', 'limit'].includes(k)) hits.push(`src/ui/views/arrange-panel.ts 分组排序面板多了一格：${k}`)
+  add({
+    id: 81,
+    title: '栏名后面不写条数，分组排序面板只管分组和排序',
+    method: '反链面板里不许出现条数元素或 `fetchCount(`；`ArrangeModel` 只许有 group／sort／limit',
+    scope: `src/ui/chrome/mount-area.ts、src/ui/views/arrange-panel.ts（${keys.length} 格）`,
+    whitelist: '无：折叠在组标题上，显示内容在视图菜单，多选在右键，改指向在选中后的操作条',
+    hits: keys.length === 0 ? 1 : hits.length,
+    detail: keys.length === 0 ? ['读不到 ArrangeModel：改名了，本条在空转'] : hits,
+    note: '一排不相干的图标挤在排序面板底下，没人猜得到哪颗干什么；条数还要为「提及」扫一遍全库。反证：给 ArrangeModel 加一格 actions ⇒ 报该处；还原即绿',
+  })
+}
+
+/* [82] 换排序不许丢掉结果窗口重来 */
+{
+  const hits = []
+  const file = 'src/ui/chrome/mount-area.ts'
+  const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+  const at = src.indexOf('private derivedWindowFor(')
+  const body = at < 0 ? '' : src.slice(at, src.indexOf('\n  }\n', at))
+  const swap = body.indexOf('.swap(')
+  const drop = body.indexOf('this.disposeDerivedWindow()')
+  if (body === '') hits.push(`${file} 找不到 derivedWindowFor：改名了，本条在空转`)
+  else if (swap < 0 || (drop >= 0 && drop < swap)) hits.push(`${file}:${src.slice(0, at).split('\n').length} 同一栏换条件或排序要走 swap，不能先丢窗口`)
+  const editor = blankComments(readFileSync(join(ROOT, 'src/view/editor/editor.ts'), 'utf8'))
+  for (const m of editor.matchAll(/sameRoots\) this\.render\.invalidateHeights\(\)/g)) {
+    hits.push(`src/view/editor/editor.ts:${editor.slice(0, m.index).split('\n').length} 换一批行时清空了全部行高`)
+  }
+  add({
+    id: 82,
+    title: '换排序时旧结果与量过的行高都留着',
+    method: '`derivedWindowFor` 对同一栏必须先走 `.swap(`；`loadPage` 不许在换根时整表 `invalidateHeights()`',
+    scope: `${file}、src/view/editor/editor.ts（2 处）`,
+    whitelist: '换页、换栏：那是另一批东西',
+    hits: hits.length,
+    detail: hits,
+    note: '丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。反证：删掉 swap 那一支 ⇒ 报该处；还原即绿',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

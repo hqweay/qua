@@ -19,8 +19,12 @@ import {
   cloneSubtree,
   dayStartMs,
   derivedEntriesOf,
+  derivedLensOf,
   derivedPanelView,
+  derivedQuerySpecOf,
   derivedRecordsOf,
+  derivedRulePatch,
+  derivedRuleOf,
   derivedSpecOf,
   derivedTemplateOf,
   groupChoicesOf,
@@ -46,7 +50,7 @@ import {
   type MountEntry,
 } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
-import type { QuerySpec } from '../src/core/query/query.ts'
+import type { QueryNode, QuerySpec } from '../src/core/query/query.ts'
 
 const b = (id: string, text: string, extra: Partial<Block> = {}): Block => ({
   id,
@@ -320,19 +324,19 @@ test('标签块的「成员」用的是它自己的 id：条件＝{tag: 标签�
   const tag = mkTagBlock('人物')
   const members = derivedSpecOf(tag, [tag], 'members')
   assert.deepEqual(members, { where: { tag: tag.id } }, '只有一个标签时就是它自己那一条')
-  assert.deepEqual(SOURCES(derivedEntriesOf(tag)), ['members', 'refs', 'membersRefs', 'notes', 'same', 'mentions'], '成员第一')
+  assert.deepEqual(SOURCES(derivedEntriesOf(tag)), ['membersRefs', 'members', 'refs', 'notes', 'same', 'mentions'], '打开标签先停在「关联」')
 })
 
 test('关联：并集条件、只挂在有成员面的宿主、默认表格列齐全', () => {
   const tag = mkTagBlock('项目')
   const tagged = b('m1', '成员', { props: { _tags: [tag.id] } })
   assert.deepEqual(derivedSpecOf(tag, [tag, tagged], 'membersRefs'), {
-    where: { any: [{ ref: '$self' }, { tag: tag.id }] },
+    where: { any: [{ tag: tag.id }, { ref: '$self' }] },
   })
   const page = b('p', 'blog', { props: { _aliases: ['blog'], _lists: ['page'] } })
   const post = b('post', '图片', { props: { _belongsTo: [page.id] } })
   assert.deepEqual(derivedSpecOf(page, [page, post], 'membersRefs'), {
-    where: { any: [{ ref: '$self' }, { prop: { id: '_belongsTo', contains: page.id } }] },
+    where: { any: [{ prop: { id: '_belongsTo', contains: page.id } }, { ref: '$self' }] },
   })
   assert.deepEqual(derivedSpecOf(page, [page], 'membersRefs'), { where: { ref: '$self' } }, '没有成员半边＝反链')
   const plain = b('plain', '普通块')
@@ -340,7 +344,7 @@ test('关联：并集条件、只挂在有成员面的宿主、默认表格列�
   assert.equal(
     SOURCES(derivedEntriesOf(tag)).includes('membersRefs'),
     true,
-    '标签块：「成员 → 反链 → 关联」里第三栏是纯查看并集',
+    '标签块有并集栏',
   )
   const journal = b('j', '', { props: { _date: '2026-10-26' } })
   assert.equal(SOURCES(derivedEntriesOf(journal)).includes('membersRefs'), false, '日记不挂并集栏')
@@ -363,13 +367,12 @@ test('「成员」沿下级标签展开（算作）：#人物 的成员含只打
   // 归属边：演员 归在 人物 下（任何块都能配，这条边住在子块上）
   const 演员WithEdge = { ...演员, props: { ...(演员.props ?? {}), _belongsTo: [人物.id] } }
   const members = derivedSpecOf(人物, [人物, 演员WithEdge], 'members')
-  // 三支并存：#人物 的成员 ∪ #演员 的成员（算作）∪ 声明属于人物的块（演员自己也是一行——
+  // 两支并存：#人物 及下级的成员 ∪ 声明属于人物的块（演员自己也是一行——
   // 它确实归在人物名下，栏面如实显示；层级展开是成员栏的读法，不是要把边藏掉）
   assert.deepEqual(members, {
     where: {
       any: [
-        { tag: 人物.id },
-        { tag: 演员.id },
+        { tag: { id: 人物.id, desc: true } },
         { prop: { id: '_belongsTo', contains: 人物.id } },
       ],
     },
@@ -386,8 +389,8 @@ test('页也挂成员栏：条件＝归属边反查（通用属性槽，不造�
   const post = b('post', '图片', { props: { _belongsTo: [page.id] } })
   assert.deepEqual(
     SOURCES(derivedEntriesOf(page)),
-    ['members', 'refs', 'membersRefs', 'notes', 'same', 'mentions'],
-    '页的 tab 条与标签块同款，成员第一',
+    ['membersRefs', 'members', 'refs', 'notes', 'same', 'mentions'],
+    '页的 tab 条与标签块同款，关联第一',
   )
   assert.deepEqual(derivedSpecOf(page, [page, post], 'members'), {
     where: { prop: { id: '_belongsTo', contains: page.id } },
@@ -1053,4 +1056,41 @@ test('属性定义块的「用到它的块」：条件问「有没有这一栏�
   assert.ok(hits.includes('x'), '声明了没填的块也是使用者（面板上它就是「待填」那一行）')
   assert.ok(hits.includes('y'), '有值的块在用')
   assert.equal(hits.includes(def.id), false, '定义块自己不算使用者')
+})
+
+test('改默认规则：只加条件就仍跟着默认走，动了默认那几条才存成自己的整条规则', () => {
+  const tag = mkTagBlock('项目')
+  const forest = [tag]
+  const base = derivedRuleOf(tag, forest, 'membersRefs')
+  assert.deepEqual(base, { any: [{ tag: tag.id }, { ref: '$self' }] }, '没改过：看到的就是默认规则')
+  const word: QueryNode = { text: { match: '计划' } }
+  assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', { all: [base, word] }), { where: null, filter: word })
+  assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', base), { where: null, filter: null }, '改回原样＝什么都不存')
+  // 默认规则删掉、只剩一个词：搜的是整个库
+  assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', word), { where: word, filter: null })
+  assert.deepEqual(derivedQuerySpecOf(tag, forest, 'membersRefs', { where: word }), { where: word })
+  assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', { any: [] }), { where: { any: [] }, filter: null })
+})
+
+test('默认规则与加的条件拼成一条再拆回来，每一栏都不走样', () => {
+  const tag = { ...mkTagBlock('项目'), props: { _aliases: ['项目'], _lists: ['tag'], _tags: ['x'] } }
+  const day = b('j', '', { props: { _date: '2026-10-26' } })
+  const filter: QueryNode = { all: [{ text: { match: '计划' } }, { not: { tag: 'y' } }] }
+  for (const host of [tag, day]) {
+    for (const { source } of derivedEntriesOf(host)) {
+      const rule = derivedRuleOf(host, [host], source, { filter })
+      assert.deepEqual(derivedRulePatch(host, [host], source, rule), { where: null, filter }, source)
+    }
+  }
+})
+
+test('自己的规则跟着这一栏存取：写、读、复制都在，删光规则也记得住', () => {
+  const tag = mkTagBlock('项目')
+  const empty: QueryNode = { any: [] }
+  const next = withDerivedLens(derivedEntriesOf(tag), 'refs', { where: empty })!
+  const stored = { ...tag, props: { ...tag.props, _mounts: JSON.parse(JSON.stringify(cloneMountEntries(next))) } }
+  const entry = mountEntriesOf(stored).find((e) => e.id === 'refs')
+  assert.deepEqual(entry?.kind === 'derived' ? derivedLensOf(entry).where : null, empty)
+  const back = withDerivedLens(mountEntriesOf(stored), 'refs', { where: null })!
+  assert.equal('where' in back.find((e) => e.id === 'refs')!, false)
 })

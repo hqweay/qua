@@ -2456,23 +2456,23 @@ export function setupPanels(deps: PanelsDeps) {
 
   /**
    * 改指向：选一个目标块，把「指向当前宿主」的指针改过去（反链栏＝引用 kinds，成员栏＝tag）。
-   * 面板带筛选范围时只动筛选内（kind chip 与镜头条件取交），范围与总数在选择器标题里预告；
-   * 筛选内一处都没有就不开选择器，直接说明——为没有事可选的动作开一层浮层是噪声。
+   * 只动选中的那几条，动几处、共几处在选择器标题里预告；
+   * 选中的里面一处都没有就不开选择器，直接说明——为没有事可选的动作开一层浮层是噪声。
    */
-  async function handleRetarget(
+  function handleRetarget(
     spec: MountSurface,
     surface: 'refs' | 'members',
     anchor: DOMRect,
     trigger: HTMLElement,
-    scope?: RetargetScope,
-  ): Promise<void> {
+    scope: RetargetScope,
+  ): void {
     const host = spec.host()
     if (!host) return
     const fromId = host.id
     const baseKinds: readonly RetargetKind[] =
       surface === 'members' ? ['tag'] : ['inline', 'property', 'embed', 'tagMention']
     // kind chip 只收窄边种类（不是块集）：同块多种边时，其他种类不跟着动
-    const kinds: readonly RetargetKind[] = scope?.refKind
+    const kinds: readonly RetargetKind[] = scope.refKind
       ? baseKinds.filter((k) => k === scope.refKind)
       : baseKinds
     // chip 选在摘录上：交集为空不是「没有引用」，是指向带 locator 的出处改不得，须说清哪件事
@@ -2480,38 +2480,12 @@ export function setupPanels(deps: PanelsDeps) {
       app.toast(t('ui.mount.retargetCites'), 'warn')
       return
     }
-    const lens: DerivedLens = scope?.filter ? { filter: scope.filter } : {}
-    const refKindForStream = surface === 'refs' ? (scope?.refKind ?? 'all') : 'all'
-    let scopeIds: Set<string> | undefined
-    try {
-      // 范围按完整行流收集（显式动作时才做）：不拿当前已装载前缀冒充「当前筛选的全部」。
-      const stream = deps.createDerivedStream(host, surface, lens, refKindForStream)
-      const ids = new Set<string>()
-      try {
-        let after: string | null = null
-        for (let i = 0; i < 100_000; i++) {
-          const page = await stream.page(after, 400)
-          for (const row of page.rows) ids.add(row.block.id)
-          after = page.next
-          if (after === null) break
-        }
-      } finally {
-        stream.dispose()
-      }
-      scopeIds = scope?.filter ? ids : undefined
-    } catch (e) {
-      app.toast(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
-      return
-    }
-    const onlyFromIds = scopeIds
-    const scoped = scope !== undefined
+    const onlyFromIds = new Set(scope.ids)
     const edgesNow = kb.relationsTo(fromId)
-    // 分母是全部可改指边（未收窄的 kinds）：只切 kind chip 时与分子不同数，对照才有信息
     const totalNow = retargetEdgeCount(edgesNow, { kinds: baseKinds })
     const scopedNow = retargetEdgeCount(edgesNow, { kinds, onlyFromIds })
-    // 只在收窄时提前拦：无筛选维持原流程（在选择器里现算），已装载穷尽的筛选集不会再长出边
-    if (scoped && scopedNow === 0) {
-      app.toast(t('ui.mount.retargetFilteredEmpty'), 'warn')
+    if (scopedNow === 0) {
+      app.toast(t('ui.mount.retargetEmpty'), 'warn')
       return
     }
     openNameChoice({
@@ -2522,9 +2496,7 @@ export function setupPanels(deps: PanelsDeps) {
       excludeIds: [fromId],
       anchor,
       trigger,
-      title: scoped
-        ? t('ui.mount.retargetPickTitleScoped', { count: scopedNow, total: totalNow })
-        : t('ui.mount.retargetPickTitle'),
+      title: t('ui.mount.retargetPickTitle', { count: scopedNow, total: totalNow }),
       emptyText: t('ui.mount.retargetPickEmpty'),
       idPrefix: 'retarget',
       onPick: (pick) => {
@@ -2555,12 +2527,12 @@ export function setupPanels(deps: PanelsDeps) {
         }
         if (!done) {
           app.toast(
-            t(blocked > 0 ? 'ui.mount.retargetBlocked' : scoped ? 'ui.mount.retargetFilteredEmpty' : 'ui.mount.retargetEmpty'),
+            t(blocked > 0 ? 'ui.mount.retargetBlocked' : 'ui.mount.retargetEmpty'),
             'warn',
           )
           return
         }
-        app.toast(t(scoped ? 'ui.mount.retargetDoneScoped' : 'ui.mount.retargetDone', { count }), 'ok')
+        app.toast(t('ui.mount.retargetDone', { count }), 'ok')
         spec.renderSurface()
       },
     })
@@ -2638,6 +2610,7 @@ export function setupPanels(deps: PanelsDeps) {
       },
       setDerivedLens: (hostRef, source, patch) => {
         const args: Record<string, unknown> = { host: hostRef, source }
+        if (patch.where !== undefined) args.where = patch.where
         if (patch.filter !== undefined) args.filter = patch.filter
         if (patch.sort !== undefined) args.sort = patch.sort
         if (patch.showPaths !== undefined) args.showPaths = patch.showPaths
@@ -2688,7 +2661,7 @@ export function setupPanels(deps: PanelsDeps) {
         renderMounts()
       },
       /** 非大纲那一栏的视图体：local ⇒ 拥有者就是这一栏（配置住在它自己身上） */
-      createView: (mountHostBlock, entry, derivedRecords) => {
+      createView: (mountHostBlock, entry, derivedRecords, derivedSort) => {
         const mountHost = mountHostOf(mountHostBlock)
         if (entry.kind === 'local') {
           const owner: ViewOwnerRef = { kind: 'tab', host: mountHost, tabId: entry.id }
@@ -2737,7 +2710,13 @@ export function setupPanels(deps: PanelsDeps) {
               groupBy: deps.prefs().mountGroups[mountViewKey(mountHost, entry.source)] ?? '',
               ...(entry.calendar ? { calendar: entry.calendar } : {}),
               ...(entry.cards ? { cards: entry.cards } : {}),
-              ...(entry.sort ? { sort: entry.sort } : {}),
+              sort: () => derivedSort?.() ?? entry.sort,
+              ...(entry.source === 'refs' || entry.source === 'members'
+                ? {
+                    retarget: (ids: readonly string[], el: HTMLElement) =>
+                      handleRetarget(spec, entry.source === 'refs' ? 'refs' : 'members', el.getBoundingClientRect(), el, { ids }),
+                  }
+                : {}),
               setKind: (k) => setDerivedKind(mountHostBlock, entry.source, k),
               // 粒度钻取走镜头格（与 setSort 同一条）：写伪视图的 set-calendar 在派生栏查不到条目、静默拒绝
               setCalendarMode: (calendar) => {
@@ -2892,7 +2871,6 @@ export function setupPanels(deps: PanelsDeps) {
     mount: () => vh.mount(),
     sync: () => vh.sync(),
     dispose: () => vh.dispose(),
-    beginPick: () => vh.beginPick(),
     endPick: () => vh.endPick(),
     canPick: () => vh.canPick(),
     foldAll: () => vh.foldAll(),

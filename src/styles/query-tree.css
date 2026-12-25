@@ -3,7 +3,7 @@
    与结果卡同一种细边框，不铺灰底；词与词之间靠留白分开，不给每个词套框。 */
 .queryview-tree {
   margin: var(--ui-gap-4) var(--ui-gap-4) var(--ui-gap-5) 0;
-  padding: var(--ui-gap-2) var(--ui-gap-4);
+  padding: var(--ui-gap-2) var(--ui-gap-5);
   border: var(--ui-sep) solid var(--ui-border);
   border-radius: var(--ui-radius-xl);
   user-select: none;
@@ -23,8 +23,7 @@
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
 .qt {
-  --qt-join-w: 28px;
-  --qt-grip-w: 18px;
+  --qt-grip-w: 14px;
   position: relative;
   min-width: 0;
   font-size: var(--ui-fs-sm);
@@ -46,18 +45,12 @@
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 34px;
+  gap: var(--ui-gap-1);
+  min-height: 30px;
   min-width: 0;
   border-radius: var(--ui-radius-md);
   /* 拖一条时手指／鼠标归它，别让页面跟着滚 */
   touch-action: none;
-}
-.qt-row:hover,
-.qt-row:focus-within {
-  background: var(--ui-bg-hover);
-}
-.qt[data-dragging] .qt-row {
-  background: none;
 }
 .qt-row[data-dragging] {
   opacity: var(--ui-faint);
@@ -78,7 +71,7 @@
   box-shadow: var(--ui-shadow-mid);
   pointer-events: none;
 }
-.qt-ghost :is(.qt-grip, .qt-join, .qt-del, .qt-how, .qt-wordbox) {
+.qt-ghost :is(.qt-grip, .qt-join, .qt-lead, .qt-more, .qt-del, .qt-how, .qt-wordbox) {
   display: none;
 }
 .qt-dropline {
@@ -94,29 +87,32 @@
   display: none;
 }
 
-/* 把手与删除平时不显形：一列常驻的点和叉是噪声。键盘走到它们时照样出现 */
+/* 把手住在边距里、删除住在行尾：都不占一列，指到这一条才出现 */
 .qt .qt-grip,
 .qt .qt-del {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  height: 24px;
   padding: 0;
   border-radius: var(--ui-radius-md);
   color: var(--ui-text-tertiary);
   opacity: 0;
 }
 .qt .qt-grip {
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--qt-grip-w));
   width: var(--qt-grip-w);
+  height: 24px;
   cursor: grab;
 }
 .qt .qt-del {
-  width: 24px;
-  margin-inline: var(--ui-gap-2) var(--ui-gap-1);
+  width: 20px;
+  height: 20px;
 }
 .qt-row:hover > :is(.qt-grip, .qt-del),
-.qt-row > :is(.qt-grip, .qt-del):focus-visible {
+.qt-group:hover > .qt-del,
+:is(.qt-row, .qt-group) > :is(.qt-grip, .qt-del):focus-visible {
   opacity: 1;
 }
 .qt .qt-del:hover {
@@ -124,15 +120,17 @@
   color: var(--ui-text);
 }
 
+/* 打头的「范围」「且」与行内的「或」：安静的连接词，不占固定宽度 */
+.qt-lead,
 .qt .qt-join {
   flex: none;
-  width: var(--qt-join-w);
-  height: 24px;
-  padding: 0;
+  padding: 0 var(--ui-gap-1);
   border-radius: var(--ui-radius-md);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
-  text-align: center;
+}
+.qt .qt-join {
+  height: 24px;
 }
 .qt button.qt-join:hover {
   background: var(--ui-accent-soft);
@@ -140,28 +138,70 @@
 }
 .qt .qt-join[data-mode='any'] {
   color: var(--ui-accent);
-  font-weight: 600;
+  font-weight: var(--ui-fw-medium);
+}
+/* 「或…」：给这一行加个备选。删除一样，平时不显形，但位置留着，行不会跳 */
+.qt .qt-more {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  opacity: 0;
+}
+:is(.qt-row, .qt-group):is(:hover, :focus-within) > .qt-more {
+  opacity: 1;
+}
+.qt .qt-more:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
-/* 套在里面的一组：一条竖线圈住，不再加一层框 */
+/* 一组写成一句：里面的几条跟着文字排，排满了折行；再套一层才画个浅框分清谁跟谁 */
 .qt-group {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  padding-inline-start: var(--qt-grip-w);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--ui-gap-1);
+  min-height: 30px;
 }
-.qt-group > .qt-join {
-  margin-top: 9px;
+.qt-group > .qt-del {
+  margin-inline-start: auto;
 }
-.qt-children {
-  flex: 1;
+.qt-group .qt-group {
+  padding-inline: var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+}
+.qt-group :is(.qt-say, .qt-words) {
+  flex: 0 1 auto;
+}
+/* 组里的词位平时收着，不然每条都拖着一截空白；点进这一条才展开 */
+.qt-group .qt-words {
   min-width: 0;
-  margin: var(--ui-gap-1) 0;
-  border-inline-start: 2px solid var(--ui-accent-soft);
 }
-.qt-groupwords {
-  display: flex;
-  gap: var(--ui-gap-1);
-  padding-inline-start: calc(var(--qt-grip-w) + var(--qt-join-w));
+.qt-group .qt-row:not(:focus-within) .qt-wordbox[data-more] {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+}
+.qt-group .qt-wordbox {
+  flex: 0 1 auto;
+  width: 7.5rem;
+}
+.qt-group .qt-row > .qt-del {
+  width: 16px;
+  height: 16px;
+}
+/* 次要的词：还是缺省值时收着，点进这一条才摊开；独占一行的条件右边有空位，指到就显 */
+.qt-row:not(:focus-within) .qt-refkind[data-default],
+.qt-group .qt-row:not(:focus-within) .qt-how[data-default] {
+  display: none;
+}
+.qt-row:not(:hover, :focus-within) .qt-how[data-default] {
+  visibility: hidden;
 }
 
 .qt-say {
@@ -320,25 +360,32 @@
   color: var(--ui-text);
 }
 
-.qt-foot {
+/* 搜索在最上面：这块面板是拿来找东西的 */
+.qt .qt-add {
   display: flex;
   align-items: center;
-  min-height: 34px;
-  padding-inline-start: calc(var(--qt-grip-w) + var(--qt-join-w));
-}
-.qt .qt-add {
-  flex: 1;
-  height: 28px;
-  padding: 0 var(--ui-gap-2);
-  border-radius: var(--ui-radius-md);
+  gap: var(--ui-gap-2);
+  width: 100%;
+  height: 32px;
+  padding: 0;
   color: var(--ui-text-tertiary);
   text-align: start;
 }
 .qt .qt-add:hover {
   color: var(--ui-text);
 }
+.qt-add:not(:last-child) {
+  margin-bottom: var(--ui-gap-1);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.qt-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-gap-2);
+}
 .qt .qt-foot .qt-word {
   color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
 }
 
 /* 要按「应用」的那一档才有的收尾行 */
@@ -470,23 +517,10 @@
   width: 100%;
   max-width: none;
 }
-.popover.arrange button.arrange-act {
-  justify-content: center;
-  width: 28px;
-  padding: 0;
-}
 .arrange-empty {
   margin: 0;
   padding: var(--ui-gap-3) var(--ui-gap-4);
   color: var(--ui-text-tertiary);
-}
-.arrange-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  margin-top: var(--ui-gap-2);
-  padding-top: var(--ui-gap-2);
-  border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
 
 /* ---------------------------------------------------------------- 换视图：四格 */

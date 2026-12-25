@@ -374,6 +374,7 @@ export const EN3 = {
   'cmd.view.set-calendar': 'Set calendar time axis',
   'cmd.view.set-width': 'Set column width',
   'cmd.view.set-group': 'Set grouping',
+  'cmd.view.pick': 'Select multiple',
   'cmd.view.set-tabs-direction': 'Switch tabs direction',
   'cmd.view.set-mindmap-direction': 'Switch mindmap layout direction',
   'cmd.view.set-cards-preset': 'Switch card presentation',
