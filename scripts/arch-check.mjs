@@ -2896,6 +2896,7 @@ function commandDecls() {
     'electron/external/covers.ts',
     'electron/external/roots.ts',
     'electron/kernel-registry.ts',
+    'electron/sql-runner.ts',
     'electron/library/windows.ts',
     'electron/main.ts',
     'electron/preload.ts',
@@ -3358,6 +3359,48 @@ function commandDecls() {
 /** 注释换成等长空白：命中的行号还要对得上 */
 const blankComments = (s) =>
   s.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/^\s*\/\/.*$/gm, (c) => c.replace(/[^\n]/g, ' '))
+
+/* [67] 用户写的 SQL 只有一条路：只读、要授权、在能整个杀掉的进程里跑 */
+{
+  const RUN = 'src/kernel/library/sql-run.ts'
+  const WORKER = 'electron/sql-worker.ts'
+  const hits = []
+  let importers = 0
+  for (const f of [...srcFiles, ...electronFiles]) {
+    const r = rel(f)
+    if (r === RUN) continue
+    for (const imp of importsOf(tsFile(f).sf)) {
+      if (!/library\/sql-run\.ts$/.test(imp.spec)) continue
+      importers++
+      if (r !== WORKER) hits.push(`${r}:${imp.line} 引了 sql-run：它同步执行，死循环会冻住这个进程`)
+    }
+  }
+  const { sf } = tsFile(join(ROOT, RUN))
+  let opens = 0
+  let authorized = 0
+  const visit = (node) => {
+    if (ts.isNewExpression(node) && node.expression.getText(sf) === 'DatabaseSync') {
+      opens++
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+      if (!/\breadOnly:\s*true\b/.test(node.arguments?.[1]?.getText(sf) ?? '')) hits.push(`${RUN}:${line} 打开库没写 readOnly: true`)
+    }
+    if (ts.isCallExpression(node) && /\.setAuthorizer$/.test(node.expression.getText(sf))) authorized++
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  if (authorized === 0) hits.push(`${RUN} 没有 setAuthorizer：用户能读到底表`)
+  const idle = opens === 0 || importers === 0
+  add({
+    id: 67,
+    title: '用户写的 SQL 只有一条路：只读打开、过授权、只在 `electron/sql-worker.ts` 那个能杀掉的进程里跑',
+    method: 'TypeScript AST：扫 src+electron 谁 import `library/sql-run.ts`（只许 sql-worker）；sql-run 里每个 `new DatabaseSync` 的选项含 `readOnly: true`，且调用过 `setAuthorizer`',
+    scope: `src/**＋electron/**（${srcFiles.length + electronFiles.length} 个文件，${importers} 处引用，${opens} 处打开）`,
+    whitelist: '无（单测直接调用不在扫描范围）',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到执行器或它的引用者：文件改名了，本条在空转'] : hits,
+    note: '漏了都不报错：放错进程平时一切正常，只有写出死循环那天窗口冻死或存不了盘。反证：windows.ts 引 runUserSql ⇒ 报该行；删 readOnly 或 setAuthorizer ⇒ 各报一条；还原即绿。绕过手法由 tests/sql-run.test.ts 钉',
+  })
+}
 
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {

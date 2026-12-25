@@ -323,7 +323,7 @@ export interface LibraryBridge {
    * 三个具名查询：`doc(roots)` 回子树＋祖先链，`blocks(ids)` 回一批块自己的行
    * （**不带子树**——引用目标/标签/定义按 id 装一块），`catalog()` 回槽的全局身份摘要。
    * 主进程只执行 `core/storage/library-reads.ts` 的 SQL，不认块语义；
-   * 参数只有 id 列表，没有任意 SQL 过桥的口子。
+   * 参数只有 id 列表；用户写的 SQL 另走 `sql`，到不了写库的宿主。
    */
   doc?(roots: readonly string[]): Promise<unknown>
   /** 一窗 Doc（DFS 前缀）＋下一页游标：巨大 Doc 的分段装载 */
@@ -331,6 +331,8 @@ export interface LibraryBridge {
   blocks?(ids: readonly string[]): Promise<unknown>
   /** 查询候选 id（计划由 core 编译，主进程只执行 SQL） */
   candidates?(plan: unknown): Promise<unknown>
+  /** 用户写的 SQL：不走上面的具名读面，由只读进程执行，只看得到公开的那几张表 */
+  sql?(sql: string, self: string | null, today: string): Promise<unknown>
   /** 候选装载：块＋全部祖先链（可选一层子级） */
   tree?(ids: readonly string[], withChildren: boolean): Promise<unknown>
   catalog?(): Promise<unknown>

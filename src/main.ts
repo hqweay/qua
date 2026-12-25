@@ -116,6 +116,7 @@ import { setupRetrieval } from './app/wiring/retrieval.ts'
 import { setupViewMenus } from './app/wiring/view-menus.ts'
 import { setupCrumbMenu } from './app/wiring/crumb-menu.ts'
 import { createEditorEvents } from './app/wiring/editor-events.ts'
+import { createSqlPort } from './app/wiring/sql-blocks.ts'
 import { setupClipboard } from './app/wiring/clipboard.ts'
 import { setupConflicts } from './app/wiring/conflicts.ts'
 import { setupAxis } from './app/wiring/axis.ts'
@@ -6272,7 +6273,16 @@ function playMedia(id: string, at?: number): boolean {
   return openPlayer(id, at)
 }
 
+const sqlPort = createSqlPort({
+  // 局域网打开的是别的机器上的库：壳的 `sql` 只认本机库文件，用它会查错库还看不出来
+  bridge: lanConfig ? null : LIBRARY_BRIDGE,
+  store: blocks,
+  flush: () => flushSave(),
+  open: (blockId) => void registry.invoke('core.block/focus-block', { blockId }, 'editor'),
+})
+
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
+  sqlPort,
   mediaCover: (blockId, url) => media.coverOf(blockId, url),
   mediaCanPlay: () => media.canPlay(),
   getRegistry: () => registry,
@@ -6379,7 +6389,7 @@ function exportSurfaceDeps(
     ...(pres?.bodyFolded !== undefined ? { bodyFolded: pres.bodyFolded } : {}),
     ...(pres?.filter !== undefined ? { rowFilter: pres.filter } : {}),
     codeBody: (b, into) => {
-      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false })
+      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false, sql: sqlPort })
       return () => body.dispose()
     },
     viewBody: (b, into) => {
@@ -8989,6 +8999,7 @@ const {
     wireViewEditor(editor, change, via, inlineViewBodies, owner),
   // 面级身体的编辑器无关挂载（卡片读态与岛共用实例；语言菜单按面绑 via）
   rowBodyMounts,
+  sqlPort,
   // 读态卡的块下属性行：与编辑器同一份渲染器（密度/「怎么排」/白名单一份）
   propsLine: viewPropsLine,
   getWs: () => ws,

@@ -21,7 +21,7 @@
  *    —— 编辑器、popover、测试各自把「怎么找块」递进来，解析逻辑只有一份。
  */
 import { t, type MsgId } from '../infra/msg.ts'
-import { canonicalLang } from '../infra/code-lang.ts'
+import { codeFaceOf, type CodeFace } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, isJournalDate, journalDate, journalDateLabel } from '../identity/journal.ts'
@@ -342,6 +342,12 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2, format = IN
   return own === '' && isMathBlock(b) ? mathBodyOf(b).trim() : own
 }
 
+/** 读态画的不是源码的那几种语言：没起标题时叫它是什么，不拿首行源码当名字 */
+function projectedCodeName(b: Block): string | null {
+  const names: Record<CodeFace, string | null> = { text: null, mermaid: t('ui.code.diagram.name'), sql: t('ui.sql.name') }
+  return names[codeFaceOf(prop<string>(b, LANG_PROP))]
+}
+
 /** 代码块的脸：文档里的首个非空行（作者写下的稳定把手）。空 ⇒ `''` */
 function firstCodeLine(b: Block): string {
   for (const line of codeTextOf(b).split(/\r?\n/)) {
@@ -481,7 +487,8 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   if (field === null) return null
   if (bodyHidden) {
     if (field === 'title') {
-      if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
+      const kind = projectedCodeName(b)
+      if (kind !== null) return kind
       const line = firstCodeLine(b)
       return line !== '' ? line : t('ui.code.untitled')
     }
@@ -528,7 +535,8 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2, format = INLI
   // 不是「无标题」——面包屑、引用 chip 读同一份答案（类型表由同一个查找器给）。
   if (isQuoteContainer(b)) return calloutLabel(prop<string>(b, CALLOUT_PROP), calloutTypesOf(find))
   if (blockTypeOf(b) === CODE_TYPE) {
-    if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
+    const kind = projectedCodeName(b)
+    if (kind !== null) return kind
     const line = firstCodeLine(b)
     return line !== '' ? line : t('ui.code.untitled')
   }

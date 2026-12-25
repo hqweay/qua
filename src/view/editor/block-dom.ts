@@ -75,6 +75,7 @@ import {
   type VisibleRow,
   docModeOf,
 } from '../../core/index.ts'
+import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { masksOf } from '../../core/cards/masks.ts'
 import { COLOR_SLOT_CSS, MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
@@ -228,6 +229,13 @@ export const CODE_BODY_MAX_H = 560
  * 挂载后由实测覆盖。宁可高估留白，也别低估让滚动条系统性偏短。
  */
 export const DIAGRAM_BODY_H = 240
+/** SQL 查询块的离屏估高：读态画的是结果不是源码，行数由库决定；挂载后由实测覆盖 */
+export const SQL_BODY_H = 240
+const CODE_FACE_H: Record<CodeFace, (b: Block) => number> = {
+  text: (b) => Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H),
+  mermaid: () => DIAGRAM_BODY_H,
+  sql: () => SQL_BODY_H,
+}
 
 /**
  * 行下身体**内联在本行**的那三种：自动化块的三段式定义体／定义块与标签的属性投影／
@@ -370,12 +378,7 @@ export function visibleRowHeight(
    * 占位也必须算上它，否则每个代码身体都少估 4px，长文档的滚动条系统性偏短。
    */
   const mathExtra = mathBody ? MATH_BODY_H + VIEW_BODY_INSET : 0
-  const codeExtra = codeBody
-    ? (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
-        ? DIAGRAM_BODY_H
-        : Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H)) +
-      VIEW_BODY_INSET
-    : 0
+  const codeExtra = codeBody ? CODE_FACE_H[codeFaceOf(prop<string>(b, LANG_PROP))](b) + VIEW_BODY_INSET : 0
   return (
     LINE_H +
     extra +

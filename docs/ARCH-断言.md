@@ -644,6 +644,14 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：自动化条件、中心大纲筛选不写这三条命令，仍按「应用」：半套自动化条件会真的跑起来。
 - **反证两向**（已跑）：删掉 `openViewSlice` 的 `live: true` ⇒ 报该处；还原即绿。
 
+### `[67]` 用户写的 SQL 只有一条路
+
+- **查**：`kernel/library/sql-run.ts` 只许被 `electron/sql-worker.ts` 引用；它打开库必须带 `readOnly: true`，并且调用过 `setAuthorizer`。
+- **为什么**：执行是同步的，一条死循环会占住整个线程。放进主进程会冻住所有窗口，放进写库的宿主会让用户存不了盘；只读与授权漏掉任何一样，用户贴来的 SQL 就能改库或读到设置。三样漏了平时都看不出来。
+- **白名单**：无。单测直接调用执行器，不在扫描范围。
+- **反证**（已跑）：`electron/library/windows.ts` 引 `runUserSql` ⇒ 报该行；删 `readOnly` 或 `setAuthorizer` ⇒ 各报一条；还原即绿。
+- **配套**：同名 CTE、不点名列的计数这类绕法静态看不出来，由 `tests/sql-run.test.ts` 逐条钉住。
+
 ---
 
 ## 7. 维护姿势

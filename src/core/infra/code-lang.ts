@@ -8,6 +8,7 @@
  * 这里不 import CodeMirror —— 编辑器实现可以换，数据口径不能跟着换。
  */
 import { t } from './msg.ts'
+import { SQL_BLOCK_LANG } from '../query/sql.ts'
 
 /**
  * 官方语言包（`@codemirror/lang-*`）的**家族名**：一个包服务多门语言
@@ -99,6 +100,8 @@ const LANG_TABLE = [
   // 图表语言放末尾（不动既有菜单的相对次序）；它的读态不是高亮文本而是渲染结果，
   // 投影的选择在 view 层按语言挑——这张表只声明「存在这门语言」
   { id: 'mermaid', label: 'Mermaid', aliases: ['mermaidjs'] },
+  // 查自己的库：与上面的 `sql`（贴进来的代码片段，只高亮）是两件事，名字不能共用
+  { id: SQL_BLOCK_LANG, label: t('ui.sql.name'), native: 'sql' },
 ] as const satisfies readonly LangRow[]
 
 export type CodeLang = (typeof LANG_TABLE)[number]['id']
@@ -133,6 +136,19 @@ const LABEL_OF: Readonly<Record<string, string>> = (() => {
 export function canonicalLang(raw?: string): CodeLang {
   const key = (raw ?? '').trim().toLowerCase()
   return key === '' ? 'plain' : ALIAS[key] ?? 'plain'
+}
+
+/**
+ * 读态画成什么：源码原文、图、还是查询结果。
+ *
+ * 每一处「按语言分脸」（投影、估高、没标题时叫什么、静态行图标）都用
+ * `Record<CodeFace, …>` 接：加一张脸漏改任何一处就编译不过。
+ */
+export type CodeFace = 'text' | 'mermaid' | 'sql'
+
+export function codeFaceOf(lang?: string): CodeFace {
+  const id = canonicalLang(lang)
+  return id === 'mermaid' ? 'mermaid' : id === SQL_BLOCK_LANG ? 'sql' : 'text'
 }
 
 /**

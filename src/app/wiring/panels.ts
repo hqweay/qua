@@ -107,6 +107,7 @@ import type { Tx } from '../../core/kb/types.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import { codeWrapsOf } from '../../core/storage/prefs.ts'
+import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
@@ -150,6 +151,7 @@ export type PanelsDeps = {
   folds?: FoldSyncPort
   /** 设备状态（派生栏的看法住这里；**不是**库内容） */
   prefs: () => Prefs
+  sqlPort: SqlPort
   /** 设备状态变了要落盘（`qua.device`，与库那条队列分开） */
   scheduleDeviceSave: () => void
   app: App
@@ -2339,6 +2341,7 @@ export function setupPanels(deps: PanelsDeps) {
       },
       codeLangMenu: deps.rowBodyMounts.codeLangMenu('query'),
       codeWraps: (blockId) => codeWrapsOf(deps.prefs(), blockId),
+      sql: deps.sqlPort,
       refClick: (hit, el, mods) => deps.refClick(hit, mods, el),
       ...(deps.atomClick ? { onAtomClick: (atom, el, mods) => deps.atomClick!(atom, el, mods) } : {}),
       openBlock: (id, place) => deps.openBlock(id, place),

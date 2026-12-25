@@ -1326,7 +1326,7 @@
   align-items: center;
   color: var(--callout-c);
   font-size: var(--ui-fs-md);
-  font-weight: var(--ui-fw-medium);
+  font-weight: var(--ui-fw-normal);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -7258,6 +7258,72 @@ button.blk-auto-chip {
   font-size: var(--ui-fs-sm);
   color: var(--ui-warn);
   cursor: pointer;
+}
+/*
+ * **SQL 查询块的读态**：一张在盒内滚的结果表，表头与底下的计数一直看得见。
+ */
+.blk-sql-read {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--ui-diagram-max-h) - 2 * var(--ui-sep));
+  background: var(--ui-surface);
+  font-size: var(--ui-fs-sm);
+  cursor: default;
+  outline: none;
+}
+.blk-sql-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.blk-sql-body table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.blk-sql-body th,
+.blk-sql-body td {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  overflow-wrap: break-word;
+}
+.blk-sql-body th {
+  position: sticky;
+  top: 0;
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+  font-weight: var(--ui-fw-medium);
+  white-space: nowrap;
+}
+.blk-sql-body [data-num='1'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.blk-sql-body tr[data-open] {
+  cursor: pointer;
+}
+.blk-sql-body tr[data-open]:hover {
+  background: var(--ui-bg-hover);
+}
+.blk-sql-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-3);
+  color: var(--ui-text-tertiary);
+}
+.blk-sql-read[data-state='error'] .blk-sql-note {
+  color: var(--ui-warn);
+}
+/* 源是空的：与别的代码块同一句「点击编辑」 */
+.blk-sql-read[data-empty='1'] {
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  cursor: pointer;
+}
+.blk-sql-read[data-empty='1']::before {
+  content: attr(data-ph);
+  color: var(--ui-text-tertiary);
 }
 /*
  * **图表的主题映射**：渲染器的颜色/字体全走自己的变量，这里把它们钉到 Qua 的
