@@ -72,6 +72,16 @@ body[data-dock-right='closed'] #dock-rail-right .dock-tab[data-active='1'] {
 body[data-dock-rail='1']:not([data-platform='darwin']) {
   --topbar-left-pad: var(--ui-gap-3);
 }
+/* 右上没有原生窗控占着的列（mac／浏览器），右槽开关也落进右窄条那一列的正中；
+   非 mac 的右上窗控压着窄条顶，开关仍留在窗控左侧 */
+body[data-dock-rail='1'][data-platform='darwin'],
+body[data-dock-rail='1']:not([data-platform]) {
+  --topbar-right-pad: 0px;
+}
+body[data-dock-rail='1'][data-platform='darwin'] .topbar-main,
+body[data-dock-rail='1']:not([data-platform]) .topbar-main {
+  padding-inline-end: var(--ui-gap-3);
+}
 
 /* ---------------------------------------------------------- 整面页签
    一页只放一样东西：卡片外框与排布整个撤掉，内容自己滚。 */

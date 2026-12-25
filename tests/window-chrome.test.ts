@@ -402,3 +402,22 @@ test('preload 用 webFrame zoom 写入补偿变量并在 resize（缩放触发�
   assert.match(preload, /setProperty\('--qua-page-zoom-inv',\s*zoom\.inverse\)/, '应写入 --qua-page-zoom-inv')
   assert.match(preload, /addEventListener\('resize',\s*syncPageZoom\)/, '缩放触发 resize 时应刷新补偿变量')
 })
+
+test('侧边窄条出现时，mac／浏览器的右槽开关落进右窄条一列正中；右上窗控占位的平台不套用', () => {
+  const rail = read('../src/styles/dock-rail.css')
+  const tokens = read('../src/styles/tokens.css')
+  const valueOf = (name: string) => tokens.match(new RegExp(`${name}:\\s*(\\d+)px`))?.[1]
+  assert.equal(valueOf('--ui-dock-rail-w'), '44', '窄条一列宽 44px')
+  assert.equal(valueOf('--ui-topbar-btn'), '32', '开关命中区宽 32px')
+  assert.equal(valueOf('--ui-gap-3'), '6', '两侧各 6px 才居中（(44 - 32) / 2）')
+  assert.match(
+    rail,
+    /body\[data-dock-rail='1'\]\[data-platform='darwin'\],\s*body\[data-dock-rail='1'\]:not\(\[data-platform\]\)\s*\{\s*--topbar-right-pad:\s*0px;\s*\}/,
+    '右格不让原生安全区，右区工具才贴得到窗口右边',
+  )
+  assert.match(
+    rail,
+    /body\[data-dock-rail='1'\]\[data-platform='darwin'\]\s+\.topbar-main,\s*body\[data-dock-rail='1'\]:not\(\[data-platform\]\)\s+\.topbar-main\s*\{\s*padding-inline-end:\s*var\(--ui-gap-3\);\s*\}/,
+    '右端留 6px：开关中心与窄条中心同轴，前面的入口收在窄条左缘',
+  )
+})
