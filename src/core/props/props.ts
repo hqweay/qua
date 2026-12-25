@@ -1522,7 +1522,7 @@ export function refDisplayFollowsRef(
   return refDisplayFollowOverride(ref) ?? refsInheritDisplay(target)
 }
 
-/** 父块声明给直接子块显示的属性（去重保序；悬空 id 原样保留，行构造时按「无定义」兜底） */
+/** 父块声明给直接子块显示的属性（去重保序；悬空 id 原样保留，行构造时跳过——恢复定义后接回） */
 export function childDisplayProps(parent: Block | null | undefined): string[] {
   const raw = parent ? prop<unknown>(parent, CHILD_PROPS_PROP) : undefined
   if (!Array.isArray(raw)) return []

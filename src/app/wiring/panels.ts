@@ -976,6 +976,15 @@ export function setupPanels(deps: PanelsDeps) {
       createDeclaredDef: (b, label, kind, mode, format, ownerTagId) =>
         createDef(b, label, kind, 'declared', mode, format, ownerTagId),
       declaredFields: (b) => [...kb.declaredFieldsOf(b.id)],
+      danglingDeclaredFields: (b) => {
+        const live = new Set(kb.declaredFieldsOf(b.id).map((d) => d.id))
+        return declaredFieldIds(b)
+          .filter((id) => !live.has(id))
+          .map((id) => {
+            const def = kb.getIncludingDeleted(id)
+            return def ? { id, def } : { id }
+          })
+      },
       undeclareField: (b, propId) => void deps.getRegistry().invoke('core.props/undeclare', { blockId: b.id, propId }, 'ui'),
       moveDeclaredProp: (b, propId, beforeId) =>
         void deps

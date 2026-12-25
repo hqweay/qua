@@ -3490,6 +3490,9 @@
 .props-def-row[data-field-hidden='1'] .props-tag-name {
   color: var(--ui-text-tertiary);
 }
+.props-def-row--dangling .props-tag-name {
+  color: var(--ui-text-tertiary);
+}
 .props-def-row:hover {
   background: var(--ui-bg-hover);
 }

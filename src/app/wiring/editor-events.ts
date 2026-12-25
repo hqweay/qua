@@ -520,6 +520,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
             // 投影宿主没有「这一块自己的值」段，草稿行互斥不存在 ⇒ 一具身体一份开合状态
             draft: new PropsDraftState(),
             declaredFields: caps.declaredFields,
+            danglingDeclaredFields: caps.danglingDeclaredFields,
+            shortId: caps.shortId,
             undeclareField: caps.undeclareField,
             moveDeclaredProp: caps.moveDeclaredProp,
             setDeclaredPropHidden: caps.setDeclaredPropHidden,

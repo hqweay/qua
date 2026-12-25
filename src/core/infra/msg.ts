@@ -487,6 +487,9 @@ export const MSG = {
   'ui.props.pageFieldsTitle': '字段声明',
   'ui.props.pageFieldsEmpty': '还没有声明字段',
   'ui.props.undeclare': '移除这条声明（已有的值保留）',
+  'ui.props.declaredDanglingTitle': '已删除的属性（{count}）',
+  'ui.props.declaredDanglingHint': '这些声明指向的属性定义已被删除或不存在；移除声明后，成员块不再挂着这一栏（已有的值保留）',
+  'ui.props.declaredDanglingName': '{label}（已删除）',
   /* 两个添加入口：一个写这一块自己的值，一个写标签属性/字段声明 */
   'ui.props.addTagPropTitle': '添加一条标签属性（使用这个标签的块都会有它）',
   'ui.props.addTagProp': '＋ 添加标签属性',
