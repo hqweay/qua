@@ -206,7 +206,8 @@ input {
     minmax(var(--dock-center-min), 1fr)
     minmax(var(--dock-right-fit-min), var(--dock-right-fit-w));
   height: 100vh;
-  overflow: hidden;
+  /* `clip` 不是 `hidden`：hidden 仍可被滚动，侧槽滑进来时里面的输入框一抢焦点，整个窗口就被横着推走一截 */
+  overflow: clip;
   background: var(--ui-surface);
 }
 /* 槽纸铺满整条轨道：内缩在槽自己的内容里（slots.css），这里不再给槽加边。 */

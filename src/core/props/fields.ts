@@ -45,8 +45,9 @@ import {
 } from '../model/model.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
+import { IDENTITY_ROLES, roleOf, type IdentityRole } from '../identity/faces.ts'
 import { journalDate } from '../identity/journal.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE, TYPE_DECLS } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, MATH_TYPE, QUOTE_TYPE, TYPE_DECLS } from '../model/types.ts'
 import { DEFAULT_CALLOUT, calloutGroupChoices, calloutTypesOf, type BlockLookup } from '../infra/callout.ts'
 import { codeLangChoices, normalizeStoredLang } from '../infra/code-lang.ts'
 import { t, type MsgId } from '../infra/msg.ts'
@@ -188,10 +189,33 @@ const TYPE_VALUE_TEXT: Record<string, MsgId> = {
   [QUOTE_TYPE]: 'ui.query.type.quote',
   [CODE_TYPE]: 'ui.query.type.code',
   [ASSET_TYPE]: 'ui.query.type.asset',
+  [MATH_TYPE]: 'ui.query.type.math',
+}
+
+const IDENTITY_TEXT: Record<IdentityRole, MsgId> = {
+  journal: 'ui.query.role.journal',
+  page: 'ui.query.role.page',
+  tag: 'ui.query.role.tag',
+  doc: 'ui.query.role.doc',
+  query: 'ui.query.role.query',
+  def: 'ui.query.role.schema',
+}
+
+export const isIdentityRole = (id: unknown): id is IdentityRole => (IDENTITY_ROLES as readonly unknown[]).includes(id)
+
+/**
+ * 这一块**是什么**：标签、页、日记、文档各是一种东西，不是「正文块」。
+ *
+ * 身份不落在 `_type` 上，只看存的类型会把它们全数进正文块。查询、分组、筛选候选都读这一份；
+ * 已经有自己形状的块（代码、图片…）仍按形状说。
+ */
+export function kindOf(block: Block): string {
+  const type = blockTypeOf(block)
+  return type === DEFAULT_BLOCK_TYPE ? (roleOf(block) ?? type) : type
 }
 
 export function typeValueLabel(id: string): string {
-  const key = TYPE_VALUE_TEXT[id]
+  const key = isIdentityRole(id) ? IDENTITY_TEXT[id] : TYPE_VALUE_TEXT[id]
   return key ? t(key) : id
 }
 
@@ -235,6 +259,7 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     /**
      * `_type` 是**必答槽**：缺键＝默认类型（`blockTypeOf` 的读法）。
      * ⇒ `eq` 默认类型能命中没写过类型的块；`exists` 恒真（下拉不给这个死项）。
+     * 读的是 `kindOf`：标签、页、日记、文档各算一种，不算正文块。
      *
      * `open:true`：未知 id 是别的版本/插件写进来的**合法数据**，值控件照原文显示，
      * 不标「已删除」——与读侧降级（画法按默认类型）是两件事。
@@ -248,8 +273,8 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     open: true,
     queryable: true,
     exposed: true,
-    choices: () => Object.keys(TYPE_DECLS).map((id) => ({ id, label: typeValueLabel(id) })),
-    read: (block) => ({ declared: true, value: blockTypeOf(block) }),
+    choices: () => [...IDENTITY_ROLES, ...Object.keys(TYPE_DECLS)].map((id) => ({ id, label: typeValueLabel(id) })),
+    read: (block) => ({ declared: true, value: kindOf(block) }),
   },
   {
     /**

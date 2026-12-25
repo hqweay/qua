@@ -90,7 +90,7 @@ export class RowWindow<T> {
   protected disposed = false
   private readonly listeners = new Set<() => void>()
 
-  readonly stream: PagedRowStream<T>
+  stream: PagedRowStream<T>
   readonly pageSize: number
   protected readonly keyOf: (row: T) => string
 
@@ -143,10 +143,25 @@ export class RowWindow<T> {
   async refresh(anchorKey?: string | null): Promise<RowWindowSnapshot<T>> {
     if (this.disposed) return this.snapshot()
     if (this.loadedOnce && anchorKey && this.byKey.has(anchorKey)) {
-      await this.fetchAround(anchorKey)
+      await this.refill((_n, seen) => seen.has(anchorKey), true)
       return this.snapshot()
     }
     await this.resetAndFetch()
+    return this.snapshot()
+  }
+
+  /**
+   * 换排序、换条件：换掉数据来源，窗口与屏上的旧行都留着，等新的一批装到同样多再一次换过去。
+   * 丢掉窗口从第一页重来的话，列表会先塌到一页高、再一页页长回来。
+   */
+  async swap(stream: PagedRowStream<T>): Promise<RowWindowSnapshot<T>> {
+    const old = this.stream
+    this.stream = stream
+    old.dispose()
+    if (this.disposed) return this.snapshot()
+    const want = this.rows.length
+    if (this.loadedOnce && want > 0) await this.refill((n) => n >= want, false)
+    else await this.resetAndFetch()
     return this.snapshot()
   }
 
@@ -178,7 +193,8 @@ export class RowWindow<T> {
     await this.fetchPage(null, false)
   }
 
-  protected async fetchAround(anchorKey: string): Promise<void> {
+  /** 从头装到 `enough` 为止，装好之前旧行不动；`tail` ＝ 够了之后再续一页 */
+  protected async refill(enough: (count: number, seen: ReadonlySet<string>) => boolean, tail: boolean): Promise<void> {
     const gen = ++this.generation
     this.loading = true
     this.failed = false
@@ -198,24 +214,24 @@ export class RowWindow<T> {
           if (seen.has(key)) continue
           seen.add(key)
           collected.push(row)
-          if (key === anchorKey) found = true
         }
+        found = enough(collected.length, seen)
         next = page.next
         revision = page.revision
         if (found || next === null) break
         after = next
       }
-      if (found && next !== null) {
-        const tail = await this.stream.page(next, this.pageSize)
+      if (tail && found && next !== null) {
+        const more = await this.stream.page(next, this.pageSize)
         if (this.disposed || gen !== this.generation) return
-        for (const row of tail.rows) {
+        for (const row of more.rows) {
           const key = this.keyOf(row)
           if (seen.has(key)) continue
           seen.add(key)
           collected.push(row)
         }
-        next = tail.next
-        revision = tail.revision
+        next = more.next
+        revision = more.revision
       }
       this.rows = collected
       this.byKey = seen
@@ -279,7 +295,7 @@ export class RowWindow<T> {
  * 派生栏窗口：行是 `ViewRecord`，另带精确/待定总数与按需子级装载。
  */
 export class DerivedRowWindow extends RowWindow<ViewRecord> {
-  declare readonly stream: DerivedRowStream
+  declare stream: DerivedRowStream
   private countState: RowCountState = { kind: 'pending' }
   private countInFlight: Promise<RowCountState> | null = null
 
@@ -338,10 +354,10 @@ export class DerivedRowWindow extends RowWindow<ViewRecord> {
     await super.resetAndFetch()
   }
 
-  protected override async fetchAround(anchorKey: string): Promise<void> {
+  protected override async refill(enough: (count: number, seen: ReadonlySet<string>) => boolean, tail: boolean): Promise<void> {
     this.countState = { kind: 'pending' }
     this.countInFlight = null
-    await super.fetchAround(anchorKey)
+    await super.refill(enough, tail)
   }
 
   protected override async afterPage(page: RowPage<ViewRecord>): Promise<void> {

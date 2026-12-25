@@ -418,6 +418,11 @@
     animation: none;
   }
 }
+/* 抖的那一格自成图层，排在它后面画的文字会全部丢掉彩色平滑、一起变灰（Windows）：
+   把这一行挪到最后画，后面就没有文字可连累 */
+.blk[data-pulse='1'] {
+  z-index: var(--ui-z-sticky-head);
+}
 @keyframes blk-pulse {
   0%,
   100% {
@@ -1321,6 +1326,13 @@
 .blk[data-quote-line] {
   /* 类型记录没给颜色（中性）或这一格没人写时的缺省强调色 */
   --callout-c: var(--ui-text-secondary);
+}
+/* 引述是好几行拼成的一组，行盒又从最左的留白起：主题给「引述块」画整行卡片，只框得住抬头那一行，
+   还压过层级线。整行的底一律归行底板（`::after`），主题改引述用 `--callout-c` */
+.blk[data-quote] {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: none !important;
 }
 /* 这一列 = 容器深度的正文左缘（gutter + depth*indent），与徽章的竖线同一 x */
 .blk[data-quote]::before {
@@ -3816,8 +3828,7 @@
 .title-editor .tx[data-ph]::before {
   font-weight: 400;
 }
-.queryview-count,
-.mount-derived-count {
+.queryview-count {
   color: var(--ui-text-tertiary);
 }
 /* 「结果可能已过期」（待定-日记流 #1）：只是提示，不拦编辑、不改变排版 */
@@ -4873,13 +4884,6 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-}
-.mount-derived-count {
-  margin-inline-start: var(--ui-gap-2);
-  font-size: var(--ui-fs-xs);
-  font-weight: var(--ui-fw-normal);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-tertiary);
 }
 .mount-derived-kinds {
   display: flex;

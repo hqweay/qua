@@ -34,7 +34,8 @@ import {
 import { shiftISO } from '../identity/journal.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { type Block } from '../model/model.ts'
-import { ENGINE_CREATED, ENGINE_MODIFIED, systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
+import type { IdentityRole } from '../identity/faces.ts'
+import { ENGINE_CREATED, ENGINE_MODIFIED, isIdentityRole, systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
 import type { CandidatePlan } from './library-reads.ts'
 
 const NONE: CandidatePlan = { k: 'none' }
@@ -58,6 +59,16 @@ const ROLE_PLANS: Record<RoleKind, () => CandidatePlan> = {
   schema: () => ({ k: 'kind' }),
   query: () => ({ k: 'query' }),
   automation: () => ({ k: 'prop', name: '_automation' }),
+}
+
+/** 块类型里的那几种身份（标签、页…）从哪找；文档没有自己的清单，只能给全域 */
+const IDENTITY_PLANS: Record<IdentityRole, () => CandidatePlan> = {
+  journal: ROLE_PLANS.journal,
+  page: ROLE_PLANS.page,
+  tag: ROLE_PLANS.tag,
+  query: ROLE_PLANS.query,
+  def: ROLE_PLANS.schema,
+  doc: () => ({ k: 'visible' }),
 }
 
 export interface CandidateBuild {
@@ -172,14 +183,12 @@ const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemF
     if ('exists' in op) return op.exists ? { k: 'visible' } : NONE
     // `empty` 会命中 `_type:''` 这类块（`isEmptyValue('')`），收窄不了
     if ('empty' in op) return { k: 'visible' }
-    if ('eq' in op && typeof op.eq === 'string') {
-      return { k: 'type', type: op.eq, mode: 'eq', ...(op.eq === decl.default ? { includeDefault: true } : {}) }
-    }
-    // `neq` 只有缺省类型能精确收窄：`type IS NULL` 也是「不等于别的类型」的真命中
-    if ('neq' in op && typeof op.neq === 'string' && op.neq === decl.default) {
-      return { k: 'type', type: op.neq, mode: 'neqDefault' }
-    }
-    return { k: 'visible' }
+    if (!('eq' in op) || typeof op.eq !== 'string') return { k: 'visible' }
+    // 身份（标签、页…）不在类型列上，而正文块要扣掉它们：两种都只能给超集。
+    // 并上 `visible` 是为了标明「不精确」——否则「不是正文块」会拿它当减数，把真命中减掉
+    if (isIdentityRole(op.eq)) return { k: 'all', plans: [IDENTITY_PLANS[op.eq](), { k: 'visible' }] }
+    if (op.eq === decl.default) return { k: 'all', plans: [{ k: 'type', type: op.eq, mode: 'eq', includeDefault: true }, { k: 'visible' }] }
+    return { k: 'type', type: op.eq, mode: 'eq' }
   },
   journal: (op) => complementPlan(op) ?? { k: 'journal' },
   kind: (op) => complementPlan(op) ?? { k: 'kind' },

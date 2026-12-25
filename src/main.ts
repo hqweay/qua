@@ -5677,11 +5677,11 @@ let assistantToggleEl: HTMLButtonElement | null = null
  */
 const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   if (axis.slotOpen(side) === open) return
-  const clearedSurface = !open && clearDockSurface(side)
   prefs().dock[side].open = open
   axis.noteSlotChanged(side)
   applyChrome()
-  if (clearedSurface) renderDocks()
+  // 关槽等滑完再撤系统面（clearDockSurface 自己会重画）：滑走的仍是最后看见的那副面孔
+  if (!open) clearDockSurface(side)
   scheduleDeviceSave()
   scheduleBadge()
 }

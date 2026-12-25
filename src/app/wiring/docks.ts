@@ -106,6 +106,7 @@ import { entryView } from './pin-bar-model.ts'
 import { pinnableEntries } from './pin-catalog.ts'
 import type { PluginsController } from './plugins.ts'
 import { whenDocLoaded } from '../doc-load.ts'
+import { whenDockStill } from '../../ui/dock/dock-motion.ts'
 
 export type DocksDeps = {
   /** 助手可用（桌面版有桥）：面板菜单与启动器据此决定是否列「助手」 */
@@ -1345,11 +1346,9 @@ export function setupDocks(deps: DocksDeps) {
     const slot = slotOf('right')
     const already = isAssistantSurface(surfaceOf('right'))
     if (already && deps.slotOpen('right')) return
-    if (!already) {
-      if (!deps.slotOpen('right')) surfaceOpenedSlot.right = true
-      else surfaceOpenedSlot.right = false
-      slot.surface = { kind: 'utility', face: 'assistant' }
-    }
+    if (!already) slot.surface = { kind: 'utility', face: 'assistant' }
+    if (!deps.slotOpen('right')) surfaceOpenedSlot.right = true
+    else surfaceOpenedSlot.right = false
     if (!deps.slotOpen('right')) deps.setDockOpen('right', true)
     renderDocks()
   }
@@ -1357,11 +1356,29 @@ export function setupDocks(deps: DocksDeps) {
   function closeAssistantDock(): void {
     const slot = slotOf('right')
     if (!isAssistantSurface(surfaceOf('right'))) return
-    delete slot.surface
     const reopenWasClosed = surfaceOpenedSlot.right
     surfaceOpenedSlot.right = false
     if (reopenWasClosed) deps.setDockOpen('right', false)
-    renderDocks()
+    else {
+      delete slot.surface
+      renderDocks()
+    }
+  }
+
+  /**
+   * 关槽时系统面跟着槽一起滑出去：等停稳再撤，不然滑走那一刻露出来的是原来的卡片。
+   * 没在动（启动、减动效）就当场撤；滑到一半又被打开了就留着这面不撤。
+   */
+  function clearDockSurfaceAfterSlide(side: 'left' | 'right'): boolean {
+    const entry = slotOf(side).surface
+    if (entry === undefined) return false
+    whenDockStill(() => {
+      if (slotOf(side).surface !== entry || deps.slotOpen(side)) return
+      delete slotOf(side).surface
+      surfaceOpenedSlot[side] = false
+      renderDocks()
+    })
+    return true
   }
 
   function panelItems(): DockPanelItem[] {
@@ -3119,8 +3136,8 @@ export function setupDocks(deps: DocksDeps) {
     openAssistantDock,
     closeAssistantDock,
     assistantDockActive,
-    /** 槽被关掉时一并清掉系统面：不让「看不见的激活面」留到下次开槽；返回是否清掉 */
-    clearDockSurface: (side: 'left' | 'right'): boolean => clearSurface(side),
+    /** 槽被关掉时等滑完再清掉系统面：不让「看不见的激活面」留到下次开槽，也不在滑走前换脸 */
+    clearDockSurface: (side: 'left' | 'right'): boolean => clearDockSurfaceAfterSlide(side),
     /** 目录内容变了：只重画已经摆出来的那几张目录 */
     syncDocTrees: (): void => {
       for (const inst of docTrees.values()) inst.sync()

@@ -66,3 +66,12 @@ test('pending：只交还没量过的行（离屏批量测量按它排活）', (
   c.set('a', 28)
   assert.deepEqual(c.pending(['a', 'b', 'c']), ['b', 'c'])
 })
+
+test('换一批行：两批里都在的留着实测，走掉的作废', () => {
+  const c = new HeightCache()
+  c.set('a', 107)
+  c.set('b', 44)
+  c.retain(new Set(['a', 'c']))
+  assert.equal(c.heightOf('a', () => 30), 107)
+  assert.equal(c.has('b'), false)
+})

@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  boxRoot,
+  groupRuleOf,
   moveTreeNode,
+  pairTreeNode,
+  setGroupRule,
+  splitTreeGroup,
   specOfTree,
   tidyTree,
   treeNodeOfRow,
@@ -184,4 +189,30 @@ test('分组后的上下顺序：按屏幕上从上到下，收起来的组不�
   const g = groups('host')
   assert.deepEqual(groupedOrder(g, records), ['x', 'w', 'y', 'z'])
   assert.deepEqual(groupedOrder(g, records, new Set([g[1]!.key])), ['x', 'w', 'z'])
+})
+
+test('整条是「任意一条」：收成最外层里的一组，再加一条是缩小范围；没改过字节不变', () => {
+  const any: QueryNode = { any: [{ tag: 'a' }, { ref: '$self' }] }
+  const d = treeOfSpec({ where: any })!
+  boxRoot(d)
+  assert.deepEqual(specOfTree(d).where, any)
+  d.root.items.push({ kind: 'leaf', not: false, row: { kind: 'tag', value: 'b' } })
+  assert.deepEqual(specOfTree(d).where, { all: [any, { tag: 'b' }] })
+})
+
+test('给一条配个伴、改这一组怎么算、再拆开', () => {
+  const d = treeOfSpec({ where: { all: [{ tag: 'a' }, { tag: 'b' }] } })!
+  const added = { kind: 'leaf' as const, not: false, row: { kind: 'tag' as const, value: 'c' } }
+  assert.equal(pairTreeNode(d, d.root.items[1]!, added), true)
+  assert.deepEqual(specOfTree(d).where, { all: [{ tag: 'a' }, { any: [{ tag: 'b' }, { tag: 'c' }] }] })
+  const group = d.root.items[1]!
+  assert.equal(group.kind, 'group')
+  if (group.kind !== 'group') return
+  setGroupRule(group, 'none')
+  assert.equal(groupRuleOf(group), 'none')
+  assert.deepEqual(specOfTree(d).where, { all: [{ tag: 'a' }, { not: { any: [{ tag: 'b' }, { tag: 'c' }] } }] })
+  assert.equal(splitTreeGroup(d, group), false, '反着问的组拆了意思就变了')
+  setGroupRule(group, 'any')
+  assert.equal(splitTreeGroup(d, group), true)
+  assert.deepEqual(specOfTree(d).where, { all: [{ tag: 'a' }, { tag: 'b' }, { tag: 'c' }] })
 })

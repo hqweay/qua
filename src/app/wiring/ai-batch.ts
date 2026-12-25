@@ -125,6 +125,8 @@ import type { AssistantUsagePanelDeps } from '../../ui/overlay/assistant-usage-p
 import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
+import { whenDockStill } from '../../ui/dock/dock-motion.ts'
+import { arrive } from '../../ui/motion.ts'
 import type { AssistantAgentViewState } from '../../ui/overlay/assistant-model-picker.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
@@ -1659,8 +1661,11 @@ export function batchEntry(d: Deps): AssistantEntry {
   /** 收起助手系统面：右槽回到卡片面（不关页签），会话与草稿原样保留。 */
   function collapseSide(focus = true): void {
     closeSideChat(false)
-    if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
     d.placement.closeDock()
+    // 槽是滑着关的：先让助手跟着滑走，停稳后再把卡片藏回 body，不然滑出去的是另一副面孔
+    whenDockStill(() => {
+      if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
+    })
     if (focus) {
       if (tabCard && d.placement.tabActive()) tabCard.focusView()
       else d.focus()
@@ -1675,6 +1680,9 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (dockCard && dockCard.rootEl.parentElement === hostEl) return
     if (!dockCard) dockCard = createView()
     dockCard.mountIn(hostEl, 'dock')
+    // 槽本来就开着、只换成助手这一面：补一段淡入；槽自己正滑进来时它已经演了进场，不再叠一段
+    const card = hostEl.querySelector<HTMLElement>(':scope > .ai-batch')
+    if (card && hostEl.closest<HTMLElement>('.dock')?.dataset.moving === undefined) arrive(card, 0)
     publish()
   }
 

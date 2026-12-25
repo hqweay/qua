@@ -4783,6 +4783,8 @@ export class BatchCard {
       this.sessionEnterTimer = null
     }
     delete this.body.dataset.sessionEnter
+    // 整个面板正滑进来，它就是进场：正文再浮一次，两段动画叠在一起
+    if (this.root.closest('[data-moving]')) return
     void this.body.offsetWidth
     this.body.dataset.sessionEnter = kind
     this.sessionEnterTimer = window.setTimeout(() => {

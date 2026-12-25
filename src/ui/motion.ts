@@ -1,3 +1,5 @@
+import { FOLD_CURVE } from '../view/editor/fold-motion.ts'
+
 /**
  * **FLIP 原语**：量旧位 → 同步换 → 量新位 → `transform` 补位移。
  *
@@ -48,6 +50,26 @@ export function armArrivedIn(el: HTMLElement, cls: string): void {
   const onEnd = (e: AnimationEvent): void => finish(e)
   el.addEventListener('animationend', onEnd)
   setTimeout(finish, 400)
+}
+
+const ARRIVE_ID = 'qua-arrive'
+const ARRIVE_SHIFT = 20
+
+/**
+ * **换了一整屏内容**：新的一屏从它来的那一侧滑进来一小截。`from`：1 从右边来（往后、打开新的），
+ * -1 从左边来（往前、后退），0 只淡入。内容与焦点已经当场换好，这里只补画面。
+ *
+ * 起点不是全透明：从 0 淡起，两屏长得像时读作闪了一下。
+ */
+export function arrive(el: HTMLElement, from: -1 | 0 | 1): void {
+  if (typeof el.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  for (const a of el.getAnimations()) if (a.id === ARRIVE_ID) a.cancel()
+  const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-2'))
+  if (!Number.isFinite(duration) || duration <= 0) return
+  el.animate(
+    [{ opacity: 0.35, transform: `translateX(${from * ARRIVE_SHIFT}px)` }, { opacity: 1, transform: 'none' }],
+    { duration, easing: `cubic-bezier(${FOLD_CURVE.join(', ')})`, id: ARRIVE_ID },
+  )
 }
 
 export interface FlipOptions {

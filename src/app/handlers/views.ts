@@ -247,6 +247,7 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     app.showViewOptions(owner)
     return true
   },
+  'core.view/pick': (_a, app) => app.pickResult(),
   'core.view/menu': (a, app) => {
     /**
      * 块菜单里这一条**不带参数**（绑定表是静态的，而菜单要的是「此刻聚焦的那一块」）。

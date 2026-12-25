@@ -4828,17 +4828,17 @@ export class BlockEditor {
           withFoldMotion(this, () => {
             this.paintFold(id)
             this.embeds.disposeRow(id)
-          })
+          }, id)
         } else {
-          withFoldMotion(this, () => this.renderBlock(id))
+          withFoldMotion(this, () => this.renderBlock(id), id)
         }
       } else {
-        withFoldMotion(this, () => this.paintFold(id))
+        withFoldMotion(this, () => this.paintFold(id), id)
       }
       this.emitChange('view')
       return
     }
-    withFoldMotion(this, () => this.renderAll())
+    withFoldMotion(this, () => this.renderAll(), id)
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
@@ -4884,8 +4884,8 @@ export class BlockEditor {
      */
     const kind = bodyKindOf(loc.block)
     if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block))))
-      withFoldMotion(this, () => this.renderBlock(id))
-    else withFoldMotion(this, () => this.paintFold(id))
+      withFoldMotion(this, () => this.renderBlock(id), id)
+    else withFoldMotion(this, () => this.paintFold(id), id)
     this.emitChange('view')
   }
 
@@ -6193,15 +6193,14 @@ export class BlockEditor {
      * 判据用根集合，不用调用方传什么标志：`reloadPage` 与「打开同一页」在根上是同一件事，
      * 而后者本来就该按「重新装载」给上。
      */
+    const before = new Set(this.doc.roots.map((b) => b.id))
     const sameRoots = this.doc.roots.length === doc.roots.length && this.doc.roots.every((b, i) => b.id === doc.roots[i]!.id)
     this.doc = doc
     /**
-     * **换装载单位 ⇒ 实测高整表作废**：同一块 id 在另一份 `Doc` 里可能带着不同的
-     * 头（面包屑／别名／来源说明）与不同的可用宽度，旧高度没有参考价值。
-     * 只在根集合真的变了时清——`reloadPage` 换同一批根（比如刷新一次查询）时
-     * 行还是那几行，清了会让占位白抖一次。
+     * **实测高只留给两批里都在的根**：同一块在另一份 `Doc` 里可能换了层级与可用宽度，
+     * 旧高度没有参考价值；而重排、筛选换的只是次序和去留，留下的行还是那几行。
      */
-    if (!sameRoots) this.render.invalidateHeights()
+    if (!sameRoots) this.render.retainHeights(doc.roots.filter((b) => before.has(b.id)))
     // 换视图 ＝ 换了一份装载单位：上一行那个编辑期在这里结束，不能带到新页上
     this.editBase = null
     this.pinned = new Set()

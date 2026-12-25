@@ -4,6 +4,7 @@
  * 原生拖影是 dragstart 时截的静态位图，补不了聚合动画；这里用页面内 ghost 顶替它，
  * 原生拖影换成透明像素（`hideNativeDragImage`）。ghost 只画模型摘要，不复制行 DOM。
  */
+import { HAND_SPRING } from '../../core/infra/spring.ts'
 import { Follower } from '../follow.ts'
 
 const MAX_CARDS = 3
@@ -51,7 +52,7 @@ export class DragGhost {
   private el: HTMLElement | null = null
   private readonly hand = new Follower((x, y) => {
     if (this.el) this.el.style.transform = `translate3d(${x - GRAB_X}px, ${y - GRAB_Y}px, 0)`
-  })
+  }, HAND_SPRING)
 
   show(model: DragGhostModel, x: number, y: number): void {
     this.remove()

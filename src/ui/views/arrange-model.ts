@@ -69,6 +69,7 @@ export function sortAxisOf(o: {
   keys: readonly SortKey[]
   fields: readonly ArrangeField[]
   write: (next: SortKey[]) => void
+  multi?: () => void
 }): ArrangeAxis {
   const builtIn: ArrangeOption[] = BUILT_IN_SORTS.map((x) => ({ id: x.id, label: x.label() }))
   const known = new Set(builtIn.map((x) => x.id))
@@ -89,6 +90,7 @@ export function sortAxisOf(o: {
     options: [...builtIn, ...props],
     ...(o.keys.length > 1 ? { custom: t('ui.view.sort.custom') } : {}),
     ...(only && only.by !== 'random' ? { dir: only.dir } : {}),
+    ...(o.multi ? { multi: o.multi } : {}),
     pick: (id) => {
       if (id === '') o.write([])
       else if (only?.by === id && id !== 'random') o.write([{ by: id, dir: only.dir === 'desc' ? 'asc' : 'desc' }])

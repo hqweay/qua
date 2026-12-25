@@ -12,6 +12,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SYSTEM_FIELDS, readSystemField, type Block } from '../src/core/index.ts'
+import { TYPE_DECLS } from '../src/core/model/types.ts'
+import { IDENTITY_ROLES } from '../src/core/identity/faces.ts'
+import { typeValueLabel } from '../src/core/props/fields.ts'
 import { SYSTEM_PROP_CHECKS } from '../src/core/props/system-props.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 
@@ -78,4 +81,22 @@ test('声明覆盖了求值白名单与下拉的全部系统槽（两张投影�
   const exposed = SYSTEM_FIELDS.filter((d) => d.exposed === true).map((d) => d.id)
   assert.ok(queryable.length >= exposed.length)
   assert.deepEqual(exposed, ['_date', '_aliases', '_type', '_callout', '_lang', '_docMode'], '下拉顺序＝声明顺序（固定殿后）')
+})
+
+test('标签、页、日期、文档各是一种类型，不算正文块；有自己形状的块仍按形状说', () => {
+  const kind = (props?: Record<string, unknown>): unknown => readSystemField(b('x', props), '_type', { liveTags: EMPTY_TAGS }).value
+  assert.equal(kind(), 'outline')
+  assert.equal(kind({ _lists: ['tag'] }), 'tag')
+  assert.equal(kind({ _lists: ['page'] }), 'page')
+  assert.equal(kind({ _date: '2026-12-25' }), 'journal')
+  assert.equal(kind({ _lists: ['doc'] }), 'doc')
+  assert.equal(kind({ _type: 'core/code', _lists: ['page'] }), 'core/code')
+})
+
+test('身份与块类型共用一个值域：id 不撞，每个都有人话', () => {
+  for (const id of Object.keys(TYPE_DECLS)) assert.notEqual(typeValueLabel(id), id, `${id} 没有名字`)
+  for (const role of IDENTITY_ROLES) {
+    assert.equal(role in TYPE_DECLS, false, `${role} 撞了块类型的 id`)
+    assert.notEqual(typeValueLabel(role), role, `${role} 没有名字`)
+  }
 })
