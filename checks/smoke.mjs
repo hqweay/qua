@@ -38872,6 +38872,124 @@ await check('T282m 空白新页签的起步面：四行动作走既有命令、�
   return '空白页签右键只有关闭类行；↑↓ 四行可达；新建页面/搜索/回到今日/命令面板各走既有命令；落地占同一格或切回已开页签'
 })
 
+await check('T282n 全部页签弹窗：锚在计数按钮下，搜索＋全部页签/最近关闭两页，切页签只换行集', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1280, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const setup = await page.evaluate(async () => {
+    const q = window.__qua
+    const pages = q.pages()
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    q.invoke('core.page/open', { pageId: pages[0].id })
+    await wait(150)
+    for (const page of pages.slice(1, 3)) {
+      q.invoke('core.tab/new')
+      await wait(120)
+      q.invoke('core.page/open', { pageId: page.id })
+      await wait(150)
+    }
+    const closedTitle =
+      document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? ''
+    q.invoke('core.tab/close')
+    await wait(200)
+    return { closedTitle, listVisible: !document.getElementById('center-tab-list').hidden }
+  })
+  assert(setup.closedTitle !== '' && setup.listVisible, `前置：应关掉一页且计数入口可见：${JSON.stringify(setup)}`)
+
+  await page.click('#center-tab-list')
+  await page.waitForSelector('.layer .layer-tab')
+  await page.waitForTimeout(150)
+  const opened = await page.evaluate(() => {
+    const layer = document.querySelector('.layer')
+    const trigger = document.getElementById('center-tab-list')
+    const l = layer.getBoundingClientRect()
+    const t = trigger.getBoundingClientRect()
+    const kids = [...layer.children].map((el) => el.className)
+    return {
+      topGap: l.top - t.bottom,
+      overlap: l.left <= t.right && l.right >= t.left,
+      inViewport: l.left >= 0 && l.right <= innerWidth,
+      tabs: [...layer.querySelectorAll('.layer-tab')].map((b) => [b.dataset.tabId, b.textContent, b.dataset.active ?? '']),
+      order: kids,
+      rows: [...layer.querySelectorAll('.layer-item')].map((r) => ({
+        label: r.querySelector('.layer-label')?.textContent ?? '',
+        hint: r.querySelector('.layer-hint')?.textContent ?? '',
+      })),
+      placeholder: layer.querySelector('.layer-input')?.getAttribute('placeholder') ?? '',
+      focused: document.activeElement?.classList.contains('layer-input') ?? false,
+      head: Boolean(layer.querySelector('.layer-head')),
+    }
+  })
+  assert(opened.topGap >= 0 && opened.topGap <= 16 && opened.overlap && opened.inViewport, `面板要贴在计数按钮下方且不出屏：${JSON.stringify(opened)}`)
+  assert(
+    opened.tabs.map((x) => x[1]).join('/') === '全部页签/最近关闭' &&
+      opened.tabs[0]?.[2] === '1' &&
+      opened.tabs[1]?.[2] === '',
+    `应只分「全部页签／最近关闭」两页且默认全部页签：${JSON.stringify(opened.tabs)}`,
+  )
+  assert(
+    opened.order.indexOf('layer-input') < opened.order.indexOf('layer-tabs') &&
+      opened.order.indexOf('layer-tabs') < opened.order.indexOf('layer-list-wrap'),
+    `布局应是搜索框 → 页签 → 列表：${JSON.stringify(opened.order)}`,
+  )
+  assert(opened.placeholder === '搜索页签' && opened.focused && !opened.head, `搜索框应聚焦且不再叠一份页数标题：${JSON.stringify(opened)}`)
+  assert(
+    opened.rows.some((r) => r.label === '新建页签') && opened.rows.some((r) => r.hint === '当前'),
+    `全部页签页应有当前页签与新建入口：${JSON.stringify(opened.rows)}`,
+  )
+  assert(!opened.rows.some((r) => r.label === setup.closedTitle), `最近关闭的页签不应混进「全部页签」页：${JSON.stringify(opened.rows)}`)
+
+  await page.locator('.layer-tab[data-tab-id="closed"]').click()
+  await page.waitForTimeout(120)
+  const closed = await page.evaluate(() => ({
+    open: Boolean(document.querySelector('.layer')),
+    active: document.querySelector('.layer-tab[data-active="1"]')?.dataset.tabId ?? '',
+    groups: document.querySelectorAll('.layer .layer-group').length,
+    rows: [...document.querySelectorAll('.layer-item')].map((r) => ({
+      label: r.querySelector('.layer-label')?.textContent ?? '',
+      hint: r.querySelector('.layer-hint')?.textContent ?? '',
+    })),
+  }))
+  assert(closed.open && closed.active === 'closed', `点页签只换行集，不关面：${JSON.stringify(closed)}`)
+  assert(closed.groups === 0, `两页已分好，列表里不再叠分组标题：${JSON.stringify(closed)}`)
+  assert(
+    closed.rows.some((r) => r.label === setup.closedTitle && r.hint === '刚刚'),
+    `最近关闭页应列出刚关掉的页签与时间：${JSON.stringify(closed.rows)}`,
+  )
+
+  await page.fill('.layer .layer-input', '不存在的页签')
+  await page.waitForTimeout(120)
+  const miss = await page.evaluate(() => ({
+    rows: document.querySelectorAll('.layer-item').length,
+    title: document.querySelector('.layer .layer-empty-title')?.textContent ?? '',
+  }))
+  assert(miss.rows === 0 && miss.title === '没有匹配项', `搜索词只在当前页签内过滤：${JSON.stringify(miss)}`)
+  await page.fill('.layer .layer-input', setup.closedTitle)
+  await page.waitForTimeout(120)
+  const hits = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''))
+  assert(hits.includes(setup.closedTitle), `清回最近关闭的名字应能重新命中：${JSON.stringify(hits)}`)
+
+  await page.locator('.layer-item').first().click()
+  await page.waitForTimeout(250)
+  const reopened = await page.evaluate(() => ({
+    menu: Boolean(document.querySelector('.layer')),
+    tabs: [...document.querySelectorAll('#center-tabs .center-tab .center-tab-title')].map((e) => e.textContent ?? ''),
+  }))
+  assert(!reopened.menu && reopened.tabs.includes(setup.closedTitle), `点最近关闭行应重开并关面板：${JSON.stringify(reopened)}`)
+
+  await page.click('#center-tab-list')
+  await page.waitForSelector('.layer .layer-tab')
+  await page.locator('.layer-tab[data-tab-id="closed"]').click()
+  await page.waitForTimeout(120)
+  const empty = await page.evaluate(() => ({
+    title: document.querySelector('.layer .layer-empty-title')?.textContent ?? '',
+    hint: document.querySelector('.layer .layer-empty-hint')?.textContent ?? '',
+  }))
+  assert(empty.title === '还没有关闭过页签' && empty.hint === '', `最近关闭清空后只说一句实话，不带搜索提示：${JSON.stringify(empty)}`)
+  await page.keyboard.press('Escape')
+  await ctx.close()
+  return `面板锚在计数按钮下（gap ${opened.topGap.toFixed(0)}px）；搜索→页签→列表；全部/最近关闭两页互斥；切页签不关面；重开回原位；空态一句实话`
+})
+
 await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不悬在条尾空白，点击仍新建 tab', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
   await page.evaluate(() => window.__qua.quiet(true))

@@ -5856,6 +5856,9 @@ const tabBar = setupTabBar({
   prefs,
   save: scheduleDeviceSave,
   repaint: () => renderCenterTabs(listTabs()),
+  listTabs,
+  activateTab,
+  newTab,
   listClosed: listClosedTabs,
   reopen: reopenClosedTab,
   toast: (text) => app.toast(text),
@@ -5883,46 +5886,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     reorder: (draggedId, targetId, place) => {
       moveTab(draggedId, targetId, place)
     },
-    /*
-     * 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换。
-     * 同一个块只许有一张 tab（状态层按视图去重）⇒ 名字天然能区分，不必编号。
-     */
+    /* 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换；面板锚在计数按钮下。 */
     openList: (trigger) => {
-      const tabs = listTabs()
-      layers.openMenu({
-        rows: [
-          ...tabs.map((tab) => ({
-            id: tab.id,
-            label: tab.title,
-            ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
-            hint: tab.current ? t('ui.tabs.current') : '',
-            // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
-            icon: tab.icon,
-            group: t('ui.tabs.group'),
-          })),
-          // 条装满后 `+` 会随 tab 滚出视口，新建入口必须跟着溢出物收进集合。
-          {
-            id: 'tab/new',
-            label: t('ui.tabs.new'),
-            icon: 'lucide:plus',
-            group: t('ui.tabs.group'),
-            onActivate: () => {
-              newTab()
-            },
-          },
-          ...tabBar.closedRows(),
-        ],
-        anchor: null,
-        trigger,
-        title: t('ui.tabs.all', { n: tabs.length }),
-        width: MENU_WIDTHS.standard,
-        searchable: true,
-        focusSearch: false,
-        placeholder: t('ui.tabs.search'),
-        onPick: (row) => {
-          activateTab(row.id)
-        },
-      })
+      tabBar.openSwitcher('all', trigger)
     },
     /*
      * 右键页签：对象菜单。行只报对象（页签 id），动作全走现成命令——批量关闭的

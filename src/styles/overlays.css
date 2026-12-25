@@ -122,6 +122,62 @@
 .layer-input:focus {
   border-bottom-color: var(--ui-accent);
 }
+/* 页签切换面：搜索框是面板的头，下面才是「全部／最近关闭」两页；与普通命令菜单共用壳 */
+.layer.layer-tabbed .layer-input {
+  width: auto;
+  margin: var(--ui-gap-3) var(--ui-gap-3) 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+}
+.layer.layer-tabbed .layer-input:focus {
+  border-color: var(--ui-accent);
+}
+.layer-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-3) var(--ui-gap-4) 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.layer-tab {
+  position: relative;
+  flex: none;
+  padding: 0 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+  cursor: pointer;
+}
+.layer-tab:hover {
+  color: var(--ui-text-secondary);
+}
+.layer-tab:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
+  border-radius: var(--ui-radius-sm);
+}
+.layer-tab[data-active='1'] {
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+.layer-tab[data-active='1']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(-1 * var(--ui-sep));
+  height: 2px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+}
 .layer-list-wrap {
   position: relative;
   display: flex;
