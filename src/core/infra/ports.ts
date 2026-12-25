@@ -1468,28 +1468,13 @@ export interface App {
   setViewPaths(owner: ViewOwnerRef, showPaths: false | null): boolean
   /** 打开**切片构建器**：与「视图… → 编辑切片…」同一台浮层（点抬头 chip 也走这里） */
   openViewSlice(owner: ViewOwnerRef, viewId: string, anchor?: DOMRect | null): void
-  /**
-   * 打开**派生栏的切片构建器**：基条件只读展示，只编辑叠加层。
-   * `hostBlockId` 只提供 `$self`／选择器的上下文；写入落点是这一栏的条目。
-   */
-  openDerivedSlice(
-    hostBlockId: string,
-    mountHost: MountHost,
-    source: DerivedSource,
-    current: QueryNode | null,
-    baseText: string,
-    anchor?: DOMRect | null,
-  ): void
   /** 「视图…」菜单：列出默认看法 ＋ 已有视图 ＋ 新建…（**纯 UI**，落在装配层） */
   openViewMenu(
     owner: ViewOwnerRef,
     anchor?: DOMRect | null,
     trigger?: HTMLElement,
-    /**
-     * `hideOptions`：已经在一个显示轴的宿主里，藏掉「视图选项」行，避免再开一张浮层；
-     * `extra`：那一面自己的行（排序、分组、批量选择…），插在看法与管理之间。
-     */
-    opts?: { hideOptions?: boolean; extra?: MenuRow[] },
+    /** `hideOptions`：已经在一个显示轴的宿主里，藏掉「视图选项」行，避免再开一张浮层 */
+    opts?: { hideOptions?: boolean },
   ): void
   /**
    * 块菜单「我的自动化…」：对给定块列出手动自动化。

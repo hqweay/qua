@@ -37,7 +37,6 @@ import {
   withMindmapDirection,
   withListSort,
   axesFor,
-  PAGE_COLUMN,
   setValue,
   sortKeysOfRaw,
   withSort,
@@ -587,8 +586,8 @@ export function viewConfigCommands(
       if (!data) return false
       /**
        * `viewId === ''` 是**默认大纲的分段键**（拥有者的 `_defaultGroup`）——
-       * 与 set-filter 的空串分支同一约定。大纲只有「所在页」一档有面
-       * （分段＝投影重排，按字段分大纲没有需求信号）；`''` ＝ 清掉。
+       * 与 set-filter 的空串分支同一约定；`''` ＝ 清掉。
+       * 分段只是换摆法：键指向的属性没了，行都落进「未填」那一组，不丢行。
        */
       if (viewId === '') {
         const source = sourceOfRef(d, owner)
@@ -596,7 +595,6 @@ export function viewConfigCommands(
           d.toast(t('ui.view.groupOnlyQuery'), 'warn')
           return false
         }
-        if (groupBy !== '' && groupBy !== PAGE_COLUMN) return false
         d.owners.write(owner, { defaultGroup: groupBy === '' ? null : groupBy })
         reveal(owner)
         return true

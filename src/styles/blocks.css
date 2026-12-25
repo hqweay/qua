@@ -177,6 +177,11 @@
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk > .blk-context {
   padding-inline-start: var(--ui-content-offset);
+  /* 路径只回答「在哪」：比正文小两档，不和标题抢眼 */
+  font-size: var(--ui-fs-2xs);
+}
+:is(.mount-editor, .queryview-editor) > .sec > .blk > .blk-context .crumb-ico .ico {
+  transform: scale(0.85);
 }
 :is(.mount-editor, .queryview-editor) > .sec > .blk > .blk-context > .blk-context-cell {
   color: var(--ui-text-tertiary);
@@ -3694,174 +3699,53 @@
 .queryview-head > * {
   white-space: nowrap;
 }
-/*
- * **选择态是抬头这一行的第二个内容**：批量条不另起一行、也不留常驻空位——
- * 勾选时「先看」的件（条数/看法/刷新…）让位给「对选中的东西做什么」，
- * 条件摘要保留（它是这一屏的上下文）；抬头高度由 `min-height`（正常态撑高）
- * ＋ 进入选择那一刻的量高钉住，行数怎么变都不推下面的内容。
- */
 .queryview-head {
   min-height: var(--ui-row-h);
 }
-.queryview-head[data-selecting='1'] .queryview-count,
-.queryview-head[data-selecting='1'] .queryview-topcount,
-.queryview-head[data-selecting='1'] .queryview-stale,
-.queryview-head[data-selecting='1'] .queryview-options,
-.queryview-head[data-selecting='1'] .queryview-views,
-.queryview-head[data-selecting='1'] .queryview-hidden,
-.queryview-head[data-selecting='1'] .queryview-refresh,
-.queryview-head[data-selecting='1'] .queryview-foldall,
-.queryview-head[data-selecting='1'] .queryview-newrow {
-  display: none;
-}
-/* 挂载面派生视图的 ViewHost 抬头：与 tab 行簇重复（条数/看法/镜头都在簇里），
-   常态整行藏起；勾选进入选择态后显形——批量条（已选数/操作/清除）与全选框只在这一行有家 */
+/* 派生视图的抬头与标签行重复（条数、图标都在那边），整行不出现 */
 .queryview-head[data-mount-derived='1'] {
   display: none;
 }
-.queryview-head[data-mount-derived='1'][data-selecting='1'] {
-  display: flex;
-}
-.queryview-head .queryview-selcount {
-  /* 把「全选／操作／完成」推到右端 */
-  flex: 1;
-}
-/* 工具一律靠右，条件摘要在不在都不挪：没有刷新的面由筛选、再由看法那颗接手推开 */
-.queryview-head > .queryview-refresh,
-.queryview-refresh[hidden] ~ .queryview-options,
-.queryview-options[hidden] ~ .queryview-views {
+/* 图标一律靠右：前面那几格都可能不在，由第一颗还在的接手推开 */
+.queryview-head > .queryview-newrow,
+.queryview-newrow[hidden] ~ .queryview-filter,
+.queryview-newrow[hidden] ~ .queryview-filter[hidden] ~ .queryview-arrange,
+.queryview-newrow[hidden] ~ .queryview-arrange[hidden] ~ .queryview-views {
   margin-left: auto;
-}
-.queryview-refresh:not([hidden]) ~ .queryview-views {
-  margin-left: 0;
 }
 .queryview-count,
 .queryview-stale,
 .queryview-hidden,
 .queryview-views,
-.queryview-options,
-.queryview-selall,
 .queryview-refresh,
-.queryview-foldall,
 .queryview-newrow {
   flex: none;
 }
-/*
- * **批量条就是「选择态」的那一行内容**，不是第二个盒子/第二行：
- * 谁有选择态，谁把抬头这一行换成它（查询宿主用 `data-selecting`，派生抬头同理）。
- * 正常态完全不占位，所以没有常驻空位、也不会按下出现推内容。
- */
-.queryview-selbar {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-}
-/* 筛选词一行：条件是上下文，不是工具——一颗词就是一条，点它去掉 */
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  padding-top: var(--ui-gap-4);
-  font-size: var(--ui-fs-sm);
-  user-select: none;
-  -webkit-user-select: none;
-}
-.filter-bar[hidden] {
-  display: none;
-}
-.filter-bar button {
+/* 抬头右边的一颗图标：没有字，亮着说明此刻设了东西 */
+.qv-tool {
   display: inline-flex;
-  align-items: center;
-  height: var(--ui-btn-h);
-  max-width: 100%;
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  padding: 0 var(--ui-gap-4);
-  background: none;
-  font: inherit;
-  color: var(--ui-text);
-  cursor: pointer;
-}
-.filter-bar .filter-word {
-  gap: var(--ui-gap-2);
-  background: var(--chip-bg, var(--ui-accent-soft));
-}
-.filter-bar .filter-word[data-side='remove'] {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text-tertiary);
-}
-.filter-word-x {
-  display: inline-flex;
-  opacity: var(--ui-quiet);
-}
-.filter-word:hover .filter-word-x {
-  opacity: 1;
-}
-.filter-bar .filter-mode {
-  border-radius: var(--ui-radius-md);
-  padding: 0 var(--ui-gap-3);
-  background: var(--ui-bg-hover);
-}
-.filter-bar .filter-act {
-  border-radius: var(--ui-radius-md);
-  padding: 0 var(--ui-gap-3);
-  color: var(--ui-text-tertiary);
-}
-.filter-bar .filter-act:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
-/* 派生抬头里的批量条：正常态不占位；选择态换内容（全选保留，「这一栏是什么」让位）。 */
-.mount-derived-head > .queryview-selbar {
-  display: none;
-  flex: 1;
-}
-.mount-derived-head[data-selecting='1'] {
-  flex: 1;
-}
-.mount-derived-head[data-selecting='1'] > .queryview-selbar {
-  display: flex;
-}
-.mount-derived-head[data-selecting='1'] > :not(.queryview-selbar),
-.mount-tabs[data-selecting='1'] > :not(.mount-derived-head) {
-  display: none;
-}
-.queryview-selcount {
-  flex: 1;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--ui-fw-medium);
-  color: var(--ui-text);
-}
-.queryview-selall,
-.queryview-selops,
-.queryview-selclear {
-  border: 0;
-  background: none;
-  padding: 0 var(--ui-gap-3);
-  min-width: 24px;
-  height: var(--ui-btn-h);
-  border-radius: var(--ui-radius-md);
-  font: inherit;
-  font-size: var(--ui-fs-sm);
-  color: inherit;
-  cursor: pointer;
-  display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: none;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
 }
-.queryview-selall:disabled,
-.queryview-selops:disabled {
-  opacity: var(--ui-faint);
-  cursor: default;
+.qv-tool[hidden] {
+  display: none;
 }
-.queryview-selall:enabled:hover,
-.queryview-selops:enabled:hover,
-.queryview-selclear:hover {
+.qv-tool:hover,
+.qv-tool[aria-expanded='true'] {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
+}
+.qv-tool[data-active='1'] {
+  color: var(--ui-accent);
 }
 .queryview-title {
   font-weight: 600;
@@ -3978,27 +3862,6 @@
 }
 .queryview-hidden[hidden] {
   display: none;
-}
-.queryview-options,
-.mount-derived-lens {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  height: var(--ui-btn-h);
-  background: none;
-  border: 0;
-  border-radius: var(--ui-radius-md);
-  padding: 0 var(--ui-gap-3);
-  font: inherit;
-  font-size: var(--ui-fs-sm);
-  color: var(--ui-text-secondary);
-  cursor: pointer;
-}
-.queryview-options:hover,
-.mount-derived-lens:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
 }
 .queryview-refresh {
   margin-left: auto;
@@ -5030,9 +4893,6 @@
   margin-left: auto;
   min-width: 0;
   max-width: 100%;
-}
-.mount-derived-lens[data-active='1'] {
-  color: var(--ui-accent);
 }
 .mount-editor {
   min-height: var(--ui-line-h);

@@ -169,7 +169,7 @@ export interface EditableBlockDeps {
   onExpandContext?: (ancestorId: string, rowId: string) => void
   onContextBack?: (rootId: string) => void
   /** 分段大纲的组头翻折叠（扣行重装归装配层；编辑器只报组键） */
-  onGroupToggle?: (key: string) => void
+  onGroupToggle?: (key: string, all: boolean) => void
   /**
    * **空块占位文案**（省略＝不挂占位）。
    *

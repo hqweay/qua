@@ -3402,7 +3402,9 @@ const blankComments = (s) =>
         if (src[end] === ')' && --depth === 0) break
       }
       const body = src.slice(open, end)
-      if (!/'core\.(?:query\/set-spec|view\/set-filter|mount\/set-derived-lens)'/.test(body)) continue
+      // 界面层自己开的条件编辑都挨着结果；装配层的弹层看它写哪条命令
+      const beside = m[0].startsWith('new') && /\/src\/ui\//.test(f.replaceAll('\\', '/'))
+      if (!beside && !/'core\.(?:query\/set-spec|view\/set-filter|mount\/set-derived-lens)'/.test(body)) continue
       sites++
       if (!/\blive: true\b/.test(body)) hits.push(`${rel(f)}:${src.slice(0, m.index).split('\n').length} 写了条件却还要按「应用」`)
     }
@@ -3410,12 +3412,64 @@ const blankComments = (s) =>
   add({
     id: 69,
     title: '看得见结果的条件编辑改了就生效，不另设「应用」',
-    method: '扫每一处 `new QueryTree(`／`openSpecPopover(` 的实参：里面写了 set-spec／set-filter／set-derived-lens，就必须带 `live: true`',
+    method: '扫每一处 `new QueryTree(`／`openSpecPopover(` 的实参：在界面层开的、或里面写了 set-spec／set-filter／set-derived-lens 的，必须带 `live: true`',
     scope: `src/**/*.ts（${sites} 处写筛选或查询条件）`,
     whitelist: '自动化条件与中心大纲筛选不写这三条命令：半套自动化条件会真的跑起来，仍按「应用」',
     hits: sites === 0 ? 1 : hits.length,
     detail: sites === 0 ? ['一处都没扫到：命令改名了，本条在空转'] : hits,
     note: '同一张面板里有的点了就变、有的要再按一次「应用」，用户会以为没生效。反证：删掉 openViewSlice 的 `live: true` ⇒ 报该处；还原即绿',
+  })
+}
+
+/* [70] 结果抬头的刷新不数结果、不扫字段：它跟着每一次按键走 */
+{
+  const hits = []
+  let heads = 0
+  const HEAVY = /\b(?:arrangeAxes|lensFields|filterMaterial|conditionSuggest|queryFieldsOf|fieldCoverageOf\w*|groupChoicesOf|displayedDerivedRecords|records|fields)\(/g
+  for (const f of walk(join(ROOT, 'src/ui'), ['.ts'])) {
+    const src = blankComments(readFileSync(f, 'utf8'))
+    for (const m of src.matchAll(/\bprivate paintTools\(\): void \{/g)) {
+      heads++
+      const end = src.indexOf('\n  }\n', m.index)
+      const body = src.slice(m.index, end)
+      for (const h of body.matchAll(HEAVY)) hits.push(`${rel(f)}:${src.slice(0, m.index + h.index).split('\n').length} 抬头刷新里全量统计：${h[0]}`)
+    }
+  }
+  add({
+    id: 70,
+    title: '结果抬头的刷新不数结果、不扫字段',
+    method: '扫 src/ui 里每个 `paintTools()` 的函数体：出现取全部结果、字段覆盖率、分组候选的调用 ⇒ 命中',
+    scope: `src/ui/**/*.ts（${heads} 处抬头）`,
+    whitelist: '无：候选与条数只在面板打开那一刻算',
+    hits: heads < 2 ? 1 : hits.length,
+    detail: heads < 2 ? ['抬头少于两处：反链面板或查询宿主改名了，本条在空转'] : hits,
+    note: '抬头每条库通知都刷新，打字也算一条；为一句悬停提示重算全部结果，库大了每个字都卡。反证：在 paintTools 里调一次 this.arrangeAxes() ⇒ 报该行；还原即绿',
+  })
+}
+
+/* [71] 设置面板开着时，画面一重画它就跟着重画 */
+{
+  const hits = []
+  const HOSTS = [
+    ['src/ui/query/query-view.ts', 'private paintChrome('],
+    ['src/ui/chrome/mount-area.ts', 'render(focusHint?: string): void {'],
+  ]
+  for (const [file, head] of HOSTS) {
+    const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+    const at = src.indexOf(head)
+    const body = at < 0 ? '' : src.slice(at, src.indexOf('\n  }\n', at))
+    if (body === '') hits.push(`${file} 找不到 ${head}：改名了，本条在空转`)
+    else if (!/\bthis\.repaintPanels\(\)/.test(body)) hits.push(`${file}:${src.slice(0, at).split('\n').length} 重画后没有刷新开着的面板`)
+  }
+  add({
+    id: 71,
+    title: '设置面板开着时，画面一重画它就跟着重画',
+    method: '查询宿主的 `paintChrome` 与反链面板的 `render` 里必须调 `this.repaintPanels()`',
+    scope: `${HOSTS.map(([f]) => f).join('、')}（${HOSTS.length} 处宿主）`,
+    whitelist: '无',
+    hits: hits.length,
+    detail: hits,
+    note: '漏掉时面板停在旧视图上：从卡片切到表格，「标签」那一项仍按卡片的规矩灰着点不了。反证：删掉 paintChrome 里那一行 ⇒ 报该处；还原即绿',
   })
 }
 

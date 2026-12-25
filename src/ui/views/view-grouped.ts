@@ -10,6 +10,7 @@
  * （fan-out）；一个值都没有 ⇒ 只进「未设置」。这里不禁多值——表格没有
  * 「拖去某组写值」的动作，fan-out 展示没有歧义（看板禁多值是拖卡语义逼的）。
  */
+import { renderIcon } from '../../view/icons.ts'
 import { type ViewConfig, type ViewRecord } from '../../core/index.ts'
 import { viewNote } from './view-note.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, type BucketizeOptions, type GroupBucket } from './grouping.ts'
@@ -23,6 +24,8 @@ export interface ViewGroupedDeps {
   /** **段头的值名解析**（ref 等值是块 id 的字段）：段头不露裸 id（判据见 grouping.ts） */
   valueLabel?: (propId: string, raw: unknown) => string | undefined
   /** 一组都没有时的实话（与大纲/表格同一份判据） */
+  /** 组头的图标：看按什么分的 */
+  icon: (groupBy: string) => string
   empty?: () => { text: string; hint?: string }
   /** 造一个装某组记录的段身（宿主决定用哪台渲染器） */
   makeBody: (records: () => ViewRecord[]) => {
@@ -30,13 +33,17 @@ export interface ViewGroupedDeps {
     render(): void
     dispose(): void
     syncSelection?(): void
+    selectionOrder?(): readonly string[]
   }
 }
 
 interface Slot {
   records: ViewRecord[]
-  body: { root: HTMLElement; render(): void; dispose(): void; syncSelection?(): void }
+  body: { root: HTMLElement; render(): void; dispose(): void; syncSelection?(): void; selectionOrder?(): readonly string[] }
   wrap: HTMLElement
+  /** 组名 ＋ 图标：换了分组键或改了名，同一段接着用，抬头要跟上 */
+  title: HTMLElement
+  titleSig: string
   count: HTMLElement
 }
 
@@ -64,6 +71,13 @@ export class ViewGrouped {
     for (const s of this.slots.values()) s.body.syncSelection?.()
   }
 
+  /** 从上到下的顺序；一条同时在几组里只算第一次出现 */
+  selectionOrder(): readonly string[] {
+    const wraps = [...this.root.children]
+    const slots = [...this.slots.values()].sort((a, b) => wraps.indexOf(a.wrap) - wraps.indexOf(b.wrap))
+    return [...new Set(slots.flatMap((s) => s.body.selectionOrder?.() ?? s.records.map((r) => r.block.id)))]
+  }
+
   render(): void {
     const view = this.deps.view()
     const key = view?.groupBy ?? ''
@@ -83,12 +97,14 @@ export class ViewGrouped {
       s.wrap.remove()
       this.slots.delete(id)
     }
-    for (const b of ordered) {
-      const slot = this.slots.get(b.id) ?? this.addSlot(b, o)
+    ordered.forEach((b, i) => {
+      const slot = this.slots.get(b.id) ?? this.addSlot(b)
+      this.paintTitle(slot, bucketLabel(b, key, o), this.deps.icon(key))
+      if (this.root.children[i] !== slot.wrap) this.root.insertBefore(slot.wrap, this.root.children[i] ?? null)
       slot.records = b.records
       slot.count.textContent = String(b.records.length)
       slot.body.render()
-    }
+    })
     this.root.dataset.empty = ordered.length === 0 ? '1' : '0'
     if (ordered.length === 0) {
       const info = this.deps.empty?.()
@@ -107,21 +123,33 @@ export class ViewGrouped {
   }
 
   /** 段头文案：与看板列头同一份解析（块 id 值翻译成名字） */
-  private addSlot(b: GroupBucket, o: BucketizeOptions): Slot {
+  private paintTitle(slot: Slot, label: string, icon: string): void {
+    const sig = `${icon}|${label}`
+    if (slot.titleSig === sig) return
+    slot.titleSig = sig
+    const name = document.createElement('span')
+    name.className = 'vgroup-name ui-ellipsis'
+    name.textContent = label
+    const ico = document.createElement('span')
+    ico.className = 'vgroup-ico'
+    renderIcon(ico, icon, 'list', 'sm')
+    slot.title.replaceChildren(ico, name)
+  }
+
+  private addSlot(b: GroupBucket): Slot {
     const wrap = document.createElement('section')
     wrap.className = 'vgroup-sec'
     const head = document.createElement('div')
     head.className = 'vgroup-head'
-    const name = document.createElement('span')
-    name.className = 'vgroup-name ui-ellipsis'
-    name.textContent = bucketLabel(b, this.deps.view()?.groupBy ?? '', o)
+    const title = document.createElement('span')
+    title.className = 'vgroup-title'
     const count = document.createElement('span')
     count.className = 'vgroup-count'
-    head.append(name, count)
+    head.append(title, count)
     wrap.appendChild(head)
     this.root.appendChild(wrap)
 
-    const slot: Slot = { records: [], body: null as never, wrap, count }
+    const slot: Slot = { records: [], body: null as never, wrap, title, titleSig: '', count }
     slot.body = this.deps.makeBody(() => slot.records)
     wrap.appendChild(slot.body.root)
     this.slots.set(b.id, slot)

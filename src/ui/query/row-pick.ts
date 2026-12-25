@@ -8,6 +8,8 @@ import { t } from '../../core/infra/msg.ts'
 
 export interface RowPickDeps {
   picking: () => boolean
+  /** 没在批量选择时，按住 Ctrl/⌘ 点一条就进去；这张看法不能逐条选时返回 `false` */
+  canBegin: () => boolean
   /** 哪些 id 是一条结果（展开出来的上下文子块不是）；点下去那一刻取一次 */
   targets: () => ReadonlySet<string>
   pick: (id: string, extend: boolean) => void
@@ -18,8 +20,8 @@ const SWALLOW = ['pointerdown', 'mousedown', 'click', 'dblclick', 'dragstart'] a
 
 export function bindRowPick(root: HTMLElement, deps: RowPickDeps): () => void {
   const onEvent = (e: Event): void => {
-    if (!deps.picking()) return
     if (e instanceof MouseEvent && e.button !== 0) return
+    if (!deps.picking() && !beginsPick(e, deps)) return
     e.preventDefault()
     e.stopPropagation()
     if (e.type !== 'click' || !(e.target instanceof Element)) return
@@ -31,6 +33,16 @@ export function bindRowPick(root: HTMLElement, deps: RowPickDeps): () => void {
   return () => {
     for (const type of SWALLOW) root.removeEventListener(type, onEvent, true)
   }
+}
+
+/** 链接、标签、块标上的 Ctrl＋点击另有意思（在新页签打开），不抢 */
+const OWN_CLICK = 'a, button, input, select, textarea, [data-ref-to], [data-tag-id], [data-drag-for], [data-block-id][data-crumb-for], [data-grp-head]'
+
+function beginsPick(e: Event, deps: RowPickDeps): boolean {
+  if (!(e instanceof MouseEvent) || e.type === 'dragstart' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return false
+  if (!(e.target instanceof Element) || e.target.closest(OWN_CLICK) || !deps.canBegin()) return false
+  const targets = deps.targets()
+  return pickedIdAt(e.target, (x) => targets.has(x)) !== null
 }
 
 /**

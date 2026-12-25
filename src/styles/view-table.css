@@ -14,103 +14,6 @@
   min-width: 0;
   max-width: 100%;
 }
-.qv-view-btn {
-  background: none;
-  border: 0;
-  padding: 0 var(--ui-gap-3);
-  height: var(--ui-row-h);
-  border-radius: var(--ui-radius-sm);
-  font: inherit;
-  color: var(--ui-text-secondary);
-  cursor: pointer;
-}
-.qv-view-btn:hover {
-  /* 查询体可能落在面板底色上（正文内联），同色 hover 会消失 ⇒ 用半透明覆盖 */
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
-.qv-view-btn[data-active='1'] {
-  background: var(--ui-accent-soft);
-  color: var(--ui-text);
-  font-weight: var(--ui-fw-medium);
-}
-/*
-  视图切换下拉：**当前看法 ＋ 一个箭头**。
-  它不是 tab（不并列所有视图），也不是普通按钮（点开是一张菜单）——
-  所以给一层边框与箭头，和旁边的「刷新」这类动作按钮分开。
-*/
-.qv-view-btn.qv-view-current,
-.qv-view-btn.mount-derived-view-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  min-width: 0;
-  max-width: 100%;
-  height: var(--ui-btn-h);
-  padding: 0 var(--ui-gap-3);
-  border: 0;
-  border-radius: var(--ui-radius-md);
-  background: none;
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-sm);
-  font-weight: var(--ui-fw-normal);
-}
-.qv-view-current:hover,
-.mount-derived-view-btn:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
-.qv-view-kind {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  color: var(--ui-text-tertiary);
-}
-.qv-view-current-label {
-  max-width: 12rem;
-}
-.qv-view-prefix {
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-}
-.qv-view-caret {
-  display: inline-flex;
-  color: var(--ui-text-tertiary);
-}
-.qv-view-caret svg {
-  width: 12px;
-  height: 12px;
-}
-.qv-view-add {
-  color: var(--ui-text-tertiary);
-}
-/*
- * 快速筛选的漏斗：图标按钮。**筛着的时候自己变色**——不看面板也知道这一屏被筛过
- * （与「切片摘要 chip」同一个事实的两种读法：一个是图标状态，一个是文字）。
- */
-.queryview-filter {
-  margin-left: var(--ui-gap-3);
-  display: inline-flex;
-  align-items: center;
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-}
-.queryview-filter svg {
-  width: 14px;
-  height: 14px;
-}
-.queryview-filter:hover {
-  color: var(--ui-text);
-}
-.queryview-filter[data-active] {
-  color: var(--ui-accent);
-}
-.queryview-filter[hidden] {
-  display: none;
-}
 /* 排序／列／刷新与漏斗同一套图标画法：文案退到 title 与读屏，
    三态只有「闲／悬停／激活」，颜色语义不另发明一份。 */
 .queryview-sort,
@@ -148,9 +51,7 @@
 .queryview-filterpanel[hidden] {
   display: none;
 }
-/* 抬头右侧的三颗按钮挤在一行：切换器吃剩余空间，按钮各自只占自己那一格 */
 .queryview-refresh,
-.queryview-foldall,
 .queryview-newrow {
   margin-left: var(--ui-gap-3);
   background: none;
@@ -160,8 +61,7 @@
   color: var(--ui-text-secondary);
   cursor: pointer;
 }
-.queryview-newrow,
-.queryview-foldall {
+.queryview-newrow {
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
@@ -170,16 +70,11 @@
   color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
 }
-.queryview-foldall-ico {
-  display: inline-flex;
-  align-items: center;
-}
 .queryview-newrow-ico {
   display: inline-flex;
   align-items: center;
 }
 .queryview-refresh:hover,
-.queryview-foldall:hover,
 .queryview-newrow:hover {
   color: var(--ui-text);
 }
@@ -188,7 +83,6 @@
   color: var(--ui-text-tertiary);
 }
 .queryview-newrow[hidden],
-.queryview-foldall[hidden],
 .queryview-refresh[hidden],
 .queryview-views[hidden] {
   display: none;
@@ -199,25 +93,10 @@
   .queryview-head {
     gap: var(--ui-gap-2);
   }
-  .qv-view-current-label {
-    max-width: 8rem;
-  }
 }
 @container viewhost (max-width: 260px) {
-  .queryview-newrow-label,
-  .queryview-foldall-label {
+  .queryview-newrow-label {
     display: none;
-  }
-  .qv-view-current-label {
-    max-width: 5rem;
-  }
-}
-@container viewhost (max-width: 220px) {
-  .qv-view-btn.qv-view-current {
-    padding: 0 var(--ui-gap-1);
-  }
-  .qv-view-current-label {
-    max-width: 2.5rem;
   }
 }
 /* 挂载区抬头簇也吃同一套窄宽收缩：tab 条可滚，右侧簇只折行/退文案不顶出容器 */
@@ -231,17 +110,10 @@
   .mount-derived-head .queryview-head {
     gap: var(--ui-gap-2);
   }
-  .mount-derived-head .qv-view-current-label {
-    max-width: 8rem;
-  }
 }
 @container mount (max-width: 260px) {
-  .mount-derived-head .queryview-newrow-label,
-  .mount-derived-head .queryview-foldall-label {
+  .mount-derived-head .queryview-newrow-label {
     display: none;
-  }
-  .mount-derived-head .qv-view-current-label {
-    max-width: 5rem;
   }
 }
 
@@ -1895,8 +1767,19 @@ body[data-axis='wide'] .vm-viewall { display: none; }
   height: var(--ui-sep);
   background: var(--ui-border-subtle);
 }
+.vgroup-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
 .vgroup-name {
   min-width: 0;
+}
+.vgroup-ico {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-accent);
 }
 .vgroup-count {
   color: var(--ui-text-tertiary);

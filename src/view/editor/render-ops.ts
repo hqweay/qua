@@ -1759,18 +1759,7 @@ export class RenderOps {
     // 组键（折叠路由的身份），不是锚——锚只管插位，见 GroupHead.key 的说明
     el.dataset.grpHead = h.key
     el.contentEditable = 'false'
-    const caret = document.createElement('span')
-    caret.className = 'grp-caret'
-    if (h.collapsed) caret.dataset.collapsed = '1'
-    renderIcon(caret, undefined, 'chevron-down', 'sm')
-    const name = document.createElement('span')
-    name.className = 'grp-name ui-ellipsis'
-    name.textContent = h.label
-    if (h.openId) name.dataset.grpOpen = h.openId
-    const count = document.createElement('span')
-    count.className = 'grp-count'
-    count.textContent = String(h.count)
-    el.append(caret, name, count)
+    this.paintGroupHead(el, h)
     return el
   }
 
@@ -2762,6 +2751,17 @@ export class RenderOps {
     }
     if (h.collapsed) caret.dataset.collapsed = '1'
     else delete caret.dataset.collapsed
+    let ico = el.querySelector<HTMLElement>(':scope > .grp-ico')
+    if (h.icon && ico?.dataset.icon !== h.icon) {
+      if (!ico) {
+        ico = document.createElement('span')
+        ico.className = 'grp-ico'
+        caret.after(ico)
+      }
+      ico.replaceChildren()
+      renderIcon(ico, h.icon, 'list', 'sm')
+      ico.dataset.icon = h.icon
+    } else if (!h.icon) ico?.remove()
     let name = el.querySelector<HTMLElement>(':scope > .grp-name')
     if (!name) {
       name = document.createElement('span')
@@ -2778,6 +2778,25 @@ export class RenderOps {
       el.append(count)
     }
     count.textContent = String(h.count)
+    let all = el.querySelector<HTMLElement>(':scope > .grp-all')
+    if (!h.foldAll) {
+      all?.remove()
+      return
+    }
+    if (!all) {
+      all = document.createElement('button')
+      all.setAttribute('type', 'button')
+      all.className = 'grp-all'
+      all.dataset.grpAll = ''
+      el.append(all)
+    }
+    if (all.dataset.grpAll === h.foldAll) return
+    all.dataset.grpAll = h.foldAll
+    all.replaceChildren()
+    renderIcon(all, h.foldAll === 'fold' ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down', 'chevrons-up', 'sm')
+    const tip = t(h.foldAll === 'fold' ? 'ui.view.arrange.fold' : 'ui.view.arrange.unfold')
+    all.dataset.tip = tip
+    all.setAttribute('aria-label', tip)
   }
 
   /**

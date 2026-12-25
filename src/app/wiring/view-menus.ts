@@ -63,9 +63,7 @@ import {
   viewQuickFilterCandidates,
   type CtxKeys,
   type Block,
-  type DerivedSource,
   type FieldCoverage,
-  type MountHost,
   type QueryNode,
   type QuickFilterCandidates,
   type QuerySpec,
@@ -273,7 +271,7 @@ function openViewMenu(
   owner: ViewOwnerRef,
   dropdownAnchor?: DOMRect | null,
   trigger?: HTMLElement,
-  opts?: { hideOptions?: boolean; extra?: Row[] },
+  opts?: { hideOptions?: boolean },
 ): void {
   /**
    * **露面块不拥有视图配置**：`_embed = { block, view }` 只有一格选择。
@@ -287,16 +285,13 @@ function openViewMenu(
       return
     }
   }
-  // 抬头那颗按钮带着「怎么看」几行来：其中的「更多设置…」就是选项面板，不再列第二个入口
-  const model = viewMenuModel(owner, opts?.extra ? { ...opts, hideOptions: true } : opts)
+  const model = viewMenuModel(owner, opts)
   if (!model) return
   const anchor =
     dropdownAnchor ??
     (owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : null)
-  const at = opts?.extra ? model.rows.findIndex((r) => r.group !== undefined) : -1
-  const cut = at < 0 ? model.rows.length : at
   layers.openMenu({
-    rows: [...model.rows.slice(0, cut), ...(opts?.extra ?? []), ...model.rows.slice(cut)],
+    rows: model.rows,
     anchor,
     // 同一颗「当前看法」按钮再点一次＝收起（toggle）；块菜单那条入口没有元素，退回先关再开
     ...(trigger ? { trigger } : {}),
@@ -727,39 +722,6 @@ function viewMenuModel(
     })
   }
 
-/**
- * **派生栏的切片编辑器**：基条件只读展示，树只编辑叠加层。
- *
- * 它与视图切片共用同一台 `QueryTree`，都是改了就生效（空树＝没有切片），
- * 只是落点不同：这里写这一栏条目的 `filter`（`core.mount/set-derived-lens`），
- * 不写 `_query`／`_views`。
- */
-function openDerivedSlice(
-  hostBlockId: string,
-  mountHost: MountHost,
-  source: DerivedSource,
-  current: QueryNode | null,
-  baseText: string,
-  anchor: DOMRect | null,
-): void {
-  openSpecPopover({
-    owner: { kind: 'block', blockId: hostBlockId },
-    anchor,
-    spec: () => ({ where: current ?? { any: [] } }),
-    showOptions: false,
-    note: t('ui.mount.sliceBase', { text: baseText }),
-    live: true,
-    onApply: (spec) => {
-      const filter = filterOfSpec(spec)
-      void getRegistry().invoke(
-        'core.mount/set-derived-lens',
-        { host: mountHost, source, filter },
-        'mount',
-      )
-    },
-  })
-}
-
 function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor: DOMRect | null | undefined): void {
   openSpecPopover({
     owner,
@@ -1109,7 +1071,6 @@ function showTagPicker(targetIds: readonly string[]): void {
     mountViewOptions,
     showViewOptions,
     openViewSlice,
-    openDerivedSlice,
     openQueryBuilder,
     openAutomationWhenBuilder,
     openAutomationParentBuilder,

@@ -44,8 +44,10 @@ import type { QueryNode } from '../../core/query/query.ts'
 import type { ViewRecord } from '../../core/views/records.ts'
 import type { SortKey } from '../../core/query/query.ts'
 import { t } from '../../core/infra/msg.ts'
+import { contentMatches } from '../../core/search/content-match.ts'
+import type { FindBlock } from '../../core/search/document.ts'
 import {
-  authoredTextOf, isImageAssetRow, withCoverage } from '../../core/index.ts'
+  isImageAssetRow, withCoverage } from '../../core/index.ts'
 
 /** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
 export const STRUCTURE_GROUP = '\u0000structure'
@@ -88,11 +90,8 @@ export interface ViewAxesWrite {
 }
 
 export interface ViewAxesDeps {
-  /**
-   * 只画哪一半：`filter`＝「筛选」弹层，`view`＝「更多设置」弹层；缺省全画（抽屉、块菜单）。
-   * 仍是同一台面板——拆成两张是为了点开筛选时眼前只有筛选。
-   */
-  part?: 'filter' | 'view'
+  /** `view`＝「更多设置」弹层，不带筛选；缺省全画（抽屉、块菜单） */
+  part?: 'view'
   read: () => ViewAxesRead
   write: ViewAxesWrite
   /** 开放目录取值（排序字段/分组键/日期列/封面列）：装配层开可搜索菜单，面板不认 Layers 实例 */
@@ -112,6 +111,8 @@ export interface ViewAxesDeps {
   filterCandidates: () => readonly ViewRecord[]
   candidates?: () => QuickFilterCandidates
   atomLabel: (atom: QuickFilterAtom) => string
+  /** 打字筛选要读标签、属性的名字；不给就只数正文 */
+  findBlock?: FindBlock
   /** 标签原子的标签色原值（行内标签身份色）；缺省＝中性 token */
   atomColor?: (atom: QuickFilterAtom) => string | undefined
   cardinalityOf?: (propId: string) => 'one' | 'many'
@@ -191,10 +192,8 @@ export class ViewAxesPanel {
     const memberKeys = view === null && read.source.kind === 'query' ? read.memberSort : undefined
     const viewSort = view !== null && axes.includes('sort') ? () => this.renderViewSort(view) : undefined
     const memberSort = memberKeys !== undefined ? () => this.renderMemberSort(memberKeys) : undefined
-    const part = this.deps.part
-    if (part === 'filter') return { filter: axes.includes('filter') ? () => this.renderFilter() : undefined }
     return {
-      filter: axes.includes('filter') && part !== 'view' ? () => this.renderFilter() : undefined,
+      filter: axes.includes('filter') && this.deps.part !== 'view' ? () => this.renderFilter() : undefined,
       sort: viewSort ?? memberSort,
       group: axes.includes('group') ? () => this.renderGroup() : undefined,
       time: axes.includes('time') ? () => this.renderTime() : undefined,
@@ -262,13 +261,11 @@ export class ViewAxesPanel {
       t('ui.view.opt.filterHint'),
       ...(source.kind === 'children' ? [t('ui.view.opt.maskHint')] : []),
     ].join(' ')
-    const alone = this.deps.part === 'filter'
-    // 单独一张时整张就是筛选，不必再写一个「筛选」标题
-    const body = alone ? this.root.appendChild(document.createElement('div')) : this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
+    const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
     const chips = chipsOfFilter(filter)
     const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
     const candidates = this.deps.candidates?.()
-    let texts: string[] | null = null
+    let rows: readonly ViewRecord[] | null = null
     renderQuickFilter(body, {
       records: () => this.deps.filterCandidates(),
       ...(candidates !== undefined ? { candidates: () => candidates } : {}),
@@ -304,9 +301,12 @@ export class ViewAxesPanel {
           }
         : {}),
       search: true,
-      ...(alone ? { barOutside: true } : {}),
-      // 每敲一个字都要数一遍：正文只取一次，别让查询跟着逐键重跑
-      textCount: (q) => (texts ??= this.deps.filterCandidates().map((r) => authoredTextOf(r.block))).filter((x) => x.includes(q)).length,
+      // 每敲一个字都要数一遍：候选只取一次，别让查询跟着逐键重跑
+      textCount: (q) => {
+        const find = this.deps.findBlock ?? (() => undefined)
+        const match = { match: q }
+        return (rows ??= this.deps.filterCandidates()).filter((r) => contentMatches(r.block, match, find)).length
+      },
     })
   }
 

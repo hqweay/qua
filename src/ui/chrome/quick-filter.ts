@@ -103,11 +103,6 @@ export interface QuickFilterDeps {
    */
   search?: boolean
   /**
-   * 已选的词由调用方在结果上方常驻画着（`filter-bar.ts`）：这里不再重复一份，
-   * 面板从搜索框开始；候选上仍标出哪些已选。
-   */
-  barOutside?: boolean
-  /**
    * 搜索框里的字能直接当条件：给「正文含这几个字」的行数。
    * 第一颗候选就是它，回车即加。
    */
@@ -202,9 +197,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     if (c.also !== undefined && c.also.length > 0) alsoByAtom.set(atomFocusKey(c.atom), c.also)
   }
 
-  if (deps.barOutside) {
-    // 已选的词在面板外面
-  } else if (complex) {
+  if (complex) {
     const row = document.createElement('div')
     row.className = 'quick-filter-status quick-filter-complex'
     row.dataset.tip = deps.complexSummary
@@ -331,7 +324,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     lists.replaceChildren()
     if (q !== '' && deps.textCount) {
       group('quick-filter-text', 'ui.query.kind.text', 'lucide:type', [
-        { atom: { text: q }, label: t('ui.filter.textWord', { q }), names: [q], count: deps.textCount(q) },
+        { atom: { text: { match: q } }, label: t('ui.filter.textWord', { q }), names: [q], count: deps.textCount(q) },
       ])
     } else if (pages.length === 0 && tags.length === 0 && inlineTags.length === 0 && refs.length === 0 && fields.length === 0) {
       /**
@@ -440,7 +433,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       if (e.key !== 'Enter' || e.isComposing || q === '' || !deps.textCount) return
       e.preventDefault()
       term.value = ''
-      deps.onAdd({ text: q }, 'include')
+      deps.onAdd({ text: { match: q } }, 'include')
     })
   }
   if (keepSearch) {
@@ -464,7 +457,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     })
     foot.appendChild(edit)
   }
-  if (active && deps.onClear && !deps.barOutside) {
+  if (active && deps.onClear) {
     const clear = document.createElement('button')
     clear.type = 'button'
     clear.className = 'quick-filter-clear'

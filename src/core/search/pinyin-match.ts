@@ -45,20 +45,24 @@ interface PinyinForms {
   joined: string
   initials: string
   /** joined 中每个音节的结束位置（含 0）：词必须从这里开始才算一段发音的前缀 */
-  bounds: ReadonlySet<number>
+  bounds: Uint32Array
 }
 
-const FORMS_CACHE_MAX = 20000
+/**
+ * 上限要大过真实的库：装满就整表清掉，库比它大时每搜一次都会把全库重转一遍拼音
+ * （5 万条实测每次 1.1 秒）。`bounds` 用定长数组也是为了这个——`Set` 一条占几 KB，上限放不开。
+ */
+const FORMS_CACHE_MAX = 200000
 const formsCache = new Map<string, PinyinForms>()
 
 function formsFromSyllables(syllables: readonly string[]): PinyinForms {
   let joined = ''
   let initials = ''
-  const bounds = new Set<number>([0])
-  for (const s of syllables) {
-    joined += s
-    initials += s[0]!
-    bounds.add(joined.length)
+  const bounds = new Uint32Array(syllables.length + 1)
+  for (let i = 0; i < syllables.length; i++) {
+    joined += syllables[i]!
+    initials += syllables[i]![0]!
+    bounds[i + 1] = joined.length
   }
   return { joined, initials, bounds }
 }
@@ -85,12 +89,26 @@ export function warmPinyinForms(text: string, syllables: readonly string[]): voi
   setForms(text, formsFromSyllables(syllables))
 }
 
+/** 音节边界是递增的：二分找，长文本里短词命中很多次时不必每次从头扫 */
+function isBound(bounds: ArrayLike<number>, at: number): boolean {
+  let lo = 0
+  let hi = bounds.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const v = bounds[mid]!
+    if (v === at) return true
+    if (v < at) lo = mid + 1
+    else hi = mid - 1
+  }
+  return false
+}
+
 /** joined 里词的全部音节边界起点（按出现顺序）——命中判定与高亮区间共用的同一份找法 */
-function boundaryStartsOf(joined: string, bounds: ReadonlySet<number>, t: string): number[] {
+function boundaryStartsOf(joined: string, bounds: ArrayLike<number>, t: string): number[] {
   const starts: number[] = []
   let at = joined.indexOf(t)
   while (at >= 0) {
-    if (bounds.has(at)) starts.push(at)
+    if (isBound(bounds, at)) starts.push(at)
     at = joined.indexOf(t, at + 1)
   }
   return starts
@@ -143,6 +161,30 @@ export function fuzzyLiteralRanges(text: string, term: string): [number, number]
 }
 
 /**
+ * **漏了一两个字**：`反面板` 找得到「反链面板」。给整段正文用的模糊档——`fuzzyTermHit` 那种
+ * 任意跳字放到长文本里几乎什么都命中，所以这里只许在很短的一截里漏字。
+ *
+ * 汉字至少三个字起、最多漏两个；拉丁至少四个字母、只在同一个单词里漏一个
+ * （更短的词漏一个字就是另一个词了）。
+ */
+export function nearTermRanges(text: string, term: string): [number, number][] {
+  const t = term.trim().toLowerCase()
+  const han = /^\p{Script=Han}+$/u.test(t)
+  if (han ? t.length < 3 : t.length < 4 || !/^[a-z]+$/.test(t)) return []
+  const low = text.toLowerCase()
+  const span = t.length + (han ? 2 : 1)
+  for (let start = low.indexOf(t[0]!); start >= 0; start = low.indexOf(t[0]!, start + 1)) {
+    const at: number[] = [start]
+    for (let i = start + 1; at.length < t.length && i < Math.min(low.length, start + span); i++) {
+      if (!han && !/[a-z]/.test(low[i]!)) break
+      if (low[i] === t[at.length]) at.push(i)
+    }
+    if (at.length === t.length) return at.map((i) => [i, i + 1])
+  }
+  return []
+}
+
+/**
  * 拼音命中在文本里的字符区间（高亮用）：只对汉字段对齐——段内每字一音节，
  * 音节序与字序一一对应；拉丁段没有发音对齐对象（字面判据已覆盖），返回 null。
  * 词可结束在某音节中间（`zhanch`）⇒ 区间含到那个字为止。
@@ -165,8 +207,8 @@ export function pinyinMatchRange(text: string, term: string): [number, number] |
     }
     // 边界出现可能不止一处（`ji` 同时是 jing 的前缀与 ji 的整音节）：先要词尾也落边界的完整对齐，
     // 没有才用词首子串的兜底——否则高亮会标错到前面那个「碰巧同前缀」的字上
-    const boundaryStarts = boundaryStartsOf(joined, new Set(bounds), t)
-    const chosen = boundaryStarts.find((p) => bounds.includes(p + t.length)) ?? boundaryStarts[0]
+    const boundaryStarts = boundaryStartsOf(joined, bounds, t)
+    const chosen = boundaryStarts.find((p) => isBound(bounds, p + t.length)) ?? boundaryStarts[0]
     if (chosen !== undefined) {
       const fromSyl = bounds.indexOf(chosen)
       const endPos = chosen + t.length

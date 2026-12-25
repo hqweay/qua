@@ -584,6 +584,9 @@ export interface GroupHead {
   key: string
   /** 组名（页的显示名；根身份组有自己的兜底名） */
   label: string
+  icon?: string
+  /** 只有头一组带：全部折叠／全部展开那颗住在它的行尾 */
+  foldAll?: 'fold' | 'unfold'
   /** 组内行数（只数这一装载里的根行，不含展开的祖先行） */
   count: number
   collapsed?: boolean

@@ -92,6 +92,10 @@ const GROUP_TITLES: Record<string, string> = {
   'view/9-add': t('menu.group.viewAdd'),
   // 目录选择器的两节（条件树字段词）：标题与原生 optgroup 同一份词
   'dir/0-kinds': t('ui.query.fieldGroup.common'),
+  'dir/0-tags': t('ui.query.fieldGroup.tags'),
+  'dir/0-values': t('ui.query.fieldGroup.values'),
+  'dir/0-refs': t('ui.query.fieldGroup.refs'),
+  'dir/3-kinds': t('ui.query.fieldGroup.kinds'),
   'dir/1-props': t('ui.query.fieldGroup.props'),
   'dir/2-system': t('ui.query.fieldGroup.system'),
   // 添加属性「浏览已有定义」的两组：本标签的归声明范围，全局人人可复用
