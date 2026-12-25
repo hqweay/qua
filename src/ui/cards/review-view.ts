@@ -6,7 +6,7 @@
 import { t } from '../../core/infra/msg.ts'
 import type { Block } from '../../core/model/model.ts'
 import { answersBelow, type Card } from '../../core/cards/card.ts'
-import type { RecallGrade } from '../../core/cards/record.ts'
+import type { CardSwitch, RecallGrade } from '../../core/cards/record.ts'
 import { CLOZE_GAP, questionRunsOf, type CardRow } from '../../core/cards/rows.ts'
 import { remaining, type Session } from '../../core/cards/session.ts'
 import { CARD_ARROW, isBlankContent, type Run } from '../../core/model/runs.ts'
@@ -20,6 +20,8 @@ export interface ShownCard {
   path: readonly string[]
   /** 直接挂在哪一行下面；就在文档最外层则没有 */
   above: string | null
+  /** 写在这一块上的备注 */
+  notes: readonly Block[]
   /** 顺序复习里还没到期的卡：只看不评，免得把排期打乱 */
   browse: boolean
 }
@@ -34,7 +36,14 @@ export interface ReviewDeps {
   grade: (g: RecallGrade) => void
   skip: () => void
   undo: () => void
-  toggle: (flag: 'marked' | 'paused' | 'stepped') => void
+  toggle: (flag: CardSwitch) => void
+  /** 眼前这张标成待改（带一句哪里不对）；`null` ＝ 不用改了 */
+  setFix: (why: string | null) => void
+  /** 这个范围里还没改的卡 */
+  fixes: () => readonly CardRow[]
+  clearFix: (row: CardRow) => void
+  /** 备注跟着答案出来，还是按了才看 */
+  notesWithAnswer: () => boolean
   openSource: () => void
   /** 这个范围里一共有几张卡（空态要分清「没有卡」和「都复习完了」） */
   total: () => number
@@ -83,6 +92,8 @@ export class ReviewView {
   private editing: (() => void) | null = null
   /** 展开着的引用原文 */
   private opened = new Map<string, HTMLElement>()
+  /** 这张卡上临时打开的两样；翻到下一张自动作废 */
+  private extra: { card: string; notes: boolean; why: boolean } = { card: '', notes: false, why: false }
 
   constructor(deps: ReviewDeps) {
     this.deps = deps
@@ -91,8 +102,13 @@ export class ReviewView {
     this.scroller.addEventListener('click', (e) => this.onRefClick(e))
   }
 
+  /** 手上有正在打的字：不重画，Esc 先归它 */
   get isEditing(): boolean {
-    return this.editing !== null
+    return this.editing !== null || this.whyInput() !== null
+  }
+
+  private whyInput(): HTMLInputElement | null {
+    return this.foot.querySelector<HTMLInputElement>('.card-why input')
   }
 
   dispose(): void {
@@ -124,6 +140,7 @@ export class ReviewView {
       this.scroller.append(el('p', 'card-hint', t('ui.card.loading')))
       return
     }
+    if (this.extra.card !== shown.card.id) this.extra = { card: shown.card.id, notes: false, why: false }
     const box = el('div', 'card-body')
     const head = el('div', 'card-path', shown.path.join(' › '))
     head.append(el('span', 'card-left', t('ui.card.left', { n: remaining(s) })))
@@ -132,13 +149,16 @@ export class ReviewView {
       flag.append(createIcon('flag', 'sm'))
       head.append(flag)
     }
+    if (shown.row.fix !== undefined) head.append(el('span', 'card-flagged', shown.row.fix === '' ? t('ui.card.fix') : t('ui.card.fixWhy', { why: shown.row.fix })))
     box.append(head)
     if (shown.above !== null) box.append(el('div', 'card-above', shown.above))
     const answer = s.face.t === 'answer'
     this.renderQuestion(box, shown, answer)
     const units = answer ? this.renderAnswer(box, shown, s.face.t === 'answer' ? s.face.shown : null) : 0
+    if (this.notesOpen(shown, answer)) this.renderNotes(box, shown)
     this.scroller.append(box)
     this.scroller.scrollTop = 0
+    if (this.extra.why) this.renderWhy(shown)
     if (!answer) {
       this.foot.append(button('card-main', t('ui.card.reveal'), t('ui.card.space'), () => this.deps.reveal()))
     } else if (s.face.t === 'answer' && s.face.shown !== null) {
@@ -162,6 +182,41 @@ export class ReviewView {
       this.foot.append(row)
     }
     this.renderTools(s, shown, answer)
+    this.whyInput()?.focus({ preventScroll: true })
+  }
+
+  private notesOpen(shown: ShownCard, answer: boolean): boolean {
+    return shown.notes.length > 0 && (this.extra.notes || (answer && this.deps.notesWithAnswer()))
+  }
+
+  private renderNotes(box: HTMLElement, shown: ShownCard): void {
+    const host = el('div', 'card-notes')
+    host.append(el('div', 'card-notes-label', t('ui.card.notes')))
+    for (const n of shown.notes) this.block(n, host)
+    box.append(host)
+  }
+
+  /** 哪里不对：一行就够，回车接着复习 */
+  private renderWhy(shown: ShownCard): void {
+    const row = el('label', 'card-why', t('ui.card.fix'))
+    const input = el('input', 'ui-field') as HTMLInputElement
+    input.value = shown.row.fix ?? ''
+    input.placeholder = t('ui.card.whyHint')
+    input.setAttribute('aria-label', t('ui.card.whyHint'))
+    input.addEventListener('blur', () => this.extra.why && this.endEdit())
+    row.append(input)
+    this.foot.append(row)
+  }
+
+  private toggleFix(): void {
+    const on = this.deps.card()?.row.fix === undefined
+    this.extra.why = on
+    this.deps.setFix(on ? '' : null)
+  }
+
+  private toggleNotes(): void {
+    this.extra.notes = !this.extra.notes
+    this.render()
   }
 
   private renderQuestion(box: HTMLElement, shown: ShownCard, answer: boolean): void {
@@ -310,7 +365,13 @@ export class ReviewView {
     const mark = button('card-tool', t(shown.row.marked ? 'ui.card.unmark' : 'ui.card.mark'), 'F', () => this.deps.toggle('marked'))
     const edit = button('card-tool', t('ui.card.edit'), 'E', () => this.startEdit())
     edit.disabled = !answer
-    bar.append(undo, mark, edit, button('card-tool', t('ui.card.pause'), null, () => this.deps.toggle('paused')))
+    const fix = button('card-tool', t(shown.row.fix === undefined ? 'ui.card.fix' : 'ui.card.unfix'), 'D', () => this.toggleFix())
+    bar.append(undo, mark, edit, fix)
+    // 已经跟着答案出来了，就不再摆一颗按了没变化的按钮
+    if (shown.notes.length > 0 && !(answer && this.deps.notesWithAnswer())) {
+      bar.append(button('card-tool', t(this.extra.notes ? 'ui.card.hideNotes' : 'ui.card.showNotes'), 'H', () => this.toggleNotes()))
+    }
+    bar.append(button('card-tool', t('ui.card.pause'), null, () => this.deps.toggle('paused')))
     if (shown.card.kind === 'forward' && shown.card.answer.blocks.length > 1) {
       bar.append(button('card-tool', t(shown.row.stepped ? 'ui.card.unstep' : 'ui.card.step'), null, () => this.deps.toggle('stepped')))
     }
@@ -331,6 +392,37 @@ export class ReviewView {
     row.append(button('card-tool', t('ui.card.close'), null, () => this.deps.close()))
     box.append(row)
     this.scroller.append(box)
+    const fixes = this.deps.fixes()
+    if (fixes.length > 0) this.renderFixes(fixes)
+  }
+
+  /** 这一轮攒下来要改的，在这里一次改完 */
+  private renderFixes(rows: readonly CardRow[]): void {
+    const list = el('div', 'card-fixes')
+    list.append(el('h3', 'card-fixes-title', t('ui.card.fixes', { n: rows.length })))
+    for (const r of rows) {
+      const item = el('div', 'card-fixing')
+      const line = el('div', 'card-fix-line')
+      line.append(el('span', 'card-name', r.front), el('span', 'card-flagged', r.fix ?? ''))
+      line.append(button('card-tool', t('ui.card.edit'), null, () => void this.editFix(r, item)))
+      line.append(button('card-tool card-link', t('ui.card.fixed'), null, () => {
+        this.editing?.()
+        this.editing = null
+        this.deps.clearFix(r)
+      }))
+      item.append(line)
+      list.append(item)
+    }
+    this.scroller.append(list)
+  }
+
+  private async editFix(r: CardRow, item: HTMLElement): Promise<void> {
+    if (!(await this.deps.loadRef(r.block)) || !item.isConnected) return
+    this.editing?.()
+    this.scroller.querySelector('.card-edit')?.remove()
+    const host = el('div', 'card-edit')
+    item.append(host)
+    this.editing = this.deps.editBlock(r.block, host)
   }
 
   /** 就地改原笔记：改的就是那一块，不是一份副本 */
@@ -346,6 +438,13 @@ export class ReviewView {
   }
 
   endEdit(): void {
+    const input = this.whyInput()
+    if (input) {
+      this.extra.why = false
+      this.deps.setFix(input.value.trim())
+      this.root.focus({ preventScroll: true })
+      return
+    }
     if (!this.editing) return
     this.render()
     this.root.focus({ preventScroll: true })
@@ -353,6 +452,11 @@ export class ReviewView {
 
   /** @returns 吃掉了这一下按键 */
   key(e: KeyboardEvent): boolean {
+    if (this.whyInput()) {
+      if (e.isComposing || (e.key !== 'Escape' && e.key !== 'Enter')) return false
+      this.endEdit()
+      return true
+    }
     if (this.editing) {
       if (e.key !== 'Escape' || e.isComposing) return false
       this.endEdit()
@@ -364,6 +468,8 @@ export class ReviewView {
     if (k === 'z' && s.back) return this.did(() => this.deps.undo())
     if (s.face.t === 'done' || !this.deps.card()) return false
     if (k === 'f') return this.did(() => this.deps.toggle('marked'))
+    if (k === 'd') return this.did(() => this.toggleFix())
+    if (k === 'h') return this.did(() => this.deps.card()!.notes.length > 0 && this.toggleNotes())
     if (s.face.t === 'question') return k === ' ' || k === 'enter' ? this.did(() => this.deps.reveal()) : false
     if (k === 'e') return this.did(() => this.startEdit())
     const main = this.foot.querySelector<HTMLButtonElement>('.card-main, .card-pick')

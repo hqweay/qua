@@ -422,6 +422,52 @@
 .card-edit {
   min-height: 120px;
 }
+.card-fixing .card-edit {
+  min-height: 0;
+  padding: 6px 0;
+}
+.card-notes {
+  margin-top: 18px;
+  padding: 10px 14px;
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface-sunken);
+}
+.card-notes-label {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.card-why {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--ui-warn);
+  white-space: nowrap;
+}
+.card-fixes {
+  width: min(100%, 780px);
+  margin: 0 auto;
+  padding: 0 50px 24px;
+}
+.card-fixes-title {
+  margin: 0 0 6px;
+  font-size: var(--ui-fs-md);
+}
+.card-fixing {
+  padding: 6px 0;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+.card-fix-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.card-fix-line .card-name {
+  flex: 0 1 auto;
+}
+.card-fix-line .card-flagged {
+  flex: 1;
+}
 .card-edit [contenteditable] {
   outline: none;
 }

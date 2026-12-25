@@ -68,7 +68,20 @@ try {
   for (let i = 0; i < 6; i++) await invoke(page, 'core.history/undo')
   check('撤销后还是两张', await badgeIs(page, '2'), await badge(page))
 
+  const host = await page.evaluate(() => [...document.querySelectorAll('#editor .blk')].find((r) => r.textContent.includes('光合作用'))?.dataset.blockId)
+  await invoke(page, 'core.notes/create', { blockId: host })
+  await page.keyboard.type('叶子是绿的')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(1500)
+
   await invoke(page, 'core.card/open')
+  await face(page, 'question')
+  await page.keyboard.press('h')
+  check('按 H 看到备注', await until(page, () => document.querySelector('.card-notes')?.textContent.includes('叶子是绿的') === true), null)
+  await page.keyboard.press('d')
+  await page.locator('.card-why input').fill('太简单')
+  await page.keyboard.press('Enter')
+  check('标成待改', await until(page, () => document.querySelector('.card-path')?.textContent.includes('太简单') === true), null)
   check('先看题，不露答案', (await face(page, 'question')) && (await front(page)) === '光合作用在哪里进行→', await front(page))
   await page.keyboard.press('Space')
   await face(page, 'answer')
@@ -96,6 +109,7 @@ try {
   await invoke(page, 'core.card/manage')
   await until(page, () => document.querySelectorAll('.card-row').length === 2)
   const due = await page.evaluate(() => [...document.querySelectorAll('.card-due-cell')].map((x) => x.textContent))
+  check('重开后待改还在', await page.evaluate(() => document.querySelector('.card-list')?.textContent.includes('太简单')), null)
   check('重开后进度还在', due.length === 2 && due.every((x) => /天后/.test(x)), due)
   await app.close()
 } finally {

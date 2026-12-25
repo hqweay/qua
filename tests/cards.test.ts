@@ -7,13 +7,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cardsOf, cardArrowOf } from '../src/core/cards/card.ts'
-import { reviewsOf, type Review } from '../src/core/cards/record.ts'
+import { isCardFlagList, reviewsOf, type Review } from '../src/core/cards/record.ts'
 import { cardRowsOf, questionRunsOf, type CardRow } from '../src/core/cards/rows.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardScope } from '../src/core/cards/queue.ts'
 import { dueFrom, gradeMemory, isDueToday, progressOf } from '../src/core/cards/schedule.ts'
 import { graded, currentCard, remaining, reveal, showMore, skip, startSession, stepBack } from '../src/core/cards/session.ts'
-import { addReview, dropReview, setCardFlag } from '../src/core/cards/write.ts'
+import { addReview, dropReview, setCardFix, setCardFlag } from '../src/core/cards/write.ts'
 import { dayStartMs } from '../src/core/identity/journal.ts'
+import { mkNoteBlock } from '../src/core/kb/ensure-note.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { diffTouched } from '../src/core/kb/diff.ts'
 import { mkBlock, type Block } from '../src/core/model/model.ts'
@@ -226,6 +227,32 @@ test('并行：卡搬到上一行，复习记录和标记跟着搬', () => {
   assert.equal(reviewsOf(kb.get(plan.kept)!).length, 1)
   const row = rowsOf(kb, kb.store.blocks).find((r) => r.id === id)!
   assert.ok(row.memory && row.marked)
+})
+
+test('待改：可以带一句话也可以空着；改好了不留痕迹，别的标记还在', () => {
+  const b = line('问', '答')
+  const kb = kbOf(b)
+  const id = cardsOf(b, [])[0]!.id
+  const fix = (): string | undefined => rowsOf(kb, kb.store.blocks)[0]!.fix
+  kb.tx((tx) => setCardFix(tx, b.id, id, ''))
+  assert.equal(fix(), '')
+  kb.tx((tx) => setCardFix(tx, b.id, id, '说法不准'))
+  assert.equal(fix(), '说法不准')
+  assert.equal(isCardFlagList(kb.get(b.id)!.props!._cards), true)
+  kb.tx((tx) => setCardFlag(tx, b.id, id, 'marked', true))
+  kb.tx((tx) => setCardFix(tx, b.id, id, null))
+  assert.deepEqual([fix(), rowsOf(kb, kb.store.blocks)[0]!.marked], [undefined, true])
+  kb.tx((tx) => setCardFlag(tx, b.id, id, 'marked', false))
+  assert.equal(kb.get(b.id)!.props?._cards, undefined)
+})
+
+test('备注跟着它评的那一块走：一块上的几张卡都看得到，删掉就没了', () => {
+  const b = line('问', '答', 'both')
+  const [late, early] = [2, 1].map((at) => Object.assign(mkNoteBlock([{ block: b.id, anno: `a${at}` }, { block: b.id, anno: `c${at}` }]), { created: at }))
+  const kb = kbOf(b, late!, early!, mkNoteBlock([{ block: 'elsewhere', anno: 'x' }]))
+  assert.deepEqual(rowsOf(kb, kb.store.blocks).map((r) => r.notes), [[early!.id, late!.id], [early!.id, late!.id]])
+  kb.tx((tx) => tx.remove(early!.id))
+  assert.deepEqual(rowsOf(kb, kb.store.blocks)[0]!.notes, [late!.id])
 })
 
 test('复制整块：副本从零学起；移到别处：进度还在', () => {

@@ -6,7 +6,7 @@
 import type { Tx } from '../kb/types.ts'
 import type { Block } from '../model/model.ts'
 import { uuidv7Hex } from '../model/ids.ts'
-import { cardFlagsOf, putCardFlags, putReviews, reviewsOf, type CardFlags, type Grade, type Review } from './record.ts'
+import { cardFlagsOf, putCardFlags, putReviews, reviewsOf, type CardFlags, type CardSwitch, type Grade, type Review } from './record.ts'
 import { gradeMemory, progressOf } from './schedule.ts'
 
 /** 记一次评分，返回那条记录。`grade: 0` ＝ 从头学 */
@@ -31,12 +31,27 @@ export function dropReview(tx: Tx, blockId: string, reviewId: string): void {
   tx.patch(blockId, (b) => putReviews(b, reviewsOf(b).filter((r) => r.id !== reviewId)))
 }
 
-export function setCardFlag(tx: Tx, blockId: string, card: string, flag: keyof Omit<CardFlags, 'id'>, on: boolean): void {
+export function setCardFlag(tx: Tx, blockId: string, card: string, flag: CardSwitch, on: boolean): void {
+  patchFlags(tx, blockId, card, (f) => {
+    if (on) f[flag] = true
+    else delete f[flag]
+  })
+}
+
+/** 标成待改（可带一句哪里不对）；`null` ＝ 改好了 */
+export function setCardFix(tx: Tx, blockId: string, card: string, why: string | null): void {
+  patchFlags(tx, blockId, card, (f) => {
+    if (why === null) delete f.fix
+    else f.fix = why
+  })
+}
+
+/** 一格都不剩就整条去掉：没动过的卡不留痕迹 */
+function patchFlags(tx: Tx, blockId: string, card: string, change: (f: CardFlags) => void): void {
   tx.patch(blockId, (b) => {
     const list = cardFlagsOf(b)
     const next: CardFlags = { id: card, ...list.find((f) => f.id === card) }
-    if (on) next[flag] = true
-    else delete next[flag]
+    change(next)
     const rest = list.filter((f) => f.id !== card)
     putCardFlags(b, Object.keys(next).length > 1 ? [...rest, next] : rest)
   })

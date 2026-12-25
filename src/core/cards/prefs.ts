@@ -11,6 +11,8 @@ export interface CardPrefs {
   groupBy: CardGroupBy
   /** 点「复习」开在哪：悬浮窗或页签 */
   place: 'float' | 'tab'
+  /** 备注什么时候出来：跟着答案，还是按了才看 */
+  notes: 'answer' | 'ask'
 }
 
 /** 「存为常用」的一份范围 */
@@ -20,7 +22,7 @@ export interface CardPick {
   scopes: CardScope[]
 }
 
-export const DEFAULT_CARD_PREFS: CardPrefs = { newPerDay: 20, retention: 0.9, mode: 'due', groupBy: 'doc', place: 'float' }
+export const DEFAULT_CARD_PREFS: CardPrefs = { newPerDay: 20, retention: 0.9, mode: 'due', groupBy: 'doc', place: 'float', notes: 'answer' }
 export const CARD_RETENTIONS = [0.8, 0.85, 0.9, 0.95] as const
 
 export function normalizeCardPrefs(raw: unknown): CardPrefs {
@@ -32,6 +34,7 @@ export function normalizeCardPrefs(raw: unknown): CardPrefs {
     mode: o.mode === 'order' ? 'order' : 'due',
     groupBy: (CARD_GROUPS as readonly unknown[]).includes(o.groupBy) ? (o.groupBy as CardGroupBy) : d.groupBy,
     place: o.place === 'tab' ? 'tab' : 'float',
+    notes: o.notes === 'ask' ? 'ask' : 'answer',
   }
 }
 

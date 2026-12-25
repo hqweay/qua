@@ -50,7 +50,12 @@ export interface CardFlags {
   paused?: true
   /** 答案逐条显示 */
   stepped?: true
+  /** 待改：复习时发现这张卡有问题，先记着，过完这一轮再改。值是哪里不对，可以是空串 */
+  fix?: string
 }
+
+/** 只有开和关的那几格 */
+export type CardSwitch = Exclude<keyof CardFlags, 'id' | 'fix'>
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v !== ''
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -75,7 +80,7 @@ function isReview(v: unknown): v is Review {
 function isCardFlags(v: unknown): v is CardFlags {
   if (!v || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
-  return isId(o.id) && [o.marked, o.paused, o.stepped].every((x) => x === undefined || x === true)
+  return isId(o.id) && [o.marked, o.paused, o.stepped].every((x) => x === undefined || x === true) && (o.fix === undefined || typeof o.fix === 'string')
 }
 
 const isListOf = (one: (v: unknown) => v is { id: string }) => (v: unknown): boolean =>
