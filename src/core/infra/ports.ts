@@ -23,7 +23,7 @@ import type { CoverPatch } from '../views/cover.ts'
 import type { UndoKind } from '../model/undo.ts'
 import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
-import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
+import type { QueryNode, QuerySpec } from '../query/query.ts'
 import type { AutomationDef } from '../automation/automation.ts'
 import type { RunProposal } from '../automation/proposal.ts'
 import type { Cardinality, UiPosition } from '../props/props.ts'
@@ -31,6 +31,7 @@ import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
 import type { SettingsSection } from '../views/surface.ts'
+import type { DerivedLensPatch } from '../views/mount.ts'
 import type { CalendarMode, CardsPreset, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
@@ -1009,7 +1010,7 @@ export interface App {
   /** 换这一栏选的视图（配置在 local tab 自己身上） */
   setMountTabView(host: MountHost, tabId: string, view: string): boolean
   /**
-   * **派生栏的镜头**：往基条件上叠加筛选/排序（不替换基条件）。
+   * **派生栏的镜头**：叠加筛选/排序，或换掉整条默认规则（`where`；`null` ＝恢复默认）。
    *
    * 配置写在这一栏的条目上：块宿主 `_mounts`（内容）、日记宿主 `Prefs.journalMounts`
    * （设备态）。过去的日记天不可编辑（与整条 tab 条同一条准入）。
@@ -1018,14 +1019,7 @@ export interface App {
   setDerivedLens(
     host: MountHost,
     source: DerivedSource,
-    patch: {
-      filter?: QueryNode | null
-      sort?: SortKey[] | null
-      showPaths?: boolean | null
-      calendar?: { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode } | null
-      displayProps?: string[] | null
-      cards?: ViewConfig['cards'] | null
-    },
+    patch: DerivedLensPatch,
   ): boolean
   /** **固定派生栏**（引用/成员/同类/提及 → local）：把现算的条件变成一栏可编辑的查询 */
   /**
@@ -1468,6 +1462,8 @@ export interface App {
   setViewPaths(owner: ViewOwnerRef, showPaths: false | null): boolean
   /** 打开**切片构建器**：与「视图… → 编辑切片…」同一台浮层（点抬头 chip 也走这里） */
   openViewSlice(owner: ViewOwnerRef, viewId: string, anchor?: DOMRect | null): void
+  /** 从刚才右键的那条结果开始多选；不在结果里返回 `false` */
+  pickResult(): boolean
   /** 「视图…」菜单：列出默认看法 ＋ 已有视图 ＋ 新建…（**纯 UI**，落在装配层） */
   openViewMenu(
     owner: ViewOwnerRef,

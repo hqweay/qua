@@ -13,6 +13,8 @@ export interface RowPickDeps {
   /** 哪些 id 是一条结果（展开出来的上下文子块不是）；点下去那一刻取一次 */
   targets: () => ReadonlySet<string>
   pick: (id: string, extend: boolean) => void
+  /** 从菜单进来的：焦点交给批量条，方向键接着挑、Esc 能退 */
+  focusBar: () => void
 }
 
 /** 只吞指针手势：滚轮、右键菜单照旧 */
@@ -29,10 +31,51 @@ export function bindRowPick(root: HTMLElement, deps: RowPickDeps): () => void {
     const id = pickedIdAt(e.target, (x) => targets.has(x))
     if (id !== null) deps.pick(id, (e as MouseEvent).shiftKey)
   }
+  // 右键菜单里的「多选」要知道刚才点的是哪一列结果里的哪一条
+  const onMenu = (e: Event): void => {
+    if (!(e.target instanceof Element) || deps.picking() || !deps.canBegin()) return
+    const targets = deps.targets()
+    const id = pickedIdAt(e.target, (x) => targets.has(x))
+    if (id !== null) {
+      aimed = {
+        pick: () => {
+          deps.pick(id, false)
+          // 菜单关掉时会把焦点还给原来那一行，等它还完
+          requestAnimationFrame(deps.focusBar)
+        },
+      }
+    }
+  }
+  watchAim()
+  root.addEventListener('contextmenu', onMenu, true)
   for (const type of SWALLOW) root.addEventListener(type, onEvent, true)
   return () => {
+    root.removeEventListener('contextmenu', onMenu, true)
     for (const type of SWALLOW) root.removeEventListener(type, onEvent, true)
   }
+}
+
+/** 最近一次右键落在哪条结果上；点在别处就是 `null` */
+let aimed: { pick: () => void } | null = null
+let watching = false
+
+/** 每次右键先清掉上一次的：捕获从文档往下走，结果列表随后再把自己那条记上 */
+function watchAim(): void {
+  if (watching) return
+  watching = true
+  document.addEventListener('contextmenu', () => {
+    aimed = null
+  }, true)
+}
+
+/** 这次右键的块菜单要不要给「多选」 */
+export const canPickAimed = (): boolean => aimed !== null
+
+/** 从右键那一条开始多选 */
+export function pickAimed(): boolean {
+  if (!aimed) return false
+  aimed.pick()
+  return true
 }
 
 /** 链接、标签、块标上的 Ctrl＋点击另有意思（在新页签打开），不抢 */

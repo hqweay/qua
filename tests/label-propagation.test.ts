@@ -165,3 +165,10 @@ test('部分工作集：只按已装载索引的入向边报依赖源，不扫�
   assert.deepEqual(d.labelSources, ['loaded'])
   assert.equal(store.probe.rebuildCount, rebuildsAfterIndex, '不因改名重建索引')
 })
+
+test('改底部面板的配置不算改名：带着这个标签的行和卡片不跟着重画', () => {
+  const { kb, deltas } = scene()
+  kb.tx((tx) => tx.setProp('page', '_mounts', [{ kind: 'derived', source: 'refs', id: 'refs', sort: [{ by: 'created', dir: 'asc' }] }]))
+  assert.equal(deltas.length, 1)
+  assert.equal(deltas[0]!.labelTargets, undefined)
+})

@@ -15,7 +15,7 @@
  *     撤销/重做只对那几块生成 op（`kb/scoped.ts`）。
  */
 import { UndoStack, type DeviceUndoStep, type UndoKind } from './undo.ts'
-import type { Block } from './model.ts'
+import type { Block, SystemPropId } from './model.ts'
 import { ALIASES_PROP, DELETED_AT_PROP, isDeleted, primaryAliasOf } from './model.ts'
 import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '../relations/relations.ts'
 import type { Sel } from './selection.ts'
@@ -175,6 +175,12 @@ const LABEL_EDGE_KINDS = new Set<RelationEdge['kind']>([
   'annotates',
   'belongsTo',
 ])
+
+/**
+ * 改了也不影响「别处怎么显示这一块」的格子：底部面板挂哪几栏、怎么筛怎么排。
+ * 标签的面板换一次排序，不该让带着它的每一行、每一张卡都重画一遍。
+ */
+const NOT_A_LABEL: ReadonlySet<string> = new Set<SystemPropId>(['_mounts'])
 
 /** 这块的显示名是否由正文派生（有主名叶子或日记日期就不是） */
 function labelDerivesFromContent(b: Block | undefined): boolean {
@@ -621,7 +627,7 @@ export class BlockStore {
     for (const op of ops) {
       if (op.e === 'prop') {
         // 属性低频（非打字）：任何一格都可能改显示名/身份色/图标/类型兜底或状态图标
-        labelTargets.add(op.block)
+        if (!NOT_A_LABEL.has(op.name)) labelTargets.add(op.block)
         continue
       }
       if (op.e !== 'block' || op.op !== 'upsert' || op.value.content === undefined) continue

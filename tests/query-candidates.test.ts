@@ -342,6 +342,13 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
    *   · `empty:true` 命中「没有这一栏」的块（行存在性的反面）。
    */
   { name: 'prop _type eq 缺省类型（缺键＝默认）', spec: { where: { prop: { id: '_type', eq: 'outline' } } } },
+  { name: 'prop _type eq 标签', spec: { where: { prop: { id: '_type', eq: 'tag' } } } },
+  { name: 'prop _type eq 页', spec: { where: { prop: { id: '_type', eq: 'page' } } } },
+  { name: 'prop _type eq 日记', spec: { where: { prop: { id: '_type', eq: 'journal' } } } },
+  { name: 'prop _type eq 文档', spec: { where: { prop: { id: '_type', eq: 'doc' } } } },
+  { name: 'prop _type eq 查询', spec: { where: { prop: { id: '_type', eq: 'query' } } } },
+  { name: 'not: prop _type eq 缺省类型', spec: { where: { not: { prop: { id: '_type', eq: 'outline' } } } } },
+  { name: 'not: prop _type eq 标签', spec: { where: { not: { prop: { id: '_type', eq: 'tag' } } } } },
   { name: 'prop _type eq 代码块', spec: { where: { prop: { id: '_type', eq: 'core/code' } } } },
   { name: 'prop _type neq 缺省类型', spec: { where: { prop: { id: '_type', neq: 'outline' } } } },
   { name: 'prop _type exists:true', spec: { where: { prop: { id: '_type', exists: true } } } },
@@ -448,16 +455,10 @@ test('_type / _callout 的候选走列与类型，不再下推成属性行', () 
       mode: 'eq',
     })
     assert.deepEqual(plan({ where: { prop: { id: '_type', eq: 'outline' } } }), {
-      k: 'type',
-      type: 'outline',
-      mode: 'eq',
-      includeDefault: true,
-    })
-    assert.deepEqual(plan({ where: { prop: { id: '_type', neq: 'outline' } } }), {
-      k: 'type',
-      type: 'outline',
-      mode: 'neqDefault',
-    })
+      k: 'all',
+      plans: [{ k: 'type', type: 'outline', mode: 'eq', includeDefault: true }, { k: 'visible' }],
+    }, '标签、页也没写类型：候选只是超集')
+    assert.deepEqual(plan({ where: { prop: { id: '_type', neq: 'outline' } } }), { k: 'visible' }, '标签、页都「不是正文块」')
     assert.equal(plan({ where: { prop: { id: '_type', exists: true } } }).k, 'visible')
     assert.equal(plan({ where: { prop: { id: '_type', exists: false } } }).k, 'none')
     assert.equal(plan({ where: { prop: { id: '_callout', empty: true } } }).k, 'visible')

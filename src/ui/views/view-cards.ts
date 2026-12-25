@@ -165,6 +165,17 @@ export interface ViewCardsDeps {
 /** 「未设置」这一列的内部键与分桶口径都住在 `grouping.ts`（表格的分组共用） */
 const UNSET = GROUP_UNSET
 
+/**
+ * 把已经在文档里的节点挪到末尾，不经过「摘下来」那一步。
+ *
+ * 屏外的卡不排版，占位高度靠浏览器记着它上次多高；摘下重挂会把这份记忆清掉，
+ * 整面高度先塌一下再长回来。跨父节点挪不了时才退回老办法。
+ */
+function moveToEnd(list: HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }, el: HTMLElement): void {
+  if (list.moveBefore && el.isConnected && list.isConnected) list.moveBefore(el, null)
+  else list.appendChild(el)
+}
+
 export class ViewCards {
   /** 引用解析用（呈现摘要现算名字）：组名与标签 chip 共用这一只箭头 */
   private readonly kbFind: FindBlock
@@ -246,19 +257,19 @@ export class ViewCards {
     return `${this.faceKeyOf(view, true)}|${this.skeletonOf(view)}`
   }
 
-  /** 骨架签名：布局 ＋ 每张卡在哪一列（不含卡面）。卡面只有白名单变时，骨架不变 ⇒ 走就地补丁不拆卡 */
+  /** 骨架签名：布局 ＋ 每张卡在哪一列（不含卡面，也不含次序——换个次序不该拆卡）。卡面只有白名单变时，骨架不变 ⇒ 走就地补丁不拆卡 */
   private skeletonOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
     const key = view?.groupBy ?? ''
     const empty = this.deps.records().length === 0 ? this.deps.empty?.() : undefined
     const emptySig = empty ? `|empty:${empty.text}|${empty.hint ?? ''}` : ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
-      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}${emptySig}`
+      return `${layout}|${this.deps.records().map((r) => r.block.id).sort().join(',')}${emptySig}`
     }
     const o = this.bucketOpts(view)
     const { buckets } = bucketize(this.deps.records(), key, o)
     return `${layout}|${key}${emptySig}|` + buckets
-      .map((b) => `${b.id}:${b.records.map((r) => r.block.id).join(',')}`)
+      .map((b) => `${b.id}:${b.records.map((r) => r.block.id).sort().join(',')}`)
       .sort()
       .join('|')
   }
@@ -293,11 +304,11 @@ export class ViewCards {
 
   /**
    * 显示排序只改顺序、不改这一屏的卡片集合与分组。此时把已有的卡片节点按新序
-   * `appendChild` 搬一遍即可（DOM 节点不变 ⇒ 封面不重载、滚动与 hover 不丢），
+   * 搬一遍即可（DOM 节点不变 ⇒ 封面不重载、滚动与 hover 不丢），
    * 不做 `replaceChildren`——那会把整批卡拆掉重建，肉眼就是「消失又出现」。
    * 只处理网格与值分组的列内顺序；结构分组/animated 换列等复杂形状仍走整片重画。
    *
-   * ⚠️ **同序不搬**：`appendChild` 就算目标位置和现在一样也会摘下重挂——节点身份
+   * ⚠️ **同序不搬**：就算目标位置和现在一样也会摘下重挂——节点身份
    * 没变、观感却是一整片闪（图层与悬停态全失效）。一次配置写入常常触发两次
    * `render()`，第二遍顺序已对，搬一遍纯属自闪；先比序、相等直接返回。
    */
@@ -310,7 +321,7 @@ export class ViewCards {
       if (ids.length === 0 || ids.length !== byId.size || ids.some((id) => !byId.has(id))) return false
       const domOrder = [...byId.keys()]
       if (domOrder.every((id, i) => id === ids[i])) return true
-      for (const id of ids) this.root.appendChild(byId.get(id)!)
+      for (const id of ids) moveToEnd(this.root, byId.get(id)!)
       return true
     }
     const key = view?.groupBy ?? ''
@@ -343,7 +354,7 @@ export class ViewCards {
       if (p.same) continue
       for (const id of p.ids) {
         const el = byId.get(id)
-        if (el) p.list.appendChild(el)
+        if (el) moveToEnd(p.list, el)
       }
     }
     return true
@@ -427,6 +438,7 @@ export class ViewCards {
       this.render()
       return
     }
+    this.reorderInPlace(view)
     const wanted = new Set(ids)
     /**
      * **子块的改动也要修到它的卡**：卡画的是记录的整棵子树，别处改了子块

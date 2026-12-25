@@ -24,7 +24,7 @@ import {
   derivedRecordsForIds,
   derivedRecordsFromHits,
   derivedRecordsOf,
-  derivedSpecOf,
+  derivedBaseOf,
   type DerivedLens,
   type DerivedSource,
   type ViewRecord,
@@ -250,7 +250,7 @@ function candidateStream(
   }
 
   const context: QueryContext = { selfId: host.id, excludeIds: [host.id] }
-  const spec = (): QuerySpec | null => derivedSpecOf(host, deps.store.blocks, source)
+  const spec = (): QuerySpec | null => derivedBaseOf(host, deps.store.blocks, source, lens)
 
   const loadCandidatePageLimit = (limit: number): number =>
     Math.min(400, Math.max(40, Math.min(limit, 160)))

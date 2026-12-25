@@ -236,6 +236,29 @@ test('RowWindow.refresh(anchor)：锚点仍在时保留旧前缀位置，不回�
   win.dispose()
 })
 
+test('RowWindow.swap：换排序时旧行一直在，新的装到同样多才一次换过去', async () => {
+  const all = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6']
+  const streamOf = (data: string[]) => ({
+    async page(after: string | null, limit: number) {
+      const start = after === null ? 0 : Number(after)
+      const end = Math.min(data.length, start + limit)
+      return { rows: data.slice(start, end), next: end >= data.length ? null : String(end), revision: 1 }
+    },
+    dispose() {},
+  })
+  const win = new RowWindow(streamOf(all), { pageSize: 2 })
+  await win.open()
+  await win.more()
+  const seen: number[] = []
+  win.subscribe(() => seen.push(win.snapshot().rows.length))
+  const done = win.swap(streamOf([...all].reverse()))
+  assert.deepEqual(win.snapshot().rows, ['r0', 'r1', 'r2', 'r3'], '还没装好：旧行原样')
+  await done
+  assert.deepEqual(win.snapshot().rows, ['r6', 'r5', 'r4', 'r3'])
+  assert.deepEqual(seen, [4], '只通知一次，行数没有先掉再涨')
+  win.dispose()
+})
+
 test('部分装载的精确计数：成员/同类/属性使用者/当日新建不走全量加载', async () => {
   const { db, close } = tmpDb()
   const day = '2026-12-16'

@@ -7,6 +7,7 @@
  * 编辑器事件表与「关闭所有浮层」要从外面清它——状态只此一份，不许复制成两份。
  * 森林与 registry 都是**现取**的：换库之后这里必须看到新库；装配顺序晚于本片的也照此办理。
  */
+import { canPickAimed } from '../../ui/query/row-pick.ts'
 import { MENU_WIDTHS, paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
 import {
   createTriggers,
@@ -1161,7 +1162,7 @@ function showMenu(req: MenuRequest): void {
     return
   }
   if (req.kind === 'menu') {
-    const ctx = menuCtxOf(req)
+    const ctx = { ...menuCtxOf(req), blockInResults: req.target !== undefined && canPickAimed() }
     const surface = req.target?.surface
     const omitted = new Set(req.omitCommands ?? [])
     const withAutomations = (r: Row): Row =>
