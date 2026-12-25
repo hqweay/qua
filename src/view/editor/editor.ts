@@ -58,7 +58,6 @@ import {
   isEmbedBlock,
   isAutoMirrorBlock,
   ordinaryBlockRef,
-  isDividerBlock,
   isMathBlock,
   MATH_TEXT_PROP,
   mathBodyOf,
@@ -1186,6 +1185,12 @@ export class BlockEditor {
    *    于是边界永远看不到「写过」。块的粒度不受编辑期怎么切的影响。
    */
   private edited = new Set<string>()
+  /**
+   * 组合期写进模型、但当拍按规则不能重画的行。组合结束那一拍若 runs 已与模型相同，
+   * 按这里补一次内容形状重画：不逐项列举空内容派生的 DOM 属性
+   *（`data-hint`／`data-ph`／`data-divider-empty`／`marker-quiet`…），新增一种也不会漏。
+   */
+  private readonly contentRepaintPending = new Set<string>()
   /** 事件监听面：比 container 大一圈（点空白、拖拽落点都在它上面），见 `ViewOpts.blankArea` */
   blankArea: HTMLElement
   /** 真正露在屏幕上的那块：窗口化、换窗、定位都按它，不按 `blankArea` 的高度 */
@@ -4564,7 +4569,8 @@ export class BlockEditor {
     if (this.editBase?.id !== id) this.beginEdit(block)
     const next = this.readRunsOf(id)
     if (sameRuns(next, block.content)) {
-      if (reRender && this.contentShapeStale(id, block)) {
+      // 组合期写过的行在结束这一拍补一次内容形状重画（占位／提示／空锚都是内容派生的 DOM 形状）
+      if (reRender && this.contentRepaintPending.delete(id)) {
         const caret = this.sel ? this.sel.aOff : null
         this.renderBlock(id, true)
         if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
@@ -4595,6 +4601,7 @@ export class BlockEditor {
     const updatedBlock = this.store.find(id) ?? block
     const mirrorFlipped = wasAutoMirror !== isAutoMirrorBlock(updatedBlock)
     if (reRender || mirrorFlipped) {
+      this.contentRepaintPending.delete(id)
       // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
       // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
       this.renderBlock(id, !mirrorFlipped)
@@ -4605,30 +4612,12 @@ export class BlockEditor {
       } else if (caret !== null) {
         this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
       }
+    } else {
+      // 组合期模型已跟上、DOM 不能换：记下这一行，组合结束后按形状补画
+      this.contentRepaintPending.add(id)
     }
     // 文本改了哪一块是已知的：带上 id，查询视图据此判断「结果里的内容变没变」
     this.emitChange('text', [id])
-  }
-
-  /**
-   * 组合期模型随预编辑串更新、DOM 不重画；结束那一拍 runs 可能已相同，
-   * 但空内容派生的 DOM 形状（分割线零宽锚／空块占位／文档正文提示）仍是旧的。
-   * 这种形状差异必须在提示重新显形前换掉，不能等延时的补渲染。
-   */
-  private contentShapeStale(id: string, block: Block): boolean {
-    const el = this.blockEl(id)
-    const tx = this.txEl(id)
-    if (!el || !tx) return false
-    if (isDividerBlock(block)) return (el.dataset.dividerEmpty === '1') !== isEmptyContent(block.content)
-    if (!isEmptyContent(block.content)) {
-      if (tx.dataset.ph !== undefined && tx.dataset.phReadonly === undefined) return true
-      // 空块上静默的块标（普通可写行）在组合提交里被写成有字后也要恢复常驻：
-      // 组合期不重渲染，`contentShapeStale` 是这一格唯一的补画信号
-      if (el.dataset.markerQuiet === '1') return true
-      // 正文提示同理：有字后 `data-hint` 还挂着，等到延时补画就会在提交后叠几帧字
-      if (tx.dataset.hint !== undefined) return true
-    }
-    return false
   }
 
   /** 本编辑器自己已挂载的行元素（O(1) 行表；不落到 DOM 定向扫描） */
