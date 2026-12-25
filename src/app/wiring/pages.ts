@@ -71,6 +71,7 @@ import type { CiteLocator } from '../../core/relations/cite.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { loadFeedWindow, type FeedGeometry } from '../feed-window.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
+import { arrive } from '../../ui/motion.ts'
 import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
 import type { TxRun } from '../commands/types.ts'
@@ -88,7 +89,8 @@ export interface SplitPort {
   focusedTab: () => string | null
   focusMain: () => void
   /** 当前副面板换成这张页签 */
-  showTab: (tabId: string) => void
+  /** `from`：新的一屏从哪一侧滑进来 */
+  showTab: (tabId: string, from: -1 | 1) => void
   /** 副面板里的页签换了内容（跳转／前进后退）：按新的 `activeId` 重建这一格 */
   reload: (tabId: string) => void
   /** 把副面板此刻的位置收回页签状态 */
@@ -268,6 +270,7 @@ export function setupPages(deps: PagesDeps) {
     feed: boolean
     restore: { state: ViewState; focus: boolean; fallbackCaret: boolean } | null
     through: string
+    toward: -1 | 1
   }
   /** 所有页签共有的身份与显示覆盖（会话态，关掉页签即消失） */
   type TabCommon = {
@@ -505,6 +508,7 @@ export function setupPages(deps: PagesDeps) {
     }
     tabs.push(tab)
     activeTabId = tab.id
+    shown = screenOf(tab)
     syncNav()
     emitTabs()
   }
@@ -613,18 +617,29 @@ export function setupPages(deps: PagesDeps) {
     return tab
   }
 
+  /** 上一次露面的是哪一屏、排在第几张页签；历史前进后退自己指定方向 */
+  let shown: { key: string; at: number } | null = null
+  let toward: -1 | 0 | 1 = 0
+  const screenOf = (tab: TabState): { key: string; at: number } => ({
+    key: tab.kind !== 'block' ? tab.id : `${tab.id}/${tab.feed ? 'feed' : tab.activeId}`,
+    at: tabs.indexOf(tab),
+  })
+
   /**
-   * 换 tab 是「另一屏进来」，不是这一屏在滚：把位置恢复藏进一次极短的不透明度入场。
-   * 只动 opacity，不动几何；滚动仍按块锚点真实恢复，不拿平滑滚动冒充过渡。
+   * 中心这一屏装好了：真的换了一屏才滑进来。
+   * 切页签、开页、前进后退都在装完时走到这里；重装同一屏（切视图、排序、刷新）认得出来，不动。
    */
-  function enterTabSurface(el: HTMLElement): void {
-    el.classList.remove('surface-tab-enter')
-    // 重放入场需要一次布局；只读 offsetWidth，不改任何样式
-    void el.offsetWidth
-    el.classList.add('surface-tab-enter')
-    // 播完摘掉：否则类名常驻，读动画状态分不清「刚播过」和「这次没播」。
-    // 用属性赋值而不是 addEventListener：没播成的那次（面当场又藏起来）不派事件，监听会越攒越多
-    el.onanimationend = () => el.classList.remove('surface-tab-enter')
+  function settleIn(): void {
+    const tab = currentTab()
+    if (!tab) return
+    const last = shown
+    shown = screenOf(tab)
+    const dir = toward || (last && shown.at < last.at ? -1 : 1)
+    toward = 0
+    if (!last || last.key === shown.key) return
+    const { centerSurfaceEl, scrollEl } = deps.getChrome()
+    const doc = scrollEl.firstElementChild
+    arrive(centerSurfaceEl.hidden && doc instanceof HTMLElement ? doc : centerSurfaceEl, dir)
   }
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块 tab 装编辑器；表面 tab 交给表面宿主 */
@@ -635,17 +650,15 @@ export function setupPages(deps: PagesDeps) {
     if (tab.kind !== 'block') {
       // 终点面／起步面：编辑器保持上一份块视图原样（回来时原位恢复），身体归表面宿主
       deps.onSurface?.(tab.kind === 'blank' ? { kind: 'newtab' } : surfaceRefOf(tab))
-      enterTabSurface(deps.getChrome().centerSurfaceEl)
       deps.syncCrumbs(true)
       deps.renderDocks()
       flushPlay(undefined)
       syncNav()
       emitTabs()
+      settleIn()
       return
     }
     deps.onSurface?.(null)
-    const blank = deps.getChrome().blankAreaEl
-    const topBefore = blank.scrollTop
     deps.getWs().activeId = tab.activeId
     // 某个空天壳的 tab 停着期间，那一天可能已被别处物化/恢复：跟到真实的块，别留旧壳
     if (tab.kind === 'block' && tab.doc.roots.length === 0 && tab.shells.length === 1) {
@@ -664,9 +677,6 @@ export function setupPages(deps: PagesDeps) {
     renderMounts()
     renderDrawer()
     mainEd.restoreViewState(tab.state, { focus: true, fallbackCaret: true })
-    // 只有真的要跨一段滚动位时才需要掩盖这次换面；两屏都在顶部时，
-    // 无条件淡入会把「日期几乎一样的两本日记」读成闪一下（实测反馈）
-    if (Math.abs(blank.scrollTop - topBefore) > 4) enterTabSurface(blank)
     deps.syncCrumbs()
     deps.renderDocks()
     deps.scheduleSave()
@@ -680,6 +690,7 @@ export function setupPages(deps: PagesDeps) {
     flushPlay(tab)
     syncNav()
     emitTabs()
+    settleIn()
   }
 
   /** 主面板换成这张页签（不看分屏；调用方保证它没露在副面板里） */
@@ -705,7 +716,8 @@ export function setupPages(deps: PagesDeps) {
     }
     const inPane = s !== null && s.focusedTab() !== null
     if (inPane && id !== activeTabId && paneCapable(tab)) {
-      s.showTab(id)
+      const was = tabs.findIndex((x) => x.id === s.focusedTab())
+      s.showTab(id, tabs.indexOf(tab) < was ? -1 : 1)
       emitTabs()
       return true
     }
@@ -790,7 +802,7 @@ export function setupPages(deps: PagesDeps) {
       const made = makeTabWithRoots(id, false, rootsFor(b))
       if (!made) return
       tabs.splice(tabs.indexOf(tab) + 1, 0, made)
-      s.showTab(made.id)
+      s.showTab(made.id, 1)
       emitTabs()
       return
     }
@@ -863,7 +875,7 @@ export function setupPages(deps: PagesDeps) {
         const at = tabs.indexOf(tab)
         if (at < 0) return false
         tabs.splice(at + 1, 0, made)
-        split()?.showTab(made.id)
+        split()?.showTab(made.id, 1)
         emitTabs()
         return true
       }
@@ -1461,6 +1473,7 @@ export function setupPages(deps: PagesDeps) {
       skipNextFocus = false
     }
     emitTabs()
+    settleIn()
     deps.onLoaded?.()
   }
 
@@ -1668,6 +1681,7 @@ export function setupPages(deps: PagesDeps) {
        */
       if (isReplay) {
         pendingRestore = pendingReplay!.restore ? { ...pendingReplay!.restore } : null
+        toward = pendingReplay!.toward
         pendingReplay = null
       } else if (view?.restore === 'saved' && tab) {
         const saved = tab.viewStates.get(viewKey(id, feed, activeViewRootId(id)))
@@ -1887,6 +1901,7 @@ export function setupPages(deps: PagesDeps) {
           ? { state: point.state, focus: Boolean(point.state.sel) || hasMirrorFocus(point.state), fallbackCaret: false }
           : null,
         through: point.feed ? (point.anchorDate ?? '') : '',
+        toward: dir === 'back' ? -1 : 1,
       }
       pendingReplay = token
       pendingRestore = null

@@ -3432,6 +3432,9 @@ const blankComments = (s) =>
     const f = join(ROOT, p)
     if (!existsSync(f) || !/new Follower\(/.test(blankComments(readFileSync(f, 'utf8')))) hits.push(`${p} 没有接 Follower：手上的东西会贴死在指针上`)
   }
+  // 块要更跟手；卡片盒保持原来的分量
+  for (const p of ['src/view/editor/drag-room.ts', 'src/view/editor/drag-ghost.ts']) if (!/new Follower\([\s\S]{0,200}?HAND_SPRING\)/.test(readFileSync(join(ROOT, p), 'utf8'))) hits.push(`${p} 的 Follower 没用 HAND_SPRING：拖块会掉回慢的那根弹簧`)
+  if (/HAND_SPRING/.test(readFileSync(join(ROOT, 'src/ui/library/folder-face.ts'), 'utf8'))) hits.push('src/ui/library/folder-face.ts 用了 HAND_SPRING：卡片盒的手感不该跟着块变')
   let docks = 0
   for (const f of ts) {
     const src = blankComments(readFileSync(f, 'utf8'))
@@ -3486,6 +3489,123 @@ const blankComments = (s) =>
     hits: badges === 0 ? 1 : hits.length,
     detail: badges === 0 ? ['一处角标都没扫到：类名改了，本条在空转'] : hits,
     note: '入口条 overflow: hidden，伸出去的那一截看不见',
+  })
+}
+
+/* [74] 窗口外框推不动；右槽换面孔不和滑动叠在一起 */
+{
+  const hits = []
+  let shells = 0
+  for (const f of cssFiles) {
+    const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    for (const m of src.matchAll(/(?:^|\})\s*#app\s*\{([^{}]*)\}/g)) {
+      const flow = /overflow(?:-x)?:\s*([a-z]+)/.exec(m[1])
+      if (!flow) continue
+      shells++
+      if (flow[1] !== 'clip') hits.push(`${rel(f)}:${src.slice(0, m.index + m[0].indexOf(flow[0])).split('\n').length} #app 的 overflow 是 ${flow[1]}：里面一抢焦点，整个窗口会被横着推走`)
+    }
+  }
+  const p = 'src/app/wiring/ai-batch.ts'
+  const src = blankComments(readFileSync(join(ROOT, p), 'utf8'))
+  let slots = 0
+  for (const m of src.matchAll(/\n  function (\w+)\([^\n]*\{\n([\s\S]*?)\n  \}\n/g)) {
+    if (!/\bapplySlot\(/.test(m[2])) continue
+    slots++
+    if (/\bsetDockAssistant\(false\)|\bparkHidden\(/.test(m[2])) hits.push(`${p} ${m[1]}：开合右槽时当场撤走助手，滑走的会是原来的卡片；该走 giveBackSlot`)
+    const on = m[2].indexOf('setDockAssistant(true)')
+    if (on > m[2].indexOf('applySlot(')) hits.push(`${p} ${m[1]}：先开槽后换面孔，进场量到的是原来的卡片`)
+  }
+  const idle = shells === 0 || slots < 3
+  add({
+    id: 74,
+    title: '窗口外框推不动；右槽换面孔不和槽的滑动叠在一起',
+    method: '`#app` 的 overflow 必须是 clip；ai-batch.ts 里调 `applySlot(` 的函数不许直接 `setDockAssistant(false)`／`parkHidden(`，`setDockAssistant(true)` 要排在 `applySlot(` 前面',
+    scope: `src/**/*.css（${shells} 处外框）＋ ${p}（${slots} 处开合右槽）`,
+    whitelist: '无',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到外框或开合右槽的函数：改名了，本条在空转'] : hits,
+    note: '打开助手时整个窗口曾往左窜 349px 再弹回来，右槽自己反而没滑',
+  })
+}
+
+/* [75] 行里的位移动画要把那一行挪到最后画：不然后面所有行的字一起变灰 */
+{
+  const hits = []
+  let moves = 0
+  const css = cssFiles.map((f) => ({ f, src: readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')) }))
+  const all = css.map((c) => c.src).join('\n')
+  const moving = new Set([...all.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)].filter((m) => /\b(?:transform|translate|scale|rotate)\s*:/.test(m[2])).map((m) => m[1]))
+  for (const { f, src } of css) {
+    for (const m of src.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
+      const name = /animation(?:-name)?:\s*([\w-]+)/.exec(m[2])?.[1]
+      const row = /\.blk(\[data-[\w-]+(?:='[^']*')?\])\s*>/.exec(m[1])?.[1]
+      if (!name || !row || !moving.has(name)) continue
+      moves++
+      const raised = [...all.matchAll(/([^{};]*)\{([^{}]*)\}/g)].some((r) => r[1].trim() === `.blk${row}` && /z-index:\s*var\(--ui-z-(?!plate|rail)/.test(r[2]))
+      if (!raised) hits.push(`${rel(f)}:${src.slice(0, m.index + m[1].length).split('\n').length} .blk${row} 里播位移动画 ${name}，但这一行没有抬高 z-index`)
+    }
+  }
+  add({
+    id: 75,
+    title: '一行里播位移动画，别的行不许跟着变色',
+    method: '选择器是 `.blk[data-x] > …`、keyframes 里有 transform 的动画，必须另有一条 `.blk[data-x] { z-index: … }`（高于底板与导轨）',
+    scope: `src/**/*.css（${cssFiles.length} 个文件，${moves} 处行内位移动画）`,
+    whitelist: '无',
+    hits: moves === 0 ? 1 : hits.length,
+    detail: moves === 0 ? ['一处行内位移动画都没扫到：选择器写法变了，本条在空转'] : hits,
+    note: '动画那一格自成图层，排在它后面画的文字会丢掉彩色平滑；复制一块，下面 25 行一起变灰',
+  })
+}
+
+/* [76] 收身体要告诉折叠动画收的是哪一行 */
+{
+  const hits = []
+  const p = 'src/view/editor/editor.ts'
+  const src = blankComments(readFileSync(join(ROOT, p), 'utf8'))
+  let calls = 0
+  for (const m of src.matchAll(/\bwithFoldMotion\(/g)) {
+    let depth = 1
+    let i = m.index + m[0].length
+    const from = i
+    for (; i < src.length && depth > 0; i++) depth += src[i] === '(' ? 1 : src[i] === ')' ? -1 : 0
+    const call = src.slice(from, i - 1)
+    calls++
+    if (/\b(?:paintFold|renderBlock|disposeRow)\(/.test(call) && !/,\s*id\s*$/.test(call)) hits.push(`${p}:${src.slice(0, m.index).split('\n').length} 收身体没有传是哪一行：身体会当场消失，层级线断一截`)
+  }
+  add({
+    id: 76,
+    title: '收起身体的折叠动画知道收的是哪一行',
+    method: '`withFoldMotion(` 里调了 `paintFold`／`renderBlock`／`disposeRow` 的，最后一个参数必须是 `id`',
+    scope: `${p}（${calls} 处折叠）`,
+    whitelist: '只增减子行的折叠（renderAll）：行增减自己认得出来',
+    hits: calls < 5 ? 1 : hits.length,
+    detail: calls < 5 ? ['折叠入口少于五处：改名了，本条在空转'] : hits,
+    note: '那一行的节点会被就地改掉，不先抄下旧样子就没有东西可演',
+  })
+}
+
+/* [77] 换页动效只有一个出口 */
+{
+  const hits = []
+  const p = 'src/app/wiring/pages.ts'
+  const src = blankComments(readFileSync(join(ROOT, p), 'utf8'))
+  let loads = 0
+  for (const m of src.matchAll(/\n  function (\w+)\([^\n]*\{\n([\s\S]*?)\n  \}\n/g)) {
+    if (!/\bmainEd\.loadPage\(/.test(m[2])) continue
+    loads++
+    if (!/\bsettleIn\(\)/.test(m[2])) hits.push(`${p} ${m[1]}：装了一屏新内容却没走 settleIn，这条路换页会直切`)
+  }
+  const OK = new Set(['src/ui/motion.ts', p, 'src/app/wiring/split.ts', 'src/app/wiring/ai-batch.ts'])
+  for (const f of walk(join(ROOT, 'src'), ['.ts'])) if (!OK.has(rel(f)) && /(?<![\w.])arrive\(/.test(blankComments(readFileSync(f, 'utf8')))) hits.push(`${rel(f)} 自己播换页动效：编辑、刷新也会跟着闪`)
+  add({
+    id: 77,
+    title: '换页动效只有一个出口',
+    method: 'pages.ts 里调 `mainEd.loadPage(` 的函数必须调 `settleIn()`；`arrive(` 只许出现在 pages／split／ai-batch',
+    scope: `src/**/*.ts（${loads} 处装一屏）`,
+    whitelist: 'split.ts 是副面板换页签，ai-batch.ts 是右槽已经开着时换成助手',
+    hits: loads < 2 ? 1 : hits.length,
+    detail: loads < 2 ? ['装一屏的函数少于两处：改名了，本条在空转'] : hits,
+    note: '以前只有切页签、且滚动位变了才淡入；点目录、点引用、前进后退都是直切',
   })
 }
 

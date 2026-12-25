@@ -4828,17 +4828,17 @@ export class BlockEditor {
           withFoldMotion(this, () => {
             this.paintFold(id)
             this.embeds.disposeRow(id)
-          })
+          }, id)
         } else {
-          withFoldMotion(this, () => this.renderBlock(id))
+          withFoldMotion(this, () => this.renderBlock(id), id)
         }
       } else {
-        withFoldMotion(this, () => this.paintFold(id))
+        withFoldMotion(this, () => this.paintFold(id), id)
       }
       this.emitChange('view')
       return
     }
-    withFoldMotion(this, () => this.renderAll())
+    withFoldMotion(this, () => this.renderAll(), id)
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
@@ -4884,8 +4884,8 @@ export class BlockEditor {
      */
     const kind = bodyKindOf(loc.block)
     if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block))))
-      withFoldMotion(this, () => this.renderBlock(id))
-    else withFoldMotion(this, () => this.paintFold(id))
+      withFoldMotion(this, () => this.renderBlock(id), id)
+    else withFoldMotion(this, () => this.paintFold(id), id)
     this.emitChange('view')
   }
 

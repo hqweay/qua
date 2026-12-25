@@ -6,6 +6,7 @@
  */
 import { landingDepth } from '../../core/model/landing.ts'
 import { styleOf, typeDeclOf } from '../../core/index.ts'
+import { HAND_SPRING } from '../../core/infra/spring.ts'
 import { Follower } from '../follow.ts'
 import { Offsets } from '../offsets.ts'
 import { setRowsMoving } from '../row-motion.ts'
@@ -89,7 +90,7 @@ export class DragRoom {
   private at: number
   private readonly field: Offsets
   /** 被拎起的行离原位多远（视口坐标，滚了多少在画的时候补） */
-  private readonly hand = new Follower((x, y) => this.hold(x, y))
+  private readonly hand = new Follower((x, y) => this.hold(x, y), HAND_SPRING)
   private readonly stitch: RailStitch
   private readonly slot: DragSlot
   /** 行的位置量过还有效；滚动、换行之后重量 */
@@ -339,7 +340,7 @@ export class DragRoom {
     return style !== 'p' && !(style === 'h' && ed.presentation === 'document')
   }
 
-  /** 落点变了：把空位开到那里；成为下级时空位跟着缩进，父行的块标亮一下 */
+  /** 落点变了：把空位开到那里；成为下级时空位跟着缩进，父行连同空位一起铺底 */
   aim(targetId: string | null, zone: Zone, asRef: boolean): void {
     window.clearTimeout(this.releaseTimer)
     cancelAnimationFrame(this.hideRaf)
@@ -587,8 +588,10 @@ export class DragRoom {
 
   private slotTop(): number | null {
     const next = this.items.find((i) => !i.source && i.pos >= this.at - EPS)
-    if (next) return next.top + this.offsetAt(next.pos) - this.height
     const prev = this.items.filter((i) => !i.source && i.pos < this.at - EPS).at(-1)
+    // 段尾挂载区、下一段都和上一行隔着留白：从它们往上量，空位就掉下去一截，看着像多空了一行
+    const beside = next && (!prev || (next.key !== null && next.sec === prev.sec))
+    if (beside) return next.top + this.offsetAt(next.pos) - this.height
     return prev ? prev.bottom + this.offsetAt(prev.pos) : null
   }
 
@@ -639,11 +642,13 @@ export class DragRoom {
       const bar = getComputedStyle(row, '::before')
       lines.push({ x: row.getBoundingClientRect().left - x + Number.parseFloat(bar.left), quote: bar.backgroundColor })
     }
-    const into = next?.zone === 'inside'
+    // 比上一行深就是要成为它的下级：排在它已有的子块前面时，落点记在那个子块上，也算。
+    // 页标题下面的第一行不算：那是这一页的内容，不是标题的下级
+    const into = next !== null && next.prev.depth > 0 && next.depth > next.prev.depth
     this.slot.aim({
       left, top, right, height: this.height, lines,
       above: () => base.bottom + this.drift(base),
-      host: into ? { left: this.edgeOf(row) - x, top: base.top + this.offsetAt(base.pos) } : null,
+      host: into ? { left: this.edgeOf(row) - x, top: () => base.top + this.drift(base) } : null,
     })
   }
 

@@ -44,6 +44,13 @@ const shoot = (): Shot => ({
 })
 
 let settle: (() => void) | null = null
+let waiting: (() => void)[] = []
+
+/** 槽停稳之后再做（没在动就当场做）：收走时要换掉的内容，得等它滑出去，不然滑走的是另一副面孔 */
+export function whenDockStill(fn: () => void): void {
+  if (settle) waiting.push(fn)
+  else fn()
+}
 
 /** `run` 改槽的开合（必须同步写完）；`animate` 为假时只改不演（启动、换库） */
 export function withDockMotion(animate: boolean, willOpen: Record<Side, boolean>, run: () => void): void {
@@ -107,6 +114,7 @@ export function withDockMotion(animate: boolean, willOpen: Record<Side, boolean>
     settle = null
     for (const a of playing) a.cancel()
     for (const fn of undo) fn()
+    for (const fn of waiting.splice(0)) fn()
   }
   settle = done
   void Promise.allSettled(playing.map((a) => a.finished)).then(done)

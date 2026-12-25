@@ -20,6 +20,9 @@ export function stepSpring(s: SpringState, target: number, p: SpringParams, dt: 
 /** 拖拽时行的让位与落定：近临界阻尼，约 0.2 秒到位、几乎不过冲 */
 export const ROW_SPRING: SpringParams = { k: 420, c: 31 }
 
+/** 拎在手上的块：匀速拖时只落后指针约 30ms（上面那根约 75ms），停手的过冲一样轻 */
+export const HAND_SPRING: SpringParams = { k: 2500, c: 80 }
+
 /** 一个子步最长多久：再长，最硬的那根弹簧会发散 */
 const STEP = 0.008
 

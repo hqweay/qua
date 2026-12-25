@@ -55,7 +55,7 @@ test('判据本身会红', () => {
 })
 
 /** 不长在编辑器的行里，或本来就要在重画后接着播 */
-const NOT_IN_ROWS = new Set(['drag-slot', 'drag-rails'])
+const NOT_IN_ROWS = new Set(['drag-slot', 'drag-zone', 'drag-rails'])
 
 test('行里带过渡的部件都在「渲染落定期」名单里：漏一个，它每次重画都会闪一下', () => {
   const settle = rules.filter((r) => r.sel.startsWith('[data-render-settling]')).map((r) => r.sel).join(' ')
