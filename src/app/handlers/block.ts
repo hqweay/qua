@@ -382,10 +382,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.showSelectionRefPicker()
     return true
   },
-  // 写备注：块选区态优先（跨块＝一条备注锚 N 个整块），否则划选单块。
+  // 写备注：点名了某一块就写在那一块上；块选区态是一条备注锚 N 个整块；否则划选单块。
   // 锚与备注块在同一笔事务里；写作面＝就地浮窗（装配层开，handler 不碰 DOM）
-  'core.notes/create': (_a, app) => {
-    const created = app.ed.bsel.hasBlockSelection()
+  'core.notes/create': (a, app) => {
+    const created = S(a.blockId)
+      ? app.ed.wholeNote(S(a.blockId))
+      : app.ed.bsel.hasBlockSelection()
       ? app.ed.createNoteFromBlockSelection()
       : app.ed.createNoteFromSelection()
     if (!created) return false

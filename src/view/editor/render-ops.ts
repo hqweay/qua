@@ -3124,6 +3124,7 @@ export class RenderOps {
     const blk = this.ed.container.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"]`)
     const tx = rowTxEl(blk)
     if (!tx) return null
+    if (anno.range.start === anno.range.end) return (blk?.querySelector('.blk-asset-body') ?? tx).getBoundingClientRect()
     return rangeAtSpan(tx, anno.range)?.getBoundingClientRect() ?? null
   }
 

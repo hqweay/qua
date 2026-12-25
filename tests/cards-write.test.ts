@@ -173,6 +173,8 @@ test('标题卡的范围线只画到下一个标题；答案写在同一行就�
 })
 
 test('偏好坏一格只回落那一格；坏的常用范围丢掉', () => {
+  assert.equal(normalizeCardPrefs({ notes: 'ask' }).notes, 'ask')
+  assert.equal(normalizeCardPrefs({ notes: 1 }).notes, 'answer')
   assert.deepEqual(normalizeCardPrefs({ newPerDay: -3, retention: 2, mode: 'order' }), { ...DEFAULT_CARD_PREFS, mode: 'order' })
   assert.equal(normalizeCardPicks([{ id: 'a', name: '考前', scopes: [{ k: 'tag', id: 't' }] }, { id: 'b', name: '坏的', scopes: [{ k: 'doc' }] }, 3]).length, 1)
   assert.equal(plainLen([]), 0)

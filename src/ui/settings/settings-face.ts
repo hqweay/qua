@@ -972,7 +972,7 @@ export class SettingsFace {
     sec.dataset.settings = 'cards'
     sec.append(
       settingGroup({ title: 'ui.settings.sec.cardPlan', name: 'card-plan' }, [this.rowCardNew(), this.rowCardRetention()]),
-      settingGroup({ title: 'ui.settings.sec.cardWindow', name: 'card-window' }, [this.rowCardPlace()]),
+      settingGroup({ title: 'ui.settings.sec.cardWindow', name: 'card-window' }, [this.rowCardPlace(), this.rowCardNotes()]),
     )
     return sec
   }
@@ -1241,6 +1241,22 @@ export class SettingsFace {
       },
     )
     return settingRow({ title: 'ui.settings.cardPlace', desc: 'ui.settings.cardPlaceHint', control, settings: 'card-place' })
+  }
+
+  private rowCardNotes(): HTMLElement {
+    const control = this.segmented<'answer' | 'ask'>(
+      'settingsCardNotes',
+      [
+        { value: 'answer', label: 'ui.settings.cardNotesAnswer' },
+        { value: 'ask', label: 'ui.settings.cardNotesAsk' },
+      ],
+      this.deps.prefs().cardPrefs.notes,
+      (notes) => {
+        this.deps.patchCardPrefs({ notes })
+        this.render()
+      },
+    )
+    return settingRow({ title: 'ui.settings.cardNotes', desc: 'ui.settings.cardNotesHint', control, settings: 'card-notes' })
   }
 
   private rowTabBar(): HTMLElement {

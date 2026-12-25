@@ -9,6 +9,7 @@ import { clozeOf, refRunsOf, type Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { journalDate, isJournal } from '../identity/journal.ts'
 import { tagIdsOf } from '../identity/tags.ts'
+import { annotatesPairsOf } from '../relations/annotates.ts'
 import { summaryText } from '../relations/ref.ts'
 import { t } from '../infra/msg.ts'
 import { cardSidesOf, cardsOf, type Card, type CardKind } from './card.ts'
@@ -44,6 +45,10 @@ export interface CardRow {
   marked?: true
   paused?: true
   stepped?: true
+  /** 待改；值是哪里不对 */
+  fix?: string
+  /** 写在这一块上的备注（备注块 id，按写下的先后） */
+  notes?: string[]
 }
 
 /** 一张卡的历史 → 清单上的那三格 */
@@ -106,7 +111,9 @@ export function cardRowsOf(
 ): CardRow[] {
   const reviews = new Map<string, Review[]>()
   const flags = new Map<string, CardFlags>()
+  const notes = new Map<string, Block[]>()
   walkForest(roots, (b) => {
+    for (const host of new Set(annotatesPairsOf(b).map((p) => p.block))) notes.set(host, [...(notes.get(host) ?? []), b])
     for (const r of reviewsOf(b)) {
       const list = reviews.get(r.card)
       if (list) list.push(r)
@@ -126,6 +133,7 @@ export function cardRowsOf(
     for (const r of refRunsOf(b.content)) {
       if (r.to && refEdgeIsTagMention(r) && !tags.has(r.to)) inlineTags.add(r.to)
     }
+    const mine = notes.get(b.id)?.sort((x, y) => x.created - y.created).map((n) => n.id)
     for (const card of cards) {
       const f = flags.get(card.id)
       out.push({
@@ -145,6 +153,8 @@ export function cardRowsOf(
         ...(f?.marked ? { marked: true as const } : {}),
         ...(f?.paused ? { paused: true as const } : {}),
         ...(f?.stepped ? { stepped: true as const } : {}),
+        ...(f?.fix !== undefined ? { fix: f.fix } : {}),
+        ...(mine ? { notes: mine } : {}),
       })
     }
   })

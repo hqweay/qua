@@ -312,6 +312,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.card/open', kind: 'menu', when: 'blockMenuTarget && blockIsDeck', group: 'blockMore/3', order: 40, layer: 'core', icon: 'lucide:square-stack', label: t('menu.label.reviewThis') },
   { command: 'core.card/make', kind: 'menu', when: 'blockMenuTarget && blockCanBeCard', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:square-stack' },
   { command: 'core.card/unmake', kind: 'menu', when: 'blockMenuTarget && blockIsCard', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:square-stack' },
+  { command: 'core.notes/create', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 38, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   /* 插入（子菜单）：行内原子，落点都是这一块的正文 */
   { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core', icon: 'lucide:tag' },
   { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core', icon: 'lucide:file-plus' },

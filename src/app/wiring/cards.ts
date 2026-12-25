@@ -16,11 +16,11 @@ import { cardsOf, contextRunsOf } from '../../core/cards/card.ts'
 import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
 import type { CardPrefs } from '../../core/cards/prefs.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
-import { reviewsOf, type CardFlags, type RecallGrade } from '../../core/cards/record.ts'
+import { reviewsOf, type CardSwitch, type RecallGrade } from '../../core/cards/record.ts'
 import { cardRowsOf, learnStateOf, type CardRow } from '../../core/cards/rows.ts'
 import { gradeMemory, isDueToday } from '../../core/cards/schedule.ts'
 import { currentCard, graded, reveal, showMore, skip, startSession, stepBack, type Session } from '../../core/cards/session.ts'
-import { addReview, dropReview, setCardFlag } from '../../core/cards/write.ts'
+import { addReview, dropReview, setCardFix, setCardFlag } from '../../core/cards/write.ts'
 import type { TxRun } from '../commands/types.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { CardFace, type CardPage } from '../../ui/cards/card-face.ts'
@@ -158,8 +158,10 @@ export function setupCards(d: CardsWiringDeps) {
     const nameOf = (b: Block): string => docTitle(b.id) ?? labelOf({ ...b, content: [...contextRunsOf(b)] })
     const hung = parent !== undefined && parent.id !== row.home && !isJournal(parent) && path.length > 2
     const above = path.slice(0, hung ? -2 : -1).map(nameOf)
+    if (row.notes) await d.ensureDoc(row.notes)
+    const notes = (row.notes ?? []).map((n) => d.kb.get(n)).filter((n): n is Block => n !== undefined && !isDeleted(n))
     const browse = session?.mode === 'order' && row.memory !== undefined && !isDueToday(row.memory, now())
-    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), above: hung ? nameOf(parent) : null, browse }
+    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), above: hung ? nameOf(parent) : null, notes, browse }
   }
 
   /** 资料库里的上级文档名（外 → 内，不含自己） */
@@ -263,14 +265,20 @@ export function setupCards(d: CardsWiringDeps) {
     void go(back.session)
   }
 
-  const setFlag = (list: readonly CardRow[], flag: keyof Omit<CardFlags, 'id'>, on: boolean): void => {
+  const setFlag = (list: readonly CardRow[], flag: CardSwitch, on: boolean): void => {
     d.runQuiet((tx) => {
       for (const r of list) setCardFlag(tx, r.block, r.id, flag, on)
     })
     patchRows(list.map((r) => r.id), () => ({ [flag]: on ? true : undefined }))
   }
 
-  const toggle = (flag: 'marked' | 'paused' | 'stepped'): void => {
+  const setFix = (r: CardRow, why: string | null): void => {
+    d.runQuiet((tx) => setCardFix(tx, r.block, r.id, why))
+    patchRows([r.id], () => ({ fix: why ?? undefined }))
+    void loadShown().then(() => face?.render())
+  }
+
+  const toggle = (flag: CardSwitch): void => {
     if (!session || !shown) return
     setFlag([shown.row], flag, shown.row[flag] !== true)
     if (flag === 'paused') {
@@ -412,6 +420,10 @@ export function setupCards(d: CardsWiringDeps) {
         skip: () => session && void go(skip(session, now())),
         undo,
         toggle,
+        setFix: (why) => shown && setFix(shown.row, why),
+        fixes: () => rowsIn(rows, scopes, env()).filter((r) => r.fix !== undefined),
+        clearFix: (r) => setFix(r, null),
+        notesWithAnswer: () => conf().notes === 'answer',
         openSource: () => {
           const id = shown?.card.block.id
           if (face?.floating) face.unfloat()
