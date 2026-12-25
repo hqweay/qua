@@ -13,6 +13,7 @@ import { annotatesPairsOf } from '../relations/annotates.ts'
 import { summaryText } from '../relations/ref.ts'
 import { t } from '../infra/msg.ts'
 import { cardSidesOf, cardsOf, type Card, type CardKind } from './card.ts'
+import { masksOf } from './masks.ts'
 import { cardFlagsOf, reviewsOf, type CardFlags, type MemoryState, type Review } from './record.ts'
 import { progressOf } from './schedule.ts'
 
@@ -67,6 +68,7 @@ export const CLOZE_GAP = '［…］'
 
 /** 题目那一行的 run：挖空题把自己那处换成空格，别处照常露着 */
 export function questionRunsOf(card: Pick<Card, 'id' | 'kind'>, block: Block): Run[] {
+  if (card.kind === 'mask') return [...block.content]
   if (card.kind !== 'cloze') {
     const sides = cardSidesOf(block.content)
     return sides ? (card.kind === 'forward' ? sides.left : sides.right) : []
@@ -86,6 +88,10 @@ export function questionRunsOf(card: Pick<Card, 'id' | 'kind'>, block: Block): R
 }
 
 function frontOf(card: Card, find: (id: string) => Block | undefined): string {
+  if (card.kind === 'mask') {
+    const n = masksOf(card.block).findIndex((m) => m.id === card.id) + 1
+    return t('ui.mask.front', { name: summaryText(card.block.content, find) || t('ui.mask.image'), n })
+  }
   const line = summaryText(questionRunsOf(card, card.block), find)
   if (line !== '') return line
   // 反向卡的答案在下级时，题目就是那几行
@@ -93,6 +99,8 @@ function frontOf(card: Card, find: (id: string) => Block | undefined): string {
 }
 
 function backOf(card: Card, find: (id: string) => Block | undefined): string {
+  // 盖住的是图，说不成一行字
+  if (card.kind === 'mask') return ''
   if (card.kind === 'back') return summaryText(cardSidesOf(card.block.content)!.left, find)
   if (card.answer.inline.length > 0) return summaryText(card.answer.inline, find)
   return t('ui.card.parts', { n: card.answer.blocks.length })

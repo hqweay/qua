@@ -777,6 +777,7 @@ export interface ViewEvents {
    * 判据归装配层（缓存有没有、识别是否可用），视图只报「点了哪一块」。
    */
   ocrAction?: (blockId: string) => void
+  maskAction?: (blockId: string) => void
   /**
    * **点 gutter 上一条普通 `select` 图标**：装配层开选项菜单。
    *

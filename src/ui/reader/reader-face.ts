@@ -43,6 +43,8 @@ export interface ReaderFaceDeps {
   onRegionExcerpt: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
   /** 区域 → 一张资产摘录＋批注子块并落焦点进子块；成功 ⇒ `true` */
   onRegionAnnotate: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
+  /** 区域 → 一张资产摘录，接着在它上面画遮挡；成功 ⇒ `true` */
+  onRegionMask: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
   /** 区域 → 一次性 OCR 文字（空串＝没识别出字）；宿主没有 OCR 时不画文字两行 */
   onRegionOcrText?: (blob: Blob) => Promise<string>
   /** 点中一条摘录高亮：装配层负责「右槽开它住的容器并落行」（阅读面不离场） */
@@ -404,6 +406,12 @@ export class ReaderFace {
           group: 'reader/excerpt',
         },
         {
+          id: 'reader/region-mask',
+          label: t('cmd.card.masks'),
+          icon: 'lucide:rectangle-ellipsis',
+          group: 'reader/excerpt',
+        },
+        {
           id: 'reader/region-copy',
           label: t('ui.reader.copyImage'),
           icon: 'lucide:copy',
@@ -459,7 +467,7 @@ export class ReaderFace {
     const annotateText = id === 'reader/region-annotate-text'
     const ocrText = annotateText || id === 'reader/region-excerpt-text' || id === 'reader/region-copy-text'
     if (!ocrText && id !== 'reader/region-copy') {
-      this.takeRegion(id === 'reader/region-annotate-image')
+      this.takeRegion(id === 'reader/region-mask' ? this.deps.onRegionMask : id === 'reader/region-annotate-image' ? this.deps.onRegionAnnotate : this.deps.onRegionExcerpt)
       return
     }
     const hit = this.pendingRegion
@@ -498,12 +506,11 @@ export class ReaderFace {
   }
 
   /** 框选已经裁好字节；这里只把它交给装配层（入库 + 一笔事务在那一侧） */
-  private takeRegion(annotate = false): void {
+  private takeRegion(create: ReaderFaceDeps['onRegionExcerpt']): void {
     const hit = this.pendingRegion
     this.pendingRegion = null
     this.deps.layers.closeSelectionBar('reader')
     if (!hit) return
-    const create = annotate ? this.deps.onRegionAnnotate : this.deps.onRegionExcerpt
     void create(this.blockId, hit.blob, hit.locator).then((ok) => {
       if (ok && !this.disposed) this.refreshCites()
     })

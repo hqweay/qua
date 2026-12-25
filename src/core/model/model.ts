@@ -648,6 +648,9 @@ export type SystemPropId =
   // 闪卡：复习记录（只增）与每张卡的标记（见 `cards/record.ts`）
   | '_reviews'
   | '_cards'
+  // 图上的遮挡框，和「考其中一处时另外几处怎么办」（见 `cards/masks.ts`）
+  | '_masks'
+  | '_quiz'
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
   | typeof REMOTE_PROP

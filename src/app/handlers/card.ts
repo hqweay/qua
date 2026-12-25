@@ -21,6 +21,12 @@ export const CARD_HANDLERS: Record<string, Handler> = {
     app.toast(t('ui.card.cannotCloze'), 'warn')
     return false
   },
+  'core.card/masks': (a, app) => {
+    const id = targetBlock(a, app)
+    if (id && app.openMasks(id)) return true
+    app.toast(t('ui.mask.cannot'), 'warn')
+    return false
+  },
   'core.card/open': (a, app) =>
     app.openCards({
       ...(a.blockId === undefined ? {} : { blockId: S(a.blockId) }),

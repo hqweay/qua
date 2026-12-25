@@ -101,6 +101,7 @@ export const RECORD_SET_PROPS: Readonly<Record<string, string>> = {
   _annotates: 'annotate',
   _reviews: 'review',
   _cards: 'cardFlag',
+  _masks: 'mask',
 }
 
 const SHORT_TO_PROP: Readonly<Record<string, string>> = Object.fromEntries(

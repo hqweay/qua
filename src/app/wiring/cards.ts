@@ -13,6 +13,7 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Run } from '../../core/model/runs.ts'
 import type { Prefs } from '../../core/infra/workspace.ts'
 import { cardsOf, contextRunsOf } from '../../core/cards/card.ts'
+import { MASKS_PROP, QUIZ_PROP, masksOf, quizRestOf } from '../../core/cards/masks.ts'
 import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
 import type { CardPrefs } from '../../core/cards/prefs.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
@@ -25,6 +26,7 @@ import type { TxRun } from '../commands/types.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { CardFace, type CardPage } from '../../ui/cards/card-face.ts'
 import { gapText } from '../../ui/cards/card-text.ts'
+import { openMaskEditor } from '../../ui/cards/mask-editor.ts'
 import type { CardBatch } from '../../ui/cards/manage-view.ts'
 import type { ShownCard } from '../../ui/cards/review-view.ts'
 import { sameScope } from '../../ui/cards/scope-picker.ts'
@@ -34,6 +36,10 @@ export interface CardsWiringDeps {
   store: BlockStore
   /** 不进撤销、不触发自动化的写 */
   runQuiet: TxRun
+  /** 普通编辑：进撤销，写完重画 */
+  runEdit: (fn: Parameters<TxRun>[0]) => void
+  /** 这一块的图片地址；不是图、或字节不在 ⇒ null */
+  imageOf: (b: Block) => string | null
   /** 只装了一部分块时，全库清单要问宿主；整库都在内存里就没有它 */
   ask: ((retention: number, known: string | null) => Promise<{ tag: string; rows?: CardRow[] } | null>) | null
   prefs: () => Prefs
@@ -272,6 +278,32 @@ export function setupCards(d: CardsWiringDeps) {
     patchRows(list.map((r) => r.id), () => ({ [flag]: on ? true : undefined }))
   }
 
+  /** 在图上画遮挡。改完是一次普通编辑，按一次撤销整批退回 */
+  const editMasks = (blockId: string): boolean => {
+    const b = d.kb.get(blockId)
+    const url = b ? d.imageOf(b) : null
+    if (!b || url === null) return false
+    const base = conf().maskRest
+    openMaskEditor({
+      url,
+      label: labelOf(b),
+      masks: masksOf(b),
+      rest: quizRestOf(b) ?? base,
+      captureEscape: (close) => d.layers().captureEscape(close),
+      onDone: (masks, rest) => {
+        d.runEdit((tx) => {
+          if (masks.length > 0) tx.setProp(blockId, MASKS_PROP, masks)
+          else tx.clearProp(blockId, MASKS_PROP)
+          // 和设置一样就不单独记：以后改设置，这张图跟着变
+          if (rest === base) tx.clearProp(blockId, QUIZ_PROP)
+          else tx.setProp(blockId, QUIZ_PROP, { rest })
+        })
+        void refresh()
+      },
+    })
+    return true
+  }
+
   const setFix = (r: CardRow, why: string | null): void => {
     d.runQuiet((tx) => setCardFix(tx, r.block, r.id, why))
     patchRows([r.id], () => ({ fix: why ?? undefined }))
@@ -424,6 +456,9 @@ export function setupCards(d: CardsWiringDeps) {
         fixes: () => rowsIn(rows, scopes, env()).filter((r) => r.fix !== undefined),
         clearFix: (r) => setFix(r, null),
         notesWithAnswer: () => conf().notes === 'answer',
+        rest: (card) => quizRestOf(card.block) ?? (card.kind === 'mask' ? conf().maskRest : conf().clozeRest),
+        imageOf: d.imageOf,
+        editMasks: (id) => void editMasks(id),
         openSource: () => {
           const id = shown?.card.block.id
           if (face?.floating) face.unfloat()
@@ -508,6 +543,7 @@ export function setupCards(d: CardsWiringDeps) {
 
   return {
     open,
+    editMasks,
     mount: (host: HTMLElement): void => {
       const f = faceOf()
       f.mount(host)

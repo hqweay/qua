@@ -23,10 +23,12 @@ export interface LightboxOptions {
   label: string
   /** 副标题：尺寸／大小／hash 短码，一行说明 */
   subtitle?: string
+  /** 看着这张图最想接着做的那件事（做成遮挡卡）；点了先收起大图再去做 */
+  next?: { label: string; icon: string; run: () => void }
 }
 
 import { t } from '../../core/infra/msg.ts'
-import { createIcon, type IconName } from '../../view/icons.ts'
+import { createIcon, renderIcon, type IconName } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 import {
@@ -168,6 +170,23 @@ export function openImageLightbox(o: LightboxOptions): void {
     makeSeparator(),
     resetBtn,
   )
+  if (o.next) {
+    const { label, icon, run } = o.next
+    const btn = makeButton('next', label)
+    btn.classList.add('lightbox-btn-text', 'lightbox-next')
+    const face = document.createElement('span')
+    renderIcon(face, icon, 'image', 'sm')
+    btn.append(face, label)
+    btn.addEventListener(
+      'click',
+      () => {
+        closeLightbox()
+        run()
+      },
+      { signal },
+    )
+    toolbar.append(makeSeparator(), btn)
+  }
 
   figure.append(stage, caption, toolbar)
   overlay.appendChild(figure)

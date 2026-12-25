@@ -35,6 +35,110 @@
   background: var(--ui-accent-soft);
 }
 
+/* 图上的遮挡：正文里只标出位置，画的时候半透，复习时盖死 */
+.mask {
+  position: absolute;
+  display: grid;
+  box-sizing: border-box;
+  place-items: center;
+  border: 1.5px solid var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+.mask-mark {
+  place-items: start;
+  padding: 2px 4px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  pointer-events: none;
+}
+.mask-pic {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  user-select: none;
+}
+.mask-pic > img {
+  display: block;
+  max-width: 100%;
+}
+.mask-editor {
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  cursor: default;
+}
+.mask-editor .mask-pic {
+  cursor: crosshair;
+  touch-action: none;
+}
+.mask-editor .mask-pic > img {
+  max-height: calc(100vh - 170px);
+}
+.mask-layer {
+  position: absolute;
+  inset: 0;
+}
+.mask-edit {
+  place-items: start;
+  padding: 3px 5px;
+  border-color: var(--ui-text-inverse);
+  background: var(--ui-mask-edit);
+  color: var(--ui-text-inverse);
+  cursor: move;
+}
+.mask-edit[data-picked] {
+  box-shadow: 0 0 0 3px var(--ui-warn);
+}
+.mask-grip {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--ui-accent);
+  border-radius: 50%;
+  background: var(--ui-text-inverse);
+  cursor: nwse-resize;
+}
+.mask-editor .lightbox-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mask-editor .mask-done {
+  background: var(--ui-accent);
+}
+.card-picture {
+  margin: 14px auto 0;
+  border: 1px solid var(--ui-border-subtle);
+}
+.card-picture > img {
+  max-height: 46vh;
+}
+.mask-ask {
+  background: var(--ui-mask-ask);
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-md);
+  cursor: pointer;
+}
+.mask-cover {
+  border-color: var(--ui-border);
+  background: var(--ui-canvas);
+}
+.mask-open {
+  border-width: 2.5px;
+}
+.card-covered {
+  display: inline-block;
+  width: 4em;
+  height: 1.2em;
+  margin: 0 0.15em;
+  border-radius: var(--ui-radius-ctl-sm);
+  background: var(--ui-canvas);
+  vertical-align: middle;
+}
+
 /* 标题卡的答案范围：左边一条细线，到下一个标题为止 */
 .blk[data-card-scope] > .blk-flow {
   position: relative;

@@ -34,6 +34,8 @@ The body is an editable tree of blocks. Bold, italic, highlight, underline, stri
 - Keys: Space shows the answer, and again means Good. `1`–`4` are Forgot, Hard, Good, Easy. `Z` undoes, `F` flags, `E` edits the note in place. When an answer runs past the window, Space scrolls first.
 - Pick a scope at the top left: click a name for one place, or tick several to review them together, such as a folder plus a month of journal days, and save the set. At the top right choose Due first or In order.
 - Manage: group by folder, tag, next review, last review, or date created. Tick a whole group to review, flag, suspend, or start over.
+- Image occlusion: open an image and choose Make occlusion cards in its toolbar (also under right-click › Insert), or hold Ctrl and marquee a PDF region and choose it there, then drag boxes over what you want to remember. Each box is a card. Move a box, resize it from its corner, or press Delete; closing saves everything as one undo step. The image itself never changes.
+- While one spot is asked, the others can stay covered or show. Occlusions cover by default, clozes on the same line show. Change the defaults in Settings › Flashcards, set it per image, or switch during review.
 - Notes: right-click a line or an image and choose Insert › Write note, or select text and use the bubble. Notes show under the answer; press `H` to see them earlier, or set them to show only on `H`.
 - Fix later: press `D` on a card that needs work, add a few words if you like, and go on. When the round ends you get the list and can edit the notes right there. Manage › To fix lists them too.
 - Settings › Flashcards holds the number of new cards per day (20) and target retention (90%). Changing retention affects future grades only.

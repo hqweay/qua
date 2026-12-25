@@ -49,8 +49,10 @@ const findDb = (at) =>
     }
   })
 
+let app
+let page
 try {
-  let { app, page } = await start()
+  ;({ app, page } = await start())
   await invoke(page, 'core.page/create', { name: '走查' })
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
   await page.keyboard.type('光合作用在哪里进行 >>叶绿体')
@@ -98,6 +100,32 @@ try {
   check('复习完', await face(page, 'done'), await front(page))
   check('角标清零', await badgeIs(page, '0'), await badge(page))
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(400)
+
+  // 图片遮挡：画一个框，宿主进程数得出这张卡，重开后框和卡都在
+  await page.locator('#editor .blk .blk-flow').last().click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 400, height: 200 })
+    c.getContext('2d').fillRect(40, 40, 120, 60)
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'))
+    const dt = new DataTransfer()
+    dt.items.add(new File([blob], 'a.png', { type: 'image/png' }))
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  })
+  const image = page.locator('#editor .blk .asset-block-img').first()
+  await image.waitFor()
+  await image.click()
+  await page.locator('.lightbox-next').click()
+  const pic = await page.locator('.mask-editor .mask-pic').boundingBox()
+  await page.mouse.move(pic.x + pic.width * 0.1, pic.y + pic.height * 0.2)
+  await page.mouse.down()
+  await page.mouse.move(pic.x + pic.width * 0.4, pic.y + pic.height * 0.5, { steps: 4 })
+  await page.mouse.up()
+  await page.locator('.mask-done').click()
+  check('遮挡画完就多一张卡', await badgeIs(page, '1'), await badge(page))
+  await page.waitForTimeout(800)
   await app.close()
 
   const db = new DatabaseSync(findDb(dir)[0], { readOnly: true })
@@ -107,11 +135,17 @@ try {
 
   ;({ app, page } = await start())
   await invoke(page, 'core.card/manage')
-  await until(page, () => document.querySelectorAll('.card-row').length === 2)
+  await until(page, () => document.querySelectorAll('.card-row').length === 3)
   const due = await page.evaluate(() => [...document.querySelectorAll('.card-due-cell')].map((x) => x.textContent))
   check('重开后待改还在', await page.evaluate(() => document.querySelector('.card-list')?.textContent.includes('太简单')), null)
-  check('重开后进度还在', due.length === 2 && due.every((x) => /天后/.test(x)), due)
+  check('重开后进度还在，遮挡那张还没学', due.length === 3 && due.filter((x) => /天后/.test(x)).length === 2, due)
+  await page.locator('.card-row .card-open').last().click()
+  check('重开后图上的框还在', await until(page, () => document.querySelectorAll('#editor .mask-mark').length === 1), null)
   await app.close()
+} catch (e) {
+  // 先报真正的原因再收尾：应用还开着时删目录会报 EPERM，把它盖住
+  check('走查没有中断', false, String(e).split('\n').slice(0, 4))
+  await app?.close().catch(() => {})
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
