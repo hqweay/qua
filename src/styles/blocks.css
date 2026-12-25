@@ -1809,7 +1809,7 @@
   pointer-events: none;
   background: var(--ui-surface-raised);
   box-shadow: 0 0 0 1px var(--ui-border), var(--ui-shadow-low), var(--ui-shadow-mid);
-  animation: drag-lift 160ms ease-out both;
+  animation: drag-lift var(--ui-dur-1) var(--ui-ease-out) both;
 }
 /* 还选着的行底色一直在，不再闪一遍 */
 .blk[data-drop-land]:not([data-blocksel], [data-textsel-block], [data-plate-body])::after {
@@ -1903,7 +1903,7 @@
   top: 0;
   border-radius: var(--ui-radius-lg);
   opacity: 0;
-  transition: opacity 140ms ease;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
 }
 .drag-slot {
   background: var(--ui-bg-hover);
@@ -1932,7 +1932,7 @@
   transform-origin: bottom;
 }
 .blk .rail {
-  transition: opacity 120ms ease;
+  transition: opacity var(--ui-dur-1) ease;
 }
 /* ---------------- 属性段
    一个平铺列表：同一 propId 只出现一次、来源并列；声明未填的显示「待填」。

@@ -18,8 +18,7 @@
  * ⇒ 这个组件**仍不需要任何宿主能力**（没有按钮要 invoke、没有档位要读），
  *   构造参数也随之为空。
  */
-import { blockLabel, docModeOf, hasLiveChildren, openActionOf, tabIconOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
-import { isEmptyContent } from '../../core/model/runs.ts'
+import { blockLabel, openActionOf, tabIconOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { buildCrumbTrail } from '../../view/crumb.ts'
@@ -96,8 +95,6 @@ export interface Chrome {
    *    `ui/query-view.ts` 的 `createQueryViewEls`）。静态模板里没有它们的节点，
    *    这一层也就取不到 —— 那是「一个位置只能属于一段」的直接后果。
    */
-  /** 空态提示（编辑器为空时的引导文案） */
-  renderEmptyHint: (host: Block) => void
   /** 常驻告警；传 null 收起。给了 `onClose` 才画关闭键：只读这类还在生效的状态不许关掉 */
   showNotice: (text: string | null, onClose?: () => void) => void
   /**
@@ -225,7 +222,6 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   const scrollEl = must('scroll')
   const editorEl = must('editor')
   const topbarEl = must('topbar')
-  const emptyHintEl = must('empty-hint')
   const noticeEl = must('boot-notice')
   const centerHeadEl = must('center-head')
   const pinBarEl = must('topbar-pins')
@@ -256,15 +252,6 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
 
   const { render: renderCrumbs, relayout: syncTrailLayout } = createCrumbBar(trailEl, handlers)
 
-  function renderEmptyHint(host: Block): void {
-    const roots = host.children
-    const first = roots[0]
-    // 文档自己在标题与正文上带提示，不再叠一句
-    const empty = docModeOf(host) !== true && roots.length <= 1 && isEmptyContent(first?.content ?? []) && (!first || !hasLiveChildren(first))
-    emptyHintEl.hidden = !empty
-    if (empty) emptyHintEl.innerHTML = t('ui.emptyHint')
-  }
-
   /**
    * 顶栏里没有主题开关 ⇒ 没有按钮可画。皮肤/主题变了以后，唯一需要跟着变的是
    * **调试菜单里的勾选**，而菜单是**每次点开时重建**的（见 `main.ts` 的调试菜单）
@@ -294,7 +281,6 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   return {
     renderCrumbs,
     renderDebugState,
-    renderEmptyHint,
     showNotice,
     setNavPending: (on: boolean) => {
       if (on) topbarEl.dataset.navPending = '1'

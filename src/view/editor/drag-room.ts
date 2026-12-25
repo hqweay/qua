@@ -6,6 +6,7 @@
  */
 import { landingDepth } from '../../core/model/landing.ts'
 import { styleOf, typeDeclOf } from '../../core/index.ts'
+import { Follower } from '../follow.ts'
 import { Offsets } from '../offsets.ts'
 import { setRowsMoving } from '../row-motion.ts'
 import { DragSlot } from './drag-slot.ts'
@@ -87,6 +88,8 @@ export class DragRoom {
   /** 空位开在哪一行之前（可见行序）；`home` ＝ 原处 */
   private at: number
   private readonly field: Offsets
+  /** 被拎起的行离原位多远（视口坐标，滚了多少在画的时候补） */
+  private readonly hand = new Follower((x, y) => this.hold(x, y))
   private readonly stitch: RailStitch
   private readonly slot: DragSlot
   /** 行的位置量过还有效；滚动、换行之后重量 */
@@ -234,10 +237,20 @@ export class DragRoom {
     this.ed.container.dataset.dragRoom = mode
     this.measure()
     if (was !== mode || !this.ed.container.querySelector('[data-drag-lift]')) this.lift()
-    const scrolled = (this.scroller?.scrollTop ?? 0) - this.scrollFrom
-    const dx = mode === 'lift' ? x - this.from.x : 0
-    const dy = mode === 'lift' ? y - this.from.y + scrolled : 0
-    for (const i of this.movers()) this.field.place(i.el, dx, dy)
+    if (mode === 'out') this.hand.jump(0, -this.scrolled)
+    else if (mode === 'ref') this.hand.aim(0, -this.scrolled)
+    // 从正文外面回来：这段时间由小卡片代表，行直接出现在指针上，不从原处飞过来
+    else if (was === 'out') this.hand.jump(x - this.from.x, y - this.from.y)
+    else this.hand.aim(x - this.from.x, y - this.from.y)
+  }
+
+  private get scrolled(): number {
+    return (this.scroller?.scrollTop ?? 0) - this.scrollFrom
+  }
+
+  private hold(x: number, y: number): void {
+    this.measure()
+    for (const i of this.movers()) this.field.place(i.el, x, y + this.scrolled)
     this.stitch.paint()
   }
 
@@ -369,6 +382,7 @@ export class DragRoom {
   /** 收场：记下每一行此刻画在哪，撤掉全部位移与空位。`card` ＝ 代表它的小卡片停在哪 */
   take(card: DOMRect | null): RoomSnapshot {
     const mode = this.ed.container.dataset.dragRoom
+    this.hand.stop()
     window.clearTimeout(this.releaseTimer)
     cancelAnimationFrame(this.hideRaf)
     document.removeEventListener('scroll', this.onScroll, true)

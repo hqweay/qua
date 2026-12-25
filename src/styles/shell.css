@@ -669,6 +669,24 @@ body[data-dock-right='closed'] #dock-right {
   /* 列宽已归零，边框必须一起去掉：`.dock + .dock` 的 1px 左边线会溢出 1px（E7 会抓到） */
   border-left-width: 0;
 }
+/* 开合动画期间（dock-motion.ts）：列宽已经归零的槽照原宽画着，压在正文上面滑走 */
+#app > .dock[data-moving] {
+  z-index: var(--ui-z-sticky-head);
+}
+#app > .dock[data-moving='out'] {
+  visibility: visible;
+}
+#app > #dock-left[data-moving='out'] {
+  justify-self: start;
+}
+#app > #dock-right[data-moving='out'] {
+  justify-self: end;
+}
+/* 抬头的底色先撤掉，不然槽还没滑到、顶上先亮出一块 */
+#topbar > #dock-left-head[data-moving] {
+  background: transparent;
+  box-shadow: none;
+}
 
 /*
   档位轴（body[data-axis='wide']）：**叠在设备偏好上的一层**——进入不写 prefs，

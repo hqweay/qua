@@ -255,7 +255,6 @@ export const EN4 = {
   'ui.conflict.propName.lists': 'Lists',
   'ui.conflict.propName.belongsTo': 'Belongs to',
   'ui.conflict.propName.date': 'Date',
-  'ui.emptyHint': 'Press <kbd>/</kbd> for slash commands · <kbd>⌘P</kbd> to open the command palette · <kbd>⌘B</kbd> to bold the selection',
   'ui.badge.blocks': 'Blocks <b>{blocks}</b>',
   'ui.badge.dom': '· DOM <b>{dom}</b>',
   'ui.badge.theme': '· Theme <b>{theme}</b>',

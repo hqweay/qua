@@ -13,6 +13,7 @@ import { docTreePath, type DocTree, type DocTreeNode } from '../../core/index.ts
 import type { Block, OpenAction } from '../../core/index.ts'
 import { openActionOf } from '../../core/index.ts'
 import { FrameClock, stepOffset, type SpringState } from '../../core/infra/spring.ts'
+import { Follower } from '../../view/follow.ts'
 import { landingDepth } from '../../core/model/landing.ts'
 import { t } from '../../core/infra/msg.ts'
 import { matchedNameOf } from '../../core/search/match-source.ts'
@@ -94,10 +95,9 @@ interface Lift {
   home: number
   slot: number
   depth: number
-  /** 起拖时的层级与指针（列表坐标），行据此跟着指针走 */
+  /** 起拖时的层级与指针（y 是列表坐标），行据此跟着指针走 */
   from: { depth: number; x: number; y: number }
   dx: number
-  dy: number
 }
 type Mark = { id: string; place: DropPlace; slot?: number; depth?: number }
 
@@ -131,6 +131,8 @@ export class DocTreeFace {
   private readonly zoneEl = document.createElement('div')
   private raf = 0
   private readonly clock = new FrameClock()
+  /** 拎起的行：x 是挪了多远，y 是视口坐标（列表会在底下滚） */
+  private readonly hand = new Follower((x, y) => this.hold(x, y))
   /** 下一次画是手势引起的：行滑过去；`from` ＝ 新露出来的行从哪一行后面出来 */
   private glide: { from: string | null } | null = null
 
@@ -367,12 +369,28 @@ export class DocTreeFace {
     row.el.style.transform = row.x.x === 0 ? `translateY(${y})` : `translate(${CSS.px(row.x.x).toString()}, ${y})`
   }
 
-  /** 被拎起的行就在指针上 */
+  private held = { x: 0, y: 0 }
+
+  /** 被拎起的行跟着手 */
   private follow(row: RowState, home: number): void {
-    const { dx, dy } = this.lift!
-    row.x = { x: dx, v: 0 }
-    row.y = { x: home + dy, v: 0 }
+    row.x = { x: this.held.x, v: 0 }
+    row.y = { x: home + this.held.y, v: 0 }
     row.ty = row.y.x
+  }
+
+  private hold(x: number, y: number): void {
+    if (!this.lift) return
+    this.held = { x, y: y - this.listEl.getBoundingClientRect().top - this.lift.from.y }
+    const h = this.rowHeight()
+    let i = this.lift.home
+    for (const key of this.lift.keys) {
+      const row = this.rows.get(key)
+      if (row) {
+        this.follow(row, i * h)
+        this.place(row)
+      }
+      i++
+    }
   }
 
   private placeZone(h: number): boolean {
@@ -699,7 +717,8 @@ export class DocTreeFace {
     window.addEventListener('dragover', this.carry, true)
     window.addEventListener('dragend', this.onLiftDragEnd, true)
     const from = { depth: n.depth, x, y: y - this.listEl.getBoundingClientRect().top }
-    this.lift = { keys, home: first, slot: first, depth: n.depth, from, dx: 0, dy: 0 }
+    this.lift = { keys, home: first, slot: first, depth: n.depth, from, dx: 0 }
+    this.hand.jump(0, y)
   }
 
   /** 被拎起的行滚出窗口后会被摘掉 DOM：dragend 到不了 listEl，要在 window 收口 */
@@ -713,17 +732,12 @@ export class DocTreeFace {
   private readonly carry = (e: DragEvent): void => {
     if (!this.lift) return
     const dx = e.clientX - this.lift.from.x
-    const dy = e.clientY - this.listEl.getBoundingClientRect().top - this.lift.from.y
-    this.lift = { ...this.lift, dx, dy }
-    const h = this.rowHeight()
+    this.lift = { ...this.lift, dx }
+    this.hand.aim(dx, e.clientY)
     let i = this.lift.home
     for (const key of this.lift.keys) {
       const row = this.rows.get(key)
-      if (row) {
-        this.follow(row, i * h)
-        this.place(row)
-        flag(row.el, 'copy', e.altKey && i === this.lift.home)
-      }
+      if (row) flag(row.el, 'copy', e.altKey && i === this.lift.home)
       i++
     }
   }
@@ -735,6 +749,7 @@ export class DocTreeFace {
     this.settleDwell(null)
     window.removeEventListener('dragover', this.carry, true)
     window.removeEventListener('dragend', this.onLiftDragEnd, true)
+    this.hand.stop()
     this.lift = null
     this.slide()
   }

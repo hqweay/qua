@@ -4,6 +4,8 @@
  * 原生拖影是 dragstart 时截的静态位图，补不了聚合动画；这里用页面内 ghost 顶替它，
  * 原生拖影换成透明像素（`hideNativeDragImage`）。ghost 只画模型摘要，不复制行 DOM。
  */
+import { Follower } from '../follow.ts'
+
 const MAX_CARDS = 3
 const GRAB_X = 16
 const GRAB_Y = 18
@@ -47,6 +49,9 @@ export function dragGhostModel(
 /** 页面内拖拽预览层：建节点、跟指针、摘掉；不保存拖拽语义 */
 export class DragGhost {
   private el: HTMLElement | null = null
+  private readonly hand = new Follower((x, y) => {
+    if (this.el) this.el.style.transform = `translate3d(${x - GRAB_X}px, ${y - GRAB_Y}px, 0)`
+  })
 
   show(model: DragGhostModel, x: number, y: number): void {
     this.remove()
@@ -73,7 +78,7 @@ export class DragGhost {
     }
     document.body.appendChild(root)
     this.el = root
-    this.move(x, y)
+    this.hand.jump(x, y)
   }
 
   get shown(): boolean {
@@ -81,8 +86,7 @@ export class DragGhost {
   }
 
   move(x: number, y: number): void {
-    if (!this.el) return
-    this.el.style.transform = `translate3d(${x - GRAB_X}px, ${y - GRAB_Y}px, 0)`
+    if (this.el) this.hand.aim(x, y)
   }
 
   /** 此刻画在哪（没在画就是 null）：落手后行从这里滑进空位 */
@@ -91,6 +95,7 @@ export class DragGhost {
   }
 
   remove(): void {
+    this.hand.stop()
     this.el?.remove()
     this.el = null
   }

@@ -173,9 +173,9 @@ await check('新建文档：标题与正文都有提示，光标在标题上，�
   await settle(700)
   const seen = await page.evaluate(() => {
     const tx = [...document.querySelectorAll('#editor .blk .tx')].slice(0, 2)
-    return { hints: tx.map((e) => getComputedStyle(e, '::before').content), tab: document.querySelector('.center-tab[data-active="1"] .center-tab-title').textContent, idle: document.getElementById('empty-hint').hidden }
+    return { hints: tx.map((e) => getComputedStyle(e, '::before').content), tab: document.querySelector('.center-tab[data-active="1"] .center-tab-title').textContent }
   })
-  assert(seen.hints[0].includes('请输入标题') && seen.hints[1].includes('快速插入') && seen.tab === '未命名文档' && seen.idle, JSON.stringify(seen))
+  assert(seen.hints[0].includes('请输入标题') && seen.hints[1].includes('快速插入') && seen.tab === '未命名文档', JSON.stringify(seen))
   await shot('09-new')
   await page.keyboard.type('随手记')
   await settle(300)

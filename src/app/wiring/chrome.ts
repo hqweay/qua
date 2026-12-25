@@ -17,6 +17,7 @@ import { isMarkable } from '../../core/model/runs.ts'
 import { createBadge, type BadgeSnapshot } from '../../ui/chrome/badge.ts'
 import { createChrome } from '../../ui/chrome/chrome.ts'
 import { applyDockVisibility, applyDockWidth } from '../../ui/dock/dock.ts'
+import { withDockMotion } from '../../ui/dock/dock-motion.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { ThemeAppearance } from '../../core/theme/api.ts'
 
@@ -137,10 +138,13 @@ export function setupChrome(deps: ChromeDeps) {
 
   /** 两侧槽的开合与宽度（窗口缩放只需要这一半，主题与视口宽度无关） */
   function applyDocks(): void {
-    applyDockVisibility({ left: deps.axisSlotOpen('left'), right: deps.axisSlotOpen('right') })
+    const open = { left: deps.axisSlotOpen('left'), right: deps.axisSlotOpen('right') }
     const appEl = deps.$('app')
-    applyDockWidth(appEl, 'left', prefs().dock.left.width, deps.axisSlotOpen('left'))
-    applyDockWidth(appEl, 'right', prefs().dock.right.width, deps.axisSlotOpen('right'))
+    withDockMotion(booted, open, () => {
+      applyDockVisibility(open)
+      applyDockWidth(appEl, 'left', prefs().dock.left.width, open.left)
+      applyDockWidth(appEl, 'right', prefs().dock.right.width, open.right)
+    })
   }
 
   /**

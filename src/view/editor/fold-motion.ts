@@ -9,7 +9,7 @@ import { setRowsMoving } from '../row-motion.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 起步快、收尾长：按下立刻有反应，最后几像素轻轻靠上 */
-const CURVE = [0.32, 0.72, 0, 1] as const
+export const FOLD_CURVE = [0.32, 0.72, 0, 1] as const
 /** 只动一行时最短，动大半屏时最长；收起比展开快一档 */
 const MIN_MS = 170
 const MAX_MS = 280
@@ -21,7 +21,7 @@ const MOTION_ID = 'qua-fold'
 const SIDE = '-40px'
 
 /** 三次贝塞尔缓动：时间进度 → 位移进度 */
-export function curveAt(t: number, [x1, y1, x2, y2]: readonly [number, number, number, number] = CURVE): number {
+export function curveAt(t: number, [x1, y1, x2, y2]: readonly [number, number, number, number] = FOLD_CURVE): number {
   if (t <= 0) return 0
   if (t >= 1) return 1
   const at = (a: number, b: number, u: number): number => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3

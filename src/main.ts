@@ -6116,7 +6116,6 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   const caret = firstEditableRoot(roots[0])
   mainEd.loadPage({ roots, folded: device.folded, bodyFolded: device.bodyFolded }, { blockId: caret?.id ?? '', off: 0 }, undefined, feed.shells)
   renderMounts()
-  chrome.renderEmptyHint(activeBlock())
   initTabs(isJournal(p))
   syncCrumbs(false, true)
   if (save) saveNow()
@@ -8813,7 +8812,6 @@ ed.events = viewEvents(
     scheduleSave()
     // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给共享 bridge 的订阅者
     if (kind !== 'text') foldSync.notifyFromMain()
-    chrome.renderEmptyHint(activeBlock())
     const t1 = performance.now()
     scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）
     const t2 = performance.now()
@@ -9643,7 +9641,6 @@ renderDocks()
   if (ids.length > 0) ensureDocsLoaded(ids, () => renderDocks())
 }
 syncCrumbs()
-chrome.renderEmptyHint(activeBlock())
 applyDebugOverlay()
 if (prefs().debugOverlay && prefs().badgeOpen) badge.toggle(true)
 badge.update()

@@ -5,6 +5,7 @@
  * 用指针事件而不是原生拖放——原生那套的幽灵图会盖住落点，也收不到 Esc 之后的状态。
  */
 import type { TreeDrop } from '../../core/index.ts'
+import { Follower } from '../../view/follow.ts'
 
 export interface RowDragDeps {
   row: string
@@ -24,6 +25,10 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
     const start = { x: e.clientX, y: e.clientY }
     let ghost: HTMLElement | null = null
     let line: HTMLElement | null = null
+    const hand = new Follower((x, y) => {
+      const box = root.getBoundingClientRect()
+      if (ghost) ghost.style.transform = `translate(${CSS.px(x - box.left)}, ${CSS.px(y - box.top)})`
+    })
     let hit: { to: HTMLElement; drop: TreeDrop } | null = null
     const unmark = (): void => root.querySelectorAll('[data-drop]').forEach((el) => el.removeAttribute('data-drop'))
 
@@ -34,6 +39,8 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
       line = document.createElement('div')
       line.className = 'qt-dropline'
       root.append(ghost, line)
+      const at = from.getBoundingClientRect()
+      hand.jump(at.left, at.top)
       from.dataset.dragging = '1'
       root.dataset.dragging = '1'
     }
@@ -49,7 +56,7 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
       }
       ev.preventDefault()
       const box = root.getBoundingClientRect()
-      ghost!.style.transform = `translate(${CSS.px(ev.clientX - box.left + 14)}, ${CSS.px(ev.clientY - box.top + 12)})`
+      hand.aim(ev.clientX + 14, ev.clientY + 12)
       unmark()
       line!.hidden = true
       hit = null
@@ -76,6 +83,7 @@ export function bindRowDrag(root: HTMLElement, deps: RowDragDeps): void {
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', cancel)
       window.removeEventListener('keydown', key, true)
+      hand.stop()
       if (!ghost) return
       ghost.remove()
       line?.remove()
