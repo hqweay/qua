@@ -28,7 +28,7 @@ const SVG = `\
   <!-- macOS 图标画布留出系统级圆角余量；底色墨黑，字用纸色——黑白两态都站得住 -->
   <rect width="1024" height="1024" rx="224" fill="#211E19"/>
   <rect x="24" y="24" width="976" height="976" rx="204" fill="none" stroke="#F2EDE3" stroke-opacity="0.14" stroke-width="4"/>
-  <text x="512" y="512" text-anchor="middle" dominant-baseline="central"
+  <text x="512" y="512"
         font-family="Songti SC, STSong, serif" font-size="560" fill="#F2EDE3">相</text>
 </svg>
 `
@@ -54,7 +54,18 @@ try {
   const browser = await chromium.launch({ executablePath: chrome, headless: true })
   const page = await browser.newPage({ viewport: { width: 1024, height: 1024 }, deviceScaleFactor: 1 })
   await page.setContent(`<body style="margin:0">${SVG}</body>`)
-  await page.screenshot({ path: join(tmp, 'icon-1024.png') })
+  // 居中按笔画外沿算：字体的 em 框上下左右留白不等，按框居中字会偏左下
+  await page.evaluate(() => {
+    const text = document.querySelector('text')
+    const { fontSize, fontFamily } = getComputedStyle(text)
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.font = `${fontSize} ${fontFamily}`
+    const ink = ctx.measureText(text.textContent)
+    text.setAttribute('x', String(512 + (ink.actualBoundingBoxLeft - ink.actualBoundingBoxRight) / 2))
+    text.setAttribute('y', String(512 + (ink.actualBoundingBoxAscent - ink.actualBoundingBoxDescent) / 2))
+  })
+  // 不透明背景会把页面白底拍进圆角外，桌面上就是一圈白边
+  await page.screenshot({ path: join(tmp, 'icon-1024.png'), omitBackground: true })
   await browser.close()
 
   // iconset 的命名规则：icon_<w>x<w>.png 与 icon_<w>x<w>@2x.png（@2x 的实际像素是 w*2）
