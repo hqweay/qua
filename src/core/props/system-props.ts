@@ -56,7 +56,8 @@ import {
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
+import { isColorSlot } from '../model/runs.ts'
+import { FILL_PROP, isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -144,6 +145,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [MASKS_PROP]: isMaskList,
   [QUIZ_PROP]: isQuiz,
   [ASKS_PROP]: isAskList,
+  [FILL_PROP]: isColorSlot,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
   [REMOTE_PROP]: isRemoteMediaUrlValue,

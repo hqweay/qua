@@ -14,6 +14,7 @@
 import { evalWhenSafe } from './when.ts'
 // ⚠️ 三个收敛点之二：绑定表的 `label` / `keywords` 一律走 t
 import { t, type MsgId } from './msg.ts'
+import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { ActsOn } from './ports.ts'
@@ -59,6 +60,8 @@ export interface Binding {
    * 「格式组画完了就插一排色板」这种分组顺序的猜测来摆控件。
    */
   axis?: ColorAxis
+  /** 图标的颜色（CSS 值）：一族只差颜色的行靠它一眼分开 */
+  iconColor?: string
 }
 
 /* ------------------------------------------------------------ 绑定表 */
@@ -455,6 +458,17 @@ export const BINDINGS: Binding[] = [
   { command: 'core.dock/open-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/0-open', order: 20, layer: 'core', icon: 'lucide:panel-right-open' },
   // 「加到快捷」与「在右槽打开」是两条独立露面：前者只留一颗 44px 入口，后者摊一张窗口卡
   { command: 'core.dock/add-shortcut', kind: 'menu', when: 'blockMenuTarget', group: 'blockMore/3', order: 40, layer: 'core', icon: 'lucide:pin' },
+  /* 整块底色：每个色板槽一行，斜杠里打颜色名就能挑到；多选时同一张子菜单管这一批 */
+  { submenu: 'blockFill/', kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle || blockSelection', group: 'block/2-block', order: 15, layer: 'core', label: t('menu.label.fill'), icon: 'lucide:paint-bucket', actsOn: 'block' },
+  ...COLOR_SLOTS.flatMap((color, i): Binding[] => {
+    const row = { command: 'core.block/set-fill', args: { color }, layer: 'core' as const, icon: 'lucide:square', iconColor: COLOR_SLOT_CSS[color].ink, label: t('menu.label.fillOf', { c: t(`ui.color.${color}`) }) }
+    return [
+      { ...row, kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle || blockSelection', group: 'blockFill/1', order: (i + 1) * 10, actsOn: 'block' },
+      { ...row, kind: 'slash', when: 'editorTextFocus && blockCanSetStyle', group: 'slash/1-structure', order: 60 + i, keywords: [color, 'fill', 'background', t('menu.label.fill')] },
+    ]
+  }),
+  { command: 'core.block/set-fill', args: { color: '' }, kind: 'menu', when: 'blockHasFill || blockSelection', group: 'blockFill/1', order: 90, layer: 'core', icon: 'lucide:eraser', label: t('menu.label.fillOff'), actsOn: 'block' },
+  { command: 'core.block/set-fill', args: { color: '' }, kind: 'slash', when: 'editorTextFocus && blockHasFill', group: 'slash/1-structure', order: 69, layer: 'core', icon: 'lucide:eraser', label: t('menu.label.fillOff'), keywords: ['fill', 'background', t('menu.label.fill')] },
   /* 语言表生成的子菜单行（锚点在「这一块」组：语言是块自己的属性） */
   ...CODE_LANG_DECLS.map((d, i) => ({
     command: 'core.block/set-lang',

@@ -703,6 +703,7 @@ export const EN1 = {
   'ui.props.refIsBlock': 'Block',
   'ui.props.refMissing': 'Deleted ({id})',
   'ui.props.refCurrent': 'Current',
+  'cmd.block.set-fill': 'Set block background',
   'cmd.block.set-style': 'Set line style',
   'cmd.block.style-p': 'Text',
   'cmd.block.style-ul': 'Bullet list',

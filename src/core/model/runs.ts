@@ -34,6 +34,20 @@ import { isRefFlavor, type RefFlavor } from './ref-flavor.ts'
 export type ColorSlot = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'gray'
 export const COLOR_SLOTS: readonly ColorSlot[] = ['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'gray']
 
+/**
+ * 颜色槽的 CSS 值，给 CSS 选择器够不着的地方用。逐个写全、不拼名字：身份色是另一套名字
+ * （那边叫 purple、没有 gray），拼出来的变量不存在时画面只会悄悄没颜色。
+ */
+export const COLOR_SLOT_CSS: Readonly<Record<ColorSlot, { ink: string; bg: string }>> = {
+  red: { ink: 'var(--ui-ink-red)', bg: 'var(--ui-bg-red)' },
+  orange: { ink: 'var(--ui-ink-orange)', bg: 'var(--ui-bg-orange)' },
+  yellow: { ink: 'var(--ui-ink-yellow)', bg: 'var(--ui-bg-yellow)' },
+  green: { ink: 'var(--ui-ink-green)', bg: 'var(--ui-bg-green)' },
+  blue: { ink: 'var(--ui-ink-blue)', bg: 'var(--ui-bg-blue)' },
+  violet: { ink: 'var(--ui-ink-violet)', bg: 'var(--ui-bg-violet)' },
+  gray: { ink: 'var(--ui-ink-gray)', bg: 'var(--ui-bg-gray)' },
+}
+
 /** 用户自定义色的形状：`#rrggbb`（大小写都收，写侧/选择器统一小写） */
 export function isHexColor(v: unknown): boolean {
   return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)
