@@ -15,6 +15,7 @@ import {
   canSetBlockStyle,
   docModeAvailability,
   docModeOf,
+  fillOf,
   styleOf,
   type Block,
   type DocModeUnavailableReason,
@@ -34,6 +35,7 @@ export function markCurrentShapeRows(
     if (!row.args || typeof row.args !== 'object' || Array.isArray(row.args)) return row
     const args = row.args as Record<string, unknown>
     if (row.command === 'core.block/set-type' && args.type === type) return { ...row, hint: '✓' }
+    if (row.command === 'core.block/set-fill') return args.color === fillOf(block) ? { ...row, hint: '✓' } : row
     if (style === undefined || row.command !== 'core.block/set-style') return row
     if (args.style === 'h' && headingLevel !== undefined) {
       const level = `H${Math.max(1, headingLevel)}`

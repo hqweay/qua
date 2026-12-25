@@ -8,23 +8,25 @@ import { t } from '../../core/infra/msg.ts'
 import { uuidv7Hex } from '../../core/model/ids.ts'
 import { hasLiveChildren, isDeleted, type Block } from '../../core/model/model.ts'
 import type { BlockStore } from '../../core/model/store.ts'
-import { journalDateLabel } from '../../core/identity/journal.ts'
+import { isJournal, journalDateLabel } from '../../core/identity/journal.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Run } from '../../core/model/runs.ts'
 import type { Prefs } from '../../core/infra/workspace.ts'
-import { cardsOf } from '../../core/cards/card.ts'
+import { cardsOf, contextRunsOf } from '../../core/cards/card.ts'
+import { MASKS_PROP, QUIZ_PROP, masksOf, patchQuiz, quizRestOf } from '../../core/cards/masks.ts'
 import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
 import type { CardPrefs } from '../../core/cards/prefs.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
-import { reviewsOf, type CardFlags, type RecallGrade } from '../../core/cards/record.ts'
+import { reviewsOf, type CardSwitch, type RecallGrade } from '../../core/cards/record.ts'
 import { cardRowsOf, learnStateOf, type CardRow } from '../../core/cards/rows.ts'
 import { gradeMemory, isDueToday } from '../../core/cards/schedule.ts'
 import { currentCard, graded, reveal, showMore, skip, startSession, stepBack, type Session } from '../../core/cards/session.ts'
-import { addReview, dropReview, setCardFlag } from '../../core/cards/write.ts'
+import { addReview, dropReview, setCardFix, setCardFlag } from '../../core/cards/write.ts'
 import type { TxRun } from '../commands/types.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { CardFace, type CardPage } from '../../ui/cards/card-face.ts'
 import { gapText } from '../../ui/cards/card-text.ts'
+import { openMaskEditor } from '../../ui/cards/mask-editor.ts'
 import type { CardBatch } from '../../ui/cards/manage-view.ts'
 import type { ShownCard } from '../../ui/cards/review-view.ts'
 import { sameScope } from '../../ui/cards/scope-picker.ts'
@@ -34,6 +36,10 @@ export interface CardsWiringDeps {
   store: BlockStore
   /** 不进撤销、不触发自动化的写 */
   runQuiet: TxRun
+  /** 普通编辑：进撤销，写完重画 */
+  runEdit: (fn: Parameters<TxRun>[0]) => void
+  /** 这一块的图片地址；不是图、或字节不在 ⇒ null */
+  imageOf: (b: Block) => string | null
   /** 只装了一部分块时，全库清单要问宿主；整库都在内存里就没有它 */
   ask: ((retention: number, known: string | null) => Promise<{ tag: string; rows?: CardRow[] } | null>) | null
   prefs: () => Prefs
@@ -154,9 +160,14 @@ export function setupCards(d: CardsWiringDeps) {
     const parent = path[path.length - 2]
     const card = cardsOf(block, parent ? parent.children : d.store.blocks).find((c) => c.id === id)
     if (!card) return null
-    const above = path.slice(0, -1).map((b) => docTitle(b.id) ?? labelOf(b))
+    // 上一行自己也是卡：只带它的题目，答案留给它自己那一张
+    const nameOf = (b: Block): string => docTitle(b.id) ?? labelOf({ ...b, content: [...contextRunsOf(b)] })
+    const hung = parent !== undefined && parent.id !== row.home && !isJournal(parent) && path.length > 2
+    const above = path.slice(0, hung ? -2 : -1).map(nameOf)
+    if (row.notes) await d.ensureDoc(row.notes)
+    const notes = (row.notes ?? []).map((n) => d.kb.get(n)).filter((n): n is Block => n !== undefined && !isDeleted(n))
     const browse = session?.mode === 'order' && row.memory !== undefined && !isDueToday(row.memory, now())
-    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), browse }
+    return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), above: hung ? nameOf(parent) : null, notes, browse }
   }
 
   /** 资料库里的上级文档名（外 → 内，不含自己） */
@@ -260,14 +271,47 @@ export function setupCards(d: CardsWiringDeps) {
     void go(back.session)
   }
 
-  const setFlag = (list: readonly CardRow[], flag: keyof Omit<CardFlags, 'id'>, on: boolean): void => {
+  const setFlag = (list: readonly CardRow[], flag: CardSwitch, on: boolean): void => {
     d.runQuiet((tx) => {
       for (const r of list) setCardFlag(tx, r.block, r.id, flag, on)
     })
     patchRows(list.map((r) => r.id), () => ({ [flag]: on ? true : undefined }))
   }
 
-  const toggle = (flag: 'marked' | 'paused' | 'stepped'): void => {
+  /** 在图上画遮挡。改完是一次普通编辑，按一次撤销整批退回 */
+  const editMasks = (blockId: string): boolean => {
+    const b = d.kb.get(blockId)
+    const url = b ? d.imageOf(b) : null
+    if (!b || url === null) return false
+    const base = conf().maskRest
+    openMaskEditor({
+      url,
+      label: labelOf(b),
+      masks: masksOf(b),
+      rest: quizRestOf(b) ?? base,
+      captureEscape: (close) => d.layers().captureEscape(close),
+      onDone: (masks, rest) => {
+        d.runEdit((tx) => {
+          if (masks.length > 0) tx.setProp(blockId, MASKS_PROP, masks)
+          else tx.clearProp(blockId, MASKS_PROP)
+          // 和设置一样就不单独记：以后改设置，这张图跟着变
+          const quiz = patchQuiz(b, { rest: rest === base ? undefined : rest })
+          if (quiz) tx.setProp(blockId, QUIZ_PROP, quiz)
+          else tx.clearProp(blockId, QUIZ_PROP)
+        })
+        void refresh()
+      },
+    })
+    return true
+  }
+
+  const setFix = (r: CardRow, why: string | null): void => {
+    d.runQuiet((tx) => setCardFix(tx, r.block, r.id, why))
+    patchRows([r.id], () => ({ fix: why ?? undefined }))
+    void loadShown().then(() => face?.render())
+  }
+
+  const toggle = (flag: CardSwitch): void => {
     if (!session || !shown) return
     setFlag([shown.row], flag, shown.row[flag] !== true)
     if (flag === 'paused') {
@@ -409,6 +453,13 @@ export function setupCards(d: CardsWiringDeps) {
         skip: () => session && void go(skip(session, now())),
         undo,
         toggle,
+        setFix: (why) => shown && setFix(shown.row, why),
+        fixes: () => rowsIn(rows, scopes, env()).filter((r) => r.fix !== undefined),
+        clearFix: (r) => setFix(r, null),
+        notesWithAnswer: () => conf().notes === 'answer',
+        rest: (card) => quizRestOf(card.block) ?? (card.kind === 'cloze' ? conf().clozeRest : conf().maskRest),
+        imageOf: d.imageOf,
+        editMasks: (id) => void editMasks(id),
         openSource: () => {
           const id = shown?.card.block.id
           if (face?.floating) face.unfloat()
@@ -493,6 +544,7 @@ export function setupCards(d: CardsWiringDeps) {
 
   return {
     open,
+    editMasks,
     mount: (host: HTMLElement): void => {
       const f = faceOf()
       f.mount(host)

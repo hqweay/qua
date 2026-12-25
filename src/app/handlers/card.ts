@@ -1,7 +1,7 @@
 /** 闪卡命令：写卡走编辑器，复习与管理走 `App` 门面。 */
 import type { Handler } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
-import { clozeSelection, cycleArrow, makeCard, unmakeCard } from '../../view/editor/card-ops.ts'
+import { clozeSelection, cycleArrow, makeCard, mergeSelected, unmakeCard } from '../../view/editor/card-ops.ts'
 import { S, targetBlock } from './shared.ts'
 
 export const CARD_HANDLERS: Record<string, Handler> = {
@@ -19,6 +19,18 @@ export const CARD_HANDLERS: Record<string, Handler> = {
   'core.card/cloze': (_a, app) => {
     if (clozeSelection(app.ed)) return true
     app.toast(t('ui.card.cannotCloze'), 'warn')
+    return false
+  },
+  'core.card/panel': (a, app) => {
+    const id = targetBlock(a, app)
+    return id ? app.openCardPanel(id, a.ask === true) : false
+  },
+  'core.card/pick-cloze': (a, app) => app.pickCloze(S(a.blockId), S(a.cloze)),
+  'core.card/merge-clozes': (_a, app) => mergeSelected(app.ed),
+  'core.card/masks': (a, app) => {
+    const id = targetBlock(a, app)
+    if (id && app.openMasks(id)) return true
+    app.toast(t('ui.mask.cannot'), 'warn')
     return false
   },
   'core.card/open': (a, app) =>

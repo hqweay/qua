@@ -259,6 +259,9 @@ export const LANG_PROP = '_lang'
  */
 export const STYLE_PROP = '_style' as const
 
+/** 整块底色：值是色板槽名，换主题跟着换。只管这一行，不影响下级，也不是身份色 `_color` */
+export const FILL_PROP = '_fill' as const
+
 /** 行样式的封闭四值；缺省 `ul` */
 export type BlockStyle = 'p' | 'ul' | 'ol' | 'h'
 export const BLOCK_STYLES: readonly BlockStyle[] = ['p', 'ul', 'ol', 'h']
@@ -651,6 +654,13 @@ export type SystemPropId =
   // 闪卡：复习记录（只增）与每张卡的标记（见 `cards/record.ts`）
   | '_reviews'
   | '_cards'
+  // 图上的遮挡框，和「考其中一处时另外几处怎么办」（见 `cards/masks.ts`）
+  | '_masks'
+  | '_quiz'
+  // 同一块换个问法再出的题（见 `cards/asks.ts`）
+  | '_asks'
+  // 整块底色（色板槽名；见 `model/style.ts`）
+  | typeof FILL_PROP
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
   | typeof REMOTE_PROP

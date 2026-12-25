@@ -137,6 +137,7 @@ import { BlockPane } from './ui/block-refs/block-pane.ts'
 import { renderBlockRows } from './ui/block-ui/block-rows.ts'
 import { paintDeckCard, type DeckCardDeps } from './ui/cards/deck-card.ts'
 import { setupCards } from './app/wiring/cards.ts'
+import { setupCardPanel } from './app/wiring/card-panel.ts'
 import { setCardBadgeSource } from './view/editor/card-badge.ts'
 import type { CardScope } from './core/cards/queue.ts'
 import type { CardRow } from './core/cards/rows.ts'
@@ -259,6 +260,7 @@ import {
   settlePendingAssets,
   sourceViewOf,
   useAssetStore,
+  onAssetsChange,
 } from './view/asset-views.ts'
 import { useSourceProbe } from './view/source-status.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
@@ -1894,10 +1896,30 @@ const cardsDue = (scopes: readonly CardScope[]): number => {
   const c = cards.counts(scopes)
   return c.due + c.fresh
 }
+function imageUrlOf(b: Block): string | null {
+  const source = assetSourceOf(b)
+  const view = source ? sourceViewOf(source) : null
+  return view && assetViewUsable(view) && isImageMime(view.mime) ? view.url : null
+}
+/** 刚入库的图还没有地址：等它到，等不到（几秒）就当打不开 */
+function imageArrived(b: Block): Promise<void> {
+  return new Promise((done) => {
+    if (imageUrlOf(b) !== null) return done()
+    const finish = (): void => {
+      off()
+      window.clearTimeout(timer)
+      done()
+    }
+    const off = onAssetsChange(() => imageUrlOf(b) !== null && finish())
+    const timer = window.setTimeout(finish, 3000)
+  })
+}
 const cards = setupCards({
   kb,
   store: blocks,
   runQuiet: (fn, opts) => runTxPolicy('machine', 'none', fn, opts),
+  runEdit: (fn) => runCardEdit(fn),
+  imageOf: imageUrlOf,
   ask: kernelClient
     ? async (retention, known) => {
         await kernelTxDone()
@@ -1964,7 +1986,23 @@ const cards = setupCards({
     library.repaint()
   },
 })
+const runCardEdit: Parameters<typeof setupCardPanel>[0]['runEdit'] = (fn) => {
+  pageDeps.run(fn)
+  refreshAfterExternalWrite()
+}
+const cardPanel = setupCardPanel({
+  kb,
+  store: blocks,
+  layers: () => layers,
+  runEdit: runCardEdit,
+  prefs: () => prefs().cardPrefs,
+  isImage: (b) => imageUrlOf(b) !== null,
+  rowEl: (id) => ed.blockEl(id) ?? mainEd.blockEl(id),
+  editMasks: (id) => void cards.editMasks(id),
+  note: (id) => void registry.invoke('core.notes/create', { blockId: id }, 'view'),
+})
 setCardBadgeSource({
+  panel: (id) => void cardPanel.open(id),
   count: (id) => cardCountsSeen.get(id) ?? 0,
   open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
@@ -4644,8 +4682,16 @@ function readerFaceDeps(): ReaderFaceDeps {
     },
     onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
     onAnnotate: (id, text, locator) => annotateExcerpt(id, text, locator),
-    onRegionExcerpt: (id, blob, locator) => createRegionExcerpt(id, blob, locator, false),
-    onRegionAnnotate: (id, blob, locator) => createRegionExcerpt(id, blob, locator, true),
+    onRegionExcerpt: async (id, blob, locator) => (await createRegionExcerpt(id, blob, locator, false)) !== null,
+    onRegionAnnotate: async (id, blob, locator) => (await createRegionExcerpt(id, blob, locator, true)) !== null,
+    onRegionMask: async (id, blob, locator) => {
+      const made = await createRegionExcerpt(id, blob, locator, false)
+      const image = made === null ? undefined : kb.get(made)
+      if (!image) return false
+      await imageArrived(image)
+      cards.editMasks(image.id)
+      return true
+    },
     onRegionOcrText: ocrManager ? (blob) => recognizeRegionText(blob) : undefined,
     onCiteActivate: (excerptId) => locateCiteInDock(excerptId),
     layers,
@@ -4716,19 +4762,19 @@ function captureVideoNote(videoId: string, at: number): boolean {
  * 指向不存在字节的资产块。撤销只回滚块本身，字节留在库里（资产 GC 未做，与粘贴
  * 图片同一代价）。
  */
-async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLocator, annotate: boolean): Promise<boolean> {
+async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLocator, annotate: boolean): Promise<string | null> {
   const book = kb.get(bookId)
-  if (!book) return false
+  if (!book) return null
   const meta = await assets.putAssetBlob(blob)
-  if (!meta) return false
+  if (!meta) return null
   const { excerpt, anno } = mkExcerptBlock(bookId, locator, '', {
     props: { [ASSET_PROP]: meta.hash },
     annotate,
   })
   setBlockType(excerpt, ASSET_TYPE)
-  if (!insertExcerptBlock(bookId, excerpt)) return false
+  if (!insertExcerptBlock(bookId, excerpt)) return null
   if (anno) focusAnnoInDock(bookId, anno.id)
-  return true
+  return excerpt.id
 }
 
 /** 助手装配晚于表面宿主（编辑器依赖先就位）：用活引用承接中心表面挂载 */
@@ -5007,6 +5053,7 @@ const {
   blockName,
   addBlockRole,
   setBlockColor,
+  setBlockFill,
   setBlockDye,
   setBlockIcon,
   setBlockCover,
@@ -6847,6 +6894,9 @@ const app: App = {
 
   /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
   openConflictPopover: (blockId, trigger) => conflicts.open(blockId, trigger),
+  openMasks: (id) => cards.editMasks(id),
+  openCardPanel: (id, ask) => cardPanel.open(id, ask ? 'ask' : null),
+  pickCloze: (id, cloze) => cardPanel.pickCloze(id, cloze),
   openCards: (o = {}) => {
     const scopes: CardScope[] | undefined = o.tagId ? [{ k: 'tag', id: o.tagId }] : o.blockId ? [cardScopeOf(o.blockId)] : undefined
     cards.open({
@@ -7537,6 +7587,7 @@ const app: App = {
   addBlockRole: (blockId, role) => addBlockRole(blockId, role),
   removeBlockRole: (blockId, role) => removeBlockRole(blockId, role),
   setBlockColor: (blockId, color) => setBlockColor(blockId, color),
+  setBlockFill: (blockId, fill) => setBlockFill(blockId, fill),
   setBlockDye: (blockId, patch) => setBlockDye(blockId, patch),
   setBlockIcon: (blockId, icon) => setBlockIcon(blockId, icon),
   setBlockCover: (blockId, patch) => setBlockCover(blockId, patch),

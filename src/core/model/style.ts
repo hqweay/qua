@@ -18,6 +18,7 @@
  */
 import {
   DEFAULT_BLOCK_TYPE,
+  FILL_PROP,
   blockTypeOf,
   hasList,
   pureListOf,
@@ -37,7 +38,7 @@ import {
   type Doc,
 } from './model.ts'
 import { ASSET_TYPE, typeDeclOf } from './types.ts'
-import { plainText } from './runs.ts'
+import { isColorSlot, plainText, type ColorSlot } from './runs.ts'
 import { pathTo } from './tree.ts'
 
 /** 新块从哪个动作出生——决定默认样式，不决定内容 */
@@ -151,6 +152,12 @@ export function canSetBlockStyle(b: Block): boolean {
   if (isPropDefBlock(b) || isQueryBlock(b) || isAutomationBlock(b)) return false
   // 日记日期行的正文是投影（`_date`），不是可排版的一行
   return !(b.props?.['_date'] !== undefined)
+}
+
+/** 这一行画什么底色。换成代码块、页之后值还留着，但不画；换回来就恢复 */
+export function fillOf(b: Block): ColorSlot | undefined {
+  const v = b.props?.[FILL_PROP]
+  return isColorSlot(v) && canSetBlockStyle(b) ? v : undefined
 }
 
 /**

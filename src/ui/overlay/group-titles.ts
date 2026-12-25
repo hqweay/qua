@@ -45,6 +45,7 @@ const GROUP_TITLES: Record<string, string> = {
   'blockMore/4': t('menu.cat.automation'),
   'blockKind/1': t('menu.group.blockKind'),
   'blockKind/2': t('menu.group.blockStyle'),
+  'blockFill/1': t('menu.label.fill'),
   'codeLang/1': t('menu.group.language'),
   'slash/0-common': t('menu.group.common'),
   'slash/1-structure': t('menu.group.structure'),

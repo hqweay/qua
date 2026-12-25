@@ -60,6 +60,9 @@ import {
   tagMemberIds,
   COLOR_PROP,
   DYE_PROP,
+  FILL_PROP,
+  canSetBlockStyle,
+  type ColorSlot,
   dyeConfigOf,
   applyCoverPatch,
   isDyeScope,
@@ -493,6 +496,18 @@ function setBlockIcon(target: BlockTarget, icon: string | null): boolean {
         if (Object.keys(props).length === 0) delete x.props
         else x.props = props
       })
+      return true
+    }).length > 0
+  )
+}
+
+/** 整块底色：几块一起改算一步撤销；本来就是这个颜色的不产生改动 */
+function setBlockFill(target: BlockTarget, fill: ColorSlot | null): boolean {
+  return (
+    commitBlockEdits(targetIdsOf(target), (tx, b) => {
+      if ((fill !== null && !canSetBlockStyle(b)) || (b.props?.[FILL_PROP] ?? null) === fill) return false
+      if (fill === null) tx.clearProp(b.id, FILL_PROP)
+      else tx.setProp(b.id, FILL_PROP, fill)
       return true
     }).length > 0
   )
@@ -950,6 +965,7 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     blockName,
     addBlockRole,
     setBlockColor,
+    setBlockFill,
     setBlockDye,
     setBlockIcon,
     setBlockCover,

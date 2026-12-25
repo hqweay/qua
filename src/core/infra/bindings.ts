@@ -14,6 +14,7 @@
 import { evalWhenSafe } from './when.ts'
 // ⚠️ 三个收敛点之二：绑定表的 `label` / `keywords` 一律走 t
 import { t, type MsgId } from './msg.ts'
+import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { ActsOn } from './ports.ts'
@@ -59,6 +60,8 @@ export interface Binding {
    * 「格式组画完了就插一排色板」这种分组顺序的猜测来摆控件。
    */
   axis?: ColorAxis
+  /** 图标的颜色（CSS 值）：一族只差颜色的行靠它一眼分开 */
+  iconColor?: string
 }
 
 /* ------------------------------------------------------------ 绑定表 */
@@ -312,6 +315,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.card/open', kind: 'menu', when: 'blockMenuTarget && blockIsDeck', group: 'blockMore/3', order: 40, layer: 'core', icon: 'lucide:square-stack', label: t('menu.label.reviewThis') },
   { command: 'core.card/make', kind: 'menu', when: 'blockMenuTarget && blockCanBeCard', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:square-stack' },
   { command: 'core.card/unmake', kind: 'menu', when: 'blockMenuTarget && blockIsCard', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:square-stack' },
+  { command: 'core.card/panel', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 37, layer: 'core', icon: 'lucide:square-stack' },
+  { command: 'core.notes/create', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 38, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   /* 插入（子菜单）：行内原子，落点都是这一块的正文 */
   { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core', icon: 'lucide:tag' },
   { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core', icon: 'lucide:file-plus' },
@@ -378,6 +383,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 20, layer: 'core', args: { align: 'c' }, label: t('menu.label.alignCenter'), actsOn: 'block', icon: 'lucide:align-center' },
   { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 30, layer: 'core', args: { align: 'r' }, label: t('menu.label.alignRight'), actsOn: 'block', icon: 'lucide:align-center' },
   /** 图内文字：只读面板（搜索侧的「图内文字」来路同一份文本） */
+  { command: 'core.card/masks', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockInsert/1', order: 36, layer: 'core', icon: 'lucide:rectangle-ellipsis' },
   { command: 'core.image/recognize-text', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/3', order: 10, layer: 'core', label: t('menu.label.recognizeText'), actsOn: 'block', icon: 'lucide:text-search' },
   /**
    * 代码块的语言：**一族预设值，由语言表生成**（`core/infra/code-lang.ts` 是唯一清单）。
@@ -452,6 +458,17 @@ export const BINDINGS: Binding[] = [
   { command: 'core.dock/open-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/0-open', order: 20, layer: 'core', icon: 'lucide:panel-right-open' },
   // 「加到快捷」与「在右槽打开」是两条独立露面：前者只留一颗 44px 入口，后者摊一张窗口卡
   { command: 'core.dock/add-shortcut', kind: 'menu', when: 'blockMenuTarget', group: 'blockMore/3', order: 40, layer: 'core', icon: 'lucide:pin' },
+  /* 整块底色：每个色板槽一行，斜杠里打颜色名就能挑到；多选时同一张子菜单管这一批 */
+  { submenu: 'blockFill/', kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle || blockSelection', group: 'block/2-block', order: 15, layer: 'core', label: t('menu.label.fill'), icon: 'lucide:paint-bucket', actsOn: 'block' },
+  ...COLOR_SLOTS.flatMap((color, i): Binding[] => {
+    const row = { command: 'core.block/set-fill', args: { color }, layer: 'core' as const, icon: 'lucide:square', iconColor: COLOR_SLOT_CSS[color].ink, label: t('menu.label.fillOf', { c: t(`ui.color.${color}`) }) }
+    return [
+      { ...row, kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle || blockSelection', group: 'blockFill/1', order: (i + 1) * 10, actsOn: 'block' },
+      { ...row, kind: 'slash', when: 'editorTextFocus && blockCanSetStyle', group: 'slash/1-structure', order: 60 + i, keywords: [color, 'fill', 'background', t('menu.label.fill')] },
+    ]
+  }),
+  { command: 'core.block/set-fill', args: { color: '' }, kind: 'menu', when: 'blockHasFill || blockSelection', group: 'blockFill/1', order: 90, layer: 'core', icon: 'lucide:eraser', label: t('menu.label.fillOff'), actsOn: 'block' },
+  { command: 'core.block/set-fill', args: { color: '' }, kind: 'slash', when: 'editorTextFocus && blockHasFill', group: 'slash/1-structure', order: 69, layer: 'core', icon: 'lucide:eraser', label: t('menu.label.fillOff'), keywords: ['fill', 'background', t('menu.label.fill')] },
   /* 语言表生成的子菜单行（锚点在「这一块」组：语言是块自己的属性） */
   ...CODE_LANG_DECLS.map((d, i) => ({
     command: 'core.block/set-lang',
@@ -572,6 +589,7 @@ export const BINDINGS: Binding[] = [
   // 选中纯文本 -> 行内公式：与「转为引用」同一道门（单块纯文本），不另开一套选区块判据；
   // 公式不是普通 marks，所以单独成组，避免和加粗/斜体读成同一类格式。
   { command: 'core.editor/selection-to-math', kind: 'selection', when: 'editorTextFocus && selectionRef', group: 'sel/2-convert', order: 10, layer: 'core', icon: 'lucide:variable', label: t('menu.label.math') },
+  { command: 'core.card/merge-clozes', kind: 'selection', when: 'editorTextFocus && selectionClozes', group: 'sel/2-convert', order: 19, layer: 'core', icon: 'lucide:combine', label: t('cmd.card.merge') },
   { command: 'core.card/cloze', kind: 'selection', when: 'editorTextFocus && !selectionEmpty', group: 'sel/2-convert', order: 20, layer: 'core', icon: 'lucide:rectangle-ellipsis', label: t('menu.label.cloze') },
   // 写备注：与「转为引用」同组（都是「这一段的去处」）。判据同宽：单块纯文本选区才有锚
   { command: 'core.notes/create', kind: 'selection', when: 'editorTextFocus && selectionRef', group: 'sel/2-ref', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },

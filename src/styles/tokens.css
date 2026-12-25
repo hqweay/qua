@@ -362,6 +362,9 @@
   /* 确认框遮罩：只需把身后压后半步，不把整页压黑（2026-12-24 设置设计稿：72% → 32%） */
   /* 闪卡悬浮窗背后：主要靠模糊退后，只再铺薄薄一层，还认得出自己在哪一页 */
   --ui-cards-veil: light-dark(rgba(246, 247, 249, 0.55), rgba(0, 0, 0, 0.45));
+  /* 图片遮挡：画的时候要看得见底下的字，考的时候一点都不能透 */
+  --ui-mask-edit: color-mix(in srgb, var(--ui-accent) 82%, transparent);
+  --ui-mask-ask: color-mix(in srgb, var(--ui-accent) 30%, var(--ui-surface));
   --ui-scrim-soft: light-dark(rgba(20, 22, 26, 0.32), rgba(0, 0, 0, 0.5));
   /* 遮罩上的字：遮罩在亮暗两套主题下都暗，所以它是**固定**的浅色，不是 `--ui-text` */
   --ui-text-inverse: light-dark(#f4f5f6, #e7e9ed);

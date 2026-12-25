@@ -5,6 +5,7 @@
  * 键位／菜单／斜杠／工具栏／命令面板全都是**绑定表**（`core/bindings.ts`）的渲染结果。
  * 命令面板列的是**本表的全部命令**，与有没有键位无关。
  */
+import { COLOR_SLOTS } from '../model/runs.ts'
 import type { CommandDecl } from '../infra/ports.ts'
 import type { MsgId } from '../infra/msg.ts'
 import { API_COMMAND_OPS } from '../api/contract.ts'
@@ -81,7 +82,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/insert-tag', title: t('cmd.editor.insert-tag'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { tag: { type: 'string' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true },
   { name: 'core.editor/pick-tag', title: t('cmd.editor.pick-tag'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.inline'), keywords: ['tag', 'autocomplete', t('menu.kw.tag')] },
   // 写备注：选一段（或块选区选几块）⇒ 一条备注块锚住它（同一笔事务）；划选气泡与块选区菜单各有入口
-  { name: 'core.notes/create', title: t('cmd.notes.create'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['note', 'annotate', 'comment'] },
+  { name: 'core.notes/create', title: t('cmd.notes.create'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['note', 'annotate', 'comment'] },
   // 删除备注：右键标记的菜单项；软删可撤销，无确认（与块删除同口径）
   { name: 'core.notes/delete', title: t('cmd.notes.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { noteId: { type: 'string' } }, hidden: true },
   { name: 'core.editor/copy-block-ref', title: t('cmd.editor.copy-block-ref'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['ref', 'copy', 'embed'], actsOn: 'block' },
@@ -148,6 +149,10 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/asset-reference-locally', title: t('cmd.editor.assetReferenceLocally'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['asset', 'reference', 'local', 'file', 'external'], actsOn: 'block' },
   /** 行内数学式：人走的入口先开表单，提交才插；机器接口带 tex 时直接插 */
   { name: 'core.editor/insert-math', title: t('cmd.editor.insert-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' }, offset: { type: 'number' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')] },
+  { name: 'core.card/panel', title: t('cmd.card.panel'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.card'), args: { blockId: { type: 'string' }, ask: { type: 'boolean' } }, keywords: ['flashcard', 'card', t('menu.kw.card')] },
+  { name: 'core.card/pick-cloze', title: t('ui.card.pickMore'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.card'), args: { blockId: { type: 'string' }, cloze: { type: 'string' } }, hidden: true },
+  { name: 'core.card/merge-clozes', title: t('cmd.card.merge'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.card'), keywords: ['cloze', 'merge', t('menu.kw.card')], hidden: true },
+  { name: 'core.card/masks', title: t('cmd.card.masks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.card'), args: { blockId: { type: 'string' } }, keywords: ['occlusion', 'mask', 'image', t('menu.kw.card')], hidden: true },
   { name: 'core.card/open', title: t('cmd.card.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.card'), args: { blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'block' }, order: { type: 'boolean' }, place: { type: 'string' } }, keywords: ['review', 'flashcard', 'anki', t('menu.kw.card')], tile: { icon: 'lucide:square-stack' } },
   { name: 'core.card/manage', title: t('cmd.card.manage'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.card'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['flashcard', 'deck', t('menu.kw.card')] },
   { name: 'core.card/make', title: t('cmd.card.make'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.card'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['card', 'flashcard', t('menu.kw.card')] },
@@ -402,6 +407,7 @@ export const COMMANDS: CommandDecl[] = [
    */
   { name: 'core.block/configure', title: t('cmd.block.configure'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['config', 'alias', 'name', 'list', 'icon', 'color', 'face'], actsOn: 'block' },
   { name: 'core.block/set-type', title: t('cmd.block.set-type'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, type: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' } }, keywords: ['type', 'convert'], hidden: true, actsOn: 'block' },
+  { name: 'core.block/set-fill', title: t('cmd.block.set-fill'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, color: { type: 'string', enum: ['', ...COLOR_SLOTS] } }, hidden: true },
   { name: 'core.block/set-style', title: t('cmd.block.set-style'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, style: { type: 'string', enum: ['p', 'ul', 'ol', 'h'] } }, keywords: ['style', 'paragraph', 'bullet', 'number', 'heading'], hidden: true, actsOn: 'block' },
   { name: 'core.block/toggle-doc-mode', title: t('cmd.block.toggle-doc-mode'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, root: { type: 'boolean' } }, keywords: ['document', 'outline', 'mode', 'long-form'], actsOn: 'block' },
   { name: 'core.block/to-document', title: t('cmd.block.to-document'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['document', 'heading', 'style'], actsOn: 'block' },

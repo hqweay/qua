@@ -29,6 +29,7 @@ import {
   hasTag,
   hasList,
   hasBody,
+  uuidv7Hex,
   bodyKindOf,
   hasLiveChildren,
   liveChildren,
@@ -219,7 +220,7 @@ import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
 import type { TagNavState } from './tag-nav-core.ts'
-import { tryCardMarker } from './card-ops.ts'
+import { braceCloze, selectedClozes, tryCardMarker } from './card-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -681,6 +682,10 @@ export interface ViewEvents {
    * ⚠️ 未接 ⇒ 事件层退回详情浮层（旧行为），不让点击看起来像没发生。
    */
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: RefClickMods) => void
+  /** 写卡时顺手加的标签名；没开 ⇒ null */
+  cardTags?: () => { both: string; under: string } | null
+  /** 按住 Ctrl/⌘ 点了一处挖空 */
+  clozePick?: (blockId: string, cloze: string) => void
   /**
    * **右键一枚行内原子**（引用／行内标签／外链／图片／标签 chip）。
    *
@@ -765,6 +770,7 @@ export interface ViewEvents {
    * 判据归装配层（缓存有没有、识别是否可用），视图只报「点了哪一块」。
    */
   ocrAction?: (blockId: string) => void
+  maskAction?: (blockId: string) => void
   /**
    * **点 gutter 上一条普通 `select` 图标**：装配层开选项菜单。
    *
@@ -5690,12 +5696,28 @@ export class BlockEditor {
    * 空块／纯原子块锚不出来 ⇒ 跳过；一个都锚不出来 ⇒ null（无事发生，不发空 op）。
    */
   createNoteFromBlockSelection(): { noteId: string; pairs: NotePair[] } | null {
+    return this.createNoteOnBlocks(this.bsel.selectedRootIds())
+  }
+
+  /** 这一块整段的备注：写过就是那一条，没写过就新建（同一块点两次「写备注」不该冒出两条空的） */
+  wholeNote(id: string): { noteId: string; pairs: NotePair[] } | null {
+    const b = locate(this.doc, id)?.block
+    if (!b) return null
+    const len = plainLen(b.content)
+    const whole = new Set((b.annos ?? []).filter((a) => a.range.start === 0 && a.range.end >= len).map((a) => a.id))
+    const old = (this.store.index.relations.get(id) ?? []).find((e) => e.kind === 'annotates' && e.propId !== undefined && whole.has(e.propId))
+    return old ? { noteId: old.from, pairs: [{ block: id, anno: old.propId! }] } : this.createNoteOnBlocks([id])
+  }
+
+  private createNoteOnBlocks(ids: readonly string[]): { noteId: string; pairs: NotePair[] } | null {
     const pairs: NotePair[] = []
     const hostAnnos: { blockId: string; annos: Anno[] }[] = []
-    for (const id of this.bsel.selectedRootIds()) {
+    for (const id of ids) {
       const b = locate(this.doc, id)?.block
-      if (!b || plainLen(b.content) === 0) continue
-      const anno = mkAnno(b.content, 0, plainLen(b.content))
+      if (!b) continue
+      const len = plainLen(b.content)
+      // 图片这类内容不在字里的块：没有引文可取，锚就是「这一整块」
+      const anno: Anno | null = len > 0 ? mkAnno(b.content, 0, len) : hasBody(b) ? { id: uuidv7Hex(), range: { start: 0, end: 0 } } : null
       if (!anno) continue
       pairs.push({ block: id, anno: anno.id })
       hostAnnos.push({ blockId: id, annos: [...(b.annos ?? []), anno] })
@@ -5846,6 +5868,7 @@ export class BlockEditor {
         this.syncSel()
         if (data.trim() === '') return tryQuoteMarker(this) || tryStyleMarker(this) || tryCardMarker(this, data)
         if ('>》＞}｝'.includes(data)) return tryCardMarker(this, data)
+        if (data === '{' || data === '｛') return braceCloze(this)
         if (data === '-' || data === '*' || data === '_') return tryImmediateDividerMarker(this, data)
         return false
       },
@@ -6058,6 +6081,7 @@ export class BlockEditor {
         this.commitLeavingLine()
         this.events.onAtomClick?.(atom, el, mods)
       },
+      onClozePick: (blockId, cloze) => this.events.clozePick?.(blockId, cloze),
       onBlockMenu: (id, rect, appearanceHost, trigger, offset) =>
         this.events.blockMenu?.(id, rect, appearanceHost, trigger, offset),
       onAtomMenu: (hit, el, rect) => this.events.atomMenu?.(hit, el, rect),
@@ -6585,6 +6609,8 @@ export class BlockEditor {
       selectionCount: s && !(s.aBlock === s.hBlock && s.aOff === s.hOff) ? (s.aBlock === s.hBlock ? 1 : 2) : 0,
       /** 选区能不能转引用（单块纯文本）：与命令执行时同一份判据 */
       selectionRef: this.selectionSpot() !== null,
+      /** 选中的字里有不止一处挖空：能合成一张卡 */
+      selectionClozes: selectedClozes(this).length > 1,
       blockFocused: Boolean(id),
       blockMenuTarget: Boolean(id),
       blockId: id ?? '',

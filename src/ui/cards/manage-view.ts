@@ -8,13 +8,14 @@ import { CARD_ARROW } from '../../core/model/runs.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
 import { dueText } from './card-text.ts'
 
-export type CardFilter = 'all' | 'due' | 'fresh' | 'hard' | 'marked' | 'paused'
+export type CardFilter = 'all' | 'due' | 'fresh' | 'hard' | 'marked' | 'fix' | 'paused'
 const FILTERS: readonly { id: CardFilter; label: MsgId }[] = [
   { id: 'all', label: 'ui.card.fAll' },
   { id: 'due', label: 'ui.card.fDue' },
   { id: 'fresh', label: 'ui.card.fFresh' },
   { id: 'hard', label: 'ui.card.fHard' },
   { id: 'marked', label: 'ui.card.fMarked' },
+  { id: 'fix', label: 'ui.card.fFix' },
   { id: 'paused', label: 'ui.card.fPaused' },
 ]
 /** 忘了这么多次还没记住：多半是卡写得不好，该改卡而不是硬背 */
@@ -45,6 +46,7 @@ export interface ManageDeps {
 function passes(r: CardRow, f: CardFilter, now: number): boolean {
   if (f === 'all') return true
   if (f === 'marked') return r.marked === true
+  if (f === 'fix') return r.fix !== undefined
   if (f === 'paused') return r.paused === true
   if (f === 'hard') return (r.memory?.lapses ?? 0) >= HARD_LAPSES
   if (r.paused) return false
@@ -197,10 +199,16 @@ export class ManageView {
     front.textContent = r.front
     const back = document.createElement('span')
     back.className = 'card-back'
-    back.textContent = `${CARD_ARROW.forward} ${r.back}`
+    back.textContent = r.back === '' ? '' : `${CARD_ARROW.forward} ${r.back}`
     front.append(back)
     open.append(front)
     open.addEventListener('click', () => this.deps.open(r))
+    if (r.fix !== undefined) {
+      const why = document.createElement('span')
+      why.className = 'card-flagged'
+      why.textContent = r.fix === '' ? t('ui.card.fix') : t('ui.card.fixWhy', { why: r.fix })
+      open.append(why)
+    }
     const due = document.createElement('span')
     due.className = 'card-due-cell'
     due.textContent = dueText(r, now)

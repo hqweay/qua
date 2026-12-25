@@ -70,6 +70,8 @@ import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import type { PortBox } from '../scroll-port.ts'
+import { answersBelow } from '../../core/cards/card.ts'
+import { clozeOf } from '../../core/model/runs.ts'
 import { whenRowsStill } from '../row-motion.ts'
 import { needsRecenterWindow, windowAroundRow } from './virtual-window.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
@@ -84,7 +86,8 @@ import {
 } from './journal-section.ts'
 import { appendRowMeta, cardScopeRows, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { makeCardBadgeEl } from './card-badge.ts'
+import { makeCardBadgeEl, syncCardChip } from './card-badge.ts'
+import { numberClozes } from './card-ops.ts'
 import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
@@ -1724,6 +1727,12 @@ export class RenderOps {
       else if (el.dataset.cardScope !== undefined) delete el.dataset.cardScope
       if (id !== '' && this.tailRows.has(id)) el.dataset.tailRow = '1'
       else delete el.dataset.tailRow
+      const block = this.ed.store.find(id)
+      if (block && answersBelow(block)) el.dataset.cardBelow = '1'
+      else if (el.dataset.cardBelow !== undefined) delete el.dataset.cardBelow
+      const tx = block?.content.some((r) => clozeOf(r) !== undefined) ? rowTxEl(el) : null
+      if (tx) numberClozes(tx)
+      if (block) syncCardChip(el, block, () => locate(this.ed.doc, id)?.parent?.children ?? this.ed.store.blocks)
     }
   }
 
@@ -2913,6 +2922,7 @@ export class RenderOps {
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
         // 图片工具条的“图内文字”：复制/识别归装配层，视图只报目标
         ocrAction: (blockId) => this.ed.events.ocrAction?.(blockId),
+        ...(this.ed.events.maskAction ? { maskAction: (blockId: string) => this.ed.events.maskAction?.(blockId) } : {}),
         /**
          * 摘录的出处 chip：`_cite` 现算（不在书下就带书名，书没了就灰着）。
          * 点击回到装配层——它开阅读面并 `goTo`，`view` 不认识引擎。
@@ -3142,6 +3152,7 @@ export class RenderOps {
     const blk = this.ed.container.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"]`)
     const tx = rowTxEl(blk)
     if (!tx) return null
+    if (anno.range.start === anno.range.end) return (blk?.querySelector('.blk-asset-body') ?? tx).getBoundingClientRect()
     return rangeAtSpan(tx, anno.range)?.getBoundingClientRect() ?? null
   }
 

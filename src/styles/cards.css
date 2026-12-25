@@ -18,9 +18,220 @@
 .atom-card:hover {
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
+/* 答案写在下面：箭头朝下。字还是那一格字，光标和偏移不受影响 */
+.blk[data-card-below] > .blk-flow .atom-card {
+  position: relative;
+  color: transparent;
+}
+.blk[data-card-below] > .blk-flow .atom-card::after {
+  content: '↓';
+  position: absolute;
+  inset: 0;
+  color: var(--ui-accent);
+  text-align: center;
+}
 .cloze {
   border-bottom: 1px solid var(--ui-accent);
   background: var(--ui-accent-soft);
+}
+
+.cloze[data-n]::after {
+  content: attr(data-n);
+  margin-left: 1px;
+  color: var(--ui-accent);
+  font-size: 0.6em;
+  vertical-align: super;
+  line-height: 0;
+}
+.cloze[data-picked] {
+  background: var(--ui-accent);
+  color: var(--ui-text-inverse);
+}
+.cloze[data-picked]::after {
+  color: inherit;
+}
+
+/* 行尾「N 张卡」 */
+.blk-cards {
+  flex: none;
+  align-self: flex-start;
+  opacity: 0;
+}
+.blk:is(:hover, :focus-within, [data-caret='1']) > .blk-cards,
+.blk-cards[data-asks] {
+  opacity: 1;
+}
+
+/* 这一行的卡 */
+.card-panel {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  font-size: var(--ui-fs-sm);
+}
+.card-panel-row,
+.card-panel-choice,
+.card-panel-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.card-panel-row > .card-dim {
+  flex: none;
+  font-size: var(--ui-fs-xs);
+}
+.card-panel-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card-panel-row .ui-field {
+  flex: 1;
+}
+.card-panel-choice {
+  justify-content: space-between;
+  color: var(--ui-text-secondary);
+}
+.card-panel-acts {
+  flex-wrap: wrap;
+}
+/* 通用浮层给裸按钮画了描边，这里的按钮照复习窗口那一套 */
+.popover.card-panel :is(.card-tool, .card-seg) button:not(.ui-btn),
+.popover.card-panel button.card-tool:not(.ui-btn) {
+  flex: none;
+  height: auto;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ui-text-secondary);
+}
+.popover.card-panel button.card-tool:not(.ui-btn, :disabled):hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.card-panel button.card-link:not(.ui-btn, :disabled) {
+  color: var(--ui-accent);
+}
+.popover.card-panel .card-seg button[aria-pressed='true']:not(.ui-btn) {
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-low);
+}
+.card-panel > .card-tool {
+  justify-self: start;
+}
+
+/* 图上的遮挡：正文里只标出位置，画的时候半透，复习时盖死 */
+.mask {
+  position: absolute;
+  display: grid;
+  box-sizing: border-box;
+  place-items: center;
+  border: 1.5px solid var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+.mask-mark {
+  place-items: start;
+  padding: 2px 4px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  pointer-events: none;
+}
+.mask-pic {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  user-select: none;
+}
+.mask-pic > img {
+  display: block;
+  max-width: 100%;
+}
+.mask-editor {
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  cursor: default;
+}
+.mask-editor .mask-pic {
+  cursor: crosshair;
+  touch-action: none;
+}
+.mask-editor .mask-pic > img {
+  max-height: calc(100vh - 170px);
+}
+.mask-layer {
+  position: absolute;
+  inset: 0;
+}
+.mask-edit {
+  place-items: start;
+  padding: 3px 5px;
+  border-color: var(--ui-text-inverse);
+  background: var(--ui-mask-edit);
+  color: var(--ui-text-inverse);
+  cursor: move;
+}
+.mask-edit[data-picked] {
+  box-shadow: 0 0 0 3px var(--ui-warn);
+}
+.mask-grip {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--ui-accent);
+  border-radius: 50%;
+  background: var(--ui-text-inverse);
+  cursor: nwse-resize;
+}
+.mask-editor .lightbox-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mask-editor .mask-done {
+  background: var(--ui-accent);
+}
+.card-picture {
+  margin: 14px auto 0;
+  border: 1px solid var(--ui-border-subtle);
+}
+.card-picture > img {
+  max-height: 46vh;
+}
+.mask-ask {
+  background: var(--ui-mask-ask);
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-md);
+  cursor: pointer;
+}
+.mask-cover {
+  border-color: var(--ui-border);
+  background: var(--ui-canvas);
+}
+.mask-open {
+  border-width: 2.5px;
+}
+.card-covered {
+  display: inline-block;
+  width: 4em;
+  height: 1.2em;
+  margin: 0 0.15em;
+  border-radius: var(--ui-radius-ctl-sm);
+  background: var(--ui-canvas);
+  vertical-align: middle;
+}
+
+.card-item-cover {
+  margin-top: 8px;
+  padding-left: 14px;
+}
+.card-own-item {
+  border-left: 2px solid var(--ui-accent);
 }
 
 /* 标题卡的答案范围：左边一条细线，到下一个标题为止 */
@@ -246,6 +457,15 @@
 .card-flag[aria-pressed='true'] {
   color: var(--ui-warn);
 }
+/* 这张卡挂在哪一行下面：紧贴题目，读起来是一句话 */
+.card-above {
+  margin-top: 14px;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-md);
+}
+.card-above + .card-front {
+  margin-top: 2px;
+}
 .card-front {
   margin-top: 14px;
   font-size: var(--ui-fs-xl);
@@ -400,6 +620,52 @@
 }
 .card-edit {
   min-height: 120px;
+}
+.card-fixing .card-edit {
+  min-height: 0;
+  padding: 6px 0;
+}
+.card-notes {
+  margin-top: 18px;
+  padding: 10px 14px;
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface-sunken);
+}
+.card-notes-label {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.card-why {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: var(--ui-warn);
+  white-space: nowrap;
+}
+.card-fixes {
+  width: min(100%, 780px);
+  margin: 0 auto;
+  padding: 0 50px 24px;
+}
+.card-fixes-title {
+  margin: 0 0 6px;
+  font-size: var(--ui-fs-md);
+}
+.card-fixing {
+  padding: 6px 0;
+  border-top: 1px solid var(--ui-border-subtle);
+}
+.card-fix-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.card-fix-line .card-name {
+  flex: 0 1 auto;
+}
+.card-fix-line .card-flagged {
+  flex: 1;
 }
 .card-edit [contenteditable] {
   outline: none;

@@ -11,7 +11,7 @@
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf, remoteUrlOf } from '../model/model.ts'
 import { ASSET_TYPE, canBecomeMathBlock, canConvertBlockType, canWriteText, CODE_TYPE, isLabelLine, isMathBlock, loneMediaLinkOf, typeDeclOf } from '../model/types.ts'
-import { canSetBlockStyle } from '../model/style.ts'
+import { canSetBlockStyle, fillOf } from '../model/style.ts'
 import { assetOnlyHashOf, isBlankContent } from '../model/runs.ts'
 import { cardArrowOf } from '../cards/card.ts'
 import type { CtxKeys } from '../model/undo.ts'
@@ -83,6 +83,7 @@ export function blockMenuCtxOf(
     blockCanConvertType: canConvertBlockType(b),
     /** 行样式的准入：只有正文块可排版（页/标签/查询/自动化/定义/日记不挂 `_style`） */
     blockCanSetStyle: canSetBlockStyle(b),
+    blockHasFill: fillOf(b) !== undefined,
     /** 代码块才有语言一格：菜单不给别的类型挂一个点不动的语言入口 */
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
     /** 数学块：行是公式；菜单只给它「编辑公式」，不给语言/图片那些没有读者的格子 */

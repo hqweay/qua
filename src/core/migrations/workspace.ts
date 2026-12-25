@@ -69,5 +69,8 @@ export function migrateWorkspace(raw: unknown, target: number): unknown {
     cur = { ...cur, version: 60, ...(Array.isArray(cur.blocks) ? { blocks: foldersToDocsInBlocks(cur.blocks, LIBRARY_ROOT_ID) } : {}) }
   }
   if (cur.version === 60 && target >= 61) cur = { ...cur, version: 61 }
+  if (cur.version === 61 && target >= 62) cur = { ...cur, version: 62 }
+  if (cur.version === 62 && target >= 63) cur = { ...cur, version: 63 }
+  if (cur.version === 63 && target >= 64) cur = { ...cur, version: 64 }
   return cur === ws ? raw : cur
 }

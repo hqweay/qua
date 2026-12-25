@@ -7,6 +7,7 @@
  *   · **一行一件事**：快捷键行读成「命令名 …… 键位」，改键位＝点键位、按新的。
  *     捕获期间整份按键归这一行（Esc 取消），别的命令不能被半路触发。
  */
+import type { QuizRest } from '../../core/cards/masks.ts'
 import type { LibraryDocPrefs } from '../../core/storage/prefs.ts'
 import '../../styles/settings-mcp.css'
 import {
@@ -972,7 +973,8 @@ export class SettingsFace {
     sec.dataset.settings = 'cards'
     sec.append(
       settingGroup({ title: 'ui.settings.sec.cardPlan', name: 'card-plan' }, [this.rowCardNew(), this.rowCardRetention()]),
-      settingGroup({ title: 'ui.settings.sec.cardWindow', name: 'card-window' }, [this.rowCardPlace()]),
+      settingGroup({ title: 'ui.settings.sec.cardWindow', name: 'card-window' }, [this.rowCardPlace(), this.rowCardNotes(), this.rowCardRest('maskRest', 'ui.settings.maskRest'), this.rowCardRest('clozeRest', 'ui.settings.clozeRest')]),
+      settingGroup({ title: 'ui.settings.sec.cardTags', name: 'card-tags' }, [this.rowCardTags(), ...(this.deps.prefs().cardPrefs.autoTag ? [this.rowCardTagName('tagBoth'), this.rowCardTagName('tagUnder')] : [])]),
     )
     return sec
   }
@@ -1241,6 +1243,71 @@ export class SettingsFace {
       },
     )
     return settingRow({ title: 'ui.settings.cardPlace', desc: 'ui.settings.cardPlaceHint', control, settings: 'card-place' })
+  }
+
+  private rowCardRest(key: 'maskRest' | 'clozeRest', title: 'ui.settings.maskRest' | 'ui.settings.clozeRest'): HTMLElement {
+    const control = this.segmented<QuizRest>(
+      'settingsCardRest',
+      [
+        { value: 'hide', label: 'ui.settings.restHide' },
+        { value: 'show', label: 'ui.settings.restShow' },
+      ],
+      this.deps.prefs().cardPrefs[key],
+      (rest) => {
+        this.deps.patchCardPrefs({ [key]: rest })
+        this.render()
+      },
+    )
+    return settingRow({ title, desc: key === 'maskRest' ? 'ui.settings.maskRestHint' : 'ui.settings.clozeRestHint', control, settings: key })
+  }
+
+  private rowCardTags(): HTMLElement {
+    const control = this.segmented<'off' | 'on'>(
+      'settingsCardTags',
+      [
+        { value: 'off', label: 'ui.settings.cardTagsOff' },
+        { value: 'on', label: 'ui.settings.cardTagsOn' },
+      ],
+      this.deps.prefs().cardPrefs.autoTag ? 'on' : 'off',
+      (v) => {
+        const { tagBoth, tagUnder } = this.deps.prefs().cardPrefs
+        // 第一次打开给两个现成的名字；用户清空过的不再塞回来
+        const first = v === 'on' && tagBoth === '' && tagUnder === ''
+        this.deps.patchCardPrefs({ autoTag: v === 'on', ...(first ? { tagBoth: t('ui.card.tagBoth'), tagUnder: t('ui.card.tagUnder') } : {}) })
+        this.render()
+      },
+    )
+    return settingRow({ title: 'ui.settings.cardTags', desc: 'ui.settings.cardTagsHint', control, settings: 'card-tags' })
+  }
+
+  private rowCardTagName(key: 'tagBoth' | 'tagUnder'): HTMLElement {
+    const title = key === 'tagBoth' ? 'ui.settings.cardTagBoth' : 'ui.settings.cardTagUnder'
+    const control = document.createElement('input')
+    control.type = 'text'
+    control.className = 'ui-field'
+    control.value = this.deps.prefs().cardPrefs[key]
+    control.setAttribute('aria-label', t(title))
+    control.addEventListener('change', () => {
+      control.value = control.value.replace(/^#+/, '').trim()
+      this.deps.patchCardPrefs({ [key]: control.value })
+    })
+    return settingRow({ title, desc: 'ui.settings.cardTagNameHint', control, settings: key })
+  }
+
+  private rowCardNotes(): HTMLElement {
+    const control = this.segmented<'answer' | 'ask'>(
+      'settingsCardNotes',
+      [
+        { value: 'answer', label: 'ui.settings.cardNotesAnswer' },
+        { value: 'ask', label: 'ui.settings.cardNotesAsk' },
+      ],
+      this.deps.prefs().cardPrefs.notes,
+      (notes) => {
+        this.deps.patchCardPrefs({ notes })
+        this.render()
+      },
+    )
+    return settingRow({ title: 'ui.settings.cardNotes', desc: 'ui.settings.cardNotesHint', control, settings: 'card-notes' })
   }
 
   private rowTabBar(): HTMLElement {

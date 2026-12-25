@@ -3,10 +3,10 @@
  *
  * 判据全在 `core/cards`；这里只管时机、撤销分组和光标。
  */
-import { canWriteText, isLabelLine, locate, type Block } from '../../core/index.ts'
-import { cardArrowOf } from '../../core/cards/card.ts'
-import { cardMarkerAt, toggleCloze, withArrow } from '../../core/cards/marker.ts'
-import { clozeOf, nextCardDir, plainLen, removeRunById, runAtCell, spliceRuns } from '../../core/model/runs.ts'
+import { canWriteText, isLabelLine, locate, styleOf, primaryAliasOf, tagIdsOf, type Block } from '../../core/index.ts'
+import { autoTagOf, cardArrowOf, cardSidesOf } from '../../core/cards/card.ts'
+import { cardMarkerAt, cardMarkerOnEnter, clozeIdsOf, mergeClozes, toggleCloze, withArrow } from '../../core/cards/marker.ts'
+import { clozeOf, isBlankContent, nextCardDir, plainLen, removeRunById, runAtCell, sliceRuns, spliceRuns, type Run } from '../../core/model/runs.ts'
 import type { BlockEditor } from './editor.ts'
 import { outsidePosOf, runBoxAtCell } from './mark-caret.ts'
 
@@ -18,6 +18,34 @@ export function canBeCard(b: Block): boolean {
 function hostOf(ed: BlockEditor, id: string): Block | null {
   const b = ed.store.find(id) ?? locate(ed.doc, id)?.block
   return b && canBeCard(b) ? b : null
+}
+
+/**
+ * 改箭头，连同顺手加的标签算**一步**撤销：按一次 Ctrl+Z 就回到原样，不用先退标签再退箭头。
+ *
+ * 方向一换，上次加的那个就不对了，一起换掉；用户自己加的别的标签不碰。
+ */
+function commitArrow(ed: BlockEditor, id: string, next: readonly Run[], caret?: number): void {
+  const names = ed.events.cardTags?.() ?? null
+  if (!names) {
+    ed.beginUndoEntry()
+    ed.commitContent(id, next, 'other', caret)
+    return
+  }
+  ed.beginUndoGroup()
+  ed.beginUndoEntry()
+  ed.commitContent(id, next, 'other', caret)
+  const loc = locate(ed.doc, id)
+  if (loc) {
+    const want = autoTagOf(loc.block, loc.parent, names)
+    for (const tagId of [...tagIdsOf(loc.block)]) {
+      const tag = ed.store.find(tagId)
+      const name = tag ? primaryAliasOf(tag) : ''
+      if (name !== want && (name === names.both || name === names.under) && name !== '') ed.removeTag(id, tagId)
+    }
+    if (want !== '' && ed.addTag(id, want) && caret !== undefined) ed.placeCaret(id, caret)
+  }
+  ed.endUndoGroup('other')
 }
 
 /** 光标刚好停在一处挖空的右边 ⇒ 挪到包装外面，接下来写的字不进答案 */
@@ -51,11 +79,39 @@ export function tryCardMarker(ed: BlockEditor, typed: string): boolean {
     ed.beginUndoEntry()
     ed.commitContent(b.id, raw, 'insert', off)
   }
-  ed.beginUndoEntry()
-  ed.commitContent(b.id, hit.content, 'other', hit.caret)
+  if (cardArrowOf(hit.content) && !cardArrowOf(raw)) commitArrow(ed, b.id, hit.content, hit.caret)
+  else {
+    ed.beginUndoEntry()
+    ed.commitContent(b.id, hit.content, 'other', hit.caret)
+  }
   leaveCloze(ed, b.id, hit.caret)
   ed.triggers.emitTrigger(b.id)
   return true
+}
+
+/**
+ * 在箭头后面按回车：答案还没写，这一下就是「答案写在下面」，直接开一个下级。
+ *
+ * 标题除外——它的答案是后面的平级行，照常往下拆就对。
+ */
+export function cardEnter(ed: BlockEditor, id: string, offset: number): boolean {
+  const b = hostOf(ed, id)
+  if (!b || offset !== plainLen(b.content)) return false
+  const hit = cardMarkerOnEnter(b.content)
+  if (hit) commitArrow(ed, id, hit.content, hit.caret)
+  const sides = cardSidesOf(hit?.content ?? b.content)
+  if (!sides || !isBlankContent(sides.right) || styleOf(b) === 'h') return false
+  return ed.insert.insertChild(id) !== null
+}
+
+/** 选中一段字再按 `{`：把它挖空，不是替换掉。代码里的花括号就是花括号 */
+export function braceCloze(ed: BlockEditor): boolean {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff === s.hOff) return false
+  const b = hostOf(ed, s.aBlock)
+  if (!b) return false
+  const picked = sliceRuns(b.content, Math.min(s.aOff, s.hOff), Math.max(s.aOff, s.hOff))
+  return picked.every((r) => r.t !== 'text' || r.marks?.code !== true) && clozeSelection(ed)
 }
 
 /** 菜单与斜杠的「做成闪卡」：行尾补一枚箭头，光标停在它后面等着写答案 */
@@ -65,8 +121,7 @@ export function makeCard(ed: BlockEditor, id: string): boolean {
   const end = plainLen(b.content)
   const next = withArrow(b.content, end, end)
   if (!next) return false
-  ed.beginUndoEntry()
-  ed.commitContent(id, next.content, 'other', next.caret)
+  commitArrow(ed, id, next.content, next.caret)
   return true
 }
 
@@ -74,8 +129,7 @@ export function unmakeCard(ed: BlockEditor, id: string): boolean {
   const b = hostOf(ed, id)
   const arrow = b ? cardArrowOf(b.content) : undefined
   if (!b || !arrow) return false
-  ed.beginUndoEntry()
-  ed.commitContent(id, removeRunById(b.content, arrow.id), 'other')
+  commitArrow(ed, id, removeRunById(b.content, arrow.id))
   return true
 }
 
@@ -93,12 +147,42 @@ export function clozeSelection(ed: BlockEditor): boolean {
   return true
 }
 
+/** 选中的这一段碰到了哪几处挖空 */
+export function selectedClozes(ed: BlockEditor): string[] {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff === s.hOff) return []
+  const b = ed.store.find(s.aBlock)
+  return b ? clozeIdsOf(sliceRuns(b.content, Math.min(s.aOff, s.hOff), Math.max(s.aOff, s.hOff))) : []
+}
+
+export function mergeSelected(ed: BlockEditor): boolean {
+  const id = ed.sel?.aBlock
+  const b = id === undefined ? null : hostOf(ed, id)
+  const next = b ? mergeClozes(b.content, selectedClozes(ed)) : null
+  if (!b || !next) return false
+  ed.beginUndoEntry()
+  ed.commitContent(b.id, next, 'mark')
+  return true
+}
+
+/** 挖空的编号：一行里不止一处、或几处合成一张时才标，同号就是同一张卡 */
+export function numberClozes(tx: HTMLElement): void {
+  const all = [...tx.querySelectorAll<HTMLElement>('.cloze')]
+  const ids = [...new Set(all.map((c) => c.dataset.cloze))]
+  all.forEach((c, i) => {
+    // 同一处里格式不同会分成几段，只在最后一段后面标
+    const last = all[i + 1]?.dataset.cloze !== c.dataset.cloze || c.nextSibling !== all[i + 1]
+    const n = all.length > 1 && last && (ids.length > 1 || all.length > 1) ? String(ids.indexOf(c.dataset.cloze) + 1) : undefined
+    if (n === undefined) delete c.dataset.n
+    else c.dataset.n = n
+  })
+}
+
 /** 点一下箭头：→ ← ↔ 轮着换 */
 export function cycleArrow(ed: BlockEditor, runId: string): boolean {
   const hit = ed.findRun(runId)
   if (!hit || hit.run.t !== 'card') return false
   const dir = nextCardDir(hit.run.dir)
-  ed.beginUndoEntry()
-  ed.commitContent(hit.block.id, hit.block.content.map((r) => (r.t === 'card' && r.id === runId ? { ...r, dir } : r)), 'other')
+  commitArrow(ed, hit.block.id, hit.block.content.map((r) => (r.t === 'card' && r.id === runId ? { ...r, dir } : r)))
   return true
 }

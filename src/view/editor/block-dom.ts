@@ -34,6 +34,7 @@ import {
   blockTypeOf,
   bodyKindOf,
   canSetBlockStyle,
+  fillOf,
   canonicalLang,
   codeLangLabel,
   displayNameOf,
@@ -77,7 +78,8 @@ import {
   docModeOf,
 } from '../../core/index.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
-import { MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
+import { masksOf } from '../../core/cards/masks.ts'
+import { COLOR_SLOT_CSS, MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { buildCrumbTrail } from '../crumb.ts'
@@ -730,6 +732,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-props-manage',
   'blk-doc-info',
   'blk-acts',
+  'blk-cards',
   'mirror-hug-ring',
   'mirror-sync-badge',
   // 块选区态盖在正文上的透明拖拽薄片（选区漆层的一部分）：它是渲染层放的，不是浏览器
@@ -754,7 +757,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
 export type BlockAction = 'body-fold' | 'wide'
 
 /**
- * **身体块行头的动作组**：只折身体（`body-fold`）＋ 图片的图内文字（`ocr`）。
+ * **身体块行头的动作组**：只折身体（`body-fold`）＋ 图片的遮挡（`mask`）与图内文字（`ocr`）。
  *
  * 名字行被聚焦时，光标本身就是“添加说明/名称”的入口——再放一颗按钮是同一格的
  * 第二次入口，会把 title 读成工具条。所以这里只留**聚焦不能替代**的动作。
@@ -773,15 +776,16 @@ export type BlockAction = 'body-fold' | 'wide'
  */
 function makeRowActs(
   blockId: string,
-  opts: { fold: boolean; bodyHidden: boolean; ocr: boolean; wide: boolean },
+  opts: { fold: boolean; bodyHidden: boolean; mask: 'none' | 'make' | 'edit'; ocr: boolean; wide: boolean },
   onFold: () => void,
+  onMask: () => void,
   onOcr: (() => void) | null,
   onWide: () => void,
 ): HTMLElement {
   const group = document.createElement('span')
   group.className = 'blk-acts'
   group.contentEditable = 'false'
-  const act = (kind: BlockAction | 'ocr', tip: string, icon: 'chevron-down' | 'scan-text' | 'maximize-2'): void => {
+  const act = (kind: BlockAction | 'mask' | 'ocr', tip: string, icon: 'chevron-down' | 'rectangle-ellipsis' | 'scan-text' | 'maximize-2'): void => {
     const el = document.createElement('span')
     el.className = 'blk-act'
     el.dataset.blockAct = kind
@@ -794,6 +798,9 @@ function makeRowActs(
   }
   if (opts.fold) {
     act('body-fold', opts.bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody'), 'chevron-down')
+  }
+  if (opts.mask !== 'none') {
+    act('mask', t(opts.mask === 'make' ? 'cmd.card.masks' : 'ui.mask.edit'), 'rectangle-ellipsis')
   }
   if (opts.ocr) {
     act('ocr', t('ui.ocr.toolbar'), 'scan-text')
@@ -812,6 +819,12 @@ function makeRowActs(
       e.preventDefault()
       e.stopPropagation()
       onFold()
+      return
+    }
+    if (kind === 'mask') {
+      e.preventDefault()
+      e.stopPropagation()
+      onMask()
       return
     }
     if (kind === 'ocr' && onOcr) {
@@ -1133,6 +1146,8 @@ export function makeBlockEl(
      * 不接 ⇒ 不画这颗按钮（静态投影/没有 OCR 宿主的表面）。
      */
     ocrAction?: (blockId: string) => void
+    /** 图片行的「做成遮挡卡」；没接就不画那颗按钮 */
+    maskAction?: (blockId: string) => void
     /**
      * **「只收身体」那张表**（`Doc.bodyFolded`）：与 `folded` 分开的第二层。
      *
@@ -1332,6 +1347,11 @@ export function makeBlockEl(
    */
   const typeId = blockTypeOf(b)
   if (typeId !== DEFAULT_BLOCK_TYPE) el.dataset.type = typeId
+  const fillSlot = fillOf(b)
+  if (fillSlot !== undefined) {
+    el.dataset.fill = fillSlot
+    el.style.setProperty('--blk-fill', COLOR_SLOT_CSS[fillSlot].bg)
+  }
   if (folded && foldable) el.dataset.collapsed = '1'
   /**
    * **只收身体**（第二层折叠）：与 `data-collapsed` 分开一位。
@@ -2105,18 +2125,18 @@ export function makeBlockEl(
    * 图内文字是**图片**的动作：书（PDF/EPUB）也是 `asset` 身体，但它没有 OCR 这回事。
    * 判据看资产的 mime，不看块类型——图片与书共用同一个 `core/asset` 骨架。
    */
-  const rowOcr =
-    bodyKindOf(b) === 'asset' &&
-    Boolean(opts.ocrAction) &&
-    isImageMime(assetViewOf(assetOf(b)).mime)
+  const rowImage = bodyKindOf(b) === 'asset' && isImageMime(assetViewOf(assetOf(b)).mime)
+  const rowOcr = rowImage && Boolean(opts.ocrAction)
+  const rowMask = !rowImage || !opts.maskAction ? 'none' : masksOf(b).length > 0 ? 'edit' : 'make'
   // 宽屏与折身体共用 wantBodyFold 这一份判据（有身体且宿主接了动作桥）：
   // 不另列「哪些视图可宽屏」——那张清单每加一种身体就漏一个。
-  const wantActs = wantBodyFold || rowOcr
+  const wantActs = wantBodyFold || rowOcr || rowMask !== 'none'
   const actsNode = (): HTMLElement =>
     makeRowActs(
       b.id,
-      { fold: wantBodyFold, bodyHidden, ocr: rowOcr, wide: wantBodyFold },
+      { fold: wantBodyFold, bodyHidden, mask: rowMask, ocr: rowOcr, wide: wantBodyFold },
       () => opts.bodyAction?.('body-fold', b.id),
+      () => opts.maskAction?.(b.id),
       opts.ocrAction ? () => opts.ocrAction!(b.id) : null,
       () => opts.bodyAction?.('wide', b.id),
     )

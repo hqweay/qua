@@ -56,7 +56,8 @@ import {
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
+import { isColorSlot } from '../model/runs.ts'
+import { FILL_PROP, isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -114,6 +115,8 @@ import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { isPosterValue } from '../views/poster.ts'
 import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
+import { ASKS_PROP, isAskList } from '../cards/asks.ts'
+import { MASKS_PROP, QUIZ_PROP, isMaskList, isQuiz } from '../cards/masks.ts'
 import { CARD_FLAGS_PROP, REVIEWS_PROP, isCardFlagList, isReviewList } from '../cards/record.ts'
 
 /**
@@ -139,6 +142,10 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [DOC_TREE_PROP]: isDocTreeValue,
   [REVIEWS_PROP]: isReviewList,
   [CARD_FLAGS_PROP]: isCardFlagList,
+  [MASKS_PROP]: isMaskList,
+  [QUIZ_PROP]: isQuiz,
+  [ASKS_PROP]: isAskList,
+  [FILL_PROP]: isColorSlot,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
   [REMOTE_PROP]: isRemoteMediaUrlValue,

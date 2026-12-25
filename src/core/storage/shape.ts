@@ -216,8 +216,11 @@ import {
  * v58 → v59：**露面值域加 `doc`／`folder`**（资料库的文档与文件夹）；无损抬版，内容零改写。
  * v59 → v60：**资料库只剩文档一种**：`folder` 并进 `doc`，位置表的上级改指文档；由 `migrateWorkspace` 搬。
  * v60 → v61：**闪卡**：正文多一种 `card` run，各 run 可带 `cloze`；块上多 `_reviews`／`_cards`。无损抬版。
+ * v61 → v62：**图片遮挡**：块上多 `_masks`／`_quiz`。无损抬版。
+ * v62 → v63：**一块多卡**：块上多 `_asks`，`_quiz` 多一格 `each`。无损抬版。
+ * v63 → v64：**整块底色**：块上多 `_fill`。无损抬版。
  */
-export const WORKSPACE_VERSION = 61
+export const WORKSPACE_VERSION = 64
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {

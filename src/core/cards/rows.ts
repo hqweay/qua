@@ -5,13 +5,15 @@
  */
 import { hasList, type Block } from '../model/model.ts'
 import { refEdgeIsTagMention } from '../model/ref-flavor.ts'
-import { clozeOf, refRunsOf, type Run } from '../model/runs.ts'
+import { clozeOf, clozePartsOf, refRunsOf, type Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { journalDate, isJournal } from '../identity/journal.ts'
 import { tagIdsOf } from '../identity/tags.ts'
+import { annotatesPairsOf } from '../relations/annotates.ts'
 import { summaryText } from '../relations/ref.ts'
 import { t } from '../infra/msg.ts'
 import { cardSidesOf, cardsOf, type Card, type CardKind } from './card.ts'
+import { masksOf } from './masks.ts'
 import { cardFlagsOf, reviewsOf, type CardFlags, type MemoryState, type Review } from './record.ts'
 import { progressOf } from './schedule.ts'
 
@@ -44,6 +46,10 @@ export interface CardRow {
   marked?: true
   paused?: true
   stepped?: true
+  /** 待改；值是哪里不对 */
+  fix?: string
+  /** 写在这一块上的备注（备注块 id，按写下的先后） */
+  notes?: string[]
 }
 
 /** 一张卡的历史 → 清单上的那三格 */
@@ -62,9 +68,10 @@ export const CLOZE_GAP = '［…］'
 
 /** 题目那一行的 run：挖空题把自己那处换成空格，别处照常露着 */
 export function questionRunsOf(card: Pick<Card, 'id' | 'kind'>, block: Block): Run[] {
+  if (card.kind === 'mask') return [...block.content]
   if (card.kind !== 'cloze') {
     const sides = cardSidesOf(block.content)
-    return sides ? (card.kind === 'forward' ? sides.left : sides.right) : []
+    return sides ? (card.kind === 'back' ? sides.right : sides.left) : []
   }
   const out: Run[] = []
   let hidden = false
@@ -81,13 +88,24 @@ export function questionRunsOf(card: Pick<Card, 'id' | 'kind'>, block: Block): R
 }
 
 function frontOf(card: Card, find: (id: string) => Block | undefined): string {
+  if (card.ask !== undefined) return card.ask
+  if (card.kind === 'mask') {
+    const n = masksOf(card.block).findIndex((m) => m.id === card.id) + 1
+    return t('ui.mask.front', { name: summaryText(card.block.content, find) || t('ui.mask.image'), n })
+  }
   const line = summaryText(questionRunsOf(card, card.block), find)
+  if (card.items) return t('ui.card.itemFront', { name: line, n: card.items.indexOf(card.answer.blocks[0]!) + 1 })
   if (line !== '') return line
   // 反向卡的答案在下级时，题目就是那几行
   return card.answer.blocks.map((b) => summaryText(b.content, find)).join(' / ')
 }
 
-function backOf(card: Card, find: (id: string) => Block | undefined): string {
+/** 答案的一行字（管理页、行尾小窗同一份） */
+export function cardBackOf(card: Card, find: (id: string) => Block | undefined): string {
+  // 盖住的是图，说不成一行字
+  if (card.kind === 'mask') return ''
+  if (card.kind === 'item') return summaryText(card.answer.blocks[0]!.content, find)
+  if (card.kind === 'cloze') return clozePartsOf(card.block.content, card.id).map((runs) => summaryText(runs, find)).join('、')
   if (card.kind === 'back') return summaryText(cardSidesOf(card.block.content)!.left, find)
   if (card.answer.inline.length > 0) return summaryText(card.answer.inline, find)
   return t('ui.card.parts', { n: card.answer.blocks.length })
@@ -106,7 +124,9 @@ export function cardRowsOf(
 ): CardRow[] {
   const reviews = new Map<string, Review[]>()
   const flags = new Map<string, CardFlags>()
+  const notes = new Map<string, Block[]>()
   walkForest(roots, (b) => {
+    for (const host of new Set(annotatesPairsOf(b).map((p) => p.block))) notes.set(host, [...(notes.get(host) ?? []), b])
     for (const r of reviewsOf(b)) {
       const list = reviews.get(r.card)
       if (list) list.push(r)
@@ -126,6 +146,7 @@ export function cardRowsOf(
     for (const r of refRunsOf(b.content)) {
       if (r.to && refEdgeIsTagMention(r) && !tags.has(r.to)) inlineTags.add(r.to)
     }
+    const mine = notes.get(b.id)?.sort((x, y) => x.created - y.created).map((n) => n.id)
     for (const card of cards) {
       const f = flags.get(card.id)
       out.push({
@@ -133,7 +154,7 @@ export function cardRowsOf(
         block: b.id,
         kind: card.kind,
         front: clip(frontOf(card, find)),
-        back: clip(backOf(card, find)),
+        back: clip(cardBackOf(card, find)),
         home: home.id,
         homeTitle: titleOf(home),
         ...(day ? { day: journalDate(day) } : {}),
@@ -145,6 +166,8 @@ export function cardRowsOf(
         ...(f?.marked ? { marked: true as const } : {}),
         ...(f?.paused ? { paused: true as const } : {}),
         ...(f?.stepped ? { stepped: true as const } : {}),
+        ...(f?.fix !== undefined ? { fix: f.fix } : {}),
+        ...(mine ? { notes: mine } : {}),
       })
     }
   })

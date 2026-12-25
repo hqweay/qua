@@ -4,7 +4,7 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { blockTypeOf, declaredFieldIds, displayNameOf, hasList, hasValue, listsOf, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { blockTypeOf, declaredFieldIds, displayNameOf, hasList, hasValue, listsOf, styleBlockReason, docModeOf, canSetBlockStyle, isColorSlot, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
@@ -235,6 +235,18 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
       usable.map((b) => b.id),
       cast,
     )
+  },
+  /** 整块底色：`color` 空 ＝ 去掉 */
+  'core.block/set-fill': (a, app) => {
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    const color = S(a.color, '')
+    if (!ids || (color !== '' && !isColorSlot(color))) return false
+    if (color === '') return app.setBlockFill(ids, null)
+    if (!ids.some((id) => { const b = app.ed.store.find(id); return b !== undefined && canSetBlockStyle(b) })) {
+      app.toast(t('ui.style.cannotStyle'), 'warn')
+      return false
+    }
+    return app.setBlockFill(ids, color)
   },
   /** 「转为文档（这一层）」：只写当前容器直接子块的 `_style`，一步撤销 */
   'core.block/to-document': (a, app) => {

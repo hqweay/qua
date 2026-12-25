@@ -2166,6 +2166,9 @@
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
+.lightbox-next {
+  gap: var(--ui-gap-2);
+}
 .lightbox-btn:hover {
   background: var(--ui-accent-soft);
 }
