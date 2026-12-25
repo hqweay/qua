@@ -974,6 +974,7 @@ export class SettingsFace {
     sec.append(
       settingGroup({ title: 'ui.settings.sec.cardPlan', name: 'card-plan' }, [this.rowCardNew(), this.rowCardRetention()]),
       settingGroup({ title: 'ui.settings.sec.cardWindow', name: 'card-window' }, [this.rowCardPlace(), this.rowCardNotes(), this.rowCardRest('maskRest', 'ui.settings.maskRest'), this.rowCardRest('clozeRest', 'ui.settings.clozeRest')]),
+      settingGroup({ title: 'ui.settings.sec.cardTags', name: 'card-tags' }, [this.rowCardTags(), ...(this.deps.prefs().cardPrefs.autoTag ? [this.rowCardTagName('tagBoth'), this.rowCardTagName('tagUnder')] : [])]),
     )
     return sec
   }
@@ -1258,6 +1259,39 @@ export class SettingsFace {
       },
     )
     return settingRow({ title, desc: key === 'maskRest' ? 'ui.settings.maskRestHint' : 'ui.settings.clozeRestHint', control, settings: key })
+  }
+
+  private rowCardTags(): HTMLElement {
+    const control = this.segmented<'off' | 'on'>(
+      'settingsCardTags',
+      [
+        { value: 'off', label: 'ui.settings.cardTagsOff' },
+        { value: 'on', label: 'ui.settings.cardTagsOn' },
+      ],
+      this.deps.prefs().cardPrefs.autoTag ? 'on' : 'off',
+      (v) => {
+        const { tagBoth, tagUnder } = this.deps.prefs().cardPrefs
+        // 第一次打开给两个现成的名字；用户清空过的不再塞回来
+        const first = v === 'on' && tagBoth === '' && tagUnder === ''
+        this.deps.patchCardPrefs({ autoTag: v === 'on', ...(first ? { tagBoth: t('ui.card.tagBoth'), tagUnder: t('ui.card.tagUnder') } : {}) })
+        this.render()
+      },
+    )
+    return settingRow({ title: 'ui.settings.cardTags', desc: 'ui.settings.cardTagsHint', control, settings: 'card-tags' })
+  }
+
+  private rowCardTagName(key: 'tagBoth' | 'tagUnder'): HTMLElement {
+    const title = key === 'tagBoth' ? 'ui.settings.cardTagBoth' : 'ui.settings.cardTagUnder'
+    const control = document.createElement('input')
+    control.type = 'text'
+    control.className = 'ui-field'
+    control.value = this.deps.prefs().cardPrefs[key]
+    control.setAttribute('aria-label', t(title))
+    control.addEventListener('change', () => {
+      control.value = control.value.replace(/^#+/, '').trim()
+      this.deps.patchCardPrefs({ [key]: control.value })
+    })
+    return settingRow({ title, desc: 'ui.settings.cardTagNameHint', control, settings: key })
   }
 
   private rowCardNotes(): HTMLElement {

@@ -100,6 +100,18 @@ export function answersBelow(block: Block): boolean {
   return sides !== null && isBare(sides.right) && (styleOf(block) === 'h' || liveChildren(block).length > 0)
 }
 
+/**
+ * 写卡时顺手加哪个标签：双向卡一种，挂在双向卡下面的单向卡一种，其余不加。
+ *
+ * 只看箭头方向和它挂在谁下面，不给卡片另立一个「类型」：标签是用户自己的分类。
+ */
+export function autoTagOf(block: Block, parent: Block | null, names: { both: string; under: string }): string {
+  const dir = cardArrowOf(block.content)?.dir
+  if (dir === undefined) return ''
+  if (dir === 'both') return names.both
+  return parent && cardArrowOf(parent.content)?.dir === 'both' ? names.under : ''
+}
+
 /** 这一行给别的卡当上下文时露出的字：它自己也是卡的话，只露题目，不替它报答案 */
 export function contextRunsOf(block: Block): Content {
   const sides = cardSidesOf(block.content)

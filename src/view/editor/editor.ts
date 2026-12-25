@@ -693,6 +693,8 @@ export interface ViewEvents {
    * ⚠️ 未接 ⇒ 事件层退回详情浮层（旧行为），不让点击看起来像没发生。
    */
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: RefClickMods) => void
+  /** 写卡时顺手加的标签名；没开 ⇒ null */
+  cardTags?: () => { both: string; under: string } | null
   /** 按住 Ctrl/⌘ 点了一处挖空 */
   clozePick?: (blockId: string, cloze: string) => void
   /**

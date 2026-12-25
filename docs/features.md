@@ -31,6 +31,7 @@ The body is an editable tree of blocks. Bold, italic, highlight, underline, stri
   - Merge clozes by ticking them there, by Ctrl/⌘-clicking them in the text, or by selecting across them. Merged clozes are asked together and share a number. Split them any time; the first keeps its progress.
   - When the answer is a list, make it one card or one card per item. Items keep their own progress even if you reorder them.
   - Ask it another way: add another question whose answer is that line. The question stays out of your text.
+- Tag cards as you write them: turn it on in Settings › Flashcards to give two-way cards one tag and the one-way cards under them another. You choose the names; an empty name skips that kind. Off by default. Those tags can set off your own automations.
 - Click the arrow to change direction: `→` front to back, `←` the other way, `↔` one card each way.
 - The answer can sit on the same line or one level below. After a heading, the answer is the text under it up to the next heading, marked by a thin line on the left.
 - The question shows the line it hangs under, such as “Net weight” under “Hamburger”. If that line is a card too, only its question shows.

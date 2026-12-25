@@ -2,9 +2,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { asksOf, isAskList, putAsk } from '../src/core/cards/asks.ts'
-import { cardKeyOf, cardsOf } from '../src/core/cards/card.ts'
+import { autoTagOf, cardKeyOf, cardsOf } from '../src/core/cards/card.ts'
 import { clozeIdsOf, mergeClozes, splitCloze } from '../src/core/cards/marker.ts'
 import { isQuiz, patchQuiz } from '../src/core/cards/masks.ts'
+import { normalizeCardPrefs } from '../src/core/cards/prefs.ts'
 import { cardRowsOf } from '../src/core/cards/rows.ts'
 import { addReview } from '../src/core/cards/write.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -90,6 +91,19 @@ test('改题、删题、空题不收；落盘形状挡坏数据', () => {
   assert.deepEqual(putAsk(one, one[0]!.id, '  '), [])
   assert.deepEqual(putAsk(one, null, ''), one)
   assert.deepEqual([isAskList(one), isAskList([]), isAskList([{ id: 'a', q: ' ' }]), isAskList([...one, ...one])], [true, false, false, false])
+})
+
+test('自动标签只看箭头方向和挂在谁下面', () => {
+  const names = { both: '概念', under: '描述' }
+  const line = (dir?: 'forward' | 'back' | 'both'): Block => mkBlock(dir ? [...textRuns('问'), cardRunOf(dir), ...textRuns('答')] : '普通')
+  assert.equal(autoTagOf(line('both'), null, names), '概念')
+  assert.equal(autoTagOf(line('forward'), line('both'), names), '描述')
+  assert.equal(autoTagOf(line('both'), line('both'), names), '概念')
+  assert.equal(autoTagOf(line('forward'), line('forward'), names), '')
+  assert.equal(autoTagOf(line('forward'), null, names), '')
+  assert.equal(autoTagOf(line(), line('both'), names), '')
+  assert.equal(normalizeCardPrefs({ autoTag: 1, tagBoth: ' 甲 ', tagUnder: 3 }).autoTag, false)
+  assert.deepEqual(((p) => [p.tagBoth, p.tagUnder])(normalizeCardPrefs({ tagBoth: ' 甲 ', tagUnder: 3 })), ['甲', ''])
 })
 
 test('抽法两格各改各的；都没了整条不留', () => {
