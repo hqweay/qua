@@ -43,6 +43,7 @@ import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
 import { isAutoMirrorBlock, isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
 import { ASSET_TYPE, CODE_TYPE } from './types.ts'
+import { ASKS_PROP, cloneAsks } from '../cards/asks.ts'
 import { MASKS_PROP, cloneMasks } from '../cards/masks.ts'
 import { CARD_FLAGS_PROP, REVIEWS_PROP } from '../cards/record.ts'
 import { hasDeclaredFields, splitPropsForEnter } from '../props/props.ts'
@@ -591,6 +592,7 @@ function contentProps(props: BlockProps): BlockProps | undefined {
    * 指的是同一个 `MountEntry`，改一栏会动两处。local 的 spec/views 因此深拷。
    */
   if (MOUNTS_PROP in out) out[MOUNTS_PROP] = cloneMountEntries(out[MOUNTS_PROP] as Parameters<typeof cloneMountEntries>[0])
+  if (ASKS_PROP in out) out[ASKS_PROP] = cloneAsks(out[ASKS_PROP])
   if (MASKS_PROP in out) out[MASKS_PROP] = cloneMasks(out[MASKS_PROP])
   // 属性袋不留空壳：一块只有身份的块复制后不该留下 `{}`，否则「有没有属性」会有两份答案
   return Object.keys(out).length === 0 ? undefined : out

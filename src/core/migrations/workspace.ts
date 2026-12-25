@@ -70,5 +70,6 @@ export function migrateWorkspace(raw: unknown, target: number): unknown {
   }
   if (cur.version === 60 && target >= 61) cur = { ...cur, version: 61 }
   if (cur.version === 61 && target >= 62) cur = { ...cur, version: 62 }
+  if (cur.version === 62 && target >= 63) cur = { ...cur, version: 63 }
   return cur === ws ? raw : cur
 }

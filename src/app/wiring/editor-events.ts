@@ -1187,6 +1187,7 @@ function viewEvents(
      * 非引用的行内原子被点：图片默认开 lightbox，`⌥` 才看详情；
      * 缺失/不可用**不开空 lightbox**，直接给详情（那里面说清为什么没有图）。
      */
+    clozePick: (blockId, cloze) => void getRegistry().invoke('core.card/pick-cloze', { blockId, cloze }, 'view'),
     onAtomClick: (atom, el, mods) => getPopovers().handleAtomClick(atom, el, mods, via),
     /** 右键一枚行内原子：引用改锚文本、标签摘归属、图看详情——三类身份三组动作 */
     atomMenu: (hit, el, rect) => getPopovers().handleAtomMenu(hit, el, rect),

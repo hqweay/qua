@@ -651,6 +651,8 @@ export type SystemPropId =
   // 图上的遮挡框，和「考其中一处时另外几处怎么办」（见 `cards/masks.ts`）
   | '_masks'
   | '_quiz'
+  // 同一块换个问法再出的题（见 `cards/asks.ts`）
+  | '_asks'
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
   | typeof REMOTE_PROP

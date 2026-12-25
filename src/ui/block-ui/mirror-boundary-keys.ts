@@ -55,6 +55,7 @@ const GLOBAL_PROBE_CTX = {
   selectionEmpty: false,
   selectionCount: 0,
   selectionRef: false,
+  selectionClozes: false,
   textSelectionCrossesBlocks: false,
   mentionHit: false,
   blockFocused: false,

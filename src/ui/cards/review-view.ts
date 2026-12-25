@@ -234,6 +234,19 @@ export class ReviewView {
   private renderQuestion(box: HTMLElement, shown: ShownCard, answer: boolean): void {
     const { card } = shown
     const line = el('div', 'card-front')
+    if (card.ask !== undefined) {
+      line.textContent = card.ask
+      box.append(line)
+      if (!answer) box.append(this.slot(t('ui.card.askSlot')))
+      return
+    }
+    if (card.items) {
+      this.deps.drawRuns(card.block, questionRunsOf(card, card.block), line)
+      line.append(el('span', 'card-arrow', '↓'))
+      box.append(line)
+      this.renderItems(box, card, answer)
+      return
+    }
     const blocksFirst = card.kind === 'back' && card.answer.inline.length === 0
     if (card.kind === 'mask') {
       this.renderPicture(box, card, answer)
@@ -305,6 +318,24 @@ export class ReviewView {
     }
   }
 
+  /** 一串分点逐条考：位置都画出来，看得见考的是第几条 */
+  private renderItems(box: HTMLElement, card: Card, answer: boolean): void {
+    const hide = this.restOf(card) === 'hide'
+    const list = el('div', 'card-blocks card-items')
+    for (const b of card.items ?? []) {
+      const own = b.id === card.answer.blocks[0]?.id
+      if (own ? answer : !hide) {
+        this.block(b, list)
+        if (own) list.lastElementChild?.classList.add('card-own-item')
+      } else {
+        const row = el('div', 'card-item-cover')
+        row.append(own ? this.slot() : el('span', 'card-covered'))
+        list.append(row)
+      }
+    }
+    box.append(list)
+  }
+
   /** 遮挡题：答案露出来以后另外几处还盖着，它们是别的卡 */
   private renderPicture(box: HTMLElement, card: Card, answer: boolean): void {
     const url = this.deps.imageOf(card.block)
@@ -337,7 +368,13 @@ export class ReviewView {
   /** @returns 答案一共几条（逐条显示用） */
   private renderAnswer(box: HTMLElement, shown: ShownCard, upto: number | null): number {
     const { card } = shown
-    if (card.kind === 'cloze' || card.kind === 'mask') return 1
+    if (card.ask !== undefined) {
+      const host = el('div', 'card-ref')
+      this.block(card.block, host)
+      box.append(host)
+      return 1
+    }
+    if (card.kind === 'cloze' || card.kind === 'mask' || card.kind === 'item') return 1
     if (card.kind === 'back') {
       if (card.answer.inline.length === 0) {
         const line = el('div', 'card-front card-answer')
@@ -437,6 +474,7 @@ export class ReviewView {
 
   private hasRest(card: Card): boolean {
     if (card.kind === 'mask') return masksOf(card.block).length > 1
+    if (card.items) return true
     return card.kind === 'cloze' && card.block.content.some((r) => clozeOf(r) !== undefined && clozeOf(r) !== card.id)
   }
 

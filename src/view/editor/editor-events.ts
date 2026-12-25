@@ -459,6 +459,7 @@ export interface EditorBridge {
    * ⚠️ 未接 ⇒ 什么都不做（与 `refClick` 同一条口径：缺入口就让它看得见地缺）。
    */
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: RefClickMods) => void
+  onClozePick?: (blockId: string, cloze: string) => void
   /**
    * **⌥-click 命中被备注的文本**（淡标记是 Custom Highlight，没有元素可委托——
    * 命中判定走 `annoHitAt`，这里只收「点到了哪个块的哪枚锚」）。
@@ -1619,6 +1620,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      *    呈现（`.atom-image` / `.atom-file`）会随字节到没到而变化，种类不会。
      */
     const atomEl = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('atom'))
+    // 按住 Ctrl/⌘ 点挖空＝挑它来合并；不按就是普通的点字放光标
+    const clozeId = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.cloze !== undefined)?.dataset.cloze
+    const clozeHost = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('blk'))?.dataset.blockId
+    if (clozeId && clozeHost && br.onClozePick && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      br.onClozePick(clozeHost, clozeId)
+      e.preventDefault()
+      return
+    }
     if (atomEl?.dataset.atomId) {
       const mods = clickModsOf(e)
       if (br.onAtomClick) {

@@ -13,7 +13,7 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Run } from '../../core/model/runs.ts'
 import type { Prefs } from '../../core/infra/workspace.ts'
 import { cardsOf, contextRunsOf } from '../../core/cards/card.ts'
-import { MASKS_PROP, QUIZ_PROP, masksOf, quizRestOf } from '../../core/cards/masks.ts'
+import { MASKS_PROP, QUIZ_PROP, masksOf, patchQuiz, quizRestOf } from '../../core/cards/masks.ts'
 import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
 import type { CardPrefs } from '../../core/cards/prefs.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
@@ -295,8 +295,9 @@ export function setupCards(d: CardsWiringDeps) {
           if (masks.length > 0) tx.setProp(blockId, MASKS_PROP, masks)
           else tx.clearProp(blockId, MASKS_PROP)
           // 和设置一样就不单独记：以后改设置，这张图跟着变
-          if (rest === base) tx.clearProp(blockId, QUIZ_PROP)
-          else tx.setProp(blockId, QUIZ_PROP, { rest })
+          const quiz = patchQuiz(b, { rest: rest === base ? undefined : rest })
+          if (quiz) tx.setProp(blockId, QUIZ_PROP, quiz)
+          else tx.clearProp(blockId, QUIZ_PROP)
         })
         void refresh()
       },
@@ -456,7 +457,7 @@ export function setupCards(d: CardsWiringDeps) {
         fixes: () => rowsIn(rows, scopes, env()).filter((r) => r.fix !== undefined),
         clearFix: (r) => setFix(r, null),
         notesWithAnswer: () => conf().notes === 'answer',
-        rest: (card) => quizRestOf(card.block) ?? (card.kind === 'mask' ? conf().maskRest : conf().clozeRest),
+        rest: (card) => quizRestOf(card.block) ?? (card.kind === 'cloze' ? conf().clozeRest : conf().maskRest),
         imageOf: d.imageOf,
         editMasks: (id) => void editMasks(id),
         openSource: () => {

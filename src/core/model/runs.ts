@@ -578,6 +578,19 @@ export function setCloze(content: Content, start: number, end: number, cloze: st
   ])
 }
 
+/** 一处挖空的几段：合并过的挖空在一行里不连着 */
+export function clozePartsOf(content: Content, id: string): Run[][] {
+  const out: Run[][] = []
+  let open = false
+  for (const r of content) {
+    const mine = clozeOf(r) === id
+    if (mine && open) out.at(-1)!.push(r)
+    else if (mine) out.push([r])
+    open = mine
+  }
+  return out
+}
+
 /* ------------------------------------------------------- run 定位 */
 
 export interface RunCursor {

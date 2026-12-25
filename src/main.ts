@@ -137,6 +137,7 @@ import { BlockPane } from './ui/block-refs/block-pane.ts'
 import { renderBlockRows } from './ui/block-ui/block-rows.ts'
 import { paintDeckCard, type DeckCardDeps } from './ui/cards/deck-card.ts'
 import { setupCards } from './app/wiring/cards.ts'
+import { setupCardPanel } from './app/wiring/card-panel.ts'
 import { setCardBadgeSource } from './view/editor/card-badge.ts'
 import type { CardScope } from './core/cards/queue.ts'
 import type { CardRow } from './core/cards/rows.ts'
@@ -1917,10 +1918,7 @@ const cards = setupCards({
   kb,
   store: blocks,
   runQuiet: (fn, opts) => runTxPolicy('machine', 'none', fn, opts),
-  runEdit: (fn) => {
-    pageDeps.run(fn)
-    refreshAfterExternalWrite()
-  },
+  runEdit: (fn) => runCardEdit(fn),
   imageOf: imageUrlOf,
   ask: kernelClient
     ? async (retention, known) => {
@@ -1988,7 +1986,23 @@ const cards = setupCards({
     library.repaint()
   },
 })
+const runCardEdit: Parameters<typeof setupCardPanel>[0]['runEdit'] = (fn) => {
+  pageDeps.run(fn)
+  refreshAfterExternalWrite()
+}
+const cardPanel = setupCardPanel({
+  kb,
+  store: blocks,
+  layers: () => layers,
+  runEdit: runCardEdit,
+  prefs: () => prefs().cardPrefs,
+  isImage: (b) => imageUrlOf(b) !== null,
+  rowEl: (id) => ed.blockEl(id) ?? mainEd.blockEl(id),
+  editMasks: (id) => void cards.editMasks(id),
+  note: (id) => void registry.invoke('core.notes/create', { blockId: id }, 'view'),
+})
 setCardBadgeSource({
+  panel: (id) => void cardPanel.open(id),
   count: (id) => cardCountsSeen.get(id) ?? 0,
   open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
@@ -6880,6 +6894,8 @@ const app: App = {
   /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
   openConflictPopover: (blockId, trigger) => conflicts.open(blockId, trigger),
   openMasks: (id) => cards.editMasks(id),
+  openCardPanel: (id, ask) => cardPanel.open(id, ask ? 'ask' : null),
+  pickCloze: (id, cloze) => cardPanel.pickCloze(id, cloze),
   openCards: (o = {}) => {
     const scopes: CardScope[] | undefined = o.tagId ? [{ k: 'tag', id: o.tagId }] : o.blockId ? [cardScopeOf(o.blockId)] : undefined
     cards.open({

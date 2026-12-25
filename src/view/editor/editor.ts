@@ -220,7 +220,7 @@ import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
 import type { TagNavState } from './tag-nav-core.ts'
-import { braceCloze, tryCardMarker } from './card-ops.ts'
+import { braceCloze, selectedClozes, tryCardMarker } from './card-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -693,6 +693,8 @@ export interface ViewEvents {
    * ⚠️ 未接 ⇒ 事件层退回详情浮层（旧行为），不让点击看起来像没发生。
    */
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: RefClickMods) => void
+  /** 按住 Ctrl/⌘ 点了一处挖空 */
+  clozePick?: (blockId: string, cloze: string) => void
   /**
    * **右键一枚行内原子**（引用／行内标签／外链／图片／标签 chip）。
    *
@@ -6092,6 +6094,7 @@ export class BlockEditor {
         this.commitLeavingLine()
         this.events.onAtomClick?.(atom, el, mods)
       },
+      onClozePick: (blockId, cloze) => this.events.clozePick?.(blockId, cloze),
       onBlockMenu: (id, rect, appearanceHost, trigger, offset) =>
         this.events.blockMenu?.(id, rect, appearanceHost, trigger, offset),
       onAtomMenu: (hit, el, rect) => this.events.atomMenu?.(hit, el, rect),
@@ -6619,6 +6622,8 @@ export class BlockEditor {
       selectionCount: s && !(s.aBlock === s.hBlock && s.aOff === s.hOff) ? (s.aBlock === s.hBlock ? 1 : 2) : 0,
       /** 选区能不能转引用（单块纯文本）：与命令执行时同一份判据 */
       selectionRef: this.selectionSpot() !== null,
+      /** 选中的字里有不止一处挖空：能合成一张卡 */
+      selectionClozes: selectedClozes(this).length > 1,
       blockFocused: Boolean(id),
       blockMenuTarget: Boolean(id),
       blockId: id ?? '',

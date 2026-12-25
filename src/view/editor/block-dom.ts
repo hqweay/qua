@@ -731,6 +731,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-props-manage',
   'blk-doc-info',
   'blk-acts',
+  'blk-cards',
   'mirror-hug-ring',
   'mirror-sync-badge',
   // 块选区态盖在正文上的透明拖拽薄片（选区漆层的一部分）：它是渲染层放的，不是浏览器

@@ -107,13 +107,14 @@ export const LIBRARY_FORMAT = 1
  * v34 闪卡：正文多 `card` run 与 `cloze` 格，属性多 `_reviews`／`_cards`。旧内容零改写；抬版只为
  * 让旧程序拒绝打开（它会把不认识的 run 判成坏数据）。
  * v35 图片遮挡：属性多 `_masks`／`_quiz`。旧内容零改写，只抬版本。
+ * v36 一块多卡：属性多 `_asks`，`_quiz` 多一格 `each`。旧内容零改写，只抬版本。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 35
+export const DB_SCHEMA_VERSION = 36
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
@@ -121,7 +122,7 @@ export const DB_SCHEMA_VERSION = 35
  * 与 DB schema 分开：库结构没变但同步格域／值域变化（`l:` 库编排格；行内 `flavor:'tag'`／`'obj'`）
  * 也要 bump，这样新客户端能拒绝比自己新的远端包／清单，而不是静默丢掉不认识的格。
  */
-export const SYNC_SCHEMA_VERSION = 33
+export const SYNC_SCHEMA_VERSION = 34
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
