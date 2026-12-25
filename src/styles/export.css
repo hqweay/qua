@@ -26,17 +26,12 @@
   查询体抬头：读者需要的是「几条结果、按什么条件」（来路），不是操作入口。
   计数与条件摘要保留，其余按钮全部不进图。
 */
-.qua-export .queryview-selall,
-.qua-export .queryview-selcount,
 .qua-export .queryview-topcount,
-.qua-export .qv-view-btn,
-.qua-export .queryview-options,
+.qua-export .qv-tool,
 .qua-export .queryview-hidden,
 .qua-export .queryview-refresh,
-.qua-export .queryview-foldall,
 .qua-export .queryview-newrow,
-.qua-export .queryview-selops,
-.qua-export .queryview-selclear {
+.qua-export .pickbar {
   display: none;
 }
 .qua-export-missing {

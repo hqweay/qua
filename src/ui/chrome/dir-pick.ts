@@ -37,6 +37,7 @@ export interface DirOption {
   group?: string
   /** 行尾的次要信息（覆盖率之外的补充说明）；也参与搜索词法 */
   hint?: string
+  icon?: string
   /** 长解释：行内走 ⓘ tip 不占行宽（与 Row.tip 同一通道合同） */
   tip?: string
 }
@@ -49,25 +50,41 @@ export interface DirPickRequest {
   /** 当前值（给那一行打「当前」徽标；不在目录里时调用方应把悬挂值本身列进来） */
   current?: string
   width?: number
-  onPick: (id: string) => void
+  placeholder?: string
+  /** 触发的那一行自己就像输入框：菜单盖在它上面开，别在它底下再摆一个输入框 */
+  over?: boolean
+  /** 由打进去的字现拼的候选，排在最前（「内容含…」）；没打字不出现 */
+  compose?: (query: string) => readonly DirOption[]
+  /** 第二格是挑中那一刻搜索框里的字 */
+  onPick: (id: string, query: string) => void
 }
 
 /** 组件从装配层拿到的能力：只报「用户挑了哪个 id」，开菜单/过滤/焦点全在这一侧 */
 export type OpenDirMenu = (o: DirPickRequest) => void
 
+function anchorOf(o: DirPickRequest): DOMRect {
+  const r = o.trigger.getBoundingClientRect()
+  return o.over === true ? new DOMRect(r.left, r.top - 6, r.width, 0) : r
+}
+
 /** 打开目录菜单（搜索常驻；当前值带徽标；多词查询按 `termsMatch` 过滤） */
 export function openDirMenu(layers: Layers, o: DirPickRequest): void {
   const rowsFor = dirRowsFor(o)
+  let query = ''
   layers.openMenu({
     rows: rowsFor(''),
-    anchor: o.trigger.getBoundingClientRect(),
+    anchor: anchorOf(o),
     trigger: o.trigger,
     ...(o.title !== undefined ? { title: o.title } : {}),
     width: o.width ?? 300,
     searchable: true,
     focusSearch: true,
-    onQuery: (q) => layers.setRows(rowsFor(q)),
-    onPick: (row) => o.onPick(String(row.id)),
+    ...(o.placeholder !== undefined ? { placeholder: o.placeholder } : {}),
+    onQuery: (q) => {
+      query = q
+      layers.setRows(rowsFor(q))
+    },
+    onPick: (row) => o.onPick(String(row.id), query),
   })
 }
 
@@ -80,17 +97,21 @@ export function openDirMenu(layers: Layers, o: DirPickRequest): void {
  */
 export function openDirMenuAsChild(layers: Layers, o: DirPickRequest): void {
   const rowsFor = dirRowsFor(o)
+  let query = ''
   layers.openChildMenu({
     rows: rowsFor(''),
     ...(o.title !== undefined ? { title: o.title } : {}),
     width: o.width ?? 300,
     searchable: true,
-    placeholder: t('ui.search.placeholder'),
-    onQuery: (q) => layers.setChildRows(rowsFor(q), q),
+    placeholder: o.placeholder ?? t('ui.search.placeholder'),
+    onQuery: (q) => {
+      query = q
+      layers.setChildRows(rowsFor(q), q)
+    },
     // 选完只收这一层（表单留着）：目录是表单里的一格，不是「换一张面」
     keepOpen: true,
     onPick: (row) => {
-      o.onPick(String(row.id))
+      o.onPick(String(row.id), query)
       layers.closeTopChild()
     },
   })
@@ -109,9 +130,9 @@ export function dirMatchedName(op: DirOption, query: string): string | null {
 function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
   return (q: string): Row[] => {
     const query = q.trim()
-    return o.options
-      .filter((op) => query === '' || fuzzyNameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
-      .map((op) => {
+    const made = query === '' ? [] : (o.compose?.(query) ?? [])
+    const hits = o.options.filter((op) => query === '' || fuzzyNameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
+    return [...made, ...hits].map((op) => {
         // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
         const matched = query === '' ? null : dirMatchedName(op, query)
         const hint =
@@ -122,6 +143,7 @@ function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
           id: op.id,
           label: op.label,
           ...(query !== '' ? { parts: markNameParts(op.label, query) } : {}),
+          ...(op.icon ? { icon: op.icon } : {}),
           ...(hint ? { hint } : {}),
           ...(op.tip ? { tip: op.tip } : {}),
           ...(op.group ? { group: op.group } : {}),

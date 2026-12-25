@@ -1005,13 +1005,14 @@
    ⚠️ 排除清单只加到这两枚为止：每多一枚 `:not()`，这条规则的权重就涨一档（0,3,1 → 0,4,1…），
    会反过来压过下面按 0,4,1 校准的重置（实测：加六枚排除后无框控件全部变回带框）。
    组件自己的小键（`+`／`×`／铅笔／资产投放区）一律在字段卡里定点重置，不往这里加排除。 */
-.popover button:not(.ui-btn):not(.prop-clear) {
+/* `ui-bare`：自己管样子的按钮，不吃浮层给素按钮的那套边框 */
+.popover button:not(.ui-btn, .ui-bare):not(.prop-clear) {
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-sm);
   padding: var(--ui-gap-2) var(--ui-gap-4);
   color: var(--ui-text-secondary);
 }
-.popover button:not(.ui-btn):not(.prop-clear):hover {
+.popover button:not(.ui-btn, .ui-bare):not(.prop-clear):hover {
   /* 悬停是中性的「指针在这儿」，不是「我选定了它」——与选中态分家 */
   background: var(--ui-bg-hover);
   color: var(--ui-text);

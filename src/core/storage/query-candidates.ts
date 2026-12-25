@@ -267,6 +267,8 @@ function planOf(
     if (typeof node.text === 'string') {
       return node.text === '' ? { k: 'visible' } : { k: 'text', needle: node.text }
     }
+    // 标签名、属性值、拼音都可能命中：正文的子串索引答不了，收窄会漏行
+    if ('match' in node.text) return { k: 'visible' }
     return { k: 'text', needle: '', nonempty: true }
   }
   if ('children' in node) return { k: 'parents' }

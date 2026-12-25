@@ -43,8 +43,9 @@ import { refEdgeIsTagMention } from '../model/ref-flavor.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { isEngineProp, systemFieldOf } from '../props/fields.ts'
 import { readField, type FieldTable, type PropKind } from '../props/props.ts'
+import type { ContentMatch } from '../search/content-match.ts'
 import { treeLeafCount, treeOfSpec } from '../query/query-tree.ts'
-import { SELF, type QueryNode } from '../query/query.ts'
+import { SELF, canonicalNode, type QueryNode } from '../query/query.ts'
 import type { RefKind } from '../relations/relations.ts'
 
 /**
@@ -57,7 +58,7 @@ import type { RefKind } from '../relations/relations.ts'
  *     `tagMention` 时是**行内标签**（正文 `#名` 指名标签块）——与归属是两问：
  *     一个块可以只提不归、只归不提，两颗 chip 各答各的；
  *   · `prop` —— 行块的这一栏有值（「所有任务」＝任务状态有值）；
- *   · `text` —— 行块自己的正文含这几个字（用户直接打的）。
+ *   · `text` —— 用户直接打的字：`{match}` 在正文、标签、属性里找；字符串是存量写法，只比正文。
  */
 export type QuickFilterAtom =
   | { up: { is: string } }
@@ -65,7 +66,7 @@ export type QuickFilterAtom =
   | { tag: string }
   | { ref: { to: string; kind: readonly RefKind[] } }
   | { prop: { id: string; empty: false } }
-  | { text: string }
+  | { text: string | ContentMatch }
 
 /** 包含条件之间的组合方式：`all`＝且（默认），`any`＝或 */
 export type QuickFilterMode = 'all' | 'any'
@@ -104,13 +105,15 @@ export function quickFilterAtomId(atom: QuickFilterAtom): string {
   if ('tag' in atom) return atom.tag
   if ('ref' in atom) return atom.ref.to
   if ('prop' in atom) return atom.prop.id
-  if ('text' in atom) return atom.text
+  if ('text' in atom) return textOf(atom.text)
   return 'is' in atom.up ? atom.up.is : atom.up.ref.to
 }
 
+const textOf = (v: string | ContentMatch): string => (typeof v === 'string' ? v : v.match)
+
 /** 用户直接打的那几个字；其余原子指向一块，返回 null（显示名按 id 现解析） */
 export function quickFilterAtomText(atom: QuickFilterAtom): string | null {
-  return 'text' in atom ? atom.text : null
+  return 'text' in atom ? textOf(atom.text) : null
 }
 
 /** 这颗 chip 是不是「引用目标之下」（`{up:{ref}}`）：显示名要带后缀，避免和直接引用混同 */
@@ -131,7 +134,7 @@ export function sameQuickFilterAtom(a: QuickFilterAtom, b: QuickFilterAtom): boo
   // kind 进相等：同一目标的 inline 引用与 tagMention 是两颗 chip（问法不同）
   if ('ref' in a && 'ref' in b) return a.ref.to === b.ref.to && sameKinds(a.ref.kind, b.ref.kind)
   if ('prop' in a && 'prop' in b) return a.prop.id === b.prop.id
-  if ('text' in a && 'text' in b) return a.text === b.text
+  if ('text' in a && 'text' in b) return JSON.stringify(canonicalNode(a)) === JSON.stringify(canonicalNode(b))
   return false
 }
 
@@ -355,6 +358,7 @@ function atomOfNode(node: QueryNode): QuickFilterAtom | null {
   if ('tag' in node && typeof node.tag === 'string') return { tag: node.tag }
   // `$self` 是「宿主的名字」，不是用户打的字：当成 chip 会把哨兵直接摆给人看
   if ('text' in node && typeof node.text === 'string' && node.text !== '' && node.text !== SELF) return { text: node.text }
+  if ('text' in node && typeof node.text === 'object' && 'match' in node.text) return { text: node.text }
   if ('ref' in node) {
     const t = inlineRefTarget(node.ref)
     return t === null ? null : { ref: t }

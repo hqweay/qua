@@ -545,7 +545,7 @@ export interface ViewOpts {
   /** 展开出来的上下文根行首的「收起上下文」＝收掉这一层，露出下一层 */
   onContextBack?: (rootId: string) => void
   /** 分段大纲的组头翻折叠（扣行重装是装载单位的知识，归装配层；编辑器只报组键） */
-  onGroupToggle?: (key: string) => void
+  onGroupToggle?: (key: string, all: boolean) => void
   /**
    * **这一份装载里要不要展开露面块的身体**（镜像／投影）。
    *
@@ -5864,7 +5864,7 @@ export class BlockEditor {
       selectionTargetIds: () => this.selectionTargetIds(),
       moveHorizontalCaret: (dir) => this.bsel.moveHorizontalCaret(dir),
       onShellActivate: (date, place, kind) => this.events.shellWrite?.(date, place, kind),
-      onGroupActivate: (key) => this.onGroupToggle?.(key),
+      onGroupActivate: (key, all) => this.onGroupToggle?.(key, all),
       emitTrigger: (id) => this.triggers.emitTrigger(id),
       dropTrigger: (id) => this.triggers.dropTrigger(id),
       insertPlainText: (id, _off, text, cut, inlineMarkdown) => this.clip.pasteAt(id, _off, text, cut, inlineMarkdown ? { inlineMarkdown: true } : undefined),

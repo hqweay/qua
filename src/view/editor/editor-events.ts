@@ -582,7 +582,8 @@ export interface EditorBridge {
   /** 点进空天格子（复盘/单日/回收站）：物化那天归装配层；`place` 已翻译好修饰键 */
   onShellActivate: (date: string, place: OpenAction, kind: ShellCol['kind']) => void
   /** 分段大纲的组头翻折叠（扣行重装是装载单位的知识，归装配层）；组键＝组页 id */
-  onGroupActivate: (key: string) => void
+  /** `all`：点的是「全部折叠」，或按着 Alt 点组头 */
+  onGroupActivate: (key: string, all: boolean) => void
   /** 普通勾选框（`checkbox` kind）：只翻 on/off；`propId` 防一行多个开关串台 */
   toggleCheck: (blockId: string, propId: string) => void
   /** 点普通 select 的 gutter 图标：右键开取值菜单 */
@@ -1539,7 +1540,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         if (br.openBlock) br.openBlock(pageId, openActionOf(e))
         else br.focusBlock(pageId)
       } else {
-        br.onGroupActivate(grpHeadEl.dataset.grpHead ?? '')
+        const all = e.altKey || (e.target instanceof Element && e.target.closest('[data-grp-all]') !== null)
+        br.onGroupActivate(grpHeadEl.dataset.grpHead ?? '', all)
       }
       e.preventDefault()
       return

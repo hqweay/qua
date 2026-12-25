@@ -11,6 +11,7 @@
  *    （候选迭代）共用同一份 matcher／`applySort`／回退判据；索引路径见 `index-port.ts`
  *    的 `queryByIndex`；`QuerySpec` 仍是那个 canonical JSON。
  */
+import { contentMatches, joinMatchWords, matchWords, type ContentMatch } from '../search/content-match.ts'
 import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, isRecordHost, assetSourceOf, remoteUrlOf, type Block, type IdentityKind } from '../model/model.ts'
 import { remoteMediaOf } from '../infra/remote-media.ts'
 import { ASSET_TYPE } from '../model/types.ts'
@@ -156,8 +157,13 @@ export type QueryNode =
    * （`identity/tag-tree.ts` 的 `membersOf`）；查询默认问的是更窄的那一问。
    */
   | { tag: string | { id: string; desc?: true } }
-  /** 正文包含某串；**空串拒形**（contains 空串恒真，见 `isQueryNode`），对象形态＝「有正文」 */
-  | { text: string | { nonempty: true } }
+  /**
+   * 三种问法：
+   *   · 字符串：正文逐字包含某串（**空串拒形**，contains 空串恒真）——存量条件与 `$self` 的写法；
+   *   · `{nonempty}`：有正文；
+   *   · `{match}`：正文、名字、标签、属性里找这几个词（`search/content-match.ts`），界面新加的都是它。
+   */
+  | { text: string | { nonempty: true } | ContentMatch }
   /**
    * **这一块的身体是什么能力**（`image` 放大看 / `book` 阅读）。
    *
@@ -497,6 +503,8 @@ export interface QueryEnv {
    * 缺省＝没有资产索引：条件不命中（不把「不知道」当成「不是书」）。
    */
   assetKindOf?: (hash: string) => AssetKind | null
+  /** 按 id 找块：`{text:{match}}` 要读标签、属性、引用目标的名字。缺省 ⇒ 只在这一块自己的字里找 */
+  find?: (id: string) => Block | undefined
   /**
    * `{today}` 原子的基准日（调用方注入；缺省 ⇒ 相对日期不命中，不猜一个「今天」）。
    *
@@ -546,6 +554,25 @@ export function usesRef(node: QueryNode): boolean {
   if ('down' in node) return usesRef(node.down)
   if ('near' in node) return usesRef(node.near)
   return 'ref' in node
+}
+
+/** 条件里有没有 `{text:{match}}`：只有它要读别的块的名字 */
+export function usesMatch(node: QueryNode): boolean {
+  if ('all' in node) return node.all.some(usesMatch)
+  if ('any' in node) return node.any.some(usesMatch)
+  if ('not' in node) return usesMatch(node.not)
+  if ('up' in node) return usesMatch(node.up)
+  if ('down' in node) return usesMatch(node.down)
+  if ('near' in node) return usesMatch(node.near)
+  return 'text' in node && typeof node.text === 'object' && 'match' in node.text
+}
+
+function findIn(forest: readonly Block[]): (id: string) => Block | undefined {
+  const byId = new Map<string, Block>()
+  walkForest(forest, (b) => {
+    byId.set(b.id, b)
+  })
+  return (id) => byId.get(id)
 }
 
 /**
@@ -1108,9 +1135,12 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
      *
      * ⚠️ 不要改成 `searchSourcesOf`：子串候选只给 content 建行，候选短路以
      *    「{text} 命中 ⊆ content」为前提；把锚文本、外链、别名并进来，会让稀疏/无命中
-     *    查询在索引路径**静默漏行**。要按锚文本查，另立带 source 过滤的条件。
+     *    查询在索引路径**静默漏行**。跨来源找是 `{match}` 那一档，它的候选不走子串索引。
      */
     if ('text' in node) {
+      if (typeof node.text === 'object' && 'match' in node.text) {
+        return contentMatches(block, node.text, env.find ?? (() => undefined))
+      }
       if (typeof node.text === 'string') return authoredTextOf(block).includes(node.text)
       return authoredTextOf(block).trim() !== ''
     }
@@ -1416,7 +1446,10 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
    */
   if ('text' in n) {
     if (typeof n.text === 'string') return n.text !== ''
-    return !!n.text && typeof n.text === 'object' && !Array.isArray(n.text) && (n.text as { nonempty?: unknown }).nonempty === true
+    if (!n.text || typeof n.text !== 'object' || Array.isArray(n.text)) return false
+    const x = n.text as { nonempty?: unknown; match?: unknown; exact?: unknown }
+    if (typeof x.match === 'string') return matchWords(x.match).length > 0 && (x.exact === undefined || x.exact === true)
+    return x.nonempty === true
   }
   if ('children' in n) return n.children === true
   /**
@@ -1499,7 +1532,13 @@ export function canonicalNode(n: QueryNode): QueryNode {
     if (typeof n.tag === 'string') return { tag: n.tag }
     return n.tag.desc === true ? { tag: { id: n.tag.id, desc: true } } : { tag: n.tag.id }
   }
-  if ('text' in n) return typeof n.text === 'string' ? { text: n.text } : { text: { nonempty: true } }
+  if ('text' in n) {
+    if (typeof n.text === 'string') return { text: n.text }
+    if (!('match' in n.text)) return { text: { nonempty: true } }
+    // 词间空格多少个都是同一份条件
+    const match = joinMatchWords(matchWords(n.text.match))
+    return { text: n.text.exact === true ? { match, exact: true } : { match } }
+  }
   if ('children' in n) return { children: true }
   if ('mark' in n) return { mark: normMarks(n.mark) ?? {} }
   if ('link' in n) return n.link.url ? { link: { url: n.link.url } } : { link: {} }
@@ -1683,6 +1722,7 @@ export function rollupEvaluatorOf(
     tags,
     fields,
     today,
+    ...(nodes.some(usesMatch) ? { find: findIn(forest) } : {}),
   }
   const matcher = createMatcher(forest, env)
   // 活索引优先：工作集装载原地挂子块、引用边只推 revision——按快照缓存的派生会漏。
@@ -1731,6 +1771,7 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
     ...(refTables && usesRefAny(q.where) ? { refFroms: refTables.froms } : {}),
     tags: collectTags(q.where, input.blocks),
     fields,
+    ...(usesMatch(q.where) ? { find: findIn(input.blocks) } : {}),
     ...(input.assetKindOf ? { assetKindOf: input.assetKindOf } : {}),
     ...(input.today ? { today: input.today } : {}),
     ...(input.excludeIds && input.excludeIds.length > 0 ? { excludeIds: new Set(input.excludeIds) } : {}),

@@ -121,6 +121,9 @@ import { isAssetGalleryDragging } from '../../ui/block-ui/asset-drag.ts'
 import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block-config.ts'
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
 import type { DerivedMode } from '../../ui/query/query-view.ts'
+import type { ConditionDeps } from '../../ui/query/query-tree.ts'
+import type { PickAction } from '../../ui/query/pick-bar.ts'
+import { descendantTagIds } from '../../core/identity/tag-tree.ts'
 import { createViewHostEls, openQueryTreeFor, ViewHost } from '../../ui/query/query-view.ts'
 import { ViewTab } from '../../ui/views/view-tab.ts'
 
@@ -1814,19 +1817,51 @@ export function setupPanels(deps: PanelsDeps) {
    * 同一份 id —— 不会因为用户中途滚动/刷新把目标换掉。每个动作一条命令，
    * 批量写与一次撤销在命令内部收口（标签/删除各自有 `-many` 命令）。
    */
-  const openViewSelectionMenu = (ids: readonly string[], anchor: DOMRect, trigger: HTMLElement): void => {
+  /** 条件编辑要的选择器与名字：反链面板与查询块同一份 */
+  const conditionDeps = (owner: Block): ConditionDeps => ({
+    owner,
+    choices: (propId) => {
+      if (propId === '_tags') return kb.tags().map((b) => ({ id: b.id, label: blockLabel(b, (id) => kb.get(id)), names: aliasesOf(b) }))
+      const system = systemFieldChoices(propId, (id) => kb.get(id))
+      if (system !== undefined) return system
+      const def = kb.get(propId)
+      if (!def) return []
+      const records = allChoicesOf(def)
+      const list = records.length > 0 ? records : kb.children(propId).map(legacyChoiceOf)
+      return list.map((c) => ({ id: c.id, label: choiceDisplayLabel(c, def) }))
+    },
+    pickRef: (b, propId, current, onPick, anchor, trigger, opts) => pickRefValue(b, propId, current, onPick, anchor, trigger, opts),
+    pickTag: pickTagValue,
+    tagLabel,
+    refLabel: refLabelOf,
+    targetColor: (id) => {
+      const b = kb.get(id)
+      return b ? prop<string>(b, COLOR_PROP) : undefined
+    },
+    tagHasChildren: (id) => descendantTagIds(id, kb.roots()).size > 1,
+  })
+
+  const openViewSelectionMenu = (ids: readonly string[], anchor: DOMRect, trigger: HTMLElement, action: PickAction = 'more'): void => {
     const targets = [...new Set(ids)].filter((id) => kb.get(id) !== undefined)
     if (targets.length === 0) return
     const count = targets.length
     const run = (name: string, args: Record<string, unknown>): void => {
       void deps.getRegistry().invoke(name, args, 'queryview')
     }
+    if (action === 'copy') {
+      run('core.editor/copy-block-text', { targetIds: targets })
+      return
+    }
+    if (action === 'delete') {
+      run('core.block/delete', { targetIds: targets })
+      return
+    }
     const batchKinds = new Set<PropKind>(['text', 'number', 'date', 'checkbox', 'select'])
     const batchSettable = (def: Block): boolean =>
       cardinalityOf(def) === 'one' && batchKinds.has(propKindOf(def))
     const propLabelOf = (def: Block): string => propLabel(def) || displayNameOf(def) || def.id.slice(-6)
 
-    const openTagAdd = (): void => {
+    const openTagAdd = (asChild = true): void => {
       openTagChoice({
         layers,
         forest: kb.roots(),
@@ -1834,7 +1869,7 @@ export function setupPanels(deps: PanelsDeps) {
         title: t('cmd.tags.add'),
         emptyText: t('ui.props.pickTagEmpty'),
         idPrefix: 'seltag',
-        asChild: true,
+        ...(asChild ? { asChild: true } : { trigger }),
         onPick: (pick) => {
           if (pick.kind === 'tag') run('core.tags/add-many', { targetIds: targets, tagId: pick.id })
           else run('core.tags/add-many', { targetIds: targets, name: pick.name })
@@ -1954,8 +1989,8 @@ export function setupPanels(deps: PanelsDeps) {
       })
     }
 
-    const openPropertyPicker = (): void => {
-      const rows: Row[] = kb
+    const propertyRows = (): Row[] =>
+      kb
         .propDefs()
         .filter(batchSettable)
         .sort((a, b) => propLabelOf(a).localeCompare(propLabelOf(b)))
@@ -1968,9 +2003,11 @@ export function setupPanels(deps: PanelsDeps) {
           group: 'viewSel/1-value',
           opensChild: true,
           onActivate: () => openPropertyValueForm(def),
+          keepOpen: true,
         }))
+    const openPropertyPicker = (): void => {
       layers.openChildMenu({
-        rows,
+        rows: propertyRows(),
         title: t('ui.view.propertyPickTitle'),
         searchable: true,
         emptyText: t('ui.view.propertyPickEmpty'),
@@ -2015,6 +2052,24 @@ export function setupPanels(deps: PanelsDeps) {
       })
     }
 
+    if (action === 'tag') {
+      openTagAdd(false)
+      return
+    }
+    if (action === 'prop') {
+      layers.openMenu({
+        rows: propertyRows(),
+        anchor,
+        trigger,
+        title: t('ui.view.propertyPickTitle'),
+        searchable: true,
+        focusSearch: true,
+        emptyText: t('ui.view.propertyPickEmpty'),
+        onPick: () => undefined,
+      })
+      return
+    }
+
     const rows: Row[] = [
       {
         id: 'sel/tag-add',
@@ -2023,7 +2078,7 @@ export function setupPanels(deps: PanelsDeps) {
         group: 'viewSel/1-value',
         keepOpen: true,
         opensChild: true,
-        onActivate: openTagAdd,
+        onActivate: () => openTagAdd(),
       },
       {
         id: 'sel/tag-remove',
@@ -2160,7 +2215,7 @@ export function setupPanels(deps: PanelsDeps) {
       propsLine: deps.propsLine,
       toast: (text, kind) => app.toast(text, kind),
       invoke: (name, args) => void deps.getRegistry().invoke(name, args, 'queryview'),
-      openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),
+      openSelectionMenu: (ids, anchor, trigger, action) => openViewSelectionMenu(ids, anchor, trigger, action),
       /** 表粘贴等一批写：同一台编辑器开组、走它的 write 捕获，⌘Z 一步回 */
       batch: (fn) => {
         const ed = opts?.source?.() ?? edOfMount(hostId) ?? deps.getEd()
@@ -2192,12 +2247,12 @@ export function setupPanels(deps: PanelsDeps) {
           trigger ? { el: trigger } : undefined,
         ),
       // 视图切换是下拉：贴着按钮弹「视图…」菜单（行仍由装配层现画）
-      openViewMenu: (owner, anchor, trigger, extra) => app.openViewMenu(owner, anchor, trigger, extra ? { extra } : undefined),
-      openSlice: (owner, viewId, anchor) => app.openViewSlice(owner, viewId, anchor),
+      openViewMenu: (owner, anchor, trigger) => app.openViewMenu(owner, anchor, trigger),
+      conditionDeps: () => conditionDeps(blocks.find(hostId) ?? host),
       // 镜头面板：宽面下开、右槽左开（`placement` 由 ViewHost 按表面给）；
       // 宿主面：面板里的目录格开菜单住在面板之上，不拆面板
       openLens: ({ render, anchor, trigger, placement, onClose }) =>
-        layers.openPopover(render, anchor, onClose, { el: trigger }, placement, { hostsMenus: true }),
+        layers.openPopover(render, anchor, onClose, { el: trigger }, placement, { hostsMenus: true, align: 'right' }),
       openDirMenu: (o) => openDirMenu(layers, o),
       closeLens: () => layers.closePopover(),
       // 选项面板的「编辑默认」出口：声明层选择器
@@ -2557,12 +2612,11 @@ export function setupPanels(deps: PanelsDeps) {
       surface: spec.viewSurface,
       // 镜头面板是宿主面：里面的目录格开菜单住在面板之上，不拆面板
       openPopover: (render, anchor, trigger, placement, onClose) =>
-        layers.openPopover(render, anchor, onClose, trigger, placement, { hostsMenus: true }),
+        layers.openPopover(render, anchor, onClose, trigger, placement, { hostsMenus: true, align: 'right' }),
       closePopover: () => layers.closePopover(),
-      // 派生栏的看法下拉：与视图宿主那条「视图…」同一张菜单渲染器（行由挂载区现画）
-      openMenu: (o) => layers.openMenu(o),
+      conditionDeps: (hostBlock) => conditionDeps(hostBlock),
       openDirMenu: (o) => openDirMenu(layers, o),
-      openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),
+      openSelectionMenu: (ids, anchor, trigger, action) => openViewSelectionMenu(ids, anchor, trigger, action),
       onRetarget: (surface, anchor, trigger, scope) => handleRetarget(spec, surface, anchor, trigger, scope),
       // 大纲分支的切换下拉：与视图宿主那条同一个菜单（装配层现画行，这里只给锚点）
       derivedKind: (hostBlock, source) => {
@@ -2594,9 +2648,6 @@ export function setupPanels(deps: PanelsDeps) {
         // 条目写入之后**这一面**要跟上（块宿主的 `_mounts` 与日记宿主的 prefs 不是同一条订阅）
         spec.renderSurface()
         return true
-      },
-      openDerivedSlice: (hostBlock, source, current, anchor, baseText) => {
-        app.openDerivedSlice(hostBlock.id, mountHostOf(hostBlock), source, current, baseText, anchor)
       },
       onRemoveTab: (mountHost, tabId) => {
         void deps.getRegistry().invoke('core.mount/remove', { host: mountHost, tabId }, spec.via)
@@ -2844,6 +2895,7 @@ export function setupPanels(deps: PanelsDeps) {
     beginPick: () => vh.beginPick(),
     endPick: () => vh.endPick(),
     canPick: () => vh.canPick(),
+    foldAll: () => vh.foldAll(),
   })
 
   /**

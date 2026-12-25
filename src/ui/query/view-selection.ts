@@ -88,6 +88,13 @@ export class ViewSelection {
     this.onChange()
   }
 
+  /** 一条都不选，但还留在批量选择里 */
+  dropAll(): void {
+    this.ids.clear()
+    this.anchor = null
+    this.onChange()
+  }
+
   /** 清空并退出批量选择 */
   clear(): void {
     if (!this.on && this.ids.size === 0 && this.anchor === null) return

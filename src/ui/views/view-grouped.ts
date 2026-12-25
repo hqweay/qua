@@ -10,6 +10,7 @@
  * （fan-out）；一个值都没有 ⇒ 只进「未设置」。这里不禁多值——表格没有
  * 「拖去某组写值」的动作，fan-out 展示没有歧义（看板禁多值是拖卡语义逼的）。
  */
+import { renderIcon } from '../../view/icons.ts'
 import { type ViewConfig, type ViewRecord } from '../../core/index.ts'
 import { viewNote } from './view-note.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, type BucketizeOptions, type GroupBucket } from './grouping.ts'
@@ -23,6 +24,8 @@ export interface ViewGroupedDeps {
   /** **段头的值名解析**（ref 等值是块 id 的字段）：段头不露裸 id（判据见 grouping.ts） */
   valueLabel?: (propId: string, raw: unknown) => string | undefined
   /** 一组都没有时的实话（与大纲/表格同一份判据） */
+  /** 组头的图标：看按什么分的 */
+  icon: (groupBy: string) => string
   empty?: () => { text: string; hint?: string }
   /** 造一个装某组记录的段身（宿主决定用哪台渲染器） */
   makeBody: (records: () => ViewRecord[]) => {
@@ -117,7 +120,10 @@ export class ViewGrouped {
     name.textContent = bucketLabel(b, this.deps.view()?.groupBy ?? '', o)
     const count = document.createElement('span')
     count.className = 'vgroup-count'
-    head.append(name, count)
+    const ico = document.createElement('span')
+    ico.className = 'vgroup-ico'
+    renderIcon(ico, this.deps.icon(this.deps.view()?.groupBy ?? ''), 'list', 'sm')
+    head.append(ico, name, count)
     wrap.appendChild(head)
     this.root.appendChild(wrap)
 

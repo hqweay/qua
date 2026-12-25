@@ -1,176 +1,302 @@
-/* ---------------------------------------------------------------- 条件树
-   就地展开的「组 ＋ 叶子行」：缩进与竖线复用块编辑器的 token。
-
-   它是一块**卡片**：条件与结果回答两个问题（「选哪些」与「选出来什么」），
-   同底色会让它们连成一片。结果是一张张描边的卡，条件就用一块浅底、不描边。 */
+/* ---------------------------------------------------------------- 条件编辑
+   一条读成一句话：主语和关系词是安静的字，只有值带底色，扫一眼就知道每条填了什么。
+   与结果卡同一种细边框，不铺灰底；词与词之间靠留白分开，不给每个词套框。 */
 .queryview-tree {
-  margin: var(--ui-gap-2) 0 var(--ui-gap-4);
-  padding: var(--ui-gap-3) var(--ui-gap-4);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-surface-sunken);
-  /*
-   * 条件树是表单：说明句（note／empty／jsonhint）与行标签是 chrome，
-   * 不参与正文选区。输入控件与只读 JSON 例外——那是用户要编辑/复制的字节。
-   */
+  margin: var(--ui-gap-4) var(--ui-gap-4) var(--ui-gap-5) 0;
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-xl);
   user-select: none;
   -webkit-user-select: none;
 }
+.queryview-tree[hidden] {
+  display: none;
+}
 .queryview-tree input,
-.queryview-tree textarea,
-.queryview-tree select,
 .queryview-tree .qt-json {
   user-select: text;
   -webkit-user-select: text;
 }
-
+.queryview-tree > .qt:not([hidden]) + .qt:not([hidden]) {
+  margin-top: var(--ui-gap-2);
+  padding-top: var(--ui-gap-3);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
 .qt {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-}
-
-.qt-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-height: 24px;
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-}
-.qt-title {
-  color: var(--ui-text-secondary);
-  font-weight: var(--ui-fw-medium);
-}
-
-.qt-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.qt-group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-height: 24px;
-  padding-left: var(--ui-gap-2);
-  font-size: var(--ui-fs-xs);
-}
-/* 组头只放短词：且／或 ＋ 非。长句在树上重复 N 次就是噪声。
-   「且／或」是一个**看得见的下拉**（保留原生箭头）：它是控件，不是一段紫字。 */
-.qt-mode {
-  height: 24px;
-  padding: 0 var(--ui-gap-1);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-text);
-  font: inherit;
-  font-size: var(--ui-fs-sm);
-  font-weight: var(--ui-fw-medium);
-  cursor: pointer;
-}
-.qt-mode:hover {
-  background: var(--ui-bg-hover);
-}
-/* 方向是**修饰**：缺省「—」是句子的无标状态（没有关系，不是第四个选项名）⇒ 压到几乎看不见；
-   挂上关系短语（在…之下／其下有…／链上有…）才是真信息，恢复常色。hover/focus 亮起来，保证可发现。 */
-.qt-dir {
-  color: var(--ui-text-tertiary);
-}
-.qt-dir[data-set='1'] {
-  color: var(--ui-text-secondary);
-  opacity: 1;
-}
-/* 「不满足」：开着才常显；没开的那些只在这一行被碰到时出来 */
-button.qt-not {
-  height: 24px;
-  padding: 0 var(--ui-gap-2);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-text-tertiary);
-  font: inherit;
-  font-size: var(--ui-fs-sm);
-  cursor: pointer;
-}
-button.qt-not:hover {
-  background: var(--ui-bg-hover);
-}
-button.qt-not[aria-pressed='true'] {
-  color: var(--ui-warn);
-  font-weight: var(--ui-fw-medium);
-}
-/* 「含子标签」开关 */
-label.qt-not {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-xs);
-  cursor: pointer;
-}
-label.qt-not input {
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  accent-color: var(--ui-accent);
-}
-/* 缺省的方向词与没开的「不满足」不占位：句子从主语读起 */
-.qt-dir[data-set='0'],
-button.qt-not[aria-pressed='false'] {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-:is(.qt-row, .qt-group-head):is(:hover, :focus-within) > :is(.qt-dir[data-set='0'], button.qt-not[aria-pressed='false']) {
-  position: static;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 每级缩进 = --ui-indent；竖线用伪元素画，不占布局（否则缩进会多 1px） */
-.qt-children {
+  --qt-join-w: 28px;
+  --qt-grip-w: 18px;
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-left: var(--ui-indent);
   min-width: 0;
+  font-size: var(--ui-fs-sm);
 }
-.qt-children::before {
-  content: '';
-  position: absolute;
-  /* 竖线离开行内容一档（横向呼吸），纵向上下各内缩一档（不顶到组头/末行） */
-  left: calc(-1 * var(--ui-gap-1));
-  top: var(--ui-gap-1);
-  bottom: var(--ui-gap-1);
-  width: 1px;
-  background: var(--ui-rail);
+.qt .qt-note {
+  margin: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
 }
-/* 最外层就是这一块本身，不缩进也不画线；竖线只用来圈出套在里面的那一组 */
-.qt-group[data-qt-depth='0'] > .qt-children {
-  margin-left: 0;
-}
-.qt-group[data-qt-depth='0'] > .qt-children::before {
-  display: none;
+.qt button {
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
 }
 
 .qt-row {
+  position: relative;
   display: flex;
+  align-items: center;
+  min-height: 34px;
+  min-width: 0;
+  border-radius: var(--ui-radius-md);
+  /* 拖一条时手指／鼠标归它，别让页面跟着滚 */
+  touch-action: none;
+}
+.qt-row:hover,
+.qt-row:focus-within {
+  background: var(--ui-bg-hover);
+}
+.qt[data-dragging] .qt-row {
+  background: none;
+}
+.qt-row[data-dragging] {
+  opacity: var(--ui-faint);
+}
+.qt-row[data-drop='join'] {
+  box-shadow: inset 0 0 0 1.5px var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+.qt-ghost {
+  position: absolute;
+  z-index: var(--ui-z-sticky-head);
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: 100%;
+  padding-inline: var(--ui-gap-3);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-mid);
+  pointer-events: none;
+}
+.qt-ghost :is(.qt-grip, .qt-join, .qt-del, .qt-how, .qt-wordbox) {
+  display: none;
+}
+.qt-dropline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+.qt-dropline[hidden] {
+  display: none;
+}
+
+/* 把手与删除平时不显形：一列常驻的点和叉是噪声。键盘走到它们时照样出现 */
+.qt .qt-grip,
+.qt .qt-del {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-tertiary);
+  opacity: 0;
+}
+.qt .qt-grip {
+  width: var(--qt-grip-w);
+  cursor: grab;
+}
+.qt .qt-del {
+  width: 24px;
+  margin-inline: var(--ui-gap-2) var(--ui-gap-1);
+}
+.qt-row:hover > :is(.qt-grip, .qt-del),
+.qt-row > :is(.qt-grip, .qt-del):focus-visible {
+  opacity: 1;
+}
+.qt .qt-del:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+
+.qt .qt-join {
+  flex: none;
+  width: var(--qt-join-w);
+  height: 24px;
+  padding: 0;
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  text-align: center;
+}
+.qt button.qt-join:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.qt .qt-join[data-mode='any'] {
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+/* 套在里面的一组：一条竖线圈住，不再加一层框 */
+.qt-group {
+  display: flex;
+  align-items: flex-start;
+  padding-inline-start: var(--qt-grip-w);
+}
+.qt-group > .qt-join {
+  margin-top: 9px;
+}
+.qt-children {
+  flex: 1;
+  min-width: 0;
+  margin: var(--ui-gap-1) 0;
+  border-inline-start: 2px solid var(--ui-accent-soft);
+}
+.qt-groupwords {
+  display: flex;
+  gap: var(--ui-gap-1);
+  padding-inline-start: calc(var(--qt-grip-w) + var(--qt-join-w));
+}
+
+.qt-say {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding-block: var(--ui-gap-1);
+}
+.qt-subject {
+  padding-inline: var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  white-space: nowrap;
+}
+/* 点一下就换的词 */
+.qt .qt-word {
+  height: 24px;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-secondary);
+  white-space: nowrap;
+}
+.qt .qt-word:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.qt .qt-word[data-on='1'] {
+  color: var(--ui-warn);
+}
+/* 「＋下级」只是提醒可以这么问：碰到这一行才出现 */
+.qt .qt-word[data-qt='desc'][aria-pressed='false'] {
+  opacity: 0;
+}
+.qt-row:is(:hover, :focus-within) .qt-word[data-qt='desc'][aria-pressed='false'] {
+  opacity: 1;
+}
+
+.qt-words {
+  display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-gap-1);
-  min-height: var(--ui-row-h);
-  padding-left: var(--ui-gap-2);
-  min-width: 0;
+  min-width: 8rem;
 }
-/* 未填是每条新行的正常初态：只给那一格值控件一条下划线。
-   整行套警告色虚线框，等于用「你做错了」迎接每一条刚加进来的条件。 */
-.qt-row[data-qt-incomplete='1'] .qt-value {
-  border-bottom: 1px dashed var(--ui-border);
+.qt .qt-wordbox {
+  flex: 1;
+  min-width: 7rem;
+  height: 26px;
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ui-text);
+  font: inherit;
+}
+.qt .qt-wordbox::placeholder {
   color: var(--ui-text-tertiary);
+}
+/* 已经有词了，「再加一个」只在碰到这一行时提醒 */
+.qt-row:not(:hover, :focus-within) .qt-wordbox[data-more]::placeholder {
+  color: transparent;
+}
+.qt-how {
+  display: inline-flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+.qt .qt-how .qt-word {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.qt .qt-how .qt-word[aria-pressed='true'] {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+
+/* 句子里的下拉词：宽度跟着当前这个词走，箭头不画，悬停才显出可点 */
+.qt :is(.qt-field, .qt-op, .qt-day-mode, .qt-refkind, .qt-stamp-field, .qt-stamp-op) {
+  field-sizing: content;
+  appearance: none;
+  max-width: 16rem;
+  height: 24px;
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.qt :is(.qt-field, .qt-op, .qt-day-mode, .qt-refkind, .qt-stamp-field, .qt-stamp-op):hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+/* 值：句子里唯一有底的一段 */
+.qt .qt-value {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  max-width: 16rem;
+  height: 26px;
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font: inherit;
+  font-weight: var(--ui-fw-medium);
+  cursor: pointer;
+}
+.qt input.qt-value {
+  cursor: text;
+}
+.qt input.qt-value:not([type='date'], [type='number']) {
+  min-width: 8rem;
+}
+.qt input.qt-value[type='number'] {
+  width: 5rem;
+}
+.qt .qt-value.qt-tagval {
+  background: var(--chip-bg, var(--ui-accent-soft));
+  color: var(--ui-accent);
+}
+.qt .qt-value.qt-placeholder,
+.qt-row[data-qt-incomplete='1'] .qt-value {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-tertiary);
+  font-weight: var(--ui-fw-normal);
+}
+.qt .qt-value.qt-missing {
+  background: var(--ui-bg-hover);
+  color: var(--ui-warn);
 }
 .qt-inline {
   display: inline-flex;
@@ -178,203 +304,55 @@ button.qt-not[aria-pressed='false'] {
   gap: var(--ui-gap-1);
   min-width: 0;
 }
-
-/* 一行条件要读成一句话：控件默认就是文字，hover 才显出「可点」，focus 才描边。
-   每个词都套一个框，读起来就是一张表单——这正是条件区原来的样子。 */
-.qt-value,
-.qt-kind,
-.qt-field,
-.qt-op,
-.qt-dir,
-.qt-day-mode,
-.qt-refkind,
-.qt-stamp-field,
-.qt-stamp-op,
-.qt-limit {
-  max-width: 16rem;
-  height: 24px;
-  padding: 0 var(--ui-gap-1);
-  border: 1px solid transparent;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-text);
-  font-size: var(--ui-fs-sm);
-}
-/* 词的宽度由它当前说的话决定，不由整个词汇表决定：原生 select 的固有宽度
-   ＝最宽 option 的宽度，「—」会占着「链上有…」的宽、「＝」占着「早于这一天」的宽，
-   词与词之间被从未选中的长词撑开，值位被挤到第二行——句子读不成句子。
-   field-sizing: content 让每个词收缩到当前值；不支持时退回原样（宽但完整）。
-   字段词与选项值词已改目录按钮（宽度天然由当前值决定），不再需要这条。 */
-.qt-kind,
-.qt-op,
-.qt-dir,
-.qt-day-mode,
-.qt-refkind,
-.qt-stamp-field,
-.qt-stamp-op,
-select.qt-value {
-  field-sizing: content;
-  /* 原生箭头是表单 chrome：句子里的词不带它。可点性由 hover 底色与 focus 描边示意 */
-  appearance: none;
-}
-/* 谓词与主语之间换一口气：比较词起的是后半句 */
-.qt-op {
-  margin-inline-start: var(--ui-gap-2);
-}
-.qt-value:hover,
-.qt-kind:hover,
-.qt-field:hover,
-.qt-op:hover,
-.qt-dir:hover,
-.qt-day-mode:hover,
-.qt-refkind:hover,
-.qt-stamp-field:hover,
-.qt-stamp-op:hover,
-.qt-limit:hover {
-  background: var(--ui-bg-hover);
-  border-color: var(--ui-border-subtle);
-}
-.qt-value:focus-visible,
-.qt-kind:focus-visible,
-.qt-field:focus-visible,
-.qt-op:focus-visible,
-.qt-dir:focus-visible,
-.qt-day-mode:focus-visible,
-.qt-refkind:focus-visible,
-.qt-stamp-field:focus-visible,
-.qt-stamp-op:focus-visible,
-.qt-limit:focus-visible {
-  border-color: var(--ui-accent);
-  background: var(--ui-surface);
-  outline: none;
-}
-/* 值是句子里唯一有底的一段：扫一眼就知道每条填了什么 */
-.qt .qt-value {
-  width: auto;
-  border-radius: var(--ui-radius-pill);
-  padding: 0 var(--ui-gap-4);
-  background: var(--ui-surface);
-}
-.qt input.qt-value:not([type='date'], [type='number']) {
-  min-width: 8rem;
-}
-.qt .qt-kind {
-  color: var(--ui-text);
-  font-weight: var(--ui-fw-medium);
-}
-.qt input[type='date']::-webkit-calendar-picker-indicator {
-  opacity: var(--ui-quiet);
-}
-.qt-kind,
-.qt-field,
-.qt-op,
-.qt-dir,
-.qt-day-mode,
-.qt-refkind,
-.qt-stamp-field,
-.qt-stamp-op {
-  color: var(--ui-text-secondary);
-}
-.qt-ref,
-.qt-chip-btn {
-  cursor: pointer;
-  text-align: left;
-}
-/* 值 chip 是句子里唯一有底的一段：扫一眼就知道这一行填了什么 */
-.qt-chip-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 var(--ui-gap-2);
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface-sunken);
-  color: var(--ui-text);
-  font-size: var(--ui-fs-sm);
-}
-.qt-chip-btn:hover {
-  background: var(--ui-bg-hover);
-}
-/* 标签值槽＝正文行内标签的 token 底进值槽：配色时 `--chip-bg` 是 soft 版，
-   未配色回落 sunken，与其它值槽同一底；字重与正文 `.atom-tag` 同法（600）。 */
-.qt-tagval {
-  background: var(--chip-bg, var(--ui-surface-sunken));
-  font-weight: 600;
-}
-.qt-placeholder {
-  color: var(--ui-text-tertiary);
-}
-.qt-missing {
-  color: var(--ui-warn);
-}
-.qt-chip--self {
-  color: var(--ui-text-secondary);
-}
-.qt-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-sm);
-  cursor: pointer;
-}
-.qt-switch input {
-  margin: 0;
-}
 .qt-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--ui-gap-2);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface-sunken);
+  padding-inline: var(--ui-gap-2);
   color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
 }
-
-/* 删行是 chrome 不是内容：一列常驻的 × 是噪声。hover／行内聚焦才显形；
-   键盘 Tab 到它自己时 focus-within 也会让它出现 */
-.qt-del {
-  opacity: 0;
-  padding: 0 var(--ui-gap-1);
-  border: 0;
-  background: transparent;
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
+.qt :is(button, input, select):focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: -1px;
 }
-.qt-del:hover {
-  color: var(--ui-danger);
+.qt :is(.qt-wordbox, .qt-add):focus-visible {
+  outline: 0;
 }
-.qt-row:hover .qt-del,
-.qt-row:focus-within .qt-del,
-.qt-group-head:hover .qt-del,
-.qt-group-head:focus-within .qt-del {
-  opacity: 1;
-}
-
-/* 加一条：每组末尾一颗安静的字，挑什么在它打开的目录里 */
-.qt-add {
-  height: var(--ui-btn-h);
-  padding: 0 var(--ui-gap-2);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-text-tertiary);
-  font: inherit;
-  font-size: var(--ui-fs-sm);
-  cursor: pointer;
-}
-.qt-add:hover {
+.qt .qt-add:focus-visible {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 
-/* 「最多」与「应用」都收在抬头：条件卡的 body 只剩条件本身，不再有分隔线和表单脚 */
+.qt-foot {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding-inline-start: calc(var(--qt-grip-w) + var(--qt-join-w));
+}
+.qt .qt-add {
+  flex: 1;
+  height: 28px;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-tertiary);
+  text-align: start;
+}
+.qt .qt-add:hover {
+  color: var(--ui-text);
+}
+.qt .qt-foot .qt-word {
+  color: var(--ui-text-tertiary);
+}
+
+/* 要按「应用」的那一档才有的收尾行 */
+.qt-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding-top: var(--ui-gap-3);
+}
 .qt-spacer {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .qt-opt-label {
   color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
 }
 .qt-limit-wrap {
   display: inline-flex;
@@ -383,9 +361,7 @@ select.qt-value {
 }
 .qt-head .qt-limit {
   width: 4.5em;
-  max-width: 4.5em;
 }
-/* 应用：几何归 `.ui-btn`，这里只给它「主操作」的强调色；禁用态走原语之外的一档 */
 .qt-head .qt-apply {
   color: var(--ui-accent);
 }
@@ -394,23 +370,244 @@ select.qt-value {
   cursor: default;
 }
 
-/* 空态：标题 ＋ 一句实话 ＋ 一个主动作（不摆一张占位的图） */
-.qt-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--ui-gap-1);
-  padding: var(--ui-gap-3) var(--ui-gap-3);
-  color: var(--ui-text-secondary);
+/* ---------------------------------------------------------------- 分组和排序面板 */
+.popover.arrange {
+  width: max-content;
+  max-width: min(30rem, calc(100vw - 16px));
+  padding: var(--ui-gap-3) var(--ui-gap-4);
 }
-.qt-empty-title {
+.arrange-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-gap-3);
+  padding-block: 3px;
+}
+.arrange-label {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  width: 4.5em;
+  height: 28px;
+  color: var(--ui-text-tertiary);
+}
+.arrange-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+.popover.arrange button.arrange-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  max-width: 11rem;
+  height: 28px;
+  padding: 0 var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: none;
   color: var(--ui-text);
-  font-size: var(--ui-fs-sm);
+  font: inherit;
+  cursor: pointer;
+}
+.popover.arrange button.arrange-chip:hover {
+  background: var(--ui-bg-hover);
+}
+.popover.arrange button.arrange-chip[aria-pressed='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
   font-weight: var(--ui-fw-medium);
 }
-.qt-empty-hint {
+.popover.arrange button.arrange-chip:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.arrange-ico {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+[aria-pressed='true'] > .arrange-ico {
+  color: inherit;
+}
+.popover.arrange button.arrange-more,
+.arrange-count {
+  color: var(--ui-text-tertiary);
+}
+.arrange-count {
+  margin-inline-start: auto;
+  padding-inline-start: var(--ui-gap-3);
   font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-normal);
+}
+.arrange-drop {
+  margin: 2px 0 var(--ui-gap-2) calc(4.5em + var(--ui-gap-3));
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+}
+.popover.arrange .arrange-find {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  outline: 0;
+  background: none;
+  color: var(--ui-text);
+  font: inherit;
+}
+.arrange-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 14rem;
+  padding: var(--ui-gap-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.popover.arrange .arrange-list button.arrange-chip {
+  flex: none;
+  width: 100%;
+  max-width: none;
+}
+.arrange-empty {
+  margin: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  color: var(--ui-text-tertiary);
+}
+.arrange-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: var(--ui-gap-2);
+  padding-top: var(--ui-gap-2);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.arrange-foot .arrange-count {
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+/* ---------------------------------------------------------------- 换视图：四格 */
+.popover.viewgrid {
+  min-width: 0;
+  padding: var(--ui-gap-2);
+}
+.viewgrid-cells {
+  display: grid;
+  grid-template-columns: repeat(4, 62px);
+  gap: 2px;
+}
+.popover.viewgrid button {
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: none;
   color: var(--ui-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.popover.viewgrid .viewgrid-cell {
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-4) 0 var(--ui-gap-3);
+  font-size: var(--ui-fs-xs);
+}
+.popover.viewgrid button:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.viewgrid button[aria-pressed='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.viewgrid-ico {
+  display: inline-flex;
+}
+.viewgrid-list {
+  margin-top: var(--ui-gap-2);
+  padding-top: var(--ui-gap-2);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.popover.viewgrid .viewgrid-row {
+  gap: var(--ui-gap-3);
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--ui-gap-3);
+}
+
+/* ---------------------------------------------------------------- 批量条：浮在结果底部 */
+.pickbar {
+  position: sticky;
+  z-index: var(--ui-z-sticky-head);
+  bottom: var(--ui-gap-5);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: 100%;
+  margin: var(--ui-gap-3) auto 0;
+  padding: var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-xl);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-mid);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pickbar[hidden] {
+  display: none;
+}
+.pickbar-count {
+  padding-inline: var(--ui-gap-4) var(--ui-gap-3);
+  font-weight: var(--ui-fw-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pickbar .pickbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  height: 30px;
+  padding: 0 var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pickbar .pickbar-btn:enabled:hover {
+  background: var(--ui-bg-hover);
+}
+.pickbar .pickbar-btn:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.pickbar .pickbar-btn[data-pickbar='delete']:enabled {
+  color: var(--ui-danger);
+}
+.pickbar-ico {
+  display: inline-flex;
+  color: var(--ui-text-tertiary);
+}
+[data-pickbar='delete'] > .pickbar-ico {
+  color: inherit;
+}
+/* 窄的地方只留图标，名字进提示 */
+@container mount (max-width: 520px) {
+  .pickbar-name {
+    display: none;
+  }
+}
+@container viewhost (max-width: 520px) {
+  .pickbar-name {
+    display: none;
+  }
 }
 
 /* 拆不动的形状：只读 JSON ＋ 一句提示（不静默吞掉编辑） */

@@ -1714,6 +1714,7 @@ function specContextOf(
     tags: tagsByIndex(q.where, index),
     ...(opts.blockLocalTags === true ? { blockLocalTags: true as const } : {}),
     ...(opts.assetKindOf ? { assetKindOf: opts.assetKindOf } : {}),
+    find: (id) => lookupBlock(index, id),
     fields,
     ...(opts.today ? { today: opts.today } : {}),
     ...(opts.excludeIds && opts.excludeIds.length > 0 ? { excludeIds: new Set(opts.excludeIds) } : {}),

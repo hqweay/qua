@@ -14,6 +14,7 @@
  * ⚠️ 这里的「能不能表达」是**形状判据**，不是语义判据：空组 `all:[]`／`any:[]` 可表达，
  *    它们分别是恒真／恒假，拼回来不能换。
  */
+import { matchWords } from '../search/content-match.ts'
 import { literalOf, type DraftOp } from './query-draft.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { isRoleKind, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
@@ -39,8 +40,11 @@ export type TreeRow =
    * 拼回时忽略——开关只在选了标签之后出现。
    */
   | { kind: 'tag'; value: string; desc?: true }
-  /** 正文行。`value: ''` ＝ **有正文**（`{text:{nonempty:true}}`，一条完整条件），填了比包含 */
-  | { kind: 'text'; value: string }
+  /**
+   * 内容行。`how` 给了 ＝ 正文、标签、属性里找这几个词（`{text:{match}}`，`value` 是空格分开的词）；
+   * 缺省 ＝ 存量写法：`value: ''` ＝ **有正文**，填了 ＝ 正文逐字包含。
+   */
+  | { kind: 'text'; value: string; how?: 'smart' | 'exact' }
   | { kind: 'prop'; field: string; op: DraftOp; value: string }
   /**
    * 引用行。`target: ''` ＝ **不限目标**（「有引用即可」，`{ref:{}}`，一条完整条件）；
@@ -294,6 +298,7 @@ export function treeRowOf(node: QueryNode): TreeRow | null {
    */
   if ('text' in node) {
     if (typeof node.text === 'string') return node.text === '' ? null : { kind: 'text', value: node.text }
+    if ('match' in node.text) return { kind: 'text', value: node.text.match, how: node.text.exact === true ? 'exact' : 'smart' }
     return { kind: 'text', value: '' }
   }
   /** 只认真值档：`{children:false}` 是拒形（否定走 `not`），拆不动 */
@@ -419,6 +424,10 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
     if (row.value.trim() === '') return { prop: { id: TAGS_PROP, exists: true } }
     // canonical：只有 `desc:true` 才用对象形态，否则保持存量的字符串写法
     return row.desc === true ? { tag: { id: row.value, desc: true } } : { tag: row.value }
+  }
+  if (row.kind === 'text' && row.how !== undefined) {
+    if (matchWords(row.value).length === 0) return null
+    return { text: row.how === 'exact' ? { match: row.value, exact: true } : { match: row.value } }
   }
   if (row.kind === 'text') return row.value.trim() === '' ? { text: { nonempty: true } } : { text: row.value }
   if (row.kind === 'children') return { children: true }
@@ -581,4 +590,58 @@ function pruneIncomplete(node: TreeNode): TreeNode | null {
   }
   if (items.length === 0) return null
   return { ...node, items }
+}
+
+/* ------------------------------------------------------------ 拖动 */
+
+/** 落在目标的前面／后面，或叠上去（两条合成「满足一条就行」） */
+export type TreeDrop = 'before' | 'after' | 'join'
+
+function parentIn(group: TreeGroup, node: TreeNode): TreeGroup | null {
+  if (group.items.includes(node)) return group
+  for (const child of group.items) {
+    const hit = child.kind === 'group' ? parentIn(child, node) : null
+    if (hit) return hit
+  }
+  return null
+}
+
+const plain = (g: TreeGroup): boolean => !g.not && g.dir === undefined
+
+/**
+ * 收拾结构：空组摘掉，只剩一条的普通组拆开，根下只有一个普通组就让它当根。
+ * 挂着「非」或方向的组不拆——那一格说的是整组。
+ */
+export function tidyTree(draft: TreeDraft): void {
+  const visit = (g: TreeGroup): void => {
+    g.items = g.items.flatMap((c): TreeNode[] => {
+      if (c.kind === 'leaf') return [c]
+      visit(c)
+      if (c.items.length === 0) return []
+      return c.items.length === 1 && plain(c) ? c.items : [c]
+    })
+  }
+  visit(draft.root)
+  const only = draft.root.items[0]
+  if (draft.root.items.length === 1 && only?.kind === 'group' && plain(draft.root) && plain(only)) draft.root = only
+}
+
+/** 把一条（或一组）挪到另一条旁边或叠上去；挪不了（目标在自己里面、原地不动）返回 `false` */
+export function moveTreeNode(draft: TreeDraft, node: TreeNode, target: TreeNode, drop: TreeDrop): boolean {
+  if (node === target || (node.kind === 'group' && parentIn(node, target) !== null)) return false
+  const from = parentIn(draft.root, node)
+  const to = parentIn(draft.root, target)
+  if (!from || !to) return false
+  const before = from.items.indexOf(node)
+  from.items.splice(before, 1)
+  const at = to.items.indexOf(target)
+  if (drop === 'join' && to.mode !== 'any') to.items[at] = { kind: 'group', mode: 'any', not: false, items: [target, node] }
+  else {
+    const slot = drop === 'before' ? at : at + 1
+    to.items.splice(slot, 0, node)
+    if (from === to && slot === before) return false
+  }
+  draft.synthesizedRoot = false
+  tidyTree(draft)
+  return true
 }

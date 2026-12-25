@@ -331,7 +331,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     lists.replaceChildren()
     if (q !== '' && deps.textCount) {
       group('quick-filter-text', 'ui.query.kind.text', 'lucide:type', [
-        { atom: { text: q }, label: t('ui.filter.textWord', { q }), names: [q], count: deps.textCount(q) },
+        { atom: { text: { match: q } }, label: t('ui.filter.textWord', { q }), names: [q], count: deps.textCount(q) },
       ])
     } else if (pages.length === 0 && tags.length === 0 && inlineTags.length === 0 && refs.length === 0 && fields.length === 0) {
       /**
@@ -440,7 +440,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       if (e.key !== 'Enter' || e.isComposing || q === '' || !deps.textCount) return
       e.preventDefault()
       term.value = ''
-      deps.onAdd({ text: q }, 'include')
+      deps.onAdd({ text: { match: q } }, 'include')
     })
   }
   if (keepSearch) {

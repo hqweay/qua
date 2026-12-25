@@ -1136,6 +1136,31 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
     transition: none;
   }
 }
+#editor .grp-head .grp-ico {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-accent);
+}
+/* 全部折叠／展开：只在头一组的行尾，排在线后面 */
+#editor .grp-head .grp-all {
+  display: inline-flex;
+  order: 1;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: none;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+#editor .grp-head .grp-all:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
 #editor .grp-head .grp-count {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
