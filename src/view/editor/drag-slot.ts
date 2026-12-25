@@ -9,6 +9,8 @@ export interface SlotSpot {
   top: number
   right: number
   height: number
+  /** 成为谁的下级：目标那一行连同空位一起亮底 */
+  host: { left: number; top: number } | null
   /** 空位里要补的层级线；`quote` ＝ 引述的竖线，值是它的颜色 */
   lines: readonly { x: number; quote?: string }[]
   /** 上一行此刻画到哪：补的线从那里接起，行还在滑也不露缝 */
@@ -19,6 +21,7 @@ type Key = 'left' | 'top' | 'right'
 
 export class DragSlot {
   private readonly layer = part('drag-layer')
+  private readonly zone = part('drag-zone')
   private readonly slot = part('drag-slot')
   private readonly rails = part('drag-rails')
   private spot: SlotSpot | null = null
@@ -28,7 +31,7 @@ export class DragSlot {
   private clip = { left: 0, top: 0 }
 
   constructor(private readonly view: () => DOMRect) {
-    this.layer.append(this.slot, this.rails)
+    this.layer.append(this.zone, this.slot, this.rails)
     document.body.appendChild(this.layer)
   }
 
@@ -39,6 +42,10 @@ export class DragSlot {
     }
     this.spot = spot
     this.slot.dataset.on = '1'
+    if (spot.host) this.zone.dataset.on = '1'
+    else delete this.zone.dataset.on
+    if (spot.host) this.slot.dataset.into = '1'
+    else delete this.slot.dataset.into
     this.rails.replaceChildren(
       ...spot.lines.map(({ x, quote }) => {
         const line = part('drag-rail')
@@ -56,7 +63,7 @@ export class DragSlot {
   }
 
   hide(): void {
-    for (const el of [this.slot, this.rails]) delete el.dataset.on
+    for (const el of [this.zone, this.slot, this.rails]) delete el.dataset.on
   }
 
   /** 内容滚了多少，空位当场跟多少 */
@@ -69,6 +76,7 @@ export class DragSlot {
   /** 松手：空位原地淡掉，行滑进来；补的那截线等行落定、接上自己的线再撤 */
   close(): void {
     delete this.slot.dataset.on
+    delete this.zone.dataset.on
     if (this.spot) {
       const y = this.spot.above()
       this.spot = { ...this.spot, above: () => y }
@@ -108,6 +116,11 @@ export class DragSlot {
     const from = spot.above()
     this.rails.style.transform = `translate(${CSS.px(spot.left - this.clip.left).toString()}, ${CSS.px(from - this.clip.top).toString()})`
     this.rails.style.height = CSS.px(Math.max(0, spot.top + spot.height - from)).toString()
+    if (!spot.host) return
+    const top = spot.host.top - this.clip.top
+    this.zone.style.transform = `translate(${CSS.px(spot.host.left - this.clip.left).toString()}, ${CSS.px(top).toString()})`
+    this.zone.style.width = CSS.px(Math.max(0, now.right.x - spot.host.left)).toString()
+    this.zone.style.height = CSS.px(Math.max(0, y + spot.height - top)).toString()
   }
 
   private run(): void {

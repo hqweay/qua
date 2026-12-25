@@ -639,9 +639,11 @@ export class DragRoom {
       const bar = getComputedStyle(row, '::before')
       lines.push({ x: row.getBoundingClientRect().left - x + Number.parseFloat(bar.left), quote: bar.backgroundColor })
     }
+    const into = next?.zone === 'inside'
     this.slot.aim({
       left, top, right, height: this.height, lines,
       above: () => base.bottom + this.drift(base),
+      host: into ? { left: this.edgeOf(row) - x, top: base.top + this.offsetAt(base.pos) } : null,
     })
   }
 

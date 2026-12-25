@@ -1852,11 +1852,6 @@
 [data-drag-room]:not([data-drag-room='ref']) .blk[data-drop='inside'] {
   outline: none;
 }
-/* 要成为谁的下级：只亮它的块标。整行再铺一层底，会和空位、选中底色混成一片 */
-[data-drag-room]:not([data-drag-room='ref']) .blk[data-drop='inside'] > .left > .marker {
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent-soft);
-}
 /* 自己接管的拖拽：盖住整页，光标与悬停都归它（见 drag-shield.ts） */
 .drag-shield {
   position: fixed;
@@ -1897,6 +1892,7 @@
   pointer-events: none;
 }
 .drag-slot,
+.drag-zone,
 .drag-rails {
   position: absolute;
   left: 0;
@@ -1908,7 +1904,12 @@
 .drag-slot {
   background: var(--ui-bg-hover);
 }
+.drag-slot[data-into='1'],
+.drag-zone {
+  background: var(--ui-accent-soft);
+}
 .drag-slot[data-on='1'],
+.drag-zone[data-on='1'],
 .drag-rails[data-on='1'] {
   opacity: 1;
 }
