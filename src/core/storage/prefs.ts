@@ -541,7 +541,7 @@ export interface DockSlotPrefs {
   /** 当前 tab 的稳定 id（找不到时读第一张） */
   activeTab: string
   /**
-   * 运行时系统面（如助手）：占满槽的内容区，底态 tabs 摆放原样保留。
+   * 运行时系统面（如助手）：占满整个槽（页签条让位），底态 tabs 摆放原样保留。
    * 不落盘（重开默认收起），序列化仍只写 open/width/tabs/activeTab。
    */
   surface?: DockEntry

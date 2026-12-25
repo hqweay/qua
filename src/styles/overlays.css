@@ -3155,10 +3155,14 @@
 }
 
 /*
- * AI 助手：槽的系统面（surface）——占满槽的内容区，底态页签摆放原样保留；
- * 页签条照常可见、不触发整面页签的窄条；宽度仍由右槽 `.dock-resize` 手柄调；
- * 展开时同一会话另挂中心标签页 `#center-surface`。都是正常文档流，不是 fixed 浮层。
+ * AI 助手：槽的系统面（surface）——占满整个槽，底态页签摆放原样保留；
+ * 系统面激活时页签条让位（不是页签，不把助手画在某个页签下面）；不触发整面页签的窄条；
+ * 宽度仍由右槽 `.dock-resize` 手柄调；展开时同一会话另挂中心标签页 `#center-surface`。
+ * 都是正常文档流，不是 fixed 浮层。
  */
+.dock[data-surface='1'] > .dock-tabs {
+  display: none;
+}
 .dock[data-surface='1'] > .dock-stack {
   display: flex;
   flex-direction: column;

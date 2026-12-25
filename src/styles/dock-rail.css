@@ -10,6 +10,19 @@ body[data-dock-rail='1'] #app {
 body[data-dock-rail='1'] .dock > .dock-tabs {
   display: none;
 }
+/* 槽在显示系统面（如助手）时整个槽归它：该侧窄条同让位，并收回那一侧为窄条留的边距 */
+body[data-dock-rail='1'][data-dock-surface-left='1'] #dock-rail-left,
+body[data-dock-rail='1'][data-dock-surface-right='1'] #dock-rail-right {
+  display: none;
+}
+body[data-dock-rail='1'][data-dock-surface-left='1'] #app {
+  --dock-rail-w: 0px;
+  padding-inline-start: 0;
+  padding-inline-end: var(--ui-dock-rail-w);
+}
+body[data-dock-rail='1'][data-dock-surface-right='1'] #app {
+  padding-inline-end: 0;
+}
 /* 整面页签的正文直接接在顶栏下面，横排让位后不留空行 */
 body[data-dock-rail='1'] .dock-rail {
   position: absolute;

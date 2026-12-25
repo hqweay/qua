@@ -177,7 +177,7 @@ export function canFillTab(entry: DockEntry): boolean {
   return !isLeafEntry(entry) && entry.kind !== 'tray'
 }
 
-/** 系统面条目：占满槽的内容区，但不进页签条、不占页签顺序（如助手） */
+/** 系统面条目：占满整个槽（页签条让位），但不进页签条、不占页签顺序（如助手） */
 export function isSurfaceEntry(entry: DockEntry | undefined): boolean {
   return entry?.kind === 'utility' && UTILITY_FACES.some((d) => d.id === entry.face && d.surface === true)
 }

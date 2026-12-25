@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
-test('助手是槽的系统面（surface）：占满内容区、不进页签条、底态摆放原样保留，中心标签页独立', () => {
+test('助手是槽的系统面（surface）：占满整槽（页签条让位）、底态摆放原样保留，中心标签页独立', () => {
   const overlays = read('src/styles/overlays.css')
   const rail = read('src/styles/assistant-rail.css')
+  const dockRail = read('src/styles/dock-rail.css')
   const surface = read('src/app/wiring/surface.ts')
   const wiring = read('src/app/wiring/ai-batch.ts')
   const main = read('src/main.ts')
@@ -15,9 +16,13 @@ test('助手是槽的系统面（surface）：占满内容区、不进页签条�
   const face = read('src/core/views/utility-face.ts')
 
   assert.match(face, /\{ id: 'assistant',[^}]*surface: true \}/, '助手在工具面目录里声明为系统面')
-  assert.doesNotMatch(overlays, /data-assistant='1'/, '不再有「助手接管整槽」的专属规则：页签条与卡片栈不被 display:none 硬藏')
+  assert.doesNotMatch(overlays, /data-assistant='1'/, '不再有 data-assistant 专属接管规则：系统面统一由 data-surface 派生')
+  assert.match(overlays, /\.dock\[data-surface='1'\]\s*>\s*\.dock-tabs\s*\{[^}]*display:\s*none;/, '系统面激活时页签条让位，助手不挂在某个页签下面')
   assert.match(overlays, /\.dock\[data-surface='1'\]\s*>\s*\.dock-stack\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*padding:\s*0;/, '系统面占满槽的内容区')
   assert.match(overlays, /\.dock\[data-surface='1'\]\s*>\s*\.dock-stack\s*>\s*\.dock-surface-host\s*\{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/, '系统面宿主占满槽的剩余高度')
+  assert.match(dockRail, /body\[data-dock-rail='1'\]\[data-dock-surface-right='1'\]\s+#dock-rail-right\s*\{[^}]*display:\s*none;/, '右侧窄条同判据：右槽显示系统面时让位')
+  assert.match(dockRail, /body\[data-dock-rail='1'\]\[data-dock-surface-right='1'\]\s+#app\s*\{[^}]*padding-inline-end:\s*0/, '右侧窄条让位时收回它留的边距')
+  assert.match(docks, /const key = side === 'left' \? 'dockSurfaceLeft' : 'dockSurfaceRight'[\s\S]*?document\.body\.dataset\[key\] = '1'/, '窄条让位属性由装配层从同一系统面判据写出，不用大范围 :has()')
   assert.match(overlays, /#dock-right\s+\.dock-surface-host\s*>\s*\.ai-batch\[data-view='dock'\]\s*\{[^}]*border-inline-start:/, '侧边助手与编辑区之间的细线画在助手内缘')
   assert.doesNotMatch(overlays, /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-resize[^{]*\{\s*display:\s*none/, '右槽宽度手柄必须保留给助手调宽')
   assert.match(overlays, /#center-surface\[data-face='assistant'\]\s*\{[^}]*overflow:\s*hidden;[^}]*padding:\s*0;/, '中心助手 tab 占满主区域表面宿主；非编辑面不预留编辑区抬头高度')
@@ -26,6 +31,7 @@ test('助手是槽的系统面（surface）：占满内容区、不进页签条�
   assert.match(surface, /current\.face === 'assistant'/, '中心表面宿主接住助手工具面 tab')
   assert.match(surface, /deps\.mountAssistant\(host\)/, '中心助手 tab 挂载独立视图')
   assert.match(prefs, /surface\?: DockEntry/, '槽模型带运行时系统面一格')
+  assert.doesNotMatch(docks, /dock-tabs\.hidden\s*=|tabsEl\.hidden\s*=/, '隐藏页签条由 data-surface 派生，不新增 DOM 隐藏位')
   assert.match(prefs, /left: \{ open: left\.open, width: left\.width, tabs: left\.tabs, activeTab: left\.activeTab \}/, '系统面不落盘：序列化只写 open/width/tabs/activeTab')
   assert.match(docks, /const surfaceOf = \(side: 'left' \| 'right'\): DockEntry \| null =>/, '槽装配按唯一判据读系统面')
   assert.match(docks, /function openAssistantDock\(\): void \{[\s\S]*?slot\.surface = \{ kind: 'utility', face: 'assistant' \}/, '显示助手＝给右槽挂上系统面（不动底态 tabs）')

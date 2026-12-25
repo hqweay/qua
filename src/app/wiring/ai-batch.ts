@@ -148,7 +148,7 @@ export interface AssistantPlacement {
   dockOpen: () => boolean
   /** 设定右槽可见性（同一写路径：偏好、档位脱离、重画与落盘）；不碰助手状态。 */
   setDockOpen: (open: boolean) => void
-  /** 显示/激活右槽里的助手系统面（底态页签摆放原样保留） */
+  /** 显示/激活右槽里的助手系统面：占满整个槽、页签条让位（底态页签摆放原样保留） */
   openDock: () => void
   /** 收起右槽助手系统面：回到卡片面 */
   closeDock: () => void

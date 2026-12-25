@@ -1080,6 +1080,12 @@ export function setupDocks(deps: DocksDeps) {
     const on = dockRailShown(deps.prefs())
     if (on) document.body.dataset.dockRail = '1'
     else delete document.body.dataset.dockRail
+    // 系统面占满该侧槽时，那一侧的窄条同让位并收回它的边距（唯一判据 surfaceOf，不写第二份）
+    for (const side of ['left', 'right'] as const) {
+      const key = side === 'left' ? 'dockSurfaceLeft' : 'dockSurfaceRight'
+      if (on && surfaceOf(side) !== null) document.body.dataset[key] = '1'
+      else delete document.body.dataset[key]
+    }
     if (!on) return
     for (const side of ['left', 'right'] as const) {
       const rail = document.getElementById(`dock-rail-${side}`)
@@ -1322,7 +1328,7 @@ export function setupDocks(deps: DocksDeps) {
 
   const launchers = new Map<'left' | 'right', DockLauncher>()
 
-  /** 槽当前的系统面（如助手）：与底态 tabs 摆放正交，占满槽内容区、不进页签条 */
+  /** 槽当前的系统面（如助手）：与底态 tabs 摆放正交，占满整个槽、页签条让位、不进页签条 */
   const surfaceOf = (side: 'left' | 'right'): DockEntry | null => {
     const entry = slotOf(side).surface
     return isSurfaceEntry(entry) ? entry! : null
@@ -1341,7 +1347,7 @@ export function setupDocks(deps: DocksDeps) {
   /** 助手系统面此刻在右槽里激活且右槽可见 */
   const assistantDockActive = (): boolean =>
     isAssistantSurface(surfaceOf('right')) && deps.slotOpen('right')
-  /** 显示助手系统面：占满右槽内容区，底态页签摆放原样保留 */
+  /** 显示助手系统面：占满整个右槽（页签条让位），底态页签摆放原样保留 */
   function openAssistantDock(): void {
     const slot = slotOf('right')
     const already = isAssistantSurface(surfaceOf('right'))
