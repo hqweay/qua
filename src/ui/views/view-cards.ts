@@ -154,13 +154,10 @@ export interface ViewCardsDeps {
   /** 语言徽章（活的：点它换语言，与岛内同一扇门） */
   codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /**
-   * **卡片选择**（查询/派生栏的批量目标集）；省略 ⇒ 不画勾选角标。
-   * 角标只在 hover/已选时显形；选中态读 id 集，跨重画活着。
+   * **卡片选择**（查询/派生栏的批量目标集）：只读选中态，点选由宿主统一接（`bindRowPick`）。
+   * 读 id 集，跨重画活着。
    */
-  selection?: {
-    has: (id: string) => boolean
-    pick: (id: string, extend: boolean, order: readonly string[]) => void
-  }
+  selection?: { has: (id: string) => boolean }
   /** 空态实话（与大纲/表格共用宿主同一份判据；省略回落旧文案） */
   empty?: () => { text: string; hint?: string }
 }
@@ -1081,62 +1078,22 @@ export class ViewCards {
   }
 
 
-  /** 卡片的选择序：记录自身的顺序（网格/列都从这一份来；Shift 连选按它走） */
-  private selectionOrder(): readonly string[] {
-    return this.deps.records().map((r) => r.block.id)
-  }
-
-  /**
-   * 卡角的选择框：只在 hover/已选时显形（与表格行同一判据——阅读是主任务）。
-   * 它自己吞掉按下与点击：卡的主点击是「打开那一块」，不该被一次选择顺带触发。
-   */
-  private selectionCheckbox(id: string): HTMLElement | null {
-    const sel = this.deps.selection
-    if (!sel) return null
-    const label = document.createElement('label')
-    label.className = 'vcard-sel'
-    const input = document.createElement('input')
-    input.type = 'checkbox'
-    input.checked = sel.has(id)
-    input.setAttribute('aria-label', t('ui.view.selectRow'))
-    input.dataset.tip = t('ui.view.selectRow')
-    input.addEventListener('pointerdown', (e) => e.stopPropagation())
-    input.addEventListener('click', (e) => {
-      e.stopPropagation()
-      sel.pick(id, e.shiftKey, this.selectionOrder())
-      this.syncSelection()
-    })
-    label.appendChild(input)
-    return label
-  }
-
-  /**
-   * **卡角只有一个槽位，里面是两件独立的件**：拖拽手柄是手势（静置就可见），选择框是
-   * 状态（hover 才显形、选中就常显）。它们曾经各自声明 `top/right`，叠在同一格里——
-   * 选择框 z 更高，手柄左半边点不动。
-   *
-   * 顺序固定为 `[选择框][手柄]`：容器贴右边锚定，最后一枚（手柄）永远贴着卡角；
-   * 选择框显形只往左长，不推手柄，静置面与 hover 面的手柄位置逐像素相同。
-   */
+  /** 卡角：看板的拖拽手柄；不能拖的面没有这一格 */
   private corner(r: ViewRecord, o: { draggable: boolean }): HTMLElement | null {
-    const sel = this.selectionCheckbox(r.block.id)
-    if (!sel && !o.draggable) return null
+    if (!o.draggable) return null
     const host = document.createElement('div')
     host.className = 'vcard-corner'
-    if (sel) host.appendChild(sel)
-    if (o.draggable) host.appendChild(this.grip(r))
+    host.appendChild(this.grip(r))
     return host
   }
 
-  /** 选择态变了：只改已渲染卡的勾选，不重画卡片 */
+  /** 选择态变了：只改已渲染卡的选中底色，不重画卡片 */
   syncSelection(): void {
     const sel = this.deps.selection
     if (!sel) return
     for (const card of this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')) {
       const id = card.dataset.blockId ?? ''
       const on = sel.has(id)
-      const box = card.querySelector<HTMLInputElement>('.vcard-sel > input')
-      if (box) box.checked = on
       if (on) card.dataset.selected = '1'
       else delete card.dataset.selected
     }
@@ -1144,7 +1101,7 @@ export class ViewCards {
 
   private card(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
     const el = this.isGallery() ? this.galleryCard(r, o) : this.blockCard(r, o)
-    // 选中态是**卡的状态**：重画一张卡也要把它带回来（checkbox 的勾只在框里，卡自己的脸也在说）
+    // 选中态是**卡的状态**：重画一张卡也要把它带回来
     if (this.deps.selection?.has(r.block.id)) el.dataset.selected = '1'
     return el
   }
@@ -1205,7 +1162,7 @@ export class ViewCards {
      */
     card.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
-      if (target?.closest('.vcard-grip') || target?.closest('.vcard-sel')) return
+      if (target?.closest('.vcard-grip')) return
       e.preventDefault()
       e.stopPropagation()
       this.deps.openBlock(r.block.id, openActionOf(e))
@@ -1529,7 +1486,7 @@ export class ViewCards {
       const target = e.target as HTMLElement | null
       // 属性行 / 拖拽手柄不触发「打开这一块」；行内的**普通**点击是编辑（body 已吞），
       // 但带修饰键的行内点击是「打开」（⇧ 右槽／⌘ 新页签）——不能被 `.blk` 挡掉
-      if (target?.closest('.blk-props-line, .vcard-grip, .vcard-sel')) return
+      if (target?.closest('.blk-props-line, .vcard-grip')) return
       const mod = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey
       if (!mod && target?.closest('.blk')) return
       this.deps.openBlock(r.block.id, openActionOf(e))

@@ -542,8 +542,6 @@
   --ui-blk-gutter: var(--ui-blk-gutter-base);
   /* 行首整组（折叠钮 / 导轨 / 块标）相对正文基准左移，正文左缘由行内 margin 补回 */
   --ui-gutter-shift: 4px;
-  /* 查询大纲的行首选择列（只在接了批量面的视图里让出；表格自己另有 --tv-sel-w） */
-  --ui-select-w: 20px;
   --ui-line-h: 28px;
   --ui-editor-w: 760px;
   /* 宽屏档正文容器的宽度上限（表格下限 560、看板/画廊要横向空间 ⇒ 取它的两倍余） */

@@ -102,6 +102,16 @@ export interface QuickFilterDeps {
    * 只在候选可能成百的面（查询结果／整页大纲）打开；窄栏不加，省一行。
    */
   search?: boolean
+  /**
+   * 已选的词由调用方在结果上方常驻画着（`filter-bar.ts`）：这里不再重复一份，
+   * 面板从搜索框开始；候选上仍标出哪些已选。
+   */
+  barOutside?: boolean
+  /**
+   * 搜索框里的字能直接当条件：给「正文含这几个字」的行数。
+   * 第一颗候选就是它，回车即加。
+   */
+  textCount?: (q: string) => number
   /** 空候选时的那句话（各处材料不同，措辞跟着说） */
   emptyText?: MsgId
 }
@@ -133,10 +143,28 @@ export function restorePanelFocus(root: HTMLElement, key: string | null): void {
   if (target && document.activeElement !== target) target.focus()
 }
 
+/**
+ * 整张面板拆了重画，手上的事不断：焦点回到同一件、搜索框里没打完的字还在。
+ * 外层自己 `replaceChildren` 的宿主（轴面板、派生栏弹层）都从这里过，不各记一半。
+ */
+export function repaintPanel(root: HTMLElement, paint: () => void): void {
+  const key = capturePanelFocus(root)
+  const word = root.querySelector<HTMLInputElement>('[data-filter-search="1"]')?.value ?? ''
+  paint()
+  const box = root.querySelector<HTMLInputElement>('[data-filter-search="1"]')
+  if (box && word !== '' && box.value === '') {
+    box.value = word
+    box.dispatchEvent(new Event('input'))
+  }
+  restorePanelFocus(root, key)
+}
+
 /** 一颗 atom 的稳定身份（种类＋目标 id）：只求重画前后对得上，不求可读 */
-function atomFocusKey(atom: QuickFilterAtom): string {
+export function atomFocusKey(atom: QuickFilterAtom): string {
   const kind = 'tag' in atom
     ? 'tag'
+    : 'text' in atom
+      ? 'text'
     : 'prop' in atom
       ? 'prop'
       : 'ref' in atom
@@ -174,7 +202,9 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     if (c.also !== undefined && c.also.length > 0) alsoByAtom.set(atomFocusKey(c.atom), c.also)
   }
 
-  if (complex) {
+  if (deps.barOutside) {
+    // 已选的词在面板外面
+  } else if (complex) {
     const row = document.createElement('div')
     row.className = 'quick-filter-status quick-filter-complex'
     row.dataset.tip = deps.complexSummary
@@ -272,8 +302,10 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   const term = document.createElement('input')
   term.type = 'search'
   term.className = 'quick-filter-search'
-  term.placeholder = t('ui.filter.searchHint')
-  term.setAttribute('aria-label', t('ui.filter.searchHint'))
+  // 只有接了 `textCount` 的面能直接拿打的字筛正文；中心大纲那台只用来找候选
+  const hint = t(deps.textCount ? 'ui.filter.typeHint' : 'ui.filter.searchHint')
+  term.placeholder = hint
+  term.setAttribute('aria-label', hint)
   term.dataset.filterSearch = '1'
   term.dataset.focusKey = 'search'
   term.value = keepValue
@@ -297,7 +329,11 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     const refs = candidates.refs.filter(hitCand)
     const fields = candidates.fields.filter(hitCand)
     lists.replaceChildren()
-    if (pages.length === 0 && tags.length === 0 && inlineTags.length === 0 && refs.length === 0 && fields.length === 0) {
+    if (q !== '' && deps.textCount) {
+      group('quick-filter-text', 'ui.query.kind.text', 'lucide:type', [
+        { atom: { text: q }, label: t('ui.filter.textWord', { q }), names: [q], count: deps.textCount(q) },
+      ])
+    } else if (pages.length === 0 && tags.length === 0 && inlineTags.length === 0 && refs.length === 0 && fields.length === 0) {
       /**
        * 空态要直接可见：解释埋进 hover tip 等于没说（搜索打错时只剩一颗图标）。
        * 搜索无命中再给「清除搜索」当场出口，不用先把词逐字删回去试。
@@ -393,7 +429,19 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   }
   drawCandidates(keepValue.trim())
   if (deps.search === true) {
-    term.addEventListener('input', () => drawCandidates(term.value.trim()))
+    // 组合期的字还没定，不逐键重筛（拼音一个字要按好几下）
+    term.addEventListener('input', (e) => {
+      if (!(e instanceof InputEvent && e.isComposing)) drawCandidates(term.value.trim())
+    })
+    term.addEventListener('compositionend', () => drawCandidates(term.value.trim()))
+    term.addEventListener('keydown', (e) => {
+      const q = term.value.trim()
+      // 组合期的回车是在选字，不是在加条件
+      if (e.key !== 'Enter' || e.isComposing || q === '' || !deps.textCount) return
+      e.preventDefault()
+      term.value = ''
+      deps.onAdd({ text: q }, 'include')
+    })
   }
   if (keepSearch) {
     term.focus()
@@ -416,7 +464,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     })
     foot.appendChild(edit)
   }
-  if (active && deps.onClear) {
+  if (active && deps.onClear && !deps.barOutside) {
     const clear = document.createElement('button')
     clear.type = 'button'
     clear.className = 'quick-filter-clear'

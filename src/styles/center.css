@@ -1089,17 +1089,25 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 #editor .grp-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-4);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-md);
+  gap: var(--ui-gap-3);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
   line-height: var(--ui-lh-relaxed);
-  padding-inline: var(--ui-gap-1);
-  margin-top: var(--ui-gap-3);
+  padding-inline: var(--ui-gap-3) 0;
+  margin-block: var(--ui-gap-3) var(--ui-gap-2);
   cursor: pointer;
   user-select: none;
 }
+/* 组名后面一道线拉到头：说清这一组管到哪 */
+#editor .grp-head::after {
+  content: '';
+  flex: 1;
+  height: var(--ui-sep);
+  background: var(--ui-border-subtle);
+}
 #editor .grp-head .grp-caret {
-  flex: 0 0 var(--ui-marker-slot);
+  flex: none;
   display: inline-flex;
   align-items: center;
   color: var(--ui-text-tertiary);
@@ -1131,6 +1139,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 #editor .grp-head .grp-count {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-normal);
   font-variant-numeric: tabular-nums;
 }
 /* 横排／网格要吃满一行：measure 收窄是单列流的对齐约束，这里不再适用（例外在 `#dock-center` 上算一次） */

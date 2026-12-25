@@ -88,3 +88,43 @@ test('prune：锚点落了也一起换到剩下的第一项', () => {
   s.extendTo('b', ['b'])
   assert.deepEqual(s.idsNow(), ['b'])
 })
+
+test('批量选择是一种模式，不是「选中数 > 0」：刚进来一条没选也算在选', () => {
+  let paints = 0
+  const s = new ViewSelection(() => paints++)
+  assert.equal(s.picking, false)
+  s.begin()
+  assert.deepEqual([s.picking, s.size, paints], [true, 0, 1])
+  s.begin()
+  assert.equal(paints, 1, '已经在里面就不重画')
+  s.toggle('a')
+  s.toggle('a')
+  assert.deepEqual([s.picking, s.size], [true, 0], '点掉最后一条仍留在批量选择里')
+  s.clear()
+  assert.equal(s.picking, false, '完成＝清空并退出')
+})
+
+test('选中的都从结果里消失了就退出；一条没选时结果变化不踢人', () => {
+  const s = new ViewSelection(() => {})
+  s.begin()
+  s.prune(new Set(['b']))
+  assert.equal(s.picking, true)
+  s.toggle('a')
+  s.prune(new Set(['b']))
+  assert.equal(s.picking, false)
+})
+
+test('大纲块选区推过来的也算进入；推空就退出', () => {
+  const s = new ViewSelection(() => {})
+  s.setFromEditor(['a'])
+  assert.equal(s.picking, true)
+  s.setFromEditor([])
+  assert.equal(s.picking, false)
+})
+
+test('结果空了就退出：不对着空白说「点一条，选一条」', () => {
+  const s = new ViewSelection(() => {})
+  s.begin()
+  assert.equal(s.prune(new Set()), true)
+  assert.equal(s.picking, false)
+})

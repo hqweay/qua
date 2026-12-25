@@ -1955,6 +1955,7 @@ export class RenderOps {
     }
     // 哨兵组头（`beforeRootId: ''`）：折叠组排在最后时，后面没有行可锚 ⇒ 落在文档末尾
     for (const head of groupHeads) if (head.beforeRootId === '') this.ed.container.appendChild(this.makeGroupHead(head))
+    this.ed.paintRowSelection()
     if (tailComplete) closeSec()
     // 尾部空天段（单日空白/回收站、复盘缺天、日记流里被引用但还没物化的天）都追加在末尾；
     // 有后继根的壳已在上面「新的一段之前」按 beforeRootId 插好了。窗口切片没到文档尾时
@@ -2497,6 +2498,8 @@ export class RenderOps {
     this.mounted = mounted
     this.winFrom = from
     this.winTo = to
+    // 新露出来的段要带上选中标记（段是复用的，旧标记也在这里对账）
+    this.ed.paintRowSelection()
     this.renderedDoc = this.ed.doc
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()

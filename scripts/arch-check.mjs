@@ -3351,6 +3351,72 @@ function commandDecls() {
   })
 }
 
+/** 注释换成等长空白：命中的行号还要对得上 */
+const blankComments = (s) =>
+  s.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/^\s*\/\/.*$/gm, (c) => c.replace(/[^\n]/g, ' '))
+
+/* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
+{
+  const hits = []
+  let binds = 0
+  const files = walk(join(ROOT, 'src'), ['.ts']).filter((f) => !f.endsWith('row-pick.ts') && !f.endsWith('view-selection.ts'))
+  for (const f of files) {
+    const src = blankComments(readFileSync(f, 'utf8'))
+    binds += [...src.matchAll(/\bbindRowPick\(/g)].length
+    if (/\/src\/(view|ui\/views)\//.test(f.replaceAll('\\', '/'))) {
+      for (const m of src.matchAll(/\b(?:rowSelection|selection)\??!?\.(?:pick|toggle|extendTo)\(/g))
+        hits.push(`${rel(f)}:${src.slice(0, m.index).split('\n').length} 渲染器自己改选择：${m[0]}`)
+    }
+  }
+  for (const f of cssFiles) {
+    const src = readFileSync(f, 'utf8')
+    for (const m of src.matchAll(/\.(?:blk-sel|tv-sel|vcard-sel)\b/g))
+      hits.push(`${rel(f)}:${src.slice(0, m.index).split('\n').length} 逐行复选框的样式：${m[0]}`)
+  }
+  add({
+    id: 68,
+    title: '反链与查询结果不画逐行复选框；批量点选只走 `bindRowPick`',
+    method: '扫 src/view、src/ui/views 里对选择态的写（pick／toggle／extendTo），以及全部 css 里旧的逐行勾选类名',
+    scope: `src/**/*.ts（${files.length} 个文件，${binds} 处 bindRowPick）＋ ${cssFiles.length} 个 css`,
+    whitelist: '无（row-pick.ts 与 view-selection.ts 是手势与状态本身）',
+    hits: binds < 2 ? 1 : hits.length,
+    detail: binds < 2 ? ['bindRowPick 的接入点少于两处：反链面板或查询宿主脱了钩，本条在空转'] : hits,
+    note: '大纲、表格、卡片曾各画一颗复选框、各写一套点选；反证：给 view-table.ts 加一句 `this.deps.selection?.pick(id)`、给 css 加 `.tv-sel {}` ⇒ 各报一行；还原即绿',
+  })
+}
+
+/* [69] 看得见结果的条件编辑改了就生效：写筛选／查询条件的那几处必须是 live */
+{
+  const hits = []
+  let sites = 0
+  for (const f of walk(join(ROOT, 'src'), ['.ts'])) {
+    const src = blankComments(readFileSync(f, 'utf8'))
+    for (const m of src.matchAll(/\b(?:new QueryTree|openSpecPopover)\(/g)) {
+      const open = m.index + m[0].length - 1
+      let depth = 0
+      let end = open
+      for (; end < src.length; end++) {
+        if (src[end] === '(') depth++
+        if (src[end] === ')' && --depth === 0) break
+      }
+      const body = src.slice(open, end)
+      if (!/'core\.(?:query\/set-spec|view\/set-filter|mount\/set-derived-lens)'/.test(body)) continue
+      sites++
+      if (!/\blive: true\b/.test(body)) hits.push(`${rel(f)}:${src.slice(0, m.index).split('\n').length} 写了条件却还要按「应用」`)
+    }
+  }
+  add({
+    id: 69,
+    title: '看得见结果的条件编辑改了就生效，不另设「应用」',
+    method: '扫每一处 `new QueryTree(`／`openSpecPopover(` 的实参：里面写了 set-spec／set-filter／set-derived-lens，就必须带 `live: true`',
+    scope: `src/**/*.ts（${sites} 处写筛选或查询条件）`,
+    whitelist: '自动化条件与中心大纲筛选不写这三条命令：半套自动化条件会真的跑起来，仍按「应用」',
+    hits: sites === 0 ? 1 : hits.length,
+    detail: sites === 0 ? ['一处都没扫到：命令改名了，本条在空转'] : hits,
+    note: '同一张面板里有的点了就变、有的要再按一次「应用」，用户会以为没生效。反证：删掉 openViewSlice 的 `live: true` ⇒ 报该处；还原即绿',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

@@ -84,10 +84,13 @@ const GROUP_TITLES: Record<string, string> = {
   'dbg/2-state': t('menu.group.debugState'),
   'dbg/3-data': t('menu.group.debugData'),
   'dbg/4-diag': t('menu.group.debugDiag'),
+  'view/3-show': t('menu.group.viewShow'),
+  'view/4-act': t('menu.group.viewAct'),
   'view/7-manage': t('menu.group.viewManage'),
   'view/8-sort': t('menu.group.viewSort'),
   'view/9-add': t('menu.group.viewAdd'),
   // 目录选择器的两节（条件树字段词）：标题与原生 optgroup 同一份词
+  'dir/0-kinds': t('ui.query.fieldGroup.common'),
   'dir/1-props': t('ui.query.fieldGroup.props'),
   'dir/2-system': t('ui.query.fieldGroup.system'),
   // 添加属性「浏览已有定义」的两组：本标签的归声明范围，全局人人可复用

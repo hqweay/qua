@@ -517,7 +517,8 @@ export function queryNodeOfTree(node: TreeNode): QueryNode | null {
 /** 树上有没有没填完的行（有 ⇒「应用」禁用；不静默丢掉用户刚敲的那一行） */
 export function treeIncomplete(node: TreeNode): boolean {
   if (node.kind === 'leaf') return treeNodeOfRow(node.row) === null
-  return node.items.some(treeIncomplete)
+  // 刚加的空组也算没填完：它拼出来是「一条都不命中」，当场写进去结果会先清空再回来
+  return node.items.some((c) => (c.kind === 'group' && c.items.length === 0) || treeIncomplete(c))
 }
 
 /** 树草稿 → `QuerySpec`（已 canonical） */

@@ -599,6 +599,21 @@ HEAD index.html 中文片段 9；找不到 1
 - **反证两向**（已跑）：`primitives.css` 写回 `outline-offset: 2px` ⇒ 报该行；还原即绿。
 - **配套**：静态查不出「哪条窄条忘了登记」，由 `checks/probe-focus-ring.mjs` 把二十个面上的控件逐个聚焦量出来。
 
+### `[68]` 反链与查询结果不画逐行复选框，批量点选只走 `bindRowPick`
+
+- **查**：`src/view`、`src/ui/views` 里的渲染器自己改选择态；css 里出现旧的逐行勾选类名；`bindRowPick` 接入点少于两处。
+- **为什么**：大纲、表格、卡片曾各画一颗复选框、各写一套点选，左边那一列只要出现就挤内容。现在进入批量选择后整条结果都能点，手势只有一份。
+- **改法**：渲染器只收 `selection.has` 画选中底色；点选、全选、退出归宿主。
+- **白名单**：无。
+- **反证两向**（已跑）：`view-table.ts` 加 `this.deps.selection?.pick(id)`、`view-table.css` 加 `.tv-sel {}` ⇒ 各报一行；还原即绿。
+
+### `[69]` 看得见结果的条件编辑改了就生效
+
+- **查**：写 `core.query/set-spec`、`core.view/set-filter`、`core.mount/set-derived-lens` 的条件编辑没有 `live: true`。
+- **为什么**：同一张面板里筛选点了就变、排序和条件却要再按「应用」，用户会以为没生效。
+- **白名单**：自动化条件、中心大纲筛选不写这三条命令，仍按「应用」：半套自动化条件会真的跑起来。
+- **反证两向**（已跑）：删掉 `openViewSlice` 的 `live: true` ⇒ 报该处；还原即绿。
+
 ---
 
 ## 7. 维护姿势

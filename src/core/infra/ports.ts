@@ -1477,8 +1477,11 @@ export interface App {
     owner: ViewOwnerRef,
     anchor?: DOMRect | null,
     trigger?: HTMLElement,
-    /** 已经在一个显示轴的宿主里时藏掉「视图选项」行，避免再开一张浮层 */
-    opts?: { hideOptions?: boolean },
+    /**
+     * `hideOptions`：已经在一个显示轴的宿主里，藏掉「视图选项」行，避免再开一张浮层；
+     * `extra`：那一面自己的行（排序、分组、批量选择…），插在看法与管理之间。
+     */
+    opts?: { hideOptions?: boolean; extra?: MenuRow[] },
   ): void
   /**
    * 块菜单「我的自动化…」：对给定块列出手动自动化。

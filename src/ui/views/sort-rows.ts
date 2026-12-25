@@ -1,10 +1,9 @@
 /**
  * **多键排序的行编辑器**：一行一键（把手换位 ＋ 字段 ＋ 方向 ＋ 移除），数组序即优先级。
  *
- * 草稿态：行内改动只改草稿，「应用」才把整份交给调用方落盘——排序是一份数组，
- * 逐手势写盘会产生多笔撤销，且半途的中间序没有意义。
- * 消费方两处（视图选项面板与派生栏镜头面板）：候选键由调用方给，
- * 这里只管编辑交互；空草稿也照常应用（＝不排序，调用方自己决定怎么清）。
+ * 每一下手势当场交给调用方落盘：同一张面板里筛选、分组都是点了就变，
+ * 只有排序要再按一次「应用」，用户会以为没生效。一次手势一笔撤销。
+ * 候选键由调用方给，这里只管编辑交互；空数组＝不排序，调用方自己决定怎么清。
  */
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -38,13 +37,13 @@ export function paintSortRows(
   body: HTMLElement,
   fields: readonly SortRowField[],
   draft: SortKey[],
-  apply: (draft: SortKey[]) => void,
+  /** `refocus`：落盘会重画整张面板，画完由调用方把焦点送回刚才那一格 */
+  apply: (draft: SortKey[], refocus: (root: HTMLElement) => void) => void,
   openDirMenu: OpenDirMenu,
 ): void {
-  const repaint = (): void => {
-    body.replaceChildren()
-    paintSortRows(body, fields, draft, apply, openDirMenu)
-  }
+  const commit = (key?: string): void => apply([...draft], (root) => {
+    if (key !== undefined) focusDirPick(root, key)
+  })
   const rowEls: HTMLElement[] = []
   draft.forEach((s, i) => {
     const row = document.createElement('div')
@@ -82,8 +81,7 @@ export function paintSortRows(
           })),
           onPick: (value) => {
             draft[i] = { ...s, by: value }
-            repaint()
-            focusDirPick(body, `sort-field-${i}`)
+            commit(`sort-field-${i}`)
           },
         })
       },
@@ -98,7 +96,7 @@ export function paintSortRows(
       value: s.dir,
       onChange: (value) => {
         draft[i] = { ...s, dir: value === 'desc' ? 'desc' : 'asc' }
-        repaint()
+        commit()
       },
     })
     const ops = document.createElement('span')
@@ -112,19 +110,17 @@ export function paintSortRows(
       ops.append(
         iconButton(icon, label, disabled, () => {
           act()
-          repaint()
+          commit()
         }),
       )
     }
     row.append(grip, col, dir, ops)
     body.append(row)
   })
-  // 把手拖拽＋键盘：落点语义与显示段一致（目标行之前；空＝末尾）。草稿只在松手时改序，不边拖边写（草稿模型不变）
-  const focusGrip = (by: string): void => {
-    queueMicrotask(() => {
-      body.querySelector<HTMLElement>(`[data-sort-grip="${CSS.escape(by)}"]`)?.focus()
-    })
-  }
+  // 把手拖拽＋键盘：落点语义与显示段一致（目标行之前；空＝末尾）。只在松手时写，不边拖边写
+  const commitGrip = (by: string): void => apply([...draft], (root) => {
+    root.querySelector<HTMLElement>(`[data-sort-grip="${CSS.escape(by)}"]`)?.focus()
+  })
   for (const handle of body.querySelectorAll<HTMLElement>('[data-sort-grip]')) {
     handle.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -138,8 +134,7 @@ export function paintSortRows(
       const j = e.key === 'ArrowUp' ? index - 1 : index + 1
       ;[draft[j], draft[index]] = [draft[index]!, draft[j]!]
       const by = draft[j]!.by
-      repaint()
-      focusGrip(by)
+      commitGrip(by)
     })
     handle.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return
@@ -197,8 +192,7 @@ export function paintSortRows(
         } else {
           draft.push(item)
         }
-        repaint()
-        focusGrip(item.by)
+        commitGrip(item.by)
       }
       const onUp = (): void => end(true)
       const onCancel = (): void => end(false)
@@ -225,25 +219,11 @@ export function paintSortRows(
         })),
         onPick: (value) => {
           draft.push({ by: value, dir: 'asc' })
-          repaint()
-          focusDirPick(body, 'sort-add')
+          commit('sort-add')
         },
       })
     },
   })
   add.dataset.dirpickKey = 'sort-add'
   body.append(add)
-  /**
-   * 提交钮带可见文字：它是这份草稿唯一的落盘时机（行内改动只改草稿），
-   * 只画 ✓ 会读成「已完成」的状态、且是整段最弱的件——后果最重的动作不许最不显眼。
-   */
-  const applyBtn = document.createElement('button')
-  applyBtn.type = 'button'
-  applyBtn.className = 'qsp-apply ui-btn'
-  applyBtn.dataset.tip = t('ui.view.opt.sortApply')
-  applyBtn.setAttribute('aria-label', t('ui.view.opt.sortApply'))
-  renderIcon(applyBtn, 'lucide:check', 'check', 'sm')
-  applyBtn.append(document.createTextNode(t('ui.view.opt.sortApply')))
-  applyBtn.addEventListener('click', () => apply(draft))
-  body.append(applyBtn)
 }

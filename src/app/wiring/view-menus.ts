@@ -47,6 +47,7 @@ import {
   propLabel,
   queryFieldsOf,
   quickFilterAtomId,
+  quickFilterAtomText,
   quickFilterAtomIsUnder,
   readEmbed,
   readViewSet,
@@ -190,6 +191,8 @@ function openSpecPopover(opts: {
   anchor: DOMRect | null
   spec: () => QuerySpec
   showOptions?: boolean
+  /** 结果就在浮层旁边：改了就生效（`QueryTreeDeps.live`），浮层不随每次写入关掉 */
+  live?: boolean
   /** `$self` 的主语：查询宿主（缺省）／被数的候选块（汇总条件） */
   subject?: 'host' | 'candidate'
   onApply: (spec: QuerySpec) => void
@@ -213,8 +216,9 @@ function openSpecPopover(opts: {
         ? opts.owner.host.blockId
         : ''
   const hostBlock = hostId === '' ? undefined : kb.get(hostId)
+  let tree: QueryTree | null = null
   layers.openPopover((box) => {
-    const tree = new QueryTree(box, {
+    tree = new QueryTree(box, {
       spec: opts.spec,
       ...(opts.note ? { note: opts.note } : {}),
       ...(opts.subject ? { subject: opts.subject } : {}),
@@ -251,13 +255,17 @@ function openSpecPopover(opts: {
         return target ? blockLabel(target, kbGet) : t('ui.props.refMissing', { id: shortId(targetId) })
       },
       apply: opts.onApply,
+      ...(opts.live ? { live: true } : {}),
       close: () => layers.closePopover(),
       inline: false,
       ...(opts.showOptions === false ? { showOptions: false } : {}),
     })
     tree.render(true)
     // 条件树里会开引用/标签选择器（菜单）：树是宿主面，菜单开在它上面，不能把树拆掉
-  }, opts.anchor, opts.onClose, undefined, 'below', { hostsMenus: true })
+  }, opts.anchor, () => {
+    tree?.flush()
+    opts.onClose?.()
+  }, undefined, 'below', { hostsMenus: true })
 }
 
 
@@ -265,7 +273,7 @@ function openViewMenu(
   owner: ViewOwnerRef,
   dropdownAnchor?: DOMRect | null,
   trigger?: HTMLElement,
-  opts?: { hideOptions?: boolean },
+  opts?: { hideOptions?: boolean; extra?: Row[] },
 ): void {
   /**
    * **露面块不拥有视图配置**：`_embed = { block, view }` 只有一格选择。
@@ -279,13 +287,16 @@ function openViewMenu(
       return
     }
   }
-  const model = viewMenuModel(owner, opts)
+  // 抬头那颗按钮带着「怎么看」几行来：其中的「更多设置…」就是选项面板，不再列第二个入口
+  const model = viewMenuModel(owner, opts?.extra ? { ...opts, hideOptions: true } : opts)
   if (!model) return
   const anchor =
     dropdownAnchor ??
     (owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : null)
+  const at = opts?.extra ? model.rows.findIndex((r) => r.group !== undefined) : -1
+  const cut = at < 0 ? model.rows.length : at
   layers.openMenu({
-    rows: model.rows,
+    rows: [...model.rows.slice(0, cut), ...(opts?.extra ?? []), ...model.rows.slice(cut)],
     anchor,
     // 同一颗「当前看法」按钮再点一次＝收起（toggle）；块菜单那条入口没有元素，退回先关再开
     ...(trigger ? { trigger } : {}),
@@ -601,6 +612,8 @@ function viewMenuModel(
         filterCandidates: candidateRecords,
         candidates: () => chips(),
         atomLabel: (atom) => {
+          const typed = quickFilterAtomText(atom)
+          if (typed !== null) return t('ui.filter.textWord', { q: typed })
           const b = kb.get(quickFilterAtomId(atom))
           const label = b ? blockLabel(b, kbGet) : t('ui.page.untitled')
           return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
@@ -717,7 +730,7 @@ function viewMenuModel(
 /**
  * **派生栏的切片编辑器**：基条件只读展示，树只编辑叠加层。
  *
- * 它与视图切片共用同一台 `QueryTree`／同一个「应用」语义（空树＝没有切片），
+ * 它与视图切片共用同一台 `QueryTree`，都是改了就生效（空树＝没有切片），
  * 只是落点不同：这里写这一栏条目的 `filter`（`core.mount/set-derived-lens`），
  * 不写 `_query`／`_views`。
  */
@@ -735,6 +748,7 @@ function openDerivedSlice(
     spec: () => ({ where: current ?? { any: [] } }),
     showOptions: false,
     note: t('ui.mount.sliceBase', { text: baseText }),
+    live: true,
     onApply: (spec) => {
       const filter = filterOfSpec(spec)
       void getRegistry().invoke(
@@ -742,7 +756,6 @@ function openDerivedSlice(
         { host: mountHost, source, filter },
         'mount',
       )
-      layers.closePopover()
     },
   })
 }
@@ -779,9 +792,9 @@ function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor: DOMRect
       return fieldCoverageOfForest(kb.roots(), records)
     },
     showOptions: false,
+    live: true,
     onApply: (spec) => {
       void getRegistry().invoke('core.view/set-filter', { owner, viewId, filter: filterOfSpec(spec) }, 'menu')
-      layers.closePopover()
     },
   })
 }
@@ -789,8 +802,7 @@ function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor: DOMRect
   /**
    * **条件树（弹层版）**：内联树之外的第二个入口（命令面／投影窗口）。
    *
-   * 它和正文里那棵树是**同一个组件**，不是第二套表单——草稿改在本地、点「应用」才写一次，
-   * 边打字边写会把 ⌘Z 变成「一个字一步」。
+   * 它和正文里那棵树是**同一个组件**，不是第二套表单：同样改了就生效。
    */
 function openQueryBuilder(owner: ViewOwnerRef): void {
   const data = owners.read(owner)
@@ -808,8 +820,8 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
     coverage: (batch) => fieldCoverageOfForest(kb.roots(), resolveRows(evaluateQuerySpec(batch, kb, {}), kb)),
     onApply: (spec) => {
       void getRegistry().invoke('core.query/set-spec', { owner, spec }, 'builder')
-      layers.closePopover()
     },
+    live: true,
   })
 }
 

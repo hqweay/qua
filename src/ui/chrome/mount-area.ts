@@ -74,6 +74,7 @@ import {
   COLOR_PROP,
   prop,
   quickFilterAtomId,
+  quickFilterAtomText,
   quickFilterAtomIsUnder,
   viewQuickFilterCandidates,
   type Block,
@@ -112,6 +113,10 @@ import { claimHighlightKey, releaseHighlightKey } from '../search/highlight-key.
 import { bindDropTarget, setDragTab } from '../../view/dnd.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { ViewSelection } from '../query/view-selection.ts'
+import { bindPickKeys, bindRowPick } from '../query/row-pick.ts'
+import { renderFilterBar } from './filter-bar.ts'
+import { repaintPanel } from './quick-filter.ts'
+import { viewQuickRows } from '../views/view-menu-rows.ts'
 import { placeNear } from '../../view/place.ts'
 import { systemControlZones } from '../../view/system-controls.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
@@ -128,6 +133,10 @@ export interface ViewBodyHost {
   mount(): void
   sync(): void
   dispose(): void
+  /** 进入批量选择（这张看法没有一条条的结果时什么都不做） */
+  beginPick(): void
+  endPick(): void
+  canPick(): boolean
 }
 
 /**
@@ -427,7 +436,12 @@ export class MountArea {
   /** 派生大纲的批量条：与查询视图同一套样式/菜单；表格/卡片那半边归 ViewHost */
   private readonly derivedSelBar: HTMLElement
   private readonly derivedSelCount: HTMLElement
-  private derivedSelAll: HTMLInputElement | null = null
+  private readonly derivedSelAll: HTMLButtonElement
+  private readonly derivedSelOps: HTMLButtonElement
+  private readonly offRowPick: () => void
+  /** 此刻按什么筛的：常驻在结果上方，没在筛就不占位 */
+  private readonly filterBarEl: HTMLElement
+  private filterBarKey = ''
   /**
    * 抬头这一份 DOM 是按什么画的（条数/看法/批量折叠状态/镜头状态…）。
    * 只有这份读数变了才重建：**store 每动一下（含打字、新建子块）都重建抬头**，
@@ -643,16 +657,41 @@ export class MountArea {
     const selOps = document.createElement('button')
     selOps.type = 'button'
     selOps.className = 'queryview-selops'
-    renderIcon(selOps, 'lucide:ellipsis', 'ellipsis')
+    selOps.textContent = t('ui.view.pickOps')
     selOps.dataset.tip = t('ui.view.selectionActions')
     selOps.setAttribute('aria-label', t('ui.view.selectionActions'))
     const selClear = document.createElement('button')
     selClear.type = 'button'
     selClear.className = 'queryview-selclear'
-    renderIcon(selClear, 'lucide:x', 'x')
-    selClear.dataset.tip = t('cmd.selection.clear')
-    selClear.setAttribute('aria-label', t('cmd.selection.clear'))
-    selBar.append(selCount, selOps, selClear)
+    selClear.textContent = t('ui.view.pickDone')
+    const selAll = document.createElement('button')
+    selAll.type = 'button'
+    selAll.className = 'queryview-selall'
+    selAll.addEventListener('click', () => {
+      // 全选完这颗就置灰，焦点先挪走，否则掉回正文、Esc 也退不出去
+      selClear.focus({ preventScroll: true })
+      this.selection.selectAll(this.derivedRecordOrder)
+    })
+    selBar.append(selCount, selAll, selOps, selClear)
+    selBar.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      this.selection.clear()
+    })
+    this.derivedSelAll = selAll
+    this.derivedSelOps = selOps
+    this.offRowPick = bindRowPick(this.editorEl, {
+      picking: () => this.canPickOutline() && this.selection.picking,
+      targets: () => this.derivedRecordIds,
+      pick: (id, extend) => {
+        this.selection.pick(id, extend, this.derivedRecordOrder)
+        this.block.ed?.bsel.clearBlockSelection()
+      },
+    })
+    bindPickKeys(selCount, this.editorEl, {
+      order: () => this.derivedRecordOrder,
+      pick: (id, extend) => this.selection.pick(id, extend, this.derivedRecordOrder),
+    })
     selOps.addEventListener('click', () => {
       const ids = this.selection.idsNow()
       if (ids.length === 0) return
@@ -686,17 +725,11 @@ export class MountArea {
         }
         this.render()
       },
-      // 派生大纲的行首 checkbox：目标集＝这一栏现算出来的派生记录
       ...(this.deps.selectable === false
         ? {}
         : {
             rowSelection: {
               has: (id) => this.selection.has(id),
-              target: (id) => this.derivedRecordIds.has(id),
-              pick: (id, extend) => {
-                this.selection.pick(id, extend, this.derivedRecordOrder)
-                this.block.ed?.bsel.clearBlockSelection()
-              },
             },
           }),
       // 挂载区的一行是查询/派生结果：根是派生的，只能往下编辑，不能当兄弟序搬
@@ -730,7 +763,9 @@ export class MountArea {
     // 捕获阶段听滚动：正文的滚动发生在祖先容器上，冒泡不会经过这一台编辑器
     window.addEventListener('scroll', this.onHitScroll, true)
     window.addEventListener('scroll', this.onDerivedScroll, true)
-    this.root.append(this.summaryEl, this.tabsEl, this.bodyEl)
+    this.filterBarEl = document.createElement('div')
+    this.filterBarEl.hidden = true
+    this.root.append(this.summaryEl, this.tabsEl, this.filterBarEl, this.bodyEl)
     this.offOverlayTip = onOverlayRootOpen(() => this.hideTip())
 
     this.render()
@@ -785,7 +820,6 @@ export class MountArea {
       void win.refresh(this.derivedRefreshAnchor())
       return
     }
-    const { filtered } = this.displayedDerivedRecords(host, entry.source)
     const count = snap?.count ?? { kind: 'pending' as const }
     if (count.kind === 'pending' && snap?.loadedOnce) {
       const win = this.derivedWindow
@@ -793,57 +827,62 @@ export class MountArea {
         if (next.kind === 'exact' && this.derivedWindow === win && !this.parked) this.render()
       })
     }
-    this.renderDerivedHead(host, entry, kind, count, filtered)
+    this.renderDerivedHead(host, entry, kind, count)
     this.paintSelection()
   }
 
   /**
-   * 派生大纲的选择投影：批量条、抬头三态、行首 checkbox。
+   * 派生大纲的选择投影：批量条与选中底色。
    *
    * 表格/卡片那半边已经归 `ViewHost`（它自己有同一条）；这里只服务**大纲**
    * ——与查询视图大纲同一套样式与菜单，成员/引用/提及都能批量（预览面除外，见 `selectable`）。
    */
   private paintSelection(): void {
+    const show = this.canPickOutline()
+    const n = this.selection.size
+    /** 批量条就是抬头这一行换内容：`data-selecting` 一位说完，选不选都不推下面的行 */
+    const head = this.derivedHeadEl
+    const selecting = show && this.selection.picking
+    if (selecting && head.dataset.selecting !== '1') head.style.minHeight = CSS.px(head.offsetHeight).toString()
+    if (!selecting) head.style.removeProperty('min-height')
+    head.dataset.selecting = selecting ? '1' : ''
+    this.tabsEl.dataset.selecting = head.dataset.selecting
+    this.editorEl.dataset.picking = head.dataset.selecting
+    this.derivedSelCount.textContent = n > 0 ? t('ui.view.selectedCount', { count: n }) : t('ui.view.pickHint')
+    this.derivedSelAll.textContent = t('ui.view.pickAll', { count: this.derivedRecordOrder.length })
+    this.derivedSelAll.disabled = this.selection.allOf(this.derivedRecordOrder)
+    this.derivedSelOps.disabled = n === 0
+    this.block.ed?.paintRowSelection()
+  }
+
+  /** 进入批量选择：大纲归这里，表格／卡片归那一台视图宿主 */
+  private beginPick(): void {
+    if (!this.canPickOutline()) {
+      this.tabViews.get(this.active)?.beginPick()
+      return
+    }
+    this.selection.begin()
+    this.derivedSelCount.focus({ preventScroll: true })
+  }
+
+  private canPickOutline(): boolean {
     /**
-     * 「显不显批量面」当场从镜头现算，不读缓存字段：切镜头途中旧结论会残留一拍，
-     * 勾选框就浮在日历/表格的身体上方（孤零零一颗在格子上面）。判据与 `loadDerived`
+     * 「能不能逐条选」当场从镜头现算，不读缓存字段：切镜头途中旧结论会残留一拍，
+     * 点日历格子就变成了选它。判据与 `loadDerived`
      * 同一份现算（viewOf===null 且 kind==='outline' 即派生大纲编辑器）——
      * 表格/卡片的批量归 ViewHost 自己，日历/导图没有逐条选择入口，批量面不该出现。
      */
     const hostNow = this.deps.host()
     const entryNow = hostNow ? this.entries.find((e) => e.id === this.active) : undefined
-    const show =
+    return (
       !!hostNow &&
       !!entryNow &&
       entryNow.kind === 'derived' &&
       this.viewOf(entryNow) === null &&
       this.kindOf(hostNow, entryNow.source) === 'outline' &&
-      this.deps.selectable !== false
-    const n = this.selection.size
-    /**
-     * 两个状态分开：`data-off` ＝ 这一面没有批量条（整格移除）；`hidden` ＝ 有批量面
-     * 但当下没选（**槽位常驻**，避免按行出现把下面的内容推下去）。
-     */
-    const head = this.derivedHeadEl
-    const selecting = show && n > 0
-    const wasSelecting = head.dataset.selecting === '1'
-    /**
-     * 选择态＝抬头这一行换内容：进入时量一次高度钉住（正常态与选择态的行数可能不同），
-     * 退出时放开——批量条不再是身体里的第二行，选不选都不推下面的内容。
-     */
-    if (selecting && !wasSelecting) head.style.minHeight = `${head.offsetHeight}px`
-    if (!selecting) head.style.removeProperty('min-height')
-    head.dataset.selecting = selecting ? '1' : ''
-    if (n > 0) this.derivedSelCount.textContent = t('ui.view.selectedCount', { count: n })
-    const order = this.derivedRecordOrder
-    const all = this.derivedSelAll
-    if (all) {
-      all.hidden = !show || order.length === 0
-      all.checked = order.length > 0 && this.selection.allOf(order)
-      all.indeterminate = !all.checked && this.selection.someOf(order)
-    }
-    this.editorEl.dataset.sel = show ? '1' : ''
-    this.block.ed?.paintRowSelection()
+      this.deps.selectable !== false &&
+      this.derivedRecordOrder.length > 0
+    )
   }
 
   /** 编辑器里的折叠变化先对账：首行进会话记忆，第二层起交正文；其他变化照旧上报 */
@@ -915,6 +954,7 @@ export class MountArea {
     window.removeEventListener('scroll', this.onHitScroll, true)
     window.removeEventListener('scroll', this.onDerivedScroll, true)
     this.offOverlayTip()
+    this.offRowPick()
     this.hideTip()
     if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame)
     this.block.ed?.setMentionHits(null)
@@ -1168,6 +1208,8 @@ export class MountArea {
     this.bodyEl.hidden = !this.open
 
     if (!this.open) {
+      this.filterBarEl.hidden = true
+      this.filterBarKey = ''
       this.paintSummary(host)
       return
     }
@@ -1211,6 +1253,7 @@ export class MountArea {
       btn.setAttribute('role', 'tab')
       btn.dataset.tab = entry.id
       btn.textContent = this.labelOf(entry)
+      if (entry.kind === 'derived') btn.dataset.tip = t(DERIVED_WHY[entry.source])
       btn.addEventListener('click', () => this.activate(entry.id))
       /**
        * 改名只有 local 栏有：双击就地弹输入框（与浏览器标签页、其它编辑器同一套手势）。
@@ -1338,6 +1381,7 @@ export class MountArea {
       this.deps.closePopover?.()
       this.lensHost = null
     }
+    this.tabViews.get(this.active)?.endPick()
     this.active = id
     const host = this.deps.host()
     if (host) this.renderTabs(host, this.entries.findIndex((e) => e.id === this.active))
@@ -1698,6 +1742,8 @@ export class MountArea {
        * 是同一个根因——两台身体各画各的。
        */
       this.derivedHeadEl.hidden = true
+      this.filterBarEl.hidden = true
+      this.filterBarKey = ''
       this.selection.clear()
       this.selectionKey = ''
       this.derivedRecordOrder = []
@@ -1796,7 +1842,7 @@ export class MountArea {
   private loadDerived(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, focusHint?: string): void {
     const kind = this.kindOf(host, entry.source)
     const view = this.viewOf(entry)
-    const key = `${entry.id}:${kind}:${view ? 'view' : 'outline'}`
+    const key = `${host.id}:${entry.id}:${kind}:${view ? 'view' : 'outline'}`
     if (this.selectionKey !== key) {
       this.selectionKey = key
       this.selection.clear()
@@ -1841,11 +1887,11 @@ export class MountArea {
       this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
       return
     }
-    const { filtered, records } = this.displayedDerivedRecords(host, entry.source)
+    const { records } = this.displayedDerivedRecords(host, entry.source)
     this.derivedRecordOrder = records.map((r) => r.block.id)
     this.derivedRecordIds = new Set(this.derivedRecordOrder)
     this.selection.prune(this.derivedRecordIds)
-    this.renderDerivedHead(host, entry, kind, snap.count, filtered)
+    this.renderDerivedHead(host, entry, kind, snap.count)
     if (kind === 'outline') this.ensureDerivedChildren(win, records)
     /**
      * 提及栏的命中区间：**同一份派生记录**里已经算好了（`derived.mentionSpots`），
@@ -1980,6 +2026,13 @@ export class MountArea {
     }
   }
 
+  /** 引用栏里能整批折的那些根（传递型的子块就是内容本身，不折） */
+  private foldableRefRoots(host: Block): Block[] {
+    return outermostHits(this.displayedDerivedRecords(host, 'refs').records).roots.filter(
+      (b) => hasLiveChildren(b) && firstLineDefaultFolded(b),
+    )
+  }
+
   /**
    * 一键折/展（引用栏）：只动**关联型**的根，方向随现状翻面——有关联型折着 ⇒ 全展开，
    * 否则全折。动作时现算（筛选与 kind 都可能刚变过），动的是「此刻看得见的根」。
@@ -1987,9 +2040,7 @@ export class MountArea {
   private bulkToggleRefFolds(host: Block): void {
     const ed = this.block.ed
     if (!ed) return
-    const assocIds = outermostHits(this.displayedDerivedRecords(host, 'refs').records)
-      .roots.filter((b) => hasLiveChildren(b) && firstLineDefaultFolded(b))
-      .map((b) => b.id)
+    const assocIds = this.foldableRefRoots(host).map((b) => b.id)
     if (assocIds.length === 0) return
     const folded: FoldState = ed.doc.folded ?? {}
     const next = !assocIds.some((id) => folded[id] === true)
@@ -2120,23 +2171,13 @@ export class MountArea {
     entry: Extract<MountEntry, { kind: 'derived' }>,
     kind: DerivedViewKind,
     count: RowCountState,
-    all: readonly ViewRecord[] = [],
   ): void {
     const head = this.derivedHeadEl
     head.hidden = false
+    this.paintFilterBar(host, entry)
     const pending = count.kind !== 'exact'
     const countValue = count.kind === 'exact' ? count.value : 0
-    const assocRoots =
-      entry.source === 'refs' && kind === 'outline'
-        ? outermostHits(all)
-            .roots.filter((b) => hasLiveChildren(b) && firstLineDefaultFolded(b))
-        : []
-    const assocIds = assocRoots.map((b) => b.id)
-    const anyFolded = assocRoots.some(
-      (b) => this.rememberedFirstLine('refs', b.id) ?? firstLineDefaultFolded(b),
-    )
     const lensActive = this.derivedLensActive(host, entry.source, kind)
-    const retargetScoped = this.retargetScopeActive(host, entry.source, kind)
     /**
      * **只有抬头读的这几格真变了才重贴**：`refreshDerivedHead` 在每条 store 通知上都会来，
      * 而打字不会改条数、新建子块不会改这一栏的成员。重建一次就把条数与动作簇
@@ -2147,16 +2188,12 @@ export class MountArea {
       kind,
       countValue,
       pending ? 1 : 0,
-      assocIds.join(','),
-      anyFolded ? 1 : 0,
       lensActive ? 1 : 0,
-      retargetScoped ? 1 : 0,
-      this.deps.onRetarget ? 1 : 0,
       this.deps.openMenu ? 1 : 0,
     ].join('|')
     // 簇里住过 local 栏的 ViewHost 抬头时（adoptViewHead 换过内容），签名没变也得重画：
     // 「没变」要同时认到条数元素还留着，只认 childElementCount 会把 local 抬头当派生簇放行。
-    if (this.derivedHeadKey === key && head.querySelector(':scope > .mount-derived-count')) {
+    if (this.derivedHeadKey === key && this.countPlaced()) {
       this.paintSelection()
       return
     }
@@ -2167,21 +2204,6 @@ export class MountArea {
      * 见 `paintSelection` 的 `data-selecting`。它不占正常态的位置（`display:none`）。
      */
 
-    const selAll = document.createElement('input')
-    selAll.type = 'checkbox'
-    selAll.className = 'queryview-selall'
-    selAll.hidden = true
-    selAll.dataset.tip = t('cmd.selection.select-all-blocks')
-    selAll.setAttribute('aria-label', t('cmd.selection.select-all-blocks'))
-    selAll.addEventListener('click', (e) => {
-      e.stopPropagation()
-      const order = this.derivedRecordOrder
-      if (this.selection.allOf(order)) this.selection.clear()
-      else this.selection.selectAll(order)
-      this.paintSelection()
-    })
-    this.derivedSelAll = selAll
-
     const num = document.createElement('span')
     num.className = 'mount-derived-count'
     // 条数总数未定（装载未穷尽）时画待定「—」，不挂半截计数冒充总数
@@ -2191,42 +2213,15 @@ export class MountArea {
       num.classList.add('pending-delay')
       num.setAttribute('aria-busy', 'true')
     } else {
-      num.textContent = t('ui.mount.count', { count: countValue })
+      num.textContent = String(countValue)
+      num.setAttribute('aria-label', t('ui.mount.count', { count: countValue }))
     }
     // 「为什么是这栏」不在抬头常驻：同一句在镜头弹层的条件段里已有（DERIVED_WHY），
     // 抬头只留条数与动作——说明性文本退场，位置回答「能对这一栏做什么」
-    head.append(selAll, num)
+    this.placeCount(num)
 
     const actions = document.createElement('div')
     actions.className = 'mount-derived-actions'
-
-    // 改指向：反链栏／成员栏各一颗（选目标与写库归装配层，这里只发意图）
-    // 筛选挂着时按钮自报范围——动作的含义不能只活在漏斗那枚状态点上
-    if (this.deps.onRetarget && (entry.source === 'refs' || entry.source === 'members')) {
-      const retargetBtn = document.createElement('button')
-      retargetBtn.type = 'button'
-      retargetBtn.className = 'mount-derived-retarget'
-      retargetBtn.textContent = t(retargetScoped ? 'ui.mount.retargetScoped' : 'ui.mount.retarget')
-      retargetBtn.dataset.tip = t(retargetScoped ? 'ui.mount.retargetScopedHint' : 'ui.mount.retargetHint')
-      retargetBtn.addEventListener('click', () => {
-        this.deps.onRetarget!(
-          entry.source as 'refs' | 'members',
-          retargetBtn.getBoundingClientRect(),
-          retargetBtn,
-          this.retargetScopeOf(host, entry.source, kind),
-        )
-      })
-      actions.appendChild(retargetBtn)
-    }
-
-    /**
-     * **一键折/展**（引用栏·大纲看法）：折/展全部**关联型**根。传递型不在名单里——
-     * 它的子块就是这条引用真正指到的内容，折了只剩一枚孤零零的引用（与折叠播种
-     * 同一份豁免判据）。方向随现状翻面：有关联型折着 ⇒ 全展开，全都开着 ⇒ 全折
-     * （与 dock「收起所有卡 ⇄ 展开所有卡」同款）。没有可折的关联根时不给——
-     * 挂一颗点了没反应的按钮是噪声。
-     * （追加落位在镜头之后——与 local 栏「全部折叠」同一槽位，两类栏折叠钮的相对序一致。）
-     */
 
     /**
      * **看法下拉与查询栏的「当前看法」同一颗**：显式下拉把已有动作从镜头弹层里
@@ -2234,6 +2229,7 @@ export class MountArea {
      * 拿不到菜单外壳时退回镜头——看法仍可切，只是多一层。
      */
     head.append(this.derivedSelBar)
+    const kindSlot: HTMLElement[] = []
     if (this.deps.openMenu) {
       const kindBtn = document.createElement('button')
       kindBtn.type = 'button'
@@ -2254,42 +2250,75 @@ export class MountArea {
       renderIcon(caret, 'lucide:chevron-down', 'chevron-down')
       kindBtn.append(kindIcon, label, caret)
       kindBtn.addEventListener('click', () => this.openDerivedKindMenu(host, entry, kind, kindBtn))
-      actions.appendChild(kindBtn)
+      kindSlot.push(kindBtn)
     }
 
-    /**
-     * **镜头一个入口**：筛选/排序/分组/类型都从这一颗进（看法已提到抬头，
-     * 弹层里不再重复一段）。有镜头生效时带状态点；点开的是锚定弹层
-     * （右槽向主内容一侧开）。
-     */
+    // 筛选单独一颗；排序、分组、路径这些「怎么看」都在旁边那张菜单里
     const lens = document.createElement('button')
     lens.type = 'button'
     lens.className = 'mount-derived-lens'
-    lens.dataset.tip = t('ui.view.optionsTitle')
     lens.dataset.view = kind
-    lens.setAttribute('aria-label', t('ui.view.options'))
     if (lensActive) lens.dataset.active = '1'
     renderIcon(lens, 'lucide:list-filter', 'list-filter')
-    lens.addEventListener('click', () => this.openDerivedLens(host, entry, lens))
-    actions.appendChild(lens)
+    lens.append(document.createTextNode(t('ui.filter.button')))
+    lens.addEventListener('click', () => this.openDerivedLens(host, entry, lens, 'filter'))
+    // 预览面恒按默认画：这两颗改的是工作面那一份，预览自己不变，等于点了没反应
+    if (!this.deps.defaultView) actions.append(lens, ...kindSlot)
 
-    // 批量折叠（仅引用栏大纲、且有可折根时）：与 local 栏「全部折叠」同槽位——簇尾、镜头之后
-    if (entry.source === 'refs' && kind === 'outline' && assocIds.length > 0) {
-      const bulk = document.createElement('button')
-      bulk.type = 'button'
-      bulk.className = 'mount-derived-bulkfold'
-      bulk.dataset.refsBulk = '1'
-      renderIcon(
-        bulk,
-        anyFolded ? 'lucide:chevrons-up' : 'lucide:chevrons-down',
-        anyFolded ? 'chevrons-up' : 'chevrons-down',
-      )
-      bulk.dataset.tip = t(anyFolded ? 'ui.refs.expandAll' : 'ui.refs.foldAll')
-      bulk.addEventListener('click', () => this.bulkToggleRefFolds(host))
-      actions.appendChild(bulk)
-    }
     head.appendChild(actions)
     this.paintSelection()
+  }
+
+  /**
+   * 条数跟在当前标签页的名字后面。只有当前这一栏显示：提及这类来源要扫全库才数得出，
+   * 给每一栏都数一遍，打开一页就要扫好几次。
+   */
+  private placeCount(num: HTMLElement): void {
+    this.tabScrollEl.querySelector('.mount-derived-count')?.remove()
+    this.tabScrollEl.querySelector(':scope > [data-active="1"] > .mount-tab')?.append(num)
+  }
+
+  private countPlaced(): boolean {
+    return this.tabScrollEl.querySelector(':scope > [data-active="1"] > .mount-tab > .mount-derived-count') !== null
+  }
+
+  /** 筛选词那一行；条件没变就不碰 DOM（抬头每条 store 通知都会来） */
+  private paintFilterBar(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>): void {
+    const filter = this.deps.defaultView ? null : (this.lensOf(host, entry.source).filter ?? null)
+    const chips = chipsOfFilter(filter)
+    // 词上写的是现查的名字与颜色：目标改了名，条件没变也得重画
+    const faces = chips ? [...chips.include, ...chips.remove].map((x) => [this.atomLabel(x), this.atomColor(x)]) : []
+    const key = JSON.stringify([host.id, entry.source, filter, faces])
+    if (key === this.filterBarKey) return
+    this.filterBarKey = key
+    renderFilterBar(this.filterBarEl, {
+      filter,
+      labelOf: (atom) => this.atomLabel(atom),
+      colorOf: (atom) => this.atomColor(atom),
+      write: (next) => this.setLens(host, entry.source, { filter: next }),
+      ...(canEditMounts(host) && this.deps.openDerivedSlice
+        ? { onEdit: (el: HTMLElement) => this.editCondition(host, entry, el) }
+        : {}),
+      ...(this.deps.onMaterializeTab && derivedSpecOf(host, this.deps.kb.roots(), entry.source) !== null
+        ? { onSave: (el: HTMLElement) => this.saveAsQuery(host, entry, el) }
+        : {}),
+    })
+  }
+
+  private editCondition(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, anchor: HTMLElement): void {
+    this.deps.openDerivedSlice?.(
+      host,
+      entry.source,
+      this.lensOf(host, entry.source).filter ?? null,
+      anchor.getBoundingClientRect(),
+      t(DERIVED_WHY[entry.source]),
+    )
+  }
+
+  private saveAsQuery(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, anchor: HTMLElement): void {
+    const at = anchor.getBoundingClientRect()
+    this.deps.closePopover?.()
+    this.deps.onMaterializeTab?.(host.id, entry.source, at, { openTree: true, lens: this.lensOf(host, entry.source) })
   }
 
   /** 派生看法的人话名（与镜头弹层、视图菜单同一份字典） */
@@ -2303,42 +2332,91 @@ export class MountArea {
     return t(labels[kind])
   }
 
-  /** 看法下拉的菜单：与查询栏「视图…」同一张菜单渲染器，行只有内置四种 */
+  /** 菜单开着时抬头可能重画过：锚点认此刻屏上那一颗，不认当初点的那个节点 */
+  private viewButton(clicked: HTMLElement): HTMLElement {
+    return this.derivedHeadEl.querySelector<HTMLElement>('.mount-derived-view-btn') ?? clicked
+  }
+
+  /** 右上角的菜单：四种看法，加上「怎么看」那几行（与查询块共用 `viewQuickRows`） */
   private openDerivedKindMenu(
     host: Block,
     entry: Extract<MountEntry, { kind: 'derived' }>,
     kind: DerivedViewKind,
     trigger: HTMLElement,
   ): void {
+    const outline = kind === 'outline'
+    const lens = this.lensOf(host, entry.source)
+    const folds = outline && entry.source === 'refs' ? this.foldableRefRoots(host) : []
+    const quick = viewQuickRows({
+      sort: {
+        keys: lens.sort ?? [],
+        natural: { by: 'created', dir: 'desc' },
+        write: (next) => this.setLens(host, entry.source, { sort: next.length > 0 ? next : null }),
+      },
+      ...(outline
+        ? {
+            group: {
+              on: this.groupOf(host, entry.source) === PAGE_COLUMN,
+              write: (on: boolean) => this.deps.setDerivedGroup?.(host, entry.source, on ? PAGE_COLUMN : ''),
+            },
+            paths: {
+              shown: lens.showPaths !== false,
+              write: (shown: boolean) => this.setLens(host, entry.source, { showPaths: shown ? null : false }),
+            },
+          }
+        : {}),
+      ...(folds.length > 0
+        ? {
+            fold: {
+              folded: folds.some((b) => this.rememberedFirstLine('refs', b.id) ?? firstLineDefaultFolded(b)),
+              run: () => this.bulkToggleRefFolds(host),
+            },
+          }
+        : {}),
+      ...(this.canPickOutline() || this.tabViews.get(entry.id)?.canPick() ? { pick: () => this.beginPick() } : {}),
+      ...(this.deps.onRetarget && (entry.source === 'refs' || entry.source === 'members')
+        ? {
+            retarget: {
+              scoped: this.retargetScopeActive(host, entry.source, kind),
+              run: () =>
+                this.deps.onRetarget!(
+                  entry.source as 'refs' | 'members',
+                  this.viewButton(trigger).getBoundingClientRect(),
+                  this.viewButton(trigger),
+                  this.retargetScopeOf(host, entry.source, kind),
+                ),
+            },
+          }
+        : {}),
+      more: () => this.openDerivedLens(host, entry, this.viewButton(trigger), 'view'),
+    })
     this.deps.openMenu?.({
-      rows: DERIVED_VIEW_KINDS.map((k) => ({
-        id: k,
-        label: this.derivedKindLabel(k),
-        icon: k === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[k],
-        ...(k === kind ? { selected: true } : {}),
-      })),
+      rows: [
+        ...DERIVED_VIEW_KINDS.map((k) => ({
+          id: k,
+          label: this.derivedKindLabel(k),
+          icon: k === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[k],
+          ...(k === kind ? { selected: true } : {}),
+        })),
+        ...quick,
+      ],
       anchor: trigger.getBoundingClientRect(),
       trigger,
       width: 260,
       title: t('menu.label.views'),
       searchable: false,
       onPick: (row) => {
-        const next = String(row.id) as DerivedViewKind
-        if (next === kind) return
+        const next = DERIVED_VIEW_KINDS.find((k) => k === row.id)
+        if (next === undefined || next === kind) return
         this.deps.setDerivedKind?.(host, entry.source, next)
       },
     })
   }
 
-  /** 镜头有没有「生效中的设置」：状态点只回答这一件事 */
+  /** 「筛选」那颗亮不亮：只看筛没筛。排序、分组换的是摆法，条数没少，亮了会让人以为少了东西 */
   private derivedLensActive(host: Block, source: DerivedSource, kind: DerivedViewKind): boolean {
     return (
-      this.filterActive(host, source) ||
-      (this.lensOf(host, source).sort?.length ?? 0) > 0 ||
-      this.lensOf(host, source).showPaths === false ||
-      this.groupOf(host, source) !== '' ||
-      kind !== 'outline' ||
-      (source === 'refs' && this.refKind !== 'all')
+      this.filterActive(host, source) || (source === 'refs' && kind === 'outline' && this.refKind !== 'all')
     )
   }
 
@@ -2367,6 +2445,7 @@ export class MountArea {
     host: Block,
     entry: Extract<MountEntry, { kind: 'derived' }>,
     trigger: HTMLElement,
+    part: 'filter' | 'view',
   ): void {
     if (!this.deps.openPopover) return
     this.deps.openPopover(
@@ -2374,7 +2453,10 @@ export class MountArea {
         box.classList.add('lenspop')
         this.lensHost = box
         this.lensDisplayState.editing = false
+        box.dataset.part = part
         this.renderDerivedLens(box, host, entry)
+        // 放一拍：浮层在 render 之后才记焦点归还目标；点开就能直接打字
+        if (part === 'filter') requestAnimationFrame(() => box.querySelector<HTMLElement>('.quick-filter-search')?.focus())
       },
       // 手势会重画抬头、换掉触发按钮：锚点每次现查，矩形快照会指向已不存在的元素
       () => this.lensAnchor(),
@@ -2391,11 +2473,24 @@ export class MountArea {
     box: HTMLElement,
     host: Block,
     entry: Extract<MountEntry, { kind: 'derived' }>,
-  ): void {
+  ): HTMLElement {
+    let root = box
+    repaintPanel(box, () => {
+      root = this.paintDerivedLens(box, host, entry)
+    })
+    return root
+  }
+
+  private paintDerivedLens(
+    box: HTMLElement,
+    host: Block,
+    entry: Extract<MountEntry, { kind: 'derived' }>,
+  ): HTMLElement {
     box.replaceChildren()
+    const part = box.dataset.part === 'view' ? 'view' : 'filter'
     const kind = this.kindOf(host, entry.source)
     const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
-    const repaint = (): void => this.renderDerivedLens(box, host, entry)
+    const repaint = (): HTMLElement => this.renderDerivedLens(box, host, entry)
     const editable = canEditMounts(host)
     const baseFields = queryFieldsOf(this.deps.kb.roots())
     const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOfForest(this.deps.kb.roots(), all))
@@ -2425,6 +2520,7 @@ export class MountArea {
     const view = kind === 'outline' ? null : derivedPanelView(kind, this.lensOf(host, entry.source), { dateBy, groupBy })
 
     const axes = new ViewAxesPanel({
+      part,
       read: () => {
         const lens = this.lensOf(host, entry.source)
         const source: Extract<Source, { kind: 'query' }> = { kind: 'query', spec: sourceSpec }
@@ -2505,14 +2601,7 @@ export class MountArea {
       displayState: this.lensDisplayState,
       ...(editable && this.deps.openDerivedSlice
         ? {
-            openFilterTree: (anchor: HTMLElement) =>
-              this.deps.openDerivedSlice?.(
-                host,
-                entry.source,
-                this.lensOf(host, entry.source).filter ?? null,
-                anchor.getBoundingClientRect(),
-                t(DERIVED_WHY[entry.source]),
-              ),
+            openFilterTree: (anchor: HTMLElement) => this.editCondition(host, entry, anchor),
           }
         : {}),
     })
@@ -2528,7 +2617,7 @@ export class MountArea {
     }
 
     /* 类型：只在引用栏的大纲看法里——表格用「类型」列承担同一件事 */
-    if (entry.source === 'refs' && kind === 'outline' && all.length > 0) {
+    if (part === 'filter' && entry.source === 'refs' && kind === 'outline' && all.length > 0) {
       const body = this.lensSection(root, 'ui.mount.kindTitle')
       const counts = new Map<RefKind, number>()
       for (const r of all) {
@@ -2570,54 +2659,7 @@ export class MountArea {
       for (const k of order) add(k, t(chipLabel[k]), counts.get(k) ?? 0)
       body.appendChild(kinds)
     }
-
-    /* 看法已提到抬头的下拉（与查询栏同一颗）——弹层里不再重复一段 */
-
-    /* 条件：只读说明 ＋ 唯一的物化动作（改变拥有者，必须显式） */
-    const condBody = this.lensSection(root, 'ui.query.filter')
-    const why = document.createElement('p')
-    why.className = 'vopt-note'
-    why.textContent = t(DERIVED_WHY[entry.source])
-    condBody.appendChild(why)
-    if (derivedSpecOf(host, this.deps.kb.roots(), entry.source) !== null) {
-      const extract = document.createElement('button')
-      extract.type = 'button'
-      extract.className = 'ui-btn vopt-apply'
-      extract.dataset.materialize = '1'
-      extract.textContent = t('ui.mount.materialize')
-      // 「冻结」的语义后果（不再跟这一栏变）进 tip：动作可撤销，不是硬后果
-      extract.dataset.tip = t('ui.mount.materializeTip')
-      extract.addEventListener('click', () => {
-        const at = extract.getBoundingClientRect()
-        this.deps.closePopover?.()
-        this.deps.onMaterializeTab?.(host.id, entry.source, at, {
-          openTree: true,
-          lens: this.lensOf(host, entry.source),
-        })
-      })
-      condBody.appendChild(extract)
-    }
-
-    /**
-     * **两轴一起清**：只有筛选与排序同时存在时才出现。
-     * 只有一轴时各自的零态已经够用（「清除筛选」／「不排序」），
-     * 再加一颗泛泛的「重置」会让「清的是哪几轴」说不清。
-     */
-    const lensNow = this.lensOf(host, entry.source)
-    if (lensNow.filter && (lensNow.sort?.length ?? 0) > 0) {
-      const reset = document.createElement('button')
-      reset.type = 'button'
-      reset.className = 'ui-btn lens-reset'
-      reset.dataset.lensReset = '1'
-      reset.textContent = t('ui.mount.clearLens')
-      reset.addEventListener('click', () => {
-        if (!this.setLens(host, entry.source, { filter: null, sort: null })) return
-        this.deps.toast?.(t('ui.mount.lensCleared'))
-        // 写入之后装配层已重画身体；把面板自己的回显跟上（chip/排序/按钮一起消失）
-        if (box.isConnected) repaint()
-      })
-      root.appendChild(reset)
-    }
+    return root
   }
 
   /** 面板一节：与查询的 `ViewOptionsPanel` 同一套标题/留白，不另造一套卡片语言 */
@@ -2743,6 +2785,8 @@ export class MountArea {
    * 旧库若留着按名字写的 tag atom，`kb.get` 查不到就原样当名字；目标没了才说「无标题」。
    */
   private atomLabel(atom: QuickFilterAtom): string {
+    const typed = quickFilterAtomText(atom)
+    if (typed !== null) return t('ui.filter.textWord', { q: typed })
     const id = quickFilterAtomId(atom)
     const block = this.deps.kb.get(id)
     const label = block ? blockLabel(block, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')

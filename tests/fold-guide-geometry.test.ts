@@ -89,12 +89,8 @@ test('折叠按钮普通行与镜像同源：实心三角、悬浮行/焦点才�
   assert.doesNotMatch(css, /\.blk\[data-collapsed='1'\] > \.left > \.fold\s*\{[^}]*opacity/, '折叠态不常驻显形（鼠标悬浮才显）')
 })
 
-test('批量面选择列选框不与折叠钮热区重叠：gutter = 选择列 + 折叠钮热区 + 行首左移', () => {
-  const selectW = px('--ui-select-w')
-  const caretOut = px('--ui-caret-out')
-  const shift = px('--ui-gutter-shift')
-  const rule = /\.queryview-editor\[data-sel='1'\],\s*\.mount-editor\[data-sel='1'\]\s*\{[^}]*--ui-blk-gutter:\s*calc\(var\(--ui-select-w\) \+ var\(--ui-caret-out\) \+ var\(--ui-gutter-shift\)\);/.exec(css)
-  assert.ok(rule, '批量面 gutter 应把折叠钮热区让在选择列之外')
-  const gutter = selectW + caretOut + shift
-  assert.equal(gutter - shift - caretOut, selectW, 'depth 0 折叠钮左缘正好落在选择列右缘（不重叠、不多让）')
+test('结果卡外侧的圆点与折叠钮有自己的地方：不伸出查询体被裁掉；批量选择不改行首几何', () => {
+  const rule = /\.queryview-editor,\s*\.mount-editor\s*\{[^}]*--ui-blk-gutter:\s*calc\(var\(--ui-marker-slot\) \+ var\(--ui-caret-out\) \+ var\(--ui-gutter-shift\)\);/.exec(css)
+  assert.ok(rule, '查询结果与反链编辑器要留出「圆点 ＋ 折叠钮」那一列')
+  assert.doesNotMatch(css, /data-(?:sel|picking)[^{]*\{[^}]*--ui-blk-gutter/, '选择态不许再改块标槽宽')
 })

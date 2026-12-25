@@ -31,6 +31,7 @@ import {
   displayNameOf,
   expandContexts,
   hasLiveChildren,
+  axesFor,
   hasViewOptions,
   isEmptyWhere,
   isOwnEdit,
@@ -85,6 +86,7 @@ import {
   slicedSpec,
   maskIdsOf,
   quickFilterAtomId,
+  quickFilterAtomText,
   quickFilterAtomIsUnder,
   fieldTableOf,
   readField,
@@ -149,6 +151,10 @@ import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.
 import { chipSegText, queryChipSegments, type ChipSeg } from './query-builder.ts'
 import { inlineTagEl } from '../chrome/target-token.ts'
 import { ViewSelection } from './view-selection.ts'
+import { bindPickKeys, bindRowPick } from './row-pick.ts'
+import { renderFilterBar } from '../chrome/filter-bar.ts'
+import { viewQuickRows } from '../views/view-menu-rows.ts'
+import type { Row } from '../overlay/layers.ts'
 import { QueryTree, treeSummary } from './query-tree.ts'
 import { scrollParentOf } from '../scroll.ts'
 import { armArrivedIn } from '../motion.ts'
@@ -372,7 +378,7 @@ export interface ViewHostDeps {
    * `anchor` 只是浮层的落点：下拉要贴着那颗按钮，而不是居中。菜单的行仍由
    * 装配层现画（大纲／已有视图／新建…），这一层不复制一份视图清单。
    */
-  openViewMenu?: (owner: ViewOwnerRef, anchor: DOMRect, trigger?: HTMLElement) => void
+  openViewMenu?: (owner: ViewOwnerRef, anchor: DOMRect, trigger?: HTMLElement, extra?: Row[]) => void
   /**
    * **打开切片构建器**（抬头切片 chip 的落点）。
    *
@@ -532,7 +538,7 @@ export interface ViewHostEls {
   selOps: HTMLButtonElement
   selClear: HTMLButtonElement
   /** 抬头里的三态全选（查询/派生栏有行时显形） */
-  selAll: HTMLInputElement
+  selAll: HTMLButtonElement
   title: HTMLElement
   count: HTMLElement
   /** 大纲折叠时会少画几行：主数字仍是命中数，这里补一句「M 个顶层」 */
@@ -557,6 +563,8 @@ export interface ViewHostEls {
   newRow: HTMLButtonElement
   /** 「结果可能已过期」标记：只提示、不改列表（自动移除会让人正在读的那行凭空消失） */
   stale: HTMLElement
+  /** 筛选词一行：在条件编辑与结果之间，没在筛不占位 */
+  filterBar: HTMLElement
   /** 大纲分支（查询源的命中列表；类名是既有断言的契约） */
   editor: HTMLElement
   /** 表格分支 */
@@ -606,8 +614,8 @@ export function createViewHostEls(): ViewHostEls {
   optionsBtn.type = 'button'
   optionsBtn.className = 'queryview-options'
   optionsBtn.hidden = true
-  const selAll = document.createElement('input')
-  selAll.type = 'checkbox'
+  const selAll = document.createElement('button')
+  selAll.type = 'button'
   selAll.className = 'queryview-selall'
   selAll.hidden = true
   const selCount = document.createElement('span')
@@ -640,7 +648,9 @@ export function createViewHostEls(): ViewHostEls {
    * **选择态是抬头这一行的第二个内容**：批量条不另起一行、也不占常驻空位——
    * 勾选时这一行换成「已选 N 项 ＋ 操作」，取消后换回来（`data-selecting` 切）。
    */
-  head.append(title, selAll, count, selCount, topCount, stale, filters, views, optionsBtn, hiddenNote, refresh, foldAll, newRow, selOps, selClear)
+  const filterBar = document.createElement('div')
+  filterBar.hidden = true
+  head.append(title, count, selCount, topCount, stale, filters, hiddenNote, newRow, refresh, foldAll, optionsBtn, views, selAll, selOps, selClear)
 
   const tree = document.createElement('div')
   tree.className = 'queryview-tree'
@@ -674,10 +684,11 @@ export function createViewHostEls(): ViewHostEls {
   emptyAdd.className = 'queryview-empty-add'
   emptyAdd.hidden = true
 
-  root.append(head, tree, body)
+  root.append(head, tree, filterBar, body)
   return {
     root,
     head,
+    filterBar,
     selCount,
     selOps,
     selClear,
@@ -756,6 +767,7 @@ export class ViewHost {
   private optionsUi: ViewOptionsPanel | null = null
   /** 面板现在挂在哪个浮层宿主里（`null` ＝ 没开；关层时由 `onClose` 清） */
   private optionsHost: HTMLElement | null = null
+  private optionsPart: 'filter' | 'view' = 'filter'
   private calendar: ViewCalendar | null = null
   private mindmap: ViewMindmap | null = null
   /** 分组包装（表格带 `groupBy` 时）：段头归它、段身仍是表格 */
@@ -924,6 +936,7 @@ export class ViewHost {
   private cancelStill = (): void => {}
   /** 记录面的块菜单委托（右键一行/一张卡；拆台时摘掉） */
   private readonly offContextMenu: () => void
+  private offRowPick: (() => void) | null = null
   private readonly offMarkerClick: () => void
   /** 条件树（查询源；懒建，收起只隐藏不清空草稿） */
   private treeUi: QueryTree | null = null
@@ -1012,6 +1025,26 @@ export class ViewHost {
      */
     const onContextMenu = (e: MouseEvent): void => this.openRecordMenu(e)
     this.els.root.addEventListener('contextmenu', onContextMenu)
+    if (this.selection) {
+      this.offRowPick = bindRowPick(els.body, {
+        picking: () => this.selection!.picking && this.canPick(),
+        targets: () => new Set(this.selectionOrder()),
+        pick: (id, extend) => {
+          this.selection!.pick(id, extend, this.selectionOrder())
+          // 点选不靠块选区投影：清掉残留的可见行高亮，别让两种视觉各说一套
+          this.outline?.ed?.bsel.clearBlockSelection()
+        },
+      })
+      bindPickKeys(els.selCount, els.body, {
+        order: () => this.selectionOrder(),
+        pick: (id, extend) => this.selection?.pick(id, extend, this.selectionOrder()),
+      })
+      els.head.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !this.selection?.picking) return
+        e.stopPropagation()
+        this.selection.clear()
+      })
+    }
     this.offContextMenu = () => this.els.root.removeEventListener('contextmenu', onContextMenu)
     /** 表格格里的块标：一份点击委托收在宿主根，五个渲染器零改动；拆台时摘掉 */
     const onMarkerClick = (e: MouseEvent): void => this.onTableMarkerClick(e)
@@ -1042,9 +1075,8 @@ export class ViewHost {
     this.els.refresh.setAttribute('aria-label', t('ui.query.refresh'))
     this.els.refresh.addEventListener('click', () => this.refresh())
     renderIcon(this.els.optionsBtn, 'lucide:list-filter', 'list-filter')
-    this.els.optionsBtn.dataset.tip = t('ui.view.optionsTitle')
-    this.els.optionsBtn.setAttribute('aria-label', t('ui.view.options'))
-    this.els.optionsBtn.addEventListener('click', () => this.openLens())
+    this.els.optionsBtn.append(document.createTextNode(t('ui.filter.button')))
+    this.els.optionsBtn.addEventListener('click', () => this.openLens('filter', this.els.optionsBtn))
     this.els.newRow.textContent = t('ui.view.newRow')
     this.els.newRow.dataset.tip = t('ui.view.newRowTitle')
     this.els.newRow.addEventListener('click', () => this.deps.invoke('core.view/new-row', { owner: this.writeOwner }))
@@ -1054,27 +1086,22 @@ export class ViewHost {
     })
     this.els.foldAll.addEventListener('click', () => this.toggleFoldAll())
     /**
-     * 批量条的三个件：条数只读；「操作」开装配层画的菜单；「×」清选择。
-     * 抬头那颗三态 checkbox 是**所有视图唯一的全选入口**：表格表头不再另有一颗，
-     * 大纲的全选也落在这里（`⌘⇧A` 只是快捷键）。
+     * 批量条的四个件：条数只读；「全选」；「操作」开装配层画的菜单；「完成」退出。
+     * 全选只有这一处入口，表格表头不另有一颗（`⌘⇧A` 只是快捷键）。
      */
-    this.els.selAll.dataset.tip = t('cmd.selection.select-all-blocks')
-    this.els.selAll.setAttribute('aria-label', t('cmd.selection.select-all-blocks'))
     this.els.selAll.addEventListener('click', (e) => {
       e.stopPropagation()
       const sel = this.selection
       if (!sel) return
       const order = this.selectionOrder()
-      if (sel.allOf(order)) {
-        sel.clear()
-      } else {
-        sel.selectAll(order)
-      }
+      // 全选完这颗就置灰，焦点先挪走，否则掉回正文、Esc 也退不出去
+      this.els.selClear.focus({ preventScroll: true })
+      sel.selectAll(order)
       // 抬头是命中集合的全选；块选区是可见行加速器，别让它残留成第二套高亮
       if (!this.defaultView()) this.outline?.ed?.bsel.clearBlockSelection()
       this.paintSelection()
     })
-    renderIcon(this.els.selOps, 'lucide:ellipsis', 'ellipsis')
+    this.els.selOps.textContent = t('ui.view.pickOps')
     this.els.selOps.dataset.tip = t('ui.view.selectionActions')
     this.els.selOps.setAttribute('aria-label', t('ui.view.selectionActions'))
     this.els.selOps.addEventListener('click', () => {
@@ -1082,9 +1109,7 @@ export class ViewHost {
       if (ids.length === 0 || !this.deps.openSelectionMenu) return
       this.deps.openSelectionMenu(ids, this.els.selOps.getBoundingClientRect(), this.els.selOps)
     })
-    renderIcon(this.els.selClear, 'lucide:x', 'x')
-    this.els.selClear.dataset.tip = t('cmd.selection.clear')
-    this.els.selClear.setAttribute('aria-label', t('cmd.selection.clear'))
+    this.els.selClear.textContent = t('ui.view.pickDone')
     this.els.selClear.addEventListener('click', () => {
       this.selection?.clear()
       if (!this.defaultView()) this.outline?.ed?.bsel.clearBlockSelection()
@@ -1277,14 +1302,12 @@ export class ViewHost {
   private selectionDeps():
     | {
         has: (id: string) => boolean
-        pick: (id: string, extend: boolean, order: readonly string[]) => void
       }
     | undefined {
     const sel = this.selection
     if (!sel) return undefined
     return {
       has: (id) => sel.has(id),
-      pick: (id, extend, order) => sel.pick(id, extend, order),
     }
   }
 
@@ -1305,11 +1328,32 @@ export class ViewHost {
     sel.prune(new Set(this.selectionOrder()))
   }
 
-  /** 选择态的可视投影：批量条、抬头三态、各渲染器与大纲行的 checkbox（不重排内容） */
+  /**
+   * 这张视图能不能逐条选：日历按天聚合、导图按节点展开，都没有「一条结果」可点，
+   * 批量操作去大纲／表格／卡片里做。
+   */
+  canPick(): boolean {
+    const kind = this.defaultView()?.kind
+    return this.selection !== null && (kind === undefined || kind === 'table' || kind === 'cards') && this.selectionOrder().length > 0
+  }
+
+  /** 进入批量选择；焦点交给「完成」，按 Esc 或回车就能退出 */
+  beginPick(): void {
+    if (!this.canPick()) return
+    this.selection?.begin()
+    this.els.selCount.focus({ preventScroll: true })
+  }
+
+  endPick(): void {
+    this.selection?.clear()
+  }
+
+  /** 选择态的可视投影：批量条、抬头三态、各渲染器与大纲行的选中底色（不重排内容） */
   private paintSelection(): void {
     const sel = this.selection
     if (!sel) {
       this.els.head.dataset.selecting = ''
+      this.els.root.dataset.picking = ''
       this.els.selAll.hidden = true
       this.els.selCount.hidden = true
       this.els.selOps.hidden = true
@@ -1317,31 +1361,28 @@ export class ViewHost {
       return
     }
     const n = sel.size
+    const on = sel.picking && this.canPick()
+    this.els.root.dataset.picking = on ? '1' : ''
     /**
-     * 勾选时**同一行换内容**：批量条不再是第二行。抬头的高度在**进入选择那一刻量一次**
+     * 批量选择时**同一行换内容**：批量条不再是第二行。抬头的高度在**进入选择那一刻量一次**
      * 钉住（条件摘要换行数可能因让位而变化），退出时放开——选不选都不推下面的内容。
      */
     const head = this.els.head
     const wasSelecting = head.dataset.selecting === '1'
-    if (n > 0 && !wasSelecting) head.style.minHeight = `${head.offsetHeight}px`
-    if (n === 0) head.style.removeProperty('min-height')
-    head.dataset.selecting = n > 0 ? '1' : ''
-    this.els.selCount.hidden = n === 0
-    this.els.selOps.hidden = n === 0
-    this.els.selClear.hidden = n === 0
-    if (n > 0) this.els.selCount.textContent = t('ui.view.selectedCount', { count: n })
-    const order = this.selectionOrder()
-    /**
-     * 全选框只在「这张视图能逐条选」时出现：表格/卡片/大纲的行首有勾选入口，
-     * 抬头这颗是它们的合计开关。日历（按天聚合）与导图（按节点展开）没有逐条选择，
-     * 全选就只剩「全或全无」的一颗孤框——批量操作去表格/大纲视图里做（同一集合，
-     * 一次切换），不必在地图上留一颗无列头的勾选框。
-     */
-    const viewKind = this.defaultView()?.kind
-    const consumesSelection = viewKind === undefined || viewKind === 'table' || viewKind === 'cards'
-    this.els.selAll.hidden = order.length === 0 || !consumesSelection
-    this.els.selAll.checked = order.length > 0 && sel.allOf(order)
-    this.els.selAll.indeterminate = !this.els.selAll.checked && sel.someOf(order)
+    if (on && !wasSelecting) head.style.minHeight = CSS.px(head.offsetHeight).toString()
+    if (!on) head.style.removeProperty('min-height')
+    head.dataset.selecting = on ? '1' : ''
+    this.els.selCount.hidden = !on
+    this.els.selAll.hidden = !on
+    this.els.selOps.hidden = !on
+    this.els.selOps.disabled = n === 0
+    this.els.selClear.hidden = !on
+    this.els.selCount.textContent = n > 0 ? t('ui.view.selectedCount', { count: n }) : t('ui.view.pickHint')
+    if (on) {
+      const order = this.selectionOrder()
+      this.els.selAll.textContent = t('ui.view.pickAll', { count: order.length })
+      this.els.selAll.disabled = sel.allOf(order)
+    }
     this.table?.syncSelection()
     this.grouped?.syncSelection()
     this.cards?.syncSelection()
@@ -1398,6 +1439,7 @@ export class ViewHost {
   dispose(): void {
     liveViewHosts.delete(this)
     this.offContextMenu()
+    this.offRowPick?.()
     this.offMarkerClick()
     this.offStale()
     this.cancelStill()
@@ -2205,8 +2247,8 @@ export class ViewHost {
      * **镜头一个入口**：筛选/排序/分组/显示都从这一颗进——工具栏默认隐藏是刻意的：
      * 派生栏没有可写配置（看法/分组由设备状态回答，挂载区自己画）⇒ 不给这一颗。
      */
-    // 没有可配的轴（导图／页签／查询的平表）⇒ 不给这一颗：点开是空面板，读作「坏了」
-    this.els.optionsBtn.hidden = Boolean(derived) || !hasViewOptions(src, view?.kind ?? 'outline')
+    // 这张看法筛不了（导图／页签）⇒ 不给这一颗：点开是空面板，读作「坏了」
+    this.els.optionsBtn.hidden = Boolean(derived) || !axesFor(src, view?.kind ?? 'outline').includes('filter')
     this.repaintOptions()
     // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新；
     // 导图的「新项」归到节点上（每个节点一颗＋新增子块），抬头再加一行只落到根末尾
@@ -2230,6 +2272,7 @@ export class ViewHost {
     this.els.newRow.dataset.tip = list ? t('ui.view.newColumnTitle') : t('ui.view.newRowTitle')
     this.paintStale()
     this.paintFilters(b)
+    this.paintFilterBar()
     this.paintTree()
     this.paintViews(b, view)
   }
@@ -2272,15 +2315,9 @@ export class ViewHost {
     }
     const anchor = this.anchorEl(spec)
     if (anchor) box.appendChild(anchor)
-    const slice = this.sliceChip()
     if (this.treeAllowed() && isTreeOpen(this.writeOwner, this.deps.surface, this.treeTopLevel())) {
-      // 树摊开时抬头不再重复**基础条件**；锚是控制不是条件的重复，切片也不在树里，都要显式给出
-      if (slice || anchor) {
-        box.hidden = false
-        if (slice) box.appendChild(slice)
-      } else {
-        box.hidden = true
-      }
+      // 树摊开时抬头不再重复**基础条件**；锚是控制不是条件的重复，要显式给出
+      box.hidden = anchor === null
       return
     }
     box.hidden = false
@@ -2300,7 +2337,6 @@ export class ViewHost {
       summary.dataset.tip = summaryText
       summary.addEventListener('click', () => this.openTree())
       box.appendChild(summary)
-      if (slice) box.appendChild(slice)
       return
     }
     // 没有内联树的面（投影／窄窗）：只列条件 chip；编辑入口在行首的「＋」
@@ -2311,7 +2347,6 @@ export class ViewHost {
       setChipSegments(chip, [segs], (id) => this.targetColorOf(id))
       box.appendChild(chip)
     }
-    if (slice) box.appendChild(slice)
     const edit = document.createElement('button')
     edit.type = 'button'
     edit.className = 'queryview-chip queryview-chip--edit'
@@ -2351,29 +2386,66 @@ export class ViewHost {
     return label
   }
 
-  /**
-   * 抬头上的**切片**一格：与基础条件分开画，前缀写死「切片」。
-   *
-   * 合成一条 chip 会让「基础条件 ∩ 切片」看起来像一份条件；而用户改切片时
-   * 需要知道自己在改的是叠加层，不是那份人人共享的基础条件。
-   */
-  private sliceChip(): HTMLElement | null {
-    const filter = this.activeFilter
-    if (!filter) return null
-    const chip = document.createElement('button')
-    chip.type = 'button'
-    chip.className = 'queryview-chip queryview-chip--slice'
-    chip.dataset.queryChip = 'slice'
-    setChipText(chip, t('ui.view.sliceChip', { text: treeSummary({ where: filter }) }))
-    chip.dataset.tip = t('ui.view.sliceHint')
-    // 基础条件那颗是按钮，这一颗也必须是按钮：切片存在时任何激活视图都能就地改，
-    // 不必先绕进「视图…」菜单（同一个落点，两条路）
+  /** 这张视图叠在基础条件上的筛选；基础条件由条件编辑那一块说，不在这里重复 */
+  private paintFilterBar(): void {
+    // 派生栏的筛选词由挂载区画；露面窗也要画——那里能筛，就得看得见筛了什么
+    const off = this.deps.derived !== undefined
+    const owner = this.writeOwner
     const viewId = this.view?.id ?? ''
-    const owner = this.bound.owner
-    if (this.deps.openSlice) {
-      chip.addEventListener('click', () => this.deps.openSlice?.(owner, viewId, chip.getBoundingClientRect()))
-    }
-    return chip
+    renderFilterBar(this.els.filterBar, {
+      filter: off ? null : this.activeFilter,
+      labelOf: (atom) => this.atomLabel(atom),
+      colorOf: (atom) => this.atomColor(atom),
+      write: (next) => this.deps.invoke('core.view/set-filter', { owner, viewId, filter: next }),
+      ...(this.deps.openSlice
+        ? { onEdit: (el: HTMLElement) => this.deps.openSlice?.(owner, viewId, el.getBoundingClientRect()) }
+        : {}),
+    })
+  }
+
+  /** 右上角菜单里「怎么看」的几行（与反链面板共用一份） */
+  private quickRows(trigger: HTMLElement): Row[] {
+    const src = this.source
+    const view = this.view
+    const owner = this.writeOwner
+    const outline = view === null && src.kind === 'query'
+    const axes = axesFor(src, view?.kind ?? 'outline')
+    const sortable = outline || (view !== null && axes.includes('sort') && view.kind !== 'list-table')
+    return viewQuickRows({
+      ...(sortable
+        ? {
+            sort: {
+              keys: (view ? view.sort : src.kind === 'query' ? src.spec.sort : undefined) ?? [],
+              write: (next: SortKey[]) => {
+                if (view) {
+                  this.deps.invoke('core.view/set-sort', { owner, viewId: view.id, sort: next })
+                  return
+                }
+                if (src.kind !== 'query') return
+                const spec = { ...src.spec }
+                if (next.length > 0) spec.sort = next
+                else delete spec.sort
+                this.deps.invoke('core.query/set-spec', { owner, spec })
+              },
+            },
+          }
+        : {}),
+      ...(outline
+        ? {
+            group: {
+              on: this.deps.owners.read(owner)?.defaultGroup === PAGE_COLUMN,
+              write: (on: boolean) => this.deps.invoke('core.view/set-group', { owner, viewId: '', groupBy: on ? PAGE_COLUMN : '' }),
+            },
+            paths: {
+              shown: !this.pathsHidden,
+              write: (shown: boolean) => this.deps.invoke('core.view/set-paths', { owner, showPaths: shown ? null : false }),
+            },
+          }
+        : {}),
+      ...(this.canPick() ? { pick: () => this.beginPick() } : {}),
+      ...(this.treeAllowed() ? { editCondition: () => this.openTree() } : {}),
+      ...(hasViewOptions(src, view?.kind ?? 'outline') ? { more: () => this.openLens('view', this.els.views.querySelector<HTMLElement>('.qv-view-current') ?? trigger) } : {}),
+    })
   }
 
   /* ---------------------------------------------------------- 快速筛选 */
@@ -2396,16 +2468,20 @@ export class ViewHost {
    * 镜头面板：**一个入口、四个轴**。宽面从图标下方开；右槽（`dock`）向主内容
    * 一侧开——320px 的列里放不下四节面板，弹层盖住结果就看不见「点一颗 chip 行怎么变」。
    */
-  private openLens(): void {
+  private openLens(part: 'filter' | 'view', btn: HTMLElement): void {
     if (!this.deps.openLens) return
-    const btn = this.els.optionsBtn
+    // 每次打开都重建：候选只在打开时算一次，沿用旧的那台会一直是第一次打开时的结果
+    this.optionsUi = null
     this.deps.openLens({
       render: (host) => {
         // 旧断言按 `.queryview-optionspanel` 找面板；这个类只是浮层宿主的定位钩子，
         // 不带 `.queryview-sortpanel` 的边框/内距，样式仍由 `.vopt` 自己负责。
         host.classList.add('queryview-optionspanel', 'lenspop')
         this.optionsHost = host
+        this.optionsPart = part
         this.repaintOptions()
+        // 放一拍：浮层在 render 之后才记焦点归还目标；点开就能直接打字
+        if (part === 'filter') requestAnimationFrame(() => host.querySelector<HTMLElement>('.quick-filter-search')?.focus())
       },
       anchor: this.lensAnchor(btn),
       trigger: btn,
@@ -2422,8 +2498,9 @@ export class ViewHost {
     if (!panel) return
     let cachedCandidates: { records: readonly ViewRecord[]; chips: QuickFilterCandidates } | null = null
     const candidates = () => (cachedCandidates ??= this.filterCandidates())
-    if (!this.optionsUi) {
+    if (!this.optionsUi || this.optionsUi.part !== this.optionsPart) {
       this.optionsUi = createViewOptionsPanel({
+        part: this.optionsPart,
         owner: this.writeOwner,
         viewId: () => this.view?.id ?? '',
         invoke: (name, args) => this.deps.invoke(name, args),
@@ -2470,7 +2547,6 @@ export class ViewHost {
                 this.deps.openSlice?.(this.writeOwner, this.view?.id ?? '', anchor.getBoundingClientRect()),
             }
           : {}),
-        afterApply: () => this.refocusBody(),
       })
     }
     if (this.optionsUi.root.parentElement !== panel) panel.replaceChildren(this.optionsUi.root)
@@ -2515,6 +2591,8 @@ export class ViewHost {
    * 当名字显示，不把它丢掉，也不露裸 id。目标没了才说「无标题」。
    */
   private atomLabel(atom: QuickFilterAtom): string {
+    const typed = quickFilterAtomText(atom)
+    if (typed !== null) return t('ui.filter.textWord', { q: typed })
     const id = quickFilterAtomId(atom)
     const b = this.deps.kb.get(id)
     const label = b ? blockLabel(b, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
@@ -2565,10 +2643,10 @@ export class ViewHost {
   }
 
   /**
-   * 应用条件之后把焦点交回正文。
+   * 改完条件之后把焦点交回正文。
    *
-   * 为什么必须做：撤销的键位挂在 `editorTextFocus` 上；焦点留在「应用」按钮上时，
-   * 用户按 ⌘Z 想撤掉刚应用的条件，按键却进不了编辑器。树仍常驻，再点一下就能继续改。
+   * 为什么必须做：撤销的键位挂在 `editorTextFocus` 上；焦点留在「完成」按钮上时，
+   * 用户按 ⌘Z 想撤掉刚改的条件，按键却进不了编辑器。
    */
   private refocusBody(): void {
     this.outline?.ed?.focusSelf()
@@ -2603,8 +2681,11 @@ export class ViewHost {
         ...(this.deps.pickChoice ? { pickChoice: this.deps.pickChoice } : {}),
         refLabel: this.deps.refLabel,
         apply: (next) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: next }),
-        afterApply: () => this.refocusBody(),
-        close: () => this.closeTree(),
+        live: true,
+        close: () => {
+          this.closeTree()
+          this.refocusBody()
+        },
         inline: true,
       })
     }
@@ -2688,7 +2769,7 @@ export class ViewHost {
        * 都只有一张表（`openViewMenu`），这里不另拼一份行。
        * 拿不到宿主菜单时退回命令面（没有锚点，居中弹出）——仍然是同一条动作。
        */
-      if (this.deps.openViewMenu) this.deps.openViewMenu(this.writeOwner, btn.getBoundingClientRect(), btn)
+      if (this.deps.openViewMenu) this.deps.openViewMenu(this.writeOwner, btn.getBoundingClientRect(), btn, this.quickRows(btn))
       else this.deps.invoke('core.view/menu', { owner: this.writeOwner })
     })
     box.appendChild(btn)
@@ -2730,7 +2811,6 @@ export class ViewHost {
       const host = document.createElement('div')
       host.className = 'queryview-editor'
       host.spellcheck = false
-      if (this.selection) host.dataset.sel = '1'
       this.outline = new EditableBlock({
         host,
         store: this.deps.store,
@@ -2767,24 +2847,16 @@ export class ViewHost {
           this.deps.onChange()
         },
         onFocus: (editor) => this.deps.onFocus(editor),
-        // 行首 checkbox 与块选区都喂同一份选择态；块选区是加速器，不是第二个真相
+        // 点选与块选区都喂同一份选择态；块选区是加速器，不是第二个真相
         ...(this.selection
           ? {
               rowSelection: {
                 has: (id: string) => this.selection!.has(id),
-                // 只给**命中行**画 checkbox；大纲展开出来的上下文子块不是结果
-                target: (id: string) => this.hitSet.has(id),
-                pick: (id: string, extend: boolean) => {
-                  const sel = this.selection!
-                  sel.pick(id, extend, this.selectionOrder())
-                  // 行首勾选不靠块选区投影：清掉残留的可见行高亮，别让两种视觉各说一套
-                  this.outline?.ed?.bsel.clearBlockSelection()
-                },
               },
             }
           : {}),
         // 块选区是**可见行**加速器：它推进命中的非空选择；清空/上下文子块不回写
-        //（批量条有 × 作唯一清除入口，别让一次点击空白把 checkbox/抬头的目标清掉）
+        //（批量条有 × 作唯一清除入口，别让一次点击空白把抬头的目标清掉）
         onBlockSelection: (ids) => {
           const hits = ids.filter((id) => this.hitSet.has(id))
           if (hits.length > 0) this.selection?.setFromEditor(hits)
@@ -3562,6 +3634,7 @@ export class ViewHost {
       return
     }
     if (this.outlineHost) delete this.outlineHost.dataset.empty
+    this.els.emptyAdd.hidden = true
     // 只装「最外层命中」：子树由编辑器自己展开，命中块的祖先链作为行首面包屑。
     const contexts = new Map<string, readonly Block[]>()
     for (const r of rows) if (r.path.length > 0) contexts.set(r.block.id, r.path)

@@ -3225,10 +3225,10 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
     }
     return { mount: read(mount) }
   })
-  const isPanel = (p) => p && p.bg !== 'rgba(0, 0, 0, 0)' && p.radius > 0 && p.padTop > 0 && p.padInline > 0
-  assert(isPanel(panels.mount), `段尾挂载区应是一块面板（底色/圆角/内边距）：${JSON.stringify(panels.mount)}`)
+  // 结果各自是一张描边的卡：面板再垫一层底就是框里套框
+  assert(panels.mount?.bg === 'rgba(0, 0, 0, 0)', `段尾挂载区不垫底色：${JSON.stringify(panels.mount)}`)
 
-  // 正文内联的查询体：抬一层面板，别和手写正文同一条底
+  // 正文内联的查询体：与挂载区同款
   const qid = await page.evaluate(() => {
     const p = window.__qua.pages().find((x) => (x.title ?? '').includes('欢迎使用相'))
     window.__qua.invoke('core.page/open', { pageId: p.id })
@@ -3261,11 +3261,11 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
       rowOutside: !v.contains(document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)),
     }
   }, qid)
-  assert(isPanel(inline), `内联查询体应是一块面板（底色/圆角/内边距）：${JSON.stringify(inline)}`)
-  assert(inline.rowOutside, '面板裹的是「结果」，查询块自己那一行仍在正文里')
+  assert(inline?.bg === 'rgba(0, 0, 0, 0)', `内联查询体与反链面板同款，不垫底色：${JSON.stringify(inline)}`)
+  assert(inline.rowOutside, '查询体只含结果，查询块自己那一行仍在正文里')
 
   await ctx.close()
-  return `日记流 ${feed.length} 段（段间 ${feed[1].top - feed[0].bottom}px＋分隔线）；挂载区与内联查询体均为面板（圆角 ${panels.mount.radius}px）`
+  return `日记流 ${feed.length} 段（段间 ${feed[1].top - feed[0].bottom}px＋分隔线）；挂载区与内联查询体都不垫底色`
 })
 
 /* ---------------------------------------------------------------- A30 */
