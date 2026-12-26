@@ -571,7 +571,17 @@ const IDENTITY_PROPS: readonly string[] = [
   CARD_FLAGS_PROP,
 ]
 
-function contentProps(props: BlockProps): BlockProps | undefined {
+/** 分栏的列宽按子块 id 记：副本的子块全是新 id，键要跟着换，否则复制一次列宽就丢 */
+function viewsForCopy(raw: unknown, idMap: ReadonlyMap<string, string>): unknown {
+  if (!Array.isArray(raw)) return raw
+  return raw.map((v: { columns?: { widths?: Record<string, number> } } | null) => {
+    const widths = v?.columns?.widths
+    if (!widths) return v
+    return { ...v, columns: { widths: Object.fromEntries(Object.entries(widths).map(([id, w]) => [idMap.get(id) ?? id, w])) } }
+  })
+}
+
+function contentProps(props: BlockProps, idMap: ReadonlyMap<string, string>): BlockProps | undefined {
   const out = { ...props }
   for (const k of IDENTITY_PROPS) delete out[k]
   /**
@@ -592,6 +602,7 @@ function contentProps(props: BlockProps): BlockProps | undefined {
    * 指的是同一个 `MountEntry`，改一栏会动两处。local 的 spec/views 因此深拷。
    */
   if (MOUNTS_PROP in out) out[MOUNTS_PROP] = cloneMountEntries(out[MOUNTS_PROP] as Parameters<typeof cloneMountEntries>[0])
+  if (VIEWS_PROP in out) out[VIEWS_PROP] = viewsForCopy(out[VIEWS_PROP], idMap)
   if (ASKS_PROP in out) out[ASKS_PROP] = cloneAsks(out[ASKS_PROP])
   if (MASKS_PROP in out) out[MASKS_PROP] = cloneMasks(out[MASKS_PROP])
   // 属性袋不留空壳：一块只有身份的块复制后不该留下 `{}`，否则「有没有属性」会有两份答案
@@ -625,7 +636,7 @@ export function cloneSubtree(b: Block): { block: Block; idMap: Map<string, strin
       content: cloneRunsNewIds(x.content),
       children: x.children.map(cp),
       // ⚠️ 折叠态**不随副本走**：那是「这一行此刻收着」，不是这块的内容。
-      ...(x.props ? { props: contentProps(x.props) } : {}),
+      ...(x.props ? { props: contentProps(x.props, idMap) } : {}),
     }
   }
   return { block: cp(b), idMap }

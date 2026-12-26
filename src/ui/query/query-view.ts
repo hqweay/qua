@@ -120,6 +120,7 @@ import {
   type ViewBindingRef,
   type DerivedViewKind,
   type SortKey,
+  type StoredViewKind,
   type ViewConfig,
   type ContextPlan,
   type GroupHead,
@@ -173,6 +174,7 @@ import {
 import { viewOptionsMenuRows } from '../views/view-options-menu.ts'
 import { renderViewMenuPage } from '../views/view-menu-page.ts'
 import { ViewCards } from '../views/view-cards.ts'
+import { ViewColumns } from '../views/view-columns.ts'
 import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
 import { ViewMindmap, type MindmapRowsOpts } from '../views/view-mindmap.ts'
@@ -672,6 +674,21 @@ class QueryCandidateStream implements PagedRowStream<string> {
   dispose(): void {}
 }
 
+/** 每种看法画在哪个渲染器里；大纲走自己的编辑器，不在这张表 */
+const BODY_OF_KIND = {
+  table: 'table',
+  'list-table': 'listTable',
+  cards: 'cards',
+  tabs: 'tabs',
+  columns: 'columns',
+  calendar: 'calendar',
+  mindmap: 'mindmap',
+} as const satisfies Record<StoredViewKind, string>
+
+/** 分组表格是包在表格外面的一层，没有自己的看法种类 */
+type BodySlot = (typeof BODY_OF_KIND)[StoredViewKind] | 'grouped'
+const BODY_SLOTS: readonly BodySlot[] = [...Object.values(BODY_OF_KIND), 'grouped']
+
 /** 活着的视图宿主：索引重建完成后由装配层逐个静默重取，不靠页面刷新 */
 const liveViewHosts = new Set<ViewHost>()
 
@@ -693,6 +710,7 @@ export class ViewHost {
   private cards: ViewCards | null = null
   /** 页签分支（一次只看一个子块；激活页是渲染器自己的实例状态） */
   private tabs: ViewTabs | null = null
+  private columns: ViewColumns | null = null
   /** children 记录视图当前的显示掩码（命中 id 集；`null` ＝ 无掩码）。`paintChrome` 每次重画现算 */
   private maskIds: Set<string> | null = null
   /** 镜头面板（四轴一个面；懒建一台，切视图只换它读到的活配置） */
@@ -1120,6 +1138,8 @@ export class ViewHost {
         }
         // 页签：成员数变了重建切换条；已有页签的正文变了就地改文案（重建会搬身体编辑器）
         if (this.tabs) this.tabs.sync(targetIds)
+        // 分栏：各列的内容自己跟，这里只管加列、删列、换序
+        if (this.columns && isStructural) this.columns.render()
         // 导图：碰到这棵树里的块才重铺（节点文字没有可局部改的格子）
         if (this.mindmap) this.mindmap.sync(targetIds)
         if (this.grouped) this.grouped.render()
@@ -1346,16 +1366,7 @@ export class ViewHost {
     this.hits.dispose()
     this.outline?.dispose()
     this.outline = null
-    this.table?.dispose()
-    this.table = null
-    this.listTable?.dispose()
-    this.listTable = null
-    this.cards?.dispose()
-    this.cards = null
-    this.calendar?.dispose()
-    this.calendar = null
-    this.mindmap?.dispose()
-    this.mindmap = null
+    this.dropBodies()
     this.title?.dispose()
     this.title = null
     this.cell.dispose()
@@ -1668,6 +1679,7 @@ export class ViewHost {
     else if (view?.kind === 'cards') {
       this.cards?.render()
     } else if (view?.kind === 'tabs') this.tabs?.render()
+    else if (view?.kind === 'columns') this.columns?.render()
     else if (view?.kind === 'calendar') this.calendar?.render()
     else if (view?.kind === 'mindmap') this.mindmap?.render()
     else if (view?.kind === 'table') {
@@ -2120,6 +2132,8 @@ export class ViewHost {
     this.maskIds = !derived && src.kind === 'children' && view !== null ? maskIdsOf(view.filter, this.deps.kb) : null
     const n = this.rowCount()
     this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
+    // 分栏是排版，不是一批记录：「N 项」没有意义
+    this.els.count.hidden = Boolean(derived) || view?.kind === 'columns'
     // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
     this.els.count.classList.remove('prop-pending')
     this.els.count.classList.remove('pending-delay')
@@ -2147,7 +2161,8 @@ export class ViewHost {
      * 文案跟着视图走，不另开按钮。
      */
     const list = view?.kind === 'list-table'
-    const newRowLabel = list ? t('ui.view.newColumn') : t('ui.view.newRow')
+    const columns = view?.kind === 'columns'
+    const newRowLabel = list || columns ? t('ui.view.newColumn') : t('ui.view.newRow')
     const newRowIco = document.createElement('span')
     newRowIco.className = 'queryview-newrow-ico'
     newRowIco.setAttribute('aria-hidden', 'true')
@@ -2157,7 +2172,7 @@ export class ViewHost {
     newRowText.textContent = newRowLabel
     this.els.newRow.replaceChildren(newRowIco, newRowText)
     this.els.newRow.setAttribute('aria-label', newRowLabel)
-    this.els.newRow.dataset.tip = list ? t('ui.view.newColumnTitle') : t('ui.view.newRowTitle')
+    this.els.newRow.dataset.tip = columns ? t('ui.columns.newTitle') : list ? t('ui.view.newColumnTitle') : t('ui.view.newRowTitle')
     this.paintStale()
     this.paintFilters()
     this.paintConditions()
@@ -2866,31 +2881,8 @@ export class ViewHost {
   /* ---------------------------------------------------------- 分支 */
 
   private showOutline(): void {
-    /**
-     * **切回大纲要把每一种身体都拆掉，不止表格**。
-     *
-     * 漏拆的症状不是「多占内存」而是**数据不渲染**：`replaceChildren()` 把渲染器的根
-     * 摘出文档，但实例还活着；再切回那一种看法时 `if (!this.cards)` 为假 ⇒ 不重新
-     * `appendChild`，`render()` 画在一棵已离树的 DOM 上 —— 抬头条数是对的、卡片 0 张。
-     * 洞在「大纲是从哪一种看法切过来的」：表格／结构表被拆了，卡片／页签／日历／导图
-     * （以及分组表）没拆，于是只有它们踩到。
-     *
-     * 判据与 `showBody` 的清理一致：切走就 dispose，不藏一台还在订阅 store 的渲染器。
-     */
-    this.table?.dispose()
-    this.table = null
-    this.listTable?.dispose()
-    this.listTable = null
-    this.grouped?.dispose()
-    this.grouped = null
-    this.cards?.dispose()
-    this.cards = null
-    this.tabs?.dispose()
-    this.tabs = null
-    this.calendar?.dispose()
-    this.calendar = null
-    this.mindmap?.dispose()
-    this.mindmap = null
+    // 留着没拆的那一台已经离了文档，再切回去不会重新挂上：条数是对的，身体一片空白
+    this.dropBodies()
     this.els.table.hidden = true
     this.els.table.replaceChildren()
     this.els.editor.hidden = false
@@ -2976,18 +2968,7 @@ export class ViewHost {
    */
   private suppressEmptyBody(view: ViewConfig): boolean {
     if (this.deps.surface !== 'mount' || view.kind === 'calendar' || this.records().length > 0) return false
-    this.table?.dispose()
-    this.table = null
-    this.listTable?.dispose()
-    this.listTable = null
-    this.cards?.dispose()
-    this.cards = null
-    this.tabs?.dispose()
-    this.tabs = null
-    this.mindmap?.dispose()
-    this.mindmap = null
-    this.grouped?.dispose()
-    this.grouped = null
+    this.dropBodies()
     this.els.table.replaceChildren()
     this.els.table.hidden = true
     // 派生栏的 ViewHost 抬头与 tab 行簇重复（条数/看法/镜头都在簇里），整根藏起才真空；
@@ -2995,6 +2976,15 @@ export class ViewHost {
     // paintChrome 每轮 sync 开头都会 unhide 根——藏起在同一同步尾随其后落下，中间不绘画，不闪。
     if (this.deps.derived) this.els.root.hidden = true
     return true
+  }
+
+  /** 拆掉各种身体，`keep` 那一种留着。拆卸只有这一处：漏一种，它的编辑器就一直在后台听整库的改动 */
+  private dropBodies(keep?: BodySlot): void {
+    for (const slot of BODY_SLOTS) {
+      if (slot === keep) continue
+      this[slot]?.dispose()
+      this[slot] = null
+    }
   }
 
   private showBody(view: ViewConfig): void {
@@ -3012,10 +3002,7 @@ export class ViewHost {
     const groupKey = want === 'table' ? (view.groupBy ?? '') : ''
     this.renderedGroupKey = groupKey
     if (groupKey !== '') {
-      if (want !== 'table') {
-        this.table?.dispose()
-        this.table = null
-      }
+      this.dropBodies('grouped')
       if (this.suppressEmptyBody(view)) return
       this.els.root.hidden = false
       if (!this.grouped) {
@@ -3037,43 +3024,8 @@ export class ViewHost {
       this.grouped.render()
       return
     }
-    if (this.grouped) {
-      this.grouped.dispose()
-      this.grouped = null
-    }
-    /**
-     * 三条渲染器：表格（行＝记录、列＝属性）、结构映射表（表头＝直接子块、一列＝它的孩子）、
-     * 它们**不共用**布局：平表有固定行高与窗口化，结构映射表按内容排。
-     * 所以按 kind 各建各的实例，切走就 dispose（不藏一台还在订阅的）。
-     */
-    /**
-     * 四条渲染器各建各的实例（切走就 dispose，不藏一台还在订阅的）：
-     * `table`／`list-table`／`list`／（其余 kind 还没做，给一句实话）。
-     */
-    if (want !== 'table') {
-      this.table?.dispose()
-      this.table = null
-    }
-    if (want !== 'list-table') {
-      this.listTable?.dispose()
-      this.listTable = null
-    }
-    if (want !== 'cards') {
-      this.cards?.dispose()
-      this.cards = null
-    }
-    if (want !== 'tabs') {
-      this.tabs?.dispose()
-      this.tabs = null
-    }
-    if (want !== 'calendar') {
-      this.calendar?.dispose()
-      this.calendar = null
-    }
-    if (want !== 'mindmap') {
-      this.mindmap?.dispose()
-      this.mindmap = null
-    }
+    // 按 kind 各建各的实例，切走就拆：平表有固定行高与窗口化，结构映射表按内容排，共用不了布局
+    this.dropBodies(BODY_OF_KIND[want])
     this.els.table.hidden = false
     if (this.suppressEmptyBody(view)) return
     this.els.root.hidden = false
@@ -3190,6 +3142,23 @@ export class ViewHost {
         this.els.table.replaceChildren(this.tabs.root)
       }
       this.tabs.render()
+      return
+    }
+    if (want === 'columns') {
+      if (!this.columns) {
+        this.columns = new ViewColumns({
+          store: this.deps.store,
+          write: this.deps.write,
+          columns: () => this.maskedTabs(),
+          view: () => this.view ?? view,
+          wire: (editor, change) => this.deps.wireBody(editor, change),
+          onChange: () => this.deps.onChange(),
+          onFocus: (editor) => this.deps.onFocus(editor),
+          setWidths: (widths) => this.deps.invoke('core.view/set-column-widths', { owner: this.writeOwner, viewId: this.view?.id ?? view.id, widths }),
+        })
+        this.els.table.replaceChildren(this.columns.root)
+      }
+      this.columns.render()
       return
     }
     if (want === 'calendar') {

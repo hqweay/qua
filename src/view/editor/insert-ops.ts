@@ -775,8 +775,10 @@ export class InsertOps {
    * 与查询块的两处不同：
    *   · 容器块**有可写正文**（那一行就是它的名字）⇒ 光标落进块自己，不留尾部空块；
    *   · 空块原地转时也不新增落点块——那一行原地变成容器，光标留在原地。
+   *
+   * `blanks`：随容器一起建几个空子块（分栏要一插进来就看得见两格），同一步撤销。
    */
-  insertViewAfter(id?: string, ownerProps?: Record<string, unknown>): string | null {
+  insertViewAfter(id?: string, ownerProps?: Record<string, unknown>, blanks = 0): string | null {
     const target = id !== undefined && id !== '' ? id : (this.ed.caretBlock() ?? this.ed.rows()[0]?.block.id ?? '')
     if (target === '') return null
     const loc = this.locOf(target)
@@ -790,6 +792,7 @@ export class InsertOps {
           b.props = { ...(b.props ?? {}), ...(ownerProps ?? {}) }
           b.modified = Date.now()
         })
+        for (let i = 0; i < blanks; i++) tx.insert(mkBlock(''), loc.block.id, i)
         return true
       })
       if (!ok) {
@@ -808,13 +811,14 @@ export class InsertOps {
     const pParent = this.paragraphFirstChild(site)
     if (pParent) {
       this.ed.abortUndoEntry()
-      this.ed.requestParagraphParent(pParent, () => this.insertViewAfter(id, ownerProps))
+      this.ed.requestParagraphParent(pParent, () => this.insertViewAfter(id, ownerProps, blanks))
       return null
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : { parentId: site.parentId, index: site.index }
     const view = mkBlock('', ownerProps ? { props: ownerProps } : {})
     const ok = this.ed.write((tx) => {
       tx.insert(view, at.parentId, at.index)
+      for (let i = 0; i < blanks; i++) tx.insert(mkBlock(''), view.id, i)
       return true
     })
     if (!ok) {

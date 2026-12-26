@@ -7183,7 +7183,8 @@ const app: App = {
     if (!view) return ''
     const ownerProps = withBlockOwnerData(undefined, { views: [view], activeView: view.id })
     // 所有 children 源看法都就地画身体（`rowHasInlineViewBody`），插完留在原地即见
-    return ed.insert.insertViewAfter(blockId, ownerProps) ?? ''
+    // 分栏一插进来就该是并排的两格；别的看法从空的起步
+    return ed.insert.insertViewAfter(blockId, ownerProps, view.kind === 'columns' ? 2 : 0) ?? ''
   },
 
   ...pageCommands(pageDeps),

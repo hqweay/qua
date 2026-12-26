@@ -33,6 +33,7 @@ import {
   viewNameOf,
   withFilter,
   withGroup,
+  withColumnWidths,
   withTabsDirection,
   withMindmapDirection,
   withListSort,
@@ -127,6 +128,7 @@ export function viewConfigCommands(
   | 'viewSetWidth'
   | 'viewSetGroup'
   | 'viewSetTabsDirection'
+  | 'viewSetColumnWidths'
   | 'viewSetMindmapDirection'
   | 'viewSetCardsPreset'
   | 'viewSetCardsColumns'
@@ -484,6 +486,18 @@ export function viewConfigCommands(
       if (!view || view.kind !== 'tabs') return false
       if (direction !== 'horizontal' && direction !== 'vertical') return false
       d.owners.write(owner, { views: upsertView(data.views, withTabsDirection(view, direction)) })
+      after(owner)
+      return true
+    },
+
+    /** 分栏列宽：别的 kind 当场拒绝；本来就等宽时再点「等宽」不留一步空撤销 */
+    viewSetColumnWidths: (owner, viewId, widths) => {
+      const data = d.owners.read(owner)
+      const view = data ? resolveView(data, viewId) : null
+      if (!data || view?.kind !== 'columns') return false
+      const next = withColumnWidths(view, widths)
+      if (!next.columns && !view.columns) return true
+      d.owners.write(owner, { views: upsertView(data.views, next) })
       after(owner)
       return true
     },
