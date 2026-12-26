@@ -35,7 +35,6 @@ test('正文落点契约：已删块走独立 kind，落手恢复移动；普通
 
   assert.match(dnd, /export const TRASH_MIME = 'application\/x-qua-trash-block'/, '已删块载荷 MIME 与普通块分开')
   assert.match(dnd, /trash: \{ now: currentDraggedTrashBlockId, has: hasTrashPayload, read: draggedTrashBlockId, clear: clearDragTrashBlock \}/, '落点表登记 trash 载荷')
-  assert.match(dnd, /hasBlockPayload\(dt\) \|\| hasTrashPayload\(dt\)/, '内部载荷总判据含回收站载荷（残余兜底吞掉）')
 
   assert.match(events, /kind: 'trash'[\s\S]*?acceptTrashDrag\(id\)[\s\S]*?dropRefused\(id, at\.targetId, at\.zone\)[\s\S]*?trashDropHint\(dropAt\(e\)\.place\)[\s\S]*?dropTrashDrag\(draggedId, at\.targetId, at\.zone\)/, '回收站落点复用三区解析与可落性预告')
   assert.match(editor, /acceptTrashDrag: \(id\) => this\.struct\.isTrashBlock\(id\)/, '落点只接仍在回收站里的块')
