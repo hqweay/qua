@@ -332,7 +332,7 @@ export interface LibraryBridge {
   /** 查询候选 id（计划由 core 编译，主进程只执行 SQL） */
   candidates?(plan: unknown): Promise<unknown>
   /** 用户写的 SQL：不走上面的具名读面，由只读进程执行，只看得到公开的那几张表 */
-  sql?(sql: string, self: string | null, today: string): Promise<unknown>
+  sql?(sql: string, self: string | null, today: string, values: Readonly<Record<string, string | number | null>>): Promise<unknown>
   /** 候选装载：块＋全部祖先链（可选一层子级） */
   tree?(ids: readonly string[], withChildren: boolean): Promise<unknown>
   catalog?(): Promise<unknown>

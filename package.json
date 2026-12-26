@@ -152,6 +152,7 @@
     "@jsquash/avif": "2.1.1",
     "@lezer/highlight": "^1.2.5",
     "@mdit/plugin-tex": "1.3.0",
+    "echarts": "6.1.0",
     "foliate-js": "1.0.1",
     "fractional-indexing": "^4.0.0",
     "jieba-wasm": "2.4.0",

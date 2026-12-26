@@ -22,6 +22,7 @@ import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, mark
 import type { KernelRegistry } from '../kernel-registry.ts'
 import { SqlRunner } from '../sql-runner.ts'
 import { isAssetHash } from '../../src/core/infra/assets.ts'
+import { isSqlValues } from '../../src/core/query/sql.ts'
 import { isAssetRefValue } from '../../src/core/model/model.ts'
 import { registerExternalFile, resolveExternalFile } from '../external/roots.ts'
 import { SyncService } from '../sync/service.ts'
@@ -700,12 +701,12 @@ export class LibraryManager {
      * 用户写的 SQL：不经写库的宿主，由可以整个杀掉的只读进程执行。
      * 库文件由 sender 所在的窗口推出，页面指定不了别的文件。
      */
-    ipcMain.handle('qua:library/sql', async (e, sql: unknown, self: unknown, today: unknown) => {
+    ipcMain.handle('qua:library/sql', async (e, sql: unknown, self: unknown, today: unknown, values: unknown) => {
       const id = this.libraryOfSender(e.sender.id)
       const dir = id === null ? undefined : this.deps.kernel.helloOf(id)?.dir
       if (!dir) return { status: 'no-library' }
-      if (typeof sql !== 'string' || sql.length > SQL_MAX_CHARS || typeof today !== 'string') return { status: 'bad-args' }
-      return this.sqlRunner.run(join(dir, DB_FILE), { sql, self: typeof self === 'string' ? self : null, today })
+      if (typeof sql !== 'string' || sql.length > SQL_MAX_CHARS || typeof today !== 'string' || !isSqlValues(values)) return { status: 'bad-args' }
+      return this.sqlRunner.run(join(dir, DB_FILE), { sql, self: typeof self === 'string' ? self : null, today, values })
     })
     libraryRelay('qua:library/doc', 'doc')
     libraryRelay('qua:library/doc-window', 'docWindow')

@@ -13,6 +13,16 @@ export const SQL_BLOCK_LANG = 'qua-sql'
 /** 插入时的模板：不改也能跑出结果（最近改过的 20 条） */
 export const SQL_BLOCK_TEMPLATE = 'SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20'
 
+/** 图表的模板：不改也能画出来（每个月新写了多少块） */
+export const SQL_CHART_TEMPLATE = `SELECT substr(created, 1, 7) AS month, count(*) AS blocks
+FROM blocks
+GROUP BY 1
+ORDER BY 1
+---
+{
+  "series": [{ "type": "bar" }]
+}`
+
 /** 用户的 SQL 看得到的全部表；定义在 `kernel/library/public-views.ts`，两边由单测对齐 */
 export const SQL_TABLES = ['blocks', 'tree', 'tags', 'fields', 'field_values', 'links'] as const
 
@@ -23,12 +33,27 @@ export const SQL_MAX_SOURCE = 20_000
 
 export type SqlCell = string | number | null
 
+/** 绑给 `:名字` 的值；`null` ＝ 这一格没填 */
+export type SqlValue = string | number
+export type SqlValues = Readonly<Record<string, SqlValue | null>>
+
+export const SQL_MAX_VALUES = 40
+
+/** 进程边界上的守卫：只放字符串、数和空过去 */
+export function isSqlValues(v: unknown): v is SqlValues {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const values = Object.values(v)
+  return values.length <= SQL_MAX_VALUES && values.every((x) => x === null || (typeof x === 'string' ? x.length <= 1000 : typeof x === 'number' && Number.isFinite(x)))
+}
+
 export interface SqlRequest {
   sql: string
   /** 查询写在哪一块里（`:本块`／`:本页`） */
   self: string | null
   /** 本地日期 `YYYY-MM-DD`（`:今天`） */
   today: string
+  /** 筛选控件里的值；没列在这里的 `:名字` 照样报「不认识」 */
+  values: SqlValues
 }
 
 export type SqlErrorCode =

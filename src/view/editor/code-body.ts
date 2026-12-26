@@ -15,7 +15,7 @@
  * 焦点是唯一裁决。失焦的卸载**延迟一拍**再执行：岛内 ⌘↵ 这类「命令引发的
  * 焦点丢失」会在同一拍里把焦点还回来，不能当成「用户去别处了」。
  */
-import { canonicalLang, LANG_PROP, prop, type Block, type BlockStore } from '../../core/index.ts'
+import { canonicalLang, CODE_TEXT_PROP, LANG_PROP, prop, type Block, type BlockStore } from '../../core/index.ts'
 import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
 import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
 import { mountCodeTextProjection, type CodeProjection } from './code-projections/code-text.ts'
@@ -224,6 +224,21 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const root = document.createElement('div')
   root.className = 'blk-code-body'
 
+  /** 读态里改源码的唯一出口（SQL 块存筛选默认值）：一次一步撤销，与写态写同一格 */
+  const saveCode = (code: string): void => {
+    const ed = opts.getEd?.()
+    if (!ed) return
+    ed.beginUndoEntry()
+    const ok = ed.write((tx) => {
+      tx.patch(blockId, (b) => {
+        b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: code }
+      })
+      return true
+    })
+    if (ok) ed.finishUndoEntry('other', Date.now())
+    else ed.abortUndoEntry()
+  }
+
   const mountRead = () => {
     proj?.dispose()
     proj = null
@@ -236,7 +251,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     const mount: Record<CodeFace, () => CodeProjection> = {
       text: () => mountCodeTextProjection(b, wraps),
       mermaid: () => mountMermaidProjection(b, { onInternalLink: opts.onInternalLink, onExternalLink: opts.onExternalLink }),
-      sql: () => mountSqlProjection(b, { port: opts.sql, ...(readOnly ? {} : { onEdit: () => enterEdit(true) }) }),
+      sql: () => mountSqlProjection(b, { port: opts.sql, ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode }) }),
     }
     proj = mount[face]()
     root.appendChild(proj.el)

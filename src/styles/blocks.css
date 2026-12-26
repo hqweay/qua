@@ -7446,6 +7446,124 @@ button.blk-auto-chip {
 .blk-sql-read[data-state='error'] .blk-sql-note {
   color: var(--ui-warn);
 }
+.blk-sql-chart {
+  height: 280px;
+  padding: var(--ui-gap-5);
+}
+.blk-sql-chart[data-open] path {
+  cursor: pointer;
+}
+/* 筛选：一排靠左，在结果上方；它们管着下面全部内容 */
+.blk-sql-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-3) var(--ui-gap-4);
+  padding: var(--ui-gap-4) var(--ui-gap-5);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.blk-sql-filters[hidden] {
+  display: none;
+}
+.blk-sql-read[data-face='cards'] .blk-sql-filters {
+  padding: 0 0 var(--ui-gap-4);
+  border-bottom: 0;
+}
+.blk-sql-filter-row {
+  display: contents;
+}
+.blk-sql-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+}
+.blk-sql-filter-name {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.blk-sql-pick,
+.blk-sql-input {
+  height: var(--ui-line-h);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.blk-sql-pick {
+  display: inline-flex;
+  align-items: center;
+  max-width: 200px;
+}
+.blk-sql-pick:hover,
+.blk-sql-input:hover {
+  border-color: var(--ui-border);
+}
+.blk-sql-pick-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  cursor: pointer;
+}
+.blk-sql-pick[data-set] {
+  border-color: var(--ui-text);
+}
+.blk-sql-pick[data-set] .blk-sql-pick-value {
+  padding-inline-end: var(--ui-gap-2);
+  color: var(--ui-text);
+}
+.blk-sql-pick-clear {
+  display: inline-flex;
+  padding: 0 var(--ui-gap-3) 0 0;
+  border: 0;
+  background: none;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.blk-sql-pick-clear[hidden] {
+  display: none;
+}
+.blk-sql-pick .ico {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.blk-sql-pick .ico[hidden] {
+  display: none;
+}
+.blk-sql-input {
+  width: 120px;
+  padding: 0 var(--ui-gap-4);
+  font: inherit;
+}
+.blk-sql-input[data-num='1'] {
+  width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+.blk-sql-input::placeholder {
+  color: var(--ui-text-tertiary);
+}
+.blk-sql-filter-act {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.blk-sql-filter-act:hover {
+  color: var(--ui-text);
+}
+.blk-sql-filter-act[hidden] {
+  display: none;
+}
 /* 源是空的：与别的代码块同一句「点击编辑」 */
 .blk-sql-read[data-empty='1'] {
   padding: var(--ui-gap-3) var(--ui-gap-4);

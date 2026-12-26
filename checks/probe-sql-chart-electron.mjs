@@ -1,0 +1,210 @@
+/**
+ * 筛选控件与图表的真机走查：插入图表 → 真画出来 → 换亮暗 → 筛选 → 存默认 → 坏配置。
+ *
+ * 单测管「配置怎么补、控件怎么推」，这里管接线：图真的画成 SVG、颜色跟着主题、
+ * 在输入框里打字不会打进正文。先 `build:test` 与 `build:electron`，再
+ * `node checks/probe-sql-chart-electron.mjs`；给 `QUA_SHOT=目录` 会顺手存图。
+ * 窗口默认不露面，想看着它跑就给 `QUA_SHOW=1`。
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { _electron } from 'playwright-core'
+
+const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
+const dir = mkdtempSync(join(tmpdir(), 'qua-chart-'))
+const env = { ...process.env }
+delete env.ELECTRON_RUN_AS_NODE
+
+let failed = 0
+const check = (name, ok, got) => {
+  if (!ok) failed++
+  console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : `  ${JSON.stringify(got)}`}`)
+}
+
+const quiet = process.env.QUA_SHOW ? [] : ['-r', join(ROOT, 'checks/quiet-window.cjs')]
+const app = await _electron.launch({ args: [...quiet, ROOT, `--user-data-dir=${dir}`], env, timeout: 30_000 })
+try {
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  const net = []
+  page.on('request', (r) => /^https?:/.test(r.url()) && net.push(r.url()))
+  page.on('pageerror', (e) => check('没有未捕获的错误', false, e.message))
+  await page.waitForFunction(() => Boolean(window.__qua))
+  const invoke = (name, args = {}) => page.evaluate(([n, a]) => window.__qua.invoke(n, a), [name, args])
+  const shot = async (name) => {
+    if (!process.env.QUA_SHOT) return
+    await page.waitForTimeout(350)
+    // 窗口没露面时浮层的入场动画停在第一帧，直接跳到末尾才拍得到
+    await page.screenshot({ path: join(process.env.QUA_SHOT, `${name}.png`), animations: 'disabled' })
+  }
+  const face = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('#editor .blk-sql-read')
+      if (!el) return null
+      const svg = el.querySelector('.blk-sql-chart svg')
+      const box = svg?.getBoundingClientRect()
+      const marks = [...(svg?.querySelectorAll('path') ?? [])].filter((p) => p.getAttribute('fill')?.startsWith('var('))
+      return {
+        face: el.dataset.face,
+        state: el.dataset.state,
+        note: el.querySelector('.blk-sql-note')?.textContent,
+        rows: [...el.querySelectorAll('tbody tr')].map((r) => [...r.cells].map((c) => c.textContent)),
+        texts: [...(svg?.querySelectorAll('text') ?? [])].map((x) => x.textContent),
+        fills: marks.map((p) => [p.getAttribute('fill'), getComputedStyle(p).fill]),
+        size: box && [Math.round(box.width), Math.round(box.height)],
+        spill: box ? [...svg.querySelectorAll('text')].filter((x) => { const r = x.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1 }).map((x) => x.textContent) : [],
+        filters: [...el.querySelectorAll('.blk-sql-filter')].map((x) => [x.querySelector('.blk-sql-filter-name').textContent, x.querySelector('input')?.value ?? x.querySelector('.blk-sql-pick-value').textContent]),
+        acts: [...el.querySelectorAll('.blk-sql-filter-act')].filter((x) => !x.hidden).map((x) => x.textContent),
+      }
+    })
+  const until = async (pred, ms = 6000) => {
+    const end = Date.now() + ms
+    let last
+    do {
+      last = await face()
+      if (last && pred(last)) return [true, last]
+      await page.waitForTimeout(80)
+    } while (Date.now() < end)
+    return [false, last]
+  }
+  const act = (label) => page.locator(`#editor .blk-sql-act[aria-label="${label}"]`)
+  const write = async (code) => {
+    await act('编辑代码').click()
+    await page.locator('#editor .blk-code-edit .cm-content').waitFor()
+    await page.keyboard.press('Control+A')
+    await page.keyboard.insertText(code)
+    await page.keyboard.press('Escape')
+  }
+  const source = () => page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._lang === 'qua-sql')?.props?._code)
+
+  await invoke('core.page/create', { name: '图表走查' })
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
+  for (const line of ['苹果一号', '苹果二号', '香蕉一号']) {
+    await page.keyboard.type(line)
+    await page.keyboard.press('Enter')
+  }
+  // 没露面的窗口一秒只画几帧，动画量不出来；录屏开着，它才照常逐帧画
+  const cdp = await page.context().newCDPSession(page)
+  cdp.on('Page.screencastFrame', (e) => void cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }).catch(() => {}))
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 10 })
+  // 每帧记一次最高那根柱子：一露面就是满的，说明入场动画被截掉了
+  await page.evaluate(() => {
+    const seen = (window.__barHeights = [])
+    const tick = () => {
+      const bars = [...document.querySelectorAll('#editor .blk-sql-chart path[fill="var(--ui-text)"]')]
+      if (bars.length > 0) seen.push(Math.round(Math.max(...bars.map((p) => p.getBBox().height))))
+      if (seen.length < 120) requestAnimationFrame(tick)
+    }
+    tick()
+  })
+  await page.keyboard.type('/echarts')
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-code-edit .cm-content').waitFor()
+  await page.keyboard.press('Escape')
+  let [ok, got] = await until((f) => f.face === 'chart' && f.fills.length > 0)
+  check('斜杠插入图表，模板不改就画出来', ok, got)
+  await page.waitForFunction(() => window.__barHeights.length >= 120)
+  const grown = await page.evaluate(() => window.__barHeights)
+  await cdp.detach()
+  const full = grown.at(-1)
+  check('柱子是长出来的，不是一露面就满', full > 20 && grown.filter((h) => h > 1 && h < full - 1).length >= 3, grown.slice(0, 40))
+
+  const data = "SELECT '一月' AS 月份, 42 AS 笔记, 18 AS 任务 UNION ALL SELECT '二月', 88, 35 UNION ALL SELECT '三月', 161, 60 UNION ALL SELECT '四月', 73, 52"
+  await write(`${data}\n---\n{ "title": { "text": "新增文档" }, "series": [{ "type": "bar" }] }`)
+  ;[ok, got] = await until((f) => f.texts.includes('三月') && f.texts.includes('新增文档'))
+  const light = got?.fills.find(([a]) => a === 'var(--ui-text)')?.[1]
+  check('轴、标题、柱子都在，颜色真的解析出来了', ok && Boolean(light) && light !== 'none' && got.spill.length === 0, got)
+  await shot('chart-bar')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const ink = (f) => f.fills.find(([a]) => a === 'var(--ui-text)')?.[1]
+  ;[ok, got] = await until((f) => ink(f) !== undefined && ink(f) !== light)
+  const dark = ink(got)
+  check('换成深色，图的颜色跟着变，没有重画', dark !== undefined && dark !== light, { light, dark })
+  await shot('chart-bar-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+
+  const bar = page.locator('#editor .blk-sql-chart path[fill="var(--ui-text)"]').nth(2)
+  const at = await bar.boundingBox()
+  const bars = (await face()).fills.filter(([a]) => a === 'var(--ui-text)').length
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+  ;[ok, got] = await until((f) => f.texts.some((x) => /161/.test(x)) && f.texts.filter((x) => x.includes('三月')).length > 1)
+  check('指上去看得到数，那根柱子还在', ok && got.fills.filter(([a]) => a === 'var(--ui-text)').length >= bars, { bars, got })
+  await shot('chart-hover')
+
+  await write(`${data}\n---\n{ "series": [{ "type": "line", "areaStyle": {} }, { "type": "line" }] }`)
+  ;[ok, got] = await until((f) => f.texts.includes('笔记') && f.texts.includes('任务'))
+  check('两组数有图例', ok, got?.texts)
+  await shot('chart-line')
+  await write("SELECT '知识管理' AS 领域, 42 AS 条数 UNION ALL SELECT '内容创作与发布的一个很长的名字', 21 UNION ALL SELECT '<b>身心健康</b>', 17 UNION ALL SELECT '读书', 9\n---\n{ \"series\": [{ \"type\": \"pie\" }] }")
+  ;[ok, got] = await until((f) => f.texts.some((x) => x.includes('<b>')))
+  check('饼图：名字里的标签只是字，长名字不冲出边', ok && got.spill.length === 0, got)
+  await shot('chart-pie')
+
+  await act('看表格').click()
+  ;[ok, got] = await until((f) => f.face === 'table' && f.rows.length === 4)
+  check('能切到表格看原数', ok, got)
+  await act('看图表').click()
+  ;[ok] = await until((f) => f.face === 'chart' && f.fills.length > 0)
+  check('再切回图表', ok)
+
+  await write('SELECT \'x\' AS a, 2 AS b\n---\n{ "series": [{ "type": "bar", "symbol": "image://https://example.com/x.png" }] }')
+  ;[ok, got] = await until((f) => f.state === 'error')
+  check('图表里的联网图片被拒，数照样给看', ok && /图片/.test(got.note) && got.rows.length === 1, got)
+
+  await write(`SELECT id, text AS 名称 FROM blocks
+WHERE text LIKE '%一号' OR text LIKE '%二号'
+GROUP BY id HAVING (:关键词 IS NULL OR text LIKE '%' || :关键词 || '%') AND (:开始日期 IS NULL OR created >= :开始日期)
+ORDER BY 2`)
+  ;[ok, got] = await until((f) => f.filters.length === 2 && f.rows.length === 3)
+  check('SQL 里写了名字，上面就长出控件；空着不筛', ok && got.filters[0].join() === '关键词,' && got.filters[1].join() === '开始日期,不限', got)
+  await shot('filters')
+
+  const before = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.text).join('|'))
+  await page.locator('#editor .blk-sql-input').click()
+  await page.keyboard.type('苹果', { delay: 60 })
+  ;[ok, got] = await until((f) => f.rows.length === 2)
+  const focused = await page.evaluate(() => document.activeElement?.className)
+  const after = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.text).join('|'))
+  check('打字就筛，光标留在框里，正文一个字没变', ok && focused === 'blk-sql-input' && before === after, { got, focused })
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  ;[ok, got] = await until((f) => f.rows.length === 3)
+  check('退格只删框里的字，块还在', ok, got)
+
+  await page.keyboard.type('香蕉')
+  ;[ok, got] = await until((f) => f.rows.length === 1 && f.acts.length === 2)
+  await page.locator('#editor .blk-sql-filter-act', { hasText: '存为默认' }).click()
+  ;[ok, got] = await until((f) => f.acts.length === 0 && f.rows.length === 1)
+  check('存为默认：写进源码开头，按钮收起', ok && (await source()).startsWith('-- :关键词 = 香蕉\nSELECT'), { got, src: await source() })
+
+  await page.locator('#editor .blk-sql-pick-value').click()
+  await page.locator('.datepick-pop').waitFor()
+  await shot('filters-date')
+  await page.locator('.datepick-pop button', { hasText: /^明天$/ }).first().click()
+  ;[ok, got] = await until((f) => /^\d{4}-\d\d-\d\d$/.test(f.filters[1]?.[1]) && f.rows.length === 0)
+  check('日期从日历里选，选了就筛', ok, got)
+  await page.locator('#editor .blk-sql-pick-clear').click()
+  ;[ok, got] = await until((f) => f.filters[1]?.[1] === '不限' && f.rows.length === 1)
+  check('点叉清掉', ok, got)
+
+  await write("SELECT DISTINCT tag AS 名字 FROM tags WHERE (:标签 IS NULL OR tag = :标签)")
+  ;[ok, got] = await until((f) => f.filters[0]?.[0] === '标签' && f.rows.length > 1)
+  const want = got.rows[1][0]
+  await page.locator('#editor .blk-sql-pick-value').click()
+  const option = page.locator('.layer-item').filter({ hasText: want }).first()
+  await option.waitFor()
+  await shot('filters-menu')
+  await option.click()
+  ;[ok, got] = await until((f) => f.rows.length === 1)
+  check('标签的候选从库里来，选一个就筛', ok && got.rows[0][0] === want && got.filters[0][1] === want, got)
+
+  check('全程没有联网', net.length === 0, net)
+} finally {
+  await app.close()
+  rmSync(dir, { recursive: true, force: true })
+}
+console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项没过`)
+process.exit(failed === 0 ? 0 : 1)

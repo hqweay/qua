@@ -6279,6 +6279,8 @@ const sqlPort = createSqlPort({
   store: blocks,
   flush: () => flushSave(),
   open: (blockId) => void registry.invoke('core.block/focus-block', { blockId }, 'editor'),
+  layers,
+  propDefs: () => kb.propDefs(),
 })
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
