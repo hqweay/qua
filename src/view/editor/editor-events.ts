@@ -497,7 +497,7 @@ export interface EditorBridge {
    * 菜单里依光标的动作（插入原子／提及命中）才按真实落点算；量不到时缺席，
    * 由装配层回落块首——块标在行首左侧，归 0 与它的几何位置一致。
    */
-  onBlockMenu: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement, offset?: number) => void
+  onBlockMenu: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: Element, offset?: number) => void
   /**
    * **右键落在正文的文本选区上**（选区非空、且落点在选区里）。
    *
@@ -1931,7 +1931,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       el.dataset.blockId,
       rect,
       undefined,
-      target instanceof HTMLElement ? target : undefined,
+      target instanceof Element ? target : undefined,
       clickOffset ?? undefined,
     )
   })

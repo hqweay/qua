@@ -233,7 +233,7 @@ export interface MenuTarget {
 export interface MenuRequest {
   /** 打开哪一种浮层——**不是**绑定种类（面板枚举命令表，不绑定表） */
   kind: 'palette' | 'menu' | 'slash'
-  anchor: DOMRect | null
+  anchor: DOMRect | (() => DOMRect | null) | null
   title?: string
   prefix?: string
   /**
@@ -264,8 +264,8 @@ export interface MenuRequest {
   onPick?: (row: MenuRow, decl: CommandDecl | undefined) => void
   /** 关掉时回调（斜杠菜单用来复位内部状态） */
   onClose?: () => void
-  /** 这次打开的触发元素（点/右键的那个节点）；给了它，同一处再触发一次＝收起（toggle） */
-  trigger?: HTMLElement
+  /** 这次打开的触发元素（点/右键的那个节点，含行内 SVG 图标）；给了它，同一处再触发一次＝收起（toggle） */
+  trigger?: Element
   /**
    * 触发的稳定身份（与 `trigger` 并存）：正文行会被重渲染换节点，元素身份会断；
    * 同一块/同一枚原子再触发一次按 key 认 toggle，不靠节点还在不在。

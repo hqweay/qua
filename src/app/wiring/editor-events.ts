@@ -113,7 +113,7 @@ export interface EditorEventsDeps {
   }
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
-  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
+  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | (() => DOMRect | null) | null, title?: string, instanceOnly?: boolean) => void
   refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
   /** 镜像标题/尾部 `#`/`##`：复用正文同一份触发选择器，只换写入落点 */
   openMirrorTrigger: (req: MirrorTriggerRequest) => void

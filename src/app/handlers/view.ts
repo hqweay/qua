@@ -268,7 +268,7 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.showMenu({
       kind: 'menu',
       prefix: 'block/',
-      anchor: el?.getBoundingClientRect() ?? null,
+      anchor: () => (el?.isConnected ? el.getBoundingClientRect() : (app.ed.blockEl(id)?.getBoundingClientRect() ?? null)),
       width: BLOCK_MENU_WIDTH,
       // 这一块不在正文里（记录面/别处）⇒ 目标 ctx 走块级那一份
       target: { blockId: id, surface: el ? 'editor' : 'record' },
@@ -276,7 +276,7 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     return true
   },
   'core.menu/slash': (_a, app) => {
-    app.showMenu({ kind: 'slash', anchor: app.ed.caretRect(), title: t('menu.title.slash'), query: '' })
+    app.showMenu({ kind: 'slash', anchor: () => app.ed.caretRect(), title: t('menu.title.slash'), query: '' })
     return true
   },
   'core.layer/close': (_a, app) => {

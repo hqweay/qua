@@ -119,7 +119,7 @@ function openEmbedViewMenu(host: Block): void {
   if (!model) return
   layers.openMenu({
     rows: model.rows,
-    anchor: getEd().blockEl(host.id)?.getBoundingClientRect() ?? null,
+    anchor: () => (getEd().blockEl(host.id)?.getBoundingClientRect() ?? null),
     width: MENU_WIDTHS.compact,
     title: t('menu.label.views'),
     searchable: false,
@@ -892,7 +892,7 @@ function showChildPropsPicker(blockId: string): void {
   }
   layers.openMenu({
     rows: rows(),
-    anchor: getEd().caretRect(),
+    anchor: () => getEd().caretRect(),
     // 标签块上的声明对**所有成员**的子块生效（解析链含标签）；普通块只对自己的子块
     title: t(hasList(parent, 'tag') ? 'menu.label.childPropsTag' : 'menu.label.childProps'),
     // 行只剩短标签＋状态（长解释已走 ⓘ tip）：按行形状报 standard，不吃缺省 wide

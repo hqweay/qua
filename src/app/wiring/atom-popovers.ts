@@ -773,10 +773,15 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         args: { noteId },
       },
     ]
+    const rowRect = deps.getEd().blockEl(hit.blockId)?.getBoundingClientRect() ?? null
     deps.showMenu({
       kind: 'menu',
       prefix: 'anno/',
-      anchor: rect,
+      anchor: () => {
+        const now = deps.getEd().blockEl(hit.blockId)?.getBoundingClientRect()
+        if (!now || !rowRect) return null
+        return new DOMRect(now.left + (rect.left - rowRect.left), now.top + (rect.top - rowRect.top), 0, 0)
+      },
       width: MENU_WIDTHS.compact,
       title: t('menu.title.anno'),
       extraRows: rows,

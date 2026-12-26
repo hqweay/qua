@@ -224,7 +224,12 @@ export interface MenuTab {
 export interface MenuOpts {
   /** 没有 `tabs` 时的行集；给了 `tabs` 即从页签里取 */
   rows?: Row[]
-  anchor: DOMRect | null
+  /**
+   * 菜单锚点：`null`＝居中（命令面板这类无锚点面板）；函数＝实时求值（滚动/改窗跟着走）。
+   * 矩形快照仍兼容旧调用，但打开时若给了 `trigger`，会按「快照相对触发元素的偏移」
+   * 在滚动时实时跟随触发元素；没有触发元素时滚动会收起菜单，不留一份钉在屏幕上的旧菜单。
+   */
+  anchor: DOMRect | (() => DOMRect | null) | null
   /** 同一张菜单里的互斥页签；搜索框与键盘留在原处，切页签只换当前行集 */
   tabs?: readonly MenuTab[]
   /** 首开的页签 id（缺省第一页；找不到回落第一页） */
@@ -291,7 +296,7 @@ export interface MenuOpts {
    * 不给（菜单行二级入口、键盘入口）＝不能 toggle；若是在选中回调里同步开的
    * 下一问，按「换题」处理（不重播入场，见 `pickActive`）。
    */
-  trigger?: HTMLElement
+  trigger?: Element
   /**
    * 触发的稳定身份（与 `trigger` 并存）：正文行会被重渲染换节点，元素身份会断；
    * 同一块/同一枚原子再触发一次按 key 认 toggle，不靠节点还在不在。
@@ -490,7 +495,11 @@ export class Layers {
    */
   private popClose: (() => void) | null = null
   /** 菜单/浮层的触发元素（`MenuOpts.trigger` 的去处；关闭时清掉） */
-  private menuTrigger: HTMLElement | null = null
+  private menuTrigger: Element | null = null
+  /** 菜单的实时锚点求解（显式函数，或由触发元素＋快照偏移合成）；无则静态锚点 */
+  private menuAnchorFn: (() => DOMRect | null) | null = null
+  /** 菜单本次是否带锚点（非居中面板）：静态锚点滚轮时收起，避免钉在屏幕上 */
+  private menuAnchored = false
   /** 触发的稳定 key（`MenuOpts.triggerKey` 的去处；正文行重渲染换节点时 toggle 靠它认） */
   private menuTriggerKey: string | null = null
   /**
@@ -506,7 +515,7 @@ export class Layers {
    * 下一次按下在捕获阶段作废。它让「栈外必关」与「按钮再点＝关」同时成立，
    * 不需要给触发元素留终身豁免（那会让左键点回右键过的同一段文字永远不关）。
    */
-  private closedByPointer: { el: HTMLElement | null; key: string | null } | null = null
+  private closedByPointer: { el: Element | null; key: string | null } | null = null
   private popTriggerEl: HTMLElement | null = null
   private popTriggerKey: string | undefined = undefined
   /** 抽屉打开之前焦点在哪（同上） */
@@ -852,7 +861,34 @@ export class Layers {
     this.open = true
     // drag 区在事件层吞掉 mousedown：菜单开着时让出顶栏，点它才能走到栈外关闭判据
     document.body.dataset.menuOpen = '1'
-    this.place(root.el, o.anchor)
+    const rawAnchor = o.anchor
+    const triggered = o.trigger && o.trigger.isConnected ? o.trigger : null
+    const triggerRect = triggered ? triggered.getBoundingClientRect() : null
+    const snapshot = rawAnchor !== null && typeof rawAnchor !== 'function' ? rawAnchor : null
+    let anchorFn: (() => DOMRect | null) | null = null
+    if (typeof rawAnchor === 'function') anchorFn = rawAnchor
+    else if (snapshot !== null && triggered && triggerRect) {
+      anchorFn = () => {
+        if (!triggered.isConnected) return null
+        const r = triggered.getBoundingClientRect()
+        return new DOMRect(
+          r.left + (snapshot.left - triggerRect.left),
+          r.top + (snapshot.top - triggerRect.top),
+          snapshot.width,
+          snapshot.height,
+        )
+      }
+    }
+    this.menuAnchored = rawAnchor !== null
+    this.menuAnchorFn = anchorFn
+    const menuAnchor = typeof rawAnchor === 'function' ? rawAnchor() : rawAnchor
+    if (this.menuAnchored && !menuAnchor) {
+      this.closeMenu(false)
+      return
+    }
+    this.place(root.el, menuAnchor)
+    window.addEventListener('scroll', this.onMenuScroll, true)
+    window.addEventListener('resize', this.onMenuScroll)
     if (root.searchable && o.focusSearch !== false && root.inputEl) {
       const input = root.inputEl
       requestAnimationFrame(() => {
@@ -1680,6 +1716,10 @@ export class Layers {
 
   closeMenu(notify = true): void {
     if (!this.open) return
+    window.removeEventListener('scroll', this.onMenuScroll, true)
+    window.removeEventListener('resize', this.onMenuScroll)
+    this.menuAnchorFn = null
+    this.menuAnchored = false
     this.clearHoverTimers()
     this.hoverSuppressedRow = null
     const focusLevel = this.levels.find((l) => l.el.contains(document.activeElement))
@@ -1701,6 +1741,34 @@ export class Layers {
     fr?.restore(overlay)
     this.focusToolTargetIfTop()
     if (notify) cb?.()
+  }
+
+  /** 菜单滚动重定位：实时锚点跟着触发元素走；纯快照（无触发元素）滚轮即收起，不钉在屏幕上 */
+  private onMenuScroll = (e: Event): void => {
+    if (!this.open) return
+    const target = e.target
+    if (target instanceof Node && this.levels.some((l) => l.el.contains(target))) return
+    if (!this.menuAnchorFn) {
+      if (this.menuAnchored) this.closeMenu()
+      return
+    }
+    const root = this.levels[0]
+    if (!root) return
+    const anchor = this.menuAnchorFn()
+    if (!anchor) {
+      this.closeMenu()
+      return
+    }
+    this.place(root.el, anchor)
+    for (const level of [...this.levels.slice(1)]) {
+      const parent = level.parent
+      if (!parent) continue
+      if (!parent.rowEl.isConnected) {
+        this.closeChild(parent.level)
+        continue
+      }
+      this.placeSub(level.el, parent.rowEl)
+    }
   }
 
   /**
@@ -2221,6 +2289,14 @@ export class Layers {
       this.closePopover()
       return
     }
+    /**
+     * 新浮层的锚点常常住在**正要被拆掉的旧面里**（中心筛选里的「编辑条件…」开条件树）：
+     * 先量一次新锚点、并记下旧面的实时锚点，再拆旧面。拆完若新锚点已不在树上，
+     * 就继承旧面的实时锚点——否则 placePopover 会因锚点消失当场把新面关掉，
+     * 表现为「点编辑条件没反应」，而滚动时旧面原本指向的那处仍是正确参照。
+     */
+    const beforeAnchor = anchor?.() ?? null
+    const inheritedAnchor = beforeAnchor !== null ? (this.popAnchor ?? this.menuAnchorFn) : null
     this.closePopover()
     // 同屏只留最后打开的那一个瞬时面（与 `openMenu` 收在同一处，理由见那里）：
     // 菜单里点「视图选项…」等入口时，旧菜单不能留在浮层背后继续接 Esc／点外关闭。
@@ -2241,7 +2317,7 @@ export class Layers {
     this.popAlign = opts?.align ?? 'left'
     this.popPassThrough = opts?.passThrough === true
     this.popClose = onClose ?? null
-    this.popAnchor = anchor
+    this.popAnchor = anchor?.() !== null ? anchor : (inheritedAnchor ?? anchor)
     this.popPlacement = placement
     /**
      * 焦点归还：浮层本身**不抢**焦点（只有里面的输入框在 autofocus 时才会拿走），

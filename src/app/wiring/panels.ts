@@ -540,7 +540,7 @@ export function setupPanels(deps: PanelsDeps) {
     })
     layers.openMenu({
       rows: [...newRow(''), ...rootRow(), ...choice.rows('')],
-      anchor: anchor ?? deps.getEd().caretRect(),
+      anchor: () => anchor ?? deps.getEd().caretRect(),
       // 同一颗值按钮再点一次＝收起（toggle）
       ...(trigger ? { trigger } : {}),
       // 标题说明**默认范围**（域是方便筛的默认值，不是白名单）；输入框说「可以搜全库」

@@ -743,7 +743,7 @@ export interface ViewEvents {
    * 装配层据此附「移除这次露面」。
    * `offset` ＝ 右键点击点的模型偏移（见 `EditorBridge.onBlockMenu`），量不到时缺席。
    */
-  blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement, offset?: number) => void
+  blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: Element, offset?: number) => void
   /**
    * **给段落（`_style:'p'`）加子块被拒**：装配层问一次「转为列表项并继续」。
    *

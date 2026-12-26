@@ -276,7 +276,7 @@ const openAutomationMenu = (blockId: string): void => {
     if (blockId === '' || !kb.get(blockId)) return
     layers.openMenu({
       rows: automationRows(blockId),
-      anchor: getEd().blockEl(blockId)?.getBoundingClientRect() ?? null,
+      anchor: () => (getEd().blockEl(blockId)?.getBoundingClientRect() ?? null),
       title: t('menu.cat.automation'),
       width: MENU_WIDTHS.standard,
       searchable: false,
@@ -608,7 +608,7 @@ function showSlashFull(): void {
 function openTrigger(
   ch: TriggerChar,
   query: string,
-  anchor: DOMRect | null,
+  anchor: DOMRect | (() => DOMRect | null) | null,
   title?: string,
   instanceOnly = false,
   landing: HashPickLanding = editorLanding,

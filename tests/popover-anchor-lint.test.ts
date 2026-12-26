@@ -14,8 +14,19 @@ import { scanPopoverAnchors } from '../scripts/check-popover-anchors.mjs'
 
 const layersStub = `class Layers {
   openPopover(render: (host: HTMLElement) => void, anchor: (() => DOMRect | null) | null): void {
+    const beforeAnchor = anchor?.() ?? null
+    const inheritedAnchor = beforeAnchor !== null ? (this.popAnchor ?? this.menuAnchorFn) : null
     window.addEventListener('scroll', this.reflow, true)
   }
+  openMenu(o: MenuOpts): void {
+    window.addEventListener('scroll', this.onMenuScroll, true)
+    const r = triggered.getBoundingClientRect()
+    new DOMRect(r.left + (snapshot.left - triggerRect.left), r.top, 0, 0)
+  }
+  closeMenu(): void {
+    window.removeEventListener('scroll', this.onMenuScroll, true)
+  }
+  private onMenuScroll = (e: Event): void => { this.place(this.levels[0].el, null); this.closeMenu() }
   private placePopover(): void {
     const anchor = this.popAnchor?.() ?? null
   }
@@ -50,6 +61,29 @@ test('浮层锚点检查：快照锚点（openPopover / openLens）必须报错�
     assert.match(violations[0].message, /openPopover/)
     assert.match(violations[1].message, /openLens/)
     assert.equal(violations[0].line, 2)
+    assert.equal(violations[1].line, 3)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('浮层锚点检查：菜单传矩形快照且没有 trigger 必须报错指到行号', () => {
+  const dir = fixture(
+    [
+      'export function bad(layers, el, app) {',
+      '  layers.openMenu({ rows: [], anchor: el.getBoundingClientRect() })',
+      '  app.showMenu({ kind: "slash", anchor: app.ed.caretRect() })',
+      '  layers.openMenu({ rows: [], anchor: el.getBoundingClientRect(), trigger: el })',
+      '  layers.openMenu({ rows: [], anchor: () => el.getBoundingClientRect() })',
+      '}',
+    ].join('\n'),
+  )
+  try {
+    const violations = scanPopoverAnchors(dir)
+    assert.equal(violations.length, 2, '两条无 trigger 的快照菜单都要被点名')
+    assert.match(violations[0].message, /openMenu/)
+    assert.equal(violations[0].line, 2)
+    assert.match(violations[1].message, /showMenu/)
     assert.equal(violations[1].line, 3)
   } finally {
     rmSync(dir, { recursive: true, force: true })
