@@ -798,17 +798,23 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
    * 与「选图片」同一条理由：要跟用户要**一句话**，而命令 handler 不许碰 DOM。
    */
 function showLinkComposer(): void {
+  const ed = getEd()
+  const at = ed.readSel() ?? ed.sel
   layers.openPopover(
     (host) =>
       renderLinkComposer(host, {
         // 仍然走命令面：插入是写动作，撤销/落盘/审计都在那条路上
         insert: (url, text) => {
           layers.closePopover()
+          if (at) {
+            if (!ed.store.find(at.aBlock)) return
+            ed.setSel(at)
+          }
           void getRegistry().invoke('core.editor/insert-link', { url, text }, 'popover', uiCtx())
         },
         toast: (text, kind) => toast(text, kind),
       }),
-    () => getEd().caretRect(),
+    () => at ? ed.caretRectAt(at.aBlock, at.aOff) : ed.caretRect(),
   )
 }
 

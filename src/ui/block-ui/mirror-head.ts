@@ -32,7 +32,7 @@ export interface MirrorHeadDeps {
   /** 按 → / Esc 回到镜像元素框选态（不进入源标题或标签） */
   onSelectHost: () => void
   /** 按 ↑ / ↓ 从当前宿主沿可见行继续导航 */
-  onMoveVertical: (dir: -1 | 1) => void
+  onMoveAdjacent: (dir: -1 | 1, horizontal?: boolean) => void
   /** 当前配置的折叠快捷键：折/展当前摆放的镜像岛 */
   onToggleCollapse?: () => boolean
   /** 覆盖层打开时按键归覆盖层（与 dispatch 的 layerOpen 同口径） */
@@ -164,7 +164,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       e.stopPropagation()
       if (deps.keysBlocked?.()) return
       headWanted = false
-      deps.onMoveVertical(e.key === 'ArrowUp' ? -1 : 1)
+      deps.onMoveAdjacent(e.key === 'ArrowUp' ? -1 : 1)
       return
     }
     if (e.key === 'Backspace') {
@@ -187,9 +187,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       e.preventDefault()
       e.stopPropagation()
       if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !deps.keysBlocked?.()) {
-        headWanted = false
-        targetRow()?.removeAttribute('data-mirror-edge')
-        deps.onMoveVertical(-1)
+        deps.onMoveAdjacent(-1, true)
       }
       return
     }

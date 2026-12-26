@@ -563,7 +563,7 @@ export interface ViewOpts {
   /** 折叠镜像源块内 Esc：还原外层同一宿主的元素框选（展开态返回 false，仅退出编辑） */
   returnEmbedMirror?: () => boolean
   /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
-  leaveEmbedEdge?: (dir: -1 | 1) => boolean
+  leaveEmbedEdge?: (dir: -1 | 1, horizontal?: boolean) => boolean
   /**
    * 这一台编辑器是不是「某一次露面的岛」：是则值为**露面宿主块 id**。
    *
@@ -1009,7 +1009,7 @@ export class BlockEditor {
   /** 镜像岛所属的外层编辑器（宿主行住在那台 doc 里） */
   embedOwner?: BlockEditor
   /** 展开镜像岛越界时交回外层摆放（只由自动镜像岛注入） */
-  readonly leaveEmbedEdge?: (dir: -1 | 1) => boolean
+  readonly leaveEmbedEdge?: (dir: -1 | 1, horizontal?: boolean) => boolean
   /** 外层编辑器按宿主块登记的镜像摆放控制器（同一 hostId 只在本编辑器内寻址） */
   private readonly mirrorPlacements = new Map<string, MirrorPlacementController>()
   /** 当前框选的自动镜像宿主 id（宿主内单个元素选中，非整行块选区） */
@@ -3195,6 +3195,17 @@ export class BlockEditor {
 
   caretOffset(): number {
     return this.sel?.aOff ?? 0
+  }
+
+  /** 在正文坐标上实时测量；表单拿走 DOM 焦点后，锚仍随原行滚动，而不是消失。 */
+  caretRectAt(id: string, offset: number): DOMRect | null {
+    const pos = this.posAt(id, offset)
+    if (!pos) return null
+    const range = document.createRange()
+    range.setStart(pos.node, pos.off)
+    range.collapse(true)
+    const rect = range.getBoundingClientRect()
+    return rect.width || rect.height ? rect : (this.txEl(id)?.getBoundingClientRect() ?? null)
   }
 
   caretRect(): DOMRect | null {

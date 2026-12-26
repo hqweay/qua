@@ -21,6 +21,8 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { runProbe } from './run-probe.mjs'
+import { pickerAndMirrorEdges } from './picker-mirror-edges.mjs'
+import { linkComposerAnchor } from './link-composer-anchor.mjs'
 import { inflateSync } from 'node:zlib'
 import { assert, freshPage as baseFreshPage, key as kbd, launch, MOD, openPage, reopenPage, resolveBase } from '../scripts/harness.mjs'
 import { seedBookBytes } from '../src/core/fixtures/assets.ts'
@@ -17547,13 +17549,15 @@ await check('T112b 副别名点名插入：行显别名、锚文本跟随别名�
     })
     await page.waitForTimeout(120)
     await page.keyboard.type(typed)
+    // 面包屑在标题之前；只比标题，块候选须有展示用方括号，落笔目标仍由后面的模型断言校验。
+    const expected = typed.startsWith('@') ? `[${startsWith}]` : startsWith
     await page.waitForFunction(
-      (want) => [...document.querySelectorAll('.layer-item')].some((el) => (el.textContent ?? '').trim().startsWith(want)),
-      startsWith,
+      (want) => [...document.querySelectorAll('.layer-item .layer-label')].some((el) => el.textContent?.trim() === want),
+      expected,
     )
     const idx = await page.evaluate(
-      (want) => [...document.querySelectorAll('.layer-item')].findIndex((el) => (el.textContent ?? '').trim().startsWith(want)),
-      startsWith,
+      (want) => [...document.querySelectorAll('.layer-item')].findIndex((el) => el.querySelector('.layer-label')?.textContent?.trim() === want),
+      expected,
     )
     await page.locator('.layer-item').nth(idx).click({ modifiers })
     await page.waitForTimeout(250)
@@ -55123,6 +55127,25 @@ await check('T495 公式粘贴走同一路由；数学块标题可写、公式�
   assert(hasMathRow, '划选气泡应出现数学式入口')
   await ctx.close()
   return '粘贴同一路由、标题可写而身体独立、源可写、气泡有数学式'
+})
+
+await check('T592 @/# 同名候选显示来源，镜像首尾左右键落相邻行端而不是沿列定位', async () => {
+  const { page, ctx } = await freshPage(browser, base)
+  try {
+    await pickerAndMirrorEdges(page)
+    return '来源在上、块候选显示方括号、高亮、实际引用与镜像跨行落点正常'
+  } finally {
+    await ctx.close()
+  }
+})
+
+await check('T593 插入外链表单聚焦后仍可填写、取消，写回原位置且可撤销', async () => {
+  const { page, ctx } = await freshPage(browser, base)
+  try {
+    await linkComposerAnchor(page)
+  } finally {
+    await ctx.close()
+  }
 })
 
 await check('T496 引用原子之后敲 `@`／`#` 仍实时弹候选（贴原子的插入路径也要上报触发词）', async () => {

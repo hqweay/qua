@@ -78,6 +78,8 @@ export interface Row {
    */
   parts?: { text: string; mark?: boolean }[]
   hint?: string
+  /** 已有检索结果的祖先路径，独立于标题、命中片段和写入值。 */
+  sourcePath?: string
   /** 助手斜杠技能行：名称下方的描述（单行省略） */
   description?: string
   /** 助手斜杠技能行：右侧固定的来源标签（如「内置」「Codex」） */
@@ -1375,7 +1377,19 @@ export class Layers {
       // 右列不放命令名：机器名是给搜索召回的（title+name+keywords 进过滤），不是给眼睛的。
       // 「没有 hint」就留空——回落成 `r.command` 会让整列挂同一串 `core.*`（上一轮否掉的噪声）。
       hint.textContent = r.hint ?? ''
-      item.append(ico, label)
+      if (r.sourcePath) {
+        const body = document.createElement('span')
+        body.className = 'layer-result-body'
+        const path = document.createElement('span')
+        path.className = 'layer-source-path ui-ellipsis'
+        path.textContent = r.sourcePath
+        path.title = r.sourcePath
+        body.append(path, label)
+        item.append(ico, body)
+        item.dataset.sourcePath = '1'
+      } else {
+        item.append(ico, label)
+      }
       if (r.tip) item.append(sectionInfo(r.tip))
       item.append(hint)
       if (r.keyHint) {

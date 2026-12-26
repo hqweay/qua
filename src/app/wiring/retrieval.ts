@@ -24,7 +24,7 @@ import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { keyLabel, resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
-import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
+import { blockLabel, primaryAliasOf, type Block, blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { mergeMenuRows } from '../retrieval/menu-rows.ts'
 import { hashTagKeyAction, type HashTagKeyMode } from '../retrieval/tag-keys.ts'
@@ -94,6 +94,7 @@ export interface RetrievalDeps {
   ws: Workspace
   kb: MemoryKb
   layers: Layers
+  libraryFoldersAbove: (id: string) => readonly Block[]
   uiCtx: () => CtxKeys
   keyHints: () => Map<string, string>
   isMac: () => boolean
@@ -313,6 +314,29 @@ const openAutomationMenu = (blockId: string): void => {
   const isPartialWorkset = (): boolean =>
     Boolean(deps.queryLoad?.client && deps.queryLoad.workset && deps.queryLoad.store.partial)
 
+  // 只为最终显示的候选沿索引取路径；新建／命令行没有来源，不画第二行。
+  function triggerRows(ch: TriggerChar, raw: Row[]): Row[] {
+    if (ch === '/') return raw
+    const rows = ch === '#' ? compactHashRows(raw) : raw
+    const label = (b: Block) => blockLabel(b, (id) => kb.get(id)).replace(/\s+/g, ' ').trim()
+    return rows.map((row) => {
+      const pick = row.pick
+      if (!pick || !('id' in pick)) return row
+      // 方括号只装饰普通块候选；不改 label、pick.name、选中 ID 或落笔语法。
+      const display = ch === '@' && pick.kind === 'block' && !/^\[.*\]$/s.test(row.label.trim())
+        ? { ...row, parts: [{ text: '[' }, ...(row.parts?.length ? row.parts : [{ text: row.label }]), { text: ']' }] }
+        : row
+      const path = kb.pathOf(pick.id)
+      const root = path[0]
+      if (!root) return display
+      const ancestors = [...deps.libraryFoldersAbove(root.id), ...path.slice(0, -1)]
+      const sourcePath = ancestors.length
+        ? ancestors.map(label).join(' / ')
+        : primaryAliasOf(path.at(-1)).split('/').slice(0, -1).filter(Boolean).join(' / ')
+      return sourcePath ? { ...display, sourcePath } : display
+    })
+  }
+
   function matchedTagIdsFromRows(rows: readonly Row[]): string[] {
     const out: string[] = []
     for (const r of rows) {
@@ -344,7 +368,7 @@ const openAutomationMenu = (blockId: string): void => {
     const apply = (complete: boolean): void => {
       if (!isCurrent()) return
       const next = trigger.result!(query, { instanceOnly, complete })
-      layers.setRowsPreservingActive(compactHashRows(next.rows))
+      layers.setRowsPreservingActive(triggerRows('#', next.rows))
       layers.setFooter(hashFooterOf(next, instanceOnly ? 'instance' : 'tag'))
     }
     void hashLoader.ensureHash({
@@ -628,7 +652,7 @@ function openTrigger(
   const rawRows = res
     ? res.rows
     : trigger.source(query, ch === '/' ? { full: slashFull } : undefined)
-  const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
+  const rows = triggerRows(ch, rawRows)
   const resolvedTitle =
     title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
   const emptyText =
@@ -691,7 +715,7 @@ function refreshTrigger(
   const rawRows = res
     ? res.rows
     : trigger.source(query, ch === '/' ? { full: slashFull } : undefined)
-  const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
+  const rows = triggerRows(ch, rawRows)
   layers.setRows(rows)
   if (ch === '#') {
     layers.setTitle(instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
@@ -754,7 +778,7 @@ function openMemberStage(tag: MemberTagRef, landing: HashPickLanding = editorLan
   const needAsync = Boolean(hashLoader && isPartialWorkset() && tag.tagId)
   const initial = memberResultOf(tag, '', triggerDeps, { complete: !needAsync })
   layers.openMenu({
-    rows: compactHashRows(initial.rows),
+    rows: triggerRows('#', initial.rows),
     anchor: landing.anchor() ?? getEd().caretRect(),
     title: t('ui.retrieval.memberTitle', { name: tag.name }),
     width: MENU_WIDTHS.standard,
@@ -771,7 +795,7 @@ function openMemberStage(tag: MemberTagRef, landing: HashPickLanding = editorLan
     onQuery: (q) => {
       memberQuery = q
       const next = memberResultOf(tag, q, triggerDeps, { complete: !needAsync })
-      layers.setRows(compactHashRows(next.rows))
+      layers.setRows(triggerRows('#', next.rows))
       layers.setFooter(hashFooterOf(next, 'instance'))
       if (needAsync && tag.tagId) scheduleMemberLoad(tag, q, landing)
     },
@@ -808,7 +832,7 @@ function scheduleMemberLoad(tag: MemberTagRef, query: string, landing: HashPickL
     onProgress: (p) => {
       if (!isCurrent()) return
       const next = memberResultOf(tag, query, triggerDeps, { complete: p.complete })
-      layers.setRowsPreservingActive(compactHashRows(next.rows))
+      layers.setRowsPreservingActive(triggerRows('#', next.rows))
       layers.setFooter(hashFooterOf(next, 'instance'))
     },
   })

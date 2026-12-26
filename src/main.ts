@@ -4917,6 +4917,7 @@ const {
   showSelectionRefPicker,
   toggleColorAxis,
 } = setupRetrieval({
+  libraryFoldersAbove: library.foldersAbove,
   ws,
   kb,
   layers,

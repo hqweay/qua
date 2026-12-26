@@ -164,7 +164,7 @@ export interface EditableBlockDeps {
   /** 折叠镜像源块内 Esc：交回外层同一宿主的元素框选（展开态返回 false） */
   returnEmbedMirror?: () => boolean
   /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
-  leaveEmbedEdge?: (dir: -1 | 1) => boolean
+  leaveEmbedEdge?: (dir: -1 | 1, horizontal?: boolean) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
   onExpandContext?: (ancestorId: string, rowId: string) => void
   onContextBack?: (rootId: string) => void

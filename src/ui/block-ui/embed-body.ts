@@ -345,21 +345,20 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   function enterMirrorFrom(dir: -1 | 1, x?: number): boolean {
     const ed = island?.ed
     if (!ed) return false
-    const colX = x ?? hostEditor()?.caretRect()?.left
     hostEditor()?.clearMirrorSelection()
-    if (dir > 0) return focusSourceEditor('start', colX)
+    if (dir > 0) return focusSourceEditor('start', x)
     const rows = ed.rows()
     const last = rows[rows.length - 1]?.block
     if (!last) return false
     if (last.id === target.id && titleHandle?.focusEnd(false)) return true
     const b = ed.store.find(last.id) ?? last
     const fallback = plainLen(b.content)
-    const off = offsetAtRowEdge(ed, last.id, 'last', colX) ?? fallback
+    const off = offsetAtRowEdge(ed, last.id, 'last', x) ?? fallback
     ed.focusSelf({ preventScroll: true })
     ed.focusAt(last.id, off)
     return true
   }
-  function leaveMirrorIsland(dir: -1 | 1): boolean {
+  function leaveMirrorIsland(dir: -1 | 1, horizontal = false): boolean {
     const outer = hostEditor()
     const ed = island?.ed
     if (!outer || !ed || mirrorCollapsed()) return false
@@ -369,7 +368,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (at === undefined) return false
     const next = rows[at + dir]?.block
     if (!next) return true
-    const colX = ed.caretRect()?.left
+    const colX = horizontal ? undefined : ed.caretRect()?.left
     const placement = outer.mirrorPlacementOf(next.id)
     if (placement && !placement.isCollapsed()) {
       placement.enterFrom(dir, colX)
@@ -562,12 +561,12 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     }
     return true
   }
-  const moveMirrorBoundary = (dir: -1 | 1): void => {
+  const moveMirrorBoundary = (dir: -1 | 1, horizontal = false): void => {
     remembered = null
     const ed = hostEditor()
     if (!ed) return
     const before = document.activeElement
-    if (ed.bsel.moveFromMirrorBoundary(host.id, dir) !== 'moved') return
+    if (ed.bsel.moveFromMirrorBoundary(host.id, dir, horizontal) !== 'moved') return
     if (document.activeElement === before) ed.focusSelf({ preventScroll: true })
   }
   /** 首尾格属于宿主行：放行的宿主命令要落在外层编辑器上，不是刚才编辑过的那座岛 */
@@ -614,7 +613,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             hugHandle?.setTailFocused(focused)
             if (focused) claimHostForEdge()
           },
-          onMoveVertical: moveMirrorBoundary,
+          onMoveAdjacent: moveMirrorBoundary,
           onToggleCollapse: toggleFold,
           ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
           isActive: () => mirrorAtomic(),
@@ -633,7 +632,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             ed.focusSelf({ preventScroll: true })
             ed.selectMirrorElement(host.id)
           },
-          onMoveVertical: moveMirrorBoundary,
+          onMoveAdjacent: moveMirrorBoundary,
           onToggleCollapse: toggleFold,
           ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
           onEnterBefore: () => withHostEditor((ed) => ed.insert.insertBlockBefore(host.id) !== null),

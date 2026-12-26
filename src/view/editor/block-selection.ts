@@ -445,10 +445,10 @@ export class BlockSelection {
         break
       }
     }
-    if (!next) return false
+    if (!next) return this.ed.leaveEmbedEdge?.(dir, true) ?? false
     // 相邻行是自动镜像块时不能放给浏览器原生：原生会越过/卡进嵌套编辑岛造成来回跳动。
     if (this.ed.isLiveAutoMirrorRow(next)) {
-      return this.stepToAdjacent(next, dir, true, false) === 'moved'
+      return this.stepToAdjacent(next, dir, true, false, true) === 'moved'
     }
     if (!this.caretReachable(next)) return false
     const target = this.ed.store.find(next) ?? locate(this.ed.doc, next)?.block
@@ -523,20 +523,22 @@ export class BlockSelection {
    * 从宿主首尾边界格沿可见行走到相邻行：与普通块方向键共用同一段落点，
    * 但不把当前镜像先框选起来（边界处不重选本行，也不进入源岛内部）。
    */
-  moveFromMirrorBoundary(hostId: string, dir: -1 | 1): AdjacentMove {
+  moveFromMirrorBoundary(hostId: string, dir: -1 | 1, horizontal = false): AdjacentMove {
     const at = this.ed.rowPosition(hostId)
     if (at === undefined) return 'stop'
     const next = this.nextSelectableId(at, dir)
-    if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
-    return this.stepToAdjacent(next, dir, true, false)
+    if (!next) return this.ed.leaveEmbedEdge?.(dir, horizontal) ? 'moved' : 'stop'
+    return this.stepToAdjacent(next, dir, true, false, horizontal)
   }
 
   /** 方向键落到相邻可见行：`moveAdjacentBlock` 与宿主首尾边界共用这一份落点口径 */
-  private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean): AdjacentMove {
+  private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean, horizontal = false): AdjacentMove {
     // 自动镜像：收起或无子块时一律先选中蓝框（单元素）；展开且有子块时才进入岛内首/末可见行
     const placement = this.ed.mirrorPlacementOf(next)
     const leaving = this.ed.mirrorSel ?? this.blockSel?.ids[0]
-    const enterX = leaving === undefined ? this.ed.caretRect()?.left : this.goal?.id === leaving ? this.goal.x : undefined
+    // ←/→ 穿过块边界应落到字串端点；只有 ↑/↓ 保持屏幕上的列。
+    const enterX = horizontal ? undefined :
+      leaving === undefined ? this.ed.caretRect()?.left : this.goal?.id === leaving ? this.goal.x : undefined
     this.goal = enterX === undefined ? null : { id: next, x: enterX }
     if (this.ed.isLiveAutoMirrorRow(next)) {
       if (this.ed.isMirrorAtomicRow(next)) return this.ed.selectMirrorElement(next) ? 'moved' : 'stop'
