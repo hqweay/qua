@@ -70,6 +70,7 @@ test('模板的脚本通过类型检查；类型说明的返回值与真实返�
     'delete-block': 'ApiDeleteResult', 'move-block': 'ApiMoveBlockResult', 'create-page': 'ApiCreatePageResult', 'ensure-journal': 'ApiEnsureJournalResult',
     'ensure-tag': 'ApiEnsureTagResult', 'ensure-property': 'ApiEnsurePropertyResult', 'add-choice': 'ApiAddChoiceResult',
     'rename-property': 'ApiRenamePropertyResult', 'create-query': 'ApiCreateQueryResult', 'propose-run': 'ApiProposeRunResult',
+    'render-markdown': 'ApiRenderMarkdownResult', 'read-asset': 'ApiReadAssetResult',
   }
   assert.equal(Object.keys(results).length, API_COMMAND_OPS.length)
   const virtual = `/// <reference path="./qua.d.ts" />

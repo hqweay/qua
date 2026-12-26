@@ -60,7 +60,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 | **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR); in-page find `⌘F` (current view + inline atoms + text inside images; non-reflow reveal of hidden fields); command palette; searchable keybindings; Markdown / cross-library link copy; optional link-title fetch on paste; machine API (insert, find/duplicate, create properties, read blocks and backlinks, submit run proposals); MCP endpoint and local `qua mcp` CLI (installable from the app menu, works headless); opt-in LAN access (off by default, paired by code to the same library host) |
 | **Reading, excerpts, and media** | PDF/EPUB/Markdown reader and excerpts; OCR; local media references and video player; timestamp notes; copy-as-image / screenshot sharing |
 | **Themes and appearance** | Multiple built-in light/dark themes with Follow system; build your own theme under Settings → Themes (pick a background and an accent, derive the rest, tweak each color or add CSS; stored in and synced with the library, can be set as library default and exported as a theme plugin); themes brought by plugins install, enable/disable and reload locally and register into the light/dark selectors |
-| **Plugins** | Commands, context-menu and slash items, side panels and their own settings; run isolated with read/write/network declared up front; install from zip or a folder (desktop) |
+| **Plugins** | Commands, context-menu and slash items, side panels or a floating panel, and their own settings; run isolated with read/write/network declared up front; install from zip, a folder, or the GitHub marketplace (repos tagged `qua-plugin`, or enter `owner/repo` directly; desktop); official plugins: publish to a blog (`qua-publish`) and format text (`qua-format`) |
 | **Sync and data** | End-to-end encrypted automatic sync to a folder, WebDAV or S3, snapshots and asset sync, trash, full-folder backup, manual unused-asset cleanup |
 
 Full details are in **[Features in depth](docs/features.md)**.
@@ -74,6 +74,7 @@ Full details are in **[Features in depth](docs/features.md)**.
 | [Data and backup](docs/data.md) | Where data lives, upgrades, and sync |
 | [Theme development](docs/主题开发.md) | Build a theme, package it as a plugin, variables and sharing; template in `examples/plugins/theme-sample` (Chinese with English summary) |
 | [Plugin development](docs/插件开发.md) | Getting started, full API, panels, debugging and sharing; template in `examples/plugins/plugin-sample` (Chinese with English summary) |
+| [Plugin API design guidelines](docs/插件API设计准则.md) | Which capabilities the host exposes, how new APIs should be shaped, and how to ask for one (Chinese with English summary) |
 | [The model: everything is a block](docs/模型-一切皆块.md) | Data model and design tradeoffs (Chinese; optional) |
 | [Machine API](docs/机器接口-API.md) | Loopback HTTP endpoint contract (Chinese) |
 | [Feedback and community](docs/community.md) | How to report issues and get in touch |

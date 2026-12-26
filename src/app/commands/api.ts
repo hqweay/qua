@@ -61,6 +61,7 @@ import {
   propLabel,
   readBlockBacklinks,
   readBlockTree,
+  renderMarkdown,
   renderReadBacklinksText,
   renderReadText,
   setBlockType,
@@ -103,7 +104,14 @@ import type {
   ApiAddChoiceResult,
   ApiRenamePropertyResult,
   ApiUpdateResult,
+  ApiMarkdownAsset,
+  ApiRenderMarkdownResult,
+  ApiReadAssetResult,
 } from '../../core/api/types.ts'
+import { API_ASSET_BYTES_MAX } from '../../core/api/contract.ts'
+import { parseApiContent } from '../../core/api/runs.ts'
+import { bytesToBase64 } from '../../core/infra/base64.ts'
+import { extOf, isAssetHash, isImageMime } from '../../core/infra/assets.ts'
 import { propValueIssue } from './props.ts'
 import type { TxRun } from './types.ts'
 
@@ -116,6 +124,10 @@ export interface ApiDeps {
   run: TxRun
   /** 提案收口（装配层 `createRunProposalInbox`）：建 pending 并交给用户审阅，库零写入。 */
   proposeRun: (automationId: string, targetIds: readonly string[]) => ApiCommandReply<ApiProposeRunResult>
+  /** 资产元信息（render-markdown 给 assets 补 mime/ext）；没有资产库的宿主可以不给 */
+  assetMeta?: (hash: string) => { mime: string; size: number } | undefined
+  /** 按 hash 读资产字节（read-asset）；渲染侧宿主可以不给 */
+  readAsset?: (hash: string) => Uint8Array | null
 }
 
 /** 机器命令的预期失败：带稳定错误码，handler 边界把它折成回执而不是抛给命令层。 */
@@ -203,6 +215,8 @@ export function apiCommands(
   | 'apiEnsureTag'
   | 'apiAddChoice'
   | 'apiRenameProperty'
+  | 'apiRenderMarkdown'
+  | 'apiReadAsset'
 > {
   const kb = d.kb
 
@@ -609,6 +623,8 @@ export function apiCommands(
       alias: aliases[0] ?? null,
       aliases,
       text: node.view.text,
+      // 预算裁到 text 的块不给 content：要么完整、要么不给（截断由 truncated 说明）
+      ...(node.textOmitted === undefined ? { content: structuredClone(b.content) } : {}),
       type: node.view.type,
       identities: node.view.identities,
       tags: node.view.tags.map((tag) => tag.name),
@@ -862,6 +878,105 @@ export function apiCommands(
     return { exists: hits.length > 0, total: hits.length, matches, warnings, truncated: hits.length > matches.length }
   }
 
+  /* ---------------------------------------------------------- render-markdown / read-asset */
+
+  const renderMarkdownOf = (args: Record<string, unknown>): ApiRenderMarkdownResult => {
+    if (args.block === undefined) throw badArgs('block is required')
+    const root = resolveBlockRead(parseBlockRef(args.block, 'block'))
+    if (!root) throw notFound('block not found')
+    let format: 'markdown-document' | 'markdown-outline' = 'markdown-document'
+    if (args.format !== undefined) {
+      if (args.format !== 'markdown-document' && args.format !== 'markdown-outline') {
+        throw badArgs("format must be 'markdown-document' or 'markdown-outline'")
+      }
+      format = args.format
+    }
+    let textMode: 'literal' | 'raw' = 'literal'
+    if (args.textMode !== undefined) {
+      if (args.textMode !== 'literal' && args.textMode !== 'raw') {
+        throw badArgs("textMode must be 'literal' or 'raw'")
+      }
+      textMode = args.textMode
+    }
+    let omitRootTitle = false
+    if (args.omitRootTitle !== undefined) {
+      if (typeof args.omitRootTitle !== 'boolean') throw badArgs('omitRootTitle must be a boolean')
+      omitRootTitle = args.omitRootTitle
+    }
+    let maxChars: number | undefined
+    const limits: { maxNodes?: number; maxChildren?: number; maxDepth?: number } = {}
+    if (args.budget !== undefined) {
+      if (!isRecord(args.budget)) throw badArgs('budget must be an object')
+      for (const key of Object.keys(args.budget)) {
+        if (!['maxNodes', 'maxChildren', 'maxChars', 'maxDepth'].includes(key)) throw badArgs(`budget has unknown key: ${key}`)
+      }
+      const raw = args.budget as Record<string, unknown>
+      const int = (key: 'maxNodes' | 'maxChildren' | 'maxChars' | 'maxDepth', min: number, max: number): number | undefined => {
+        const v = raw[key]
+        if (v === undefined) return undefined
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) {
+          throw badArgs(`budget.${key} must be an integer between ${min} and ${max}`)
+        }
+        return v
+      }
+      const maxNodes = int('maxNodes', 1, 20000)
+      const maxChildren = int('maxChildren', 0, 2000)
+      const maxDepth = int('maxDepth', 0, 32)
+      maxChars = int('maxChars', 1, 2000000)
+      if (maxNodes !== undefined) limits.maxNodes = maxNodes
+      if (maxChildren !== undefined) limits.maxChildren = maxChildren
+      if (maxDepth !== undefined) limits.maxDepth = maxDepth
+    }
+    const assets: ApiMarkdownAsset[] = []
+    const seen = new Set<string>()
+    let readInfo: { truncated?: ReadTruncated; incomplete?: ReadIncomplete } = {}
+    let markdown = renderMarkdown(format, root, {
+      find: (id) => kb.get(id),
+      omitRootTitle,
+      textMode,
+      ...(Object.keys(limits).length > 0 ? { limits } : {}),
+      ...(kb.partial && kb.childrenKnown ? { childrenKnown: (id: string) => kb.childrenKnown!(id) } : {}),
+      onRead: (info) => {
+        readInfo = info
+      },
+      assetPath: (hash) => {
+        const meta = d.assetMeta?.(hash)
+        if (isAssetHash(hash) && !seen.has(hash)) {
+          seen.add(hash)
+          const mime = meta?.mime ?? 'application/octet-stream'
+          assets.push({ hash, mime, ext: extOf(mime) })
+        }
+        return { url: `qua-asset://${hash}`, image: meta ? isImageMime(meta.mime) : true }
+      },
+    })
+    let truncated = readInfo.truncated
+    if (maxChars !== undefined && markdown.length > maxChars) {
+      const omitted = markdown.length - maxChars
+      markdown = markdown.slice(0, maxChars)
+      truncated = { reason: readInfo.truncated?.reason ?? 'chars', omitted: (readInfo.truncated?.omitted ?? 0) + omitted }
+    }
+    return {
+      markdown,
+      assets,
+      ...(truncated ? { truncated } : {}),
+      ...(readInfo.incomplete ? { incomplete: readInfo.incomplete } : {}),
+    }
+  }
+
+  const readAssetOf = (args: Record<string, unknown>): ApiReadAssetResult => {
+    if (typeof args.hash !== 'string' || !isAssetHash(args.hash)) throw badArgs('hash must be a 64-character lowercase hex asset hash')
+    const hash = args.hash
+    if (!d.readAsset) throw new ApiCommandError('unsupported', 'asset read is not available in this host')
+    const bytes = d.readAsset(hash)
+    if (!bytes) throw new ApiCommandError('asset-missing', `asset bytes not found: ${hash}`)
+    if (bytes.byteLength > API_ASSET_BYTES_MAX) {
+      throw new ApiCommandError('asset-too-large', `asset is too large to read (max ${API_ASSET_BYTES_MAX} bytes): ${hash}`)
+    }
+    const meta = d.assetMeta?.(hash)
+    const mime = meta?.mime ?? 'application/octet-stream'
+    return { hash, mime, ext: extOf(mime), size: bytes.byteLength, base64: bytesToBase64(bytes) }
+  }
+
   /* ---------------------------------------------------------- get-block */
 
   const getBlock = (args: Record<string, unknown>): ApiGetBlockResult => {
@@ -1050,14 +1165,16 @@ export function apiCommands(
     }
     const ref = parseBlockRef(args.block, 'block')
     const hasText = args.text !== undefined
+    const hasContent = args.content !== undefined
+    if (hasText && hasContent) throw badArgs('use either text or content, not both')
     const editsTags = args.addTags !== undefined || args.removeTags !== undefined
     if (editsTags && args.tags !== undefined) throw badArgs('use either tags or addTags/removeTags, not both')
     const hasTags = args.tags !== undefined || editsTags
     const hasProps = args.props !== undefined
     const hasAliases = args.aliases !== undefined
     const hasDocMode = args.docMode !== undefined
-    if (!hasText && !hasTags && !hasProps && !hasAliases && !hasDocMode) {
-      throw badArgs('update-block requires at least one of text/tags/addTags/removeTags/props/aliases/docMode')
+    if (!hasText && !hasContent && !hasTags && !hasProps && !hasAliases && !hasDocMode) {
+      throw badArgs('update-block requires at least one of text/content/tags/addTags/removeTags/props/aliases/docMode')
     }
     let docMode: boolean | undefined
     if (hasDocMode) {
@@ -1079,6 +1196,11 @@ export function apiCommands(
       if (typeof args.text !== 'string') throw badArgs('text must be a string')
       if (!canWriteText(target)) throw badArgs('block text is read-only')
       textContent = parseInlineText(args.text)
+    } else if (hasContent) {
+      if (!canWriteText(target)) throw badArgs('block text is read-only')
+      const parsed = parseApiContent(args.content)
+      if (!parsed.ok) throw badArgs(parsed.message)
+      textContent = parsed.runs
     }
 
     let tagRefs: NameRef[] | undefined
@@ -1168,6 +1290,7 @@ export function apiCommands(
 
     const changed: ApiUpdateResult['changed'] = []
     if (hasText) changed.push('text')
+    else if (hasContent) changed.push('content')
     if (hasTags) changed.push('tags')
     if (hasProps) changed.push('props')
     if (hasAliases) changed.push('aliases')
@@ -1510,5 +1633,7 @@ export function apiCommands(
     apiEnsureTag: (args) => wrap(() => ensureTag(args)),
     apiAddChoice: (args) => wrap(() => addChoice(args)),
     apiRenameProperty: (args) => wrap(() => renameProperty(args)),
+    apiRenderMarkdown: (args) => wrap(() => renderMarkdownOf(args)),
+    apiReadAsset: (args) => wrap(() => readAssetOf(args)),
   }
 }

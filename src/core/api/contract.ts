@@ -115,8 +115,10 @@ const blockRefListSchema = (description: string, maxItems?: number): Record<stri
 })
 
 const KINDS = ['page', 'tag', 'journal', 'property', 'query', 'automation', 'note']
+/** `core.api/read-asset` 单份资产上限（base64 回传前的原始字节） */
+export const API_ASSET_BYTES_MAX = 8 * 1024 * 1024
 
-/** 14 条命令面操作：一条操作 = 一条命令 = 一个 MCP 工具（propose-run 仅 HTTP）。 */
+/** 16 条命令面操作：一条操作 = 一条命令 = 一个 MCP 工具（propose-run 仅 HTTP，read-asset 仅 HTTP）。 */
 export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
   {
     kind: 'command',
@@ -146,7 +148,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'read',
     version: '1.0',
     description:
-      'Read one block or up to 50 (block/blocks) via read projection: metadata, aliases, text, type, identities, tags/tagFields, fields, schema/choices, declaredFields, query spec, optional bounded children. Pass tags to resolve tag blocks/declaredFields; includeBacklinks adds referrers; format:"text" returns outline text. Unknown names warn.',
+      'Read one block or up to 50 (block/blocks): metadata, aliases, text, content (faithful inline runs: text+marks, ref, link, asset, math, card), type, identities, tags/tagFields, fields, schema/choices, declaredFields, query spec, bounded children. content is omitted only when maxChars truncated text. tags resolves tagBlocks; includeBacklinks adds referrers; format:"text" returns outline text. Unknown names warn.',
     input: {
       type: 'object',
       properties: {
@@ -176,6 +178,62 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
       additionalProperties: false,
     },
     expose: { http: true, mcp: true },
+  },
+  {
+    kind: 'command',
+    command: 'core.api/render-markdown',
+    capability: 'read',
+    version: '1.0',
+    description:
+      'Project a block subtree to Markdown with the same writer as export. Returns markdown, referenced assets (hash/mime/ext in order), and truncated/incomplete flags when the read is not complete. omitRootTitle drops the generated root title (or the root line of a plain content root).',
+    input: {
+      type: 'object',
+      properties: {
+        block: blockRefSchema('Root block to project.'),
+        format: {
+          type: 'string',
+          enum: ['markdown-document', 'markdown-outline'],
+          description: 'Writer layout; default markdown-document.',
+        },
+        textMode: {
+          type: 'string',
+          enum: ['literal', 'raw'],
+          description: 'How text runs are emitted: literal preserves round-trip escaping (default); raw writes them as Markdown source without escaping.',
+        },
+        omitRootTitle: bool('Omit the root title line (page/journal/doc root) or the root line of a plain content block.'),
+        budget: {
+          type: 'object',
+          description: 'Read budget: maxNodes/maxChildren/maxChars/maxDepth. Truncation is reported in truncated.',
+          properties: {
+            maxNodes: { type: 'integer', minimum: 1, maximum: 20000 },
+            maxChildren: { type: 'integer', minimum: 0, maximum: 2000 },
+            maxChars: { type: 'integer', minimum: 1, maximum: 2000000 },
+            maxDepth: { type: 'integer', minimum: 0, maximum: 32 },
+          },
+          additionalProperties: false,
+        },
+      },
+      required: ['block'],
+      additionalProperties: false,
+    },
+    expose: { http: true, mcp: true },
+  },
+  {
+    kind: 'command',
+    command: 'core.api/read-asset',
+    capability: 'read',
+    version: '1.0',
+    description:
+      'Read one library asset by content hash as base64 (at most 8 MB). Returns hash, mime, ext, size and base64. Only exposed over HTTP for plugins and local callers; not an MCP model tool.',
+    input: {
+      type: 'object',
+      properties: {
+        hash: str('Asset content hash (lowercase SHA-256 hex).', { pattern: '^[0-9a-f]{64}$' }),
+      },
+      required: ['hash'],
+      additionalProperties: false,
+    },
+    expose: { http: true, mcp: false },
   },
   {
     kind: 'command',
@@ -210,12 +268,18 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'write',
     version: '1.0',
     description:
-      'Update one block in a single transaction: text (single-line inline Markdown), addTags/removeTags or tags (whole list), natural property values (null clears), aliases (whole address list; page/tag must stay non-empty) and/or docMode (document presentation flag). Submit everything in ONE call; validateOnly checks without writing. Returns the updated block summary, changed and created.',
+      'Update one block in one transaction: text (single-line inline Markdown; whole-content replace, lossy) OR content (Run[] faithful inline content, same shape as get-block; mutually exclusive with text), tags/addTags/removeTags, natural props (null clears), aliases (page/tag non-empty) and/or docMode. Submit everything in ONE call; validateOnly checks without writing. Returns summary, changed and created.',
     input: {
       type: 'object',
       properties: {
         block: blockRefSchema('Target block.'),
-        text: str('New body/description as single-line inline Markdown (pages/tags update description; use aliases to rename).'),
+        text: str('New body/description as single-line inline Markdown (pages/tags update description; use aliases to rename). Whole-content replace: marks/links/refs/colors not expressible in the Markdown are lost; use content to preserve them.'),
+        content: {
+          type: 'array',
+          description:
+            'Faithful inline content replacing the whole body (mutually exclusive with text), same run shapes as get-block content: text {t,v,marks?,cloze?}; ref {t,id?,to?,flavor?,label?,anchor?,date?,marks?,cloze?}; link {t,id?,v,url,title?,marks?,cloze?} (absolute http(s) url); asset {t,id?,asset,label?,cloze?} (64-hex hash); math {t,id?,tex,display?,cloze?}; card {t,id?,dir:"forward"|"back"|"both"}. marks: bold/italic/underline/strike/code true, ink/bg color slot or #rrggbb. Omit id on new atomic runs; supplied ids must be unique within the block. Unknown run kinds pass through unchanged with their id. Invalid runs reject the whole call with the exact path.',
+          items: { type: 'object' },
+        },
         addTags: nameRefListSchema('Tags to add; existing tags stay. Missing names create tags.'),
         removeTags: nameRefListSchema('Tags to remove; other tags stay.'),
         tags: nameRefListSchema('Replacement tag membership; [] clears. To add or remove, use addTags/removeTags instead.'),

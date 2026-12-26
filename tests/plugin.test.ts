@@ -5,12 +5,14 @@ import vm from 'node:vm'
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isPluginFile, parsePluginManifest, pluginJsIssues, resolvePlugins, settingValues } from '../src/core/plugin/manifest.ts'
+import { checkPluginPackage, isPluginFile, parsePluginManifest, pluginJsIssues, resolvePlugins, settingValues } from '../src/core/plugin/manifest.ts'
 import { buildPluginWorkerSource, parsePluginMessage } from '../src/core/plugin/sandbox.ts'
-import { panelUrl, PANEL_CSP, withPanelBridge } from '../src/core/plugin/panel.ts'
+import { panelUrl, pluginIconRef, PANEL_CSP, withPanelBridge } from '../src/core/plugin/panel.ts'
 import { createPluginStore } from '../electron/plugins.ts'
 import { Registry } from '../src/core/commands/registry.ts'
-import { resolveBindings, resolveKey, setPluginBindings } from '../src/core/infra/bindings.ts'
+import { isBindingRowHidden, resolveBindings, resolveKey, setBindingRowPrefs, setPluginBindings, surfaceRowList } from '../src/core/infra/bindings.ts'
+import { emptyRowPrefs, moveRowOrder, normalizeRowPrefs, withRowHidden, withRowOrder } from '../src/core/infra/row-prefs.ts'
+import { normalizePrefs } from '../src/core/infra/workspace.ts'
 
 const manifest = (over: Record<string, unknown> = {}): string =>
   JSON.stringify({ api: 1, id: 'demo', name: '示例', version: '1.0.0', permissions: ['read'], ...over })
@@ -113,10 +115,36 @@ test('动作里抛错：报出来、照样收尾，别的动作不受影响', as
   assert.deepEqual(w.sent.slice(-2), [{ type: 'error', message: '坏了' }, { type: 'done', run: 'r1' }])
 })
 
+test('面板打开方式：默认槽、显式浮窗；面板按 Esc 只请宿主收浮窗', async () => {
+  const w = boot(`qua.command({ id: 'open', title: 'open', run: async () => { await qua.openPanel('p', { surface: 'floating' }) } })`)
+  w.post({ type: 'run', key: 'command:open', run: 'r1', context: {} })
+  await tick()
+  const call = w.sent.find((m) => m.type === 'call')!
+  assert.deepEqual(call.call, { method: 'panel', id: 'p', surface: 'floating' })
+  assert.deepEqual(parsePluginMessage({ type: 'call', seq: 1, call: { method: 'panel', id: 'p' } }), {
+    type: 'call', seq: 1, run: '', call: { method: 'panel', id: 'p', surface: 'slot' },
+  })
+  assert.deepEqual(parsePluginMessage({ type: 'dismiss' }), { type: 'dismiss' })
+  assert.deepEqual(parsePluginMessage({ type: 'shown' }), { type: 'shown' })
+})
+
 test('不合协议的消息不认', () => {
   for (const bad of [null, 1, {}, { type: 'x' }, { type: 'contribute', item: { kind: 'command', id: 'A B', title: 'x' } }, { type: 'call', seq: 1, call: { method: 'eval' } }]) {
     assert.equal(parsePluginMessage(bad), null)
   }
+})
+
+test('日志：Worker 的 console 变成协议消息，级别归一，长文本截断', () => {
+  const w = boot('console.log("hi", { a: 1 }); console.error("boom")')
+  const logs = w.sent.map(parsePluginMessage).filter((m) => m?.type === 'log')
+  assert.deepEqual(logs, [
+    { type: 'log', level: 'log', text: 'hi {"a":1}' },
+    { type: 'log', level: 'error', text: 'boom' },
+  ])
+  const bad = parsePluginMessage({ type: 'log', level: 'nope', text: 'x'.repeat(1500) })
+  assert.ok(bad && bad.type === 'log')
+  assert.equal(bad.level, 'log')
+  assert.equal(bad.text.length, 1000)
 })
 
 test('面板：桥排在页面自己的脚本之前；页面不许联网', () => {
@@ -205,4 +233,135 @@ test('命令与菜单：登记、撤销；内置命令顶不掉；默认键位�
   setPluginBindings([])
   assert.equal(reg.invoke('plugin.demo/go').ok, false)
   assert.equal(resolveBindings('menu', { blockMenuTarget: true }, { prefix: 'blockPlugin/' }).length, 0)
+})
+
+test('插件行：用户可隐藏与调序，核心行不受影响，失效 id 忽略', () => {
+  const ctx = { editorTextFocus: true, blockMenuTarget: true }
+  const slashOf = () => resolveBindings('slash', ctx, { prefix: 'slash/9-plugin' }).map((b) => b.command)
+  const menuOf = () => resolveBindings('menu', ctx, { prefix: 'blockPlugin/' }).map((b) => b.command)
+  setBindingRowPrefs(emptyRowPrefs())
+  setPluginBindings([
+    { command: 'plugin.demo/menu-a', kind: 'menu', when: 'blockMenuTarget', group: 'blockPlugin/demo', layer: 'plugin', label: 'A' },
+    { command: 'plugin.demo/menu-b', kind: 'menu', when: 'blockMenuTarget', group: 'blockPlugin/demo', layer: 'plugin', label: 'B' },
+    { command: 'plugin.demo/slash-a', kind: 'slash', when: 'editorTextFocus', group: 'slash/9-plugin', layer: 'plugin', label: 'A' },
+    { command: 'plugin.demo/slash-b', kind: 'slash', when: 'editorTextFocus', group: 'slash/9-plugin', layer: 'plugin', label: 'B' },
+  ])
+  try {
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-a', 'plugin.demo/slash-b'])
+    assert.deepEqual(menuOf(), ['plugin.demo/menu-a', 'plugin.demo/menu-b'])
+
+    setBindingRowPrefs(withRowHidden(emptyRowPrefs(), 'slash', 'plugin.demo/slash-a|null', true))
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-b'])
+    assert.ok(isBindingRowHidden('slash', 'plugin.demo/slash-a|null'))
+    assert.deepEqual(
+      surfaceRowList('slash').filter((r) => r.binding.layer === 'plugin').map((r) => [r.binding.command, r.hidden]),
+      [['plugin.demo/slash-a', true], ['plugin.demo/slash-b', false]],
+      '管理面还要看得到隐藏行，才能把开关画回来',
+    )
+
+    setBindingRowPrefs(withRowOrder(emptyRowPrefs(), 'slash', ['plugin.demo/slash-b|null', 'plugin.demo/slash-a|null']))
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-b', 'plugin.demo/slash-a'])
+
+    setBindingRowPrefs(normalizeRowPrefs({
+      slash: { hidden: ['stale', 'plugin.demo/slash-a|null'], order: ['stale', 'plugin.demo/slash-b|null'] },
+      menu: { hidden: ['gone', 'plugin.demo/menu-b|null'], order: [] },
+    }))
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-b'])
+    assert.deepEqual(menuOf(), ['plugin.demo/menu-a'])
+    assert.ok(
+      resolveBindings('menu', ctx).some((b) => b.layer === 'core' && (b.group ?? '').startsWith('block/')),
+      '插件行偏好不能筛掉本体菜单行',
+    )
+  } finally {
+    setBindingRowPrefs(emptyRowPrefs())
+    setPluginBindings([])
+  }
+})
+
+test('行偏好：移动只在同组内换位，越界或跨组返回 null', () => {
+  const rows = [
+    { id: 'a', group: 'g1' },
+    { id: 'b', group: 'g1' },
+    { id: 'c', group: 'g2' },
+    { id: 'd', group: 'g2' },
+  ]
+  assert.deepEqual(moveRowOrder(rows, 'b', -1), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(moveRowOrder(rows, 'a', 1), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(moveRowOrder(rows, 'c', 1), ['a', 'b', 'd', 'c'])
+  assert.equal(moveRowOrder(rows, 'a', -1), null, '同组没有上一行')
+  assert.equal(moveRowOrder(rows, 'b', 1), null, '同组没有下一行，不能跨到别的组')
+  assert.equal(moveRowOrder(rows, 'gone', 1), null, '失效 id 不动')
+})
+
+test('行偏好：坏形状归一为空，未知面丢弃', () => {
+  const prefs = normalizePrefs({
+    bindingRowPrefs: {
+      slash: { hidden: ['a', '', 'a', 3], order: ['x', 'x'] },
+      menu: 'bad',
+      other: { hidden: ['x'], order: [] },
+    },
+  } as never)
+  assert.deepEqual(prefs.bindingRowPrefs, {
+    slash: { hidden: ['a'], order: ['x'] },
+    menu: { hidden: [], order: [] },
+  })
+})
+
+
+test('图标：lucide 名，或包里的一张图片（文件必须在包里，按面板协议提供）', async () => {
+  assert.equal(ok({ icon: 'lucide:star' }).icon, 'lucide:star')
+  assert.equal(ok({ icon: 'icon.png' }).icon, 'icon.png')
+  assert.equal(ok({ icon: 'assets/icon.svg' }).icon, 'assets/icon.svg')
+  assert.equal(ok({ icon: 'bad icon' }).icon, 'lucide:puzzle', '不合法的图标退回默认')
+  assert.equal(ok({ icon: '../icon.svg' }).icon, 'lucide:puzzle', '出包路径不认')
+  assert.equal(ok({}).icon, 'lucide:puzzle')
+  const panel = ok({ panels: [{ id: 'p', title: 'x', icon: 'assets/ui.webp', file: 'p.html' }] }).panels[0]!
+  assert.equal(panel.icon, 'assets/ui.webp', '面板图标同一套写法')
+  assert.equal(ok({ panels: [{ id: 'p', title: 'x', file: 'p.html' }] }).panels[0]!.icon, 'lucide:puzzle')
+
+  // 插件图标与面板图标里的图片文件都算「声明的文件」：不在包里就报缺文件
+  const text = manifest({ icon: 'icon.svg' })
+  const missing = checkPluginPackage([{ path: 'plugin.json', size: 10, text }, { path: 'index.js', size: 1, text: '1' }])
+  assert.ok(missing.issues.includes('file-missing'))
+  assert.deepEqual(missing.missingFiles, ['icon.svg'])
+  const missingPanel = checkPluginPackage([
+    { path: 'plugin.json', size: 10, text: manifest({ panels: [{ id: 'p', title: 'x', icon: 'ui.png', file: 'p.html' }] }) },
+    { path: 'index.js', size: 1, text: '1' },
+    { path: 'p.html', size: 1, text: '<p>x</p>' },
+  ])
+  assert.deepEqual(missingPanel.missingFiles, ['ui.png'])
+  const good = checkPluginPackage([{ path: 'plugin.json', size: 10, text }, { path: 'index.js', size: 1, text: '1' }, { path: 'icon.svg', size: 4 }])
+  assert.equal(good.ok, true)
+
+  // 图标引用解析：图片进面板协议；lucide 名与 emoji 原样
+  assert.equal(pluginIconRef('demo', 'icon.svg'), 'qua-plugin://demo/icon.svg')
+  assert.equal(pluginIconRef('demo', 'assets/icon.png'), 'qua-plugin://demo/assets/icon.png')
+  assert.equal(pluginIconRef('demo', 'lucide:star'), 'lucide:star')
+  assert.equal(pluginIconRef('demo', 'x'), 'x')
+
+  // 后台脚本登记的图标也认包内图片路径
+  assert.deepEqual(parsePluginMessage({ type: 'contribute', item: { kind: 'command', id: 'go', title: '走', icon: 'icon.svg' } }), {
+    type: 'contribute',
+    item: { kind: 'command', id: 'go', title: '走', icon: 'icon.svg' },
+  })
+
+  // 磁盘宿主按面板协议提供图标文件（image/*），且不出插件目录
+  const root = await mkdtemp(join(tmpdir(), 'qua-plugin-'))
+  try {
+    const store = createPluginStore(root, async () => new Response(''))
+    const files = [
+      { path: 'plugin.json', data: Buffer.from(manifest({ icon: 'icon.svg' })) },
+      { path: 'index.js', data: Buffer.from('1') },
+      { path: 'icon.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>') },
+    ]
+    assert.ok((await store.install(files, false)).ok)
+    assert.equal((await store.list())[0]!.manifestText?.includes('icon.svg'), true)
+    const res = await store.serve(new URL('qua-plugin://demo/icon.svg'))
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), 'image/svg+xml')
+    assert.match(await res.text(), /<svg/)
+    assert.equal((await store.serve(new URL('qua-plugin://demo/missing.svg'))).status, 404)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

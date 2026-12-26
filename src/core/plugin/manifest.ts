@@ -17,6 +17,9 @@ import { scanJsSource } from './js-scan.ts'
 export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/
 export const PLUGIN_JS_MAX = 2_000_000
 export const PLUGIN_API_VERSION = 1
+export const PLUGIN_FILES_MAX = 400
+export const PLUGIN_BYTES_MAX = 30 * 1024 * 1024
+export const PLUGIN_DEV_MARK = '.dev'
 
 /** `read` 读笔记；`write` 改笔记；`network` 访问 `hosts` 里写明的网址 */
 export type PluginPermission = 'read' | 'write' | 'network'
@@ -82,6 +85,10 @@ export type PluginIssue =
   | 'js-import'
   | 'duplicate'
   | 'read'
+  | 'file-name'
+  | 'too-many-files'
+  | 'too-large'
+  | 'file-missing'
 
 /** 宿主列出的一份原始包 */
 export interface PluginRawEntry {
@@ -95,6 +102,10 @@ export interface PluginRawEntry {
   dev?: boolean
   /** 全部文件内容的指纹：任何一个文件变了它就变，启用许可按它记 */
   digest: string
+  /** 包内全部文件名（不含被忽略的隐藏文件与 node_modules）；有它才能验声明文件真的在 */
+  files?: readonly string[]
+  /** 从市集装的：来源（文件夹里的 `.source.json`）；手工装或本地目录没有 */
+  source?: PluginSource
   readError?: string
 }
 
@@ -106,6 +117,35 @@ export interface LoadedPlugin {
   themes: readonly ThemeDefinition[]
   dev: boolean
   digest: string
+  /** 从市集装的：来源。升级只认同一个仓库，异源同名要先当「替换」确认 */
+  source?: PluginSource
+}
+
+/** 安装出处。点文件 `.source.json` 与磁盘同处插件目录；点开头 ⇒ 不进整包指纹、不被面板协议提供 */
+export const PLUGIN_SOURCE_FILE = '.source.json'
+
+export interface PluginSource {
+  kind: 'github'
+  /** `owner/repo`，按 GitHub 返回的写法 */
+  repo: string
+  /** 仓库数字 id：改仓库名不变，判断「同一来源」只认它 */
+  repoId: number
+  tag: string
+  /** Release 资产名（约定 `plugin.zip`） */
+  asset: string
+  /** 资产的 sha256（Release API `assets[].digest`，去掉 `sha256:` 前缀） */
+  sha256: string
+}
+
+const SOURCE_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
+
+export function isPluginSource(v: unknown): v is PluginSource {
+  if (!isRecord(v) || v.kind !== 'github') return false
+  if (typeof v.repo !== 'string' || !SOURCE_REPO_RE.test(v.repo) || v.repo.endsWith('/.') || v.repo.endsWith('/..')) return false
+  if (typeof v.repoId !== 'number' || !Number.isInteger(v.repoId) || v.repoId <= 0) return false
+  if (typeof v.tag !== 'string' || v.tag.length === 0 || v.tag.length > 100 || /[\s\u0000-\u001f]/.test(v.tag)) return false
+  if (typeof v.asset !== 'string' || v.asset.length === 0 || v.asset.length > 200 || /[\s/\\]/.test(v.asset)) return false
+  return typeof v.sha256 === 'string' && /^[0-9a-f]{64}$/.test(v.sha256)
 }
 export interface BrokenPlugin {
   key: string
@@ -117,7 +157,15 @@ const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 const isText = (v: unknown): v is PluginText =>
   (typeof v === 'string' && v.trim() !== '' && v.length <= 200) ||
   (isRecord(v) && [v.zh, v.en].some((x) => typeof x === 'string' && x.trim() !== '') && [v.zh, v.en].every((x) => x === undefined || (typeof x === 'string' && x.length <= 200)))
-const isIcon = (v: unknown): v is string => typeof v === 'string' && /^lucide:[a-z0-9-]{1,40}$/.test(v)
+const ICON_IMG_RE = /\.(svg|png|webp|jpe?g|gif)$/i
+/** 图标是包内图片时返回包内路径（相对包根）；lucide 名与普通文本（emoji 等）返回 null */
+export function pluginIconFile(icon: unknown): string | null {
+  return typeof icon === 'string' && ICON_IMG_RE.test(icon) && isPluginFile(icon) ? icon : null
+}
+/** 插件图标/面板图标的合法形态：`lucide:<name>`，或包内的一张图片 */
+export function isPluginIcon(v: unknown): v is string {
+  return typeof v === 'string' && (/^lucide:[a-z0-9-]{1,40}$/.test(v) || pluginIconFile(v) !== null)
+}
 const isLocalId = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v)
 /** 包内相对路径：不出包、不碰隐藏文件 */
 export const isPluginFile = (v: unknown): v is string =>
@@ -193,7 +241,7 @@ export function parsePluginManifest(text: string | undefined): { ok: true; manif
     raw.panels,
     (x) =>
       isRecord(x) && isLocalId(x.id) && isText(x.title) && isPluginFile(x.file) && x.file.endsWith('.html')
-        ? { id: x.id, title: x.title, icon: isIcon(x.icon) ? x.icon : 'lucide:puzzle', file: x.file }
+        ? { id: x.id, title: x.title, icon: isPluginIcon(x.icon) ? x.icon : 'lucide:puzzle', file: x.file }
         : null,
     (x) => x.id,
   )
@@ -218,7 +266,7 @@ export function parsePluginManifest(text: string | undefined): { ok: true; manif
       version: raw.version as string,
       ...(isText(raw.description) ? { description: raw.description } : {}),
       ...(typeof raw.author === 'string' && raw.author.trim() !== '' ? { author: raw.author.trim().slice(0, 80) } : {}),
-      icon: isIcon(raw.icon) ? raw.icon : 'lucide:puzzle',
+      icon: isPluginIcon(raw.icon) ? raw.icon : 'lucide:puzzle',
       permissions: permissions!,
       hosts: hosts!,
       panels: panels!,
@@ -242,6 +290,18 @@ export function pluginJsIssues(js: string): PluginIssue[] {
 /** 主题在全应用里的 id：单主题的插件两个 id 相同，就用那一个 */
 const themeIdOf = (plugin: string, theme: string): string => (plugin === theme ? plugin : `${plugin}--${theme}`)
 
+/** 清单声明为图片图标的文件（插件图标＋面板图标）：安装后必须真的在包里 */
+export function pluginIconFiles(m: Pick<PluginManifest, 'icon' | 'panels'>): string[] {
+  const out: string[] = []
+  const add = (icon: string): void => {
+    const file = pluginIconFile(icon)
+    if (file !== null && !out.includes(file)) out.push(file)
+  }
+  add(m.icon)
+  for (const p of m.panels) add(p.icon)
+  return out
+}
+
 export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' | 'en' = 'zh'): { plugins: LoadedPlugin[]; broken: BrokenPlugin[] } {
   const plugins: LoadedPlugin[] = []
   const broken: BrokenPlugin[] = []
@@ -253,15 +313,76 @@ export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' 
     const m = parsePluginManifest(e.manifestText)
     const issues = [...(m.ok ? [] : m.issues), ...(e.jsText === undefined ? [] : pluginJsIssues(e.jsText))]
     if (m.ok && e.jsText === undefined && m.manifest.themes.length + m.manifest.panels.length === 0) issues.push('js-missing')
+    if (m.ok && e.files !== undefined) {
+      const present = new Set(e.files)
+      const declared = [...m.manifest.panels.map((x) => x.file), ...m.manifest.themes.map((x) => x.file), ...pluginIconFiles(m.manifest)]
+      if (declared.some((f) => !present.has(f))) issues.push('file-missing')
+    }
     const themes = m.ok
       ? m.manifest.themes.map((x): ThemeDefinition => ({ id: themeIdOf(m.manifest.id, x.id), name: pluginText(x.name, locale), variant: x.variant, css: e.css?.[x.file] ?? '', plugin: pluginText(m.manifest.name, locale) }))
       : []
     if (themes.some((x) => x.css.trim() === '' || themeCssIssues(x.css).length > 0)) issues.push('theme-css')
     if (m.ok && plugins.some((p) => p.manifest.id === m.manifest.id)) issues.push('duplicate')
-    if (m.ok && issues.length === 0) plugins.push({ key: e.key, manifest: m.manifest, ...(e.jsText !== undefined ? { js: e.jsText } : {}), themes, dev: e.dev === true, digest: e.digest })
+    if (m.ok && issues.length === 0) plugins.push({ key: e.key, manifest: m.manifest, ...(e.jsText !== undefined ? { js: e.jsText } : {}), themes, dev: e.dev === true, digest: e.digest, ...(e.source !== undefined ? { source: e.source } : {}) })
     else broken.push({ key: e.key, name: m.ok ? pluginText(m.manifest.name, 'zh') : (m.name ?? e.key), issues })
   }
   return { plugins, broken }
+}
+
+export interface PluginCheckFile {
+  /** 包内相对路径 */
+  path: string
+  size: number
+  /** 只有 plugin.json / index.js / 主题 CSS 需要文本，其余可不带 */
+  text?: string
+}
+
+export interface PluginCheckResult {
+  ok: boolean
+  issues: PluginIssue[]
+  manifest?: PluginManifest
+  missingFiles: string[]
+}
+
+/** 检查一个插件包（纯函数：调用方负责读文件；宿主、CLI、AI 共用这一份判据） */
+export function checkPluginPackage(files: readonly PluginCheckFile[]): PluginCheckResult {
+  const issues: PluginIssue[] = []
+  const paths: string[] = []
+  const texts = new Map<string, string>()
+  let total = 0
+  for (const f of files) {
+    if (!isPluginFile(f.path)) issues.push('file-name')
+    paths.push(f.path)
+    total += f.size
+    if (f.text !== undefined) texts.set(f.path, f.text)
+  }
+  if (files.length > PLUGIN_FILES_MAX) issues.push('too-many-files')
+  if (total > PLUGIN_BYTES_MAX) issues.push('too-large')
+  const manifestText = texts.get('plugin.json')
+  const parsed = parsePluginManifest(manifestText)
+  const jsText = texts.get('index.js')
+  const css = parsed.ok ? Object.fromEntries(parsed.manifest.themes.map((x) => [x.file, texts.get(x.file) ?? ''])) : {}
+  const entry: PluginRawEntry = {
+    key: parsed.ok ? parsed.manifest.id : 'plugin',
+    digest: '',
+    ...(manifestText !== undefined ? { manifestText } : {}),
+    ...(jsText !== undefined ? { jsText } : {}),
+    css,
+    files: paths,
+  }
+  const { plugins, broken } = resolvePlugins([entry])
+  const missingFiles = parsed.ok
+    ? [...new Set([...parsed.manifest.panels.map((x) => x.file), ...parsed.manifest.themes.map((x) => x.file), ...pluginIconFiles(parsed.manifest)].filter((f) => !paths.includes(f)))]
+    : []
+  const found = plugins.length === 1 ? [] : broken[0]?.issues ?? []
+  const all: PluginIssue[] = []
+  for (const issue of [...issues, ...found]) if (!all.includes(issue)) all.push(issue)
+  return {
+    ok: all.length === 0 && plugins.length === 1,
+    issues: all,
+    ...(plugins.length === 1 ? { manifest: plugins[0]!.manifest } : {}),
+    missingFiles,
+  }
 }
 
 /** 设置项的现值：存过的且类型对得上就用，否则用声明的缺省 */

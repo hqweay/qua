@@ -5,7 +5,8 @@
  * 插件拿到的只有一个 `qua` 对象；它的每个动作都变成一条消息，由宿主按这个插件被允许的权限
  * 逐条判断。所以「插件能做什么」只有宿主那一处说了算，脚本里改不掉。
  */
-import { pluginJsIssues } from './manifest.ts'
+import { isPluginIcon, pluginJsIssues } from './manifest.ts'
+import type { PluginLogLevel } from './api.ts'
 
 /** 插件 → 宿主：注册类（没有回执） */
 export type PluginContribution =
@@ -23,7 +24,7 @@ export type PluginCall =
   | { method: 'fetch'; url: string; init: Record<string, unknown> }
   | { method: 'toast'; text: string; kind: 'ok' | 'warn' | 'info' }
   | { method: 'open'; id: string; where: 'center' | 'side' | 'tab' }
-  | { method: 'panel'; id: string }
+  | { method: 'panel'; id: string; surface: 'slot' | 'floating' }
   | { method: 'post'; message: unknown }
 
 /** 后台脚本里影子掉的全局名（全传 `undefined`）：能碰到全局、网络、存储、模块装载、构造函数的那些 */
@@ -93,10 +94,15 @@ export type FromPlugin =
   | { type: 'done'; run: string }
   /** 面板内容的高度：这一格跟着长 */
   | { type: 'size'; height: number }
+  | { type: 'log'; level: PluginLogLevel; text: string }
+  /** 面板里按 Esc：只让宿主收起到浮窗，不关侧槽卡 */
+  | { type: 'dismiss' }
+  /** 面板首帧已经画出来（DOM 就绪后的下一帧）：宿主据此淡入，不在空 iframe 上先亮 */
+  | { type: 'shown' }
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v !== '' && v.length <= max
 const rec = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-const icon = (v: unknown): { icon?: string } => (typeof v === 'string' && /^lucide:[a-z0-9-]{1,40}$/.test(v) ? { icon: v } : {})
+const icon = (v: unknown): { icon?: string } => (isPluginIcon(v) ? { icon: v } : {})
 
 export function parsePluginCall(v: unknown): PluginCall | null {
   if (!rec(v)) return null
@@ -117,7 +123,7 @@ export function parsePluginCall(v: unknown): PluginCall | null {
     case 'open':
       return str(v.id) ? { method: 'open', id: v.id, where: v.where === 'side' || v.where === 'tab' ? v.where : 'center' } : null
     case 'panel':
-      return str(v.id) ? { method: 'panel', id: v.id } : null
+      return str(v.id) ? { method: 'panel', id: v.id, surface: v.surface === 'floating' ? 'floating' : 'slot' } : null
     case 'post':
       return { method: 'post', message: v.message }
     default:
@@ -143,6 +149,10 @@ export function parsePluginMessage(raw: unknown): FromPlugin | null {
   switch (raw.type) {
     case 'ready':
       return { type: 'ready' }
+    case 'dismiss':
+      return { type: 'dismiss' }
+    case 'shown':
+      return { type: 'shown' }
     case 'error':
       return { type: 'error', message: String(raw.message ?? 'error').slice(0, 500) }
     case 'contribute': {
@@ -153,10 +163,15 @@ export function parsePluginMessage(raw: unknown): FromPlugin | null {
       const call = parsePluginCall(raw.call)
       return call && typeof raw.seq === 'number' ? { type: 'call', seq: raw.seq, run: typeof raw.run === 'string' ? raw.run : '', call } : null
     }
-    case 'size':
+     case 'size':
       return typeof raw.height === 'number' && raw.height > 0 ? { type: 'size', height: Math.min(raw.height, 4000) } : null
-    case 'done':
+     case 'done':
       return typeof raw.run === 'string' ? { type: 'done', run: raw.run } : null
+     case 'log': {
+      const level: PluginLogLevel =
+        raw.level === 'info' || raw.level === 'warn' || raw.level === 'error' || raw.level === 'debug' ? raw.level : 'log'
+      return { type: 'log', level, text: String(raw.text ?? '').slice(0, 1000) }
+     }
     default:
       return null
   }
@@ -207,7 +222,7 @@ export const PLUGIN_API_SOURCE = `function __makeQua(send, boot) {
     fetch: function (url, init) { return call({ method: 'fetch', url: String(url), init: init || {} }); },
     toast: function (text, kind) { return call({ method: 'toast', text: String(text), kind: kind }); },
     open: function (id, where) { return call({ method: 'open', id: id, where: where }); },
-    openPanel: function (id) { return call({ method: 'panel', id: id }); },
+    openPanel: function (id, options) { return call({ method: 'panel', id: id, surface: options && options.surface === 'floating' ? 'floating' : 'slot' }); },
     post: function (m) { return call({ method: 'post', message: m }); },
     on: function (name, fn) {
       var list = listeners[name] || (listeners[name] = []);
@@ -250,15 +265,35 @@ export function buildPluginWorkerSource(js: string, boot: PluginBoot): string {
   return `(function () {
   'use strict';
   var __send = self.postMessage.bind(self);
+  function __fmtLog(args) {
+    var out = [];
+    for (var i = 0; i < args.length; i++) {
+      var a = args[i];
+      try { out.push(typeof a === 'string' ? a : (a && typeof a === 'object' ? JSON.stringify(a) : String(a))); }
+      catch (e) { out.push('[unserializable]'); }
+    }
+    return out.join(' ');
+  }
   ${PLUGIN_API_SOURCE}
   var __host = __makeQua(__send, ${JSON.stringify(boot)});
+  var __console = (function () {
+    var out = {}, levels = ['log', 'info', 'warn', 'error', 'debug'], base = typeof console !== 'undefined' ? console : null;
+    for (var i = 0; i < levels.length; i++) (function (level) {
+      var orig = base && base[level];
+      out[level] = function () {
+        try { __send({ type: 'log', level: level, text: __fmtLog(arguments).slice(0, 1000) }); } catch (e) {}
+        try { if (orig) orig.apply(base, arguments); } catch (e) {}
+      };
+    })(levels[i]);
+    return out;
+  })();
   addEventListener('message', function (ev) { __host.receive(ev.data); });
   addEventListener('unhandledrejection', function (ev) { __send({ type: 'error', message: String(ev.reason && ev.reason.message || ev.reason) }); });
-  function __user(qua, __host, __send, __makeQua, ${SHADOWED_WORKER_GLOBALS.join(', ')}) {
+  function __user(qua, console, __host, __send, __makeQua, ${SHADOWED_WORKER_GLOBALS.join(', ')}) {
     'use strict';
 ${js}
   }
-  try { __user(__host.qua); } catch (e) { __send({ type: 'error', message: String(e && e.message || e) }); return; }
+  try { __user(__host.qua, __console); } catch (e) { __send({ type: 'error', message: String(e && e.message || e) }); return; }
   __send({ type: 'ready' });
 })();
 `

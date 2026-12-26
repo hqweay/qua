@@ -41,6 +41,21 @@ export interface MenuEntry {
 }
 
 /**
+ * 正文右键的「有没有选中内容」判据：只有换行不算选区。
+ * macOS 空段落插入点右键会把段落换行塞进 selectionText（`"\n"`），
+ * 直接看长度会弹出剪切/拷贝都无效的整段选区菜单。
+ */
+export function contextSelectionHasContent(
+  selectionText: string,
+  range?: { platform: string; isEditable: boolean; mediaType: string; canCopy: boolean },
+): boolean {
+  // Windows 的末行划选覆盖层有时不报告文字，但 Chromium 的实际选区仍可以复制。
+  // 只在文本完全缺失时补判；macOS 空段落的换行和真正空光标仍不算选区。
+  if (selectionText.length > 0) return selectionText.replace(/[\r\n]/g, '').length > 0
+  return range?.platform === 'win32' && range.isEditable && range.mediaType === 'none' && range.canCopy
+}
+
+/**
  * 构建模板。
  *
  * `t` 由调用方传入（主进程持有当前语言的词典）；纯函数不 import 词典，

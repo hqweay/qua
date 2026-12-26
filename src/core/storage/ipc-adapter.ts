@@ -71,13 +71,17 @@ export interface LibraryBridge {
   backgroundSet?: (enabled: boolean) => Promise<unknown>
   /** 插件：包文件、各自的数据、代发网络请求 */
   pluginsList?(): Promise<unknown>
-  pluginsInstall?(files: unknown, replace: boolean, dev: boolean): Promise<unknown>
+  pluginsInstall?(files: unknown, replace: boolean, dev: boolean, source?: unknown): Promise<unknown>
   onPluginsChanged?(cb: () => void): void
   pluginsRemove?(key: string): Promise<unknown>
   pluginsReveal?(): Promise<unknown>
   pluginsDataGet?(key: string): Promise<unknown>
   pluginsDataSet?(key: string, name: string, value: unknown): Promise<unknown>
   pluginsFetch?(key: string, url: string, init: unknown): Promise<unknown>
+  /** 插件市集（只桌面壳有）：topic 搜索、仓库详情（Release＋发布版 plugin.json）、下载并校验资产 */
+  marketSearch?(force: boolean): Promise<unknown>
+  marketDetail?(input: string, force: boolean): Promise<unknown>
+  marketDownload?(input: string): Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */

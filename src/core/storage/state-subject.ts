@@ -55,6 +55,7 @@ export const STATE_SUBJECT = {
   pluginsEnabled: 'device',
   widgetsAllowed: 'device',
   pluginSettings: 'device',
+  bindingRowPrefs: 'device',
   locale: 'device',
   journalDateFormat: 'device',
   calendar: 'device',

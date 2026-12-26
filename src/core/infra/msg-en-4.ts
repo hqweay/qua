@@ -1411,6 +1411,8 @@ export const EN4 = {
 'ui.ai.assistant.insertNeedsCaret': 'Click where to insert in your note first',
 'ui.ai.assistant.recentTitle': 'Recent chats',
 'ui.ai.tool.findNotes': 'Search notes',
+'ui.ai.tool.renderMarkdown': 'Export Markdown',
+'ui.ai.tool.readAsset': 'Read asset',
 'ui.ai.tool.readNote': 'Read note',
 'ui.ai.tool.readContext': 'Read context',
 'ui.ai.tool.insertNote': 'Add to note',

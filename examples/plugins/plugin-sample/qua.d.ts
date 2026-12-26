@@ -37,6 +37,45 @@ interface QuaDeclaredField {
   choices?: { id: string; label: string }[]
 }
 
+/** 文字的格式（可以同时有几个） */
+interface QuaMarks {
+  bold?: true
+  italic?: true
+  underline?: true
+  strike?: true
+  /** 行内代码 */
+  code?: true
+  /** 字色：red / orange / yellow / green / blue / violet / gray，或 #rrggbb */
+  ink?: string
+  /** 底色：同上 */
+  bg?: string
+}
+
+/**
+ * 行内内容里的一枚 run。块的正文 = run 的数组（`QuaBlock.content`），读写用同一个形状。
+ * 改文字时只动 `t: 'text'` 的 run，别的 run（引用、链接、图片、公式…）原样传回就不会丢。
+ * 以后新增的种类不在这个联合里，但运行时原样透传（写回时自带 id）。
+ */
+type QuaRun =
+  | { t: 'text'; v: string; marks?: QuaMarks; cloze?: string }
+  | {
+      t: 'ref'
+      id: string
+      to?: string
+      flavor?: 'tag' | 'obj'
+      label?: string
+      /** 这一处引用的显示名；不写就跟随目标的名字 */
+      anchor?: string
+      /** 日期引用的日期（YYYY-MM-DD） */
+      date?: string
+      marks?: QuaMarks
+      cloze?: string
+    }
+  | { t: 'link'; id: string; v: string; url: string; title?: string; marks?: QuaMarks; cloze?: string }
+  | { t: 'asset'; id: string; /** 资产的内容 hash（64 位小写十六进制） */ asset: string; label?: string; cloze?: string }
+  | { t: 'math'; id: string; tex: string; display?: true; cloze?: string }
+  | { t: 'card'; id: string; dir: 'forward' | 'back' | 'both' }
+
 interface QuaBlock {
   id: string
   /** 上一层那块；最顶层的块是 null */
@@ -44,8 +83,10 @@ interface QuaBlock {
   /** 页面名（第一个名字）；普通内容没有名字，是 null */
   alias: string | null
   aliases: string[]
-  /** 纯文字，不含加粗、链接这些格式 */
+  /** 纯文字，不含加粗、链接这些格式（有损视图，给人看/搜索/给 AI；保真读写用 content） */
   text: string
+  /** 正文的行内内容：文字（带格式）、引用、链接、图片、公式…原样的一份；预算把 text 截断时没有这一项 */
+  content?: QuaRun[]
   /** 'outline' 是普通内容，另有代码、引文、图片等 */
   type: string
   /** 'page'、'tag'、'journal'、'query' 等；普通内容是空的 */
@@ -125,6 +166,34 @@ interface QuaApi {
       warnings: string[]
     }
   }
+  /** 把一块（通常是一页）读成 Markdown 文本；和导出共用同一份规则，不改笔记 */
+  'render-markdown': {
+    args: {
+      block: QuaBlockRef
+      /** 'markdown-document'（默认）或 'markdown-outline' */
+      format?: 'markdown-document' | 'markdown-outline'
+      /** 文本 run 的出口方式：literal 保字面（默认转义）；raw 按 Markdown 源原样写（不转义） */
+      textMode?: 'literal' | 'raw'
+      /** 不带根标题（页面/日记/文档根，或普通内容根自己那一行） */
+      omitRootTitle?: boolean
+      /** 内容很多时限制读取；被截断会在 truncated 里说明 */
+      budget?: { maxNodes?: number; maxChildren?: number; maxChars?: number; maxDepth?: number }
+    }
+    result: {
+      markdown: string
+      /** 正文引用到的库内资产（按出现顺序去重）；用 read-asset 取字节 */
+      assets: { hash: string; mime: string; ext: string }[]
+      /** 被节点/子块/字符预算截断时出现 */
+      truncated?: { reason: string; omitted: number }
+      /** 子树不全（页面未完整装载）时出现；发布前应当停手 */
+      incomplete?: { at: string; reason: string }
+    }
+  }
+  /** 按内容 hash 读库内一份资产（base64，最多 8 MB）；只读 */
+  'read-asset': {
+    args: { hash: string }
+    result: { hash: string; mime: string; ext: string; size: number; base64: string }
+  }
   /** 取一块（block）或最多 50 块（blocks，结果在 results 里） */
   'get-block': {
     args: {
@@ -181,8 +250,15 @@ interface QuaApi {
   'update-block': {
     args: {
       block: QuaBlockRef
-      /** 整行替换，可以用行内 Markdown，不能换行。取到的 text 不带格式，直接写回去会丢掉加粗和链接 */
+      /** 整行替换，可以用行内 Markdown，不能换行。会把原有格式整套换掉（有损）；要保住格式用 content */
       text?: string
+      /**
+       * 整份替换正文的行内内容（和 text 二选一）。形状就是 get-block 返回的 content：
+       * 改文字时只改 `t: 'text'` 的 run，其余原样传回。新建的原子 run（ref/link/asset/math/card）
+       * 可以不写 id，由宿主补发；写了的 id 在同一块里不能重复；未知种类的 run 原样保留（要自带 id）。
+       * 有一处不合法就整笔拒收，错误里带出错的位置。
+       */
+      content?: QuaRun[]
       /** 加这几个标签，原有的不动；没有的标签会自动建 */
       addTags?: QuaNameRef[]
       /** 去掉这几个标签，别的不动 */
@@ -200,7 +276,7 @@ interface QuaApi {
     result: {
       blockId: string
       updated: boolean
-      changed: ('text' | 'tags' | 'props' | 'aliases' | 'docMode')[]
+      changed: ('text' | 'content' | 'tags' | 'props' | 'aliases' | 'docMode')[]
       created: { tags: string[]; choices: { prop: string; label: string }[] }
       block?: QuaBlock
     }
@@ -276,9 +352,9 @@ interface Qua {
     hidden?: boolean
     run: (at: QuaContext) => unknown
   }): void
-  /** 登记一条右键菜单。只能写在 index.js 里 */
+  /** 登记一条右键菜单。只能写在 index.js 里；用户可以在设置里隐藏或调整同组顺序 */
   menu(o: { id: string; title: string; icon?: string; on?: 'block' | 'page' | 'tag'; run: (at: QuaContext) => unknown }): void
-  /** 登记一条斜杠命令。只能写在 index.js 里 */
+  /** 登记一条斜杠命令。只能写在 index.js 里；用户可以在设置里隐藏或调整同组顺序 */
   slash(o: { id: string; title: string; icon?: string; keywords?: string[]; run: (at: QuaContext) => unknown }): void
 
   /** 读写笔记。写之前要在 plugin.json 的 permissions 里声明 read 或 write */
@@ -305,8 +381,11 @@ interface Qua {
   toast(text: string, kind?: 'ok' | 'warn' | 'info'): Promise<void>
   /** 打开一页或一块：center 当前位置，side 侧栏，tab 新标签页 */
   open(id: string, where?: 'center' | 'side' | 'tab'): Promise<void>
-  /** 打开自己的一个面板，写 plugin.json 里 panels 的 id */
-  openPanel(id: string): Promise<void>
+  /**
+   * 打开自己的一个面板，写 plugin.json 里 panels 的 id。
+   * 默认放进侧栏卡；`surface: 'floating'` 打开居中的浮窗（适合预览、确认这类任务面）。
+   */
+  openPanel(id: string, options?: { surface?: 'slot' | 'floating' }): Promise<void>
   /** 后台脚本和面板之间传话，对方用 on('message') 收 */
   post(message: unknown): Promise<void>
 

@@ -59,6 +59,7 @@ import { installWheelGlide } from './view/wheel-glide.ts'
 import {
   setUserKeys,
   setLibraryKeys,
+  setBindingRowPrefs,
   setKeyActions,
   actionIdOf,
   bindingIdOf,
@@ -255,6 +256,7 @@ import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { collectAllBlocks, deleteAssetsInBatches, scanUnusedAssets, type AssetGcScan } from './core/storage/asset-gc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
 import {
+  assetMetaOf,
   assetViewOf,
   formatBytesOf,
   loadAssetIndex,
@@ -1780,6 +1782,7 @@ const prefs = (): Prefs => device.prefs
 // 用户改过的键位启动即注入（读时生效；之后每次改动由设置面的写回调再注入）
 setUserKeys(prefs().keys)
 setLibraryKeys(prefs().libraryKeys)
+setBindingRowPrefs(prefs().bindingRowPrefs)
 
 /** 提示表与上下文键收在 wiring/keys；pages 分片的四件晚于此处 ⇒ getter，运行时现取 */
 const { keyHints, uiCtx } = setupKeys({
@@ -7259,7 +7262,15 @@ const app: App = {
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
   // 机器接口：外部来源写机器事务（不进本地撤销栈）；应用内 run 并进该轮的撤销袋；需同意档写草稿提案
-  ...apiCommands({ kb: apiKb, run: apiRun, proposeRun: runProposalInbox.propose }),
+  ...apiCommands({
+    kb: apiKb,
+    run: apiRun,
+    proposeRun: runProposalInbox.propose,
+    assetMeta: (hash) => {
+      const m = assetMetaOf(hash)
+      return m ? { mime: m.mime, size: m.size } : undefined
+    },
+  }),
   ...calloutTypeCommands({
     kb,
     run: runTx,
@@ -9339,10 +9350,14 @@ if (LIBRARY_BRIDGE && pluginCatalog && kernelClient) {
     finishAction: (action) => void kernel.actionFinish(action, 'other'),
     toast: (text, kind) => app.toast(text, kind),
     open: (id, where) => app.openBlock(id, where === 'side' ? 'dock' : where),
-    openPanel: (plugin, panel) => openPluginPanel(plugin, panel),
+    openPanel: (plugin, panel, surface) => {
+      if (surface === 'floating') plugins?.openFloating(plugin, panel)
+      else openPluginPanel(plugin, panel)
+    },
     targets: (args, a) => idsOfThisCall(args, a) ?? [],
     activePage: () => ws.activeId,
     template: () => import('./app/wiring/plugin-template.ts').then((m) => m.pluginTemplateFiles()),
+    layers,
   })
   let timer = 0
   const touched = new Set<string>()

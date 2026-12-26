@@ -235,7 +235,7 @@ test('GET /v1/commands：需全局 token、返回 http 暴露契约（输入 sch
     assert.equal(body.ok, true)
     assert.equal(body.result.apiVersion, '1')
     const names = body.result.commands.map((c) => c.name)
-    assert.equal(names.length, 14)
+    assert.equal(names.length, 16)
     assert.ok(names.includes('core.api/find-blocks'))
     assert.ok(names.includes('core.api/propose-run'))
     assert.ok(names.includes('core.api/ensure-tag'))

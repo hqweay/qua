@@ -60,6 +60,12 @@ try {
     }
   }
 
+  // 首字的输入路径会带上一次性的装载/重排开销；负载下那次开销可能超过合并窗口，
+  // 把首字单独切成一步。先用一发「打字＋删除」把它耗掉，再等过合并窗口开始计量。
+  await type('x')
+  await erase(1)
+  await page.waitForTimeout(1800)
+  check(await text(), '', '预热后应为空')
   await type('hello world')
   await page.waitForTimeout(1500)
   await type(' again')

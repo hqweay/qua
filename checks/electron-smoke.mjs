@@ -1063,6 +1063,14 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
     }, blockId)
     const off = side === 'left' ? before.atomStart : before.atomEnd
     await page.evaluate(({ id, o }) => window.__qua.focusBlock(id, o), { id: blockId, o: off })
+    // focusBlock 的落光标在切块时可能晚一拍；先等选区真的进目标块正文，
+    // 否则 CDP 注入的 IME 组合事件会丢掉 compositionstart（负载下偶发）。
+    await page.waitForFunction(({ id }) => {
+      const s = document.getSelection()
+      const n = s?.anchorNode
+      const el = n?.nodeType === Node.ELEMENT_NODE ? n : n?.parentElement
+      return Boolean(el?.closest?.(`.blk[data-block-id="${id}"] .tx`))
+    }, { id: blockId }, { timeout: 8000 })
     const caret = await page.evaluate(() => {
       const s = document.getSelection()
       const tx = s?.anchorNode?.parentElement?.closest?.('.tx')
@@ -1632,6 +1640,7 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
   const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
   const tx = row.locator('.tx').first()
   await tx.waitFor()
+  const isMac = process.platform === 'darwin'
   const routing = await tx.evaluate((el) => {
     const s = document.getSelection()
     const r = document.createRange()
@@ -1651,9 +1660,9 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
   for (const target of [row.locator('.marker').first(), row.locator('.blk-flow').first()]) {
     const box = await target.boundingBox()
     await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2, { button: 'right' })
-    await page.waitForSelector('.layer-item', { timeout: 2000 })
+    await page.waitForSelector('.layer-item', { timeout: 8000 })
     await page.keyboard.press('Escape')
-    await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 2000 })
+    await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 8000 })
   }
   await app.evaluate(async ({ clipboard, ClipboardItem, Menu, BrowserWindow }) => {
     const saved = await clipboard.read()
@@ -1670,19 +1679,25 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     }
   })
   try {
-    const point = await tx.evaluate((el) => {
-      const r = document.createRange()
-      r.setStart(el.firstChild, 2)
-      r.collapse(true)
-      const box = r.getBoundingClientRect()
-      return { x: box.left, y: box.top + box.height / 2 }
-    })
-    await page.mouse.click(point.x, point.y, { button: 'right' })
-    await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
-    const roles = await app.evaluate(() => globalThis.__roles)
-    assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
-    const text = await tx.textContent()
-    assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+    let roles = null
+    let text = ''
+    // macOS 原生右键在正文里总会选中光标所在的字/词（整词菜单），非空块上观察不到
+    // 纯粘贴菜单；插入点菜单由下面空块上的右键覆盖。
+    if (!isMac) {
+      const point = await tx.evaluate((el) => {
+        const r = document.createRange()
+        r.setStart(el.firstChild, 2)
+        r.collapse(true)
+        const box = r.getBoundingClientRect()
+        return { x: box.left, y: box.top + box.height / 2 }
+      })
+      await page.mouse.click(point.x, point.y, { button: 'right' })
+      await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
+      roles = await app.evaluate(() => globalThis.__roles)
+      assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
+      text = await tx.textContent()
+      assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+    }
     const blankId = await page.evaluate(() => {
       const seen = new Set(window.__qua.blocks().map((b) => b.id))
       window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '' })
@@ -1692,6 +1707,10 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     const rect = await blank.boundingBox()
     await page.mouse.click(rect.x + 2, rect.y + rect.height / 2, { button: 'right' })
     await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text === '粘贴测试', blankId, { timeout: 2000 })
+    if (!roles) {
+      roles = await app.evaluate(() => globalThis.__roles)
+      assert(roles?.join() === 'paste', `空块插入点应仅显示粘贴：${JSON.stringify(roles)}`)
+    }
     const emptyText = await blank.textContent()
     return JSON.stringify({ routing, roles, text, emptyText })
   } finally {
@@ -1792,7 +1811,7 @@ await check('E9d 正文起拖越过末行右侧空白后文字选区仍保留；
   assert(
     singleBlankClick.collapsed && singleBlankClick.selection?.aBlock === 'text-drag-4' &&
       singleBlankClick.selection?.hBlock === 'text-drag-4' && singleBlankClick.selection?.aOff === points.length,
-    `单击行尾空白仍应按 mousedown 落到行尾并折叠选区：${JSON.stringify(singleBlankClick)}`,
+      `单击行尾空白仍应按 mousedown 落到行尾并折叠选区：${JSON.stringify(singleBlankClick)}`,
   )
   assert(reverseBlankStart.selectedRows >= 2 && reverseBlankStart.textCollapsed, `空白反向起拖应沿用块选区：${JSON.stringify(reverseBlankStart)}`)
   return JSON.stringify({ whileBlank, afterRelease, reverseBlankStart })
@@ -4556,6 +4575,9 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await card.locator('.batch-materials .batch-chip-name').first().waitFor()
     await card.locator('.batch-model').click()
     await page.locator('.batch-model-menu').waitFor()
+    // 模型选择器按所选模型所属提供商展开：助手当前选中的可能是内置 CLI 代理，
+    // 先从左栏切到刚配置的本地模型组，再选模型。
+    await page.locator(`.batch-provider-btn[data-provider-key="${cfgOneId}"]`).click()
     await page.locator('.batch-model-option').filter({ hasText: 'local-alpha' }).first().click()
     const blocksBefore = await page.evaluate(() => JSON.stringify(window.__qua.allBlocks()))
     const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)

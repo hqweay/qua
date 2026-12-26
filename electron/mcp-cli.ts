@@ -15,6 +15,7 @@ import { API_PORT } from './api-server.ts'
 import { LIBRARY_QUERY_PARAM, parseMachineLibraryQuery } from '../src/core/api/addressing.ts'
 import { resolveUserDataDir } from './data-paths.ts'
 import { HeadlessError, openHeadlessMachine, type HeadlessMachine } from './headless-machine.ts'
+import { checkPluginDir, PLUGIN_ISSUE_TEXT } from './plugin-check.ts'
 import {
   MCP_DEFAULT_PROTOCOL_VERSION,
   MCP_PROTOCOL_VERSIONS,
@@ -32,6 +33,7 @@ export const MCP_CLI_USAGE = `Usage:
   qua mcp list [--json] [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]
   qua mcp call <tool> <arguments-json|-> [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]
   qua mcp serve --stdio [--library <id>] [--user-data-dir=<dir>] [--qua-data-dir=<dir>]
+  qua plugin check <plugin-dir> [--json]
 
 Environment:
   QUA_API_TOKEN   Bearer token; defaults to <userData>/qua-api.json (explicit => HTTP mode only)
@@ -894,12 +896,57 @@ async function runServe(
   }
 }
 
+async function runPluginCli(
+  args: readonly string[],
+  options: CliRuntimeOptions,
+): Promise<number> {
+  const stdout = options.stdout ?? ((text: string) => process.stdout.write(text))
+  if (args[0] === '--help' || args[0] === '-h') {
+    stdout(MCP_CLI_USAGE)
+    return 0
+  }
+  if (args[0] !== 'check') throw new McpCliError(`unknown plugin command: ${args[0] ?? ''}\n\n${MCP_CLI_USAGE}`, 2)
+  const json = args.includes('--json')
+  const positional = args.slice(1).filter((a) => a !== '--json')
+  if (positional.length !== 1 || positional[0]!.startsWith('-')) {
+    throw new McpCliError(`plugin check takes one directory\n\n${MCP_CLI_USAGE}`, 2)
+  }
+  let result
+  try {
+    result = await checkPluginDir(positional[0]!)
+  } catch (e) {
+    throw new McpCliError(`cannot read ${positional[0]}: ${errorMessageOf(e)}`, 1)
+  }
+  if (json) {
+    stdout(`${JSON.stringify({
+      ok: result.ok,
+      issues: result.issues,
+      missingFiles: result.missingFiles,
+      ...(result.manifest ? { id: result.manifest.id, version: result.manifest.version } : {}),
+    }, null, 2)}\n`)
+    return result.ok ? 0 : 1
+  }
+  if (result.ok && result.manifest) {
+    stdout(`plugin check: ok (${result.manifest.id} ${result.manifest.version})\n`)
+    return 0
+  }
+  const lines: string[] = [`plugin check: ${result.issues.length} problem(s)`]
+  for (const issue of result.issues) {
+    if (issue === 'file-missing' && result.missingFiles.length > 0) continue
+    lines.push(`- ${issue}: ${PLUGIN_ISSUE_TEXT[issue]}`)
+  }
+  for (const f of result.missingFiles) lines.push(`- file-missing: ${f}`)
+  stdout(`${lines.join('\n')}\n`)
+  return 1
+}
+
 export async function runQuaCli(
   argv: readonly string[],
   options: CliRuntimeOptions = {},
 ): Promise<number> {
   const stdout = options.stdout ?? ((text: string) => process.stdout.write(text))
   const stderr = options.stderr ?? ((text: string) => process.stderr.write(text))
+  let prefix = 'qua mcp'
   try {
     const { rest, userDataDir, dataDir, library } = parseGlobalOptions(argv)
     if (rest.length === 0) {
@@ -909,6 +956,10 @@ export async function runQuaCli(
     if (rest[0] === '--help' || rest[0] === '-h') {
       stdout(MCP_CLI_USAGE)
       return 0
+    }
+    if (rest[0] === 'plugin') {
+      prefix = 'qua plugin'
+      return await runPluginCli(rest.slice(1), options)
     }
     if (rest[0] !== 'mcp') {
       throw new McpCliError(`unknown command: ${rest[0]}\n\n${MCP_CLI_USAGE}`, 2)
@@ -929,10 +980,10 @@ export async function runQuaCli(
     throw new McpCliError(`unknown mcp command: ${command}\n\n${MCP_CLI_USAGE}`, 2)
   } catch (e) {
     if (e instanceof McpCliError) {
-      stderr(`qua mcp: ${e.message}\n`)
+      stderr(`${prefix}: ${e.message}\n`)
       return e.exitCode
     }
-    stderr(`qua mcp: unexpected error: ${errorMessageOf(e)}\n`)
+    stderr(`${prefix}: unexpected error: ${errorMessageOf(e)}\n`)
     return 1
   }
 }

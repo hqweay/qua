@@ -10,6 +10,10 @@
  * 读作 `{name}`：那一格没有第二种合法读法；`BlockRef` 位的字符串有三种读法，一律拒。
  */
 import type { ReadField, ReadIncomplete, ReadTruncated } from '../read/index.ts'
+import type { Run } from '../model/runs.ts'
+
+/** 行内 content 的一枚 run（与存储同形；未知 `t` 按不透明对象透传） */
+export type ApiRun = Run
 
 /** 指向一块的三种显式形态，恰一 */
 export type BlockRef = { id: string } | { alias: string } | { date: string }
@@ -65,8 +69,13 @@ export interface ApiBlockSummary {
   /** 主别名（`_aliases[0]`）；没有地址为 `null` */
   alias: string | null
   aliases: string[]
-  /** 正文纯文本投影 */
+  /** 正文纯文本投影（有损视图，给搜索/预览/LLM；保真读写用 content） */
   text: string
+  /**
+   * 正文的行内内容（Run[]，与存储同形，读写同构）；预算把这一块的 text 截断时缺席
+   * （truncated 已说明；绝不给半截 runs）。
+   */
+  content?: ApiRun[]
   /** 块类型（`blockTypeOf`：缺省 `outline`，代码/引文/图片等各有类型） */
   type: string
   /** 派生身份（`identityTags`：page/tag/journal/schema/query/automation） */
@@ -124,6 +133,30 @@ export interface ApiBacklinksResult {
   incomplete?: ReadIncomplete
 }
 
+/** `core.api/render-markdown` 引用的库内资产 */
+export interface ApiMarkdownAsset {
+  hash: string
+  mime: string
+  ext: string
+}
+
+/** `core.api/render-markdown` 的结果：单向投影；截断/不完整必须显式回传 */
+export interface ApiRenderMarkdownResult {
+  markdown: string
+  assets: ApiMarkdownAsset[]
+  truncated?: ReadTruncated
+  incomplete?: ReadIncomplete
+}
+
+/** `core.api/read-asset` 的结果：按 hash 读一份字节（base64） */
+export interface ApiReadAssetResult {
+  hash: string
+  mime: string
+  ext: string
+  size: number
+  base64: string
+}
+
 /** `core.api/get-block` 的结果：读模式，解析不到是 `{exists:false}` + warnings。 */
 export interface ApiGetBlockResult {
   exists: boolean
@@ -171,8 +204,8 @@ export interface ApiUpdateResult {
   blockId: string
   /** 真的写入了为 true；`validateOnly: true` 的预检为 false（零写入） */
   updated: boolean
-  /** 本次请求并生效的字段（按 text/tags/props/aliases 固定序） */
-  changed: ('text' | 'tags' | 'props' | 'aliases' | 'docMode')[]
+  /** 本次请求并生效的字段（按 text/content/tags/props/aliases/docMode 固定序） */
+  changed: ('text' | 'content' | 'tags' | 'props' | 'aliases' | 'docMode')[]
   created: {
     tags: string[]
     choices: { prop: string; label: string }[]

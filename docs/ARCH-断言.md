@@ -63,7 +63,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 
 - `resolveKey()`：**从下往上求值，第一条 `key` ＋ `when` 都匹配的胜出**；层次序 `user > plugin > core`。
 - `resolveBindings(kind, ctx, {prefix, query})`：块菜单／斜杠／划选气泡共用一个渲染器（`src/ui/overlay/layers.ts`）；键位由 `resolveKey()` 求值，命令面板枚举命令表本身。
-- 命令面板列的是**命令表的全部命令**（`COMMANDS` 的 331 条字面声明＋14 条 `core.api/*` 契约投影，共 345 条，其中大部分没有任何键位）——这就是键盘可达性的兜底。
+- 命令面板列的是**命令表的全部命令**（`COMMANDS` 的 332 条字面声明＋16 条 `core.api/*` 契约投影，共 348 条，其中大部分没有任何键位）——这就是键盘可达性的兜底。
 
 ### 核心模块的来源（**不许退化的部分**）
 
