@@ -635,7 +635,7 @@ function viewMenuModel(
           return [...keys]
         },
       },
-      ...(owner.kind === 'block' ? { openChildProps: (blockId: string) => showChildPropsPicker(blockId) } : {}),
+      ...(owner.kind === 'block' ? { openChildProps: (blockId: string, trigger?: HTMLElement) => showChildPropsPicker(blockId, trigger) } : {}),
       openFilterTree: (trigger: HTMLElement) => {
         layers.closePopover()
         openViewSlice(owner, readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '', () =>
@@ -871,7 +871,7 @@ function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
    * `set-ref-display-*` 同一命令）；下面是属性多选清单（引擎两项＋全部属性定义，勾选写
    * `_childProps`，keepOpen 逐项一次撤销）。
    */
-function showChildPropsPicker(blockId: string): void {
+function showChildPropsPicker(blockId: string, trigger?: HTMLElement): void {
   const parent = kb.get(blockId)
   if (!parent) return
   const current = new Set(childDisplayProps(parent))
@@ -896,9 +896,12 @@ function showChildPropsPicker(blockId: string): void {
     }))
     return [...refExpandMenuRows(block(), (id) => kb.get(id)), ...propRows]
   }
+  // 从视图面板点击时没有正文光标；沿真实触发按钮或目标行定位，最后允许无锚点居中。
+  const anchor = trigger ?? getEd().blockEl(blockId) ?? document.querySelector<HTMLElement>('.drawer .props-drawer')
   layers.openMenu({
     rows: rows(),
-    anchor: () => getEd().caretRect(),
+    anchor: anchor ? () => anchor.isConnected ? anchor.getBoundingClientRect() : null : null,
+    ...(trigger ? { trigger } : {}),
     // 标签块上的声明对**所有成员**的子块生效（解析链含标签）；普通块只对自己的子块
     title: t(hasList(parent, 'tag') ? 'menu.label.childPropsTag' : 'menu.label.childProps'),
     // 行只剩短标签＋状态（长解释已走 ⓘ tip）：按行形状报 standard，不吃缺省 wide

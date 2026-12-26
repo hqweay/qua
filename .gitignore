@@ -38,3 +38,6 @@ shots/*.html
 
 # 失败名单（门禁 only-failed 重跑用，不入库）
 checks/.smoke-failures.json
+
+# Nanolize 在本仓生成的本地运行状态；源码和契约测试仍可入库。
+/.nanolize/

@@ -29,6 +29,7 @@
     "shots": "node scripts/screenshot.mjs",
     "check": "pnpm typecheck:electron && pnpm build:test && pnpm check:smoke",
     "check:smoke": "node checks/smoke.mjs",
+    "check:smoke:perf": "node checks/smoke.mjs --performance-contracts",
     "check:electron": "node checks/electron-smoke.mjs && node checks/popover-scroll.mjs",
     "check:popover-scroll": "node checks/popover-scroll.mjs",
     "check:dock": "node checks/dock-smoke.mjs",

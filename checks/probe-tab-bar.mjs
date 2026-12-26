@@ -88,6 +88,7 @@ for (let i = 0; i < order.length - 1; i++) {
 check((await titles()) === order.join('|'), `逐张恢复后次序应还原：${await titles()} ≠ ${order.join('|')}`)
 
 /* —— 表面页签 —— */
+await invoke('core.tab/new')
 await invoke('core.surface/open', { kind: 'utility', id: 'settings' })
 await settle()
 const settingsTitle = await active()

@@ -2632,9 +2632,9 @@ export class ViewHost {
   /** 换视图那颗：图标就是此刻这张看法 */
   private paintViews(b: Block, view: ViewConfig | null): void {
     const box = this.els.views
-    box.replaceChildren()
     // 派生栏的看法切换器在挂载区抬头（这一层没有拥有者，不该画「新建视图」）
     if (this.deps.derived) {
+      box.replaceChildren()
       box.hidden = true
       return
     }
@@ -2648,6 +2648,7 @@ export class ViewHost {
      * 所以这里只给入口，三格由 `core.view/menu` 在引用块上翻成看法菜单。
      */
     if (this.deps.surface === 'embed') {
+      box.replaceChildren()
       const embedId = this.deps.binding?.kind === 'embed' ? this.deps.binding.blockId : ''
       if (embedId === '') {
         box.hidden = true
@@ -2664,26 +2665,32 @@ export class ViewHost {
     const src = this.source
     if (src.kind !== 'query' && !hasLiveChildren(b) && !view) {
       // 叶子块没有可摊开的东西：不给入口（点了只会看到空表）
+      box.replaceChildren()
       box.hidden = true
       return
     }
     box.hidden = false
     const current = view === null ? t('ui.view.outline') : viewNameOf(view, (k) => t(`ui.view.kind.${k}`))
-    const btn = iconTool('qv-view-current', (b) => this.openViews(b))
+    // 设置面板锚在这颗按钮上，修改当前看法的显示属性时也必须保住同一个 DOM 锚。
+    let btn = box.querySelector<HTMLButtonElement>(':scope > .qv-view-current')
+    if (!btn) {
+      const created = iconTool('qv-view-current', (b) => this.openViews(b))
+      created.setAttribute('aria-haspopup', 'dialog')
+      // 改名、删除、建少见的看法不占这四格：右键这颗，或块菜单里的「视图…」
+      created.addEventListener('contextmenu', (e) => {
+        if (!this.deps.openViewMenu) return
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.openViewMenu(this.writeOwner, created.getBoundingClientRect(), created)
+      })
+      box.replaceChildren(created)
+      btn = created
+    }
     btn.dataset.viewCurrent = view?.id ?? ''
-    btn.setAttribute('aria-haspopup', 'dialog')
     paintIconTool(btn, {
       icon: view === null ? 'lucide:list' : VIEW_KIND_ICON[view.kind],
       tip: `${t('ui.view.switchHint')}：${current}`,
     })
-    // 改名、删除、建少见的看法不占这四格：右键这颗，或块菜单里的「视图…」
-    btn.addEventListener('contextmenu', (e) => {
-      if (!this.deps.openViewMenu) return
-      e.preventDefault()
-      e.stopPropagation()
-      this.deps.openViewMenu(this.writeOwner, btn.getBoundingClientRect(), btn)
-    })
-    box.appendChild(btn)
   }
 
   /** 和「长什么样」有关的动作：分了组时整批折叠在组标题上，这里就不再给一份 */

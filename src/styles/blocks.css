@@ -7292,7 +7292,7 @@ button.blk-auto-chip {
  * 在卡片/虚拟化/异步解码的路径上，行高可能是旧的测量值（线停在图片中间，图片却
  * 已经溢出到下面）。身体自己按**身体高**再画一段同 x 的线，和行线重叠、补齐缺口。
  *
- * x 与 `.rail-self` 同一个公式：身体左缘 －（marker 槽半宽 ＋ 块标后的间隔）。
+ * x 与 `.rail-self` 同一个公式：身体左缘减去实际文本偏移，再加块标中心（含 gutter shift）。
  * 线的颜色/宽度走同一组 token；只在行线不可靠时补长度，不新增第二条“可点线”。
  */
 .blk[data-asset='1'] > .blk-asset-body {
@@ -7301,9 +7301,8 @@ button.blk-auto-chip {
 .blk[data-asset='1']:not([data-media-block='1']) > .blk-asset-body::before {
   content: '';
   position: absolute;
-  left: calc(
-    -1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4) + var(--ui-gutter-shift))
-  );
+  left: calc(var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) - var(--ui-content-offset));
+  transform: translateX(-50%);
   top: 0;
   bottom: calc(-1 * var(--asset-bottom-gap));
   width: var(--ui-rail-w);

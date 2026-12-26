@@ -24,6 +24,7 @@ import {
   bodyVisible,
   journalDateLabel,
   locate,
+  relationsTo,
   noteSourceCellsOf,
   refSourcesOf,
   statusIconOf,
@@ -89,6 +90,7 @@ import { makeCardBadgeEl, syncCardChip } from './card-badge.ts'
 import { numberClozes } from './card-ops.ts'
 import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeCaretAnchor, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
+import { refreshMarkerIdentity } from './marker.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
@@ -240,7 +242,11 @@ export class RenderOps {
       parts.push(`${b.id}:${JSON.stringify(b.props ?? null)}:${plainText(b.content)}`)
     }
     for (const b of derive.defs.values()) add(b)
-    for (const b of derive.tags.values()) add(b)
+    // RowDerive.tags 现在复用全库 byId（无别名块也可被用作标签），不能把普通空/正文块
+    // 的增删签进所有行的外观。带属性的块（含父级声明）与真实被指向的目标仍是派生输入。
+    for (const b of derive.tags.values()) {
+      if (Object.keys(b.props ?? {}).length > 0 || relationsTo(store.index, b.id).length > 0) add(b)
+    }
     parts.sort()
     const key = parts.join('|')
     this.deriveLooksCache = { stamp: store.deriveStamp(), key }
@@ -2038,6 +2044,21 @@ export class RenderOps {
       if (aliasName.textContent !== name) aliasName.textContent = name
       const tip = t('ui.alias.fullName', { name: primaryAliasOf(block) })
       if (aliasName.dataset.tip !== tip) aliasName.dataset.tip = tip
+    }
+    // 显式标签脸/色是块标的输入；活动行不能靠整行重画来补回来。
+    const marker = el.querySelector<HTMLElement>(':scope > .left > .marker')
+    const row = this.ed.rowOf(block.id)
+    if (marker && row && marker.dataset.focusFor === block.id && el.dataset.embed !== '1') {
+      const mirrorRoot = (this.ed.mirrorIsland && row.depth === 0) || this.mirrorAliasCompact(row)
+      const meta = rowMarkerMetaOf(block, row, this.ed.headingOffset, find, mirrorRoot)
+      refreshMarkerIdentity(marker, block, {
+        find,
+        targetId: block.id,
+        ...(mirrorRoot ? { mirrorRoot: true } : {}),
+        ...(meta.markerText !== undefined ? { markerText: meta.markerText } : {}),
+      })
+      if (meta.markerQuiet) el.dataset.markerQuiet = '1'
+      else delete el.dataset.markerQuiet
     }
     // 标签槽：有则逐枚更新（保留 chip 节点与拖拽监听），无而有则补挂
     const tagIds = [...tagIdsOf(block)].filter((tagId) => find(tagId))

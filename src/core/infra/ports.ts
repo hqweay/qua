@@ -863,7 +863,7 @@ export interface App {
    * 多选清单：引擎两项＋全部属性定义；勾选态来自父块的 `_childProps`。
    * 浮层归装配层（命令 handler 不碰 DOM，与 showRefPicker 同一条理由）。
    */
-  showChildPropsPicker(blockId: string): void
+  showChildPropsPicker(blockId: string, trigger?: HTMLElement): void
   /** 删一条选项 ＝ **立墓碑**（值保留、旧名仍显示；恢复走 `restoreChoice`） */
   deleteChoice(choiceId: string): void
   /** 撤掉墓碑：选项回到候选，指向它的值自动解析回来 */

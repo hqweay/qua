@@ -2267,7 +2267,7 @@ export function setupPanels(deps: PanelsDeps) {
       openDirMenu: (o) => openDirMenu(layers, o),
       closeLens: () => layers.closePopover(),
       // 选项面板的「编辑默认」出口：声明层选择器
-      openChildProps: (blockId) => app.showChildPropsPicker(blockId),
+      openChildProps: (blockId, trigger?: HTMLElement) => app.showChildPropsPicker(blockId, trigger),
       project: (b, into) => deps.project(b, into),
       assetBody: (b, into) => deps.assetBody(b, into),
       pickGutter: (blockId, propId, anchor) => pickGutterValue(blockId, propId, anchor),

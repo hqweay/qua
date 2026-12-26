@@ -193,3 +193,25 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   }
   return marker
 }
+
+/** 活动行的标签身份变化：只对账脸与色，不摘块标本身或抓手。形状仍由 buildMarker 唯一决定。 */
+export function refreshMarkerIdentity(marker: HTMLElement, b: Block, o: MarkerOpts): void {
+  const fresh = buildMarker(b, { ...o, handle: false, mirrorMark: false })
+  for (const cls of ['marker-schema', 'marker-query', 'marker-face']) {
+    marker.classList.toggle(cls, fresh.classList.contains(cls))
+  }
+  for (const prop of ['--identity-c', '--identity-ring']) {
+    const value = fresh.style.getPropertyValue(prop)
+    if (marker.style.getPropertyValue(prop) === value) continue
+    if (value === '') marker.style.removeProperty(prop)
+    else marker.style.setProperty(prop, value)
+  }
+  for (const selector of ['.marker-ico', '.marker-ring']) {
+    const current = marker.querySelector(':scope > ' + selector)
+    const next = fresh.querySelector(':scope > ' + selector)
+    if (current?.outerHTML === next?.outerHTML) continue
+    if (!next) current?.remove()
+    else if (current) current.replaceWith(next)
+    else marker.appendChild(next)
+  }
+}
