@@ -1694,6 +1694,15 @@
   padding: 0;
   opacity: 1;
 }
+/* 身体的折/全屏动作住在标题行里：别按标题的 2xl 字号算 1.6em 按钮盒，也别被标签槽挤下去；
+   无标签/徽章时用 auto margin 贴标题行右缘（有标签槽时它自己吃掉余宽，auto margin 归零）。 */
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-acts {
+  align-self: center;
+  min-height: 0;
+  margin-inline-start: auto;
+  font-size: var(--blk-fs);
+  line-height: 1;
+}
 @media (hover: none) {
   .blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts {
     opacity: var(--ui-quiet);
@@ -1740,7 +1749,10 @@
 .blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1']:not([data-caret='1']) > .blk-flow {
   display: none;
 }
-/* 隐藏冗余正文行后，根块标与小标题同一行（标题仍对齐正文/属性区起笔列） */
+/* 标题行 chrome（悬停动作／标签／徽章／身体折与全屏）都住在 `.blk-alias` 里；
+   下面的 order 只排「标题（含块标）→ 可选描述行 → 身体／属性档」三档，
+   不再让第二份标题行 chrome 落进 order 4 兜底被描述行挤走。
+   隐藏冗余正文行后，根块标与小标题同一行（标题仍对齐正文/属性区起笔列） */
 .blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .left {
   order: 1;
   height: var(--subject-title-lh);
@@ -6997,6 +7009,7 @@ button.blk-auto-chip {
   transition: opacity var(--ui-dur-1) ease;
 }
 .blk:hover > .blk-acts,
+.blk:hover > .blk-alias > .blk-acts,
 .blk-acts:focus-within {
   opacity: var(--ui-soft);
 }
@@ -7017,7 +7030,9 @@ button.blk-auto-chip {
 }
 /* 身体收起时这颗按钮常驻（收起态不能只靠悬停件自明） */
 .blk[data-body-collapsed='1'] > .blk-acts,
-.blk[data-collapsed='1'] > .blk-acts {
+.blk[data-body-collapsed='1'] > .blk-alias > .blk-acts,
+.blk[data-collapsed='1'] > .blk-acts,
+.blk[data-collapsed='1'] > .blk-alias > .blk-acts {
   opacity: var(--ui-quiet);
 }
 /* 图标恒画 `chevron-down`，收起态旋转 90°（与左侧三角同一套语言） */
@@ -7092,7 +7107,8 @@ button.blk-auto-chip {
   display: none;
 }
 /* 聚焦的名字行：动作组跟着 title 一起出现（hover 之外再加 focus-within） */
-.blk:focus-within > .blk-acts {
+.blk:focus-within > .blk-acts,
+.blk:focus-within > .blk-alias > .blk-acts {
   opacity: var(--ui-soft);
 }
 /* 收起态的代码块用一种「合上的盒子」读法：标题就是盒面（`.tx`），正文不占位 */

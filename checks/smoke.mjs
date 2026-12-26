@@ -61323,6 +61323,117 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
   }
 })
 
+/**
+ * **单主体屏根别名 + 视图**：身体的折/全屏动作是标题行的行尾件。
+ * 描述行被光标临时叫出时只能在标题与身体之间多占自己一行——
+ * 不许把动作组挤出标题行落到左侧，也不许多出一行动作组的高度。
+ */
+await check('T591 别名根行配视图：折/全屏动作住标题行，聚焦描述行不挪位不多占一行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForTimeout(250)
+    const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
+    await page.evaluate((id) => window.__qua.invoke('core.view/add', { blockId: id, kind: 'cards' }), pageId)
+    await page.waitForTimeout(600)
+    const rowSel = `.blk[data-block-id="${pageId}"]`
+    const probe = () =>
+      page.evaluate((id) => {
+        const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+        const alias = row?.querySelector(':scope > .blk-alias')
+        const name = alias?.querySelector('.blk-alias-name')
+        const flow = row?.querySelector(':scope > .blk-flow')
+        const body = row?.querySelector(':scope > .blk-view-body')
+        const acts = row?.querySelector(':scope > .blk-alias > .blk-acts')
+        const box = (el) => (el ? el.getBoundingClientRect() : null)
+        const ar = box(alias)
+        const nr = box(name)
+        const fr = box(flow)
+        const br = box(body)
+        const xr = box(acts)
+        return {
+          subjectRoot: row?.dataset.subjectRoot === '1',
+          descHidden: row?.dataset.rootDescHidden === '1',
+          caret: row?.dataset.caret === '1',
+          viewBody: Boolean(body),
+          actsInTitle: Boolean(acts),
+          actsDirect: Boolean(row?.querySelector(':scope > .blk-acts')),
+          fold: Boolean(acts?.querySelector('[data-block-act="body-fold"]')),
+          wide: Boolean(acts?.querySelector('[data-block-act="wide"]')),
+          foldTip: acts?.querySelector('[data-block-act="body-fold"]')?.dataset.tip ?? '',
+          alias: ar ? { left: ar.left, right: ar.right, top: ar.top, bottom: ar.bottom } : null,
+          aliasH: ar ? ar.bottom - ar.top : 0,
+          nameRight: nr?.right ?? null,
+          acts: xr ? { left: xr.left, right: xr.right, top: xr.top, bottom: xr.bottom } : null,
+          actsTopRel: ar && xr ? xr.top - ar.top : 0,
+          actsRightInset: ar && xr ? ar.right - xr.right : 0,
+          flowH: fr?.height ?? 0,
+          flowBottom: fr?.bottom ?? 0,
+          bodyTopRel: ar && br ? br.top - ar.top : 0,
+          rowGap: Number.parseFloat(getComputedStyle(row).rowGap || '0'),
+          bodyFolded: body?.dataset.folded === '1',
+        }
+      }, pageId)
+
+    const initial = await probe()
+    assert(
+      initial.subjectRoot && initial.descHidden && initial.viewBody,
+      `前置：单主体屏根别名 + 视图 + 冗余描述隐藏：${JSON.stringify(initial)}`,
+    )
+    assert(
+      initial.actsInTitle && !initial.actsDirect && initial.fold && initial.wide,
+      `折/全屏动作应住在标题行里：${JSON.stringify(initial)}`,
+    )
+    assert(
+      initial.actsTopRel >= -0.5 && initial.actsTopRel + (initial.acts.bottom - initial.acts.top) <= initial.aliasH + 0.5,
+      `静止态动作组与别名同一行：${JSON.stringify({ alias: initial.alias, acts: initial.acts })}`,
+    )
+    assert(
+      Math.abs(initial.actsRightInset) <= 2 && initial.acts.left >= initial.nameRight - 1,
+      `动作组贴标题行右缘、在别名右侧：${JSON.stringify(initial)}`,
+    )
+    assert(initial.bodyTopRel > initial.aliasH, `视图身体在标题行下方：${JSON.stringify(initial)}`)
+
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), pageId)
+    await page.waitForTimeout(180)
+    const focused = await probe()
+    assert(focused.caret && focused.flowH > 0, `聚焦描述行要把它临时叫出：${JSON.stringify(focused)}`)
+    assert(
+      focused.actsInTitle && !focused.actsDirect && focused.fold && focused.wide,
+      `聚焦描述行后动作组仍住标题行：${JSON.stringify(focused)}`,
+    )
+    assert(
+      focused.actsTopRel >= -0.5 && focused.actsTopRel + (focused.acts.bottom - focused.acts.top) <= focused.aliasH + 0.5,
+      `聚焦描述行后动作组不得掉到别的行：${JSON.stringify({ alias: focused.alias, acts: focused.acts })}`,
+    )
+    assert(
+      Math.abs(focused.actsTopRel - initial.actsTopRel) <= 1 && Math.abs(focused.actsRightInset - initial.actsRightInset) <= 1,
+      `描述行显隐不得挪动动作组：${JSON.stringify({ before: initial, after: focused })}`,
+    )
+    const delta = focused.bodyTopRel - initial.bodyTopRel
+    assert(
+      Math.abs(delta - (focused.flowH + focused.rowGap)) <= 2,
+      `描述行只多占自己一行（不额外多一行动作组）：${JSON.stringify({ delta, flowH: focused.flowH, rowGap: focused.rowGap })}`,
+    )
+
+    await page.locator(`${rowSel} > .blk-alias > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(260)
+    const folded = await probe()
+    assert(folded.bodyFolded && folded.foldTip !== focused.foldTip, `标题行内的折叠键仍能折身体并更新提示：${JSON.stringify(folded)}`)
+    await page.locator(`${rowSel} > .blk-alias > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(260)
+    const unfolded = await probe()
+    assert(!unfolded.bodyFolded && unfolded.foldTip === focused.foldTip, `再点一次展开并恢复提示：${JSON.stringify(unfolded)}`)
+
+    await ctx.close()
+    return '别名根行配视图：折/全屏动作住标题行；描述行临时叫出只多占自己一行，动作组位置与折叠切换均不变'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
 await check('T572 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
