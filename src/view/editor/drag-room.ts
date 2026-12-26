@@ -59,8 +59,6 @@ interface Item {
 
 /** 每个编辑器一份：落定的余动画要能被下一次拖拽接住 */
 const fields = new WeakMap<BlockEditor, { field: Offsets; stitch: RailStitch }>()
-/** 比这更高的一组按这个高度找中线：不然要拖过大半屏才够得着下一行 */
-const PROBE_MAX = 360
 
 /** 被搬的行松手前画在哪；`card` ＝ 由小卡片代表时它停在哪 */
 export interface Carried {
@@ -101,8 +99,6 @@ export class DragRoom {
   private readonly lifted: readonly { pos: number; height: number }[]
   /** 原处在哪一行之前；自己没有被拎起的行 ⇒ 没有原处 */
   private readonly home: number
-  /** 起拖时被拎起那一组的中线相对指针多高：找落点按卡片的中线，不按手捏在哪 */
-  private readonly probe: number
   private readonly scroller: HTMLElement | null
   private readonly homeDepth: number
   private readonly indent: number
@@ -133,13 +129,13 @@ export class DragRoom {
       height += el.getBoundingClientRect().height
     }
     if (first < 0 || height <= 0 || height > window.innerHeight * MAX_SLOT) return null
-    return new DragRoom(stageOf(ed), new Set([...source].map((id) => keyOf(ed, id))), height, from, ids.length === 1)
+    return new DragRoom(stageOf(ed), new Set([...source].map((id) => keyOf(ed, id))), height, from)
   }
 
   /** 东西从别处拖来，或原来那几行拎不起来：这一屏只开空位，自己的行一条不少 */
   static guest(stage: BlockEditor, height: number | null): DragRoom | null {
     if (!canRoom(stage)) return null
-    const room = new DragRoom(stage, new Set(), height ?? 0, { x: 0, y: 0 }, false)
+    const room = new DragRoom(stage, new Set(), height ?? 0, { x: 0, y: 0 })
     if (height === null) {
       const rows = room.items.filter((i) => i.row !== null && i.row.depth > 0).map((i) => i.bottom - i.top)
       room.height = rows.length > 0 ? Math.min(...rows) : ROW_HEIGHT
@@ -153,7 +149,6 @@ export class DragRoom {
     private readonly source: ReadonlySet<string>,
     public height: number,
     private readonly from: { x: number; y: number },
-    alone: boolean,
   ) {
     this.scrollFrom = scrollParentOf(ed.container)?.scrollTop ?? 0
     const indent = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-indent'))
@@ -179,9 +174,6 @@ export class DragRoom {
     this.home = head?.pos ?? Infinity
     this.homeDepth = this.rows.find((r) => r.pos >= this.home - EPS)?.depth ?? 0
     this.at = this.home
-    // 只对捏着抓手拎一行的拖法：从一片选区里起拖时，手在哪就是要放在哪
-    const held = head !== undefined && alone && from.y >= head.top && from.y < head.top + height
-    this.probe = held ? head.top + Math.min(height, PROBE_MAX) / 2 - from.y : 0
     if (this.guest) ed.container.dataset.dragRoom = 'guest'
     // 起拖这一拍不能改被拖行的样式：浏览器会当场取消系统拖拽
     else
@@ -265,16 +257,15 @@ export class DragRoom {
   hit(clientX: number, clientY: number): RoomHit | null {
     window.clearTimeout(this.releaseTimer)
     this.measure()
-    const y = clientY + this.probe
     const { rows } = this
     const blocks = this.items.filter((i) => i.row !== null)
     let over = blocks.at(-1)
     if (!over) return null
     let below = true
     for (const i of blocks) {
-      if (y >= i.bottom) continue
+      if (clientY >= i.bottom) continue
       over = i
-      below = y >= (i.top + i.bottom) / 2
+      below = clientY >= (i.top + i.bottom) / 2
       break
     }
     const mine = (i: number): boolean => rows[i] !== undefined && this.isSource(rows[i])

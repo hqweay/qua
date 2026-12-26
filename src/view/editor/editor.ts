@@ -3130,6 +3130,7 @@ export class BlockEditor {
   }
 
   selectionBarRect(): DOMRect | null {
+    if (this.drag.active) return null
     const selection = document.getSelection()
     if (!selection?.rangeCount || selection.isCollapsed) return null
     const range = selection.getRangeAt(0)

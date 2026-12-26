@@ -33,11 +33,11 @@ const rows = (page) =>
     }),
   )
 const order = async (page) => (await rows(page)).map((r) => r.id)
-const grab = async (page, id) => {
+const grab = async (page, id, yOffset = 0) => {
   const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
   await row.hover()
   const b = await row.locator(':scope > .left .marker').boundingBox()
-  const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 + yOffset }
   await page.mouse.move(at.x, at.y)
   await page.mouse.down()
   await page.mouse.move(at.x + 3, at.y + 6, { steps: 3 })
@@ -128,6 +128,44 @@ await check('指针停着不动，落点不来回跳', async (page) => {
   await page.waitForTimeout(400)
   const got = (await order(page)).filter((id) => s.some((r) => r.id === id))
   assert(JSON.stringify(got) === JSON.stringify([s[0].id, s[3].id, s[1].id, s[2].id]), '往上拖的顺序不对')
+})
+
+await check('相同指针落点不受抓手上/下位置影响', async (page) => {
+  const s = await run(page)
+  const target = s[2]
+  const pointerY = (target.top + target.bottom) / 2
+  const hover = async (offset) => {
+    const at = await grab(page, s[0].id, offset)
+    await hoverTo(page, at.x + 4, pointerY, 12)
+    await page.waitForTimeout(250)
+    const marker = await page.evaluate(() => {
+      const e = document.querySelector('#editor .blk[data-drop]')
+      return e ? { id: e.dataset.blockId, zone: e.dataset.drop } : null
+    })
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.waitForTimeout(350)
+    return marker
+  }
+  const upper = await hover(-8)
+  const lower = await hover(8)
+  assert(upper && lower, `缺少落点标记：${JSON.stringify({ upper, lower })}`)
+  assert(JSON.stringify(upper) === JSON.stringify(lower), `同一指针坐标 ${pointerY} 的落点因抓手位置改变：${JSON.stringify({ upper, lower })}`)
+
+  const at = await grab(page, s[0].id, -8)
+  await hoverTo(page, at.x + 4, pointerY, 12)
+  const before = await page.evaluate(() => {
+    const e = document.querySelector('#editor .blk[data-drop]')
+    return e ? { id: e.dataset.blockId, zone: e.dataset.drop } : null
+  })
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  const after = await order(page)
+  const sourceIndex = after.indexOf(s[0].id)
+  const targetIndex = after.indexOf(before?.id)
+  assert(before && (before.zone === 'before' ? sourceIndex + 1 === targetIndex : before.zone === 'after' ? sourceIndex === targetIndex + 1 : false),
+    `落手顺序未按同一指针提示执行：${JSON.stringify({ before, sourceIndex, targetIndex })}`)
+  return `抓取 y=${(s[0].top + 6).toFixed(1)}/${(s[0].bottom - 6).toFixed(1)}；落点指针 y=${pointerY.toFixed(1)}；命中 ${before.id}/${before.zone}`
 })
 
 await check('慢慢扫过每一行，松手的位置就是空位的位置', async (page) => {
@@ -510,12 +548,13 @@ for (const [name, pick] of [['块选区', (page, ids) => page.evaluate((ids) => 
     const ids = await page.evaluate(() => {
       const ed = window.__qua.__editor
       const I = ed.insert
-      const top = I.insertBlockAfter(ed.doc.roots[0].id, '上一行')
+      const prev = I.insertBlockAfter(ed.doc.roots[0].id, '前一行')
+      const top = I.insertBlockAfter(prev, '上一行')
       const parent = I.insertBlockAfter(top, '父行')
       const a = I.insertBlockAfter(parent, '子行一')
       ed.struct.indent(a)
       const b = I.insertBlockAfter(a, '子行二')
-      return { top, group: [parent, a, b] }
+      return { prev, top, group: [parent, a, b] }
     })
     await page.waitForTimeout(400)
     await pick(page, ids.group)
@@ -529,8 +568,8 @@ for (const [name, pick] of [['块选区', (page, ids) => page.evaluate((ids) => 
     await page.mouse.down()
     await page.mouse.move(at.x + 4, at.y - 6, { steps: 3 })
     await page.waitForTimeout(60)
-    const top = await page.locator(`#editor .blk[data-block-id="${ids.top}"]`).first().boundingBox()
-    await hoverTo(page, at.x + 40, top.y + top.height - 4, 14)
+    const prev = await page.locator(`#editor .blk[data-block-id="${ids.prev}"]`).first().boundingBox()
+    await hoverTo(page, at.x + 4, prev.y + prev.height * 0.75, 14)
     await page.waitForTimeout(350)
     await page.screenshot({ path: '.cache/base/pick-mid.png' })
     const mid = await plate(page, ids.group)
@@ -547,6 +586,8 @@ for (const [name, pick] of [['块选区', (page, ids) => page.evaluate((ids) => 
     await page.waitForTimeout(1300)
     const got = (await rows(page)).filter((x) => ids.group.includes(x.id))
     assert(JSON.stringify(got.map((x) => x.id)) === JSON.stringify(ids.group), '一组被拆散或顺序变了')
+    const all = await rows(page)
+    assert(all.findIndex((x) => x.id === ids.prev) < all.findIndex((x) => x.id === ids.group[0]) && all.findIndex((x) => x.id === ids.group[0]) < all.findIndex((x) => x.id === ids.top), '父行应该落在两行之间')
     assert(got[1].depth === got[0].depth + 1 && got[2].depth === got[0].depth + 1, `子行离开了父行：${got.map((x) => x.depth)}`)
     await page.keyboard.press('Control+z')
     await page.waitForTimeout(300)

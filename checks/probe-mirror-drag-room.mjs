@@ -105,7 +105,7 @@ const cases = [
   ['正文 → 镜像里', OUT, 'o1', IN, 'c2', {}, 'o2 host o3 o4 src(c1 c2 o1 c3 c4) win(w1 w2)'],
   ['镜像里 → 正文', IN, 'c2', OUT, 'o3', { dx: -28 }, 'o1 o2 host o3 c2 o4 src(c1 c3 c4) win(w1 w2)'],
   ['正文的行越过镜像', OUT, 'o1', OUT, 'o3', {}, 'o2 host o3 o1 o4 src(c1 c2 c3 c4) win(w1 w2)'],
-  ['拖镜像自己：搬走的是镜像，源块不动', IN, 'src', OUT, 'o4', { dy: -56 }, 'o1 o2 o3 o4 host src(c1 c2 c3 c4) win(w1 w2)'],
+  ['拖镜像自己：搬走的是镜像，源块不动', IN, 'src', OUT, 'o4', {}, 'o1 o2 o3 o4 host src(c1 c2 c3 c4) win(w1 w2)'],
   ['正文 → 侧栏窗口', OUT, 'o1', WIN, 'w1', {}, 'o2 host o3 o4 src(c1 c2 c3 c4) win(w1 o1 w2)'],
   ['镜像里 → 侧栏窗口', IN, 'c2', WIN, 'w1', {}, 'o1 o2 host o3 o4 src(c1 c3 c4) win(w1 c2 w2)'],
   ['窗口里本来就画着它：挨着自己放也有空位', OUT, 'w1', WIN, 'win', {}, 'o1 o2 host o3 o4 src(c1 c2 c3 c4) win(w1 w2)'],

@@ -2338,11 +2338,11 @@ export class Layers {
       return
     }
     const place = (): void => this.placeSelectionBar(box, stack, anchor())
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
+    // 拖动跨行选区时工具栏会挡住上方落点。等编辑器处理完起止事件再量锚点。
+    const events = ['scroll', 'resize', 'dragstart', 'dragend'] as const
+    for (const type of events) window.addEventListener(type, place, type === 'scroll')
     this.unbindSelectionBar = () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
+      for (const type of events) window.removeEventListener(type, place, type === 'scroll')
     }
     place()
   }
