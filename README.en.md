@@ -74,6 +74,7 @@ Full details are in **[Features in depth](docs/features.md)**.
 | [Data and backup](docs/data.md) | Where data lives, upgrades, and sync |
 | [Theme development](docs/主题开发.md) | Build a theme, package it as a plugin, variables and sharing; template in `examples/plugins/theme-sample` (Chinese with English summary) |
 | [Plugin development](docs/插件开发.md) | Getting started, full API, panels, debugging and sharing; template in `examples/plugins/plugin-sample` (Chinese with English summary) |
+| [Plugin API design guidelines](docs/插件API设计准则.md) | Which capabilities the host exposes, how new APIs should be shaped, and how to ask for one (Chinese with English summary) |
 | [The model: everything is a block](docs/模型-一切皆块.md) | Data model and design tradeoffs (Chinese; optional) |
 | [Machine API](docs/机器接口-API.md) | Loopback HTTP endpoint contract (Chinese) |
 | [Feedback and community](docs/community.md) | How to report issues and get in touch |

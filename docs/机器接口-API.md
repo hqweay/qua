@@ -5,7 +5,8 @@
 `POST /v1/invoke`、二进制资产上传 `POST /v1/assets`、内置 MCP `POST /mcp` 与只读的 `GET /v1/commands`。
 它们共用同一个 Bearer token、Host 白名单与 CORS；`/v1/invoke` 与 `/mcp` 的 JSON 请求体上限 2 MiB，
 `/v1/assets` 上限 25 MiB（图片档同一常量）。对外操作只有一份契约（`src/core/api/contract.ts`），HTTP、MCP
-与文档都从它投影；资产上传是二进制传输，不在 JSON 命令契约里。
+与文档都从它投影；资产上传是二进制传输，不在 JSON 命令契约里。命令的开放边界与接口设计准则见
+[插件 API 设计准则](插件API设计准则.md)（插件 `qua.api` 与 HTTP/MCP 共用同一份契约）。
 
 ## 接入三要素
 

@@ -85,6 +85,7 @@ Windows SmartScreen 拦下时点「更多信息」→「仍要运行」。
 | [数据与备份](docs/数据与备份.md) | 数据放在哪、升级迁移与同步 |
 | [主题开发](docs/主题开发.md) | 自己调主题、做成主题插件、变量一览与分享；模板在 `examples/plugins/theme-sample` |
 | [插件开发](docs/插件开发.md) | 上手、全部接口、面板、调试与分享；模板在 `examples/plugins/plugin-sample` |
+| [插件 API 设计准则](docs/插件API设计准则.md) | 哪些能力由本体开放、接口怎么设计、向本体要 API 怎么提 |
 | [模型：一切皆块](docs/模型-一切皆块.md) | 数据模型与设计取舍（不读不影响使用） |
 | [机器接口 API](docs/机器接口-API.md) | 本机 HTTP 端点契约 |
 | [反馈与社区](docs/反馈与社区.md) | 提问方式、诊断信息与联系方式 |
