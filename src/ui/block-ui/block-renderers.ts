@@ -201,6 +201,7 @@ const codeRenderers: Record<CodeFace, BlockRenderer> = {
   text: staticTypedRenderer(CODE_TYPE, 'code'),
   mermaid: staticTypedRenderer(CODE_TYPE, 'workflow'),
   sql: staticTypedRenderer(CODE_TYPE, 'database'),
+  widget: staticTypedRenderer(CODE_TYPE, 'app-window'),
 }
 /** 代码块的静态面按语言分派：图表语言给图表的脸（自己的图标＋兜底名），其余给代码的脸 */
 const codeStaticRenderer: BlockRenderer = {

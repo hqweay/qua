@@ -21,6 +21,7 @@ import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
 import { mountCodeTextProjection, type CodeProjection } from './code-projections/code-text.ts'
 import { mountMermaidProjection } from './code-projections/mermaid.ts'
 import { mountSqlProjection, type SqlPort } from './code-projections/sql.ts'
+import { mountWidgetProjection, type WidgetPort } from './code-projections/widget.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 单击进写态的位移阈值：位移到不了这里的是拖选，读态的原生划选照常工作 */
@@ -175,6 +176,8 @@ export interface CodeBodyOptions {
   onExternalLink?: (url: string) => void
   /** SQL 查询块怎么跑、点一行去哪；不给 ⇒ 那种块明说「这里不能查」 */
   sql?: SqlPort
+  /** HTML 小工具怎么隔离、怎么授权；不给 ⇒ 只说明不能运行 */
+  widget?: WidgetPort
   /** 读/写切换的那一刻（高度实测作废走这里；壳不认识高度缓存） */
   onModeChange?: (editing: boolean) => void
   /**
@@ -255,6 +258,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
       text: () => mountCodeTextProjection(b, wraps),
       mermaid: () => mountMermaidProjection(b, { onInternalLink: opts.onInternalLink, onExternalLink: opts.onExternalLink }),
       sql: () => mountSqlProjection(b, { port: opts.sql, ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode }) }),
+      widget: () => mountWidgetProjection(b, { port: opts.widget, ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode }) }),
     }
     proj = mount[face]()
     root.appendChild(proj.el)

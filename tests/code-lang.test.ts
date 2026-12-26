@@ -81,5 +81,5 @@ test('图表语言：在表内、有加载点、写回不吞名（粘贴围栏�
   assert.equal(canonicalLang('mermaid'), 'mermaid')
   assert.equal(normalizeStoredLang('mermaid'), 'mermaid', '粘贴 ```mermaid 围栏要落规范名')
   // 加在末尾：既有菜单的相对次序不动
-  assert.deepEqual(CODE_LANGS.slice(-2), ['mermaid', 'qua-sql'])
+  assert.deepEqual(CODE_LANGS.slice(-3), ['mermaid', 'qua-sql', 'qua-html'])
 })

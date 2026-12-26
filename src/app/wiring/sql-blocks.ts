@@ -4,6 +4,7 @@
  * 查询读的是盘上的库，刚打的字还在防抖窗口里；不等就会查到上一版，而且看不出来。
  */
 import { todayISO } from '../../core/identity/journal.ts'
+import type { AskModel } from '../../core/ai/code-writer.ts'
 import { writeSqlBlock, type SqlVocab } from '../../core/ai/sql-writer.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -29,9 +30,9 @@ export interface SqlBlocksDeps {
   open: (blockId: string) => void
   layers: Layers
   propDefs: () => readonly Block[]
-  tags: () => readonly Block[]
   /** 问一次用户设置的模型；`reason` 是能直接给人看的话 */
-  ask: (system: string, user: string) => Promise<{ ok: boolean; text: string; reason: string }>
+  ask: AskModel
+  vocab: () => SqlVocab
 }
 
 export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
@@ -125,20 +126,11 @@ export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
     }
   }
 
-  const vocab = (): SqlVocab => ({
-    tags: [...new Set(deps.tags().map((b) => displayNameOf(b).trim()).filter(Boolean))],
-    fields: deps.propDefs().map((d) => ({
-      name: propLabel(d),
-      kind: propKindOf(d),
-      options: propKindOf(d) === 'select' ? choicesOf(d).map((c) => c.label) : [],
-    })).filter((f) => f.name !== ''),
-  })
-
   const write: SqlPort['write'] = async (req, on) => {
     const r = await writeSqlBlock(req, {
       ask: deps.ask,
       run: (sql, values) => run(sql, '', values),
-      vocab: vocab(),
+      vocab: deps.vocab(),
       today: todayISO(),
       onRound: (n) => on.progress(n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
     })
@@ -156,5 +148,15 @@ export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+  }
+}
+
+/** 库里有哪些标签名与字段名：给 AI 的只有这些 */
+export function sqlVocabOf(tags: readonly Block[], propDefs: readonly Block[]): SqlVocab {
+  return {
+    tags: [...new Set(tags.map((b) => displayNameOf(b).trim()).filter(Boolean))],
+    fields: propDefs
+      .map((d) => ({ name: propLabel(d), kind: propKindOf(d), options: propKindOf(d) === 'select' ? choicesOf(d).map((c) => c.label) : [] }))
+      .filter((f) => f.name !== ''),
   }
 }

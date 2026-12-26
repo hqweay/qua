@@ -9,6 +9,7 @@
  */
 import { t } from './msg.ts'
 import { SQL_BLOCK_LANG } from '../query/sql.ts'
+import { HTML_BLOCK_LANG } from '../widget/widget.ts'
 
 /**
  * 官方语言包（`@codemirror/lang-*`）的**家族名**：一个包服务多门语言
@@ -102,6 +103,7 @@ const LANG_TABLE = [
   { id: 'mermaid', label: 'Mermaid', aliases: ['mermaidjs'] },
   // 查自己的库：与上面的 `sql`（贴进来的代码片段，只高亮）是两件事，名字不能共用
   { id: SQL_BLOCK_LANG, label: t('ui.sql.name'), native: 'sql' },
+  { id: HTML_BLOCK_LANG, label: t('ui.widget.name'), native: 'html' },
 ] as const satisfies readonly LangRow[]
 
 export type CodeLang = (typeof LANG_TABLE)[number]['id']
@@ -144,11 +146,11 @@ export function canonicalLang(raw?: string): CodeLang {
  * 每一处「按语言分脸」（投影、估高、没标题时叫什么、静态行图标）都用
  * `Record<CodeFace, …>` 接：加一张脸漏改任何一处就编译不过。
  */
-export type CodeFace = 'text' | 'mermaid' | 'sql'
+export type CodeFace = 'text' | 'mermaid' | 'sql' | 'widget'
 
 export function codeFaceOf(lang?: string): CodeFace {
   const id = canonicalLang(lang)
-  return id === 'mermaid' ? 'mermaid' : id === SQL_BLOCK_LANG ? 'sql' : 'text'
+  return id === 'mermaid' ? 'mermaid' : id === SQL_BLOCK_LANG ? 'sql' : id === HTML_BLOCK_LANG ? 'widget' : 'text'
 }
 
 /**

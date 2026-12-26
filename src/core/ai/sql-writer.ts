@@ -1,7 +1,6 @@
 /**
- * **让 AI 写查询块**：说需求 → 写 → 检查 → 试跑 → 出错带着原因退回去改。
+ * **让 AI 写查询块**：写出来先检查、再试跑，来回在 `code-writer.ts`。
  *
- * 来回由这里驱动，不指望模型自己会用工具，任何能聊天的模型都行。没跑通的代码不写进笔记。
  * 发给模型的只有需求、现有代码、标签名与字段名；查询结果和笔记内容不发。
  */
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
@@ -10,30 +9,15 @@ import { readChartOption } from '../query/sql-chart.ts'
 import { sqlControlsOf } from '../query/sql-controls.ts'
 import { splitSqlSource } from '../query/sql-source.ts'
 import { SQL_BLOCK_LANG, sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
+import { writeCode, type AskModel, type WriteRequest, type WriteResult } from './code-writer.ts'
 
 export interface SqlVocab {
   tags: readonly string[]
   fields: readonly { name: string; kind: string; options: readonly string[] }[]
 }
 
-export interface SqlWriteRequest {
-  /** 用户说的话；空＝「把现在这段修好」 */
-  need: string
-  /** 块里现有的代码 */
-  code: string
-  /** 现有代码跑出来的错 */
-  error: string
-}
-
-export type SqlWriteResult =
-  | { status: 'ok'; code: string }
-  /** 模型没给代码，而是在问或在解释 */
-  | { status: 'reply'; text: string }
-  | { status: 'ai-failed'; reason: string }
-  | { status: 'gave-up'; detail: string }
-
 export interface SqlWriterDeps {
-  ask: (system: string, user: string) => Promise<{ ok: boolean; text: string; reason: string }>
+  ask: AskModel
   run: (sql: string, values: SqlValues) => Promise<SqlReply>
   vocab: SqlVocab
   today: string
@@ -41,7 +25,6 @@ export interface SqlWriterDeps {
   onRound?: (round: number) => void
 }
 
-const MAX_ROUNDS = 3
 const MAX_TAGS = 200
 const MAX_FIELDS = 120
 const MAX_OPTIONS = 30
@@ -51,10 +34,13 @@ function some(items: readonly string[], max: number): string {
   return items.slice(0, max).join(', ') + (items.length > max ? ` … (${max} of ${items.length})` : '')
 }
 
-export function sqlWriterSystem(vocab: SqlVocab, today: string): string {
+/** 这个库里有哪些名字可用；只有名字，没有内容 */
+export function sqlLibraryNote(vocab: SqlVocab, today: string): string {
   const fields = vocab.fields.map((f) => `${f.name} [${f.kind}${f.options.length > 0 ? `: ${some(f.options, MAX_OPTIONS)}` : ''}]`)
-  return `${SQL_SKILL_TEXT.body}\n\n## Library\nToday: ${today}\nTags: ${some(vocab.tags, MAX_TAGS)}\nFields: ${some(fields, MAX_FIELDS)}`
+  return `## Library\nToday: ${today}\nTags: ${some(vocab.tags, MAX_TAGS)}\nFields: ${some(fields, MAX_FIELDS)}`
 }
+
+export const sqlWriterSystem = (vocab: SqlVocab, today: string): string => `${SQL_SKILL_TEXT.body}\n\n${sqlLibraryNote(vocab, today)}`
 
 /** 回答里的代码；SQL 与图表分成两段围栏给的，拼回一段 */
 export function sqlCodeOf(answer: string): string {
@@ -108,26 +94,17 @@ async function tryRun(code: string, deps: SqlWriterDeps): Promise<string> {
   return `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`
 }
 
-export async function writeSqlBlock(req: SqlWriteRequest, deps: SqlWriterDeps): Promise<SqlWriteResult> {
-  const system = sqlWriterSystem(deps.vocab, deps.today)
-  let draft = req.code.trim()
-  let wrong = req.error
-  for (let round = 1; round <= MAX_ROUNDS; round++) {
-    deps.onRound?.(round)
-    const user = [
-      req.need.trim() === '' ? 'Fix the code below. Keep what it is meant to show.' : `Request: ${req.need.trim()}`,
-      draft === '' ? '' : `Current code:\n\`\`\`${SQL_BLOCK_LANG}\n${draft}\n\`\`\``,
-      wrong === '' ? '' : `It failed: ${wrong}`,
-    ].filter(Boolean).join('\n\n')
-    const answer = await deps.ask(system, user)
-    if (!answer.ok) return { status: 'ai-failed', reason: answer.reason }
-    const code = sqlCodeOf(answer.text)
-    if (code === '') return { status: 'reply', text: answer.text.trim() }
-    const issues = checkSqlDraft(code, deps.vocab, deps.today, req.need)
-    const failed = await tryRun(code, deps)
-    if (issues.length === 0 && failed === '') return { status: 'ok', code }
-    draft = code
-    wrong = [...issues, failed].filter(Boolean).join('; ')
-  }
-  return { status: 'gave-up', detail: wrong }
+/** 检查加试跑，一共有哪些毛病 */
+export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<string[]> =>
+  [...checkSqlDraft(code, deps.vocab, deps.today, need), await tryRun(code, deps)].filter(Boolean)
+
+export function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<WriteResult> {
+  return writeCode(req, {
+    ask: deps.ask,
+    system: sqlWriterSystem(deps.vocab, deps.today),
+    lang: SQL_BLOCK_LANG,
+    codeOf: sqlCodeOf,
+    problems: (code) => sqlProblems(code, deps, req.need),
+    ...(deps.onRound ? { onRound: deps.onRound } : {}),
+  })
 }

@@ -344,7 +344,7 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2, format = IN
 
 /** 读态画的不是源码的那几种语言：没起标题时叫它是什么，不拿首行源码当名字 */
 function projectedCodeName(b: Block): string | null {
-  const names: Record<CodeFace, string | null> = { text: null, mermaid: t('ui.code.diagram.name'), sql: t('ui.sql.name') }
+  const names: Record<CodeFace, string | null> = { text: null, mermaid: t('ui.code.diagram.name'), sql: t('ui.sql.name'), widget: t('ui.widget.name') }
   return names[codeFaceOf(prop<string>(b, LANG_PROP))]
 }
 
