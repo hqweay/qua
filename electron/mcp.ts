@@ -2,7 +2,7 @@
  * **内置 MCP（Model Context Protocol）端点**：协议处理与工具投影。
  *
  * 工具定义从 `src/core/api/contract.ts` 的契约表投影生成：一条命令操作对应一个 MCP 工具
- * （`core.api/find-blocks` → `qua_find_blocks`；`propose-run` 仅 HTTP），宿主工具
+ * （`core.api/find-blocks` → `qua_find_blocks`；`propose-run` 与 `read-asset` 仅 HTTP），宿主工具
  * （`qua_ask_user`、网页工具）也在同一张表里声明。tools/call 只做契约查表与作用域门禁，
  * 不手写第二份参数 schema 或 action switch；真正的读写经 deps.forward 转给已绑定目标库的
  * 机器网关（库寻址在进入 MCP 处理前由 HTTP 层交给 `MachineGateway` 解析一次）。

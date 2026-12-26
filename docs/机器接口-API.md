@@ -414,7 +414,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 | `initialize` | 协商 `protocolVersion`：请求值在 `2025-03-26` / `2025-06-18` 中原样返回，否则回默认 `2025-06-18`；返回 `capabilities: { tools: {}, resources: {} }`、`serverInfo: { name: "qua", version: "1.0.0" }`、`instructions` 短提示 |
 | `notifications/initialized` | 通知 → 202；带 id 调用返回 `{}`；未知通知（无 id）同样静默 202 |
 | `ping` | 返回 `{}` |
-| `tools/list` | 返回按作用域与 `allowWeb` 过滤后的工具定义（`name`/`description`/`inputSchema`）：**一操作一工具**，工具名从契约命令名确定性派生（`core.api/find-blocks` → `qua_find_blocks`），`description` 与 `inputSchema` 直接取自契约；宿主工具（`qua_ask_user`、`qua_web_search`、`qua_web_fetch`）同表声明。`propose-run` 仅 HTTP，不出现在工具表 |
+| `tools/list` | 返回按作用域与 `allowWeb` 过滤后的工具定义（`name`/`description`/`inputSchema`）：**一操作一工具**，工具名从契约命令名确定性派生（`core.api/find-blocks` → `qua_find_blocks`），`description` 与 `inputSchema` 直接取自契约；宿主工具（`qua_ask_user`、`qua_web_search`、`qua_web_fetch`）同表声明。`propose-run` 与 `read-asset` 仅 HTTP，不出现在工具表 |
 | `tools/call` | `params: { name, arguments? }`；`name` 必需，`arguments` 若给必须是对象，否则 JSON-RPC `-32602` |
 | `resources/list` | 只列一个资源：`qua://guide`（名称 `Qua MCP guide`，`mimeType: "text/plain"`） |
 | `resources/templates/list` | 返回 `{ "resourceTemplates": [] }`（无模板资源） |

@@ -246,7 +246,7 @@ test('initialize / notifications 202 空响应 / tools/list / ping', async () =>
     const list = await call(port, { headers: AUTH, body: rpcBody('tools/list', undefined, 2) })
     assert.equal(list.status, 200)
     const listBody = list.json() as { result: { tools: { name: string; inputSchema: { type: string } }[] } }
-    assert.equal(listBody.result.tools.length, 16)
+    assert.equal(listBody.result.tools.length, 17)
     assert.ok(listBody.result.tools.some((t) => t.name === 'qua_find_blocks'))
     assert.ok(listBody.result.tools.some((t) => t.name === 'qua_update_block'))
     assert.ok(listBody.result.tools.every((t) => t.inputSchema.type === 'object'))
@@ -337,7 +337,7 @@ test('per-run 临时 MCP token：read 只列只读工具并拒写；write 全量
 
       const readList = await call(port, { headers: readAuth, body: rpcBody('tools/list', undefined, 2) })
       const readNames = (readList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name).sort()
-      assert.deepEqual(readNames, ['qua_ask_user', 'qua_find_blocks', 'qua_get_block'])
+      assert.deepEqual(readNames, ['qua_ask_user', 'qua_find_blocks', 'qua_get_block', 'qua_render_markdown'])
 
       const forbidden = await call(port, { headers: readAuth, body: toolBody('qua_create_page', { name: 'P' }) })
       const fb = forbidden.json() as { result: { isError: boolean; content: { text: string }[] } }
@@ -353,7 +353,7 @@ test('per-run 临时 MCP token：read 只列只读工具并拒写；write 全量
 
       const writeList = await call(port, { headers: writeAuth, body: rpcBody('tools/list', undefined, 3) })
       const writeNames = (writeList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(writeNames.length, 14, '13 条业务工具 + qua_ask_user；web 仍被 per-run 隐藏')
+      assert.equal(writeNames.length, 15, '14 条业务工具 + qua_ask_user；web 仍被 per-run 隐藏')
       assert.equal(writeNames.includes('qua_web_search'), false)
       assert.equal(writeNames.includes('qua_update_block'), true)
       const writeCall = await call(port, { headers: writeAuth, body: toolBody('qua_create_page', { name: 'P' }) })
@@ -477,14 +477,14 @@ test('/mcp：全局 token 仍可列/调网页工具；per-run token 隐藏且拒
       const runAuth = { authorization: 'Bearer run-write', 'content-type': 'application/json' }
       const globalList = await call(port, { headers: globalAuth, body: rpcBody('tools/list', undefined, 2) })
       const globalNames = (globalList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(globalNames.length, 16)
+      assert.equal(globalNames.length, 17)
       assert.ok(globalNames.includes('qua_web_search'))
       const globalSearch = await call(port, { headers: globalAuth, body: toolBody('qua_web_search', { query: 'qua' }) })
       assert.equal((globalSearch.json() as { result: { isError: boolean } }).result.isError, false)
 
       const runList = await call(port, { headers: runAuth, body: rpcBody('tools/list', undefined, 3) })
       const runNames = (runList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(runNames.length, 14)
+      assert.equal(runNames.length, 15)
       assert.equal(runNames.includes('qua_web_search'), false)
       assert.equal(runNames.includes('qua_web_fetch'), false)
       const runFetch = await call(port, { headers: runAuth, body: toolBody('qua_web_fetch', { url: 'https://example.test/' }) })
