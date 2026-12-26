@@ -4504,6 +4504,9 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await card.locator('.batch-materials .batch-chip-name').first().waitFor()
     await card.locator('.batch-model').click()
     await page.locator('.batch-model-menu').waitFor()
+    // 模型选择器按所选模型所属提供商展开：助手当前选中的可能是内置 CLI 代理，
+    // 先从左栏切到刚配置的本地模型组，再选模型。
+    await page.locator(`.batch-provider-btn[data-provider-key="${cfgOneId}"]`).click()
     await page.locator('.batch-model-option').filter({ hasText: 'local-alpha' }).first().click()
     const blocksBefore = await page.evaluate(() => JSON.stringify(window.__qua.allBlocks()))
     const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
