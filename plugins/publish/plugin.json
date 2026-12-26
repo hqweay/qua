@@ -5,7 +5,7 @@
     "zh": "发布到博客",
     "en": "Publish to blog"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": {
     "zh": "把一块内容发布成 GitHub 博客的 Markdown 文章，支持图床、更新与下架",
     "en": "Publish a block as a Markdown post on a GitHub blog, with image hosting, updates and unpublish"
@@ -91,17 +91,30 @@
       "default": ""
     },
     {
+      "key": "slugPattern",
+      "type": "text",
+      "title": {
+        "zh": "Slug 模板",
+        "en": "Slug pattern"
+      },
+      "hint": {
+        "zh": "文章身份（文件名与链接都来自它）。占位符：{title} {rand5}；只写 {title} 就不带随机数",
+        "en": "Article identity (file name and link both come from it). Tokens: {title} {rand5}; use {title} alone for no suffix"
+      },
+      "default": "{title}-{rand5}"
+    },
+    {
       "key": "permalinkPattern",
       "type": "text",
       "title": {
-        "zh": "Permalink 模板",
-        "en": "Permalink pattern"
+        "zh": "Permalink 路径模板",
+        "en": "Permalink path pattern"
       },
       "hint": {
-        "zh": "留空不写 permalink。占位符：{slug} {title} {date} {year} {month} {day} {rand5}",
-        "en": "Leave empty to omit permalink. Tokens: {slug} {title} {date} {year} {month} {day} {rand5}"
+        "zh": "只排版 slug 的站点路径，留空不写 permalink。占位符：{slug} {date} {year} {month} {day}",
+        "en": "Route layout derived from slug; leave empty to omit permalink. Tokens: {slug} {date} {year} {month} {day}"
       },
-      "default": "/{slug}-{rand5}/"
+      "default": "/{slug}/"
     },
     {
       "key": "comments",

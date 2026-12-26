@@ -12,6 +12,7 @@ import {
   blobUrlOf,
   composePost,
   DEFAULT_PERMALINK_PATTERN,
+  DEFAULT_SLUG_PATTERN,
   frontmatterOf,
   hasCjk,
   isNoop,
@@ -26,6 +27,7 @@ import {
   randomDigits,
   replaceAssets,
   slugFromPath,
+  slugOf,
   slugify,
   tagsOfBlock,
   titleOfBlock,
@@ -68,9 +70,6 @@ test('frontmatter：参考形状（permalink/title/date/updated/comments/toc）�
   const parsed = parseFrontmatter(post)
   assert.equal(parsed?.title, '1111')
   assert.equal(parsed?.date, '2026-12-26 20:15:15')
-  assert.equal(parsed?.permalink, '/1111-62379/')
-  assert.equal(parsed?.comments, true)
-  assert.equal(parsed?.toc, true)
   const next = composePost(frontmatterOf({
     permalink: '/1111-62379/',
     title: '1111',
@@ -92,9 +91,13 @@ test('路径、URL、图片回填与回执反解', () => {
   assert.equal(postPathOf('/posts/', 'hello'), 'posts/hello.md')
   assert.equal(slugFromPath('posts/hello.md'), 'hello')
   assert.equal(postUrlOf('https://example.com/posts/', 'hello'), 'https://example.com/posts/hello')
-  assert.equal(postUrlOf('https://example.com', 'hello', '/1111-62379/'), 'https://example.com/1111-62379/')
-  assert.equal(permalinkOf(DEFAULT_PERMALINK_PATTERN, { slug: 'this-is-an-article', title: '这是一篇', date: '2026-12-26 20:15:15', random: '12345678' }), '/this-is-an-article-12345/')
-  assert.equal(permalinkOf('/{year}/{month}/{day}/{title}/', { slug: 'x', title: 'Hello World', date: '2026-12-26 20:15:15', random: '' }), '/2026/12/26/hello-world/')
+  assert.equal(postUrlOf('https://example.com', '1111-62379', '/1111-62379/'), 'https://example.com/1111-62379/')
+  assert.equal(slugOf(DEFAULT_SLUG_PATTERN, { title: '1111', random: '12345678' }), '1111-12345')
+  assert.equal(slugOf('{title}', { title: 'Hello World', random: '12345678' }), 'hello-world')
+  assert.equal(slugOf(DEFAULT_SLUG_PATTERN, { title: '', random: '12345678' }), '', '空标题不能被随机数兜成有效 slug')
+  assert.equal(permalinkOf(DEFAULT_PERMALINK_PATTERN, { slug: '1111-62379', date: '2026-12-26 20:15:15' }), '/1111-62379/')
+  assert.equal(permalinkOf('/{year}/{month}/{day}/{slug}/', { slug: 'hello-world', date: '2026-12-26 20:15:15' }), '/2026/12/26/hello-world/')
+  assert.equal(permalinkOf(DEFAULT_PERMALINK_PATTERN, { slug: '', date: '2026-12-26 20:15:15' }), '')
   assert.match(randomDigits(8), /^\d{8}$/)
   assert.equal(assetFileName('a'.repeat(64), 'png'), `${'a'.repeat(64)}.png`)
   assert.equal(assetUrlOf('https://img.example.com/', 'x.png'), 'https://img.example.com/x.png')

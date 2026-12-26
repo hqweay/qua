@@ -1,5 +1,6 @@
 import {
   DEFAULT_PERMALINK_PATTERN,
+  DEFAULT_SLUG_PATTERN,
   PROP_BLOG_URL,
   PROP_GITHUB_URL,
   PROP_PUBLISH_DATE,
@@ -11,7 +12,6 @@ import {
   frontmatterOf,
   hasCjk,
   isNoop,
-  localDateOf,
   localDateTimeOf,
   localTimestampOf,
   parseFrontmatter,
@@ -24,6 +24,7 @@ import {
   randomDigits,
   replaceAssets,
   slugFromPath,
+  slugOf,
   slugify,
   tagsOfBlock,
   titleOfBlock,
@@ -157,8 +158,6 @@ const html = {
   titleLabel: $('titleLabel'),
   slug: /** @type {HTMLInputElement} */ ($('slug')),
   slugLabel: $('slugLabel'),
-  permalink: /** @type {HTMLInputElement} */ ($('permalink')),
-  permalinkLabel: $('permalinkLabel'),
   warn: $('warn'),
   meta: $('meta'),
   submit: /** @type {HTMLButtonElement} */ ($('submit')),
@@ -174,7 +173,6 @@ html.skeleton.setAttribute('aria-label', zh ? '正在加载' : 'Loading')
 html.refresh.textContent = T.refresh
 html.titleLabel.textContent = T.titleLabel
 html.slugLabel.textContent = T.slugLabel
-html.permalinkLabel.textContent = T.permalinkLabel
 html.previewLabel.textContent = T.preview
 html.assetsTitle.textContent = T.assets
 
@@ -194,11 +192,9 @@ const state = {
   remote: null,
   title: '',
   slug: '',
-  permalink: '',
   date: '',
   slugTouched: false,
-  permalinkTouched: false,
-  permalinkRand: '',
+  slugRand: '',
   warning: '',
   blocking: '',
   empty: '',
@@ -296,16 +292,17 @@ function renderAssets() {
   )
 }
 
-function syncPermalink() {
-  if (state.permalinkTouched) return
-  if (state.permalinkRand === '') state.permalinkRand = randomDigits(8)
-  const pattern = String(state.config?.permalinkPattern ?? DEFAULT_PERMALINK_PATTERN)
-  state.permalink = permalinkOf(pattern, {
-    slug: state.slug,
-    title: state.title,
-    date: state.date || localDateOf(),
-    random: state.permalinkRand,
+/** slug 是文章身份；随机后缀只在这里生成。permalink 永远是它的纯函数。 */
+function composeSlug(base) {
+  if (state.slugRand === '') state.slugRand = randomDigits(8)
+  return slugOf(String(state.config?.slugPattern ?? DEFAULT_SLUG_PATTERN), {
+    title: base,
+    random: state.slugRand,
   })
+}
+
+function permalinkFor(slug, date) {
+  return permalinkOf(String(state.config?.permalinkPattern ?? DEFAULT_PERMALINK_PATTERN), { slug, date })
 }
 
 function previewParts() {
@@ -313,8 +310,9 @@ function previewParts() {
   const now = localTimestampOf()
   const date = state.date || now
   const updated = state.published ? now : date
+  const permalink = permalinkFor(state.slug, date)
   const fm = frontmatterOf({
-    permalink: state.permalink,
+    permalink,
     title: state.title.trim(),
     date,
     updated,
@@ -324,6 +322,7 @@ function previewParts() {
   })
   return {
     text: composePost(fm, state.rendered.markdown),
+    permalink,
     destination: (() => {
       if (state.published && state.remoteTarget) {
         return postPathOf(postDirOf(state.remoteTarget.path), state.slug)
@@ -344,11 +343,9 @@ function resetTargetState() {
   state.remote = null
   state.title = ''
   state.slug = ''
-  state.permalink = ''
   state.date = ''
   state.slugTouched = false
-  state.permalinkTouched = false
-  state.permalinkRand = ''
+  state.slugRand = ''
   state.warning = ''
   state.blocking = ''
 }
@@ -377,7 +374,6 @@ function updateView() {
 
   if (html.title.value !== state.title) html.title.value = state.title
   if (html.slug.value !== state.slug) html.slug.value = state.slug
-  if (html.permalink.value !== state.permalink) html.permalink.value = state.permalink
 
   const assets = assetsOf()
   const cfgMissing = configMissing(state.config, assets.length > 0)
@@ -390,6 +386,7 @@ function updateView() {
   if (parts && parts.destination) {
     metaParts.push(`${T.destination}: ${state.config?.blogOwner ?? ''}/${state.config?.blogRepo ?? ''}@${state.config?.blogBranch ?? ''} · ${parts.destination}`)
   }
+  if (parts && parts.permalink) metaParts.push(`${T.permalinkLabel}: ${parts.permalink}`)
   metaParts.push(state.published ? T.alreadyPublished : T.firstPublish)
   metaParts.push(`${T.assetsCount}: ${assets.length ? T.assetsSummary(assets.length) : T.none}`)
   html.meta.textContent = metaParts.join(' · ')
@@ -410,7 +407,6 @@ function updateView() {
   html.unpublish.textContent = state.confirmUnpublish ? T.confirmUnpublish : T.unpublish
   html.title.disabled = state.busy || state.loading
   html.slug.disabled = state.busy || state.loading
-  html.permalink.disabled = state.busy || state.loading
   html.refresh.disabled = state.busy || state.loading
   updateNotice()
 }
@@ -442,9 +438,8 @@ function nextSlugForTitle() {
   const seq = ++state.slugSeq
   void slugForTitle(state.title).then((r) => {
     if (seq !== state.slugSeq || state.published || state.slugTouched) return
-    state.slug = r.slug
+    state.slug = composeSlug(r.slug)
     state.warning = r.warning
-    syncPermalink()
     updateView()
   })
 }
@@ -564,13 +559,14 @@ async function doPublish() {
   const nowStamp = localTimestampOf()
   const date = state.date || nowStamp
   const updated = state.published ? nowStamp : date
+  const permalink = permalinkFor(state.slug, date)
   const urls = await uploadAssets(cfg, assets)
   const replaced = replaceAssets(state.rendered.markdown, urls)
   if (replaced.missing.length > 0) throw new Error(`对照不到上传结果的图片：${replaced.missing.join(', ')}`)
   if (/qua-asset:\/\//.test(replaced.markdown)) throw new Error(zh ? '正文里还有未能替换的库内资产引用' : 'Some library asset references were not replaced')
   const content = composePost(
     frontmatterOf({
-      permalink: state.permalink,
+      permalink,
       title: state.title.trim(),
       date,
       updated,
@@ -586,7 +582,7 @@ async function doPublish() {
     branch: String(cfg.blogBranch ?? '').trim(),
     token: String(cfg.blogToken ?? '').trim(),
   }
-  const blogUrl = postUrlOf(cfg.blogUrl, state.slug, state.permalink)
+  const blogUrl = postUrlOf(cfg.blogUrl, state.slug, permalink)
   const base64 = utf8ToBase64(content)
 
   if (state.published) {
@@ -772,7 +768,6 @@ async function load() {
     let date = published ? pickTimestamp({ publishDate, now: localTimestampOf() }) : localTimestampOf()
     let warning = ''
     let remote = null
-    let remotePermalink = ''
     if (published) {
       if (remoteTarget) {
         slug = slugFromPath(remoteTarget.path)
@@ -786,7 +781,6 @@ async function load() {
               const fm = parseFrontmatter(file.text || '')
               if (fm && typeof fm.title === 'string' && fm.title.trim() !== '') title = fm.title
               date = pickTimestamp({ remoteDate: fm?.date, publishDate, now: date })
-              if (typeof fm?.permalink === 'string') remotePermalink = fm.permalink.trim()
             } else {
               warning = T.remoteMissing
             }
@@ -798,7 +792,7 @@ async function load() {
     } else {
       const result = await slugP
       if (seq !== state.seq) return
-      slug = result.slug
+      slug = composeSlug(result.slug)
       warning = result.warning
     }
     state.block = block
@@ -813,19 +807,6 @@ async function load() {
     state.slug = slug
     state.date = date
     state.warning = warning
-    if (published && remotePermalink !== '') {
-      state.permalink = remotePermalink
-      state.permalinkTouched = true
-    } else {
-      state.permalinkRand = state.permalinkRand || randomDigits(8)
-      state.permalink = permalinkOf(String(cfg.permalinkPattern ?? DEFAULT_PERMALINK_PATTERN), {
-        slug,
-        title,
-        date,
-        random: state.permalinkRand,
-      })
-      state.permalinkTouched = false
-    }
     if (state.slug === '' && state.warning === '') state.warning = T.noSlug
   } catch (e) {
     if (seq === state.seq) setNotice(errText(e), 'error')
@@ -847,7 +828,6 @@ html.title.addEventListener('input', () => {
   state.title = html.title.value
   state.confirmUnpublish = false
   if (!state.published && !state.slugTouched) nextSlugForTitle()
-  syncPermalink()
   updateView()
 })
 html.slug.addEventListener('input', () => {
@@ -855,13 +835,6 @@ html.slug.addEventListener('input', () => {
   state.slugTouched = true
   state.confirmUnpublish = false
   if (state.warning === T.noSlug || state.warning.startsWith(T.translateFailed)) state.warning = ''
-  syncPermalink()
-  updateView()
-})
-html.permalink.addEventListener('input', () => {
-  state.permalink = html.permalink.value.trim()
-  state.permalinkTouched = true
-  state.confirmUnpublish = false
   updateView()
 })
 html.submit.addEventListener('click', () => {
@@ -890,7 +863,6 @@ qua.on('message', (m) => {
 qua.on('settings', (values) => {
   if (values && typeof values === 'object') {
     state.config = values
-    syncPermalink()
     updateView()
   }
 })

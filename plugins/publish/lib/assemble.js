@@ -4,7 +4,8 @@ export const PUBLISHED_TAG = '已发布'
 export const PROP_GITHUB_URL = 'github_url'
 export const PROP_BLOG_URL = 'blog_url'
 export const PROP_PUBLISH_DATE = 'publish_date'
-export const DEFAULT_PERMALINK_PATTERN = '/{slug}-{rand5}/'
+export const DEFAULT_SLUG_PATTERN = '{title}-{rand5}'
+export const DEFAULT_PERMALINK_PATTERN = '/{slug}/'
 const ASSET_URL_RE = /qua-asset:\/\/([0-9a-f]{64})/g
 
 export function hasCjk(text) {
@@ -97,32 +98,46 @@ export function randomDigits(length = 8) {
 }
 
 /**
- * 从模板生成 permalink 路径。可用占位符：
- * `{slug}` `{title}`（标题 slug） `{date}` `{year}` `{month}` `{day}` `{rand5}` `{randN}`。
+ * 从模板生成 slug（文章身份）。可用占位符：`{title}`（标题 slug）、`{rand5}` `{randN}`。
+ * 明确要求 `{title}` 但标题 slug 为空时返回空串——翻译失败/空标题不能被随机数兜成有效 slug。
  */
-export function permalinkOf(pattern, { slug, title, date, random }) {
-  const raw = String(pattern ?? '').trim()
-  if (raw === '') return ''
-  const dateText = normalizeTimestamp(date)
-  const dm = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateText)
-  const vars = {
-    slug: String(slug ?? '').trim(),
-    title: slugify(title),
-    date: dm ? `${dm[1]}-${dm[2]}-${dm[3]}` : '',
-    year: dm?.[1] ?? '',
-    month: dm?.[2] ?? '',
-    day: dm?.[3] ?? '',
-  }
+export function slugOf(pattern, { title, random }) {
+  const raw = String(pattern ?? '').trim() || DEFAULT_SLUG_PATTERN
+  const base = slugify(title)
+  if (raw.includes('{title}') && base === '') return ''
   const digits = String(random ?? '')
   const out = raw.replace(/\{([a-z]+\d*|\d+)\}/g, (whole, key) => {
     const k = String(key)
+    if (k === 'title') return base
     const rand = /^rand(\d*)$/.exec(k)
     if (rand) {
       const want = rand[1] === '' ? 5 : Math.max(1, Math.min(32, Number(rand[1])))
       return digits.padEnd(want, '0').slice(0, want)
     }
-    return Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : whole
+    return whole
   })
+  return out.replace(/[^a-z0-9-]+/gi, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '')
+}
+
+/**
+ * 从模板生成 permalink 路径；**只做 slug 的路径排版**。
+ * 可用占位符：`{slug}` `{date}` `{year}` `{month}` `{day}`。
+ */
+export function permalinkOf(pattern, { slug, date }) {
+  const raw = String(pattern ?? '').trim()
+  if (raw === '') return ''
+  const slugText = String(slug ?? '').trim()
+  if (raw.includes('{slug}') && slugText === '') return ''
+  const dateText = normalizeTimestamp(date)
+  const dm = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateText)
+  const vars = {
+    slug: slugText,
+    date: dm ? `${dm[1]}-${dm[2]}-${dm[3]}` : '',
+    year: dm?.[1] ?? '',
+    month: dm?.[2] ?? '',
+    day: dm?.[3] ?? '',
+  }
+  const out = raw.replace(/\{(slug|date|year|month|day)\}/g, (whole, key) => vars[key] ?? whole)
   const path = out.trim()
   if (path === '') return ''
   return path.startsWith('/') ? path.replace(/\/{2,}/g, '/') : `/${path.replace(/\/{2,}/g, '/')}`
@@ -195,8 +210,7 @@ export function parseFrontmatter(text) {
     const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line)
     if (!m) continue
     const key = m[1]
-    if (key === 'title' || key === 'date' || key === 'updated' || key === 'permalink') out[key] = parseYamlScalar(m[2])
-    else if (key === 'comments' || key === 'toc') out[key] = String(m[2]).trim() === 'true'
+    if (key === 'title' || key === 'date' || key === 'updated') out[key] = parseYamlScalar(m[2])
   }
   return out
 }
