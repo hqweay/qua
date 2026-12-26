@@ -1537,6 +1537,87 @@ await check('E9 虚拟化下选区投影与组合期两段式的 Electron 现状
   return `③ 本实现下**没能复现**投影消失（被选中的 ${selInfo0.spannedIds.length} 块滚动后仍挂着 ${selInfo1.stillMountedCount} 块）；④ 组合期滚动**未卸载**承载块（守卫生效）⇒ 提交落在目标块、无残留预编辑串、composing 已复位`
 })
 
+/* ══════════════════════════════════════════════ E9c 正文选区：划选条滚动锚点 */
+
+await check('E9c 正文跨行划选条随滚动锚定首个可见行', async () => {
+  const { app, page } = await launch('selbar-scroll-anchor')
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push({
+        id: 'selbar-scroll-page',
+        content: [{ t: 'text', v: '划选滚动测试' }],
+        children: Array.from({ length: 30 }, (_, i) => ({
+          id: `selbar-scroll-${i}`,
+          content: [{ t: 'text', v: `第 ${i} 行正文，用于验证划选工具条滚动锚点。` }],
+          children: [], created: at, modified: at,
+        })),
+        created: at,
+        modified: at,
+        props: { _aliases: ['划选滚动测试'], _lists: ['page'] },
+      })
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'selbar-scroll-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="selbar-scroll-0"]')
+  const dragPoints = await page.evaluate(() => {
+    const charBox = (id, offset) => {
+      const tx = document.querySelector(`#editor .blk[data-block-id="${id}"] .tx`)
+      if (!tx) return null
+      const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
+      if (!walker.nextNode()) return null
+      const node = walker.currentNode
+      const r = document.createRange()
+      r.setStart(node, Math.min(offset, node.length - 1))
+      r.setEnd(node, Math.min(offset + 1, node.length))
+      const box = r.getBoundingClientRect()
+      return { x: box.left + Math.min(1, box.width / 2), y: box.top + box.height / 2 }
+    }
+    const start = charBox('selbar-scroll-0', 2)
+    const end = charBox('selbar-scroll-5', 7)
+    if (!start || !end) throw new Error('真实拖选的跨行目标未挂载')
+    return { start, end }
+  })
+  await page.mouse.move(dragPoints.start.x, dragPoints.start.y)
+  await page.mouse.down()
+  await page.mouse.move(dragPoints.end.x, dragPoints.end.y, { steps: 12 })
+  await page.mouse.up()
+  const bar = await page.waitForSelector('body > .selbar')
+  const measure = (scrollTop) => bar.evaluate(async (el, y) => {
+    const sc = document.getElementById('scroll')
+    sc.scrollTop = y
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    await Promise.all(el.getAnimations().map((a) => a.finished))
+    if (el !== document.querySelector('body > .selbar')) throw new Error('滚动重建了工具栏')
+    const range = document.getSelection().getRangeAt(0).cloneRange()
+    const first = document.querySelector('#editor [data-block-id="selbar-scroll-0"] .tx')
+    const last = document.querySelector('#editor [data-block-id="selbar-scroll-5"] .tx')
+    if (!first.contains(range.startContainer) || !last.contains(range.endContainer)) throw new Error('未跨六行选中正文')
+    range.setEnd(first, first.childNodes.length)
+    const text = range.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    return {
+      scroll: sc.scrollTop, visible: el.getClientRects().length > 0,
+      top: box.top, textTop: text.top, gap: text.top - box.bottom,
+      centerError: Math.abs(box.left + box.width / 2 - text.left - text.width / 2),
+    }
+  }, scrollTop)
+  const before = await measure(0)
+  const follow = await measure(40)
+  const hidden = await measure(540)
+  const restored = await measure(40)
+  await app.close()
+  const evidence = JSON.stringify({ before, follow, hidden, restored })
+  for (const state of [before, follow, restored]) {
+    assert(state.visible && state.centerError <= 2 && Math.abs(state.gap - 10) <= 2, `工具栏应贴着首行选中文字居中：${evidence}`)
+  }
+  assert(follow.scroll === 40 && Math.abs(before.top - follow.top - 40) <= 2, `滚动 40px 应同步移动：${evidence}`)
+  assert(!hidden.visible, `选区完全滚出时应隐藏工具栏：${evidence}`)
+  return evidence
+})
+
 /* ══════════════════════════════════════════════ E9b 正文选区：右键交给系统原生菜单 */
 
 await check('E9b 正文里的文本选区右键**不被自绘菜单吞掉**（冒到主进程走系统菜单）；无选区仍走块菜单', async () => {

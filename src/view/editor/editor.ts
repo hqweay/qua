@@ -3130,6 +3130,45 @@ export class BlockEditor {
     return r
   }
 
+  selectionBarRect(): DOMRect | null {
+    const selection = document.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed) return null
+    const range = selection.getRangeAt(0)
+    if (!this.container.contains(range.commonAncestorContainer)) return null
+    const port = this.port.box()
+    const top = Math.max(0, port.top)
+    const bottom = Math.min(window.innerHeight, port.bottom)
+    if (bottom <= top) return null
+
+    // 跨块 Range 的矩形包含整行容器和块标。只量选中的正文，同行格式片段合并后再居中。
+    const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
+    walker.currentNode = range.startContainer
+    const part = document.createRange()
+    let line: DOMRect | null = null
+    let end = top
+    for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
+      if (!(node instanceof Text)) continue
+      if (range.comparePoint(node, 0) > 0) break
+      if (!range.intersectsNode(node) || !node.parentElement?.closest('.tx')) continue
+      part.setStart(node, node === range.startContainer ? range.startOffset : 0)
+      part.setEnd(node, node === range.endContainer ? range.endOffset : node.length)
+      for (const r of part.getClientRects()) {
+        if (!r.width || !r.height || r.bottom <= top || r.top >= bottom) continue
+        end = Math.max(end, Math.min(bottom, r.bottom))
+        if (!line) line = DOMRect.fromRect(r)
+        else if (r.top < line.bottom && r.bottom > line.top) {
+          const left = Math.min(line.left, r.left)
+          line.width = Math.max(line.right, r.right) - left
+          line.x = left
+        }
+      }
+      if (node === range.endContainer) break
+    }
+    if (!line) return null
+    const y = Math.max(top, line.top)
+    return new DOMRect(line.left, y, line.width, end - y)
+  }
+
   caretBlock(): string | null {
     return this.sel?.aBlock ?? null
   }

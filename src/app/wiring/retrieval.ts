@@ -484,7 +484,7 @@ function refreshSelectionBar(): void {
   selBarEditor = barEditor
   layers.openSelectionBar('editor', {
     rows,
-    anchor: rect,
+    anchor: () => barEditor.selectionBarRect(),
     activeMarks: new Set(barEditor.marksAtSel()),
     expandedAxis: selColorAxis,
     recentColors: prefs().recentColors,

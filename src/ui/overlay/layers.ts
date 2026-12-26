@@ -413,7 +413,7 @@ type OpenDispatch = { kind: 'pointerdown' | 'click' | 'contextmenu'; stamp: numb
 /** 划选气泡的一次请求；手势期间暂存最新一份，松手后一次落位 */
 interface SelectionBarOpts {
   rows: Row[]
-  anchor: DOMRect | null
+  anchor: DOMRect | (() => DOMRect | null)
   activeMarks: Set<string>
   /** 当前展开的值轴（null ＝ 只画主条）；状态由装配层持有，气泡只负责画 */
   expandedAxis: ColorAxis | null
@@ -527,6 +527,7 @@ export class Layers {
   private escTraps: Array<() => void> = []
   /** 划选气泡（顶部工具栏作废后的落点，2026-10-19）*/
   private selEl: HTMLElement | null = null
+  private unbindSelectionBar?: () => void
   /** 这一条气泡归哪个面（编辑器／阅读面）；关闭只关自己那条 */
   private readonly selOwner = new SelectionBarOwner()
   /** 正在划选（指针按下 / 选择键按住）：只暂存请求，松开才落位 */
@@ -1880,12 +1881,13 @@ export class Layers {
    * （仍是同一时刻一条），但关闭只关自己那条 —— 两个面各自的 selectionchange
    * 不会互相拆台。
    */
+  openSelectionBar(owner: 'editor', o: SelectionBarOpts & { anchor: () => DOMRect | null }): void
+  openSelectionBar(owner: 'reader' | 'cloze', o: SelectionBarOpts): void
   openSelectionBar(owner: string, o: SelectionBarOpts): void {
     if (this.selectionGestureActive()) {
       this.selPending = { owner, opts: o }
       // 旧气泡指向上一次的选区；手势期间先撤掉，别让它悬在半空
-      this.selEl?.remove()
-      this.selEl = null
+      this.removeSelectionBar()
       return
     }
     this.selPending = null
@@ -2102,8 +2104,33 @@ export class Layers {
      * 而这条路径里它只是换了同一颗气泡的内容。
      */
     if (this.selEl === null) box.classList.add('selbar-enter')
-    this.selEl?.remove()
+    this.removeSelectionBar()
     this.selEl = box
+    const { anchor } = o
+    if (typeof anchor !== 'function') {
+      this.placeSelectionBar(box, stack, anchor)
+      return
+    }
+    const place = (): void => this.placeSelectionBar(box, stack, anchor())
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    this.unbindSelectionBar = () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+    place()
+  }
+
+  private removeSelectionBar(): void {
+    this.unbindSelectionBar?.()
+    this.unbindSelectionBar = undefined
+    this.selEl?.remove()
+    this.selEl = null
+  }
+
+  private placeSelectionBar(box: HTMLElement, stack: HTMLElement, a: DOMRect | null): void {
+    box.hidden = !a || a.bottom <= 0 || a.top >= window.innerHeight || a.right <= 0 || a.left >= window.innerWidth
+    if (box.hidden) return
     /**
      * 划选气泡：**锚在选区上方**（下方会盖住刚选中的那行）。
      *
@@ -2112,7 +2139,6 @@ export class Layers {
      * 二级展开时 `boxH` 变大，`above` 会把**整体**往上推：这是二级必须画在
      * 主条上方（而不是像虎鲸那样向下弹）的原因，选区始终不被盖住。
      */
-    const a = o.anchor ?? null
     const at = placeNear({
       boxW: box.offsetWidth,
       boxH: box.offsetHeight,
@@ -2124,8 +2150,8 @@ export class Layers {
       gap: 10,
       pad: 8,
     })
-    box.style.left = `${at.left}px`
-    box.style.top = `${at.top}px`
+    box.style.left = CSS.px(at.left).toString()
+    box.style.top = CSS.px(at.top).toString()
     /**
      * **翻到下方时，二级改画在主条下面**（`column-reverse`）。
      *
@@ -2134,7 +2160,7 @@ export class Layers {
      * 同一个顺序会让主条被向下顶 27px：用户刚点中的那颗按钮从手指底下跑掉，
      * 再点一次收起又跳回来。改反向排布后，两种情况都是「主条贴着选区，二级往远处长」。
      */
-    if (at.flipped) stack.style.flexDirection = 'column-reverse'
+    stack.style.flexDirection = at.flipped ? 'column-reverse' : ''
   }
 
   /**
@@ -2143,9 +2169,7 @@ export class Layers {
    */
   closeSelectionBar(owner: string): void {
     if (this.selPending?.owner === owner) this.selPending = null
-    if (!this.selOwner.release(owner)) return
-    this.selEl?.remove()
-    this.selEl = null
+    if (this.selOwner.release(owner)) this.removeSelectionBar()
   }
 
   selectionBarOpen(): boolean {
@@ -2741,10 +2765,7 @@ export class Layers {
     this.closeToolPopover()
     this.selPending = null
     // 「关掉所有浮层」不是某个面在说话：强制释放这条唯一的所有权
-    if (this.selOwner.release()) {
-      this.selEl?.remove()
-      this.selEl = null
-    }
+    if (this.selOwner.release()) this.removeSelectionBar()
   }
 
   anyOpen(): boolean {
