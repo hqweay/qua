@@ -535,6 +535,11 @@
   min-width: 0;
   height: clamp(48px, calc(var(--plugin-panel-h, 280) * 1px), 70vh);
   border: 0;
+  opacity: 0;
+  transition: opacity var(--ui-dur-2) var(--ui-ease-out);
+}
+.plugin-panel-frame[data-ready='1'] {
+  opacity: 1;
 }
 body:is([data-plugin-shield='1'], [data-dock-resizing='1']) .plugin-panel-frame {
   pointer-events: none;

@@ -14,6 +14,8 @@ import type { App, CommandDecl, Handler } from '../../core/infra/ports.ts'
 import { moveRowOrder, withRowHidden, withRowOrder } from '../../core/infra/row-prefs.ts'
 import { entryBytes, zipEntries } from '../../core/infra/zip.ts'
 import type { PluginAdminApi, PluginInstallResult, PluginItem, PluginLogEntry, PluginLogLevel, PluginRowItem, PluginRowKind } from '../../core/plugin/api.ts'
+import type { Layers } from '../../ui/overlay/layers.ts'
+import { openFloatingPanel, type FloatingPanelHandle } from '../../ui/overlay/plugin-float.ts'
 import type { ThemeDefinition } from '../../core/theme/definition.ts'
 import { pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry } from '../../core/plugin/manifest.ts'
 import { panelUrl } from '../../core/plugin/panel.ts'
@@ -92,11 +94,13 @@ export interface PluginDeps {
   finishAction: (action: string) => void
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   open: (id: string, where: 'center' | 'side' | 'tab') => void
-  openPanel: (plugin: string, panel: string) => void
+  openPanel: (plugin: string, panel: string, surface?: 'slot' | 'floating') => void
   /** 一次命令作用在哪几块（与内置块命令同一份判据） */
   targets: (args: Record<string, unknown>, app: App) => string[]
   activePage: () => string
   template: () => Promise<readonly { path: string; text: string }[]>
+  /** 全局 Esc 分层：浮窗关闭不另挂 document 监听 */
+  layers: Layers
 }
 
 export interface PluginPanelView {
@@ -112,6 +116,8 @@ export interface PluginsController {
   /** 槽里已经不在的面板收掉 */
   prunePanels(live: ReadonlySet<string>): void
   panels(): readonly { plugin: string; panel: string; title: string; icon: string }[]
+  /** 在浮窗里打开一个面板：同一面板已开着就聚焦，不重建页面 */
+  openFloating(plugin: string, panel: string): void
   emit(event: Extract<PluginEvent, 'page' | 'change' | 'theme'>, detail?: unknown): void
 }
 
@@ -135,12 +141,15 @@ interface Panel {
 }
 
 const START_MS = 5000
+const FLOAT_SLOT_PREFIX = 'float:'
+const floatingSlotOf = (plugin: string, panel: string): string => `${FLOAT_SLOT_PREFIX}${plugin}:${panel}`
 const locale = (): 'zh' | 'en' => (document.documentElement.lang.startsWith('zh') ? 'zh' : 'en')
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 
 export function setupPlugins(deps: PluginDeps): PluginsController {
   const running = new Map<string, Running>()
   const panels = new Map<string, Panel>()
+  let floating: { slot: string; handle: FloatingPanelHandle } | null = null
   const listeners = new Set<() => void>()
   const { catalog } = deps
   let runs = 0
@@ -244,7 +253,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
         deps.open(call.id, call.where)
         return undefined
       case 'panel':
-        if (m.panels.some((p) => p.id === call.id)) deps.openPanel(plugin.key, call.id)
+        if (m.panels.some((p) => p.id === call.id)) deps.openPanel(plugin.key, call.id, call.surface)
         return undefined
       case 'post':
         // 后台脚本发给所有面板；面板发给后台与别的面板
@@ -361,6 +370,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       if (m.type === 'contribute') return contribute(r, m.item)
       if (m.type === 'call') return answer(plugin, m, (x) => r.worker?.postMessage(x), null)
       if (m.type === 'size') return
+      if (m.type === 'dismiss') return
       if (m.type === 'done') {
         if (r.wrote.delete(m.run)) deps.finishAction(`plugin:${plugin.manifest.id}:${m.run}`)
         return
@@ -393,7 +403,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
   const themeMessage = (): unknown => ({ type: 'theme', ...panelTheme() })
 
   window.addEventListener('message', (ev) => {
-    for (const p of panels.values()) {
+    for (const [slot, p] of panels) {
       if (!p.frame || ev.source !== p.frame.contentWindow) continue
       const plugin = catalog.plugins.find((x) => x.key === p.plugin)
       const m = parsePluginMessage(ev.data)
@@ -404,8 +414,13 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
         return
       }
       if (m.type === 'ready') {
+        p.frame.dataset.ready = '1'
         reply(themeMessage())
         if (plugin.manifest.permissions.includes('read')) reply({ type: 'event', name: 'page', detail: deps.activePage() })
+      }
+      else if (m.type === 'dismiss') {
+        // 只有浮窗响应面板里的 Esc；侧槽卡留在原地，不因按 Esc 被关掉
+        if (floating?.slot === slot) floating.handle.close()
       }
       else if (m.type === 'call') answer(plugin, m, reply, p)
       else if (m.type === 'size') p.frame.style.setProperty('--plugin-panel-h', String(m.height))
@@ -590,26 +605,55 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
   catalog.subscribe(sync)
   if (!catalog.loading) sync()
 
+  function panelOf(plugin: string, id: string, slot: string): PluginPanelView {
+    let p = panels.get(slot)
+    if (!p) {
+      const body = document.createElement('div')
+      body.className = 'plugin-panel'
+      p = { plugin, id, body, frame: null, digest: '-' }
+      panels.set(slot, p)
+    }
+    fill(p)
+    const found = catalog.plugins.find((x) => x.key === plugin)
+    const decl = found?.manifest.panels.find((x) => x.id === id)
+    return { title: decl ? pluginText(decl.title, locale()) : plugin, icon: decl?.icon ?? 'lucide:puzzle', body: p.body }
+  }
+
+  function openFloating(plugin: string, id: string): void {
+    const slot = floatingSlotOf(plugin, id)
+    if (floating?.slot === slot) {
+      floating.handle.focus()
+      return
+    }
+    const previous = floating
+    floating = null
+    previous?.handle.close()
+    deps.layers.closeMenu()
+    deps.layers.closePopover()
+    const view = panelOf(plugin, id, slot)
+    const handle = openFloatingPanel({
+      title: view.title,
+      icon: view.icon,
+      body: view.body,
+      layers: deps.layers,
+      closeLabel: t('ui.plugin.closePanel'),
+      onClose: () => {
+        panels.delete(slot)
+        if (floating?.handle === handle) floating = null
+      },
+    })
+    floating = { slot, handle }
+  }
+
   return {
     api,
-    panel(plugin, id, slot) {
-      let p = panels.get(slot)
-      if (!p) {
-        const body = document.createElement('div')
-        body.className = 'plugin-panel'
-        p = { plugin, id, body, frame: null, digest: '-' }
-        panels.set(slot, p)
-      }
-      fill(p)
-      const found = catalog.plugins.find((x) => x.key === plugin)
-      const decl = found?.manifest.panels.find((x) => x.id === id)
-      return { title: decl ? pluginText(decl.title, locale()) : plugin, icon: decl?.icon ?? 'lucide:puzzle', body: p.body }
-    },
+    panel: panelOf,
     prunePanels(live) {
-      for (const k of [...panels.keys()]) if (!live.has(k)) panels.delete(k)
+      for (const k of [...panels.keys()]) if (!live.has(k) && !k.startsWith(FLOAT_SLOT_PREFIX)) panels.delete(k)
     },
     panels: () =>
       catalog.plugins.filter(allowed).flatMap((p) => p.manifest.panels.map((x) => ({ plugin: p.key, panel: x.id, title: pluginText(x.title, locale()), icon: x.icon }))),
+    openFloating,
     emit(event, detail) {
       if (event === 'theme') {
         const m = themeMessage()

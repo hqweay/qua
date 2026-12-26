@@ -137,7 +137,6 @@ const CONFIG_LABELS = zh
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const html = {
-  heading: $('heading'),
   refresh: /** @type {HTMLButtonElement} */ ($('refresh')),
   notice: $('notice'),
   configHint: $('configHint'),
@@ -159,7 +158,7 @@ const html = {
   assetsTitle: $('assetsTitle'),
   assets: $('assets'),
 }
-html.heading.textContent = T.heading
+document.title = T.heading
 html.refresh.textContent = T.refresh
 html.titleLabel.textContent = T.titleLabel
 html.slugLabel.textContent = T.slugLabel

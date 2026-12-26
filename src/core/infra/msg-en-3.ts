@@ -975,6 +975,7 @@ export const EN3 = {
   'ui.plugin.empty': 'No plugins yet. Install a zip package, or put a plugin folder into the plugins folder and choose Reload. To write your own, choose New plugin and edit the working template it adds.',
   'ui.plugin.settings': 'Settings',
   'ui.plugin.logs': 'Logs',
+  'ui.plugin.closePanel': 'Close panel',
   'ui.plugin.noLogs': 'No output yet.',
   'ui.plugin.uninstall': 'Uninstall',
   'ui.plugin.uninstallFailed': 'Couldn’t uninstall it. Another program may be using its files',

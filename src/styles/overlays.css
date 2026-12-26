@@ -58,7 +58,8 @@
 .confirm-backdrop,
 .ocr-panel,
 .card-veil,
-.lightbox {
+.lightbox,
+.plugin-float-backdrop {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -5742,4 +5743,113 @@
   height: var(--ui-icon-sm);
   margin: 0 var(--ui-gap-1);
   background: var(--ui-border-subtle);
+}
+
+/* ============================================================ 插件浮窗 */
+
+/*
+  浮窗是**独立的任务面**：外壳、标题栏、关闭与背板归宿主，里面整张交给插件页面。
+  与侧槽卡共用同一份面板 body；居中浮层不挤槽宽、不引起正文重排，进出各走一段
+  短淡入／位移。背景只压一层淡色，不做模糊（大面板上的 backdrop-filter 会拖慢首帧）。
+*/
+@keyframes plugin-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-overlay-shift)) scale(0.985);
+  }
+}
+@keyframes plugin-float-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+.plugin-float-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-popover);
+  display: grid;
+  place-items: center;
+  padding: var(--ui-gap-4);
+  background: var(--ui-scrim-soft);
+  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
+}
+.plugin-float {
+  display: flex;
+  flex-direction: column;
+  width: min(660px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-dialog);
+  box-shadow: var(--ui-shadow-dialog);
+  animation: plugin-float-in var(--ui-dur-2) var(--ui-ease-out);
+}
+.plugin-float:focus {
+  outline: none;
+}
+.plugin-float-backdrop.is-out {
+  animation: overlay-out var(--ui-dur-1) ease forwards;
+}
+.plugin-float-backdrop.is-out .plugin-float {
+  animation: plugin-float-out var(--ui-dur-1) ease forwards;
+}
+.plugin-float-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-4);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+}
+.plugin-float-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ui-text-tertiary);
+}
+.plugin-float-title {
+  min-width: 0;
+}
+.plugin-float-close {
+  flex: none;
+  margin-left: auto;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-md);
+  line-height: 1;
+  cursor: pointer;
+}
+.plugin-float-close:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.plugin-float-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.plugin-float-body .plugin-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.plugin-float-body .plugin-panel-frame {
+  width: 100%;
+  height: clamp(260px, calc(var(--plugin-panel-h, 540) * 1px), calc(100dvh - 96px));
+}
+@media (prefers-reduced-motion: reduce) {
+  .plugin-float {
+    animation-name: overlay-in;
+  }
+  .plugin-float-backdrop.is-out .plugin-float {
+    animation-name: overlay-out;
+  }
 }

@@ -8,7 +8,7 @@ async function openPublish(at) {
     return
   }
   await qua.data.set('pending', { blockId: id, at: Date.now() })
-  await qua.openPanel('publish')
+  await qua.openPanel('publish', { surface: 'floating' })
   // 面板已经开着时 data.set 不会唤醒它；消息补一次刷新（未打开时面板自己会读 pending）
   await qua.post({ type: 'target', blockId: id })
 }

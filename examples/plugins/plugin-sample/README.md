@@ -18,7 +18,7 @@
 |---|---|
 | `plugin.json` | 名字、版本、要哪些权限、有哪些面板和设置项 |
 | `index.js` | 命令、右键菜单、斜杠命令 |
-| `panel.html` `panel.css` `panel.js` | 侧栏面板，就是一张普通网页 |
+| `panel.html` `panel.css` `panel.js` | 隔离面板，可以进侧栏卡，也可以用浮窗打开 |
 | `qua.d.ts` | 接口说明。用 VS Code 打开文件夹，写代码时会有提示，写错会划线 |
 | `AGENTS.md` | 给 AI 看的开发说明 |
 

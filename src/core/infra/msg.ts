@@ -2609,6 +2609,7 @@ export const MSG = {
   'ui.plugin.empty': '还没有插件。装一个 zip 包，或者把插件文件夹放进插件目录，再点「重新加载」。想自己写，点「新建插件」，会放一份能用的模板进来，照着改。',
   'ui.plugin.settings': '设置',
   'ui.plugin.logs': '日志',
+  'ui.plugin.closePanel': '关闭面板',
   'ui.plugin.noLogs': '还没有输出。',
   'ui.plugin.uninstall': '卸载',
   'ui.plugin.uninstallFailed': '没卸载成，文件可能正被别的程序占用',

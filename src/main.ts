@@ -9325,10 +9325,14 @@ if (LIBRARY_BRIDGE && pluginCatalog && kernelClient) {
     finishAction: (action) => void kernel.actionFinish(action, 'other'),
     toast: (text, kind) => app.toast(text, kind),
     open: (id, where) => app.openBlock(id, where === 'side' ? 'dock' : where),
-    openPanel: (plugin, panel) => openPluginPanel(plugin, panel),
+    openPanel: (plugin, panel, surface) => {
+      if (surface === 'floating') plugins?.openFloating(plugin, panel)
+      else openPluginPanel(plugin, panel)
+    },
     targets: (args, a) => idsOfThisCall(args, a) ?? [],
     activePage: () => ws.activeId,
     template: () => import('./app/wiring/plugin-template.ts').then((m) => m.pluginTemplateFiles()),
+    layers,
   })
   let timer = 0
   const touched = new Set<string>()

@@ -12,14 +12,8 @@ body {
 .head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--ui-gap-2);
-}
-
-h1 {
-  margin: 0;
-  font-size: var(--ui-fs-md);
-  font-weight: 600;
 }
 
 h2 {

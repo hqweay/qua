@@ -115,6 +115,18 @@ test('动作里抛错：报出来、照样收尾，别的动作不受影响', as
   assert.deepEqual(w.sent.slice(-2), [{ type: 'error', message: '坏了' }, { type: 'done', run: 'r1' }])
 })
 
+test('面板打开方式：默认槽、显式浮窗；面板按 Esc 只请宿主收浮窗', async () => {
+  const w = boot(`qua.command({ id: 'open', title: 'open', run: async () => { await qua.openPanel('p', { surface: 'floating' }) } })`)
+  w.post({ type: 'run', key: 'command:open', run: 'r1', context: {} })
+  await tick()
+  const call = w.sent.find((m) => m.type === 'call')!
+  assert.deepEqual(call.call, { method: 'panel', id: 'p', surface: 'floating' })
+  assert.deepEqual(parsePluginMessage({ type: 'call', seq: 1, call: { method: 'panel', id: 'p' } }), {
+    type: 'call', seq: 1, run: '', call: { method: 'panel', id: 'p', surface: 'slot' },
+  })
+  assert.deepEqual(parsePluginMessage({ type: 'dismiss' }), { type: 'dismiss' })
+})
+
 test('不合协议的消息不认', () => {
   for (const bad of [null, 1, {}, { type: 'x' }, { type: 'contribute', item: { kind: 'command', id: 'A B', title: 'x' } }, { type: 'call', seq: 1, call: { method: 'eval' } }]) {
     assert.equal(parsePluginMessage(bad), null)

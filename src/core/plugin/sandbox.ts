@@ -24,7 +24,7 @@ export type PluginCall =
   | { method: 'fetch'; url: string; init: Record<string, unknown> }
   | { method: 'toast'; text: string; kind: 'ok' | 'warn' | 'info' }
   | { method: 'open'; id: string; where: 'center' | 'side' | 'tab' }
-  | { method: 'panel'; id: string }
+  | { method: 'panel'; id: string; surface: 'slot' | 'floating' }
   | { method: 'post'; message: unknown }
 
 /** 后台脚本里影子掉的全局名（全传 `undefined`）：能碰到全局、网络、存储、模块装载、构造函数的那些 */
@@ -95,6 +95,8 @@ export type FromPlugin =
   /** 面板内容的高度：这一格跟着长 */
   | { type: 'size'; height: number }
   | { type: 'log'; level: PluginLogLevel; text: string }
+  /** 面板里按 Esc：只让宿主收起到浮窗，不关侧槽卡 */
+  | { type: 'dismiss' }
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v !== '' && v.length <= max
 const rec = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -119,7 +121,7 @@ export function parsePluginCall(v: unknown): PluginCall | null {
     case 'open':
       return str(v.id) ? { method: 'open', id: v.id, where: v.where === 'side' || v.where === 'tab' ? v.where : 'center' } : null
     case 'panel':
-      return str(v.id) ? { method: 'panel', id: v.id } : null
+      return str(v.id) ? { method: 'panel', id: v.id, surface: v.surface === 'floating' ? 'floating' : 'slot' } : null
     case 'post':
       return { method: 'post', message: v.message }
     default:
@@ -145,6 +147,8 @@ export function parsePluginMessage(raw: unknown): FromPlugin | null {
   switch (raw.type) {
     case 'ready':
       return { type: 'ready' }
+    case 'dismiss':
+      return { type: 'dismiss' }
     case 'error':
       return { type: 'error', message: String(raw.message ?? 'error').slice(0, 500) }
     case 'contribute': {
@@ -214,7 +218,7 @@ export const PLUGIN_API_SOURCE = `function __makeQua(send, boot) {
     fetch: function (url, init) { return call({ method: 'fetch', url: String(url), init: init || {} }); },
     toast: function (text, kind) { return call({ method: 'toast', text: String(text), kind: kind }); },
     open: function (id, where) { return call({ method: 'open', id: id, where: where }); },
-    openPanel: function (id) { return call({ method: 'panel', id: id }); },
+    openPanel: function (id, options) { return call({ method: 'panel', id: id, surface: options && options.surface === 'floating' ? 'floating' : 'slot' }); },
     post: function (m) { return call({ method: 'post', message: m }); },
     on: function (name, fn) {
       var list = listeners[name] || (listeners[name] = []);

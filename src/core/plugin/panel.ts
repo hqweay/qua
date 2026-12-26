@@ -78,6 +78,13 @@ export const PANEL_BRIDGE_SOURCE = `(function () {
   })();
   addEventListener('error', function (ev) { __sendLog('error', ev && ev.message ? ev.message : 'error'); });
   addEventListener('unhandledrejection', function (ev) { __sendLog('error', ev && ev.reason ? String(ev.reason.message || ev.reason) : 'error'); });
+  addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || ev.isComposing) return;
+    setTimeout(function () {
+      if (ev.defaultPrevented) return;
+      try { parent.postMessage({ type: 'dismiss' }, '*'); } catch (e) {}
+    }, 0);
+  });
   addEventListener('message', function (ev) {
     if (ev.source !== parent) return;
     var m = ev.data;

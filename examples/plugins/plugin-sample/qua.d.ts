@@ -331,8 +331,11 @@ interface Qua {
   toast(text: string, kind?: 'ok' | 'warn' | 'info'): Promise<void>
   /** 打开一页或一块：center 当前位置，side 侧栏，tab 新标签页 */
   open(id: string, where?: 'center' | 'side' | 'tab'): Promise<void>
-  /** 打开自己的一个面板，写 plugin.json 里 panels 的 id */
-  openPanel(id: string): Promise<void>
+  /**
+   * 打开自己的一个面板，写 plugin.json 里 panels 的 id。
+   * 默认放进侧栏卡；`surface: 'floating'` 打开居中的浮窗（适合预览、确认这类任务面）。
+   */
+  openPanel(id: string, options?: { surface?: 'slot' | 'floating' }): Promise<void>
   /** 后台脚本和面板之间传话，对方用 on('message') 收 */
   post(message: unknown): Promise<void>
 
