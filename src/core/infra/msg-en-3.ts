@@ -662,6 +662,7 @@ export const EN3 = {
   'menu.group.selRefExact': 'Best match',
   'menu.group.matched': 'Matching',
   'menu.group.textHit': 'Body matches',
+  'menu.group.viewLayout': 'Layout',
   'menu.group.viewManage': 'Current view',
   'menu.group.viewSort': 'Sort',
   'menu.group.viewAdd': 'New view',

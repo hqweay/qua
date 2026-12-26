@@ -160,7 +160,7 @@ import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
 import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
 import { hasDisplayOptions, type OptionsPart } from '../views/view-axes.ts'
-import { foldAction, renderViewGrid, VIEW_CELLS, type ViewGridAction } from '../views/view-grid.ts'
+import { foldAction, renderViewGrid, VIEW_CELLS, type ViewGridAction, type ViewGridSection } from '../views/view-grid.ts'
 import { STRUCTURE_GROUP } from '../views/view-axes.ts'
 import { scrollParentOf } from '../scroll.ts'
 import { armArrivedIn } from '../motion.ts'
@@ -174,6 +174,8 @@ import { ViewTable, type TableNamePrompt, type TablePasteRequest } from '../view
 import { ViewGrouped } from '../views/view-grouped.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { datePicker } from '../overlay/date-picker.ts'
+import { groupTitle } from '../overlay/group-titles.ts'
+import type { Row } from '../overlay/layers.ts'
 
 /**
  * 条件树开没开：**设备状态，不落盘、不进 KB**。
@@ -342,6 +344,11 @@ export interface ViewHostDeps {
    * 装配层现画（大纲／已有视图／新建…），这一层不复制一份视图清单。
    */
   openViewMenu?: (owner: ViewOwnerRef, anchor: DOMRect, trigger?: HTMLElement) => void
+  /**
+   * **视图菜单的行与落点**（与块菜单「视图…」同一份 `viewMenuModel`）：抬头那颗视图按钮
+   * 把「当前视图的配置 / 新建视图」也摊在这里，不再只能靠右键或块菜单找。
+   */
+  viewMenuModel?: (owner: ViewOwnerRef) => { rows: readonly Row[]; pick: (row: Row) => void } | null
   /** 条件编辑要的选择器与名字（与反链面板同一份） */
   conditionDeps: () => ConditionDeps
   /**
@@ -2715,6 +2722,35 @@ export class ViewHost {
     })
     const inCells = new Set(cells.map((c) => c.own))
     const rest = views.filter((v) => !inCells.has(v.id))
+    /**
+     * 配置行与块菜单同一份 `viewMenuModel`：只收带分组的管理/新建行（视图选择本身就是上面的格子），
+     * 免得同一个清单在各面各写一遍。已有的「视图选项」动作占着这格时不再重复一行。
+     */
+    const showOptionsAction = hasDisplayOptions(this.source, active?.kind ?? 'outline')
+    const model = this.deps.viewMenuModel?.(owner)
+    const sections: ViewGridSection[] = []
+    if (model) {
+      const byGroup = new Map<string, Row[]>()
+      for (const row of model.rows) {
+        if (row.group === undefined) continue
+        if (row.id === 'view/options' && showOptionsAction) continue
+        const list = byGroup.get(row.group)
+        if (list) list.push(row)
+        else byGroup.set(row.group, [row])
+      }
+      for (const [group, rows] of byGroup) {
+        sections.push({
+          title: groupTitle(group),
+          rows: rows.map((row) => ({
+            id: row.id,
+            label: row.label,
+            icon: row.icon ?? '',
+            ...(row.selected === true ? { selected: true } : {}),
+            run: () => model.pick(row),
+          })),
+        })
+      }
+    }
     this.deps.openLens?.({
       render: (box) => {
         this.holdPop(box)
@@ -2724,6 +2760,7 @@ export class ViewHost {
           rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
           this.viewActions(btn),
           () => this.deps.closeLens?.(),
+          sections,
         )
       },
       anchor: this.lensAnchor(btn),

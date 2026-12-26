@@ -30223,6 +30223,17 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   assert(first.editable, '身体是可编辑大纲（contenteditable）')
   assert(first.cards === 0, `身体不是卡片：${first.cards}`)
 
+  // 正文按普通块样式（页根 600 字重不借祖先行漏进身体），宿主聚焦不画浏览器默认焦点框
+  const bodyPaint = await page.evaluate(() => {
+    const ed = document.querySelector('.vtabs-editor')
+    const tx = document.querySelector('.vtabs-body .blk[data-depth="1"] > .blk-flow > .tx') ?? document.querySelector('.vtabs-body .tx')
+    const weight = tx ? getComputedStyle(tx).fontWeight : ''
+    ed?.focus()
+    return { weight, outline: ed ? getComputedStyle(ed).outlineStyle : '' }
+  })
+  assert(bodyPaint.weight === '400', `页签正文按普通块字重（不加粗）：${JSON.stringify(bodyPaint)}`)
+  assert(bodyPaint.outline === 'none', `页签正文宿主不画 UA 焦点框：${JSON.stringify(bodyPaint)}`)
+
   // 切到第二页：只换可见内容，不是换视图；编辑器复用（不重建 ⇒ 撤销栈与选区不丢）
   await page.evaluate((gid) => document.querySelector(`.vtab[data-group-key="${gid}"]`)?.click(), fx.rows[1])
   await page.waitForTimeout(400)
@@ -30255,12 +30266,25 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   await page.waitForTimeout(400)
   assert((await kidsOf(fx.rows[1])) === before, '一次撤销收回')
 
-  // 纵向：只换切换条方向（纯渲染差异 ⇒ 配置位），组与内容不变
-  await page.evaluate(
-    ({ rid, vid }) =>
-      window.__qua.invoke('core.view/set-tabs-direction', { blockId: rid, viewId: vid, direction: 'vertical' }),
-    { rid: fx.root, vid: viewId },
+  // 纵向：右上角视图按钮的配置行（与块菜单同一份 viewMenuModel）直接切，组与内容不变
+  await page.locator('.queryview .qv-view-current').first().click()
+  await page.waitForTimeout(220)
+  const configRows = await page.evaluate(() => ({
+    groups: [...document.querySelectorAll('.viewgrid .viewgrid-group')].map((e) => e.textContent ?? ''),
+    vertical: Boolean(document.querySelector('.viewgrid [data-view-act="view/tabs-dir/vertical"]')),
+    rename: Boolean(document.querySelector('.viewgrid [data-view-act="view/rename"]')),
+    remove: Boolean(document.querySelector('.viewgrid [data-view-act="view/remove"]')),
+    addTabs: Boolean(document.querySelector('.viewgrid [data-view-act="view/add/tabs"]')),
+  }))
+  assert(
+    configRows.groups.includes('布局') &&
+      configRows.vertical &&
+      configRows.rename &&
+      configRows.remove &&
+      configRows.addTabs,
+    `视图右上角要直接给配置与新建：${JSON.stringify(configRows)}`,
   )
+  await page.locator('.viewgrid [data-view-act="view/tabs-dir/vertical"]').click()
   await page.waitForTimeout(450)
   const vertical = await page.evaluate(() => {
     const root = document.querySelector('.vtabs-view')

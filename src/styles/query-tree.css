@@ -565,6 +565,13 @@
   padding-top: var(--ui-gap-2);
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
+.viewgrid-group {
+  padding: var(--ui-gap-1) var(--ui-gap-3) 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  user-select: none;
+}
 .popover.viewgrid .viewgrid-row {
   gap: var(--ui-gap-3);
   width: 100%;

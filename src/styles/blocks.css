@@ -1421,8 +1421,8 @@
     而 gutter 的高度（`1lh`）是按 `.blk` 的字号算的 —— 两份字号一旦不一致，
     块标就会与正文首行错位，且**只在部分行**错位，看起来像随机漂移。
 */
-.blk[data-depth='0'][data-role~='page']:not([data-inline-alias]) .tx,
-.blk[data-depth='0'][data-role~='journal'] .tx {
+.blk[data-depth='0'][data-role~='page']:not([data-inline-alias]) > .blk-flow > .tx,
+.blk[data-depth='0'][data-role~='journal'] > .blk-flow > .tx {
   font-weight: 600;
 }
 .blk[data-inline-alias='description'] > .blk-flow > .tx {

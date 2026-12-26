@@ -154,6 +154,8 @@ export type PanelsDeps = {
   app: App
   /** 把某张视图的轴面板挂进任意宿主（抽屉视图 tab；浮层与它共用同一份 deps） */
   mountViewOptions: (owner: ViewOwnerRef, host: HTMLElement) => ViewOptionsMount
+  /** 视图菜单的行与落点（与块菜单「视图…」同一份，抬头换视图面板直接挂管理行用） */
+  viewMenuModel: (owner: ViewOwnerRef, opts?: { hideOptions?: boolean }) => { rows: Row[]; pick: (row: Row) => void } | null
   /**
    * **打开查询条件树**（查询块／视图切片／汇总条件共用同一台组件）。
    * 汇总来源段只取它编辑一个 `QueryNode`：条件语言不另造第二种。
@@ -2258,6 +2260,7 @@ export function setupPanels(deps: PanelsDeps) {
         ),
       // 视图切换是下拉：贴着按钮弹「视图…」菜单（行仍由装配层现画）
       openViewMenu: (owner, anchor, trigger) => app.openViewMenu(owner, anchor, trigger),
+      viewMenuModel: (owner) => deps.viewMenuModel(owner),
       conditionDeps: () => conditionDeps(blocks.find(hostId) ?? host),
       // 镜头面板：宽面下开、右槽左开（`placement` 由 ViewHost 按表面给）；
       // 宿主面：面板里的目录格开菜单住在面板之上，不拆面板

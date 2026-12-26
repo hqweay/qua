@@ -23,6 +23,13 @@ export interface ViewGridAction {
   label: string
   icon: string
   run: () => void
+  /** 当前态（同一组里的单选，如页签方向）：按下并跳过重复执行 */
+  selected?: boolean
+}
+
+export interface ViewGridSection {
+  title: string
+  rows: readonly ViewGridAction[]
 }
 
 export const foldAction = (fold: { open: boolean; run: () => void }): ViewGridAction => ({
@@ -38,17 +45,22 @@ export function renderViewGrid(
   extra: readonly ViewGridItem[],
   actions: readonly ViewGridAction[],
   close: () => void,
+  sections: readonly ViewGridSection[] = [],
 ): void {
   host.classList.add('viewgrid')
   const button = (it: ViewGridItem | ViewGridAction, cls: string): HTMLButtonElement => {
-    const on = 'on' in it && it.on
+    const pick = 'on' in it
+    const on = pick ? it.on : it.selected === true
     const b = document.createElement('button')
     b.type = 'button'
     b.className = `${cls} ui-bare`
-    if ('on' in it) {
+    if (pick) {
       b.dataset.viewPick = it.id
       b.setAttribute('aria-pressed', on ? 'true' : 'false')
-    } else b.dataset.viewAct = it.id
+    } else {
+      b.dataset.viewAct = it.id
+      if (it.selected !== undefined) b.setAttribute('aria-pressed', on ? 'true' : 'false')
+    }
     const ico = document.createElement('span')
     ico.className = 'viewgrid-ico'
     renderIcon(ico, it.icon, 'circle-help')
@@ -71,6 +83,19 @@ export function renderViewGrid(
     const list = document.createElement('div')
     list.className = 'viewgrid-list'
     list.append(...rows.map((it) => button(it, 'viewgrid-row')))
+    host.append(list)
+  }
+  for (const section of sections) {
+    if (section.rows.length === 0) continue
+    const list = document.createElement('div')
+    list.className = 'viewgrid-list'
+    if (section.title !== '') {
+      const head = document.createElement('div')
+      head.className = 'viewgrid-group'
+      head.textContent = section.title
+      list.append(head)
+    }
+    list.append(...section.rows.map((it) => button(it, 'viewgrid-row')))
     host.append(list)
   }
   host.addEventListener('keydown', (e) => {

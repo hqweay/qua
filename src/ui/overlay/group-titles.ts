@@ -87,6 +87,7 @@ const GROUP_TITLES: Record<string, string> = {
   'dbg/4-diag': t('menu.group.debugDiag'),
   'view/3-show': t('menu.group.viewShow'),
   'view/4-act': t('menu.group.viewAct'),
+  'view/6-layout': t('menu.group.viewLayout'),
   'view/7-manage': t('menu.group.viewManage'),
   'view/8-sort': t('menu.group.viewSort'),
   'view/9-add': t('menu.group.viewAdd'),

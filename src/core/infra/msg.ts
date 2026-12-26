@@ -2246,6 +2246,7 @@ export const MSG = {
   'menu.group.selRefExact': '最匹配',
   'menu.group.matched': '满足条件',
   'menu.group.textHit': '正文命中',
+  'menu.group.viewLayout': '布局',
   'menu.group.viewManage': '当前视图',
   'menu.group.viewSort': '排序',
   'menu.group.viewAdd': '新建视图',
