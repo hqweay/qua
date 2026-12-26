@@ -4,7 +4,7 @@
  * 权限写在启用开关旁边、启用之前就看得到：这是用户唯一一次能决定「让不让它碰笔记」的地方。
  */
 import { getLocale, t, type MsgId } from '../../core/infra/msg.ts'
-import type { PluginAdminApi, PluginInstallResult, PluginItem } from '../../core/plugin/api.ts'
+import type { PluginAdminApi, PluginInstallResult, PluginItem, PluginRowItem, PluginSnapshot } from '../../core/plugin/api.ts'
 import { pluginText, type PluginSetting } from '../../core/plugin/manifest.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { ThemePageDeps } from './theme-page.ts'
@@ -95,7 +95,60 @@ export class PluginPage {
     if (!snap.loading && snap.plugins.length === 0 && snap.broken.length === 0) {
       list.append(el('p', 'settings-hint', t('ui.plugin.empty')))
     }
-    this.root.replaceChildren(bar, list)
+    const rows = api.rows()
+    const surfaces = rows.length > 0 ? this.surfaceRows(rows, snap) : null
+    this.root.replaceChildren(bar, list, ...(surfaces ? [surfaces] : []))
+  }
+
+  private surfaceRows(rows: readonly PluginRowItem[], snap: PluginSnapshot): HTMLElement {
+    const box = el('section', 'plugin-rows')
+    box.dataset.pluginRows = ''
+    box.append(el('h3', 'plugin-rows-title', t('ui.plugin.rowsTitle')), el('p', 'settings-hint', t('ui.plugin.rowsHint')))
+    const names = new Map(snap.plugins.map((p) => [p.key, pluginText(p.manifest.name, getLocale())]))
+    for (const kind of ['slash', 'menu'] as const) {
+      const list = rows.filter((r) => r.kind === kind)
+      if (list.length === 0) continue
+      const surface = el('div', 'plugin-rows-surface')
+      surface.dataset.pluginRowSurface = kind
+      surface.append(el('h4', 'plugin-rows-kind', t(kind === 'slash' ? 'ui.plugin.rows.slash' : 'ui.plugin.rows.menu')))
+      const listEl = el('div', 'plugin-rows-list')
+      list.forEach((r, i) => {
+        const sameGroup = (j: number): boolean => j >= 0 && j < list.length && list[j]!.group === r.group
+        const item = el('div', 'plugin-row-item')
+        item.dataset.pluginRow = r.id
+        item.dataset.pluginRowKind = r.kind
+        const label = el('label', 'settings-toggle plugin-row-show')
+        const checkbox = el('input')
+        checkbox.type = 'checkbox'
+        checkbox.checked = !r.hidden
+        checkbox.dataset.pluginRowVisible = ''
+        checkbox.setAttribute('aria-label', t('ui.plugin.rowShow', { title: r.title }))
+        checkbox.addEventListener('change', () => this.deps.api.setRowHidden(r.kind, r.id, !checkbox.checked))
+        label.append(checkbox, el('span', 'plugin-row-name ui-ellipsis', r.title), el('span', 'settings-hint ui-ellipsis', names.get(r.plugin) ?? r.plugin))
+        const tools = el('div', 'plugin-row-tools')
+        tools.append(
+          this.rowMoveButton('chevron-up', t('ui.plugin.rowUp', { title: r.title }), 'up', !sameGroup(i - 1), () => this.deps.api.moveRow(r.kind, r.id, -1)),
+          this.rowMoveButton('chevron-down', t('ui.plugin.rowDown', { title: r.title }), 'down', !sameGroup(i + 1), () => this.deps.api.moveRow(r.kind, r.id, 1)),
+        )
+        item.append(label, tools)
+        listEl.append(item)
+      })
+      surface.append(listEl)
+      box.append(surface)
+    }
+    return box
+  }
+
+  private rowMoveButton(icon: IconName, label: string, dir: 'up' | 'down', disabled: boolean, run: () => void): HTMLButtonElement {
+    const b = el('button', 'plugin-row-move')
+    b.type = 'button'
+    b.dataset[dir === 'up' ? 'pluginRowUp' : 'pluginRowDown'] = ''
+    b.dataset.tip = label
+    b.setAttribute('aria-label', label)
+    b.disabled = disabled
+    renderIcon(b, `lucide:${icon}`, icon, 'sm')
+    b.addEventListener('click', run)
+    return b
   }
 
   private icon(ref: string): HTMLElement {

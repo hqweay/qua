@@ -23,6 +23,19 @@ export interface PluginSnapshot {
   broken: readonly BrokenPlugin[]
 }
 
+export type PluginRowKind = 'slash' | 'menu'
+
+/** 插件登记的一个菜单/斜杠行（管理面用；隐藏行也在列表里，方便重新打开） */
+export interface PluginRowItem {
+  id: string
+  kind: PluginRowKind
+  /** 插件文件夹名（`PluginItem.key`） */
+  plugin: string
+  title: string
+  group: string
+  hidden: boolean
+}
+
 export type PluginInstallResult = { ok: true; id: string } | { ok: false; reason: string; id?: string }
 
 export interface PluginAdminApi {
@@ -37,4 +50,9 @@ export interface PluginAdminApi {
   reload(): Promise<void>
   reveal(): Promise<boolean>
   subscribe(cb: () => void): () => void
+  /** 运行中的插件登记的斜杠/右键菜单行，按当前生效次序（含隐藏行） */
+  rows(): readonly PluginRowItem[]
+  setRowHidden(kind: PluginRowKind, id: string, hidden: boolean): void
+  /** 在同一分组内移动一行：delta = -1 上移，+1 下移；越界不动 */
+  moveRow(kind: PluginRowKind, id: string, delta: -1 | 1): void
 }

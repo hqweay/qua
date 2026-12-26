@@ -43,6 +43,7 @@ import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.
 import { isThemeId } from '../theme/definition.ts'
 import { normalizeCustomThemes, type CustomTheme } from '../theme/custom.ts'
 import { PLUGIN_ID_RE } from '../plugin/manifest.ts'
+import { emptyRowPrefs, normalizeRowPrefs, type RowPrefs } from '../infra/row-prefs.ts'
 import { normalizeFrame, type WindowFrame } from '../infra/window-frame.ts'
 import { DEFAULT_CARD_PREFS, normalizeCardPicks, normalizeCardPrefs, type CardPick, type CardPrefs } from '../cards/prefs.ts'
 export type { BarPins }
@@ -190,6 +191,11 @@ export interface Prefs {
   pluginsEnabled: Record<string, string>
   /** 插件设置项的现值（设备态）：插件文件夹名 → 键 → 值；类型与取值范围在读的时候按声明核 */
   pluginSettings: Record<string, Record<string, string | number | boolean>>
+  /**
+   * 插件行在斜杠/块菜单里的隐藏与顺序（设备态）：插件只装在这台电脑上，
+   * 引用插件命令的摆放也不能跟库同步到另一台机器去。
+   */
+  bindingRowPrefs: RowPrefs
   /**
    * **界面语言**（设备态）：`null` ＝ 跟系统语言（首次启动自动选），`zh`／`en` ＝ 用户显式选过。
    *
@@ -658,6 +664,7 @@ export const DEFAULT_PREFS: Prefs = {
   themeCustomized: { light: false, dark: false },
   pluginsEnabled: {},
   pluginSettings: {},
+  bindingRowPrefs: emptyRowPrefs(),
   locale: null,
   journalDateFormat: '',
   calendar: { ...DEFAULT_CALENDAR_DISPLAY },
@@ -1029,6 +1036,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       }
       return out
     })(),
+    bindingRowPrefs: normalizeRowPrefs(p.bindingRowPrefs),
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西
     journalDateFormat: typeof p.journalDateFormat === 'string' ? p.journalDateFormat.trim() : '',

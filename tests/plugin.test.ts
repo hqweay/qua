@@ -10,7 +10,9 @@ import { buildPluginWorkerSource, parsePluginMessage } from '../src/core/plugin/
 import { panelUrl, PANEL_CSP, withPanelBridge } from '../src/core/plugin/panel.ts'
 import { createPluginStore } from '../electron/plugins.ts'
 import { Registry } from '../src/core/commands/registry.ts'
-import { resolveBindings, resolveKey, setPluginBindings } from '../src/core/infra/bindings.ts'
+import { isBindingRowHidden, resolveBindings, resolveKey, setBindingRowPrefs, setPluginBindings, surfaceRowList } from '../src/core/infra/bindings.ts'
+import { emptyRowPrefs, moveRowOrder, normalizeRowPrefs, withRowHidden, withRowOrder } from '../src/core/infra/row-prefs.ts'
+import { normalizePrefs } from '../src/core/infra/workspace.ts'
 
 const manifest = (over: Record<string, unknown> = {}): string =>
   JSON.stringify({ api: 1, id: 'demo', name: '示例', version: '1.0.0', permissions: ['read'], ...over })
@@ -205,4 +207,76 @@ test('命令与菜单：登记、撤销；内置命令顶不掉；默认键位�
   setPluginBindings([])
   assert.equal(reg.invoke('plugin.demo/go').ok, false)
   assert.equal(resolveBindings('menu', { blockMenuTarget: true }, { prefix: 'blockPlugin/' }).length, 0)
+})
+
+test('插件行：用户可隐藏与调序，核心行不受影响，失效 id 忽略', () => {
+  const ctx = { editorTextFocus: true, blockMenuTarget: true }
+  const slashOf = () => resolveBindings('slash', ctx, { prefix: 'slash/9-plugin' }).map((b) => b.command)
+  const menuOf = () => resolveBindings('menu', ctx, { prefix: 'blockPlugin/' }).map((b) => b.command)
+  setBindingRowPrefs(emptyRowPrefs())
+  setPluginBindings([
+    { command: 'plugin.demo/menu-a', kind: 'menu', when: 'blockMenuTarget', group: 'blockPlugin/demo', layer: 'plugin', label: 'A' },
+    { command: 'plugin.demo/menu-b', kind: 'menu', when: 'blockMenuTarget', group: 'blockPlugin/demo', layer: 'plugin', label: 'B' },
+    { command: 'plugin.demo/slash-a', kind: 'slash', when: 'editorTextFocus', group: 'slash/9-plugin', layer: 'plugin', label: 'A' },
+    { command: 'plugin.demo/slash-b', kind: 'slash', when: 'editorTextFocus', group: 'slash/9-plugin', layer: 'plugin', label: 'B' },
+  ])
+  try {
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-a', 'plugin.demo/slash-b'])
+    assert.deepEqual(menuOf(), ['plugin.demo/menu-a', 'plugin.demo/menu-b'])
+
+    setBindingRowPrefs(withRowHidden(emptyRowPrefs(), 'slash', 'plugin.demo/slash-a|null', true))
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-b'])
+    assert.ok(isBindingRowHidden('slash', 'plugin.demo/slash-a|null'))
+    assert.deepEqual(
+      surfaceRowList('slash').filter((r) => r.binding.layer === 'plugin').map((r) => [r.binding.command, r.hidden]),
+      [['plugin.demo/slash-a', true], ['plugin.demo/slash-b', false]],
+      '管理面还要看得到隐藏行，才能把开关画回来',
+    )
+
+    setBindingRowPrefs(withRowOrder(emptyRowPrefs(), 'slash', ['plugin.demo/slash-b|null', 'plugin.demo/slash-a|null']))
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-b', 'plugin.demo/slash-a'])
+
+    setBindingRowPrefs(normalizeRowPrefs({
+      slash: { hidden: ['stale', 'plugin.demo/slash-a|null'], order: ['stale', 'plugin.demo/slash-b|null'] },
+      menu: { hidden: ['gone', 'plugin.demo/menu-b|null'], order: [] },
+    }))
+    assert.deepEqual(slashOf(), ['plugin.demo/slash-b'])
+    assert.deepEqual(menuOf(), ['plugin.demo/menu-a'])
+    assert.ok(
+      resolveBindings('menu', ctx).some((b) => b.layer === 'core' && (b.group ?? '').startsWith('block/')),
+      '插件行偏好不能筛掉本体菜单行',
+    )
+  } finally {
+    setBindingRowPrefs(emptyRowPrefs())
+    setPluginBindings([])
+  }
+})
+
+test('行偏好：移动只在同组内换位，越界或跨组返回 null', () => {
+  const rows = [
+    { id: 'a', group: 'g1' },
+    { id: 'b', group: 'g1' },
+    { id: 'c', group: 'g2' },
+    { id: 'd', group: 'g2' },
+  ]
+  assert.deepEqual(moveRowOrder(rows, 'b', -1), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(moveRowOrder(rows, 'a', 1), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(moveRowOrder(rows, 'c', 1), ['a', 'b', 'd', 'c'])
+  assert.equal(moveRowOrder(rows, 'a', -1), null, '同组没有上一行')
+  assert.equal(moveRowOrder(rows, 'b', 1), null, '同组没有下一行，不能跨到别的组')
+  assert.equal(moveRowOrder(rows, 'gone', 1), null, '失效 id 不动')
+})
+
+test('行偏好：坏形状归一为空，未知面丢弃', () => {
+  const prefs = normalizePrefs({
+    bindingRowPrefs: {
+      slash: { hidden: ['a', '', 'a', 3], order: ['x', 'x'] },
+      menu: 'bad',
+      other: { hidden: ['x'], order: [] },
+    },
+  } as never)
+  assert.deepEqual(prefs.bindingRowPrefs, {
+    slash: { hidden: ['a'], order: ['x'] },
+    menu: { hidden: [], order: [] },
+  })
 })

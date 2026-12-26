@@ -8,11 +8,12 @@
  */
 import { apiCommandOp } from '../../core/api/contract.ts'
 import { createBlobUrl, revokeBlobUrl } from '../../core/infra/blob-url.ts'
-import { setPluginBindings, type Binding } from '../../core/infra/bindings.ts'
+import { bindingIdOf, isBindingRowHidden, setBindingRowPrefs, setPluginBindings, surfaceRowList, type Binding, type SurfaceRowView } from '../../core/infra/bindings.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App, CommandDecl, Handler } from '../../core/infra/ports.ts'
+import { moveRowOrder, withRowHidden, withRowOrder } from '../../core/infra/row-prefs.ts'
 import { entryBytes, zipEntries } from '../../core/infra/zip.ts'
-import type { PluginAdminApi, PluginInstallResult, PluginItem } from '../../core/plugin/api.ts'
+import type { PluginAdminApi, PluginInstallResult, PluginItem, PluginRowItem, PluginRowKind } from '../../core/plugin/api.ts'
 import type { ThemeDefinition } from '../../core/theme/definition.ts'
 import { pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry } from '../../core/plugin/manifest.ts'
 import { panelUrl } from '../../core/plugin/panel.ts'
@@ -149,8 +150,15 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
   }
   const syncBindings = (): void => {
     const rows = [...running.values()].flatMap((r) => r.bindings)
-    // 右键菜单里所有插件共用一层「插件」：对这一块有任何一条可用才出现
-    const whens = [...new Set(rows.filter((b) => b.kind === 'menu').map((b) => b.when!))]
+    // 右键菜单里所有插件共用一层「插件」：对这一块有任何一条**没被用户藏掉**的可用才出现
+    const whens = [
+      ...new Set(
+        rows
+          .filter((b) => b.kind === 'menu' && b.command !== undefined && !isBindingRowHidden('menu', bindingIdOf(b)))
+          .map((b) => b.when ?? '')
+          .filter((w) => w !== ''),
+      ),
+    ]
     if (whens.length > 0) {
       rows.push({ submenu: 'blockPlugin/', kind: 'menu', when: whens.join(' || '), group: 'block/5-more', order: 15, layer: 'plugin', label: t('menu.cat.plugin'), icon: 'lucide:puzzle', actsOn: 'block' })
     }
@@ -158,6 +166,21 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
     deps.changed()
     notify()
   }
+
+  const pluginKeyOfRow = (command: string | undefined): string => {
+    if (command === undefined || !command.startsWith('plugin.')) return ''
+    const rest = command.slice('plugin.'.length)
+    const at = rest.indexOf('/')
+    return at > 0 ? rest.slice(0, at) : ''
+  }
+
+  const pluginRowsOf = (kind: PluginRowKind): Array<{ row: SurfaceRowView; plugin: string }> =>
+    surfaceRowList(kind).flatMap((row) => {
+      const b = row.binding
+      if (b.layer !== 'plugin' || b.command === undefined) return []
+      const plugin = pluginKeyOfRow(b.command)
+      return plugin === '' ? [] : [{ row, plugin }]
+    })
 
   /* ------------------------------------------------------------ 请求 */
 
@@ -493,6 +516,36 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       deps.scheduleDeviceSave()
       const p = catalog.plugins.find((x) => x.key === key)
       if (p) send(p.key, 'settings', settingValues(p.manifest, all[key]))
+    },
+    rows(): readonly PluginRowItem[] {
+      return (['slash', 'menu'] as const).flatMap((kind) =>
+        pluginRowsOf(kind).map(({ row, plugin }): PluginRowItem => ({
+          id: row.id,
+          kind,
+          plugin,
+          title: row.binding.label ?? row.binding.command ?? '',
+          group: row.binding.group ?? '',
+          hidden: row.hidden,
+        })),
+      )
+    },
+    setRowHidden(kind, id, hidden) {
+      if (!pluginRowsOf(kind).some(({ row }) => row.id === id)) return
+      const p = deps.prefs()
+      p.bindingRowPrefs = withRowHidden(p.bindingRowPrefs, kind, id, hidden)
+      setBindingRowPrefs(p.bindingRowPrefs)
+      deps.scheduleDeviceSave()
+      syncBindings()
+    },
+    moveRow(kind, id, delta) {
+      const rows = pluginRowsOf(kind).map(({ row }) => ({ id: row.id, group: row.binding.group ?? '' }))
+      const order = moveRowOrder(rows, id, delta)
+      if (order === null) return
+      const p = deps.prefs()
+      p.bindingRowPrefs = withRowOrder(p.bindingRowPrefs, kind, order)
+      setBindingRowPrefs(p.bindingRowPrefs)
+      deps.scheduleDeviceSave()
+      notify()
     },
     reload: load,
     async reveal() {

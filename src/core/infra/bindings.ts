@@ -12,6 +12,7 @@
  * 它们的 `when` 一律带 `!selectionEmpty`，所以光标状态下气泡根本不会出现。
  */
 import { evalWhenSafe } from './when.ts'
+import { emptyRowPrefs, normalizeRowPrefs, type RowPrefs, type RowSurface } from './row-prefs.ts'
 // ⚠️ 三个收敛点之二：绑定表的 `label` / `keywords` 一律走 t
 import { t, type MsgId } from './msg.ts'
 import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
@@ -704,6 +705,23 @@ export function pluginBindingRows(): readonly Binding[] {
 }
 
 /**
+ * 用户在斜杠/块菜单里隐藏或调过的行（设备态；插件只在本机存在，偏好也只看本机）。
+ * 读在解析时生效，与键位覆盖同一路：偏好只存用户写下的那份，表本身保持静态。
+ */
+let rowPrefs: RowPrefs = emptyRowPrefs()
+export function setBindingRowPrefs(next: RowPrefs | undefined): void {
+  rowPrefs = normalizeRowPrefs(next)
+}
+
+const rowSurfaceOf = (kind: BindingKind): RowSurface | null =>
+  kind === 'slash' || kind === 'menu' ? kind : null
+
+export function isBindingRowHidden(kind: BindingKind, id: string): boolean {
+  const surface = rowSurfaceOf(kind)
+  return surface !== null && rowPrefs[surface].hidden.includes(id)
+}
+
+/**
  * 注入全部可配键动作（命令面板可见命令 ＋ 自动化投影）。
  *
  * 它同时喂三处：按键解析（`resolveKey` 据此找到无默认键、但被配了键的动作）、
@@ -944,28 +962,58 @@ export interface ResolveOpts {
 }
 
 /**
- * 解析某类绑定：只返回 `when` 为真者，按 (group, order) 升序、同命令多层时**高层胜出**。
- * `prefix` 过滤分组（块菜单用 `block/`、工具栏用 `tb/`）；`query` 做菜单内搜索。
+ * 合并各层的表面行：同一条绑定（命令/子菜单 ＋ 分组 ＋ 参数）只留最高层，
+ * 再按分组、用户次序、默认 order、命令名排序。**含隐藏行**——管理面要靠它把开关画回来。
  */
-export function resolveBindings(kind: BindingKind, ctx: CtxKeys, opts: ResolveOpts = {}): Binding[] {
-  const cands = [...BINDINGS, ...pluginBindings].filter((b) => b.kind === kind)
-  /**
-   * 层次序 user > plugin > core：同一条绑定只留最高层。
-   *
-   * ⚠️ **「同一条」要把 `args` 算进去**：一条命令可以有多条绑定，差别全在参数上 ——
-   *    `insert-block` 就是「正文块／待办／分割线」三个不同的动作，它们共用同一条命令、
-   *    同一个分组。只按 `command|group` 去重会把它们折叠成一条，用户菜单里就只剩第一个。
-   *    按 `args` 展开之后，覆盖一条具体动作（而不是覆盖整条命令）才是准确语义。
-   */
+function surfaceRows(kind: BindingKind): Binding[] {
   const keyOf = (b: Binding): string =>
     `${b.command ?? b.submenu ?? ''}|${b.group ?? ''}|${JSON.stringify(b.args ?? null)}`
   const byKey = new Map<string, Binding>()
-  for (const b of cands) {
+  for (const b of [...BINDINGS, ...pluginBindings]) {
+    if (b.kind !== kind) continue
     const k = keyOf(b)
     const cur = byKey.get(k)
     if (!cur || layerWeight(b.layer) > layerWeight(cur.layer)) byKey.set(k, b)
   }
-  let out = [...byKey.values()].filter((b) => whenOk(b, ctx))
+  const surface = rowSurfaceOf(kind)
+  const rank = new Map<string, number>()
+  if (surface !== null) rowPrefs[surface].order.forEach((id, i) => { if (!rank.has(id)) rank.set(id, i) })
+  return [...byKey.values()].sort((a, b) => {
+    const group = (a.group ?? '').localeCompare(b.group ?? '')
+    if (group !== 0) return group
+    const ra = rank.get(bindingIdOf(a))
+    const rb = rank.get(bindingIdOf(b))
+    const rankDiff = ra === rb ? 0 : ra === undefined ? 1 : rb === undefined ? -1 : ra - rb
+    return rankDiff ||
+      (a.order ?? 100) - (b.order ?? 100) ||
+      (a.command ?? a.submenu ?? '').localeCompare(b.command ?? b.submenu ?? '')
+  })
+}
+
+export interface SurfaceRowView {
+  binding: Binding
+  id: string
+  hidden: boolean
+}
+
+/** 一个面的有效行（已合并层、按当前用户次序排序；含隐藏行，供管理面开关与移动） */
+export function surfaceRowList(kind: BindingKind): SurfaceRowView[] {
+  const surface = rowSurfaceOf(kind)
+  const hidden = new Set(surface === null ? [] : rowPrefs[surface].hidden)
+  return surfaceRows(kind).map((binding) => {
+    const id = bindingIdOf(binding)
+    return { binding, id, hidden: hidden.has(id) }
+  })
+}
+
+/**
+ * 解析某类绑定：只返回 `when` 为真者，按 (group, order) 升序、同命令多层时**高层胜出**。
+ * `prefix` 过滤分组（块菜单用 `block/`、工具栏用 `tb/`）；`query` 做菜单内搜索。
+ */
+export function resolveBindings(kind: BindingKind, ctx: CtxKeys, opts: ResolveOpts = {}): Binding[] {
+  const surface = rowSurfaceOf(kind)
+  const hidden = new Set(surface === null ? [] : rowPrefs[surface].hidden)
+  let out = surfaceRows(kind).filter((b) => whenOk(b, ctx) && !hidden.has(bindingIdOf(b)))
   if (opts.prefix) out = out.filter((b) => (b.group ?? '').startsWith(opts.prefix!))
   if (opts.query) {
     // 多词 AND、每词在任一字段里字面或发音成立（与全站候选面同一词法）——
@@ -973,12 +1021,6 @@ export function resolveBindings(kind: BindingKind, ctx: CtxKeys, opts: ResolveOp
     const q = opts.query
     out = out.filter((b) => fieldsTermsMatch([b.label ?? '', b.command ?? b.submenu ?? '', ...(b.keywords ?? [])], q))
   }
-  out.sort(
-    (a, b) =>
-      (a.group ?? '').localeCompare(b.group ?? '') ||
-      (a.order ?? 100) - (b.order ?? 100) ||
-      (a.command ?? a.submenu ?? '').localeCompare(b.command ?? b.submenu ?? ''),
-  )
   return opts.limit ? out.slice(0, opts.limit) : out
 }
 

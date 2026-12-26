@@ -421,6 +421,86 @@
 .plugin-setting .ui-field {
   flex: 0 0 180px;
 }
+.plugin-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+}
+.plugin-rows-title,
+.plugin-rows-kind {
+  margin: 0;
+}
+.plugin-rows-title {
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: 600;
+}
+.plugin-rows-kind {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+}
+.plugin-rows-surface,
+.plugin-rows-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plugin-rows-surface {
+  gap: var(--ui-gap-2);
+}
+.plugin-row-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  padding: var(--ui-gap-2) 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.plugin-row-item:last-child {
+  border-bottom: 0;
+}
+.plugin-row-show {
+  flex: 1 1 0;
+  min-width: 0;
+  cursor: pointer;
+}
+.plugin-row-name {
+  color: var(--ui-text);
+}
+.plugin-row-show .settings-hint {
+  flex: 0 0 auto;
+}
+.plugin-row-tools {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-1);
+}
+.plugin-row-move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-gap-1);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+}
+.plugin-row-move:hover:not(:disabled) {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.plugin-row-move:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
+}
+.plugin-row-move:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
 /* 侧栏里的插件面板：卡壳归应用，里面整张交给插件的页面 */
 .plugin-panel {
   display: flex;

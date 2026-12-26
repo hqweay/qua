@@ -54,6 +54,7 @@ export const STATE_SUBJECT = {
   libraryTheme: 'library',
   pluginsEnabled: 'device',
   pluginSettings: 'device',
+  bindingRowPrefs: 'device',
   locale: 'device',
   journalDateFormat: 'device',
   calendar: 'device',

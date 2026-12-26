@@ -59,6 +59,7 @@ import { installWheelGlide } from './view/wheel-glide.ts'
 import {
   setUserKeys,
   setLibraryKeys,
+  setBindingRowPrefs,
   setKeyActions,
   actionIdOf,
   bindingIdOf,
@@ -1776,6 +1777,7 @@ const prefs = (): Prefs => device.prefs
 // 用户改过的键位启动即注入（读时生效；之后每次改动由设置面的写回调再注入）
 setUserKeys(prefs().keys)
 setLibraryKeys(prefs().libraryKeys)
+setBindingRowPrefs(prefs().bindingRowPrefs)
 
 /** 提示表与上下文键收在 wiring/keys；pages 分片的四件晚于此处 ⇒ getter，运行时现取 */
 const { keyHints, uiCtx } = setupKeys({
