@@ -37,7 +37,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 
 ### About the beta
 
-- **Upgrades migrate the data format automatically.** The current desktop library schema is **v37**; before migrating a full-library snapshot is written to `backups/`, and the upgrade aborts if that backup fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
+- **Upgrades migrate the data format automatically.** The current desktop library schema is **v38**; before migrating a full-library snapshot is written to `backups/`, and the upgrade aborts if that backup fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
 - File import/export is still unfinished; Markdown can be copied to the clipboard, and PDF, EPUB, and Markdown files can be dragged in as book cards (Markdown is rendered read-only for excerpts); full-library packaged export is next.
 - The app checks for updates every 4 hours and shows a red dot in the header; it never downloads or installs silently.
 - If you run into problems, open an [issue](https://github.com/hqweay/qua/issues); see [Feedback and community](docs/community.md).
