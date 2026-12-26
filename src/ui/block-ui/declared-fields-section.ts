@@ -57,8 +57,11 @@ export interface DeclaredFieldsSectionDeps {
   danglingDeclaredFields?: (b: Block) => readonly { id: string; def?: Block }[]
   /** 短 id（定义彻底不在时的兜底显示） */
   shortId: (id: string) => string
-  /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
-  undeclareField: (b: Block, propId: string) => void
+  /**
+   * 移除一条声明。有可清理的成员属性时由装配层弹两档选择（保留值 / 一并移除），
+   * 没有时直接走安全档；`trigger` 用来锚定菜单。
+   */
+  undeclareField: (b: Block, propId: string, trigger?: HTMLElement) => void
   /** 重排一条声明：移到 `beforeId` 之前（空串＝末尾） */
   moveDeclaredProp: (b: Block, propId: string, beforeId: string) => void
   /** 成员块下是否展示这条声明（投影开关；声明与值都不动） */
@@ -273,10 +276,11 @@ export class DeclaredFieldsSection {
     scope.className = 'props-def-scope'
     const actions = document.createElement('span')
     actions.className = 'props-def-actions'
-    const del = iconAction(
+    let del: HTMLButtonElement
+    del = iconAction(
       'lucide:minus',
       t('ui.props.undeclare'),
-      () => this.deps.undeclareField(target, item.id),
+      () => this.deps.undeclareField(target, item.id, del),
       'props-def-action props-tag-x',
     )
     del.dataset.undeclare = item.id
@@ -393,10 +397,11 @@ export class DeclaredFieldsSection {
         promote.dataset.promoteDef = def.id
         actions.appendChild(promote)
       }
-      const del = iconAction(
+      let del: HTMLButtonElement
+      del = iconAction(
         'lucide:minus',
         t('ui.props.undeclare'),
-        () => this.deps.undeclareField(target, def.id),
+        () => this.deps.undeclareField(target, def.id, del),
         'props-def-action props-tag-x',
       )
       del.dataset.undeclare = def.id

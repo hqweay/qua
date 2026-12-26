@@ -168,6 +168,13 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.undeclareProp(blockId, propId)
     return true
   },
+  'core.props/undeclare-with-values': (a, app) => {
+    const blockId = S(a.blockId)
+    const propId = S(a.propId)
+    if (!blockId || !propId) return false
+    app.undeclareProp(blockId, propId, { clearMemberValues: true })
+    return true
+  },
   'core.props/move-declared': (a, app) => {
     const blockId = S(a.blockId)
     const propId = S(a.propId)

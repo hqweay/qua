@@ -34,7 +34,7 @@ import { plainText, textRuns } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { derivedId, pad, uuidv7Hex } from '../model/ids.ts'
 import { todayISO } from '../identity/journal.ts'
-import { allTags, resolveTagIds, tagIdsOf, tagTargetsById } from '../identity/tags.ts'
+import { allTags, hasTag, resolveTagIds, tagIdsOf, tagTargetsById } from '../identity/tags.ts'
 import { t } from '../infra/msg.ts'
 import { sameValue } from '../infra/same-value.ts'
 import { checkExternalUrl } from '../relations/link.ts'
@@ -1869,9 +1869,50 @@ export function cleanableValues(block: Block, removedTag: Block, forest: readonl
   const declared = declaredFieldIds(removedTag)
   if (declared.length === 0) return []
   const remaining = resolveTagIds(block, tagTargetsById(forest)).filter((t) => t.id !== removedTag.id)
-  const stillDeclared = new Set(remaining.flatMap((t) => declaredFieldIds(t)))
+  return cleanablePropsFrom(block, declared, remaining)
+}
+
+/**
+ * 一块上「由某个声明来源带来、且不会在来源离开后继续成立」的属性槽。
+ *
+ * 用**槽存在**（key in props）而不是 `hasValue`：空串这类读侧算“未填”的槽
+ * 在声明摘掉后仍会被 `fieldDeclared` 当成本块自有 → 长出一条去不掉的属性行。
+ */
+function cleanablePropsFrom(
+  block: Block,
+  declared: readonly string[],
+  remainingTags: readonly Block[],
+): string[] {
+  const stillDeclared = new Set(remainingTags.flatMap((t) => declaredFieldIds(t)))
   const own = new Set(ownPropIds(block))
-  return declared.filter((pid) => hasValue(block, pid) && !stillDeclared.has(pid) && !own.has(pid))
+  return declared.filter((pid) => hasStoredProp(block, pid) && !stillDeclared.has(pid) && !own.has(pid))
+}
+
+function hasStoredProp(block: Block, propId: string): boolean {
+  return block.props !== undefined && propId in block.props
+}
+
+/**
+ * **移除标签的一条属性声明后，成员块上可一并移除的属性**（返回成员块 id）。
+ *
+ * 判据与 `cleanableValues` 同源：成员带着这个标签；块上存着这条属性槽；剩余标签
+ * 都不声明它；也不是成员自己的自有槽（用户显式加的那条属性不随声明走）。
+ * 只回答“清理的话会清哪些”，默认不清理；由用户显式选第二档才执行。
+ */
+export function cleanableDeclarationMemberIds(
+  owner: Block,
+  propId: string,
+  forest: readonly Block[],
+): string[] {
+  if (!declaredFieldIds(owner).includes(propId)) return []
+  const tags = tagTargetsById(forest)
+  const out: string[] = []
+  walkForest(forest, (block) => {
+    if (block.id === owner.id || !hasTag(block, owner.id)) return
+    const remaining = resolveTagIds(block, tags).filter((t) => t.id !== owner.id)
+    if (cleanablePropsFrom(block, [propId], remaining).length > 0) out.push(block.id)
+  })
+  return out
 }
 
 /**

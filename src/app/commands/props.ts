@@ -55,6 +55,7 @@ import {
   valueListOf,
   walkForest,
   clearKeepsField,
+  cleanableDeclarationMemberIds,
   clearValue,
   declareField,
   declareOwnProp,
@@ -707,10 +708,22 @@ export function propsCommands(
 
     addProp,
 
-    undeclareProp: (blockId, propId) => {
+    undeclareProp: (blockId, propId, opts) => {
       const b = find(blockId)
-      if (!b) return
-      d.write(blockId, () => undeclareField(b, propId))
+      if (!b || !declaredFieldIds(b).includes(propId)) return
+      const roots = d.kb.roots()
+      const members = [...tagMemberIds(blockId, roots)]
+      const clearMembers =
+        opts?.clearMemberValues === true ? cleanableDeclarationMemberIds(b, propId, roots) : []
+      // 声明与成员清理同属一笔：一次撤销能把声明和成员值一起恢复
+      d.run((tx) => {
+        tx.patch(blockId, (tag) => {
+          undeclareField(tag, propId)
+        })
+        for (const id of clearMembers) tx.patch(id, (member) => clearValue(member, propId, { keepField: false }))
+      })
+      // 声明是成员的派生来源：成员行变了，但没被写到的成员不会自动重画
+      d.repaintBlocks(members)
     },
 
     /**

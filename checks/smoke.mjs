@@ -61503,6 +61503,126 @@ await check('T592 宽屏退出口住顶栏右端工具组：与右侧窄条不�
   }
 })
 
+/**
+ * **标签移除属性声明的两档**：有成员带值时先给「保留成员值 / 一并移除成员属性」，
+ * 选清理还要确认列明影响块数；两档都必须真落到成员块上（保留档不清值，清理档删值）。
+ */
+await check('T593 移除标签属性声明：有成员带值时两档菜单与确认；保留档不清值、清理档删成员值', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    const setup = await page.evaluate(() => {
+      const q = window.__qua
+      const tag = q.allBlocks().find((b) => b.lists.includes('tag') && b.aliases.includes('任务'))
+      if (!tag) throw new Error('前置：#任务 不在假数据里')
+      q.invoke('core.props/create-def', {
+        blockId: tag.id,
+        label: '声明清理探针',
+        kind: 'text',
+        target: 'declared',
+        ownerTagId: tag.id,
+      })
+      const def = q.propDefs().find((d) => d.label === '声明清理探针')
+      const member = q.allBlocks().find(
+        (b) => b.id !== tag.id && (b.props?._tags ?? []).includes(tag.id) && b.roles.length === 0,
+      )
+      if (!def || !member) throw new Error('前置：定义或成员缺失')
+      q.invoke('core.props/set-value', { blockId: member.id, propId: def.id, value: '清理我' })
+      q.invoke('core.block/inspect', { blockId: tag.id })
+      return { tagId: tag.id, defId: def.id, memberId: member.id }
+    })
+    const row = `.props-drawer [data-declared-prop-id="${setup.defId}"] .props-tag-x`
+    await page.waitForSelector(row, { timeout: 4000 })
+    await page.waitForTimeout(300)
+
+    const state = () =>
+      page.evaluate(
+        ({ tagId, memberId, propId }) => {
+          const tag = window.__qua.__editor.store.find(tagId)
+          const member = window.__qua.__editor.store.find(memberId)
+          return {
+            declared: (tag?.props?._fieldDefs ?? []).includes(propId),
+            value: member?.props?.[propId] ?? null,
+            hasDef: window.__qua.propDefs().some((d) => d.id === propId),
+          }
+        },
+        { tagId: setup.tagId, memberId: setup.memberId, propId: setup.defId },
+      )
+    const pick = (needle) =>
+      page.evaluate((text) => {
+        const el = [...document.querySelectorAll('.layer-item')].find((x) =>
+          (x.querySelector('.layer-label')?.textContent ?? '').includes(text),
+        )
+        if (!el) throw new Error(`missing layer row: ${text}`)
+        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      }, needle)
+
+    // ① 保留档：有值 → 弹两档菜单；选保留 → 只摘声明，成员值仍在
+    await page.locator(row).click()
+    await page.waitForSelector('.layer', { timeout: 4000 })
+    const menu = await page.evaluate(() => ({
+      rows: [...document.querySelectorAll('.layer-item')].map((x) => x.textContent ?? ''),
+      title: document.querySelector('.layer-head')?.textContent ?? '',
+    }))
+    assert(
+      menu.title.includes('声明清理探针') &&
+        menu.rows.some((r) => r.includes('成员值保留')) &&
+        menu.rows.some((r) => r.includes('成员属性')) &&
+        menu.rows.some((r) => r.includes('1 个块')),
+      `有可清成员值时先给两档菜单并标数量：${JSON.stringify(menu)}`,
+    )
+    await pick('仅移除声明')
+    await page.waitForTimeout(350)
+    const kept = await state()
+    assert(!kept.declared && kept.value === '清理我' && kept.hasDef, `保留档只摘声明、不动成员值：${JSON.stringify(kept)}`)
+
+    // ② 清理档：重新声明 → 两档菜单选清理 → 先确认 → 确认后声明与成员值一起没
+    await page.evaluate(
+      ({ tagId, propId }) =>
+        window.__qua.invoke('core.props/add-field', { blockId: tagId, propId, target: 'declared' }),
+      { tagId: setup.tagId, propId: setup.defId },
+    )
+    await page.waitForSelector(row, { timeout: 4000 })
+    await page.waitForTimeout(300)
+    await page.locator(row).click()
+    await page.waitForSelector('.layer', { timeout: 4000 })
+    await pick('成员属性')
+    await page.waitForSelector('.confirm', { timeout: 4000 })
+    const confirm = await page.evaluate(() => ({
+      title: document.querySelector('.confirm-title')?.textContent ?? '',
+      body: document.querySelector('.confirm-body')?.textContent ?? '',
+      ok: document.querySelector('.confirm .confirm-ok')?.textContent ?? '',
+    }))
+    assert(
+      confirm.title.includes('声明清理探针') && confirm.body.includes('1 个成员') && confirm.ok === '移除声明并清理',
+      `清理档先确认并说明影响范围：${JSON.stringify(confirm)}`,
+    )
+    await page.locator('.confirm .confirm-ok').click()
+    await page.waitForTimeout(400)
+    const cleared = await state()
+    assert(
+      !cleared.declared && cleared.value === null && cleared.hasDef,
+      `清理档同时摘声明与成员属性，定义块仍在：${JSON.stringify(cleared)}`,
+    )
+    assert((await page.locator('.confirm').count()) === 0, '确认框提交后关闭')
+
+    // ③ 一次撤销把「声明 + 成员属性」一起恢复（两笔写在同一笔事务里）
+    await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+    await page.waitForTimeout(500)
+    const undone = await state()
+    assert(
+      undone.declared && undone.value === '清理我',
+      `清理档必须是一次撤销全部恢复，不能只回一半：${JSON.stringify(undone)}`,
+    )
+
+    await ctx.close()
+    return '标签移除属性声明：有值先给两档菜单；保留档不清成员值，清理档确认后同笔删声明与成员值且一步可撤销'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
 await check('T572 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

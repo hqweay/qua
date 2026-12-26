@@ -734,8 +734,12 @@ export interface App {
    * ⚠️ 两个目标写的是两个不同的槽（`_ownProps` / `_fieldDefs`），不共用一条写路径。
    */
   addProp(blockId: string, propId: string, target: PropTarget): void
-  /** 解除声明（**定义块与成员块上的值都不动**） */
-  undeclareProp(blockId: string, propId: string): void
+  /**
+   * 解除标签属性声明。
+   * 默认保留成员块上的属性值；`clearMemberValues` 时在同一笔里清掉由这条声明
+   * 带来、且没有其他标签声明、也不是成员自有槽的属性（一次撤销全部恢复）。
+   */
+  undeclareProp(blockId: string, propId: string, opts?: { clearMemberValues?: boolean }): void
   /**
    * 重排一条标签声明：移到 `beforeId` 之前（空串＝末尾）。
    * 顺序的唯一存储是 `_fieldDefs` 的数组序，不另存位置。
