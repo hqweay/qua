@@ -85,6 +85,20 @@ try {
     await page.keyboard.type(line)
     await page.keyboard.press('Enter')
   }
+  // 没露面的窗口一秒只画几帧，动画量不出来；录屏开着，它才照常逐帧画
+  const cdp = await page.context().newCDPSession(page)
+  cdp.on('Page.screencastFrame', (e) => void cdp.send('Page.screencastFrameAck', { sessionId: e.sessionId }).catch(() => {}))
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 10 })
+  // 每帧记一次最高那根柱子：一露面就是满的，说明入场动画被截掉了
+  await page.evaluate(() => {
+    const seen = (window.__barHeights = [])
+    const tick = () => {
+      const bars = [...document.querySelectorAll('#editor .blk-sql-chart path[fill="var(--ui-text)"]')]
+      if (bars.length > 0) seen.push(Math.round(Math.max(...bars.map((p) => p.getBBox().height))))
+      if (seen.length < 120) requestAnimationFrame(tick)
+    }
+    tick()
+  })
   await page.keyboard.type('/echarts')
   await page.waitForTimeout(400)
   await page.keyboard.press('Enter')
@@ -92,6 +106,11 @@ try {
   await page.keyboard.press('Escape')
   let [ok, got] = await until((f) => f.face === 'chart' && f.fills.length > 0)
   check('斜杠插入图表，模板不改就画出来', ok, got)
+  await page.waitForFunction(() => window.__barHeights.length >= 120)
+  const grown = await page.evaluate(() => window.__barHeights)
+  await cdp.detach()
+  const full = grown.at(-1)
+  check('柱子是长出来的，不是一露面就满', full > 20 && grown.filter((h) => h > 1 && h < full - 1).length >= 3, grown.slice(0, 40))
 
   const data = "SELECT '一月' AS 月份, 42 AS 笔记, 18 AS 任务 UNION ALL SELECT '二月', 88, 35 UNION ALL SELECT '三月', 161, 60 UNION ALL SELECT '四月', 73, 52"
   await write(`${data}\n---\n{ "title": { "text": "新增文档" }, "series": [{ "type": "bar" }] }`)

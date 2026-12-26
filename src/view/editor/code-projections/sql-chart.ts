@@ -18,14 +18,20 @@ export function createSqlChart(on: { open: (blockId: string) => void; failed: ()
   /** 引擎还在路上时又来了新结果：只画最后一份 */
   let next: (() => void) | null = null
 
+  /** 画的时候盒子多宽。观察器一挂上就会先叫一次，那次没变宽，重画会把入场动画截掉 */
+  let drawnWidth = 0
   const watcher = new ResizeObserver(() => {
-    if (el.clientWidth > 0) engine?.resize()
+    const width = el.clientWidth
+    if (width === 0 || width === drawnWidth) return
+    drawnWidth = width
+    engine?.resize()
   })
 
   const load = async (): Promise<void> => {
     const { mountEngine } = await import('./sql-chart-engine.ts')
     if (disposed) return
     engine = mountEngine(el)
+    drawnWidth = el.clientWidth
     engine.on('click', (e) => {
       const id = ids[e.dataIndex]
       if (typeof id === 'string') on.open(id)
@@ -41,7 +47,8 @@ export function createSqlChart(on: { open: (blockId: string) => void; failed: ()
       next = () => {
         const full = chartOptionOf(option, reply, {
           font: getComputedStyle(el).fontFamily,
-          still: document.body.dataset.motion === 'low',
+          // 只认系统的「减少动态效果」：动效档位里的「克制」是默认档，意思是快，不是不动
+          still: matchMedia('(prefers-reduced-motion: reduce)').matches,
         })
         ids = full.ids
         el.toggleAttribute('data-open', ids.length > 0)

@@ -661,11 +661,11 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[86]` 图表只有一条路
 
-- **查**：`echarts` 只许 `sql-chart-engine.ts` 引，它只许被 `sql-chart.ts` 用 `import()` 加载；`setOption` 只许吃 `chartOptionOf` 的结果；浮窗写死 `renderMode: 'richText'`。
-- **为什么**：引擎有半兆多，静态引一次就进了首屏。配置写在笔记里、可能来自别人，不过名单就能带进联网图片；浮窗缺省按 HTML 拼，笔记里的标签会真的执行。
+- **查**：`echarts` 只许 `sql-chart-engine.ts` 引，它只许被 `sql-chart.ts` 用 `import()` 加载；`setOption` 只许吃 `chartOptionOf` 的结果；浮窗写死 `renderMode: 'richText'`；唯一的 `resize()` 前先和画过的宽度比；`still` 只看系统的「减少动态效果」。
+- **为什么**：引擎有半兆多，静态引一次就进了首屏。配置写在笔记里、可能来自别人，不过名单就能带进联网图片；浮窗缺省按 HTML 拼，笔记里的标签会真的执行。尺寸观察器一挂上就会先叫一次，不比宽度就重画，入场动画第一帧就被截掉，不报错，只是图从来不会长出来；动效档位的「克制」是默认档，拿它当「不动」结果一样。
 - **白名单**：无。
-- **反证**（已跑）：`sql-chart.ts` 改成静态引、`setOption` 直接吃 `option`、`richText` 改成 `html` ⇒ 各报一条；还原即绿。
-- **配套**：哪些格子收、哪些拒，由 `tests/sql-blocks.test.ts` 钉；悬停时图形不消失由 `checks/probe-sql-chart-electron.mjs` 钉。
+- **反证**（已跑）：`sql-chart.ts` 改成静态引、`setOption` 直接吃 `option`、`richText` 改成 `html`、去掉宽度比较、挂引擎后不记宽度 ⇒ 各报一条；还原即绿。`still` 改看动效档位这一条的反证未跑。
+- **配套**：哪些格子收、哪些拒，由 `tests/sql-blocks.test.ts` 钉；悬停时图形不消失、柱子真的长出来，由 `checks/probe-sql-chart-electron.mjs` 钉。
 
 ---
 

@@ -3465,17 +3465,22 @@ const blankComments = (s) =>
   }
   const reader = blankComments(readFileSync(join(ROOT, READ), 'utf8'))
   if (!/\brenderMode: 'richText'/.test(reader)) hits.push(`${READ} 没写死 renderMode: 'richText'：浮窗提示会按 HTML 拼笔记里的字`)
-  if (!/const full = chartOptionOf\(/.test(readFileSync(join(ROOT, DRAW), 'utf8'))) hits.push(`${DRAW} 的 full 不是 chartOptionOf 给的`)
+  const drawer = blankComments(readFileSync(join(ROOT, DRAW), 'utf8'))
+  if (!/const full = chartOptionOf\(/.test(drawer)) hits.push(`${DRAW} 的 full 不是 chartOptionOf 给的`)
+  const resizes = drawer.match(/\.resize\(/g)?.length ?? 0
+  const guarded = /if \([^)]*\bwidth === drawnWidth\) return\s+drawnWidth = width\s+engine\?\.resize\(/.test(drawer) && /engine = mountEngine\(el\)\s+drawnWidth = el\.clientWidth/.test(drawer)
+  if (!/\bstill: matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches,/.test(drawer)) hits.push(`${DRAW} 的 still 没只看系统的减少动态效果：动效档位默认就是「克制」，拿它判断等于谁都看不到动画`)
+  if (resizes !== 1 || !guarded) hits.push(`${DRAW} 重画前没先比宽度：观察器一挂上就会叫一次，入场动画会被截掉`)
   const idle = imports === 0 || sets === 0
   add({
     id: 86,
-    title: '图表只有一条路：引擎按需加载，配置先过 `chartOptionOf`，浮窗不拼 HTML',
-    method: 'TypeScript AST：echarts 只许 sql-chart-engine.ts 引，它只许被 sql-chart.ts 用 `import()` 加载；`setOption` 只许在 sql-chart.ts 里吃 chartOptionOf 的结果；core 里写死 richText',
+    title: '图表只有一条路：引擎按需加载，配置先过 `chartOptionOf`，浮窗不拼 HTML，入场动画不被截掉',
+    method: 'TypeScript AST：echarts 只许 sql-chart-engine.ts 引，它只许被 sql-chart.ts 用 `import()` 加载；`setOption` 只许在 sql-chart.ts 里吃 chartOptionOf 的结果；core 里写死 richText；sql-chart.ts 唯一的 `.resize()` 前先比画过的宽度，动不动只看系统设置',
     scope: `src/**/*.ts（${srcFiles.length} 个文件，${imports} 处引用，${sets} 处 setOption）`,
     whitelist: '无',
     hits: idle ? 1 : hits.length,
     detail: idle ? ['没扫到 echarts 引用或 setOption：改名了，本条在空转'] : hits,
-    note: '配置写在笔记里，可能来自别人：不过名单就能带进联网图片与 HTML。反证：sql-chart.ts 改静态引、setOption 直接吃 option、richText 改 html ⇒ 各报一条；还原即绿',
+    note: '配置写在笔记里，可能来自别人：不过名单就能带进联网图片与 HTML。反证：sql-chart.ts 改静态引、setOption 直接吃 option、richText 改 html、去掉宽度比较、挂引擎后不记宽度 ⇒ 各报一条；还原即绿',
   })
 }
 
