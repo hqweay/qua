@@ -26,7 +26,7 @@ function fixture() {
   const p1 = mkBlock('页内正文一')
   const p2 = mkBlock('页内正文二')
   const empty = mkBlock('')
-  const mirror = mkBlock('', { props: { _embed: { block: a.id, view: '' } } })
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: a.id }])
   const subpage = mkBlock('子页')
   subpage.props = { _lists: ['page'] }
   const nestedTag = mkTagBlock('页内标签')

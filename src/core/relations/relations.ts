@@ -2,11 +2,11 @@
  * **关系边**：一张可重建的派生表，回答「谁指向谁／谁归谁／谁提到谁」。
  *
  * 关系不是块：它不落盘、不进森林、不进 undo／同步。唯一真相仍是块内容与属性槽，
- * 这里只是把三处分散的读路径（正文 ref run、`_tags`、属性里的 `ref` 值、`_embed`…）
+ * 这里只是把几处分散的读路径（正文 ref run、`_tags`、属性里的 `ref` 值…）
  * 收成**一份带 kind 的边表**，避免「同一个问题有多个答案」。
  *
  * 为什么 kind 必须显式：块 id 出现在很多槽里，但语义不同 ——
- * `[[名]]`是引用、`_tags`是归类、`Author`属性是属性引用、`_embed`是露面、
+ * `[[名]]`是引用、`_tags`是归类、`Author`属性是属性引用、
  * `_items`是收藏、`_belongsTo`是归属。按形状猜「凡是一个块 id 就是引用」会把
  * 这些关系混成一锅，且不报错。
  */
@@ -15,7 +15,6 @@ import { refEdgeIsTagMention } from '../model/ref-flavor.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import { propKindOf, type PropKind } from '../props/props.ts'
-import { canonicalEmbedRef, readEmbed } from '../views/embed.ts'
 import { parentIdsOf } from './hierarchy.ts'
 import { annotatesPairsOf } from './annotates.ts'
 import { citeTargetOf } from './cite.ts'
@@ -28,7 +27,6 @@ import { walkForest } from '../model/walk.ts'
  * |---|---|---|
  * | `inline` | 正文里无 flavor 的 ref run；或显式 `obj`（实例胶囊） | 谁在正文里引用了我 |
  * | `property` | 用户属性定义 `kind:'ref'` 的值 | 哪个属性指向我 |
- * | `embed` | `_embed.block` | 谁把我露在别处 |
  * | `tag` | `_tags` | 谁归我管 |
  * | `tagMention` | 正文里 `flavor:'tag'` 的显式行内标签 | 谁在正文里用行内标签指向我 |
  * | `belongsTo` | `_belongsTo` | 谁归在谁下面 |
@@ -39,7 +37,6 @@ import { walkForest } from '../model/walk.ts'
 export type RelationKind =
   | 'inline'
   | 'property'
-  | 'embed'
   | 'tag'
   | 'tagMention'
   | 'belongsTo'
@@ -54,12 +51,12 @@ export type RelationKind =
  * 摘录同理：它是一条指向书的边；「它是从书里摘的」这层语义由出处 chip／阅读面另答。
  * 标签归属（`tag`）与备注（`annotates`）是另外两种事实，不是引用。
  */
-export type RefKind = Extract<RelationKind, 'inline' | 'property' | 'embed' | 'tagMention' | 'cites'>
+export type RefKind = Extract<RelationKind, 'inline' | 'property' | 'tagMention' | 'cites'>
 
-export const REFERENCE_KINDS: readonly RefKind[] = ['inline', 'property', 'embed', 'tagMention', 'cites']
+export const REFERENCE_KINDS: readonly RefKind[] = ['inline', 'property', 'tagMention', 'cites']
 
 export function isRefKind(v: unknown): v is RefKind {
-  return v === 'inline' || v === 'property' || v === 'embed' || v === 'tagMention' || v === 'cites'
+  return v === 'inline' || v === 'property' || v === 'tagMention' || v === 'cites'
 }
 
 /** 一个边对象。同一 `(from,to,kind,propId,view,pos)` 只出现一次；`inline` 用 `count` 记次数。 */
@@ -71,8 +68,6 @@ export interface RelationEdge {
   propId?: string
   /** `inline`／`tagMention`：同一源块里出现几次 */
   count?: number
-  /** `embed`：这次露面选的视图（`''`／`'outline'`／视图 id） */
-  view?: string
   /** `item`：它在这一格里的位置 */
   pos?: number
 }
@@ -84,7 +79,6 @@ export function relationEdgeKey(e: RelationEdge): string {
     e.from,
     e.kind,
     e.propId ?? '',
-    e.view ?? '',
     e.pos === undefined ? '' : String(e.pos),
     e.count === undefined ? '' : String(e.count),
   ].join('\u0001')
@@ -101,7 +95,6 @@ export function relationEdgesOfBlock(
   block: Block,
   propKinds: ReadonlyMap<string, PropKind>,
   annoHosts?: ReadonlyMap<string, { hostId: string }>,
-  find?: (id: string) => Block | undefined,
 ): RelationEdge[] {
   const out: RelationEdge[] = []
   const inline = new Map<string, number>()
@@ -124,13 +117,6 @@ export function relationEdgesOfBlock(
     if (propKinds.get(propId) !== 'ref') continue
     if (typeof value !== 'string' || value === '') continue
     out.push({ from: block.id, to: value, kind: 'property', propId })
-  }
-
-  const embed = readEmbed(block)
-  if (embed) {
-    // 露面是一条指向源的边：镜像的镜像收到最终源，与显示/菜单/预取同一份解析
-    const resolved = find ? canonicalEmbedRef(embed, find) : embed
-    out.push({ from: block.id, to: resolved.block, kind: 'embed', view: resolved.view })
   }
 
   for (const parentId of parentIdsOf(block)) out.push({ from: block.id, to: parentId, kind: 'belongsTo' })
@@ -161,12 +147,9 @@ export function relationEdgesOfForest(forest: readonly Block[]): {
   propKinds: Map<string, PropKind>
 } {
   const propKinds = collectPropKinds(forest)
-  const byId = new Map<string, Block>()
-  walkForest(forest, (b) => { byId.set(b.id, b) }, { includeDeleted: true })
-  const find = (id: string): Block | undefined => byId.get(id)
   const edges: RelationEdge[] = []
   walkForest(forest, (b) => {
-    edges.push(...relationEdgesOfBlock(b, propKinds, undefined, find))
+    edges.push(...relationEdgesOfBlock(b, propKinds, undefined))
   })
   return { edges, propKinds }
 }

@@ -5,8 +5,6 @@
  */
 import type { DocNode } from '../../core/cards/groups.ts'
 import {
-  EMBED_PROP,
-  EMBED_TYPE,
   LIBRARY_ROOT_ID,
   blockLabel,
   buildLibraryTree,
@@ -88,10 +86,10 @@ export interface LibraryWiringDeps {
 const PRELOAD = 60
 
 /**
- * 目录行的会话剪贴板：复制抓的是文档引用（粘贴＝再放一处/镜像），
- * 剪切抓的是这一处位置记录（粘贴＝移动它，文档本体不动）。
+ * 目录行的会话剪贴板：只抓剪下的这一处位置记录（粘贴＝移动它，文档本体不动）；
+ * 镜像改走菜单「镜像到…」／⌥拖，不再占 ⌘C／⌘V。
  */
-type LibraryClip = { mode: 'copy'; ref: string } | { mode: 'cut'; ref: string; entry: string }
+type LibraryClip = { ref: string; entry: string }
 
 export function setupLibrary(d: LibraryWiringDeps) {
   const { kb } = d
@@ -221,8 +219,10 @@ export function setupLibrary(d: LibraryWiringDeps) {
     const docs = sources.map((id) => {
       const source = find(id)!
       const doc = mkLibraryDoc(blockLabel(source, find))
-      const embed = mkBlock('', { props: { _type: EMBED_TYPE, [EMBED_PROP]: { block: id, view: '' } } })
-      doc.children = [embed, ...doc.children]
+      const mirror = mkBlock([
+        { id: uuidv7Hex(), t: 'ref', to: id, label: blockLabel(source, find) },
+      ])
+      doc.children = [mirror, ...doc.children]
       return doc
     })
     let ord = (libraryKidsOf(tree(), into.ref) ?? []).at(-1)?.ord ?? null
@@ -293,8 +293,10 @@ export function setupLibrary(d: LibraryWiringDeps) {
   const copyRow = (n: DocTreeNode): void => {
     const at = tree().byId.get(n.id)
     if (!at?.block) return
-    clip = { mode: 'copy', ref: at.ref }
-    repaint()
+    if (clip) {
+      clip = null
+      repaint()
+    }
     const name = label(at.block)
     d.copyText(name, t('ui.lib.copied', { name }))
   }
@@ -302,7 +304,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
   const cutRow = (n: DocTreeNode): void => {
     const at = tree().byId.get(n.id)
     if (!at?.block) return
-    clip = { mode: 'cut', ref: at.ref, entry: at.entry }
+    clip = { ref: at.ref, entry: at.entry }
     repaint()
     d.layers().toast(t('ui.lib.cutOne', { name: label(at.block) }), 'info')
   }
@@ -313,7 +315,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
     d.layers().toast(t('ui.lib.clipGone'), 'warn')
   }
 
-  /** ⌘V：复制态＝镜像到聚焦文档下；剪切态＝把这一处移到聚焦文档下；没有聚焦行 ⇒ 第一层末尾 */
+  /** ⌘V：把剪下的这一处移到聚焦文档下；没有聚焦行 ⇒ 第一层末尾 */
   const pasteRow = (target: DocTreeNode | null): void => {
     const current = clip
     if (!current) return
@@ -321,7 +323,6 @@ export function setupLibrary(d: LibraryWiringDeps) {
     if (!doc || !isLibraryDoc(doc) || isDeleted(doc)) return clipGone()
     const into = target ? tree().byId.get(target.id) : undefined
     const spot: LibrarySpot = { parent: into ? into.ref : '' }
-    if (current.mode === 'copy') return mirrorInto(current.ref, spot, into)
     const from = tree().byRef.get(current.ref)?.find((n) => n.entry === current.entry)
     if (!from) return clipGone()
     if (refused(current.ref, spot.parent, current.entry)) return
@@ -331,7 +332,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
   }
 
   const cancelCut = (): boolean => {
-    if (clip?.mode !== 'cut') return false
+    if (!clip) return false
     clip = null
     repaint()
     d.layers().toast(t('ui.lib.cutCancelled'), 'info')
@@ -588,7 +589,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
           cancelCut,
           isCut: (n) => {
             const c = clip
-            return c?.mode === 'cut' && tree().byId.get(n.id)?.entry === c.entry
+            return c !== null && tree().byId.get(n.id)?.entry === c.entry
           },
         },
       },

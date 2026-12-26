@@ -98,7 +98,7 @@ function fixture(): {
   )
   a.annos = [{ id: 'annoA', range: { start: 0, end: 1 } }]
   const a1 = mk('a1', [ref('ref-a1', 'p')])
-  const b = mk('b', 'B', { def: 'w', _embed: { block: 'p' }, _belongsTo: ['j'], _tags: ['tag'] })
+  const b = mk('b', [ref('ref-b', 'p')], { def: 'w', _belongsTo: ['j'], _tags: ['tag'] })
   const s = mk('s', [ref('ref-s', 'p')])
   const w = mk('w', 'W')
   w.annos = [{ id: 'annoW', range: { start: 0, end: 1 } }]
@@ -288,7 +288,7 @@ test('重建：关系种类逐个对（引用／标签提及／标签／属性�
     'a→tag:tagMention',
     'a→w:inline',
     'b→j:belongsTo',
-    'b→p:embed',
+    'b→p:inline',
     'b→tag:tag',
     'b→w:property',
     'note→a:annotates',

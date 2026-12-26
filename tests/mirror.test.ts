@@ -7,14 +7,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
-  EMBED_PROP,
   FOLLOW_VIEW,
-  autoMirrorRef,
   bodyKindOf,
   embedBodyOf,
   hasBody,
-  isAutoMirrorBlock,
-  presentationEmbedRef,
+  isEmbedBlock,
+  embedRefOf,
   resolveEmbed,
   sourceOf,
   type Block,
@@ -32,58 +30,54 @@ const mk = (id: string, content: Block['content'], children: Block[] = [], props
   ...(props ? { props } : {}),
 })
 
-test('autoMirrorRef：单枚普通块引用、无附文、无自有子块 ⇒ 镜像指向目标', () => {
+test('embedRefOf：单枚普通块引用、无附文、无自有子块 ⇒ 镜像指向目标', () => {
   const b = mk('h', [ref('t')])
-  assert.deepEqual(autoMirrorRef(b), { block: 't', view: FOLLOW_VIEW })
-  assert.equal(isAutoMirrorBlock(b), true)
+  assert.deepEqual(embedRefOf(b), { block: 't', view: FOLLOW_VIEW })
+  assert.equal(isEmbedBlock(b), true)
   assert.equal(bodyKindOf(b), 'embed')
   assert.equal(hasBody(b), true)
   // 空白文本不算附文（与传递型引用同一条判据）；删掉附文后恢复镜像
   const spaced = mk('h', [...textRuns('  '), ref('t')])
-  assert.deepEqual(autoMirrorRef(spaced), { block: 't', view: FOLLOW_VIEW })
+  assert.deepEqual(embedRefOf(spaced), { block: 't', view: FOLLOW_VIEW })
   const converted = mk('h', [ref('t'), ...textRuns(' 123')])
-  assert.equal(autoMirrorRef(converted), null)
+  assert.equal(embedRefOf(converted), null)
 })
 
-test('autoMirrorRef：行内标签/实例提及/日期引用/多枚引用/其他原子都不是镜像', () => {
+test('embedRefOf：行内标签/实例提及/日期引用/多枚引用/其他原子都不是镜像', () => {
   for (const flavor of ['tag', 'obj'] as const) {
-    assert.equal(autoMirrorRef(mk('h', [ref('t', { flavor })])), null, `flavor=${flavor} 排除`)
+    assert.equal(embedRefOf(mk('h', [ref('t', { flavor })])), null, `flavor=${flavor} 排除`)
   }
-  assert.equal(autoMirrorRef(mk('h', [ref('t', { date: '2026-12-22' })])), null, '日期引用排除')
-  assert.equal(autoMirrorRef(mk('h', [ref('t'), ref('u')])), null, '两枚引用排除')
-  assert.equal(autoMirrorRef(mk('h', [{ ...ref('t'), to: '' }])), null, '没有目标排除')
-  assert.equal(autoMirrorRef(mk('h', [ref('t'), { id: 'l', t: 'link', v: 'x', url: 'https://e.com' }])), null, '其他原子排除')
-  assert.equal(autoMirrorRef(mk('h', [ref('t'), { id: 'm', t: 'math', tex: 'x' }])), null, '公式原子排除')
+  assert.equal(embedRefOf(mk('h', [ref('t', { date: '2026-12-22' })])), null, '日期引用排除')
+  assert.equal(embedRefOf(mk('h', [ref('t'), ref('u')])), null, '两枚引用排除')
+  assert.equal(embedRefOf(mk('h', [{ ...ref('t'), to: '' }])), null, '没有目标排除')
+  assert.equal(embedRefOf(mk('h', [ref('t'), { id: 'l', t: 'link', v: 'x', url: 'https://e.com' }])), null, '其他原子排除')
+  assert.equal(embedRefOf(mk('h', [ref('t'), { id: 'm', t: 'math', tex: 'x' }])), null, '公式原子排除')
 })
 
-test('autoMirrorRef：显示锚文本是用户选定的文字，不把它替换成镜像源标题', () => {
-  assert.equal(autoMirrorRef(mk('h', [ref('t', { anchor: '现在' })])), null)
-  assert.deepEqual(autoMirrorRef(mk('h', [ref('t', { anchor: '' })])), { block: 't', view: FOLLOW_VIEW })
+test('embedRefOf：显示锚文本是用户选定的文字，不把它替换成镜像源标题', () => {
+  assert.equal(embedRefOf(mk('h', [ref('t', { anchor: '现在' })])), null)
+  assert.deepEqual(embedRefOf(mk('h', [ref('t', { anchor: '' })])), { block: 't', view: FOLLOW_VIEW })
 })
 
-test('autoMirrorRef：宿主自有活子块、身份块、显式露面都不自动镜像', () => {
+test('embedRefOf：宿主自有活子块、身份块、自带视图配置的块都不是引用块', () => {
   const child = mk('c', textRuns('x'))
-  assert.equal(autoMirrorRef(mk('h', [ref('t')], [child])), null, '宿主自有子树受保护')
+  assert.equal(embedRefOf(mk('h', [ref('t')], [child])), null, '宿主自有子树受保护')
   // 软删子块不算活子块（子树不算在场）
-  assert.deepEqual(autoMirrorRef(mk('h', [ref('t')], [{ ...child, props: { _deletedAt: 1 } }])), {
+  assert.deepEqual(embedRefOf(mk('h', [ref('t')], [{ ...child, props: { _deletedAt: 1 } }])), {
     block: 't',
     view: FOLLOW_VIEW,
   })
-  assert.equal(autoMirrorRef(mk('h', [ref('t')], [], { _aliases: ['H'] })), null, '有地址的身份块不镜像')
-  assert.equal(autoMirrorRef(mk('h', [ref('t')], [], { _lists: ['page'] })), null, '页块不镜像')
-  assert.equal(autoMirrorRef(mk('h', [ref('t')], [], { _embed: { block: 'x', view: '' } })), null, '显式露面不叠派生')
-  assert.equal(autoMirrorRef(mk('h', [ref('t')], [], { _query: { where: { any: [] } } })), null, '查询块不镜像')
+  assert.equal(embedRefOf(mk('h', [ref('t')], [], { _aliases: ['H'] })), null, '有地址的身份块不镜像')
+  assert.equal(embedRefOf(mk('h', [ref('t')], [], { _lists: ['page'] })), null, '页块不镜像')
+  assert.equal(embedRefOf(mk('h', [ref('t')], [], { _views: [{ id: 'v', kind: 'table' }] })), null, '引用块不拥有视图配置')
+  assert.equal(embedRefOf(mk('h', [ref('t')], [], { _query: { where: { any: [] } } })), null, '查询块不镜像')
 })
 
-test('presentationEmbedRef：显式指针优先；resolveEmbed 对自动镜像给 ok/dangling/self', () => {
+test('embedRefOf 与 resolveEmbed：ok/dangling/self 三态', () => {
   const target = mk('t', textRuns('目标'))
   const find = (id: string): Block | undefined => (id === 't' ? target : undefined)
   const host = mk('h', [ref('t')])
-  assert.deepEqual(presentationEmbedRef(host), { block: 't', view: FOLLOW_VIEW })
-  assert.deepEqual(presentationEmbedRef(mk('e', [], [], { [EMBED_PROP]: { block: 'x', view: '' } })), {
-    block: 'x',
-    view: FOLLOW_VIEW,
-  })
+  assert.deepEqual(embedRefOf(host), { block: 't', view: FOLLOW_VIEW })
   assert.equal(resolveEmbed(host, find).status, 'ok')
   assert.equal(resolveEmbed(mk('h', [ref('gone')]), find).status, 'dangling')
   assert.equal(resolveEmbed(mk('h', [ref('h')]), find).status, 'self')
@@ -110,9 +104,9 @@ test('embedBodyOf：自动镜像按源种类分派镜像/投影（深度 1 截�
 test('附文转换可逆：追加文本丢掉镜像资格，删回单枚引用恢复', () => {
   const b = mk('h', [ref('t')])
   writeBlockContent(b, [...b.content, { t: 'text', v: ' 123' }])
-  assert.equal(autoMirrorRef(b), null)
+  assert.equal(embedRefOf(b), null)
   writeBlockContent(b, [ref('t')])
-  assert.deepEqual(autoMirrorRef(b), { block: 't', view: FOLLOW_VIEW })
+  assert.deepEqual(embedRefOf(b), { block: 't', view: FOLLOW_VIEW })
 })
 
 test('自动镜像块标契约：复用普通块标＋外层虚线圈，不覆盖普通块标，仅用语义 token', () => {

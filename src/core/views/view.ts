@@ -4,7 +4,7 @@
  * 四条判据（与模型层的「数据只回答是什么」同源）：
  *   · **视图不是新实体**：配置住在拥有者的两个系统属性里（`_views`／`_activeView`），
  *     不造视图块、不引入 `_type`。旧库没有这两格 ⇒ 读作「这一种源的默认看法」。
- *   · **源是派生的**：块的源按 `_query` → `_embed` → children 依次判（见 `sourceOf`），
+ *   · **源是派生的**：块的源按 `_query` → 引用块指向 → children 依次判（见 `sourceOf`），
  *     不存 `_source`，因为「它是什么」已经由数据回答了。
  *   · **配置入 KB、状态外挂**：列/序/行高是「这个视图是什么」⇒ 进库；
  *     滚动/选中/当前行/**冻结的查询结果**是「我此刻看到哪」⇒ 表面实例状态，这里一概不碰。
@@ -16,7 +16,7 @@
  *    `ui/view-*.ts` 才决定画成表还是卡片。
  */
 import { ACTIVE_VIEW_PROP, VIEWS_PROP, isQueryBlock, type Block } from '../model/model.ts'
-import { OUTLINE_VIEW, readEmbed, resolveEmbed } from './embed.ts'
+import { OUTLINE_VIEW, isEmbedBlock, resolveEmbed } from './embed.ts'
 import { t } from '../infra/msg.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import type { KbClient } from '../kb/types.ts'
@@ -708,11 +708,10 @@ export function viewsBroken(b: Block | undefined): boolean {
 export function isViewRoot(b: Block | undefined): boolean {
   if (!b) return false
   /**
-   * **露面块自己不拥有配置**：它只有一根指针（`_embed = { block, view }`），
-   * 看法住在源块上。所以它不算视图宿主 —— 把它算进来，装配层就会给一次露面
-   * 建一台「读不到配置」的视图宿主（空屏）。
+   * **引用块自己不拥有配置**：看法选择只是位置上的一个选择，定义住在源块上。
+   * 所以它不算视图宿主 —— 把它算进来，装配层就会给一次露面建一台「读不到配置」的视图宿主。
    */
-  if (readEmbed(b) !== null) return false
+  if (isEmbedBlock(b)) return false
   return isQueryBlock(b) || activeView(b) !== null
 }
 
@@ -761,13 +760,9 @@ export type Source =
  * **块的源优先级（唯一一份）**：
  *
  * 1. `_query` 存在 ⇒ **query**（查询块）；
- * 2. 是露面（显式 `_embed` 或正文单引用自动镜像）⇒ **沿露面链追到的第一个非露面源的源**
+ * 2. 是引用块（正文只有一枚普通块引用）⇒ **沿引用块链追到的第一个非引用块的源**
  *    （链断/成环/自指 ⇒ children 空容器，由渲染层说一句实话）；
  * 3. 否则 ⇒ **children**（直接子块）。
- *
- * ⚠️ 两种「源的声明」**互斥**（`_query`／`_embed` 只能有一个，见 `sourceConflicts`）：
- *    一个块不能同时是「查询」与「露面指针」。允许并存就会出现
- *    「改了 `_query` 却发现它根本不是源」这种静默的不生效。
  *
  * ⚠️ 露面链的解析只有 `resolveEmbed` 那一份；这里不另判一层「深度 1」。
  *    身体里不再展开第二层露面是**渲染层**的构造截断（`embedBodies: false`），不是源解析的截断。
@@ -810,17 +805,6 @@ export function embedBodyOf(host: Block, find: (id: string) => Block | undefined
   if (res.view !== '') return 'view'
   // 跟随源：源自己激活了视图 ⇒ 视图；否则看源的种类
   return src.kind === 'children' && activeView(res.target) === null ? 'mirror' : 'view'
-}
-
-/**
- * 源声明**冲突了吗**：`_query`／`_items`／`_embed` 只许有一个。
- *
- * 写入路径与落盘校验共用这一份判据 —— 两个地方各判一次，
- * 「什么算冲突」就会有两个答案，而冲突的块读起来是「静默不生效」。
- */
-export function sourceConflicts(b: Block): boolean {
-  const n = (isQueryBlock(b) ? 1 : 0) + (readEmbed(b) !== null ? 1 : 0)
-  return n > 1
 }
 
 /**

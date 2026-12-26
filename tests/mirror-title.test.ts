@@ -70,7 +70,6 @@ test('mirrorTitleLeaf 与 mirrorRenamedPrimaryAlias：保留层级前缀，空�
 
 test('mirrorSyncEditCount：真实计数（含原页+引用/露面），未知或缓存缺失宿主返回 null', () => {
   const edgeInline = (from: string, count = 1): RelationEdge => ({ from, to: 't', kind: 'inline', count })
-  const edgeEmbed = (from: string): RelationEdge => ({ from, to: 't', kind: 'embed', view: '' })
 
   assert.equal(
     mirrorSyncEditCount({ known: false, edges: [edgeInline('h')], hostId: 'h', targetId: 't' }),
@@ -90,12 +89,12 @@ test('mirrorSyncEditCount：真实计数（含原页+引用/露面），未知�
   assert.equal(
     mirrorSyncEditCount({
       known: true,
-      edges: [edgeInline('h'), edgeEmbed('e1'), edgeInline('m1', 2)],
+      edges: [edgeInline('h'), edgeInline('e1'), edgeInline('m1', 2)],
       hostId: 'h',
       targetId: 't',
     }),
     5,
-    '原页 + 1 镜像 + 1 显式露面 + 2 处引用 = 5',
+    '原页 + 1 镜像 + 1 处引用 + 2 处引用 = 5',
   )
   assert.equal(
     mirrorSyncEditCount({ known: true, edges: [edgeInline('t')], hostId: 't', targetId: 't' }),

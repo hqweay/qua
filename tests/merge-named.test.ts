@@ -31,7 +31,7 @@ test('页并进页：两个名字都找到 B，内容接在后面，引用全部
   a.children = [mkBlock(''), mkBlock('甲的第一行'), mkBlock(''), mkBlock('甲的第二行'), mkBlock('')]
   b.children = [mkBlock('乙的内容')]
   const src = mkBlock([ref(a.id), { id: 'x', t: 'text', v: ' 和 ' }, ref(a.id)])
-  const embed = mkBlock(''); embed.props = { _type: 'embed', _embed: { block: a.id, view: '' } }
+  const embed = mkBlock([ref(a.id)])
   const query = mkBlock('查'); query.props = { _query: { where: { all: [{ ref: a.id }, { up: { tag: { id: a.id, desc: true } } }] } } }
   const { kb, plan } = run([a, b, src, embed, query], a, b)
   assert.equal(plan.refs, 5)

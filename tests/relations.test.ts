@@ -49,7 +49,7 @@ function forest() {
   return [tag, prop, target, src, mention]
 }
 
-test('{ref} 默认收 inline／property／embed／tagMention，不收标签归属', () => {
+test('{ref} 默认收 inline／property／tagMention，不收标签归属', () => {
   const blocks = forest()
   const hits = runQuery({ where: { ref: 'target' } }, { blocks }).map((h) => h.blockId)
   assert.deepEqual(hits, ['src'], '正文引用与属性引用都指向 target')
@@ -64,43 +64,27 @@ test('{ref:{kind}} 能收窄到某一类引用', () => {
   assert.deepEqual(inline.map((h) => h.blockId), ['src'], '只有正文引用时仍命中 src')
   const property = runQuery({ where: { ref: { to: 'target', kind: 'property' } } }, { blocks })
   assert.deepEqual(property.map((h) => h.blockId), ['src'], '属性引用也命中 src')
-  const none = runQuery({ where: { ref: { to: 'target', kind: 'embed' } } }, { blocks })
-  assert.deepEqual(none, [], '没有 embed 边')
 })
 
-test('embed 边沿露面链追到最终源：镜像的镜像不被当成第二个源（含增量等式）', () => {
+test('引用块就是正文里的 inline 边：镜像链不折成第二条边，改目标后增量与全量一致', () => {
   const forest = () => [
     b('a', '源', { children: [b('a1', '子')] }),
     b('a2', '另一个源'),
-    b('m1', '', { props: { _embed: { block: 'a', view: '' } } }),
-    b('m2', '', { props: { _embed: { block: 'm1', view: '' } } }),
+    b('m1', '', { content: [ref('r1', 'a')] }),
+    b('m2', '', { content: [ref('r2', 'm1')] }),
   ]
   const blocks = forest()
   const hits = (target: string) => runQuery({ where: { ref: target } }, { blocks }).map((h) => h.blockId)
-  assert.ok(hits('a').includes('m2'), `外层镜像的 embed 边落到源 a：${JSON.stringify(hits('a'))}`)
-  assert.ok(!hits('m1').includes('m2'), 'm2 不再指 m1（桥块不是源）')
+  assert.deepEqual(hits('a'), ['m1'], 'm1 直接引用 a')
+  assert.deepEqual(hits('m1'), ['m2'], 'm2 引用的是 m1（桥块就是目标）')
 
   const store = new BlockStore(forest())
   const kb = new MemoryKb(store)
   const idx = rebuild(store.blocks)
-  const r = kb.tx((tx) => tx.setProp('m1', '_embed', { block: 'a2', view: 'outline' }), {})
+  const r = kb.tx((tx) => tx.patch('m1', (x) => writeBlockContent(x, [ref('r3', 'a2')])), {})
   const next = applyOps(idx, r.ops, store.blocks)
-  assert.equal(fingerprint(next), fingerprint(rebuild(store.blocks)), '改桥块的指向 ⇒ 增量与全量逐字节一致')
-  const m2 = next.outgoing.get('m2')?.find((e) => e.kind === 'embed')
-  assert.deepEqual({ to: m2?.to, view: m2?.view }, { to: 'a2', view: 'outline' }, '外层跟着收到新源与继承的看法')
-})
-
-test('增量：桥块是自动镜像（单枚引用）时改它的引用 ⇒ 外层 embed 边也跟着换', () => {
-  const bridge = b('bridge', '', { content: [ref('r1', 'a')] })
-  const host = b('host', '', { props: { _embed: { block: 'bridge', view: '' } } })
-  const store = new BlockStore([b('a', '源'), b('a2', '另一个源'), bridge, host])
-  const kb = new MemoryKb(store)
-  const idx = rebuild(store.blocks)
-  assert.equal(idx.outgoing.get('host')?.find((e) => e.kind === 'embed')?.to, 'a')
-  const r = kb.tx((tx) => tx.patch('bridge', (x) => writeBlockContent(x, [ref('r2', 'a2')])), {})
-  const next = applyOps(idx, r.ops, store.blocks)
-  assert.equal(next.outgoing.get('host')?.find((e) => e.kind === 'embed')?.to, 'a2')
-  assert.equal(fingerprint(next), fingerprint(rebuild(store.blocks)), '增量与全量逐字节一致')
+  assert.equal(fingerprint(next), fingerprint(rebuild(store.blocks)), '改引用目标 ⇒ 增量与全量逐字节一致')
+  assert.equal(next.outgoing.get('m1')?.find((e) => e.kind === 'inline')?.to, 'a2')
 })
 
 test('行内实例与行内标签都是引用：显式 obj 归 inline，显式 tag 归 tagMention', () => {

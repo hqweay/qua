@@ -523,6 +523,12 @@ export const VIEWS_PROP = '_views' as const
 export const ACTIVE_VIEW_PROP = '_activeView' as const
 
 /**
+ * **这一次露面的看法选择**：`'outline'` 或源块 `_views` 里一张命名视图的 id。
+ * 缺席＝跟随源块的默认看法；定义仍住在源块上，这里只存选择。
+ */
+export const LOOK_PROP = '_look' as const
+
+/**
  * **默认看法（大纲）的切片**：没有激活视图时，这一份查询/容器还要再叠一层条件。
  *
  * 为什么需要单独一格：切片住在**视图配置**上（`_views[].filter`），而「没有激活视图」
@@ -693,8 +699,8 @@ export type SystemPropId =
   | typeof DEFAULT_GROUP_PROP
   // 自动化定义（见 `core/automation/automation.ts`）：触发器＋条件＋步骤住在 props
   | '_automation'
-  // 露面指针（见 `core/embed.ts`）：同一块在别处再出现一次
-  | '_embed'
+  // 这次露面的看法选择（见 `core/views/embed.ts`）：定义住源块，这里只存选择
+  | typeof LOOK_PROP
   // 字段定义（prop-def）：kind / 格式 / 声明列表 / 选项记录域
   | '_kind'
   /**

@@ -9,8 +9,6 @@
 import {
   ASSET_TYPE,
   DOC_TREE_BLOCK_ID,
-  EMBED_PROP,
-  EMBED_TYPE,
   addDocTreeEntry,
   buildDocTree,
   canonicalEmbedSourceId,
@@ -317,8 +315,11 @@ export function setupDocTree(d: DocTreeDeps) {
     const at = last && isBlankPlaceholder(last) ? page.children.length - 1 : page.children.length
     d.run((tx) => {
       sources.forEach((block, i) => {
-        const b = mkBlock('')
-        tx.insert({ ...b, props: { ...(b.props ?? {}), _type: EMBED_TYPE, [EMBED_PROP]: { block, view: '' } } }, ref, at + i)
+        const source = find(block)
+        const mirror = mkBlock([
+          { id: uuidv7Hex(), t: 'ref', to: block, label: source ? blockLabel(source, find) : '' },
+        ])
+        tx.insert(mirror, ref, at + i)
       })
     })
     const prefs = d.prefs()

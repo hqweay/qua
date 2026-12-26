@@ -93,14 +93,6 @@ export interface TypeDecl {
 /** 分割线的类型 id：出现在声明表、插入入口与渲染绑定三处，只写一份 */
 export const DIVIDER_TYPE = 'core/divider'
 
-/**
- * 露面块的类型 id（`TYPE_DECLS` 里一行）。
- *
- * 与其它类型 id 一起住这里、不住 `views/embed.ts`：类型词汇表只有这一处定义，
- * 而字段声明要按 id 给人话名字——id 留在 views 会让 model 反过来 import views。
- */
-export const EMBED_TYPE = 'core/view-embed'
-
 /** 引文与代码块的类型 id：声明、插入入口与静态投影共用同一份 id */
 export const QUOTE_TYPE = 'core/quote'
 /**
@@ -192,14 +184,6 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
     line: 'label',
     deleteOnBackspace: true,
   },
-  /**
-   * **露面块**（镜像／投影）：它自己不写正文、不能有子块。
-   *
-   * 为什么 `children: 'none'`：它的孩子是谁这个问题有两个答案（`children` 还是源的子块），
-   * 所以数据上只留一个——子块归源，露面只画。
-   * 正文只读：那一行画的是「这次露面」的抬头与身体，不是用户写的字。
-   */
-  [EMBED_TYPE]: { id: EMBED_TYPE, children: 'none', text: 'readonly' },
   /** 引述是**行容器**：抬头只画变体徽章，正文住在子块里，每行一个块（可单独引用）。抬头正文只读，不会在徽章后面打字。 */
   [QUOTE_TYPE]: { id: QUOTE_TYPE, children: 'content', text: 'readonly' },
   [CODE_TYPE]: { id: CODE_TYPE, children: 'content', text: 'editable', multiline: true, untitledKey: 'ui.code.untitled' },

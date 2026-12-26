@@ -46,8 +46,7 @@ import {
   openAxisOf,
   planManageFields,
   prop,
-  readEmbed,
-  autoMirrorRef,
+  embedRefOf,
   traceEmbed,
   isAutoMirrorAliasRoot,
   mirrorRenamedPrimaryAlias,
@@ -854,7 +853,7 @@ function viewEvents(
   const embedBodyCache = createRowBodyCache(
     (block, into) => {
       /**
-       * **露面身体要的是目标的子树**：工作集下 `_embed` 目标常是按 id 预取进来的裸块，
+       * **露面身体要的是目标的子树**：工作集下引用块指向的目标常是按 id 预取进来的裸块，
        * 直接挂镜像就只剩根行。先补子树，装完重画这一行让身体按完整树重建。
        * 镜像的镜像沿露面链追到最终源：链上每一格都按同一份解析追（缺哪格补哪格）。
        * 失败（目标读不到）不重试：否则每次重画都发一批同样的请求。
@@ -923,7 +922,7 @@ function viewEvents(
         prependMirrorHead: (hostId, text) => {
           const ed = active()
           const b = blocks.find(hostId)
-          if (!ed || !b || !autoMirrorRef(b) || text === '') return false
+          if (!ed || !b || !embedRefOf(b) || text === '') return false
           ed.beginUndoEntry()
           try {
             ed.write((tx) => {
@@ -944,7 +943,7 @@ function viewEvents(
         appendMirrorTail: (hostId, text) => {
           const ed = active()
           const b = blocks.find(hostId)
-          if (!ed || !b || !autoMirrorRef(b) || text === '') return false
+          if (!ed || !b || !embedRefOf(b) || text === '') return false
           ed.beginUndoEntry()
           try {
             ed.write((tx) => {
@@ -966,14 +965,14 @@ function viewEvents(
         enterMirrorHostChild: (hostId) => {
           const ed = active()
           const b = blocks.find(hostId)
-          if (!ed || !b || !autoMirrorRef(b)) return false
+          if (!ed || !b || !embedRefOf(b)) return false
           return ed.insert.insertChild(hostId) !== null
         },
         renameMirrorTarget: (hostId, targetId, nextLeaf) => {
           const ed = active()
           const host = blocks.find(hostId)
           const target = blocks.find(targetId)
-          if (!ed || !host || !target || autoMirrorRef(host)?.block !== targetId || !isAutoMirrorAliasRoot(target)) {
+          if (!ed || !host || !target || embedRefOf(host)?.block !== targetId || !isAutoMirrorAliasRoot(target)) {
             return false
           }
           const oldPrimary = primaryAliasOf(target)
@@ -987,7 +986,7 @@ function viewEvents(
               !liveEd ||
               !liveHost ||
               !liveTarget ||
-              autoMirrorRef(liveHost)?.block !== targetId ||
+              embedRefOf(liveHost)?.block !== targetId ||
               !isAutoMirrorAliasRoot(liveTarget)
             ) {
               return false
@@ -1051,7 +1050,7 @@ function viewEvents(
        * **不许**进键。两个方向都写错一次才看得见，理由留在这里。
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
-      const derived = readEmbed(block) ? 'e' : autoMirrorRef(block) ? 'm' : 'x'
+      const derived = embedRefOf(block) ? 'm' : 'x'
       const autoPage = derived === 'm' && target !== undefined && isAutoMirrorAliasRoot(target) ? 'p' : 'n'
       return [
         block.id,

@@ -1031,6 +1031,7 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
   await page.evaluate(() => {
     const at = Date.now()
     const mk = (id, text, props, children = []) => ({ id, content: [{ t: 'text', v: text }], children, created: at, modified: at, ...(props ? { props } : {}) })
+    const mkRef = (id, target) => ({ id, content: [{ id: `r-${id}`, t: 'ref', to: target }], children: [], created: at, modified: at })
     const autoDef = { enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'core.tree/move', args: { blockId: { ref: 'target' }, parentId: 'pg' } }] }] }
     window.__qua.forceForest((forest) => {
       forest.length = 0
@@ -1045,7 +1046,7 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
           mk('a29-c2', '查询下一行', { _tags: ['a29-tag'] }),
           mk('a29-defrow', '任务状态', { _kind: 'select' }),
           mk('a29-c3', '定义下一行', { _tags: ['a29-tag'] }),
-          mk('a29-embed', '露面', { _embed: { block: 'a29-q', view: '' } }),
+          mkRef('a29-embed', 'a29-q'),
           mk('a29-c4', '露面下一行', { _tags: ['a29-tag'] }),
           mk('a29-kind', '带 kind 徽章的行', { _kind: 'select' }),
         ]),

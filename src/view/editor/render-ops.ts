@@ -38,8 +38,7 @@ import {
   makeDyeResolver,
   resolveRef,
   resolveEmbed,
-  isEmbedBlock,
-  autoMirrorRef,
+  embedRefOf,
   isAutoMirrorAliasRoot,
   isDeleted,
   walkForest,
@@ -276,17 +275,16 @@ export class RenderOps {
         `r:${r.id}:${v.label}:${v.state}:${v.kind ?? ''}:${v.color ?? ''}:${v.icon ?? ''}:${v.statusIcon ?? ''}:${v.fields ? 1 : 0}:${meta?.fields ? 1 : 0}:${meta?.statusIcon ?? ''}`,
       )
     }
-    if (isEmbedBlock(block)) {
+    const appearance = embedRefOf(block)
+    if (appearance) {
       const res = resolveEmbed(block, find)
-      parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}` : ''}`)
-    } else {
-      const auto = autoMirrorRef(block)
-      if (auto) {
-        const target = find(auto.block)
-        // 活跃镜像宿主行的 .tx 为空，标题由岛内 .mirror-title 自行订阅刷新；
-        // 不把目标名编进 key：否则目标改名会触发整行替换、拆掉正在编辑/持有的镜像岛
-        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}:${isAutoMirrorAliasRoot(target) ? 1 : 0}`)
-      }
+      const target = res.status === 'ok' ? res.target : find(appearance.block)
+      const view = res.status === 'ok' ? res.view : appearance.view
+      // 活跃镜像宿主行的 .tx 为空，标题由岛内 .mirror-title 自行订阅刷新；
+      // 不把目标名编进 key：否则目标改名会触发整行替换、拆掉正在编辑/持有的镜像岛
+      parts.push(
+        `m:${res.status}:${view}:${appearance.block}:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${isAutoMirrorAliasRoot(target) ? 1 : 0}`,
+      )
     }
     const cite = citeChipOf(block, this.ed.store.index)
     if (cite) parts.push(`c:${cite.blockId}:${cite.label}:${cite.context}:${cite.dangling ? 1 : 0}`)
@@ -2927,7 +2925,6 @@ export class RenderOps {
         contextBack: Boolean(this.ed.onContextBack) && r.depth === 0 && (this.ed.doc.expandedRoots?.has(r.block.id) ?? false),
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
-        autoMirror: this.ed.embedBodiesAllowed,
         autoMirrorAliasRoot: this.mirrorAliasCompact(r),
         mirrorRoot: this.ed.mirrorIsland && r.depth === 0,
         mirrorMark: this.ed.mirrorBody && r.depth === 0,

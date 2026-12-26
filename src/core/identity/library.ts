@@ -109,13 +109,15 @@ export const LIBRARY_FORMAT = 1
  * v35 图片遮挡：属性多 `_masks`／`_quiz`。旧内容零改写，只抬版本。
  * v36 一块多卡：属性多 `_asks`，`_quiz` 多一格 `each`。旧内容零改写，只抬版本。
  * v37 整块底色：属性多 `_fill`。旧内容零改写，只抬版本。
+ * v38 露面统一为引用块：旧显式露面行（`_embed` 属性 ＋ `core/view-embed` 类型）搬成
+ *     正文 ref run ＋ `_look`；派生/检索表打回 pending。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 37
+export const DB_SCHEMA_VERSION = 38
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。

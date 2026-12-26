@@ -11,7 +11,6 @@ import {
   CODE_TYPE,
   DERIVED_CARDS,
   DIVIDER_TYPE,
-  EMBED_TYPE,
   MATH_TYPE,
   QUOTE_TYPE,
   TASK_STATUS_PROP_ID,
@@ -34,6 +33,12 @@ const block = (props?: Block['props'], children: Block[] = []): Block => ({
   modified: 0,
   ...(props ? { props } : {}),
 })
+
+const refBlock = (): Block => {
+  const b = block()
+  b.content = [{ id: 'r-source', t: 'ref', to: 'source' }]
+  return b
+}
 
 const tagOf = (name: string, icon: string): Block => {
   const tag = mkTagBlock(name)
@@ -91,10 +96,7 @@ test('tabIconOf：类型——代码 code／数学 sigma／分割线 minus／图
   assert.equal(tabIconOf(block({ _type: DIVIDER_TYPE })), 'lucide:minus')
   assert.equal(tabIconOf(block({ _type: ASSET_TYPE })), 'lucide:image')
   assert.equal(tabIconOf(block({ _type: QUOTE_TYPE })), 'lucide:quote')
-  assert.equal(
-    tabIconOf(block({ _type: EMBED_TYPE, _embed: { block: 'source', view: '' } })),
-    'lucide:layers',
-  )
+  assert.equal(tabIconOf(refBlock()), 'lucide:layers')
 })
 
 test('tabIconOf：任务（带任务状态属性）给 checkbox 图标', () => {
@@ -160,7 +162,7 @@ test('tabIconOf：每个默认/级别图标名都在 icon-catalog（未知名会
     tabIconOf(block({ _type: DIVIDER_TYPE })),
     tabIconOf(block({ _type: ASSET_TYPE })),
     tabIconOf(block({ _type: QUOTE_TYPE })),
-    tabIconOf(block({ _type: EMBED_TYPE, _embed: { block: 'source', view: '' } })),
+    tabIconOf(refBlock()),
     tabIconOf(block({ [TASK_STATUS_PROP_ID]: TASK_STATUS_TODO_ID })),
   ])
   for (const icon of icons) {

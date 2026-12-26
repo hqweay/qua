@@ -100,7 +100,7 @@ if (info.parent) {
 }
 /**
  * **投影行（露面的查询块）**：父块折叠时它的面板也要一起折。
- * 投影没有 `_query`，靠 `_embed` 才是「有身体」——`hasFoldable` 认它（`isEmbedBlock`）。
+ * 投影没有 `_query`，靠引用块形状才是「有身体」——`hasFoldable` 认它（`isEmbedBlock`）。
  */
 const proj = await page.evaluate(() => {
   const q = window.__qua

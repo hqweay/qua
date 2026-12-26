@@ -1357,7 +1357,7 @@ test('{ref} 不限目标：发过任一指定 kind 引用边的块都命中；#�
   assert.equal(usesRefAny({ ref: 'tgt' }), false, '指名目标走入向表，不建出向表')
   assert.equal(usesRefAny({ all: [{ ref: {} }] }), true)
   assertSameHits({ where: { ref: {} } }, blocks)
-  assertSameHits({ where: { ref: { kind: ['inline', 'embed'] } } }, blocks)
+  assertSameHits({ where: { ref: { kind: ['inline', 'property'] } } }, blocks)
   assertSameHits({ where: { not: { ref: {} } } }, blocks)
 })
 

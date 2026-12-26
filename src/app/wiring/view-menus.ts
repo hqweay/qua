@@ -50,7 +50,7 @@ import {
   quickFilterAtomId,
   quickFilterAtomText,
   quickFilterAtomIsUnder,
-  readEmbed,
+  embedRefOf,
   readViewSet,
   resolveEmbed,
   viewChoiceOf,
@@ -103,7 +103,7 @@ export function setupViewMenus(deps: ViewMenusDeps) {
   const { ws, blocks, kb, kbGet, owners, layers, uiCtx, getEd, getRegistry, getPanels, getApp, toast, shortId } = deps
 
 /**
- * **露面的「视图…」菜单**：编辑的是**这一次露面的指针**（`_embed.view`），不是源块的配置。
+ * **露面的「视图…」菜单**：编辑的是**这一次露面的看法选择**（引用块的 `_look`），不是源块的配置。
  *
  * 三格直译 `core/embed.ts` 的三个取值：
  *   · **跟随源**（`''`）—— 源换默认看法，这里跟着换；菜单上写明「当前：表格」，
@@ -132,7 +132,7 @@ function openEmbedViewMenu(host: Block): void {
  * `anchor` 只有「在源上新建视图…」之后的那张菜单需要，由 `openViewMenu` 自己算。
  */
 function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => void } | null {
-  const ref = readEmbed(host)
+  const ref = embedRefOf(host)
   if (!ref) return null
   const res = resolveEmbed(host, (id) => blocks.find(id))
   if (res.status !== 'ok') return null
@@ -277,7 +277,7 @@ function openViewMenu(
   opts?: { hideOptions?: boolean },
 ): void {
   /**
-   * **露面块不拥有视图配置**：`_embed = { block, view }` 只有一格选择。
+   * **引用块不拥有视图配置**：它只有一格看法选择（`_look`），目标在正文里。
    * 同一个「视图…」入口在露面块上编辑的是**那根指针**（跟随源／大纲／源的命名视图）——
    * 写它的 `_views` 不会被任何读路径看到（`isViewRoot` 排除露面块），那就是「点了没生效」。
    */

@@ -6,7 +6,7 @@
  * | 格 | 走吗 | 为什么 |
  * |---|---|---|
  * | `_mounts` | **走**（local 深拷） | 它是「这块配了哪几栏」，属于内容 |
- * | `_embed` | **走**（指针原样） | 副本仍是一次「指向那一块」的露面 |
+ * | 正文里的引用 run 与 `_look` | **走**（内容/位置选择原样） | 副本仍是一次「指向那一块」的露面 |
  * | `_query` | **不走** | 它是身份（「这是一个查询」），两个同源查询块会互相打架 |
  * | `_views`／`_activeView` | **查询块不走**／普通块走 | 没有源的视图配置没有意义 |
  *
@@ -17,7 +17,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ACTIVE_VIEW_PROP,
-  EMBED_PROP,
+  LOOK_PROP,
   MOUNTS_PROP,
   VIEWS_PROP,
   cloneSubtree,
@@ -54,9 +54,14 @@ test('`_mounts` 随块走：local 的 spec 深拷（改副本不动原件）；l
   assert.equal(local.id, 't-1', 'id 是「这一栏」的身份，复制内容不换它')
 })
 
-test('`_embed` 指针原样保留（副本仍是一次「指向那一块」的露面）', () => {
-  const embed = mk('e', '', { _embed: { block: 'a', view: 'v-1' } })
-  assert.deepEqual(copyOf(embed).props?.[EMBED_PROP], { block: 'a', view: 'v-1' })
+test('引用 run 与 `_look` 原样保留（副本仍是一次「指向那一块」的露面）', () => {
+  const block = mk('e', '', { [LOOK_PROP]: 'v-1' })
+  block.content = [{ id: 'r1', t: 'ref', to: 'a' }]
+  const copy = copyOf(block)
+  assert.equal(copy.content.length, 1)
+  assert.equal(copy.content[0]?.t, 'ref')
+  if (copy.content[0]?.t === 'ref') assert.equal(copy.content[0].to, 'a')
+  assert.equal(copy.props?.[LOOK_PROP], 'v-1')
 })
 
 test('`_query` 不走（身份不可复制：两个同源查询块会互相打架）', () => {

@@ -73,7 +73,7 @@ test('写侧：系统键的坏值在 op 发看点被拒，森林逐字节不变'
     ['_views', 'x'],
     ['_activeView', 42],
     ['_mounts', 42],
-    ['_embed', 42],
+    ['_look', 42],
   ]
   for (const [key, value] of bad) {
     failsWithoutChange(kb, store, () => kb.tx((tx) => tx.setProp(ids[2]!, key, value)), new RegExp(`invalid value for system prop "${key}"`))

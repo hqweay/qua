@@ -14,7 +14,6 @@ import {
   CODE_TYPE,
   DELETED_AT_PROP,
   DIVIDER_TYPE,
-  EMBED_TYPE,
   mergeIntoNextPlan,
   mergeIntoPrev,
   mergeIntoPrevPlan,
@@ -36,11 +35,7 @@ const query = (name = ''): Block => {
   return b
 }
 
-const embed = (target: string): Block => {
-  const b = mkBlock('')
-  b.props = { _type: EMBED_TYPE, _embed: { block: target, view: '' } }
-  return b
-}
+const embed = (target: string): Block => mkBlock([{ id: `r-${target}`, t: 'ref', to: target }])
 
 const divider = (caption = ''): Block => {
   const b = mkBlock(caption)

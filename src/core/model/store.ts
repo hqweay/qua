@@ -86,18 +86,6 @@ function relationSourceIdsOf(index: Index, ops: readonly Op[]): Set<string> {
       walked.add(b.id)
     })
   }
-  // 露面链把被改块当输入：指向它的露面宿主（含传递）的出向边也会重算
-  const pending = [...out]
-  while (pending.length > 0) {
-    const id = pending.pop()!
-    const hosts = index.embedDeps.get(id)
-    if (!hosts) continue
-    for (const hostId of hosts) {
-      if (out.has(hostId)) continue
-      out.add(hostId)
-      pending.push(hostId)
-    }
-  }
   return out
 }
 
@@ -171,7 +159,6 @@ const LABEL_EDGE_KINDS = new Set<RelationEdge['kind']>([
   'tag',
   'cites',
   'property',
-  'embed',
   'annotates',
   'belongsTo',
 ])

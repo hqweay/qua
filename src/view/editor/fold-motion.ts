@@ -3,7 +3,9 @@
  *
  * 收起时被折掉的行已经不在模型里，当场消失、不留副本；展开时新行是真的在文档里，
  * 由下面滑回来的边裁切揭开（用裁切不用透明度：外层的层级线从它们身上穿过，一淡就断成几截）。
- * 只动 transform／clip-path／opacity。
+ * 收起时下面还在上滑的行和上面那一行之间会空出一段：给两边都画着的祖先列补一条临时
+ * 接线段（`.fold-bridge`），随下面那行的顶边一起缩短，别让层级线在空档里断掉。
+ * 只动 transform／clip-path／opacity，接线段只改自身高度。
  */
 import { setRowsMoving } from '../row-motion.ts'
 import type { BlockEditor } from './editor.ts'
@@ -140,13 +142,17 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
   }
   // 段间的分割线与留白画在段自己身上：段跟着它的第一行走，行只补差的那一截
   const secShift = new Map<HTMLElement, number>()
+  const secPlayed = new Set<HTMLElement>()
   for (const s of after) {
     if (secShift.has(s.sec)) continue
     const boxed = getComputedStyle(s.sec).display !== 'contents'
     const from = boxed ? shiftOf.get(s.key)! : 0
     secShift.set(s.sec, from)
     const r = s.sec.getBoundingClientRect()
-    if (Math.abs(from) >= 0.5 && seen(r.top, r.height, from)) play(s.sec, (p) => ({ transform: `translateY(${rest(from, p)}px)` }))
+    if (Math.abs(from) >= 0.5 && seen(r.top, r.height, from)) {
+      play(s.sec, (p) => ({ transform: `translateY(${rest(from, p)}px)` }))
+      secPlayed.add(s.sec)
+    }
   }
 
   /** 连着的一片行，以及它上下的邻居 */
@@ -170,10 +176,7 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
     const bottom = bottomOf(g.rows.at(-1)!)
     const lift = oldPrev.top - g.prev!.top
     const edge = oldNext ? oldNext.top - g.next!.top : lift - (bottom - g.rows[0]!.top)
-    for (const s of g.rows) {
-      revealed.set(s.key, { lift, edge, bottom })
-      if (near(s.top, s.height)) for (const part of s.el.querySelectorAll<HTMLElement>(':scope > .left, :scope > .blk-flow')) fade(part, [{ opacity: 0 }, { opacity: 1 }], ms * 0.7)
-    }
+    for (const s of g.rows) revealed.set(s.key, { lift, edge, bottom })
   }
   // 行自己长高（展开身体）：同一条边揭开它，不然整个身体当场露出来，和还没让开的行叠在一起
   after.forEach((s, i) => {
@@ -184,18 +187,78 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
     const oldNext = next && was.get(next.key)
     revealed.set(s.key, { lift, edge: oldNext ? oldNext.top - next.top : lift - (s.height - old.height), bottom: bottomOf(s) })
   })
+  const playing = new Set<string>()
   for (const s of after) {
     const base = secShift.get(s.sec)!
     const cut = revealed.get(s.key)
     const from = cut?.lift ?? shiftOf.get(s.key)!
     if (!cut && Math.abs(from - base) < 0.5) continue
     if (!seen(s.top, s.height, from)) continue
+    playing.add(s.key)
     play(s.el, (p) => {
       const transform = `translateY(${rest(from, p) - rest(base, p)}px)`
       if (!cut) return { transform }
       // 不夹在 0 与行高之间：夹了就不再是直线，两次采样之间边会和下面那行差出几像素
       return { transform, clipPath: `inset(0 ${SIDE} ${bottomOf(s) + rest(from, p) - (cut.bottom + rest(cut.edge, p))}px ${SIDE})` }
     })
+  }
+  /**
+   * 某一帧里这一行实际被画在了哪（位移量，px）：段自己的位移 ＋（若演了）它所处段的位移。
+   * 公式与上面 `play(s.el, …)` 同一份，取整也同一份——接线段和下面那行的顶边才贴得住。
+   */
+  const travelOf = (s: Spot, p: number): number => {
+    const base = secShift.get(s.sec) ?? 0
+    const sec = secPlayed.has(s.sec) ? rest(base, p) : 0
+    if (!playing.has(s.key)) return sec
+    const cut = revealed.get(s.key)
+    const from = cut?.lift ?? shiftOf.get(s.key)!
+    return sec + rest(from, p) - rest(base, p)
+  }
+  /**
+   * 收起的空档接线：模型里被折的行已经删了（不留副本），下面那些行还在往上滑，
+   * 两行之间会暂时空出一段——祖先竖线画在行上，于是断一截（用户看到的「线断了」）。
+   * 对每一对相邻存活行，两边都画着的同一祖先列，补一条从上一行底边垂到下面那行
+   * 当前顶边的短线，随它一起合拢；演完由 `stop()` 一并撤掉（不留残余节点）。
+   */
+  for (let i = 0; i + 1 < after.length; i++) {
+    const a = after[i]!
+    const b = after[i + 1]!
+    const settled = b.top - bottomOf(a)
+    const gapAt = (p: number): number => settled + travelOf(b, p) - travelOf(a, p)
+    const g0 = gapAt(0)
+    // 只补「临时的」空档：先是正缺口，最终合拢；定稿就有的行间留白不是折叠造成的
+    if (g0 <= 0.75 || settled > 0.75) continue
+    if (!near(bottomOf(a), g0)) continue
+    if (getComputedStyle(a.el).position === 'static') continue
+    const cols = new Map<string, HTMLElement>()
+    for (const src of a.el.querySelectorAll<HTMLElement>(':scope > .rails > .rail, :scope > .rail-self')) {
+      const id = src.dataset.foldLineFor
+      if (!id || src.getClientRects().length === 0 || getComputedStyle(src).display === 'none') continue
+      cols.set(id, src)
+    }
+    if (cols.size === 0) continue
+    const shared: HTMLElement[] = []
+    for (const rail of b.el.querySelectorAll<HTMLElement>(':scope > .rails > .rail')) {
+      const id = rail.dataset.foldLineFor
+      if (id && cols.has(id) && rail.getClientRects().length > 0) shared.push(cols.get(id)!)
+    }
+    if (shared.length === 0) continue
+    const ar = a.el.getBoundingClientRect()
+    for (const src of shared) {
+      const id = src.dataset.foldLineFor!
+      const sr = src.getBoundingClientRect()
+      const bridge = document.createElement('span')
+      bridge.className = 'fold-bridge'
+      bridge.dataset.foldBridgeFor = id
+      if (src.classList.contains('hot')) bridge.classList.add('hot')
+      bridge.setAttribute('aria-hidden', 'true')
+      bridge.style.left = CSS.px(sr.left - ar.left).toString()
+      bridge.style.width = CSS.px(sr.width).toString()
+      bridge.style.height = CSS.px(Math.max(0, g0)).toString()
+      a.el.append(bridge)
+      extras.push(bridge)
+      play(bridge, (p) => ({ height: CSS.px(Math.max(0, gapAt(p))).toString() }))
+    }
   }
   followers.forEach((f, i) => {
     const r = f.el.getBoundingClientRect()

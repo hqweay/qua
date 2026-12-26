@@ -291,7 +291,7 @@ await check('按着 ⌥ 拖到另一篇上：原处留着，那里多一处', as
   assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
 })
 
-await check('目录键盘：⌘C 复制引用、⌘V 镜像到聚焦文档下面；⌘X 剪下这一处、⌘V 移走；Esc 取消剪切', async () => {
+await check('目录键盘：⌘C 只复制文档名、镜像不占 ⌘V；⌘X 剪下这一处、⌘V 移走；Esc 取消剪切', async () => {
   const cursorName = () => side().evaluate((e) => e.querySelector('.doctree-row[data-cursor="1"] .doctree-name')?.textContent ?? '')
   const selectRow = async (name) => {
     await side().locator('.doctree-scroll').focus()
@@ -312,18 +312,9 @@ await check('目录键盘：⌘C 复制引用、⌘V 镜像到聚焦文档下面
 
   await selectRow('工作')
   await page.keyboard.press(key('mod+v'))
-  await settle(600)
-  assert((await outline()) === '读书笔记,-看不见的城市,工作,-看不见的城市', `⌘V 没镜像到聚焦文档下面：${await outline()}`)
-  assert((await row('看不见的城市').count()) === 2, '镜像后应有两处')
-  assert((await toastText()).includes('已镜像到「工作」'), `镜像没有反馈：${await toastText()}`)
-  await toastUndo()
-  assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
-
-  await selectRow('看不见的城市')
-  await page.keyboard.press(key('mod+v'))
-  await settle(350)
-  assert((await outline()) === '读书笔记,-看不见的城市,工作', '镜像不能放进自己里面')
-  assert((await toastText()).includes('不能放进它自己里面'), `拒绝原因没说出来：${await toastText()}`)
+  await settle(500)
+  assert((await outline()) === '读书笔记,-看不见的城市,工作', `⌘V 不该再镜像到聚焦文档下面：${await outline()}`)
+  assert((await row('看不见的城市').count()) === 1, '镜像快捷键已撤：复制后粘贴不该多一处置放')
 
   await selectRow('工作')
   await page.keyboard.press(key('mod+x'))
@@ -345,15 +336,6 @@ await check('目录键盘：⌘C 复制引用、⌘V 镜像到聚焦文档下面
   assert((await side().locator('.doctree-row[data-cut="1"]').count()) === 0, '移完还留着剪下态')
   await toastUndo()
   assert((await outline()) === '读书笔记,-看不见的城市,工作', await outline())
-
-  await selectRow('看不见的城市')
-  await page.keyboard.press(key('mod+c'))
-  await settle(200)
-  await selectRow('读书笔记')
-  await page.keyboard.press(key('mod+v'))
-  await settle(350)
-  assert((await outline()) === '读书笔记,-看不见的城市,工作', '同一处不能镜像两次')
-  assert((await toastText()).includes('这里已经有一份了'), `重复镜像没说明原因：${await toastText()}`)
 })
 
 await check('正文块拖进资料库目录：目标下面立刻多一篇文档，正文是源块的镜像，源块不动；撤销一次回来', async () => {
@@ -382,7 +364,7 @@ await check('正文块拖进资料库目录：目标下面立刻多一篇文档�
   const docState = await page.evaluate((title) => {
     const doc = window.__qua.allBlocks().find((b) => b.lists.includes('doc') && b.text === title)
     const row = doc ? window.__qua.__editor.store.find(doc.id) : undefined
-    return { id: doc?.id ?? null, children: row?.children.map((c) => ({ type: c.props?._type ?? null, target: c.props?._embed?.block ?? null })) ?? [] }
+    return { id: doc?.id ?? null, children: row?.children.map((c) => ({ type: c.props?._type ?? null, target: Array.isArray(c.content) ? (c.content.find((r) => r.t === 'ref')?.to ?? null) : null })) ?? [] }
   }, added)
   assert(docState.id !== null && docState.children.some((c) => c.target === sourceId), `新文档正文没有放源块的镜像：${JSON.stringify(docState)}`)
   await side().locator('.doctree-row[data-entry]', { has: page.locator('.doctree-name', { hasText: added }) }).first().click()

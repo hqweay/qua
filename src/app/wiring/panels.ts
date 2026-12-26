@@ -2370,7 +2370,7 @@ export function setupPanels(deps: PanelsDeps) {
    * **把一个块的结果视图挂成「一次露面的身体」**（`surface: 'embed'`）。
    *
    * 与行内体同一台 `ViewHost`、同一份 deps；差在**绑定点**：这一次露面只存
-   * 「指向谁 ＋ 选了哪张看法」（`_embed`），所以拥有者仍是源块、配置仍住源块，
+   * 「指向谁（正文引用）＋ 选了哪张看法（`_look`）」，所以拥有者仍是源块、配置仍住源块，
    * 这一层只是把「这一次的选择」作为 binding 传进去（`resolveBoundView` 解它）。
    *
    * ⚠️ 上下文按**露面块**算（`embedContextFor`），不按源块：投影的 `$self`
@@ -2481,7 +2481,7 @@ export function setupPanels(deps: PanelsDeps) {
     if (!host) return
     const fromId = host.id
     const baseKinds: readonly RetargetKind[] =
-      surface === 'members' ? ['tag'] : ['inline', 'property', 'embed', 'tagMention']
+      surface === 'members' ? ['tag'] : ['inline', 'property', 'tagMention']
     // kind chip 只收窄边种类（不是块集）：同块多种边时，其他种类不跟着动
     const kinds: readonly RetargetKind[] = scope.refKind
       ? baseKinds.filter((k) => k === scope.refKind)

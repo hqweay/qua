@@ -11,11 +11,11 @@ import {
   CALLOUT_PROP,
   CODE_TEXT_PROP,
   CODE_TYPE,
+  DEFAULT_BLOCK_TYPE,
   DIVIDER_TYPE,
-  EMBED_PROP,
-  EMBED_TYPE,
   FOLLOW_VIEW,
   LANG_PROP,
+  LOOK_PROP,
   VIEWS_PROP,
   canonicalEmbedRef,
   canonicalViews,
@@ -916,10 +916,10 @@ export class InsertOps {
   /**
    * 在 `id` 下面插入一次**露面**（镜像／大纲表格），返回露面块的 id。
    *
-   * 露面块只存**一根指针**（`_embed = { block, view }`）—— 看法住在**源块**的命名视图上。
-   * 写进指针的目标一律用 `canonicalEmbedRef` 收到**露面链的最终源**：镜像的镜像＝源的镜像，
+   * 引用块的指针就是正文里那枚普通块引用—— 看法选择挂在位置上的 `_look`，定义住在**源块**的命名视图上。
+   * 写进指针的目标一律用 `canonicalEmbedRef` 收到**引用链的最终源**：镜像的镜像＝源的镜像，
    * 不会留下指向另一面镜子的第二层指针。`mirror` 跟随源时继承链上的看法选择；
-   * `table` 在最终源上建一张命名视图并指向它。
+   * `table` 在最终源上建一张命名视图，并把这一处的 `_look` 指向它。
    */
   insertEmbedAfter(id: string, targetId: string, view: 'mirror' | 'table' = 'mirror'): string | null {
     /**
@@ -930,13 +930,16 @@ export class InsertOps {
     const find = (x: string) => this.ed.store.find(x)
     const base = canonicalEmbedRef({ block: targetId, view: FOLLOW_VIEW }, find)
     const viewId = view === 'table' ? `v-${uuidv7Hex().slice(0, 16)}` : base.view
+    const target = find(base.block)
+    const label = target ? blockLabel(target, find) : ''
     return this.insertTypedAfter(
       id,
-      EMBED_TYPE,
+      DEFAULT_BLOCK_TYPE,
       (b) => {
-        b.props = { ...(b.props ?? {}), [EMBED_PROP]: { block: base.block, view: viewId } }
+        writeBlockContent(b, [refRunOf(base.block, label)])
+        if (viewId !== '') b.props = { ...(b.props ?? {}), [LOOK_PROP]: viewId }
       },
-      // 建的那张视图写在**最终源**上，与插露面块同一笔（不留「有指针没视图」的半截）
+      // 建的那张视图写在**最终源**上，与插引用块同一笔（不留「有引用没视图」的半截）
       view === 'table'
         ? (tx) =>
             tx.patch(base.block, (t) => {
@@ -963,11 +966,14 @@ export class InsertOps {
     const find = (x: string) => this.ed.store.find(x)
     const base = canonicalEmbedRef({ block: hit.run.to, view: FOLLOW_VIEW }, find)
     const viewId = view === 'table' ? `v-${uuidv7Hex().slice(0, 16)}` : base.view
+    const target = find(base.block)
+    const label = target ? blockLabel(target, find) : ''
     return this.insertTypedAfter(
       hostId,
-      EMBED_TYPE,
+      DEFAULT_BLOCK_TYPE,
       (b) => {
-        b.props = { ...(b.props ?? {}), [EMBED_PROP]: { block: base.block, view: viewId } }
+        writeBlockContent(b, [refRunOf(base.block, label)])
+        if (viewId !== '') b.props = { ...(b.props ?? {}), [LOOK_PROP]: viewId }
       },
       (tx) => {
         tx.patch(hostId, (b) => writeBlockContent(b, removeRunById(b.content, atomId)))

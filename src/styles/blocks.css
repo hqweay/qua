@@ -605,6 +605,33 @@
 .blk[data-collapsed='1'] .rail-self {
   display: none;
 }
+/*
+ * **折叠动画里跨空档的接线段**（`fold-motion.ts` 临时挂上的 `.fold-bridge`）：
+ * 收起的子行当场消失、下面的行还在往上滑，两行之间的空档里祖先的竖线会断一截。
+ * 它从上一行的底边垂到下面那行当前的顶边（高度随动画缩短），演完即撤。
+ * 位置由脚本按同列真实段的位置写成内联 `left`／`width`（编辑器与镜像岛的几何各不同）。
+ */
+.blk .fold-bridge {
+  position: absolute;
+  top: 100%;
+  width: var(--ui-rail-hit);
+  pointer-events: none;
+  z-index: var(--ui-z-rail);
+}
+.blk .fold-bridge::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--ui-rail-w);
+  transform: translateX(-50%);
+  background: var(--ui-rail);
+}
+.blk .fold-bridge.hot::before {
+  width: var(--ui-rail-w-hot);
+  background: var(--ui-rail-hot);
+}
 
 /* ══════════════════════════════════════════════════════════════════
    gutter：**一个主件 ＋ 两个临时件 ＋ 身份后缀**

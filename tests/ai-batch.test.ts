@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { libraryId } from '../src/core/identity/library.ts'
 import { uuidv7Hex } from '../src/core/model/ids.ts'
-import { mkBlock } from '../src/core/model/model.ts'
+import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { mkTagBlock, tagIdsOf } from '../src/core/identity/tags.ts'
@@ -34,7 +34,7 @@ function sample(n = 30) {
   for (const def of defs) declareField(tag, def.id)
   const items = Array.from({ length: n }, (_, i) => mkBlock('镜头 ' + i + ' 已完成，留 ' + (i + 1.5) + ' 秒' + (i === 2 ? ' 或 4 秒' : '')))
   items[0]!.props = { [duration.id]: 0, [check.id]: false, [text.id]: '' }
-  const mirror = mkBlock('', { props: { _embed: { block: items[0]!.id, view: '' } } })
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: items[0]!.id }])
   const unrelated = mkBlock('private')
   const ws = { version: WORKSPACE_VERSION, blocks: [tag, ...defs, ...items, unrelated, mirror], savedAt: 1, activeId: items[0]!.id }
   const blocks = new BlockStore(ws.blocks)
@@ -313,7 +313,7 @@ test('原文变化、镜像改指向、模型漏行或越权、响应截断都�
   assert.throws(() => parseBatch(input, JSON.stringify({ ...f.answer, rows: f.answer.rows.slice(1) })))
   assert.throws(() => parseBatch(input, JSON.stringify({ ...f.answer, fields: ['_tags'] })))
   assert.equal(readChatText({ choices: [{ message: { content: '{}' }, finish_reason: 'length' }] }), null)
-  f.kb.tx(tx => tx.setProp(f.scope[0]!.via[0]!, '_embed', { block: f.ids[1], view: '' }))
+  f.kb.tx(tx => tx.patch(f.scope[0]!.via[0]!, b => writeBlockContent(b, [{ id: 'r-mirror2', t: 'ref', to: f.ids[1] }])))
   assert.deepEqual(changedInputs(f.kb, input), f.scope[0]!.via)
 })
 

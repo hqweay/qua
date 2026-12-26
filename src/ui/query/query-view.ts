@@ -2644,8 +2644,8 @@ export class ViewHost {
      *     可能正钉在另一张视图上 ⇒ 点了没生效；
      *   · 就算没钉住，点一下也会连带改掉源的默认看法与所有「跟随」的露面 ——
      *     一扇窗不该有这么大的杀伤半径；
-     *   · `_embed.view` 是**三格**（跟随源／固定大纲／某张命名视图），tab 条只能表达「一组」。
-     * 所以这里只给入口，三格由 `core.view/menu` 在露面块上翻成 `_embed` 的菜单。
+     *   · `_look` 是**三格**（跟随源／固定大纲／某张命名视图），tab 条只能表达「一组」。
+     * 所以这里只给入口，三格由 `core.view/menu` 在引用块上翻成看法菜单。
      */
     if (this.deps.surface === 'embed') {
       const embedId = this.deps.binding?.kind === 'embed' ? this.deps.binding.blockId : ''

@@ -50,7 +50,7 @@ export function mirrorSyncEditCount(input: {
 }): number | null {
   if (!input.known || input.hostId === input.targetId) return null
   const hasHost = input.edges.some(
-    (e) => e.from === input.hostId && e.to === input.targetId && (e.kind === 'inline' || e.kind === 'embed'),
+    (e) => e.from === input.hostId && e.to === input.targetId && e.kind === 'inline',
   )
   if (!hasHost) return null
   const total = refSourcesOf(input.edges).total

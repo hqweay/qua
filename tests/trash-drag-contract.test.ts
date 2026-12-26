@@ -8,8 +8,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { TRASH_MIME, hasInternalPayload, hasTrashPayload } from '../src/view/dnd.ts'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+
+/** 最小 DataTransfer：悬停期只读 types，这里只需要 MIME 列表与空载荷 */
+const dtWith = (mime: string): DataTransfer =>
+  ({
+    types: [mime],
+    getData: () => '',
+    setData: () => {},
+    effectAllowed: 'none',
+    dropEffect: 'none',
+  }) as unknown as DataTransfer
 
 test('回收站行拖源：只有根条目可拖，从按钮起拖先取消，展开/冲突/恢复按钮与清空入口原样保留', () => {
   const card = read('src/ui/dock/dock-content.ts')
@@ -35,6 +46,9 @@ test('正文落点契约：已删块走独立 kind，落手恢复移动；普通
 
   assert.match(dnd, /export const TRASH_MIME = 'application\/x-qua-trash-block'/, '已删块载荷 MIME 与普通块分开')
   assert.match(dnd, /trash: \{ now: currentDraggedTrashBlockId, has: hasTrashPayload, read: draggedTrashBlockId, clear: clearDragTrashBlock \}/, '落点表登记 trash 载荷')
+  assert.equal(hasTrashPayload(dtWith(TRASH_MIME)), true, '回收站 MIME 被识别为已删块载荷')
+  assert.equal(hasInternalPayload(dtWith(TRASH_MIME)), true, '内部载荷总判据必须含回收站载荷（否则悬停残余兜底会吞掉）')
+  assert.equal(hasInternalPayload(dtWith('text/plain')), false, '外部纯文本不算内部载荷')
 
   assert.match(events, /kind: 'trash'[\s\S]*?acceptTrashDrag\(id\)[\s\S]*?dropRefused\(id, at\.targetId, at\.zone\)[\s\S]*?trashDropHint\(dropAt\(e\)\.place\)[\s\S]*?dropTrashDrag\(draggedId, at\.targetId, at\.zone\)/, '回收站落点复用三区解析与可落性预告')
   assert.match(editor, /acceptTrashDrag: \(id\) => this\.struct\.isTrashBlock\(id\)/, '落点只接仍在回收站里的块')

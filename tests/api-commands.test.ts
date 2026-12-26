@@ -664,13 +664,12 @@ test('update-block：text 改正文/描述且保留子块与类型；只读目�
   assert.equal(jr.ok, false)
   if (!jr.ok) assert.equal(jr.error.code, 'bad-args')
 
-  const mirror = mkBlock('镜像', { props: { _embed: { block: inbox.id, view: '' } } })
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: inbox.id }])
   mirror.id = 'embed-1'
   const s2 = setup([mirror])
   const mr = s2.cmds.apiUpdateBlock({ block: { id: 'embed-1' }, text: '改镜像' })
-  assert.equal(mr.ok, false)
-  if (!mr.ok) assert.equal(mr.error.code, 'bad-args')
-  assert.equal(plainText(s2.kb.get('embed-1')!.content), '镜像')
+  assert.equal(mr.ok, true, '引用块正文可写：改写它就是把指针换回普通文字')
+  assert.equal(plainText(s2.kb.get('embed-1')!.content), '改镜像')
 })
 
 test('update-block：tags 替换/新建、props 自然值与 null 清除、aliases 改名与冲突保护，失败零写入', () => {

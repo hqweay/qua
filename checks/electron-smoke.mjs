@@ -4968,7 +4968,7 @@ await check('E31 资料库：拖入文件、网页确认、窄窗独占工作区
     const marker = page.locator('#editor .blk[data-block-id="' + source.id + '"] .handle').first()
     await marker.dragTo(book, { timeout: 6000 })
     await page.waitForFunction(({ bookId, id }) => window.__qua.__editor.store.find(bookId)?.children
-      .some(b => b.props?._embed?.block === id), { bookId, id: source.id }, { timeout: 6000 })
+      .some(b => Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref' && b.content[0].to === id), { bookId, id: source.id }, { timeout: 6000 })
     assert(await page.evaluate(({ original, id }) => window.__qua.__editor.store.find(original)?.children
       .some(b => b.id === id), { original, id: source.id }), '收录后原块仍应在原页')
     await app.evaluate(({ ipcMain }) => {

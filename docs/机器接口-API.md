@@ -234,14 +234,14 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 | 参数 | 说明 |
 |---|---|
 | `block` | 必填，BlockRef（按 id/alias/date 读解析，缺失 `not-found`） |
-| `text` | 新正文/描述，单行行内 Markdown 或纯文本（换行、列表等块构造拒绝 `bad-args`；页/标签改的是描述，不改名字，改名用 `aliases`）。属性定义块、嵌入镜像块、日记等不可写正文的块拒绝（`bad-args`） |
+| `text` | 新正文/描述，单行行内 Markdown 或纯文本（换行、列表等块构造拒绝 `bad-args`；页/标签改的是描述，不改名字，改名用 `aliases`）。属性定义块、日记等不可写正文的块拒绝（`bad-args`） |
 | `tags` | NameRef[]，**整体替换**标签归属；`[]` 清空；按名给出且不存在的标签会新建；按 id 给出必须存在（否则 `not-found`） |
 | `props` | 属性名 → 自然值，可一次改多栏；`null` 清除该属性；空数组/`undefined` → `bad-args`；单值超基数 `invalid-value`；select 的 name 不存在会建/复活选项；ref 的 alias/date 按写入模式解析（id 缺失 `not-found`） |
 | `aliases` | `string[]`，**整体替换**块的地址名（首个为主名）；必须全局唯一、自身去重、非空；页/标签必须保持非空（`[]` 拒绝），普通块可用 `[]` 清空别名；日记不能带别名；撞其他块已有名 → `409 alias-conflict`，未核定 → `alias-unchecked`，目标未装载 → `not-loaded` |
 | `docMode` | 布尔：`true` 开文档模式（写 `_docMode: true`，形状判据同块菜单开关 `docModeAvailability`，不合格 → `invalid-value`），`false` 清除；`changed` 列表里记为 `docMode` |
 | `validateOnly` | 布尔，缺省 `false`；只校验所有参数、不写入（详情见下） |
 
-目标限制：属性定义块不可当普通块改（`bad-args`）；嵌入镜像块只读（`bad-args`）；日记块不可改 `text`/`aliases`（其他按规则校验）；失败整单零写入（包括不新建标签/选项）。
+目标限制：属性定义块不可当普通块改（`bad-args`）；日记块不可改 `text`/`aliases`（其他按规则校验）；失败整单零写入（包括不新建标签/选项）。引用块（正文只有一枚普通块引用）可写正文——改写它会把这一处从镜像换回普通文字。
 
 成功返回（HTTP 200）：
 
@@ -325,7 +325,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 | `index` | | 非负整数，落位后的目标下标（缺省追加到末尾） |
 | `validateOnly` | | 布尔，缺省 `false`；只校验不移动 |
 
-限制：移动的 `block` 不能是日记块或属性定义块（`bad-args`）；新 `parent` 不能是属性定义块或嵌入镜像块（`bad-args`）；不能搬到自身或自己的后代（`bad-args`）；`block`/`parent` 不存在 → `not-found`。成功时子树随根整体移动，返回 `{ "blockId": "…", "parentId": "…", "index": 0, "moved": true }`（`index` 为落位后的实际下标）。`validateOnly:true` 预检通过返回 `{ blockId, parentId, index, moved:false, validatedOnly:true }`，其中 `index` 是按移除自身后剩余兄弟数钳制后的预测落位。没有批量 move。
+限制：移动的 `block` 不能是日记块或属性定义块（`bad-args`）；新 `parent` 不能是属性定义块（`bad-args`）；不能搬到自身或自己的后代（`bad-args`）；`block`/`parent` 不存在 → `not-found`。成功时子树随根整体移动，返回 `{ "blockId": "…", "parentId": "…", "index": 0, "moved": true }`（`index` 为落位后的实际下标）。`validateOnly:true` 预检通过返回 `{ blockId, parentId, index, moved:false, validatedOnly:true }`，其中 `index` 是按移除自身后剩余兄弟数钳制后的预测落位。没有批量 move。
 
 ## 命令：`core.api/ensure-property`（找或建属性定义）
 

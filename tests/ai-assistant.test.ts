@@ -382,7 +382,7 @@ test('来源、页面归属与镜像仍指向校验', () => {
   const page = mkBlock('页面')
   const child = mkBlock('正文')
   const other = mkBlock('别处')
-  const mirror = mkBlock('', { props: { _embed: { block: child.id, view: '' } } })
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: child.id }])
   const map = new Map([page, child, other, mirror].map(b => [b.id, b]))
   const kb = {
     get: (id: string) => map.get(id),
