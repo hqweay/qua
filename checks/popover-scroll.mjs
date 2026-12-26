@@ -164,6 +164,66 @@ try {
   const dn2 = await pair(downSel)
   check(dn2.alive && Math.abs(dn2.menuTop - dn0.menuTop) < 2,
     `滚回原位：菜单复原（${dn0.menuTop?.toFixed(1)} → ${dn2.menuTop?.toFixed(1)}）`)
+
+  // 滚远到锚点行被虚拟化摘掉：回落按打开时基线算，不能丢首段位移留永久偏移
+  await closeAll()
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(250)
+  await page.locator('#editor .blk .marker').first().click({ button: 'right' })
+  await page.waitForTimeout(250)
+  const vid = await page.evaluate(() => document.querySelector('#editor .blk .marker')?.closest('.blk')?.dataset.blockId ?? '')
+  const v0 = await pair('#editor .blk .marker')
+  const far = await page.evaluate(() => {
+    const s = document.querySelector('#scroll')
+    s.scrollTop = Math.min(s.scrollHeight, 2500)
+    return s.scrollTop
+  })
+  await page.waitForTimeout(300)
+  const gone = await page.evaluate((id) => !document.querySelector(`#editor .blk[data-block-id="${id}"]`), vid)
+  const vMid = await page.evaluate(() => {
+    const m = document.querySelector('.layer:not(.layer-sub)')
+    return { alive: Boolean(m), menuTop: m?.getBoundingClientRect().top ?? null }
+  })
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(300)
+  const v1 = await page.evaluate(() => {
+    const m = document.querySelector('.layer:not(.layer-sub)')
+    return { alive: Boolean(m), menuTop: m?.getBoundingClientRect().top ?? null }
+  })
+  check(far >= 1500 && gone && vMid.alive && Math.abs((vMid.menuTop - v0.menuTop) + far) < 2 && v1.alive && Math.abs(v1.menuTop - v0.menuTop) < 2,
+    `锚点虚拟化摘除后滚回：菜单复原（far=${far.toFixed(0)} gone=${gone} mid=${vMid.menuTop?.toFixed(1)} ${v0.menuTop?.toFixed(1)} → ${v1.menuTop?.toFixed(1)}）`)
+  await closeAll()
+
+  // 反向：从下方出屏并被摘除，再滚回原位
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 2500 })
+  await page.waitForTimeout(300)
+  const farMk = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#editor .blk .marker')].find((e) => { const r = e.getBoundingClientRect(); return r.top > 100 && r.bottom < window.innerHeight - 100 })
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, id: el.closest('.blk')?.dataset.blockId }
+  })
+  if (farMk) {
+    await page.mouse.click(farMk.x, farMk.y, { button: 'right' })
+    await page.waitForTimeout(250)
+    const f0 = await page.evaluate(() => {
+      const m = document.querySelector('.layer:not(.layer-sub)')
+      return { alive: Boolean(m), menuTop: m?.getBoundingClientRect().top ?? null }
+    })
+    await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+    await page.waitForTimeout(300)
+    const goneBack = await page.evaluate((id) => !document.querySelector(`#editor .blk[data-block-id="${id}"]`), farMk.id)
+    await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 2500 })
+    await page.waitForTimeout(300)
+    const f1 = await page.evaluate(() => {
+      const m = document.querySelector('.layer:not(.layer-sub)')
+      return { alive: Boolean(m), menuTop: m?.getBoundingClientRect().top ?? null }
+    })
+    check(goneBack && f0.alive && f1.alive && Math.abs(f1.menuTop - f0.menuTop) < 2,
+      `锚点从下方出屏后滚回：菜单复原（gone=${goneBack} ${f0.menuTop?.toFixed(1)} → ${f1.menuTop?.toFixed(1)}）`)
+  } else {
+    check(false, '反向虚拟化场景：2500 处找不到可见块标')
+  }
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

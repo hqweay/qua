@@ -35,14 +35,38 @@ interface FollowOffset {
 }
 
 /**
- * 打开那一刻的锚点矩形 ＋ 之后各滚动容器的净位移。
- * 正文虚拟化会把滚出视口的块行从 DOM 摘掉，锚点元素随之 `isConnected=false`；
- * 此时按滚动净位移推算锚点的「逻辑矩形」，浮层才能裁切出屏、滚回原位复原，而不是被关掉。
+ * 锚点退回「逻辑矩形」的底账。
+ *
+ * 正文虚拟化会把滚出视口的块行从 DOM 摘掉，锚点元素随之 `isConnected=false`。
+ * 此时按打开那一刻记下的真实矩形与它所在滚动容器的位置差推算逻辑矩形，
+ * 浮层才能裁切出屏、滚回原位复原，而不是被关掉。
+ * 不能按「滚动事件逐次累加的增量」算：首次事件到达时滚动已经发生，会漏掉第一段位移，
+ * 滚回原位就永久偏一截（实测滚出 2500px 再滚回，菜单停在 -2381px）。
  */
 interface AnchorFallback {
+  /** 最近一次拿到真实锚点时的视口矩形 */
   rect: DOMRect
-  deltas: Map<HTMLElement, { top: number; left: number }>
-  last: Map<HTMLElement, { top: number; left: number }>
+  /** 该矩形对应时刻各滚动容器的位置 */
+  base: Map<HTMLElement, ScrollPos>
+  /** 锚点所在元素（打开时用来认它所在的滚动祖先） */
+  scope: Element | null
+  /** 自最近一次真实矩形以来，锚点的滚动容器是否滚过（区分「滚出虚拟化」与「目标被删」） */
+  scrolled: boolean
+}
+
+interface ScrollPos {
+  top: number
+  left: number
+}
+
+/** 元素的所有可滚动祖先（多级嵌套滚动每一层都要记，位移逐层相加） */
+function scrollAncestorsOf(el: Element): HTMLElement[] {
+  const out: HTMLElement[] = []
+  for (let cur = el instanceof HTMLElement ? el : el.parentElement; cur; cur = cur.parentElement) {
+    const style = getComputedStyle(cur)
+    if (/(auto|scroll)/.test(style.overflowY) || /(auto|scroll)/.test(style.overflowX)) out.push(cur)
+  }
+  return out
 }
 
 export interface Row {
@@ -522,7 +546,9 @@ export class Layers {
   private subFollow = new WeakMap<HTMLElement, { anchor: Element; dx: number; dy: number }>()
   private popFollow: FollowOffset | null = null
   private toolFollow: FollowOffset | null = null
-  private anchorFallback: AnchorFallback | null = null
+  private menuFallback: AnchorFallback | null = null
+  private popFallback: AnchorFallback | null = null
+  private toolFallback: AnchorFallback | null = null
   /** 触发的稳定 key（`MenuOpts.triggerKey` 的去处；正文行重渲染换节点时 toggle 靠它认） */
   private menuTriggerKey: string | null = null
   /**
@@ -911,7 +937,7 @@ export class Layers {
     }
     this.place(root.el, menuAnchor)
     this.menuFollow = this.offsetOf(root.el, menuAnchor)
-    if (menuAnchor) this.beginAnchorFallback(menuAnchor)
+    this.menuFallback = this.beginAnchorFallback(menuAnchor, triggered)
     window.addEventListener('scroll', this.onMenuScroll, true)
     window.addEventListener('resize', this.onMenuScroll)
     if (root.searchable && o.focusSearch !== false && root.inputEl) {
@@ -1746,7 +1772,7 @@ export class Layers {
     this.menuAnchorFn = null
     this.menuAnchored = false
     this.menuFollow = null
-    this.anchorFallback = null
+    this.menuFallback = null
     this.clearHoverTimers()
     this.hoverSuppressedRow = null
     const focusLevel = this.levels.find((l) => l.el.contains(document.activeElement))
@@ -1775,14 +1801,13 @@ export class Layers {
     if (!this.open) return
     const target = e.target
     if (target instanceof Node && this.levels.some((l) => l.el.contains(target))) return
-    this.noteScroll(e)
     if (!this.menuAnchorFn) {
       if (this.menuAnchored) this.closeMenu()
       return
     }
     const root = this.levels[0]
     if (!root) return
-    const anchor = this.liveAnchor(this.menuAnchorFn())
+    const anchor = this.liveAnchor(this.menuFallback, this.menuAnchorFn(), e)
     if (!anchor) {
       this.closeMenu()
       return
@@ -1853,44 +1878,69 @@ export class Layers {
     box.style.top = `${r.top + f.dy}px`
   }
 
-  /** 记下打开那一刻的锚点与滚动基线 */
-  private beginAnchorFallback(rect: DOMRect | null): void {
-    this.anchorFallback = rect ? { rect, deltas: new Map(), last: new Map() } : null
+  /** 浮层自己的面（菜单/信息浮层/工具层/划选条）内的滚动不移动锚点 */
+  private isOwnSurfaceNode(node: Node): boolean {
+    if (this.popEl?.contains(node) || this.toolEl?.contains(node) || this.selEl?.contains(node)) return true
+    return this.levels.some((l) => l.el.contains(node))
   }
 
-  /** 累计滚动容器的净位移（只记真正滚过的元素，不遍历整棵 DOM） */
-  private noteScroll(e: Event): void {
-    const f = this.anchorFallback
-    if (!f || !(e.target instanceof HTMLElement)) return
-    const el = e.target
-    const prev = f.last.get(el) ?? { top: el.scrollTop, left: el.scrollLeft }
-    const d = f.deltas.get(el) ?? { top: 0, left: 0 }
-    d.top += el.scrollTop - prev.top
-    d.left += el.scrollLeft - prev.left
-    f.last.set(el, { top: el.scrollTop, left: el.scrollLeft })
-    f.deltas.set(el, d)
+  /** 锚点所在元素：优先用显式触发元素，没有就在锚点处取最上层的真实内容元素 */
+  private anchorScopeAt(rect: DOMRect, el?: Element | null): Element | null {
+    if (el?.isConnected) return el
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 1), window.innerWidth - 2)
+    const y = Math.min(Math.max(rect.top + rect.height / 2, 1), window.innerHeight - 2)
+    for (const hit of document.elementsFromPoint(x, y)) {
+      if (!this.isOwnSurfaceNode(hit)) return hit
+    }
+    return null
   }
 
-  private hasScrolled(): boolean {
-    const f = this.anchorFallback
-    if (!f) return false
-    for (const d of f.deltas.values()) if (d.top !== 0 || d.left !== 0) return true
-    return false
+  /** 记下打开那一刻的锚点矩形与它所在滚动容器的基线 */
+  private beginAnchorFallback(rect: DOMRect | null, scopeEl?: Element | null): AnchorFallback | null {
+    if (!rect) return null
+    const scope = this.anchorScopeAt(rect, scopeEl)
+    const base = new Map<HTMLElement, ScrollPos>()
+    if (scope) {
+      for (const scroller of scrollAncestorsOf(scope)) {
+        base.set(scroller, { top: scroller.scrollTop, left: scroller.scrollLeft })
+      }
+    }
+    return { rect, base, scope, scrolled: false }
   }
 
-  /** 实时锚点取不到时：滚过就按净位移推算逻辑锚点，没滚过说明目标真的没了 ⇒ 关闭 */
-  private liveAnchor(rect: DOMRect | null): DOMRect | null {
-    if (rect) return rect
-    const f = this.anchorFallback
-    if (!f || !this.hasScrolled()) return null
+  /**
+   * 求当前锚点：真实矩形优先，并把它当作新的底账基线；
+   * 锚点取不到时，只有它的滚动容器确实滚过才按基线与当前位置差推算逻辑矩形，
+   * 从没滚过说明目标真被删了 ⇒ 返回 null 由调用方关闭。
+   */
+  private liveAnchor(fallback: AnchorFallback | null, rect: DOMRect | null, e?: Event): DOMRect | null {
+    if (!fallback) return rect
+    const target = e?.target instanceof HTMLElement ? e.target : null
+    const onTrackedScroll = target !== null && fallback.base.has(target)
+    if (rect) {
+      fallback.rect = rect
+      fallback.scrolled = false
+      for (const [scroller, base] of fallback.base) {
+        if (!scroller.isConnected) continue
+        base.top = scroller.scrollTop
+        base.left = scroller.scrollLeft
+      }
+      // 打开时漏认的滚动祖先：锚点还可见时按包含关系补进底账
+      if (target && !fallback.base.has(target) && fallback.scope?.isConnected && target.contains(fallback.scope)) {
+        fallback.base.set(target, { top: target.scrollTop, left: target.scrollLeft })
+      }
+      return rect
+    }
+    if (onTrackedScroll) fallback.scrolled = true
+    if (!fallback.scrolled) return null
     let dx = 0
     let dy = 0
-    for (const [el, d] of f.deltas) {
-      if (!el.isConnected) continue
-      dx += d.left
-      dy += d.top
+    for (const [scroller, base] of fallback.base) {
+      if (!scroller.isConnected) continue
+      dx += base.left - scroller.scrollLeft
+      dy += base.top - scroller.scrollTop
     }
-    return new DOMRect(f.rect.left + dx, f.rect.top + dy, f.rect.width, f.rect.height)
+    return new DOMRect(fallback.rect.left + dx, fallback.rect.top + dy, fallback.rect.width, fallback.rect.height)
   }
 
   /** 量出浮层相对锚点的固定偏移（打开那一帧记一次，之后滚动只平移不重新落位） */
@@ -2420,7 +2470,7 @@ export class Layers {
     this.popFocus = captureFocus()
     this.placePopover()
     this.popFollow = this.offsetOf(box, this.popAnchor?.() ?? null)
-    this.beginAnchorFallback(this.popAnchor?.() ?? null)
+    this.popFallback = this.beginAnchorFallback(this.popAnchor?.() ?? null, trigger?.el ?? null)
     // 窗口尺寸变了要重算（拖窗口边是桌面端常态）；正文滚动同理
     window.addEventListener('resize', this.reflow)
     window.addEventListener('scroll', this.reflow, true)
@@ -2450,10 +2500,10 @@ export class Layers {
   }
 
   /** 浮层随锚点滚动：保持打开那一刻的相对偏移，出屏裁切、滚回复原 */
-  private followPopover(): void {
+  private followPopover(e?: Event): void {
     const box = this.popEl
     if (!box || this.popDetached || !this.popFollow) return
-    const anchor = this.liveAnchor(this.popAnchor?.() ?? null)
+    const anchor = this.liveAnchor(this.popFallback, this.popAnchor?.() ?? null, e)
     if (!anchor) {
       this.closePopover()
       return
@@ -2461,9 +2511,9 @@ export class Layers {
     this.followBox(box, anchor, this.popFollow)
   }
 
-  private followToolPopover(): void {
+  private followToolPopover(e?: Event): void {
     if (!this.toolEl || !this.toolFollow) return
-    const anchor = this.liveAnchor(this.toolAnchor?.() ?? null)
+    const anchor = this.liveAnchor(this.toolFallback, this.toolAnchor?.() ?? null, e)
     if (!anchor) {
       this.closeToolPopover()
       return
@@ -2558,10 +2608,9 @@ export class Layers {
 
   /** 重算落位（`resize`／`scroll` 的监听体；箭头函数保证 `this` 与解绑是同一个引用） */
   private reflow = (e?: Event): void => {
-    if (e) this.noteScroll(e)
-    if (this.popFollow) this.followPopover()
+    if (this.popFollow) this.followPopover(e)
     else this.placePopover()
-    if (this.toolFollow) this.followToolPopover()
+    if (this.toolFollow) this.followToolPopover(e)
     else this.placeToolPopover()
   }
 
@@ -2575,6 +2624,7 @@ export class Layers {
     this.popDetached = true
     this.popAnchor = null
     this.popFollow = null
+    this.popFallback = null
     window.removeEventListener('resize', this.reflow)
     window.removeEventListener('scroll', this.reflow, true)
     this.popResize?.disconnect()
@@ -2592,7 +2642,7 @@ export class Layers {
     this.popDetached = false
     this.popAnchor = null
     this.popFollow = null
-    this.anchorFallback = null
+    this.popFallback = null
     this.popPlacement = 'below'
     this.popEl = null
     this.popHostsMenus = false
@@ -2640,6 +2690,7 @@ export class Layers {
     this.toolFocus = captureFocus()
     this.placeToolPopover()
     this.toolFollow = this.offsetOf(box, this.toolAnchor?.() ?? null)
+    this.toolFallback = this.beginAnchorFallback(this.toolAnchor?.() ?? null, null)
     window.addEventListener('resize', this.reflow)
     window.addEventListener('scroll', this.reflow, true)
     this.toolResize = new ResizeObserver(() => (this.toolFollow ? this.followToolPopover() : this.placeToolPopover()))
@@ -2659,6 +2710,7 @@ export class Layers {
     this.toolEl = null
     this.toolAnchor = null
     this.toolFollow = null
+    this.toolFallback = null
     this.toolClose = null
     this.toolFocusTarget = null
     this.toolPlacement = 'below'
