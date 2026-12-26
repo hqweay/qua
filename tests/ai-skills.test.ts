@@ -12,6 +12,7 @@ import {
   AGENT_SKILL_TAG,
   BUILTIN_AGENT_SKILL_AUTHOR,
   BUILTIN_SKILL_AUTHOR_ID,
+  BUILTIN_SKILL_SQL_ID,
   agentSkillsSnapshot,
   agentSkillSource,
   blockSkillBody,
@@ -155,6 +156,10 @@ test('内置「编写 Agent Skill」始终在列且可停用；块技能按偏�
   assert.match(builtinBody!.body, /安全边界/)
   assert.equal(builtinSkillBody({ ...resolvedDefault[0]!, id: 'builtin/other' }), null, '未知内置 id 不伪造正文')
 
+  const sql = builtinSkillBody(resolvedDefault[1]!)
+  assert.match(sql!.body, /field_values/)
+  assert.equal(sql!.truncated, false, '查询技能的正文要能整份给模型')
+
   const off = resolveAgentSkills(empty, { overrides: { [BUILTIN_SKILL_AUTHOR_ID]: false } })
   assert.equal(off[0]!.enabled, false)
 
@@ -163,9 +168,9 @@ test('内置「编写 Agent Skill」始终在列且可停用；块技能按偏�
     block(SKILL_ID, '正文', { _tags: [TAG_ID], name: '块技能', description: '说明', enabled: false }),
   ]
   const scan = scanAgentSkills({ forest })
-  assert.equal(resolveAgentSkills(scan, undefined)[1]!.enabled, false)
-  assert.equal(resolveAgentSkills(scan, { overrides: { [SKILL_ID]: true } })[1]!.enabled, true)
-  assert.equal(agentSkillsSnapshot(forest, [], { overrides: { [SKILL_ID]: true } }).skills.length, 2)
+  assert.equal(resolveAgentSkills(scan, undefined)[2]!.enabled, false)
+  assert.equal(resolveAgentSkills(scan, { overrides: { [SKILL_ID]: true } })[2]!.enabled, true)
+  assert.equal(agentSkillsSnapshot(forest, [], { overrides: { [SKILL_ID]: true } }).skills.length, 3)
 
   assert.deepEqual(normalizeAgentSkillsPrefs(null), undefined)
   assert.deepEqual(normalizeAgentSkillsPrefs({ overrides: { bad: 'yes', '': true, ok: true, nope: 1 } }), {
@@ -179,8 +184,8 @@ test('内置「编写 Agent Skill」始终在列且可停用；块技能按偏�
   assert.equal(matched.length, 1)
   assert.equal(matched[0]!.name, '块技能')
   assert.equal(matchAgentSkills(enabledSkills, '不存在的词').length, 0)
-  assert.equal(matchAgentSkills(enabledSkills, '').length, 2)
-  assert.equal(matchAgentSkills(resolveAgentSkills(scan, undefined), '').length, 1, '被停用的块技能不参与匹配')
+  assert.equal(matchAgentSkills(enabledSkills, '').length, 3)
+  assert.equal(matchAgentSkills(resolveAgentSkills(scan, undefined), '').length, 2, '被停用的块技能不参与匹配')
   assert.equal(matchAgentSkills(resolveAgentSkills(empty, undefined), 'AgentSkill').length, 1)
   assert.equal(normalizeAiPrefs({ configs: [], authMode: 'ask', skills: { overrides: { x: true } } }).skills?.overrides?.x, true)
   const legacy = normalizeAiPrefs({ configs: [], authMode: 'ask' })
@@ -251,12 +256,12 @@ test('统一快照合并块技能与文件技能：来源分组、覆盖旧偏�
   const scan = scanAgentSkills({ forest })
   const resolved = resolveAgentSkills(scan, { overrides: { 'codex:review': false } }, files)
   assert.deepEqual(resolved.map((s) => s.id), [
-    BUILTIN_SKILL_AUTHOR_ID, SKILL_ID, 'codex:review', 'opencode:anime', 'claude:orchestration',
+    BUILTIN_SKILL_AUTHOR_ID, BUILTIN_SKILL_SQL_ID, SKILL_ID, 'codex:review', 'opencode:anime', 'claude:orchestration',
   ])
   assert.equal(resolved.find((s) => s.id === 'codex:review')!.enabled, false)
   assert.equal(agentSkillSource(resolved[0]!), 'builtin')
-  assert.equal(agentSkillSource(resolved[1]!), 'block')
-  assert.equal(agentSkillSource(resolved[2]!), 'codex')
+  assert.equal(agentSkillSource(resolved[2]!), 'block')
+  assert.equal(agentSkillSource(resolved[3]!), 'codex')
 
   const snapshot = agentSkillsSnapshot(forest, [], { overrides: { 'codex:review': false } }, {
     skills: files,

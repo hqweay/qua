@@ -675,6 +675,13 @@ HEAD index.html 中文片段 9；找不到 1
 - **反证**（已跑）：`sql-chart.ts` 改成静态引、`setOption` 直接吃 `option`、`richText` 改成 `html`、去掉宽度比较、挂引擎后不记宽度 ⇒ 各报一条；还原即绿。`still` 改看动效档位这一条的反证未跑。
 - **配套**：哪些格子收、哪些拒，由 `tests/sql-blocks.test.ts` 钉；悬停时图形不消失、柱子真的长出来，由 `checks/probe-sql-chart-electron.mjs` 钉。
 
+### `[87]` 让 AI 写代码时，笔记内容与查询结果不进提示词
+
+- **查**：`src/core/ai/*-writer.ts` 引了 model、kb、storage、search，或读了查询回复的 `rows`、`columns`。
+- **为什么**：界面上写着「不发笔记内容」。试跑的结果就在手边，顺手拼进提示词不会报错，却让那句话变成假的。
+- **白名单**：无。标签名与字段名由装配层挑好递进来。
+- **反证**（已跑）：把 `reply.rows` 拼进失败原因、引 `model.ts` ⇒ 各报一行；还原即绿。
+
 ---
 
 ## 7. 维护姿势

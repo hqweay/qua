@@ -8,10 +8,12 @@
 import { t } from '../../../core/infra/msg.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { readChartOption } from '../../../core/query/sql-chart.ts'
+import type { SqlWriteRequest } from '../../../core/ai/sql-writer.ts'
 import type { SqlField } from '../../../core/query/sql-controls.ts'
 import { splitSqlSource, withSqlDefaults } from '../../../core/query/sql-source.ts'
 import { sqlErrorMessage, type SqlReply, type SqlValues } from '../../../core/query/sql.ts'
 import { createIcon } from '../../icons.ts'
+import { createAskRow, type AskOutcome } from './ask-row.ts'
 import { paintEmptyBody, type CodeProjection } from './code-text.ts'
 import { createSqlChart, type SqlChart } from './sql-chart.ts'
 import { createSqlFilters, type SqlPick } from './sql-filters.ts'
@@ -23,6 +25,8 @@ export interface SqlPort {
   fieldOf(name: string): SqlField | null
   /** 开候选菜单或日期浮层 */
   pick(p: SqlPick): void
+  /** 让 AI 写或改；`save` 只在跑通之后才会被叫到 */
+  write(req: SqlWriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
   /** 点一行：打开那一块 */
   open(blockId: string): void
   /** 库内容变了（已去抖）；返回退订 */
@@ -92,6 +96,43 @@ export function mountSqlProjection(
     foot.append(b)
     return b
   }
+  const onSave = opts.onSave
+  /** 只读的面写不进源码，就不给这个入口 */
+  const ask =
+    onSave && opts.port
+      ? createAskRow(block.id, {
+          placeholder: t('ui.sql.askPlaceholder'),
+          note: t('ui.sql.askNote'),
+          toggled: () => sync(),
+          run: (need, progress) => {
+            const from = source
+            const error = last?.status === 'error' || el.dataset.state === 'error' ? (note.textContent ?? '') : ''
+            return opts.port!.write({ need, code: source, error }, {
+              progress,
+              save: (code) => {
+                // 等的这一会儿用户自己改过：他的为准
+                if (source !== from) return { ok: false, text: t('ui.ask.changed') }
+                onSave(code)
+                return { ok: true }
+              },
+            })
+          },
+        })
+      : null
+  const byHand = document.createElement('button')
+  byHand.type = 'button'
+  byHand.className = 'blk-ask-hand'
+  byHand.textContent = t('ui.ask.byHand')
+  byHand.addEventListener('click', () => opts.onEdit?.())
+
+  const fix = document.createElement('button')
+  fix.type = 'button'
+  fix.className = 'blk-sql-fix'
+  fix.textContent = t('ui.ask.fix')
+  fix.hidden = true
+  fix.addEventListener('click', () => ask?.start(''))
+  foot.append(fix)
+  if (ask) button('sparkles', t('ui.ask.open'), () => ask.open())
   const swap = button('table', t('ui.sql.asTable'), () => {
     asTable = !asTable
     if (last) paint(last)
@@ -111,6 +152,7 @@ export function mountSqlProjection(
     el.dataset.state = reply.status
     delete el.dataset.face
     swap.hidden = true
+    fix.hidden = true
     const read = parts.chart !== null && reply.status === 'ok' && reply.rows.length > 0 ? readChartOption(parts.chart) : null
     if (!read?.ok || asTable) {
       chart?.dispose()
@@ -125,6 +167,7 @@ export function mountSqlProjection(
       const m = sqlErrorMessage(reply)
       body.replaceChildren()
       note.textContent = t(m.id, m.params)
+      fix.hidden = !ask || reply.code === 'unavailable'
       return
     }
     note.textContent = sqlCountText(reply)
@@ -152,20 +195,33 @@ export function mountSqlProjection(
     if (read && !read.ok) {
       el.dataset.state = 'error'
       note.textContent = t(read.id, read.params)
+      fix.hidden = !ask
     }
   }
 
   const sync = (): void => {
-    if (disposed || !stale || !visible) return
+    if (disposed) return
+    const empty = source.trim() === ''
+    if (empty && ask) {
+      // 空块：人多半不会写 SQL，先给「说需求」，自己写是旁边的一条路
+      seq++
+      painted = ''
+      paintEmptyBody(el, false)
+      delete el.dataset.face
+      ask.show()
+      el.replaceChildren(ask.el, byHand)
+      return
+    }
+    if (!stale || !visible) return
     stale = false
-    paintEmptyBody(el, source.trim() === '')
-    if (source.trim() === '') {
+    paintEmptyBody(el, empty)
+    if (empty) {
       seq++
       painted = ''
       el.replaceChildren()
       return
     }
-    if (!body.isConnected) el.replaceChildren(filters.el, body, foot)
+    if (!foot.isConnected) el.replaceChildren(...frame())
     if (!opts.port) {
       paint({ status: 'error', code: 'unavailable', detail: '' })
       return
@@ -196,6 +252,8 @@ export function mountSqlProjection(
     e.stopPropagation()
   })
 
+  const frame = (): HTMLElement[] => [...(ask ? [ask.el] : []), filters.el, body, foot]
+
   const unsubscribe = opts.port?.onChange(() => {
     if (runaway) return
     stale = true
@@ -206,17 +264,19 @@ export function mountSqlProjection(
     sync()
   })
   watcher.observe(el)
-  el.append(filters.el, body, foot)
+  el.append(...frame())
 
   return {
     el,
-    ownsClicks: () => source.trim() !== '',
+    ownsClicks: () => source.trim() !== '' || ask !== null,
     update(next) {
       const text = codeTextOf(next)
       if (text === source) return
+      const wasEmpty = source.trim() === ''
       source = text
       parts = splitSqlSource(source)
       filters.update(parts)
+      if (wasEmpty) ask?.close()
       stale = true
       sync()
     },
@@ -225,6 +285,7 @@ export function mountSqlProjection(
       watcher.disconnect()
       unsubscribe?.()
       filters.dispose()
+      ask?.dispose()
       chart?.dispose()
       el.remove()
     },
