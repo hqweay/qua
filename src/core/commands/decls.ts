@@ -31,6 +31,8 @@ const API_TITLE_KEYS: Record<string, MsgId> = {
   'core.api/ensure-tag': 'cmd.api.ensureTag',
   'core.api/add-choice': 'cmd.api.addChoice',
   'core.api/rename-property': 'cmd.api.renameProperty',
+  'core.api/render-markdown': 'cmd.api.renderMarkdown',
+  'core.api/read-asset': 'cmd.api.readAsset',
 }
 
 const API_COMMAND_DECLS: CommandDecl[] = API_COMMAND_OPS.map((op) => ({

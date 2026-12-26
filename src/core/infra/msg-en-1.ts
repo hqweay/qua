@@ -47,6 +47,8 @@ export const EN1 = {
   'cmd.api.ensureTag': 'Ensure tag (machine API)',
   'cmd.api.addChoice': 'Add choice (machine API)',
   'cmd.api.renameProperty': 'Rename property (machine API)',
+  'cmd.api.renderMarkdown': 'Render Markdown (machine API)',
+  'cmd.api.readAsset': 'Read asset (machine API)',
   'menu.kw.richtext': 'rich text',
   'cmd.selection.clear': 'Clear block selection',
   'cmd.selection.select-all-blocks': 'Select all blocks',

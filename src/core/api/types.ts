@@ -124,6 +124,30 @@ export interface ApiBacklinksResult {
   incomplete?: ReadIncomplete
 }
 
+/** `core.api/render-markdown` 引用的库内资产 */
+export interface ApiMarkdownAsset {
+  hash: string
+  mime: string
+  ext: string
+}
+
+/** `core.api/render-markdown` 的结果：单向投影；截断/不完整必须显式回传 */
+export interface ApiRenderMarkdownResult {
+  markdown: string
+  assets: ApiMarkdownAsset[]
+  truncated?: ReadTruncated
+  incomplete?: ReadIncomplete
+}
+
+/** `core.api/read-asset` 的结果：按 hash 读一份字节（base64） */
+export interface ApiReadAssetResult {
+  hash: string
+  mime: string
+  ext: string
+  size: number
+  base64: string
+}
+
 /** `core.api/get-block` 的结果：读模式，解析不到是 `{exists:false}` + warnings。 */
 export interface ApiGetBlockResult {
   exists: boolean

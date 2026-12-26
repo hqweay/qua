@@ -10,6 +10,8 @@ import type { MsgId } from '../infra/msg.ts'
 const QUA_TOOLS: Readonly<Record<string, MsgId>> = {
   find_blocks: 'ui.ai.tool.findNotes',
   get_block: 'ui.ai.tool.readNote',
+  render_markdown: 'ui.ai.tool.renderMarkdown',
+  read_asset: 'ui.ai.tool.readAsset',
   get_turn_context: 'ui.ai.tool.readContext',
   insert_markdown: 'ui.ai.tool.insertNote',
   update_block: 'ui.ai.tool.updateNote',

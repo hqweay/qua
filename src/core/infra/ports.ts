@@ -52,6 +52,8 @@ import type {
   ApiAddChoiceResult,
   ApiRenamePropertyResult,
   ApiUpdateResult,
+  ApiRenderMarkdownResult,
+  ApiReadAssetResult,
 } from '../api/types.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
 
@@ -1157,6 +1159,10 @@ export interface App {
   apiProposeRun(args: Record<string, unknown>): ApiCommandReply<ApiProposeRunResult>
   /** **机器接口·读单块**（`core.api/get-block`）：块摘要＋自然值属性，可选有界子块摘要。 */
   apiGetBlock(args: Record<string, unknown>): ApiCommandReply<ApiGetBlockResult>
+  /** **机器接口·Markdown 投影**（`core.api/render-markdown`）：与导出同一份书写器，回传引用资产与截断/不完整标记。 */
+  apiRenderMarkdown(args: Record<string, unknown>): ApiCommandReply<ApiRenderMarkdownResult>
+  /** **机器接口·读资产**（`core.api/read-asset`）：按 hash 读库内资产字节（base64，上限 8 MB）。 */
+  apiReadAsset(args: Record<string, unknown>): ApiCommandReply<ApiReadAssetResult>
   /** **机器接口·改块**（`core.api/update-block`）：text/tags/props/aliases 一笔事务原子写入。 */
   apiUpdateBlock(args: Record<string, unknown>): ApiCommandReply<ApiUpdateResult>
   /** **机器接口·删块**（`core.api/delete-block`）：软删到回收站，缺失时幂等返回 exists:false。 */

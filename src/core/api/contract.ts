@@ -115,8 +115,10 @@ const blockRefListSchema = (description: string, maxItems?: number): Record<stri
 })
 
 const KINDS = ['page', 'tag', 'journal', 'property', 'query', 'automation', 'note']
+/** `core.api/read-asset` 单份资产上限（base64 回传前的原始字节） */
+export const API_ASSET_BYTES_MAX = 8 * 1024 * 1024
 
-/** 14 条命令面操作：一条操作 = 一条命令 = 一个 MCP 工具（propose-run 仅 HTTP）。 */
+/** 16 条命令面操作：一条操作 = 一条命令 = 一个 MCP 工具（propose-run 仅 HTTP，read-asset 仅 HTTP）。 */
 export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
   {
     kind: 'command',
@@ -176,6 +178,57 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
       additionalProperties: false,
     },
     expose: { http: true, mcp: true },
+  },
+  {
+    kind: 'command',
+    command: 'core.api/render-markdown',
+    capability: 'read',
+    version: '1.0',
+    description:
+      'Project a block subtree to Markdown with the same writer as export. Returns markdown, referenced assets (hash/mime/ext in order), and truncated/incomplete flags when the read is not complete. omitRootTitle drops the generated root title (or the root line of a plain content root).',
+    input: {
+      type: 'object',
+      properties: {
+        block: blockRefSchema('Root block to project.'),
+        format: {
+          type: 'string',
+          enum: ['markdown-document', 'markdown-outline'],
+          description: 'Writer layout; default markdown-document.',
+        },
+        omitRootTitle: bool('Omit the root title line (page/journal/doc root) or the root line of a plain content block.'),
+        budget: {
+          type: 'object',
+          description: 'Read budget: maxNodes/maxChildren/maxChars/maxDepth. Truncation is reported in truncated.',
+          properties: {
+            maxNodes: { type: 'integer', minimum: 1, maximum: 20000 },
+            maxChildren: { type: 'integer', minimum: 0, maximum: 2000 },
+            maxChars: { type: 'integer', minimum: 1, maximum: 2000000 },
+            maxDepth: { type: 'integer', minimum: 0, maximum: 32 },
+          },
+          additionalProperties: false,
+        },
+      },
+      required: ['block'],
+      additionalProperties: false,
+    },
+    expose: { http: true, mcp: true },
+  },
+  {
+    kind: 'command',
+    command: 'core.api/read-asset',
+    capability: 'read',
+    version: '1.0',
+    description:
+      'Read one library asset by content hash as base64 (at most 8 MB). Returns hash, mime, ext, size and base64. Only exposed over HTTP for plugins and local callers; not an MCP model tool.',
+    input: {
+      type: 'object',
+      properties: {
+        hash: str('Asset content hash (lowercase SHA-256 hex).', { pattern: '^[0-9a-f]{64}$' }),
+      },
+      required: ['hash'],
+      additionalProperties: false,
+    },
+    expose: { http: true, mcp: false },
   },
   {
     kind: 'command',

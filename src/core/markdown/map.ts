@@ -485,6 +485,8 @@ export interface WriteOptions {
   assetPath?: (hash: string) => { url: string; image: boolean }
   find?: FindBlock
   logicalLibraryId?: string
+  /** 输出不带根自己的标题行（发布：标题进 frontmatter）；普通内容根连同它自己那一行一起省，只留子块 */
+  omitRootTitle?: boolean
   /** 松排（文档投影）：列表项与块之间空一行 */
   spread: boolean
   /** 这一层标题的派生级（1 起；页面导出时内容从 2 起） */
@@ -950,7 +952,7 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
  */
 function docRootNodes(root: Block, ctx: WriteCtx): MdBlock[] {
   const out: MdBlock[] = []
-  out.push({ type: 'heading', depth: 1, children: [{ type: 'text', value: titleOf(root, ctx.find) }] })
+  if (!ctx.omitRootTitle) out.push({ type: 'heading', depth: 1, children: [{ type: 'text', value: titleOf(root, ctx.find) }] })
   if ((hasList(root, 'page') || docModeOf(root)) && primaryAliasOf(root).trim() !== '') {
     const description = inlineToMdast(root.content, ctx)
     if (plainInlineText(description).trim() !== '') out.push(paragraphOf(description))
@@ -962,6 +964,7 @@ function docRootNodes(root: Block, ctx: WriteCtx): MdBlock[] {
 /** 页面/日记/文档抬头：根 H1，正文标题从 H2 起 */
 export function pageNodes(root: Block, ctx: WriteCtx): MdBlock[] {
   if (hasList(root, 'page') || isJournal(root) || docModeOf(root)) return docRootNodes(root, ctx)
+  if (ctx.omitRootTitle) return blockNodes(liveChildren(root, ctx), { ...ctx, level: Math.min(7, ctx.level + 1) })
   return blockNodes([root], ctx)
 }
 

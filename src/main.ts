@@ -252,6 +252,7 @@ import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { collectAllBlocks, deleteAssetsInBatches, scanUnusedAssets, type AssetGcScan } from './core/storage/asset-gc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
 import {
+  assetMetaOf,
   assetViewOf,
   formatBytesOf,
   loadAssetIndex,
@@ -7236,7 +7237,15 @@ const app: App = {
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
   // 机器接口：外部来源写机器事务（不进本地撤销栈）；应用内 run 并进该轮的撤销袋；需同意档写草稿提案
-  ...apiCommands({ kb: apiKb, run: apiRun, proposeRun: runProposalInbox.propose }),
+  ...apiCommands({
+    kb: apiKb,
+    run: apiRun,
+    proposeRun: runProposalInbox.propose,
+    assetMeta: (hash) => {
+      const m = assetMetaOf(hash)
+      return m ? { mime: m.mime, size: m.size } : undefined
+    },
+  }),
   ...calloutTypeCommands({
     kb,
     run: runTx,

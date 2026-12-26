@@ -376,6 +376,11 @@ export class KernelHost {
       kb: this.model.kb,
       run: this.apiRun,
       proposeRun: (automationId, targetIds) => this.proposeRun(automationId, targetIds),
+      assetMeta: (hash) => {
+        const m = this.session.assets.meta(hash)
+        return m ? { mime: m.mime, size: m.size } : undefined
+      },
+      readAsset: (hash) => this.session.assets.read(hash),
     }
     this.apiApp = apiCommands(deps) as unknown as App
     this.apiDispatch = createApiDispatcher({

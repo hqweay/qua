@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <main id="app">
+      <header class="head">
+        <h1 id="heading">发布到博客</h1>
+        <button id="refresh" type="button" class="ghost">刷新</button>
+      </header>
+
+      <p id="notice" class="notice" hidden></p>
+
+      <section id="configHint" class="card warn" hidden></section>
+      <section id="empty" class="card empty" hidden></section>
+
+      <section id="editor" hidden>
+        <div class="card target">
+          <div id="targetTitle" class="target-title"></div>
+          <div id="targetMeta" class="meta"></div>
+        </div>
+
+        <div class="field">
+          <label for="title" id="titleLabel">标题</label>
+          <input id="title" type="text" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="slug" id="slugLabel">Slug</label>
+          <input id="slug" type="text" autocomplete="off" spellcheck="false" />
+        </div>
+        <p id="warn" class="warn-text" hidden></p>
+        <p id="meta" class="meta"></p>
+
+        <div class="actions">
+          <button id="submit" type="button" class="primary">发布</button>
+          <button id="unpublish" type="button" class="danger" hidden>下架</button>
+        </div>
+
+        <details class="preview-box" open>
+          <summary id="previewLabel">预览</summary>
+          <pre id="preview" class="preview"></pre>
+        </details>
+
+        <section id="assetsBox" hidden>
+          <h2 id="assetsTitle">图片</h2>
+          <ul id="assets"></ul>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>

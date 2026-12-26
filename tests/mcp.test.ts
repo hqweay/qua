@@ -90,19 +90,20 @@ test('通知（无 id）一律 202 空响应；ping 回 {}；批量混排只回�
   assert.equal((batch.body[0] as { id: unknown }).id, 7)
 })
 
-test('tools/list：从契约生成一操作一工具（13 业务工具 + 3 宿主工具），含 14 条操作中仅 HTTP 的 propose-run 不进', async () => {
+test('tools/list：从契约生成一操作一工具（14 业务工具 + 3 宿主工具），仅 HTTP 的 propose-run / read-asset 不进', async () => {
   const { deps } = setup()
   const r = await processMcpPayload(rpc(1, 'tools/list'), deps)
   assert.equal(r.status, 200)
   const tools = (r.body as { result: { tools: typeof MCP_TOOLS } }).result.tools
   const mcpCommands = API_COMMAND_OPS.filter((op) => op.expose.mcp)
-  assert.equal(mcpCommands.length, 13)
+  assert.equal(mcpCommands.length, 14)
   assert.equal(mcpCommands.some((op) => op.command === 'core.api/propose-run'), false)
+  assert.equal(mcpCommands.some((op) => op.command === 'core.api/read-asset'), false)
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
     [...mcpCommands.map((op) => mcpToolNameOfCommand(op.command)), 'qua_ask_user', 'qua_web_fetch', 'qua_web_search'].sort(),
   )
-  assert.equal(tools.length, 16)
+  assert.equal(tools.length, 17)
   for (const t of tools) {
     assert.equal(typeof t.description, 'string')
     assert.ok(t.description.length > 10 && t.description.length < 700, t.name)
@@ -222,7 +223,7 @@ test('read scope：tools/list 只含 read 能力工具；写工具按契约 capa
   const list = await processMcpPayload(rpc(1, 'tools/list'), readDeps)
   assert.equal(list.status, 200)
   const names = (list.body as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name).sort()
-  assert.deepEqual(names, ['qua_ask_user', 'qua_find_blocks', 'qua_get_block', 'qua_web_fetch', 'qua_web_search'])
+  assert.deepEqual(names, ['qua_ask_user', 'qua_find_blocks', 'qua_get_block', 'qua_render_markdown', 'qua_web_fetch', 'qua_web_search'])
 
   const writeOps = API_COMMAND_OPS.filter((op) => op.expose.mcp && op.capability === 'write')
   for (const op of writeOps) {

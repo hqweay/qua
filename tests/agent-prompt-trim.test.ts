@@ -58,10 +58,10 @@ test('原生 MCP 工具可发现：tools/list 全量工具与 schema 结构保�
   const global = await listTools('write', true)
   const writeOps = apiOpsForMcp('write', false)
   assert.equal(write.tools.length, writeOps.length)
-  assert.equal(write.tools.length, 14)
+  assert.equal(write.tools.length, 15)
   assert.equal(read.tools.length, apiOpsForMcp('read', false).length)
-  assert.equal(read.tools.length, 3)
-  assert.equal(global.tools.length, 16)
+  assert.equal(read.tools.length, 4)
+  assert.equal(global.tools.length, 17)
   assert.deepEqual(write.tools.map((t) => t.name).sort(), writeOps.map((op) => mcpToolNameOf(op)).sort())
   for (const op of writeOps) {
     const tool = write.tools.find((t) => t.name === mcpToolNameOf(op))
@@ -80,9 +80,9 @@ test('原生 MCP 工具可发现：tools/list 全量工具与 schema 结构保�
     assert.ok(MCP_GUIDE.includes(mcpToolNameOf(op)), `guide 含 ${op.command} 工具行`)
   }
   // 加减标签（addTags／removeTags）占约 700B：换来不用先读再整份写回，也不会冲掉别的标签
-  assert.ok(sizeOf(write) < 17500, `CLI write tools/list 体积：${sizeOf(write)}B`)
-  assert.ok(sizeOf(read) < 7000, `CLI read tools/list 体积：${sizeOf(read)}B`)
-  assert.ok(sizeOf(global) < 18500, `全局 write+web tools/list 体积：${sizeOf(global)}B`)
+  assert.ok(sizeOf(write) < 20000, `CLI write tools/list 体积：${sizeOf(write)}B`)
+  assert.ok(sizeOf(read) < 8500, `CLI read tools/list 体积：${sizeOf(read)}B`)
+  assert.ok(sizeOf(global) < 21000, `全局 write+web tools/list 体积：${sizeOf(global)}B`)
   assert.ok(sizeOf(write.tools.map((t) => t.description)) < 2800, '工具 description 总字节精简')
 })
 

@@ -125,6 +125,32 @@ interface QuaApi {
       warnings: string[]
     }
   }
+  /** 把一块（通常是一页）读成 Markdown 文本；和导出共用同一份规则，不改笔记 */
+  'render-markdown': {
+    args: {
+      block: QuaBlockRef
+      /** 'markdown-document'（默认）或 'markdown-outline' */
+      format?: 'markdown-document' | 'markdown-outline'
+      /** 不带根标题（页面/日记/文档根，或普通内容根自己那一行） */
+      omitRootTitle?: boolean
+      /** 内容很多时限制读取；被截断会在 truncated 里说明 */
+      budget?: { maxNodes?: number; maxChildren?: number; maxChars?: number; maxDepth?: number }
+    }
+    result: {
+      markdown: string
+      /** 正文引用到的库内资产（按出现顺序去重）；用 read-asset 取字节 */
+      assets: { hash: string; mime: string; ext: string }[]
+      /** 被节点/子块/字符预算截断时出现 */
+      truncated?: { reason: string; omitted: number }
+      /** 子树不全（页面未完整装载）时出现；发布前应当停手 */
+      incomplete?: { at: string; reason: string }
+    }
+  }
+  /** 按内容 hash 读库内一份资产（base64，最多 8 MB）；只读 */
+  'read-asset': {
+    args: { hash: string }
+    result: { hash: string; mime: string; ext: string; size: number; base64: string }
+  }
   /** 取一块（block）或最多 50 块（blocks，结果在 results 里） */
   'get-block': {
     args: {

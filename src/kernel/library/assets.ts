@@ -91,6 +91,8 @@ export interface AssetStore {
   putFromPath(path: string): Promise<AssetMeta>
   /** 全库元信息（随库装载一次；**不读字节**） */
   rows(): AssetMeta[]
+  /** 单份元信息（按 hash；没有这一行 ⇒ undefined） */
+  meta(hash: string): AssetMeta | undefined
   /** 协议处理器用：hash → 文件路径与类型；没有这一行 ⇒ `null` */
   locate(hash: string): { path: string; mime: string } | null
   /**
@@ -373,6 +375,9 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
 
     rows() {
       return [...metas.values()]
+    },
+    meta(hash) {
+      return metas.get(hash)
     },
 
     locate(hash) {

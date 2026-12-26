@@ -14,7 +14,7 @@
 import { type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { type FindBlock } from '../relations/ref.ts'
-import { blockReadEnv, readBlockTree, walkReadNodes } from '../read/index.ts'
+import { blockReadEnv, readBlockTree, walkReadNodes, type ReadIncomplete, type ReadLimits, type ReadTruncated } from '../read/index.ts'
 import type { Content } from '../model/runs.ts'
 import type { MdRoot } from './decode.ts'
 import { inlineToMdast, pageNodes, rootsNodes, type WriteOptions } from './map.ts'
@@ -22,6 +22,11 @@ import { encodeMdast } from './encode.ts'
 
 export const MARKDOWN_FORMATS = ['markdown-outline', 'markdown-document'] as const
 export type MarkdownFormat = (typeof MARKDOWN_FORMATS)[number]
+
+export interface MarkdownReadInfo {
+  truncated?: ReadTruncated
+  incomplete?: ReadIncomplete
+}
 
 export interface MarkdownOptions {
   pagePaths?: WriteOptions['pagePaths']
@@ -33,6 +38,14 @@ export interface MarkdownOptions {
    * 没有（web 单库 / 测试瘦调用）⇒ 保持旧的块内链接，不假造一个跨库地址。
    */
   logicalLibraryId?: string
+  /** 根标题不进正文（发布时标题住 frontmatter）；普通内容根连同自己那一行一起省 */
+  omitRootTitle?: boolean
+  /** 读取预算：裁的是子树（节点数/子块数/深度）；缺省整棵 */
+  limits?: ReadLimits
+  /** 部分装载时问宿主这一块的子块集合是否已知；缺省当作完整 */
+  childrenKnown?: (id: string) => boolean
+  /** 一次读取的截断/不完整回执（出口要显式说不完整，不能假装导出全文） */
+  onRead?: (info: MarkdownReadInfo) => void
 }
 
 /** 格式注册表：**core 闭合清单**。插件注册等插件宿主落地再说，不先开空口。 */
@@ -45,14 +58,26 @@ export function renderMarkdown(format: MarkdownFormat, root: Block, opts: Markdo
   return FORMATS[format](root, opts)
 }
 
-function readChildrenOf(roots: readonly Block[], find?: FindBlock): (blockId: string) => readonly Block[] | undefined {
+function readChildrenOf(
+  roots: readonly Block[],
+  find?: FindBlock,
+  limits?: ReadLimits,
+  onRead?: (info: MarkdownReadInfo) => void,
+  childrenKnown?: (id: string) => boolean,
+): (blockId: string) => readonly Block[] | undefined {
   const byId = new Map<string, Block>()
   walkForest(roots, (block) => {
     byId.set(block.id, block)
   })
-  const tree = readBlockTree(blockReadEnv(roots, find ? { find } : {}), roots).value
+  const env = blockReadEnv(roots, find ? { find } : {})
+  if (childrenKnown) env.childrenKnown = childrenKnown
+  const read = readBlockTree(env, roots, limits ?? {})
+  onRead?.({
+    ...(read.truncated ? { truncated: read.truncated } : {}),
+    ...(read.incomplete ? { incomplete: read.incomplete } : {}),
+  })
   const children = new Map<string, Block[]>()
-  walkReadNodes(tree, (node) => {
+  walkReadNodes(read.value, (node) => {
     const kids: Block[] = []
     for (const child of node.children) {
       const block = byId.get(child.view.id)
@@ -73,9 +98,10 @@ const writeOptions = (
   ...(opts.assetPath ? { assetPath: opts.assetPath } : {}),
   ...(opts.find ? { find: opts.find } : {}),
   ...(opts.logicalLibraryId ? { logicalLibraryId: opts.logicalLibraryId } : {}),
+  ...(opts.omitRootTitle ? { omitRootTitle: true } : {}),
   spread,
   level,
-  ...(roots ? { childrenOf: readChildrenOf(roots, opts.find) } : {}),
+  ...(roots ? { childrenOf: readChildrenOf(roots, opts.find, opts.limits, opts.onRead, opts.childrenKnown) } : {}),
 })
 
 /** 规范书写器收尾会留一个换行；出口投影不带首尾空行（与旧出口逐字一致） */
