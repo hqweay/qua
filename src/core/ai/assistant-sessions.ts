@@ -16,7 +16,7 @@ import {
   type AssistantAttachment, type AssistantAttachmentKind,
 } from './assistant-attachments.ts'
 import { normalizeAssistantPermissionMode, type AssistantPermissionMode } from './assistant-permission.ts'
-import type { AssistantMaterialRef } from './assistant-material.ts'
+import { materialScopeOf, type AssistantMaterialRef } from './assistant-material.ts'
 import { normalizeAssistantQuotes, type AssistantQuote } from './assistant-quotes.ts'
 import { normalizeAssistantSteers, type AssistantSteerRecord } from './assistant-queue.ts'
 import {
@@ -248,21 +248,6 @@ function normalizeScope(raw: unknown): BatchScope {
   return out
 }
 
-function mergeScopes(base: BatchScope, extra: BatchScope): BatchScope {
-  const out = base.map(source => ({ ...source, via: [...source.via] }))
-  const at = new Map(out.map((source, index) => [source.id, index]))
-  for (const source of extra) {
-    const index = at.get(source.id)
-    if (index === undefined) {
-      at.set(source.id, out.length)
-      out.push({ id: source.id, via: [...source.via] })
-      continue
-    }
-    for (const host of source.via) if (!out[index]!.via.includes(host)) out[index]!.via.push(host)
-  }
-  return out
-}
-
 function normalizeRefs(raw: unknown): AssistantMaterialRef[] {
   if (!Array.isArray(raw)) return []
   const refs: AssistantMaterialRef[] = []
@@ -291,12 +276,7 @@ function normalizeMaterials(raw: unknown): AssistantSessionMaterials {
   const o = rawObject(raw)
   if (!o) return { kind: 'explicit', scope: [] }
   const refs = normalizeRefs(o.refs)
-  const scope = (() => {
-    if (!refs.length) return normalizeScope(o.scope)
-    let out: BatchScope = []
-    for (const ref of refs) out = mergeScopes(out, ref.scope)
-    return out
-  })()
+  const scope = refs.length ? materialScopeOf(refs) : normalizeScope(o.scope)
   if (o.kind === 'page') {
     const pageId = typeof o.pageId === 'string' ? o.pageId.trim() : ''
     if (pageId) {
