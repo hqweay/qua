@@ -24,6 +24,8 @@
 
 不需要面板：删掉三个 `panel` 文件、`plugin.json` 里的 `panels`，以及 `index.js` 里打开面板的那条命令。
 
+用户在 **设置 → 插件 → 斜杠菜单与右键菜单** 里可以隐藏你登记的斜杠/右键项，或调整同组内的先后（只影响这台电脑）。
+
 ## 先改这几处
 
 1. `plugin.json`：`id`（小写字母、数字、连字符）、`name`、`description`、`author`、`icon`（[Lucide](https://lucide.dev/icons/) 图标名前面加 `lucide:`）。

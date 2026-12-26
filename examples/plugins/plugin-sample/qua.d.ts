@@ -276,9 +276,9 @@ interface Qua {
     hidden?: boolean
     run: (at: QuaContext) => unknown
   }): void
-  /** 登记一条右键菜单。只能写在 index.js 里 */
+  /** 登记一条右键菜单。只能写在 index.js 里；用户可以在设置里隐藏或调整同组顺序 */
   menu(o: { id: string; title: string; icon?: string; on?: 'block' | 'page' | 'tag'; run: (at: QuaContext) => unknown }): void
-  /** 登记一条斜杠命令。只能写在 index.js 里 */
+  /** 登记一条斜杠命令。只能写在 index.js 里；用户可以在设置里隐藏或调整同组顺序 */
   slash(o: { id: string; title: string; icon?: string; keywords?: string[]; run: (at: QuaContext) => unknown }): void
 
   /** 读写笔记。写之前要在 plugin.json 的 permissions 里声明 read 或 write */

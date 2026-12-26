@@ -259,7 +259,7 @@ Pick a light theme and a dark theme separately, or follow the system. Several li
 
 ## Plugins
 
-The desktop app runs plugins (Settings → Plugins) from a zip package or a folder in `<Qua data root>/plugins/`. They can add commands, context-menu and slash items, side panels and their own settings. Plugins run isolated from the app; whether one can read or change notes, and which sites it can reach, is declared up front and shown next to its switch. Everything changed in one action is undone in one step. New plugin adds a working template that is already on, and changes apply when you save. Plugins can also bring themes. See [Writing plugins](插件开发.md) (Chinese, with an English summary).
+The desktop app runs plugins (Settings → Plugins) from a zip package or a folder in `<Qua data root>/plugins/`. They can add commands, context-menu and slash items, side panels and their own settings. Under **Settings → Plugins → Slash and context menus**, users can hide or reorder plugin rows within their group; that preference stays on this computer. Plugins run isolated from the app; whether one can read or change notes, and which sites it can reach, is declared up front and shown next to its switch. Everything changed in one action is undone in one step. New plugin adds a working template that is already on, and changes apply when you save. Plugins can also bring themes. See [Writing plugins](插件开发.md) (Chinese, with an English summary).
 
 ## Media blocks
 

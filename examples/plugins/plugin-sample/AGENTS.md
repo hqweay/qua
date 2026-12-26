@@ -10,6 +10,7 @@
 
 - `index.js` 跑在隔离的 Worker 里：没有 `window`、`document`、`localStorage`、`fetch`、`require`，不能写 `import`，顶层不能写 `await`。5 秒内要执行完，否则算启动失败。
 - 登记命令和菜单（`qua.command`、`qua.menu`、`qua.slash`）只能写在 `index.js` 顶层。
+- 用户可以在设置 → 插件里隐藏或调整斜杠/右键菜单里插件行的顺序；不要假设这些行一定出现或顺序固定。
 - 面板是隔离的网页：不能联网、不能用 `localStorage`、碰不到应用界面。分别改用 `qua.fetch`、`qua.data`、`qua.api`。面板脚本用 `<script type="module">`，可以 `import` 包里的其他文件。
 - 没有 Node，也没有构建步骤。不要加依赖；确实需要时，打包成一个文件再放进来。
 
