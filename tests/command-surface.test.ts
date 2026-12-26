@@ -51,7 +51,7 @@ test('键位：⌘P 只开命令面板，⌘K 只开全局搜索，⌘F 只开�
   assert.equal(onF[0]?.when, '!codeEditorFocus', '代码岛里 ⌘F 归 CM6 的块内搜索')
 })
 
-test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V／⌘⇧V', () => {
+test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V；粘贴为镜像不占默认键位', () => {
   const onCommand = BINDINGS.filter((b) => b.kind === 'keymap' && b.command === 'core.editor/paste-markdown')
   assert.deepEqual(onCommand.map((b) => b.key), ['mod+alt+v'])
   assert.equal(onCommand[0]?.when, 'editorTextFocus && !codeEditorFocus', '代码块里让 CM6 留住原生粘贴')
@@ -59,6 +59,15 @@ test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V／⌘
     BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+alt+v').map((b) => b.command),
     ['core.editor/paste-markdown'],
     '⌘⌥V 只有这一义',
+  )
+  assert.deepEqual(
+    BINDINGS.filter((b) => b.kind === 'keymap' && b.command === 'core.embed/paste'),
+    [],
+    '粘贴为镜像只走菜单（插入 › 粘贴为…），不再占 ⌘⇧V',
+  )
+  assert.ok(
+    BINDINGS.some((b) => b.kind === 'menu' && b.command === 'core.embed/paste' && b.args?.view === 'mirror'),
+    '菜单里的镜像入口仍在',
   )
 })
 

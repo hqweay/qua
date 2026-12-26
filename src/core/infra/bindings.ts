@@ -202,7 +202,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/cut-blocks', kind: 'keymap', key: 'mod+x', when: 'blockSelection || mirrorElementSelected || (editorTextFocus && selectionEmpty)', layer: 'core' },
   { command: 'core.editor/paste-into-selection', kind: 'keymap', key: 'mod+v', when: 'blockSelection', layer: 'core' },
   // 粘贴 Markdown 是显式命令；⌘⌥V / Ctrl+Alt+V 取「另一种粘贴」的语义。
-  // ⌘⇧V 已归粘贴为镜像，⌘⌥⇧V 是系统「粘贴并匹配样式」；代码块里让 CM6 留住原生粘贴。
+  // ⌘⌥⇧V 是系统「粘贴并匹配样式」；代码块里让 CM6 留住原生粘贴。
   { command: 'core.editor/paste-markdown', kind: 'keymap', key: 'mod+alt+v', when: 'editorTextFocus && !codeEditorFocus', layer: 'core' },
   { command: 'core.page/new', kind: 'keymap', key: 'mod+shift+n', when: '', layer: 'core' },
   { command: 'core.view/toggle-theme', kind: 'keymap', key: 'mod+shift+l', when: '', layer: 'core' },
@@ -231,9 +231,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.journal/review', kind: 'keymap', key: 'mod+shift+r', args: { days: 3 }, when: '!editorTextFocus', layer: 'core' },
   { command: 'core.journal/review', kind: 'keymap', key: 'mod+alt+shift+r', args: { days: 7 }, when: '!editorTextFocus', layer: 'core' },
   { command: 'core/bindings/list', kind: 'keymap', key: 'mod+shift+/', when: '', layer: 'core' },
-  // 粘贴为镜像：看法轴的键位（同一块贴成块位置的露面）。原占用者虚拟化开关退到命令面板
-  // （键位只是加速器，面板照常可达）；调试开关不占 ⌘⇧V 这样的黄金位。
-  { command: 'core.embed/paste', kind: 'keymap', key: 'mod+shift+v', when: 'blockFocused', args: { view: 'mirror' }, layer: 'core' },
+  // 粘贴为镜像不占默认键位：入口在「插入 › 粘贴为…」菜单里，⌘⇧V 不再有专属动作。
   // Esc 的最后一层语义：档位轴退一档（常规时 `axisActive` 为假 ⇒ 不命中，Esc 落到关浮层那条）。
   //
   // ⚠️ **`when` 里不许再挂 `!blockSelection`**（2026-11-26 修）：解析是**反向遍历、
