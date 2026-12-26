@@ -3402,6 +3402,38 @@ const blankComments = (s) =>
   })
 }
 
+/* [84] 查询结果只当文字画：每一格都可能是用户贴进笔记的标签 */
+{
+  const dir = 'src/view/editor/code-projections'
+  const files = srcFiles.filter((f) => /\/code-projections\/sql[^/]*\.ts$/.test(`/${rel(f)}`))
+  const RAW = /^(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|createContextualFragment|parseFromString|srcdoc)$/
+  const hits = []
+  let texts = 0
+  for (const f of files) {
+    const { sf } = tsFile(f)
+    const visit = (node) => {
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const name = ts.isPropertyAccessExpression(node) ? node.name.text : node.argumentExpression.getText(sf).replace(/['"`]/g, '')
+        if (name === 'textContent') texts++
+        if (RAW.test(name)) hits.push(`${rel(f)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} 用了 ${name}：笔记里的标签会真的跑起来`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const idle = files.length === 0 || texts === 0
+  add({
+    id: 84,
+    title: '查询结果只当文字画，不拼 HTML',
+    method: 'TypeScript AST：`code-projections/sql*.ts` 里不许访问 innerHTML／outerHTML／insertAdjacentHTML／setHTMLUnsafe／createContextualFragment／parseFromString／srcdoc',
+    scope: `${dir}/sql*.ts（${files.length} 个文件，${texts} 处 textContent）`,
+    whitelist: '无（图标走 createIcon，不在这几个文件里拼）',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到画结果的文件或 textContent：改名了，本条在空转'] : hits,
+    note: '结果的每一格都来自笔记正文，剪藏来的网页片段拼成 HTML 就会执行。反证：sql-result.ts 把 textContent 换成 innerHTML ⇒ 报该行；还原即绿',
+  })
+}
+
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {
   const hits = []

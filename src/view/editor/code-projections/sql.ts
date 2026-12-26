@@ -2,13 +2,15 @@
  * SQL 查询块的**读态投影**：`_lang='qua-sql'` 的源 → 结果表。
  *
  * 源是事实、结果是投影：每次现算，不落库。查询怎么跑、点一行去哪都由装配层注入
- * （`SqlPort`），这里只管画和「什么时候该重跑」：看得见才跑，库变了先记着，滚回来再补。
+ * （`SqlPort`），这里只管「什么时候该重跑」：看得见才跑，库变了先记着，滚回来再补。
+ * 结果长什么样在 `sql-result.ts`。
  */
 import { t } from '../../../core/infra/msg.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
-import { SQL_ID_COLUMN, sqlErrorMessage, type SqlCell, type SqlReply } from '../../../core/query/sql.ts'
+import { sqlErrorMessage, type SqlReply } from '../../../core/query/sql.ts'
 import { createIcon } from '../../icons.ts'
 import { paintEmptyBody, type CodeProjection } from './code-text.ts'
+import { paintSqlResult, type SqlRows } from './sql-result.ts'
 
 export interface SqlPort {
   run(sql: string, blockId: string): Promise<SqlReply>
@@ -18,31 +20,13 @@ export interface SqlPort {
   onChange(listener: () => void): () => void
 }
 
-/** 结果表怎么画（纯判据）：块 id 列收起来当地址；只有它一列时照画，不给一张空表 */
-export function sqlTableOf(reply: Extract<SqlReply, { status: 'ok' }>): {
-  columns: { name: string; at: number; numeric: boolean }[]
-  idAt: number
-} {
-  const idAt = reply.columns.indexOf(SQL_ID_COLUMN)
-  const columns = reply.columns
-    .map((name, at) => ({
-      name,
-      at,
-      numeric: reply.rows.some((r) => r[at] !== null) && reply.rows.every((r) => r[at] === null || typeof r[at] === 'number'),
-    }))
-    .filter((c) => c.at !== idAt || reply.columns.length === 1)
-  return { columns, idAt }
-}
-
 /** 计数那一句：没画全就把总数一起说，不让人把一部分当成全部 */
-export function sqlCountText(reply: Extract<SqlReply, { status: 'ok' }>): string {
+export function sqlCountText(reply: SqlRows): string {
   const shown = reply.rows.length
   if (!reply.exact) return t('ui.sql.countOver', { shown, total: reply.total })
   if (shown < reply.total) return t('ui.sql.countPart', { shown, total: reply.total })
   return t('ui.sql.count', { total: reply.total })
 }
-
-const cellText = (v: SqlCell): string => (v === null ? '–' : String(v))
 
 export function mountSqlProjection(
   block: Block,
@@ -94,6 +78,7 @@ export function mountSqlProjection(
     if (key === painted) return
     painted = key
     el.dataset.state = reply.status
+    delete el.dataset.face
     if (reply.status === 'indexing') {
       body.replaceChildren()
       note.textContent = t('ui.sql.indexing')
@@ -106,35 +91,7 @@ export function mountSqlProjection(
       return
     }
     note.textContent = sqlCountText(reply)
-    if (reply.rows.length === 0) {
-      body.replaceChildren()
-      return
-    }
-    const { columns, idAt } = sqlTableOf(reply)
-    const table = document.createElement('table')
-    const head = table.createTHead().insertRow()
-    for (const c of columns) {
-      const th = document.createElement('th')
-      th.scope = 'col'
-      th.textContent = c.name
-      if (c.numeric) th.dataset.num = '1'
-      head.append(th)
-    }
-    const rows = table.createTBody()
-    for (const r of reply.rows) {
-      const tr = rows.insertRow()
-      const id = idAt < 0 ? null : r[idAt]
-      if (typeof id === 'string') {
-        tr.dataset.open = id
-        tr.tabIndex = 0
-      }
-      for (const c of columns) {
-        const td = tr.insertCell()
-        td.textContent = cellText(r[c.at] ?? null)
-        if (c.numeric) td.dataset.num = '1'
-      }
-    }
-    body.replaceChildren(table)
+    el.dataset.face = paintSqlResult(body, reply)
   }
 
   const sync = (): void => {

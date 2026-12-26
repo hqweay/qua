@@ -3,7 +3,8 @@
  *
  * 单测管「查得对、绕不过」，这里管接线：执行进程真的起得来、死循环掐得掉而窗口不卡、
  * 掐掉之后还能接着查。先 `build:test` 与 `build:electron`，再
- * `node checks/probe-sql-electron.mjs`；给 `QUA_SHOT=目录` 会顺手存两张图。
+ * `node checks/probe-sql-electron.mjs`；给 `QUA_SHOT=目录` 会顺手存图。
+ * 窗口默认不露面，想看着它跑就给 `QUA_SHOW=1`。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,7 +23,8 @@ const check = (name, ok, got) => {
   console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : `  ${JSON.stringify(got)}`}`)
 }
 
-const app = await _electron.launch({ args: [ROOT, `--user-data-dir=${dir}`], env })
+const quiet = process.env.QUA_SHOW ? [] : ['-r', join(ROOT, 'checks/quiet-window.cjs')]
+const app = await _electron.launch({ args: [...quiet, ROOT, `--user-data-dir=${dir}`], env, timeout: 30_000 })
 try {
   const page = await app.firstWindow()
   page.on('pageerror', (e) => check('没有未捕获的错误', false, e.message))
@@ -36,7 +38,12 @@ try {
         note: el.querySelector('.blk-sql-note')?.textContent,
         head: [...el.querySelectorAll('th')].map((x) => x.textContent),
         rows: [...el.querySelectorAll('tbody tr')].map((r) => [...r.cells].map((c) => c.textContent)),
-        h: Math.round(el.getBoundingClientRect().height),
+        face: el.dataset.face,
+        cards: [...el.querySelectorAll('.blk-sql-card')].map((c) => [...c.children].map((x) => x.textContent)),
+        fills: [...el.querySelectorAll('.blk-sql-fill')].map((x) => {
+          const track = x.parentElement.getBoundingClientRect().width
+          return Math.round((x.getBoundingClientRect().width / track) * 100)
+        }),
       }
     })
   const until = async (pred, ms = 8000) => {
@@ -93,6 +100,25 @@ try {
   await page.locator('#editor .blk-sql-note').click()
   await page.waitForTimeout(200)
   check('点结果区不会误进源码', before === 0 && (await page.locator('#editor .blk-code-edit').count()) === 0)
+
+  await write(`SELECT count(*) AS "笔记总数(条)", 250 AS "任务总数(个)", 78 AS "完成率(%)",
+    17 AS "项目总数(个)", 6 AS "项目完成率(%)" FROM blocks WHERE text LIKE '苹果%'`)
+  ;[ok, got] = await until((f) => f.face === 'cards')
+  check(
+    '一行全是数：画成卡片，百分比并进左边那张',
+    ok && JSON.stringify(got.cards) === JSON.stringify([['笔记总数', '3条'], ['任务总数', '250个', '完成率 78%', ''], ['项目总数', '17个', '项目完成率 6%', '']]),
+    got,
+  )
+  check('刻度长短跟着数走', ok && Math.abs(got.fills[0] - 78) <= 3 && Math.abs(got.fills[1] - 6) <= 3, got?.fills)
+  await shot('sql-cards')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot('sql-cards-dark')
+  await page.emulateMedia({ colorScheme: null })
+  await write("SELECT '知识管理' AS 领域, 42 AS 条数 UNION ALL SELECT '内容创作', 21 UNION ALL SELECT '<b>身心健康</b>', 7 ORDER BY 2 DESC")
+  ;[ok, got] = await until((f) => f.rows.length === 3 && f.fills.length === 3)
+  check('名称＋数量：按最大值画占比条', ok && got.fills.join() === '100,50,17', got)
+  check('结果里的标签只是字', ok && got.rows[2][0] === '<b>身心健康</b>', got?.rows)
+  await shot('sql-bars')
 
   await write('SELECT titel FROM blocks')
   ;[ok, got] = await until((f) => f.state === 'error')

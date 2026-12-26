@@ -652,6 +652,13 @@ HEAD index.html 中文片段 9；找不到 1
 - **反证**（已跑）：`electron/library/windows.ts` 引 `runUserSql` ⇒ 报该行；删 `readOnly` 或 `setAuthorizer` ⇒ 各报一条；还原即绿。
 - **配套**：同名 CTE、不点名列的计数这类绕法静态看不出来，由 `tests/sql-run.test.ts` 逐条钉住。
 
+### `[84]` 查询结果只当文字画
+
+- **查**：`src/view/editor/code-projections/sql*.ts` 里访问 `innerHTML`、`insertAdjacentHTML` 这类能把字符串变成元素的接口。
+- **为什么**：结果的每一格都来自笔记正文，其中有剪藏来的网页片段；拼成 HTML 就会真的执行。
+- **白名单**：无。图标走 `createIcon`。
+- **反证两向**（已跑）：`sql-result.ts` 的一处 `textContent` 换成 `innerHTML`、另一处写成 `['innerHTML']` ⇒ 各报一行；还原即绿。
+
 ---
 
 ## 7. 维护姿势

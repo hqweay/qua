@@ -7260,13 +7260,23 @@ button.blk-auto-chip {
   cursor: pointer;
 }
 /*
- * **SQL 查询块的读态**：一张在盒内滚的结果表，表头与底下的计数一直看得见。
+ * **SQL 查询块的读态**：表在盒内滚，表头与底下的计数一直看得见；数字卡片各自成框，
+ * 外面那层框就撤掉，免得框里套框。
  */
+.blk-code-body:has(> .blk-sql-read) {
+  background: var(--ui-surface);
+  border-radius: var(--ui-radius-lg);
+}
+.blk-code-body:has(> .blk-sql-read[data-face='cards']) {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+}
 .blk-sql-read {
+  position: relative;
   display: flex;
   flex-direction: column;
   max-height: calc(var(--ui-diagram-max-h) - 2 * var(--ui-sep));
-  background: var(--ui-surface);
   font-size: var(--ui-fs-sm);
   cursor: default;
   outline: none;
@@ -7282,22 +7292,46 @@ button.blk-auto-chip {
 }
 .blk-sql-body th,
 .blk-sql-body td {
-  padding: var(--ui-gap-2) var(--ui-gap-3);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid var(--ui-border-subtle);
   overflow-wrap: break-word;
+}
+.blk-sql-body :is(th, td):first-child {
+  padding-inline-start: var(--ui-gap-5);
+}
+.blk-sql-body :is(th, td):last-child {
+  padding-inline-end: var(--ui-gap-5);
 }
 .blk-sql-body th {
   position: sticky;
   top: 0;
+  padding-block: var(--ui-gap-4) var(--ui-gap-3);
   background: var(--ui-surface);
-  color: var(--ui-text-secondary);
-  font-weight: var(--ui-fw-medium);
+  box-shadow: inset 0 calc(-1 * var(--ui-sep)) var(--ui-border-subtle);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-normal);
   white-space: nowrap;
+}
+.blk-sql-body td {
+  color: var(--ui-text-secondary);
+}
+.blk-sql-body td:first-child {
+  color: var(--ui-text);
+}
+.blk-sql-body tbody tr + tr > td {
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
 .blk-sql-body [data-num='1'] {
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.blk-sql-body td[data-num='1'] {
+  color: var(--ui-text);
+}
+.blk-sql-body [data-time='1'] {
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .blk-sql-body tr[data-open] {
@@ -7306,12 +7340,108 @@ button.blk-auto-chip {
 .blk-sql-body tr[data-open]:hover {
   background: var(--ui-bg-hover);
 }
+/* 占比条：条在左、数字在右，数字列仍然对齐 */
+.blk-sql-share {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-4);
+}
+.blk-sql-n {
+  min-width: 4ch;
+}
+.blk-sql-bar {
+  flex: 1 1 auto;
+  min-width: var(--ui-gap-7);
+  height: var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg-hover);
+  overflow: hidden;
+}
+.blk-sql-fill {
+  display: block;
+  width: var(--fill);
+  height: 100%;
+  background: var(--ui-text);
+}
+.blk-sql-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--ui-gap-4);
+}
+.blk-sql-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  padding: var(--ui-gap-5);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+.blk-sql-card:only-child {
+  max-width: 320px;
+}
+.blk-sql-label,
+.blk-sql-sub {
+  color: var(--ui-text-secondary);
+  overflow-wrap: anywhere;
+}
+.blk-sql-value {
+  color: var(--ui-text);
+  font-size: var(--ui-fs-2xl);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.blk-sql-unit {
+  margin-inline-start: var(--ui-gap-3);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
+}
+/* 一格一格的刻度：轨道与填充共用一张遮罩（只取不透明度），宽度都取整格，不会切出半格 */
+.blk-sql-ticks {
+  --tick: 8px;
+  display: block;
+  width: round(down, 100%, var(--tick));
+  height: var(--ui-gap-5);
+  margin-block-start: var(--ui-gap-2);
+  background: var(--ui-border-subtle);
+  mask-image: repeating-linear-gradient(to right, var(--ui-text) 0 5px, transparent 5px var(--tick));
+}
+.blk-sql-ticks > .blk-sql-fill {
+  width: round(nearest, var(--fill), var(--tick));
+}
 .blk-sql-foot {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-1);
-  padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-3);
+  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-5);
   color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.blk-sql-act:not(:hover) {
+  border-color: transparent;
+  background: transparent;
+}
+.blk-sql-read[data-face='table'] .blk-sql-foot {
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+/* 卡片底下不留一条空栏：只剩两颗按钮，指上来才浮在右上角 */
+.blk-sql-read[data-face='cards'] .blk-sql-foot {
+  position: absolute;
+  top: var(--ui-gap-3);
+  right: var(--ui-gap-3);
+  padding: 0;
+  background: var(--ui-surface);
+  opacity: 0;
+}
+.blk-sql-read[data-face='cards']:is(:hover, :focus-within) .blk-sql-foot {
+  opacity: 1;
+}
+.blk-sql-read[data-face='cards'] .blk-sql-note {
+  display: none;
 }
 .blk-sql-read[data-state='error'] .blk-sql-note {
   color: var(--ui-warn);
