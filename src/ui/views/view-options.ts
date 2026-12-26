@@ -8,7 +8,7 @@
 import type { Source, ViewConfig, ViewOwnerRef, ViewRecord } from '../../core/index.ts'
 import type { QueryNode } from '../../core/query/query.ts'
 import type { QuickFilterAtom, QuickFilterCandidates } from '../../core/views/quick-filter.ts'
-import { type OptionsPart, ViewAxesPanel } from './view-axes.ts'
+import { type OptionsPart, type ViewAxesRead, type ViewAxesWrite, ViewAxesPanel } from './view-axes.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 
 export interface ViewOptionsDeps {
@@ -33,7 +33,15 @@ export interface ViewOptionsDeps {
     pathsGrouped?: boolean
   }
   /** 属性定义（排序键与显示清单的候选主体；`kind` 让画廊封面能只列 asset 栏） */
-  fields: () => readonly { id: string; label: string; kind?: string }[]
+  fields: () => readonly {
+    id: string
+    label: string
+    kind?: string
+    format?: string
+    count?: number
+    total?: number
+    names?: readonly string[]
+  }[]
   /** 记录（分组候选的覆盖率分母） */
   records: () => readonly ViewRecord[]
   /** 未筛结果（快速筛选的候选：用它当候选源，「摘一颗一切回来」才有参照） */
@@ -95,6 +103,111 @@ export interface ViewOptionsArgs {
   onClose?: ViewOptionsDeps['onClose']
 }
 
+/** 视图轴读口（面板与菜单同一份）：默认大纲的成员顺序住在查询 spec 里，不是视图显示序 */
+export function viewAxesReadOf(deps: Pick<ViewOptionsDeps, 'read'>): ViewAxesRead {
+  const r = deps.read()
+  const common = {
+    filter: r.filter,
+    ...(r.display !== undefined ? { display: r.display } : {}),
+    ...(r.pathsHidden !== undefined ? { pathsHidden: r.pathsHidden } : {}),
+    ...(r.pathsGrouped !== undefined ? { pathsGrouped: r.pathsGrouped } : {}),
+  }
+  if (r.view !== null) return { ...common, source: r.source, view: r.view }
+  if (r.source.kind === 'query')
+    return { ...common, source: r.source, view: null, memberSort: r.source.spec.sort ?? [] }
+  return { ...common, source: r.source, view: null }
+}
+
+/** 视图轴写口（面板与菜单同一份）：所有写走命令面 */
+export function viewAxesWriteOf(
+  deps: Pick<ViewOptionsDeps, 'owner' | 'viewId' | 'invoke' | 'read'>,
+): ViewAxesWrite {
+  return {
+    filter: (next) => {
+      deps.invoke('core.view/set-filter', {
+        owner: deps.owner,
+        viewId: deps.viewId(),
+        filter: next,
+      })
+    },
+    sort: (next) => {
+      deps.invoke('core.view/set-sort', { owner: deps.owner, viewId: deps.viewId(), sort: next })
+    },
+    memberSort: (next) => {
+      const { source } = deps.read()
+      if (source.kind !== 'query') return
+      const spec = { ...source.spec }
+      if (next.length > 0) spec.sort = next
+      else delete spec.sort
+      deps.invoke('core.query/set-spec', { owner: deps.owner, spec })
+    },
+    group: ({ groupBy, structure }) => {
+      deps.invoke('core.view/set-group', {
+        owner: deps.owner,
+        viewId: deps.viewId(),
+        groupBy,
+        ...(structure ? { structure: true } : {}),
+      })
+    },
+    display: (props) => {
+      deps.invoke('core.view/set-display', { owner: deps.owner, viewId: deps.viewId(), props })
+    },
+    paths: (showPaths) => {
+      deps.invoke('core.view/set-paths', { owner: deps.owner, showPaths })
+    },
+    time: (next) => {
+      deps.invoke('core.view/set-calendar', {
+        owner: deps.owner,
+        viewId: deps.viewId(),
+        dateBy: next.dateBy,
+        endBy: next.endBy ?? null,
+        pointBy: next.pointBy ?? null,
+        mode: next.mode ?? 'month',
+      })
+    },
+    cards: (patch) => {
+      if (patch.preset !== undefined) {
+        deps.invoke('core.view/set-cards-preset', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          preset: patch.preset,
+        })
+      }
+      if (patch.columns !== undefined) {
+        deps.invoke('core.view/set-cards-columns', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          columns: patch.columns,
+        })
+      }
+      if (patch.cover !== undefined) {
+        deps.invoke('core.view/set-cover', { owner: deps.owner, viewId: deps.viewId(), cover: patch.cover })
+      }
+      if (patch.coverProp !== undefined) {
+        deps.invoke('core.view/set-cover-prop', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          propId: patch.coverProp,
+        })
+      }
+      if (patch.coverRatio !== undefined) {
+        deps.invoke('core.view/set-cover-ratio', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          ratio: patch.coverRatio,
+        })
+      }
+      if (patch.title !== undefined) {
+        deps.invoke('core.view/set-gallery-title', {
+          owner: deps.owner,
+          viewId: deps.viewId(),
+          title: patch.title ? 'show' : 'hide',
+        })
+      }
+    },
+  }
+}
+
 export class ViewOptionsPanel {
   readonly root: HTMLElement
   readonly part: OptionsPart | undefined
@@ -109,104 +222,8 @@ export class ViewOptionsPanel {
     this.part = deps.part
     this.axes = new ViewAxesPanel({
       ...(deps.part ? { part: deps.part } : {}),
-      read: () => {
-        const r = deps.read()
-        const common = {
-          filter: r.filter,
-          ...(r.display !== undefined ? { display: r.display } : {}),
-          ...(r.pathsHidden !== undefined ? { pathsHidden: r.pathsHidden } : {}),
-          ...(r.pathsGrouped !== undefined ? { pathsGrouped: r.pathsGrouped } : {}),
-        }
-        if (r.view !== null) return { ...common, source: r.source, view: r.view }
-        // 默认大纲的成员顺序住在查询 spec 里，不是视图的显示序
-        if (r.source.kind === 'query')
-          return { ...common, source: r.source, view: null, memberSort: r.source.spec.sort ?? [] }
-        return { ...common, source: r.source, view: null }
-      },
-      write: {
-        filter: (next) => {
-          deps.invoke('core.view/set-filter', {
-            owner: deps.owner,
-            viewId: deps.viewId(),
-            filter: next,
-          })
-        },
-        sort: (next) => {
-          deps.invoke('core.view/set-sort', { owner: deps.owner, viewId: deps.viewId(), sort: next })
-        },
-        memberSort: (next) => {
-          const { source } = deps.read()
-          if (source.kind !== 'query') return
-          const spec = { ...source.spec }
-          if (next.length > 0) spec.sort = next
-          else delete spec.sort
-          deps.invoke('core.query/set-spec', { owner: deps.owner, spec })
-        },
-        group: ({ groupBy, structure }) => {
-          deps.invoke('core.view/set-group', {
-            owner: deps.owner,
-            viewId: deps.viewId(),
-            groupBy,
-            ...(structure ? { structure: true } : {}),
-          })
-        },
-        display: (props) => {
-          deps.invoke('core.view/set-display', { owner: deps.owner, viewId: deps.viewId(), props })
-        },
-        paths: (showPaths) => {
-          deps.invoke('core.view/set-paths', { owner: deps.owner, showPaths })
-        },
-        time: (next) => {
-          deps.invoke('core.view/set-calendar', {
-            owner: deps.owner,
-            viewId: deps.viewId(),
-            dateBy: next.dateBy,
-            endBy: next.endBy ?? null,
-            pointBy: next.pointBy ?? null,
-            mode: next.mode ?? 'month',
-          })
-        },
-        cards: (patch) => {
-          if (patch.preset !== undefined) {
-            deps.invoke('core.view/set-cards-preset', {
-              owner: deps.owner,
-              viewId: deps.viewId(),
-              preset: patch.preset,
-            })
-          }
-          if (patch.columns !== undefined) {
-            deps.invoke('core.view/set-cards-columns', {
-              owner: deps.owner,
-              viewId: deps.viewId(),
-              columns: patch.columns,
-            })
-          }
-          if (patch.cover !== undefined) {
-            deps.invoke('core.view/set-cover', { owner: deps.owner, viewId: deps.viewId(), cover: patch.cover })
-          }
-          if (patch.coverProp !== undefined) {
-            deps.invoke('core.view/set-cover-prop', {
-              owner: deps.owner,
-              viewId: deps.viewId(),
-              propId: patch.coverProp,
-            })
-          }
-          if (patch.coverRatio !== undefined) {
-            deps.invoke('core.view/set-cover-ratio', {
-              owner: deps.owner,
-              viewId: deps.viewId(),
-              ratio: patch.coverRatio,
-            })
-          }
-          if (patch.title !== undefined) {
-            deps.invoke('core.view/set-gallery-title', {
-              owner: deps.owner,
-              viewId: deps.viewId(),
-              title: patch.title ? 'show' : 'hide',
-            })
-          }
-        },
-      },
+      read: () => viewAxesReadOf(deps),
+      write: viewAxesWriteOf(deps),
       refresh: () => this.refresh(),
       openDirMenu: deps.openDirMenu,
       fields: deps.fields,

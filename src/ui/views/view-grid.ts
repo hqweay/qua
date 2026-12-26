@@ -25,6 +25,8 @@ export interface ViewGridAction {
   run: () => void
   /** 当前态（同一组里的单选，如页签方向）：按下并跳过重复执行 */
   selected?: boolean
+  /** 在这一格原地开下一层（不关浮层）：视图选项这类二级菜单入口 */
+  openChild?: () => void
 }
 
 export interface ViewGridSection {
@@ -69,6 +71,10 @@ export function renderViewGrid(
     name.textContent = it.label
     b.append(ico, name)
     b.addEventListener('click', () => {
+      if (!pick && it.openChild) {
+        it.openChild()
+        return
+      }
       close()
       if (!on) it.run()
     })
@@ -98,7 +104,7 @@ export function renderViewGrid(
     list.append(...section.rows.map((it) => button(it, 'viewgrid-row')))
     host.append(list)
   }
-  host.addEventListener('keydown', (e) => {
+  host.onkeydown = (e) => {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
     if (step === 0) return
     const all = [...host.querySelectorAll<HTMLElement>('button')]
@@ -106,6 +112,6 @@ export function renderViewGrid(
     all[(i + step + all.length) % all.length]?.focus()
     e.preventDefault()
     e.stopPropagation()
-  })
+  }
   requestAnimationFrame(() => host.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true }))
 }
