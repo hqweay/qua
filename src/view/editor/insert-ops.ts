@@ -37,7 +37,7 @@ import {
   setBlockType,
   MATH_TYPE,
   MATH_TEXT_PROP,
-  isReferenceBlock,
+  isEmbedBlock,
   typeDeclOf,
   writeBlockContent,
   uuidv7Hex,
@@ -997,7 +997,7 @@ export class InsertOps {
    */
   removeEmbed(hostId: string): boolean {
     const b = this.ed.store.find(hostId)
-    if (!b || !isReferenceBlock(b)) return false
+    if (!b || !isEmbedBlock(b)) return false
     this.ed.beginUndoEntry()
     this.ed.write((tx) => tx.remove(hostId))
     this.ed.structTail()

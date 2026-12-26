@@ -55,7 +55,7 @@ import {
   isJournal,
   focusRootOf,
   headingOffsetForRoot,
-  isReferenceBlock,
+  isEmbedBlock,
   ordinaryBlockRef,
   isMathBlock,
   MATH_TEXT_PROP,
@@ -1759,7 +1759,7 @@ export class BlockEditor {
      * 露面块**从不**当整屏的视图根：它自己的身体由那一行画（见 `ViewEvents.embedBody`）。
      * 让它当视图根会得到两个宿主（段尾一个、身体一个）——同一张表画两遍。
      */
-    if (only && activeView(only) && !isReferenceBlock(only)) this.doc.viewRootId = only.id
+    if (only && activeView(only) && !isEmbedBlock(only)) this.doc.viewRootId = only.id
     else delete this.doc.viewRootId
     // 同一批根的重取：保留用户在聚焦期间显式折的那一下（否则每次 store 变动都会弹开）
     this.syncFocusRoot(true)
@@ -3878,7 +3878,7 @@ export class BlockEditor {
     if (!sel || this.bsel.hasBlockSelection()) return false
     if (this.mirrorBody && this.embedHostId === sel.aBlock) {
       const host = this.store.find(sel.aBlock)
-      if (host && isReferenceBlock(host)) return this.returnMirrorToAtomic()
+      if (host && isEmbedBlock(host)) return this.returnMirrorToAtomic()
     }
     if (locate(this.doc, sel.aBlock)) return false
     // 这一步把镜像本身撤掉了：岛马上被拆，光标归外层编辑器
@@ -4610,7 +4610,7 @@ export class BlockEditor {
      * ⚠️ 顺序仍不许反：`beginUndoEntry` 要在 `write` **之前**调 ——
      *    它记的是「改动之前」的选区与这一动作的捕获袋。
      */
-    const wasReference = isReferenceBlock(block)
+    const wasReference = isEmbedBlock(block)
     this.beginUndoEntry()
     this.write((tx) => {
       tx.patch(id, (b) => writeBlockContent(b, next))
@@ -4620,7 +4620,7 @@ export class BlockEditor {
     // 普通打字/退格不传 reRender，但「普通引用 ↔ 引用块」身份翻转时必须重画该行，
     // 否则删掉前后文字后 DOM 会停留在普通块引用，不会恢复为镜像块。
     const updatedBlock = this.store.find(id) ?? block
-    const mirrorFlipped = wasReference !== isReferenceBlock(updatedBlock)
+    const mirrorFlipped = wasReference !== isEmbedBlock(updatedBlock)
     if (reRender || mirrorFlipped) {
       this.contentRepaintPending.delete(id)
       // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
@@ -5014,7 +5014,7 @@ export class BlockEditor {
      * 是源那棵子树（折它在岛内源行，折源就是折它）。给镜像再开一个折叠位，
      * 屏幕上没有可藏的下一层——那正是「画了控件按不动」的形状。
      */
-    if (kind === 'embed') return isReferenceBlock(b)
+    if (kind === 'embed') return isEmbedBlock(b)
     return true
   }
 

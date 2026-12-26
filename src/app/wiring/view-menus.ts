@@ -37,7 +37,7 @@ import {
   aliasesOf,
   hasList,
   hasViewOptions,
-  isReferenceBlock,
+  isEmbedBlock,
   listTableOf,
   OUTLINE_VIEW,
   PAGE_COLUMN,
@@ -50,7 +50,7 @@ import {
   quickFilterAtomId,
   quickFilterAtomText,
   quickFilterAtomIsUnder,
-  referenceRef,
+  embedRefOf,
   readViewSet,
   resolveEmbed,
   viewChoiceOf,
@@ -132,7 +132,7 @@ function openEmbedViewMenu(host: Block): void {
  * `anchor` 只有「在源上新建视图…」之后的那张菜单需要，由 `openViewMenu` 自己算。
  */
 function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => void } | null {
-  const ref = referenceRef(host)
+  const ref = embedRefOf(host)
   if (!ref) return null
   const res = resolveEmbed(host, (id) => blocks.find(id))
   if (res.status !== 'ok') return null
@@ -283,7 +283,7 @@ function openViewMenu(
    */
   if (owner.kind === 'block') {
     const embed = blocks.find(owner.blockId)
-    if (embed && isReferenceBlock(embed)) {
+    if (embed && isEmbedBlock(embed)) {
       openEmbedViewMenu(embed)
       return
     }
@@ -693,7 +693,7 @@ function viewMenuModel(
       if (blockId === '') return [r]
       if (r.command === 'core.view/menu' || r.id === 'appearance-views') {
         const b = blocks.find(blockId)
-        const model = b && isReferenceBlock(b) ? embedViewMenuModel(b) : viewMenuModel({ kind: 'block', blockId }, { hideOptions: true })
+        const model = b && isEmbedBlock(b) ? embedViewMenuModel(b) : viewMenuModel({ kind: 'block', blockId }, { hideOptions: true })
         if (!model) return [r]
         return [
           {

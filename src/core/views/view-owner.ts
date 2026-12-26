@@ -26,7 +26,7 @@
  * ⚠️ 本文件只有类型与纯函数：读写发生在**装配层**，因为「一次动作一笔事务」在那里才做得到。
  */
 import { ACTIVE_VIEW_PROP, DEFAULT_DISPLAY_PROPS_PROP, DEFAULT_FILTER_PROP, DEFAULT_GROUP_PROP, DEFAULT_SHOW_PATHS_PROP, VIEWS_PROP, isQueryBlock, type Block } from '../model/model.ts'
-import { referenceRef, resolveEmbed, type ViewRef } from './embed.ts'
+import { embedRefOf, resolveEmbed, type ViewRef } from './embed.ts'
 import { canonicalViews, readViews, resolveView, sourceOf, type Source, type ViewConfig, type ViewSet } from './view.ts'
 import { isQueryNode, type QueryNode, type QuerySpec } from '../query/query.ts'
 import { isChildPropsValue } from '../props/props.ts'
@@ -241,7 +241,7 @@ export function bindingOfEmbed(
     const res = resolveEmbed(b, find)
     if (res.status === 'ok') return { owner: { kind: 'block', blockId: res.target.id }, view: res.view }
   }
-  const ref = referenceRef(b)
+  const ref = embedRefOf(b)
   if (!ref) return null
   return { owner: { kind: 'block', blockId: ref.block }, view: ref.view }
 }

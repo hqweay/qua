@@ -10,7 +10,7 @@ import {
   flatten,
   hasList,
   hasTag,
-  isReferenceBlock,
+  isEmbedBlock,
   isJournal,
   isPropDefBlock,
   isQueryBlock,
@@ -426,7 +426,7 @@ export function pageCommands(d: PageDeps): Pick<
           label: d.pageTitle(b).trim() === '' ? t('ui.embed.untitled') : d.pageTitle(b),
           ...(aliasesOf(b).length > 0 ? { search: aliasesOf(b).join(' ') } : {}),
           icon: d.pageIcon(b),
-          group: isReferenceBlock(b) ? 'embed/2' : 'embed/1',
+          group: isEmbedBlock(b) ? 'embed/2' : 'embed/1',
           command: 'core.embed/insert',
           args: { blockId: at, targetId: b.id, view: 'mirror' },
         }))

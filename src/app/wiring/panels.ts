@@ -42,7 +42,7 @@ import {
   journalId,
   mkJournalBlock,
   isViewRoot,
-  isReferenceBlock,
+  isEmbedBlock,
   hasLiveChildren,
   activeView,
   readViewSet,
@@ -1298,7 +1298,7 @@ export function setupPanels(deps: PanelsDeps) {
     drawerBlockId ? findInForest(deps.getWs().blocks, drawerBlockId) : undefined
 
   const canDrawerView = (b: Block): boolean =>
-    !isReferenceBlock(b) && (isQueryBlock(b) || hasLiveChildren(b) || activeView(b) !== null)
+    !isEmbedBlock(b) && (isQueryBlock(b) || hasLiveChildren(b) || activeView(b) !== null)
 
   function disposeDrawerViews(): void {
     drawerViewTab?.dispose()

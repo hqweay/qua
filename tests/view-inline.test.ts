@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import {
   hasFoldable,
   hasQueryBody,
-  isReferenceBlock,
+  isEmbedBlock,
   isFolded,
   mkBlock,
   toggleCollapsed,
@@ -87,7 +87,7 @@ test('hasFoldable：子块或身体（查询结果／露面）；纯叶子不能
   assert.equal(toggleCollapsed({ roots: [leaf], folded: {} }, leaf.id), false, '没有子块也没有身体 ⇒ 不记一个不存在的事实')
 
   const embed = mkBlock([{ id: 'r-embed', t: 'ref', to: q.id }])
-  assert.equal(isReferenceBlock(embed), true)
+  assert.equal(isEmbedBlock(embed), true)
   assert.equal(hasFoldable(embed), true, '露面行下面有一格身体（镜像的子树或投影的结果视图）⇒ 写入口不把它当叶子')
 })
 

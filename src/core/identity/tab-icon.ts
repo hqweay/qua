@@ -26,7 +26,7 @@ import {
   isMathBlock,
   isQuoteContainer,
 } from '../model/types.ts'
-import { isReferenceBlock } from '../views/embed.ts'
+import { isEmbedBlock } from '../views/embed.ts'
 import { TASK_STATUS_PROP_ID } from '../props/props.ts'
 import { faceOfByFind, iconOf } from './faces.ts'
 import type { FindBlock } from '../relations/ref.ts'
@@ -71,7 +71,7 @@ export function tabIconOf(b: Block, ctx: TabIconContext = {}): string {
   if (isDividerBlock(b)) return 'lucide:minus'
   if (blockTypeOf(b) === ASSET_TYPE) return 'lucide:image'
   if (isMathBlock(b)) return 'lucide:sigma'
-  if (isReferenceBlock(b)) return 'lucide:layers'
+  if (isEmbedBlock(b)) return 'lucide:layers'
   if (prop<unknown>(b, TASK_STATUS_PROP_ID) !== undefined) return 'lucide:check-square'
   const borrowed = faceOfByFind(b, ctx.find)
   if (borrowed !== undefined) return borrowed

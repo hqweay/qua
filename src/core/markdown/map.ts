@@ -33,7 +33,7 @@ import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { refRunKind } from '../model/ref-flavor.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
-import { canonicalEmbedRef, referenceRef } from '../views/embed.ts'
+import { canonicalEmbedRef, embedRefOf } from '../views/embed.ts'
 import { activeView } from '../views/view.ts'
 import { tableBlockOf } from './grid.ts'
 import { ASSET_SCHEME, isAssetHash } from '../infra/assets.ts'
@@ -685,7 +685,7 @@ export function inlineToMdast(content: Content, ctx: WriteCtx): MdInline[] {
 }
 
 function existingLinkTarget(b: Block, ctx: WriteCtx): string | undefined {
-  const ref = referenceRef(b)
+  const ref = embedRefOf(b)
   if (!ref) return undefined
   return ctx.find ? canonicalEmbedRef(ref, ctx.find).block : ref.block
 }

@@ -34,7 +34,7 @@ import {
   isBlankWritableSlot,
   liveChildren,
   inheritedMirrorFolded,
-  isReferenceBlock,
+  isEmbedBlock,
   isAutoMirrorAliasRoot,
   isDeleted,
   isFolded,
@@ -315,7 +315,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     ed.loadPage({ roots: [target], folded })
     rootFolded = isFolded(ed.doc, target.id)
   }
-  const auto = isReferenceBlock(host)
+  const auto = isEmbedBlock(host)
   const autoPage = auto && isAutoMirrorAliasRoot(target)
   const mirrorCollapsed = (): boolean => {
     const ed = island?.ed

@@ -18,7 +18,7 @@
  */
 import { backrefBlocks, backrefsOf, type BackrefBlock, type BackrefSource } from '../relations/backrefs.ts'
 import type { RelationEdge } from '../relations/relations.ts'
-import { aliasesOf, DELETED_AT_PROP, isDeleted, isPropDefBlock, writeBlockContent, type Block } from '../model/model.ts'
+import { aliasesOf, DELETED_AT_PROP, LOOK_PROP, isDeleted, isPropDefBlock, writeBlockContent, type Block } from '../model/model.ts'
 import { findInForest } from '../model/tree.ts'
 import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } from '../model/order.ts'
 import { walkForest } from '../model/walk.ts'
@@ -47,6 +47,7 @@ import { captureOf } from './scoped.ts'
 import type { UndoCapture } from './scoped.ts'
 import type { AliasState, KbClient, Op, PathEntry, Tx, TxOpts, TxOrigin, TxResult } from './types.ts'
 import { textRuns, type Anno } from '../model/runs.ts'
+import { settleEmbedLook } from '../views/embed.ts'
 
 /** 按含**被删块**的遍历找块（可见遍历看不见它们；恢复路径用） */
 function findIncludingDeleted(forest: readonly Block[], id: string): Block | undefined {
@@ -544,8 +545,30 @@ export class MemoryKb implements KbClient {
     const parentOverride = new Map<string, string | null>()
     /** 本笔里事件引擎有没有跑过规则（有 ⇒ 写入不全由调用方画过，见 `store.apply`） */
     let reacted = false
+    /**
+     * **`_look` 只属于引用块**：在事务出口前结清。入口写路径只保证
+     * 「结构改变时把带 `_look` 的父块标进 touched」，不用各自记得摘这一格。
+     */
+    const settleTouchedLooks = (): void => {
+      for (const t of touched.values()) {
+        if (!t.block.props || !(LOOK_PROP in t.block.props)) continue
+        const before: Block | null = t.before
+          ? {
+              id: t.block.id,
+              content: t.before.cells.content,
+              children: t.before.children,
+              created: t.before.cells.created,
+              modified: t.before.cells.modified,
+              ...(t.before.cells.props ? { props: t.before.cells.props } : {}),
+              ...(t.before.cells.annos ? { annos: t.before.cells.annos } : {}),
+            }
+          : null
+        settleEmbedLook(t.block, before)
+      }
+    }
     try {
       const result = fn(this.makeTx(touched, rollback, parentOverride))
+      settleTouchedLooks()
       /**
        * **事件引擎的口**（fn 成功之后、op 产生之前）：初始变更集在这里定格——
        * reactor 只对这份快照求值，它自己写出的变化不再进求值（防循环的不变量）。
@@ -568,6 +591,7 @@ export class MemoryKb implements KbClient {
        * 新加一个方法的人没有地方可以「忘记发 op」。
        */
       followCards([...touched.values()])
+      settleTouchedLooks()
       const ops = diffTouched(touched.values())
       const changes = changesOf(ops)
       /**
@@ -669,6 +693,13 @@ export class MemoryKb implements KbClient {
       touched.set(b.id, { block: b, before: null, afterPlacement: placement })
     }
 
+    /** 结构变化可能让父块离开/回到引用块形状；只把带 `_look` 的父块纳入出口结清。 */
+    const touchLookParent = (parentId: string | null): void => {
+      if (parentId === null) return
+      const parent = findIncludingDeleted(store.blocks, parentId)
+      if (parent?.props && LOOK_PROP in parent.props) touch(parent)
+    }
+
     /**
      * 每层兄弟列表**在本事务第一次被改动前**的 id 序。
      *
@@ -762,6 +793,8 @@ export class MemoryKb implements KbClient {
       // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
       const fromIndex = from.indexOf(b)
       const beforeOrd = b.ord
+      touchLookParent(parentId)
+      touchLookParent(parentBefore)
       // 改前落点取**本事务开始前**的邻居：同笔里先前那几次移动可能已经把它挤动了
       const fromAtStart = snapshotOf(from)
       const listAtStart = snapshotOf(list)
@@ -842,6 +875,7 @@ export class MemoryKb implements KbClient {
         const at_ = Math.max(0, Math.min(index, list.length))
         // 先留改前序：这一层里已有块之后若被移动或重铺，它的改前落点仍按插入前的邻居算
         const listAtStart = snapshotOf(list)
+        touchLookParent(parentId)
         const rewritten = insertAtWithReport(list, block, at_)
         setChildBaseline(parentId, list)
         normalizeSubtreeOrds(block)
@@ -901,6 +935,7 @@ export class MemoryKb implements KbClient {
         const b = findIncludingDeleted(store.blocks, id)
         if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
         stripDeleted(b)
+        touchLookParent(parentOverride.get(id) ?? store.index.parentOfAll.get(id) ?? null)
       },
 
       restoreAt(id, parentId, index) {

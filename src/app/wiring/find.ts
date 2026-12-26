@@ -23,7 +23,7 @@ import {
   blockTagChipsOf,
   bodyKindOf,
   inlineVisibleTextOf,
-  isReferenceBlock,
+  isEmbedBlock,
   plainText,
   resolveEmbed,
   type Block,
@@ -342,7 +342,7 @@ export function setupFind(deps: FindDeps): FindController {
           null,
         )
       }
-      const embed = isReferenceBlock(b) ? resolveEmbed(b, findBlock) : null
+      const embed = isEmbedBlock(b) ? resolveEmbed(b, findBlock) : null
       if (!(embed && embed.status === 'ok')) {
         blockTagChipsOf(b, findBlock).forEach((tag) => {
           if (tag.label === '') return

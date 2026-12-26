@@ -38,7 +38,7 @@ import {
   makeDyeResolver,
   resolveRef,
   resolveEmbed,
-  referenceRef,
+  embedRefOf,
   isAutoMirrorAliasRoot,
   isDeleted,
   walkForest,
@@ -275,7 +275,7 @@ export class RenderOps {
         `r:${r.id}:${v.label}:${v.state}:${v.kind ?? ''}:${v.color ?? ''}:${v.icon ?? ''}:${v.statusIcon ?? ''}:${v.fields ? 1 : 0}:${meta?.fields ? 1 : 0}:${meta?.statusIcon ?? ''}`,
       )
     }
-    const appearance = referenceRef(block)
+    const appearance = embedRefOf(block)
     if (appearance) {
       const res = resolveEmbed(block, find)
       const target = res.status === 'ok' ? res.target : find(appearance.block)

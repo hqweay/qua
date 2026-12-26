@@ -44,11 +44,11 @@ import {
   faceOfByFind,
   identityTags,
   isJournal,
-  isReferenceBlock,
+  isEmbedBlock,
   isListStyle,
   tabIconOf,
   isAutoMirrorAliasRoot,
-  referenceRef,
+  embedRefOf,
   traceEmbed,
   isMathBlock,
   isPropDefBlock,
@@ -147,7 +147,7 @@ export function inlineDescription(b: Block): 'empty' | 'repeat' | 'description' 
 }
 
 function inlineAlias(b: Block, subjectRoot: boolean): boolean {
-  return !subjectRoot && blockTypeOf(b) === DEFAULT_BLOCK_TYPE && isAutoMirrorAliasRoot(b) && !isReferenceBlock(b)
+  return !subjectRoot && blockTypeOf(b) === DEFAULT_BLOCK_TYPE && isAutoMirrorAliasRoot(b) && !isEmbedBlock(b)
 }
 
 /**
@@ -399,7 +399,7 @@ export function visibleRowHeight(
  * ⚠️ 镜像（那棵子树）**不是**这里的一种：它的高度是内容高，没有「一档」可言。
  */
 export function rowHasEmbedViewBody(b: Block, find: FindBlock): boolean {
-  return isReferenceBlock(b) && embedBodyOf(b, find) === 'view'
+  return isEmbedBlock(b) && embedBodyOf(b, find) === 'view'
 }
 
 /**
@@ -1257,7 +1257,7 @@ export function makeBlockEl(
    *     折叠三角、导轨就是这一行的 chrome，身体左移一个 gutter 对齐块标列（CSS）。
    */
   const find = opts.find
-  const ref = referenceRef(b)
+  const ref = embedRefOf(b)
   const refTrace = ref && find ? traceEmbed(b, find) : null
   if (ref && refTrace?.status === 'dangling' && opts.mirrorTargetLoad) {
     opts.mirrorTargetLoad(b.id, refTrace.targetId)

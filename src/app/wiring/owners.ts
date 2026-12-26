@@ -37,7 +37,7 @@ import {
   type ViewOwnerRef,
   type ViewOwnerStore,
 } from '../../core/views/view-owner.ts'
-import { isReferenceBlock } from '../../core/views/embed.ts'
+import { isEmbedBlock } from '../../core/views/embed.ts'
 import { LOOK_PROP, type Block } from '../../core/model/model.ts'
 import type { Prefs } from '../../core/storage/prefs.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -176,7 +176,7 @@ export function setupOwners(deps: OwnersDeps): OwnerStore {
   const setBindingView = (binding: ViewBindingRef, view: string): void => {
     if (binding.kind === 'embed') {
       const b: Block | undefined = deps.kb.get(binding.blockId)
-      if (!b || !isReferenceBlock(b)) return
+      if (!b || !isEmbedBlock(b)) return
       deps.run((tx) => {
         tx.patch(binding.blockId, (x) => {
           if (view === '') {

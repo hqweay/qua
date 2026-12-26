@@ -16,7 +16,7 @@
  *    `ui/view-*.ts` 才决定画成表还是卡片。
  */
 import { ACTIVE_VIEW_PROP, VIEWS_PROP, isQueryBlock, type Block } from '../model/model.ts'
-import { OUTLINE_VIEW, isReferenceBlock, resolveEmbed } from './embed.ts'
+import { OUTLINE_VIEW, isEmbedBlock, resolveEmbed } from './embed.ts'
 import { t } from '../infra/msg.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import type { KbClient } from '../kb/types.ts'
@@ -711,7 +711,7 @@ export function isViewRoot(b: Block | undefined): boolean {
    * **引用块自己不拥有配置**：看法选择只是位置上的一个选择，定义住在源块上。
    * 所以它不算视图宿主 —— 把它算进来，装配层就会给一次露面建一台「读不到配置」的视图宿主。
    */
-  if (isReferenceBlock(b)) return false
+  if (isEmbedBlock(b)) return false
   return isQueryBlock(b) || activeView(b) !== null
 }
 

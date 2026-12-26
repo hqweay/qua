@@ -36,7 +36,7 @@ import {
   hasFoldDelta,
   hasQueryBody,
   hasChildrenViewBody,
-  isReferenceBlock,
+  isEmbedBlock,
   isViewRoot,
   ownerDataOfBlock,
   type Block,
@@ -187,7 +187,7 @@ export class DockWindows {
      * （表格由视图体画）。查询块的 children 本来就是空的，设不设都不重复；
      * 不设是为了让根行仍按它自己的类型画。
      */
-    const viewRootId = activeView(block) !== null && !isReferenceBlock(block) ? block.id : undefined
+    const viewRootId = activeView(block) !== null && !isEmbedBlock(block) ? block.id : undefined
     /**
      * 默认看法的显示白名单跟着这一块的默认大纲走：窗口画的就是它自己的默认看法。
      * 有激活的非大纲视图时不给——那批 children 归视图体画，默认大纲不是这一屏的看法。
@@ -422,7 +422,7 @@ export class DockWindows {
     const source = this.deps.folds.read(entry.tabId, blockId)
     const folded = unfoldForContext(source.folded, plan.covers, (bid) => this.deps.kb.pathOf(bid))
     // `loadPage` 整份换 doc ⇒ 视图让位与显示白名单要跟着重给（上一份不会自动留下）
-    const viewRootId = activeView(block) !== null && !isReferenceBlock(block) ? block.id : undefined
+    const viewRootId = activeView(block) !== null && !isEmbedBlock(block) ? block.id : undefined
     const displayProps = viewRootId ? undefined : ownerDataOfBlock(block).defaultDisplayProps
     ed.loadPage({
       roots: plan.roots,

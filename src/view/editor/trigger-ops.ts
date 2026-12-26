@@ -7,7 +7,7 @@
  */
 import {
   appendMirrorTailRuns,
-  referenceRef,
+  embedRefOf,
   createObjRecordInTx,
   detectTrigger,
   ensurePageInTx,
@@ -273,7 +273,7 @@ export class TriggerOps {
    */
   acceptMirrorHashPick(hostId: string, targetId: string, pick: AcceptPick): boolean {
     const host = this.ed.store.find(hostId)
-    if (!host || referenceRef(host)?.block !== targetId) return false
+    if (!host || embedRefOf(host)?.block !== targetId) return false
     const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
     const inline =
       pick.kind === 'ref' || pick.kind === 'newObj' || (pick.kind === 'newTag' && pick.action !== 'assign')
@@ -308,7 +308,7 @@ export class TriggerOps {
     try {
       ok = this.ed.write((tx) => {
         const liveHost = this.ed.store.find(hostId)
-        if (!liveHost || referenceRef(liveHost)?.block !== targetId) return false
+        if (!liveHost || embedRefOf(liveHost)?.block !== targetId) return false
         const tagHost = assign ? this.ed.store.find(targetId) : liveHost
         if (!tagHost) return false
         const materialized = this.materializePick(tx, pick, tagHost, null)

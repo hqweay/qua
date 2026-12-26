@@ -17,19 +17,23 @@ import {
   embedBodyOf,
   hasBody,
   isLookValue,
-  isReferenceBlock,
+  isEmbedBlock,
   isViewRoot,
   lookOf,
   mkBlock,
-  referenceRef,
-  referenceTargetId,
+  embedRefOf,
+  embedTargetId,
   resolveBoundView,
   resolveEmbed,
+  settleEmbedLook,
   sourceOf,
   traceEmbed,
   typeDeclOf,
   type Block,
+  writeBlockContent,
 } from '../src/core/index.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { BlockStore } from '../src/core/model/store.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 
 const mk = (id: string, text: string, children: Block[] = [], props?: Record<string, unknown>): Block => ({
@@ -54,51 +58,51 @@ const withRef = (id: string, target: string, look = '', props?: Record<string, u
 
 /* ------------------------------------------------------------ 指针 */
 
-test('referenceRef：正文一枚普通块引 ⇒ 引用块；`_look` 是这一处的看法选择', () => {
-  assert.deepEqual(referenceRef(withRef('e', 'a')), { block: 'a', view: FOLLOW_VIEW })
-  assert.deepEqual(referenceRef(withRef('e', 'a', OUTLINE_VIEW)), { block: 'a', view: OUTLINE_VIEW })
-  assert.deepEqual(referenceRef(withRef('e', 'a', 'v-1')), { block: 'a', view: 'v-1' })
-  assert.equal(isReferenceBlock(withRef('e', 'a')), true)
-  assert.equal(referenceTargetId(withRef('e', 'a')), 'a')
+test('embedRefOf：正文一枚普通块引 ⇒ 引用块；`_look` 是这一处的看法选择', () => {
+  assert.deepEqual(embedRefOf(withRef('e', 'a')), { block: 'a', view: FOLLOW_VIEW })
+  assert.deepEqual(embedRefOf(withRef('e', 'a', OUTLINE_VIEW)), { block: 'a', view: OUTLINE_VIEW })
+  assert.deepEqual(embedRefOf(withRef('e', 'a', 'v-1')), { block: 'a', view: 'v-1' })
+  assert.equal(isEmbedBlock(withRef('e', 'a')), true)
+  assert.equal(embedTargetId(withRef('e', 'a')), 'a')
   assert.equal(lookOf(withRef('e', 'a', 'v-1')), 'v-1')
   assert.equal(lookOf(mk('x', '')), FOLLOW_VIEW)
 })
 
-test('referenceRef：空白不算附文；有字/多枚/无目标/其他原子就不是引用块', () => {
+test('embedRefOf：空白不算附文；有字/多枚/无目标/其他原子就不是引用块', () => {
   const spaced: Block = { ...withRef('e', 'a'), content: [...textRuns('  '), run('a')] }
-  assert.deepEqual(referenceRef(spaced), { block: 'a', view: FOLLOW_VIEW })
+  assert.deepEqual(embedRefOf(spaced), { block: 'a', view: FOLLOW_VIEW })
   const appended: Block = { ...withRef('e', 'a'), content: [run('a'), ...textRuns(' 123')] }
-  assert.equal(referenceRef(appended), null)
-  assert.deepEqual(referenceRef(withRef('e', 'a', '', {})), referenceRef(withRef('e', 'a')))
+  assert.equal(embedRefOf(appended), null)
+  assert.deepEqual(embedRefOf(withRef('e', 'a', '', {})), embedRefOf(withRef('e', 'a')))
   const two: Block = { ...withRef('e', 'a'), content: [run('a'), run('b')] }
-  assert.equal(referenceRef(two), null)
+  assert.equal(embedRefOf(two), null)
   const missing: Block = { ...withRef('e', 'a'), content: [{ id: 'r', t: 'ref', to: '' }] }
-  assert.equal(referenceRef(missing), null)
+  assert.equal(embedRefOf(missing), null)
   const link: Block = { ...withRef('e', 'a'), content: [run('a'), { id: 'l', t: 'link', v: 'x', url: 'https://e.com' }] }
-  assert.equal(referenceRef(link), null)
-  for (const bad of [undefined, mk('x', '')]) assert.equal(referenceRef(bad), null)
+  assert.equal(embedRefOf(link), null)
+  for (const bad of [undefined, mk('x', '')]) assert.equal(embedRefOf(bad), null)
 })
 
-test('referenceRef：普通块引的口味限制与身份/子树/源声明边界', () => {
+test('embedRefOf：普通块引的口味限制与身份/子树/源声明边界', () => {
   for (const flavor of ['tag', 'obj'] as const) {
     const b: Block = { ...withRef('h', 't'), content: [run('t')] }
     b.content = [{ ...run('t'), flavor }]
-    assert.equal(referenceRef(b), null, `flavor=${flavor} 排除`)
+    assert.equal(embedRefOf(b), null, `flavor=${flavor} 排除`)
   }
   const dated: Block = { ...withRef('h', 't'), content: [{ ...run('t'), date: '2026-12-22' }] }
-  assert.equal(referenceRef(dated), null, '日期引用排除')
+  assert.equal(embedRefOf(dated), null, '日期引用排除')
 
   const child = mk('c', 'x')
-  assert.equal(referenceRef({ ...withRef('h', 't'), children: [child] }), null, '宿主自有子树受保护')
+  assert.equal(embedRefOf({ ...withRef('h', 't'), children: [child] }), null, '宿主自有子树受保护')
   assert.deepEqual(
-    referenceRef({ ...withRef('h', 't'), children: [{ ...child, props: { _deletedAt: 1 } }] }),
+    embedRefOf({ ...withRef('h', 't'), children: [{ ...child, props: { _deletedAt: 1 } }] }),
     { block: 't', view: FOLLOW_VIEW },
   )
-  assert.equal(referenceRef(withRef('h', 't', '', { _aliases: ['H'] })), null, '有地址的身份块不镜像')
-  assert.equal(referenceRef(withRef('h', 't', '', { _lists: ['page'] })), null, '页块不镜像')
-  assert.equal(referenceRef(withRef('h', 't', '', { _query: { where: { any: [] } } })), null, '查询块不镜像')
-  assert.equal(referenceRef(withRef('h', 't', '', { _views: [{ id: 'v', kind: 'table' }] })), null, '引用块不拥有视图配置')
-  assert.equal(referenceRef(withRef('h', 't', '', { _type: 'core/code' })), null, '非默认类型不是引用块')
+  assert.equal(embedRefOf(withRef('h', 't', '', { _aliases: ['H'] })), null, '有地址的身份块不镜像')
+  assert.equal(embedRefOf(withRef('h', 't', '', { _lists: ['page'] })), null, '页块不镜像')
+  assert.equal(embedRefOf(withRef('h', 't', '', { _query: { where: { any: [] } } })), null, '查询块不镜像')
+  assert.equal(embedRefOf(withRef('h', 't', '', { _views: [{ id: 'v', kind: 'table' }] })), null, '引用块不拥有视图配置')
+  assert.equal(embedRefOf(withRef('h', 't', '', { _type: 'core/code' })), null, '非默认类型不是引用块')
 })
 
 test('isLookValue：空串不是合法选择（缺席＝跟随，两种写法会造出第二份「没有选择」）', () => {
@@ -269,5 +273,69 @@ test('引用块不是一种块类型：它是普通块的内容形状，有身�
 })
 
 test('mkBlock 造一块：默认没有指针（引用块是显式内容，不是默认形状）', () => {
-  assert.equal(referenceRef(mkBlock('普通')), null)
+  assert.equal(embedRefOf(mkBlock('普通')), null)
+})
+
+test('settleEmbedLook：离开引用块形状就摘 `_look`；老旧值在变回引用块时不复活', () => {
+  const ref = withRef('e', 'a', OUTLINE_VIEW)
+  assert.equal(settleEmbedLook(ref), false, '仍是引用块 ⇒ 保留这一处看法选择')
+
+  const plain = { ...withRef('e', 'a', OUTLINE_VIEW), content: textRuns('普通文字') }
+  assert.equal(settleEmbedLook(plain), true)
+  assert.equal(plain.props?._look, undefined)
+  assert.equal('props' in plain, false, '空属性袋不留壳')
+
+  const beforePlain = { ...withRef('p', 'a', OUTLINE_VIEW), content: textRuns('普通文字') }
+  const backToRef = withRef('p', 'a', OUTLINE_VIEW)
+  assert.equal(settleEmbedLook(backToRef, beforePlain), true, '非引用块上的旧值不跟着复活')
+  assert.equal(backToRef.props?._look, undefined)
+
+  const explicit = withRef('q', 'a', 'v-2')
+  assert.equal(settleEmbedLook(explicit, beforePlain), false, '同一次写入显式改了看法值 ⇒ 保留')
+  assert.equal(explicit.props?._look, 'v-2')
+
+  assert.equal(settleEmbedLook(withRef('n', 'a', 'v-1'), null), false, '新建引用块原样保留')
+})
+
+test('MemoryKb：写正文 / 加子块离开引用块形状时清掉 `_look`', () => {
+  const target = mk('a', '源')
+  const host = withRef('e', 'a', OUTLINE_VIEW)
+  const kb = new MemoryKb(new BlockStore([target, host]))
+  const r = kb.tx((tx) => tx.patch('e', (b) => writeBlockContent(b, textRuns('改成文字'))))
+  assert.equal(kb.get('e')?.props?._look, undefined)
+  assert.ok(
+    r.ops.some((o) => o.e === 'prop' && o.block === 'e' && o.name === '_look' && o.op === 'delete'),
+    `摘 _look 要走账（否则重开后又回来）：${JSON.stringify(r.ops)}`,
+  )
+
+  const target2 = mk('a2', '源二')
+  const host2 = withRef('e2', 'a2', OUTLINE_VIEW)
+  const kb2 = new MemoryKb(new BlockStore([target2, host2]))
+  const r2 = kb2.tx((tx) => tx.insert(mkBlock('子'), 'e2', 0))
+  assert.equal(kb2.get('e2')?.props?._look, undefined)
+  assert.ok(
+    r2.ops.some((o) => o.e === 'prop' && o.block === 'e2' && o.name === '_look' && o.op === 'delete'),
+    `加子块让父块离开引用块形状，同样要落 _look 删除账：${JSON.stringify(r2.ops)}`,
+  )
+
+  const target3 = mk('a3', '源三')
+  const stale = { ...withRef('e3', 'a3', OUTLINE_VIEW), content: textRuns('先当普通块') }
+  const kb3 = new MemoryKb(new BlockStore([target3, stale]))
+  const r3 = kb3.tx((tx) => tx.patch('e3', (b) => writeBlockContent(b, [run('a3')])))
+  assert.equal(kb3.get('e3')?.props?._look, undefined, '旧 `_look` 在变回引用块时被清掉')
+  assert.ok(
+    r3.ops.some((o) => o.e === 'prop' && o.block === 'e3' && o.name === '_look' && o.op === 'delete'),
+    `陈旧值清除同样落账：${JSON.stringify(r3.ops)}`,
+  )
+
+  const target4 = mk('a4', '源四')
+  const host4 = withRef('e4', 'a4', OUTLINE_VIEW)
+  const child = mkBlock('子')
+  const kb4 = new MemoryKb(new BlockStore([target4, host4, child]))
+  const r4 = kb4.tx((tx) => tx.move(child.id, 'e4', 0))
+  assert.equal(kb4.get('e4')?.props?._look, undefined, '搬进子块也让父块离开引用块形状')
+  assert.ok(
+    r4.ops.some((o) => o.e === 'prop' && o.block === 'e4' && o.name === '_look' && o.op === 'delete'),
+    `搬入子块同样要落 _look 删除账：${JSON.stringify(r4.ops)}`,
+  )
 })

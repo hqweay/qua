@@ -40,7 +40,7 @@ import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds, removeAt } from './order.ts'
 import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
-import { isReferenceBlock } from '../views/embed.ts'
+import { isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
 import { ASSET_TYPE, CODE_TYPE } from './types.ts'
 import { ASKS_PROP, cloneAsks } from '../cards/asks.ts'
@@ -898,7 +898,7 @@ export type BodyKind = (typeof BODY_KINDS)[number]
  */
 export function bodyKindOf(b: Block): BodyKind | null {
   // 引用块复用露面身体（镜像岛）：没有自有子块、正文一枚普通引用的块由内容派生
-  if (isReferenceBlock(b)) return 'embed'
+  if (isEmbedBlock(b)) return 'embed'
   if (blockTypeOf(b) === CODE_TYPE) return 'code'
   if (blockTypeOf(b) === ASSET_TYPE) return 'asset'
   if (blockTypeOf(b) === MATH_TYPE) return 'math'
@@ -1066,7 +1066,7 @@ function pairMergePlan(doc: Doc, upper: Block, lower: Block): MergePlan | null {
   // 两个方向共用一条：并进它、或被它并走，都是把「标签行」当成段落用。
   if (isLabelLine(upper) || isLabelLine(lower)) return null
   // 引用块的正文是那枚指针：把字并进去＝改掉指针（写进一行看不见的槽），不许。
-  if (isReferenceBlock(upper) || isReferenceBlock(lower)) return null
+  if (isEmbedBlock(upper) || isEmbedBlock(lower)) return null
   if (!hasBody(lower)) {
     // 身份块不能当被并掉的那一头：并掉它＝删掉一个名字／一次露面
     if (hasIdentity(lower)) return null

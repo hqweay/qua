@@ -45,7 +45,7 @@ import {
   openAxisOf,
   planManageFields,
   prop,
-  referenceRef,
+  embedRefOf,
   traceEmbed,
   isAutoMirrorAliasRoot,
   mirrorRenamedPrimaryAlias,
@@ -920,7 +920,7 @@ function viewEvents(
         prependMirrorHead: (hostId, text) => {
           const ed = active()
           const b = blocks.find(hostId)
-          if (!ed || !b || !referenceRef(b) || text === '') return false
+          if (!ed || !b || !embedRefOf(b) || text === '') return false
           ed.beginUndoEntry()
           try {
             ed.write((tx) => {
@@ -941,7 +941,7 @@ function viewEvents(
         appendMirrorTail: (hostId, text) => {
           const ed = active()
           const b = blocks.find(hostId)
-          if (!ed || !b || !referenceRef(b) || text === '') return false
+          if (!ed || !b || !embedRefOf(b) || text === '') return false
           ed.beginUndoEntry()
           try {
             ed.write((tx) => {
@@ -963,14 +963,14 @@ function viewEvents(
         enterMirrorHostChild: (hostId) => {
           const ed = active()
           const b = blocks.find(hostId)
-          if (!ed || !b || !referenceRef(b)) return false
+          if (!ed || !b || !embedRefOf(b)) return false
           return ed.insert.insertChild(hostId) !== null
         },
         renameMirrorTarget: (hostId, targetId, nextLeaf) => {
           const ed = active()
           const host = blocks.find(hostId)
           const target = blocks.find(targetId)
-          if (!ed || !host || !target || referenceRef(host)?.block !== targetId || !isAutoMirrorAliasRoot(target)) {
+          if (!ed || !host || !target || embedRefOf(host)?.block !== targetId || !isAutoMirrorAliasRoot(target)) {
             return false
           }
           const oldPrimary = primaryAliasOf(target)
@@ -984,7 +984,7 @@ function viewEvents(
               !liveEd ||
               !liveHost ||
               !liveTarget ||
-              referenceRef(liveHost)?.block !== targetId ||
+              embedRefOf(liveHost)?.block !== targetId ||
               !isAutoMirrorAliasRoot(liveTarget)
             ) {
               return false
@@ -1048,7 +1048,7 @@ function viewEvents(
        * **不许**进键。两个方向都写错一次才看得见，理由留在这里。
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
-      const derived = referenceRef(block) ? 'm' : 'x'
+      const derived = embedRefOf(block) ? 'm' : 'x'
       const autoPage = derived === 'm' && target !== undefined && isAutoMirrorAliasRoot(target) ? 'p' : 'n'
       return [
         block.id,

@@ -2,7 +2,7 @@ import { sameValue } from '../infra/same-value.ts'
 import { authoredTextOf, hasList, isDeleted, type Block } from '../model/model.ts'
 import { displayNameOf } from '../identity/alias.ts'
 import { hasTag } from '../identity/tags.ts'
-import { referenceTargetId } from '../views/embed.ts'
+import { embedTargetId } from '../views/embed.ts'
 import type { KbClient } from '../kb/types.ts'
 import type { AutomationStep } from '../automation/automation.ts'
 import {
@@ -53,9 +53,9 @@ export function batchScope(kb: Pick<Reader, 'get'>, ids: readonly string[]): Bat
   const sources = new Map<string, string[]>()
   for (const id of new Set(ids)) {
     const host = kb.get(id)
-    const sourceId = referenceTargetId(host) ?? id
+    const sourceId = embedTargetId(host) ?? id
     const source = kb.get(sourceId)
-    if (!host || !source || referenceTargetId(source) || isPropDef(source) || hasList(source, 'tag')) throw new BatchIssue('scope')
+    if (!host || !source || embedTargetId(source) || isPropDef(source) || hasList(source, 'tag')) throw new BatchIssue('scope')
     const via = sources.get(sourceId) ?? []
     if (sourceId !== id) via.push(id)
     sources.set(sourceId, via)
@@ -65,9 +65,9 @@ export function batchScope(kb: Pick<Reader, 'get'>, ids: readonly string[]): Bat
 }
 
 export function pageBatchScope(page: Block): BatchScope {
-  if (referenceTargetId(page) || isPropDef(page)) throw new BatchIssue('scope')
+  if (embedTargetId(page) || isPropDef(page)) throw new BatchIssue('scope')
   // 编辑器会给页面留可写空行；上限按可纳入的正文块算，空白占位/子页/标签等不算源块
-  const sources = page.children.filter(b => !isDeleted(b) && !referenceTargetId(b) && !isPropDef(b)
+  const sources = page.children.filter(b => !isDeleted(b) && !embedTargetId(b) && !isPropDef(b)
     && !hasList(b, 'page') && !hasList(b, 'tag') && authoredTextOf(b).trim() !== '')
   if (sources.length > batchBudget.maxBlocks) throw new BatchIssue('limit')
   return sources.map(b => ({ id: b.id, via: [] }))
@@ -119,10 +119,10 @@ export function batchInput(
   }
   const targets = scope.map(({ id, via }) => {
     const b = kb.get(id)
-    if (!b || referenceTargetId(b) || hasList(b, 'tag') || isPropDef(b)) throw new BatchIssue('scope')
+    if (!b || embedTargetId(b) || hasList(b, 'tag') || isPropDef(b)) throw new BatchIssue('scope')
     for (const host of via) {
       const h = kb.get(host)
-      if (!h || referenceTargetId(h) !== id) throw new BatchIssue('scope')
+      if (!h || embedTargetId(h) !== id) throw new BatchIssue('scope')
       remember(h)
     }
     return remember(b)

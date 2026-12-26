@@ -12,6 +12,8 @@
  *
  * ## 语言
  *
+ * **embed / 露面**＝块级嵌入：正文恰是一枚普通块引用的块把目标块按某种看法显示。
+ * 它不是持久化指针（目标在正文里），也不是行内引用原子。
  * 「源」＝ 沿引用块链追到的最终非引用块；「宿主」＝ 这一次露面的那一块。
  */
 import {
@@ -59,7 +61,7 @@ export function lookOf(b: Block | undefined): string {
  * 宿主自有子块时判据不成立：镜像身体要画目标的子树，不能把宿主自己的子树
  * 顶掉或藏起来（保护宿主原内容和子树）。
  */
-export function referenceRef(b: Block | undefined): ViewRef | null {
+export function embedRefOf(b: Block | undefined): ViewRef | null {
   if (!b) return null
   if (!Array.isArray(b.content)) return null
   if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return null
@@ -72,13 +74,38 @@ export function referenceRef(b: Block | undefined): ViewRef | null {
   return { block: ref.to!, view: lookOf(b) }
 }
 
-export function isReferenceBlock(b: Block | undefined): boolean {
-  return referenceRef(b) !== null
+export function isEmbedBlock(b: Block | undefined): boolean {
+  return embedRefOf(b) !== null
 }
 
 /** 引用块的直接目标 id（未沿链收拢） */
-export function referenceTargetId(b: Block | undefined): string | null {
-  return referenceRef(b)?.block ?? null
+export function embedTargetId(b: Block | undefined): string | null {
+  return embedRefOf(b)?.block ?? null
+}
+
+/**
+ * **`_look` 只属于引用块**：写出口调用它——块离开引用块形状就摘掉这一格，
+ * 不让陈旧的看法选择跟着普通块存活、日后变回引用块时复活。
+ * `before` 是本次写入前的块：非引用块上遗留的旧 `_look` 在变回引用块时也按陈旧值清掉；
+ * 同一次写入显式改过值（或新建块）则保留。
+ */
+export function settleEmbedLook(b: Block, before?: Block | null): boolean {
+  const props = b.props
+  if (!props || !(LOOK_PROP in props)) return false
+  // 坏值留给值闸报错（不许在这里静默吞掉非法写入）；这里只清「合法的陈旧选择」。
+  if (!isLookValue(props[LOOK_PROP])) return false
+  const current = embedRefOf(b)
+  if (current !== null) {
+    if (!before) return false
+    const wasRef = embedRefOf(before) !== null
+    const changed = before.props?.[LOOK_PROP] !== props[LOOK_PROP]
+    if (wasRef || changed) return false
+  }
+  const next = { ...props }
+  delete next[LOOK_PROP]
+  if (Object.keys(next).length === 0) delete b.props
+  else b.props = next
+  return true
 }
 
 /**
@@ -138,7 +165,7 @@ export function traceEmbedRef(
     chain.push(blockId)
     const target = find(blockId)
     if (!target) return { status: 'dangling', targetId: blockId, target: null, view, chain }
-    const next = referenceRef(target)
+    const next = embedRefOf(target)
     if (!next) return { status: 'ok', targetId: target.id, target, view, chain }
     if (view === FOLLOW_VIEW) view = next.view
     blockId = next.block
@@ -149,7 +176,7 @@ export function traceEmbed(
   host: Block,
   find: (id: string) => Block | undefined,
 ): EmbedTrace {
-  const ref = referenceRef(host)
+  const ref = embedRefOf(host)
   if (!ref) return { status: 'broken', targetId: host.id, target: null, view: FOLLOW_VIEW, chain: [] }
   return traceEmbedRef(ref, find, host.id)
 }

@@ -17,7 +17,7 @@ import { cardArrowOf } from '../cards/card.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isLibraryDoc } from '../library/library.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
-import { isReferenceBlock } from '../views/embed.ts'
+import { isEmbedBlock } from '../views/embed.ts'
 import { isImageMime, mediaKindOfMime } from '../infra/assets.ts'
 import { remoteMediaOf } from '../infra/remote-media.ts'
 import { activeView } from '../views/view.ts'
@@ -71,7 +71,7 @@ export function blockMenuCtxOf(
       !isPropDefBlock(b) &&
       !isQueryBlock(b),
     blockCanHaveView: Boolean(
-      isQueryBlock(b) || isReferenceBlock(b) || hasLiveChildren(b) || activeView(b) !== null,
+      isQueryBlock(b) || isEmbedBlock(b) || hasLiveChildren(b) || activeView(b) !== null,
     ),
     /** 「往这块下面新建子块」的准入：问类型声明（与插入落点判据同源），不问有没有 children 数组 */
     blockCanTakeChildren: typeDeclOf(b).children !== 'none',
