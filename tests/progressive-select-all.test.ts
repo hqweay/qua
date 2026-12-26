@@ -6,8 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { textRuns } from '../src/core/model/runs.ts'
-import { EMBED_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
-import { EMBED_PROP } from '../src/core/views/embed.ts'
+import { QUOTE_TYPE } from '../src/core/model/types.ts'
 import { walkForest } from '../src/core/model/walk.ts'
 import type { Block, Doc } from '../src/core/model/model.ts'
 import type { Sel } from '../src/core/model/selection.ts'
@@ -174,16 +173,18 @@ test('单页只有一个根：根正文 → 整屏（根连子树）→ 到顶�
 
 /* ── 空块／只读／嵌入宿主：第一档降级为整块选区，下一按进同级 ── */
 
+const em = mk('EM', '', [])
+em.content = [{ id: 'r-em', t: 'ref', to: 'T' }]
 const degradeDoc = docOf(
   mk('P', 'p', [
     mk('E', ''),
     mk('T', 'txt'),
     mk('Q', 'quote', [], { _type: QUOTE_TYPE }),
-    mk('EM', 'caption', [], { _type: EMBED_TYPE, [EMBED_PROP]: { block: 'T', view: '' } }),
+    em,
   ]),
 )
 
-test('空块／只读类型／嵌入宿主：第一次 ⌘A 选自己这一行（不交整屏），第二次进同级层', () => {
+test('空块／只读类型／引用块：第一次 ⌘A 选自己这一行（不交整屏），第二次进同级层', () => {
   const rows = rowsOf(degradeDoc)
   for (const id of ['E', 'Q', 'EM']) {
     const first = plan(degradeDoc, rows, { sel: caret(id), caretBlockId: id })

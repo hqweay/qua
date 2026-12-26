@@ -1274,7 +1274,6 @@ export class QueryTree {
       { value: '', label: t('ui.query.refkind.all') },
       { value: 'inline', label: t('ui.query.refkind.inline') },
       { value: 'property', label: t('ui.query.refkind.property') },
-      { value: 'embed', label: t('ui.query.refkind.embed') },
       // 行内标签＝正文 `#名` 指名标签块（tagMention 边）：与归属 `{tag}` 是两问，
       // 引用行里选它读作「正文里写了 #这个标签」
       { value: 'tagMention', label: t('ui.query.refkind.tagMention') },

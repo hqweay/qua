@@ -212,12 +212,13 @@ test('镜像、算作、子块行头属性三份样本的数据形状（要拿�
   const nextStep = p3!.children.find((c) => plainText(c.content).startsWith('下一步'))
   assert.ok(nextStep, 'p3 应有「下一步」块')
 
-  // 镜像：p1 有一枚宿主块，_embed 指向「下一步」（view:'' ＝ 跟随源）
+  // 镜像：p1 有一枚引用块，正文只有一枚指向「下一步」的普通引用（跟随源默认看法）
   const p1 = ws.blocks.find((b) => plainText(b.content).trim() === '欢迎使用相')
   assert.ok(p1, '应有「欢迎使用相」页')
-  const mirror = p1!.children.find((c) => c.props?._embed)
-  assert.ok(mirror, 'p1 底部应有一枚镜像宿主块')
-  assert.deepEqual(mirror!.props!._embed, { block: nextStep!.id, view: '' })
+  const mirror = p1!.children.find((c) => c.content.length === 1 && c.content[0]?.t === 'ref')
+  assert.ok(mirror, 'p1 底部应有一枚引用块')
+  assert.equal(mirror!.content[0]?.t === 'ref' ? mirror!.content[0].to : null, nextStep!.id)
+  assert.equal(mirror!.props?._look, undefined, '默认跟随源默认看法')
 
   // 算作：p2 的迁移笔记同时挂在「下一步」下（_belongsTo 多一条父边）
   const migration = byPlain('把内容搬去别的库之前')

@@ -55,8 +55,7 @@ import {
   isJournal,
   focusRootOf,
   headingOffsetForRoot,
-  isEmbedBlock,
-  isAutoMirrorBlock,
+  isReferenceBlock,
   ordinaryBlockRef,
   isMathBlock,
   MATH_TEXT_PROP,
@@ -1760,7 +1759,7 @@ export class BlockEditor {
      * 露面块**从不**当整屏的视图根：它自己的身体由那一行画（见 `ViewEvents.embedBody`）。
      * 让它当视图根会得到两个宿主（段尾一个、身体一个）——同一张表画两遍。
      */
-    if (only && activeView(only) && !isEmbedBlock(only)) this.doc.viewRootId = only.id
+    if (only && activeView(only) && !isReferenceBlock(only)) this.doc.viewRootId = only.id
     else delete this.doc.viewRootId
     // 同一批根的重取：保留用户在聚焦期间显式折的那一下（否则每次 store 变动都会弹开）
     this.syncFocusRoot(true)
@@ -3879,7 +3878,7 @@ export class BlockEditor {
     if (!sel || this.bsel.hasBlockSelection()) return false
     if (this.mirrorBody && this.embedHostId === sel.aBlock) {
       const host = this.store.find(sel.aBlock)
-      if (host && isAutoMirrorBlock(host)) return this.returnMirrorToAtomic()
+      if (host && isReferenceBlock(host)) return this.returnMirrorToAtomic()
     }
     if (locate(this.doc, sel.aBlock)) return false
     // 这一步把镜像本身撤掉了：岛马上被拆，光标归外层编辑器
@@ -4611,23 +4610,23 @@ export class BlockEditor {
      * ⚠️ 顺序仍不许反：`beginUndoEntry` 要在 `write` **之前**调 ——
      *    它记的是「改动之前」的选区与这一动作的捕获袋。
      */
-    const wasAutoMirror = isAutoMirrorBlock(block)
+    const wasReference = isReferenceBlock(block)
     this.beginUndoEntry()
     this.write((tx) => {
       tx.patch(id, (b) => writeBlockContent(b, next))
     })
     const caret = this.sel ? this.sel.aOff : null
     this.finishUndoEntry(kind, at)
-    // 普通打字/退格不传 reRender，但「普通引用 ↔ 自动镜像」身份翻转时必须重画该行，
+    // 普通打字/退格不传 reRender，但「普通引用 ↔ 引用块」身份翻转时必须重画该行，
     // 否则删掉前后文字后 DOM 会停留在普通块引用，不会恢复为镜像块。
     const updatedBlock = this.store.find(id) ?? block
-    const mirrorFlipped = wasAutoMirror !== isAutoMirrorBlock(updatedBlock)
+    const mirrorFlipped = wasReference !== isReferenceBlock(updatedBlock)
     if (reRender || mirrorFlipped) {
       this.contentRepaintPending.delete(id)
       // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
       // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
       this.renderBlock(id, !mirrorFlipped)
-      if (!wasAutoMirror && this.isLiveAutoMirrorRow(id)) {
+      if (!wasReference && this.isLiveAutoMirrorRow(id)) {
         // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
         if (this.selectMirrorElement(id)) this.focusSelf({ preventScroll: true })
         else if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
@@ -4831,7 +4830,7 @@ export class BlockEditor {
        * 光删 data-folded 还是空白）。`keep` 的种类只藏不卸，快路改属性就够。
        */
       const kind = bodyKindOf(loc.block)
-      if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block)))) {
+      if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && !rowHasEmbedViewBody(loc.block, (id) => this.store.find(id))))) {
         /**
          * 代码块收起方向的例外只关乎**机制**（CM6 实例有注册表可卸）：行 DOM 留着、
          * paintFold 照写（它的壳在 `BODY_HOST_SELECTOR` 里）、实例卸掉；展开再重画。
@@ -4896,7 +4895,7 @@ export class BlockEditor {
      * 收起态不挂身体，两个方向都重画这一行；`keep` 的只藏不卸，快路改属性就够。
      */
     const kind = bodyKindOf(loc.block)
-    if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block))))
+    if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && !rowHasEmbedViewBody(loc.block, (id) => this.store.find(id)))))
       withFoldMotion(this, () => this.renderBlock(id))
     else withFoldMotion(this, () => this.paintFold(id))
     this.emitChange('view')
@@ -5015,7 +5014,7 @@ export class BlockEditor {
      * 是源那棵子树（折它在岛内源行，折源就是折它）。给镜像再开一个折叠位，
      * 屏幕上没有可藏的下一层——那正是「画了控件按不动」的形状。
      */
-    if (kind === 'embed') return rowHasEmbedViewBody(b, (id) => this.store.find(id)) || isAutoMirrorBlock(b)
+    if (kind === 'embed') return isReferenceBlock(b)
     return true
   }
 

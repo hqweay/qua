@@ -526,26 +526,6 @@ export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string
       upsert.add(op.block)
     }
   }
-  // 露面链变了：指向被改块的露面者（以及露面者的露面者）的关系边也要重铺
-  const pending = [...prune]
-  for (const op of ops) {
-    if (op.e === 'block' && op.op === 'upsert' && op.value.parent !== undefined && op.value.parent !== null) {
-      pending.push(op.value.parent)
-    }
-  }
-  const seenDeps = new Set<string>()
-  while (pending.length > 0) {
-    const id = pending.pop()!
-    const hosts = index.embedDeps.get(id)
-    if (!hosts) continue
-    for (const hostId of hosts) {
-      if (seenDeps.has(hostId)) continue
-      seenDeps.add(hostId)
-      prune.add(hostId)
-      upsert.add(hostId)
-      pending.push(hostId)
-    }
-  }
   /**
    * 两类块分开算，判据是**能不能在库里重建这一行**：
    *   · 不可见（删除／清除／索引里没有）⇒ 行必须清，链全不全无所谓：
@@ -560,7 +540,6 @@ export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string
   const seen = new Set<string>()
   const relations: BlockRelationRow[] = []
   const dateRefs: BlockDateRefRow[] = []
-  const find = (id: string): Block | undefined => staged?.get(id) ?? index.blocks.get(id) ?? index.all.get(id)
   for (const id of sources) {
     const b = staged?.get(id) ?? index.blocks.get(id)
     if (!b) continue
@@ -570,7 +549,7 @@ export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string
     for (let cur: string | null | undefined = id; cur !== null && cur !== undefined; cur = index.parentOf.get(cur)) {
       root = cur
     }
-    for (const e of relationEdgesOfBlock(b, index.propKinds, index.annos, find)) {
+    for (const e of relationEdgesOfBlock(b, index.propKinds, index.annos)) {
       const key = `${e.from}\u0000${e.to}\u0000${e.kind}`
       if (seen.has(key)) continue
       seen.add(key)

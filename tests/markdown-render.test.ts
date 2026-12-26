@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, markdownDocumentOf, markdownOutlineOf, markdownOutlineOfRoots, renderMarkdown } from '../src/core/index.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
 import type { Block } from '../src/core/index.ts'
 
 const page = (name: string, children: Block[] = []): Block => {
@@ -120,7 +120,7 @@ test('图片块/分割线/镜像：图片保说明，镜像只给源链接不展
   const source = page('源页', [mkBlock('源里的字')])
   const asset = mkBlock('图说', { props: { _type: ASSET_TYPE, _asset: 'abc' } })
   const divider = mkBlock('', { props: { _type: DIVIDER_TYPE } })
-  const mirror = mkBlock('', { props: { _type: EMBED_TYPE, _embed: { block: source.id } } })
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: source.id }])
   const md = markdownOutlineOf(page('混合', [asset, divider, mirror]), { find: findOf([source, asset, divider, mirror]) })
   assert.match(md, /!\[图说\]\(qua-asset:\/\/abc\)/)
   assert.match(md, /^---$/m)
@@ -160,7 +160,7 @@ test('文档模式同样不吞子块：页/标签/镜像/引号/分割线', () =
   const nestedPage = page('页名', [mkBlock('页里的一行')])
   const tag = mkBlock('标签名', { props: { _aliases: ['标签名'], _lists: ['tag'] } })
   tag.children = [mkBlock('标签下的一行')]
-  const mirror = mkBlock('', { props: { _type: EMBED_TYPE, _embed: { block: nestedPage.id } } })
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: nestedPage.id }])
   mirror.children = [mkBlock('镜像下的一行')]
   const quote = mkBlock('引用', { props: { _type: QUOTE_TYPE } })
   quote.children = [mkBlock('引用里的一行')]

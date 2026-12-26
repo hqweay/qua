@@ -2,7 +2,7 @@
  * **改指计划**：把「指向某块的一枚指针」改指到另一块。
  *
  * 一个块上持有六种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor 'tag'）、
- * 属性引用（props[propId]）、露面指针（_embed.block）、块标签（_tags 里的标签 id）、
+ * 属性引用（props[propId]）、块标签（_tags 里的标签 id）、
  * 摘录出处（_cite.block）。它们都由 `relationEdgesOfBlock` 收进同一张派生边表 ——
  * 所以「谁指向 from」有唯一读面，按 kind 分派写回各自的槽即可。
  *
@@ -41,7 +41,6 @@ export interface RetargetPatch {
   blockId: string
   textContent?: readonly Run[]
   property?: { id: string; value: string }
-  embed?: { block: string; view: string }
   tags?: readonly string[]
   /** 这个补丁由哪些 kind 触发（同一块可能多种） */
   kinds: readonly RetargetKind[]
@@ -69,7 +68,7 @@ export interface RetargetPlanInput {
   onlyFromIds?: ReadonlySet<string>
 }
 
-const DEFAULT_KINDS: readonly RetargetKind[] = ['inline', 'property', 'embed', 'tagMention']
+const DEFAULT_KINDS: readonly RetargetKind[] = ['inline', 'property', 'tagMention']
 
 /**
  * 一条边在不在本次范围里：预览计数与正式计划共用这一份判据，
@@ -155,15 +154,6 @@ export function planRetarget(fromId: string, toId: string, input: RetargetPlanIn
       continue
     }
 
-    if (kind === 'embed') {
-      const embed = prop<{ block?: string; view?: string }>(src, '_embed')
-      if (!embed || embed.block !== fromId) continue
-      const p = patchOf(src.id)
-      p.embed = { block: toId, view: embed.view ?? '' }
-      note(p, kind)
-      continue
-    }
-
     if (kind === 'tag') {
       const ids = tagIdsOf(src)
       if (!ids.includes(fromId)) continue
@@ -197,7 +187,6 @@ export function applyRetargetPlan(
       tx.patch(p.blockId, (b) => writeBlockContent(b, content))
     }
     if (p.property) tx.setProp(p.blockId, p.property.id, p.property.value)
-    if (p.embed) tx.setProp(p.blockId, '_embed', { block: p.embed.block, view: p.embed.view })
     if (p.tags) tx.setTags(p.blockId, p.tags)
   }
 }

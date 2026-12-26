@@ -242,7 +242,6 @@ function derive(forest: readonly Block[], wanted: ReadonlySet<string> | null, op
     },
     { includeDeleted: true },
   )
-  const find = (id: string): Block | undefined => byId.get(id)
 
   const relations: BlockRelationRow[] = []
   const dateRefs: BlockDateRefRow[] = []
@@ -256,7 +255,7 @@ function derive(forest: readonly Block[], wanted: ReadonlySet<string> | null, op
       seenDate.add(key)
       dateRefs.push({ from_id: ref.from, date: ref.date })
     }
-    for (const e of relationEdgesOfBlock(b, propKinds, annoHosts, find)) {
+    for (const e of relationEdgesOfBlock(b, propKinds, annoHosts)) {
       /**
        * 去重键只有 `(from,to,kind)`：同一源到同一目标的多条边（同一块里引用两次、
        * 多个 anno 区间指向同一段）在「谁指向谁」这个问题下是一件事。

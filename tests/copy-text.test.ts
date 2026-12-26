@@ -9,7 +9,6 @@ import {
   CODE_TEXT_PROP,
   CODE_TYPE,
   DIVIDER_TYPE,
-  EMBED_PROP,
   LISTS_PROP,
   QUOTE_TYPE,
   mkBlock,
@@ -43,8 +42,7 @@ test('代码块复制得到标题与代码，不再二选一', () => {
 test('露面复制指向源 id，文本不冒充源正文', () => {
   const src = mkBlock('')
   src.content = textRuns('源标题')
-  const host = mkBlock('')
-  host.props = { ...host.props, [EMBED_PROP]: { block: src.id, view: '' } }
+  const host = mkBlock([{ id: 'r-host', t: 'ref', to: src.id }])
   const find = findOf([host, src])
   assert.equal(copySourceIdOf(host), src.id)
   assert.match(outlineOf([host.id], find, () => undefined), /\[源标题\]\(qua:\/\/block\//)
@@ -53,10 +51,8 @@ test('露面复制指向源 id，文本不冒充源正文', () => {
 
 test('镜像的镜像复制时也落到最终源 id', () => {
   const src = mkBlock('源')
-  const inner = mkBlock('')
-  inner.props = { ...inner.props, [EMBED_PROP]: { block: src.id, view: '' } }
-  const outer = mkBlock('')
-  outer.props = { ...outer.props, [EMBED_PROP]: { block: inner.id, view: '' } }
+  const inner = mkBlock([{ id: 'r-inner', t: 'ref', to: src.id }])
+  const outer = mkBlock([{ id: 'r-outer', t: 'ref', to: inner.id }])
   assert.equal(copySourceIdOf(outer, findOf([src, inner, outer])), src.id)
 })
 
@@ -177,8 +173,7 @@ test('代码块带围栏、镜像给源链接：复制与导出用同一份序�
   setBlockType(code, CODE_TYPE)
   code.props = { ...code.props, [CODE_TEXT_PROP]: 'const x = 1' }
   const source = mkBlock('源标题')
-  const mirror = mkBlock('')
-  mirror.props = { ...mirror.props, [EMBED_PROP]: { block: source.id, view: '' } }
+  const mirror = mkBlock([{ id: 'r-mirror', t: 'ref', to: source.id }])
   const find = (id: string) => [code, source, mirror].find((b) => b.id === id)
   const text = outlineOf([code.id, mirror.id], find, () => undefined)
   // 围栏缩在代码块自己的 bullet 下：这是列表里嵌代码块的标准写法
@@ -200,8 +195,7 @@ test('页、标签、镜像、查询等特殊身体也带子块：复制不会�
   tag.props = { ...tag.props, [ALIASES_PROP]: ['标签名'], [LISTS_PROP]: ['tag'] }
 
   const source = mkBlock('源')
-  const mirror = withKid(mkBlock(''))
-  mirror.props = { ...mirror.props, [EMBED_PROP]: { block: source.id, view: '' } }
+  const mirror = withKid(mkBlock([{ id: 'r-mirror', t: 'ref', to: source.id }]))
 
   const quote = withKid(mkBlock('引用'))
   setBlockType(quote, QUOTE_TYPE)

@@ -146,7 +146,7 @@ test('条件树：拆不动的形状返回 null（调用方走只读 JSON，不�
 
 test('引用行：指名＋kind 收窄可编辑（拼回与 canonical 字节相等）；不限目标是空目标位', () => {
   roundTrip({ where: { ref: { to: 'x', kind: 'inline' } } })
-  roundTrip({ where: { ref: { kind: ['inline', 'embed'] } } })
+  roundTrip({ where: { ref: { kind: ['inline', 'property'] } } })
   roundTrip({ where: { ref: {} } })
   // 收窄 kind 的字符串形态先过 canonical 再进树（读路径给的都是 canonical）
   roundTrip(canonicalSpec({ where: { ref: { to: 'x', kind: 'inline' } } }))

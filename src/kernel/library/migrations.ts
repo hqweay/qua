@@ -18,6 +18,7 @@ import { normalizeAlias } from '../../core/identity/address-key.ts'
 import { ordKeysForSiblings } from '../../core/storage/ord-keys.ts'
 import { LIBRARY_ROOT_ID } from '../../core/library/library.ts'
 import { entryParentsToDocs, folderBodyId } from '../../core/migrations/library-folders.ts'
+import { derivedId } from '../../core/model/ids.ts'
 import { ordBetween } from '../../core/model/order.ts'
 import { mergeLegacyRefFlavor } from '../../core/migrations/ref-flavor-legacy.ts'
 import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
@@ -652,6 +653,58 @@ export const MIGRATIONS: Migration[] = [
   { to: 35, up: () => {} },
   { to: 36, up: () => {} },
   { to: 37, up: () => {} },
+  {
+    to: 38,
+    up: (db) => {
+      /** 旧显式露面（`_embed` 属性）→ 引用块：正文 ref run ＋ 位置上的 `_look`。 */
+      const rows = db.prepare(`select block, value from ${DB_TABLES.property} where name = '_embed'`).all() as {
+        block: string
+        value: string
+      }[]
+      if (rows.length === 0) return
+      const exists = db.prepare(`select 1 as hit from ${DB_TABLES.block} where id = ?`)
+      const setContent = db.prepare(
+        `update ${DB_TABLES.block} set content = ?, type = case when type = 'core/view-embed' then null else type end where id = ?`,
+      )
+      const delProp = db.prepare(`delete from ${DB_TABLES.property} where block = ? and name = ?`)
+      const setProp = db.prepare(
+        `insert or replace into ${DB_TABLES.property} (block, name, pos, multi, value) values (?, ?, 0, 0, ?)`,
+      )
+      for (const row of rows) {
+        let raw: unknown
+        try {
+          raw = JSON.parse(row.value)
+        } catch {
+          continue
+        }
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+        const ref = raw as { block?: unknown; view?: unknown }
+        if (typeof ref.block !== 'string' || ref.block === '') continue
+        if (!exists.get(row.block)) continue
+        const run = { id: derivedId('legacy-embed-ref', row.block), t: 'ref', to: ref.block }
+        setContent.run(JSON.stringify([run]), row.block)
+        delProp.run(row.block, '_embed')
+        delProp.run(row.block, '_views')
+        delProp.run(row.block, '_activeView')
+        if (typeof ref.view === 'string' && ref.view !== '') setProp.run(row.block, '_look', JSON.stringify(ref.view))
+        else delProp.run(row.block, '_look')
+      }
+      for (const table of [
+        DB_TABLES.blockIndex,
+        DB_TABLES.blockRelation,
+        DB_TABLES.blockDateRef,
+        DB_TABLES.blockFts,
+        DB_TABLES.blockGram,
+        DB_TABLES.blockFtsMap,
+      ]) {
+        db.exec(`delete from ${table}`)
+      }
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+      db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
+    },
+  },
 ]
 
 /**

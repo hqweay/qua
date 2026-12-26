@@ -158,10 +158,10 @@ test('blockLabel：图片/查询/自动化/露面空标题给各自的脸，不�
   assert.equal(blockLabel(query), '未命名查询')
   const auto = b('a1', '', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })
   assert.equal(blockLabel(auto), '未命名自动化')
-  // 露面块没有自己的标题行：名字跟随源块（不是宿主自己兜「无标题」）
-  const host = b('e1', '', { props: { _type: 'core/view-embed', _embed: { block: 'q1', view: '' } } })
+  // 引用块没有自己的标题行：名字跟随源块（不是宿主自己兜「无标题」）
+  const host = b('e1', '', { content: [{ id: 'r1', t: 'ref', to: 'q1' }] })
   assert.equal(blockLabel(host, finder([host, query])), '未命名查询')
-  const gone = b('e2', '', { props: { _type: 'core/view-embed', _embed: { block: 'missing', view: '' } } })
+  const gone = b('e2', '', { content: [{ id: 'r2', t: 'ref', to: 'missing' }] })
   assert.equal(blockLabel(gone, finder([gone])), '无标题')
 })
 

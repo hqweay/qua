@@ -13,7 +13,6 @@ import {
   CODE_TYPE,
   DEFAULT_BLOCK_TYPE,
   DIVIDER_TYPE,
-  EMBED_TYPE,
   LANG_PROP,
   MATH_TYPE,
   assetAlignOf,
@@ -106,9 +105,8 @@ test('类型声明：untitledKey 要么声明、要么在通用回落名单里�
   // 通用回落名单：没有稳定类型词可铸造的类型，逐个写理由——
   // outline：名字本就来自作者正文，没有类型信息可传；divider：线本身是这一行，
   // 说明是可选旁注——拿它当「提取出来的地址」是在给一条线起名；
-  // embed：呈现名是源块名（派生），铸造它会冻结且撞名；quote：呈现名是变体表词汇（用户可改名表），
-  // 冻结进地址同样会过期。名单之外的类型必须声明 untitledKey。
-  const generic = new Set([DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE])
+  // quote：呈现名是变体表词汇（用户可改名表），冻结进地址同样会过期。名单之外的类型必须声明 untitledKey。
+  const generic = new Set([DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, QUOTE_TYPE])
   for (const decl of Object.values(TYPE_DECLS)) {
     if (generic.has(decl.id)) {
       assert.equal(decl.untitledKey, undefined, `${decl.id} 在通用名单里就不该声明 untitledKey`)

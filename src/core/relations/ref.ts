@@ -27,7 +27,7 @@ import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, isJournalDate, journalDate, journalDateLabel } from '../identity/journal.ts'
 import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, isAutomationBlock, isQueryBlock, LANG_PROP, prop, assetSourceOf, remoteUrlOf, VIEWS_PROP, type Block } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
-import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
+import { isReferenceBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import { CARD_ARROW, isEmptyContent, visitRuns, type AssetRun, type Content, type RefRun } from '../model/runs.ts'
@@ -517,7 +517,7 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
   if (summary !== '') return summary
   // 露面块没有自己的标题行：它的名字就是源的脸（与身体里那一行读同一个答案）。
   // 预算防互引；耗尽/断链才退回「无标题」。
-  if (isEmbedBlock(b)) {
+  if (isReferenceBlock(b)) {
     const res = resolveEmbed(b, find ?? (() => undefined))
     return res.status === 'ok' && budget > 0
       ? blockLabel(res.target, find, budget - 1)

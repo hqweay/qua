@@ -12,8 +12,8 @@
  *
  * ## 一条判据：看法住在**源块**上，露面只存一次选择
  *
- * `_embed = { block, view }`：`view` 是 `''`（跟随源块的默认看法）／`'outline'`（强制大纲）／
- * 源块 `_views` 里一张命名视图的 id。**露面块自己没有 `_views`。**
+ * 引用块的 `_look` 是 `'outline'`（强制大纲）或源块 `_views` 里一张命名视图的 id；
+ * 缺席＝跟随源块的默认看法。**引用块自己没有 `_views`。**
  *
  * 曾经露面块自己带一份配置，于是同一批块在正文、面板、中心各露一次 ⇒ 三份各自演化的
  * 列与排序。要共享就都指向源块；要「这一次特别一点」就在源块上建一张命名视图并指向它 ——
@@ -34,7 +34,7 @@ import {
   isBlankWritableSlot,
   liveChildren,
   inheritedMirrorFolded,
-  isAutoMirrorBlock,
+  isReferenceBlock,
   isAutoMirrorAliasRoot,
   isDeleted,
   isFolded,
@@ -214,10 +214,10 @@ export function mountEmbedBody(host: Block, into: HTMLElement, deps: EmbedBodyDe
     kind === 'view' ? mountProjection(host, target, into, deps) : mountMirror(host, target, into, deps)
 
   /**
-   * **判据会翻**：`_embed.view === ''` 是「跟随源」，源自己换到某张视图之后，
+   * **判据会翻**：没有 `_look` 是「跟随源」，源自己换到某张视图之后，
    * 这一处的身体要从树变成视图（源撤掉激活视图则反过来）。
    *
-   * 指针自己的变化不需要这里管：写 `_embed` 会按块重画这一行。
+   * 指针自己的变化不需要这里管：写正文引用会按块重画这一行。
    * 但**源的变化不会重画露面那一行** —— 于是「跟随源」这句承诺只在重开之后才成立。
    * 链上的每一格都要看：镜像的镜像哪一环改了指向或看法，这一面都得跟着重挂。
    */
@@ -315,7 +315,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     ed.loadPage({ roots: [target], folded })
     rootFolded = isFolded(ed.doc, target.id)
   }
-  const auto = isAutoMirrorBlock(host)
+  const auto = isReferenceBlock(host)
   const autoPage = auto && isAutoMirrorAliasRoot(target)
   const mirrorCollapsed = (): boolean => {
     const ed = island?.ed

@@ -5,8 +5,6 @@
  */
 import type { DocNode } from '../../core/cards/groups.ts'
 import {
-  EMBED_PROP,
-  EMBED_TYPE,
   LIBRARY_ROOT_ID,
   blockLabel,
   buildLibraryTree,
@@ -221,8 +219,10 @@ export function setupLibrary(d: LibraryWiringDeps) {
     const docs = sources.map((id) => {
       const source = find(id)!
       const doc = mkLibraryDoc(blockLabel(source, find))
-      const embed = mkBlock('', { props: { _type: EMBED_TYPE, [EMBED_PROP]: { block: id, view: '' } } })
-      doc.children = [embed, ...doc.children]
+      const mirror = mkBlock([
+        { id: uuidv7Hex(), t: 'ref', to: id, label: blockLabel(source, find) },
+      ])
+      doc.children = [mirror, ...doc.children]
       return doc
     })
     let ord = (libraryKidsOf(tree(), into.ref) ?? []).at(-1)?.ord ?? null

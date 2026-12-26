@@ -5,6 +5,7 @@
  * v57 → v58：历史 `flavor:'#'` 显式合并——标签类/普通目标 → `tag`，实例目标 → `obj`
  * （保住原屏幕呈现）；其余风味一个字节不动。v59 → v60：资料库的文件夹并进文档。正式版随迁移步整段删除。
  */
+import { derivedId } from '../model/ids.ts'
 import { LIBRARY_ROOT_ID } from '../library/library.ts'
 import { foldersToDocsInBlocks } from './library-folders.ts'
 import { mergeLegacyRefFlavor } from './ref-flavor-legacy.ts'
@@ -53,6 +54,43 @@ function mergeLegacyBlocks(blocks: readonly unknown[], kinds: Map<string, 'tag' 
   return blocks.map((b) => rewrite(b))
 }
 
+/** 旧显式露面（`props._embed`）→ 引用块（正文一枚普通块引用 ＋ 可选 `_look`）。 */
+function migrateLegacyEmbeds(blocks: readonly unknown[]): { blocks: unknown[]; changed: boolean } {
+  let changed = false
+  const rewrite = (node: unknown): unknown => {
+    const b = asRecord(node)
+    if (!b) return node
+    const children = Array.isArray(b.children) ? b.children.map(rewrite) : b.children
+    const props = asRecord(b.props)
+    const embed = props ? asRecord(props._embed) : null
+    let out: RawRecord = b
+    let local = false
+    if (embed && typeof embed.block === 'string' && embed.block !== '') {
+      const rest = Object.fromEntries(
+        Object.entries(props!).filter(([key]) => key !== '_embed' && key !== '_views' && key !== '_activeView' && key !== '_look'),
+      )
+      if (rest._type === 'core/view-embed') delete rest._type
+      const view = typeof embed.view === 'string' ? embed.view : ''
+      if (view !== '') rest._look = view
+      const { props: _p, ...blockWithoutProps } = b
+      out = {
+        ...blockWithoutProps,
+        content: [{ id: derivedId('legacy-embed-ref', typeof b.id === 'string' ? b.id : ''), t: 'ref', to: embed.block }],
+        ...(Object.keys(rest).length > 0 ? { props: rest } : {}),
+      }
+      local = true
+    }
+    if (children !== b.children) {
+      out = { ...out, children }
+      local = true
+    }
+    if (!local) return node
+    changed = true
+    return out
+  }
+  return { blocks: blocks.map(rewrite), changed }
+}
+
 export function migrateWorkspace(raw: unknown, target: number): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const ws = raw as Record<string, unknown>
@@ -72,5 +110,11 @@ export function migrateWorkspace(raw: unknown, target: number): unknown {
   if (cur.version === 61 && target >= 62) cur = { ...cur, version: 62 }
   if (cur.version === 62 && target >= 63) cur = { ...cur, version: 63 }
   if (cur.version === 63 && target >= 64) cur = { ...cur, version: 64 }
+  if (cur.version === 64 && target >= 65) {
+    if (Array.isArray(cur.blocks)) {
+      const migrated = migrateLegacyEmbeds(cur.blocks)
+      cur = { ...cur, version: 65, ...(migrated.changed ? { blocks: migrated.blocks } : {}) }
+    } else cur = { ...cur, version: 65 }
+  }
   return cur === ws ? raw : cur
 }

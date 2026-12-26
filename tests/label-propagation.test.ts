@@ -39,7 +39,7 @@ function scene(): { blocks: Block[]; store: BlockStore; kb: MemoryKb; deltas: Re
   const anchored = mk('anchored', [...textRuns('锁定 '), ref('r2', 'page', { anchor: '手工名' })])
   const tagHost = mk('tagHost', textRuns('带块标签'), { _tags: ['page'] })
   const propHost = mk('propHost', textRuns('属性引用'), { def: 'page' })
-  const embedHost = mk('embedHost', [], { _embed: { block: 'page', view: '' } })
+  const embedHost = mk('embedHost', [ref('r-embed', 'page')])
   const mirrorHost = mk('mirrorHost', [ref('r3', 'page')])
   const mirrorRef = mk('mirrorRef', [ref('r4', 'mirrorHost')])
   const tooDeep = mk('tooDeep', [ref('r5', 'mirrorRef')])

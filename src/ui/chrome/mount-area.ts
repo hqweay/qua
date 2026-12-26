@@ -2573,10 +2573,9 @@ export class MountArea {
         inline: 'ui.mount.kind.inline',
         property: 'ui.mount.kind.property',
         tagMention: 'ui.mount.kind.tagMention',
-        embed: 'ui.mount.kind.embed',
         cites: 'ui.mount.kind.cites',
       }
-      const order: readonly RefKind[] = ['inline', 'property', 'tagMention', 'embed', 'cites']
+      const order: readonly RefKind[] = ['inline', 'property', 'tagMention', 'cites']
       for (const k of order) add(k, t(chipLabel[k]), counts.get(k) ?? 0)
       body.appendChild(kinds)
     }

@@ -37,8 +37,8 @@ import {
   type ViewOwnerRef,
   type ViewOwnerStore,
 } from '../../core/views/view-owner.ts'
-import { EMBED_PROP, canonicalEmbedSourceId, canonicalViewRef } from '../../core/views/embed.ts'
-import type { Block } from '../../core/model/model.ts'
+import { isReferenceBlock } from '../../core/views/embed.ts'
+import { LOOK_PROP, type Block } from '../../core/model/model.ts'
 import type { Prefs } from '../../core/storage/prefs.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Tx } from '../../core/kb/types.ts'
@@ -176,12 +176,17 @@ export function setupOwners(deps: OwnersDeps): OwnerStore {
   const setBindingView = (binding: ViewBindingRef, view: string): void => {
     if (binding.kind === 'embed') {
       const b: Block | undefined = deps.kb.get(binding.blockId)
-      const ref = canonicalViewRef(b?.props?.[EMBED_PROP])
-      if (!b || !ref) return
-      const block = canonicalEmbedSourceId(ref.block, (id) => deps.kb.get(id))
+      if (!b || !isReferenceBlock(b)) return
       deps.run((tx) => {
         tx.patch(binding.blockId, (x) => {
-          x.props = { ...(x.props ?? {}), [EMBED_PROP]: { block, view } }
+          if (view === '') {
+            if (!x.props) return
+            const rest = { ...x.props }
+            delete rest[LOOK_PROP]
+            x.props = Object.keys(rest).length > 0 ? rest : undefined
+          } else {
+            x.props = { ...(x.props ?? {}), [LOOK_PROP]: view }
+          }
         })
       })
       deps.onChange()

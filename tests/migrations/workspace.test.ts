@@ -37,6 +37,37 @@ test('parseWorkspace: 旧版本 ⇒ expired（显式作废分支；仅支持 v55
   })
 })
 
+test('parseWorkspace: v64 旧显式露面 ⇒ 引用块（正文 ref ＋ `_look`，旧指针与视图配置摘掉）', () => {
+  const raw = valid({
+    version: 64,
+    blocks: [
+      blk({
+        id: 'e1',
+        content: [],
+        props: {
+          _type: 'core/view-embed',
+          _embed: { block: 'a1', view: 'v-1' },
+          _views: [{ id: 'v-1', kind: 'list-table' }],
+          _activeView: 'v-1',
+        },
+      }),
+      blk({ id: 'a1', content: [{ t: 'text', v: '源' }] }),
+    ],
+  })
+  const r = parseWorkspace(raw)
+  assert.equal(r.status, 'ok')
+  if (r.status !== 'ok') return
+  const e = r.ws.blocks.find((b) => b.id === 'e1')!
+  assert.equal(e.content.length, 1)
+  assert.equal(e.content[0]?.t, 'ref')
+  if (e.content[0]?.t === 'ref') assert.equal(e.content[0].to, 'a1')
+  assert.equal(e.props?._look, 'v-1')
+  assert.equal(e.props?._embed, undefined)
+  assert.equal(e.props?._type, undefined)
+  assert.equal(e.props?._views, undefined)
+  assert.equal(e.props?._activeView, undefined)
+})
+
 test('parseWorkspace: v55–v57 → 当前：历史 # 按目标身份显式合并（tag/obj），其它风味不动', () => {
   const oldContent = [
     { id: 'r1', t: 'ref', to: 't1', flavor: '#' },

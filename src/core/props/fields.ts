@@ -47,7 +47,7 @@ import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
 import { IDENTITY_ROLES, roleOf, type IdentityRole } from '../identity/faces.ts'
 import { journalDate } from '../identity/journal.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, MATH_TYPE, QUOTE_TYPE, TYPE_DECLS } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, TYPE_DECLS } from '../model/types.ts'
 import { DEFAULT_CALLOUT, calloutGroupChoices, calloutTypesOf, type BlockLookup } from '../infra/callout.ts'
 import { codeLangChoices, normalizeStoredLang } from '../infra/code-lang.ts'
 import { t, type MsgId } from '../infra/msg.ts'
@@ -185,7 +185,6 @@ export function readTypeOwnedField(block: Block, decl: SystemFieldDecl): FieldRe
 const TYPE_VALUE_TEXT: Record<string, MsgId> = {
   [DEFAULT_BLOCK_TYPE]: 'ui.query.type.outline',
   [DIVIDER_TYPE]: 'ui.query.type.divider',
-  [EMBED_TYPE]: 'ui.query.type.embed',
   [QUOTE_TYPE]: 'ui.query.type.quote',
   [CODE_TYPE]: 'ui.query.type.code',
   [ASSET_TYPE]: 'ui.query.type.asset',

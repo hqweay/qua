@@ -50,6 +50,7 @@ import {
   ICON_PROP,
   LANG_PROP,
   LISTS_PROP,
+  LOOK_PROP,
   REF_PROP,
   START_PROP,
   STYLE_PROP,
@@ -111,7 +112,7 @@ import { isRollupValue } from '../rollup.ts'
 import { FORMULA_PROP, isFormulaValue } from './formula.ts'
 import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { MOUNTS_PROP, isMountsValue } from '../views/mount.ts'
-import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
+import { isLookValue } from '../views/embed.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { isPosterValue } from '../views/poster.ts'
 import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
@@ -178,7 +179,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [DEFAULT_SHOW_PATHS_PROP]: (v) => v === false,
   // 默认看法的分段键：现阶段只有 'hostPage' 有面（语义校验在命令层，这里只挡形状）
   [DEFAULT_GROUP_PROP]: (v) => typeof v === 'string' && v !== '',
-  [EMBED_PROP]: (v) => canonicalViewRef(v) !== null,
+  [LOOK_PROP]: isLookValue,
   // 封面配置：来源属性 id + 高度/垂直位置（缺省值可不落）；坏形状写侧拒、读侧降级
   [COVER_PROP]: isCoverConfig,
   // 字段定义（props.ts）

@@ -382,7 +382,7 @@ await check('正文块拖进资料库目录：目标下面立刻多一篇文档�
   const docState = await page.evaluate((title) => {
     const doc = window.__qua.allBlocks().find((b) => b.lists.includes('doc') && b.text === title)
     const row = doc ? window.__qua.__editor.store.find(doc.id) : undefined
-    return { id: doc?.id ?? null, children: row?.children.map((c) => ({ type: c.props?._type ?? null, target: c.props?._embed?.block ?? null })) ?? [] }
+    return { id: doc?.id ?? null, children: row?.children.map((c) => ({ type: c.props?._type ?? null, target: Array.isArray(c.content) ? (c.content.find((r) => r.t === 'ref')?.to ?? null) : null })) ?? [] }
   }, added)
   assert(docState.id !== null && docState.children.some((c) => c.target === sourceId), `新文档正文没有放源块的镜像：${JSON.stringify(docState)}`)
   await side().locator('.doctree-row[data-entry]', { has: page.locator('.doctree-name', { hasText: added }) }).first().click()

@@ -9,7 +9,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DIVIDER_TYPE,
-  EMBED_TYPE,
   mkBlock,
   prevPlaceholder,
   setBlockType,
@@ -35,13 +34,12 @@ test('有说明的分割线不是空占位 ⇒ 后面的空块行首退格不删
   assert.equal(prevPlaceholder(doc, doc.roots[1]!.id), null, '删除有说明的线要走显式的删块，不藏在退格里')
 })
 
-test('露面块没有声明 deleteOnBackspace ⇒ 不被邻块退格删掉', () => {
+test('引用块（正文只有一枚引用）不是空块 ⇒ 不被邻块退格删掉', () => {
   const embed = mkBlock('')
-  setBlockType(embed, EMBED_TYPE)
-  embed.props = { ...(embed.props ?? {}), _embed: { block: 'target', view: '' } }
+  embed.content = [{ id: 'r1', t: 'ref', to: 'target' }]
   const doc = widgetDoc(embed)
 
-  assert.equal(prevPlaceholder(doc, doc.roots[1]!.id), null, '露面是一次指针，不是光标位')
+  assert.equal(prevPlaceholder(doc, doc.roots[1]!.id), null, '引用块有正文（指针），不是光标位')
 })
 
 test('查询块没有声明 deleteOnBackspace ⇒ 不被邻块退格删掉', () => {

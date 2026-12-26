@@ -357,7 +357,7 @@ test('两设备加密同步：页面图片块／行内图／asset 属性与封�
     holder.id = 'holder1'
     const embedTarget = mkBlock('被嵌入的图', { props: { _type: ASSET_TYPE, [ASSET_PROP]: embedMeta.hash } })
     embedTarget.id = 'embed-target'
-    const embed = mkBlock('', { props: { _embed: { block: embedTarget.id, view: '' } } })
+    const embed = mkBlock([{ id: 'r-embed', t: 'ref', to: embedTarget.id }])
     embed.id = 'embed1'
     const trashed = mkBlock('回收站里的图', { props: { _type: ASSET_TYPE, [ASSET_PROP]: trashMeta.hash, _deletedAt: 1234 } })
     trashed.id = 'trash1'

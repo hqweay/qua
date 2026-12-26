@@ -3,7 +3,7 @@
  *
  * 钉住四件在界面上容易被「看起来差不多」糊过去的事：
  *   ① 次数 ≠ 来源数：同一来源块引两次，徽标 2、列表 1 行且那行标「2 次」；
- *   ② 只读引用四类关系（inline／property／embed／tagMention），标签归属／备注不进反链；
+ *   ② 只读引用关系（inline／property／tagMention／cites），标签归属／备注不进反链；
  *   ③ `Σ rows.count === total` —— 徽标与列表永远能对上账；
  *   ④ 排序稳定、不改动入参（渲染每次现算，纯函数不能偷改索引里的边）。
  */
@@ -45,7 +45,7 @@ test('同一来源块引多次：徽标是次数，列表仍是一行', () => {
 test('count 缺省按一处算；多来源按次数降序、同次数按 id 稳定排', () => {
   const s = refSourcesOf([
     edge('b', 'property'),
-    edge('a', 'embed'),
+    edge('a', 'property'),
     edge('c', 'inline', 3),
   ])
   assert.equal(s.total, 5)
@@ -58,7 +58,7 @@ test('对账：每来源次数加总恒等于徽标数字', () => {
   const edges = [
     edge('a', 'inline', 2),
     edge('a', 'property'),
-    edge('b', 'embed'),
+    edge('b', 'property'),
     edge('c', 'inline', 7),
   ]
   const s = refSourcesOf(edges)
@@ -70,10 +70,10 @@ test('对账：每来源次数加总恒等于徽标数字', () => {
 })
 
 test('同一来源跨多种关系：合并成一行，种类都留着', () => {
-  const s = refSourcesOf([edge('a', 'inline', 2), edge('a', 'embed')])
+  const s = refSourcesOf([edge('a', 'inline', 2), edge('a', 'property')])
   assert.equal(s.sources, 1)
   assert.equal(s.total, 3)
-  assert.deepEqual([...(s.rows[0]?.kinds ?? [])].sort(), ['embed', 'inline'])
+  assert.deepEqual([...(s.rows[0]?.kinds ?? [])].sort(), ['inline', 'property'])
 })
 
 test('行内标签（tagMention）计入反链徽标，与正文引用同口径', () => {

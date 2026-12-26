@@ -9,13 +9,13 @@
  * 适配器只负责**字节的进与出**（见 `local-storage.ts` 的信封）；
  * 「这些字节是不是一份能打开的库」归这里。
  */
-import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, REMOTE_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isRemoteMediaUrlValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, LOOK_PROP, MATH_TEXT_PROP, REMOTE_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isRemoteMediaUrlValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { POSTER_PROP, isPosterValue } from '../views/poster.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
 import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
-import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
-import { isActiveViewValue, isViewsValue, sourceConflicts } from '../views/view.ts'
+import { isLookValue } from '../views/embed.ts'
+import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { isAnno, isRun } from '../model/runs.ts'
 import { migrateWorkspace } from '../migrations/workspace.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
@@ -219,8 +219,10 @@ import {
  * v61 → v62：**图片遮挡**：块上多 `_masks`／`_quiz`。无损抬版。
  * v62 → v63：**一块多卡**：块上多 `_asks`，`_quiz` 多一格 `each`。无损抬版。
  * v63 → v64：**整块底色**：块上多 `_fill`。无损抬版。
+ * v64 → v65：**露面统一为引用块**：旧 `props._embed = {block, view}`（含 `core/view-embed`
+ *            类型）改成正文一枚普通块引用 ＋ 位置上的 `_look`；由 `migrateWorkspace` 搬。
  */
-export const WORKSPACE_VERSION = 64
+export const WORKSPACE_VERSION = 65
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {
@@ -296,11 +298,10 @@ function isBlock(x: unknown): x is Block {
   const conflicts = b.props[CONFLICTS_PROP]
   if (conflicts !== undefined && !isConflictEntries(conflicts)) return false
   /**
-   * 露面指针：`{ block, view }`。**只判块那一半**——`view` 缺席是「跟随默认看法」，
-   * 不是坏形状（读路径按 `''` 处理）；把缺席判成 corrupt 会让所有老老实实的露面打不开库。
+   * 这次露面的看法选择：非空字符串；缺席＝跟随源默认。空串会让「没有选择」有两种写法。
    */
-  const embed = b.props[EMBED_PROP]
-  if (embed !== undefined && canonicalViewRef(embed) === null) return false
+  const look = b.props[LOOK_PROP]
+  if (look !== undefined && !isLookValue(look)) return false
   /**
    * 视图配置：**这里只判容器形状**（是不是一份列表 / 是不是字符串）。
    * 逐项内容归 `canonicalViews` 逐条重建 —— 那里坏一项只丢一项、退回大纲；
@@ -371,13 +372,6 @@ function isBlock(x: unknown): x is Block {
   // 这里只拦「有列表、完全没有 _aliases」；别名数组本身的空/空串已在上面判 corrupt。
   const listsCell = b.props[LISTS_PROP]
   if (Array.isArray(listsCell) && (listsCell.includes('page') || listsCell.includes('tag')) && !Array.isArray(b.props[ALIASES_PROP])) return false
-  /**
-   * 不变量：**源的声明互斥**（`_query`／`_items`／`_embed` 只许有一个）。
-   *
-   * 并存时 `sourceOf` 会悄悄选一个，而另一个「改了却不生效」—— 那是静默的，
-   * 用户只会看到「条件改了结果没变」。在落盘这一侧拦住，坏形状就进不了库。
-   */
-  if (sourceConflicts(b)) return false
   return true
 }
 

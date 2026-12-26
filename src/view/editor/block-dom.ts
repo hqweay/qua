@@ -44,14 +44,12 @@ import {
   faceOfByFind,
   identityTags,
   isJournal,
-  isEmbedBlock,
+  isReferenceBlock,
   isListStyle,
   tabIconOf,
-  isAutoMirrorBlock,
   isAutoMirrorAliasRoot,
-  autoMirrorRef,
+  referenceRef,
   traceEmbed,
-  isDeleted,
   isMathBlock,
   isPropDefBlock,
   isQuietMarkerRow,
@@ -149,7 +147,7 @@ export function inlineDescription(b: Block): 'empty' | 'repeat' | 'description' 
 }
 
 function inlineAlias(b: Block, subjectRoot: boolean): boolean {
-  return !subjectRoot && blockTypeOf(b) === DEFAULT_BLOCK_TYPE && isAutoMirrorAliasRoot(b) && !isEmbedBlock(b)
+  return !subjectRoot && blockTypeOf(b) === DEFAULT_BLOCK_TYPE && isAutoMirrorAliasRoot(b) && !isReferenceBlock(b)
 }
 
 /**
@@ -401,7 +399,7 @@ export function visibleRowHeight(
  * ⚠️ 镜像（那棵子树）**不是**这里的一种：它的高度是内容高，没有「一档」可言。
  */
 export function rowHasEmbedViewBody(b: Block, find: FindBlock): boolean {
-  return (isEmbedBlock(b) || isAutoMirrorBlock(b)) && embedBodyOf(b, find) === 'view'
+  return isReferenceBlock(b) && embedBodyOf(b, find) === 'view'
 }
 
 /**
@@ -1080,8 +1078,6 @@ export function makeBlockEl(
      * 不传 ⇒ 只画抬头，身体留空——看得见地缺，不退化成一行普通文字。
      */
     embedBody?: (b: Block, into: HTMLElement) => void
-    /** 自动镜像是否在这一层生效（深度 1 的镜像岛传 false，防递归/环） */
-    autoMirror?: boolean
     /** 这一行是不是「自动镜像的页根行」：紧凑单行、无重复页头/工具按钮/属性摘要 */
     autoMirrorAliasRoot?: boolean
     /** 这一行是不是自动镜像的根行（普通块镜像岛 depth=0）：块标只画显式图标或圆点 */
@@ -1261,20 +1257,12 @@ export function makeBlockEl(
    *     折叠三角、导轨就是这一行的 chrome，身体左移一个 gutter 对齐块标列（CSS）。
    */
   const find = opts.find
-  const autoRef = opts.autoMirror !== false ? autoMirrorRef(b) : null
-  const autoTrace = autoRef && find ? traceEmbed(b, find) : null
-  const autoTarget = autoTrace?.status === 'ok' ? autoTrace.target : undefined
-  const autoActive = Boolean(
-    autoRef && opts.embedBody && autoTarget && autoTarget.id !== b.id && !isDeleted(autoTarget),
-  )
-  if (autoRef && autoTrace?.status === 'dangling' && opts.mirrorTargetLoad) {
-    opts.mirrorTargetLoad(b.id, autoTrace.targetId)
+  const ref = referenceRef(b)
+  const refTrace = ref && find ? traceEmbed(b, find) : null
+  if (ref && refTrace?.status === 'dangling' && opts.mirrorTargetLoad) {
+    opts.mirrorTargetLoad(b.id, refTrace.targetId)
   }
-  const embedRes = isEmbedBlock(b)
-    ? resolveEmbed(b, find ?? (() => undefined))
-    : autoActive
-      ? { status: 'ok' as const, target: autoTarget!, view: autoTrace!.view }
-      : null
+  const embedRes = ref ? resolveEmbed(b, find ?? (() => undefined)) : null
   const embedKind = embedRes ? embedBodyOf(b, find ?? (() => undefined)) : null
   const embedChrome: 'own' | 'sourceMarker' | 'island' =
     !embedRes ? 'own' : embedKind === 'view' ? 'sourceMarker' : 'island'
@@ -1306,9 +1294,7 @@ export function makeBlockEl(
    * 镜像的身体是源那棵子树（折它在岛内源行），给它折叠位＝屏幕上没有可藏的下一层。
    */
   const bodyKind = bodyKindOf(b)
-  const bodyFoldable =
-    bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) &&
-    (bodyKind !== 'embed' || embedKind === 'view' || (autoActive && embedKind === 'mirror'))
+  const bodyFoldable = bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]])
   const foldable = r.hasChildren || bodyFoldable
   const subjectRootRow = opts.subjectRoot === true
   const mirrorPageRootRow = opts.autoMirrorAliasRoot === true
@@ -1317,7 +1303,7 @@ export function makeBlockEl(
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
   if (opts.rowSelection?.has(b.id)) el.dataset.rowSelected = '1'
-  if (autoActive) el.dataset.mirror = 'auto'
+  if (embedRes) el.dataset.mirror = 'auto'
   if (mirrorPageRootRow) el.dataset.mirrorPageRoot = '1'
   if (subjectRootRow) el.dataset.subjectRoot = '1'
   if (markerQuiet) el.dataset.markerQuiet = '1'
@@ -1867,7 +1853,7 @@ export function makeBlockEl(
   /** 引述变体：图标进 gutter 的属性图标格、标签进正文列（装配层接了「换变体」才画） */
   let calloutIcon: HTMLElement | null = null
   let calloutLabel: HTMLElement | null = null
-  if (isEmbedBlock(b) || autoActive) {
+  if (embedRes) {
     /**
      * **露面块**：正文槽空着（它没有用户写的字），身体是另一个编辑宿主。
      *

@@ -18,7 +18,7 @@ import {
   hasList,
   hasLiveChildren,
   iconOf,
-  isEmbedBlock,
+  isReferenceBlock,
   isJournal,
   isLibraryDoc,
   isLibraryRoot,
@@ -371,7 +371,7 @@ export function setupPages(deps: PagesDeps) {
   /** 这个块当前激活的非大纲视图根 id（没有就 ''）；与 `loadRoots` 的派生规则同源 */
   const activeViewRootId = (id: string): string => {
     const b = kb.get(id)
-    return b && activeView(b) && !isEmbedBlock(b) ? b.id : ''
+    return b && activeView(b) && !isReferenceBlock(b) ? b.id : ''
   }
   const currentTab = (): TabState | undefined => tabs.find((x) => x.id === activeTabId)
   const split = (): SplitPort | null => deps.split?.() ?? null
@@ -650,7 +650,7 @@ export function setupPages(deps: PagesDeps) {
     const mainEd = deps.getMainEd()
     materializeEditableRoots(roots)
     const only = roots.length === 1 ? roots[0] : undefined
-    const viewRootId = only && activeView(only) && !isEmbedBlock(only) ? only.id : ''
+    const viewRootId = only && activeView(only) && !isReferenceBlock(only) ? only.id : ''
     const doc: Doc = {
       roots,
       // 每个 tab 自己的一份折叠表：共用一个对象会让一个 tab 的折叠串到另一个 tab
@@ -893,7 +893,7 @@ export function setupPages(deps: PagesDeps) {
     const view = ensureView(tab)
     const roots = rootsFor(b)
     materializeEditableRoots(roots)
-    const viewRootId = activeView(b) && !isEmbedBlock(b) ? b.id : ''
+    const viewRootId = activeView(b) && !isReferenceBlock(b) ? b.id : ''
     tab.place = { kind: 'block', id: b.id, feed: false }
     view.doc = {
       roots,
@@ -1598,7 +1598,7 @@ export function setupPages(deps: PagesDeps) {
     const { renderMounts, renderDrawer } = deps.getPanels()
     deps.setEd(mainEd)
     const only = roots.length === 1 ? roots[0] : undefined
-    const viewRootId = only && activeView(only) && !isEmbedBlock(only) ? only.id : ''
+    const viewRootId = only && activeView(only) && !isReferenceBlock(only) ? only.id : ''
     // 折叠态是**视图**的一份：当前 tab 的那份（拿不到 tab 时退回编辑器手上的那份）
     const folded = view ? { ...view.doc.folded } : mainEd.doc.folded
     /**

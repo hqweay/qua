@@ -9,8 +9,6 @@
 import {
   ASSET_TYPE,
   DOC_TREE_BLOCK_ID,
-  EMBED_PROP,
-  EMBED_TYPE,
   addDocTreeEntry,
   buildDocTree,
   canonicalEmbedSourceId,
@@ -18,7 +16,7 @@ import {
   docTreeEntriesOf,
   docTreePath,
   docTreeRefusal,
-  embedTargetId,
+  referenceTargetId,
   isBlankPlaceholder,
   isDocTreeTarget,
   isJournal,
@@ -304,7 +302,7 @@ export function setupDocTree(d: DocTreeDeps) {
     const have = new Set<string>()
     walkForest([page], (b) => {
       have.add(b.id)
-      const to = embedTargetId(b)
+      const to = referenceTargetId(b)
       if (to) have.add(to)
     })
     const above = new Set(kb.pathOf(ref).map((b) => b.id))
@@ -317,8 +315,11 @@ export function setupDocTree(d: DocTreeDeps) {
     const at = last && isBlankPlaceholder(last) ? page.children.length - 1 : page.children.length
     d.run((tx) => {
       sources.forEach((block, i) => {
-        const b = mkBlock('')
-        tx.insert({ ...b, props: { ...(b.props ?? {}), _type: EMBED_TYPE, [EMBED_PROP]: { block, view: '' } } }, ref, at + i)
+        const source = find(block)
+        const mirror = mkBlock([
+          { id: uuidv7Hex(), t: 'ref', to: block, label: source ? blockLabel(source, find) : '' },
+        ])
+        tx.insert(mirror, ref, at + i)
       })
     })
     const prefs = d.prefs()
@@ -666,7 +667,7 @@ export function setupDocTree(d: DocTreeDeps) {
     walkForest(kb.get(n.ref)?.children ?? [], (b, ctx) => {
       if (lines.length >= PREVIEW_LINES) return false
       previewed.add(b.id)
-      const source = embedTargetId(b)
+      const source = referenceTargetId(b)
       const shown = source ? kb.get(source) : b
       if (shown && !isBlankPlaceholder(shown)) lines.push({ text: blockLabel(shown, find), depth: Math.min(ctx.path.length - 1, 3) })
     })

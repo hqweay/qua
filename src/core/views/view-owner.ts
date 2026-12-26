@@ -26,7 +26,7 @@
  * ⚠️ 本文件只有类型与纯函数：读写发生在**装配层**，因为「一次动作一笔事务」在那里才做得到。
  */
 import { ACTIVE_VIEW_PROP, DEFAULT_DISPLAY_PROPS_PROP, DEFAULT_FILTER_PROP, DEFAULT_GROUP_PROP, DEFAULT_SHOW_PATHS_PROP, VIEWS_PROP, isQueryBlock, type Block } from '../model/model.ts'
-import { presentationEmbedRef, resolveEmbed, type ViewRef } from './embed.ts'
+import { referenceRef, resolveEmbed, type ViewRef } from './embed.ts'
 import { canonicalViews, readViews, resolveView, sourceOf, type Source, type ViewConfig, type ViewSet } from './view.ts'
 import { isQueryNode, type QueryNode, type QuerySpec } from '../query/query.ts'
 import { isChildPropsValue } from '../props/props.ts'
@@ -213,7 +213,7 @@ export function sourceOfOwner(owner: ViewOwnerRef, data: ViewOwnerData, block?: 
  *
  * | 绑定 | 指针住在哪 |
  * |---|---|
- * | `embed` | 露面块的 `props._embed` |
+ * | `embed` | 引用块正文里的那枚普通块引用 |
  * | `dock` | 设备状态里的卡片（本轮先只留接口，per-card view 后置） |
  */
 export type ViewBindingRef =
@@ -241,7 +241,7 @@ export function bindingOfEmbed(
     const res = resolveEmbed(b, find)
     if (res.status === 'ok') return { owner: { kind: 'block', blockId: res.target.id }, view: res.view }
   }
-  const ref = presentationEmbedRef(b)
+  const ref = referenceRef(b)
   if (!ref) return null
   return { owner: { kind: 'block', blockId: ref.block }, view: ref.view }
 }

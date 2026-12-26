@@ -1,6 +1,6 @@
 import type { KbClient } from '../kb/types.ts'
 import { hasList, isDeleted } from '../model/model.ts'
-import { embedTargetId } from '../views/embed.ts'
+import { referenceTargetId } from '../views/embed.ts'
 import { isPropDef } from '../props/props.ts'
 import { aiConfigLabel, resolveAiTarget, type AiConfig, type AiPrefs, type AiTarget, type CliAgentId } from './config.ts'
 import { ACP_CONFIG_MODEL } from './acp-route.ts'
@@ -258,15 +258,15 @@ export function assistantSourceIssue(
   pageId?: string,
 ): 'scope' | null {
   const block = kb.get(source.id)
-  if (!block || isDeleted(block) || embedTargetId(block) || hasList(block, 'tag') || isPropDef(block)) return 'scope'
+  if (!block || isDeleted(block) || referenceTargetId(block) || hasList(block, 'tag') || isPropDef(block)) return 'scope'
   if (pageId !== undefined) {
     const page = kb.get(pageId)
-    if (!page || isDeleted(page) || embedTargetId(page) || isPropDef(page)) return 'scope'
+    if (!page || isDeleted(page) || referenceTargetId(page) || isPropDef(page)) return 'scope'
     if (hasList(block, 'page') || kb.parentOf(source.id)?.id !== pageId) return 'scope'
   }
   for (const hostId of source.via ?? []) {
     const host = kb.get(hostId)
-    if (!host || isDeleted(host) || embedTargetId(host) !== source.id) return 'scope'
+    if (!host || isDeleted(host) || referenceTargetId(host) !== source.id) return 'scope'
   }
   return null
 }

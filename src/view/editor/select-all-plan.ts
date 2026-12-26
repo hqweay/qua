@@ -10,7 +10,7 @@
  * 每按一次只做严格包含的扩张，到顶后吞键不变。
  */
 import { canWriteText } from '../../core/model/types.ts'
-import { isEmbedBlock } from '../../core/views/embed.ts'
+import { isReferenceBlock } from '../../core/views/embed.ts'
 import { plainLen } from '../../core/model/runs.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import type { Block, Doc } from '../../core/model/model.ts'
@@ -243,6 +243,6 @@ export function planSelectAll(input: SelectAllInput): SelectAllAction {
   if (len > 0 && sel && sel.aBlock === id && sel.hBlock === id && sel.aOff === 0 && sel.hOff === len) {
     return siblingLayerAction(tree, id) ?? allBlocksAction(tree)
   }
-  if (len === 0 || !canWriteText(block) || isEmbedBlock(block)) return singleBlockAction(tree, id)
+  if (len === 0 || !canWriteText(block) || isReferenceBlock(block)) return singleBlockAction(tree, id)
   return { kind: 'select-text', blockId: id, len }
 }

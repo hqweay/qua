@@ -187,8 +187,9 @@ test('local tab 的缺省层写回→落盘校验→读回：显隐／分段／�
 
 /* ------------------------------------------------------------ 绑定：只有指针 */
 
-test('bindingOfEmbed：`_embed = {block, view}` 就是一次绑定的全部', () => {
-  const b = mk('e', '', { _embed: { block: 'a', view: 'outline' } })
+test('bindingOfEmbed：正文里的引用 + `_look` 就是一次绑定的全部', () => {
+  const b = mk('e', '', { _look: 'outline' })
+  b.content = [{ id: 'r1', t: 'ref', to: 'a' }]
   assert.deepEqual(bindingOfEmbed(b), { owner: { kind: 'block', blockId: 'a' }, view: 'outline' })
   assert.equal(bindingOfEmbed(mk('n', '普通')), null)
 })

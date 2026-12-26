@@ -577,7 +577,7 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
     case 'note':
       return true
     case 'ref':
-      // kinds 进计划而不是留一个默认：`{ref:{kind:'embed'}}` 与 `{ref: X}` 的候选面不同，
+      // kinds 进计划而不是留一个默认：`{ref:{kind:'inline'}}` 与 `{ref: X}` 的候选面不同，
       // 而「哪些 kind 算引用」是块语义，只能由编译器给（SQL 只绑定参数）
       return (
         (v.to === undefined || typeof v.to === 'string') &&

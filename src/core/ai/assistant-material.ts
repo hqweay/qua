@@ -4,7 +4,7 @@ import { batchBudget } from './recipe.ts'
 import { authoredTextOf, hasList, isDeleted, type Block } from '../model/model.ts'
 import { blockLabel } from '../relations/ref.ts'
 import { isPropDef } from '../props/props.ts'
-import { embedTargetId } from '../views/embed.ts'
+import { referenceTargetId } from '../views/embed.ts'
 import { tagMemberIds } from '../identity/tags.ts'
 import type { KbClient } from '../kb/types.ts'
 
@@ -130,7 +130,7 @@ function checkedScope(kb: Kb, ids: readonly string[]): BatchScope {
 
 function pageScope(kb: Kb, id: string): BatchScope {
   const page = kb.get(id)
-  if (!page || isDeleted(page) || embedTargetId(page) || isPropDef(page) || hasList(page, 'tag')) {
+  if (!page || isDeleted(page) || referenceTargetId(page) || isPropDef(page) || hasList(page, 'tag')) {
     throw new BatchIssue('scope')
   }
   if (!kb.childrenKnown(page.id)) throw new BatchIssue('scope')
@@ -273,7 +273,7 @@ export function pruneAssistantMaterials(
   let changed = false
   for (const ref of current.refs) {
     const block = kb.get(ref.id)
-    const usable = block !== undefined && !isDeleted(block) && !embedTargetId(block) && !isPropDef(block)
+    const usable = block !== undefined && !isDeleted(block) && !referenceTargetId(block) && !isPropDef(block)
       && (ref.kind === 'page' ? hasList(block, 'page') : !hasList(block, 'tag'))
     if (!usable) {
       removed.push(cloneRef(ref))
@@ -282,7 +282,7 @@ export function pruneAssistantMaterials(
     }
     const scope = ref.scope.filter(source => {
       const sourceBlock = kb.get(source.id)
-      return sourceBlock !== undefined && !isDeleted(sourceBlock) && !embedTargetId(sourceBlock)
+      return sourceBlock !== undefined && !isDeleted(sourceBlock) && !referenceTargetId(sourceBlock)
         && !isPropDef(sourceBlock) && !hasList(sourceBlock, 'tag')
         && assistantSourceIssue(kb, source) === null
     })

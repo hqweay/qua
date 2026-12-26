@@ -43,7 +43,6 @@ import {
   childSlotOf,
   isDeleted,
   liveChildren,
-  isEmbedBlock,
   isJournal,
   isPropDefBlock,
   isQueryBlock,
@@ -1068,7 +1067,6 @@ export function apiCommands(
     const target = resolveBlockRead(ref)
     if (!target) throw notFound('block not found')
     if (isPropDefBlock(target)) throw badArgs('property definition blocks cannot be updated via API')
-    if (isEmbedBlock(target)) throw badArgs('embedded mirror blocks are read-only')
     if (docMode === true && !docModeOf(target)) {
       const availability = docModeAvailability(target)
       if (!availability.available) {
@@ -1320,7 +1318,7 @@ export function apiCommands(
     const parent = resolveBlockRead(parentRef)
     if (!parent) throw notFound('parent block not found')
     if (isJournal(target) || isPropDefBlock(target)) throw badArgs('this block kind cannot be moved')
-    if (isPropDefBlock(parent) || isEmbedBlock(parent)) throw badArgs('target parent cannot accept children')
+    if (isPropDefBlock(parent)) throw badArgs('target parent cannot accept children')
     if (parent.id === target.id || kb.pathOf(parent.id).some((p) => p.id === target.id)) {
       throw badArgs('cannot move a block into itself or its descendants')
     }

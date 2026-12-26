@@ -858,7 +858,6 @@ const REF_KIND_LABELS: Readonly<
       ? [t('ui.mount.kind.property')]
       : props.map((p) => t('ui.mount.kind.propertyWith', { name: p }))
   },
-  embed: () => [t('ui.mount.kind.embed')],
   tagMention: () => [t('ui.mount.kind.tagMention')],
   cites: () => [t('ui.mount.kind.cites')],
 }

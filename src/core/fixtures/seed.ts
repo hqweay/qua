@@ -848,10 +848,9 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
   }
 
   const nextStep = childByPlain(p3.page, s('下一步'))
-  // 镜像：p1 的宿主块指向 p3 的「下一步」（`view:''` ＝ 跟随源块的默认看法）
+  // 镜像：p1 的引用块正文只有一枚指向 p3「下一步」的普通块引用（跟随源默认看法）
   if (nextStep) {
-    const mirror = mkBlock(textRuns(s('「下一步」的镜像')), {
-      props: { _embed: { block: nextStep.id, view: '' } },
+    const mirror = mkBlock([{ id: derivedId('mirror', 'next-step'), t: 'ref', to: nextStep.id, label: s('下一步') }], {
       created: SEED_AT,
       modified: SEED_AT,
     })

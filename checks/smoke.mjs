@@ -23873,8 +23873,9 @@ await check('T166 投影：同一块在这里看成大纲表格（表头＝源�
   const cfg = await page.evaluate((id) => {
     const find = (b) => (b.id === id ? b : b.children.map(find).find(Boolean) || null)
     const b = window.__qua.__editor.store.blocks.map(find).find(Boolean)
+    const ref = Array.isArray(b?.content) && b.content.length === 1 && b.content[0]?.t === 'ref' ? b.content[0] : null
     return {
-      embed: b?.props?._embed,
+      embed: ref ? { block: ref.to, view: b?.props?._look ?? '' } : undefined,
       hostViews: (b?.props?._views ?? []).length,
       onHost: b?.id,
       root: window.__qua.__editor.doc.roots[0]?.id,
@@ -25181,7 +25182,7 @@ await check('T169 重开之后露面还在：首帧也要有身体（事件表�
       rows: body?.querySelectorAll('.blk').length ?? 0,
     }
   }, id)
-  assert(after.dom, '重开之后露面块还在（_embed 落库往返）')
+  assert(after.dom, '重开之后引用块还在（正文引用 ＋ `_look` 落库往返）')
   assert(after.state === 'ok', `源还在 ⇒ state ok：${after.state}`)
   assert(after.broken === false, `首帧就接上了身体，不是「指针坏了」：${JSON.stringify(after)}`)
   assert(after.rows >= 3, `身体里是源＋两个子块：${after.rows}`)
@@ -33204,8 +33205,9 @@ await check('T226 多露面的结构传播：镜像里建块，源当场长出�
     // 条件自己给——「这一块的容器之下」与随手查询的旧缺省同形
     window.__qua.invoke('core.query/set-spec', { blockId: a.id, spec: { where: { up: { is: '$self' } } } })
     window.__qua.invoke('core.embed/insert', { blockId: p.id, targetId: a.id, view: 'mirror' })
-    const b = walk(window.__qua.__editor.store.blocks, (x) => x.props?._embed?.block === a.id)
-    return { A: a.id, B: b.id, P: p.id }
+    const isRefBlock = (x) => Array.isArray(x.content) && x.content.length === 1 && x.content[0]?.t === 'ref'
+    const b = walk(window.__qua.__editor.store.blocks, (x) => isRefBlock(x) && x.content[0].to === a.id)
+    return { A: a.id, B: b?.id ?? '', P: p.id }
   })
   await page.waitForTimeout(500)
   assert(ids.A && ids.B, `前置：查询块与镜像都建出来：${JSON.stringify(ids)}`)
@@ -33440,7 +33442,11 @@ await check('T227 点父块的竖线：查询块（无 children、有身体）�
     const kids = []
     for (let k = i + 1; k < rows.length; k++) {
       if (rows[k].depth <= rows[i].depth) break
-      if (rows[k].depth === rows[i].depth + 1) kids.push({ id: rows[k].block.id, query: Boolean(rows[k].block.props?._query), embed: Boolean(rows[k].block.props?._embed), kids: rows[k].block.children.length })
+      if (rows[k].depth === rows[i].depth + 1) {
+        const cb = rows[k].block
+        const refBlock = Array.isArray(cb.content) && cb.content.length === 1 && cb.content[0]?.t === 'ref'
+        kids.push({ id: cb.id, query: Boolean(cb.props?._query), embed: refBlock, kids: cb.children.length })
+      }
     }
     return { rail: Boolean(prow?.querySelector(':scope > .rail-self')), kids, folded: window.__qua.__editor.doc.folded ?? {} }
   }, fx)
@@ -33592,7 +33598,7 @@ await check('T229 聚焦一个有露面的查询块：段尾挂载区只搬进�
     q.invoke('core.embed/insert', { blockId: first.id, targetId: query.id, view: 'mirror' })
     const findEmbed = (list) => {
       for (const b of list) {
-        if (b.props?._embed) return b
+        if (Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref') return b
         const hit = findEmbed(b.children ?? [])
         if (hit) return hit
       }
@@ -40088,13 +40094,12 @@ await check('T284 ⌥ 拖＝插引用：悬停按 ⌥ 即生效（普通拖仍�
     const after = list()
     const fresh = after.filter((x) => !beforeIds.has(x.id))
     const freshAtom = window.__qua.atoms().filter((x) => x.blockId === fresh[0]?.id)
-    // 这次拖拽有没有把它落成「露面块」（`_embed`）——本口径明确不做
-    // （库里别的露面块是种子里已有的，不能把整库有没有 `_embed` 当判据）
+    // 指针只有一份：新块正文是一枚指向源块的普通引用（它就是引用块，没有第二份 `_embed` 指针）
     const freshSet = new Set(fresh.map((x) => x.id))
     const embeds = []
     const walk = (ls) =>
       ls.forEach((b) => {
-        if (b.props?._embed && freshSet.has(b.id)) embeds.push(b.id)
+        if (b.props && '_embed' in b.props && freshSet.has(b.id)) embeds.push(b.id)
         walk(b.children)
       })
     walk(window.__qua.__editor.store.blocks)
@@ -49534,11 +49539,12 @@ await check(
       })
     }, [srcId])
     await page.waitForTimeout(500)
-    const extras = await page.evaluate(() =>
-      window.__qua.__editor.doc.roots[0].children
-        .filter((b) => !b.props?._embed && !b.props?._deletedAt)
-        .map((b) => b.id),
-    )
+    const extras = await page.evaluate(() => {
+      const isRefBlock = (b) => Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref'
+      return window.__qua.__editor.doc.roots[0].children
+        .filter((b) => !isRefBlock(b) && !b.props?._deletedAt)
+        .map((b) => b.id)
+    })
     for (const id of extras) {
       await page.evaluate((bid) => window.__qua.invoke('core.block/delete', { blockId: bid }), id)
       await page.waitForTimeout(120)
@@ -49550,7 +49556,9 @@ await check(
     }
     const only = await page.evaluate(() => {
       const live = window.__qua.__editor.doc.roots[0].children.filter((b) => !b.props?._deletedAt)
-      return { n: live.length, embed: Boolean(live[0]?.props?._embed) }
+      const first = live[0]
+      const embed = Boolean(first && Array.isArray(first.content) && first.content.length === 1 && first.content[0]?.t === 'ref')
+      return { n: live.length, embed }
     })
     assert(only.n === 1 && only.embed, `前置：宿主页只该剩一块镜像：${JSON.stringify(only)}`)
     const hostRootId = await page.evaluate(() => window.__qua.__editor.doc.roots[0].id)
@@ -49601,14 +49609,15 @@ await check(
       }
       return { doc: box('#doc'), editor: box('#editor') }
     })
-    const read = () =>
+        const read = () =>
       page.evaluate((rootId) => {
         const ed = window.__qua.__editor
         const root = ed.store.find(rootId)
+        const isRefBlock = (b) => Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref'
         return {
           live: root.children
             .filter((b) => !b.props?._deletedAt)
-            .map((b) => ({ id: b.id, embed: Boolean(b.props?._embed), text: b.content.map((r) => r.v ?? '').join('') })),
+            .map((b) => ({ id: b.id, embed: isRefBlock(b), text: b.content.map((r) => r.v ?? '').join('') })),
           sel: ed.sel?.aBlock ?? '',
         }
       }, hostRootId)
@@ -49683,7 +49692,8 @@ await check(
     await page.waitForTimeout(500)
     const dayExtras = await page.evaluate((day) => {
       const d = window.__qua.__editor.store.find(day)
-      return d.children.filter((b) => !b.props?._embed && !b.props?._deletedAt).map((b) => b.id)
+      const isRefBlock = (b) => Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref'
+      return d.children.filter((b) => !isRefBlock(b) && !b.props?._deletedAt).map((b) => b.id)
     }, dayId)
     for (const id of dayExtras) {
       await page.evaluate((bid) => window.__qua.invoke('core.block/delete', { blockId: bid }), id)
@@ -49709,10 +49719,11 @@ await check(
     const j = await page.evaluate((day) => {
       const d = window.__qua.__editor.store.find(day)
       const live = d.children.filter((b) => !b.props?._deletedAt)
+      const first = live[0]
       return {
         n: live.length,
-        firstEmbed: Boolean(live[0]?.props?._embed),
-        firstId: live[0]?.id ?? '',
+        firstEmbed: Boolean(first && Array.isArray(first.content) && first.content.length === 1 && first.content[0]?.t === 'ref'),
+        firstId: first?.id ?? '',
         sel: window.__qua.__editor.sel?.aBlock ?? '',
       }
     }, dayId)
@@ -49759,11 +49770,12 @@ await check(
         [srcId, view],
       )
       await page.waitForTimeout(600)
-      const extras = await page.evaluate(() =>
-        window.__qua.__editor.doc.roots[0].children
-          .filter((b) => !b.props?._embed && !b.props?._deletedAt)
-          .map((b) => b.id),
-      )
+      const extras = await page.evaluate(() => {
+        const isRefBlock = (b) => Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref'
+        return window.__qua.__editor.doc.roots[0].children
+          .filter((b) => !isRefBlock(b) && !b.props?._deletedAt)
+          .map((b) => b.id)
+      })
       for (const id of extras) {
         await page.evaluate((bid) => window.__qua.invoke('core.block/delete', { blockId: bid }), id)
         await page.waitForTimeout(120)
@@ -49782,7 +49794,10 @@ await check(
         return {
           kids: root.children
             .filter((b) => !b.props?._deletedAt)
-            .map((b) => ({ id: b.id, embed: Boolean(b.props?._embed) })),
+            .map((b) => ({
+              id: b.id,
+              embed: Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref',
+            })),
           sel: window.__qua.__editor.sel?.aBlock ?? '',
         }
       }, rootId)
@@ -50349,7 +50364,7 @@ await check('T428 复制块：四条入口共用同一份纯文本，都带子�
   return '⌘C／⌘⇧C／批量条／⌘X 同纯文本、都带子块；正文味软内往返结构化'
 })
 
-await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id，文本不冒充源正文', async () => {
+await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id，文本只取引用显示名', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await page.evaluate(() => {
@@ -50378,8 +50393,18 @@ await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id
   assert(rect, '前置：镜像岛里的源行可见')
   await page.mouse.click(rect.x, rect.y)
   await page.waitForTimeout(200)
+  const selectedHost = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    return { mirrorSel: ed.mirrorSel, selected: ed.mirrorElementSelected() }
+  })
+  assert(
+    selectedHost.selected && selectedHost.mirrorSel === fx.host,
+    `前置：叶镜像单击先框选宿主（统一引用块的元素框选）：${JSON.stringify(selectedHost)}`,
+  )
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
   const focused = await page.evaluate(() => window.__qua.snapshot().activeIsMain)
-  assert(focused === false, '前置：焦点在镜像岛里')
+  assert(focused === false, '前置：Enter 进入镜像岛编辑')
   await page.evaluate((id) => window.__qua.activeEditor().placeCaret(id, 0), fx.src)
 
   await page.keyboard.down('Shift')
@@ -50399,14 +50424,12 @@ await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id
   assert(state.activeIsMain, '岛界越权交回外层编辑器')
   assert(state.ids.includes(fx.host), `⇧↑ 应选中这次露面的宿主：${JSON.stringify(state)}`)
   assert(state.refs.includes(fx.src) && !state.refs.includes(fx.host), `复制引用应落源 id 而非宿主：${JSON.stringify(state)}`)
-  // 文本味是 Markdown：露面写成 `[源块名](qua://block/<源>)`——名字取源、id 指向源，
-  // 不把镜像自己当源、也不展开源正文（序列化在 core，与导出同一份）
-  // 默认复制已改纯文本大纲：露面宿主自己没有作者正文 ⇒ 文本味为空，
-  // 结构化往返靠 HTML 载荷。这里要钉的是「不把源正文冒充成宿主自己的字」。
-  assert(!state.text.includes('源二'), `文本味不该冒充源正文：${JSON.stringify(state)}`)
+  // 统一成引用块之后，宿主正文就是那枚普通块引用：文本味是引用本身的显示名（不展开源子树），
+  // 结构化往返仍靠 HTML 载荷里的 refs 指向源。
+  assert(state.text.trim() === '源二', `文本味应是引用显示名而不是展开的源子树：${JSON.stringify(state)}`)
 
   await ctx.close()
-  return '镜像岛 ⇧↑ 选中宿主，复制引用落源 id，文本是露面链接'
+  return '镜像岛 ⇧↑ 选中宿主，复制引用落源 id，文本只取引用显示名'
 })
 
 await check('T372 单行正文任意位置 ↑ 选中查询屏根，↓ 回正文恢复光标，再 ↑ 仍可选中', async () => {
@@ -58117,7 +58140,7 @@ await check('T536 空天懒物化：未创建日期点开是空天壳、反链�
   await page.waitForTimeout(300)
   await page.evaluate(() => {
     const q = window.__qua
-    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text') && !r.block.props?._embed)?.block
+    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text'))?.block
     q.focusBlock(b.id, b.content.filter((x) => x.t === 'text').map((x) => x.v).join('').length)
   })
   await page.waitForTimeout(120)
@@ -58263,7 +58286,7 @@ await check('T537 被引用空天进日记流：未来不进流、空天段带�
   const date = picked.date
   await page.evaluate(() => {
     const q = window.__qua
-    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text') && !r.block.props?._embed)?.block
+    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text'))?.block
     q.focusBlock(b.id, b.content.filter((x) => x.t === 'text').map((x) => x.v).join('').length)
   })
   await page.waitForTimeout(120)
@@ -58362,7 +58385,7 @@ await check('T538 pending 日期引用 hover 预览可编辑：hover 零写入�
   await page.waitForTimeout(300)
   await page.evaluate(() => {
     const q = window.__qua
-    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text') && !r.block.props?._embed)?.block
+    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text'))?.block
     q.focusBlock(b.id, b.content.filter((x) => x.t === 'text').map((x) => x.v).join('').length)
   })
   await page.waitForTimeout(120)
@@ -60044,8 +60067,10 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
       _lists: ['tag'],
       _icon: 'lucide:flag',
     })
-    const source = mk('T552-embed-src', 'T552嵌入源', { _style: 'p' })
-    const blocks = [
+      const source = mk('T552-embed-src', 'T552嵌入源', { _style: 'p' })
+      const t552Embed = mk('T552-embed', '', {})
+      t552Embed.content = [{ id: 'r-t552-embed', t: 'ref', to: 'T552-embed-src' }]
+      const blocks = [
       mk('T552-page', 'T552页面', { _aliases: ['T552页面'], _lists: ['page'] }),
       mk('T552-page-custom', 'T552自定义页', {
         _aliases: ['T552自定义页'],
@@ -60073,7 +60098,7 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
         _automation: { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] },
       }),
       source,
-      mk('T552-embed', '', { _type: 'core/view-embed', _embed: { block: 'T552-embed-src', view: '' } }),
+      t552Embed,
       mk('T552-tagged', 'T552借脸', { _tags: ['T552-flag-tag'] }),
       taskTag,
       flagTag,

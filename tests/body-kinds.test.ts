@@ -31,7 +31,7 @@ const query = (): Block => mkBlock('查询', { props: { _query: { where: { any: 
 const automation = (): Block => mkBlock('规则', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })
 const def = (): Block => mkBlock('状态', { props: { _kind: 'select' } })
 const tagged = (props: Record<string, unknown> = {}): Block => mkBlock('任务', { props: { _lists: ['tag'], ...props } })
-const embed = (): Block => mkBlock('露面', { props: { _embed: { block: 'somewhere-else', view: '' } } })
+const embed = (): Block => mkBlock([{ id: 'r-embed', t: 'ref', to: 'somewhere-else' }])
 const code = (): Block => mkBlock('标题', { props: { _type: 'core/code', _code: 'x = 1' } })
 /** 图片块：行是说明、身体是那张图（`_asset` 只是 hash，测试不碰字节） */
 const asset = (): Block => mkBlock('', { props: { _type: 'core/asset', _asset: 'a'.repeat(64) } })

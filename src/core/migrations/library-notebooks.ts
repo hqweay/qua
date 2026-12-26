@@ -11,7 +11,6 @@ import { plainText } from '../model/runs.ts'
 import { applyStyle } from '../model/style.ts'
 import { CODE_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
 import { TASK_STATUS_DONE_ID, TASK_STATUS_PROP_ID, TASK_STATUS_TODO_ID } from '../props/props.ts'
-import { EMBED_PROP } from '../views/embed.ts'
 import { buildLibraryTree, libraryRefusal, placeInLibrary, type LibraryTree } from '../library/library.ts'
 
 const NOTEBOOK = 'lfNotebook'
@@ -145,8 +144,9 @@ export function legacyKindInto(b: Block, exists: (id: string) => boolean): Block
       return inner
     }
     case 'ref':
-      if (meta.ref && exists(meta.ref)) b.props = { ...b.props, [EMBED_PROP]: { block: meta.ref, view: '' } }
-      else applyStyle(b, 'p')
+      if (meta.ref && exists(meta.ref)) {
+        writeBlockContent(b, [{ id: uuidv7Hex(), t: 'ref', to: meta.ref, label: meta.ref }])
+      } else applyStyle(b, 'p')
       return null
     default:
       applyStyle(b, 'p')

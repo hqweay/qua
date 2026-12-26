@@ -177,7 +177,7 @@ function seed(): RowWrite[] {
     block('d3', 'PAGE_DAY', 'd2'),
     block('d4', 'PAGE_DAY', 'd3'),
     prop('d3', 'REF_DEF', 0, 'PAGE_X'),
-    prop('d4', '_embed', 0, { block: 'PAGE_X' }),
+    { table: 'Block', op: 'update', key: { id: 'd4' }, values: { content: runs({ to: 'PAGE_X' }) } },
     prop('TAG_A', '_fieldDefs', 0, 'DEF', 1),
     prop('x1', '_color', 0, 'red'),
     /**

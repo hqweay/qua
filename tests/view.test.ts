@@ -56,7 +56,6 @@ import {
   sortListRows,
   sortRecords,
   sourceOf,
-  sourceConflicts,
   structureGroupsOf,
   upsertView,
   viewNameOf,
@@ -221,11 +220,10 @@ test('sourceOf：`_query` ⇒ 查询源；否则 children 源', () => {
   assert.deepEqual(sourceOf(mk('n', '普通')), { kind: 'children', blockId: 'n' })
 })
 
-test('sourceOf：两种源声明互斥（`_query`／`_embed` 只许有一个）', () => {
+test('sourceOf：查询源优先于正文引用（引用块形状不能把查询块变成露面）', () => {
   const q = mk('q', '', [], { _query: { where: { all: [] } } })
-  assert.equal(sourceConflicts(q), false, '只有一个源 ⇒ 不冲突')
-  // 露面指针 ＋ 查询 并存 ⇒ 冲突：`sourceOf` 会悄悄选一个，另一个「改了却不生效」
-  assert.equal(sourceConflicts({ ...q, props: { ...q.props, _embed: { block: 'x', view: '' } } }), true)
+  q.content = [{ id: 'r1', t: 'ref', to: 'x' }]
+  assert.deepEqual(sourceOf(q), { kind: 'query', spec: { where: { all: [] } } })
 })
 
 test('childrenRecords：行＝直接子块，顺序＝children 顺序，容器自己不是一行', () => {
@@ -808,14 +806,14 @@ test('切片是 AND 叠加（∩），不是替换：结果 = 基础结果 ∩ �
 
 test('canonicalViews：filter 双语义——query 源是切片、children 记录视图是显示掩码；canonical 化共用一份', () => {
   const q = mk('q', '查询', [], { _query: { where: { any: [] } } })
-  const raw = [{ id: 'v', kind: 'table', filter: { ref: { to: 'x', kind: ['embed', 'inline', 'inline'] } } }]
+  const raw = [{ id: 'v', kind: 'table', filter: { ref: { to: 'x', kind: ['property', 'inline', 'inline'] } } }]
   const kept = canonicalViews(raw, sourceOf(q))
-  assert.deepEqual(kept[0]!.filter, { ref: { to: 'x', kind: ['embed', 'inline'] } }, 'kind 去重并排序')
+  assert.deepEqual(kept[0]!.filter, { ref: { to: 'x', kind: ['inline', 'property'] } }, 'kind 去重并排序')
   assert.notEqual(kept[0]!.filter, raw[0]!.filter, '不许共享同一棵条件树')
   const masked = canonicalViews(raw, sourceOf(mk('n', '普通')))
   assert.deepEqual(
     masked[0]!.filter,
-    { ref: { to: 'x', kind: ['embed', 'inline'] } },
+    { ref: { to: 'x', kind: ['inline', 'property'] } },
     'children 记录视图的 filter 是显示掩码（280 D8 修订 176.5 的 query-only）：同一份 QueryNode',
   )
   const invalid = canonicalViews([{ id: 'v', kind: 'table', filter: 'nope' }], sourceOf(q))

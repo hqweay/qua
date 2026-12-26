@@ -5,7 +5,7 @@
  * **行内原子**。这些差异全部由 core 的 Markdown 序列化器表达（代码围栏、露面链接、
  * 行内原子），复制不再自己拼文本——自己拼的版本既丢原子、也不是 Markdown。
  */
-import { canonicalEmbedRef, presentationEmbedRef, readEmbed, type Block } from '../../core/index.ts'
+import { canonicalEmbedRef, referenceRef, type Block } from '../../core/index.ts'
 
 /**
  * 露面复制时引用落在**源 id** 上：拿宿主的 id 当源会指向镜子自己；
@@ -16,11 +16,9 @@ export function copySourceIdOf(
   find?: (id: string) => Block | undefined,
 ): string {
   if (!b) return ''
-  if (find) {
-    const ref = presentationEmbedRef(b)
-    if (ref) return canonicalEmbedRef(ref, find).block
-  }
-  return readEmbed(b)?.block ?? b.id
+  const ref = referenceRef(b)
+  if (!ref) return b.id
+  return find ? canonicalEmbedRef(ref, find).block : ref.block
 }
 
 /**
