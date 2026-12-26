@@ -832,11 +832,11 @@ function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
     toast(t('ui.math.needCaret'), 'warn')
     return
   }
-  const anchor = (): DOMRect | null =>
-    kind === 'inline'
-      ? ed.caretRect()
-      : (ed.txEl(blockId)?.getBoundingClientRect() ?? ed.caretRect())
   const inlineAt = kind === 'inline' ? { blockId, offset: ed.caretOffset() } : null
+  const anchor = (): DOMRect | null =>
+    inlineAt
+      ? ed.caretRectAt(inlineAt.blockId, inlineAt.offset)
+      : (ed.txEl(blockId)?.getBoundingClientRect() ?? ed.caretRect())
   layers.openPopover(
     (host) =>
       renderMathComposer(host, {

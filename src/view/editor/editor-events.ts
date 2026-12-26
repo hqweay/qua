@@ -1113,7 +1113,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 划选若含行内原子，原生选区会把 `user-select:none` 的原子整格吞掉 ⇒ 用模型投影
    * 覆盖 `text/plain`（引用出现解析目标名），并把原始 run 行切片写进 `text/html`
    * 注释载荷（本应用贴回时保类型/目标身份/顺序与混排；外部应用只看到正文）。
-   * 纯文字选区不动剪贴板，行为零变化。
+   * 普通纯文字选区不动剪贴板；选中合成零宽光标锚时同样走模型投影，避免站位字符进剪贴板。
    *
    * 会话账仍要记：它不是自定义 MIME（Chromium 在 copy 事件里写自定义类型读不回，
    * 2026-10-30 实测），而是「块 id + 这次贴出去的字」；粘贴为… 读回文本对得上才用，
@@ -1790,7 +1790,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      *    问「这一点的字是不是选中的字」才是唯一判据。块标/原子/备注/露面不在选区字里，
      *    所以它们照旧走各自的菜单，不会被这套判据顶掉（跨块选区的块盒 rect 不能当判据）。
      */
-    {
+    const annoHit = br.annoHitAt?.(e.clientX, e.clientY)
+    if (!annoHit) {
       const textSel = document.getSelection()
       if (textSel && textSel.rangeCount > 0 && !textSel.isCollapsed) {
         const r = textSel.getRangeAt(0)
@@ -1872,12 +1873,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 在原子分支之后：点的是引用/原子时它们自己的菜单优先；标记是画层没有元素，
      * 命中判定走 `annoHitAt`（与画层同源的区间缓存）。
      */
-    if (br.annoHitAt) {
-      const annoHit = br.annoHitAt(e.clientX, e.clientY)
-      if (annoHit) {
-        br.onAnnoMenu?.(annoHit, rect)
-        return
-      }
+    if (annoHit) {
+      br.onAnnoMenu?.(annoHit, rect)
+      return
     }
 
     /**

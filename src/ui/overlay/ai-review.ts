@@ -43,7 +43,8 @@ export function openAiReviewPending<Ready>(o: AiReviewPendingOpts<Ready>): AiRev
       host = box
       renderPending(box, o)
     },
-    o.anchor,
+    // 后台配方的目标不一定已经渲染；没有初始几何锚点时，审阅仍要独立显示，不能当成目标消失关闭。
+    o.anchor?.() ? o.anchor : null,
     () => {
       closed = true
       o.onCancel()

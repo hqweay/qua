@@ -5469,28 +5469,26 @@ await check('T9e 级联菜单外点关闭：左键点栈外必关（触发元素
     return made
   })
   await page.waitForTimeout(300)
-  const pt = await page.evaluate((bid) => {
-    const tx = document.querySelector(`.blk[data-block-id="${bid}"] .tx`)
-    const r = tx.getBoundingClientRect()
-    return { x: r.left + 30, y: r.top + r.height / 2 }
-  }, id)
+  // 可写正文右键交给系统，块菜单必须由块标进入；外点仍要真的落在正文。
+  const marker = page.locator(`.blk[data-block-id="${id}"] .marker`).first()
+  const text = page.locator(`.blk[data-block-id="${id}"] .tx`).first()
   const layers = async () => page.locator('.layer').count()
 
-  // ① 右键块（真鼠标）展开菜单
-  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  // ① 右键块标（真鼠标）展开菜单
+  await marker.click({ button: 'right' })
   await page.waitForTimeout(400)
   assert((await layers()) === 1, `前置：右键应开块菜单：${await layers()}`)
 
-  // ② 左键点回同一段文字（第一次右键命中的元素）：菜单必关——它在栈外，是落光标的一击
-  await page.mouse.click(pt.x, pt.y)
+  // ② 左键点回同一块正文：菜单必关——它在栈外，是落光标的一击。
+  await text.click()
   await page.waitForTimeout(300)
   assert((await layers()) === 0, `左键点栈外（含触发元素）应关菜单：${await layers()}`)
 
-  // ③ 右键再点同块：toggle 关（菜单是这一块的，同一块再右键＝收起）
-  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  // ③ 右键再点同块标：toggle 关（菜单是这一块的，同一块再右键＝收起）
+  await marker.click({ button: 'right' })
   await page.waitForTimeout(400)
   assert((await layers()) === 1, `前置：右键应重开块菜单：${await layers()}`)
-  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  await marker.click({ button: 'right' })
   await page.waitForTimeout(400)
   assert((await layers()) === 0, `右键再点同块应 toggle 关：${await layers()}`)
 
@@ -10776,6 +10774,8 @@ await check('T42 冷启动后在反链 footer 编辑，不会把正文重载成�
     return { journal: j.id, src: src.id, atomId }
   })
   assert(ids.atomId, '冷启动下应能往正文插一个指向今日 journal 的原子')
+  // 挂载区在今日长日记末尾；本用例验未经过 openPage 的共享 store，不验首屏虚拟挂载。
+  await page.evaluate(() => window.__qua.setVirtualize(false))
   await page.waitForTimeout(350)
 
   assert(
@@ -11372,6 +11372,7 @@ await check('T22 首行即当前对象：页块正文（描述）可编辑、在
 
 await check('T16 每一页的锚点与 DOM 表现逐条对得上（标记顺序不串位）', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.setVirtualize(false))
   const samples = []
   const pageCount = await page.evaluate(() => window.__qua.pages().length)
   for (let i = 0; i < pageCount; i++) {
@@ -13645,7 +13646,7 @@ await check(
       walk(ed.store.blocks)
       return out
     }, pick.id)
-    await page.keyboard.press('Meta+Shift+ArrowUp')
+    await page.keyboard.press(`${MOD}+Shift+ArrowUp`)
     await page.waitForTimeout(180)
     oneMove(await ops(), { parentId: start.parentId, prev: prev2 })
     const afterUp = await pos(pick.id)
@@ -14816,7 +14817,7 @@ await check(
     // 前置：插一枚原子（setup 的 op 不参与断言）
     await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target.id)
     const atomId = await page.evaluate(
-      (t) => window.__qua.__editor.insert.insertRef({ to: t.id, label: '待删原子', flavor: '#' }),
+      (t) => window.__qua.__editor.insert.insertRef({ to: t.id, label: '待删原子', flavor: 'tag' }),
       target,
     )
     assert(atomId, '前置：原子应建出来')
@@ -18315,15 +18316,13 @@ await check(
      *    那个编辑边界永远不来了，表现为「改完点进子块，修改时间不动」，而且不报错。
      */
     const pick = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('.blk')]
-      for (let i = 0; i < rows.length - 1; i++) {
-        const d = Number(rows[i].dataset.depth)
-        const nd = Number(rows[i + 1].dataset.depth)
-        if (rows[i].querySelector('.tx') && nd === d + 1) {
-          return { parentId: rows[i].dataset.blockId, childId: rows[i + 1].dataset.blockId, depth: d, childDepth: nd }
-        }
-      }
-      return null
+      const ed = window.__qua.__editor
+      const parentId = ed.insert.insertBlockAfter(ed.doc.roots[0].id, '父块正文')
+      const childId = ed.insert.insertChild(parentId)
+      ed.insert.setText(childId, '子块正文')
+      const parent = document.querySelector('#editor .blk[data-block-id="' + parentId + '"]')
+      const child = document.querySelector('#editor .blk[data-block-id="' + childId + '"]')
+      return {parentId, childId, depth: Number(parent?.dataset.depth), childDepth: Number(child?.dataset.depth)}
     })
     assert(pick, '前置：应存在一个带子块的行（及其紧邻的子块行）')
     assert(pick.childDepth === pick.depth + 1, `前置：紧邻那行必须是它的子块：${JSON.stringify(pick)}`)
@@ -18595,7 +18594,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   return `左右槽各单卡一张并落 prefs；打开窗口退出右槽单卡`
 })
 
-await check('T120 卡片拖拽：槽内排序、跨槽移动、一个块只留一个窗口；编辑器跟着走', async () => {
+await check('T120 卡片拖拽：槽内排序、跨槽移动、每个槽当前页签中同块只留一个窗口；编辑器跟着走', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -18627,7 +18626,7 @@ await check('T120 卡片拖拽：槽内排序、跨槽移动、一个块只留�
   const alive = await page.evaluate((id) => Boolean(document.querySelector(`#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk`)), ids.b)
   assert(alive, '跨槽后窗口编辑器应跟着走')
 
-  // 一个块只留一个窗口：在左槽的窗口里 Shift+点自己的块标 ⇒ 移到右槽，不是复制
+  // 每个槽当前页签中同块只留一个窗口：在左槽的窗口里 Shift+点自己的块标 ⇒ 右槽打开一份，左槽保留独立摆放
   await page.locator(rootMarker('left', ids.b)).click({ modifiers: ['Shift'] })
   await page.waitForTimeout(140)
   const movedToRight = await page.evaluate((id) => ({
@@ -18635,17 +18634,18 @@ await check('T120 卡片拖拽：槽内排序、跨槽移动、一个块只留�
     right: window.__qua.snapshot().dock.right.cards,
     windows: document.querySelectorAll(`#dock-right .dock-card[data-window="1"][data-card-id="${id}"]`).length,
   }), ids.b)
-  assert(!movedToRight.left.includes(ids.b), `移走后左槽不该还有 b：${JSON.stringify(movedToRight.left)}`)
+  assert(movedToRight.left.includes(ids.b), `左槽独立摆放应保留 b：${JSON.stringify(movedToRight.left)}`)
   assert(movedToRight.right.includes(ids.b), `右槽应有 b：${JSON.stringify(movedToRight.right)}`)
   assert(movedToRight.windows === 1, `同一个块只能有一张窗口：${movedToRight.windows}`)
 
   // 再拖回左槽：验证跨槽后仍可编辑（编辑器实例是新建的，不是死引用）
   await dragCard(page, { from: 'right', to: 'left', id: ids.b, before: 'belongs' })
   const backLeft = await page.evaluate((id) => ({
+    copies: window.__qua.snapshot().dock.left.cards.filter((x)=>x===id).length,
     cards: window.__qua.snapshot().dock.left.cards,
     text: document.querySelector(`#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .blk-flow > .tx`)?.textContent ?? '',
   }), ids.b)
-  assert(backLeft.cards.includes(ids.b), `拖回左槽应成功：${JSON.stringify(backLeft.cards)}`)
+  assert(backLeft.copies === 1 && backLeft.cards.includes(ids.b), `拖回左槽应成功：${JSON.stringify(backLeft.cards)}`)
   assert(backLeft.text.length > 0, `拖回后窗口正文应可读：${JSON.stringify(backLeft)}`)
 
   // 派生卡走同一个 moveCard：反链卡从右槽拖到左槽，再拖回去
@@ -18662,7 +18662,7 @@ await check('T120 卡片拖拽：槽内排序、跨槽移动、一个块只留�
   assert(trashBack, '反链卡拖回右槽应派发')
   assert(trashBack.cards.right.cards.includes('trash'), `反链卡应回右槽：${JSON.stringify(trashBack.cards.right.cards)}`)
   await ctx.close()
-  return `槽内 b 到 a 前；跨槽 b→左（日历前）；Shift+点移回右且只有一张；再拖回左仍可读；反链卡右→左→右`
+  return `槽内 b 到 a 前；跨槽 b→左（日历前）；Shift+点在右槽开出独立窗口、左右各一只，右移左合并无重复；再拖回左仍可读；反链卡右→左→右`
 })
 
 await check('T121 块窗口 body 的挂载区引用栏与正文同一种东西：一列可编辑源块，带面包屑', async () => {
@@ -21140,13 +21140,13 @@ await check('T145c 行内原子转文本：引用/行内标签/外链都能取�
 
   // ② 行内 # 提及 → 文本：保留 `#名字`（`#` 是它此刻的写法）
   const tag = await page.evaluate(() => {
-    const hostId = window.__qua.blocks()[0].id
+    const hostId = window.__qua.__editor.insert.insertBlockAfter(window.__qua.__editor.doc.roots[0].id, '相邻正文')
     window.__qua.invoke('core.tags/add', { blockId: hostId, name: '转文本标签' })
     const b = window.__qua.__editor.store.blocks.find(
       (x) => x.props?._lists?.includes('tag') && x.props?._aliases?.[0] === '转文本标签',
     )
     window.__qua.focusBlock(hostId, 0)
-    const runId = window.__qua.__editor.insert.insertRef({ to: b.id, label: '转文本标签', flavor: '#' })
+    const runId = window.__qua.__editor.insert.insertRef({ to: b.id, label: '转文本标签', flavor: 'tag' })
     return { hostId, runId }
   })
   await page.waitForTimeout(120)
@@ -21225,7 +21225,7 @@ await check('T145c 行内原子转文本：引用/行内标签/外链都能取�
     ed.editBlock(hostId, len, len, '#')
     ed.placeCaret(hostId, len + 1)
     const ok = ed.triggers.acceptTrigger({ ch: '#', pick: { kind: 'newObj', name: '对象测试标签', tagId } })
-    const atom = window.__qua.atoms().filter((a) => a.blockId === hostId && a.kind === 'tag').at(-1)
+    const atom = window.__qua.atoms().filter((a) => a.blockId === hostId && a.kind === 'obj').at(-1)
     return { ok, hostId, runId: atom?.id ?? '', recordId: atom?.target?.id ?? '' }
   })
   assert(obj.ok && obj.runId && obj.recordId, `前置：应物化一条实例记录并插入提及：${JSON.stringify(obj)}`)
@@ -21459,8 +21459,8 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
   const setup = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const target = window.__qua.pages()[1].id
-    const host = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
-    window.__qua.focusBlock(host, 0)
+    const host = ed.insert.insertBlockAfter(ed.doc.roots[0].id, '前置正文')
+    window.__qua.focusBlock(host, 4)
     window.__qua.invoke('core.editor/insert-page-ref', { pageId: target })
     const atom = window.__qua.atoms().filter((a) => a.blockId === host).at(-1)
     return { host, target, runId: atom?.id ?? '', label: atom?.label ?? '' }
@@ -21502,23 +21502,23 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
     return { runs, atom, text, domText: el?.textContent ?? '', brackets: el?.querySelectorAll('.atom-bracket').length ?? 0 }
   }, setup)
   assert(made.runs.length === 2, `应换成两枚 run：${JSON.stringify(made)}`)
-  assert(made.runs[0].t === 'text' && made.runs[0].v === setup.label, `第一枚是目标文本：${JSON.stringify(made)}`)
+  assert(made.runs[0].t === 'text' && made.runs[0].v === '前置正文' + setup.label, `第一枚是目标文本：${JSON.stringify(made)}`)
   assert(
     made.runs[1].t === 'ref' && made.runs[1].to === setup.target && made.runs[1].anchor === '*',
     `第二枚是指向源的 * 标记：${JSON.stringify(made)}`,
   )
   assert(made.atom?.label === '*', `行内应显示 *：${JSON.stringify(made)}`)
   assert(made.domText === '*' && made.brackets === 0, `* 标记不应被 [[ ]] 包住：${JSON.stringify(made)}`)
-  assert(made.text === setup.label, `正文文本留下目标名：${JSON.stringify(made)}`)
+  assert(made.text === '前置正文' + setup.label, `正文文本留下目标名：${JSON.stringify(made)}`)
 
   // 一笔事务：撤销一次回到原来那枚引用
   await page.evaluate(() => window.__qua.__editor.undoStep())
   await page.waitForTimeout(180)
   const undone = await page.evaluate(({ host }) => {
     const ed = window.__qua.__editor
-    return { runs: ed.store.find(host).content.map((r) => ({ t: r.t, id: r.id })) }
+    return { runs: ed.store.find(host).content.map((r) => ({ t: r.t, id: r.id, v: r.v })) }
   }, setup)
-  assert(undone.runs.length === 1 && undone.runs[0].t === 'ref' && undone.runs[0].id === setup.runId, `一次撤销应回到原来那枚引用：${JSON.stringify(undone)}`)
+  assert(undone.runs.length === 2 && undone.runs[0].t === 'text' && undone.runs[0].v === '前置正文' && undone.runs[1].t === 'ref' && undone.runs[1].id === setup.runId, `一次撤销应回到原来那枚引用：${JSON.stringify(undone)}`)
 
   await ctx.close()
   return `引用 → 目标文本（${setup.label}）+ * 标记；一次撤销回到原引用`
@@ -23219,7 +23219,10 @@ await check('T159 在一屏多根（日记流）上给某一天建表：会换�
   assert(before.roots > 1, `前置：下滚后应是一屏多根（日记流），实际 ${before.roots}`)
 
   // 真鼠标：右点今天这一行的块标 → 视图… → 新建表格
-  await page.locator('#editor .blk[data-depth="0"] [data-drag-for]').first().click({ button: 'right' })
+  const clickedDay = page.locator('#editor .blk[data-depth="0"] [data-drag-for]').first()
+  const clickedDayId = await clickedDay.getAttribute('data-drag-for')
+  assert(clickedDayId, '所点日期块必须有 ID')
+  await clickedDay.click({ button: 'right' })
   await page.waitForTimeout(300)
   const rows = await page.evaluate(() =>
     [...document.querySelectorAll('.layer-item')].map((e) => e.textContent?.replace(/\s+/g, ' ').trim()),
@@ -23244,7 +23247,7 @@ await check('T159 在一屏多根（日记流）上给某一天建表：会换�
    * ② 表真的画出来了（用户可见的那一条）；③ 配置落在**被点的那一块**上。
    */
   assert(after.roots.length === 1, `建视图后应收成单根（否则视图宿主无处安放）：${JSON.stringify(after.roots)}`)
-  assert(after.roots[0] === before.active, `换屏的目标就是刚点的那一天：${after.roots[0]} vs ${before.active}`)
+  assert(after.roots[0] === clickedDayId, `换屏的目标就是刚点的那一天：${after.roots[0]} vs ${clickedDayId}`)
   assert(after.viewRoot === after.roots[0], `视图宿主记着是谁的孩子让位了：${after.viewRoot}`)
   assert(after.view && after.rows > 0, `表必须当场出现（不是只写了配置）：${JSON.stringify({ view: after.view, rows: after.rows })}`)
   assert(after.activeView !== '', `_activeView 指向新视图：${after.activeView}`)
@@ -23911,6 +23914,10 @@ await check('T167 深度 1：嵌入自己的子树只展开一层，里层只画
     fx,
   )
   await page.waitForTimeout(350)
+  // 新宿主默认折叠；要验证深度上限，先展开这次露面。
+  const fold = page.locator('.blk[data-embed="1"] .blk-embed-body .blk[data-depth="0"] > .left > .fold').first()
+  await fold.dispatchEvent('mousedown', { bubbles: true, cancelable: true })
+  await page.waitForTimeout(200)
   const st = await embedState(page)
   assert(st.nestedMirrors === 1, `只有外层这一面镜像：${st.nestedMirrors}`)
   const nested = await page.evaluate((id) => {
@@ -31162,6 +31169,13 @@ await check('T201 岛界：点镜像行的折叠三角只折这一次露面（�
         ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     })
 
+  // 新宿主默认折叠；先展开并确认视图局部状态，再折回、再展开。
+  const start = await page.evaluate(sid => Boolean(document.querySelector('.blk-embed-body .blk[data-block-id="' + sid + '"][data-collapsed="1"]')), fx.src)
+  assert(start, '镜像宿主初始折叠')
+  await clickFold()
+  await page.waitForTimeout(200)
+  const exposed = await page.evaluate(sid => !document.querySelector('.blk-embed-body .blk[data-block-id="' + sid + '"][data-collapsed="1"]') && !window.__qua.__editor.doc.folded[sid], fx.src)
+  assert(exposed, '先独立展开，源未折')
   await clickFold()
   await page.waitForTimeout(200)
   const folded = await page.evaluate((sid) => {
@@ -35769,7 +35783,7 @@ await check('T250 浮层里右键块：浮层留着、菜单压在上面、按�
   )
 
   const openBlockMenu = async () => {
-    await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .tx`, { button: 'right' })
+    await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .marker`, { button: 'right' })
     await page.waitForSelector('.layer', { timeout: 3000 })
     // 折叠行住在「更多」里
     await page.locator('.layer .layer-item').filter({ hasText: '更多' }).last().click()
@@ -38156,7 +38170,9 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   const expected = [...before.slice(0, trayIdx), ...before[trayIdx].cards, ...before.slice(trayIdx + 1)]
   await trayCard.hover()
   await page.waitForTimeout(120)
-  await trayCard.locator(':scope > .dock-card-head [data-dock-action="close"]').click()
+  await trayCard.locator(':scope > .dock-card-head [data-dock-action="more"]').click()
+  // 现行卡头收起/常驻/关闭统一在更多菜单；盘的关闭动作仍必须按原位解散。
+  await page.locator('.layer-item[data-id="close"]').click()
   await page.waitForTimeout(200)
   now = await cards()
   assert(JSON.stringify(now) === JSON.stringify(expected), `解散应把成员按原顺序放回盘的位置：${JSON.stringify({ now, expected })}`)
@@ -49185,7 +49201,7 @@ await check('T361 搜索浮层里删唯一一块：库体量减一、不补空�
     empties: window.__qua.allBlocks().filter((b) => b.text.trim() === '' && b.roles.length === 0).map((b) => b.id),
   }))
 
-  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] > .blk-flow`, { button: 'right' })
+  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] > .left .marker`, { button: 'right' })
   await page.waitForSelector('.layer [data-id^="core.block/delete"]', { timeout: 3000 })
   await page.click('.layer [data-id^="core.block/delete"]')
   await page.waitForTimeout(500)
@@ -49327,7 +49343,7 @@ await check('T363 一天的最后一块：菜单行写明原因且点不动、�
   }, today)
   assert(before.childId === prep.childId && before.live === 1, `前置：这一天只剩一个空槽：${JSON.stringify(before)}`)
   const childId = before.childId
-  await page.click(`#editor .blk[data-block-id="${childId}"]`, { button: 'right' })
+  await page.click(`#editor .blk[data-block-id="${childId}"] > .left .marker`, { button: 'right' })
   await page.waitForSelector('.layer', { timeout: 3000 })
   await page.waitForTimeout(120)
   const menu = await page.evaluate(() => {
@@ -49459,7 +49475,7 @@ await check('T583 今天唯一块有内容：删除＝清空今天（同笔补�
     }, { dt: today, oldId, newId })
 
   // ① 单块删除：菜单里就是普通「删除」，点下去＝清空今天
-  await page.click(`#editor .blk[data-block-id="${childId}"] .tx`, { button: 'right' })
+  await page.click(`#editor .blk[data-block-id="${childId}"] > .left .marker`, { button: 'right' })
   await page.waitForSelector('.layer', { timeout: 3000 })
   await page.waitForTimeout(120)
   const menu = await page.evaluate(() => {
@@ -49820,13 +49836,15 @@ await check(
       `镜像「在上方新建块」应紧挨着壳之前建一块：${JSON.stringify({ before: below, after: above })}`,
     )
 
-    // 投影：右键标题行（ViewHost 里的名字编辑器，岛内开的菜单）
+    // 投影：源名字的正文插入点交系统菜单；右键此露面壳自己的块标。
     const host2 = await hostWith('table')
-    const titlePos = await page.evaluate(() => {
-      const el = document.querySelector('.embed-title-row .tx') ?? document.querySelector('.embed-title-row')
+    const titlePos = await page.evaluate((id) => {
+      const host = window.__qua.__editor.store.find(id)?.children.find((b) => b.props?._embed)
+      const el = document.querySelector(`#editor .blk[data-block-id="${host?.id}"] > .left .marker`)
+      if (!el) throw new Error('前置：投影壳自己的块标应存在')
       const r = el.getBoundingClientRect()
-      return { x: r.x + Math.min(20, r.width / 2), y: r.y + r.height / 2 }
-    })
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    }, host2)
     const p = await live(host2)
     await rightClick(titlePos, 'appearance-insert-below')
     const pBelow = await live(host2)
@@ -49836,7 +49854,7 @@ await check(
     )
 
     await ctx.close()
-    return '镜像岛与投影标题行的两条建块都落在壳的相邻位（不再点菜单没反应）'
+    return '镜像岛与投影壳块标菜单建块都落在壳的相邻位（不误写源）'
   },
 )
 
@@ -49864,7 +49882,7 @@ await check('T368 引述空行上的「在上下新建块」真的多一块：�
     page.evaluate((qid) => window.__qua.__editor.store.find(qid)?.children?.length ?? 0, fx.quote)
   const menuInsert = async (label) => {
     await page.evaluate((id) => {
-      const el = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)][0]
+      const el = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .left .marker`)][0]
       el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     }, fx.line)
     await page.waitForTimeout(150)
@@ -59353,6 +59371,7 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
         deleted: !ed.store.find(x1) && !ed.store.find(x2),
         modelBlock: selBlock,
         modelOff: ed.sel?.aOff ?? -1,
+        contentLen: ed.store.find(selBlock)?.content.reduce((n, r) => n + (r.t === 'text' ? r.v.length : 1), 0) ?? -1,
         range: dom?.rangeCount ?? -1,
         txDisplay: tx ? getComputedStyle(tx).display : '',
         readonly: Boolean(tx?.closest('[data-readonly]')),
@@ -59362,7 +59381,7 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
     assert(got.deleted && got.bsCount === 0, `多选块删除应删掉两块并清块选区：${JSON.stringify(got)}`)
     assert(got.active, `删除后焦点应在编辑器容器：${JSON.stringify(got)}`)
     assert(
-      got.selCount === 1 && got.range === 1 && got.anchorInModel && got.txDisplay !== 'none' && !got.readonly && got.modelOff === 0,
+      got.selCount === 1 && got.range === 1 && got.anchorInModel && got.txDisplay !== 'none' && !got.readonly && got.modelOff === got.contentLen,
       `删除后模型选区与 DOM Range 应落到相邻可见可写 .tx（不是隐藏镜像行）：${JSON.stringify(got)}`,
     )
     await page.keyboard.type('AFTER-DEL')
@@ -59371,7 +59390,7 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
       const b = window.__qua.__editor.store.find(id)
       return { text: b?.content?.map((r) => r.v ?? '').join('') ?? '', kids: b?.children?.length ?? -1 }
     }, got.modelBlock)
-    assert(res.text.startsWith('AFTER-DEL'), `删除后继续打字应写进落点块：${JSON.stringify(res)}`)
+    assert(res.text.endsWith('AFTER-DEL'), `删除后继续打字应写进落点块：${JSON.stringify(res)}`)
     await ctx.close()
   }
 
@@ -59915,7 +59934,7 @@ await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中
       'T546-inline',
       [
         { t: 'text', v: '酷冷至尊 MM712 ' },
-        { id: 'T546-ref-inline', t: 'ref', to: 'T546-tag-mouse', flavor: '#', label: '鼠标' },
+        { id: 'T546-ref-inline', t: 'ref', to: 'T546-tag-mouse', flavor: 'tag', label: '鼠标' },
       ],
       { _tags: ['T546-tag-personal'] },
     )
@@ -62307,7 +62326,7 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
   assert(/%$/.test(render.pct) && !render.pct.includes('页'), `Markdown 不显示假页码，只显示百分比：${render.pct}`)
 
   const selectNeedle = async (needle) => {
-    const picked = await page.evaluate((text) => {
+    const picked = await page.evaluate(async (text) => {
       const root = document.querySelector('.reader-md')
       if (!root) return null
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -62318,6 +62337,9 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
           const range = document.createRange()
           range.setStart(node, idx)
           range.setEnd(node, idx + text.length)
+          // 真实用户只能划选可见文字：先把目标段落滚入阅读视口。
+          node.parentElement?.scrollIntoView({ block: 'center', behavior: 'instant' })
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           const sel = window.getSelection()
           sel.removeAllRanges()
           sel.addRange(range)
@@ -63011,6 +63033,8 @@ await check('T582 选区跨过行尾标签（Shift+⌘→ / 拖选）：端点�
       return {
         model: window.__qua.blocks().find((x) => x.id === id)?.text ?? '',
         dom: tx?.textContent ?? '',
+        caretAnchors: tx?.querySelectorAll(':scope > [data-caret-anchor="1"]').length ?? 0,
+        raw: window.__qua.__editor.store.find(id)?.content,
         chips: row?.querySelectorAll('.blk-tags .tag-chip[data-tag-id]').length ?? 0,
         stray: [...(flow?.childNodes ?? [])].filter((n) => n.nodeType === 3 && n.textContent.trim() !== '').length,
         aInTx: inTx(s?.anchorNode),
@@ -63047,9 +63071,27 @@ await check('T582 选区跨过行尾标签（Shift+⌘→ / 拖选）：端点�
   await page.waitForTimeout(200)
   const removed = await readState()
   assert(
-    removed.model === '' && removed.dom === '' && removed.chips === 1 && removed.stray === 0,
-    `退格应清空正文并保留标签：${JSON.stringify(removed)}`,
+    removed.model === '' && removed.dom === '\u200b' && removed.caretAnchors === 1 &&
+      !JSON.stringify(removed.raw).includes('\u200b') && removed.chips === 1 && removed.stray === 0 &&
+      removed.collapsed && removed.aInTx && removed.fInTx && removed.sel?.aOff === 0,
+    `退格应清空模型、保留标签与唯一零宽光标锚：${JSON.stringify(removed)}`,
   )
+  // 跨空行复制到下一行：零宽锚只是 DOM 站位，不应进入剪贴板或模型。
+  const copied = await page.evaluate(({ id }) => {
+    const ed = window.__qua.__editor
+    const next = ed.insert.insertBlockAfter(id, '后续')
+    ed.setSel({ aBlock: id, aOff: 0, hBlock: next, hOff: 2 })
+    const dt = new DataTransfer()
+    document.querySelector(`#editor .blk[data-block-id="${id}"] .tx`).dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }))
+    window.__qua.focusBlock(id, 0)
+    return dt.getData('text/plain')
+  }, setup)
+  assert(copied.includes('后续') && !copied.includes('\u200b'), `跨空行复制不应夹带光标锚：${JSON.stringify(copied)}`)
+  await page.keyboard.type('Z')
+  await page.waitForTimeout(150)
+  const continued = await readState()
+  assert(continued.model === 'Z' && continued.dom === 'Z' && continued.chips === 1 && continued.caretAnchors === 0,
+    `清空后应仍可在原处连续输入，零宽站位不留痕：${JSON.stringify(continued)}`)
 
   // ④ 真机 macOS Shift+⌘→：扩选到行尾后打字仍走正文槽
   if (process.platform === 'darwin') {

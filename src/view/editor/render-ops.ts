@@ -88,7 +88,7 @@ import { appendRowMeta, cardScopeRows, rowMetaOf, sectionTailByRoot } from './ro
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { makeCardBadgeEl, syncCardChip } from './card-badge.ts'
 import { numberClozes } from './card-ops.ts'
-import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeCaretAnchor, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
@@ -2581,6 +2581,10 @@ export class RenderOps {
         this.ed.events.onAssetError ?? markAssetMissing,
         refMeta,
       )
+    }
+    // 标签槽在同一 inline 流中，删空后的 br 会把它挤到下一行；与 makeBlockEl 的空行锚保持一致。
+    if (tx.childNodes.length === 1 && tx.firstChild instanceof HTMLBRElement && tx.parentElement?.querySelector(':scope > .blk-tags')) {
+      tx.replaceChildren(makeCaretAnchor())
     }
     if (this.ed.presentation === 'document' && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
     else delete tx.dataset.hint

@@ -190,7 +190,7 @@ export function canonicalEmbedSourceId(
 
 /**
  * **自动镜像**：正文是一枚普通块引用（不是行内标签/实例提及，不带日期，
- * 无其他可见文字/原子、无附文、宿主没有自己的活子块，且宿主不是身份块）
+ * 不带显式非空锚文本、无其他可见文字/原子、无附文、宿主没有自己的活子块，且宿主不是身份块）
  * ⇒ 这一块自动以目标为镜像呈现。
  *
  * 为什么不在块上落一个 `_mirror` 指针：那会让「这块指向谁」出现两份答案
@@ -209,7 +209,8 @@ export function autoMirrorRef(b: Block | undefined): ViewRef | null {
   if (hasIdentity(b) || !canWriteText(b)) return null
   if (Array.isArray(b.children) && hasLiveChildren(b)) return null
   const ref = ordinaryBlockRef(b)
-  if (!ref) return null
+  // 显式锚文本是用户这一处选定的显示文字，不能被镜像源标题替换。
+  if (!ref || (typeof ref.anchor === 'string' && ref.anchor.trim() !== '')) return null
   return { block: ref.to!, view: FOLLOW_VIEW }
 }
 

@@ -3404,7 +3404,7 @@ export class BlockEditor {
         if (x > r.right - EDGE && x <= r.right + BAND) { off = before + 1; break }
       }
       if (off === null) continue
-      this.focusSelf()
+      this.focusSelf({ preventScroll: true })
       this.placeCaret(blockId, off)
       return atom.dataset.atomId ?? null
     }
@@ -3456,7 +3456,7 @@ export class BlockEditor {
     const dStart = (x - first.left) ** 2 + (y - (first.top + first.bottom) / 2) ** 2
     const dEnd = (x - last.right) ** 2 + (y - (last.top + last.bottom) / 2) ** 2
     const off = dEnd < dStart ? before + 1 : before
-    this.focusSelf()
+    this.focusSelf({ preventScroll: true })
     this.placeCaret(blockId, off)
     return best.atom.dataset.atomId ?? null
   }
@@ -5296,13 +5296,21 @@ export class BlockEditor {
    * 引用时原生选区把那一格整段吞掉（真机实测 `…括号：。左键…`）。模型选区里原子
    * 占 1 格，`sliceRuns` 按 plain 偏移切片会把它整枚带出来，`copyTextOf` 读成显示名。
    *
-   * 返回 null ⇒ 没有有效选区或选区里没有原子：调用方放行原生复制，纯文字零变化。
+   * 普通纯文字仍走原生复制；唯有选区碰到合成的零宽光标锚，也用模型投影，
+   * 避免空标签行的 DOM 站位字符混入真实剪贴板。用户正文中的零宽字符不删。
    */
   copySelectionText(): { ids: string[]; text: string; lines: InlineRun[][] } | null {
     const s = this.sel
     if (!s) return null
     const snap = inlineSelectionSnapshot(this.doc, s, (id) => this.store.find(id))
-    return snap && snap.hasAtom ? { ids: snap.ids, text: snap.text, lines: snap.lines } : null
+    if (!snap) return null
+    const dom = document.getSelection()
+    const range = dom && !dom.isCollapsed && dom.rangeCount > 0 ? dom.getRangeAt(0) : null
+    const hasAnchor = range && snap.ids.some((id) => {
+      const anchor = this.txEl(id)?.querySelector('[data-caret-anchor="1"]')
+      return Boolean(anchor?.textContent?.includes('\u200b') && range.intersectsNode(anchor))
+    })
+    return snap.hasAtom || hasAnchor ? { ids: snap.ids, text: snap.text, lines: snap.lines } : null
   }
 
   clearMarksAtSel(): void {

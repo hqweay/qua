@@ -8,6 +8,7 @@
  * 这是装配层的单槽语义，不是本片的状态。
  */
 import { masksOf } from '../../core/cards/masks.ts'
+import { clickModsOf } from '../../core/index.ts'
 import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import type { PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
@@ -191,6 +192,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
     renderPropsLine(block.id, data, into, {
       inspect: (id, propId) => getApp().openPropertiesDrawer(id, propId),
       refLabel: refLabelOf,
+      openRef: (to, event, el) => getPopovers().handleRefClick({ to }, clickModsOf(event), el),
       openUrl: (url) => {
         assets.openExternalUrl(url)
       },

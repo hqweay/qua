@@ -56,6 +56,11 @@ test('autoMirrorRef：行内标签/实例提及/日期引用/多枚引用/其他
   assert.equal(autoMirrorRef(mk('h', [ref('t'), { id: 'm', t: 'math', tex: 'x' }])), null, '公式原子排除')
 })
 
+test('autoMirrorRef：显示锚文本是用户选定的文字，不把它替换成镜像源标题', () => {
+  assert.equal(autoMirrorRef(mk('h', [ref('t', { anchor: '现在' })])), null)
+  assert.deepEqual(autoMirrorRef(mk('h', [ref('t', { anchor: '' })])), { block: 't', view: FOLLOW_VIEW })
+})
+
 test('autoMirrorRef：宿主自有活子块、身份块、显式露面都不自动镜像', () => {
   const child = mk('c', textRuns('x'))
   assert.equal(autoMirrorRef(mk('h', [ref('t')], [child])), null, '宿主自有子树受保护')

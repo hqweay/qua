@@ -11,9 +11,9 @@
  * 面板里的值控件是现成的，点过去就落在那一栏上（`focusPropId`）。
  *
  * ⚠️ **值是引用时，值那一段不是「标签」而是「露面」**：它带 `data-ref-to`，
- *    于是「左键打开／⇧ 右槽／⌘ 新 tab／⌥ 看属性」由事件层那一条分支接管
- *    （判据与正文引用、行尾 chip 同一份）。本文件**不实现跳转**：第二份实现＝第二套语义。
- *    整对按钮只兜住「点名字／点空白」那条老路（开面板）。
+ *    该行是独立编辑岛，不能等待外层 click；值点击通过回调交给正文共用的导航入口，
+ *    不重复实现「左键打开／⇧ 右槽／⌘ 新 tab／⌥ 看属性」语义。
+ *    点名字／点空白仍只开面板。
  * ⚠️ 值投影归 `field-value.ts`（与卡片属性行共用一份）：这里只排块下行的
  *    名字／图标／点击落点，值是什么、画几项、怎么点由那份渲染器决定。
  * ⚠️ **不画来源徽章**（抽屉值行有「色点＋#名」）：这里是读值的投影面，来源在
@@ -36,6 +36,8 @@ export interface PropsLineDeps {
   refLabel: (targetId: string) => string
   /** 把一个外态地址交给系统浏览器（与正文外链同一个落点；被拒的文案归那一层） */
   openUrl: (url: string) => void
+  /** 属性投影属于独立编辑岛，引用点击交给与正文共用的导航入口。 */
+  openRef: (targetId: string, event: MouseEvent, el: HTMLElement) => void
   /**
    * **这一块此刻用哪一档**（`summary` 一行／`list` 一栏一行）。
    * 由调用方按「默认档 ＋ 这一块的显式覆盖」算好——渲染不认识偏好。
@@ -214,7 +216,7 @@ function appendModeButton(blockId: string, into: HTMLElement, deps: PropsLineDep
 /**
  * 一对「名字 值」（摘要与清单共用，只有排布不同）。
  *
- * 抽出来的原因是命中区：值那一段可能是引用（`data-ref-to`），整对按钮让位给它——
+ * 抽出来的原因是命中区：值那一段可能是引用（`data-ref-to`），整对按钮把它送到导航入口——
  * 两条画法各写一遍，迟早有一条忘了让位，症状是「点值开面板了」。
  */
 function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, withColon = false): HTMLElement {
@@ -251,8 +253,13 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, withColon =
   }
   pair.addEventListener('click', (e) => {
     const hit = e.target as HTMLElement | null
-    // 值那一段是引用：点击归事件层（去目标块），整对按钮不抢这一下
-    if (hit?.closest('[data-ref-to]')) return
+    const ref = hit?.closest<HTMLElement>('[data-ref-to]')
+    if (ref?.dataset.refTo) {
+      e.preventDefault()
+      e.stopPropagation()
+      deps.openRef(ref.dataset.refTo, e, ref)
+      return
+    }
     deps.inspect(blockId, row.propId)
   })
   return pair
