@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import {
   applyMove,
   dropInsertSite,
+  dropInsertSiteExternal,
   dropMove,
   dropMoveExternal,
   dropRefused,
@@ -327,6 +328,15 @@ test('跨容器拖拽 before/after：外部位移没有 shift（被拖块不在�
   const { doc, dragged } = cardDoc()
   assert.deepEqual(dropMoveExternal(doc, dragged, 'r2', 'before'), { parentId: 'card', index: 1 })
   assert.deepEqual(dropMoveExternal(doc, dragged, 'r2', 'after'), { parentId: 'card', index: 2 })
+})
+
+test('外部引用落点：引用边不受搬动自环守卫影响，只按目标位置算', () => {
+  const doc = fixture()
+  const dragged = doc.roots[0]!
+  assert.equal(dropMoveExternal(doc, dragged, 'c2', 'after'), null, '搬动仍拒绝落在自己的子树里')
+  assert.deepEqual(dropInsertSiteExternal(doc, 'c2', 'after'), { parentId: 'p', index: 2 })
+  assert.deepEqual(dropInsertSiteExternal(doc, null, 'after'), { parentId: 'x', index: 1 })
+  assert.equal(dropInsertSiteExternal(doc, '没有这一块', 'after'), null)
 })
 
 test('跨容器拖拽拒绝：拖到自己 / 目标在自己的子树里 / 目标不在 doc', () => {

@@ -4,106 +4,77 @@ import { readFileSync } from 'node:fs'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
-test('助手右槽共享面板与中心标签页各自独立：同列切换内容面、不另造 fixed/z-index 浮层', () => {
+test('助手是槽的系统面（surface）：占满整槽（页签条让位）、底态摆放原样保留，中心标签页独立', () => {
   const overlays = read('src/styles/overlays.css')
   const rail = read('src/styles/assistant-rail.css')
+  const dockRail = read('src/styles/dock-rail.css')
   const surface = read('src/app/wiring/surface.ts')
   const wiring = read('src/app/wiring/ai-batch.ts')
   const main = read('src/main.ts')
-
-  assert.match(
-    overlays,
-    /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-tabs,\s*#dock-right\[data-assistant='1'\]\s*>\s*\.dock-stack\s*\{\s*display:\s*none;\s*\}/,
-    '助手接管整个右槽：页签条与卡片栈一起隐藏，只显示助手',
-  )
-  assert.match(
-    wiring,
-    /openSide: \(\) => entry\(\)[\s\S]*?hideSide: \(\) => hideSideInPlace\(\)/,
-    '助手入口负责展开；同槽切换到普通面板时只隐藏助手并保留右槽',
-  )
-  const slotTabs = read('src/core/views/slot-tabs.ts')
   const docks = read('src/app/wiring/docks.ts')
   const prefs = read('src/core/storage/prefs.ts')
-  assert.doesNotMatch(slotTabs, /ASSISTANT_SLOT_TAB|AssistantSlotTabFacts|reorderSlotTabOrder/, '页签模型不含虚拟助手页签')
-  assert.doesNotMatch(docks, /ASSISTANT_SLOT_TAB_ID|assistantTabIndex|assistantTabPresent|reorderSlotTabOrder/, '右槽装配不再维护助手虚拟页签/插入位/拖排特例')
-  assert.doesNotMatch(prefs, /assistantTabIndex/, '设备偏好不再存助手页签插入位')
-  assert.doesNotMatch(
-    overlays,
-    /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-resize[^{]*\{\s*display:\s*none/,
-    '右槽宽度手柄必须保留给助手调宽',
-  )
+  const face = read('src/core/views/utility-face.ts')
+
+  assert.match(face, /\{ id: 'assistant',[^}]*surface: true \}/, '助手在工具面目录里声明为系统面')
+  assert.doesNotMatch(overlays, /data-assistant='1'/, '不再有 data-assistant 专属接管规则：系统面统一由 data-surface 派生')
+  assert.match(overlays, /\.dock\[data-surface='1'\]\s*>\s*\.dock-tabs\s*\{[^}]*display:\s*none;/, '系统面激活时页签条让位，助手不挂在某个页签下面')
+  assert.match(overlays, /\.dock\[data-surface='1'\]\s*>\s*\.dock-stack\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*padding:\s*0;/, '系统面占满槽的内容区')
+  assert.match(overlays, /\.dock\[data-surface='1'\]\s*>\s*\.dock-stack\s*>\s*\.dock-surface-host\s*\{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;/, '系统面宿主占满槽的剩余高度')
+  assert.match(dockRail, /body\[data-dock-rail='1'\]\[data-dock-surface-right='1'\]\s+#dock-rail-right\s*\{[^}]*display:\s*none;/, '右侧窄条同判据：右槽显示系统面时让位')
+  assert.match(dockRail, /body\[data-dock-rail='1'\]\[data-dock-surface-right='1'\]\s+#app\s*\{[^}]*padding-inline-end:\s*0/, '右侧窄条让位时收回它留的边距')
+  assert.match(docks, /const key = side === 'left' \? 'dockSurfaceLeft' : 'dockSurfaceRight'[\s\S]*?document\.body\.dataset\[key\] = '1'/, '窄条让位属性由装配层从同一系统面判据写出，不用大范围 :has()')
+  assert.match(overlays, /#dock-right\s+\.dock-surface-host\s*>\s*\.ai-batch\[data-view='dock'\]\s*\{[^}]*border-inline-start:/, '侧边助手与编辑区之间的细线画在助手内缘')
+  assert.doesNotMatch(overlays, /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-resize[^{]*\{\s*display:\s*none/, '右槽宽度手柄必须保留给助手调宽')
   assert.match(overlays, /#center-surface\[data-face='assistant'\]\s*\{[^}]*overflow:\s*hidden;[^}]*padding:\s*0;/, '中心助手 tab 占满主区域表面宿主；非编辑面不预留编辑区抬头高度')
   assert.doesNotMatch(overlays, /--assistant-panel-width|\.ai-batch \.batch-resize|\.ai-batch\s*\{[^}]*position:\s*fixed/s, '助手不再用独立 fixed 浮层或自带的并排宽度变量/手柄')
   assert.doesNotMatch(rail, /body\.assistant-enabled #app/, '不再靠缩窄 #app 与右槽并排')
   assert.match(surface, /current\.face === 'assistant'/, '中心表面宿主接住助手工具面 tab')
   assert.match(surface, /deps\.mountAssistant\(host\)/, '中心助手 tab 挂载独立视图')
-  assert.match(wiring, /let sideState: AssistantSideState = assistantSideIdle/, '助手占右槽的状态由纯状态机持有')
+  assert.match(prefs, /surface\?: DockEntry/, '槽模型带运行时系统面一格')
+  assert.doesNotMatch(docks, /dock-tabs\.hidden\s*=|tabsEl\.hidden\s*=/, '隐藏页签条由 data-surface 派生，不新增 DOM 隐藏位')
+  assert.match(prefs, /left: \{ open: left\.open, width: left\.width, tabs: left\.tabs, activeTab: left\.activeTab \}/, '系统面不落盘：序列化只写 open/width/tabs/activeTab')
+  assert.match(docks, /const surfaceOf = \(side: 'left' \| 'right'\): DockEntry \| null =>/, '槽装配按唯一判据读系统面')
+  assert.match(docks, /function openAssistantDock\(\): void \{[\s\S]*?slot\.surface = \{ kind: 'utility', face: 'assistant' \}/, '显示助手＝给右槽挂上系统面（不动底态 tabs）')
+  assert.match(docks, /function closeAssistantDock\(\): void \{[\s\S]*?delete slot\.surface/, '收起助手＝摘掉系统面（不关页签）')
+  assert.match(docks, /function faceCard\([\s\S]*?case 'assistant':[\s\S]*?deps\.mountAssistantDock\(host\)/, '系统面的身体由槽的宿主节点接住会话视图')
+  assert.match(docks, /openAssistantDock,\s*\n\s*closeAssistantDock,\s*\n\s*assistantDockActive,/, '槽装配导出助手系统面的开关与激活判据')
+  assert.doesNotMatch(docks, /dock-rail-assistant|assistantBridge|paintRailAssistant/, '窄条不再有专属助手胶囊；助手也不是页签')
+  assert.doesNotMatch(wiring, /sideState|assistantSideReduce|hideSideInPlace/, '助手不再有独立的接管状态机')
+  assert.match(wiring, /let dockCard: BatchCard \| null = null/, '右槽系统面有独立视图实例')
   assert.match(wiring, /let tabCard: BatchCard \| null = null/, '中心助手标签页有独立视图实例')
-  assert.match(wiring, /function expandSide[\s\S]*?function collapseSide/, '侧面展开/收起函数不关闭中心 tab')
+  assert.match(wiring, /function expandSide[\s\S]*?d\.placement\.openDock\(\)/, '展开助手＝显示右槽助手系统面')
+  assert.match(wiring, /function collapseSide[\s\S]*?d\.placement\.closeDock\(\)/, '退出助手＝收起系统面回到卡片面')
   assert.match(wiring, /function backToSidebar[\s\S]*?d\.placement\.closeTab\(\)/, '返回侧栏才关闭中心助手 tab 并保留侧面会话')
   assert.match(wiring, /function createView[\s\S]*?card\.bindAssistant\(controls\)/, '两个落点共享同一会话控制器与规范快照')
   assert.match(main, /entry\.surface\?\.kind === 'utility' && entry\.surface\.face === 'assistant'/, '中心助手 tab 的开关与切回按表面身份定位')
 })
 
-test('右槽开关与助手走同一状态机：按进入时的槽底态恢复；同槽切面板只让位；槽按钮与命令同一入口', () => {
+test('助手系统面与槽开关共用同一条写路径：点页签/加卡自动切回卡片面，收起时把顺带打开的槽收回', () => {
   const wiring = read('src/app/wiring/ai-batch.ts')
   const main = read('src/main.ts')
   const view = read('src/app/commands/view.ts')
   const types = read('src/app/commands/types.ts')
+  const docks = read('src/app/wiring/docks.ts')
+  const prefs = read('src/core/storage/prefs.ts')
 
   assert.match(
     wiring,
-    /import \{[\s\S]*?assistantSideIdle,[\s\S]*?assistantSideReduce,[\s\S]*?\} from '\.\.\/\.\.\/core\/ai\/assistant-place\.ts'/,
-    '助手接的是纯状态机',
+    /interface AssistantPlacement \{[\s\S]*?openDock: \(\) => void[\s\S]*?closeDock: \(\) => void[\s\S]*?dockActive: \(\) => boolean[\s\S]*?\n\}/,
+    '装配接口：助手系统面的显示/收起/激活判据',
   )
-  assert.match(
-    wiring,
-    /interface AssistantPlacement \{[\s\S]*?setDockOpen: \(open: boolean\) => void[\s\S]*?\n\}/,
-    '装配接口只暴露低层 setDockOpen，不再有 openDock/closeDock 两套语义',
-  )
-  assert.match(
-    wiring,
-    /function expandSide\(focus = true\): void \{[\s\S]*?assistantSideReduce\(sideState, \{ type: 'open', slotVisible: d\.placement\.dockOpen\(\) \}\)[\s\S]*?applySlot\(step\.slot\)/,
-    '展开助手按当前槽可见性记下底态',
-  )
-  assert.match(
-    wiring,
-    /function collapseSide\(focus = true\): void \{[\s\S]*?assistantSideReduce\(sideState, \{ type: 'close' \}\)[\s\S]*?applySlot\(step\.slot\)/,
-    '退出助手按进入时的底态恢复右槽',
-  )
-  assert.match(
-    wiring,
-    /function hideSideInPlace\(\): void \{[\s\S]*?assistantSideReduce\(sideState, \{ type: 'yield' \}\)[\s\S]*?publish\(\)/,
-    '同槽切到普通面板/页签只让位，不关右槽',
-  )
-  const hideInPlace = wiring.match(/function hideSideInPlace\(\): void \{[\s\S]*?\n  \}/)?.[0] ?? ''
-  assert(hideInPlace !== '' && !/applySlot/.test(hideInPlace) && !/setDockOpen/.test(hideInPlace), '让位不触碰右槽开关')
-  assert.match(
-    wiring,
-    /function toggleRightSlot\(\): void \{[\s\S]*?assistantSideReduce\(sideState, \{ type: 'slot-toggle', slotVisible: d\.placement\.dockOpen\(\) \}\)[\s\S]*?applySlot\(step\.slot\)/,
-    '右槽槽按钮走同一状态机：助手让位后翻转右槽',
-  )
-  assert.match(
-    wiring,
-    /function expandToTab\(\)[\s\S]*?if \(sideState\.active\) collapseSide\(false\)/,
-    '展开到中心标签页退出右槽助手接管',
-  )
-  assert.match(
-    wiring,
-    /configure: view => \{[\s\S]*?if \(view === 'dock'\) collapseSide\(false\)[\s\S]*?d\.configure\(\)/,
-    '从右槽点配置模型退出助手接管，不关闭中心助手 tab',
-  )
+  assert.match(main, /placement: \{[\s\S]*?openDock: \(\) => openAssistantDock\(\),[\s\S]*?closeDock: \(\) => closeAssistantDock\(\),[\s\S]*?dockActive: \(\) => assistantDockActive\(\)/, '助手接槽装配的同一份系统面入口')
   assert.match(main, /const setDockOpen = \(side: 'left' \| 'right', open: boolean\): void => \{/, '侧槽开合写路径收成一处')
-  assert.match(main, /placement: \{[\s\S]*?dockOpen: \(\) => axis\.slotOpen\('right'\),[\s\S]*?setDockOpen: open => setDockOpen\('right', open\)/, '助手接同一份 setDockOpen')
-  assert.match(main, /toggleRightDock: \(\) => assistant\.toggleRightSlot\(\)/, '右槽开关命令交给助手状态机统一处理')
-  assert.match(types, /setDockOpen: \(side: 'left' \| 'right', open: boolean\) => void/, 'ViewDeps 暴露 setDockOpen')
-  assert.match(types, /toggleRightDock: \(\) => void/, 'ViewDeps 暴露 toggleRightDock')
-  assert.match(view, /if \(side === 'right'\) \{\s*d\.toggleRightDock\(\)/, '右槽开关统一走 toggleRightDock，不再就地改 prefs')
-  assert.match(
-    main,
-    /assistantPanel: \(\) => \{[\s\S]*?hide: \(\) => entry\.hideSide\(\),\s*\}/,
-    '助手桥的 hide 只用于同槽切到普通面板/页签',
-  )
+  assert.doesNotMatch(main, /toggleRightDock/, '右槽开关不再交给助手状态机')
+  assert.doesNotMatch(types, /toggleRightDock/, 'ViewDeps 不再暴露 toggleRightDock')
+  assert.match(view, /toggleDock: \(side\) => \{[\s\S]*?d\.setDockOpen\(side, !d\.axisSlotOpen\(side\)\)/, '两侧槽开关走同一条：取反屏幕可见性')
+  assert.match(docks, /if \(!deps\.slotOpen\('right'\)\) surfaceOpenedSlot\.right = true/, '从关着的槽进入助手：记下这一笔')
+  assert.match(docks, /if \(reopenWasClosed\) deps\.setDockOpen\('right', false\)/, '收起助手时把顺带打开的槽收回')
+  assert.match(read('src/ui/overlay/ai-batch.ts'), /const opts = \{ preventScroll: true \}[\s\S]*?this\.question\.focus\(opts\)/, '滑入动画期间聚焦输入框不横向滚整页')
+  assert.match(docks, /function activateSlotCardsTab[\s\S]*?clearSurface\(side\)/, '点任意页签即从系统面切回卡片面')
+  assert.match(docks, /const cardTabOf = \(side: 'left' \| 'right'\): DockTab => \{\s*clearSurface\(side\)/, '往槽里加卡即从系统面切回卡片面')
+  assert.match(prefs, /return \[prefs\.dock\.left, prefs\.dock\.right\]\.some\(\(slot\) => slot\.tabs\.some\(\(tab\) => tab\.full === true\)\)/, '窄条只认整面页签：系统面不参与')
+  assert.match(wiring, /const toggle = \(\) => \{[\s\S]*?sideVisible\(\)[\s\S]*?collapseSide\(\)/, 'AI 图标切换系统面：再点收起助手面（不关页签）')
+  assert.match(main, /const label = t\(state\.open \? 'ui\.ai\.batch\.collapse' : 'cmd\.ai\.assistant'\)/, '入口文案随系统面显示/收起切换')
 })
 
 test('助手多会话列表宽页签并排、窄槽浮出，设备级持久化与安全删除有唯一入口', () => {
@@ -156,7 +127,6 @@ test('入口/命令/右键提供标签页打开路径，配置模型不关闭助
   const decls = read('src/core/commands/decls.ts')
   const tags = read('src/app/handlers/tags.ts')
   const wiring = read('src/app/wiring/ai-batch.ts')
-  const ui = read('src/ui/overlay/ai-batch.ts')
 
   assert.match(main, /toggle\.addEventListener\('contextmenu'/, '助手入口右键提供在标签页打开')
   assert.match(main, /assistant\.openInTab\(\)/, '右键/展开共用同一 openInTab 入口')
@@ -164,8 +134,7 @@ test('入口/命令/右键提供标签页打开路径，配置模型不关闭助
   assert.match(decls, /name: 'core\.ai\/batch'[^\n]*args: \{ place: \{ type: 'string' \} \}/, '既有助手命令接受 place 参数复用同一路由')
   assert.match(tags, /app\.openAiBatch\('tab'\)/, '命令处理器把 tab 落点交给门面')
   assert.match(tags, /a\.place === 'tab' \|\| a\.place === 'center' \? 'tab' : 'dock'/, '命令带 place 时走标签页落点')
-  assert.match(wiring, /configure: view => \{[\s\S]*?if \(view === 'dock'\) collapseSide\(false\)[\s\S]*?d\.configure\(\)/, '配置模型从右槽退出助手接管收起右槽，不关闭中心助手 tab')
-  assert.match(ui, /configure\(this\.root\.dataset\.view === 'tab' \? 'tab' : 'dock'\)/, '卡片按所在视图报告配置入口来源')
+  assert.match(wiring, /configure: \(\) => d\.configure\(\)/, '配置模型是独立设置标签页路由，不改变助手系统面状态')
   assert.match(main, /configure: \(\) => app\.openSurface\(\{ kind: 'utility', id: 'settings' \}, \{ section: 'ai' \}\)/, '配置模型走独立设置标签页路由')
 })
 

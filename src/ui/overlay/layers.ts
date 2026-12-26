@@ -210,9 +210,27 @@ export function rowsFromBindings(
   })
 }
 
-export interface MenuOpts {
+/** 同一张菜单里按页签切换的行集：切页签不换面、不重播入场，搜索词留在原处 */
+export interface MenuTab {
+  id: string
+  label: string
   rows: Row[]
+  /** 没有搜索词且这一页没有行时的主文案（缺省沿用菜单的 emptyText） */
+  emptyText?: string
+  /** 上一格的副句；`''` ＝ 不画（缺省沿用通用搜索提示） */
+  emptyHint?: string
+}
+
+export interface MenuOpts {
+  /** 没有 `tabs` 时的行集；给了 `tabs` 即从页签里取 */
+  rows?: Row[]
   anchor: DOMRect | null
+  /** 同一张菜单里的互斥页签；搜索框与键盘留在原处，切页签只换当前行集 */
+  tabs?: readonly MenuTab[]
+  /** 首开的页签 id（缺省第一页；找不到回落第一页） */
+  initialTab?: string
+  /** 锚定菜单相对触发点的水平对齐；缺省贴左缘 */
+  align?: 'left' | 'center' | 'right'
   title?: string
   /**
    * 列表底部的一行提示（键位帮助之类）。不给＝没有这一行。
@@ -334,6 +352,9 @@ interface MenuLevel {
   /** 当前高亮是不是指针停出来的：指针离开行时要把高亮全部收掉（键盘选中的保留） */
   pointerActive: boolean
   gate: QueryGate
+  tabs: readonly MenuTab[] | null
+  tabId: string | null
+  tabsEl: HTMLElement | null
   child: MenuLevel | null
   parent: { level: MenuLevel; row: Row; rowEl: HTMLElement } | null
   /** 这一层的过滤：root 用调用方给的外部过滤；子面板为 `null` ⇒ 本地过滤 */
@@ -803,8 +824,13 @@ export class Layers {
     this.hoverSuppressedUntil = Date.now() + 150
     this.hoverSuppressedRow = null
     const width = Math.min(resolveMenuWidth(o.width), window.innerWidth - 16)
+    const tabs = o.tabs && o.tabs.length > 0 ? o.tabs : null
+    const tabId = tabs ? (tabs.find((t) => t.id === o.initialTab)?.id ?? tabs[0]!.id) : null
+    const rows = tabs ? tabs.find((t) => t.id === tabId)!.rows : (o.rows ?? [])
     const root = this.makeLevel({
-      rows: o.rows,
+      rows,
+      tabs,
+      tabId,
       title: o.title,
       searchable: o.searchable !== false,
       onQuery: o.onQuery ?? null,
@@ -937,6 +963,8 @@ export class Layers {
    */
   private makeLevel(o: {
     rows: Row[]
+    tabs?: readonly MenuTab[] | null
+    tabId?: string | null
     title?: string
     searchable: boolean
     onQuery: ((q: string) => void) | null
@@ -972,6 +1000,7 @@ export class Layers {
     if (o.compact) box.classList.add('layer-compact')
     if (o.fitViewport) box.classList.add('layer-fit')
     if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
+    if (o.tabs && o.tabs.length > 0) box.classList.add('layer-tabbed')
     box.setAttribute('role', 'dialog')
     box.style.width = `${o.width}px`
     let headEl: HTMLElement | undefined
@@ -989,6 +1018,22 @@ export class Layers {
       input.spellcheck = false
       if (o.initialQuery !== undefined) input.value = o.initialQuery
       box.appendChild(input)
+    }
+    let tabsEl: HTMLElement | null = null
+    if (o.tabs && o.tabs.length > 0) {
+      tabsEl = document.createElement('div')
+      tabsEl.className = 'layer-tabs'
+      tabsEl.setAttribute('role', 'tablist')
+      for (const tab of o.tabs) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'layer-tab'
+        btn.dataset.tabId = tab.id
+        btn.setAttribute('role', 'tab')
+        btn.textContent = tab.label
+        tabsEl.appendChild(btn)
+      }
+      box.appendChild(tabsEl)
     }
     const list = document.createElement('div')
     list.className = o.form ? 'layer-form-body' : 'layer-list'
@@ -1021,6 +1066,9 @@ export class Layers {
       active: firstEnabledIndex(o.rows),
       pointerActive: false,
       gate: new QueryGate(),
+      tabs: o.tabs && o.tabs.length > 0 ? o.tabs : null,
+      tabId: o.tabId ?? (o.tabs?.[0]?.id ?? null),
+      tabsEl,
       child: null,
       parent: o.parent,
       onQuery: o.onQuery,
@@ -1034,6 +1082,22 @@ export class Layers {
       ...(o.title !== undefined ? { title: o.title } : {}),
       ...(headEl ? { headEl } : {}),
       ...(footEl ? { footEl } : {}),
+    }
+    if (tabsEl && level.tabs) {
+      this.syncTabs(level)
+      for (const btn of tabsEl.querySelectorAll<HTMLElement>('.layer-tab')) {
+        const id = btn.dataset.tabId ?? ''
+        btn.addEventListener('click', () => this.switchTab(level, id))
+        btn.addEventListener('keydown', (e) => {
+          if (!level.tabs || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+          e.preventDefault()
+          e.stopPropagation()
+          const i = level.tabs.findIndex((t) => t.id === level.tabId)
+          const next = level.tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + level.tabs.length) % level.tabs.length]!
+          this.switchTab(level, next.id)
+          tabsEl.querySelector<HTMLElement>(`.layer-tab[data-tab-id="${CSS.escape(next.id)}"]`)?.focus()
+        })
+      }
     }
     if (input) {
       const el = input
@@ -1097,16 +1161,44 @@ export class Layers {
       level.onQuery(q)
       return
     }
-    const s = q.trim().toLowerCase()
-    // 词法与全站候选面同一份（多词 AND，每词在任一字段里字面或发音成立）：整串子串会让
-    // 「项目 计」在任何内置过滤菜单上假零结果；`search` 是不显示的搜索名（别名）。
-    level.rows =
-      s === ''
-        ? level.allRows
-        : level.allRows.filter((r) => fieldsTermsMatch([r.label, r.hint ?? '', r.command ?? '', r.search ?? ''], q))
+    level.rows = this.filteredRows(level, q)
     level.active = firstEnabledIndex(level.rows)
     level.pointerActive = false
     this.renderRows(level)
+  }
+
+  private filteredRows(level: MenuLevel, q: string): Row[] {
+    const s = q.trim().toLowerCase()
+    // 词法与全站候选面同一份（多词 AND，每词在任一字段里字面或发音成立）：整串子串会让
+    // 「项目 计」在任何内置过滤菜单上假零结果；`search` 是不显示的搜索名（别名）。
+    return s === ''
+      ? level.allRows
+      : level.allRows.filter((r) => fieldsTermsMatch([r.label, r.hint ?? '', r.command ?? '', r.search ?? ''], q))
+  }
+
+  /** 切同一张菜单里的页签：换行集但不换面，搜索词照旧过滤新行集 */
+  private switchTab(level: MenuLevel, id: string): void {
+    if (!level.tabs || level.tabId === id) return
+    const tab = level.tabs.find((t) => t.id === id)
+    if (!tab) return
+    level.tabId = id
+    level.allRows = tab.rows
+    level.rows = this.filteredRows(level, level.inputEl?.value ?? '')
+    level.active = firstEnabledIndex(level.rows)
+    level.pointerActive = false
+    this.syncTabs(level)
+    this.renderRows(level)
+  }
+
+  private syncTabs(level: MenuLevel): void {
+    if (!level.tabsEl) return
+    for (const btn of level.tabsEl.querySelectorAll<HTMLElement>('.layer-tab')) {
+      const on = btn.dataset.tabId === level.tabId
+      if (on) btn.dataset.active = '1'
+      else delete btn.dataset.active
+      btn.setAttribute('aria-selected', on ? 'true' : 'false')
+      btn.tabIndex = on ? 0 : -1
+    }
   }
 
   private renderRows(level: MenuLevel): void {
@@ -1114,13 +1206,20 @@ export class Layers {
     if (level.rows.length === 0) {
       const d = document.createElement('div')
       d.className = 'layer-empty'
+      const tab = level.tabs?.find((t) => t.id === level.tabId)
+      const query = level.inputEl?.value.trim() ?? ''
+      const titleText = query === '' && tab?.emptyText !== undefined ? tab.emptyText : level.emptyText
+      const hintText = query === '' && tab?.emptyHint !== undefined ? tab.emptyHint : t('ui.empty.tryAnother')
       const title = document.createElement('span')
       title.className = 'layer-empty-title'
-      title.textContent = level.emptyText
-      const hint = document.createElement('span')
-      hint.className = 'layer-empty-hint'
-      hint.textContent = t('ui.empty.tryAnother')
-      d.append(title, hint)
+      title.textContent = titleText
+      d.append(title)
+      if (hintText !== '') {
+        const hint = document.createElement('span')
+        hint.className = 'layer-empty-hint'
+        hint.textContent = hintText
+        d.append(hint)
+      }
       level.listEl.appendChild(d)
       return
     }
@@ -1678,7 +1777,7 @@ export class Layers {
       vh: window.innerHeight,
       anchor,
       side: 'below',
-      align: 'left',
+      align: this.opts?.align ?? 'left',
       gap: 6,
       pad,
     })

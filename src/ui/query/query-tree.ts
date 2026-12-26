@@ -24,7 +24,6 @@ import {
   treeLeafCount,
   treeOfSpec,
   treeNodeOfRow,
-  TREE_ROW_KINDS,
   batchSpecOfDraft,
   joinMatchWords,
   matchWords,
@@ -43,7 +42,6 @@ import {
   systemFieldOf,
   ENGINE_CREATED,
   ENGINE_MODIFIED,
-  todayISO,
   withCoverage,
   type Block,
   type FieldTable,
@@ -68,32 +66,18 @@ import { ASSET_KINDS, isAssetKind } from '../../core/infra/assets.ts'
 import { paintTargetColor } from '../chrome/target-token.ts'
 import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
-import { dirPickButton, setDirPickLabel, type DirOption, type OpenDirMenu } from '../chrome/dir-pick.ts'
+import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { conditionSuggestions } from '../../core/views/condition-suggest.ts'
 import { bindRowDrag } from './row-drag.ts'
+import { addMenuModel, type FieldOption, type TagOption, type TreeSuggestion } from './add-menu.ts'
 
-/** 字段下拉的一项（与 `core/query/query-fields.ts` 的 `QueryFieldOption` 结构相同；`kind` 可缺省） */
-type FieldOption = {
-  id: string
-  label: string
-  names?: readonly string[]
-  kind?: PropKind
-  count?: number
-  total?: number
-  open?: true
-}
-
-/** 「添加条件」里现成的一条：挑中就是一条填好的条件 */
-export interface TreeSuggestion extends DirOption {
-  row: TreeRow
-  dir?: TreeDir
-}
+export type { TreeSuggestion } from './add-menu.ts'
 
 /** 装配层给的那几个选择器与名字解析；条件编辑开在哪都是同一份 */
 export type ConditionDeps = Pick<
   QueryTreeDeps,
-  'choices' | 'pickRef' | 'pickTag' | 'tagLabel' | 'refLabel' | 'targetColor' | 'tagHasChildren' | 'owner'
+  'choices' | 'pickRef' | 'pickTag' | 'tagLabel' | 'refLabel' | 'targetColor' | 'tagHasChildren' | 'owner' | 'allTags'
 >
 
 /** 眼前这批结果 → 「添加条件」里现成的那些（各带条数） */
@@ -110,6 +94,7 @@ export function suggestRows(
     group: x.group,
     icon: x.icon,
     hint: t('ui.query.count', { count: x.count }),
+    count: x.count,
     row: x.row,
     ...(x.names !== undefined ? { names: x.names } : {}),
     ...(x.dir !== undefined ? { dir: x.dir } : {}),
@@ -119,6 +104,11 @@ export function suggestRows(
 export interface QueryTreeDeps {
   /** 从眼前这批结果里现算的现成条件（标签、属性值…），打开目录那一刻取一次 */
   suggest?: () => readonly TreeSuggestion[]
+  /**
+   * 全库标签（库序，带别名）：标签维度的完整二级名单。缺省只用现成的标签。
+   * 与二级同源的候选域——搜索才搜得到「这批结果里没有的标签」，否则搜不到会被读成没有。
+   */
+  allTags?: () => readonly TagOption[]
   /** 这个标签有没有下级：没有就不提「及下级」 */
   tagHasChildren?: (tagId: string) => boolean
   /** 当前条件（现读：可能被命令／撤销改过） */
@@ -230,27 +220,6 @@ const GROUP_RULE_TEXT: Record<GroupRule, MsgId> = {
 }
 
 const DIR_TEXT: Record<TreeDir, MsgId> = { up: 'ui.query.dir.up', down: 'ui.query.dir.down', near: 'ui.query.dir.near' }
-
-/** 一行还没填完时给一个默认值：其它留空由用户填 */
-function defaultRow(kind: TreeRowKind, field: string): TreeRow {
-  if (kind === 'tag') return { kind: 'tag', value: '' }
-  if (kind === 'text') return { kind: 'text', value: '', how: 'smart' }
-  if (kind === 'prop') return { kind: 'prop', field, op: 'eq', value: '' }
-  if (kind === 'ref') return { kind: 'ref', target: '' }
-  if (kind === 'children') return { kind: 'children' }
-  if (kind === 'is') return { kind: 'is', target: '' }
-  // 默认「书」：这一行最常被问的就是「所有书」；图片是另一档值
-  if (kind === 'asset') return { kind: 'asset', value: 'book' }
-  if (kind === 'role') return { kind: 'role', role: 'journal' }
-  if (kind === 'mark') return { kind: 'mark', value: {} }
-  if (kind === 'link') return { kind: 'link', url: '' }
-  if (kind === 'day') {
-    // 新加的「某一天」默认「今天」（`{today:{offset:0}}`）：加一行就是一条完整条件
-    return { kind: 'day', date: '', rel: 0 }
-  }
-  // 新加的「时间」默认「创建时间 · 就在今天」：同样是加一行就能应用
-  return { kind: 'stamp', field: ENGINE_CREATED, op: 'on', date: todayISO() }
-}
 
 function selectEl(
   options: readonly { value: string; label: string }[],
@@ -703,7 +672,12 @@ export class QueryTree {
     if (trigger) this.openAdd(trigger)
   }
 
-  /** 打开「添加条件」；`place` 决定新的一条落在哪，缺省落在最外层 */
+  /**
+   * 打开「添加条件」；`place` 决定新的一条落在哪，缺省落在最外层。
+   *
+   * 菜单的形（值层＋六个维度两级）在 `add-menu.ts`：这里只管把选中的叶子落成行、送焦点。
+   * 传送同一个 `onPick` 给根层与子层：叶子选项的 id 全局唯一（`actions` 一张表查）。
+   */
   private openAdd(trigger: HTMLElement, place?: (node: TreeLeaf) => void): void {
     if (!this.draft) return
     const add = (row: TreeRow, dir?: TreeDir): void => {
@@ -719,30 +693,25 @@ export class QueryTree {
       // 填好的一条落下就能接着加下一条
       if (done && !place) this.box.querySelector<HTMLElement>('[data-qt="add"]')?.focus({ preventScroll: true })
     }
-    const ready = this.deps.suggest?.() ?? []
-    const fields = this.deps.fields(this.batchSpec())
-    const kinds = TREE_ROW_KINDS.filter((k) => k !== 'prop' && k !== 'text')
+    const model = addMenuModel({
+      ready: this.deps.suggest?.() ?? [],
+      fields: this.deps.fields(this.batchSpec()),
+      ...(this.deps.allTags ? { allTags: this.deps.allTags() } : {}),
+      choices: (propId) => this.deps.choices?.(propId) ?? [],
+    })
     this.deps.openDirMenu({
       trigger,
       ...(place ? {} : { over: true }),
       placeholder: t('ui.query.tree.addHint'),
       compose: (q) => [{ id: 'text', label: t('ui.query.tree.addText', { q }), icon: 'lucide:type' }],
-      options: [
-        ...ready,
-        ...fields.map((f) => ({
-          id: `prop:${f.id}`,
-          label: withCoverage(f.label, f.count, f.total),
-          ...(f.names !== undefined ? { names: f.names } : {}),
-          group: isQueryableSystemProp(f.id) ? 'dir/2-system' : 'dir/1-props',
-        })),
-        ...kinds.map((k) => ({ id: `kind:${k}`, label: t(ROW_KIND_TEXT[k]), group: 'dir/3-kinds' })),
-      ],
+      options: model.options,
       onPick: (id, q) => {
-        const hit = ready.find((x) => x.id === id)
-        const kind = kinds.find((k) => `kind:${k}` === id)
-        if (id === 'text') add({ kind: 'text', value: joinMatchWords(matchWords(q)), how: 'smart' })
-        else if (hit) add({ ...hit.row }, hit.dir)
-        else add(kind ? defaultRow(kind, '') : defaultRow('prop', id.slice('prop:'.length)))
+        if (id === 'text') {
+          add({ kind: 'text', value: joinMatchWords(matchWords(q)), how: 'smart' })
+          return
+        }
+        const hit = model.actions.get(id)
+        if (hit) add(hit.row, hit.dir)
       },
     })
   }

@@ -159,7 +159,9 @@ test('05 空态：公共原语「标题 + 一句解释 + 紫主按钮 + 次入�
   assert.match(trash, /emptyState\(\{[\s\S]*?title: t\('ui\.dock\.trashEmpty'\)[\s\S]*?hint: t\('ui\.dock\.trashHint'\)[\s\S]*?primary: \{ label: t\('ui\.dock\.trashGoJournal'\)[\s\S]*?secondary: \{ label: t\('ui\.dock\.trashGoLibrary'\)/)
   const search = read('src/ui/search/search-face.ts')
   assert.match(search, /private emptyNote\(text: string, primary\?: EmptyAction\): HTMLElement \{\s*return emptyState\(\{[\s\S]*?title: text,[\s\S]*?hint: t\('ui\.search\.emptyHint'\)/)
-  assert.match(layers, /title\.className = 'layer-empty-title'[\s\S]*?hint\.className = 'layer-empty-hint'[\s\S]*?t\('ui\.empty\.tryAnother'\)/, '菜单无结果：标题＋一句提示')
+  assert.match(layers, /title\.className = 'layer-empty-title'/, '菜单无结果：标题')
+  assert.match(layers, /const hintText = query === '' && tab\?\.emptyHint !== undefined \? tab\.emptyHint : t\('ui\.empty\.tryAnother'\)/, '菜单无结果提示回落默认文案')
+  assert.match(layers, /hint\.className = 'layer-empty-hint'[\s\S]*?hint\.textContent = hintText/, '菜单无结果：一句提示')
   // 表格/查询树/列表空态同样只说一句话＋次要说明，空表主动作改用紫按钮
   assert.match(read('src/styles/view-table.css'), /\.tv-empty-action\s*\{[^}]*background:\s*var\(--ui-accent\);[^}]*color:\s*var\(--ui-paper\);/s)
   // 文案中英齐全

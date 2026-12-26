@@ -1,6 +1,6 @@
 /**
  * 折叠展开的动画，逐帧量（真鼠标、构建产物 dist）：
- * 下面的行连续滑到位、不跳；子行被那条边盖住或揭开；层级线不断；连点从眼前位置接着走；演完不留痕迹。
+ * 下面的行连续滑到位、不跳；收起时子行当场消失不碰副本、展开时真实子行被揭开；层级线不断；连点从眼前位置接着走；演完不留痕迹。
  * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/probe-fold-motion.mjs
  */
 import { assert, freshPage, launch, resolveBase } from '../scripts/harness.mjs'
@@ -32,7 +32,7 @@ const check = async (name, fn, media = 'no-preference') => {
       return { root, p, kids, below, tail }
     })
     await page.waitForTimeout(500)
-    /** 每一帧：下面那行画在哪、子行（或它的副本）露出多少、外层那条线从父行到下面那行有没有缝 */
+    /** 每一帧：下面那行画在哪、真实子行露出多少、当前还剩几行子行、有没有留下副本 */
     const record = () => page.evaluate((ids) => {
       const rec = (window.__rec = [])
       const row = (id) => document.querySelector(`#editor .blk[data-block-id="${id}"]`)
@@ -41,10 +41,10 @@ const check = async (name, fn, media = 'no-preference') => {
       const tick = () => {
         const b = row(ids.below).getBoundingClientRect()
         const p = row(ids.p).getBoundingClientRect()
-        const kids = ids.kids.map(row).filter(Boolean).map((e) => { const r = e.getBoundingClientRect(); return Math.min(r.bottom, r.bottom - cutOf(e)) }).filter((y, i) => y > row(ids.kids[i]).getBoundingClientRect().top + 0.5)
-        const ghost = document.querySelector('.fold-ghost')
-        const edge = ghost ? ghost.getBoundingClientRect().bottom - cutOf(ghost) : kids.length ? Math.max(...kids) : p.bottom
-        rec.push({ t: performance.now() - t0, below: b.top, parent: p.top, edge, ghost: Boolean(ghost) })
+        const live = ids.kids.map(row).filter(Boolean)
+        const kids = live.map((e) => { const r = e.getBoundingClientRect(); return Math.min(r.bottom, r.bottom - cutOf(e)) }).filter((y) => y > 0)
+        const ghosts = document.querySelectorAll('.fold-ghost').length
+        rec.push({ t: performance.now() - t0, below: b.top, parent: p.top, edge: kids.length ? Math.max(...kids) : p.bottom, kids: live.length, ghosts })
         if (performance.now() - t0 < 700) requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
@@ -76,8 +76,16 @@ const smooth = (rec, dir, distance) => {
   assert(mid.length >= 5, `中间只画了 ${mid.length} 帧`)
   for (let i = 1; i < ys.length; i++) assert((ys[i] - ys[i - 1]) * dir > -0.6, `第 ${i} 帧往回跳了 ${(ys[i] - ys[i - 1]).toFixed(1)}px`)
   assert(Math.abs(Math.abs(ys.at(-1) - ys[0]) - distance) < 1.5, `该滑 ${distance}px，实际 ${(ys.at(-1) - ys[0]).toFixed(1)}`)
-  const gap = Math.max(...rec.map((r) => Math.abs(r.edge - r.below)))
-  assert(gap < 1.6, `子行的边和下面那行差了 ${gap.toFixed(1)}px：${rec.slice(0, 40).map((r) => (r.edge - r.below).toFixed(1) + (r.ghost ? '影' : '')).join(' ')}`)
+  assert(rec.every((r) => r.ghosts === 0), '折叠动画里不该出现副本')
+  if (dir > 0) {
+    const gap = Math.max(...rec.map((r) => Math.abs(r.edge - r.below)))
+    assert(gap < 1.6, `展开的边和下面那行差了 ${gap.toFixed(1)}px：${rec.slice(0, 40).map((r) => (r.edge - r.below).toFixed(1)).join(' ')}`)
+  } else {
+    const deadAt = rec.findIndex((r) => r.kids === 0)
+    assert(deadAt >= 0 && rec.slice(deadAt).every((r) => r.kids === 0), '收起后子行没有当场消失')
+    const settled = Math.abs(rec.at(-1).below - rec.at(-1).edge)
+    assert(settled < 1.6, `收起后下面那行没贴到父行：差 ${settled.toFixed(1)}px`)
+  }
   assert(rec.every((r) => Math.abs(r.parent - rec[0].parent) < 0.6), '父行自己动了')
   const moving = rec.filter((r) => Math.abs(r.below - ys.at(-1)) > 0.5)
   return `${mid.length} 帧，${Math.round(moving.at(-1).t - (moving.find((r) => Math.abs(r.below - ys[0]) > 0.5)?.t ?? 0))}ms`

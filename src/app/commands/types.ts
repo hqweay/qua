@@ -280,8 +280,6 @@ export interface ViewDeps {
   axisSlotOpen: (side: 'left' | 'right') => boolean
   /** 侧槽开合的唯一写路径（偏好、档位脱离、重画、落盘）；已处于目标状态时 no-op */
   setDockOpen: (side: 'left' | 'right', open: boolean) => void
-  /** 右槽开关的用户入口：装配层接助手状态机（助手占着时先让位），整条切换由它完成 */
-  toggleRightDock: () => void
   /**
    * 一侧槽里**所有卡**的收起／展开（槽头那颗按钮的状态与落盘都在装配层）。
    * 命令只按侧转发：收起判据（有展开的卡就全收，否则全展开）只许有一份。

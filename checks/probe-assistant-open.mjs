@@ -30,7 +30,10 @@ try {
       window.__rec = []
       const t0 = performance.now()
       const tick = () => {
-        window.__rec.push({ dock: x('#dock-right'), left: x('#dock-left'), doc: x('#doc'), cards: document.querySelector('#dock-right').dataset.moving === 'out' && seen('#dock-right > .dock-stack'), stacked: document.getAnimations().some((a) => /^assistant-session/.test(a.animationName ?? '')) && document.querySelector('#dock-right').dataset.moving !== undefined })
+        const dockEl = document.querySelector('#dock-right')
+        const moving = dockEl.dataset.moving !== undefined
+        const assistantUp = seen('#dock-right > .dock-stack > .dock-surface-host')
+        window.__rec.push({ dock: x('#dock-right'), left: x('#dock-left'), doc: x('#doc'), cards: moving && !assistantUp && (dockEl.querySelector(':scope > .dock-stack')?.childElementCount ?? 0) > 0, stacked: document.getAnimations().some((a) => /^assistant-session/.test(a.animationName ?? '')) && moving })
         if (performance.now() - t0 < 600) requestAnimationFrame(tick)
       }
       tick()

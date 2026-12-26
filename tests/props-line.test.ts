@@ -109,6 +109,20 @@ test('块下属性行：计算属性算不出数不算「待填」（其他属�
   assert.equal(plan.pendingTotal, 0, '管理档也不把计算属性数进「待填」')
 })
 
+test('块下属性行：悬空来源不画「未知属性」（标签声明与父块 _childProps 同一条）', () => {
+  const def = mkPropDef('评分', 'number', {}, 'def-score')
+  const t = tag('t1', '书', [def.id])
+  const b = blk('b1', '一本', { _tags: ['t1'], [def.id]: 5 })
+  const forest = [def, t, b]
+  assert.ok(belowFieldsFor([b], forest).get('b1')?.rows.some((r) => r.propId === def.id))
+  def.props = { ...(def.props ?? {}), _deletedAt: 1 }
+  assert.equal(belowFieldsFor([b], forest).get('b1'), undefined, '定义删掉 ⇒ 悬空声明不进块下行')
+
+  const child = blk('c1', '子')
+  const parent = blk('p1', '父', { [CHILD_PROPS_PROP]: [def.id] })
+  assert.deepEqual(fieldRowsWithParent(child, [parent, child], parent).map((r) => r.propId), [], '悬空 _childProps 不画')
+})
+
 test('块下属性行：一个值都没有 ⇒ 不出这一行（不靠空行表达 schema）', () => {
   const defAuthor = mkPropDef('作者', 'text', {}, 'def-author')
   const t = tag('tag-book', '书', [defAuthor.id])

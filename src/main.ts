@@ -1862,6 +1862,7 @@ const library = setupLibrary({
   scheduleDeviceSave: () => scheduleDeviceSave(),
   activeId: () => ws.activeId,
   openBlock: (id, place) => app.openBlock(id, place),
+  copyText: (text, label) => app.copy(text, label),
   closeTabsOf: (ids) => {
     for (const tab of listTabs()) if (typeof tab.blockId === 'string' && ids.includes(tab.blockId)) closeTab(tab.id)
   },
@@ -1940,7 +1941,9 @@ const cards = setupCards({
   openTab: () => void app.openSurface({ kind: 'utility', id: 'cards' }),
   closeTab: () => {
     const tab = listTabs().find((x) => x.surface?.kind === 'utility' && x.surface.face === 'cards')
-    if (tab) closeTab(tab.id)
+    if (!tab) return
+    if (tab.active) leaveSurface()
+    else closeTab(tab.id)
   },
   drawRuns: (b, runs, into) => fillBlockText(into, { ...b, content: [...runs] }, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
   drawBlock: (b, into) => {
@@ -2007,17 +2010,12 @@ setCardBadgeSource({
   open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
 
-const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, syncDocTrees, refreshHistoryState } = setupDocks({
-  assistantPanel: () => {
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, syncDocTrees, refreshHistoryState } = setupDocks({
+  assistantAvailable: () => {
     const entry = assistantHolder.current
-    if (!entry || !(LIBRARY_BRIDGE?.saveReviewed || kernelClient) || !desktopLibraryId) return null
-    return {
-      active: entry.state().sideOpen,
-      open: () => entry.openSide(),
-      // 同槽切换到普通面板/页签：只隐藏助手，保留右槽（不是用户关闭助手）
-      hide: () => entry.hideSide(),
-    }
+    return Boolean(entry && (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId)
   },
+  mountAssistantDock: host => assistantHolder.current?.mountDock(host),
   pinBarEl: () => chrome.pinBarEl,
   leftToolsEl: () => chrome.leftToolsEl,
   rightPinsEl: () => chrome.rightPinsEl,
@@ -5685,11 +5683,13 @@ const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
   prefs().dock[side].open = open
   axis.noteSlotChanged(side)
   applyChrome()
+  // 关槽等滑完再撤系统面（clearDockSurface 自己会重画）：滑走的仍是最后看见的那副面孔
+  if (!open) clearDockSurface(side)
   scheduleDeviceSave()
   scheduleBadge()
 }
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfacePlace, leaveSurface, liveSurfaceRefs, openReader, closeReader, openPlayer, newTab, closeTab, listClosedTabs, reopenClosedTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs, splitTabs } = setupPages({
   split: () => splitView?.port ?? null,
   kb,
   loadDocThen: ensureDocsLoaded,
@@ -5735,7 +5735,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
-    surface.retain(tabs.flatMap((tab) => (tab.surface ? [tab.surface] : [])))
+    // 面是位置：当前落点或任一页签的前进/后退栈里还引用着的面实例才留着
+    surface.retain(liveSurfaceRefs())
     if (ws.activeId !== pluginPageId) {
       pluginPageId = ws.activeId
       plugins?.emit('page', pluginPageId)
@@ -5752,8 +5753,12 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     surface.show(ref)
     assistantHolder.current?.refresh()
     syncCenterHeadVisibility()
-    // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
+    // 面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
+  },
+  surfacePlace: {
+    capture: (ref) => surface.capturePlace(ref),
+    restore: (ref, state) => surface.restorePlace(ref, state),
   },
   /**
    * 阅读面与视频层是两个落点：换面时 pages 只发阅读面那条通道；
@@ -5859,6 +5864,9 @@ const tabBar = setupTabBar({
   prefs,
   save: scheduleDeviceSave,
   repaint: () => renderCenterTabs(listTabs()),
+  listTabs,
+  activateTab,
+  newTab,
   listClosed: listClosedTabs,
   reopen: reopenClosedTab,
   toast: (text) => app.toast(text),
@@ -5886,46 +5894,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     reorder: (draggedId, targetId, place) => {
       moveTab(draggedId, targetId, place)
     },
-    /*
-     * 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换。
-     * 同一个块只许有一张 tab（状态层按视图去重）⇒ 名字天然能区分，不必编号。
-     */
+    /* 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换；面板锚在计数按钮下。 */
     openList: (trigger) => {
-      const tabs = listTabs()
-      layers.openMenu({
-        rows: [
-          ...tabs.map((tab) => ({
-            id: tab.id,
-            label: tab.title,
-            ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
-            hint: tab.current ? t('ui.tabs.current') : '',
-            // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
-            icon: tab.icon,
-            group: t('ui.tabs.group'),
-          })),
-          // 条装满后 `+` 会随 tab 滚出视口，新建入口必须跟着溢出物收进集合。
-          {
-            id: 'tab/new',
-            label: t('ui.tabs.new'),
-            icon: 'lucide:plus',
-            group: t('ui.tabs.group'),
-            onActivate: () => {
-              newTab()
-            },
-          },
-          ...tabBar.closedRows(),
-        ],
-        anchor: null,
-        trigger,
-        title: t('ui.tabs.all', { n: tabs.length }),
-        width: MENU_WIDTHS.standard,
-        searchable: true,
-        focusSearch: false,
-        placeholder: t('ui.tabs.search'),
-        onPick: (row) => {
-          activateTab(row.id)
-        },
-      })
+      tabBar.openSwitcher('all', trigger)
     },
     /*
      * 右键页签：对象菜单。行只报对象（页签 id），动作全走现成命令——批量关闭的
@@ -6507,11 +6478,15 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     setDockOpen: open => setDockOpen('right', open),
-    dockHost: () => document.getElementById('dock-right'),
+    openDock: () => openAssistantDock(),
+    closeDock: () => closeAssistantDock(),
+    dockActive: () => assistantDockActive(),
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
       const tab = listTabs().find(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant')
-      if (tab) closeTab(tab.id)
+      if (!tab) return
+      if (tab.active) leaveSurface()
+      else closeTab(tab.id)
     },
     tabExists: () => listTabs().some(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
     tabActive: () => listTabs().some(entry => entry.active && entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
@@ -7883,7 +7858,7 @@ const app: App = {
 
   // tab：一个 tab 一份保存的视图（Doc + 位置 + 自己的历史）
   openInNewTab: (id, feed) => openInNewTab(id, feed),
-  // 表面 tab（派生/工具面）：目录守卫在这里，状态层不再验第二遍
+  // 系统面（派生/工具面）：目录守卫在这里，状态层不再验第二遍；落在当前页签（面是位置）
   openSurface: (ref, opts) => {
     const valid = validSurfaceRef(ref)
     if (!valid) return false
@@ -7894,7 +7869,7 @@ const app: App = {
         keysActionId: opts.keysActionId,
       })
     }
-    return openSurfaceTab(valid)
+    return openSurfacePlace(valid)
   },
   checkUpdates: () => {
     const bridge = LIBRARY_BRIDGE
@@ -7997,7 +7972,6 @@ const app: App = {
     applyChrome,
     axisSlotOpen: (side) => axis.slotOpen(side),
     setDockOpen,
-    toggleRightDock: () => assistant.toggleRightSlot(),
     // 槽头按钮的键盘入口：状态与落盘的家都是 `toggleFoldAll`，命令只按侧转发
     toggleDockFoldAll: (side) => toggleFoldAll(side),
     openDockGallery: (side) => {

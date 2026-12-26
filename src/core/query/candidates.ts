@@ -82,7 +82,7 @@ export function candidateIdsOf(node: QueryNode, tables: CandidateTables): Readon
     if (node.role === 'tag') return new Set(tables.tags())
     // 组合里的日记：全部日记块（不去重）；顶层精确日记由调用方换成「一天一个」
     if (node.role === 'journal') return new Set(tables.journals())
-    return undefined // note：没有列表
+    return undefined // note／doc：没有候选表（整林回退）
   }
   if ('ref' in node) {
     const to = refTargetOf(node.ref)

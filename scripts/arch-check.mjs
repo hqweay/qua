@@ -2554,6 +2554,7 @@ function commandDecls() {
    *
    * 合法值：`var(--ui-radius-…)`、`0`（直角是形状选择）、`50%`（正圆：点/头像）、
    * `inherit`（跟宿主圆角）；多值简写逐项判（`0 var(--ui-radius-sm) …`）。
+   * `!important` 是优先级修饰而非档位，先剥掉再逐项判（修主题/宿主层叠时要用）。
    */
   const hits = []
   for (const f of cssFiles) {
@@ -2568,7 +2569,7 @@ function commandDecls() {
       const m = code.match(/border-radius\s*:\s*([^;]+);?/)
       if (!m) return
       const bad = m[1]
-        .replace(/\s*!important\b/g, '')
+        .replace(/\s*!\s*important\s*$/i, '')
         .trim()
         .split(/\s+/)
         .filter((tok) => tok !== '' && tok !== '0' && tok !== '50%' && tok !== 'inherit' && !tok.startsWith('var(--ui-radius-'))
@@ -2580,12 +2581,12 @@ function commandDecls() {
   add({
     id: 48,
     title: '圆角只能走 `--ui-radius-*`（不许裸像素圆角；`0`/`50%`/`inherit` 除外）',
-    method: '扫 src/**/*.css 的非 token 段，找 `border-radius:` 声明：值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`（先剥注释再判，同 [28]）',
+    method: '扫 src/**/*.css 的非 token 段，找 `border-radius:` 声明：先剥末尾 `!important`，值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`（先剥注释再判，同 [28]）',
     scope: `src/**/*.css 的非 token 段（${cssFiles.length} 个文件）`,
-    whitelist: 'token 段（`/* @token:begin */`…`/* @token:end */`，`--ui-radius-*` 的唯一定义处）；`0`（直角）/`50%`（正圆）/`inherit`（跟宿主）是几何而非圆角档位',
+    whitelist: 'token 段（`/* @token:begin */`…`/* @token:end */`，`--ui-radius-*` 的唯一定义处）；`0`（直角）/`50%`（正圆）/`inherit`（跟宿主）是几何而非圆角档位；`!important` 是优先级修饰，先剥再判',
     hits: hits.length,
     detail: hits,
-    note: '档位按角色定（xs 微件/sm 行内/md 卡片/lg 容器/float 浮层/pill 胶囊），不按当前像素抄近路；新尺寸先进 tokens 再引用。反证两向：临时样式写 `border-radius: 7px` ⇒ 本条红并报行号；`var(--ui-radius-sm)`、`0`、`50%`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0` 并排放 ⇒ 不命中',
+    note: '档位按角色定（xs 微件/sm 行内/md 卡片/lg 容器/float 浮层/pill 胶囊），不按当前像素抄近路；新尺寸先进 tokens 再引用。反证两向：临时样式写 `border-radius: 7px`、`border-radius: 7px !important` 都 ⇒ 本条红并报行号；`var(--ui-radius-sm)`、`0`、`50%`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0`、`0 !important` 并排放 ⇒ 不命中',
   })
 }
 
@@ -3183,7 +3184,7 @@ function commandDecls() {
     whitelist: '无',
     hits: writers === 0 ? 1 : hits.length,
     detail: writers === 0 ? ['没有文件碰资料库的位置表：函数改名了，本条在空转'] : hits,
-    note: '两张表的记录同形、类型也通得过，混用时不报错，只是克隆的那一处下面少东西。反证：在 wiring/library.ts 里引回 moveDocTreeEntry ⇒ 报该行',
+    note: '两张表的记录同形、类型也通得过，混用时不报错，只是镜像的那一处下面少东西。反证：在 wiring/library.ts 里引回 moveDocTreeEntry ⇒ 报该行',
   })
 }
 
@@ -3506,26 +3507,48 @@ const blankComments = (s) =>
       if (flow[1] !== 'clip') hits.push(`${rel(f)}:${src.slice(0, m.index + m[0].indexOf(flow[0])).split('\n').length} #app 的 overflow 是 ${flow[1]}：里面一抢焦点，整个窗口会被横着推走`)
     }
   }
-  const p = 'src/app/wiring/ai-batch.ts'
+  const p = 'src/app/wiring/docks.ts'
   const src = blankComments(readFileSync(join(ROOT, p), 'utf8'))
-  let slots = 0
-  for (const m of src.matchAll(/\n  function (\w+)\([^\n]*\{\n([\s\S]*?)\n  \}\n/g)) {
-    if (!/\bapplySlot\(/.test(m[2])) continue
-    slots++
-    if (/\bsetDockAssistant\(false\)|\bparkHidden\(/.test(m[2])) hits.push(`${p} ${m[1]}：开合右槽时当场撤走助手，滑走的会是原来的卡片；该走 giveBackSlot`)
-    const on = m[2].indexOf('setDockAssistant(true)')
-    if (on > m[2].indexOf('applySlot(')) hits.push(`${p} ${m[1]}：先开槽后换面孔，进场量到的是原来的卡片`)
+  const bodyOf = (name) => new RegExp(`\\n  function ${name}\\([^\\n]*\\{\\n([\\s\\S]*?)\\n  \\}\\n`).exec(src)?.[1] ?? null
+  let surfaces = 0
+  const open = bodyOf('openAssistantDock')
+  if (open !== null) {
+    surfaces++
+    const face = open.indexOf('slot.surface =')
+    const slot = open.indexOf("deps.setDockOpen('right', true)")
+    if (face < 0 || slot < 0 || face > slot) hits.push(`${p} openAssistantDock：先开槽后挂系统面，入场量到的是原来的卡片`)
   }
-  const idle = shells === 0 || slots < 3
+  const close = bodyOf('closeAssistantDock')
+  if (close !== null) {
+    surfaces++
+    const slot = close.indexOf("deps.setDockOpen('right', false)")
+    const face = close.indexOf('delete slot.surface')
+    if (face >= 0 && (slot < 0 || face < slot)) hits.push(`${p} closeAssistantDock：关槽前先摘系统面，滑走的那一刻露出的是卡片`)
+  }
+  const after = bodyOf('clearDockSurfaceAfterSlide')
+  if (after !== null) {
+    surfaces++
+    if (!/\bwhenDockStill\(/.test(after)) hits.push(`${p} clearDockSurfaceAfterSlide：关槽时当场撤系统面，滑走的不会是助手`)
+  }
+  const ap = 'src/app/wiring/ai-batch.ts'
+  const ab = blankComments(readFileSync(join(ROOT, ap), 'utf8'))
+  const collapse = /\n  function collapseSide\([^\n]*\{\n([\s\S]*?)\n  \}\n/.exec(ab)?.[1] ?? ''
+  if (collapse === '') hits.push(`${ap} collapseSide：找不到关助手的函数，本条在空转`)
+  else {
+    const slot = collapse.indexOf('.closeDock()')
+    const park = collapse.indexOf('parkHidden(')
+    if (slot < 0 || (park >= 0 && park < slot)) hits.push(`${ap} collapseSide：先收起卡片再关槽，滑走的那一下是空面`)
+  }
+  const idle = shells === 0 || surfaces < 3
   add({
     id: 74,
     title: '窗口外框推不动；右槽换面孔不和槽的滑动叠在一起',
-    method: '`#app` 的 overflow 必须是 clip；ai-batch.ts 里调 `applySlot(` 的函数不许直接 `setDockAssistant(false)`／`parkHidden(`，`setDockAssistant(true)` 要排在 `applySlot(` 前面',
-    scope: `src/**/*.css（${shells} 处外框）＋ ${p}（${slots} 处开合右槽）`,
+    method: '`#app` 的 overflow 必须是 clip；docks.ts 的 openAssistantDock 先挂系统面再开槽、closeAssistantDock 不在关槽前摘系统面、clearDockSurfaceAfterSlide 走 whenDockStill；ai-batch.ts 的 collapseSide 先关槽再 parkHidden',
+    scope: `src/**/*.css（${shells} 处外框）＋ ${p}（${surfaces} 处系统面动作）＋ ${ap}`,
     whitelist: '无',
     hits: idle ? 1 : hits.length,
-    detail: idle ? ['没扫到外框或开合右槽的函数：改名了，本条在空转'] : hits,
-    note: '打开助手时整个窗口曾往左窜 349px 再弹回来，右槽自己反而没滑',
+    detail: idle ? ['没扫到外框或系统面动作：改名了，本条在空转'] : hits,
+    note: '打开助手时整个窗口曾往左窜 349px 再弹回来；收起时滑走的该是助手不是卡片',
   })
 }
 
@@ -3558,33 +3581,6 @@ const blankComments = (s) =>
   })
 }
 
-/* [76] 收身体要告诉折叠动画收的是哪一行 */
-{
-  const hits = []
-  const p = 'src/view/editor/editor.ts'
-  const src = blankComments(readFileSync(join(ROOT, p), 'utf8'))
-  let calls = 0
-  for (const m of src.matchAll(/\bwithFoldMotion\(/g)) {
-    let depth = 1
-    let i = m.index + m[0].length
-    const from = i
-    for (; i < src.length && depth > 0; i++) depth += src[i] === '(' ? 1 : src[i] === ')' ? -1 : 0
-    const call = src.slice(from, i - 1)
-    calls++
-    if (/\b(?:paintFold|renderBlock|disposeRow)\(/.test(call) && !/,\s*id\s*$/.test(call)) hits.push(`${p}:${src.slice(0, m.index).split('\n').length} 收身体没有传是哪一行：身体会当场消失，层级线断一截`)
-  }
-  add({
-    id: 76,
-    title: '收起身体的折叠动画知道收的是哪一行',
-    method: '`withFoldMotion(` 里调了 `paintFold`／`renderBlock`／`disposeRow` 的，最后一个参数必须是 `id`',
-    scope: `${p}（${calls} 处折叠）`,
-    whitelist: '只增减子行的折叠（renderAll）：行增减自己认得出来',
-    hits: calls < 5 ? 1 : hits.length,
-    detail: calls < 5 ? ['折叠入口少于五处：改名了，本条在空转'] : hits,
-    note: '那一行的节点会被就地改掉，不先抄下旧样子就没有东西可演',
-  })
-}
-
 /* [77] 换页动效只有一个出口 */
 {
   const hits = []
@@ -3610,7 +3606,7 @@ const blankComments = (s) =>
   })
 }
 
-/* [82] 引述的行不画自己的底，分屏的格子不重复铺纸 */
+/* [78] 引述的行不画自己的底，分屏的格子不重复铺纸 */
 {
   const hits = []
   const read = (p) => readFileSync(join(ROOT, p), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
@@ -3624,7 +3620,7 @@ const blankComments = (s) =>
     }
   }
   add({
-    id: 82,
+    id: 78,
     title: '引述的行不画自己的底，分屏的格子不重复铺纸',
     method: '`.blk[data-quote]` 必须用 !important 撤掉 background／border／border-radius；`.split-pane` 不许写 background',
     scope: `src/styles/blocks.css ＋ src/**/*.css（${panes} 处 .split-pane）`,
@@ -3687,7 +3683,7 @@ const blankComments = (s) =>
   })
 }
 
-/* [78] 点「筛选」只展开条件，不替用户弹窗、不抢焦点 */
+/* [79] 点「筛选」只展开条件，不替用户弹窗、不抢焦点 */
 {
   const hits = []
   let sites = 0
@@ -3702,7 +3698,7 @@ const blankComments = (s) =>
     }
   }
   add({
-    id: 78,
+    id: 79,
     title: '点「筛选」只展开条件，不弹窗、不抢焦点',
     method: '扫 src/ui 里每个 `toggleConditions()` 的函数体：出现打开浮层、开始添加、移焦点的调用 ⇒ 命中',
     scope: `src/ui/**/*.ts（${sites} 处）`,
@@ -3713,7 +3709,7 @@ const blankComments = (s) =>
   })
 }
 
-/* [79] 派生栏的规则只有一个出口：用户改过的规则不能在某条路上被默认规则盖回去 */
+/* [80] 派生栏的规则只有一个出口：用户改过的规则不能在某条路上被默认规则盖回去 */
 {
   const hits = []
   let users = 0
@@ -3725,7 +3721,7 @@ const blankComments = (s) =>
     for (const m of src.matchAll(/\bderivedSpecOf\b/g)) hits.push(`${path}:${src.slice(0, m.index).split('\n').length} 直接读默认规则，漏掉用户改过的那份`)
   }
   add({
-    id: 79,
+    id: 80,
     title: '底部各栏的规则只从 derivedBaseOf／derivedQuerySpecOf 取',
     method: '扫 src：`core/views/mount.ts` 之外出现 `derivedSpecOf` ⇒ 命中',
     scope: `src/**/*.ts（${users} 个文件在取规则）`,
@@ -3736,7 +3732,7 @@ const blankComments = (s) =>
   })
 }
 
-/* [80] 栏名后面不写条数；排序面板里不塞别的动作 */
+/* [81] 栏名后面不写条数；排序面板里不塞别的动作 */
 {
   const hits = []
   const mount = blankComments(readFileSync(join(ROOT, 'src/ui/chrome/mount-area.ts'), 'utf8'))
@@ -3747,7 +3743,7 @@ const blankComments = (s) =>
   const keys = [...model.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1])
   for (const k of keys) if (!['group', 'sort', 'limit'].includes(k)) hits.push(`src/ui/views/arrange-panel.ts 分组排序面板多了一格：${k}`)
   add({
-    id: 80,
+    id: 81,
     title: '栏名后面不写条数，分组排序面板只管分组和排序',
     method: '反链面板里不许出现条数元素或 `fetchCount(`；`ArrangeModel` 只许有 group／sort／limit',
     scope: `src/ui/chrome/mount-area.ts、src/ui/views/arrange-panel.ts（${keys.length} 格）`,
@@ -3758,7 +3754,7 @@ const blankComments = (s) =>
   })
 }
 
-/* [81] 换排序不许丢掉结果窗口重来 */
+/* [82] 换排序不许丢掉结果窗口重来 */
 {
   const hits = []
   const file = 'src/ui/chrome/mount-area.ts'
@@ -3774,7 +3770,7 @@ const blankComments = (s) =>
     hits.push(`src/view/editor/editor.ts:${editor.slice(0, m.index).split('\n').length} 换一批行时清空了全部行高`)
   }
   add({
-    id: 81,
+    id: 82,
     title: '换排序时旧结果与量过的行高都留着',
     method: '`derivedWindowFor` 对同一栏必须先走 `.swap(`；`loadPage` 不许在换根时整表 `invalidateHeights()`',
     scope: `${file}、src/view/editor/editor.ts（2 处）`,

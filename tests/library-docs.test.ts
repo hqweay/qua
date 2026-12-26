@@ -93,7 +93,7 @@ test('目录：文档套文档，摘要念正文', () => {
   assert.equal(libraryExcerpt(doc), '第一段\n第二段')
 })
 
-test('克隆：两处是同一篇，在哪一处往下加，两处都有', () => {
+test('镜像：两处是同一篇，在哪一处往下加，两处都有', () => {
   const f = forest('读书', '读书/城市', '城市/威尼斯', '工作')
   f.edit((e, t) => placeInLibrary(e, t, { id: 'k', ref: '城市' }, { parent: '工作' }))
   assert.equal(f.show(), '读书(城市(威尼斯)) 工作(城市(威尼斯))')
@@ -110,7 +110,7 @@ test('不能放进自己里面，隔几层、经过另一处也不行；同一�
   const f = forest('甲', '甲/乙', '乙/丙', '丁')
   f.edit((e, t) => placeInLibrary(e, t, { id: 'k', ref: '乙' }, { parent: '丁' }))
   assert.equal(libraryRefusal(f.tree(), '甲', '丙'), 'cycle')
-  assert.equal(libraryRefusal(f.tree(), '丁', '丙'), 'cycle', '丁经过克隆的乙也装着丙')
+  assert.equal(libraryRefusal(f.tree(), '丁', '丙'), 'cycle', '丁经过镜像的乙也装着丙')
   assert.equal(libraryRefusal(f.tree(), '甲', '甲'), 'cycle')
   assert.equal(libraryRefusal(f.tree(), '乙', '丁'), 'duplicate')
   assert.equal(libraryRefusal(f.tree(), '乙', '丁', 'k'), null, '在原处换次序不算重复')

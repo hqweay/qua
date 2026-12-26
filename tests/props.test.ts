@@ -202,6 +202,29 @@ test('解除声明只动这一条，值留在块上（值留存）', () => {
   assert.deepEqual(fieldRows(target, forest).map((r) => r.propId), [def.id], '值落到「本块自有」')
 })
 
+test('悬空声明：定义进回收站后读路径跳过（不画「未知属性」），恢复定义自动接回', () => {
+  const def = mkPropDef('评分', 'number', {}, 'def-score')
+  const book = mkTagBlock('书')
+  declareField(book, def.id)
+  const target = tag({ id: 'b', text: '一块', children: [], props: { [def.id]: 5 } }, book.id)
+  const forest: Block[] = [def, book, target]
+
+  assert.deepEqual(fieldRows(target, forest).map((r) => r.propId), [def.id], '定义在 ⇒ 声明行在')
+  def.props = { ...(def.props ?? {}), _deletedAt: 1 }
+  assert.deepEqual(fieldRows(target, forest), [], '定义进回收站 ⇒ 悬空声明休眠，值也不冒充本块自有')
+  delete def.props!._deletedAt
+  assert.deepEqual(fieldRows(target, forest).map((r) => r.propId), [def.id], '恢复定义 ⇒ 声明行接回')
+  assert.equal(fieldRows(target, forest)[0]!.value, 5, '值一直留在块上')
+
+  // 清理掉声明才算真的退场：值落回本块自有（可见、可删），不再是摘不掉的声明行
+  def.props = { ...(def.props ?? {}), _deletedAt: 1 }
+  undeclareField(book, def.id)
+  const own = fieldRows(target, forest)
+  assert.deepEqual(own.map((r) => r.propId), [def.id], '解除悬空声明后值落回自有')
+  assert.deepEqual(own[0]!.sources, [], '来源不再是标签声明')
+  assert.equal(own[0]!.def, undefined, '定义仍缺 ⇒ 按未知属性兜底，但有删除键')
+})
+
 test('ensureTag 返回的块可以立刻声明字段（标签是普通块）', () => {
   const forest: Block[] = []
   const { block } = ensureTag(forest, '任务')

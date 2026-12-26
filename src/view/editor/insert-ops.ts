@@ -49,6 +49,7 @@ import {
   resolveRef,
   REF_MARKER,
   dropInsertSite,
+  dropInsertSiteExternal,
   dropMoveExternal,
   descendants,
   hasDescendant,
@@ -1189,12 +1190,17 @@ export class InsertOps {
    *
    * 整组多选：N 块各一枚引用，同笔事务 ⇒ 一次撤销全回。
    */
-  insertRefDrop(ids: readonly string[], targetId: string | null, zone: 'before' | 'after' | 'inside'): boolean {
+  insertRefDrop(
+    ids: readonly string[],
+    targetId: string | null,
+    zone: 'before' | 'after' | 'inside',
+    opts: { external?: boolean; allowSourceInside?: boolean } = {},
+  ): boolean {
     const doc = this.ed.doc
     const find = (id: string) => this.ed.store.find(id)
     const roots = [...new Set(ids)]
     if (roots.length === 0) return false
-    const locOf = new Map(roots.map((id) => [id, locate(doc, id)] as const))
+    const locOf = new Map(roots.map((id) => [id, opts.external ? undefined : locate(doc, id)] as const))
     const external = roots.filter((id) => !locOf.get(id) && find(id))
     const internal = roots.filter((id) => Boolean(locOf.get(id)))
     // 有既不在 doc 里、store 里也查不到的 id ⇒ 不是一次有效拖拽
@@ -1203,16 +1209,18 @@ export class InsertOps {
     if (external.length > 0 && internal.length > 0) return false
     const fromOutside = external.length > 0
     /** 段根（页／天／查询记录）没有兄弟位：日记流是真实日期序、查询结果集是视图序 */
-    if (roots.some((id) => locOf.get(id)?.parent === null)) return false
+    if (!opts.external && roots.some((id) => locOf.get(id)?.parent === null)) return false
     if (targetId !== null) {
       const tgt = locate(doc, targetId)
       if (!tgt) return false
       // doc 内的目标也是段根时，before/after 会给它造一个没有家的兄弟；
       // 外部位移没有这个问题（`dropMoveExternal` 自己把 before/after 折成 inside）
       if (!fromOutside && tgt.parent === null && zone !== 'inside') return false
-      // 落点不能落在被拖的子树里（含被拖块自己）——与单块拖拽同一条守卫
+      // 落点不能落在被拖的子树里（含被拖块自己）——与单块拖拽同一条守卫。
+      // 文档引用只把目标当作一条引用边的落点，源块不搬动，因此允许落在源文档内部。
       for (const id of roots) {
-        if (id === targetId) return false
+        if (!opts.allowSourceInside && id === targetId) return false
+        if (opts.allowSourceInside) continue
         const isInside = fromOutside ? descendants(find(id)!).some((b) => b.id === targetId) : hasDescendant(doc, id, targetId)
         if (isInside) return false
       }
@@ -1231,11 +1239,13 @@ export class InsertOps {
           ? (targetLoc?.block ?? null)
           : (targetLoc?.parent ?? targetLoc?.block ?? null)
     if (preParent && styleOf(preParent) === 'p') {
-      this.ed.requestParagraphParent(preParent, () => this.insertRefDrop(ids, targetId, zone))
+      this.ed.requestParagraphParent(preParent, () => this.insertRefDrop(ids, targetId, zone, opts))
       return false
     }
     const site = fromOutside
-      ? dropMoveExternal(doc, find(first)!, targetId, zone)
+      ? (opts.allowSourceInside
+          ? dropInsertSiteExternal(doc, targetId, zone)
+          : dropMoveExternal(doc, find(first)!, targetId, zone))
       : dropInsertSite(doc, first, targetId, zone)
     if (!site) return false
     // 派生面（查询结果／镜像）：落点必须还在本文档里（与 `moveStaysInside` 同一条门）

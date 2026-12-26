@@ -3544,7 +3544,14 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     const shotDir = join(CACHE, 'screenshots')
     mkdirSync(shotDir, { recursive: true })
     const shot = (name) => join(shotDir, name)
-    const readLayout = (blockId) => page.evaluate((id) => {
+    const readLayout = (blockId) => page.evaluate(async (id) => {
+      await Promise.race([
+        Promise.all(document.getAnimations().filter((a) => {
+          const timing = a.effect?.getComputedTiming?.()
+          return a.playState === 'running' && timing !== undefined && Number.isFinite(timing.endTime)
+        }).map((a) => a.finished.catch(() => {}))),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ])
       const rect = (target) => {
         const el = typeof target === 'string' ? document.querySelector(target) : target
         if (!el) return null
@@ -3560,7 +3567,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
       return {
         vw: innerWidth, vh: innerHeight, app: rect('#app'), center: rect('#dock-center'), right: rect('#dock-right'), card: rect(cardEl), editor: rect('#editor'),
         body: rect('.batch-body'), composer: rect('.batch-composer'), topbar: rect('#topbar'), block: rect(id ? document.querySelector(`#editor .blk[data-block-id="${id}"]`) : null),
-        cardCount: document.querySelectorAll('.ai-batch').length, parentId: cardEl?.parentElement?.id, sameInstance: Boolean(cardEl && cardEl === window.__e26Card),
+        cardCount: document.querySelectorAll('.ai-batch').length, parentId: cardEl?.parentElement?.id, parentClass: cardEl?.parentElement?.className ?? '', surface: dock?.dataset.surface ?? null, sameInstance: Boolean(cardEl && cardEl === window.__e26Card),
         view: cardEl?.dataset.view, hidden: cardEl?.hidden, cardVisible: shown(cardEl), answers: cardEl?.querySelectorAll('.batch-msg-answer').length, cites: cardEl?.querySelectorAll('.batch-cite').length,
         columnCount: getComputedStyle(document.querySelector('#app')).gridTemplateColumns.split(' ').length, dockVisibility: getComputedStyle(dock).visibility,
         tabsDisplay: getComputedStyle(dock.querySelector('.dock-tabs')).display, tabsVisible: shown(dock.querySelector('.dock-tabs')),
@@ -3652,8 +3659,10 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     await page.waitForTimeout(150)
 
     const layoutBefore = await readLayout()
+    // 系统面激活时卡片栈被系统面宿主顶替（DOM 里没有 .dock-card），但底态页签与卡片数据原样保留：
+    // 激活期间比页签/开关，退出或切回卡片面后再比卡片集合
     const sameRight = (l) => l.rightState === layoutBefore.rightState
-      && JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs) && JSON.stringify(l.rightCards) === JSON.stringify(layoutBefore.rightCards)
+      && JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs)
     const sameRightContent = (l) => JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs)
       && JSON.stringify(l.rightCards) === JSON.stringify(layoutBefore.rightCards)
     assert(layoutBefore.rightState !== 'closed' && layoutBefore.columnCount === 3
@@ -3677,7 +3686,8 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     await page.waitForTimeout(200)
     await page.screenshot({ path: shot('e26-01-settings-ai-wide.png') })
 
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     const editorTabId = await page.locator('#center-tabs .center-tab[data-active="1"]').getAttribute('data-tab-id')
     const assistantEntry = page.locator('#assistant-toggle')
     await assistantEntry.waitFor()
@@ -3701,15 +3711,15 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     assert(await materialNames.count() === 3, `加入 3 个源块后材料 chip 应为 3 条：${await materialNames.count()}`)
     await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch') })
     const docked = await readLayout()
-    assert(docked.cardCount === 1 && docked.parentId === 'dock-right' && docked.sameInstance, `助手应单实例挂在现有右槽：#${docked.parentId}/${docked.cardCount}`)
+    assert(docked.cardCount === 1 && docked.parentClass === 'dock-surface-host' && docked.sameInstance, `助手应单实例挂在右槽系统面宿主：${docked.parentClass}/${docked.cardCount}`)
     assert(near(docked.app.width, layoutBefore.app.width) && near(docked.app.right, layoutBefore.app.right) && near(docked.editor.width, layoutBefore.editor.width)
-      && docked.columnCount === 3, `助手接管时 #app/正文宽应保持且仍为三槽：${JSON.stringify({ before: layoutBefore.app, after: docked.app, editor: docked.editor.width, cols: docked.columnCount })}`)
+      && docked.columnCount === 3, `助手系统面时 #app/正文宽应保持且仍为三槽：${JSON.stringify({ before: layoutBefore.app, after: docked.app, editor: docked.editor.width, cols: docked.columnCount })}`)
     assert(near(docked.card.left, docked.right.left) && near(docked.card.right, docked.right.right) && near(docked.card.right, 1440)
       && near(docked.center.width, layoutBefore.center.width), `助手应占右槽列且不移动中心列：${JSON.stringify({ card: docked.card, right: docked.right, center: docked.center })}`)
-    assert(docked.dockVisibility !== 'hidden' && docked.tabsDisplay === 'none' && !docked.tabsVisible
-      && docked.stackDisplay === 'none' && !docked.stackVisible && docked.rightToggleExpanded === 'true',
-      `助手接管整个右槽时应同时隐藏页签条与卡片栈：${JSON.stringify({ v: docked.dockVisibility, tabs: docked.tabsDisplay, tabsVisible: docked.tabsVisible, stack: docked.stackDisplay, stackVisible: docked.stackVisible, toggle: docked.rightToggleExpanded })}`)
-    assert(sameRight(docked), '接管助手不得改动原右槽 tab/开合/卡片状态')
+    assert(docked.dockVisibility !== 'hidden' && docked.surface === '1' && !docked.tabsVisible && docked.tabsDisplay === 'none'
+      && docked.stackVisible && docked.rightToggleExpanded === 'true' && near(docked.card.top, docked.topbar.bottom),
+      `助手系统面应占满整个右槽：页签条让位、从顶栏下铺到槽底：${JSON.stringify({ v: docked.dockVisibility, surface: docked.surface, tabs: docked.tabsVisible, tabsDisplay: docked.tabsDisplay, stack: docked.stackVisible, cardTop: docked.card.top, topbarBottom: docked.topbar.bottom, toggle: docked.rightToggleExpanded })}`)
+    assert(sameRight(docked), '助手系统面不得改动原右槽 tab/开合状态')
     assert(docked.expand?.visible && docked.expand.label === '展开助手' && docked.expand.tip === '展开助手'
       && docked.expand.expanded === 'false' && docked.expand.icon === 'lucide:maximize-2', `停靠标题栏应有展开按钮：${JSON.stringify(docked.expand)}`)
     assert(docked.exit?.visible && docked.exit.label === '退出助手' && docked.exit.tip === '退出助手'
@@ -3861,23 +3871,26 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
 
     await page.locator('#dock-right-collapse').click()
     await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).visibility === 'hidden')
     const layoutClosed = await readLayout()
-    assert(layoutClosed.rightState === 'closed' && layoutClosed.dockVisibility === 'hidden' && layoutClosed.rightToggleExpanded === 'false', '前置：右槽应已关闭且右槽开关收起')
+    assert(layoutClosed.rightState === 'closed' && layoutClosed.dockVisibility === 'hidden' && layoutClosed.rightToggleExpanded === 'false', `前置：右槽应已关闭且右槽开关收起：${JSON.stringify({ state: layoutClosed.rightState, vis: layoutClosed.dockVisibility, toggle: layoutClosed.rightToggleExpanded })}`)
 
     await assistantEntry.click()
     await waitHidden(false)
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).transform === 'none' && getComputedStyle(document.getElementById('dock-center')).transform === 'none')
     const dockedClosed = await readLayout()
-    assert(dockedClosed.parentId === 'dock-right' && dockedClosed.cardCount === 1 && dockedClosed.sameInstance
+    assert(dockedClosed.parentClass === 'dock-surface-host' && dockedClosed.cardCount === 1 && dockedClosed.sameInstance
       && dockedClosed.rightState === 'open' && dockedClosed.rightToggleExpanded === 'true' && sameRight(dockedClosed),
-      '原右槽关闭时开助手应经右槽开关重新打开右槽并单实例接管助手')
-    assert(dockedClosed.dockVisibility !== 'hidden' && dockedClosed.tabsDisplay === 'none' && !dockedClosed.tabsVisible
-      && dockedClosed.stackDisplay === 'none' && !dockedClosed.stackVisible,
-      `原右槽关闭时开助手也应整槽接管并隐藏页签条与卡片栈：${JSON.stringify({ v: dockedClosed.dockVisibility, tabs: dockedClosed.tabsDisplay, tabsVisible: dockedClosed.tabsVisible, stack: dockedClosed.stackDisplay, stackVisible: dockedClosed.stackVisible })}`)
+      '原右槽关闭时开助手应经右槽开关重新打开右槽并单实例显示助手系统面')
+    assert(dockedClosed.dockVisibility !== 'hidden' && dockedClosed.surface === '1' && !dockedClosed.tabsVisible && dockedClosed.tabsDisplay === 'none'
+      && dockedClosed.stackVisible,
+      `原右槽关闭时开助手也应占满整个右槽，页签条让位：${JSON.stringify({ v: dockedClosed.dockVisibility, surface: dockedClosed.surface, tabs: dockedClosed.tabsVisible, tabsDisplay: dockedClosed.tabsDisplay, stack: dockedClosed.stackVisible })}`)
     assert(dockedClosed.card.width > 300 && near(dockedClosed.card.right, 1440) && near(dockedClosed.card.left, dockedClosed.right.left) && near(dockedClosed.card.right, dockedClosed.right.right), `原本关闭时助手也应完整显示在右槽：${JSON.stringify({ card: dockedClosed.card, right: dockedClosed.right })}`)
     assert(dockedClosed.columnCount === 3 && dockedClosed.center.width <= layoutClosed.center.width - 300, `原本关闭时助手应使用右槽列而非第四列：${JSON.stringify({ cols: dockedClosed.columnCount, center: dockedClosed.center.width, closed: layoutClosed.center.width })}`)
     await expectPreserved('原右槽关闭时')
 
     await exitBtn()
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).visibility === 'hidden')
     const restoredClosed = await readLayout()
     assert(restoredClosed.rightState === 'closed' && restoredClosed.dockVisibility === 'hidden'
       && restoredClosed.rightToggleExpanded === 'false' && !restoredClosed.tabsVisible && !restoredClosed.stackVisible
@@ -3892,14 +3905,16 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     await page.locator('#dock-right-collapse').click()
     await waitHidden(true)
     await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).visibility === 'hidden')
     const slotClosed = await readLayout()
     assert(slotClosed.rightState === 'closed' && slotClosed.dockVisibility === 'hidden' && slotClosed.hidden === true && sameRightContent(slotClosed),
       '助手接管时点槽按钮应关闭右槽并让助手让位')
     await page.locator('#dock-right-collapse').click()
     await page.waitForFunction(() => document.body.dataset.dockRight === 'open')
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('dock-right')).transform === 'none' && getComputedStyle(document.getElementById('dock-center')).transform === 'none')
     await page.waitForTimeout(80)
     const slotReopened = await readLayout()
-    assert(slotReopened.rightState === 'open' && slotReopened.tabsVisible && slotReopened.stackVisible && slotReopened.hidden === true && sameRight(slotReopened),
+    assert(slotReopened.rightState === 'open' && slotReopened.tabsVisible && slotReopened.stackVisible && slotReopened.hidden === true && sameRightContent(slotReopened),
       '槽按钮再开右槽应显示普通卡片而不是回到助手')
 
     await topOpen()
@@ -4244,7 +4259,8 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.waitForTimeout(100)
 
     // 切回编辑页再开桌面助手；材料走与真实拖拽相同的接收事件，零密钥问答
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     const topAssistant = page.locator('#assistant-toggle')
     await topAssistant.waitFor()
     await topAssistant.click()
@@ -4402,7 +4418,8 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.screenshot({ path: shot('e27-03-settings-two-providers-wide.png') })
 
     // 四、回到助手 340 窄屏看问答（保留真实问答与引文）
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     if (await page.evaluate(() => document.querySelector('.ai-batch')?.hidden !== false)) {
       await page.locator('#assistant-toggle').click()
     }
@@ -4543,7 +4560,8 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
       ed.renderAll()
       return { ids, owner, tag: tag.id, field: defs[0].id }
     })
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     await page.locator('#assistant-toggle').click()
     const card = page.locator('.ai-batch:not([hidden])')
     await card.waitFor()
@@ -4656,7 +4674,8 @@ await check('E29 助手刻度：两轮后常驻可见、热区不压正文、悬
     await page.locator('[data-ai-field="defaultModel"]').fill('qa-model')
     await page.locator('[data-ai-field="defaultModel"]').press('Enter')
     await page.waitForFunction(() => [...document.querySelectorAll('[data-ai-provider] .ai-provider-sub')].some((el) => (el.textContent ?? '').includes('qa-model')))
-    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    await page.waitForTimeout(200)
     const materialId = await page.evaluate(() => {
       const q = window.__qua
       const ed = q.__editor
@@ -4833,7 +4852,7 @@ await check('E30 局域网访问：配对后远程浏览器连同一库，双向
   }
 })
 
-await check('E31 资料库：拖入文件、网页确认、窄窗覆盖、导出与重载', async () => {
+await check('E31 资料库：拖入文件、网页确认、窄窗独占工作区、导出与重载', async () => {
   const { app, page } = await launch('collections')
   try {
     await page.evaluate(() => window.__qua.invoke('core.doctree/show'))
@@ -4887,12 +4906,14 @@ await check('E31 资料库：拖入文件、网页确认、窄窗覆盖、导出
     await face.getByText('摘录页', { exact: true }).waitFor({ timeout: 6000 })
     assert(await app.evaluate(() => globalThis.archiveCalls.join() === 'https://example.org/article'), '只读取一次确认过的网址')
     await page.setViewportSize({ width: 720, height: 640 })
-    const overlap = await page.evaluate(() => {
+    const narrow = await page.evaluate(() => {
       const left = document.querySelector('#dock-left').getBoundingClientRect()
       const center = document.querySelector('#dock-center').getBoundingClientRect()
-      return left.width > 0 && left.left === center.left && center.width > left.width
+      const app = document.querySelector('#app').getBoundingClientRect()
+      return { leftW: left.width, centerW: center.width, appW: app.width, full: document.body.dataset.dockFullLeft ?? '' }
     })
-    assert(overlap, '窄窗展开资料库时正文须保留完整宽度')
+    assert(narrow.full === '1' && narrow.leftW > narrow.appW * 0.8 && narrow.centerW === 0,
+      `窄窗展开资料库（整面页签）时独占工作区：${JSON.stringify(narrow)}`)
     await page.evaluate(() => {
       const click = HTMLAnchorElement.prototype.click
       HTMLAnchorElement.prototype.click = function () {

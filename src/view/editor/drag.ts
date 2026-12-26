@@ -310,6 +310,17 @@ export class Drag {
   }
 
   /**
+   * 目录行文档拖进正文：插一枚指向该文档的引用块（不搬动文档，也不查源子树结构守卫）。
+   * 落到源文档自己的正文里是合法引用边；只按目标位置算落点。
+   */
+  dropDocRef(docRef: string | null, targetId: string | null, zone: DropZone): void {
+    if (!docRef || !this.ed.store.find(docRef)) return
+    land(this.ed, () => {
+      this.ed.insert.insertRefDrop([docRef], targetId, zone, { external: true, allowSourceInside: true })
+    })
+  }
+
+  /**
    * 回收站块拖进正文：恢复并移动到落点（单笔事务、一次撤销）。
    * 与单块拖拽共享同一道段落父块闸：段落不装子块时先问一次「转为列表项并继续」。
    */

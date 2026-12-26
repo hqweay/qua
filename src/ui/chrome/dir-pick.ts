@@ -40,6 +40,11 @@ export interface DirOption {
   icon?: string
   /** 长解释：行内走 ⓘ tip 不占行宽（与 Row.tip 同一通道合同） */
   tip?: string
+  /**
+   * **这一项自带的下一层**（静态）：菜单里悬停／Enter 开子层，父层留着（`Layers` 的
+   * 静态 children 通道）。查询词非空时子项拉平参与搜索（见 `dirHitOptions`）。
+   */
+  children?: readonly DirOption[]
 }
 
 export interface DirPickRequest {
@@ -82,6 +87,8 @@ export function openDirMenu(layers: Layers, o: DirPickRequest): void {
     ...(o.placeholder !== undefined ? { placeholder: o.placeholder } : {}),
     onQuery: (q) => {
       query = q
+      // 根菜单换了行集：原先悬停开着的子层已不属于任何一行，先收掉（留着就是一块对不上号的浮板）
+      layers.closeTopChild()
       layers.setRows(rowsFor(q))
     },
     onPick: (row) => o.onPick(String(row.id), query),
@@ -126,31 +133,65 @@ export function dirMatchedName(op: DirOption, query: string): string | null {
   return matchingNameOf(op.names ?? [], query)
 }
 
+/** 这一项自己命中查询词吗（显示名／说明／搜索名，词法与全站候选面同一份） */
+function dirOptionHit(op: DirOption, query: string): boolean {
+  return fuzzyNameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null
+}
+
+/**
+ * 按查询词挑出要显示哪些项：
+ *   · 空词 ⇒ 原样（保留 `children`）：一级维度各自占一行，悬停／Enter 开子层；
+ *   · 非空 ⇒ **把子项拉平**：搜索跨两级直达（只认一级名字就搜不到「日记」这类二级值，
+ *     逼人先记分类＝把二级做成藏）。一级自己也能被搜到（按名字或说明，如「位置」命中关系），
+ *     命中时仍带子层；同 `id` 只留先出现的那条（现成值与二级里同一枚标签同 id）。
+ */
+export function dirHitOptions(options: readonly DirOption[], query: string): readonly DirOption[] {
+  if (query === '') return options
+  const found: DirOption[] = []
+  for (const op of options) {
+    if (op.children !== undefined && op.children.length > 0) {
+      if (dirOptionHit(op, query)) found.push(op)
+      for (const child of op.children) if (dirOptionHit(child, query)) found.push(child)
+    } else if (dirOptionHit(op, query)) {
+      found.push(op)
+    }
+  }
+  const seen = new Set<string>()
+  return found.filter((op) => !seen.has(op.id) && (seen.add(op.id), true))
+}
+
+/** 目录项 → 菜单行（子层行原样挂上；搜索名进 `search`，子层自带的搜索同样能吃别名） */
+function dirOptionRow(op: DirOption, o: DirPickRequest, query: string): Row {
+  // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
+  const matched = query === '' ? null : dirMatchedName(op, query)
+  const hint =
+    matched !== null && matched.trim().toLowerCase() !== op.label.trim().toLowerCase()
+      ? (op.hint ? `${op.hint} · ${matched}` : matched)
+      : op.hint
+  const children = op.children?.map((child) => dirOptionRow(child, o, ''))
+  return {
+    id: op.id,
+    label: op.label,
+    ...(query !== '' ? { parts: markNameParts(op.label, query) } : {}),
+    ...(op.icon ? { icon: op.icon } : {}),
+    ...(hint ? { hint } : {}),
+    ...(op.tip ? { tip: op.tip } : {}),
+    ...(op.group ? { group: op.group } : {}),
+    ...(op.disabled ? { disabled: true } : {}),
+    ...(op.id === o.current ? { selected: true } : {}),
+    ...(op.names !== undefined && op.names.length > 0 ? { search: op.names.join(' ') } : {}),
+    ...(children !== undefined && children.length > 0 ? { children } : {}),
+  }
+}
+
 /** 目录候选 → 行（两处共用一份：搜索词法与「当前」徽标只有一份判据） */
 function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
   return (q: string): Row[] => {
     const query = q.trim()
     const made = query === '' ? [] : (o.compose?.(query) ?? [])
-    const hits = o.options.filter((op) => query === '' || fuzzyNameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
-    return [...made, ...hits].map((op) => {
-        // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
-        const matched = query === '' ? null : dirMatchedName(op, query)
-        const hint =
-          matched !== null && matched.trim().toLowerCase() !== op.label.trim().toLowerCase()
-            ? (op.hint ? `${op.hint} · ${matched}` : matched)
-            : op.hint
-        return {
-          id: op.id,
-          label: op.label,
-          ...(query !== '' ? { parts: markNameParts(op.label, query) } : {}),
-          ...(op.icon ? { icon: op.icon } : {}),
-          ...(hint ? { hint } : {}),
-          ...(op.tip ? { tip: op.tip } : {}),
-          ...(op.group ? { group: op.group } : {}),
-          ...(op.disabled ? { disabled: true } : {}),
-          ...(op.id === o.current ? { selected: true } : {}),
-        }
-      })
+    const seen = new Set<string>(made.map((op) => op.id))
+    const hits = dirHitOptions(o.options, query).filter((op) => !seen.has(op.id))
+    return [...made, ...hits].map((op) => dirOptionRow(op, o, query))
   }
 }
 

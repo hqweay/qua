@@ -234,7 +234,7 @@ function ordAt(tree: LibraryTree, spot: LibrarySpot, moving?: string): string {
   return ordBetween(lo, hi)
 }
 
-/** 放一处：新建的第一处，或已有那一篇的又一处（克隆） */
+/** 放一处：新建的第一处，或已有那一篇的又一处（镜像） */
 export function placeInLibrary(entries: readonly DocTreeEntry[], tree: LibraryTree, made: { id: string; ref: string }, spot: LibrarySpot): DocTreeEntry[] {
   return [...entries, { ...made, parent: spot.parent, ord: ordAt(tree, spot) }]
 }

@@ -1625,6 +1625,7 @@ test('候选抽取：可枚举形状走候选；不可枚举形状恰好回退�
     { where: { up: { is: 'p1' } } },
     { where: { all: [{ tag: todo.id }, { up: { is: 'p1' } }] } },
     { where: { role: 'note' } },
+    { where: { role: 'doc' } },
     { where: { ref: { kind: 'inline' } } },
     { where: { all: [] } },
     { where: { tag: todo.id }, sort: [{ by: 'refCount', dir: 'desc' }] },
@@ -1673,12 +1674,12 @@ test('候选抽取：顶层精确日记一天一个；组合里的日记不去�
 /* ------------------------------------------------------------ 身份值域（{role}） */
 
 /**
- * `{role}` 的七值必须都能问出来。
+ * `{role}` 的八值必须都能问出来。
  *
  * 这里钉的是「加一个身份值只改判据」那条口径的**闭合性**：三张表（判据／候选／文案）
  * 由 `Record<RoleKind, …>` 保证不漏，但「漏了会不会被用户看见」只有这条测试能回答。
  */
-test('身份七值：schema／query／automation 与四种既有身份一样可查', () => {
+test('身份八值：schema／query／automation 与五种既有身份一样可查', () => {
   const def = mkPropDef('状态', 'text', {}, 'def-1')
   const auto = b('auto-1', '打标自动化', {
     props: { _automation: { enabled: true, triggers: ['manual'], steps: [] } },
@@ -1686,9 +1687,10 @@ test('身份七值：schema／query／automation 与四种既有身份一样可�
   const view = b('view-1', '所有备注', { props: { _query: { where: { role: 'note' } } } })
   const page = b('page-1', '页面', { props: { _aliases: ['页面'], _lists: ['page'] } })
   const tag = mkTagBlock('标签一')
+  const doc = b('doc-1', '资料库文档', { props: { _lists: ['doc'] } })
   const journal = b('j-1', '', { props: { _date: '2026-11-21' } })
   const note = b('note-1', '批注', { props: { _annotates: [{ block: 'page-1', anno: 'a1' }] } })
-  const blocks = [def, auto, view, page, tag, journal, note]
+  const blocks = [def, auto, view, page, tag, doc, journal, note]
   const ids = (role: RoleKind): string[] => runQuery({ where: { role } }, { blocks }).map((h) => h.blockId)
 
   assert.deepEqual(ids('schema'), [def.id])
@@ -1696,6 +1698,7 @@ test('身份七值：schema／query／automation 与四种既有身份一样可�
   assert.deepEqual(ids('query'), ['view-1'])
   assert.deepEqual(ids('page'), ['page-1'])
   assert.deepEqual(ids('tag'), [tag.id])
+  assert.deepEqual(ids('doc'), ['doc-1'])
   assert.deepEqual(ids('journal'), ['j-1'])
   assert.deepEqual(ids('note'), ['note-1'])
 })
@@ -1739,4 +1742,12 @@ test('外观身份 ⊆ 查询值域；备注可查但不是身份块', () => {
     ['note-1'],
     '但它是可查的（查询专有的那一格）',
   )
+  const doc = b('doc-1', '资料库文档', { props: { _lists: ['doc'] } })
+  assert.deepEqual(identityTags(doc), [], '资料库文档不是外观身份块：外观面不该给它一个身份标记')
+  assert.deepEqual(
+    runQuery({ where: { role: 'doc' } }, { blocks: [doc] }).map((h) => h.blockId),
+    ['doc-1'],
+    '但它是可查的（另一格查询专有值）',
+  )
+  assert.deepEqual(runQuery({ where: { role: 'page' } }, { blocks: [doc] }), [], '资料库文档不戴 page，不能混进页')
 })

@@ -5,8 +5,12 @@
  */
 import type { DocNode } from '../../core/cards/groups.ts'
 import {
+  EMBED_PROP,
+  EMBED_TYPE,
   LIBRARY_ROOT_ID,
+  blockLabel,
   buildLibraryTree,
+  canonicalEmbedSourceId,
   docTreePath,
   isDeleted,
   isLibraryDoc,
@@ -35,6 +39,7 @@ import {
 import { DOC_TREE_BLOCK_ID, docTreeEntriesOf, type DocTreeNode } from '../../core/doctree/doc-tree.ts'
 import { hasLegacyKind, isLegacyNotebook, legacyKindInto, legacyPageInto, planLegacyHeadings, planLegacyLibrary } from '../../core/migrations/library-notebooks.ts'
 import { displayNameOf } from '../../core/index.ts'
+import { ordBetween } from '../../core/model/order.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { writeDocTreeInTx } from '../../core/doctree/write.ts'
 import { iconOf } from '../../core/identity/faces.ts'
@@ -62,6 +67,8 @@ export interface LibraryWiringDeps {
   scheduleDeviceSave: () => void
   activeId: () => string
   openBlock: (id: string, place: OpenAction) => void
+  /** 写系统剪贴板（目录行复制给外部应用的是文档名纯文本） */
+  copyText: (text: string, label?: string) => void
   /** 收掉正看着这几块的页签：删掉的文档不该把人丢到大纲里的某一页 */
   closeTabsOf: (ids: readonly string[]) => void
   undo: () => void
@@ -80,10 +87,17 @@ export interface LibraryWiringDeps {
 /** 一次最多预读这么多篇的正文做摘要；更多的等滚到再说（下一次重画接着读） */
 const PRELOAD = 60
 
+/**
+ * 目录行的会话剪贴板：复制抓的是文档引用（粘贴＝再放一处/镜像），
+ * 剪切抓的是这一处位置记录（粘贴＝移动它，文档本体不动）。
+ */
+type LibraryClip = { mode: 'copy'; ref: string } | { mode: 'cut'; ref: string; entry: string }
+
 export function setupLibrary(d: LibraryWiringDeps) {
   const { kb } = d
   const find = (id: string): Block | undefined => kb.get(id)
   const faces = new Set<DocTreeFace>()
+  let clip: LibraryClip | null = null
 
   const label = (b: Block | undefined): string => {
     if (!b) return t('ui.lib.missing')
@@ -157,10 +171,13 @@ export function setupLibrary(d: LibraryWiringDeps) {
     return null
   }
 
-  /** 资料库里的东西各开各的页签，不顶掉正在看的日记 */
-  const open = (id: string, place: OpenAction = 'tab', from?: LibraryNode): void => {
+  /**
+   * 普通点击＝在当前页签里导航过去（和打开一页／点链接同一条时间线：⌘[ 退回刚才看的，
+   * 看日记时点开文档也能一步回来）；⌘+点 / 右键「在新标签页打开」另开一张 tab 并行看。
+   */
+  const open = (id: string, place: OpenAction = 'center', from?: LibraryNode): void => {
     if (from) opened = from.id
-    d.openBlock(id, place === 'center' ? 'tab' : place)
+    d.openBlock(id, place)
     repaint()
   }
 
@@ -186,11 +203,42 @@ export function setupLibrary(d: LibraryWiringDeps) {
     repaint()
   }
 
-  const say = (text: string): void => {
+  const say = (text: string, see?: () => void): void => {
     const at = writes
     d.layers().toast(text, 'ok', [
+      ...(see ? [{ label: t('ui.doctree.see'), run: see }] : []),
       { label: t('cmd.history.undo'), run: () => (writes === at ? d.undo() : d.layers().toast(t('ui.doctree.undoLater'), 'info')) },
     ])
+  }
+
+  /** 把块拖进资料库目录：在目标下面生一篇文档，正文放一枚源块的镜像；源块留在原处 */
+  const collectInto = (ids: readonly string[], into: LibraryNode): void => {
+    const sources = [...new Set(ids.map((id) => canonicalEmbedSourceId(id, find)))].filter((id) => {
+      const b = find(id)
+      return b !== undefined && !isDeleted(b)
+    })
+    if (sources.length === 0) return
+    const docs = sources.map((id) => {
+      const source = find(id)!
+      const doc = mkLibraryDoc(blockLabel(source, find))
+      const embed = mkBlock('', { props: { _type: EMBED_TYPE, [EMBED_PROP]: { block: id, view: '' } } })
+      doc.children = [embed, ...doc.children]
+      return doc
+    })
+    let ord = (libraryKidsOf(tree(), into.ref) ?? []).at(-1)?.ord ?? null
+    const added: DocTreeEntry[] = docs.map((doc) => {
+      ord = ordBetween(ord, null)
+      return { id: uuidv7Hex(), ref: doc.id, parent: into.ref, ord }
+    })
+    const at = kb.roots().length
+    setOpen(into, true)
+    write(
+      (entries) => [...entries, ...added],
+      (tx) => {
+        docs.forEach((doc, i) => tx.insert(doc, null, at + i))
+      },
+    )
+    say(t('ui.doctree.collected', { n: sources.length, name: label(find(into.ref)) }), () => open(into.ref, 'center', into))
   }
 
   /** 第一层在位置表里是空串 */
@@ -218,20 +266,76 @@ export function setupLibrary(d: LibraryWiringDeps) {
     return why !== null
   }
 
-  const move = (n: LibraryNode, spot: LibrarySpot): void => {
-    if (refused(n.ref, spot.parent, n.entry)) return
+  /** 同一篇再放一处（镜像）：菜单／⌥拖／⌘V 共用；内容与下面的东西都是同一份 */
+  const mirrorInto = (ref: string, spot: LibrarySpot, target?: LibraryNode): void => {
+    const doc = find(ref)
+    if (!doc || refused(ref, spot.parent)) return
+    const into = target ?? (spot.parent === '' ? undefined : nodeOf(spot.parent))
+    if (into) setOpen(into, true)
+    const at = tree()
+    write((e) => placeInLibrary(e, at, { id: uuidv7Hex(), ref }, spot))
+    say(t('ui.lib.mirrored', { name: label(doc), into: nameOf(spot.parent) }))
+  }
+
+  /** 移动写入本体；准入由调用方先验（拖拽/菜单与剪切粘贴共用这一笔） */
+  const applyMove = (n: LibraryNode, spot: LibrarySpot): void => {
     const same = (n.parent?.ref ?? '') === spot.parent
     const at = tree()
     write((e) => moveInLibrary(e, at, n.entry, spot))
     if (!same) say(t('ui.lib.moved', { name: label(n.block), into: nameOf(spot.parent) }))
   }
 
-  /** 同一篇再放一处：内容与下面的东西都是同一份 */
-  const clone = (n: LibraryNode, spot: LibrarySpot): void => {
-    if (refused(n.ref, spot.parent)) return
-    const at = tree()
-    write((e) => placeInLibrary(e, at, { id: uuidv7Hex(), ref: n.ref }, spot))
-    say(t('ui.lib.cloned', { name: label(n.block), into: nameOf(spot.parent) }))
+  const move = (n: LibraryNode, spot: LibrarySpot): void => {
+    if (refused(n.ref, spot.parent, n.entry)) return
+    applyMove(n, spot)
+  }
+
+  const copyRow = (n: DocTreeNode): void => {
+    const at = tree().byId.get(n.id)
+    if (!at?.block) return
+    clip = { mode: 'copy', ref: at.ref }
+    repaint()
+    const name = label(at.block)
+    d.copyText(name, t('ui.lib.copied', { name }))
+  }
+
+  const cutRow = (n: DocTreeNode): void => {
+    const at = tree().byId.get(n.id)
+    if (!at?.block) return
+    clip = { mode: 'cut', ref: at.ref, entry: at.entry }
+    repaint()
+    d.layers().toast(t('ui.lib.cutOne', { name: label(at.block) }), 'info')
+  }
+
+  const clipGone = (): void => {
+    clip = null
+    repaint()
+    d.layers().toast(t('ui.lib.clipGone'), 'warn')
+  }
+
+  /** ⌘V：复制态＝镜像到聚焦文档下；剪切态＝把这一处移到聚焦文档下；没有聚焦行 ⇒ 第一层末尾 */
+  const pasteRow = (target: DocTreeNode | null): void => {
+    const current = clip
+    if (!current) return
+    const doc = find(current.ref)
+    if (!doc || !isLibraryDoc(doc) || isDeleted(doc)) return clipGone()
+    const into = target ? tree().byId.get(target.id) : undefined
+    const spot: LibrarySpot = { parent: into ? into.ref : '' }
+    if (current.mode === 'copy') return mirrorInto(current.ref, spot, into)
+    const from = tree().byRef.get(current.ref)?.find((n) => n.entry === current.entry)
+    if (!from) return clipGone()
+    if (refused(current.ref, spot.parent, current.entry)) return
+    if (into) setOpen(into, true)
+    clip = null
+    applyMove(from, spot)
+  }
+
+  const cancelCut = (): boolean => {
+    if (clip?.mode !== 'cut') return false
+    clip = null
+    repaint()
+    d.layers().toast(t('ui.lib.cutCancelled'), 'info')
+    return true
   }
 
   const rename = (id: string, name: string): void => {
@@ -336,10 +440,11 @@ export function setupLibrary(d: LibraryWiringDeps) {
     d.layers().openMenu({
       rows: [
         { id: 'open', label: t('ui.lib.open'), icon: iconFor(n.block, n.kids.length > 0, true) },
+        { id: 'openTab', label: t('ui.lib.openTab'), icon: 'lucide:square-plus' },
         { id: 'dock', label: t('ui.lib.openDock'), icon: 'lucide:panel-right' },
         { id: 'doc', label: t('ui.lib.newDocIn'), icon: 'lucide:file-plus' },
         { id: 'rename', label: t('ui.lib.rename'), icon: 'lucide:pencil', ...(face ? { keyHint: 'F2' } : {}) },
-        { id: 'clone', label: t('ui.lib.cloneTo'), icon: 'lucide:copy-plus' },
+        { id: 'mirror', label: t('ui.lib.mirrorTo'), icon: 'lucide:copy-plus' },
         { id: 'move', label: t('ui.lib.moveTo'), icon: 'lucide:folder-input' },
         ...(places > 1 ? [{ id: 'takeOut', label: t('ui.lib.takeOut'), icon: 'lucide:unlink' }] : []),
         { id: 'cards-review', label: t('menu.label.reviewThis'), icon: 'lucide:square-stack', ...(d.cardsDue(n.ref) > 0 ? { hint: String(d.cardsDue(n.ref)) } : {}) },
@@ -357,6 +462,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
         if (!now) return
         switch (row.id) {
           case 'open':
+            return open(now.ref, 'center', now)
+          case 'openTab':
             return open(now.ref, 'tab', now)
           case 'dock':
             return open(now.ref, 'dock')
@@ -364,8 +471,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
             return open(create(now.ref, '', now))
           case 'rename':
             return renameWith(now, face)
-          case 'clone':
-            return pickParent(now, t('ui.lib.cloneTo'), undefined, (parent) => clone(now, { parent }))
+          case 'mirror':
+            return pickParent(now, t('ui.lib.mirrorTo'), undefined, (parent) => mirrorInto(now.ref, { parent }))
           case 'move':
             return pickParent(now, t('ui.lib.moveTo'), now.entry, (parent) => move(now, { parent }))
           case 'takeOut':
@@ -399,10 +506,15 @@ export function setupLibrary(d: LibraryWiringDeps) {
     at === 'into' ? { parent: to.ref } : { parent: to.parent?.ref ?? '', near: { entry: to.entry, place: at } }
 
   const canDrop = (from: DropSource, target: DocTreeNode, at: DropPlace): boolean => {
+    const to = tree().byId.get(target.id)
+    if (!to) return false
+    if (from.kind === 'blocks') {
+      const block = to.block
+      return at === 'into' && block !== undefined && !isDeleted(block) && isLibraryDoc(block)
+    }
     if (from.kind !== 'entry') return false
     const n = tree().byId.get(from.id)
-    const to = tree().byId.get(target.id)
-    if (!n || !to || (n === to && !from.copy)) return false
+    if (!n || (n === to && !from.copy)) return false
     return libraryRefusal(tree(), n.ref, spotOf(to, at).parent, from.copy ? undefined : n.entry) === null
   }
 
@@ -453,15 +565,32 @@ export function setupLibrary(d: LibraryWiringDeps) {
         locate: () => {},
         canDrop,
         drop: (from, target, at) => {
-          const n = from.kind === 'entry' ? tree().byId.get(from.id) : undefined
           const to = tree().byId.get(target.id)
-          if (!n || !to) return
+          if (!to) return
+          if (from.kind === 'blocks') {
+            if (at === 'into') collectInto(from.ids, to)
+            return
+          }
+          if (from.kind !== 'entry') return
+          const n = tree().byId.get(from.id)
+          if (!n) return
           if (at === 'into') setOpen(to, true)
-          if (from.kind === 'entry' && from.copy) clone(n, spotOf(to, at))
+          if (from.copy) mirrorInto(n.ref, spotOf(to, at), to)
           else move(n, spotOf(to, at))
         },
+        docRefOf: (n) => n.ref,
         placesTip: (n) =>
           (tree().byRef.get(n.ref) ?? []).map((x) => [t('ui.lib.root'), ...docTreePath(x).map((p) => label(p.block))].join(' / ')).join('\n'),
+        clip: {
+          copy: copyRow,
+          cut: cutRow,
+          paste: pasteRow,
+          cancelCut,
+          isCut: (n) => {
+            const c = clip
+            return c?.mode === 'cut' && tree().byId.get(n.id)?.entry === c.entry
+          },
+        },
       },
       skin(),
     )
@@ -532,7 +661,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
           const n = kid(id)
           if (!n) return
           front.set(into, id)
-          if (copy) clone(n, { parent: into })
+          if (copy) mirrorInto(n.ref, { parent: into })
           else move(n, { parent: into })
         },
         reorder: (id, nearId, place) => {

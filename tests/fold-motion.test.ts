@@ -20,3 +20,4 @@ test('时长随距离走，不超过 300ms；收起比展开快', () => {
   assert.ok(foldDuration(5000, true) <= 300)
   assert.ok(foldDuration(200, false) < foldDuration(200, true))
 })
+

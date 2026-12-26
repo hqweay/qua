@@ -1,12 +1,11 @@
 /**
- * 折叠／展开的动画。命令与布局当场做完，这里只补画面：下面的行从旧位置滑到新位置，
- * 被收起或露出来的子行由那条移动的边盖住、揭开——像抽屉，不是整片淡入淡出。
+ * 折叠／展开的动画。命令与布局当场做完，这里只补画面：留下来的行从旧位置滑到新位置。
  *
- * 子行用裁切、不用透明度：外层的层级线从它们身上穿过，一淡就断成几截。
- * 只动 transform／clip-path／opacity；收起的行已经不在文档里，用它们的副本演完。
+ * 收起时被折掉的行已经不在模型里，当场消失、不留副本；展开时新行是真的在文档里，
+ * 由下面滑回来的边裁切揭开（用裁切不用透明度：外层的层级线从它们身上穿过，一淡就断成几截）。
+ * 只动 transform／clip-path／opacity。
  */
 import { setRowsMoving } from '../row-motion.ts'
-import { BODY_HOST_SELECTOR } from './block-dom.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 起步快、收尾长：按下立刻有反应，最后几像素轻轻靠上 */
@@ -89,17 +88,15 @@ const running = new WeakMap<HTMLElement, () => void>()
 
 /**
  * 把 `run` 造成的行增减补成一段动画；`run` 必须同步画完。
- * `body`：连身体一起收的那一行。它的节点会被就地改掉，旧样子要先抄下来。
+ * 收起时被删行不参与演：模型里已经没有它们，副本留下来只会和下面补位的杆子打架。
  */
-export function withFoldMotion(ed: BlockEditor, run: () => void, body?: string): void {
+export function withFoldMotion(ed: BlockEditor, run: () => void): void {
   const { container } = ed
   if (typeof container.animate !== 'function' || !container.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return run()
   // 先量（含正在播的位置）再收掉上一段：连点时从眼前的位置接着走
   const before = spotsOf(ed)
   const outside = below(container)
   running.get(container)?.()
-  const bodySpot = body === undefined ? undefined : before.find((s) => s.key === body)
-  const bodyCopy = bodySpot?.el.querySelector(BODY_HOST_SELECTOR) ? copyOf(bodySpot.el) : null
   run()
   const after = spotsOf(ed)
   const was = new Map(before.map((s) => [s.key, s]))
@@ -209,33 +206,6 @@ export function withFoldMotion(ed: BlockEditor, run: () => void, body?: string):
     if (rails) play(rails, (p) => ({ transform: `scaleY(${(r.height + rest(f.from, p)) / r.height})` }))
   })
 
-  // 收起的东西：副本留在原处，被滑上来的边盖住
-  const host = container.parentElement
-  /** `from`：副本从哪里起才露出来（身体的副本上半截与还在的那一行重合） */
-  const cover = (rows: readonly HTMLElement[], top: number, bottom: number, next: Spot | undefined, prev: { old: Spot; now: Spot }, from = 0): void => {
-    if (!host || !near(top, bottom - top)) return
-    const layer = ghostLayer(container, host, top, Math.max(0, bottom - top))
-    layer.append(...rows)
-    extras.push(layer)
-    const drop = prev.now.top - prev.old.top
-    const nextNow = next && now.get(next.key)
-    play(layer, (p) => {
-      const y = drop + rest(-drop, p)
-      const cut = nextNow ? bottom + y - (nextNow.top + rest(next.top - nextNow.top, p) - (next.top - bottom)) : bottom - top - from - rest(bottom - top - from, p)
-      return { clipPath: `inset(${from}px ${SIDE} ${cut}px ${SIDE})`, transform: `translateY(${y}px)` }
-    }, { fill: 'forwards' })
-  }
-  for (const g of groups(before, (s) => !now.has(s.key))) {
-    const newPrev = g.prev && now.get(g.prev.key)
-    if (!newPrev) continue
-    const top = g.rows[0]!.top
-    cover(g.rows.filter((s) => near(s.top, s.height)).map((s) => placed(copyOf(s.el), s.top - top)), top, bottomOf(g.rows.at(-1)!), g.next, { old: g.prev!, now: newPrev })
-  }
-  const bodyNow = bodySpot && now.get(bodySpot.key)
-  if (bodyCopy && bodyNow && bodySpot.height - bodyNow.height > 0.5) {
-    cover([placed(bodyCopy, 0)], bodySpot.top, bottomOf(bodySpot), before[before.indexOf(bodySpot) + 1], { old: bodySpot, now: bodyNow }, bodyNow.height)
-  }
-
   for (const s of after) {
     const old = was.get(s.key)
     if (!old) continue
@@ -269,36 +239,3 @@ export function withFoldMotion(ed: BlockEditor, run: () => void, body?: string):
   running.set(container, stop)
 }
 
-/** 与正文同一个父级：字体、变量、滚动都跟着走，滚出去也由同一个滚动区裁掉 */
-function ghostLayer(container: HTMLElement, host: HTMLElement, top: number, height: number): HTMLElement {
-  const layer = document.createElement('div')
-  layer.className = 'fold-ghost'
-  layer.setAttribute('aria-hidden', 'true')
-  layer.inert = true
-  for (const key of ['presentation', 'library'] as const) if (container.dataset[key]) layer.dataset[key] = container.dataset[key]
-  host.append(layer)
-  const box = container.getBoundingClientRect()
-  const at = layer.getBoundingClientRect()
-  layer.style.left = CSS.px(box.left - at.left).toString()
-  layer.style.top = CSS.px(top - at.top).toString()
-  layer.style.width = CSS.px(box.width).toString()
-  layer.style.height = CSS.px(height).toString()
-  return layer
-}
-
-/** 只供看的副本：认不出是哪一块，也不能编辑 */
-function copyOf(row: HTMLElement): HTMLElement {
-  const el = row.cloneNode(true) as HTMLElement
-  for (const n of [el, ...el.querySelectorAll<HTMLElement>('[data-block-id], [contenteditable]')]) {
-    n.removeAttribute('data-block-id')
-    n.removeAttribute('contenteditable')
-  }
-  // 副本里的网页与视频会重新加载、重新出声
-  for (const n of el.querySelectorAll('iframe, webview, video, audio')) n.remove()
-  return el
-}
-
-function placed(el: HTMLElement, top: number): HTMLElement {
-  el.style.top = CSS.px(top).toString()
-  return el
-}

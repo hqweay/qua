@@ -1,13 +1,33 @@
 /**
  * **中心页签的导航落点判据**：一次中心导航到来时，当前激活页签该在原页签里换内容、
- * 该先离开（表面页签），还是该保持钉住而把目标落到别的页签。
+ * 还是该保持钉住而把目标落到别的页签。
  *
  * 为什么是纯函数：中心导航有页／日记／zoom／历史／删除换落点等多条入口，
  * 都在 `setActiveId` 这一处汇合；判据只有这一份，各入口不再自己判 pin。
  */
+import type { SurfacePlaceState, SurfaceRef } from './surface.ts'
+import { surfaceRefKey } from './surface.ts'
+
 export interface CenterView {
   id: string
   feed?: boolean
+}
+
+/**
+ * **一个 tab 停在哪**：块视图、系统面，或空白页签（还没去任何地方）。
+ * tab 的当前位置与前进/后退栈里的落点都是它；面内位置（设置哪一节、搜索词…）
+ * 随落点一起带走——历史点是快照，不是面的现态。
+ */
+export type CenterPlace =
+  | { kind: 'block'; id: string; feed: boolean }
+  | { kind: 'surface'; ref: SurfaceRef; state?: SurfacePlaceState }
+  | { kind: 'blank' }
+
+/** 两个落点是不是同一处（面内位置不参与：同处切换只更新位置，不算一次导航） */
+export function sameCenterPlace(a: CenterPlace, b: CenterPlace): boolean {
+  if (a.kind === 'block' && b.kind === 'block') return sameCenterView(a, b)
+  if (a.kind === 'surface' && b.kind === 'surface') return surfaceRefKey(a.ref) === surfaceRefKey(b.ref)
+  return a.kind === b.kind
 }
 
 /** 同一个视图的身份：块 id ＋ 形态（日记流／单日 / 普通块）；缺省 feed 视为 false */
@@ -26,14 +46,13 @@ export type CenterNavPlan =
   | 'current'
   /** 空白页签没有状态：目标直接占用这一格（把空白换成目标视图，不另开也不丢弃） */
   | 'replace'
-  /** 未钉住的表面页签是终点面：摘掉它，导航落到相邻页签再判 */
-  | 'detach'
   /** 当前页签被钉住且目标不是它自己：原页签不动，目标切到已有页签或另开一张新页签 */
   | 'fork'
 
 export function centerNavPlan(active: ActiveCenterTab, target: CenterView): CenterNavPlan {
   if (active.kind === 'blank') return 'replace'
-  if (active.kind === 'surface') return active.pinned ? 'fork' : 'detach'
+  // 面也是位置：未钉住的页签在它里面换到块 ⇒ 普通导航（面进后退栈），不是摘掉页签
+  if (active.kind === 'surface') return active.pinned ? 'fork' : 'current'
   if (!active.pinned) return 'current'
   return sameCenterView({ id: active.activeId, feed: active.feed }, target) ? 'current' : 'fork'
 }

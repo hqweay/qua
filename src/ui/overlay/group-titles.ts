@@ -90,12 +90,16 @@ const GROUP_TITLES: Record<string, string> = {
   'view/7-manage': t('menu.group.viewManage'),
   'view/8-sort': t('menu.group.viewSort'),
   'view/9-add': t('menu.group.viewAdd'),
-  // 目录选择器的两节（条件树字段词）：标题与原生 optgroup 同一份词
-  'dir/0-kinds': t('ui.query.fieldGroup.common'),
-  'dir/0-tags': t('ui.query.fieldGroup.tags'),
-  'dir/0-values': t('ui.query.fieldGroup.values'),
-  'dir/0-refs': t('ui.query.fieldGroup.refs'),
-  'dir/3-kinds': t('ui.query.fieldGroup.kinds'),
+  // 条件树字段下拉／添加条件菜单：值层（现成的）、一级维度、属性与系统两节
+  'dir/0-ready': t('ui.query.fieldGroup.ready'),
+  'dir/0-axes': t('ui.query.fieldGroup.axes'),
+  'axis/content': t('ui.query.axis.content'),
+  'axis/tag': t('ui.query.axis.tag'),
+  'axis/relation': t('ui.query.axis.relation'),
+  'axis/time': t('ui.query.axis.time'),
+  'axis/identity': t('ui.query.axis.identity'),
+  'dir/0-type': t('ui.query.sysField.type'),
+  'dir/0-asset': t('ui.query.kind.asset'),
   'dir/1-props': t('ui.query.fieldGroup.props'),
   'dir/2-system': t('ui.query.fieldGroup.system'),
   // 添加属性「浏览已有定义」的两组：本标签的归声明范围，全局人人可复用

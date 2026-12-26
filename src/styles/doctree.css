@@ -396,6 +396,10 @@
 .doctree[data-skin='longlib'] .doctree-row[data-same='1'] {
   background: var(--ui-bg-hover);
 }
+/* 已剪下这一处（尚未粘贴）：行名退一档，行尾剪刀说明粘贴时移动 */
+.doctree[data-skin='longlib'] .doctree-row[data-cut='1'] .doctree-name {
+  color: var(--ui-text-tertiary);
+}
 .doctree-row[data-copy='1']::before {
   content: '+';
   position: absolute;

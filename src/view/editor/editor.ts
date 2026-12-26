@@ -58,7 +58,6 @@ import {
   isEmbedBlock,
   isAutoMirrorBlock,
   ordinaryBlockRef,
-  isDividerBlock,
   isMathBlock,
   MATH_TEXT_PROP,
   mathBodyOf,
@@ -1186,6 +1185,12 @@ export class BlockEditor {
    *    于是边界永远看不到「写过」。块的粒度不受编辑期怎么切的影响。
    */
   private edited = new Set<string>()
+  /**
+   * 组合期写进模型、但当拍按规则不能重画的行。组合结束那一拍若 runs 已与模型相同，
+   * 按这里补一次内容形状重画：不逐项列举空内容派生的 DOM 属性
+   *（`data-hint`／`data-ph`／`data-divider-empty`／`marker-quiet`…），新增一种也不会漏。
+   */
+  private readonly contentRepaintPending = new Set<string>()
   /** 事件监听面：比 container 大一圈（点空白、拖拽落点都在它上面），见 `ViewOpts.blankArea` */
   blankArea: HTMLElement
   /** 真正露在屏幕上的那块：窗口化、换窗、定位都按它，不按 `blankArea` 的高度 */
@@ -3340,12 +3345,14 @@ export class BlockEditor {
     const BAND = 6
     const EDGE = 4
     for (const atom of tx.querySelectorAll<HTMLElement>('[data-atom-id]')) {
-      const r = atom.getBoundingClientRect()
-      if (y < r.top || y > r.bottom) continue
+      const rects = [...atom.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
       const before = this.offsetIn(tx, atom, 0)
       let off: number | null = null
-      if (x >= r.left - BAND && x < r.left + EDGE) off = before
-      else if (x > r.right - EDGE && x <= r.right + BAND) off = before + 1
+      for (const r of rects.length ? rects : [atom.getBoundingClientRect()]) {
+        if (y < r.top || y > r.bottom) continue
+        if (x >= r.left - BAND && x < r.left + EDGE) { off = before; break }
+        if (x > r.right - EDGE && x <= r.right + BAND) { off = before + 1; break }
+      }
       if (off === null) continue
       this.focusSelf()
       this.placeCaret(blockId, off)
@@ -3579,6 +3586,26 @@ export class BlockEditor {
      */
     this.applySelRange(s, backward)
     this.sel = s
+  }
+
+  /**
+   * 原子边缘起拖的文字选区：锚在按下那一格，焦点跟指针落点。
+   *
+   * 不能用 `setSel`（它按模型归一化两端后再套存过的方向）：拖选方向必须由
+   * 锚定在按下处给出，否则继续拖/松手后的 ⇧ 方向键会从另一端生长。
+   * `setBaseAndExtent` 把方向留在 DOM 上，随后 `syncSel` 读回并记入 `selDirection`。
+   */
+  dragTextRange(anchor: { blockId: string; off: number }, focus: { blockId: string; off: number }): void {
+    if (!this.selEndpointsValid({ aBlock: anchor.blockId, aOff: anchor.off, hBlock: focus.blockId, hOff: focus.off })) return
+    const a = this.posAt(anchor.blockId, anchor.off)
+    const h = this.posAt(focus.blockId, focus.off)
+    const sel = document.getSelection()
+    if (!a || !h || !sel) return
+    for (const id of new Set([anchor.blockId, focus.blockId])) {
+      const row = this.blockEl(id)
+      if (row?.dataset.nameHidden === '1') row.dataset.caret = '1'
+    }
+    sel.setBaseAndExtent(a.node, a.off, h.node, h.off)
   }
 
   /* --------------------------------------------------------- 事务入口 */
@@ -4564,7 +4591,8 @@ export class BlockEditor {
     if (this.editBase?.id !== id) this.beginEdit(block)
     const next = this.readRunsOf(id)
     if (sameRuns(next, block.content)) {
-      if (reRender && this.contentShapeStale(id, block)) {
+      // 组合期写过的行在结束这一拍补一次内容形状重画（占位／提示／空锚都是内容派生的 DOM 形状）
+      if (reRender && this.contentRepaintPending.delete(id)) {
         const caret = this.sel ? this.sel.aOff : null
         this.renderBlock(id, true)
         if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
@@ -4595,6 +4623,7 @@ export class BlockEditor {
     const updatedBlock = this.store.find(id) ?? block
     const mirrorFlipped = wasAutoMirror !== isAutoMirrorBlock(updatedBlock)
     if (reRender || mirrorFlipped) {
+      this.contentRepaintPending.delete(id)
       // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
       // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
       this.renderBlock(id, !mirrorFlipped)
@@ -4605,28 +4634,12 @@ export class BlockEditor {
       } else if (caret !== null) {
         this.placeCaret(id, Math.min(caret, plainLen(updatedBlock.content)))
       }
+    } else {
+      // 组合期模型已跟上、DOM 不能换：记下这一行，组合结束后按形状补画
+      this.contentRepaintPending.add(id)
     }
     // 文本改了哪一块是已知的：带上 id，查询视图据此判断「结果里的内容变没变」
     this.emitChange('text', [id])
-  }
-
-  /**
-   * 组合期模型随预编辑串更新、DOM 不重画；结束那一拍 runs 可能已相同，
-   * 但空内容派生的 DOM 形状（分割线零宽锚／空块占位）仍是旧的。
-   * 这种形状差异必须在提示重新显形前换掉，不能等延时的补渲染。
-   */
-  private contentShapeStale(id: string, block: Block): boolean {
-    const el = this.blockEl(id)
-    const tx = this.txEl(id)
-    if (!el || !tx) return false
-    if (isDividerBlock(block)) return (el.dataset.dividerEmpty === '1') !== isEmptyContent(block.content)
-    if (!isEmptyContent(block.content)) {
-      if (tx.dataset.ph !== undefined && tx.dataset.phReadonly === undefined) return true
-      // 空块上静默的块标（普通可写行）在组合提交里被写成有字后也要恢复常驻：
-      // 组合期不重渲染，`contentShapeStale` 是这一格唯一的补画信号
-      if (el.dataset.markerQuiet === '1') return true
-    }
-    return false
   }
 
   /** 本编辑器自己已挂载的行元素（O(1) 行表；不落到 DOM 定向扫描） */
@@ -4828,17 +4841,17 @@ export class BlockEditor {
           withFoldMotion(this, () => {
             this.paintFold(id)
             this.embeds.disposeRow(id)
-          }, id)
+          })
         } else {
-          withFoldMotion(this, () => this.renderBlock(id), id)
+          withFoldMotion(this, () => this.renderBlock(id))
         }
       } else {
-        withFoldMotion(this, () => this.paintFold(id), id)
+        withFoldMotion(this, () => this.paintFold(id))
       }
       this.emitChange('view')
       return
     }
-    withFoldMotion(this, () => this.renderAll(), id)
+    withFoldMotion(this, () => this.renderAll())
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
@@ -4884,8 +4897,8 @@ export class BlockEditor {
      */
     const kind = bodyKindOf(loc.block)
     if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block))))
-      withFoldMotion(this, () => this.renderBlock(id), id)
-    else withFoldMotion(this, () => this.paintFold(id), id)
+      withFoldMotion(this, () => this.renderBlock(id))
+    else withFoldMotion(this, () => this.paintFold(id))
     this.emitChange('view')
   }
 
@@ -5881,6 +5894,7 @@ export class BlockEditor {
       caretAtAtomEdge: (blockId, tx, x, y) => this.caretAtAtomEdge(blockId, tx, x, y),
       caretInsideAtom: (blockId, tx, x, y) => this.caretInsideAtom(blockId, tx, x, y),
       beginMouseSelect: (id, x, y, shift, blockIntent) => this.bsel.beginMouseSelect(id, x, y, shift, blockIntent),
+      armAtomEdgeTextDrag: (x, y) => this.bsel.armAtomEdgeTextDrag(x, y),
       updateMouseSelect: (x, y) => this.bsel.updateMouseSelect(x, y),
       endMouseSelect: () => this.bsel.endMouseSelect(),
       hasBlockSelection: () => this.bsel.hasBlockSelection(),
@@ -5982,6 +5996,9 @@ export class BlockEditor {
        */
       dropDrag: (draggedId, targetId, zone, asRef) => this.drag.drop(draggedId, targetId, zone, asRef),
       dropTrashDrag: (draggedId, targetId, zone) => this.drag.dropTrash(draggedId, targetId, zone),
+      acceptDocRef: (docRef, targetId) =>
+        this.store.find(docRef) !== undefined && (targetId === null || locate(this.doc, targetId) !== undefined),
+      dropDocRef: (docRef, targetId, zone) => this.drag.dropDocRef(docRef, targetId, zone),
       endDrag: () => this.drag.end(),
 
       /**
@@ -6206,6 +6223,7 @@ export class BlockEditor {
     this.pinned = new Set()
     this.bsel.blockSel = null
     this.bsel.mouseSel = null
+    this.bsel.edgeTextDrag = null
     this.mirrorSel = null
     this.forgetMirrorRemembers()
     this.container.classList.remove('blocksel-drag')

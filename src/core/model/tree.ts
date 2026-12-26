@@ -1637,13 +1637,29 @@ export function dropMoveExternal(
   targetId: string | null,
   pos: 'before' | 'after' | 'inside',
 ): MovePlan | null {
+  if (targetId !== null) {
+    if (dragged.id === targetId) return null
+    if (descendants(dragged).some((b) => b.id === targetId)) return null
+  }
+  return dropInsertSiteExternal(doc, targetId, pos)
+}
+
+/**
+ * 外部**引用**的落点：被引用的源不搬动，只按目标位置算。
+ *
+ * 与 `dropMoveExternal` 的差别只剩「不查源子树」——引用是一条边，不是包含结构；
+ * 库文档正开着时把它的目录行拖回自己正文里，源就在这份 doc 的根上，不该被搬动守卫误杀。
+ */
+export function dropInsertSiteExternal(
+  doc: Doc,
+  targetId: string | null,
+  pos: 'before' | 'after' | 'inside',
+): MovePlan | null {
   if (targetId === null) {
     const root = doc.roots[doc.roots.length - 1]
     if (!root || typeDeclOf(root).children === 'none' || styleOf(root) === 'p') return null
     return { parentId: root.id, index: root.children.length }
   }
-  if (dragged.id === targetId) return null
-  if (descendants(dragged).some((b) => b.id === targetId)) return null
   const tgt = locate(doc, targetId)
   if (!tgt) return null
   if (pos === 'inside') {

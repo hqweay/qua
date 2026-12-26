@@ -116,8 +116,8 @@ test('+ 添加面板菜单与空态启动器共用同一组真实面板与禁用
   assert.match(docks, /function openAddPanelMenu\(side: 'left' \| 'right', trigger: HTMLElement\): void \{[\s\S]*?deps\.layers\.openMenu\(\{[\s\S]*?title: t\('ui\.dock\.addPanel'\)[\s\S]*?width: MENU_WIDTHS\.compact[\s\S]*?searchable: false/, '复用 Layers 紧凑菜单与键盘约定')
   assert.match(docks, /const launcher = syncLauncher\(side\)[\s\S]*?renderDockStack\(slot\.stack, entries, launcher\.el, soloOf\(side\)\)/, '空页签用同一个启动器替代单行文案')
   assert.match(docks, /launcher\.sync\(panelViewRows\(\), \(id\) => runPanelChoice\(side, id as DockPanelId\)\)/, '启动器点击走同一条面板动作路由')
-  assert.match(docks, /if \(id === 'assistant'\) \{\s*assistantBridge\(\)\?\.open\(\)/, '助手项打开右槽助手面板')
-  assert.match(docks, /if \(bridge\?\.active\) bridge\.hide\(\)/, '助手占右槽时选择普通面板先只隐助手，保留右槽状态')
+  assert.match(docks, /if \(id === 'assistant'\) \{\s*openAssistantDock\(\)/, '助手项打开右槽助手系统面')
+  assert.doesNotMatch(docks, /assistantBridge/, '普通面板不再需要先隐助手：助手只是槽的系统面')
 
   assert.match(dockUi, /const isEmpty = entries\.every\(\(e\) => e\.el\.hidden\)/, '「卡片为空/槽为空」唯一判据')
   assert.match(dockUi, /stack\.dataset\.empty = '1'/, '空栈标记给居中启动器布局')

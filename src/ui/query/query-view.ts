@@ -2609,13 +2609,13 @@ export class ViewHost {
     if (slice) this.sliceTree?.tree.render()
   }
 
-  /** 现成的条件从「这块查询此刻的结果」里找；一条结果都没有就给全部标签 */
+  /**
+   * 现成的条件从「这块查询此刻的结果」里找。一条结果都没有就没有「现成的」——
+   * 「标签」「身份」这些全库的维度走添加菜单的一级，不在这里补一张假的值层。
+   */
   private conditionSuggest(): TreeSuggestion[] {
     const src = this.source
     const records = src.kind === 'children' ? childrenRecords(src.blockId, this.deps.kb) : this.filterCandidates().records
-    if (records.length === 0) {
-      return this.tagChoices().map((x) => ({ id: `tag:${x.id}`, label: x.label, group: 'dir/0-tags', icon: 'lucide:hash', row: { kind: 'tag', value: x.id } }))
-    }
     const table = fieldTableOf(this.deps.kb.roots())
     const fields = this.deps.fields(undefined)
     const labelOfId = (id: string): string => {

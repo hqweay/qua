@@ -187,6 +187,7 @@ export function fieldRows(block: Block, forest: readonly Block[], derive?: RowDe
   const lazyLook = (): ChoiceLookup =>
     derive ? (derive.look ??= choiceLookupOf(forest)) : (look ??= choiceLookupOf(forest))
 
+  const danglingDeclared = new Set<string>()
   for (const tag of resolveTagIds(block, tags)) {
     for (const propId of declaredFieldIds(tag)) {
       const existing = rows.get(propId)
@@ -194,12 +195,23 @@ export function fieldRows(block: Block, forest: readonly Block[], derive?: RowDe
         existing.sources.push(tag)
         continue
       }
-      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [tag], order++, forest, lazyLook, fields))
+      const def = defs.get(propId)
+      // 声明指向的定义已不在库里（进回收站/被清除）：悬空声明是合法中间态，
+      // 读路径跳过它（与 declaredFields／gutter／API 投影同一条），恢复定义后自动接回。
+      if (!def) {
+        danglingDeclared.add(propId)
+        continue
+      }
+      rows.set(propId, fieldRowOf(block, propId, def, [tag], order++, forest, lazyLook, fields))
     }
   }
 
+  const ownSlots = new Set(ownPropIds(block))
   for (const propId of ownFieldIds(block)) {
     if (rows.has(propId)) continue
+    // 悬空声明带来的值不冒充「本块自有」（除非有显式自有槽）：它跟着声明一起休眠，
+    // 恢复定义后回到声明行；否则这里会长出一行无法从标签上摘掉的「未知属性」。
+    if (danglingDeclared.has(propId) && !ownSlots.has(propId)) continue
     rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
   }
 
@@ -232,7 +244,10 @@ export function fieldRowsWithParent(
   const merged = [...rows]
   for (const propId of childDisplayPropsResolved(parent, shared.lookup ?? childPropsLookupOf(forest, blocksById))) {
     if (merged.some((r) => r.propId === propId)) continue
-    merged.push(fieldRowOf(block, propId, shared.defs.get(propId), [], order++, forest, lazyLook, shared.fields))
+    const def = shared.defs.get(propId)
+    // 悬空显示声明（定义已删）跳过：没有 kind 可画，也不是这一块自己的值。
+    if (!def) continue
+    merged.push(fieldRowOf(block, propId, def, [], order++, forest, lazyLook, shared.fields))
   }
   return merged.sort((a, b) => a.order - b.order)
 }
@@ -529,6 +544,7 @@ export function belowFieldsFor(
   for (const block of blocks) {
     const rows = new Map<string, FieldRow>()
     let order = 0
+    const danglingDeclared = new Set<string>()
     for (const tag of resolveTagIds(block, tags)) {
       for (const propId of declaredFieldIds(tag)) {
         const existing = rows.get(propId)
@@ -536,20 +552,29 @@ export function belowFieldsFor(
           existing.sources.push(tag)
           continue
         }
-        rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [tag], order++, forest, lazyLook, fields))
+        const def = defs.get(propId)
+        if (!def) {
+          danglingDeclared.add(propId)
+          continue
+        }
+        rows.set(propId, fieldRowOf(block, propId, def, [tag], order++, forest, lazyLook, fields))
       }
     }
+    const ownSlots = new Set(ownPropIds(block))
     for (const propId of ownFieldIds(block)) {
       if (rows.has(propId)) continue
+      if (danglingDeclared.has(propId) && !ownSlots.has(propId)) continue
       rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
     }
     // 父块声明（`_childProps`，含父块标签的声明）排在子块自己的行之后；
     // 子块已有的 propId 不重复出。有值才显示是同一条纪律（engine 行恒有值；
-    // 普通属性子块没填就不出空行）
+    // 普通属性子块没填就不出空行）。悬空显示声明（定义已删）跳过，与标签声明同一条。
     const parent = parentOf?.(block.id) ?? null
     for (const propId of childDisplayPropsResolved(parent, lookup)) {
       if (rows.has(propId)) continue
-      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
+      const def = defs.get(propId)
+      if (!def) continue
+      rows.set(propId, fieldRowOf(block, propId, def, [], order++, forest, lazyLook, fields))
     }
     // 白名单在场＝**显式要这几栏**：没有声明、没有值的也补一行（待填也要看得见）
     if (scope.wanted !== undefined) {

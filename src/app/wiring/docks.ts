@@ -28,6 +28,7 @@ import {
   findDock,
   findInForest,
   isLibraryRoot,
+  isSurfaceEntry,
   findByAlias,
   insertBarEntry,
   isBarEntry,
@@ -99,27 +100,19 @@ import { bindDropTarget, setDragCard } from '../../view/dnd.ts'
 import { bindWindowDrop } from '../../ui/dock/dock-windows.ts'
 import { DockLauncher, type DockLauncherItem } from '../../ui/dock/dock-launcher.ts'
 import { renderSlotTabs, type SlotTabsHandlers } from '../../ui/dock/slot-tabs.ts'
-import { renderIcon } from '../../view/icons.ts'
 import { renderPinBar, renderPinGroup, type PinBarItem, type PinDropSpot } from '../../ui/chrome/pin-bar.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { entryView } from './pin-bar-model.ts'
 import { pinnableEntries } from './pin-catalog.ts'
 import type { PluginsController } from './plugins.ts'
 import { whenDocLoaded } from '../doc-load.ts'
-
-/** 右槽共享助手面板的装配桥（只在桌面版可用；由 `main.ts` 用助手入口闭包提供） */
-export interface DockAssistantPanel {
-  /** 助手面板此刻真的接管着右槽 */
-  active: boolean
-  /** 展开/聚焦助手（接管右槽；新建空会话由入口闭环负责） */
-  open: () => void
-  /** 同槽切到普通面板／页签：助手让位，保留右槽打开并露卡片栈（用户退出助手按进入时底态恢复右槽） */
-  hide: () => void
-}
+import { whenDockStill } from '../../ui/dock/dock-motion.ts'
 
 export type DocksDeps = {
-  /** 右槽助手桥：不可用（Web）返回 null；左槽菜单/启动器也用它决定可否与是否已打开 */
-  assistantPanel?: () => DockAssistantPanel | null
+  /** 助手可用（桌面版有桥）：面板菜单与启动器据此决定是否列「助手」 */
+  assistantAvailable?: () => boolean
+  /** 右槽系统面的助手身体：把会话视图挂进槽给的宿主节点 */
+  mountAssistantDock?: (host: HTMLElement) => void
   kb: MemoryKb
   /** 换库会整体替换 `ws`，不能传值 */
   getWs: () => Workspace
@@ -337,6 +330,7 @@ export function setupDocks(deps: DocksDeps) {
    * 整面页签只放一样东西，不能被顺手塞进第二张。
    */
   const cardTabOf = (side: 'left' | 'right'): DockTab => {
+    clearSurface(side)
     const now = tabOf(side)
     if (!now.full) return now
     const slot = slotOf(side)
@@ -409,6 +403,7 @@ export function setupDocks(deps: DocksDeps) {
    * 判据与反链卡同一份——带输入框/编辑器的卡不能每次重画重建。
    */
   const searchCards = new Map<string, SearchCard>()
+  const surfaceHosts = new Map<string, HTMLElement>()
   /** 视图实例缓存键：侧别 + tab + 实例卡 key（每张 tab 各自一份，同一张面在两叠里互不共享） */
   const viewKey = (side: 'left' | 'right', tabId: string, key: string): string => `${side}:${tabId}:${key}`
 
@@ -1085,6 +1080,12 @@ export function setupDocks(deps: DocksDeps) {
     const on = dockRailShown(deps.prefs())
     if (on) document.body.dataset.dockRail = '1'
     else delete document.body.dataset.dockRail
+    // 系统面占满该侧槽时，那一侧的窄条同让位并收回它的边距（唯一判据 surfaceOf，不写第二份）
+    for (const side of ['left', 'right'] as const) {
+      const key = side === 'left' ? 'dockSurfaceLeft' : 'dockSurfaceRight'
+      if (on && surfaceOf(side) !== null) document.body.dataset[key] = '1'
+      else delete document.body.dataset[key]
+    }
     if (!on) return
     for (const side of ['left', 'right'] as const) {
       const rail = document.getElementById(`dock-rail-${side}`)
@@ -1095,8 +1096,7 @@ export function setupDocks(deps: DocksDeps) {
       renderSlotTabs(rail, models, {
         ...tabHandlersOf(side, models),
         activate: (id) => {
-          const covered = side === 'right' && assistantBridge()?.active === true
-          const here = deps.slotOpen(side) && !covered && tabOf(side).id === id
+          const here = deps.slotOpen(side) && tabOf(side).id === id
           if (here) {
             deps.setDockOpen(side, false)
             return
@@ -1105,30 +1105,7 @@ export function setupDocks(deps: DocksDeps) {
           activateSlotCardsTab(side, id)
         },
       })
-      if (side === 'right') paintRailAssistant(rail)
     }
-  }
-
-  /** 助手接管整个右槽、不是页签：在窄条里给它一格固定入口，再点收起 */
-  function paintRailAssistant(rail: HTMLElement): void {
-    const old = rail.querySelector<HTMLButtonElement>(':scope > .dock-rail-assistant')
-    if (!assistantBridge()) {
-      old?.remove()
-      return
-    }
-    if (old) return
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'dock-tab dock-rail-assistant'
-    btn.dataset.tip = t('ui.dock.panel.assistant')
-    btn.setAttribute('aria-label', t('ui.dock.panel.assistant'))
-    renderIcon(btn, 'lucide:sparkles', 'sparkles')
-    btn.addEventListener('click', () => {
-      const bridge = assistantBridge()
-      if (bridge?.active && deps.slotOpen('right')) deps.setDockOpen('right', false)
-      else bridge?.open()
-    })
-    rail.prepend(btn)
   }
 
   /**
@@ -1181,7 +1158,7 @@ export function setupDocks(deps: DocksDeps) {
       tab = { id: `tab-${uuidv7Hex()}`, title: '', cards: [entry], solo: null, full: true }
       slotOf(at).tabs.push(tab)
     }
-    if (at === 'right' && assistantBridge()?.active) assistantBridge()!.hide()
+    clearSurface(at)
     slotOf(at).activeTab = tab.id
     deps.setDockOpen(at, true)
     saveTabState()
@@ -1192,6 +1169,7 @@ export function setupDocks(deps: DocksDeps) {
     const found = findDock(tab.cards, key)
     const entry = found?.list[found.index]
     if (!found || !entry || !canFillTab(entry)) return
+    clearSurface(side)
     found.list.splice(found.index, 1)
     if (tab.solo === key) tab.solo = null
     const full: DockTab = { id: `tab-${uuidv7Hex()}`, title: '', cards: [entry], solo: null, full: true }
@@ -1341,6 +1319,7 @@ export function setupDocks(deps: DocksDeps) {
     }
     dstTab.cards.push(entry)
     if (dstTab.solo !== null && dstTab.solo !== src.key) dstTab.solo = null
+    clearSurface(side)
     slotOf(side).activeTab = tabId
     saveTabState()
   }
@@ -1349,15 +1328,69 @@ export function setupDocks(deps: DocksDeps) {
 
   const launchers = new Map<'left' | 'right', DockLauncher>()
 
-  function assistantBridge(): DockAssistantPanel | null {
-    return deps.assistantPanel?.() ?? null
+  /** 槽当前的系统面（如助手）：与底态 tabs 摆放正交，占满整个槽、页签条让位、不进页签条 */
+  const surfaceOf = (side: 'left' | 'right'): DockEntry | null => {
+    const entry = slotOf(side).surface
+    return isSurfaceEntry(entry) ? entry! : null
+  }
+  const isAssistantSurface = (entry: DockEntry | null): boolean =>
+    entry?.kind === 'utility' && entry.face === 'assistant'
+  /** 切回卡片面：清掉系统面（不关槽）；返回是否真的清掉了一层系统面 */
+  function clearSurface(side: 'left' | 'right'): boolean {
+    if (slotOf(side).surface === undefined) return false
+    delete slotOf(side).surface
+    surfaceOpenedSlot[side] = false
+    return true
+  }
+  /** 系统面打开时顺带把原本关着的槽打开：记下这一笔，收起时收回 */
+  const surfaceOpenedSlot: Record<'left' | 'right', boolean> = { left: false, right: false }
+  /** 助手系统面此刻在右槽里激活且右槽可见 */
+  const assistantDockActive = (): boolean =>
+    isAssistantSurface(surfaceOf('right')) && deps.slotOpen('right')
+  /** 显示助手系统面：占满整个右槽（页签条让位），底态页签摆放原样保留 */
+  function openAssistantDock(): void {
+    const slot = slotOf('right')
+    const already = isAssistantSurface(surfaceOf('right'))
+    if (already && deps.slotOpen('right')) return
+    if (!already) slot.surface = { kind: 'utility', face: 'assistant' }
+    if (!deps.slotOpen('right')) surfaceOpenedSlot.right = true
+    else surfaceOpenedSlot.right = false
+    if (!deps.slotOpen('right')) deps.setDockOpen('right', true)
+    renderDocks()
+  }
+  /** 收起助手系统面：回到槽的卡片面；若槽是为它才打开的，一并收回 */
+  function closeAssistantDock(): void {
+    const slot = slotOf('right')
+    if (!isAssistantSurface(surfaceOf('right'))) return
+    const reopenWasClosed = surfaceOpenedSlot.right
+    surfaceOpenedSlot.right = false
+    if (reopenWasClosed) deps.setDockOpen('right', false)
+    else {
+      delete slot.surface
+      renderDocks()
+    }
+  }
+
+  /**
+   * 关槽时系统面跟着槽一起滑出去：等停稳再撤，不然滑走那一刻露出来的是原来的卡片。
+   * 没在动（启动、减动效）就当场撤；滑到一半又被打开了就留着这面不撤。
+   */
+  function clearDockSurfaceAfterSlide(side: 'left' | 'right'): boolean {
+    const entry = slotOf(side).surface
+    if (entry === undefined) return false
+    whenDockStill(() => {
+      if (slotOf(side).surface !== entry || deps.slotOpen(side)) return
+      delete slotOf(side).surface
+      surfaceOpenedSlot[side] = false
+      renderDocks()
+    })
+    return true
   }
 
   function panelItems(): DockPanelItem[] {
-    const bridge = assistantBridge()
     return dockPanelItems({
-      assistantAvailable: bridge !== null,
-      assistantActive: bridge?.active === true,
+      assistantAvailable: deps.assistantAvailable?.() ?? false,
+      assistantActive: assistantDockActive(),
       hasBlocks: deps.kb.roots().length > 0,
     })
   }
@@ -1377,17 +1410,12 @@ export function setupDocks(deps: DocksDeps) {
 
   /**
    * 添加面板/空态启动器的唯一执行路由：每项都落到已有的入口
-   * （addUtility/addDerived/addShortcut/助手入口/新建空白页签），不造第二套写路径。
-   * 普通面板落进右槽而助手正占着时，先只隐藏助手（保留右槽与助手状态）再露卡片栈。
+   * （addUtility/addDerived/addShortcut/系统面/新建空白页签），不造第二套写路径。
    */
   function runPanelChoice(side: 'left' | 'right', id: DockPanelId): void {
     if (id === 'assistant') {
-      assistantBridge()?.open()
+      openAssistantDock()
       return
-    }
-    if (side === 'right') {
-      const bridge = assistantBridge()
-      if (bridge?.active) bridge.hide()
     }
     switch (id) {
       case 'longlib':
@@ -1469,19 +1497,10 @@ export function setupDocks(deps: DocksDeps) {
     return ''
   }
 
-  /** 普通页签激活：助手接管右槽时先让位，保留右槽打开与助手状态再切页签 */
+  /** 页签激活：点任意页签都从系统面回到卡片面，再切到那一张 */
   function activateSlotCardsTab(side: 'left' | 'right', id: string): void {
-    const slot = slotOf(side)
-    if (!slot.tabs.some((t) => t.id === id)) return
-    if (side === 'right') {
-      const bridge = assistantBridge()
-      if (bridge?.active) {
-        slot.activeTab = id
-        bridge.hide()
-        saveTabState()
-        return
-      }
-    }
+    if (!slotOf(side).tabs.some((t) => t.id === id)) return
+    clearSurface(side)
     activateTab(side, id)
   }
 
@@ -1512,6 +1531,7 @@ export function setupDocks(deps: DocksDeps) {
   function renderSlot(side: 'left' | 'right', slot: DockSlotEls): void {
     const activeTab = tabOf(side)
     const cards = activeTab.cards
+    const surface = surfaceOf(side)
     // 窗口实例按「tab + 块」建：同块出现在不同 tab 时各自独立，同 tab 内顺序与键保持稳定
     const instances: { key: string; blockId: string; tabId: string }[] = []
     for (const tab of slotOf(side).tabs) {
@@ -1522,49 +1542,59 @@ export function setupDocks(deps: DocksDeps) {
     }
     const winCards = windows ? windows[side].sync(instances) : new Map<string, HTMLElement>()
     const entries: DockCardEntry[] = []
-    for (const card of cards) {
-      // 种类由 `kind` 说，不由字符串形状猜：改 id 生成方案也不会让某种卡整片消失
-      const key = dockKey(card)
-      if (card.kind === 'cmd') {
-        entries.push({ id: key, el: actionTile(side, card), size: 'small' })
-        continue
-      }
-      if (card.kind === 'shortcut') {
-        // 目标块被删也照画这一格：位置稳定优先于可用性过滤（置灰由 tile 自己说）
-        entries.push({ id: key, el: shortcutTile(side, card.block), size: 'small' })
-        continue
-      }
-      if (card.kind === 'derived') {
-        entries.push({ ...derivedCard(side, activeTab.id, card), size: 'large' })
-        continue
-      }
-      if (card.kind === 'utility') {
-        // 工具面住进槽：与反链卡同型的持久卡（里面有输入框/编辑器）；渲染穷举在 faceCard 里
-        const el = faceCard(side, activeTab.id, card)
+    if (surface) {
+      const el = faceCard(side, activeTab.id, surface as Extract<DockEntry, { kind: 'utility' }>)
+      if (el) entries.push({ id: dockKey(surface), el, size: 'large' })
+    } else {
+      for (const card of cards) {
+        // 种类由 `kind` 说，不由字符串形状猜：改 id 生成方案也不会让某种卡整片消失
+        const key = dockKey(card)
+        if (card.kind === 'cmd') {
+          entries.push({ id: key, el: actionTile(side, card), size: 'small' })
+          continue
+        }
+        if (card.kind === 'shortcut') {
+          // 目标块被删也照画这一格：位置稳定优先于可用性过滤（置灰由 tile 自己说）
+          entries.push({ id: key, el: shortcutTile(side, card.block), size: 'small' })
+          continue
+        }
+        if (card.kind === 'derived') {
+          entries.push({ ...derivedCard(side, activeTab.id, card), size: 'large' })
+          continue
+        }
+        if (card.kind === 'utility') {
+          // 工具面住进槽：与反链卡同型的持久卡（里面有输入框/编辑器）；渲染穷举在 faceCard 里
+          const el = faceCard(side, activeTab.id, card)
+          if (el) entries.push({ id: key, el, size: 'large' })
+          continue
+        }
+        if (card.kind === 'plugin') {
+          const view = deps.plugins()?.panel(card.plugin, card.panel, viewKey(side, activeTab.id, key))
+          if (!view) continue
+          const close = { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, key) }
+          entries.push({ id: key, el: shellFor(side, key, { id: key, title: view.title, body: view.body, close }), size: 'large' })
+          continue
+        }
+        if (card.kind === 'tray') {
+          // 空盘不画（写出已解散；旧字节里读来的空盘在这里不露面，等第一次写把它带走）
+          if (card.cards.length === 0) continue
+          entries.push(trayCard(side, card))
+          continue
+        }
+        const el = winCards.get(windowInstanceKey(activeTab.id, card.block))
         if (el) entries.push({ id: key, el, size: 'large' })
-        continue
       }
-      if (card.kind === 'plugin') {
-        const view = deps.plugins()?.panel(card.plugin, card.panel, viewKey(side, activeTab.id, key))
-        if (!view) continue
-        const close = { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, key) }
-        entries.push({ id: key, el: shellFor(side, key, { id: key, title: view.title, body: view.body, close }), size: 'large' })
-        continue
-      }
-      if (card.kind === 'tray') {
-        // 空盘不画（写出已解散；旧字节里读来的空盘在这里不露面，等第一次写把它带走）
-        if (card.cards.length === 0) continue
-        entries.push(trayCard(side, card))
-        continue
-      }
-      const el = winCards.get(windowInstanceKey(activeTab.id, card.block))
-      if (el) entries.push({ id: key, el, size: 'large' })
     }
     const tabModels = tabModelsOf(side)
     slot.tabsEl.dataset.dockSide = side
     renderSlotTabs(slot.tabsEl, tabModels, tabHandlersOf(side, tabModels))
-    if (activeTab.full) slot.root.dataset.full = '1'
+    if (surface) slot.root.dataset.surface = '1'
+    else delete slot.root.dataset.surface
+    if (activeTab.full && !surface) slot.root.dataset.full = '1'
     else delete slot.root.dataset.full
+    const fullKey = side === 'left' ? 'dockFullLeft' : 'dockFullRight'
+    if ((activeTab.full || surface !== null) && deps.slotOpen(side)) document.body.dataset[fullKey] = '1'
+    else delete document.body.dataset[fullKey]
     const launcher = syncLauncher(side)
     renderDockStack(slot.stack, entries, launcher.el, soloOf(side))
     syncTileCols(slot.stack)
@@ -1652,9 +1682,19 @@ export function setupDocks(deps: DocksDeps) {
       case 'settings':
         // 设置不进槽：没有「钉着看设置」的场景，它只住中心（画廊也不给添加行）
         return null
-      case 'assistant':
-        // 助手不是可拖进槽的卡身：右槽共享面板由装配层的单一会话视图占位（画廊也不给添加行）
-        return null
+      case 'assistant': {
+        // 助手是槽的系统面：宿主节点由槽给，会话视图挂进来（同一会话的右槽视图）
+        if (!deps.mountAssistantDock) return null
+        const id = `${side}:${entry.face}`
+        let host = surfaceHosts.get(id)
+        if (!host) {
+          host = document.createElement('div')
+          host.className = 'dock-surface-host'
+          surfaceHosts.set(id, host)
+        }
+        deps.mountAssistantDock(host)
+        return host
+      }
     }
   }
 
@@ -2366,7 +2406,7 @@ export function setupDocks(deps: DocksDeps) {
       const tab = cardTabOf(at)
       tab.cards.push(entry)
       tab.solo = null
-    }
+    } else clearSurface(at)
     if (!deps.slotOpen(at)) {
       dock[at].open = true
       deps.noteSlotChanged(at)
@@ -3099,6 +3139,11 @@ export function setupDocks(deps: DocksDeps) {
     openPluginPanel,
     openFullPanel,
     cardToFull,
+    openAssistantDock,
+    closeAssistantDock,
+    assistantDockActive,
+    /** 槽被关掉时等滑完再清掉系统面：不让「看不见的激活面」留到下次开槽，也不在滑走前换脸 */
+    clearDockSurface: (side: 'left' | 'right'): boolean => clearDockSurfaceAfterSlide(side),
     /** 目录内容变了：只重画已经摆出来的那几张目录 */
     syncDocTrees: (): void => {
       for (const inst of docTrees.values()) inst.sync()

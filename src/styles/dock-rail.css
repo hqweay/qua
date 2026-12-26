@@ -10,6 +10,19 @@ body[data-dock-rail='1'] #app {
 body[data-dock-rail='1'] .dock > .dock-tabs {
   display: none;
 }
+/* 槽在显示系统面（如助手）时整个槽归它：该侧窄条同让位，并收回那一侧为窄条留的边距 */
+body[data-dock-rail='1'][data-dock-surface-left='1'] #dock-rail-left,
+body[data-dock-rail='1'][data-dock-surface-right='1'] #dock-rail-right {
+  display: none;
+}
+body[data-dock-rail='1'][data-dock-surface-left='1'] #app {
+  --dock-rail-w: 0px;
+  padding-inline-start: 0;
+  padding-inline-end: var(--ui-dock-rail-w);
+}
+body[data-dock-rail='1'][data-dock-surface-right='1'] #app {
+  padding-inline-end: 0;
+}
 /* 整面页签的正文直接接在顶栏下面，横排让位后不留空行 */
 body[data-dock-rail='1'] .dock-rail {
   position: absolute;
@@ -56,16 +69,11 @@ body[data-dock-rail='1'] .dock-rail {
   block-size: var(--ui-topbar-btn);
   border-radius: var(--ui-radius-lg);
 }
-/* 槽收着（或右槽被助手接管）时，没有哪一格是「正在看的」 */
+/* 槽收着时，没有哪一格是「正在看的」 */
 body[data-dock-left='closed'] #dock-rail-left .dock-tab[data-active='1'],
-body[data-dock-right='closed'] #dock-rail-right .dock-tab[data-active='1'],
-body[data-assistant='dock'] #dock-rail-right .dock-tab[data-active='1'] {
+body[data-dock-right='closed'] #dock-rail-right .dock-tab[data-active='1'] {
   background: transparent;
   color: var(--ui-text-tertiary);
-}
-body[data-assistant='dock']:not([data-dock-right='closed']) .dock-rail-assistant {
-  background: var(--ui-bg-current);
-  color: var(--ui-text);
 }
 .dock-rail .dock-tab[data-tab-drop='before'] {
   box-shadow: inset 0 2px 0 var(--ui-accent);
@@ -76,6 +84,16 @@ body[data-assistant='dock']:not([data-dock-right='closed']) .dock-rail-assistant
 /* 左格从窄条顶上开始：开关落在窄条那一列的正中 */
 body[data-dock-rail='1']:not([data-platform='darwin']) {
   --topbar-left-pad: var(--ui-gap-3);
+}
+/* 右上没有原生窗控占着的列（mac／浏览器），右槽开关也落进右窄条那一列的正中；
+   非 mac 的右上窗控压着窄条顶，开关仍留在窗控左侧 */
+body[data-dock-rail='1'][data-platform='darwin'],
+body[data-dock-rail='1']:not([data-platform]) {
+  --topbar-right-pad: 0px;
+}
+body[data-dock-rail='1'][data-platform='darwin'] .topbar-main,
+body[data-dock-rail='1']:not([data-platform]) .topbar-main {
+  padding-inline-end: var(--ui-gap-3);
 }
 
 /* ---------------------------------------------------------- 整面页签

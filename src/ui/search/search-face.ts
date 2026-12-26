@@ -576,7 +576,7 @@ export class SearchFace {
     this.root.parentElement?.removeChild(this.root)
   }
 
-  /** 词随打开带过来一次；之后这个 tab 自己管自己的词 */
+  /** 词随打开带过来一次；之后这面自己管自己的词 */
   setTerm(term: string): void {
     if (this.disposed) return
     // 已经按这个词查了（或别的口径已接手）⇒ 丢掉还挂着的防抖定时器，避免补发一枪
@@ -700,7 +700,8 @@ export class SearchFace {
     this.pane.dispose()
   }
 
-  private term(): string {
+  /** 现在搜的词（历史快照用：离开时记下来，回来接着搜同一个词；与查询同一个裁剪口径） */
+  term(): string {
     return this.input.value.trim()
   }
 

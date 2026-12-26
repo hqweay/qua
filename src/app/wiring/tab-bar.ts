@@ -7,6 +7,7 @@ import { t } from '../../core/infra/msg.ts'
 import type { Prefs } from '../../core/infra/workspace.ts'
 import { mountTabRail } from '../../ui/chrome/tab-rail.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
+import type { TabInfo } from './pages.ts'
 
 export interface TabBarDeps {
   rail: HTMLElement
@@ -18,6 +19,9 @@ export interface TabBarDeps {
   save: () => void
   /** 摆法变了 ⇒ 整条按新摆法重画一遍 */
   repaint: () => void
+  listTabs: () => readonly TabInfo[]
+  activateTab: (id: string) => void
+  newTab: () => void
   listClosed: () => ClosedTab[]
   reopen: (key?: string) => boolean
   toast: (text: string) => void
@@ -63,32 +67,64 @@ export function setupTabBar(deps: TabBarDeps) {
       label: entry.title,
       hint: closedAgo(entry.at, now),
       icon: entry.icon,
-      group: t('ui.tabs.closedGroup'),
       onActivate: () => {
         deps.reopen(closedTabKey(entry))
       },
     }))
   }
-  const showClosed = (from?: HTMLElement | DOMRect): boolean => {
-    const rows = closedRows()
-    if (rows.length === 0) {
-      deps.toast(t('ui.tabs.closedEmpty'))
-      return true
-    }
+  /**
+   * 全部页签与最近关闭是同一张切换面的两页：搜索、键盘、焦点归还、锚位都共用一层，
+   * 只切行集；入口只报「从哪个按钮来、先看哪一页」，不各写一份菜单形状。
+   */
+  const openSwitcher = (initial: 'all' | 'closed', from?: HTMLElement | DOMRect): boolean => {
+    const tabs = deps.listTabs()
+    const openRows: Row[] = [
+      ...tabs.map((tab) => ({
+        id: tab.id,
+        label: tab.title,
+        ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
+        hint: tab.current ? t('ui.tabs.current') : '',
+        // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
+        icon: tab.icon,
+      })),
+      // 条装满后 `+` 会随 tab 滚出视口，新建入口必须跟着溢出物收进集合。
+      {
+        id: 'tab/new',
+        label: t('ui.tabs.new'),
+        icon: 'lucide:plus',
+        onActivate: () => {
+          deps.newTab()
+        },
+      },
+    ]
     const anchorEl = from instanceof HTMLElement ? from : rail.closedTrigger() ?? (deps.listEl.hidden ? deps.addEl : deps.listEl)
     layers.openMenu({
-      rows,
+      tabs: [
+        { id: 'all', label: t('ui.tabs.group'), rows: openRows },
+        {
+          id: 'closed',
+          label: t('ui.tabs.closedGroup'),
+          rows: closedRows(),
+          emptyText: t('ui.tabs.closedEmpty'),
+          emptyHint: '',
+        },
+      ],
+      initialTab: initial,
+      anchor: from instanceof DOMRect ? from : anchorEl.getBoundingClientRect(),
       ...(from instanceof DOMRect
-        ? { anchor: from, triggerKey: 'cmd:core.tab/recently-closed' }
-        : { anchor: anchorEl.getBoundingClientRect(), trigger: anchorEl }),
-      title: t('ui.tabs.closedGroup'),
+        ? { triggerKey: 'cmd:core.tab/recently-closed' }
+        : { trigger: anchorEl }),
+      align: 'center',
       width: MENU_WIDTHS.standard,
       searchable: true,
       placeholder: t('ui.tabs.search'),
-      onPick: () => {},
+      onPick: (row) => {
+        deps.activateTab(row.id)
+      },
     })
     return true
   }
+  const showClosed = (from?: HTMLElement | DOMRect): boolean => openSwitcher('closed', from)
 
   const rail = mountTabRail({
     rail: deps.rail,
@@ -108,6 +144,7 @@ export function setupTabBar(deps: TabBarDeps) {
     setSide,
     toggleVertical,
     toggleRail,
+    openSwitcher,
     showClosed,
     closedRows: () => closedRows(CLOSED_IN_LIST),
     /** 恢复最近一张；没有可恢复的就说一句，别让快捷键看起来没反应 */

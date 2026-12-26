@@ -1047,6 +1047,11 @@ button.queryview-chip:hover {
    */
   --ui-blk-gutter: var(--vcard-gutter);
 }
+/* 卡片列距收紧只针对「只有块标」的行首；`.left` 带上身份图标后它是内容，
+   负右边距不能再吃它——回到正文列距，图标后才给正文一格呼吸（与正文行同宽）。 */
+.vcard-body .blk:has(> .left > .identity) {
+  column-gap: var(--ui-gap-4);
+}
 
 /* 卡片的面不叠图片身体的 10px 底缝：卡片 padding 已经是底部的呼吸 */
 .vcard-body > .block-rows > .blk[data-depth='0'][data-asset='1'] > .blk-asset-body {

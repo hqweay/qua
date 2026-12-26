@@ -401,6 +401,10 @@ export interface EditorBridge {
   ) => void
   /** 回收站已删块落手：恢复并移动到落点（单笔事务／一次撤销） */
   dropTrashDrag: (draggedId: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => void
+  /** 目录行文档拖进正文的可落性（目标在这份 doc 里即可；插引用不查源子树） */
+  acceptDocRef: (docRef: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => boolean
+  /** 目录行文档落手：在落点插一枚指向该文档的引用块，不搬动文档 */
+  dropDocRef: (docRef: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => void
   /** 结束拖拽（清掉预览）*/
   endDrag: () => void
   /** 当前是否处于组合期 */
@@ -526,6 +530,8 @@ export interface EditorBridge {
    * preventDefault 并压掉紧随的 click 导航；false = 照常走原生/pending。
    */
   beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean, blockIntent?: boolean) => boolean
+  /** 原子边缘按下（光标已落在原子边）后记下拖选锚：拖动越阈值由 `updateMouseSelect` 延伸成文字选区 */
+  armAtomEdgeTextDrag: (clientX: number, clientY: number) => void
   updateMouseSelect: (clientX: number, clientY: number) => boolean
   endMouseSelect: () => void
   /** 是否可以跳过 mouseup 的文本选区同步（块选区激活时） */
@@ -881,12 +887,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (target.closest('[data-atom-id]')) {
       /**
        * **原子边缘吸附先于一切**：吸附成功 ⇒ 光标已放好，原生放置（会吸到原子
-       * 另一侧）必须挡掉；这条缝里拖选起手也放弃——6px 带不构成拖选的起手位。
+       * 另一侧）必须挡掉；同时把这一格记成拖选锚——原子在行尾时那是唯一的
+       * 「块文本最后」位置，拖离它必须能往回选中正文，不能因为 preventDefault 丢掉。
        */
       const claimed = br.caretAtAtomEdge(blk.dataset.blockId, tx, e.clientX, e.clientY)
       if (claimed) {
         e.preventDefault()
         atomEdgeClaim.set(claimed)
+        br.armAtomEdgeTextDrag(e.clientX, e.clientY)
         return
       }
       /**
@@ -2255,6 +2263,30 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       onDrop: (draggedId, _targetId, e) => {
         const at = dropAt(e)
         at.to.dropTrashDrag(draggedId, at.targetId, at.zone)
+        at.to.onMounted()
+      },
+    }),
+  )
+  off.push(
+    bindDropTarget(c, {
+      kind: 'docRef',
+      targetId: (e) => dropAt(e).targetId,
+      accept: (id, e) => {
+        const at = dropAt(e)
+        return at.to.acceptDocRef(id, at.targetId, at.zone)
+      },
+      effect: () => 'copy',
+      hint: (_id, e) => (br.dragHit?.(e.clientX, e.clientY) ? '' : dropHint(dropAt(e).place, true)),
+      mark: (_id, e) => {
+        const at = dropAt(e)
+        const el = at.targetId ? at.to.rowEl(at.targetId) : null
+        if (el) at.to.showDropTarget(el, at.zone)
+        else at.to.showDropTarget(null, null)
+      },
+      unmark: () => br.clearDropTarget(),
+      onDrop: (draggedId, _targetId, e) => {
+        const at = dropAt(e)
+        at.to.dropDocRef(draggedId, at.targetId, at.zone)
         at.to.onMounted()
       },
     }),

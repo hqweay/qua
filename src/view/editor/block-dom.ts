@@ -1338,7 +1338,8 @@ export function makeBlockEl(
   if (documentMode) {
     const listDepth = r.depth === 0 ? 0 : (r.listDepth ?? 0)
     el.style.setProperty('--doc-list-depth', String(listDepth))
-    if (!docRoot && isListStyle(rowStyle) && canSetBlockStyle(b)) el.dataset.docList = '1'
+    /* 露面行的标记由身体里的源行承担（宿主行自己没有 .left）⇒ 不算列表行 */
+    if (!docRoot && !embedRes && isListStyle(rowStyle) && canSetBlockStyle(b)) el.dataset.docList = '1'
   }
   /**
    * **类型进 DOM**（不是角色）：主题与插件要按「这一行是什么类型的块」改外观时，

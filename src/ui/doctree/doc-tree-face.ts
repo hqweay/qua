@@ -17,7 +17,7 @@ import { Follower } from '../../view/follow.ts'
 import { landingDepth } from '../../core/model/landing.ts'
 import { t } from '../../core/infra/msg.ts'
 import { matchedNameOf } from '../../core/search/match-source.ts'
-import { clearDragBlock, currentDraggedBlockIds, currentDraggedId, draggedBlockId, hasBlockPayload, hasInternalPayload } from '../../view/dnd.ts'
+import { clearDragBlock, currentDraggedBlockIds, currentDraggedId, draggedBlockId, hasBlockPayload, hasInternalPayload, setDragDocRef } from '../../view/dnd.ts'
 import { hideNativeDragImage } from '../../view/editor/drag-ghost.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { syncChildren } from '../../view/reconcile.ts'
@@ -56,6 +56,22 @@ export interface DocTreeFaceDeps {
   drop: (from: DropSource, to: DocTreeNode, place: DropPlace) => void
   /** 「放在几处」的提示：说清楚都在哪儿 */
   placesTip?: (n: DocTreeNode) => string
+  /**
+   * 一行拖到正文里可以当引用目标：返回它指向的文档块 id。
+   * 没接 ⇒ 不提供引用载荷（大纲目录不参与正文引用拖拽）。
+   */
+  docRefOf?: (n: DocTreeNode) => string | null
+  /**
+   * 目录行的剪贴板键位（只有资料库注入；没接 ⇒ 键仍归浏览器）。
+   * `paste` 的落点是当前聚焦行；没有行 ⇒ 第一层。
+   */
+  clip?: {
+    copy: (n: DocTreeNode) => void
+    cut: (n: DocTreeNode) => void
+    paste: (target: DocTreeNode | null) => void
+    cancelCut: () => boolean
+    isCut: (n: DocTreeNode) => boolean
+  }
 }
 
 /** 同一棵树的不同面孔：抬头、空态、哪些行能加下级；行为全在组件里 */
@@ -466,6 +482,7 @@ export class DocTreeFace {
     const renaming = this.editing?.kind === 'rename' && this.editing.id === n.id
     const path = this.query.trim() === '' ? '' : docTreePath(n).map((p) => this.deps.label(p.block)).join(' / ')
     const places = this.deps.tree().byRef.get(n.ref)?.length ?? 1
+    const cut = this.deps.clip?.isCut?.(n) === true
     el.dataset.entry = n.id
     el.draggable = !renaming
     el.setAttribute('aria-level', String(n.depth + 1))
@@ -474,22 +491,23 @@ export class DocTreeFace {
     flag(el, 'active', n.id === current)
     // 同一篇放在别处的那几行：看着这一处，也认得出那几处
     flag(el, 'same', n.id !== current && current !== null && this.deps.tree().byId.get(current)?.ref === n.ref)
+    flag(el, 'cut', cut)
     flag(el, 'cursor', n.id === this.cursor)
     flag(el, 'root', n.depth === 0)
     if (this.dropMark?.id === n.id) el.dataset.drop = this.dropMark.place
     else delete el.dataset.drop
     // 内容没变就不换子节点：悬停中的按钮与正在播的过渡不被打断
-    const sig = [label, icon, open, n.kids.length > 0, renaming, path, places, n.origin, n.rule?.tag, n.rule?.gone, n.rule?.count].join('|')
+    const sig = [label, icon, open, n.kids.length > 0, renaming, path, places, cut, n.origin, n.rule?.tag, n.rule?.gone, n.rule?.count].join('|')
     if (sig === row.sig) return el
     row.sig = sig
     el.dataset.tip = [...docTreePath(n), n].map((p) => this.deps.label(p.block)).join(' / ')
-    el.replaceChildren(...this.rowParts(n, { label, icon, open, renaming, path, places }))
+    el.replaceChildren(...this.rowParts(n, { label, icon, open, renaming, path, places, cut }))
     return el
   }
 
   private rowParts(
     n: DocTreeNode,
-    v: { label: string; icon: string; open: boolean; renaming: boolean; path: string; places: number },
+    v: { label: string; icon: string; open: boolean; renaming: boolean; path: string; places: number; cut: boolean },
   ): HTMLElement[] {
     const twist = document.createElement('span')
     twist.className = 'doctree-twist'
@@ -512,7 +530,7 @@ export class DocTreeFace {
       out.push(where)
       return out
     }
-    const mark = this.markOf(n, v.places)
+    const mark = this.markOf(n, v.places, v.cut)
     if (mark) out.push(mark)
     const acts = document.createElement('span')
     acts.className = 'doctree-acts'
@@ -523,8 +541,8 @@ export class DocTreeFace {
     return out
   }
 
-  /** 行尾只说一件事：出了问题先说问题，其次自动收录的个数，再次「还放在别处」 */
-  private markOf(n: DocTreeNode, places: number): HTMLElement | null {
+  /** 行尾只说一件事：出了问题先说问题，其次已剪下这一处，再次自动收录的个数，最后「还放在别处」 */
+  private markOf(n: DocTreeNode, places: number, cut: boolean): HTMLElement | null {
     const el = document.createElement('span')
     el.className = 'doctree-mark'
     const warn = (text: string, tip: string): HTMLElement => {
@@ -540,6 +558,11 @@ export class DocTreeFace {
       renderIcon(el, 'lucide:zap', 'zap', 'sm')
       el.append(String(n.rule.count))
       el.dataset.tip = t('ui.doctree.ruleTip', { n: n.rule.count })
+      return el
+    }
+    if (cut) {
+      renderIcon(el, 'lucide:scissors', 'scissors', 'sm')
+      el.dataset.tip = t('ui.doctree.cutPending')
       return el
     }
     if (places < 2) return null
@@ -650,6 +673,23 @@ export class DocTreeFace {
       e.preventDefault()
       e.stopPropagation()
       fn()
+    }
+    const clip = this.deps.clip
+    if (clip && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      const k = e.key.toLowerCase()
+      if ((k === 'c' || k === 'x') && n) {
+        run(() => (k === 'c' ? clip.copy(n) : clip.cut(n)))
+        return
+      }
+      if (k === 'v') {
+        run(() => clip.paste(n))
+        return
+      }
+    }
+    if (clip && e.key === 'Escape' && clip.cancelCut()) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
     }
     if (e.key === 'ArrowDown') run(() => this.move(at < 0 ? 0 : at + 1))
     else if (e.key === 'ArrowUp') run(() => this.move(at < 0 ? 0 : at - 1))
@@ -846,6 +886,8 @@ export class DocTreeFace {
       draggingEntry = n.id
       e.dataTransfer.setData(ENTRY_MIME, n.id)
       e.dataTransfer.setData('text/plain', this.deps.label(n.block))
+      const docRef = this.deps.docRefOf?.(n)
+      if (docRef) setDragDocRef(e.dataTransfer, docRef)
       e.dataTransfer.effectAllowed = 'copyMove'
       if (calm() || this.query !== '') return
       hideNativeDragImage(e.dataTransfer)

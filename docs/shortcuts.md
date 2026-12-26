@@ -16,11 +16,12 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / search tags and pages (mixed and deduped, tags first on equal relevance; pages match name/content, plain members excluded; `Enter` adds a block tag, `Alt+Enter` inserts an explicit inline tag) |
 | `##` | independent search over all members (ordinary blocks, pages and tags qualify whenever they carry the block tag; combines owning tag + properties + content; `Enter`/default click inserts an inline instance-capsule reference; `Alt+Enter` inserts an explicit inline tag; backspace one `#` to return to `#`; line-start `## ` remains a heading) |
 | `Enter` / `Alt+Enter` / `Shift+Enter` in `#` or `##` | `#`: `Enter` adds a block tag (original id, page and ownership preserved); `##`: `Enter` inserts an instance-capsule reference (no host tag, no identity/rename change, no page creation); `Alt+Enter` inserts an explicit inline tag in both; `Shift+Enter` keeps member pick/create (picking an existing member in the second stage keeps a reference); `@` is unchanged |
-| `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
+| `/` | insert menu at line start: to-do, callout, code block, math, query, image, table…; type a color name (`/red`, `/yellow`, `/blue`…) to fill the whole row, or pick "Remove fill" when the row already has one |
 | `⌘⇧A` / `⌘A` | select all blocks on screen / progressive select all (text → siblings → parent → … → screen) |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |
 | `←` / `→` (inline atoms or end-of-block tag chips) | with a collapsed caret next to an ordinary reference, inline tag, or instance capsule, step through them one by one; at the end of a block, `→` enters the block-tag chips; `Enter`/`Space` opens the current one, `Ctrl+Enter`/`Ctrl+Space` (also `⌘` on macOS) opens it in a new tab; `⌫`/`Delete` removes the selected tag; the edges return to the text |
 | Mirror element selection | a block holding a single ordinary reference mirrors its target: `↑`/`↓` move across rows, `Enter` edits the source title, `Space`/`⌘Enter`/`Ctrl+Enter` opens the source, `⌘Space`/`Ctrl+Space` opens it in a new tab, `←`/`→` enter the input slots before/after the host reference |
+| Library directory | with a row focused: `⌘C` copies the document reference, `⌘V` mirrors it under the focused document (at the top level when no row is focused); `⌘X` cuts that one placement and `⌘V` moves it there; `Esc` cancels the cut |
 | `⌘⌥V` | force Markdown paste (a normal `⌘V` also builds the tree when plain text demonstrates Markdown grammar; weak signals stay literal) |
 | `⌘P` / `⌘K` / `⌘F` | command palette / global search / in-page find (current view; inside a code block it stays the code editor's own search) |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
@@ -38,6 +39,16 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `F6` | move between panes |
 | `F12` / `⌥⌘I` | developer tools (also in packaged builds) |
 | `⌘⇧[` / `⌘⇧]` / `⌃Tab` / `⌃⇧Tab` | previous / next tab (`Ctrl+Tab` / `Ctrl+Shift+Tab` outside macOS) |
+
+## Flashcard review
+
+| Key | What it does |
+|---|---|
+| `Space` | show the answer; press again for Good (scrolls first when the answer is taller than the window) |
+| `1` – `4` | Forgot / Hard / Good / Easy |
+| `Z` / `F` / `E` | undo the last grade / flag the card / edit the note in place |
+| `H` / `D` | show notes (can be set to only show on `H`) / mark "fix later" with an optional note, collected at the end of the round |
+| `Esc` | close the review window and keep your place (`Ctrl`/`⌘`-click opens review in a tab) |
 
 ## Mouse
 

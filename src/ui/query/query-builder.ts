@@ -39,6 +39,7 @@ const ROLE_TEXT: Record<RoleKind, MsgId> = {
   journal: 'ui.query.role.journal',
   page: 'ui.query.role.page',
   tag: 'ui.query.role.tag',
+  doc: 'ui.query.role.doc',
   note: 'ui.query.role.note',
   schema: 'ui.query.role.schema',
   query: 'ui.query.role.query',

@@ -23,7 +23,16 @@
  * 同时开着会让「点了哪个」不可知，这个互斥是宿主的布局决定，不是段的。
  */
 import type { Block, ClickMods, PropKind } from '../../core/index.ts'
-import { cardinalityOf, exclusiveTagOf, hasList, clickModsOf, isFieldHidden, propKindOf, representativeOf } from '../../core/index.ts'
+import {
+  cardinalityOf,
+  exclusiveTagOf,
+  hasList,
+  clickModsOf,
+  isFieldHidden,
+  isPropDef,
+  propKindOf,
+  representativeOf,
+} from '../../core/index.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
@@ -40,6 +49,14 @@ export interface DeclaredFieldsSectionDeps {
   repaint: () => void
   /** 页/标签声明给成员的那些属性定义（`_fieldDefs` 的活块） */
   declaredFields: (b: Block) => Block[]
+  /**
+   * 声明指向的定义已失效（进回收站／已清除）的悬空 ref：仍留在 `_fieldDefs` 里。
+   * 单列一组并给移除入口——否则标签上既看不见它、成员块上又冒出一行摘不掉的
+   * 「未知属性」，用户没有地方删。`def` 给了就按定义名＋「已删除」显示。
+   */
+  danglingDeclaredFields?: (b: Block) => readonly { id: string; def?: Block }[]
+  /** 短 id（定义彻底不在时的兜底显示） */
+  shortId: (id: string) => string
   /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
   undeclareField: (b: Block, propId: string) => void
   /** 重排一条声明：移到 `beforeId` 之前（空串＝末尾） */
@@ -172,6 +189,25 @@ export class DeclaredFieldsSection {
     section.appendChild(list)
     this.bindDrag(list, target)
 
+    const dangling = this.deps.danglingDeclaredFields?.(target) ?? []
+    if (dangling.length > 0) {
+      const group = document.createElement('div')
+      group.className = 'props-declared-undeclared props-declared-dangling'
+      group.dataset.danglingDeclared = '1'
+      const title = document.createElement('div')
+      title.className = 'props-declared-undeclared-title'
+      title.dataset.tip = t('ui.props.declaredDanglingHint')
+      const titleIcon = document.createElement('span')
+      titleIcon.className = 'props-declared-undeclared-icon'
+      renderIcon(titleIcon, 'lucide:trash-2', 'trash', 'sm')
+      const titleText = document.createElement('span')
+      titleText.textContent = t('ui.props.declaredDanglingTitle', { count: dangling.length })
+      title.append(titleIcon, titleText)
+      group.appendChild(title)
+      for (const item of dangling) group.appendChild(this.buildDanglingRow(item, target))
+      section.appendChild(group)
+    }
+
     /**
      * **本标签的专属属性（未声明）**：解除声明之后，专属定义仍归这个标签，
      * 但不能从标签页消失——否则「建了看不见」，只能去定义页找回来。
@@ -211,6 +247,42 @@ export class DeclaredFieldsSection {
     if (this.deps.draft.formOpen === 'declared') section.appendChild(this.buildDeclareForm(target, labels))
     wrapSectionBody(section)
     return section
+  }
+
+  /** 悬空声明的行：定义已删/不在库里，只剩 `_fieldDefs` 里的 id 与「移除声明」入口。 */
+  private buildDanglingRow(item: { id: string; def?: Block }, target: Block): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'props-def-row props-def-row--dangling'
+    row.dataset.danglingPropId = item.id
+    const rail = document.createElement('span')
+    rail.className = 'props-def-rail'
+    const kind = document.createElement('span')
+    kind.className = 'props-def-kind'
+    const kindId = item.def && isPropDef(item.def) ? propKindOf(item.def) : 'text'
+    const kindLabel = t(`ui.props.kind.${kindId}`)
+    kind.dataset.tip = kindLabel
+    kind.setAttribute('aria-label', kindLabel)
+    renderIcon(kind, PROP_KIND_ICONS[kindId], 'circle-help', 'sm')
+    const name = document.createElement('span')
+    name.className = 'props-tag-name ui-ellipsis'
+    const raw = item.def ? plainText(item.def.content).trim() : ''
+    name.textContent = raw
+      ? t('ui.props.declaredDanglingName', { label: raw })
+      : t('ui.props.unknown', { id: this.deps.shortId(item.id) })
+    const scope = document.createElement('span')
+    scope.className = 'props-def-scope'
+    const actions = document.createElement('span')
+    actions.className = 'props-def-actions'
+    const del = iconAction(
+      'lucide:minus',
+      t('ui.props.undeclare'),
+      () => this.deps.undeclareField(target, item.id),
+      'props-def-action props-tag-x',
+    )
+    del.dataset.undeclare = item.id
+    actions.appendChild(del)
+    row.append(rail, kind, name, scope, actions)
+    return row
   }
 
   /**

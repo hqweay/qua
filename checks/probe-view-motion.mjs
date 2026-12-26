@@ -90,7 +90,7 @@ await Promise.all([
     assert(spread('line') < 1.1, `分割线和日期差了 ${spread('line').toFixed(1)}px`)
     return `下面的段走了 ${moved.toFixed(0)}px，分割线与日期最多差 ${spread('line').toFixed(1)}px`
   }),
-  check('收身体、展开身体：下面的行贴着身体的边走，不叠字也不断线', async (page) => {
+  check('收身体、展开身体：下面的行贴着边走；收身体不留副本，展开由真实行揭开', async (page) => {
     await page.evaluate(() => window.__qua.invoke('core.block/focus-block', { blockId: '27bd894d4279795833664e970ce4a425' }))
     await page.waitForTimeout(700)
     const id = await page.evaluate(() => {
@@ -102,9 +102,12 @@ await Promise.all([
       const el = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
       const cut = (e) => Number.parseFloat(/inset\(\S+ \S+ (-?[\d.]+)px/.exec(getComputedStyle(e).clipPath)?.[1] ?? '0')
       const r = el.getBoundingClientRect()
-      const ghost = document.querySelector('.fold-ghost')
-      const g = ghost?.getBoundingClientRect()
-      return { edge: g ? g.bottom - cut(ghost) : r.bottom - cut(el), below: el.nextElementSibling.getBoundingClientRect().top }
+      return {
+        edge: r.bottom - cut(el),
+        below: el.nextElementSibling.getBoundingClientRect().top,
+        height: r.height,
+        ghosts: document.querySelectorAll('.fold-ghost').length,
+      }
     }
     const notes = []
     for (const what of ['收', '展']) {
@@ -112,11 +115,21 @@ await Promise.all([
       await page.evaluate((x) => window.__qua.__editor.toggleBodyCollapse(x), id)
       await page.waitForTimeout(450)
       const f = await stop()
-      const off = Math.max(...f.map((x) => Math.abs(x.edge - x.below)))
       const ys = [...new Set(f.map((x) => Math.round(x.below)))]
+      const hs = [...new Set(f.slice(1).map((x) => Math.round(x.height)))]
       assert(ys.length > 5, `${what}身体：下面的行没有滑（${ys}）`)
-      assert(off < 1.6, `${what}身体：边和下面那行差了 ${off.toFixed(1)}px`)
-      notes.push(`${what} ${Math.abs(f.at(-1).below - f[0].below).toFixed(0)}px 差 ${off.toFixed(1)}px`)
+      assert(f.every((x) => x.ghosts === 0), `${what}身体：不该留折叠副本`)
+      assert(hs.length === 1, `${what}身体：行高应提交即到位，不靠副本演（${hs}）`)
+      const moved = Math.abs(f.at(-1).below - f[0].below).toFixed(0)
+      if (what === '收') {
+        const settled = Math.abs(f.at(-1).below - f.at(-1).edge)
+        assert(settled < 1.6, `收身体：下面那行没贴到新行底，差 ${settled.toFixed(1)}px`)
+        notes.push(`${what} ${moved}px 贴底`)
+      } else {
+        const off = Math.max(...f.map((x) => Math.abs(x.edge - x.below)))
+        assert(off < 1.6, `展身体：边和下面那行差了 ${off.toFixed(1)}px`)
+        notes.push(`${what} ${moved}px 差 ${off.toFixed(1)}px`)
+      }
     }
     return notes.join('，')
   }),

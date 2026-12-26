@@ -54,6 +54,7 @@ const ROLE_PLANS: Record<RoleKind, () => CandidatePlan> = {
   journal: () => ({ k: 'journal' }),
   page: () => ({ k: 'list', list: 'page' }),
   tag: () => ({ k: 'list', list: 'tag' }),
+  doc: () => ({ k: 'list', list: 'doc' }),
   note: () => ({ k: 'note' }),
   schema: () => ({ k: 'kind' }),
   query: () => ({ k: 'query' }),
@@ -156,6 +157,19 @@ function complementPlan(op: PropCondition): CandidatePlan | undefined {
 
 const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemFieldDecl) => CandidatePlan>> = {
   prop: (op, decl) => {
+    /**
+     * 恒声明的 props 槽（`_docMode`）：缺行＝`default`，不是「没有这一栏」。
+     * 只有「比非缺省值」时行存在才是命中的必要条件；缺省值命中缺行 ⇒ 退全域。
+     */
+    if (decl.mandatory === true) {
+      if ('exists' in op) return op.exists ? { k: 'visible' } : NONE
+      if ('empty' in op) return { k: 'visible' }
+      if (decl.default !== undefined) {
+        if ('eq' in op && !Object.is(op.eq, decl.default)) return { k: 'prop', name: op.id }
+        if ('neq' in op && Object.is(op.neq, decl.default)) return { k: 'prop', name: op.id }
+      }
+      return { k: 'visible' }
+    }
     const complement = complementPlan(op)
     if (complement !== undefined) return complement
     // 靠类型声明拥有这一栏：缺键＝缺省值，候选＝属性行 ∪ **拥有该类型的全部块**

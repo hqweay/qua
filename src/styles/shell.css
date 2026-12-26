@@ -629,14 +629,14 @@ body[data-dock-right='closed'] #app {
   --dock-right-min: 0px;
   --dock-right-w: 0px;
 }
-/* 窄窗沿用槽开关，普通侧槽叠在中心列上，助手保留独占布局。 */
+/* 窄窗沿用槽开关，普通侧槽叠在中心列上；整面内容（full 页签或系统面）独占工作区。 */
 @media (max-width: 839px) {
   #app {
     --dock-center-min: 0px;
     --dock-left-w: var(--ui-dock-min);
     --dock-right-w: var(--ui-dock-min);
   }
-  body:not([data-assistant='dock'], [data-assistant='tab']) {
+  body:not([data-dock-full-left='1'], [data-dock-full-right='1']) {
     #app {
       grid-template-columns: 0 minmax(0, 1fr) 0;
     }
@@ -661,6 +661,22 @@ body[data-dock-right='closed'] #app {
     &:not([data-dock-left='closed'], [data-dock-right='closed']) #app > .dock:not(#dock-center) {
       max-inline-size: 50%;
     }
+  }
+  body[data-dock-full-right='1'] #app {
+    --dock-left-min: 0px;
+    --dock-left-w: 0px;
+    --dock-center-min: 0px;
+    --dock-right-min: 100vw;
+    --dock-right-w: 100vw;
+    grid-template-columns: 0 0 minmax(0, 1fr);
+  }
+  body[data-dock-full-left='1'] #app {
+    --dock-left-min: 100vw;
+    --dock-left-w: 100vw;
+    --dock-center-min: 0px;
+    --dock-right-min: 0px;
+    --dock-right-w: 0px;
+    grid-template-columns: minmax(0, 1fr) 0 0;
   }
 }
 body[data-dock-left='closed'] #dock-left,
