@@ -8,6 +8,7 @@
 import {
   blockIdsOf,
   canWriteText,
+  coveredRootClears,
   flatten,
   hasBody,
   isDividerBlock,
@@ -17,7 +18,9 @@ import {
   topMostBlocks,
   verticalCaretOffset,
   walkForest,
+  writeBlockContent,
   type Block,
+  type CoveredEnds,
   type Sel,
 } from '../../core/index.ts'
 import { joinPlates, plateRows } from './row-plate.ts'
@@ -833,9 +836,14 @@ export class BlockSelection {
   /**
    * 跨块文本选区**拼不起来**时（跨父块／首块是段根）的回落：
    * 按覆盖的可见行删——那一段本来就是要没掉的，但删除必须走模型。
+   * `ends` 带上选区两端偏移：覆盖到无身份的内容根（便签首行／聚焦块）时只删掉
+   * 选区落在根里的那一段，不能把整行文字连同未选部分一起吞掉。
    */
-  deleteCoveredRows(a: string, b: string): boolean {
-    return this.deleteBlocks(this.rowsBetween(a, b))
+  deleteCoveredRows(a: string, b: string, ends?: { startOff: number; endOff: number }): boolean {
+    return this.deleteBlocks(
+      this.rowsBetween(a, b),
+      ends ? { startId: a, startOff: ends.startOff, endId: b, endOff: ends.endOff } : undefined,
+    )
   }
 
   /**
@@ -845,14 +853,15 @@ export class BlockSelection {
    * 若照旧把根过滤掉再算最上层，整笔会落空（用户看到「全选 + 删除 = 没反应」）。
    * 其余最上层选中块连子树一起退场。
    */
-  private deleteBlocks(ids: readonly string[]): boolean {
+  private deleteBlocks(ids: readonly string[], ends?: CoveredEnds): boolean {
     const targets = this.deletionTargets(ids)
-    if (targets.length === 0) return false
-    const targetIds = new Set(targets.map((b) => b.id))
+    const rootClears = coveredRootClears(this.ed.doc, ids, ends)
+    if (targets.length === 0 && rootClears.length === 0) return false
+    const targetIds = new Set([...targets.map((b) => b.id), ...rootClears.map((c) => c.id)])
     const visibleBefore = this.ed.rows().filter((r) => !r.hidden)
     const firstVisible = visibleBefore.findIndex((r) => targetIds.has(r.block.id))
     const flat = flatten(this.ed.doc)
-    const firstFlat = Math.min(...targets.map((b) => flat.findIndex((x) => x.id === b.id)))
+    const firstFlat = Math.min(...[...targetIds].map((id) => flat.findIndex((x) => x.id === id)))
     // 块选区态模型没有文本光标：撤销时要还回一个可落光标的点（被删范围开头附近的可写行）。
     const beforeAnchor = firstVisible >= 0 ? visibleBefore[firstVisible]?.block.id : undefined
     const undoAnchor = this.ed.writableCaretRowId(beforeAnchor)
@@ -860,6 +869,7 @@ export class BlockSelection {
     this.ed.beginUndoEntry(undoSel)
     // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
     this.ed.write((tx) => {
+      for (const c of rootClears) tx.patch(c.id, (b) => writeBlockContent(b, c.content))
       for (const b of [...targets].reverse()) tx.remove(b.id)
     })
     this.ed.finishUndoEntry('structural')

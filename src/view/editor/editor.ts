@@ -4289,7 +4289,7 @@ export class BlockEditor {
        * 按覆盖的可见行删——那一段本来就是要没掉的，只是必须经模型（否则刷新回来）。
        * 只在删除语义下回落：打字覆盖的输入类型不在这里猜，别把整行连同新字一起丢掉。
        */
-      if (inputType?.startsWith('delete') && this.bsel.deleteCoveredRows(r.startBlock, r.endBlock)) {
+      if (inputType?.startsWith('delete') && this.bsel.deleteCoveredRows(r.startBlock, r.endBlock, { startOff: r.startOff, endOff: r.endOff })) {
         return this.sel?.aBlock ?? null
       }
       return null

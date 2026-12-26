@@ -35,7 +35,7 @@ import {
   type Located,
 } from './model.ts'
 import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
-import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, type Run } from './runs.ts'
+import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, spliceRuns, splitRuns, cloneRunsNewIds, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds, removeAt } from './order.ts'
@@ -1285,6 +1285,43 @@ export function blockSpanPlan(doc: Doc, startId: string, startOff: number, endId
     // 区间里早先删过的行已经不在了，再删一次找不到块
     removeIds: list.slice(from + 1, to + 1).filter((b) => !isDeleted(b)).map((b) => b.id),
   }
+}
+
+export interface CoveredEnds {
+  startId: string
+  startOff: number
+  endId: string
+  endOff: number
+}
+
+/**
+ * 跨块选区／块选区覆盖到**无身份的装载根**（便签首行、聚焦块、预览里的普通根）时，
+ * 根不能摘行，但它被选中的内容照样要删：返回需要改写的内容。
+ *
+ * `ends` 缺省＝整块选中，清空；给了端点就只切落在根里的那一段（首块留前缀、末块留后缀），
+ * 这样拖选后删掉的范围与手里的选区一致。有身份的段根（页／标签／日记）不动正文。
+ */
+export function coveredRootClears(
+  doc: Doc,
+  ids: readonly string[],
+  ends?: CoveredEnds,
+): { id: string; content: Run[] }[] {
+  const selected = new Set(ids)
+  const out: { id: string; content: Run[] }[] = []
+  for (const root of doc.roots) {
+    if (!selected.has(root.id) || hasIdentity(root) || !canWriteText(root)) continue
+    const len = plainLen(root.content)
+    if (len === 0) continue
+    let from = 0
+    let to = len
+    if (ends) {
+      if (root.id === ends.startId) from = Math.max(0, Math.min(ends.startOff, len))
+      else if (root.id === ends.endId) to = Math.max(0, Math.min(ends.endOff, len))
+    }
+    if (from >= to) continue
+    out.push({ id: root.id, content: spliceRuns(root.content, from, to, []) })
+  }
+  return out
 }
 
 /**
