@@ -1,6 +1,15 @@
 # 发布到博客
 
-把一块内容发布成 GitHub 博客的 Markdown 文章。官方插件（不是内置进主程序）：把整个 `publish` 文件夹放进 `<Qua 数据根>/plugins/`，或在应用里用 zip 安装，然后到 **设置 → 插件** 启用。
+把一块内容发布成 GitHub 博客的 Markdown 文章。相（Qua）官方插件（不是内置进主程序）。
+
+安装（桌面版，任选一种）：
+
+- **设置 → 插件 → 发现插件**：找到「Publish to blog」点安装；
+- 或在「已有想装的？」里输入 `hqweay/qua-publish`（`github:` 前缀或 GitHub 链接也行）；
+- 或下载 [Releases](https://github.com/hqweay/qua-publish/releases) 里的 `plugin.zip`，在「安装插件包」里选它；
+- 或把整个 `publish` 文件夹放进 `<Qua 数据根>/plugins/`。
+
+装好后到 **设置 → 插件** 打开开关（它要读／改笔记，并访问 `api.github.com` 与翻译接口；只装你信任的）。
 
 ## 配置
 
