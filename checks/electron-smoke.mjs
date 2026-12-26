@@ -1631,6 +1631,7 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
   const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
   const tx = row.locator('.tx').first()
   await tx.waitFor()
+  const isMac = process.platform === 'darwin'
   const routing = await tx.evaluate((el) => {
     const s = document.getSelection()
     const r = document.createRange()
@@ -1669,19 +1670,25 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     }
   })
   try {
-    const point = await tx.evaluate((el) => {
-      const r = document.createRange()
-      r.setStart(el.firstChild, 2)
-      r.collapse(true)
-      const box = r.getBoundingClientRect()
-      return { x: box.left, y: box.top + box.height / 2 }
-    })
-    await page.mouse.click(point.x, point.y, { button: 'right' })
-    await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
-    const roles = await app.evaluate(() => globalThis.__roles)
-    assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
-    const text = await tx.textContent()
-    assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+    let roles = null
+    let text = ''
+    // macOS 原生右键在正文里总会选中光标所在的字/词（整词菜单），非空块上观察不到
+    // 纯粘贴菜单；插入点菜单由下面空块上的右键覆盖。
+    if (!isMac) {
+      const point = await tx.evaluate((el) => {
+        const r = document.createRange()
+        r.setStart(el.firstChild, 2)
+        r.collapse(true)
+        const box = r.getBoundingClientRect()
+        return { x: box.left, y: box.top + box.height / 2 }
+      })
+      await page.mouse.click(point.x, point.y, { button: 'right' })
+      await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
+      roles = await app.evaluate(() => globalThis.__roles)
+      assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
+      text = await tx.textContent()
+      assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+    }
     const blankId = await page.evaluate(() => {
       const seen = new Set(window.__qua.blocks().map((b) => b.id))
       window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '' })
@@ -1691,6 +1698,10 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     const rect = await blank.boundingBox()
     await page.mouse.click(rect.x + 2, rect.y + rect.height / 2, { button: 'right' })
     await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text === '粘贴测试', blankId, { timeout: 2000 })
+    if (!roles) {
+      roles = await app.evaluate(() => globalThis.__roles)
+      assert(roles?.join() === 'paste', `空块插入点应仅显示粘贴：${JSON.stringify(roles)}`)
+    }
     const emptyText = await blank.textContent()
     return JSON.stringify({ routing, roles, text, emptyText })
   } finally {
@@ -1791,7 +1802,7 @@ await check('E9d 正文起拖越过末行右侧空白后文字选区仍保留；
   assert(
     singleBlankClick.collapsed && singleBlankClick.selection?.aBlock === 'text-drag-4' &&
       singleBlankClick.selection?.hBlock === 'text-drag-4' && singleBlankClick.selection?.aOff === points.length,
-    `单击行尾空白仍应按 mousedown 落到行尾并折叠选区：${JSON.stringify(singleBlankClick)}`,
+      `单击行尾空白仍应按 mousedown 落到行尾并折叠选区：${JSON.stringify(singleBlankClick)}`,
   )
   assert(reverseBlankStart.selectedRows >= 2 && reverseBlankStart.textCollapsed, `空白反向起拖应沿用块选区：${JSON.stringify(reverseBlankStart)}`)
   return JSON.stringify({ whileBlank, afterRelease, reverseBlankStart })

@@ -33,7 +33,7 @@ import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
 import { guardVideoGuests, registerVideo } from './video.ts'
 import { fetchLinkFavicon } from './link-favicon.ts'
-import { textMenuTemplate } from './context-menu.ts'
+import { contextSelectionHasContent, textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
@@ -723,7 +723,7 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
         params.formControlType === 'input-url' ||
         params.formControlType === 'input-number' ||
         params.formControlType === 'text-area')
-    const hasSelection = params.selectionText.length > 0
+    const hasSelection = contextSelectionHasContent(params.selectionText)
     // renderer 只有可编辑正文文字/插入点会让空选区事件到这里；其它空白在 renderer
     // 已被截住并走块菜单。空插入点无可用粘贴项时，模板为空，不开空菜单。
     const template = textMenuTemplate(

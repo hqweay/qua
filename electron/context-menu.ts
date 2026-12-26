@@ -41,6 +41,15 @@ export interface MenuEntry {
 }
 
 /**
+ * 正文右键的「有没有选中内容」判据：只有换行不算选区。
+ * macOS 空段落插入点右键会把段落换行塞进 selectionText（`"\n"`），
+ * 直接看长度会弹出剪切/拷贝都无效的整段选区菜单。
+ */
+export function contextSelectionHasContent(selectionText: string): boolean {
+  return selectionText.replace(/[\r\n]/g, '').length > 0
+}
+
+/**
  * 构建模板。
  *
  * `t` 由调用方传入（主进程持有当前语言的词典）；纯函数不 import 词典，

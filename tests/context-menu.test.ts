@@ -7,13 +7,22 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { textMenuTemplate, type MenuEntry } from '../electron/context-menu.ts'
+import { contextSelectionHasContent, textMenuTemplate, type MenuEntry } from '../electron/context-menu.ts'
 import { getLocale, setLocale, t as realT } from '../src/core/infra/msg.ts'
 
 /** 词典桩：返回 id 本身，断言只关心结构与 role 的顺序 */
 const t = (id: string): string => id
 
 const roles = (x: MenuEntry[]) => x.map((e) => (e.type === 'separator' ? '|' : e.role))
+
+test('正文选区判据：只有换行（macOS 空段落右键）不算选区；空白字符仍算', () => {
+  assert.equal(contextSelectionHasContent(''), false)
+  assert.equal(contextSelectionHasContent('\n'), false)
+  assert.equal(contextSelectionHasContent('\r\n\n'), false)
+  assert.equal(contextSelectionHasContent(' '), true)
+  assert.equal(contextSelectionHasContent('字\n'), true)
+  assert.equal(contextSelectionHasContent('\n字'), true)
+})
 
 test('正文选区·可写：剪切/拷贝/粘贴/粘贴并匹配，无「全选」（原生全选在块编辑器里失效），macOS 末尾多「服务」', () => {
   const mac = textMenuTemplate({ isTextInput: false, isEditable: true, hasSelection: true, canPaste: true, platform: 'darwin' }, t)

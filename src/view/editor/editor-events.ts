@@ -75,6 +75,14 @@ export function bindPressFreeze(onDown: () => void, onRelease: () => void): () =
   }
 }
 
+/** `.tx` 是 inline，多行时 `getClientRects()` 给的是逐行矩形；按 y 找落点所在那一行。 */
+function txLineAtY(tx: HTMLElement, y: number): DOMRect | null {
+  for (const r of Array.from(tx.getClientRects())) {
+    if (r.width > 0 && y >= r.top && y <= r.bottom) return r
+  }
+  return null
+}
+
 /**
  * 「指向某块的露面」被点时按下了哪些修饰键。
  *
@@ -1379,7 +1387,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const tx = rowTxEl(target.el)
     if (!tx) return
     const tr = tx.getBoundingClientRect()
-    if (e.clientX >= tr.left && e.clientX <= tr.right) return
+    // `.tx` 是 inline：多行时 bounding rect 是各行并集。点落在短行右侧空白（仍在并集
+    // 横向范围内、但不在该行字上）时必须按行尾落光标，不能被并集矩形挡掉。
+    const line = txLineAtY(tx, e.clientY)
+    const insideX = line ? e.clientX >= line.left && e.clientX <= line.right : e.clientX >= tr.left && e.clientX <= tr.right
+    if (insideX) return
     // Shift+点击且块选区活着 ⇒ 收尾延伸到这一行，不先落光标（落了会先清选区）
     if (
       e.shiftKey &&
