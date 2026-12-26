@@ -1400,7 +1400,8 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       tabAdd: Boolean(document.getElementById('center-tab-add')),
       rightTools: {
         parent: document.getElementById('topbar-right-tools')?.parentElement?.className ?? '',
-        buttons: [...(document.querySelectorAll('#topbar-right-tools button') ?? [])].map((el) => el.id),
+        buttons: [...(document.querySelectorAll('#topbar-right-tools button:not([hidden])') ?? [])].map((el) => el.id),
+        exitHidden: document.querySelector('#topbar-right-tools #axis-exit')?.hidden ?? null,
         assistant: Boolean(document.querySelector('[data-assistant-toggle]')),
         centerHasToggle: Boolean(document.querySelector('#center-head #dock-right-collapse, #center-head [data-assistant-toggle]')),
         filterInCenter: Boolean(document.querySelector('#center-head #center-filter')),
@@ -1452,6 +1453,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   assert(
     shape.rightTools.parent.includes('topbar-main') &&
       shape.rightTools.buttons.join(',') === 'dock-right-collapse' &&
+      shape.rightTools.exitHidden === true &&
       !shape.rightTools.assistant &&
       !shape.rightTools.centerHasToggle &&
       shape.rightTools.filterInCenter,
@@ -61428,6 +61430,73 @@ await check('T591 别名根行配视图：折/全屏动作住标题行，聚焦�
 
     await ctx.close()
     return '别名根行配视图：折/全屏动作住标题行；描述行临时叫出只多占自己一行，动作组位置与折叠切换均不变'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+/**
+ * **宽屏退出口住顶栏右端工具组**：它不悬浮覆盖右侧窄条最上面的页签入口。
+ * 窄条出现时（dockRail on）进宽屏，读两者几何不交叠；点击退出口仍能退回常规。
+ */
+await check('T592 宽屏退出口住顶栏右端工具组：与右侧窄条不叠、点击仍退档', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await page.keyboard.press(`${MOD}+,`)
+    await page.waitForSelector('[data-settings="dock-rail"] [data-settings-dock-rail="on"]', { timeout: 4000 })
+    await page.locator('[data-settings="dock-rail"] [data-settings-dock-rail="on"]').click()
+    await page.waitForTimeout(220)
+    await openFirstPage(page)
+    await page.waitForTimeout(350)
+    await page.evaluate(() => window.__qua.invoke('core.view/axis-up', {}, 'api'))
+    await page.waitForTimeout(350)
+
+    const read = () =>
+      page.evaluate(() => {
+        const exit = document.querySelector('.axis-exit')
+        const tools = document.getElementById('topbar-right-tools')
+        const rail = document.getElementById('dock-rail-right')
+        const railBtns = [...(rail?.querySelectorAll('.dock-tab, .dock-tab-add') ?? [])]
+        const er = exit?.getBoundingClientRect()
+        const hit = (a, b) => Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+        return {
+          axis: document.body.dataset.axis ?? '',
+          railShown: document.body.dataset.dockRail === '1' && Boolean(rail) && getComputedStyle(rail).display !== 'none',
+          railButtons: railBtns.length,
+          exitHidden: exit?.hidden ?? null,
+          inTools: Boolean(exit && tools?.contains(exit)),
+          position: exit ? getComputedStyle(exit).position : '',
+          rect: er ? { left: er.left, right: er.right, top: er.top, bottom: er.bottom } : null,
+          overlaps: er ? railBtns.filter((b) => hit(er, b.getBoundingClientRect())).map((b) => b.className) : [],
+          right: window.innerWidth,
+        }
+      })
+
+    const wide = await read()
+    assert(
+      wide.axis === 'wide' && wide.railShown && wide.railButtons > 0,
+      `前置：宽屏 + 右侧窄条页签在场：${JSON.stringify(wide)}`,
+    )
+    assert(
+      wide.inTools && wide.exitHidden === false && wide.position !== 'fixed',
+      `退出口应是顶栏工具组里的普通按钮（不是 fixed 浮层）：${JSON.stringify(wide)}`,
+    )
+    assert(wide.overlaps.length === 0, `退出口不得盖住右侧窄条的页签按钮：${JSON.stringify(wide)}`)
+    assert(
+      wide.rect && wide.rect.left >= 0 && wide.rect.right <= wide.right,
+      `退出口应在视口内：${JSON.stringify(wide)}`,
+    )
+
+    await page.locator('#topbar-right-tools .axis-exit').click()
+    await page.waitForTimeout(260)
+    const back = await read()
+    assert(back.axis === '' && back.exitHidden === true, `点退出口应退回常规并收起来：${JSON.stringify(back)}`)
+    assert(back.railShown && back.railButtons > 0, `退出宽屏后窄条仍在：${JSON.stringify(back)}`)
+
+    await ctx.close()
+    return '宽屏退出口住顶栏右端工具组，与右侧窄条页签不交叠；点击回常规且窄条保持'
   } catch (e) {
     await ctx.close()
     throw e
