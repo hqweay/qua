@@ -1416,7 +1416,8 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       tabAdd: Boolean(document.getElementById('center-tab-add')),
       rightTools: {
         parent: document.getElementById('topbar-right-tools')?.parentElement?.className ?? '',
-        buttons: [...(document.querySelectorAll('#topbar-right-tools button') ?? [])].map((el) => el.id),
+        buttons: [...(document.querySelectorAll('#topbar-right-tools button:not([hidden])') ?? [])].map((el) => el.id),
+        exitHidden: document.querySelector('#topbar-right-tools #axis-exit')?.hidden ?? null,
         assistant: Boolean(document.querySelector('[data-assistant-toggle]')),
         centerHasToggle: Boolean(document.querySelector('#center-head #dock-right-collapse, #center-head [data-assistant-toggle]')),
         filterInCenter: Boolean(document.querySelector('#center-head #center-filter')),
@@ -1468,6 +1469,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   assert(
     shape.rightTools.parent.includes('topbar-main') &&
       shape.rightTools.buttons.join(',') === 'dock-right-collapse' &&
+      shape.rightTools.exitHidden === true &&
       !shape.rightTools.assistant &&
       !shape.rightTools.centerHasToggle &&
       shape.rightTools.filterInCenter,
@@ -30352,6 +30354,17 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   assert(first.editable, '身体是可编辑大纲（contenteditable）')
   assert(first.cards === 0, `身体不是卡片：${first.cards}`)
 
+  // 正文按普通块样式（页根 600 字重不借祖先行漏进身体），宿主聚焦不画浏览器默认焦点框
+  const bodyPaint = await page.evaluate(() => {
+    const ed = document.querySelector('.vtabs-editor')
+    const tx = document.querySelector('.vtabs-body .blk[data-depth="1"] > .blk-flow > .tx') ?? document.querySelector('.vtabs-body .tx')
+    const weight = tx ? getComputedStyle(tx).fontWeight : ''
+    ed?.focus()
+    return { weight, outline: ed ? getComputedStyle(ed).outlineStyle : '' }
+  })
+  assert(bodyPaint.weight === '400', `页签正文按普通块字重（不加粗）：${JSON.stringify(bodyPaint)}`)
+  assert(bodyPaint.outline === 'none', `页签正文宿主不画 UA 焦点框：${JSON.stringify(bodyPaint)}`)
+
   // 切到第二页：只换可见内容，不是换视图；编辑器复用（不重建 ⇒ 撤销栈与选区不丢）
   await page.evaluate((gid) => document.querySelector(`.vtab[data-group-key="${gid}"]`)?.click(), fx.rows[1])
   await page.waitForTimeout(400)
@@ -30384,12 +30397,43 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
   await page.waitForTimeout(400)
   assert((await kidsOf(fx.rows[1])) === before, '一次撤销收回')
 
-  // 纵向：只换切换条方向（纯渲染差异 ⇒ 配置位），组与内容不变
-  await page.evaluate(
-    ({ rid, vid }) =>
-      window.__qua.invoke('core.view/set-tabs-direction', { blockId: rid, viewId: vid, direction: 'vertical' }),
-    { rid: fx.root, vid: viewId },
+  // 纵向：右上角视图按钮的配置行（与块菜单同一份 viewMenuModel）直接切，组与内容不变
+  await page.locator('.queryview .qv-view-current').first().click()
+  await page.waitForTimeout(220)
+  const configRows = await page.evaluate(() => ({
+    groups: [...document.querySelectorAll('.viewgrid .viewgrid-group')].map((e) => e.textContent ?? ''),
+    vertical: Boolean(document.querySelector('.viewgrid [data-view-act="view/tabs-dir/vertical"]')),
+    rename: Boolean(document.querySelector('.viewgrid [data-view-act="view/rename"]')),
+    remove: Boolean(document.querySelector('.viewgrid [data-view-act="view/remove"]')),
+    addTabs: Boolean(document.querySelector('.viewgrid [data-view-act="view/add/tabs"]')),
+  }))
+  assert(
+    configRows.groups.includes('布局') &&
+      configRows.vertical &&
+      configRows.rename &&
+      configRows.remove &&
+      configRows.addTabs,
+    `视图右上角要直接给配置与新建：${JSON.stringify(configRows)}`,
   )
+  // 视图选项在同一浮层里下钻成二级菜单（不再另开一张弹窗）；返回回到换视图面板
+  await page.locator('.viewgrid [data-view-act="view/options"]').click()
+  await page.waitForSelector('.popover.viewgrid.viewmenu', { timeout: 4000 })
+  const optMenu = await page.evaluate(() => ({
+    pops: document.querySelectorAll('.popover').length,
+    head: document.querySelector('.viewmenu-title')?.textContent ?? '',
+    rows: [...document.querySelectorAll('.viewmenu-row')].map((e) => e.dataset.viewOpt ?? ''),
+  }))
+  assert(
+    optMenu.pops === 1 && optMenu.head === '视图选项' && optMenu.rows.includes('viewopt/filter'),
+    `视图选项应是同一浮层里的二级菜单：${JSON.stringify(optMenu)}`,
+  )
+  await page.locator('.viewmenu-back').click()
+  await page.waitForTimeout(200)
+  const backGrid = await page.evaluate(
+    () => Boolean(document.querySelector('.viewgrid-cells')) && document.querySelectorAll('.popover').length === 1,
+  )
+  assert(backGrid, '二级菜单返回应回到换视图面板')
+  await page.locator('.viewgrid [data-view-act="view/tabs-dir/vertical"]').click()
   await page.waitForTimeout(450)
   const vertical = await page.evaluate(() => {
     const root = document.querySelector('.vtabs-view')
@@ -51748,28 +51792,29 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(props.lines === 1 && props.text.includes('卡上只读值'), `画廊卡只显示选定属性：${JSON.stringify(props)}`)
 
   /**
-   * **选项面板里勾/去勾显示栏要实时落到卡上**（不是关掉面板/重开才生效）。
-   * 这是「配置写了、屏幕不动」的同一条缝：通知里带着拥有者 id，增量修补只看形状，
-   * 显示白名单必须进形状签名。
+   * **视图选项二级菜单里勾/去勾显示栏要实时落到卡上**（不是关掉面板/重开才生效）。
+   * 同一浮层内下钻、不另开弹窗；长解释走行内 ⓘ；配置写入仍走同一命令面。
    */
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel .vopt-seg-btn', { timeout: 4000 })
+  await openHeadOptions(page)
   const chrome = await page.evaluate(() => {
-    const panel = document.querySelector('.queryview-optionspanel')
+    const box = document.querySelector('.popover.viewgrid.viewmenu')
     return {
-      notes: panel?.querySelectorAll('.vopt-note').length ?? -1,
-      infos: panel?.querySelectorAll('.vopt-title .ui-info').length ?? -1,
-      colTitles: panel?.querySelectorAll('.quick-filter-col-title').length ?? -1,
-      emptyStatus: panel?.querySelector('.quick-filter-status-empty')?.textContent?.trim() ?? '',
-      iconOnly: [...(panel?.querySelectorAll('.vopt-seg .ui-btn') ?? [])].filter((b) => (b.textContent ?? '').trim() === '').length,
-      apply: Boolean(panel?.querySelector('.qsp-apply')),
+      inPlace: Boolean(box),
+      groups: [...(box?.querySelectorAll('.viewgrid-group') ?? [])].map((e) => e.textContent ?? ''),
+      rows: [...(box?.querySelectorAll('.viewmenu-row') ?? [])].map((e) => e.dataset.viewOpt ?? ''),
+      infos: box?.querySelectorAll('.viewmenu-row .ui-info').length ?? 0,
+      oldPanel: Boolean(document.querySelector('.vopt')),
+      apply: Boolean(box?.querySelector('.qsp-apply')),
     }
   })
-  assert(chrome.notes === 0, `选项面板不再摆说明段落：${JSON.stringify(chrome)}`)
-  assert(chrome.infos > 0, `必要的解释收进段头 ⓘ：${JSON.stringify(chrome)}`)
-  assert(chrome.colTitles === 0 && chrome.emptyStatus === '', `更多设置里不重复筛选：${JSON.stringify(chrome)}`)
-  assert(chrome.iconOnly === 0, `分段恒带可见文字（块卡/画廊等决定不靠图标猜）：${JSON.stringify(chrome)}`)
-  assert(!chrome.apply, '排序选了就生效，不另设提交按钮')
+  assert(chrome.inPlace, `视图选项应是同一浮层内的二级菜单（不再另开弹窗）：${JSON.stringify(chrome)}`)
+  assert(chrome.groups.includes('卡片') && chrome.groups.includes('显示'), `选项按现在的菜单分组排布：${JSON.stringify(chrome)}`)
+  assert(
+    ['viewopt/filter', 'viewopt/sort', 'viewopt/group', 'viewopt/display'].every((id) => chrome.rows.includes(id)),
+    `四个轴都从同一张二级菜单进：${JSON.stringify(chrome.rows)}`,
+  )
+  assert(chrome.infos > 0, `长解释收进行内 ⓘ：${JSON.stringify(chrome)}`)
+  assert(!chrome.oldPanel && !chrome.apply, `不再落旧表单面板：${JSON.stringify(chrome)}`)
   // 设一条筛选 ⇒ 筛选词出现在结果上方。
   // 走命令面而不是点候选：这屏是块源、候选源只有查询源才非空（无候选可点是真实形状）。
   await page.evaluate(
@@ -51782,18 +51827,17 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     { ownerId: anchor.pageId, viewId: added, propId: pid },
   )
   await page.waitForSelector('.queryview .queryview-filter[data-active="1"]', { timeout: 4000 })
-  const propCheck = page.locator('.queryview-optionspanel .qsp-row', { hasText: '画廊属性探针' }).locator('[data-pick-remove]')
-  await propCheck.click()
+  await pickHeadOption(page, 'viewopt/display')
+  await pickHeadOption(page, 'viewopt/display/custom')
+  await pickHeadOption(page, `viewopt/display/field/${pid}`)
+  await page.locator(`.viewmenu-row[data-view-opt="viewopt/display/field/${pid}/remove"]`).click()
   await page.waitForTimeout(500)
   const hiddenNow = await page.evaluate((id) => ({
     props: document.querySelectorAll(`.vcard-gallery[data-block-id="${id}"] .vcard-prop`).length,
   }), imgId)
-  assert(hiddenNow.props === 0, `在选项面板去勾显示栏，卡要当场少这一行：${JSON.stringify(hiddenNow)}`)
-  await page.evaluate(
-    ({ ownerId, viewId, propId }) =>
-      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: ownerId }, viewId, props: [propId] }),
-    { ownerId: anchor.pageId, viewId: added, propId: pid },
-  )
+  assert(hiddenNow.props === 0, `在视图选项去掉显示栏，卡要当场少这一行：${JSON.stringify(hiddenNow)}`)
+  // 移除后停在字段清单页：点回同一行即 append 回白名单，卡面实时复原
+  await page.locator(`.viewmenu-row[data-view-opt="viewopt/display/field/${pid}"]`).click()
   await page.waitForTimeout(500)
   const shownAgain = await page.evaluate(
     (id) => document.querySelectorAll(`.vcard-gallery[data-block-id="${id}"] .vcard-prop`).length,
@@ -51831,30 +51875,31 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   const noCover = await page.evaluate(() => document.querySelectorAll('.vcard-gallery > .vcard-cover').length)
   assert(noCover === 0, `不要封面＝纯文字卡（不留空位）：${noCover}`)
 
-  // 标题开关（面板分段按钮）：隐藏 ⇒ 标题行整行消失（干净画廊）；开回 ⇒ 兜底脸回来（此时无封面，标题是唯一的脸）
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel [data-gallery-title="show"]', { timeout: 4000 })
+  // 标题开关（菜单子项）：隐藏 ⇒ 标题行整行消失（干净画廊）；开回 ⇒ 兜底脸回来
+  await openHeadOptions(page)
+  await pickHeadOption(page, 'viewopt/cards/title')
   const titleSeg = await page.evaluate(() => ({
-    show: document.querySelector('[data-gallery-title="show"]')?.getAttribute('data-active') ?? '',
-    hide: document.querySelector('[data-gallery-title="hide"]')?.getAttribute('data-active') ?? '',
+    show: document.querySelector('.viewmenu-row[data-view-opt="viewopt/cards/title/show"] .viewmenu-key')?.textContent ?? '',
+    hide: document.querySelector('.viewmenu-row[data-view-opt="viewopt/cards/title/hide"] .viewmenu-key')?.textContent ?? '',
   }))
-  assert(titleSeg.show === '1', `标题开关默认在「显示标题」：${JSON.stringify(titleSeg)}`)
-  await page.locator('.queryview-optionspanel [data-gallery-title="hide"]').click()
+  assert(titleSeg.show === '✓' && titleSeg.hide === '', `标题开关默认在「显示标题」：${JSON.stringify(titleSeg)}`)
+  await page.locator('.viewmenu-row[data-view-opt="viewopt/cards/title/hide"]').click()
   await page.waitForTimeout(450)
   const hiddenTitle = await page.evaluate(
     (id) => document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-title`)?.textContent ?? null,
     imgId,
   )
   assert(hiddenTitle === null, `隐藏标题后标题行应整行不在：${hiddenTitle}`)
-  await page.locator('.queryview-optionspanel [data-gallery-title="show"]').click()
+  await openHeadOptions(page)
+  await pickHeadOption(page, 'viewopt/cards/title')
+  await page.locator('.viewmenu-row[data-view-opt="viewopt/cards/title/show"]').click()
   await page.waitForTimeout(450)
   const shownTitle = await page.evaluate(
     (id) => document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-title`)?.textContent ?? '',
     imgId,
   )
   assert(shownTitle === '未命名图片', `开回标题且无封面时兜底脸应回来：${shownTitle}`)
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(150)
 
   /**
    * A：点属性 ⇒ 属性抽屉聚焦那一栏，不离开画廊（不打开块、不挂编辑器）。
@@ -51937,11 +51982,8 @@ await check('T387 表格：选项面板勾显示栏，列与格实时出现（�
   }), pid)
   assert(initial.rows > 0 && !initial.col, `前置：自定义成「只标题」后没有这一列：${JSON.stringify(initial)}`)
 
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
-  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
-  await page.waitForSelector('.layer-item', { timeout: 4000 })
-  await page.locator('.layer-item', { hasText: '表格显示探针' }).first().click()
+  await openHeadDisplayFields(page)
+  await pickHeadOption(page, `viewopt/display/field/${pid}`)
   await page.waitForTimeout(500)
   const live = await page.evaluate((propId) => ({
     col: Boolean(document.querySelector(`.tv-head [data-col="${propId}"]`)),
@@ -51954,7 +51996,7 @@ await check('T387 表格：选项面板勾显示栏，列与格实时出现（�
   assert(live.cells.some((t) => t.includes('表格里可见')), `格子也要当场画出值：${JSON.stringify(live)}`)
 
   await ctx.close()
-  return '表格显示栏：选项面板勾选 ⇒ 表头/格实时更新（增量修补先对列签名）'
+  return '表格显示栏：视图选项二级菜单勾选 ⇒ 表头/格实时更新（增量修补先对列签名）'
 })
 
 /* ---------------------------------------------------------------- T388 */
@@ -53458,11 +53500,33 @@ function viewBtnOf(trigger) {
   return trigger.includes('mount') ? '.mount-derived-view-btn' : '.qv-view-current'
 }
 
-/** 显示哪些内容：在「换视图」面板最下面 */
+/** 显示哪些内容：在「换视图」面板最下面（派生栏的镜头面板仍走旧弹窗） */
 async function openViewSettings(page, scope = '.queryview', trigger = '.queryview-arrange') {
   await page.locator(`${scope} ${viewBtnOf(trigger)}`).first().click()
   await page.locator('.viewgrid [data-view-act="options"]').click()
   await page.waitForTimeout(150)
+}
+
+/** 换视图面板 → 「视图选项」二级菜单（同一浮层内下钻；不再另开弹窗） */
+async function openHeadOptions(page, scope = '.queryview') {
+  await page.locator(`${scope} .qv-view-current`).first().click()
+  await page.waitForTimeout(150)
+  await page.locator('.viewgrid [data-view-act="view/options"]').click()
+  await page.waitForSelector('.popover.viewgrid.viewmenu', { timeout: 4000 })
+  await page.waitForTimeout(150)
+}
+
+/** 在二级菜单里点一行（有子层就进入下一层，叶子就执行） */
+async function pickHeadOption(page, id) {
+  await page.locator(`.viewmenu-row[data-view-opt="${id}"]`).click()
+  await page.waitForTimeout(180)
+}
+
+/** 换视图面板 → 视图选项 → 显示哪些内容 → 自己选（显示字段清单） */
+async function openHeadDisplayFields(page, scope = '.queryview') {
+  await openHeadOptions(page, scope)
+  await pickHeadOption(page, 'viewopt/display')
+  await pickHeadOption(page, 'viewopt/display/custom')
 }
 
 /** 全部视图选项（块菜单「视图选项」那一张）：分组带覆盖率的完整目录在这里 */
@@ -54837,14 +54901,13 @@ await check('T434 卡片显式白名单：没值的字段恒定在场（块卡 +
 /* ---------------------------------------------------------------- T435 */
 
 /**
- * **显示清单两区：已选按序拖拽、候选筛选定位，排的序就是卡面行序**。
+ * **显示字段在二级菜单里管理：已选顺序就是卡面行序；未选勾选 append 到末尾**。
  *
- * 清单同时答「显不显」与「什么顺序」：已选的少数恒定在上（grip 拖拽／键盘 ↑↓
- * 重排，写回 `displayProps` 序），候选的多数在下（筛选框定位、不滚到底）。
- * 渲染侧白名单只过滤不重排时，清单的顺序只对表格生效——这里钉住卡面跟随：
- * 行序、键盘、指针拖拽、筛选、勾选 append 五条路径各一遍。
+ * 菜单里已选字段点开是「上移／下移／移除」三个显式动作（不再用拖拽把手）；
+ * 写回的仍是同一份 `displayProps` 序——渲染侧只过滤不重排时，清单顺序只对表格生效，
+ * 这里钉住卡面跟随；勾选新字段 append 到末尾、不打乱已有顺序。
  */
-await check('T435 显示行内管理：已选拖拽排序决定卡面行序；添加走目录弹窗 append 到末尾', async () => {
+await check('T435 显示字段菜单管理：上移/下移决定卡面行序；勾选新字段 append 到末尾', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const pageId = await pageByTitle(page, '写作示范')
@@ -54873,54 +54936,58 @@ await check('T435 显示行内管理：已选拖拽排序决定卡面行序；�
     page.evaluate((pid) => {
       const b = window.__qua.__editor.store.find(pid)
       const v = (b?.props?._views ?? []).find((x) => x.id === b?.props?._activeView)
+      const prefix = 'viewopt/display/field/'
+      const picked = [...document.querySelectorAll('.viewmenu-row[data-view-opt^="viewopt/display/field/"]')]
+        .filter((e) => e.querySelector('.viewmenu-chev'))
+        .map((e) => (e.dataset.viewOpt ?? '').slice(prefix.length))
       return {
         displayProps: v?.displayProps ?? null,
-        picked: [...document.querySelectorAll('.queryview-optionspanel [data-pick-grip]')].map((e) => e.dataset.pickGrip ?? ''),
-        focusGrip: (document.activeElement instanceof HTMLElement ? document.activeElement.dataset.pickGrip ?? '' : ''),
+        picked,
         cardProps: [...document.querySelectorAll('.vcard .blk-prop')].slice(0, 2).map((e) => e.textContent?.trim() ?? ''),
       }
     }, pageId)
 
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel [data-pick-grip]', { timeout: 4000 })
-  await page.waitForTimeout(300)
+  await openHeadDisplayFields(page)
+  await page.waitForSelector('.viewmenu-row[data-view-opt^="viewopt/display/field/"]', { timeout: 4000 })
+  await page.waitForTimeout(250)
   const initial = await state()
   assert(JSON.stringify(initial.picked) === JSON.stringify([setup.bId, setup.aId]), `已选区按白名单序画：${JSON.stringify(initial.picked)}`)
   assert(initial.cardProps[0]?.includes('T435序乙'), `卡面行序跟白名单：${JSON.stringify(initial.cardProps)}`)
 
-  // ① 键盘 ↑↓ 在把手上重排（焦点跟随同一枚把手）
-  await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.aId}"]`).focus()
-  await page.keyboard.press('ArrowUp')
+  // ① 上移 aId：已选字段的子菜单显式给上移/下移/移除
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}`)
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}/up`)
   await page.waitForTimeout(500)
+  await page.locator('.viewmenu-back').click()
+  await page.waitForTimeout(200)
   const keyed = await state()
-  assert(JSON.stringify(keyed.displayProps) === JSON.stringify([setup.aId, setup.bId]), `键盘重排写回 displayProps：${JSON.stringify(keyed.displayProps)}`)
+  assert(JSON.stringify(keyed.displayProps) === JSON.stringify([setup.aId, setup.bId]), `上移写回 displayProps：${JSON.stringify(keyed.displayProps)}`)
   assert(keyed.cardProps[0]?.includes('T435序甲'), `卡面行序跟着翻：${JSON.stringify(keyed.cardProps)}`)
-  assert(keyed.focusGrip === setup.aId, `重画后焦点还回同一枚把手：${keyed.focusGrip}`)
+  assert(JSON.stringify(keyed.picked) === JSON.stringify([setup.aId, setup.bId]), `菜单已选序同步：${JSON.stringify(keyed.picked)}`)
 
-  // ② 指针拖拽同样落一笔（把手按住拖过目标行中心线）
-  const gripBox = await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.bId}"]`).boundingBox()
-  const aRow = await page.locator(`.queryview-optionspanel [data-pick-row="${setup.aId}"]`).boundingBox()
-  assert(gripBox && aRow, '前置：把手与目标行应在视口内')
-  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(aRow.x + 10, aRow.y + aRow.height / 2 - 4, { steps: 8 })
-  await page.waitForTimeout(150)
-  await page.mouse.up()
+  // ② 下移 aId 回原序
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}`)
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}/down`)
   await page.waitForTimeout(500)
+  await page.locator('.viewmenu-back').click()
+  await page.waitForTimeout(200)
   const dragged = await state()
-  assert(JSON.stringify(dragged.displayProps) === JSON.stringify([setup.bId, setup.aId]), `指针拖拽写回 displayProps：${JSON.stringify(dragged.displayProps)}`)
+  assert(JSON.stringify(dragged.displayProps) === JSON.stringify([setup.bId, setup.aId]), `下移写回 displayProps：${JSON.stringify(dragged.displayProps)}`)
 
-  // ③ 添加走目录弹窗（照添加排序属性那套）：点「添加显示属性」→ 搜索窗里选任务状态 → append 到已选末尾
-  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
-  await page.waitForSelector('.layer-item', { timeout: 4000 })
-  await page.locator('.layer-item', { hasText: '任务状态' }).first().click()
+  // ③ 勾选未选字段（任务状态）→ append 到末尾，不打乱已有顺序
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.viewmenu-row')].find((e) =>
+      (e.querySelector('.viewmenu-label')?.textContent ?? '').includes('任务状态'),
+    )
+    row?.click()
+  })
   await page.waitForTimeout(500)
   const appended = await state()
-  assert(appended.picked.length === 3 && appended.picked[2] !== setup.aId && appended.picked[2] !== setup.bId, `弹窗新选应 append 到已选末尾：${JSON.stringify(appended.picked)}`)
+  assert(appended.picked.length === 3 && appended.picked[2] !== setup.aId && appended.picked[2] !== setup.bId, `新勾应 append 到已选末尾：${JSON.stringify(appended.picked)}`)
   assert(JSON.stringify(appended.displayProps?.slice(0, 2)) === JSON.stringify([setup.bId, setup.aId]), `append 不打乱已有顺序：${JSON.stringify(appended.displayProps)}`)
 
   await ctx.close()
-  return '显示行内管理：键盘↑↓/指针拖拽重排写回 displayProps 且卡面行序跟随；添加走目录弹窗 append 末尾'
+  return '显示字段菜单：上移/下移写回 displayProps 且卡面行序跟随；新勾 append 末尾'
 })
 
 /* ---------------------------------------------------------------- T436 */
@@ -54955,8 +55022,8 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   }, pageId)
   assert(setup.defId !== '' && setup.viewId !== '', `前置应建出定义与卡片视图：${JSON.stringify(setup)}`)
   await page.waitForTimeout(600)
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  await openHeadDisplayFields(page)
+  await page.waitForSelector('.viewmenu-row[data-view-opt^="viewopt/display/field/"]', { timeout: 4000 })
   await page.waitForTimeout(300)
 
   const arm = () =>
@@ -54990,7 +55057,8 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   // ① 块卡：取消勾选 → 属性行摘掉，但卡节点全保住、无整批摘除
   const armed1 = await arm()
   assert(armed1.cards > 0, `前置：应有卡片：${JSON.stringify(armed1)}`)
-  await page.locator(`.queryview-optionspanel [data-pick-row="${setup.defId}"] [data-pick-remove]`).click()
+  await pickHeadOption(page, `viewopt/display/field/${setup.defId}`)
+  await page.locator(`.viewmenu-row[data-view-opt="viewopt/display/field/${setup.defId}/remove"]`).click()
   await page.waitForTimeout(700)
   const afterOff = await disarm()
   assert(afterOff.kept === afterOff.total, `取消勾选不许换卡节点：${JSON.stringify(afterOff)}`)
@@ -54998,11 +55066,9 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   const goneVal = await page.evaluate(() => document.querySelectorAll('.vcard .blk-prop').length)
   assert(goneVal === 0, `勾掉后值应真的消失（补丁要生效、不是没重画）：${goneVal}`)
 
-  // ② 再从目录弹窗加回 → 值回来，节点仍保住
+  // ② 再在菜单里勾回 → 值回来，节点仍保住
   await arm()
-  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
-  await page.waitForSelector('.layer-item', { timeout: 4000 })
-  await page.locator(`.layer-item[data-id="${setup.defId}"]`).click()
+  await pickHeadOption(page, `viewopt/display/field/${setup.defId}`)
   await page.waitForTimeout(700)
   const afterOn = await disarm()
   assert(afterOn.kept === afterOn.total && afterOn.big === 0, `勾回不许拆卡：${JSON.stringify(afterOn)}`)
@@ -55022,7 +55088,8 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   )
   await page.waitForTimeout(600)
   await arm()
-  await page.locator(`.queryview-optionspanel [data-pick-row="${setup.defId}"] [data-pick-remove]`).click()
+  await pickHeadOption(page, `viewopt/display/field/${setup.defId}`)
+  await page.locator(`.viewmenu-row[data-view-opt="viewopt/display/field/${setup.defId}/remove"]`).click()
   await page.waitForTimeout(700)
   const galleryOff = await disarm()
   assert(galleryOff.kept === galleryOff.total, `画廊取消勾选不许换卡节点：${JSON.stringify(galleryOff)}`)
@@ -55034,7 +55101,7 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   assert(galleryGone === 0, `画廊勾掉后该栏应消失：${galleryGone}`)
 
   await ctx.close()
-  return '白名单变更只补属性区：块卡/画廊节点身份全保住、无大批摘除，勾选变化照常生效（无闪）'
+  return '白名单变更只补属性区：块卡/画廊节点身份全保住、无大批摘除，菜单勾选变化照常生效（无闪）'
 })
 
 /* ---------------------------------------------------------------- T437 */
@@ -55072,8 +55139,8 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
   }, pageId)
   assert(setup.aId !== '' && setup.bId !== '', `前置应建出两定义：${JSON.stringify(setup)}`)
   await page.waitForTimeout(600)
-  await openViewSettings(page)
-  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  await openHeadDisplayFields(page)
+  await page.waitForSelector('.viewmenu-row[data-view-opt^="viewopt/display/field/"]', { timeout: 4000 })
   await page.waitForTimeout(300)
 
   // 布防：卡片摘挂计数（removedNodes 里是 .vcard 本人的算搬动，属性行内部增删不算）+ 页签节点标记
@@ -55095,9 +55162,9 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
     window.__flick437 = { obs, state }
   })
 
-  // ① 键盘重排（写 displayProps 序）：卡片不许被摘挂，页签不许重建，顺序真的翻
-  await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.aId}"]`).focus()
-  await page.keyboard.press('ArrowUp')
+  // ① 菜单重排（写 displayProps 序）：卡片不许被摘挂，页签不许重建，顺序真的翻
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}`)
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}/up`)
   await page.waitForTimeout(600)
   const afterKey = await page.evaluate(() => {
     const f = window.__flick437
@@ -55108,16 +55175,14 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
       cardProps: [...document.querySelectorAll('.vcard .blk-prop')].slice(0, 2).map((e) => e.textContent?.trim() ?? ''),
     }
   })
-  assert(afterKey.movedCards === 0, `键盘重排不许摘挂卡片节点：${JSON.stringify(afterKey)}`)
+  assert(afterKey.movedCards === 0, `菜单重排不许摘挂卡片节点：${JSON.stringify(afterKey)}`)
   assert(afterKey.tabsTotal === 0 || afterKey.tabsKept === afterKey.tabsTotal, `页签条不许整条重建：${JSON.stringify(afterKey)}`)
   assert(afterKey.cardProps[0]?.includes('T437甲'), `重排后卡面行序真的翻了：${JSON.stringify(afterKey.cardProps)}`)
 
-  // ② 移除+弹窗加回各一遍：同样不许搬卡
-  await page.locator(`.queryview-optionspanel [data-pick-row="${setup.aId}"] [data-pick-remove]`).click()
+  // ② 移除+勾回各一遍：同样不许搬卡（当前停在 aId 的动作页）
+  await page.locator(`.viewmenu-row[data-view-opt="viewopt/display/field/${setup.aId}/remove"]`).click()
   await page.waitForTimeout(500)
-  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
-  await page.waitForSelector('.layer-item', { timeout: 4000 })
-  await page.locator(`.layer-item[data-id="${setup.aId}"]`).click()
+  await pickHeadOption(page, `viewopt/display/field/${setup.aId}`)
   await page.waitForTimeout(600)
   const afterToggle = await page.evaluate(() => ({
     movedCards: window.__flick437?.state.movedCards ?? -1,
@@ -55128,7 +55193,7 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
 
   await page.evaluate(() => window.__flick437?.obs.disconnect())
   await ctx.close()
-  return '第二遍 render 同序不搬卡、页签条构成不变不重建——移除/重排/弹窗添加无自闪'
+  return '第二遍 render 同序不搬卡、页签条构成不变不重建——菜单重排/移除/勾回无自闪'
 })
 
 await check('T492 标签引用：剪贴板载荷挂到目标块，重复粘贴只跳过、不重复', async () => {
@@ -61668,6 +61733,395 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
     return '属性管理档惰性面点击不抢外层正文焦点；隐藏根标题行不闪回、行高不抖；主动标题编辑与 label 勾选激活均保留'
   } catch (e) {
     await ctx.close()
+    throw e
+  }
+})
+
+/**
+ * **单主体屏根别名 + 视图**：身体的折/全屏动作是标题行的行尾件。
+ * 描述行被光标临时叫出时只能在标题与身体之间多占自己一行——
+ * 不许把动作组挤出标题行落到左侧，也不许多出一行动作组的高度。
+ */
+await check('T591 别名根行配视图：折/全屏动作住标题行，聚焦描述行不挪位不多占一行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForTimeout(250)
+    const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
+    await page.evaluate((id) => window.__qua.invoke('core.view/add', { blockId: id, kind: 'cards' }), pageId)
+    await page.waitForTimeout(600)
+    const rowSel = `.blk[data-block-id="${pageId}"]`
+    const probe = () =>
+      page.evaluate((id) => {
+        const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+        const alias = row?.querySelector(':scope > .blk-alias')
+        const name = alias?.querySelector('.blk-alias-name')
+        const flow = row?.querySelector(':scope > .blk-flow')
+        const body = row?.querySelector(':scope > .blk-view-body')
+        const acts = row?.querySelector(':scope > .blk-alias > .blk-acts')
+        const box = (el) => (el ? el.getBoundingClientRect() : null)
+        const ar = box(alias)
+        const nr = box(name)
+        const fr = box(flow)
+        const br = box(body)
+        const xr = box(acts)
+        return {
+          subjectRoot: row?.dataset.subjectRoot === '1',
+          descHidden: row?.dataset.rootDescHidden === '1',
+          caret: row?.dataset.caret === '1',
+          viewBody: Boolean(body),
+          actsInTitle: Boolean(acts),
+          actsDirect: Boolean(row?.querySelector(':scope > .blk-acts')),
+          fold: Boolean(acts?.querySelector('[data-block-act="body-fold"]')),
+          wide: Boolean(acts?.querySelector('[data-block-act="wide"]')),
+          foldTip: acts?.querySelector('[data-block-act="body-fold"]')?.dataset.tip ?? '',
+          alias: ar ? { left: ar.left, right: ar.right, top: ar.top, bottom: ar.bottom } : null,
+          aliasH: ar ? ar.bottom - ar.top : 0,
+          nameRight: nr?.right ?? null,
+          acts: xr ? { left: xr.left, right: xr.right, top: xr.top, bottom: xr.bottom } : null,
+          actsTopRel: ar && xr ? xr.top - ar.top : 0,
+          actsRightInset: ar && xr ? ar.right - xr.right : 0,
+          flowH: fr?.height ?? 0,
+          flowBottom: fr?.bottom ?? 0,
+          bodyTopRel: ar && br ? br.top - ar.top : 0,
+          rowGap: Number.parseFloat(getComputedStyle(row).rowGap || '0'),
+          bodyFolded: body?.dataset.folded === '1',
+        }
+      }, pageId)
+
+    const initial = await probe()
+    assert(
+      initial.subjectRoot && initial.descHidden && initial.viewBody,
+      `前置：单主体屏根别名 + 视图 + 冗余描述隐藏：${JSON.stringify(initial)}`,
+    )
+    assert(
+      initial.actsInTitle && !initial.actsDirect && initial.fold && initial.wide,
+      `折/全屏动作应住在标题行里：${JSON.stringify(initial)}`,
+    )
+    assert(
+      initial.actsTopRel >= -0.5 && initial.actsTopRel + (initial.acts.bottom - initial.acts.top) <= initial.aliasH + 0.5,
+      `静止态动作组与别名同一行：${JSON.stringify({ alias: initial.alias, acts: initial.acts })}`,
+    )
+    assert(
+      Math.abs(initial.actsRightInset) <= 2 && initial.acts.left >= initial.nameRight - 1,
+      `动作组贴标题行右缘、在别名右侧：${JSON.stringify(initial)}`,
+    )
+    assert(initial.bodyTopRel > initial.aliasH, `视图身体在标题行下方：${JSON.stringify(initial)}`)
+
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), pageId)
+    await page.waitForTimeout(180)
+    const focused = await probe()
+    assert(focused.caret && focused.flowH > 0, `聚焦描述行要把它临时叫出：${JSON.stringify(focused)}`)
+    assert(
+      focused.actsInTitle && !focused.actsDirect && focused.fold && focused.wide,
+      `聚焦描述行后动作组仍住标题行：${JSON.stringify(focused)}`,
+    )
+    assert(
+      focused.actsTopRel >= -0.5 && focused.actsTopRel + (focused.acts.bottom - focused.acts.top) <= focused.aliasH + 0.5,
+      `聚焦描述行后动作组不得掉到别的行：${JSON.stringify({ alias: focused.alias, acts: focused.acts })}`,
+    )
+    assert(
+      Math.abs(focused.actsTopRel - initial.actsTopRel) <= 1 && Math.abs(focused.actsRightInset - initial.actsRightInset) <= 1,
+      `描述行显隐不得挪动动作组：${JSON.stringify({ before: initial, after: focused })}`,
+    )
+    const delta = focused.bodyTopRel - initial.bodyTopRel
+    assert(
+      Math.abs(delta - (focused.flowH + focused.rowGap)) <= 2,
+      `描述行只多占自己一行（不额外多一行动作组）：${JSON.stringify({ delta, flowH: focused.flowH, rowGap: focused.rowGap })}`,
+    )
+
+    await page.locator(`${rowSel} > .blk-alias > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(260)
+    const folded = await probe()
+    assert(folded.bodyFolded && folded.foldTip !== focused.foldTip, `标题行内的折叠键仍能折身体并更新提示：${JSON.stringify(folded)}`)
+    await page.locator(`${rowSel} > .blk-alias > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(260)
+    const unfolded = await probe()
+    assert(!unfolded.bodyFolded && unfolded.foldTip === focused.foldTip, `再点一次展开并恢复提示：${JSON.stringify(unfolded)}`)
+
+    await ctx.close()
+    return '别名根行配视图：折/全屏动作住标题行；描述行临时叫出只多占自己一行，动作组位置与折叠切换均不变'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+/**
+ * **宽屏退出口住顶栏右端工具组**：它不悬浮覆盖右侧窄条最上面的页签入口。
+ * 窄条出现时（dockRail on）进宽屏，读两者几何不交叠；点击退出口仍能退回常规。
+ */
+await check('T592 宽屏退出口住顶栏右端工具组：与右侧窄条不叠、点击仍退档', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await page.keyboard.press(`${MOD}+,`)
+    await page.waitForSelector('[data-settings="dock-rail"] [data-settings-dock-rail="on"]', { timeout: 4000 })
+    await page.locator('[data-settings="dock-rail"] [data-settings-dock-rail="on"]').click()
+    await page.waitForTimeout(220)
+    await openFirstPage(page)
+    await page.waitForTimeout(350)
+    await page.evaluate(() => window.__qua.invoke('core.view/axis-up', {}, 'api'))
+    await page.waitForTimeout(350)
+
+    const read = () =>
+      page.evaluate(() => {
+        const exit = document.querySelector('.axis-exit')
+        const tools = document.getElementById('topbar-right-tools')
+        const rail = document.getElementById('dock-rail-right')
+        const railBtns = [...(rail?.querySelectorAll('.dock-tab, .dock-tab-add') ?? [])]
+        const er = exit?.getBoundingClientRect()
+        const hit = (a, b) => Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+        return {
+          axis: document.body.dataset.axis ?? '',
+          railShown: document.body.dataset.dockRail === '1' && Boolean(rail) && getComputedStyle(rail).display !== 'none',
+          railButtons: railBtns.length,
+          exitHidden: exit?.hidden ?? null,
+          inTools: Boolean(exit && tools?.contains(exit)),
+          position: exit ? getComputedStyle(exit).position : '',
+          rect: er ? { left: er.left, right: er.right, top: er.top, bottom: er.bottom } : null,
+          overlaps: er ? railBtns.filter((b) => hit(er, b.getBoundingClientRect())).map((b) => b.className) : [],
+          right: window.innerWidth,
+        }
+      })
+
+    const wide = await read()
+    assert(
+      wide.axis === 'wide' && wide.railShown && wide.railButtons > 0,
+      `前置：宽屏 + 右侧窄条页签在场：${JSON.stringify(wide)}`,
+    )
+    assert(
+      wide.inTools && wide.exitHidden === false && wide.position !== 'fixed',
+      `退出口应是顶栏工具组里的普通按钮（不是 fixed 浮层）：${JSON.stringify(wide)}`,
+    )
+    assert(wide.overlaps.length === 0, `退出口不得盖住右侧窄条的页签按钮：${JSON.stringify(wide)}`)
+    assert(
+      wide.rect && wide.rect.left >= 0 && wide.rect.right <= wide.right,
+      `退出口应在视口内：${JSON.stringify(wide)}`,
+    )
+
+    await page.locator('#topbar-right-tools .axis-exit').click()
+    await page.waitForTimeout(260)
+    const back = await read()
+    assert(back.axis === '' && back.exitHidden === true, `点退出口应退回常规并收起来：${JSON.stringify(back)}`)
+    assert(back.railShown && back.railButtons > 0, `退出宽屏后窄条仍在：${JSON.stringify(back)}`)
+
+    await ctx.close()
+    return '宽屏退出口住顶栏右端工具组，与右侧窄条页签不交叠；点击回常规且窄条保持'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+/**
+ * **标签移除属性声明的两档**：有成员带值时先给「保留成员值 / 一并移除成员属性」，
+ * 选清理还要确认列明影响块数；两档都必须真落到成员块上（保留档不清值，清理档删值）。
+ */
+await check('T593 移除标签属性声明：有成员带值时两档菜单与确认；保留档不清值、清理档删成员值', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    const setup = await page.evaluate(() => {
+      const q = window.__qua
+      const tag = q.allBlocks().find((b) => b.lists.includes('tag') && b.aliases.includes('任务'))
+      if (!tag) throw new Error('前置：#任务 不在假数据里')
+      q.invoke('core.props/create-def', {
+        blockId: tag.id,
+        label: '声明清理探针',
+        kind: 'text',
+        target: 'declared',
+        ownerTagId: tag.id,
+      })
+      const def = q.propDefs().find((d) => d.label === '声明清理探针')
+      const member = q.allBlocks().find(
+        (b) => b.id !== tag.id && (b.props?._tags ?? []).includes(tag.id) && b.roles.length === 0,
+      )
+      if (!def || !member) throw new Error('前置：定义或成员缺失')
+      q.invoke('core.props/set-value', { blockId: member.id, propId: def.id, value: '清理我' })
+      q.invoke('core.block/inspect', { blockId: tag.id })
+      return { tagId: tag.id, defId: def.id, memberId: member.id }
+    })
+    const row = `.props-drawer [data-declared-prop-id="${setup.defId}"] .props-tag-x`
+    await page.waitForSelector(row, { timeout: 4000 })
+    await page.waitForTimeout(300)
+
+    const state = () =>
+      page.evaluate(
+        ({ tagId, memberId, propId }) => {
+          const tag = window.__qua.__editor.store.find(tagId)
+          const member = window.__qua.__editor.store.find(memberId)
+          return {
+            declared: (tag?.props?._fieldDefs ?? []).includes(propId),
+            value: member?.props?.[propId] ?? null,
+            hasDef: window.__qua.propDefs().some((d) => d.id === propId),
+          }
+        },
+        { tagId: setup.tagId, memberId: setup.memberId, propId: setup.defId },
+      )
+    const pick = (needle) =>
+      page.evaluate((text) => {
+        const el = [...document.querySelectorAll('.layer-item')].find((x) =>
+          (x.querySelector('.layer-label')?.textContent ?? '').includes(text),
+        )
+        if (!el) throw new Error(`missing layer row: ${text}`)
+        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      }, needle)
+
+    // ① 保留档：有值 → 弹两档菜单；选保留 → 只摘声明，成员值仍在
+    await page.locator(row).click()
+    await page.waitForSelector('.layer', { timeout: 4000 })
+    const menu = await page.evaluate(() => ({
+      rows: [...document.querySelectorAll('.layer-item')].map((x) => x.textContent ?? ''),
+      title: document.querySelector('.layer-head')?.textContent ?? '',
+    }))
+    assert(
+      menu.title.includes('声明清理探针') &&
+        menu.rows.some((r) => r.includes('成员值保留')) &&
+        menu.rows.some((r) => r.includes('成员属性')) &&
+        menu.rows.some((r) => r.includes('1 个块')),
+      `有可清成员值时先给两档菜单并标数量：${JSON.stringify(menu)}`,
+    )
+    await pick('仅移除声明')
+    await page.waitForTimeout(350)
+    const kept = await state()
+    assert(!kept.declared && kept.value === '清理我' && kept.hasDef, `保留档只摘声明、不动成员值：${JSON.stringify(kept)}`)
+
+    // ② 清理档：重新声明 → 两档菜单选清理 → 先确认 → 确认后声明与成员值一起没
+    await page.evaluate(
+      ({ tagId, propId }) =>
+        window.__qua.invoke('core.props/add-field', { blockId: tagId, propId, target: 'declared' }),
+      { tagId: setup.tagId, propId: setup.defId },
+    )
+    await page.waitForSelector(row, { timeout: 4000 })
+    await page.waitForTimeout(300)
+    await page.locator(row).click()
+    await page.waitForSelector('.layer', { timeout: 4000 })
+    await pick('成员属性')
+    await page.waitForSelector('.confirm', { timeout: 4000 })
+    const confirm = await page.evaluate(() => ({
+      title: document.querySelector('.confirm-title')?.textContent ?? '',
+      body: document.querySelector('.confirm-body')?.textContent ?? '',
+      ok: document.querySelector('.confirm .confirm-ok')?.textContent ?? '',
+    }))
+    assert(
+      confirm.title.includes('声明清理探针') && confirm.body.includes('1 个成员') && confirm.ok === '移除声明并清理',
+      `清理档先确认并说明影响范围：${JSON.stringify(confirm)}`,
+    )
+    await page.locator('.confirm .confirm-ok').click()
+    await page.waitForTimeout(400)
+    const cleared = await state()
+    assert(
+      !cleared.declared && cleared.value === null && cleared.hasDef,
+      `清理档同时摘声明与成员属性，定义块仍在：${JSON.stringify(cleared)}`,
+    )
+    assert((await page.locator('.confirm').count()) === 0, '确认框提交后关闭')
+
+    // ③ 一次撤销把「声明 + 成员属性」一起恢复（两笔写在同一笔事务里）
+    await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+    await page.waitForTimeout(500)
+    const undone = await state()
+    assert(
+      undone.declared && undone.value === '清理我',
+      `清理档必须是一次撤销全部恢复，不能只回一半：${JSON.stringify(undone)}`,
+    )
+
+    await ctx.close()
+    return '标签移除属性声明：有值先给两档菜单；保留档不清成员值，清理档确认后同笔删声明与成员值且一步可撤销'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+/**
+ * **露面投影折身体后刷新仍折**：折叠态住在 `doc.bodyFolded`，首帧构造也必须把它
+ * 写到身体的 `data-folded`；只认整片 `folded` 会让刷新后的面板重新展开。
+ * 用用户报的场景：源的看法是页签，露面指向那张页签视图。
+ */
+await check('T594 露面投影（页签看法）折身体后刷新仍折：bodyFolded 首帧落到 data-folded', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForTimeout(250)
+    const seed = await page.evaluate(() => {
+      const q = window.__qua
+      const ed = q.__editor
+      const p = q.pages()[0]
+      const root = ed.doc.roots.find((b) => b.id === p.id) ?? ed.doc.roots[0]
+      const src = window.__smokeAddChild(root.id, '页签折叠源')
+      window.__smokeAddChild(src, '页签子一')
+      window.__smokeAddChild(src, '页签子二')
+      q.invoke('core.view/add', { owner: { kind: 'block', blockId: src }, kind: 'tabs' })
+      const view = (ed.store.find(src)?.props?._views ?? []).find((v) => v.kind === 'tabs')
+      if (!view) throw new Error('前置：页签视图没建出来')
+      q.invoke('core.embed/insert', { blockId: src, targetId: src, view: 'mirror' })
+      return { pageId: p.id, viewId: view.id }
+    })
+    await page.waitForSelector('.blk[data-embed="1"]', { timeout: 4000 })
+    const embedId = await page.evaluate(() => document.querySelector('.blk[data-embed="1"]')?.dataset.blockId ?? '')
+    assert(embedId !== '', '前置：露面块已插入')
+    await page.evaluate(
+      ({ eid, vid }) => window.__qua.invoke('core.embed/set-view', { blockId: eid, view: vid }),
+      { eid: embedId, vid: seed.viewId },
+    )
+    await page.waitForTimeout(550)
+
+    const probe = (p) =>
+      p.evaluate((eid) => {
+        const row = document.querySelector(`.blk[data-block-id="${eid}"]`)
+        const body = row?.querySelector(':scope > .blk-embed-body')
+        const panel = body?.querySelector('.embed-panel')
+        const title = body?.querySelector('.embed-title-row')
+        const vis = (el) => Boolean(el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0)
+        return {
+          kind: body?.dataset.embedBody ?? '',
+          view: Boolean(body?.querySelector('.queryview')),
+          bodyCollapsed: row?.dataset.bodyCollapsed === '1',
+          folded: body?.dataset.folded === '1',
+          panelVisible: vis(panel),
+          titleVisible: vis(title),
+          foldBtn: Boolean(row?.querySelector(':scope > .blk-acts [data-block-act="body-fold"]')),
+        }
+      }, embedId)
+
+    const before = await probe(page)
+    assert(
+      before.kind === 'view' && before.view && before.foldBtn && !before.folded && before.panelVisible,
+      `前置：露面指向页签视图且起初展开：${JSON.stringify(before)}`,
+    )
+    await page.locator(`.blk[data-block-id="${embedId}"] > .blk-acts [data-block-act="body-fold"]`).click()
+    await page.waitForTimeout(350)
+    const folded = await probe(page)
+    assert(
+      folded.bodyCollapsed && folded.folded && !folded.panelVisible && folded.titleVisible,
+      `运行时折身体：面板藏、名字行留：${JSON.stringify(folded)}`,
+    )
+    await page.waitForTimeout(600)
+
+    const reopened = await reopenPage(browser, ctx, base, page)
+    try {
+      await reopened.page.evaluate(() => window.__qua.quiet(true))
+      await reopened.page.evaluate((pid) => window.__qua.invoke('core.page/open', { pageId: pid }), seed.pageId)
+      await reopened.page.waitForSelector(`.blk[data-block-id="${embedId}"]`, { timeout: 5000 })
+      await reopened.page.waitForTimeout(500)
+      const after = await probe(reopened.page)
+      assert(
+        after.kind === 'view' && after.view && after.foldBtn,
+        `重开后仍是同一张页签投影：${JSON.stringify(after)}`,
+      )
+      assert(
+        after.bodyCollapsed && after.folded && !after.panelVisible && after.titleVisible,
+        `重开后 bodyFolded 仍要落到首帧（面板不许重新展开）：${JSON.stringify(after)}`,
+      )
+    } finally {
+      await reopened.ctx.close().catch(() => {})
+    }
+    return '露面投影（页签看法）折身体后重开：bodyFolded 首帧落到 data-folded，面板仍折、名字行仍在'
+  } catch (e) {
+    await ctx.close().catch(() => {})
     throw e
   }
 })

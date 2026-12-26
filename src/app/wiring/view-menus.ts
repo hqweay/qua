@@ -1084,6 +1084,7 @@ function showTagPicker(targetIds: readonly string[]): void {
     decorateBlockViewRows,
     openSpecPopover,
     openViewMenu,
+    viewMenuModel,
     pickResult: pickAimed,
     mountViewOptions,
     showViewOptions,

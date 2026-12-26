@@ -159,12 +159,19 @@ import { iconTool, paintIconTool } from '../chrome/icon-tool.ts'
 import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
 import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
-import { hasDisplayOptions, type OptionsPart } from '../views/view-axes.ts'
-import { foldAction, renderViewGrid, VIEW_CELLS, type ViewGridAction } from '../views/view-grid.ts'
+import type { OptionsPart } from '../views/view-axes.ts'
+import { foldAction, renderViewGrid, VIEW_CELLS, type ViewGridAction, type ViewGridSection } from '../views/view-grid.ts'
 import { STRUCTURE_GROUP } from '../views/view-axes.ts'
 import { scrollParentOf } from '../scroll.ts'
 import { armArrivedIn } from '../motion.ts'
-import { createViewOptionsPanel, type ViewOptionsPanel } from '../views/view-options.ts'
+import {
+  createViewOptionsPanel,
+  makeViewOptionsDeps,
+  type ViewOptionsArgs,
+  type ViewOptionsPanel,
+} from '../views/view-options.ts'
+import { viewOptionsMenuRows } from '../views/view-options-menu.ts'
+import { renderViewMenuPage } from '../views/view-menu-page.ts'
 import { ViewCards } from '../views/view-cards.ts'
 import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
@@ -174,6 +181,8 @@ import { ViewTable, type TableNamePrompt, type TablePasteRequest } from '../view
 import { ViewGrouped } from '../views/view-grouped.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { datePicker } from '../overlay/date-picker.ts'
+import { groupTitle } from '../overlay/group-titles.ts'
+import type { Row } from '../overlay/layers.ts'
 
 /**
  * 条件树开没开：**设备状态，不落盘、不进 KB**。
@@ -342,6 +351,11 @@ export interface ViewHostDeps {
    * 装配层现画（大纲／已有视图／新建…），这一层不复制一份视图清单。
    */
   openViewMenu?: (owner: ViewOwnerRef, anchor: DOMRect, trigger?: HTMLElement) => void
+  /**
+   * **视图菜单的行与落点**（与块菜单「视图…」同一份 `viewMenuModel`）：抬头那颗视图按钮
+   * 把「当前视图的配置 / 新建视图」也摊在这里，不再只能靠右键或块菜单找。
+   */
+  viewMenuModel?: (owner: ViewOwnerRef) => { rows: readonly Row[]; pick: (row: Row) => void } | null
   /** 条件编辑要的选择器与名字（与反链面板同一份） */
   conditionDeps: () => ConditionDeps
   /**
@@ -686,6 +700,9 @@ export class ViewHost {
   private optionsPart: OptionsPart = 'view'
   /** 面板现在挂在哪个浮层宿主里（`null` ＝ 没开；关层时由 `onClose` 清） */
   private optionsHost: HTMLElement | null = null
+  /** 换视图面板里的二级页：视图选项（同一浮层内下钻；path 是行 id 栈） */
+  private viewPopPath: string[] | null = null
+  private viewPopPaint: (() => void) | null = null
   /** 「分组和排序」「换视图」此刻开着的那张 */
   private popHost: HTMLElement | null = null
   private popRepaint: (() => void) | null = null
@@ -2398,55 +2415,88 @@ export class ViewHost {
   private repaintOptions(): void {
     const panel = this.optionsHost
     if (!panel) return
-    let cachedCandidates: { records: readonly ViewRecord[]; chips: QuickFilterCandidates } | null = null
-    const candidates = () => (cachedCandidates ??= this.filterCandidates())
-    if (!this.optionsUi) {
-      this.optionsUi = createViewOptionsPanel({
-        part: this.optionsPart,
-        owner: this.writeOwner,
-        viewId: () => this.view?.id ?? '',
-        invoke: (name, args) => this.deps.invoke(name, args),
-        openDirMenu: this.deps.openDirMenu,
-        surface: {
-          read: () => ({
-            view: this.view,
-            source: this.source,
-            filter: this.activeFilter,
-            display: this.view ? this.view.displayProps : this.deps.owners.read(this.writeOwner)?.defaultDisplayProps,
-            // 行首路径／分段是缺省层的两个位：seg 现读；不接这两条就永远停在「显示／不分段」
-            pathsHidden: this.pathsHidden,
-            pathsGrouped: !this.view && this.deps.owners.read(this.writeOwner)?.defaultGroup === PAGE_COLUMN,
-          }),
-          fields: () => this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined),
-          records: () => this.records(),
-          filterCandidates: () => candidates().records,
-          candidates: () => candidates().chips,
-          atomLabel: (atom) => this.atomLabel(atom),
-          atomColor: (atom) => this.atomColor(atom),
-          cardinalityOf: (id) => this.cardinalityOf(id),
-          // 自定义编辑态的预选基线：表格＝计算列；rich 看法＝这批记录里真有值的键
-          displayDefaults: () => {
-            if (this.view?.kind === 'table') {
-              return defaultDisplayPropsFor(this.source, this.deps.kb, { hits: this.frozen?.hits ?? [] })
-            }
-            const keys = new Set<string>()
-            for (const r of this.records()) {
-              for (const [k, val] of Object.entries(r.values)) {
-                // 系统槽（`_aliases`／`_lists`／`_tags`…）不是「这一面能露的属性」：
-                // 它们会把首次勾选的基线带脏，写进白名单就是没人能画的键
-                if (k.startsWith('_')) continue
-                if (val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) keys.add(k)
-              }
-              if (r.tags.length > 0) keys.add(TAGS_COLUMN)
-            }
-            return [...keys]
-          },
-        },
-        ...(this.deps.openChildProps ? { openChildProps: this.deps.openChildProps } : {}),
-      })
-    }
+    if (!this.optionsUi) this.optionsUi = createViewOptionsPanel(this.viewOptionsArgs(this.optionsPart))
     if (this.optionsUi.root.parentElement !== panel) panel.replaceChildren(this.optionsUi.root)
     this.optionsUi.render()
+  }
+
+  /**
+   * 视图选项的宿主面事实（面板与二级菜单共用）：读哪张视图、源是什么、候选怎么解析。
+   * `part` 只给旧镜头面板用；菜单总是全轴（按矩阵过滤）。
+   */
+  private viewOptionsArgs(part?: OptionsPart): ViewOptionsArgs {
+    type Cands = { records: readonly ViewRecord[]; chips: QuickFilterCandidates }
+    let cached: Cands | null = null
+    const candidates = (): Cands => {
+      if (cached) return cached
+      const src = this.source
+      if (src.kind === 'query') {
+        cached = this.filterCandidates()
+        return cached
+      }
+      const records = this.records()
+      const fields = this.deps.fields(undefined)
+      const labelOfId = (id: string): string => {
+        const b = this.deps.kb.get(id)
+        return b ? blockLabel(b, (x) => this.deps.kb.get(x)) : ''
+      }
+      cached = {
+        records,
+        chips: viewQuickFilterCandidates(records, {
+          table: fieldTableOf(this.deps.kb.roots()),
+          fields,
+          labelOfId,
+          namesOfId: (id) => {
+            const b = this.deps.kb.get(id)
+            return b ? aliasesOf(b) : []
+          },
+        }),
+      }
+      return cached
+    }
+    return {
+      ...(part ? { part } : {}),
+      owner: this.writeOwner,
+      viewId: () => this.view?.id ?? '',
+      invoke: (name, args) => this.deps.invoke(name, args),
+      openDirMenu: this.deps.openDirMenu,
+      surface: {
+        read: () => ({
+          view: this.view,
+          source: this.source,
+          filter: this.activeFilter,
+          display: this.view ? this.view.displayProps : this.deps.owners.read(this.writeOwner)?.defaultDisplayProps,
+          // 行首路径／分段是缺省层的两个位：seg 现读；不接这两条就永远停在「显示／不分段」
+          pathsHidden: this.pathsHidden,
+          pathsGrouped: !this.view && this.deps.owners.read(this.writeOwner)?.defaultGroup === PAGE_COLUMN,
+        }),
+        fields: () => this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined),
+        records: () => this.records(),
+        filterCandidates: () => candidates().records,
+        candidates: () => candidates().chips,
+        atomLabel: (atom) => this.atomLabel(atom),
+        atomColor: (atom) => this.atomColor(atom),
+        cardinalityOf: (id) => this.cardinalityOf(id),
+        // 自定义编辑态的预选基线：表格＝计算列；rich 看法＝这批记录里真有值的键
+        displayDefaults: () => {
+          if (this.view?.kind === 'table') {
+            return defaultDisplayPropsFor(this.source, this.deps.kb, { hits: this.frozen?.hits ?? [] })
+          }
+          const keys = new Set<string>()
+          for (const r of this.records()) {
+            for (const [k, val] of Object.entries(r.values)) {
+              // 系统槽（`_aliases`／`_lists`／`_tags`…）不是「这一面能露的属性」：
+              // 它们会把首次勾选的基线带脏，写进白名单就是没人能画的键
+              if (k.startsWith('_')) continue
+              if (val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) keys.add(k)
+            }
+            if (r.tags.length > 0) keys.add(TAGS_COLUMN)
+          }
+          return [...keys]
+        },
+      },
+      ...(this.deps.openChildProps ? { openChildProps: this.deps.openChildProps } : {}),
+    }
   }
 
   /**
@@ -2694,14 +2744,9 @@ export class ViewHost {
   }
 
   /** 和「长什么样」有关的动作：分了组时整批折叠在组标题上，这里就不再给一份 */
-  private viewActions(btn: HTMLElement): ViewGridAction[] {
+  private viewActions(): ViewGridAction[] {
     const fold = this.groupKeys.length > 0 ? null : this.foldAll()
-    return [
-      ...(fold ? [foldAction(fold)] : []),
-      ...(hasDisplayOptions(this.source, this.view?.kind ?? 'outline')
-        ? [{ id: 'options', icon: 'lucide:sliders-horizontal', label: t('ui.view.arrange.options'), run: () => this.openLens(btn, 'view') }]
-        : []),
-    ]
+    return fold ? [foldAction(fold)] : []
   }
 
   /** 换视图：大纲、卡片、表格、日历各一格；已有的直接切过去，没有的当场建一张 */
@@ -2725,20 +2770,124 @@ export class ViewHost {
     })
     const inCells = new Set(cells.map((c) => c.own))
     const rest = views.filter((v) => !inCells.has(v.id))
+    /**
+     * 配置行与块菜单同一份 `viewMenuModel`：只收带分组的管理/新建行（视图选择本身就是上面的格子）。
+     * 「视图选项」统一由这一层的二级菜单承载（与「显示哪些内容…」合成一条，不再各开一张浮层）。
+     */
+    const model = this.deps.viewMenuModel?.(owner)
+    const axes = axesFor(this.source, active?.kind ?? 'outline')
+    const canOptions = axes.length > 0 && active?.kind !== 'list-table'
+    const byGroup = new Map<string, Row[]>()
+    for (const row of model?.rows ?? []) {
+      if (row.group === undefined || row.id === 'view/options') continue
+      const list = byGroup.get(row.group)
+      if (list) list.push(row)
+      else byGroup.set(row.group, [row])
+    }
+    if (canOptions) {
+      const manage = byGroup.get('view/7-manage') ?? []
+      manage.unshift({ id: 'view/options', label: t('ui.view.options'), icon: 'lucide:sliders-horizontal', group: 'view/7-manage' })
+      byGroup.set('view/7-manage', manage)
+    }
+    const groupOrder = ['view/6-layout', 'view/7-manage', 'view/8-sort', 'view/9-add']
+    const groups = [...groupOrder.filter((g) => byGroup.has(g)), ...[...byGroup.keys()].filter((g) => !groupOrder.includes(g))]
+    const sections: ViewGridSection[] = groups.map((group) => ({
+      title: groupTitle(group),
+      rows: (byGroup.get(group) ?? []).map((row) =>
+        row.id === 'view/options'
+          ? {
+              id: row.id,
+              label: row.label,
+              icon: row.icon ?? '',
+              run: () => {},
+              openChild: () => {
+                this.viewPopPath = []
+                this.viewPopPaint?.()
+              },
+            }
+          : {
+              id: row.id,
+              label: row.label,
+              icon: row.icon ?? '',
+              ...(row.selected === true ? { selected: true } : {}),
+              run: () => model?.pick(row),
+            },
+      ),
+    }))
+    this.viewPopPath = null
+    const menuDeps = makeViewOptionsDeps(this.viewOptionsArgs())
     this.deps.openLens?.({
       render: (box) => {
         this.holdPop(box)
-        renderViewGrid(
-          box,
-          [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
-          rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
-          this.viewActions(btn),
-          () => this.deps.closeLens?.(),
-        )
+        const paint = (): void => {
+          if (this.viewPopPath === null) {
+            box.classList.remove('viewmenu')
+            renderViewGrid(
+              box,
+              [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
+              rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
+              this.viewActions(),
+              () => this.deps.closeLens?.(),
+              sections,
+            )
+            return
+          }
+          box.classList.add('viewmenu')
+          const rootRows = viewOptionsMenuRows(menuDeps, {
+            fieldLabel: (id) => this.fieldName(id),
+            editFilter: () => this.setConditionsOpen(true),
+          })
+          let rows: readonly Row[] =
+            rootRows.length > 0
+              ? rootRows
+              : [{ id: 'viewopt/empty', label: t('ui.view.optionsNone'), icon: 'lucide:info', disabled: true }]
+          let title = t('ui.view.options')
+          const path = this.viewPopPath
+          let depth = 0
+          for (; depth < path.length; depth++) {
+            const row = rows.find((r) => r.id === path[depth])
+            const kids = row?.children
+            if (!kids || kids.length === 0) break
+            rows = kids
+            title = row!.label
+          }
+          if (depth < path.length) this.viewPopPath = path.slice(0, depth)
+          renderViewMenuPage(box, {
+            title,
+            rows,
+            onPick: (row) => {
+              if ((row.children?.length ?? 0) > 0) {
+                this.viewPopPath = [...(this.viewPopPath ?? []), row.id]
+                paint()
+                return
+              }
+              const keep = row.keepOpen === true
+              if (!keep) this.deps.closeLens?.()
+              row.onActivate?.(row, { altKey: false, metaKey: false, ctrlKey: false, shiftKey: false })
+              if (keep) paint()
+            },
+            onBack: () => {
+              const rest = this.viewPopPath ?? []
+              if (rest.length > 0) {
+                this.viewPopPath = rest.slice(0, -1)
+                paint()
+                return
+              }
+              this.viewPopPath = null
+              paint()
+            },
+          })
+        }
+        this.viewPopPaint = paint
+        paint()
       },
       anchor: () => this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
+      onClose: () => {
+        this.viewPopPaint = null
+        this.viewPopPath = null
+      },
     })
   }
 

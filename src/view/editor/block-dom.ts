@@ -1876,8 +1876,10 @@ export function makeBlockEl(
        * 折叠只藏不卸（ViewHost 的冻结结果与滚动位置还在），与查询内联体同一条口径。
        * ⚠️ 投影的身体里有两格（名字那一行 ＋ 结果面板）：`data-folded` 只藏**面板**
        *    （见 CSS），名字那一行折起来也看得见 —— 折的是「下一层」，不是这一块自己。
+       * ⚠️ 必须认 `bodyHidden`（含 `bodyFolded`）：运行时折身体由 `paintFold` 写不进
+       *    构造期；首帧只认 `folded` 会让刷新后的折叠身体重新展开。
        */
-      if (folded) body.dataset.folded = '1'
+      if (bodyHidden) body.dataset.folded = '1'
     } else {
       body.dataset.embedBody = 'mirror'
       /**
@@ -2167,15 +2169,21 @@ export function makeBlockEl(
   const hostTags = embedLive ? null : tags
   const hostMeta = embedLive ? null : meta
   /**
-   * **单主体屏根行有别名**：挂载顺序＝标题名 → 悬停动作 → 标签槽 → 行尾徽章；
+   * **单主体屏根行有别名**：挂载顺序＝标题名 → 悬停动作 → 标签槽 → 行尾徽章 → 身体动作；
    * 动作紧跟标题名，标签槽 `flex: 1` 吃掉剩余宽度把徽章顶到最右端。
+   *
+   * ⚠️ 折身体/全屏也挂进标题行：描述行被光标临时叫出时，它只占标题与身体之间的一行；
+   *    若仍挂在 `.blk` 级，会落进 subject-root 的 order 兜底、被挤出标题行掉到左侧。
    */
   const titleHead = subjectRootRow ? aliasHead : null
   const nestedTitleChrome = titleHead !== null
+  const rowActs = wantActs && canCarryActs ? actsNode() : null
+  const actsOnTitle = rowActs !== null && titleHead !== null
   if (titleHead) {
     if (aliasActs) titleHead.appendChild(aliasActs)
     if (hostTags) titleHead.appendChild(hostTags)
     if (hostMeta) titleHead.appendChild(hostMeta)
+    if (rowActs && actsOnTitle) titleHead.appendChild(rowActs)
   }
   const quoteHeadRow = el.dataset.quoteHead === '1'
   const dividerRow = blockTypeOf(b) === DIVIDER_TYPE
@@ -2213,9 +2221,9 @@ export function makeBlockEl(
        */
       el.appendChild(embedBodyEl)
       embedMount?.()
-      if (wantActs && canCarryActs) el.appendChild(actsNode())
+      if (rowActs && !actsOnTitle) el.appendChild(rowActs)
     } else {
-      if (wantActs && canCarryActs) el.appendChild(actsNode())
+      if (rowActs && !actsOnTitle) el.appendChild(rowActs)
       if (!nestedTitleChrome) {
         if (hostTags && !tagsInFlow) el.appendChild(hostTags)
         if (hostMeta) el.appendChild(hostMeta)
@@ -2234,7 +2242,7 @@ export function makeBlockEl(
     if (docBadgeEl) el.appendChild(docBadgeEl)
     if (citeChip) el.appendChild(citeChip)
     if (kindBadge) el.appendChild(kindBadge)
-    if (wantActs) el.appendChild(actsNode())
+    if (rowActs && !actsOnTitle) el.appendChild(rowActs)
     if (!nestedTitleChrome) {
       if (hostTags && !tagsInFlow) el.appendChild(hostTags)
       if (hostMeta) el.appendChild(hostMeta)

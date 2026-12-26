@@ -159,6 +159,11 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert(tabs >= 0 && centerTabs > tabs && tabAdd > centerTabs && tabList > centerTabs, '第一行中部应有左对齐真实页签（关闭/新建 + 在条内）与全部页签入口')
   assert(rightPins > tabList && rightTools > rightPins, '第一行右端顺序：页签 → 上行常用命令区（…）→ 右槽开关')
   assert(topbarMain.includes('id="dock-right-collapse"'), '右槽开关应留在第一行 #topbar-right-tools')
+  const axisExit = topbarMain.indexOf('id="axis-exit"')
+  assert(
+    axisExit > rightTools && axisExit < topbarMain.indexOf('id="dock-right-collapse"'),
+    '宽屏退出口在顶栏右端固定工具组里、右槽开关左侧（窗口级控件不浮在正文/窄条上）',
+  )
   assert(!topbarMain.includes('data-assistant-toggle'), '助手入口应回到第二行，不在第一行')
   const rightHead = html.slice(html.indexOf('id="dock-right-head"'), html.indexOf('</header>'))
   assert(!/<button\b|topbar-(pins|left-tools|right-pins|right-tools|sync|update)/.test(rightHead), '最右格只留系统窗控安全区，不放按钮')
@@ -401,6 +406,14 @@ test('preload 用 webFrame zoom 写入补偿变量并在 resize（缩放触发�
   assert.match(preload, /setProperty\('--qua-page-zoom',\s*zoom\.zoom\)/, '应写入 --qua-page-zoom')
   assert.match(preload, /setProperty\('--qua-page-zoom-inv',\s*zoom\.inverse\)/, '应写入 --qua-page-zoom-inv')
   assert.match(preload, /addEventListener\('resize',\s*syncPageZoom\)/, '缩放触发 resize 时应刷新补偿变量')
+})
+
+test('退出口住顶栏右端工具组：不另占 fixed 浮层去压右窄条的页签按钮', () => {
+  const shell = read('../src/styles/shell.css')
+  const axis = read('../src/app/wiring/axis.ts')
+  assert.match(axis, /getElementById\('axis-exit'\)/, '退出口取模板里的顶栏按钮')
+  assert.doesNotMatch(axis, /document\.body\.appendChild\(exitEl\)/, '退出口不吸附在 body 上')
+  assert.doesNotMatch(shell, /\.axis-exit\s*\{[^}]*position:\s*fixed/, '退出口不再用 fixed 压在右侧窄条那一列')
 })
 
 test('侧边窄条出现时，mac／浏览器的右槽开关落进右窄条一列正中；右上窗控占位的平台不套用', () => {

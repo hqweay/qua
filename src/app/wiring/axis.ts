@@ -26,18 +26,17 @@ export function setupAxis(deps: AxisDeps) {
   const slotOpen = (side: 'left' | 'right'): boolean => axisSlotOpen(deps.prefs().dock, mode, released, side)
 
   /**
-   * 退出口：宽屏收起了双槽，Esc 之外的鼠标回路只有这一颗；落在顶栏之下不遮工具。
+   * 退出口：宽屏收起了双槽，Esc 之外的鼠标回路只有这一颗。
+   * 它住在顶栏右端固定工具组（档位是窗口级控件），不悬浮在正文或窄条上。
    * 点它＝退回常规（两档轴）。
    */
-  const exitEl = document.createElement('button')
-  exitEl.type = 'button'
-  exitEl.className = 'axis-exit'
-  exitEl.hidden = true
+  const foundExit = document.getElementById('axis-exit')
+  if (!(foundExit instanceof HTMLButtonElement)) throw new Error('axis: missing #axis-exit')
+  const exitEl: HTMLButtonElement = foundExit
   renderIcon(exitEl, 'lucide:minimize-2', 'minimize-2')
   exitEl.addEventListener('click', () => {
     step(-1)
   })
-  document.body.appendChild(exitEl)
 
   function apply(): void {
     if (mode === 'normal') delete document.body.dataset.axis

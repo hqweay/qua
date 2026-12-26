@@ -8933,6 +8933,7 @@ const {
   mountViewOptions: viewMenus.mountViewOptions,
   // 汇总来源段的「条件」与查询块/切片共用同一台条件树组件
   openSpecPopover: viewMenus.openSpecPopover,
+  viewMenuModel: viewMenus.viewMenuModel,
   layers,
   owners,
   loadCandidateWindow,

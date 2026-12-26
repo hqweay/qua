@@ -123,8 +123,8 @@ test('DOM 契约：大标题/按钮收进标题行、标签槽挂入标题行、
   assert.match(blockDom, /\} else \{\s*\n\s*head\.append\(config, props\)\s*\n\s*\}/, '普通行按钮仍直接排在名字后')
   assert.match(
     blockDom,
-    /if \(aliasActs\) titleHead\.appendChild\(aliasActs\)\s*\n\s*if \(hostTags\) titleHead\.appendChild\(hostTags\)\s*\n\s*if \(hostMeta\) titleHead\.appendChild\(hostMeta\)/,
-    '根行标题行按 动作 → 标签 → 徽章 排（动作紧跟标题名）',
+    /if \(aliasActs\) titleHead\.appendChild\(aliasActs\)\s*\n\s*if \(hostTags\) titleHead\.appendChild\(hostTags\)\s*\n\s*if \(hostMeta\) titleHead\.appendChild\(hostMeta\)\s*\n\s*if \(rowActs && actsOnTitle\) titleHead\.appendChild\(rowActs\)/,
+    '根行标题行按 动作 → 标签 → 徽章 → 身体动作 排（折/全屏住标题行，描述行显隐挪不走）',
   )
   assert.match(blockDom, /if \(hostTags && !tagsInFlow\) el\.appendChild\(hostTags\)/, '无正文流的异常行退回行级标签槽')
   assert.match(blockDom, /if \(hostMeta\) el\.appendChild\(hostMeta\)/, '行尾徽章槽挂在行级')
@@ -181,6 +181,11 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
     section,
     /\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.blk-alias > \.blk-meta\s*\{[^}]*flex:\s*0 0 auto;[^}]*margin-inline-start:\s*0;/,
     '引用数/冲突徽章独占行尾徽标槽，贴在标题行最右端',
+  )
+  assert.match(
+    section,
+    /\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.blk-alias > \.blk-acts\s*\{[^}]*align-self:\s*center;[^}]*margin-inline-start:\s*auto;[^}]*font-size:\s*var\(--blk-fs\);/,
+    '折/全屏动作组住标题行：按正文档字号算按钮盒、贴标题行右缘',
   )
   assert.match(
     section,

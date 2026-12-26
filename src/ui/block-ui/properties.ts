@@ -175,8 +175,10 @@ export interface PropertiesDeps {
   declaredFields: (b: Block) => Block[]
   /** 声明指向的定义已失效（进回收站／已清除）的悬空 ref（声明段单列一组并给移除入口） */
   danglingDeclaredFields: (b: Block) => readonly { id: string; def?: Block }[]
-  /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
-  undeclareField: (b: Block, propId: string) => void
+  /**
+   * 移除声明入口（装配层按可清理成员值决定是否弹两档菜单；`trigger` 为菜单锚点）。
+   */
+  undeclareField: (b: Block, propId: string, trigger?: HTMLElement) => void
   /** 重排一条声明：移到 `beforeId` 之前（空串＝末尾） */
   moveDeclaredProp: (b: Block, propId: string, beforeId: string) => void
   /** 成员块下是否展示这条声明（投影开关；声明与值都不动） */

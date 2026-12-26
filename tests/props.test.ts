@@ -14,6 +14,7 @@ import { hasList } from '../src/core/index.ts'
 import { seedWorkspace } from '../src/core/infra/seed.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 import {
+  cleanableDeclarationMemberIds,
   cleanableValues,
   declareField,
   declareOwnProp,
@@ -164,6 +165,31 @@ test('⑥ fieldsOf 只算直接标签：只打 #演员 不含 #人物 的字段'
   const target: Block = tag({ id: 'b', text: '某人', children: [] }, actor.id)
   const forest: Block[] = [name, people, actor, target]
   assert.deepEqual(fieldIdsOf(target, forest), [], '#演员 没声明字段 ⇒ 属性区没有它')
+})
+
+test('移除声明清理：只算成员块上有槽 ∩ 剩余标签都不声明 ∩ 非成员自有槽', () => {
+  const shared = mkPropDef('评分')
+  const onlyBook = mkPropDef('页数')
+  const book = mkTagBlock('书')
+  const film = mkTagBlock('电影')
+  declareField(book, shared.id)
+  declareField(book, onlyBook.id)
+  declareField(film, shared.id)
+  const plain = tag({ id: 'm1', text: '带上值', children: [], props: { [onlyBook.id]: 300 } }, book.id)
+  const sharedMember = tag({ id: 'm2', text: '共享字段', children: [], props: { [shared.id]: 9 } }, book.id, film.id)
+  const own = tag(
+    { id: 'm3', text: '自有槽', children: [], props: { [onlyBook.id]: 5, _ownProps: [onlyBook.id] } },
+    book.id,
+  )
+  const emptyStored = tag({ id: 'm4', text: '空串槽', children: [], props: { [onlyBook.id]: '' } }, book.id)
+  const stranger = tag({ id: 'm5', text: '非成员', children: [], props: { [onlyBook.id]: 7 } }, film.id)
+  const forest: Block[] = [shared, onlyBook, book, film, plain, sharedMember, own, emptyStored, stranger]
+  assert.deepEqual(
+    cleanableDeclarationMemberIds(book, onlyBook.id, forest),
+    [plain.id, emptyStored.id],
+    '共享字段仍被别的标签声明、自有槽与空串槽按各自判据收口',
+  )
+  assert.deepEqual(cleanableDeclarationMemberIds(book, shared.id, forest), [], '剩余标签仍声明 ⇒ 不清')
 })
 
 test('摘标签清理：只算「有值 ∩ 被摘标签声明 ∩ 剩余标签都不声明 ∩ 非本块自有」', () => {

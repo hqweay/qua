@@ -146,10 +146,34 @@ export interface ViewAxesInsert {
   render: (root: HTMLElement) => void
 }
 
-interface PropRow {
+export interface PropRow {
   key: string
   label: string
   names?: readonly string[]
+}
+
+/** 显示白名单的候选（表格/卡片/大纲各自的系统列 ＋ 属性定义）：选项面板与菜单同一份 */
+export function displayCandidatesOf(
+  view: ViewConfig | null,
+  fields: readonly { id: string; label: string; names?: readonly string[] }[],
+): readonly PropRow[] {
+  const kind = view?.kind ?? 'outline'
+  const timeRow: PropRow[] = [
+    { key: CREATED_COLUMN, label: t('ui.props.createdAt') },
+    { key: MODIFIED_COLUMN, label: t('ui.props.modifiedAt') },
+  ]
+  const reserved: PropRow[] =
+    kind === 'table'
+      ? [
+          { key: TAGS_COLUMN, label: t('ui.props.tagsTitle') },
+          { key: CHILDREN_COLUMN, label: t('ui.view.col.children') },
+          ...timeRow,
+          { key: PATH_COLUMN, label: t('ui.view.col.path') },
+        ]
+      : kind === 'cards'
+        ? [{ key: TAGS_COLUMN, label: t('ui.props.tagsTitle') }, ...timeRow]
+        : timeRow
+  return [...reserved, ...fields.map((f) => ({ key: f.id, label: f.label, ...(f.names !== undefined ? { names: f.names } : {}) }))]
 }
 
 export class ViewAxesPanel {
@@ -684,7 +708,7 @@ export class ViewAxesPanel {
     }
 
     if (!editing) return
-    const candidates = this.displayCandidates(view)
+    const candidates = displayCandidatesOf(view, this.deps.fields())
     const onList = (k: string): boolean => candidates.some((c) => c.key === k)
     const byKey = new Map(candidates.map((c) => [c.key, c]))
     /** 每次动作现读白名单（配置可能已被别的面改过，渲染快照只用来画区） */
@@ -874,29 +898,6 @@ export class ViewAxesPanel {
     })
     add.dataset.dirpickKey = 'add-field'
     body.append(add)
-  }
-
-  private displayCandidates(view: ViewConfig | null): readonly PropRow[] {
-    const kind = view?.kind ?? 'outline'
-    const time: PropRow[] = [
-      { key: CREATED_COLUMN, label: t('ui.props.createdAt') },
-      { key: MODIFIED_COLUMN, label: t('ui.props.modifiedAt') },
-    ]
-    const reserved: PropRow[] =
-      kind === 'table'
-        ? [
-            { key: TAGS_COLUMN, label: t('ui.props.tagsTitle') },
-            { key: CHILDREN_COLUMN, label: t('ui.view.col.children') },
-            ...time,
-            { key: PATH_COLUMN, label: t('ui.view.col.path') },
-          ]
-        : kind === 'cards'
-          ? [{ key: TAGS_COLUMN, label: t('ui.props.tagsTitle') }, ...time]
-          : time
-    return [
-      ...reserved,
-      ...this.deps.fields().map((f) => ({ key: f.id, label: f.label, ...(f.names !== undefined ? { names: f.names } : {}) })),
-    ]
   }
 
   /**

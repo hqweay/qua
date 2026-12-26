@@ -970,6 +970,8 @@ button.queryview-chip:hover {
 }
 .vtabs-editor {
   min-width: 0;
+  /* 焦点就是光标：contenteditable 宿主不画浏览器默认焦点框（与 #editor/.mount-editor/.queryview-editor 同一口径） */
+  outline: none;
 }
 /* 软卡片外壳（与侧槽卡同一套材质）：卡底抬一档 raised（比面板亮一档）、1px 发丝边、
    shadow-low、12px 圆角。内容卡没有卡头/三颗按钮——状态仍由选择框、悬停与选中底色表达。 */

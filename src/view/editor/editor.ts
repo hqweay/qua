@@ -4976,7 +4976,9 @@ export class BlockEditor {
       fold.setAttribute('aria-label', label)
       fold.setAttribute('aria-expanded', folded ? 'false' : 'true')
     }
-    const act = el.querySelector<HTMLElement>(':scope > .blk-acts > [data-block-act="body-fold"]')
+    const act = el.querySelector<HTMLElement>(
+      ':scope > .blk-acts > [data-block-act="body-fold"], :scope > .blk-alias > .blk-acts > [data-block-act="body-fold"]',
+    )
     if (act) act.dataset.tip = bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody')
     // 身体壳清单住在 `BODY_HOST`（种类定义处），这里从它派生——手抄一份会在加种类时静默漏接
     const body = el.querySelector<HTMLElement>(BODY_HOST_SELECTOR)

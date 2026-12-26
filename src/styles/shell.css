@@ -719,25 +719,8 @@ body[data-axis='wide'] #dock-center {
   --center-doc-w: calc(100% - var(--ui-doc-pad) * 2);
   --center-head-w: calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1));
 }
-/* 退出口：档位收起了槽之后，Esc 之外的鼠标回路只有这一颗；落在顶栏之下不遮工具 */
-.axis-exit {
-  position: fixed;
-  inset-block-start: calc(var(--ui-topbar-inset) + var(--ui-gap-3));
-  inset-inline-end: var(--ui-gap-3);
-  z-index: var(--ui-z-notice);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: var(--ui-row-h);
-  block-size: var(--ui-row-h);
-  border-radius: var(--ui-radius-sm);
-  color: var(--ui-text-tertiary);
-  background: var(--ui-surface-raised);
-  box-shadow: var(--ui-shadow-mid);
-}
-.axis-exit:hover {
-  color: var(--ui-text);
-}
+/* 退出口不另占浮层：它是顶栏右端固定工具组里的一颗普通按钮（样式随 .topbar-btn）。
+   悬浮在右侧会落进窄条那一列，盖住窄条最上面的页签入口。 */
 /*
   宽屏态下行尾那颗「宽屏打开」是死键：这一块已经是当前页签、档位也已是宽屏，
   `openBlock` 不会再切档。退档只有右上角这一颗在管（窗口级，不是块级）——

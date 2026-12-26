@@ -184,6 +184,26 @@ test('降为专属：只写 _exclusiveTo；值、声明、propId 不变；与提
   assert.equal(exclusiveTagOf(kb.get(defId)), undefined, '提升删掉 _exclusiveTo')
 })
 
+test('命令：移除声明两档：默认保留成员值；清理档只清可清理成员属性，自有槽不动', () => {
+  const { cmds, kb, book } = setup()
+  const defId = cmds.createPropDef(book.id, '评分', 'number', 'declared', 'reuse')
+  const plain = mkBlock('普通成员', { props: { _tags: [book.id], [defId]: 5 } })
+  const own = mkBlock('自有槽成员', { props: { _tags: [book.id], _ownProps: [defId], [defId]: 7 } })
+  kb.tx((tx) => tx.insert(plain, null, kb.roots().length))
+  kb.tx((tx) => tx.insert(own, null, kb.roots().length))
+
+  cmds.undeclareProp(book.id, defId)
+  assert.equal(declaredFieldIds(kb.get(book.id)!).includes(defId), false, '默认档摘掉声明')
+  assert.equal(kb.get(plain.id)?.props?.[defId], 5, '默认档保留成员值')
+
+  cmds.addProp(book.id, defId, 'declared')
+  cmds.undeclareProp(book.id, defId, { clearMemberValues: true })
+  assert.equal(declaredFieldIds(kb.get(book.id)!).includes(defId), false, '清理档也摘掉声明')
+  assert.equal(kb.get(plain.id)?.props?.[defId], undefined, '清理档移除可清理成员属性')
+  assert.equal(kb.get(own.id)?.props?.[defId], 7, '成员自有属性不随声明清理')
+  assert.deepEqual(kb.get(own.id)?.props?._ownProps, [defId], '自有槽也不动')
+})
+
 test('降为专属的拒绝：别的页/标签声明着 / 已归别的标签 / owner 不是标签', () => {
   const { cmds, kb, book, film, toasts } = setup()
   const defId = cmds.createPropDef(book.id, '评分', 'number', 'declared', 'reuse', undefined, book.id)
