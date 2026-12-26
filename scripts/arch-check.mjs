@@ -3479,6 +3479,37 @@ const blankComments = (s) =>
   })
 }
 
+/* [87] 让 AI 写代码的那几个模块碰不到笔记内容与查询结果 */
+{
+  const files = srcFiles.filter((f) => /^src\/core\/ai\/[a-z]+-writer\.ts$/.test(rel(f)))
+  const hits = []
+  let asks = 0
+  for (const f of files) {
+    const { sf } = tsFile(f)
+    const at = (node) => `${rel(f)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`
+    for (const imp of importsOf(sf)) if (/\/(?:model|kb|storage|search)\//.test(imp.spec)) hits.push(`${rel(f)}:${imp.line} 引了 ${imp.spec}：这里能拿到笔记内容`)
+    const visit = (node) => {
+      if (ts.isPropertyAccessExpression(node)) {
+        if (/^(?:rows|columns)$/.test(node.name.text)) hits.push(`${at(node)} 读了查询结果的 ${node.name.text}：试跑只看成没成`)
+        if (node.name.text === 'ask') asks++
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const idle = files.length === 0 || asks === 0
+  add({
+    id: 87,
+    title: '让 AI 写代码时，笔记内容与查询结果不进提示词',
+    method: 'TypeScript AST：`src/core/ai/*-writer.ts` 不许引 model／kb／storage／search，也不许读查询回复的 rows／columns',
+    scope: `src/core/ai/*-writer.ts（${files.length} 个文件，${asks} 处提问）`,
+    whitelist: '无：标签名与字段名由装配层挑好递进来',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到 writer 或提问：改名了，本条在空转'] : hits,
+    note: '界面上写着「不发笔记内容」。试跑的结果就在手边，顺手拼进提示词不会报错，却让那句话变成假的。反证：把 reply.rows 拼进失败原因、或引 model.ts ⇒ 各报一行；还原即绿',
+  })
+}
+
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {
   const hits = []

@@ -6231,11 +6231,8 @@ const media = setupMedia({
   },
   canSummarize: () => LIBRARY_BRIDGE?.aiChat !== undefined && resolveAiTarget(prefs().ai) !== null,
   ask: async (system, user) => {
-    const target = resolveAiTarget(prefs().ai)
-    const aiChat = LIBRARY_BRIDGE?.aiChat
-    if (!target || !aiChat) throw new Error(t('ui.ai.noConfig'))
-    const r = await makeAiChat(aiChat, target)(system, user, false)
-    if (r?.ok !== true || typeof r.text !== 'string' || r.text.trim() === '') throw new Error(aiReasonText(r?.reason ?? 'bad-response'))
+    const r = await askModelOnce(system, user)
+    if (!r.ok) throw new Error(r.reason)
     return r.text
   },
   append: (parentId, markdown) => {
@@ -6273,6 +6270,16 @@ function playMedia(id: string, at?: number): boolean {
   return openPlayer(id, at)
 }
 
+/** 问一次默认模型，不带工具；失败时给一句能直接显示的话 */
+async function askModelOnce(system: string, user: string): Promise<{ ok: boolean; text: string; reason: string }> {
+  const target = resolveAiTarget(prefs().ai)
+  const aiChat = LIBRARY_BRIDGE?.aiChat
+  if (!target || !aiChat) return { ok: false, text: '', reason: t('ui.ai.noConfig') }
+  const r = await makeAiChat(aiChat, target)(system, user, false, undefined, 'none')
+  const text = typeof r?.text === 'string' ? r.text.trim() : ''
+  return r?.ok === true && text !== '' ? { ok: true, text, reason: '' } : { ok: false, text: '', reason: aiReasonText(r?.reason ?? 'bad-response') }
+}
+
 const sqlPort = createSqlPort({
   // 局域网打开的是别的机器上的库：壳的 `sql` 只认本机库文件，用它会查错库还看不出来
   bridge: lanConfig ? null : LIBRARY_BRIDGE,
@@ -6281,6 +6288,8 @@ const sqlPort = createSqlPort({
   open: (blockId) => void registry.invoke('core.block/focus-block', { blockId }, 'editor'),
   layers,
   propDefs: () => kb.propDefs(),
+  tags: () => kb.tags(),
+  ask: askModelOnce,
 })
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({

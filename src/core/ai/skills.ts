@@ -25,9 +25,11 @@ import { aliasLeaf } from '../identity/alias.ts'
 import { isPropDef, propLabel } from '../props/props.ts'
 import type { MsgId } from '../infra/msg.ts'
 import { AGENT_SKILL_PROP_ALIASES, BUILTIN_AGENT_SKILL_AUTHOR_TEXT } from '../fixtures/agent-skill-builtin.ts'
+import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
 
 export const AGENT_SKILL_TAG = 'AgentSkill'
 export const BUILTIN_SKILL_AUTHOR_ID = 'builtin/agent-skill-author'
+export const BUILTIN_SKILL_SQL_ID = 'builtin/sql-block'
 
 export const MAX_SKILL_BODY_CHARS = 8000
 export const MAX_SKILL_NAME_CHARS = 120
@@ -332,15 +334,23 @@ export function collectPropDefs(forest: readonly Block[]): Block[] {
   return defs
 }
 
-export const BUILTIN_AGENT_SKILL_AUTHOR: AgentSkill = {
-  id: BUILTIN_SKILL_AUTHOR_ID,
+/** 内置技能：顺序就是列表里的顺序 */
+const BUILTIN_TEXTS: ReadonlyMap<string, { name: string; description: string; body: string }> = new Map<string, { name: string; description: string; body: string }>([
+  [BUILTIN_SKILL_AUTHOR_ID, BUILTIN_AGENT_SKILL_AUTHOR_TEXT],
+  [BUILTIN_SKILL_SQL_ID, SQL_SKILL_TEXT],
+])
+
+const BUILTIN_SKILLS: readonly AgentSkill[] = [...BUILTIN_TEXTS].map(([id, text]) => ({
+  id,
   kind: 'builtin',
   source: 'builtin',
-  name: BUILTIN_AGENT_SKILL_AUTHOR_TEXT.name,
-  description: BUILTIN_AGENT_SKILL_AUTHOR_TEXT.description,
+  name: text.name,
+  description: text.description,
   declaredEnabled: true,
   enabled: true,
-}
+}))
+
+export const BUILTIN_AGENT_SKILL_AUTHOR: AgentSkill = BUILTIN_SKILLS[0]!
 
 export interface SkillBodyResult {
   body: string
@@ -350,8 +360,8 @@ export interface SkillBodyResult {
 
 /** 按需取内置技能正文（不放入首轮快照） */
 export function builtinSkillBody(skill: Pick<AgentSkill, 'id' | 'kind' | 'source'>): SkillBodyResult | null {
-  if (agentSkillSource(skill) !== 'builtin' || skill.id !== BUILTIN_SKILL_AUTHOR_ID) return null
-  return truncateSkillBody(BUILTIN_AGENT_SKILL_AUTHOR_TEXT.body)
+  const text = agentSkillSource(skill) === 'builtin' ? BUILTIN_TEXTS.get(skill.id) : undefined
+  return text ? truncateSkillBody(text.body) : null
 }
 
 /** 按需从当前库的森林里读块技能正文；块不在当前森林/不再带 AgentSkill 标签返回 null */
@@ -401,11 +411,7 @@ export function resolveAgentSkills(
   fileSkills: readonly AgentSkill[] = [],
 ): AgentSkill[] {
   const overrides = prefs?.overrides ?? {}
-  const builtinOverride = overrides[BUILTIN_SKILL_AUTHOR_ID]
-  const builtin: AgentSkill = {
-    ...BUILTIN_AGENT_SKILL_AUTHOR,
-    enabled: builtinOverride ?? BUILTIN_AGENT_SKILL_AUTHOR.declaredEnabled,
-  }
+  const builtin = BUILTIN_SKILLS.map((skill) => ({ ...skill, enabled: overrides[skill.id] ?? skill.declaredEnabled }))
   const blocks = scan.skills.map((skill) => ({
     ...skill,
     enabled: overrides[skill.id] ?? skill.declaredEnabled,
@@ -414,7 +420,7 @@ export function resolveAgentSkills(
     ...skill,
     enabled: overrides[skill.id] ?? skill.declaredEnabled,
   }))
-  return [builtin, ...blocks, ...files]
+  return [...builtin, ...blocks, ...files]
 }
 
 /** 只取启用的技能（注入 prompt 用） */

@@ -228,10 +228,13 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const saveCode = (code: string): void => {
     const ed = opts.getEd?.()
     if (!ed) return
+    // 先把正在编辑的那一行结清：等它失焦再补记修改时间，会多出一步看不见的撤销
+    ed.commitLeavingLine()
     ed.beginUndoEntry()
     const ok = ed.write((tx) => {
       tx.patch(blockId, (b) => {
         b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: code }
+        b.modified = Date.now()
       })
       return true
     })

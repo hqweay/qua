@@ -128,7 +128,7 @@ export function createSqlFilters(opts: {
   const field = (control: SqlControl): HTMLElement => {
     const input = document.createElement('input')
     input.type = 'text'
-    input.className = 'blk-sql-input'
+    input.className = 'ui-field blk-sql-input'
     input.spellcheck = false
     input.setAttribute('aria-label', control.name)
     input.placeholder = t('ui.sql.any')
