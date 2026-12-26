@@ -113,6 +113,38 @@ try {
   await follow('顶栏搜索面板（固定锚点）',
     () => page.locator('[data-tip="搜索"]').first().click(),
     '[data-tip="搜索"]', '.popover', 100)
+
+  // 锚点滚出视口 ⇒ 收起，不能被 placeNear 夹在屏幕顶边「一直停留在上面」
+  await closeAll()
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(300)
+  await page.locator('#editor .blk .marker').first().click({ button: 'right' })
+  await page.waitForTimeout(250)
+  const offDelta = await page.evaluate(() => {
+    const r = document.querySelector('#editor .blk .marker').getBoundingClientRect()
+    return Math.ceil(r.bottom + 60)
+  })
+  await scrollBy(offDelta)
+  await page.waitForTimeout(250)
+  check(await page.locator('.layer:not(.layer-sub)').count() === 0,
+    `块标右键菜单：锚点向上滚出视口后收起（滚 ${offDelta}px），未钉在屏幕顶边`)
+
+  await closeAll()
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 1200 })
+  await page.waitForTimeout(300)
+  const mk = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#editor .blk .marker')].find((e) => { const r = e.getBoundingClientRect(); return r.top > 100 && r.bottom < window.innerHeight - 100 })
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  if (mk) await page.mouse.click(mk.x, mk.y, { button: 'right' })
+  await page.waitForTimeout(250)
+  check(await page.locator('.layer:not(.layer-sub)').count() > 0, '锚点向下出屏场景：菜单已打开')
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(250)
+  check(await page.locator('.layer:not(.layer-sub)').count() === 0,
+    '块标右键菜单：锚点向下滚出视口后收起（往上滚回顶），未钉在屏幕底边')
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

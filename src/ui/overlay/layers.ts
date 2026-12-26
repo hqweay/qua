@@ -19,7 +19,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { SelectionBarOwner } from './selection-bar-owner.ts'
 import { captureFocus, type FocusReturn } from './focus-return.ts'
-import { placeBeside, placeNear } from '../../view/place.ts'
+import { anchorOutOfView, placeBeside, placeNear } from '../../view/place.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 import { firstEnabledIndex, menuKeyAction, stepEnabledIndex } from './menu-key.ts'
 import { scrollHintState } from './menu-scroll.ts'
@@ -1755,7 +1755,7 @@ export class Layers {
     const root = this.levels[0]
     if (!root) return
     const anchor = this.menuAnchorFn()
-    if (!anchor) {
+    if (!anchor || anchorOutOfView(anchor, window.innerWidth, window.innerHeight)) {
       this.closeMenu()
       return
     }
@@ -2438,7 +2438,18 @@ export class Layers {
   }
 
   /** 重算落位（`resize`／`scroll` 的监听体；箭头函数保证 `this` 与解绑是同一个引用） */
-  private reflow = (): void => {
+  private reflow = (e?: Event): void => {
+    // 滚动时锚点全出视口 ⇒ 收起，不把浮层夹在视口边上钉住（与菜单同一条口径）
+    if (e?.type === 'scroll') {
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      if (this.popEl && !this.popDetached && this.popAnchor && anchorOutOfView(this.popAnchor() ?? null, vw, vh)) {
+        this.closePopover()
+      }
+      if (this.toolEl && this.toolAnchor && anchorOutOfView(this.toolAnchor() ?? null, vw, vh)) {
+        this.closeToolPopover()
+      }
+    }
     this.placePopover()
     this.placeToolPopover()
   }

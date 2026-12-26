@@ -13,7 +13,7 @@
  */
 import { test } from 'node:test'
 import * as assert from 'node:assert/strict'
-import { placeBeside, placeNear, type BesidePlacement, type Placement } from '../src/view/place.ts'
+import { anchorOutOfView, placeBeside, placeNear, type BesidePlacement, type Placement } from '../src/view/place.ts'
 
 const VW = 1440
 const VH = 900
@@ -155,6 +155,16 @@ test('右下角锚点：菜单翻到上方且右边夹回视口（两个方向�
   assert.equal(r.top, VH - 40 - 200 - 8)
   assert.equal(r.left, VW - 240 - 8)
   assert.ok(r.left >= 8 && r.left + 240 <= VW && r.top >= 8 && r.top + 200 <= VH)
+})
+
+test('anchorOutOfView：锚点全出视口才收起，部分在屏内或贴边不收', () => {
+  assert.equal(anchorOutOfView(rect(300, 100, 18, 30), VW, VH), false, '屏内锚点')
+  assert.equal(anchorOutOfView(rect(300, VH - 4, 18, 30), VW, VH), false, '底边露一点仍算在屏内')
+  assert.equal(anchorOutOfView(rect(300, -10, 18, 8), VW, VH), false, '从上方露一点仍算在屏内')
+  assert.equal(anchorOutOfView(rect(300, -40, 18, 8), VW, VH), true, '滚到上方完全出屏 ⇒ 收起')
+  assert.equal(anchorOutOfView(rect(300, VH + 10, 18, 8), VW, VH), true, '滚到下方完全出屏 ⇒ 收起')
+  assert.equal(anchorOutOfView(rect(-20, 100, 12, 20), VW, VH), true, '横向出屏 ⇒ 收起')
+  assert.equal(anchorOutOfView(null, VW, VH), true, '无锚点 ⇒ 收起')
 })
 
 test('向侧面开：浮层比视口还高 ⇒ 顶贴留白（坐标不越出上缘）', () => {

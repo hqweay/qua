@@ -26,7 +26,15 @@ const layersStub = `class Layers {
   closeMenu(): void {
     window.removeEventListener('scroll', this.onMenuScroll, true)
   }
-  private onMenuScroll = (e: Event): void => { this.place(this.levels[0].el, null); this.closeMenu() }
+  private onMenuScroll = (e: Event): void => {
+    const anchor = this.menuAnchorFn?.() ?? null
+    if (anchorOutOfView(anchor, window.innerWidth, window.innerHeight)) { this.closeMenu(); return }
+    this.place(this.levels[0].el, anchor)
+  }
+  private reflow = (e?: Event): void => {
+    if (e?.type === 'scroll' && this.popEl && anchorOutOfView(this.popAnchor?.() ?? null, window.innerWidth, window.innerHeight)) this.closePopover()
+    this.placePopover()
+  }
   private placePopover(): void {
     const anchor = this.popAnchor?.() ?? null
   }

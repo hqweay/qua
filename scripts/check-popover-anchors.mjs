@@ -181,6 +181,9 @@ export function scanPopoverAnchors(root = ROOT) {
   if (!/const inheritedAnchor = beforeAnchor !== null/.test(layersSrc)) {
     violations.push({ file: 'src/ui/overlay/layers.ts', line: 1, message: 'openPopover 丢了旧浮层实时锚点继承，嵌套浮层会开不出来' })
   }
+  if (!/anchorOutOfView\(this\.popAnchor\??\.?\(\) \?\? null/.test(layersSrc) || !/anchorOutOfView\(anchor, /.test(layersSrc)) {
+    violations.push({ file: 'src/ui/overlay/layers.ts', line: 1, message: '浮层/菜单缺少锚点出视口收起判据，滚动到底/顶会钉在屏幕边缘' })
+  }
 
   // 守卫 3：菜单滚动重定位链路必须还在（scroll capture → onMenuScroll → place / closeMenu）
   if (!/window\.addEventListener\('scroll',\s*this\.onMenuScroll,\s*true\)/.test(layersSrc)) {
