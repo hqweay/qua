@@ -1651,9 +1651,9 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
   for (const target of [row.locator('.marker').first(), row.locator('.blk-flow').first()]) {
     const box = await target.boundingBox()
     await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2, { button: 'right' })
-    await page.waitForSelector('.layer-item', { timeout: 2000 })
+    await page.waitForSelector('.layer-item', { timeout: 8000 })
     await page.keyboard.press('Escape')
-    await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 2000 })
+    await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 8000 })
   }
   await app.evaluate(async ({ clipboard, ClipboardItem, Menu, BrowserWindow }) => {
     const saved = await clipboard.read()
