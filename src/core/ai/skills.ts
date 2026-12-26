@@ -25,11 +25,13 @@ import { aliasLeaf } from '../identity/alias.ts'
 import { isPropDef, propLabel } from '../props/props.ts'
 import type { MsgId } from '../infra/msg.ts'
 import { AGENT_SKILL_PROP_ALIASES, BUILTIN_AGENT_SKILL_AUTHOR_TEXT } from '../fixtures/agent-skill-builtin.ts'
+import { HTML_SKILL_TEXT } from '../fixtures/html-skill.ts'
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
 
 export const AGENT_SKILL_TAG = 'AgentSkill'
 export const BUILTIN_SKILL_AUTHOR_ID = 'builtin/agent-skill-author'
 export const BUILTIN_SKILL_SQL_ID = 'builtin/sql-block'
+export const BUILTIN_SKILL_HTML_ID = 'builtin/html-block'
 
 export const MAX_SKILL_BODY_CHARS = 8000
 export const MAX_SKILL_NAME_CHARS = 120
@@ -338,6 +340,7 @@ export function collectPropDefs(forest: readonly Block[]): Block[] {
 const BUILTIN_TEXTS: ReadonlyMap<string, { name: string; description: string; body: string }> = new Map<string, { name: string; description: string; body: string }>([
   [BUILTIN_SKILL_AUTHOR_ID, BUILTIN_AGENT_SKILL_AUTHOR_TEXT],
   [BUILTIN_SKILL_SQL_ID, SQL_SKILL_TEXT],
+  [BUILTIN_SKILL_HTML_ID, HTML_SKILL_TEXT],
 ])
 
 const BUILTIN_SKILLS: readonly AgentSkill[] = [...BUILTIN_TEXTS].map(([id, text]) => ({

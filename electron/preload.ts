@@ -224,6 +224,7 @@ const qua = {
   /** 用户写的 SQL：只读进程执行，只看得到公开的那几张表 */
   sql: (sql: string, self: string | null, today: string, values: Record<string, string | number | null>): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/sql', sql, self, today, values),
+  widgetPut: (html: string): Promise<unknown> => ipcRenderer.invoke('qua:widget/put', html),
   /** 候选装载：块＋祖先链（可选一层子级） */
   tree: (ids: readonly string[], withChildren: boolean): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/tree', ids, withChildren),

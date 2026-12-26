@@ -7565,6 +7565,35 @@ button.blk-auto-chip {
 .blk-sql-filter-act[hidden] {
   display: none;
 }
+/* HTML 小工具：容器高度由里面报上来 */
+.blk-widget {
+  outline: none;
+}
+.blk-widget-guest {
+  display: flex;
+  width: 100%;
+  height: 48px;
+}
+.blk-widget-card {
+  margin: 0;
+  padding: var(--ui-gap-5) var(--ui-gap-5) var(--ui-gap-4);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+.blk-widget-allow {
+  margin: 0 var(--ui-gap-5) var(--ui-gap-5);
+}
+.blk-widget > .blk-sql-foot {
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.blk-widget[data-state='error'] .blk-sql-note {
+  color: var(--ui-warn);
+}
+.blk-code-body:has(> .blk-widget) {
+  max-height: none;
+  background: var(--ui-surface);
+  border-radius: var(--ui-radius-lg);
+}
 /* 让 AI 写：一行输入框，SQL 块与小工具块共用 */
 .blk-ask {
   display: flex;

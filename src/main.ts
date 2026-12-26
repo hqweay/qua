@@ -116,7 +116,8 @@ import { setupRetrieval } from './app/wiring/retrieval.ts'
 import { setupViewMenus } from './app/wiring/view-menus.ts'
 import { setupCrumbMenu } from './app/wiring/crumb-menu.ts'
 import { createEditorEvents } from './app/wiring/editor-events.ts'
-import { createSqlPort } from './app/wiring/sql-blocks.ts'
+import { createSqlPort, sqlVocabOf } from './app/wiring/sql-blocks.ts'
+import { createWidgetPort } from './app/wiring/widget-blocks.ts'
 import { setupClipboard } from './app/wiring/clipboard.ts'
 import { setupConflicts } from './app/wiring/conflicts.ts'
 import { setupAxis } from './app/wiring/axis.ts'
@@ -6288,12 +6289,26 @@ const sqlPort = createSqlPort({
   open: (blockId) => void registry.invoke('core.block/focus-block', { blockId }, 'editor'),
   layers,
   propDefs: () => kb.propDefs(),
-  tags: () => kb.tags(),
   ask: askModelOnce,
+  vocab: () => sqlVocabOf(kb.tags(), kb.propDefs()),
+})
+
+const widgetPort = createWidgetPort({
+  bridge: LIBRARY_BRIDGE,
+  sql: sqlPort,
+  allowed: () => prefs().widgetsAllowed,
+  setAllowed: (digests) => {
+    prefs().widgetsAllowed = digests
+    scheduleDeviceSave()
+  },
+  ask: askModelOnce,
+  vocab: () => sqlVocabOf(kb.tags(), kb.propDefs()),
+  today: todayISO,
 })
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
   sqlPort,
+  widgetPort,
   mediaCover: (blockId, url) => media.coverOf(blockId, url),
   mediaCanPlay: () => media.canPlay(),
   getRegistry: () => registry,
@@ -6400,7 +6415,7 @@ function exportSurfaceDeps(
     ...(pres?.bodyFolded !== undefined ? { bodyFolded: pres.bodyFolded } : {}),
     ...(pres?.filter !== undefined ? { rowFilter: pres.filter } : {}),
     codeBody: (b, into) => {
-      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false, sql: sqlPort })
+      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false, sql: sqlPort, widget: widgetPort })
       return () => body.dispose()
     },
     viewBody: (b, into) => {
@@ -9011,6 +9026,7 @@ const {
   // 面级身体的编辑器无关挂载（卡片读态与岛共用实例；语言菜单按面绑 via）
   rowBodyMounts,
   sqlPort,
+  widgetPort,
   // 读态卡的块下属性行：与编辑器同一份渲染器（密度/「怎么排」/白名单一份）
   propsLine: viewPropsLine,
   getWs: () => ws,

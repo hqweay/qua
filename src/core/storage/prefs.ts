@@ -188,6 +188,8 @@ export interface Prefs {
    * 指纹对不上 ＝ 文件变过，要重新确认才跑；换设备也要各自确认。
    */
   pluginsEnabled: Record<string, string>
+  /** 本机允许运行的 HTML 小工具（设备态）：代码的指纹，最近的在后；换电脑、改代码都要重新允许 */
+  widgetsAllowed: string[]
   /** 插件设置项的现值（设备态）：插件文件夹名 → 键 → 值；类型与取值范围在读的时候按声明核 */
   pluginSettings: Record<string, Record<string, string | number | boolean>>
   /**
@@ -657,6 +659,7 @@ export const DEFAULT_PREFS: Prefs = {
   libraryTheme: {},
   themeCustomized: { light: false, dark: false },
   pluginsEnabled: {},
+  widgetsAllowed: [],
   pluginSettings: {},
   locale: null,
   journalDateFormat: '',
@@ -1009,6 +1012,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     darkTheme,
     libraryTheme,
     themeCustomized,
+    widgetsAllowed: Array.isArray(p.widgetsAllowed) ? p.widgetsAllowed.filter((d): d is string => typeof d === 'string' && /^[0-9a-f]{64}$/.test(d)) : [],
     pluginsEnabled: (() => {
       const out: Record<string, string> = {}
       const raw = p.pluginsEnabled

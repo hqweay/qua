@@ -32,6 +32,8 @@ import {
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
 import { guardVideoGuests, registerVideo } from './video.ts'
+import { guardWidgetGuests, registerWidget } from './widget.ts'
+import { WIDGET_SCHEME } from '../src/core/widget/widget.ts'
 import { fetchLinkFavicon } from './link-favicon.ts'
 import { textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
@@ -148,10 +150,17 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: false, stream: true, corsEnabled: true },
   },
   {
+    scheme: WIDGET_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: false, stream: false, corsEnabled: false },
+  },
+  {
     scheme: THUMB_SCHEME,
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
   },
 ])
+
+// 隔离页面能把数据编进域名、靠预解析带出去，会话的断网管不到这一条：整个应用都不预解析
+app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false')
 
 /** dev：脚本 `scripts/dev.mjs` 把 vite 的地址塞进来；prod：加载 `dist/index.html` */
 const DEV_URL = process.env.KB_DEV_SERVER_URL ?? null
@@ -687,6 +696,7 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
   })
 
   guardVideoGuests(w.webContents)
+  guardWidgetGuests(w.webContents)
 
   // —— 壳级硬化：这个 app 只有**一个**页面，任何导航/开新窗都不是它该做的事 ——
   w.webContents.setWindowOpenHandler(({ url }) => {
@@ -2110,6 +2120,7 @@ ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
 
 
 registerVideo()
+registerWidget()
 
 ipcMain.handle('qua:link/archive', (_e, raw: unknown) =>
   webToolkitFor({ fetch: { ...aiWebPrefs?.fetch, enabled: true, allowPrivate: false } }).fetch(raw),

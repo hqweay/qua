@@ -8,7 +8,7 @@
 import { t } from '../../../core/infra/msg.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { readChartOption } from '../../../core/query/sql-chart.ts'
-import type { SqlWriteRequest } from '../../../core/ai/sql-writer.ts'
+import type { WriteRequest } from '../../../core/ai/code-writer.ts'
 import type { SqlField } from '../../../core/query/sql-controls.ts'
 import { splitSqlSource, withSqlDefaults } from '../../../core/query/sql-source.ts'
 import { sqlErrorMessage, type SqlReply, type SqlValues } from '../../../core/query/sql.ts'
@@ -26,7 +26,7 @@ export interface SqlPort {
   /** 开候选菜单或日期浮层 */
   pick(p: SqlPick): void
   /** 让 AI 写或改；`save` 只在跑通之后才会被叫到 */
-  write(req: SqlWriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
+  write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
   /** 点一行：打开那一块 */
   open(blockId: string): void
   /** 库内容变了（已去抖）；返回退订 */

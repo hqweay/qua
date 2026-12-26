@@ -231,10 +231,13 @@ export const CODE_BODY_MAX_H = 560
 export const DIAGRAM_BODY_H = 240
 /** SQL 查询块的离屏估高：读态画的是结果不是源码，行数由库决定；挂载后由实测覆盖 */
 export const SQL_BODY_H = 240
+/** 小工具的离屏估高：真高由它自己报上来 */
+export const WIDGET_BODY_H = 200
 const CODE_FACE_H: Record<CodeFace, (b: Block) => number> = {
   text: (b) => Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H),
   mermaid: () => DIAGRAM_BODY_H,
   sql: () => SQL_BODY_H,
+  widget: () => WIDGET_BODY_H,
 }
 
 /**
