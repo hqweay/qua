@@ -141,6 +141,7 @@ import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
 import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
+import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
 import { DeferredFlush } from '../../view/editor/deferred-flush.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -395,6 +396,8 @@ export interface ViewHostDeps {
    * 读态投影与写态岛都只问这一处，卡片与正文才不会两个答案。
    */
   codeWraps?: (blockId: string) => boolean
+  /** SQL 查询块怎么跑（与正文同一份装配） */
+  sql?: SqlPort
   /** 点标题里的引用/原子（与正文同一条口径） */
   refClick: (hit: { to: string; date?: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
@@ -768,6 +771,7 @@ export class ViewHost {
         },
         onExternalLink: (url) => this.deps.openUrl(url),
         wrap: () => this.deps.codeWraps?.(block.id) ?? true,
+        sql: this.deps.sql,
       }),
     (b) => `${b.id}\u0000${prop<string>(b, LANG_PROP) ?? ''}`,
   )

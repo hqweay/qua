@@ -166,6 +166,25 @@ test('宿主契约：整份替换把内容、模型与派生索引一起换掉',
   assert.ok(events.b!.some((e) => e.event === 'invalidate' && e.body.topics.includes('derived')))
 })
 
+test('宿主契约：新库第一次整份写入后，上下级与引用索引自己建好，不用等重启', async (t) => {
+  const { ask } = await fixture(t)
+  const first = mkBlock('新库的第一块')
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], [first]),
+    meta: { replace: true, origin: 'machine', undo: { mode: 'none' } },
+  })
+  assert.equal(tx.ok, true)
+  let ready = false
+  for (let i = 0; i < 100 && !ready; i++) {
+    ready = (await ask('win-a', { op: 'call', method: 'derivedStatus', args: [] })).result.ready
+    if (!ready) await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal(ready, true)
+  const rows = await ask('win-a', { op: 'call', method: 'indexRows', args: [[first.id]] })
+  assert.equal(rows.result.rows.length, 1)
+})
+
 test('面侧客户端对真宿主：整份替换与整库备份都办得成（不只是单边测过）', async (t) => {
   const { host } = await fixture(t)
   let deliver: (m: unknown) => void = () => {}

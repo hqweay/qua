@@ -221,6 +221,9 @@ const qua = {
   /** 一页候选 id（按文档序的 keyset：`after` 是上一页最后一条的 path）；主进程只执行 */
   candidates: (plan: unknown, after: string | null, limit: number): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/candidates', plan, after, limit),
+  /** 用户写的 SQL：只读进程执行，只看得到公开的那几张表 */
+  sql: (sql: string, self: string | null, today: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:library/sql', sql, self, today),
   /** 候选装载：块＋祖先链（可选一层子级） */
   tree: (ids: readonly string[], withChildren: boolean): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/tree', ids, withChildren),

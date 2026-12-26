@@ -348,7 +348,8 @@ export class KernelHost {
       onError: () => this.indexer.onError(),
       onReplace: () => {
         this.indexer.onReplace()
-        void this.ensureFts()
+        // 整份替换把两套派生索引都打回 pending：只补全文那套，引用数与上下级要等重启才有
+        void this.ensureDerived().then(() => this.ensureFts())
       },
     }
     this.wsStore = createWorkspaceStore(port, ftsSource, {

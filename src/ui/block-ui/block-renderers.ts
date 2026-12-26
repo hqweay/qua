@@ -18,7 +18,8 @@
  * ⚠️ 这不是「视图类型系统」（29 那套要独立布局状态才升格）。它只是**最小的渲染分派**，
  * 目的是让「槽里是块、块由渲染器画」这个形状现在就在，而不是等视图系统落地才做。
  */
-import { blockTypeOf, CALLOUT_PROP, calloutTypeOf, calloutTypesOf, canonicalLang, CODE_TYPE, DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, LANG_PROP, QUOTE_TYPE, blockLabel, isJournal, journalDate, journalDateLabel, openActionOf, prop, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
+import { blockTypeOf, CALLOUT_PROP, calloutTypeOf, calloutTypesOf, CODE_TYPE, DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, LANG_PROP, QUOTE_TYPE, blockLabel, isJournal, journalDate, journalDateLabel, openActionOf, prop, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
+import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 
 /** 渲染一个块时能拿到的东西（后续会加：上下文键、命令执行、订阅） */
@@ -196,15 +197,15 @@ const quoteRenderer: BlockRenderer = {
     return row
   },
 }
-const codeRenderer = staticTypedRenderer(CODE_TYPE, 'code')
-const mermaidRenderer = staticTypedRenderer(CODE_TYPE, 'workflow')
+const codeRenderers: Record<CodeFace, BlockRenderer> = {
+  text: staticTypedRenderer(CODE_TYPE, 'code'),
+  mermaid: staticTypedRenderer(CODE_TYPE, 'workflow'),
+  sql: staticTypedRenderer(CODE_TYPE, 'database'),
+}
 /** 代码块的静态面按语言分派：图表语言给图表的脸（自己的图标＋兜底名），其余给代码的脸 */
 const codeStaticRenderer: BlockRenderer = {
   match: (b) => blockTypeOf(b) === CODE_TYPE,
-  render: (b, ctx) =>
-    canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
-      ? mermaidRenderer.render(b, ctx)
-      : codeRenderer.render(b, ctx),
+  render: (b, ctx) => codeRenderers[codeFaceOf(prop<string>(b, LANG_PROP))].render(b, ctx),
 }
 
 /** 兜底：任何块都能画一行纯文本（保证「不认识的块」不会消失） */

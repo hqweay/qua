@@ -16,9 +16,11 @@
  * 焦点丢失」会在同一拍里把焦点还回来，不能当成「用户去别处了」。
  */
 import { canonicalLang, LANG_PROP, prop, type Block, type BlockStore } from '../../core/index.ts'
+import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
 import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
-import { mountCodeTextProjection, projectionIdFor, type CodeProjection } from './code-projections/code-text.ts'
+import { mountCodeTextProjection, type CodeProjection } from './code-projections/code-text.ts'
 import { mountMermaidProjection } from './code-projections/mermaid.ts'
+import { mountSqlProjection, type SqlPort } from './code-projections/sql.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 单击进写态的位移阈值：位移到不了这里的是拖选，读态的原生划选照常工作 */
@@ -171,6 +173,8 @@ export interface CodeBodyOptions {
   onInternalLink?: (name: string) => void
   /** 图表里的外部链接：交给系统浏览器（与正文外链同一扇门） */
   onExternalLink?: (url: string) => void
+  /** SQL 查询块怎么跑、点一行去哪；不给 ⇒ 那种块明说「这里不能查」 */
+  sql?: SqlPort
   /** 读/写切换的那一刻（高度实测作废走这里；壳不认识高度缓存） */
   onModeChange?: (editing: boolean) => void
   /**
@@ -227,14 +231,14 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     if (!b) return
     const lang = canonicalLang(prop<string>(b, LANG_PROP))
     root.dataset.codeLang = lang
-    projIsText = projectionIdFor(lang) === 'text'
-    proj =
-      projectionIdFor(lang) === 'mermaid'
-        ? mountMermaidProjection(b, {
-            onInternalLink: opts.onInternalLink,
-            onExternalLink: opts.onExternalLink,
-          })
-        : mountCodeTextProjection(b, wraps)
+    const face = codeFaceOf(lang)
+    projIsText = face === 'text'
+    const mount: Record<CodeFace, () => CodeProjection> = {
+      text: () => mountCodeTextProjection(b, wraps),
+      mermaid: () => mountMermaidProjection(b, { onInternalLink: opts.onInternalLink, onExternalLink: opts.onExternalLink }),
+      sql: () => mountSqlProjection(b, { port: opts.sql, ...(readOnly ? {} : { onEdit: () => enterEdit(true) }) }),
+    }
+    proj = mount[face]()
     root.appendChild(proj.el)
   }
 
@@ -251,6 +255,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     downAt = null
     if (!isClickEditGesture(dx, dy)) return // 拖选：划选照常，不进写态
     if (isLinkTarget(e.target)) return // 链接优先
+    if (proj?.ownsClicks?.()) return
     // 点哪落哪：只有文本投影有「可数的字」可映射；图表/映射失败走落点规则的兜底
     const mapped = projIsText ? readCaretOffsetAt(proj?.el ?? null, e.clientX, e.clientY) : undefined
     enterEdit(true, mapped)
@@ -266,6 +271,8 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const onReadKey = (e: KeyboardEvent) => {
     if (editing || disposed) return
     if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    // 焦点在投影里的按钮或行上：↵ 归它们；停在投影本身才是「要改源码」
+    if (proj?.ownsClicks?.() && e.target !== proj.el) return
     e.preventDefault()
     e.stopPropagation()
     enterEdit(true)
