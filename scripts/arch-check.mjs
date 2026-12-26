@@ -3434,6 +3434,51 @@ const blankComments = (s) =>
   })
 }
 
+/* [86] 图表只有一条路：引擎按需加载，配置先过名单 */
+{
+  const ENGINE = 'src/view/editor/code-projections/sql-chart-engine.ts'
+  const DRAW = 'src/view/editor/code-projections/sql-chart.ts'
+  const READ = 'src/core/query/sql-chart.ts'
+  const hits = []
+  let imports = 0
+  let sets = 0
+  for (const f of srcFiles) {
+    const r = rel(f)
+    const { sf } = tsFile(f)
+    const at = (node) => `${r}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`
+    const visit = (node) => {
+      const spec = (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier ? node.moduleSpecifier.text : null
+      const lazy = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? (node.arguments[0]?.text ?? '') : null
+      const from = spec ?? lazy
+      if (from !== null && /^echarts(\/|$)/.test(from)) {
+        imports++
+        if (r !== ENGINE) hits.push(`${at(node)} 直接引了 ${from}：只许 ${ENGINE} 引`)
+      }
+      if (from !== null && /sql-chart-engine\.ts$/.test(from) && (r !== DRAW || spec !== null)) hits.push(`${at(node)} 静态引了图表引擎：半兆代码会进首屏`)
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'setOption') {
+        sets++
+        if (r !== DRAW || node.arguments[0]?.getText(sf) !== 'full.option') hits.push(`${at(node)} 配置没过 chartOptionOf 就交给了引擎`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const reader = blankComments(readFileSync(join(ROOT, READ), 'utf8'))
+  if (!/\brenderMode: 'richText'/.test(reader)) hits.push(`${READ} 没写死 renderMode: 'richText'：浮窗提示会按 HTML 拼笔记里的字`)
+  if (!/const full = chartOptionOf\(/.test(readFileSync(join(ROOT, DRAW), 'utf8'))) hits.push(`${DRAW} 的 full 不是 chartOptionOf 给的`)
+  const idle = imports === 0 || sets === 0
+  add({
+    id: 86,
+    title: '图表只有一条路：引擎按需加载，配置先过 `chartOptionOf`，浮窗不拼 HTML',
+    method: 'TypeScript AST：echarts 只许 sql-chart-engine.ts 引，它只许被 sql-chart.ts 用 `import()` 加载；`setOption` 只许在 sql-chart.ts 里吃 chartOptionOf 的结果；core 里写死 richText',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${imports} 处引用，${sets} 处 setOption）`,
+    whitelist: '无',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到 echarts 引用或 setOption：改名了，本条在空转'] : hits,
+    note: '配置写在笔记里，可能来自别人：不过名单就能带进联网图片与 HTML。反证：sql-chart.ts 改静态引、setOption 直接吃 option、richText 改 html ⇒ 各报一条；还原即绿',
+  })
+}
+
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {
   const hits = []

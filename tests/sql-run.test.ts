@@ -6,7 +6,9 @@ import { mkPropDef } from '../src/core/props/props.ts'
 import { journalId } from '../src/core/identity/journal.ts'
 import { workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
-import { sqlErrorMessage, sqlParams, SQL_BLOCK_TEMPLATE, SQL_TABLES, type SqlReply } from '../src/core/query/sql.ts'
+import { sqlErrorMessage, sqlParams, SQL_BLOCK_TEMPLATE, SQL_TABLES, type SqlReply, SQL_CHART_TEMPLATE, type SqlValues } from '../src/core/query/sql.ts'
+import { sqlLookup } from '../src/core/query/sql-controls.ts'
+import { splitSqlSource } from '../src/core/query/sql-source.ts'
 import { applyRowWrites, readContentRows, replaceContentRows } from '../src/kernel/library/sqlite.ts'
 import { PUBLIC_VIEWS } from '../src/kernel/library/public-views.ts'
 import { MAX_ROWS, runUserSql } from '../src/kernel/library/sql-run.ts'
@@ -46,7 +48,7 @@ applyRowWrites(db, rebuildDerivedWrites(readContentRows(db) as Parameters<typeof
 db.exec("insert into settings (key, value) values ('secret', 'do-not-leak')")
 
 const file = join(dir, 'qua.db')
-const run = (sql: string, self: string | null = null): SqlReply => runUserSql(file, { sql, self, today: '2026-12-25' })
+const run = (sql: string, self: string | null = null, values: SqlValues = {}): SqlReply => runUserSql(file, { sql, self, today: '2026-12-25', values })
 const rows = (sql: string, self: string | null = null): unknown[][] => {
   const r = run(sql, self)
   assert.equal(r.status, 'ok', JSON.stringify(r))
@@ -145,6 +147,20 @@ test('索引还没建好时明说，不给一张看着正常的空表', () => {
 test('参数只认真参数：字符串、注释、带引号的名字里的冒号不算', () => {
   assert.deepEqual(sqlParams(`select '12:30', "a:b", [c:d] -- :注释\n/* :也不是 */ from x where a = :作者 and b >= :评分起 and c = :作者 and d = 'it''s :no'`), ['作者', '评分起'])
   assert.deepEqual(run('select :作着'), { status: 'error', code: 'unknown-param', detail: '作着' })
+})
+
+test('筛选控件的值绑得进去；空＝不筛；内置参数盖不掉', () => {
+  const sql = "select value from field_values where field = '作者' and (:作者 is null or value = :作者) order by value"
+  const names = (v: string | null) => { const r = run(sql, null, { 作者: v }); return r.status === 'ok' ? r.rows.flat() : r }
+  assert.deepEqual([names('余华'), names(null), names('没有这人')], [['余华'], ['余华', '张三', '李四'], []])
+  const top = run("select value from field_values where field = '评分' and value >= :评分起", null, { 评分起: 5 })
+  assert.deepEqual(top.status === 'ok' && top.rows, [[10]])
+  const today = run('select :今天', null, { 今天: '1999-01-01' })
+  assert.deepEqual(today.status === 'ok' && today.rows, [['2026-12-25']])
+  const author = sqlLookup('作者')
+  assert.deepEqual(run(author.sql, null, author.values), { status: 'ok', columns: ['value'], rows: [['余华'], ['张三'], ['李四']], total: 3, exact: true })
+  assert.equal(run(sqlLookup('标签').sql).status, 'ok')
+  assert.equal(run(splitSqlSource(SQL_CHART_TEMPLATE).sql).status, 'ok', '图表模板的查询部分能跑')
 })
 
 test('常见报错翻成人话，认不出的原样给', () => {

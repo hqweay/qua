@@ -15,7 +15,7 @@ import { evalWhenSafe } from './when.ts'
 // ⚠️ 三个收敛点之二：绑定表的 `label` / `keywords` 一律走 t
 import { t, type MsgId } from './msg.ts'
 import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
-import { SQL_BLOCK_LANG, SQL_BLOCK_TEMPLATE } from '../query/sql.ts'
+import { SQL_BLOCK_LANG, SQL_BLOCK_TEMPLATE, SQL_CHART_TEMPLATE } from '../query/sql.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { ActsOn, CommandDecl } from './ports.ts'
@@ -540,6 +540,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('ui.code.diagram.name'), args: { type: 'code', lang: 'mermaid', text: MERMAID_TEMPLATE }, keywords: ['mermaid', 'diagram', 'chart', 'graph', t('menu.kw.mermaid')], icon: 'lucide:workflow' },
   // SQL 查询：也是代码块的一种语言，读态是结果表；模板不改就能跑
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.5, layer: 'core', label: t('ui.sql.name'), args: { type: 'code', lang: SQL_BLOCK_LANG, text: SQL_BLOCK_TEMPLATE }, keywords: ['sql', 'query', 'database', t('menu.kw.sql')], icon: 'lucide:database' },
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.6, layer: 'core', label: t('ui.sql.chart'), args: { type: 'code', lang: SQL_BLOCK_LANG, text: SQL_CHART_TEMPLATE }, keywords: ['chart', 'echarts', 'graph', 'plot', t('menu.kw.chart')], icon: 'lucide:chart-column' },
   // 媒体/文件块：本地视频/音频/图片/书与在线视频共用这一个入口
   { command: 'core.editor/insert-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.7, layer: 'core', label: t('menu.label.mediaBlock'), keywords: ['media', 'video', 'audio', 'bilibili', 'youtube', 'file', 'image', 'book', 'asset', t('menu.kw.video'), t('menu.kw.file'), t('menu.kw.image')], icon: 'lucide:film' },
   { command: 'core.editor/insert-math-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.5, layer: 'core', label: t('menu.label.mathBlock'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:sigma' },

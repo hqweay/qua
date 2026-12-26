@@ -659,6 +659,14 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：无。图标走 `createIcon`。
 - **反证两向**（已跑）：`sql-result.ts` 的一处 `textContent` 换成 `innerHTML`、另一处写成 `['innerHTML']` ⇒ 各报一行；还原即绿。
 
+### `[86]` 图表只有一条路
+
+- **查**：`echarts` 只许 `sql-chart-engine.ts` 引，它只许被 `sql-chart.ts` 用 `import()` 加载；`setOption` 只许吃 `chartOptionOf` 的结果；浮窗写死 `renderMode: 'richText'`。
+- **为什么**：引擎有半兆多，静态引一次就进了首屏。配置写在笔记里、可能来自别人，不过名单就能带进联网图片；浮窗缺省按 HTML 拼，笔记里的标签会真的执行。
+- **白名单**：无。
+- **反证**（已跑）：`sql-chart.ts` 改成静态引、`setOption` 直接吃 `option`、`richText` 改成 `html` ⇒ 各报一条；还原即绿。
+- **配套**：哪些格子收、哪些拒，由 `tests/sql-blocks.test.ts` 钉；悬停时图形不消失由 `checks/probe-sql-chart-electron.mjs` 钉。
+
 ---
 
 ## 7. 维护姿势

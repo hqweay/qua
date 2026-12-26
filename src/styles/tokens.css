@@ -339,6 +339,18 @@
   --ui-bg-blue: var(--c-blue-soft);
   --ui-bg-violet: var(--c-violet-soft);
   --ui-bg-gray: var(--c-gray-soft);
+  /*
+    图表系列色：相邻两色对色弱也分得开、亮暗两底都验过（顺序也在验证范围里，不能随手换）。
+    行内墨色是给文字用的，几种颜色一样深，当系列色分不清，所以另立一组。
+  */
+  --ui-chart-1: light-dark(#257de0, #338ced);
+  --ui-chart-2: light-dark(#f47230, #e76624);
+  --ui-chart-3: light-dark(#00b894, #00a888);
+  --ui-chart-4: light-dark(#f2a600, #d28e05);
+  --ui-chart-5: light-dark(#ee7fac, #e24d8b);
+  --ui-chart-6: light-dark(#008a17, #0aac23);
+  --ui-chart-7: light-dark(#6a4ce2, #9887ef);
+  --ui-chart-8: light-dark(#ec4647, #eb6263);
   /* 身份色：主题只填这一层；块标/chip 的染色通道只引用它（arch 19 同款纪律） */
   --ui-identity-red: var(--c-id-red);
   --ui-identity-orange: var(--c-id-orange);

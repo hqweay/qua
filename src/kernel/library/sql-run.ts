@@ -78,7 +78,7 @@ function codeOf(message: string): SqlErrorCode {
 
 export function runUserSql(file: string, req: SqlRequest): SqlReply {
   const builtin: readonly string[] = Object.values(SQL_PARAM_NAMES).flat()
-  const unknown = sqlParams(req.sql).find((p) => !builtin.includes(p))
+  const unknown = sqlParams(req.sql).find((p) => !builtin.includes(p) && !Object.hasOwn(req.values, p))
   if (unknown !== undefined) return { status: 'error', code: 'unknown-param', detail: unknown }
 
   let db: DatabaseSync
@@ -109,9 +109,10 @@ export function runUserSql(file: string, req: SqlRequest): SqlReply {
     let total = 0
     let full = false
     const known = { today: req.today, self: req.self, page: page?.root ?? null }
-    const values = Object.fromEntries(
+    const values: Record<string, SqlCell> = { ...req.values }
+    Object.assign(values, Object.fromEntries(
       Object.entries(SQL_PARAM_NAMES).flatMap(([k, names]) => names.map((n) => [n, known[k as keyof typeof known]])),
-    )
+    ))
     for (const raw of st.iterate(values) as Iterable<unknown>) {
       total++
       if (!full) {
