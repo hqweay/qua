@@ -65,6 +65,11 @@ test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V；粘
     [],
     '粘贴为镜像只走菜单（插入 › 粘贴为…），不再占 ⌘⇧V',
   )
+  assert.deepEqual(
+    BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+shift+v'),
+    [],
+    '⌘⇧V 不再绑定任何命令（防止换命令名后镜像键位悄悄回流）',
+  )
   assert.ok(
     BINDINGS.some((b) => b.kind === 'menu' && b.command === 'core.embed/paste' && b.args?.view === 'mirror'),
     '菜单里的镜像入口仍在',

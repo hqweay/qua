@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedBlockFolds, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasInternalPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragBlockFolds, setDragTag } from '../src/view/dnd.ts'
+import { BLOCK_MIME, CARD_MIME, DOC_REF_MIME, DOCK_TAB_MIME, PIN_MIME, TAB_MIME, TAG_MIME, TRASH_MIME, clearDragBlock, clearDragTag, currentDraggedBlockFolds, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasInternalPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragBlockFolds, setDragTag } from '../src/view/dnd.ts'
 
 const ID = '0123456789abcdef0123456789abcdef'
 
@@ -92,8 +92,8 @@ test('setDragTag：载荷只有标签 id，宿主只住在悬停记忆里', () =
   assert.equal(draggedTagHostId(), null)
 })
 
-test('hasInternalPayload：四种自家 MIME 任一在场；外部纯文本与空载荷不算', () => {
-  for (const mime of [BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME]) {
+test('hasInternalPayload：八种自家 MIME 任一在场；外部纯文本与空载荷不算', () => {
+  for (const mime of [BLOCK_MIME, DOC_REF_MIME, TRASH_MIME, CARD_MIME, DOCK_TAB_MIME, PIN_MIME, TAB_MIME, TAG_MIME]) {
     const dt = fakeDt()
     dt.setData(mime, 'x')
     assert.ok(hasInternalPayload(dt), `${mime} 应算内部载荷`)
