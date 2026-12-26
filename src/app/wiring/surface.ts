@@ -129,6 +129,8 @@ export function setupSurface(deps: SurfaceDeps) {
     const term = pendingTerm
     pendingTerm = null
     if (fresh || term !== null) face.setTerm(term ?? '')
+    // Revisiting an empty search should show the latest edits, not the parked list.
+    else if (!face.root.isConnected && face.term() === '') face.setTerm('')
     window.setTimeout(() => {
       // 只在它还是当前那一台时抢焦点（可能已经切走/收掉）
       if (face === searchFace) face.focusInput()

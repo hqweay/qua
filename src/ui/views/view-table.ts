@@ -86,7 +86,7 @@ export interface TablePasteRequest {
 
 /** 表头建列／改名要的名字：浮层由装配层给，这一层只说要什么 */
 export interface TableNamePrompt {
-  anchor: DOMRect
+  anchor: () => DOMRect | null
   trigger?: HTMLElement
   title: string
   value: string
@@ -831,7 +831,7 @@ export class ViewTable {
       e.preventDefault()
       e.stopPropagation()
       this.deps.promptName?.({
-        anchor: btn.getBoundingClientRect(),
+        anchor: () => (btn.isConnected ? btn.getBoundingClientRect() : null),
         trigger: btn,
         title: t('ui.view.table.renameFieldTitle'),
         value: this.labelOf(col.key),
@@ -856,7 +856,7 @@ export class ViewTable {
       e.preventDefault()
       e.stopPropagation()
       this.deps.promptName?.({
-        anchor: btn.getBoundingClientRect(),
+        anchor: () => (btn.isConnected ? btn.getBoundingClientRect() : null),
         trigger: btn,
         title: t('ui.view.table.addFieldTitle'),
         value: '',

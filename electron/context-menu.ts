@@ -24,6 +24,10 @@ export interface TextMenuContext {
   isTextInput: boolean
   /** 这一段能不能编辑（只读预览里不能剪切、不能粘贴） */
   isEditable: boolean
+  /** 正文当前有没有非空文字选区；没有选区时只显示可以执行的粘贴项 */
+  hasSelection: boolean
+  /** Electron renderer 报告此刻是否能粘贴 */
+  canPaste: boolean
   /** 当前平台（`process.platform`）；模板里只有 macOS 才多那一节 */
   platform: string
 }
@@ -57,6 +61,10 @@ export function textMenuTemplate(ctx: TextMenuContext, t: (id: string) => string
     if (!ctx.isEditable) return [copy, selectAll]
     return [cut, copy, paste, { role: 'pasteAndMatchStyle', label: t('menu.item.pasteAndMatchStyle') }, sep, selectAll]
   }
+
+  // 可编辑正文的空插入点没有可剪切/复制的内容。只摆 Electron 确认可用的粘贴，
+  // 不让平台角色出现一行点了无效的复制或剪切。
+  if (!ctx.hasSelection) return ctx.isEditable && ctx.canPaste ? [paste] : []
 
   /**
    * **正文选区**：平台的完整一套。

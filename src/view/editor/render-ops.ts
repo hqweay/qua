@@ -24,6 +24,7 @@ import {
   bodyVisible,
   journalDateLabel,
   locate,
+  relationsTo,
   noteSourceCellsOf,
   refSourcesOf,
   statusIconOf,
@@ -41,6 +42,7 @@ import {
   embedRefOf,
   isAutoMirrorAliasRoot,
   isDeleted,
+  isQueryBlock,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -87,8 +89,9 @@ import { appendRowMeta, cardScopeRows, rowMetaOf, sectionTailByRoot } from './ro
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { makeCardBadgeEl, syncCardChip } from './card-badge.ts'
 import { numberClozes } from './card-ops.ts'
-import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, inlineDescription, isReadonlyBlock, makeBlockEl, makeCaretAnchor, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, makeTagsEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { applyTagChipColor, makeRunEl } from './run-dom.ts'
+import { refreshMarkerIdentity } from './marker.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
@@ -240,7 +243,15 @@ export class RenderOps {
       parts.push(`${b.id}:${JSON.stringify(b.props ?? null)}:${plainText(b.content)}`)
     }
     for (const b of derive.defs.values()) add(b)
-    for (const b of derive.tags.values()) add(b)
+    // RowDerive.tags 现在复用全库 byId（无别名块也可被用作标签），不能把普通空/正文块
+    // 的增删签进所有行的外观。带属性的块（含父级声明）与真实被指向的目标仍是派生输入。
+    for (const b of derive.tags.values()) {
+      const keys = Object.keys(b.props ?? {})
+      // 无名、无人引用的查询初始配置只影响自己的行/身体，不影响别处的外观。
+      const localQuery = isQueryBlock(b) && isEmptyContent(b.content) &&
+        keys.every((key) => key === '_query' || key === '_icon')
+      if (relationsTo(store.index, b.id).length > 0 || (keys.length > 0 && !localQuery)) add(b)
+    }
     parts.sort()
     const key = parts.join('|')
     this.deriveLooksCache = { stamp: store.deriveStamp(), key }
@@ -2039,6 +2050,21 @@ export class RenderOps {
       const tip = t('ui.alias.fullName', { name: primaryAliasOf(block) })
       if (aliasName.dataset.tip !== tip) aliasName.dataset.tip = tip
     }
+    // 显式标签脸/色是块标的输入；活动行不能靠整行重画来补回来。
+    const marker = el.querySelector<HTMLElement>(':scope > .left > .marker')
+    const row = this.ed.rowOf(block.id)
+    if (marker && row && marker.dataset.focusFor === block.id && el.dataset.embed !== '1') {
+      const mirrorRoot = (this.ed.mirrorIsland && row.depth === 0) || this.mirrorAliasCompact(row)
+      const meta = rowMarkerMetaOf(block, row, this.ed.headingOffset, find, mirrorRoot)
+      refreshMarkerIdentity(marker, block, {
+        find,
+        targetId: block.id,
+        ...(mirrorRoot ? { mirrorRoot: true } : {}),
+        ...(meta.markerText !== undefined ? { markerText: meta.markerText } : {}),
+      })
+      if (meta.markerQuiet) el.dataset.markerQuiet = '1'
+      else delete el.dataset.markerQuiet
+    }
     // 标签槽：有则逐枚更新（保留 chip 节点与拖拽监听），无而有则补挂
     const tagIds = [...tagIdsOf(block)].filter((tagId) => find(tagId))
     const oldTags = rowTagsEl(el)
@@ -2246,7 +2272,7 @@ export class RenderOps {
     /**
      * 虚拟化窗口一次只挂一窗行。两种形状走增量：
      *  · **窗口本来就覆盖全部可见行**（短文/单日）：没有头尾占位，形状与全挂载一致，
-     *    增长控制在 1 行以内；
+     *    删行可直接对账，增长控制在 1 行以内；
      *  · **长文档**：只对账窗里这一段，头尾占位按新行集改高度。改结构时窗口不挪；
      *    滚动时（`slideTo`）窗口跟着视口挪，两窗重叠的行原样留用，只搭新露出来的那几行。
      *    整窗拆掉重建要几十毫秒，松手、回车、缩进那一下就是肉眼看得见的一顿。
@@ -2279,7 +2305,7 @@ export class RenderOps {
         windowed = { anchor, head, tail }
       } else {
         const mounted = this.ed.ownRowEls().length
-        if (this.winFrom !== 0 || allRows.length < mounted || allRows.length > mounted + 1) return false
+        if (this.winFrom !== 0 || allRows.length > mounted + 1) return false
         const heights = this.ensureHeightIndex()
         const anchorId = this.ed.sel?.aBlock ?? allRows[0]?.block.id
         const anchor = anchorId !== undefined ? (this.ed.rowPosition(anchorId) ?? 0) : 0
@@ -2579,6 +2605,10 @@ export class RenderOps {
         this.ed.events.onAssetError ?? markAssetMissing,
         refMeta,
       )
+    }
+    // 标签槽在同一 inline 流中，删空后的 br 会把它挤到下一行；与 makeBlockEl 的空行锚保持一致。
+    if (tx.childNodes.length === 1 && tx.firstChild instanceof HTMLBRElement && tx.parentElement?.querySelector(':scope > .blk-tags')) {
+      tx.replaceChildren(makeCaretAnchor())
     }
     if (this.ed.presentation === 'document' && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
     else delete tx.dataset.hint

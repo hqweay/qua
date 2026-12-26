@@ -110,7 +110,7 @@ export function setupTabBar(deps: TabBarDeps) {
         },
       ],
       initialTab: initial,
-      anchor: from instanceof DOMRect ? from : anchorEl.getBoundingClientRect(),
+      anchor: () => (from instanceof DOMRect ? from : anchorEl.isConnected ? anchorEl.getBoundingClientRect() : null),
       ...(from instanceof DOMRect
         ? { triggerKey: 'cmd:core.tab/recently-closed' }
         : { trigger: anchorEl }),

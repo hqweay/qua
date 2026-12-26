@@ -9,7 +9,7 @@ import type { Layers } from './layers.ts'
 
 export interface AiReviewOpenOpts {
   layers: Layers
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   trigger?: HTMLElement
   count: number
   /** 实际将发送的字符数（system + user）；让成本在调用那一刻可见 */
@@ -43,7 +43,8 @@ export function openAiReviewPending<Ready>(o: AiReviewPendingOpts<Ready>): AiRev
       host = box
       renderPending(box, o)
     },
-    o.anchor,
+    // 后台配方的目标不一定已经渲染；没有初始几何锚点时，审阅仍要独立显示，不能当成目标消失关闭。
+    o.anchor?.() ? o.anchor : null,
     () => {
       closed = true
       o.onCancel()

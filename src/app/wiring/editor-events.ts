@@ -8,6 +8,7 @@
  * 这是装配层的单槽语义，不是本片的状态。
  */
 import { masksOf } from '../../core/cards/masks.ts'
+import { clickModsOf } from '../../core/index.ts'
 import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import type { PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
@@ -112,7 +113,7 @@ export interface EditorEventsDeps {
   }
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
-  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
+  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | (() => DOMRect | null) | null, title?: string, instanceOnly?: boolean) => void
   refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
   /** 镜像标题/尾部 `#`/`##`：复用正文同一份触发选择器，只换写入落点 */
   openMirrorTrigger: (req: MirrorTriggerRequest) => void
@@ -190,6 +191,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
     renderPropsLine(block.id, data, into, {
       inspect: (id, propId) => getApp().openPropertiesDrawer(id, propId),
       refLabel: refLabelOf,
+      openRef: (to, event, el) => getPopovers().handleRefClick({ to }, clickModsOf(event), el),
       openUrl: (url) => {
         assets.openExternalUrl(url)
       },
@@ -1169,7 +1171,11 @@ function viewEvents(
         }
         return
       }
-      openTrigger(hit.ch, hit.query, rect, undefined, nextInstanceOnly)
+      // The caret can scroll into view after typing. Keep the menu on the live caret,
+      // but never follow a different editor or block.
+      const triggerEditor = active()
+      const anchor = () => triggerEditor.caretBlock() === hit.blockId ? triggerEditor.caretRect() : null
+      openTrigger(hit.ch, hit.query, anchor() ? anchor : rect, undefined, nextInstanceOnly)
     },
     refClick: (ref, mods, el) => getPopovers().handleRefClick(ref, mods, el),
     refFields: (runId, el) => getPopovers().handleRefFields(runId, el),
@@ -1281,7 +1287,7 @@ function viewEvents(
         bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
         /** 媒体卡（本地视频/音频与远程视频）：点它进原地播放层 */
         onOpenMedia: (id) => getApp().openPlayer(id),
-        onSetCover: (id, trigger) => void getApp().openMediaCoverPicker(id, trigger.getBoundingClientRect(), trigger),
+        onSetCover: (id, trigger) => void getApp().openMediaCoverPicker(id, trigger),
         canPlayMedia: () => deps.mediaCanPlay(),
         remoteCover: (id, url) => deps.mediaCover(id, url),
         onOpenExternal: (url) => void getApp().openExternal(url),
@@ -1492,10 +1498,12 @@ function viewEvents(
         // 十几个类型按名字找比滚动快；短单子不因此多一个输入框
         searchable: live.length > 12,
         onPick: (row) => {
+          const liveAnchor = (): DOMRect | null =>
+            trigger.isConnected ? trigger.getBoundingClientRect() : null
           if (row.id === 'callout/new') {
             openCalloutTypeCreator({
               layers,
-              anchor,
+              anchor: liveAnchor,
               title: t('ui.callout.newTypeTitle'),
               submitText: t('ui.callout.create'),
               onSubmit: (label) => {
@@ -1509,7 +1517,7 @@ function viewEvents(
           if (row.id === 'callout/manage') {
             openCalloutTypesManager({
               layers,
-              anchor,
+              anchor: liveAnchor,
               types: () => calloutTypesOf((id) => kb.get(id)),
               dispatch: (command, args) => void getRegistry().invoke(command, args ?? {}, via),
             })

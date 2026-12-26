@@ -423,6 +423,21 @@
   height: var(--ui-menu-row-h);
   gap: var(--ui-gap-3);
 }
+.layer-item[data-source-path] {
+  height: auto;
+  min-height: var(--ui-menu-row-h);
+  padding-block: var(--ui-gap-1);
+}
+.layer-result-body {
+  display: grid;
+  gap: var(--ui-gap-1);
+  flex: 1 1 0;
+  min-width: 0;
+}
+.layer-source-path {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
 .layer-compact .layer-ico {
   color: var(--ui-text-tertiary);
 }

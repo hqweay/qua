@@ -562,7 +562,7 @@ export interface ViewOpts {
   /** 折叠镜像源块内 Esc：还原外层同一宿主的元素框选（展开态返回 false，仅退出编辑） */
   returnEmbedMirror?: () => boolean
   /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
-  leaveEmbedEdge?: (dir: -1 | 1) => boolean
+  leaveEmbedEdge?: (dir: -1 | 1, horizontal?: boolean) => boolean
   /**
    * 这一台编辑器是不是「某一次露面的岛」：是则值为**露面宿主块 id**。
    *
@@ -742,7 +742,7 @@ export interface ViewEvents {
    * 装配层据此附「移除这次露面」。
    * `offset` ＝ 右键点击点的模型偏移（见 `EditorBridge.onBlockMenu`），量不到时缺席。
    */
-  blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement, offset?: number) => void
+  blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: Element, offset?: number) => void
   /**
    * **给段落（`_style:'p'`）加子块被拒**：装配层问一次「转为列表项并继续」。
    *
@@ -1008,7 +1008,7 @@ export class BlockEditor {
   /** 镜像岛所属的外层编辑器（宿主行住在那台 doc 里） */
   embedOwner?: BlockEditor
   /** 展开镜像岛越界时交回外层摆放（只由自动镜像岛注入） */
-  readonly leaveEmbedEdge?: (dir: -1 | 1) => boolean
+  readonly leaveEmbedEdge?: (dir: -1 | 1, horizontal?: boolean) => boolean
   /** 外层编辑器按宿主块登记的镜像摆放控制器（同一 hostId 只在本编辑器内寻址） */
   private readonly mirrorPlacements = new Map<string, MirrorPlacementController>()
   /** 当前框选的自动镜像宿主 id（宿主内单个元素选中，非整行块选区） */
@@ -3129,6 +3129,46 @@ export class BlockEditor {
     return r
   }
 
+  selectionBarRect(): DOMRect | null {
+    if (this.drag.active) return null
+    const selection = document.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed) return null
+    const range = selection.getRangeAt(0)
+    if (!this.container.contains(range.commonAncestorContainer)) return null
+    const port = this.port.box()
+    const top = Math.max(0, port.top)
+    const bottom = Math.min(window.innerHeight, port.bottom)
+    if (bottom <= top) return null
+
+    // 跨块 Range 的矩形包含整行容器和块标。只量选中的正文，同行格式片段合并后再居中。
+    const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
+    walker.currentNode = range.startContainer
+    const part = document.createRange()
+    let line: DOMRect | null = null
+    let end = top
+    for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
+      if (!(node instanceof Text)) continue
+      if (range.comparePoint(node, 0) > 0) break
+      if (!range.intersectsNode(node) || !node.parentElement?.closest('.tx')) continue
+      part.setStart(node, node === range.startContainer ? range.startOffset : 0)
+      part.setEnd(node, node === range.endContainer ? range.endOffset : node.length)
+      for (const r of part.getClientRects()) {
+        if (!r.width || !r.height || r.bottom <= top || r.top >= bottom) continue
+        end = Math.max(end, Math.min(bottom, r.bottom))
+        if (!line) line = DOMRect.fromRect(r)
+        else if (r.top < line.bottom && r.bottom > line.top) {
+          const left = Math.min(line.left, r.left)
+          line.width = Math.max(line.right, r.right) - left
+          line.x = left
+        }
+      }
+      if (node === range.endContainer) break
+    }
+    if (!line) return null
+    const y = Math.max(top, line.top)
+    return new DOMRect(line.left, y, line.width, end - y)
+  }
+
   caretBlock(): string | null {
     return this.sel?.aBlock ?? null
   }
@@ -3155,6 +3195,17 @@ export class BlockEditor {
 
   caretOffset(): number {
     return this.sel?.aOff ?? 0
+  }
+
+  /** 在正文坐标上实时测量；表单拿走 DOM 焦点后，锚仍随原行滚动，而不是消失。 */
+  caretRectAt(id: string, offset: number): DOMRect | null {
+    const pos = this.posAt(id, offset)
+    if (!pos) return null
+    const range = document.createRange()
+    range.setStart(pos.node, pos.off)
+    range.collapse(true)
+    const rect = range.getBoundingClientRect()
+    return rect.width || rect.height ? rect : (this.txEl(id)?.getBoundingClientRect() ?? null)
   }
 
   caretRect(): DOMRect | null {
@@ -3353,7 +3404,7 @@ export class BlockEditor {
         if (x > r.right - EDGE && x <= r.right + BAND) { off = before + 1; break }
       }
       if (off === null) continue
-      this.focusSelf()
+      this.focusSelf({ preventScroll: true })
       this.placeCaret(blockId, off)
       return atom.dataset.atomId ?? null
     }
@@ -3405,7 +3456,7 @@ export class BlockEditor {
     const dStart = (x - first.left) ** 2 + (y - (first.top + first.bottom) / 2) ** 2
     const dEnd = (x - last.right) ** 2 + (y - (last.top + last.bottom) / 2) ** 2
     const off = dEnd < dStart ? before + 1 : before
-    this.focusSelf()
+    this.focusSelf({ preventScroll: true })
     this.placeCaret(blockId, off)
     return best.atom.dataset.atomId ?? null
   }
@@ -4249,7 +4300,7 @@ export class BlockEditor {
        * 按覆盖的可见行删——那一段本来就是要没掉的，只是必须经模型（否则刷新回来）。
        * 只在删除语义下回落：打字覆盖的输入类型不在这里猜，别把整行连同新字一起丢掉。
        */
-      if (inputType?.startsWith('delete') && this.bsel.deleteCoveredRows(r.startBlock, r.endBlock)) {
+      if (inputType?.startsWith('delete') && this.bsel.deleteCoveredRows(r.startBlock, r.endBlock, { startOff: r.startOff, endOff: r.endOff })) {
         return this.sel?.aBlock ?? null
       }
       return null
@@ -5247,13 +5298,21 @@ export class BlockEditor {
    * 引用时原生选区把那一格整段吞掉（真机实测 `…括号：。左键…`）。模型选区里原子
    * 占 1 格，`sliceRuns` 按 plain 偏移切片会把它整枚带出来，`copyTextOf` 读成显示名。
    *
-   * 返回 null ⇒ 没有有效选区或选区里没有原子：调用方放行原生复制，纯文字零变化。
+   * 普通纯文字仍走原生复制；唯有选区碰到合成的零宽光标锚，也用模型投影，
+   * 避免空标签行的 DOM 站位字符混入真实剪贴板。用户正文中的零宽字符不删。
    */
   copySelectionText(): { ids: string[]; text: string; lines: InlineRun[][] } | null {
     const s = this.sel
     if (!s) return null
     const snap = inlineSelectionSnapshot(this.doc, s, (id) => this.store.find(id))
-    return snap && snap.hasAtom ? { ids: snap.ids, text: snap.text, lines: snap.lines } : null
+    if (!snap) return null
+    const dom = document.getSelection()
+    const range = dom && !dom.isCollapsed && dom.rangeCount > 0 ? dom.getRangeAt(0) : null
+    const hasAnchor = range && snap.ids.some((id) => {
+      const anchor = this.txEl(id)?.querySelector('[data-caret-anchor="1"]')
+      return Boolean(anchor?.textContent?.includes('\u200b') && range.intersectsNode(anchor))
+    })
+    return snap.hasAtom || hasAnchor ? { ids: snap.ids, text: snap.text, lines: snap.lines } : null
   }
 
   clearMarksAtSel(): void {

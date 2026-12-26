@@ -70,7 +70,8 @@ export function embedRefOf(b: Block | undefined): ViewRef | null {
   if (b.props && ('_query' in b.props || '_views' in b.props || '_activeView' in b.props)) return null
   if (Array.isArray(b.children) && hasLiveChildren(b)) return null
   const ref = ordinaryBlockRef(b)
-  if (!ref) return null
+  // 显式锚文本属于这一处用户选择的显示文字，不能被源块标题替换。
+  if (!ref || (typeof ref.anchor === 'string' && ref.anchor.trim() !== '')) return null
   return { block: ref.to!, view: lookOf(b) }
 }
 

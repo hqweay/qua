@@ -58,7 +58,7 @@ export interface ViewOptionsDeps {
   /** 开放目录取值（排序/分组/日期列/封面列）：装配层开可搜索菜单 */
   openDirMenu: OpenDirMenu
   /** 「编辑默认」：声明层选择器（`_childProps` 写口不变；面板不自己画第二份） */
-  openChildProps?: (blockId: string) => void
+  openChildProps?: (blockId: string, trigger?: HTMLElement) => void
   /** 打开完整条件树（视图切片的落点是这一张视图的 `filter`，不是基础查询） */
   openFilterTree?: (anchor: HTMLElement) => void
   /**

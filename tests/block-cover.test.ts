@@ -401,7 +401,7 @@ test('封面 DOM/交互契约：底部粗短横线手柄、纵向拖拽、键盘
   assert.match(blocksCss, /\.blk-cover-resize:focus-visible \.blk-cover-resize-bar\s*\{[^}]*outline:\s*2px solid var\(--ui-focus-ring-color\)/, '手柄键盘焦点样式（统一灰环）')
   assert.match(blocksCss, /@media \(hover: none\)\s*\{\s*\.blk-cover-resize\s*\{[^}]*opacity:\s*var\(--ui-soft\);/, '触屏没有 hover 时常驻手柄')
   assert.match(blocksCss, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.blk-cover-resize\s*\{\s*transition:\s*none;/, '减动效去过渡')
-  assert.match(blocksCss, /\.blk \.rail-self\s*\{[^}]*top:\s*calc\(var\(--cover-h, 0px\) \+ var\(--head-rows/, '根行延续段跨过封面')
+  assert.match(blocksCss, /\.blk \.rail-self\s*\{[^}]*top:\s*calc\(var\(--rail-start-inset, 0px\) \+ var\(--cover-h, 0px\) \+ var\(--head-rows/, '根行延续段跨过封面与标题，同时保留派生根导轨 inset 的零回退')
   assert.doesNotMatch(blocksCss, /\.blk-cover[^{]*\{[^}]*var\(--c-/, '封面样式只用 --ui-* 语义 token')
 })
 

@@ -163,7 +163,7 @@ export type PanelsDeps = {
    */
   openSpecPopover: (opts: {
     owner: ViewOwnerRef
-    anchor: DOMRect | null
+    anchor: (() => DOMRect | null) | null
     spec: () => QuerySpec
     showOptions?: boolean
     subject?: 'host' | 'candidate'
@@ -290,7 +290,7 @@ export function setupPanels(deps: PanelsDeps) {
           ...(o.onFiles ? { onFiles: o.onFiles } : {}),
           close: () => layers.closePopover(),
         }),
-      o.anchor,
+      () => (o.trigger.isConnected ? o.trigger.getBoundingClientRect() : null),
       undefined,
       { el: o.trigger },
     )
@@ -325,11 +325,10 @@ export function setupPanels(deps: PanelsDeps) {
    * **媒体封面来源**：与图片属性值共用同一个来源浮层（上传／链接／粘贴／拖入），
    * 同一份校验与写入；卡片上的入口与配置行都走这里，不各写一套选图。
    */
-  const openPosterSource = (blockId: string, anchor: DOMRect, trigger: HTMLElement, after?: () => void): void => {
+  const openPosterSource = (blockId: string, trigger: HTMLElement, after?: () => void): void => {
     const cur = findInForest(deps.getWs().blocks, blockId)
     if (!cur) return
     openAssetSourceMenu({
-      anchor,
       trigger,
       many: false,
       hasValue: posterOf(cur) !== '',
@@ -544,7 +543,7 @@ export function setupPanels(deps: PanelsDeps) {
     })
     layers.openMenu({
       rows: [...newRow(''), ...rootRow(), ...choice.rows('')],
-      anchor: anchor ?? deps.getEd().caretRect(),
+      anchor: () => anchor ?? deps.getEd().caretRect(),
       // 同一颗值按钮再点一次＝收起（toggle）
       ...(trigger ? { trigger } : {}),
       // 标题说明**默认范围**（域是方便筛的默认值，不是白名单）；输入框说「可以搜全库」
@@ -614,7 +613,7 @@ export function setupPanels(deps: PanelsDeps) {
    * 「再用一次」的名单跟着这台机器走。
    */
   const pickIconValue = (
-    anchor: DOMRect,
+    _anchor: DOMRect,
     current: string,
     onPick: (icon: string) => void,
     trigger?: HTMLElement,
@@ -622,7 +621,7 @@ export function setupPanels(deps: PanelsDeps) {
   ): void => {
     openIconPicker({
       layers,
-      anchor,
+      anchor: () => (trigger?.isConnected ? trigger.getBoundingClientRect() : null),
       ...(trigger ? { trigger } : {}),
       current,
       ...(face
@@ -656,10 +655,11 @@ export function setupPanels(deps: PanelsDeps) {
    * 块配置弹窗是给**面板之外**的上下文用的（块菜单、行头）。
    * 写走命令面，「最近」记账归装配层；写完由 `writeProps` 的重画链刷面板。
    */
-  const pickFace = (b: Block, anchor: DOMRect): void => {
+  const pickFace = (b: Block, _anchor: DOMRect, trigger?: HTMLElement): void => {
     openIconPicker({
       layers,
-      anchor,
+      anchor: () => (trigger?.isConnected ? trigger.getBoundingClientRect() : null),
+      ...(trigger ? { trigger } : {}),
       current: prop<string>(b, ICON_PROP) ?? '',
       color: prop<string>(b, COLOR_PROP) ?? '',
       recent: () => deps.prefs().recentIcons,
@@ -859,7 +859,7 @@ export function setupPanels(deps: PanelsDeps) {
       setRefDisplayInherit: (on) => run('core.props/set-ref-display-inherit', { blockId, on }),
       setRefDisplayFollow: (mode) => run('core.props/set-ref-display-follow', { blockId, mode }),
       recentColors: () => deps.prefs().recentColors,
-      pickPoster: (anchor, trigger) => openPosterSource(blockId, anchor, trigger, repaint),
+      pickPoster: (_anchor, trigger) => openPosterSource(blockId, trigger, repaint),
       clearPoster: () => {
         const cur = b()
         if (!cur) return
@@ -880,7 +880,7 @@ export function setupPanels(deps: PanelsDeps) {
   const openBlockConfig = (
     blockId: string,
     opts: {
-      anchor?: DOMRect | HTMLElement | null
+      anchor?: HTMLElement | (() => DOMRect | null) | null
       autofocus?: boolean
       /** 落位方式：默认 below；从菜单换进来传 over＝原位替换菜单 */
       placement?: 'below' | 'left' | 'right' | 'over'
@@ -909,6 +909,7 @@ export function setupPanels(deps: PanelsDeps) {
       }
     }
     const anchor = opts.anchor ?? null
+    const live = anchor === null ? null : typeof anchor === 'function' ? anchor : liveAnchor(anchor)
     layers.openPopover(
       (host) => {
         let d: BlockConfigDeps
@@ -920,7 +921,7 @@ export function setupPanels(deps: PanelsDeps) {
         }
         renderSelf()
       },
-      anchor instanceof HTMLElement ? liveAnchor(anchor) : anchor,
+      live,
       undefined,
       anchor instanceof HTMLElement ? { el: anchor } : undefined,
       opts.placement ?? 'below',
@@ -1086,7 +1087,7 @@ export function setupPanels(deps: PanelsDeps) {
       pickIcon: pickIconValue,
       recentColors: () => deps.prefs().recentColors,
       /** 页的脸（图标＋颜色）：开同一个块配置弹窗，脸面板直接展开 */
-      pickFace: (b, anchor) => pickFace(b, anchor),
+      pickFace: (b, anchor, trigger) => pickFace(b, anchor, trigger),
       refLabel: refLabelOf,
       /**
        * **ref 值的 inline 岛**（`_refView: 'inline'` 的值行，装配见 `RefIslandDeps`）。
@@ -1224,7 +1225,7 @@ export function setupPanels(deps: PanelsDeps) {
       editCondition: (def, current, trigger, onPick) => {
         deps.openSpecPopover({
           owner: { kind: 'block', blockId: def.id },
-          anchor: trigger.getBoundingClientRect(),
+          anchor: () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
           spec: () => ({ where: current ?? { all: [] } }),
           showOptions: false,
           subject: 'candidate',
@@ -2317,7 +2318,7 @@ export function setupPanels(deps: PanelsDeps) {
       openDirMenu: (o) => openDirMenu(layers, o),
       closeLens: () => layers.closePopover(),
       // 选项面板的「编辑默认」出口：声明层选择器
-      openChildProps: (blockId) => app.showChildPropsPicker(blockId),
+      openChildProps: (blockId, trigger?: HTMLElement) => app.showChildPropsPicker(blockId, trigger),
       project: (b, into) => deps.project(b, into),
       assetBody: (b, into) => deps.assetBody(b, into),
       pickGutter: (blockId, propId, anchor) => pickGutterValue(blockId, propId, anchor),
@@ -2694,7 +2695,7 @@ export function setupPanels(deps: PanelsDeps) {
        * 与 `core.view/rename` 同一条形状：输入 → 命令（可撤销、落盘只有一处）→ 当场重排。
        * 空名字在 `renderNamePrompt` 里就挡住（提交按钮不响应），命令层再挡一次。
        */
-      onRenameTab: (mountHost, tabId, anchor) => {
+      onRenameTab: (mountHost, tabId, trigger) => {
         const cur = owners.entriesOf(mountHost).find((e) => e.id === tabId)
         if (!cur || cur.kind !== 'local') return
         layers.openPopover(
@@ -2713,7 +2714,7 @@ export function setupPanels(deps: PanelsDeps) {
               },
               onCancel: () => layers.closePopover(),
             }),
-          anchor,
+          () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
         )
       },
       onMoveTab: (mountHost, tabId, targetId, place) => {

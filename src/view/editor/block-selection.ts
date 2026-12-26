@@ -8,6 +8,7 @@
 import {
   blockIdsOf,
   canWriteText,
+  coveredRootClears,
   flatten,
   hasBody,
   isDividerBlock,
@@ -17,7 +18,9 @@ import {
   topMostBlocks,
   verticalCaretOffset,
   walkForest,
+  writeBlockContent,
   type Block,
+  type CoveredEnds,
   type Sel,
 } from '../../core/index.ts'
 import { joinPlates, plateRows } from './row-plate.ts'
@@ -442,10 +445,10 @@ export class BlockSelection {
         break
       }
     }
-    if (!next) return false
+    if (!next) return this.ed.leaveEmbedEdge?.(dir, true) ?? false
     // 相邻行是自动镜像块时不能放给浏览器原生：原生会越过/卡进嵌套编辑岛造成来回跳动。
     if (this.ed.isLiveAutoMirrorRow(next)) {
-      return this.stepToAdjacent(next, dir, true, false) === 'moved'
+      return this.stepToAdjacent(next, dir, true, false, true) === 'moved'
     }
     if (!this.caretReachable(next)) return false
     const target = this.ed.store.find(next) ?? locate(this.ed.doc, next)?.block
@@ -520,20 +523,22 @@ export class BlockSelection {
    * 从宿主首尾边界格沿可见行走到相邻行：与普通块方向键共用同一段落点，
    * 但不把当前镜像先框选起来（边界处不重选本行，也不进入源岛内部）。
    */
-  moveFromMirrorBoundary(hostId: string, dir: -1 | 1): AdjacentMove {
+  moveFromMirrorBoundary(hostId: string, dir: -1 | 1, horizontal = false): AdjacentMove {
     const at = this.ed.rowPosition(hostId)
     if (at === undefined) return 'stop'
     const next = this.nextSelectableId(at, dir)
-    if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
-    return this.stepToAdjacent(next, dir, true, false)
+    if (!next) return this.ed.leaveEmbedEdge?.(dir, horizontal) ? 'moved' : 'stop'
+    return this.stepToAdjacent(next, dir, true, false, horizontal)
   }
 
   /** 方向键落到相邻可见行：`moveAdjacentBlock` 与宿主首尾边界共用这一份落点口径 */
-  private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean): AdjacentMove {
+  private stepToAdjacent(next: string, dir: -1 | 1, handOff: boolean, fromDivider: boolean, horizontal = false): AdjacentMove {
     // 自动镜像：收起或无子块时一律先选中蓝框（单元素）；展开且有子块时才进入岛内首/末可见行
     const placement = this.ed.mirrorPlacementOf(next)
     const leaving = this.ed.mirrorSel ?? this.blockSel?.ids[0]
-    const enterX = leaving === undefined ? this.ed.caretRect()?.left : this.goal?.id === leaving ? this.goal.x : undefined
+    // ←/→ 穿过块边界应落到字串端点；只有 ↑/↓ 保持屏幕上的列。
+    const enterX = horizontal ? undefined :
+      leaving === undefined ? this.ed.caretRect()?.left : this.goal?.id === leaving ? this.goal.x : undefined
     this.goal = enterX === undefined ? null : { id: next, x: enterX }
     if (this.ed.isLiveAutoMirrorRow(next)) {
       if (this.ed.isMirrorAtomicRow(next)) return this.ed.selectMirrorElement(next) ? 'moved' : 'stop'
@@ -833,9 +838,14 @@ export class BlockSelection {
   /**
    * 跨块文本选区**拼不起来**时（跨父块／首块是段根）的回落：
    * 按覆盖的可见行删——那一段本来就是要没掉的，但删除必须走模型。
+   * `ends` 带上选区两端偏移：覆盖到无身份的内容根（便签首行／聚焦块）时只删掉
+   * 选区落在根里的那一段，不能把整行文字连同未选部分一起吞掉。
    */
-  deleteCoveredRows(a: string, b: string): boolean {
-    return this.deleteBlocks(this.rowsBetween(a, b))
+  deleteCoveredRows(a: string, b: string, ends?: { startOff: number; endOff: number }): boolean {
+    return this.deleteBlocks(
+      this.rowsBetween(a, b),
+      ends ? { startId: a, startOff: ends.startOff, endId: b, endOff: ends.endOff } : undefined,
+    )
   }
 
   /**
@@ -845,14 +855,15 @@ export class BlockSelection {
    * 若照旧把根过滤掉再算最上层，整笔会落空（用户看到「全选 + 删除 = 没反应」）。
    * 其余最上层选中块连子树一起退场。
    */
-  private deleteBlocks(ids: readonly string[]): boolean {
+  private deleteBlocks(ids: readonly string[], ends?: CoveredEnds): boolean {
     const targets = this.deletionTargets(ids)
-    if (targets.length === 0) return false
-    const targetIds = new Set(targets.map((b) => b.id))
+    const rootClears = coveredRootClears(this.ed.doc, ids, ends)
+    if (targets.length === 0 && rootClears.length === 0) return false
+    const targetIds = new Set([...targets.map((b) => b.id), ...rootClears.map((c) => c.id)])
     const visibleBefore = this.ed.rows().filter((r) => !r.hidden)
     const firstVisible = visibleBefore.findIndex((r) => targetIds.has(r.block.id))
     const flat = flatten(this.ed.doc)
-    const firstFlat = Math.min(...targets.map((b) => flat.findIndex((x) => x.id === b.id)))
+    const firstFlat = Math.min(...[...targetIds].map((id) => flat.findIndex((x) => x.id === id)))
     // 块选区态模型没有文本光标：撤销时要还回一个可落光标的点（被删范围开头附近的可写行）。
     const beforeAnchor = firstVisible >= 0 ? visibleBefore[firstVisible]?.block.id : undefined
     const undoAnchor = this.ed.writableCaretRowId(beforeAnchor)
@@ -860,6 +871,7 @@ export class BlockSelection {
     this.ed.beginUndoEntry(undoSel)
     // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
     this.ed.write((tx) => {
+      for (const c of rootClears) tx.patch(c.id, (b) => writeBlockContent(b, c.content))
       for (const b of [...targets].reverse()) tx.remove(b.id)
     })
     this.ed.finishUndoEntry('structural')

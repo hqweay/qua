@@ -28,7 +28,7 @@ export interface LibraryCardDeps {
   /** 列表末尾的「加入已有库…」：全局动作，不属于任何一行 */
   addExisting: (done: () => void) => void
   /** 列表末尾的「新建库…」：只问名字，固定数据根下建 */
-  createNew: (anchor: DOMRect, done: () => void) => void
+  createNew: (anchor: () => DOMRect | null, done: () => void) => void
 }
 
 /** 主进程回复里的 `status`；只认 ok，不把别的形状当成一种状态 */
@@ -154,7 +154,7 @@ export class LibraryCard {
     create.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      this.deps.createNew(create.getBoundingClientRect(), () => { void this.refresh() })
+      this.deps.createNew(() => (create.isConnected ? create.getBoundingClientRect() : null), () => { void this.refresh() })
     })
     list.appendChild(create)
 

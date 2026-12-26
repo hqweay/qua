@@ -233,7 +233,7 @@ export interface MountAreaDeps {
    * 输入框在装配层弹：这一层不认识浮层、也不碰命令。`anchor` 是那一栏的矩形
    * —— 浮层贴着用户点的那个 tab，而不是屏幕中央（「改的是哪一个」由位置回答）。
    */
-  onRenameTab?: (host: MountHost, tabId: string, anchor: DOMRect) => void
+  onRenameTab?: (host: MountHost, tabId: string, trigger: HTMLElement) => void
   /**
    * **拖拽换序**：把 `tabId` 挪到 `targetId` 的前／后。
    *
@@ -271,7 +271,7 @@ export interface MountAreaDeps {
    */
   openPopover?: (
     render: (host: HTMLElement) => void,
-    anchor: DOMRect | null | (() => DOMRect | null),
+    anchor: (() => DOMRect | null) | null,
     /** 这次打开的触发者；给了它，同一触发者再点一次＝收起（toggle，见 `layers.openPopover`） */
     trigger?: { el?: HTMLElement; key?: string },
     /** `left`／`right`：窄容器按「主内容在哪一侧」外开；缺省 `below` */
@@ -1219,7 +1219,7 @@ export class MountArea {
         btn.dataset.tip = t('ui.mount.renameHint')
         btn.addEventListener('dblclick', (e) => {
           e.preventDefault()
-          this.deps.onRenameTab?.(hostRef, entry.id, btn.getBoundingClientRect())
+          this.deps.onRenameTab?.(hostRef, entry.id, btn)
         })
       }
       /**

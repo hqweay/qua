@@ -1930,7 +1930,7 @@ export function setupPages(deps: PagesDeps) {
     openRefPicker: (rows, onPick, title) =>
       layers.openMenu({
         rows,
-        anchor: deps.getEd().caretRect(),
+        anchor: () => deps.getEd().caretRect(),
         title: title ?? t('menu.title.refPicker'),
         width: MENU_WIDTHS.standard,
         searchable: true,
@@ -1995,7 +1995,7 @@ export function setupPages(deps: PagesDeps) {
             }),
           )
         },
-        deps.getEd().caretRect(),
+        () => deps.getEd().caretRect(),
       ),
   }
 

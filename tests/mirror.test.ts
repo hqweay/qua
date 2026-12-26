@@ -54,6 +54,11 @@ test('embedRefOf：行内标签/实例提及/日期引用/多枚引用/其他原
   assert.equal(embedRefOf(mk('h', [ref('t'), { id: 'm', t: 'math', tex: 'x' }])), null, '公式原子排除')
 })
 
+test('embedRefOf：显示锚文本是用户选定的文字，不把它替换成镜像源标题', () => {
+  assert.equal(embedRefOf(mk('h', [ref('t', { anchor: '现在' })])), null)
+  assert.deepEqual(embedRefOf(mk('h', [ref('t', { anchor: '' })])), { block: 't', view: FOLLOW_VIEW })
+})
+
 test('embedRefOf：宿主自有活子块、身份块、自带视图配置的块都不是引用块', () => {
   const child = mk('c', textRuns('x'))
   assert.equal(embedRefOf(mk('h', [ref('t')], [child])), null, '宿主自有子树受保护')

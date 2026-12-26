@@ -14,7 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockSpanPlan, flatten, type BlockSpanPlan } from '../src/core/model/tree.ts'
+import { blockSpanPlan, coveredRootClears, flatten, type BlockSpanPlan } from '../src/core/model/tree.ts'
 import type { Block, Doc } from '../src/core/model/model.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
 import { canWriteText } from '../src/core/model/types.ts'
@@ -133,4 +133,26 @@ test('blockSpanPlan：两端是标签行（分割线的说明）⇒ 不拼，交
   const doc: Doc = { roots: [v, mk('a', 'AAAA')] }
   assert.equal(blockSpanPlan(doc, 'v', 2, 'a', 2), null, '说明不该和别的行后半拼成一句')
   assert.equal(blockSpanPlan(doc, 'a', 0, 'v', 2), null, '另一头是标签行同样不拼')
+})
+
+test('coveredRootClears：跨父块选区覆盖无身份内容根时，根的选中部分也要删掉', () => {
+  // 便签首行是装载根，后续行是它的子块：拖选两行后删除，不能只删子块、把首行原样留下
+  const doc: Doc = { roots: [mk('a', '第一行', [mk('a1', '第二行')])] }
+  const whole = coveredRootClears(doc, ['a', 'a1'], { startId: 'a', startOff: 0, endId: 'a1', endOff: 3 })
+  assert.equal(whole.length, 1)
+  assert.equal(plainText(whole[0]!.content), '', '从首行行首选到子块行尾 ⇒ 首行清空')
+
+  const partial = coveredRootClears(doc, ['a', 'a1'], { startId: 'a', startOff: 2, endId: 'a1', endOff: 3 })
+  assert.equal(plainText(partial[0]!.content), '第一', '从首行中间起选 ⇒ 保留前缀')
+
+  const blockSel = coveredRootClears(doc, ['a', 'a1'])
+  assert.equal(plainText(blockSel[0]!.content), '', '块选区整块选中 ⇒ 清空根内容')
+})
+
+test('coveredRootClears：有身份段根与未选中根不动正文', () => {
+  const page = { ...mk('p', '页名'), props: { _aliases: ['页名'], _lists: ['page'] } } as Block
+  const plain = mk('a', '正文')
+  const doc: Doc = { roots: [page, plain] }
+  assert.deepEqual(coveredRootClears(doc, ['p']), [], '有身份段根不按内容根清空')
+  assert.deepEqual(coveredRootClears({ roots: [mk('a', 'AAAA')] }, []), [], '未选中根不动')
 })

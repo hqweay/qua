@@ -61,7 +61,7 @@ export interface MirrorTailDeps {
     restore: () => void
   }) => void
   /** 尾格按 ↑ / ↓ 沿宿主可见行继续导航（与普通上下导航同一落点口径） */
-  onMoveVertical?: (dir: -1 | 1) => void
+  onMoveAdjacent?: (dir: -1 | 1, horizontal?: boolean) => void
   /** 当前配置的折叠快捷键：折/展当前摆放的镜像岛 */
   onToggleCollapse?: () => boolean
   /** 覆盖层打开时按键归覆盖层（与 dispatch 的 layerOpen 同口径） */
@@ -289,7 +289,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       if (deps.keysBlocked?.()) return
       tailWanted = false
       targetRow()?.removeAttribute('data-mirror-edge')
-      deps.onMoveVertical?.(e.key === 'ArrowUp' ? -1 : 1)
+      deps.onMoveAdjacent?.(e.key === 'ArrowUp' ? -1 : 1)
       return
     }
     if (e.key === 'ArrowLeft') {
@@ -331,9 +331,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       e.preventDefault()
       e.stopPropagation()
       if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !deps.keysBlocked?.()) {
-        tailWanted = false
-        targetRow()?.removeAttribute('data-mirror-edge')
-        deps.onMoveVertical?.(1)
+        deps.onMoveAdjacent?.(1, true)
       }
       return
     }

@@ -23,7 +23,7 @@ import { renderNamePrompt } from './panels.ts'
 
 export interface NewCalloutTypeOpts {
   layers: Layers
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   title: string
   submitText: string
   onSubmit: (label: string) => void
@@ -46,7 +46,7 @@ export function openCalloutTypeCreator(o: NewCalloutTypeOpts): void {
 
 export interface CalloutTypesManagerOpts {
   layers: Layers
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   /** 注册表里的全部记录（含墓碑）；由宿主现读 */
   types: () => readonly CalloutType[]
   /** 走命令面（撤销/落盘/词汇级重画都在那条路上） */

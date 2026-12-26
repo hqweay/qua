@@ -134,7 +134,7 @@ export interface ViewAxesDeps {
   displayDefaults?: () => string[]
   openFilterTree?: (anchor: HTMLElement) => void
   onClose?: () => void
-  openChildProps?: (blockId: string) => void
+  openChildProps?: (blockId: string, trigger?: HTMLElement) => void
   /** 声明编辑只对块宿主的面成立；派生栏没有这一格 */
   declarationBlockId?: string
   /** 「自定义显示」的编辑态；派生栏每次重画会重建面板，需要外置才不丢 */
@@ -700,7 +700,7 @@ export class ViewAxesPanel {
       const editBtn = this.textIconBtn(
         t('ui.view.opt.editDecl'),
         'lucide:pencil',
-        () => this.deps.openChildProps?.(this.deps.declarationBlockId ?? ''),
+        () => this.deps.openChildProps?.(this.deps.declarationBlockId ?? '', editBtn),
         'vopt-decl',
       )
       editBtn.dataset.tip = t('ui.view.opt.editDeclHint')

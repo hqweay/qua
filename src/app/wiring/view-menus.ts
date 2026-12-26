@@ -119,7 +119,7 @@ function openEmbedViewMenu(host: Block): void {
   if (!model) return
   layers.openMenu({
     rows: model.rows,
-    anchor: getEd().blockEl(host.id)?.getBoundingClientRect() ?? null,
+    anchor: () => (getEd().blockEl(host.id)?.getBoundingClientRect() ?? null),
     width: MENU_WIDTHS.compact,
     title: t('menu.label.views'),
     searchable: false,
@@ -187,7 +187,7 @@ function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => voi
  */
 function openSpecPopover(opts: {
   owner: ViewOwnerRef
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   spec: () => QuerySpec
   showOptions?: boolean
   /** 结果就在浮层旁边：改了就生效（`QueryTreeDeps.live`），浮层不随每次写入关掉 */
@@ -517,10 +517,10 @@ function viewMenuModel(
               },
               onCancel: () => layers.closePopover(),
             }),
-          anchor(),
+          anchor,
         )
       } else if (id === 'view/slice' && active) {
-        openViewSlice(owner, active.id, anchor())
+        openViewSlice(owner, active.id, anchor)
       } else if (id === 'view/slice-clear' && active) {
         void getRegistry().invoke('core.view/set-filter', { owner, viewId: active.id, filter: null }, 'menu')
       } else if (id === 'view/remove' && active) {
@@ -635,10 +635,12 @@ function viewMenuModel(
           return [...keys]
         },
       },
-      ...(owner.kind === 'block' ? { openChildProps: (blockId: string) => showChildPropsPicker(blockId) } : {}),
+      ...(owner.kind === 'block' ? { openChildProps: (blockId: string, trigger?: HTMLElement) => showChildPropsPicker(blockId, trigger) } : {}),
       openFilterTree: (trigger: HTMLElement) => {
         layers.closePopover()
-        openViewSlice(owner, readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '', trigger.getBoundingClientRect())
+        openViewSlice(owner, readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '', () =>
+          trigger.isConnected ? trigger.getBoundingClientRect() : null,
+        )
       },
     })
     host.append(panel.root)
@@ -648,7 +650,7 @@ function viewMenuModel(
 
   function showViewOptions(owner: ViewOwnerRef): void {
     if (!owners.read(owner)) return
-    const anchor =
+    const anchor = (): DOMRect | null =>
       owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
     // 宿主面：面板里的目录格（排序/分组/日期列/封面列）要开菜单住在面板之上，不拆面板
     layers.openPopover((box) => {
@@ -725,7 +727,7 @@ function viewMenuModel(
     })
   }
 
-function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor: DOMRect | null | undefined): void {
+function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor?: (() => DOMRect | null) | null): void {
   openSpecPopover({
     owner,
     anchor: sliceAnchor ?? null,
@@ -775,7 +777,7 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
     toast(t('ui.query.noSpec'), 'warn')
     return
   }
-  const anchor =
+  const anchor = (): DOMRect | null =>
     owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
   openSpecPopover({
     owner,
@@ -796,17 +798,23 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
    * 与「选图片」同一条理由：要跟用户要**一句话**，而命令 handler 不许碰 DOM。
    */
 function showLinkComposer(): void {
+  const ed = getEd()
+  const at = ed.readSel() ?? ed.sel
   layers.openPopover(
     (host) =>
       renderLinkComposer(host, {
         // 仍然走命令面：插入是写动作，撤销/落盘/审计都在那条路上
         insert: (url, text) => {
           layers.closePopover()
+          if (at) {
+            if (!ed.store.find(at.aBlock)) return
+            ed.setSel(at)
+          }
           void getRegistry().invoke('core.editor/insert-link', { url, text }, 'popover', uiCtx())
         },
         toast: (text, kind) => toast(text, kind),
       }),
-    getEd().caretRect(),
+    () => at ? ed.caretRectAt(at.aBlock, at.aOff) : ed.caretRect(),
   )
 }
 
@@ -824,11 +832,11 @@ function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
     toast(t('ui.math.needCaret'), 'warn')
     return
   }
-  const anchor =
-    kind === 'inline'
-      ? ed.caretRect()
-      : (ed.txEl(blockId)?.getBoundingClientRect() ?? ed.caretRect())
   const inlineAt = kind === 'inline' ? { blockId, offset: ed.caretOffset() } : null
+  const anchor = (): DOMRect | null =>
+    inlineAt
+      ? ed.caretRectAt(inlineAt.blockId, inlineAt.offset)
+      : (ed.txEl(blockId)?.getBoundingClientRect() ?? ed.caretRect())
   layers.openPopover(
     (host) =>
       renderMathComposer(host, {
@@ -863,7 +871,7 @@ function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
    * `set-ref-display-*` 同一命令）；下面是属性多选清单（引擎两项＋全部属性定义，勾选写
    * `_childProps`，keepOpen 逐项一次撤销）。
    */
-function showChildPropsPicker(blockId: string): void {
+function showChildPropsPicker(blockId: string, trigger?: HTMLElement): void {
   const parent = kb.get(blockId)
   if (!parent) return
   const current = new Set(childDisplayProps(parent))
@@ -888,9 +896,12 @@ function showChildPropsPicker(blockId: string): void {
     }))
     return [...refExpandMenuRows(block(), (id) => kb.get(id)), ...propRows]
   }
+  // 从视图面板点击时没有正文光标；沿真实触发按钮或目标行定位，最后允许无锚点居中。
+  const anchor = trigger ?? getEd().blockEl(blockId) ?? document.querySelector<HTMLElement>('.drawer .props-drawer')
   layers.openMenu({
     rows: rows(),
-    anchor: getEd().caretRect(),
+    anchor: anchor ? () => anchor.isConnected ? anchor.getBoundingClientRect() : null : null,
+    ...(trigger ? { trigger } : {}),
     // 标签块上的声明对**所有成员**的子块生效（解析链含标签）；普通块只对自己的子块
     title: t(hasList(parent, 'tag') ? 'menu.label.childPropsTag' : 'menu.label.childProps'),
     // 行只剩短标签＋状态（长解释已走 ⓘ tip）：按行形状报 standard，不吃缺省 wide
@@ -959,7 +970,8 @@ function showTagPicker(targetIds: readonly string[]): void {
       const block = kb.get(automationId)
       return block ? readAutomation(block)?.branches[branchIndex]?.when : undefined
     }
-    const anchor = getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
+    const anchor = (): DOMRect | null =>
+      getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
     openSpecPopover({
       owner: { kind: 'block', blockId: automationId },
       anchor,
@@ -1026,7 +1038,8 @@ function showTagPicker(targetIds: readonly string[]): void {
       if (!tr || tr.birth !== true) return undefined
       return topUpOf(tr.query)
     }
-    const anchor = getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
+    const anchor = (): DOMRect | null =>
+      getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
     openSpecPopover({
       owner: { kind: 'block', blockId: automationId },
       anchor,

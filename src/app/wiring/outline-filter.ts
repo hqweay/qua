@@ -279,7 +279,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
           },
           onCancel: () => deps.layers.closePopover(),
         }),
-      deps.chrome().centerFilterEl.getBoundingClientRect(),
+      () => deps.chrome().centerFilterEl.getBoundingClientRect(),
       () => {
         // 名字浮层关掉后回到筛选弹层；放一拍避开 Layers 的焦点归还
         window.setTimeout(() => {
@@ -394,7 +394,8 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
             },
             { id: 'remove', label: t('ui.filter.removeChip'), icon: 'lucide:x' },
           ],
-          anchor: anchor.getBoundingClientRect(),
+          anchor: () => (anchor.isConnected ? anchor.getBoundingClientRect() : null),
+          trigger: anchor,
           title: t('ui.filter.chipMenu'),
           width: 'compact',
           searchable: false,
