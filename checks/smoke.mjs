@@ -4978,6 +4978,7 @@ await check('T9c 斜杠行样式：选「有序列表」⇒ 当前行变 ol；�
   // ⚠️ 取**光标块**，不要取 blocks() 末位：投影末位未必是刚 Enter 出来的那一行
   const id = await page.evaluate(() => window.__qua.__editor.caretBlock() ?? '')
   assert(id !== '', '前置：应取到新建空行的 id')
+  const blockCount = await page.evaluate(() => window.__qua.allBlocks().length)
   const readStyle = () =>
     page.evaluate((targetId) => {
       const find = (list) => {
@@ -4995,7 +4996,9 @@ await check('T9c 斜杠行样式：选「有序列表」⇒ 当前行变 ol；�
     }, id)
   assert((await readStyle()) === '|', `前置：新建行应为空且无样式，实际 ${await readStyle()}`)
   await page.keyboard.type('/有序列表')
-  await page.locator('.layer-item', { hasText: '有序列表' }).click()
+  // Allow the editor's caret reveal scroll to complete. A real user must have time to choose.
+  await page.waitForTimeout(400)
+  await page.locator('.layer-item', { hasText: '有序列表' }).click({ timeout: 4000 })
   await page.waitForFunction(
     (targetId) => {
       const find = (list) => {
@@ -5010,9 +5013,10 @@ await check('T9c 斜杠行样式：选「有序列表」⇒ 当前行变 ol；�
     id,
     { timeout: 6000 },
   )
-  assert((await readStyle()).startsWith('ol|'), `选「有序列表」后应同行变 ol 且触发词已抹：${await readStyle()}`)
+  assert((await readStyle()) === 'ol|', `选「有序列表」后应同行变 ol 且触发词已抹：${await readStyle()}`)
   await page.keyboard.type('/文本')
-  await page.locator('.layer-item', { hasText: '文本' }).click()
+  await page.waitForTimeout(400)
+  await page.locator('.layer-item', { hasText: '文本' }).click({ timeout: 4000 })
   await page.waitForFunction(
     (targetId) => {
       const find = (list) => {
@@ -5027,7 +5031,10 @@ await check('T9c 斜杠行样式：选「有序列表」⇒ 当前行变 ol；�
     id,
     { timeout: 6000 },
   )
-  assert((await readStyle()).startsWith('p|'), `选「文本」后应同一行变 p：${await readStyle()}`)
+  assert((await readStyle()) === 'p|', `选「文本」后应同一行变 p：${await readStyle()}`)
+  assert(await page.evaluate(() => window.__qua.allBlocks().length) === blockCount, '行样式不应额外新建块')
+  await page.keyboard.press(kbd('mod+z'))
+  assert((await readStyle()).startsWith('ol|'), `撤销改样式后同一行回到 ol：${await readStyle()}`)
   await ctx.close()
   return '同一行经斜杠 有序列表→ol、文本→p（同 id，触发词抹净）'
 })
@@ -33520,6 +33527,8 @@ await check('T226 多露面的结构传播：镜像里建块，源当场长出�
     return {
       activeMain: window.__qua.activeEditor() === window.__qua.__editor,
       caret: window.__qua.activeEditor()?.caretBlock() ?? '',
+      sameRow: window.__t226row === document.querySelector(`.blk[data-block-id="${window.__t226row.dataset.blockId}"]`),
+      sameIsland: window.__t226island === window.__t226row.querySelector('.queryview-editor'),
     }
   }, ids.P)
   assert(back.activeMain, `不可见 ⇒ 光标回到主编辑器：${JSON.stringify(back)}`)
@@ -33560,14 +33569,15 @@ await check('T226 多露面的结构传播：镜像里建块，源当场长出�
       caretC1: window.__qua.activeEditor()?.caretBlock() === C1,
       activeIsland: window.__qua.activeEditor() !== window.__qua.__editor,
       rowStill: window.__t226row === document.querySelector(`.blk[data-block-id="${window.__t226row.dataset.blockId}"]`),
+      islandStill: window.__t226island === window.__t226row.querySelector('.queryview-editor'),
     }
   }, { C1: 'T226C1', B: ids.B })
   assert(after.modelText === '命中行X连续输入确认' && after.c1Text === after.modelText && after.mirrorText === after.modelText,
     `镜像连续输入的库、源、镜像正文精确一致：${JSON.stringify(after)}`)
   assert(after.caretC1 && after.activeIsland, `连续输入后光标仍在原镜像块：${JSON.stringify(after)}`)
   if (PERFORMANCE_CONTRACTS) {
-    assert(vis.sameRow && vis.sameIsland && after.uSame && after.rowStill,
-      `镜像宿主/编辑岛与普通相邻行均保持 DOM 身份：${JSON.stringify({ created: vis, edited: after })}`)
+    assert(vis.sameRow && vis.sameIsland && back.sameRow && back.sameIsland && after.uSame && after.rowStill && after.islandStill,
+      `镜像宿主/编辑岛与普通相邻行在建查询、回源、输入全程保持 DOM 身份：${JSON.stringify({ created: vis, back, edited: after })}`)
   }
 
   await ctx.close()

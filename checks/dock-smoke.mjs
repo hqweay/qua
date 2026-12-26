@@ -180,6 +180,8 @@ await check('A15 宽度手柄：拖动改宽并落盘、clamp 保证中心槽可
       }
     })
 
+  const still = () => page.waitForFunction(() => !document.querySelector('.dock[data-moving]') && !document.querySelector('#dock-left-head[data-moving]'))
+
   /** 用真鼠标从手柄中点拖 dx（左槽向右为正；右槽向左为正） */
   const drag = async (side, dx) => {
     const box = await page.locator(`#dock-${side} .dock-resize`).boundingBox()
@@ -187,6 +189,8 @@ await check('A15 宽度手柄：拖动改宽并落盘、clamp 保证中心槽可
     const x = box.x + box.width / 2
     const y = box.y + Math.min(120, box.height / 2)
     await page.mouse.move(x, y)
+    const hit = await page.evaluate(({ x, y, side }) => document.elementFromPoint(x, y)?.closest('.dock-resize')?.dataset.resizeSide === side, { x, y, side })
+    assert(hit, '宽度手柄中心必须真能收到鼠标')
     await page.mouse.down()
     await page.mouse.move(x + dx, y, { steps: 8 })
     await page.mouse.up()
@@ -222,16 +226,23 @@ await check('A15 宽度手柄：拖动改宽并落盘、clamp 保证中心槽可
 
   // 关掉再打开：宽度从 prefs 写回（冷启动 / 切槽走的是同一条 applyChrome）
   await page.evaluate(() => window.__qua.invoke('core.dock/toggle-left'))
-  await page.waitForTimeout(120)
+  await still()
   const hidden = await read()
   assert(hidden.widths.left <= 0.5, `关掉的左槽应把列宽收成 0：${hidden.widths.left}`)
   await page.evaluate(() => window.__qua.invoke('core.dock/toggle-left'))
-  await page.waitForTimeout(120)
+  await still()
   const reopened = await read()
   assert(
     Math.abs(reopened.widths.left - wide.widths.left) <= 1 && reopened.dock.left.width === wide.dock.left.width,
     `重新打开应从 prefs 写回宽度：${JSON.stringify(reopened.dock.left)} / ${reopened.widths.left}`,
   )
+
+  // 真正冷启动，验证不是只有运行内 prefs。
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua))
+  await still()
+  const persisted = await read()
+  assert(persisted.dock.left.width === wide.dock.left.width && Math.abs(persisted.widths.left-wide.widths.left)<=1, 'reload 应从持久化 prefs 恢复实际槽宽')
 
   // 拖到远超上限：宽度停在 clamp（视口 − 另一侧 − 中心保底）上，中心槽仍在
   await drag('left', 2000)
@@ -265,12 +276,12 @@ await check('A15 宽度手柄：拖动改宽并落盘、clamp 保证中心槽可
   assert(closed.handles.right === 'none', `关掉的右槽不该露出手柄：${JSON.stringify(closed.handles)}`)
   await setOpen(page, true, true)
 
-  // 压缩区间（< 840）：手柄收起，宽度回落到下限，且不横向溢出
+  // 窄窗（< 840）：覆盖式侧槽按当前 token 宽度，中心铺满，手柄收起、不横向溢出
   await page.setViewportSize({ width: 800, height: 900 })
   await page.waitForTimeout(120)
   const compact = await read()
   assert(compact.handles.left === 'none' && compact.handles.right === 'none', `压缩区间应收起手柄：${JSON.stringify(compact.handles)}`)
-  assert(Math.abs(compact.widths.left - 180) <= 1 && Math.abs(compact.widths.right - 180) <= 1, `压缩区间两侧应锁在下限：${JSON.stringify(compact.widths)}`)
+  assert(Math.abs(compact.widths.left - defLeft) <= 1 && Math.abs(compact.widths.right - defRight) <= 1 && Math.abs(compact.widths.center - compact.inner) <= 1, `覆盖区间两侧保持 token 默认宽、中心铺满：${JSON.stringify(compact.widths)}`)
   assert(!compact.over, `压缩区间不该横向溢出：${JSON.stringify(compact.widths)}`)
 
   await ctx.close()
@@ -555,7 +566,7 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
 
 /* ---------------------------------------------------------------- A18t */
 
-await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径的所在容器）；收起高度与张数无关；三颗按钮与普通卡同列', async () => {
+await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径的所在容器）；收起高度与张数无关；展开态三颗按钮同列，折叠态箭头贴右', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   // 默认左槽只有 2 颗命令小卡；补 3 颗快捷卡回小卡排，保持本用例量「5 张进盘」的几何。
@@ -614,7 +625,7 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
       btns: {
         collapse: headBtn(card, 'collapse'),
         solo: headBtn(card, 'solo'),
-        close: headBtn(card, 'close'),
+        more: headBtn(card, 'more'),
       },
     }
   })
@@ -642,38 +653,40 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
     page.evaluate(() => document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"]').getBoundingClientRect().height)
   const isCollapsed = () =>
     page.evaluate(() => document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"]').dataset.collapsed === '1')
-  const closeOpacity = () =>
+  const moreOpacity = () =>
     page.evaluate(
       () =>
         Number(
           getComputedStyle(
-            document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"] > .dock-card-head [data-dock-action="close"]'),
+            document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"] > .dock-card-head [data-dock-action="more"]'),
           ).opacity,
         ),
     )
 
-  // 静置只剩名字：按钮淡出但**永远占位**（列与右缘不动，没有虚边）／悬停这张卡进场／离开回淡出
-  assert((await closeOpacity()) === 0, '静置时盘头按钮应淡出（名字留守，留白是标签不是死空间）')
+  // 展开态静置只剩名字：按钮淡出但占位；悬停进场，离开淡出。折叠只留展开箭头。
+  await page.mouse.click(720, 400)
+  await page.waitForTimeout(180)
+  assert((await moreOpacity()) === 0, '静置时盘头按钮应淡出（名字留守，留白是标签不是死空间）')
   await trayCard.locator('.dock-card-head').hover()
   await page.waitForTimeout(180)
-  assert((await closeOpacity()) === 1, '悬停这张卡应显形盘头按钮')
+  assert((await moreOpacity()) === 1, '悬停这张卡应显形盘头按钮')
   await page.mouse.move(720, 400)
   await page.waitForTimeout(180)
-  assert((await closeOpacity()) === 0, '离开应回到只剩名字')
+  assert((await moreOpacity()) === 0, '离开应回到只剩名字')
 
   await collapseTray()
   assert(await isCollapsed(), '点盘头应收起这只盘')
-  assert((await closeOpacity()) === 1, '收起的卡＝它的头：全键常驻')
+  const foldedHead = await trayCard.evaluate(card => {
+    const buttons = [...card.querySelectorAll(':scope > .dock-card-head > button')]
+    return buttons.filter(e => getComputedStyle(e).display !== 'none').map(e => ({ action:e.dataset.dockAction, opacity:getComputedStyle(e).opacity, x:e.getBoundingClientRect().left + e.getBoundingClientRect().width / 2 }))
+  })
+  assert(foldedHead.length === 1 && foldedHead[0].action === 'collapse' && foldedHead[0].opacity === '1' && Math.abs(foldedHead[0].x-geo.btns.more)<=1, '收起只留展开箭头、与展开态 More 同列：'+JSON.stringify(foldedHead))
   const h4 = await trayHeight()
 
   // 对照：一张普通卡收起后的高度——盘收起与「一张普通卡头」同构，不新增视觉词汇
   const cal = page.locator('#dock-left-stack > .dock-card[data-card-id="calendar"]')
-  await cal.locator('.dock-card-head').first().click()
-  await page.waitForTimeout(150)
-  const calH = await page.evaluate(() => document.querySelector('#dock-left-stack > .dock-card[data-card-id="calendar"]').getBoundingClientRect().height)
-  assert(Math.abs(h4 - calH) <= 1, `收起的盘应与收起的普通卡同高（盘收起＝一颗卡头）：${h4} vs ${calH}`)
 
-  // 三颗按钮与普通卡同列（A24 的列不变量）：收起／单卡／关闭的 x 逐一比对
+  // 展开态三颗按钮同列，折叠态箭头贴右（A24 的列不变量）：收起／单卡／关闭的 x 逐一比对
   const calBtns = await page.evaluate(() => {
     const card = document.querySelector('#dock-left-stack > .dock-card[data-card-id="calendar"]')
     const cx = (action) => {
@@ -681,11 +694,16 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
       const r = b.getBoundingClientRect()
       return +(r.left + r.width / 2).toFixed(1)
     }
-    return { collapse: cx('collapse'), solo: cx('solo'), close: cx('close') }
+    return { collapse: cx('collapse'), solo: cx('solo'), more: cx('more') }
   })
-  for (const k of ['collapse', 'solo', 'close']) {
+  for (const k of ['collapse', 'solo', 'more']) {
     assert(Math.abs(geo.btns[k] - calBtns[k]) <= 1, `盘头 ${k} 按钮应与普通卡同列：${geo.btns[k]} vs ${calBtns[k]}`)
   }
+
+  await cal.locator('.dock-card-head').first().click()
+  await page.waitForTimeout(150)
+  const calH = await cal.evaluate(el => el.getBoundingClientRect().height)
+  assert(Math.abs(h4 - calH) <= 1, '收起的盘应与收起的普通卡同高：'+h4+' vs '+calH)
 
   // 高度与张数无关：把盘里的成员摘到只剩 1 张，再收起——同一颗头的高度不变
   await cal.locator('.dock-card-head').first().click()
@@ -800,28 +818,40 @@ await check('中心槽保底 480：840 以上守住；840 以下解除且**无�
 
 /* ---------------------------------------------------------------- A1 */
 
-await check('A1 同容器相邻块间距全等（offset 差值集合大小 = 1）', async () => {
+await check('A1 正文与派生结果分别按同容器验证均匀间距，卡片间留白且不重叠', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
-  // 取同一层（data-depth 相同且相邻）的块，量「上一块底 → 本块顶」的间距
-  const gaps = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('#editor .blk')]
-    const out = []
-    for (let i = 1; i < rows.length; i++) {
-      const d = rows[i].dataset.depth
-      if (rows[i - 1].dataset.depth !== d) continue
-      const a = rows[i - 1].getBoundingClientRect()
-      const b = rows[i].getBoundingClientRect()
-      out.push(Math.round((b.top - a.bottom) * 10) / 10)
-    }
-    return out
+  await page.evaluate(() => window.__qua.setVirtualize(false))
+  const readMeasured = () => page.evaluate(() => {
+    const pairs = (sections) => sections.flatMap(sec => {
+      const rows = [...sec.querySelectorAll(':scope > .blk')]
+      return rows.slice(1).flatMap((el, i) => rows[i].dataset.depth === el.dataset.depth
+        ? [el.getBoundingClientRect().top - rows[i].getBoundingClientRect().bottom] : [])
+    })
+    const prose = [...document.querySelectorAll('#editor > .sec')]
+    const derived = [...document.querySelectorAll('#editor :is(.mount-editor,.queryview-editor) > .sec')]
+    const cards = derived.filter(q => q.getBoundingClientRect().height > 0)
+    const spacing = cards.slice(1).flatMap((el,i) => cards[i].parentElement === el.parentElement
+      ? [el.getBoundingClientRect().top - cards[i].getBoundingClientRect().bottom + parseFloat(getComputedStyle(cards[i], '::after').bottom)] : [])
+    const frames = cards.map(el => {
+      const cs=getComputedStyle(el,'::after')
+      return { border:parseFloat(cs.borderTopWidth), gap:parseFloat(cs.bottom) }
+    })
+    return { prose:pairs(prose), derived:pairs(derived), spacing, frames, cardCount:cards.length }
   })
-  assert(gaps.length >= 3, `假数据里应有足够多的同层相邻块，实际 ${gaps.length}`)
-  const uniq = [...new Set(gaps)]
-  assert(uniq.length === 1, `同容器相邻块间距应全等，实测 ${JSON.stringify(uniq)}（样本 ${gaps.length}）`)
+  const measured=await readMeasured()
+  assert(measured.prose.length >= 3, '正文应有足够同层样本：'+JSON.stringify(measured))
+  const uniform = v => v.every(n => n>=-0.1 && Math.abs(n-v[0])<=0.1)
+  assert(uniform(measured.prose), '正文同一容器相邻块间距均匀且不重叠：'+JSON.stringify(measured.prose))
+  assert(measured.cardCount >= 2 && measured.spacing.length > 0 && measured.spacing.every(n=>n>=1) && measured.frames.every(f=>f.border>=1&&f.gap>=1), '派生结果各卡片不重叠：'+JSON.stringify(measured))
+  await page.locator('#editor .mount .mount-tabs button[data-tab="refs"]').click()
+  await page.locator('#editor .mount .blk[data-depth="0"] > .blk-context .blk-context-cell').first().click()
+  await page.waitForTimeout(250)
+  const expanded=await readMeasured()
+  assert(expanded.derived.length >= 2 && uniform(expanded.derived), '展开派生卡后内部相邻同层块间距均匀：'+JSON.stringify(expanded.derived))
   await ctx.close()
-  return `${gaps.length} 对相邻块，间距恒为 ${uniq[0]}px`
+  return '正文'+measured.prose.length+'对同层间距一致，派生'+measured.cardCount+'张描边卡不重叠、展开后'+expanded.derived.length+'对同层间距均匀'
 })
 
 /* ---------------------------------------------------------------- A2 */
@@ -831,6 +861,7 @@ await check('A2 通用块样式 padding-block / margin 为 0（S2：豁免只有
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
 
+  await page.evaluate(() => window.__qua.setVirtualize(false))
   /**
    * ⚠️ 口径：**通用块样式**里 `padding-block: 0; margin: 0`。
    *    「块的垂直留白只来自渲染器的 inset 与容器的 gap」。
@@ -842,7 +873,7 @@ await check('A2 通用块样式 padding-block / margin 为 0（S2：豁免只有
    *    ⚠️ 2026-11-26：**标题-正文气口**（页/日记根行的 `data-title-gap`）是本口径下
    *       第一个**渲染器 inset**：它是一条可点的命中面（点它＝在第一块之前建块），
    *       必须算进行高，所以只能住 `padding-bottom`（见 `styles/blocks.css` 那段论证）。
-   *       豁免只给它：仍要求 margin 为 0，且只有根行带这一格；别的块照旧全零。
+   *       正文豁免给它：仍要求 margin 为 0，其余正文块照旧全零；派生结果根/末行另有卡片 inset。
    */
   const read = () =>
     page.evaluate(() =>
@@ -850,6 +881,11 @@ await check('A2 通用块样式 padding-block / margin 为 0（S2：豁免只有
         const s = getComputedStyle(el)
         return {
           depth: el.dataset.depth,
+          derived: el.parentElement?.parentElement?.matches('.mount-editor,.queryview-editor'),
+          last: el.matches(':nth-last-child(1 of .blk)'),
+          top: parseFloat(s.paddingTop), bottom:parseFloat(s.paddingBottom),
+          inset:parseFloat(s.getPropertyValue('--result-inset')), gap:parseFloat(s.getPropertyValue('--result-gap')),
+          titleExpected:parseFloat(s.getPropertyValue('--ui-gap-5')),
           titleGap: el.dataset.titleGap === '1',
           pad: parseFloat(s.paddingTop) + parseFloat(s.paddingBottom),
           mar: parseFloat(s.marginTop) + parseFloat(s.marginBottom),
@@ -858,14 +894,19 @@ await check('A2 通用块样式 padding-block / margin 为 0（S2：豁免只有
     )
 
   const all = await read()
-  const bad = all.filter((x) => (x.titleGap ? x.pad > 16.5 || x.mar > 0.5 : x.pad > 0.5 || x.mar > 0.5))
-  assert(all.length > 0, '应有块')
-  assert(bad.length === 0, `块的 padding-block/margin 必须为 0（只在标题-正文气口留一格）：${JSON.stringify(bad.slice(0, 4))}`)
-  const gaps = all.filter((x) => x.titleGap).length
-  assert(gaps > 0, '主编辑面的页根行应带标题-正文气口（缺了行高会短 16px）')
+  const regular = all.filter(x=>!x.derived)
+  const derived = all.filter(x=>x.derived)
+  const bad = regular.filter(x => x.mar > 0.5 || x.top>0.5 || Math.abs(x.bottom-(x.titleGap?x.titleExpected:0))>0.5)
+  assert(regular.length >= 3 && regular.some(x=>x.titleGap), '正文应包含标题-正文气口和正文行')
+  assert(bad.length === 0, '普通正文除根标题气口必须零垂直 padding/margin：'+JSON.stringify(bad))
+  assert(derived.length > 0, '应验到派生结果卡片：'+JSON.stringify(all))
+  const badInset = derived.filter(x=>!Number.isFinite(x.inset)||!Number.isFinite(x.gap)||x.mar>0.5||
+    Math.abs(x.top-(x.depth==='0'?x.inset:0))>0.5 ||
+    Math.abs(x.bottom-(x.last?x.inset+x.gap:0))>0.5)
+  assert(badInset.length===0, '派生卡的 inset 只能位于根和末行、间距读同一token：'+JSON.stringify(badInset))
 
   await ctx.close()
-  return `单一内建样式：${all.length} 块全零 padding-block/margin（${gaps} 条根行的气口是唯一 inset）`
+  return '正文'+regular.length+'块零常规留白；派生'+derived.length+'块按根/末行的卡片 inset'
 })
 
 /* ---------------------------------------------------------------- A3 */
@@ -1437,7 +1478,7 @@ await check('A23c 同一列上，线从「有子块那一行的块标下方」�
 
 /* ---------------------------------------------------------------- A23b */
 
-await check('A23b 根行同时带面包屑＋别名头（两个头）：偏移按头数乘，不是只让第一个头生效', async () => {
+await check('A23b 展开到命名祖先：面包屑、合并别名与导轨不遮正文', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1400, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -1446,60 +1487,40 @@ await check('A23b 根行同时带面包屑＋别名头（两个头）：偏移�
   await page.waitForTimeout(250)
   await page.waitForTimeout(150)
 
-  /**
-   * **判据**：同 A23，但场景是**两个头**（面包屑在上、别名头在下）。
-   *
-   * 为什么单独一条：起点是 `头数 × (头高 ＋ 行距)`。这个乘法最容易被后人改成
-   * 「只在有一个头时加一次」——那种写法在 A23 的场景（一个头）里**完全正确**，
-   * 只在两个头时少加一段，而两个头的组合（反链／查询结果就地展开到一页块）恰恰是常见的。
-   *
-   * 造法：在反链 footer 里点行首面包屑 ⇒ 把那个祖先装成这一栏的根。
-   * 祖先若是页块，它自己就带别名头 ⇒ 根行上两个头同时出现。
-   */
+  /** 反链展开到命名祖先：面包屑独占头、别名并入正文流。结果根的 inset 同时挪正文和导轨。 */
   const crumbId = await page.evaluate(
     () => document.querySelector('#editor .mount .blk[data-depth="0"] > .blk-context .blk-context-cell')?.dataset.crumbFor ?? '',
   )
   assert(crumbId, '前置：反链行首应有可展开的面包屑')
   await page.locator('#editor .mount .blk[data-depth="0"] > .blk-context .blk-context-cell').first().click()
   await page.waitForTimeout(300)
+  await page.locator(`#editor .mount .blk[data-depth="0"][data-block-id="${crumbId}"]`).first().scrollIntoViewIfNeeded()
+  await page.waitForTimeout(120)
 
-  const r = await page.evaluate(() => {
-    const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-rail-gap'))
-    const out = []
-    for (const el of document.querySelectorAll('#editor .blk[data-depth="0"]')) {
-      const self = el.querySelector(':scope > .rail-self')
-      const mk = el.querySelector(':scope > .left > .marker')
-      const heads = [...el.querySelectorAll(':scope > .blk-alias, :scope > .blk-context')]
-      if (!self || !mk || heads.length < 2) continue
-      const sr = self.getBoundingClientRect()
-      const mr = mk.getBoundingClientRect()
-      const headBottom = Math.max(...heads.map((h) => h.getBoundingClientRect().bottom))
-      out.push({
-        id: el.dataset.blockId.slice(-4),
-        gap,
-        headCount: heads.length,
-        headRows: getComputedStyle(el).getPropertyValue('--head-rows'),
-        headBottom: +headBottom.toFixed(1),
-        contentTop: +el.querySelector(':scope > .left').getBoundingClientRect().top.toFixed(1),
-        // 命中区（段盒）与可见线分别量：段盒贴块标那一行的顶，可见线从块标下方 gap 起
-        startTop: +sr.top.toFixed(1),
-        visibleTop: +(sr.top + parseFloat(getComputedStyle(self, '::after').top)).toFixed(1),
-        markerCenter: +(mr.top + mr.height / 2).toFixed(1),
-      })
-    }
-    return out
-  })
-
-  assert(r.length > 0, `前置：应出现「面包屑＋别名头」两个头的根行：${JSON.stringify(r)}`)
-  const badBox = r.filter((x) => Math.abs(x.startTop - x.contentTop) > 1)
-  assert(badBox.length === 0, `两个头的根行，段盒须贴块标那一行的顶（头底＋行距），实际：${JSON.stringify(badBox)}`)
-  const badStart = r.filter((x) => Math.abs(x.visibleTop - (x.markerCenter + x.gap)) > 0.6)
-  assert(badStart.length === 0, `两个头的根行，可见线须从块标下方 ${r[0].gap}px 起，实际：${JSON.stringify(badStart)}`)
-  const inHead = r.filter((x) => x.visibleTop < x.headBottom - 0.5)
-  assert(inHead.length === 0, `两个头的根行，线不许伸进头里：${JSON.stringify(inHead)}`)
-
+  const r = await page.evaluate((id) => {
+    const el = [...document.querySelectorAll('#editor .mount .blk[data-depth="0"]')].find(e=>e.dataset.blockId===id)
+    if(!el) return null
+    const self = el.querySelector(':scope > .rail-self')
+    const mk = el.querySelector(':scope > .left > .marker')
+    const heads = [...el.querySelectorAll(':scope > .blk-context')]
+    const alias=el.querySelector(':scope > .blk-alias, :scope > .blk-flow > .blk-alias')
+    const flow=el.querySelector(':scope > .blk-flow')
+    if(!self || !mk || !heads.length || !alias || !flow) return { missing:true, html:el.outerHTML.slice(0,1200) }
+    const sr=self.getBoundingClientRect(), mr=mk.getBoundingClientRect(), fr=flow.getBoundingClientRect(), ar=alias.getBoundingClientRect()
+    const headBottom=Math.max(...heads.map(h=>h.getBoundingClientRect().bottom))
+    const gap=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-rail-gap'))
+    return { id, gap, headBottom, aliasText:alias.textContent.trim(), aliasVisible:ar.width>0&&ar.height>0, aliasTop:ar.top, aliasBottom:ar.bottom,
+      flowTop:fr.top,flowBottom:fr.bottom, contentTop:el.querySelector(':scope > .left').getBoundingClientRect().top,
+      markerCenter:mr.top+mr.height/2, startTop:sr.top,
+      visibleTop:sr.top+parseFloat(getComputedStyle(self,'::after').top), headRows:getComputedStyle(el).getPropertyValue('--head-rows') }
+  }, crumbId)
+  assert(r && !r.missing && r.aliasVisible && r.aliasText, '展开命名祖先应保留实际别名与面包屑：'+JSON.stringify(r))
+  assert(r.headBottom <= r.flowTop+1, '面包屑不遮正文：'+JSON.stringify(r))
+  assert(r.aliasTop >= r.flowTop-1 && r.aliasBottom <= r.flowBottom+1, '别名合并在正文行内：'+JSON.stringify(r))
+  assert(Math.abs(r.startTop-r.contentTop)<=1, '导轨盒贴正文标记列：'+JSON.stringify(r))
+  assert(Math.abs(r.visibleTop-(r.markerCenter+r.gap))<=0.6 && r.visibleTop>=r.headBottom-0.5, '可见导轨从标记下方起且不穿面包屑：'+JSON.stringify(r))
   await ctx.close()
-  return `${r.length} 行两个头的根行：可见起点＝块标下方 ${r[0].gap}px、零伸进头里（起点 ${r[0].visibleTop} / 头底 ${r[0].headBottom} / 块标中心 ${r[0].markerCenter} / --head-rows ${r[0].headRows}）`
+  return '展开命名祖先：面包屑、行内别名和导轨互不相压'
 })
 
 /* ---------------------------------------------------------------- A23d */
@@ -2427,6 +2448,9 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     const buttons = [...card.querySelectorAll('.cal-actions > button')].map((b) => ({ cls: b.className, ...rect(b) }))
     return {
       dockW: document.querySelector('#dock-left').getBoundingClientRect().width,
+      defaultW:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-dock-w-left')),
+      centerW:document.querySelector('#dock-center').getBoundingClientRect().width,
+      viewport:innerWidth,
       cardOverflow: card.scrollWidth > card.clientWidth + 1,
       headOverflow: head.scrollWidth > head.clientWidth + 1,
       gridOverflow: grid.scrollWidth > grid.clientWidth + 1,
@@ -2454,7 +2478,7 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
       titleFont: getComputedStyle(title).fontSize,
     }
   })
-  assert(narrow.dockW <= 181, `前置：800px 视口左槽应锁到下限 180：${narrow.dockW}`)
+  assert(Math.abs(narrow.dockW - narrow.defaultW)<=1 && Math.abs(narrow.centerW-narrow.viewport)<=1, `前置：800px 视口覆盖左槽保持默认宽，中心铺满：${narrow.dockW}`)
   assert(!narrow.cardOverflow && !narrow.headOverflow && !narrow.gridOverflow, `窄面板不该横向溢出：${JSON.stringify(narrow)}`)
   assert(narrow.titleInside && narrow.actionsInside && narrow.noOverlap, `窄面板标题与导航应各在其位、不互压：${JSON.stringify(narrow)}`)
   assert(
@@ -2462,13 +2486,17 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     `窄面板三颗导航（今天/←/→）应全部可见且不出卡：${JSON.stringify(narrow.buttons)}`,
   )
   assert(
-    narrow.weekCol === null && !narrow.weekVisible && !narrow.weekHeadVisible && narrow.lunarLine === null && !narrow.lunarVisible,
-    `180px 应隐藏周号整列与放不下的农历第二行：${JSON.stringify(narrow)}`,
+    narrow.weekCol === '1' && narrow.weekVisible && narrow.weekHeadVisible && narrow.lunarLine === '1' && narrow.lunarVisible,
+    `236px 覆盖槽按实际可用格宽显示周号和农历；180px边界由A21b实测：${JSON.stringify(narrow)}`,
   )
   assert(narrow.cells === 42 && narrow.cellW > 0, `窄面板仍保持 7 列（42 格都有宽）：${JSON.stringify(narrow)}`)
 
+  const monthBefore = (await cardState()).selected.slice(0,7)
+  await page.locator('#dock-left .cal-head .cal-nav').last().click()
+  const monthAfter = (await cardState()).selected.slice(0,7)
+  assert(monthAfter !== monthBefore,'覆盖层真实鼠标前进导航可达')
   await ctx.close()
-  return `日历 ${before.heading}｜${before.cellCount} 格（弱化 ${before.outCount}）＋周号 ${before.weeknums[0]}–${before.weeknums[5]}；信息格 ${before.chips.join('/')}；点 ${blank} ⇒ 选中＋打开＋落笔标点；邻月格 ${outDate} ⇒ 翻月选中；快跳选 ${wantMonth}、今天/底部回本月、再点收起；窄栏 ${Math.round(narrow.dockW)}px 三键不溢出、周号/农历按实测收起（格宽 ${narrow.cellW.toFixed(1)}px）`
+  return `日历 ${before.heading}｜${before.cellCount} 格（弱化 ${before.outCount}）＋周号 ${before.weeknums[0]}–${before.weeknums[5]}；信息格 ${before.chips.join('/')}；点 ${blank} ⇒ 选中＋打开＋落笔标点；邻月格 ${outDate} ⇒ 翻月选中；快跳选 ${wantMonth}、今天/底部回本月、再点收起；窄栏 ${Math.round(narrow.dockW)}px 三键不溢出、周号/农历按实测显示（格宽 ${narrow.cellW.toFixed(1)}px）`
 })
 
 /* ---------------------------------------------------------------- A21b */
@@ -2679,6 +2707,10 @@ await check('A22 卡里的一列块与空态只有一个产地（`card-parts`）
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(400)
+  // 默认槽已精简；从真实组件画廊添加第二处列表，不放宽两处共同原语的断言。
+  await page.evaluate(() => window.__qua.invoke('core.dock/add-card-left'))
+  await page.locator('.layer-item[data-id="derived:belongs"]').click()
+  await page.waitForTimeout(200)
 
   /**
    * **判据**：所有派生卡里的「一列块」都带 `block-list`（同一个行距来源），
@@ -2807,7 +2839,7 @@ await check('A30 点日历格与回收站折叠钮：按钮节点不换、悬停
 
 /* ---------------------------------------------------------------- A24 */
 
-await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格；关闭贴内容区右缘、跨卡同一列', async () => {
+await check('A24 卡头右侧同构：展开卡都是「收起／单卡／更多」三格；更多贴内容区右缘、跨卡同一列', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -2820,6 +2852,10 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
   await page.locator(`.blk[data-block-id="${id}"] > .left > .marker`).click({ modifiers: ['Shift'] })
   await page.waitForTimeout(200)
 
+  // 收起态只有展开箭头；这里比较展开卡头的列与实际菜单。
+  for (const card of await page.locator('#dock-left-stack > .dock-card[data-collapsed="1"], #dock-right-stack > .dock-card[data-collapsed="1"]').all()) {
+    await card.locator(':scope > .dock-card-head .dock-card-title').click()
+  }
   const m = await page.evaluate(() => {
     const out = []
     for (const side of ['left', 'right']) {
@@ -2854,8 +2890,7 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
   assert(m.length >= 4, `应至少量到 4 张卡（派生＋窗口）：${JSON.stringify(m.map((c) => c.id))}`)
   assert(new Set(m.map((c) => c.kind)).size >= 2, `应同时量到两种来源的卡：${JSON.stringify(m.map((c) => c.kind))}`)
 
-  // 卡头静置**只剩名字**（按钮淡出但永远占位）：几何不受淡显影响，
-  // 但「关闭不能靠透明隐藏」这条要在**按钮显形的那一刻**验——悬停每一张卡读一次。
+  // 展开卡静置只剩名字；按钮淡出但占位。真鼠标悬停逐张验证 More 显形和菜单内容。
   for (const c of m) {
     // id 里有 `cmd:` 这类冒号——带引号的属性选择器原样可用（CSS.escape 是页面全局，Node 侧没有）
     const sel = `#dock-${c.side}-stack > .dock-card[data-card-id="${c.id}"] > .dock-card-head`
@@ -2865,11 +2900,17 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
       const head = document.querySelector(s)
       return {
         head: Number(getComputedStyle(head).opacity),
-        close: Number(getComputedStyle(head.querySelector('[data-dock-action="close"]')).opacity),
+        more: Number(getComputedStyle(head.querySelector('[data-dock-action="more"]')).opacity),
       }
     }, sel)
-    assert(op.head === 1 && op.close > 0, `${c.id}：悬停这张卡应显形按钮，关闭不可见时不得是单颗透明：${JSON.stringify(op)}`)
+    assert(op.head === 1 && op.more > 0, `${c.id}：悬停这张卡时 More 应显形：${JSON.stringify(op)}`)
+    await page.locator(sel+' [data-dock-action="more"]').click()
+    assert(await page.locator('.layer-item[data-id="close"]').count() === 1, '每张卡的 More 都必须有关闭')
+    assert(await page.locator('.layer-item[data-id="pin"]').count() === (c.kind==='window'?1:0), '只有窗口卡的 More 有常驻')
+    await page.keyboard.press('Escape')
   }
+  await page.mouse.click(720,400)
+  await page.waitForTimeout(180)
 
   // 工具段没有卡框，段名就是分段本身 ⇒ 静置常写；窗口卡正文第一行就是它的名字 ⇒ 静置不写第二遍。
   // 判据看 opacity，不看有没有字；把手标两边都随 hover 才显
@@ -2892,25 +2933,15 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
 
   const columns = { left: { close: new Set(), solo: new Set() }, right: { close: new Set(), solo: new Set() } }
   for (const c of m) {
-    // 卡头：收起（最左）＋ 常驻（仅窗口卡，紧挨收起）＋ 单卡 ＋ 关闭。
-    // 常驻放左侧是有意的：solo／关闭的 x 是跨卡对齐的列不变量，右侧多一颗就会把家具卡推歪。
-    // **不许有「本卡专属动作」**：同理，作用于内容的动作长在 body 里。
-    const right = c.btns.filter((b) => b.action !== 'collapse' && b.action !== 'pin')
-    assert(
-      right.length === 2 && (c.kind === 'window' ? c.btns.length === 4 : c.btns.length === 3),
-      `${c.id}（${c.kind}）：卡头应有 收起${c.kind === 'window' ? '／常驻' : ''}／单卡／关闭，实际 ${JSON.stringify(c.btns)}`,
-    )
-    const close = right.find((b) => b.action === 'close')
-    const solo = right.find((b) => b.action === 'solo')
-    const pin = right.find((b) => b.action === 'pin') ?? c.btns.find((b) => b.action === 'pin')
-    assert(close && solo, `${c.id}：右侧应有单卡＋关闭：${JSON.stringify(c.btns)}`)
-    assert(c.kind !== 'window' || pin, `${c.id}：窗口卡必须有常驻开关：${JSON.stringify(c.btns)}`)
-    assert(c.kind === 'window' || !pin, `${c.id}：家具卡不给常驻开关：${JSON.stringify(c.btns)}`)
-    // 判据是「头**可见时**最右一颗贴内容区右缘」：头平时整条淡出（没有半颗按钮藏着的中间态），
+    assert(c.btns.map(b=>b.action).join(',') === 'collapse,solo,more', '卡头统一只留收起、单卡、更多：'+JSON.stringify(c.btns))
+    const close = c.btns.find(b => b.action === 'more')
+    const solo = c.btns.find(b => b.action === 'solo')
+    assert(close && solo, '展开态必须有单卡和更多')
+    // 判据是「头**可见时**最右 More 贴内容区右缘」：头平时整条淡出（没有半颗按钮藏着的中间态），
     // 显形那一刻的几何由上面的 hover 循环验过 opacity——这里只钉列与右缘。
     assert(
       Math.abs(close.right - (c.headRight - c.padR)) <= 1,
-      `${c.id}：关闭应贴内容区右缘：${JSON.stringify({ close, headRight: c.headRight, padR: c.padR })}`,
+      `${c.id}：更多应贴内容区右缘：${JSON.stringify({ close, headRight: c.headRight, padR: c.padR })}`,
     )
     assert(close.w === solo.w, `${c.id}：两颗按钮同宽：${JSON.stringify({ close, solo })}`)
     // 对齐是**同一槽内**的事：左右槽的 x 当然不同；判的是「一列卡里这些图标是否同列」
@@ -2922,7 +2953,7 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
     assert(n >= 2, `${side} 槽应至少量到两张卡（否则「跨卡对齐」无从判断）：${n}`)
     assert(
       columns[side].close.size === 1,
-      `${side} 槽所有卡的关闭必须在同一列：${JSON.stringify([...columns[side].close])}`,
+      `${side} 槽所有卡的更多必须在同一列：${JSON.stringify([...columns[side].close])}`,
     )
     assert(
       columns[side].solo.size === 1,
@@ -2931,7 +2962,7 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
   }
 
   await ctx.close()
-  return `${m.length} 张卡（${[...new Set(m.map((c) => c.kind))].join('/')}）：左槽关闭 x=${[...columns.left.close][0]}、右槽 x=${[...columns.right.close][0]}；关闭右缘＝内容区右缘`
+  return `${m.length} 张卡（${[...new Set(m.map((c) => c.kind))].join('/')}）：左槽更多 x=${[...columns.left.close][0]}、右槽 x=${[...columns.right.close][0]}；更多右缘＝内容区右缘`
 })
 
 /* ---------------------------------------------------------------- A25 */
@@ -2959,16 +2990,19 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   const pinnedHas = (list, id) => list.some((k) => k.endsWith(':' + id))
   assert(!pinnedHas(snap.pinned, ids[0]) && !pinnedHas(snap.pinned, ids[1]), `Shift+点开的窗口缺省不 pin：${JSON.stringify(snap.pinned)}`)
 
-  // 卡头常驻开关：点第二张窗口卡的 pin，aria-pressed 翻 true、prefs 落键
+  // 常驻开关现住在 More 菜单；菜单行的选中态与落盘键须一致。
   const pinCard = page.locator(`.dock-card[data-card-id="${ids[1]}"]`).first()
-  const pinBtn = pinCard.locator(':scope > .dock-card-head [data-dock-action="pin"]')
-  assert(await pinBtn.count(), '窗口卡应有常驻开关')
-  assert((await pinBtn.getAttribute('aria-pressed')) === 'false', '缺省未 pin')
-  await pinCard.hover()
-  await page.waitForTimeout(120)
-  await pinBtn.click()
-  await page.waitForTimeout(120)
-  assert((await pinBtn.getAttribute('aria-pressed')) === 'true', '点击后应翻成已 pin')
+  const openPin = async () => {
+    await pinCard.hover()
+    await pinCard.locator(':scope > .dock-card-head [data-dock-action="more"]').click()
+    return page.locator('.layer-item[data-id="pin"]')
+  }
+  const pin = await openPin()
+  assert(await pin.count() === 1 && (await pin.getAttribute('data-selected')) !== '1', '缺省未 pin')
+  await pin.click()
+  const pinAfter = await openPin()
+  assert((await pinAfter.getAttribute('data-selected')) === '1', '菜单再次打开必须显示已 pin')
+  await page.keyboard.press('Escape')
   snap = await page.evaluate(() => window.__qua.snapshot().dock)
   assert(pinnedHas(snap.pinned, ids[1]), `pin 应写进 prefs：${JSON.stringify(snap.pinned)}`)
 
@@ -3094,19 +3128,22 @@ await check('A27 单卡期间目标展开、退出回到收着（与中心「聚
   assert((await backrefs.getAttribute('data-collapsed')) === '1', '前置：反链卡应收起')
   const prefFolded = () => page.evaluate(() => window.__qua.snapshot().dock.collapsed)
   assert((await prefFolded()).includes('trash'), '前置：收起态应落在设备状态里')
-  await backrefs.locator('> .dock-card-head [data-dock-action="solo"]').click()
+  await backrefs.locator('> .dock-card-head').click({ button: 'right' })
+  await page.locator('.layer-item[data-id="solo"]').click()
   await page.waitForTimeout(100)
   assert(await page.locator('#dock-right-stack[data-solo="1"]').count(), '应进入单卡')
   assert(!(await backrefs.getAttribute('data-collapsed')), '单卡目标应展开（槽里只剩它一张）')
   assert((await prefFolded()).includes('trash'), '单卡不该改落盘的收起表（退出才能恢复）')
-  await backrefs.locator('> .dock-card-head [data-dock-action="solo"]').click()
+  await backrefs.locator('> .dock-card-head').click({ button: 'right' })
+  await page.locator('.layer-item[data-id="solo"]').click()
   await page.waitForTimeout(100)
   assert((await backrefs.getAttribute('data-collapsed')) === '1', '退出单卡应回到收着（叠加撤销）')
 
   /**
    * ①b 单卡期间**自己收起** ⇒ 以这次为准：退出单卡并收起来（不能「点了没反应」）。
    */
-  await backrefs.locator('> .dock-card-head [data-dock-action="solo"]').click()
+  await backrefs.locator('> .dock-card-head').click({ button: 'right' })
+  await page.locator('.layer-item[data-id="solo"]').click()
   await page.waitForTimeout(100)
   assert(!(await backrefs.getAttribute('data-collapsed')), '前置：单卡目标展开着')
   await backrefs.locator('> .dock-card-head .dock-card-title').click() // 单卡期间点头部＝收起
@@ -3179,6 +3216,8 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(250)
   await ensureTwoFeedDays(page)
+  await page.evaluate(() => { window.__qua.setVirtualize(false); document.getElementById('scroll').scrollTop = 0 })
+  await page.waitForTimeout(150)
 
   const feed = await page.evaluate(() => {
     const secs = [...document.querySelectorAll('#editor .sec')].filter((s) =>
@@ -3190,6 +3229,7 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
       const head = s.querySelector(':scope > .blk[data-depth="0"][data-role~="journal"]')
       return {
         i,
+        firstChild:s.matches(':first-child'), previous:s.previousElementSibling?.className ?? '',
         display: cs.display,
         borderTop: parseFloat(cs.borderTopWidth),
         padTop: parseFloat(cs.paddingTop),

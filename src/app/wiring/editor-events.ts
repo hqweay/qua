@@ -1171,7 +1171,11 @@ function viewEvents(
         }
         return
       }
-      openTrigger(hit.ch, hit.query, rect, undefined, nextInstanceOnly)
+      // The caret can scroll into view after typing. Keep the menu on the live caret,
+      // but never follow a different editor or block.
+      const triggerEditor = active()
+      const anchor = () => triggerEditor.caretBlock() === hit.blockId ? triggerEditor.caretRect() : null
+      openTrigger(hit.ch, hit.query, anchor() ? anchor : rect, undefined, nextInstanceOnly)
     },
     refClick: (ref, mods, el) => getPopovers().handleRefClick(ref, mods, el),
     refFields: (runId, el) => getPopovers().handleRefFields(runId, el),

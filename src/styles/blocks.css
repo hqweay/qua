@@ -165,6 +165,15 @@
 :is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0'] > .rail-self {
   margin-inline-start: calc(-1 * var(--ref-dot-shift));
 }
+/* 结果根的正文和块标在流内一起吃到卡片顶 inset，绝对定位的自身导轨也要让开同一格。
+   名称隐藏/图注的绝对定位块标及主标题根另有定位规则，不在这里叠第二次。 */
+:is(.mount-editor, .queryview-editor) > .sec > .blk[data-depth='0']:not(
+    [data-subject-root='1'],
+    [data-figure],
+    [data-name-hidden='1'][data-row-chrome='none']:not([data-caret='1'])
+  ) > .rail-self {
+  --rail-start-inset: var(--result-inset);
+}
 :is(.mount-editor, .queryview-editor) > .sec > .blk > .rails > .rail {
   margin-inline-start: calc(min(0, var(--rail-depth) - 1) * var(--ref-dot-shift));
 }
@@ -554,7 +563,7 @@
  */
 .blk .rail-self {
   position: absolute;
-  top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+  top: calc(var(--rail-start-inset, 0px) + var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
   left: calc(
     var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) -
