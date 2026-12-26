@@ -1062,6 +1062,14 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
     }, blockId)
     const off = side === 'left' ? before.atomStart : before.atomEnd
     await page.evaluate(({ id, o }) => window.__qua.focusBlock(id, o), { id: blockId, o: off })
+    // focusBlock 的落光标在切块时可能晚一拍；先等选区真的进目标块正文，
+    // 否则 CDP 注入的 IME 组合事件会丢掉 compositionstart（负载下偶发）。
+    await page.waitForFunction(({ id }) => {
+      const s = document.getSelection()
+      const n = s?.anchorNode
+      const el = n?.nodeType === Node.ELEMENT_NODE ? n : n?.parentElement
+      return Boolean(el?.closest?.(`.blk[data-block-id="${id}"] .tx`))
+    }, { id: blockId }, { timeout: 8000 })
     const caret = await page.evaluate(() => {
       const s = document.getSelection()
       const tx = s?.anchorNode?.parentElement?.closest?.('.tx')
