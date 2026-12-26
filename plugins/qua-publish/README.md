@@ -7,7 +7,9 @@
 - **设置 → 插件 → 发现插件**：找到「Publish to blog」点安装；
 - 或在「已有想装的？」里输入 `hqweay/qua-publish`（`github:` 前缀或 GitHub 链接也行）；
 - 或下载 [Releases](https://github.com/hqweay/qua-publish/releases) 里的 `plugin.zip`，在「安装插件包」里选它；
-- 或把整个 `publish` 文件夹放进 `<Qua 数据根>/plugins/`。
+- 或把整个 `qua-publish` 文件夹放进 `<Qua 数据根>/plugins/`。
+
+插件 id 是 `qua-publish`（官方插件统一用 `qua-` 前缀）；安装后的文件夹就是 `plugins/qua-publish/`。
 
 装好后到 **设置 → 插件** 打开开关（它要读／改笔记，并访问 `api.github.com` 与翻译接口；只装你信任的）。
 

@@ -32,13 +32,13 @@ import {
   tagsOfBlock,
   titleOfBlock,
   utf8ToBase64,
-} from '../plugins/publish/lib/assemble.js'
-import { deleteFile, fileExists, getFile, putFile } from '../plugins/publish/lib/github.js'
+} from '../plugins/qua-publish/lib/assemble.js'
+import { deleteFile, fileExists, getFile, putFile } from '../plugins/qua-publish/lib/github.js'
 import { buildPluginWorkerSource, parsePluginMessage } from '../src/core/plugin/sandbox.ts'
 import { checkPluginDir } from '../electron/plugin-check.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
-const PLUGIN = join(ROOT, 'plugins/publish')
+const PLUGIN = join(ROOT, 'plugins/qua-publish')
 
 test('发布纯函数：标题、slug、标签与日期', () => {
   assert.equal(titleOfBlock({ alias: '页面名', text: '正文首行' }), '页面名')
@@ -180,7 +180,7 @@ test('发布插件：后台只登记「发布到博客…」命令与右键菜�
   const js = readFileSync(join(PLUGIN, 'index.js'), 'utf8')
   const sent: unknown[] = []
   const self = { postMessage: (m: unknown) => void sent.push(structuredClone(m)) }
-  vm.runInNewContext(buildPluginWorkerSource(js, { id: 'publish', version: '1.0.0', locale: 'zh-CN' }), {
+  vm.runInNewContext(buildPluginWorkerSource(js, { id: 'qua-publish', version: '1.3.0', locale: 'zh-CN' }), {
     self, addEventListener: () => {}, Promise,
   })
   const kinds = sent.map((m) => {
@@ -190,6 +190,6 @@ test('发布插件：后台只登记「发布到博客…」命令与右键菜�
   assert.deepEqual(kinds, ['command:publish:', 'menu:publish:block', 'ready'])
   const checked = await checkPluginDir(PLUGIN)
   assert.equal(checked.ok, true)
-  assert.equal(checked.manifest?.id, 'publish')
+  assert.equal(checked.manifest?.id, 'qua-publish')
   assert.deepEqual(checked.manifest?.hosts, ['https://api.github.com', 'https://api.mymemory.translated.net'])
 })
