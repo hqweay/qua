@@ -181,8 +181,11 @@ export function scanPopoverAnchors(root = ROOT) {
   if (!/const inheritedAnchor = beforeAnchor !== null/.test(layersSrc)) {
     violations.push({ file: 'src/ui/overlay/layers.ts', line: 1, message: 'openPopover 丢了旧浮层实时锚点继承，嵌套浮层会开不出来' })
   }
-  if (!/anchorOutOfView\(this\.popAnchor\??\.?\(\) \?\? null/.test(layersSrc) || !/anchorOutOfView\(anchor, /.test(layersSrc)) {
-    violations.push({ file: 'src/ui/overlay/layers.ts', line: 1, message: '浮层/菜单缺少锚点出视口收起判据，滚动到底/顶会钉在屏幕边缘' })
+  if (!/private followBox\(/.test(layersSrc) || !/this\.menuFollow = this\.offsetOf\(/.test(layersSrc) || !/this\.popFollow = this\.offsetOf\(/.test(layersSrc)) {
+    violations.push({ file: 'src/ui/overlay/layers.ts', line: 1, message: '浮层/菜单滚动跟随没用打开时的固定偏移，出屏会被夹回视口边缘钉住' })
+  }
+  if (!/private liveAnchor\(/.test(layersSrc) || !/this\.beginAnchorFallback\(/.test(layersSrc)) {
+    violations.push({ file: 'src/ui/overlay/layers.ts', line: 1, message: '缺少虚拟化回收锚点的滚动净位移回落，滚出视口后浮层会直接关闭而不是裁切' })
   }
 
   // 守卫 3：菜单滚动重定位链路必须还在（scroll capture → onMenuScroll → place / closeMenu）

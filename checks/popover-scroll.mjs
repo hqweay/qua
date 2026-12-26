@@ -115,36 +115,55 @@ try {
     '[data-tip="搜索"]', '.popover', 100)
 
   // 锚点滚出视口 ⇒ 收起，不能被 placeNear 夹在屏幕顶边「一直停留在上面」
+  // 锚点滚出视口：菜单不关、也不夹在屏幕边缘，而是按固定偏移随锚点出屏被裁切，滚回自动复原
   await closeAll()
   await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
   await page.waitForTimeout(300)
   await page.locator('#editor .blk .marker').first().click({ button: 'right' })
   await page.waitForTimeout(250)
-  const offDelta = await page.evaluate(() => {
-    const r = document.querySelector('#editor .blk .marker').getBoundingClientRect()
-    return Math.ceil(r.bottom + 60)
-  })
+  const pair = (sel) => page.evaluate((s) => {
+    const e = document.querySelector(s)
+    const m = document.querySelector('.layer:not(.layer-sub)')
+    return { alive: Boolean(m), top: e?.getBoundingClientRect().top ?? null, menuTop: m?.getBoundingClientRect().top ?? null }
+  }, sel)
+  const up0 = await pair('#editor .blk .marker')
+  const offDelta = await page.evaluate(() => Math.ceil(document.querySelector('#editor .blk .marker').getBoundingClientRect().bottom + 60))
   await scrollBy(offDelta)
   await page.waitForTimeout(250)
-  check(await page.locator('.layer:not(.layer-sub)').count() === 0,
-    `块标右键菜单：锚点向上滚出视口后收起（滚 ${offDelta}px），未钉在屏幕顶边`)
-
+  const up1 = await pair('#editor .blk .marker')
+  check(up1.alive && Math.abs((up1.menuTop - up1.top) - (up0.menuTop - up0.top)) < 2 && up1.menuTop < -20,
+    `锚点向上出屏：菜单裁切不关闭（偏移 ${(up0.menuTop - up0.top).toFixed(1)} → ${(up1.menuTop - up1.top).toFixed(1)}，menuTop=${up1.menuTop?.toFixed(1)}）`)
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
+  await page.waitForTimeout(250)
+  const up2 = await pair('#editor .blk .marker')
+  check(up2.alive && Math.abs(up2.menuTop - up0.menuTop) < 2,
+    `滚回原位：菜单回到打开位置（${up0.menuTop?.toFixed(1)} → ${up2.menuTop?.toFixed(1)}）`)
   await closeAll()
+
+  // 反方向：往上滚回顶使锚点从下方出屏，同样裁切不关、回来复原
   await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 1200 })
   await page.waitForTimeout(300)
   const mk = await page.evaluate(() => {
     const el = [...document.querySelectorAll('#editor .blk .marker')].find((e) => { const r = e.getBoundingClientRect(); return r.top > 100 && r.bottom < window.innerHeight - 100 })
     if (!el) return null
     const r = el.getBoundingClientRect()
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, id: el.closest('.blk')?.dataset.blockId }
   })
   if (mk) await page.mouse.click(mk.x, mk.y, { button: 'right' })
   await page.waitForTimeout(250)
-  check(await page.locator('.layer:not(.layer-sub)').count() > 0, '锚点向下出屏场景：菜单已打开')
+  const downSel = `#editor .blk[data-block-id="${mk?.id}"] .marker`
+  const dn0 = await pair(downSel)
+  check(dn0.alive, '锚点向下出屏场景：菜单已打开')
   await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 0 })
   await page.waitForTimeout(250)
-  check(await page.locator('.layer:not(.layer-sub)').count() === 0,
-    '块标右键菜单：锚点向下滚出视口后收起（往上滚回顶），未钉在屏幕底边')
+  const dn1 = await pair(downSel)
+  check(dn1.alive && Math.abs((dn1.menuTop - dn1.top) - (dn0.menuTop - dn0.top)) < 2 && dn1.top > await page.evaluate(() => window.innerHeight),
+    `锚点向下出屏：菜单裁切不关闭（偏移 ${(dn0.menuTop - dn0.top).toFixed(1)} → ${(dn1.menuTop - dn1.top).toFixed(1)}，top=${dn1.top?.toFixed(1)}）`)
+  await page.evaluate(() => { document.querySelector('#scroll').scrollTop = 1200 })
+  await page.waitForTimeout(250)
+  const dn2 = await pair(downSel)
+  check(dn2.alive && Math.abs(dn2.menuTop - dn0.menuTop) < 2,
+    `滚回原位：菜单复原（${dn0.menuTop?.toFixed(1)} → ${dn2.menuTop?.toFixed(1)}）`)
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

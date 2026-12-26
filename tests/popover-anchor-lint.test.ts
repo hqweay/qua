@@ -16,10 +16,13 @@ const layersStub = `class Layers {
   openPopover(render: (host: HTMLElement) => void, anchor: (() => DOMRect | null) | null): void {
     const beforeAnchor = anchor?.() ?? null
     const inheritedAnchor = beforeAnchor !== null ? (this.popAnchor ?? this.menuAnchorFn) : null
+    this.popFollow = this.offsetOf(box, anchor?.() ?? null)
+    this.beginAnchorFallback(anchor?.() ?? null)
     window.addEventListener('scroll', this.reflow, true)
   }
   openMenu(o: MenuOpts): void {
     window.addEventListener('scroll', this.onMenuScroll, true)
+    this.menuFollow = this.offsetOf(this.levels[0].el, o.anchor)
     const r = triggered.getBoundingClientRect()
     new DOMRect(r.left + (snapshot.left - triggerRect.left), r.top, 0, 0)
   }
@@ -28,12 +31,14 @@ const layersStub = `class Layers {
   }
   private onMenuScroll = (e: Event): void => {
     const anchor = this.menuAnchorFn?.() ?? null
-    if (anchorOutOfView(anchor, window.innerWidth, window.innerHeight)) { this.closeMenu(); return }
-    this.place(this.levels[0].el, anchor)
+    if (anchor && this.menuFollow) this.followBox(this.levels[0].el, anchor, this.menuFollow)
   }
-  private reflow = (e?: Event): void => {
-    if (e?.type === 'scroll' && this.popEl && anchorOutOfView(this.popAnchor?.() ?? null, window.innerWidth, window.innerHeight)) this.closePopover()
-    this.placePopover()
+  private reflow = (): void => { this.placePopover() }
+  private beginAnchorFallback(rect: DOMRect | null): void {}
+  private liveAnchor(rect: DOMRect | null): DOMRect | null { return rect }
+  private followBox(box: HTMLElement, anchor: DOMRect, f: FollowOffset): void {
+    box.style.left = \`\${anchor.left + f.dx}px\`
+    box.style.top = \`\${anchor.top + f.dy}px\`
   }
   private placePopover(): void {
     const anchor = this.popAnchor?.() ?? null

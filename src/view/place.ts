@@ -189,23 +189,6 @@ export function placeNear(p: Placement): PlacementResult {
 }
 
 /**
- * 滚动跟随时，锚点是否已**完全**离开视口。
- *
- * 锚点滚出屏幕后 `placeNear` 会把浮层夹在视口边缘（顶部/底部），看起来像「菜单钉在
- * 屏幕上不跟着走」——那比没有浮层更糟：用户会对着一个指向屏幕外那块的菜单点。
- * 所以滚动路径上一旦锚点全出视口就收起浮层，只留打开那一刻的夹取兜底。
- */
-export function anchorOutOfView(
-  anchor: { left: number; top: number; right: number; bottom: number } | null,
-  vw: number,
-  vh: number,
-  slack = 4,
-): boolean {
-  if (!anchor) return true
-  return anchor.bottom < -slack || anchor.top > vh + slack || anchor.right < -slack || anchor.left > vw + slack
-}
-
-/**
  * **向侧面开**：窄容器的镜头面板不能盖住它自己那一列（右槽 320px 里放不下
  * 一张四节面板），所以从锚点往主内容一侧开：右槽的面板向左开、右槽的行仍可见。
  *
