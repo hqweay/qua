@@ -722,19 +722,21 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
         params.formControlType === 'input-url' ||
         params.formControlType === 'input-number' ||
         params.formControlType === 'text-area')
-    // 正文（非表单控件）的选区：交给系统菜单。没有选中也没有表单控件 ⇒ 不开菜单
-    // （块菜单由 renderer 的 contextmenu 分支自己 preventDefault 后自绘）。
-    if (!params.selectionText && !isTextInput) return
-    Menu.buildFromTemplate(
-      textMenuTemplate(
-        {
-          isTextInput,
-          isEditable: params.isEditable,
-          platform: process.platform,
-        },
-        (id) => t(id as Parameters<typeof t>[0]),
-      ) as MenuItemConstructorOptions[],
-    ).popup({
+    const hasSelection = params.selectionText.length > 0
+    // renderer 只有可编辑正文文字/插入点会让空选区事件到这里；其它空白在 renderer
+    // 已被截住并走块菜单。空插入点无可用粘贴项时，模板为空，不开空菜单。
+    const template = textMenuTemplate(
+      {
+        isTextInput,
+        isEditable: params.isEditable,
+        hasSelection,
+        canPaste: params.editFlags.canPaste,
+        platform: process.platform,
+      },
+      (id) => t(id as Parameters<typeof t>[0]),
+    ) as MenuItemConstructorOptions[]
+    if (template.length === 0) return
+    Menu.buildFromTemplate(template).popup({
       // 带上 frame，macOS 的系统级条目（服务／查询／朗读／写作工具）才会启用
       frame: w.webContents.mainFrame,
     })

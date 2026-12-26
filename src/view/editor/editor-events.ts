@@ -1724,6 +1724,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       }
     }
 
+    // 跨行拖选松手后，click 的目标可能是两行的公共祖先。单击空白已在按下时折叠选区。
+    const selection = document.getSelection()
+    if (selection && !selection.isCollapsed && c.contains(selection.anchorNode)) return
+
     /**
      * **点在一行的左右空白**：光标落到**纵向对应那一行**的首/尾。
      *
@@ -1770,40 +1774,23 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (target.closest('.textsel-sheet')) return
 
     /**
-     * **右键落在正文的一段非空文本选区里 ⇒ 交给系统原生菜单**（复制/剪切/查询/朗读/服务）。
-     *
-     * 判据只有两条：①此刻有一段非空选区；②右键那一点在它的某个矩形里。
-     * 两条都成立就直接返回、**不 preventDefault** ⇒ 系统菜单在指针处弹出。
-     * 否则落到下面的块菜单（现行行为零变化）。
+     * **正文可写文本／空插入点 ⇒ 交给系统原生菜单**（空选区时主进程只给可用粘贴）。
+     * 右键块标、gutter、属性或原子仍由各自入口接手。
      *
      * ⚠️ **必须排在 `preventDefault()` 之前**：一旦吞掉事件，主进程的
      *    `context-menu` 根本不会来（实测已验），系统菜单就被静默压住了。
-     * ⚠️ **为什么不自己画一份**：选区这一层问的是「这段字怎么办」，复制/剪切/
-     *    查询/朗读/系统服务平台都有；自绘一份只会在划选气泡旁边**重复一遍剪贴板**。
-     *    气泡回答的是「这段字变什么样」（格式），两者不是同一个问题。
-     *    块级动作仍可从 Esc 转成块选区，或右键块标/gutter 打开块菜单（那里会保留
-     *    跨块覆盖目标，不把选区冲成单块光标）。
-     * ⚠️ 原生菜单里的「拷贝／剪切」走 Chromium 的编辑命令 ⇒ 本文件顶上那两个
-     *    `copy`/`cut` 监听照常触发，行内原子投影与会话账一个字都不用改（实测已验）。
-     * ⚠️ 为什么按**这一点落在哪个字**判而不按 `anchorNode`：选区可以跨行、跨原子，
-     *    锚点在哪一块不说明用户指的是哪一段；用 caret 节点＋`Range.isPointInRange`
-     *    问「这一点的字是不是选中的字」才是唯一判据。块标/原子/备注/露面不在选区字里，
-     *    所以它们照旧走各自的菜单，不会被这套判据顶掉（跨块选区的块盒 rect 不能当判据）。
      */
+    // 空行的 .tx 只有一个 br，宽度为零，鼠标实际命中外面的正文流。
+    const empty = target.matches('.blk-flow') ? rowTxEl(el) : null
+    const tx = target.closest<HTMLElement>('.tx') ?? (empty?.firstChild instanceof HTMLBRElement ? empty : null)
     const annoHit = br.annoHitAt?.(e.clientX, e.clientY)
-    if (!annoHit) {
+    if (!annoHit && tx && !br.hasBlockSelection() && !target.closest('.atom, [data-atom-id], [data-tag-id], [data-ref-to]')) {
       const textSel = document.getSelection()
       if (textSel && textSel.rangeCount > 0 && !textSel.isCollapsed) {
-        const r = textSel.getRangeAt(0)
-        /**
-         * 判据落在「这一点的字是不是选区的字」而不是 `Range.getClientRects()`：
-         * 跨块选区的 client rects 里夹着**整行块盒**（宽等于行宽），拿矩形判会把
-         * 中间行的 gutter/块标也当成选区 ⇒ 右键块标弹的是系统文本菜单。
-         * 取该坐标的 caret 节点：文字节点且落在 Range 内 ⇒ 才是真选中的字。
-         */
         const at = domCaretAt(e.clientX, e.clientY)
-        if (at && at.node.nodeType === Node.TEXT_NODE && r.isPointInRange(at.node, at.offset)) return
+        if (at && at.node.nodeType === Node.TEXT_NODE && textSel.getRangeAt(0).isPointInRange(at.node, at.offset)) return
       }
+      if (tx.isContentEditable && !tx.closest('[data-readonly]')) return
     }
     e.preventDefault()
     const rect = new DOMRect(e.clientX, e.clientY, 0, 0)

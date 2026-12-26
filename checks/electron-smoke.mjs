@@ -1620,48 +1620,181 @@ await check('E9c 正文跨行划选条随滚动锚定首个可见行', async () 
 
 /* ══════════════════════════════════════════════ E9b 正文选区：右键交给系统原生菜单 */
 
-await check('E9b 正文里的文本选区右键**不被自绘菜单吞掉**（冒到主进程走系统菜单）；无选区仍走块菜单', async () => {
-  const { page } = await launch('ctx-menu')
+await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块标与行空白仍走块菜单', async () => {
+  const { app, page } = await launch('ctx-menu')
+  await page.evaluate(() => window.__qua.quiet(true))
+  const id = await page.evaluate(() => {
+    window.__qua.focusBlock(window.__qua.blocks()[0].id, 0)
+    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '右键这里粘贴' })
+    return window.__qua.blocks().find((b) => b.text === '右键这里粘贴').id
+  })
+  const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
+  const tx = row.locator('.tx').first()
+  await tx.waitFor()
+  const routing = await tx.evaluate((el) => {
+    const s = document.getSelection()
+    const r = document.createRange()
+    r.selectNodeContents(el)
+    s.removeAllRanges()
+    s.addRange(r)
+    const rect = el.getBoundingClientRect()
+    const fire = () => el.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: rect.left + 4, clientY: rect.top + rect.height / 2,
+    }))
+    const selected = fire()
+    s.removeAllRanges()
+    const insertion = fire()
+    return { selected, insertion }
+  })
+  assert(routing.selected && routing.insertion, `文字选区与插入点应交给系统菜单：${JSON.stringify(routing)}`)
+  for (const target of [row.locator('.marker').first(), row.locator('.blk-flow').first()]) {
+    const box = await target.boundingBox()
+    await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2, { button: 'right' })
+    await page.waitForSelector('.layer-item', { timeout: 2000 })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 2000 })
+  }
+  await app.evaluate(async ({ clipboard, ClipboardItem, Menu, BrowserWindow }) => {
+    const saved = await clipboard.read()
+    globalThis.__saved = await Promise.all(saved.map(async (item) => {
+      const data = {}
+      for (const type of item.types) data[type] = await item.getType(type)
+      return new ClipboardItem(data)
+    }))
+    await clipboard.writeText('粘贴测试')
+    // 原生菜单在页面 DOM 之外。捕获实际模板，并执行 paste 角色对应的原生操作。
+    Menu.prototype.popup = function () {
+      globalThis.__roles = this.items.map((item) => item.role)
+      if (globalThis.__roles.includes('paste')) BrowserWindow.getFocusedWindow().webContents.paste()
+    }
+  })
+  try {
+    const point = await tx.evaluate((el) => {
+      const r = document.createRange()
+      r.setStart(el.firstChild, 2)
+      r.collapse(true)
+      const box = r.getBoundingClientRect()
+      return { x: box.left, y: box.top + box.height / 2 }
+    })
+    await page.mouse.click(point.x, point.y, { button: 'right' })
+    await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
+    const roles = await app.evaluate(() => globalThis.__roles)
+    assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
+    const text = await tx.textContent()
+    assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+    const blankId = await page.evaluate(() => {
+      const seen = new Set(window.__qua.blocks().map((b) => b.id))
+      window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '' })
+      return window.__qua.blocks().find((b) => !seen.has(b.id))?.id
+    })
+    const blank = page.locator(`#editor .blk[data-block-id="${blankId}"] .tx`).first()
+    const rect = await blank.boundingBox()
+    await page.mouse.click(rect.x + 2, rect.y + rect.height / 2, { button: 'right' })
+    await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text === '粘贴测试', blankId, { timeout: 2000 })
+    const emptyText = await blank.textContent()
+    return JSON.stringify({ routing, roles, text, emptyText })
+  } finally {
+    await app.evaluate(async ({ clipboard }) => {
+      if (await clipboard.readText() !== '粘贴测试') return
+      if (globalThis.__saved.length) await clipboard.write(globalThis.__saved)
+      else clipboard.clear()
+    })
+    await app.close()
+  }
+})
+
+/* ══════════════════════════════════════════════ E9d 正文文字拖到行尾空白不塌选区 */
+
+await check('E9d 正文起拖越过末行右侧空白后文字选区仍保留；空白起拖仍是块选区', async () => {
+  const { app, page } = await launch('text-drag-row-end')
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => {
-    const first = window.__qua.blocks()[0].id
-    window.__qua.focusBlock(first, 0)
-    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '选区里的字，用来右键' })
+    const at = Date.now()
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push({
+        id: 'text-drag-page',
+        content: [{ t: 'text', v: '文字起拖测试' }],
+        children: Array.from({ length: 5 }, (_, i) => ({
+          id: `text-drag-${i}`,
+          content: [{ t: 'text', v: i === 4 ? '这段正文需要自然折行。'.repeat(6) + '最后一行末尾可继续拖到右侧空白，选区不应折回。' : `第 ${i + 1} 行正文，用于跨块拖选。` }],
+          children: [], created: at, modified: at,
+        })),
+        created: at,
+        modified: at,
+        props: { _aliases: ['文字起拖测试'], _lists: ['page'] },
+      })
+    })
   })
-  await new Promise((r) => setTimeout(r, 200))
-
-  /**
-   * 核心判据：**有没有 `preventDefault`**。
-   *
-   * 主进程的 `context-menu` 事件只有在 renderer 没吞掉时才会到（实测：被
-   * `preventDefault` 后完全不来）。所以「事件有没有被取消」就是「系统菜单会不会
-   * 弹」的那份代理物，比去截一张原生菜单截图稳得多。
-   */
-  const probe = await page.evaluate(() => {
-    const tx = [...document.querySelectorAll('.blk .tx')].find((el) => (el.textContent ?? '').includes('选区里的字'))
-    if (!tx) return { err: '找不到目标行' }
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'text-drag-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="text-drag-0"]')
+  const points = await page.evaluate(() => {
+    const pointAt = (id, offset) => {
+      const tx = document.querySelector(`#editor .blk[data-block-id="${id}"] .tx`)
+      const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
+      if (!walker.nextNode()) return null
+      const node = walker.currentNode
+      const r = document.createRange()
+      r.setStart(node, Math.min(offset, node.length - 1))
+      r.setEnd(node, Math.min(offset + 1, node.length))
+      const b = r.getBoundingClientRect()
+      return { x: b.left + Math.min(1, b.width / 2), y: b.top + b.height / 2 }
+    }
+    const last = document.querySelector('#editor .blk[data-block-id="text-drag-4"] .tx')
+    const walker = document.createTreeWalker(last, NodeFilter.SHOW_TEXT)
+    if (!walker.nextNode()) throw new Error('末行正文未挂载')
+    const node = walker.currentNode
+    const char = document.createRange()
+    char.setStart(node, node.length - 1)
+    char.setEnd(node, node.length)
+    const end = char.getBoundingClientRect()
+    const fragments = [...last.getClientRects()]
+    if (fragments.length < 2) throw new Error('末块应折成多行')
+    const finalLine = fragments.at(-1)
+    const start = pointAt('text-drag-0', 3)
+    if (!start || !end.width) throw new Error('拖选端点未测到')
+    return {
+      start, length: node.length,
+      end: { x: end.right - 1, y: end.top + end.height / 2 },
+      blank: { x: finalLine.right + 14, y: finalLine.top + finalLine.height / 2 },
+    }
+  })
+  await page.mouse.move(points.start.x, points.start.y)
+  await page.mouse.down()
+  await page.mouse.move(points.end.x, points.end.y, { steps: 8 })
+  await page.mouse.move(points.blank.x, points.blank.y, { steps: 5 })
+  const whileBlank = await page.evaluate(({ x, y }) => {
     const s = document.getSelection()
-    s.removeAllRanges()
-    const r = document.createRange()
-    r.selectNodeContents(tx)
-    s.addRange(r)
-    const box = tx.getBoundingClientRect()
-    // dispatchEvent 返回 false ⇔ 有人 preventDefault 了
-    const fire = (x, y) =>
-      tx.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
-    // `dispatchEvent` 返回 false ⇔ 被 `preventDefault` 了
-    // ① 选区里右键：期望**不**被取消 ⇒ 系统菜单能来
-    const insideSel = fire(box.left + 4, box.top + box.height / 2)
-    // ② 清掉选区后同一处右键：期望被取消（自绘块菜单接手）
-    s.removeAllRanges()
-    const noSel = fire(box.left + 4, box.top + box.height / 2)
-    return { insideSel, noSel, menuOpen: document.querySelectorAll('.layer .layer-item').length }
+    return { collapsed: !s || s.isCollapsed, text: s?.toString() ?? '', target: document.elementFromPoint(x, y)?.className ?? '' }
+  }, points.blank)
+  await page.mouse.up()
+  const afterRelease = await page.evaluate(() => {
+    const s = document.getSelection()
+    return { collapsed: !s || s.isCollapsed, text: s?.toString() ?? '', blocks: window.__qua.snapshot().selection }
   })
-  if (probe.err) throw new Error(probe.err)
-  assert(probe.insideSel === true, `选区里右键被 preventDefault 了 ⇒ 系统菜单永远不会来：${JSON.stringify(probe)}`)
-  assert(probe.noSel === false, `没有选区时块菜单应接手（事件被取消）：${JSON.stringify(probe)}`)
-
-  return `选区里右键未被取消（交给系统原生菜单）；无选区时被取消并弹出块菜单（${probe.menuOpen} 行）`
+  await page.mouse.click(points.blank.x, points.blank.y)
+  const singleBlankClick = await page.evaluate(() => ({
+    collapsed: document.getSelection()?.isCollapsed ?? true,
+    selection: window.__qua.snapshot().selection,
+  }))
+  await page.mouse.move(points.blank.x, points.blank.y)
+  await page.mouse.down()
+  await page.mouse.move(points.start.x, points.start.y, { steps: 8 })
+  await page.mouse.up()
+  const reverseBlankStart = await page.evaluate(() => ({
+    selectedRows: document.querySelectorAll('#editor .blk[data-blocksel="1"]').length,
+    textCollapsed: document.getSelection()?.isCollapsed ?? true,
+  }))
+  await app.close()
+  assert(!whileBlank.collapsed && whileBlank.text.includes('最后一行末尾'), `拖入末行右侧空白时原生选区塌了：${JSON.stringify(whileBlank)}`)
+  assert(!afterRelease.collapsed && afterRelease.text === whileBlank.text, `释放后原生选区被二次落光标折叠：${JSON.stringify(afterRelease)}`)
+  assert(
+    singleBlankClick.collapsed && singleBlankClick.selection?.aBlock === 'text-drag-4' &&
+      singleBlankClick.selection?.hBlock === 'text-drag-4' && singleBlankClick.selection?.aOff === points.length,
+    `单击行尾空白仍应按 mousedown 落到行尾并折叠选区：${JSON.stringify(singleBlankClick)}`,
+  )
+  assert(reverseBlankStart.selectedRows >= 2 && reverseBlankStart.textCollapsed, `空白反向起拖应沿用块选区：${JSON.stringify(reverseBlankStart)}`)
+  return JSON.stringify({ whileBlank, afterRelease, reverseBlankStart })
 })
 
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */

@@ -16,9 +16,9 @@ const t = (id: string): string => id
 const roles = (x: MenuEntry[]) => x.map((e) => (e.type === 'separator' ? '|' : e.role))
 
 test('正文选区·可写：剪切/拷贝/粘贴/粘贴并匹配，无「全选」（原生全选在块编辑器里失效），macOS 末尾多「服务」', () => {
-  const mac = textMenuTemplate({ isTextInput: false, isEditable: true, platform: 'darwin' }, t)
+  const mac = textMenuTemplate({ isTextInput: false, isEditable: true, hasSelection: true, canPaste: true, platform: 'darwin' }, t)
   assert.deepEqual(roles(mac), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'services'])
-  const win = textMenuTemplate({ isTextInput: false, isEditable: true, platform: 'win32' }, t)
+  const win = textMenuTemplate({ isTextInput: false, isEditable: true, hasSelection: true, canPaste: true, platform: 'win32' }, t)
   assert.deepEqual(roles(win), ['cut', 'copy', 'paste', 'pasteAndMatchStyle'])
   // 非 macOS 不摆「服务」：那是 macOS 的系统概念，别的平台写上去就是一条空子菜单
   assert.ok(!roles(win).includes('services'))
@@ -28,17 +28,17 @@ test('正文选区·可写：剪切/拷贝/粘贴/粘贴并匹配，无「全选
 })
 
 test('正文选区·只读：只有拷贝，没有剪切/粘贴/全选（按下去必然无效的行不摆）', () => {
-  const rows = textMenuTemplate({ isTextInput: false, isEditable: false, platform: 'darwin' }, t)
+  const rows = textMenuTemplate({ isTextInput: false, isEditable: false, hasSelection: true, canPaste: true, platform: 'darwin' }, t)
   assert.deepEqual(roles(rows), ['copy', '|', 'services'])
 })
 
 test('文本框·可写：是表单控件的最小闭环（不含服务子菜单）', () => {
-  const rows = textMenuTemplate({ isTextInput: true, isEditable: true, platform: 'darwin' }, t)
+  const rows = textMenuTemplate({ isTextInput: true, isEditable: true, hasSelection: false, canPaste: true, platform: 'darwin' }, t)
   assert.deepEqual(roles(rows), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'selectAll'])
 })
 
 test('文本框·只读：只剩拷贝与全选', () => {
-  const rows = textMenuTemplate({ isTextInput: true, isEditable: false, platform: 'darwin' }, t)
+  const rows = textMenuTemplate({ isTextInput: true, isEditable: false, hasSelection: false, canPaste: false, platform: 'darwin' }, t)
   assert.deepEqual(roles(rows), ['copy', 'selectAll'])
 })
 
@@ -48,7 +48,7 @@ test('中文词典：Windows 文字选区右键菜单的复制项 label 是「�
   try {
     for (const isTextInput of [true, false]) {
       for (const isEditable of [true, false]) {
-        const ctx = { isTextInput, isEditable, platform: 'win32' }
+        const ctx = { isTextInput, isEditable, hasSelection: true, canPaste: true, platform: 'win32' }
         const copy = textMenuTemplate(ctx, realT).find((e) => e.role === 'copy')
         assert.equal(copy?.label, '复制', `文字选区右键菜单复制项应叫「复制」：${JSON.stringify(ctx)}`)
       }
@@ -62,10 +62,29 @@ test('每一行要么有 role、要么是分隔线（拼错 role 会被 Electron
   for (const platform of ['darwin', 'win32', 'linux']) {
     for (const isTextInput of [true, false]) {
       for (const isEditable of [true, false]) {
-        for (const e of textMenuTemplate({ isTextInput, isEditable, platform }, t)) {
-          assert.ok(e.type === 'separator' ? !e.role : typeof e.role === 'string', JSON.stringify({ platform, isTextInput, isEditable, e }))
+        for (const hasSelection of [true, false]) {
+          for (const canPaste of [true, false]) {
+            for (const e of textMenuTemplate({ isTextInput, isEditable, hasSelection, canPaste, platform }, t)) {
+              assert.ok(e.type === 'separator' ? !e.role : typeof e.role === 'string', JSON.stringify({ platform, isTextInput, isEditable, hasSelection, canPaste, e }))
+            }
+          }
         }
       }
     }
   }
+})
+
+test('正文空插入点：只有 renderer 确认可粘贴时才出现 Paste', () => {
+  assert.deepEqual(
+    roles(textMenuTemplate({ isTextInput: false, isEditable: true, hasSelection: false, canPaste: true, platform: 'win32' }, t)),
+    ['paste'],
+  )
+  assert.deepEqual(
+    textMenuTemplate({ isTextInput: false, isEditable: true, hasSelection: false, canPaste: false, platform: 'win32' }, t),
+    [],
+  )
+  assert.deepEqual(
+    textMenuTemplate({ isTextInput: false, isEditable: false, hasSelection: false, canPaste: true, platform: 'win32' }, t),
+    [],
+  )
 })
