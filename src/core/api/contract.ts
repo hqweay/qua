@@ -148,7 +148,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'read',
     version: '1.0',
     description:
-      'Read one block or up to 50 (block/blocks) via read projection: metadata, aliases, text, content (faithful inline runs: text+marks, ref, link, asset, math, card; unknown run kinds pass through), type, identities, tags/tagFields, fields, schema/choices, declaredFields, query spec, optional bounded children. content is omitted only when a maxChars budget truncated the block text (see truncated). Pass tags to resolve tag blocks/declaredFields; includeBacklinks adds referrers; format:"text" returns outline text. Unknown names warn.',
+      'Read one block or up to 50 (block/blocks): metadata, aliases, text, content (faithful inline runs: text+marks, ref, link, asset, math, card), type, identities, tags/tagFields, fields, schema/choices, declaredFields, query spec, bounded children. content is omitted only when maxChars truncated text. tags resolves tagBlocks; includeBacklinks adds referrers; format:"text" returns outline text. Unknown names warn.',
     input: {
       type: 'object',
       properties: {
@@ -268,7 +268,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'write',
     version: '1.0',
     description:
-      'Update one block in a single transaction: text (single-line inline Markdown; whole-content replace, lossy) OR content (Run[] faithful inline content, same shape as get-block content; mutually exclusive with text), addTags/removeTags or tags (whole list), natural property values (null clears), aliases (whole address list; page/tag must stay non-empty) and/or docMode (document presentation flag). Submit everything in ONE call; validateOnly checks without writing. Returns the updated block summary, changed and created.',
+      'Update one block in one transaction: text (single-line inline Markdown; whole-content replace, lossy) OR content (Run[] faithful inline content, same shape as get-block; mutually exclusive with text), tags/addTags/removeTags, natural props (null clears), aliases (page/tag non-empty) and/or docMode. Submit everything in ONE call; validateOnly checks without writing. Returns summary, changed and created.',
     input: {
       type: 'object',
       properties: {
@@ -277,7 +277,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
         content: {
           type: 'array',
           description:
-            'Faithful inline content replacing the whole body (mutually exclusive with text): runs in the same shape as get-block content. text {t:"text",v,marks?,cloze?}; ref {t:"ref",id?,to?,flavor?:"tag"|"obj",label?,anchor?,date?,marks?,cloze?}; link {t:"link",id?,v,url,title?,marks?,cloze?} with absolute http(s) url; asset {t:"asset",id?,asset(64-hex),label?,cloze?}; math {t:"math",id?,tex,display?:true,cloze?}; card {t:"card",id?,dir:"forward"|"back"|"both"} (card id is the card identity). marks keys: bold/italic/underline/strike/code (true) and ink/bg (color slot or #rrggbb). Omit id on new atomic runs (ref/link/asset/math/card) to let the host assign one; supplied ids must be unique within the block. Unknown run kinds pass through unchanged and must carry their own non-empty id. Invalid runs reject the whole call with the exact path.',
+            'Faithful inline content replacing the whole body (mutually exclusive with text), same run shapes as get-block content: text {t,v,marks?,cloze?}; ref {t,id?,to?,flavor?,label?,anchor?,date?,marks?,cloze?}; link {t,id?,v,url,title?,marks?,cloze?} (absolute http(s) url); asset {t,id?,asset,label?,cloze?} (64-hex hash); math {t,id?,tex,display?,cloze?}; card {t,id?,dir:"forward"|"back"|"both"}. marks: bold/italic/underline/strike/code true, ink/bg color slot or #rrggbb. Omit id on new atomic runs; supplied ids must be unique within the block. Unknown run kinds pass through unchanged with their id. Invalid runs reject the whole call with the exact path.',
           items: { type: 'object' },
         },
         addTags: nameRefListSchema('Tags to add; existing tags stay. Missing names create tags.'),
