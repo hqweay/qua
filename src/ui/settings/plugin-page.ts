@@ -19,6 +19,7 @@ import type {
 } from '../../core/plugin/api.ts'
 import { pluginText, type PluginManifest, type PluginSetting } from '../../core/plugin/manifest.ts'
 import type { MarketRepo, PermissionDiff } from '../../core/plugin/market.ts'
+import { pluginIconRef } from '../../core/plugin/panel.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { ThemePageDeps } from './theme-page.ts'
 import '../../styles/settings-theme.css'
@@ -522,7 +523,7 @@ export class PluginPage {
     box.addEventListener('change', () => this.deps.api.setEnabled(p.key, box.checked))
     toggle.append(box)
     if (p.runs) side.append(toggle)
-    row.append(this.icon(m.icon), main, side)
+    row.append(this.icon(pluginIconRef(p.key, m.icon)), main, side)
     if (this.open === p.key && m.settings.length > 0) {
       const form = el('div', 'plugin-settings')
       for (const s of m.settings) form.append(this.setting(p, s))

@@ -5,7 +5,7 @@
  * 插件拿到的只有一个 `qua` 对象；它的每个动作都变成一条消息，由宿主按这个插件被允许的权限
  * 逐条判断。所以「插件能做什么」只有宿主那一处说了算，脚本里改不掉。
  */
-import { pluginJsIssues } from './manifest.ts'
+import { isPluginIcon, pluginJsIssues } from './manifest.ts'
 import type { PluginLogLevel } from './api.ts'
 
 /** 插件 → 宿主：注册类（没有回执） */
@@ -102,7 +102,7 @@ export type FromPlugin =
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v !== '' && v.length <= max
 const rec = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-const icon = (v: unknown): { icon?: string } => (typeof v === 'string' && /^lucide:[a-z0-9-]{1,40}$/.test(v) ? { icon: v } : {})
+const icon = (v: unknown): { icon?: string } => (isPluginIcon(v) ? { icon: v } : {})
 
 export function parsePluginCall(v: unknown): PluginCall | null {
   if (!rec(v)) return null

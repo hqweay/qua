@@ -5,6 +5,7 @@
  * 碰不到应用的页面、存储与网络，唯一的出口是和后台脚本同一个 `qua` 对象。
  * 桥在页面自己的脚本之前注入，插件作者不用引任何东西。
  */
+import { pluginIconFile } from './manifest.ts'
 import { PLUGIN_API_SOURCE } from './sandbox.ts'
 
 export const PLUGIN_SCHEME = 'qua-plugin'
@@ -114,6 +115,16 @@ export const PANEL_BRIDGE_SOURCE = `(function () {
 
 export function panelUrl(key: string, file: string, digest: string, boot: { id: string; version: string; locale: string }): string {
   return `${PLUGIN_SCHEME}://${key}/${file}?v=${digest.slice(0, 12)}#${encodeURIComponent(JSON.stringify(boot))}`
+}
+
+/**
+ * 图标解析：包内图片图标走 `qua-plugin://<插件 id>/<文件>`（与面板同一个协议、同一份静态服务），
+ * `lucide:` 名与 emoji 等普通文本原样返回（`view/icons.ts:renderIcon` 认这个前缀画 <img>）。
+ */
+export function pluginIconRef(key: string, icon: string): string {
+  const file = pluginIconFile(icon)
+  if (file === null) return icon
+  return `${PLUGIN_SCHEME}://${key}/${file.split('/').map(encodeURIComponent).join('/')}`
 }
 
 /** 把桥放到页面第一段脚本之前 */

@@ -1,9 +1,10 @@
 /**
  * 图标：**内联 SVG ＋ 一个解析点**。
  *
- * 形状（2026-10-20 定）：
+ * 形状（2026-10-20 定；插件自定义图标扩展）：
  *   · 图标槽的值（`props._icon`、绑定的 `icon`、菜单行的 `icon`）用 **`lucide:<name>`**；
- *   · 不是 `lucide:` 开头的值**照字面渲染**（emoji、字符、旧数据都还能用）；
+ *   · 插件包内的图片图标由装配层解析成 **`qua-plugin://<插件 id>/<文件>`**，这里画成 <img>（同尺寸档）；
+ *   · 其它不是 `lucide:` 开头的值**照字面渲染**（emoji、字符、旧数据都还能用）；
  *   · 空值 ⇒ 调用方给的**角色默认**（页 = `file`，日记 = `calendar`，反链 = `corner-up-left`）。
  *
  * 为什么**存名字**而不是存 path：属性属于知识库，path 属于这一版渲染实现。
@@ -127,7 +128,10 @@ export function renderChromeIcon(host: HTMLElement, ref: ChromeIconRef, size: Ic
   host.appendChild(createChromeIcon(ref, size))
 }
 
-/** 图标槽的值是不是一个图标引用（只有 `lucide:` 前缀进查表，其余一律当字面文本） */
+/** 插件包内图片图标的前缀（由 `core/plugin/panel.ts:pluginIconRef` 拼出） */
+export const PLUGIN_ICON_PREFIX = 'qua-plugin://'
+
+/** 图标槽的值是不是一个图标引用（`lucide:` 进查表；`qua-plugin://` 是插件图片；其余一律当字面文本） */
 export function isIconRef(v: string): boolean {
   return v.startsWith('lucide:')
 }
@@ -184,6 +188,20 @@ export function renderIcon(
   host.dataset.icon = raw
   if (raw === '') {
     host.appendChild(createIcon(fallback, size))
+    return
+  }
+  if (raw.startsWith(PLUGIN_ICON_PREFIX)) {
+    const img = document.createElement('img')
+    img.className = 'ico ico-img'
+    img.dataset.size = size
+    img.alt = ''
+    img.decoding = 'async'
+    img.draggable = false
+    img.addEventListener('error', () => {
+      if (host.dataset.icon === raw) host.replaceChildren(createIcon(fallback, size))
+    }, { once: true })
+    img.src = raw
+    host.appendChild(img)
     return
   }
   if (!isIconRef(raw)) {

@@ -157,7 +157,15 @@ const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 const isText = (v: unknown): v is PluginText =>
   (typeof v === 'string' && v.trim() !== '' && v.length <= 200) ||
   (isRecord(v) && [v.zh, v.en].some((x) => typeof x === 'string' && x.trim() !== '') && [v.zh, v.en].every((x) => x === undefined || (typeof x === 'string' && x.length <= 200)))
-const isIcon = (v: unknown): v is string => typeof v === 'string' && /^lucide:[a-z0-9-]{1,40}$/.test(v)
+const ICON_IMG_RE = /\.(svg|png|webp|jpe?g|gif)$/i
+/** 图标是包内图片时返回包内路径（相对包根）；lucide 名与普通文本（emoji 等）返回 null */
+export function pluginIconFile(icon: unknown): string | null {
+  return typeof icon === 'string' && ICON_IMG_RE.test(icon) && isPluginFile(icon) ? icon : null
+}
+/** 插件图标/面板图标的合法形态：`lucide:<name>`，或包内的一张图片 */
+export function isPluginIcon(v: unknown): v is string {
+  return typeof v === 'string' && (/^lucide:[a-z0-9-]{1,40}$/.test(v) || pluginIconFile(v) !== null)
+}
 const isLocalId = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v)
 /** 包内相对路径：不出包、不碰隐藏文件 */
 export const isPluginFile = (v: unknown): v is string =>
@@ -233,7 +241,7 @@ export function parsePluginManifest(text: string | undefined): { ok: true; manif
     raw.panels,
     (x) =>
       isRecord(x) && isLocalId(x.id) && isText(x.title) && isPluginFile(x.file) && x.file.endsWith('.html')
-        ? { id: x.id, title: x.title, icon: isIcon(x.icon) ? x.icon : 'lucide:puzzle', file: x.file }
+        ? { id: x.id, title: x.title, icon: isPluginIcon(x.icon) ? x.icon : 'lucide:puzzle', file: x.file }
         : null,
     (x) => x.id,
   )
@@ -258,7 +266,7 @@ export function parsePluginManifest(text: string | undefined): { ok: true; manif
       version: raw.version as string,
       ...(isText(raw.description) ? { description: raw.description } : {}),
       ...(typeof raw.author === 'string' && raw.author.trim() !== '' ? { author: raw.author.trim().slice(0, 80) } : {}),
-      icon: isIcon(raw.icon) ? raw.icon : 'lucide:puzzle',
+      icon: isPluginIcon(raw.icon) ? raw.icon : 'lucide:puzzle',
       permissions: permissions!,
       hosts: hosts!,
       panels: panels!,
@@ -282,6 +290,18 @@ export function pluginJsIssues(js: string): PluginIssue[] {
 /** 主题在全应用里的 id：单主题的插件两个 id 相同，就用那一个 */
 const themeIdOf = (plugin: string, theme: string): string => (plugin === theme ? plugin : `${plugin}--${theme}`)
 
+/** 清单声明为图片图标的文件（插件图标＋面板图标）：安装后必须真的在包里 */
+export function pluginIconFiles(m: Pick<PluginManifest, 'icon' | 'panels'>): string[] {
+  const out: string[] = []
+  const add = (icon: string): void => {
+    const file = pluginIconFile(icon)
+    if (file !== null && !out.includes(file)) out.push(file)
+  }
+  add(m.icon)
+  for (const p of m.panels) add(p.icon)
+  return out
+}
+
 export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' | 'en' = 'zh'): { plugins: LoadedPlugin[]; broken: BrokenPlugin[] } {
   const plugins: LoadedPlugin[] = []
   const broken: BrokenPlugin[] = []
@@ -295,7 +315,7 @@ export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' 
     if (m.ok && e.jsText === undefined && m.manifest.themes.length + m.manifest.panels.length === 0) issues.push('js-missing')
     if (m.ok && e.files !== undefined) {
       const present = new Set(e.files)
-      const declared = [...m.manifest.panels.map((x) => x.file), ...m.manifest.themes.map((x) => x.file)]
+      const declared = [...m.manifest.panels.map((x) => x.file), ...m.manifest.themes.map((x) => x.file), ...pluginIconFiles(m.manifest)]
       if (declared.some((f) => !present.has(f))) issues.push('file-missing')
     }
     const themes = m.ok
@@ -352,7 +372,7 @@ export function checkPluginPackage(files: readonly PluginCheckFile[]): PluginChe
   }
   const { plugins, broken } = resolvePlugins([entry])
   const missingFiles = parsed.ok
-    ? [...new Set([...parsed.manifest.panels.map((x) => x.file), ...parsed.manifest.themes.map((x) => x.file)].filter((f) => !paths.includes(f)))]
+    ? [...new Set([...parsed.manifest.panels.map((x) => x.file), ...parsed.manifest.themes.map((x) => x.file), ...pluginIconFiles(parsed.manifest)].filter((f) => !paths.includes(f)))]
     : []
   const found = plugins.length === 1 ? [] : broken[0]?.issues ?? []
   const all: PluginIssue[] = []

@@ -5,9 +5,9 @@ import vm from 'node:vm'
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isPluginFile, parsePluginManifest, pluginJsIssues, resolvePlugins, settingValues } from '../src/core/plugin/manifest.ts'
+import { checkPluginPackage, isPluginFile, parsePluginManifest, pluginJsIssues, resolvePlugins, settingValues } from '../src/core/plugin/manifest.ts'
 import { buildPluginWorkerSource, parsePluginMessage } from '../src/core/plugin/sandbox.ts'
-import { panelUrl, PANEL_CSP, withPanelBridge } from '../src/core/plugin/panel.ts'
+import { panelUrl, pluginIconRef, PANEL_CSP, withPanelBridge } from '../src/core/plugin/panel.ts'
 import { createPluginStore } from '../electron/plugins.ts'
 import { Registry } from '../src/core/commands/registry.ts'
 import { isBindingRowHidden, resolveBindings, resolveKey, setBindingRowPrefs, setPluginBindings, surfaceRowList } from '../src/core/infra/bindings.ts'
@@ -305,4 +305,63 @@ test('行偏好：坏形状归一为空，未知面丢弃', () => {
     slash: { hidden: ['a'], order: ['x'] },
     menu: { hidden: [], order: [] },
   })
+})
+
+
+test('图标：lucide 名，或包里的一张图片（文件必须在包里，按面板协议提供）', async () => {
+  assert.equal(ok({ icon: 'lucide:star' }).icon, 'lucide:star')
+  assert.equal(ok({ icon: 'icon.png' }).icon, 'icon.png')
+  assert.equal(ok({ icon: 'assets/icon.svg' }).icon, 'assets/icon.svg')
+  assert.equal(ok({ icon: 'bad icon' }).icon, 'lucide:puzzle', '不合法的图标退回默认')
+  assert.equal(ok({ icon: '../icon.svg' }).icon, 'lucide:puzzle', '出包路径不认')
+  assert.equal(ok({}).icon, 'lucide:puzzle')
+  const panel = ok({ panels: [{ id: 'p', title: 'x', icon: 'assets/ui.webp', file: 'p.html' }] }).panels[0]!
+  assert.equal(panel.icon, 'assets/ui.webp', '面板图标同一套写法')
+  assert.equal(ok({ panels: [{ id: 'p', title: 'x', file: 'p.html' }] }).panels[0]!.icon, 'lucide:puzzle')
+
+  // 插件图标与面板图标里的图片文件都算「声明的文件」：不在包里就报缺文件
+  const text = manifest({ icon: 'icon.svg' })
+  const missing = checkPluginPackage([{ path: 'plugin.json', size: 10, text }, { path: 'index.js', size: 1, text: '1' }])
+  assert.ok(missing.issues.includes('file-missing'))
+  assert.deepEqual(missing.missingFiles, ['icon.svg'])
+  const missingPanel = checkPluginPackage([
+    { path: 'plugin.json', size: 10, text: manifest({ panels: [{ id: 'p', title: 'x', icon: 'ui.png', file: 'p.html' }] }) },
+    { path: 'index.js', size: 1, text: '1' },
+    { path: 'p.html', size: 1, text: '<p>x</p>' },
+  ])
+  assert.deepEqual(missingPanel.missingFiles, ['ui.png'])
+  const good = checkPluginPackage([{ path: 'plugin.json', size: 10, text }, { path: 'index.js', size: 1, text: '1' }, { path: 'icon.svg', size: 4 }])
+  assert.equal(good.ok, true)
+
+  // 图标引用解析：图片进面板协议；lucide 名与 emoji 原样
+  assert.equal(pluginIconRef('demo', 'icon.svg'), 'qua-plugin://demo/icon.svg')
+  assert.equal(pluginIconRef('demo', 'assets/icon.png'), 'qua-plugin://demo/assets/icon.png')
+  assert.equal(pluginIconRef('demo', 'lucide:star'), 'lucide:star')
+  assert.equal(pluginIconRef('demo', 'x'), 'x')
+
+  // 后台脚本登记的图标也认包内图片路径
+  assert.deepEqual(parsePluginMessage({ type: 'contribute', item: { kind: 'command', id: 'go', title: '走', icon: 'icon.svg' } }), {
+    type: 'contribute',
+    item: { kind: 'command', id: 'go', title: '走', icon: 'icon.svg' },
+  })
+
+  // 磁盘宿主按面板协议提供图标文件（image/*），且不出插件目录
+  const root = await mkdtemp(join(tmpdir(), 'qua-plugin-'))
+  try {
+    const store = createPluginStore(root, async () => new Response(''))
+    const files = [
+      { path: 'plugin.json', data: Buffer.from(manifest({ icon: 'icon.svg' })) },
+      { path: 'index.js', data: Buffer.from('1') },
+      { path: 'icon.svg', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>') },
+    ]
+    assert.ok((await store.install(files, false)).ok)
+    assert.equal((await store.list())[0]!.manifestText?.includes('icon.svg'), true)
+    const res = await store.serve(new URL('qua-plugin://demo/icon.svg'))
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), 'image/svg+xml')
+    assert.match(await res.text(), /<svg/)
+    assert.equal((await store.serve(new URL('qua-plugin://demo/missing.svg'))).status, 404)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

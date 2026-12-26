@@ -148,6 +148,10 @@ button {
   inline-size: var(--ui-icon-lg);
   block-size: var(--ui-icon-lg);
 }
+/* 插件自定义图标（`qua-plugin://` 图片）：与内联 SVG 同一档位，等比缩放不裁切 */
+.ico-img {
+  object-fit: contain;
+}
 button.ghost {
   padding: var(--ui-gap-2) var(--ui-gap-3);
   border-radius: var(--ui-radius-sm);

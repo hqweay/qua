@@ -19,7 +19,7 @@ import type { ThemeDefinition } from '../../core/theme/definition.ts'
 import { isMarketRepo, diffPermissions, parseRepoInput, releaseIssue, versionNewer, type MarketRelease, type MarketRepo } from '../../core/plugin/market.ts'
 import { isPluginSource, parsePluginManifest, pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry, type PluginSource } from '../../core/plugin/manifest.ts'
 import { checkPluginFiles, readPluginZip, type PluginZipFile } from '../../core/plugin/zip-package.ts'
-import { panelUrl } from '../../core/plugin/panel.ts'
+import { panelUrl, pluginIconRef } from '../../core/plugin/panel.ts'
 import { buildPluginWorkerSource, parsePluginMessage, type PluginCall, type PluginContribution, type PluginEvent } from '../../core/plugin/sandbox.ts'
 import type { Prefs } from '../../core/storage/prefs.ts'
 import { panelTheme } from './panel-theme.ts'
@@ -281,7 +281,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
 
   function contribute(r: Running, item: PluginContribution): void {
     const { key, manifest } = r.plugin
-    const icon = item.icon ?? manifest.icon
+    const icon = pluginIconRef(key, item.icon ?? manifest.icon)
     const name = `plugin.${key}/${item.kind === 'command' ? item.id : `${item.kind}-${item.id}`}`
     const decl: CommandDecl = {
       name,
@@ -767,7 +767,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
     fill(p)
     const found = catalog.plugins.find((x) => x.key === plugin)
     const decl = found?.manifest.panels.find((x) => x.id === id)
-    return { title: decl ? pluginText(decl.title, locale()) : plugin, icon: decl?.icon ?? 'lucide:puzzle', body: p.body }
+    return { title: decl ? pluginText(decl.title, locale()) : plugin, icon: decl ? pluginIconRef(plugin, decl.icon) : 'lucide:puzzle', body: p.body }
   }
 
   function openFloating(plugin: string, id: string): void {
@@ -803,7 +803,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       for (const k of [...panels.keys()]) if (!live.has(k) && !k.startsWith(FLOAT_SLOT_PREFIX)) panels.delete(k)
     },
     panels: () =>
-      catalog.plugins.filter(allowed).flatMap((p) => p.manifest.panels.map((x) => ({ plugin: p.key, panel: x.id, title: pluginText(x.title, locale()), icon: x.icon }))),
+      catalog.plugins.filter(allowed).flatMap((p) => p.manifest.panels.map((x) => ({ plugin: p.key, panel: x.id, title: pluginText(x.title, locale()), icon: pluginIconRef(p.key, x.icon) }))),
     openFloating,
     emit(event, detail) {
       if (event === 'theme') {
