@@ -131,6 +131,8 @@ interface QuaApi {
       block: QuaBlockRef
       /** 'markdown-document'（默认）或 'markdown-outline' */
       format?: 'markdown-document' | 'markdown-outline'
+      /** 文本 run 的出口方式：literal 保字面（默认转义）；raw 按 Markdown 源原样写（不转义） */
+      textMode?: 'literal' | 'raw'
       /** 不带根标题（页面/日记/文档根，或普通内容根自己那一行） */
       omitRootTitle?: boolean
       /** 内容很多时限制读取；被截断会在 truncated 里说明 */

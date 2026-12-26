@@ -195,6 +195,11 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
           enum: ['markdown-document', 'markdown-outline'],
           description: 'Writer layout; default markdown-document.',
         },
+        textMode: {
+          type: 'string',
+          enum: ['literal', 'raw'],
+          description: 'How text runs are emitted: literal preserves round-trip escaping (default); raw writes them as Markdown source without escaping.',
+        },
         omitRootTitle: bool('Omit the root title line (page/journal/doc root) or the root line of a plain content block.'),
         budget: {
           type: 'object',

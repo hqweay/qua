@@ -34,6 +34,10 @@ body {
   min-height: 480px;
 }
 
+.skeleton[hidden] {
+  display: none;
+}
+
 .sk {
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-sunken);
@@ -144,6 +148,14 @@ h2 {
   flex-direction: column;
   gap: var(--ui-gap-1);
   min-width: 0;
+}
+
+.field.wide {
+  grid-column: 1 / -1;
+}
+
+.field.wide input {
+  font-family: var(--ui-font-mono);
 }
 
 .field label {

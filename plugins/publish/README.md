@@ -6,7 +6,10 @@
 
 在 **设置 → 插件 → 发布到博客** 填写（都是这台电脑的设置，不随库同步）：
 
-- **博客仓库**：owner、仓库名、分支、文章目录、文章地址前缀。
+- **博客仓库**：owner、仓库名、分支、文章目录、站点/文章地址前缀。
+- **Permalink 模板**：默认 `/{slug}-{rand5}/`，支持 `{slug}`、`{title}`、`{date}`、`{year}`、`{month}`、`{day}`、`{rand5}`；更新时保留远端 `permalink`。
+- **Frontmatter**：`comments` 与 `toc` 默认 `true`；日期写成 `"YYYY-MM-DD HH:mm:ss"`，更新保留原 `date`、刷新 `updated`。
+- **正文 Markdown 模式**：默认按原文（正文里的 `## 标题` 不转义，直接作为标题发布）；要保字面时改成「字面文本」。
 - **GitHub token**：建议 fine-grained PAT，只给目标仓库 `contents:write`。明文存在本机设置里，不要用太宽的 token。
 - **图床**：跟随博客仓库，或填单独的 GitHub 仓库与图片公开地址前缀。
 - **标题翻译**：中文标题用 MyMemory 翻成英文 slug；可留空 key，也可手动改 slug。
@@ -14,8 +17,8 @@
 ## 使用
 
 1. 右键一块，选「插件」→「发布到博客…」，或从命令面板执行；会在居中的浮窗里打开，不占用侧栏。
-2. 浮窗先显示固定骨架，数据到齐后在同一位置换成标题、slug、frontmatter、目标路径与引用的图片；可改标题与 slug。按 Esc、右上角 ✕ 或点背板关闭。
-3. 点「发布」：上传图片 → 写入文章 → 给块加 `已发布` 标签并写入 `github_url`、`blog_url`、`publish_date` 三个属性。本地回执只用一次 `update-block` 写入。
+2. 浮窗先显示固定骨架，数据到齐后在同一位置换成标题、slug、permalink、frontmatter、目标路径与引用的图片；可改标题、slug 与 permalink。按 Esc、右上角 ✕ 或点背板关闭。
+3. 点「发布」：上传图片 → 写入文章（frontmatter 为 `permalink / title / date / updated / comments / toc`，有标签时再写 `tags`）→ 给块加 `已发布` 标签并写入 `github_url`、`blog_url`、`publish_date` 三个属性。本地回执只用一次 `update-block` 写入。
 4. 已发布后再打开：从远端读回标题与日期，可更新或下架（下架前要再点一次确认）。更新时改 slug 会 PUT 新路径再 DELETE 旧路径；内容没变（忽略 `updated`）会跳过上传。
 
 ## 边界

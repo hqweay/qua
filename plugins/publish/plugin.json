@@ -1,38 +1,267 @@
 {
   "api": 1,
   "id": "publish",
-  "name": { "zh": "发布到博客", "en": "Publish to blog" },
-  "version": "1.0.0",
+  "name": {
+    "zh": "发布到博客",
+    "en": "Publish to blog"
+  },
+  "version": "1.1.0",
   "description": {
     "zh": "把一块内容发布成 GitHub 博客的 Markdown 文章，支持图床、更新与下架",
     "en": "Publish a block as a Markdown post on a GitHub blog, with image hosting, updates and unpublish"
   },
   "author": "Qua",
   "icon": "lucide:send",
-  "permissions": ["read", "write", "network"],
-  "hosts": ["https://api.github.com", "https://api.mymemory.translated.net"],
+  "permissions": [
+    "read",
+    "write",
+    "network"
+  ],
+  "hosts": [
+    "https://api.github.com",
+    "https://api.mymemory.translated.net"
+  ],
   "panels": [
     {
       "id": "publish",
-      "title": { "zh": "发布到博客", "en": "Publish to blog" },
+      "title": {
+        "zh": "发布到博客",
+        "en": "Publish to blog"
+      },
       "icon": "lucide:send",
       "file": "panel.html"
     }
   ],
   "settings": [
-    { "key": "blogOwner", "type": "text", "title": { "zh": "博客仓库 owner", "en": "Blog owner" }, "hint": { "zh": "GitHub 用户名或组织名", "en": "GitHub user or organization" }, "default": "" },
-    { "key": "blogRepo", "type": "text", "title": { "zh": "博客仓库名", "en": "Blog repo" }, "default": "" },
-    { "key": "blogBranch", "type": "text", "title": { "zh": "博客分支", "en": "Blog branch" }, "default": "main" },
-    { "key": "blogPath", "type": "text", "title": { "zh": "文章目录", "en": "Post directory" }, "hint": { "zh": "例如 posts 或 content/posts", "en": "For example posts or content/posts" }, "default": "posts" },
-    { "key": "blogUrl", "type": "text", "title": { "zh": "文章地址前缀", "en": "Post URL base" }, "hint": { "zh": "会拼成 前缀/slug，例如 https://example.com/posts", "en": "Joined as base/slug, e.g. https://example.com/posts" }, "default": "" },
-    { "key": "blogToken", "type": "text", "title": { "zh": "GitHub token", "en": "GitHub token" }, "hint": { "zh": "建议 fine-grained PAT，只给目标仓库 contents:write；明文存在本机设置里", "en": "Prefer a fine-grained PAT with contents:write on the target repo; stored in plain text in device settings" }, "default": "" },
-    { "key": "imageMode", "type": "select", "title": { "zh": "图床仓库", "en": "Image host repo" }, "options": [{ "value": "blogRepo", "label": { "zh": "跟随博客仓库", "en": "Same as blog repo" } }, { "value": "github", "label": { "zh": "单独的 GitHub 仓库", "en": "Separate GitHub repo" } }], "default": "blogRepo" },
-    { "key": "imagePath", "type": "text", "title": { "zh": "图床目录", "en": "Image directory" }, "default": "images" },
-    { "key": "imageBaseUrl", "type": "text", "title": { "zh": "图片公开地址前缀", "en": "Image public URL base" }, "hint": { "zh": "图片地址会拼成 前缀/hash.ext；文中有图时必填", "en": "Images become base/hash.ext; required when a post has images" }, "default": "" },
-    { "key": "imageOwner", "type": "text", "title": { "zh": "图床 owner（单独仓库时）", "en": "Image owner (separate repo)" }, "default": "" },
-    { "key": "imageRepo", "type": "text", "title": { "zh": "图床仓库名（单独仓库时）", "en": "Image repo (separate repo)" }, "default": "" },
-    { "key": "imageBranch", "type": "text", "title": { "zh": "图床分支（单独仓库时）", "en": "Image branch (separate repo)" }, "default": "main" },
-    { "key": "imageToken", "type": "text", "title": { "zh": "图床 token（可留空）", "en": "Image token (optional)" }, "hint": { "zh": "留空就用 GitHub token", "en": "Leave empty to reuse the GitHub token" }, "default": "" },
-    { "key": "translateKey", "type": "text", "title": { "zh": "翻译 key（可留空）", "en": "Translation key (optional)" }, "hint": { "zh": "用 MyMemory 把中文标题翻成英文 slug；留空也可用", "en": "MyMemory key for translating Chinese titles into an English slug; optional" }, "default": "" }
+    {
+      "key": "blogOwner",
+      "type": "text",
+      "title": {
+        "zh": "博客仓库 owner",
+        "en": "Blog owner"
+      },
+      "hint": {
+        "zh": "GitHub 用户名或组织名",
+        "en": "GitHub user or organization"
+      },
+      "default": ""
+    },
+    {
+      "key": "blogRepo",
+      "type": "text",
+      "title": {
+        "zh": "博客仓库名",
+        "en": "Blog repo"
+      },
+      "default": ""
+    },
+    {
+      "key": "blogBranch",
+      "type": "text",
+      "title": {
+        "zh": "博客分支",
+        "en": "Blog branch"
+      },
+      "default": "main"
+    },
+    {
+      "key": "blogPath",
+      "type": "text",
+      "title": {
+        "zh": "文章目录",
+        "en": "Post directory"
+      },
+      "hint": {
+        "zh": "例如 posts 或 content/posts",
+        "en": "For example posts or content/posts"
+      },
+      "default": "posts"
+    },
+    {
+      "key": "blogUrl",
+      "type": "text",
+      "title": {
+        "zh": "站点/文章地址前缀",
+        "en": "Site/post URL base"
+      },
+      "hint": {
+        "zh": "有 permalink 时按站点地址解析（例如 https://example.com），没有时退回 前缀/slug",
+        "en": "With a permalink, resolve against the site base (e.g. https://example.com); without one, falls back to base/slug"
+      },
+      "default": ""
+    },
+    {
+      "key": "permalinkPattern",
+      "type": "text",
+      "title": {
+        "zh": "Permalink 模板",
+        "en": "Permalink pattern"
+      },
+      "hint": {
+        "zh": "留空不写 permalink。占位符：{slug} {title} {date} {year} {month} {day} {rand5}",
+        "en": "Leave empty to omit permalink. Tokens: {slug} {title} {date} {year} {month} {day} {rand5}"
+      },
+      "default": "/{slug}-{rand5}/"
+    },
+    {
+      "key": "comments",
+      "type": "toggle",
+      "title": {
+        "zh": "frontmatter: comments",
+        "en": "frontmatter: comments"
+      },
+      "default": true
+    },
+    {
+      "key": "toc",
+      "type": "toggle",
+      "title": {
+        "zh": "frontmatter: toc",
+        "en": "frontmatter: toc"
+      },
+      "default": true
+    },
+    {
+      "key": "markdownTextMode",
+      "type": "select",
+      "title": {
+        "zh": "正文 Markdown 模式",
+        "en": "Body Markdown mode"
+      },
+      "options": [
+        {
+          "value": "raw",
+          "label": {
+            "zh": "按 Markdown 原文（不转义）",
+            "en": "Raw Markdown (no escaping)"
+          }
+        },
+        {
+          "value": "literal",
+          "label": {
+            "zh": "字面文本（转义）",
+            "en": "Literal text (escaped)"
+          }
+        }
+      ],
+      "default": "raw",
+      "hint": {
+        "zh": "按原文：正文里的 ## 标题 直接作为标题发布；字面文本：把 ## 当普通文字转义",
+        "en": "Raw: ## heading in block text is published as a heading; literal: ## is escaped as plain text"
+      }
+    },
+    {
+      "key": "blogToken",
+      "type": "text",
+      "title": {
+        "zh": "GitHub token",
+        "en": "GitHub token"
+      },
+      "hint": {
+        "zh": "建议 fine-grained PAT，只给目标仓库 contents:write；明文存在本机设置里",
+        "en": "Prefer a fine-grained PAT with contents:write on the target repo; stored in plain text in device settings"
+      },
+      "default": ""
+    },
+    {
+      "key": "imageMode",
+      "type": "select",
+      "title": {
+        "zh": "图床仓库",
+        "en": "Image host repo"
+      },
+      "options": [
+        {
+          "value": "blogRepo",
+          "label": {
+            "zh": "跟随博客仓库",
+            "en": "Same as blog repo"
+          }
+        },
+        {
+          "value": "github",
+          "label": {
+            "zh": "单独的 GitHub 仓库",
+            "en": "Separate GitHub repo"
+          }
+        }
+      ],
+      "default": "blogRepo"
+    },
+    {
+      "key": "imagePath",
+      "type": "text",
+      "title": {
+        "zh": "图床目录",
+        "en": "Image directory"
+      },
+      "default": "images"
+    },
+    {
+      "key": "imageBaseUrl",
+      "type": "text",
+      "title": {
+        "zh": "图片公开地址前缀",
+        "en": "Image public URL base"
+      },
+      "hint": {
+        "zh": "图片地址会拼成 前缀/hash.ext；文中有图时必填",
+        "en": "Images become base/hash.ext; required when a post has images"
+      },
+      "default": ""
+    },
+    {
+      "key": "imageOwner",
+      "type": "text",
+      "title": {
+        "zh": "图床 owner（单独仓库时）",
+        "en": "Image owner (separate repo)"
+      },
+      "default": ""
+    },
+    {
+      "key": "imageRepo",
+      "type": "text",
+      "title": {
+        "zh": "图床仓库名（单独仓库时）",
+        "en": "Image repo (separate repo)"
+      },
+      "default": ""
+    },
+    {
+      "key": "imageBranch",
+      "type": "text",
+      "title": {
+        "zh": "图床分支（单独仓库时）",
+        "en": "Image branch (separate repo)"
+      },
+      "default": "main"
+    },
+    {
+      "key": "imageToken",
+      "type": "text",
+      "title": {
+        "zh": "图床 token（可留空）",
+        "en": "Image token (optional)"
+      },
+      "hint": {
+        "zh": "留空就用 GitHub token",
+        "en": "Leave empty to reuse the GitHub token"
+      },
+      "default": ""
+    },
+    {
+      "key": "translateKey",
+      "type": "text",
+      "title": {
+        "zh": "翻译 key（可留空）",
+        "en": "Translation key (optional)"
+      },
+      "hint": {
+        "zh": "用 MyMemory 把中文标题翻成英文 slug；留空也可用",
+        "en": "MyMemory key for translating Chinese titles into an English slug; optional"
+      },
+      "default": ""
+    }
   ]
 }

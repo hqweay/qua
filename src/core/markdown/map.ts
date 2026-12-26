@@ -480,6 +480,8 @@ export function blocksOfMdast(root: MdRoot): MarkdownParse {
 /* 写方向：Block → mdast                                                    */
 /* ======================================================================== */
 
+export type MarkdownTextMode = 'literal' | 'raw'
+
 export interface WriteOptions {
   pagePaths?: ReadonlyMap<string, string>
   assetPath?: (hash: string) => { url: string; image: boolean }
@@ -487,6 +489,8 @@ export interface WriteOptions {
   logicalLibraryId?: string
   /** 输出不带根自己的标题行（发布：标题进 frontmatter）；普通内容根连同它自己那一行一起省，只留子块 */
   omitRootTitle?: boolean
+  /** 文本 run 的出口方式：literal 保字面（默认转义）；raw 把正文当 Markdown 源（不转义） */
+  textMode?: MarkdownTextMode
   /** 松排（文档投影）：列表项与块之间空一行 */
   spread: boolean
   /** 这一层标题的派生级（1 起；页面导出时内容从 2 起） */

@@ -79,6 +79,34 @@ test('render-markdown：普通内容根 omitRootTitle 只留子块；outline 格
   assert.match(noRoot.markdown, /下面一行/)
 })
 
+test('render-markdown：textMode 默认保字面转义，raw 把文本原样当 Markdown 写', () => {
+  const page = mkBlock('页面描述', { props: { _aliases: ['标题页'], _lists: ['page'] } })
+  page.children = [
+    mkBlock('## 语法任意性', { props: { _style: 'p' } }),
+    mkBlock('2 * 3', { props: { _style: 'p' } }),
+  ]
+  const kb = new MemoryKb(new BlockStore([page]))
+  const cmds = apiCommands({
+    kb,
+    run: (fn) => {
+      const r = kb.tx(fn)
+      return { ops: r.ops, result: r.result }
+    },
+  })
+  const literal = cmds.apiRenderMarkdown({ block: { id: page.id }, omitRootTitle: true })
+  assert.equal(literal.ok, true)
+  if (!literal.ok) return
+  assert.match(literal.markdown, /^\\## 语法任意性$/m)
+  const raw = cmds.apiRenderMarkdown({ block: { id: page.id }, omitRootTitle: true, textMode: 'raw' })
+  assert.equal(raw.ok, true)
+  if (!raw.ok) return
+  assert.match(raw.markdown, /^## 语法任意性$/m)
+  assert.match(raw.markdown, /2 \* 3/)
+  const bad = cmds.apiRenderMarkdown({ block: { id: page.id }, textMode: 'nope' })
+  assert.equal(bad.ok, false)
+  if (!bad.ok) assert.equal(bad.error.code, 'bad-args')
+})
+
 test('render-markdown：预算裁子树并显式报 truncated；maxChars 只留上限并报字符截断', () => {
   const { cmds, page } = setup()
   const cut = cmds.apiRenderMarkdown({ block: { id: page.id }, budget: { maxChildren: 1 } })

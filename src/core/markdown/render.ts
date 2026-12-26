@@ -17,7 +17,7 @@ import { type FindBlock } from '../relations/ref.ts'
 import { blockReadEnv, readBlockTree, walkReadNodes, type ReadIncomplete, type ReadLimits, type ReadTruncated } from '../read/index.ts'
 import type { Content } from '../model/runs.ts'
 import type { MdRoot } from './decode.ts'
-import { inlineToMdast, pageNodes, rootsNodes, type WriteOptions } from './map.ts'
+import { inlineToMdast, pageNodes, rootsNodes, type MarkdownTextMode, type WriteOptions } from './map.ts'
 import { encodeMdast } from './encode.ts'
 
 export const MARKDOWN_FORMATS = ['markdown-outline', 'markdown-document'] as const
@@ -44,6 +44,8 @@ export interface MarkdownOptions {
   limits?: ReadLimits
   /** 部分装载时问宿主这一块的子块集合是否已知；缺省当作完整 */
   childrenKnown?: (id: string) => boolean
+  /** 文本 run 出口：literal 保字面（默认）；raw 按 Markdown 源原样写（不转义） */
+  textMode?: MarkdownTextMode
   /** 一次读取的截断/不完整回执（出口要显式说不完整，不能假装导出全文） */
   onRead?: (info: MarkdownReadInfo) => void
 }
@@ -99,6 +101,7 @@ const writeOptions = (
   ...(opts.find ? { find: opts.find } : {}),
   ...(opts.logicalLibraryId ? { logicalLibraryId: opts.logicalLibraryId } : {}),
   ...(opts.omitRootTitle ? { omitRootTitle: true } : {}),
+  ...(opts.textMode ? { textMode: opts.textMode } : {}),
   spread,
   level,
   ...(roots ? { childrenOf: readChildrenOf(roots, opts.find, opts.limits, opts.onRead, opts.childrenKnown) } : {}),
@@ -115,12 +118,12 @@ export function markdownInlineOf(content: Content, opts: MarkdownOptions = {}): 
     type: 'root',
     children: [{ type: 'paragraph', children: inlineToMdast(content, writeOptions(opts, false, 1)) }],
   }
-  return tidy(encodeMdast(tree, true))
+  return tidy(encodeMdast(tree, true, opts.textMode ? { textMode: opts.textMode } : undefined))
 }
 
 export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): string {
   const tree: MdRoot = { type: 'root', children: pageNodes(root, writeOptions(opts, false, 1, [root])) }
-  return tidy(encodeMdast(tree, true))
+  return tidy(encodeMdast(tree, true, opts.textMode ? { textMode: opts.textMode } : undefined))
 }
 
 /**
@@ -133,7 +136,7 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
  */
 export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
   const tree: MdRoot = { type: 'root', children: rootsNodes(roots, writeOptions(opts, false, 1, roots)) }
-  return tidy(encodeMdast(tree, true))
+  return tidy(encodeMdast(tree, true, opts.textMode ? { textMode: opts.textMode } : undefined))
 }
 
 /**
@@ -155,5 +158,5 @@ export function plainOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptio
 /** 松排文档投影：容器与列表项之间空一行；标题仍只由 `_style:h` 决定 */
 export function markdownDocumentOf(root: Block, opts: MarkdownOptions = {}): string {
   const tree: MdRoot = { type: 'root', children: pageNodes(root, writeOptions(opts, true, 1, [root])) }
-  return tidy(encodeMdast(tree, false))
+  return tidy(encodeMdast(tree, false, opts.textMode ? { textMode: opts.textMode } : undefined))
 }

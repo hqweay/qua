@@ -888,6 +888,13 @@ export function apiCommands(
       }
       format = args.format
     }
+    let textMode: 'literal' | 'raw' = 'literal'
+    if (args.textMode !== undefined) {
+      if (args.textMode !== 'literal' && args.textMode !== 'raw') {
+        throw badArgs("textMode must be 'literal' or 'raw'")
+      }
+      textMode = args.textMode
+    }
     let omitRootTitle = false
     if (args.omitRootTitle !== undefined) {
       if (typeof args.omitRootTitle !== 'boolean') throw badArgs('omitRootTitle must be a boolean')
@@ -923,6 +930,7 @@ export function apiCommands(
     let markdown = renderMarkdown(format, root, {
       find: (id) => kb.get(id),
       omitRootTitle,
+      textMode,
       ...(Object.keys(limits).length > 0 ? { limits } : {}),
       ...(kb.partial && kb.childrenKnown ? { childrenKnown: (id: string) => kb.childrenKnown!(id) } : {}),
       onRead: (info) => {

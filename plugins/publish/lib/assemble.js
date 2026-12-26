@@ -4,6 +4,7 @@ export const PUBLISHED_TAG = '已发布'
 export const PROP_GITHUB_URL = 'github_url'
 export const PROP_BLOG_URL = 'blog_url'
 export const PROP_PUBLISH_DATE = 'publish_date'
+export const DEFAULT_PERMALINK_PATTERN = '/{slug}-{rand5}/'
 const ASSET_URL_RE = /qua-asset:\/\/([0-9a-f]{64})/g
 
 export function hasCjk(text) {
@@ -52,14 +53,79 @@ export function localDateOf(ms = Date.now()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
+/** `publish_date` 属性的形状（Qua datetime 属性只到分钟）：`YYYY-MM-DDTHH:mm` */
 export function localDateTimeOf(ms = Date.now()) {
   const d = new Date(ms)
   return `${localDateOf(ms)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-export function dateKeyOf(value) {
+/** frontmatter 的时间形状：`YYYY-MM-DD HH:mm:ss`（本地时区，无 T） */
+export function localTimestampOf(ms = Date.now()) {
+  const d = new Date(ms)
+  return `${localDateOf(ms)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}
+
+/** 把任意常见时间串归一成 `YYYY-MM-DD HH:mm:ss`；只有日期时补零点 */
+export function normalizeTimestamp(value) {
   const s = typeof value === 'string' ? value.trim() : ''
-  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s)
+  if (!m) return ''
+  return `${m[1]} ${m[2] ?? '00'}:${m[3] ?? '00'}:${m[4] ?? '00'}`
+}
+
+export function pickTimestamp({ remoteDate, publishDate, now }) {
+  for (const v of [remoteDate, publishDate, now]) {
+    const t = normalizeTimestamp(typeof v === 'string' ? v : '')
+    if (t !== '') return t
+  }
+  return localTimestampOf()
+}
+
+/** 一小串随机数字（模板 `{rand5}` 用）；默认 8 位，按位数截取 */
+export function randomDigits(length = 8) {
+  const n = Math.max(1, Math.min(32, Math.trunc(length)))
+  let out = ''
+  const c = globalThis.crypto
+  if (c && typeof c.getRandomValues === 'function') {
+    const buf = new Uint8Array(n)
+    c.getRandomValues(buf)
+    for (let i = 0; i < n; i++) out += String(buf[i] % 10)
+    return out
+  }
+  while (out.length < n) out += String(Math.floor(Math.random() * 10))
+  return out
+}
+
+/**
+ * 从模板生成 permalink 路径。可用占位符：
+ * `{slug}` `{title}`（标题 slug） `{date}` `{year}` `{month}` `{day}` `{rand5}` `{randN}`。
+ */
+export function permalinkOf(pattern, { slug, title, date, random }) {
+  const raw = String(pattern ?? '').trim()
+  if (raw === '') return ''
+  const dateText = normalizeTimestamp(date)
+  const dm = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateText)
+  const vars = {
+    slug: String(slug ?? '').trim(),
+    title: slugify(title),
+    date: dm ? `${dm[1]}-${dm[2]}-${dm[3]}` : '',
+    year: dm?.[1] ?? '',
+    month: dm?.[2] ?? '',
+    day: dm?.[3] ?? '',
+  }
+  const digits = String(random ?? '')
+  const out = raw.replace(/\{([a-z]+\d*|\d+)\}/g, (whole, key) => {
+    const k = String(key)
+    const rand = /^rand(\d*)$/.exec(k)
+    if (rand) {
+      const want = rand[1] === '' ? 5 : Math.max(1, Math.min(32, Number(rand[1])))
+      return digits.padEnd(want, '0').slice(0, want)
+    }
+    return Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : whole
+  })
+  const path = out.trim()
+  if (path === '') return ''
+  return path.startsWith('/') ? path.replace(/\/{2,}/g, '/') : `/${path.replace(/\/{2,}/g, '/')}`
 }
 
 export function yamlQuote(text) {
@@ -71,19 +137,32 @@ export function yamlQuote(text) {
   return `"${escaped}"`
 }
 
-export function frontmatterOf({ title, date, updated, tags }) {
+/** 普通文本能裸写就裸写（与参考 header 一致）；可能被 YAML 误读的才加引号 */
+export function yamlScalar(text) {
+  const s = String(text ?? '')
+  if (s === '') return '""'
+  if (/[\r\n\t]/.test(s)) return yamlQuote(s)
+  if (/^(?:true|false|null|~)$/i.test(s)) return yamlQuote(s)
+  if (/^[\s\-?:,[\]{}#&*!|>'"%@`]/.test(s)) return yamlQuote(s)
+  if (/:\s|\s#|\s$|[\\"]/.test(s)) return yamlQuote(s)
+  return s
+}
+
+export function frontmatterOf({ permalink, title, date, updated, comments, toc, tags }) {
   const list = (Array.isArray(tags) ? tags : [])
     .map((t) => String(t).trim())
     .filter((t) => t !== '')
     .map(yamlQuote)
-  return [
-    '---',
-    `title: ${yamlQuote(title)}`,
-    `date: ${date}`,
-    `updated: ${updated}`,
-    `tags: [${list.join(', ')}]`,
-    '---',
-  ].join('\n')
+  const lines = ['---']
+  if (typeof permalink === 'string' && permalink.trim() !== '') lines.push(`permalink: ${yamlScalar(permalink.trim())}`)
+  lines.push(`title: ${yamlScalar(title)}`)
+  lines.push(`date: ${yamlQuote(date)}`)
+  lines.push(`updated: ${yamlQuote(updated)}`)
+  if (comments !== undefined) lines.push(`comments: ${comments ? 'true' : 'false'}`)
+  if (toc !== undefined) lines.push(`toc: ${toc ? 'true' : 'false'}`)
+  if (list.length > 0) lines.push(`tags: [${list.join(', ')}]`)
+  lines.push('---')
+  return lines.join('\n')
 }
 
 export function composePost(frontmatter, body) {
@@ -116,7 +195,8 @@ export function parseFrontmatter(text) {
     const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line)
     if (!m) continue
     const key = m[1]
-    if (key === 'title' || key === 'date' || key === 'updated') out[key] = parseYamlScalar(m[2])
+    if (key === 'title' || key === 'date' || key === 'updated' || key === 'permalink') out[key] = parseYamlScalar(m[2])
+    else if (key === 'comments' || key === 'toc') out[key] = String(m[2]).trim() === 'true'
   }
   return out
 }
@@ -165,8 +245,20 @@ export function slugFromPath(path) {
   return base.endsWith('.md') ? base.slice(0, -3) : base
 }
 
-export function postUrlOf(base, slug) {
+export function postUrlOf(base, slug, permalink) {
   const b = String(base ?? '').replace(/\/+$/g, '')
+  const p = typeof permalink === 'string' && permalink.trim() !== '' ? permalink.trim() : ''
+  if (p !== '') {
+    const path = p.startsWith('/') ? p : `/${p}`
+    if (/^https?:\/\//i.test(b)) {
+      try {
+        return new URL(path, `${b}/`).toString()
+      } catch {
+        // 坏 base：按字符串拼
+      }
+    }
+    return `${b}${path}`
+  }
   return b === '' ? '' : `${b}/${slug}`
 }
 
@@ -197,14 +289,6 @@ export function stripUpdated(text) {
 
 export function isNoop(remoteText, nextText) {
   return stripUpdated(remoteText).trim() === stripUpdated(nextText).trim()
-}
-
-export function pickDate({ remoteDate, publishDate, today }) {
-  for (const v of [remoteDate, publishDate, today]) {
-    const key = dateKeyOf(v)
-    if (key !== '') return key
-  }
-  return ''
 }
 
 export function utf8ToBase64(text) {

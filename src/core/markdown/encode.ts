@@ -12,6 +12,7 @@ import { defaultHandlers, toMarkdown, type Handlers, type Info, type Options, ty
 import { gfmToMarkdown } from 'mdast-util-gfm'
 import type { Code, Link, ListItem, Paragraph, Parents, Root } from 'mdast'
 import type { MdRoot } from './decode.ts'
+import type { MarkdownTextMode } from './map.ts'
 
 function linkHandler(node: Link, _parent: Parents | undefined, state: State, info: Info): string {
   const exit = state.enter('link')
@@ -78,7 +79,13 @@ function paragraphHandler(node: Paragraph, parent: Parents | undefined, state: S
 
 const HANDLERS: Partial<Handlers> = { link: linkHandler, code: codeHandler, paragraph: paragraphHandler }
 
-const optionsFor = (tight: boolean): Options => ({
+/** raw 模式：文本 run 原样写回（`## 标题` 不再变成 `\\## 标题`） */
+const RAW_HANDLERS: Partial<Handlers> = {
+  ...HANDLERS,
+  text: (node) => node.value,
+}
+
+const optionsFor = (tight: boolean, textMode: MarkdownTextMode = 'literal'): Options => ({
   bullet: '-',
   bulletOrdered: '.',
   emphasis: '*',
@@ -89,7 +96,7 @@ const optionsFor = (tight: boolean): Options => ({
   rule: '-',
   ruleRepetition: 3,
   setext: false,
-  handlers: HANDLERS,
+  handlers: textMode === 'raw' ? RAW_HANDLERS : HANDLERS,
   extensions: [gfmToMarkdown()],
   // 紧凑档沿用旧出口的两处间距：分割线后不空行；页标题与描述相邻（`# 页\n描述`）
   join: tight
@@ -109,8 +116,12 @@ const optionsFor = (tight: boolean): Options => ({
 /**
  * @param tight 紧凑排版（大纲）：分割线后不空行。松排版（文档）保留空行。
  */
-export function encodeMdast(root: MdRoot, tight: boolean): string {
+export function encodeMdast(
+  root: MdRoot,
+  tight: boolean,
+  opts?: { textMode?: MarkdownTextMode },
+): string {
   // 封闭子集在结构上是 mdast 的 RootContent；一次边界断言，不散到每个节点
   const tree = root as unknown as Root
-  return toMarkdown(tree, optionsFor(tight))
+  return toMarkdown(tree, optionsFor(tight, opts?.textMode))
 }

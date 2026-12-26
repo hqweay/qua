@@ -11,14 +11,19 @@ import {
   assetUrlOf,
   blobUrlOf,
   composePost,
+  DEFAULT_PERMALINK_PATTERN,
   frontmatterOf,
   hasCjk,
   isNoop,
+  localTimestampOf,
+  normalizeTimestamp,
   parseFrontmatter,
   parseGithubBlobUrl,
-  pickDate,
+  permalinkOf,
+  pickTimestamp,
   postPathOf,
   postUrlOf,
+  randomDigits,
   replaceAssets,
   slugFromPath,
   slugify,
@@ -42,23 +47,44 @@ test('发布纯函数：标题、slug、标签与日期', () => {
   assert.equal(slugify('中文'), '')
   assert.equal(slugify('  Café crème  '), 'cafe-creme')
   assert.deepEqual(tagsOfBlock({ tags: ['随笔', PUBLISHED_TAG, '读书'] }), ['随笔', '读书'])
-  assert.equal(pickDate({ remoteDate: '2026-01-02', publishDate: '2026-02-03T10:00', today: '2026-12-26' }), '2026-01-02')
-  assert.equal(pickDate({ publishDate: '2026-02-03T10:00', today: '2026-12-26' }), '2026-02-03')
-  assert.equal(pickDate({ today: '2026-12-26' }), '2026-12-26')
+  assert.equal(pickTimestamp({ remoteDate: '2026-01-02', publishDate: '2026-02-03T10:00', now: '2026-12-26 20:15:15' }), '2026-01-02 00:00:00')
+  assert.equal(pickTimestamp({ publishDate: '2026-02-03T10:00', now: '2026-12-26 20:15:15' }), '2026-02-03 10:00:00')
+  assert.equal(normalizeTimestamp('2026-12-26 20:15:15'), '2026-12-26 20:15:15')
+  assert.match(localTimestampOf(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
 })
 
-test('frontmatter：固定顺序、引号转义、可读回；no-op 忽略 updated', () => {
-  const fm = frontmatterOf({ title: 'A "quote" \\ line', date: '2026-12-26', updated: '2026-12-26', tags: ['随笔', '读书'] })
-  assert.match(fm, /^---\ntitle: "A \\"quote\\" \\\\ line"\ndate: 2026-12-26\nupdated: 2026-12-26\ntags: \["随笔", "读书"\]\n---$/)
+test('frontmatter：参考形状（permalink/title/date/updated/comments/toc）、可读回；no-op 忽略 updated', () => {
+  const fm = frontmatterOf({
+    permalink: '/1111-62379/',
+    title: '1111',
+    date: '2026-12-26 20:15:15',
+    updated: '2026-12-26 20:15:15',
+    comments: true,
+    toc: true,
+  })
+  assert.equal(fm, ['---', 'permalink: /1111-62379/', 'title: 1111', 'date: "2026-12-26 20:15:15"', 'updated: "2026-12-26 20:15:15"', 'comments: true', 'toc: true', '---'].join('\n'))
   const post = composePost(fm, '# 小节\n\n正文')
   assert.equal(post.endsWith('\n'), true)
   const parsed = parseFrontmatter(post)
-  assert.equal(parsed?.title, 'A "quote" \\ line')
-  assert.equal(parsed?.date, '2026-12-26')
-  const next = composePost(frontmatterOf({ title: 'A "quote" \\ line', date: '2026-12-26', updated: '2026-12-27', tags: ['随笔', '读书'] }), '# 小节\n\n正文')
+  assert.equal(parsed?.title, '1111')
+  assert.equal(parsed?.date, '2026-12-26 20:15:15')
+  assert.equal(parsed?.permalink, '/1111-62379/')
+  assert.equal(parsed?.comments, true)
+  assert.equal(parsed?.toc, true)
+  const next = composePost(frontmatterOf({
+    permalink: '/1111-62379/',
+    title: '1111',
+    date: '2026-12-26 20:15:15',
+    updated: '2026-12-27 08:00:00',
+    comments: true,
+    toc: true,
+  }), '# 小节\n\n正文')
   assert.equal(isNoop(post, next), true)
   const changed = composePost(fm, '# 小节\n\n改过的正文')
   assert.equal(isNoop(post, changed), false)
+  const withTags = frontmatterOf({ title: 'A "quote" \\ line', date: '2026-12-26 20:15:15', updated: '2026-12-26 20:15:15', comments: false, toc: true, tags: ['随笔', '读书'] })
+  assert.match(withTags, /title: "A \\"quote\\" \\\\ line"\n/)
+  assert.match(withTags, /comments: false\ntoc: true\ntags: \["随笔", "读书"\]/)
 })
 
 test('路径、URL、图片回填与回执反解', () => {
@@ -66,6 +92,10 @@ test('路径、URL、图片回填与回执反解', () => {
   assert.equal(postPathOf('/posts/', 'hello'), 'posts/hello.md')
   assert.equal(slugFromPath('posts/hello.md'), 'hello')
   assert.equal(postUrlOf('https://example.com/posts/', 'hello'), 'https://example.com/posts/hello')
+  assert.equal(postUrlOf('https://example.com', 'hello', '/1111-62379/'), 'https://example.com/1111-62379/')
+  assert.equal(permalinkOf(DEFAULT_PERMALINK_PATTERN, { slug: 'this-is-an-article', title: '这是一篇', date: '2026-12-26 20:15:15', random: '12345678' }), '/this-is-an-article-12345/')
+  assert.equal(permalinkOf('/{year}/{month}/{day}/{title}/', { slug: 'x', title: 'Hello World', date: '2026-12-26 20:15:15', random: '' }), '/2026/12/26/hello-world/')
+  assert.match(randomDigits(8), /^\d{8}$/)
   assert.equal(assetFileName('a'.repeat(64), 'png'), `${'a'.repeat(64)}.png`)
   assert.equal(assetUrlOf('https://img.example.com/', 'x.png'), 'https://img.example.com/x.png')
   const hash = 'b'.repeat(64)
