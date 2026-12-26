@@ -449,3 +449,63 @@ test('出处：`.source.json` 落盘、不进指纹、不经面板协议提供�
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('市集下载（Electron 形态）：manual 遇跳转抛 Redirect was cancelled，退回 follow；最终 url 出白名单仍拒收', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qua-market-'))
+  try {
+    const good = zipOf([
+      { path: 'plugin.json', data: enc(manifest()) },
+      { path: 'index.js', data: enc('1') },
+    ])
+    const goodSha = sha(good)
+    let evil = false
+    const calls: { url: string; redirect: string }[] = []
+    const net = async (url: string, init?: RequestInit): Promise<Response> => {
+      const redirect = String(init?.redirect ?? '')
+      calls.push({ url, redirect })
+      if (url === 'https://api.github.com/repos/acme/word-count') return json(sampleRepo())
+      if (url === 'https://api.github.com/repos/acme/word-count/releases/latest') {
+        return json(
+          sampleRelease(goodSha, {
+            assets: [
+              {
+                id: 9,
+                name: 'plugin.zip',
+                size: good.byteLength,
+                digest: `sha256:${goodSha}`,
+                browser_download_url: 'https://github.com/acme/word-count/releases/download/v1.2.0/plugin.zip',
+              },
+            ],
+          }),
+        )
+      }
+      if (url === 'https://raw.githubusercontent.com/acme/word-count/v1.2.0/plugin.json') return new Response(manifest())
+      if (url === 'https://github.com/acme/word-count/releases/download/v1.2.0/plugin.zip') {
+        // Electron 37 的 net.fetch + redirect:'manual' 真实行为：一遇跳转就抛这个错，没有 Response 与 Location
+        if (redirect === 'manual') throw new Error('Redirect was cancelled')
+        const res = new Response(good, { status: 200 })
+        if (evil) Object.defineProperty(res, 'url', { value: 'https://evil.example/plugin.zip' })
+        return res
+      }
+      return new Response('not found', { status: 404 })
+    }
+    const market = createPluginMarket({ root, net, now: () => 1 })
+    const dl = await market.download('acme/word-count')
+    assert.ok(dl.ok, JSON.stringify(dl))
+    assert.equal(dl.source.sha256, goodSha)
+    assert.equal(sha(dl.bytes), goodSha)
+    assert.ok(calls.some((c) => c.url.startsWith('https://github.com/') && c.redirect === 'follow'), 'manual 被取消后改走 follow')
+
+    // Node／undici 形态：follow 之后若运行时给出了最终地址且不在白名单，仍拒收
+    evil = true
+    const root2 = await mkdtemp(join(tmpdir(), 'qua-market-'))
+    try {
+      const market2 = createPluginMarket({ root: root2, net, now: () => 1 })
+      assert.deepEqual(await market2.download('acme/word-count'), { ok: false, reason: 'http' })
+    } finally {
+      await rm(root2, { recursive: true, force: true })
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -130,6 +130,15 @@ function retryAtOf(res: Response, now: number): number | undefined {
   return undefined
 }
 
+/**
+ * Electron 的 `net.fetch` 在 `redirect: 'manual'` 下一遇到跳转就抛 `Redirect was cancelled`，
+ * 既没有 Response 也没有 Location（实测 Electron 37）；此时只能退回让运行时自己跟。
+ */
+function isRedirectCancelled(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e)
+  return /redirect.{0,20}cancel/i.test(msg)
+}
+
 function isRateLimited(res: Response): boolean {
   if (res.status === 429) return true
   return res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0'
@@ -185,14 +194,35 @@ export function createPluginMarket(opts: PluginMarketOptions): PluginMarket {
   }
 
   /**
-   * 发一个 GET，自己跟跳：
+   * 发一个 GET，优先自己逐跳跟：
    * - 3xx 带 Location：下一跳必须仍是白名单里的 https 主机；
-   * - 有些运行时不暴露 manual 的 Location（`opaqueredirect`）：退回让运行时自己跟，
-   *   但按最终 `res.url` 的主机再验一次白名单。
+   * - 运行时不交回 manual 的跳转（Electron：直接抛 `Redirect was cancelled`；另一些实现：
+   *   `opaqueredirect`／status 0）：退回让运行时自己跟同一起点，再按最终 `res.url` 复验白名单。
+   *   起始 URL 到这里之前已经过白名单（API／raw 的固定主机，或 `github.com` 上的下载地址）。
    */
   async function get(url: string, init: { headers?: Record<string, string>; timeoutMs: number }, allow: (u: URL) => boolean): Promise<{ ok: true; res: Response } | { ok: false; reason: MarketNetErr }> {
     const signal = AbortSignal.timeout(init.timeoutMs)
     const headers = { 'user-agent': ua, ...(init.headers ?? {}) }
+    const followFrom = async (u: URL): Promise<{ ok: true; res: Response } | { ok: false; reason: MarketNetErr }> => {
+      let followed: Response
+      try {
+        followed = await opts.net(u.href, { method: 'GET', headers, redirect: 'follow', signal })
+      } catch {
+        return { ok: false, reason: 'network' }
+      }
+      // Node／undici 会给出最终 url：再验一次；Electron 的 Response.url 恒为空串，跳转无法逐跳观察，
+      // 只能依赖起点已校验（见函数注释）。
+      if (followed.url !== '') {
+        let end: URL
+        try {
+          end = new URL(followed.url)
+        } catch {
+          return { ok: false, reason: 'http' }
+        }
+        if (end.protocol !== 'https:' || !ALLOWED_HOSTS.has(end.hostname) || !allow(end)) return { ok: false, reason: 'http' }
+      }
+      return { ok: true, res: followed }
+    }
     let at = url
     for (let hop = 0; hop <= MAX_HOPS; hop++) {
       let u: URL
@@ -207,25 +237,11 @@ export function createPluginMarket(opts: PluginMarketOptions): PluginMarket {
       let res: Response
       try {
         res = await opts.net(u.href, { method: 'GET', headers, redirect: 'manual', signal })
-      } catch {
-        return { ok: false, reason: 'network' }
+      } catch (e) {
+        if (!isRedirectCancelled(e)) return { ok: false, reason: 'network' }
+        return followFrom(u)
       }
-      if (res.type === 'opaqueredirect' || res.status === 0) {
-        let followed: Response
-        try {
-          followed = await opts.net(u.href, { method: 'GET', headers, redirect: 'follow', signal })
-        } catch {
-          return { ok: false, reason: 'network' }
-        }
-        let end: URL
-        try {
-          end = new URL(followed.url)
-        } catch {
-          return { ok: false, reason: 'http' }
-        }
-        if (end.protocol !== 'https:' || !ALLOWED_HOSTS.has(end.hostname) || !allow(end)) return { ok: false, reason: 'http' }
-        return { ok: true, res: followed }
-      }
+      if (res.type === 'opaqueredirect' || res.status === 0) return followFrom(u)
       // 304 Not Modified 不是跳转：原样交给调用方按 ETag 缓存处理
       if (res.status === 301 || res.status === 302 || res.status === 303 || res.status === 307 || res.status === 308) {
         const location = res.headers.get('location')
