@@ -17,6 +17,9 @@ import { scanJsSource } from './js-scan.ts'
 export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/
 export const PLUGIN_JS_MAX = 2_000_000
 export const PLUGIN_API_VERSION = 1
+export const PLUGIN_FILES_MAX = 400
+export const PLUGIN_BYTES_MAX = 30 * 1024 * 1024
+export const PLUGIN_DEV_MARK = '.dev'
 
 /** `read` 读笔记；`write` 改笔记；`network` 访问 `hosts` 里写明的网址 */
 export type PluginPermission = 'read' | 'write' | 'network'
@@ -82,6 +85,10 @@ export type PluginIssue =
   | 'js-import'
   | 'duplicate'
   | 'read'
+  | 'file-name'
+  | 'too-many-files'
+  | 'too-large'
+  | 'file-missing'
 
 /** 宿主列出的一份原始包 */
 export interface PluginRawEntry {
@@ -95,6 +102,8 @@ export interface PluginRawEntry {
   dev?: boolean
   /** 全部文件内容的指纹：任何一个文件变了它就变，启用许可按它记 */
   digest: string
+  /** 包内全部文件名（不含被忽略的隐藏文件与 node_modules）；有它才能验声明文件真的在 */
+  files?: readonly string[]
   readError?: string
 }
 
@@ -253,6 +262,11 @@ export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' 
     const m = parsePluginManifest(e.manifestText)
     const issues = [...(m.ok ? [] : m.issues), ...(e.jsText === undefined ? [] : pluginJsIssues(e.jsText))]
     if (m.ok && e.jsText === undefined && m.manifest.themes.length + m.manifest.panels.length === 0) issues.push('js-missing')
+    if (m.ok && e.files !== undefined) {
+      const present = new Set(e.files)
+      const declared = [...m.manifest.panels.map((x) => x.file), ...m.manifest.themes.map((x) => x.file)]
+      if (declared.some((f) => !present.has(f))) issues.push('file-missing')
+    }
     const themes = m.ok
       ? m.manifest.themes.map((x): ThemeDefinition => ({ id: themeIdOf(m.manifest.id, x.id), name: pluginText(x.name, locale), variant: x.variant, css: e.css?.[x.file] ?? '', plugin: pluginText(m.manifest.name, locale) }))
       : []
@@ -262,6 +276,62 @@ export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' 
     else broken.push({ key: e.key, name: m.ok ? pluginText(m.manifest.name, 'zh') : (m.name ?? e.key), issues })
   }
   return { plugins, broken }
+}
+
+export interface PluginCheckFile {
+  /** 包内相对路径 */
+  path: string
+  size: number
+  /** 只有 plugin.json / index.js / 主题 CSS 需要文本，其余可不带 */
+  text?: string
+}
+
+export interface PluginCheckResult {
+  ok: boolean
+  issues: PluginIssue[]
+  manifest?: PluginManifest
+  missingFiles: string[]
+}
+
+/** 检查一个插件包（纯函数：调用方负责读文件；宿主、CLI、AI 共用这一份判据） */
+export function checkPluginPackage(files: readonly PluginCheckFile[]): PluginCheckResult {
+  const issues: PluginIssue[] = []
+  const paths: string[] = []
+  const texts = new Map<string, string>()
+  let total = 0
+  for (const f of files) {
+    if (!isPluginFile(f.path)) issues.push('file-name')
+    paths.push(f.path)
+    total += f.size
+    if (f.text !== undefined) texts.set(f.path, f.text)
+  }
+  if (files.length > PLUGIN_FILES_MAX) issues.push('too-many-files')
+  if (total > PLUGIN_BYTES_MAX) issues.push('too-large')
+  const manifestText = texts.get('plugin.json')
+  const parsed = parsePluginManifest(manifestText)
+  const jsText = texts.get('index.js')
+  const css = parsed.ok ? Object.fromEntries(parsed.manifest.themes.map((x) => [x.file, texts.get(x.file) ?? ''])) : {}
+  const entry: PluginRawEntry = {
+    key: parsed.ok ? parsed.manifest.id : 'plugin',
+    digest: '',
+    ...(manifestText !== undefined ? { manifestText } : {}),
+    ...(jsText !== undefined ? { jsText } : {}),
+    css,
+    files: paths,
+  }
+  const { plugins, broken } = resolvePlugins([entry])
+  const missingFiles = parsed.ok
+    ? [...new Set([...parsed.manifest.panels.map((x) => x.file), ...parsed.manifest.themes.map((x) => x.file)].filter((f) => !paths.includes(f)))]
+    : []
+  const found = plugins.length === 1 ? [] : broken[0]?.issues ?? []
+  const all: PluginIssue[] = []
+  for (const issue of [...issues, ...found]) if (!all.includes(issue)) all.push(issue)
+  return {
+    ok: all.length === 0 && plugins.length === 1,
+    issues: all,
+    ...(plugins.length === 1 ? { manifest: plugins[0]!.manifest } : {}),
+    missingFiles,
+  }
 }
 
 /** 设置项的现值：存过的且类型对得上就用，否则用声明的缺省 */

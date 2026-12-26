@@ -51,6 +51,33 @@ export const PANEL_BRIDGE_SOURCE = `(function () {
   style.textContent = ${JSON.stringify(BASE_CSS)};
   document.head.prepend(style);
   var host = __makeQua(function (m) { parent.postMessage(m, '*'); }, boot);
+  function __fmtLog(args) {
+    var out = [];
+    for (var i = 0; i < args.length; i++) {
+      var a = args[i];
+      try { out.push(typeof a === 'string' ? a : (a && typeof a === 'object' ? JSON.stringify(a) : String(a))); }
+      catch (e) { out.push('[unserializable]'); }
+    }
+    return out.join(' ');
+  }
+  function __sendLog(level, text) {
+    try { parent.postMessage({ type: 'log', level: level, text: String(text).slice(0, 1000) }, '*'); } catch (e) {}
+  }
+  (function () {
+    var base = window.console, levels = ['log', 'info', 'warn', 'error', 'debug'];
+    if (!base) return;
+    for (var i = 0; i < levels.length; i++) (function (level) {
+      var orig = base[level];
+      try {
+        base[level] = function () {
+          __sendLog(level, __fmtLog(arguments));
+          try { if (orig) orig.apply(base, arguments); } catch (e) {}
+        };
+      } catch (e) {}
+    })(levels[i]);
+  })();
+  addEventListener('error', function (ev) { __sendLog('error', ev && ev.message ? ev.message : 'error'); });
+  addEventListener('unhandledrejection', function (ev) { __sendLog('error', ev && ev.reason ? String(ev.reason.message || ev.reason) : 'error'); });
   addEventListener('message', function (ev) {
     if (ev.source !== parent) return;
     var m = ev.data;

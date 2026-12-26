@@ -13,7 +13,7 @@ import { t } from '../../core/infra/msg.ts'
 import type { App, CommandDecl, Handler } from '../../core/infra/ports.ts'
 import { moveRowOrder, withRowHidden, withRowOrder } from '../../core/infra/row-prefs.ts'
 import { entryBytes, zipEntries } from '../../core/infra/zip.ts'
-import type { PluginAdminApi, PluginInstallResult, PluginItem, PluginRowItem, PluginRowKind } from '../../core/plugin/api.ts'
+import type { PluginAdminApi, PluginInstallResult, PluginItem, PluginLogEntry, PluginLogLevel, PluginRowItem, PluginRowKind } from '../../core/plugin/api.ts'
 import type { ThemeDefinition } from '../../core/theme/definition.ts'
 import { pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry } from '../../core/plugin/manifest.ts'
 import { panelUrl } from '../../core/plugin/panel.ts'
@@ -147,6 +147,20 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
 
   const notify = (): void => {
     for (const cb of [...listeners]) cb()
+  }
+  const LOGS_MAX = 60
+  const logs = new Map<string, PluginLogEntry[]>()
+  let logNotify = 0
+  const pushLog = (key: string, source: PluginLogEntry['source'], level: PluginLogLevel, text: string): void => {
+    let list = logs.get(key)
+    if (!list) logs.set(key, (list = []))
+    list.push({ source, level, text: text.slice(0, 1000) })
+    if (list.length > LOGS_MAX) list.splice(0, list.length - LOGS_MAX)
+    if (listeners.size === 0 || logNotify !== 0) return
+    logNotify = window.setTimeout(() => {
+      logNotify = 0
+      notify()
+    }, 250)
   }
   const syncBindings = (): void => {
     const rows = [...running.values()].flatMap((r) => r.bindings)
@@ -301,6 +315,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
     r.worker = null
     r.state = 'error'
     r.error = error
+    pushLog(r.plugin.key, 'worker', 'error', error)
     for (const f of r.undo.splice(0)) f()
     r.bindings = []
     syncBindings()
@@ -311,6 +326,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
     if (!pluginRuns(plugin)) return
     const r: Running = { plugin, worker: null, state: 'starting', undo: [], bindings: [], wrote: new Set() }
     running.set(plugin.key, r)
+    logs.delete(plugin.key)
     // 只有面板：没有要在后台跑的东西
     if (plugin.js === undefined) {
       r.state = 'on'
@@ -334,6 +350,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       if (running.get(plugin.key) !== r || !r.worker) return
       const m = parsePluginMessage(ev.data)
       if (!m) return console.warn(`[plugin ${plugin.key}] ignored message`, ev.data)
+      if (m.type === 'log') return pushLog(plugin.key, 'worker', m.level, m.text)
       if (m.type === 'ready') {
         window.clearTimeout(timer)
         revokeBlobUrl(url)
@@ -350,6 +367,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       }
       // 启动时的错误＝这个插件跑不起来；运行中的错误只影响那一次动作
       if (r.state === 'starting') return fail(r, m.message)
+      pushLog(plugin.key, 'worker', 'error', m.message)
       console.error(`[plugin ${plugin.key}]`, m.message)
       deps.toast(t('ui.plugin.actionFailed', { name: pluginText(plugin.manifest.name, locale()), reason: m.message }), 'warn')
     })
@@ -381,6 +399,10 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       const m = parsePluginMessage(ev.data)
       if (!plugin || !m) return
       const reply = (x: unknown): void => p.frame?.contentWindow?.postMessage(x, '*')
+      if (m.type === 'log') {
+        pushLog(p.plugin, 'panel', m.level, m.text)
+        return
+      }
       if (m.type === 'ready') {
         reply(themeMessage())
         if (plugin.manifest.permissions.includes('read')) reply({ type: 'event', name: 'page', detail: deps.activePage() })
@@ -505,6 +527,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       if (ok) {
         delete deps.prefs().pluginsEnabled[key]
         delete deps.prefs().pluginSettings[key]
+        logs.delete(key)
         deps.scheduleDeviceSave()
       }
       await load()
@@ -547,6 +570,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       deps.scheduleDeviceSave()
       notify()
     },
+    logs: (key) => logs.get(key) ?? [],
     reload: load,
     async reveal() {
       const r = await deps.bridge.pluginsReveal?.()

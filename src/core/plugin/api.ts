@@ -36,6 +36,15 @@ export interface PluginRowItem {
   hidden: boolean
 }
 
+export type PluginLogLevel = 'log' | 'info' | 'warn' | 'error' | 'debug'
+
+/** 最近一条运行输出：Worker 或面板的 console/错误，只留在本机内存里 */
+export interface PluginLogEntry {
+  source: 'worker' | 'panel'
+  level: PluginLogLevel
+  text: string
+}
+
 export type PluginInstallResult = { ok: true; id: string } | { ok: false; reason: string; id?: string }
 
 export interface PluginAdminApi {
@@ -55,4 +64,6 @@ export interface PluginAdminApi {
   setRowHidden(kind: PluginRowKind, id: string, hidden: boolean): void
   /** 在同一分组内移动一行：delta = -1 上移，+1 下移；越界不动 */
   moveRow(kind: PluginRowKind, id: string, delta: -1 | 1): void
+  /** 该插件最近一轮运行的输出（最多几十条；停用后保留到下次启动） */
+  logs(key: string): readonly PluginLogEntry[]
 }

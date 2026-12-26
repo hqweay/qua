@@ -121,6 +121,19 @@ test('不合协议的消息不认', () => {
   }
 })
 
+test('日志：Worker 的 console 变成协议消息，级别归一，长文本截断', () => {
+  const w = boot('console.log("hi", { a: 1 }); console.error("boom")')
+  const logs = w.sent.map(parsePluginMessage).filter((m) => m?.type === 'log')
+  assert.deepEqual(logs, [
+    { type: 'log', level: 'log', text: 'hi {"a":1}' },
+    { type: 'log', level: 'error', text: 'boom' },
+  ])
+  const bad = parsePluginMessage({ type: 'log', level: 'nope', text: 'x'.repeat(1500) })
+  assert.ok(bad && bad.type === 'log')
+  assert.equal(bad.level, 'log')
+  assert.equal(bad.text.length, 1000)
+})
+
 test('面板：桥排在页面自己的脚本之前；页面不许联网', () => {
   const at = (html: string) => { const x = withPanelBridge(html); return x.indexOf('__qua.js') < x.indexOf('mine') && x.includes('__qua.js') }
   for (const h of ['<!doctype html><html><head><script>mine</script></head></html>', '<html><body>mine</body></html>', 'mine']) assert.ok(at(h), h)

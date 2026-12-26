@@ -29,6 +29,8 @@ export class PluginPage {
   private readonly unsub: () => void
   /** 展开着设置项的那一个 */
   private open = ''
+  /** 展开着日志的那一个 */
+  private openLogs = ''
 
   constructor(deps: PluginPageDeps) {
     this.deps = deps
@@ -180,6 +182,12 @@ export class PluginPage {
         this.render()
       }))
     }
+    if (p.runs) {
+      side.append(this.button('ui.plugin.logs', null, 'pluginLogs', () => {
+        this.openLogs = this.openLogs === p.key ? '' : p.key
+        this.render()
+      }))
+    }
     side.append(this.button('ui.plugin.uninstall', null, 'pluginRemove', () => this.remove(p.key, name)))
     if (p.state === 'changed') side.append(this.button('ui.plugin.confirmChange', null, 'pluginConfirm', () => this.deps.api.setEnabled(p.key, true)))
     const toggle = el('label', 'settings-toggle')
@@ -197,7 +205,24 @@ export class PluginPage {
       for (const s of m.settings) form.append(this.setting(p, s))
       row.append(form)
     }
+    if (this.openLogs === p.key) row.append(this.logs(p))
     return row
+  }
+
+  private logs(p: PluginItem): HTMLElement {
+    const wrap = el('div', 'plugin-logs')
+    wrap.dataset.pluginLogs = p.key
+    const list = this.deps.api.logs(p.key)
+    if (list.length === 0) {
+      wrap.append(el('p', 'settings-hint', t('ui.plugin.noLogs')))
+      return wrap
+    }
+    for (const item of list) {
+      const line = el('div', 'plugin-log-line', `[${item.source}] ${item.text}`)
+      line.dataset.level = item.level
+      wrap.append(line)
+    }
+    return wrap
   }
 
   private bad(text: string): HTMLElement {

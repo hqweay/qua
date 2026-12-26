@@ -6,6 +6,7 @@
  * 逐条判断。所以「插件能做什么」只有宿主那一处说了算，脚本里改不掉。
  */
 import { pluginJsIssues } from './manifest.ts'
+import type { PluginLogLevel } from './api.ts'
 
 /** 插件 → 宿主：注册类（没有回执） */
 export type PluginContribution =
@@ -93,6 +94,7 @@ export type FromPlugin =
   | { type: 'done'; run: string }
   /** 面板内容的高度：这一格跟着长 */
   | { type: 'size'; height: number }
+  | { type: 'log'; level: PluginLogLevel; text: string }
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v !== '' && v.length <= max
 const rec = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -153,10 +155,15 @@ export function parsePluginMessage(raw: unknown): FromPlugin | null {
       const call = parsePluginCall(raw.call)
       return call && typeof raw.seq === 'number' ? { type: 'call', seq: raw.seq, run: typeof raw.run === 'string' ? raw.run : '', call } : null
     }
-    case 'size':
+     case 'size':
       return typeof raw.height === 'number' && raw.height > 0 ? { type: 'size', height: Math.min(raw.height, 4000) } : null
-    case 'done':
+     case 'done':
       return typeof raw.run === 'string' ? { type: 'done', run: raw.run } : null
+     case 'log': {
+      const level: PluginLogLevel =
+        raw.level === 'info' || raw.level === 'warn' || raw.level === 'error' || raw.level === 'debug' ? raw.level : 'log'
+      return { type: 'log', level, text: String(raw.text ?? '').slice(0, 1000) }
+     }
     default:
       return null
   }
@@ -250,15 +257,35 @@ export function buildPluginWorkerSource(js: string, boot: PluginBoot): string {
   return `(function () {
   'use strict';
   var __send = self.postMessage.bind(self);
+  function __fmtLog(args) {
+    var out = [];
+    for (var i = 0; i < args.length; i++) {
+      var a = args[i];
+      try { out.push(typeof a === 'string' ? a : (a && typeof a === 'object' ? JSON.stringify(a) : String(a))); }
+      catch (e) { out.push('[unserializable]'); }
+    }
+    return out.join(' ');
+  }
   ${PLUGIN_API_SOURCE}
   var __host = __makeQua(__send, ${JSON.stringify(boot)});
+  var __console = (function () {
+    var out = {}, levels = ['log', 'info', 'warn', 'error', 'debug'], base = typeof console !== 'undefined' ? console : null;
+    for (var i = 0; i < levels.length; i++) (function (level) {
+      var orig = base && base[level];
+      out[level] = function () {
+        try { __send({ type: 'log', level: level, text: __fmtLog(arguments).slice(0, 1000) }); } catch (e) {}
+        try { if (orig) orig.apply(base, arguments); } catch (e) {}
+      };
+    })(levels[i]);
+    return out;
+  })();
   addEventListener('message', function (ev) { __host.receive(ev.data); });
   addEventListener('unhandledrejection', function (ev) { __send({ type: 'error', message: String(ev.reason && ev.reason.message || ev.reason) }); });
-  function __user(qua, __host, __send, __makeQua, ${SHADOWED_WORKER_GLOBALS.join(', ')}) {
+  function __user(qua, console, __host, __send, __makeQua, ${SHADOWED_WORKER_GLOBALS.join(', ')}) {
     'use strict';
 ${js}
   }
-  try { __user(__host.qua); } catch (e) { __send({ type: 'error', message: String(e && e.message || e) }); return; }
+  try { __user(__host.qua, __console); } catch (e) { __send({ type: 'error', message: String(e && e.message || e) }); return; }
   __send({ type: 'ready' });
 })();
 `
