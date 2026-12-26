@@ -12,12 +12,13 @@ import { bindingIdOf, isBindingRowHidden, setBindingRowPrefs, setPluginBindings,
 import { t } from '../../core/infra/msg.ts'
 import type { App, CommandDecl, Handler } from '../../core/infra/ports.ts'
 import { moveRowOrder, withRowHidden, withRowOrder } from '../../core/infra/row-prefs.ts'
-import { entryBytes, zipEntries } from '../../core/infra/zip.ts'
-import type { PluginAdminApi, PluginInstallResult, PluginItem, PluginLogEntry, PluginLogLevel, PluginRowItem, PluginRowKind } from '../../core/plugin/api.ts'
+import type { MarketPlanResult, MarketSearchState, MarketUpdate, MarketUpdateState, PluginAdminApi, PluginInstallPlan, PluginInstallResult, PluginItem, PluginLogEntry, PluginLogLevel, PluginRowItem, PluginRowKind } from '../../core/plugin/api.ts'
 import type { Layers } from '../../ui/overlay/layers.ts'
 import { openFloatingPanel, type FloatingPanelHandle } from '../../ui/overlay/plugin-float.ts'
 import type { ThemeDefinition } from '../../core/theme/definition.ts'
-import { pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry } from '../../core/plugin/manifest.ts'
+import { isMarketRepo, diffPermissions, parseRepoInput, releaseIssue, versionNewer, type MarketRelease, type MarketRepo } from '../../core/plugin/market.ts'
+import { isPluginSource, parsePluginManifest, pluginText, resolvePlugins, settingValues, type BrokenPlugin, type LoadedPlugin, type PluginRawEntry, type PluginSource } from '../../core/plugin/manifest.ts'
+import { checkPluginFiles, readPluginZip, type PluginZipFile } from '../../core/plugin/zip-package.ts'
 import { panelUrl } from '../../core/plugin/panel.ts'
 import { buildPluginWorkerSource, parsePluginMessage, type PluginCall, type PluginContribution, type PluginEvent } from '../../core/plugin/sandbox.ts'
 import type { Prefs } from '../../core/storage/prefs.ts'
@@ -25,13 +26,17 @@ import { panelTheme } from './panel-theme.ts'
 
 export interface PluginHostBridge {
   pluginsList?(): Promise<unknown>
-  pluginsInstall?(files: unknown, replace: boolean, dev: boolean): Promise<unknown>
+  pluginsInstall?(files: unknown, replace: boolean, dev: boolean, source?: unknown): Promise<unknown>
   onPluginsChanged?(cb: () => void): void
   pluginsRemove?(key: string): Promise<unknown>
   pluginsReveal?(): Promise<unknown>
   pluginsDataGet?(key: string): Promise<unknown>
   pluginsDataSet?(key: string, name: string, value: unknown): Promise<unknown>
   pluginsFetch?(key: string, url: string, init: unknown): Promise<unknown>
+  /** 市集：topic 搜索、仓库详情、下载并校验资产（都住主进程；这里只转发） */
+  marketSearch?(force: boolean): Promise<unknown>
+  marketDetail?(input: string, force: boolean): Promise<unknown>
+  marketDownload?(input: string): Promise<unknown>
 }
 
 /**
@@ -473,16 +478,160 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
 
   /* ------------------------------------------------------------ 管理 */
 
-  async function install(files: readonly { path: string; data: Uint8Array }[], replace: boolean, dev = false): Promise<PluginInstallResult> {
-    // zip 里常常多套一层文件夹：以 plugin.json 所在的那一层为根
-    const at = files.map((f) => f.path).filter((x) => x === 'plugin.json' || x.endsWith('/plugin.json')).sort((a, b) => a.length - b.length)[0]
-    if (at === undefined) return { ok: false, reason: 'manifest-missing' }
-    const root = at.slice(0, at.length - 'plugin.json'.length)
-    const inside = files.filter((f) => f.path.startsWith(root)).map((f) => ({ path: f.path.slice(root.length), data: f.data }))
-    const r = await deps.bridge.pluginsInstall?.(inside.filter((f) => !/(^|\/)(\.|node_modules\/)/.test(f.path)), replace, dev)
+  /** 装已经读进来的文件（新建插件的模板、zip 解包之后）：整包判据走 `checkPluginFiles`，不另写一份 */
+  async function installFiles(files: readonly PluginZipFile[], replace: boolean, dev = false, source?: PluginSource): Promise<PluginInstallResult> {
+    const checked = checkPluginFiles(files)
+    if (!checked.ok) return { ok: false, reason: checked.reason }
+    const r = await deps.bridge.pluginsInstall?.(files.filter((f) => !/(^|\/)(\.|node_modules\/)/.test(f.path)), replace, dev, source)
     if (!isRecord(r) || r.ok !== true) return { ok: false, reason: isRecord(r) && typeof r.reason === 'string' ? r.reason : 'io' }
     await load()
     return { ok: true, id: String(r.id) }
+  }
+
+  /** zip 字节 → 预算／解包／校验 → 宿主落盘。手动选的 zip 与市集下载的字节都走这一条 */
+  async function installZip(zip: Uint8Array, replace: boolean, source?: PluginSource): Promise<PluginInstallResult> {
+    const read = await readPluginZip(zip)
+    if (!read.ok) return { ok: false, reason: read.reason }
+    return installFiles(read.files, replace, false, source)
+  }
+
+  /* ------------------------------------------------------------ 市集（GitHub） */
+
+  type MarketFailureLike = { ok: false; reason: string; retryAt?: number }
+  type MarketDetailOk = { ok: true; repo: MarketRepo; release: MarketRelease | null; manifestText?: string; stale?: boolean }
+
+  const marketSearch = async (force = false): Promise<MarketSearchState> => {
+    if (!deps.bridge.marketSearch) return { status: 'error', repos: [], error: 'offline' }
+    let raw: unknown
+    try {
+      raw = await deps.bridge.marketSearch(force)
+    } catch {
+      raw = null
+    }
+    if (!isRecord(raw) || raw.ok !== true || !Array.isArray(raw.repos)) {
+      return { status: 'error', repos: [], error: isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : 'network' }
+    }
+    const repos = (raw.repos as unknown[]).filter(isMarketRepo)
+    return {
+      status: 'ready',
+      repos,
+      ...(typeof raw.fetchedAt === 'number' ? { fetchedAt: raw.fetchedAt } : {}),
+      ...(raw.stale === true ? { stale: true } : {}),
+    }
+  }
+
+  const fetchDetail = async (input: string, force = false): Promise<MarketDetailOk | MarketFailureLike> => {
+    if (!deps.bridge.marketDetail) return { ok: false, reason: 'offline' }
+    let raw: unknown
+    try {
+      raw = await deps.bridge.marketDetail(input, force)
+    } catch {
+      raw = null
+    }
+    if (!isRecord(raw) || raw.ok !== true || !isMarketRepo(raw.repo) || (raw.release !== null && !isRecord(raw.release))) {
+      return { ok: false, reason: isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : 'network' }
+    }
+    return {
+      ok: true,
+      repo: raw.repo,
+      release: (raw.release as MarketRelease | null) ?? null,
+      ...(typeof raw.manifestText === 'string' ? { manifestText: raw.manifestText } : {}),
+      ...(raw.stale === true ? { stale: true } : {}),
+    }
+  }
+
+  /** 只算「装什么、要什么权限、会不会替换」，不下载也不落盘 */
+  const marketPlan = async (input: string): Promise<MarketPlanResult> => {
+    if (parseRepoInput(input) === null) return { ok: false, reason: 'bad-repo' }
+    const d = await fetchDetail(input, false)
+    if (!d.ok) return d
+    if (d.release === null) return { ok: false, reason: 'no-release' }
+    const release = d.release
+    const issue = releaseIssue(release)
+    if (issue !== null) return { ok: false, reason: issue }
+    const m = parsePluginManifest(d.manifestText)
+    // 约定：tag `v<version>` 与发布版 plugin.json 的 version 一致，否则更新永远对不上
+    if (m.ok && m.manifest.version !== release.version) return { ok: false, reason: 'version-mismatch' }
+    const manifest = m.ok ? m.manifest : undefined
+    const manifestIssue = m.ok ? undefined : d.manifestText === undefined ? 'manifest-missing' : (m.issues[0] ?? 'manifest-json')
+    const key = manifest?.id
+    const live = key !== undefined ? catalog.plugins.find((p) => p.key === key || p.manifest.id === key) : undefined
+    const broken = key !== undefined ? catalog.broken.find((b) => b.key === key) : undefined
+    const installed: PluginInstallPlan['installed'] = live
+      ? { key: live.key, version: live.manifest.version, ...(live.source !== undefined ? { source: live.source } : {}) }
+      : broken
+        ? { key: broken.key, version: '' }
+        : undefined
+    const sameSource = installed?.source?.kind === 'github' && installed.source.repoId === d.repo.repoId
+    const diff = live && manifest ? diffPermissions(live.manifest, manifest) : undefined
+    return {
+      ok: true,
+      plan: {
+        repo: d.repo,
+        release: { ...release, asset: release.asset! },
+        ...(manifest !== undefined ? { manifest } : {}),
+        ...(manifestIssue !== undefined ? { manifestIssue } : {}),
+        ...(installed !== undefined ? { installed } : {}),
+        sameSource,
+        ...(diff !== undefined ? { diff } : {}),
+      },
+    }
+  }
+
+  /** 用户确认之后才下载：sha256 与计划里的对不上就停下（发布内容可能在两次之间换了） */
+  const marketInstall = async (plan: PluginInstallPlan): Promise<PluginInstallResult> => {
+    if (!isRecord(plan) || !isMarketRepo(plan.repo) || !isRecord(plan.release) || !isRecord(plan.release.asset)) return { ok: false, reason: 'bad-repo' }
+    const asset = plan.release.asset
+    if (typeof asset.sha256 !== 'string') return { ok: false, reason: 'no-digest' }
+    if (!deps.bridge.marketDownload) return { ok: false, reason: 'offline' }
+    let raw: unknown
+    try {
+      raw = await deps.bridge.marketDownload(`${plan.repo.owner}/${plan.repo.name}`)
+    } catch {
+      raw = null
+    }
+    if (!isRecord(raw) || raw.ok !== true) return { ok: false, reason: isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : 'network' }
+    if (!isPluginSource(raw.source) || raw.source.sha256 !== asset.sha256 || raw.source.repoId !== plan.repo.repoId) return { ok: false, reason: 'changed' }
+    const bytes = raw.bytes instanceof Uint8Array ? raw.bytes : raw.bytes instanceof ArrayBuffer ? new Uint8Array(raw.bytes) : null
+    if (bytes === null) return { ok: false, reason: 'zip' }
+    const key = plan.manifest?.id
+    const existsNow = key !== undefined && [...catalog.plugins, ...catalog.broken].some((x) => x.key === key)
+    // 确认框说的是「全新安装」，但在途时同名插件冒出来了：不静默覆盖，让用户重新点一次看清替换确认
+    if (existsNow && plan.installed === undefined) return { ok: false, reason: 'exists' }
+    return installZip(bytes, plan.installed !== undefined, raw.source)
+  }
+
+  /** 只查已装且带出处的插件；逐个走主进程缓存（6h），不并发打 GitHub */
+  const marketCheckUpdates = async (force = false): Promise<MarketUpdateState> => {
+    if (!deps.bridge.marketDetail) return { status: 'idle', updates: {} }
+    const updates: Record<string, MarketUpdate> = {}
+    let failed: string | undefined
+    for (const p of catalog.plugins) {
+      const src = p.source
+      if (src === undefined || src.kind !== 'github') continue
+      const d = await fetchDetail(src.repo, force)
+      if (!d.ok) {
+        if (d.reason !== 'no-repo' && d.reason !== 'no-release') failed = failed ?? d.reason
+        continue
+      }
+      if (d.release === null || releaseIssue(d.release) !== null) continue
+      const release = d.release
+      if (!versionNewer(release.version, p.manifest.version)) continue
+      const m = parsePluginManifest(d.manifestText)
+      // 发布版声明的 id 对不上：不是这个插件的更新（例如仓库改成发另一个包）
+      if (m.ok && m.manifest.id !== p.key) continue
+      const diff = m.ok ? diffPermissions(p.manifest, m.manifest) : undefined
+      updates[p.key] = {
+        key: p.key,
+        repo: d.repo,
+        version: release.version,
+        tag: release.tag,
+        ...(release.notes !== undefined ? { notes: release.notes } : {}),
+        ...(m.ok ? { manifest: m.manifest } : {}),
+        ...(diff !== undefined ? { diff } : {}),
+      }
+    }
+    return { status: 'ready', updates, ...(failed !== undefined ? { error: failed } : {}) }
   }
 
   const api: PluginAdminApi = {
@@ -500,17 +649,13 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
           state: r ? r.state : known !== undefined && !allowed(p) ? 'changed' : 'off',
           ...(r?.error !== undefined ? { error: r.error } : {}),
           settings: settingValues(p.manifest, deps.prefs().pluginSettings[p.key]),
+          ...(p.source !== undefined ? { source: p.source } : {}),
         }
       }),
     }),
+    market: { search: marketSearch, plan: marketPlan, install: marketInstall, checkUpdates: marketCheckUpdates },
     async install(zip, replace = false) {
-      try {
-        const files: { path: string; data: Uint8Array }[] = []
-        for (const [path, entry] of zipEntries(zip)) if (!path.endsWith('/')) files.push({ path: path.replace(/\\/g, '/'), data: await entryBytes(entry) })
-        return await install(files, replace)
-      } catch {
-        return { ok: false, reason: 'zip' }
-      }
+      return installZip(zip, replace)
     },
     async create() {
       const taken = new Set([...catalog.plugins, ...catalog.broken].map((p) => p.key))
@@ -522,7 +667,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
         const text = f.path === 'plugin.json' ? `${JSON.stringify({ ...(JSON.parse(f.text) as object), id: idOf(), name }, null, 2)}\n` : f.text
         return { path: f.path, data: new TextEncoder().encode(text) }
       })
-      const r = await install(files, false, true)
+      const r = await installFiles(files, false, true)
       // 自己建的，建它就是为了用：直接打开
       if (r.ok) api.setEnabled(r.id, true)
       return r

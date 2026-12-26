@@ -101,13 +101,17 @@ const qua = {
   onQuickNoteTheme: (cb: (theme: unknown) => void): void => void ipcRenderer.on('qua:quick-note/theme', (_e, theme: unknown) => cb(theme)),
   /** 插件：包文件、各自的数据、代发网络请求（权限在渲染层判，网址名单在主进程判） */
   pluginsList: (): Promise<unknown> => ipcRenderer.invoke('qua:plugins/list'),
-  pluginsInstall: (files: unknown, replace: boolean, dev: boolean): Promise<unknown> => ipcRenderer.invoke('qua:plugins/install', files, replace, dev),
+  pluginsInstall: (files: unknown, replace: boolean, dev: boolean, source?: unknown): Promise<unknown> => ipcRenderer.invoke('qua:plugins/install', files, replace, dev, source),
   onPluginsChanged: (cb: () => void): void => void ipcRenderer.on('qua:plugins/changed', () => cb()),
   pluginsRemove: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:plugins/remove', key),
   pluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:plugins/reveal'),
   pluginsDataGet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:plugins/data-get', key),
   pluginsDataSet: (key: string, name: string, value: unknown): Promise<unknown> => ipcRenderer.invoke('qua:plugins/data-set', key, name, value),
   pluginsFetch: (key: string, url: string, init: unknown): Promise<unknown> => ipcRenderer.invoke('qua:plugins/fetch', key, url, init),
+  /** 插件市集：只传仓库串或刷新开关；GitHub 地址、白名单与 sha256 校验全在主进程 */
+  marketSearch: (force: boolean): Promise<unknown> => ipcRenderer.invoke('qua:market/search', force),
+  marketDetail: (input: string, force: boolean): Promise<unknown> => ipcRenderer.invoke('qua:market/detail', input, force),
+  marketDownload: (input: string): Promise<unknown> => ipcRenderer.invoke('qua:market/download', input),
   /** 后台常驻（设置·界面）：设备偏好经主进程建/收系统托盘，回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:background/set', enabled),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {

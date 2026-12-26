@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, watch } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, relative, sep } from 'node:path'
-import { isPluginFile, parsePluginManifest, PLUGIN_BYTES_MAX, PLUGIN_DEV_MARK, PLUGIN_FILES_MAX, PLUGIN_ID_RE, type PluginRawEntry } from '../src/core/plugin/manifest.ts'
+import { isPluginFile, isPluginSource, parsePluginManifest, PLUGIN_BYTES_MAX, PLUGIN_DEV_MARK, PLUGIN_FILES_MAX, PLUGIN_ID_RE, PLUGIN_SOURCE_FILE, type PluginRawEntry } from '../src/core/plugin/manifest.ts'
 import { PANEL_BRIDGE_SOURCE, PANEL_CSP, PLUGIN_BRIDGE_PATH, withPanelBridge } from '../src/core/plugin/panel.ts'
 
 const DATA_MAX = 8 * 1024 * 1024
@@ -85,12 +85,21 @@ export function createPluginStore(root: string, netFetch: (url: string, init: Re
       const jsText = text.get('index.js')
       const m = parsePluginManifest(manifestText)
       const css = m.ok ? Object.fromEntries(m.manifest.themes.map((x) => [x.file, text.get(x.file) ?? ''])) : {}
+      // 出处是点文件：不算指纹、不经面板协议提供，只在升级时认来源
+      let source: PluginRawEntry['source']
+      try {
+        const rawSource: unknown = JSON.parse(await readFile(join(base, PLUGIN_SOURCE_FILE), 'utf8'))
+        if (isPluginSource(rawSource)) source = rawSource
+      } catch {
+        // 没有出处或损坏：按本地安装对待
+      }
       return {
         key,
         digest: hash.digest('hex'),
         css,
         files,
         ...(existsSync(join(base, DEV_MARK)) ? { dev: true } : {}),
+        ...(source !== undefined ? { source } : {}),
         ...(manifestText !== undefined ? { manifestText } : {}),
         ...(jsText !== undefined ? { jsText } : {}),
       }
@@ -171,8 +180,8 @@ export function createPluginStore(root: string, netFetch: (url: string, init: Re
       }
     },
 
-    /** `dev`：应用里新建的，做个记号 */
-    async install(files: unknown, replace: unknown, dev: unknown = false): Promise<Done & { id?: string }> {
+    /** `dev`：应用里新建的，做个记号；`source`：从市集装的（校验后写成点文件 `.source.json`） */
+    async install(files: unknown, replace: unknown, dev: unknown = false, source?: unknown): Promise<Done & { id?: string }> {
       if (!Array.isArray(files) || files.length === 0 || files.length > PLUGIN_FILES_MAX) return { ok: false, reason: 'files' }
       const list: PluginFile[] = []
       let total = 0
@@ -197,6 +206,7 @@ export function createPluginStore(root: string, netFetch: (url: string, init: Re
           await writeFile(p, f.data)
         }
         if (dev === true) await writeFile(join(temp, DEV_MARK), '')
+        if (isPluginSource(source)) await writeFile(join(temp, PLUGIN_SOURCE_FILE), `${JSON.stringify(source)}\n`, 'utf8')
         if (existsSync(target)) await rename(target, old)
         try {
           await rename(temp, target)

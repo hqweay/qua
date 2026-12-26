@@ -1,5 +1,6 @@
 /** 插件管理面的能力契约（纯类型）：`app/wiring/plugins.ts` 实现，设置页只消费。 */
-import type { BrokenPlugin, PluginManifest } from './manifest.ts'
+import type { BrokenPlugin, PluginManifest, PluginSource } from './manifest.ts'
+import type { MarketRelease, MarketRepo, PermissionDiff } from './market.ts'
 
 export interface PluginItem {
   key: string
@@ -15,6 +16,8 @@ export interface PluginItem {
   runs: boolean
   /** 自己在改的：存盘就生效 */
   dev: boolean
+  /** 从市集装的：出处（仓库、tag、资产 sha256）；手工/本地装的没有 */
+  source?: PluginSource
 }
 
 export interface PluginSnapshot {
@@ -47,6 +50,57 @@ export interface PluginLogEntry {
 
 export type PluginInstallResult = { ok: true; id: string } | { ok: false; reason: string; id?: string }
 
+/** 市集仓库详情（Release ＋ 发布版清单）算出来的待确认安装计划；确认之前不下载 */
+export interface PluginInstallPlan {
+  repo: MarketRepo
+  release: MarketRelease
+  /** 发布 tag 上的根 `plugin.json` 解析结果（读不到／不合法时没有） */
+  manifest?: PluginManifest
+  /** 清单读不到／不合法的原因码；有它时确认框说明「权限以内里安装的为准」 */
+  manifestIssue?: string
+  /** 已装的同 id 插件（坏包也算占着这个 id） */
+  installed?: { key: string; version: string; source?: PluginSource }
+  /** 与已装同 id 插件来自同一个 GitHub 仓库（数字 id 相同） */
+  sameSource: boolean
+  /** 相对已装清单的权限与联网名单差（有已装清单时才有） */
+  diff?: PermissionDiff
+}
+
+export type MarketPlanResult = { ok: true; plan: PluginInstallPlan } | { ok: false; reason: string }
+
+export interface MarketSearchState {
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  repos: readonly MarketRepo[]
+  fetchedAt?: number
+  /** 本次显示的是过期缓存（刷新失败/限流时的退路） */
+  stale?: boolean
+  error?: string
+}
+
+export interface MarketUpdate {
+  key: string
+  repo: MarketRepo
+  version: string
+  tag: string
+  notes?: string
+  manifest?: PluginManifest
+  diff?: PermissionDiff
+}
+
+export interface MarketUpdateState {
+  status: 'idle' | 'loading' | 'ready'
+  updates: Readonly<Record<string, MarketUpdate>>
+  error?: string
+}
+
+/** 市集：查列表、算安装计划（不下载）、确认后下载安装、给已装插件查更新 */
+export interface PluginMarketApi {
+  search(force?: boolean): Promise<MarketSearchState>
+  plan(input: string): Promise<MarketPlanResult>
+  install(plan: PluginInstallPlan): Promise<PluginInstallResult>
+  checkUpdates(force?: boolean): Promise<MarketUpdateState>
+}
+
 export interface PluginAdminApi {
   snapshot(): PluginSnapshot
   /** 装一个 zip 包；同名已装时返回 `exists`，确认后带 `replace` 再来一次 */
@@ -66,4 +120,6 @@ export interface PluginAdminApi {
   moveRow(kind: PluginRowKind, id: string, delta: -1 | 1): void
   /** 该插件最近一轮运行的输出（最多几十条；停用后保留到下次启动） */
   logs(key: string): readonly PluginLogEntry[]
+  /** 插件市集（GitHub）；没有桌面网络桥时调用会得到失败回执，不抛 */
+  market: PluginMarketApi
 }

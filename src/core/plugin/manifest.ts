@@ -104,6 +104,8 @@ export interface PluginRawEntry {
   digest: string
   /** 包内全部文件名（不含被忽略的隐藏文件与 node_modules）；有它才能验声明文件真的在 */
   files?: readonly string[]
+  /** 从市集装的：来源（文件夹里的 `.source.json`）；手工装或本地目录没有 */
+  source?: PluginSource
   readError?: string
 }
 
@@ -115,6 +117,35 @@ export interface LoadedPlugin {
   themes: readonly ThemeDefinition[]
   dev: boolean
   digest: string
+  /** 从市集装的：来源。升级只认同一个仓库，异源同名要先当「替换」确认 */
+  source?: PluginSource
+}
+
+/** 安装出处。点文件 `.source.json` 与磁盘同处插件目录；点开头 ⇒ 不进整包指纹、不被面板协议提供 */
+export const PLUGIN_SOURCE_FILE = '.source.json'
+
+export interface PluginSource {
+  kind: 'github'
+  /** `owner/repo`，按 GitHub 返回的写法 */
+  repo: string
+  /** 仓库数字 id：改仓库名不变，判断「同一来源」只认它 */
+  repoId: number
+  tag: string
+  /** Release 资产名（约定 `plugin.zip`） */
+  asset: string
+  /** 资产的 sha256（Release API `assets[].digest`，去掉 `sha256:` 前缀） */
+  sha256: string
+}
+
+const SOURCE_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
+
+export function isPluginSource(v: unknown): v is PluginSource {
+  if (!isRecord(v) || v.kind !== 'github') return false
+  if (typeof v.repo !== 'string' || !SOURCE_REPO_RE.test(v.repo) || v.repo.endsWith('/.') || v.repo.endsWith('/..')) return false
+  if (typeof v.repoId !== 'number' || !Number.isInteger(v.repoId) || v.repoId <= 0) return false
+  if (typeof v.tag !== 'string' || v.tag.length === 0 || v.tag.length > 100 || /[\s\u0000-\u001f]/.test(v.tag)) return false
+  if (typeof v.asset !== 'string' || v.asset.length === 0 || v.asset.length > 200 || /[\s/\\]/.test(v.asset)) return false
+  return typeof v.sha256 === 'string' && /^[0-9a-f]{64}$/.test(v.sha256)
 }
 export interface BrokenPlugin {
   key: string
@@ -272,7 +303,7 @@ export function resolvePlugins(entries: readonly PluginRawEntry[], locale: 'zh' 
       : []
     if (themes.some((x) => x.css.trim() === '' || themeCssIssues(x.css).length > 0)) issues.push('theme-css')
     if (m.ok && plugins.some((p) => p.manifest.id === m.manifest.id)) issues.push('duplicate')
-    if (m.ok && issues.length === 0) plugins.push({ key: e.key, manifest: m.manifest, ...(e.jsText !== undefined ? { js: e.jsText } : {}), themes, dev: e.dev === true, digest: e.digest })
+    if (m.ok && issues.length === 0) plugins.push({ key: e.key, manifest: m.manifest, ...(e.jsText !== undefined ? { js: e.jsText } : {}), themes, dev: e.dev === true, digest: e.digest, ...(e.source !== undefined ? { source: e.source } : {}) })
     else broken.push({ key: e.key, name: m.ok ? pluginText(m.manifest.name, 'zh') : (m.name ?? e.key), issues })
   }
   return { plugins, broken }

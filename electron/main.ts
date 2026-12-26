@@ -84,6 +84,7 @@ import { KernelRegistry } from './kernel-registry.ts'
 import { installQuickNote } from './quick-note.ts'
 import { createBossKeyController } from './boss-key.ts'
 import { createPluginStore } from './plugins.ts'
+import { createPluginMarket } from './market.ts'
 import { PLUGIN_SCHEME } from '../src/core/plugin/panel.ts'
 import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
 import { trayIconCandidates, trayIconRepresentations } from './tray-icon.ts'
@@ -891,6 +892,13 @@ const http = createHttpTransports({
   net: (input, init) => net.fetch(String(input), init),
 })
 
+/** 插件市集的 GitHub 请求与缓存（渲染层 CSP 连不到外网；地址与白名单只在主进程里拼） */
+const pluginMarket = createPluginMarket({
+  root: QUA_DATA_ROOT,
+  net: (url, init) => http.net(url, init),
+  userAgent: `qua/${app.getVersion()}`,
+})
+
 /**
  * 库管理器：一库一窗、会话、IPC 路由。
  *
@@ -1035,8 +1043,11 @@ ipcMain.handle('qua:external/remap', async (e, rootId: unknown) => {
 /* ------------------------------------------------------------ 插件 */
 
 ipcMain.handle('qua:plugins/list', () => pluginStore.list())
-ipcMain.handle('qua:plugins/install', (_e, files: unknown, replace: unknown, dev: unknown) => pluginStore.install(files, replace, dev))
+ipcMain.handle('qua:plugins/install', (_e, files: unknown, replace: unknown, dev: unknown, source: unknown) => pluginStore.install(files, replace, dev, source))
 ipcMain.handle('qua:plugins/remove', (_e, key: unknown) => pluginStore.remove(key))
+ipcMain.handle('qua:market/search', (_e, force: unknown) => pluginMarket.search(force === true))
+ipcMain.handle('qua:market/detail', (_e, input: unknown, force: unknown) => pluginMarket.detail(typeof input === 'string' ? input : '', force === true))
+ipcMain.handle('qua:market/download', (_e, input: unknown) => pluginMarket.download(typeof input === 'string' ? input : ''))
 ipcMain.handle('qua:plugins/reveal', async () => {
   await pluginStore.list()
   return { ok: (await shell.openPath(pluginStore.dir)) === '' }
