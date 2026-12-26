@@ -659,6 +659,14 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：无。图标走 `createIcon`。
 - **反证两向**（已跑）：`sql-result.ts` 的一处 `textContent` 换成 `innerHTML`、另一处写成 `['innerHTML']` ⇒ 各报一行；还原即绿。
 
+### `[85]` 视图宿主里的身体只在 `dropBodies` 一处拆
+
+- **查**：`src/ui/query/query-view.ts` 里类型为 `View… | null` 的字段没登记进 `BODY_OF_KIND`，或在 `dropBodies` 以外单独 `dispose()`。
+- **为什么**：拆卸清单曾手抄四份，整体拆掉时漏了页签与分组表格。它们的编辑器离了屏幕还在听整库的改动，不报错，只是越用越慢。
+- **白名单**：`ViewOptionsPanel` 是浮层面板、`ViewSelection` 是选择状态，都不是身体。
+- **反证两向**（已跑）：`BODY_OF_KIND` 删掉 `tabs`、`dispose()` 里补一句 `this.cards?.dispose()` ⇒ 各报一行；还原即绿。
+- **配套**：`BODY_OF_KIND` 按 `StoredViewKind` 穷尽，新增一种看法忘了登记会编译不过。
+
 ---
 
 ## 7. 维护姿势

@@ -1434,6 +1434,8 @@ export interface App {
    * 只对页签视图有意义；别的 kind 当场拒绝。
    */
   viewSetTabsDirection(owner: ViewOwnerRef, viewId: string, direction: TabsDirection): boolean
+  /** 分栏各列占几份（键是列首块 id）；`null` ＝ 各列等宽。只对分栏视图有意义 */
+  viewSetColumnWidths(owner: ViewOwnerRef, viewId: string, widths: Record<string, number> | null): boolean
   /** 导图的铺开方向：`both`（双侧，缺省）／`right`（单侧向右）。只对导图视图有意义 */
   viewSetMindmapDirection(owner: ViewOwnerRef, viewId: string, direction: MindmapDirection): boolean
   /**

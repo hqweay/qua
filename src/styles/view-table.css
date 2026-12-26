@@ -973,6 +973,49 @@ button.queryview-chip:hover {
   /* 焦点就是光标：contenteditable 宿主不画浏览器默认焦点框（与 #editor/.mount-editor/.queryview-editor 同一口径） */
   outline: none;
 }
+/* 分栏：一块一列。列宽是份数（`flex-grow`，由视图写），窗口缩放时比例不变；
+   放不下时整排改成上下排，分隔线跟着退场。 */
+.vcols-view {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.vcols-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.vcols-editor {
+  min-width: 0;
+  outline: none;
+}
+/* 可抓的地方比看见的线宽 */
+.vcols-divider {
+  position: relative;
+  flex: 0 0 var(--ui-gap-5);
+  cursor: col-resize;
+  touch-action: none;
+}
+.vcols-divider::before {
+  content: '';
+  position: absolute;
+  inset: 0 50%;
+  width: var(--ui-sep);
+  background: var(--ui-border-subtle);
+}
+.vcols-divider:hover::before,
+.vcols-divider[data-active='1']::before {
+  background: var(--ui-accent);
+}
+.vcols-view[data-stacked] {
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+}
+.vcols-view[data-stacked] > .vcols-col {
+  flex-basis: auto;
+}
+.vcols-view[data-stacked] > .vcols-divider {
+  display: none;
+}
 /* 软卡片外壳（与侧槽卡同一套材质）：卡底抬一档 raised（比面板亮一档）、1px 发丝边、
    shadow-low、12px 圆角。内容卡没有卡头/三颗按钮——状态仍由选择框、悬停与选中底色表达。 */
 .vcard {

@@ -1684,6 +1684,11 @@ export const MSG = {
   'ui.view.kind.calendar': '日历',
   'ui.view.kind.mindmap': '思维导图',
   'ui.view.kind.tabs': '页签',
+  'ui.view.kind.columns': '分栏',
+  'ui.columns.empty': '还没有内容，点「新建一列」开始',
+  'ui.columns.resize': '拖动调整列宽，双击恢复等宽',
+  'ui.columns.equal': '各列等宽',
+  'ui.columns.newTitle': '在最右边加一列',
   'ui.view.structureOnlyChildren': '按一级子块分组只用于一个块的卡片视图',
   /* 页签的方向：横排是缺省（纯渲染差异 ⇒ 配置位；激活项是页签自己的状态） */
   'ui.tabs.direction.h': '横向',
@@ -1986,6 +1991,7 @@ export const MSG = {
   'cmd.view.set-group': '设置分组',
   'cmd.view.pick': '多选',
   'cmd.view.set-tabs-direction': '切换页签方向',
+  'cmd.view.set-column-widths': '调整分栏宽度',
   'cmd.view.set-mindmap-direction': '切换导图铺开方向',
   'cmd.view.set-cards-preset': '切换卡片形式',
   'cmd.view.set-cards-columns': '设置每行卡片数',
@@ -2475,6 +2481,7 @@ export const MSG = {
   'menu.kw.automation': '自动化',
   'menu.kw.embed': '露面',
   'menu.kw.view': '看法',
+  'menu.kw.columns': '多列 并排 两栏',
   'menu.kw.mermaid': '图表 流程图',
 
   /* ---------------------------------------------------------------- 浮层标题 */

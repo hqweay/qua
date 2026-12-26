@@ -3860,6 +3860,35 @@ const blankComments = (s) =>
   })
 }
 
+/* [85] 视图宿主里每种身体都登记在拆卸表里，拆卸只走 dropBodies */
+{
+  const file = 'src/ui/query/query-view.ts'
+  const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+  const line = (i) => src.slice(0, i).split('\n').length
+  const table = /const BODY_OF_KIND = \{([\s\S]*?)\}/.exec(src)?.[1] ?? ''
+  const listed = new Set([...table.matchAll(/:\s*'(\w+)'/g)].map((m) => m[1]).concat('grouped'))
+  const from = src.indexOf('private dropBodies(')
+  const to = from < 0 ? -1 : src.indexOf('\n  }\n', from)
+  const fields = [...src.matchAll(/\bprivate (\w+): (View\w+) \| null/g)].filter((m) => m[2] !== 'ViewOptionsPanel' && m[2] !== 'ViewSelection')
+  const hits = []
+  for (const m of fields) {
+    if (!listed.has(m[1])) hits.push(`${file}:${line(m.index)} ${m[1]} 没登记进 BODY_OF_KIND：切走时不会拆`)
+    for (const d of src.matchAll(new RegExp(`this\\.${m[1]}\\??\\.dispose\\(`, 'g')))
+      if (d.index < from || d.index > to) hits.push(`${file}:${line(d.index)} 单独拆 ${m[1]}：拆卸清单又抄了一份`)
+  }
+  const idle = from < 0 || fields.length < 2 || listed.size < 2
+  add({
+    id: 85,
+    title: '视图宿主里每种身体都登记在一张拆卸表里，拆卸只走 `dropBodies`',
+    method: `${file} 里类型为 View… | null 的字段都要出现在 BODY_OF_KIND（或 grouped）；\`this.<字段>.dispose()\` 不许写在 dropBodies 以外`,
+    scope: `${file}（${fields.length} 种身体）`,
+    whitelist: 'ViewOptionsPanel 是浮层面板、ViewSelection 是选择状态，都不是身体',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到身体字段或 dropBodies：改名了，本条在空转'] : hits,
+    note: '拆卸清单曾手抄四份，整体拆掉时漏了页签与分组表格：它们的编辑器一直在后台听整库的改动，不报错。反证：BODY_OF_KIND 删掉 tabs、或在 dispose 里补一句 this.cards?.dispose() ⇒ 各报一行；还原即绿',
+  })
+}
+
 /* [83] 真实悬浮预览只有一个控制器、每个显示入口都留下真实目标 */
 {
   const hits = []
