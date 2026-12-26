@@ -592,7 +592,7 @@ export interface App {
    * **打开媒体封面来源浮层**（上传／链接／粘贴，与图片属性同一个组件）：
    * 卡片上的封面入口与块配置行共用；写入走 `_poster` 事务。
    */
-  openMediaCoverPicker(blockId: string, anchor: DOMRect, trigger: HTMLElement): void
+  openMediaCoverPicker(blockId: string, trigger: HTMLElement): void
   /**
    * **属性值粘贴图片**：把一次粘贴里的图片全部入库，把内容 hash 列表交给回调。
    *
@@ -970,7 +970,7 @@ export interface App {
    * `anchor` 缺省锚在当前光标；`autofocus` 把光标放进「添加别名」输入框
    * （无名块被打成标签的那条路用）。属性面板的脸行不经过这里：它就地换脸。
    */
-  openBlockConfig(blockId: string, opts?: { anchor?: DOMRect | HTMLElement | null; autofocus?: boolean }): void
+  openBlockConfig(blockId: string, opts?: { anchor?: HTMLElement | (() => DOMRect | null) | null; autofocus?: boolean }): void
   /**
    * 打开数学式的源编辑器（浮层）。`id` 是行内数学式的 run id，或数学块的块 id；
    * 找不到返回 false。插入命令用它把「建出来」直接接到「开始写」。
@@ -1462,7 +1462,7 @@ export interface App {
    */
   setViewPaths(owner: ViewOwnerRef, showPaths: false | null): boolean
   /** 打开**切片构建器**：与「视图… → 编辑切片…」同一台浮层（点抬头 chip 也走这里） */
-  openViewSlice(owner: ViewOwnerRef, viewId: string, anchor?: DOMRect | null): void
+  openViewSlice(owner: ViewOwnerRef, viewId: string, anchor?: (() => DOMRect | null) | null): void
   /** 从刚才右键的那条结果开始多选；不在结果里返回 `false` */
   pickResult(): boolean
   /** 「视图…」菜单：列出默认看法 ＋ 已有视图 ＋ 新建…（**纯 UI**，落在装配层） */
@@ -1583,7 +1583,7 @@ export interface App {
   /** 打开当前视图的页内查找（⌘F）；没有可见的块编辑器时不处理 */
   openFind(): boolean
   showMenu(req: MenuRequest): void
-  showPopover(render: (host: HTMLElement) => void, anchor: DOMRect | null): void
+  showPopover(render: (host: HTMLElement) => void, anchor: (() => DOMRect | null) | null): void
   closeLayers(): void
   showPanel(kind: PanelKind): void
   copy(text: string, label?: string): void

@@ -64,7 +64,6 @@ import { coverRows } from './cover-config.ts'
  * 单值替换还是多值追加由值控件裁量。
  */
 export interface AssetSourceRequest {
-  anchor: DOMRect
   trigger: HTMLElement
   many: boolean
   hasValue: boolean
@@ -240,7 +239,7 @@ export interface PropertiesDeps {
    * 点击开的是块配置弹窗（脸面板直接展开），写与「最近」记账都在弹窗那条路上；
    * 与弹窗头部脸位同判据——任意块都有脸，入口不按露面位限流。
    */
-  pickFace?: (b: Block, anchor: DOMRect) => void
+  pickFace?: (b: Block, anchor: DOMRect, trigger?: HTMLElement) => void
   /** 把一个块 id 变成人能读的名字（`ref` 值的显示） */
   refLabel: (targetId: string) => string
   /**
@@ -702,7 +701,7 @@ export class PropertiesPanel {
       dot.style.setProperty('--swatch', identityColorCss(color))
       btn.appendChild(dot)
     }
-    btn.addEventListener('click', () => this.deps.pickFace?.(target, btn.getBoundingClientRect()))
+    btn.addEventListener('click', () => this.deps.pickFace?.(target, btn.getBoundingClientRect(), btn))
     return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), btn, 'lucide:palette')
   }
 

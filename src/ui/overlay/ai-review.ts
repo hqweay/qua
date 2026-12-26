@@ -9,7 +9,7 @@ import type { Layers } from './layers.ts'
 
 export interface AiReviewOpenOpts {
   layers: Layers
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   trigger?: HTMLElement
   count: number
   /** 实际将发送的字符数（system + user）；让成本在调用那一刻可见 */

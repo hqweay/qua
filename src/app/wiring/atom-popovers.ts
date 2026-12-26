@@ -155,7 +155,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
 
   const showAtomPopover = (
     a: RunWithId,
-    anchor: DOMRect | null | (() => DOMRect | null),
+    anchor: (() => DOMRect | null) | null,
     opts?: { focus?: 'anchor' | 'link' | 'math'; trigger?: { el?: HTMLElement; key?: string } },
   ): void => panelPopover(panelDeps, a, anchor, deps.objFieldDeps(), opts)
 

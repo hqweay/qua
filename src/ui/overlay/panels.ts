@@ -74,13 +74,12 @@ export interface PanelDeps {
   embedAtom: (atomId: string, view: 'mirror' | 'table') => void
   closePopover: () => void
   /**
-   * @param anchor 锚点：可以直接给矩形，也可以给**取矩形的函数**。
-   *   后者才是桌面端该用的形态——浮层要跟着锚点走（拖窗口、滚动正文），
-   *   而一个矩形快照记不住自己指向谁。见 `ui/layers.ts` 的 `openPopover`。
+   * @param anchor 取矩形的实时函数：滚动/拖窗后每帧重算；`null` ＝ 锚点没了（自动收起）。
+   *   不收矩形快照——快照记不住自己指向谁，见 `ui/layers.ts` 的 `openPopover`。
    */
   openPopover: (
     render: (host: HTMLElement) => void,
-    anchor: DOMRect | null | (() => DOMRect | null),
+    anchor: (() => DOMRect | null) | null,
     /** 这次打开的触发者；给了它，同一触发者再点一次＝收起（toggle，见 `layers.openPopover`） */
     trigger?: { el?: HTMLElement; key?: string },
     /** 浮层关闭时的回调（开关型触发者用它回写 `aria-expanded` 之类的开合状态） */
@@ -283,7 +282,7 @@ export function showTagFieldsPopover(
   deps: PanelDeps,
   hostId: string,
   tagId: string,
-  anchor: DOMRect | null | (() => DOMRect | null),
+  anchor: (() => DOMRect | null) | null,
   fields: ObjFieldDeps,
   trigger?: { el?: HTMLElement; key?: string },
   onClose?: () => void,
@@ -813,7 +812,7 @@ export function renderMathComposer(host: HTMLElement, deps: MathComposerDeps): v
 export function showAtomPopover(
   deps: PanelDeps,
   a: RunWithId,
-  rect: DOMRect | null | (() => DOMRect | null),
+  rect: (() => DOMRect | null) | null,
   fields?: ObjFieldDeps,
   opts?: {
     /**

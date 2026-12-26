@@ -432,7 +432,6 @@ function mountImageGallery(
       return
     }
     open({
-      anchor: trigger.getBoundingClientRect(),
       trigger,
       many: isMany,
       hasValue: refs.length > 0,
@@ -1360,7 +1359,6 @@ export function makeCellEditor(
       const open = deps?.openAssetSource
       if (!open) return
       open({
-        anchor: trigger.getBoundingClientRect(),
         trigger,
         many,
         hasValue: refs.length > 0,

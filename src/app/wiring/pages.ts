@@ -1995,7 +1995,7 @@ export function setupPages(deps: PagesDeps) {
             }),
           )
         },
-        deps.getEd().caretRect(),
+        () => deps.getEd().caretRect(),
       ),
   }
 

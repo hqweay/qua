@@ -24,7 +24,7 @@ import type { EmojiEntry } from './emoji-catalog.ts'
 
 export interface IconPickerOpts {
   layers: Layers
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   trigger?: HTMLElement
   /** 当前图标值（'' ＝ 无脸）；当前值的那一格标选中态 */
   current: string

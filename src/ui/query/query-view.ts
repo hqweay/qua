@@ -351,7 +351,8 @@ export interface ViewHostDeps {
    */
   openLens?: (opts: {
     render: (host: HTMLElement) => void
-    anchor: DOMRect
+    /** 实时锚点：滚动/重排时每帧重取，矩形快照会停在原地 */
+    anchor: () => DOMRect | null
     trigger: HTMLElement
     placement?: 'below' | 'left' | 'right'
     onClose?: () => void
@@ -2310,7 +2311,7 @@ export class ViewHost {
           },
         )
       },
-      anchor: this.lensAnchor(btn),
+      anchor: () => this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
     })
@@ -2357,9 +2358,11 @@ export class ViewHost {
    * 右槽只有 320px（窄档 180px），拿图标矩形向左开仍会横跨整栏——面板会盖住
    * 下面的行。把锚点推到栏的左缘，面板整体落在主内容一侧，右槽的行保持可见。
    */
-  private lensAnchor(btn: HTMLElement): DOMRect {
+  private lensAnchor(btn: HTMLElement): DOMRect | null {
+    if (!btn.isConnected) return null
     if (this.deps.surface !== 'dock') return btn.getBoundingClientRect()
     const shell = this.els.root.closest('.dock-card') ?? this.els.root
+    if (!shell.isConnected) return null
     const box = shell.getBoundingClientRect()
     const rect = btn.getBoundingClientRect()
     return new DOMRect(box.left, rect.top, 0, rect.height)
@@ -2382,7 +2385,7 @@ export class ViewHost {
         this.optionsHost = host
         this.repaintOptions()
       },
-      anchor: this.lensAnchor(btn),
+      anchor: () => this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
       onClose: () => {
@@ -2726,7 +2729,7 @@ export class ViewHost {
           () => this.deps.closeLens?.(),
         )
       },
-      anchor: this.lensAnchor(btn),
+      anchor: () => this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
     })
@@ -3090,7 +3093,7 @@ export class ViewHost {
                   }),
                 )
               },
-              anchor: anchorEl.getBoundingClientRect(),
+              anchor: () => (anchorEl.isConnected ? anchorEl.getBoundingClientRect() : null),
               trigger: anchorEl,
               placement: this.deps.surface === 'dock' ? 'left' : 'below',
             })

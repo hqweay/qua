@@ -187,7 +187,7 @@ function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => voi
  */
 function openSpecPopover(opts: {
   owner: ViewOwnerRef
-  anchor: DOMRect | null
+  anchor: (() => DOMRect | null) | null
   spec: () => QuerySpec
   showOptions?: boolean
   /** 结果就在浮层旁边：改了就生效（`QueryTreeDeps.live`），浮层不随每次写入关掉 */
@@ -517,10 +517,10 @@ function viewMenuModel(
               },
               onCancel: () => layers.closePopover(),
             }),
-          anchor(),
+          anchor,
         )
       } else if (id === 'view/slice' && active) {
-        openViewSlice(owner, active.id, anchor())
+        openViewSlice(owner, active.id, anchor)
       } else if (id === 'view/slice-clear' && active) {
         void getRegistry().invoke('core.view/set-filter', { owner, viewId: active.id, filter: null }, 'menu')
       } else if (id === 'view/remove' && active) {
@@ -638,7 +638,9 @@ function viewMenuModel(
       ...(owner.kind === 'block' ? { openChildProps: (blockId: string) => showChildPropsPicker(blockId) } : {}),
       openFilterTree: (trigger: HTMLElement) => {
         layers.closePopover()
-        openViewSlice(owner, readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '', trigger.getBoundingClientRect())
+        openViewSlice(owner, readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '', () =>
+          trigger.isConnected ? trigger.getBoundingClientRect() : null,
+        )
       },
     })
     host.append(panel.root)
@@ -648,7 +650,7 @@ function viewMenuModel(
 
   function showViewOptions(owner: ViewOwnerRef): void {
     if (!owners.read(owner)) return
-    const anchor =
+    const anchor = (): DOMRect | null =>
       owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
     // 宿主面：面板里的目录格（排序/分组/日期列/封面列）要开菜单住在面板之上，不拆面板
     layers.openPopover((box) => {
@@ -725,7 +727,7 @@ function viewMenuModel(
     })
   }
 
-function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor: DOMRect | null | undefined): void {
+function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor?: (() => DOMRect | null) | null): void {
   openSpecPopover({
     owner,
     anchor: sliceAnchor ?? null,
@@ -775,7 +777,7 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
     toast(t('ui.query.noSpec'), 'warn')
     return
   }
-  const anchor =
+  const anchor = (): DOMRect | null =>
     owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
   openSpecPopover({
     owner,
@@ -806,7 +808,7 @@ function showLinkComposer(): void {
         },
         toast: (text, kind) => toast(text, kind),
       }),
-    getEd().caretRect(),
+    () => getEd().caretRect(),
   )
 }
 
@@ -824,7 +826,7 @@ function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
     toast(t('ui.math.needCaret'), 'warn')
     return
   }
-  const anchor =
+  const anchor = (): DOMRect | null =>
     kind === 'inline'
       ? ed.caretRect()
       : (ed.txEl(blockId)?.getBoundingClientRect() ?? ed.caretRect())
@@ -959,7 +961,8 @@ function showTagPicker(targetIds: readonly string[]): void {
       const block = kb.get(automationId)
       return block ? readAutomation(block)?.branches[branchIndex]?.when : undefined
     }
-    const anchor = getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
+    const anchor = (): DOMRect | null =>
+      getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
     openSpecPopover({
       owner: { kind: 'block', blockId: automationId },
       anchor,
@@ -1026,7 +1029,8 @@ function showTagPicker(targetIds: readonly string[]): void {
       if (!tr || tr.birth !== true) return undefined
       return topUpOf(tr.query)
     }
-    const anchor = getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
+    const anchor = (): DOMRect | null =>
+      getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
     openSpecPopover({
       owner: { kind: 'block', blockId: automationId },
       anchor,

@@ -1672,7 +1672,7 @@ function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElemen
                 },
                 onCancel: () => layers.closePopover(),
               }),
-            anchor,
+            () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
           )
           return
         case 'folder':
@@ -1711,7 +1711,7 @@ function addExistingLibrary(done: () => void): void {
 }
 
 /** 库卡末尾的「新建库…」：只问名字，主进程建在固定数据根的 `repos/<名字 slug>-<id 尾缀>` 下 */
-function createNewLibrary(anchor: DOMRect, done: () => void): void {
+function createNewLibrary(anchor: () => DOMRect | null, done: () => void): void {
   layers.openPopover(
     (box) =>
       renderNamePrompt(box, {
@@ -4983,12 +4983,6 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger, face) => {
       : face === 'tag'
         ? ['core.block/unpage']
         : IDENTITY
-  /**
-   * 菜单出出口的 B 要"从 A 的位置长出来"：A 的矩形只能在菜单**画完之后**量
-   * （pickActive 在 onPick 之前就 closeMenu，回调里已经量不到了）。
-   * 所以先开菜单、再抓它的 rect，存给 onPick 用——onPick 是点击时才跑，读得到最终值。
-   */
-  let menuRect: DOMRect | null = null
   showMenu({
     kind: 'menu',
     prefix: 'block/',
@@ -5006,13 +5000,14 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger, face) => {
     ],
     ...(extra.length ? { extraRows: extra } : {}),
     /**
-     * 块配置是"换任务"：菜单 A 关掉，配置浮层 B **原位替换**（贴 A 的矩形顶），
-     * 不从行/鼠标处跳。其余命令仍走注册表——不为一处落点改命令声明。
+     * 块配置是"换任务"：菜单 A 关掉，配置浮层 B **原位替换**（贴触发器顶），
+     * 锚点跟触发元素实时走（滚动仍跟着那一行），其余命令仍走注册表——
+     * 不为一处落点改命令声明。
      */
     onPick: (row) => {
       if (row.command === 'core.block/configure') {
         panels.openBlockConfig(blockId, {
-          anchor: menuRect ?? trigger.getBoundingClientRect(),
+          anchor: () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
           placement: 'over',
         })
         return
@@ -5020,8 +5015,6 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger, face) => {
       if (row.command) registry.invoke(row.command, (row.args as Record<string, unknown>) ?? {}, 'menu')
     },
   })
-  // 菜单此刻已在文档里落好位（openMenu 同步量尺寸），抓它的矩形给 onPick
-  menuRect = document.querySelector('.layer:not(.layer-sub)')?.getBoundingClientRect() ?? null
 }
 
 /**
@@ -7531,7 +7524,7 @@ const app: App = {
   /** 媒体/文件块选文件：`owned` 复制入库，`external` 只登记来源 */
   pickMediaFile: (blockId, mode) => assets.pickMediaFile(blockId, mode),
   pickAssetValue: (onPick, opts) => assets.pickAssetValue(onPick, opts),
-  openMediaCoverPicker: (blockId, anchor, trigger) => panels.openPosterSource(blockId, anchor, trigger),
+  openMediaCoverPicker: (blockId, trigger) => panels.openPosterSource(blockId, trigger),
   ingestAssetFiles: (files, onPick) => assets.ingestAssetFiles(files, onPick),
   insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
   retryExternalBlock: (blockId) => assets.retryExternalBlock(blockId),
@@ -7611,7 +7604,7 @@ const app: App = {
    * 插入落在第一块下面（菜单进来时目标只有一块；多选时以第一块为锚）。
    */
   openAiRecipeText: (ids, recipeId) => {
-    const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
+    const anchor = (): DOMRect | null => mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
     let cancelled = false
     const aiChat = LIBRARY_BRIDGE?.aiChat
     const recipe = aiRecipeFor(recipeId)
@@ -7686,7 +7679,7 @@ const app: App = {
     ask()
   },
   openAiStepProposals: (ids, onApply, recipeId) => {
-    const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
+    const anchor = (): DOMRect | null => mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
     let cancelled = false
     let pending: AiStepsPending | null = null
     const aiChat = LIBRARY_BRIDGE?.aiChat
@@ -8597,7 +8590,7 @@ outlineFilter = setupOutlineFilter({
   openConditionEditor: (anchor, current, apply, onClose) => {
     viewMenus.openSpecPopover({
       owner: { kind: 'block', blockId: splitView?.focusedBlock() ?? ws.activeId },
-      anchor: anchor.getBoundingClientRect(),
+      anchor: () => (anchor.isConnected ? anchor.getBoundingClientRect() : null),
       spec: () => ({ where: current ?? { all: [] } }),
       showOptions: false,
       onApply: (spec) => {
@@ -8990,7 +8983,7 @@ const {
       onOpenBook: (id) => openReader(id),
       bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
       onOpenMedia: (id) => app.openPlayer(id),
-      onSetCover: (id, trigger) => app.openMediaCoverPicker(id, trigger.getBoundingClientRect(), trigger),
+      onSetCover: (id, trigger) => app.openMediaCoverPicker(id, trigger),
       canPlayMedia: () => media.canPlay(),
       remoteCover: (id, url) => media.coverOf(id, url),
       onOpenExternal: (url) => void app.openExternal(url),

@@ -33,7 +33,7 @@
     "check:dock": "node checks/dock-smoke.mjs",
     "check:bundle": "node checks/bundle-smoke.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.electron.json",
-    "lint": "oxlint -c .oxlintrc.json src electron tests checks scripts",
+    "lint": "oxlint -c .oxlintrc.json src electron tests checks scripts && node scripts/check-popover-anchors.mjs",
     "arch:check": "node scripts/arch-check.mjs",
     "check:visual": "node scripts/check-visual-invariants.mjs --strict-palette",
     "gen:ocr-rev": "node scripts/gen-ocr-rev.mjs",

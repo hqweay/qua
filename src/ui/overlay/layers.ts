@@ -2181,13 +2181,13 @@ export class Layers {
   /**
    * 打开信息浮层。
    *
-   * `anchor` 收**两种形态**：一个矩形（快照），或一个**取矩形的函数**（实时）。
+   * `anchor` 只收**取矩形的函数**（或 `null`＝不锚定某元素）。
    *
-   * 为什么需要第二种：矩形快照记不住自己指向谁。窗口一被拖动、正文一被滚动，
+   * 为什么不再收矩形快照：快照记不住自己指向谁。窗口一被拖动、正文一被滚动，
    * 那个矩形就变成「曾经指向某处」——浮层留在原地、锚点早已跑开（实测滚动 300px 后
    * 两者相距 308px），而且**不报错**。传函数则每次重算都对着当前那处。
    *
-   * ⚠️ 两种形态的差别是**只在桌面端才显形**的：Web 上很少拖窗口边、也很少在浮层开着
+   * ⚠️ 快照与实时函数的差别是**只在桌面端才显形**的：Web 上很少拖窗口边、也很少在浮层开着
    *    时滚动整页；桌面应用这两件事都是日常动作。
    *
    * `opts.hostsMenus` ＝ 这一层是**宿主面**（住着真编辑器的工作面，如搜索浮层）：
@@ -2195,7 +2195,7 @@ export class Layers {
    */
   openPopover(
     render: (host: HTMLElement) => void,
-    anchor: DOMRect | null | (() => DOMRect | null),
+    anchor: (() => DOMRect | null) | null,
     onClose?: () => void,
     trigger?: { el?: HTMLElement; key?: string },
     placement: 'below' | 'left' | 'right' | 'over' = 'below',
@@ -2241,7 +2241,7 @@ export class Layers {
     this.popAlign = opts?.align ?? 'left'
     this.popPassThrough = opts?.passThrough === true
     this.popClose = onClose ?? null
-    this.popAnchor = typeof anchor === 'function' ? anchor : anchor ? () => anchor : null
+    this.popAnchor = anchor
     this.popPlacement = placement
     /**
      * 焦点归还：浮层本身**不抢**焦点（只有里面的输入框在 autofocus 时才会拿走），

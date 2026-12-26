@@ -1282,7 +1282,7 @@ function viewEvents(
         bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
         /** 媒体卡（本地视频/音频与远程视频）：点它进原地播放层 */
         onOpenMedia: (id) => getApp().openPlayer(id),
-        onSetCover: (id, trigger) => void getApp().openMediaCoverPicker(id, trigger.getBoundingClientRect(), trigger),
+        onSetCover: (id, trigger) => void getApp().openMediaCoverPicker(id, trigger),
         canPlayMedia: () => deps.mediaCanPlay(),
         remoteCover: (id, url) => deps.mediaCover(id, url),
         onOpenExternal: (url) => void getApp().openExternal(url),
@@ -1493,10 +1493,12 @@ function viewEvents(
         // 十几个类型按名字找比滚动快；短单子不因此多一个输入框
         searchable: live.length > 12,
         onPick: (row) => {
+          const liveAnchor = (): DOMRect | null =>
+            trigger.isConnected ? trigger.getBoundingClientRect() : null
           if (row.id === 'callout/new') {
             openCalloutTypeCreator({
               layers,
-              anchor,
+              anchor: liveAnchor,
               title: t('ui.callout.newTypeTitle'),
               submitText: t('ui.callout.create'),
               onSubmit: (label) => {
@@ -1510,7 +1512,7 @@ function viewEvents(
           if (row.id === 'callout/manage') {
             openCalloutTypesManager({
               layers,
-              anchor,
+              anchor: liveAnchor,
               types: () => calloutTypesOf((id) => kb.get(id)),
               dispatch: (command, args) => void getRegistry().invoke(command, args ?? {}, via),
             })

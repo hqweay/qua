@@ -279,7 +279,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
           },
           onCancel: () => deps.layers.closePopover(),
         }),
-      deps.chrome().centerFilterEl.getBoundingClientRect(),
+      () => deps.chrome().centerFilterEl.getBoundingClientRect(),
       () => {
         // 名字浮层关掉后回到筛选弹层；放一拍避开 Layers 的焦点归还
         window.setTimeout(() => {
