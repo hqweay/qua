@@ -1,6 +1,7 @@
 /* ---------------------------------------------------------- 块 */
 
-/* 文档排版 token 的用户覆盖：只挂在文档编辑区根上，界面 chrome 不读 */
+/* 文档排版 token 只供编辑器与其挂载区读取，界面 chrome 不读 */
+.dock-window-body > .mount,
 :is(#editor, .dock-window-editor, .capture-editor) {
   --doc-font: var(--doc-font-user, var(--ui-font-system-stack));
   --doc-code-font: var(--doc-code-font-user, var(--ui-font-mono));
@@ -9,7 +10,8 @@
   --doc-gap: var(--doc-gap-user, 0px);
 }
 /* 资料库的文档可以有自己的一套；没设过的那一项照旧跟着上面走 */
-:is(#editor, .dock-window-editor)[data-library] {
+:is(#editor, .dock-window-editor)[data-library],
+.dock-window-body:has(> .dock-window-editor[data-library]) > .mount {
   --doc-font: var(--lib-font-user, var(--doc-font-user, var(--ui-font-system-stack)));
   --doc-fs: var(--lib-fs-user, var(--doc-fs-user, var(--doc-fs-default)));
   --doc-lh: var(--lib-lh-user, var(--doc-lh-user, var(--ui-lh-relaxed)));
@@ -946,15 +948,7 @@
  * 它不替换块标 —— 块标槽的语义「点＝聚焦、拖＝移动」对任何一块都不变，
  * 身份只是补充。所以这里只要「一枚图标那么宽」，不撑开、不挤压别的东西。
  *
- * ⚠️ **它站在「正文列」的起点上**（2026-11-01 用户给的参考图）：普通行的正文从
- *    块标右边 `--ui-gap-4` 处起笔；有身份的行，那个位置放的是方框/图标，
- *    自己的正文再往右让一格。于是整屏的「内容列」只有一根竖线 ——
- *    方框的左缘与别人的正文左缘齐平，而不是方框去挤正文。
- *    `- 1px` 是 `.left` 自己那 1px 的缝（两枚身份之间也用它），减掉它，
- *    方框左缘才正好落在 `块标槽 + --ui-gap-4` 上。
- *
- * · 与块标同高、同色（tertiary），静止时不抢眼；**两枚图标之间**的 1px 缝仍由
- *   `.left` 的 `gap` 给 —— 这里的 `margin` 只负责把**第一枚**推到正文列，不管图标之间的缝；
+ * · 与块标同高、同色（tertiary），静止时不抢眼；第一枚离块标留一档，后续图标间距由 `.left` 的 `gap` 给；
  * · 待办可点（勾选就是它的动作）⇒ 它与块标各占一块命中区，互不遮挡；
  * · 标签只是说明，不可点 ⇒ 没有 pointer，也没有悬停反馈。
  */
@@ -965,7 +959,7 @@
   justify-content: center;
   /* 与块标同一个居中基准（`.left` 的高度＝正文首行行盒） */
   height: 100%;
-  margin-inline-start: calc(var(--ui-gap-4) - 1px);
+  margin-inline-start: var(--ui-gap-2);
   color: var(--ui-text-tertiary);
   user-select: none;
   -webkit-user-select: none;
@@ -3693,12 +3687,15 @@
  * **结果面里的根行不放大**：字号阶梯的「根块 lg」说的是**正文屏幕**里的第一层
  * （页／日记作为第一行时是这一屏的身份，比正文大一档）。
  *
- * 查询与引用结果不是一屏，是一列**行**：它们没有「标题」这一层。岛内的深度是
+ * 查询结果不是一屏，是一列**行**：它没有「标题」这一层。岛内的深度是
  * **相对深度**（每份装载的根都是 depth 0），这一条只能按表面兜——否则同一块
- * 在正文里是 13.5px，换一处露面就变成 15.5px。侧槽的反链卡也是同一类结果面
- * （它里面就是正文「引用」栏那一列可编辑块），所以共用这一条兜底。
+ * 在正文里是 13.5px，换一处露面就变成 15.5px。反链栏是编辑器宿主的一部分，字号
+ * 跟随宿主的文档排版；查询结果卡仍保持结果列表的 md 档。
  */
-.mount .blk[data-depth='0'],
+.mount .blk[data-depth='0'] {
+  --blk-fs: var(--doc-fs);
+  --blk-lh: calc(var(--blk-fs) * var(--doc-lh));
+}
 .queryview .blk[data-depth='0'] {
   font-size: var(--ui-fs-md);
   /* 字号收档时行盒 token 跟着收：旁注件（标签槽／kind 徽章）按它补行盒，不同步就重新浮高 */

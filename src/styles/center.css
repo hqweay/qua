@@ -53,7 +53,6 @@
 }
 .split-crumbs .crumb:hover,
 #crumbs-trail .crumb:hover {
-  background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
 .crumb {
@@ -96,7 +95,6 @@
   border: 0;
 }
 .crumb:hover {
-  background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
 /*
@@ -127,7 +125,6 @@
 }
 .crumb-sep:hover,
 .crumb-sep:focus-visible {
-  background: var(--ui-accent-soft);
   color: var(--ui-text);
   opacity: 1;
 }

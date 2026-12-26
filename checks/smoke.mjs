@@ -1711,6 +1711,7 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点带�
   const root = await page.evaluate(() => ({
     activeId: window.__qua.snapshot().activeId,
     title: document.querySelector('#editor .blk[data-depth="0"] > .blk-flow > .tx')?.textContent?.trim() ?? '',
+    deepId: document.querySelector('#editor .blk[data-depth="2"]')?.dataset.blockId ?? '',
     children: [...document.querySelectorAll('#editor .blk[data-depth="1"]')].slice(0, 2).map((el) => ({
       id: el.dataset.blockId ?? '',
       text: el.querySelector(':scope > .blk-flow > .tx')?.textContent?.trim() ?? '',
@@ -1784,6 +1785,29 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点带�
     `面包屑保留 sm 字号（加图标不缩字）：${JSON.stringify({ font: first.crumbs[0].font, trail: first.trailFont })}`,
   )
   assert(first.here === null, `当前选中块自身不应显示在面包屑里：${JSON.stringify(first.here)}`)
+
+  const checkHighlight = async (selector) => {
+    const item = page.locator(`#crumbs-trail ${selector}`).first()
+    await item.hover()
+    const state = await item.evaluate(async (el) => {
+      el.style.setProperty('--ui-accent-soft', 'rgb(255 0 255 / 0.65)')
+      el.style.setProperty('--ui-text', 'rgb(1 2 3)')
+      await Promise.all(el.getAnimations().map((a) => a.finished))
+      const style = getComputedStyle(el)
+      const result = { tag: el.tagName, hover: el.matches(':hover'), bg: style.backgroundColor, color: style.color, token: style.getPropertyValue('--ui-text') }
+      el.style.removeProperty('--ui-accent-soft')
+      el.style.removeProperty('--ui-text')
+      return result
+    })
+    assert(state.hover && state.bg === 'rgba(0, 0, 0, 0)' && state.color === 'rgb(1, 2, 3)',
+      `${selector} 悬停应只高亮文字：${JSON.stringify(state)}`)
+    return state
+  }
+  await checkHighlight('.crumb')
+  assert(root.deepId, '前置：种子应有至少两层祖先供分隔按钮测量')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.deepId)
+  const sep = await checkHighlight('.crumb-sep')
+  assert(sep.tag === 'BUTTON', '分隔符仍是可命中的按钮')
 
   // ② 光标换到另一个子块：祖先链不变，当前块仍不显示
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.children[1].id)
@@ -15665,11 +15689,19 @@ await check(
         ({ id, pid }) => {
           const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
           const m = blk?.querySelector(`:scope > .left > .prop-mark[data-prop-id="${pid}"]`)
+          const marker = blk?.querySelector(':scope > .left > .marker')
+          const icon = m?.querySelector('.ico')
+          const mr = marker?.getBoundingClientRect()
+          const ir = icon?.getBoundingClientRect()
+          const hit = m?.getBoundingClientRect()
           return {
             mark: Boolean(m),
             icon: m?.getAttribute('data-icon') ?? '',
             closure: blk?.hasAttribute('data-closure') ?? false,
             box: Boolean(blk?.querySelector('.closure-box')),
+            gap: mr && ir ? +(ir.left - mr.right).toFixed(1) : null,
+            hitContainsIcon: Boolean(hit && ir && hit.left <= ir.left && hit.right >= ir.right && hit.top <= ir.top && hit.bottom >= ir.bottom),
+            hitWidth: hit ? +hit.width.toFixed(1) : null,
           }
         },
         { id, pid: statusId },
@@ -15687,6 +15719,8 @@ await check(
     const after = await mark(target.id)
     assert(after.mark === true && after.icon === 'lucide:circle', `加完属性应立刻出现状态图标（待办）：${JSON.stringify(after)}`)
     assert(after.closure === false && after.box === false, `任务状态不是勾选框：${JSON.stringify(after)}`)
+    assert(after.gap !== null && after.gap <= 7, `属性图标前留白应收紧到 7px 内：${JSON.stringify(after)}`)
+    assert(after.hitContainsIcon && after.hitWidth >= 16, `收紧留白不应缩小图标命中区：${JSON.stringify(after)}`)
 
     // 点普通 select 图标 ⇒ 选「完成」当场换图标
     await page.locator(`.blk[data-block-id="${target.id}"] > .left > .prop-mark[data-prop-id="${statusId}"]`).click()
@@ -32314,10 +32348,11 @@ await check(
 await check('T214 结果面字号：引用栏／查询块里的正文行与正文同档，不因相对深度放大', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
-  await page.evaluate(() => {
+  const pageId = await page.evaluate(() => {
     const p = window.__qua.pages().find((x) => x.title.includes('写作示范'))
     if (!p) throw new Error('seed page missing')
     window.__qua.invoke('core.page/open', { pageId: p.id })
+    return p.id
   })
   await page.waitForTimeout(350)
   const bodyFs = await page.evaluate(() => {
@@ -32326,11 +32361,16 @@ await check('T214 结果面字号：引用栏／查询块里的正文行与正�
   })
   assert(bodyFs, '前置：正文里应有子块行可测')
 
-  await mountTab(page, 'refs')
-  const refs = await page.evaluate(() => {
-    const tx = document.querySelector('#editor .mount .mount-editor .blk[data-depth="0"] > .blk-flow > .tx')
+  const card = `#dock-right .dock-card[data-window="1"][data-card-id="${pageId}"]`
+  await page.evaluate((id) => window.__qua.invoke('core.dock/open-block', { blockId: id, side: 'right' }), pageId)
+  await page.waitForSelector(`${card} .dock-window-body > .mount .mount-summary`, { timeout: 8000 })
+  await page.locator(`${card} .dock-window-body > .mount .mount-summary`).click()
+  await page.waitForSelector(`${card} .dock-window-body > .mount .mount-tabwrap[data-tab="refs"] .mount-tab`, { timeout: 8000 })
+  await page.locator(`${card} .dock-window-body > .mount .mount-tabwrap[data-tab="refs"] .mount-tab`).first().click()
+  const refs = await page.evaluate((id) => {
+    const tx = document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-body > .mount .mount-editor .blk[data-depth="0"] > .blk-flow > .tx`)
     return tx ? { fs: getComputedStyle(tx).fontSize, text: (tx.textContent ?? '').trim().slice(0, 20) } : null
-  })
+  }, pageId)
   assert(refs, '前置：引用栏应有结果行')
   assert(refs.fs === bodyFs, `引用栏正文应与正文同字号：${refs.fs} vs ${bodyFs}（${refs.text}）`)
 
@@ -32350,6 +32390,61 @@ await check('T214 结果面字号：引用栏／查询块里的正文行与正�
 
   await ctx.close()
   return `正文/引用/查询：${bodyFs}/${refs.fs}/${query.fs}`
+})
+
+await check('T591 反链面板跟随编辑器文档字号且不继承标题放大', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageId = await page.evaluate(() => window.__qua.pages()[0]?.id ?? '')
+  assert(pageId, '前置：种子页应存在')
+
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))
+  await page.waitForSelector('[data-settings-num="doc-font-size"]')
+  await page.locator('[data-settings-num="doc-font-size"]').fill('18')
+  await page.locator('[data-settings-num="doc-font-size"]').press('Enter')
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--doc-fs-user').trim() === '18px')
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), pageId)
+  await page.waitForSelector('#editor .blk[data-depth="1"] > .blk-flow > .tx', { timeout: 8000 })
+
+  const sourceId = await page.evaluate((targetId) => {
+    const source = window.__qua.blocks().find((b) => b.id !== targetId && b.text.length > 4)
+    if (!source) return ''
+    window.__qua.focusBlock(source.id, source.text.length)
+    window.__qua.invoke('core.editor/insert-page-ref', { pageId: targetId })
+    return source.id
+  }, pageId)
+  assert(sourceId, '前置：目标页内应有一条可引用的源块')
+  await page.evaluate((id) => window.__qua.invoke('core.block/set-style', { blockId: id, style: 'h' }), sourceId)
+  await page.waitForFunction((id) => document.querySelector(`#editor .blk[data-block-id="${id}"][data-style="h"]`), sourceId, { timeout: 3000 })
+  const card = `#dock-right .dock-card[data-window="1"][data-card-id="${pageId}"]`
+  await page.evaluate((id) => window.__qua.invoke('core.dock/open-block', { blockId: id, side: 'right' }), pageId)
+  await page.waitForSelector(`${card} .dock-window-body .mount .mount-summary`, { timeout: 8000 })
+  await page.locator(`${card} .dock-window-body .mount .mount-summary`).click()
+  await page.waitForSelector(`${card} .dock-window-body .mount .mount-tabs .mount-tab[data-tab="refs"]`, { timeout: 8000 })
+  await page.locator(`${card} .dock-window-body .mount .mount-tabs .mount-tab[data-tab="refs"]`).click()
+  await page.waitForFunction(({ id, target }) => Boolean(document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${target}"] .dock-window-body .mount .mount-editor .blk[data-block-id="${id}"]`)), { id: sourceId, target: pageId }, { timeout: 8000 })
+
+  const fonts = await page.evaluate((id) => {
+    const card = document.querySelector('#dock-right .dock-card[data-window="1"] .dock-window-body')
+    const editor = card?.querySelector('.dock-window-editor')
+    const mount = card?.querySelector(':scope > .mount')
+    const body = editor?.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)
+    const ref = card?.querySelector(`.mount .mount-editor .blk[data-block-id="${id}"] > .blk-flow > .tx`)
+    const sourceBlock = card?.querySelector(`.mount .mount-editor .blk[data-block-id="${id}"]`)
+    return {
+      hostDoc: editor ? getComputedStyle(editor).getPropertyValue('--doc-fs').trim() : '',
+      mountDoc: mount ? getComputedStyle(mount).getPropertyValue('--doc-fs').trim() : '',
+      body: body ? getComputedStyle(body).fontSize : '',
+      backlink: ref ? getComputedStyle(ref).fontSize : '',
+      rootStyle: sourceBlock?.dataset.style ?? '',
+      lineHeight: sourceBlock ? getComputedStyle(sourceBlock).lineHeight : '',
+    }
+  }, sourceId)
+  assert(fonts.hostDoc === '18px' && fonts.mountDoc === '18px', `侧栏挂载宿主与编辑器都应继承真实文档字号：${JSON.stringify(fonts)}`)
+  assert(fonts.rootStyle === 'h' && fonts.body !== fonts.hostDoc, `前置：H1 源行应高于正文档：${JSON.stringify(fonts)}`)
+  assert(fonts.backlink === fonts.hostDoc, `侧栏反链根行应跟随宿主文档字号，不能误吃标题放大或相对 depth 固定：${JSON.stringify(fonts)}`)
+  await ctx.close()
+  return `真实设置 API 将正文设为 18px；窗口编辑器/挂载宿主=${fonts.hostDoc}/${fonts.mountDoc}，源标题/反链=${fonts.body}/${fonts.backlink}，反链行盒 ${fonts.lineHeight}`
 })
 
 /**
