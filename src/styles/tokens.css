@@ -467,8 +467,8 @@
   --ui-dur-1: var(--ui-dur-state);
   --ui-dur-2: 200ms;
   --ui-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  /* 菜单行高：菜单项统一 32（`--ui-menu-row-h`），与 `--ui-row-h`（列表密度）分家 */
-  --ui-menu-row-h: 32px;
+  /* 菜单行高：菜单项统一 26（`--ui-menu-row-h`），与 `--ui-row-h`（列表密度）分家 */
+  --ui-menu-row-h: 26px;
   /* 字号：7 档阶梯。**阶梯不是抓取单**——每个组件只许从下面四个角色里取：
    *   · 行         fs-sm  text          标签与值同行同级（字段行、轻值行、chip）
    *   · 段标题     fs-xs  text-secondary 分区的名字（段头、小节标题）——比行小一档、退一档灰度

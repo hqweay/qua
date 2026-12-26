@@ -351,6 +351,7 @@ export function makeFieldRow(
         if (deps.openRef) {
           // 来源也是「指向标签的一处露面」：点它打开标签（与正文 chip 同一语义）
           item.classList.add('prop-source-tag--link')
+          item.dataset.peekTo = tag.id
           item.dataset.tip = t('ui.props.openTag')
           item.addEventListener('click', (e) => {
             e.stopPropagation()

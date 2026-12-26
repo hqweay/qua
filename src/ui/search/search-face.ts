@@ -131,11 +131,8 @@ const VIA_KEY: Record<FtsSource, MsgId> = {
  */
 function viaTextOf(view: HitView): string | null {
   const sources = view.sources ?? (view.source ? [view.source] : [])
-  const nonContent = sources.filter((s) => s !== 'content')
-  if (sources.length > 1) {
-    return t('ui.search.via', { via: sources.map((s) => t(VIA_KEY[s])).join('·') })
-  }
-  return nonContent.length === 1 ? t('ui.search.via', { via: t(VIA_KEY[nonContent[0]!]) }) : null
+  if (sources.length === 0 || (sources.length === 1 && sources[0] === 'content')) return null
+  return sources.map((s) => t(VIA_KEY[s])).join('·')
 }
 
 interface ListHeaderSpec {
@@ -488,9 +485,8 @@ export class SearchFace {
       highlightKey,
       noteOf: (id) => {
         const row = this.rows.find((v) => v.blockId === id)
-        return row?.source && row.source !== 'content'
-          ? t('ui.search.via', { via: t(VIA_KEY[row.source]) })
-          : undefined
+        const via = row && viaTextOf(row)
+        return via ? t('ui.search.via', { via }) : undefined
       },
     })
 
@@ -1143,14 +1139,13 @@ export class SearchFace {
     const via = tail.querySelector<HTMLElement>('.search-row-via')
     if (want === null) {
       via?.remove()
-    } else if (via) {
-      if (via.textContent !== want) via.textContent = want
     } else {
-      const fresh = document.createElement('span')
-      fresh.className = 'search-row-via'
-      fresh.textContent = want
-      const goto = tail.querySelector('.search-row-goto')
-      tail.insertBefore(fresh, goto)
+      const badge = via ?? document.createElement('span')
+      badge.className = 'search-row-via ui-ellipsis'
+      badge.textContent = want
+      badge.dataset.tip = t('ui.search.via', { via: want })
+      badge.setAttribute('aria-label', badge.dataset.tip)
+      if (!via) tail.insertBefore(badge, tail.querySelector('.search-row-goto'))
     }
   }
   /** 空态：最近更新（模型直取；不是一次查询，没有「结果数」可说，也不存在降级） */
@@ -1231,22 +1226,6 @@ export class SearchFace {
 
     const tail = document.createElement('span')
     tail.className = 'search-row-tail'
-    // 拼音命中没有字面高亮：用一枚「拼音」说清它为什么在这里
-    if (view.byPinyin) {
-      const py = document.createElement('span')
-      py.className = 'search-row-pinyin'
-      py.textContent = t('ui.search.pinyin')
-      py.dataset.tip = t('ui.search.pinyinTip')
-      tail.appendChild(py)
-    }
-    // 经由只标**非正文**或**多来源**的命中：正文单独命中是默认来路，逐行写是噪音
-    const viaText = viaTextOf(view)
-    if (viaText !== null) {
-      const via = document.createElement('span')
-      via.className = 'search-row-via'
-      via.textContent = viaText
-      tail.appendChild(via)
-    }
     const go = document.createElement('button')
     go.type = 'button'
     go.className = 'search-row-goto'
@@ -1272,6 +1251,7 @@ export class SearchFace {
     tail.appendChild(copy)
 
     row.append(pick, tail)
+    this.syncVia(row, view)
     return row
   }
 
@@ -1388,6 +1368,7 @@ function fillRowText(host: HTMLElement, view: HitView, hideHint = false, remaind
   const hint = document.createElement('span')
   hint.className = 'search-row-hint ui-ellipsis'
   hint.textContent = remainder ?? view.hint
+  hint.title = view.hint
   host.replaceChildren(label, hint)
 }
 

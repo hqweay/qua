@@ -91,6 +91,18 @@ await check('在一篇下面新建：它画成文件夹；新的一篇在当前�
   return st.tabs.join(' | ')
 })
 
+await check('快速开合：父行图标和箭头不重建，也没有重播的子行动画', async () => {
+  const stable = await row('读书笔记').evaluate((r) => {
+    const icon = r.querySelector('.doctree-icon > svg')
+    const twist = r.querySelector('.doctree-twist > svg')
+    const before = r.getAttribute('aria-expanded')
+    for (let i = 0; i < 12; i++) r.querySelector('[data-act="twist"]').click()
+    return icon === r.querySelector('.doctree-icon > svg') && twist === r.querySelector('.doctree-twist > svg')
+      && before === r.getAttribute('aria-expanded') && !r.closest('.doctree').querySelector('.doctree-row-in')
+  })
+  assert(stable, '开合替换了图标节点或重播动画')
+})
+
 await check('在文档里写字、回车分段、贴图；切走再回来内容还在', async () => {
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').first().click()
   await page.keyboard.type('马可波罗讲述一座座城市。')
@@ -227,7 +239,7 @@ await check('镜像到另一处：两处是同一篇，在一处改名、往下�
   await settle(500)
   assert((await row('工作').getAttribute('aria-expanded')) === 'true', '镜像后目标文档应展开露出新的一处')
   assert((await outline()) === '读书笔记,-看不见的城市,工作,-看不见的城市', await outline())
-  assert((await row('看不见的城市').first().locator('.doctree-mark').textContent()) === '2 处', '没标出放在几处')
+  assert(await row('看不见的城市').locator('.doctree-mark[data-shared="1"]').count() === 2, '没有标出两处共享文档')
   await row('看不见的城市').nth(1).hover()
   await row('看不见的城市').nth(1).locator('[data-act="add"]').click()
   await page.keyboard.type('威尼斯')
@@ -240,7 +252,11 @@ await check('镜像到另一处：两处是同一篇，在一处改名、往下�
   assert((await outline()) === '读书笔记,-看不见的城市,--威尼斯,工作,-看不见的城市,--威尼斯', await outline())
   await row('威尼斯').first().click()
   await settle(500)
-  assert((await side().locator('.doctree-row[data-active="1"]').count()) === 1 && (await side().locator('.doctree-row[data-same="1"]').count()) === 1, '另一处没有认出是同一篇')
+  assert((await side().locator('.doctree-row[data-active="1"]').count()) === 1 && (await row('威尼斯').locator('.doctree-mark[data-shared="1"]').count()) === 2, '没有只高亮当前处并标记两处共享文档')
+  await row('威尼斯').last().click()
+  await settle(200)
+  const active = await row('威尼斯').evaluateAll((rows) => rows.map((r) => r.dataset.active === '1'))
+  assert(active.join() === 'false,true', '点击克隆路径没有切换唯一高亮')
   await shot('11-mirror')
 })
 
@@ -522,7 +538,21 @@ await check('卡片页里把一张卡拖进文件夹：袋口张开、纸滑进�
   await hoverTo(b.x + b.width / 2, b.y + b.height * 0.55)
   await settle(250)
   await shot('07-card-drag')
+  await page.evaluate(() => {
+    const rect = (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }
+    window.__libraryDropRect = []
+    window.addEventListener('pointerup', () => {
+      const fly = document.querySelector('.libf-fly')
+      if (fly) window.__libraryDropRect.push(rect(fly))
+    }, { once: true, capture: true })
+    window.addEventListener('pointerup', () => {
+      const paper = document.querySelector('.libf-incoming')
+      if (paper) window.__libraryDropRect.push(rect(paper))
+    }, { once: true })
+  })
   await page.mouse.up()
+  const geometry = await page.evaluate(() => window.__libraryDropRect)
+  assert(geometry.length === 2 && geometry[0].every((v, i) => Math.abs(v - geometry[1][i]) < 2), `落地首帧突变：${JSON.stringify(geometry)}`)
   await settle(900)
   const top = await card('工作').locator('.libf-sheet[data-s="0"]').textContent()
   const text = await card('工作').textContent()

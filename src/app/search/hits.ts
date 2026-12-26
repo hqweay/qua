@@ -7,6 +7,7 @@
 import { blockLabel, copyTextOf, isLibraryDoc, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { searchPathLabel } from '../../core/relations/ref.ts'
 import { tagNamesOf } from '../../core/search/document.ts'
 import { identityFacetOf } from '../../core/search/identity-name.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
@@ -167,7 +168,7 @@ export function describeHit(
   const path = kb.pathOf(b.id)
   const trail = path
     .slice(0, -1)
-    .map((x) => blockLabel(x, kbGet))
+    .map((x) => searchPathLabel(x, kbGet))
     .filter((x) => x !== '')
   const identity = hit.group === 'identity' || identityFacetOf(b) !== null
   // 只有行上已经显示块名（名字命中）的顶层页/标签才省掉 hint；正文/属性命中的片段不含名字，仍要报出身份名

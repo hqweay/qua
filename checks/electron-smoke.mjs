@@ -26,6 +26,7 @@ import { DOC_TREE_BLOCK_ID, DOC_TREE_PROP } from '../src/core/doctree/doc-tree.t
 import { mkPageBlock } from '../src/core/identity/pages.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { ordsBetween } from '../src/core/model/order.ts'
+import { LIBRARY_ROOT_ID, mkLibraryDoc } from '../src/core/library/library.ts'
 
 // Windows 下带尾反斜杠的参数会转义 Playwright 添加的结束引号，吞掉后面的测试库路径。
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
@@ -1795,6 +1796,68 @@ await check('E9d 正文起拖越过末行右侧空白后文字选区仍保留；
   )
   assert(reverseBlankStart.selectedRows >= 2 && reverseBlankStart.textCollapsed, `空白反向起拖应沿用块选区：${JSON.stringify(reverseBlankStart)}`)
   return JSON.stringify({ whileBlank, afterRelease, reverseBlankStart })
+})
+
+await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间行同样可以剪切和复制', async () => {
+  const { app, page } = await launch('ctx-selected-terminal-row')
+  try {
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      q.forceForest((f) => {
+        const tm = Date.now()
+        const block = (id, text, children = [], props) => ({
+          id, content: [{ t: 'text', v: text }], children, created: tm, modified: tm, ...(props ? { props } : {}),
+        })
+        const rows = ['起点甲乙', '第二行', '第三行', '中间行', '第五行', '第六行', '末端正文']
+          .map((s, i) => block(`ctx-edge-${i}`, s))
+        rows.at(-1).content.push({ t: 'ref', id: 'ctx-edge-run', to: 'ctx-edge-target', label: 'Ref' })
+        f.splice(0, f.length, block('ctx-edge-page', '测试页', rows, { _aliases: ['测试页'], _lists: ['page'] }),
+          block('ctx-edge-target', 'Ref', [], { _aliases: ['Ref'], _lists: ['page'] }))
+      })
+      q.invoke('core.page/open', { pageId: 'ctx-edge-page' })
+    })
+    const point = (row, offset, tail = false) => page.evaluate(([i, n, end]) => {
+      const tx = document.querySelector(`#editor [data-block-id="ctx-edge-${i}"] .tx`)
+      const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
+      const t = walker.nextNode()
+      const r = document.createRange()
+      r.setStart(t, n); r.setEnd(t, n + 1)
+      const b = r.getBoundingClientRect()
+      return { x: end ? b.right - .1 : b.left + .1, y: b.top + b.height / 2 }
+    }, [row, offset, tail])
+    const a = await point(0, 2), z = await point(6, 3, true)
+    await app.evaluate(({ Menu, BrowserWindow }) => {
+      globalThis.__edgeMenus = []
+      BrowserWindow.getAllWindows()[0].webContents.prependListener('context-menu', () => globalThis.__edgeMenus.push([]))
+      Menu.prototype.popup = function () { globalThis.__edgeMenus[globalThis.__edgeMenus.length - 1] = this.items.map(i => i.role) }
+    })
+    await page.mouse.move(a.x, a.y); await page.mouse.down()
+    await page.mouse.move(z.x, z.y, { steps: 8 }); await page.mouse.up()
+    await page.waitForSelector('#editor [data-block-id="ctx-edge-6"] > .textsel-sheet')
+    const selected = () => page.evaluate(() => getSelection().toString())
+    const before = await selected()
+    assert(before.startsWith('甲乙') && before.endsWith('末端正文') && before.includes('中间行'), `拖选端点不正确：${before}`)
+    const rolesAt = async (p) => {
+      const count = await app.evaluate(() => globalThis.__edgeMenus.length)
+      await page.mouse.click(p.x, p.y, { button: 'right' })
+      return app.evaluate(async (_, n) => {
+        for (let i = 0; i < 40 && globalThis.__edgeMenus.length <= n; i++) await new Promise(r => setTimeout(r, 10))
+        if (globalThis.__edgeMenus.length <= n) throw new Error('未收到原生 context-menu')
+        return globalThis.__edgeMenus.at(-1)
+      }, count)
+    }
+    for (const i of [3, 6]) {
+      const roles = await rolesAt(await point(i, 1))
+      assert(['cut', 'copy', 'paste', 'pasteandmatchstyle'].every(role => roles.includes(role)), `第${i+1}行原生菜单缺项：${roles}`)
+      assert(await selected() === before, '右键不能改变原始七行选区')
+    }
+    await page.evaluate(() => window.__qua.focusBlock('ctx-edge-6', 1))
+    await page.waitForFunction(() => getSelection().isCollapsed)
+    const empty = await rolesAt(await point(6, 1))
+    assert(empty.every(r => r === 'paste'), `空光标不该伪造剪切/复制项：${empty}`)
+    return '跨块首尾有界、末尾引用未被选中；中间与末行原生菜单一致，空光标保留原行为'
+  } finally { await app.close() }
 })
 
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */
@@ -5066,85 +5129,43 @@ await check('E30 局域网访问：配对后远程浏览器连同一库，双向
   }
 })
 
-await check('E31 资料库：拖入文件、网页确认、窄窗独占工作区、导出与重载', async () => {
-  const { app, page } = await launch('collections')
+await check('E31 旧资料库目录退役：入口、旧数据、资料库与目录所属', async () => {
+  const { app, page, errors } = await launch('collections-retired')
   try {
-    await page.evaluate(() => window.__qua.invoke('core.doctree/show'))
-    const face = page.locator('#dock-left .doctree')
-    await face.locator('.doctree-head [data-tip="新建笔记本"]').click()
-    await face.locator('.doctree-input').fill('收集箱')
-    await face.locator('.doctree-input').press('Enter')
-    const book = face.locator('.doctree-row').filter({ hasText: '收集箱' })
-    await book.waitFor()
-    const bookId = await page.evaluate(() => window.__qua.snapshot().activeId)
-    const drop = (kind) => book.evaluate((row, kind) => {
-      const dataTransfer = new DataTransfer()
-      if (kind === 'file') dataTransfer.items.add(new File(['collection file'], '资料.txt', { type: 'text/plain' }))
-      else dataTransfer.setData('text/uri-list', 'https://example.org/article')
-      const rect = row.getBoundingClientRect()
-      for (const type of ['dragover', 'drop']) {
-        row.dispatchEvent(new DragEvent(type, {
-          dataTransfer, clientY: rect.top + rect.height / 2, bubbles: true, cancelable: true,
-        }))
-      }
-    }, kind)
-    await drop('file')
-    await face.getByText('资料.txt', { exact: true }).waitFor({ timeout: 6000 })
-    const source = mkBlock('只收录镜像')
-    const original = await page.evaluate(b => {
+    const book = mkPageBlock('保留旧笔记')
+    const body = mkBlock('保留旧正文')
+    book.children.push(body)
+    const tag = mkPageBlock('旧自动归类标签')
+    const entries = [{ id: 'old-book', ref: book.id, parent: '', ord: 'a0', tag: tag.id }]
+    const table = { ...mkBlock('', { props: { [DOC_TREE_PROP]: entries } }), id: DOC_TREE_BLOCK_ID }
+    await page.evaluate(blocks => {
       const q = window.__qua
-      const owner = q.snapshot().activeId
-      q.__editor.write(tx => tx.insert(b, owner, 0))
-      q.__editor.renderAll()
-      return owner
-    }, source)
-    const marker = page.locator('#editor .blk[data-block-id="' + source.id + '"] .handle').first()
-    await marker.dragTo(book, { timeout: 6000 })
-    await page.waitForFunction(({ bookId, id }) => window.__qua.__editor.store.find(bookId)?.children
-      .some(b => Array.isArray(b.content) && b.content.length === 1 && b.content[0]?.t === 'ref' && b.content[0].to === id), { bookId, id: source.id }, { timeout: 6000 })
-    assert(await page.evaluate(({ original, id }) => window.__qua.__editor.store.find(original)?.children
-      .some(b => b.id === id), { original, id: source.id }), '收录后原块仍应在原页')
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('qua:link/archive')
-      globalThis.archiveCalls = []
-      ipcMain.handle('qua:link/archive', (_, url) => {
-        globalThis.archiveCalls.push(url)
-        return { ok: true, title: '摘录页', url, text: '页面正文', truncated: false }
+      q.__editor.write(tx => {
+        for (const b of blocks) tx.insert(b, null, 0)
       })
+    }, [book, tag, table])
+    const oldBytes = () => page.evaluate(id => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._docTree), DOC_TREE_BLOCK_ID)
+    const before = await oldBytes()
+    assert(JSON.stringify(entries) === before, '旧数据夹具应已存在')
+    await page.locator('#dock-left .dock-tab-add').click()
+    assert(await page.locator('.layer-item[data-id="doctree"]').count() === 0, '添加面板不再提供旧目录')
+    await page.locator('.layer-item[data-id="longlib"]').click()
+    await page.locator('.doctree[data-skin="longlib"]').waitFor()
+    await page.locator('.doctree[data-skin="longlib"] .doctree-head [aria-label="新建文档"]').click()
+    await page.waitForFunction(() => Boolean(document.querySelector('.doctree[data-skin="longlib"] .doctree-row')))
+    const results = await page.evaluate(async () => {
+      const q = window.__qua
+      return await Promise.all(['show', 'collect', 'add-page', 'locate'].map(name => q.invoke('core.doctree/' + name)))
     })
-    await drop('link')
-    await page.locator('.confirm-actions .confirm-cancel').click()
-    assert(await app.evaluate(() => globalThis.archiveCalls.length === 0), '取消网页存档不得联网')
-    await drop('link')
-    await page.locator('.confirm-ok').click()
-    await face.getByText('摘录页', { exact: true }).waitFor({ timeout: 6000 })
-    assert(await app.evaluate(() => globalThis.archiveCalls.join() === 'https://example.org/article'), '只读取一次确认过的网址')
-    await page.setViewportSize({ width: 720, height: 640 })
-    const narrow = await page.evaluate(() => {
-      const left = document.querySelector('#dock-left').getBoundingClientRect()
-      const center = document.querySelector('#dock-center').getBoundingClientRect()
-      const app = document.querySelector('#app').getBoundingClientRect()
-      return { leftW: left.width, centerW: center.width, appW: app.width, full: document.body.dataset.dockFullLeft ?? '' }
-    })
-    assert(narrow.full === '1' && narrow.leftW > narrow.appW * 0.8 && narrow.centerW === 0,
-      `窄窗展开资料库（整面页签）时独占工作区：${JSON.stringify(narrow)}`)
-    await page.evaluate(() => {
-      const click = HTMLAnchorElement.prototype.click
-      HTMLAnchorElement.prototype.click = function () {
-        if (!this.download.endsWith('.zip')) return click.call(this)
-        HTMLAnchorElement.prototype.click = click
-        window.__export = fetch(this.href).then(r => r.text())
-      }
-    })
-    await face.locator('.doctree-head [data-tip="更多"]').click()
-    await page.locator('[data-id="export"]').click()
-    await page.waitForFunction(() => Boolean(window.__export), null, { timeout: 6000 })
-    const zip = await page.evaluate(() => window.__export)
-    assert(['index.md', 'collection file', 'https://example.org/article', '页面正文'].every(text => zip.includes(text)), '导出的压缩包应有目录、附件和网页全文')
-    await page.reload()
-    await face.getByText('摘录页', { exact: true }).waitFor({ timeout: 8000 })
-    await face.getByText('资料.txt', { exact: true }).waitFor({ timeout: 8000 })
-    return '文件字节与网页正文可离线导出，取消不请求，重载后子页仍在'
+    assert(results.every(r => !r?.ok), '四条废弃命令都不可再执行')
+    assert(await oldBytes() === before, '打开与新建资料库文档不能改动旧目录入口和规则')
+    assert(await page.evaluate(id => window.__qua.__editor.store.find(id)?.children.some(b => b.content.some(r => r.v === '保留旧正文')), book.id), '旧页面保留正文')
+    assert(await page.locator('.doctree[data-skin="doctree"]').count() === 0, '旧皮肤没有挂载')
+    await page.evaluate(() => window.__qua.invoke('core.search/open'))
+    await page.locator('.popover.search-overlay .search-face-input').waitFor()
+    await page.keyboard.press('Escape')
+    assert(!errors.length, errors.join(' | '))
+    return '废弃入口/命令消失，资料库仍可新建，旧入口规则与旧页正文原样保留'
   } finally {
     await app.close()
   }
@@ -5198,40 +5219,37 @@ await check('E32 分屏：混排重启恢复，关屏不复活，最近关闭与
   }
 })
 
-await check('E33 资料库：一万个展开入口只挂载可见行，滚到底后能回到第一行', async () => {
+await check('E33 资料库：一万条文档入口只挂载可见行，滚到底后能回到第一行', async () => {
   const { app, page } = await launch('collections-large')
   try {
-    const ord = ordsBetween(null, null, 100)
-    const books = ord.map((_, i) => mkPageBlock('笔记本' + i))
-    const pages = ord.slice(1).map((_, i) => mkPageBlock('资料页' + i))
-    const entries = books.flatMap((book, i) => [
-      { id: 'book' + i, ref: book.id, parent: '', ord: ord[i] },
-      ...pages.map((p, j) => ({ id: i + '-' + j, ref: p.id, parent: 'book' + i, ord: ord[j] })),
-    ])
-    const table = { ...mkBlock('', { props: { [DOC_TREE_PROP]: entries } }), id: DOC_TREE_BLOCK_ID }
-    await page.evaluate(blocks => {
+    const ord = ordsBetween(null, null, 10000)
+    const docs = ord.map((_, i) => mkLibraryDoc('资料页' + i))
+    const entries = docs.map((doc, i) => ({ id: 'entry' + i, ref: doc.id, parent: '', ord: ord[i] }))
+    await page.evaluate(({ docs, entries, root, prop }) => {
       const q = window.__qua
       q.__editor.write(tx => {
-        for (const b of blocks) tx.insert(b, null, 0)
+        for (const b of docs) tx.insert(b, null, 0)
+        if (q.__editor.store.find(root)) tx.setProp(root, prop, entries)
+        else tx.insert({ id: root, content: [], children: [], created: Date.now(), modified: Date.now(), props: { [prop]: entries } }, null, 0)
       })
-      q.invoke('core.doctree/show')
-    }, [...books, ...pages, table])
-    const scroll = page.locator('#dock-left .doctree-scroll')
+      q.invoke('core.longlib/open')
+    }, { docs, entries, root: LIBRARY_ROOT_ID, prop: DOC_TREE_PROP })
+    const scroll = page.locator('.doctree[data-skin="longlib"] .doctree-scroll')
     const rowCount = async id => {
-      await scroll.locator('[data-entry="' + id + '"]').waitFor({ timeout: 6000 })
+      await scroll.locator('[data-entry="' + id + '"]').waitFor({ timeout: 10000 })
       const n = await scroll.locator('.doctree-row').count()
       assert(n > 0 && n < 100, '目录窗口挂载行数异常 ' + n)
       return n
     }
-    const top = await rowCount('book0')
+    const top = await rowCount('entry0')
     const height = await scroll.evaluate(el => {
       el.scrollTop = el.scrollHeight
       return el.scrollHeight
     })
-    assert(height >= 10000 * 20, '展开入口应全部占位')
-    const bottom = await rowCount('99-98')
+    assert(height >= 10000 * 20, '全部文档入口应占位')
+    const bottom = await rowCount('entry9999')
     await scroll.evaluate(el => { el.scrollTop = 0 })
-    await rowCount('book0')
+    await rowCount('entry0')
     return '10000 个入口，首屏和末屏分别挂载 ' + top + ' 和 ' + bottom + ' 行'
   } finally {
     await app.close()
@@ -5242,6 +5260,113 @@ await check('E34 桌面探针 · 连续打字合并撤销', () => runProbe('undo
 await check('E35 桌面探针 · 最近关闭跨重启恢复', () => runProbe('tab-restart-electron', true))
 await check('E36 桌面探针 · 助手对话与过程面板', () => runProbe('assistant-ui', true))
 await check('E37 桌面探针 · 分屏操作与编辑', () => runProbe('split', true))
+
+
+await check('E38 快速记录首行可删除，主窗与小窗删除/恢复/补充同步', async () => {
+  const { app, page, errors } = await launch('capture-delete-sync')
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const pause = (ms = 300) => page.waitForTimeout(ms)
+  const rows = (note) => note.locator('#capture .blk[data-block-id]').evaluateAll((els) =>
+    els.map((el) => ({ id: el.dataset.blockId, text: el.querySelector('.tx')?.textContent ?? '' })),
+  )
+  const text = (id) => page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    return b ? b.content.map((r) => r.v ?? r.label ?? '').join('') : null
+  }, id)
+  const until = async (fn, msg) => {
+    for (let i = 0; i < 50; i++) {
+      if (await fn()) return
+      await pause(100)
+    }
+    throw new Error(msg)
+  }
+  const openNote = async () => {
+    await page.evaluate(() => window.__qua.invoke('core.note/quick'))
+    let note
+    await until(() => Boolean(note = app.windows().find((w) => !w.isClosed() && w.url().includes('capture=1'))), '没有打开快捷录入')
+    note.on('pageerror', (e) => errors.push(`便签 pageerror: ${e.message}`))
+    await note.waitForFunction(() => Boolean(window.__qua))
+    await note.locator('#capture .blk[data-block-id]').first().waitFor()
+    await note.evaluate(() => window.__qua.quiet(true))
+    return note
+  }
+  const closeNote = async (note) => {
+    await note.locator('.capture-close').click()
+    await until(() => note.isClosed(), '便签关不掉')
+  }
+  const clickFirst = (note) => note.locator('#capture .blk[data-block-id]').first().click({ position: { x: 100, y: 14 } })
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    let note = await openNote()
+    const first = (await rows(note))[0].id
+    await clickFirst(note)
+    await note.keyboard.type('首行记录')
+    await note.keyboard.press('Enter')
+    await note.keyboard.type('子行记录')
+    const second = (await rows(note))[1].id
+    await until(async () => await text(first) === '首行记录' && await text(second) === '子行记录', '双窗正文不同步')
+    await clickFirst(note)
+    await note.keyboard.press('Home')
+    await note.keyboard.press('Shift+End')
+    await note.keyboard.press('Backspace')
+    await until(async () => await text(first) === '' && await text(second) === '子行记录', '首行划字删除未落库或误删子行')
+    await note.keyboard.press(mod + '+z')
+    await until(async () => await text(first) === '首行记录', '首行文字撤销失败')
+    await clickFirst(note)
+    await note.keyboard.press(mod + '+Shift+d')
+    await until(async () => {
+      const r = await rows(note)
+      return r.length === 1 && r[0].id !== first && r[0].text === '' && await text(first) === null
+    }, '首行删除后仍显示旧记录')
+    const blank = (await rows(note))[0].id
+    assert(await text(second) === null && await text(blank) === '', '根删除没走同一真实树或没有真实空行')
+    await note.keyboard.press(mod + '+z')
+    await until(async () => (await rows(note))[0]?.id === first && await text(blank) === null, '撤销未恢复原记录或遗留空块')
+    const fromMain = async (cmd, id) => page.evaluate(([cmd, id]) => window.__qua.invoke(cmd, { blockId: id }), [cmd, id])
+    await fromMain('core.block/delete', second)
+    await until(async () => !(await rows(note)).some((r) => r.id === second) && await text(second) === null, '主窗删子行后小窗仍显示旧行')
+    await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+    await until(async () => (await rows(note)).some((r) => r.id === second), '主窗撤销子行未同步')
+    await fromMain('core.block/delete', first)
+    await until(async () => (await rows(note))[0]?.id !== first && await text(first) === null, '主窗删快速记录后小窗仍显示原内容')
+    const next = (await rows(note))[0].id
+    await clickFirst(note)
+    await note.keyboard.insertText('新中文记录')
+    await until(async () => await text(next) === '新中文记录', '删除后无法继续输入')
+    await fromMain('core.block/restore', first)
+    await until(async () => await text(first) === '首行记录', '旧记录恢复失败')
+    assert((await rows(note))[0].id === next && await text(next) === '新中文记录', '恢复旧记录覆盖了新内容')
+    await closeNote(note)
+    note = await openNote()
+    await note.locator('.capture-mode-btn').last().click()
+    await until(async () => (await rows(note))[0]?.id === next, '补充模式未接回真实的上次记录')
+    await fromMain('core.block/delete', next)
+    await until(async () => (await rows(note))[0]?.id !== next && await text(next) === null, '补充记录删除不同步')
+    const lastBlank = (await rows(note))[0].id
+    await closeNote(note)
+    await until(async () => await text(lastBlank) === null, '关闭后会话空块未回收')
+    note = await openNote()
+    assert((await rows(note))[0].id !== next && (await rows(note))[0].text === '', '补充模式重开复活已删记录')
+    const imeId = (await rows(note))[0].id
+    await clickFirst(note)
+    await note.keyboard.insertText('组合测试')
+    await until(async () => await text(imeId) === '组合测试', '中文输入没有落库')
+    await clickFirst(note)
+    await note.evaluate(() => document.activeElement.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'zhong' })))
+    await fromMain('core.block/delete', imeId)
+    await until(async () => await text(imeId) === null, '组合期间主窗未成功删除')
+    await pause(350)
+    assert((await rows(note))[0].id === imeId, '组合期间替换了输入宿主')
+    await note.evaluate(() => document.querySelector('.capture-editor').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })))
+    await until(async () => (await rows(note))[0]?.id !== imeId && (await rows(note))[0]?.text === '', '组合结束后仍残留已删记录')
+    assert(await text(imeId) === null, '取消输入法候选复活了已删块')
+    await closeNote(note)
+    assert(errors.length === 0, errors.join('\n'))
+    return '真实双窗：首行文字/整块删除、同 ID 撤销、外部子行和根删除、空落点、中文续写、补充重开'
+  } finally {
+    await app.close()
+  }
+})
 
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length

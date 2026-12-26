@@ -61,7 +61,7 @@ export interface LibraryReadBridge {
   dependents?(targetId: string): Promise<unknown>
   mentions?(targetId: string): Promise<unknown>
   roots?(): Promise<unknown>
-  relations?(ids: readonly string[]): Promise<unknown>
+  relations?(ids: readonly string[], notesInSubtrees?: boolean): Promise<unknown>
   /** 派生位置行按块批查（结构写的增量维护用） */
   indexRows?(ids: readonly string[]): Promise<unknown>
   /** 一个落点的库后继（`parent` 下 `left = ?`；`left` 为 null ＝ 层首） */
@@ -100,7 +100,7 @@ export interface LibraryClient {
   /** 顶层根 id 清单（派生表流式重建的装载单位） */
   roots(): Promise<LibraryReadResult<string[]>>
   /** 入向关系按目标批查（引用角标的全库计数）；`ready:false` ＝ 派生表还没重建，调用方走工作集口径 */
-  relations(ids: readonly string[]): Promise<
+  relations(ids: readonly string[], notesInSubtrees?: boolean): Promise<
     LibraryReadResult<{
       rows: { to_id: string; from_id: string; kind: string; from_root: string; count: number | null }[]
       ready: boolean
@@ -354,13 +354,13 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
       return { status: 'ok', value: doc as LibraryDocWindow }
     },
 
-    async relations(ids) {
+    async relations(ids, notesInSubtrees) {
       if (!bridge.relations) return clientError('library/relations', 'bridge has no relations read')
       const uniq = [...new Set(ids.filter((x) => typeof x === 'string' && x !== ''))]
       if (uniq.length === 0) return { status: 'ok', value: { rows: [], ready: false } }
       let raw: unknown
       try {
-        raw = await bridge.relations(uniq)
+        raw = await bridge.relations(uniq, notesInSubtrees)
       } catch (e) {
         return clientError('library/relations', e instanceof Error ? e.message : String(e))
       }

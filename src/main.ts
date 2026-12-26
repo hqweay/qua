@@ -64,6 +64,7 @@ import {
   bindingIdOf,
   keyLabel,
   BINDINGS,
+  pluginBindingRows,
   type KeyAction,
 } from './core/infra/bindings.ts'
 import {
@@ -92,7 +93,6 @@ import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
 import { mergeCommands } from './app/commands/merge.ts'
-import { setupDocTree } from './app/wiring/doc-tree.ts'
 import { setupLibrary } from './app/wiring/library.ts'
 import { createPluginCatalog, setupPlugins, type PluginsController } from './app/wiring/plugins.ts'
 import { idsOfThisCall } from './app/handlers/shared.ts'
@@ -141,6 +141,8 @@ import { setupCardPanel } from './app/wiring/card-panel.ts'
 import { setCardBadgeSource } from './view/editor/card-badge.ts'
 import type { CardScope } from './core/cards/queue.ts'
 import type { CardRow } from './core/cards/rows.ts'
+import { cardsOf } from './core/cards/card.ts'
+import { mountNoteLinks, type CardNoteLinks } from './ui/cards/note-links.ts'
 import { routeFieldAffordance } from './view/editor/field-affordance.ts'
 import { setupFeed } from './app/wiring/feed.ts'
 import { installDispatch, setupKeys } from './app/wiring/keys.ts'
@@ -1810,7 +1812,6 @@ function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
   return null
 }
 
-/** 资料库目录：先于侧槽与挂载区装配（两边都要向它要东西）；用到的入口一律调用时现取 */
 /** 编辑区里每一段的段尾：页面与文档把自己的下级卡片放在这里 */
 const docSections = (): { host: string; slot: HTMLElement }[] =>
   [...mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')].flatMap((sec) => {
@@ -1818,38 +1819,6 @@ const docSections = (): { host: string; slot: HTMLElement }[] =>
     const host = sec.dataset.sec || sec.dataset.secHost || ''
     return slot && host !== '' ? [{ host, slot }] : []
   })
-
-const docTree = setupDocTree({
-  putFile: (file) => assets.putAssetBlob(file),
-  archiveLink: LIBRARY_BRIDGE?.archiveLink,
-  loadPages: loadSubtreesForExport,
-  logicalLibraryId: currentLogicalLibraryId,
-  assetView: assetViewOf,
-  kb,
-  store: blocks,
-  run: (fn, opts) => runTx(fn, opts),
-  layers: () => layers,
-  prefs,
-  scheduleDeviceSave: () => scheduleDeviceSave(),
-  activeId: () => ws.activeId,
-  openBlock: (id, place) => app.openBlock(id, place),
-  renamePage: (id, name) => app.renamePage(id, name),
-  deletePage: (id) => void registry.invoke('core.block/delete', { blockId: id }, 'dock'),
-  undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
-  ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
-  showPanel: () => openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() }),
-  goJournal: () => void registry.invoke('core.journal/today', {}, 'doctree'),
-  syncFaces: () => syncDocTrees(),
-  sections: () => docSections(),
-  pin: (id) => workset?.pin([id]),
-  taggedIds: (id) =>
-    libraryClient
-      ? libraryClient.dependents(id).then((r) => {
-          if (r.status !== 'ok') throw new Error(r.status)
-          return r.value.tag
-        })
-      : null,
-})
 
 /** 资料库：左栏的文档树与编辑区的文件夹页；与大纲同一个库、互不混入（`core/library`） */
 const library = setupLibrary({
@@ -1868,6 +1837,7 @@ const library = setupLibrary({
   },
   undo: () => void registry.invoke('core.history/undo', {}, 'dock'),
   cardsDue: (id) => cardCountsSeen.get(id) ?? 0,
+  cardsTotal: (id) => cardTotalsSeen.get(id) ?? 0,
   openCards: (id, how) => void app.openCards({ blockId: id, page: how === 'manage' ? 'manage' : 'review', ...(how === 'order' ? { order: true } : {}) }),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   pin: (id) => workset?.pin([id]),
@@ -1878,6 +1848,7 @@ const library = setupLibrary({
 /** 闪卡：清单问宿主（只装了一部分块时面上答不出全库的数），复习写库不进笔记撤销 */
 const cardDecks = new Map<string, HTMLElement>()
 let cardCountsSeen = new Map<string, number>()
+let cardTotalsSeen = new Map<string, number>()
 const paintDecks = (): void => {
   for (const el of cardDecks.values()) paintDeckCard(el, deckDeps)
 }
@@ -1915,6 +1886,9 @@ function imageArrived(b: Block): Promise<void> {
     const timer = window.setTimeout(finish, 3000)
   })
 }
+const drawCardNoteRefs: CardNoteLinks = (id, into, jump, opened, remember) =>
+  mountNoteLinks(into, () => panels.createRefPeekArea(() => id, undefined, undefined, true), jump, opened, remember)
+
 const cards = setupCards({
   kb,
   store: blocks,
@@ -1945,13 +1919,15 @@ const cards = setupCards({
     if (tab.active) leaveSurface()
     else closeTab(tab.id)
   },
+  flushReview: () => flushSave(),
+  drawNoteRefs: drawCardNoteRefs,
   drawRuns: (b, runs, into) => fillBlockText(into, { ...b, content: [...runs] }, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
   drawBlock: (b, into) => {
     const rows = renderBlockRows(b, exportSurfaceDeps([b]))
     into.append(rows.el)
     return () => rows.dispose()
   },
-  editBlock: (id, into) => {
+  editBlock: (id, into, focus = true) => {
     const slot = faceEditorSlot()
     const pane = new BlockPane({
       store: blocks,
@@ -1969,24 +1945,33 @@ const cards = setupCards({
     into.append(pane.el)
     pane.load(id)
     pane.mount()
-    pane.editor?.focusSelf()
-    pane.editor?.focusAt(id, 0)
-    return () => {
+    if (focus) {
+      pane.editor?.focusSelf()
+      pane.editor?.focusAt(id, 0)
+    }
+    return Object.assign(() => {
       pane.flush()
       if (pane.editor) slot.onDispose(pane.editor)
       pane.dispose()
-    }
+    }, {
+      flush: () => pane.flush(),
+      focus: () => { pane.editor?.focusSelf(); pane.editor?.focusAt(id, 0) },
+    })
   },
   onCounts: () => {
     // 只重画数字真的变了的那几行标题
     const old = cardCountsSeen
+    const oldTotals = cardTotalsSeen
     cardCountsSeen = cards.dueByHome()
+    cardTotalsSeen = cards.totalByHome()
     const changed = [...new Set([...old.keys(), ...cardCountsSeen.keys()])].filter((id) => (old.get(id) ?? 0) !== (cardCountsSeen.get(id) ?? 0))
     paintDecks()
-    if (changed.length === 0) return
-    for (const id of changed) repaintBlockInLiveEditors(id)
-    refreshHistoryState()
-    library.repaint()
+    const totalChanged = oldTotals.size !== cardTotalsSeen.size || [...cardTotalsSeen].some(([id, n]) => oldTotals.get(id) !== n)
+    if (changed.length > 0) {
+      for (const id of changed) repaintBlockInLiveEditors(id)
+      refreshHistoryState()
+    }
+    if (changed.length > 0 || totalChanged) library.repaint()
   },
 })
 const runCardEdit: Parameters<typeof setupCardPanel>[0]['runEdit'] = (fn) => {
@@ -2005,12 +1990,12 @@ const cardPanel = setupCardPanel({
   note: (id) => void registry.invoke('core.notes/create', { blockId: id }, 'view'),
 })
 setCardBadgeSource({
-  panel: (id) => void cardPanel.open(id),
+  panel: (id, chip) => void cardPanel.open(id, null, chip),
   count: (id) => cardCountsSeen.get(id) ?? 0,
   open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
 
-const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, syncDocTrees, refreshHistoryState } = setupDocks({
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, refreshHistoryState } = setupDocks({
   assistantAvailable: () => {
     const entry = assistantHolder.current
     return Boolean(entry && (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId)
@@ -2051,7 +2036,6 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
    * 归槽那套（与派生卡同型）。
    */
   plugins: () => plugins,
-  createDocTree: () => docTree.createFace(),
   createLibraryTree: () => library.createFace(),
   setDockOpen: (side, open) => setDockOpen(side, open),
   deckCard: (key) => {
@@ -4925,6 +4909,7 @@ const {
   keyHints,
   prefs,
   getEd: () => ed,
+  wirePreview: (editor, change) => wireViewEditor(editor, change, 'ref-peek', false),
   isMac,
   // registry 与面板晚于本片装配：闭包现取
   getRegistry: () => registry,
@@ -6820,8 +6805,13 @@ const app: App = {
     const note = blocks.find(noteId)
     if (!note) return
     const host = blocks.find(sig.blockId)
+    const sourceEditor = ed
+    const liveAnchor = () => sourceEditor.annoRect(sig.blockId, sig.annoId) ?? mainEd.annoRect(sig.blockId, sig.annoId)
+    // 已可见的区间持续跟随；从别处打开、当前无区间时用浮层的居中落点。
+    const noteAnchor = liveAnchor() === null ? null : liveAnchor
     const quote = host?.annos?.find((a) => a.id === sig.annoId)?.quote?.exact ?? ''
     let handle: NotePopoverHandle | null = null
+    let closeLinks: (() => void) | undefined
     layers.openPopover(
       (into) => {
         handle = mountNotePopover({
@@ -6844,12 +6834,16 @@ const app: App = {
           },
           placeholder: t('ui.note.placeholder'),
         })
+        if (host && cardsOf(host, kb.parentOf(host.id)?.children ?? blocks.blocks).length > 0) {
+          closeLinks = drawCardNoteRefs(noteId, into, (id) => { layers.closePopover(); app.openBlock(id, 'center') })
+        }
       },
-      () => mainEd.annoRect(sig.blockId, sig.annoId),
+      noteAnchor,
       () => {
         handle?.flush()
         const after = blocks.find(noteId)
         if (after && plainText(after.content) === '') run((tx) => tx.remove(noteId))
+        closeLinks?.()
         handle?.dispose()
         handle = null
       },
@@ -7890,16 +7884,10 @@ const app: App = {
   },
   toggleVerticalTabs: () => tabBar.toggleVertical(),
   toggleTabRail: () => tabBar.toggleRail(),
-  showDocTree: () => {
-    openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() })
-    return true
-  },
   showLongLibrary: () => {
     openFullPanel('left', { kind: 'derived', card: 'longlib' })
     return true
   },
-  collectToDocTree: (ids) => docTree.collect(ids),
-  locateInDocTree: () => docTree.locate(),
   closeOtherTabs: (id) => closeOtherTabs(id),
   closeAllTabs: () => closeAllTabs(),
   closeLeftTabs: (id) => closeLeftTabs(id),
@@ -8923,10 +8911,7 @@ const {
   activateRefsFor,
   recordRecentColor,
 } = setupPanels({
-  syncChildCards: () => {
-    docTree.syncSections()
-    library.syncSections()
-  },
+  syncChildCards: () => library.syncSections(),
   blocks,
   kb,
   app,
@@ -9245,14 +9230,17 @@ function buildKeyActions(): KeyAction[] {
   const add = (a: KeyAction): void => {
     if (!actions.has(a.id)) actions.set(a.id, a)
   }
-  for (const b of BINDINGS) {
+  for (const b of [...BINDINGS, ...pluginBindingRows()]) {
     if (b.kind !== 'keymap' || !b.command) continue
     const decl = registry.decl(b.command)
-    if (decl?.hidden) continue
+    // 明确命名的核心键位可在设置改绑；限定选区的命令仍然不进普通命令面板。
+    if ((decl?.hidden && !(b.layer === 'core' && b.label)) || (b.layer === 'plugin' && !decl)) continue
     add({
       id: bindingIdOf(b),
       command: b.command,
       title: decl?.title ?? b.command,
+      category: decl?.category,
+      pluginOwner: decl?.capability === 'plugin' ? decl.pluginOwner ?? null : undefined,
       keywords: decl?.keywords ?? [],
       args: b.args as Record<string, unknown> | undefined,
       defaultKey: b.key ?? null,
@@ -9265,6 +9253,8 @@ function buildKeyActions(): KeyAction[] {
       id: actionIdOf(decl.name),
       command: decl.name,
       title: decl.title,
+      category: decl.category,
+      pluginOwner: decl.capability === 'plugin' ? decl.pluginOwner ?? null : undefined,
       keywords: decl.keywords ?? [],
       defaultKey: null,
       scope: 'device',
@@ -9278,6 +9268,7 @@ function buildKeyActions(): KeyAction[] {
       id: actionIdOf('core.automation/run', args),
       command: 'core.automation/run',
       title: automationName(b) || b.id,
+      category: t('menu.cat.automation'),
       args,
       defaultKey: null,
       scope: 'library',
@@ -9301,6 +9292,7 @@ if (LIBRARY_BRIDGE && pluginCatalog && kernelClient) {
     register: (decl, handler) => registry.register(decl, handler),
     changed: () => {
       setKeyActions(buildKeyActions())
+      surface.refreshSettingsKeys()
       renderDocks()
     },
     api: (command, args, action) =>
@@ -9787,6 +9779,8 @@ function startQuickCapture(pinned: boolean): Promise<void> {
     let bindSeq = 0
     let pickerSeq = 0
     let captureId = ''
+    // 删了记录之后暂用一枚会话空块；若撤销且这枚空块未使用，就回到原记录。
+    let retiredId = ''
     let island: EditableBlock | null = null
     let currentTarget = prefs().quickNoteTarget || TARGET_JOURNAL
     let currentMode: 'new' | 'append' = prefs().quickNoteMode
@@ -9802,19 +9796,24 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       return b !== undefined && !isDeleted(b) && isBlankPlaceholder(b)
     }
     const rememberLast = (target: string, id: string): void => {
-      if (prefs().quickNoteLast[target] === id) return
+      const b = blocks.find(id)
+      if (!b || isDeleted(b) || isBlankPlaceholder(b) || prefs().quickNoteLast[target] === id) return
       prefs().quickNoteLast = { ...prefs().quickNoteLast, [target]: id }
       scheduleDeviceSave()
     }
-    const removeOwnedEmpty = (id: string, target: string): void => {
-      run((tx) => tx.remove(id))
-      createdThisSession.delete(id)
+    const forgetLast = (target: string, id: string): void => {
       if (prefs().quickNoteLast[target] === id) {
         const next = { ...prefs().quickNoteLast }
         delete next[target]
         prefs().quickNoteLast = next
         scheduleDeviceSave()
       }
+    }
+    const removeOwnedEmpty = (id: string, target: string): void => {
+      if (!createdThisSession.has(id) || !isOwnedEmpty(id)) return
+      createdThisSession.delete(id)
+      forgetLast(target, id)
+      run((tx) => tx.remove(id))
     }
     const paintHeader = (): void => {
       const b = currentTarget === TARGET_JOURNAL ? undefined : blocks.find(currentTarget)
@@ -9834,8 +9833,9 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       const b = blocks.find(id) ?? kb.get(id)
       return b && !isDeleted(b) ? b : null
     }
-    const pickBlock = async (): Promise<{ block: Block; caretEnd: boolean } | null> => {
+    const pickBlock = async (seq: number, forceNew = false): Promise<{ block: Block; caretEnd: boolean } | null> => {
       let targetBlock = await resolveTargetBlock(currentTarget)
+      if (closing || seq !== bindSeq) return null
       if (!targetBlock && currentTarget !== TARGET_JOURNAL) {
         currentTarget = TARGET_JOURNAL
         prefs().quickNoteTarget = TARGET_JOURNAL
@@ -9844,12 +9844,13 @@ function startQuickCapture(pinned: boolean): Promise<void> {
         app.toast(t('note.targetMissing'), 'warn')
         targetBlock = await resolveTargetBlock(currentTarget)
       }
+      if (closing || seq !== bindSeq) return null
       if (!targetBlock) {
         setError(t('note.failed'))
         return null
       }
       paintHeader()
-      if (currentMode === 'append') {
+      if (!forceNew && currentMode === 'append') {
         const lastId = prefs().quickNoteLast[currentTarget]
         const last = lastId ? blocks.find(lastId) : undefined
         if (last && !isDeleted(last) && targetBlock.children.some((c) => c.id === lastId && !isDeleted(c))) {
@@ -9869,8 +9870,8 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       const ed2 = island?.ed
       if (!ed2) return
       const live = blocks.find(block.id) ?? block
-      ed2.loadPage({ roots: [live], folded: ed2.doc.folded })
       const off = caretEnd ? plainText(live.content).length : 0
+      ed2.loadPage({ roots: [live], folded: ed2.doc.folded }, { blockId: live.id, off })
       requestAnimationFrame(() => {
         if (captureId !== block.id) return
         const ce = island?.ed
@@ -9889,6 +9890,7 @@ function startQuickCapture(pinned: boolean): Promise<void> {
         else if (!empty) rememberLast(prevTarget, captureId)
       }
       captureId = ''
+      retiredId = ''
       currentTarget = nextTarget
       currentMode = nextMode
       prefs().quickNoteTarget = nextTarget
@@ -9900,8 +9902,8 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       scheduleDeviceSave()
       paintHeader()
       const seq = ++bindSeq
-      const next = await pickBlock()
-      if (seq !== bindSeq) return
+      const next = await pickBlock(seq)
+      if (seq !== bindSeq || closing) return
       if (!next) return
       captureId = next.block.id
       setError('')
@@ -10016,6 +10018,7 @@ function startQuickCapture(pinned: boolean): Promise<void> {
     const closeCapture = async (): Promise<void> => {
       if (closing) return
       closing = true
+      bindSeq++
       island?.flush()
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
       if (captureId !== '') {
@@ -10041,25 +10044,58 @@ function startQuickCapture(pinned: boolean): Promise<void> {
     }, true)
 
     paintHeader()
-    const initial = await pickBlock()
-    if (!initial) return
+    const initial = await pickBlock(bindSeq)
+    if (!initial || closing) return
     captureId = initial.block.id
     const live = blocks.find(captureId) ?? initial.block
     island = new EditableBlock({
       host,
       store: blocks,
-      write: editorRun(run, () => mainEd),
+      write: editorRun(run, () => island?.ed ?? mainEd),
       initialRoots: [live],
       structuralScope: 'roots',
-      allowRootRemove: false,
+      allowRootRemove: true,
+      rootRemoveFill: false,
+      liveWindow: { reloadOwn: () => {
+        const bound = captureId ? blocks.find(captureId) : undefined
+        return captureId !== '' && (!bound || isDeleted(bound) || (retiredId !== '' && !!blocks.find(retiredId)))
+      } },
       embedBodies: false,
       emptyPlaceholder: t('note.placeholder'),
       load: (ed2, ids) => {
-        if (!ed2) return
-        if (ids && ids.length > 0 && !ids.includes(captureId)) return
+        if (!ed2 || closing || captureId === '') return
         const b = blocks.find(captureId)
-        if (!b || isDeleted(b)) ed2.loadPage({ roots: [], folded: ed2.doc.folded })
-        else ed2.loadPage({ roots: [b], folded: ed2.doc.folded })
+        const restored = retiredId ? blocks.find(retiredId) : undefined
+        const target = blocks.find(currentTarget === TARGET_JOURNAL ? todayId : currentTarget)
+        if (b && restored && !isDeleted(restored) && createdThisSession.has(b.id) && isOwnedEmpty(b.id)
+            && target?.children.some((c) => c.id === restored.id && !isDeleted(c))) {
+          retiredId = ''
+          captureId = restored.id
+          removeOwnedEmpty(b.id, currentTarget)
+          rememberLast(currentTarget, restored.id)
+          loadIntoCaret(restored, true)
+          return
+        }
+        if (!b || isDeleted(b)) {
+          const gone = captureId
+          captureId = ''
+          retiredId = gone
+          forgetLast(currentTarget, gone)
+          ed2.loadPage({ roots: [], folded: ed2.doc.folded })
+          const seq = ++bindSeq
+          void pickBlock(seq, true).then((next) => {
+            if (!next || closing || seq !== bindSeq) return
+            captureId = next.block.id
+            setError('')
+            loadIntoCaret(next.block, false)
+          })
+          return
+        }
+        if (ids?.length && !ids.some((id) => id === b.id || locate({ roots: [b] }, id) !== null)) return
+        const old = ed2.sel
+        const at = old ? locate({ roots: [b] }, old.hBlock)?.block : undefined
+        const caret = at && !isDeleted(at) ? { blockId: at.id, off: Math.min(old!.hOff, plainText(at.content).length) } : { blockId: b.id, off: 0 }
+        ed2.loadPage({ roots: [b], folded: ed2.doc.folded }, caret)
       },
       wire: (ed2, change) => wireViewEditor(ed2, change, 'quick-note'),
       onFocus: (next) => {
@@ -10067,11 +10103,14 @@ function startQuickCapture(pinned: boolean): Promise<void> {
       },
       onChange: () => {
         scheduleSave()
-        if (captureId !== '' && !isOwnedEmpty(captureId)) rememberLast(currentTarget, captureId)
+        if (captureId !== '' && !isOwnedEmpty(captureId)) {
+          retiredId = ''
+          rememberLast(currentTarget, captureId)
+        }
       },
       area: root,
     })
-    body.append(host)
+    body.append(island.root)
     island.ensureEditor()
     const initialCaret = initial.caretEnd ? plainText(live.content).length : 0
     requestAnimationFrame(() => {

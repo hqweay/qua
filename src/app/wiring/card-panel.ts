@@ -40,9 +40,14 @@ export function setupCardPanel(d: CardPanelDeps) {
   const setProp = (id: string, name: string, value: unknown): void =>
     d.runEdit((tx) => (value === null ? tx.clearProp(id, name) : tx.setProp(id, name, value)))
 
-  const open = (id: string, focus: 'ask' | null = null): boolean => {
+  const open = (id: string, focus: 'ask' | null = null, trigger?: HTMLElement): boolean => {
     if (!d.kb.get(id)) return false
     let panel: CardPanel | null = null
+    const surface = trigger?.closest('[contenteditable="true"]')
+    const row = () => trigger
+      ? (trigger.isConnected ? trigger.closest('.blk') : surface?.querySelector(`.blk[data-block-id="${CSS.escape(id)}"]`))
+      : d.rowEl(id)
+    const chip = () => row()?.querySelector<HTMLElement>(':scope > .blk-cards')
     const then = (run: () => void) => (): void => {
       d.layers().closePopover()
       run()
@@ -90,11 +95,12 @@ export function setupCardPanel(d: CardPanelDeps) {
         })
       },
       () => {
-        const row = d.rowEl(id)
-        return (row?.querySelector('.blk-cards') ?? row?.querySelector('.asset-figure') ?? row?.querySelector('.tx') ?? null)?.getBoundingClientRect() ?? null
+        const badge = chip()
+        if (panel) badge?.setAttribute('aria-expanded', 'true')
+        return (badge ?? row()?.querySelector('.asset-figure, .tx'))?.getBoundingClientRect() ?? null
       },
-      undefined,
-      { key: `cards:${id}` },
+      () => { chip()?.setAttribute('aria-expanded', 'false'); panel = null },
+      { key: `cards:${id}`, ...(trigger ? { el: trigger } : {}) },
       'below',
       { width: 340 },
     )

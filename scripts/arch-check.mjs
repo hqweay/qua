@@ -3637,10 +3637,11 @@ const blankComments = (s) =>
   let heads = 0
   const HEAVY = /\b(?:arrangeAxes|lensFields|filterMaterial|conditionSuggest|queryFieldsOf|fieldCoverageOf\w*|groupChoicesOf|displayedDerivedRecords|records|fields)\(/g
   for (const f of walk(join(ROOT, 'src/ui'), ['.ts'])) {
-    const src = blankComments(readFileSync(f, 'utf8'))
+    const src = blankComments(readFileSync(f, 'utf8').replaceAll('\r\n', '\n'))
     for (const m of src.matchAll(/\bprivate paintTools\(\): void \{/g)) {
       heads++
       const end = src.indexOf('\n  }\n', m.index)
+      if (end < 0) { hits.push(`${rel(f)}: paintTools end not found`); continue }
       const body = src.slice(m.index, end)
       for (const h of body.matchAll(HEAVY)) hits.push(`${rel(f)}:${src.slice(0, m.index + h.index).split('\n').length} 抬头刷新里全量统计：${h[0]}`)
     }
@@ -3665,9 +3666,10 @@ const blankComments = (s) =>
     ['src/ui/chrome/mount-area.ts', 'render(focusHint?: string): void {'],
   ]
   for (const [file, head] of HOSTS) {
-    const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+    const src = blankComments(readFileSync(join(ROOT, file), 'utf8').replaceAll('\r\n', '\n'))
     const at = src.indexOf(head)
-    const body = at < 0 ? '' : src.slice(at, src.indexOf('\n  }\n', at))
+    const end = at < 0 ? -1 : src.indexOf('\n  }\n', at)
+    const body = at < 0 || end < 0 ? '' : src.slice(at, end)
     if (body === '') hits.push(`${file} 找不到 ${head}：改名了，本条在空转`)
     else if (!/\bthis\.repaintPanels\(\)/.test(body)) hits.push(`${file}:${src.slice(0, at).split('\n').length} 重画后没有刷新开着的面板`)
   }
@@ -3688,10 +3690,12 @@ const blankComments = (s) =>
   const hits = []
   let sites = 0
   for (const f of walk(join(ROOT, 'src/ui'), ['.ts'])) {
-    const src = blankComments(readFileSync(f, 'utf8'))
+    const src = blankComments(readFileSync(f, 'utf8').replaceAll('\r\n', '\n'))
     for (const m of src.matchAll(/\bprivate toggleConditions\(\): void \{/g)) {
       sites++
-      const body = src.slice(m.index, src.indexOf('\n  }\n', m.index))
+      const end = src.indexOf('\n  }\n', m.index)
+      if (end < 0) { hits.push(`${rel(f)}: toggleConditions end not found`); continue }
+      const body = src.slice(m.index, end)
       for (const h of body.matchAll(/\b(?:startAdd|openAdd|openDirMenu|openPopover|openLens|focus)\(/g)) {
         hits.push(`${rel(f)}:${src.slice(0, m.index + h.index).split('\n').length} 展开条件时顺手弹窗或抢焦点：${h[0]}`)
       }
@@ -3778,6 +3782,54 @@ const blankComments = (s) =>
     hits: hits.length,
     detail: hits,
     note: '丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。反证：删掉 swap 那一支 ⇒ 报该处；还原即绿',
+  })
+}
+
+/* [83] 真实悬浮预览只有一个控制器、每个显示入口都留下真实目标 */
+{
+  const hits = []
+  const used = new Map()
+  for (const file of srcFiles) {
+    const name = rel(file)
+    const { sf } = tsFile(file)
+    const walkNode = (node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const key = node.expression.text
+        if (key === 'createBlockPeek' || key === 'createPeekSurface' || key === 'peekTargetOf') {
+          const list = used.get(key) ?? []
+          list.push(name)
+          used.set(key, list)
+        }
+      }
+      ts.forEachChild(node, walkNode)
+    }
+    walkNode(sf)
+  }
+  const owners = used.get('createBlockPeek') ?? []
+  if (owners.length !== 1 || owners[0] !== 'src/main.ts') hits.push('块预览控制器只许由 main 装一次：' + owners.join(', '))
+  const shells = used.get('createPeekSurface') ?? []
+  if (shells.length !== 2 || !shells.includes('src/ui/block-refs/block-peek.ts') || !shells.includes('src/ui/block-refs/popover.ts')) hits.push('两种阅读浮面必须共用既有浮面壳：' + shells.join(', '))
+  const resolvers = used.get('peekTargetOf') ?? []
+  for (const file of ['src/ui/block-refs/block-peek.ts', 'src/ui/overlay/tip.ts']) if (!resolvers.includes(file)) hits.push(file + ' 未走唯一目标判据')
+  const entries = [
+    ['src/view/editor/run-dom.ts', /el\.dataset\.refTo\s*=\s*r\.to/, '正文引用和行内标签/实例'],
+    ['src/view/editor/run-dom.ts', /el\.dataset\.refTo\s*=\s*tagId/, '块标签'],
+    ['src/view/crumb.ts', /el\.dataset\.crumbFor\s*=\s*b\.id/, '面包屑'],
+    ['src/ui/cards/belongs-tree.ts', /wrap\.dataset\.peekTo\s*=\s*row\.block\.id/, '目录普通标签'],
+    ['src/ui/block-ui/config-sections.ts', /text\.dataset\.refTo\s*=\s*tag\.id/, '属性标签'],
+    ['src/ui/block-ui/fields-section.ts', /item\.dataset\.peekTo\s*=\s*tag\.id/, '属性来源标签'],
+    ['src/ui/chrome/quick-filter.ts', /name\.dataset\.peekTo\s*=\s*id/, '筛选标签'],
+  ]
+  for (const [file, predicate, label] of entries) if (!predicate.test(blankComments(readFileSync(join(ROOT, file), 'utf8')))) hits.push(file + ' 缺 ' + label + ' 真实目标标识')
+  add({
+    id: 83,
+    title: '悬浮块预览统一控制器与目标入口',
+    method: 'AST 统计控制器/浮面壳真实调用与共享判据调用；检查七类显示入口的真实目标标识赋值（去注释）',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件）与 ${entries.length} 类目标入口`,
+    whitelist: 'main 一次装配；块预览与反链徽标共用一个浮面壳；tooltip 与块预览用同一个解析器',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：去掉面包屑目标赋值，或在其它面另建预览控制器，必报具体来源；交互由 block-peek 单测及隔离 UI 回归守',
   })
 }
 

@@ -17,12 +17,13 @@ import { plainLen, runById } from '../../core/model/runs.ts'
 import { canWriteText } from '../../core/model/types.ts'
 import type { BlockEditor } from './editor.ts'
 import { isReadonlyBlock } from './block-dom.ts'
+import { unmakeCard } from './card-ops.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import {
   cellIndexOfRun,
   isModifierKeyName,
   isNavigableRefKind,
-  refAtomAtCell,
+  navigableAtomAtCell,
   tagNavAfterRemove,
   tagNavStep,
   type TagNavState,
@@ -218,7 +219,7 @@ export class TagNav {
     const el = [...tx.querySelectorAll<HTMLElement>('.atom[data-atom-id]')].find(
       (node) => node.dataset.atomId === runId,
     )
-    if (!el || !isNavigableRefKind(el.dataset.atomKind)) return null
+    if (!el || (el.dataset.atomKind !== 'card' && !isNavigableRefKind(el.dataset.atomKind))) return null
     return el
   }
 
@@ -442,6 +443,12 @@ export class TagNav {
     if (e.isComposing || this.ed.probe.isComposing) return false
     if (!this.state) return this.tryEnter(e)
     if (!this.surfaceFocused()) return false
+    if (this.state.kind === 'atom' && this.paintedEl?.dataset.atomKind === 'card' &&
+        (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && this.ed.events.atomMenu) {
+      const { blockId, runId } = this.state
+      this.ed.events.atomMenu({ blockId, runId, kind: 'card' }, this.paintedEl, this.paintedEl.getBoundingClientRect())
+      return true
+    }
     if (isModifierOnlyKey(e)) return false
     if (this.isOpenKey(e)) return false
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
@@ -474,7 +481,7 @@ export class TagNav {
         return true
       }
       const nextCell = cell + dir
-      const nextAtom = refAtomAtCell(block.content, nextCell)
+      const nextAtom = navigableAtomAtCell(block.content, nextCell)
       if (nextAtom && this.atomElOf(blockId, nextAtom.id)) {
         this.state = { kind: 'atom', blockId, runId: nextAtom.id }
         this.paint()
@@ -502,7 +509,7 @@ export class TagNav {
     if (move.kind === 'exit') {
       if (dir === -1 && block && !isReadonlyBlock(block) && canWriteText(block)) {
         const lastCell = plainLen(block.content) - 1
-        const lastAtom = lastCell >= 0 ? refAtomAtCell(block.content, lastCell) : null
+        const lastAtom = lastCell >= 0 ? navigableAtomAtCell(block.content, lastCell) : null
         if (lastAtom && this.atomElOf(blockId, lastAtom.id)) {
           this.state = { kind: 'atom', blockId, runId: lastAtom.id }
           this.paint()
@@ -544,7 +551,7 @@ export class TagNav {
     const len = plainLen(block.content)
     if (e.key === 'ArrowRight') {
       if (sel.aOff < len) {
-        const hit = refAtomAtCell(block.content, sel.aOff)
+        const hit = navigableAtomAtCell(block.content, sel.aOff)
         if (hit && this.atomElOf(blockId, hit.id)) {
           this.state = { kind: 'atom', blockId, runId: hit.id }
           this.paint()
@@ -559,7 +566,7 @@ export class TagNav {
       return true
     }
     if (sel.aOff <= 0) return false
-    const hit = refAtomAtCell(block.content, sel.aOff - 1)
+    const hit = navigableAtomAtCell(block.content, sel.aOff - 1)
     if (!hit || !this.atomElOf(blockId, hit.id)) return false
     this.state = { kind: 'atom', blockId, runId: hit.id }
     this.paint()
@@ -610,7 +617,10 @@ export class TagNav {
         return true
       }
       this.clear()
-      if (!this.ed.deleteAtomById(blockId, runId)) {
+      const cell = cellIndexOfRun(block.content, runId)
+      const removed = runById(block.content, runId)?.t === 'card'
+        ? unmakeCard(this.ed, blockId, cell) : this.ed.deleteAtomById(blockId, runId)
+      if (!removed) {
         this.exitToText()
         return true
       }

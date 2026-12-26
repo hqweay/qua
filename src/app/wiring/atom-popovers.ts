@@ -524,19 +524,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       }
       if (isPageRef && writable) {
         /**
-         * **替换为…**：改的是**这一处**的形态（embed／文本／显示名／文本+标记／恢复），
+         * **替换为…**：改的是**这一处**的形态（文本／显示名／文本+标记／恢复），
          * 所以收进一张子菜单，顶层只留动作入口。一次只问一个问题。
          */
         const replaceRows: Row[] = []
-        if (target) {
-          replaceRows.push({
-            id: 'atom/embed-mirror',
-            label: t('ui.embed.asMirror'),
-            command: 'core.embed/from-atom',
-            args: { atomId: run.id, view: 'mirror' },
-            icon: 'lucide:columns-2',
-          })
-        }
         replaceRows.push({ id: 'atom/to-text', label: t('ui.atomMenu.asText'), command: 'core.editor/atom-to-text', args: { atomId: run.id }, icon: 'lucide:type' })
         // 一键标记：显示名直接落 *（不必再进选择器按一次回车）；已经是 * 就不再列一条空操作
         if (run.anchor !== REF_MARKER) {
@@ -666,6 +657,12 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         }
         add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
         add('atom/remove', t('ui.atom.removeLink'), 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
+      }
+    } else if (run?.t === 'card') {
+      add('atom/card-panel', t('cmd.card.panel'), 'core.card/panel', { blockId: hit.blockId }, 'lucide:layers')
+      if (writable) {
+        add('atom/card-direction', t('cmd.card.cycle'), 'core.card/cycle', { atomId: run.id }, 'lucide:arrow-left-right')
+        add('atom/card-remove', t('cmd.card.unmake'), 'core.card/unmake', { blockId: hit.blockId }, 'lucide:x')
       }
     } else if (run?.t === 'asset') {
       rows.push({ id: ATOM_ROW_DETAILS, label: t('ui.atomMenu.details'), icon: 'lucide:info' })

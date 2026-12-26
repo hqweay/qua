@@ -426,6 +426,8 @@ export function setupSurface(deps: SurfaceDeps) {
         pendingKeysActionId = intent?.keysActionId
       }
     },
+    /** 插件动作目录变化：只刷新快捷键清单，不拆正在使用的设置面。 */
+    refreshSettingsKeys(): void { settingsFace?.refreshKeys() },
     refreshIfShown,
     refreshSearchIfShown,
     /** 现在前面是不是一张**系统面**（tab 状态层与诊断用；阅读／空白起步面不算面） */

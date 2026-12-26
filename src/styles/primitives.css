@@ -241,6 +241,7 @@
   font-size: var(--ui-fs-xs);
   line-height: 1.45;
   white-space: pre-line;
+  overflow-wrap: anywhere;
   pointer-events: none;
   box-shadow: var(--ui-shadow-low);
   opacity: 0;

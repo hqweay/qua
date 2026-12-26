@@ -14,7 +14,8 @@ export interface ViewMenuPageOpts {
   title: string
   rows: readonly Row[]
   onPick: (row: Row) => void
-  onBack: () => void
+  focus?: string
+  onBack?: () => void
 }
 
 export function renderViewMenuPage(host: HTMLElement, o: ViewMenuPageOpts): void {
@@ -33,7 +34,7 @@ export function renderViewMenuPage(host: HTMLElement, o: ViewMenuPageOpts): void
   title.className = 'viewmenu-title ui-ellipsis'
   title.textContent = o.title
   back.append(backIco, title)
-  back.addEventListener('click', o.onBack)
+  if (o.onBack) back.addEventListener('click', o.onBack)
   head.appendChild(back)
 
   const body = document.createElement('div')
@@ -91,7 +92,7 @@ export function renderViewMenuPage(host: HTMLElement, o: ViewMenuPageOpts): void
     })
     body.appendChild(b)
   }
-  host.replaceChildren(head, body)
+  host.replaceChildren(...(o.onBack ? [head, body] : [body]))
 
   host.onkeydown = (e) => {
     const all = [...body.querySelectorAll<HTMLButtonElement>('.viewmenu-row:not([disabled])')]
@@ -99,25 +100,25 @@ export function renderViewMenuPage(host: HTMLElement, o: ViewMenuPageOpts): void
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (all.length === 0) return
       const step = e.key === 'ArrowDown' ? 1 : -1
-      all[(Math.max(0, i) + step + all.length) % all.length]?.focus()
+      all[i < 0 ? (step > 0 ? 0 : all.length - 1) : (i + step + all.length) % all.length]?.focus()
       e.preventDefault()
       e.stopPropagation()
       return
     }
-    if (e.key === 'ArrowRight' && i >= 0 && (o.rows[i]?.children?.length ?? 0) > 0) {
+    if (e.key === 'ArrowRight' && i >= 0 && all[i]?.querySelector('.viewmenu-chev')) {
       all[i]?.click()
       e.preventDefault()
       e.stopPropagation()
       return
     }
-    if (e.key === 'ArrowLeft') {
+    if (e.key === 'ArrowLeft' && o.onBack) {
       back.focus()
       e.preventDefault()
       e.stopPropagation()
     }
   }
-  requestAnimationFrame(() => {
-    const first = body.querySelector<HTMLButtonElement>('.viewmenu-row:not([disabled])')
-    first?.focus({ preventScroll: true })
-  })
+  if (o.onBack || o.focus) {
+    const wanted = o.focus ? body.querySelector<HTMLElement>(`[data-view-opt="${CSS.escape(o.focus)}"]:not([disabled])`) : null
+    ;(wanted ?? body.querySelector<HTMLButtonElement>('.viewmenu-row:not([disabled])'))?.focus({ preventScroll: true })
+  }
 }

@@ -227,6 +227,8 @@ export interface MountAreaDeps {
    * 浮层钉死「反链」时必须给：先画第一栏再 activateTab，页宿主会先闪一屏「成员」。
    */
   initialTab?: string
+  /** 无计数抬头的嵌入反链栏需要明确空态。 */
+  showEmptyState?: boolean
   /**
    * **双击改名**（只有 local 栏有名字；派生栏的名字由来源字典给）。
    *
@@ -1840,7 +1842,7 @@ export class MountArea {
       this.detachView()
       this.renderDerivedHead(host, entry, kind)
       this.paintSelection()
-      this.hideBodyEmpty()
+      this.hideBodyEmpty(true)
       this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
       return
     }
@@ -2286,34 +2288,43 @@ export class MountArea {
     if (!at) return
     this.deps.openPopover?.(
       (box) => {
-        this.pop = { box, key: this.popKey() }
-        renderViewGrid(
-          box,
-          VIEW_CELLS.filter((k) => DERIVED_VIEW_KINDS.includes(k)).map((k) => ({
-            id: k,
-            label: this.derivedKindLabel(k),
-            icon: k === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[k],
-            on: k === at.kind,
-            run: () => this.deps.setDerivedKind?.(at.host, at.entry.source, k),
-          })),
-          [],
-          this.viewActions(at, btn),
-          () => this.deps.closePopover?.(),
-        )
+        const panel = document.createElement('div')
+        this.lensPart = 'view'
+        let drawn = ''
+        const paint = (): void => {
+          const now = this.headOf
+          if (!now) return
+          const { host, entry } = now
+          const kind = this.kindOf(host, entry.source)
+          if (drawn !== kind) {
+            drawn = kind
+            this.lensDisplayState.editing = false
+            renderViewGrid(box, VIEW_CELLS.filter((k) => DERIVED_VIEW_KINDS.includes(k)).map((k) => ({
+              id: k,
+              label: this.derivedKindLabel(k),
+              icon: k === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[k],
+              on: k === kind,
+              run: () => {
+                this.deps.setDerivedKind?.(host, entry.source, k)
+                paint()
+              },
+            })), [], this.viewActions({ host, entry, kind }), () => this.deps.closePopover?.(), [], panel)
+            this.renderDerivedLens(panel, host, entry)
+          }
+        }
+        box.classList.add('viewgrid-inline')
+        this.pop = { box, key: this.popKey(), repaint: paint }
+        paint()
       },
-      () => btn.getBoundingClientRect(),
+      () => this.deps.surface === 'dock' ? this.lensAnchor() : btn.getBoundingClientRect(),
       { el: btn },
       this.deps.surface === 'dock' ? 'left' : 'below',
     )
   }
 
-  /** 和「长什么样」有关的动作：分了组时整批折叠在组标题上，这里就不再给一份 */
-  private viewActions({ host, entry, kind }: NonNullable<MountArea['headOf']>, btn: HTMLElement): ViewGridAction[] {
+  private viewActions({ host, entry, kind }: NonNullable<MountArea['headOf']>): ViewGridAction[] {
     const fold = kind === 'outline' && this.groupOf(host, entry.source) !== '' ? null : this.foldAll(host, entry, kind)
-    return [
-      ...(fold ? [foldAction(fold)] : []),
-      { id: 'options', icon: 'lucide:sliders-horizontal', label: t('ui.view.arrange.options'), run: () => this.openDerivedLens(host, entry, btn, 'view') },
-    ]
+    return fold ? [foldAction(fold)] : []
   }
 
   /** 选中的几条能不能改指向：只有「指向这一块」的结果才谈得上 */
@@ -2864,10 +2875,11 @@ export class MountArea {
   }
 
   /** 真空/待定：body 什么都不画（空态句整行退场），editor 照旧清空行集合防残留 */
-  private hideBodyEmpty(): void {
+  private hideBodyEmpty(pending = false): void {
     this.detachView()
-    this.emptyEl.hidden = true
-    this.emptyEl.textContent = ''
+    const explain = this.deps.showEmptyState === true
+    this.emptyEl.hidden = !explain
+    this.emptyEl.textContent = explain ? t(pending ? 'ui.card.noteRefsLoading' : 'ui.card.noteRefsEmpty') : ''
     this.emptyEl.classList.remove('pending-in')
     this.emptyEl.removeAttribute('aria-busy')
     this.bodyEl.classList.remove('mount-arrived')

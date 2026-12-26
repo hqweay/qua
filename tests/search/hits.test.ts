@@ -57,6 +57,32 @@ test('命中行：正文命中给高亮片段，祖先链当「住哪」', () =>
   assert.equal(view.hint, '产品', `子块的「住哪」是祖先链：${view.hint}`)
 })
 
+test('搜索路径只标普通块引用，逐段分清同名正文、锚文字及标签，不改命中摘要', () => {
+  const root = mkBlock('日期')
+  const target = mkBlock('旧名', { props: { _aliases: ['Qua'] } })
+  const ref = mkBlock([{ id: 'r', t: 'ref', to: target.id, label: '过时快照' }])
+  const same = mkBlock('Qua')
+  const mixed = mkBlock([
+    { t: 'text', v: '编辑器 ' },
+    { id: 'a', t: 'ref', to: target.id, anchor: 'Q&A <摘>' },
+    { t: 'text', v: ' / ' },
+    { id: 't', t: 'ref', to: target.id, flavor: 'tag' },
+  ])
+  root.children.push(ref, same)
+  ref.children.push(mixed)
+  const item = mkBlock('命中')
+  const twin = mkBlock('命中')
+  mixed.children.push(item)
+  same.children.push(twin)
+  const kb = client([root, target])
+  const hit = (b: Block) => describeHit(kb, { blockId: b.id, score: 0 }, '命中')
+  assert.equal(hit(item)?.hint, '日期 › [Qua] › 编辑器 [Q&A <摘>] / Qua')
+  assert.equal(hit(twin)?.hint, '日期 › Qua')
+  assert.equal(hit(ref)?.parts.map((x) => x.text).join(''), 'Qua')
+  target.props!._aliases = ['新名']
+  assert.equal(hit(item)?.hint, '日期 › [新名] › 编辑器 [Q&A <摘>] / 新名')
+})
+
 test('命中行是呈现投影：引用锚文本/目标名进入片段，不被 plainText 丢掉', () => {
   const page = mkBlock('产品')
   page.props = { ...page.props, _aliases: ['产品'] }

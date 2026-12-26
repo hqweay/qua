@@ -700,9 +700,6 @@ export class ViewHost {
   private optionsPart: OptionsPart = 'view'
   /** 面板现在挂在哪个浮层宿主里（`null` ＝ 没开；关层时由 `onClose` 清） */
   private optionsHost: HTMLElement | null = null
-  /** 换视图面板里的二级页：视图选项（同一浮层内下钻；path 是行 id 栈） */
-  private viewPopPath: string[] | null = null
-  private viewPopPaint: (() => void) | null = null
   /** 「分组和排序」「换视图」此刻开着的那张 */
   private popHost: HTMLElement | null = null
   private popRepaint: (() => void) | null = null
@@ -2752,142 +2749,117 @@ export class ViewHost {
   /** 换视图：大纲、卡片、表格、日历各一格；已有的直接切过去，没有的当场建一张 */
   private openViews(btn: HTMLElement): void {
     const owner = this.writeOwner
-    const active = this.view
-    const views = this.deps.owners.read(owner)?.views ?? []
-    const nameOf = (v: ViewConfig): string => viewNameOf(v, (k) => t(`ui.view.kind.${k}`))
-    const go = (viewId: string): void => this.deps.invoke('core.view/set-active', { owner, viewId })
-    const cells = VIEW_CELLS.filter((k) => k !== 'outline').map((kind) => {
-      const own = active?.kind === kind ? active : views.find((v) => v.kind === kind)
-      return {
-        id: kind,
-        // 用户给这张起过名字就用那个名字
-        label: own ? nameOf(own) : t(`ui.view.kind.${kind}`),
-        icon: VIEW_KIND_ICON[kind],
-        on: active?.kind === kind,
-        run: () => (own ? go(own.id) : this.deps.invoke('core.view/add', { owner, kind })),
-        own: own?.id,
-      }
-    })
-    const inCells = new Set(cells.map((c) => c.own))
-    const rest = views.filter((v) => !inCells.has(v.id))
-    /**
-     * 配置行与块菜单同一份 `viewMenuModel`：只收带分组的管理/新建行（视图选择本身就是上面的格子）。
-     * 「视图选项」统一由这一层的二级菜单承载（与「显示哪些内容…」合成一条，不再各开一张浮层）。
-     */
-    const model = this.deps.viewMenuModel?.(owner)
-    const axes = axesFor(this.source, active?.kind ?? 'outline')
-    const canOptions = axes.length > 0 && active?.kind !== 'list-table'
-    const byGroup = new Map<string, Row[]>()
-    for (const row of model?.rows ?? []) {
-      if (row.group === undefined || row.id === 'view/options') continue
-      const list = byGroup.get(row.group)
-      if (list) list.push(row)
-      else byGroup.set(row.group, [row])
-    }
-    if (canOptions) {
-      const manage = byGroup.get('view/7-manage') ?? []
-      manage.unshift({ id: 'view/options', label: t('ui.view.options'), icon: 'lucide:sliders-horizontal', group: 'view/7-manage' })
-      byGroup.set('view/7-manage', manage)
-    }
-    const groupOrder = ['view/6-layout', 'view/7-manage', 'view/8-sort', 'view/9-add']
-    const groups = [...groupOrder.filter((g) => byGroup.has(g)), ...[...byGroup.keys()].filter((g) => !groupOrder.includes(g))]
-    const sections: ViewGridSection[] = groups.map((group) => ({
-      title: groupTitle(group),
-      rows: (byGroup.get(group) ?? []).map((row) =>
-        row.id === 'view/options'
-          ? {
-              id: row.id,
-              label: row.label,
-              icon: row.icon ?? '',
-              run: () => {},
-              openChild: () => {
-                this.viewPopPath = []
-                this.viewPopPaint?.()
-              },
-            }
-          : {
-              id: row.id,
-              label: row.label,
-              icon: row.icon ?? '',
-              ...(row.selected === true ? { selected: true } : {}),
-              run: () => model?.pick(row),
-            },
-      ),
-    }))
-    this.viewPopPath = null
-    const menuDeps = makeViewOptionsDeps(this.viewOptionsArgs())
     this.deps.openLens?.({
       render: (box) => {
         this.holdPop(box)
-        const paint = (): void => {
-          if (this.viewPopPath === null) {
-            box.classList.remove('viewmenu')
+        box.classList.add('viewgrid-inline')
+        const panel = document.createElement('div')
+        let current: string | undefined
+        let path: string[] = []
+        const paint = (focus?: string): void => {
+          const active = this.view
+          const nameOf = (v: ViewConfig): string => viewNameOf(v, (k) => t(`ui.view.kind.${k}`))
+          const axes = axesFor(this.source, active?.kind ?? 'outline')
+          const canOptions = axes.length > 0 && active?.kind !== 'list-table'
+          const changed = current !== (active?.id ?? '')
+          if (changed) {
+            current = active?.id ?? ''
+            path = []
+            const views = this.deps.owners.read(owner)?.views ?? []
+            const go = (viewId: string): void => this.deps.invoke('core.view/set-active', { owner, viewId })
+            const cells = VIEW_CELLS.filter((k) => k !== 'outline').map((kind) => {
+              const own = active?.kind === kind ? active : views.find((v) => v.kind === kind)
+              return {
+                id: kind,
+                // 用户给这张起过名字就用那个名字
+                label: own ? nameOf(own) : t(`ui.view.kind.${kind}`),
+                icon: VIEW_KIND_ICON[kind],
+                on: active?.kind === kind,
+                run: () => (own ? go(own.id) : this.deps.invoke('core.view/add', { owner, kind })),
+                own: own?.id,
+              }
+            })
+            const inCells = new Set(cells.map((c) => c.own))
+            const rest = views.filter((v) => !inCells.has(v.id))
+            const model = this.deps.viewMenuModel?.(owner)
+            const byGroup = new Map<string, Row[]>()
+            for (const row of model?.rows ?? []) {
+              if (row.group === undefined || row.id === 'view/options') continue
+              const list = byGroup.get(row.group)
+              if (list) list.push(row)
+              else byGroup.set(row.group, [row])
+            }
+            const groupOrder = ['view/6-layout', 'view/7-manage', 'view/8-sort', 'view/9-add']
+            const groups = [...groupOrder.filter((g) => byGroup.has(g)), ...[...byGroup.keys()].filter((g) => !groupOrder.includes(g))]
+            const sections: ViewGridSection[] = groups.map((group) => ({
+              title: groupTitle(group),
+              rows: (byGroup.get(group) ?? []).map((row) => ({
+                id: row.id,
+                label: row.label,
+                icon: row.icon ?? '',
+                ...(row.selected === true ? { selected: true } : {}),
+                run: () => model?.pick(row),
+              })),
+            }))
             renderViewGrid(
               box,
               [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
               rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
-              this.viewActions(),
-              () => this.deps.closeLens?.(),
-              sections,
+              this.viewActions(), () => this.deps.closeLens?.(), sections, panel,
             )
-            return
           }
-          box.classList.add('viewmenu')
-          const rootRows = viewOptionsMenuRows(menuDeps, {
+          panel.hidden = !canOptions
+          if (!canOptions) return
+          const menu = makeViewOptionsDeps(this.viewOptionsArgs())
+          const all = viewOptionsMenuRows(menu, {
             fieldLabel: (id) => this.fieldName(id),
             editFilter: () => this.setConditionsOpen(true),
           })
-          let rows: readonly Row[] =
-            rootRows.length > 0
-              ? rootRows
-              : [{ id: 'viewopt/empty', label: t('ui.view.optionsNone'), icon: 'lucide:info', disabled: true }]
-          let title = t('ui.view.options')
-          const path = this.viewPopPath
+          // Present this view's display settings first; never make the user open a generic "what to show" row.
+          const shared = (r: Row): boolean => ['viewopt/filter', 'viewopt/sort', 'viewopt/group'].includes(r.id)
+          const displayRows = all.filter((r) => !shared(r))
+            .flatMap((r) => ['viewopt/display', 'viewopt/time'].includes(r.id) && r.children
+              ? r.children.map((child) => ({ ...child, ...(r.group ? { group: r.group } : {}) }))
+              : [r])
+          let rows: readonly Row[] = [...displayRows, ...all.filter(shared)]
+          let title = active ? nameOf(active) : t('ui.view.outline')
           let depth = 0
-          for (; depth < path.length; depth++) {
-            const row = rows.find((r) => r.id === path[depth])
-            const kids = row?.children
-            if (!kids || kids.length === 0) break
-            rows = kids
-            title = row!.label
+          for (const id of path) {
+            const row = rows.find((r) => r.id === id)
+            if (!row?.children?.length) break
+            rows = row.children
+            title = row.label
+            depth++
           }
-          if (depth < path.length) this.viewPopPath = path.slice(0, depth)
-          renderViewMenuPage(box, {
-            title,
-            rows,
+          path = path.slice(0, depth)
+          renderViewMenuPage(panel, {
+            title, rows,
+            ...(path.length ? { onBack: () => paint(path.pop()) } : {}),
+            ...(focus ? { focus } : {}),
             onPick: (row) => {
-              if ((row.children?.length ?? 0) > 0) {
-                this.viewPopPath = [...(this.viewPopPath ?? []), row.id]
+              if (row.children?.length) {
+                path.push(row.id)
                 paint()
                 return
               }
-              const keep = row.keepOpen === true
-              if (!keep) this.deps.closeLens?.()
+              const leavesPanel = row.id === 'viewopt/filter/edit' || row.id === 'viewopt/display/decl'
+              if (leavesPanel) this.deps.closeLens?.()
               row.onActivate?.(row, { altKey: false, metaKey: false, ctrlKey: false, shiftKey: false })
-              if (keep) paint()
-            },
-            onBack: () => {
-              const rest = this.viewPopPath ?? []
-              if (rest.length > 0) {
-                this.viewPopPath = rest.slice(0, -1)
-                paint()
-                return
+              if (!leavesPanel) {
+                const target = row.keepOpen ? row.id : (path[0] ?? row.id)
+                if (!row.keepOpen) path = []
+                paint(target)
               }
-              this.viewPopPath = null
-              paint()
             },
           })
         }
-        this.viewPopPaint = paint
+        this.popRepaint = () => { if (current !== (this.view?.id ?? '')) paint() }
         paint()
       },
       anchor: () => this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
-      onClose: () => {
-        this.viewPopPaint = null
-        this.viewPopPath = null
-      },
+      onClose: () => { this.popRepaint = null },
     })
   }
 

@@ -24,12 +24,14 @@ import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { keyLabel, resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
-import { blockLabel, primaryAliasOf, type Block, blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
+import { blockLabel, searchPathLabel, primaryAliasOf, type Block, blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { mergeMenuRows } from '../retrieval/menu-rows.ts'
 import { hashTagKeyAction, type HashTagKeyMode } from '../retrieval/tag-keys.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
+import { PreviewPane, type PreviewPaneDeps } from '../../ui/search/preview-pane.ts'
+import { claimHighlightKey } from '../../ui/search/highlight-key.ts'
 import { assetMetaOf } from '../../view/asset-views.ts'
 import { promptRefName } from './ref-name.ts'
 import type { AcceptPick, BlockEditor } from '../../view/editor/editor.ts'
@@ -38,6 +40,7 @@ import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { t } from '../../core/infra/msg.ts'
 import { nameTermsMatch } from '../../core/search/pinyin-match.ts'
+import { markNameParts } from '../../core/search/query.ts'
 import { aiRecipeLabel, allAiRecipes, enabledAiRecipes } from '../../core/ai/recipe.ts'
 
 /** 被否掉的触发出现：Esc／点外关掉浮层后字还留着，判定再认出这一次就不弹 */
@@ -100,6 +103,7 @@ export interface RetrievalDeps {
   isMac: () => boolean
   prefs: () => Prefs
   getEd: () => BlockEditor
+  wirePreview: PreviewPaneDeps['wire']
   getRegistry: () => Registry
   /** 面板晚于本片装配：最近色记账走闭包 */
   getPanels: () => { recordRecentColor(slot: string): void }
@@ -318,23 +322,66 @@ const openAutomationMenu = (blockId: string): void => {
   function triggerRows(ch: TriggerChar, raw: Row[]): Row[] {
     if (ch === '/') return raw
     const rows = ch === '#' ? compactHashRows(raw) : raw
-    const label = (b: Block) => blockLabel(b, (id) => kb.get(id)).replace(/\s+/g, ' ').trim()
+    const label = (b: Block) => searchPathLabel(b, (id) => kb.get(id)).replace(/\s+/g, ' ').trim()
     return rows.map((row) => {
       const pick = row.pick
       if (!pick || !('id' in pick)) return row
-      // 方括号只装饰普通块候选；不改 label、pick.name、选中 ID 或落笔语法。
-      const display = ch === '@' && pick.kind === 'block' && !/^\[.*\]$/s.test(row.label.trim())
-        ? { ...row, parts: [{ text: '[' }, ...(row.parts?.length ? row.parts : [{ text: row.label }]), { text: ']' }] }
-        : row
       const path = kb.pathOf(pick.id)
       const root = path[0]
-      if (!root) return display
+      if (!root) return row
+      // 实例的名称可能直接来自含引用的正文；仅标真正存在的引用原子，不改写落笔值或普通名字。
+      const target = path.at(-1)!
+      const canonical = ch === '#' ? blockLabel(target, (id) => kb.get(id)) : ''
+      const marked = ch === '#' ? searchPathLabel(target, (id) => kb.get(id)) : ''
+      const markedLabel = marked === canonical ? row.label
+        : row.label === canonical ? marked : row.label === `#${canonical}` ? `#${marked}` : row.label
+      const query = stageTag ? memberQuery : lastQuery
+      const display = markedLabel === row.label ? row : {
+        ...row, parts: row.parts?.length ? markNameParts(markedLabel, query) : [{ text: markedLabel }],
+      }
       const ancestors = [...deps.libraryFoldersAbove(root.id), ...path.slice(0, -1)]
       const sourcePath = ancestors.length
         ? ancestors.map(label).join(' / ')
         : primaryAliasOf(path.at(-1)).split('/').slice(0, -1).filter(Boolean).join(' / ')
       return sourcePath ? { ...display, sourcePath } : display
     })
+  }
+
+  /** 复用全局搜索预览；不创建另一套编辑管线，也不给预览写入权。 */
+  function pickerPreview(host: HTMLElement, term: () => string) {
+    const owner = getEd()
+    let id = ''
+    let paintedId: string | null = null
+    let paintedTerm = ''
+    let frame = 0
+    const pane = new PreviewPane(host, {
+      kb, store: owner.store,
+      write: () => { throw new Error('Read-only retrieval preview') },
+      wire: deps.wirePreview,
+      targetId: () => id,
+      onDrop: () => { id = '' }, onEdit: () => {}, onFocus: () => {}, onDispose: () => {},
+      returnFocus: () => owner.focusSelf({ preventScroll: true }),
+      noteOf: () => undefined,
+      readOnly: true, highlightKey: claimHighlightKey('retrieval-match'),
+    })
+    host.appendChild(pane.root)
+    pane.root.addEventListener('mousedown', (e) => e.preventDefault())
+    pane.mount()
+    return {
+      update(row: Row | undefined, visible: boolean) {
+        id = visible && row?.pick && 'id' in row.pick ? row.pick.id : ''
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => {
+          const query = term()
+          if (id === paintedId && query === paintedTerm) return
+          paintedId = id
+          paintedTerm = query
+          pane.sync(query)
+          for (const child of pane.root.children) if (child instanceof HTMLElement) child.inert = true
+        })
+      },
+      dispose() { cancelAnimationFrame(frame); pane.dispose() },
+    }
   }
 
   function matchedTagIdsFromRows(rows: readonly Row[]): string[] {
@@ -675,6 +722,7 @@ function openTrigger(
     emptyText,
     footer,
     ...(ch === '#' ? { layout: 'compact' as const } : {}),
+    ...(ch === '/' ? {} : { retrievalPreview: (host: HTMLElement) => pickerPreview(host, () => lastQuery) }),
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
     onPick: (row, mods) =>
@@ -787,6 +835,7 @@ function openMemberStage(tag: MemberTagRef, landing: HashPickLanding = editorLan
     emptyText: t('ui.retrieval.memberEmpty'),
     footer: hashFooterOf(initial, 'instance'),
     layout: 'compact',
+    retrievalPreview: (host) => pickerPreview(host, () => memberQuery),
     onPick: (row, mods) => {
       asyncSeq += 1
       stageTag = null

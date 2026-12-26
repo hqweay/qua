@@ -193,7 +193,7 @@
   overflow: auto;
   /* 菜单体嵌在页面滚动之上：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
-  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-3);
+  padding: var(--ui-gap-1) var(--ui-gap-3) var(--ui-gap-2);
   /* 滚轮与 ↑↓ 是输入；系统滚动条不画（原生菜单也不画系统条）。
      还有内容的那一侧由边缘渐隐＋小箭头提示（Layers.syncScrollHints 只点亮溢出侧）。 */
   scrollbar-width: none;
@@ -273,7 +273,7 @@
 }
 .layer-group {
   /* 中文不加字距（原生应用不给 CJK 加 tracking，加了读散）；比正文小一档、退半档灰即可 */
-  padding: var(--ui-gap-4) var(--ui-gap-4) var(--ui-gap-2);
+  padding: var(--ui-gap-3) var(--ui-gap-4) var(--ui-gap-2);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
 }
@@ -296,7 +296,7 @@
   height: var(--ui-menu-row-h);
   padding: 0 var(--ui-gap-3);
   margin-inline: var(--ui-gap-1);
-  /* 菜单行：32 行高 / 8 圆角（设计稿 03），与浮层壳同圆角 */
+  /* 菜单行：26 行高 / 8 圆角（设计稿 03），与浮层壳同圆角 */
   border-radius: var(--ui-radius-menu-row);
   text-align: left;
   color: var(--ui-text);
@@ -450,6 +450,75 @@
   max-width: 28%;
   text-align: right;
 }
+/* @/#：候选列表依据 DOM 固有宽度动态调整，右列复用搜索预览。 */
+.layer-retrieval-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.layer-retrieval .layer-list-wrap {
+  flex: 0 0 var(--retrieval-list-width, 320px);
+  min-width: 0;
+  max-width: 500px;
+}
+.layer-retrieval .layer-head { padding: var(--ui-gap-2) var(--ui-gap-3); }
+.layer-retrieval .layer-foot { padding: var(--ui-gap-1) var(--ui-gap-3); }
+.layer-retrieval .layer-group { padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-1); }
+.layer-retrieval .layer-list {
+  min-width: 0;
+  max-height: 36vh;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  overflow-x: hidden;
+}
+.layer-retrieval .layer-item {
+  height: auto;
+  min-height: 26px;
+  padding: var(--ui-gap-1) var(--ui-gap-3);
+  gap: var(--ui-gap-2);
+  margin-inline: 0;
+  line-height: var(--ui-lh-tight);
+  align-items: flex-start;
+}
+.layer-retrieval .layer-ico { flex: 0 0 var(--ui-icon-md); align-self: center; }
+.layer-retrieval .layer-result-body { display: block; flex: 1 1 auto; }
+.layer-retrieval .layer-label,
+.layer-retrieval .layer-source-path {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.layer-retrieval .layer-source-path { font-size: var(--ui-fs-2xs); line-height: var(--ui-lh-tight); }
+.layer-retrieval .layer-hint:empty { display: none; }
+.layer-retrieval .layer-hint { align-self: center; }
+.layer-retrieval[data-measuring] .layer-list-wrap,
+.layer-retrieval[data-measuring] .layer-list {
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: none;
+}
+.layer-retrieval[data-measuring] .layer-item { width: auto; }
+.layer-retrieval[data-measuring] .layer-label,
+.layer-retrieval[data-measuring] .layer-source-path { white-space: nowrap; }
+.layer-retrieval .search-face-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 36vh;
+  contain: size;
+  border-left: 1px solid var(--ui-border-subtle);
+  border-top: 0;
+  padding: var(--ui-gap-2);
+}
+.layer-retrieval .search-face-preview-editor .blk[data-depth='0'] {
+  font-size: var(--ui-fs-sm);
+  --blk-lh: calc(var(--ui-fs-sm) * var(--ui-lh-normal));
+}
+.layer-retrieval .search-face-preview .crumb { font-size: var(--ui-fs-2xs); }
+/* 预览只读，按键与焦点仍归输入框；滚轮滚动右列。 */
+.layer-retrieval .search-face-preview > * { pointer-events: none; }
+.layer-retrieval[data-preview-hidden] .search-face-preview { display: none; }
+
 /* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里。
    只纵向滚：横向溢出是宽度账算错的表象（显式宽被夹、内容最小宽顶出），
    开横条只会把这个 bug 藏成一条没人该拖的滚动条 */
@@ -572,6 +641,17 @@
   font-size: var(--ui-fs-sm);
   line-height: 1;
 }
+/* 正文划选频繁出现：保留全部按钮和 24px 命中区，不挤占阅读面或遮字。 */
+.selbar[data-owner='editor'] {
+  padding: 1px;
+  max-width: calc(100vw - 16px);
+  border-radius: var(--ui-radius-md);
+}
+.selbar[data-owner='editor'] .selbar-row { gap: 0; flex-wrap: wrap; }
+.selbar[data-owner='editor'] .sel-btn { min-width: 24px; height: 24px; padding: 0 3px; }
+.selbar[data-owner='editor'] .sel-btn[data-group-start] { margin-inline-start: 1px; }
+.selbar[data-owner='editor'] .sel-btn:first-child { margin-inline-start: 0; }
+.selbar[data-owner='editor'] .sel-btn:focus-visible { outline: 1px solid var(--ui-focus-ring-color); outline-offset: -2px; }
 /* 值轴入口只用一个像素级信号表达「当前值」，7 个可选值收在二级 */
 .selbar .sel-axis-value {
   position: absolute;
@@ -1361,6 +1441,7 @@
 .popover.search-overlay .search-face-preview .blk-context-cell.crumb {
   border: 0;
   padding: var(--ui-gap-1) var(--ui-gap-2);
+  font-size: var(--ui-fs-2xs);
   background: transparent;
 }
 .popover.search-overlay .search-face-preview .blk-context-cell.crumb:hover,

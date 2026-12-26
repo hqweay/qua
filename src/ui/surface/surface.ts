@@ -25,6 +25,12 @@ import type { Constraint, Rect, Surface, SurfaceSpec } from './types.ts'
 
 /** 全局交互面栈：同族多面的先后按它排（后到者在上，焦点进入也把它提到栈顶） */
 const stack: Surface[] = []
+const parentOf = new Map<Surface, Surface>()
+const overHost = new Set<Surface>()
+const ownedBy = (child: Surface, parent: Surface): boolean => {
+  for (let at = parentOf.get(child); at; at = parentOf.get(at)) if (at === parent) return true
+  return false
+}
 
 /** 有活着的浮面（hover 预览）：菜单打开时据此决定要不要抬到宿主档 */
 export function anySurfaceOpen(): boolean {
@@ -42,7 +48,11 @@ let baseZ = -1
  *
  * token 缺失时取 0 —— 浮面会落到内容之下，坏得看得见，而不是静默盖住别的面。
  */
-function stackZ(n: number): string {
+function stackZ(n: number, item: Surface): string {
+  if (overHost.has(item)) {
+    const host = Number.parseFloat(getComputedStyle(document.body).getPropertyValue('--ui-z-over-host'))
+    if (Number.isFinite(host)) return String(host + n)
+  }
   if (baseZ < 0) {
     const raw = getComputedStyle(document.body).getPropertyValue('--ui-z-surface')
     const parsed = Number.parseFloat(raw)
@@ -55,7 +65,7 @@ function bringToTop(s: Surface): void {
   const i = stack.indexOf(s)
   if (i >= 0) stack.splice(i, 1)
   stack.push(s)
-  for (const [n, item] of stack.entries()) item.el.style.zIndex = stackZ(n)
+  for (const [n, item] of stack.entries()) item.el.style.zIndex = stackZ(n, item)
 }
 
 function viewportRect(): Rect {
@@ -104,6 +114,23 @@ export function createSurface(spec: SurfaceSpec): Surface {
   let userAt: { x: number; y: number } | null = null
   let dragging = false
   let dismissed = false
+  let sourceOwner: HTMLElement | null = null
+  let releaseParent: (() => void) | null = null
+  const syncOwner = (): void => {
+    const owner = spec.anchorOwner?.()
+    if (!owner || owner === sourceOwner) return
+    sourceOwner = owner
+    const parent = stack.find((s) => s !== surface && s.el.contains(owner))
+    if (parentOf.get(surface) !== parent) {
+      parentOf.delete(surface)
+      releaseParent?.()
+      releaseParent = parent?.holders.acquire('anchored-preview', 'pointer') ?? null
+      if (parent) parentOf.set(surface, parent)
+    }
+    if (owner.closest('.popover, .drawer') || (parent && overHost.has(parent))) overHost.add(surface)
+    else overHost.delete(surface)
+    bringToTop(surface)
+  }
 
   const constraints = (): readonly Constraint[] => {
     const base = spec.constraints()
@@ -114,6 +141,7 @@ export function createSurface(spec: SurfaceSpec): Surface {
 
   const reflow = (): void => {
     if (dismissed || dragging) return
+    syncOwner()
     const r = solve({
       size: { w: el.offsetWidth, h: el.offsetHeight },
       bounds: spec.bounds?.() ?? viewportRect(),
@@ -139,6 +167,11 @@ export function createSurface(spec: SurfaceSpec): Surface {
     window.removeEventListener('scroll', reflow, true)
     const i = stack.indexOf(surface)
     if (i >= 0) stack.splice(i, 1)
+    for (const child of [...stack]) if (parentOf.get(child) === surface) child.dismiss()
+    parentOf.delete(surface)
+    overHost.delete(surface)
+    releaseParent?.()
+    releaseParent = null
     spec.onDismiss?.()
     holders.clear()
   }
@@ -146,12 +179,13 @@ export function createSurface(spec: SurfaceSpec): Surface {
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return
     // 上面那一层（菜单／确认）已经吃掉的 Esc 不归浮面：一次 Esc 只收最上面那一层
-    if (e.defaultPrevented) return
+    if (e.defaultPrevented || stack.at(-1) !== surface) return
+    e.preventDefault()
     e.stopPropagation()
     dismiss()
   }
   const onDocDown = (e: PointerEvent): void => {
-    if (el.contains(e.target as Node)) return
+    if (el.contains(e.target as Node) || stack.some((s) => ownedBy(s, surface) && s.el.contains(e.target as Node))) return
     dismiss()
   }
 

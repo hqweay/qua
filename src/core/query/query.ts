@@ -38,6 +38,7 @@ import { isRefKind, relationEdgesOfForest, REFERENCE_KINDS, type RefKind, type R
 import { annotatesPairsOf } from '../relations/annotates.ts'
 import { compareRanks } from '../infra/order.ts'
 import type { KbClient } from '../kb/types.ts'
+import { isRelationPath, relationPathIds, type RelationPath } from './relation-path.ts'
 import { getLocale } from '../infra/msg.ts'
 
 /**
@@ -79,12 +80,21 @@ export interface RefTarget {
   /** 目标块 id；**缺省＝不限目标**（「这块引用了别的东西」，`{ref}` 不指名） */
   to?: string
   kind?: RefKind | readonly RefKind[]
+  /** Opt-in relationship path, anchored to a specific block. Mutually exclusive with kind. */
+  path?: RelationPath
 }
 
-/**
- * 条件里的 ref 目标 id（字符串与对象两态只有一个读法）。
- * 不限目标（对象形态缺 `to`）⇒ `undefined`。
- */
+export function usesRelationPath(node: QueryNode): boolean {
+  if ('all' in node) return node.all.some(usesRelationPath)
+  if ('any' in node) return node.any.some(usesRelationPath)
+  if ('not' in node) return usesRelationPath(node.not)
+  if ('up' in node) return usesRelationPath(node.up)
+  if ('down' in node) return usesRelationPath(node.down)
+  if ('near' in node) return usesRelationPath(node.near)
+  return 'ref' in node && typeof node.ref !== 'string' && node.ref.path !== undefined
+}
+
+/** 条件里的 ref 目标 id；不限目标时为 undefined。 */
 export function refTargetOf(ref: string | RefTarget): string | undefined {
   return typeof ref === 'string' ? ref : ref.to
 }
@@ -1002,6 +1012,7 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
   }
 
   /** (节点 → 块 id → 判定)；`downMemo` 单列，理由同 `down` 的两趟：子树判定与自身判定不是一回事 */
+  const pathMemo = new WeakMap<RefTarget, Set<string>>()
   const hitMemo = new Map<QueryNode, Map<string, boolean>>()
   const downMemo = new Map<QueryNode, Map<string, boolean>>()
   /** 正在算的 (节点, 块)：挡条件树里的环（JSON 构造不出，代码直接构造可能） */
@@ -1104,6 +1115,16 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
      * （`{all:[{ref:X},{not:{ref:Y}}]}` 曾静默变空）。
      */
     if ('ref' in node) {
+      if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
+        const ref = node.ref
+        let ids = pathMemo.get(ref)
+        if (!ids) {
+          const find = env.find ?? ((id: string) => visibleTree().byId.get(id))
+          ids = relationPathIds(ref.to ?? '', node.ref.path, find, env.refSources)
+          pathMemo.set(ref, ids)
+        }
+        return ids.has(block.id)
+      }
       const kinds = refKindsOf(node.ref)
       const to = refTargetOf(node.ref)
       // 指名目标：按当前节点自己的目标查入向表，不读「整份 where 的并集」
@@ -1427,6 +1448,7 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
     if (!r || typeof r !== 'object' || Array.isArray(r)) return false
     const ref = r as Partial<RefTarget>
     if (ref.to !== undefined && (typeof ref.to !== 'string' || ref.to === '')) return false
+    if (ref.path !== undefined) return !!ref.to && ref.kind === undefined && isRelationPath(ref.path)
     if (ref.kind === undefined) return true
     if (typeof ref.kind === 'string') return isRefKind(ref.kind)
     return Array.isArray(ref.kind) && ref.kind.every((k) => isRefKind(k))
@@ -1529,6 +1551,7 @@ export function canonicalNode(n: QueryNode): QueryNode {
     return {
       ref: {
         ...(n.ref.to === undefined ? {} : { to: n.ref.to }),
+        ...(n.ref.path === undefined ? {} : { path: n.ref.path }),
         ...(kinds === undefined ? {} : { kind: kinds }),
       },
     }
@@ -1729,7 +1752,7 @@ export function rollupEvaluatorOf(
     tags,
     fields,
     today,
-    ...(nodes.some(usesMatch) ? { find: findIn(forest) } : {}),
+    ...(nodes.some((n) => usesMatch(n) || usesRelationPath(n)) ? { find: findIn(forest) } : {}),
   }
   const matcher = createMatcher(forest, env)
   // 活索引优先：工作集装载原地挂子块、引用边只推 revision——按快照缓存的派生会漏。
@@ -1779,7 +1802,7 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
     tags: collectTags(q.where, input.blocks),
     fields,
     // 汇总属性自己的条件里也可能问「内容含…」
-    ...(usesMatch(q.where) || fields.rollups.size > 0 ? { find: findIn(input.blocks) } : {}),
+    ...(usesMatch(q.where) || usesRelationPath(q.where) || fields.rollups.size > 0 ? { find: findIn(input.blocks) } : {}),
     ...(input.assetKindOf ? { assetKindOf: input.assetKindOf } : {}),
     ...(input.today ? { today: input.today } : {}),
     ...(input.excludeIds && input.excludeIds.length > 0 ? { excludeIds: new Set(input.excludeIds) } : {}),

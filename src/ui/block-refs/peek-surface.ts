@@ -9,6 +9,7 @@ export interface PeekSurfaceOpts {
   content: HTMLElement
   constraints: () => readonly Constraint[]
   title?: string
+  anchorOwner?: () => HTMLElement | null
   onMoved: (x: number, y: number) => void
   onDismiss: () => void
   onPointerEnter?: () => void
@@ -19,6 +20,7 @@ export function createPeekSurface(opts: PeekSurfaceOpts): Surface {
   const surface = createSurface({
     content: opts.content,
     constraints: opts.constraints,
+    anchorOwner: opts.anchorOwner,
     elevation: 1,
     focus: 'stack',
     draggable: true,

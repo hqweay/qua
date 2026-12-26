@@ -533,7 +533,7 @@
   grid-template-columns: repeat(4, 62px);
   gap: 2px;
 }
-.popover.viewgrid button {
+.popover.viewgrid :is(.viewgrid-cell, .viewgrid-row) {
   display: flex;
   align-items: center;
   border: 0;
@@ -549,11 +549,11 @@
   padding: var(--ui-gap-4) 0 var(--ui-gap-3);
   font-size: var(--ui-fs-xs);
 }
-.popover.viewgrid button:hover {
+.popover.viewgrid :is(.viewgrid-cell, .viewgrid-row):hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.popover.viewgrid button[aria-pressed='true'] {
+.popover.viewgrid [data-view-pick][aria-pressed='true'] {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
 }
@@ -651,6 +651,31 @@
   height: 30px;
   padding: 0 var(--ui-gap-3);
 }
+
+.popover.viewgrid-inline {
+  box-sizing: border-box;
+  inline-size: min(21rem, calc(100vw - 16px));
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: min(72vh, 38rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.viewgrid-inline .viewgrid-cells {
+  position: sticky;
+  top: 0;
+  z-index: var(--ui-z-sticky-head);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--ui-surface-raised);
+}
+.viewgrid-settings:not([hidden]) {
+  min-inline-size: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-2);
+  margin-block-start: var(--ui-gap-2);
+  border-block-start: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.viewgrid-settings .viewmenu-body { min-inline-size: 0; }
+.viewgrid-settings .vopt { min-inline-size: 0; }
+.viewgrid-settings .vopt-seg { flex-wrap: wrap; }
 
 /* ---------------------------------------------------------------- 批量条：浮在结果底部 */
 .pickbar {

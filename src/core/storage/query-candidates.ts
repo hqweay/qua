@@ -31,6 +31,7 @@ import {
   type PropOp,
   type RoleKind,
 } from '../query/query.ts'
+import { RELATION_PATHS, stepKinds } from '../query/relation-path.ts'
 import { shiftISO } from '../identity/journal.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { type Block } from '../model/model.ts'
@@ -113,7 +114,8 @@ function collect(
   }
   if ('ref' in node) {
     const to = typeof node.ref === 'string' ? node.ref : node.ref.to
-    if (to !== undefined && to !== '') out.tags.add(to) // 目标块也点名装载（视图里要显示名字）
+    // Pointed-to blocks need loading, but are not a tag predicate in this spec.
+    if (to !== undefined && to !== '') out.fields.add(to)
     return
   }
   if ('children' in node) out.children = true
@@ -277,6 +279,11 @@ function planOf(
   }
   if ('ref' in node) {
     const to = typeof node.ref === 'string' ? node.ref : node.ref.to
+    if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
+      if (!to) return NONE
+      return { k: 'path', from: to, steps: RELATION_PATHS[node.ref.path].map((s) =>
+        s === 'child' || s === 'tree' ? s : { incoming: [...stepKinds(s)] }) }
+    }
     // kinds 进计划：「哪些 kind 算引用」是块语义，只能在这里给（SQL 只绑定参数）；
     // `{ref:{kind:'inline'}}` 与 `{ref: X}` 的候选面本来就不同
     return { k: 'ref', kinds: [...refKindsOf(node.ref)], ...(to !== undefined && to !== '' ? { to } : {}) }

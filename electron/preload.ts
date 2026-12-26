@@ -238,7 +238,7 @@ const qua = {
   /** 顶层根清单（派生表流式重建用） */
   roots: (): Promise<unknown> => ipcRenderer.invoke('qua:library/roots'),
   /** 入向关系按目标批查（引用角标的全库计数；派生表未 ready 时 rows 空＋ready:false） */
-  relations: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/relations', ids),
+  relations: (ids: readonly string[], notesInSubtrees?: boolean): Promise<unknown> => ipcRenderer.invoke('qua:library/relations', ids, notesInSubtrees),
   /** 派生位置行按块批查（增量维护：存量前缀／父前缀／前兄弟的存量段） */
   indexRows: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/index-rows', ids),
   /** 一个落点的库后继（`parent` 下 `left = ?` 的那一行；`left` 为 null ＝ 层首） */

@@ -354,6 +354,8 @@ export class BelongsTree {
     const { wrap } = parts
     wrap.dataset.depth = String(row.depth)
     wrap.dataset.belongsId = row.block.id
+    if (linkable) wrap.dataset.peekTo = row.block.id
+    else delete wrap.dataset.peekTo
     if (wrap.style.getPropertyValue('--depth') !== String(row.depth)) {
       wrap.style.setProperty('--depth', String(row.depth))
     }

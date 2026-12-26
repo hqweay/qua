@@ -211,9 +211,9 @@ await Promise.all([
     assert(lag / speed < 50, `落后 ${(lag / speed).toFixed(0)}ms`)
     return `平均落后 ${lag.toFixed(1)}px，约 ${(lag / speed).toFixed(0)}ms`
   }),
-  check('换页：往后从右边进、后退从左边进；重装同一页不动', async (page) => {
+  check('换页：打开和后退都不横移；重装同一页不动', async (page) => {
     const seen = async (act) => {
-      await page.evaluate(() => { window.__in = []; const own = Element.prototype.animate; window.__own ??= own; Element.prototype.animate = function (k, o) { if (o?.id === 'qua-arrive') window.__in.push(`${this.id}:${/-?\d+/.exec(k[0].transform)[0]}`); return window.__own.call(this, k, o) } })
+      await page.evaluate(() => { window.__in = []; const own = Element.prototype.animate; window.__own ??= own; Element.prototype.animate = function (k, o) { if (o?.id === 'qua-arrive') window.__in.push(`${this.id}:${k.some(f => f.transform && f.transform !== 'none') ? 'moved' : 'still'}`); return window.__own.call(this, k, o) } })
       await act()
       await page.waitForTimeout(350)
       return (await page.evaluate(() => window.__in)).join()
@@ -221,8 +221,8 @@ await Promise.all([
     const go = await seen(() => page.evaluate(() => { window.__qua.invoke('core.block/focus-block', { blockId: '27bd894d4279795833664e970ce4a425' }) }))
     const back = await seen(() => page.evaluate(() => { window.__qua.invoke('core.history/back', {}) }))
     const again = await seen(() => page.evaluate(() => { window.__qua.invoke('core.block/focus-block', { blockId: window.__qua.snapshot().activeId, feed: true }); window.__qua.__editor.renderAll() }))
-    assert(go === 'doc:20', `打开新页：${go}`)
-    assert(back === 'doc:-20', `后退：${back}`)
+    assert(go === 'doc:still', `打开新页：${go}`)
+    assert(back === 'doc:still', `后退：${back}`)
     assert(again === '', `没换页也动了：${again}`)
     return `打开 ${go}，后退 ${back}`
   }),

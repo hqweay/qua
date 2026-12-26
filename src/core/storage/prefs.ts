@@ -25,7 +25,7 @@ import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
-import { canFillTab, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canFillTab, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, isRetiredDocTreeCommand, isRetiredDocTreeEntry, settleFullTabs, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
@@ -762,7 +762,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         ...(icon !== '' ? { icon } : {}),
         cards: tabCards,
         solo: typeof rawSolo === 'string' && tabCards.some((e) => dockKey(e) === rawSolo) ? rawSolo : null,
-        ...(o.full === true && tabCards.length === 1 && canFillTab(tabCards[0]!) ? { full: true as const } : {}),
+        ...(o.full === true && ((tabCards.length === 1 && canFillTab(tabCards[0]!)) ||
+          (tabCards.length === 0 && Array.isArray(o.cards) && o.cards.some(isRetiredDocTreeEntry))) ? { full: true as const } : {}),
       }
     }
     const tabs: DockTab[] = rawTabs && rawTabs.length > 0
@@ -784,11 +785,12 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       used.add(tab.id)
     }
     const activeRaw = slot?.activeTab
+    const state = { tabs, activeTab: typeof activeRaw === 'string' && used.has(activeRaw) ? activeRaw : tabs[0]!.id }
+    settleFullTabs(state)
     return {
       open: typeof slot?.open === 'boolean' ? slot.open : fallback.open,
       width: typeof slot?.width === 'number' && Number.isFinite(slot.width) ? slot.width : null,
-      tabs,
-      activeTab: typeof activeRaw === 'string' && used.has(activeRaw) ? activeRaw : tabs[0]!.id,
+      ...state,
       legacyPinned: legacy.legacyPinned,
     }
   }
@@ -896,7 +898,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     const out: Record<string, string | null> = {}
     const src = p && typeof p === 'object' && !Array.isArray(p) ? (p as Record<string, unknown>) : {}
     for (const [id, key] of Object.entries(src)) {
-      if (typeof id !== 'string' || id === '') continue
+      if (typeof id !== 'string' || id === '' || isRetiredDocTreeCommand(id)) continue
       if (key === null || (typeof key === 'string' && key !== '')) out[id] = key
     }
     return out
@@ -906,7 +908,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
 
   // 最近执行的命令名：非空串才收，去重、封顶——它只是面板顶部的「再来一次」名单
   const recentCommands = Array.isArray(p.recentCommands)
-    ? [...new Set(p.recentCommands.filter((n): n is string => typeof n === 'string' && n !== ''))].slice(0, 12)
+    ? [...new Set(p.recentCommands.filter((n): n is string => typeof n === 'string' && n !== '' && !isRetiredDocTreeCommand(n)))].slice(0, 12)
     : []
 
   // `@` 的最近选中名单：同上（选择历史，不是「最近修改」）
@@ -916,12 +918,12 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
 
   // 面板固定：库态 id 列表，非空串才收、去重、保序（顺序就是用户固定的先后）
   const palettePins = Array.isArray(p.palettePins)
-    ? [...new Set(p.palettePins.filter((id): id is string => typeof id === 'string' && id !== ''))]
+    ? [...new Set(p.palettePins.filter((id): id is string => typeof id === 'string' && id !== '' && !isRetiredDocTreeCommand(id)))]
     : []
 
   // 斜杠显式加入：与面板固定同一套收法（库态 id 列表、去重保序）
   const slashPins = Array.isArray(p.slashPins)
-    ? [...new Set(p.slashPins.filter((id): id is string => typeof id === 'string' && id !== ''))]
+    ? [...new Set(p.slashPins.filter((id): id is string => typeof id === 'string' && id !== '' && !isRetiredDocTreeCommand(id)))]
     : []
 
   // 已保存筛选：名字/条件都要完整；条件过 `isQueryNode` 后 canonical 化，坏项整条丢掉

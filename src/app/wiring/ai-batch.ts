@@ -1682,7 +1682,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     dockCard.mountIn(hostEl, 'dock')
     // 槽本来就开着、只换成助手这一面：补一段淡入；槽自己正滑进来时它已经演了进场，不再叠一段
     const card = hostEl.querySelector<HTMLElement>(':scope > .ai-batch')
-    if (card && hostEl.closest<HTMLElement>('.dock')?.dataset.moving === undefined) arrive(card, 0)
+    if (card && hostEl.closest<HTMLElement>('.dock')?.dataset.moving === undefined) arrive(card, 'panel')
     publish()
   }
 

@@ -159,6 +159,8 @@ export interface EditableBlockDeps {
    * 本岛自己有焦点/组合/指针按下（活动草稿）时让路，仍由既有重载策略兜底。
    */
   liveMirror?: boolean
+  /** 独立小窗：系统失焦后 DOM 仍可能保留 activeElement；结构变更不得把已删行冻住。 */
+  liveWindow?: { reloadOwn: () => boolean }
   /** 露面镜像岛（镜像源块身体）：Esc 正常退出时清选中而不造块选区 */
   mirrorBody?: boolean
   /** 折叠镜像源块内 Esc：交回外层同一宿主的元素框选（展开态返回 false） */
@@ -214,12 +216,12 @@ export class EditableBlock {
     this.root.appendChild(this.host)
     this.area = deps.area ?? this.root
 
+    const composing = (): boolean => this.editor?.probe.isComposing === true || inputSession.isComposing
     this.reloader = new ReloadPolicy({
-      frozen: () =>
-        this.area.contains(document.activeElement) ||
-        this.editor?.probe.isComposing === true ||
-        inputSession.isComposing ||
-        inputSession.isAnchorInside(this.area),
+      frozen: () => composing() || ((!deps.liveWindow || document.hasFocus()) && (
+        this.area.contains(document.activeElement) || inputSession.isAnchorInside(this.area)
+      )),
+      ...(deps.liveWindow ? { frozenHard: composing } : {}),
       debounceMs: deps.debounceMs ?? DEBOUNCE_MS,
       onReload: (ids) => this.deps.load(this.editor, ids),
     })
@@ -260,7 +262,11 @@ export class EditableBlock {
         }
       }
       if (liveHandled?.complete === true) return
-      this.reloader.touch(own || structural === true ? undefined : ids)
+      // 固定记录小窗的本地正常编辑已画完；唯有绑定失效／恢复才需要重取自己这一笔。
+      if (deps.liveWindow && own && !deps.liveWindow.reloadOwn()) return
+      const liveStructure = deps.liveWindow !== undefined && structural === true
+      this.reloader.touch(own || structural === true ? undefined : ids, liveStructure)
+      if (liveStructure) queueMicrotask(() => this.reloader.flush())
     })
 
     /**

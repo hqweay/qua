@@ -255,7 +255,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
       return ok(forest().map((b) => b.id))
     },
 
-    async relations(ids) {
+    async relations(ids, notesInSubtrees) {
       const pos = positionsOf(forest())
       const rootOf = (id: string): string => {
         let cur = id
@@ -267,8 +267,17 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
       }
       const rows: { to_id: string; from_id: string; kind: string; from_root: string; count: number | null }[] = []
       const seen = new Set<string>()
-      for (const to of ids) {
+      const targets = new Set(ids)
+      if (notesInSubtrees) {
+        targets.clear()
+        for (const id of ids) {
+          const root = index().blocks.get(id)
+          if (root) walkForest([root], (b) => { targets.add(b.id) })
+        }
+      }
+      for (const to of targets) {
         for (const e of relationsTo(index(), to)) {
+          if (notesInSubtrees && e.kind !== 'annotates') continue
           const key = `${e.from}\u0000${e.to}\u0000${e.kind}`
           if (seen.has(key)) continue
           seen.add(key)

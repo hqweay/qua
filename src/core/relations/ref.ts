@@ -155,27 +155,21 @@ export function showsTargetName(
 }
 
 /**
- * 行内投影的**两个格式**：同一列 run，两种「读出来是什么」。
- *
- * 它们只差两格——这不是两个函数，是同一件事的两个格式（与 BO1 的「一张注册表 ×
- * 一个格式维度」同一条判据）。两个差异都有语义，不是风格：
+ * 同一列 run 按用途读成文本：摘要、复制，以及搜索路径（在摘要上标出普通块引用）。
  *
  * | 轴 | `display`（摘要） | `copy`（复制） |
  * |---|---|---|
  * | 首尾空白 | **trim**——摘要是呈现层的话，不该带选区的空白 | **保留**——那是用户选中的内容 |
  * | 行内标签的 `#` | **不加**——屏幕上 `#` 是书写标记，摘要读的是名字 | **加**——贴到外部应用时要保住 `#名` |
  *
- * 第三个差异是**共享**的：引用一律读成**现解析**的目标名（改名要传播）。
- * 所以它不是格式轴上的格，是这条投影的共同前提。
- *
- * 刻意不导出：现在只有两个格式，多一个导出就是多一格没人验证的公开面。
- * 第三个格式（例如给模型看的、原子读成带 id 的占位）真出现时再开。
+ * 名字一律现解析：改名传播、锚文字和悬空兜底不随格式变化。
  */
 interface InlineTextFormat {
   /** 首尾空白要不要 trim */
   trim: boolean
   /** 行内标签（`flavor` 为 `#`／`tag`）要不要带 `#` */
   tagHash: boolean
+  bracketRefs?: boolean
 }
 
 /**
@@ -204,7 +198,8 @@ function inlineTextOf(
       const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
       const name = view?.label ?? refSnapshot(r)
       const withHash = format.tagHash && refRunKind(r) === 'tag'
-      parts.push(withHash ? `#${name}` : name)
+      const bracket = format.bracketRefs && r.to && !r.date && !hasRefFlavor(r) && name !== ''
+      parts.push(bracket ? `[${name}]` : withHash ? `#${name}` : name)
     },
   })
   const joined = parts.join('')
@@ -212,6 +207,7 @@ function inlineTextOf(
 }
 
 const INLINE_DISPLAY: InlineTextFormat = { trim: true, tagHash: false }
+const INLINE_SEARCH_PATH: InlineTextFormat = { ...INLINE_DISPLAY, bracketRefs: true }
 const INLINE_COPY: InlineTextFormat = { trim: false, tagHash: true }
 
 /**
@@ -234,6 +230,11 @@ const INLINE_COPY: InlineTextFormat = { trim: false, tagHash: true }
  */
 export function summaryText(content: Content, find?: FindBlock, budget = 2): string {
   return inlineTextOf(content, find, budget, INLINE_DISPLAY)
+}
+
+/** 检索展示用：只标真实普通引用 run，保留普通正文和作者自己写的括号。 */
+export function searchRefSummary(content: Content, find?: FindBlock, budget = 2): string {
+  return inlineTextOf(content, find, budget, INLINE_SEARCH_PATH)
 }
 
 /**
@@ -319,7 +320,7 @@ export function blockTagLabelsOf(block: Block, find: FindBlock): string[] {
  * （日记 > 名字 > 内容），只在最后一段分叉——日记的正文恒为空、日期是它的可读投影，
  * 这一段两个投影共享同一个答案。
  */
-export function blockSummary(b: Block, find?: FindBlock, budget = 2): string {
+export function blockSummary(b: Block, find?: FindBlock, budget = 2, format = INLINE_DISPLAY): string {
   if (isJournal(b)) {
     const date = journalDate(b)
     if (date !== '') return journalDateLabel(date)
@@ -337,13 +338,8 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2): string {
    * **数学块的脸是源，不是带定界符的展示文本**：`$$…$$` 是 Markdown 的写法，
    * 不是这一块的名字。正文里还有字（公式＋标签）时仍走摘要——那句话是作者写的脸。
    */
-  if (isMathBlock(b)) {
-    // 标题（content）是脸；没有标题才退回公式源。行内公式不算名字。
-    const own = summaryText(b.content, find, budget)
-    if (own !== '') return own
-    return mathBodyOf(b).trim()
-  }
-  return summaryText(b.content, find, budget)
+  const own = inlineTextOf(b.content, find, budget, format)
+  return own === '' && isMathBlock(b) ? mathBodyOf(b).trim() : own
 }
 
 /** 代码块的脸：文档里的首个非空行（作者写下的稳定把手）。空 ⇒ `''` */
@@ -501,6 +497,11 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   return t('ui.block.nameAdd')
 }
 
+/** 搜索路径只给真正的行内块引用加单方括号，日期、标签、实例和祖先自己的名字不变。 */
+export function searchPathLabel(b: Block, find: FindBlock): string {
+  return blockLabel(b, find, 2, INLINE_SEARCH_PATH)
+}
+
 /**
  * 呈现层「这一块叫什么」：`blockSummary` ＋ **身体块的脸**——全应用唯一的兜底定义点。
  *
@@ -512,8 +513,8 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
  * 有身体的块（代码/图片/查询/自动化）空标题时给各自的脸，不落「无标题」——
  * 「无标题」只表示**真的没有任何可读的东西**（走这一格的普通块才配得上）。
  */
-export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
-  const summary = blockSummary(b, find, budget)
+export function blockLabel(b: Block, find?: FindBlock, budget = 2, format = INLINE_DISPLAY): string {
+  const summary = blockSummary(b, find, budget, format)
   if (summary !== '') return summary
   // 露面块没有自己的标题行：它的名字就是源的脸（与身体里那一行读同一个答案）。
   // 预算防互引；耗尽/断链才退回「无标题」。

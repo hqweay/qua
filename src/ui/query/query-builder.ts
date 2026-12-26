@@ -216,6 +216,7 @@ function rowSegs(row: TreeRow, deps: ConditionTextDeps): ChipSeg[] {
     case 'children':
       return [{ text: t('ui.query.chip.children') }]
     case 'ref': {
+      if (row.path) return [{ text: `${targetText(row.target, deps)} · ${t(`ui.query.path.${row.path}` as MsgId)}` }]
       // 不限目标是一条完整条件（「有引用」），不是没填完
       const suffix = row.kinds ? `（${row.kinds.map((k) => t(`ui.query.refkind.${k}` as MsgId)).join('／')}）` : ''
       if (row.target === '') return [{ text: `${t('ui.query.chip.refAny')}${suffix}` }]

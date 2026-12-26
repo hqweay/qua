@@ -12,6 +12,7 @@
  * （折叠箭头／圆点／拖拽把手）、拖拽重排（HTML5 DnD，before/after/inside 三区）。
  * 键盘**一个都不在这里处理**——全部交给绑定表。
  */
+import { refreshCrumbTips } from '../crumb.ts'
 import { ScrollPort } from '../scroll-port.ts'
 import {
   BlockStore,
@@ -4755,7 +4756,10 @@ export class BlockEditor {
       )) {
         if (cell.closest(`[${EDIT_ISLAND_ATTR}]`) !== own) continue
         const text = cell.querySelector<HTMLElement>('.crumb-label')
-        if (text && text.textContent !== label) text.textContent = label
+        if (text && text.textContent !== label) {
+          text.textContent = label
+          if (cell.parentElement) refreshCrumbTips(cell.parentElement)
+        }
       }
     }
   }
@@ -6111,7 +6115,8 @@ export class BlockEditor {
       },
       blockContent: (id) => (this.store.find(id) ?? locate(this.doc, id)?.block)?.content ?? [],
       restoreBlockContent: (id, content) => {
-        if (!locate(this.doc, id)) return
+        // 组合过程中另一扇窗口可能已经删了这行；取消候选不能回写墓碑。
+        if (!this.store.find(id) || !locate(this.doc, id)) return
         this.beginUndoEntry()
         // 写回的是组合开始前模型里已有的那份正文（那次进入本身是直接编辑），同一档
         this.write((tx) => tx.patch(id, (b) => writeBlockContent(b, content)))
@@ -6676,8 +6681,12 @@ export class BlockEditor {
           isForestRoot: forestRoot,
         })
       : {}
+    const native = s && !isCollapsed(s) ? document.getSelection() : null
     return {
       ...blockKeys,
+      // 键盘转换只认真正持有焦点的正文选区；表单/代码岛不能借上一次的模型选区改字。
+      editorRangeFocus: document.activeElement === this.container && Boolean(native && !native.isCollapsed &&
+        this.container.contains(native.anchorNode) && this.container.contains(native.focusNode)),
       focus: 'editor',
       editorTextFocus: document.activeElement === this.container || this.container.contains(document.activeElement),
       selectionEmpty: s ? s.aBlock === s.hBlock && s.aOff === s.hOff : true,
@@ -6696,7 +6705,7 @@ export class BlockEditor {
       // 光标落在命中高亮里（块菜单「转为引用」的准入，与 ⌥ 单击同一份判据）
       mentionHit: this.mentionHitAtCaret() !== null,
       refNavSelected:
-        this.tagNav.active &&
+        this.tagNav.selectedTarget() !== null &&
         this.tagNav.surfaceFocused() &&
         !this.bsel.hasBlockSelection() &&
         !this.probe.isComposing,

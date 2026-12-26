@@ -13,6 +13,7 @@
  *    `not` 永不收窄（否定条件的补集不是候选）。
  */
 import { refKindsOf, refTargetOf, type QueryNode } from './query.ts'
+import type { RelationPath } from './relation-path.ts'
 import type { RefKind } from '../relations/relations.ts'
 
 /**
@@ -27,6 +28,7 @@ export interface CandidateTables {
   tagUnion(): Iterable<string>
   /** 指向 `targetId`、kind 在 `kinds` 里的来源块 */
   refSources(targetId: string, kinds: readonly RefKind[]): Iterable<string>
+  relationPath?(targetId: string, path: RelationPath): ReadonlySet<string>
   /** 全部页块 id */
   pages(): Iterable<string>
   /** 全部标签块 id（有 `tag` 露面） */
@@ -85,6 +87,9 @@ export function candidateIdsOf(node: QueryNode, tables: CandidateTables): Readon
     return undefined // note／doc：没有候选表（整林回退）
   }
   if ('ref' in node) {
+    if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
+      return tables.relationPath?.(node.ref.to ?? '', node.ref.path)
+    }
     const to = refTargetOf(node.ref)
     // 不限目标 = 「发过引用边」：要枚举整张出向表，收益低（第一刀回退）
     if (to === undefined) return undefined

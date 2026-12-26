@@ -8,12 +8,11 @@
  * 块 = `BlockPane`（真 `EditableBlock`），反链 = 同一台 `MountArea` 的 refs 栏；
  * 切换只切 `hidden` + `reflow`，不 dispose/重建，撤销栈与选区不丢。
  *
- * 委托口径：`data-ref-to` 唯一判据（`peekTargetOf`），但分两条意图通道：
+ * 委托口径：统一目标判据（`peekTargetOf`），但分两条意图通道：
  *   · **隐式**：正文引用要**停住** 600ms 才开（指针移动超过几个像素就重排计时）；
  *     扫读一行时连续 move 一路把计时推后，停住才到点。已开着面时换目标走同一把尺
  *     （停住才切，路过不切、进浮面取消待切）——不按「上一张开着」直切，那样路过
- *     第二个引用就会偷换内容、还会抢走正要进浮面的指针。行尾归属 chip（`data-tag-id`）
- *     不走隐式——它是每行都有的归属标记，不是「去读的内容」。
+ *     第二个引用就会偷换内容、还会抢走正要进浮面的指针。标签、实例、面包屑也走同一停住计时。
  *   · **显式**：按住 ⌘/Ctrl 指向任何引用（含归属 chip）立即开，不等待；
  *     悬停后按下修饰键也同样立即开。
  * `Shift` 另管一面（反链），由 `shiftHeld` 独立采样（keydown/keyup/blur 不是只读
@@ -143,7 +142,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 待开的目标（停住计时中） */
   let pendingId = ''
   /** 待开目标的上下文行（重排计时时原样带回） */
-  let pendingContext = ''
   /** 指针此刻落在一个可预览的引用上（含归属 chip）；控件/空白为 null */
   let pointerHit: PeekTarget | null = null
   /** 停住计时的原点：指针最后一次移动的位置 */
@@ -209,6 +207,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     pathEl.title = title
     pathEl.hidden = text === ''
     contextEl.textContent = context
+    contextEl.title = context
     contextEl.hidden = context === ''
     headEl.hidden = pathEl.hidden && contextEl.hidden
   }
@@ -428,6 +427,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     surface = createPeekSurface({
       content,
       constraints,
+      anchorOwner: () => hoverEl,
       // 标题留空：路径已在 head 里，不重复第二份目标名
       title: '',
       onMoved: (x, y) => {
@@ -498,7 +498,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     const wasPending = openPendingDate !== ''
     openId = ''
     pendingId = ''
-    pendingContext = ''
     pendingDate = ''
     openPendingDate = ''
     openContext = ''
@@ -530,10 +529,15 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (!restored && wasFocusInside) deps.focusMain()
   }
 
-  /** 想要的那一面：pending 日期只读反链预览优先；其余由 Shift 决定；当前根没有块面（只有反链镜），且没反链时整只不弹 */
+  const activePeekAllowed = (id: string): boolean => {
+    const hit = peekTargetOf(hoverEl)
+    return hit?.id === id && hit.allowActive
+  }
+
+  /** 无内容意义的正文自指仍不重复开当前根；标签和关联/面包屑有真实预览需求。 */
   const wantedLens = (id: string, pendingDay = ''): Lens | null => {
     if (pendingDay !== '') return id === deps.activeId() ? null : 'pending'
-    if (id === deps.activeId()) {
+    if (id === deps.activeId() && !activePeekAllowed(id)) {
       if (!shiftHeld || deps.incomingCount(id) === 0) return null
       return 'refs'
     }
@@ -586,7 +590,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 浮面已开着时换目标：同一张壳内换内容（只装将要看的那一面），不关再开 */
   const switchTarget = (id: string, context: string, want: Lens, pendingDay = ''): boolean => {
     if (want === 'pending' && pendingDay === '') return false
-    if (id === deps.activeId() && (want === 'pending' || want === 'block' || deps.incomingCount(id) === 0)) return false
+    if (id === deps.activeId() && !activePeekAllowed(id) && (want === 'pending' || want === 'block' || deps.incomingCount(id) === 0)) return false
     gen++
     deps.ready.invalidate()
     openId = id
@@ -606,7 +610,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const trySwitchLens = (next: Lens, fromKey = false): void => {
     if (!surface || next === lens || pinned) return
     if (lens === 'pending' || openPendingDate !== '' || next === 'pending') return
-    if (openId === deps.activeId() && next === 'block') return
+    if (openId === deps.activeId() && next === 'block' && !activePeekAllowed(openId)) return
     const ae = document.activeElement
     if (ae instanceof HTMLElement && surface.el.contains(ae)) return
     // Shift 键按下是明确意图，不是文本选择；只有跟着指针来的换面才要躲开可编辑焦点。
@@ -638,7 +642,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     clearTimeout(showTimer)
     showTimer = 0
     pendingId = ''
-    pendingContext = ''
     pendingDate = ''
   }
 
@@ -646,7 +649,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const cancelHover = (dismissOpen: boolean): void => {
     clearTimers()
     pendingId = ''
-    pendingContext = ''
     pendingDate = ''
     hoverEl = null
     pointerHit = null
@@ -675,7 +677,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const armShow = (id: string, context: string, pendingDay: string, delay: number, x: number, y: number): void => {
     clearTimeout(showTimer)
     pendingId = id
-    pendingContext = context
     pendingDate = pendingDay
     dwellX = x
     dwellY = y
@@ -683,7 +684,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       showTimer = 0
       const day = pendingDate
       pendingId = ''
-      pendingContext = ''
       pendingDate = ''
       openFor(id, context, day)
     }, delay)
@@ -692,8 +692,8 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /**
    * 指针此刻落在一个引用上（含归属 chip）；控件/空白传 null。
    *
-   * 「指针在哪」与「预览锚在哪」是两件事：hover 一个归属 chip（普通 hover 不弹）
-   * 也要记下指针位置，按下 ⌘ 才能立即预览它；而浮面开着时对照组件的指针移动
+   * 「指针在哪」与「预览锚在哪」是两件事：记下指针位置，按下 ⌘ 可立即预览；
+   * 浮面开着时对照组件的指针移动
    * 不能把锚点摘掉（否则 constraints 空集会把面当场收掉）。
    */
   const setPointerHit = (hit: PeekTarget | null): void => {
@@ -737,7 +737,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   }
 
   /**
-   * 指针落在一个引用上的统一决策：归属 chip 只走显式通道（普通 hover 不弹），
+   * 指针落在统一预览目标的决策；所有可预览目标均走停住意图。
    * 控件/空白由 `setPointerHit(null)` 先一步拦掉。`mouseover` 与 `pointermove`
    * 的补认共用这一份，免得两条路各判一次、迟早漂移。
    */
@@ -748,24 +748,20 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (!same) clearShow()
     setPointerHit(hit)
     if (e.buttons !== 0) return
-    // 归属 chip 的普通 hover 只记指针位置，不弹、也不移动已开面的锚点
-    if (!explicit && hit.ownership) return
-    if (same) {
-      if (surface) {
-        surface.holders.set('chip', 'pointer')
-        // 从浮面回到同一触发：刚在 pointerleave 排的释放作废，人还在这枚引用上
-        clearTimeout(hideTimer)
-        hideTimer = 0
-      }
+    if (same && surface && openId === hit.id) {
+      surface.holders.set('chip', 'pointer')
+      clearTimeout(hideTimer)
+      hideTimer = 0
       return
     }
+    if (same && pendingId === hit.id) return
     startHover(hit, explicit, e.clientX, e.clientY)
   }
 
   const onOver = (e: MouseEvent): void => {
     shiftHeld = e.shiftKey
     if (surface?.el.contains(e.target as Node)) return
-    const hit = peekTargetOf(e.target instanceof Element ? e.target : null, { allowOwnership: true })
+    const hit = peekTargetOf(e.target instanceof Element ? e.target : null)
     if (!hit) {
       setPointerHit(null)
       return
@@ -777,7 +773,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (pinned) return
     // 离开判定要从控件内部也能找回它所在的引用；打开时控件仍然赢（见 peekTargetOf）
     const hit = peekTargetOf(e.target instanceof Element ? e.target : null, {
-      allowOwnership: true,
       allowControl: true,
     })
     if (!hit) return
@@ -819,50 +814,33 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       return
     }
     if (pinned) return
-    // 待开（含热切换待切）先走停住重排——浮面开着时同样适用，不能被 surface 短路掉
+    // 每一次移动先核对真实命中，不能让刚重绘/换锚前一枚引用的待开计时偷走新目标。
+    const hit = peekTargetOf(e.target instanceof Element ? e.target : null)
+    if (!hit) {
+      if (pointerHit) {
+        setPointerHit(null)
+        if (surface && !pointerOnSurface) armHideRelease()
+      }
+      return
+    }
+    if (hit.el !== pointerHit?.el) {
+      considerTarget(hit, e)
+      return
+    }
     if (pendingId) {
+      if (pendingId !== hit.id) { clearShow(); considerTarget(hit, e); return }
       const dx = e.clientX - dwellX
       const dy = e.clientY - dwellY
       if (dx * dx + dy * dy <= PEEK_DWELL_SLOP * PEEK_DWELL_SLOP) return
-      dwellX = e.clientX
-      dwellY = e.clientY
       if (peekModifierHeld(e)) {
-        const id = pendingId
-        const context = pendingContext
-        const day = pendingDate
         clearShow()
-        openFor(id, context, day)
+        openFor(hit.id, hit.context, pendingDayOf(hit))
       } else {
-        armShow(pendingId, pendingContext, pendingDate, PEEK_REF_SHOW_DELAY, e.clientX, e.clientY)
+        armShow(hit.id, hit.context, pendingDayOf(hit), PEEK_REF_SHOW_DELAY, e.clientX, e.clientY)
       }
       return
     }
-    if (surface) return
-    // 补认：指针本来就在引用上（监听前已停住 / 从控件回来没有 mouseover）
-    const hit = peekTargetOf(e.target instanceof Element ? e.target : null, { allowOwnership: true })
-    if (!hit) {
-      if (pointerHit) setPointerHit(null)
-      return
-    }
-    if (hit.el === pointerHit?.el) {
-      // 没有待开、也没有浮面（上面两支已排除）：上一次 startHover 可能被 `armed=false`
-      // 拒掉——关面后指针底下换出了新节点，浏览器合成一次 mouseover，但真正能开面的是
-      // 这一次 pointermove。现在已重新武装，按同一判据补排。
-      if (peekModifierHeld(e)) {
-        // 显式意图：停在这枚引用上按下修饰键，不必等 mouseover，当场兑现。
-        // 归属 chip 的普通 hover 没有待开计时，走的就是这一支。
-        if (hit.el !== suppressedEl) {
-          clearTimeout(hideTimer)
-          hideTimer = 0
-          suppressedEl = null
-          hoverEl = hit.el
-          openFor(hit.id, hit.context, pendingDayOf(hit))
-        }
-      } else if (!hit.ownership) {
-        startHover(hit, false, e.clientX, e.clientY)
-      }
-      return
-    }
+    // 包括鼠标已在锚上时 pin 取消/DOM 重绘后重新武装，以及浮面仍开着但已换锚的补认。
     considerTarget(hit, e)
   }
 
@@ -918,6 +896,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       }
       return
     }
+    if ((e.key === 'Control' || e.key === 'Meta') && !e.repeat && peekModifierHeld(e) && pointerHit && armed && !pinned && !pointerOnSurface && !e.defaultPrevented) {
+      const hit = peekTargetOf(pointerHit.el)
+      if (hit && !surface?.el.contains(hit.el)) startHover(hit, true, dwellX, dwellY)
+      return
+    }
     const pureModifier = ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)
     if (pureModifier || e.ctrlKey || e.metaKey || e.altKey) return
     const typing =
@@ -965,7 +948,6 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const close = (): void => {
     clearTimers()
     pendingId = ''
-    pendingContext = ''
     pendingDate = ''
     openContext = ''
     focusAfterLoad = false

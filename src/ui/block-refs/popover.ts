@@ -160,7 +160,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
   const onOver = (e: MouseEvent): void => {
     if (e.buttons !== 0) return
     const el = (e.target as Element | null)?.closest?.('[data-ref-count-for]')
-    if (!(el instanceof HTMLElement)) return
+    if (!(el instanceof HTMLElement) || el.closest('.block-peek, .ref-peek')) return
     const id = el.dataset.refCountFor ?? ''
     if (id === '') return
     clearTimeout(hideTimer)

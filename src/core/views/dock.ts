@@ -89,7 +89,7 @@ export const DOCK_INSTANCE_SEP = '@'
 /**
  * 宿主现算的派生卡（闭集；画廊、渲染、旧字节解析共用这一份）。
  */
-export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library' | 'doctree' | 'longlib'
+export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library' | 'longlib'
 
 /**
  * `utility` ＝ **工具面住进槽**（如搜索卡）。身份就是工具面目录里的那一个 id：
@@ -538,7 +538,6 @@ export interface DerivedCardDecl {
  */
 export const DERIVED_CARDS: readonly DerivedCardDecl[] = [
   { id: 'longlib', icon: 'lucide:library', label: 'ui.lib.title' },
-  { id: 'doctree', icon: 'lucide:folder-tree', label: 'ui.doctree.title' },
   { id: 'library', icon: 'lucide:library', label: 'ui.library.title' },
   { id: 'calendar', icon: 'lucide:calendar-days', label: 'ui.cal.title' },
   { id: 'belongs', icon: 'lucide:list-tree', label: 'ui.belongs.treeTitle' },
@@ -724,7 +723,20 @@ function pushUnique(list: DockEntry[], seen: Set<string>, entry: DockEntry): voi
   list.push(entry)
 }
 
+/** Retired Collections commands must not survive as clickable pins or key overrides. */
+export function isRetiredDocTreeCommand(id: string): boolean {
+  const command = id.split('|', 1)[0]
+  return command === 'core.doctree/show' || command === 'core.doctree/collect' || command === 'core.doctree/add-page' || command === 'core.doctree/locate'
+}
+
+/** Retired panel in old persisted layouts; never reinterpret its flat id as a note block. */
+export function isRetiredDocTreeEntry(raw: unknown): boolean {
+  return raw === 'doctree' || (raw !== null && typeof raw === 'object' &&
+    'kind' in raw && raw.kind === 'derived' && 'card' in raw && raw.card === 'doctree')
+}
+
 function dockEntryOf(raw: unknown): DockEntry | null {
+  if (isRetiredDocTreeEntry(raw)) return null
   if (typeof raw === 'string') return legacyEntry(raw)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
@@ -742,7 +754,7 @@ function dockEntryOf(raw: unknown): DockEntry | null {
     return instance === undefined ? { kind: 'derived', card: o.card } : { kind: 'derived', card: o.card, instance }
   }
   if (o.kind === 'cmd') {
-    if (typeof o.command !== 'string' || o.command === '') return null
+    if (typeof o.command !== 'string' || o.command === '' || isRetiredDocTreeCommand(o.command)) return null
     if (o.args === undefined) return { kind: 'cmd', command: o.command }
     const args = rawObject(o.args)
     if (!args) return null
@@ -782,7 +794,7 @@ function legacyEntry(id: string): DockEntry | null {
   if (id === '') return null
   if (id.startsWith(DOCK_CMD_PREFIX)) {
     const command = id.slice(DOCK_CMD_PREFIX.length)
-    return command === '' ? null : { kind: 'cmd', command }
+    return command === '' || isRetiredDocTreeCommand(command) ? null : { kind: 'cmd', command }
   }
   if (isDerivedCardId(id)) return { kind: 'derived', card: id }
   return { kind: 'block', block: id }

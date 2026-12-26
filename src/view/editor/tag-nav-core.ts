@@ -2,7 +2,7 @@
  * 块标签与行内引用原子的键盘导航纯判据（无 DOM）：方向键逐个挪、越界回正文、删后选谁。
  * 挂在编辑器/DOM 上的部分在 `tag-nav.ts`；这里单列是为了能在 node 里直接钉规则。
  */
-import type { Content, Run } from '../../core/model/runs.ts'
+import { runAtCell, type Content, type Run } from '../../core/model/runs.ts'
 
 export type NavigableRefKind = 'page' | 'tag' | 'obj'
 
@@ -31,6 +31,12 @@ export function isNavigableRefRun(run: Run | null | undefined): run is Run & { t
   return run?.t === 'ref' && typeof (run as { id?: unknown }).id === 'string' && (run as { id: string }).id !== ''
 }
 
+/** 箭头也只占一格，可选中、删除，但不是可打开的引用。 */
+export function navigableAtomAtCell(content: Content, cell: number) {
+  const run = runAtCell(content, cell)
+  return run?.t === 'card' || isNavigableRefRun(run) ? run : null
+}
+
 /** 计算指定 run id 在正文中的 plain 偏移；找不到返回 -1 */
 export function cellIndexOfRun(content: Content, runId: string): number {
   let acc = 0
@@ -43,22 +49,6 @@ export function cellIndexOfRun(content: Content, runId: string): number {
     acc += 1
   }
   return -1
-}
-
-/** 按 plain 格位取可导航的行内引用原子（越界/文本/非引用原子 ⇒ null） */
-export function refAtomAtCell(content: Content, cell: number): (Run & { t: 'ref'; id: string }) | null {
-  if (cell < 0) return null
-  let acc = 0
-  for (const r of content) {
-    if (r.t === 'text') {
-      if (cell < acc + r.v.length) return null
-      acc += r.v.length
-      continue
-    }
-    if (acc === cell) return isNavigableRefRun(r) ? r : null
-    acc += 1
-  }
-  return null
 }
 
 /**

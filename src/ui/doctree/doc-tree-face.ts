@@ -47,11 +47,6 @@ export interface DocTreeFaceDeps {
   create: (parent: DocTreeNode | null, name: string, kind: string) => void
   rename: (n: DocTreeNode, name: string) => void
   menu: (n: DocTreeNode, anchor: DOMRect, trigger: HTMLElement) => void
-  moreMenu: (anchor: DOMRect, trigger: HTMLElement) => void
-  /** 正文里打开着的那一页在树上的位置：展开到它；不在树上由装配层说一句 */
-  locate: () => void
-  /** 空态次入口「先去看看日记流」：去今日日记（不开新机制，走 journal today 命令） */
-  goJournal?: () => void
   canDrop: (from: DropSource, to: DocTreeNode, place: DropPlace) => boolean
   drop: (from: DropSource, to: DocTreeNode, place: DropPlace) => void
   /** 「放在几处」的提示：说清楚都在哪儿 */
@@ -77,7 +72,7 @@ export interface DocTreeFaceDeps {
 /** 同一棵树的不同面孔：抬头、空态、哪些行能加下级；行为全在组件里 */
 export interface DocTreeSkin {
   /** 卡的身份与样式钩子 */
-  id: 'doctree' | 'longlib'
+  id: 'longlib'
   cardTitle: string
   title: string
   titleIcon?: string
@@ -152,9 +147,9 @@ export class DocTreeFace {
   /** 下一次画是手势引起的：行滑过去；`from` ＝ 新露出来的行从哪一行后面出来 */
   private glide: { from: string | null } | null = null
 
-  constructor(deps: DocTreeFaceDeps, skin?: DocTreeSkin) {
+  constructor(deps: DocTreeFaceDeps, skin: DocTreeSkin) {
     this.deps = deps
-    this.skin = skin ?? outlineSkin(deps)
+    this.skin = skin
     this.root.className = 'doctree'
     this.root.dataset.skin = this.skin.id
 
@@ -481,7 +476,10 @@ export class DocTreeFace {
     const open = this.deps.isOpen(n)
     const renaming = this.editing?.kind === 'rename' && this.editing.id === n.id
     const path = this.query.trim() === '' ? '' : docTreePath(n).map((p) => this.deps.label(p.block)).join(' / ')
-    const places = this.deps.tree().byRef.get(n.ref)?.length ?? 1
+    const tree = this.deps.tree()
+    const places = tree.byRef.get(n.ref)?.length ?? 1
+    // 上级文档也可能有多个位置；不穷举整个共享子树，只确认是否共享。
+    const shared = this.skin.id === 'longlib' && [...docTreePath(n), n].some((p) => (tree.byRef.get(p.ref)?.length ?? 1) > 1)
     const cut = this.deps.clip?.isCut?.(n) === true
     el.dataset.entry = n.id
     el.draggable = !renaming
@@ -489,31 +487,30 @@ export class DocTreeFace {
     if (n.kids.length > 0) el.setAttribute('aria-expanded', String(open))
     else el.removeAttribute('aria-expanded')
     flag(el, 'active', n.id === current)
-    // 同一篇放在别处的那几行：看着这一处，也认得出那几处
-    flag(el, 'same', n.id !== current && current !== null && this.deps.tree().byId.get(current)?.ref === n.ref)
+    el.setAttribute('aria-selected', String(n.id === current))
     flag(el, 'cut', cut)
     flag(el, 'cursor', n.id === this.cursor)
     flag(el, 'root', n.depth === 0)
     if (this.dropMark?.id === n.id) el.dataset.drop = this.dropMark.place
     else delete el.dataset.drop
     // 内容没变就不换子节点：悬停中的按钮与正在播的过渡不被打断
-    const sig = [label, icon, open, n.kids.length > 0, renaming, path, places, cut, n.origin, n.rule?.tag, n.rule?.gone, n.rule?.count].join('|')
+    const sig = [label, icon, n.kids.length > 0, renaming, path, this.query.trim() !== '', places, shared, cut, n.origin, n.rule?.tag, n.rule?.gone, n.rule?.count].join('|')
     if (sig === row.sig) return el
     row.sig = sig
     el.dataset.tip = [...docTreePath(n), n].map((p) => this.deps.label(p.block)).join(' / ')
-    el.replaceChildren(...this.rowParts(n, { label, icon, open, renaming, path, places, cut }))
+    el.replaceChildren(...this.rowParts(n, { label, icon, renaming, path, places, shared, cut }))
     return el
   }
 
   private rowParts(
     n: DocTreeNode,
-    v: { label: string; icon: string; open: boolean; renaming: boolean; path: string; places: number; cut: boolean },
+    v: { label: string; icon: string; renaming: boolean; path: string; places: number; shared: boolean; cut: boolean },
   ): HTMLElement[] {
     const twist = document.createElement('span')
     twist.className = 'doctree-twist'
     if (n.kids.length > 0 && v.path === '' && this.query.trim() === '') {
       twist.dataset.act = 'twist'
-      renderIcon(twist, v.open ? 'lucide:chevron-down' : 'lucide:chevron-right', 'chevron-right', 'sm')
+      renderIcon(twist, 'lucide:chevron-right', 'chevron-right', 'sm')
     }
     const icon = document.createElement('span')
     icon.className = 'doctree-icon'
@@ -528,10 +525,11 @@ export class DocTreeFace {
       where.className = 'doctree-path ui-ellipsis'
       where.textContent = v.path
       out.push(where)
-      return out
+      if (this.skin.id !== 'longlib') return out
     }
-    const mark = this.markOf(n, v.places, v.cut)
+    const mark = this.markOf(n, v.places, v.cut, v.shared)
     if (mark) out.push(mark)
+    if (v.path !== '') return out
     const acts = document.createElement('span')
     acts.className = 'doctree-acts'
     acts.append(
@@ -542,7 +540,7 @@ export class DocTreeFace {
   }
 
   /** 行尾只说一件事：出了问题先说问题，其次已剪下这一处，再次自动收录的个数，最后「还放在别处」 */
-  private markOf(n: DocTreeNode, places: number, cut: boolean): HTMLElement | null {
+  private markOf(n: DocTreeNode, places: number, cut: boolean, shared: boolean): HTMLElement | null {
     const el = document.createElement('span')
     el.className = 'doctree-mark'
     const warn = (text: string, tip: string): HTMLElement => {
@@ -563,6 +561,14 @@ export class DocTreeFace {
     if (cut) {
       renderIcon(el, 'lucide:scissors', 'scissors', 'sm')
       el.dataset.tip = t('ui.doctree.cutPending')
+      return el
+    }
+    if (shared) {
+      el.dataset.shared = '1'
+      renderIcon(el, 'lucide:link-2', 'link', 'sm')
+      const otherPlaces = places > 1 ? this.deps.placesTip?.(n) : undefined
+      el.dataset.tip = [t('ui.lib.sharedTip'), otherPlaces].filter(Boolean).join('\n')
+      el.setAttribute('aria-label', t('ui.lib.sharedTip'))
       return el
     }
     if (places < 2) return null
@@ -660,7 +666,16 @@ export class DocTreeFace {
 
   private toggle(n: DocTreeNode): void {
     this.deps.setOpen(n, !this.deps.isOpen(n))
-    this.slide(n.id)
+    if (this.skin.id === 'longlib' && !this.lift) {
+      // 普通展开无需弹跳；连续点击时也不重播图标/子行的动画。
+      if (this.raf) cancelAnimationFrame(this.raf)
+      this.raf = 0
+      this.glide = null
+      for (const row of this.rows.values()) {
+        row.x = { x: 0, v: 0 }
+        row.el.classList.remove('doctree-row-in')
+      }
+    } else this.slide(n.id)
     this.paint()
   }
 
@@ -952,32 +967,6 @@ export class DocTreeFace {
 }
 
 const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
-
-/** 大纲的「目录」 */
-function outlineSkin(deps: DocTreeFaceDeps): DocTreeSkin {
-  return {
-    id: 'doctree',
-    cardTitle: t('ui.doctree.title'),
-    title: t('ui.doctree.title'),
-    head: [
-      { icon: 'lucide:crosshair', fallback: 'crosshair', label: t('ui.doctree.locate'), run: () => deps.locate() },
-      { icon: 'lucide:plus', fallback: 'plus', label: t('ui.doctree.newNotebook'), run: (face) => face.startDraft(null) },
-      { icon: 'lucide:ellipsis', fallback: 'ellipsis', label: t('ui.doctree.more'), run: (_face, el) => deps.moreMenu(el.getBoundingClientRect(), el) },
-    ],
-    searchable: true,
-    rowActs: () => ['add', 'menu'],
-    childKind: 'page',
-    addLabel: t('ui.doctree.newChild'),
-    draftIcon: (_kind, parent) => (parent ? 'lucide:file-text' : 'lucide:notebook'),
-    empty: (face) => ({
-      title: t('ui.doctree.emptyTitle'),
-      hint: t('ui.doctree.empty'),
-      icon: 'lucide:inbox',
-      primary: { label: t('ui.doctree.newNotebook'), onClick: () => face.startDraft(null) },
-      ...(deps.goJournal ? { secondary: { label: t('ui.doctree.goJournal'), onClick: () => deps.goJournal?.() } } : {}),
-    }),
-  }
-}
 
 function flag(el: HTMLElement, name: string, on: boolean): void {
   if (on) el.dataset[name] = '1'

@@ -8,7 +8,7 @@ import { openActionOf } from '../../core/index.ts'
 import { FrameClock, ROW_SPRING, stepOffset, stepUnit, type SpringParams, type SpringState } from '../../core/infra/spring.ts'
 import { Follower } from '../../view/follow.ts'
 import { t } from '../../core/infra/msg.ts'
-import { backPath, CARD_H, CARD_W, folderLift, frontPath, paperPose, PAPER_W, pulled, type FolderPhase } from '../../core/library-proto/folder-pose.ts'
+import { backPath, CARD_H, CARD_W, folderLift, frontPath, paperPose, PAPER_H, PAPER_W, pulled, type FolderPhase } from '../../core/library-proto/folder-pose.ts'
 import { DIP_KICK, LIB_SPRINGS, REDUCED_MOTION_QUERY } from '../../core/library-proto/motion.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { FolderFaceDeps, LibraryFolderVM, LibraryItemVM } from './types.ts'
@@ -95,6 +95,8 @@ class Motion {
   private readonly live = new Set<Spring>()
   private raf = 0
   private readonly clock = new FrameClock()
+  private inFrame = false
+  private readonly paints = new Map<object, () => void>()
   /** 拖动期间每帧要做的事（贴边自动滚）；返回 false 就不再续帧 */
   frameHook: ((dt: number) => boolean) | null = null
 
@@ -155,11 +157,18 @@ class Motion {
     this.raf = 0
     this.live.clear()
     this.springs.clear()
+    this.paints.clear()
     this.frameHook = null
   }
 
+  /** 同一卡片多个弹簧共写一帧姿态，只在帧末画一次 SVG/纸叠。 */
+  paint(key: object, apply: () => void): void {
+    if (this.inFrame) this.paints.set(key, apply)
+    else apply()
+  }
+
   run(): void {
-    if (this.raf !== 0) return
+    if (this.raf !== 0 || this.inFrame) return
     this.clock.start()
     this.raf = requestAnimationFrame(this.frame)
   }
@@ -173,6 +182,7 @@ class Motion {
   private readonly frame = (now: number): void => {
     this.raf = 0
     const dt = this.clock.tick(now)
+    this.inFrame = true
     for (const sp of [...this.live]) {
       if (!this.live.has(sp)) continue
       sp.s = sp.step(sp.s, sp.target, dt)
@@ -182,6 +192,9 @@ class Motion {
       if (settled) this.finish(sp)
     }
     const more = this.frameHook?.(dt) ?? false
+    this.inFrame = false
+    for (const paint of this.paints.values()) paint()
+    this.paints.clear()
     if ((this.live.size > 0 || more) && this.raf === 0) this.raf = requestAnimationFrame(this.frame)
   }
 }
@@ -269,10 +282,11 @@ interface Card {
   x: number
   y: number
   /** 从手上的小纸长回一张卡：1 ＝ 原大 */
-  scale: number
+  scaleX: number
+  scaleY: number
   phase: { open: number; mouth: number; dip: number; papers: [number, number, number] }
   /** 正在滑进这只文件夹的那张纸；在场时内容先不换，落定后再画新纸 */
-  incoming: { el: HTMLElement; from: { x: number; y: number; s: number }; at: number } | null
+  incoming: { el: HTMLElement; from: { x: number; y: number; sx: number; sy: number }; at: number } | null
 }
 
 interface Drag {
@@ -470,7 +484,7 @@ export class FolderFace {
     node.dataset.id = item.id
     node.dataset.kind = item.kind
     const card: Card = {
-      uid: ++this.serial, el: node, vm: item, sig: '', hover: false, focus: false, x: 0, y: 0, scale: 1,
+      uid: ++this.serial, el: node, vm: item, sig: '', hover: false, focus: false, x: 0, y: 0, scaleX: 1, scaleY: 1,
       phase: { open: 0, mouth: 0, dip: 0, papers: [0, 0, 0] }, incoming: null,
     }
     this.cards.set(item.id, card)
@@ -553,7 +567,7 @@ export class FolderFace {
     if (card.incoming) return
     const item = card.vm
     const folder = item.kind === 'folder'
-    const sig = JSON.stringify([item.title, item.excerpt, item.updatedAt, item.count, item.papers, item.due])
+    const sig = JSON.stringify([item.title, item.excerpt, item.updatedAt, item.count, item.papers, item.due, item.cards])
     if (sig === card.sig) return
     card.sig = sig
     const name = titleOf(item.title)
@@ -563,18 +577,22 @@ export class FolderFace {
       const node = card.el.querySelector(selector)
       if (node) node.textContent = text
     }
-    card.el.querySelector(':scope > .libf-due')?.remove()
-    if (item.due > 0) {
-      const due = document.createElement('button')
-      due.type = 'button'
-      due.className = 'libf-due'
-      due.textContent = t('ui.card.dueCount', { n: item.due })
-      due.addEventListener('click', (e) => {
-        e.stopPropagation()
-        this.deps.review(item.id)
-      })
-      card.el.append(due)
-    }
+    let due = card.el.querySelector<HTMLButtonElement>(':scope > .libf-due')
+    if (item.cards > 0) {
+      if (!due) {
+        due = el('button', 'libf-due')
+        due.type = 'button'
+        due.addEventListener('click', (e) => {
+          e.stopPropagation()
+          this.deps.review(card.vm.id)
+        })
+        const more = this.viewSig === 'list' ? card.el.querySelector(':scope > .libf-more') : null
+        card.el.insertBefore(due, more)
+      }
+      const tip = t('ui.card.libraryDot', { total: item.cards, due: item.due })
+      due.dataset.tip = tip
+      due.setAttribute('aria-label', tip)
+    } else due?.remove()
     if (this.viewSig === 'list') {
       set('.libf-name', name)
       set('.libf-meta', folder ? count : item.excerpt.replace(/\s+/g, ' '))
@@ -600,7 +618,7 @@ export class FolderFace {
   }
 
   private remove(card: Card): void {
-    for (const channel of ['x', 'y', 'scale', 'open', 'mouth', 'dip', 'land', 'p0', 'p1', 'p2']) this.motion.drop(`${card.uid}:${channel}`)
+    for (const channel of ['x', 'y', 'grow', 'open', 'mouth', 'dip', 'land', 'p0', 'p1', 'p2']) this.motion.drop(`${card.uid}:${channel}`)
     card.incoming?.el.remove()
     card.el.remove()
     this.cards.delete(card.vm.id)
@@ -699,7 +717,7 @@ export class FolderFace {
     const go = (key: string, target: number, spring: SpringParams, write: (v: number) => void): void =>
       this.motion.to(`${card.uid}:${key}`, target, unitStep(spring), (v) => {
         write(v)
-        this.paintFolder(card)
+        this.motion.paint(card, () => this.paintFolder(card))
       })
     go('open', open, LIB_SPRINGS.open, (v) => (card.phase.open = v))
     go('mouth', mouth, LIB_SPRINGS.mouth, (v) => (card.phase.mouth = v))
@@ -711,13 +729,13 @@ export class FolderFace {
     if (card.vm.kind !== 'folder' || this.viewSig !== 'card') return
     this.motion.to(`${card.uid}:dip`, 0, unitStep(LIB_SPRINGS.dip), (v) => {
       card.phase.dip = v
-      this.paintFolder(card)
+      this.motion.paint(card, () => this.paintFolder(card))
     }, { kick })
   }
 
   private paintOffset(card: Card): void {
     const move = card.x === 0 && card.y === 0 ? '' : `translate(${CSS.px(card.x).toString()}, ${CSS.px(card.y).toString()})`
-    card.el.style.transform = card.scale === 1 ? move : `${move} scale(${card.scale.toFixed(4)})`
+    card.el.style.transform = card.scaleX === 1 && card.scaleY === 1 ? move : `${move} scale(${card.scaleX.toFixed(4)}, ${card.scaleY.toFixed(4)})`
     if (card.el.getAttribute('style') === '') card.el.removeAttribute('style')
   }
 
@@ -742,19 +760,26 @@ export class FolderFace {
 
   /** 手上那张小纸长回一张卡：从它停着的地方、那么大，滑回原位 */
   private grow(card: Card, from: DOMRect): void {
+    this.settleNow(card)
     const home = card.el.getBoundingClientRect()
-    this.glide(card, from.left - home.left + card.x, from.top - home.top + card.y)
+    if (home.width === 0 || home.height === 0) return
+    const { left, top, width, height } = from
+    const x = left - home.left, y = top - home.top, sx = width / home.width, sy = height / home.height
     const apply = (v: number): void => {
-      card.scale = v
+      card.x = x * (1 - v)
+      card.y = y * (1 - v)
+      card.scaleX = sx + (1 - sx) * v
+      card.scaleY = sy + (1 - sy) * v
       this.paintOffset(card)
     }
-    this.motion.set(`${card.uid}:scale`, from.width / home.width, unitStep(ROW_SPRING), apply)
-    this.motion.to(`${card.uid}:scale`, 1, unitStep(ROW_SPRING), apply)
+    // 位置与宽高共用一个进度：首帧恰好是手中纸片的矩形。
+    this.motion.set(`${card.uid}:grow`, 0, unitStep(ROW_SPRING), apply)
+    this.motion.to(`${card.uid}:grow`, 1, unitStep(ROW_SPRING), apply)
   }
 
   private settleNow(card: Card): void {
-    this.motion.drop(`${card.uid}:scale`)
-    card.scale = 1
+    this.motion.drop(`${card.uid}:grow`)
+    card.scaleX = card.scaleY = 1
     this.motion.drop(`${card.uid}:x`)
     this.motion.drop(`${card.uid}:y`)
     card.x = 0
@@ -766,7 +791,7 @@ export class FolderFace {
 
   private press(e: PointerEvent, card: Card): void {
     if (e.button !== 0 || !e.isPrimary || this.drag || this.query !== '' || !this.input.hidden) return
-    if ((e.target as Element).closest('.libf-more')) return
+    if ((e.target as Element).closest('.libf-more, .libf-due')) return
     this.drag = { pointerId: e.pointerId, card, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, copy: e.altKey, lifted: null }
     this.dip(card, DIP_KICK.press)
     window.addEventListener('pointermove', this.onMove)
@@ -796,7 +821,12 @@ export class FolderFace {
   private readonly onUp = (e: PointerEvent): void => {
     if (!this.drag || e.pointerId !== this.drag.pointerId) return
     this.drag.copy = e.altKey
-    if (this.drag.lifted) this.swallowClick(false)
+    if (this.drag.lifted) {
+      this.drag.x = e.clientX
+      this.drag.y = e.clientY
+      this.track(this.drag)
+      this.swallowClick(false)
+    }
     this.endDrag(true)
   }
 
@@ -1027,22 +1057,26 @@ export class FolderFace {
     const drawn = new Map(cards.map((c) => [c, c.el.getBoundingClientRect()]))
     drawn.set(card, flyRect)
 
-    const calm = matchMedia(REDUCED_MOTION_QUERY).matches
+    animate = animate && !matchMedia(REDUCED_MOTION_QUERY).matches
     let paper: HTMLElement | null = null
-    if (folder && animate && this.viewSig === 'card' && !calm) {
+    if (folder && animate && this.viewSig === 'card') {
+      // 连续落入同一盒时，先收掉上一张纸，避免残影/旧回调落到新纸上。
+      if (folder.incoming) this.land(folder)
       paper = el('div', 'libf-sheet libf-incoming')
       paper.append(...paperBody(card.vm.title, card.vm.excerpt))
       folder.el.querySelector('.libf-shade')!.before(paper)
-      const box = folder.el.getBoundingClientRect()
-      const k = CARD_W / box.width
-      // 在模型换内容之前占住：数量与新纸等这张落定再画
-      folder.incoming = { el: paper, from: { x: (flyRect.left - box.left) * k, y: (flyRect.top - box.top) * k, s: (flyRect.width * k) / PAPER_W }, at: 0 }
+      const box = folder.el.querySelector('.libf-folder')!.getBoundingClientRect()
+      const kx = CARD_W / box.width, ky = CARD_H / box.height
+      // 首帧先画成手中纸片的完整矩形；不能只按宽度缩放，造成高度跳变。
+      folder.incoming = { el: paper, from: { x: (flyRect.left - box.left) * kx, y: (flyRect.top - box.top) * ky, sx: (flyRect.width * kx) / PAPER_W, sy: (flyRect.height * ky) / PAPER_H }, at: 0 }
+      this.paintIncoming(folder)
     }
     fly.remove()
 
     if (commit && (folder || k !== source)) {
       for (const c of cards) this.settleNow(c)
-      if (folder) this.deps.moveInto(card.vm.id, folder.vm.id, drag.copy)
+      let applied = false
+      if (folder) applied = this.deps.moveInto(card.vm.id, folder.vm.id, drag.copy)
       else {
         const order = arrange(cards.length, source, k)
         const after = cards[order[k + 1] ?? -1]
@@ -1051,7 +1085,7 @@ export class FolderFace {
       }
       this.sync()
       if (animate) {
-        const went = folder !== undefined && (drag.copy || !this.cards.has(card.vm.id))
+        const went = applied && folder !== undefined && (drag.copy || !this.cards.has(card.vm.id))
         // 没搬成（比如放进自己里面）：纸不滑了，卡从指针处回原位
         if (folder && paper && !went) this.land(folder)
         for (const c of cards) {
@@ -1077,10 +1111,10 @@ export class FolderFace {
   /** 纸从手上滑到玻璃后面；目标是最前面那张纸此刻的位置，袋口还在动也对得上 */
   private slideIn(folder: Card): void {
     this.aimFolder(folder)
-    this.dip(folder, DIP_KICK.drop)
+    this.dip(folder, DIP_KICK.press)
     const apply = (v: number): void => {
       if (folder.incoming) folder.incoming.at = v
-      this.paintFolder(folder)
+      this.motion.paint(folder, () => this.paintFolder(folder))
     }
     const key = `${folder.uid}:land`
     this.motion.set(key, 0, unitStep(ROW_SPRING), apply)
@@ -1091,7 +1125,7 @@ export class FolderFace {
     const { el: paper, from, at } = card.incoming!
     const to = paperPose(0, card.phase)
     const mix = (a: number, b: number): number => a + (b - a) * at
-    paper.style.transform = `translate(${unit(mix(from.x, (CARD_W - PAPER_W) / 2 + to.dx))}, ${unit(mix(from.y, to.top))}) scale(${mix(from.s, 1).toFixed(4)})`
+    paper.style.transform = `translate(${unit(mix(from.x, (CARD_W - PAPER_W) / 2 + to.dx))}, ${unit(mix(from.y, to.top))}) scale(${mix(from.sx, 1).toFixed(4)}, ${mix(from.sy, 1).toFixed(4)})`
   }
 
   private land(folder: Card): void {

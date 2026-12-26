@@ -9,9 +9,9 @@ import assert from 'node:assert/strict'
 import { cardsOf, cardArrowOf } from '../src/core/cards/card.ts'
 import { isCardFlagList, reviewsOf, type Review } from '../src/core/cards/record.ts'
 import { cardRowsOf, questionRunsOf, type CardRow } from '../src/core/cards/rows.ts'
-import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardScope } from '../src/core/cards/queue.ts'
+import { countsOf, dueByHome, newLeft, queueOf, rowsIn, totalByHome, type CardScope } from '../src/core/cards/queue.ts'
 import { dueFrom, gradeMemory, isDueToday, progressOf } from '../src/core/cards/schedule.ts'
-import { graded, currentCard, remaining, reveal, showMore, skip, startSession, stepBack } from '../src/core/cards/session.ts'
+import { graded, currentCard, remaining, reveal, showMore, startSession, stepBack } from '../src/core/cards/session.ts'
 import { addReview, dropReview, setCardFix, setCardFlag } from '../src/core/cards/write.ts'
 import { dayStartMs } from '../src/core/identity/journal.ts'
 import { mkNoteBlock } from '../src/core/kb/ensure-note.ts'
@@ -333,6 +333,14 @@ test('每处的数字：下级算进上级，日记和页面各算各的，新�
   assert.deepEqual([...dueByHome(rows, docs, 1, NOON)].sort(), [['d', 2], ['day1', 1], ['f', 2]])
 })
 
+test('卡片盒总数含暂停和未来未到期卡，克隆文档按唯一文档计数', () => {
+  const rows = [row('a', { home: 'f' }), row('b', { home: 'd', paused: true }), row('c', { home: 'd', ...learned(NOON + 5 * DAY) }), row('j', { home: 'day1' })]
+  const leaf = { id: 'd', title: '', kids: [] }
+  const docs = [{ id: 'f', title: '', kids: [leaf, { id: 'nested', title: '', kids: [leaf] }] }, { id: 'none', title: '', kids: [] }]
+  assert.deepEqual([...totalByHome(rows, docs)].sort(), [['d', 2], ['day1', 1], ['f', 3], ['nested', 2]])
+  assert.deepEqual([...totalByHome([], docs)], [])
+})
+
 test('顺序复习：文档按目录和文章顺序、日记按日期，没到期的也出', () => {
   const rows = [
     row('j2', { home: 'j2', day: '2026-03-02', seq: 0 }), row('late', { home: 'd2', seq: 1 }),
@@ -356,15 +364,20 @@ test('没看答案不能评分；评完走下一张；撤销退回看答案那�
   assert.equal(stepBack(s0), null)
 })
 
-test('「忘了」的卡过几分钟再出；只剩它时提前出；全过完才结束', () => {
+test('分钟级卡到点才重出，没到时结束这轮；重开仍尊重原定时间', () => {
   let s = graded(reveal(startSession('due', ['a', 'b'], NOON), false), { card: 'a', review: 'r' }, NOON + 60_000, NOON)
   assert.equal(currentCard(s), 'b')
   assert.equal(remaining(s), 2)
   s = graded(reveal(s, false), { card: 'b', review: 'r2' }, null, NOON + 5_000)
-  assert.equal(currentCard(s), 'a')
-  s = skip(s, NOON)
   assert.equal(s.face.t, 'done')
-  assert.equal(currentCard(stepBack(s)!.session), 'a')
+  assert.equal(currentCard(stepBack(s)!.session), 'b')
+  const r = row('a', learned(NOON + 60_000))
+  r.memory!.days = 0
+  const opts = { scopes: [{ k: 'all' } as const], mode: 'due' as const, left: 20, env }
+  assert.deepEqual(queueOf([r], { ...opts, now: NOON + 59_999 }), [])
+  assert.equal(countsOf([r], 20, NOON).due, 0)
+  assert.deepEqual(ids(queueOf([r], { ...opts, now: NOON + 60_000 })), ['a'])
+  assert.equal(countsOf([r], 20, NOON + 60_000).due, 1)
 })
 
 test('答案逐条显示：露完最后一条就是全部露出', () => {

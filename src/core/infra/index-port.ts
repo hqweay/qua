@@ -12,6 +12,7 @@
  * ⚠️ 本文件零 DOM、零持久化：它只吃森林，所以能直接单测。
  */
 import { aliasesOf, ALIASES_PROP, hasList, isAutomationBlock, isDeleted, isPropDefBlock, LISTS_PROP, type Block } from '../model/model.ts'
+import { relationPathIds } from '../query/relation-path.ts'
 import type { AssetKind } from './assets.ts'
 import type { Anno } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
@@ -1552,6 +1553,7 @@ function candidateTablesOf(index: Index, forest: readonly Block[], env: QueryEnv
       return out
     },
     refSources: (targetId, kinds) => incomingIds(index, targetId, kinds),
+    relationPath: (id, path) => relationPathIds(id, path, (key) => index.blocks.get(key), env.refSources),
     pages: () => lists().pages.map((b) => b.id),
     tags: () => lists().tags.map((b) => b.id),
     journals: () => lists().journals.map((b) => b.id),
@@ -1697,10 +1699,11 @@ function refSourcesByIndex(index: Index): RefSources {
     if (hit) return hit
     const edges = index.relations.get(targetId)
     if (!edges || edges.length === 0) return undefined
-    const byKind = new Map<RelationKind, ReadonlySet<string>>()
-    for (const kind of REFERENCE_KINDS) {
-      const ids = incomingIds(index, targetId, [kind])
-      if (ids.length > 0) byKind.set(kind, new Set(ids))
+    const byKind = new Map<RelationKind, Set<string>>()
+    for (const { kind, from } of edges) {
+      let ids = byKind.get(kind)
+      if (!ids) byKind.set(kind, (ids = new Set()))
+      ids.add(from)
     }
     cache.set(targetId, byKind)
     return byKind

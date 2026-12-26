@@ -16,7 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb, applyRowWrites, readContentRows, type RowWrite } from '../src/kernel/library/sqlite.ts'
-import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows } from '../src/kernel/library/reads.ts'
+import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows, readRelationsFor } from '../src/kernel/library/reads.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { Workset } from '../src/core/storage/workset.ts'
@@ -100,10 +100,8 @@ function readClient(db: Db): LibraryClient {
     async candidates(plan, page) {
       return { status: 'ok', value: readCandidatePage(db, plan, page) }
     },
-    async relations(ids) {
-      const rows = db
-        .prepare('select to_id, from_id, kind, from_root, count from BlockRelation where to_id in (select value from json_each(?))')
-        .all(JSON.stringify(ids)) as { to_id: string; from_id: string; kind: string; from_root: string; count: number | null }[]
+    async relations(ids, notesInSubtrees) {
+      const rows = readRelationsFor(db, ids, notesInSubtrees)
       const state = (db.prepare('select value from meta where key = ?').all('derived_state') as { value: string }[])[0]?.value
       return { status: 'ok', value: { rows, ready: state === 'ready' } }
     },

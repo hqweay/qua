@@ -63,6 +63,7 @@ import {
   DEFAULT_BLOCK_TYPE,
   isPropDefBlock,
 } from '../../core/index.ts'
+import { refreshCrumbTips } from '../crumb.ts'
 import { type GroupHead } from '../../core/model/model.ts'
 import { nameRowHidden } from '../../core/relations/ref.ts'
 import { assetNameKindOf } from '../asset-views.ts'
@@ -2128,6 +2129,8 @@ export class RenderOps {
       const label = cell.querySelector<HTMLElement>('.crumb-label')
       if (b && label) label.textContent = blockLabel(b, find)
     }
+    const crumbContext = el.querySelector(':scope > .blk-context')
+    if (crumbContext) refreshCrumbTips(crumbContext)
     for (const cell of el.querySelectorAll<HTMLElement>(':scope > .blk-context [data-note-host]')) {
       const host = find(cell.dataset.noteHost ?? '')
       if (host) {

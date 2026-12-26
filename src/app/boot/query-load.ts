@@ -18,7 +18,7 @@
  *    （＝到底），调用方据此不再问——同一形状，不是另一条分支。
  */
 import type { Block } from '../../core/model/model.ts'
-import type { QueryContext, QuerySpec } from '../../core/query/query.ts'
+import { usesRelationPath, type QueryContext, type QuerySpec } from '../../core/query/query.ts'
 import type { CandidateLoadStep, CandidateWindowRequest, LibraryClient } from '../../core/storage/library-client.ts'
 import { candidateBuildOf } from '../../core/storage/query-candidates.ts'
 import { worksetClosureIds, type Workset } from '../../core/storage/workset.ts'
@@ -104,11 +104,16 @@ export async function loadCandidatePage(
    * 否则「按 id 预取过」的那几个来源块永远摊不开子树，而且 `missing` 判成空后
    * 它们也不会再被标记成已知。
    */
-  const missing = page.value.ids.filter((id) => !store.isLoaded(id) || (children && !store.childrenKnown(id)))
+  const paths = usesRelationPath(spec.where)
+  // Path predicates need actual parents even for identity blocks that were preloaded without a tree.
+  const missing = paths ? page.value.ids : page.value.ids.filter((id) => !store.isLoaded(id) || (children && !store.childrenKnown(id)))
+  const witnesses = new Set<string>()
   if (missing.length > 0) {
     const rows = await client.tree(missing, children)
     if (!alive()) return aborted
     if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
+    if (paths) for (const id of idsOfRows(rows.value)) witnesses.add(id)
+    const fresh = paths ? idsOfRows(rows.value).filter((id) => !store.isLoaded(id)) : undefined
     workset.loadBlocks(rows.value, true)
     /**
      * `tree(missing, children=true)` 读的是**候选根的一层子级** ⇒ 这些根的 children 齐了；
@@ -118,23 +123,43 @@ export async function loadCandidatePage(
       // 根的一层子级齐了；**子级自己没有子级**（同一批 rows 里只带了一层）⇒ 标未知
       const roots = new Set(missing)
       workset.markChildrenKnown(missing)
-      workset.markChildrenUnknown(idsOfRows(rows.value).filter((id) => !roots.has(id)))
-    } else workset.markChildrenUnknown(idsOfRows(rows.value))
+      workset.markChildrenUnknown((fresh ?? idsOfRows(rows.value)).filter((id) => !roots.has(id)))
+    } else workset.markChildrenUnknown(fresh ?? idsOfRows(rows.value))
     loaded = true
   }
 
   const pageBlocks = page.value.ids
     .map((id) => store.find(id))
     .filter((b): b is Block => b !== undefined)
-  const closure = worksetClosureIds(pageBlocks, build.loadIds).filter((id) => !store.isLoaded(id))
-  if (closure.length > 0) {
-    const r = await client.blocks(closure)
+  if (paths) {
+    // At most two relation steps. Load targets of terminal rows and their ancestor chain so
+    // an intermediate topic need not already be in this window (notably descendant → backlink).
+    const ends = pageBlocks.map((b) => ({ ...b, children: [] }))
+    const targets = worksetClosureIds(ends)
+    for (let at = 0; at < targets.length; at += CANDIDATE_PAGE) {
+      const rows = await client.tree(targets.slice(at, at + CANDIDATE_PAGE), false)
+      if (!alive()) return aborted
+      if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
+      const ids = idsOfRows(rows.value), fresh = ids.filter((id) => !store.isLoaded(id))
+      workset.loadBlocks(rows.value, true)
+      workset.markChildrenUnknown(fresh)
+      for (const id of ids) witnesses.add(id)
+      loaded ||= fresh.length > 0
+    }
+  }
+  const blocks = paths ? [...witnesses].flatMap((id) => {
+    const b = store.find(id)
+    return b ? [{ ...b, children: [] }] : []
+  }) : pageBlocks
+  const closure = worksetClosureIds(blocks, build.loadIds).filter((id) => !store.isLoaded(id))
+  for (let at = 0; at < closure.length; at += CANDIDATE_PAGE) {
+    const r = await client.blocks(closure.slice(at, at + CANDIDATE_PAGE))
     if (!alive()) return aborted
     if (r.status === 'ok') {
       workset.loadBlocks(r.value)
       workset.markChildrenUnknown(idsOfRows(r.value))
       loaded = true
-    }
+    } else if (paths) throw new Error(`library/blocks: ${r.status === 'error' ? r.error : r.status}`)
   }
 
   return { loaded, next: page.value.next, ids: page.value.ids }

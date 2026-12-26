@@ -1963,7 +1963,8 @@ export const EN4 = {
   'ui.lib.openDock': 'Open on the right',
   'ui.lib.rename': 'Rename',
   'ui.lib.moveTo': 'Move to…',
-  'ui.lib.mirrorTo': 'Mirror to…',
+  'ui.lib.mirrorTo': 'Clone to…',
+  'ui.lib.sharedTip': 'Shared document: content and children are synced across its locations, not independent copies.',
   'ui.lib.mirrored': '“{name}” is now mirrored into “{into}”; both are the same document',
   'ui.lib.copied': 'Copied “{name}”',
   'ui.lib.cutOne': 'Cut this occurrence of “{name}”; pick a place and paste',
@@ -1988,7 +1989,6 @@ export const EN4 = {
   'ui.lib.gone': 'This is no longer here',
   'ui.lib.newDocIn': 'New document below',
   'ui.lib.searchTag': 'Library',
-'ui.dock.panel.doctree': 'Library tree',
 'cmd.longlib.open': 'Open library',
 
 } as const satisfies Partial<Record<MsgId, string>>

@@ -1010,7 +1010,7 @@ export function showAtomPopover(
       })
       return
     }
-    // 箭头没有详情：点它换方向（`handleAtomClick`），右键走块菜单
+    // 箭头没有详情：点它换方向（`handleAtomClick`），右键走箭头菜单
     if (a.t === 'card') return
     const h = document.createElement('h4')
     h.textContent = t('ui.popover.imageTitle', { label: a.label ?? a.asset.slice(0, 8) })

@@ -17,7 +17,7 @@ import { t, type MsgId } from './msg.ts'
 import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
-import type { ActsOn } from './ports.ts'
+import type { ActsOn, CommandDecl } from './ports.ts'
 import { fieldsTermsMatch } from '../search/pinyin-match.ts'
 
 export type BindingKind = 'keymap' | 'menu' | 'slash' | 'selection'
@@ -70,6 +70,9 @@ export const REF_NAV_OPEN_COMMAND = 'core.ref/open-selected'
 
 export const BINDINGS: Binding[] = [
   /* ================= 键位（打字键不绑：未绑定 ⇒ 文本输入） ================= */
+  // 有效的单块纯文本选区才接管这两个键；label 让限定选区的内部命令也能在快捷键设置里改绑。
+  { command: 'core.editor/selection-to-ref', kind: 'keymap', key: 'mod+o', when: 'editorRangeFocus && editorTextFocus && selectionRef && !blockSelection', layer: 'core', label: t('menu.label.selectionToRef') },
+  { command: 'core.editor/pick-selection-ref', kind: 'keymap', key: 'mod+l', when: 'editorRangeFocus && editorTextFocus && selectionRef && !blockSelection', layer: 'core', label: t('menu.label.pickSelectionRef') },
   { command: 'core.editor/split-block', kind: 'keymap', key: 'enter', when: 'editorTextFocus', layer: 'core' },
   // v1 不做软换行。⇧↵ 原刻意等同 Enter——怕的是**解绑**（浏览器会插 <br>，DOM 文本与模型偏移错位）；
   // 现改绑「新建子块」，仍是绑定，派发层照常 preventDefault，默认动作不会漏出来。
@@ -293,8 +296,6 @@ export const BINDINGS: Binding[] = [
   /** 反链、查询这些结果里的一条：从它开始多选（键盘党用 Ctrl＋点击） */
   { command: 'core.view/pick', kind: 'menu', when: 'blockInResults', group: 'block/1-basic', order: 11, layer: 'core', icon: 'lucide:list-checks', actsOn: 'block' },
   { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 14, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
-  { command: 'core.doctree/collect', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 60, layer: 'core', icon: 'lucide:folder-input', actsOn: 'block' },
-  { command: 'core.doctree/collect', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 13, layer: 'core', icon: 'lucide:folder-input' },
   { kind: 'menu', submenu: 'blockInsert/', actsOn: 'editor', when: 'blockMenuTarget', group: 'block/2-block', order: 8, layer: 'core', label: t('menu.group.insert'), icon: 'lucide:corner-down-right' },
   /**
    * 「我的自动化…」：用户动作 hub（该块能跑哪些手动自动化）。
@@ -683,6 +684,10 @@ export interface KeyAction {
   id: string
   command: string
   title: string
+  /** 命令声明的本地化分类，仅供设置面呈现。 */
+  category?: string
+  /** undefined=普通命令，null=未提供所有者的插件命令。 */
+  pluginOwner?: CommandDecl['pluginOwner'] | null
   args?: Record<string, unknown>
   /** 检索别名（命令声明的 keywords；投影行没有）——设置页搜索吃它，标题是本地化文案、搜不到英文别名时靠它兜底 */
   keywords?: readonly string[]
@@ -1053,6 +1058,8 @@ export interface KeymapSettingsRow {
   command: string
   /** 显示名（命令 title；投影行是自动化名） */
   title: string
+  category?: string
+  pluginOwner?: KeyAction['pluginOwner']
   /** 检索别名（命令 keywords；投影行为空，靠自动化名搜） */
   keywords: readonly string[]
   /** 归属（派生，不改）：device ＝ 跟设备；library ＝ 跟库 */
@@ -1073,6 +1080,8 @@ export function keymapSettingsRows(): KeymapSettingsRow[] {
       id: a.id,
       command: a.command,
       title: a.title,
+      ...(a.category ? { category: a.category } : {}),
+      ...(a.pluginOwner !== undefined ? { pluginOwner: a.pluginOwner } : {}),
       keywords: a.keywords ?? [],
       scope: a.scope,
       keys: eff === null ? [] : [eff],

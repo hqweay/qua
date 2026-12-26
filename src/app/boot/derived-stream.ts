@@ -12,7 +12,7 @@ import type { Block } from '../../core/model/model.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { resolveRows } from '../../core/views/records.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import type { QueryContext, QueryHit, QuerySpec } from '../../core/query/query.ts'
+import { usesRelationPath, type QueryContext, type QueryHit, type QuerySpec } from '../../core/query/query.ts'
 import { descendantTagIds } from '../../core/identity/tag-tree.ts'
 import type { LibraryClient } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
@@ -87,7 +87,7 @@ function memoryNotesStream(
     if (cachedSources?.revision === revision) return cachedSources.value
     const out: { id: string; path: readonly Block[] }[] = []
     const seen = new Set<string>()
-    walkForest([host], (b) => {
+    walkForest([deps.kb.get(host.id) ?? host], (b) => {
       for (const e of deps.kb.relationsTo(b.id)) {
         if (e.kind !== 'annotates' || e.from === host.id || seen.has(e.from)) continue
         seen.add(e.from)
@@ -250,7 +250,9 @@ function candidateStream(
   }
 
   const context: QueryContext = { selfId: host.id, excludeIds: [host.id] }
-  const spec = (): QuerySpec | null => derivedBaseOf(host, deps.store.blocks, source, lens)
+  const spec = (): QuerySpec | null => lens.filter && usesRelationPath(lens.filter)
+    ? derivedQuerySpecOf(host, deps.store.blocks, source, lens)
+    : derivedBaseOf(host, deps.store.blocks, source, lens)
 
   const loadCandidatePageLimit = (limit: number): number =>
     Math.min(400, Math.max(40, Math.min(limit, 160)))
@@ -351,7 +353,7 @@ function candidateStream(
       if (!spec()) return { kind: 'exact', value: 0 }
       // 关系表能精确回答的几栏：只读边表，不把全部来源块搬进工作集。
       // 镜头条件会改变集合 ⇒ 交给流到底后再报精确数。
-      if (!lens.filter) {
+      if (!lens.filter && !lens.where) {
         const rel = async (targets: readonly string[]) => {
           const r = await deps.client!.relations(targets)
           return r.status === 'ok' && r.value.ready ? r.value.rows : null
@@ -495,26 +497,35 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
     cachedSorted = null
     emitted.clear()
   }
+  let noteTargets: string[] = []
+  const loadMissing = async (ids: readonly string[]): Promise<void> => {
+    const loading = [...new Set(ids)].filter((id) => !deps.store.isLoaded(id))
+    for (let i = 0; i < loading.length; i += 400) {
+      const chunk = loading.slice(i, i + 400)
+      const rows = await deps.client!.tree(chunk, false)
+      if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
+      deps.workset!.loadBlocks(rows.value, true)
+      deps.workset!.markChildrenUnknown(chunk)
+    }
+  }
   const loadSources = async (): Promise<string[]> => {
     syncRevision()
     const revision = revisionOf(deps.store)
     if (sourceIds?.revision === revision) return sourceIds.value
-    const targets = new Set<string>()
-    walkForest([host], (b) => {
-      targets.add(b.id)
-    })
-    const r = await deps.client!.relations([...targets])
+    const r = await deps.client!.relations([host.id], true)
     if (r.status !== 'ok') throw new Error(`library/relations: ${r.status === 'error' ? r.error : r.status}`)
     ready = r.value.ready
-    if (!ready) return []
-    const value = [
-      ...new Set(
-        r.value.rows
-          .filter((x) => x.kind === 'annotates' && x.from_id !== host.id)
-          .map((x) => x.from_id),
-      ),
-    ]
-    sourceIds = { revision, value }
+    const notes = r.value.rows.filter((x) => x.kind === 'annotates' && x.from_id !== host.id)
+    noteTargets = [...new Set(notes.map((x) => x.to_id))]
+    const sources = new Set(notes.map((x) => x.from_id))
+    // 刚写的备注可能还在提交，内存已出现的本段备注也应立即可见。
+    walkForest([deps.kb.get(host.id) ?? host], (b) => {
+      for (const e of deps.kb.relationsTo(b.id)) {
+        if (e.kind === 'annotates' && e.from !== host.id) sources.add(e.from)
+      }
+    })
+    const value = [...sources].filter((id) => !deps.store.isLoaded(id) || deps.kb.get(id) !== undefined)
+    if (ready) sourceIds = { revision, value }
     return value
   }
   return {
@@ -531,18 +542,12 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
     async page(after, limit): Promise<DerivedRowPage> {
       syncRevision()
       const ids = await loadSources()
-      if (!ready) return { rows: [], next: null, revision: revisionOf(deps.store) }
       if (hasSort) {
         const revision = revisionOf(deps.store)
         if (cachedSorted?.revision !== revision) {
-          const loading = ids.filter((id) => !deps.store.isLoaded(id))
-          if (loading.length > 0) {
-            const loaded = await deps.client!.tree(loading, false)
-            if (loaded.status !== 'ok') throw new Error(`library/tree: ${loaded.status === 'error' ? loaded.error : loaded.status}`)
-            deps.workset!.loadBlocks(loaded.value, true)
-            deps.workset!.markChildrenUnknown(loading)
-          }
-          cachedSorted = { revision, rows: derivedRecordsOf(host, deps.kb, 'notes', lens) }
+          // 只补读真正被备注的目标及备注本身，未装载的其它正文不必搬进内存。
+          await loadMissing([...noteTargets, ...ids])
+          cachedSorted = { revision, rows: derivedRecordsForIds(host, deps.kb, 'notes', ids, lens) }
         }
         const all = cachedSorted.rows
         const start = after === null ? 0 : Math.max(0, Number(after) || 0)
@@ -558,15 +563,7 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
       const start = after === null ? 0 : Math.max(0, Number(after) || 0)
       const end = Math.min(ids.length, start + Math.max(1, limit))
       const chunk = ids.slice(start, end)
-      if (chunk.length > 0) {
-        const loading = chunk.filter((id) => !deps.store.isLoaded(id))
-        if (loading.length > 0) {
-          const rows = await deps.client!.tree(loading, false)
-          if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
-          deps.workset!.loadBlocks(rows.value, true)
-          deps.workset!.markChildrenUnknown(loading)
-        }
-      }
+      await loadMissing(chunk)
       const rows = derivedRecordsForIds(host, deps.kb, 'notes', chunk, lens)
       const out: ViewRecord[] = []
       for (const row of rows) {

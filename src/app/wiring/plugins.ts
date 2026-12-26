@@ -239,6 +239,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       undoable: false,
       version: manifest.version,
       category: t('menu.cat.plugin'),
+      pluginOwner: { id: key, name: pluginText(manifest.name, locale()) },
       keywords: [key, pluginText(manifest.name, 'zh'), pluginText(manifest.name, 'en')],
       ...(item.kind === 'command' && !item.hidden ? { tile: { icon } } : { hidden: true }),
       ...(item.kind === 'menu' ? { actsOn: 'block' as const } : {}),

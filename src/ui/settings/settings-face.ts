@@ -28,6 +28,7 @@ import type { SettingsSection } from '../../core/views/surface.ts'
 import type { ThemeApi } from '../../core/theme/api.ts'
 import { PluginPage } from './plugin-page.ts'
 import { settingGroup, settingRow } from './setting-row.ts'
+import { groupKeySettingsRows } from './keymap-groups.ts'
 import { ThemePage, type AppearanceState, type ThemePageDeps } from './theme-page.ts'
 import type { PluginAdminApi } from '../../core/plugin/api.ts'
 import { CARD_RETENTIONS, type CardPrefs } from '../../core/cards/prefs.ts'
@@ -299,6 +300,10 @@ export class SettingsFace {
   private captureSeq = 0
   /** 快捷键页检索词：活在这一台面内（页签关即弃），切页回来还在 */
   private keysQuery = ''
+  private keysExpanded = new Set<string>()
+  private keysSearchCollapsed = new Set<string>()
+  private keysPaintedQuery = ''
+  private keysPaint: (() => void) | null = null
   /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 keysPage 的 paintList） */
   private keysHighlightId: string | null = null
   /** 深链落页后把焦点交给检索框一次（等输入框进文档再聚焦） */
@@ -1598,7 +1603,7 @@ export class SettingsFace {
     searchIcon.setAttribute('aria-hidden', 'true')
     renderIcon(searchIcon, 'lucide:search', 'search', 'sm')
     const input = document.createElement('input')
-    input.className = 'ui-field settings-keys-search'
+    input.className = 'settings-keys-search'
     input.type = 'text'
     input.spellcheck = false
     input.autocomplete = 'off'
@@ -1655,6 +1660,11 @@ export class SettingsFace {
         input.value = ''
         filtered = rows
       }
+      const query = this.keysQuery.trim()
+      if (query !== this.keysPaintedQuery) {
+        this.keysPaintedQuery = query
+        this.keysSearchCollapsed.clear()
+      }
       list.replaceChildren()
       if (filtered.length === 0) {
         const empty = document.createElement('div')
@@ -1681,12 +1691,66 @@ export class SettingsFace {
         }
         list.append(empty)
       } else {
-        for (const row of filtered) list.append(this.keyRow(row))
+        const shown = new Set(filtered.map((row) => row.id))
+        for (const bucket of groupKeySettingsRows(rows)) {
+          const items = bucket.items.filter((row) => shown.has(row.id))
+          if (items.length === 0) continue
+          const section = document.createElement('section')
+          section.className = 'settings-key-category'
+          section.dataset.settingsKeyGroup = bucket.id
+          if (bucket.plugin) section.dataset.pluginGroup = '1'
+          const h = document.createElement('h3')
+          h.className = 'settings-key-category-head'
+          const toggle = document.createElement('button')
+          toggle.type = 'button'
+          toggle.className = 'settings-key-category-toggle'
+          toggle.dataset.settingsKeyToggle = bucket.id
+          const icon = document.createElement('span')
+          icon.className = 'settings-key-category-chevron'
+          icon.setAttribute('aria-hidden', 'true')
+          renderIcon(icon, 'lucide:chevron-right', 'chevron-right', 'sm')
+          const label = document.createElement('span')
+          label.className = 'settings-key-category-label ui-ellipsis'
+          label.textContent = bucket.label
+          const total = document.createElement('span')
+          total.className = 'settings-key-category-count'
+          total.textContent = String(items.length)
+          const body = document.createElement('div')
+          body.className = 'settings-key-category-body'
+          body.id = `settings-keys-body-${list.children.length}`
+          toggle.setAttribute('aria-controls', body.id)
+          const forcedOpen = items.some((row) => row.id === this.keysHighlightId || row.id === this.capture?.rowId)
+          if (forcedOpen) {
+            if (query) this.keysSearchCollapsed.delete(bucket.id)
+            else this.keysExpanded.add(bucket.id)
+          }
+          const setExpanded = (open: boolean): void => {
+            body.hidden = !open
+            toggle.setAttribute('aria-expanded', String(open))
+          }
+          setExpanded(query ? !this.keysSearchCollapsed.has(bucket.id) : this.keysExpanded.has(bucket.id))
+          toggle.addEventListener('click', () => {
+            const open = body.hidden
+            if (query) {
+              if (open) this.keysSearchCollapsed.delete(bucket.id)
+              else this.keysSearchCollapsed.add(bucket.id)
+            } else {
+              if (open) this.keysExpanded.add(bucket.id)
+              else this.keysExpanded.delete(bucket.id)
+            }
+            setExpanded(open)
+          })
+          toggle.append(icon, label, total)
+          h.append(toggle)
+          body.append(...items.map((row) => this.keyRow(row)))
+          section.append(h, body)
+          list.append(section)
+        }
       }
       count.textContent = `${filtered.length} / ${rows.length}`
       if (this.keysHighlightId !== null) {
-        const target = [...list.children].find(
-          (el) => el instanceof HTMLElement && el.dataset.settingsKey === this.keysHighlightId,
+        const target = [...list.querySelectorAll<HTMLElement>('[data-settings-key]')].find(
+          (el) => el.dataset.settingsKey === this.keysHighlightId,
         )
         target?.scrollIntoView({ block: 'center' })
         this.keysHighlightId = null
@@ -1735,6 +1799,7 @@ export class SettingsFace {
       }
     })
 
+    this.keysPaint = paintList
     paintList()
     if (this.keysFocusPending) {
       this.keysFocusPending = false
@@ -1746,6 +1811,21 @@ export class SettingsFace {
       })
     }
     return [head, sec]
+  }
+
+  /** 插件热注册/卸载后重画清单，不换输入框，录制中的键位草稿不丢。 */
+  refreshKeys(): void {
+    if (this.activeTab !== 'keys' || !this.root.isConnected) return
+    if (this.capture) {
+      if (!this.capture.global && !keymapSettingsRows().some((r) => r.id === this.capture?.rowId)) this.cancelCapture()
+      return
+    }
+    const header = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.settingsKeyToggle : undefined
+    this.keysPaint?.()
+    if (header !== undefined) {
+      const target = [...this.root.querySelectorAll<HTMLElement>('[data-settings-key-toggle]')].find((el) => el.dataset.settingsKeyToggle === header)
+      ;(target ?? this.root.querySelector<HTMLElement>('[data-settings-keys-search]'))?.focus({ preventScroll: true })
+    }
   }
 
   private keyRow(row: ReturnType<typeof keymapSettingsRows>[number]): HTMLElement {

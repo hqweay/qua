@@ -6,7 +6,7 @@
  * 上下文键的几个取值晚于本节装配（页历史、活动块都在 pages 分片），
  * 所以收 getter——它们只在运行时被读，装配时刻不需要值。
  */
-import { BINDINGS, keyLabel } from '../../core/infra/bindings.ts'
+import { BINDINGS, effectiveKey, keyLabel } from '../../core/infra/bindings.ts'
 import { installKeydown, type DispatchEnv, type KeyTrace } from '../../core/infra/dispatch.ts'
 import { CODE_ISLAND_ATTR, ensureIndexLists, hasList, isJournal, prop, selectionTargetsOf, type Block, type CtxKeys } from '../../core/index.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
@@ -40,7 +40,8 @@ export function setupKeys(deps: KeysDeps) {
     const m = new Map<string, string>()
     for (const b of BINDINGS) {
       if (b.kind !== 'keymap' || !b.key || !b.command) continue
-      if (!m.has(b.command)) m.set(b.command, keyLabel(b.key, deps.isMac()))
+      const key = effectiveKey(b)
+      if (key && !m.has(b.command)) m.set(b.command, keyLabel(key, deps.isMac()))
     }
     return m
   }

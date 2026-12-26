@@ -5,6 +5,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import type { Block } from '../../core/model/model.ts'
+import { walkForest } from '../../core/model/walk.ts'
 import { answersBelow, type Card } from '../../core/cards/card.ts'
 import type { CardSwitch, RecallGrade } from '../../core/cards/record.ts'
 import { masksOf, type QuizRest } from '../../core/cards/masks.ts'
@@ -28,6 +29,8 @@ export interface ShownCard {
   browse: boolean
 }
 
+export type CardEditHandle = (() => void) & { flush: () => void; focus: () => void }
+
 export interface ReviewDeps {
   session: () => Session | null
   card: () => ShownCard | null
@@ -44,6 +47,8 @@ export interface ReviewDeps {
   /** 这个范围里还没改的卡 */
   fixes: () => readonly CardRow[]
   clearFix: (row: CardRow) => void
+  drawNoteRefs: (id: string, into: HTMLElement, opened: boolean, remember: (open: boolean) => void) => () => void
+  addNote: () => string | null
   /** 备注跟着答案出来，还是按了才看 */
   notesWithAnswer: () => boolean
   /** 考这一处时另外几处怎么办（这一块自己定的，或设置里的） */
@@ -53,13 +58,17 @@ export interface ReviewDeps {
   openSource: () => void
   /** 这个范围里一共有几张卡（空态要分清「没有卡」和「都复习完了」） */
   total: () => number
+  afterEdit: () => void
+  nextDue: () => string | null
+  dueReady: () => boolean
+  startDue: () => void
   startOrder: () => void
   close: () => void
   drawRuns: (block: Block, runs: readonly Run[], into: HTMLElement) => void
   /** 画一整块（含下级）；返回回收函数 */
   drawBlock: (block: Block, into: HTMLElement) => () => void
   /** 就地编辑这一块；返回收尾函数 */
-  editBlock: (blockId: string, into: HTMLElement) => () => void
+  editBlock: (blockId: string, into: HTMLElement, focus?: boolean) => CardEditHandle
   /** 引用的原文：先装载再给块；没有就 null */
   loadRef: (id: string) => Promise<Block | null>
   labelOf: (b: Block) => string
@@ -98,6 +107,9 @@ export class ReviewView {
   private editing: (() => void) | null = null
   /** 展开着的引用原文 */
   private opened = new Map<string, HTMLElement>()
+  private noteRefsClosed = new Set<string>()
+  private live = new Map<string, CardEditHandle>()
+  private notesOverride = false
   /** 这张卡上临时打开的两样；翻到下一张自动作废 */
   private extra: { card: string; notes: boolean; why: boolean; rest: QuizRest | null } = { card: '', notes: false, why: false, rest: null }
 
@@ -105,12 +117,30 @@ export class ReviewView {
     this.deps = deps
     this.root.tabIndex = -1
     this.root.append(this.scroller, this.foot)
-    this.scroller.addEventListener('click', (e) => this.onRefClick(e))
+    this.scroller.addEventListener('click', (e) => {
+      this.onRefClick(e)
+      const at = e.target instanceof Element ? e.target : null
+      const face = this.deps.session()?.face
+      if (face?.t === 'answer' && face.shown === null && at?.closest('.card-front, .card-block') && !at.closest('.card-live-edit, .card-notes, .card-ref, button, a, [data-ref-to]')) this.startEdit()
+    })
+    this.scroller.addEventListener('dblclick', (e) => {
+      const at = e.target instanceof Element ? e.target : null
+      if (at?.closest('.card-front') && !at.closest('.card-live-edit,button,a,[data-ref-to]')) this.startEdit()
+    })
   }
 
   /** 手上有正在打的字：不重画，Esc 先归它 */
   get isEditing(): boolean {
-    return this.editing !== null || this.whyInput() !== null
+    return this.editing !== null || this.whyInput() !== null || this.liveFocused
+  }
+
+  private get liveFocused(): boolean {
+    const at = document.activeElement
+    return at instanceof HTMLElement && this.root.contains(at) && at.closest('.card-live-edit') !== null
+  }
+
+  private flushLive(): void {
+    for (const edit of this.live.values()) edit.flush()
   }
 
   private whyInput(): HTMLInputElement | null {
@@ -126,6 +156,7 @@ export class ReviewView {
     this.editing = null
     for (const off of this.bag) off()
     this.bag = []
+    this.live.clear()
     this.opened.clear()
   }
 
@@ -146,7 +177,11 @@ export class ReviewView {
       this.scroller.append(el('p', 'card-hint', t('ui.card.loading')))
       return
     }
-    if (this.extra.card !== shown.card.id) this.extra = { card: shown.card.id, notes: false, why: false, rest: null }
+    if (this.extra.card !== shown.card.id) {
+      this.extra = { card: shown.card.id, notes: false, why: false, rest: null }
+      this.noteRefsClosed.clear()
+      this.notesOverride = false
+    }
     const box = el('div', 'card-body')
     const head = el('div', 'card-path', shown.path.join(' › '))
     head.append(el('span', 'card-left', t('ui.card.left', { n: remaining(s) })))
@@ -159,10 +194,12 @@ export class ReviewView {
     box.append(head)
     if (shown.above !== null) box.append(el('div', 'card-above', shown.above))
     const answer = s.face.t === 'answer'
-    this.renderQuestion(box, shown, answer)
-    const units = answer ? this.renderAnswer(box, shown, s.face.t === 'answer' ? s.face.shown : null) : 0
-    if (this.notesOpen(shown, answer)) this.renderNotes(box, shown)
     this.scroller.append(box)
+    const live = s.face.t === 'answer' && s.face.shown === null && this.canLiveEdit(shown.card)
+    if (live) this.renderLiveAnswer(box, shown.card)
+    else this.renderQuestion(box, shown, answer)
+    const units = answer && !live ? this.renderAnswer(box, shown, s.face.t === 'answer' ? s.face.shown : null) : 0
+    if (this.notesOpen(shown, answer)) this.renderNotes(box, shown)
     this.scroller.scrollTop = 0
     if (this.extra.why) this.renderWhy(shown)
     if (!answer) {
@@ -173,15 +210,15 @@ export class ReviewView {
     } else if (shown.browse) {
       const row = el('div', 'card-grades')
       row.append(
-        button('card-grade', t('ui.card.g1'), '1', () => this.deps.grade(1)),
-        button('card-grade card-pick', t('ui.card.next'), t('ui.card.space'), () => this.deps.skip()),
+        button('card-grade', t('ui.card.g1'), '1', () => this.rate(1)),
+        button('card-grade card-pick', t('ui.card.next'), t('ui.card.space'), () => { this.flushLive(); this.deps.skip() }),
       )
       this.foot.append(row)
     } else {
       const gaps = this.deps.gaps()
       const row = el('div', 'card-grades')
       GRADES.forEach(({ g, label, key }, i) => {
-        const b = button(g === 3 ? 'card-grade card-pick' : 'card-grade', t(label), g === 3 ? t('ui.card.space') : key, () => this.deps.grade(g))
+        const b = button(g === 3 ? 'card-grade card-pick' : 'card-grade', t(label), g === 3 ? t('ui.card.space') : key, () => this.rate(g))
         b.append(el('span', 'card-gap', gaps[i]))
         row.append(b)
       })
@@ -192,14 +229,30 @@ export class ReviewView {
   }
 
   private notesOpen(shown: ShownCard, answer: boolean): boolean {
-    return shown.notes.length > 0 && (this.extra.notes || (answer && this.deps.notesWithAnswer()))
+    return this.notesOverride ? this.extra.notes : (shown.notes.length > 0 && answer && this.deps.notesWithAnswer())
   }
 
   private renderNotes(box: HTMLElement, shown: ShownCard): void {
     const host = el('div', 'card-notes')
     host.append(el('div', 'card-notes-label', t('ui.card.notes')))
-    for (const n of shown.notes) this.block(n, host)
     box.append(host)
+    if (shown.notes.length === 0) {
+      host.append(el('p', 'card-notes-label', t('ui.card.noNotes')))
+      host.append(button('card-tool', t('menu.label.writeNote'), null, () => {
+        this.flushLive()
+        const id = this.deps.addNote()
+        if (!id) return
+        this.redraw()
+        this.live.get(id)?.focus()
+      }))
+    }
+    for (const n of shown.notes) {
+      this.liveBlock(n.id, host)
+      this.bag.push(this.deps.drawNoteRefs(n.id, host, !this.noteRefsClosed.has(n.id), (open) => {
+        if (open) this.noteRefsClosed.delete(n.id)
+        else this.noteRefsClosed.add(n.id)
+      }))
+    }
   }
 
   /** 哪里不对：一行就够，回车接着复习 */
@@ -221,7 +274,10 @@ export class ReviewView {
   }
 
   private toggleNotes(): void {
-    this.extra.notes = !this.extra.notes
+    const shown = this.deps.card()
+    if (!shown) return
+    this.extra.notes = !this.notesOpen(shown, this.deps.session()?.face.t === 'answer')
+    this.notesOverride = true
     this.redraw()
   }
 
@@ -229,6 +285,44 @@ export class ReviewView {
   private redraw(): void {
     this.render()
     this.root.focus({ preventScroll: true })
+  }
+
+  /** 逐条尚未揭完、另外的挖空仍应盖住、遮图时先保持原来的考法。 */
+  private canLiveEdit(card: Card): boolean {
+    return card.kind !== 'mask' && (!this.hasRest(card) || this.restOf(card) !== 'hide')
+  }
+
+  private liveBlock(id: string, into: HTMLElement): void {
+    const host = el('div', 'card-live-edit')
+    into.append(host)
+    let edit: CardEditHandle | null = null
+    const mount = (): void => {
+      if (!host.isConnected || edit) return
+      edit = this.deps.editBlock(id, host, false)
+      this.live.set(id, edit)
+    }
+    if (host.isConnected) mount()
+    else requestAnimationFrame(mount)
+    this.bag.push(() => { edit?.(); this.live.delete(id); host.remove() })
+  }
+
+  /** 真实原块、真实下级；标题后的平级答案也能直接编辑，但不重复挂同一块。 */
+  private renderLiveAnswer(box: HTMLElement, card: Card): void {
+    if (card.ask !== undefined) box.append(el('div', 'card-front', card.ask))
+    const covered = new Set<string>()
+    const cover = (b: Block): void => walkForest([b], (x) => { covered.add(x.id) })
+    this.liveBlock(card.block.id, box)
+    cover(card.block)
+    for (const b of card.answer.blocks) {
+      if (covered.has(b.id)) continue
+      this.liveBlock(b.id, box)
+      cover(b)
+    }
+  }
+
+  private rate(g: RecallGrade): void {
+    this.flushLive()
+    this.deps.grade(g)
   }
 
   private renderQuestion(box: HTMLElement, shown: ShownCard, answer: boolean): void {
@@ -409,7 +503,7 @@ export class ReviewView {
   }
 
   private onRefClick(e: MouseEvent): void {
-    if (this.editing) return
+    if (this.editing || (e.target as HTMLElement).closest('.card-live-edit, .card-note-links')) return
     const ref = (e.target as HTMLElement).closest<HTMLElement>('[data-ref-to]')
     const box = this.scroller.querySelector<HTMLElement>('.card-body')
     if (!ref?.dataset.refTo || !box) return
@@ -450,13 +544,12 @@ export class ReviewView {
     undo.disabled = !s.back
     const mark = button('card-tool', t(shown.row.marked ? 'ui.card.unmark' : 'ui.card.mark'), 'F', () => this.deps.toggle('marked'))
     const edit = button('card-tool', t('ui.card.edit'), 'E', () => this.startEdit())
-    edit.disabled = !answer
     const fix = button('card-tool', t(shown.row.fix === undefined ? 'ui.card.fix' : 'ui.card.unfix'), 'D', () => this.toggleFix())
     bar.append(undo, mark, edit, fix)
-    // 已经跟着答案出来了，就不再摆一颗按了没变化的按钮
-    if (shown.notes.length > 0 && !(answer && this.deps.notesWithAnswer())) {
-      bar.append(button('card-tool', t(this.extra.notes ? 'ui.card.hideNotes' : 'ui.card.showNotes'), 'H', () => this.toggleNotes()))
-    }
+    const notes = button('card-tool', t('ui.card.notes'), 'H', () => this.toggleNotes())
+    notes.dataset.act = 'notes'
+    notes.setAttribute('aria-expanded', String(this.notesOpen(shown, answer)))
+    bar.append(notes)
     bar.append(button('card-tool', t('ui.card.pause'), null, () => this.deps.toggle('paused')))
     if (shown.card.kind === 'forward' && shown.card.answer.blocks.length > 1) {
       bar.append(button('card-tool', t(shown.row.stepped ? 'ui.card.unstep' : 'ui.card.step'), null, () => this.deps.toggle('stepped')))
@@ -485,7 +578,10 @@ export class ReviewView {
     icon.append(createIcon(none ? 'square-stack' : 'check', 'md'))
     box.append(icon, el('h3', 'card-done-title', t(none ? 'ui.card.none' : s.passed > 0 ? 'ui.card.done' : 'ui.card.clear')))
     box.append(el('p', 'card-hint', none ? t('ui.card.noneHint') : s.passed > 0 ? t('ui.card.doneHint', { n: s.passed }) : t('ui.card.clearHint')))
+    const next = this.deps.nextDue()
+    if (next) box.append(el('p', 'card-hint card-next-due', t('ui.card.nextDue', { when: next })))
     const row = el('div', 'card-done-acts')
+    if (s.mode === 'due' && this.deps.dueReady()) row.append(button('card-main', t('ui.card.start'), null, () => this.deps.startDue()))
     if (s.back) row.append(button('card-tool', t('ui.card.undo'), 'Z', () => this.deps.undo()))
     if (!none) row.append(button('card-tool', t('ui.card.orderAll'), null, () => this.deps.startOrder()))
     row.append(button('card-tool', t('ui.card.close'), null, () => this.deps.close()))
@@ -530,6 +626,8 @@ export class ReviewView {
     const shown = this.deps.card()
     const box = this.scroller.querySelector<HTMLElement>('.card-body')
     if (!shown || !box || this.editing) return
+    const live = this.live.get(shown.card.block.id)
+    if (live) { live.focus(); return }
     if (shown.card.kind === 'mask') return this.deps.editMasks(shown.card.block.id)
     const host = el('div', 'card-edit')
     box.replaceChildren(host)
@@ -548,6 +646,7 @@ export class ReviewView {
     }
     if (!this.editing) return
     this.redraw()
+    this.deps.afterEdit()
   }
 
   /** @returns 吃掉了这一下按键 */
@@ -555,6 +654,12 @@ export class ReviewView {
     if (this.whyInput()) {
       if (e.isComposing || (e.key !== 'Escape' && e.key !== 'Enter')) return false
       this.endEdit()
+      return true
+    }
+    if (this.liveFocused) {
+      if (e.key !== 'Escape' || e.isComposing) return false
+      this.flushLive()
+      this.root.focus({ preventScroll: true })
       return true
     }
     if (this.editing) {
@@ -565,20 +670,21 @@ export class ReviewView {
     const s = this.deps.session()
     if (!s || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return false
     const k = e.key.toLowerCase()
+    if (e.repeat && [' ', 'enter', '1', '2', '3', '4', 'z', 'e', 'd', 'f', 'h'].includes(k)) return true
     if (k === 'z' && s.back) return this.did(() => this.deps.undo())
     if (s.face.t === 'done' || !this.deps.card()) return false
     if (k === 'f') return this.did(() => this.deps.toggle('marked'))
     if (k === 'd') return this.did(() => this.toggleFix())
-    if (k === 'h') return this.did(() => this.deps.card()!.notes.length > 0 && this.toggleNotes())
-    if (s.face.t === 'question') return k === ' ' || k === 'enter' ? this.did(() => this.deps.reveal()) : false
+    if (k === 'h') return this.did(() => this.toggleNotes())
     if (k === 'e') return this.did(() => this.startEdit())
+    if (s.face.t === 'question') return k === ' ' || k === 'enter' ? this.did(() => this.deps.reveal()) : false
     const main = this.foot.querySelector<HTMLButtonElement>('.card-main, .card-pick')
     if (k === ' ' || k === 'enter') return this.did(() => this.page() || main?.click())
     if (s.face.shown !== null) return false
     const g = GRADES.find((x) => x.key === k)?.g
     if (g === undefined) return false
-    if (this.deps.card()!.browse && g !== 1) return this.did(() => this.deps.skip())
-    return this.did(() => this.deps.grade(g))
+    if (this.deps.card()!.browse && g !== 1) return this.did(() => { this.flushLive(); this.deps.skip() })
+    return this.did(() => this.rate(g))
   }
 
   private did(run: () => unknown): true {

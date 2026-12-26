@@ -1045,12 +1045,12 @@ export class KernelHost {
         }
       }
       case 'relations': {
-        const ids = args[0]
-        if (!isRootList(ids)) return { status: 'bad-args' }
+        const [ids, notesInSubtrees] = args
+        if (!isRootList(ids) || (notesInSubtrees !== undefined && typeof notesInSubtrees !== 'boolean')) return { status: 'bad-args' }
         try {
           const state = readSetting(s.db, META_KEYS.derivedState)
           if (state !== 'ready') return { status: 'ok', rows: [], ready: false }
-          return { status: 'ok', rows: readRelations(s, ids), ready: true }
+          return { status: 'ok', rows: readRelations(s, ids, notesInSubtrees === true), ready: true }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }

@@ -10,7 +10,7 @@ import { Workset } from '../../core/storage/workset.ts'
 import { BlockStore } from '../../core/model/store.ts'
 import { MemoryKb } from '../../core/kb/memory.ts'
 import { derivedQuerySpecOf, type DerivedLens, type DerivedSource, type RowCountState } from '../../core/index.ts'
-import type { QueryContext } from '../../core/query/query.ts'
+import { usesRelationPath, type QueryContext } from '../../core/query/query.ts'
 import { loadCandidatePage } from '../boot/query-load.ts'
 
 export async function countDerivedByScan(
@@ -33,11 +33,13 @@ export async function countDerivedByScan(
   let total = 0
   for (let i = 0; i < 100_000; i++) {
     const step = await loadCandidatePage(tempDeps, spec, ctx, host, after, false, 400)
+    const matchCtx = { selfId: host.id, host, excludeIds: [host.id] }
+    const endpoints = usesRelationPath(spec.where) ? new Set(kb.query(spec, matchCtx).map((h) => h.blockId)) : null
     for (const id of step.ids) {
       if (id === host.id) continue
       const block = store.find(id)
       if (!block) continue
-      if (kb.matchesSpec(spec, block, { selfId: host.id, host, excludeIds: [host.id] })) total++
+      if (endpoints ? endpoints.has(id) : kb.matchesSpec(spec, block, matchCtx)) total++
     }
     after = step.next
     if (after === null) break

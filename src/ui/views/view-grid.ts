@@ -25,8 +25,6 @@ export interface ViewGridAction {
   run: () => void
   /** 当前态（同一组里的单选，如页签方向）：按下并跳过重复执行 */
   selected?: boolean
-  /** 在这一格原地开下一层（不关浮层）：视图选项这类二级菜单入口 */
-  openChild?: () => void
 }
 
 export interface ViewGridSection {
@@ -47,8 +45,12 @@ export function renderViewGrid(
   extra: readonly ViewGridItem[],
   actions: readonly ViewGridAction[],
   close: () => void,
-  sections: readonly ViewGridSection[] = [],
+  sections: readonly ViewGridSection[],
+  panel: HTMLElement,
 ): void {
+  const old = document.activeElement as HTMLElement | null
+  const auto = !host.querySelector('.viewgrid-cells')
+  const key = old && host.contains(old) ? old.dataset.viewPick : undefined
   host.classList.add('viewgrid')
   const button = (it: ViewGridItem | ViewGridAction, cls: string): HTMLButtonElement => {
     const pick = 'on' in it
@@ -71,11 +73,7 @@ export function renderViewGrid(
     name.textContent = it.label
     b.append(ico, name)
     b.addEventListener('click', () => {
-      if (!pick && it.openChild) {
-        it.openChild()
-        return
-      }
-      close()
+      if (!pick) close()
       if (!on) it.run()
     })
     return b
@@ -83,7 +81,15 @@ export function renderViewGrid(
   const grid = document.createElement('div')
   grid.className = 'viewgrid-cells'
   grid.append(...items.map((it) => button(it, 'viewgrid-cell')))
-  host.replaceChildren(grid)
+  grid.setAttribute('role', 'group')
+  panel.setAttribute('role', 'region')
+  const active = [...items, ...extra].find((it) => it.on)
+  if (active) {
+    panel.dataset.viewSettings = active.id
+    panel.setAttribute('aria-label', active.label)
+  }
+  panel.classList.add('viewgrid-settings')
+  host.replaceChildren(grid, panel)
   for (const rows of [extra, actions]) {
     if (rows.length === 0) continue
     const list = document.createElement('div')
@@ -105,13 +111,17 @@ export function renderViewGrid(
     host.append(list)
   }
   host.onkeydown = (e) => {
+    if (!(e.target instanceof HTMLElement) || !e.target.closest('[data-view-pick], [data-view-act]')) return
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
     if (step === 0) return
-    const all = [...host.querySelectorAll<HTMLElement>('button')]
+    const all = [...host.querySelectorAll<HTMLElement>('[data-view-pick], [data-view-act]')]
     const i = all.indexOf(document.activeElement as HTMLElement)
     all[(i + step + all.length) % all.length]?.focus()
     e.preventDefault()
     e.stopPropagation()
   }
-  requestAnimationFrame(() => host.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true }))
+  if (auto || key) {
+    const target = key ? host.querySelector<HTMLElement>(`[data-view-pick="${CSS.escape(key)}"]`) : null
+    ;(target ?? host.querySelector<HTMLElement>('[data-view-pick][aria-pressed="true"]'))?.focus({ preventScroll: true })
+  }
 }

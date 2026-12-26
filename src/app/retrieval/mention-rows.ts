@@ -27,6 +27,8 @@ import {
   isAddressable,
   isJournal,
   summaryText,
+  searchRefSummary,
+  searchPathLabel,
   walkForest,
   type Block,
 } from '../../core/index.ts'
@@ -128,7 +130,9 @@ function blockHint(b: Block, root: Block | undefined, deps: MentionDeps): string
  */
 function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
   const named = matchedNameOf(b, raw)
-  const name = named?.text ?? blockLabel(b, (id) => findInForest(deps.forest(), id))
+  const find = (id: string) => findInForest(deps.forest(), id)
+  const name = named?.text ?? blockLabel(b, find)
+  const displayName = named?.text ?? searchPathLabel(b, find)
   const facet = identityFacetOf(b)
   const isPage = facet === 'page'
   const isPureTag = facet === 'tag'
@@ -136,7 +140,7 @@ function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
   return {
     id: `retrieval/exact/${b.id}`,
     label: isPureTag ? `#${name}` : name,
-    parts: markNameParts(isPureTag ? `#${name}` : name, raw),
+    parts: markNameParts(isPureTag ? `#${displayName}` : displayName, raw),
     // 与划选转引用的「最匹配」同一句：这是同一个状态，不该有两种说法；兼位顺带说清两面
     hint: both ? `${t('ui.selRef.exactHint')} · ${t('ui.retrieval.bothFacets')}` : t('ui.selRef.exactHint'),
     icon: isPage ? 'lucide:file' : isPureTag ? 'lucide:hash' : 'lucide:list-tree',
@@ -201,7 +205,7 @@ function identityBodyRowOf(
   return {
     id: `retrieval/${facet}/${b.id}`,
     label: snippet(shownText),
-    parts: highlightSnippet(shownText, raw, 72),
+    parts: highlightSnippet(searchRefSummary(b.content, (id) => findInForest(forest, id)), raw, 72),
     hint: [isTag ? `#${name}` : name, both ? t('ui.retrieval.bothFacets') : ''].filter(Boolean).join(' · '),
     icon: isTag ? 'lucide:hash' : 'lucide:file',
     group: isTag ? 'retrieval/2-tag' : 'retrieval/1-page',
@@ -387,6 +391,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     // （如名字命中 `zc` ＋ 属性命中 `rb`），空格不再被当成字面字符。
     if (!blockTermsMatch(b, (id) => byId.get(id), raw)) return
     if (!room(textBlocks.length, b.id)) return
+    const display = searchRefSummary(b.content, (id) => byId.get(id))
     textBlocks.push({
       row: {
         id: `retrieval/block/${b.id}`,
@@ -394,7 +399,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
       // 片段以**首个命中**为中心开窗并标出全部词——行必须自证为什么命中：
       // 只截正文头 N 字时，命中靠后的行看起来根本不含查询词。空查询没有命中可标，
       // 保留头部摘要（`label` 兜底），不必为一屏「全部」多算一份高亮。
-      ...(raw === '' ? {} : { parts: highlightSnippet(shownText, raw, 72) }),
+      ...(raw !== '' ? { parts: highlightSnippet(display, raw, 72) } : display === shownText ? {} : { parts: [{ text: snippet(display) }] }),
         hint: blockHint(b, ctx.path[0], deps),
         icon: 'lucide:list-tree',
         group: 'retrieval/2-block',
@@ -445,6 +450,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
           row: {
             id: `retrieval/block/${b.id}`,
             label: name,
+            parts: [{ text: searchPathLabel(b, (x) => findInForest(forest, x)) }],
             hint: blockHint(b, undefined, deps),
             icon: 'lucide:list-tree',
             group: 'retrieval/2-block',

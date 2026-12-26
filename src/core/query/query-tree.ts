@@ -18,6 +18,7 @@ import { matchWords } from '../search/content-match.ts'
 import { literalOf, type DraftOp } from './query-draft.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { isRoleKind, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
+import type { RelationPath } from './relation-path.ts'
 import type { RefKind } from '../relations/relations.ts'
 import { canonicalSpec } from './query-view.ts'
 import { isAssetKind, type AssetKind } from '../infra/assets.ts'
@@ -51,7 +52,7 @@ export type TreeRow =
    * 填了目标 ＝ 指名（字符串形态拼回，既有写法不变）。`kinds` 收窄引用种类
    * （缺省 `undefined` ＝ 三类全算）——它出现在条件里时拼回对象形态（canonical 的样子）。
    */
-  | { kind: 'ref'; target: string; kinds?: readonly RefKind[] }
+  | { kind: 'ref'; target: string; kinds?: readonly RefKind[]; path?: RelationPath }
   /** **有子级**（直接子块 ≥1；`{children:true}`）。无值位：「叶子块」＝ 挂「非」 */
   | { kind: 'children' }
   | { kind: 'is'; target: string }
@@ -305,6 +306,7 @@ export function treeRowOf(node: QueryNode): TreeRow | null {
   if ('children' in node && node.children === true) return { kind: 'children' }
   if ('ref' in node) {
     if (typeof node.ref === 'string') return { kind: 'ref', target: node.ref }
+    if (node.ref.path !== undefined && node.ref.to) return { kind: 'ref', target: node.ref.to, path: node.ref.path }
     /**
      * 对象形态分两半：**缺 `to`**（不限目标）可编辑——值位「目标」就是空的，
      * 拼回去还是对象；**有 `kind` 收窄**的指名目标也可编辑（拼回带 kind 的对象，
@@ -434,6 +436,7 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
   if (row.kind === 'children') return { children: true }
   if (row.kind === 'ref') {
     const target = row.target.trim()
+    if (row.path) return target ? { ref: { to: target, path: row.path } } : null
     if (target !== '') return row.kinds ? { ref: { to: target, kind: row.kinds } } : { ref: target }
     return row.kinds ? { ref: { kind: row.kinds } } : { ref: {} }
   }

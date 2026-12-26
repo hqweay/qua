@@ -18,6 +18,8 @@ export interface LibraryItemVM extends LibraryPaperVM {
   count: number
   /** 这一篇连同下级今天该复习几张卡 */
   due: number
+  /** 这一篇连同下级的实际闪卡数 */
+  cards: number
 }
 
 export interface LibraryFolderVM {
@@ -34,7 +36,7 @@ export interface FolderFaceDeps {
   newDoc: (folderId: string) => void
   menu: (id: string, anchor: DOMRect, trigger: HTMLElement) => void
   /** 放进某一篇下面（末尾）；`copy` ＝ 原处也留着 */
-  moveInto: (id: string, folderId: string, copy: boolean) => void
+  moveInto: (id: string, folderId: string, copy: boolean) => boolean
   /** 在这一层里换位置 */
   reorder: (id: string, nearId: string, place: 'before' | 'after') => void
   viewMode: () => 'card' | 'list'

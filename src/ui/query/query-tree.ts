@@ -67,6 +67,7 @@ import { paintTargetColor } from '../chrome/target-token.ts'
 import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
+import { isRelationPath, RELATION_PATHS } from '../../core/query/relation-path.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { conditionSuggestions } from '../../core/views/condition-suggest.ts'
 import { bindRowDrag } from './row-drag.ts'
@@ -758,10 +759,10 @@ export class QueryTree {
       if (row.kind !== 'stamp') {
         const subject = document.createElement('span')
         subject.className = 'qt-subject'
-        subject.textContent = t(row.kind === 'text' && row.how === undefined ? 'ui.query.kind.text' : ROW_KIND_TEXT[row.kind])
+        subject.textContent = t(row.kind === 'ref' && row.path ? 'ui.query.path.scope' : row.kind === 'text' && row.how === undefined ? 'ui.query.kind.text' : ROW_KIND_TEXT[row.kind])
         say.append(subject)
       }
-      const [yes, no] = RELATION[row.kind]
+      const [yes, no] = RELATION[row.kind === 'ref' && row.path ? 'is' : row.kind]
       const word = this.wordEl(t(leaf.not ? no : yes), 'not', leaf, () => {
         leaf.not = !leaf.not
       }, t('ui.query.tree.flip'))
@@ -1277,21 +1278,30 @@ export class QueryTree {
       // 行内标签＝正文 `#名` 指名标签块（tagMention 边）：与归属 `{tag}` 是两问，
       // 引用行里选它读作「正文里写了 #这个标签」
       { value: 'tagMention', label: t('ui.query.refkind.tagMention') },
+      { value: 'cites', label: t('ui.query.refkind.cites') },
+      ...Object.keys(RELATION_PATHS).map((p) => ({ value: p, label: t(`ui.query.path.${p}` as MsgId),
+        group: t('ui.query.path.label'), disabled: row.target === '' })),
     ]
     // 收窄到多个 kind 的形状（手工 JSON 来的）如实显示；换到任何一格都会重写成单值
     if (kinds !== undefined && single === '') {
       options.push({ value: 'multi', label: kinds.map((k) => t(`ui.query.refkind.${k}` as MsgId)).join('／') })
     }
-    const kind = selectEl(options, kinds === undefined ? '' : single === '' ? 'multi' : single, (next) => {
-      if (next === '' || next === 'multi') delete row.kinds
-      else row.kinds = [next as RefKind]
+    const kind = selectEl(options, row.path ?? (kinds === undefined ? '' : single === '' ? 'multi' : single), (next) => {
+      if (isRelationPath(next)) { row.path = next; delete row.kinds }
+      else {
+        delete row.path
+        if (next === '' || next === 'multi') delete row.kinds
+        else row.kinds = [next as RefKind]
+      }
       this.paint()
     }, 'qt-refkind', 'refkind')
-    if (kinds === undefined) kind.dataset.default = '1'
+    if (row.target === '' && kinds === undefined && !row.path) kind.dataset.default = '1'
+    kind.setAttribute('aria-label', t('ui.query.path.label'))
+    if (row.target === '') kind.dataset.tip = t('ui.query.path.pick')
     out.push(kind)
     const label =
       row.target === ''
-        ? t('ui.query.tree.refAny')
+        ? t(row.path ? 'ui.query.path.pick' : 'ui.query.tree.refAny')
         : row.target === SELF
           ? this.selfLabel('block')
           : (this.deps.refLabel?.(row.target) ?? row.target)
@@ -1322,7 +1332,8 @@ export class QueryTree {
         )
       })
     }
-    out.push(b)
+    if (row.path) out.unshift(b)
+    else out.push(b)
     return out
   }
 

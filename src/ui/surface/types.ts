@@ -62,6 +62,8 @@ export interface SurfaceSpec {
   constraints: () => readonly Constraint[]
   /** 可用矩形（视口或父容器）；省略 ＝ 当前视口 */
   bounds?: () => Rect
+  /** 内容预览由另一个阅读表面发起时，沿同一浮面栈持有来源并获得正确层级。 */
+  anchorOwner?: () => HTMLElement | null
   elevation?: Elevation
   focus?: FocusMode
   /** 抬头给不给拖动把手 */

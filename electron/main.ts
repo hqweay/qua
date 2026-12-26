@@ -722,7 +722,10 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
         params.formControlType === 'input-url' ||
         params.formControlType === 'input-number' ||
         params.formControlType === 'text-area')
-    const hasSelection = params.selectionText.length > 0
+    // Windows Chromium can leave selectionText empty over the last row's selection overlay
+    // while the live range still supports Copy. A real empty caret cannot copy.
+    const hasSelection = params.selectionText.length > 0 ||
+      (params.isEditable && params.mediaType === 'none' && params.editFlags.canCopy)
     // renderer 只有可编辑正文文字/插入点会让空选区事件到这里；其它空白在 renderer
     // 已被截住并走块菜单。空插入点无可用粘贴项时，模板为空，不开空菜单。
     const template = textMenuTemplate(

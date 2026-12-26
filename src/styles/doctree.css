@@ -93,6 +93,9 @@
   height: 100%;
   color: var(--ui-text-tertiary);
 }
+.doctree-row[aria-expanded='true'] > .doctree-twist svg {
+  transform: rotate(90deg);
+}
 .doctree-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -124,7 +127,7 @@
 .doctree-row:hover .doctree-acts {
   display: flex;
 }
-.doctree-row:hover .doctree-mark:not([data-warn='1']) {
+.doctree-row:hover .doctree-mark:not([data-warn='1'], [data-shared='1']) {
   display: none;
 }
 .doctree-input {
@@ -381,9 +384,7 @@
   height: 100%;
   opacity: 0;
 }
-.doctree[data-skin='longlib'] :is(.doctree-twist, .doctree-icon) {
-  transition: opacity var(--ui-dur-1) ease;
-}
+/* 图标与箭头同格，直接切换，避免连续点击的淡入淡出重叠。 */
 .doctree[data-skin='longlib'] .doctree-row[aria-expanded]:hover .doctree-twist,
 .doctree[data-skin='longlib'] .doctree-scroll:focus-visible .doctree-row[aria-expanded][data-cursor='1'] .doctree-twist {
   opacity: 1;
@@ -392,9 +393,9 @@
 .doctree[data-skin='longlib'] .doctree-scroll:focus-visible .doctree-row[aria-expanded][data-cursor='1'] .doctree-icon {
   opacity: 0;
 }
-/* 同一篇放在别处的那几行 */
-.doctree[data-skin='longlib'] .doctree-row[data-same='1'] {
-  background: var(--ui-bg-hover);
+.doctree-mark[data-shared='1'] {
+  color: var(--ui-text-tertiary);
+  margin-inline: var(--ui-gap-1);
 }
 /* 已剪下这一处（尚未粘贴）：行名退一档，行尾剪刀说明粘贴时移动 */
 .doctree[data-skin='longlib'] .doctree-row[data-cut='1'] .doctree-name {
