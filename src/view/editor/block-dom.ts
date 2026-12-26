@@ -1876,8 +1876,10 @@ export function makeBlockEl(
        * 折叠只藏不卸（ViewHost 的冻结结果与滚动位置还在），与查询内联体同一条口径。
        * ⚠️ 投影的身体里有两格（名字那一行 ＋ 结果面板）：`data-folded` 只藏**面板**
        *    （见 CSS），名字那一行折起来也看得见 —— 折的是「下一层」，不是这一块自己。
+       * ⚠️ 必须认 `bodyHidden`（含 `bodyFolded`）：运行时折身体由 `paintFold` 写不进
+       *    构造期；首帧只认 `folded` 会让刷新后的折叠身体重新展开。
        */
-      if (folded) body.dataset.folded = '1'
+      if (bodyHidden) body.dataset.folded = '1'
     } else {
       body.dataset.embedBody = 'mirror'
       /**

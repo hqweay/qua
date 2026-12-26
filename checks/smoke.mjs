@@ -61623,6 +61623,97 @@ await check('T593 移除标签属性声明：有成员带值时两档菜单与�
   }
 })
 
+/**
+ * **露面投影折身体后刷新仍折**：折叠态住在 `doc.bodyFolded`，首帧构造也必须把它
+ * 写到身体的 `data-folded`；只认整片 `folded` 会让刷新后的面板重新展开。
+ * 用用户报的场景：源的看法是页签，露面指向那张页签视图。
+ */
+await check('T594 露面投影（页签看法）折身体后刷新仍折：bodyFolded 首帧落到 data-folded', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForTimeout(250)
+    const seed = await page.evaluate(() => {
+      const q = window.__qua
+      const ed = q.__editor
+      const p = q.pages()[0]
+      const root = ed.doc.roots.find((b) => b.id === p.id) ?? ed.doc.roots[0]
+      const src = window.__smokeAddChild(root.id, '页签折叠源')
+      window.__smokeAddChild(src, '页签子一')
+      window.__smokeAddChild(src, '页签子二')
+      q.invoke('core.view/add', { owner: { kind: 'block', blockId: src }, kind: 'tabs' })
+      const view = (ed.store.find(src)?.props?._views ?? []).find((v) => v.kind === 'tabs')
+      if (!view) throw new Error('前置：页签视图没建出来')
+      q.invoke('core.embed/insert', { blockId: src, targetId: src, view: 'mirror' })
+      return { pageId: p.id, viewId: view.id }
+    })
+    await page.waitForSelector('.blk[data-embed="1"]', { timeout: 4000 })
+    const embedId = await page.evaluate(() => document.querySelector('.blk[data-embed="1"]')?.dataset.blockId ?? '')
+    assert(embedId !== '', '前置：露面块已插入')
+    await page.evaluate(
+      ({ eid, vid }) => window.__qua.invoke('core.embed/set-view', { blockId: eid, view: vid }),
+      { eid: embedId, vid: seed.viewId },
+    )
+    await page.waitForTimeout(550)
+
+    const probe = (p) =>
+      p.evaluate((eid) => {
+        const row = document.querySelector(`.blk[data-block-id="${eid}"]`)
+        const body = row?.querySelector(':scope > .blk-embed-body')
+        const panel = body?.querySelector('.embed-panel')
+        const title = body?.querySelector('.embed-title-row')
+        const vis = (el) => Boolean(el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0)
+        return {
+          kind: body?.dataset.embedBody ?? '',
+          view: Boolean(body?.querySelector('.queryview')),
+          bodyCollapsed: row?.dataset.bodyCollapsed === '1',
+          folded: body?.dataset.folded === '1',
+          panelVisible: vis(panel),
+          titleVisible: vis(title),
+          foldBtn: Boolean(row?.querySelector(':scope > .blk-acts [data-block-act="body-fold"]')),
+        }
+      }, embedId)
+
+    const before = await probe(page)
+    assert(
+      before.kind === 'view' && before.view && before.foldBtn && !before.folded && before.panelVisible,
+      `前置：露面指向页签视图且起初展开：${JSON.stringify(before)}`,
+    )
+    await page.locator(`.blk[data-block-id="${embedId}"] > .blk-acts [data-block-act="body-fold"]`).click()
+    await page.waitForTimeout(350)
+    const folded = await probe(page)
+    assert(
+      folded.bodyCollapsed && folded.folded && !folded.panelVisible && folded.titleVisible,
+      `运行时折身体：面板藏、名字行留：${JSON.stringify(folded)}`,
+    )
+    await page.waitForTimeout(600)
+
+    const reopened = await reopenPage(browser, ctx, base, page)
+    try {
+      await reopened.page.evaluate(() => window.__qua.quiet(true))
+      await reopened.page.evaluate((pid) => window.__qua.invoke('core.page/open', { pageId: pid }), seed.pageId)
+      await reopened.page.waitForSelector(`.blk[data-block-id="${embedId}"]`, { timeout: 5000 })
+      await reopened.page.waitForTimeout(500)
+      const after = await probe(reopened.page)
+      assert(
+        after.kind === 'view' && after.view && after.foldBtn,
+        `重开后仍是同一张页签投影：${JSON.stringify(after)}`,
+      )
+      assert(
+        after.bodyCollapsed && after.folded && !after.panelVisible && after.titleVisible,
+        `重开后 bodyFolded 仍要落到首帧（面板不许重新展开）：${JSON.stringify(after)}`,
+      )
+    } finally {
+      await reopened.ctx.close().catch(() => {})
+    }
+    return '露面投影（页签看法）折身体后重开：bodyFolded 首帧落到 data-folded，面板仍折、名字行仍在'
+  } catch (e) {
+    await ctx.close().catch(() => {})
+    throw e
+  }
+})
+
 await check('T572 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
