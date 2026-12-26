@@ -137,6 +137,10 @@ const CONFIG_LABELS = zh
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const html = {
+  app: $('app'),
+  skeleton: $('skeleton'),
+  loaded: $('loaded'),
+  targetCard: $('targetCard'),
   refresh: /** @type {HTMLButtonElement} */ ($('refresh')),
   notice: $('notice'),
   configHint: $('configHint'),
@@ -159,6 +163,7 @@ const html = {
   assets: $('assets'),
 }
 document.title = T.heading
+html.skeleton.setAttribute('aria-label', zh ? '正在加载' : 'Loading')
 html.refresh.textContent = T.refresh
 html.titleLabel.textContent = T.titleLabel
 html.slugLabel.textContent = T.slugLabel
@@ -188,6 +193,8 @@ const state = {
   empty: '',
   notice: null,
   confirmUnpublish: false,
+  pendingAt: 0,
+  queuedTarget: null,
 }
 
 const errText = (e) => (e instanceof Error ? e.message : String(e))
@@ -299,18 +306,35 @@ function previewParts() {
   }
 }
 
+function resetTargetState() {
+  state.block = null
+  state.rendered = null
+  state.published = false
+  state.publishedUrl = ''
+  state.publishDate = ''
+  state.remoteTarget = null
+  state.remote = null
+  state.title = ''
+  state.slug = ''
+  state.date = ''
+  state.slugTouched = false
+  state.warning = ''
+  state.blocking = ''
+}
+
 function updateView() {
-  html.empty.hidden = Boolean(state.block)
-  if (state.empty && !state.block) {
-    html.empty.textContent = state.empty
+  const showSkeleton = state.loading && !state.block
+  html.skeleton.hidden = !showSkeleton
+  html.loaded.hidden = showSkeleton
+  html.app.setAttribute('aria-busy', showSkeleton ? 'true' : 'false')
+  if (showSkeleton) return
+  const hasBlock = Boolean(state.block)
+  html.targetCard.hidden = !hasBlock
+  html.empty.hidden = hasBlock || state.empty === ''
+  if (!hasBlock) {
+    if (state.empty !== '') html.empty.textContent = state.empty
     html.editor.hidden = true
     html.configHint.hidden = true
-    updateNotice()
-    return
-  }
-  if (!state.block) {
-    html.empty.hidden = true
-    html.editor.hidden = true
     updateNotice()
     return
   }
@@ -628,18 +652,7 @@ async function load() {
   state.blocking = ''
   state.warning = ''
   state.empty = ''
-  state.block = null
-  state.rendered = null
-  state.published = false
-  state.publishedUrl = ''
-  state.publishDate = ''
-  state.remoteTarget = null
-  state.remote = null
-  state.title = ''
-  state.slug = ''
-  state.date = ''
   state.slugTouched = false
-  state.targetId = ''
   if (state.flash) {
     state.notice = state.flash
     state.flash = null
@@ -647,74 +660,114 @@ async function load() {
     state.notice = null
   }
   updateView()
+  const settle = (p) => p.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }))
   try {
-    const cfg = await qua.settings()
-    state.config = cfg || {}
-    const pending = await qua.data.get('pending')
+    const [cfgRaw, pending] = await Promise.all([qua.settings(), qua.data.get('pending')])
+    if (seq !== state.seq) return
+    state.config = cfgRaw || {}
+    const cfg = state.config
     const targetId = pending && typeof pending.blockId === 'string' ? pending.blockId : ''
+    state.pendingAt = pending && typeof pending.at === 'number' ? pending.at : 0
     state.targetId = targetId
     if (targetId === '') {
+      resetTargetState()
       state.empty = T.noTarget
       return
     }
-    const got = await qua.api('get-block', { block: { id: targetId } })
+    if (state.block && state.block.id !== targetId) {
+      resetTargetState()
+      updateView()
+    } else if (!state.block) {
+      updateView()
+    }
+    const gotP = settle(qua.api('get-block', { block: { id: targetId } }))
+    const renderedP = settle(qua.api('render-markdown', {
+      block: { id: targetId },
+      format: 'markdown-document',
+      omitRootTitle: true,
+    }))
+    const gotRes = await gotP
     if (seq !== state.seq) return
+    if (!gotRes.ok) throw gotRes.error
+    const got = gotRes.value
     if (!got.exists || !got.block) {
+      resetTargetState()
       state.empty = T.targetMissing
       return
     }
     const block = got.block
-    state.block = block
-    state.publishedUrl = propOf(block, PROP_GITHUB_URL)
-    state.publishDate = propOf(block, PROP_PUBLISH_DATE)
-    state.published = state.publishedUrl !== ''
+    const publishedUrl = propOf(block, PROP_GITHUB_URL)
+    const publishDate = propOf(block, PROP_PUBLISH_DATE)
+    const published = publishedUrl !== ''
+    const title0 = titleOfBlock(block)
     const today = localDateOf()
-    const rendered = await qua.api('render-markdown', {
-      block: { id: block.id },
-      format: 'markdown-document',
-      omitRootTitle: true,
-    })
-    if (seq !== state.seq) return
-    state.rendered = rendered
-    if (rendered.truncated) state.blocking = T.truncated
-    else if (rendered.incomplete) state.blocking = T.incomplete
-
-    let title = titleOfBlock(block)
-    let slug = ''
-    let date = state.published ? pickDate({ publishDate: state.publishDate, today }) : today
-    if (state.published) {
-      const target = parseGithubBlobUrl(state.publishedUrl)
-      if (!target) {
-        state.blocking = state.blocking || T.badReceipt
-      } else {
-        state.remoteTarget = target
-        slug = slugFromPath(target.path)
+    let blocking = ''
+    let remoteTarget = null
+    let remoteP = null
+    let slugP = null
+    if (published) {
+      const target = parseGithubBlobUrl(publishedUrl)
+      if (!target) blocking = T.badReceipt
+      else {
+        remoteTarget = target
         if (configMissing(cfg, false).length === 0) {
-          try {
-            const file = await getFile(qua.fetch, { ...target, token: String(cfg.blogToken ?? '').trim() })
-            if (seq !== state.seq) return
+          remoteP = settle(getFile(qua.fetch, { ...target, token: String(cfg.blogToken ?? '').trim() }))
+        }
+      }
+    } else {
+      slugP = slugForTitle(title0)
+    }
+    const renderedRes = await renderedP
+    if (seq !== state.seq) return
+    if (!renderedRes.ok) throw renderedRes.error
+    const rendered = renderedRes.value
+    if (rendered.truncated) blocking = blocking || T.truncated
+    else if (rendered.incomplete) blocking = blocking || T.incomplete
+
+    let title = title0
+    let slug = ''
+    let date = published ? pickDate({ publishDate, today }) : today
+    let warning = ''
+    let remote = null
+    if (published) {
+      if (remoteTarget) {
+        slug = slugFromPath(remoteTarget.path)
+        if (remoteP) {
+          const fileRes = await remoteP
+          if (seq !== state.seq) return
+          if (fileRes.ok) {
+            const file = fileRes.value
             if (file.status === 'ok') {
-              state.remote = { target, sha: file.sha, text: file.text, htmlUrl: file.htmlUrl }
+              remote = { target: remoteTarget, sha: file.sha, text: file.text, htmlUrl: file.htmlUrl }
               const fm = parseFrontmatter(file.text || '')
               if (fm && typeof fm.title === 'string' && fm.title.trim() !== '') title = fm.title
-              date = pickDate({ remoteDate: fm?.date, publishDate: state.publishDate, today })
+              date = pickDate({ remoteDate: fm?.date, publishDate, today })
             } else {
-              state.warning = T.remoteMissing
+              warning = T.remoteMissing
             }
-          } catch (e) {
-            state.warning = `${T.remoteReadFailed}: ${errText(e)}`
+          } else {
+            warning = `${T.remoteReadFailed}: ${errText(fileRes.error)}`
           }
         }
       }
     } else {
-      const result = await slugForTitle(title)
+      const result = await slugP
       if (seq !== state.seq) return
       slug = result.slug
-      state.warning = result.warning
+      warning = result.warning
     }
+    state.block = block
+    state.rendered = rendered
+    state.publishedUrl = publishedUrl
+    state.publishDate = publishDate
+    state.published = published
+    state.remoteTarget = remoteTarget
+    state.remote = remote
+    state.blocking = blocking
     state.title = title
     state.slug = slug
     state.date = date
+    state.warning = warning
     if (state.slug === '' && state.warning === '') state.warning = T.noSlug
   } catch (e) {
     if (seq === state.seq) setNotice(errText(e), 'error')
@@ -722,6 +775,9 @@ async function load() {
     if (seq === state.seq) {
       state.loading = false
       updateView()
+      const queued = state.queuedTarget
+      state.queuedTarget = null
+      if (queued && (queued.at === 0 || queued.at !== state.pendingAt)) void load()
     }
   }
 }
@@ -756,7 +812,14 @@ html.unpublish.addEventListener('click', () => {
 })
 
 qua.on('message', (m) => {
-  if (m && m.type === 'target' && typeof m.blockId === 'string') void load()
+  if (!m || m.type !== 'target' || typeof m.blockId !== 'string') return
+  const at = typeof m.at === 'number' ? m.at : 0
+  if (at !== 0 && state.pendingAt === at) return
+  if (state.loading) {
+    state.queuedTarget = { blockId: m.blockId, at }
+    return
+  }
+  void load()
 })
 qua.on('settings', (values) => {
   if (values && typeof values === 'object') {
@@ -765,4 +828,4 @@ qua.on('settings', (values) => {
   }
 })
 
-await load()
+void load()

@@ -97,6 +97,8 @@ export type FromPlugin =
   | { type: 'log'; level: PluginLogLevel; text: string }
   /** 面板里按 Esc：只让宿主收起到浮窗，不关侧槽卡 */
   | { type: 'dismiss' }
+  /** 面板首帧已经画出来（DOM 就绪后的下一帧）：宿主据此淡入，不在空 iframe 上先亮 */
+  | { type: 'shown' }
 
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v !== '' && v.length <= max
 const rec = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -149,6 +151,8 @@ export function parsePluginMessage(raw: unknown): FromPlugin | null {
       return { type: 'ready' }
     case 'dismiss':
       return { type: 'dismiss' }
+    case 'shown':
+      return { type: 'shown' }
     case 'error':
       return { type: 'error', message: String(raw.message ?? 'error').slice(0, 500) }
     case 'contribute': {

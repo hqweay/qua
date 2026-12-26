@@ -5844,6 +5844,7 @@
 .plugin-float-body .plugin-panel-frame {
   width: 100%;
   height: clamp(260px, calc(var(--plugin-panel-h, 540) * 1px), calc(100dvh - 96px));
+  transition: opacity var(--ui-dur-2) var(--ui-ease-out), height var(--ui-dur-2) var(--ui-ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .plugin-float {
@@ -5851,5 +5852,8 @@
   }
   .plugin-float-backdrop.is-out .plugin-float {
     animation-name: overlay-out;
+  }
+  .plugin-float-body .plugin-panel-frame {
+    transition: none;
   }
 }

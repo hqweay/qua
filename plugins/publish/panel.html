@@ -5,48 +5,61 @@
     <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
-    <main id="app">
-      <header class="head">
-        <button id="refresh" type="button" class="ghost">刷新</button>
-      </header>
-
-      <p id="notice" class="notice" hidden></p>
-
-      <section id="configHint" class="card warn" hidden></section>
-      <section id="empty" class="card empty" hidden></section>
-
-      <section id="editor" hidden>
-        <div class="card target">
-          <div id="targetTitle" class="target-title"></div>
-          <div id="targetMeta" class="meta"></div>
+    <main id="app" aria-busy="true">
+      <section id="skeleton" class="skeleton" aria-label="正在加载">
+        <div class="sk sk-card"></div>
+        <div class="sk-row">
+          <div class="sk sk-field"></div>
+          <div class="sk sk-field"></div>
         </div>
-
-        <div class="field">
-          <label for="title" id="titleLabel">标题</label>
-          <input id="title" type="text" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label for="slug" id="slugLabel">Slug</label>
-          <input id="slug" type="text" autocomplete="off" spellcheck="false" />
-        </div>
-        <p id="warn" class="warn-text" hidden></p>
-        <p id="meta" class="meta"></p>
-
-        <div class="actions">
-          <button id="submit" type="button" class="primary">发布</button>
-          <button id="unpublish" type="button" class="danger" hidden>下架</button>
-        </div>
-
-        <details class="preview-box" open>
-          <summary id="previewLabel">预览</summary>
-          <pre id="preview" class="preview"></pre>
-        </details>
-
-        <section id="assetsBox" hidden>
-          <h2 id="assetsTitle">图片</h2>
-          <ul id="assets"></ul>
-        </section>
+        <div class="sk sk-line"></div>
+        <div class="sk sk-btn"></div>
+        <div class="sk sk-preview"></div>
       </section>
+
+      <div id="loaded" hidden>
+        <section id="targetCard" class="card target" hidden>
+          <div class="target-main">
+            <div id="targetTitle" class="target-title"></div>
+            <div id="targetMeta" class="meta"></div>
+          </div>
+          <button id="refresh" type="button" class="refresh">刷新</button>
+        </section>
+
+        <p id="notice" class="notice" hidden></p>
+        <section id="configHint" class="card warn" hidden></section>
+        <section id="empty" class="card empty" hidden></section>
+
+        <section id="editor" hidden>
+          <div class="fields">
+            <div class="field">
+              <label for="title" id="titleLabel">标题</label>
+              <input id="title" type="text" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="slug" id="slugLabel">Slug</label>
+              <input id="slug" type="text" autocomplete="off" spellcheck="false" />
+            </div>
+          </div>
+          <p id="warn" class="warn-text" hidden></p>
+          <p id="meta" class="meta"></p>
+
+          <div class="actions">
+            <button id="unpublish" type="button" class="danger" hidden>下架</button>
+            <button id="submit" type="button" class="primary">发布</button>
+          </div>
+
+          <details class="preview-box" open>
+            <summary id="previewLabel">预览</summary>
+            <pre id="preview" class="preview"></pre>
+          </details>
+
+          <section id="assetsBox" hidden>
+            <h2 id="assetsTitle">图片</h2>
+            <ul id="assets"></ul>
+          </section>
+        </section>
+      </div>
     </main>
     <script type="module" src="panel.js"></script>
   </body>

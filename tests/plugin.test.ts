@@ -125,6 +125,7 @@ test('面板打开方式：默认槽、显式浮窗；面板按 Esc 只请宿主
     type: 'call', seq: 1, run: '', call: { method: 'panel', id: 'p', surface: 'slot' },
   })
   assert.deepEqual(parsePluginMessage({ type: 'dismiss' }), { type: 'dismiss' })
+  assert.deepEqual(parsePluginMessage({ type: 'shown' }), { type: 'shown' })
 })
 
 test('不合协议的消息不认', () => {

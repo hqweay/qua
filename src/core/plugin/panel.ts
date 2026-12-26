@@ -85,6 +85,14 @@ export const PANEL_BRIDGE_SOURCE = `(function () {
       try { parent.postMessage({ type: 'dismiss' }, '*'); } catch (e) {}
     }, 0);
   });
+  function __signalShown() {
+    try { parent.postMessage({ type: 'shown' }, '*'); } catch (e) {}
+  }
+  if (document.readyState === 'loading') {
+    addEventListener('DOMContentLoaded', function () { requestAnimationFrame(__signalShown); });
+  } else {
+    requestAnimationFrame(__signalShown);
+  }
   addEventListener('message', function (ev) {
     if (ev.source !== parent) return;
     var m = ev.data;

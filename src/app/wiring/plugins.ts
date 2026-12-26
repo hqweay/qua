@@ -370,7 +370,7 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
       if (m.type === 'contribute') return contribute(r, m.item)
       if (m.type === 'call') return answer(plugin, m, (x) => r.worker?.postMessage(x), null)
       if (m.type === 'size') return
-      if (m.type === 'dismiss') return
+      if (m.type === 'dismiss' || m.type === 'shown') return
       if (m.type === 'done') {
         if (r.wrote.delete(m.run)) deps.finishAction(`plugin:${plugin.manifest.id}:${m.run}`)
         return
@@ -414,9 +414,11 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
         return
       }
       if (m.type === 'ready') {
-        p.frame.dataset.ready = '1'
         reply(themeMessage())
         if (plugin.manifest.permissions.includes('read')) reply({ type: 'event', name: 'page', detail: deps.activePage() })
+      }
+      else if (m.type === 'shown') {
+        p.frame.dataset.ready = '1'
       }
       else if (m.type === 'dismiss') {
         // 只有浮窗响应面板里的 Esc；侧槽卡留在原地，不因按 Esc 被关掉
@@ -460,6 +462,10 @@ export function setupPlugins(deps: PluginDeps): PluginsController {
     frame.src = panelUrl(plugin.key, decl.file, plugin.digest, { id: plugin.manifest.id, version: plugin.manifest.version, locale: document.documentElement.lang })
     p.frame = frame
     p.body.replaceChildren(frame)
+    // 兜底：面板桥没能发 shown（页面被拦或脚本极旧）时也让它露出来
+    window.setTimeout(() => {
+      if (p.frame === frame) frame.dataset.ready = '1'
+    }, 1200)
   }
   function refreshPanels(): void {
     for (const p of panels.values()) fill(p)
