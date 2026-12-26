@@ -533,6 +533,11 @@ export function normalizeRuns(content: Content): Run[] {
       out.push({ id: r.id, t: 'card', dir: r.dir })
       continue
     }
+    if ((r as { t: string }).t !== 'ref') {
+      // 未知种类不归本版理解：原样透传（前向兼容；别拿本版的 marks 词表去剥未来 run 的字段）
+      out.push(r)
+      continue
+    }
     const marks = normMarks(r.marks)
     out.push(marks === undefined ? withoutMarks(r) : ({ ...r, marks } as RunWithId))
   }

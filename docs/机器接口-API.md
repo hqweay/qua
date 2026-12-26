@@ -104,11 +104,11 @@ NameRef  = { id: string } | { name: string }                            // 裸�
 | 分类 | 命令 | 说明 |
 |---|---|---|
 | 查询 | `core.api/find-blocks` | 条件查块（只读） |
-| 查询 | `core.api/get-block` | 读单块/批量块详情：统一读取投影（字段/子块/反链/文本） |
+| 查询 | `core.api/get-block` | 读单块/批量块详情：统一读取投影（字段/子块/反链/文本）＋ `content`（保真行内 runs） |
 | 查询 | `core.api/render-markdown` | 把块子树投影成 Markdown（与导出同一份书写器），带引用资产与截断/不完整标记 |
 | 查询 | `core.api/read-asset` | 按 hash 读库内资产字节（base64，最多 8 MB；仅 HTTP，插件与本地调用用） |
 | 写入 | `core.api/insert-markdown` | 按 Markdown 树插入 |
-| 写入 | `core.api/update-block` | 改 text/tags/props/aliases（支持 `validateOnly`） |
+| 写入 | `core.api/update-block` | 改 content/text/tags/props/aliases（支持 `validateOnly`） |
 | 写入 | `core.api/delete-block` | 软删子树到回收站（支持 `validateOnly`） |
 | 结构与身份 | `core.api/create-page` | 按名找或建页 |
 | 结构与身份 | `core.api/ensure-journal` | 物化某天日记 |
@@ -190,9 +190,10 @@ ownerTag 需要两笔事务的特例外，每个写命令是一笔无撤销事�
 
 批量返回：`{ "exists": <任一命中>, "results": [ <单块结果>… ], "warnings": [] }`；每项 `results[i]` 是 `{ exists, block?, warnings }`，缺失项 `exists:false`、`warnings:["unknown block"]`。带 `tags` 时单块响应在顶层追加 `tagBlocks: [<标签块摘要>…]`（批量同样在顶层返回一次 `tagBlocks` 并合并 `warnings`）；标签块摘要含 `declaredFields: [{ id, label, schema, choices? }]`。
 
-- `block` 摘要包含：`id`、`parentId`（顶层 `null`）、`alias`（主别名，无地址 `null`）、`aliases`、`text`（正文纯文本投影）、`type`、`identities`、`tags`（标签主名，顺序同归属序）、`tagIds`、`props`（自然值：键＝属性显示名；由 `fields` 中有值项派生，select→选项名，ref→`{id, alias}`，无地址 `alias:null`）、`fields`（统一读取投影的属性行：含已声明未填、派生值、待定态与多值省略数；隐藏字段已过滤；`_` 系统槽与 raw props 不暴露）；带标签的块额外有 `tagFields`（当前所有标签声明的适用字段投影，按声明顺序去重，含 label/kind/cardinality/choices）。
+- `block` 摘要包含：`id`、`parentId`（顶层 `null`）、`alias`（主别名，无地址 `null`）、`aliases`、`text`（正文纯文本投影，有损）、`content`（正文的行内内容 `Run[]`，与存储同形，读写同构；预算 `maxChars` 裁到这一块 `text` 时缺席，**不给半截 runs**）、`type`、`identities`、`tags`（标签主名，顺序同归属序）、`tagIds`、`props`（自然值：键＝属性显示名；由 `fields` 中有值项派生，select→选项名，ref→`{id, alias}`，无地址 `alias:null`）、`fields`（统一读取投影的属性行：含已声明未填、派生值、待定态与多值省略数；隐藏字段已过滤；`_` 系统槽与 raw props 不暴露）；带标签的块额外有 `tagFields`（当前所有标签声明的适用字段投影，按声明顺序去重，含 label/kind/cardinality/choices）。
 - 属性定义块额外有 `schema: { kind, format?, cardinality: "one"|"many", exclusiveTo? }` 与 `choices: [{ id, label }]`（只列活选项，顺序即选项序）；标签块额外有 `declaredFields: [{ id, label, schema, choices? }]`（`_fieldDefs` 的活定义投影，空数组表示未声明标签属性，悬空 ref 跳过）；查询块额外有 `query`（落盘原值 `_query`）；日记块额外有 `date`；开启文档模式的块带 `docMode: true`；资产块带 `asset: "<hash>"`（`_asset`，与 `insert-markdown` 里 `qua-asset://<hash>` 回读出来的 hash 同值）。
 - 带子块时：`children` 是活的直接子块摘要（递归同形，由统一读取投影驱动，深度受 `depth`/`budget.maxDepth` 限制，`depth:0` 不带 `children/childrenCount`）；`childrenCount` 是截断前直接子块总数；预算截断时节点/顶层带 `truncated: { reason, omitted }`，部分装载/定义块未装载时带 `incomplete: { at, reason }`，不静默当作空子树。`includeChildren:true` 且 `depth>0` 时即使截断也会给 `childrenCount`。
+- `content` 的 run 形状与 `core/model/runs.ts` 一致、与存储同形（不另造对外方言）：`text { t, v, marks?, cloze? }`；`ref { t, id, to?, flavor?: 'tag'|'obj', label?, anchor?, date?, marks?, cloze? }`；`link { t, id, v, url, title?, marks?, cloze? }`（`url` 只收 http(s)）；`asset { t, id, asset, label?, cloze? }`（`asset` 为 64 位小写 hex，不带 marks）；`math { t, id, tex, display?: true, cloze? }`（不带 marks）；`card { t, id, dir: 'forward'|'back'|'both' }`。`marks` 固定七轴：`bold/italic/underline/strike/code` 为 `true`，`ink/bg` 为色板槽名或 `#rrggbb`。未知 `t` 原样透传（必须自带非空 `id`，宿主不解释）。读出的 `content` 原样写回逐字节不变——这是该契约的核心判据。
 - `format:"text"` 返回读取投影的文本大纲（每块经 `renderReadText`，标签/属性作为独立元数据行，预算省略与未装载显式标出）；`includeBacklinks:true` 返回 `backlinks: { targetId, total, entries: [{ blockId, rootId, path, text, tags, fields, count }], truncated?, incomplete? }`。
 
 ## 命令：`core.api/insert-markdown`（插入 Markdown 树）
@@ -231,12 +232,13 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 
 ## 命令：`core.api/update-block`（单块更新）
 
-必须给 `block`，并且 `text`/`tags`/`props`/`aliases`/`docMode` **至少给一个**；一次只改一个块，没有批量 update。
+必须给 `block`，并且 `text`/`content`/`tags`/`props`/`aliases`/`docMode` **至少给一个**；一次只改一个块，没有批量 update。
 
 | 参数 | 说明 |
 |---|---|
 | `block` | 必填，BlockRef（按 id/alias/date 读解析，缺失 `not-found`） |
-| `text` | 新正文/描述，单行行内 Markdown 或纯文本（换行、列表等块构造拒绝 `bad-args`；页/标签改的是描述，不改名字，改名用 `aliases`）。属性定义块、日记等不可写正文的块拒绝（`bad-args`） |
+| `text` | 新正文/描述，单行行内 Markdown 或纯文本（换行、列表等块构造拒绝 `bad-args`；页/标签改的是描述，不改名字，改名用 `aliases`）。属性定义块、日记等不可写正文的块拒绝（`bad-args`）。**整份重造**正文，原有加粗/颜色/挖空/引用等表达不了的部分会丢；要保住就用 `content` |
+| `content` | 与 `text` 二选一（同给 `bad-args`）。**整份替换**行内内容为 `Run[]`（形状同 `get-block` 的 `content`，见其说明）；与 `text` 共用可写正文判据（日记/属性定义等拒 `bad-args`）。写侧严格校验后过 `normalizeRuns`，坏值整单拒收并带精确路径（如 `content[1].marks.ink must be ...`）；新建原子 run 可省 `id`（宿主发 uuidv7），给了同一块内必须唯一；未知 `t` 原样透传（须自带非空 `id`）。读出的 `content` 原样写回逐字节不变。`changed` 记 `content` |
 | `tags` | NameRef[]，**整体替换**标签归属；`[]` 清空；按名给出且不存在的标签会新建；按 id 给出必须存在（否则 `not-found`） |
 | `props` | 属性名 → 自然值，可一次改多栏；`null` 清除该属性；空数组/`undefined` → `bad-args`；单值超基数 `invalid-value`；select 的 name 不存在会建/复活选项；ref 的 alias/date 按写入模式解析（id 缺失 `not-found`） |
 | `aliases` | `string[]`，**整体替换**块的地址名（首个为主名）；必须全局唯一、自身去重、非空；页/标签必须保持非空（`[]` 拒绝），普通块可用 `[]` 清空别名；日记不能带别名；撞其他块已有名 → `409 alias-conflict`，未核定 → `alias-unchecked`，目标未装载 → `not-loaded` |
@@ -256,7 +258,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 }
 ```
 
-- `changed` 按本次请求给到的字段列出，顺序固定为 `text`/`tags`/`props`/`aliases`/`docMode`；`created` 列本次真正新建的标签与选项。
+- `changed` 按本次请求给到的字段列出，顺序固定为 `text`/`content`/`tags`/`props`/`aliases`/`docMode`（`text` 与 `content` 互斥）；`created` 列本次真正新建的标签与选项。
 - `block` 是写入后的块摘要（同 `get-block` 单块 `block` 摘要，含写入后的 `tags`/`props`/`tagFields`；自然值、choice 落盘为选项 id 时摘要按显示名/自然值投影）。
 - `validateOnly:true` 同样做完整校验（含类型、值、别名冲突、目标限制），通过时返回 `{ blockId, updated:false, changed, created:{tags:[],choices:[]}, validatedOnly:true }`（不含 `block`），零写入；校验不通过仍按稳定错误码失败。
 
@@ -432,7 +434,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 | `qua_get_block` | `core.api/get-block` | 单块/批量读（`block` 或 `blocks` ≤50、`tags` ≤20、`includeChildren`+`depth` 0–5、`budget`、`includeBacklinks`、`format: json|text`） |
 | `qua_render_markdown` | `core.api/render-markdown` | 块子树→Markdown（`block`、`format`、`omitRootTitle`、`budget`）；结果带 `assets`、`truncated`、`incomplete` |
 | `qua_insert_markdown` | `core.api/insert-markdown` | 在 `parent` 下插入 Markdown 树，根同笔挂 `tags`/`props` |
-| `qua_update_block` | `core.api/update-block` | 一次提交 `text`/`tags`/`props`/`aliases`/`docMode`（至少一项），支持 `validateOnly`；成功返回写入后的 `block` 摘要、`changed`、`created` |
+| `qua_update_block` | `core.api/update-block` | 一次提交 `text` 或 `content`、`tags`、`props`、`aliases`、`docMode`（至少一项），支持 `validateOnly`；成功返回写入后的 `block` 摘要、`changed`、`created` |
 | `qua_delete_block` | `core.api/delete-block` | 单块子树软删；缺失幂等 `exists:false`；今天的日记拒绝；支持 `validateOnly` |
 | `qua_create_page` | `core.api/create-page` | 按名找或建页 |
 | `qua_ensure_journal` | `core.api/ensure-journal` | 物化某天日记 |

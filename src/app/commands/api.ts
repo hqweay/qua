@@ -109,6 +109,7 @@ import type {
   ApiReadAssetResult,
 } from '../../core/api/types.ts'
 import { API_ASSET_BYTES_MAX } from '../../core/api/contract.ts'
+import { parseApiContent } from '../../core/api/runs.ts'
 import { bytesToBase64 } from '../../core/infra/base64.ts'
 import { extOf, isAssetHash, isImageMime } from '../../core/infra/assets.ts'
 import { propValueIssue } from './props.ts'
@@ -622,6 +623,8 @@ export function apiCommands(
       alias: aliases[0] ?? null,
       aliases,
       text: node.view.text,
+      // 预算裁到 text 的块不给 content：要么完整、要么不给（截断由 truncated 说明）
+      ...(node.textOmitted === undefined ? { content: structuredClone(b.content) } : {}),
       type: node.view.type,
       identities: node.view.identities,
       tags: node.view.tags.map((tag) => tag.name),
@@ -1162,14 +1165,16 @@ export function apiCommands(
     }
     const ref = parseBlockRef(args.block, 'block')
     const hasText = args.text !== undefined
+    const hasContent = args.content !== undefined
+    if (hasText && hasContent) throw badArgs('use either text or content, not both')
     const editsTags = args.addTags !== undefined || args.removeTags !== undefined
     if (editsTags && args.tags !== undefined) throw badArgs('use either tags or addTags/removeTags, not both')
     const hasTags = args.tags !== undefined || editsTags
     const hasProps = args.props !== undefined
     const hasAliases = args.aliases !== undefined
     const hasDocMode = args.docMode !== undefined
-    if (!hasText && !hasTags && !hasProps && !hasAliases && !hasDocMode) {
-      throw badArgs('update-block requires at least one of text/tags/addTags/removeTags/props/aliases/docMode')
+    if (!hasText && !hasContent && !hasTags && !hasProps && !hasAliases && !hasDocMode) {
+      throw badArgs('update-block requires at least one of text/content/tags/addTags/removeTags/props/aliases/docMode')
     }
     let docMode: boolean | undefined
     if (hasDocMode) {
@@ -1191,6 +1196,11 @@ export function apiCommands(
       if (typeof args.text !== 'string') throw badArgs('text must be a string')
       if (!canWriteText(target)) throw badArgs('block text is read-only')
       textContent = parseInlineText(args.text)
+    } else if (hasContent) {
+      if (!canWriteText(target)) throw badArgs('block text is read-only')
+      const parsed = parseApiContent(args.content)
+      if (!parsed.ok) throw badArgs(parsed.message)
+      textContent = parsed.runs
     }
 
     let tagRefs: NameRef[] | undefined
@@ -1280,6 +1290,7 @@ export function apiCommands(
 
     const changed: ApiUpdateResult['changed'] = []
     if (hasText) changed.push('text')
+    else if (hasContent) changed.push('content')
     if (hasTags) changed.push('tags')
     if (hasProps) changed.push('props')
     if (hasAliases) changed.push('aliases')

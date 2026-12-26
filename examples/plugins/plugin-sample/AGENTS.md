@@ -19,7 +19,7 @@
 
 - `permissions` 只写用得到的；要联网就把每个域名写进 `hosts`。
 - `update-block` 加减标签用 `addTags`、`removeTags`；`tags` 和 `aliases` 是整组替换，写漏的会被清掉。
-- `get-block` 的 `text` 不带格式，写回去会丢掉加粗和链接。只想追加内容就用 `insert-markdown`。
+- `get-block` 的 `text` 不带格式，拿它整行写回会丢掉加粗和链接；`block.content` 是正文的行内内容（run 数组，带格式和引用、链接、图片、公式），改字时只改 `t: 'text'` 的 run，其余原样写回 `update-block` 的 `content`（和 `text` 二选一）。只想追加内容用 `insert-markdown`。
 - `run` 写成 `async` 并 `await` 每一次写入：这样一次点击里的全部改动，用户按一次撤销就能还原。
 - 在 `change` 事件里改笔记会再次触发 `change`。先判断有没有必要改，避免没完没了。
 - 笔记内容放进页面时用 `textContent`，不要拼 `innerHTML`。
