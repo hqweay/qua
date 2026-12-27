@@ -142,8 +142,21 @@ export function viewConfigCommands(
   | 'setViewFilter'
   | 'setViewPaths'
   | 'setQuerySpec'
+  | 'setQuerySpecChart'
   | 'createQuery'
 > {
+  const chartViewWith = (view: ViewConfig, chart: unknown): ViewConfig | null => {
+    if (view.kind !== 'chart') return null
+    const read = readChartConfig(chart)
+    if (!read.ok) {
+      d.toast(t(read.id, read.params), 'warn')
+      return null
+    }
+    const next: ViewConfig = { ...view }
+    if (Object.keys(read.config).length > 0) next.chart = read.config
+    else delete next.chart
+    return next
+  }
   /**
    * 换完视图要让屏幕跟上。
    *
@@ -505,20 +518,13 @@ export function viewConfigCommands(
       return true
     },
 
-    /** 图表视图配置：语义字段或整份 ECharts 逃生口，坏形状拒绝并说原因 */
+    /** 写图表配置（语义字段或整份 ECharts 逃生口），只认 chart 视图，坏形状拒绝并说原因 */
     viewSetChart: (owner, viewId, chart) => {
       const data = d.owners.read(owner)
       if (!data) return false
       const view = resolveView(data, viewId)
-      if (!view || view.kind !== 'chart') return false
-      const read = readChartConfig(chart)
-      if (!read.ok) {
-        d.toast(t(read.id, read.params), 'warn')
-        return false
-      }
-      const next: ViewConfig = { ...view }
-      if (Object.keys(read.config).length > 0) next.chart = read.config
-      else delete next.chart
+      const next = view ? chartViewWith(view, chart) : null
+      if (!next) return false
       d.owners.write(owner, { views: upsertView(data.views, next) })
       reveal(owner)
       return true
@@ -720,6 +726,20 @@ export function viewConfigCommands(
       const canonical = canonicalQuerySource(spec)
       if (!canonical) return false
       d.owners.write(owner, { query: canonical })
+      reveal(owner)
+      return true
+    },
+
+    /** AI 一次写回 SQL 与图表配置：同一笔拥有者写 ⇒ 一次重画、一条撤销 */
+    setQuerySpecChart: (owner, spec, viewId, chart) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const canonical = canonicalQuerySource(spec)
+      if (!canonical) return false
+      const view = resolveView(data, viewId)
+      const next = view ? chartViewWith(view, chart) : null
+      if (!next) return false
+      d.owners.write(owner, { query: canonical, views: upsertView(data.views, next) })
       reveal(owner)
       return true
     },

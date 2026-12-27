@@ -48,7 +48,7 @@ test('名字不存在：不会报错只会查空，所以跑之前就退回去�
   const r = await writeSqlBlock(req('读书笔记'), s.deps)
   assert.equal(r.status, 'ok')
   assert.equal(s.asked.length, 2)
-  assert.match(s.asked[1]!, /没有「阅读」这个标签，现有：读书, 任务/)
+  assert.match(s.asked[1]!, /sql\.unknown_tag \{"name":"阅读","all":"读书, 任务"\}/)
   assert.match(s.asked[1]!, /Current code:[\s\S]*'阅读'/, '把上一稿一起带回去')
 })
 
@@ -58,7 +58,7 @@ test('跑出错就带着原因再来；三次不成就停，不写半成品', as
   const r = await writeSqlBlock(req('x'), s.deps)
   assert.equal(r.status, 'gave-up')
   assert.equal(s.asked.length, 3)
-  assert.match(s.asked[1]!, /没有「titel」这一列/)
+  assert.match(s.asked[1]!, /sql\.runtime \{"kind":"sql","detail":"no such column: titel"\}/)
 })
 
 test('没给代码＝在问话：原样给用户看；模型失败给原因', async () => {
@@ -94,7 +94,7 @@ test('写死日期：今年的才拦；用户自己说了哪年就放过，往�
 
 test('检查只看真的 SQL 条件：注释和字符串里的不算', () => {
   assert.deepEqual(checkSqlDraft("SELECT 'tag = ''无''' -- tag = '无'\nFROM tags WHERE t.tag = '读书' AND f.field='作者'", vocab, TODAY, ''), [])
-  assert.match(checkSqlDraft("SELECT 1 WHERE f.field = '作者名'", vocab, TODAY, '')[0]!, /没有「作者名」这个字段/)
+  assert.match(checkSqlDraft("SELECT 1 WHERE f.field = '作者名'", vocab, TODAY, '')[0]!.message, /没有「作者名」这个字段/)
 })
 
 test('AI 配图：chart 视图且有图表意图时，SQL 跑通后按结果 schema 再写语义配置', async () => {
@@ -127,8 +127,8 @@ test('AI 配图：高级 echarts 与不存在的列都过不了校验，退回�
   const r = await writeSqlBlock(req('画饼图'), { ...s.deps, chartView: true })
   assert.equal(r.status, 'ok')
   assert.equal(s.asked.length, 4)
-  assert.match(s.asked[2]!, /AI 只能生成基础图表配置/)
-  assert.match(s.asked[3]!, /图表引用的列不在结果中/)
+  assert.match(s.asked[2]!, /chart\.ai_no_advanced/)
+  assert.match(s.asked[3]!, /chart\.missing_columns \{"columns":"不存在"\}/)
 })
 
 test('AI 配图：没有图表意图或不在 chart 视图时，不额外叫模型', async () => {

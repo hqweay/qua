@@ -5,11 +5,12 @@
  * 业务，只把当前结果交给表格或图表渲染器。筛选控件里填的值是表面状态，点「存为默认」才写 `_query.params`。
  */
 import { t } from '../../core/infra/msg.ts'
-import { autoChartConfigFromSchema, compileChartOption, readChartOptionValue, type ChartConfig } from '../../core/query/sql-chart.ts'
+import { autoChartConfigFromSchema, compileChartOption, type ChartConfig } from '../../core/query/sql-chart.ts'
 import { resultSchemaOf, type ResultSchema } from '../../core/query/sql-schema.ts'
 import {
   sqlCountText,
   sqlErrorMessage,
+  sqlModelError,
   type SqlQuerySpec,
   type SqlReply,
   type SqlValues,
@@ -27,7 +28,7 @@ export interface SqlQueryBodyOpts {
   spec: () => SqlQuerySpec | null
   view: () => ViewConfig | null
   port?: SqlPort
-  saveSpec: (spec: SqlQuerySpec) => void
+  saveSpec: (spec: SqlQuerySpec, chart?: ChartConfig) => void
   saveChart?: (chart: ChartConfig) => void
   openSource: (trigger: HTMLElement) => void
   openChartOptions?: (trigger: HTMLElement, info: { schema: ResultSchema; auto: ChartConfig }) => void
@@ -105,7 +106,7 @@ export class SqlQueryBody {
             const cur = opts.spec()
             if (!cur) return Promise.resolve({ ok: false, text: t('ui.sql.askEmpty') })
             const from = cur.sql
-            const error = this.last?.status === 'error' ? this.note.textContent ?? '' : ''
+            const error = sqlModelError(this.last)
             return port.write(
               { need, code: from, error },
               {
@@ -114,8 +115,7 @@ export class SqlQueryBody {
                   const now = opts.spec()
                   if (!now || now.sql !== from) return { ok: false, text: t('ui.ask.changed') }
                   const next: SqlQuerySpec = { ...now, sql }
-                  opts.saveSpec(next)
-                  if (chart) opts.saveChart?.(chart)
+                  opts.saveSpec(next, chart)
                   return { ok: true }
                 },
               },
@@ -298,30 +298,22 @@ export class SqlQueryBody {
     this.opts.onState({ count: sqlCountText(reply), pending: false })
     if ((view?.kind ?? 'table') === 'chart') {
       const compiled = compileChartOption(view?.chart, reply)
-      const read = readChartOptionValue(compiled.option)
-      if (read.ok) {
-        this.chart ??= createSqlChart({
-          open: (id) => this.opts.openBlock(id),
-          failed: () => {
-            this.note.textContent = t('ui.sql.chartFailed')
-          },
-        })
-        if (this.chart.el.parentElement !== this.body) this.body.replaceChildren(this.chart.el)
-        this.el.dataset.face = 'chart'
-        this.chart.paint(compiled.reply, read.option)
-        if (compiled.problems.length > 0) {
-          const text = compiled.problems.map((problem) => t(problem.id, problem.params)).join('; ')
-          this.note.textContent = text
-          this.note.title = text
-          this.chartRepair.hidden = !this.opts.saveChart
-        }
-        return
+      this.chart ??= createSqlChart({
+        open: (id) => this.opts.openBlock(id),
+        failed: () => {
+          this.note.textContent = t('ui.sql.chartFailed')
+        },
+      })
+      if (this.chart.el.parentElement !== this.body) this.body.replaceChildren(this.chart.el)
+      this.el.dataset.face = 'chart'
+      this.chart.paint(compiled.reply, compiled.option)
+      if (compiled.problems.length > 0) {
+        const text = compiled.problems.map((problem) => t(problem.id, problem.params)).join('; ')
+        this.note.textContent = text
+        this.note.title = text
+        this.chartRepair.hidden = !this.opts.saveChart
       }
-      // 图表配置坏了：仍把能看的表格画出来，把原因留在状态行；不让整块变空白
-      this.note.textContent = t(read.id, read.params)
-      this.note.title = this.note.textContent
-      this.fix.hidden = !this.ask
-      this.chartRepair.hidden = !this.opts.saveChart
+      return
     }
     this.deleteChart()
     this.el.dataset.face = paintSqlResult(this.body, reply as SqlRows)

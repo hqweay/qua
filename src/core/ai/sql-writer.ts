@@ -10,7 +10,7 @@ import { readChartConfig, type ChartConfig } from '../query/sql-chart.ts'
 import { resultSchemaOf, type ResultSchema } from '../query/sql-schema.ts'
 import { sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
 import { chartIntent, writeChartConfig } from './chart-writer.ts'
-import { writeCode, type AskModel, type WriteRequest, type WriteResult } from './code-writer.ts'
+import { writeCode, writeProblem, type AskModel, type WriteProblem, type WriteRequest, type WriteResult } from './code-writer.ts'
 
 export interface SqlVocab {
   tags: readonly string[]
@@ -61,10 +61,14 @@ const TOKEN = /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'|"(?:[^"]|"")*"|[\p
 const unquote = (s: string): string => s.slice(1, -1).replaceAll("''", "'")
 
 /** 跑之前就看得出的错：名字不存在（只会查出空结果，不报错）、把今天写死（明天就错） */
-export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need: string): string[] {
+export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need: string): WriteProblem[] {
   const tokens = [...code.matchAll(TOKEN)].map((m) => m[0]).filter((x) => !x.startsWith('--') && !x.startsWith('/*'))
   const known = { tag: new Set(vocab.tags), field: new Set(vocab.fields.map((f) => f.name)) }
-  const issues = new Set<string>()
+  const issues = new Map<string, WriteProblem>()
+  const add = (problem: WriteProblem): void => {
+    const key = `${problem.code}\0${JSON.stringify(problem.params ?? {})}`
+    if (!issues.has(key)) issues.set(key, problem)
+  }
   tokens.forEach((token, i) => {
     const column = token.toLowerCase()
     if (column !== 'tag' && column !== 'field') return
@@ -74,29 +78,34 @@ export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need
     if (next === 'in' && tokens[i + 2] === '(')
       for (let j = i + 3; j < tokens.length && tokens[j] !== ')'; j++) if (tokens[j]!.startsWith("'")) values.push(tokens[j]!)
     for (const name of values.map(unquote))
-      if (!known[column].has(name)) issues.add(t(column === 'tag' ? 'ui.sql.aiNoTag' : 'ui.sql.aiNoField', { name, all: some([...known[column]], 40) }))
+      if (!known[column].has(name))
+        add(writeProblem(column === 'tag' ? 'sql.unknown_tag' : 'sql.unknown_field', column === 'tag' ? 'ui.sql.aiNoTag' : 'ui.sql.aiNoField', { name, all: some([...known[column]], 40) }))
   })
   const year = today.slice(0, 4)
   for (const literal of tokens.filter((x) => x.startsWith("'")).map(unquote))
     if (new RegExp(`^${year}(?:$|[-%/])`).test(literal) && !need.includes(literal.replace(/[-%/]+$/, '')) && !need.includes(year))
-      issues.add(t('ui.sql.aiFrozenDate', { value: literal }))
-  return [...issues]
+      add(writeProblem('sql.frozen_date', 'ui.sql.aiFrozenDate', { value: literal }))
+  return [...issues.values()]
 }
 
-async function tryRun(code: string, deps: SqlWriterDeps): Promise<{ problem: string; schema: ResultSchema | null }> {
+async function tryRun(code: string, deps: SqlWriterDeps): Promise<{ problem: WriteProblem | null; schema: ResultSchema | null }> {
   // 控件的类型不影响试跑：全部按「没填」跑一遍
   const values = Object.fromEntries(sqlControlsOf(code, () => null).map((c) => [c.name, null]))
   const reply = await deps.run(code, values)
-  if (reply.status === 'ok') return { problem: '', schema: resultSchemaOf(reply) }
-  if (reply.status === 'indexing') return { problem: t('ui.sql.indexing'), schema: null }
+  if (reply.status === 'ok') return { problem: null, schema: resultSchemaOf(reply) }
+  if (reply.status === 'indexing') return { problem: writeProblem('sql.indexing', 'ui.sql.indexing'), schema: null }
   const m = sqlErrorMessage(reply)
-  return { problem: `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`, schema: null }
+  const message = `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`
+  return {
+    problem: { code: 'sql.runtime', params: { kind: reply.code, detail: reply.detail }, message },
+    schema: null,
+  }
 }
 
 /** 检查加试跑，一共有哪些毛病 */
-export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<string[]> => {
+export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<WriteProblem[]> => {
   const run = await tryRun(code, deps)
-  return [...checkSqlDraft(code, deps.vocab, deps.today, need), run.problem].filter(Boolean)
+  return [...checkSqlDraft(code, deps.vocab, deps.today, need), ...(run.problem ? [run.problem] : [])]
 }
 
 export async function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<SqlWriteResult> {
@@ -109,7 +118,7 @@ export async function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Pro
     problems: async (code) => {
       const run = await tryRun(code, deps)
       if (run.schema !== null) schema = run.schema
-      return [...checkSqlDraft(code, deps.vocab, deps.today, req.need), run.problem].filter(Boolean)
+      return [...checkSqlDraft(code, deps.vocab, deps.today, req.need), ...(run.problem ? [run.problem] : [])]
     },
     ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'sql') } : {}),
   })

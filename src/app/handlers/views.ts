@@ -9,6 +9,7 @@ import type { Handler } from '../../core/infra/ports.ts'
 import { canonicalQuerySource } from '../../core/query/query-view.ts'
 import { isQueryNode, type QueryNode, type QuerySpec } from '../../core/query/query.ts'
 import type { SqlQuerySpec } from '../../core/query/sql.ts'
+import type { ChartConfig } from '../../core/views/view.ts'
 import { openAskRow } from '../../view/editor/code-projections/ask-row.ts'
 import { curBlock, ownerOrCur, S } from './shared.ts'
 
@@ -81,7 +82,7 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (!owner || !viewId) return false
     const chart = a.chart
     if (!chart || typeof chart !== 'object' || Array.isArray(chart)) return false
-    return app.viewSetChart(owner, viewId, chart as import('../../core/views/view.ts').ChartConfig)
+    return app.viewSetChart(owner, viewId, chart as ChartConfig)
   },
   /** 页签方向：横向／纵向（只认这两档；是不是页签视图由命令层判） */
   'core.view/set-tabs-direction': (a, app) => {
@@ -226,6 +227,15 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     const spec = a.spec as QuerySpec | SqlQuerySpec | undefined
     if (!owner || !spec || typeof spec !== 'object') return false
     return app.setQuerySpec(owner, canonicalQuerySource(spec) ?? spec)
+  },
+  /** AI 一次写回 SQL 与图表配置：只认 chart 视图，由拥有者一次写入 */
+  'core.query/set-spec-chart': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const spec = a.spec as QuerySpec | SqlQuerySpec | undefined
+    const viewId = S(a.viewId)
+    const chart = a.chart
+    if (!owner || !spec || typeof spec !== 'object' || viewId === '' || !chart || typeof chart !== 'object' || Array.isArray(chart)) return false
+    return app.setQuerySpecChart(owner, canonicalQuerySource(spec) ?? spec, viewId, chart as ChartConfig)
   },
   /** 打开条件构建器（纯 UI 浮层，落在装配层） */
   'core.query/open-builder': (a, app) => {

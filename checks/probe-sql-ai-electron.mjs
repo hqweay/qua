@@ -125,7 +125,7 @@ try {
   ;[ok, got] = await until((f) => f.face === 'cards')
   check('第三稿跑通，直接画出来，输入框收起', ok && got.cards.length === 1 && got.ask === null && (await source()).startsWith('SELECT count(*)'), got)
   await shot('ai-done')
-  check('退回去时带着原因', /没有「不存在的标签」这个标签/.test(seen[1] ?? '') && /cuont/.test(seen[2] ?? ''), seen.map((s) => s.slice(-300)))
+  check('退回去时带着原因', /sql\.unknown_tag .*不存在的标签/.test(seen[1] ?? '') && /cuont/.test(seen[2] ?? ''), seen.map((s) => s.slice(-300)))
   check('发出去的有标签名，没有笔记内容', seen.every((s) => !s.includes('秘密内容不外传')) && /Tags: .*任务/.test(seen[0] ?? ''), seen[0]?.slice(-500))
 
   await page.locator('#editor .blk-sql-body').hover()
@@ -153,7 +153,7 @@ try {
   script = [fence('SELECT id, name AS 名称 FROM blocks LIMIT 3')]
   await page.locator('#editor .blk-sql-fix').click()
   ;[ok, got] = await until((f) => f.rows.length === 3)
-  check('点一下就修好，不用再说话', ok && /It failed: 没有「titel」这一列/.test(seen.at(-1)), { got, sent: seen.at(-1)?.slice(-200) })
+  check('点一下就修好，不用再说话', ok && /It failed: sql\.error .*no such column: titel/.test(seen.at(-1)), { got, sent: seen.at(-1)?.slice(-200) })
   await page.waitForTimeout(300)
   await page.locator('#editor .blk-flow', { hasText: '秘密内容不外传' }).first().click()
   await page.keyboard.press("ControlOrMeta+z")
@@ -194,6 +194,16 @@ try {
   })
   check('AI 配图：第二段写出语义配置：饼图、标签列、条数列，仅存语义字段', chartConfig?.kind === 'pie' && chartConfig?.x === '标签' && chartConfig?.y?.[0] === '条数' && chartConfig?.echarts === undefined, chartConfig)
   check('AI 配图：第二阶段看到列名与类型，不带行数据', /标签 \[category\]/.test(seen.at(-1) ?? '') && /条数 \[numeric\]/.test(seen.at(-1) ?? '') && seen.every((s) => !s.includes('秘密内容不外传')), seen.at(-1)?.slice(-400))
+  await page.locator('#editor .blk-flow', { hasText: '饼图数据' }).first().click()
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.waitForTimeout(500)
+  const undone = await page.evaluate(() => {
+    const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+    const b = qs.at(-1)
+    const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+    return { sql: b?.props?._query?.sql, chart: v?.chart }
+  })
+  check('AI 写 SQL 与图表配置是一笔撤销：一次 ⌘Z 一起回退', /substr\(created/.test(undone.sql ?? '') && undone.chart === undefined, undone)
 } finally {
   await app.close()
   server.close()

@@ -1528,6 +1528,8 @@ export interface App {
    *    条件变了（⇒ `specKey` 变）那一处会自动重算，不会出现「旧条件 ＋ 新结果」。
    */
   setQuerySpec(owner: ViewOwnerRef, spec: QuerySpec | SqlQuerySpec): boolean
+  /** AI 一次写回 SQL 与图表配置：只能写到 chart 视图，同一笔事务、一条撤销 */
+  setQuerySpecChart(owner: ViewOwnerRef, spec: QuerySpec | SqlQuerySpec, viewId: string, chart: ChartConfig): boolean
   /** 新建查询块（内容对象：能被引用、能进回收站） */
   createQuery(name: string, spec: QuerySpec | SqlQuerySpec, parentId?: string): string
   /**

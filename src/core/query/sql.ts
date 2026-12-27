@@ -116,6 +116,13 @@ export function sqlParams(sql: string): string[] {
   return out
 }
 
+/** 给模型看的稳定 SQL 错误；不随界面语言变 */
+export function sqlModelError(reply: SqlReply | null | undefined): string {
+  if (!reply || reply.status === 'ok') return ''
+  if (reply.status === 'indexing') return 'sql.indexing'
+  return `sql.error ${JSON.stringify({ kind: reply.code, detail: reply.detail })}`
+}
+
 /** SQLite 的英文报错 → 界面文案；认不出的原样给，不吞掉线索 */
 export function sqlErrorMessage(e: { code: SqlErrorCode; detail: string }): { id: MsgId; params: Record<string, string> } {
   const tables = SQL_TABLES.join(', ')

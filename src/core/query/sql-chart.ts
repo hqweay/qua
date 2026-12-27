@@ -18,7 +18,7 @@ const CONFIG_KEYS: readonly string[] = ['kind', 'x', 'y', 'horizontal', 'stack',
 const DROPPED = new Set(['link', 'sublink', 'target', 'subtarget', 'renderMode', 'extraCssText', 'className', 'appendTo', 'appendToBody', '__proto__'])
 
 export type ChartOption = Record<string, unknown>
-export type ChartRead = { ok: true; option: ChartOption } | { ok: false; id: MsgId; params: Record<string, string> }
+export type ChartRead = { ok: true; option: ChartOption } | { ok: false; code: string; id: MsgId; params: Record<string, string> }
 
 /** 基础图表类型：结构化配置只让用户选这些，ECharts 细节留在 `echarts` */
 export const CHART_KINDS = ['bar', 'line', 'area', 'pie', 'scatter'] as const
@@ -41,7 +41,7 @@ export interface ChartConfig {
   echarts?: ChartOption
 }
 
-export type ChartConfigRead = { ok: true; config: ChartConfig } | { ok: false; id: MsgId; params: Record<string, string> }
+export type ChartConfigRead = { ok: true; config: ChartConfig } | { ok: false; code: string; id: MsgId; params: Record<string, string> }
 
 type Plain = Record<string, unknown>
 const isPlain = (v: unknown): v is Plain => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -74,15 +74,15 @@ const fillEach = (base: Plain, over: unknown): unknown => (Array.isArray(over) ?
 export function readChartOptionValue(value: unknown): ChartRead {
   const raw = value
   const series = isPlain(raw) ? (Array.isArray(raw.series) ? raw.series : [raw.series]) : []
-  if (!isPlain(raw) || !series.every(isPlain)) return { ok: false, id: 'ui.sql.chartSeries', params: { types: CHART_SERIES.join(', ') } }
+  if (!isPlain(raw) || !series.every(isPlain)) return { ok: false, code: 'chart.invalid_series', id: 'ui.sql.chartSeries', params: { types: CHART_SERIES.join(', ') } }
   const type = series.find((s) => !CHART_SERIES.includes(String(s.type)))
-  if (type) return { ok: false, id: 'ui.sql.chartType', params: { detail: String(type.type), types: CHART_SERIES.join(', ') } }
+  if (type) return { ok: false, code: 'chart.invalid_type', id: 'ui.sql.chartType', params: { detail: String(type.type), types: CHART_SERIES.join(', ') } }
   const key = Object.keys(raw).find((k) => !CHART_KEYS.includes(k))
-  if (key !== undefined) return { ok: false, id: 'ui.sql.chartKey', params: { detail: key, keys: CHART_KEYS.join(', ') } }
+  if (key !== undefined) return { ok: false, code: 'chart.unknown_key', id: 'ui.sql.chartKey', params: { detail: key, keys: CHART_KEYS.join(', ') } }
   try {
     return { ok: true, option: clean({ ...raw, series }) as ChartOption }
   } catch (e) {
-    if (e instanceof Refused) return { ok: false, id: 'ui.sql.chartImage', params: { detail: e.message } }
+    if (e instanceof Refused) return { ok: false, code: 'chart.image_refused', id: 'ui.sql.chartImage', params: { detail: e.message } }
     throw e
   }
 }
@@ -94,9 +94,9 @@ export function isChartKind(v: unknown): v is ChartKind {
 
 /** 读一份视图里的 chart 配置；结构不合法给原因，不把坏形状收进模型 */
 export function readChartConfig(raw: unknown): ChartConfigRead {
-  if (!isPlain(raw)) return { ok: false, id: 'ui.sql.chartConfigBad', params: {} }
+  if (!isPlain(raw)) return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
   const unknown = Object.keys(raw).find((k) => !CONFIG_KEYS.includes(k))
-  if (unknown !== undefined) return { ok: false, id: 'ui.sql.chartKey', params: { detail: unknown, keys: CONFIG_KEYS.join(', ') } }
+  if (unknown !== undefined) return { ok: false, code: 'chart.unknown_key', id: 'ui.sql.chartKey', params: { detail: unknown, keys: CONFIG_KEYS.join(', ') } }
   if (raw.echarts !== undefined) {
     const read = readChartOptionValue(raw.echarts)
     if (!read.ok) return read
@@ -104,25 +104,25 @@ export function readChartConfig(raw: unknown): ChartConfigRead {
   }
   const out: ChartConfig = {}
   if (raw.kind !== undefined) {
-    if (!isChartKind(raw.kind)) return { ok: false, id: 'ui.sql.chartKind', params: { detail: String(raw.kind), types: CHART_KINDS.join(', ') } }
+    if (!isChartKind(raw.kind)) return { ok: false, code: 'chart.invalid_kind', id: 'ui.sql.chartKind', params: { detail: String(raw.kind), types: CHART_KINDS.join(', ') } }
     out.kind = raw.kind
   }
   if (raw.x !== undefined) {
-    if (typeof raw.x !== 'string') return { ok: false, id: 'ui.sql.chartConfigBad', params: {} }
+    if (typeof raw.x !== 'string') return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
     const x = raw.x.trim()
     if (x !== '') out.x = x
   }
   if (raw.y !== undefined) {
-    if (!Array.isArray(raw.y) || raw.y.some((v) => typeof v !== 'string')) return { ok: false, id: 'ui.sql.chartConfigBad', params: {} }
+    if (!Array.isArray(raw.y) || raw.y.some((v) => typeof v !== 'string')) return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
     const y = [...new Set(raw.y.map((v) => v.trim()).filter((v) => v !== ''))]
     if (y.length > 0) out.y = y
   }
   if (raw.horizontal !== undefined) {
-    if (typeof raw.horizontal !== 'boolean') return { ok: false, id: 'ui.sql.chartConfigBad', params: {} }
+    if (typeof raw.horizontal !== 'boolean') return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
     if (raw.horizontal) out.horizontal = true
   }
   if (raw.stack !== undefined) {
-    if (typeof raw.stack !== 'boolean') return { ok: false, id: 'ui.sql.chartConfigBad', params: {} }
+    if (typeof raw.stack !== 'boolean') return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
     if (raw.stack) out.stack = true
   }
   return { ok: true, config: out }

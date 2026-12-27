@@ -1754,7 +1754,14 @@ export class ViewHost {
         },
         view: () => this.view,
         ...(this.deps.sql ? { port: this.deps.sql } : {}),
-        saveSpec: (spec) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec }),
+        saveSpec: (spec, chart) => {
+          const v = this.view
+          if (chart && v && v.kind === 'chart' && v.id !== '') {
+            this.deps.invoke('core.query/set-spec-chart', { owner: this.writeOwner, spec, viewId: v.id, chart })
+            return
+          }
+          this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec })
+        },
         saveChart: (chart) => {
           const v = this.view
           if (!v || v.kind !== 'chart' || v.id === '') return

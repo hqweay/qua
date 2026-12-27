@@ -4,10 +4,9 @@
  * 结果 schema 来自已经试跑通过的 SQL；模型拿不到行数据或笔记正文。
  */
 import { CHART_SKILL_TEXT } from '../fixtures/chart-skill.ts'
-import { t } from '../infra/msg.ts'
 import { chartProblemsOf, readChartConfig } from '../query/sql-chart.ts'
 import type { ResultSchema } from '../query/sql-schema.ts'
-import { writeCode, type AskModel, type WriteResult } from './code-writer.ts'
+import { writeCode, writeProblem, type AskModel, type WriteResult } from './code-writer.ts'
 
 const CHART_INTENT = /(?:图|chart|plot|柱|折线|面积|饼|散点|环形|堆叠|横向|bar|line|area|pie|scatter|stack|horizontal)/i
 
@@ -50,13 +49,15 @@ export async function writeChartConfig(
         try {
           raw = JSON.parse(code)
         } catch (e) {
-          return [t('ui.sql.chartJson', { detail: e instanceof Error ? e.message : '' })]
+          return [writeProblem('chart.invalid_json', 'ui.sql.chartJson', { detail: e instanceof Error ? e.message : '' })]
         }
-        if (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && 'echarts' in raw) return [t('ui.sql.chartAiNoAdvanced')]
+        if (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && 'echarts' in raw) {
+          return [writeProblem('chart.ai_no_advanced', 'ui.sql.chartAiNoAdvanced')]
+        }
         const read = readChartConfig(raw)
-        if (!read.ok) return [t(read.id, read.params)]
-        if (Object.keys(read.config).length === 0) return [t('ui.sql.chartConfigBad')]
-        return chartProblemsOf(read.config, schema).map((p) => t(p.id, p.params))
+        if (!read.ok) return [writeProblem(read.code, read.id, read.params)]
+        if (Object.keys(read.config).length === 0) return [writeProblem('chart.empty_config', 'ui.sql.chartConfigBad')]
+        return chartProblemsOf(read.config, schema).map((p) => writeProblem(`chart.${p.code.replaceAll('-', '_')}`, p.id, p.params))
       },
       ...(deps.onRound ? { onRound: deps.onRound } : {}),
     },

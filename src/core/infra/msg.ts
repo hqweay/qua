@@ -1970,6 +1970,7 @@ export const MSG = {
   'cmd.mount.set-view': '这一栏的看法',
   'cmd.mount.set-derived-lens': '这一栏的筛选与排序',
   'cmd.query.set-spec': '写查询条件',
+  'cmd.query.set-spec-chart': '写查询与图表配置',
   'cmd.query.create': '新建查询块',
   'cmd.query.insert': '插入查询块',
   'cmd.query.open-builder': '编辑查询条件…',

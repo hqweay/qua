@@ -368,6 +368,7 @@ export const EN3 = {
   'cmd.mount.set-view': 'View for this dock',
   'cmd.mount.set-derived-lens': 'Filter and sort for this dock',
   'cmd.query.set-spec': 'Edit query conditions',
+  'cmd.query.set-spec-chart': 'Write query and chart config',
   'cmd.query.create': 'New query block',
   'cmd.query.insert': 'Insert query block',
   'cmd.query.open-builder': 'Edit query conditions...',

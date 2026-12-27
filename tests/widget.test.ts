@@ -76,7 +76,7 @@ test('页面里的 SQL 逐条检查加试跑；页面本身一行都不执行', 
   const s = stage([fence(`<script>qua.query("select 1 from tags where tag = '阅读'")</script>`), fence(`<script>qua.query("select 1 from tags where tag = '读书'")</script>`)])
   const r = await writeWidget({ need: '看板', code: '', error: '' }, s.deps)
   assert.equal(r.status, 'ok')
-  assert.match(s.asked[1]!, /没有「阅读」这个标签/)
+  assert.match(s.asked[1]!, /sql\.unknown_tag \{"name":"阅读","all":"读书"\}/)
   assert.equal(s.ran.length, 2)
 })
 
