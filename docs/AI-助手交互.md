@@ -234,16 +234,18 @@
 - `src/app/wiring/assistant-completion.ts` 与 `src/app/retrieval/assistant-rows.ts` 提供 `@`／`#`／`/` 候选（`/` 菜单只列已启用技能、带来源徽标与图标，选中插入可读 `/技能名 `）；`assistant-completion.ts` 负责选中后收起与完成态抑制，以及外点/空格/失焦/窗口失焦与切会话视图时的统一收起（`dismissAssistantCompletion`）；`src/core/ai/skill-slash.ts` 负责斜杠命令 token 的解析/过滤/选中技能，`src/core/ai/skill-files.ts` 与 `electron/ai/skills.ts` 只读扫描本机 Codex/OpenCode/Claude 技能目录。`src/app/wiring/docks.ts`、`src/ui/chrome/pin-bar.ts` 管理顶栏入口条；`src/ui/settings/settings-face.ts`、`ai-providers.ts`、`ai-config.ts` 负责设置分区、提供商表单、模型选择与全局系统提示词（提供商页顶部）；`src/ui/settings/ai-capabilities.ts` 负责按来源分组的 Skills（无新建表单）/外部 MCP/网页设置；连接、模型选择和配方边界沿用既有实现。
 - `src/styles/assistant-chat.css`、`assistant-questions.css`、`assistant-rail.css`、`assistant-drop.css`、`assistant-completion.css`、`assistant-reasoning.css`、`assistant-permission.css`、`assistant-attachments.css`、`assistant-quote-editor.css`、`center.css`、`overlays.css`、`shell.css`、`tokens.css` 分管面板定位、控件与主题。沿用这些边界，不另建主题系统。链接站点图标由 `electron/link-favicon.ts`（主进程受控抓取与内存缓存）、`src/view/link-favicons.ts`（设备侧有界缓存与兜底地球）、`electron/preload.ts` 的 `fetchLinkFavicon` IPC 与设置页开关装配，缓存读写经 `core/storage/local-storage.ts` 的 `readRawSync`/`writeRawSync` 收口；页签拖拽排序由 `src/ui/dock/slot-tabs.ts` 与 `src/app/wiring/docks.ts` 的 `reorderTab` 接线（普通页签同侧重排与跨侧移入，卡片/窗口实例由 `DockWindows` 与 `viewKey(side, tabId, key)` 按 tab 隔离）。
 
-## 后续：查询/图表 AI 与助手统一（未实现）
+## 后续：查询 / 图表 / HTML 小工具的 AI 与助手统一（未实现）
 
-> 2026-12-27 登记，方向待讨论，不代表当前实现。
+> 2026-12-27 登记，方向待讨论，不代表当前实现。HTML 小工具也纳入这条统一线。
 
-查询块里的「让 AI 写」目前是块内局部动作，有自己的请求入口、SQL／图表校验与写回链路。后续将这部分与助手收成同一套：
+查询块里的「让 AI 写」和 HTML 小工具的 AI 生成目前都是块内局部动作，各自有请求入口、校验与写回链路。后续将这些能力与助手收成同一套：
 
-- 同一需求可以从助手发起，也可以从查询块发起；两边共用同一份任务描述、能力边界、校验与写回协议。
+- 同一需求可以从助手发起，也可以从查询块／HTML 小工具发起；两边共用同一份任务描述、能力边界、校验与写回协议。
 - 查询结果列 schema、SQL 生成、语义图表配置（不写 ECharts 高级配置）作为助手的一等能力；助手既能新建，也能发现并修改已有查询／图表。
+- HTML 小工具的 AI 生成、预览、按代码指纹允许运行、修改后重新批准也进入助手交互；统一使用结构化校验与问题反馈，不另起一条 AI 调用路径或第二份任务状态。
+- HTML 小工具自身的概念、能力表、允许列表和与查询契约的关系仍需再统一；内建运行形态（含是否继续使用独立页面 guest）留到那轮一起拍，目前先保持现状。
 - 写回仍走命令、事务与撤销；保留「只看笔记／需同意／自动档」的权限语义，不增加第三条 AI 调用路径或第二份任务状态。
-- 开始整合助手与查询／图表生成时再拍具体交互与落点。
+- 开始整合助手与查询／图表／HTML 小工具生成时再拍具体交互与落点。
 
 ## 验证与限制
 
