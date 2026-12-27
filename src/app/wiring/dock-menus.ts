@@ -6,7 +6,7 @@
  * 咬合变成显式的 deps 清单——一半来自 `setupDocks` 的返回（状态的家在那边），
  * 一半是装配层的活引用（换库/焦点切换会变的，一律现取，不传值）。
  */
-import { activeDockTab, aliasesOf, canFillTab, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, isRecordHost, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
+import { activeDockTab, aliasesOf, canFillTab, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, hasPrimaryBody, isCardCollapsed, isLeafEntry, isRecordHost, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -132,6 +132,16 @@ export function setupCardMenus(deps: DockMenusDeps) {
       },
       ...(isWindow
         ? [
+            ...(b && hasPrimaryBody(b)
+              ? [
+                  {
+                    id: 'onlyMain',
+                    label: st.focus ? t('ui.dock.showFull') : t('ui.dock.onlyMain'),
+                    icon: 'lucide:eye',
+                    selected: st.focus === true,
+                  },
+                ]
+              : []),
             {
               id: 'pin',
               label: st.pinned ? t('ui.dock.unpinCard') : t('ui.dock.pinCard'),
@@ -192,6 +202,9 @@ export function setupCardMenus(deps: DockMenusDeps) {
             return
           case 'solo':
             st.onToggleSolo()
+            return
+          case 'onlyMain':
+            st.onToggleFocus?.()
             return
           case 'pin':
             st.onTogglePin?.()

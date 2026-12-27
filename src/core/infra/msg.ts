@@ -274,6 +274,8 @@ export const MSG = {
   'ui.dock.collapseCard': '收起这张卡',
   'ui.dock.expandCard': '展开这张卡',
   'ui.dock.soloCard': '只看这张卡',
+  'ui.dock.onlyMain': '只看主要内容',
+  'ui.dock.showFull': '完整显示',
   'ui.dock.unsoloCard': '退出单卡',
   'ui.dock.pinCard': '常驻（重启后保留）',
   'ui.dock.unpinCard': '取消常驻（重启后清掉）',

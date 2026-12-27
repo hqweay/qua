@@ -1,0 +1,153 @@
+/**
+ * 侧槽卡片「只看主要内容」真机走查：
+ * - 同一个 SQL 查询块在左右槽各摆一张；右槽切 focus 后左槽保持完整；
+ * - focus 卡片里块行 chrome 隐藏、查询头/筛选隐藏、图表仍可见且铺满卡片；
+ * - 编辑器宿主变只读（不是隐藏一个可编辑标题）；切回完整恢复；
+ * - 设备偏好落盘，重载后仍保留。
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { _electron } from 'playwright-core'
+
+const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
+const dir = mkdtempSync(join(tmpdir(), 'qua-dock-focus-'))
+const env = { ...process.env }
+delete env.ELECTRON_RUN_AS_NODE
+
+let failed = 0
+const check = (name, ok, got) => {
+  if (!ok) failed++
+  console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : `  ${JSON.stringify(got)}`}`)
+}
+
+const quiet = process.env.QUA_SHOW ? [] : ['-r', join(ROOT, 'checks/quiet-window.cjs')]
+const app = await _electron.launch({ args: [...quiet, ROOT, `--user-data-dir=${dir}`], env, timeout: 30_000 })
+try {
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => check('没有未捕获的错误', false, e.message))
+  const waitReady = () => page.waitForFunction(() => Boolean(window.__qua))
+  await waitReady()
+  const invoke = (name, args = {}) => page.evaluate(([n, a]) => window.__qua.invoke(n, a), [name, args])
+  const shot = async (name) => {
+    if (!process.env.QUA_SHOT) return
+    await page.waitForTimeout(350)
+    await page.screenshot({ path: join(process.env.QUA_SHOT, `${name}.png`), animations: 'disabled' })
+  }
+
+  const sqlBlock = () =>
+    page.evaluate(() => {
+      const blocks = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+      return blocks.at(-1)?.id ?? null
+    })
+
+  const card = (side, id) => page.locator(`#dock-${side}-stack > .dock-card[data-card-id="${id}"]`)
+  const openCardMenu = async (side, id) => {
+    await card(side, id).locator(':scope > .dock-card-head').click({ button: 'right' })
+    await page.locator('.layer-item').first().waitFor()
+  }
+  const pickCardMenu = async (label) => {
+    await page.locator('.layer-item').filter({ hasText: label }).first().click()
+    await page.waitForTimeout(300)
+  }
+  const cardState = (side, id) =>
+    card(side, id).evaluate((el) => {
+      const editor = el.querySelector('.dock-window-editor')
+      const head = el.querySelector('.queryview-head')
+      const filters = el.querySelector('.blk-sql-filters')
+      const flow = el.querySelector('.blk > .blk-flow')
+      const left = el.querySelector('.blk > .left')
+      const body = el.querySelector('.blk > .blk-view-body')
+      const svg = el.querySelector('.blk-sql-chart svg')
+      const chart = svg?.getBoundingClientRect()
+      return {
+        mode: el.dataset.cardMode ?? '',
+        editable: editor?.getAttribute('contenteditable') ?? null,
+        head: head ? getComputedStyle(head).display : null,
+        filters: filters ? getComputedStyle(filters).display : null,
+        flow: flow ? getComputedStyle(flow).display : null,
+        left: left ? getComputedStyle(left).display : null,
+        body: body ? getComputedStyle(body).display : null,
+        chart: chart ? [Math.round(chart.width), Math.round(chart.height)] : null,
+        padding: getComputedStyle(el.querySelector('.dock-card-body')).paddingLeft,
+      }
+    })
+
+  await invoke('core.page/create', { name: '侧槽焦点走查' })
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
+  await page.keyboard.type('甲')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/sql')
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-sql-read').waitFor()
+  await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
+  const input = page.locator('.sql-source-code .cm-content').last()
+  await input.waitFor()
+  await input.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText(
+    "SELECT '甲' AS 类别, 18 AS 数量 UNION ALL SELECT '乙', 42 UNION ALL SELECT '丙', 27",
+  )
+  await page.locator('.sql-source-save').last().click()
+  await page.waitForTimeout(200)
+  await page.locator('#editor .qv-view-current').last().click()
+  await page.locator('.viewgrid [data-view-pick="chart"]').last().click()
+  await page.waitForTimeout(300)
+  const id = await sqlBlock()
+  check('查询块能打开图表视图', typeof id === 'string' && (await page.locator('#editor .blk-sql-chart svg').count()) > 0, id)
+
+  await invoke('core.dock/open-block', { blockId: id, side: 'left' })
+  await invoke('core.dock/open-block', { blockId: id, side: 'right' })
+  await card('left', id).waitFor()
+  await card('right', id).waitFor()
+  await page.waitForTimeout(500)
+  const before = await cardState('right', id)
+  check('初始两张卡都是完整显示，图表在卡里', before.mode === '' && before.editable === 'true' && before.chart !== null, before)
+
+  await openCardMenu('right', id)
+  await pickCardMenu('常驻')
+  await openCardMenu('right', id)
+  await pickCardMenu('只看主要内容')
+  const focusRight = await cardState('right', id)
+  const focusLeft = await cardState('left', id)
+  check(
+    '右卡切为只看主要内容：行 chrome/查询头/筛选隐藏，只留图表',
+    focusRight.mode === 'focus' &&
+      focusRight.editable === 'false' &&
+      focusRight.head === 'none' &&
+      (focusRight.filters === null || focusRight.filters === 'none') &&
+      focusRight.flow === 'none' &&
+      focusRight.left === 'none' &&
+      focusRight.body !== 'none' &&
+      focusRight.chart !== null &&
+      focusRight.chart[0] > 0 &&
+      focusRight.chart[1] > 0 &&
+      focusRight.padding === '0px',
+    focusRight,
+  )
+  check('同一块在左槽保持完整显示（模式按卡片实例独立）', focusLeft.mode === '' && focusLeft.editable === 'true', focusLeft)
+  await shot('focus-card')
+
+  await openCardMenu('right', id)
+  await pickCardMenu('完整显示')
+  const restored = await cardState('right', id)
+  check('切回完整显示恢复可编辑与查询头', restored.mode === '' && restored.editable === 'true' && restored.head !== 'none' && restored.left !== 'none', restored)
+
+  await openCardMenu('right', id)
+  await pickCardMenu('只看主要内容')
+  await page.waitForTimeout(500)
+  await page.reload()
+  await waitReady()
+  await card('right', id).waitFor()
+  await page.waitForTimeout(500)
+  const reloaded = await cardState('right', id)
+  check('重载后仍记得右卡只看主要内容', reloaded.mode === 'focus' && reloaded.editable === 'false' && reloaded.chart !== null, reloaded)
+} finally {
+  await app.close()
+  rmSync(dir, { recursive: true, force: true })
+}
+console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项没过`)
+process.exit(failed === 0 ? 0 : 1)

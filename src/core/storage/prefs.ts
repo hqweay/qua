@@ -582,6 +582,11 @@ export interface DockPrefs {
    */
   pinnedCards: Record<string, true>
   /**
+   * 只看主要数据的窗口卡，按**摆放实例**（`side:tabId:blockId`）存。
+   * 同一块在左右槽/不同页签各自独立；缺省＝完整显示。
+   */
+  focusCards?: Record<string, true>
+  /**
    * 块窗口卡里块树/身体的折叠表，按**摆放实例**（`side:tabId:blockId`，见 `cardInstanceId`）存。
    *
    * 同一块在左/右槽、同侧不同页签各是一份摆放：各自独立、互不广播，也不读/写正文的
@@ -850,6 +855,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
   const pinnedCards: Record<string, true> = {}
   if (dock?.pinnedCards && typeof dock.pinnedCards === 'object' && !Array.isArray(dock.pinnedCards)) {
     for (const [k, v] of Object.entries(dock.pinnedCards)) if (v === true && k !== '') pinnedCards[k] = true
+  }
+  const focusCards: Record<string, true> = {}
+  if (dock?.focusCards && typeof dock.focusCards === 'object' && !Array.isArray(dock.focusCards)) {
+    for (const [k, v] of Object.entries(dock.focusCards)) if (v === true && k !== '') focusCards[k] = true
   }
   const windowFolds: Record<string, FoldSnapshot> = {}
   if (dock?.windowFolds && typeof dock.windowFolds === 'object' && !Array.isArray(dock.windowFolds)) {
@@ -1222,6 +1231,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       topbar,
       collapsedCards,
       pinnedCards,
+      ...(Object.keys(focusCards).length > 0 ? { focusCards } : {}),
       windowFolds,
       seededDefaults: DOCK_SEED_VERSION,
     },

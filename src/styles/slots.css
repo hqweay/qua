@@ -530,6 +530,62 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 .dock-window-body {
   min-width: 0;
 }
+/*
+ * 只看主要内容：卡片 body 只留块的主体身体。
+ * 行 chrome 与查询抬头都藏掉；编辑器宿主已由 BlockEditor 切只读，
+ * 隐藏的 .tx 不是可编辑节点（不是把编辑器藏起来留一个能打字的洞）。
+ */
+.dock-card[data-card-mode='focus'] > .dock-card-body {
+  padding: 0;
+}
+.dock-card[data-card-mode='focus'] .dock-window-body > .mount {
+  display: none;
+}
+.dock-card[data-card-mode='focus'] .dock-window-editor > .sec > .blk {
+  display: block;
+  padding-left: 0;
+  min-height: 0;
+}
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk::after {
+  display: none;
+}
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :not(.blk-view-body):not(.blk-code-body):not(.blk-asset-body):not(.blk-math-body):not(.blk-embed-body) {
+  display: none !important;
+}
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :is(.blk-view-body, .blk-code-body, .blk-asset-body, .blk-math-body, .blk-embed-body) {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: none;
+  margin-inline-start: 0;
+  margin-block-end: 0;
+}
+.dock-card[data-card-mode='focus'] .queryview {
+  margin: 0;
+  padding: 0;
+}
+.dock-card[data-card-mode='focus'] .queryview > :not(.queryview-body),
+.dock-card[data-card-mode='focus'] .queryview .queryview-empty-add {
+  display: none !important;
+}
+.dock-card[data-card-mode='focus'] .queryview-table > .blk-sql-read {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-height: none;
+}
+.dock-card[data-card-mode='focus'] .blk-sql-filters {
+  display: none;
+}
+.dock-card[data-card-mode='focus'] .blk-sql-chart {
+  height: clamp(220px, 38vh, 360px);
+  padding: var(--ui-gap-2);
+}
+.dock-card[data-card-mode='focus'] .blk-code-body {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  max-height: none;
+}
 .queryview[data-surface='dock'] {
   margin-top: var(--ui-gap-3);
   padding-top: var(--ui-gap-2);

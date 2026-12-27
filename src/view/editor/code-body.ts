@@ -115,6 +115,7 @@ function takePendingEdit(blockId: string): boolean {
  * 镜像里各有一份壳，进的是发键这台编辑器自己的那一份。
  */
 export function enterCodeBody(blockId: string, ed: BlockEditor): boolean {
+  if (ed.readOnly) return false
   for (const body of liveBodies) {
     if (body.blockId !== blockId) continue
     if (!body.belongsTo(ed)) continue
@@ -266,14 +267,15 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     if (e.button !== 0) return
     downAt = { x: e.clientX, y: e.clientY }
   }
-  const onReadMouseUp = (e: MouseEvent) => {
-    if (!downAt || e.button !== 0) return
-    const dx = e.clientX - downAt.x
-    const dy = e.clientY - downAt.y
-    downAt = null
-    if (!isClickEditGesture(dx, dy)) return // 拖选：划选照常，不进写态
-    if (isLinkTarget(e.target)) return // 链接优先
-    if (proj?.ownsClicks?.()) return
+   const onReadMouseUp = (e: MouseEvent) => {
+     if (!downAt || e.button !== 0) return
+     const dx = e.clientX - downAt.x
+     const dy = e.clientY - downAt.y
+     downAt = null
+     if (!isClickEditGesture(dx, dy)) return // 拖选：划选照常，不进写态
+     if (isLinkTarget(e.target)) return // 链接优先
+     if (proj?.ownsClicks?.()) return
+     if (opts.getEd?.()?.readOnly) return
     // 点哪落哪：只有文本投影有「可数的字」可映射；图表/映射失败走落点规则的兜底
     const mapped = projIsText ? readCaretOffsetAt(proj?.el ?? null, e.clientX, e.clientY) : undefined
     enterEdit(true, mapped)

@@ -32,6 +32,7 @@ import {
   findByAlias,
   insertBarEntry,
   isBarEntry,
+  hasPrimaryBody,
   isCardCollapsed,
   isLeafEntry,
   locateBarEntry,
@@ -279,6 +280,52 @@ export function setupDocks(deps: DocksDeps) {
     if (entry.kind !== 'block') return
     if (fromSide === toSide && fromTabId === toTabId) return
     putWindowFold(toSide, toTabId, entry, takeWindowFold(fromSide, fromTabId, entry))
+  }
+
+  /** 侧槽「只看主要内容」也是摆放实例状态：与窗口折叠/常驻同一组搬移规则 */
+  const takeCardFocus = (side: 'left' | 'right', tabId: string, entry: DockEntry): boolean => {
+    if (entry.kind !== 'block') return false
+    const dock = deps.prefs().dock
+    const key = windowPinKey(side, tabId, entry)
+    const on = dock.focusCards?.[key] === true
+    if (dock.focusCards) delete dock.focusCards[key]
+    return on
+  }
+  const putCardFocus = (side: 'left' | 'right', tabId: string, entry: DockEntry, on: boolean): void => {
+    if (entry.kind !== 'block') return
+    const dock = deps.prefs().dock
+    const key = windowPinKey(side, tabId, entry)
+    if (!on) {
+      if (dock.focusCards) delete dock.focusCards[key]
+      return
+    }
+    dock.focusCards ??= {}
+    dock.focusCards[key] = true
+  }
+  const dropCardFocus = (side: 'left' | 'right', tabId: string, entry: DockEntry): void => {
+    putCardFocus(side, tabId, entry, false)
+  }
+  const moveCardFocus = (
+    fromSide: 'left' | 'right',
+    fromTabId: string,
+    toSide: 'left' | 'right',
+    toTabId: string,
+    entry: DockEntry,
+  ): void => {
+    if (entry.kind !== 'block') return
+    if (fromSide === toSide && fromTabId === toTabId) return
+    putCardFocus(toSide, toTabId, entry, takeCardFocus(fromSide, fromTabId, entry))
+  }
+  const copyCardFocus = (
+    fromSide: 'left' | 'right',
+    fromTabId: string,
+    toSide: 'left' | 'right',
+    toTabId: string,
+    entry: DockEntry,
+  ): void => {
+    if (entry.kind !== 'block') return
+    const on = deps.prefs().dock.focusCards?.[windowPinKey(fromSide, fromTabId, entry)] === true
+    putCardFocus(toSide, toTabId, entry, on)
   }
 
   /** 窗口卡常驻位的读/搬/拷：与折叠同一条摆放隔离口径（只对块窗口生效） */
@@ -624,11 +671,15 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const tab = tabOf(side, tabId)
     const entry = entryOf(side, id, tab.id)
+    const focusable = canFocusEntry(entry)
+    const focus = focusable && entry ? dock.focusCards?.[windowPinKey(side, tab.id, entry)] === true : false
     return {
       // 收起状态只有一份判据（单卡目标那一张此刻展开）；见 `isCardCollapsed`
       collapsed: entry ? isCardCollapsed(dock, tab, entry) : false,
       solo: tab.solo === id,
       pinned: entry ? dock.pinnedCards[windowPinKey(side, tab.id, entry)] === true : dock.pinnedCards[id] === true,
+      ...(focus ? { focus: true } : {}),
+      ...(focusable ? { onToggleFocus: () => toggleCardFocus(side, id, tab.id) } : {}),
       onToggleCollapse: () => toggleCollapse(side, id, tab.id),
       onToggleSolo: () => toggleSolo(side, id, tab.id),
       onTogglePin: () => togglePin(side, id, tab.id),
@@ -636,6 +687,27 @@ export function setupDocks(deps: DocksDeps) {
       // 载荷带 tab：同一块在两叠各摆一份时，落点才知道搬的是哪一份
       onDragStart: (e) => setDragCard(e.dataTransfer, cardInstanceId(side, tab.id, id)),
     }
+  }
+
+  /** 这个条目是不是支持「只看主要内容」的窗口卡 */
+  function canFocusEntry(entry: DockEntry | null | undefined): boolean {
+    if (!entry || entry.kind !== 'block') return false
+    const block = deps.kb.get(entry.block)
+    return block !== undefined && hasPrimaryBody(block)
+  }
+
+  function toggleCardFocus(side: 'left' | 'right', id: string, tabId?: string): void {
+    const dock = deps.prefs().dock
+    const tab = tabOf(side, tabId)
+    const entry = entryOf(side, id, tab.id)
+    if (!entry || !canFocusEntry(entry)) return
+    const key = windowPinKey(side, tab.id, entry)
+    dock.focusCards ??= {}
+    if (dock.focusCards[key] === true) delete dock.focusCards[key]
+    else dock.focusCards[key] = true
+    renderDocks()
+    deps.scheduleDeviceSave()
+    deps.scheduleBadge()
   }
 
   function toggleCollapse(side: 'left' | 'right', id: string, tabId?: string): void {
@@ -878,6 +950,7 @@ export function setupDocks(deps: DocksDeps) {
     if (tab.solo === key) tab.solo = null
     delete dock.collapsedCards[cardStateKey(tab.id, entry)]
     dropWindowFold(side, tab.id, entry)
+    dropCardFocus(side, tab.id, entry)
     // pin 是「这一份摆放」的属性：关掉就结束（别的侧/页签的同块窗口有自己的 pin）。
     delete dock.pinnedCards[windowPinKey(side, tab.id, entry)]
     dissolveIfEmpty(side)
@@ -929,6 +1002,7 @@ export function setupDocks(deps: DocksDeps) {
       delete dock.pinnedCards[windowPinKey(side, tab.id, e)]
       delete dock.collapsedCards[cardStateKey(tab.id, e)]
       dropWindowFold(side, tab.id, e)
+      dropCardFocus(side, tab.id, e)
     }
     renderDocks()
     deps.scheduleDeviceSave()
@@ -989,6 +1063,7 @@ export function setupDocks(deps: DocksDeps) {
           removed.add(k)
           if (t.solo === k) t.solo = null
           dropWindowFold(side, t.id, e)
+          dropCardFocus(side, t.id, e)
         }
         t.cards = after
       }
@@ -1125,7 +1200,10 @@ export function setupDocks(deps: DocksDeps) {
     const i = slot.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
     const closing = slot.tabs[i]!
-    for (const e of closing.cards) dropWindowFold(side, id, e)
+    for (const e of closing.cards) {
+      dropWindowFold(side, id, e)
+      dropCardFocus(side, id, e)
+    }
     slot.tabs.splice(i, 1)
     if (slot.activeTab === id) slot.activeTab = slot.tabs[Math.min(i, slot.tabs.length - 1)]!.id
     saveTabState()
@@ -1162,6 +1240,7 @@ export function setupDocks(deps: DocksDeps) {
     if (tab.solo === key) tab.solo = null
     const full: DockTab = { id: `tab-${uuidv7Hex()}`, title: '', cards: [entry], solo: null, full: true }
     moveWindowFold(side, tab.id, side, full.id, entry)
+    moveCardFocus(side, tab.id, side, full.id, entry)
     moveCardPin(side, tab.id, side, full.id, entry)
     slotOf(side).tabs.push(full)
     slotOf(side).activeTab = full.id
@@ -1280,6 +1359,7 @@ export function setupDocks(deps: DocksDeps) {
     slot.tabs.splice(place === 'before' ? ti : ti + 1, 0, tab)
     for (const e of tab.cards) {
       moveWindowFold(sourceSide, tab.id, side, tab.id, e)
+      moveCardFocus(sourceSide, tab.id, side, tab.id, e)
       moveCardPin(sourceSide, tab.id, side, tab.id, e)
     }
     slot.activeTab = tab.id
@@ -1299,10 +1379,12 @@ export function setupDocks(deps: DocksDeps) {
       found.list.splice(found.index, 1)
       if (srcTab.solo === src.key) srcTab.solo = null
       moveWindowFold(src.side, src.tabId, side, tabId, entry)
+      moveCardFocus(src.side, src.tabId, side, tabId, entry)
       moveCardPin(src.side, src.tabId, side, tabId, entry)
     } else {
       // 同侧复制到另一 tab：新摆放复制源摆放现有的折叠/常驻状态（之后各自独立）
       copyWindowFold(src.side, src.tabId, side, tabId, entry)
+      copyCardFocus(src.side, src.tabId, side, tabId, entry)
       copyCardPin(src.side, src.tabId, side, tabId, entry)
     }
     dstTab.cards.push(entry)
@@ -1886,6 +1968,7 @@ export function setupDocks(deps: DocksDeps) {
     delete dock.pinnedCards[windowPinKey(side, tab.id, entry)]
     delete dock.collapsedCards[cardStateKey(tab.id, entry)]
     dropWindowFold(side, tab.id, entry)
+    dropCardFocus(side, tab.id, entry)
     /**
      * 「这块已经有快捷了吗」问的是**两侧**（含盘里的）：另一侧留着一颗时，
      * 收成不该顺手再造第二颗。左右各放一颗仍然允许，但那是用户主动加的，

@@ -161,7 +161,9 @@ export class DockWindows {
       const title = w.card.querySelector<HTMLElement>('.dock-card-title')
       const name = this.deps.label(entry.blockId)
       if (title && title.textContent !== name) title.textContent = name
-      applyDockCardState(w.card, this.deps.cardState(entry.blockId, entry.tabId))
+      const state = this.deps.cardState(entry.blockId, entry.tabId)
+      applyDockCardState(w.card, state)
+      this.applyFocusMode(entry.key, w, state.focus === true)
       out.set(entry.key, w.card)
     }
     return out
@@ -252,6 +254,7 @@ export class DockWindows {
      */
     const area = this.deps.mountArea(block, instanceKey)
     body.appendChild(area.root)
+    const cardState = this.deps.cardState(blockId, tabId)
     const card = buildDockCard(
       {
         id: blockId,
@@ -264,7 +267,7 @@ export class DockWindows {
         pinnable: true,
         close: { title: t('ui.dock.closeWindow'), onClick: () => this.deps.onClose(blockId, tabId) },
       },
-      this.deps.cardState(blockId, tabId),
+      cardState,
     )
     card.dataset.window = '1'
 
@@ -279,9 +282,21 @@ export class DockWindows {
       folds: foldSnapshotOf(win.ed!.doc),
     }
     this.windows.set(instanceKey, w)
+    this.applyFocusMode(instanceKey, w, cardState.focus === true)
     // 首装载带上祖先 trail：没有展开时它只是地址，展开后才出现「收起上下文」
     this.applyPlan(instanceKey)
     return w
+  }
+
+  /** 侧槽卡片的「只看主要内容」：宿主只读，清掉上下文展开，body 的 chrome 由 CSS 收口 */
+  private applyFocusMode(instanceKey: string, w: { block: EditableBlock; card: HTMLElement }, focus: boolean): void {
+    w.block.ed?.setReadOnly(focus)
+    if (!focus) return
+    const expanded = this.expandedByCard.get(instanceKey)
+    if (expanded && expanded.size > 0) {
+      this.expandedByCard.delete(instanceKey)
+      this.applyPlan(instanceKey)
+    }
   }
 
   /**
