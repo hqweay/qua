@@ -106,11 +106,14 @@ try {
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
   await page.keyboard.type('秘密内容不外传')
   await page.keyboard.press('Enter')
-  await page.keyboard.type('/查询')
+  await page.keyboard.type('/sql')
   await page.waitForTimeout(400)
   await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-sql-read').waitFor()
+  await page.locator('#editor .blk-sql-read').hover()
+  await page.locator('#editor .blk-sql-act[aria-label="让 AI 写"]').click()
   let [ok, got] = await until((f) => f.ask !== null && /blk-ask-input/.test(f.focus))
-  check('斜杠「让 AI 写」：落块就能说需求，光标在框里', ok, got)
+  check('插入查询块后点星星就能说需求，光标在框里', ok, got)
   await shot('ai-empty')
 
   script = [
@@ -120,7 +123,7 @@ try {
   ]
   await say('有多少条笔记')
   ;[ok, got] = await until((f) => /正在改第 1 次/.test(f.ask ?? ''))
-  check('第一稿用了不存在的标签：没写进去，自动退回去改', ok && (await source()) === '', got)
+  check('第一稿用了不存在的标签：没写进去，自动退回去改', ok && (await source()).startsWith('SELECT id, name, modified'), got)
   await shot('ai-fixing')
   ;[ok, got] = await until((f) => f.face === 'cards')
   check('第三稿跑通，直接画出来，输入框收起', ok && got.cards.length === 1 && got.ask === null && (await source()).startsWith('SELECT count(*)'), got)
@@ -164,10 +167,12 @@ try {
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
   await page.keyboard.type('饼图数据')
   await page.keyboard.press('Enter')
-  await page.keyboard.type('/echarts')
+  await page.keyboard.type('/sql')
   await page.waitForTimeout(400)
   await page.keyboard.press('Enter')
   await page.locator('#editor .blk-sql-read').waitFor()
+  await page.locator('#editor .qv-view-current').last().click()
+  await page.locator('.viewgrid [data-view-pick="chart"]').last().click()
   await page.waitForTimeout(400)
   await page.locator('#editor .blk-sql-read').hover()
   await page.locator('#editor .blk-sql-act[aria-label="让 AI 写"]').click()
@@ -203,7 +208,7 @@ try {
     const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
     return { sql: b?.props?._query?.sql, chart: v?.chart }
   })
-  check('AI 写 SQL 与图表配置是一笔撤销：一次 ⌘Z 一起回退', /substr\(created/.test(undone.sql ?? '') && undone.chart === undefined, undone)
+  check('AI 写 SQL 与图表配置是一笔撤销：一次 ⌘Z 一起回退', /^SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20$/.test(undone.sql ?? '') && undone.chart === undefined, undone)
 } finally {
   await app.close()
   server.close()

@@ -45,14 +45,22 @@ test('系统属性写闸：`_query` 接受条件源与 SQL 源，仍拒坏形状
   assert.equal(systemPropViolation('_query', { kind: 'sql', sql: 42 }), 'invalid value for system prop "_query"')
 })
 
-test('斜杠 SQL／统计图：插查询块（_query SQL 源），图表走预配 chart 视图；没有旧 qua-sql 语言入口', () => {
-  const slash = BINDINGS.filter((b) => b.kind === 'slash' && b.command === 'core.query/insert' && (b.args as any)?.spec?.kind === 'sql')
-  assert.equal(slash.length, 3)
-  const plain = slash.find((b) => (b.args as any)?.spec?.sql === SQL_QUERY_TEMPLATE)
-  const chart = slash.find((b) => (b.args as any)?.view === 'chart')
-  assert.ok(plain && chart)
-  assert.equal((plain.args as any).spec.kind, 'sql')
-  assert.equal((chart.args as any).spec.sql.includes('---'), false)
+test('斜杠只有一个 SQL 查询入口；图表是查询块的视图，不是第二个建块入口', () => {
+  const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'
+  const specOf = (b: (typeof BINDINGS)[number]) => {
+    if (!record(b.args) || !record(b.args.spec)) return null
+    return {
+      kind: typeof b.args.spec.kind === 'string' ? b.args.spec.kind : undefined,
+      sql: typeof b.args.spec.sql === 'string' ? b.args.spec.sql : undefined,
+    }
+  }
+  const slash = BINDINGS.filter((b) => b.kind === 'slash' && b.command === 'core.query/insert' && specOf(b)?.kind === 'sql')
+  assert.equal(slash.length, 1, '只有一个 SQL 查询入口')
+  assert.equal(BINDINGS.some((b) => record(b.args) && b.args.view === 'chart'), false)
+  const plain = slash.find((b) => specOf(b)?.sql === SQL_QUERY_TEMPLATE)
+  assert.ok(plain)
+  assert.equal(specOf(plain)?.kind, 'sql')
+  for (const keyword of ['chart', 'echarts', 'graph', 'plot', 'ai', 'ask']) assert.ok(plain.keywords.includes(keyword))
   assert.equal(BINDINGS.some((b) => JSON.stringify(b.args ?? {}).includes('qua-sql')), false)
 })
 

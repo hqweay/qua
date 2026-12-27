@@ -10,12 +10,6 @@ import { t, type MsgId } from '../infra/msg.ts'
 /** 插入时的 SQL 模板：不改也能跑出结果（最近改过的 20 条） */
 export const SQL_QUERY_TEMPLATE = 'SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20'
 
-/** 图表的模板：不改也能画出来（每个月新写了多少块）；图表配置住视图，不在这里 */
-export const SQL_CHART_QUERY_TEMPLATE = `SELECT substr(created, 1, 7) AS month, count(*) AS blocks
-FROM blocks
-GROUP BY 1
-ORDER BY 1`
-
 /** 查询块里 SQL 源的存储形状：源是本体的，参数默认值也只是查询输入，不是视图配置 */
 export interface SqlQuerySpec {
   kind: 'sql'
