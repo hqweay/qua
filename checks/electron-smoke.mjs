@@ -1820,7 +1820,7 @@ await check('E9d 正文起拖越过末行右侧空白后文字选区仍保留；
 await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间行同样可以剪切和复制', async () => {
   const { app, page } = await launch('ctx-selected-terminal-row')
   try {
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const q = window.__qua
       q.quiet(true)
       q.forceForest((f) => {
@@ -1834,8 +1834,9 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
         f.splice(0, f.length, block('ctx-edge-page', '测试页', rows, { _aliases: ['测试页'], _lists: ['page'] }),
           block('ctx-edge-target', 'Ref', [], { _aliases: ['Ref'], _lists: ['page'] }))
       })
-      q.invoke('core.page/open', { pageId: 'ctx-edge-page' })
+      await q.invoke('core.page/open', { pageId: 'ctx-edge-page' })
     })
+    await page.waitForTimeout(800)
     const point = (row, offset, tail = false) => page.evaluate(([i, n, end]) => {
       const tx = document.querySelector(`#editor [data-block-id="ctx-edge-${i}"] .tx`)
       const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
@@ -1843,7 +1844,8 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
       const r = document.createRange()
       r.setStart(t, n); r.setEnd(t, n + 1)
       const b = r.getBoundingClientRect()
-      return { x: end ? b.right - .1 : b.left + .1, y: b.top + b.height / 2 }
+      // 尾端取字符内 60%：右缘会贴进紧邻原子的命中区，拖选端点变成原子后的光标锚
+      return { x: end ? b.left + b.width * 0.6 : b.left + Math.min(2, b.width / 4), y: b.top + b.height / 2 }
     }, [row, offset, tail])
     const a = await point(0, 2), z = await point(6, 3, true)
     await app.evaluate(({ Menu, BrowserWindow }) => {
@@ -5328,8 +5330,8 @@ await check('E38 快速记录首行可删除，主窗与小窗删除/恢复/补�
     const second = (await rows(note))[1].id
     await until(async () => await text(first) === '首行记录' && await text(second) === '子行记录', '双窗正文不同步')
     await clickFirst(note)
-    await note.keyboard.press('Home')
-    await note.keyboard.press('Shift+End')
+    await note.keyboard.press(process.platform === 'darwin' ? mod + '+ArrowRight' : 'End')
+    for (let i = 0; i < '首行记录'.length; i++) await note.keyboard.press('Shift+ArrowLeft')
     await note.keyboard.press('Backspace')
     await until(async () => await text(first) === '' && await text(second) === '子行记录', '首行划字删除未落库或误删子行')
     await note.keyboard.press(mod + '+z')

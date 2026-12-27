@@ -1024,6 +1024,24 @@ export class BlockSelection {
         const tx = rowTxEl(p.blk)
         if (tx) this.caretFromTextSheet(e, p.id, tx)
       })
+      /**
+       * 右键仍走系统选区菜单：薄片是 `user-select:none` 的命中层，直接命中时
+       * Chromium 在主进程拿到的 selectionText/canCopy 会变空（尤其选区末行）。
+       * 右键按下先让开命中，松开后再复位，左右键各走各的路。
+       */
+      sheet.addEventListener('mousedown', (e) => {
+        if (e.button !== 2) return
+        sheet.style.pointerEvents = 'none'
+        window.addEventListener(
+          'mouseup',
+          () => {
+            window.setTimeout(() => {
+              sheet.style.pointerEvents = ''
+            }, 0)
+          },
+          { capture: true, once: true },
+        )
+      }, true)
       p.blk.appendChild(sheet)
       this.sheetEls.push(sheet)
     })
