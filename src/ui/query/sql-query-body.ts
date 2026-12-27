@@ -38,6 +38,12 @@ export interface SqlQueryBodyOpts {
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
+function sqlReplyKey(reply: SqlReply): string {
+  if (reply.status === 'ok') return JSON.stringify(['ok', reply.columns, reply.rows, reply.total, reply.exact])
+  if (reply.status === 'error') return JSON.stringify(['error', reply.code, reply.detail])
+  return reply.status
+}
+
 export class SqlQueryBody {
   readonly el: HTMLElement
   /** 结果身体右上角的动作条（由宿主挂进抬头，不占结果区） */
@@ -60,6 +66,9 @@ export class SqlQueryBody {
   private runaway = false
   private last: SqlReply | null = null
   private lastViewKey = ''
+  private lastReplyKey = ''
+  private quiet = false
+  private showedPending = false
   private readonly watcher: IntersectionObserver
   private readonly unsubscribe?: () => void
 
@@ -86,6 +95,7 @@ export class SqlQueryBody {
       fieldOf: (name) => port?.fieldOf(name) ?? null,
       pick: (p) => port?.pick(p),
       changed: () => {
+        this.quiet = false
         this.stale = true
         this.sync()
       },
@@ -186,6 +196,7 @@ export class SqlQueryBody {
         return
       }
       this.stale = true
+      this.quiet = true
       this.sync()
     })
   }
@@ -198,6 +209,9 @@ export class SqlQueryBody {
       this.last = null
       this.sourceKey = ''
       this.prevSql = null
+      this.lastReplyKey = ''
+      this.quiet = false
+      this.showedPending = false
       this.body.replaceChildren()
       this.note.textContent = ''
       this.opts.onState({ count: null, pending: false })
@@ -209,6 +223,7 @@ export class SqlQueryBody {
       this.prevSql = cur.sql
       this.sourceKey = key
       this.filters.update(cur.sql, new Map(Object.entries(cur.params ?? {})))
+      this.quiet = false
       this.stale = true
       if (wasEmpty && cur.sql.trim() !== '') this.ask?.close()
     }
@@ -217,6 +232,7 @@ export class SqlQueryBody {
 
   refresh(): void {
     this.runaway = false
+    this.quiet = false
     this.stale = true
     this.sync()
   }
@@ -236,11 +252,15 @@ export class SqlQueryBody {
     const viewKey = JSON.stringify([view?.id ?? '', view?.kind ?? 'table', view?.chart ?? null])
     if (viewKey !== this.lastViewKey) {
       this.lastViewKey = viewKey
+      this.lastReplyKey = ''
       if (this.last) this.paint(this.last)
     }
     if (cur.sql.trim() === '') {
       this.seq++
       this.last = null
+      this.lastReplyKey = ''
+      this.quiet = false
+      this.showedPending = false
       this.body.replaceChildren()
       this.note.textContent = ''
       this.el.dataset.state = 'empty'
@@ -255,8 +275,12 @@ export class SqlQueryBody {
     }
     this.stale = false
     if (this.ask && this.ask.el.hidden === false) this.ask.close()
-    this.note.textContent = t('ui.sql.running')
-    this.opts.onState({ count: null, pending: true })
+    if (!this.last || !this.quiet) {
+      this.note.textContent = t('ui.sql.running')
+      this.opts.onState({ count: null, pending: true })
+      this.showedPending = true
+    }
+    this.quiet = false
     const port = this.opts.port
     if (!port) {
       this.paint({ status: 'error', code: 'unavailable', detail: '' })
@@ -277,6 +301,17 @@ export class SqlQueryBody {
 
   private paint(reply: SqlReply): void {
     this.last = reply
+    const replyKey = sqlReplyKey(reply)
+    if (replyKey === this.lastReplyKey) {
+      // 库变了但结果没变：不重铺表格／图表（保住选区、滚动与动画）；只收掉真挂过的待定态
+      if (this.showedPending) {
+        this.showedPending = false
+        this.opts.onState({ count: reply.status === 'ok' ? sqlCountText(reply) : null, pending: false })
+      }
+      return
+    }
+    this.lastReplyKey = replyKey
+    this.showedPending = false
     const view = this.opts.view()
     this.el.dataset.state = reply.status
     delete this.el.dataset.face
