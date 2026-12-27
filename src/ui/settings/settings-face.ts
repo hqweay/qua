@@ -658,6 +658,16 @@ export class SettingsFace {
     this.bodyEl.replaceChildren(page)
     // 行内动作（切档/录制/重画）不丢滚动位置；切页/深链由调用方在 render 后显式归零
     this.bodyEl.scrollTop = keep
+    // 录制框已经挂入 DOM，此刻交回焦点，避免下一个实际按键落到旧控件。
+    const cap = this.activeTab === 'keys' ? this.capture : null
+    const field = cap && page.querySelector<HTMLButtonElement>('[data-settings-capture="1"]')
+    if (cap && field) {
+      const focus = () => {
+        if (field.isConnected && this.capture?.seq === cap.seq) field.focus({ preventScroll: true })
+      }
+      if (field.isConnected) focus()
+      else window.setTimeout(focus)
+    }
   }
 
   /* ---------------------------------------------------------- 机器接口 */
@@ -2030,10 +2040,7 @@ export class SettingsFace {
       this.capture = null
       this.render()
     })
-    // 渲染在游离树里 focus 不到：等进文档再要焦点
-    window.setTimeout(() => {
-      if (field.isConnected) field.focus()
-    })
+
     return field
   }
 
