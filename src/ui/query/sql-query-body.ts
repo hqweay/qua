@@ -21,7 +21,8 @@ import { createAskRow, type AskRow } from '../../view/editor/code-projections/as
 import { createSqlChart, type SqlChart } from './sql-chart.ts'
 import { createSqlFilters, type SqlFilters } from './sql-filters.ts'
 import { paintSqlResult, type SqlRows } from './sql-result.ts'
-import { isSelfOnlySqlChange, type SqlPort } from './sql-port.ts'
+import { isSelfOnlyChange } from '../../core/model/change-scope.ts'
+import type { SqlPort } from './sql-port.ts'
 
 export interface SqlQueryBodyOpts {
   blockId: () => string
@@ -180,7 +181,7 @@ export class SqlQueryBody {
     this.unsubscribe = port?.onChange((change) => {
       if (this.runaway) return
       // 只动了自己（改标题等）：先对齐自己的源/视图；源没变就不重查
-      if (isSelfOnlySqlChange(change, this.opts.blockId())) {
+      if (isSelfOnlyChange(change, this.opts.blockId())) {
         this.update()
         return
       }

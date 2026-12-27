@@ -748,8 +748,8 @@ export class ViewHost {
   private grouped: ViewGrouped | null = null
   /** SQL 查询块的身体（查询源是 sql 时由这一台画） */
   private sqlBody: SqlQueryBody | null = null
-  /** SQL 源上一次渲染时的配置快照：改标题不算配置变化，不整片 sync/reload */
-  private sqlSyncKey = ''
+  /** 上一次渲染时的视图配置快照：改自己标题/正文不算配置变化，不整片 sync/reload */
+  private viewSyncKey = ''
   /** 这一次 body 实际按哪个分组键画（'' ＝ 未分组）：键变了 body 要重摆 */
   private renderedGroupKey = ''
   /** 这一屏现在画的是谁：`outline` 或激活视图的 id（变了才换分支） */
@@ -1153,7 +1153,7 @@ export class ViewHost {
         const touched = (owner.kind === 'block' && ids.includes(owner.blockId)) || ids.includes(host.id)
         if (!touched) return
         // 改标题只动正文，查源与视图配置都没变：不重装身体、不把条数打回 0
-        if (structural !== true && this.sqlSyncKey === this.sqlConfigKey()) return
+        if (structural !== true && this.viewSyncKey === this.viewConfigKey()) return
         this.sync()
         return
       }
@@ -1255,10 +1255,11 @@ export class ViewHost {
         // 拥有者自己的配置变了 ⇒ 重读重画。块拥有者的配置在块上；local tab 的配置在
         // 宿主 `_mounts` 里，所以认 host id——先前只认 block 拥有者，tab 那一栏改
         // 排序/筛选写进去了却不重画（「点了没生效」），只能靠整页 reload 兜，那会闪一下。
-        if (
+        const ownerTouched =
           (owner.kind === 'block' && ids.includes(owner.blockId)) ||
           (owner.kind === 'tab' && host && ids.includes(host.id))
-        ) {
+        // 改自己标题/正文只动内容，查源、视图与抬头名字之外的配置都没变：不整片重装
+        if (ownerTouched && (structural === true || this.viewSyncKey !== this.viewConfigKey())) {
           this.sync()
           return
         }
@@ -1639,6 +1640,7 @@ export class ViewHost {
   }
 
   sync(force = false): void {
+    this.viewSyncKey = this.viewConfigKey()
     this.bindPageScroll()
     const b = this.deps.host()
     const view = this.defaultView()
@@ -1794,13 +1796,15 @@ export class ViewHost {
     this.els.refresh.hidden = false
     this.els.stale.hidden = true
     this.sqlBody.update()
-    this.sqlSyncKey = this.sqlConfigKey()
   }
 
-  /** SQL 源的配置快照（查询源＋视图配置＋拥有者/宿主）：不含块正文，改标题不算配置变化 */
-  private sqlConfigKey(): string {
+  /** 视图配置快照（查询源＋视图配置＋拥有者/宿主）：不含块正文，改标题不算配置变化 */
+  private viewConfigKey(): string {
     const { owner, data } = this.bound
-    return JSON.stringify([owner, data, this.view, this.deps.host().id])
+    // 只有整屏面把名字画在自己抬头里；内联/投影/侧窗的名字在行上或自己的编辑器里
+    const name =
+      this.deps.surface === 'center' ? displayNameOf(this.ownerBlock() ?? this.deps.host()).trim() : ''
+    return JSON.stringify([owner, data, this.view, this.deps.host().id, name])
   }
 
   /** 图表视图设置：基础语义配置与整份 ECharts 逃生口二选一；数据仍由查询结果填 */
@@ -2651,14 +2655,17 @@ export class ViewHost {
     if (!embed) this.els.title.textContent = query ? (name === '' ? t('ui.query.untitled') : name) : ''
     // children 记录视图的**显示掩码**：一次求值，记录／组内记录／页签三处共用（`null` ＝ 无掩码）
     this.maskIds = !derived && src.kind === 'children' && view !== null ? maskIdsOf(view.filter, this.deps.kb) : null
-    const n = this.rowCount()
-    this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
+    // SQL 源的条数与待定态由 SqlQueryBody.onState 报（结果在 worker）；这里写只会把已出的数字/呼吸态清掉
+    if (src.kind !== 'sql') {
+      const n = this.rowCount()
+      this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
+      // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
+      this.els.count.classList.remove('prop-pending')
+      this.els.count.classList.remove('pending-delay')
+      this.els.count.removeAttribute('aria-busy')
+    }
     // 分栏是排版，不是一批记录：「N 项」没有意义
     this.els.count.hidden = Boolean(derived) || view?.kind === 'columns'
-    // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
-    this.els.count.classList.remove('prop-pending')
-    this.els.count.classList.remove('pending-delay')
-    this.els.count.removeAttribute('aria-busy')
     // 「已隐藏 N 项」：筛掉 ≠ 删除，给一句实话；点击＝清除掩码（退路一眼可及）
     if (this.maskIds && src.kind === 'children') {
       const raw = childrenRecords(src.blockId, this.deps.kb).length

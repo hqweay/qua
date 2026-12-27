@@ -98,6 +98,29 @@ try {
   check('改笔记后结果自己跟上（含刚打的字）', ok, got)
   await shot('sql-result')
 
+  const qid = await page.evaluate(() => {
+    const row = document.querySelector('#editor .blk-sql-read')?.closest('.blk[data-block-id]')
+    return row?.getAttribute('data-block-id') ?? ''
+  })
+  // 先离开刚改过的笔记行（失焦会提交 modified），等这一轮跟进查询落定，再单独观察改标题
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), qid)
+  await page.waitForTimeout(900)
+  await page.evaluate(() => {
+    const body = document.querySelector('#editor .blk-sql-body')
+    window.__sqlBodyMutations = 0
+    window.__sqlObserver = new MutationObserver(() => window.__sqlBodyMutations++)
+    if (body) window.__sqlObserver.observe(body, { subtree: true, childList: true, characterData: true })
+  })
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('汇总')
+  await page.waitForTimeout(900)
+  const titleEdit = await page.evaluate(() => {
+    window.__sqlObserver?.disconnect()
+    const count = document.querySelector('#editor .blk-sql-read')?.closest('.queryview')?.querySelector('.queryview-count')?.textContent ?? ''
+    return { mutations: window.__sqlBodyMutations, count }
+  })
+  check('改查询块标题不触发重查/重绘结果区', titleEdit.mutations === 0 && titleEdit.count.includes('3'), titleEdit)
+
   await page.locator('#editor .blk-sql-body').click({ position: { x: 5, y: 5 } })
   await page.waitForTimeout(200)
   check('点结果区不会误开编辑弹层', (await page.locator('.sql-source-editor').count()) === 0)

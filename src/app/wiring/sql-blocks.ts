@@ -16,7 +16,8 @@ import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
-import { mergeSqlChange, type SqlChange, type SqlPort } from '../../ui/query/sql-port.ts'
+import { mergeChangeScopes, type ChangeScope } from '../../core/model/change-scope.ts'
+import type { SqlPort } from '../../ui/query/sql-port.ts'
 import type { SqlPick } from '../../ui/query/sql-filters.ts'
 
 /** 停手这么久才重算：连续打字期间一次都不跑 */
@@ -36,12 +37,12 @@ export interface SqlBlocksDeps {
 }
 
 export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
-  const listeners = new Set<(change: SqlChange) => void>()
+  const listeners = new Set<(change: ChangeScope) => void>()
   let timer: number | null = null
-  let pending: SqlChange | null = null
+  let pending: ChangeScope | null = null
   deps.store.subscribe((_source, ids, structural) => {
     if (listeners.size === 0) return
-    pending = mergeSqlChange(pending, {
+    pending = mergeChangeScopes(pending, {
       ...(ids !== undefined ? { ids } : {}),
       ...(structural === true ? { structural: true } : {}),
     })

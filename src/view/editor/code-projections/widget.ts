@@ -5,6 +5,7 @@
  * 连容器一起拆掉，不等它。
  */
 import type { WriteRequest } from '../../../core/ai/code-writer.ts'
+import { isSelfOnlyChange, type ChangeScope } from '../../../core/model/change-scope.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { t } from '../../../core/infra/msg.ts'
 import type { PanelTheme } from '../../../core/plugin/panel.ts'
@@ -23,7 +24,7 @@ export interface WidgetPort {
   page(code: string): Promise<string | null>
   theme(): PanelTheme
   onTheme(listener: () => void): () => void
-  onChange(listener: () => void): () => void
+  onChange(listener: (change: ChangeScope) => void): () => void
   call(method: 'query' | 'open', args: readonly unknown[], blockId: string): Promise<unknown>
   write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
 }
@@ -171,7 +172,14 @@ export function mountWidgetProjection(
       card(error, button('ui-btn blk-widget-allow', t('ui.widget.again'), restart))
       say(error, true)
     }, PING_MS)
-    const offs = [port!.onTheme(theme), port!.onChange(() => tell({ type: 'change' }))]
+    const offs = [
+      port!.onTheme(theme),
+      port!.onChange((change) => {
+        // 改小工具自己的标题不算笔记变化：代码/查询不重跑
+        if (isSelfOnlyChange(change, block.id)) return
+        tell({ type: 'change' })
+      }),
+    ]
     stop = () => {
       stop = null
       window.clearInterval(beat)
