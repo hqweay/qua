@@ -33,7 +33,7 @@ import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
 import type { SettingsSection } from '../views/surface.ts'
 import type { DerivedLensPatch } from '../views/mount.ts'
-import type { CalendarMode, CardsPreset, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CalendarMode, CardsPreset, ChartConfig, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
@@ -1415,8 +1415,8 @@ export interface App {
   viewSetListSort(owner: ViewOwnerRef, viewId: string, col: string, dir: string): boolean
   /** 写**列宽**（含标题列；布局元数据）。`width === null` ＝ 回到缺省宽度。只认表格视图。 */
   viewSetWidth(owner: ViewOwnerRef, viewId: string, key: string, width: number | null): boolean
-  /** 写图表视图的选项（结构化 ECharts 逃生口）；只认 chart 视图，坏形状拒绝 */
-  viewSetChart(owner: ViewOwnerRef, viewId: string, option: unknown): boolean
+  /** 写图表视图的结构化配置（含可选 ECharts 逃生口）；只认 chart 视图，坏形状拒绝 */
+  viewSetChart(owner: ViewOwnerRef, viewId: string, chart: ChartConfig): boolean
   /**
    * 写**显示白名单**（显示轴的视图级写口）：`props` 是原始数组，形状校验在读路径那一份
    * （`displayPropsOfRaw`）——标题列不在清单里，其余按 key 去重；空数组＝只标题。

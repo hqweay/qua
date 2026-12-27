@@ -79,6 +79,9 @@ try {
     await page.waitForTimeout(180)
     if (option !== undefined) {
       await act('图表设置').last().click()
+      const details = page.locator('.sql-chart-advanced').last()
+      await details.waitFor()
+      if (!(await details.evaluate((el) => el.open))) await details.locator('summary').click()
       const json = page.locator('.sql-chart-json')
       await json.waitFor()
       await json.fill(JSON.stringify(option))
@@ -129,6 +132,25 @@ try {
   const full = grown.at(-1)
   check('柱子是长出来的，不是一露面就满', full > 20 && grown.filter((h) => h > 1 && h < full - 1).length >= 3, grown.slice(0, 40))
 
+  await act('图表设置').last().click()
+  const chartEditor = page.locator('.sql-chart-editor')
+  await chartEditor.waitFor()
+  const basic = await chartEditor.evaluate((el) => ({
+    types: [...el.querySelectorAll('.sql-chart-type')].map((x) => x.textContent),
+    select: Boolean(el.querySelector('.sql-chart-select')),
+    folded: !el.querySelector('.sql-chart-advanced')?.open,
+    jsonEmpty: (el.querySelector('.sql-chart-json')?.value ?? '') === '',
+  }))
+  check('图表设置默认是基础配置，高级 JSON 折叠且为空', basic.types.length === 5 && basic.select && basic.folded && basic.jsonEmpty, basic)
+  await chartEditor.locator('.sql-chart-type[data-chart-type="line"]').click()
+  await chartEditor.locator('.sql-source-save').click()
+  await page.waitForTimeout(600)
+  const basicKind = await page.evaluate(() => {
+    const b = window.__qua.allBlocks().find((x) => x.props?._query?.kind === 'sql')
+    return b?.props?._views?.find((v) => v.id === b.props._activeView)?.chart?.kind
+  })
+  check('基础配置写回 chart 视图', basicKind === 'line', basicKind)
+
   const data = "SELECT '一月' AS 月份, 42 AS 笔记, 18 AS 任务 UNION ALL SELECT '二月', 88, 35 UNION ALL SELECT '三月', 161, 60 UNION ALL SELECT '四月', 73, 52"
   await write(data, { title: { text: '新增文档' }, series: [{ type: 'bar' }] })
   ;[ok, got] = await until((f) => f.texts.includes('三月') && f.texts.includes('新增文档'))
@@ -170,6 +192,9 @@ try {
   await write('SELECT \'x\' AS a, 2 AS b')
   await switchKind('chart')
   await act('图表设置').last().click()
+  const badDetails = page.locator('.sql-chart-advanced').last()
+  await badDetails.waitFor()
+  if (!(await badDetails.evaluate((el) => el.open))) await badDetails.locator('summary').click()
   const badJson = page.locator('.sql-chart-json')
   await badJson.waitFor()
   await badJson.fill(JSON.stringify({ series: [{ type: 'bar', symbol: 'image://https://example.com/x.png' }] }))

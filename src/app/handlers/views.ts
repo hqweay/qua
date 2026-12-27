@@ -74,12 +74,14 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     const pointBy = a.pointBy === null || a.pointBy === '' ? null : (a.pointBy as string)
     return app.viewSetCalendar(owner, S(a.viewId), dateBy, endBy, mode, pointBy)
   },
-  /** 图表视图的选项（结构化对象由命令层校验；坏值拒绝） */
+  /** 图表视图的结构化配置（由命令层校验；坏值拒绝） */
   'core.view/set-chart': (a, app) => {
     const owner = ownerOrCur(a, app)
     const viewId = S(a.viewId)
     if (!owner || !viewId) return false
-    return app.viewSetChart(owner, viewId, a.option)
+    const chart = a.chart
+    if (!chart || typeof chart !== 'object' || Array.isArray(chart)) return false
+    return app.viewSetChart(owner, viewId, chart as import('../../core/views/view.ts').ChartConfig)
   },
   /** 页签方向：横向／纵向（只认这两档；是不是页签视图由命令层判） */
   'core.view/set-tabs-direction': (a, app) => {

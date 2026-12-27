@@ -62,7 +62,7 @@ import {
   type QuerySpec,
 } from '../../core/index.ts'
 import type { SqlQuerySpec } from '../../core/query/sql.ts'
-import { isSqlQuerySpec, SQL_CHART_OPTION } from '../../core/query/sql.ts'
+import { isSqlQuerySpec } from '../../core/query/sql.ts'
 import type { InsertQueryInit } from '../../core/infra/ports.ts'
 import {
   insertRunAt,
@@ -717,13 +717,7 @@ export class InsertOps {
      */
     const seed: QuerySpec | SqlQuerySpec = init?.spec ?? { where: { any: [] } }
     const blank = isBlankPlaceholder(loc.block)
-    const view = init?.viewKind
-      ? {
-          id: uuidv7Hex(),
-          kind: init.viewKind,
-          ...(init.viewKind === 'chart' ? { chart: { option: SQL_CHART_OPTION } } : {}),
-        }
-      : null
+    const view = init?.viewKind ? { id: uuidv7Hex(), kind: init.viewKind } : null
     const query = mkQueryBlock({
       name: '',
       spec: seed,

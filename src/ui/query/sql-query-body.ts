@@ -5,9 +5,9 @@
  * 业务，只把当前结果交给表格或图表渲染器。筛选控件里填的值是表面状态，点「存为默认」才写 `_query.params`。
  */
 import { t } from '../../core/infra/msg.ts'
-import { readChartOptionValue } from '../../core/query/sql-chart.ts'
+import { autoChartConfig, compileChartOption, readChartOptionValue, type ChartConfig } from '../../core/query/sql-chart.ts'
 import {
-  SQL_CHART_OPTION,
+  SQL_ID_COLUMN,
   sqlCountText,
   sqlErrorMessage,
   type SqlQuerySpec,
@@ -29,7 +29,7 @@ export interface SqlQueryBodyOpts {
   port?: SqlPort
   saveSpec: (spec: SqlQuerySpec) => void
   openSource: (trigger: HTMLElement) => void
-  openChartOptions?: (trigger: HTMLElement) => void
+  openChartOptions?: (trigger: HTMLElement, info: { columns: readonly string[]; auto: ChartConfig }) => void
   openBlock: (id: string) => void
   onState: (state: { count: string | null; pending: boolean }) => void
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
@@ -134,7 +134,9 @@ export class SqlQueryBody {
     this.fix.addEventListener('click', () => this.ask?.start(''))
     foot.append(this.fix)
     if (this.ask) act('sparkles', t('ui.ask.open'), () => this.ask?.open())
-    this.chartBtn = opts.openChartOptions ? act('sliders-horizontal', t('ui.sql.chartOptions'), (b) => opts.openChartOptions?.(b)) : null
+    this.chartBtn = opts.openChartOptions
+      ? act('sliders-horizontal', t('ui.sql.chartOptions'), (b) => opts.openChartOptions?.(b, this.chartInfo()))
+      : null
     act('code', t('ui.sql.edit'), (b) => opts.openSource(b))
 
     el.append(...(this.ask ? [this.ask.el] : []), this.filters.el, this.body, note, foot)
@@ -196,6 +198,14 @@ export class SqlQueryBody {
     this.runaway = false
     this.stale = true
     this.sync()
+  }
+
+  private chartInfo(): { columns: readonly string[]; auto: ChartConfig } {
+    const reply = this.last?.status === 'ok' ? this.last : null
+    return {
+      columns: reply ? reply.columns.filter((c) => c !== SQL_ID_COLUMN) : [],
+      auto: autoChartConfig(reply),
+    }
   }
 
   private sync(): void {
@@ -271,7 +281,8 @@ export class SqlQueryBody {
     this.note.textContent = ''
     this.opts.onState({ count: sqlCountText(reply), pending: false })
     if ((view?.kind ?? 'table') === 'chart') {
-      const read = readChartOptionValue(view?.chart?.option ?? SQL_CHART_OPTION)
+      const compiled = compileChartOption(view?.chart, reply)
+      const read = readChartOptionValue(compiled.option)
       if (read.ok) {
         this.chart ??= createSqlChart({
           open: (id) => this.opts.openBlock(id),
@@ -281,7 +292,7 @@ export class SqlQueryBody {
         })
         if (this.chart.el.parentElement !== this.body) this.body.replaceChildren(this.chart.el)
         this.el.dataset.face = 'chart'
-        this.chart.paint(reply, read.option)
+        this.chart.paint(compiled.reply, read.option)
         return
       }
       // 图表配置坏了：仍把能看的表格画出来，把原因留在状态行；不让整块变空白

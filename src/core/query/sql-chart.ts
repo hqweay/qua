@@ -17,6 +17,22 @@ const DROPPED = new Set(['link', 'sublink', 'target', 'subtarget', 'renderMode',
 export type ChartOption = Record<string, unknown>
 export type ChartRead = { ok: true; option: ChartOption } | { ok: false; id: MsgId; params: Record<string, string> }
 
+/** 基础图表类型：结构化配置只让用户选这些，ECharts 细节留在高级 option */
+export const CHART_KINDS = ['bar', 'line', 'area', 'pie', 'scatter'] as const
+export type ChartKind = (typeof CHART_KINDS)[number]
+
+/** chart 视图的结构化配置；`option` 是可选的高级逃生口（存在时覆盖基础选项） */
+export interface ChartConfig {
+  kind?: ChartKind
+  /** 类别列 / X 轴列 */
+  x?: string
+  /** 数值列 / Y 轴列（可多选） */
+  y?: string[]
+  horizontal?: boolean
+  stack?: boolean
+  option?: ChartOption
+}
+
 type Plain = Record<string, unknown>
 const isPlain = (v: unknown): v is Plain => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -68,6 +84,93 @@ export function readChartOption(json: string): ChartRead {
   } catch (e) {
     return { ok: false, id: 'ui.sql.chartJson', params: { detail: e instanceof Error ? e.message : '' } }
   }
+}
+
+/** 图表类型是否认识 */
+export function isChartKind(v: unknown): v is ChartKind {
+  return typeof v === 'string' && (CHART_KINDS as readonly string[]).includes(v)
+}
+
+/** 结构化图表配置的形状校验；高级 option 同受图表名单管 */
+export function canonicalChartConfig(raw: unknown): ChartConfig | null {
+  if (!isPlain(raw)) return null
+  const out: ChartConfig = {}
+  if (isChartKind(raw.kind)) out.kind = raw.kind
+  if (typeof raw.x === 'string' && raw.x.trim() !== '') out.x = raw.x
+  if (Array.isArray(raw.y)) {
+    const y = [...new Set(raw.y.filter((v): v is string => typeof v === 'string' && v.trim() !== ''))]
+    if (y.length > 0) out.y = y
+  }
+  if (raw.horizontal === true) out.horizontal = true
+  if (raw.stack === true) out.stack = true
+  if (raw.option !== undefined) {
+    const read = readChartOptionValue(raw.option)
+    if (!read.ok) return null
+    out.option = read.option
+  }
+  return out
+}
+
+type ChartRows = Extract<SqlReply, { status: 'ok' }>
+
+/** 没有显式配置时从结果列推出最小可用配置：第一个非数值列作类别列，数值列作序列 */
+export function autoChartConfig(reply: ChartRows | null | undefined): ChartConfig {
+  if (!reply || reply.status !== 'ok') return { kind: 'bar' }
+  const cols = reply.columns.filter((c) => c !== SQL_ID_COLUMN)
+  if (cols.length === 0) return { kind: 'bar' }
+  const numeric = new Set<string>()
+  for (const col of cols) {
+    const at = reply.columns.indexOf(col)
+    const values = reply.rows.map((r) => r[at]).filter((v) => v !== null && v !== undefined)
+    if (values.length > 0 && values.every((v) => typeof v === 'number')) numeric.add(col)
+  }
+  const x = cols.find((c) => !numeric.has(c)) ?? cols[0]!
+  const y = cols.filter((c) => c !== x && (numeric.size === 0 || numeric.has(c)))
+  return { kind: 'bar', ...(x !== '' ? { x } : {}), ...(y.length > 0 ? { y } : {}) }
+}
+
+export interface CompiledChart {
+  reply: ChartRows
+  option: ChartOption
+}
+
+/**
+ * 把结构化配置 + 查询结果编译成图表渲染器的输入。
+ *
+ * `option` 存在时直接接管（高级逃生口）；否则按 kind/x/y 投影结果列（保留 id 列供点击），
+ * 再生成对应 series——渲染器仍走 `chartOptionOf`，不在这里拼 ECharts 细节。
+ */
+export function compileChartOption(config: ChartConfig | undefined, reply: ChartRows): CompiledChart {
+  if (config?.option) return { reply, option: config.option }
+  const auto = autoChartConfig(reply)
+  const available = new Set(reply.columns.filter((c) => c !== SQL_ID_COLUMN))
+  const x = config?.x && available.has(config.x) ? config.x : auto.x
+  let ys = (config?.y ?? []).filter((c) => available.has(c) && c !== x)
+  if (ys.length === 0) ys = (auto.y ?? []).filter((c) => c !== x && available.has(c))
+  const kind = config?.kind ?? auto.kind ?? 'bar'
+  const type = kind === 'area' ? 'line' : kind
+  const series = (ys.length > 0 ? ys : ['']).map(() => ({
+    type,
+    ...(kind === 'area' ? { areaStyle: {} } : {}),
+    ...(config?.stack && kind !== 'pie' && kind !== 'scatter' ? { stack: 'total' } : {}),
+  }))
+  let outReply = reply
+  if (x !== undefined && ys.length > 0) {
+    const columns = [
+      ...(reply.columns.includes(SQL_ID_COLUMN) ? [SQL_ID_COLUMN] : []),
+      x,
+      ...ys.filter((c) => c !== x),
+    ]
+    const indexes = columns.map((c) => reply.columns.indexOf(c))
+    outReply = {
+      ...reply,
+      columns,
+      rows: reply.rows.map((row) => indexes.map((i) => row[i] ?? null)),
+    }
+  }
+  const option: ChartOption = { series }
+  if (config?.horizontal && kind === 'bar') option.xAxis = { type: 'value' }
+  return { reply: outReply, option }
 }
 
 const INK = 'var(--ui-text)'

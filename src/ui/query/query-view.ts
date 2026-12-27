@@ -144,8 +144,8 @@ import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/
 import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import type { SqlPort } from './sql-port.ts'
-import { isSqlQuerySpec, SQL_CHART_OPTION } from '../../core/query/sql.ts'
-import { readChartOptionValue } from '../../core/query/sql-chart.ts'
+import { isSqlQuerySpec } from '../../core/query/sql.ts'
+import { readChartOptionValue, type ChartConfig, type ChartKind } from '../../core/query/sql-chart.ts'
 import { SqlQueryBody } from './sql-query-body.ts'
 import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
@@ -163,6 +163,7 @@ import { QueryTree, suggestRows, type ConditionDeps, type QueryTreeDeps, type Tr
 import { PickBar, type PickAction } from './pick-bar.ts'
 import { ContentHits, contentMatchesIn } from './content-hits.ts'
 import { iconTool, paintIconTool } from '../chrome/icon-tool.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 import { renderArrange, type ArrangeModel } from '../views/arrange-panel.ts'
 import { arrangeText, groupAxisOf, groupIcon, sortAxisOf } from '../views/arrange-model.ts'
 import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../views/outline-groups.ts'
@@ -1746,7 +1747,7 @@ export class ViewHost {
         ...(this.deps.sql ? { port: this.deps.sql } : {}),
         saveSpec: (spec) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec }),
         openSource: (trigger) => this.openSqlSource(trigger),
-        openChartOptions: (trigger) => this.openSqlChartOptions(trigger),
+        openChartOptions: (trigger, info) => this.openSqlChartOptions(trigger, info),
         openBlock: (id) => this.deps.openBlock(id),
         onState: ({ count, pending }) => {
           this.els.count.hidden = false
@@ -1766,26 +1767,122 @@ export class ViewHost {
     this.sqlBody.update()
   }
 
-  /** 图表视图的设置浮层：默认选项 / 结构化 ECharts 配置（数据仍由查询结果填） */
-  private openSqlChartOptions(trigger: HTMLElement): void {
+  /** 图表视图的设置浮层：基础字段可选，高级 ECharts JSON 默认折叠；数据仍由查询结果填 */
+  private openSqlChartOptions(trigger: HTMLElement, info: { columns: readonly string[]; auto: ChartConfig }): void {
     const view = this.view
     if (!view || view.kind !== 'chart' || view.id === '' || !this.deps.openLens) return
-    const initial = view.chart?.option ?? SQL_CHART_OPTION
+    const saved = view.chart
+    const auto = info.auto
+    const cols = [...new Set([...info.columns, ...(saved?.x !== undefined ? [saved.x] : auto.x !== undefined ? [auto.x] : []), ...(saved?.y ?? auto.y ?? [])])]
+    const inResult = new Set(info.columns)
+    const draft = {
+      kind: (saved?.kind ?? auto.kind ?? 'bar') as ChartKind,
+      x: saved?.x ?? auto.x ?? '',
+      y: [...(saved?.y ?? auto.y ?? [])],
+      horizontal: saved?.horizontal === true,
+      stack: saved?.stack === true,
+    }
     const box = document.createElement('div')
     box.className = 'sql-chart-editor'
+
     const types = document.createElement('div')
     types.className = 'sql-chart-types'
+    const typeRows: readonly [ChartKind, string][] = [
+      ['bar', t('ui.sql.chartTypeBar')],
+      ['line', t('ui.sql.chartTypeLine')],
+      ['area', t('ui.sql.chartTypeArea')],
+      ['pie', t('ui.sql.chartTypePie')],
+      ['scatter', t('ui.sql.chartTypeScatter')],
+    ]
+    const typeButtons = typeRows.map(([kind, label]) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'sql-chart-type'
+      b.textContent = label
+      b.dataset.chartType = kind
+      b.addEventListener('click', () => {
+        if (b.disabled) return
+        draft.kind = kind
+        if (kind === 'pie' || kind === 'scatter') {
+          draft.horizontal = false
+          draft.stack = false
+        }
+        paintControls()
+      })
+      types.append(b)
+      return b
+    })
+
+    box.append(types)
+
+    const row = (labelText: string): { row: HTMLElement; label: HTMLElement } => {
+      const r = document.createElement('div')
+      r.className = 'sql-chart-row'
+      const label = document.createElement('div')
+      label.className = 'sql-chart-label'
+      label.textContent = labelText
+      r.append(label)
+      box.append(r)
+      return { row: r, label }
+    }
+
+    const xRow = row('')
+    const xSelect = pickOne({
+      className: 'sql-chart-select',
+      options: cols.map((c) => ({ value: c, label: inResult.has(c) ? c : `${c}（${t('ui.sql.chartColumnMissing')}）` })),
+      value: draft.x,
+      placeholder: { value: '', label: t('ui.sql.chartAuto') },
+      ariaLabel: t('ui.sql.chartCategory'),
+    })
+    xRow.row.append(xSelect)
+
+    const yRow = row('')
+    const yBox = document.createElement('div')
+    yBox.className = 'sql-chart-cols'
+    yRow.row.append(yBox)
+
+    const toggles = document.createElement('div')
+    toggles.className = 'sql-chart-toggles'
+    const toggle = (labelText: string, checked: boolean, onChange: (on: boolean) => void): { wrap: HTMLElement; input: HTMLInputElement } => {
+      const wrap = document.createElement('label')
+      wrap.className = 'sql-chart-toggle'
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = checked
+      input.addEventListener('change', () => onChange(input.checked))
+      const text = document.createElement('span')
+      text.textContent = labelText
+      wrap.append(input, text)
+      toggles.append(wrap)
+      return { wrap, input }
+    }
+    const horizontal = toggle(t('ui.sql.chartHorizontal'), draft.horizontal, (on) => {
+      draft.horizontal = on
+    })
+    const stack = toggle(t('ui.sql.chartStack'), draft.stack, (on) => {
+      draft.stack = on
+    })
+    box.append(toggles)
+
+    const advanced = document.createElement('details')
+    advanced.className = 'sql-chart-advanced'
+    advanced.open = saved?.option !== undefined
+    const summary = document.createElement('summary')
+    summary.textContent = t('ui.sql.chartAdvanced')
     const ta = document.createElement('textarea')
     ta.className = 'ui-field sql-source-text sql-chart-json'
     ta.spellcheck = false
-    ta.rows = 10
-    ta.value = JSON.stringify(initial, null, 2)
-    ta.setAttribute('aria-label', t('ui.sql.chartJsonHelp'))
+    ta.rows = 8
+    ta.placeholder = t('ui.sql.chartJsonHelp')
+    ta.value = saved?.option !== undefined ? JSON.stringify(saved.option, null, 2) : ''
+    ta.setAttribute('aria-label', t('ui.sql.chartAdvanced'))
+    advanced.append(summary, ta)
+    box.append(advanced)
+
     const bar = document.createElement('div')
     bar.className = 'sql-source-actions'
     const hint = document.createElement('span')
     hint.className = 'sql-source-hint'
-    hint.textContent = t('ui.sql.chartJsonHelp')
     const cancel = document.createElement('button')
     cancel.type = 'button'
     cancel.className = 'ui-btn'
@@ -1795,63 +1892,98 @@ export class ViewHost {
     apply.className = 'ui-btn sql-source-save'
     apply.textContent = t('ui.sql.chartApply')
     bar.append(hint, cancel, apply)
-    box.append(types, ta, bar)
-    const typeRows = [
-      ['bar', t('ui.sql.chartTypeBar')],
-      ['line', t('ui.sql.chartTypeLine')],
-      ['pie', t('ui.sql.chartTypePie')],
-      ['scatter', t('ui.sql.chartTypeScatter')],
-    ] as const
-    const parsedOption = (): Record<string, unknown> => {
-      try {
-        const v = JSON.parse(ta.value) as unknown
-        return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
-      } catch {
-        return {}
+    box.append(bar)
+
+    const isAdvanced = (): boolean => ta.value.trim() !== ''
+    const renderY = (): void => {
+      yBox.replaceChildren()
+      const options = cols.filter((c) => c !== draft.x)
+      if (options.length === 0) {
+        const empty = document.createElement('span')
+        empty.className = 'sql-source-hint'
+        empty.textContent = t('ui.sql.chartNoColumns')
+        yBox.append(empty)
+        return
+      }
+      for (const col of options) {
+        const label = document.createElement('label')
+        label.className = 'sql-chart-col'
+        const input = document.createElement('input')
+        input.type = 'checkbox'
+        input.checked = draft.y.includes(col)
+        input.disabled = isAdvanced()
+        input.addEventListener('change', () => {
+          if (input.checked) {
+            if (!draft.y.includes(col)) draft.y.push(col)
+          } else {
+            draft.y = draft.y.filter((c) => c !== col)
+          }
+        })
+        const text = document.createElement('span')
+        text.textContent = inResult.has(col) ? col : `${col}（${t('ui.sql.chartColumnMissing')}）`
+        label.append(input, text)
+        yBox.append(label)
       }
     }
-    const typeButtons = typeRows.map(([type, label]) => {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'sql-chart-type'
-      b.textContent = label
-      b.dataset.chartType = type
-      b.addEventListener('click', () => {
-        const obj = parsedOption()
-        const raw = Array.isArray(obj.series) ? obj.series : []
-        const series = raw.length > 0 ? raw.map((s) => ({ ...(s !== null && typeof s === 'object' ? (s as Record<string, unknown>) : {}), type })) : [{ type }]
-        ta.value = JSON.stringify({ ...obj, series }, null, 2)
-        paintTypes()
-      })
-      types.append(b)
-      return b
-    })
-    const paintTypes = (): void => {
-      const obj = parsedOption()
-      const series = Array.isArray(obj.series) ? obj.series : []
-      const first = series[0] !== null && typeof series[0] === 'object' ? (series[0] as Record<string, unknown>) : {}
-      const cur = String(first.type ?? '')
-      for (const b of typeButtons) b.setAttribute('aria-pressed', b.dataset.chartType === cur ? 'true' : 'false')
+    const paintControls = (): void => {
+      const on = isAdvanced()
+      box.dataset.advanced = on ? '1' : ''
+      for (const b of typeButtons) {
+        b.setAttribute('aria-pressed', b.dataset.chartType === draft.kind ? 'true' : 'false')
+        b.disabled = on
+      }
+      xRow.label.textContent = draft.kind === 'scatter' ? t('ui.sql.chartX') : t('ui.sql.chartCategory')
+      yRow.label.textContent = draft.kind === 'scatter' ? t('ui.sql.chartY') : t('ui.sql.chartValues')
+      xSelect.value = draft.x
+      xSelect.disabled = on
+      xSelect.setAttribute('aria-label', xRow.label.textContent)
+      for (const input of yBox.querySelectorAll('input')) input.disabled = on
+      horizontal.wrap.hidden = draft.kind !== 'bar'
+      stack.wrap.hidden = !(draft.kind === 'bar' || draft.kind === 'line' || draft.kind === 'area')
+      horizontal.input.disabled = on
+      stack.input.disabled = on
+      hint.textContent = on ? t('ui.sql.chartAdvancedOn') : t('ui.sql.chartJsonHelp')
     }
-    paintTypes()
-    ta.addEventListener('input', paintTypes)
+    xSelect.addEventListener('change', () => {
+      draft.x = xSelect.value
+      draft.y = draft.y.filter((c) => c !== draft.x)
+      renderY()
+      paintControls()
+    })
+    ta.addEventListener('input', paintControls)
+    renderY()
+    paintControls()
+
     const close = (): void => this.deps.closeLens?.()
     const commit = (): void => {
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(ta.value)
-      } catch (e) {
-        hint.textContent = t('ui.sql.chartJson', { detail: e instanceof Error ? e.message : '' })
-        return
-      }
-      const read = readChartOptionValue(parsed)
-      if (!read.ok) {
-        hint.textContent = t(read.id, read.params)
-        return
+      const rawAdvanced = ta.value.trim()
+      let option: Record<string, unknown> | undefined
+      if (rawAdvanced !== '') {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(rawAdvanced)
+        } catch (e) {
+          hint.textContent = t('ui.sql.chartJson', { detail: e instanceof Error ? e.message : '' })
+          return
+        }
+        const read = readChartOptionValue(parsed)
+        if (!read.ok) {
+          hint.textContent = t(read.id, read.params)
+          return
+        }
+        option = read.option
       }
       const now = this.view
       if (!now || now.kind !== 'chart' || now.id === '') return close()
-      this.deps.invoke('core.view/set-chart', { owner: this.writeOwner, viewId: now.id, option: read.option })
+      const chart: ChartConfig = {
+        kind: draft.kind,
+        ...(draft.x !== '' ? { x: draft.x } : {}),
+        ...(draft.y.length > 0 ? { y: [...draft.y] } : {}),
+        ...(draft.kind === 'bar' && horizontal.input.checked ? { horizontal: true } : {}),
+        ...((draft.kind === 'bar' || draft.kind === 'line' || draft.kind === 'area') && stack.input.checked ? { stack: true } : {}),
+        ...(option ? { option } : {}),
+      }
+      this.deps.invoke('core.view/set-chart', { owner: this.writeOwner, viewId: now.id, chart })
       close()
     }
     cancel.addEventListener('click', close)
@@ -1868,7 +2000,7 @@ export class ViewHost {
     this.deps.openLens({
       render: (host) => {
         host.replaceChildren(box)
-        requestAnimationFrame(() => ta.focus())
+        requestAnimationFrame(() => typeButtons[0]?.focus())
       },
       anchor: () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
       trigger,

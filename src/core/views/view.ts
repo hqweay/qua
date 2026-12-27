@@ -24,7 +24,9 @@ import { canonicalNode, isEmptyWhere, isQueryNode, type QueryNode, type QuerySpe
 import { fieldCoverageOf } from '../query/query-fields.ts'
 import { canonicalWidths } from './columns.ts'
 import { isSqlQuerySpec, type SqlQuerySpec } from '../query/sql.ts'
-import { readChartOptionValue, type ChartOption } from '../query/sql-chart.ts'
+import { canonicalChartConfig, type ChartConfig } from '../query/sql-chart.ts'
+
+export type { ChartConfig } from '../query/sql-chart.ts'
 
 /* ------------------------------------------------------------ 类型 */
 
@@ -96,11 +98,6 @@ export interface CardsConfig {
   showEmpty?: boolean
   /** 画廊卡的封面来源／比例（块卡不读；缺省值不落盘） */
   gallery?: CardsGalleryConfig
-}
-
-/** 图表视图的选项：结构化 ECharts 逃生口，数据由查询结果填；缺省＝按结果 schema 自动画 */
-export interface ChartConfig {
-  option?: ChartOption
 }
 
 /** 可落盘的视图种类（`outline` 不在其中） */
@@ -670,11 +667,8 @@ export function canonicalViews(raw: unknown, source: Source): ViewConfig[] {
         ...(c.showUndated === true ? { showUndated: true } : {}),
       }
     } else if (kind === 'chart') {
-      const raw = v.chart?.option
-      if (raw !== undefined) {
-        const read = readChartOptionValue(raw)
-        if (read.ok) view.chart = { option: read.option }
-      }
+      const chart = canonicalChartConfig(v.chart)
+      if (chart && Object.keys(chart).length > 0) view.chart = chart
     } else {
       const m = v.mindmap
       view.mindmap = { direction: m?.direction === 'right' ? 'right' : 'both' }

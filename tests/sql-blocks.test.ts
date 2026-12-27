@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SQL_QUERY_TEMPLATE, SQL_CHART_OPTION, canonicalSqlQuerySpec, isSqlQuerySpec, isSqlValues, type SqlReply } from '../src/core/query/sql.ts'
+import { SQL_QUERY_TEMPLATE, canonicalSqlQuerySpec, isSqlQuerySpec, isSqlValues, type SqlReply } from '../src/core/query/sql.ts'
 import { sqlControlsOf, sqlValueOf, type SqlField } from '../src/core/query/sql-controls.ts'
-import { chartOptionOf, readChartOption, readChartOptionValue } from '../src/core/query/sql-chart.ts'
+import { autoChartConfig, canonicalChartConfig, chartOptionOf, compileChartOption, readChartOption, readChartOptionValue } from '../src/core/query/sql-chart.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { BINDINGS } from '../src/core/infra/bindings.ts'
 
@@ -26,7 +26,6 @@ test('SQL 源只有 sql + params：默认值不靠源码注释，图表配置不
   assert.equal(isSqlQuerySpec({ kind: 'sql', sql: 'select 1' }), true)
   assert.equal(isSqlQuerySpec({ where: { any: [] } }), false)
   assert.equal(canonicalSqlQuerySpec({ kind: 'sql', sql: 'select 1', params: { bad: 2 } }), null, '坏参数被写闸拒绝')
-  assert.ok(readChartOptionValue(SQL_CHART_OPTION).ok, '新建图表视图的缺省配置要能画')
   assert.ok(readChartOptionValue({ series: [{ type: 'bar' }] }).ok)
 })
 
@@ -70,6 +69,32 @@ test('过进程边界的值只放字符串、数和空', () => {
   assert.ok(isSqlValues({ a: 1, b: 'x', c: null }))
   for (const bad of [undefined, null, [], { a: {} }, { a: NaN }, { a: 'x'.repeat(1001) }, Object.fromEntries(Array.from({ length: 41 }, (_, i) => [i, 1]))])
     assert.equal(isSqlValues(bad), false)
+})
+
+test('结构化图表配置：按列自动推断、编译成渲染器选项、高级 option 覆盖', () => {
+  const r = ok(['id', '月份', '笔记', '任务'], [['a', '一月', 42, 18], ['b', '二月', 88, 35]])
+  assert.deepEqual(autoChartConfig(r), { kind: 'bar', x: '月份', y: ['笔记', '任务'] })
+  const bar = compileChartOption({ kind: 'bar', x: '月份', y: ['任务'], horizontal: true, stack: true }, r)
+  assert.deepEqual(bar.reply.columns, ['id', '月份', '任务'])
+  assert.deepEqual(bar.reply.rows, [['a', '一月', 18], ['b', '二月', 35]])
+  assert.equal((bar.option.xAxis as { type?: string }).type, 'value')
+  assert.equal((bar.option.series as { type: string; stack?: string }[])[0]!.type, 'bar')
+  assert.equal((bar.option.series as { type: string; stack?: string }[])[0]!.stack, 'total')
+  const area = compileChartOption({ kind: 'area', x: '月份', y: ['笔记', '任务'], stack: true }, r)
+  assert.equal((area.option.series as { type: string; areaStyle?: object; stack?: string }[]).length, 2)
+  assert.deepEqual((area.option.series as { type: string; areaStyle?: object; stack?: string }[])[0]!.areaStyle, {})
+  assert.equal((area.option.series as { type: string; stack?: string }[])[0]!.type, 'line')
+  const adv = compileChartOption({ option: { series: [{ type: 'pie' }] } }, r)
+  assert.equal(adv.reply, r)
+  assert.deepEqual((adv.option.series as { type: string }[])[0], { type: 'pie' })
+  assert.deepEqual(canonicalChartConfig({ kind: 'line', x: '月份', y: ['笔记', '笔记', ''], horizontal: true, option: { series: [{ type: 'bar' }] } }), {
+    kind: 'line',
+    x: '月份',
+    y: ['笔记'],
+    horizontal: true,
+    option: { series: [{ type: 'bar' }] },
+  })
+  assert.equal(canonicalChartConfig({ kind: 'line', option: { series: [{ type: 'map' }] } }), null)
 })
 
 test('图表配置：坏在哪说清楚', () => {

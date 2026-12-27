@@ -8540,3 +8540,83 @@ button.blk-auto-chip {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
+.sql-chart-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.sql-chart-label {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.sql-chart-select {
+  height: var(--ui-line-h);
+  max-width: 100%;
+  padding: 0 var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+}
+.sql-chart-select:disabled {
+  opacity: 0.55;
+}
+.sql-chart-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.sql-chart-col {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-col:has(input:checked) {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.sql-chart-col:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.sql-chart-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-4);
+}
+.sql-chart-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-toggle[hidden] {
+  display: none;
+}
+.sql-chart-toggle:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.sql-chart-advanced summary {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-advanced[open] summary {
+  margin-bottom: var(--ui-gap-2);
+}
+.sql-chart-editor[data-advanced='1'] .sql-chart-cols {
+  pointer-events: none;
+}

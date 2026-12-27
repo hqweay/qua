@@ -16,9 +16,6 @@ FROM blocks
 GROUP BY 1
 ORDER BY 1`
 
-/** 新建图表视图时的缺省选项；没有配置的图表视图也按它自动画 */
-export const SQL_CHART_OPTION = { series: [{ type: 'bar' }] }
-
 /** 查询块里 SQL 源的存储形状：源是本体的，参数默认值也只是查询输入，不是视图配置 */
 export interface SqlQuerySpec {
   kind: 'sql'
