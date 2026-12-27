@@ -32,7 +32,8 @@ import {
   type QueryContext,
   type QuerySpec,
 } from './query.ts'
-import { canonicalViews, type ViewConfig } from '../views/view.ts'
+import { canonicalViews, type Source, type ViewConfig } from '../views/view.ts'
+import { canonicalSqlQuerySpec, isSqlQuerySpec, type SqlQuerySpec } from './sql.ts'
 import { withBlockOwnerData } from '../views/view-owner.ts'
 import type { KbClient } from '../kb/types.ts'
 
@@ -48,6 +49,13 @@ import type { KbClient } from '../kb/types.ts'
  */
 export function readSpec(b: Block): QuerySpec | null {
   const raw = b.props?._query
+  return isQuerySpec(raw) ? raw : null
+}
+
+/** 读出查询源（条件或 SQL）；坏形状返回 null，不猜、不修 */
+export function readQuerySource(b: Block): QuerySpec | SqlQuerySpec | null {
+  const raw = b.props?._query
+  if (isSqlQuerySpec(raw)) return canonicalSqlQuerySpec(raw)
   return isQuerySpec(raw) ? raw : null
 }
 
@@ -181,6 +189,13 @@ export function canonicalSpec(spec: QuerySpec): QuerySpec {
   return out
 }
 
+/** 查询源的 canonical 形状（条件或 SQL）；坏值返回 null */
+export function canonicalQuerySource(spec: QuerySpec | SqlQuerySpec): QuerySpec | SqlQuerySpec | null {
+  if (isSqlQuerySpec(spec)) return canonicalSqlQuerySpec(spec)
+  if (!isQuerySpec(spec)) return null
+  return canonicalSpec(spec)
+}
+
 /** 条件是否变了（变了就该重算，不用等用户点刷新） */
 export function specChanged(block: Block, next: QuerySpec): boolean {
   const cur = readSpec(block)
@@ -201,21 +216,25 @@ export function specChanged(block: Block, next: QuerySpec): boolean {
  */
 export function mkQueryBlock(opts: {
   name: string
-  spec: QuerySpec
+  spec: QuerySpec | SqlQuerySpec
   views?: readonly ViewConfig[]
   activeView?: string
   icon?: string
 }): Block {
   // 属性袋由 `withBlockOwnerData` 拼：'配置住哪'只有一份写法（空集合一律删掉那一格）
+  const canon = isSqlQuerySpec(opts.spec)
+    ? (canonicalSqlQuerySpec(opts.spec) ?? { kind: 'sql' as const, sql: '' })
+    : canonicalSpec(opts.spec)
+  const source: Source = isSqlQuerySpec(canon) ? { kind: 'sql', spec: canon } : { kind: 'query', spec: canon }
   const props = withBlockOwnerData(
     opts.icon !== undefined && opts.icon !== '' ? { _icon: opts.icon } : undefined,
     {
-      query: canonicalSpec(opts.spec),
-      views: canonicalViews(opts.views ?? [], { kind: 'query', spec: opts.spec }),
+      query: canon,
+      views: canonicalViews(opts.views ?? [], source),
       ...(opts.activeView !== undefined && opts.activeView !== '' ? { activeView: opts.activeView } : {}),
     },
   )
   return mkBlock(textRuns(opts.name), props ? { props } : {})
 }
 
-export type { QueryHit, QuerySpec }
+export type { QueryHit, QuerySpec, SqlQuerySpec }

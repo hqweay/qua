@@ -1051,17 +1051,18 @@ export function isRecordHost(b: Block): boolean {
 }
 
 /**
- * **查询视图块**：`_query` 是一个带 `where` 的条件对象。
+ * **查询块**：`_query` 是一份查询源——条件树（带 `where`）或 SQL（`{ kind:'sql', sql }`）。
  *
- * 判据与读条件的那一处（`query-view.ts` 的 `readSpec`）必须是**同一个**：
- * 「能读出条件」和「是不是查询块」若各有一套判据，就会出现读不出条件的查询块。
+ * 判据与读源的那一处（`query-view.ts` 的 `sourceOf`／`view.ts`）必须是同一个：
+ * 「能读出源」和「是不是查询块」若各有一套判据，就会出现读不出源的查询块。
  */
 export function isQueryBlock(b: Block | undefined): boolean {
   if (!b) return false
   const raw = prop<unknown>(b, '_query')
-  if (!raw || typeof raw !== 'object') return false
-  const where = (raw as { where?: unknown }).where
-  return !!where && typeof where === 'object'
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const r = raw as { where?: unknown; kind?: unknown; sql?: unknown }
+  if (r.kind === 'sql') return typeof r.sql === 'string'
+  return !!r.where && typeof r.where === 'object'
 }
 
 /**

@@ -3,12 +3,11 @@
  *
  * 填的值只在这一屏有效，不写进笔记；点「存为默认」才写回源码开头的注释。
  */
-import { t } from '../../../core/infra/msg.ts'
-import { sqlControlsOf, sqlValueOf, type SqlControl, type SqlField } from '../../../core/query/sql-controls.ts'
-import type { SqlSource } from '../../../core/query/sql-source.ts'
-import type { SqlValues } from '../../../core/query/sql.ts'
-import { EDIT_ISLAND_ATTR } from '../edit-island.ts'
-import { createIcon } from '../../icons.ts'
+import { t } from '../../core/infra/msg.ts'
+import { sqlControlsOf, sqlValueOf, type SqlControl, type SqlField } from '../../core/query/sql-controls.ts'
+import type { SqlValues } from '../../core/query/sql.ts'
+import { EDIT_ISLAND_ATTR } from '../../view/editor/edit-island.ts'
+import { createIcon } from '../../view/icons.ts'
 
 /** 停手这么久才查：连着打字不必每个字跑一次 */
 const TYPING_MS = 300
@@ -22,7 +21,7 @@ export interface SqlPick {
 
 export interface SqlFilters {
   readonly el: HTMLElement
-  update(source: SqlSource): void
+  update(sql: string, defaults: ReadonlyMap<string, string>): void
   values(): SqlValues
   dispose(): void
 }
@@ -159,10 +158,10 @@ export function createSqlFilters(opts: {
 
   return {
     el,
-    update(source) {
-      controls = sqlControlsOf(source.sql, opts.fieldOf)
+    update(sql, nextDefaults) {
+      controls = sqlControlsOf(sql, opts.fieldOf)
       const before = defaults
-      defaults = source.defaults
+      defaults = nextDefaults
       const next = new Map<string, string>()
       for (const { name } of controls) {
         const was = before.get(name) ?? ''

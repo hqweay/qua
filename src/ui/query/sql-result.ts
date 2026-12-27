@@ -7,7 +7,8 @@
  *
  * 结果来自笔记正文，一律走 `textContent`：里面的标签只是字。
  */
-import { SQL_ID_COLUMN, type SqlCell, type SqlReply } from '../../../core/query/sql.ts'
+import { SQL_ID_COLUMN, type SqlCell, type SqlReply } from '../../core/query/sql.ts'
+import { resultSchemaOf } from '../../core/query/sql-schema.ts'
 
 export type SqlRows = Extract<SqlReply, { status: 'ok' }>
 
@@ -43,12 +44,13 @@ export function sqlColumnName(name: string): { label: string; unit: string } {
 
 /** 结果表怎么画（纯判据）：块 id 列收起来当地址；只有它一列时照画，不给一张空表 */
 export function sqlTableOf(reply: SqlRows): { columns: SqlColumn[]; idAt: number } {
+  const schema = resultSchemaOf(reply)
   const idAt = reply.columns.indexOf(SQL_ID_COLUMN)
-  const columns = reply.columns
-    .map((name, at) => ({
-      ...sqlColumnName(name),
+  const columns = schema
+    .map((column, at) => ({
+      ...sqlColumnName(column.name),
       at,
-      numeric: reply.rows.some((r) => r[at] !== null) && reply.rows.every((r) => r[at] === null || typeof r[at] === 'number'),
+      numeric: column.kind === 'numeric',
     }))
     .filter((c) => c.at !== idAt || reply.columns.length === 1)
   return { columns, idAt }

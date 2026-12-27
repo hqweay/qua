@@ -17,7 +17,7 @@
  * ## 刻意不上落盘闸的两个键
  *
  *   · `_query`：条件形状会演进，旧条件读不出来是**已设计的降级态**（读侧显式提示，
- *     照 `_views` 逐项宽容的先例）；写侧照 `isQuerySpec` 拒，读侧不判 corrupt。
+ *     照 `_views` 逐项宽容的先例）；写侧照条件源／SQL 源的判据拒，读侧不判 corrupt。
  *   · `_type`：写侧接受未知 id 是设计（读侧降级成默认类型画，`types.ts` 的 `typeDeclOf`）。
  *     校验它等于假装认识所有类型——登记为「开放」，检查恒真。
  *
@@ -106,6 +106,7 @@ import {
   isUnitValue,
 } from './props.ts'
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
+import { isSqlQuerySpec } from '../query/sql.ts'
 import { isAutomationDef } from '../automation/automation.ts'
 import { REF_DOMAIN_PROP, isRefDomainValue } from './ref-domain.ts'
 import { isRollupValue } from '../rollup.ts'
@@ -166,7 +167,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [ALIASES_PROP]: isAliasesValue,
   [LISTS_PROP]: isListsValue,
   [DISPLAY_PROP]: isDisplayValue,
-  _query: isQuerySpec,
+  _query: (v) => isQuerySpec(v) || isSqlQuerySpec(v),
   // 自动化定义（触发器＋条件＋步骤）：写侧只收合法定义（`mkAutomationBlock` 的 canonical 形状）；
   // 读侧（shape.ts）不上落盘闸——坏形状按「定义读不出来」降级显示，与 `_query` 同一条宽容
   _automation: isAutomationDef,

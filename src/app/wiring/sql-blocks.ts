@@ -16,8 +16,8 @@ import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
-import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
-import type { SqlPick } from '../../view/editor/code-projections/sql-filters.ts'
+import type { SqlPort } from '../../ui/query/sql-port.ts'
+import type { SqlPick } from '../../ui/query/sql-filters.ts'
 
 /** 停手这么久才重算：连续打字期间一次都不跑 */
 const SETTLE_MS = 600
@@ -126,15 +126,17 @@ export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
     }
   }
 
-  const write: SqlPort['write'] = async (req, on) => {
+  const write: SqlPort['write'] = async (req, on, opts) => {
     const r = await writeSqlBlock(req, {
       ask: deps.ask,
       run: (sql, values) => run(sql, '', values),
       vocab: deps.vocab(),
       today: todayISO(),
-      onRound: (n) => on.progress(n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
+      chartView: opts?.chart === true,
+      onRound: (n, phase) =>
+        on.progress(phase === 'chart' ? t('ui.ask.chart') : n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
     })
-    if (r.status === 'ok') return on.save(r.code)
+    if (r.status === 'ok') return on.save({ sql: r.code, ...(r.chart ? { chart: r.chart } : {}) })
     return { ok: false, text: r.status === 'gave-up' ? t('ui.ask.gaveUp', { detail: r.detail }) : r.status === 'reply' ? r.text : r.reason }
   }
 

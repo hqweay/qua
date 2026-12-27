@@ -59,13 +59,16 @@ try {
   const shot = async (name) => {
     if (process.env.QUA_SHOT) await page.screenshot({ path: join(process.env.QUA_SHOT, `${name}.png`) })
   }
-  /** 改源码走真实的写态：点「编辑代码」、全选、打字、Esc */
+  /** 改查询源：点「编辑查询」、填弹层里的 SQL、保存 */
   const write = async (sql) => {
-    await page.locator('#editor .blk-sql-act').last().click()
-    await page.locator('#editor .blk-code-edit .cm-content').waitFor()
-    await page.keyboard.press('Control+A')
+    await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
+    const editor = page.locator('.sql-source-code .cm-content').last()
+    await editor.waitFor()
+    await editor.click()
+    await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.insertText(sql)
-    await page.keyboard.press('Escape')
+    await page.locator('.sql-source-save').last().click()
+    await page.waitForTimeout(180)
   }
 
   await invoke('core.page/create', { name: 'SQL 走查' })
@@ -78,15 +81,14 @@ try {
   await page.waitForTimeout(400)
   await shot('sql-slash')
   await page.keyboard.press('Enter')
-  const inserted = await page.locator('#editor .blk-code-edit .cm-content').waitFor({ timeout: 5000 }).then(() => true, () => false)
-  check('斜杠插入，直接进写态', inserted)
-  await page.keyboard.press('Escape')
+  const inserted = await page.locator('#editor .blk-sql-read').waitFor({ timeout: 5000 }).then(() => true, () => false)
+  check('斜杠插入的是 SQL 查询块', inserted)
   let [ok, got] = await until((f) => f.state === 'ok' && f.rows.length > 0)
   check('模板不改就出表，id 列不画出来', ok && got.head.join() === 'name,modified', got)
 
   await write("SELECT id, text AS 名称 FROM blocks WHERE text LIKE '苹果%' ORDER BY text")
   ;[ok, got] = await until((f) => f.rows.length === 2)
-  check('改完源码出新结果', ok && got.note === '共 2 条', got)
+  check('改完源码出新结果', ok, got)
 
   await page.locator('#editor .blk-flow', { hasText: '苹果二号' }).first().click()
   await page.keyboard.press('End')
@@ -96,10 +98,22 @@ try {
   check('改笔记后结果自己跟上（含刚打的字）', ok, got)
   await shot('sql-result')
 
-  const before = await page.evaluate(() => document.querySelectorAll('#editor .blk-code-edit').length)
-  await page.locator('#editor .blk-sql-note').click()
+  await page.locator('#editor .blk-sql-body').click({ position: { x: 5, y: 5 } })
   await page.waitForTimeout(200)
-  check('点结果区不会误进源码', before === 0 && (await page.locator('#editor .blk-code-edit').count()) === 0)
+  check('点结果区不会误开编辑弹层', (await page.locator('.sql-source-editor').count()) === 0)
+
+  await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
+  await page.locator('.sql-source-code .cm-content').last().waitFor()
+  const codeUi = await page.evaluate(() => ({
+    editors: document.querySelectorAll('.sql-source-editor .sql-source-code .cm-editor').length,
+    gutters: document.querySelectorAll('.sql-source-editor .sql-source-code .cm-gutters').length,
+    textarea: document.querySelectorAll('.sql-source-editor textarea').length,
+  }))
+  check('编辑查询复用 CM6 代码编辑器（行号 + 语法高亮宿主）', codeUi.editors === 1 && codeUi.gutters === 1 && codeUi.textarea === 0, codeUi)
+  await page.locator('.sql-source-code .cm-content').last().click()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(160)
+  check('Esc 关闭查询源编辑且不写回', (await page.locator('.sql-source-editor').count()) === 0 && (await face()).state === 'ok')
 
   await write(`SELECT count(*) AS "笔记总数(条)", 250 AS "任务总数(个)", 78 AS "完成率(%)",
     17 AS "项目总数(个)", 6 AS "项目完成率(%)" FROM blocks WHERE text LIKE '苹果%'`)

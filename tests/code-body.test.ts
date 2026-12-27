@@ -24,7 +24,6 @@ test('阈值边界：直线距离到 4px 及以上不进写态（拖选的原生
 test('投影选择：图表语言给图表，其余（含未知与空）一律代码文本', () => {
   assert.equal(codeFaceOf('mermaid'), 'mermaid')
   assert.equal(codeFaceOf('Mermaid'), 'mermaid', '语言归一不挑大小写')
-  assert.equal(codeFaceOf('qua-sql'), 'sql')
   for (const pasted of ['sql', 'mysql', 'postgres', 'sqlite']) {
     assert.equal(codeFaceOf(pasted), 'text', `贴进来的 ${pasted} 片段只高亮，不会拿去查自己的库`)
   }

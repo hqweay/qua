@@ -6,7 +6,11 @@
  *    local tab 上 —— 「住哪」由拥有者回答，handler 不猜。
  */
 import type { Handler } from '../../core/infra/ports.ts'
+import { canonicalQuerySource } from '../../core/query/query-view.ts'
 import { isQueryNode, type QueryNode, type QuerySpec } from '../../core/query/query.ts'
+import type { SqlQuerySpec } from '../../core/query/sql.ts'
+import type { ChartConfig } from '../../core/views/view.ts'
+import { openAskRow } from '../../view/editor/code-projections/ask-row.ts'
 import { curBlock, ownerOrCur, S } from './shared.ts'
 
 export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
@@ -70,6 +74,15 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     const endBy = a.endBy === null || a.endBy === '' ? null : (a.endBy as string)
     const pointBy = a.pointBy === null || a.pointBy === '' ? null : (a.pointBy as string)
     return app.viewSetCalendar(owner, S(a.viewId), dateBy, endBy, mode, pointBy)
+  },
+  /** 图表视图的结构化配置（由命令层校验；坏值拒绝） */
+  'core.view/set-chart': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    if (!owner || !viewId) return false
+    const chart = a.chart
+    if (!chart || typeof chart !== 'object' || Array.isArray(chart)) return false
+    return app.viewSetChart(owner, viewId, chart as ChartConfig)
   },
   /** 页签方向：横向／纵向（只认这两档；是不是页签视图由命令层判） */
   'core.view/set-tabs-direction': (a, app) => {
@@ -211,9 +224,18 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
   /** 写条件（构建器／JSON 的落点）；只写条件，结果由各表面自己冻结 */
   'core.query/set-spec': (a, app) => {
     const owner = ownerOrCur(a, app)
-    const spec = a.spec as QuerySpec | undefined
-    if (!owner || !spec || typeof spec !== 'object' || !spec.where) return false
-    return app.setQuerySpec(owner, spec)
+    const spec = a.spec as QuerySpec | SqlQuerySpec | undefined
+    if (!owner || !spec || typeof spec !== 'object') return false
+    return app.setQuerySpec(owner, canonicalQuerySource(spec) ?? spec)
+  },
+  /** AI 一次写回 SQL 与图表配置：只认 chart 视图，由拥有者一次写入 */
+  'core.query/set-spec-chart': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const spec = a.spec as QuerySpec | SqlQuerySpec | undefined
+    const viewId = S(a.viewId)
+    const chart = a.chart
+    if (!owner || !spec || typeof spec !== 'object' || viewId === '' || !chart || typeof chart !== 'object' || Array.isArray(chart)) return false
+    return app.setQuerySpecChart(owner, canonicalQuerySource(spec) ?? spec, viewId, chart as ChartConfig)
   },
   /** 打开条件构建器（纯 UI 浮层，落在装配层） */
   'core.query/open-builder': (a, app) => {
@@ -224,17 +246,31 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
   },
   /** 新建查询块（内容对象） */
   'core.query/create': (a, app) => {
-    const spec = (a.spec ?? { where: { any: [] } }) as QuerySpec
+    const spec = (a.spec ?? { where: { any: [] } }) as QuerySpec | SqlQuerySpec
+    const canonical = canonicalQuerySource(spec)
+    if (!canonical) return false
     const name = S(a.name)
-    return app.createQuery(name, spec, S(a.parentId) || undefined) !== ''
+    return app.createQuery(name, canonical, S(a.parentId) || undefined) !== ''
   },
   /**
    * 在当前块里建查询块（结构写交给门面）。新块当场出现条件条——
    * 内联体默认收起条件树（不撑爆结果区），点那一条就地在抬头下展开。
+   *
+   * SQL 源与图表入口也走这一条（`spec` 带 SqlQuerySpec、`view:'chart'` 预配图表视图）；
+   * `ask` 是「让 AI 写」的显式意图，落块后直接打开输入行。
    */
   'core.query/insert': (a, app) => {
-    const id = app.insertQueryBlock(S(a.blockId) || undefined)
+    const raw = a.spec
+    const spec = raw && typeof raw === 'object' ? canonicalQuerySource(raw as QuerySpec | SqlQuerySpec) : null
+    if (raw !== undefined && !spec) return false
+    const viewKind = a.view === 'chart' ? 'chart' : undefined
+    const id = app.insertQueryBlock(S(a.blockId) || undefined, {
+      ...(spec ? { spec } : {}),
+      ...(viewKind ? { viewKind } : {}),
+      ...(a.ask === true ? { ask: true } : {}),
+    })
     if (id === '') return false
+    if (a.ask === true) openAskRow(id)
     return true
   },
   /**

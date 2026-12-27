@@ -13,7 +13,7 @@
  * ⚠️ 这里不碰 DOM：切换视图之后要让屏幕跟上，走注入的 `reloadPage`（装配层的重装入口）。
  */
 import {
-  canonicalSpec,
+  canonicalQuerySource,
   isDeleted,
   isQueryBlock,
   isQueryNode,
@@ -61,6 +61,8 @@ import {
   type ViewOwnerRef,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { isSqlQuerySpec } from '../../core/query/sql.ts'
+import { readChartConfig } from '../../core/query/sql-chart.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { propValueIssue } from './props.ts'
@@ -124,6 +126,7 @@ export function viewConfigCommands(
   | 'viewSetSort'
   | 'viewSetDisplay'
   | 'viewSetCalendar'
+  | 'viewSetChart'
   | 'viewSetListSort'
   | 'viewSetWidth'
   | 'viewSetGroup'
@@ -139,8 +142,21 @@ export function viewConfigCommands(
   | 'setViewFilter'
   | 'setViewPaths'
   | 'setQuerySpec'
+  | 'setQuerySpecChart'
   | 'createQuery'
 > {
+  const chartViewWith = (view: ViewConfig, chart: unknown): ViewConfig | null => {
+    if (view.kind !== 'chart') return null
+    const read = readChartConfig(chart)
+    if (!read.ok) {
+      d.toast(t(read.id, read.params), 'warn')
+      return null
+    }
+    const next: ViewConfig = { ...view }
+    if (Object.keys(read.config).length > 0) next.chart = read.config
+    else delete next.chart
+    return next
+  }
   /**
    * 换完视图要让屏幕跟上。
    *
@@ -301,7 +317,7 @@ export function viewConfigCommands(
       const source = sourceOfRef(d, owner)
       if (!source) return false
       // 查询源的行是命中，不是「这里能长出块」
-      if (source.kind === 'query') return false
+      if (source.kind !== 'children') return false
       const containerId = blockId !== undefined && blockId !== '' ? blockId : source.blockId
       const container: Block | undefined = d.kb.get(containerId)
       if (!container || isQueryBlock(container)) return false
@@ -329,7 +345,7 @@ export function viewConfigCommands(
       }
       let parentId: string | null = null
       let index = d.kb.roots().length
-      if (source.kind !== 'query') {
+      if (source.kind === 'children') {
         const container: Block | undefined = d.kb.get(source.blockId)
         if (!container || isQueryBlock(container)) return false
         parentId = source.blockId
@@ -499,6 +515,18 @@ export function viewConfigCommands(
       if (!next.columns && !view.columns) return true
       d.owners.write(owner, { views: upsertView(data.views, next) })
       after(owner)
+      return true
+    },
+
+    /** 写图表配置（语义字段或整份 ECharts 逃生口），只认 chart 视图，坏形状拒绝并说原因 */
+    viewSetChart: (owner, viewId, chart) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      const next = view ? chartViewWith(view, chart) : null
+      if (!next) return false
+      d.owners.write(owner, { views: upsertView(data.views, next) })
+      reveal(owner)
       return true
     },
 
@@ -695,8 +723,23 @@ export function viewConfigCommands(
     setQuerySpec: (owner, spec) => {
       const data = d.owners.read(owner)
       if (!data) return false
-      if (!spec || typeof spec !== 'object' || !spec.where) return false
-      d.owners.write(owner, { query: canonicalSpec(spec) })
+      const canonical = canonicalQuerySource(spec)
+      if (!canonical) return false
+      d.owners.write(owner, { query: canonical })
+      reveal(owner)
+      return true
+    },
+
+    /** AI 一次写回 SQL 与图表配置：同一笔拥有者写 ⇒ 一次重画、一条撤销 */
+    setQuerySpecChart: (owner, spec, viewId, chart) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const canonical = canonicalQuerySource(spec)
+      if (!canonical) return false
+      const view = resolveView(data, viewId)
+      const next = view ? chartViewWith(view, chart) : null
+      if (!next) return false
+      d.owners.write(owner, { query: canonical, views: upsertView(data.views, next) })
       reveal(owner)
       return true
     },
@@ -715,9 +758,10 @@ export function viewConfigCommands(
      *    否则用户会看到「加了但看不见」。
      */
     createQuery: (name, spec, parentId) => {
-      if (!spec || typeof spec !== 'object' || !spec.where) return ''
+      const canonical = canonicalQuerySource(spec)
+      if (!canonical) return ''
       const label = name.trim() === '' ? t('ui.query.untitled') : name.trim()
-      const block = mkQueryBlock({ name: label, spec, icon: 'lucide:list-filter' })
+      const block = mkQueryBlock({ name: label, spec: canonical, icon: isSqlQuerySpec(canonical) ? 'lucide:database' : 'lucide:list-filter' })
       d.run((tx) => {
         if (parentId === undefined) tx.insert(block, null, d.kb.roots().length)
         else tx.insert(block, parentId, Number.MAX_SAFE_INTEGER)

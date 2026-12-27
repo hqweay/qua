@@ -1,21 +1,47 @@
 /**
- * SQL 块里的图表配置：一段 ECharts 的 JSON，数据由查询结果填。
+ * SQL 图表视图：语义配置（kind / x / y / 横向 / 堆叠）是唯一契约。
  *
- * 配置来自笔记，可能是别人写的，所以按名单收：只认这几种图与这几格，不收图片地址
- * （会去联网）、链接与 HTML。没写的部分在这里补成统一的样子；写了的以写的为准。
+ * `echarts` 是显式的引擎逃生口：出现时整份接管图形，基础字段不再并存。
+ * 配置可能来自笔记或 AI，所以按名单收：高级 echarts 只认这几种图与这几格，
+ * 不收图片地址（会去联网）、链接与 HTML。
  *
  * 颜色一律写成 `var(--ui-*)`：图画成 SVG，换亮暗只换 CSS，不用重画。
  */
 import type { MsgId } from '../infra/msg.ts'
 import { SQL_ID_COLUMN, type SqlCell, type SqlReply } from './sql.ts'
+import { chartSchemaOf, resultSchemaOf, type ColumnMeta, type ResultSchema } from './sql-schema.ts'
 
 export const CHART_SERIES: readonly string[] = ['bar', 'line', 'pie', 'scatter']
 const CHART_KEYS: readonly string[] = ['title', 'legend', 'tooltip', 'grid', 'xAxis', 'yAxis', 'series', 'color', 'animation']
+const CONFIG_KEYS: readonly string[] = ['kind', 'x', 'y', 'horizontal', 'stack', 'echarts']
 /** 能带出链接、样式或 HTML 的格子：丢掉，不为它们报错 */
 const DROPPED = new Set(['link', 'sublink', 'target', 'subtarget', 'renderMode', 'extraCssText', 'className', 'appendTo', 'appendToBody', '__proto__'])
 
 export type ChartOption = Record<string, unknown>
-export type ChartRead = { ok: true; option: ChartOption } | { ok: false; id: MsgId; params: Record<string, string> }
+export type ChartRead = { ok: true; option: ChartOption } | { ok: false; code: string; id: MsgId; params: Record<string, string> }
+
+/** 基础图表类型：结构化配置只让用户选这些，ECharts 细节留在 `echarts` */
+export const CHART_KINDS = ['bar', 'line', 'area', 'pie', 'scatter'] as const
+export type ChartKind = (typeof CHART_KINDS)[number]
+
+/**
+ * chart 视图的配置：语义字段与引擎逃生口二选一。
+ *
+ * `echarts` 在时它就是整份选项；canonical 会清掉同处的基础字段，避免两份图定义打架。
+ */
+export interface ChartConfig {
+  kind?: ChartKind
+  /** 类别列 / X 轴列 */
+  x?: string
+  /** 数值列 / Y 轴列（可多选） */
+  y?: string[]
+  horizontal?: boolean
+  stack?: boolean
+  /** ECharts 整份接管；存在时基础字段不再参与 */
+  echarts?: ChartOption
+}
+
+export type ChartConfigRead = { ok: true; config: ChartConfig } | { ok: false; code: string; id: MsgId; params: Record<string, string> }
 
 type Plain = Record<string, unknown>
 const isPlain = (v: unknown): v is Plain => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -44,25 +70,235 @@ function fill(base: Plain, over: unknown): Plain {
 /** 一格既能写一个也能写一组（`xAxis`、`grid`）：逐个补缺省 */
 const fillEach = (base: Plain, over: unknown): unknown => (Array.isArray(over) ? over.map((o) => fill(base, o)) : fill(base, over))
 
-export function readChartOption(json: string): ChartRead {
-  let raw: unknown
-  try {
-    raw = JSON.parse(json)
-  } catch (e) {
-    return { ok: false, id: 'ui.sql.chartJson', params: { detail: e instanceof Error ? e.message : '' } }
-  }
+/** 校验一份 ECharts 高级选项；不认的键/类型给同一句人话 */
+export function readChartOptionValue(value: unknown): ChartRead {
+  const raw = value
   const series = isPlain(raw) ? (Array.isArray(raw.series) ? raw.series : [raw.series]) : []
-  if (!isPlain(raw) || !series.every(isPlain)) return { ok: false, id: 'ui.sql.chartSeries', params: { types: CHART_SERIES.join(', ') } }
+  if (!isPlain(raw) || !series.every(isPlain)) return { ok: false, code: 'chart.invalid_series', id: 'ui.sql.chartSeries', params: { types: CHART_SERIES.join(', ') } }
   const type = series.find((s) => !CHART_SERIES.includes(String(s.type)))
-  if (type) return { ok: false, id: 'ui.sql.chartType', params: { detail: String(type.type), types: CHART_SERIES.join(', ') } }
+  if (type) return { ok: false, code: 'chart.invalid_type', id: 'ui.sql.chartType', params: { detail: String(type.type), types: CHART_SERIES.join(', ') } }
   const key = Object.keys(raw).find((k) => !CHART_KEYS.includes(k))
-  if (key !== undefined) return { ok: false, id: 'ui.sql.chartKey', params: { detail: key, keys: CHART_KEYS.join(', ') } }
+  if (key !== undefined) return { ok: false, code: 'chart.unknown_key', id: 'ui.sql.chartKey', params: { detail: key, keys: CHART_KEYS.join(', ') } }
   try {
     return { ok: true, option: clean({ ...raw, series }) as ChartOption }
   } catch (e) {
-    if (e instanceof Refused) return { ok: false, id: 'ui.sql.chartImage', params: { detail: e.message } }
+    if (e instanceof Refused) return { ok: false, code: 'chart.image_refused', id: 'ui.sql.chartImage', params: { detail: e.message } }
     throw e
   }
+}
+
+/** 图表类型是否认识 */
+export function isChartKind(v: unknown): v is ChartKind {
+  return typeof v === 'string' && (CHART_KINDS as readonly string[]).includes(v)
+}
+
+/** 读一份视图里的 chart 配置；结构不合法给原因，不把坏形状收进模型 */
+export function readChartConfig(raw: unknown): ChartConfigRead {
+  if (!isPlain(raw)) return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
+  const unknown = Object.keys(raw).find((k) => !CONFIG_KEYS.includes(k))
+  if (unknown !== undefined) return { ok: false, code: 'chart.unknown_key', id: 'ui.sql.chartKey', params: { detail: unknown, keys: CONFIG_KEYS.join(', ') } }
+  if (raw.echarts !== undefined) {
+    const read = readChartOptionValue(raw.echarts)
+    if (!read.ok) return read
+    return { ok: true, config: { echarts: read.option } }
+  }
+  const out: ChartConfig = {}
+  if (raw.kind !== undefined) {
+    if (!isChartKind(raw.kind)) return { ok: false, code: 'chart.invalid_kind', id: 'ui.sql.chartKind', params: { detail: String(raw.kind), types: CHART_KINDS.join(', ') } }
+    out.kind = raw.kind
+  }
+  if (raw.x !== undefined) {
+    if (typeof raw.x !== 'string') return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
+    const x = raw.x.trim()
+    if (x !== '') out.x = x
+  }
+  if (raw.y !== undefined) {
+    if (!Array.isArray(raw.y) || raw.y.some((v) => typeof v !== 'string')) return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
+    const y = [...new Set(raw.y.map((v) => v.trim()).filter((v) => v !== ''))]
+    if (y.length > 0) out.y = y
+  }
+  if (raw.horizontal !== undefined) {
+    if (typeof raw.horizontal !== 'boolean') return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
+    if (raw.horizontal) out.horizontal = true
+  }
+  if (raw.stack !== undefined) {
+    if (typeof raw.stack !== 'boolean') return { ok: false, code: 'chart.invalid_shape', id: 'ui.sql.chartConfigBad', params: {} }
+    if (raw.stack) out.stack = true
+  }
+  return { ok: true, config: out }
+}
+
+/** 结构化图表配置的形状校验；高级 `echarts` 同受图表名单管 */
+export function canonicalChartConfig(raw: unknown): ChartConfig | null {
+  const read = readChartConfig(raw)
+  return read.ok ? read.config : null
+}
+
+export type ChartProblemCode = 'missing-columns' | 'non-numeric' | 'same-column' | 'pie-one-value' | 'invalid-echarts'
+
+export interface ChartProblem {
+  code: ChartProblemCode
+  id: MsgId
+  params: Record<string, string>
+}
+
+type ChartRows = Extract<SqlReply, { status: 'ok' }>
+
+/** 结果 schema 的自动图表配置：第一个类别列作类别，数值列作序列 */
+export function autoChartConfigFromSchema(schema: ResultSchema): ChartConfig {
+  const cols = chartSchemaOf(schema)
+  if (cols.length === 0) return { kind: 'bar' }
+  const numeric = cols.filter((c) => c.kind === 'numeric').map((c) => c.name)
+  const unknown = cols.filter((c) => c.kind === 'unknown').map((c) => c.name)
+  const x = cols.find((c) => c.kind === 'category')?.name ?? cols[0]!.name
+  const pool = numeric.length > 0 ? numeric : unknown
+  const y = pool.filter((name) => name !== x)
+  return { kind: 'bar', ...(x !== '' ? { x } : {}), ...(y.length > 0 ? { y } : {}) }
+}
+
+export function autoChartConfig(reply: ChartRows | null | undefined): ChartConfig {
+  return autoChartConfigFromSchema(resultSchemaOf(reply))
+}
+
+export interface ChartPlan {
+  kind: ChartKind
+  x?: string
+  y: string[]
+  horizontal: boolean
+  stack: boolean
+}
+
+/**
+ * 把用户配置与结果 schema 对成「能画的那一份」，同时把坏配置变成显式诊断。
+ *
+ * 没写列＝自动；写了但不合当前结果＝保留配置本身不动，渲染时给可渲染的退路并报问题。
+ */
+export function resolveChartConfig(config: ChartConfig | undefined, schema: ResultSchema): { plan: ChartPlan; problems: ChartProblem[] } {
+  const cols = chartSchemaOf(schema)
+  const kinds = new Map<string, ColumnMeta['kind']>(cols.map((c) => [c.name, c.kind]))
+  const auto = autoChartConfigFromSchema(schema)
+  const autoY = auto.y ?? []
+  const kind: ChartKind = config?.kind ?? 'bar'
+  const problems: ChartProblem[] = []
+  let x: string | undefined
+
+  if (config?.x !== undefined) {
+    if (kinds.has(config.x)) x = config.x
+    else problems.push({ code: 'missing-columns', id: 'ui.sql.chartMissingColumns', params: { columns: config.x } })
+  }
+  if (x === undefined) {
+    if (kind === 'scatter') {
+      const pick = cols.find((c) => (c.kind === 'numeric' || c.kind === 'unknown') && !autoY.includes(c.name)) ?? cols.find((c) => c.kind === 'numeric' || c.kind === 'unknown')
+      x = pick?.name
+    } else {
+      x = auto.x
+    }
+  }
+
+  const explicitY = config?.y !== undefined && config.y.length > 0
+  let y: string[]
+  if (config?.y !== undefined && config.y.length > 0) {
+    const missing = [...new Set(config.y.filter((c) => !kinds.has(c)))]
+    if (missing.length > 0) problems.push({ code: 'missing-columns', id: 'ui.sql.chartMissingColumns', params: { columns: missing.join(', ') } })
+    y = [...new Set(config.y.filter((c) => kinds.has(c)))]
+  } else {
+    y = [...autoY]
+  }
+  if (y.length === 0) y = [...autoY]
+
+  if (kind === 'scatter' && x !== undefined && kinds.get(x) === 'category') {
+    problems.push({ code: 'non-numeric', id: 'ui.sql.chartScatterNumeric', params: {} })
+    const pick = cols.find((c) => (c.kind === 'numeric' || c.kind === 'unknown') && c.name !== x && !y.includes(c.name)) ?? cols.find((c) => c.kind === 'numeric' || c.kind === 'unknown')
+    if (pick !== undefined) x = pick.name
+  }
+  if (x !== undefined && y.includes(x)) {
+    if (explicitY) problems.push({ code: 'same-column', id: 'ui.sql.chartSameColumn', params: { column: x } })
+    y = y.filter((c) => c !== x)
+    if (y.length === 0) y = autoY.filter((c) => c !== x)
+  }
+  const badY = y.filter((c) => kinds.get(c) === 'category')
+  if (badY.length > 0) {
+    problems.push({ code: 'non-numeric', id: 'ui.sql.chartNonNumeric', params: { columns: badY.join(', ') } })
+    y = y.filter((c) => kinds.get(c) !== 'category')
+    if (y.length === 0) y = autoY.filter((c) => kinds.get(c) !== 'category' && c !== x)
+  }
+  if (kind === 'pie') {
+    if (explicitY && y.length !== 1) problems.push({ code: 'pie-one-value', id: 'ui.sql.chartPieOneValue', params: {} })
+    y = y.slice(0, 1)
+    if (x !== undefined && y.includes(x)) x = cols.find((c) => c.name !== y[0])?.name
+  }
+
+  return {
+    plan: {
+      kind,
+      ...(x !== undefined ? { x } : {}),
+      y,
+      horizontal: kind === 'bar' && config?.horizontal === true,
+      stack: (kind === 'bar' || kind === 'line' || kind === 'area') && config?.stack === true,
+    },
+    problems,
+  }
+}
+
+/** 配置对当前结果有什么毛病；AI 写配置与设置面板预览共用这一份判据 */
+export function chartProblemsOf(config: ChartConfig | undefined, schema: ResultSchema): ChartProblem[] {
+  if (config?.echarts !== undefined) {
+    const read = readChartOptionValue(config.echarts)
+    return read.ok ? [] : [{ code: 'invalid-echarts', id: read.id, params: read.params }]
+  }
+  return resolveChartConfig(config, schema).problems
+}
+
+export interface CompiledChart {
+  reply: ChartRows
+  option: ChartOption
+  problems: ChartProblem[]
+}
+
+/**
+ * 把配置 + 查询结果编译成渲染器输入。
+ *
+ * `echarts` 在时整份接管；否则按 kind/x/y 投影结果列（保留 id 供点击）并生成 series。
+ */
+export function compileChartOption(
+  config: ChartConfig | undefined,
+  reply: ChartRows,
+  schema: ResultSchema = resultSchemaOf(reply),
+): CompiledChart {
+  if (config?.echarts !== undefined) {
+    const read = readChartOptionValue(config.echarts)
+    if (read.ok) return { reply, option: read.option, problems: [] }
+    const fallback = compileBasic(undefined, reply, schema)
+    return { ...fallback, problems: [{ code: 'invalid-echarts', id: read.id, params: read.params }] }
+  }
+  return compileBasic(config, reply, schema)
+}
+
+function compileBasic(config: ChartConfig | undefined, reply: ChartRows, schema: ResultSchema): CompiledChart {
+  const { plan, problems } = resolveChartConfig(config, schema)
+  const type = plan.kind === 'area' ? 'line' : plan.kind
+  const series = (plan.y.length > 0 ? plan.y : ['']).map(() => ({
+    type,
+    ...(plan.kind === 'area' ? { areaStyle: {} } : {}),
+    ...(plan.stack ? { stack: 'total' } : {}),
+  }))
+  let outReply = reply
+  if (plan.x !== undefined && plan.y.length > 0) {
+    const columns = [
+      ...(reply.columns.includes(SQL_ID_COLUMN) ? [SQL_ID_COLUMN] : []),
+      plan.x,
+      ...plan.y.filter((c) => c !== plan.x),
+    ]
+    const indexes = columns.map((c) => reply.columns.indexOf(c))
+    outReply = {
+      ...reply,
+      columns,
+      rows: reply.rows.map((row) => indexes.map((i) => row[i] ?? null)),
+    }
+  }
+  const option: ChartOption = { series }
+  if (plan.horizontal) option.xAxis = { type: 'value' }
+  return { reply: outReply, option, problems }
 }
 
 const INK = 'var(--ui-text)'

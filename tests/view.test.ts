@@ -56,6 +56,9 @@ import {
   sortListRows,
   sortRecords,
   sourceOf,
+  storedKindsFor,
+  defaultKindFor,
+  mkQueryBlock,
   structureGroupsOf,
   upsertView,
   viewNameOf,
@@ -225,6 +228,35 @@ test('sourceOf：查询源优先于正文引用（引用块形状不能把查询
   const q = mk('q', '', [], { _query: { where: { all: [] } } })
   q.content = [{ id: 'r1', t: 'ref', to: 'x' }]
   assert.deepEqual(sourceOf(q), { kind: 'query', spec: { where: { all: [] } } })
+})
+
+test('sourceOf／视图：SQL 源与条件源分开；兼容视图只有 table/chart，图表配置住 chart view', () => {
+  const spec = { kind: 'sql' as const, sql: 'select 1', params: { a: 'x' } }
+  const q = mk('sq', '', [], {
+    _query: spec,
+    _views: [
+      { id: 'v1', kind: 'chart', chart: { echarts: { series: [{ type: 'bar', link: 'https://x' }], title: { text: 't', link: 'https://x' } } } },
+      { id: 'v2', kind: 'cards' },
+      { id: 'v3', kind: 'table' },
+    ],
+  })
+  assert.deepEqual(sourceOf(q), { kind: 'sql', spec })
+  assert.equal(defaultKindFor({ kind: 'sql', spec }), 'table')
+  assert.deepEqual(storedKindsFor({ kind: 'sql', spec }), ['table', 'chart'])
+  const views = readViews(q)
+  assert.deepEqual(views.map((v) => [v.id, v.kind]), [['v1', 'chart'], ['v3', 'table']])
+  assert.equal(JSON.stringify(views[0]!.chart?.echarts).includes('https://x'), false, '危险键由图表校验器过滤')
+  const series = views[0]!.chart?.echarts?.series as { type?: string }[]
+  assert.equal(series[0]!.type, 'bar')
+  const block = mkQueryBlock({
+    name: 'x',
+    spec: { kind: 'sql', sql: '  select 1  ', params: { b: '2', a: '1' } },
+    views: [{ id: 'c', kind: 'chart', chart: { echarts: { series: [{ type: 'bar' }] } } }],
+    activeView: 'c',
+  })
+  assert.deepEqual(block.props?._query, { kind: 'sql', sql: 'select 1', params: { a: '1', b: '2' } })
+  assert.equal((block.props!._views as ViewConfig[])[0]!.kind, 'chart')
+  assert.equal(block.props?._activeView, 'c')
 })
 
 test('childrenRecords：行＝直接子块，顺序＝children 顺序，容器自己不是一行', () => {

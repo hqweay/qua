@@ -244,6 +244,8 @@ export const EN1 = {
   'ui.dock.collapseCard': 'Collapse this card',
   'ui.dock.expandCard': 'Expand this card',
   'ui.dock.soloCard': 'Show only this card',
+  'ui.dock.onlyMain': 'Show main content only',
+  'ui.dock.showFull': 'Show full block',
   'ui.dock.unsoloCard': 'Exit single-card view',
   'ui.dock.pinCard': 'Pin (keep after restart)',
   'ui.dock.unpinCard': 'Unpin (clear on restart)',

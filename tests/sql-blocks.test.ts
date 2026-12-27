@@ -1,13 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SQL_BLOCK_TEMPLATE, SQL_CHART_TEMPLATE, isSqlValues, type SqlReply } from '../src/core/query/sql.ts'
-import { splitSqlSource, withSqlDefaults } from '../src/core/query/sql-source.ts'
+import { SQL_QUERY_TEMPLATE, canonicalSqlQuerySpec, isSqlQuerySpec, isSqlValues, type SqlReply } from '../src/core/query/sql.ts'
 import { sqlControlsOf, sqlValueOf, type SqlField } from '../src/core/query/sql-controls.ts'
-import { chartOptionOf, readChartOption } from '../src/core/query/sql-chart.ts'
+import {
+  autoChartConfig,
+  autoChartConfigFromSchema,
+  canonicalChartConfig,
+  chartOptionOf,
+  chartProblemsOf,
+  compileChartOption,
+  readChartConfig,
+  readChartOptionValue,
+} from '../src/core/query/sql-chart.ts'
+import { resultSchemaOf } from '../src/core/query/sql-schema.ts'
+import { systemPropViolation } from '../src/core/props/system-props.ts'
+import { BINDINGS } from '../src/core/infra/bindings.ts'
 
 const ok = (columns: string[], rows: (string | number | null)[][]) =>
   ({ status: 'ok', columns, rows, total: rows.length, exact: true }) as Extract<SqlReply, { status: 'ok' }>
-const read = (o: unknown) => readChartOption(JSON.stringify(o))
+const read = (o: unknown) => readChartOptionValue(o)
 const look = { font: 'x', still: false }
 /** 走一遍「读配置 → 补全」，取出要看的那几格 */
 const drawn = (o: unknown, r = ok(['月', '数'], [['1', 2], ['2', 3]])): Record<string, any> => {
@@ -16,23 +27,41 @@ const drawn = (o: unknown, r = ok(['月', '数'], [['1', 2], ['2', 3]])): Record
   return chartOptionOf(got.option, r, look).option
 }
 
-test('源码拆成查询、图表、默认值；没写的那样就没有', () => {
-  assert.deepEqual(splitSqlSource(SQL_BLOCK_TEMPLATE), { sql: SQL_BLOCK_TEMPLATE, chart: null, defaults: new Map() })
-  const s = splitSqlSource("-- :作者 = 鲁迅 \n--:空 =\nSELECT 1 -- :不算 = 3\n---\n{ \"series\": [] }\n")
-  assert.equal(s.chart, '{ "series": [] }')
-  assert.deepEqual([...s.defaults], [['作者', '鲁迅']])
-  assert.ok(s.sql.endsWith('= 3\n'))
-  assert.equal(splitSqlSource('SELECT 1\n---\nFROM blocks').chart, null, '后面不是 { 就是普通注释')
-  assert.ok(readChartOption(splitSqlSource(SQL_CHART_TEMPLATE).chart!).ok, '插入的模板自己要能画')
+test('SQL 源只有 sql + params：默认值不靠源码注释，图表配置不混进 SQL', () => {
+  assert.deepEqual(canonicalSqlQuerySpec({ kind: 'sql', sql: `  ${SQL_QUERY_TEMPLATE}\n`, params: { 作者: '鲁迅', 空: '' } }), {
+    kind: 'sql',
+    sql: SQL_QUERY_TEMPLATE,
+    params: { 空: '', 作者: '鲁迅' },
+  })
+  assert.equal(isSqlQuerySpec({ kind: 'sql', sql: 'select 1' }), true)
+  assert.equal(isSqlQuerySpec({ where: { any: [] } }), false)
+  assert.equal(canonicalSqlQuerySpec({ kind: 'sql', sql: 'select 1', params: { bad: 2 } }), null, '坏参数被写闸拒绝')
+  assert.ok(readChartOptionValue({ series: [{ type: 'bar' }] }).ok)
 })
 
-test('存默认值只换开头几行注释，查询与图表一个字不动；反复存不堆行', () => {
-  const code = 'SELECT 1\n---\n{ "series": [] }'
-  const one = withSqlDefaults(code, new Map([['作者', '鲁 迅\n'], ['空', '']]))
-  assert.equal(one, `-- :作者 = 鲁 迅\n${code}`)
-  assert.equal(withSqlDefaults(one, new Map([['作者', '老舍']])), `-- :作者 = 老舍\n${code}`)
-  assert.equal(withSqlDefaults(one, new Map()), code)
-  assert.deepEqual([...splitSqlSource(one).defaults], [['作者', '鲁 迅']])
+test('系统属性写闸：`_query` 接受条件源与 SQL 源，仍拒坏形状', () => {
+  assert.equal(systemPropViolation('_query', { where: { any: [] } }), null)
+  assert.equal(systemPropViolation('_query', { kind: 'sql', sql: 'select 1' }), null)
+  assert.equal(systemPropViolation('_query', { kind: 'sql', sql: 42 }), 'invalid value for system prop "_query"')
+})
+
+test('斜杠只有一个 SQL 查询入口；图表是查询块的视图，不是第二个建块入口', () => {
+  const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'
+  const specOf = (b: (typeof BINDINGS)[number]) => {
+    if (!record(b.args) || !record(b.args.spec)) return null
+    return {
+      kind: typeof b.args.spec.kind === 'string' ? b.args.spec.kind : undefined,
+      sql: typeof b.args.spec.sql === 'string' ? b.args.spec.sql : undefined,
+    }
+  }
+  const slash = BINDINGS.filter((b) => b.kind === 'slash' && b.command === 'core.query/insert' && specOf(b)?.kind === 'sql')
+  assert.equal(slash.length, 1, '只有一个 SQL 查询入口')
+  assert.equal(BINDINGS.some((b) => record(b.args) && b.args.view === 'chart'), false)
+  const plain = slash.find((b) => specOf(b)?.sql === SQL_QUERY_TEMPLATE)
+  assert.ok(plain)
+  assert.equal(specOf(plain)?.kind, 'sql')
+  for (const keyword of ['chart', 'echarts', 'graph', 'plot', 'ai', 'ask']) assert.ok(plain.keywords.includes(keyword))
+  assert.equal(BINDINGS.some((b) => JSON.stringify(b.args ?? {}).includes('qua-sql')), false)
 })
 
 test('控件由名字推出：同名字段跟类型走，起止跟着字段，认不出给输入框', () => {
@@ -60,9 +89,93 @@ test('过进程边界的值只放字符串、数和空', () => {
     assert.equal(isSqlValues(bad), false)
 })
 
+test('结构化图表配置：按列自动推断、编译成渲染器选项、高级 echarts 整份接管', () => {
+  const r = ok(['id', '月份', '笔记', '任务'], [['a', '一月', 42, 18], ['b', '二月', 88, 35]])
+  assert.deepEqual(autoChartConfig(r), { kind: 'bar', x: '月份', y: ['笔记', '任务'] })
+  const bar = compileChartOption({ kind: 'bar', x: '月份', y: ['任务'], horizontal: true, stack: true }, r)
+  assert.deepEqual(bar.reply.columns, ['id', '月份', '任务'])
+  assert.deepEqual(bar.reply.rows, [['a', '一月', 18], ['b', '二月', 35]])
+  assert.equal((bar.option.xAxis as { type?: string }).type, 'value')
+  assert.equal((bar.option.series as { type: string; stack?: string }[])[0]!.type, 'bar')
+  assert.equal((bar.option.series as { type: string; stack?: string }[])[0]!.stack, 'total')
+  const area = compileChartOption({ kind: 'area', x: '月份', y: ['笔记', '任务'], stack: true }, r)
+  assert.equal((area.option.series as { type: string; areaStyle?: object; stack?: string }[]).length, 2)
+  assert.deepEqual((area.option.series as { type: string; areaStyle?: object; stack?: string }[])[0]!.areaStyle, {})
+  assert.equal((area.option.series as { type: string; stack?: string }[])[0]!.type, 'line')
+  const adv = compileChartOption({ echarts: { series: [{ type: 'pie' }] } }, r)
+  assert.equal(adv.reply, r)
+  assert.deepEqual((adv.option.series as { type: string }[])[0], { type: 'pie' })
+  assert.deepEqual(adv.problems, [])
+  const exclusive = compileChartOption(
+    { kind: 'bar', x: '月份', y: ['任务'], stack: true, echarts: { title: { text: 't' }, series: [{ type: 'line' }] } },
+    r,
+  )
+  assert.equal(exclusive.reply, r)
+  assert.equal((exclusive.option.title as { text?: string }).text, 't')
+  assert.equal((exclusive.option.series as { type: string }[])[0]!.type, 'line')
+  assert.equal('xAxis' in exclusive.option, false)
+  assert.deepEqual(canonicalChartConfig({ kind: 'line', x: '月份', y: ['笔记', '笔记', ''], horizontal: true }), {
+    kind: 'line',
+    x: '月份',
+    y: ['笔记'],
+    horizontal: true,
+  })
+  assert.deepEqual(canonicalChartConfig({ echarts: { series: [{ type: 'bar' }] }, kind: 'line', x: '月份' }), {
+    echarts: { series: [{ type: 'bar' }] },
+  })
+  assert.equal(canonicalChartConfig({ option: { series: [{ type: 'bar' }] } }), null, '旧的 option 字段作废')
+  assert.equal(canonicalChartConfig({ kind: 'line', echarts: { series: [{ type: 'map' }] } }), null)
+  assert.equal(readChartConfig({ kind: 'line', y: ['a'] }).ok, true)
+  assert.equal(readChartConfig({ kind: 'mountain' }).ok, false)
+  assert.equal(readChartConfig({ kind: 'line', y: 'a' }).ok, false)
+})
+
+test('结果列 schema：数值 / 类别 / 未知只看可见的值，自动配置与校验共用', () => {
+  const reply = ok(
+    ['id', '月份', '笔记', '空', '混'],
+    [['a', '一月', 42, null, 'x'], ['b', '二月', 18, null, 3]],
+  )
+  const schema = resultSchemaOf(reply)
+  assert.deepEqual(schema, [
+    { name: 'id', kind: 'category' },
+    { name: '月份', kind: 'category' },
+    { name: '笔记', kind: 'numeric' },
+    { name: '空', kind: 'unknown' },
+    { name: '混', kind: 'category' },
+  ])
+  assert.deepEqual(autoChartConfigFromSchema(schema), { kind: 'bar', x: '月份', y: ['笔记'] })
+  assert.deepEqual(autoChartConfigFromSchema(resultSchemaOf(ok(['a', 'b'], []))), { kind: 'bar', x: 'a', y: ['b'] }, '空结果只给 unknown，不猜数值')
+})
+
+test('图表校验：无效列、饼图单值、散点数值、同列都给出诊断且仍有可渲染退路', () => {
+  const r = ok(['id', '月份', '笔记', '任务'], [['a', '一月', 42, 18], ['b', '二月', 88, 35]])
+  const missing = compileChartOption({ kind: 'bar', x: '不存在', y: ['任务', '也没有'] }, r)
+  assert.deepEqual(missing.problems.map((p) => [p.code, p.params.columns]), [
+    ['missing-columns', '不存在'],
+    ['missing-columns', '也没有'],
+  ])
+  assert.deepEqual(missing.reply.columns, ['id', '月份', '任务'])
+  const pie = compileChartOption({ kind: 'pie', x: '月份', y: ['笔记', '任务'] }, r)
+  assert.deepEqual(pie.problems.map((p) => p.code), ['pie-one-value'])
+  assert.equal((pie.option.series as unknown[]).length, 1)
+  const autoPie = compileChartOption({ kind: 'pie' }, r)
+  assert.deepEqual(autoPie.problems, [], '没写列时自动配置对饼图也只取一个值')
+  assert.equal((autoPie.option.series as unknown[]).length, 1)
+  const scatterX = compileChartOption({ kind: 'scatter', x: '月份', y: ['笔记'] }, r)
+  assert.deepEqual(scatterX.problems.map((p) => [p.code, p.id]), [['non-numeric', 'ui.sql.chartScatterNumeric']])
+  assert.deepEqual(scatterX.reply.columns, ['id', '任务', '笔记'])
+  const scatterY = compileChartOption({ kind: 'scatter', x: '笔记', y: ['月份'] }, r)
+  assert.deepEqual(scatterY.problems.map((p) => [p.code, p.params.columns]), [['non-numeric', '月份']])
+  assert.deepEqual(scatterY.reply.columns, ['id', '笔记', '任务'])
+  const same = compileChartOption({ kind: 'bar', x: '月份', y: ['月份', '任务'] }, r)
+  assert.deepEqual(same.problems.map((p) => [p.code, p.params.column]), [['same-column', '月份']])
+  assert.deepEqual(same.reply.columns, ['id', '月份', '任务'])
+  assert.deepEqual(chartProblemsOf({ kind: 'pie', y: ['笔记', '任务'] }, resultSchemaOf(r)).map((p) => p.code), ['pie-one-value'])
+  assert.deepEqual(chartProblemsOf({ kind: 'scatter', x: '月份', y: ['笔记'] }, resultSchemaOf(r)).map((p) => p.code), ['non-numeric'])
+})
+
 test('图表配置：坏在哪说清楚', () => {
   const id = (o: unknown) => { const r = read(o); return r.ok ? 'ok' : r.id }
-  assert.equal(readChartOption('{ series: 1 }').ok, false)
   assert.equal(id({}), 'ui.sql.chartSeries')
   assert.equal(id([]), 'ui.sql.chartSeries')
   assert.equal(id({ series: [{ type: 'map' }] }), 'ui.sql.chartType')

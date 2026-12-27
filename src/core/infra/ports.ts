@@ -24,6 +24,7 @@ import type { UndoKind } from '../model/undo.ts'
 import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
 import type { QueryNode, QuerySpec } from '../query/query.ts'
+import type { SqlQuerySpec } from '../query/sql.ts'
 import type { AutomationDef } from '../automation/automation.ts'
 import type { RunProposal } from '../automation/proposal.ts'
 import type { Cardinality, UiPosition } from '../props/props.ts'
@@ -32,7 +33,7 @@ import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
 import type { SettingsSection } from '../views/surface.ts'
 import type { DerivedLensPatch } from '../views/mount.ts'
-import type { CalendarMode, CardsPreset, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CalendarMode, CardsPreset, ChartConfig, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
@@ -302,6 +303,16 @@ export interface RefPickerTarget {
 export type BlockTarget = string | readonly string[]
 
 /** 命令处理器拿到的「受管门面」 */
+/** 新建查询块的初始源与初始视图（斜杠 SQL／图表入口共用） */
+export interface InsertQueryInit {
+  /** 缺省＝空条件查询块；SQL 源传 SqlQuerySpec */
+  spec?: QuerySpec | SqlQuerySpec
+  /** 建好后把某一种视图设为激活（如 /chart） */
+  viewKind?: 'table' | 'chart'
+  /** 建好后直接打开「让 AI 写」输入行 */
+  ask?: boolean
+}
+
 export interface App {
   ed: BlockEditor
   /**
@@ -1404,6 +1415,8 @@ export interface App {
   viewSetListSort(owner: ViewOwnerRef, viewId: string, col: string, dir: string): boolean
   /** 写**列宽**（含标题列；布局元数据）。`width === null` ＝ 回到缺省宽度。只认表格视图。 */
   viewSetWidth(owner: ViewOwnerRef, viewId: string, key: string, width: number | null): boolean
+  /** 写图表视图的结构化配置（含可选 ECharts 逃生口）；只认 chart 视图，坏形状拒绝 */
+  viewSetChart(owner: ViewOwnerRef, viewId: string, chart: ChartConfig): boolean
   /**
    * 写**显示白名单**（显示轴的视图级写口）：`props` 是原始数组，形状校验在读路径那一份
    * （`displayPropsOfRaw`）——标题列不在清单里，其余按 key 去重；空数组＝只标题。
@@ -1514,9 +1527,11 @@ export interface App {
    * ⚠️ 只写条件，不写结果 —— 结果由每个表面实例自己冻结，
    *    条件变了（⇒ `specKey` 变）那一处会自动重算，不会出现「旧条件 ＋ 新结果」。
    */
-  setQuerySpec(owner: ViewOwnerRef, spec: QuerySpec): boolean
+  setQuerySpec(owner: ViewOwnerRef, spec: QuerySpec | SqlQuerySpec): boolean
+  /** AI 一次写回 SQL 与图表配置：只能写到 chart 视图，同一笔事务、一条撤销 */
+  setQuerySpecChart(owner: ViewOwnerRef, spec: QuerySpec | SqlQuerySpec, viewId: string, chart: ChartConfig): boolean
   /** 新建查询块（内容对象：能被引用、能进回收站） */
-  createQuery(name: string, spec: QuerySpec, parentId?: string): string
+  createQuery(name: string, spec: QuerySpec | SqlQuerySpec, parentId?: string): string
   /**
    * **在当前位置建一个查询块**（`core.query/insert` 的落点）。
    *
@@ -1524,7 +1539,7 @@ export interface App {
    * （section 根没有兄弟位 ⇒ 首个子块）。两种落点都在后面留一个可编辑空块做落点，
    * 结构写与落点空块在同一笔事务里 ⇒ 一次撤销。
    */
-  insertQueryBlock(blockId?: string): string
+  insertQueryBlock(blockId?: string, init?: InsertQueryInit): string
   /**
    * **斜杠「插入看法」的落点**：建（或空块原地转）一个预配看法的容器块，返回块 id。
    *

@@ -17,7 +17,7 @@ import { emptyRowPrefs, normalizeRowPrefs, type RowPrefs, type RowSurface } from
 import { t, type MsgId } from './msg.ts'
 import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
 import { HTML_BLOCK_LANG } from '../widget/widget.ts'
-import { SQL_BLOCK_LANG, SQL_BLOCK_TEMPLATE, SQL_CHART_TEMPLATE } from '../query/sql.ts'
+import { SQL_QUERY_TEMPLATE } from '../query/sql.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { ActsOn, CommandDecl } from './ports.ts'
@@ -540,10 +540,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18, layer: 'core', label: t('menu.label.codeBlock'), args: { type: 'code' }, keywords: ['code', 'snippet'], icon: 'lucide:code' },
   // 图表：代码块的一种语言（读态渲染成图，写态还是源码）；插入带最小模板，落块即进写态
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('ui.code.diagram.name'), args: { type: 'code', lang: 'mermaid', text: MERMAID_TEMPLATE }, keywords: ['mermaid', 'diagram', 'chart', 'graph', t('menu.kw.mermaid')], icon: 'lucide:workflow' },
-  // SQL 查询：也是代码块的一种语言，读态是结果表；模板不改就能跑
-  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.5, layer: 'core', label: t('ui.sql.name'), args: { type: 'code', lang: SQL_BLOCK_LANG, text: SQL_BLOCK_TEMPLATE }, keywords: ['sql', 'query', 'database', t('menu.kw.sql')], icon: 'lucide:database' },
-  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.4, layer: 'core', label: t('ui.sql.askSlash'), args: { type: 'code', lang: SQL_BLOCK_LANG, ask: true }, keywords: ['ai', 'ask', 'chart', t('menu.kw.sql'), t('menu.kw.chart')], icon: 'lucide:sparkles' },
-  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.6, layer: 'core', label: t('ui.sql.chart'), args: { type: 'code', lang: SQL_BLOCK_LANG, text: SQL_CHART_TEMPLATE }, keywords: ['chart', 'echarts', 'graph', 'plot', t('menu.kw.chart')], icon: 'lucide:chart-column' },
+  // SQL 查询：插入的是查询块（_query 的 SQL 源），结果与图表是视图；模板不改就能跑
+  { command: 'core.query/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.5, layer: 'core', label: t('ui.sql.name'), args: { spec: { kind: 'sql', sql: SQL_QUERY_TEMPLATE } }, keywords: ['sql', 'query', 'database', 'chart', 'echarts', 'graph', 'plot', 'ai', 'ask', t('menu.kw.sql'), t('menu.kw.chart')], icon: 'lucide:database' },
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.7, layer: 'core', label: t('ui.widget.name'), args: { type: 'code', lang: HTML_BLOCK_LANG, ask: true }, keywords: ['html', 'widget', 'mini app', t('menu.kw.widget')], icon: 'lucide:app-window' },
   // 媒体/文件块：本地视频/音频/图片/书与在线视频共用这一个入口
   { command: 'core.editor/insert-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.7, layer: 'core', label: t('menu.label.mediaBlock'), keywords: ['media', 'video', 'audio', 'bilibili', 'youtube', 'file', 'image', 'book', 'asset', t('menu.kw.video'), t('menu.kw.file'), t('menu.kw.image')], icon: 'lucide:film' },

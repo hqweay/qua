@@ -1220,8 +1220,23 @@ export class BlockEditor {
    * `data-presentation` 写在 `#editor` 上（离屏预量会复制这个属性，量到同一套 CSS）。
    */
   private _presentation: 'outline' | 'document' = 'outline'
+  private _readOnly = false
   get presentation(): 'outline' | 'document' {
     return this._presentation
+  }
+  /** 只读呈现（侧槽焦点卡等）：宿主不可编辑，正文交互仍可点 */
+  get readOnly(): boolean {
+    return this._readOnly
+  }
+  setReadOnly(on: boolean): void {
+    if (this._readOnly === on) return
+    this._readOnly = on
+    this.container.contentEditable = on ? 'false' : 'true'
+    this.container.toggleAttribute('data-readonly', on)
+    if (on) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && this.container.contains(active)) active.blur()
+    }
   }
   /**
    * **正文标题的屏幕偏移**：H1 只属于聚焦根自己（根行 `_style:h` 时偏移 0，后代

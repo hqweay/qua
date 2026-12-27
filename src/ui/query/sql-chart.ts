@@ -1,6 +1,6 @@
 /** 把查询结果画成图：引擎按需加载，盒子宽度变了跟着变，点图形打开那一块。 */
-import { chartOptionOf, type ChartOption } from '../../../core/query/sql-chart.ts'
-import type { SqlCell } from '../../../core/query/sql.ts'
+import { chartOptionOf, type ChartOption } from '../../core/query/sql-chart.ts'
+import type { SqlCell } from '../../core/query/sql.ts'
 import type { SqlRows } from './sql-result.ts'
 
 export interface SqlChart {

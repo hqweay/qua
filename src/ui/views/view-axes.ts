@@ -67,6 +67,7 @@ export type ViewAxesRead = {
 } & (
   | { source: Extract<Source, { kind: 'query' }>; view: null; memberSort: readonly SortKey[] }
   | { source: Extract<Source, { kind: 'children' }>; view: null; memberSort?: never }
+  | { source: Extract<Source, { kind: 'sql' }>; view: ViewConfig | null; memberSort?: never }
   | { source: Source; view: ViewConfig; memberSort?: never }
 )
 

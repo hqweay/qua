@@ -920,6 +920,22 @@ export function bodyKindOf(b: Block): BodyKind | null {
   return null
 }
 
+const PRIMARY_BODY: Record<BodyKind, boolean> = {
+  view: true,
+  embed: true,
+  code: true,
+  asset: true,
+  math: true,
+  automation: false,
+  def: false,
+}
+
+/** 这个块有没有可当作「主要内容」独立展示的身体。 */
+export function hasPrimaryBody(b: Block): boolean {
+  const kind = bodyKindOf(b)
+  return kind !== null && PRIMARY_BODY[kind]
+}
+
 /**
  * **这一块有没有「身体」**（正文之外的那一格）：查询条件、代码文档、自动化定义、
  * 露面目标、激活的看法、定义块与标签的属性投影。它们都由别的槽画在行下面，

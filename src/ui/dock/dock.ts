@@ -245,10 +245,13 @@ export interface DockCardState {
   collapsed: boolean
   /** 这张卡就是当前单卡目标 */
   solo: boolean
+  /** 只看主要数据（隐藏块行 chrome，仅窗口卡）；见 `DockWindows` 的 focus 呈现 */
+  focus?: boolean
   /** 这张卡常驻（重启保留）；只有窗口卡有这一位 */
   pinned?: boolean
   onToggleCollapse: () => void
   onToggleSolo: () => void
+  onToggleFocus?: () => void
   /** 缺省（不可 pin 的卡）没有回调，按钮也不会画出来 */
   onTogglePin?: () => void
   /** 右键卡头：卡片菜单（折叠／只看／关闭其他…）。锚给菜单定位用 */
@@ -554,6 +557,8 @@ export function applyDockCardState(el: HTMLElement, state: DockCardState): void 
   cardStates.set(el, state)
   if (state.collapsed) el.dataset.collapsed = '1'
   else delete el.dataset.collapsed
+  if (state.focus) el.dataset.cardMode = 'focus'
+  else delete el.dataset.cardMode
 
   const collapse = el.querySelector<HTMLButtonElement>(`:scope > .dock-card-head [${ACTION_ATTR}="collapse"]`)
   if (collapse) {

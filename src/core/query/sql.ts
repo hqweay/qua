@@ -1,27 +1,46 @@
 /**
- * **SQL 查询块**的共享契约：语言名、能查的表、内置参数、回复形状。
+ * **SQL 查询源**的共享契约：源形状、能查的表、内置参数、回复形状。
  *
- * 它是代码块的一种语言（源在 `_code`），不是新的块类型：读态画结果，写态还是源码。
- * 语言名刻意不叫 `sql`——那是笔记里贴的代码片段，只该高亮，不该拿去查自己的库。
- *
- * 真正的执行与授权在 `kernel/library/sql-run.ts`；这里零 DOM、零 SQLite，两端共读。
+ * SQL 是查询块的一种**源**（`_query` 里与条件源二选一），不是独立的代码块语言；
+ * 读态画的是查询结果，结果怎么显示由视图配置决定。真正的执行与授权在
+ * `kernel/library/sql-run.ts`；这里零 DOM、零 SQLite，两端共读。
  */
-import type { MsgId } from '../infra/msg.ts'
+import { t, type MsgId } from '../infra/msg.ts'
 
-export const SQL_BLOCK_LANG = 'qua-sql'
+/** 插入时的 SQL 模板：不改也能跑出结果（最近改过的 20 条） */
+export const SQL_QUERY_TEMPLATE = 'SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20'
 
-/** 插入时的模板：不改也能跑出结果（最近改过的 20 条） */
-export const SQL_BLOCK_TEMPLATE = 'SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20'
+/** 查询块里 SQL 源的存储形状：源是本体的，参数默认值也只是查询输入，不是视图配置 */
+export interface SqlQuerySpec {
+  kind: 'sql'
+  sql: string
+  /** 参数默认值（:名字 → 文本）；当前填的筛选值是表面状态，不在这里 */
+  params?: Readonly<Record<string, string>>
+}
 
-/** 图表的模板：不改也能画出来（每个月新写了多少块） */
-export const SQL_CHART_TEMPLATE = `SELECT substr(created, 1, 7) AS month, count(*) AS blocks
-FROM blocks
-GROUP BY 1
-ORDER BY 1
----
-{
-  "series": [{ "type": "bar" }]
-}`
+/** 最小形状守卫：与 `isQueryBlock` 同一口径，不在这里跑 SQL 或解析参数 */
+export function isSqlQuerySpec(v: unknown): v is SqlQuerySpec {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const r = v as { kind?: unknown; sql?: unknown; params?: unknown }
+  if (r.kind !== 'sql' || typeof r.sql !== 'string' || r.sql.length > SQL_MAX_SOURCE) return false
+  if (r.params === undefined) return true
+  if (!r.params || typeof r.params !== 'object' || Array.isArray(r.params)) return false
+  const entries = Object.entries(r.params as Record<string, unknown>)
+  return entries.length <= SQL_MAX_VALUES && entries.every(([k, x]) => k !== '' && typeof x === 'string' && x.length <= 1000)
+}
+
+/** 规范化 SQL 源：SQL 原文保留（只裁首尾空白），参数按键排序（值已由形状守卫验过） */
+export function canonicalSqlQuerySpec(raw: unknown): SqlQuerySpec | null {
+  if (!isSqlQuerySpec(raw)) return null
+  const sql = raw.sql.trim()
+  if (sql.length > SQL_MAX_SOURCE) return null
+  const out: SqlQuerySpec = { kind: 'sql', sql }
+  if (raw.params) {
+    const entries = Object.entries(raw.params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    if (entries.length > 0) out.params = Object.fromEntries(entries) as Record<string, string>
+  }
+  return out
+}
 
 /** 用户的 SQL 看得到的全部表；定义在 `kernel/library/public-views.ts`，两边由单测对齐 */
 export const SQL_TABLES = ['blocks', 'tree', 'tags', 'fields', 'field_values', 'links'] as const
@@ -91,6 +110,13 @@ export function sqlParams(sql: string): string[] {
   return out
 }
 
+/** 给模型看的稳定 SQL 错误；不随界面语言变 */
+export function sqlModelError(reply: SqlReply | null | undefined): string {
+  if (!reply || reply.status === 'ok') return ''
+  if (reply.status === 'indexing') return 'sql.indexing'
+  return `sql.error ${JSON.stringify({ kind: reply.code, detail: reply.detail })}`
+}
+
 /** SQLite 的英文报错 → 界面文案；认不出的原样给，不吞掉线索 */
 export function sqlErrorMessage(e: { code: SqlErrorCode; detail: string }): { id: MsgId; params: Record<string, string> } {
   const tables = SQL_TABLES.join(', ')
@@ -124,4 +150,12 @@ export function parseSqlReply(raw: unknown): SqlReply {
   }
   if (r.status === 'error' && typeof r.code === 'string' && typeof r.detail === 'string') return raw as SqlReply
   return bad(typeof r.error === 'string' ? r.error : String(r.status))
+}
+
+/** 计数那一句：没画全就把总数一起说，不让人把一部分当成全部 */
+export function sqlCountText(reply: Extract<SqlReply, { status: 'ok' }>): string {
+  const shown = reply.rows.length
+  if (!reply.exact) return t('ui.sql.countOver', { shown, total: reply.total })
+  if (shown < reply.total) return t('ui.sql.countPart', { shown, total: reply.total })
+  return t('ui.sql.count', { total: reply.total })
 }

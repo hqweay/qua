@@ -12,7 +12,6 @@ import { clickModsOf } from '../../core/index.ts'
 import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import type { PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
-import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
 import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
@@ -95,7 +94,6 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { MirrorTriggerRequest } from '../../app/wiring/retrieval.ts'
 
 export interface EditorEventsDeps {
-  sqlPort: SqlPort
   widgetPort: WidgetPort
   /** 远程媒体封面（按块与地址查；未问到 ⇒ 空串，问到后由 media wiring 重画） */
   mediaCover: (blockId: string, url: string) => string
@@ -745,7 +743,6 @@ function viewEvents(
         onModeChange: () => active().render.heights.forget(block.id),
         // 折行判据（读写两面同一份）：偏好改了由 `refreshCodeBodies` 就地重读
         wrap: () => codeWrapsOf(prefs(), block.id),
-        sql: deps.sqlPort,
         widget: deps.widgetPort,
       })
       return { root: body.root, dispose: () => body.dispose() }

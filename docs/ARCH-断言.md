@@ -654,7 +654,7 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[84]` 查询结果只当文字画
 
-- **查**：`src/view/editor/code-projections/sql*.ts` 里访问 `innerHTML`、`insertAdjacentHTML` 这类能把字符串变成元素的接口。
+- **查**：`src/ui/query/sql*.ts` 里访问 `innerHTML`、`insertAdjacentHTML` 这类能把字符串变成元素的接口。
 - **为什么**：结果的每一格都来自笔记正文，其中有剪藏来的网页片段；拼成 HTML 就会真的执行。
 - **白名单**：无。图标走 `createIcon`。
 - **反证两向**（已跑）：`sql-result.ts` 的一处 `textContent` 换成 `innerHTML`、另一处写成 `['innerHTML']` ⇒ 各报一行；还原即绿。
@@ -665,7 +665,7 @@ HEAD index.html 中文片段 9；找不到 1
 - **为什么**：拆卸清单曾手抄四份，整体拆掉时漏了页签与分组表格。它们的编辑器离了屏幕还在听整库的改动，不报错，只是越用越慢。
 - **白名单**：`ViewOptionsPanel` 是浮层面板、`ViewSelection` 是选择状态，都不是身体。
 - **反证两向**（已跑）：`BODY_OF_KIND` 删掉 `tabs`、`dispose()` 里补一句 `this.cards?.dispose()` ⇒ 各报一行；还原即绿。
-- **配套**：`BODY_OF_KIND` 按 `StoredViewKind` 穷尽，新增一种看法忘了登记会编译不过。
+- **配套**：块视图的 `BODY_OF_KIND` 按实际身体穷尽；SQL 查询的 `chart` 视图由查询身体（`SqlQueryBody`）的渲染器画，不占块视图的身体槽位，单独由 `SqlQueryBody.dispose` 收尾。
 
 ### `[86]` 图表只有一条路
 

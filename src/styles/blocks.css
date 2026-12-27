@@ -3930,6 +3930,41 @@
   cursor: default;
   color: var(--ui-text-tertiary);
 }
+/* SQL 查询块的结果动作与刷新、视图切换同在右上角：不再占结果区底部一行 */
+.queryview[data-query-source='sql'] .queryview-head > .queryview-sql-actions {
+  margin-left: auto;
+}
+.queryview[data-query-source='sql'] .queryview-head > .queryview-views.queryview-views {
+  margin-left: 0;
+}
+.queryview-sql-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.queryview-sql-actions[hidden] {
+  display: none;
+}
+.queryview-sql-actions .blk-sql-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: none;
+  color: var(--ui-text-tertiary);
+}
+.queryview-sql-actions .blk-sql-act:hover {
+  background: var(--ui-border);
+  color: var(--ui-text);
+}
+.queryview-sql-actions .blk-sql-fix {
+  margin-inline-end: var(--ui-gap-2);
+}
 .queryview-editor {
   min-height: var(--ui-line-h);
   outline: none;
@@ -8455,4 +8490,205 @@ button.blk-auto-chip {
 [data-render-settling] :is(.marker, .tx-caret-anchor)::before,
 [data-render-settling] :is(.marker, .tx-caret-anchor)::after {
   transition: none !important;
+}
+
+/* SQL 查询块落在查询视图的表格槽里：沿用结果渲染器，外壳随查询面板 */
+.queryview-table > .blk-sql-read {
+  max-height: var(--ui-diagram-max-h);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+.queryview-table > .blk-sql-read[data-face='cards'] {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+}
+.queryview-table .blk-sql-note {
+  padding: 0 var(--ui-gap-5) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.queryview-table .blk-sql-read[data-state='error'] .blk-sql-note {
+  color: var(--ui-warn);
+}
+.queryview-table .blk-sql-read[data-face='cards'] .blk-sql-note {
+  display: none;
+}
+.sql-source-text {
+  width: 100%;
+  min-height: 140px;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  font-family: var(--doc-code-font);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  resize: vertical;
+  tab-size: 2;
+}
+.sql-source-code {
+  overflow: hidden;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-code-bg);
+}
+.sql-source-code .cm-scroller {
+  min-height: 140px;
+}
+.sql-source-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.sql-source-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.sql-source-save {
+  border-color: var(--ui-accent);
+}
+.sql-chart-json {
+  max-height: 180px;
+}
+/* 图表设置/查询源弹层比默认 380 的浮层宽一档；宽度由内容自己撑满，不越出浮层 */
+.popover.sql-chart-pop,
+.popover.sql-source-pop {
+  width: min(560px, calc(100vw - 2rem));
+  max-width: min(560px, calc(100vw - 2rem));
+  min-width: 320px;
+}
+.sql-chart-editor,
+.sql-source-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  width: 100%;
+  min-width: 0;
+}
+.sql-chart-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: var(--ui-gap-2);
+}
+.sql-chart-type {
+  height: var(--ui-line-h);
+  padding: 0 var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-type:hover {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.sql-chart-type:hover {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.sql-chart-type[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.sql-chart-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.sql-chart-label {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.sql-chart-select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--ui-line-h);
+  max-width: 100%;
+  padding: 0 var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+}
+.sql-chart-select:disabled {
+  opacity: 0.55;
+}
+.sql-chart-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.sql-chart-col {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-col input,
+.sql-chart-toggle input {
+  accent-color: var(--ui-accent);
+}
+.sql-chart-col:has(input:checked) {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.sql-chart-col:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.sql-chart-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-4);
+}
+.sql-chart-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-toggle[hidden] {
+  display: none;
+}
+.sql-chart-toggle:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+.sql-chart-editor[data-advanced='1'] .sql-chart-row,
+.sql-chart-editor[data-advanced='1'] .sql-chart-toggles {
+  display: none;
+}
+.sql-chart-warn {
+  color: var(--ui-warn);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.4;
+}
+.sql-chart-warn[hidden],
+.sql-chart-basic[hidden] {
+  display: none;
+}
+.sql-chart-advanced summary {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-advanced[open] summary {
+  margin-bottom: var(--ui-gap-2);
 }

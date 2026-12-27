@@ -115,6 +115,7 @@ export function viewAxesReadOf(deps: Pick<ViewOptionsDeps, 'read'>): ViewAxesRea
   if (r.view !== null) return { ...common, source: r.source, view: r.view }
   if (r.source.kind === 'query')
     return { ...common, source: r.source, view: null, memberSort: r.source.spec.sort ?? [] }
+  if (r.source.kind === 'sql') return { ...common, source: r.source, view: { id: '', kind: 'table' } }
   return { ...common, source: r.source, view: null }
 }
 

@@ -61,6 +61,9 @@ import {
   type Located,
   type QuerySpec,
 } from '../../core/index.ts'
+import type { SqlQuerySpec } from '../../core/query/sql.ts'
+import { isSqlQuerySpec } from '../../core/query/sql.ts'
+import type { InsertQueryInit } from '../../core/infra/ports.ts'
 import {
   insertRunAt,
   mathRunOf,
@@ -691,7 +694,7 @@ export class InsertOps {
    * 条件种子按**新查询块的容器**给（`$self` 解析成它所在的那一层）：
    * 有容器 ⇒「这一处下面」；没有（森林顶层）⇒ 全库。
    */
-  insertQueryAfter(id?: string): string | null {
+  insertQueryAfter(id?: string, init?: InsertQueryInit): string | null {
     /**
      * 缺省落点是**光标所在块**，不是「当前打开的那一屏」（`ws.activeId`）。
      *
@@ -712,9 +715,15 @@ export class InsertOps {
      * 「顺手先看看这一页」的便利，代价是**新建即出现一大批行**，用户读成「它自己
      * 在乱查」；而条件该由用户给（条件树／筛选都就位了）。落点仍按 `insertSiteOf` 判。
      */
-    const seed: QuerySpec = { where: { any: [] } }
+    const seed: QuerySpec | SqlQuerySpec = init?.spec ?? { where: { any: [] } }
     const blank = isBlankPlaceholder(loc.block)
-    const query = mkQueryBlock({ name: '', spec: seed, icon: 'lucide:list-filter' })
+    const view = init?.viewKind ? { id: uuidv7Hex(), kind: init.viewKind } : null
+    const query = mkQueryBlock({
+      name: '',
+      spec: seed,
+      icon: isSqlQuerySpec(seed) ? 'lucide:database' : 'lucide:list-filter',
+      ...(view ? { views: [view], activeView: view.id } : {}),
+    })
     const empty = mkBlock('')
     applyDefaultStyle(empty, { op: 'insert', document: this.ed.presentation === 'document' })
 
@@ -747,7 +756,7 @@ export class InsertOps {
     const pParent = this.paragraphFirstChild(site)
     if (pParent) {
       this.ed.abortUndoEntry()
-      this.ed.requestParagraphParent(pParent, () => this.insertQueryAfter(id))
+      this.ed.requestParagraphParent(pParent, () => this.insertQueryAfter(id, init))
       return null
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : { parentId: site.parentId, index: site.index }

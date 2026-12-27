@@ -5,11 +5,12 @@
  */
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
 import { t } from '../infra/msg.ts'
-import { readChartOption } from '../query/sql-chart.ts'
 import { sqlControlsOf } from '../query/sql-controls.ts'
-import { splitSqlSource } from '../query/sql-source.ts'
-import { SQL_BLOCK_LANG, sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
-import { writeCode, type AskModel, type WriteRequest, type WriteResult } from './code-writer.ts'
+import { readChartConfig, type ChartConfig } from '../query/sql-chart.ts'
+import { resultSchemaOf, type ResultSchema } from '../query/sql-schema.ts'
+import { sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
+import { chartIntent, writeChartConfig } from './chart-writer.ts'
+import { writeCode, writeProblem, type AskModel, type WriteProblem, type WriteRequest, type WriteResult } from './code-writer.ts'
 
 export interface SqlVocab {
   tags: readonly string[]
@@ -21,9 +22,13 @@ export interface SqlWriterDeps {
   run: (sql: string, values: SqlValues) => Promise<SqlReply>
   vocab: SqlVocab
   today: string
-  /** 第几轮开始了（从 1 数） */
-  onRound?: (round: number) => void
+  /** 当前是 chart 视图：请求里带图表意图时，SQL 跑通后再让 AI 配语义图表配置 */
+  chartView?: boolean
+  /** 第几轮开始了（从 1 数）；chart 是第二阶段 */
+  onRound?: (round: number, phase: 'sql' | 'chart') => void
 }
+
+export type SqlWriteResult = Exclude<WriteResult, { status: 'ok' }> | { status: 'ok'; code: string; chart?: ChartConfig }
 
 const MAX_TAGS = 200
 const MAX_FIELDS = 120
@@ -42,14 +47,11 @@ export function sqlLibraryNote(vocab: SqlVocab, today: string): string {
 
 export const sqlWriterSystem = (vocab: SqlVocab, today: string): string => `${SQL_SKILL_TEXT.body}\n\n${sqlLibraryNote(vocab, today)}`
 
-/** 回答里的代码；SQL 与图表分成两段围栏给的，拼回一段 */
+/** 回答里的 SQL；图表配置不再写回查询源（视图是另一份配置） */
 export function sqlCodeOf(answer: string): string {
   const fences = [...answer.matchAll(/^[ \t]*```([\w-]*)[^\n]*\n([\s\S]*?)^[ \t]*```/gm)].map((m) => ({ lang: m[1]!.toLowerCase(), text: m[2]!.trim() }))
-  const sql = fences.find((f) => f.lang === SQL_BLOCK_LANG) ?? fences.find((f) => /^(?:--|select\b|with\b)/i.test(f.text))
-  if (sql) {
-    const chart = splitSqlSource(sql.text).chart === null ? fences.find((f) => f !== sql && f.text.startsWith('{')) : undefined
-    return chart ? `${sql.text}\n---\n${chart.text}` : sql.text
-  }
+  const sql = fences.find((f) => f.lang === 'sql') ?? fences.find((f) => /^(?:--|select\b|with\b)/i.test(f.text))
+  if (sql) return sql.text
   const bare = answer.trim()
   return fences.length === 0 && /^(?:select\b|with\s+[\w"]+(?:\s*\([^)]*\))?\s+as\b)/i.test(bare) ? bare : ''
 }
@@ -59,11 +61,14 @@ const TOKEN = /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'|"(?:[^"]|"")*"|[\p
 const unquote = (s: string): string => s.slice(1, -1).replaceAll("''", "'")
 
 /** 跑之前就看得出的错：名字不存在（只会查出空结果，不报错）、把今天写死（明天就错） */
-export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need: string): string[] {
-  const { sql, chart } = splitSqlSource(code)
-  const tokens = [...sql.matchAll(TOKEN)].map((m) => m[0]).filter((x) => !x.startsWith('--') && !x.startsWith('/*'))
+export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need: string): WriteProblem[] {
+  const tokens = [...code.matchAll(TOKEN)].map((m) => m[0]).filter((x) => !x.startsWith('--') && !x.startsWith('/*'))
   const known = { tag: new Set(vocab.tags), field: new Set(vocab.fields.map((f) => f.name)) }
-  const issues = new Set<string>()
+  const issues = new Map<string, WriteProblem>()
+  const add = (problem: WriteProblem): void => {
+    const key = `${problem.code}\0${JSON.stringify(problem.params ?? {})}`
+    if (!issues.has(key)) issues.set(key, problem)
+  }
   tokens.forEach((token, i) => {
     const column = token.toLowerCase()
     if (column !== 'tag' && column !== 'field') return
@@ -73,38 +78,63 @@ export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need
     if (next === 'in' && tokens[i + 2] === '(')
       for (let j = i + 3; j < tokens.length && tokens[j] !== ')'; j++) if (tokens[j]!.startsWith("'")) values.push(tokens[j]!)
     for (const name of values.map(unquote))
-      if (!known[column].has(name)) issues.add(t(column === 'tag' ? 'ui.sql.aiNoTag' : 'ui.sql.aiNoField', { name, all: some([...known[column]], 40) }))
+      if (!known[column].has(name))
+        add(writeProblem(column === 'tag' ? 'sql.unknown_tag' : 'sql.unknown_field', column === 'tag' ? 'ui.sql.aiNoTag' : 'ui.sql.aiNoField', { name, all: some([...known[column]], 40) }))
   })
   const year = today.slice(0, 4)
   for (const literal of tokens.filter((x) => x.startsWith("'")).map(unquote))
     if (new RegExp(`^${year}(?:$|[-%/])`).test(literal) && !need.includes(literal.replace(/[-%/]+$/, '')) && !need.includes(year))
-      issues.add(t('ui.sql.aiFrozenDate', { value: literal }))
-  const read = chart === null ? null : readChartOption(chart)
-  if (read && !read.ok) issues.add(t(read.id, read.params))
-  return [...issues]
+      add(writeProblem('sql.frozen_date', 'ui.sql.aiFrozenDate', { value: literal }))
+  return [...issues.values()]
 }
 
-async function tryRun(code: string, deps: SqlWriterDeps): Promise<string> {
-  const { sql } = splitSqlSource(code)
+async function tryRun(code: string, deps: SqlWriterDeps): Promise<{ problem: WriteProblem | null; schema: ResultSchema | null }> {
   // 控件的类型不影响试跑：全部按「没填」跑一遍
-  const values = Object.fromEntries(sqlControlsOf(sql, () => null).map((c) => [c.name, null]))
-  const reply = await deps.run(sql, values)
-  if (reply.status !== 'error') return ''
+  const values = Object.fromEntries(sqlControlsOf(code, () => null).map((c) => [c.name, null]))
+  const reply = await deps.run(code, values)
+  if (reply.status === 'ok') return { problem: null, schema: resultSchemaOf(reply) }
+  if (reply.status === 'indexing') return { problem: writeProblem('sql.indexing', 'ui.sql.indexing'), schema: null }
   const m = sqlErrorMessage(reply)
-  return `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`
+  const message = `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`
+  return {
+    problem: { code: 'sql.runtime', params: { kind: reply.code, detail: reply.detail }, message },
+    schema: null,
+  }
 }
 
 /** 检查加试跑，一共有哪些毛病 */
-export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<string[]> =>
-  [...checkSqlDraft(code, deps.vocab, deps.today, need), await tryRun(code, deps)].filter(Boolean)
+export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<WriteProblem[]> => {
+  const run = await tryRun(code, deps)
+  return [...checkSqlDraft(code, deps.vocab, deps.today, need), ...(run.problem ? [run.problem] : [])]
+}
 
-export function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<WriteResult> {
-  return writeCode(req, {
+export async function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<SqlWriteResult> {
+  let schema: ResultSchema | null = null
+  const result = await writeCode(req, {
     ask: deps.ask,
     system: sqlWriterSystem(deps.vocab, deps.today),
-    lang: SQL_BLOCK_LANG,
+    lang: 'sql',
     codeOf: sqlCodeOf,
-    problems: (code) => sqlProblems(code, deps, req.need),
-    ...(deps.onRound ? { onRound: deps.onRound } : {}),
+    problems: async (code) => {
+      const run = await tryRun(code, deps)
+      if (run.schema !== null) schema = run.schema
+      return [...checkSqlDraft(code, deps.vocab, deps.today, req.need), ...(run.problem ? [run.problem] : [])]
+    },
+    ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'sql') } : {}),
   })
+  if (result.status !== 'ok' || !deps.chartView || !chartIntent(req.need) || schema === null) return result
+  const chartWrite = await writeChartConfig(req.need, schema, {
+    ask: deps.ask,
+    ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'chart') } : {}),
+  })
+  if (chartWrite.status !== 'ok') return chartWrite
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(chartWrite.code)
+  } catch (e) {
+    return { status: 'gave-up', detail: e instanceof Error ? e.message : '' }
+  }
+  const read = readChartConfig(parsed)
+  if (!read.ok) return { status: 'gave-up', detail: t(read.id, read.params) }
+  return { ...result, chart: read.config }
 }

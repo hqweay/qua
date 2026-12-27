@@ -3406,8 +3406,8 @@ const blankComments = (s) =>
 
 /* [84] 查询结果只当文字画：每一格都可能是用户贴进笔记的标签 */
 {
-  const dir = 'src/view/editor/code-projections'
-  const files = srcFiles.filter((f) => /\/code-projections\/sql[^/]*\.ts$/.test(`/${rel(f)}`))
+  const dir = 'src/ui/query'
+  const files = srcFiles.filter((f) => /\/ui\/query\/sql[^/]*\.ts$/.test(`/${rel(f)}`))
   const RAW = /^(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|createContextualFragment|parseFromString|srcdoc)$/
   const hits = []
   let texts = 0
@@ -3427,7 +3427,7 @@ const blankComments = (s) =>
   add({
     id: 84,
     title: '查询结果只当文字画，不拼 HTML',
-    method: 'TypeScript AST：`code-projections/sql*.ts` 里不许访问 innerHTML／outerHTML／insertAdjacentHTML／setHTMLUnsafe／createContextualFragment／parseFromString／srcdoc',
+    method: 'TypeScript AST：`ui/query/sql*.ts` 里不许访问 innerHTML／outerHTML／insertAdjacentHTML／setHTMLUnsafe／createContextualFragment／parseFromString／srcdoc',
     scope: `${dir}/sql*.ts（${files.length} 个文件，${texts} 处 textContent）`,
     whitelist: '无（图标走 createIcon，不在这几个文件里拼）',
     hits: idle ? 1 : hits.length,
@@ -3438,8 +3438,8 @@ const blankComments = (s) =>
 
 /* [86] 图表只有一条路：引擎按需加载，配置先过名单 */
 {
-  const ENGINE = 'src/view/editor/code-projections/sql-chart-engine.ts'
-  const DRAW = 'src/view/editor/code-projections/sql-chart.ts'
+  const ENGINE = 'src/ui/query/sql-chart-engine.ts'
+  const DRAW = 'src/ui/query/sql-chart.ts'
   const READ = 'src/core/query/sql-chart.ts'
   const hits = []
   let imports = 0

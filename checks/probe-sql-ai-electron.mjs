@@ -25,7 +25,7 @@ const check = (name, ok, got) => {
   console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : `  ${JSON.stringify(got)}`}`)
 }
 
-const fence = (code) => `\`\`\`qua-sql\n${code}\n\`\`\``
+const fence = (code) => `\`\`\`sql\n${code}\n\`\`\``
 let script = []
 const seen = []
 const server = createServer((req, res) => {
@@ -67,7 +67,7 @@ try {
         rows: [...el.querySelectorAll('tbody tr')].map((r) => [...r.cells].map((c) => c.textContent)),
         cards: [...el.querySelectorAll('.blk-sql-card')].map((c) => c.textContent),
         ask: ask && !ask.hidden ? ask.querySelector('.blk-ask-status').textContent : null,
-        fix: el.querySelector('.blk-sql-fix')?.hidden === false,
+        fix: el.closest('.queryview')?.querySelector('.blk-sql-fix')?.hidden === false,
         focus: document.activeElement?.className,
       }
     })
@@ -81,7 +81,10 @@ try {
     } while (Date.now() < end)
     return [false, last]
   }
-  const source = () => page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._lang === 'qua-sql')?.props?._code ?? '')
+  const source = () => page.evaluate(() => {
+    const q = window.__qua.allBlocks().find((b) => b.props?._query?.kind === 'sql')?.props?._query
+    return q?.sql ?? ''
+  })
   const say = async (text) => {
     await page.locator('#editor .blk-ask-input').fill(text)
     await page.keyboard.press('Enter')
@@ -103,11 +106,14 @@ try {
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
   await page.keyboard.type('秘密内容不外传')
   await page.keyboard.press('Enter')
-  await page.keyboard.type('/查询')
+  await page.keyboard.type('/sql')
   await page.waitForTimeout(400)
   await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-sql-read').waitFor()
+  await page.locator('#editor .blk-sql-read').hover()
+  await page.locator('#editor .blk-sql-act[aria-label="让 AI 写"]').click()
   let [ok, got] = await until((f) => f.ask !== null && /blk-ask-input/.test(f.focus))
-  check('斜杠「让 AI 写」：落块就能说需求，光标在框里', ok, got)
+  check('插入查询块后点星星就能说需求，光标在框里', ok, got)
   await shot('ai-empty')
 
   script = [
@@ -117,12 +123,12 @@ try {
   ]
   await say('有多少条笔记')
   ;[ok, got] = await until((f) => /正在改第 1 次/.test(f.ask ?? ''))
-  check('第一稿用了不存在的标签：没写进去，自动退回去改', ok && (await source()) === '', got)
+  check('第一稿用了不存在的标签：没写进去，自动退回去改', ok && (await source()).startsWith('SELECT id, name, modified'), got)
   await shot('ai-fixing')
   ;[ok, got] = await until((f) => f.face === 'cards')
   check('第三稿跑通，直接画出来，输入框收起', ok && got.cards.length === 1 && got.ask === null && (await source()).startsWith('SELECT count(*)'), got)
   await shot('ai-done')
-  check('退回去时带着原因', /没有「不存在的标签」这个标签/.test(seen[1] ?? '') && /cuont/.test(seen[2] ?? ''), seen.map((s) => s.slice(-300)))
+  check('退回去时带着原因', /sql\.unknown_tag .*不存在的标签/.test(seen[1] ?? '') && /cuont/.test(seen[2] ?? ''), seen.map((s) => s.slice(-300)))
   check('发出去的有标签名，没有笔记内容', seen.every((s) => !s.includes('秘密内容不外传')) && /Tags: .*任务/.test(seen[0] ?? ''), seen[0]?.slice(-500))
 
   await page.locator('#editor .blk-sql-body').hover()
@@ -138,23 +144,73 @@ try {
   check('接着说就改成新的', ok && got.ask === null && /GROUP BY 1/.test(await source()), got)
   check('改的时候带上了现有代码', /Current code:[\s\S]*笔记总数/.test(seen.at(-1)), seen.at(-1)?.slice(-300))
 
-  await page.locator('#editor .blk-sql-act[aria-label="编辑代码"]').click()
-  await page.locator('#editor .blk-code-edit .cm-content').waitFor()
-  await page.keyboard.press('Control+A')
+  await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
+  const edit = page.locator('.sql-source-code .cm-content').last()
+  await edit.waitFor()
+  await edit.click()
+  await page.keyboard.press('ControlOrMeta+a')
   await page.keyboard.insertText('SELECT titel FROM blocks')
-  await page.keyboard.press('Escape')
+  await page.locator('.sql-source-save').last().click()
+  await page.waitForTimeout(180)
   ;[ok, got] = await until((f) => f.state === 'error' && f.fix)
   check('手写的（或助手插进来的）报错：给「让 AI 改」', ok, got)
   await shot('ai-error')
   script = [fence('SELECT id, name AS 名称 FROM blocks LIMIT 3')]
   await page.locator('#editor .blk-sql-fix').click()
   ;[ok, got] = await until((f) => f.rows.length === 3)
-  check('点一下就修好，不用再说话', ok && /It failed: 没有「titel」这一列/.test(seen.at(-1)), { got, sent: seen.at(-1)?.slice(-200) })
+  check('点一下就修好，不用再说话', ok && /It failed: sql\.error .*no such column: titel/.test(seen.at(-1)), { got, sent: seen.at(-1)?.slice(-200) })
   await page.waitForTimeout(300)
   await page.locator('#editor .blk-flow', { hasText: '秘密内容不外传' }).first().click()
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press("ControlOrMeta+z")
   await page.waitForTimeout(400)
   check('AI 改的那一步能撤销', (await source()) === 'SELECT titel FROM blocks', await source())
+
+  await invoke('core.page/create', { name: 'AI 配图' })
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
+  await page.keyboard.type('饼图数据')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/sql')
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-sql-read').waitFor()
+  await page.locator('#editor .qv-view-current').last().click()
+  await page.locator('.viewgrid [data-view-pick="chart"]').last().click()
+  await page.waitForTimeout(400)
+  await page.locator('#editor .blk-sql-read').hover()
+  await page.locator('#editor .blk-sql-act[aria-label="让 AI 写"]').click()
+  script = [
+    fence("SELECT tag AS 标签, count(*) AS 条数 FROM tags GROUP BY 1"),
+    '```json\n{"kind":"pie","x":"标签","y":["条数"]}\n```',
+  ]
+  await say('按标签画成饼图')
+  await page.waitForFunction(
+    () => {
+      const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+      const b = qs.at(-1)
+      const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+      return v?.chart?.kind === 'pie'
+    },
+    null,
+    { timeout: 10_000 },
+  )
+  const chartConfig = await page.evaluate(() => {
+    const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+    const b = qs.at(-1)
+    const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+    return v?.chart
+  })
+  check('AI 配图：第二段写出语义配置：饼图、标签列、条数列，仅存语义字段', chartConfig?.kind === 'pie' && chartConfig?.x === '标签' && chartConfig?.y?.[0] === '条数' && chartConfig?.echarts === undefined, chartConfig)
+  check('AI 配图：第二阶段看到列名与类型，不带行数据', /标签 \[category\]/.test(seen.at(-1) ?? '') && /条数 \[numeric\]/.test(seen.at(-1) ?? '') && seen.every((s) => !s.includes('秘密内容不外传')), seen.at(-1)?.slice(-400))
+  await page.locator('#editor .blk-flow', { hasText: '饼图数据' }).first().click()
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.waitForTimeout(500)
+  const undone = await page.evaluate(() => {
+    const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+    const b = qs.at(-1)
+    const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+    return { sql: b?.props?._query?.sql, chart: v?.chart }
+  })
+  check('AI 写 SQL 与图表配置是一笔撤销：一次 ⌘Z 一起回退', /^SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20$/.test(undone.sql ?? '') && undone.chart === undefined, undone)
 } finally {
   await app.close()
   server.close()
