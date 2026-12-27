@@ -3400,7 +3400,12 @@ await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不
     const target = rows.find((b) => !hasBadge(b.id)) ?? rows[0]
     const source = rows.find((b) => b.id !== target?.id && b.content?.some((x) => x.t === 'text'))
     if (!target || !source) return null
-    window.__e19 = { target: target.id, source: source.id, n: 0 }
+    window.__e19 = {
+      target: target.id,
+      source: source.id,
+      n: 0,
+      row: document.querySelector(`.blk[data-block-id="${target.id}"]`),
+    }
     return { target: target.id, source: source.id, base: document.querySelector(`.blk[data-block-id="${target.id}"] .blk-meta .ref-badge`)?.textContent ?? '' }
   })
   assert(setup, '前置：当前视图里要有可写的来源块与可被引用的目标块')
@@ -3427,6 +3432,11 @@ await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不
     await new Promise((r) => setTimeout(r, 900))
     const added = String(Number(setup.base || '0') + 1)
     assert((await badge()) === added, `第 ${i + 1} 次插入后角标应为 ${added}`)
+    const sameRow = await page.evaluate(
+      (t) => document.querySelector(`.blk[data-block-id="${t}"]`) === window.__e19.row,
+      setup.target,
+    )
+    assert(sameRow, `第 ${i + 1} 次插入后角标更新不应重建目标行 DOM`)
     await undo()
     await new Promise((r) => setTimeout(r, 900))
     assert(!(await runs()).includes('ref'), `第 ${i + 1} 次撤销应删掉引用原子`)

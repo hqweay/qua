@@ -73,6 +73,7 @@ import {
   gutterFieldsOf,
   relationsTo,
   reconcileRefEdges,
+  refSourcesOf,
   fieldTableOf,
   setValue,
   clearValue,
@@ -203,7 +204,7 @@ import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, isReadonlyBlock, makeCaretAnchor, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, isReadonlyBlock, makeCaretAnchor, patchRowRefBadge, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
 import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
@@ -2211,15 +2212,15 @@ export class BlockEditor {
    *
    * 这是所有写路径（打字、删块、属性、撤销、自动化、清回收站）共用的唯一入口：
    * 写路径不再各自记得失效角标，store 在同一处对比改前/改后边表。
-   * 每台活编辑器各自重画自己屏上的目标行——共享缓存，不共享 DOM。
+   * 每台活编辑器各自更新自己屏上的目标徽标——共享缓存，不共享 DOM。
    */
   private applyRelationDelta(delta: RelationDelta): void {
     if (delta.reset) {
       clearRefBadgeCache()
       this.relationsPending = false
       this.restartRefBadgePrefetch()
-      // 关系表整体重算：可见行的角标都可能变，全部就地重画（低频动作）
-      for (const b of flatten(this.doc)) if (this.blockEl(b.id)) this.renderBlock(b.id)
+      // 关系表整体重算：可见行的角标都可能变，只补徽标格（不重建行）
+      for (const b of flatten(this.doc)) this.paintRefBadge(b.id)
       return
     }
     if (delta.targets.length === 0) {
@@ -2229,7 +2230,7 @@ export class BlockEditor {
     }
     const unresolved = this.reconcileRefBadges(delta.targets, delta.sources)
     if (unresolved.length > 0 || refBadgePendingRefresh.size > 0) this.restartRefBadgePrefetch()
-    for (const id of delta.targets) if (this.blockEl(id)) this.renderBlock(id)
+    for (const id of delta.targets) this.paintRefBadge(id)
   }
 
   private restartRefBadgePrefetch(): void {
@@ -2288,9 +2289,9 @@ export class BlockEditor {
     this.relationsPending = true
     void loadRefBadges(ids)
       .then(() => {
-        // 刚到齐的角标就是这一刻该出现的：逐行重画取到答案的行（此前它们待定不画）
+        // 刚到齐的角标就是这一刻该出现的：就地补到对应行的徽标格（此前它们待定不画）
         for (const id of ids) {
-          if (refBadgeCache.has(id) && this.blockEl(id)) this.renderBlock(id)
+          if (refBadgeCache.has(id)) this.paintRefBadge(id)
         }
       })
       .catch((e) => console.warn(`[editor] ref badge prefetch failed: ${e instanceof Error ? e.message : String(e)}`))
@@ -2299,6 +2300,13 @@ export class BlockEditor {
         // 在途批次只覆盖旧视图，切栏后要补齐新结果的引用数。
         if (epoch !== this.viewEpoch && liveEditors.has(this)) this.prefetchRefBadges()
       })
+  }
+
+  /** 引用数徽标到位/变化：只补那一格，不换行 DOM（否则正在划选/输入的行会被打断） */
+  paintRefBadge(id: string): void {
+    const row = this.blockEl(id)
+    if (!row) return
+    patchRowRefBadge(row, id, refSourcesOf(this.badgeSourcesOf(id)))
   }
 
   /**
