@@ -16,8 +16,8 @@ import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
-import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
-import type { SqlPick } from '../../view/editor/code-projections/sql-filters.ts'
+import type { SqlPort } from '../../ui/query/sql-port.ts'
+import type { SqlPick } from '../../ui/query/sql-filters.ts'
 
 /** 停手这么久才重算：连续打字期间一次都不跑 */
 const SETTLE_MS = 600

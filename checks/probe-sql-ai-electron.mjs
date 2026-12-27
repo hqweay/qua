@@ -25,7 +25,7 @@ const check = (name, ok, got) => {
   console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : `  ${JSON.stringify(got)}`}`)
 }
 
-const fence = (code) => `\`\`\`qua-sql\n${code}\n\`\`\``
+const fence = (code) => `\`\`\`sql\n${code}\n\`\`\``
 let script = []
 const seen = []
 const server = createServer((req, res) => {
@@ -81,7 +81,10 @@ try {
     } while (Date.now() < end)
     return [false, last]
   }
-  const source = () => page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._lang === 'qua-sql')?.props?._code ?? '')
+  const source = () => page.evaluate(() => {
+    const q = window.__qua.allBlocks().find((b) => b.props?._query?.kind === 'sql')?.props?._query
+    return q?.sql ?? ''
+  })
   const say = async (text) => {
     await page.locator('#editor .blk-ask-input').fill(text)
     await page.keyboard.press('Enter')
@@ -138,11 +141,12 @@ try {
   check('接着说就改成新的', ok && got.ask === null && /GROUP BY 1/.test(await source()), got)
   check('改的时候带上了现有代码', /Current code:[\s\S]*笔记总数/.test(seen.at(-1)), seen.at(-1)?.slice(-300))
 
-  await page.locator('#editor .blk-sql-act[aria-label="编辑代码"]').click()
-  await page.locator('#editor .blk-code-edit .cm-content').waitFor()
-  await page.keyboard.press('Control+A')
-  await page.keyboard.insertText('SELECT titel FROM blocks')
-  await page.keyboard.press('Escape')
+  await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
+  const edit = page.locator('.sql-source-text').last()
+  await edit.waitFor()
+  await edit.fill('SELECT titel FROM blocks')
+  await page.locator('.sql-source-save').last().click()
+  await page.waitForTimeout(180)
   ;[ok, got] = await until((f) => f.state === 'error' && f.fix)
   check('手写的（或助手插进来的）报错：给「让 AI 改」', ok, got)
   await shot('ai-error')
@@ -152,7 +156,7 @@ try {
   check('点一下就修好，不用再说话', ok && /It failed: 没有「titel」这一列/.test(seen.at(-1)), { got, sent: seen.at(-1)?.slice(-200) })
   await page.waitForTimeout(300)
   await page.locator('#editor .blk-flow', { hasText: '秘密内容不外传' }).first().click()
-  await page.keyboard.press('Control+z')
+  await page.keyboard.press("ControlOrMeta+z")
   await page.waitForTimeout(400)
   check('AI 改的那一步能撤销', (await source()) === 'SELECT titel FROM blocks', await source())
 } finally {

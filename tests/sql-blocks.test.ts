@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SQL_BLOCK_TEMPLATE, SQL_CHART_TEMPLATE, isSqlValues, type SqlReply } from '../src/core/query/sql.ts'
-import { splitSqlSource, withSqlDefaults } from '../src/core/query/sql-source.ts'
+import { SQL_QUERY_TEMPLATE, SQL_CHART_OPTION, canonicalSqlQuerySpec, isSqlQuerySpec, isSqlValues, type SqlReply } from '../src/core/query/sql.ts'
 import { sqlControlsOf, sqlValueOf, type SqlField } from '../src/core/query/sql-controls.ts'
-import { chartOptionOf, readChartOption } from '../src/core/query/sql-chart.ts'
+import { chartOptionOf, readChartOption, readChartOptionValue } from '../src/core/query/sql-chart.ts'
+import { systemPropViolation } from '../src/core/props/system-props.ts'
+import { BINDINGS } from '../src/core/infra/bindings.ts'
 
 const ok = (columns: string[], rows: (string | number | null)[][]) =>
   ({ status: 'ok', columns, rows, total: rows.length, exact: true }) as Extract<SqlReply, { status: 'ok' }>
-const read = (o: unknown) => readChartOption(JSON.stringify(o))
+const read = (o: unknown) => readChartOptionValue(o)
 const look = { font: 'x', still: false }
 /** 走一遍「读配置 → 补全」，取出要看的那几格 */
 const drawn = (o: unknown, r = ok(['月', '数'], [['1', 2], ['2', 3]])): Record<string, any> => {
@@ -16,23 +17,34 @@ const drawn = (o: unknown, r = ok(['月', '数'], [['1', 2], ['2', 3]])): Record
   return chartOptionOf(got.option, r, look).option
 }
 
-test('源码拆成查询、图表、默认值；没写的那样就没有', () => {
-  assert.deepEqual(splitSqlSource(SQL_BLOCK_TEMPLATE), { sql: SQL_BLOCK_TEMPLATE, chart: null, defaults: new Map() })
-  const s = splitSqlSource("-- :作者 = 鲁迅 \n--:空 =\nSELECT 1 -- :不算 = 3\n---\n{ \"series\": [] }\n")
-  assert.equal(s.chart, '{ "series": [] }')
-  assert.deepEqual([...s.defaults], [['作者', '鲁迅']])
-  assert.ok(s.sql.endsWith('= 3\n'))
-  assert.equal(splitSqlSource('SELECT 1\n---\nFROM blocks').chart, null, '后面不是 { 就是普通注释')
-  assert.ok(readChartOption(splitSqlSource(SQL_CHART_TEMPLATE).chart!).ok, '插入的模板自己要能画')
+test('SQL 源只有 sql + params：默认值不靠源码注释，图表配置不混进 SQL', () => {
+  assert.deepEqual(canonicalSqlQuerySpec({ kind: 'sql', sql: `  ${SQL_QUERY_TEMPLATE}\n`, params: { 作者: '鲁迅', 空: '' } }), {
+    kind: 'sql',
+    sql: SQL_QUERY_TEMPLATE,
+    params: { 空: '', 作者: '鲁迅' },
+  })
+  assert.equal(isSqlQuerySpec({ kind: 'sql', sql: 'select 1' }), true)
+  assert.equal(isSqlQuerySpec({ where: { any: [] } }), false)
+  assert.equal(canonicalSqlQuerySpec({ kind: 'sql', sql: 'select 1', params: { bad: 2 } }), null, '坏参数被写闸拒绝')
+  assert.ok(readChartOptionValue(SQL_CHART_OPTION).ok, '新建图表视图的缺省配置要能画')
+  assert.ok(readChartOptionValue({ series: [{ type: 'bar' }] }).ok)
 })
 
-test('存默认值只换开头几行注释，查询与图表一个字不动；反复存不堆行', () => {
-  const code = 'SELECT 1\n---\n{ "series": [] }'
-  const one = withSqlDefaults(code, new Map([['作者', '鲁 迅\n'], ['空', '']]))
-  assert.equal(one, `-- :作者 = 鲁 迅\n${code}`)
-  assert.equal(withSqlDefaults(one, new Map([['作者', '老舍']])), `-- :作者 = 老舍\n${code}`)
-  assert.equal(withSqlDefaults(one, new Map()), code)
-  assert.deepEqual([...splitSqlSource(one).defaults], [['作者', '鲁 迅']])
+test('系统属性写闸：`_query` 接受条件源与 SQL 源，仍拒坏形状', () => {
+  assert.equal(systemPropViolation('_query', { where: { any: [] } }), null)
+  assert.equal(systemPropViolation('_query', { kind: 'sql', sql: 'select 1' }), null)
+  assert.equal(systemPropViolation('_query', { kind: 'sql', sql: 42 }), 'invalid value for system prop "_query"')
+})
+
+test('斜杠 SQL／统计图：插查询块（_query SQL 源），图表走预配 chart 视图；没有旧 qua-sql 语言入口', () => {
+  const slash = BINDINGS.filter((b) => b.kind === 'slash' && b.command === 'core.query/insert' && (b.args as any)?.spec?.kind === 'sql')
+  assert.equal(slash.length, 3)
+  const plain = slash.find((b) => (b.args as any)?.spec?.sql === SQL_QUERY_TEMPLATE)
+  const chart = slash.find((b) => (b.args as any)?.view === 'chart')
+  assert.ok(plain && chart)
+  assert.equal((plain.args as any).spec.kind, 'sql')
+  assert.equal((chart.args as any).spec.sql.includes('---'), false)
+  assert.equal(BINDINGS.some((b) => JSON.stringify(b.args ?? {}).includes('qua-sql')), false)
 })
 
 test('控件由名字推出：同名字段跟类型走，起止跟着字段，认不出给输入框', () => {

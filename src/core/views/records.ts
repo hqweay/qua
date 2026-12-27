@@ -324,6 +324,7 @@ export function defaultDisplayPropsFor(
     const root = kb.get(source.blockId)
     return keysFromBlocks(root ? [...kb.children(source.blockId)].filter((b) => !isDeleted(b)) : [], kb, limit)
   }
+  if (source.kind !== 'query') return fallbackPropKeys()
   // query：条件优先，命中兜底
   const fromSpec = keysFromSpec(source.spec, kb)
   if (fromSpec.length > 0) return fromSpec

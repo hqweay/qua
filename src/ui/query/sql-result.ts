@@ -7,7 +7,7 @@
  *
  * 结果来自笔记正文，一律走 `textContent`：里面的标签只是字。
  */
-import { SQL_ID_COLUMN, type SqlCell, type SqlReply } from '../../../core/query/sql.ts'
+import { SQL_ID_COLUMN, type SqlCell, type SqlReply } from '../../core/query/sql.ts'
 
 export type SqlRows = Extract<SqlReply, { status: 'ok' }>
 

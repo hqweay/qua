@@ -72,6 +72,7 @@ import {
   systemFieldChoices,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { isSqlQuerySpec } from '../../core/query/sql.ts'
 import { isClickTrigger, readAutomation, withBranchWhen, type AutomationDef, type EventTrigger } from '../../core/automation/automation.ts'
 import { isParentSlotTrigger, topUpOf, triggerQueryFromWhen, validateTriggerQuery, withUp } from '../../core/automation/trigger-query.ts'
 import type { App, ViewOptionsMount } from '../../core/infra/ports.ts'
@@ -778,7 +779,7 @@ function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor?: (() =>
    */
 function openQueryBuilder(owner: ViewOwnerRef): void {
   const data = owners.read(owner)
-  if (!data?.query) {
+  if (!data?.query || isSqlQuerySpec(data.query)) {
     toast(t('ui.query.noSpec'), 'warn')
     return
   }
@@ -787,7 +788,10 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
   openSpecPopover({
     owner,
     anchor,
-    spec: () => owners.read(owner)?.query ?? { where: { any: [] } },
+    spec: () => {
+      const q = owners.read(owner)?.query
+      return q && !isSqlQuerySpec(q) ? q : { where: { any: [] } }
+    },
     /** 覆盖率分母＝草稿已圈出的那批块（树递过来；一条完整的都没有 ⇒ undefined ⇒ 全量） */
     coverage: (batch) => fieldCoverageOfForest(kb.roots(), resolveRows(evaluateQuerySpec(batch, kb, {}), kb)),
     onApply: (spec) => {

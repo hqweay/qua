@@ -22,7 +22,7 @@ import {
   blockTypeOf,
   blocksOfParsed,
   canWriteText,
-  canonicalSpec,
+  canonicalQuerySource,
   takeoverProps,
   cardinalityOf,
   choicesOf,
@@ -46,7 +46,6 @@ import {
   isJournal,
   isPropDefBlock,
   isQueryBlock,
-  isQuerySpec,
   journalDate,
   journalId,
   listsOf,
@@ -73,12 +72,15 @@ import {
   type BlockRef,
   type NameRef,
   type QueryNode,
+  type QuerySpec,
+  type SqlQuerySpec,
   type ReadIncomplete,
   type ReadLimits,
   type ReadNode,
   type ReadTruncated,
   type Run,
 } from '../../core/index.ts'
+import { isSqlQuerySpec } from '../../core/query/sql.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
 import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
@@ -1396,12 +1398,12 @@ export function apiCommands(
 
   const createQuery = (args: Record<string, unknown>): ApiCreateQueryResult => {
     if (typeof args.name !== 'string' || args.name.trim() === '') throw badArgs('name is required')
-    if (!isQuerySpec(args.spec)) {
-      throw badArgs('spec must be a valid QuerySpec { where: QueryNode, sort?, limit?, todayFrom? }')
+    const spec = canonicalQuerySource(args.spec as QuerySpec | SqlQuerySpec)
+    if (!spec) {
+      throw badArgs('spec must be a valid condition QuerySpec or SQL query source')
     }
-    const spec = canonicalSpec(args.spec)
     const parentRef = args.parent === undefined ? undefined : parseBlockRef(args.parent, 'parent')
-    const block = mkQueryBlock({ name: args.name.trim(), spec, icon: 'lucide:list-filter' })
+    const block = mkQueryBlock({ name: args.name.trim(), spec, icon: isSqlQuerySpec(spec) ? 'lucide:database' : 'lucide:list-filter' })
     let parentId: string | null = null
     let parentCreated = false
     d.run((tx) => {

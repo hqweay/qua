@@ -117,6 +117,7 @@ import {
   type QuickFilterAtom,
   type QuickFilterCandidates,
   type Source,
+  storedKindsFor,
   type ViewBindingRef,
   type DerivedViewKind,
   type SortKey,
@@ -142,7 +143,10 @@ import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
 import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
-import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
+import type { SqlPort } from './sql-port.ts'
+import { isSqlQuerySpec, SQL_CHART_OPTION } from '../../core/query/sql.ts'
+import { readChartOptionValue } from '../../core/query/sql-chart.ts'
+import { SqlQueryBody } from './sql-query-body.ts'
 import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
 import { DeferredFlush } from '../../view/editor/deferred-flush.ts'
@@ -688,10 +692,10 @@ const BODY_OF_KIND = {
   columns: 'columns',
   calendar: 'calendar',
   mindmap: 'mindmap',
-} as const satisfies Record<StoredViewKind, string>
+} as const
 
 /** 分组表格是包在表格外面的一层，没有自己的看法种类 */
-type BodySlot = (typeof BODY_OF_KIND)[StoredViewKind] | 'grouped'
+type BodySlot = (typeof BODY_OF_KIND)[keyof typeof BODY_OF_KIND] | 'grouped'
 const BODY_SLOTS: readonly BodySlot[] = [...Object.values(BODY_OF_KIND), 'grouped']
 
 /** 活着的视图宿主：索引重建完成后由装配层逐个静默重取，不靠页面刷新 */
@@ -733,6 +737,8 @@ export class ViewHost {
   private mindmap: ViewMindmap | null = null
   /** 分组包装（表格带 `groupBy` 时）：段头归它、段身仍是表格 */
   private grouped: ViewGrouped | null = null
+  /** SQL 查询块的身体（查询源是 sql 时由这一台画） */
+  private sqlBody: SqlQueryBody | null = null
   /** 这一次 body 实际按哪个分组键画（'' ＝ 未分组）：键变了 body 要重摆 */
   private renderedGroupKey = ''
   /** 这一屏现在画的是谁：`outline` 或激活视图的 id（变了才换分支） */
@@ -791,7 +797,6 @@ export class ViewHost {
         },
         onExternalLink: (url) => this.deps.openUrl(url),
         wrap: () => this.deps.codeWraps?.(block.id) ?? true,
-        sql: this.deps.sql,
         widget: this.deps.widget,
       }),
     (b) => `${b.id}\u0000${prop<string>(b, LANG_PROP) ?? ''}`,
@@ -1126,6 +1131,19 @@ export class ViewHost {
     // ⚠️ 只点亮 stale，不重排列表（「不自动重算」）。
     // 拿不到「动过哪些块」就先不点亮：宁可少提示，也不要因为刷新顺带的重渲染误报。
     this.offStale = deps.store.subscribe((source, ids, structural, relations) => {
+      // SQL 查询块：只跟拥有者自己的配置／宿主变化；库内容变化由 SQL worker 的 onChange 去抖通知
+      if (this.source.kind === 'sql') {
+        const owner = this.bound.owner
+        const host = this.deps.host()
+        if (
+          ids === undefined ||
+          (owner.kind === 'block' && ids.includes(owner.blockId)) ||
+          ids.includes(host.id)
+        ) {
+          this.sync()
+        }
+        return
+      }
       // 粘贴叠加的列跟着定义走：撤销摘掉定义后，这一屏的列也当场消失
       if (this.pastedProps.length > 0) {
         this.pastedProps = this.pastedProps.filter((id) => deps.kb.propDefs().some((d) => d.id === id))
@@ -1377,6 +1395,8 @@ export class ViewHost {
     this.title?.dispose()
     this.title = null
     this.cell.dispose()
+    this.sqlBody?.dispose()
+    this.sqlBody = null
     // 面拆了，面级身体缓存跟着拆（延后一拍：同一任务里被别的面重新 open 的会幸存）
     this.viewBodiesCache.dispose()
     this.automationBodiesCache.dispose()
@@ -1424,7 +1444,7 @@ export class ViewHost {
   private get source(): Source {
     if (this.deps.derived) return { kind: 'children', blockId: this.deps.host().id }
     const { owner, data } = this.bound
-    if (data.query) return { kind: 'query', spec: data.query }
+    if (data.query) return isSqlQuerySpec(data.query) ? { kind: 'sql', spec: data.query } : { kind: 'query', spec: data.query }
     if (owner.kind === 'block') {
       const b = this.deps.kb.get(owner.blockId)
       if (b) return sourceOf(b, (id) => this.deps.kb.get(id))
@@ -1444,7 +1464,10 @@ export class ViewHost {
   /** 当前这张视图（`null` ＝ 这一份源的默认看法） */
   private get view(): ViewConfig | null {
     if (this.deps.derived) return this.derivedView()
-    return this.seededView(this.bound.view)
+    const view = this.seededView(this.bound.view)
+    // SQL 源没有“大纲”：没有激活视图时默认是一张平表；真正要加视图时再落盘
+    if (view === null && this.source.kind === 'sql') return { id: '', kind: 'table' }
+    return view
   }
 
   /** 把会话态的「刷新种子」盖到 `random` 键上（其余键原样；没有种子时返回原对象） */
@@ -1549,6 +1572,7 @@ export class ViewHost {
    */
   private defaultView(): ViewConfig | null {
     if (this.deps.derived) return this.derivedView()
+    if (this.source.kind === 'sql') return this.bound.view ?? { id: '', kind: 'table' }
     return this.bound.view
   }
 
@@ -1617,6 +1641,11 @@ export class ViewHost {
     if (this.warned === false && this.bound.degraded) {
       this.warned = true
       this.deps.toast?.(t('ui.mount.viewGone'), 'warn')
+    }
+    // SQL 源：源在 `_query`、结果在只读 worker；不走块命中冻结与块视图渲染器
+    if (this.source.kind === 'sql') {
+      this.syncSql(b, view)
+      return
     }
     // 查询源：条件/上下文变了就重算冻结结果（不写块、不进撤销）
     // 派生栏是**只读关系视图**：不冻结、不标 stale —— 它每次都是现算的
@@ -1696,6 +1725,211 @@ export class ViewHost {
     else this.render()
     this.reconcileSelection()
     this.paintSelection()
+  }
+
+  /** SQL 源的同步：同一条拥有者/视图配置，身体交给 SqlQueryBody（只读执行 + 表/图渲染） */
+  private syncSql(b: Block, view: ViewConfig | null): void {
+    this.outline?.dispose()
+    this.outline = null
+    this.els.editor.replaceChildren()
+    this.dropBodies()
+    this.els.editor.hidden = true
+    this.els.table.hidden = false
+    if (!this.sqlBody) {
+      this.sqlBody = new SqlQueryBody({
+        blockId: () => this.ownerBlock()?.id ?? this.deps.host().id,
+        spec: () => {
+          const src = this.source
+          return src.kind === 'sql' ? src.spec : null
+        },
+        view: () => this.view,
+        ...(this.deps.sql ? { port: this.deps.sql } : {}),
+        saveSpec: (spec) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec }),
+        openSource: (trigger) => this.openSqlSource(trigger),
+        openChartOptions: (trigger) => this.openSqlChartOptions(trigger),
+        openBlock: (id) => this.deps.openBlock(id),
+        onState: ({ count, pending }) => {
+          this.els.count.hidden = false
+          this.els.count.textContent = count ?? '—'
+          this.els.count.classList.toggle('prop-pending', pending)
+          this.els.count.classList.toggle('pending-delay', pending)
+          this.els.count.toggleAttribute('aria-busy', pending)
+        },
+        ...(this.deps.toast ? { toast: this.deps.toast } : {}),
+      })
+    }
+    if (this.els.table.firstElementChild !== this.sqlBody.el) this.els.table.replaceChildren(this.sqlBody.el)
+    this.paintChrome(b, view)
+    this.mode = `sql:${view?.id ?? view?.kind ?? ''}`
+    this.els.refresh.hidden = false
+    this.els.stale.hidden = true
+    this.sqlBody.update()
+  }
+
+  /** 图表视图的设置浮层：默认选项 / 结构化 ECharts 配置（数据仍由查询结果填） */
+  private openSqlChartOptions(trigger: HTMLElement): void {
+    const view = this.view
+    if (!view || view.kind !== 'chart' || view.id === '' || !this.deps.openLens) return
+    const initial = view.chart?.option ?? SQL_CHART_OPTION
+    const box = document.createElement('div')
+    box.className = 'sql-chart-editor'
+    const types = document.createElement('div')
+    types.className = 'sql-chart-types'
+    const ta = document.createElement('textarea')
+    ta.className = 'ui-field sql-source-text sql-chart-json'
+    ta.spellcheck = false
+    ta.rows = 10
+    ta.value = JSON.stringify(initial, null, 2)
+    ta.setAttribute('aria-label', t('ui.sql.chartJsonHelp'))
+    const bar = document.createElement('div')
+    bar.className = 'sql-source-actions'
+    const hint = document.createElement('span')
+    hint.className = 'sql-source-hint'
+    hint.textContent = t('ui.sql.chartJsonHelp')
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.className = 'ui-btn'
+    cancel.textContent = t('ui.props.cancel')
+    const apply = document.createElement('button')
+    apply.type = 'button'
+    apply.className = 'ui-btn sql-source-save'
+    apply.textContent = t('ui.sql.chartApply')
+    bar.append(hint, cancel, apply)
+    box.append(types, ta, bar)
+    const typeRows = [
+      ['bar', t('ui.sql.chartTypeBar')],
+      ['line', t('ui.sql.chartTypeLine')],
+      ['pie', t('ui.sql.chartTypePie')],
+      ['scatter', t('ui.sql.chartTypeScatter')],
+    ] as const
+    const parsedOption = (): Record<string, unknown> => {
+      try {
+        const v = JSON.parse(ta.value) as unknown
+        return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+      } catch {
+        return {}
+      }
+    }
+    const typeButtons = typeRows.map(([type, label]) => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'sql-chart-type'
+      b.textContent = label
+      b.dataset.chartType = type
+      b.addEventListener('click', () => {
+        const obj = parsedOption()
+        const raw = Array.isArray(obj.series) ? obj.series : []
+        const series = raw.length > 0 ? raw.map((s) => ({ ...(s !== null && typeof s === 'object' ? (s as Record<string, unknown>) : {}), type })) : [{ type }]
+        ta.value = JSON.stringify({ ...obj, series }, null, 2)
+        paintTypes()
+      })
+      types.append(b)
+      return b
+    })
+    const paintTypes = (): void => {
+      const obj = parsedOption()
+      const series = Array.isArray(obj.series) ? obj.series : []
+      const first = series[0] !== null && typeof series[0] === 'object' ? (series[0] as Record<string, unknown>) : {}
+      const cur = String(first.type ?? '')
+      for (const b of typeButtons) b.setAttribute('aria-pressed', b.dataset.chartType === cur ? 'true' : 'false')
+    }
+    paintTypes()
+    ta.addEventListener('input', paintTypes)
+    const close = (): void => this.deps.closeLens?.()
+    const commit = (): void => {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(ta.value)
+      } catch (e) {
+        hint.textContent = t('ui.sql.chartJson', { detail: e instanceof Error ? e.message : '' })
+        return
+      }
+      const read = readChartOptionValue(parsed)
+      if (!read.ok) {
+        hint.textContent = t(read.id, read.params)
+        return
+      }
+      const now = this.view
+      if (!now || now.kind !== 'chart' || now.id === '') return close()
+      this.deps.invoke('core.view/set-chart', { owner: this.writeOwner, viewId: now.id, option: read.option })
+      close()
+    }
+    cancel.addEventListener('click', close)
+    apply.addEventListener('click', commit)
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        close()
+      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        commit()
+      }
+    })
+    this.deps.openLens({
+      render: (host) => {
+        host.replaceChildren(box)
+        requestAnimationFrame(() => ta.focus())
+      },
+      anchor: () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
+      trigger,
+      placement: 'below',
+    })
+  }
+
+  /** SQL 源的手动编辑浮层：只改 `_query.sql`（参数默认值仍归「存为默认」那一支） */
+  private openSqlSource(trigger: HTMLElement): void {
+    const src = this.source
+    if (src.kind !== 'sql' || !this.deps.openLens) return
+    const box = document.createElement('div')
+    box.className = 'sql-source-editor'
+    const ta = document.createElement('textarea')
+    ta.className = 'ui-field sql-source-text'
+    ta.value = src.spec.sql
+    ta.spellcheck = false
+    ta.rows = Math.min(20, Math.max(6, src.spec.sql.split('\n').length + 1))
+    ta.setAttribute('aria-label', t('ui.sql.editTitle'))
+    const bar = document.createElement('div')
+    bar.className = 'sql-source-actions'
+    const hint = document.createElement('span')
+    hint.className = 'sql-source-hint'
+    hint.textContent = t('ui.sql.editHint')
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.className = 'ui-btn'
+    cancel.textContent = t('ui.props.cancel')
+    const save = document.createElement('button')
+    save.type = 'button'
+    save.className = 'ui-btn sql-source-save'
+    save.textContent = t('ui.sql.saveSource')
+    bar.append(hint, cancel, save)
+    box.append(ta, bar)
+    const close = (): void => this.deps.closeLens?.()
+    const commit = (): void => {
+      const now = this.source
+      if (now.kind !== 'sql') return close()
+      this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: { ...now.spec, sql: ta.value } })
+      close()
+    }
+    cancel.addEventListener('click', close)
+    save.addEventListener('click', commit)
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        close()
+      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        commit()
+      }
+    })
+    this.deps.openLens({
+      render: (host) => {
+        host.replaceChildren(box)
+        requestAnimationFrame(() => ta.focus())
+      },
+      anchor: () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
+      trigger,
+      placement: 'below',
+    })
   }
 
   /**
@@ -2006,6 +2240,10 @@ export class ViewHost {
    * 求值一次、报一次、画一次。「不在中途画」的判据与带排序的补页同一条，推广到显式刷新。
    */
   refresh(opts?: { silent?: boolean }): void {
+    if (this.source.kind === 'sql') {
+      this.sqlBody?.refresh()
+      return
+    }
     this.els.refresh.disabled = true
     this.quietRefresh = opts?.silent === true
     try {
@@ -2085,6 +2323,7 @@ export class ViewHost {
   private rowCount(): number {
     if (this.deps.derived) return this.deps.derived.records().length
     const src = this.source
+    if (src.kind === 'sql') return 0
     if (src.kind === 'query') return (this.frozen?.hits ?? []).length
     // 结构映射表的行＝各列的第 j 项（表头不占一行），与渲染器同一份派生
     // 结构映射表只接 children 源（要对齐「第 k 个孩子」，查询命中不是树）
@@ -2100,7 +2339,7 @@ export class ViewHost {
     this.els.root.hidden = false
     const derived = this.deps.derived
     const src = this.source
-    const query = !derived && src.kind === 'query'
+    const query = !derived && (src.kind === 'query' || src.kind === 'sql')
     const name = displayNameOf(b).trim()
     /**
      * 查询源保留名字（它自己就是这张视图的标题）；
@@ -2732,7 +2971,7 @@ export class ViewHost {
       return
     }
     const src = this.source
-    if (src.kind !== 'query' && !hasLiveChildren(b) && !view) {
+    if (src.kind !== 'query' && src.kind !== 'sql' && !hasLiveChildren(b) && !view) {
       // 叶子块没有可摊开的东西：不给入口（点了只会看到空表）
       box.replaceChildren()
       box.hidden = true
@@ -2788,8 +3027,13 @@ export class ViewHost {
             current = active?.id ?? ''
             path = []
             const views = this.deps.owners.read(owner)?.views ?? []
-            const go = (viewId: string): void => this.deps.invoke('core.view/set-active', { owner, viewId })
-            const cells = VIEW_CELLS.filter((k) => k !== 'outline').map((kind) => {
+            const go = (viewId: string): void => {
+              this.deps.invoke('core.view/set-active', { owner, viewId })
+              this.deps.closeLens?.()
+            }
+            const isSql = this.source.kind === 'sql'
+            const gridKinds: readonly StoredViewKind[] = isSql ? storedKindsFor(this.source) : VIEW_CELLS.filter((k) => k !== 'outline')
+            const cells = gridKinds.map((kind) => {
               const own = active?.kind === kind ? active : views.find((v) => v.kind === kind)
               return {
                 id: kind,
@@ -2797,7 +3041,13 @@ export class ViewHost {
                 label: own ? nameOf(own) : t(`ui.view.kind.${kind}`),
                 icon: VIEW_KIND_ICON[kind],
                 on: active?.kind === kind,
-                run: () => (own ? go(own.id) : this.deps.invoke('core.view/add', { owner, kind })),
+                run: () => {
+                  if (own) go(own.id)
+                  else {
+                    this.deps.invoke('core.view/add', { owner, kind })
+                    this.deps.closeLens?.()
+                  }
+                },
                 own: own?.id,
               }
             })
@@ -2825,7 +3075,7 @@ export class ViewHost {
             }))
             renderViewGrid(
               box,
-              [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
+              [...(this.source.kind === 'sql' ? [] : [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }]), ...cells],
               rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
               this.viewActions(), () => this.deps.closeLens?.(), sections, panel,
             )
@@ -2995,6 +3245,7 @@ export class ViewHost {
   }
 
   private showBody(view: ViewConfig): void {
+    if (view.kind === 'chart') return
     this.groupOrder = null
     this.outline?.dispose()
     this.outline = null
@@ -3391,7 +3642,7 @@ export class ViewHost {
     const defs = this.deps.kb.propDefs()
     const defIds = new Set(defs.map((d) => d.id))
     // 查询源／派生栏的命中不是「这里能长出块」的容器：只改已有行，不建行列
-    const containerId = this.deps.derived || this.source.kind === 'query' ? '' : this.source.blockId
+    const containerId = this.deps.derived || this.source.kind !== 'children' ? '' : this.source.blockId
     const container = containerId ? this.deps.store.find(containerId) : undefined
     const existing = container ? liveChildren(container) : []
     const added: Block[] = []
@@ -3542,6 +3793,7 @@ export class ViewHost {
     if (this.deps.derived) return this.deps.derived.records()
     const src = this.source
     if (src.kind === 'query') return resolveRows(this.frozen?.hits ?? [], this.deps.kb)
+    if (src.kind !== 'children') return []
     // children 记录视图的**显示掩码**（`paintChrome` 现算的命中集）：不匹配的行消失，
     // `children` 顺序一个字节不动；没有掩码时零开销
     const fields = this.fieldsForRecords()

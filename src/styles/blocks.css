@@ -8456,3 +8456,87 @@ button.blk-auto-chip {
 [data-render-settling] :is(.marker, .tx-caret-anchor)::after {
   transition: none !important;
 }
+
+/* SQL 查询块落在查询视图的表格槽里：沿用结果渲染器，外壳随查询面板 */
+.queryview-table > .blk-sql-read {
+  max-height: var(--ui-diagram-max-h);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+.queryview-table > .blk-sql-read[data-face='cards'] {
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+}
+.queryview-table .blk-sql-note {
+  padding: 0 var(--ui-gap-5) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.queryview-table .blk-sql-read[data-state='error'] .blk-sql-note {
+  color: var(--ui-warn);
+}
+.queryview-table .blk-sql-read[data-face='cards'] .blk-sql-note {
+  display: none;
+}
+.sql-source-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  width: min(560px, 72vw);
+}
+.sql-source-text {
+  width: 100%;
+  min-height: 140px;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  font-family: var(--doc-code-font);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  resize: vertical;
+  tab-size: 2;
+}
+.sql-source-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.sql-source-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.sql-source-save {
+  border-color: var(--ui-accent);
+}
+.sql-chart-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  width: min(560px, 72vw);
+}
+.sql-chart-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.sql-chart-type {
+  padding: var(--ui-gap-1) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.sql-chart-type:hover {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.sql-chart-type[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}

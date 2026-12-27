@@ -2,14 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkSqlDraft, sqlCodeOf, sqlWriterSystem, writeSqlBlock, type SqlVocab } from '../src/core/ai/sql-writer.ts'
 import { SQL_SKILL_TEXT } from '../src/core/fixtures/sql-skill.ts'
-import { CHART_SERIES, readChartOption } from '../src/core/query/sql-chart.ts'
-import { splitSqlSource } from '../src/core/query/sql-source.ts'
 import { SQL_TABLES, type SqlReply, type SqlValues } from '../src/core/query/sql.ts'
 
 const vocab: SqlVocab = { tags: ['读书', '任务'], fields: [{ name: '作者', kind: 'text', options: [] }, { name: '状态', kind: 'select', options: ['在读', '读完'] }] }
 const TODAY = '2026-12-27'
 const OK: SqlReply = { status: 'ok', columns: ['a'], rows: [[1]], total: 1, exact: true }
-const fence = (code: string, lang = 'qua-sql') => `好的：\n\`\`\`${lang}\n${code}\n\`\`\`\n`
+const fence = (code: string, lang = 'sql') => `好的：\n\`\`\`${lang}\n${code}\n\`\`\`\n`
 
 /** 按顺序回答的假模型；记下每一轮收到了什么 */
 function stage(answers: string[], run: (sql: string, values: SqlValues) => SqlReply = () => OK) {
@@ -74,10 +72,9 @@ test('修错误：不用用户说话，带上现有代码和报错', async () =>
   assert.match(s.asked[0]!, /^Fix the code below[\s\S]*SELECT titel[\s\S]*It failed: 没有「titel」这一列$/)
 })
 
-test('从回答里取代码：带围栏、分成两段、裸 SQL 都认；普通话不当代码', () => {
+test('从回答里取代码：只认 SQL 源，图表 JSON 不再拼回查询', () => {
   assert.equal(sqlCodeOf(fence('SELECT 1')), 'SELECT 1')
-  assert.equal(sqlCodeOf(fence('SELECT 1', 'sql') + fence('{ "series": [] }', 'json')), 'SELECT 1\n---\n{ "series": [] }')
-  assert.equal(sqlCodeOf(fence('SELECT 1\n---\n{ "series": [] }') + fence('{ "other": 1 }', 'json')), 'SELECT 1\n---\n{ "series": [] }')
+  assert.equal(sqlCodeOf(fence('SELECT 1') + fence('{ "series": [] }', 'json')), 'SELECT 1')
   assert.equal(sqlCodeOf('WITH a AS (SELECT 1) SELECT * FROM a'), 'WITH a AS (SELECT 1) SELECT * FROM a')
   for (const talk of ['', '请问要哪个字段？', 'With pleasure, which field?', fence('npm install', 'bash')]) assert.equal(sqlCodeOf(talk), '')
 })
@@ -92,18 +89,15 @@ test('写死日期：今年的才拦；用户自己说了哪年就放过，往�
   assert.equal(issues("SELECT 1 -- '2026-12-27'\nWHERE text = '说 ''2026-12-27'' 的事' AND substr(:今天, 1, 4) = '20261'"), 0)
 })
 
-test('检查只看真的条件：注释和字符串里的不算；图表配置一起查', () => {
+test('检查只看真的 SQL 条件：注释和字符串里的不算', () => {
   assert.deepEqual(checkSqlDraft("SELECT 'tag = ''无''' -- tag = '无'\nFROM tags WHERE t.tag = '读书' AND f.field='作者'", vocab, TODAY, ''), [])
   assert.match(checkSqlDraft("SELECT 1 WHERE f.field = '作者名'", vocab, TODAY, '')[0]!, /没有「作者名」这个字段/)
-  assert.match(checkSqlDraft('SELECT 1\n---\n{ "series": [{ "type": "map" }] }', vocab, TODAY, '')[0]!, /map/)
 })
 
-test('技能正文与实现对得上：每张表都讲到，示例图表能画，词汇进了提示词', () => {
+test('技能正文与实现对得上：每张表都讲到，词汇进了提示词，且不再教图表/注释文法', () => {
   for (const table of SQL_TABLES) assert.match(SQL_SKILL_TEXT.body, new RegExp(`- ${table}\\(`))
-  for (const type of CHART_SERIES) assert.match(SQL_SKILL_TEXT.body, new RegExp(`\\b${type}\\b`))
-  const sample = SQL_SKILL_TEXT.body.slice(SQL_SKILL_TEXT.body.indexOf('SELECT substr(created'))
-  const chart = splitSqlSource(sample).chart!.split('\n')[0]!
-  assert.ok(readChartOption(chart).ok)
+  assert.match(SQL_SKILL_TEXT.body, /```sql/)
+  assert.equal(SQL_SKILL_TEXT.body.includes('---'), false)
   const system = sqlWriterSystem(vocab, TODAY)
   assert.match(system, /Tags: 读书, 任务/)
   assert.match(system, /状态 \[select: 在读, 读完\]/)

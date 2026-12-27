@@ -70,14 +70,32 @@ try {
     return [false, last]
   }
   const act = (label) => page.locator(`#editor .blk-sql-act[aria-label="${label}"]`)
-  const write = async (code) => {
-    await act('编辑代码').click()
-    await page.locator('#editor .blk-code-edit .cm-content').waitFor()
-    await page.keyboard.press('Control+A')
-    await page.keyboard.insertText(code)
-    await page.keyboard.press('Escape')
+  const write = async (sql, option) => {
+    await act('编辑查询').last().click()
+    const ta = page.locator('.sql-source-text').last()
+    await ta.waitFor()
+    await ta.fill(sql)
+    await page.locator('.sql-source-save').last().click()
+    await page.waitForTimeout(180)
+    if (option !== undefined) {
+      await act('图表设置').last().click()
+      const json = page.locator('.sql-chart-json')
+      await json.waitFor()
+      await json.fill(JSON.stringify(option))
+      await page.locator('.sql-chart-editor .sql-source-save').last().click()
+      await page.waitForTimeout(220)
+    }
   }
-  const source = () => page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._lang === 'qua-sql')?.props?._code)
+  const switchKind = async (kind) => {
+    await page.locator('#editor .qv-view-current').last().click()
+    await page.locator(`.viewgrid [data-view-pick="${kind}"]`).last().click()
+    await page.waitForTimeout(350)
+  }
+  const source = () => page.evaluate(() => {
+    const q = window.__qua.allBlocks().find((b) => b.props?._query?.kind === 'sql')?.props?._query
+    return q?.sql ?? ''
+  })
+  const queryProps = () => page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._query?.kind === 'sql')?.props?._query)
 
   await invoke('core.page/create', { name: '图表走查' })
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
@@ -102,8 +120,7 @@ try {
   await page.keyboard.type('/echarts')
   await page.waitForTimeout(400)
   await page.keyboard.press('Enter')
-  await page.locator('#editor .blk-code-edit .cm-content').waitFor()
-  await page.keyboard.press('Escape')
+  await page.locator('#editor .blk-sql-read').waitFor()
   let [ok, got] = await until((f) => f.face === 'chart' && f.fills.length > 0)
   check('斜杠插入图表，模板不改就画出来', ok, got)
   await page.waitForFunction(() => window.__barHeights.length >= 120)
@@ -113,7 +130,7 @@ try {
   check('柱子是长出来的，不是一露面就满', full > 20 && grown.filter((h) => h > 1 && h < full - 1).length >= 3, grown.slice(0, 40))
 
   const data = "SELECT '一月' AS 月份, 42 AS 笔记, 18 AS 任务 UNION ALL SELECT '二月', 88, 35 UNION ALL SELECT '三月', 161, 60 UNION ALL SELECT '四月', 73, 52"
-  await write(`${data}\n---\n{ "title": { "text": "新增文档" }, "series": [{ "type": "bar" }] }`)
+  await write(data, { title: { text: '新增文档' }, series: [{ type: 'bar' }] })
   ;[ok, got] = await until((f) => f.texts.includes('三月') && f.texts.includes('新增文档'))
   const light = got?.fills.find(([a]) => a === 'var(--ui-text)')?.[1]
   check('轴、标题、柱子都在，颜色真的解析出来了', ok && Boolean(light) && light !== 'none' && got.spill.length === 0, got)
@@ -134,25 +151,34 @@ try {
   check('指上去看得到数，那根柱子还在', ok && got.fills.filter(([a]) => a === 'var(--ui-text)').length >= bars, { bars, got })
   await shot('chart-hover')
 
-  await write(`${data}\n---\n{ "series": [{ "type": "line", "areaStyle": {} }, { "type": "line" }] }`)
+  await write(data, { series: [{ type: 'line', areaStyle: {} }, { type: 'line' }] })
   ;[ok, got] = await until((f) => f.texts.includes('笔记') && f.texts.includes('任务'))
   check('两组数有图例', ok, got?.texts)
   await shot('chart-line')
-  await write("SELECT '知识管理' AS 领域, 42 AS 条数 UNION ALL SELECT '内容创作与发布的一个很长的名字', 21 UNION ALL SELECT '<b>身心健康</b>', 17 UNION ALL SELECT '读书', 9\n---\n{ \"series\": [{ \"type\": \"pie\" }] }")
+  await write("SELECT '知识管理' AS 领域, 42 AS 条数 UNION ALL SELECT '内容创作与发布的一个很长的名字', 21 UNION ALL SELECT '<b>身心健康</b>', 17 UNION ALL SELECT '读书', 9", { series: [{ type: 'pie' }] })
   ;[ok, got] = await until((f) => f.texts.some((x) => x.includes('<b>')))
   check('饼图：名字里的标签只是字，长名字不冲出边', ok && got.spill.length === 0, got)
   await shot('chart-pie')
 
-  await act('看表格').click()
+  await switchKind('table')
   ;[ok, got] = await until((f) => f.face === 'table' && f.rows.length === 4)
   check('能切到表格看原数', ok, got)
-  await act('看图表').click()
+  await switchKind('chart')
   ;[ok] = await until((f) => f.face === 'chart' && f.fills.length > 0)
   check('再切回图表', ok)
 
-  await write('SELECT \'x\' AS a, 2 AS b\n---\n{ "series": [{ "type": "bar", "symbol": "image://https://example.com/x.png" }] }')
-  ;[ok, got] = await until((f) => f.state === 'error')
-  check('图表里的联网图片被拒，数照样给看', ok && /图片/.test(got.note) && got.rows.length === 1, got)
+  await write('SELECT \'x\' AS a, 2 AS b')
+  await switchKind('chart')
+  await act('图表设置').last().click()
+  const badJson = page.locator('.sql-chart-json')
+  await badJson.waitFor()
+  await badJson.fill(JSON.stringify({ series: [{ type: 'bar', symbol: 'image://https://example.com/x.png' }] }))
+  await page.locator('.sql-chart-editor .sql-source-save').last().click()
+  await page.waitForTimeout(200)
+  const badHint = await page.locator('.sql-chart-editor .sql-source-hint').textContent()
+  check('图表里的联网图片被拒', /图片/.test(badHint ?? ''), badHint)
+  await page.locator('.sql-chart-editor .ui-btn', { hasText: '取消' }).click()
+  await switchKind('table')
 
   await write(`SELECT id, text AS 名称 FROM blocks
 WHERE text LIKE '%一号' OR text LIKE '%二号'
@@ -178,7 +204,7 @@ ORDER BY 2`)
   ;[ok, got] = await until((f) => f.rows.length === 1 && f.acts.length === 2)
   await page.locator('#editor .blk-sql-filter-act', { hasText: '存为默认' }).click()
   ;[ok, got] = await until((f) => f.acts.length === 0 && f.rows.length === 1)
-  check('存为默认：写进源码开头，按钮收起', ok && (await source()).startsWith('-- :关键词 = 香蕉\nSELECT'), { got, src: await source() })
+  check('存为默认：写进 _query.params，按钮收起', ok && (await queryProps())?.params?.关键词 === '香蕉' && !(await source()).includes('-- :'), { got, q: await queryProps() })
 
   await page.locator('#editor .blk-sql-pick-value').click()
   await page.locator('.datepick-pop').waitFor()

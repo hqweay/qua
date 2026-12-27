@@ -1,11 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { sqlCountText } from '../src/view/editor/code-projections/sql.ts'
-import { sqlBarsOf, sqlCardsOf, sqlCellText, sqlColumnName, sqlTableOf } from '../src/view/editor/code-projections/sql-result.ts'
-import { codeLangHasLoader } from '../src/view/editor/code-island.ts'
-import { parseSqlReply, SQL_BLOCK_LANG, type SqlReply } from '../src/core/query/sql.ts'
-import { visibleRowHeight, SQL_BODY_H } from '../src/view/editor/block-dom.ts'
-import { mkBlock } from '../src/core/index.ts'
+import { sqlCountText } from '../src/core/query/sql.ts'
+import { sqlBarsOf, sqlCardsOf, sqlCellText, sqlColumnName, sqlTableOf } from '../src/ui/query/sql-result.ts'
+import { parseSqlReply, type SqlReply } from '../src/core/query/sql.ts'
 
 const ok = (columns: string[], rows: (string | number | null)[][], total = rows.length, exact = true) =>
   ({ status: 'ok', columns, rows, total, exact }) as Extract<SqlReply, { status: 'ok' }>
@@ -77,11 +74,4 @@ test('坏回复当不可用，不漏 undefined 到界面', () => {
     const r = parseSqlReply(raw)
     assert.equal(r.status === 'error' && r.code, 'unavailable')
   }
-})
-
-test('写态有 SQL 高亮；离屏估高按结果表算，不按源码行数', () => {
-  assert.equal(codeLangHasLoader(SQL_BLOCK_LANG), true)
-  const row = (lang: string) =>
-    visibleRowHeight(mkBlock('', { props: { _type: 'core/code', _lang: lang, _code: 'select 1' } }), 0, false, 0, 0, true)
-  assert.ok(row(SQL_BLOCK_LANG) - row('sql') > SQL_BODY_H / 2)
 })

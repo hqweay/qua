@@ -5,10 +5,8 @@
  */
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
 import { t } from '../infra/msg.ts'
-import { readChartOption } from '../query/sql-chart.ts'
 import { sqlControlsOf } from '../query/sql-controls.ts'
-import { splitSqlSource } from '../query/sql-source.ts'
-import { SQL_BLOCK_LANG, sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
+import { sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
 import { writeCode, type AskModel, type WriteRequest, type WriteResult } from './code-writer.ts'
 
 export interface SqlVocab {
@@ -42,14 +40,11 @@ export function sqlLibraryNote(vocab: SqlVocab, today: string): string {
 
 export const sqlWriterSystem = (vocab: SqlVocab, today: string): string => `${SQL_SKILL_TEXT.body}\n\n${sqlLibraryNote(vocab, today)}`
 
-/** 回答里的代码；SQL 与图表分成两段围栏给的，拼回一段 */
+/** 回答里的 SQL；图表配置不再写回查询源（视图是另一份配置） */
 export function sqlCodeOf(answer: string): string {
   const fences = [...answer.matchAll(/^[ \t]*```([\w-]*)[^\n]*\n([\s\S]*?)^[ \t]*```/gm)].map((m) => ({ lang: m[1]!.toLowerCase(), text: m[2]!.trim() }))
-  const sql = fences.find((f) => f.lang === SQL_BLOCK_LANG) ?? fences.find((f) => /^(?:--|select\b|with\b)/i.test(f.text))
-  if (sql) {
-    const chart = splitSqlSource(sql.text).chart === null ? fences.find((f) => f !== sql && f.text.startsWith('{')) : undefined
-    return chart ? `${sql.text}\n---\n${chart.text}` : sql.text
-  }
+  const sql = fences.find((f) => f.lang === 'sql') ?? fences.find((f) => /^(?:--|select\b|with\b)/i.test(f.text))
+  if (sql) return sql.text
   const bare = answer.trim()
   return fences.length === 0 && /^(?:select\b|with\s+[\w"]+(?:\s*\([^)]*\))?\s+as\b)/i.test(bare) ? bare : ''
 }
@@ -60,8 +55,7 @@ const unquote = (s: string): string => s.slice(1, -1).replaceAll("''", "'")
 
 /** 跑之前就看得出的错：名字不存在（只会查出空结果，不报错）、把今天写死（明天就错） */
 export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need: string): string[] {
-  const { sql, chart } = splitSqlSource(code)
-  const tokens = [...sql.matchAll(TOKEN)].map((m) => m[0]).filter((x) => !x.startsWith('--') && !x.startsWith('/*'))
+  const tokens = [...code.matchAll(TOKEN)].map((m) => m[0]).filter((x) => !x.startsWith('--') && !x.startsWith('/*'))
   const known = { tag: new Set(vocab.tags), field: new Set(vocab.fields.map((f) => f.name)) }
   const issues = new Set<string>()
   tokens.forEach((token, i) => {
@@ -79,17 +73,15 @@ export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need
   for (const literal of tokens.filter((x) => x.startsWith("'")).map(unquote))
     if (new RegExp(`^${year}(?:$|[-%/])`).test(literal) && !need.includes(literal.replace(/[-%/]+$/, '')) && !need.includes(year))
       issues.add(t('ui.sql.aiFrozenDate', { value: literal }))
-  const read = chart === null ? null : readChartOption(chart)
-  if (read && !read.ok) issues.add(t(read.id, read.params))
   return [...issues]
 }
 
 async function tryRun(code: string, deps: SqlWriterDeps): Promise<string> {
-  const { sql } = splitSqlSource(code)
   // 控件的类型不影响试跑：全部按「没填」跑一遍
-  const values = Object.fromEntries(sqlControlsOf(sql, () => null).map((c) => [c.name, null]))
-  const reply = await deps.run(sql, values)
-  if (reply.status !== 'error') return ''
+  const values = Object.fromEntries(sqlControlsOf(code, () => null).map((c) => [c.name, null]))
+  const reply = await deps.run(code, values)
+  if (reply.status === 'ok') return ''
+  if (reply.status === 'indexing') return t('ui.sql.indexing')
   const m = sqlErrorMessage(reply)
   return `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`
 }
@@ -102,7 +94,7 @@ export function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<W
   return writeCode(req, {
     ask: deps.ask,
     system: sqlWriterSystem(deps.vocab, deps.today),
-    lang: SQL_BLOCK_LANG,
+    lang: 'sql',
     codeOf: sqlCodeOf,
     problems: (code) => sqlProblems(code, deps, req.need),
     ...(deps.onRound ? { onRound: deps.onRound } : {}),

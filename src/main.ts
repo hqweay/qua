@@ -6310,7 +6310,6 @@ const widgetPort = createWidgetPort({
 })
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
-  sqlPort,
   widgetPort,
   mediaCover: (blockId, url) => media.coverOf(blockId, url),
   mediaCanPlay: () => media.canPlay(),
@@ -6418,7 +6417,7 @@ function exportSurfaceDeps(
     ...(pres?.bodyFolded !== undefined ? { bodyFolded: pres.bodyFolded } : {}),
     ...(pres?.filter !== undefined ? { rowFilter: pres.filter } : {}),
     codeBody: (b, into) => {
-      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false, sql: sqlPort, widget: widgetPort })
+      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false, widget: widgetPort })
       return () => body.dispose()
     },
     viewBody: (b, into) => {
@@ -7207,7 +7206,7 @@ const app: App = {
    * 插完还要把光标落到新留的空块上——视图命令只读写拥有者上的两个属性，碰不到这些。
    * 判据与「插入其他块」共用一套（空块原地转、否则插到下一行）。
    */
-  insertQueryBlock: (blockId) => ed.insert.insertQueryAfter(blockId) ?? '',
+  insertQueryBlock: (blockId, init) => ed.insert.insertQueryAfter(blockId, init) ?? '',
 
   /**
    * **斜杠「插入看法」的落点**（`core.view/insert` 带 `kind` 的那一支）。

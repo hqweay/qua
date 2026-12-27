@@ -23,6 +23,8 @@ import type { KbClient } from '../kb/types.ts'
 import { canonicalNode, isEmptyWhere, isQueryNode, type QueryNode, type QuerySpec, type SortKey } from '../query/query.ts'
 import { fieldCoverageOf } from '../query/query-fields.ts'
 import { canonicalWidths } from './columns.ts'
+import { isSqlQuerySpec, type SqlQuerySpec } from '../query/sql.ts'
+import { readChartOptionValue, type ChartOption } from '../query/sql-chart.ts'
 
 /* ------------------------------------------------------------ 类型 */
 
@@ -39,7 +41,7 @@ import { canonicalWidths } from './columns.ts'
  * 页签有**激活项**这个自己的状态，是独立的视图种类，不是卡片的一种摆法）。
  * `columns` 是**分栏**：直接子块并排，一块一列，每列是整棵子树的正文。
  */
-export type ViewKind = 'outline' | 'table' | 'list-table' | 'cards' | 'calendar' | 'mindmap' | 'tabs' | 'columns'
+export type ViewKind = 'outline' | 'table' | 'list-table' | 'cards' | 'calendar' | 'mindmap' | 'tabs' | 'columns' | 'chart'
 
 /**
  * 卡片的**两副面孔**。**不是两个 kind**：卡片本体（标题 ＋ 字段 ＋ 可选封面）只有一份，
@@ -96,6 +98,11 @@ export interface CardsConfig {
   gallery?: CardsGalleryConfig
 }
 
+/** 图表视图的选项：结构化 ECharts 逃生口，数据由查询结果填；缺省＝按结果 schema 自动画 */
+export interface ChartConfig {
+  option?: ChartOption
+}
+
 /** 可落盘的视图种类（`outline` 不在其中） */
 export type StoredViewKind = Exclude<ViewKind, 'outline'>
 
@@ -111,7 +118,7 @@ export type StoredViewKind = Exclude<ViewKind, 'outline'>
 export type DerivedViewKind = 'outline' | (typeof QUERY_SOURCE_KINDS)[number]
 
 /** 可落盘的视图种类（**唯一一份**）：命令面与读路径都要判「这个 kind 认不认识」。分两处各写一份的后果是「命令能写、读回来被丢掉」，也就是「点了没生效」。 */
-const STORED_KINDS: readonly StoredViewKind[] = ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs', 'columns']
+const STORED_KINDS: readonly StoredViewKind[] = ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs', 'columns', 'chart']
 
 /** query 源兼容的看法（**字面量元组**：派生栏的类型从它推导，擦成宽联合就拦不住非法 kind 了） */
 const QUERY_SOURCE_KINDS = ['table', 'cards', 'calendar'] as const
@@ -128,6 +135,7 @@ const QUERY_SOURCE_KINDS = ['table', 'cards', 'calendar'] as const
  */
 export const STORED_KINDS_BY_SOURCE: Record<Source['kind'], readonly StoredViewKind[]> = {
   query: QUERY_SOURCE_KINDS,
+  sql: ['table', 'chart'],
   children: ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs', 'columns'],
 }
 
@@ -161,6 +169,18 @@ const AXES_BY_KIND: Record<Source['kind'], Record<ViewKind, readonly ViewAxis[]>
     mindmap: [],
     tabs: [],
     columns: [],
+    chart: [],
+  },
+  sql: {
+    outline: [],
+    table: [],
+    'list-table': [],
+    cards: [],
+    calendar: [],
+    mindmap: [],
+    tabs: [],
+    columns: [],
+    chart: [],
   },
   children: {
     outline: ['display'],
@@ -171,6 +191,7 @@ const AXES_BY_KIND: Record<Source['kind'], Record<ViewKind, readonly ViewAxis[]>
     mindmap: [],
     tabs: ['filter'],
     columns: [],
+    chart: [],
   },
 }
 
@@ -204,6 +225,7 @@ export const VIEW_KIND_ICON: Record<StoredViewKind, string> = {
   mindmap: 'lucide:git-fork',
   tabs: 'lucide:panel-top',
   columns: 'lucide:columns-2',
+  chart: 'lucide:chart-column',
 }
 
 /** 这一份源能落盘的视图种类 */
@@ -214,8 +236,8 @@ export function storedKindsFor(source: Source): readonly StoredViewKind[] {
 /**
  * 这一份源在**没有激活视图**时的默认看法。
  */
-export function defaultKindFor(_source: Source): ViewKind {
-  return 'outline'
+export function defaultKindFor(source: Source): ViewKind {
+  return source.kind === 'sql' ? 'table' : 'outline'
 }
 
 /**
@@ -345,6 +367,8 @@ export interface ViewConfig {
   columns?: ColumnsConfig
   calendar?: { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode; showUndated?: boolean }
   mindmap?: { direction?: 'both' | 'right' }
+  /** 图表视图：选项住这里（不在查询源/SQL 文本里）；缺省自动推导 */
+  chart?: ChartConfig
 }
 
 /** 一个拥有者的视图集：命名视图 ＋ 默认激活的那个（缺省＝ `defaultKindFor`） */
@@ -645,6 +669,12 @@ export function canonicalViews(raw: unknown, source: Source): ViewConfig[] {
         ...(mode ? { mode } : {}),
         ...(c.showUndated === true ? { showUndated: true } : {}),
       }
+    } else if (kind === 'chart') {
+      const raw = v.chart?.option
+      if (raw !== undefined) {
+        const read = readChartOptionValue(raw)
+        if (read.ok) view.chart = { option: read.option }
+      }
     } else {
       const m = v.mindmap
       view.mindmap = { direction: m?.direction === 'right' ? 'right' : 'both' }
@@ -768,6 +798,7 @@ export function hasChildrenViewBody(b: Block | undefined): boolean {
  */
 export type Source =
   | { kind: 'query'; spec: QuerySpec }
+  | { kind: 'sql'; spec: SqlQuerySpec }
   | { kind: 'children'; blockId: string }
 
 /**
@@ -782,7 +813,11 @@ export type Source =
  *    身体里不再展开第二层露面是**渲染层**的构造截断（`embedBodies: false`），不是源解析的截断。
  */
 export function sourceOf(b: Block, find?: (id: string) => Block | undefined): Source {
-  if (isQueryBlock(b)) return { kind: 'query', spec: (b.props?._query ?? { where: { any: [] } }) as QuerySpec }
+  if (isQueryBlock(b)) {
+    const raw = b.props?._query
+    if (isSqlQuerySpec(raw)) return { kind: 'sql', spec: raw }
+    return { kind: 'query', spec: (raw ?? { where: { any: [] } }) as QuerySpec }
+  }
   if (find) {
     const res = resolveEmbed(b, find)
     if (res.status === 'ok') return sourceOf(res.target, find)

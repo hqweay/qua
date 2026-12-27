@@ -44,13 +44,9 @@ function fill(base: Plain, over: unknown): Plain {
 /** 一格既能写一个也能写一组（`xAxis`、`grid`）：逐个补缺省 */
 const fillEach = (base: Plain, over: unknown): unknown => (Array.isArray(over) ? over.map((o) => fill(base, o)) : fill(base, over))
 
-export function readChartOption(json: string): ChartRead {
-  let raw: unknown
-  try {
-    raw = JSON.parse(json)
-  } catch (e) {
-    return { ok: false, id: 'ui.sql.chartJson', params: { detail: e instanceof Error ? e.message : '' } }
-  }
+/** 校验一份结构化图表配置（视图配置里的逃生口）；不认的键/类型给同一句人话 */
+export function readChartOptionValue(value: unknown): ChartRead {
+  const raw = value
   const series = isPlain(raw) ? (Array.isArray(raw.series) ? raw.series : [raw.series]) : []
   if (!isPlain(raw) || !series.every(isPlain)) return { ok: false, id: 'ui.sql.chartSeries', params: { types: CHART_SERIES.join(', ') } }
   const type = series.find((s) => !CHART_SERIES.includes(String(s.type)))
@@ -62,6 +58,15 @@ export function readChartOption(json: string): ChartRead {
   } catch (e) {
     if (e instanceof Refused) return { ok: false, id: 'ui.sql.chartImage', params: { detail: e.message } }
     throw e
+  }
+}
+
+/** 兼容旧的 JSON 文本入口（测试与旧模板）；新视图配置直接存对象 */
+export function readChartOption(json: string): ChartRead {
+  try {
+    return readChartOptionValue(JSON.parse(json))
+  } catch (e) {
+    return { ok: false, id: 'ui.sql.chartJson', params: { detail: e instanceof Error ? e.message : '' } }
   }
 }
 

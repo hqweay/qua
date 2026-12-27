@@ -20,7 +20,6 @@ import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
 import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
 import { mountCodeTextProjection, type CodeProjection } from './code-projections/code-text.ts'
 import { mountMermaidProjection } from './code-projections/mermaid.ts'
-import { mountSqlProjection, type SqlPort } from './code-projections/sql.ts'
 import { mountWidgetProjection, type WidgetPort } from './code-projections/widget.ts'
 import type { BlockEditor } from './editor.ts'
 
@@ -174,8 +173,6 @@ export interface CodeBodyOptions {
   onInternalLink?: (name: string) => void
   /** 图表里的外部链接：交给系统浏览器（与正文外链同一扇门） */
   onExternalLink?: (url: string) => void
-  /** SQL 查询块怎么跑、点一行去哪；不给 ⇒ 那种块明说「这里不能查」 */
-  sql?: SqlPort
   /** HTML 小工具怎么隔离、怎么授权；不给 ⇒ 只说明不能运行 */
   widget?: WidgetPort
   /** 读/写切换的那一刻（高度实测作废走这里；壳不认识高度缓存） */
@@ -227,7 +224,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const root = document.createElement('div')
   root.className = 'blk-code-body'
 
-  /** 读态里改源码的唯一出口（SQL 块存筛选默认值）：一次一步撤销，与写态写同一格 */
+  /** 小工具读态里 AI 写回源码的出口：一次一步撤销，与写态写同一格 */
   const saveCode = (code: string): void => {
     const ed = opts.getEd?.()
     if (!ed) return
@@ -257,7 +254,6 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     const mount: Record<CodeFace, () => CodeProjection> = {
       text: () => mountCodeTextProjection(b, wraps),
       mermaid: () => mountMermaidProjection(b, { onInternalLink: opts.onInternalLink, onExternalLink: opts.onExternalLink }),
-      sql: () => mountSqlProjection(b, { port: opts.sql, ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode }) }),
       widget: () => mountWidgetProjection(b, { port: opts.widget, ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode }) }),
     }
     proj = mount[face]()

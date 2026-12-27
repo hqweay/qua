@@ -29,6 +29,7 @@ import { ACTIVE_VIEW_PROP, DEFAULT_DISPLAY_PROPS_PROP, DEFAULT_FILTER_PROP, DEFA
 import { embedRefOf, resolveEmbed, type ViewRef } from './embed.ts'
 import { canonicalViews, readViews, resolveView, sourceOf, type Source, type ViewConfig, type ViewSet } from './view.ts'
 import { isQueryNode, type QueryNode, type QuerySpec } from '../query/query.ts'
+import { isSqlQuerySpec, type SqlQuerySpec } from '../query/sql.ts'
 import { isChildPropsValue } from '../props/props.ts'
 import type { MountEntry, MountHost } from './mount.ts'
 
@@ -46,8 +47,8 @@ export type ViewOwnerRef =
 
 /** 一个拥有者的全部配置（读出来的快照；写按字段给，不整份替换） */
 export interface ViewOwnerData extends ViewSet {
-  /** 只有 query 源有（`_query`／local tab 的 `spec`） */
-  query?: QuerySpec
+  /** 只有 query 源有（`_query`／local tab 的 `spec`）；SQL 查询也住这里 */
+  query?: QuerySpec | SqlQuerySpec
   /**
    * **默认看法（大纲）的切片**：没有激活视图时生效的那一层条件。
    *
@@ -128,7 +129,7 @@ export function ownerDataOfBlock(b: Block | undefined): ViewOwnerData {
   const out: ViewOwnerData = { views: readViews(b) }
   const active = b.props?.[ACTIVE_VIEW_PROP]
   if (typeof active === 'string' && active !== '') out.activeView = active
-  if (isQueryBlock(b)) out.query = b.props?._query as QuerySpec
+  if (isQueryBlock(b)) out.query = b.props?._query as QuerySpec | SqlQuerySpec
   const filter = b.props?.[DEFAULT_FILTER_PROP]
   if (isQueryNode(filter)) out.defaultFilter = filter
   const display = b.props?.[DEFAULT_DISPLAY_PROPS_PROP]
@@ -159,8 +160,8 @@ export function withTabOwnerData(entry: Extract<MountEntry, { kind: 'local' }>, 
     kind: 'local',
     label: typeof data.label === 'string' && data.label.trim() !== '' ? data.label : entry.label,
     // local tab 的源**永远是 query**：它是面板局部的一次查询，没有块可挂
-    spec: data.query ?? entry.spec,
-    views: canonicalViews(data.views, { kind: 'query', spec: data.query ?? entry.spec }),
+    spec: data.query && !isSqlQuerySpec(data.query) ? data.query : entry.spec,
+    views: canonicalViews(data.views, { kind: 'query', spec: data.query && !isSqlQuerySpec(data.query) ? data.query : entry.spec }),
   }
   if (data.activeView !== undefined && data.activeView !== '') out.activeView = data.activeView
   if (data.defaultFilter !== undefined) out.defaultFilter = data.defaultFilter
@@ -199,7 +200,7 @@ export function withBlockOwnerData(
 
 /** 这一份拥有者数据的源（**派生**；query 源优先） */
 export function sourceOfOwner(owner: ViewOwnerRef, data: ViewOwnerData, block?: Block): Source {
-  if (data.query) return { kind: 'query', spec: data.query }
+  if (data.query) return isSqlQuerySpec(data.query) ? { kind: 'sql', spec: data.query } : { kind: 'query', spec: data.query }
   if (owner.kind === 'block' && block) return sourceOf(block)
   if (owner.kind === 'block') return { kind: 'children', blockId: owner.blockId }
   // local tab 没有 query（不该发生：`core.mount/add-local` 必给 spec）

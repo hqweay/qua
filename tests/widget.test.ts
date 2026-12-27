@@ -85,5 +85,5 @@ test('提示词里两份交付要求以小工具这份收尾', async () => {
   await writeWidget({ need: 'x', code: '', error: '' }, s.deps)
   const system = s.asked[0]!.split('\n@@\n')[0]!
   assert.ok(system.endsWith(HTML_SKILL_TEXT.output))
-  assert.ok(system.lastIndexOf('qua-sql') < system.lastIndexOf('qua-html'))
+  assert.ok(system.lastIndexOf('```sql') < system.lastIndexOf('```qua-html'))
 })
