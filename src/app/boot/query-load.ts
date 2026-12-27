@@ -46,7 +46,7 @@ export interface QueryLoadStore {
 
 export interface QueryLoadDeps {
   /** 库读面（web 单库没有 ⇒ 不装载：那里的内存读面本来就是全量） */
-  client: LibraryClient | null
+  client: Pick<LibraryClient, 'blocks' | 'tree' | 'candidates'> | null
   /** 工作集（装载落点） */
   workset: Workset | null
   /** 判工作集 / 判已装载 / 构条件用的森林（见 `QueryLoadStore`） */
@@ -132,10 +132,25 @@ export async function loadCandidatePage(
     .map((id) => store.find(id))
     .filter((b): b is Block => b !== undefined)
   if (paths) {
-    // At most two relation steps. Load targets of terminal rows and their ancestor chain so
-    // an intermediate topic need not already be in this window (notably descendant → backlink).
+    // The endpoint alone cannot reveal inbound members, a child behind a parent hit, or a recursive chain.
     const ends = pageBlocks.map((b) => ({ ...b, children: [] }))
-    const targets = worksetClosureIds(ends)
+    const required = new Set(worksetClosureIds(ends))
+    const terminals = [...witnesses]
+    for (const path of build.tagPaths ?? []) {
+      for (let at = 0; at < terminals.length; at += CANDIDATE_PAGE) {
+        const witnessFor = terminals.slice(at, at + CANDIDATE_PAGE)
+        let cursor: string | null = null
+        do {
+          const rows = await client.candidates({ ...path, witnessFor }, { after: cursor, limit: CANDIDATE_PAGE })
+          if (!alive()) return aborted
+          if (rows.status !== 'ok') throw new Error(`library/candidates: ${rows.status === 'error' ? rows.error : rows.status}`)
+          for (const id of rows.value.ids) if (!witnesses.has(id)) required.add(id)
+          if (rows.value.next !== null && rows.value.next === cursor) throw new Error('library/candidates: stalled cursor')
+          cursor = rows.value.next
+        } while (cursor !== null)
+      }
+    }
+    const targets = [...required]
     for (let at = 0; at < targets.length; at += CANDIDATE_PAGE) {
       const rows = await client.tree(targets.slice(at, at + CANDIDATE_PAGE), false)
       if (!alive()) return aborted

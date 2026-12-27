@@ -68,6 +68,7 @@ import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 import { isRelationPath, RELATION_PATHS } from '../../core/query/relation-path.ts'
+import { isTagPath, TAG_PATHS } from '../../core/query/tag-paths.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { conditionSuggestions } from '../../core/views/condition-suggest.ts'
 import { bindRowDrag } from './row-drag.ts'
@@ -1271,6 +1272,8 @@ export class QueryTree {
     const out: HTMLElement[] = []
     const kinds = row.kinds
     const single = kinds !== undefined && kinds.length === 1 ? kinds[0]! : ''
+    const allTags = this.deps.allTags?.()
+    const knownNonTagTarget = row.target !== '' && row.target !== SELF && allTags !== undefined && !allTags.some((tag) => tag.id === row.target)
     const options: { value: string; label: string }[] = [
       { value: '', label: t('ui.query.refkind.all') },
       { value: 'inline', label: t('ui.query.refkind.inline') },
@@ -1279,8 +1282,14 @@ export class QueryTree {
       // 引用行里选它读作「正文里写了 #这个标签」
       { value: 'tagMention', label: t('ui.query.refkind.tagMention') },
       { value: 'cites', label: t('ui.query.refkind.cites') },
-      ...Object.keys(RELATION_PATHS).map((p) => ({ value: p, label: t(`ui.query.path.${p}` as MsgId),
+      ...Object.keys(RELATION_PATHS).filter((p) => !isTagPath(p)).map((p) => ({ value: p, label: t(`ui.query.path.${p}` as MsgId),
         group: t('ui.query.path.label'), disabled: row.target === '' })),
+      ...Object.keys(TAG_PATHS).map((p, i) => ({
+        value: p,
+        label: t(`ui.query.path.${p}` as MsgId),
+        group: t(i < 5 ? 'ui.query.path.tagGroup' : i < 10 ? 'ui.query.path.pagesGroup' : 'ui.query.path.backlinksGroup'),
+        disabled: row.target === '' || knownNonTagTarget,
+      })),
     ]
     // 收窄到多个 kind 的形状（手工 JSON 来的）如实显示；换到任何一格都会重写成单值
     if (kinds !== undefined && single === '') {
@@ -1298,6 +1307,7 @@ export class QueryTree {
     if (row.target === '' && kinds === undefined && !row.path) kind.dataset.default = '1'
     kind.setAttribute('aria-label', t('ui.query.path.label'))
     if (row.target === '') kind.dataset.tip = t('ui.query.path.pick')
+    else if (knownNonTagTarget && row.path && isTagPath(row.path)) kind.dataset.tip = t('ui.query.path.tagTarget')
     out.push(kind)
     const label =
       row.target === ''

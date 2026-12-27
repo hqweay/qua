@@ -21,6 +21,8 @@ import {
   type QuerySpec,
   type TreeRow,
 } from '../src/core/index.ts'
+import { isRelationPath } from '../src/core/query/relation-path.ts'
+import { isTagPath, TAG_PATHS, type TagPath } from '../src/core/query/tag-paths.ts'
 
 const roundTrip = (spec: QuerySpec): void => {
   const draft = treeOfSpec(spec)
@@ -150,6 +152,18 @@ test('引用行：指名＋kind 收窄可编辑（拼回与 canonical 字节相�
   roundTrip({ where: { ref: {} } })
   // 收窄 kind 的字符串形态先过 canonical 再进树（读路径给的都是 canonical）
   roundTrip(canonicalSpec({ where: { ref: { to: 'x', kind: 'inline' } } }))
+})
+
+test('标签路径控件值与条件树往返：17 项顺序稳定，选择后保留目标和 path', () => {
+  const paths = Object.keys(TAG_PATHS) as TagPath[]
+  assert.equal(paths.length, 17)
+  for (const [index, path] of paths.entries()) {
+    assert.ok(isTagPath(path), `标签路径 ${index + 1}`)
+    assert.ok(isRelationPath(path), `关系路径 ${index + 1}`)
+    const spec: QuerySpec = { where: { ref: { to: 'anime-tag', path } } }
+    roundTrip(spec)
+    assert.deepEqual(treeNodeOfRow({ kind: 'ref', target: 'anime-tag', path }), spec.where)
+  }
 })
 
 test('格式行与外链行：往返逐字节相等；空 marks ＝ 还没选（未完成），空 url ＝ 有外链即可', () => {

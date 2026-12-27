@@ -32,6 +32,7 @@ import {
   type RoleKind,
 } from '../query/query.ts'
 import { RELATION_PATHS, stepKinds } from '../query/relation-path.ts'
+import { isTagPath } from '../query/tag-paths.ts'
 import { shiftISO } from '../identity/journal.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { type Block } from '../model/model.ts'
@@ -72,18 +73,21 @@ const IDENTITY_PLANS: Record<IdentityRole, () => CandidatePlan> = {
   doc: () => ({ k: 'visible' }),
 }
 
+type TagPathPlan = Extract<CandidatePlan, { k: 'tagPath' }>
+
 export interface CandidateBuild {
   plan: CandidatePlan
   /** 条件里点名的标签块／字段定义（matcher 环境要它们在场） */
   loadIds: string[]
   /** 条件里有 `{children:true}` ⇒ 候选要连一层子级一起装（判定要看子块在不在） */
   children: boolean
+  tagPaths?: TagPathPlan[]
 }
 
 /** 收集条件树里点名的块（标签 id、属性定义 id）与形状标记 */
 function collect(
   node: QueryNode,
-  out: { tags: Set<string>; fields: Set<string>; children: boolean; tagDesc: boolean; tagAllDesc: boolean },
+  out: { tags: Set<string>; fields: Set<string>; children: boolean; tagDesc: boolean; tagAllDesc: boolean; tagPaths: TagPathPlan[] },
 ): void {
   if ('all' in node) {
     for (const n of node.all) collect(n, out)
@@ -114,6 +118,10 @@ function collect(
   }
   if ('ref' in node) {
     const to = typeof node.ref === 'string' ? node.ref : node.ref.to
+    if (to && typeof node.ref !== 'string' && isTagPath(node.ref.path)) {
+      const path = node.ref.path
+      if (!out.tagPaths.some((x) => x.from === to && x.path === path)) out.tagPaths.push({ k: 'tagPath', from: to, path })
+    }
     // Pointed-to blocks need loading, but are not a tag predicate in this spec.
     if (to !== undefined && to !== '') out.fields.add(to)
     return
@@ -281,6 +289,7 @@ function planOf(
     const to = typeof node.ref === 'string' ? node.ref : node.ref.to
     if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
       if (!to) return NONE
+      if (isTagPath(node.ref.path)) return { k: 'tagPath', from: to, path: node.ref.path }
       return { k: 'path', from: to, steps: RELATION_PATHS[node.ref.path].map((s) =>
         s === 'child' || s === 'tree' ? s : { incoming: [...stepKinds(s)] }) }
     }
@@ -328,7 +337,7 @@ export function candidateBuildOf(
   forest: readonly Block[],
   ctx: QueryContext,
 ): CandidateBuild {
-  const seen = { tags: new Set<string>(), fields: new Set<string>(), children: false, tagDesc: false, tagAllDesc: true }
+  const seen = { tags: new Set<string>(), fields: new Set<string>(), children: false, tagDesc: false, tagAllDesc: true, tagPaths: [] as TagPathPlan[] }
   const empty: CandidateBuild = { plan: NONE, loadIds: [], children: false }
   let where = spec.where
   if (usesSelf(where)) {
@@ -342,5 +351,6 @@ export function candidateBuildOf(
     plan,
     loadIds: [...seen.tags, ...seen.fields],
     children: seen.children,
+    ...(seen.tagPaths.length ? { tagPaths: seen.tagPaths } : {}),
   }
 }

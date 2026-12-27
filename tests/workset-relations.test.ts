@@ -19,6 +19,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { Workset, relationWritesOf } from '../src/core/storage/workset.ts'
 import { derivedRowsOf } from '../src/core/storage/derived-rows.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
+import { rebuild } from '../src/core/infra/index-port.ts'
 import { writeBlockContent, textRuns, type Block, type RowWrite } from '../src/core/index.ts'
 import type { RawLibraryRows } from '../src/core/storage/db-rows.ts'
 
@@ -67,6 +68,23 @@ function fixture(): { store: BlockStore; ws: Workset; kb: MemoryKb } {
   const ws = new Workset(store)
   return { store, ws, kb: new MemoryKb(store) }
 }
+
+test('引用字段定义晚于使用者装入时，同批与跨窗的出向、入向索引都与全量重建相同', () => {
+  for (const split of [false, true]) {
+    const { store, ws } = fixture()
+    const def = row('field', null, 'b', { kind: 'ref' })
+    const value = { block: 'note', name: 'field', pos: 0, multi: 0, value: JSON.stringify('target') }
+    ws.loadBlocks(rows([row('note', null, 'a'), ...(split ? [] : [def])], [], [], [value]))
+    if (split) {
+      assert.equal(store.index.relations.has('target'), false)
+      ws.loadBlocks(rows([def]))
+    }
+    const full = rebuild(store.blocks)
+    assert.equal(full.relations.get('target')?.[0]?.kind, 'property')
+    assert.deepEqual(store.index.relations, full.relations)
+    assert.deepEqual(store.index.outgoing, full.outgoing)
+  }
+})
 
 test('① 内容/属性编辑 ⇒ 源块的 prune＋upsert 与全量重建一致', () => {
   const { store, ws, kb } = fixture()
