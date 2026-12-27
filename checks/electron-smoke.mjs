@@ -335,9 +335,16 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
   })
   const viaApi = await app.evaluate(async ({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
-    w.minimize()
-    await new Promise((r) => setTimeout(r, 900))
-    const r = w.isMinimized()
+    // 系统可能在采样前又恢复窗口。先订阅，再验证这一次调用确实让原生窗口进入最小化状态。
+    if (w.isMinimized()) throw new Error('window did not restore before minimize')
+    const r = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 900)
+      w.once('minimize', () => {
+        clearTimeout(timer)
+        resolve(w.isMinimized())
+      })
+      w.minimize()
+    })
     w.restore()
     await new Promise((r2) => setTimeout(r2, 400))
     return r
@@ -1848,8 +1855,12 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
     const a = await point(0, 2), z = await point(6, 3, true)
     await app.evaluate(({ Menu, BrowserWindow }) => {
       globalThis.__edgeMenus = []
-      BrowserWindow.getAllWindows()[0].webContents.prependListener('context-menu', () => globalThis.__edgeMenus.push([]))
-      Menu.prototype.popup = function () { globalThis.__edgeMenus[globalThis.__edgeMenus.length - 1] = this.items.map(i => i.role) }
+      // 自动化可能在两个监听器之间读到占位项。等应用处理完本次右击才发布结果，未弹菜单时仍记录空数组。
+      const contents = BrowserWindow.getAllWindows()[0].webContents
+      let roles
+      contents.prependListener('context-menu', () => { roles = [] })
+      Menu.prototype.popup = function () { roles = this.items.map(i => i.role) }
+      contents.on('context-menu', () => globalThis.__edgeMenus.push(roles))
     })
     await page.mouse.move(a.x, a.y); await page.mouse.down()
     await page.mouse.move(z.x, z.y, { steps: 8 }); await page.mouse.up()
@@ -3738,24 +3749,26 @@ await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC�
         { hostId, runId },
       )
 
-    // 成功：右键菜单行 → 点击 → IPC 取标题 → v 换标题、url 不动、一次撤销回原显示
-    const ok = await makeLink('https://example.com/page', 'https://example.com/page')
-    await fetchTitleFromMenu(ok.runId)
-    await page.waitForFunction(
-      ({ hostId, runId }) => {
+    // 撤销要等内核返回。和取标题一样，以同一枚链接的模型和显示都更新为准。
+    const waitForLinkText = ({ hostId, runId }, text) => page.waitForFunction(
+      ({ hostId, runId, text }) => {
         const r = window.__qua.__editor.store.find(hostId)?.content.find((x) => x.id === runId)
-        return r && r.t === 'link' && r.v === '示例页面标题'
+        const dom = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+        return r?.t === 'link' && r.v === text && dom?.textContent?.includes(text)
       },
-      { hostId: ok.hostId, runId: ok.runId },
+      { hostId, runId, text },
       { timeout: 5000 },
     )
+    const ok = await makeLink('https://example.com/page', 'https://example.com/page')
+    await fetchTitleFromMenu(ok.runId)
+    await waitForLinkText(ok, '示例页面标题')
     const fetched = await readRun(ok.hostId, ok.runId)
     assert(fetched.v === '示例页面标题' && fetched.url === 'https://example.com/page', `标题应写进显示文字：${JSON.stringify(fetched)}`)
     assert(fetched.dom.includes('示例页面标题'), `行内应显示新标题：${JSON.stringify(fetched)}`)
     await page.evaluate(() => window.__qua.invoke('core.history/undo'))
-    await page.waitForTimeout(150)
+    await waitForLinkText(ok, 'https://example.com/page')
     const undone = await readRun(ok.hostId, ok.runId)
-    assert(undone.v === 'https://example.com/page', `一次撤销应回到原显示：${JSON.stringify(undone)}`)
+    assert(undone.v === 'https://example.com/page' && undone.url === fetched.url, `一次撤销应回到原显示：${JSON.stringify(undone)}`)
 
     // 失败：404 不写模型、给警告文案
     const miss = await makeLink('https://example.com/missing', 'missing text')
