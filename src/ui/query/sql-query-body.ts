@@ -44,6 +44,8 @@ function sqlReplyKey(reply: SqlReply): string {
   return reply.status
 }
 
+type RunReason = 'initial' | 'explicit' | 'follow'
+
 export class SqlQueryBody {
   readonly el: HTMLElement
   /** 结果身体右上角的动作条（由宿主挂进抬头，不占结果区） */
@@ -65,10 +67,10 @@ export class SqlQueryBody {
   private seq = 0
   private runaway = false
   private last: SqlReply | null = null
-  private lastViewKey = ''
-  private lastReplyKey = ''
-  private quiet = false
-  private showedPending = false
+  /** 屏幕上实际已应用的一份：只有视图或回包变了才重画 */
+  private applied: { viewKey: string; replyKey: string } | null = null
+  /** count 元素此刻挂着待定态（只由开始运行时的 reason 决定挂上） */
+  private pendingShown = false
   private readonly watcher: IntersectionObserver
   private readonly unsubscribe?: () => void
 
@@ -95,9 +97,8 @@ export class SqlQueryBody {
       fieldOf: (name) => port?.fieldOf(name) ?? null,
       pick: (p) => port?.pick(p),
       changed: () => {
-        this.quiet = false
         this.stale = true
-        this.sync()
+        this.sync('explicit')
       },
       onSave: (values) => {
         const cur = opts.spec()
@@ -112,7 +113,7 @@ export class SqlQueryBody {
       ? createAskRow(opts.blockId(), {
           placeholder: t('ui.sql.askPlaceholder'),
           note: t('ui.sql.askNote'),
-          toggled: () => this.sync(),
+          toggled: () => this.sync('follow'),
           run: (need, progress) => {
             const cur = opts.spec()
             if (!cur) return Promise.resolve({ ok: false, text: t('ui.sql.askEmpty') })
@@ -185,7 +186,7 @@ export class SqlQueryBody {
 
     this.watcher = new IntersectionObserver((entries) => {
       this.visible = entries.at(-1)?.isIntersecting ?? false
-      this.sync()
+      this.sync(this.applied ? 'follow' : 'initial')
     })
     this.watcher.observe(el)
     this.unsubscribe = port?.onChange((change) => {
@@ -196,8 +197,7 @@ export class SqlQueryBody {
         return
       }
       this.stale = true
-      this.quiet = true
-      this.sync()
+      this.sync('follow')
     })
   }
 
@@ -207,34 +207,32 @@ export class SqlQueryBody {
     const cur = this.opts.spec()
     if (!cur) {
       this.last = null
+      this.applied = null
       this.sourceKey = ''
       this.prevSql = null
-      this.lastReplyKey = ''
-      this.quiet = false
-      this.showedPending = false
+      this.pendingShown = false
       this.body.replaceChildren()
       this.note.textContent = ''
       this.opts.onState({ count: null, pending: false })
       return
     }
     const key = JSON.stringify([cur.sql, cur.params ?? {}])
-    if (key !== this.sourceKey) {
+    const changed = key !== this.sourceKey
+    if (changed) {
       const wasEmpty = this.prevSql !== null && this.prevSql.trim() === ''
       this.prevSql = cur.sql
       this.sourceKey = key
       this.filters.update(cur.sql, new Map(Object.entries(cur.params ?? {})))
-      this.quiet = false
       this.stale = true
       if (wasEmpty && cur.sql.trim() !== '') this.ask?.close()
     }
-    this.sync()
+    this.sync(changed ? (this.applied ? 'explicit' : 'initial') : 'follow')
   }
 
   refresh(): void {
     this.runaway = false
-    this.quiet = false
     this.stale = true
-    this.sync()
+    this.sync('explicit')
   }
 
   private chartInfo(): { schema: ResultSchema; auto: ChartConfig } {
@@ -243,24 +241,21 @@ export class SqlQueryBody {
     return { schema, auto: autoChartConfigFromSchema(schema) }
   }
 
-  private sync(): void {
+  private sync(reason: RunReason): void {
     if (this.disposed) return
     const cur = this.opts.spec()
     if (!cur) return
-    const view = this.opts.view()
+    const { view, viewKey } = this.viewSnapshot()
     if (this.chartBtn) this.chartBtn.hidden = (view?.kind ?? 'table') !== 'chart'
-    const viewKey = JSON.stringify([view?.id ?? '', view?.kind ?? 'table', view?.chart ?? null])
-    if (viewKey !== this.lastViewKey) {
-      this.lastViewKey = viewKey
-      this.lastReplyKey = ''
-      if (this.last) this.paint(this.last)
+    if (this.last && this.applied && this.applied.viewKey !== viewKey) {
+      this.paint(this.last, view)
+      this.applied = { viewKey, replyKey: this.applied.replyKey }
     }
     if (cur.sql.trim() === '') {
       this.seq++
       this.last = null
-      this.lastReplyKey = ''
-      this.quiet = false
-      this.showedPending = false
+      this.applied = null
+      this.pendingShown = false
       this.body.replaceChildren()
       this.note.textContent = ''
       this.el.dataset.state = 'empty'
@@ -270,28 +265,63 @@ export class SqlQueryBody {
       return
     }
     if (!this.stale || !this.visible) {
-      if (!this.last) this.opts.onState({ count: null, pending: true })
+      if (this.applied === null && !this.pendingShown) {
+        this.opts.onState({ count: null, pending: true })
+        this.pendingShown = true
+      }
       return
     }
     this.stale = false
     if (this.ask && this.ask.el.hidden === false) this.ask.close()
-    if (!this.last || !this.quiet) {
-      this.note.textContent = t('ui.sql.running')
-      this.opts.onState({ count: null, pending: true })
-      this.showedPending = true
-    }
-    this.quiet = false
+    this.beginRun(reason)
     const port = this.opts.port
     if (!port) {
-      this.paint({ status: 'error', code: 'unavailable', detail: '' })
+      this.settle({ status: 'error', code: 'unavailable', detail: '' })
       return
     }
     const at = ++this.seq
     void port.run(cur.sql, this.opts.blockId(), this.filters.values()).then((reply) => {
       if (this.disposed || at !== this.seq) return
       this.runaway = reply.status === 'error' && reply.code === 'timeout'
-      this.paint(reply)
+      this.settle(reply)
     })
+  }
+
+  /** 视图配置快照：与回包签名一起决定「屏幕上已应用的」是否过期 */
+  private viewSnapshot(): { view: ViewConfig | null; viewKey: string } {
+    const view = this.opts.view()
+    return {
+      view,
+      viewKey: JSON.stringify([view?.id ?? '', view?.kind ?? 'table', view?.chart ?? null]),
+    }
+  }
+
+  /** 只有首次/显式运行才占 pending 反馈通道；后台跟随保持旧结果与条数 */
+  private beginRun(reason: RunReason): void {
+    if (reason === 'follow') return
+    // 有旧结果时不覆盖 note：显式重跑若回包没变，paint 不会走，note 不能停在「正在查询」
+    if (this.applied === null) this.note.textContent = t('ui.sql.running')
+    if (!this.pendingShown) {
+      this.opts.onState({ count: null, pending: true })
+      this.pendingShown = true
+    }
+  }
+
+  /** 运行结束统一归一：按已应用快照决定是否重画，并在必要时收掉待定态 */
+  private settle(reply: SqlReply): void {
+    this.last = reply
+    const { view, viewKey } = this.viewSnapshot()
+    const replyKey = sqlReplyKey(reply)
+    const shouldPaint =
+      this.applied === null || this.applied.viewKey !== viewKey || this.applied.replyKey !== replyKey
+    if (shouldPaint) {
+      this.paint(reply, view)
+      this.applied = { viewKey, replyKey }
+    }
+    if (shouldPaint || this.pendingShown) {
+      this.opts.onState({ count: reply.status === 'ok' ? sqlCountText(reply) : null, pending: false })
+      this.pendingShown = false
+    }
   }
 
   private deleteChart(): void {
@@ -299,20 +329,7 @@ export class SqlQueryBody {
     this.chart = null
   }
 
-  private paint(reply: SqlReply): void {
-    this.last = reply
-    const replyKey = sqlReplyKey(reply)
-    if (replyKey === this.lastReplyKey) {
-      // 库变了但结果没变：不重铺表格／图表（保住选区、滚动与动画）；只收掉真挂过的待定态
-      if (this.showedPending) {
-        this.showedPending = false
-        this.opts.onState({ count: reply.status === 'ok' ? sqlCountText(reply) : null, pending: false })
-      }
-      return
-    }
-    this.lastReplyKey = replyKey
-    this.showedPending = false
-    const view = this.opts.view()
+  private paint(reply: SqlReply, view: ViewConfig | null): void {
     this.el.dataset.state = reply.status
     delete this.el.dataset.face
     this.fix.hidden = true
@@ -322,7 +339,6 @@ export class SqlQueryBody {
       this.deleteChart()
       this.body.replaceChildren()
       this.note.textContent = t('ui.sql.indexing')
-      this.opts.onState({ count: null, pending: false })
       return
     }
     if (reply.status === 'error') {
@@ -332,11 +348,9 @@ export class SqlQueryBody {
       this.note.textContent = t(m.id, m.params)
       this.note.title = this.note.textContent
       this.fix.hidden = !this.ask || reply.code === 'unavailable'
-      this.opts.onState({ count: null, pending: false })
       return
     }
     this.note.textContent = ''
-    this.opts.onState({ count: sqlCountText(reply), pending: false })
     if ((view?.kind ?? 'table') === 'chart') {
       const compiled = compileChartOption(view?.chart, reply)
       this.chart ??= createSqlChart({

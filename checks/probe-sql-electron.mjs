@@ -146,6 +146,25 @@ try {
   })
   check('改结果外的文本：结果相同不重绘、不闪加载态', quietEdit.mutations === 0 && quietEdit.count.includes('3'), quietEdit)
 
+  const refreshState = await page.evaluate(async () => {
+    const panel = document.querySelector('#editor .blk-sql-read')?.closest('.queryview')
+    const body = document.querySelector('#editor .blk-sql-body')
+    let bodyMut = 0
+    const ob = new MutationObserver(() => bodyMut++)
+    if (body) ob.observe(body, { subtree: true, childList: true, characterData: true })
+    panel?.querySelector('.queryview-refresh')?.click()
+    await new Promise((r) => setTimeout(r, 500))
+    ob.disconnect()
+    const countEl = panel?.querySelector('.queryview-count')
+    return {
+      bodyMut,
+      count: countEl?.textContent ?? '',
+      busy: countEl?.hasAttribute('aria-busy') ?? false,
+      note: document.querySelector('#editor .blk-sql-note')?.textContent ?? '',
+    }
+  })
+  check('显式刷新相同结果：不重铺、待定态与 note 收干净', refreshState.bodyMut === 0 && refreshState.count.includes('3') && !refreshState.busy && refreshState.note === '', refreshState)
+
   await page.locator('#editor .blk-sql-body').click({ position: { x: 5, y: 5 } })
   await page.waitForTimeout(200)
   check('点结果区不会误开编辑弹层', (await page.locator('.sql-source-editor').count()) === 0)
