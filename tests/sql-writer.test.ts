@@ -12,12 +12,15 @@ const fence = (code: string, lang = 'sql') => `好的：\n\`\`\`${lang}\n${code}
 /** 按顺序回答的假模型；记下每一轮收到了什么 */
 function stage(answers: string[], run: (sql: string, values: SqlValues) => SqlReply = () => OK) {
   const asked: string[] = []
+  const systems: string[] = []
   const ran: [string, SqlValues][] = []
   return {
     asked,
+    systems,
     ran,
     deps: {
-      ask: async (_system: string, user: string) => {
+      ask: async (system: string, user: string) => {
+        systems.push(system)
         asked.push(user)
         return { ok: true, text: answers[asked.length - 1] ?? '', reason: '' }
       },
@@ -92,6 +95,52 @@ test('写死日期：今年的才拦；用户自己说了哪年就放过，往�
 test('检查只看真的 SQL 条件：注释和字符串里的不算', () => {
   assert.deepEqual(checkSqlDraft("SELECT 'tag = ''无''' -- tag = '无'\nFROM tags WHERE t.tag = '读书' AND f.field='作者'", vocab, TODAY, ''), [])
   assert.match(checkSqlDraft("SELECT 1 WHERE f.field = '作者名'", vocab, TODAY, '')[0]!, /没有「作者名」这个字段/)
+})
+
+test('AI 配图：chart 视图且有图表意图时，SQL 跑通后按结果 schema 再写语义配置', async () => {
+  const schemaReply: SqlReply = { status: 'ok', columns: ['标签', '条数'], rows: [['秘密标签值', 3]], total: 1, exact: true }
+  const s = stage(
+    [fence('SELECT tag AS 标签, count(*) AS 条数 FROM tags GROUP BY 1'), fence('{"kind":"pie","x":"标签","y":["条数"]}', 'json')],
+    () => schemaReply,
+  )
+  const r = await writeSqlBlock(req('按标签画成饼图'), { ...s.deps, chartView: true })
+  assert.equal(r.status, 'ok')
+  if (r.status === 'ok') assert.deepEqual(r.chart, { kind: 'pie', x: '标签', y: ['条数'] })
+  assert.equal(s.asked.length, 2)
+  assert.match(s.systems[1]!, /标签 \[category\]/)
+  assert.match(s.systems[1]!, /条数 \[numeric\]/)
+  assert.equal(s.asked.some((text) => text.includes('秘密标签值')), false, '结果行内容不进模型')
+  assert.equal(s.systems.some((text) => text.includes('秘密标签值')), false, '结果行内容不进模型')
+})
+
+test('AI 配图：高级 echarts 与不存在的列都过不了校验，退回重写', async () => {
+  const schemaReply: SqlReply = { status: 'ok', columns: ['标签', '条数'], rows: [['读书', 3]], total: 1, exact: true }
+  const s = stage(
+    [
+      fence('SELECT 1'),
+      fence('{"kind":"pie","echarts":{"series":[{"type":"pie"}]}}', 'json'),
+      fence('{"kind":"pie","x":"标签","y":["不存在"]}', 'json'),
+      fence('{"kind":"pie","x":"标签","y":["条数"]}', 'json'),
+    ],
+    () => schemaReply,
+  )
+  const r = await writeSqlBlock(req('画饼图'), { ...s.deps, chartView: true })
+  assert.equal(r.status, 'ok')
+  assert.equal(s.asked.length, 4)
+  assert.match(s.asked[2]!, /AI 只能生成基础图表配置/)
+  assert.match(s.asked[3]!, /图表引用的列不在结果中/)
+})
+
+test('AI 配图：没有图表意图或不在 chart 视图时，不额外叫模型', async () => {
+  const s = stage([fence('SELECT 1')])
+  const r = await writeSqlBlock(req('有多少条笔记'), { ...s.deps, chartView: true })
+  assert.equal(r.status, 'ok')
+  assert.equal(s.asked.length, 1)
+  if (r.status === 'ok') assert.equal(r.chart, undefined)
+  const t2 = stage([fence('SELECT 1')])
+  const r2 = await writeSqlBlock(req('画饼图'), t2.deps)
+  assert.equal(r2.status, 'ok')
+  assert.equal(t2.asked.length, 1)
 })
 
 test('技能正文与实现对得上：每张表都讲到，词汇进了提示词，且不再教图表/注释文法', () => {

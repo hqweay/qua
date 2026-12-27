@@ -235,7 +235,7 @@ test('sourceOf／视图：SQL 源与条件源分开；兼容视图只有 table/c
   const q = mk('sq', '', [], {
     _query: spec,
     _views: [
-      { id: 'v1', kind: 'chart', chart: { option: { series: [{ type: 'bar', link: 'https://x' }], title: { text: 't', link: 'https://x' } } } },
+      { id: 'v1', kind: 'chart', chart: { echarts: { series: [{ type: 'bar', link: 'https://x' }], title: { text: 't', link: 'https://x' } } } },
       { id: 'v2', kind: 'cards' },
       { id: 'v3', kind: 'table' },
     ],
@@ -245,13 +245,13 @@ test('sourceOf／视图：SQL 源与条件源分开；兼容视图只有 table/c
   assert.deepEqual(storedKindsFor({ kind: 'sql', spec }), ['table', 'chart'])
   const views = readViews(q)
   assert.deepEqual(views.map((v) => [v.id, v.kind]), [['v1', 'chart'], ['v3', 'table']])
-  assert.equal(JSON.stringify(views[0]!.chart?.option).includes('https://x'), false, '危险键由图表校验器过滤')
-  const series = views[0]!.chart?.option?.series as { type?: string }[]
+  assert.equal(JSON.stringify(views[0]!.chart?.echarts).includes('https://x'), false, '危险键由图表校验器过滤')
+  const series = views[0]!.chart?.echarts?.series as { type?: string }[]
   assert.equal(series[0]!.type, 'bar')
   const block = mkQueryBlock({
     name: 'x',
     spec: { kind: 'sql', sql: '  select 1  ', params: { b: '2', a: '1' } },
-    views: [{ id: 'c', kind: 'chart', chart: { option: { series: [{ type: 'bar' }] } } }],
+    views: [{ id: 'c', kind: 'chart', chart: { echarts: { series: [{ type: 'bar' }] } } }],
     activeView: 'c',
   })
   assert.deepEqual(block.props?._query, { kind: 'sql', sql: 'select 1', params: { a: '1', b: '2' } })

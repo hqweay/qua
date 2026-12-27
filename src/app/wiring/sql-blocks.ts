@@ -126,15 +126,17 @@ export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
     }
   }
 
-  const write: SqlPort['write'] = async (req, on) => {
+  const write: SqlPort['write'] = async (req, on, opts) => {
     const r = await writeSqlBlock(req, {
       ask: deps.ask,
       run: (sql, values) => run(sql, '', values),
       vocab: deps.vocab(),
       today: todayISO(),
-      onRound: (n) => on.progress(n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
+      chartView: opts?.chart === true,
+      onRound: (n, phase) =>
+        on.progress(phase === 'chart' ? t('ui.ask.chart') : n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
     })
-    if (r.status === 'ok') return on.save(r.code)
+    if (r.status === 'ok') return on.save({ sql: r.code, ...(r.chart ? { chart: r.chart } : {}) })
     return { ok: false, text: r.status === 'gave-up' ? t('ui.ask.gaveUp', { detail: r.detail }) : r.status === 'reply' ? r.text : r.reason }
   }
 

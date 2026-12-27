@@ -145,7 +145,8 @@ import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import type { SqlPort } from './sql-port.ts'
 import { isSqlQuerySpec } from '../../core/query/sql.ts'
-import { readChartOptionValue, type ChartConfig, type ChartKind } from '../../core/query/sql-chart.ts'
+import { chartProblemsOf, readChartOptionValue, type ChartConfig, type ChartKind } from '../../core/query/sql-chart.ts'
+import { chartSchemaOf, type ResultSchema } from '../../core/query/sql-schema.ts'
 import { SqlQueryBody } from './sql-query-body.ts'
 import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
@@ -1754,6 +1755,11 @@ export class ViewHost {
         view: () => this.view,
         ...(this.deps.sql ? { port: this.deps.sql } : {}),
         saveSpec: (spec) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec }),
+        saveChart: (chart) => {
+          const v = this.view
+          if (!v || v.kind !== 'chart' || v.id === '') return
+          this.deps.invoke('core.view/set-chart', { owner: this.writeOwner, viewId: v.id, chart })
+        },
         openSource: (trigger) => this.openSqlSource(trigger),
         openChartOptions: (trigger, info) => this.openSqlChartOptions(trigger, info),
         openBlock: (id) => this.deps.openBlock(id),
@@ -1778,14 +1784,24 @@ export class ViewHost {
     this.sqlBody.update()
   }
 
-  /** 图表视图的设置浮层：基础字段可选，高级 ECharts JSON 默认折叠；数据仍由查询结果填 */
-  private openSqlChartOptions(trigger: HTMLElement, info: { columns: readonly string[]; auto: ChartConfig }): void {
+  /** 图表视图设置：基础语义配置与整份 ECharts 逃生口二选一；数据仍由查询结果填 */
+  private openSqlChartOptions(trigger: HTMLElement, info: { schema: ResultSchema; auto: ChartConfig }): void {
     const view = this.view
     if (!view || view.kind !== 'chart' || view.id === '' || !this.deps.openLens) return
     const saved = view.chart
     const auto = info.auto
-    const cols = [...new Set([...info.columns, ...(saved?.x !== undefined ? [saved.x] : auto.x !== undefined ? [auto.x] : []), ...(saved?.y ?? auto.y ?? [])])]
-    const inResult = new Set(info.columns)
+    const schema = chartSchemaOf(info.schema)
+    const columns = schema.map((c) => c.name)
+    const kinds = new Map(schema.map((c) => [c.name, c.kind]))
+    const basic = saved?.echarts === undefined ? saved : undefined
+    const cols = [
+      ...new Set([
+        ...columns,
+        ...(basic?.x !== undefined ? [basic.x] : auto.x !== undefined ? [auto.x] : []),
+        ...(basic?.y ?? auto.y ?? []),
+      ]),
+    ]
+    const inResult = new Set(columns)
     const optionKind = (raw: unknown): ChartKind | null => {
       let option: unknown = raw
       if (typeof raw === 'string') {
@@ -1797,21 +1813,22 @@ export class ViewHost {
         }
       }
       if (!option || typeof option !== 'object' || Array.isArray(option)) return null
-      const series = (option as { series?: unknown }).series
+      const series = 'series' in option ? option.series : undefined
       const first = Array.isArray(series) ? series[0] : series
       if (!first || typeof first !== 'object' || Array.isArray(first)) return null
-      const meta = first as Record<string, unknown>
-      if (meta.type === 'line') return meta.areaStyle !== undefined ? 'area' : 'line'
-      if (meta.type === 'bar' || meta.type === 'pie' || meta.type === 'scatter') return meta.type
+      const type = 'type' in first ? first.type : undefined
+      if (type === 'line') return 'areaStyle' in first && first.areaStyle !== undefined ? 'area' : 'line'
+      if (type === 'bar' || type === 'pie' || type === 'scatter') return type
       return null
     }
     const draft = {
-      kind: (optionKind(saved?.option) ?? saved?.kind ?? auto.kind ?? 'bar') as ChartKind,
-      x: saved?.x ?? auto.x ?? '',
-      y: [...(saved?.y ?? auto.y ?? [])],
-      horizontal: saved?.horizontal === true,
-      stack: saved?.stack === true,
+      kind: (optionKind(saved?.echarts) ?? saved?.kind ?? auto.kind ?? 'bar') as ChartKind,
+      x: basic?.x ?? auto.x ?? '',
+      y: [...(basic?.y ?? auto.y ?? [])],
+      horizontal: basic?.horizontal === true,
+      stack: basic?.stack === true,
     }
+    if (draft.kind === 'pie' && basic?.y === undefined && draft.y.length > 1) draft.y = draft.y.slice(0, 1)
     const box = document.createElement('div')
     box.className = 'sql-chart-editor'
 
@@ -1836,7 +1853,9 @@ export class ViewHost {
           draft.horizontal = false
           draft.stack = false
         }
+        if (kind === 'pie' && draft.y.length > 1) draft.y = draft.y.slice(0, 1)
         syncTypeIntoOption(kind)
+        syncYInputs()
         paintControls()
       })
       types.append(b)
@@ -1870,6 +1889,7 @@ export class ViewHost {
     const yBox = document.createElement('div')
     yBox.className = 'sql-chart-cols'
     yRow.row.append(yBox)
+    const yInputs = new Map<string, HTMLInputElement>()
 
     const toggles = document.createElement('div')
     toggles.className = 'sql-chart-toggles'
@@ -1894,6 +1914,11 @@ export class ViewHost {
     })
     box.append(toggles)
 
+    const warn = document.createElement('div')
+    warn.className = 'sql-chart-warn'
+    warn.hidden = true
+    box.append(warn)
+
     const advanced = document.createElement('details')
     advanced.className = 'sql-chart-advanced'
     advanced.open = false
@@ -1904,7 +1929,7 @@ export class ViewHost {
     ta.spellcheck = false
     ta.rows = 8
     ta.placeholder = t('ui.sql.chartJsonHelp')
-    ta.value = saved?.option !== undefined ? JSON.stringify(saved.option, null, 2) : ''
+    ta.value = saved?.echarts !== undefined ? JSON.stringify(saved.echarts, null, 2) : ''
     ta.setAttribute('aria-label', t('ui.sql.chartAdvanced'))
     advanced.append(summary, ta)
     box.append(advanced)
@@ -1939,6 +1964,11 @@ export class ViewHost {
     bar.className = 'sql-source-actions'
     const hint = document.createElement('span')
     hint.className = 'sql-source-hint'
+    const backAdvanced = document.createElement('button')
+    backAdvanced.type = 'button'
+    backAdvanced.className = 'ui-btn sql-chart-basic'
+    backAdvanced.textContent = t('ui.sql.chartBackBasic')
+    backAdvanced.hidden = true
     const cancel = document.createElement('button')
     cancel.type = 'button'
     cancel.className = 'ui-btn'
@@ -1947,12 +1977,26 @@ export class ViewHost {
     apply.type = 'button'
     apply.className = 'ui-btn sql-source-save'
     apply.textContent = t('ui.sql.chartApply')
-    bar.append(hint, cancel, apply)
+    bar.append(hint, backAdvanced, cancel, apply)
     box.append(bar)
 
     const isAdvanced = (): boolean => ta.value.trim() !== ''
+    const syncYInputs = (): void => {
+      for (const [col, input] of yInputs) {
+        input.checked = draft.y.includes(col)
+        input.disabled = kinds.get(col) === 'category' && !input.checked
+      }
+    }
+    const basicConfig = (): ChartConfig => ({
+      kind: draft.kind,
+      ...(draft.x !== '' ? { x: draft.x } : {}),
+      ...(draft.y.length > 0 ? { y: [...draft.y] } : {}),
+      ...(draft.kind === 'bar' && horizontal.input.checked ? { horizontal: true } : {}),
+      ...((draft.kind === 'bar' || draft.kind === 'line' || draft.kind === 'area') && stack.input.checked ? { stack: true } : {}),
+    })
     const renderY = (): void => {
       yBox.replaceChildren()
+      yInputs.clear()
       const options = cols.filter((c) => c !== draft.x)
       if (options.length === 0) {
         const empty = document.createElement('span')
@@ -1967,15 +2011,27 @@ export class ViewHost {
         const input = document.createElement('input')
         input.type = 'checkbox'
         input.checked = draft.y.includes(col)
+        const numeric = kinds.get(col) !== 'category'
+        input.disabled = !numeric && !input.checked
         input.addEventListener('change', () => {
           if (input.checked) {
-            if (!draft.y.includes(col)) draft.y.push(col)
+            if (draft.kind === 'pie') draft.y = [col]
+            else if (!draft.y.includes(col)) draft.y.push(col)
           } else {
             draft.y = draft.y.filter((c) => c !== col)
           }
+          if (draft.kind === 'pie') syncYInputs()
+          else input.disabled = !numeric && !input.checked
+          paintControls()
         })
+        yInputs.set(col, input)
         const text = document.createElement('span')
-        text.textContent = inResult.has(col) ? col : `${col}（${t('ui.sql.chartColumnMissing')}）`
+        const colKind = kinds.get(col)
+        text.textContent = inResult.has(col)
+          ? colKind === 'category'
+            ? `${col}（${t('ui.sql.chartNotNumeric')}）`
+            : col
+          : `${col}（${t('ui.sql.chartColumnMissing')}）`
         label.append(input, text)
         yBox.append(label)
       }
@@ -1983,6 +2039,10 @@ export class ViewHost {
     const paintControls = (): void => {
       const on = isAdvanced()
       box.dataset.advanced = on ? '1' : ''
+      xRow.row.hidden = on
+      yRow.row.hidden = on
+      toggles.hidden = on
+      backAdvanced.hidden = !on
       for (const b of typeButtons) {
         b.setAttribute('aria-pressed', b.dataset.chartType === draft.kind ? 'true' : 'false')
       }
@@ -1993,6 +2053,14 @@ export class ViewHost {
       horizontal.wrap.hidden = draft.kind !== 'bar'
       stack.wrap.hidden = !(draft.kind === 'bar' || draft.kind === 'line' || draft.kind === 'area')
       hint.textContent = on ? t('ui.sql.chartAdvancedOn') : t('ui.sql.chartJsonHelp')
+      if (on) {
+        warn.hidden = true
+        warn.textContent = ''
+        return
+      }
+      const text = chartProblemsOf(basicConfig(), info.schema).map((problem) => t(problem.id, problem.params)).join('; ')
+      warn.hidden = text === ''
+      warn.textContent = text
     }
     xSelect.addEventListener('change', () => {
       draft.x = xSelect.value
@@ -2005,13 +2073,20 @@ export class ViewHost {
       if (kind !== null) draft.kind = kind
       paintControls()
     })
+    backAdvanced.addEventListener('click', () => {
+      ta.value = ''
+      advanced.open = false
+      syncYInputs()
+      paintControls()
+      xSelect.focus()
+    })
     renderY()
     paintControls()
 
     const close = (): void => this.deps.closeLens?.()
     const commit = (): void => {
       const rawAdvanced = ta.value.trim()
-      let option: Record<string, unknown> | undefined
+      let echarts: Record<string, unknown> | undefined
       if (rawAdvanced !== '') {
         let parsed: unknown
         try {
@@ -2025,18 +2100,11 @@ export class ViewHost {
           hint.textContent = t(read.id, read.params)
           return
         }
-        option = read.option
+        echarts = read.option
       }
       const now = this.view
       if (!now || now.kind !== 'chart' || now.id === '') return close()
-      const chart: ChartConfig = {
-        kind: draft.kind,
-        ...(draft.x !== '' ? { x: draft.x } : {}),
-        ...(draft.y.length > 0 ? { y: [...draft.y] } : {}),
-        ...(draft.kind === 'bar' && horizontal.input.checked ? { horizontal: true } : {}),
-        ...((draft.kind === 'bar' || draft.kind === 'line' || draft.kind === 'area') && stack.input.checked ? { stack: true } : {}),
-        ...(option ? { option } : {}),
-      }
+      const chart: ChartConfig = echarts ? { echarts } : basicConfig()
       this.deps.invoke('core.view/set-chart', { owner: this.writeOwner, viewId: now.id, chart })
       close()
     }

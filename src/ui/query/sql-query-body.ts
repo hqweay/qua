@@ -5,9 +5,9 @@
  * 业务，只把当前结果交给表格或图表渲染器。筛选控件里填的值是表面状态，点「存为默认」才写 `_query.params`。
  */
 import { t } from '../../core/infra/msg.ts'
-import { autoChartConfig, compileChartOption, readChartOptionValue, type ChartConfig } from '../../core/query/sql-chart.ts'
+import { autoChartConfigFromSchema, compileChartOption, readChartOptionValue, type ChartConfig } from '../../core/query/sql-chart.ts'
+import { resultSchemaOf, type ResultSchema } from '../../core/query/sql-schema.ts'
 import {
-  SQL_ID_COLUMN,
   sqlCountText,
   sqlErrorMessage,
   type SqlQuerySpec,
@@ -28,8 +28,9 @@ export interface SqlQueryBodyOpts {
   view: () => ViewConfig | null
   port?: SqlPort
   saveSpec: (spec: SqlQuerySpec) => void
+  saveChart?: (chart: ChartConfig) => void
   openSource: (trigger: HTMLElement) => void
-  openChartOptions?: (trigger: HTMLElement, info: { columns: readonly string[]; auto: ChartConfig }) => void
+  openChartOptions?: (trigger: HTMLElement, info: { schema: ResultSchema; auto: ChartConfig }) => void
   openBlock: (id: string) => void
   onState: (state: { count: string | null; pending: boolean }) => void
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
@@ -46,6 +47,7 @@ export class SqlQueryBody {
   private readonly ask: AskRow | null
   private readonly fix: HTMLButtonElement
   private readonly chartBtn: HTMLButtonElement | null
+  private readonly chartRepair: HTMLButtonElement
   private chart: SqlChart | null = null
   private sourceKey = ''
   private prevSql: string | null = null
@@ -104,16 +106,21 @@ export class SqlQueryBody {
             if (!cur) return Promise.resolve({ ok: false, text: t('ui.sql.askEmpty') })
             const from = cur.sql
             const error = this.last?.status === 'error' ? this.note.textContent ?? '' : ''
-            return port.write({ need, code: from, error }, {
-              progress,
-              save: (sql) => {
-                const now = opts.spec()
-                if (!now || now.sql !== from) return { ok: false, text: t('ui.ask.changed') }
-                const next: SqlQuerySpec = { ...now, sql }
-                opts.saveSpec(next)
-                return { ok: true }
+            return port.write(
+              { need, code: from, error },
+              {
+                progress,
+                save: ({ sql, chart }) => {
+                  const now = opts.spec()
+                  if (!now || now.sql !== from) return { ok: false, text: t('ui.ask.changed') }
+                  const next: SqlQuerySpec = { ...now, sql }
+                  opts.saveSpec(next)
+                  if (chart) opts.saveChart?.(chart)
+                  return { ok: true }
+                },
               },
-            })
+              { chart: opts.view()?.kind === 'chart' },
+            )
           },
         })
       : null
@@ -140,6 +147,11 @@ export class SqlQueryBody {
     this.chartBtn = opts.openChartOptions
       ? act('sliders-horizontal', t('ui.sql.chartOptions'), (b) => opts.openChartOptions?.(b, this.chartInfo()))
       : null
+    this.chartRepair = act('rotate-ccw', t('ui.sql.chartRepair'), () => {
+      if (this.opts.view()?.kind !== 'chart') return
+      this.opts.saveChart?.(this.chartInfo().auto)
+    })
+    this.chartRepair.hidden = true
     act('code', t('ui.sql.edit'), (b) => opts.openSource(b))
 
     el.append(...(this.ask ? [this.ask.el] : []), this.filters.el, this.body, note)
@@ -203,12 +215,10 @@ export class SqlQueryBody {
     this.sync()
   }
 
-  private chartInfo(): { columns: readonly string[]; auto: ChartConfig } {
+  private chartInfo(): { schema: ResultSchema; auto: ChartConfig } {
     const reply = this.last?.status === 'ok' ? this.last : null
-    return {
-      columns: reply ? reply.columns.filter((c) => c !== SQL_ID_COLUMN) : [],
-      auto: autoChartConfig(reply),
-    }
+    const schema = resultSchemaOf(reply)
+    return { schema, auto: autoChartConfigFromSchema(schema) }
   }
 
   private sync(): void {
@@ -217,7 +227,7 @@ export class SqlQueryBody {
     if (!cur) return
     const view = this.opts.view()
     if (this.chartBtn) this.chartBtn.hidden = (view?.kind ?? 'table') !== 'chart'
-    const viewKey = JSON.stringify([view?.kind ?? 'table', view?.chart?.option ?? null, view?.id ?? ''])
+    const viewKey = JSON.stringify([view?.id ?? '', view?.kind ?? 'table', view?.chart ?? null])
     if (viewKey !== this.lastViewKey) {
       this.lastViewKey = viewKey
       if (this.last) this.paint(this.last)
@@ -265,6 +275,8 @@ export class SqlQueryBody {
     this.el.dataset.state = reply.status
     delete this.el.dataset.face
     this.fix.hidden = true
+    this.chartRepair.hidden = true
+    this.note.title = ''
     if (reply.status === 'indexing') {
       this.deleteChart()
       this.body.replaceChildren()
@@ -277,6 +289,7 @@ export class SqlQueryBody {
       this.body.replaceChildren()
       const m = sqlErrorMessage(reply)
       this.note.textContent = t(m.id, m.params)
+      this.note.title = this.note.textContent
       this.fix.hidden = !this.ask || reply.code === 'unavailable'
       this.opts.onState({ count: null, pending: false })
       return
@@ -296,11 +309,19 @@ export class SqlQueryBody {
         if (this.chart.el.parentElement !== this.body) this.body.replaceChildren(this.chart.el)
         this.el.dataset.face = 'chart'
         this.chart.paint(compiled.reply, read.option)
+        if (compiled.problems.length > 0) {
+          const text = compiled.problems.map((problem) => t(problem.id, problem.params)).join('; ')
+          this.note.textContent = text
+          this.note.title = text
+          this.chartRepair.hidden = !this.opts.saveChart
+        }
         return
       }
       // 图表配置坏了：仍把能看的表格画出来，把原因留在状态行；不让整块变空白
       this.note.textContent = t(read.id, read.params)
+      this.note.title = this.note.textContent
       this.fix.hidden = !this.ask
+      this.chartRepair.hidden = !this.opts.saveChart
     }
     this.deleteChart()
     this.el.dataset.face = paintSqlResult(this.body, reply as SqlRows)

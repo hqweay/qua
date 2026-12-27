@@ -62,7 +62,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { isSqlQuerySpec } from '../../core/query/sql.ts'
-import { canonicalChartConfig, readChartOptionValue } from '../../core/query/sql-chart.ts'
+import { readChartConfig } from '../../core/query/sql-chart.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { propValueIssue } from './props.ts'
@@ -505,23 +505,19 @@ export function viewConfigCommands(
       return true
     },
 
-    /** 图表视图的结构化配置：改 `chart`（基础字段 + 可选高级 option；坏形状拒绝并说原因） */
+    /** 图表视图配置：语义字段或整份 ECharts 逃生口，坏形状拒绝并说原因 */
     viewSetChart: (owner, viewId, chart) => {
       const data = d.owners.read(owner)
       if (!data) return false
       const view = resolveView(data, viewId)
       if (!view || view.kind !== 'chart') return false
-      if (chart && typeof chart === 'object' && chart.option !== undefined) {
-        const read = readChartOptionValue(chart.option)
-        if (!read.ok) {
-          d.toast(t(read.id, read.params), 'warn')
-          return false
-        }
+      const read = readChartConfig(chart)
+      if (!read.ok) {
+        d.toast(t(read.id, read.params), 'warn')
+        return false
       }
-      const canonical = canonicalChartConfig(chart)
-      if (!canonical) return false
       const next: ViewConfig = { ...view }
-      if (Object.keys(canonical).length > 0) next.chart = canonical
+      if (Object.keys(read.config).length > 0) next.chart = read.config
       else delete next.chart
       d.owners.write(owner, { views: upsertView(data.views, next) })
       reveal(owner)

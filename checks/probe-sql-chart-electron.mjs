@@ -178,6 +178,47 @@ try {
   })
   check('基础配置写回 chart 视图', basicKind === 'line', basicKind)
 
+  const chartSig = () =>
+    page.evaluate(() => {
+      const svg = document.querySelector('#editor .blk-sql-chart svg')
+      return {
+        texts: [...(svg?.querySelectorAll('text') ?? [])].map((x) => x.textContent).join('|'),
+        fills: [...(svg?.querySelectorAll('path') ?? [])].filter((p) => p.getAttribute('fill')?.startsWith('var(')).length,
+      }
+    })
+  const beforePie = await chartSig()
+  await act('图表设置').last().click()
+  await page.locator('.sql-chart-editor .sql-chart-type[data-chart-type="pie"]').last().click()
+  await page.locator('.sql-chart-editor .sql-source-save').last().click()
+  await page.waitForTimeout(600)
+  const afterPie = await chartSig()
+  const pieKind = await page.evaluate(() => {
+    const b = window.__qua.allBlocks().find((x) => x.props?._query?.kind === 'sql')
+    return b?.props?._views?.find((v) => v.id === b.props._activeView)?.chart?.kind
+  })
+  check('基础配置保存后图表当场重画，不只是改模型', pieKind === 'pie' && afterPie.texts !== beforePie.texts, { pieKind, beforePie, afterPie })
+
+  await write("SELECT '苹果' AS 果, 10 AS 数 UNION ALL SELECT '香蕉', 20")
+  ;[ok, got] = await until((f) => f.face === 'chart' && /不在结果中/.test(f.note ?? ''))
+  const repairVisible = await page.evaluate(() => {
+    const b = document.querySelector('#editor .blk-sql-act[aria-label="改用自动配置"]')
+    return Boolean(b && !b.hidden)
+  })
+  check('SQL 换列后，旧图表配置给出诊断并露出改用自动配置', ok && repairVisible, got)
+  await page.locator('#editor .blk-sql-act[aria-label="改用自动配置"]').click()
+  await page.waitForTimeout(600)
+  const repaired = await page.evaluate(() => {
+    const b = window.__qua.allBlocks().find((x) => x.props?._query?.kind === 'sql')
+    const view = b?.props?._views?.find((v) => v.id === b.props._activeView)
+    const el = document.querySelector('#editor .blk-sql-read')
+    return { chart: view?.chart, face: el?.dataset.face, note: el?.querySelector('.blk-sql-note')?.textContent }
+  })
+  check(
+    '改用自动配置写回并清掉诊断',
+    repaired.chart?.kind === 'bar' && repaired.chart?.x === '果' && repaired.chart?.y?.[0] === '数' && repaired.face === 'chart' && repaired.note === '',
+    repaired,
+  )
+
   const data = "SELECT '一月' AS 月份, 42 AS 笔记, 18 AS 任务 UNION ALL SELECT '二月', 88, 35 UNION ALL SELECT '三月', 161, 60 UNION ALL SELECT '四月', 73, 52"
   await write(data, { title: { text: '新增文档' }, series: [{ type: 'bar' }] })
   ;[ok, got] = await until((f) => f.texts.includes('三月') && f.texts.includes('新增文档'))
@@ -209,12 +250,35 @@ try {
   await switchEditor.locator('.sql-chart-type[data-chart-type="area"]').click()
   await switchEditor.locator('.sql-source-save').click()
   await page.waitForTimeout(500)
-  const areaSeries = await page.evaluate(() => {
+  const areaConfig = await page.evaluate(() => {
     const b = window.__qua.allBlocks().find((x) => x.props?._query?.kind === 'sql')
     const view = b?.props?._views?.find((v) => v.id === b.props._activeView)
-    return view?.chart?.option?.series?.[0]
+    return view?.chart
   })
-  check('高级配置存在时仍能切换面积图', areaSeries?.type === 'line' && Boolean(areaSeries?.areaStyle), areaSeries)
+  const areaSeries = areaConfig?.echarts?.series?.[0]
+  check(
+    '高级配置存在时仍能切换面积图，且只存整份 echarts 逃生口',
+    areaSeries?.type === 'line' && Boolean(areaSeries?.areaStyle) && areaConfig?.kind === undefined && Boolean(areaConfig?.echarts),
+    areaConfig,
+  )
+
+  await act('图表设置').last().click()
+  const backEditor = page.locator('.sql-chart-editor').last()
+  await backEditor.waitFor()
+  const advUi = await backEditor.evaluate((el) => ({
+    rows: [...el.querySelectorAll('.sql-chart-row')].filter((x) => !x.hidden).length,
+    backHidden: el.querySelector('.sql-chart-basic')?.hidden,
+    advanced: el.dataset.advanced,
+  }))
+  check('高级模式隐藏基础列设置，并给出回到基础配置', advUi.rows === 0 && advUi.backHidden === false && advUi.advanced === '1', advUi)
+  await backEditor.locator('.sql-chart-basic').click()
+  const backUi = await backEditor.evaluate((el) => ({
+    rows: [...el.querySelectorAll('.sql-chart-row')].filter((x) => !x.hidden).length,
+    json: el.querySelector('.sql-chart-json')?.value,
+    advanced: el.dataset.advanced,
+  }))
+  check('回到基础配置清空高级 JSON 并恢复基础控件', backUi.rows === 2 && backUi.json === '' && backUi.advanced === '', backUi)
+  await backEditor.locator('.ui-btn', { hasText: '取消' }).click()
 
   await write(data, { series: [{ type: 'line', areaStyle: {} }, { type: 'line' }] })
   ;[ok, got] = await until((f) => f.texts.includes('笔记') && f.texts.includes('任务'))

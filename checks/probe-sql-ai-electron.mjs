@@ -159,6 +159,41 @@ try {
   await page.keyboard.press("ControlOrMeta+z")
   await page.waitForTimeout(400)
   check('AI 改的那一步能撤销', (await source()) === 'SELECT titel FROM blocks', await source())
+
+  await invoke('core.page/create', { name: 'AI 配图' })
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
+  await page.keyboard.type('饼图数据')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/echarts')
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-sql-read').waitFor()
+  await page.waitForTimeout(400)
+  await page.locator('#editor .blk-sql-read').hover()
+  await page.locator('#editor .blk-sql-act[aria-label="让 AI 写"]').click()
+  script = [
+    fence("SELECT tag AS 标签, count(*) AS 条数 FROM tags GROUP BY 1"),
+    '```json\n{"kind":"pie","x":"标签","y":["条数"]}\n```',
+  ]
+  await say('按标签画成饼图')
+  await page.waitForFunction(
+    () => {
+      const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+      const b = qs.at(-1)
+      const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+      return v?.chart?.kind === 'pie'
+    },
+    null,
+    { timeout: 10_000 },
+  )
+  const chartConfig = await page.evaluate(() => {
+    const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
+    const b = qs.at(-1)
+    const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+    return v?.chart
+  })
+  check('AI 配图：第二段写出语义配置：饼图、标签列、条数列，仅存语义字段', chartConfig?.kind === 'pie' && chartConfig?.x === '标签' && chartConfig?.y?.[0] === '条数' && chartConfig?.echarts === undefined, chartConfig)
+  check('AI 配图：第二阶段看到列名与类型，不带行数据', /标签 \[category\]/.test(seen.at(-1) ?? '') && /条数 \[numeric\]/.test(seen.at(-1) ?? '') && seen.every((s) => !s.includes('秘密内容不外传')), seen.at(-1)?.slice(-400))
 } finally {
   await app.close()
   server.close()

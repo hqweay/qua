@@ -8662,6 +8662,19 @@ button.blk-auto-chip {
   opacity: 0.55;
   cursor: default;
 }
+.sql-chart-editor[data-advanced='1'] .sql-chart-row,
+.sql-chart-editor[data-advanced='1'] .sql-chart-toggles {
+  display: none;
+}
+.sql-chart-warn {
+  color: var(--ui-warn);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.4;
+}
+.sql-chart-warn[hidden],
+.sql-chart-basic[hidden] {
+  display: none;
+}
 .sql-chart-advanced summary {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);

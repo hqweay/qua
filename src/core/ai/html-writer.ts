@@ -45,6 +45,6 @@ export function writeWidget(req: WriteRequest, deps: SqlWriterDeps): Promise<Wri
       for (const sql of widgetQueries(code)) issues.push(...(await sqlProblems(sql, deps, req.need)))
       return issues
     },
-    ...(deps.onRound ? { onRound: deps.onRound } : {}),
+    ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'sql') } : {}),
   })
 }

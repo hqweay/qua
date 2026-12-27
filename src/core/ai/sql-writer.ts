@@ -6,7 +6,10 @@
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
 import { t } from '../infra/msg.ts'
 import { sqlControlsOf } from '../query/sql-controls.ts'
+import { readChartConfig, type ChartConfig } from '../query/sql-chart.ts'
+import { resultSchemaOf, type ResultSchema } from '../query/sql-schema.ts'
 import { sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
+import { chartIntent, writeChartConfig } from './chart-writer.ts'
 import { writeCode, type AskModel, type WriteRequest, type WriteResult } from './code-writer.ts'
 
 export interface SqlVocab {
@@ -19,9 +22,13 @@ export interface SqlWriterDeps {
   run: (sql: string, values: SqlValues) => Promise<SqlReply>
   vocab: SqlVocab
   today: string
-  /** 第几轮开始了（从 1 数） */
-  onRound?: (round: number) => void
+  /** 当前是 chart 视图：请求里带图表意图时，SQL 跑通后再让 AI 配语义图表配置 */
+  chartView?: boolean
+  /** 第几轮开始了（从 1 数）；chart 是第二阶段 */
+  onRound?: (round: number, phase: 'sql' | 'chart') => void
 }
+
+export type SqlWriteResult = Exclude<WriteResult, { status: 'ok' }> | { status: 'ok'; code: string; chart?: ChartConfig }
 
 const MAX_TAGS = 200
 const MAX_FIELDS = 120
@@ -76,27 +83,49 @@ export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need
   return [...issues]
 }
 
-async function tryRun(code: string, deps: SqlWriterDeps): Promise<string> {
+async function tryRun(code: string, deps: SqlWriterDeps): Promise<{ problem: string; schema: ResultSchema | null }> {
   // 控件的类型不影响试跑：全部按「没填」跑一遍
   const values = Object.fromEntries(sqlControlsOf(code, () => null).map((c) => [c.name, null]))
   const reply = await deps.run(code, values)
-  if (reply.status === 'ok') return ''
-  if (reply.status === 'indexing') return t('ui.sql.indexing')
+  if (reply.status === 'ok') return { problem: '', schema: resultSchemaOf(reply) }
+  if (reply.status === 'indexing') return { problem: t('ui.sql.indexing'), schema: null }
   const m = sqlErrorMessage(reply)
-  return `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`
+  return { problem: `${t(m.id, m.params)}${reply.code === 'sql' ? ` (${reply.detail})` : ''}`, schema: null }
 }
 
 /** 检查加试跑，一共有哪些毛病 */
-export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<string[]> =>
-  [...checkSqlDraft(code, deps.vocab, deps.today, need), await tryRun(code, deps)].filter(Boolean)
+export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<string[]> => {
+  const run = await tryRun(code, deps)
+  return [...checkSqlDraft(code, deps.vocab, deps.today, need), run.problem].filter(Boolean)
+}
 
-export function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<WriteResult> {
-  return writeCode(req, {
+export async function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Promise<SqlWriteResult> {
+  let schema: ResultSchema | null = null
+  const result = await writeCode(req, {
     ask: deps.ask,
     system: sqlWriterSystem(deps.vocab, deps.today),
     lang: 'sql',
     codeOf: sqlCodeOf,
-    problems: (code) => sqlProblems(code, deps, req.need),
-    ...(deps.onRound ? { onRound: deps.onRound } : {}),
+    problems: async (code) => {
+      const run = await tryRun(code, deps)
+      if (run.schema !== null) schema = run.schema
+      return [...checkSqlDraft(code, deps.vocab, deps.today, req.need), run.problem].filter(Boolean)
+    },
+    ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'sql') } : {}),
   })
+  if (result.status !== 'ok' || !deps.chartView || !chartIntent(req.need) || schema === null) return result
+  const chartWrite = await writeChartConfig(req.need, schema, {
+    ask: deps.ask,
+    ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'chart') } : {}),
+  })
+  if (chartWrite.status !== 'ok') return chartWrite
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(chartWrite.code)
+  } catch (e) {
+    return { status: 'gave-up', detail: e instanceof Error ? e.message : '' }
+  }
+  const read = readChartConfig(parsed)
+  if (!read.ok) return { status: 'gave-up', detail: t(read.id, read.params) }
+  return { ...result, chart: read.config }
 }
