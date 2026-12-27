@@ -37,6 +37,8 @@ export interface SqlQueryBodyOpts {
 
 export class SqlQueryBody {
   readonly el: HTMLElement
+  /** 结果身体右上角的动作条（由宿主挂进抬头，不占结果区） */
+  readonly actions: HTMLElement
   private readonly opts: SqlQueryBodyOpts
   private readonly body: HTMLElement
   private readonly note: HTMLElement
@@ -68,9 +70,10 @@ export class SqlQueryBody {
     const note = document.createElement('div')
     note.className = 'blk-sql-note ui-ellipsis'
     note.setAttribute('role', 'status')
-    const foot = document.createElement('div')
-    foot.className = 'blk-sql-foot'
+    const actions = document.createElement('div')
+    actions.className = 'blk-sql-actions'
     this.el = el
+    this.actions = actions
     this.body = body
     this.note = note
 
@@ -123,7 +126,7 @@ export class SqlQueryBody {
       b.dataset.tip = label
       b.append(createIcon(icon))
       b.addEventListener('click', () => run(b))
-      foot.append(b)
+      actions.append(b)
       return b
     }
     this.fix = document.createElement('button')
@@ -132,14 +135,14 @@ export class SqlQueryBody {
     this.fix.textContent = t('ui.ask.fix')
     this.fix.hidden = true
     this.fix.addEventListener('click', () => this.ask?.start(''))
-    foot.append(this.fix)
+    actions.append(this.fix)
     if (this.ask) act('sparkles', t('ui.ask.open'), () => this.ask?.open())
     this.chartBtn = opts.openChartOptions
       ? act('sliders-horizontal', t('ui.sql.chartOptions'), (b) => opts.openChartOptions?.(b, this.chartInfo()))
       : null
     act('code', t('ui.sql.edit'), (b) => opts.openSource(b))
 
-    el.append(...(this.ask ? [this.ask.el] : []), this.filters.el, this.body, note, foot)
+    el.append(...(this.ask ? [this.ask.el] : []), this.filters.el, this.body, note)
 
     const openRow = (target: EventTarget | null): boolean => {
       const id = target instanceof Element ? target.closest<HTMLElement>('tr[data-open]')?.dataset.open : undefined
@@ -312,6 +315,7 @@ export class SqlQueryBody {
     this.filters.dispose()
     this.ask?.dispose()
     this.deleteChart()
+    this.actions.remove()
     this.el.remove()
   }
 }

@@ -132,16 +132,43 @@ try {
   const full = grown.at(-1)
   check('柱子是长出来的，不是一露面就满', full > 20 && grown.filter((h) => h > 1 && h < full - 1).length >= 3, grown.slice(0, 40))
 
+  const toolbar = await page.evaluate(() => {
+    const read = document.querySelector('#editor .blk-sql-read')
+    const host = read?.closest('.queryview')
+    const head = host?.querySelector('.queryview-head')
+    const actions = head?.querySelector('.queryview-sql-actions')
+    const views = head?.querySelector('.queryview-views')
+    const a = actions?.getBoundingClientRect()
+    const v = views?.getBoundingClientRect()
+    const h = head?.getBoundingClientRect()
+    return {
+      inHead: Boolean(read && actions?.querySelector('.blk-sql-act')),
+      footer: Boolean(read?.querySelector('.blk-sql-foot')),
+      gap: a && v ? Math.round(v.left - a.right) : -1,
+      right: h && v ? Math.round(h.right - v.right) : -1,
+    }
+  })
+  check('结果动作在抬头右上角，不在卡片底部', toolbar.inHead && !toolbar.footer, toolbar)
+  check('动作与视图切换靠在一起在右上角', toolbar.gap >= 0 && toolbar.gap <= 20 && toolbar.right <= 24, toolbar)
+
   await act('图表设置').last().click()
   const chartEditor = page.locator('.sql-chart-editor')
   await chartEditor.waitFor()
-  const basic = await chartEditor.evaluate((el) => ({
-    types: [...el.querySelectorAll('.sql-chart-type')].map((x) => x.textContent),
-    select: Boolean(el.querySelector('.sql-chart-select')),
-    folded: !el.querySelector('.sql-chart-advanced')?.open,
-    jsonEmpty: (el.querySelector('.sql-chart-json')?.value ?? '') === '',
-  }))
-  check('图表设置默认是基础配置，高级 JSON 折叠且为空', basic.types.length === 5 && basic.select && basic.folded && basic.jsonEmpty, basic)
+  const basic = await chartEditor.evaluate((el) => {
+    const pop = el.closest('.popover')
+    const select = el.querySelector('.sql-chart-select')
+    const pr = pop?.getBoundingClientRect()
+    const sr = select?.getBoundingClientRect()
+    return {
+      types: [...el.querySelectorAll('.sql-chart-type')].map((x) => x.textContent),
+      select: Boolean(select),
+      folded: !el.querySelector('.sql-chart-advanced')?.open,
+      jsonEmpty: (el.querySelector('.sql-chart-json')?.value ?? '') === '',
+      inside: Boolean(pr && sr && sr.right <= pr.right + 0.5),
+      width: pr ? Math.round(pr.width) : 0,
+    }
+  })
+  check('图表设置默认是基础配置，高级 JSON 折叠、控件不溢出浮层', basic.types.length === 5 && basic.select && basic.folded && basic.jsonEmpty && basic.inside, basic)
   await chartEditor.locator('.sql-chart-type[data-chart-type="line"]').click()
   await chartEditor.locator('.sql-source-save').click()
   await page.waitForTimeout(600)
@@ -172,6 +199,22 @@ try {
   ;[ok, got] = await until((f) => f.texts.some((x) => /161/.test(x)) && f.texts.filter((x) => x.includes('三月')).length > 1)
   check('指上去看得到数，那根柱子还在', ok && got.fills.filter(([a]) => a === 'var(--ui-text)').length >= bars, { bars, got })
   await shot('chart-hover')
+
+  await act('图表设置').last().click()
+  const switchEditor = page.locator('.sql-chart-editor').last()
+  await switchEditor.waitFor()
+  const selectedType = await switchEditor.locator('.sql-chart-type[aria-pressed="true"]').textContent()
+  const foldedWithOption = !(await switchEditor.locator('.sql-chart-advanced').evaluate((el) => el.open))
+  check('高级配置存在时仍按有效类型选中，且默认折叠', selectedType === '柱状' && foldedWithOption, { selectedType, foldedWithOption })
+  await switchEditor.locator('.sql-chart-type[data-chart-type="area"]').click()
+  await switchEditor.locator('.sql-source-save').click()
+  await page.waitForTimeout(500)
+  const areaSeries = await page.evaluate(() => {
+    const b = window.__qua.allBlocks().find((x) => x.props?._query?.kind === 'sql')
+    const view = b?.props?._views?.find((v) => v.id === b.props._activeView)
+    return view?.chart?.option?.series?.[0]
+  })
+  check('高级配置存在时仍能切换面积图', areaSeries?.type === 'line' && Boolean(areaSeries?.areaStyle), areaSeries)
 
   await write(data, { series: [{ type: 'line', areaStyle: {} }, { type: 'line' }] })
   ;[ok, got] = await until((f) => f.texts.includes('笔记') && f.texts.includes('任务'))

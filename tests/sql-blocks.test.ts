@@ -87,6 +87,14 @@ test('结构化图表配置：按列自动推断、编译成渲染器选项、�
   const adv = compileChartOption({ option: { series: [{ type: 'pie' }] } }, r)
   assert.equal(adv.reply, r)
   assert.deepEqual((adv.option.series as { type: string }[])[0], { type: 'pie' })
+  const layered = compileChartOption(
+    { kind: 'bar', x: '月份', y: ['任务'], stack: true, option: { title: { text: 't' }, series: [{ type: 'line' }] } },
+    r,
+  )
+  assert.deepEqual(layered.reply.columns, ['id', '月份', '任务'])
+  assert.equal((layered.option.title as { text?: string }).text, 't')
+  assert.equal((layered.option.series as { type: string; stack?: string }[])[0]!.type, 'line')
+  assert.equal((layered.option.series as { type: string; stack?: string }[])[0]!.stack, 'total')
   assert.deepEqual(canonicalChartConfig({ kind: 'line', x: '月份', y: ['笔记', '笔记', ''], horizontal: true, option: { series: [{ type: 'bar' }] } }), {
     kind: 'line',
     x: '月份',

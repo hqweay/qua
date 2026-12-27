@@ -67,7 +67,7 @@ try {
         rows: [...el.querySelectorAll('tbody tr')].map((r) => [...r.cells].map((c) => c.textContent)),
         cards: [...el.querySelectorAll('.blk-sql-card')].map((c) => c.textContent),
         ask: ask && !ask.hidden ? ask.querySelector('.blk-ask-status').textContent : null,
-        fix: el.querySelector('.blk-sql-fix')?.hidden === false,
+        fix: el.closest('.queryview')?.querySelector('.blk-sql-fix')?.hidden === false,
         focus: document.activeElement?.className,
       }
     })

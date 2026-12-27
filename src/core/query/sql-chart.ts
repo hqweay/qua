@@ -141,7 +141,6 @@ export interface CompiledChart {
  * 再生成对应 series——渲染器仍走 `chartOptionOf`，不在这里拼 ECharts 细节。
  */
 export function compileChartOption(config: ChartConfig | undefined, reply: ChartRows): CompiledChart {
-  if (config?.option) return { reply, option: config.option }
   const auto = autoChartConfig(reply)
   const available = new Set(reply.columns.filter((c) => c !== SQL_ID_COLUMN))
   const x = config?.x && available.has(config.x) ? config.x : auto.x
@@ -149,13 +148,15 @@ export function compileChartOption(config: ChartConfig | undefined, reply: Chart
   if (ys.length === 0) ys = (auto.y ?? []).filter((c) => c !== x && available.has(c))
   const kind = config?.kind ?? auto.kind ?? 'bar'
   const type = kind === 'area' ? 'line' : kind
-  const series = (ys.length > 0 ? ys : ['']).map(() => ({
+  const baseSeries = (ys.length > 0 ? ys : ['']).map(() => ({
     type,
     ...(kind === 'area' ? { areaStyle: {} } : {}),
     ...(config?.stack && kind !== 'pie' && kind !== 'scatter' ? { stack: 'total' } : {}),
   }))
+  const explicit = config?.x !== undefined || (config?.y !== undefined && config.y.length > 0)
+  // 有高级 option 且没显式选列时保留原始列序（旧配置的 dataset 约定）；显式选列则投影给基础与高级共用
   let outReply = reply
-  if (x !== undefined && ys.length > 0) {
+  if (x !== undefined && ys.length > 0 && (explicit || !config?.option)) {
     const columns = [
       ...(reply.columns.includes(SQL_ID_COLUMN) ? [SQL_ID_COLUMN] : []),
       x,
@@ -168,8 +169,16 @@ export function compileChartOption(config: ChartConfig | undefined, reply: Chart
       rows: reply.rows.map((row) => indexes.map((i) => row[i] ?? null)),
     }
   }
-  const option: ChartOption = { series }
+  let option: ChartOption = { series: baseSeries }
   if (config?.horizontal && kind === 'bar') option.xAxis = { type: 'value' }
+  if (config?.option) {
+    const over = config.option
+    const merged = fill(option, over)
+    if (Array.isArray(over.series)) {
+      merged.series = over.series.map((s, i) => fill(baseSeries[i] ?? {}, s))
+    }
+    option = merged
+  }
   return { reply: outReply, option }
 }
 

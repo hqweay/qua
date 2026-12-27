@@ -526,6 +526,8 @@ export interface ViewHostEls {
   topCount: HTMLElement
   /** 视图切换器（默认看法 ＋ 已有视图 ＋ 加一张） */
   views: HTMLElement
+  /** SQL 查询块的结果动作（AI / 图表设置 / 编辑查询）：挂在右上角，不占结果区 */
+  sqlActions: HTMLElement
   /** 筛选：开合下面那块条件编辑 */
   filterBtn: HTMLButtonElement
   /** 分组和排序 */
@@ -599,7 +601,10 @@ export function createViewHostEls(): ViewHostEls {
   hiddenNote.type = 'button'
   hiddenNote.className = 'queryview-hidden'
   hiddenNote.hidden = true
-  head.append(title, count, topCount, stale, refresh, filters, hiddenNote, newRow, filterBtn, arrangeBtn, views)
+  const sqlActions = document.createElement('div')
+  sqlActions.className = 'queryview-sql-actions'
+  sqlActions.hidden = true
+  head.append(title, count, topCount, stale, refresh, filters, hiddenNote, newRow, filterBtn, arrangeBtn, sqlActions, views)
 
   const tree = document.createElement('div')
   tree.className = 'queryview-tree'
@@ -643,6 +648,7 @@ export function createViewHostEls(): ViewHostEls {
     topCount,
     filters,
     views,
+    sqlActions,
     filterBtn,
     arrangeBtn,
     refresh,
@@ -1648,6 +1654,8 @@ export class ViewHost {
       this.syncSql(b, view)
       return
     }
+    delete this.els.root.dataset.querySource
+    this.els.sqlActions.hidden = true
     // 查询源：条件/上下文变了就重算冻结结果（不写块、不进撤销）
     // 派生栏是**只读关系视图**：不冻结、不标 stale —— 它每次都是现算的
     if (!this.deps.derived && this.source.kind === 'query') this.ensureFrozen()
@@ -1760,6 +1768,9 @@ export class ViewHost {
       })
     }
     if (this.els.table.firstElementChild !== this.sqlBody.el) this.els.table.replaceChildren(this.sqlBody.el)
+    this.els.root.dataset.querySource = 'sql'
+    if (this.els.sqlActions.firstElementChild !== this.sqlBody.actions) this.els.sqlActions.replaceChildren(this.sqlBody.actions)
+    this.els.sqlActions.hidden = false
     this.paintChrome(b, view)
     this.mode = `sql:${view?.id ?? view?.kind ?? ''}`
     this.els.refresh.hidden = false
@@ -1775,8 +1786,27 @@ export class ViewHost {
     const auto = info.auto
     const cols = [...new Set([...info.columns, ...(saved?.x !== undefined ? [saved.x] : auto.x !== undefined ? [auto.x] : []), ...(saved?.y ?? auto.y ?? [])])]
     const inResult = new Set(info.columns)
+    const optionKind = (raw: unknown): ChartKind | null => {
+      let option: unknown = raw
+      if (typeof raw === 'string') {
+        if (raw.trim() === '') return null
+        try {
+          option = JSON.parse(raw)
+        } catch {
+          return null
+        }
+      }
+      if (!option || typeof option !== 'object' || Array.isArray(option)) return null
+      const series = (option as { series?: unknown }).series
+      const first = Array.isArray(series) ? series[0] : series
+      if (!first || typeof first !== 'object' || Array.isArray(first)) return null
+      const meta = first as Record<string, unknown>
+      if (meta.type === 'line') return meta.areaStyle !== undefined ? 'area' : 'line'
+      if (meta.type === 'bar' || meta.type === 'pie' || meta.type === 'scatter') return meta.type
+      return null
+    }
     const draft = {
-      kind: (saved?.kind ?? auto.kind ?? 'bar') as ChartKind,
+      kind: (optionKind(saved?.option) ?? saved?.kind ?? auto.kind ?? 'bar') as ChartKind,
       x: saved?.x ?? auto.x ?? '',
       y: [...(saved?.y ?? auto.y ?? [])],
       horizontal: saved?.horizontal === true,
@@ -1801,12 +1831,12 @@ export class ViewHost {
       b.textContent = label
       b.dataset.chartType = kind
       b.addEventListener('click', () => {
-        if (b.disabled) return
         draft.kind = kind
         if (kind === 'pie' || kind === 'scatter') {
           draft.horizontal = false
           draft.stack = false
         }
+        syncTypeIntoOption(kind)
         paintControls()
       })
       types.append(b)
@@ -1866,7 +1896,7 @@ export class ViewHost {
 
     const advanced = document.createElement('details')
     advanced.className = 'sql-chart-advanced'
-    advanced.open = saved?.option !== undefined
+    advanced.open = false
     const summary = document.createElement('summary')
     summary.textContent = t('ui.sql.chartAdvanced')
     const ta = document.createElement('textarea')
@@ -1878,6 +1908,32 @@ export class ViewHost {
     ta.setAttribute('aria-label', t('ui.sql.chartAdvanced'))
     advanced.append(summary, ta)
     box.append(advanced)
+    const parsedOption = (): Record<string, unknown> | null => {
+      if (ta.value.trim() === '') return null
+      try {
+        const value = JSON.parse(ta.value) as unknown
+        return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+      } catch {
+        return null
+      }
+    }
+    const syncTypeIntoOption = (kind: ChartKind): void => {
+      if (ta.value.trim() === '') return
+      const option = parsedOption()
+      if (!option) return
+      const type = kind === 'area' ? 'line' : kind
+      const patch = (raw: unknown): Record<string, unknown> => {
+        const series = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {}
+        series.type = type
+        if (kind === 'area') series.areaStyle = series.areaStyle ?? {}
+        else delete series.areaStyle
+        return series
+      }
+      const raw = option.series
+      const list = Array.isArray(raw) ? raw : raw !== undefined ? [raw] : []
+      option.series = list.length > 0 ? list.map(patch) : [patch(undefined)]
+      ta.value = JSON.stringify(option, null, 2)
+    }
 
     const bar = document.createElement('div')
     bar.className = 'sql-source-actions'
@@ -1911,7 +1967,6 @@ export class ViewHost {
         const input = document.createElement('input')
         input.type = 'checkbox'
         input.checked = draft.y.includes(col)
-        input.disabled = isAdvanced()
         input.addEventListener('change', () => {
           if (input.checked) {
             if (!draft.y.includes(col)) draft.y.push(col)
@@ -1930,18 +1985,13 @@ export class ViewHost {
       box.dataset.advanced = on ? '1' : ''
       for (const b of typeButtons) {
         b.setAttribute('aria-pressed', b.dataset.chartType === draft.kind ? 'true' : 'false')
-        b.disabled = on
       }
       xRow.label.textContent = draft.kind === 'scatter' ? t('ui.sql.chartX') : t('ui.sql.chartCategory')
       yRow.label.textContent = draft.kind === 'scatter' ? t('ui.sql.chartY') : t('ui.sql.chartValues')
       xSelect.value = draft.x
-      xSelect.disabled = on
       xSelect.setAttribute('aria-label', xRow.label.textContent)
-      for (const input of yBox.querySelectorAll('input')) input.disabled = on
       horizontal.wrap.hidden = draft.kind !== 'bar'
       stack.wrap.hidden = !(draft.kind === 'bar' || draft.kind === 'line' || draft.kind === 'area')
-      horizontal.input.disabled = on
-      stack.input.disabled = on
       hint.textContent = on ? t('ui.sql.chartAdvancedOn') : t('ui.sql.chartJsonHelp')
     }
     xSelect.addEventListener('change', () => {
@@ -1950,7 +2000,11 @@ export class ViewHost {
       renderY()
       paintControls()
     })
-    ta.addEventListener('input', paintControls)
+    ta.addEventListener('input', () => {
+      const kind = optionKind(ta.value)
+      if (kind !== null) draft.kind = kind
+      paintControls()
+    })
     renderY()
     paintControls()
 
@@ -1999,6 +2053,7 @@ export class ViewHost {
     })
     this.deps.openLens({
       render: (host) => {
+        host.classList.add('sql-chart-pop')
         host.replaceChildren(box)
         requestAnimationFrame(() => typeButtons[0]?.focus())
       },
@@ -2055,6 +2110,7 @@ export class ViewHost {
     })
     this.deps.openLens({
       render: (host) => {
+        host.classList.add('sql-source-pop')
         host.replaceChildren(box)
         requestAnimationFrame(() => ta.focus())
       },
