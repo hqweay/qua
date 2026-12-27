@@ -143,6 +143,7 @@ import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
 import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
+import { mountCodeEditor, type CodeEditorHandle } from '../../view/editor/code-editor.ts'
 import type { SqlPort } from './sql-port.ts'
 import { isSqlQuerySpec } from '../../core/query/sql.ts'
 import { chartProblemsOf, readChartOptionValue, type ChartConfig, type ChartKind } from '../../core/query/sql-chart.ts'
@@ -2138,18 +2139,12 @@ export class ViewHost {
     })
   }
 
-  /** SQL 源的手动编辑浮层：只改 `_query.sql`（参数默认值仍归「存为默认」那一支） */
+  /** SQL 源的手动编辑浮层：复用代码块写态同款 CM6（SQL 高亮/行号/折行），只改 `_query.sql` */
   private openSqlSource(trigger: HTMLElement): void {
     const src = this.source
     if (src.kind !== 'sql' || !this.deps.openLens) return
     const box = document.createElement('div')
     box.className = 'sql-source-editor'
-    const ta = document.createElement('textarea')
-    ta.className = 'ui-field sql-source-text'
-    ta.value = src.spec.sql
-    ta.spellcheck = false
-    ta.rows = Math.min(20, Math.max(6, src.spec.sql.split('\n').length + 1))
-    ta.setAttribute('aria-label', t('ui.sql.editTitle'))
     const bar = document.createElement('div')
     bar.className = 'sql-source-actions'
     const hint = document.createElement('span')
@@ -2164,34 +2159,40 @@ export class ViewHost {
     save.className = 'ui-btn sql-source-save'
     save.textContent = t('ui.sql.saveSource')
     bar.append(hint, cancel, save)
-    box.append(ta, bar)
+    let editor: CodeEditorHandle | null = null
     const close = (): void => this.deps.closeLens?.()
     const commit = (): void => {
       const now = this.source
-      if (now.kind !== 'sql') return close()
-      this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: { ...now.spec, sql: ta.value } })
+      if (now.kind !== 'sql' || !editor) return close()
+      this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: { ...now.spec, sql: editor.text() } })
       close()
     }
     cancel.addEventListener('click', close)
     save.addEventListener('click', commit)
-    ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        close()
-      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault()
-        commit()
-      }
+    editor = mountCodeEditor({
+      into: box,
+      doc: src.spec.sql,
+      lang: 'sql',
+      className: 'sql-source-code',
+      ariaLabel: t('ui.sql.editTitle'),
+      history: true,
+      onSave: commit,
+      onCancel: close,
     })
+    box.append(bar)
     this.deps.openLens({
       render: (host) => {
         host.classList.add('sql-source-pop')
         host.replaceChildren(box)
-        requestAnimationFrame(() => ta.focus())
+        requestAnimationFrame(() => editor?.focus())
       },
       anchor: () => (trigger.isConnected ? trigger.getBoundingClientRect() : null),
       trigger,
       placement: 'below',
+      onClose: () => {
+        editor?.dispose()
+        editor = null
+      },
     })
   }
 

@@ -72,9 +72,11 @@ try {
   const act = (label) => page.locator(`#editor .blk-sql-act[aria-label="${label}"]`)
   const write = async (sql, option) => {
     await act('编辑查询').last().click()
-    const ta = page.locator('.sql-source-text').last()
-    await ta.waitFor()
-    await ta.fill(sql)
+    const editor = page.locator('.sql-source-code .cm-content').last()
+    await editor.waitFor()
+    await editor.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText(sql)
     await page.locator('.sql-source-save').last().click()
     await page.waitForTimeout(180)
     if (option !== undefined) {

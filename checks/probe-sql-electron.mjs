@@ -62,9 +62,11 @@ try {
   /** 改查询源：点「编辑查询」、填弹层里的 SQL、保存 */
   const write = async (sql) => {
     await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
-    const ta = page.locator('.sql-source-text').last()
-    await ta.waitFor()
-    await ta.fill(sql)
+    const editor = page.locator('.sql-source-code .cm-content').last()
+    await editor.waitFor()
+    await editor.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText(sql)
     await page.locator('.sql-source-save').last().click()
     await page.waitForTimeout(180)
   }
@@ -99,6 +101,19 @@ try {
   await page.locator('#editor .blk-sql-body').click({ position: { x: 5, y: 5 } })
   await page.waitForTimeout(200)
   check('点结果区不会误开编辑弹层', (await page.locator('.sql-source-editor').count()) === 0)
+
+  await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
+  await page.locator('.sql-source-code .cm-content').last().waitFor()
+  const codeUi = await page.evaluate(() => ({
+    editors: document.querySelectorAll('.sql-source-editor .sql-source-code .cm-editor').length,
+    gutters: document.querySelectorAll('.sql-source-editor .sql-source-code .cm-gutters').length,
+    textarea: document.querySelectorAll('.sql-source-editor textarea').length,
+  }))
+  check('编辑查询复用 CM6 代码编辑器（行号 + 语法高亮宿主）', codeUi.editors === 1 && codeUi.gutters === 1 && codeUi.textarea === 0, codeUi)
+  await page.locator('.sql-source-code .cm-content').last().click()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(160)
+  check('Esc 关闭查询源编辑且不写回', (await page.locator('.sql-source-editor').count()) === 0 && (await face()).state === 'ok')
 
   await write(`SELECT count(*) AS "笔记总数(条)", 250 AS "任务总数(个)", 78 AS "完成率(%)",
     17 AS "项目总数(个)", 6 AS "项目完成率(%)" FROM blocks WHERE text LIKE '苹果%'`)

@@ -169,7 +169,7 @@ export function loadCodeParser(lang: CodeLang): Promise<CodeParser | null> {
   return p
 }
 
-const islandTheme = EditorView.theme({
+const codeEditorTheme = EditorView.theme({
   '&': {
     fontSize: 'var(--ui-fs-sm)',
     backgroundColor: 'var(--ui-code-bg)',
@@ -203,6 +203,24 @@ const islandTheme = EditorView.theme({
   '.cm-panels': { backgroundColor: 'var(--ui-surface)', color: 'var(--ui-text)' },
   '.cm-searchMatch': { backgroundColor: 'var(--ui-yellow-soft)' },
 })
+
+/** 代码编辑器共用底子：行号、括号、高亮、搜索、主题与 SQL 等语言共用的折行槽。 */
+export function codeEditorBaseExtensions(wrapCompartment: Compartment, languageSlot: Compartment, wrap: boolean): Extension[] {
+  return [
+    wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    drawSelection(),
+    foldGutter(),
+    bracketMatching(),
+    indentOnInput(),
+    closeBrackets(),
+    syntaxHighlighting(codeHighlightStyle),
+    search({ top: true }),
+    languageSlot.of([]),
+    codeEditorTheme,
+  ]
+}
 
 /**
  * **块剪贴板手势**：单光标、塌缩。
@@ -315,16 +333,7 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
       // 点击映射给的落点：越界由 clamp 挡（回 CM6 默认＝开头），合法就落在点的那个字前
       selection: initialOffset !== undefined ? clampCaretOffset(initialOffset, doc.length) : undefined,
       extensions: [
-        wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
-        lineNumbers(),
-        highlightActiveLineGutter(),
-        drawSelection(),
-        foldGutter(),
-        bracketMatching(),
-        indentOnInput(),
-        closeBrackets(),
-        syntaxHighlighting(codeHighlightStyle),
-        search({ top: true }),
+        ...codeEditorBaseExtensions(wrapCompartment, languageSlot, wrap),
         keymap.of([
           // 纵向边界：只在空光标走到岛首/岛尾时交回外层；无目标就停住，不建块也不回标题
           {
@@ -366,8 +375,6 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
           ...foldKeymap,
           indentWithTab,
         ]),
-        languageSlot.of([]),
-        islandTheme,
         EditorView.updateListener.of((u) => {
           if (disposed || applyingExternal) return
           if (!u.docChanged) {

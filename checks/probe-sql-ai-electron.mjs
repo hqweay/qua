@@ -145,9 +145,11 @@ try {
   check('改的时候带上了现有代码', /Current code:[\s\S]*笔记总数/.test(seen.at(-1)), seen.at(-1)?.slice(-300))
 
   await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
-  const edit = page.locator('.sql-source-text').last()
+  const edit = page.locator('.sql-source-code .cm-content').last()
   await edit.waitFor()
-  await edit.fill('SELECT titel FROM blocks')
+  await edit.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('SELECT titel FROM blocks')
   await page.locator('.sql-source-save').last().click()
   await page.waitForTimeout(180)
   ;[ok, got] = await until((f) => f.state === 'error' && f.fix)

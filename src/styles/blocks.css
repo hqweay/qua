@@ -8525,6 +8525,15 @@ button.blk-auto-chip {
   resize: vertical;
   tab-size: 2;
 }
+.sql-source-code {
+  overflow: hidden;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-code-bg);
+}
+.sql-source-code .cm-scroller {
+  min-height: 140px;
+}
 .sql-source-actions {
   display: flex;
   align-items: center;
