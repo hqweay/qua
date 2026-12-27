@@ -4870,7 +4870,7 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     return { border: cs.borderTopWidth, radius: rs.borderTopLeftRadius, height: rs.height }
   })
   assert(keyStyle?.border === '1px', `键帽应有细边：${JSON.stringify(keyStyle)}`)
-  assert(keyStyle?.height === '32px', `菜单行高应为 32px：${JSON.stringify(keyStyle)}`)
+  assert(keyStyle?.height === '26px', `菜单行高应为 26px：${JSON.stringify(keyStyle)}`)
   assert(keyStyle?.radius === '8px', `菜单行圆角应为 8px：${JSON.stringify(keyStyle)}`)
   // 完整旧菜单入口：点了原地换成全量旧列表，不删旧能力
   await page.locator('.layer .layer-item', { hasText: '完整菜单（旧版，命令全保留）' }).click()
