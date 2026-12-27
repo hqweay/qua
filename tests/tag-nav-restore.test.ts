@@ -131,9 +131,10 @@ test('镜像标题/源内焦点携带 tagNav：恢复真实焦点与视觉，离
 test('不抢其他控件与导航返回：refNavSelected 要求编辑面聚焦；切页签/历史键放行；open-selected 不清掉待捕获状态', () => {
   assert.match(
     editor,
-    /refNavSelected:\s*\n\s*this\.tagNav\.active &&\s*\n\s*this\.tagNav\.surfaceFocused\(\) &&\s*\n\s*!this\.bsel\.hasBlockSelection\(\) &&\s*\n\s*!this\.probe\.isComposing/,
+    /refNavSelected:\s*\n\s*this\.tagNav\.selectedTarget\(\) !== null &&\s*\n\s*this\.tagNav\.surfaceFocused\(\) &&\s*\n\s*!this\.bsel\.hasBlockSelection\(\) &&\s*\n\s*!this\.probe\.isComposing/,
     '焦点在输入框/按钮等控件上时选中态不抢绑定',
   )
+  assert.match(tagNav, /selectedTarget\(\): TagNavTarget \| null \{\s*if \(!this\.state\) return null[\s\S]*?if \(!run \|\| run\.t !== 'ref'\) return null/, '不存在或失效的原子不能抢导航绑定')
   assert.match(
     tagNav,
     /surfaceFocused\(\): boolean \{[\s\S]*?active === this\.ed\.container[\s\S]*?active\.isContentEditable === true && this\.ed\.container\.contains\(active\)/,

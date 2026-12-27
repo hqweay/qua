@@ -2,7 +2,7 @@
  * 03 菜单 / 05 焦点与空状态 / 06 动效 验收契约（设计稿 C 已认可方向）。
  *
  * 钉住会静默退化的点：首屏斜杠常用 6 项＋完整旧菜单入口、旧全量一条不少；
- * 键帽样式、32 行高/8 圆角、指针离开全不亮；灰环 2px 外扩、空态四件套；
+ * 键帽样式、26 行高/8 圆角、指针离开全不亮；灰环 2px 外扩、空态四件套；
  * 100/150/400/120 时长、克制默认、丰富只给树行/卡片、减弱动态直接到位。
  */
 import test from 'node:test'
@@ -106,8 +106,8 @@ test('03 菜单：完整菜单（旧版）全量命令一条不少；继续打�
   assert.ok(link.some((r) => r.command === 'core.editor/insert-link'), '输入「外链」命中旧命令')
 })
 
-test('03 菜单：32 行高 / 8 圆角 / 键帽是等宽可读小键帽并贴右；一次只亮一行，指针离开全不亮', () => {
-  assert.match(tokens, /--ui-menu-row-h:\s*32px;/)
+test('03 菜单：26 行高 / 8 圆角 / 键帽是等宽可读小键帽并贴右；一次只亮一行，指针离开全不亮', () => {
+  assert.match(tokens, /--ui-menu-row-h:\s*26px;/)
   assert.match(tokens, /--ui-radius-menu-row:\s*8px;/)
   assert.match(overlays, /\.layer-item\s*\{[^}]*height:\s*var\(--ui-menu-row-h\);[^}]*border-radius:\s*var\(--ui-radius-menu-row\);/s)
   assert.match(overlays, /\.layer-compact \.layer-item\s*\{[^}]*height:\s*var\(--ui-menu-row-h\);/s)
@@ -153,7 +153,10 @@ test('05 空态：公共原语「标题 + 一句解释 + 紫主按钮 + 次入�
   assert.match(primitives, /\.ui-empty-primary\s*\{[^}]*background:\s*var\(--ui-accent\);[^}]*color:\s*var\(--ui-paper\);/s, '主按钮紫色')
   assert.match(primitives, /\.ui-empty-secondary\s*\{[^}]*background:\s*transparent;[^}]*color:\s*var\(--ui-text-secondary\);/s, '次入口不抢主按钮')
   const doctree = read('src/ui/doctree/doc-tree-face.ts')
-  assert.match(doctree, /title: t\('ui\.doctree\.emptyTitle'\)[\s\S]*?hint: t\('ui\.doctree\.empty'\)[\s\S]*?primary: \{ label: t\('ui\.doctree\.newNotebook'\)[\s\S]*?secondary: \{ label: t\('ui\.doctree\.goJournal'\)/)
+  // 旧「资料库目录」已退役。实际资料库走同一共享空态，主操作是直接新建文档。
+  const library = read('src/app/wiring/library.ts')
+  assert.match(doctree, /this\.emptyEl\.replaceChildren\(emptyState\(this\.skin\.empty\(this\)\)\)/)
+  assert.match(library, /empty: \(\) => \(\{[\s\S]*?title: t\('ui\.lib\.sideEmptyTitle'\)[\s\S]*?hint: t\('ui\.lib\.sideEmptyHint'\)[\s\S]*?primary: \{ label: t\('ui\.lib\.newDoc'\), onClick: \(\) => open\(create\('', ''\)\) \}/)
   assert.match(doctree, /title: t\('ui\.doctree\.noMatchTitle'\)[\s\S]*?primary: \{ label: t\('ui\.doctree\.clearSearch'\)/)
   const trash = read('src/ui/dock/dock-content.ts')
   assert.match(trash, /emptyState\(\{[\s\S]*?title: t\('ui\.dock\.trashEmpty'\)[\s\S]*?hint: t\('ui\.dock\.trashHint'\)[\s\S]*?primary: \{ label: t\('ui\.dock\.trashGoJournal'\)[\s\S]*?secondary: \{ label: t\('ui\.dock\.trashGoLibrary'\)/)
@@ -166,7 +169,7 @@ test('05 空态：公共原语「标题 + 一句解释 + 紫主按钮 + 次入�
   assert.match(read('src/styles/view-table.css'), /\.tv-empty-action\s*\{[^}]*background:\s*var\(--ui-accent\);[^}]*color:\s*var\(--ui-paper\);/s)
   // 文案中英齐全
   for (const k of [
-    'ui.doctree.emptyTitle', 'ui.doctree.goJournal', 'ui.doctree.noMatchTitle', 'ui.doctree.noMatchHint', 'ui.doctree.clearSearch',
+    'ui.lib.sideEmptyTitle', 'ui.lib.sideEmptyHint', 'ui.lib.newDoc', 'ui.doctree.noMatchTitle', 'ui.doctree.noMatchHint', 'ui.doctree.clearSearch',
     'ui.dock.trashGoJournal', 'ui.dock.trashGoLibrary', 'ui.search.emptyHint', 'ui.empty.tryAnother',
     'ui.slash.fullMenu', 'ui.slash.footer', 'ui.slash.fullFooter', 'menu.group.common',
   ] as const) {
