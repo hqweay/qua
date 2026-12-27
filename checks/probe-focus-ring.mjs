@@ -69,7 +69,6 @@ const SECTIONS = /section: \{ type: 'string', enum: \[([^\]]*)\]/.exec(readFileS
 const FACES = {
   主界面: async () => {},
   资料库: (page) => invoke(page, 'core.longlib/open'),
-  目录: (page) => invoke(page, 'core.doctree/show'),
   竖排页签: (page) => invoke(page, 'core.tab/toggle-vertical'),
   搜索: (page) => invoke(page, 'core.search/open'),
   页内查找: (page) => invoke(page, 'core.find/open'),

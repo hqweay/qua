@@ -150,26 +150,25 @@ test('页签图标可显式配置：自定义优先、清空回落内容派生�
   assert.equal(normalizePrefs(undefined).dock.left.tabs[0]!.icon, undefined, '缺省不写 icon，继续按内容派生')
 })
 
-test('面板候选表：顺序固定为资料库/资料库目录/助手/搜索/复习/目录归属/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
+test('面板候选表：顺序固定为资料库/助手/搜索/复习/目录归属/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
   const items = dockPanelItems({ assistantAvailable: true, hasBlocks: true })
   assert.deepEqual(
     items.map((i) => i.id),
-    ['longlib', 'doctree', 'assistant', 'search', 'cards', 'belongs', 'library', 'calendar', 'trash', 'shortcut', 'blank-tab'],
+    ['longlib', 'assistant', 'search', 'cards', 'belongs', 'library', 'calendar', 'trash', 'shortcut', 'blank-tab'],
   )
   assert.equal(items.every((i) => i.disabledReason === undefined), true, '空页签且桌面版可用时都可选')
   assert.equal(items[0]!.label, 'ui.lib.title')
   assert.equal(items[0]!.icon, 'lucide:library')
-  assert.equal(items[1]!.label, 'ui.dock.panel.doctree')
-  assert.equal(items[2]!.label, 'ui.dock.panel.assistant')
-  assert.equal(items[2]!.icon, 'lucide:sparkles')
-  assert.equal(items[3]!.icon, 'lucide:search')
-  assert.equal(items[4]!.icon, 'lucide:square-stack')
-  assert.equal(items[5]!.icon, 'lucide:list-tree')
-  assert.equal(items[6]!.icon, 'lucide:library')
-  assert.equal(items[7]!.icon, 'lucide:calendar-days')
-  assert.equal(items[8]!.icon, 'lucide:trash-2')
-  assert.equal(items[9]!.icon, 'lucide:pin')
-  assert.equal(items[10]!.icon, 'lucide:square-plus')
+  assert.equal(items[1]!.label, 'ui.dock.panel.assistant')
+  assert.equal(items[1]!.icon, 'lucide:sparkles')
+  assert.equal(items[2]!.icon, 'lucide:search')
+  assert.equal(items[3]!.icon, 'lucide:square-stack')
+  assert.equal(items[4]!.icon, 'lucide:list-tree')
+  assert.equal(items[5]!.icon, 'lucide:library')
+  assert.equal(items[6]!.icon, 'lucide:calendar-days')
+  assert.equal(items[7]!.icon, 'lucide:trash-2')
+  assert.equal(items[8]!.icon, 'lucide:pin')
+  assert.equal(items[9]!.icon, 'lucide:square-plus')
 })
 
 test('面板候选表：多实例可重复添加，面板不再因已存在而禁用；助手不可达/无块才禁用', () => {
@@ -178,7 +177,7 @@ test('面板候选表：多实例可重复添加，面板不再因已存在而�
   const byId = new Map(items.map((i) => [i.id, i]))
   assert.equal(byId.get('assistant')!.disabledReason, 'ui.dock.panel.desktopOnly')
   assert.equal(byId.get('assistant')!.hint, undefined)
-  for (const id of ['longlib', 'doctree', 'search', 'belongs', 'library', 'calendar', 'trash']) {
+  for (const id of ['longlib', 'search', 'belongs', 'library', 'calendar', 'trash']) {
     assert.equal(byId.get(id)!.disabledReason, undefined, `${id} 可重复添加实例`)
   }
   assert.equal(byId.get('shortcut')!.disabledReason, 'ui.dock.panel.noBlocks')
@@ -200,7 +199,6 @@ test('页签/启动器文案键中英齐全', () => {
     'ui.dock.addPanel',
     'ui.dock.launcherTitle',
     'ui.lib.title',
-    'ui.dock.panel.doctree',
     'ui.dock.panel.assistant',
     'ui.dock.panel.search',
     'ui.dock.panel.belongs',

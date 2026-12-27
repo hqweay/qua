@@ -18,12 +18,9 @@ export interface CodeProjection {
   readonly el: HTMLElement
   /** 模型变了（外部写入／撤销／换语言）：按当前块重画 */
   update(block: Block): void
+  /** 点它有自己的含义（表格行、按钮）：壳不把单击当成「要改源码」 */
+  ownsClicks?(): boolean
   dispose(): void
-}
-
-/** 语言 → 投影的**纯判据**：图表语言给图表投影，其余一律代码文本（含未知语言） */
-export function projectionIdFor(lang: string): 'mermaid' | 'text' {
-  return canonicalLang(lang) === 'mermaid' ? 'mermaid' : 'text'
 }
 
 /**

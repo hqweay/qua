@@ -10,6 +10,7 @@
 *.ico binary
 *.icns binary
 *.woff2 binary
+*.mp4 binary
 
 # pnpm lockfile 不要参与语言统计，也便于 review 时折叠
 pnpm-lock.yaml linguist-generated=true

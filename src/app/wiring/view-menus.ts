@@ -158,7 +158,7 @@ function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => voi
     rows.push({
       id: `embed/view/${v.id}`,
       label: viewNameOf(v, (k) => t(`ui.view.kind.${k}`)),
-      icon: v.kind === 'list-table' ? 'lucide:table-properties' : 'lucide:table',
+      icon: VIEW_KIND_ICON[v.kind],
       group: 'embed/views',
       ...(ref.view === v.id ? { selected: true } : {}),
     })
@@ -353,7 +353,7 @@ function viewMenuModel(
               ? v.tabs?.direction === 'vertical'
                 ? 'lucide:panel-left'
                 : 'lucide:panel-top'
-              : 'lucide:table',
+              : VIEW_KIND_ICON[v.kind],
       ...(v.filter ? { hint: t('ui.view.slice') } : {}),
       ...(active?.id === v.id ? { selected: true } : {}),
     })
@@ -383,6 +383,9 @@ function viewMenuModel(
           ...(current === value ? { selected: true } : {}),
         })
       }
+    }
+    if (active.kind === 'columns' && active.columns) {
+      rows.push({ id: 'view/columns-equal', label: t('ui.columns.equal'), icon: 'lucide:columns-2', group: 'view/6-layout' })
     }
     /** 导图的铺开方向：双侧／单侧向右。纯渲染差异 ⇒ 配置位，与页签方向同一组 */
     if (active.kind === 'mindmap') {
@@ -493,6 +496,8 @@ function viewMenuModel(
           { owner, viewId: active.id, direction: id.slice('view/tabs-dir/'.length) },
           'menu',
         )
+      } else if (id === 'view/columns-equal' && active) {
+        void getRegistry().invoke('core.view/set-column-widths', { owner, viewId: active.id, widths: null }, 'menu')
       } else if (id.startsWith('view/mindmap-dir/') && active) {
         void getRegistry().invoke(
           'core.view/set-mindmap-direction',

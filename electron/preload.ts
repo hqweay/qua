@@ -225,6 +225,10 @@ const qua = {
   /** 一页候选 id（按文档序的 keyset：`after` 是上一页最后一条的 path）；主进程只执行 */
   candidates: (plan: unknown, after: string | null, limit: number): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/candidates', plan, after, limit),
+  /** 用户写的 SQL：只读进程执行，只看得到公开的那几张表 */
+  sql: (sql: string, self: string | null, today: string, values: Record<string, string | number | null>): Promise<unknown> =>
+    ipcRenderer.invoke('qua:library/sql', sql, self, today, values),
+  widgetPut: (html: string): Promise<unknown> => ipcRenderer.invoke('qua:widget/put', html),
   /** 候选装载：块＋祖先链（可选一层子级） */
   tree: (ids: readonly string[], withChildren: boolean): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/tree', ids, withChildren),
@@ -242,7 +246,7 @@ const qua = {
   /** 顶层根清单（派生表流式重建用） */
   roots: (): Promise<unknown> => ipcRenderer.invoke('qua:library/roots'),
   /** 入向关系按目标批查（引用角标的全库计数；派生表未 ready 时 rows 空＋ready:false） */
-  relations: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/relations', ids),
+  relations: (ids: readonly string[], notesInSubtrees?: boolean): Promise<unknown> => ipcRenderer.invoke('qua:library/relations', ids, notesInSubtrees),
   /** 派生位置行按块批查（增量维护：存量前缀／父前缀／前兄弟的存量段） */
   indexRows: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/index-rows', ids),
   /** 一个落点的库后继（`parent` 下 `left = ?` 的那一行；`left` 为 null ＝ 层首） */

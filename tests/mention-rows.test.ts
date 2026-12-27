@@ -169,7 +169,9 @@ test('正文命中行的显示投影：引用锚文本不被 plainText 丢掉', 
   const rows = rowsOf([target, source], '一下')
   const hit = rows.find((r) => r.id === 'retrieval/block/source')
   assert.ok(hit, `正文命中应进候选：${JSON.stringify(rows.map((r) => r.id))}`)
-  assert.equal(hit!.label, '同步一下', '行要显示呈现投影，而不是只剩纯文本')
+  assert.equal(hit!.label, '同步一下', '落笔原值不加入展示括号')
+  assert.equal(hit!.parts?.map((p) => p.text).join(''), '[同步]一下', '只装饰实际引用片段')
+  assert.deepEqual(hit!.pick, { kind: 'block', id: source.id, name: '同步一下' })
   assert.deepEqual(hit!.parts?.filter((p) => p.mark).map((p) => p.text), ['一下'], '查询词仍要打标')
 })
 

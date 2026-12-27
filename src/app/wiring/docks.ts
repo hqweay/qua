@@ -174,8 +174,6 @@ export type DocksDeps = {
   deckCard: (key: string) => HTMLElement
   /** 入口按钮右上角的数字（没有就不画） */
   commandCount: (command: string) => number
-  /** 资料库目录：展开与搜索是每个实例自己的视图状态，树本身只有一份 */
-  createDocTree: () => { sync: () => DockCard }
   /** 独立「资料库」体验面（Quiet 复刻）：整窗专属面；sync 时贴到 body，关闭时摘掉并关掉这张整面页签 */
   createLibraryTree: () => { sync: () => DockCard; dispose?: () => void }
   /** 侧槽开合的唯一写路径（窄条点当前那一格＝收起） */
@@ -527,7 +525,7 @@ export function setupDocks(deps: DocksDeps) {
     loadDoc: (id, then) => deps.ensureDoc([id], whenDocLoaded(deps.kb, id, then)),
     onTrashToggled: () => renderDocks(),
     goJournal: () => void deps.getRegistry().invoke('core.journal/today', {}, 'dock'),
-    goLibrary: () => openFullPanel('left', { kind: 'derived', card: 'doctree', instance: uuidv7Hex() }),
+    goLibrary: () => openFullPanel('left', { kind: 'derived', card: 'longlib' }),
     confirm: (o) => deps.confirm(o),
   }
 
@@ -605,15 +603,6 @@ export function setupDocks(deps: DocksDeps) {
       })
       belongsTrees.set(id, inst)
     }
-    return inst
-  }
-
-  const docTrees = new Map<string, { sync: () => DockCard }>()
-
-  function ensureDocTree(side: 'left' | 'right', tabId: string, key: string): { sync: () => DockCard } {
-    const id = viewKey(side, tabId, key)
-    const inst = docTrees.get(id) ?? deps.createDocTree()
-    docTrees.set(id, inst)
     return inst
   }
 
@@ -1036,7 +1025,6 @@ export function setupDocks(deps: DocksDeps) {
     }
     for (const k of [...trashCards.keys()]) if (!live.has(k)) trashCards.delete(k)
     for (const k of [...belongsTrees.keys()]) if (!live.has(k)) belongsTrees.delete(k)
-    for (const k of [...docTrees.keys()]) if (!live.has(k)) docTrees.delete(k)
   }
 
   function renderDocks(): void {
@@ -1420,9 +1408,6 @@ export function setupDocks(deps: DocksDeps) {
     switch (id) {
       case 'longlib':
         openFullPanel(side, { kind: 'derived', card: 'longlib' })
-        return
-      case 'doctree':
-        openFullPanel(side, { kind: 'derived', card: 'doctree', instance: uuidv7Hex() })
         return
       case 'search':
         addUtility(side, 'search')
@@ -1951,8 +1936,6 @@ export function setupDocks(deps: DocksDeps) {
     switch (card) {
       case 'longlib':
         return finish(ensureLibraryTree(side, tabId, key).sync())
-      case 'doctree':
-        return finish(ensureDocTree(side, tabId, key).sync())
       case 'library':
         return { id: key, el: ensureLibrary(side, tabId, key).sync() }
       case 'belongs':
@@ -3144,10 +3127,6 @@ export function setupDocks(deps: DocksDeps) {
     assistantDockActive,
     /** 槽被关掉时等滑完再清掉系统面：不让「看不见的激活面」留到下次开槽，也不在滑走前换脸 */
     clearDockSurface: (side: 'left' | 'right'): boolean => clearDockSurfaceAfterSlide(side),
-    /** 目录内容变了：只重画已经摆出来的那几张目录 */
-    syncDocTrees: (): void => {
-      for (const inst of docTrees.values()) inst.sync()
-    },
     addShortcut,
     removeShortcut,
     retargetShortcut,

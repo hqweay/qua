@@ -131,7 +131,7 @@ test('镜像标题/源内焦点携带 tagNav：恢复真实焦点与视觉，离
 test('不抢其他控件与导航返回：refNavSelected 要求编辑面聚焦；切页签/历史键放行；open-selected 不清掉待捕获状态', () => {
   assert.match(
     editor,
-    /refNavSelected:\s*\n\s*this\.tagNav\.active &&\s*\n\s*this\.tagNav\.surfaceFocused\(\) &&\s*\n\s*!this\.bsel\.hasBlockSelection\(\) &&\s*\n\s*!this\.probe\.isComposing/,
+    /refNavSelected:\s*\n\s*this\.tagNav\.selectedTarget\(\) !== null &&\s*\n\s*this\.tagNav\.surfaceFocused\(\) &&\s*\n\s*!this\.bsel\.hasBlockSelection\(\) &&\s*\n\s*!this\.probe\.isComposing/,
     '焦点在输入框/按钮等控件上时选中态不抢绑定',
   )
   assert.match(

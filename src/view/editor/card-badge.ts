@@ -13,7 +13,7 @@ export interface CardBadgeSource {
   count: (homeId: string) => number
   open: (homeId: string) => void
   /** 打开某一行的「这一行的卡」 */
-  panel: (blockId: string) => void
+  panel: (blockId: string, chip: HTMLElement) => void
 }
 
 let source: CardBadgeSource | null = null
@@ -42,10 +42,19 @@ export function syncCardChip(row: HTMLElement, block: Block, siblings: () => rea
     chip.className = 'blk-cards tag-chip card-badge'
     chip.contentEditable = 'false'
     chip.setAttribute('role', 'button')
+    chip.setAttribute('aria-haspopup', 'dialog')
+    chip.setAttribute('aria-expanded', 'false')
+    chip.tabIndex = 0
+    chip.addEventListener('keydown', (e) => {
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== ' ')) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) (e.currentTarget as HTMLElement).click()
+    })
     chip.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      source?.panel(row.dataset.blockId ?? '')
+      source?.panel(row.dataset.blockId ?? '', e.currentTarget as HTMLElement)
     })
     const flow = row.querySelector(':scope > .blk-flow')
     if (flow) flow.after(chip)

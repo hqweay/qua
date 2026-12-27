@@ -327,6 +327,7 @@ const switchView = async (page, scope, label) => {
   await page.locator(`${scope} .qv-view-current`).first().click()
   await page.waitForTimeout(180)
   await page.locator('.viewgrid [data-view-pick]', { hasText: label }).first().click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
 }
 
@@ -439,6 +440,7 @@ const pickDerivedView = async (page, kind) => {
   await page.locator('#editor .mount-derived-view-btn').first().click()
   await page.waitForTimeout(150)
   await page.locator(`.viewgrid [data-view-pick="${kind}"]`).click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
 }
 
@@ -6495,6 +6497,91 @@ await check('T194c 派生栏抬头不跟每条 store 通知重建（打字/新�
   return '打字与新建子块后：抬头条数、表格视图体与行节点都还是同一份'
 })
 
+await check('T194v 换视图直接露出本视图设置：四格切换、同层编辑、键盘与窄窗', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      q.invoke('core.block/focus-block', { blockId: q.pages()[0].id })
+    })
+    await mountTab(page, 'refs')
+    const trigger = page.locator('#editor .mount-derived-view-btn').first()
+    await trigger.click()
+    const panel = page.locator('.popover.viewgrid-inline')
+    const body = panel.locator('.viewgrid-settings')
+    const checkTab = async (id, control) => {
+      await panel.locator(`[data-view-pick="${id}"]`).click()
+      await body.locator(control).first().waitFor({ state: 'visible', timeout: 4000 })
+      assert(await body.getAttribute('data-view-settings') === id, '设置须属于选中的 ' + id)
+      assert(await page.locator('.popover').count() === 1 && await panel.locator('[data-view-act="options"]').count() === 0, '不应需要额外一层入口')
+    }
+    await checkTab('outline', '[data-paths-opt]')
+    await checkTab('cards', '[data-focus-key="cards-preset-gallery"]')
+    await body.locator('[data-focus-key="cards-preset-gallery"]').click()
+    await body.locator('[data-gallery-title="hide"]').click()
+    assert(await body.locator('[data-gallery-title="hide"]').getAttribute('data-active') === '1', '卡片的标题设置应即时生效')
+    await checkTab('table', '[data-focus-key="display-custom"]')
+    assert(await body.locator('[data-gallery-title], [data-dirpick-key="cal-start"], [data-paths-opt]').count() === 0, '表格不能残留别的视图设置')
+    await checkTab('calendar', '[data-dirpick-key="cal-start"]')
+    await panel.locator('[data-view-pick="calendar"]').focus()
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    await body.locator('[data-focus-key="display-custom"]').waitFor()
+    assert(await body.getAttribute('data-view-settings') === 'table', '键盘也要切到对应的设置')
+    await checkTab('cards', '[data-gallery-title="hide"]')
+    await page.keyboard.press('Escape')
+    assert(await panel.count() === 0, 'Escape 收起面板')
+    await trigger.click()
+    await panel.locator('[data-gallery-title="hide"][data-active="1"]').waitFor()
+    await page.setViewportSize({ width: 360, height: 520 })
+    const fits = await panel.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return r.width <= innerWidth && el.scrollWidth <= el.clientWidth + 1 && r.height <= innerHeight
+    })
+    assert(fits, '窄窗设置应纵向滚动，不向右溢出')
+    return '大纲路径、卡片样式、表格列、日历日期就在选中视图下；切换、重开仍保持配置'
+  } finally { await ctx.close() }
+})
+
+await check('T194w 查询视图同层切换：配置只写当前视图，选值不关面板', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    const qid = await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      const p = q.pages()[0].id
+      q.invoke('core.page/open', { pageId: p })
+      q.invoke('core.query/create', { name: '视图选项直达', spec: { where: { any: [{ text: 'the' }] } }, parentId: p })
+      const id = q.allBlocks().find((b) => b.text === '视图选项直达').id
+      q.invoke('core.block/focus-block', { blockId: id })
+      return id
+    })
+    const button = page.locator(`.queryview[data-view-owner="b:${qid}"] .qv-view-current`).first()
+    await button.click()
+    const panel = page.locator('.popover.viewgrid-inline')
+    for (const [kind, selector] of [
+      ['outline', 'viewopt/paths'], ['cards', 'viewopt/cards/preset'],
+      ['table', 'viewopt/display/custom'], ['calendar', 'start'],
+    ]) {
+      await panel.locator(`[data-view-pick="${kind}"]`).click()
+      await panel.locator(`[data-view-settings="${kind}"] [data-view-opt="${selector}"]`).waitFor()
+      assert(await panel.locator('[data-view-act="view/options"], [data-view-opt="viewopt/display"]').count() === 0, '不能残留总入口')
+      if (kind === 'cards') {
+        await panel.locator('[data-view-opt="viewopt/cards/preset"]').click()
+        await panel.locator('[data-view-opt="viewopt/cards/preset/gallery"]').click()
+        await panel.locator('[data-view-opt="viewopt/cards/title"]').waitFor()
+      }
+    }
+    await panel.locator('[data-view-pick="cards"]').click()
+    await panel.locator('[data-view-opt="viewopt/cards/title"]').waitFor()
+    await page.keyboard.press('Escape')
+    await button.click()
+    await panel.locator('[data-view-settings="cards"] [data-view-opt="viewopt/cards/title"]').waitFor()
+    return '各看法对应配置直接出现，选画廊不关窗、切回或重新打开仍保留'
+  } finally { await ctx.close() }
+})
+
 await check('T194b 引用含属性引用：kind 过滤可切；标签页默认落「关联」', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -6522,17 +6609,17 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
   await page.waitForTimeout(200)
   const initial = await page.evaluate(() => ({
     count: document.querySelectorAll('#editor .mount-editor > .sec').length,
-    chips: [...document.querySelectorAll('.popover.lenspop .mount-derived-kind')].map((e) => e.textContent ?? ''),
+    chips: [...document.querySelectorAll('.viewgrid-settings .mount-derived-kind')].map((e) => e.textContent ?? ''),
     rows: document.querySelectorAll('#editor .mount-editor .blk').length,
   }))
   assert(initial.count >= 1 && initial.rows >= 1, `属性引用应进「引用」栏：${JSON.stringify(initial)}`)
   assert(initial.chips.some((x) => x.includes('属性')), `应有「属性」过滤 chip：${JSON.stringify(initial.chips)}`)
   const has = (id) => !!document.querySelector(`#editor .mount-editor .blk[data-block-id="${id}"]`)
   assert(await page.evaluate(has, setup.src), '属性引用源应在「全部」里')
-  await page.locator('.popover.lenspop .mount-derived-kind[data-kind="inline"]').click()
+  await page.locator('.viewgrid-settings .mount-derived-kind[data-kind="inline"]').click()
   await page.waitForTimeout(250)
   assert(!(await page.evaluate(has, setup.src)), '切到「正文」后，只靠属性引用的源不该再出现')
-  await page.locator('.popover.lenspop .mount-derived-kind[data-kind="all"]').click()
+  await page.locator('.viewgrid-settings .mount-derived-kind[data-kind="all"]').click()
   await page.waitForTimeout(250)
   assert(await page.evaluate(has, setup.src), '切回「全部」后属性引用源回来')
   await page.keyboard.press('Escape')
@@ -10536,6 +10623,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-derived-view-btn').click()
   await page.waitForTimeout(200)
   await page.locator('.viewgrid [data-view-pick="table"]').click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
   const tableEmpty = await page.evaluate(() => {
     const el = document.querySelector('#editor .sec > .sec-mount .mount[data-open="1"]')
@@ -10553,6 +10641,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-derived-view-btn').click()
   await page.waitForTimeout(200)
   await page.locator('.viewgrid [data-view-pick="calendar"]').click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
   // 日历留脚手架：先点今日格钻到日视图（月格本身也是脚手架，空着照画）
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .vc-day[data-today="1"]').click()
@@ -10569,6 +10658,7 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   await page.locator('#editor .sec > .sec-mount .mount[data-open="1"] .mount-derived-view-btn').click()
   await page.waitForTimeout(200)
   await page.locator('.viewgrid [data-view-pick="outline"]').click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(350)
 
   // 收为一件：local 栏（今天的待办）的 ViewHost 抬头整件进 tab 行右簇（与派生簇同一槽），
@@ -17630,8 +17720,8 @@ await check('T112b 副别名点名插入：行显别名、锚文本跟随别名�
     })
     await page.waitForTimeout(120)
     await page.keyboard.type(typed)
-    // 面包屑在标题之前；只比标题，块候选须有展示用方括号，落笔目标仍由后面的模型断言校验。
-    const expected = typed.startsWith('@') ? `[${startsWith}]` : startsWith
+    // 面包屑在标题之前；只比候选自身的原名（普通正文不加展示用括号）。
+    const expected = startsWith
     await page.waitForFunction(
       (want) => [...document.querySelectorAll('.layer-item .layer-label')].some((el) => el.textContent?.trim() === want),
       expected,
@@ -18823,9 +18913,9 @@ await check('T121 块窗口 body 的挂载区引用栏与正文同一种东西�
    */
   const togglePaths = async () => {
     await page.locator(`${card} .mount-derived-view-btn`).click()
-    await page.locator('.viewgrid [data-view-act="options"]').click()
+    await page.locator('.viewgrid-settings .vopt').waitFor({ state: 'visible' })
     await page.waitForTimeout(150)
-    await page.locator('.popover.lenspop [data-paths-opt]:not([data-active="1"])').first().click()
+    await page.locator('.viewgrid-settings [data-paths-opt]:not([data-active="1"])').first().click()
     await page.keyboard.press('Escape')
   }
   await togglePaths()
@@ -27744,6 +27834,12 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   assert(keysPage.themeGone, '主题页的身体不该留在 DOM 里')
   assert(keysPage.rows > 0, '快捷键页要有键位行')
 
+  // 默认收折；键盘打开历史组之后再录制键位。
+  const historyToggle = page.locator('[data-settings-key-toggle="menu.cat.history"]')
+  assert(await historyToggle.getAttribute('aria-expanded') === 'false')
+  await historyToggle.focus()
+  await page.keyboard.press('Enter')
+  assert(await historyToggle.getAttribute('aria-expanded') === 'true')
   // 捕获：点「撤销」那一行的键位 chip → 按 ⌘U ⇒ 行内变成 ⌘U ＋「自定义」
   const undoRow = '[data-settings-key="core.history/undo|null"]'
   await page.locator(`${undoRow} .settings-key-chip`).first().click()
@@ -27889,24 +27985,45 @@ await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自�
   await page.waitForTimeout(500)
   const total = await page.evaluate(() => document.querySelectorAll('.settings-key-row').length)
   assert(total > 50, `快捷键页要有全量清单打底：${total}`)
+  const groups = await page.evaluate(() => {
+    const groups = [...document.querySelectorAll('.settings-key-category')]
+    const ids = groups.flatMap((g) => [...g.querySelectorAll('[data-settings-key]')].map((el) => el.dataset.settingsKey))
+    return {
+      groups: groups.map((g) => ({ id: g.dataset.settingsKeyGroup, count: g.querySelectorAll('[data-settings-key]').length })),
+      total: ids.length, unique: new Set(ids).size,
+      search: document.querySelector('[data-settings-key="core.search/open|null"]')?.closest('.settings-key-category')?.dataset.settingsKeyGroup,
+    }
+  })
+  assert(groups.groups.length >= 7 && groups.groups.every((g) => g.count > 0) && groups.total === total && groups.unique === total && groups.search === 'ui.settings.keysGroup.search', JSON.stringify(groups))
+  assert(await page.locator('[data-settings-key-toggle][aria-expanded="true"]').count() === 0, '所有默认折叠')
+  const editorGroup = page.locator('[data-settings-key-toggle="ui.settings.keysGroup.edit"]')
+  await editorGroup.click()
 
   await page.locator('[data-settings-keys-search]').click()
+  const ring = await page.evaluate(() => {
+    const input = document.querySelector('[data-settings-keys-search]')
+    return { inner: getComputedStyle(input).boxShadow, outer: getComputedStyle(input.parentElement).boxShadow, focused: document.activeElement === input }
+  })
+  assert(ring.focused && ring.inner === 'none' && ring.outer !== 'none', `组合搜索框只画一圈焦点环：${JSON.stringify(ring)}`)
   await page.keyboard.type('撤销')
   await page.waitForTimeout(300)
   const byName = await page.evaluate(() => ({
     n: document.querySelectorAll('.settings-key-row').length,
     undo: document.querySelector('[data-settings-key="core.history/undo|null"]') !== null,
     focusBack: document.activeElement?.dataset?.settingsKeysSearch === '',
+    emptyGroups: [...document.querySelectorAll('.settings-key-category')].filter((g) => !g.querySelector('[data-settings-key]')).length,
     count: document.querySelector('[data-settings-keys-count]')?.textContent ?? '',
   }))
   assert(byName.undo && byName.n < total, `按名过滤后只留相关行且撤销行在场：${JSON.stringify(byName)}`)
-  assert(byName.focusBack, '输入时焦点必须留在搜索框（整面重画会把它换掉）')
+  assert(byName.focusBack && byName.emptyGroups === 0, '输入时焦点留在搜索框，空组不露出')
+  assert(await page.locator('[data-settings-key-toggle][aria-expanded="false"]').count() === 0, '搜索匹配组自动展开')
   assert(byName.count.includes('/'), `过滤时要报计数：${JSON.stringify(byName)}`)
 
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   const cleared = await page.evaluate(() => document.querySelectorAll('.settings-key-row').length)
   assert(cleared === total, `Esc 清空查询回全量：${cleared}/${total}`)
+  assert(await editorGroup.getAttribute('aria-expanded') === 'true' && await page.locator('[data-settings-key-toggle][aria-expanded="true"]').count() === 1, '清空查询恢复手动展开状态')
 
   // 按 chord 录入反查：⌘K 归谁，不用把字形拼出来
   await page.locator('[data-settings-keys-record]').click()
@@ -27995,6 +28112,64 @@ await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自�
  * **设置 · AI 页**：它是**设备级**资源，单独一页（不塞进同步页——那是库级）。
  * web 宿主没有模型桥 ⇒ 说一句实话，不画一屏点不动的控件。
  */
+
+await check('M3p 快捷键插件分组：真实 owner 分隔、默认收折、搜索及插件重绑', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => {
+      const q = window.__qua
+      const reg = q.__registry
+      const register = (name, title, owner) => reg.register({
+        name, title, capability: 'plugin', undoable: false, version: '1',
+        category: '编辑器', keyword: title, keywords: [owner.name], pluginOwner: owner,
+      }, () => true)
+      window.__smokePluginOffA = register('fixture.alpha/one', '测试器甲指令一', { id: 'fixture-a', name: '测试器甲' })
+      window.__smokePluginOffA2 = register('fixture.alpha/two', '测试器甲指令二', { id: 'fixture-a', name: '测试器甲' })
+      window.__smokePluginOffB = register('fixture.beta/one', '测试器乙指令一', { id: 'fixture-b', name: '测试器乙' })
+      q.invoke('core.settings/open', { section: 'keys' })
+    })
+    const a = page.locator('[data-settings-key-group="plugin:fixture-a"]')
+    const b = page.locator('[data-settings-key-group="plugin:fixture-b"]')
+    await a.waitFor()
+    const shape = await page.evaluate(() => {
+      const groups = [...document.querySelectorAll('.settings-key-category')]
+      return groups.map((g) => ({
+        id: g.dataset.settingsKeyGroup, plugin: g.hasAttribute('data-plugin-group'),
+        count: g.querySelectorAll('[data-settings-key]').length, open: g.querySelector('button').getAttribute('aria-expanded'),
+      }))
+    })
+    assert(shape.every((g) => g.open === 'false') && shape.at(-2).id === 'plugin:fixture-a' && shape.at(-2).count === 2 &&
+      shape.at(-1).id === 'plugin:fixture-b' && shape.at(-1).count === 1 && shape.slice(0,-2).every((g) => !g.plugin), JSON.stringify(shape))
+    const headerA = a.locator('[data-settings-key-toggle]')
+    await headerA.focus()
+    await page.keyboard.press('Enter')
+    assert(await headerA.getAttribute('aria-expanded') === 'true' && await b.locator('[data-settings-key-toggle]').getAttribute('aria-expanded') === 'false')
+    const input = page.locator('[data-settings-keys-search]')
+    await input.fill('测试器乙')
+    await b.waitFor()
+    assert(await a.count() === 0 && await b.locator('[data-settings-key-toggle]').getAttribute('aria-expanded') === 'true', '匹配插件自动打开，其他组不出现')
+    const pluginRow = b.locator('[data-settings-key="fixture.beta/one|null"]')
+    await pluginRow.locator('.settings-key-chip').click()
+    await page.keyboard.press(`${MOD}+Alt+Shift+8`)
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('[data-settings-key="fixture.beta/one|null"] .settings-key-mark')?.textContent === '自定义')
+    await input.fill('')
+    await a.waitFor()
+    assert(await a.locator('[data-settings-key-toggle]').getAttribute('aria-expanded') === 'true' &&
+      await b.locator('[data-settings-key-toggle]').getAttribute('aria-expanded') === 'false', '清空查询恢复此前手动展开状态')
+    await page.evaluate(() => {
+      window.__smokePluginOffA()
+      window.__smokePluginOffA2()
+      window.__qua.invoke('core.settings/open', { section: 'keys' })
+    })
+    await a.waitFor({ state: 'detached' })
+    assert(await b.count() === 1, '卸载一个插件不影响另一个插件命令')
+    return '插件 owner 分隔、底部顺序、独立收折、匹配组自动打开、插件键位自定义、卸载清单通过'
+  } finally {
+    await ctx.close()
+  }
+})
+
 await check('M3c 设置 AI 页：单独一页；web 无桥只说一句；无配置时命令给可行动提示', async () => {
   const { ctx, page } = await freshPage(browser, base)
 
@@ -30422,18 +30597,18 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
       configRows.addTabs,
     `视图右上角要直接给配置与新建：${JSON.stringify(configRows)}`,
   )
-  // 视图选项在同一浮层里下钻成二级菜单（不再另开一张弹窗）；返回回到换视图面板
-  await page.locator('.viewgrid [data-view-act="view/options"]').click()
-  await page.waitForSelector('.popover.viewgrid.viewmenu', { timeout: 4000 })
+  // 当前视图配置与布局操作同屏；筛选细节可进入，再返回选项首层。
+  await page.waitForSelector('.popover.viewgrid .viewgrid-settings.viewmenu', { timeout: 4000 })
   const optMenu = await page.evaluate(() => ({
     pops: document.querySelectorAll('.popover').length,
-    head: document.querySelector('.viewmenu-title')?.textContent ?? '',
+    direct: !document.querySelector('[data-view-act="view/options"]') && Boolean(document.querySelector('.viewgrid-settings')),
     rows: [...document.querySelectorAll('.viewmenu-row')].map((e) => e.dataset.viewOpt ?? ''),
   }))
   assert(
-    optMenu.pops === 1 && optMenu.head === '视图选项' && optMenu.rows.includes('viewopt/filter'),
+    optMenu.pops === 1 && optMenu.direct && optMenu.rows.includes('viewopt/filter'),
     `视图选项应是同一浮层里的二级菜单：${JSON.stringify(optMenu)}`,
   )
+  await pickHeadOption(page, 'viewopt/filter')
   await page.locator('.viewmenu-back').click()
   await page.waitForTimeout(200)
   const backGrid = await page.evaluate(
@@ -35608,14 +35783,14 @@ await check('T243 搜索面：长块预览滚到命中处并高亮；空态点�
   assert(firstGroup.prevLabel === '标签与页面', `标签名字命中先出「标签与页面」组：${JSON.stringify(firstGroup)}`)
   await page.evaluate(() => {
     const target = [...document.querySelectorAll('#center-surface .search-row')].find(
-      (r) => r.querySelector('.search-row-via')?.textContent === '经由标签',
+      (r) => r.querySelector('.search-row-via')?.textContent === '标签',
     )
     target?.querySelector('.search-row-select')?.click()
   })
   await page.waitForFunction(
     () => {
       const row = document.querySelector('#center-surface .search-row[data-selected="1"]')
-      return row?.querySelector('.search-row-via')?.textContent === '经由标签'
+      return row?.querySelector('.search-row-via')?.textContent === '标签'
     },
     null,
     { timeout: 3000 },
@@ -35623,12 +35798,13 @@ await check('T243 搜索面：长块预览滚到命中处并高亮；空态点�
   await page.waitForTimeout(300)
   const via = await page.evaluate((tagName) => ({
     row: document.querySelector('#center-surface .search-row[data-selected="1"] .search-row-via')?.textContent ?? '',
+    tip: document.querySelector('#center-surface .search-row[data-selected="1"] .search-row-via')?.dataset.tip,
     note: document.querySelector('#center-surface .search-face-preview .blk-context-note')?.textContent ?? '',
     bodyHasWord: (document.querySelector('#center-surface .search-face-preview .blk .tx')?.textContent ?? '').includes(tagName),
   }), tagName)
   assert(via.row !== '', `标签命中的行要标「经由」（扫描降级没有 FTS 的 source，得现算）：${JSON.stringify(via)}`)
   assert(
-    via.note === via.row,
+    via.row === '标签' && via.tip === '经由标签' && via.note === via.tip,
     `左右两处同源（左行与右列都说得出来路，不是一处有一处空）：${JSON.stringify(via)}`,
   )
   assert(!via.bodyHasWord, `前置：正文里没有这个词（否则「经由」是假的）：${JSON.stringify(via)}`)
@@ -36916,7 +37092,7 @@ await check('T263 选区转引用：同名地址复用、没有就新建页、�
     ),
   }))
   assert(bar.open && bar.hasEntry, `单块纯文本选区要有「转为引用」：${JSON.stringify(bar)}`)
-  await pickFromBar('core.editor/selection-to-ref')
+  await page.keyboard.press(`${MOD}+o`)
   await page.waitForFunction(
     (bid) => {
       const walk = (list) => {
@@ -40089,6 +40265,7 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
       return {
         animation: document.querySelector('#scroll > :first-child')?.getAnimations().find((a) => a.id === 'qua-arrive')?.id ?? '',
         duration: document.querySelector('#scroll > :first-child')?.getAnimations().find((a) => a.id === 'qua-arrive')?.effect?.getTiming().duration ?? null,
+        transform: getComputedStyle(document.querySelector('#scroll > :first-child')).transform,
         scrollBehavior: s.scrollBehavior,
         top: Math.round(document.getElementById('scroll').scrollTop),
       }
@@ -40101,12 +40278,12 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   const a = await read()
   assert(a.animation === 'qua-arrive' && a.scrollBehavior === 'auto', `换 tab 应走表面入场，而不是动滚动：${JSON.stringify(a)}`)
   assert(a.top === 0, `新屏仍要从自己的顶部开始：${JSON.stringify(a)}`)
-  assert(a.duration === await page.evaluate(() => { const v = getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-2').trim(); return parseFloat(v) * (v.endsWith('ms') ? 1 : 1000) }), `时长走 --ui-dur-2：${JSON.stringify(a)}`)
+  assert(a.transform === 'none' && a.duration === await page.evaluate(() => { const v = getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-overlay').trim(); return parseFloat(v) * (v.endsWith('ms') ? 1 : 1000) }), `淡入不位移、时长走 --ui-dur-overlay：${JSON.stringify(a)}`)
   await page.waitForTimeout(180)
 
   await clickTab(tabs[0], 0)
   const b = await read()
-  assert(b.animation === 'qua-arrive' && b.scrollBehavior === 'auto' && b.top === 160, `切回来入场重放且位置恢复：${JSON.stringify(b)}`)
+  assert(b.animation === 'qua-arrive' && b.transform === 'none' && b.scrollBehavior === 'auto' && b.top === 160, `切回来入场重放且位置恢复：${JSON.stringify(b)}`)
   await ctx.close()
   return `换 tab 走统一 WAAPI arrive 入场；位置仍按 tab 恢复（0↔160），几何不动`
 })
@@ -41704,8 +41881,9 @@ await check('T299 选择关联目标：默认项等价一键、异名块保留�
     await page.keyboard.up('Shift')
     await page.waitForFunction(() => document.querySelectorAll('.selbar').length === 1, null, { timeout: 3000 })
   }
-  const openPicker = async () => {
-    await pickBar('core.editor/pick-selection-ref')
+  const openPicker = async (byKey = false) => {
+    if (byKey) await page.keyboard.press(`${MOD}+l`)
+    else await pickBar('core.editor/pick-selection-ref')
     await page.waitForSelector('.layer .layer-input', { timeout: 3000 })
     // openMenu 在 rAF 里给焦点；不等到这一刻，↵ 会打进编辑器而不是菜单
     await page.waitForTimeout(400)
@@ -41744,7 +41922,7 @@ await check('T299 选择关联目标：默认项等价一键、异名块保留�
 
   // ① 打开：预填选中的字、首项是精确同名（＝一键默认）；气泡挂起不盖住下拉
   await selectWord()
-  await openPicker()
+  await openPicker(true)
   const opened = await page.evaluate(() => ({
     query: document.querySelector('.layer .layer-input')?.value ?? '',
     focused: document.activeElement === document.querySelector('.layer .layer-input'),
@@ -42943,6 +43121,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   // ⑤ 底部反链栏切到表格：hover 浮层仍按默认大纲呈现（预览不跟随工作面的看法/镜头）
   await page.locator('#editor .sec-mount .mount-derived-view-btn').click()
   await page.locator('.viewgrid [data-view-pick="table"]').click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
   const barTable = await page.evaluate(() => {
     const mount = document.querySelector('#editor .sec-mount .mount')
@@ -43423,21 +43602,20 @@ await check('T441 块预览意图：停住才开（冷热同判据）、移动�
   await page.waitForTimeout(300)
   assert((await peekCount()) === 0, '显式预览 Esc 收起')
 
-  // ③ 行尾标签 chip：普通 hover 不弹大窗，说明照常；按住 ⌘/Ctrl 才预览标签页
+  // ③ 行尾标签 chip 和正文引用同样走停住预览，Ctrl 仍可显式提速。
   await page.mouse.move(5, 5)
   await page.waitForTimeout(300)
   await chip.hover()
-  await page.waitForTimeout(800)
-  assert((await peekCount()) === 0, '行尾标签 chip 普通 hover 不弹大窗')
-  const tipShown = await page.evaluate(() => document.querySelector('.ui-tip')?.style.opacity === '1')
-  assert(tipShown, '标签 chip 普通 hover 应出说明层（预览让位后说明回来）')
-  const chipBox = await chip.boundingBox()
-  assert(chipBox, '前置：标签 chip 要有几何')
+  await page.waitForSelector(`.surface.block-peek .blk[data-block-id="${setup.tag}"]`, { timeout: 2000 })
+  assert((await peekCount()) === 1, '块标签普通 hover 应预览真实标签页')
+  assert(!(await page.evaluate(() => document.querySelector('.ui-tip')?.style.opacity === '1')), '预览不再被重复说明覆盖')
+  await page.keyboard.press('Escape')
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(200)
   await page.keyboard.down(MOD)
-  // 指针已在 chip 上：按下修饰键后动一下，走「同一锚点的显式升级」这条路
-  await page.mouse.move(chipBox.x + 4, chipBox.y + chipBox.height / 2)
+  await chip.hover()
   await page.waitForSelector(`.surface.block-peek .blk[data-block-id="${setup.tag}"]`, { timeout: 1200 })
-  assert((await peekCount()) === 1, '⌘/Ctrl + hover 标签 chip 应预览标签页')
+  assert((await peekCount()) === 1, 'Ctrl 显式预览仍有效')
   await page.keyboard.up(MOD)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
@@ -51807,7 +51985,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
    */
   await openHeadOptions(page)
   const chrome = await page.evaluate(() => {
-    const box = document.querySelector('.popover.viewgrid.viewmenu')
+    const box = document.querySelector('.popover.viewgrid .viewgrid-settings.viewmenu')
     return {
       inPlace: Boolean(box),
       groups: [...(box?.querySelectorAll('.viewgrid-group') ?? [])].map((e) => e.textContent ?? ''),
@@ -51820,7 +51998,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(chrome.inPlace, `视图选项应是同一浮层内的二级菜单（不再另开弹窗）：${JSON.stringify(chrome)}`)
   assert(chrome.groups.includes('卡片') && chrome.groups.includes('显示'), `选项按现在的菜单分组排布：${JSON.stringify(chrome)}`)
   assert(
-    ['viewopt/filter', 'viewopt/sort', 'viewopt/group', 'viewopt/display'].every((id) => chrome.rows.includes(id)),
+    ['viewopt/filter', 'viewopt/sort', 'viewopt/group', 'viewopt/display/custom'].every((id) => chrome.rows.includes(id)),
     `四个轴都从同一张二级菜单进：${JSON.stringify(chrome.rows)}`,
   )
   assert(chrome.infos > 0, `长解释收进行内 ⓘ：${JSON.stringify(chrome)}`)
@@ -51837,7 +52015,6 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     { ownerId: anchor.pageId, viewId: added, propId: pid },
   )
   await page.waitForSelector('.queryview .queryview-filter[data-active="1"]', { timeout: 4000 })
-  await pickHeadOption(page, 'viewopt/display')
   await pickHeadOption(page, 'viewopt/display/custom')
   await pickHeadOption(page, `viewopt/display/field/${pid}`)
   await page.locator(`.viewmenu-row[data-view-opt="viewopt/display/field/${pid}/remove"]`).click()
@@ -53510,19 +53687,19 @@ function viewBtnOf(trigger) {
   return trigger.includes('mount') ? '.mount-derived-view-btn' : '.qv-view-current'
 }
 
-/** 显示哪些内容：在「换视图」面板最下面（派生栏的镜头面板仍走旧弹窗） */
+/** 视图一打开，当场露出这一种看法的设置。 */
 async function openViewSettings(page, scope = '.queryview', trigger = '.queryview-arrange') {
   await page.locator(`${scope} ${viewBtnOf(trigger)}`).first().click()
-  await page.locator('.viewgrid [data-view-act="options"]').click()
+  await page.locator('.viewgrid-settings .vopt').waitFor({ state: 'visible' })
   await page.waitForTimeout(150)
 }
 
-/** 换视图面板 → 「视图选项」二级菜单（同一浮层内下钻；不再另开弹窗） */
+/** 当前视图的设置直接显示；只有具体字段值才进一步下钻。 */
 async function openHeadOptions(page, scope = '.queryview') {
-  await page.locator(`${scope} .qv-view-current`).first().click()
-  await page.waitForTimeout(150)
-  await page.locator('.viewgrid [data-view-act="view/options"]').click()
-  await page.waitForSelector('.popover.viewgrid.viewmenu', { timeout: 4000 })
+  if (!await page.locator('.popover.viewgrid .viewgrid-settings.viewmenu').count()) {
+    await page.locator(`${scope} .qv-view-current`).first().click()
+  }
+  await page.waitForSelector('.popover.viewgrid .viewgrid-settings.viewmenu', { timeout: 4000 })
   await page.waitForTimeout(150)
 }
 
@@ -53535,7 +53712,6 @@ async function pickHeadOption(page, id) {
 /** 换视图面板 → 视图选项 → 显示哪些内容 → 自己选（显示字段清单） */
 async function openHeadDisplayFields(page, scope = '.queryview') {
   await openHeadOptions(page, scope)
-  await pickHeadOption(page, 'viewopt/display')
   await pickHeadOption(page, 'viewopt/display/custom')
 }
 
@@ -55606,7 +55782,7 @@ await check('T592 @/# 同名候选显示来源，镜像首尾左右键落相邻�
   const { page, ctx } = await freshPage(browser, base)
   try {
     await pickerAndMirrorEdges(page)
-    return '来源在上、块候选显示方括号、高亮、实际引用与镜像跨行落点正常'
+    return '来源在上、仅真实引用带方括号、普通正文无附加括号、500px 自适应换行、只读联动预览、窗口缩放、IME、实际引用及镜像跨行落点正常'
   } finally {
     await ctx.close()
   }
@@ -56083,7 +56259,7 @@ await check('T513 改指向按 kind chip 收窄：只迁正文引用，属性引
   await page.waitForTimeout(250)
   await openViewSettings(page, '#editor .mount', '.mount-derived-arrange')
   await page.waitForTimeout(200)
-  await page.locator('.popover.lenspop .mount-derived-kind[data-kind="inline"]').click()
+  await page.locator('.viewgrid-settings .mount-derived-kind[data-kind="inline"]').click()
   await page.waitForTimeout(250)
   const pre = await page.evaluate(({ inlineId, srcProp }) => {
     const has = (id) => !!document.querySelector(`#editor .mount-editor .blk[data-block-id="${id}"]`)
@@ -60407,7 +60583,13 @@ await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中
     const coolOnly = mk('T546-cool-only', [{ t: 'text', v: '酷冷至尊 散热器' }])
     window.__qua.forceForest((forest) => {
       forest.length = 0
-      forest.push(mouseTag, personalTag, mouseOnly, numOnly, coolOnly, mouse999, inline, tagged)
+      const target = mk('T546-qua', [{ t: 'text', v: 'Qua' }])
+      const ref = mk('T546-ref-parent', [{ id: 'T546-crumb-ref', t: 'ref', to: target.id }])
+      const section = mk('T546-editor', [{ t: 'text', v: '编辑器' }])
+      ref.children.push(section)
+      section.children.push(inline)
+      target.children.push(tagged)
+      forest.push(mouseTag, personalTag, mouseOnly, numOnly, coolOnly, mouse999, ref, target)
     })
   })
   await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
@@ -60416,6 +60598,7 @@ await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中
     page.evaluate(() =>
       [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')].map((el) => ({
         id: el.dataset.searchRow ?? '',
+        hint: el.querySelector('.search-row-hint')?.textContent ?? '',
         text: el.querySelector('.search-row-text')?.textContent ?? '',
         marks: [...el.querySelectorAll('.search-row-text mark')].map((m) => m.textContent ?? ''),
         via: el.querySelector('.search-row-via')?.textContent ?? '',
@@ -60453,6 +60636,8 @@ await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中
   for (const q of ['鼠标712', '鼠标 酷冷']) {
     const want = q.includes('酷冷') ? ['鼠标', '酷冷'] : ['鼠标', '712']
     const rows = await waitRows(q, want, false)
+    assert(rows.find((r) => r.id === 'T546-inline')?.hint === '[Qua] › 编辑器' &&
+      rows.find((r) => r.id === 'T546-tags')?.hint === 'Qua', '同名的引用祖先与普通祖先只靠真正的引用区分')
     assert(
       rows.length === 2 && relevantIds.every((id) => rows.some((r) => r.id === id)),
       `「${q}」只命中两种标签表示的两个相关块：${JSON.stringify(rows)}`,
@@ -60756,6 +60941,7 @@ await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与�
   assert(menu.cells.join() === 'outline,cards,table,calendar', `固定四格：${JSON.stringify(menu)}`)
   assert(menu.cur.join() === 'cards' && menu.icon, `当前视图那格应按下且有图标：${JSON.stringify(menu)}`)
   await page.locator('.viewgrid [data-view-pick="table"]').click()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(450)
 
   // ② 选中反馈：行 data-selected ＋ 强调底；抬头选择态换内容，但不藏视图切换（切看法仍可达）

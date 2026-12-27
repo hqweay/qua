@@ -53,6 +53,7 @@ export const STATE_SUBJECT = {
   themeCustomized: 'device',
   libraryTheme: 'library',
   pluginsEnabled: 'device',
+  widgetsAllowed: 'device',
   pluginSettings: 'device',
   bindingRowPrefs: 'device',
   locale: 'device',

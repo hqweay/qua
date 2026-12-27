@@ -58,15 +58,16 @@
   opacity: 0;
 }
 .blk:is(:hover, :focus-within, [data-caret='1']) > .blk-cards,
-.blk-cards[data-asks] {
+.blk-cards[data-asks],
+.blk-cards[aria-expanded='true'] {
   opacity: 1;
 }
 
 /* 这一行的卡 */
 .card-panel {
   display: grid;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: var(--ui-gap-2);
+  padding: 8px 12px;
   font-size: var(--ui-fs-sm);
 }
 .card-panel-row,
@@ -273,12 +274,16 @@
 }
 .card-window[data-placed] {
   position: absolute;
+  animation: none;
 }
 .card-window[data-sized] {
   min-height: 0;
   max-height: none;
 }
 .card-window .card-head {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  touch-action: none;
   cursor: grab;
   user-select: none;
 }
@@ -353,6 +358,22 @@
 .card-head-gap {
   flex: 1;
 }
+.card-window .card-head-gap {
+  display: grid;
+  align-self: stretch;
+  min-inline-size: 28px;
+  place-items: center;
+}
+.card-window .card-head-gap::after {
+  width: 24px;
+  height: 3px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border);
+  content: '';
+}
+.card-window .card-scope-btn {
+  min-width: 0;
+}
 .card-scope-btn,
 .card-head-btn,
 .card-tool,
@@ -423,6 +444,29 @@
   min-width: 0;
   min-height: 0;
   outline: none;
+}
+
+/* 闪卡备注与写备注浮层共用；内容滚动留在各自容器，不叠在底部按钮上。 */
+.card-note-links {
+  min-width: 0;
+  margin-block: 6px;
+}
+.card-note-links > summary {
+  width: fit-content;
+  padding-block: 3px;
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+  font-size: var(--ui-fs-xs);
+}
+.card-note-links .mount {
+  min-width: 0;
+  margin: 0;
+}
+.card-note-links :is(.mount-tabs, .mount-derived-head) {
+  display: none;
+}
+.card-note-links [data-block-id] {
+  cursor: pointer;
 }
 
 /* ── 复习 ── */
@@ -620,6 +664,19 @@
 }
 .card-edit {
   min-height: 120px;
+}
+.card-live-edit {
+  min-height: 0;
+  margin-block: var(--ui-gap-3);
+}
+.card-live-edit .block-peek-block {
+  min-height: 0;
+}
+.card-note-links .mount-empty:not([hidden]) {
+  display: block;
+  padding: var(--ui-gap-2) 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
 }
 .card-fixing .card-edit {
   min-height: 0;
@@ -931,17 +988,56 @@
 }
 .libf-due {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
-  z-index: var(--ui-z-sticky-cell);
-  padding: 2px 8px;
+  top: 4px;
+  right: 4px;
+  z-index: var(--ui-z-rail);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent);
-  color: var(--ui-text-inverse);
-  font: inherit;
-  font-size: var(--ui-fs-xs);
+  border-radius: 50%;
+  background: transparent;
   cursor: pointer;
+}
+.libf-due::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  box-shadow: 0 0 0 1px var(--ui-surface);
+}
+.libf-due:hover {
+  background: var(--ui-accent-soft);
+}
+.libf-due:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: -2px;
+}
+.libf-grid:not([data-mode='list']) > .libf-item[data-kind='doc']:has(> .libf-due) > .libf-more {
+  top: 4px;
+  right: 30px;
+}
+.libf-grid:not([data-mode='list']) > .libf-item[data-kind='doc']:has(> .libf-due) .libf-title {
+  padding-top: max(9cqw, 34px);
+}
+[data-mode='list'] > .libf-item > .libf-due {
+  position: static;
+  flex: 0 0 24px;
+}
+@container libf (max-width: 430px) {
+  [data-mode='list'] > .libf-item:has(.libf-due) {
+    gap: var(--ui-gap-2);
+  }
+  [data-mode='list'] > .libf-item:has(.libf-due) .libf-name {
+    flex: 1;
+    min-width: 0;
+  }
+  [data-mode='list'] > .libf-item:has(.libf-due) :is(.libf-meta, .libf-date) {
+    display: none;
+  }
 }
 .card-deck {
   display: grid;

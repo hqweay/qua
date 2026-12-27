@@ -80,6 +80,17 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (direction !== 'horizontal' && direction !== 'vertical') return false
     return app.viewSetTabsDirection(owner, viewId, direction)
   },
+  /** 分栏列宽：一份「列首块 id → 份数」，`null` ＝ 等宽；坏值整笔拒绝 */
+  'core.view/set-column-widths': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    if (!owner) return false
+    const raw = a.widths
+    if (raw === null) return app.viewSetColumnWidths(owner, S(a.viewId), null)
+    if (typeof raw !== 'object' || Array.isArray(raw)) return false
+    const widths = raw as Record<string, unknown>
+    if (!Object.values(widths).every((w) => typeof w === 'number' && Number.isFinite(w) && w > 0)) return false
+    return app.viewSetColumnWidths(owner, S(a.viewId), widths as Record<string, number>)
+  },
   /** 导图方向：双侧／单侧右（只认这两档；是不是导图由命令层判） */
   'core.view/set-mindmap-direction': (a, app) => {
     const owner = ownerOrCur(a, app)

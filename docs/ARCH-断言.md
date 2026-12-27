@@ -644,6 +644,52 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：自动化条件、中心大纲筛选不写这三条命令，仍按「应用」：半套自动化条件会真的跑起来。
 - **反证两向**（已跑）：删掉 `openViewSlice` 的 `live: true` ⇒ 报该处；还原即绿。
 
+### `[67]` 用户写的 SQL 只有一条路
+
+- **查**：`kernel/library/sql-run.ts` 只许被 `electron/sql-worker.ts` 引用；它打开库必须带 `readOnly: true`，并且调用过 `setAuthorizer`。
+- **为什么**：执行是同步的，一条死循环会占住整个线程。放进主进程会冻住所有窗口，放进写库的宿主会让用户存不了盘；只读与授权漏掉任何一样，用户贴来的 SQL 就能改库或读到设置。三样漏了平时都看不出来。
+- **白名单**：无。单测直接调用执行器，不在扫描范围。
+- **反证**（已跑）：`electron/library/windows.ts` 引 `runUserSql` ⇒ 报该行；删 `readOnly` 或 `setAuthorizer` ⇒ 各报一条；还原即绿。
+- **配套**：同名 CTE、不点名列的计数这类绕法静态看不出来，由 `tests/sql-run.test.ts` 逐条钉住。
+
+### `[84]` 查询结果只当文字画
+
+- **查**：`src/view/editor/code-projections/sql*.ts` 里访问 `innerHTML`、`insertAdjacentHTML` 这类能把字符串变成元素的接口。
+- **为什么**：结果的每一格都来自笔记正文，其中有剪藏来的网页片段；拼成 HTML 就会真的执行。
+- **白名单**：无。图标走 `createIcon`。
+- **反证两向**（已跑）：`sql-result.ts` 的一处 `textContent` 换成 `innerHTML`、另一处写成 `['innerHTML']` ⇒ 各报一行；还原即绿。
+
+### `[85]` 视图宿主里的身体只在 `dropBodies` 一处拆
+
+- **查**：`src/ui/query/query-view.ts` 里类型为 `View… | null` 的字段没登记进 `BODY_OF_KIND`，或在 `dropBodies` 以外单独 `dispose()`。
+- **为什么**：拆卸清单曾手抄四份，整体拆掉时漏了页签与分组表格。它们的编辑器离了屏幕还在听整库的改动，不报错，只是越用越慢。
+- **白名单**：`ViewOptionsPanel` 是浮层面板、`ViewSelection` 是选择状态，都不是身体。
+- **反证两向**（已跑）：`BODY_OF_KIND` 删掉 `tabs`、`dispose()` 里补一句 `this.cards?.dispose()` ⇒ 各报一行；还原即绿。
+- **配套**：`BODY_OF_KIND` 按 `StoredViewKind` 穷尽，新增一种看法忘了登记会编译不过。
+
+### `[86]` 图表只有一条路
+
+- **查**：`echarts` 只许 `sql-chart-engine.ts` 引，它只许被 `sql-chart.ts` 用 `import()` 加载；`setOption` 只许吃 `chartOptionOf` 的结果；浮窗写死 `renderMode: 'richText'`；唯一的 `resize()` 前先和画过的宽度比；`still` 只看系统的「减少动态效果」。
+- **为什么**：引擎有半兆多，静态引一次就进了首屏。配置写在笔记里、可能来自别人，不过名单就能带进联网图片；浮窗缺省按 HTML 拼，笔记里的标签会真的执行。尺寸观察器一挂上就会先叫一次，不比宽度就重画，入场动画第一帧就被截掉，不报错，只是图从来不会长出来；动效档位的「克制」是默认档，拿它当「不动」结果一样。
+- **白名单**：无。
+- **反证**（已跑）：`sql-chart.ts` 改成静态引、`setOption` 直接吃 `option`、`richText` 改成 `html`、去掉宽度比较、挂引擎后不记宽度 ⇒ 各报一条；还原即绿。`still` 改看动效档位这一条的反证未跑。
+- **配套**：哪些格子收、哪些拒，由 `tests/sql-blocks.test.ts` 钉；悬停时图形不消失、柱子真的长出来，由 `checks/probe-sql-chart-electron.mjs` 钉。
+
+### `[87]` 让 AI 写代码时，笔记内容与查询结果不进提示词
+
+- **查**：`src/core/ai/*-writer.ts` 引了 model、kb、storage、search，或读了查询回复的 `rows`、`columns`。
+- **为什么**：界面上写着「不发笔记内容」。试跑的结果就在手边，顺手拼进提示词不会报错，却让那句话变成假的。
+- **白名单**：无。标签名与字段名由装配层挑好递进来。
+- **反证**（已跑）：把 `reply.rows` 拼进失败原因、引 `model.ts` ⇒ 各报一行；还原即绿。
+
+### `[88]` HTML 小工具的几道闸一道都不能少
+
+- **查**：小工具的会话断网（代理指向打不通的地址）、WebRTC 只许走代理、拦跳转、拒权限、关系统对话框、不落盘；整个应用关 DNS 预解析；视频容器的「外链交给系统浏览器」不作用于小工具；每个窗口都挂了 `guardWidgetGuests`；容器只在 `code-projections/widget.ts` 一处创建。
+- **为什么**：小工具能查笔记，代码可能来自别人。少一道闸界面上什么都不变。其中两条是实测出来的：`srcdoc` 套一层就有一套新的 WebRTC，CSP 管不着；数据能编进域名、靠预解析带出去。
+- **白名单**：无。
+- **反证**（已跑）：删掉 `setProxy`、DNS 开关、`video.ts` 的提前返回 ⇒ 各报一条；还原即绿。
+- **配套**：真的拦没拦住由 `checks/probe-widget-electron.mjs` 核对，它拆掉断网与 DNS 开关后会红。
+
 ---
 
 ## 7. 维护姿势

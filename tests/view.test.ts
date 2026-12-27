@@ -63,6 +63,7 @@ import {
   withDisplay,
   withFilter,
   withGroup,
+  withColumnWidths,
   withTabsDirection,
   withCardsPreset,
   withCardsColumns,
@@ -971,6 +972,20 @@ test('页签：children 源才接；方向存配置、横排回缺省；卡片�
   assert.equal(vertical.tabs?.direction, 'vertical')
   assert.equal('direction' in (withTabsDirection(vertical, 'horizontal').tabs ?? {}), false, '选横排＝回到缺省（删键）')
   assert.equal(base.tabs?.direction, undefined, '不改原视图')
+})
+
+test('分栏：只接 children 源；列宽收坏值、全等宽不落盘、整份替换', () => {
+  const child = { kind: 'children', blockId: 'x' } as const
+  const read = (columns: unknown) => canonicalViews([{ id: 'v', kind: 'columns', columns }], child)[0]!
+  assert.deepEqual(read({ widths: { a: 1.23456, b: -1, c: 'x', d: Infinity, '': 2 } }).columns, { widths: { a: 1.235 } })
+  for (const raw of [undefined, null, [], { widths: { a: 1, b: 1 } }, { widths: [2] }]) assert.equal(read(raw).columns, undefined)
+  const query = { kind: 'query', spec: { from: { kind: 'tag', id: 't' } } } as const
+  assert.deepEqual(canonicalViews([{ id: 'v', kind: 'columns' }], query), [], '命中是平的一批，没有「第几列」')
+
+  const base: ViewConfig = { id: 'v', kind: 'columns', columns: { widths: { a: 2, gone: 0.5 } } }
+  assert.deepEqual(withColumnWidths(base, { a: 1.5, b: 0.5 }).columns, { widths: { a: 1.5, b: 0.5 } }, '已经不在的列随之清掉')
+  assert.equal('columns' in withColumnWidths(base, null), false)
+  assert.deepEqual(base.columns, { widths: { a: 2, gone: 0.5 } }, '不改原视图')
 })
 
 test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落盘、旧键丢弃', () => {

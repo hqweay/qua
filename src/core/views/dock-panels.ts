@@ -12,7 +12,6 @@ import { UTILITY_FACES } from './utility-face.ts'
 
 export type DockPanelId =
   | 'longlib'
-  | 'doctree'
   | 'assistant'
   | 'search'
   | 'cards'
@@ -56,11 +55,6 @@ export function dockPanelItems(facts: DockPanelFacts): DockPanelItem[] {
       id: 'longlib',
       icon: derived('longlib').icon,
       label: 'ui.lib.title',
-    },
-    {
-      id: 'doctree',
-      icon: derived('doctree').icon,
-      label: 'ui.dock.panel.doctree',
     },
     {
       id: 'assistant',

@@ -10,7 +10,7 @@ import {
   isModifierKeyName,
   isNavigableRefKind,
   isNavigableRefRun,
-  refAtomAtCell,
+  navigableAtomAtCell,
   tagNavAfterRemove,
   tagNavStep,
   tagNavValidIndex,
@@ -108,12 +108,15 @@ test('行内原子引用判据：仅普通块引用/行内标签/实例胶囊可
   assert.equal(cellIndexOfRun(content, 'r-tag'), 3)
   assert.equal(cellIndexOfRun(content, 'r-obj'), 4)
   assert.equal(cellIndexOfRun(content, 'missing'), -1)
-  assert.equal(refAtomAtCell(content, 1), null)
-  assert.equal(refAtomAtCell(content, 2)?.id, 'r-page')
-  assert.equal(refAtomAtCell(content, 3)?.id, 'r-tag')
-  assert.equal(refAtomAtCell(content, 4)?.id, 'r-obj')
-  assert.equal(refAtomAtCell(content, 5), null, '外链不纳入引用导航')
-  assert.equal(refAtomAtCell(content, 6), null)
+  assert.equal(navigableAtomAtCell(content, 1), null)
+  assert.equal(navigableAtomAtCell(content, 2)?.id, 'r-page')
+  assert.equal(navigableAtomAtCell(content, 3)?.id, 'r-tag')
+  assert.equal(navigableAtomAtCell(content, 4)?.id, 'r-obj')
+  assert.equal(navigableAtomAtCell(content, 5), null, '外链不纳入引用导航')
+  assert.equal(navigableAtomAtCell(content, 6), null)
+  const arrow = { t: 'card', id: 'arrow', dir: 'both' } as const
+  assert.equal(navigableAtomAtCell([...content, arrow], 8), arrow)
+  assert.equal(navigableAtomAtCell([arrow], -1), null)
 })
 
 test('三表绑定：仅 refNavSelected 为真时消费 Enter/Space/Ctrl+Enter/Ctrl+Space（含 mac Cmd/Ctrl），且压过自动化 mod+enter', () => {

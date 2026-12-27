@@ -8,27 +8,29 @@ import { t } from '../../core/infra/msg.ts'
 import { uuidv7Hex } from '../../core/model/ids.ts'
 import { hasLiveChildren, isDeleted, type Block } from '../../core/model/model.ts'
 import type { BlockStore } from '../../core/model/store.ts'
-import { isJournal, journalDateLabel } from '../../core/identity/journal.ts'
+import { isJournal, journalDateLabel, dateOfMs, dayStartMs, shiftISO } from '../../core/identity/journal.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import type { Run } from '../../core/model/runs.ts'
+import { mkAnno, plainLen, type Run } from '../../core/model/runs.ts'
+import { ensureNoteInTx } from '../../core/kb/ensure-note.ts'
 import type { Prefs } from '../../core/infra/workspace.ts'
 import { cardsOf, contextRunsOf } from '../../core/cards/card.ts'
 import { MASKS_PROP, QUIZ_PROP, masksOf, patchQuiz, quizRestOf } from '../../core/cards/masks.ts'
 import { CARD_GROUPS, groupCards, rowsOfGroup, type CardGroup, type CardGroupBy, type DocNode } from '../../core/cards/groups.ts'
 import type { CardPrefs } from '../../core/cards/prefs.ts'
-import { countsOf, dueByHome, newLeft, queueOf, rowsIn, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
-import { reviewsOf, type CardSwitch, type RecallGrade } from '../../core/cards/record.ts'
+import { countsOf, dueByHome, newLeft, queueOf, rowsIn, totalByHome, type CardCounts, type CardMode, type CardScope, type ScopeEnv } from '../../core/cards/queue.ts'
+import { reviewsOf, type CardSwitch, type RecallGrade, type Review } from '../../core/cards/record.ts'
 import { cardRowsOf, learnStateOf, type CardRow } from '../../core/cards/rows.ts'
-import { gradeMemory, isDueToday } from '../../core/cards/schedule.ts'
+import { gradeMemory, dueFrom } from '../../core/cards/schedule.ts'
 import { currentCard, graded, reveal, showMore, skip, startSession, stepBack, type Session } from '../../core/cards/session.ts'
 import { addReview, dropReview, setCardFix, setCardFlag } from '../../core/cards/write.ts'
 import type { TxRun } from '../commands/types.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { CardFace, type CardPage } from '../../ui/cards/card-face.ts'
-import { gapText } from '../../ui/cards/card-text.ts'
+import { gapText, dueText } from '../../ui/cards/card-text.ts'
 import { openMaskEditor } from '../../ui/cards/mask-editor.ts'
 import type { CardBatch } from '../../ui/cards/manage-view.ts'
-import type { ShownCard } from '../../ui/cards/review-view.ts'
+import type { CardEditHandle, ShownCard } from '../../ui/cards/review-view.ts'
+import type { CardNoteLinks } from '../../ui/cards/note-links.ts'
 import { sameScope } from '../../ui/cards/scope-picker.ts'
 
 export interface CardsWiringDeps {
@@ -36,6 +38,7 @@ export interface CardsWiringDeps {
   store: BlockStore
   /** 不进撤销、不触发自动化的写 */
   runQuiet: TxRun
+  flushReview: () => Promise<boolean>
   /** 普通编辑：进撤销，写完重画 */
   runEdit: (fn: Parameters<TxRun>[0]) => void
   /** 这一块的图片地址；不是图、或字节不在 ⇒ null */
@@ -54,7 +57,8 @@ export interface CardsWiringDeps {
   closeTab: () => void
   drawRuns: (block: Block, runs: readonly Run[], into: HTMLElement) => void
   drawBlock: (block: Block, into: HTMLElement) => () => void
-  editBlock: (blockId: string, into: HTMLElement) => () => void
+  editBlock: (blockId: string, into: HTMLElement, focus?: boolean) => CardEditHandle
+  drawNoteRefs: CardNoteLinks
   /** 数字变了：角标、标题旁的入口跟着重画 */
   onCounts: () => void
 }
@@ -79,6 +83,10 @@ export function setupCards(d: CardsWiringDeps) {
   let byId = new Map<string, CardRow>()
   let tag: string | null = null
   let timer = 0
+  let dueTimer = 0
+  let openSeq = 0
+  let grading = false
+  const unconfirmed = new Map<string, Review>()
   let page: CardPage = 'review'
   let scopes: readonly CardScope[] = [{ k: 'all' }]
   let session: Session | null = null
@@ -95,9 +103,33 @@ export function setupCards(d: CardsWiringDeps) {
 
   /* ------------------------------------------------------------ 清单 */
 
+  const nextDue = (list: readonly CardRow[], at: number): CardRow | undefined => {
+    let next: CardRow | undefined
+    let first = Infinity
+    for (const r of list) {
+      if (r.paused || !r.memory) continue
+      const due = dueFrom(r.memory)
+      if (due > at && due < first) { first = due; next = r }
+    }
+    return next
+  }
+  // 分钟到期和跨天不依赖写库事件；只设一个计时器，窗口留在完成页也能继续。
+  const armDue = (): void => {
+    window.clearTimeout(dueTimer)
+    if (!rows.length) return
+    const at = now()
+    const next = nextDue(rows, at)
+    const wake = Math.min(dayStartMs(shiftISO(dateOfMs(at), 1)), next?.memory ? dueFrom(next.memory) : Infinity)
+    dueTimer = window.setTimeout(() => {
+      d.onCounts()
+      if (face?.shown && !face.isEditing && (page === 'manage' || session?.face.t === 'done')) face.refresh()
+      armDue()
+    }, Math.max(1, wake - at))
+  }
   const setRows = (next: CardRow[]): void => {
     rows = next
     byId = new Map(next.map((r) => [r.id, r]))
+    armDue()
     d.onCounts()
   }
 
@@ -107,6 +139,7 @@ export function setupCards(d: CardsWiringDeps) {
       if (!got) return
       tag = got.tag
       if (got.rows) setRows(got.rows)
+      else d.onCounts() // 文档目录移动或克隆也会影响范围统计。
       return
     }
     const find = (id: string): Block | undefined => d.kb.get(id)
@@ -117,7 +150,7 @@ export function setupCards(d: CardsWiringDeps) {
     window.clearTimeout(timer)
     timer = 0
     await pull()
-    if (!face?.shown || face.isEditing) return
+    if (!face?.shown || face.isEditing || grading) return
     if (page === 'review') await loadShown()
     face.refresh()
   }
@@ -166,7 +199,7 @@ export function setupCards(d: CardsWiringDeps) {
     const above = path.slice(0, hung ? -2 : -1).map(nameOf)
     if (row.notes) await d.ensureDoc(row.notes)
     const notes = (row.notes ?? []).map((n) => d.kb.get(n)).filter((n): n is Block => n !== undefined && !isDeleted(n))
-    const browse = session?.mode === 'order' && row.memory !== undefined && !isDueToday(row.memory, now())
+    const browse = session?.mode === 'order' && row.memory !== undefined && dueFrom(row.memory) > now()
     return { card, row, path: [...folderPath(row.home), ...above].filter((x) => x !== ''), above: hung ? nameOf(parent) : null, notes, browse }
   }
 
@@ -248,16 +281,63 @@ export function setupCards(d: CardsWiringDeps) {
       return { memory: undefined, at: undefined, first: undefined, ...learnStateOf(mine, conf().retention) }
     })
 
-  const grade = (g: RecallGrade): void => {
-    if (!session || !shown || session.face.t !== 'answer') return
+  const addNote = (): string | null => {
+    if (!shown) return null
+    const block = d.kb.get(shown.card.block.id)
+    if (!block) return null
+    const len = plainLen(block.content)
+    const anno = len > 0 ? mkAnno(block.content, 0, len) : { id: uuidv7Hex(), range: { start: 0, end: 0 } }
+    if (!anno) return null
+    let id = ''
+    d.runEdit((tx) => {
+      tx.setAnnos(block.id, [...(block.annos ?? []), anno])
+      id = ensureNoteInTx(d.store.blocks, [{ block: block.id, anno: anno.id }], tx).id
+    })
+    const note = d.kb.get(id)
+    if (!note || !shown || shown.card.block.id !== block.id) return null
+    shown = { ...shown, notes: [...shown.notes, note] }
+    patchRows(rows.filter((r) => r.block === block.id).map((r) => r.id), (r) => ({ notes: [...(r.notes ?? []), note.id] }))
+    return note.id
+  }
+
+  const grade = async (g: RecallGrade): Promise<void> => {
+    if (grading || !session || !shown || session.face.t !== 'answer' || session.face.card !== shown.card.id) return
     const { card } = shown
-    const at = now()
+    const before = session
     const block = d.kb.get(card.block.id)
     if (!block) return
-    const { result } = d.runQuiet((tx) => addReview(tx, block, card.id, g, at, conf().retention))
-    syncRows([card.id])
-    const again = result.after && result.after.days < 1 ? result.after.due : null
-    void go(graded(session, { card: card.id, review: result.id }, again, at))
+    const peers = d.kb.parentOf(block.id)?.children ?? d.store.blocks
+    if (!cardsOf(block, peers).some((c) => c.id === card.id)) { await refresh(); return }
+    const hasReview = (id: string): boolean => {
+      const live = d.kb.get(block.id)
+      return !!live && reviewsOf(live).some((r) => r.id === id)
+    }
+    grading = true
+    face?.setGrading(true)
+    try {
+      let result = unconfirmed.get(card.id)
+      if (!result || !hasReview(result.id)) {
+        result = d.runQuiet((tx) => addReview(tx, block, card.id, g, now(), conf().retention)).result
+        unconfirmed.set(card.id, result)
+      } else if (result.grade !== g) {
+        d.layers().toast(t('ui.card.saveRetry'), 'warn')
+        return
+      }
+      // 宿主可能拒绝事务并回滚投影。写队列完成且原记录仍存在，才能走到下一张。
+      if (!(await d.flushReview()) || !hasReview(result.id)) {
+        d.layers().toast(t('ui.card.saveRetry'), 'warn')
+        return
+      }
+      unconfirmed.delete(card.id)
+      syncRows([card.id])
+      const again = result.after && result.after.days < 1 ? result.after.due : null
+      if (session === before) await go(graded(before, { card: card.id, review: result.id }, again, now()))
+    } catch {
+      d.layers().toast(t('ui.card.saveRetry'), 'warn')
+    } finally {
+      grading = false
+      face?.setGrading(false)
+    }
   }
 
   const undo = (): void => {
@@ -401,8 +481,14 @@ export function setupCards(d: CardsWiringDeps) {
   }
 
   const close = (): void => {
+    openSeq++
     if (face?.floating) face.unfloat()
     else d.closeTab()
+  }
+
+  const openBlock = (id: string): void => {
+    if (face?.floating) face.unfloat()
+    d.openBlock(id)
   }
 
   const faceOf = (): CardFace =>
@@ -456,6 +542,8 @@ export function setupCards(d: CardsWiringDeps) {
         setFix: (why) => shown && setFix(shown.row, why),
         fixes: () => rowsIn(rows, scopes, env()).filter((r) => r.fix !== undefined),
         clearFix: (r) => setFix(r, null),
+        drawNoteRefs: (id, into, opened, remember) => d.drawNoteRefs(id, into, openBlock, opened, remember),
+        addNote,
         notesWithAnswer: () => conf().notes === 'answer',
         rest: (card) => quizRestOf(card.block) ?? (card.kind === 'cloze' ? conf().clozeRest : conf().maskRest),
         imageOf: d.imageOf,
@@ -466,6 +554,14 @@ export function setupCards(d: CardsWiringDeps) {
           if (id) d.openBlock(id)
         },
         total: () => rowsIn(rows, scopes, env()).length,
+        afterEdit: () => void refresh(),
+        dueReady: () => countIn(scopes).due > 0,
+        nextDue: () => {
+          const at = now()
+          const next = nextDue(rowsIn(rows, scopes, env()), at)
+          return next ? dueText(next, at) : null
+        },
+        startDue: () => { patch({ mode: 'due' }); void start() },
         startOrder: () => {
           patch({ mode: 'order' })
           void start()
@@ -480,10 +576,7 @@ export function setupCards(d: CardsWiringDeps) {
           return b && !isDeleted(b) && (b.content.length > 0 || hasLiveChildren(b) || labelOf(b) !== '') ? b : null
         },
         labelOf,
-        openBlock: (id) => {
-          if (face?.floating) face.unfloat()
-          d.openBlock(id)
-        },
+        openBlock,
       },
       manage: {
         rows: () => rowsIn(rows, scopes, env()),
@@ -534,12 +627,14 @@ export function setupCards(d: CardsWiringDeps) {
       f.unfloat(true)
       d.openTab()
     } else if (!f.shown) f.float()
-    ready ??= refresh()
-    void ready.then(async () => {
+    const seq = ++openSeq
+    const opening = ready ??= refresh()
+    void opening.then(async () => {
+      if (seq !== openSeq) return
       if (fresh) await start()
       else await loadShown()
-      f.render()
-    })
+      if (seq === openSeq && !f.isEditing) f.render()
+    }).finally(() => { if (ready === opening) ready = null })
   }
 
   return {
@@ -557,6 +652,7 @@ export function setupCards(d: CardsWiringDeps) {
     },
     counts: (s: readonly CardScope[] = [{ k: 'all' }]): CardCounts => countIn(s),
     dueByHome: (): Map<string, number> => dueByHome(rows, d.docs(), left(), now()),
+    totalByHome: (): Map<string, number> => totalByHome(rows, d.docs()),
     groups: (by: CardGroupBy): CardGroup[] => groups(rows, by),
     dueOf: (g: CardGroup): number => dueOf(rowsOfGroup(g)),
     /** 目标记住率变了：没连上的历史要按新值重算 */

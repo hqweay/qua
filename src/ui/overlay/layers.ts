@@ -26,7 +26,7 @@ import { scrollHintState } from './menu-scroll.ts'
 import { groupTitle } from './group-titles.ts'
 import { QueryGate } from './query-gate.ts'
 import { anySurfaceOpen } from '../surface/surface.ts'
-import { registerOverlayRoot } from '../../view/overlay-roots.ts'
+import { registerOverlayRoot, topOverlayRoot } from '../../view/overlay-roots.ts'
 
 /** 浮层左上角相对锚点左上角的固定偏移（滚动跟随用它，不许重新夹视口） */
 interface FollowOffset {
@@ -264,6 +264,11 @@ export interface MenuTab {
   emptyHint?: string
 }
 
+interface MenuPreview {
+  update(row: Row | undefined, visible: boolean): void
+  dispose(): void
+}
+
 export interface MenuOpts {
   /** 没有 `tabs` 时的行集；给了 `tabs` 即从页签里取 */
   rows?: Row[]
@@ -294,6 +299,8 @@ export interface MenuOpts {
   width?: number | MenuWidthTier
   /** `compact`＝无分组标题的单一紧凑列表（`#`/`##` 检索浮层用；其余菜单不变） */
   layout?: 'compact'
+  /** @/# 的随输入变宽、只读双列预览，其他菜单保持固定档位。 */
+  retrievalPreview?: (host: HTMLElement) => MenuPreview
   /**
    * 按可用视口定高（块菜单这类「这一对象的全部动作」）：内容装得下就整张展开，
    * 不套 44vh 的短清单口径；只有整屏都装不下才滚动。
@@ -391,6 +398,7 @@ interface MenuLevel {
   el: HTMLElement
   /** 行列表的滚动视口外壳：箭头与渐隐挂在它身上，只随列表区出现 */
   wrapEl: HTMLElement | null
+  preview?: MenuPreview
   listEl: HTMLElement
   inputEl: HTMLInputElement | null
   rows: Row[]
@@ -762,6 +770,7 @@ export class Layers {
 
   /** 收最上面那一层；没有可收的返回 false */
   private closeTopEscLayer(): boolean {
+    if (topOverlayRoot()?.classList.contains('surface')) return false
     if (this.confirmEl) {
       this.closeConfirm()
       return true
@@ -902,6 +911,7 @@ export class Layers {
       sub: false,
       footer: o.footer,
       compact: o.layout === 'compact',
+      retrievalPreview: o.retrievalPreview,
       fitViewport: o.fitViewport === true,
       initialQuery: o.initialQuery,
       animate: !replacing,
@@ -1071,6 +1081,7 @@ export class Layers {
     sub: boolean
     footer?: string
     compact?: boolean
+    retrievalPreview?: MenuOpts['retrievalPreview']
     fitViewport?: boolean
     initialQuery?: string
     animate?: boolean
@@ -1088,6 +1099,7 @@ export class Layers {
     if (o.panel) box.classList.add('layer-panel')
     if (o.form) box.classList.add('layer-form')
     if (o.compact) box.classList.add('layer-compact')
+    if (o.retrievalPreview) box.classList.add('layer-retrieval')
     if (o.fitViewport) box.classList.add('layer-fit')
     if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
     if (o.tabs && o.tabs.length > 0) box.classList.add('layer-tabbed')
@@ -1131,13 +1143,19 @@ export class Layers {
     // 没搜索框的子面板要能把键盘焦点收进来（防止打字漏回编辑器）
     list.tabIndex = -1
     let wrapEl: HTMLElement | null = null
+    let retrievalBody: HTMLElement | null = null
     if (o.form) {
       box.appendChild(list)
     } else {
       wrapEl = document.createElement('div')
       wrapEl.className = 'layer-list-wrap'
       wrapEl.appendChild(list)
-      box.appendChild(wrapEl)
+      if (o.retrievalPreview) {
+        retrievalBody = document.createElement('div')
+        retrievalBody.className = 'layer-retrieval-body'
+        retrievalBody.appendChild(wrapEl)
+        box.appendChild(retrievalBody)
+      } else box.appendChild(wrapEl)
     }
     let footEl: HTMLElement | undefined
     if (o.footer) {
@@ -1211,6 +1229,7 @@ export class Layers {
     if (o.animate === false) box.style.animation = 'none'
     document.body.appendChild(box)
     registerOverlayRoot(box)
+    if (retrievalBody && o.retrievalPreview) level.preview = o.retrievalPreview(retrievalBody)
     if (level.form) {
       const parent = level.parent?.level ?? null
       const api: ChildFormApi = {
@@ -1311,6 +1330,7 @@ export class Layers {
         d.append(hint)
       }
       level.listEl.appendChild(d)
+      this.layoutRetrieval(level)
       return
     }
     let lastGroup = ''
@@ -1431,8 +1451,32 @@ export class Layers {
       })
       level.listEl.appendChild(item)
     })
+    this.layoutRetrieval(level)
     this.scrollActiveIntoView(level)
     this.syncScrollHints(level)
+  }
+
+  /** 只量一次列表固有宽度；换词才重算。预览宽度不参与左列 500px 上限。 */
+  private layoutRetrieval(level: MenuLevel, anchor?: DOMRect | null): void {
+    if (!level.preview || !level.wrapEl) return
+    const box = level.el
+    const available = Math.max(1, window.innerWidth - 18)
+    const showPreview = available >= 580
+    box.toggleAttribute('data-measuring', true)
+    const natural = Math.ceil(level.listEl.getBoundingClientRect().width) + 4
+    box.removeAttribute('data-measuring')
+    const listWidth = Math.min(500, showPreview ? available - 240 : available, Math.max(180, natural))
+    const previewWidth = showPreview ? Math.min(520, available - listWidth, Math.max(240, Math.round(window.innerWidth * 0.30))) : 0
+    box.style.width = `${listWidth + previewWidth + 2}px`
+    box.style.setProperty('--retrieval-list-width', `${listWidth}px`)
+    box.toggleAttribute('data-preview-hidden', !showPreview)
+    if (this.levels[0] === level) {
+      const rect = anchor === undefined ? this.menuAnchorFn?.() ?? this.menuFallback?.rect ?? null : anchor
+      box.style.maxHeight = ''
+      this.place(box, rect)
+      this.menuFollow = this.offsetOf(box, rect)
+    }
+    level.preview.update(level.rows[level.active], showPreview)
   }
 
   private syncScrollHints(level: MenuLevel): void {
@@ -1448,6 +1492,7 @@ export class Layers {
       if (Number(el.dataset.index) === level.active) el.dataset.active = '1'
       else delete el.dataset.active
     }
+    level.preview?.update(level.rows[level.active], !level.el.hasAttribute('data-preview-hidden'))
   }
 
   private scrollActiveIntoView(level: MenuLevel): void {
@@ -1752,6 +1797,8 @@ export class Layers {
   private onRowLeave(level: MenuLevel, row: Row): void {
     this.clearHoverTimers()
     // 指针离开：这一行的高亮收掉；整列没有一格亮着（键盘选中的高亮不受影响）
+    // 检索预览离开候选行仍显示当前项，普通菜单保持原来离开即清高亮的行为。
+    if (level.preview) level.pointerActive = false
     if (level.pointerActive) {
       level.pointerActive = false
       level.active = -1
@@ -1791,7 +1838,10 @@ export class Layers {
     this.hoverSuppressedRow = null
     const focusLevel = this.levels.find((l) => l.el.contains(document.activeElement))
     const overlay = focusLevel?.el ?? this.levels[0]?.el ?? null
-    for (const l of this.levels) l.el.remove()
+    for (const l of this.levels) {
+      l.preview?.dispose()
+      l.el.remove()
+    }
     this.levels = []
     this.open = false
     delete document.body.dataset.menuOpen
@@ -1815,12 +1865,17 @@ export class Layers {
     if (!this.open) return
     const target = e.target
     if (target instanceof Node && this.levels.some((l) => l.el.contains(target))) return
+    const root = this.levels[0]
+    if (!root) return
+    if (e.type === 'resize' && root.preview) {
+      this.layoutRetrieval(root, this.menuAnchorFn?.() ?? this.menuFallback?.rect ?? null)
+      this.scrollActiveIntoView(root)
+      return
+    }
     if (!this.menuAnchorFn) {
       if (this.menuAnchored) this.closeMenu()
       return
     }
-    const root = this.levels[0]
-    if (!root) return
     const anchor = this.liveAnchor(this.menuFallback, this.menuAnchorFn(), e)
     if (!anchor) {
       this.closeMenu()
@@ -2125,6 +2180,7 @@ export class Layers {
     this.selOwner.claim(owner)
     const box = document.createElement('div')
     box.className = 'selbar'
+    box.dataset.owner = owner
     box.setAttribute('role', 'toolbar')
     const stack = document.createElement('div')
     stack.className = 'selbar-stack'
@@ -2291,8 +2347,9 @@ export class Layers {
       if (groupStart) b.dataset.groupStart = '1'
       b.dataset.command = r.command ?? ''
       if (r.axis) b.dataset.axis = r.axis
-      if (r.icon) renderIcon(b, r.icon, 'circle-help')
+      if (r.icon) renderIcon(b, r.icon, 'circle-help', owner === 'editor' ? 'sm' : 'md')
       else b.textContent = r.label
+      b.setAttribute('aria-label', r.label)
       b.dataset.tip = `${r.label}${r.keyHint ? `（${r.keyHint}）` : ''}`
       if (r.axis) {
         // 值轴入口：当前值只占图标下缘一条 2px 色标，值域进二级（状态与选项分开）
@@ -2313,10 +2370,13 @@ export class Layers {
       }
       // ⚠️ mousedown 而不是 click：click 之前浏览器会先清掉选区（同 gutter 的踩坑）
       b.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return
         e.preventDefault()
         e.stopPropagation()
         o.onPick(r)
       })
+      // 原生按钮的 Enter/Space 触发无指针 click，不重复执行 mousedown 的动作。
+      b.addEventListener('click', (e) => { if (e.detail === 0) o.onPick(r) })
       row.appendChild(b)
     })
     document.body.appendChild(box)

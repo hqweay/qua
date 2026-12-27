@@ -2896,6 +2896,7 @@ function commandDecls() {
     'electron/external/covers.ts',
     'electron/external/roots.ts',
     'electron/kernel-registry.ts',
+    'electron/sql-runner.ts',
     'electron/library/windows.ts',
     'electron/main.ts',
     'electron/preload.ts',
@@ -2903,6 +2904,8 @@ function commandDecls() {
     'electron/updates/index.ts',
     'electron/quick-note.ts',
     'electron/video.ts',
+    'electron/widget-guest-preload.ts',
+    'electron/widget.ts',
     'electron/video-guest-preload.ts',
   ])
   const hits = []
@@ -3359,6 +3362,197 @@ function commandDecls() {
 const blankComments = (s) =>
   s.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/^\s*\/\/.*$/gm, (c) => c.replace(/[^\n]/g, ' '))
 
+/* [67] 用户写的 SQL 只有一条路：只读、要授权、在能整个杀掉的进程里跑 */
+{
+  const RUN = 'src/kernel/library/sql-run.ts'
+  const WORKER = 'electron/sql-worker.ts'
+  const hits = []
+  let importers = 0
+  for (const f of [...srcFiles, ...electronFiles]) {
+    const r = rel(f)
+    if (r === RUN) continue
+    for (const imp of importsOf(tsFile(f).sf)) {
+      if (!/library\/sql-run\.ts$/.test(imp.spec)) continue
+      importers++
+      if (r !== WORKER) hits.push(`${r}:${imp.line} 引了 sql-run：它同步执行，死循环会冻住这个进程`)
+    }
+  }
+  const { sf } = tsFile(join(ROOT, RUN))
+  let opens = 0
+  let authorized = 0
+  const visit = (node) => {
+    if (ts.isNewExpression(node) && node.expression.getText(sf) === 'DatabaseSync') {
+      opens++
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+      if (!/\breadOnly:\s*true\b/.test(node.arguments?.[1]?.getText(sf) ?? '')) hits.push(`${RUN}:${line} 打开库没写 readOnly: true`)
+    }
+    if (ts.isCallExpression(node) && /\.setAuthorizer$/.test(node.expression.getText(sf))) authorized++
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  if (authorized === 0) hits.push(`${RUN} 没有 setAuthorizer：用户能读到底表`)
+  const idle = opens === 0 || importers === 0
+  add({
+    id: 67,
+    title: '用户写的 SQL 只有一条路：只读打开、过授权、只在 `electron/sql-worker.ts` 那个能杀掉的进程里跑',
+    method: 'TypeScript AST：扫 src+electron 谁 import `library/sql-run.ts`（只许 sql-worker）；sql-run 里每个 `new DatabaseSync` 的选项含 `readOnly: true`，且调用过 `setAuthorizer`',
+    scope: `src/**＋electron/**（${srcFiles.length + electronFiles.length} 个文件，${importers} 处引用，${opens} 处打开）`,
+    whitelist: '无（单测直接调用不在扫描范围）',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到执行器或它的引用者：文件改名了，本条在空转'] : hits,
+    note: '漏了都不报错：放错进程平时一切正常，只有写出死循环那天窗口冻死或存不了盘。反证：windows.ts 引 runUserSql ⇒ 报该行；删 readOnly 或 setAuthorizer ⇒ 各报一条；还原即绿。绕过手法由 tests/sql-run.test.ts 钉',
+  })
+}
+
+/* [84] 查询结果只当文字画：每一格都可能是用户贴进笔记的标签 */
+{
+  const dir = 'src/view/editor/code-projections'
+  const files = srcFiles.filter((f) => /\/code-projections\/sql[^/]*\.ts$/.test(`/${rel(f)}`))
+  const RAW = /^(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|createContextualFragment|parseFromString|srcdoc)$/
+  const hits = []
+  let texts = 0
+  for (const f of files) {
+    const { sf } = tsFile(f)
+    const visit = (node) => {
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const name = ts.isPropertyAccessExpression(node) ? node.name.text : node.argumentExpression.getText(sf).replace(/['"`]/g, '')
+        if (name === 'textContent') texts++
+        if (RAW.test(name)) hits.push(`${rel(f)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} 用了 ${name}：笔记里的标签会真的跑起来`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const idle = files.length === 0 || texts === 0
+  add({
+    id: 84,
+    title: '查询结果只当文字画，不拼 HTML',
+    method: 'TypeScript AST：`code-projections/sql*.ts` 里不许访问 innerHTML／outerHTML／insertAdjacentHTML／setHTMLUnsafe／createContextualFragment／parseFromString／srcdoc',
+    scope: `${dir}/sql*.ts（${files.length} 个文件，${texts} 处 textContent）`,
+    whitelist: '无（图标走 createIcon，不在这几个文件里拼）',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到画结果的文件或 textContent：改名了，本条在空转'] : hits,
+    note: '结果的每一格都来自笔记正文，剪藏来的网页片段拼成 HTML 就会执行。反证：sql-result.ts 把 textContent 换成 innerHTML ⇒ 报该行；还原即绿',
+  })
+}
+
+/* [86] 图表只有一条路：引擎按需加载，配置先过名单 */
+{
+  const ENGINE = 'src/view/editor/code-projections/sql-chart-engine.ts'
+  const DRAW = 'src/view/editor/code-projections/sql-chart.ts'
+  const READ = 'src/core/query/sql-chart.ts'
+  const hits = []
+  let imports = 0
+  let sets = 0
+  for (const f of srcFiles) {
+    const r = rel(f)
+    const { sf } = tsFile(f)
+    const at = (node) => `${r}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`
+    const visit = (node) => {
+      const spec = (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier ? node.moduleSpecifier.text : null
+      const lazy = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? (node.arguments[0]?.text ?? '') : null
+      const from = spec ?? lazy
+      if (from !== null && /^echarts(\/|$)/.test(from)) {
+        imports++
+        if (r !== ENGINE) hits.push(`${at(node)} 直接引了 ${from}：只许 ${ENGINE} 引`)
+      }
+      if (from !== null && /sql-chart-engine\.ts$/.test(from) && (r !== DRAW || spec !== null)) hits.push(`${at(node)} 静态引了图表引擎：半兆代码会进首屏`)
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'setOption') {
+        sets++
+        if (r !== DRAW || node.arguments[0]?.getText(sf) !== 'full.option') hits.push(`${at(node)} 配置没过 chartOptionOf 就交给了引擎`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const reader = blankComments(readFileSync(join(ROOT, READ), 'utf8'))
+  if (!/\brenderMode: 'richText'/.test(reader)) hits.push(`${READ} 没写死 renderMode: 'richText'：浮窗提示会按 HTML 拼笔记里的字`)
+  const drawer = blankComments(readFileSync(join(ROOT, DRAW), 'utf8'))
+  if (!/const full = chartOptionOf\(/.test(drawer)) hits.push(`${DRAW} 的 full 不是 chartOptionOf 给的`)
+  const resizes = drawer.match(/\.resize\(/g)?.length ?? 0
+  const guarded = /if \([^)]*\bwidth === drawnWidth\) return\s+drawnWidth = width\s+engine\?\.resize\(/.test(drawer) && /engine = mountEngine\(el\)\s+drawnWidth = el\.clientWidth/.test(drawer)
+  if (!/\bstill: matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches,/.test(drawer)) hits.push(`${DRAW} 的 still 没只看系统的减少动态效果：动效档位默认就是「克制」，拿它判断等于谁都看不到动画`)
+  if (resizes !== 1 || !guarded) hits.push(`${DRAW} 重画前没先比宽度：观察器一挂上就会叫一次，入场动画会被截掉`)
+  const idle = imports === 0 || sets === 0
+  add({
+    id: 86,
+    title: '图表只有一条路：引擎按需加载，配置先过 `chartOptionOf`，浮窗不拼 HTML，入场动画不被截掉',
+    method: 'TypeScript AST：echarts 只许 sql-chart-engine.ts 引，它只许被 sql-chart.ts 用 `import()` 加载；`setOption` 只许在 sql-chart.ts 里吃 chartOptionOf 的结果；core 里写死 richText；sql-chart.ts 唯一的 `.resize()` 前先比画过的宽度，动不动只看系统设置',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${imports} 处引用，${sets} 处 setOption）`,
+    whitelist: '无',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到 echarts 引用或 setOption：改名了，本条在空转'] : hits,
+    note: '配置写在笔记里，可能来自别人：不过名单就能带进联网图片与 HTML。反证：sql-chart.ts 改静态引、setOption 直接吃 option、richText 改 html、去掉宽度比较、挂引擎后不记宽度 ⇒ 各报一条；还原即绿',
+  })
+}
+
+/* [87] 让 AI 写代码的那几个模块碰不到笔记内容与查询结果 */
+{
+  const files = srcFiles.filter((f) => /^src\/core\/ai\/[a-z]+-writer\.ts$/.test(rel(f)))
+  const hits = []
+  let asks = 0
+  for (const f of files) {
+    const { sf } = tsFile(f)
+    const at = (node) => `${rel(f)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}`
+    for (const imp of importsOf(sf)) if (/\/(?:model|kb|storage|search)\//.test(imp.spec)) hits.push(`${rel(f)}:${imp.line} 引了 ${imp.spec}：这里能拿到笔记内容`)
+    const visit = (node) => {
+      if (ts.isPropertyAccessExpression(node)) {
+        if (/^(?:rows|columns)$/.test(node.name.text)) hits.push(`${at(node)} 读了查询结果的 ${node.name.text}：试跑只看成没成`)
+        if (node.name.text === 'ask') asks++
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const idle = files.length === 0 || asks === 0
+  add({
+    id: 87,
+    title: '让 AI 写代码时，笔记内容与查询结果不进提示词',
+    method: 'TypeScript AST：`src/core/ai/*-writer.ts` 不许引 model／kb／storage／search，也不许读查询回复的 rows／columns',
+    scope: `src/core/ai/*-writer.ts（${files.length} 个文件，${asks} 处提问）`,
+    whitelist: '无：标签名与字段名由装配层挑好递进来',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到 writer 或提问：改名了，本条在空转'] : hits,
+    note: '界面上写着「不发笔记内容」。试跑的结果就在手边，顺手拼进提示词不会报错，却让那句话变成假的。反证：把 reply.rows 拼进失败原因、或引 model.ts ⇒ 各报一行；还原即绿',
+  })
+}
+
+/* [88] HTML 小工具的几道闸一道都不能少：少哪一道平时都看不出来 */
+{
+  const read = (p) => blankComments(readFileSync(join(ROOT, p), 'utf8'))
+  const main = read('electron/main.ts')
+  const widget = read('electron/widget.ts')
+  const video = read('electron/video.ts')
+  const shared = read('src/core/widget/widget.ts')
+  const gates = [
+    [widget, /\.setProxy\(\{ proxyRules: [\s\S]{1,120}?proxyBypassRules: '<-loopback>'/, 'electron/widget.ts 会话没断网：套一层 srcdoc 就能用 WebRTC 往外发'],
+    [widget, /setWebRTCIPHandlingPolicy\('disable_non_proxied_udp'\)/, 'electron/widget.ts 没限制 WebRTC：UDP 不走代理，照样出得去'],
+    [widget, /'will-frame-navigate', \(e\) => e\.preventDefault\(\)/, 'electron/widget.ts 没拦页面跳转'],
+    [widget, /setPermissionRequestHandler\(\(_c, _p, done\) => done\(false\)\)/, 'electron/widget.ts 没拒绝麦克风、剪贴板这类权限'],
+    [widget, /disableDialogs = true/, 'electron/widget.ts 没关系统对话框：循环着弹就关不掉'],
+    [main, /'blink-settings', 'dnsPrefetchingEnabled=false'/, 'electron/main.ts 没关 DNS 预解析：数据能编进域名带出去'],
+    [video, /if \(isWidgetGuest\(guest\)\) return\s+const outside/, 'electron/video.ts 会替小工具打开外链：等于一条往外带数据的路'],
+    [shared, /WIDGET_PARTITION = '(?!persist:)/, 'src/core/widget/widget.ts 会话会落盘'],
+  ]
+  const hits = gates.filter(([src, re]) => !re.test(src)).map(([, , why]) => why)
+  const windows = [...main.matchAll(/guardVideoGuests\(/g)].length
+  if ([...main.matchAll(/guardWidgetGuests\(/g)].length !== windows) hits.push('electron/main.ts 有的窗口挂了视频的闸、没挂小工具的闸')
+  for (const f of srcFiles) {
+    const src = blankComments(readFileSync(f, 'utf8'))
+    if (rel(f) !== 'src/view/editor/code-projections/widget.ts' && /\bWIDGET_PARTITION\b/.test(src) && rel(f) !== 'src/core/widget/widget.ts') hits.push(`${rel(f)} 另开了一处小工具容器：只许 code-projections/widget.ts 装`)
+  }
+  add({
+    id: 88,
+    title: 'HTML 小工具：断网、不跳转、不要权限、不弹框、不落盘，每个窗口都挂上闸',
+    method: '去注释后逐条核对 electron/widget.ts、video.ts、main.ts 与 core/widget 里的那几行；`guardWidgetGuests(` 与 `guardVideoGuests(` 次数一致；容器只在一处创建',
+    scope: `electron/{main,widget,video}.ts＋src/core/widget＋src/**（${gates.length} 道闸，${windows} 处挂载）`,
+    whitelist: '无',
+    hits: windows === 0 ? 1 : hits.length,
+    detail: windows === 0 ? ['没扫到窗口的挂载点：改名了，本条在空转'] : hits,
+    note: '小工具能查笔记，代码可能来自别人。少一道闸界面上什么都不变，只有真被人利用那天才知道。真的拦没拦住由 checks/probe-widget-electron.mjs 用本机端口与网络日志核对。反证：删掉 setProxy、DNS 开关、video.ts 的提前返回 ⇒ 各报一条；还原即绿',
+  })
+}
+
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {
   const hits = []
@@ -3637,10 +3831,11 @@ const blankComments = (s) =>
   let heads = 0
   const HEAVY = /\b(?:arrangeAxes|lensFields|filterMaterial|conditionSuggest|queryFieldsOf|fieldCoverageOf\w*|groupChoicesOf|displayedDerivedRecords|records|fields)\(/g
   for (const f of walk(join(ROOT, 'src/ui'), ['.ts'])) {
-    const src = blankComments(readFileSync(f, 'utf8'))
+    const src = blankComments(readFileSync(f, 'utf8').replaceAll('\r\n', '\n'))
     for (const m of src.matchAll(/\bprivate paintTools\(\): void \{/g)) {
       heads++
       const end = src.indexOf('\n  }\n', m.index)
+      if (end < 0) { hits.push(`${rel(f)}: paintTools end not found`); continue }
       const body = src.slice(m.index, end)
       for (const h of body.matchAll(HEAVY)) hits.push(`${rel(f)}:${src.slice(0, m.index + h.index).split('\n').length} 抬头刷新里全量统计：${h[0]}`)
     }
@@ -3665,9 +3860,10 @@ const blankComments = (s) =>
     ['src/ui/chrome/mount-area.ts', 'render(focusHint?: string): void {'],
   ]
   for (const [file, head] of HOSTS) {
-    const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+    const src = blankComments(readFileSync(join(ROOT, file), 'utf8').replaceAll('\r\n', '\n'))
     const at = src.indexOf(head)
-    const body = at < 0 ? '' : src.slice(at, src.indexOf('\n  }\n', at))
+    const end = at < 0 ? -1 : src.indexOf('\n  }\n', at)
+    const body = at < 0 || end < 0 ? '' : src.slice(at, end)
     if (body === '') hits.push(`${file} 找不到 ${head}：改名了，本条在空转`)
     else if (!/\bthis\.repaintPanels\(\)/.test(body)) hits.push(`${file}:${src.slice(0, at).split('\n').length} 重画后没有刷新开着的面板`)
   }
@@ -3688,10 +3884,12 @@ const blankComments = (s) =>
   const hits = []
   let sites = 0
   for (const f of walk(join(ROOT, 'src/ui'), ['.ts'])) {
-    const src = blankComments(readFileSync(f, 'utf8'))
+    const src = blankComments(readFileSync(f, 'utf8').replaceAll('\r\n', '\n'))
     for (const m of src.matchAll(/\bprivate toggleConditions\(\): void \{/g)) {
       sites++
-      const body = src.slice(m.index, src.indexOf('\n  }\n', m.index))
+      const end = src.indexOf('\n  }\n', m.index)
+      if (end < 0) { hits.push(`${rel(f)}: toggleConditions end not found`); continue }
+      const body = src.slice(m.index, end)
       for (const h of body.matchAll(/\b(?:startAdd|openAdd|openDirMenu|openPopover|openLens|focus)\(/g)) {
         hits.push(`${rel(f)}:${src.slice(0, m.index + h.index).split('\n').length} 展开条件时顺手弹窗或抢焦点：${h[0]}`)
       }
@@ -3778,6 +3976,83 @@ const blankComments = (s) =>
     hits: hits.length,
     detail: hits,
     note: '丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。反证：删掉 swap 那一支 ⇒ 报该处；还原即绿',
+  })
+}
+
+/* [85] 视图宿主里每种身体都登记在拆卸表里，拆卸只走 dropBodies */
+{
+  const file = 'src/ui/query/query-view.ts'
+  const src = blankComments(readFileSync(join(ROOT, file), 'utf8'))
+  const line = (i) => src.slice(0, i).split('\n').length
+  const table = /const BODY_OF_KIND = \{([\s\S]*?)\}/.exec(src)?.[1] ?? ''
+  const listed = new Set([...table.matchAll(/:\s*'(\w+)'/g)].map((m) => m[1]).concat('grouped'))
+  const from = src.indexOf('private dropBodies(')
+  const to = from < 0 ? -1 : src.indexOf('\n  }\n', from)
+  const fields = [...src.matchAll(/\bprivate (\w+): (View\w+) \| null/g)].filter((m) => m[2] !== 'ViewOptionsPanel' && m[2] !== 'ViewSelection')
+  const hits = []
+  for (const m of fields) {
+    if (!listed.has(m[1])) hits.push(`${file}:${line(m.index)} ${m[1]} 没登记进 BODY_OF_KIND：切走时不会拆`)
+    for (const d of src.matchAll(new RegExp(`this\\.${m[1]}\\??\\.dispose\\(`, 'g')))
+      if (d.index < from || d.index > to) hits.push(`${file}:${line(d.index)} 单独拆 ${m[1]}：拆卸清单又抄了一份`)
+  }
+  const idle = from < 0 || fields.length < 2 || listed.size < 2
+  add({
+    id: 85,
+    title: '视图宿主里每种身体都登记在一张拆卸表里，拆卸只走 `dropBodies`',
+    method: `${file} 里类型为 View… | null 的字段都要出现在 BODY_OF_KIND（或 grouped）；\`this.<字段>.dispose()\` 不许写在 dropBodies 以外`,
+    scope: `${file}（${fields.length} 种身体）`,
+    whitelist: 'ViewOptionsPanel 是浮层面板、ViewSelection 是选择状态，都不是身体',
+    hits: idle ? 1 : hits.length,
+    detail: idle ? ['没扫到身体字段或 dropBodies：改名了，本条在空转'] : hits,
+    note: '拆卸清单曾手抄四份，整体拆掉时漏了页签与分组表格：它们的编辑器一直在后台听整库的改动，不报错。反证：BODY_OF_KIND 删掉 tabs、或在 dispose 里补一句 this.cards?.dispose() ⇒ 各报一行；还原即绿',
+  })
+}
+
+/* [83] 真实悬浮预览只有一个控制器、每个显示入口都留下真实目标 */
+{
+  const hits = []
+  const used = new Map()
+  for (const file of srcFiles) {
+    const name = rel(file)
+    const { sf } = tsFile(file)
+    const walkNode = (node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const key = node.expression.text
+        if (key === 'createBlockPeek' || key === 'createPeekSurface' || key === 'peekTargetOf') {
+          const list = used.get(key) ?? []
+          list.push(name)
+          used.set(key, list)
+        }
+      }
+      ts.forEachChild(node, walkNode)
+    }
+    walkNode(sf)
+  }
+  const owners = used.get('createBlockPeek') ?? []
+  if (owners.length !== 1 || owners[0] !== 'src/main.ts') hits.push('块预览控制器只许由 main 装一次：' + owners.join(', '))
+  const shells = used.get('createPeekSurface') ?? []
+  if (shells.length !== 2 || !shells.includes('src/ui/block-refs/block-peek.ts') || !shells.includes('src/ui/block-refs/popover.ts')) hits.push('两种阅读浮面必须共用既有浮面壳：' + shells.join(', '))
+  const resolvers = used.get('peekTargetOf') ?? []
+  for (const file of ['src/ui/block-refs/block-peek.ts', 'src/ui/overlay/tip.ts']) if (!resolvers.includes(file)) hits.push(file + ' 未走唯一目标判据')
+  const entries = [
+    ['src/view/editor/run-dom.ts', /el\.dataset\.refTo\s*=\s*r\.to/, '正文引用和行内标签/实例'],
+    ['src/view/editor/run-dom.ts', /el\.dataset\.refTo\s*=\s*tagId/, '块标签'],
+    ['src/view/crumb.ts', /el\.dataset\.crumbFor\s*=\s*b\.id/, '面包屑'],
+    ['src/ui/cards/belongs-tree.ts', /wrap\.dataset\.peekTo\s*=\s*row\.block\.id/, '目录普通标签'],
+    ['src/ui/block-ui/config-sections.ts', /text\.dataset\.refTo\s*=\s*tag\.id/, '属性标签'],
+    ['src/ui/block-ui/fields-section.ts', /item\.dataset\.peekTo\s*=\s*tag\.id/, '属性来源标签'],
+    ['src/ui/chrome/quick-filter.ts', /name\.dataset\.peekTo\s*=\s*id/, '筛选标签'],
+  ]
+  for (const [file, predicate, label] of entries) if (!predicate.test(blankComments(readFileSync(join(ROOT, file), 'utf8')))) hits.push(file + ' 缺 ' + label + ' 真实目标标识')
+  add({
+    id: 83,
+    title: '悬浮块预览统一控制器与目标入口',
+    method: 'AST 统计控制器/浮面壳真实调用与共享判据调用；检查七类显示入口的真实目标标识赋值（去注释）',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件）与 ${entries.length} 类目标入口`,
+    whitelist: 'main 一次装配；块预览与反链徽标共用一个浮面壳；tooltip 与块预览用同一个解析器',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：去掉面包屑目标赋值，或在其它面另建预览控制器，必报具体来源；交互由 block-peek 单测及隔离 UI 回归守',
   })
 }
 

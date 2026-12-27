@@ -72,6 +72,7 @@ export interface LibraryWiringDeps {
   undo: () => void
   /** 这一篇连同下级今天该复习几张卡 */
   cardsDue: (id: string) => number
+  cardsTotal: (id: string) => number
   openCards: (id: string, how: 'review' | 'order' | 'manage') => void
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 隐藏单例不在任何一屏里：钉住，别被工作集预算淘汰 */
@@ -87,7 +88,7 @@ const PRELOAD = 60
 
 /**
  * 目录行的会话剪贴板：只抓剪下的这一处位置记录（粘贴＝移动它，文档本体不动）；
- * 镜像改走菜单「镜像到…」／⌥拖，不再占 ⌘C／⌘V。
+ * 镜像改走菜单「克隆到…」／⌥拖，不再占 ⌘C／⌘V。
  */
 type LibraryClip = { ref: string; entry: string }
 
@@ -418,7 +419,8 @@ export function setupLibrary(d: LibraryWiringDeps) {
         if (seen.has(x.ref)) continue
         seen.add(x.ref)
         if (fits(x.ref)) {
-          rows.push({ id: x.ref, label: label(x.block), hint: docTreePath(x).map((p) => label(p.block)).join(' / '), icon: iconFor(x.block, x.kids.length > 0) })
+          const path = [t('ui.lib.root'), ...docTreePath(x).map((p) => label(p.block))].join(' / ')
+          rows.push({ id: x.ref, label: label(x.block), sourcePath: path, search: path, icon: iconFor(x.block, x.kids.length > 0) })
         }
         visit(x.kids)
       }
@@ -445,7 +447,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
         { id: 'dock', label: t('ui.lib.openDock'), icon: 'lucide:panel-right' },
         { id: 'doc', label: t('ui.lib.newDocIn'), icon: 'lucide:file-plus' },
         { id: 'rename', label: t('ui.lib.rename'), icon: 'lucide:pencil', ...(face ? { keyHint: 'F2' } : {}) },
-        { id: 'mirror', label: t('ui.lib.mirrorTo'), icon: 'lucide:copy-plus' },
+        { id: 'mirror', label: t('ui.lib.mirrorTo'), icon: 'lucide:copy-plus', tip: t('ui.lib.sharedTip') },
         { id: 'move', label: t('ui.lib.moveTo'), icon: 'lucide:folder-input' },
         ...(places > 1 ? [{ id: 'takeOut', label: t('ui.lib.takeOut'), icon: 'lucide:unlink' }] : []),
         { id: 'cards-review', label: t('menu.label.reviewThis'), icon: 'lucide:square-stack', ...(d.cardsDue(n.ref) > 0 ? { hint: String(d.cardsDue(n.ref)) } : {}) },
@@ -549,7 +551,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
         tree,
         currentId,
         label,
-        icon: (n) => iconFor(n.block, n.kids.length > 0, isOpen(n)),
+        icon: (n) => iconFor(n.block, n.kids.length > 0),
         isOpen,
         setOpen,
         open: (n, place) => {
@@ -562,8 +564,6 @@ export function setupLibrary(d: LibraryWiringDeps) {
           const at = tree().byId.get(n.id)
           if (at) showMenu(at, anchor, trigger, made)
         },
-        moreMenu: () => {},
-        locate: () => {},
         canDrop,
         drop: (from, target, at) => {
           const to = tree().byId.get(target.id)
@@ -630,6 +630,7 @@ export function setupLibrary(d: LibraryWiringDeps) {
         papers: papers.slice(0, 3).map((k) => paper(k)),
         count: n.kids.length > 0 ? libraryBelow(tree(), n.ref).size : 0,
         due: d.cardsDue(n.ref),
+        cards: d.cardsTotal(n.ref),
       }
     })
     preload()
@@ -660,10 +661,11 @@ export function setupLibrary(d: LibraryWiringDeps) {
         },
         moveInto: (id, into, copy) => {
           const n = kid(id)
-          if (!n) return
+          if (!n || refused(n.ref, into, copy ? undefined : n.entry)) return false
           front.set(into, id)
           if (copy) mirrorInto(n.ref, { parent: into })
-          else move(n, { parent: into })
+          else applyMove(n, { parent: into })
+          return true
         },
         reorder: (id, nearId, place) => {
           const n = kid(id)

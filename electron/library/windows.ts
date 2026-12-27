@@ -9,6 +9,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSyn
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import {
+  DB_FILE,
   MANIFEST_FILE,
   assessLibraryPath,
   libraryDirName,
@@ -19,7 +20,9 @@ import {
 import { libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
 import type { KernelRegistry } from '../kernel-registry.ts'
+import { SqlRunner } from '../sql-runner.ts'
 import { isAssetHash } from '../../src/core/infra/assets.ts'
+import { isSqlValues } from '../../src/core/query/sql.ts'
 import { isAssetRefValue } from '../../src/core/model/model.ts'
 import { registerExternalFile, resolveExternalFile } from '../external/roots.ts'
 import { SyncService } from '../sync/service.ts'
@@ -43,6 +46,8 @@ import type { AssetMeta } from '../../src/core/infra/assets.ts'
 export type { OpenFailure }
 
 const CLOSE_ACK_TIMEOUT_MS = 3000
+/** 与 `core/query/sql.ts` 的 `SQL_MAX_SOURCE` 同值：壳只引 core 的类型，这里是进程边界的兜底 */
+const SQL_MAX_CHARS = 20_000
 
 export interface LibraryManagerDeps {
   io: RegistryIo
@@ -84,6 +89,7 @@ export class LibraryManager {
   private readonly closing = new Set<number>()
   private readonly skipHide = new Set<number>()
   private readonly syncEntries = new Map<string, SyncEntry>()
+  private readonly sqlRunner = new SqlRunner(join(__dirname, 'sql-worker.cjs'))
   private quitRequested = false
 
   constructor(private readonly deps: LibraryManagerDeps) {}
@@ -691,6 +697,17 @@ export class LibraryManager {
         }
       })
     }
+    /**
+     * 用户写的 SQL：不经写库的宿主，由可以整个杀掉的只读进程执行。
+     * 库文件由 sender 所在的窗口推出，页面指定不了别的文件。
+     */
+    ipcMain.handle('qua:library/sql', async (e, sql: unknown, self: unknown, today: unknown, values: unknown) => {
+      const id = this.libraryOfSender(e.sender.id)
+      const dir = id === null ? undefined : this.deps.kernel.helloOf(id)?.dir
+      if (!dir) return { status: 'no-library' }
+      if (typeof sql !== 'string' || sql.length > SQL_MAX_CHARS || typeof today !== 'string' || !isSqlValues(values)) return { status: 'bad-args' }
+      return this.sqlRunner.run(join(dir, DB_FILE), { sql, self: typeof self === 'string' ? self : null, today, values })
+    })
     libraryRelay('qua:library/doc', 'doc')
     libraryRelay('qua:library/doc-window', 'docWindow')
     libraryRelay('qua:library/blocks', 'blocks')

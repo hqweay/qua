@@ -91,8 +91,7 @@ export interface SplitPort {
   focusedTab: () => string | null
   focusMain: () => void
   /** 当前副面板换成这张页签 */
-  /** `from`：新的一屏从哪一侧滑进来 */
-  showTab: (tabId: string, from: -1 | 1) => void
+  showTab: (tabId: string) => void
   /** 副面板里的页签换了内容（跳转／前进后退）：按新的 `activeId` 重建这一格 */
   reload: (tabId: string) => void
   /** 把副面板此刻的位置收回页签状态 */
@@ -288,7 +287,6 @@ export function setupPages(deps: PagesDeps) {
     feed: boolean
     restore: { state: ViewState; focus: boolean; fallbackCaret: boolean } | null
     through: string
-    toward: -1 | 1
   }
   /** 所有页签共有的身份与显示覆盖（会话态，关掉页签即消失） */
   type TabCommon = {
@@ -720,22 +718,19 @@ export function setupPages(deps: PagesDeps) {
     return tab
   }
 
-  /** 上一次露面的是哪一屏、排在第几张页签；历史前进后退自己指定方向 */
-  let shown: { key: string; at: number } | null = null
-  let toward: -1 | 0 | 1 = 0
-  const screenOf = (tab: TabState): { key: string; at: number } => {
+  /** 同一屏重画不重播入场；切页不表达左右方向。 */
+  let shown: string | null = null
+  const screenOf = (tab: TabState): string => {
     const place = tab.place
-    const key =
-      place.kind === 'blank'
+    return place.kind === 'blank'
         ? `${tab.id}/blank`
         : place.kind === 'surface'
           ? `${tab.id}/surface:${surfaceRefKey(place.ref)}`
           : `${tab.id}/${place.feed ? 'feed' : place.id}`
-    return { key, at: tabs.indexOf(tab) }
   }
 
   /**
-   * 中心这一屏装好了：真的换了一屏才滑进来。
+   * 中心这一屏装好了：真的换了一屏才轻微淡入。
    * 切页签、开页、前进后退都在装完时走到这里；重装同一屏（切视图、排序、刷新）认得出来，不动。
    */
   function settleIn(): void {
@@ -743,12 +738,10 @@ export function setupPages(deps: PagesDeps) {
     if (!tab) return
     const last = shown
     shown = screenOf(tab)
-    const dir = toward || (last && shown.at < last.at ? -1 : 1)
-    toward = 0
-    if (!last || last.key === shown.key) return
+    if (!last || last === shown) return
     const { centerSurfaceEl, scrollEl } = deps.getChrome()
     const doc = scrollEl.firstElementChild
-    arrive(centerSurfaceEl.hidden && doc instanceof HTMLElement ? doc : centerSurfaceEl, dir)
+    arrive(centerSurfaceEl.hidden && doc instanceof HTMLElement ? doc : centerSurfaceEl)
   }
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块落点装编辑器；面／空白交给表面宿主 */
@@ -832,8 +825,7 @@ export function setupPages(deps: PagesDeps) {
     }
     const inPane = s !== null && s.focusedTab() !== null
     if (inPane && id !== activeTabId && paneCapable(tab)) {
-      const was = tabs.findIndex((x) => x.id === s.focusedTab())
-      s.showTab(id, tabs.indexOf(tab) < was ? -1 : 1)
+      s.showTab(id)
       emitTabs()
       return true
     }
@@ -923,7 +915,7 @@ export function setupPages(deps: PagesDeps) {
       const made = makeTabWithRoots(id, false, rootsFor(b))
       if (!made) return
       tabs.splice(tabs.indexOf(tab) + 1, 0, made)
-      s.showTab(made.id, 1)
+      s.showTab(made.id)
       emitTabs()
       return
     }
@@ -1000,7 +992,7 @@ export function setupPages(deps: PagesDeps) {
         const at = tabs.indexOf(tab)
         if (at < 0) return false
         tabs.splice(at + 1, 0, made)
-        split()?.showTab(made.id, 1)
+        split()?.showTab(made.id)
         emitTabs()
         return true
       }
@@ -1824,7 +1816,6 @@ export function setupPages(deps: PagesDeps) {
       const viewSync = tab.view
       if (isReplay) {
         pendingRestore = pendingReplay!.restore ? { ...pendingReplay!.restore } : null
-        toward = pendingReplay!.toward
         pendingReplay = null
       } else if (view?.restore === 'saved' && viewSync) {
         const saved = viewSync.viewStates.get(viewKey(id, feed, activeViewRootId(id)))
@@ -2039,7 +2030,6 @@ export function setupPages(deps: PagesDeps) {
           ? { state: point.state, focus: Boolean(point.state.sel) || hasMirrorFocus(point.state), fallbackCaret: false }
           : null,
         through: point.feed ? (point.anchorDate ?? '') : '',
-        toward: dir === 'back' ? -1 : 1,
       }
       pendingReplay = token
       pendingRestore = null
@@ -2063,7 +2053,6 @@ export function setupPages(deps: PagesDeps) {
         return
       }
       pushLeaving()
-      toward = dir === 'back' ? -1 : 1
       showSurface(tab, point)
       scheduleBadge()
     }

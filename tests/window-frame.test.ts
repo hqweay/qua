@@ -1,7 +1,7 @@
 /** 浮窗的拖动、改大小、收回屏幕，和「没有退场动画就当场摘」。 */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clampBox, dragBox, normalizeFrame, type FrameLimits } from '../src/core/infra/window-frame.ts'
+import { clampBox, dragBox, normalizeFrame, restoreFrame, type FrameLimits } from '../src/core/infra/window-frame.ts'
 import { dismissFloating } from '../src/ui/overlay/overlay-dismiss.ts'
 
 const L: FrameLimits = { view: { w: 1200, h: 800 }, min: { w: 480, h: 320 } }
@@ -25,8 +25,18 @@ test('换到小屏幕：缩进来并整个看得见', () => {
 
 test('记下来的坏值当没有；位置和大小各自成对', () => {
   assert.deepEqual(normalizeFrame({ x: 10, y: 20.4, w: 600 }), { x: 10, y: 20 })
-  assert.deepEqual(normalizeFrame({ x: -5, y: 3, w: Number.NaN, h: 9 }), {})
+  assert.deepEqual(normalizeFrame({ x: -5, y: 3, w: Number.NaN, h: 9 }), { x: -5, y: 3 })
   assert.deepEqual(normalizeFrame('坏的'), {})
+})
+
+test('复习窗恢复：有效位置不动；越界、负位置和超大尺寸居中，纠正后的值再次打开不重写', () => {
+  assert.deepEqual(restoreFrame(B, B, L), { box: B, corrected: false })
+  for (const f of [{ x: -10, y: 40 }, { x: 900, y: 370 }, { x: 399, y: 100, w: 800, h: 430 }]) {
+    const next = restoreFrame(f, B, L)
+    assert.deepEqual(next, { box: { x: 200, y: 185, w: 800, h: 430 }, corrected: true })
+    assert.deepEqual(restoreFrame(next.box, B, L), { box: next.box, corrected: false })
+  }
+  assert.deepEqual(restoreFrame({ ...B, w: 3500 }, B, L), { box: { x: 8, y: 185, w: 1184, h: 430 }, corrected: true })
 })
 
 const fakeEl = (animations: number) => {

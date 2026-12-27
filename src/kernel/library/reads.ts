@@ -530,10 +530,11 @@ export function readRootIds(db: DatabaseSync): string[] {
 export function readRelationsFor(
   db: DatabaseSync,
   targetIds: readonly string[],
+  notesInSubtrees = false,
 ): { to_id: string; from_id: string; kind: string; from_root: string }[] {
   if (targetIds.length === 0) return []
   const idJson = JSON.stringify([...new Set(targetIds)])
-  return db.prepare(LIBRARY_READS.relationsFor).all(idJson) as {
+  return db.prepare(notesInSubtrees ? LIBRARY_READS.notesInSubtrees : LIBRARY_READS.relationsFor).all(idJson) as {
     to_id: string
     from_id: string
     kind: string

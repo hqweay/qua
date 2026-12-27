@@ -604,6 +604,8 @@ function chip(
      * （包含/排除），token 底只在候选态在场。
      */
     btn.classList.add('quick-filter-chip--tag')
+    const id = quickFilterAtomId(atom)
+    if (id) name.dataset.peekTo = id
     paintTargetColor(btn, opts.tagColor)
     name.appendChild(inlineTagEl(label, opts.tagColor))
   } else {

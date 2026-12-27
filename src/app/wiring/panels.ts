@@ -107,6 +107,8 @@ import type { Tx } from '../../core/kb/types.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import { codeWrapsOf } from '../../core/storage/prefs.ts'
+import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
+import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
@@ -150,6 +152,8 @@ export type PanelsDeps = {
   folds?: FoldSyncPort
   /** 设备状态（派生栏的看法住这里；**不是**库内容） */
   prefs: () => Prefs
+  sqlPort: SqlPort
+  widgetPort: WidgetPort
   /** 设备状态变了要落盘（`qua.device`，与库那条队列分开） */
   scheduleDeviceSave: () => void
   app: App
@@ -2339,6 +2343,8 @@ export function setupPanels(deps: PanelsDeps) {
       },
       codeLangMenu: deps.rowBodyMounts.codeLangMenu('query'),
       codeWraps: (blockId) => codeWrapsOf(deps.prefs(), blockId),
+      sql: deps.sqlPort,
+      widget: deps.widgetPort,
       refClick: (hit, el, mods) => deps.refClick(hit, mods, el),
       ...(deps.atomClick ? { onAtomClick: (atom, el, mods) => deps.atomClick!(atom, el, mods) } : {}),
       openBlock: (id, place) => deps.openBlock(id, place),
@@ -2509,6 +2515,7 @@ export function setupPanels(deps: PanelsDeps) {
      * 它没有看法/镜头/分组入口，跟随工作面的设备状态只会变成看不到也改不了的隐藏状态。
      */
     defaultView?: boolean
+    showEmptyState?: boolean
     /**
      * 这一面的活动编辑器槽（可选）：给了＝焦点/销毁走这一份（如块链接预览与它的块面共用
      * 一槽），不给＝照旧切全局活动编辑器（徽标反链浮层走这条，行为不动）。
@@ -2805,6 +2812,7 @@ export function setupPanels(deps: PanelsDeps) {
         return null
       },
       expanded: spec.expanded,
+      showEmptyState: spec.showEmptyState,
       plainSummary: spec.plainSummary,
       foldless: spec.foldless,
       // 退册：窗口关闭/段收走/peek 换实例后，注册表不能留下死引用
@@ -2889,6 +2897,7 @@ export function setupPanels(deps: PanelsDeps) {
     focus?: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void },
     /** 虚拟宿主（未创建的 journal 天）：不在库里时给 MountArea 一个只读投影宿主 */
     hostOverride?: () => Block | undefined,
+    showEmptyState = false,
   ): MountArea {
     let area: MountArea | null = null
     area = createMountArea({
@@ -2900,6 +2909,7 @@ export function setupPanels(deps: PanelsDeps) {
       inlineViewBodies: false,
       // 反链浮层首帧就在反链栏，不先画一遍页宿主的「成员」
       initialTab: derivedTabId('refs'),
+      showEmptyState,
       expanded: true,
       foldless: () => true,
       foldScope: () => `peek:${target()}`,

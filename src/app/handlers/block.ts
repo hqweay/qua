@@ -29,6 +29,7 @@ import type { App, Handler } from '../../core/infra/ports.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { openCodeEdit } from '../../view/editor/code-body.ts'
+import { openAskRow } from '../../view/editor/code-projections/ask-row.ts'
 import type { AdjacentMove } from '../../view/editor/block-selection.ts'
 import { curBlock, idsOfThisCall, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
 
@@ -317,7 +318,9 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       // 插入带着「要写」的显式意图：落块即进写态并聚焦（挂载一律读态的唯一例外）。
       // 判据只在 `openCodeEdit` 里写一份：插入内部的 renderAll 已把壳挂上（读态）⇒
       // 就地进；虚拟化挡在屏外时把意图留给挂载那一刻。
-      if (created) openCodeEdit(created, app.ed)
+      // `ask`：不是要自己写，是要说需求让 AI 写
+      if (created && a.ask === true) openAskRow(created)
+      else if (created) openCodeEdit(created, app.ed)
       return created !== null
     }
     /**

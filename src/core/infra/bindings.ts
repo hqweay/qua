@@ -16,9 +16,11 @@ import { emptyRowPrefs, normalizeRowPrefs, type RowPrefs, type RowSurface } from
 // ⚠️ 三个收敛点之二：绑定表的 `label` / `keywords` 一律走 t
 import { t, type MsgId } from './msg.ts'
 import { COLOR_SLOTS, COLOR_SLOT_CSS } from '../model/runs.ts'
+import { HTML_BLOCK_LANG } from '../widget/widget.ts'
+import { SQL_BLOCK_LANG, SQL_BLOCK_TEMPLATE, SQL_CHART_TEMPLATE } from '../query/sql.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
-import type { ActsOn } from './ports.ts'
+import type { ActsOn, CommandDecl } from './ports.ts'
 import { fieldsTermsMatch } from '../search/pinyin-match.ts'
 
 export type BindingKind = 'keymap' | 'menu' | 'slash' | 'selection'
@@ -71,6 +73,9 @@ export const REF_NAV_OPEN_COMMAND = 'core.ref/open-selected'
 
 export const BINDINGS: Binding[] = [
   /* ================= 键位（打字键不绑：未绑定 ⇒ 文本输入） ================= */
+  // 有效的单块纯文本选区才接管这两个键；label 让限定选区的内部命令也能在快捷键设置里改绑。
+  { command: 'core.editor/selection-to-ref', kind: 'keymap', key: 'mod+o', when: 'editorRangeFocus && editorTextFocus && selectionRef && !blockSelection', layer: 'core', label: t('menu.label.selectionToRef') },
+  { command: 'core.editor/pick-selection-ref', kind: 'keymap', key: 'mod+l', when: 'editorRangeFocus && editorTextFocus && selectionRef && !blockSelection', layer: 'core', label: t('menu.label.pickSelectionRef') },
   { command: 'core.editor/split-block', kind: 'keymap', key: 'enter', when: 'editorTextFocus', layer: 'core' },
   // v1 不做软换行。⇧↵ 原刻意等同 Enter——怕的是**解绑**（浏览器会插 <br>，DOM 文本与模型偏移错位）；
   // 现改绑「新建子块」，仍是绑定，派发层照常 preventDefault，默认动作不会漏出来。
@@ -294,8 +299,6 @@ export const BINDINGS: Binding[] = [
   /** 反链、查询这些结果里的一条：从它开始多选（键盘党用 Ctrl＋点击） */
   { command: 'core.view/pick', kind: 'menu', when: 'blockInResults', group: 'block/1-basic', order: 11, layer: 'core', icon: 'lucide:list-checks', actsOn: 'block' },
   { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 14, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
-  { command: 'core.doctree/collect', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 60, layer: 'core', icon: 'lucide:folder-input', actsOn: 'block' },
-  { command: 'core.doctree/collect', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 13, layer: 'core', icon: 'lucide:folder-input' },
   { kind: 'menu', submenu: 'blockInsert/', actsOn: 'editor', when: 'blockMenuTarget', group: 'block/2-block', order: 8, layer: 'core', label: t('menu.group.insert'), icon: 'lucide:corner-down-right' },
   /**
    * 「我的自动化…」：用户动作 hub（该块能跑哪些手动自动化）。
@@ -537,6 +540,11 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18, layer: 'core', label: t('menu.label.codeBlock'), args: { type: 'code' }, keywords: ['code', 'snippet'], icon: 'lucide:code' },
   // 图表：代码块的一种语言（读态渲染成图，写态还是源码）；插入带最小模板，落块即进写态
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('ui.code.diagram.name'), args: { type: 'code', lang: 'mermaid', text: MERMAID_TEMPLATE }, keywords: ['mermaid', 'diagram', 'chart', 'graph', t('menu.kw.mermaid')], icon: 'lucide:workflow' },
+  // SQL 查询：也是代码块的一种语言，读态是结果表；模板不改就能跑
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.5, layer: 'core', label: t('ui.sql.name'), args: { type: 'code', lang: SQL_BLOCK_LANG, text: SQL_BLOCK_TEMPLATE }, keywords: ['sql', 'query', 'database', t('menu.kw.sql')], icon: 'lucide:database' },
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.4, layer: 'core', label: t('ui.sql.askSlash'), args: { type: 'code', lang: SQL_BLOCK_LANG, ask: true }, keywords: ['ai', 'ask', 'chart', t('menu.kw.sql'), t('menu.kw.chart')], icon: 'lucide:sparkles' },
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.6, layer: 'core', label: t('ui.sql.chart'), args: { type: 'code', lang: SQL_BLOCK_LANG, text: SQL_CHART_TEMPLATE }, keywords: ['chart', 'echarts', 'graph', 'plot', t('menu.kw.chart')], icon: 'lucide:chart-column' },
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19.7, layer: 'core', label: t('ui.widget.name'), args: { type: 'code', lang: HTML_BLOCK_LANG, ask: true }, keywords: ['html', 'widget', 'mini app', t('menu.kw.widget')], icon: 'lucide:app-window' },
   // 媒体/文件块：本地视频/音频/图片/书与在线视频共用这一个入口
   { command: 'core.editor/insert-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.7, layer: 'core', label: t('menu.label.mediaBlock'), keywords: ['media', 'video', 'audio', 'bilibili', 'youtube', 'file', 'image', 'book', 'asset', t('menu.kw.video'), t('menu.kw.file'), t('menu.kw.image')], icon: 'lucide:film' },
   { command: 'core.editor/insert-math-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.5, layer: 'core', label: t('menu.label.mathBlock'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:sigma' },
@@ -555,6 +563,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.view/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 35, layer: 'core', label: t('menu.label.insertView'), keywords: ['view', 'tabs', 'table', 'board', 'mindmap', t('menu.kw.view')], icon: 'lucide:layout-grid' },
   // 大纲表格直达：带 kind 跳过选择器（同一命令、同一落点）；空容器靠空态文案 + 宿主「新建一列」起步，不预置占位块
   { command: 'core.view/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 36, layer: 'core', label: t('ui.view.kind.list-table'), args: { kind: 'list-table' }, keywords: ['table', 'grid', 'outline-table', t('menu.kw.view')], icon: 'lucide:table-properties' },
+  { command: 'core.view/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 37, layer: 'core', label: t('ui.view.kind.columns'), args: { kind: 'columns' }, keywords: ['columns', 'side by side', 'layout', t('menu.kw.columns')], icon: 'lucide:columns-2' },
   // 露面：不带参数 ⇒ 命令开选择器选目标块（与块菜单那条同一条路）
   { command: 'core.embed/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 40, layer: 'core', label: t('ui.embed.insert'), keywords: ['embed', t('menu.kw.embed'), 'mirror'], icon: 'lucide:git-fork' },
   // 「复制块」是键盘用户唯一免鼠标的复制路径（⌘C+⌘V 要两步还得挪光标）
@@ -684,6 +693,10 @@ export interface KeyAction {
   id: string
   command: string
   title: string
+  /** 命令声明的本地化分类，仅供设置面呈现。 */
+  category?: string
+  /** undefined=普通命令，null=未提供所有者的插件命令。 */
+  pluginOwner?: CommandDecl['pluginOwner'] | null
   args?: Record<string, unknown>
   /** 检索别名（命令声明的 keywords；投影行没有）——设置页搜索吃它，标题是本地化文案、搜不到英文别名时靠它兜底 */
   keywords?: readonly string[]
@@ -1095,6 +1108,8 @@ export interface KeymapSettingsRow {
   command: string
   /** 显示名（命令 title；投影行是自动化名） */
   title: string
+  category?: string
+  pluginOwner?: KeyAction['pluginOwner']
   /** 检索别名（命令 keywords；投影行为空，靠自动化名搜） */
   keywords: readonly string[]
   /** 归属（派生，不改）：device ＝ 跟设备；library ＝ 跟库 */
@@ -1115,6 +1130,8 @@ export function keymapSettingsRows(): KeymapSettingsRow[] {
       id: a.id,
       command: a.command,
       title: a.title,
+      ...(a.category ? { category: a.category } : {}),
+      ...(a.pluginOwner !== undefined ? { pluginOwner: a.pluginOwner } : {}),
       keywords: a.keywords ?? [],
       scope: a.scope,
       keys: eff === null ? [] : [eff],

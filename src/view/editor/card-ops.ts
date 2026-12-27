@@ -125,11 +125,11 @@ export function makeCard(ed: BlockEditor, id: string): boolean {
   return true
 }
 
-export function unmakeCard(ed: BlockEditor, id: string): boolean {
+export function unmakeCard(ed: BlockEditor, id: string, caret?: number): boolean {
   const b = hostOf(ed, id)
   const arrow = b ? cardArrowOf(b.content) : undefined
   if (!b || !arrow) return false
-  commitArrow(ed, id, removeRunById(b.content, arrow.id))
+  commitArrow(ed, id, removeRunById(b.content, arrow.id), caret)
   return true
 }
 

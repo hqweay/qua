@@ -22,6 +22,7 @@ import { uuidv7Hex } from '../model/ids.ts'
 import type { KbClient } from '../kb/types.ts'
 import { canonicalNode, isEmptyWhere, isQueryNode, type QueryNode, type QuerySpec, type SortKey } from '../query/query.ts'
 import { fieldCoverageOf } from '../query/query-fields.ts'
+import { canonicalWidths } from './columns.ts'
 
 /* ------------------------------------------------------------ 类型 */
 
@@ -36,8 +37,9 @@ import { fieldCoverageOf } from '../query/query-fields.ts'
  * `cards` 是**卡片**：同一批记录、同一张卡，容器由**分组键**决定（见 `cardLayoutOf`）。
  * `tabs` 是**页签**：一次只看一个子块，身体渲染那一块的整棵子树（不是卡片——
  * 页签有**激活项**这个自己的状态，是独立的视图种类，不是卡片的一种摆法）。
+ * `columns` 是**分栏**：直接子块并排，一块一列，每列是整棵子树的正文。
  */
-export type ViewKind = 'outline' | 'table' | 'list-table' | 'cards' | 'calendar' | 'mindmap' | 'tabs'
+export type ViewKind = 'outline' | 'table' | 'list-table' | 'cards' | 'calendar' | 'mindmap' | 'tabs' | 'columns'
 
 /**
  * 卡片的**两副面孔**。**不是两个 kind**：卡片本体（标题 ＋ 字段 ＋ 可选封面）只有一份，
@@ -109,7 +111,7 @@ export type StoredViewKind = Exclude<ViewKind, 'outline'>
 export type DerivedViewKind = 'outline' | (typeof QUERY_SOURCE_KINDS)[number]
 
 /** 可落盘的视图种类（**唯一一份**）：命令面与读路径都要判「这个 kind 认不认识」。分两处各写一份的后果是「命令能写、读回来被丢掉」，也就是「点了没生效」。 */
-const STORED_KINDS: readonly StoredViewKind[] = ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs']
+const STORED_KINDS: readonly StoredViewKind[] = ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs', 'columns']
 
 /** query 源兼容的看法（**字面量元组**：派生栏的类型从它推导，擦成宽联合就拦不住非法 kind 了） */
 const QUERY_SOURCE_KINDS = ['table', 'cards', 'calendar'] as const
@@ -126,7 +128,7 @@ const QUERY_SOURCE_KINDS = ['table', 'cards', 'calendar'] as const
  */
 export const STORED_KINDS_BY_SOURCE: Record<Source['kind'], readonly StoredViewKind[]> = {
   query: QUERY_SOURCE_KINDS,
-  children: ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs'],
+  children: ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs', 'columns'],
 }
 
 export type CalendarMode = 'month' | 'year' | 'week' | 'day'
@@ -158,6 +160,7 @@ const AXES_BY_KIND: Record<Source['kind'], Record<ViewKind, readonly ViewAxis[]>
     calendar: ['filter', 'display', 'time'],
     mindmap: [],
     tabs: [],
+    columns: [],
   },
   children: {
     outline: ['display'],
@@ -167,6 +170,7 @@ const AXES_BY_KIND: Record<Source['kind'], Record<ViewKind, readonly ViewAxis[]>
     calendar: ['filter', 'display', 'time'],
     mindmap: [],
     tabs: ['filter'],
+    columns: [],
   },
 }
 
@@ -199,6 +203,7 @@ export const VIEW_KIND_ICON: Record<StoredViewKind, string> = {
   calendar: 'lucide:calendar-days',
   mindmap: 'lucide:git-fork',
   tabs: 'lucide:panel-top',
+  columns: 'lucide:columns-2',
 }
 
 /** 这一份源能落盘的视图种类 */
@@ -337,6 +342,7 @@ export interface ViewConfig {
   cards?: CardsConfig
   /** 页签（一次只看一个子块；激活项是视图实例状态，不进这里） */
   tabs?: TabsConfig
+  columns?: ColumnsConfig
   calendar?: { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode; showUndated?: boolean }
   mindmap?: { direction?: 'both' | 'right' }
 }
@@ -542,6 +548,11 @@ export interface TabsConfig {
   direction?: TabsDirection
 }
 
+/** 分栏视图的配置：每列占几份，键是那一列第一块的 id；没记的算 1 份 */
+export interface ColumnsConfig {
+  widths?: Record<string, number>
+}
+
 /** 只认两个方向；横排不存（缺省与显式默认只有一种写法） */
 function tabsOf(raw: unknown): TabsConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined
@@ -620,6 +631,9 @@ export function canonicalViews(raw: unknown, source: Source): ViewConfig[] {
     } else if (kind === 'tabs') {
       const tabs = tabsOf(v.tabs)
       if (tabs) view.tabs = tabs
+    } else if (kind === 'columns') {
+      const widths = canonicalWidths(v.columns?.widths)
+      if (widths) view.columns = { widths }
     } else if (kind === 'calendar') {
       const c = v.calendar
       if (!c || typeof c !== 'object' || !isStr(c.dateBy)) continue
@@ -847,6 +861,7 @@ function cloneView(v: ViewConfig): ViewConfig {
     if (v.cards.gallery) out.cards.gallery = { ...v.cards.gallery }
   }
   if (v.calendar) out.calendar = { ...v.calendar }
+  if (v.columns) out.columns = v.columns.widths ? { widths: { ...v.columns.widths } } : {}
   return out
 }
 
@@ -1026,6 +1041,15 @@ export function withTabsDirection(view: ViewConfig, direction: TabsDirection): V
   if (direction === 'horizontal') delete tabs.direction
   else tabs.direction = direction
   next.tabs = tabs
+  return next
+}
+
+/** 写**各列的份数**（`null` ＝ 等宽，删键）：整份替换，已经不在的列随之清掉 */
+export function withColumnWidths(view: ViewConfig, widths: Record<string, number> | null): ViewConfig {
+  const next = cloneView(view)
+  const kept = canonicalWidths(widths)
+  if (kept) next.columns = { widths: kept }
+  else delete next.columns
   return next
 }
 

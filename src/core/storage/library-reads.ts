@@ -249,6 +249,17 @@ export const LIBRARY_READS = {
       and exists (select 1 from ${B} src where src.id = r.from_id and src.deleted is null)
       and exists (select 1 from ${B} root where root.id = r.from_root and root.parent is null and root.deleted is null)`,
 
+  /** 备注只看当前活子树；折叠／分页不影响范围，也无需把所有目标 id 传过 IPC。 */
+  notesInSubtrees: `with recursive sub(id) as (
+      select b.id from ${B} b where b.id in (select value from json_each(?1)) and b.deleted is null
+      union
+      select b.id from ${B} b join sub s on b.parent = s.id where b.deleted is null
+    )
+    select r.to_id, r.from_id, r.kind, r.from_root, r.count from sub s
+      join ${R} r on r.to_id = s.id and r.kind = 'annotates'
+      where exists (select 1 from ${B} src where src.id = r.from_id and src.deleted is null)
+        and exists (select 1 from ${B} root where root.id = r.from_root and root.parent is null and root.deleted is null)`,
+
   /**
    * **派生位置行按块批查**（`BlockIndex` 的按 id 取数口）。
    *
@@ -479,6 +490,7 @@ export type CandidatePlan =
   | { k: 'journal' }
   | { k: 'note' }
   | { k: 'ref'; to?: string; kinds: string[] }
+  | { k: 'path'; from: string; steps: Array<'child' | 'tree' | { incoming: string[] }> }
   | { k: 'prop'; name: string }
   /**
    * **`{prop:{id, exists:true}}`**：与 `prop` 同一条三来源 SQL，但该形状与 matcher 的
@@ -576,6 +588,11 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
     case 'journal':
     case 'note':
       return true
+    case 'path':
+      return typeof v.from === 'string' && v.from !== '' && Array.isArray(v.steps) &&
+        v.steps.length >= 1 && v.steps.length <= 2 && v.steps.every((s) =>
+          s === 'child' || s === 'tree' || (isRecord(s) && Array.isArray(s.incoming) &&
+            s.incoming.length > 0 && s.incoming.length <= 8 && s.incoming.every((k) => typeof k === 'string' && k !== '')))
     case 'ref':
       // kinds 进计划而不是留一个默认：`{ref:{kind:'inline'}}` 与 `{ref: X}` 的候选面不同，
       // 而「哪些 kind 算引用」是块语义，只能由编译器给（SQL 只绑定参数）
@@ -917,6 +934,25 @@ export function candidatePlanSql(
         `select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')} where p.name = '_annotates'`,
         [],
       )
+    case 'path': {
+      if (!derived) return candidatePlanSql({ k: 'visible' }, opts)
+      const ctes = [`p0(id) as (select b.id from ${B} b where b.id = ? and ${visible('b')})`]
+      const params: string[] = [plan.from]
+      for (const [i, step] of plan.steps.entries()) {
+        const prev = `p${i}`, curr = `p${i + 1}`
+        const childSql = (parent: string) =>
+          `select c.id from ${parent} p join ${B} b on b.id=p.id and b.kind is null
+             join ${B} c on c.parent=p.id where ${visible('c')} and c.id!=p.id and c.id not in (select id from p0)`
+        const sql = step === 'child' ? childSql(prev) : step === 'tree'
+          ? `${childSql(prev)} union ${childSql(curr)}`
+          : `select distinct r.from_id from ${prev} p join ${R} r on r.to_id=p.id
+            join ${B} b on b.id=r.from_id where ${visible('b')} and r.from_id!=p.id
+            and r.from_id not in (select id from p0) and r.kind in (select value from json_each(?))`
+        if (typeof step !== 'string') params.push(JSON.stringify(step.incoming))
+        ctes.push(`${curr}(id) as (${sql})`)
+      }
+      return wrap(`with recursive ${ctes.join(',')} select id from p${plan.steps.length}`, params)
+    }
     case 'ref': {
       if (!derived) return candidatePlanSql({ k: 'visible' }, opts)
       const kinds = JSON.stringify(plan.kinds)
@@ -1124,6 +1160,7 @@ export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
     case 'tags':
       return plan.expand ? plan.allDesc : true
     // 「谁是来源」两边同源（关系边）；但不可信时它退化成 `visible`，那就不精确
+    case 'path':
     case 'ref':
       return derived
     // 「有子级」判可见子块；不可信时（软删页的后代）会多给可见块

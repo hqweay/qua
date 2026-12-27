@@ -120,6 +120,7 @@ import {
   type ViewBindingRef,
   type DerivedViewKind,
   type SortKey,
+  type StoredViewKind,
   type ViewConfig,
   type ContextPlan,
   type GroupHead,
@@ -141,6 +142,8 @@ import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
 import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
+import type { SqlPort } from '../../view/editor/code-projections/sql.ts'
+import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
 import { DeferredFlush } from '../../view/editor/deferred-flush.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -173,6 +176,7 @@ import {
 import { viewOptionsMenuRows } from '../views/view-options-menu.ts'
 import { renderViewMenuPage } from '../views/view-menu-page.ts'
 import { ViewCards } from '../views/view-cards.ts'
+import { ViewColumns } from '../views/view-columns.ts'
 import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
 import { ViewMindmap, type MindmapRowsOpts } from '../views/view-mindmap.ts'
@@ -395,6 +399,9 @@ export interface ViewHostDeps {
    * 读态投影与写态岛都只问这一处，卡片与正文才不会两个答案。
    */
   codeWraps?: (blockId: string) => boolean
+  /** SQL 查询块怎么跑（与正文同一份装配） */
+  sql?: SqlPort
+  widget?: WidgetPort
   /** 点标题里的引用/原子（与正文同一条口径） */
   refClick: (hit: { to: string; date?: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
@@ -672,6 +679,21 @@ class QueryCandidateStream implements PagedRowStream<string> {
   dispose(): void {}
 }
 
+/** 每种看法画在哪个渲染器里；大纲走自己的编辑器，不在这张表 */
+const BODY_OF_KIND = {
+  table: 'table',
+  'list-table': 'listTable',
+  cards: 'cards',
+  tabs: 'tabs',
+  columns: 'columns',
+  calendar: 'calendar',
+  mindmap: 'mindmap',
+} as const satisfies Record<StoredViewKind, string>
+
+/** 分组表格是包在表格外面的一层，没有自己的看法种类 */
+type BodySlot = (typeof BODY_OF_KIND)[StoredViewKind] | 'grouped'
+const BODY_SLOTS: readonly BodySlot[] = [...Object.values(BODY_OF_KIND), 'grouped']
+
 /** 活着的视图宿主：索引重建完成后由装配层逐个静默重取，不靠页面刷新 */
 const liveViewHosts = new Set<ViewHost>()
 
@@ -693,6 +715,7 @@ export class ViewHost {
   private cards: ViewCards | null = null
   /** 页签分支（一次只看一个子块；激活页是渲染器自己的实例状态） */
   private tabs: ViewTabs | null = null
+  private columns: ViewColumns | null = null
   /** children 记录视图当前的显示掩码（命中 id 集；`null` ＝ 无掩码）。`paintChrome` 每次重画现算 */
   private maskIds: Set<string> | null = null
   /** 镜头面板（四轴一个面；懒建一台，切视图只换它读到的活配置） */
@@ -700,9 +723,6 @@ export class ViewHost {
   private optionsPart: OptionsPart = 'view'
   /** 面板现在挂在哪个浮层宿主里（`null` ＝ 没开；关层时由 `onClose` 清） */
   private optionsHost: HTMLElement | null = null
-  /** 换视图面板里的二级页：视图选项（同一浮层内下钻；path 是行 id 栈） */
-  private viewPopPath: string[] | null = null
-  private viewPopPaint: (() => void) | null = null
   /** 「分组和排序」「换视图」此刻开着的那张 */
   private popHost: HTMLElement | null = null
   private popRepaint: (() => void) | null = null
@@ -771,6 +791,8 @@ export class ViewHost {
         },
         onExternalLink: (url) => this.deps.openUrl(url),
         wrap: () => this.deps.codeWraps?.(block.id) ?? true,
+        sql: this.deps.sql,
+        widget: this.deps.widget,
       }),
     (b) => `${b.id}\u0000${prop<string>(b, LANG_PROP) ?? ''}`,
   )
@@ -1123,6 +1145,8 @@ export class ViewHost {
         }
         // 页签：成员数变了重建切换条；已有页签的正文变了就地改文案（重建会搬身体编辑器）
         if (this.tabs) this.tabs.sync(targetIds)
+        // 分栏：各列的内容自己跟，这里只管加列、删列、换序
+        if (this.columns && isStructural) this.columns.render()
         // 导图：碰到这棵树里的块才重铺（节点文字没有可局部改的格子）
         if (this.mindmap) this.mindmap.sync(targetIds)
         if (this.grouped) this.grouped.render()
@@ -1349,16 +1373,7 @@ export class ViewHost {
     this.hits.dispose()
     this.outline?.dispose()
     this.outline = null
-    this.table?.dispose()
-    this.table = null
-    this.listTable?.dispose()
-    this.listTable = null
-    this.cards?.dispose()
-    this.cards = null
-    this.calendar?.dispose()
-    this.calendar = null
-    this.mindmap?.dispose()
-    this.mindmap = null
+    this.dropBodies()
     this.title?.dispose()
     this.title = null
     this.cell.dispose()
@@ -1671,6 +1686,7 @@ export class ViewHost {
     else if (view?.kind === 'cards') {
       this.cards?.render()
     } else if (view?.kind === 'tabs') this.tabs?.render()
+    else if (view?.kind === 'columns') this.columns?.render()
     else if (view?.kind === 'calendar') this.calendar?.render()
     else if (view?.kind === 'mindmap') this.mindmap?.render()
     else if (view?.kind === 'table') {
@@ -2123,6 +2139,8 @@ export class ViewHost {
     this.maskIds = !derived && src.kind === 'children' && view !== null ? maskIdsOf(view.filter, this.deps.kb) : null
     const n = this.rowCount()
     this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
+    // 分栏是排版，不是一批记录：「N 项」没有意义
+    this.els.count.hidden = Boolean(derived) || view?.kind === 'columns'
     // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
     this.els.count.classList.remove('prop-pending')
     this.els.count.classList.remove('pending-delay')
@@ -2150,7 +2168,8 @@ export class ViewHost {
      * 文案跟着视图走，不另开按钮。
      */
     const list = view?.kind === 'list-table'
-    const newRowLabel = list ? t('ui.view.newColumn') : t('ui.view.newRow')
+    const columns = view?.kind === 'columns'
+    const newRowLabel = list || columns ? t('ui.view.newColumn') : t('ui.view.newRow')
     const newRowIco = document.createElement('span')
     newRowIco.className = 'queryview-newrow-ico'
     newRowIco.setAttribute('aria-hidden', 'true')
@@ -2160,7 +2179,7 @@ export class ViewHost {
     newRowText.textContent = newRowLabel
     this.els.newRow.replaceChildren(newRowIco, newRowText)
     this.els.newRow.setAttribute('aria-label', newRowLabel)
-    this.els.newRow.dataset.tip = list ? t('ui.view.newColumnTitle') : t('ui.view.newRowTitle')
+    this.els.newRow.dataset.tip = columns ? t('ui.columns.newTitle') : list ? t('ui.view.newColumnTitle') : t('ui.view.newRowTitle')
     this.paintStale()
     this.paintFilters()
     this.paintConditions()
@@ -2752,173 +2771,125 @@ export class ViewHost {
   /** 换视图：大纲、卡片、表格、日历各一格；已有的直接切过去，没有的当场建一张 */
   private openViews(btn: HTMLElement): void {
     const owner = this.writeOwner
-    const active = this.view
-    const views = this.deps.owners.read(owner)?.views ?? []
-    const nameOf = (v: ViewConfig): string => viewNameOf(v, (k) => t(`ui.view.kind.${k}`))
-    const go = (viewId: string): void => this.deps.invoke('core.view/set-active', { owner, viewId })
-    const cells = VIEW_CELLS.filter((k) => k !== 'outline').map((kind) => {
-      const own = active?.kind === kind ? active : views.find((v) => v.kind === kind)
-      return {
-        id: kind,
-        // 用户给这张起过名字就用那个名字
-        label: own ? nameOf(own) : t(`ui.view.kind.${kind}`),
-        icon: VIEW_KIND_ICON[kind],
-        on: active?.kind === kind,
-        run: () => (own ? go(own.id) : this.deps.invoke('core.view/add', { owner, kind })),
-        own: own?.id,
-      }
-    })
-    const inCells = new Set(cells.map((c) => c.own))
-    const rest = views.filter((v) => !inCells.has(v.id))
-    /**
-     * 配置行与块菜单同一份 `viewMenuModel`：只收带分组的管理/新建行（视图选择本身就是上面的格子）。
-     * 「视图选项」统一由这一层的二级菜单承载（与「显示哪些内容…」合成一条，不再各开一张浮层）。
-     */
-    const model = this.deps.viewMenuModel?.(owner)
-    const axes = axesFor(this.source, active?.kind ?? 'outline')
-    const canOptions = axes.length > 0 && active?.kind !== 'list-table'
-    const byGroup = new Map<string, Row[]>()
-    for (const row of model?.rows ?? []) {
-      if (row.group === undefined || row.id === 'view/options') continue
-      const list = byGroup.get(row.group)
-      if (list) list.push(row)
-      else byGroup.set(row.group, [row])
-    }
-    if (canOptions) {
-      const manage = byGroup.get('view/7-manage') ?? []
-      manage.unshift({ id: 'view/options', label: t('ui.view.options'), icon: 'lucide:sliders-horizontal', group: 'view/7-manage' })
-      byGroup.set('view/7-manage', manage)
-    }
-    const groupOrder = ['view/6-layout', 'view/7-manage', 'view/8-sort', 'view/9-add']
-    const groups = [...groupOrder.filter((g) => byGroup.has(g)), ...[...byGroup.keys()].filter((g) => !groupOrder.includes(g))]
-    const sections: ViewGridSection[] = groups.map((group) => ({
-      title: groupTitle(group),
-      rows: (byGroup.get(group) ?? []).map((row) =>
-        row.id === 'view/options'
-          ? {
-              id: row.id,
-              label: row.label,
-              icon: row.icon ?? '',
-              run: () => {},
-              openChild: () => {
-                this.viewPopPath = []
-                this.viewPopPaint?.()
-              },
-            }
-          : {
-              id: row.id,
-              label: row.label,
-              icon: row.icon ?? '',
-              ...(row.selected === true ? { selected: true } : {}),
-              run: () => model?.pick(row),
-            },
-      ),
-    }))
-    this.viewPopPath = null
-    const menuDeps = makeViewOptionsDeps(this.viewOptionsArgs())
     this.deps.openLens?.({
       render: (box) => {
         this.holdPop(box)
-        const paint = (): void => {
-          if (this.viewPopPath === null) {
-            box.classList.remove('viewmenu')
+        box.classList.add('viewgrid-inline')
+        const panel = document.createElement('div')
+        let current: string | undefined
+        let path: string[] = []
+        const paint = (focus?: string): void => {
+          const active = this.view
+          const nameOf = (v: ViewConfig): string => viewNameOf(v, (k) => t(`ui.view.kind.${k}`))
+          const axes = axesFor(this.source, active?.kind ?? 'outline')
+          const canOptions = axes.length > 0 && active?.kind !== 'list-table'
+          const changed = current !== (active?.id ?? '')
+          if (changed) {
+            current = active?.id ?? ''
+            path = []
+            const views = this.deps.owners.read(owner)?.views ?? []
+            const go = (viewId: string): void => this.deps.invoke('core.view/set-active', { owner, viewId })
+            const cells = VIEW_CELLS.filter((k) => k !== 'outline').map((kind) => {
+              const own = active?.kind === kind ? active : views.find((v) => v.kind === kind)
+              return {
+                id: kind,
+                // 用户给这张起过名字就用那个名字
+                label: own ? nameOf(own) : t(`ui.view.kind.${kind}`),
+                icon: VIEW_KIND_ICON[kind],
+                on: active?.kind === kind,
+                run: () => (own ? go(own.id) : this.deps.invoke('core.view/add', { owner, kind })),
+                own: own?.id,
+              }
+            })
+            const inCells = new Set(cells.map((c) => c.own))
+            const rest = views.filter((v) => !inCells.has(v.id))
+            const model = this.deps.viewMenuModel?.(owner)
+            const byGroup = new Map<string, Row[]>()
+            for (const row of model?.rows ?? []) {
+              if (row.group === undefined || row.id === 'view/options') continue
+              const list = byGroup.get(row.group)
+              if (list) list.push(row)
+              else byGroup.set(row.group, [row])
+            }
+            const groupOrder = ['view/6-layout', 'view/7-manage', 'view/8-sort', 'view/9-add']
+            const groups = [...groupOrder.filter((g) => byGroup.has(g)), ...[...byGroup.keys()].filter((g) => !groupOrder.includes(g))]
+            const sections: ViewGridSection[] = groups.map((group) => ({
+              title: groupTitle(group),
+              rows: (byGroup.get(group) ?? []).map((row) => ({
+                id: row.id,
+                label: row.label,
+                icon: row.icon ?? '',
+                ...(row.selected === true ? { selected: true } : {}),
+                run: () => model?.pick(row),
+              })),
+            }))
             renderViewGrid(
               box,
               [{ id: 'outline', label: t('ui.view.outline'), icon: 'lucide:list', on: active === null, run: () => go('') }, ...cells],
               rest.map((v) => ({ id: v.id, label: nameOf(v), icon: VIEW_KIND_ICON[v.kind], on: v.id === active?.id, run: () => go(v.id) })),
-              this.viewActions(),
-              () => this.deps.closeLens?.(),
-              sections,
+              this.viewActions(), () => this.deps.closeLens?.(), sections, panel,
             )
-            return
           }
-          box.classList.add('viewmenu')
-          const rootRows = viewOptionsMenuRows(menuDeps, {
+          panel.hidden = !canOptions
+          if (!canOptions) return
+          const menu = makeViewOptionsDeps(this.viewOptionsArgs())
+          const all = viewOptionsMenuRows(menu, {
             fieldLabel: (id) => this.fieldName(id),
             editFilter: () => this.setConditionsOpen(true),
           })
-          let rows: readonly Row[] =
-            rootRows.length > 0
-              ? rootRows
-              : [{ id: 'viewopt/empty', label: t('ui.view.optionsNone'), icon: 'lucide:info', disabled: true }]
-          let title = t('ui.view.options')
-          const path = this.viewPopPath
+          // Present this view's display settings first; never make the user open a generic "what to show" row.
+          const shared = (r: Row): boolean => ['viewopt/filter', 'viewopt/sort', 'viewopt/group'].includes(r.id)
+          const displayRows = all.filter((r) => !shared(r))
+            .flatMap((r) => ['viewopt/display', 'viewopt/time'].includes(r.id) && r.children
+              ? r.children.map((child) => ({ ...child, ...(r.group ? { group: r.group } : {}) }))
+              : [r])
+          let rows: readonly Row[] = [...displayRows, ...all.filter(shared)]
+          let title = active ? nameOf(active) : t('ui.view.outline')
           let depth = 0
-          for (; depth < path.length; depth++) {
-            const row = rows.find((r) => r.id === path[depth])
-            const kids = row?.children
-            if (!kids || kids.length === 0) break
-            rows = kids
-            title = row!.label
+          for (const id of path) {
+            const row = rows.find((r) => r.id === id)
+            if (!row?.children?.length) break
+            rows = row.children
+            title = row.label
+            depth++
           }
-          if (depth < path.length) this.viewPopPath = path.slice(0, depth)
-          renderViewMenuPage(box, {
-            title,
-            rows,
+          path = path.slice(0, depth)
+          renderViewMenuPage(panel, {
+            title, rows,
+            ...(path.length ? { onBack: () => paint(path.pop()) } : {}),
+            ...(focus ? { focus } : {}),
             onPick: (row) => {
-              if ((row.children?.length ?? 0) > 0) {
-                this.viewPopPath = [...(this.viewPopPath ?? []), row.id]
+              if (row.children?.length) {
+                path.push(row.id)
                 paint()
                 return
               }
-              const keep = row.keepOpen === true
-              if (!keep) this.deps.closeLens?.()
+              const leavesPanel = row.id === 'viewopt/filter/edit' || row.id === 'viewopt/display/decl'
+              if (leavesPanel) this.deps.closeLens?.()
               row.onActivate?.(row, { altKey: false, metaKey: false, ctrlKey: false, shiftKey: false })
-              if (keep) paint()
-            },
-            onBack: () => {
-              const rest = this.viewPopPath ?? []
-              if (rest.length > 0) {
-                this.viewPopPath = rest.slice(0, -1)
-                paint()
-                return
+              if (!leavesPanel) {
+                const target = row.keepOpen ? row.id : (path[0] ?? row.id)
+                if (!row.keepOpen) path = []
+                paint(target)
               }
-              this.viewPopPath = null
-              paint()
             },
           })
         }
-        this.viewPopPaint = paint
+        this.popRepaint = () => { if (current !== (this.view?.id ?? '')) paint() }
         paint()
       },
       anchor: () => this.lensAnchor(btn),
       trigger: btn,
       placement: this.deps.surface === 'dock' ? 'left' : 'below',
-      onClose: () => {
-        this.viewPopPaint = null
-        this.viewPopPath = null
-      },
+      onClose: () => { this.popRepaint = null },
     })
   }
 
   /* ---------------------------------------------------------- 分支 */
 
   private showOutline(): void {
-    /**
-     * **切回大纲要把每一种身体都拆掉，不止表格**。
-     *
-     * 漏拆的症状不是「多占内存」而是**数据不渲染**：`replaceChildren()` 把渲染器的根
-     * 摘出文档，但实例还活着；再切回那一种看法时 `if (!this.cards)` 为假 ⇒ 不重新
-     * `appendChild`，`render()` 画在一棵已离树的 DOM 上 —— 抬头条数是对的、卡片 0 张。
-     * 洞在「大纲是从哪一种看法切过来的」：表格／结构表被拆了，卡片／页签／日历／导图
-     * （以及分组表）没拆，于是只有它们踩到。
-     *
-     * 判据与 `showBody` 的清理一致：切走就 dispose，不藏一台还在订阅 store 的渲染器。
-     */
-    this.table?.dispose()
-    this.table = null
-    this.listTable?.dispose()
-    this.listTable = null
-    this.grouped?.dispose()
-    this.grouped = null
-    this.cards?.dispose()
-    this.cards = null
-    this.tabs?.dispose()
-    this.tabs = null
-    this.calendar?.dispose()
-    this.calendar = null
-    this.mindmap?.dispose()
-    this.mindmap = null
+    // 留着没拆的那一台已经离了文档，再切回去不会重新挂上：条数是对的，身体一片空白
+    this.dropBodies()
     this.els.table.hidden = true
     this.els.table.replaceChildren()
     this.els.editor.hidden = false
@@ -3004,18 +2975,7 @@ export class ViewHost {
    */
   private suppressEmptyBody(view: ViewConfig): boolean {
     if (this.deps.surface !== 'mount' || view.kind === 'calendar' || this.records().length > 0) return false
-    this.table?.dispose()
-    this.table = null
-    this.listTable?.dispose()
-    this.listTable = null
-    this.cards?.dispose()
-    this.cards = null
-    this.tabs?.dispose()
-    this.tabs = null
-    this.mindmap?.dispose()
-    this.mindmap = null
-    this.grouped?.dispose()
-    this.grouped = null
+    this.dropBodies()
     this.els.table.replaceChildren()
     this.els.table.hidden = true
     // 派生栏的 ViewHost 抬头与 tab 行簇重复（条数/看法/镜头都在簇里），整根藏起才真空；
@@ -3023,6 +2983,15 @@ export class ViewHost {
     // paintChrome 每轮 sync 开头都会 unhide 根——藏起在同一同步尾随其后落下，中间不绘画，不闪。
     if (this.deps.derived) this.els.root.hidden = true
     return true
+  }
+
+  /** 拆掉各种身体，`keep` 那一种留着。拆卸只有这一处：漏一种，它的编辑器就一直在后台听整库的改动 */
+  private dropBodies(keep?: BodySlot): void {
+    for (const slot of BODY_SLOTS) {
+      if (slot === keep) continue
+      this[slot]?.dispose()
+      this[slot] = null
+    }
   }
 
   private showBody(view: ViewConfig): void {
@@ -3040,10 +3009,7 @@ export class ViewHost {
     const groupKey = want === 'table' ? (view.groupBy ?? '') : ''
     this.renderedGroupKey = groupKey
     if (groupKey !== '') {
-      if (want !== 'table') {
-        this.table?.dispose()
-        this.table = null
-      }
+      this.dropBodies('grouped')
       if (this.suppressEmptyBody(view)) return
       this.els.root.hidden = false
       if (!this.grouped) {
@@ -3065,43 +3031,8 @@ export class ViewHost {
       this.grouped.render()
       return
     }
-    if (this.grouped) {
-      this.grouped.dispose()
-      this.grouped = null
-    }
-    /**
-     * 三条渲染器：表格（行＝记录、列＝属性）、结构映射表（表头＝直接子块、一列＝它的孩子）、
-     * 它们**不共用**布局：平表有固定行高与窗口化，结构映射表按内容排。
-     * 所以按 kind 各建各的实例，切走就 dispose（不藏一台还在订阅的）。
-     */
-    /**
-     * 四条渲染器各建各的实例（切走就 dispose，不藏一台还在订阅的）：
-     * `table`／`list-table`／`list`／（其余 kind 还没做，给一句实话）。
-     */
-    if (want !== 'table') {
-      this.table?.dispose()
-      this.table = null
-    }
-    if (want !== 'list-table') {
-      this.listTable?.dispose()
-      this.listTable = null
-    }
-    if (want !== 'cards') {
-      this.cards?.dispose()
-      this.cards = null
-    }
-    if (want !== 'tabs') {
-      this.tabs?.dispose()
-      this.tabs = null
-    }
-    if (want !== 'calendar') {
-      this.calendar?.dispose()
-      this.calendar = null
-    }
-    if (want !== 'mindmap') {
-      this.mindmap?.dispose()
-      this.mindmap = null
-    }
+    // 按 kind 各建各的实例，切走就拆：平表有固定行高与窗口化，结构映射表按内容排，共用不了布局
+    this.dropBodies(BODY_OF_KIND[want])
     this.els.table.hidden = false
     if (this.suppressEmptyBody(view)) return
     this.els.root.hidden = false
@@ -3218,6 +3149,23 @@ export class ViewHost {
         this.els.table.replaceChildren(this.tabs.root)
       }
       this.tabs.render()
+      return
+    }
+    if (want === 'columns') {
+      if (!this.columns) {
+        this.columns = new ViewColumns({
+          store: this.deps.store,
+          write: this.deps.write,
+          columns: () => this.maskedTabs(),
+          view: () => this.view ?? view,
+          wire: (editor, change) => this.deps.wireBody(editor, change),
+          onChange: () => this.deps.onChange(),
+          onFocus: (editor) => this.deps.onFocus(editor),
+          setWidths: (widths) => this.deps.invoke('core.view/set-column-widths', { owner: this.writeOwner, viewId: this.view?.id ?? view.id, widths }),
+        })
+        this.els.table.replaceChildren(this.columns.root)
+      }
+      this.columns.render()
       return
     }
     if (want === 'calendar') {

@@ -38,6 +38,21 @@ export function clampBox(b: Box, { view, min }: FrameLimits): Box {
   return { w, h, x: between(b.x, FRAME_GAP, view.w - w - FRAME_GAP), y: between(b.y, FRAME_GAP, view.h - h - FRAME_GAP) }
 }
 
+/** 恢复时与拖动不同：放不下的旧位置回到可用区中央，而不是吸到最近的边。 */
+export function restoreFrame(f: WindowFrame, natural: Box, limits: FrameLimits): { box: Box; corrected: boolean } {
+  const w = f.w ?? natural.w
+  const h = f.h ?? natural.h
+  const box = clampBox({ x: FRAME_GAP, y: FRAME_GAP, w, h }, f.w === undefined ? { ...limits, min: { w: 0, h: 0 } } : limits)
+  const hasPos = f.x !== undefined && f.y !== undefined
+  const fits = w === box.w && h === box.h && (!hasPos || (
+    f.x! >= FRAME_GAP && f.y! >= FRAME_GAP &&
+    f.x! + w <= limits.view.w - FRAME_GAP && f.y! + h <= limits.view.h - FRAME_GAP
+  ))
+  box.x = hasPos && fits ? f.x! : Math.round((limits.view.w - box.w) / 2)
+  box.y = hasPos && fits ? f.y! : Math.round((limits.view.h - box.h) / 2)
+  return { box, corrected: !fits }
+}
+
 /** 从 `start` 拖了 (dx, dy) 之后的样子。改大小时对边不动，拖到头也不会把窗口推着走 */
 export function dragBox(start: Box, grip: FrameGrip, dx: number, dy: number, limits: FrameLimits): Box {
   if (grip === 'move') return clampBox({ ...start, x: start.x + dx, y: start.y + dy }, limits)
@@ -63,7 +78,7 @@ export function normalizeFrame(raw: unknown): WindowFrame {
   const out: WindowFrame = {}
   for (const k of ['x', 'y', 'w', 'h'] as const) {
     const v = o[k]
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = Math.round(v)
+    if (typeof v === 'number' && Number.isFinite(v) && (k === 'x' || k === 'y' || v > 0)) out[k] = Math.round(v)
   }
   // 位置和大小各自成对：只剩半边时按没有算
   if (out.x === undefined || out.y === undefined) {

@@ -36,15 +36,10 @@ export interface Session {
   back?: { session: Session; graded?: GradedStep }
 }
 
-const LEARN_AHEAD_MS = 20 * 60_000
-
 function advance(s: Session, now: number): Session {
   const ready = s.waiting.filter((w) => w.due <= now).sort((a, b) => a.due - b.due)[0]
   if (ready) return { ...s, face: { t: 'question', card: ready.card }, waiting: s.waiting.filter((w) => w !== ready) }
   if (s.queue.length > 0) return { ...s, face: { t: 'question', card: s.queue[0]! }, queue: s.queue.slice(1) }
-  // 只剩等几分钟的卡：提前出，不让用户干等
-  const soon = [...s.waiting].sort((a, b) => a.due - b.due).find((w) => w.due <= now + LEARN_AHEAD_MS)
-  if (soon) return { ...s, face: { t: 'question', card: soon.card }, waiting: s.waiting.filter((w) => w !== soon) }
   return { ...s, face: { t: 'done' } }
 }
 

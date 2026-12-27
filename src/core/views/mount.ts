@@ -38,7 +38,7 @@ import { descendantTagIds } from '../identity/tag-tree.ts'
 import { plainText } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import type { QueryHit, QueryNode, QuerySpec, SortKey } from '../query/query.ts'
-import { canonicalNode, isEmptyWhere, isQueryNode, isQuerySpec } from '../query/query.ts'
+import { canonicalNode, isEmptyWhere, isQueryNode, isQuerySpec, usesRelationPath } from '../query/query.ts'
 import { treeRowOf } from '../query/query-tree.ts'
 import { isRefKind, REFERENCE_KINDS, type RefKind } from '../relations/relations.ts'
 import { BELONGS_TO_PROP } from '../relations/hierarchy.ts'
@@ -751,6 +751,9 @@ export function derivedRecordsForIds(
   if (source === 'notes') return noteRecordsForIds(host, kb, ids, lens)
   const spec = derivedQuerySpecOf(host, kb.roots(), source, lens)
   if (!spec) return []
+  const ctx = { selfId: host.id, host, excludeIds: [host.id] }
+  // Traverse the graph once per page, not once per candidate row.
+  const endpoints = usesRelationPath(spec.where) ? new Set(kb.query(spec, ctx).map((h) => h.blockId)) : null
   const hits: QueryHit[] = []
   const seen = new Set<string>()
   for (const id of ids) {
@@ -758,7 +761,7 @@ export function derivedRecordsForIds(
     seen.add(id)
     const block = kb.get(id)
     if (!block) continue
-    if (!kb.matchesSpec(spec, block, { selfId: host.id, host, excludeIds: [host.id] })) continue
+    if (!(endpoints ? endpoints.has(id) : kb.matchesSpec(spec, block, ctx))) continue
     const path = kb.pathOf(id)
     if (path.length === 0) continue
     hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
@@ -951,7 +954,7 @@ function mentionRecords(host: Block, rows: readonly ViewRecord[]): ViewRecord[] 
  */
 function noteRecordsOf(host: Block, kb: KbClient): ViewRecord[] {
   const ids = new Set<string>()
-  walkForest([host], (b) => {
+  walkForest([kb.get(host.id) ?? host], (b) => {
     ids.add(b.id)
   })
   const hits: QueryHit[] = []

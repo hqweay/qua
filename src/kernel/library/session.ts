@@ -523,8 +523,9 @@ export function readRoots(session: RepoSession): string[] {
 export function readRelations(
   session: RepoSession,
   targetIds: readonly string[],
+  notesInSubtrees = false,
 ): { to_id: string; from_id: string; kind: string; from_root: string }[] {
-  return readRelationsFor(session.db, targetIds)
+  return readRelationsFor(session.db, targetIds, notesInSubtrees)
 }
 
 /**

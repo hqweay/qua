@@ -6,6 +6,8 @@
  */
 import { BrowserWindow, ipcMain, session, shell, type Session, type WebContents } from 'electron'
 import { join } from 'node:path'
+import { WIDGET_PARTITION } from '../src/core/widget/widget.ts'
+import { isWidgetGuest } from './widget.ts'
 import { isVideoPlayerPage, parseVideoLink, videoPageUrl, type VideoSite } from '../src/core/infra/video-link.ts'
 
 const PARTITION = 'persist:qua-video'
@@ -33,6 +35,8 @@ function videoSession(): Session {
 /** 窗口建好后调一次：不是播放页的容器一律不许挂上来 */
 export function guardVideoGuests(host: WebContents): void {
   host.on('will-attach-webview', (e, prefs, params) => {
+    // 小工具的容器由 `widget.ts` 自己把关
+    if (params.partition === WIDGET_PARTITION) return
     if (params.partition !== PARTITION || !isVideoPlayerPage(params.src ?? '')) {
       e.preventDefault()
       return
@@ -47,6 +51,8 @@ export function guardVideoGuests(host: WebContents): void {
     prefs.webSecurity = true
   })
   host.on('did-attach-webview', (_e, guest) => {
+    // 下面会把外链交给系统浏览器：对小工具来说那就是一条往外带数据的路
+    if (isWidgetGuest(guest)) return
     const outside = (url: string): void => {
       if (/^https?:/.test(url)) void shell.openExternal(url)
     }

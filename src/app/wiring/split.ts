@@ -572,10 +572,10 @@ export function setupSplit(deps: SplitWiringDeps) {
     },
     focusedTab: () => (focused === MAIN_PANE ? null : (panes.get(focused)?.tabId ?? null)),
     focusMain: () => setFocused(MAIN_PANE),
-    showTab: (tabId, from) => {
+    showTab: (tabId) => {
       put(focused, tabId, true)
       const ed = editorIn(focused)
-      if (ed) arrive(ed.container, from)
+      if (ed) arrive(ed.container)
     },
     reload: (tabId) => {
       for (const [id, p] of panes) if (p.tabId === tabId) mount(id, true)

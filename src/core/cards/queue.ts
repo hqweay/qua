@@ -6,7 +6,7 @@
 import { dateOfMs, dayStartMs } from '../identity/journal.ts'
 import type { DocNode } from './groups.ts'
 import type { CardRow } from './rows.ts'
-import { dueFrom, isDueToday } from './schedule.ts'
+import { dueFrom } from './schedule.ts'
 
 export type CardScope =
   | { k: 'all' }
@@ -54,7 +54,7 @@ export function countsOf(rows: readonly CardRow[], left: number, now: number): C
   for (const r of rows) {
     if (r.paused) continue
     if (!r.memory) fresh++
-    else if (isDueToday(r.memory, now)) due++
+    else if (dueFrom(r.memory) <= now) due++
   }
   return { due, fresh: Math.min(fresh, left) }
 }
@@ -67,7 +67,7 @@ export function countsOf(rows: readonly CardRow[], left: number, now: number): C
 export function dueByHome(rows: readonly CardRow[], docs: readonly DocNode[], left: number, now: number): Map<string, number> {
   const own = new Map<string, { due: number; fresh: number }>()
   for (const r of rows) {
-    if (r.paused || (r.memory && !isDueToday(r.memory, now))) continue
+    if (r.paused || (r.memory && dueFrom(r.memory) > now)) continue
     let c = own.get(r.home)
     if (!c) own.set(r.home, (c = { due: 0, fresh: 0 }))
     if (r.memory) c.due++
@@ -88,6 +88,23 @@ export function dueByHome(rows: readonly CardRow[], docs: readonly DocNode[], le
       }
     }
     if (total(sum) > 0) out.set(n.id, total(sum))
+    return ids
+  }
+  for (const n of docs) under(n)
+  return out
+}
+
+/** 实际卡数（含暂停、未来到期），镜像文档在同一祖先内只算一次。 */
+export function totalByHome(rows: readonly CardRow[], docs: readonly DocNode[]): Map<string, number> {
+  const own = new Map<string, number>()
+  for (const r of rows) own.set(r.home, (own.get(r.home) ?? 0) + 1)
+  const out = new Map(own)
+  const under = (n: DocNode): Set<string> => {
+    const ids = new Set([n.id])
+    for (const k of n.kids) for (const id of under(k)) ids.add(id)
+    let total = 0
+    for (const id of ids) total += own.get(id) ?? 0
+    if (total > 0) out.set(n.id, total)
     return ids
   }
   for (const n of docs) under(n)
@@ -138,7 +155,7 @@ export function queueOf(all: readonly CardRow[], o: QueueOpts): CardRow[] {
       return ra !== rb ? ra - rb : (a.day ?? '') < (b.day ?? '') ? -1 : (a.day ?? '') > (b.day ?? '') ? 1 : a.seq - b.seq
     })
   }
-  const due = rows.filter((r) => r.memory && isDueToday(r.memory, o.now)).sort((a, b) => dueFrom(a.memory!) - dueFrom(b.memory!) || a.seq - b.seq)
+  const due = rows.filter((r) => r.memory && dueFrom(r.memory) <= o.now).sort((a, b) => dueFrom(a.memory!) - dueFrom(b.memory!) || a.seq - b.seq)
   const fresh = rows.filter((r) => !r.memory).sort((a, b) => a.seq - b.seq)
   return [...spread(due), ...spread(fresh).slice(0, o.left)]
 }

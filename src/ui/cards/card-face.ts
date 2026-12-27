@@ -105,6 +105,12 @@ export class CardFace {
     ;(this.deps.page() === 'review' ? this.review.root : this.manage.root).focus({ preventScroll: true })
   }
 
+  setGrading(busy: boolean): void {
+    this.review.root.inert = busy
+    this.review.root.setAttribute('aria-busy', String(busy))
+    if (!busy && this.shown && this.deps.page() === 'review' && !this.root.contains(document.activeElement)) this.focus()
+  }
+
   clearPicked(): void {
     this.manage.clearPicked()
   }
@@ -128,6 +134,7 @@ export class CardFace {
     }
     const gap = document.createElement('span')
     gap.className = 'card-head-gap'
+    if (this.floating) gap.title = t('ui.card.dragWindow')
     const iconBtn = (act: string, icon: string, label: string, run: (b: HTMLElement) => void): HTMLElement => {
       const b = document.createElement('button')
       b.type = 'button'
@@ -204,19 +211,19 @@ export class CardFace {
       else this.deps.close()
     })
     document.body.append(veil)
+    this.veil = veil
+    registerOverlayRoot(veil)
+    this.render()
     const offFrame = bindWindowFrame(win, { handle: this.head, min: { w: 480, h: 320 }, ...this.deps.frame })
     this.offFrame = () => {
       offFrame()
       window.removeEventListener('pointerdown', arm, true)
     }
-    registerOverlayRoot(veil)
-    this.veil = veil
     this.offEsc = this.deps.captureEscape(() => {
       if (this.picker) this.closePicker()
       else if (this.review.isEditing) this.review.endEdit()
       else this.deps.close()
     })
-    this.render()
     this.focus()
   }
 

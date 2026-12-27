@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb, applyRowWrites, readContentRows, type RowWrite } from '../src/kernel/library/sqlite.ts'
-import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows } from '../src/kernel/library/reads.ts'
+import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows, readRelationsFor } from '../src/kernel/library/reads.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { Workset } from '../src/core/storage/workset.ts'
@@ -77,10 +77,8 @@ function readClient(db: Db): LibraryClient {
     async candidates(plan, page) {
       return { status: 'ok', value: readCandidatePage(db, plan, page) }
     },
-    async relations(ids) {
-      const rows = db
-        .prepare('select to_id, from_id, kind, from_root, count from BlockRelation where to_id in (select value from json_each(?))')
-        .all(JSON.stringify(ids)) as { to_id: string; from_id: string; kind: string; from_root: string; count: number | null }[]
+    async relations(ids, notesInSubtrees) {
+      const rows = readRelationsFor(db, ids, notesInSubtrees)
       const state = (db.prepare('select value from meta where key = ?').all('derived_state') as { value: string }[])[0]?.value
       return { status: 'ok', value: { rows, ready: state === 'ready' } }
     },
@@ -322,4 +320,52 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
     stream.dispose()
   }
   close()
+})
+
+test('备注栏：超过 IPC 512 个正文块、未加载的后代、重复锚、独立页面与软删子树；同一数据源过滤/计数/分页', async () => {
+  const { db, close } = tmpDb()
+  try {
+    applyRowWrites(db, [
+      ...seed(),
+      ...Array.from({length: 530}, (_, i) => row('wide' + i, 'PAGE_A', i === 0 ? 'a1' : 'wide' + (i - 1))),
+      row('deep', 'wide529', null),
+      row('hidden', 'PAGE_A', 'wide529', { deleted: 9 }),
+      row('hidden-child', 'hidden', null),
+      row('n2', 'PAGE_B', 'n1', { content: runs('目标 Bravo') }),
+      row('n3', 'PAGE_B', 'n2', { content: runs('外页 Charlie') }),
+      row('n4', 'PAGE_B', 'n3', { content: runs('已删 Delta') }),
+      { table: 'BlockProperty', op: 'upsert', key: { block: 'n2', name: '_annotates', pos: 0 }, values: { multi: 0, value: JSON.stringify([{block:'deep',anno:'deep-anno'}, {block:'a1',anno:'also-here'}]) } },
+      { table: 'BlockProperty', op: 'upsert', key: { block: 'n3', name: '_annotates', pos: 0 }, values: { multi: 0, value: JSON.stringify([{block:'c1',anno:'other-anno'}]) } },
+      { table: 'BlockProperty', op: 'upsert', key: { block: 'n4', name: '_annotates', pos: 0 }, values: { multi: 0, value: JSON.stringify([{block:'hidden-child',anno:'deleted-anno'}]) } },
+    ])
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const store = new BlockStore([])
+    const workset = new Workset(store)
+    // 模拟窗口化：当前页和首块已加载，尾部后代尚不在工作集。
+    workset.loadBlocks(readBlockTreeRows(db, ['a1'], false), true)
+    const kb = new MemoryKb(store)
+    const host = kb.get('PAGE_A')!
+    assert.equal(kb.get('deep'), undefined)
+    const deps = { client: readClient(db), workset, store, kb }
+    const stream = createDerivedRowStream(deps, host, 'notes')
+    assert.deepEqual(await stream.count(), { kind: 'exact', value: 2 })
+    const seen: string[] = []
+    let after: string | null = null
+    do {
+      const page = await stream.page(after, 1)
+      seen.push(...page.rows.map(r => r.block.id))
+      after = page.next
+    } while (after !== null)
+    assert.deepEqual(new Set(seen), new Set(['n1','n2']))
+    assert.equal(seen.length, 2)
+    assert.deepEqual(new Set(derivedRecordsOf(host,kb,'notes').map(r=>r.block.id)),new Set(seen), '筛选候选使用同一份已装载备注')
+    assert.equal(kb.get('wide0'), undefined, '不为备注开窗装满大文档')
+    const filtered = createDerivedRowStream(deps, host, 'notes', { lens: { filter: { text: 'Bravo' } } })
+    assert.deepEqual((await filtered.page(null, 10)).rows.map(r=>r.block.id), ['n2'])
+    assert.deepEqual(await filtered.count(), { kind: 'exact', value: 1 })
+    const elsewhere = readClient(db)
+    assert.equal((await elsewhere.relations(['PAGE_A'],true)).status,'ok')
+    assert.deepEqual(readRelationsFor(db,['PAGE_C'],true).map(r=>r.from_id),['n3'])
+    assert.deepEqual(readRelationsFor(db,['wide0'],true),[])
+  } finally { close() }
 })

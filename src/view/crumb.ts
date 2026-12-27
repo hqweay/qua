@@ -18,7 +18,7 @@ export interface CrumbTrailInput {
   find?: FindBlock
   /** 祖先格额外宿主类（例如行首上下文格 `blk-context-cell`） */
   cellClass?: string
-  /** 祖先格的悬停提示；不传不挂（中心路径没有「展开上下文」文案） */
+  /** 完整路径之后的附加操作提示（如展开上下文） */
   crumbTip?: string
   /** 已算好的标签（中心路径用来与签名比较，避免重复投影）；不传按 `blockLabel` 现算 */
   labelOf?: (block: Block) => string
@@ -35,12 +35,23 @@ export interface CrumbTrailHandlers {
 
 const defaultLabel = (b: Block, find?: FindBlock): string => blockLabel(b, find)
 
+/** 祖先名就地变化也更新整条可读路径，不必重建按钮。 */
+export function refreshCrumbTips(container: ParentNode): void {
+  const cells = [...container.querySelectorAll<HTMLElement>(':scope > [data-crumb-for]')]
+  const path = cells.map((cell) => cell.querySelector('.crumb-label')?.textContent ?? '').filter(Boolean).join(' › ')
+  for (const cell of cells) {
+    cell.dataset.peekContext = path
+    cell.dataset.tip = cell.dataset.crumbHint ? `${path}\n${cell.dataset.crumbHint}` : path
+  }
+}
+
 /** 生成一条面包屑（祖先格 + 相邻分隔符）；调用方决定塞进哪个容器。 */
 export function buildCrumbTrail(input: CrumbTrailInput, handlers: CrumbTrailHandlers = {}): DocumentFragment {
   const { ancestors } = input
   const label = input.labelOf ?? ((b: Block) => defaultLabel(b, input.find))
   const icon = input.iconOf ?? ((b: Block) => tabIconOf(b, { find: input.find }))
   const fragment = document.createDocumentFragment()
+  const path = ancestors.map(label).filter(Boolean).join(' › ')
 
   const sep = (parent: Block, next: Block): HTMLButtonElement => {
     const el = document.createElement('button')
@@ -69,7 +80,9 @@ export function buildCrumbTrail(input: CrumbTrailInput, handlers: CrumbTrailHand
     el.className = input.cellClass ? `crumb ${input.cellClass} ui-ellipsis` : 'crumb ui-ellipsis'
     el.dataset.crumbFor = b.id
     el.dataset.blockId = b.id
-    if (input.crumbTip) el.dataset.tip = input.crumbTip
+    if (input.crumbTip) el.dataset.crumbHint = input.crumbTip
+    el.dataset.peekContext = path
+    el.dataset.tip = input.crumbTip ? `${path}\n${input.crumbTip}` : path
     const ico = document.createElement('span')
     ico.className = 'crumb-ico'
     renderIcon(ico, icon(b), 'circle-help', 'sm')

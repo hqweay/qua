@@ -1,7 +1,7 @@
 /** **管理**：看全部卡片，按文件夹／标签／日期分组，整组勾选后一起处理。 */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { rowsOfGroup, type CardGroup, type CardGroupBy } from '../../core/cards/groups.ts'
-import { isDueToday } from '../../core/cards/schedule.ts'
+import { dueFrom } from '../../core/cards/schedule.ts'
 import type { CardRow } from '../../core/cards/rows.ts'
 import { journalDateLabel } from '../../core/identity/journal.ts'
 import { CARD_ARROW } from '../../core/model/runs.ts'
@@ -50,7 +50,7 @@ function passes(r: CardRow, f: CardFilter, now: number): boolean {
   if (f === 'paused') return r.paused === true
   if (f === 'hard') return (r.memory?.lapses ?? 0) >= HARD_LAPSES
   if (r.paused) return false
-  return f === 'fresh' ? !r.memory : r.memory !== undefined && isDueToday(r.memory, now)
+  return f === 'fresh' ? !r.memory : r.memory !== undefined && dueFrom(r.memory) <= now
 }
 
 export class ManageView {
