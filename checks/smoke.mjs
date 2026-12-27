@@ -20891,10 +20891,10 @@ await check('T145b 右键行内原子：引用顶层改名，变换仍收在「�
     [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent),
   )
   assert(
-    replaceRows.includes('镜像') && replaceRows.includes('文本') &&
+    !replaceRows.includes('镜像') && replaceRows.includes('文本') &&
       replaceRows.includes('标记 *') && replaceRows.includes('文本 + 标记') &&
       replaceRows.includes('恢复默认显示名') && !replaceRows.includes('修改显示名…'),
-    `二级保留变换、不再重复改名入口：${JSON.stringify(replaceRows)}`,
+    `二级保留文本/标记变换，不出现已移除的镜像项及重复改名：${JSON.stringify(replaceRows)}`,
   )
   await pickMenuRow('恢复默认显示名')
   const cleared = await page.evaluate(
