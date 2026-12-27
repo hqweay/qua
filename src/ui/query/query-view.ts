@@ -748,6 +748,8 @@ export class ViewHost {
   private grouped: ViewGrouped | null = null
   /** SQL 查询块的身体（查询源是 sql 时由这一台画） */
   private sqlBody: SqlQueryBody | null = null
+  /** SQL 源上一次渲染时的配置快照：改标题不算配置变化，不整片 sync/reload */
+  private sqlSyncKey = ''
   /** 这一次 body 实际按哪个分组键画（'' ＝ 未分组）：键变了 body 要重摆 */
   private renderedGroupKey = ''
   /** 这一屏现在画的是谁：`outline` 或激活视图的 id（变了才换分支） */
@@ -1142,15 +1144,17 @@ export class ViewHost {
     this.offStale = deps.store.subscribe((source, ids, structural, relations) => {
       // SQL 查询块：只跟拥有者自己的配置／宿主变化；库内容变化由 SQL worker 的 onChange 去抖通知
       if (this.source.kind === 'sql') {
+        if (ids === undefined) {
+          this.sync()
+          return
+        }
         const owner = this.bound.owner
         const host = this.deps.host()
-        if (
-          ids === undefined ||
-          (owner.kind === 'block' && ids.includes(owner.blockId)) ||
-          ids.includes(host.id)
-        ) {
-          this.sync()
-        }
+        const touched = (owner.kind === 'block' && ids.includes(owner.blockId)) || ids.includes(host.id)
+        if (!touched) return
+        // 改标题只动正文，查源与视图配置都没变：不重装身体、不把条数打回 0
+        if (structural !== true && this.sqlSyncKey === this.sqlConfigKey()) return
+        this.sync()
         return
       }
       // 粘贴叠加的列跟着定义走：撤销摘掉定义后，这一屏的列也当场消失
@@ -1790,6 +1794,13 @@ export class ViewHost {
     this.els.refresh.hidden = false
     this.els.stale.hidden = true
     this.sqlBody.update()
+    this.sqlSyncKey = this.sqlConfigKey()
+  }
+
+  /** SQL 源的配置快照（查询源＋视图配置＋拥有者/宿主）：不含块正文，改标题不算配置变化 */
+  private sqlConfigKey(): string {
+    const { owner, data } = this.bound
+    return JSON.stringify([owner, data, this.view, this.deps.host().id])
   }
 
   /** 图表视图设置：基础语义配置与整份 ECharts 逃生口二选一；数据仍由查询结果填 */

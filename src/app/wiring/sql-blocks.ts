@@ -16,7 +16,7 @@ import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
-import type { SqlPort } from '../../ui/query/sql-port.ts'
+import { mergeSqlChange, type SqlChange, type SqlPort } from '../../ui/query/sql-port.ts'
 import type { SqlPick } from '../../ui/query/sql-filters.ts'
 
 /** 停手这么久才重算：连续打字期间一次都不跑 */
@@ -36,14 +36,21 @@ export interface SqlBlocksDeps {
 }
 
 export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
-  const listeners = new Set<() => void>()
+  const listeners = new Set<(change: SqlChange) => void>()
   let timer: number | null = null
-  deps.store.subscribe(() => {
+  let pending: SqlChange | null = null
+  deps.store.subscribe((_source, ids, structural) => {
     if (listeners.size === 0) return
+    pending = mergeSqlChange(pending, {
+      ...(ids !== undefined ? { ids } : {}),
+      ...(structural === true ? { structural: true } : {}),
+    })
     if (timer !== null) window.clearTimeout(timer)
     timer = window.setTimeout(() => {
       timer = null
-      for (const notify of listeners) notify()
+      const change = pending ?? {}
+      pending = null
+      for (const notify of listeners) notify(change)
     }, SETTLE_MS)
   })
   const fieldOf: SqlPort['fieldOf'] = (name) => {
