@@ -77,6 +77,8 @@ try {
   await page.keyboard.press('Enter')
   await page.keyboard.type('苹果二号')
   await page.keyboard.press('Enter')
+  await page.keyboard.type('无关笔记')
+  await page.keyboard.press('Enter')
   await page.keyboard.type('/sql')
   await page.waitForTimeout(400)
   await shot('sql-slash')
@@ -97,6 +99,71 @@ try {
   ;[ok, got] = await until((f) => f.rows.length === 3)
   check('改笔记后结果自己跟上（含刚打的字）', ok, got)
   await shot('sql-result')
+
+  const qid = await page.evaluate(() => {
+    const row = document.querySelector('#editor .blk-sql-read')?.closest('.blk[data-block-id]')
+    return row?.getAttribute('data-block-id') ?? ''
+  })
+  // 先离开刚改过的笔记行（失焦会提交 modified），等这一轮跟进查询落定，再单独观察改标题
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), qid)
+  await page.waitForTimeout(900)
+  await page.evaluate(() => {
+    const body = document.querySelector('#editor .blk-sql-body')
+    window.__sqlBodyMutations = 0
+    window.__sqlObserver = new MutationObserver(() => window.__sqlBodyMutations++)
+    if (body) window.__sqlObserver.observe(body, { subtree: true, childList: true, characterData: true })
+  })
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('汇总')
+  await page.waitForTimeout(900)
+  const titleEdit = await page.evaluate(() => {
+    window.__sqlObserver?.disconnect()
+    const count = document.querySelector('#editor .blk-sql-read')?.closest('.queryview')?.querySelector('.queryview-count')?.textContent ?? ''
+    return { mutations: window.__sqlBodyMutations, count }
+  })
+  check('改查询块标题不触发重查/重绘结果区', titleEdit.mutations === 0 && titleEdit.count.includes('3'), titleEdit)
+
+  // 改不在结果里的笔记：仍会静默查一次，但结果相同不重铺、条数与笔记不闪成「正在查询／—」
+  await page.locator('#editor .blk-flow', { hasText: '无关笔记' }).first().click()
+  await page.keyboard.press('End')
+  await page.waitForTimeout(900)
+  await page.evaluate(() => {
+    window.__sqlQuietMutations = 0
+    window.__sqlQuietObserver = new MutationObserver(() => window.__sqlQuietMutations++)
+    const targets = [
+      document.querySelector('#editor .blk-sql-body'),
+      document.querySelector('#editor .blk-sql-note'),
+      document.querySelector('#editor .blk-sql-read')?.closest('.queryview')?.querySelector('.queryview-count'),
+    ]
+    for (const t of targets) if (t) window.__sqlQuietObserver.observe(t, { subtree: true, childList: true, characterData: true })
+  })
+  await page.keyboard.insertText('改')
+  await page.waitForTimeout(900)
+  const quietEdit = await page.evaluate(() => {
+    window.__sqlQuietObserver?.disconnect()
+    const count = document.querySelector('#editor .blk-sql-read')?.closest('.queryview')?.querySelector('.queryview-count')?.textContent ?? ''
+    return { mutations: window.__sqlQuietMutations, count }
+  })
+  check('改结果外的文本：结果相同不重绘、不闪加载态', quietEdit.mutations === 0 && quietEdit.count.includes('3'), quietEdit)
+
+  const refreshState = await page.evaluate(async () => {
+    const panel = document.querySelector('#editor .blk-sql-read')?.closest('.queryview')
+    const body = document.querySelector('#editor .blk-sql-body')
+    let bodyMut = 0
+    const ob = new MutationObserver(() => bodyMut++)
+    if (body) ob.observe(body, { subtree: true, childList: true, characterData: true })
+    panel?.querySelector('.queryview-refresh')?.click()
+    await new Promise((r) => setTimeout(r, 500))
+    ob.disconnect()
+    const countEl = panel?.querySelector('.queryview-count')
+    return {
+      bodyMut,
+      count: countEl?.textContent ?? '',
+      busy: countEl?.hasAttribute('aria-busy') ?? false,
+      note: document.querySelector('#editor .blk-sql-note')?.textContent ?? '',
+    }
+  })
+  check('显式刷新相同结果：不重铺、待定态与 note 收干净', refreshState.bodyMut === 0 && refreshState.count.includes('3') && !refreshState.busy && refreshState.note === '', refreshState)
 
   await page.locator('#editor .blk-sql-body').click({ position: { x: 5, y: 5 } })
   await page.waitForTimeout(200)

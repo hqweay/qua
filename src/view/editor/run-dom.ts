@@ -447,6 +447,57 @@ export function makeTagChipEl(tagId: string, name: string, color?: string, icon?
  */
 export const REF_BADGE_ATTR = 'refCountFor'
 
+/** 就地同步一行的引用数徽标：只动 `.blk-meta` 那一格，不重建行（保住选区/输入/拖拽） */
+export function patchRowRefBadge(row: HTMLElement, hostId: string, summary: RefSummary): void {
+  // 活的露面行不画宿主自己的引用数（源行在身体里承担）——与 block-dom 的 hostMeta 判据同一条
+  if (row.dataset.embed === '1' && row.dataset.embedState === 'ok') return
+  let meta = row.querySelector<HTMLElement>(
+    ':scope > .blk-meta, :scope > .blk-alias > .blk-meta, :scope > .blk-flow > .blk-meta',
+  )
+  let prev: HTMLElement | null = null
+  if (meta) {
+    for (const c of meta.children) {
+      if (c instanceof HTMLElement && c.dataset[REF_BADGE_ATTR] === hostId) {
+        prev = c
+        break
+      }
+    }
+  }
+  const next = makeRefBadgeEl(hostId, summary)
+  if (!next) {
+    if (prev) {
+      prev.remove()
+      if (meta && meta.children.length === 0) meta.remove()
+    }
+    return
+  }
+  if (prev) {
+    prev.replaceWith(next)
+    return
+  }
+  if (!meta) {
+    meta = document.createElement('span')
+    meta.className = 'blk-meta'
+    meta.contentEditable = 'false'
+    const alias = row.dataset.subjectRoot === '1' ? row.querySelector<HTMLElement>(':scope > .blk-alias') : null
+    if (alias) {
+      const acts = alias.querySelector<HTMLElement>(':scope > .blk-acts')
+      if (acts) alias.insertBefore(meta, acts)
+      else alias.appendChild(meta)
+    } else {
+      // 身体与行下属性排在名字行 chrome 之后：徽标槽要插在它们前面
+      const tail = row.querySelector<HTMLElement>(
+        ':scope > .blk-embed-body, :scope > .blk-view-body, :scope > .blk-code-host, :scope > .blk-asset-body, :scope > .blk-math-body, :scope > .blk-props-manage, :scope > .blk-props-line, :scope > .blk-doc-info',
+      )
+      if (tail) row.insertBefore(meta, tail)
+      else row.appendChild(meta)
+    }
+  }
+  const conflict = [...meta.children].find((c): c is HTMLElement => c instanceof HTMLElement && c.dataset.conflictFor !== undefined) ?? null
+  if (conflict) meta.insertBefore(next, conflict)
+  else meta.appendChild(next)
+}
+
 export function makeRefBadgeEl(hostId: string, summary: RefSummary): HTMLElement | null {
   if (summary.total === 0) return null
   const el = document.createElement('span')

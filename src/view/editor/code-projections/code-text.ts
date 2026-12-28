@@ -92,6 +92,13 @@ export function mountCodeTextProjection(block: Block, wraps: () => boolean = () 
     el: pre,
     update(b: Block) {
       if (disposed) return
+      const lang = canonicalLang(prop<string>(b, LANG_PROP))
+      if (lang === lastLang && codeTextOf(b) === lastText) {
+        // 只改块标题/属性时正文没变：换折行偏好才动 data-wrap，不重铺高亮
+        if (wraps()) delete pre.dataset.wrap
+        else pre.dataset.wrap = '0'
+        return
+      }
       paint(b)
       ensureParser(lastLang)
     },

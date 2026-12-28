@@ -15,6 +15,7 @@ import {
 import { resultSchemaOf } from '../src/core/query/sql-schema.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { BINDINGS } from '../src/core/infra/bindings.ts'
+import { isSelfOnlyChange, mergeChangeScopes } from '../src/core/model/change-scope.ts'
 
 const ok = (columns: string[], rows: (string | number | null)[][]) =>
   ({ status: 'ok', columns, rows, total: rows.length, exact: true }) as Extract<SqlReply, { status: 'ok' }>
@@ -37,6 +38,25 @@ test('SQL 源只有 sql + params：默认值不靠源码注释，图表配置不
   assert.equal(isSqlQuerySpec({ where: { any: [] } }), false)
   assert.equal(canonicalSqlQuerySpec({ kind: 'sql', sql: 'select 1', params: { bad: 2 } }), null, '坏参数被写闸拒绝')
   assert.ok(readChartOptionValue({ series: [{ type: 'bar' }] }).ok)
+})
+
+test('SQL 重查过滤：只动自己那块（改标题）不重查；别的块、结构、整库通知都要重查', () => {
+  assert.equal(isSelfOnlyChange({ ids: ['q1'] }, 'q1'), true)
+  assert.equal(isSelfOnlyChange({ ids: ['q1'], structural: false }, 'q1'), true)
+  assert.equal(isSelfOnlyChange({ ids: ['q1', 'q2'] }, 'q1'), false)
+  assert.equal(isSelfOnlyChange({ ids: ['n1'] }, 'q1'), false)
+  assert.equal(isSelfOnlyChange({ ids: [] }, 'q1'), false)
+  assert.equal(isSelfOnlyChange({}, 'q1'), false)
+  assert.equal(isSelfOnlyChange({ ids: ['q1'], structural: true }, 'q1'), false)
+
+  let pending = mergeChangeScopes(null, { ids: ['q1'] })
+  pending = mergeChangeScopes(pending, { ids: ['n1'] })
+  assert.deepEqual(pending, { ids: ['q1', 'n1'] })
+  pending = mergeChangeScopes(pending, { ids: ['n1'], structural: true })
+  assert.deepEqual(pending, { ids: ['q1', 'n1'], structural: true })
+  // 整库通知（拿不到 id）覆盖掉先前按 id 缩小的范围
+  assert.deepEqual(mergeChangeScopes(pending, { structural: true }), { structural: true })
+  assert.deepEqual(mergeChangeScopes({ ids: ['a'] }, { ids: ['b'], structural: false }), { ids: ['a', 'b'] })
 })
 
 test('系统属性写闸：`_query` 接受条件源与 SQL 源，仍拒坏形状', () => {

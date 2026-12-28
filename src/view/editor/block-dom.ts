@@ -417,6 +417,7 @@ export {
   makeConflictBadgeEl,
   makeRefBadgeEl,
   makeRunEl,
+  patchRowRefBadge,
   makeTagChipEl,
   tagForMark,
 } from './run-dom.ts'

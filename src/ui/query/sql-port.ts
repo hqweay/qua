@@ -5,6 +5,7 @@ import type { SqlReply, SqlValues } from '../../core/query/sql.ts'
 import type { WriteRequest } from '../../core/ai/code-writer.ts'
 import type { SqlPick } from './sql-filters.ts'
 import type { AskOutcome } from '../../view/editor/code-projections/ask-row.ts'
+import type { ChangeScope } from '../../core/model/change-scope.ts'
 
 export interface SqlWriteSave {
   sql: string
@@ -26,5 +27,5 @@ export interface SqlPort {
   /** 点一行：打开那一块 */
   open(blockId: string): void
   /** 库内容变了（已去抖）；返回退订 */
-  onChange(listener: () => void): () => void
+  onChange(listener: (change: ChangeScope) => void): () => void
 }
