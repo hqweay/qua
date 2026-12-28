@@ -48,6 +48,7 @@ import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.
 import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshAppearanceInLiveEditors, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
+import { withEditMotion } from './view/editor/edit-motion.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
@@ -583,6 +584,7 @@ if (kernelClient) {
         .catch((e) => console.warn('[kernel] action abort failed', e))
     },
     step: (dir, sel, done) => {
+      const editor = ed
       const req = kernelTxDone().then(() => (dir === 'undo' ? kernelClient.undo(sel) : kernelClient.redo(sel)))
       void req
         .then((res) => {
@@ -595,8 +597,12 @@ if (kernelClient) {
             done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}), deviceToken: res.deviceToken })
             return
           }
-          if (res.ops.length > 0) applyOpsToView(res.ops)
-          done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}) })
+          const apply = () => {
+            if (res.ops.length > 0) applyOpsToView(res.ops)
+            done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}) })
+          }
+          if (structuralOf(res.ops)) withEditMotion(editor, apply)
+          else apply()
         })
         .catch((e) => console.warn('[kernel] undo/redo failed', e))
     },
@@ -5514,8 +5520,11 @@ function runTxPolicy<R>(
     }
   }
   if (structuralOf(r.ops)) {
-    // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
-    mainEd.reloadFromStore(true, undefined, true)
+    // 命令层批量删块绕过编辑器内结构入口；此时主视图 DOM 仍是写前形状。
+    const reload = () => mainEd.reloadFromStore(true, undefined, true)
+    if (origin === 'user' && r.ops.some((op) => op.e === 'block' && op.op === 'exist' && op.state === 'deleted')) {
+      withEditMotion(mainEd, reload)
+    } else reload()
   } else if (opts?.repaint !== false) {
     const changed = [...new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))]
     for (const id of changed) repaintBlock(id)

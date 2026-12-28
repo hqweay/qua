@@ -103,6 +103,7 @@ import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
 import { currentDraggedBlockIds, currentDraggedId } from '../dnd.ts'
 import { withFoldMotion } from './fold-motion.ts'
+import { withEditMotion } from './edit-motion.ts'
 import { plateRows } from './row-plate.ts'
 import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
@@ -3937,10 +3938,12 @@ export class BlockEditor {
       })
       return
     }
-    const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
-    if (!r) return
-    this.events.undoOps?.(r.ops)
-    applyResult(r.sel)
+    withEditMotion(this, () => {
+      const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
+      if (!r) return
+      this.events.undoOps?.(r.ops)
+      applyResult(r.sel)
+    })
   }
 
   /**
@@ -4338,22 +4341,24 @@ export class BlockEditor {
      * 被吃掉的块走**原位软删**（与合并同一口径），可恢复；正文先清空——
      * 末块的字已经搬进首块，留着就是库里有两份同一句话。身份块（查询/日记）不碰正文。
      */
-    this.write((tx) => {
-      tx.patch(plan.headId, (b) => writeBlockContent(b, plan.content))
-      for (const id of plan.removeIds) {
-        const b = this.store.find(id)
-        if (b && canWriteText(b)) tx.patch(id, (x) => writeBlockContent(x, []))
-        tx.remove(id)
-      }
+    withEditMotion(this, () => {
+      this.write((tx) => {
+        tx.patch(plan.headId, (b) => writeBlockContent(b, plan.content))
+        for (const id of plan.removeIds) {
+          const b = this.store.find(id)
+          if (b && canWriteText(b)) tx.patch(id, (x) => writeBlockContent(x, []))
+          tx.remove(id)
+        }
+      })
+      this.finishUndoEntry('delete', Date.now(), opts)
+      const loc = locate(this.doc, caretId)
+      this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
+      this.renderAll()
+      this.placeCaret(caretId, Math.min(r.startOff, loc ? plainLen(loc.block.content) : 0))
+      // 先写 sel 再 placeCaret 同一位置时 placeCaret 的变更判定吞通知 ⇒ 这里直接宣布
+      this.events.selChange?.()
+      this.emitChange('struct')
     })
-    this.finishUndoEntry('delete', Date.now(), opts)
-    const loc = locate(this.doc, caretId)
-    this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
-    this.renderAll()
-    this.placeCaret(caretId, Math.min(r.startOff, loc ? plainLen(loc.block.content) : 0))
-    // 先写 sel 再 placeCaret 同一位置时 placeCaret 的变更判定吞通知 ⇒ 这里直接宣布
-    this.events.selChange?.()
-    this.emitChange('struct')
     return caretId
   }
 

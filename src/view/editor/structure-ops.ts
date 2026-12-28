@@ -61,12 +61,17 @@ import type { BlockEditor } from './editor.ts'
 import { cardEnter } from './card-ops.ts'
 import { tryDividerMarker, tryFenceMarker } from './input-rules.ts'
 import { captureIndentMotion, type IndentMotion } from './indent-motion.ts'
+import { withEditMotion } from './edit-motion.ts'
 
 export class StructOps {
   constructor(private readonly ed: BlockEditor) {}
 
 
   split(id: string, offset: number, style: EnterStyle = 'roam'): void {
+    withEditMotion(this.ed, () => this.splitAt(id, offset, style))
+  }
+
+  private splitAt(id: string, offset: number, style: EnterStyle): void {
     /**
      * **编辑边界**：Enter 就是离开这一行 ⇒ 先把这次正文改动当改名交出去。
      * 拒绝时正文已回滚，拆点要收回到新正文长度之内（否则会按旧长度切开一行短文本）。
@@ -263,7 +268,7 @@ export class StructOps {
     return { caret: { id, off: 0 } }
   }
 
-  mergeBack(id: string): void {
+  private mergeBack(id: string): void {
     const all = flatten(this.ed.doc)
     const i = all.findIndex((b) => b.id === id)
     if (i <= 0) return
@@ -328,7 +333,7 @@ export class StructOps {
     const plan = mergeIntoNextPlan(this.ed.doc, s.aBlock)
     if (!plan) return true
     this.ed.beginUndoEntry()
-    this.applyMerge(plan)
+    withEditMotion(this.ed, () => this.applyMerge(plan))
     return true
   }
 
@@ -394,7 +399,7 @@ export class StructOps {
      * ⇒ 判据是「这一下有没有事可做」：有事就自己做，没事就吞掉，绝不交给浏览器。
      */
     if (i <= 0) return true
-    this.mergeBack(id)
+    withEditMotion(this.ed, () => this.mergeBack(id))
     return true
   }
 
@@ -844,22 +849,24 @@ export class StructOps {
     const fill = wasRoot && this.ed.rootRemoveFill && this.ed.doc.roots.length === 1 ? mkBlock('') : null
     if (fill) applyDefaultStyle(fill, { op: 'blank', document: this.ed.presentation === 'document' })
     const forestLoc = fill ? locate({ roots: this.ed.store.blocks }, id) : null
-    this.ed.write((tx) => {
-      tx.remove(id)
-      if (fill && forestLoc) tx.insert(fill, forestLoc.parent?.id ?? null, forestLoc.index)
+    withEditMotion(this.ed, () => {
+      this.ed.write((tx) => {
+        tx.remove(id)
+        if (fill && forestLoc) tx.insert(fill, forestLoc.parent?.id ?? null, forestLoc.index)
+      })
+      // 森林那边已由事务改完；窗口 roots 是**装载单位**，要跟着换掉（它不在事务里）
+      if (wasRoot && fill && forestLoc) {
+        this.ed.doc.roots.splice(0, this.ed.doc.roots.length, fill)
+        this.ed.viewRootIds = [fill.id]
+      } else if (wasRoot) {
+        this.ed.doc.roots.splice(this.ed.doc.roots.indexOf(loc.block), 1)
+        this.ed.viewRootIds = this.ed.viewRootIds.filter((x) => x !== id)
+      }
+      this.ed.finishUndoEntry('structural')
+      if (!this.ed.render.reconcileRows()) this.ed.renderAll()
+      this.ed.settleCaretAfterDelete(firstVisible >= 0 ? firstVisible : 0)
+      this.ed.emitChange('struct')
     })
-    // 森林那边已由事务改完；窗口 roots 是**装载单位**，要跟着换掉（它不在事务里）
-    if (wasRoot && fill && forestLoc) {
-      this.ed.doc.roots.splice(0, this.ed.doc.roots.length, fill)
-      this.ed.viewRootIds = [fill.id]
-    } else if (wasRoot) {
-      this.ed.doc.roots.splice(this.ed.doc.roots.indexOf(loc.block), 1)
-      this.ed.viewRootIds = this.ed.viewRootIds.filter((x) => x !== id)
-    }
-    this.ed.finishUndoEntry('structural')
-    if (!this.ed.render.reconcileRows()) this.ed.renderAll()
-    this.ed.settleCaretAfterDelete(firstVisible >= 0 ? firstVisible : 0)
-    this.ed.emitChange('struct')
     return true
   }
 

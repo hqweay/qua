@@ -25,6 +25,7 @@ import {
 } from '../../core/index.ts'
 import { joinPlates, plateRows } from './row-plate.ts'
 import type { BlockEditor } from './editor.ts'
+import { withEditMotion } from './edit-motion.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetIn } from './dom-text.ts'
 import { offsetAtPoint } from './hit-paint.ts'
@@ -869,20 +870,22 @@ export class BlockSelection {
     const undoAnchor = this.ed.writableCaretRowId(beforeAnchor)
     const undoSel: Sel | null = undoAnchor ? { aBlock: undoAnchor, aOff: 0, hBlock: undoAnchor, hOff: 0 } : null
     this.ed.beginUndoEntry(undoSel)
-    // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
-    this.ed.write((tx) => {
-      for (const c of rootClears) tx.patch(c.id, (b) => writeBlockContent(b, c.content))
-      for (const b of [...targets].reverse()) tx.remove(b.id)
+    withEditMotion(this.ed, () => {
+      // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
+      this.ed.write((tx) => {
+        for (const c of rootClears) tx.patch(c.id, (b) => writeBlockContent(b, c.content))
+        for (const b of [...targets].reverse()) tx.remove(b.id)
+      })
+      this.ed.finishUndoEntry('structural')
+      this.blockSel = null
+      this.mouseSel = null
+      this.edgeTextDrag = null
+      this.ed.container.classList.remove('blocksel-drag')
+      this.paintBlockSel()
+      this.ed.renderAll()
+      this.ed.settleCaretAfterDelete(firstVisible >= 0 ? firstVisible : firstFlat >= 0 ? firstFlat : 0)
+      this.ed.emitChange('struct')
     })
-    this.ed.finishUndoEntry('structural')
-    this.blockSel = null
-    this.mouseSel = null
-    this.edgeTextDrag = null
-    this.ed.container.classList.remove('blocksel-drag')
-    this.paintBlockSel()
-    this.ed.renderAll()
-    this.ed.settleCaretAfterDelete(firstVisible >= 0 ? firstVisible : firstFlat >= 0 ? firstFlat : 0)
-    this.ed.emitChange('struct')
     return true
   }
 
