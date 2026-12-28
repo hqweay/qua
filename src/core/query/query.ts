@@ -679,8 +679,13 @@ export function evaluateQuery(
     hits.push({ blockId: b.id, path: ancestors.map((a) => a.id), block: b, ancestors })
   })
   applySort(hits, spec.sort, refCountNeeds(spec.sort) ? refTargetCounts(forest) : undefined, env.fields)
-  const size = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : hits.length
-  return hits.slice(0, size).map(({ blockId, path }) => ({ blockId, path }))
+  return hits.slice(0, queryLimitOf(spec.limit)).map(({ blockId, path }) => ({ blockId, path }))
+}
+
+/** `Array#slice` 截断正分数；NaN 与负值的有效结果数为 0。 */
+function queryLimitOf(limit: unknown): number {
+  if (typeof limit !== 'number') return Infinity
+  return Number.isNaN(limit) ? 0 : Math.max(0, Math.trunc(limit))
 }
 
 /** 这份排序要不要 `refCount`（全林边扫描）——两条求值路径各自决定从哪里取 */
@@ -765,8 +770,7 @@ export function evaluateQueryIds(
   }
   rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
   applySort(rows, spec.sort, undefined, env.fields)
-  const size = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : rows.length
-  return rows.slice(0, size).map((site) => ({
+  return rows.slice(0, queryLimitOf(spec.limit)).map((site) => ({
     blockId: site.block.id,
     path: site.ancestors.map((a) => a.id),
   }))
@@ -794,27 +798,24 @@ export function evaluateQueryPage(
   const matcher = createMatcher(forest, env)
   const out: QueryHit[] = []
   let started = after === null
-  let capped = false
   const max = Math.max(1, limit)
-  const totalCap = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : Infinity
+  const totalCap = queryLimitOf(spec.limit)
+  if (totalCap === 0) return { hits: [], next: null }
   let matched = 0
   walkForest(
     roots,
     (b, ctx) => {
-      if (capped) return false
-      if (b.id === after && !started) {
-        started = true
-        return
-      }
-      if (!started) return
+      const emit = started
+      if (b.id === after) started = true
+      if (!emit && totalCap === Infinity) return
       const ancestors = ctx.path.slice(0, -1)
-      if (isRecordHost(b) || ancestors.some(isPropDefBlock)) return
-      if (env.excludeIds?.has(b.id)) return
-      if (!matcher.matches(spec.where, b)) return
-      if (matched >= totalCap) return
+      if (isRecordHost(b) || ancestors.some(isPropDefBlock) || env.excludeIds?.has(b.id) || !matcher.matches(spec.where, b)) return
       matched++
-      out.push({ blockId: b.id, path: ancestors.map((a) => a.id) })
-      if (out.length > max) capped = true
+      if (emit) {
+        out.push({ blockId: b.id, path: ancestors.map((a) => a.id) })
+        if (out.length > max) return false
+      }
+      if (matched >= totalCap) return false
     },
   )
   if (out.length > max) {
@@ -841,26 +842,28 @@ export function evaluateQueryPageIds(
   const rows: QueryHit[] = []
   let started = after === null
   const max = Math.max(1, limit)
-  const totalCap = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : Infinity
+  const totalCap = queryLimitOf(spec.limit)
+  if (totalCap === 0) return { hits: [], next: null }
   let matched = 0
+  let previousId: string | undefined
   for (const id of ids) {
-    if (!started) {
-      if (id === after) started = true
-      continue
-    }
-    if (env.excludeIds?.has(id)) continue
-    const site = locate(id)
+    if (id === previousId) continue
+    previousId = id
+    const emit = started
+    if (id === after) started = true
+    if (!emit && totalCap === Infinity) continue
+    const site = env.excludeIds?.has(id) ? null : locate(id)
     if (site === undefined) return undefined
-    if (site === null) continue
-    if (isRecordHost(site.block) || site.ancestors.some(isPropDefBlock)) continue
-    if (!matcher.matches(spec.where, site.block)) continue
-    if (matched >= totalCap) continue
+    if (site === null || isRecordHost(site.block) || site.ancestors.some(isPropDefBlock) || !matcher.matches(spec.where, site.block)) continue
     matched++
-    rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
-    if (rows.length > max) {
-      rows.pop()
-      return { hits: rows, next: rows[rows.length - 1]!.blockId }
+    if (emit) {
+      rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
+      if (rows.length > max) {
+        rows.pop()
+        return { hits: rows, next: rows[rows.length - 1]!.blockId }
+      }
     }
+    if (matched >= totalCap) return { hits: rows, next: null }
   }
   return { hits: rows, next: null }
 }
