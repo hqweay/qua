@@ -20,6 +20,7 @@ import {
   flatten,
   isDescendantOf,
   locateAll,
+  canRestoreAtOrigin,
   hasIdentity,
   hasLiveChildren,
   indentMove,
@@ -44,7 +45,6 @@ import {
   prevPlaceholder,
   siblingMove,
   splitPropsForEnter,
-  trashOf,
   dropRestoreMove,
   typeDeclOf,
   unfoldBlock,
@@ -750,11 +750,9 @@ export class StructOps {
      * 恢复的是**被删的那个操作根**；它的祖先若也被删了，它仍然不可见
      * （不可见是继承来的）⇒ 这种情况如实返回 `false`，由调用方给文案。
      *
-     * ⚠️ 查它必须**含被删块**：`findInForest` 走可见遍历，看不见已删的块
-     *    （实测踩到：用它查，恢复永远返回 false）。所以用 `trashOf` 的那一份清单。
+     * `canRestoreAtOrigin` 走含删除定位，同时验证目标自身标记和祖先可见性。
      */
-    const inTrash = trashOf(this.ed.store.blocks).some((b) => b.id === id)
-    if (!inTrash) {
+    if (!canRestoreAtOrigin(this.ed.store.blocks, id)) {
       this.ed.abortUndoEntry()
       return false
     }
