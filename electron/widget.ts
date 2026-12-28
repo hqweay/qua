@@ -1,8 +1,8 @@
 /**
- * **HTML 小工具的主进程半边**：给一块 HTML 一个稳定地址（`qua-widget://<块 id>/`），
+ * **HTML 块的主进程半边**：给一块 HTML 一个稳定地址（`qua-widget://<块 id>/`），
  * 给文件来源一个目录根，以及桥里的网络/剪贴板/选文件。
  *
- * 不再用 `<webview>`：小工具就是渲染层文档里的一个 `<iframe>`，页面由这里经自定义
+ * 不再用 `<webview>`：HTML 块就是渲染层文档里的一个 `<iframe>`，页面由这里经自定义
  * 协议提供，主题与运行时代码由渲染层生成后注入。网址来源直接 `src=远程地址`，不经过这里。
  */
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol } from 'electron'

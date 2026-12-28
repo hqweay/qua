@@ -1,5 +1,5 @@
 /**
- * HTML 小工具的真机走查：iframe 文档框（不是 webview）→ 信任提示 → `window.qua` 桥 →
+ * HTML 块的真机走查：iframe 文档框（不是 webview）→ 信任提示 → `window.qua` 桥 →
  * 代码改字不重问 → 文件/网址来源 → 相对资源、错误回显与持久化。
  *
  * 先 `build:test` 与 `build:electron`，再 `node checks/probe-widget-electron.mjs`；
@@ -16,7 +16,7 @@ const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const dir = mkdtempSync(join(tmpdir(), 'qua-widget-'))
 const site = join(dir, 'site')
 mkdirSync(site, { recursive: true })
-writeFileSync(join(site, 'index.html'), `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1 id="t">文件小工具</h1><script src="app.js"></script></body></html>`)
+writeFileSync(join(site, 'index.html'), `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><h1 id="t">文件 HTML 块</h1><script src="app.js"></script></body></html>`)
 writeFileSync(join(site, 'style.css'), `#t { color: rgb(12, 34, 56); }`)
 writeFileSync(join(site, 'app.js'), `document.body.dataset.ran = '1'`)
 
@@ -73,6 +73,7 @@ try {
     return null
   }
   const widget = () => page.locator('#editor .blk:has(.blk-widget)').first()
+  const iframeH = () => page.locator('#editor .blk-widget-guest').evaluate((el) => Math.round(el.getBoundingClientRect().height))
   const SELECT_ALL = process.platform === 'darwin' ? 'Meta+A' : 'Control+A'
   const writeCode = async (code) => {
     await page.locator('#editor .blk-widget .blk-sql-act[aria-label="编辑代码"]').click()
@@ -84,13 +85,13 @@ try {
   const allow = () => page.locator('#editor .blk-widget-allow', { hasText: '允许运行' }).click()
   const visibleBlockText = (text) => page.waitForFunction((t) => document.querySelector('#editor')?.textContent?.includes(t) === true, text)
 
-  await invoke('core.page/create', { name: '小工具走查' })
+  await invoke('core.page/create', { name: 'HTML 块走查' })
   await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
   for (const line of ['苹果一号', '苹果二号']) {
     await page.keyboard.type(line)
     await page.keyboard.press('Enter')
   }
-  await page.keyboard.type('/widget')
+  await page.keyboard.type('/html')
   await page.waitForTimeout(400)
   await page.keyboard.press('Enter')
   const asked = await page.locator('#editor .blk-ask-input').waitFor().then(() => true, () => false)
@@ -143,11 +144,11 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
       .waitForFunction(() => window.rows?.some((r) => String(r.text).includes('改')))
       .then(() => true)
       .catch(() => false)
-    check('笔记变了，小工具自己重查', changed)
+    check('笔记变了，HTML 块自己重查', changed)
     const blockId = await widget().getAttribute('data-block-id')
     // 结构性写入会重画行、拆掉这一帧；命令本身先落盘，这里只等笔记出现新块
-    await f1.evaluate((id) => qua.run('core.editor/insert-block', { blockId: id, text: '来自小工具', reuseBlank: false }), blockId).catch(() => null)
-    await visibleBlockText('来自小工具')
+    await f1.evaluate((id) => qua.run('core.editor/insert-block', { blockId: id, text: '来自 HTML 块', reuseBlank: false }), blockId).catch(() => null)
+    await visibleBlockText('来自 HTML 块')
     check('qua.run 走命令面写入笔记', true)
     await shot('widget-run')
   }
@@ -158,6 +159,19 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
   check('改代码不用重新允许', (await page.locator('#editor .blk-widget-allow').count()) === 0)
   const f2 = await waitFrame('qua-widget:')
   check('改过的代码直接运行', f2 !== null && (await f2.waitForFunction(() => window.v2 === 1).then(() => true).catch(() => false)))
+
+  // 高度：很高的内容封顶并在框内滚动；很矮的内容有可用下限
+  const vh = await page.evaluate(() => window.innerHeight)
+  await writeCode(`<div style="height:3000px"></div>`)
+  const fTall = await waitFrame('qua-widget:')
+  await page.waitForTimeout(300)
+  const tallH = await iframeH()
+  const scrolls = fTall ? await fTall.evaluate(() => document.documentElement.scrollHeight > document.documentElement.clientHeight + 500) : false
+  check('很高的内容封顶并在框内滚动', tallH <= Math.round(vh * 0.7) + 2 && tallH >= Math.round(vh * 0.5) && scrolls, { tallH, vh, scrolls })
+  await writeCode('<p>x</p>')
+  await page.waitForTimeout(300)
+  const smallH = await iframeH()
+  check('很矮的内容有可用下限', smallH >= 64 && smallH <= 120, smallH)
 
   // 运行期错误回显 + AI 修入口
   await writeCode(`<script>nope()</script>`)
@@ -177,7 +191,7 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
   await page.reload()
   await page.waitForFunction(() => Boolean(window.__qua))
   if ((await page.locator('#editor .blk-widget').count()) === 0) {
-    const pageId = await page.evaluate(() => window.__qua.pages().find((p) => p.title === '小工具走查')?.id)
+    const pageId = await page.evaluate(() => window.__qua.pages().find((p) => p.title === 'HTML 块走查')?.id)
     await invoke('core.page/open', { pageId })
   }
   const f4 = await waitFrame('qua-widget:')
@@ -193,7 +207,7 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
   await page.locator('#editor .blk-widget-allow').waitFor()
   await allow()
   const ff = await waitFrame('qua-widget:')
-  const fileOk = ff ? await ff.waitForFunction(() => document.body.dataset.ran === '1' && document.querySelector('#t')?.textContent === '文件小工具').then(() => true).catch(() => false) : false
+  const fileOk = ff ? await ff.waitForFunction(() => document.body.dataset.ran === '1' && document.querySelector('#t')?.textContent === '文件 HTML 块').then(() => true).catch(() => false) : false
   check('本地 HTML 文件来源能加载相对 CSS/JS', fileOk && ff !== null && (await ff.evaluate(() => getComputedStyle(document.querySelector('#t')).color)) === 'rgb(12, 34, 56)')
 
   // 网址来源：iframe 直接加载远程页，不给桥；换目标要重新确认
@@ -208,6 +222,35 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
   const remoteOk = fr ? await fr.waitForFunction(() => window.remoteRan === true && document.querySelector('#remote')?.textContent === '远程页').then(() => true).catch(() => false) : false
   check('网址来源在 iframe 里打开', remoteOk && (await fr.evaluate(() => typeof window.qua)) === 'undefined')
   await shot('widget-url')
+
+  // 外站量不到内容高：自动高度是默认档（不是 48px 细条）；拖底边调高并持久化
+  const urlH0 = await iframeH()
+  check('网址默认高度是可用的一档', urlH0 >= 150, urlH0)
+  const handle = page.locator('#editor .blk-widget-resize')
+  const hb = await handle.boundingBox()
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 90, { steps: 4 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const urlH1 = await iframeH()
+  check('拖动底边调高', urlH1 >= urlH0 + 70 && urlH1 <= urlH0 + 110 && (await page.locator('#editor .blk-widget').getAttribute('data-size')) === 'fixed', { urlH0, urlH1 })
+  await page.waitForTimeout(700)
+  await page.reload()
+  await page.waitForFunction(() => Boolean(window.__qua))
+  if ((await page.locator('#editor .blk-widget').count()) === 0) {
+    const pageId = await page.evaluate(() => window.__qua.pages().find((p) => p.title === 'HTML 块走查')?.id)
+    await invoke('core.page/open', { pageId })
+  }
+  const fr2 = await waitFrame(`http://127.0.0.1:${PORT}/`)
+  await page.waitForTimeout(250)
+  const urlH2 = await iframeH()
+  check('拖出的高度重开后还在', fr2 !== null && Math.abs(urlH2 - urlH1) <= 2 && (await page.locator('#editor .blk-widget').getAttribute('data-size')) === 'fixed', { urlH1, urlH2 })
+  const hb2 = await handle.boundingBox()
+  await page.mouse.dblclick(hb2.x + hb2.width / 2, hb2.y + hb2.height / 2)
+  await page.waitForTimeout(250)
+  const urlH3 = await iframeH()
+  check('双击恢复自动高度', Math.abs(urlH3 - urlH0) <= 2 && (await page.locator('#editor .blk-widget').getAttribute('data-size')) === 'auto', { urlH0, urlH3 })
 } finally {
   await app.close()
   http.close()

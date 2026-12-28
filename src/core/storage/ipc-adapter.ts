@@ -337,7 +337,7 @@ export interface LibraryBridge {
   candidates?(plan: unknown): Promise<unknown>
   /** 用户写的 SQL：不走上面的具名读面，由只读进程执行，只看得到公开的那几张表 */
   sql?(sql: string, self: string | null, today: string, values: Readonly<Record<string, string | number | null>>): Promise<unknown>
-  /** HTML 小工具：代码页/本地文件页由主进程提供地址；网络与剪贴板走主进程 */
+  /** HTML 块：代码页/本地文件页由主进程提供地址；网络与剪贴板走主进程 */
   htmlPut?(blockId: string, html: string): Promise<unknown>
   htmlFile?(blockId: string, path: string, head: string): Promise<unknown>
   htmlPickFile?(): Promise<unknown>

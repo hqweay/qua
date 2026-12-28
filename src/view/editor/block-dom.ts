@@ -76,6 +76,7 @@ import {
   docModeOf,
 } from '../../core/index.ts'
 import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
+import { htmlHeightOf } from '../../core/widget/widget.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { masksOf } from '../../core/cards/masks.ts'
 import { COLOR_SLOT_CSS, MARK_KINDS, clozeOf, isEmptyContent, isMarkable, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
@@ -229,12 +230,12 @@ export const CODE_BODY_MAX_H = 560
  * 挂载后由实测覆盖。宁可高估留白，也别低估让滚动条系统性偏短。
  */
 export const DIAGRAM_BODY_H = 240
-/** 小工具的离屏估高：真高由它自己报上来 */
-export const WIDGET_BODY_H = 200
+/** HTML 块的离屏估高：固定高度按 `_htmlH`，自动高度等挂载后实测回填 */
+export const WIDGET_BODY_H = 280
 const CODE_FACE_H: Record<CodeFace, (b: Block) => number> = {
   text: (b) => Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H),
   mermaid: () => DIAGRAM_BODY_H,
-  widget: () => WIDGET_BODY_H,
+  widget: (b) => htmlHeightOf(b) ?? WIDGET_BODY_H,
 }
 
 /**

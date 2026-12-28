@@ -7600,16 +7600,53 @@ button.blk-auto-chip {
 .blk-sql-filter-act[hidden] {
   display: none;
 }
-/* HTML 小工具：容器高度由里面报上来 */
+/* HTML 块：容器高度由里面报上来 */
 .blk-widget {
   outline: none;
 }
 .blk-widget-guest {
   display: block;
   width: 100%;
-  height: 48px;
+  height: var(--ui-widget-default-h);
+  min-height: var(--ui-widget-min-h);
+  max-height: var(--ui-widget-max-h);
   border: 0;
   background: transparent;
+}
+.blk-widget[data-size='fixed'] .blk-widget-guest {
+  max-height: none;
+}
+.blk-widget[data-dragging='1'] .blk-widget-guest {
+  pointer-events: none;
+}
+.blk-widget-resize {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ui-gap-2);
+  cursor: ns-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+  outline: none;
+}
+.blk-widget-resize[hidden] {
+  display: none;
+}
+.blk-widget-resize-bar {
+  width: var(--ui-gap-7);
+  height: var(--ui-gap-1);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-text-tertiary);
+}
+.blk-widget:hover > .blk-widget-resize,
+.blk-widget-resize:focus-visible,
+.blk-widget[data-dragging='1'] .blk-widget-resize {
+  opacity: 1;
+}
+.blk-widget-resize:focus-visible .blk-widget-resize-bar {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
 }
 .blk-widget-stage[hidden],
 .blk-widget-source[hidden],
@@ -8565,7 +8602,7 @@ button.blk-auto-chip {
 [data-render-settling]
   :is(
     .marker, .grip, .marker-mark, .marker-ring, .fold, .fold .ico, .rail, .blk-insert, .blk-acts, .blk-act .ico, .blk-alias-acts,
-    .blk-props-manage, .blk-props-line, .props-section-ico, .blk-cover-resize, .tx-caret-anchor, .atom-handle-face, .atom-handle-caret,
+    .blk-props-manage, .blk-props-line, .props-section-ico, .blk-cover-resize, .blk-widget-resize, .tx-caret-anchor, .atom-handle-face, .atom-handle-caret,
     .tag-chip-caret .ico, .shell-row, .mirror-hug-ring, .mirror-sync-badge, .blk-auto-help-caret, .asset-book, .asset-book-act, .asset-resize,
     .vcol, .vcard, .vm-node-actions
   ),

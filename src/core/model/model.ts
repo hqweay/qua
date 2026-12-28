@@ -337,10 +337,16 @@ export const CALLOUT_TYPES_PROP = '_calloutTypes'
 export const CODE_TEXT_PROP = '_code' as const
 
 /**
- * **HTML 小工具的外部来源覆盖**（`_html`）：缺省＝代码（`_code`）；
+ * **HTML 块的外部来源覆盖**（`_html`）：缺省＝代码（`_code`）；
  * 有这一格＝本地 HTML 文件或网址。形状判据在 `core/widget/widget.ts`。
  */
 export const HTML_SOURCE_PROP = '_html' as const
+
+/**
+ * **HTML 块的固定高度**（`_htmlH`，像素）：缺省＝自动（内容高度，外站给默认高度）；
+ * 用户拖过才落这一格，随库同步/撤销。形状判据在 `core/widget/widget.ts`。
+ */
+export const HTML_HEIGHT_PROP = '_htmlH' as const
 
 /**
  * **图片块指向的那份资产**（`core/asset` 块的身体）：值是内容 hash（SHA-256 小写 hex）。
@@ -676,6 +682,7 @@ export type SystemPropId =
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
   | typeof HTML_SOURCE_PROP
+  | typeof HTML_HEIGHT_PROP
   | typeof REMOTE_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP

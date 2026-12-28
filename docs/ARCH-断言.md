@@ -193,7 +193,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[85]` | **视图宿主里每种身体都登记在一张拆卸表里，拆卸只走 `dropBodies`** | `arch-check` `[85]`（反证已跑） | **跑** |
 | `[86]` | **图表只有一条路**：引擎按需加载、配置先过 `chartOptionOf`、浮窗不拼 HTML、入场动画不被截掉 | `arch-check` `[86]`（反证已跑） | **跑** |
 | `[87]` | **让 AI 写代码时，笔记内容与查询结果不进提示词**（`core/ai/*-writer.ts` 不引 model／kb／storage／search、不读查询回复的行列） | `arch-check` `[87]`（反证已跑） | **跑** |
-| `[88]` | **HTML 小工具走 iframe 文档框、自定义协议与显式信任提示，不再使用 `<webview>`** | `arch-check` `[88]`（反证已跑）＋ `checks/probe-widget-electron.mjs` | **跑** |
+| `[88]` | **HTML 块走 iframe 文档框、自定义协议与显式信任提示，不再使用 `<webview>`** | `arch-check` `[88]`（反证已跑）＋ `checks/probe-widget-electron.mjs` | **跑** |
 
 **当前基线**：`pnpm arch:check` 硬断言 **81/81 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 4 条「等内核」，见 §4）。
@@ -688,10 +688,10 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：无。标签名与字段名由装配层挑好递进来。
 - **反证**（已跑）：把 `reply.rows` 拼进失败原因、引 `model.ts` ⇒ 各报一行；还原即绿。
 
-### `[88]` HTML 小工具：iframe 文档框、自定义协议与显式信任提示
+### `[88]` HTML 块：iframe 文档框、自定义协议与显式信任提示
 
 - **查**：主进程注册 `WIDGET_SCHEME` 协议与 `qua:widget/{put,file,fetch}` IPC；`core/widget` 注入 `window.qua` 运行时；投影只创建 `iframe`、走 `postMessage`、带显式信任提示；禁止投影再出现 `createElement('webview')`、`main.ts` 再挂 `guardWidgetGuests`、`electron/widget.ts` 再开 `fromPartition` 会话。
-- **为什么**：小工具从 `webview` 收敛成一个 iframe 文档框，能力由桥与显式提醒承担。少一条协议/IPC/提示，或偷回 webview，界面不会报错而是静默退化回「嵌入的小浏览器 / 无提醒运行」。
+- **为什么**：HTML 块从 `webview` 收敛成一个 iframe 文档框，能力由桥与显式提醒承担。少一条协议/IPC/提示，或偷回 webview，界面不会报错而是静默退化回「嵌入的小浏览器 / 无提醒运行」。
 - **白名单**：无。
 - **反证**（已跑）：把投影的 `iframe` 改回 `webview`、删掉 `qua:widget/put` 的 IPC handler ⇒ 各报一条；还原即绿。
 - **配套**：真机行为由 `checks/probe-widget-electron.mjs` 核对（iframe 加载、桥、来源切换与信任提示）。

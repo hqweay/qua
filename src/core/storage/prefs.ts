@@ -189,7 +189,7 @@ export interface Prefs {
    * 指纹对不上 ＝ 文件变过，要重新确认才跑；换设备也要各自确认。
    */
   pluginsEnabled: Record<string, string>
-  /** 本机信任的 HTML 小工具（设备态）：`块 id|来源标识`，最近的在后；换电脑或换来源目标要重新确认 */
+  /** 本机信任的 HTML 块（设备态）：`块 id|来源标识`，最近的在后；换电脑或换来源目标要重新确认 */
   widgetTrust: string[]
   /** 插件设置项的现值（设备态）：插件文件夹名 → 键 → 值；类型与取值范围在读的时候按声明核 */
   pluginSettings: Record<string, Record<string, string | number | boolean>>

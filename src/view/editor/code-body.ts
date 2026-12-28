@@ -15,7 +15,7 @@
  * 焦点是唯一裁决。失焦的卸载**延迟一拍**再执行：岛内 ⌘↵ 这类「命令引发的
  * 焦点丢失」会在同一拍里把焦点还回来，不能当成「用户去别处了」。
  */
-import { canonicalLang, CODE_TEXT_PROP, HTML_SOURCE_PROP, LANG_PROP, prop, type Block, type BlockStore } from '../../core/index.ts'
+import { canonicalLang, CODE_TEXT_PROP, HTML_HEIGHT_PROP, HTML_SOURCE_PROP, LANG_PROP, prop, type Block, type BlockStore } from '../../core/index.ts'
 import { codeFaceOf, type CodeFace } from '../../core/infra/code-lang.ts'
 import { htmlSourceOf, type HtmlSource } from '../../core/widget/widget.ts'
 import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
@@ -175,9 +175,9 @@ export interface CodeBodyOptions {
   onInternalLink?: (name: string) => void
   /** 图表里的外部链接：交给系统浏览器（与正文外链同一扇门） */
   onExternalLink?: (url: string) => void
-  /** HTML 小工具怎么隔离、怎么授权；不给 ⇒ 只说明不能运行 */
+  /** HTML 块怎么隔离、怎么授权；不给 ⇒ 只说明不能运行 */
   widget?: WidgetPort
-  /** HTML 小工具的 iframe 报来新高度：让所在行重测（虚拟化占位要跟上） */
+  /** HTML 块的 iframe 报来新高度：让所在行重测（虚拟化占位要跟上） */
   onResize?: () => void
   /** 读/写切换的那一刻（高度实测作废走这里；壳不认识高度缓存） */
   onModeChange?: (editing: boolean) => void
@@ -228,8 +228,8 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const root = document.createElement('div')
   root.className = 'blk-code-body'
 
-  /** 小工具读态里 AI 写回源码的出口：一次一步撤销，与写态写同一格 */
-  const saveCode = (code: string): void => {
+  /** HTML 块读态里写块属性的唯一出口：一次一步撤销（源码／来源／高度共用） */
+  const patchWidgetProps = (mutate: (props: Record<string, unknown>) => void): void => {
     const ed = opts.getEd?.()
     if (!ed) return
     // 先把正在编辑的那一行结清：等它失焦再补记修改时间，会多出一步看不见的撤销
@@ -237,26 +237,8 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     ed.beginUndoEntry()
     const ok = ed.write((tx) => {
       tx.patch(blockId, (b) => {
-        b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: code }
-        b.modified = Date.now()
-      })
-      return true
-    })
-    if (ok) ed.finishUndoEntry('other', Date.now())
-    else ed.abortUndoEntry()
-  }
-
-  /** 小工具切来源（代码／文件／网址）：与代码写同一格撤销；null＝回到代码 */
-  const saveSource = (source: HtmlSource | null): void => {
-    const ed = opts.getEd?.()
-    if (!ed) return
-    ed.commitLeavingLine()
-    ed.beginUndoEntry()
-    const ok = ed.write((tx) => {
-      tx.patch(blockId, (b) => {
         const props = { ...(b.props ?? {}) }
-        if (source === null) delete props[HTML_SOURCE_PROP]
-        else props[HTML_SOURCE_PROP] = source
+        mutate(props)
         if (Object.keys(props).length === 0) delete b.props
         else b.props = props
         b.modified = Date.now()
@@ -265,6 +247,29 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     })
     if (ok) ed.finishUndoEntry('other', Date.now())
     else ed.abortUndoEntry()
+  }
+
+  /** HTML 块读态里 AI 写回源码的出口 */
+  const saveCode = (code: string): void => {
+    patchWidgetProps((props) => {
+      props[CODE_TEXT_PROP] = code
+    })
+  }
+
+  /** HTML 块切来源（代码／文件／网址）：null＝回到代码 */
+  const saveSource = (source: HtmlSource | null): void => {
+    patchWidgetProps((props) => {
+      if (source === null) delete props[HTML_SOURCE_PROP]
+      else props[HTML_SOURCE_PROP] = source
+    })
+  }
+
+  /** HTML 块固定高度（null＝恢复自动） */
+  const saveHeight = (height: number | null): void => {
+    patchWidgetProps((props) => {
+      if (height === null) delete props[HTML_HEIGHT_PROP]
+      else props[HTML_HEIGHT_PROP] = height
+    })
   }
 
   const mountRead = () => {
@@ -281,7 +286,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
       mermaid: () => mountMermaidProjection(b, { onInternalLink: opts.onInternalLink, onExternalLink: opts.onExternalLink }),
       widget: () => mountWidgetProjection(b, {
         port: opts.widget,
-        ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode, onSetSource: saveSource }),
+        ...(readOnly ? {} : { onEdit: () => enterEdit(true), onSave: saveCode, onSetSource: saveSource, onSetHeight: saveHeight }),
         ...(opts.onResize ? { onResize: opts.onResize } : {}),
       }),
     }

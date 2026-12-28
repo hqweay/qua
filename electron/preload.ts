@@ -228,7 +228,7 @@ const qua = {
   /** 用户写的 SQL：只读进程执行，只看得到公开的那几张表 */
   sql: (sql: string, self: string | null, today: string, values: Record<string, string | number | null>): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/sql', sql, self, today, values),
-  /** HTML 小工具：代码页 / 本地文件页由主进程提供稳定地址；网址直接 iframe */
+  /** HTML 块：代码页 / 本地文件页由主进程提供稳定地址；网址直接 iframe */
   htmlPut: (blockId: string, html: string): Promise<unknown> => ipcRenderer.invoke('qua:widget/put', blockId, html),
   htmlFile: (blockId: string, path: string, head: string): Promise<unknown> => ipcRenderer.invoke('qua:widget/file', blockId, path, head),
   htmlPickFile: (): Promise<unknown> => ipcRenderer.invoke('qua:widget/pick'),

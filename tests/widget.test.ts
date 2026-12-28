@@ -7,13 +7,19 @@ import { normalizePrefs } from '../src/core/storage/prefs.ts'
 import type { SqlReply } from '../src/core/query/sql.ts'
 import {
   HTML_BLOCK_LANG,
+  HTML_HEIGHT_PROP,
   HTML_SOURCE_PROP,
   WIDGET_CHANNEL,
+  WIDGET_HEIGHT_STEP,
   WIDGET_MAX_H,
   WIDGET_MIN_H,
+  htmlHeightAfterDrag,
+  htmlHeightAfterKey,
+  htmlHeightOf,
   htmlSourceOf,
   htmlTrustKey,
   injectWidgetHead,
+  isHtmlHeightValue,
   isHtmlSourceValue,
   parseWidgetMessage,
   widgetHead,
@@ -44,7 +50,7 @@ function stage(answers: string[]) {
   }
 }
 
-test('小工具说来的话：形状不对就当没听见', () => {
+test('HTML 块说来的话：形状不对就当没听见', () => {
   assert.deepEqual(parseWidgetMessage({ type: 'call', id: 1, method: 'query', args: ['select 1', {}] }), {
     type: 'call',
     id: 1,
@@ -73,6 +79,25 @@ test('小工具说来的话：形状不对就当没听见', () => {
 
 test('高度夹在两头之间：报个天文数字也撑不坏页面', () => {
   assert.deepEqual([widgetHeight(1e9), widgetHeight(-5), widgetHeight(99.2)], [WIDGET_MAX_H, WIDGET_MIN_H, 100])
+})
+
+test('固定高度只收区间内的整数：缺省/坏值读作自动', () => {
+  for (const ok of [WIDGET_MIN_H, 320, WIDGET_MAX_H]) assert.equal(isHtmlHeightValue(ok), true)
+  for (const bad of [WIDGET_MIN_H - 1, WIDGET_MAX_H + 1, 320.5, NaN, Infinity, '320', null]) assert.equal(isHtmlHeightValue(bad), false)
+  assert.equal(htmlHeightOf(mkBlock('t')), undefined)
+  assert.equal(htmlHeightOf(mkBlock('t', { props: { [HTML_HEIGHT_PROP]: 360 } })), 360)
+  assert.equal(htmlHeightOf(mkBlock('t', { props: { [HTML_HEIGHT_PROP]: 10 } })), undefined)
+})
+
+test('调高度：拖拽向下拉大、键盘 ↑ 收短 ↓ 拉高，Shift 加速，夹在区间内', () => {
+  assert.equal(htmlHeightAfterDrag(300, 80), 380)
+  assert.equal(htmlHeightAfterDrag(300, -500), WIDGET_MIN_H)
+  assert.equal(htmlHeightAfterDrag(300, 99999), WIDGET_MAX_H)
+  assert.equal(htmlHeightAfterKey(300, 'ArrowDown'), 300 + WIDGET_HEIGHT_STEP)
+  assert.equal(htmlHeightAfterKey(300, 'ArrowUp'), 300 - WIDGET_HEIGHT_STEP)
+  assert.equal(htmlHeightAfterKey(300, 'ArrowDown', true), 300 + WIDGET_HEIGHT_STEP * 4)
+  assert.equal(htmlHeightAfterKey(300, 'ArrowUp', true), 300 - WIDGET_HEIGHT_STEP * 4)
+  assert.equal(htmlHeightAfterKey(300, 'Enter'), null)
 })
 
 test('页面带着外观与运行时；主题的值钻不出样式表', () => {
@@ -127,7 +152,7 @@ test('从回答里取页面：认自己的围栏、html 围栏、裸标签；普
   assert.equal(widgetCodeOf(fence('<p>1</p>')), '<p>1</p>')
   assert.equal(widgetCodeOf(fence('<p>1</p>', 'html')), '<p>1</p>')
   assert.equal(widgetCodeOf('<p>1</p>'), '<p>1</p>')
-  for (const talk of ['', '小工具不能保存，要不要改成查询块？', fence('npm i', 'bash')]) assert.equal(widgetCodeOf(talk), '')
+  for (const talk of ['', 'HTML 块不能保存，要不要改成查询块？', fence('npm i', 'bash')]) assert.equal(widgetCodeOf(talk), '')
 })
 
 test('联网、存储、外部库都允许；只拦把值拼进 SQL', () => {
@@ -151,7 +176,7 @@ test('页面里的 SQL 逐条检查加试跑；页面本身一行都不执行', 
   assert.equal(s.ran.length, 2)
 })
 
-test('提示词里两份交付要求以小工具这份收尾', async () => {
+test('提示词里两份交付要求以 HTML 块这份收尾', async () => {
   const s = stage([fence('<p>1</p>')])
   await writeWidget({ need: 'x', code: '', error: '' }, s.deps)
   const system = s.asked[0]!.split('\n@@\n')[0]!

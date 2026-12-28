@@ -549,10 +549,10 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 .dock-card[data-card-mode='focus'] .dock-window-editor .blk::after {
   display: none;
 }
-.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :not(.blk-view-body):not(.blk-code-body):not(.blk-asset-body):not(.blk-math-body):not(.blk-embed-body) {
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :not(.blk-view-body):not(.blk-code-host):not(.blk-asset-body):not(.blk-math-body):not(.blk-embed-body) {
   display: none !important;
 }
-.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :is(.blk-view-body, .blk-code-body, .blk-asset-body, .blk-math-body, .blk-embed-body) {
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :is(.blk-view-body, .blk-code-host, .blk-asset-body, .blk-math-body, .blk-embed-body) {
   flex: 1 1 auto;
   width: auto;
   max-width: none;
@@ -585,6 +585,10 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   border: 0;
   border-radius: 0;
   max-height: none;
+}
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk-widget:not([data-state='error']) > .blk-sql-foot,
+.dock-card[data-card-mode='focus'] .dock-window-editor .blk-widget > .blk-widget-source {
+  display: none !important;
 }
 .queryview[data-surface='dock'] {
   margin-top: var(--ui-gap-3);

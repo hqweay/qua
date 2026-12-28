@@ -145,6 +145,67 @@ try {
   await page.waitForTimeout(500)
   const reloaded = await cardState('right', id)
   check('重载后仍记得右卡只看主要内容', reloaded.mode === 'focus' && reloaded.editable === 'false' && reloaded.chart !== null, reloaded)
+
+  // HTML 块：只看主要内容只收行 chrome，主体 iframe 仍要渲染
+  await invoke('core.page/create', { name: 'HTML 块焦点走查' })
+  await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
+  await page.keyboard.type('/html')
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Enter')
+  await page.locator('#editor .blk-widget-empty .blk-ask-hand').first().click()
+  await page.locator('#editor .blk-code-edit .cm-content').waitFor()
+  await page.keyboard.insertText('<p id="ok">focus html</p>')
+  await page.keyboard.press('Escape')
+  await page.locator('#editor .blk-widget-allow').waitFor()
+  await page.locator('#editor .blk-widget-allow', { hasText: '允许运行' }).click()
+  await page.locator('#editor .blk-widget .blk-widget-guest').waitFor()
+  await page.waitForTimeout(400)
+  const htmlId = await page.locator('#editor .blk:has(.blk-widget)').last().getAttribute('data-block-id')
+  check('HTML 块能插入并运行', typeof htmlId === 'string' && htmlId.length > 0, htmlId)
+  await invoke('core.dock/open-block', { blockId: htmlId, side: 'left' })
+  await invoke('core.dock/open-block', { blockId: htmlId, side: 'right' })
+  await card('right', htmlId).waitFor()
+  await card('left', htmlId).waitFor()
+  await card('right', htmlId).locator('.blk-widget-guest').waitFor()
+  await card('left', htmlId).locator('.blk-widget-guest').waitFor()
+  await page.waitForTimeout(500)
+  const htmlState = (side, blockId) =>
+    card(side, blockId).evaluate((el) => {
+      const iframe = el.querySelector('.blk-widget-guest')
+      const rect = iframe?.getBoundingClientRect()
+      const host = el.querySelector('.blk > .blk-code-host')
+      const foot = el.querySelector('.blk-widget > .blk-sql-foot')
+      return {
+        mode: el.dataset.cardMode ?? '',
+        editable: el.querySelector('.dock-window-editor')?.getAttribute('contenteditable') ?? null,
+        host: host ? getComputedStyle(host).display : null,
+        foot: foot ? getComputedStyle(foot).display : null,
+        iframe: rect ? [Math.round(rect.width), Math.round(rect.height)] : null,
+      }
+    })
+  const htmlBefore = await htmlState('right', htmlId)
+  check(
+    'HTML 块在侧槽完整显示',
+    htmlBefore.mode === '' && htmlBefore.host !== 'none' && htmlBefore.iframe !== null && htmlBefore.iframe[0] > 0 && htmlBefore.iframe[1] > 0,
+    htmlBefore,
+  )
+  await openCardMenu('right', htmlId)
+  await pickCardMenu('只看主要内容')
+  await page.waitForTimeout(500)
+  const htmlFocus = await htmlState('right', htmlId)
+  const htmlFocusLeft = await htmlState('left', htmlId)
+  check(
+    'HTML 块切只看主要内容仍渲染 iframe、行与页脚 chrome 收口',
+    htmlFocus.mode === 'focus' &&
+      htmlFocus.editable === 'false' &&
+      htmlFocus.host !== 'none' &&
+      htmlFocus.iframe !== null &&
+      htmlFocus.iframe[0] > 0 &&
+      htmlFocus.iframe[1] > 0 &&
+      htmlFocus.foot === 'none',
+    htmlFocus,
+  )
+  check('同一 HTML 块在左槽保持完整显示', htmlFocusLeft.mode === '' && htmlFocusLeft.iframe !== null && htmlFocusLeft.iframe[1] > 0, htmlFocusLeft)
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })

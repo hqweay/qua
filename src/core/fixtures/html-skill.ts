@@ -1,10 +1,10 @@
-/** 写 HTML 小工具的技能正文（内容数据）：块上的「让 AI 写」与助手里的 `/` 技能用的是同一份 */
+/** 写 HTML 块的技能正文（内容数据）：块上的「让 AI 写」与助手里的 `/` 技能用的是同一份 */
 const OUTPUT = '只给一个 ```qua-html 代码块，不加解释。'
 
 export const HTML_SKILL_TEXT = {
-  name: '写小工具',
-  description: '把一句需求写成 Qua 的 HTML 小工具块：看板、倒计时、计算器、互动图形。',
-  body: `把用户的一句需求写成一个 Qua 小工具：一段 HTML，样式写在 <style> 里，脚本写在 <script> 里。只写 <body> 里面的内容，不写 <html>、<head>。页面跑在 iframe 里，脚本可以访问下面的 window.qua。
+  name: '写 HTML 块',
+  description: '把一句需求写成 Qua 的 HTML 块：看板、倒计时、计算器、互动图形。',
+  body: `把用户的一句需求写成一个 Qua HTML 块：一段 HTML，样式写在 <style> 里，脚本写在 <script> 里。只写 <body> 里面的内容，不写 <html>、<head>。页面跑在 iframe 里，脚本可以访问下面的 window.qua。
 
 ## 能做什么
 - await qua.query(sql, { 名字: 值 })：查笔记库，返回对象数组，键是列名。SQL 的写法与查询块相同；要传的值写成 :名字，不要把字符串拼进 SQL。最多回 500 行。

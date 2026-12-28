@@ -1,5 +1,5 @@
 /**
- * HTML 小工具的读态投影：iframe 承载文档（不再是 webview）。
+ * HTML 块的读态投影：iframe 承载文档（不再是 webview）。
  *
  * 来源是代码时，宿主把代码包成带设计 token 与 `window.qua` 的页面经自定义协议给 iframe；
  * 文件来源由主进程映射目录根；网址直接交给 iframe。首次运行前显式告知能力并记本机信任
@@ -11,10 +11,16 @@ import { codeTextOf, type Block } from '../../../core/index.ts'
 import { t } from '../../../core/infra/msg.ts'
 import type { PanelTheme } from '../../../core/plugin/panel.ts'
 import {
+  clampWidgetHeight,
+  htmlHeightAfterDrag,
+  htmlHeightAfterKey,
+  htmlHeightOf,
   htmlSourceOf,
   htmlTrustKey,
   parseWidgetMessage,
   WIDGET_CHANNEL,
+  WIDGET_MAX_H,
+  WIDGET_MIN_H,
   widgetHeight,
   type HtmlSource,
   type HtmlSourceState,
@@ -59,6 +65,8 @@ export function mountWidgetProjection(
     onEdit?: () => void
     onSave?: (code: string) => void
     onSetSource?: (source: HtmlSource | null) => void
+    /** 拖拽/键盘落定高度；null＝恢复自动 */
+    onSetHeight?: (height: number | null) => void
     onResize?: () => void
   },
 ): CodeProjection {
@@ -77,6 +85,12 @@ export function mountWidgetProjection(
 
   let source: HtmlSourceState = htmlSourceOf(block)
   let code = codeTextOf(block)
+  /** 固定高度（`_htmlH`）；undefined＝自动 */
+  let fixedHeight: number | undefined = htmlHeightOf(block)
+  /** 文档自报的内容高度（没有自报：外站不能量） */
+  let contentHeight: number | null = null
+  /** 拖拽中的预览高度 */
+  let dragH: number | null = null
   let frame: HTMLIFrameElement | null = null
   let bridged = false
   let offs: Array<() => void> = []
@@ -299,7 +313,22 @@ export function mountWidgetProjection(
   if (editBtn) foot.append(editBtn)
   foot.append(reloadBtn, openUrlBtn, halt)
 
-  el.append(...(ask ? [ask.el] : []), emptyRow, sourcePanel, stage, foot)
+  /* ---- 高度手柄：横贯底边的细带（悬停/聚焦/拖拽才显形） ---- */
+
+  const resizeHandle = document.createElement('div')
+  resizeHandle.className = 'blk-widget-resize'
+  resizeHandle.tabIndex = 0
+  resizeHandle.setAttribute('role', 'separator')
+  resizeHandle.setAttribute('aria-orientation', 'horizontal')
+  resizeHandle.setAttribute('aria-label', t('ui.widget.resizeHint'))
+  resizeHandle.dataset.tip = t('ui.widget.resizeHint')
+  const resizeBar = document.createElement('span')
+  resizeBar.className = 'blk-widget-resize-bar'
+  resizeBar.setAttribute('aria-hidden', 'true')
+  resizeHandle.append(resizeBar)
+  resizeHandle.hidden = true
+
+  el.append(...(ask ? [ask.el] : []), emptyRow, sourcePanel, stage, resizeHandle, foot)
 
   const say = (text: string, bad = false): void => {
     note.textContent = text
@@ -313,6 +342,130 @@ export function mountWidgetProjection(
     p.textContent = text
     stage.replaceChildren(p, ...(act ? [act] : []))
   }
+
+  /* ---- 高度：自动（内容自报/默认）或固定（_htmlH） ---- */
+
+  const shownHeight = (): number => {
+    if (fixedHeight !== undefined) return fixedHeight
+    if (frame) {
+      const h = Math.round(frame.getBoundingClientRect().height)
+      if (h > 0) return h
+    }
+    return contentHeight !== null ? widgetHeight(contentHeight) : WIDGET_MIN_H
+  }
+
+  const syncResizeAria = (): void => {
+    resizeHandle.setAttribute('aria-valuemin', String(WIDGET_MIN_H))
+    resizeHandle.setAttribute('aria-valuemax', String(WIDGET_MAX_H))
+    resizeHandle.setAttribute('aria-valuenow', String(shownHeight()))
+    resizeHandle.dataset.fixed = fixedHeight !== undefined ? '1' : ''
+  }
+
+  /** 把此刻的模式写进 iframe：固定高度用内联高，自适应让 CSS 默认/内容高接管 */
+  const applyHeight = (): void => {
+    if (!frame) return
+    el.dataset.size = fixedHeight !== undefined ? 'fixed' : 'auto'
+    if (fixedHeight !== undefined) frame.style.height = CSS.px(fixedHeight).toString()
+    else if (contentHeight !== null) frame.style.height = CSS.px(widgetHeight(contentHeight)).toString()
+    else frame.style.removeProperty('height')
+    syncResizeAria()
+  }
+
+  let drag: { id: number; startY: number; startH: number; moved: boolean } | null = null
+  let lastTapAt = 0
+  const previewHeight = (height: number): void => {
+    if (!frame) return
+    dragH = clampWidgetHeight(height)
+    el.dataset.size = 'fixed'
+    frame.style.height = CSS.px(dragH).toString()
+    resizeHandle.setAttribute('aria-valuenow', String(dragH))
+  }
+  const onDragMove = (ev: PointerEvent): void => {
+    if (!drag || ev.pointerId !== drag.id) return
+    const dy = ev.clientY - drag.startY
+    if (!drag.moved && Math.abs(dy) < 3) return
+    drag.moved = true
+    previewHeight(htmlHeightAfterDrag(drag.startH, dy))
+  }
+  const finishDrag = (ev: PointerEvent, cancelled: boolean): void => {
+    if (!drag || ev.pointerId !== drag.id) return
+    const d = drag
+    drag = null
+    delete el.dataset.dragging
+    window.removeEventListener('pointermove', onDragMove, true)
+    window.removeEventListener('pointerup', onDragUp, true)
+    window.removeEventListener('pointercancel', onDragCancel, true)
+    try {
+      resizeHandle.releasePointerCapture?.(ev.pointerId)
+    } catch {
+      /* 指针捕获可能已随 DOM 换掉释放 */
+    }
+    const next = dragH
+    dragH = null
+    if (cancelled || !d.moved || next === null || Math.abs(next - d.startH) < 1) {
+      // 双击（两次未移动的按下/抬起）＝恢复自动：不依赖兼容鼠标事件是否被 pointerdown 吞掉
+      if (!cancelled && !d.moved) {
+        const now = performance.now()
+        if (now - lastTapAt < 400) {
+          lastTapAt = 0
+          if (fixedHeight !== undefined && opts.onSetHeight) {
+            opts.onSetHeight(null)
+            return
+          }
+        } else lastTapAt = now
+      }
+      applyHeight()
+      return
+    }
+    opts.onSetHeight?.(next)
+    if (fixedHeight !== next) {
+      fixedHeight = next
+      applyHeight()
+    }
+  }
+  const onDragUp = (ev: PointerEvent): void => finishDrag(ev, false)
+  const onDragCancel = (ev: PointerEvent): void => finishDrag(ev, true)
+  resizeHandle.addEventListener('pointerdown', (e) => {
+    if (!frame || !opts.onSetHeight) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    resizeHandle.focus({ preventScroll: true })
+    drag = { id: e.pointerId, startY: e.clientY, startH: shownHeight(), moved: false }
+    dragH = null
+    try {
+      resizeHandle.setPointerCapture?.(e.pointerId)
+    } catch {
+      /* 指针捕获不可用时仍由窗口监听收口 */
+    }
+    window.addEventListener('pointermove', onDragMove, true)
+    window.addEventListener('pointerup', onDragUp, true)
+    window.addEventListener('pointercancel', onDragCancel, true)
+    el.dataset.dragging = '1'
+  })
+  resizeHandle.addEventListener('dblclick', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (fixedHeight === undefined) return
+    opts.onSetHeight?.(null)
+  })
+  resizeHandle.addEventListener('keydown', (e) => {
+    if (!frame || !opts.onSetHeight) return
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      e.stopPropagation()
+      const next = htmlHeightAfterKey(fixedHeight ?? shownHeight(), e.key, e.shiftKey)
+      if (next !== null) opts.onSetHeight?.(next)
+      return
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') {
+      if (fixedHeight === undefined) return
+      e.preventDefault()
+      e.stopPropagation()
+      opts.onSetHeight?.(null)
+    }
+  })
+  resizeHandle.addEventListener('click', (e) => e.stopPropagation())
 
   /* ---- iframe 与桥 ---- */
 
@@ -328,15 +481,18 @@ export function mountWidgetProjection(
   }
 
   const onMessage = (e: MessageEvent): void => {
-    if (!frame || e.source !== frame.contentWindow) return
+    if (!frame || !bridged || e.source !== frame.contentWindow) return
     const raw = e.data
     if (raw === null || typeof raw !== 'object' || (raw as Record<string, unknown>)[WIDGET_CHANNEL] !== 1) return
     const m = parseWidgetMessage(raw)
     if (!m) return
     if (m.type === 'size') {
+      contentHeight = m.height
+      if (fixedHeight !== undefined) return
       const nextH = widgetHeight(m.height)
       const cur = parseFloat(frame.style.height)
       frame.style.height = CSS.px(nextH).toString()
+      syncResizeAria()
       if (!Number.isFinite(cur) || Math.abs(cur - nextH) >= 0.5) opts.onResize?.()
       return
     }
@@ -346,7 +502,7 @@ export function mountWidgetProjection(
       say(t('ui.widget.error', { detail: error }), true)
       return
     }
-    if (m.type === 'call' && bridged && port) {
+    if (m.type === 'call' && port) {
       port.call(m.method, m.args, blockId).then(
         (value) => postToFrame({ type: 'reply', id: m.id, value }),
         (err: unknown) => postToFrame({ type: 'reply', id: m.id, error: err instanceof Error ? err.message : String(err) }),
@@ -363,6 +519,9 @@ export function mountWidgetProjection(
       frame = null
     }
     bridged = false
+    contentHeight = null
+    dragH = null
+    delete el.dataset.dragging
     halt.hidden = true
   }
 
@@ -374,6 +533,8 @@ export function mountWidgetProjection(
     if (askOpen) askOpen.hidden = source.kind !== 'code'
     openUrlBtn.hidden = source.kind !== 'url'
     reloadBtn.hidden = !(port && frame)
+    resizeHandle.hidden = !(frame && opts.onSetHeight)
+    syncResizeAria()
     syncSourcePanel()
   }
 
@@ -423,6 +584,7 @@ export function mountWidgetProjection(
     f.addEventListener('error', () => {
       if (frame === f) card(t('ui.widget.failed'))
     })
+    applyHeight()
     offs = [
       port.onTheme(() => sendTheme()),
       port.onChange((change) => {
@@ -470,6 +632,12 @@ export function mountWidgetProjection(
     el,
     ownsClicks: () => true,
     update(next) {
+      const nextFixed = htmlHeightOf(next)
+      if (nextFixed !== fixedHeight) {
+        fixedHeight = nextFixed
+        applyHeight()
+        if (frame) opts.onResize?.()
+      }
       const nextSource = htmlSourceOf(next)
       const nextCode = codeTextOf(next)
       const changed = sourceSignature(nextSource, nextCode) !== sourceSignature(source, code)
@@ -488,6 +656,10 @@ export function mountWidgetProjection(
       disposed = true
       watcher.disconnect()
       window.removeEventListener('message', onMessage)
+      window.removeEventListener('pointermove', onDragMove, true)
+      window.removeEventListener('pointerup', onDragUp, true)
+      window.removeEventListener('pointercancel', onDragCancel, true)
+      drag = null
       stop()
       ask?.dispose()
       el.remove()

@@ -1816,7 +1816,7 @@ function commandDecls() {
   const REGISTRY = join(ROOT, 'src/core/props/system-props.ts')
   const EXPECTED = new Set([
     '_type', '_lang', '_callout', '_calloutTypes', '_cards', '_reviews', '_masks', '_quiz', '_asks', '_docTree', '_code', '_math', '_remote', '_poster', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
-    '_look', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default', '_html',
+    '_look', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default', '_html', '_htmlH',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_refDisplayFollow', '_refDisplayInherit', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
     '_style', '_start', '_docMode', '_fill', '_dye', '_cover',
   ])
@@ -3516,7 +3516,7 @@ const blankComments = (s) =>
   })
 }
 
-/* [88] HTML 小工具：一个 iframe 文档框 + 自定义协议 + 一条 postMessage 桥，不许回到 <webview> */
+/* [88] HTML 块：一个 iframe 文档框 + 自定义协议 + 一条 postMessage 桥，不许回到 <webview> */
 {
   const read = (p) => blankComments(readFileSync(join(ROOT, p), 'utf8'))
   const main = read('electron/main.ts')
@@ -3524,19 +3524,19 @@ const blankComments = (s) =>
   const shared = read('src/core/widget/widget.ts')
   const projection = read('src/view/editor/code-projections/widget.ts')
   const gates = [
-    [widget, /protocol\.handle\(WIDGET_SCHEME/, 'electron/widget.ts 没注册小工具协议'],
+    [widget, /protocol\.handle\(WIDGET_SCHEME/, 'electron/widget.ts 没注册 HTML 块协议'],
     [widget, /ipcMain\.handle\('qua:widget\/put'/, 'electron/widget.ts 没收代码页'],
     [widget, /ipcMain\.handle\('qua:widget\/file'/, 'electron/widget.ts 没收文件来源'],
     [widget, /ipcMain\.handle\('qua:widget\/fetch'/, 'electron/widget.ts 没接网络桥'],
-    [main, /registerWidget\(\)/, 'electron/main.ts 没注册小工具协议与 IPC'],
+    [main, /registerWidget\(\)/, 'electron/main.ts 没注册 HTML 块协议与 IPC'],
     [shared, /window\.qua/, 'core/widget/widget.ts 没注入 window.qua 运行时'],
-    [projection, /createElement\('iframe'\)/, '小工具没用 iframe 文档框'],
-    [projection, /postMessage/, '小工具桥没走 postMessage'],
-    [projection, /blk-widget-allow/, '小工具没有显式信任提示'],
+    [projection, /createElement\('iframe'\)/, 'HTML 块没用 iframe 文档框'],
+    [projection, /postMessage/, 'HTML 块桥没走 postMessage'],
+    [projection, /blk-widget-allow/, 'HTML 块没有显式信任提示'],
   ]
   const banned = [
-    [projection, /createElement\('webview'\)/, '小工具投影又回去了 <webview>'],
-    [main, /guardWidgetGuests/, 'electron/main.ts 还挂着旧的 webview 小工具闸'],
+    [projection, /createElement\('webview'\)/, 'HTML 块投影又回去了 <webview>'],
+    [main, /guardWidgetGuests/, 'electron/main.ts 还挂着旧的 webview HTML 块闸'],
     [widget, /session\.fromPartition|WIDGET_PARTITION/, 'electron/widget.ts 又给 webview 开会话'],
   ]
   const hits = [
@@ -3545,13 +3545,13 @@ const blankComments = (s) =>
   ]
   add({
     id: 88,
-    title: 'HTML 小工具：iframe 文档框、自定义协议与显式信任提示，不许回到 <webview>',
+    title: 'HTML 块：iframe 文档框、自定义协议与显式信任提示，不许回到 <webview>',
     method: '去注释后逐条核对 electron/{main,widget}.ts、core/widget 与 code-projections/widget.ts 的接线与禁令',
     scope: 'electron/{main,widget}.ts＋src/core/widget/widget.ts＋src/view/editor/code-projections/widget.ts（4 个文件）',
     whitelist: '无',
     hits: hits.length,
     detail: hits,
-    note: '小工具从 webview 收敛成 iframe 文档框，能力由 postMessage 桥与显式提醒承担。少一条协议/IPC/提示或偷回 webview 会让「原生感」与提示形状静默退化。反证：把 iframe 改回 webview、删掉 put 的 IPC handler ⇒ 各报一条；还原即绿',
+    note: 'HTML 块从 webview 收敛成 iframe 文档框，能力由 postMessage 桥与显式提醒承担。少一条协议/IPC/提示或偷回 webview 会让「原生感」与提示形状静默退化。反证：把 iframe 改回 webview、删掉 put 的 IPC handler ⇒ 各报一条；还原即绿',
   })
 }
 

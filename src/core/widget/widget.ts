@@ -1,16 +1,16 @@
 /**
- * **HTML 小工具**的共享契约：语言名、来源（代码／文件／网址）、装它的页面、
+ * **HTML 块**的共享契约：语言名、来源（代码／文件／网址）、装它的页面、
  * 能对应用说什么话。
  *
  * 它是代码块的一种语言（代码在 `_code`，不新增块类型）；文件与网址用 `_html` 覆盖。
  * 跑在 `<iframe>` 里：页面由宿主经自定义协议提供（或直接是外站地址），
  * 外观与能力靠注入的设计 token 与 `window.qua` 桥接，不再使用 `<webview>`。
  */
-import { HTML_SOURCE_PROP, type Block } from '../model/model.ts'
+import { HTML_HEIGHT_PROP, HTML_SOURCE_PROP, type Block } from '../model/model.ts'
 import { isHttpUrl } from '../infra/url.ts'
 import type { PanelTheme } from '../plugin/panel.ts'
 
-export { HTML_SOURCE_PROP }
+export { HTML_HEIGHT_PROP, HTML_SOURCE_PROP }
 
 export const HTML_BLOCK_LANG = 'qua-html'
 export const WIDGET_SCHEME = 'qua-widget'
@@ -71,7 +71,7 @@ export type WidgetMethod = (typeof WIDGET_METHODS)[number]
 const METHOD_SET: ReadonlySet<string> = new Set(WIDGET_METHODS)
 
 /**
- * `:where` 零权重：小工具自己写的任何样式都盖得过。
+ * `:where` 零权重：HTML 块自己写的任何样式都盖得过。
  * 颜色/间距只用 `--ui-*`，深浅色跟着宿主推过来的 token 走。
  */
 const BASE_CSS =
@@ -235,7 +235,7 @@ export type WidgetMessage =
   | { type: 'size'; height: number }
   | { type: 'error'; message: string }
 
-/** 小工具说来的话一律当不可信：形状不对就当没听见 */
+/** HTML 块说来的话一律当不可信：形状不对就当没听见 */
 export function parseWidgetMessage(raw: unknown): WidgetMessage | null {
   if (raw === null || typeof raw !== 'object') return null
   const m = raw as Record<string, unknown>
@@ -248,6 +248,38 @@ export function parseWidgetMessage(raw: unknown): WidgetMessage | null {
   return null
 }
 
-export const WIDGET_MIN_H = 48
+export const WIDGET_MIN_H = 64
 export const WIDGET_MAX_H = 2400
+export const WIDGET_HEIGHT_STEP = 16
+export const WIDGET_HEIGHT_BOOST = 4
+
+/** 固定高度（`_htmlH`）的形状判据：整数像素，夹在可用区间里 */
+export function isHtmlHeightValue(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= WIDGET_MIN_H && v <= WIDGET_MAX_H
+}
+
+/** 这一块有没有固定的高度（缺省＝自动；坏值读作自动） */
+export function htmlHeightOf(b: Pick<Block, 'props'> | undefined): number | undefined {
+  const raw = b?.props?.[HTML_HEIGHT_PROP]
+  return isHtmlHeightValue(raw) ? raw : undefined
+}
+
+export function clampWidgetHeight(h: number): number {
+  if (!Number.isFinite(h)) return WIDGET_MIN_H
+  return Math.min(WIDGET_MAX_H, Math.max(WIDGET_MIN_H, Math.round(h)))
+}
+
+/** 自动高度（内容上报）用的夹取：向上取整，免得内容只露半行 */
 export const widgetHeight = (h: number): number => Math.min(WIDGET_MAX_H, Math.max(WIDGET_MIN_H, Math.ceil(h)))
+
+/** 拖拽手柄：从起始高度量起，向下拉大、向上缩小；结果夹进合法区间 */
+export function htmlHeightAfterDrag(startHeight: number, deltaY: number): number {
+  return clampWidgetHeight(clampWidgetHeight(startHeight) + (Number.isFinite(deltaY) ? deltaY : 0))
+}
+
+/** 键盘调高：↑ 收短、↓ 拉高；Shift 加速 */
+export function htmlHeightAfterKey(startHeight: number, key: string, boost = false): number | null {
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return null
+  const step = WIDGET_HEIGHT_STEP * (boost ? WIDGET_HEIGHT_BOOST : 1)
+  return clampWidgetHeight(clampWidgetHeight(startHeight) + (key === 'ArrowDown' ? step : -step))
+}
