@@ -53,18 +53,46 @@ export function armArrivedIn(el: HTMLElement, cls: string): void {
 }
 
 const ARRIVE_ID = 'qua-arrive'
+const FOCUS_ID = 'qua-focus'
+const RETURN_ID = 'qua-return'
 
-/** 切页仅轻微淡入，不推移正文；辅助面保留原有淡入。选区、滚动与焦点无需等动画。 */
+/** 换页只提示标题，整屏淡入会让没变的正文跟着闪。 */
 export function arrive(el: HTMLElement, mode: 'page' | 'panel' = 'page'): void {
   if (typeof el.animate !== 'function') return
   for (const a of el.getAnimations()) if (a.id === ARRIVE_ID) a.cancel()
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue(mode === 'page' ? '--ui-dur-overlay' : '--ui-dur-2'))
+  const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-2'))
   if (!Number.isFinite(duration) || duration <= 0) return
   el.animate(
-    [{ opacity: mode === 'page' ? 0.92 : 0.35 }, { opacity: 1 }],
+    [{ opacity: mode === 'page' ? 0.72 : 0.35 }, { opacity: 1 }],
     { duration, easing: `cubic-bezier(${FOLD_CURVE.join(', ')})`, id: ARRIVE_ID },
   )
+}
+
+/** 块标槽不动；只给槽内图形一记短反馈。 */
+export function markNavigation(row: HTMLElement | null, direction: 'focus' | 'return'): boolean {
+  const el = row?.querySelector<HTMLElement>(':scope > .left > .marker')
+  if (!el || typeof el.animate !== 'function' || el.getClientRects().length === 0) return false
+  const id = direction === 'focus' ? FOCUS_ID : RETURN_ID
+  const gripGraphic = el.matches(':hover') ? el.querySelector<Element>(':scope > .grip > svg') : null
+  const graphic = gripGraphic ?? el.querySelector<Element>(':scope > .marker-ico, :scope > .marker-mark, :scope > .marker-mirror-mark, :scope > .marker-ring')
+  const target = graphic ?? el
+  for (const animation of target.getAnimations()) if (animation.id === FOCUS_ID || animation.id === RETURN_ID) animation.cancel()
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false
+  const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-2'))
+  if (!Number.isFinite(duration) || duration <= 0) return false
+  const dx = direction === 'focus' ? 3 : -3
+  const pseudoElement = graphic ? null : '::before'
+  const resting = getComputedStyle(target, pseudoElement)
+  const restingOpacity = Number.parseFloat(resting.opacity)
+  if (!Number.isFinite(restingOpacity) || restingOpacity <= 0) return false
+  const frames = [
+    { transform: `translateX(${CSS.px(dx)}) scale(0.82)`, opacity: restingOpacity * 0.58 },
+    { transform: resting.transform, opacity: restingOpacity },
+  ]
+  const timing = { duration, easing: `cubic-bezier(${FOLD_CURVE.join(', ')})` }
+  target.animate(frames, { ...timing, id, pseudoElement })
+  return true
 }
 
 export interface FlipOptions {

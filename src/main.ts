@@ -48,7 +48,7 @@ import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.
 import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshAppearanceInLiveEditors, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, keepWritableSlotsInLiveEditors, setRefBadgeSource, setRemoteUndoBackend } from './view/editor/editor.ts'
-import { withEditMotion } from './view/editor/edit-motion.ts'
+import { withEditMotion, withHistoryMotion } from './view/editor/edit-motion.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
@@ -597,12 +597,10 @@ if (kernelClient) {
             done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}), deviceToken: res.deviceToken })
             return
           }
-          const apply = () => {
+          withHistoryMotion(editor, dir, res.ops, () => {
             if (res.ops.length > 0) applyOpsToView(res.ops)
             done({ ...(res.sel !== undefined ? { sel: res.sel } : {}), ...(res.kind ? { kind: res.kind } : {}) })
-          }
-          if (structuralOf(res.ops)) withEditMotion(editor, apply)
-          else apply()
+          })
         })
         .catch((e) => console.warn('[kernel] undo/redo failed', e))
     },

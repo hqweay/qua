@@ -369,6 +369,13 @@
 .blk[data-textsel-block]::after {
   background: var(--ui-textsel-block-bg);
 }
+.blk > .restored-text {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-accent-soft);
+}
 /* 自动镜像单块选中：改由岛首行贴合内容的细蓝圆角框表达，不叠整行淡蓝底 */
 .blk[data-mirror='auto'][data-blocksel-single]:not([data-drag-lift])::after {
   background: none;
@@ -797,7 +804,7 @@
   justify-content: center;
   color: var(--ui-text-secondary);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--ui-dur-tip) var(--ui-ease-out), transform var(--ui-dur-tip) var(--ui-ease-spring);
   cursor: grab;
 }
 .marker:hover .grip {
@@ -928,7 +935,7 @@
   border-radius: var(--ui-radius-pill);
   background: var(--ui-marker-halo);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--ui-dur-tip) var(--ui-ease-out), transform var(--ui-dur-tip) var(--ui-ease-spring);
 }
 /* 带身份色（标签/自定义色）的折叠/悬停块标：圆盘底色跟随 --identity-c，靠伪元素自身 opacity 出半透明底盘 */
 .marker[style*='--identity-c']::after {
@@ -943,6 +950,20 @@
 .blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker[style*='--identity-c']::after,
 .marker[style*='--identity-c']:hover::after {
   opacity: 0.28;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marker .grip,
+  .marker::after {
+    transform: scale(0.96);
+  }
+  .marker:hover .grip,
+  .marker:hover::after {
+    transform: scale(1.04);
+  }
+  .marker:active .grip,
+  .marker:active::after {
+    transform: scale(0.94);
+  }
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {

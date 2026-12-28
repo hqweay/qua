@@ -103,7 +103,7 @@ import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
 import { currentDraggedBlockIds, currentDraggedId } from '../dnd.ts'
 import { withFoldMotion } from './fold-motion.ts'
-import { withEditMotion } from './edit-motion.ts'
+import { withEditMotion, withHistoryMotion } from './edit-motion.ts'
 import { plateRows } from './row-plate.ts'
 import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
@@ -3938,9 +3938,9 @@ export class BlockEditor {
       })
       return
     }
-    withEditMotion(this, () => {
-      const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
-      if (!r) return
+    const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
+    if (!r) return
+    withHistoryMotion(this, dir, r.ops, () => {
       this.events.undoOps?.(r.ops)
       applyResult(r.sel)
     })

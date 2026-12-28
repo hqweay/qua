@@ -73,7 +73,7 @@ import type { CiteLocator } from '../../core/relations/cite.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { loadFeedWindow, type FeedGeometry } from '../feed-window.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
-import { arrive } from '../../ui/motion.ts'
+import { arrive, markNavigation } from '../../ui/motion.ts'
 import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
 import type { TxRun } from '../commands/types.ts'
@@ -93,7 +93,7 @@ export interface SplitPort {
   /** 当前副面板换成这张页签 */
   showTab: (tabId: string) => void
   /** 副面板里的页签换了内容（跳转／前进后退）：按新的 `activeId` 重建这一格 */
-  reload: (tabId: string) => void
+  reload: (tabId: string, motion?: NavigationMotion) => void
   /** 把副面板此刻的位置收回页签状态 */
   capture: (tabId: string) => void
   /** 只收起这一格，页签留在条里 */
@@ -102,6 +102,8 @@ export interface SplitPort {
   yieldToMain: () => string | null
   reset: () => void
 }
+
+export type NavigationMotion = { kind: 'focus' | 'return'; targetId: string } | { kind: 'arrive' }
 
 export type PagesDeps = {
   /** 分屏（晚于本节装配；没有就是单屏） */
@@ -718,30 +720,43 @@ export function setupPages(deps: PagesDeps) {
     return tab
   }
 
-  /** 同一屏重画不重播入场；切页不表达左右方向。 */
-  let shown: string | null = null
-  const screenOf = (tab: TabState): string => {
+  /** 同一屏重画不重播；块根 id 用来从索引路径识别聚焦与返回。 */
+  const screenOf = (tab: TabState) => {
     const place = tab.place
-    return place.kind === 'blank'
-        ? `${tab.id}/blank`
-        : place.kind === 'surface'
-          ? `${tab.id}/surface:${surfaceRefKey(place.ref)}`
-          : `${tab.id}/${place.feed ? 'feed' : place.id}`
+    return {
+      key:
+        place.kind === 'blank'
+          ? `${tab.id}/blank`
+          : place.kind === 'surface'
+            ? `${tab.id}/surface:${surfaceRefKey(place.ref)}`
+            : `${tab.id}/${place.feed ? 'feed' : place.id}`,
+      tabId: tab.id,
+      blockId: place.kind === 'block' && !place.feed ? place.id : null,
+    }
+  }
+  let shown: ReturnType<typeof screenOf> | null = null
+  const navigationMotion = (fromId: string, toId: string): NavigationMotion => {
+    if (fromId === toId) return { kind: 'arrive' }
+    if (deps.kb.pathOf(toId).some((block) => block.id === fromId)) return { kind: 'focus', targetId: toId }
+    if (deps.kb.pathOf(fromId).some((block) => block.id === toId)) return { kind: 'return', targetId: fromId }
+    return { kind: 'arrive' }
   }
 
-  /**
-   * 中心这一屏装好了：真的换了一屏才轻微淡入。
-   * 切页签、开页、前进后退都在装完时走到这里；重装同一屏（切视图、排序、刷新）认得出来，不动。
-   */
+  /** 各入口装完一屏再比较，切视图、排序、刷新同一屏不重播。 */
   function settleIn(): void {
     const tab = currentTab()
     if (!tab) return
     const last = shown
-    shown = screenOf(tab)
-    if (!last || last === shown) return
-    const { centerSurfaceEl, scrollEl } = deps.getChrome()
-    const doc = scrollEl.firstElementChild
-    arrive(centerSurfaceEl.hidden && doc instanceof HTMLElement ? doc : centerSurfaceEl)
+    const next = screenOf(tab)
+    shown = next
+    if (!last || last.key === next.key) return
+    if (last.tabId === next.tabId && last.blockId && next.blockId) {
+      const motion = navigationMotion(last.blockId, next.blockId)
+      if (motion.kind !== 'arrive' && markNavigation(deps.getMainEd().blockEl(motion.targetId), motion.kind)) return
+    }
+    const { centerHeadEl, centerTabsEl } = deps.getChrome()
+    const title = centerTabsEl.querySelector<HTMLElement>('.center-tab[data-active="1"] .center-tab-title')
+    arrive(title && title.getClientRects().length > 0 ? title : centerHeadEl)
   }
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块落点装编辑器；面／空白交给表面宿主 */
@@ -927,7 +942,7 @@ export function setupPages(deps: PagesDeps) {
     retargetTab(tab, b)
     const next = ensureView(tab)
     next.state = (hasList(b, 'page') || isJournal(b) ? next.viewStates.get(viewKey(id, false, next.doc.viewRootId)) : undefined) ?? emptyViewState()
-    s.reload(tabId)
+    s.reload(tabId, navigationMotion(place.id, id))
     emitTabs()
   }
 
@@ -1003,7 +1018,7 @@ export function setupPages(deps: PagesDeps) {
       to.push({ kind: 'block', id: placeId, feed: false, state: view.state })
       retargetTab(tab, b)
       ensureView(tab).state = point.state ?? emptyViewState()
-      s?.reload(tab.id)
+      s?.reload(tab.id, navigationMotion(placeId, point.id))
       emitTabs()
       return true
     }

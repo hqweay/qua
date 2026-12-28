@@ -84,27 +84,32 @@ try {
   await erase(6)
   await page.waitForTimeout(300)
   check(await text(), 'hello world', '连删六下')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate
+    window.__restored = []
+    Element.prototype.animate = function (frames, options) {
+      if (options?.id === 'qua-edit' || options?.id === 'qua-restore-text') {
+        window.__restored.push({ id: options.id, blockId: this.closest('.blk')?.dataset.blockId })
+      }
+      return animate.call(this, frames, options)
+    }
+  })
   await press('ControlOrMeta+z')
   check(await text(), 'hello world again', '连删应一步撤回')
+  check(await page.evaluate((blockId) => window.__restored.some((a) => a.id === 'qua-restore-text' && a.blockId === blockId), id), true, '撤回连删应只标出补回的文字')
+  await page.waitForFunction(() => !document.querySelector('.restored-text'))
 
   // 桌面端先应用宿主返回的操作，再恢复选区。中间重绘可能把本该淡入的行提前画完。
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.evaluate((blockId) => window.__qua.focusBlock(blockId, 'hello world again'.length), id)
   await press('Enter')
   const split = await page.evaluate(() => window.__qua.__editor.sel?.aBlock)
   if (!split || split === id) throw new Error('回车后应落在新块')
   await press('Backspace')
-  await page.evaluate((blockId) => {
-    const animate = Element.prototype.animate
-    window.__restored = 0
-    Element.prototype.animate = function (frames, options) {
-      if (this.dataset?.blockId === blockId && options?.id === 'qua-edit') window.__restored++
-      return animate.call(this, frames, options)
-    }
-  }, split)
+  await page.evaluate(() => { window.__restored.length = 0 })
   await press('ControlOrMeta+z')
   await page.waitForFunction((blockId) => window.__qua.__editor.blockEl(blockId), split)
-  check(await page.evaluate(() => window.__restored), 1, '撤回合并只让恢复的块入场一次')
+  check(await page.evaluate((blockId) => window.__restored.filter((a) => a.blockId === blockId && a.id === 'qua-edit').length, split), 1, '撤回合并只让恢复的块入场一次')
 } finally {
   await app.close()
   try {
