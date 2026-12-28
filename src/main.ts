@@ -2000,7 +2000,7 @@ setCardBadgeSource({
   open: (id) => cards.open({ scopes: [cardScopeOf(id)] }),
 })
 
-const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, refreshHistoryState } = setupDocks({
+const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowTitle, windowPath, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, openPluginPanel, openFullPanel, cardToFull, openAssistantDock, closeAssistantDock, assistantDockActive, clearDockSurface, refreshHistoryState } = setupDocks({
   assistantAvailable: () => {
     const entry = assistantHolder.current
     return Boolean(entry && (LIBRARY_BRIDGE?.saveReviewed || kernelClient) && desktopLibraryId)
@@ -9467,7 +9467,8 @@ menus = setupCardMenus({
   cardStateFor,
   cardToFull,
   closeCard,
-  windowLabel,
+  windowTitle,
+  windowPath,
   addDockEntry,
   addDerived,
   addUtility,

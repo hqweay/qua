@@ -396,7 +396,7 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 .dock-card[data-grip-near='1'] > .dock-card-head > .dock-card-grip {
   opacity: 1;
 }
-/* 没起名的收纳盘与块窗口：名字在下面已经看得见，悬停/收起时才说第二遍 */
+/* 没起名的收纳盘：名字在下面已经看得见，悬停/收起时才说第二遍 */
 .dock-card[data-quiet-head='1']:not(:hover, :focus-within, [data-collapsed='1']) > .dock-card-head > .dock-card-title {
   opacity: 0;
 }

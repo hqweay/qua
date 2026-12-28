@@ -2912,7 +2912,7 @@ await check('A24 卡头右侧同构：展开卡都是「收起／单卡／更多
   await page.mouse.click(720,400)
   await page.waitForTimeout(180)
 
-  // 工具段没有卡框，段名就是分段本身 ⇒ 静置常写；窗口卡正文第一行就是它的名字 ⇒ 静置不写第二遍。
+  // 工具段没有卡框，段名就是分段本身 ⇒ 静置常写；窗口卡卡头常显块名（身份 chrome，不随正文 title 隐退）。
   // 判据看 opacity，不看有没有字；把手标两边都随 hover 才显
   const rest = await page.evaluate(() => {
     const read = (card) => ({
@@ -2928,8 +2928,8 @@ await check('A24 卡头右侧同构：展开卡都是「收起／单卡／更多
   })
   assert(rest.quiet && rest.quiet.title === 1 && rest.quiet.grip === 0,
     `工具段静置应写段名、把手收起：${JSON.stringify(rest.quiet)}`)
-  assert(rest.win && rest.win.title === 0 && rest.win.grip === 0,
-    `窗口卡静置不重复正文第一行的名字，把手标随 hover 显：${JSON.stringify(rest.win)}`)
+  assert(rest.win && rest.win.title === 1 && rest.win.grip === 0,
+    `窗口卡静置常显块名，把手标随 hover 显：${JSON.stringify(rest.win)}`)
 
   const columns = { left: { close: new Set(), solo: new Set() }, right: { close: new Set(), solo: new Set() } }
   for (const c of m) {

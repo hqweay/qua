@@ -169,6 +169,27 @@ try {
   await card('right', htmlId).locator('.blk-widget-guest').waitFor()
   await card('left', htmlId).locator('.blk-widget-guest').waitFor()
   await page.waitForTimeout(500)
+  const headerState = (side, blockId) =>
+    card(side, blockId).evaluate((el) => {
+      const title = el.querySelector(':scope > .dock-card-head > .dock-card-title')
+      return {
+        text: title?.querySelector('.dock-card-label')?.textContent ?? title?.textContent ?? '',
+        tip: title?.title ?? '',
+        opacity: title ? Number(getComputedStyle(title).opacity) : null,
+        quiet: el.dataset.quietHead ?? '',
+        mode: el.dataset.cardMode ?? '',
+      }
+    })
+  const emptyHeaders = { left: await headerState('left', htmlId), right: await headerState('right', htmlId) }
+  const headerPathOk = (h) => h.tip.includes('HTML 块焦点走查') && h.tip.includes('HTML 块')
+  check(
+    '空标题 HTML 块卡头常显类型名，路径在提示里（不靠 hover 才出现）',
+    ['left', 'right'].every((side) => {
+      const h = emptyHeaders[side]
+      return h.text === 'HTML 块' && h.opacity === 1 && h.quiet === '' && headerPathOk(h)
+    }),
+    emptyHeaders,
+  )
   const htmlState = (side, blockId) =>
     card(side, blockId).evaluate((el) => {
       const iframe = el.querySelector('.blk-widget-guest')
@@ -194,6 +215,8 @@ try {
   await page.waitForTimeout(500)
   const htmlFocus = await htmlState('right', htmlId)
   const htmlFocusLeft = await htmlState('left', htmlId)
+  const focusHeader = await headerState('right', htmlId)
+  check('只看主要内容时卡头仍常显块名', focusHeader.mode === 'focus' && focusHeader.text === 'HTML 块' && focusHeader.opacity === 1, focusHeader)
   check(
     'HTML 块切只看主要内容仍渲染 iframe、行与页脚 chrome 收口',
     htmlFocus.mode === 'focus' &&
@@ -232,6 +255,7 @@ try {
   await page.keyboard.type('标')
   await page.waitForTimeout(50)
   const firstState = await titleState(htmlId)
+  const firstHeader = await headerState('left', htmlId)
   const firstMarker = await leftFrame?.evaluate(() => window.__titleMarker).catch(() => null)
   check(
     '正文第一次编辑标题：左槽同帧更新、名字行显形、iframe 不刷新',
@@ -240,8 +264,10 @@ try {
       firstState.sameHost &&
       firstState.dockHidden === '' &&
       firstState.dockTitle.includes('标') &&
-      firstState.mainTitle.includes('标'),
-    { firstMarker, ...firstState },
+      firstState.mainTitle.includes('标') &&
+      firstHeader.text === '标' &&
+      firstHeader.opacity === 1,
+    { firstMarker, ...firstState, firstHeader },
   )
   await page.keyboard.type('题')
   await page.waitForTimeout(350)
@@ -251,6 +277,15 @@ try {
     '后续编辑同样原地更新：左槽同块、iframe 不刷新',
     titleMarker === 'keep' && lastState.sameRow && lastState.sameHost && lastState.dockTitle.includes('标题') && lastState.mainTitle.includes('标题'),
     { titleMarker, ...lastState },
+  )
+  const titledHeaders = { left: await headerState('left', htmlId), right: await headerState('right', htmlId) }
+  check(
+    '改标题后左右卡头同步显示 title，路径提示含页面且不混进主名',
+    ['left', 'right'].every((side) => {
+      const h = titledHeaders[side]
+      return h.text === '标题' && h.opacity === 1 && h.tip.includes('HTML 块焦点走查') && h.tip.includes('标题')
+    }),
+    titledHeaders,
   )
 } finally {
   await app.close()

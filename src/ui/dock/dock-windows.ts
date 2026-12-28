@@ -49,7 +49,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { bindDropTarget } from '../../view/dnd.ts'
-import { applyDockCardState, buildDockCard, type DockCardState } from './dock.ts'
+import { applyDockCardState, buildDockCard, setDockCardTitle, type DockCardState } from './dock.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import type { ViewHost } from '../query/query-view.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
@@ -70,8 +70,10 @@ export interface DockWindowsDeps {
   kb: KbClient
   /** 写入事务入口：执行者在装配层，这里只原样转给每个窗口编辑器（见 `Run`） */
   write: Run
-  /** 卡头标题：这个块的显示名（身份，永远只有这一个） */
+  /** 卡头标题：这个块的显示名（单一 `blockLabel` 链；HTML 块就是 title） */
   label: (blockId: string) => string
+  /** 卡头上下文提示：完整祖先路径（不占主名宽度） */
+  path: (blockId: string) => string
   /** 关闭窗口（**不删块**） */
   /** 关窗回调；带 tabId 时只关该 tab 的那一份露面 */
   onClose: (blockId: string, tabId?: string) => void
@@ -130,12 +132,19 @@ export class DockWindows {
       const targets = relations?.labelTargets
       const sources = relations?.labelSources
       if ((!targets || targets.length === 0) && (!sources || sources.length === 0)) return
-      for (const w of this.windows.values()) {
-        const title = w.card.querySelector<HTMLElement>('.dock-card-title')
-        const name = this.deps.label(w.blockId)
-        if (title && title.textContent !== name) title.textContent = name
-      }
+      for (const w of this.windows.values()) this.paintTitle(w.card, w.blockId)
     })
+  }
+
+  /** 卡头只显示块名；完整路径放原生提示，标题改名/内容变化都走这一处就地补。 */
+  private paintTitle(card: HTMLElement, blockId: string): void {
+    const title = this.deps.label(blockId)
+    setDockCardTitle(card, title)
+    const titleEl = card.querySelector<HTMLElement>(':scope > .dock-card-head > .dock-card-title')
+    if (!titleEl) return
+    const path = this.deps.path(blockId)
+    const tip = path !== '' ? path : title
+    if (titleEl.title !== tip) titleEl.title = tip
   }
 
   /**
@@ -158,9 +167,7 @@ export class DockWindows {
       if (!block) continue
       const w = this.ensure(entry.key, entry.blockId, entry.tabId, block, entry.scroller)
       // 头＝身份（块名）：改名后跟着走（只改文本，不重建头）
-      const title = w.card.querySelector<HTMLElement>('.dock-card-title')
-      const name = this.deps.label(entry.blockId)
-      if (title && title.textContent !== name) title.textContent = name
+      this.paintTitle(w.card, entry.blockId)
       const state = this.deps.cardState(entry.blockId, entry.tabId)
       applyDockCardState(w.card, state)
       this.applyFocusMode(entry.key, w, state.focus === true)
@@ -259,8 +266,6 @@ export class DockWindows {
       {
         id: blockId,
         title: this.deps.label(blockId),
-        // 正文第一行就是这个块的名字
-        quietHead: true,
         body,
         draggable: true,
         // 只有窗口卡有「常驻」开关：派生卡／组件卡／命令小卡是槽的家具，永远保留
@@ -270,6 +275,7 @@ export class DockWindows {
       cardState,
     )
     card.dataset.window = '1'
+    this.paintTitle(card, blockId)
 
     const w = {
       blockId,

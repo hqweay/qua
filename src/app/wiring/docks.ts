@@ -1560,7 +1560,7 @@ export function setupDocks(deps: DocksDeps) {
     if (entry.kind === 'derived') return t(DERIVED_CARDS.find((d) => d.id === entry.card)!.label)
     if (entry.kind === 'utility') return t(UTILITY_FACES.find((d) => d.id === entry.face)!.label)
     if (entry.kind === 'plugin') return deps.plugins()?.panels().find((p) => p.plugin === entry.plugin && p.panel === entry.panel)?.title ?? ''
-    if (entry.kind === 'block') return windowLabel(entry.block)
+    if (entry.kind === 'block') return windowTitle(entry.block)
     return ''
   }
 
@@ -2365,11 +2365,21 @@ export function setupDocks(deps: DocksDeps) {
     deps.scheduleBadge()
   }
 
-  /** 卡头标题：窗口显示块的**路径**（父 > 父），不重复正文 */
-  function windowLabel(id: string): string {
+  /**
+   * 卡头/页签主名：块自己的显示名（单一 `blockLabel` 链）。
+   * 有 title/name 的块（HTML、代码、查询…）读作者写的那一格；空标题回退类型脸。
+   * 祖先路径不混进主名——窄槽先截断的是尾部标题（每张卡都该说清「我是谁」）。
+   */
+  function windowTitle(id: string): string {
+    const b = kb.get(id)
+    return b ? blockLabel(b, (bid) => kb.get(bid)) : ''
+  }
+
+  /** 卡的完整位置（祖先 / … / 自己）：只作上下文提示，不占主名宽度。 */
+  function windowPath(id: string): string {
     const path = kb.pathOf(id)
     if (path.length === 0) return ''
-    return path.map((b) => blockLabel(b, (id) => kb.get(id))).join(' / ')
+    return path.map((b) => blockLabel(b, (bid) => kb.get(bid))).join(' / ')
   }
 
   /**
@@ -3230,7 +3240,8 @@ export function setupDocks(deps: DocksDeps) {
     startTrayRename,
     /** 卡头状态/标题给窗口管理器用（窗口卡由它自己建） */
     cardStateFor,
-    windowLabel,
+    windowTitle,
+    windowPath,
     /** 窗口管理器由装配入口在槽挂载之后创建，再交回给这一节 */
     setWindows: (next: { left: DockWindows; right: DockWindows }) => {
       windows = next
