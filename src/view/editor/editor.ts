@@ -4717,23 +4717,6 @@ export class BlockEditor {
   }
 
   /**
-   * 本编辑器自己已挂载的行元素（O(1) 行表；未登记时按同一条岛判据定向回退）。
-   *
-   * 侧槽窗口在宿主挂上 DOM 之前就建好编辑器，窗口路径的首屏可能没把行写进行表，
-   * 而 DOM 里其实已经有一行。只认行表会让「别的视图改这一行」被静默跳过，等防抖
-   * 重载才补上——用户看到首笔编辑后整块才刷新。回退口径与 `blockEl` 同一份：
-   * 只认本编辑岛里的行，不把里层岛的行当自己的。
-   */
-  ownRowEl(id: string): HTMLElement | null {
-    const el = this.rowEls?.get(id)
-    if (el && el.isConnected) return el
-    if (el) this.rowEls?.delete(id)
-    const hit = this.queryBlockEl(id)
-    if (hit && this.rowEls !== null) this.rowEls.set(id, hit)
-    return hit
-  }
-
-  /**
    * **镜像岛随源写入的即时刷新**：只重画/对账本岛已挂载的行（按 store 报出的改动 id），
    * 不写模型、不整页重排；源组合期也照画（本岛自身输入/组合由承载组件先挡）。
    * `null` ＝ 本次不接管（结构对账不支持或没有 id），交回防抖重载；`complete` 为真
@@ -4749,7 +4732,7 @@ export class BlockEditor {
     }
     if (!ids || ids.length === 0) return null
     const unique = [...new Set(ids)]
-    const mounted = unique.filter((id) => this.ownRowEl(id) !== null)
+    const mounted = unique.filter((id) => this.blockEl(id) !== null)
     if (mounted.length === 0) return null
     for (const id of mounted) this.render.renderBlock(id, true, true)
     return { handled: new Set(mounted), complete: mounted.length === unique.length }
@@ -4762,7 +4745,7 @@ export class BlockEditor {
    */
   renderLabelSources(ids: readonly string[]): void {
     if (ids.length === 0 || this.deferWhileComposing()) return
-    const mounted = ids.filter((id) => this.ownRowEl(id) !== null)
+    const mounted = ids.filter((id) => this.blockEl(id) !== null)
     if (mounted.length === 0) return
     this.render.patchLabels(mounted)
     this.settleCaret()

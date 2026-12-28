@@ -1998,19 +1998,17 @@ export class RenderOps {
   }
 
   /**
-   * **显示名变更的即时传播**：只换显示名依赖它的已挂载行，不扫全库、不换活动/镜像岛行。
-   * 活动行与镜像根行（含 `.mirror-title-slot`/`.mirror-tail-slot`）走原地补丁——
-   * 不摘编辑器 DOM / 岛屿焦点；非活动行也先在原地补标签，纯内容变化再走正文补丁。
+   * **显示名变更的即时传播**：只对已挂载行做就地补丁，不扫全库、不换行。
    *
-   * ⚠️ 非活动行不能整行重建：正文就是标题的块（代码/HTML 等带身体的行）在别的编辑器
-   * 改标题时，整行重建会把缓存的 iframe 身体搬家（父节点变了 ⇒ 浏览器重新加载）。
-   * 这里和 `reconcileRows` 同一条判据：只改内容的行用 `patchRowText`，只改标签的行
-   * 用 `patchRowLabelsInPlace`；属性也变了才退回完整重画，且不提前登记新属性。
+   * 活动行/选区行/镜像标题与尾格只改标签 DOM，不动正文与选区；其余行若仅正文变了
+   * （无别名块的标题），再走 `patchRowText` 原地补正文——**绝不重建整行**，否则行身体
+   * （iframe/查询体/媒体体）会被搬家（父节点变了 ⇒ iframe 重新加载）。属性也变的行
+   * 只把标签部分原地补好，整行外观交给随后的常规对账（`rowRefs` 不提前登记新属性）。
    */
   patchLabels(ids: readonly string[]): void {
     if (ids.length === 0 || this.ed.deferWhileComposing()) return
     for (const id of new Set(ids)) {
-      const el = this.ed.ownRowEl(id)
+      const el = this.ed.blockEl(id)
       if (!el) continue
       const block = this.ed.store.find(id)
       if (!block) continue
@@ -2031,37 +2029,26 @@ export class RenderOps {
       const ref = this.rowRefs.get(id)
       const propsSame = ref !== undefined && ref.propsJson === this.propsJsonOf(block.props)
       const contentSame = ref !== undefined && ref.content === block.content
+      this.patchRowLabelsInPlace(el, block)
       if (activeInRow || selInRow || mirrorRow) {
-        this.patchRowLabelsInPlace(el, block)
         el.dataset.rev = String(this.ed.store.revision)
         // 这里只换了标签：正文/属性也变了的行不许登记成「已画好」，否则随后的行对账会把它跳过
         // （镜像里打 `1. `：记号已从模型吃掉，屏上还留着 `1.`，下一笔打字又把它写回正文）
         if (ref && contentSame && propsSame) this.noteRowMeta(row)
         continue
       }
-      if (propsSame && !contentSame) {
-        this.patchRowLabelsInPlace(el, block)
-        if (this.patchRowText(el, row)) {
-          el.dataset.rev = String(this.ed.store.revision)
-          this.forgetHeight(id)
-          if (this.ed.virtualize) this.measureRows([id])
-          this.syncTailRowAttr()
-          this.repaintOverlays()
-          this.noteRowMeta(row)
-          continue
-        }
-        this.renderBlock(id)
-        continue
+      // 属性同变（图标/色/样式/标签等）：标签部分已原地补，外观与身体交给常规重载对账；
+      // 不能提前写 rowRefs，否则随后的 reconcileRows 会把属性差异当成已画过。
+      if (!propsSame) continue
+      if (!contentSame && !this.patchRowText(el, row)) continue
+      if (!contentSame) {
+        this.forgetHeight(id)
+        if (this.ed.virtualize) this.measureRows([id])
+        this.syncTailRowAttr()
+        this.repaintOverlays()
       }
-      if (propsSame && contentSame) {
-        // 只换了引用目标名／解析态：标签、标签槽、行内引用原子和面包屑都在原地改，不换行
-        this.patchRowLabelsInPlace(el, block)
-        el.dataset.rev = String(this.ed.store.revision)
-        this.noteRowMeta(row)
-        continue
-      }
-      // 属性也变了（图标/色/样式/标签）：完整重画由属性路径统一负责；不提前登记新属性
-      this.renderBlock(id)
+      el.dataset.rev = String(this.ed.store.revision)
+      this.noteRowMeta(row)
     }
   }
 

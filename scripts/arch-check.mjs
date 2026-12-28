@@ -3555,6 +3555,106 @@ const blankComments = (s) =>
   })
 }
 
+/* [89] 行表读只有一个入口：blockEl 自带回退，其他代码只许调它 */
+{
+  const file = 'src/view/editor/editor.ts'
+  const { sf } = tsFile(join(ROOT, file))
+  let blockEl = null
+  const collect = (node) => {
+    if (ts.isMethodDeclaration(node) && node.name && ts.isIdentifier(node.name) && node.name.text === 'blockEl') blockEl = node
+    ts.forEachChild(node, collect)
+  }
+  collect(sf)
+  let reads = 0
+  let inBlockEl = 0
+  const hits = []
+  const scan = (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      const obj = node.expression.expression
+      if ((method === 'get' || method === 'has') && ts.isPropertyAccessExpression(obj) && obj.name.text === 'rowEls') {
+        reads++
+        const inside = blockEl !== null && node.pos >= blockEl.pos && node.end <= blockEl.end
+        if (inside) inBlockEl++
+        else {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          hits.push(`${file}:${line} 直接读 rowEls：改用 blockEl（行表未登记时它会按本编辑岛判据回退）`)
+        }
+      }
+    }
+    ts.forEachChild(node, scan)
+  }
+  scan(sf)
+  if (blockEl === null || reads === 0 || inBlockEl === 0) hits.push('没扫到 blockEl 里的行表读取：函数改名或回退被删，本条在空转')
+  add({
+    id: 89,
+    title: '行表只有 blockEl 一个读入口：未登记时按本编辑岛判据回退',
+    method: 'TS AST 扫 editor.ts 里所有 rowEls.get／rowEls.has 调用，只许出现在 blockEl 方法体内；并确认 blockEl 真读行表、文件里真读到',
+    scope: `${file}（${reads} 处行表读取，blockEl 内 ${inBlockEl} 处）`,
+    whitelist: 'blockEl 内；写侧 resetRowEls／setRowEl／dropRowEl 与 scanRowEls 不在扫描面',
+    hits: hits.length,
+    detail: hits,
+    note: '侧槽窗口先建编辑器后挂 DOM，行表可为空而 DOM 里已有行；另写一个只读行表的查找会让标签传播静默跳过、等防抖重载才补，用户看到首笔编辑整块刷新。反证：另加一句 this.rowEls?.get(id) ⇒ 报该处；等价改写成 this.blockEl(id) ⇒ 绿；还原即绿',
+  })
+}
+
+/* [90] 显示名传播只做原地补丁：不重建行/身体宿主 */
+{
+  const targets = ['patchLabels', 'renderLabelSources', 'renderLabelTargets']
+  const forbidden = new Set([
+    'renderBlock',
+    'renderAll',
+    'applyWindow',
+    'refreshWindow',
+    'reloadFromStore',
+    'adoptRowContent',
+    'makeBlockEl',
+    'renderRows',
+    'replaceWith',
+  ])
+  const found = new Map()
+  let calls = 0
+  const hits = []
+  for (const f of walk(join(ROOT, 'src'), ['.ts'])) {
+    const { sf } = tsFile(f)
+    const scan = (node) => {
+      if (ts.isMethodDeclaration(node) && node.name && ts.isIdentifier(node.name) && targets.includes(node.name.text) && node.body) {
+        const name = node.name.text
+        found.set(name, (found.get(name) ?? 0) + 1)
+        const body = (child) => {
+          if (ts.isCallExpression(child)) {
+            calls++
+            const callee = ts.isIdentifier(child.expression)
+              ? child.expression.text
+              : ts.isPropertyAccessExpression(child.expression)
+                ? child.expression.name.text
+                : ''
+            if (forbidden.has(callee)) {
+              const line = sf.getLineAndCharacterOfPosition(child.getStart(sf)).line + 1
+              hits.push(`${rel(f)}:${line} ${name} 调了 ${callee}：显示名传播只许原地补丁，整行重建会搬身体宿主并重载 iframe`)
+            }
+          }
+          ts.forEachChild(child, body)
+        }
+        ts.forEachChild(node.body, body)
+      }
+      ts.forEachChild(node, scan)
+    }
+    scan(sf)
+  }
+  for (const t of targets) if ((found.get(t) ?? 0) === 0) hits.push(`没扫到 ${t}：改名后本条在空转`)
+  add({
+    id: 90,
+    title: '显示名传播只做原地补丁：不重建行与身体宿主',
+    method: `TS AST 扫 ${targets.join('／')} 方法体的所有调用，禁止 ${[...forbidden].join('／')}`,
+    scope: `src/**/*.ts（${found.size}/${targets.length} 个入口，扫到 ${calls} 次调用）`,
+    whitelist: '无；原地补丁 patchRowLabelsInPlace／patchRowText 与常规对账不在禁令里',
+    hits: hits.length,
+    detail: hits,
+    note: '改标题/改名在别的视图里曾走整行重建：缓存 iframe 身体搬家（父节点变化 ⇒ 重新加载），查询体/媒体体也白搬。传播只补标签/正文，属性与结构交给常规 reconcileRows。反证：patchLabels 里加 if (false) this.renderBlock(id) ⇒ 报该处；换成 this.patchRowText(...) ⇒ 绿；还原即绿',
+  })
+}
+
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {
   const hits = []

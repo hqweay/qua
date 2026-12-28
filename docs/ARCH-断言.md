@@ -1,6 +1,6 @@
 # ARCH-断言 · 工程底座自己的账
 
-> 本仓有 **74** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
+> 本仓有 **83** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
 > 以及「视图配置只有一条写路径」这类拥有者模型的约束）。这份文档只回答三个问题：
 > **哪几条真的在跑**、**哪几条只能靠约定＋为什么**、**哪几条等内核**。
 >
@@ -194,6 +194,8 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[86]` | **图表只有一条路**：引擎按需加载、配置先过 `chartOptionOf`、浮窗不拼 HTML、入场动画不被截掉 | `arch-check` `[86]`（反证已跑） | **跑** |
 | `[87]` | **让 AI 写代码时，笔记内容与查询结果不进提示词**（`core/ai/*-writer.ts` 不引 model／kb／storage／search、不读查询回复的行列） | `arch-check` `[87]`（反证已跑） | **跑** |
 | `[88]` | **HTML 块走 iframe 文档框、自定义协议与显式信任提示，不再使用 `<webview>`** | `arch-check` `[88]`（反证已跑）＋ `checks/probe-widget-electron.mjs` | **跑** |
+| `[89]` | **行表只有 `blockEl` 一个读入口**（未登记时按本编辑岛判据回退；另写只读行表的查找会让跨视图更新静默跳过） | `arch-check` `[89]`（反证两向已跑）＋ `checks/probe-dock-focus.mjs` | **跑** |
+| `[90]` | **显示名传播只做原地补丁**（禁重建行/身体宿主；整行重建会把 iframe 搬家并重载） | `arch-check` `[90]`（反证两向已跑）＋ `checks/probe-dock-focus.mjs` | **跑** |
 
 **当前基线**：`pnpm arch:check` 硬断言 **81/81 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 4 条「等内核」，见 §4）。
@@ -695,6 +697,23 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：无。
 - **反证**（已跑）：把投影的 `iframe` 改回 `webview`、删掉 `qua:widget/put` 的 IPC handler ⇒ 各报一条；还原即绿。
 - **配套**：真机行为由 `checks/probe-widget-electron.mjs` 核对（iframe 加载、桥、来源切换与信任提示）。
+
+### `[89]` 行表只有 `blockEl` 一个读入口
+
+- **查**：`src/view/editor/editor.ts` 里所有 `rowEls.get`／`rowEls.has` 读调用只许出现在 `blockEl` 方法体内；并且 `blockEl` 真读到行表（防改名/删回退导致空转）。
+- **为什么**：侧槽窗口先建编辑器后把 DOM 挂进槽里，窗口首屏的行可能还没登记进行表而 DOM 里已有行。另写一个只读行表的查找（之前的 `ownRowEl`）会在跨视图改标题时判成「没挂载」静默跳过，只能等 120ms 防抖重载把标题补上——用户看到首笔编辑后整块刷新。行表 miss 必须和 `blockEl` 走同一条本编辑岛判据回退。
+- **白名单**：`blockEl` 内的读取；写侧 `resetRowEls`／`setRowEl`／`dropRowEl` 与 `scanRowEls` 不在扫描面（不读行表）。`ownRowEl` 已删除，调用方直接走 `blockEl`。
+- **反证两向**（已跑）：在 `ownRowEls()` 里临时加 `const __proof = this.rowEls?.get('x')` ⇒ `[89]` 红并报该行；等价改写成 `this.blockEl('x')` ⇒ 83/83 绿；还原即绿。
+- **配套**：`checks/probe-dock-focus.mjs` 的「正文第一次编辑标题」断言左槽同帧更新且 iframe 不刷新。
+
+### `[90]` 显示名传播只做原地补丁
+
+- **查**：`patchLabels`／`renderLabelSources`／`renderLabelTargets` 三个方法体的全部调用里，禁止 `renderBlock`／`renderAll`／`applyWindow`／`refreshWindow`／`reloadFromStore`／`adoptRowContent`／`makeBlockEl`／`renderRows`／`replaceWith`；三个入口必须在场（否则空转）。
+- **为什么**：显示名传播只改标签/正文，整行重建会把缓存的 iframe 身体从旧宿主搬到新宿主（父节点变化 ⇒ 浏览器重新加载），查询体/媒体体也会白搬。属性同变时只原地补标签、不提前登记 `rowRefs`，整行外观交给常规 `reconcileRows`，这样内容级更新永远不会搬身体。
+- **白名单**：无（`patchRowLabelsInPlace`／`patchRowText` 等原地补丁不在禁令里）。
+- **反证两向**（已跑）：`patchLabels` 里临时加 `if (false) this.renderBlock(id)` ⇒ `[90]` 红并报该行；换成等价原地补丁 `if (false) this.patchRowText(el, row)` ⇒ 83/83 绿；还原即绿。
+- **配套**：`checks/probe-dock-focus.mjs` 钉住首字 50ms 内（早于防抖）左槽更新且 `.blk-code-host`／iframe 节点不变；`checks/probe-widget-electron.mjs` 钉住正文编辑标题不重挂 iframe。
+
 
 ---
 
