@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
 import { charsOf, isPinyinInput, tokenizeText } from '../../src/core/search/tokenizer.ts'
-import { compileMatch, compilePlan, highlightSnippet, markTerms, scanSearch, termsMatch } from '../../src/core/search/query.ts'
+import { compileMatch, compilePlan, highlightSnippet, markNameParts, markTerms, scanSearch, termsMatch } from '../../src/core/search/query.ts'
 import { mkBlock } from '../../src/core/model/model.ts'
 import { uuidv7Hex } from '../../src/core/model/ids.ts'
 import { mkTagBlock } from '../../src/core/identity/tags.ts'
@@ -227,6 +227,33 @@ test('markTerms：不截窗、整段保留、所有命中都标出', () => {
     parts.filter((p) => p.mark).map((p) => p.text),
     ['项目', '计划', '项目', '计划'],
   )
+})
+
+test('高亮：Unicode 小写展开后仍映射回原文位置', () => {
+  const text = 'İX'
+  assert.equal(termsMatch(text, 'x'), true, '查询判据确认原文命中')
+  for (const parts of [markTerms(text, 'x'), highlightSnippet(text, 'x'), markNameParts(text, 'x')]) {
+    assert.equal(parts.map((p) => p.text).join(''), text, '高亮切片必须保留原文')
+    assert.deepEqual(parts.filter((p) => p.mark).map((p) => p.text), ['X'], '只标命中的原字符')
+  }
+})
+
+test('名称高亮：模糊匹配跨 astral 字符时不能切开代理对', () => {
+  const text = '😀甲乙丙'
+  const parts = markNameParts(text, '😀丙')
+  assert.equal(parts.map((p) => p.text).join(''), text, '高亮切片必须保留原文')
+  assert.deepEqual(parts.filter((p) => p.mark).map((p) => p.text), ['😀', '丙'], '命中的 Unicode 字符必须完整标记')
+})
+
+test('highlightSnippet：窗口末端不能切开 astral 字符', () => {
+  const parts = highlightSnippet('x😀x', 'x', 2)
+  assert.ok(parts.every((p) => p.text.isWellFormed()), '每段输出都必须是完整 Unicode 字符串')
+})
+
+test('highlightSnippet：窗口起点不能切开 astral 字符', () => {
+  const text = `${'a'.repeat(30)}😀${'b'.repeat(15)}x`
+  const parts = highlightSnippet(text, 'x', 96)
+  assert.ok(parts.every((p) => p.text.isWellFormed()), '每段输出都必须是完整 Unicode 字符串')
 })
 
 test('highlightSnippet：多词命中都标出，窗口按首个命中', () => {

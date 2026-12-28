@@ -55,6 +55,34 @@ interface PinyinForms {
 const FORMS_CACHE_MAX = 200000
 const formsCache = new Map<string, PinyinForms>()
 
+/** Lowercase search offsets back to complete source characters (e.g. `İ` expands to two code units). */
+export function lowercaseWithRanges(text: string): {
+  lower: string
+  originalRange: (start: number, end: number) => [number, number]
+} {
+  const lower = text.toLowerCase()
+  if (lower.length === text.length) {
+    return { lower, originalRange: (start, end) => [start, end] }
+  }
+  const starts: number[] = []
+  const ends: number[] = []
+  let originalAt = 0
+  for (const ch of text) {
+    const originalEnd = originalAt + ch.length
+    for (let i = 0; i < ch.toLowerCase().length; i++) {
+      starts.push(originalAt)
+      ends.push(originalEnd)
+    }
+    originalAt = originalEnd
+  }
+  return {
+    lower,
+    originalRange(start, end) {
+      return [starts[start] ?? start, ends[end - 1] ?? end]
+    },
+  }
+}
+
 function formsFromSyllables(syllables: readonly string[]): PinyinForms {
   let joined = ''
   let initials = ''
@@ -122,14 +150,26 @@ export function pinyinTermHit(text: string, term: string): boolean {
   return boundaryStartsOf(f.joined, f.bounds, t).length > 0 || f.initials.includes(t)
 }
 
-/** 子序列：needle 的字符按序出现在 haystack 里（可跳字，VS Code 式模糊的骨） */
+function codePointCount(text: string): number {
+  let count = 0
+  for (const _ of text) count++
+  return count
+}
+
+function codePointAt(text: string, at: number): string {
+  const point = text.codePointAt(at)
+  return point === undefined ? '' : String.fromCodePoint(point)
+}
+
+/** 子序按 needle 的码点推进 UTF-16 偏移，避免把扩展字符拆成代理项。 */
 function isSubsequence(needle: string, haystack: string): boolean {
-  let i = 0
-  for (const ch of haystack) {
-    if (ch === needle[i]) i++
-    if (i >= needle.length) return true
+  let from = 0
+  for (const ch of needle) {
+    from = haystack.indexOf(ch, from)
+    if (from < 0) return false
+    from += ch.length
   }
-  return needle.length === 0
+  return true
 }
 
 /**
@@ -138,7 +178,7 @@ function isSubsequence(needle: string, haystack: string): boolean {
  */
 export function fuzzyTermHit(text: string, term: string): boolean {
   const t = term.trim().toLowerCase()
-  if (t.length < 2) return false
+  if (codePointCount(t) < 2) return false
   if (isSubsequence(t, text.toLowerCase())) return true
   const f = formsOf(text)
   return isSubsequence(t, f.joined) || isSubsequence(t, f.initials)
@@ -147,15 +187,15 @@ export function fuzzyTermHit(text: string, term: string): boolean {
 /** 字面子序命中的字符位置（高亮用：贪心取最早的对齐） */
 export function fuzzyLiteralRanges(text: string, term: string): [number, number][] {
   const t = term.trim().toLowerCase()
-  if (t.length < 2) return []
-  const low = text.toLowerCase()
+  if (codePointCount(t) < 2) return []
+  const mapped = lowercaseWithRanges(text)
   const ranges: [number, number][] = []
   let at = 0
   for (const ch of t) {
-    const found = low.indexOf(ch, at)
+    const found = mapped.lower.indexOf(ch, at)
     if (found < 0) return []
-    ranges.push([found, found + 1])
-    at = found + 1
+    ranges.push(mapped.originalRange(found, found + ch.length))
+    at = found + ch.length
   }
   return ranges
 }
@@ -170,18 +210,63 @@ export function fuzzyLiteralRanges(text: string, term: string): [number, number]
 export function nearTermRanges(text: string, term: string): [number, number][] {
   const t = term.trim().toLowerCase()
   const han = /^\p{Script=Han}+$/u.test(t)
-  if (han ? t.length < 3 : t.length < 4 || !/^[a-z]+$/.test(t)) return []
-  const low = text.toLowerCase()
-  const span = t.length + (han ? 2 : 1)
-  for (let start = low.indexOf(t[0]!); start >= 0; start = low.indexOf(t[0]!, start + 1)) {
-    const at: number[] = [start]
-    for (let i = start + 1; at.length < t.length && i < Math.min(low.length, start + span); i++) {
-      if (!han && !/[a-z]/.test(low[i]!)) break
-      if (low[i] === t[at.length]) at.push(i)
+  const termLength = codePointCount(t)
+  if (han ? termLength < 3 : termLength < 4 || !/^[a-z]+$/.test(t)) return []
+  const mapped = lowercaseWithRanges(text)
+  const low = mapped.lower
+  const first = codePointAt(t, 0)
+  const maxSkipped = han ? 2 : 1
+  for (let start = low.indexOf(first); start >= 0; start = low.indexOf(first, start + first.length)) {
+    const ranges: [number, number][] = [mapped.originalRange(start, start + first.length)]
+    let termAt = first.length
+    let textAt = start + first.length
+    let skipped = 0
+    let lastSkippedSource = -1
+    while (termAt < t.length && textAt < low.length) {
+      const wanted = codePointAt(t, termAt)
+      const seen = codePointAt(low, textAt)
+      if (!han && !/^[a-z]$/.test(seen)) break
+      if (seen === wanted) {
+        ranges.push(mapped.originalRange(textAt, textAt + seen.length))
+        termAt += wanted.length
+        lastSkippedSource = -1
+      } else {
+        const sourceAt = mapped.originalRange(textAt, textAt + seen.length)[0]
+        if (sourceAt !== lastSkippedSource) {
+          skipped++
+          lastSkippedSource = sourceAt
+        }
+        if (skipped > maxSkipped) break
+      }
+      textAt += seen.length
     }
-    if (at.length === t.length) return at.map((i) => [i, i + 1])
+    if (termAt === t.length) return ranges
   }
   return []
+}
+
+function sourceRangeOfCodePoints(text: string, from: number, to: number, pointCount: number): [number, number] {
+  if (text.length === pointCount) return [from, to]
+  let start = 0
+  let offset = 0
+  let point = 0
+  for (const ch of text) {
+    if (point === from) start = offset
+    if (point === to) return [start, offset]
+    offset += ch.length
+    point++
+  }
+  return [start, offset]
+}
+
+function syllableRangesOf(run: string, syllables: readonly string[]): [number, number][] | null {
+  const ranges: [number, number][] = []
+  let offset = 0
+  for (const ch of run) {
+    if (syllablesOf(ch, pinyin as never).length > 0) ranges.push([offset, offset + ch.length])
+    offset += ch.length
+  }
+  return ranges.length === syllables.length ? ranges : null
 }
 
 /**
@@ -196,28 +281,31 @@ export function pinyinMatchRange(text: string, term: string): [number, number] |
     const run = m[0]
     const start = m.index
     const syl = syllablesOf(run, pinyin as never)
-    if (syl.length !== [...run].length) continue
-    let joined = ''
-    const bounds: number[] = [0]
-    const initials: string[] = []
-    for (const s of syl) {
-      joined += s
-      initials.push(s[0]!)
-      bounds.push(joined.length)
-    }
+    const runLength = codePointCount(run)
+    const sourceRanges = syl.length === runLength ? null : syllableRangesOf(run, syl)
+    if (syl.length !== runLength && !sourceRanges) continue
+    const forms = formsFromSyllables(syl)
     // 边界出现可能不止一处（`ji` 同时是 jing 的前缀与 ji 的整音节）：先要词尾也落边界的完整对齐，
     // 没有才用词首子串的兜底——否则高亮会标错到前面那个「碰巧同前缀」的字上
-    const boundaryStarts = boundaryStartsOf(joined, bounds, t)
-    const chosen = boundaryStarts.find((p) => isBound(bounds, p + t.length)) ?? boundaryStarts[0]
+    const boundaryStarts = boundaryStartsOf(forms.joined, forms.bounds, t)
+    const chosen = boundaryStarts.find((p) => isBound(forms.bounds, p + t.length)) ?? boundaryStarts[0]
     if (chosen !== undefined) {
-      const fromSyl = bounds.indexOf(chosen)
+      const fromSyl = forms.bounds.indexOf(chosen)
       const endPos = chosen + t.length
       let toSyl = fromSyl + 1
-      while (toSyl < bounds.length && bounds[toSyl]! < endPos) toSyl++
-      return [start + fromSyl, start + toSyl]
+      while (toSyl < forms.bounds.length && forms.bounds[toSyl]! < endPos) toSyl++
+      const range: [number, number] = sourceRanges
+        ? [sourceRanges[fromSyl]![0], sourceRanges[toSyl - 1]![1]]
+        : sourceRangeOfCodePoints(run, fromSyl, toSyl, runLength)
+      return [start + range[0], start + range[1]]
     }
-    const iniAt = initials.join('').indexOf(t)
-    if (iniAt >= 0) return [start + iniAt, start + iniAt + t.length]
+    const iniAt = forms.initials.indexOf(t)
+    if (iniAt >= 0) {
+      const range: [number, number] = sourceRanges
+        ? [sourceRanges[iniAt]![0], sourceRanges[iniAt + t.length - 1]![1]]
+        : sourceRangeOfCodePoints(run, iniAt, iniAt + t.length, runLength)
+      return [start + range[0], start + range[1]]
+    }
   }
   return null
 }
@@ -239,7 +327,7 @@ export function matchScore(text: string, query: string): number | null {
       if (at >= 0) s = 80 - Math.min(at, 20)
       else if (fullNamePinyinEquals(text, t)) s = 70
       else if (pinyinTermHit(text, t)) s = 60
-      else if (t.length >= 2 && isSubsequence(t, low)) s = 40
+      else if (codePointCount(t) >= 2 && isSubsequence(t, low)) s = 40
       else if (fuzzyTermHit(text, t)) s = 25
     }
     if (s === 0) return null
