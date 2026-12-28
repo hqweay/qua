@@ -107,6 +107,7 @@ export function resolveCell(
   ctxOf: (dev: string, seq: number) => PackCtx | undefined,
 ): CellResolution {
   if (candidates.length === 0) return { winner: undefined, conflicts: [] }
+  if (candidates.length === 1) return { winner: candidates[0], conflicts: [] }
   /**
    * **同一个版本 ⇒ 同一条格，不是并发**（先于一切判据）。
    *
@@ -117,15 +118,20 @@ export function resolveCell(
    * 80 万条，纯属浪费（`fnv1a64` 占 27% 的 CPU）。
    *
    * 版本相同时取**第一个**候选：它们代表同一个状态。若值真的分叉（版本相同但内容
-   * 不同），那也只可能是伪造或 bug，取哪个都改变不了用户看到的东西。
+   * 不同），那也只可能是伪造或 bug，取哪个都改变不了用户看到的东西。重复载体只
+   * 参与一次合并，不能凭重放增加冲突版本。
    */
-  const sameVersion = candidates.every(
-    (c) => c.v.seq === candidates[0]!.v.seq && compareHlc(c.v.hlc, candidates[0]!.v.hlc) === 0,
-  )
-  if (sameVersion) return { winner: candidates[0], conflicts: [] }
+  const distinct: CellValue[] = []
+  for (const candidate of candidates) {
+    const duplicate = distinct.some(
+      (previous) => previous.v.seq === candidate.v.seq && compareHlc(previous.v.hlc, candidate.v.hlc) === 0,
+    )
+    if (!duplicate) distinct.push(candidate)
+  }
+  if (distinct.length === 1) return { winner: distinct[0], conflicts: [] }
   // ① 因果遮蔽
-  const live = candidates.filter((v) => {
-    for (const w of candidates) {
+  const live = distinct.filter((v) => {
+    for (const w of distinct) {
       if (w === v) continue
       const r = relation(v, w, ctxOf)
       if (r.aSuperseded) return false

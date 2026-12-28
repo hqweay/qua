@@ -76,6 +76,35 @@ test('幂等：同一批候选应用两次，结果不变', () => {
   assert.equal(twice.winners.get('k'), b)
 })
 
+test('重复事件：同一候选重放不放大并发冲突', () => {
+  const key = 'b:x#exist'
+  const a = c(key, { state: 'deleted' }, 'a', 1, 100)
+  const b = c(key, { state: 'present' }, 'b', 5, 200)
+  const replayA = { ...a, v: { ...a.v, hlc: { ...a.v.hlc } } }
+  const replayB = { ...b, v: { ...b.v, hlc: { ...b.v.hlc } } }
+  const ctxOf = ctxTable({ 'a:1': {}, 'b:5': {} })
+  const once = mergeCells([], [a, b], ctxOf)
+  const carriers = (cells: readonly CellValue[] | undefined) =>
+    cells?.map((cell) => `${cell.v.hlc.dev}:${cell.v.seq}`).sort()
+  assert.deepEqual(carriers(once.conflicts.get(key)), ['a:1', 'b:5'], '前置：两份并发事件都在')
+
+  const replayCases: CellValue[][] = [
+    [a, replayA, b],
+    [a, b, replayB],
+    [b, replayA, a],
+    [b, a, replayB, replayA],
+  ]
+  for (const replay of replayCases) {
+    const replayed = mergeCells([], replay, ctxOf)
+    assert.deepEqual(replayed.winners.get(key), once.winners.get(key))
+    assert.deepEqual(
+      carriers(replayed.conflicts.get(key)),
+      carriers(once.conflicts.get(key)),
+      '同一载体重放不能变成额外冲突版本',
+    )
+  }
+})
+
 test('传递：D 先收 w 后收 v 与先收 v 后收 w 得到同一状态', () => {
   const v = c('k', 'v', 'a', 1, 100)
   const w = c('k', 'w', 'b', 5, 200)
