@@ -47,7 +47,10 @@ article{width:min(674px,calc(100% - clamp(52px,11vw,188px)));margin:clamp(44px,7
 .note-label{color:var(--ui-muted);gap:8px;font-size:13px}
 .note-label svg{width:16px;height:16px}
 h1{color:var(--ui-text);font-size:clamp(26px,2.3vw,34px);font-weight:650;letter-spacing:-.025em;line-height:1.36;margin:13px 0 16px}
-.meta{gap:13px;font-size:13px;color:var(--ui-muted);flex-wrap:wrap}
+.meta{position:relative;gap:13px;font-size:13px;color:var(--ui-muted);flex-wrap:wrap}
+#marker{position:absolute;left:-26px;top:50%;transform:translateY(-50%);width:24px;height:24px;color:var(--ui-muted);border-radius:50%}
+#marker::before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+#marker:hover{color:var(--ui-accent);background:var(--ui-wash)}
 #ref,#face,#color .status{--ui-accent:var(--ui-tag);--ui-wash:color-mix(in srgb,var(--ui-tag) 10%,var(--ui-panel))}
 #ref{padding:2px 9px 2px 7px;gap:4px;color:var(--ui-accent);background:var(--ui-wash);font-weight:550;max-width:100%;overflow-wrap:anywhere}
 #ref svg{width:14px}
@@ -73,10 +76,9 @@ header{padding:24px 22px 16px;flex:none}
 #subtitle{font-size:12px;color:var(--ui-muted);margin-top:2px}
 .actions{gap:3px}
 .actions svg{width:17px;height:17px}
-.tabs{display:flex;margin-top:20px;padding:3px;gap:3px;background:var(--ui-well);border-radius:10px}
-.tabs button{flex:1;min-height:31px;color:var(--ui-secondary);font-size:13px}
-.tabs button[aria-selected=true]{color:var(--ui-text);background:var(--ui-card);box-shadow:0 1px 3px #15192c13,0 0 0 1px #16182909;font-weight:600}
-.tabs svg{width:15px;height:15px}
+#view-toggle{gap:6px;font-size:12px;font-weight:550;min-height:30px;padding:0 10px;margin-right:6px;background:var(--ui-well);color:var(--ui-secondary)}
+#view-toggle:hover{color:var(--ui-text);background:var(--ui-hover)}
+#view-toggle svg{width:15px;height:15px}
 #panel-body{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--ui-border) transparent;flex:1;padding:0 22px 28px}
 section+section{margin-top:19px}
 .group-head{gap:6px;min-height:28px;margin-bottom:7px;padding:0 2px}
@@ -126,6 +128,10 @@ time{margin-left:auto;font-variant-numeric:tabular-nums}
 #popup{position:fixed;inset:auto;margin:0;max-height:calc(100dvh - 24px);width:min(262px,calc(100vw - 28px));padding:6px;overflow:auto;border:1px solid var(--ui-border);border-radius:13px;color:var(--ui-text);background:var(--ui-panel);box-shadow:0 6px 28px #10162d22;font-size:13px}
 #popup>button{padding:8px 10px;width:100%;justify-content:flex-start}
 #popup>button svg{width:15px;margin-left:auto;color:var(--ui-accent)}
+#popup .block-action svg{margin:0;color:var(--ui-secondary)}
+.block-stamps{margin-top:5px;padding:8px 10px 4px;border-top:1px solid var(--ui-border);color:var(--ui-muted)}
+.block-stamps .line{font-size:12px;min-height:23px;padding:0;border:0}
+.block-stamps time{color:var(--ui-secondary)}
 #popup p{padding:8px;line-height:1.75;color:var(--ui-secondary)}
 form{display:grid;gap:12px;padding:9px}
 form strong{font-size:14px}
@@ -146,6 +152,9 @@ form .primary,form .primary:hover{background:var(--ui-accent);color:var(--ui-pan
   .line{gap:7px}
   .card{padding-inline:12px}
   .actions{gap:0}
+  .identity{gap:8px}
+  #view-toggle{margin-right:2px;padding-inline:7px}
+  #subtitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .segments button{padding-inline:7px}
   .value{max-width:55%}
 }
@@ -204,6 +213,7 @@ SOFTWARE.
 <symbol id="i-calendar-days" viewBox="0 0 24 24"><path d="M8 2v3" /><path d="M16 2v3" /><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M8 13h.01" /><path d="M12 13h.01" /><path d="M16 13h.01" /><path d="M8 17h.01" /><path d="M12 17h.01" /><path d="M16 17h.01" /></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
 <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+<symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></symbol>
 <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
 <symbol id="i-circle-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="12" r="10" /></symbol>
 <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" /></symbol>
@@ -234,6 +244,7 @@ SOFTWARE.
     <div class="note-label"><svg aria-hidden="true"><use href="#i-calendar-days"/></svg>2026 年 12 月 28 日<span>·</span>星期一</div>
     <h1>移动端首页改版</h1>
     <div class="meta">
+      <button id="marker" title="右键查看块菜单" aria-label="块菜单" aria-haspopup="true"></button>
       <button id="ref" aria-controls="panel" aria-expanded="true" title="Alt + 点击查看属性"><svg aria-hidden="true"><use href="#i-hash"/></svg><span>设计评审</span></button>
       <span>产品设计组</span><span id="hint" hidden>按住 Alt 点击标签，查看属性</span>
     </div>
@@ -258,17 +269,14 @@ SOFTWARE.
       <button id="face" title="更改标签颜色" aria-label="更改标签颜色"><svg aria-hidden="true"><use href="#i-hash"/></svg></button>
       <div class="head-text"><div id="name">设计评审</div><div id="subtitle">标签 · 3 个成员</div></div>
       <div class="actions">
+        <button id="view-toggle"><svg aria-hidden="true"><use href="#i-layout-list"/></svg>视图</button>
         <button class="icon" id="theme" title="切换深浅外观" aria-label="切换深浅外观"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
         <button class="icon" id="close" title="关闭 (Esc)" aria-label="关闭"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
     </div>
-    <div class="tabs" role="tablist" aria-label="面板">
-      <button id="prop-tab" role="tab" aria-selected="true" aria-controls="props"><svg aria-hidden="true"><use href="#i-sliders-horizontal"/></svg>属性</button>
-      <button id="view-tab" role="tab" aria-selected="false" aria-controls="views"><svg aria-hidden="true"><use href="#i-layout-list"/></svg>视图</button>
-    </div>
   </header>
   <div id="panel-body">
-    <div id="props" role="tabpanel" aria-labelledby="prop-tab">
+    <div id="props">
       <section>
         <div class="group-head">
           <button class="fold" id="fold" aria-controls="own" aria-expanded="true"><svg aria-hidden="true"><use href="#i-chevron-down"/></svg>属性<span class="count" id="own-count">3</span></button>
@@ -313,7 +321,7 @@ SOFTWARE.
         </div>
       </section>
     </div>
-    <div id="views" role="tabpanel" aria-labelledby="view-tab" hidden>
+    <div id="views" hidden>
       <section>
         <div class="group-head"><h2>视图设置</h2></div>
         <div class="card">
@@ -333,13 +341,25 @@ const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg
 function changed() {
   $('#modified').textContent = '刚刚'
 }
-function openPanel(on) {
+function setFold(button, expanded) {
+  document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded
+  button.setAttribute('aria-expanded', expanded)
+}
+function showView(view) {
+  $('#views').hidden = !view
+  $('#props').hidden = view
+  $('#view-toggle').innerHTML = view ? icon('arrow-left') + '属性' : icon('layout-list') + '视图'
+  if (!view) setFold($('#fold'), true)
+  $('#panel-body').scrollTop = 0
+}
+function openPanel(on, view = false) {
   pop.hidePopover()
   panel.hidden = !on
   $('main').inert = on && innerWidth <= 850
   $('#ref').setAttribute('aria-expanded', on)
   $('#hint').hidden = on
-  if (!on) $('#ref').focus({preventScroll:true})
+  if (on) showView(view)
+  else $('#ref').focus({preventScroll:true})
 }
 window.addEventListener('resize', () => {
   $('main').inert = !panel.hidden && innerWidth <= 850
@@ -347,10 +367,8 @@ window.addEventListener('resize', () => {
 })
 openPanel(true)
 $('#close').onclick = () => openPanel(false)
-$('#ref').onclick = () => {
-  openPanel(panel.hidden)
-  if (!panel.hidden) $('#prop-tab').click()
-}
+$('#ref').onclick = () => openPanel(panel.hidden || !$('#views').hidden)
+$('#view-toggle').onclick = () => showView($('#views').hidden)
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !pop.matches(':popover-open') && !panel.hidden) openPanel(false)
 })
@@ -360,32 +378,33 @@ $('#theme').onclick = () => {
   root.dataset.theme = dark ? 'dark' : 'light'
   $('#theme').innerHTML = icon(dark ? 'sun' : 'moon')
 }
-const tabs = [...document.querySelectorAll('[role=tab]')]
-for (const tab of tabs) {
-  tab.onclick = () => {
-    for (const t of tabs) {
-      t.setAttribute('aria-selected',t===tab)
-      document.getElementById(t.getAttribute('aria-controls')).hidden = t!==tab
-    }
-    $('#panel-body').scrollTop = 0
-  }
-  tab.onkeydown = e => {
-    if (!['ArrowRight','ArrowLeft'].includes(e.key)) return
-    const other = tabs.find(t => t !== tab)
-    other.click()
-    other.focus()
-  }
+for (const button of document.querySelectorAll('.fold')) {
+  button.onclick = () => setFold(button, button.getAttribute('aria-expanded') !== 'true')
 }
-for (const b of document.querySelectorAll('.fold')) b.onclick = () => {
-  const body = document.getElementById(b.getAttribute('aria-controls'))
-  body.hidden = !body.hidden
-  b.setAttribute('aria-expanded', !body.hidden)
+function blockMenu(event) {
+  event.preventDefault()
+  const actions = ['属性', '视图'].map((label, index) => {
+    const button = document.createElement('button')
+    button.className = 'block-action'
+    button.innerHTML = icon(index ? 'layout-list' : 'sliders-horizontal') + label
+    button.onclick = () => openPanel(true, index === 1)
+    return button
+  })
+  const stamps = document.createElement('div')
+  stamps.className = 'block-stamps'
+  for (const line of $('#times').children) {
+    const copy = line.cloneNode(true)
+    copy.querySelector('time').removeAttribute('id')
+    stamps.append(copy)
+  }
+  show($('#marker'), ...actions, stamps)
 }
+$('#marker').oncontextmenu = $('#marker').onclick = blockMenu
 function show(anchor, ...elements) {
   pop.replaceChildren(...elements)
   pop.showPopover()
   const r = anchor.getBoundingClientRect()
-  const left = Math.min(innerWidth - pop.offsetWidth - 12, r.right - pop.offsetWidth)
+  const left = Math.min(innerWidth - pop.offsetWidth - 12, anchor === $('#marker') ? r.left : r.right - pop.offsetWidth)
   const top = r.bottom + 8 + pop.offsetHeight <= innerHeight - 12 ? r.bottom + 6 : r.top - pop.offsetHeight - 6
   pop.style.left = CSS.px(Math.max(12,left)).toString()
   pop.style.top = CSS.px(Math.max(12,top)).toString()

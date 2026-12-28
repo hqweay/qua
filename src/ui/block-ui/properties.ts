@@ -465,6 +465,10 @@ export class PropertiesPanel {
     })
   }
 
+  revealFields(): void {
+    this.fields.expand()
+  }
+
   /** 写回走闸门；换主体／收起不是写回，目标都变了不能等旧控件失焦。 */
   render(): void {
     const target = this.deps.target()

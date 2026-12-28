@@ -410,13 +410,30 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
-/* 列表底部的一行键位提示：与列表同宽、小字、压一条上分隔线（不抢候选行） */
-.layer-foot {
+.layer-foot,
+.layer-block-stamps {
   flex: none;
   padding: var(--ui-gap-2) var(--ui-gap-4);
-  border-top: 1px solid var(--ui-border);
+  border-top: var(--ui-sep) solid var(--ui-border);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
+}
+.layer-block-stamps {
+  display: grid;
+  gap: var(--ui-gap-1);
+  line-height: var(--ui-lh-normal);
+}
+.layer-block-stamp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: baseline;
+  gap: var(--ui-gap-3);
+  overflow-wrap: anywhere;
+}
+.layer-block-stamp-value {
+  color: var(--ui-text-secondary);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 /* `#`/`##` 检索：无分组标题的单一紧凑列表；名称优先，右侧短提示窄宽先让位 */
 .layer-compact .layer-item {
@@ -1969,30 +1986,41 @@
 }
 
 /* 属性与视图共用固定抬头，只有内容区滚动。 */
-.drawer:has(> .drawer-subhead) > .drawer-head {
+.drawer-head:has(> .drawer-view-toggle) {
   padding-block: var(--ui-gap-5) var(--ui-gap-4);
   border-bottom: 0;
   font-size: var(--ui-fs-lg);
   font-weight: var(--ui-fw-medium);
 }
-.drawer:has(> .drawer-subhead) > .drawer-head > .ghost {
+.drawer-head:has(> .drawer-view-toggle) > .ghost {
   width: var(--ui-row-h);
   height: var(--ui-row-h);
   padding: 0;
   border-radius: var(--ui-radius-ctl-sm);
   font-size: var(--ui-fs-sm);
 }
-.drawer-subhead[hidden] {
-  display: none;
+.drawer-view-toggle:not([hidden]) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-ctl-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
 }
-.drawer-subhead {
-  padding: 0 var(--ui-gap-5) var(--ui-gap-4);
+.drawer-view-toggle:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
 }
-.drawer-subhead + .drawer-body {
+.drawer-body:has(> .drawer-pane-props) {
   padding-top: var(--ui-gap-3);
 }
-/* 「露面」可同时选中两项，保留独立按钮；只有互斥选项与页签共用分段样式。 */
-.drawer-tabs,
 .prop-config .prop-hug > :is([role='group'], .alias-display) {
   display: flex;
   flex-wrap: wrap;
@@ -2003,10 +2031,6 @@
   border-radius: var(--ui-radius-ctl);
   background: var(--ui-surface-sunken);
 }
-.drawer-tab {
-  flex: 1;
-}
-.drawer-tab,
 .prop-config :is([role='group'], .alias-display) > .ui-btn {
   min-height: var(--ui-row-h);
   max-width: 100%;
@@ -2016,20 +2040,15 @@
   background: none;
   color: var(--ui-text-secondary);
   font: inherit;
-  font-size: var(--ui-fs-sm);
   cursor: pointer;
-}
-.prop-config :is([role='group'], .alias-display) > .ui-btn {
   height: auto;
   white-space: normal;
   overflow-wrap: anywhere;
   font-size: var(--ui-fs-xs);
 }
-.drawer-tab:hover,
 .prop-config :is([role='group'], .alias-display) > .ui-btn:hover {
   color: var(--ui-text);
 }
-.drawer-tab[aria-selected='true'],
 .prop-config :is([role='group'], .alias-display) > .ui-btn[data-active='1'] {
   background: var(--ui-seg-thumb);
   color: var(--ui-text);

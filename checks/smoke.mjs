@@ -8923,8 +8923,10 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   await page.waitForTimeout(80)
   const menu = await page.evaluate(() => ({
     hasHead: !!document.querySelector('.layer:not(.layer-sub) > .layer-head'),
+    stamps: Boolean(document.querySelector('.layer-block-stamps')),
     items: [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent),
   }))
+  assert(!menu.stamps, '多块菜单没有唯一目标，不显示单块的创建和修改时间')
   assert(!menu.hasHead, `多块菜单不应显示标题栏：${JSON.stringify(menu)}`)
   assert(menu.items.some((x) => x.includes('删除')), `多块菜单应有删除：${JSON.stringify(menu)}`)
   // 两档规模共用的入口必须在顶层（复制 / 位置 / 删除），独有的「取消块选择」也在场
@@ -54219,7 +54221,7 @@ await check('T426 搜索失败不冒充空结果：报错在搜索框下、结�
 })
 
 await check(
-  'T424 抽屉视图页：属性/视图 tab、轴延迟挂载、当前视图切换、管理菜单不重复开轴',
+  'T424 抽屉视图页：直接显示属性、标题栏切换视图、轴延迟挂载、当前视图切换、管理菜单不重复开轴',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -54251,23 +54253,21 @@ await check(
     await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), qid)
     await page.waitForTimeout(600)
     const opened = await page.evaluate(() => {
-      const sub = document.querySelector('.drawer-subhead')
-      const tabs = [...document.querySelectorAll('.drawer-tab')]
+      const toggle = document.querySelector('.drawer-head .drawer-view-toggle')
       return {
-        drawer: Boolean(document.querySelector('.drawer')),
-        subHidden: sub instanceof HTMLElement ? sub.hidden : true,
-        tabs: tabs.map((b) => ({ tab: b.dataset.tab ?? '', sel: b.getAttribute('aria-selected'), hidden: b.hidden })),
+        toggle: toggle?.checkVisibility(),
+        tabs: Boolean(document.querySelector('.drawer [role="tablist"], .drawer-subhead')),
+        fields: document.querySelector('.drawer .prop-fields .props-section-body')?.checkVisibility(),
         propsHidden: document.querySelector('.drawer-pane-props') instanceof HTMLElement ? document.querySelector('.drawer-pane-props').hidden : true,
         viewHidden: document.querySelector('.drawer-pane-view') instanceof HTMLElement ? document.querySelector('.drawer-pane-view').hidden : true,
         viewtab: Boolean(document.querySelector('.viewtab')),
         vopt: Boolean(document.querySelector('.viewtab .vopt')),
       }
     })
-    assert(opened.drawer && !opened.subHidden, `拥有视图的块：抽屉应有可见 tab 条：${JSON.stringify(opened)}`)
-    assert(opened.tabs.length === 2 && opened.tabs[0].tab === 'props' && opened.tabs[0].sel === 'true' && opened.tabs[1].tab === 'view', `tab 应为 属性/视图 且属性当前：${JSON.stringify(opened.tabs)}`)
-    assert(!opened.propsHidden && opened.viewHidden && !opened.viewtab && !opened.vopt, `默认落属性；轴面板必须延迟到视图 tab 才挂：${JSON.stringify(opened)}`)
+    assert(opened.toggle && opened.fields && !opened.tabs, `直接显示属性，只有标题栏切换入口：${JSON.stringify(opened)}`)
+    assert(!opened.propsHidden && opened.viewHidden && !opened.viewtab && !opened.vopt, `默认落属性；轴面板必须延迟到切换视图才挂：${JSON.stringify(opened)}`)
 
-    await page.locator('.drawer-tab[data-tab="view"]').click()
+    await page.locator('.drawer-head .drawer-view-toggle').click()
     await page.waitForTimeout(700)
     await page.locator('.viewtab-select').click()
     await page.waitForTimeout(150)
@@ -54338,12 +54338,12 @@ await check(
       `视图页应能清回默认并显示其当前态：${JSON.stringify(pickedDefault)}`,
     )
 
-    await page.locator('.drawer-tab[data-tab="props"]').click()
+    await page.locator('.drawer-head .drawer-view-toggle').click()
     await page.waitForTimeout(250)
-    assert((await page.evaluate(() => document.querySelector('.drawer-pane-props')?.hidden === false)), '属性 tab 应回到属性页')
-    await page.locator('.drawer-tab[data-tab="view"]').click()
+    assert((await page.evaluate(() => document.querySelector('.drawer-pane-props')?.hidden === false)), '标题栏返回应回到属性页')
+    await page.locator('.drawer-head .drawer-view-toggle').click()
     await page.waitForTimeout(250)
-    assert((await page.evaluate(() => document.querySelector('.drawer-pane-view')?.hidden === false)), '视图 tab 应保留视图页')
+    assert((await page.evaluate(() => document.querySelector('.drawer-pane-view')?.hidden === false)), '再切视图应保留视图页')
 
     await page.locator('.drawer-head .ghost').click()
     await page.waitForTimeout(250)
@@ -54352,10 +54352,10 @@ await check(
     await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), plainId)
     await page.waitForTimeout(450)
     const plain = await page.evaluate(() => ({
-      subHidden: document.querySelector('.drawer-subhead') instanceof HTMLElement ? document.querySelector('.drawer-subhead').hidden : false,
+      toggle: document.querySelector('.drawer-head .drawer-view-toggle')?.checkVisibility(),
       viewtab: Boolean(document.querySelector('.viewtab')),
     }))
-    assert(plain.subHidden && !plain.viewtab, `没有视图配置的块不出现空 tab/视图页：${JSON.stringify(plain)}`)
+    assert(!plain.toggle && !plain.viewtab, `没有视图配置的块不显示视图入口：${JSON.stringify(plain)}`)
     await page.locator('.drawer-head .ghost').click()
     await page.waitForTimeout(200)
 
@@ -54366,7 +54366,7 @@ await check(
     }, [qid, plainId])
     await page.waitForTimeout(250)
     await ctx.close()
-    return `抽屉双 tab · 轴延迟挂载 · 当前视图切换 · 管理菜单不重复选项`
+    return `属性直达 · 标题栏切换视图 · 轴延迟挂载 · 当前视图切换 · 管理菜单不重复选项`
   },
 )
 

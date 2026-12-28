@@ -23,6 +23,7 @@ import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runProbe } from './run-probe.mjs'
 import { DOC_TREE_BLOCK_ID, DOC_TREE_PROP } from '../src/core/doctree/doc-tree.ts'
+import { stampTimeMs } from '../src/core/views/time-display.ts'
 import { mkPageBlock } from '../src/core/identity/pages.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { ordsBetween } from '../src/core/model/order.ts'
@@ -1639,12 +1640,26 @@ await check('E9c 正文跨行划选条随滚动锚定首个可见行', async () 
 await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块标与行空白仍走块菜单', async () => {
   const { app, page } = await launch('ctx-menu')
   await page.evaluate(() => window.__qua.quiet(true))
-  const id = await page.evaluate(() => {
-    window.__qua.focusBlock(window.__qua.blocks()[0].id, 0)
-    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '右键这里粘贴' })
-    return window.__qua.blocks().find((b) => b.text === '右键这里粘贴').id
+  const fixture = await page.evaluate(async () => {
+    const q = window.__qua
+    q.focusBlock(q.blocks()[0].id, 0)
+    const now = Date.now
+    try {
+      Date.now = () => now() - 3_600_000
+      await q.invoke('core.editor/insert-block', { type: 'paragraph', text: '右键这里粘贴' })
+    } finally {
+      Date.now = now
+    }
+    const id = q.blocks().find((b) => b.text === '右键这里粘贴').id
+    q.focusBlock(id, '右键这里粘贴'.length)
+    await q.invoke('core.editor/insert-text', { text: '尾' })
+    const b = q.__editor.store.find(id)
+    return { id, created: b.created, modified: b.modified }
   })
-  const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
+  const created = stampTimeMs(fixture.created)
+  const modified = stampTimeMs(fixture.modified)
+  assert(created && modified && created !== modified, `右键夹具需要非空且不同的块时间：${JSON.stringify(fixture)}`)
+  const row = page.locator(`#editor .blk[data-block-id="${fixture.id}"]`).first()
   const tx = row.locator('.tx').first()
   await tx.waitFor()
   const isMac = process.platform === 'darwin'
@@ -1664,10 +1679,21 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     return { selected, insertion }
   })
   assert(routing.selected && routing.insertion, `文字选区与插入点应交给系统菜单：${JSON.stringify(routing)}`)
-  for (const target of [row.locator('.marker').first(), row.locator('.blk-flow').first()]) {
+  let stampRows = null
+  for (const [index, target] of [row.locator('.marker').first(), row.locator('.blk-flow').first()].entries()) {
     const box = await target.boundingBox()
     await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2, { button: 'right' })
     await page.waitForSelector('.layer-item', { timeout: 8000 })
+    if (index === 0) {
+      await page.waitForSelector('.layer-block-stamps [data-block-stamp="created"]', { timeout: 4000 })
+      stampRows = await page.locator('.layer-block-stamps [data-block-stamp]').evaluateAll((els) => els.map((el) => ({
+        field: el.dataset.blockStamp, text: el.textContent ?? '', role: el.getAttribute('role'), tabindex: el.getAttribute('tabindex'),
+        inMenuList: Boolean(el.closest('.layer-list')), interactiveChild: Boolean(el.querySelector('button,a,input,[tabindex],[role="menuitem"]')),
+      })))
+      assert(stampRows.length === 2 && stampRows[0].field === 'created' && stampRows[1].field === 'modified', `块菜单末尾应按序显示创建/修改时间：${JSON.stringify(stampRows)}`)
+      assert(stampRows[0].text === '创建于' + created && stampRows[1].text === '修改于' + modified, `块菜单时间须对应目标块：${JSON.stringify(stampRows)}`)
+      assert(stampRows.every((s) => !s.inMenuList && !s.interactiveChild && s.role === null && s.tabindex === null), `时间行只读且不参与菜单键盘选择：${JSON.stringify(stampRows)}`)
+    }
     await page.keyboard.press('Escape')
     await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 8000 })
   }
@@ -1699,11 +1725,11 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
         return { x: box.left, y: box.top + box.height / 2 }
       })
       await page.mouse.click(point.x, point.y, { button: 'right' })
-      await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
+      await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), fixture.id, { timeout: 2000 })
       roles = await app.evaluate(() => globalThis.__roles)
       assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
       text = await tx.textContent()
-      assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+      assert(text === '右键粘贴测试这里粘贴尾', `原生粘贴应落在鼠标右键位置：${text}`)
     }
     const blankId = await page.evaluate(() => {
       const seen = new Set(window.__qua.blocks().map((b) => b.id))
@@ -1719,7 +1745,7 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
       assert(roles?.join() === 'paste', `空块插入点应仅显示粘贴：${JSON.stringify(roles)}`)
     }
     const emptyText = await blank.textContent()
-    return JSON.stringify({ routing, roles, text, emptyText })
+    return JSON.stringify({ routing, stampRows, roles, text, emptyText })
   } finally {
     await app.evaluate(async ({ clipboard }) => {
       if (await clipboard.readText() !== '粘贴测试') return
@@ -1894,7 +1920,7 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
 
 await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折叠展开后仍能添加属性', async () => {
   const { app, page } = await launch('tag-ref-drawer')
-  const { hostId, tagId, activeId } = await page.evaluate(() => {
+  const { hostId, tagId, activeId, pageId, viewAdded } = await page.evaluate(async () => {
     const q = window.__qua
     const pageId = q.pages()[0].id
     q.invoke('core.page/open', { pageId })
@@ -1902,17 +1928,22 @@ await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折�
     const tag = q.allBlocks().find((b) => b.aliases.includes('抽屉布局测试'))
     q.invoke('core.props/create-def', { blockId: tag.id, label: '团队说明', kind: 'text', target: 'own' })
     q.invoke('core.props/create-def', { blockId: tag.id, label: '跨团队设计评审与产品交付负责人', kind: 'text', target: 'declared' })
+    const viewAdded = await q.invoke('core.view/add', { owner: { kind: 'block', blockId: tag.id }, kind: 'table' })
+    q.invoke('core.page/open', { pageId })
     q.focusBlock(pageId, 0)
     q.invoke('core.editor/insert-block', { text: '查看团队' })
-    const hostId = q.__editor.sel.aBlock
+    const hostId = q.__editor.sel?.aBlock
     q.invoke('core.editor/insert-page-ref', { pageId: tag.id })
-    return { hostId, tagId: tag.id, activeId: q.snapshot().activeId }
+    return { hostId, tagId: tag.id, pageId, activeId: q.snapshot().activeId, viewAdded }
   })
+  assert(hostId && activeId === pageId && viewAdded, `前置宿主/视图/中心不成立：${JSON.stringify({ hostId, pageId, activeId, viewAdded })}`)
   await page.locator(`#editor .blk[data-block-id="${hostId}"] .atom-tag`).click({ modifiers: ['Alt'] })
   const panel = page.locator(`.props-drawer[data-target-block-id="${tagId}"]`)
   await panel.waitFor({ timeout: 4000 })
   assert(await panel.locator('.prop-fields [data-prop-id]').isVisible(), '检视标签仍能编辑标签自身的属性')
   assert(await panel.locator('.prop-declared [data-declared-prop-id]').isVisible(), '标签声明应单独可见')
+  const viewToggle = page.locator('.drawer-head .drawer-view-toggle')
+  assert(await viewToggle.isVisible() && (await viewToggle.innerText()).includes('视图'), '属性页标题按钮应指向视图')
 
   const groups = await panel.locator('.properties-body > .props-section').evaluateAll((sections) =>
     sections.map((section) => {
@@ -1930,12 +1961,25 @@ await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折�
   await head.click()
   assert(!(await add.isVisible()), '折叠属性段要同时收起添加入口')
   await head.click()
+  assert(await add.isVisible(), '重新展开后添加入口应恢复')
+  await head.click()
+  await viewToggle.click()
+  await page.waitForFunction(() => document.querySelector('.drawer-pane-props')?.hidden && !document.querySelector('.drawer-pane-view')?.hidden)
+  assert((await viewToggle.innerText()).includes('属性'), '视图页标题按钮应指向属性')
+  await viewToggle.click()
+  await page.waitForFunction(() => !document.querySelector('.drawer-pane-props')?.hidden && document.querySelector('.drawer-pane-view')?.hidden)
+  assert(await panel.locator('.prop-fields').getAttribute('data-collapsed') === '0' && await add.isVisible(), '从视图返回属性应自动展开属性段并恢复添加入口')
+  await viewToggle.click()
+  await page.waitForFunction(() => !document.querySelector('.drawer-pane-view')?.hidden)
+  await page.locator(`#editor .blk[data-block-id="${hostId}"] .atom-tag`).click({ modifiers: ['Alt'] })
+  await page.waitForFunction(() => !document.querySelector('.drawer-pane-props')?.hidden && document.querySelector('.drawer-pane-view')?.hidden)
+  assert((await viewToggle.innerText()).includes('视图') && await add.isVisible(), 'Alt 点同一引用应回属性页并恢复添加入口')
   await add.click()
   await panel.locator('.props-form--own').waitFor({ timeout: 4000 })
   assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth), '长名称与添加表单不撑宽属性抽屉')
   assert(activeId && (await page.evaluate(() => window.__qua.snapshot().activeId)) === activeId, '检视引用不切换中心块')
   await app.close()
-  return `Alt 点标签引用，${groups.length} 组内容卡对齐，折叠后可展开添加，中心不变、无横向溢出`
+  return `Alt 点标签直达属性，从视图返回自动展开，${groups.length} 组卡对齐，可添加，中心不变`
 })
 
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */

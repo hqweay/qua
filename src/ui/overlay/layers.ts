@@ -292,6 +292,8 @@ export interface MenuOpts {
    * （那会把可选动作读成主操作）。
    */
   footer?: string
+  /** 只读的对象元数据；列表外渲染，不参加行选择与键盘导航。 */
+  blockStamps?: readonly { field: 'created' | 'modified'; label: string; value: string }[]
   /**
    * 浮层宽度：报**档位**（见 `MENU_WIDTHS`），数字只留给这张面真有特殊几何时。
    * 缺省 wide＝搜索面板口径；纯动作的对象菜单报 compact，宽了是把面板的默认硬套到动作上。
@@ -910,6 +912,7 @@ export class Layers {
       overHost,
       sub: false,
       footer: o.footer,
+      blockStamps: o.blockStamps,
       compact: o.layout === 'compact',
       retrievalPreview: o.retrievalPreview,
       fitViewport: o.fitViewport === true,
@@ -1080,6 +1083,7 @@ export class Layers {
     overHost: boolean
     sub: boolean
     footer?: string
+    blockStamps?: MenuOpts['blockStamps']
     compact?: boolean
     retrievalPreview?: MenuOpts['retrievalPreview']
     fitViewport?: boolean
@@ -1163,6 +1167,23 @@ export class Layers {
       footEl.className = o.compact ? 'layer-foot ui-ellipsis' : 'layer-foot'
       footEl.textContent = o.footer
       box.appendChild(footEl)
+    }
+    if (o.blockStamps?.length) {
+      const stamps = document.createElement('div')
+      stamps.className = 'layer-block-stamps'
+      for (const row of o.blockStamps) {
+        const line = document.createElement('div')
+        line.className = 'layer-block-stamp'
+        line.dataset.blockStamp = row.field
+        const label = document.createElement('span')
+        label.textContent = row.label
+        const value = document.createElement('span')
+        value.className = 'layer-block-stamp-value'
+        value.textContent = row.value
+        line.append(label, value)
+        stamps.appendChild(line)
+      }
+      box.appendChild(stamps)
     }
     const level: MenuLevel = {
       el: box,
@@ -2845,7 +2866,7 @@ export class Layers {
   openDrawer(
     title: string,
     render: (host: HTMLElement) => void,
-    opts?: { subhead?: (host: HTMLElement) => void; onClose?: () => void },
+    opts?: { headAction?: HTMLElement; onClose?: () => void },
   ): void {
     // 替换不是关闭：上一张抽屉的 onClose 不触发（新抽屉的状态调用方已经写好了，
     // 触发它等于把刚写好的状态当场清掉）
@@ -2875,16 +2896,13 @@ export class Layers {
     close.className = 'ghost'
     close.textContent = '✕'
     close.addEventListener('click', () => this.closeDrawer())
-    head.append(t, close)
-    const subhead = opts?.subhead ? document.createElement('div') : null
-    if (subhead) {
-      subhead.className = 'drawer-subhead'
-      opts?.subhead?.(subhead)
-    }
+    head.append(t)
+    if (opts?.headAction) head.append(opts.headAction)
+    head.append(close)
     const body = document.createElement('div')
     body.className = 'drawer-body'
     render(body)
-    box.append(head, ...(subhead ? [subhead] : []), body)
+    box.append(head, body)
     document.body.appendChild(box)
     registerOverlayRoot(box)
     this.drawerEl = box

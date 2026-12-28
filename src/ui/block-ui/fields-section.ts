@@ -162,6 +162,12 @@ export class FieldsSection {
     this.deps = deps
   }
 
+  expand(): void {
+    if (!this.collapsed) return
+    this.collapsed = false
+    this.deps.repaint()
+  }
+
   /**
    * **属性段：这一块自己的值**。
    *
