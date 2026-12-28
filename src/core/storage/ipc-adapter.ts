@@ -337,8 +337,13 @@ export interface LibraryBridge {
   candidates?(plan: unknown): Promise<unknown>
   /** 用户写的 SQL：不走上面的具名读面，由只读进程执行，只看得到公开的那几张表 */
   sql?(sql: string, self: string | null, today: string, values: Readonly<Record<string, string | number | null>>): Promise<unknown>
-  /** 小工具的一页放进主进程，换回容器要装的地址 */
-  widgetPut?(html: string): Promise<unknown>
+  /** HTML 小工具：代码页/本地文件页由主进程提供地址；网络与剪贴板走主进程 */
+  htmlPut?(blockId: string, html: string): Promise<unknown>
+  htmlFile?(blockId: string, path: string, head: string): Promise<unknown>
+  htmlPickFile?(): Promise<unknown>
+  htmlFetch?(url: string, init: unknown): Promise<unknown>
+  htmlClipboardRead?(): Promise<unknown>
+  htmlClipboardWrite?(text: string): Promise<unknown>
   /** 候选装载：块＋全部祖先链（可选一层子级） */
   tree?(ids: readonly string[], withChildren: boolean): Promise<unknown>
   catalog?(): Promise<unknown>

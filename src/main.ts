@@ -6299,14 +6299,18 @@ const sqlPort = createSqlPort({
 const widgetPort = createWidgetPort({
   bridge: LIBRARY_BRIDGE,
   sql: sqlPort,
-  allowed: () => prefs().widgetsAllowed,
-  setAllowed: (digests) => {
-    prefs().widgetsAllowed = digests
+  trusted: () => prefs().widgetTrust,
+  setTrusted: (keys) => {
+    prefs().widgetTrust = keys
     scheduleDeviceSave()
   },
   ask: askModelOnce,
   vocab: () => sqlVocabOf(kb.tags(), kb.propDefs()),
   today: todayISO,
+  findBlock: (id) => blocks.find(id),
+  runCommand: (name, args) => registry.invoke(name, args, 'widget'),
+  toast: (text, kind) => app.toast(text, kind),
+  openUrl: (url) => void app.openExternal(url),
 })
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({

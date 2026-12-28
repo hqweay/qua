@@ -19,11 +19,9 @@ export function widgetCodeOf(answer: string): string {
 
 const QUERY = /\bqua\.query\(\s*(`(?:[^`\\]|\\.)*`|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")/g
 
-/** 不跑就看得出的错：连不出去的、存不下来的、把值拼进 SQL 的 */
+/** 不跑就看得出的错：把值拼进 SQL（联网、存储、文件都是允许的能力） */
 export function checkWidget(code: string): WriteProblem[] {
   const out: WriteProblem[] = []
-  if (/(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\/|@import|url\(\s*["']?(?:https?:)?\/\/|\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bimport\s*\(/i.test(code)) out.push(writeProblem('widget.network', 'ui.widget.aiNet'))
-  if (/\b(?:localStorage|sessionStorage|indexedDB)\b|document\.cookie/.test(code)) out.push(writeProblem('widget.storage', 'ui.widget.aiStore'))
   if ([...code.matchAll(QUERY)].some((m) => m[1]!.startsWith('`') && m[1]!.includes('${'))) out.push(writeProblem('widget.sql_splice', 'ui.widget.aiSplice'))
   return out
 }

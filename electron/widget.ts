@@ -1,79 +1,190 @@
 /**
- * **HTML 小工具的主进程半边**：给它一个断了网的会话，锁死它能去哪、能做什么。
+ * **HTML 小工具的主进程半边**：给一块 HTML 一个稳定地址（`qua-widget://<块 id>/`），
+ * 给文件来源一个目录根，以及桥里的网络/剪贴板/选文件。
  *
- * 断网不靠页面里的规则：`srcdoc` 套一层就有一套新的 WebRTC，CSP 管不着它。这里让整个会话的
- * 代理指向一个打不通的地址，再只许走代理，任何一种连接都出不去。DNS 预解析不归会话管，
- * 由 `main.ts` 的启动开关关掉（名字本身就能带出数据）。
+ * 不再用 `<webview>`：小工具就是渲染层文档里的一个 `<iframe>`，页面由这里经自定义
+ * 协议提供，主题与运行时代码由渲染层生成后注入。网址来源直接 `src=远程地址`，不经过这里。
  */
-import { ipcMain, session, type Session, type WebContents } from 'electron'
-import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
-import { WIDGET_CSP, WIDGET_MAX_SOURCE, WIDGET_PARTITION, WIDGET_SCHEME } from '../src/core/widget/widget.ts'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol } from 'electron'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, dirname, extname, resolve, sep } from 'node:path'
+import { WIDGET_MAX_SOURCE, WIDGET_SCHEME, injectWidgetHead } from '../src/core/widget/widget.ts'
+import { isHttpUrl } from '../src/core/infra/url.ts'
+import { t } from '../src/core/infra/msg.ts'
 
-const DEAD = '127.0.0.1:9'
-/** 页面留在内存里，容器搬家重载时还取得到；够一屏用就行 */
-const KEEP = 64
-const pages = new Map<string, string>()
+type WidgetEntry =
+  | { kind: 'page'; html: string }
+  | { kind: 'file'; root: string; entry: string; head: string }
 
-let ready: Promise<Session> | null = null
-function widgetSession(): Promise<Session> {
-  return (ready ??= (async () => {
-    const s = session.fromPartition(WIDGET_PARTITION)
-    await s.setProxy({ proxyRules: `http=${DEAD};https=${DEAD};socks=${DEAD}`, proxyBypassRules: '<-loopback>' })
-    s.setPermissionRequestHandler((_c, _p, done) => done(false))
-    s.setPermissionCheckHandler(() => false)
-    s.on('will-download', (e) => e.preventDefault())
-    s.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(?:qua-widget|data|blob):/.test(d.url) }))
-    s.protocol.handle(WIDGET_SCHEME, (request) => {
-      const html = pages.get(new URL(request.url).hostname)
-      if (html === undefined) return new Response(null, { status: 404 })
-      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': WIDGET_CSP, 'cache-control': 'no-store' } })
-    })
-    return s
-  })())
+const entries = new Map<string, WidgetEntry>()
+
+const BLOCK_ID = /^[0-9a-f]{8,64}$/i
+
+const MIME: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
 }
 
-export const isWidgetGuest = (guest: WebContents): boolean => guest.session === session.fromPartition(WIDGET_PARTITION)
+const mimeOf = (path: string): string => MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'
 
-/** 窗口建好后调一次：只许装 `put` 发出去的那几页，装上之后哪也不许去 */
-export function guardWidgetGuests(host: WebContents): void {
-  host.on('will-attach-webview', (e, prefs, params) => {
-    if (params.partition !== WIDGET_PARTITION) return
-    const src = /^qua-widget:\/\/([0-9a-f]{32})\/$/.exec(params.src ?? '')
-    if (!src || !pages.has(src[1]!) || ready === null) {
-      e.preventDefault()
-      return
+let registered = false
+let protocolReady: Promise<void> | null = null
+
+function ensureProtocol(): Promise<void> {
+  if (protocolReady) return protocolReady
+  protocolReady = (async () => {
+    await app.whenReady()
+    await protocol.handle(WIDGET_SCHEME, async (request) => {
+    let url: URL
+    try {
+      url = new URL(request.url)
+    } catch {
+      return new Response(null, { status: 400 })
     }
-    prefs.preload = join(__dirname, 'widget-guest-preload.cjs')
-    prefs.nodeIntegration = false
-    prefs.nodeIntegrationInSubFrames = false
-    prefs.nodeIntegrationInWorker = false
-    prefs.contextIsolation = true
-    prefs.sandbox = true
-    prefs.webSecurity = true
-    prefs.webviewTag = false
-    // `alert` 会弹系统对话框，循环着弹就关不掉
-    prefs.disableDialogs = true
+    const entry = entries.get(url.hostname)
+    if (!entry) return new Response(null, { status: 404 })
+    const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+    if (entry.kind === 'page') {
+      if (rel !== '') return new Response(null, { status: 404 })
+      return new Response(entry.html, {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+    if (rel === '') {
+      try {
+        const html = await readFile(resolve(entry.root, entry.entry), 'utf8')
+        return new Response(injectWidgetHead(html, entry.head), {
+          headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+        })
+      } catch {
+        return new Response(null, { status: 404 })
+      }
+    }
+    const abs = resolve(entry.root, rel)
+    if (abs !== entry.root && !abs.startsWith(entry.root + sep)) return new Response(null, { status: 403 })
+    try {
+      const st = await stat(abs)
+      const target = st.isDirectory() ? resolve(abs, 'index.html') : abs
+      const bytes = await readFile(target)
+      return new Response(bytes, {
+        headers: { 'content-type': mimeOf(target), 'cache-control': 'no-store' },
+      })
+    } catch {
+      return new Response(null, { status: 404 })
+    }
   })
-  host.on('did-attach-webview', (_e, guest) => {
-    if (!isWidgetGuest(guest)) return
-    guest.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
-    guest.setWindowOpenHandler(() => ({ action: 'deny' }))
-    guest.on('will-frame-navigate', (e) => e.preventDefault())
-    guest.on('will-redirect', (e) => e.preventDefault())
-  })
+  })()
+  return protocolReady
+}
+
+function writeEntry(blockId: string, entry: WidgetEntry): string {
+  const key = blockId.toLowerCase()
+  entries.set(key, entry)
+  // 不无限留旧块；块删了以后偶尔回来时重新请求一次即可
+  if (entries.size > 256) {
+    const first = entries.keys().next().value
+    if (first !== undefined && first !== key) entries.delete(first)
+  }
+  return `${WIDGET_SCHEME}://${key}/`
 }
 
 export function registerWidget(): void {
-  ipcMain.handle('qua:widget/put', async (_e, html: unknown) => {
-    if (typeof html !== 'string' || html.length > WIDGET_MAX_SOURCE * 2) return null
-    await widgetSession()
-    const id = randomBytes(16).toString('hex')
-    pages.set(id, html)
-    for (const old of pages.keys()) {
-      if (pages.size <= KEEP) break
-      pages.delete(old)
+  if (registered) return
+  registered = true
+
+  ipcMain.handle('qua:widget/put', async (_e, blockId: unknown, html: unknown) => {
+    if (typeof blockId !== 'string' || !BLOCK_ID.test(blockId)) return null
+    if (typeof html !== 'string' || html.length > WIDGET_MAX_SOURCE * 4) return null
+    await ensureProtocol()
+    return writeEntry(blockId, { kind: 'page', html })
+  })
+
+  ipcMain.handle('qua:widget/file', async (_e, blockId: unknown, rawPath: unknown, head: unknown) => {
+    if (typeof blockId !== 'string' || !BLOCK_ID.test(blockId)) return { error: 'bad-block-id' }
+    if (typeof rawPath !== 'string' || rawPath.trim() === '') return { error: 'bad-path' }
+    const abs = resolve(rawPath)
+    try {
+      const st = await stat(abs)
+      if (!st.isFile()) return { error: 'not-file' }
+      // 入口文件必须读得出来；读不出直接报错，别给一个以后才 404 的地址
+      await readFile(abs, 'utf8')
+      await ensureProtocol()
+      const url = writeEntry(blockId, {
+        kind: 'file',
+        root: dirname(abs),
+        entry: basename(abs),
+        head: typeof head === 'string' ? head : '',
+      })
+      return { url }
+    } catch {
+      return { error: 'missing' }
     }
-    return `${WIDGET_SCHEME}://${id}/`
+  })
+
+  ipcMain.handle('qua:widget/pick', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    const options = {
+      properties: ['openFile' as const],
+      filters: [{ name: 'HTML', extensions: ['html', 'htm'] }],
+    }
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return r.canceled ? '' : r.filePaths[0] ?? ''
+  })
+
+  ipcMain.handle('qua:widget/fetch', async (_e, rawUrl: unknown, rawInit: unknown) => {
+    if (typeof rawUrl !== 'string' || !isHttpUrl(rawUrl)) throw new Error(t('ui.widget.errFetchUrl'))
+    const init = rawInit !== null && typeof rawInit === 'object' && !Array.isArray(rawInit) ? (rawInit as Record<string, unknown>) : {}
+    const method = typeof init.method === 'string' && /^(GET|POST|PUT|PATCH|DELETE|HEAD)$/i.test(init.method) ? init.method.toUpperCase() : 'GET'
+    const headers: Record<string, string> = {}
+    if (init.headers !== null && typeof init.headers === 'object' && !Array.isArray(init.headers)) {
+      for (const [k, v] of Object.entries(init.headers as Record<string, unknown>)) if (typeof v === 'string') headers[k] = v
+    }
+    const body = typeof init.body === 'string' ? init.body : undefined
+    const res = await net.fetch(rawUrl, {
+      method,
+      headers,
+      ...(body !== undefined && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(30_000),
+    })
+    const text = await res.text()
+    const limit = 2_000_000
+    return {
+      ok: res.ok,
+      status: res.status,
+      statusText: res.statusText,
+      headers: Object.fromEntries(res.headers.entries()),
+      text: text.length > limit ? text.slice(0, limit) : text,
+      truncated: text.length > limit,
+    }
+  })
+
+  ipcMain.handle('qua:widget/clipboard-read', () => clipboard.readText())
+  ipcMain.handle('qua:widget/clipboard-write', (_e, text: unknown) => {
+    if (typeof text === 'string') clipboard.writeText(text)
+    return null
   })
 }

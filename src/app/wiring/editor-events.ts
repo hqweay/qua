@@ -741,6 +741,8 @@ function viewEvents(
         onExternalLink: (url) => getApp().openExternal(url),
         // 读/写两态的高度不同：切换那一刻作废实测，虚拟化按新形状重估
         onModeChange: () => active().render.heights.forget(block.id),
+        // 小工具 iframe 报了新高度：行高实测要跟上，虚拟化占位才不漂
+        onResize: () => remeasureBlockInLiveEditors(block.id),
         // 折行判据（读写两面同一份）：偏好改了由 `refreshCodeBodies` 就地重读
         wrap: () => codeWrapsOf(prefs(), block.id),
         widget: deps.widgetPort,

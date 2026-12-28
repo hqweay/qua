@@ -1816,7 +1816,7 @@ function commandDecls() {
   const REGISTRY = join(ROOT, 'src/core/props/system-props.ts')
   const EXPECTED = new Set([
     '_type', '_lang', '_callout', '_calloutTypes', '_cards', '_reviews', '_masks', '_quiz', '_asks', '_docTree', '_code', '_math', '_remote', '_poster', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
-    '_look', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
+    '_look', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default', '_html',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_refDisplayFollow', '_refDisplayInherit', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
     '_style', '_start', '_docMode', '_fill', '_dye', '_cover',
   ])
@@ -2904,7 +2904,6 @@ function commandDecls() {
     'electron/updates/index.ts',
     'electron/quick-note.ts',
     'electron/video.ts',
-    'electron/widget-guest-preload.ts',
     'electron/widget.ts',
     'electron/video-guest-preload.ts',
   ])
@@ -3517,39 +3516,42 @@ const blankComments = (s) =>
   })
 }
 
-/* [88] HTML 小工具的几道闸一道都不能少：少哪一道平时都看不出来 */
+/* [88] HTML 小工具：一个 iframe 文档框 + 自定义协议 + 一条 postMessage 桥，不许回到 <webview> */
 {
   const read = (p) => blankComments(readFileSync(join(ROOT, p), 'utf8'))
   const main = read('electron/main.ts')
   const widget = read('electron/widget.ts')
-  const video = read('electron/video.ts')
   const shared = read('src/core/widget/widget.ts')
+  const projection = read('src/view/editor/code-projections/widget.ts')
   const gates = [
-    [widget, /\.setProxy\(\{ proxyRules: [\s\S]{1,120}?proxyBypassRules: '<-loopback>'/, 'electron/widget.ts 会话没断网：套一层 srcdoc 就能用 WebRTC 往外发'],
-    [widget, /setWebRTCIPHandlingPolicy\('disable_non_proxied_udp'\)/, 'electron/widget.ts 没限制 WebRTC：UDP 不走代理，照样出得去'],
-    [widget, /'will-frame-navigate', \(e\) => e\.preventDefault\(\)/, 'electron/widget.ts 没拦页面跳转'],
-    [widget, /setPermissionRequestHandler\(\(_c, _p, done\) => done\(false\)\)/, 'electron/widget.ts 没拒绝麦克风、剪贴板这类权限'],
-    [widget, /disableDialogs = true/, 'electron/widget.ts 没关系统对话框：循环着弹就关不掉'],
-    [main, /'blink-settings', 'dnsPrefetchingEnabled=false'/, 'electron/main.ts 没关 DNS 预解析：数据能编进域名带出去'],
-    [video, /if \(isWidgetGuest\(guest\)\) return\s+const outside/, 'electron/video.ts 会替小工具打开外链：等于一条往外带数据的路'],
-    [shared, /WIDGET_PARTITION = '(?!persist:)/, 'src/core/widget/widget.ts 会话会落盘'],
+    [widget, /protocol\.handle\(WIDGET_SCHEME/, 'electron/widget.ts 没注册小工具协议'],
+    [widget, /ipcMain\.handle\('qua:widget\/put'/, 'electron/widget.ts 没收代码页'],
+    [widget, /ipcMain\.handle\('qua:widget\/file'/, 'electron/widget.ts 没收文件来源'],
+    [widget, /ipcMain\.handle\('qua:widget\/fetch'/, 'electron/widget.ts 没接网络桥'],
+    [main, /registerWidget\(\)/, 'electron/main.ts 没注册小工具协议与 IPC'],
+    [shared, /window\.qua/, 'core/widget/widget.ts 没注入 window.qua 运行时'],
+    [projection, /createElement\('iframe'\)/, '小工具没用 iframe 文档框'],
+    [projection, /postMessage/, '小工具桥没走 postMessage'],
+    [projection, /blk-widget-allow/, '小工具没有显式信任提示'],
   ]
-  const hits = gates.filter(([src, re]) => !re.test(src)).map(([, , why]) => why)
-  const windows = [...main.matchAll(/guardVideoGuests\(/g)].length
-  if ([...main.matchAll(/guardWidgetGuests\(/g)].length !== windows) hits.push('electron/main.ts 有的窗口挂了视频的闸、没挂小工具的闸')
-  for (const f of srcFiles) {
-    const src = blankComments(readFileSync(f, 'utf8'))
-    if (rel(f) !== 'src/view/editor/code-projections/widget.ts' && /\bWIDGET_PARTITION\b/.test(src) && rel(f) !== 'src/core/widget/widget.ts') hits.push(`${rel(f)} 另开了一处小工具容器：只许 code-projections/widget.ts 装`)
-  }
+  const banned = [
+    [projection, /createElement\('webview'\)/, '小工具投影又回去了 <webview>'],
+    [main, /guardWidgetGuests/, 'electron/main.ts 还挂着旧的 webview 小工具闸'],
+    [widget, /session\.fromPartition|WIDGET_PARTITION/, 'electron/widget.ts 又给 webview 开会话'],
+  ]
+  const hits = [
+    ...gates.filter(([src, re]) => !re.test(src)).map(([, , why]) => why),
+    ...banned.filter(([src, re]) => re.test(src)).map(([, , why]) => why),
+  ]
   add({
     id: 88,
-    title: 'HTML 小工具：断网、不跳转、不要权限、不弹框、不落盘，每个窗口都挂上闸',
-    method: '去注释后逐条核对 electron/widget.ts、video.ts、main.ts 与 core/widget 里的那几行；`guardWidgetGuests(` 与 `guardVideoGuests(` 次数一致；容器只在一处创建',
-    scope: `electron/{main,widget,video}.ts＋src/core/widget＋src/**（${gates.length} 道闸，${windows} 处挂载）`,
+    title: 'HTML 小工具：iframe 文档框、自定义协议与显式信任提示，不许回到 <webview>',
+    method: '去注释后逐条核对 electron/{main,widget}.ts、core/widget 与 code-projections/widget.ts 的接线与禁令',
+    scope: 'electron/{main,widget}.ts＋src/core/widget/widget.ts＋src/view/editor/code-projections/widget.ts（4 个文件）',
     whitelist: '无',
-    hits: windows === 0 ? 1 : hits.length,
-    detail: windows === 0 ? ['没扫到窗口的挂载点：改名了，本条在空转'] : hits,
-    note: '小工具能查笔记，代码可能来自别人。少一道闸界面上什么都不变，只有真被人利用那天才知道。真的拦没拦住由 checks/probe-widget-electron.mjs 用本机端口与网络日志核对。反证：删掉 setProxy、DNS 开关、video.ts 的提前返回 ⇒ 各报一条；还原即绿',
+    hits: hits.length,
+    detail: hits,
+    note: '小工具从 webview 收敛成 iframe 文档框，能力由 postMessage 桥与显式提醒承担。少一条协议/IPC/提示或偷回 webview 会让「原生感」与提示形状静默退化。反证：把 iframe 改回 webview、删掉 put 的 IPC handler ⇒ 各报一条；还原即绿',
   })
 }
 

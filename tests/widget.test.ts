@@ -2,9 +2,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkWidget, widgetCodeOf, widgetQueries, writeWidget } from '../src/core/ai/html-writer.ts'
 import { HTML_SKILL_TEXT } from '../src/core/fixtures/html-skill.ts'
+import { mkBlock } from '../src/core/index.ts'
 import { normalizePrefs } from '../src/core/storage/prefs.ts'
 import type { SqlReply } from '../src/core/query/sql.ts'
-import { HTML_BLOCK_LANG, parseWidgetMessage, WIDGET_CSP, WIDGET_MAX_H, WIDGET_MIN_H, WIDGET_PARTITION, widgetHeight, widgetPage } from '../src/core/widget/widget.ts'
+import {
+  HTML_BLOCK_LANG,
+  HTML_SOURCE_PROP,
+  WIDGET_CHANNEL,
+  WIDGET_MAX_H,
+  WIDGET_MIN_H,
+  htmlSourceOf,
+  htmlTrustKey,
+  injectWidgetHead,
+  isHtmlSourceValue,
+  parseWidgetMessage,
+  widgetHead,
+  widgetHeight,
+  widgetPage,
+} from '../src/core/widget/widget.ts'
 
 const OK: SqlReply = { status: 'ok', columns: ['a'], rows: [[1]], total: 1, exact: true }
 const fence = (code: string, lang: string = HTML_BLOCK_LANG) => `\`\`\`${lang}\n${code}\n\`\`\``
@@ -30,8 +45,29 @@ function stage(answers: string[]) {
 }
 
 test('小工具说来的话：形状不对就当没听见', () => {
-  assert.deepEqual(parseWidgetMessage({ type: 'call', id: 1, method: 'query', args: ['select 1', {}] }), { type: 'call', id: 1, method: 'query', args: ['select 1', {}] })
-  for (const bad of [null, 'x', {}, { type: 'call', id: 1, method: 'write', args: [] }, { type: 'call', id: 'a', method: 'open', args: [] }, { type: 'call', id: 1, method: 'open', args: 'x' }, { type: 'size', height: NaN }, { type: 'wheel' }])
+  assert.deepEqual(parseWidgetMessage({ type: 'call', id: 1, method: 'query', args: ['select 1', {}] }), {
+    type: 'call',
+    id: 1,
+    method: 'query',
+    args: ['select 1', {}],
+  })
+  assert.deepEqual(parseWidgetMessage({ type: 'call', id: 2, method: 'run', args: ['core.block/delete', { blockId: 'x' }] }), {
+    type: 'call',
+    id: 2,
+    method: 'run',
+    args: ['core.block/delete', { blockId: 'x' }],
+  })
+  assert.deepEqual(parseWidgetMessage({ type: 'error', message: 'x'.repeat(800) }), { type: 'error', message: 'x'.repeat(500) })
+  for (const bad of [
+    null,
+    'x',
+    {},
+    { type: 'call', id: 1, method: 'write', args: [] },
+    { type: 'call', id: 'a', method: 'open', args: [] },
+    { type: 'call', id: 1, method: 'open', args: 'x' },
+    { type: 'size', height: NaN },
+    { type: 'error', message: 1 },
+  ])
     assert.equal(parseWidgetMessage(bad), null)
 })
 
@@ -39,23 +75,52 @@ test('高度夹在两头之间：报个天文数字也撑不坏页面', () => {
   assert.deepEqual([widgetHeight(1e9), widgetHeight(-5), widgetHeight(99.2)], [WIDGET_MAX_H, WIDGET_MIN_H, 100])
 })
 
-test('页面带着外观；主题的值钻不出样式表', () => {
-  const html = widgetPage('<p>hi</p>', { scheme: 'dark', tokens: { '--ui-text': '#fff', '--x': '1}</style><script>bad()</script>' } })
+test('页面带着外观与运行时；主题的值钻不出样式表', () => {
+  const theme = { scheme: 'dark' as const, tokens: { '--ui-text': '#fff', '--x': '1}</style><script>bad()</script>' } }
+  const html = widgetPage('<p>hi</p>', theme)
   assert.match(html, /color-scheme:dark;--ui-text:#fff/)
-  assert.equal(html.includes('<script>'), false)
+  assert.equal(html.includes('<script>bad()</script>'), false)
   assert.ok(html.endsWith('<body><p>hi</p></body></html>'))
+  assert.ok(html.includes(WIDGET_CHANNEL))
+  assert.ok(html.includes('window.qua'))
+  assert.ok(html.includes('ResizeObserver'))
+  const head = widgetHead(theme)
+  assert.ok(head.includes('window.qua'))
+  assert.ok(head.includes('--ui-surface'))
+  const full = '<!doctype html><html><head><title>t</title></head><body><b>hi</b></body></html>'
+  const injected = injectWidgetHead(full, head)
+  assert.ok(injected.indexOf(head) > injected.indexOf('<head>') && injected.indexOf(head) < injected.indexOf('<title>'))
+  assert.ok(injectWidgetHead('<p>x</p>', head).startsWith(head))
 })
 
-test('会话不落盘；规则里没有任何能联网的来源', () => {
-  assert.equal(WIDGET_PARTITION.startsWith('persist:'), false)
-  assert.match(WIDGET_CSP, /default-src 'none'/)
-  assert.doesNotMatch(WIDGET_CSP, /https?:|\*|unsafe-eval/)
+test('_html 来源只有文件与网址：缺省＝代码；坏形状当代码读', () => {
+  assert.equal(isHtmlSourceValue({ kind: 'file', path: '/tmp/a.html' }), true)
+  assert.equal(isHtmlSourceValue({ kind: 'url', url: 'https://example.com' }), true)
+  for (const bad of [null, 'x', {}, { kind: 'code' }, { kind: 'file', path: '  ' }, { kind: 'url', url: 'javascript:alert(1)' }, { kind: 'file', path: 'a\0b' }])
+    assert.equal(isHtmlSourceValue(bad), false)
+  assert.deepEqual(htmlSourceOf(mkBlock('t')), { kind: 'code' })
+  assert.deepEqual(htmlSourceOf(mkBlock('t', { props: { [HTML_SOURCE_PROP]: { kind: 'file', path: ' /x/a.html ' } } })), { kind: 'file', path: '/x/a.html' })
+  assert.deepEqual(htmlSourceOf(mkBlock('t', { props: { [HTML_SOURCE_PROP]: { kind: 'url', url: 'https://a.test/x' } } })), { kind: 'url', url: 'https://a.test/x' })
+  assert.deepEqual(htmlSourceOf(mkBlock('t', { props: { [HTML_SOURCE_PROP]: { kind: 'url', url: 'nope' } } })), { kind: 'code' })
 })
 
-test('允许名单只收指纹，旧数据没有这一格就是空', () => {
-  const d = 'a'.repeat(64)
-  assert.deepEqual(normalizePrefs({ widgetsAllowed: [d, 'x', 3, `${d}0`] }).widgetsAllowed, [d])
-  assert.deepEqual(normalizePrefs({}).widgetsAllowed, [])
+test('信任键按块与来源目标：代码/文件/网址各不同，换目标要重新确认', () => {
+  const id = 'a'.repeat(32)
+  const code = htmlTrustKey(id, { kind: 'code' })
+  const file = htmlTrustKey(id, { kind: 'file', path: '/x/a.html' })
+  const url = htmlTrustKey(id, { kind: 'url', url: 'https://example.com' })
+  assert.equal(new Set([code, file, url]).size, 3)
+  assert.notEqual(file, htmlTrustKey(id, { kind: 'file', path: '/x/b.html' }))
+  assert.notEqual(url, htmlTrustKey(id, { kind: 'url', url: 'https://example.com/2' }))
+  assert.notEqual(url, htmlTrustKey('b'.repeat(32), { kind: 'url', url: 'https://example.com' }))
+})
+
+test('信任名单只收非空字符串，旧数据没有这一格就是空', () => {
+  const k = `${'a'.repeat(32)}|code`
+  const long = 'y'.repeat(2048)
+  const n = normalizePrefs({ widgetTrust: [k, '', 3, null, long, 'x'.repeat(3000)] })
+  assert.deepEqual(n.widgetTrust, [k, long])
+  assert.deepEqual(normalizePrefs({}).widgetTrust, [])
 })
 
 test('从回答里取页面：认自己的围栏、html 围栏、裸标签；普通话不当代码', () => {
@@ -65,9 +130,15 @@ test('从回答里取页面：认自己的围栏、html 围栏、裸标签；普
   for (const talk of ['', '小工具不能保存，要不要改成查询块？', fence('npm i', 'bash')]) assert.equal(widgetCodeOf(talk), '')
 })
 
-test('不跑就看得出的错：联网、保存、拼 SQL', () => {
-  for (const bad of ['<script src="https://cdn.x/a.js"></script>', '<img src=//x/a.png>', '<style>@import "a"</style>', '<script>fetch("/x")</script>', '<script>localStorage.a=1</script>', '<script>qua.query(`select ${x}`)</script>'])
-    assert.equal(checkWidget(bad).length, 1, bad)
+test('联网、存储、外部库都允许；只拦把值拼进 SQL', () => {
+  for (const ok of [
+    '<script src="https://cdn.x/a.js"></script>',
+    '<img src="https://x/a.png">',
+    '<style>@import "https://x/a.css";</style>',
+    '<script>fetch("/x"); localStorage.a = 1</script>',
+  ])
+    assert.deepEqual(checkWidget(ok), [], ok)
+  assert.equal(checkWidget('<script>qua.query(`select ${x}`)</script>').length, 1)
   assert.deepEqual(checkWidget('<a>见 https://example.com</a><script>qua.query("select 1", { a: `${x}` })</script>'), [])
 })
 
@@ -86,4 +157,6 @@ test('提示词里两份交付要求以小工具这份收尾', async () => {
   const system = s.asked[0]!.split('\n@@\n')[0]!
   assert.ok(system.endsWith(HTML_SKILL_TEXT.output))
   assert.ok(system.lastIndexOf('```sql') < system.lastIndexOf('```qua-html'))
+  assert.ok(system.includes('qua.fetch'))
+  assert.ok(system.includes('qua.run'))
 })

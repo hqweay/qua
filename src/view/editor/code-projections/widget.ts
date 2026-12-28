@@ -1,45 +1,69 @@
 /**
- * HTML 小工具的**读态投影**：没允许过就给一张说明，允许了才装进隔离容器里跑。
+ * HTML 小工具的读态投影：iframe 承载文档（不再是 webview）。
  *
- * 允许的是「这份代码、这台电脑」：代码改一个字就要重新点。容器卡死（页面死循环）时
- * 连容器一起拆掉，不等它。
+ * 来源是代码时，宿主把代码包成带设计 token 与 `window.qua` 的页面经自定义协议给 iframe；
+ * 文件来源由主进程映射目录根；网址直接交给 iframe。首次运行前显式告知能力并记本机信任
+ * （键＝块＋来源目标；代码改动不重复问，换目标要重问）。
  */
 import type { WriteRequest } from '../../../core/ai/code-writer.ts'
 import { isSelfOnlyChange, type ChangeScope } from '../../../core/model/change-scope.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { t } from '../../../core/infra/msg.ts'
 import type { PanelTheme } from '../../../core/plugin/panel.ts'
-import { parseWidgetMessage, WIDGET_CHANNEL, WIDGET_PARTITION, widgetHeight } from '../../../core/widget/widget.ts'
+import {
+  htmlSourceOf,
+  htmlTrustKey,
+  parseWidgetMessage,
+  WIDGET_CHANNEL,
+  widgetHeight,
+  type HtmlSource,
+  type HtmlSourceState,
+  type WidgetMethod,
+} from '../../../core/widget/widget.ts'
 import { createIcon } from '../../icons.ts'
 import { createAskRow, type AskOutcome } from './ask-row.ts'
 import type { CodeProjection } from './code-text.ts'
 
+export type WidgetPage =
+  | { type: 'url'; url: string }
+  | { type: 'html'; html: string }
+
 export interface WidgetPort {
-  /** 只有桌面能跑 */
-  readonly available: boolean
-  digest(code: string): Promise<string>
-  allowed(digest: string): boolean
-  allow(digest: string, on: boolean): void
-  /** 把代码做成一页，返回容器要装的地址 */
-  page(code: string): Promise<string | null>
   theme(): PanelTheme
   onTheme(listener: () => void): () => void
   onChange(listener: (change: ChangeScope) => void): () => void
-  call(method: 'query' | 'open', args: readonly unknown[], blockId: string): Promise<unknown>
+  /** 把代码包成一页（有桌面桥则落成稳定地址，否则 srcdoc） */
+  pageCode(blockId: string, code: string): Promise<WidgetPage | null>
+  /** 把本地 HTML 文件映射成地址（相对资源以文件所在目录为根） */
+  pageFile(blockId: string, path: string): Promise<WidgetPage | { error: string }>
+  /** 选一个本地 HTML 文件（桌面版有） */
+  pickFile?(): Promise<string | null>
+  trusted(key: string): boolean
+  trust(key: string, on: boolean): void
+  call(method: WidgetMethod, args: readonly unknown[], blockId: string): Promise<unknown>
   write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
 }
 
-type Guest = HTMLElement & { send(channel: string, message: unknown): void }
+type SourceTab = 'code' | 'file' | 'url'
 
-const PING_MS = 2000
-/** 连着这么多次没回话就当它卡死了 */
-const MISSED = 3
+function sourceSignature(source: HtmlSourceState, code: string): string {
+  if (source.kind === 'file') return `file:${source.path}`
+  if (source.kind === 'url') return `url:${source.url}`
+  return `code:${code}`
+}
 
 export function mountWidgetProjection(
   block: Block,
-  opts: { port?: WidgetPort; onEdit?: () => void; onSave?: (code: string) => void },
+  opts: {
+    port?: WidgetPort
+    onEdit?: () => void
+    onSave?: (code: string) => void
+    onSetSource?: (source: HtmlSource | null) => void
+    onResize?: () => void
+  },
 ): CodeProjection {
   const port = opts.port
+  const blockId = block.id
   const el = document.createElement('div')
   el.className = 'blk-widget'
   el.tabIndex = 0
@@ -51,14 +75,19 @@ export function mountWidgetProjection(
   note.className = 'blk-sql-note ui-ellipsis ui-ellipsis-grow'
   note.setAttribute('role', 'status')
 
-  let source = codeTextOf(block)
-  let digest = ''
+  let source: HtmlSourceState = htmlSourceOf(block)
+  let code = codeTextOf(block)
+  let frame: HTMLIFrameElement | null = null
+  let bridged = false
+  let offs: Array<() => void> = []
   let disposed = false
   let visible = false
-  let stop: (() => void) | null = null
-  /** 第几次装：源码换了、重装了，旧的那次回来就不理 */
+  /** 第几次装：来源换了、重装了，旧的那次回来就不理 */
   let turn = 0
   let error = ''
+  let sourceOpen = false
+  let sourceTab: SourceTab = source.kind
+  let sourceDraftUrl = source.kind === 'url' ? source.url : ''
 
   const button = (cls: string, text: string, act: () => void, icon?: string): HTMLButtonElement => {
     const b = document.createElement('button')
@@ -76,34 +105,201 @@ export function mountWidgetProjection(
 
   const onSave = opts.onSave
   const ask =
-    onSave && port?.available
-      ? createAskRow(block.id, {
+    onSave && port
+      ? createAskRow(blockId, {
           placeholder: t('ui.widget.askPlaceholder'),
           note: t('ui.sql.askNote'),
-          toggled: () => paint(),
+          toggled: () => {},
           run: (need, progress) => {
-            const from = source
-            return port.write({ need, code: source, error }, {
+            const from = code
+            return port.write({ need, code, error }, {
               progress,
-              save: (code) => {
-                if (source !== from) return { ok: false, text: t('ui.ask.changed') }
-                onSave(code)
+              save: (next) => {
+                if (source.kind !== 'code' || code !== from) return { ok: false, text: t('ui.ask.changed') }
+                onSave(next)
                 return { ok: true }
               },
             })
           },
         })
       : null
+
+  /* ---- 来源面板 ---- */
+
+  const sourcePanel = document.createElement('div')
+  sourcePanel.className = 'blk-widget-source'
+  sourcePanel.hidden = true
+  const tabs = document.createElement('div')
+  tabs.className = 'blk-widget-source-tabs'
+  const tabButtons: Record<SourceTab, HTMLButtonElement> = {
+    code: button('blk-widget-source-tab', t('ui.widget.sourceCode'), () => {
+      sourceTab = 'code'
+      syncSourcePanel()
+    }),
+    file: button('blk-widget-source-tab', t('ui.widget.sourceFile'), () => {
+      sourceTab = 'file'
+      syncSourcePanel()
+    }),
+    url: button('blk-widget-source-tab', t('ui.widget.sourceUrl'), () => {
+      sourceTab = 'url'
+      syncSourcePanel()
+    }),
+  }
+  for (const k of ['code', 'file', 'url'] as const) {
+    tabButtons[k].dataset.kind = k
+    tabs.append(tabButtons[k])
+  }
+  const sourceHead = document.createElement('div')
+  sourceHead.className = 'blk-widget-source-head'
+  sourceHead.append(tabs)
+
+  const codeRow = document.createElement('div')
+  codeRow.className = 'blk-widget-source-row'
+  const codeNote = document.createElement('span')
+  codeNote.className = 'blk-widget-source-note ui-ellipsis-grow'
+  const useCode = button('ui-btn blk-sql-act', t('ui.widget.useCode'), () => {
+    if (source.kind === 'code') {
+      opts.onEdit?.()
+      return
+    }
+    sourceOpen = false
+    opts.onSetSource?.(null)
+    syncSourcePanel()
+  })
+  codeRow.append(codeNote, useCode)
+
+  const fileRow = document.createElement('div')
+  fileRow.className = 'blk-widget-source-row'
+  const fileNote = document.createElement('span')
+  fileNote.className = 'blk-widget-source-note ui-ellipsis-grow'
+  const chooseFile = button('ui-btn blk-sql-act', t('ui.widget.pickFile'), () => {
+    void (async () => {
+      if (!port?.pickFile) return
+      const picked = await port.pickFile()
+      if (!picked) return
+      sourceOpen = false
+      opts.onSetSource?.({ kind: 'file', path: picked })
+      syncSourcePanel()
+    })()
+  })
+  fileRow.append(fileNote, chooseFile)
+
+  const urlRow = document.createElement('div')
+  urlRow.className = 'blk-widget-source-row'
+  const urlInput = document.createElement('input')
+  urlInput.type = 'text'
+  urlInput.className = 'ui-field blk-widget-source-input'
+  urlInput.placeholder = t('ui.widget.urlPlaceholder')
+  urlInput.setAttribute('aria-label', t('ui.widget.urlPlaceholder'))
+  for (const type of ['keydown', 'beforeinput', 'input', 'compositionstart', 'compositionend', 'paste', 'copy', 'cut'] as const)
+    urlInput.addEventListener(type, (e) => e.stopPropagation())
+  const applyUrl = (): void => {
+    const raw = urlInput.value.trim()
+    if (raw === '') return
+    const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
+    try {
+      const u = new URL(withScheme)
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return
+    } catch {
+      return
+    }
+    sourceOpen = false
+    opts.onSetSource?.({ kind: 'url', url: withScheme })
+    syncSourcePanel()
+  }
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      applyUrl()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      sourceOpen = false
+      syncSourcePanel()
+    }
+  })
+  const useUrl = button('ui-btn blk-sql-act', t('ui.widget.useUrl'), applyUrl)
+  urlRow.append(urlInput, useUrl)
+
+  const sourceBody = document.createElement('div')
+  sourceBody.className = 'blk-widget-source-body'
+  sourceBody.append(codeRow, fileRow, urlRow)
+  sourcePanel.append(sourceHead, sourceBody)
+
+  const syncSourcePanel = (): void => {
+    const kind: SourceTab = sourceTab
+    for (const k of ['code', 'file', 'url'] as const) {
+      tabButtons[k].dataset.active = k === kind ? '1' : ''
+      tabButtons[k].setAttribute('aria-pressed', k === kind ? 'true' : 'false')
+    }
+    codeRow.hidden = kind !== 'code'
+    fileRow.hidden = kind !== 'file'
+    urlRow.hidden = kind !== 'url'
+    codeNote.textContent = source.kind === 'code' ? t('ui.widget.currentCode') : t('ui.widget.switchToCode')
+    useCode.textContent = source.kind === 'code' ? t('ui.widget.editCode') : t('ui.widget.useCode')
+    fileNote.textContent = source.kind === 'file' ? source.path : t('ui.widget.noFile')
+    chooseFile.hidden = port?.pickFile === undefined
+    fileNote.dataset.tip = fileNote.textContent
+    if (kind === 'url' && document.activeElement !== urlInput) urlInput.value = sourceDraftUrl
+    if (kind === 'url' && source.kind === 'url' && urlInput.value === '') urlInput.value = source.url
+    sourcePanel.hidden = !sourceOpen
+  }
+  syncSourcePanel()
+
+  const openSource = (tab?: SourceTab): void => {
+    sourceTab = tab ?? source.kind
+    sourceOpen = true
+    sourceDraftUrl = source.kind === 'url' ? source.url : ''
+    urlInput.value = sourceDraftUrl
+    syncSourcePanel()
+    if (sourceTab === 'url') queueMicrotask(() => urlInput.focus())
+  }
+
+  /* ---- 空状态 ---- */
+
+  const emptyRow = document.createElement('div')
+  emptyRow.className = 'blk-widget-empty'
   const byHand = button('blk-ask-hand', t('ui.ask.byHand'), () => opts.onEdit?.())
+  byHand.hidden = opts.onEdit === undefined
+  const emptyPick = button('blk-ask-hand', t('ui.widget.pickFile'), () => {
+    sourceTab = 'file'
+    sourceOpen = true
+    syncSourcePanel()
+    chooseFile.click()
+  })
+  emptyPick.hidden = opts.onSetSource === undefined || port?.pickFile === undefined
+  const emptyUrl = button('blk-ask-hand', t('ui.widget.useUrl'), () => openSource('url'))
+  emptyUrl.hidden = opts.onSetSource === undefined
+  emptyRow.append(byHand, emptyPick, emptyUrl)
+
+  /* ---- 页脚 ---- */
+
   const fix = button('blk-sql-fix', t('ui.ask.fix'), () => ask?.start(''))
+  const askOpen = ask ? button('ui-btn blk-sql-act', t('ui.ask.open'), () => ask.open(), 'sparkles') : null
+  const sourceBtn = button('ui-btn blk-sql-act', t('ui.widget.source', { kind: t('ui.widget.sourceCode') }), () => {
+    if (opts.onSetSource === undefined) return
+    if (sourceOpen) {
+      sourceOpen = false
+      syncSourcePanel()
+    } else openSource()
+  })
+  sourceBtn.hidden = opts.onSetSource === undefined
+  const editBtn = opts.onEdit ? button('ui-btn blk-sql-act', t('ui.widget.editCode'), () => opts.onEdit?.(), 'code') : null
+  const reloadBtn = button('ui-btn blk-sql-act', t('ui.widget.reload'), () => restart())
+  const openUrlBtn = button('ui-btn blk-sql-act', t('ui.widget.openExternal'), () => {
+    if (source.kind === 'url') void port?.call('openUrl', [source.url], blockId).catch(() => {})
+  })
   const halt = button('ui-btn blk-sql-act', t('ui.widget.stop'), () => {
-    port?.allow(digest, false)
+    port?.trust(htmlTrustKey(blockId, source), false)
     restart()
   }, 'square')
+  halt.hidden = true
   foot.append(note, fix)
-  if (ask) foot.append(button('ui-btn blk-sql-act', t('ui.ask.open'), () => ask.open(), 'sparkles'))
-  foot.append(halt)
-  if (opts.onEdit) foot.append(button('ui-btn blk-sql-act', t('ui.sql.edit'), opts.onEdit, 'code'))
+  if (askOpen) foot.append(askOpen)
+  foot.append(sourceBtn)
+  if (editBtn) foot.append(editBtn)
+  foot.append(reloadBtn, openUrlBtn, halt)
+
+  el.append(...(ask ? [ask.el] : []), emptyRow, sourcePanel, stage, foot)
 
   const say = (text: string, bad = false): void => {
     note.textContent = text
@@ -118,116 +314,148 @@ export function mountWidgetProjection(
     stage.replaceChildren(p, ...(act ? [act] : []))
   }
 
-  const run = async (code: string): Promise<void> => {
-    const mine = ++turn
-    const src = await port!.page(code)
-    if (disposed || mine !== turn) return
-    if (src === null) {
-      card(t('ui.widget.failed'))
+  /* ---- iframe 与桥 ---- */
+
+  const postToFrame = (message: Record<string, unknown>): void => {
+    if (!frame || !bridged) return
+    frame.contentWindow?.postMessage({ ...message, [WIDGET_CHANNEL]: 1 }, '*')
+  }
+
+  const sendTheme = (): void => {
+    if (!port || !bridged) return
+    const theme = port.theme()
+    postToFrame({ type: 'theme', theme: { scheme: theme.scheme, tokens: theme.tokens } })
+  }
+
+  const onMessage = (e: MessageEvent): void => {
+    if (!frame || e.source !== frame.contentWindow) return
+    const raw = e.data
+    if (raw === null || typeof raw !== 'object' || (raw as Record<string, unknown>)[WIDGET_CHANNEL] !== 1) return
+    const m = parseWidgetMessage(raw)
+    if (!m) return
+    if (m.type === 'size') {
+      const nextH = widgetHeight(m.height)
+      const cur = parseFloat(frame.style.height)
+      frame.style.height = CSS.px(nextH).toString()
+      if (!Number.isFinite(cur) || Math.abs(cur - nextH) >= 0.5) opts.onResize?.()
       return
     }
-    const guest = document.createElement('webview') as unknown as Guest
-    guest.className = 'blk-widget-guest'
-    guest.setAttribute('partition', WIDGET_PARTITION)
-    guest.setAttribute('src', src)
-    let up = false
-    let missed = 0
-    const tell = (m: unknown): void => {
-      if (up && guest.isConnected) guest.send(WIDGET_CHANNEL, m)
-    }
-    const theme = (): void => tell({ type: 'theme', ...port!.theme() })
-    guest.addEventListener('dom-ready', () => {
-      up = true
-      missed = 0
-      theme()
-    })
-    guest.addEventListener('console-message', (e) => {
-      const m = e as Event & { level: number; message: string }
-      if (m.level < 3 || error !== '') return
+    if (m.type === 'error') {
+      if (error !== '') return
       error = m.message.replace(/^Uncaught (?:\(in promise\) )?/, '').slice(0, 500)
       say(t('ui.widget.error', { detail: error }), true)
-    })
-    guest.addEventListener('ipc-message', (e) => {
-      const ev = e as Event & { channel: string; args: readonly unknown[] }
-      const m = ev.channel === WIDGET_CHANNEL ? parseWidgetMessage(ev.args[0]) : null
-      if (!m) return
-      missed = 0
-      if (m.type === 'size') guest.style.height = CSS.px(widgetHeight(m.height)).toString()
-      else if (m.type === 'wheel') stage.dispatchEvent(new WheelEvent('wheel', { deltaY: m.dy, bubbles: true, cancelable: true }))
-      else if (m.type === 'call') {
-        port!.call(m.method, m.args, block.id).then(
-          (value) => tell({ type: 'reply', id: m.id, value }),
-          (err: unknown) => tell({ type: 'reply', id: m.id, error: err instanceof Error ? err.message : String(err) }),
-        )
-      }
-    })
-    const beat = window.setInterval(() => {
-      if (!up || document.hidden) return
-      if (missed++ < MISSED) {
-        tell({ type: 'ping' })
-        return
-      }
-      stop?.()
-      error = t('ui.widget.stuck')
-      card(error, button('ui-btn blk-widget-allow', t('ui.widget.again'), restart))
-      say(error, true)
-    }, PING_MS)
-    const offs = [
-      port!.onTheme(theme),
-      port!.onChange((change) => {
-        // 改小工具自己的标题不算笔记变化：代码/查询不重跑
-        if (isSelfOnlyChange(change, block.id)) return
-        tell({ type: 'change' })
-      }),
-    ]
-    stop = () => {
-      stop = null
-      window.clearInterval(beat)
-      for (const off of offs) off()
-      guest.remove()
+      return
     }
-    stage.replaceChildren(guest)
+    if (m.type === 'call' && bridged && port) {
+      port.call(m.method, m.args, blockId).then(
+        (value) => postToFrame({ type: 'reply', id: m.id, value }),
+        (err: unknown) => postToFrame({ type: 'reply', id: m.id, error: err instanceof Error ? err.message : String(err) }),
+      )
+    }
+  }
+  window.addEventListener('message', onMessage)
+
+  const stop = (): void => {
+    for (const off of offs) off()
+    offs = []
+    if (frame) {
+      frame.remove()
+      frame = null
+    }
+    bridged = false
+    halt.hidden = true
+  }
+
+  const syncFoot = (): void => {
+    const kindLabel = t(source.kind === 'file' ? 'ui.widget.sourceFile' : source.kind === 'url' ? 'ui.widget.sourceUrl' : 'ui.widget.sourceCode')
+    sourceBtn.textContent = t('ui.widget.source', { kind: kindLabel })
+    sourceBtn.dataset.kind = source.kind
+    if (editBtn) editBtn.hidden = source.kind !== 'code'
+    if (askOpen) askOpen.hidden = source.kind !== 'code'
+    openUrlBtn.hidden = source.kind !== 'url'
+    reloadBtn.hidden = !(port && frame)
+    syncSourcePanel()
   }
 
   const paint = (): void => {
     if (disposed) return
-    if (source.trim() === '' && ask) {
-      stop?.()
-      ask.show()
-      el.replaceChildren(ask.el, byHand)
-      return
-    }
-    el.replaceChildren(...(ask ? [ask.el] : []), stage, foot)
+    const empty = source.kind === 'code' && code.trim() === ''
+    const showEmpty = empty && (ask !== null || opts.onSetSource !== undefined)
+    el.dataset.source = source.kind
+    el.dataset.empty = empty ? '1' : ''
+    emptyRow.hidden = !showEmpty
+    stage.hidden = showEmpty
+    foot.hidden = showEmpty
+    if (showEmpty && ask) ask.show()
+    if (!showEmpty && !empty && ask && source.kind !== 'code') ask.close()
+    if (empty && !showEmpty) card(t('ui.widget.empty'))
+    syncFoot()
   }
 
-  /** 看得见才装；装过就留着，滚出去不拆，小工具里填到一半的东西不丢 */
+  const run = async (): Promise<void> => {
+    if (!port) return
+    const mine = ++turn
+    let page: WidgetPage | { error: string } | null = null
+    if (source.kind === 'code') page = await port.pageCode(blockId, code)
+    else if (source.kind === 'file') page = await port.pageFile(blockId, source.path)
+    else page = { type: 'url', url: source.url }
+    if (disposed || mine !== turn) return
+    if (page === null) {
+      card(t('ui.widget.failed'))
+      return
+    }
+    if ('error' in page) {
+      card(t('ui.widget.fileError', { path: source.kind === 'file' ? source.path : '' }))
+      say(t('ui.widget.failed'), true)
+      return
+    }
+    const f = document.createElement('iframe')
+    f.className = 'blk-widget-guest'
+    f.setAttribute('title', t('ui.widget.name'))
+    f.setAttribute('referrerpolicy', 'no-referrer')
+    if (page.type === 'html') f.srcdoc = page.html
+    else f.src = page.url
+    frame = f
+    bridged = source.kind !== 'url'
+    f.addEventListener('load', () => {
+      if (frame === f) sendTheme()
+    })
+    f.addEventListener('error', () => {
+      if (frame === f) card(t('ui.widget.failed'))
+    })
+    offs = [
+      port.onTheme(() => sendTheme()),
+      port.onChange((change) => {
+        if (isSelfOnlyChange(change, blockId)) return
+        if (frame === f) postToFrame({ type: 'change' })
+      }),
+    ]
+    stage.replaceChildren(f)
+    halt.hidden = false
+    syncFoot()
+  }
+
   const restart = (): void => {
-    stop?.()
+    stop()
     turn++
     error = ''
     say('')
-    halt.hidden = true
     paint()
-    const code = source
-    if (code.trim() === '' || !visible) return
-    if (!port?.available) {
+    if (!visible || disposed) return
+    if (source.kind === 'code' && code.trim() === '') return
+    if (!port) {
       card(t('ui.widget.unavailable'))
       return
     }
-    const mine = turn
-    void port.digest(code).then((d) => {
-      if (disposed || mine !== turn) return
-      digest = d
-      if (port.allowed(d)) {
-        halt.hidden = false
-        void run(code)
-        return
-      }
-      card(t('ui.widget.locked'), button('ui-btn blk-widget-allow', t('ui.widget.allow'), () => {
-        port.allow(d, true)
+    const key = htmlTrustKey(blockId, source)
+    if (!port.trusted(key)) {
+      card(t('ui.widget.trust'), button('ui-btn blk-widget-allow', t('ui.widget.allow'), () => {
+        port.trust(key, true)
         restart()
       }))
-    })
+      return
+    }
+    void run()
   }
 
   const watcher = new IntersectionObserver((entries) => {
@@ -242,17 +470,25 @@ export function mountWidgetProjection(
     el,
     ownsClicks: () => true,
     update(next) {
-      const text = codeTextOf(next)
-      if (text === source) return
-      const wasEmpty = source.trim() === ''
-      source = text
-      if (wasEmpty) ask?.close()
+      const nextSource = htmlSourceOf(next)
+      const nextCode = codeTextOf(next)
+      const changed = sourceSignature(nextSource, nextCode) !== sourceSignature(source, code)
+      const wasEmpty = source.kind === 'code' && code.trim() === ''
+      if (!changed) return
+      source = nextSource
+      code = nextCode
+      sourceTab = source.kind
+      sourceDraftUrl = source.kind === 'url' ? source.url : ''
+      if (source.kind !== 'code') ask?.close()
+      else if (wasEmpty) ask?.close()
+      sourceOpen = false
       restart()
     },
     dispose() {
       disposed = true
       watcher.disconnect()
-      stop?.()
+      window.removeEventListener('message', onMessage)
+      stop()
       ask?.dispose()
       el.remove()
     },

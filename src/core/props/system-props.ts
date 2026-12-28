@@ -32,6 +32,7 @@ import {
   CALLOUT_PROP,
   CALLOUT_TYPES_PROP,
   CODE_TEXT_PROP,
+  HTML_SOURCE_PROP,
   MATH_TEXT_PROP,
   isMathTextValue,
   REMOTE_PROP,
@@ -120,6 +121,7 @@ import { DOC_TREE_PROP, isDocTreeValue } from '../doctree/doc-tree.ts'
 import { ASKS_PROP, isAskList } from '../cards/asks.ts'
 import { MASKS_PROP, QUIZ_PROP, isMaskList, isQuiz } from '../cards/masks.ts'
 import { CARD_FLAGS_PROP, REVIEWS_PROP, isCardFlagList, isReviewList } from '../cards/record.ts'
+import { isHtmlSourceValue } from '../widget/widget.ts'
 
 /**
  * 键 → 值判据。**这张表就是「系统键总清单」的运行时权威**（与 `model.ts` 的
@@ -149,6 +151,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [ASKS_PROP]: isAskList,
   [FILL_PROP]: isColorSlot,
   [CODE_TEXT_PROP]: isCodeTextValue,
+  [HTML_SOURCE_PROP]: isHtmlSourceValue,
   [MATH_TEXT_PROP]: isMathTextValue,
   [REMOTE_PROP]: isRemoteMediaUrlValue,
   [POSTER_PROP]: isPosterValue,

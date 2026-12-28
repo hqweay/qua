@@ -4,22 +4,24 @@ const OUTPUT = '只给一个 ```qua-html 代码块，不加解释。'
 export const HTML_SKILL_TEXT = {
   name: '写小工具',
   description: '把一句需求写成 Qua 的 HTML 小工具块：看板、倒计时、计算器、互动图形。',
-  body: `把用户的一句需求写成一个 Qua 小工具：一段 HTML，样式写在 <style> 里，脚本写在 <script> 里。只写 <body> 里面的内容，不写 <html>、<head>。
+  body: `把用户的一句需求写成一个 Qua 小工具：一段 HTML，样式写在 <style> 里，脚本写在 <script> 里。只写 <body> 里面的内容，不写 <html>、<head>。页面跑在 iframe 里，脚本可以访问下面的 window.qua。
 
 ## 能做什么
 - await qua.query(sql, { 名字: 值 })：查笔记库，返回对象数组，键是列名。SQL 的写法与查询块相同；要传的值写成 :名字，不要把字符串拼进 SQL。最多回 500 行。
-- qua.open(id)：打开一个块，id 来自查询结果。
-- qua.onChange(fn)：笔记变了会叫 fn，用来重新查一遍。
-
-## 做不到的，不要写
-- 不能联网：不引用外部脚本、样式、字体和图片，不用 fetch。要图形就用 SVG、canvas 或 CSS 画。
-- 不能改笔记，也不能保存：没有 localStorage，关掉就还原。用户要保存，直接用一句话说明做不到，不写代码。
-- 没有 alert、confirm 和弹窗。
+- await qua.read(id)：读一个块的对象（id、content、props 等）；id 来自查询结果或当前页面参数。
+- await qua.open(id)：打开一个块；await qua.openUrl(url)：用系统浏览器打开 http(s) 地址。
+- await qua.toast(text, 'info' | 'ok' | 'warn')：弹应用原生提示。
+- await qua.run(命令名, 对象参数)：调用应用的一条命令（例如 core.block/insert-block），写入走正常的事务与撤销。
+- await qua.fetch(url, init)：由主进程代发 HTTP 请求（不受 CORS 限制），返回 { ok, status, statusText, headers, text, truncated }；init 支持 method、headers、body（字符串）。解析 JSON 用 JSON.parse(r.text)。
+- qua.clipboard.readText() / qua.clipboard.writeText(text)。
+- qua.storage.get(key, fallback) / qua.storage.set(key, value) / qua.storage.remove(key)：这个块在本机的 JSON 键值存储，重开还在。
+- qua.onChange(fn)：笔记变了会叫 fn，用来重新查一遍；qua.onTheme(fn)：主题变了会叫 fn（颜色变量已自动更新）。
 
 ## 外观
-- 颜色只用这些变量，深浅色会自己跟着变：--ui-surface、--ui-surface-raised、--ui-text、--ui-text-secondary、--ui-text-tertiary、--ui-border、--ui-border-subtle、--ui-accent。
+- 页面自动继承应用的 --ui-* 变量，深浅色会自己跟着变：--ui-surface、--ui-surface-raised、--ui-surface-sunken、--ui-canvas、--ui-text、--ui-text-secondary、--ui-text-tertiary、--ui-border、--ui-border-subtle、--ui-accent、--ui-accent-soft、--ui-radius-md、--ui-radius-lg、--ui-gap-1..5、--ui-fs-xs/sm/md、--ui-font-body、--ui-line-h。
+- 按钮、输入框、表格、.ui-card、.ui-muted 已有原生基础样式，直接用这些标签/类就会和 Qua 一致。
 - 安静、留白多：细边框、6px 圆角、不加阴影和渐变；大数字 24px 半粗，标签用次要文字色。
-- 宽度会变，用 flex 或 grid 自适应，不写死宽度；高度随内容，不要用 100vh。
+- 宽度会变，用 flex 或 grid 自适应，不写死宽度；高度随内容，不要用 100vh，也不要给 body 设固定高度。
 - 笔记里的文字放进页面用 textContent，不要拼进 innerHTML。
 - 查询出错或没有数据时，在页面里说一句，不要留白。
 

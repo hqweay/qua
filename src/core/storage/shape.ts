@@ -9,7 +9,8 @@
  * 适配器只负责**字节的进与出**（见 `local-storage.ts` 的信封）；
  * 「这些字节是不是一份能打开的库」归这里。
  */
-import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, LOOK_PROP, MATH_TEXT_PROP, REMOTE_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isRemoteMediaUrlValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, HTML_SOURCE_PROP, LOOK_PROP, MATH_TEXT_PROP, REMOTE_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isRemoteMediaUrlValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { isHtmlSourceValue } from '../widget/widget.ts'
 import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 import { POSTER_PROP, isPosterValue } from '../views/poster.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
@@ -329,6 +330,8 @@ function isBlock(x: unknown): x is Block {
   if (codeText !== undefined && !isCodeTextValue(codeText)) return false
   const mathText = b.props[MATH_TEXT_PROP]
   if (mathText !== undefined && !isMathTextValue(mathText)) return false
+  const htmlSource = b.props[HTML_SOURCE_PROP]
+  if (htmlSource !== undefined && !isHtmlSourceValue(htmlSource)) return false
   /**
    * 来源三槽（`_asset`／`_ref`／`_remote`）互斥：并存时读侧只能选一个，
    * 另一个会「改了却不生效」。远程地址只认可解析的站点播放页。

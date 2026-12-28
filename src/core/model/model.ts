@@ -337,6 +337,12 @@ export const CALLOUT_TYPES_PROP = '_calloutTypes'
 export const CODE_TEXT_PROP = '_code' as const
 
 /**
+ * **HTML 小工具的外部来源覆盖**（`_html`）：缺省＝代码（`_code`）；
+ * 有这一格＝本地 HTML 文件或网址。形状判据在 `core/widget/widget.ts`。
+ */
+export const HTML_SOURCE_PROP = '_html' as const
+
+/**
  * **图片块指向的那份资产**（`core/asset` 块的身体）：值是内容 hash（SHA-256 小写 hex）。
  *
  * 与 `_code` 同族——**行是字，身体是值**：
@@ -669,6 +675,7 @@ export type SystemPropId =
   | typeof FILL_PROP
   | typeof CODE_TEXT_PROP
   | typeof MATH_TEXT_PROP
+  | typeof HTML_SOURCE_PROP
   | typeof REMOTE_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP
