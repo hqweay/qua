@@ -1010,6 +1010,32 @@ test('create-page / ensure-journal：按名复用地址、兼容兼位块；日�
   if (!bad.ok) assert.equal(bad.error.code, 'bad-args')
 })
 
+test('API 日期：非法日和日期 BlockRef 在写入前 bad-args；合法闰日可用', () => {
+  const { cmds, kb } = setup()
+  const before = kb.roots().map((b) => b.id)
+  const invalidDate = '2026-02-31'
+  const invalidJournal = cmds.apiEnsureJournal({ date: invalidDate })
+  assert.equal(invalidJournal.ok, false)
+  if (!invalidJournal.ok) assert.equal(invalidJournal.error.code, 'bad-args')
+  assert.deepEqual(kb.roots().map((b) => b.id), before, '非法日期拒绝前零写入')
+  assert.equal(kb.get(journalId(invalidDate)), undefined)
+
+  const invalidRef = cmds.apiGetBlock({ block: { date: invalidDate } })
+  assert.equal(invalidRef.ok, false)
+  if (!invalidRef.ok) assert.equal(invalidRef.error.code, 'bad-args')
+  assert.deepEqual(kb.roots().map((b) => b.id), before, '非法 BlockRef 不改变库')
+
+  const leapDate = '2024-02-29'
+  const leap = cmds.apiEnsureJournal({ date: leapDate })
+  assert.equal(leap.ok, true)
+  if (!leap.ok) return
+  assert.equal(leap.journalId, journalId(leapDate))
+  assert.equal(prop(kb.get(leap.journalId)!, '_date'), leapDate)
+  const leapRef = cmds.apiGetBlock({ block: { date: leapDate } })
+  assert.equal(leapRef.ok, true)
+  if (leapRef.ok) assert.equal(leapRef.block?.id, journalId(leapDate))
+})
+
 test('create-query：QuerySpec 验形/canonical 后走 mkQueryBlock；get-block 与 find kind=query 可见', () => {
   const { cmds, kb, inbox } = setup()
   const badSpec = cmds.apiCreateQuery({ name: '坏查询', spec: {} })

@@ -38,6 +38,7 @@ import {
   identityTags,
   inlineRunsOf,
   insertJournalDay,
+  isJournalDate,
   isBlankPlaceholder,
   isCurrentPropKind,
   childSlotOf,
@@ -147,9 +148,6 @@ const notFound = (message: string): ApiCommandError => new ApiCommandError('not-
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const isDateStr = (s: string): boolean =>
-  /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00`))
-
 /** `BlockRef` 解析：恰一显式键；裸字符串有三种读法，拒。 */
 function parseBlockRef(v: unknown, where: string): BlockRef {
   if (!isRecord(v)) throw badArgs(`${where} must be a BlockRef object ({id} | {alias} | {date})`)
@@ -162,7 +160,7 @@ function parseBlockRef(v: unknown, where: string): BlockRef {
   const k = present[0]!
   const val = v[k]
   if (typeof val !== 'string' || val.trim() === '') throw badArgs(`${where}.${k} must be a non-empty string`)
-  if (k === 'date' && !isDateStr(val)) throw badArgs(`${where}.date must be YYYY-MM-DD`)
+  if (k === 'date' && !isJournalDate(val)) throw badArgs(`${where}.date must be YYYY-MM-DD`)
   return { [k]: val } as BlockRef
 }
 
@@ -1390,7 +1388,7 @@ export function apiCommands(
   }
 
   const ensureJournal = (args: Record<string, unknown>): ApiEnsureJournalResult => {
-    if (typeof args.date !== 'string' || !isDateStr(args.date)) throw badArgs('date must be YYYY-MM-DD')
+    if (!isJournalDate(args.date)) throw badArgs('date must be YYYY-MM-DD')
     const date = args.date
     const res = d.run((tx) => ensureJournalInTx(date, tx)).result
     return { journalId: res.block.id, created: res.created }

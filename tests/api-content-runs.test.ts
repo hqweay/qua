@@ -163,6 +163,7 @@ test('校验失败：错误带精确路径、整笔拒收、旧内容不动', ()
     [[{ t: 'card', dir: 'sideways' }], /content\[0\]\.dir must be one of forward, back, both/],
     [[{ t: 'ref', id: ' ' }], /content\[0\]\.id must be a non-empty string/],
     [[{ t: 'ref', date: '2026/01/02' }], /content\[0\]\.date must be YYYY-MM-DD/],
+    [[{ t: 'ref', date: '2026-02-31' }], /content\[0\]\.date must be YYYY-MM-DD/],
     [[{ t: 'ref', flavor: 'old' }], /content\[0\]\.flavor must be "tag" or "obj"/],
     [
       [{ t: 'ref', id: 'dup' }, { t: 'link', id: 'dup', v: 'a', url: 'https://a.b' }],
@@ -271,4 +272,14 @@ test('parseApiContent：link url 规范化、marks 键序归一、相邻同形 t
   const link = parsed.runs[1] as { url: string; v: string }
   assert.equal(link.url, 'http://example.com/')
   assert.equal(link.v, '示例')
+})
+
+test('parseApiContent 日期：合法闰日接受，不存在的月日按原错误协议拒绝', () => {
+  const leap = parseApiContent([{ t: 'ref', to: 'target', date: '2024-02-29' }])
+  assert.equal(leap.ok, true)
+  if (leap.ok) assert.equal(leap.runs[0]?.t === 'ref' ? leap.runs[0].date : undefined, '2024-02-29')
+
+  const invalid = parseApiContent([{ t: 'ref', to: 'target', date: '2026-02-31' }])
+  assert.equal(invalid.ok, false)
+  if (!invalid.ok) assert.equal(invalid.message, 'content[0].date must be YYYY-MM-DD')
 })
