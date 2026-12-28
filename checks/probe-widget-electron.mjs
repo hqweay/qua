@@ -134,6 +134,26 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
     await f1.waitForFunction(() => document.body.getBoundingClientRect().height > 60)
     const h = await page.locator('#editor .blk-widget-guest').evaluate((el) => Math.round(el.getBoundingClientRect().height))
     check('高度由内容撑开', h > 60, h)
+    // 改 HTML 块的标题不应重建行身体：iframe 不刷新、身体宿主还是同一个节点
+    const titleBlockId = await widget().getAttribute('data-block-id')
+    await f1.evaluate(() => { window.__titleMarker = 'keep' })
+    await page.evaluate((id) => {
+      window.__widgetHostBefore = document.querySelector('#editor .blk:has(.blk-widget) > .blk-code-host')
+      window.__qua.focusBlock(id, 0)
+    }, titleBlockId)
+    await page.keyboard.type('标题')
+    await page.waitForTimeout(300)
+    const titleEdit = await page.evaluate(() => {
+      const row = document.querySelector('#editor .blk:has(.blk-widget)')
+      return {
+        sameHost: row?.querySelector(':scope > .blk-code-host') === window.__widgetHostBefore,
+        title: row?.querySelector(':scope > .blk-flow > .tx')?.textContent ?? '',
+        hidden: row?.dataset.nameHidden ?? '',
+      }
+    })
+    const titleMarker = await f1.evaluate(() => window.__titleMarker).catch(() => null)
+    check('编辑标题不重挂 iframe 与身体宿主', titleMarker === 'keep' && titleEdit.sameHost && titleEdit.title.includes('标题') && titleEdit.hidden === '', { titleMarker, ...titleEdit })
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
     const rowId = await f1.evaluate(async () => (await qua.query("SELECT id FROM blocks WHERE text = '苹果一号'"))[0]?.id)
     const readBack = await f1.evaluate((id) => qua.read(id), rowId)
     check('qua.read 读得到块', readBack?.id === rowId, readBack)

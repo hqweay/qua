@@ -56,6 +56,7 @@ import {
   type VisibleRow,
   blockTypeOf,
   CODE_TYPE,
+  DIVIDER_TYPE,
   MATH_TYPE,
   coverConfigOf,
   isJournalBlock,
@@ -65,7 +66,7 @@ import {
 } from '../../core/index.ts'
 import { refreshCrumbTips } from '../crumb.ts'
 import { type GroupHead } from '../../core/model/model.ts'
-import { nameRowHidden } from '../../core/relations/ref.ts'
+import { linePlaceholderOf, nameRowHidden } from '../../core/relations/ref.ts'
 import { assetNameKindOf } from '../asset-views.ts'
 import { isEmptyContent, plainText } from '../../core/model/runs.ts'
 import { renderIcon } from '../icons.ts'
@@ -2573,17 +2574,19 @@ export class RenderOps {
   }
 
   /**
-   * **只改正文时的原地补丁**：不造新行、不换 `.tx` 本身，只更新正文节点与两个
-   * 内容派生属性（空块占位、静默块标）。返回 `false` ＝ 这种块不接这条快路，
-   * 调用方退回重建（非纯文本骨架、只读/定义行、引述头等）。
+   * **只改正文时的原地补丁**：不造新行、不换 `.tx`、不换身体宿主，只更新正文节点、
+   * 内容派生的占位/名字行属性与静默块标。返回 `false` ＝ 这种块不接这条快路，
+   * 调用方退回重建（只读/定义行、引述头、分割线、露面行等）。
    *
-   * 为什么限定默认类型的可写行：这些行的 DOM 骨架只由行结构决定，正文变化不会
-   * 改变身体/管理档/别名头；其余类型的占位与身体可见性分支更多，交给完整渲染。
+   * ⚠️ 身体宿主必须在这条快路里原封不动：代码/HTML 块的 iframe、查询体、媒体体
+   * 都挂在宿主下；换宿主就是把缓存的身体实例搬家，iframe 会因重新挂载而刷新。
+   * 正文变化只动名字行与派生属性，不改变身体/管理档/别名头。
    */
   private patchRowText(el: HTMLElement, r: VisibleRow): boolean {
     const b = r.block
-    if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE || isReadonlyBlock(b) || isPropDefBlock(b)) return false
+    if (isReadonlyBlock(b) || isPropDefBlock(b)) return false
     if (el.dataset.quoteHead !== undefined || el.dataset.quoteLine !== undefined) return false
+    if (blockTypeOf(b) === DIVIDER_TYPE || embedRefOf(b) !== null) return false
     const tx = rowTxEl(el)
     if (!tx) return false
     const find = (id: string) => this.ed.store.find(id)
@@ -2613,19 +2616,30 @@ export class RenderOps {
     if (tx.childNodes.length === 1 && tx.firstChild instanceof HTMLBRElement && tx.parentElement?.querySelector(':scope > .blk-tags')) {
       tx.replaceChildren(makeCaretAnchor())
     }
-    if (this.ed.presentation === 'document' && r.depth === 1 && isEmptyContent(b.content)) tx.dataset.hint = t('ui.doc.bodyHint')
+    const empty = isEmptyContent(b.content)
+    const bodyHidden = el.dataset.bodyCollapsed === '1' || el.dataset.collapsed === '1'
+    if (this.ed.presentation === 'document' && r.depth === 1 && empty) tx.dataset.hint = t('ui.doc.bodyHint')
     else delete tx.dataset.hint
-    if (isEmptyContent(b.content)) {
-      if (
-        this.ed.presentation === 'document' &&
-        r.depth === 0 &&
-        el.dataset.alias !== '1' &&
-        el.dataset.quoteHead === undefined
-      ) {
-        if (tx.dataset.ph === undefined) tx.dataset.ph = t('ui.doc.untitled')
+    if (blockTypeOf(b) === DEFAULT_BLOCK_TYPE) {
+      if (empty) {
+        if (
+          this.ed.presentation === 'document' &&
+          r.depth === 0 &&
+          el.dataset.alias !== '1' &&
+          el.dataset.quoteHead === undefined
+        ) {
+          if (tx.dataset.ph === undefined) tx.dataset.ph = t('ui.doc.untitled')
+        } else {
+          delete tx.dataset.ph
+        }
       } else {
         delete tx.dataset.ph
+        delete tx.dataset.phReadonly
       }
+    } else if (empty) {
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKindOf(b))
+      if (ph !== null) tx.dataset.ph = ph
+      else delete tx.dataset.ph
     } else {
       delete tx.dataset.ph
       delete tx.dataset.phReadonly
@@ -2634,6 +2648,7 @@ export class RenderOps {
     const meta = rowMarkerMetaOf(b, r, this.ed.headingOffset, find, mirrorRoot)
     if (meta.markerQuiet) el.dataset.markerQuiet = '1'
     else delete el.dataset.markerQuiet
+    this.syncNameHidden(el, b)
     return true
   }
 
@@ -3106,15 +3121,31 @@ export class RenderOps {
     this.refreshNameHidden(id)
   }
 
-  /** 按**此刻的内容**重判这一行要不要藏名字行（编辑期与失焦都走这一份）。 */
+  /** 按**此刻的内容**重判这一行要不要藏名字行（编辑期、内容补丁与失焦走同一份）。 */
   private refreshNameHidden(id: string): void {
     if (id === '') return
     const el = this.ed.blockEl(id)
     const b = this.ed.store.find(id)
     if (!el || !b) return
+    this.syncNameHidden(el, b)
+  }
+
+  /**
+   * 名字行与行 chrome 有两个内容派生的格（`data-name-hidden`／`data-row-chrome`）：
+   * 只改正文时必须原地更新，不能为它们换掉整行（身体宿主会跟着搬家）。
+   */
+  private syncNameHidden(el: HTMLElement, b: Block): void {
     const bodyHidden = el.dataset.bodyCollapsed === '1' || el.dataset.collapsed === '1'
-    if (nameRowHidden(b, bodyHidden, assetNameKindOf(b))) el.dataset.nameHidden = '1'
-    else delete el.dataset.nameHidden
+    if (nameRowHidden(b, bodyHidden, assetNameKindOf(b))) {
+      el.dataset.nameHidden = '1'
+      const chrome = el.querySelector(
+        ':scope > .blk-tags, :scope > .blk-code-lang, :scope > .blk-doc-badge, :scope > .blk-cite, :scope > .blk-kind, :scope > .blk-flow > .blk-tags',
+      )
+      el.dataset.rowChrome = chrome ? 'flow' : 'none'
+    } else {
+      delete el.dataset.nameHidden
+      delete el.dataset.rowChrome
+    }
   }
 
   /* ----------------------------------------------- 备注区间的常显标记 */
