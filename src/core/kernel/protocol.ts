@@ -36,6 +36,8 @@ export type KernelUndo =
 
 export interface KernelTxMeta {
   origin?: TxOrigin
+  /** 只用于远端历史数据重放；不允许运行自动化或记录本地撤销。 */
+  replay?: 'sync'
   undo?: KernelUndo
   /** 这只是这个动作的第一步/后续（仅诊断/审计）；分组由 undo.mode 决定 */
   action?: string

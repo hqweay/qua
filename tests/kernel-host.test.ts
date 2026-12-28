@@ -200,3 +200,28 @@ test('面侧客户端对真宿主：整份替换与整库备份都办得成（�
   assert.equal(backup?.status, 'ok')
   assert.match(String(backup?.path), /before-reset/)
 })
+
+test('宿主 SQLite：旧自动化只准同步机器重放，保值不执行；日常写仍拒绝且整批不落盘', async (t) => {
+  const { seed, ask } = await fixture(t)
+  const legacy = { enabled: true, triggers: ['manual'], steps: [{ cmd: 'old-command', args: { value: 'retained' } }] }
+  const ops = [
+    { e: 'prop', block: seed.id, name: 'fixture-common', op: 'set', value: 'kept', at: 2 },
+    { e: 'prop', block: seed.id, name: '_automation', op: 'set', value: legacy, at: 2 },
+  ]
+  for (const meta of [{ origin: 'user' }, { origin: 'machine' }, { origin: 'user', replay: 'sync', undo: { mode: 'none' } }]) {
+    const rejected = await ask('win-a', { op: 'tx', ops, meta })
+    assert.equal(rejected.ok, false, '不得把一般用户/机器写伪装成同步')
+    assert.match(rejected.error?.message ?? '', /invalid value for system prop "_automation"/)
+    const r = await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })
+    assert.ok(!r.result.rows.props.some((p: Record<string, unknown>) => p.name === 'fixture-common'))
+  }
+  const meta = { origin: 'machine', replay: 'sync', undo: { mode: 'none' } }
+  const accepted = await ask('win-a', { op: 'tx', ops, meta })
+  assert.equal(accepted.ok, true, JSON.stringify(accepted.error))
+  assert.equal(accepted.result.recorded, false)
+  assert.deepEqual(accepted.result.extraOps, [])
+  const r = await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })
+  const rows = r.result.rows.props as Record<string, unknown>[]
+  assert.deepEqual(JSON.parse(String(rows.find((p) => p.name === '_automation')?.value)), legacy)
+  assert.equal(JSON.parse(String(rows.find((p) => p.name === 'fixture-common')?.value)), 'kept')
+})

@@ -593,7 +593,8 @@ export class KernelHost {
     const before = captureBefore(this.model.store, ops)
     let initialCapture: UndoCapture = { before: [], after: [] }
     if (ops.length > 0) {
-      const applied = applyOpsToModel(this.model.store, ops)
+      const replay = meta.replay === 'sync' && meta.origin === 'machine' && meta.undo?.mode === 'none'
+      const applied = applyOpsToModel(this.model.store, ops, replay ? 'replay' : 'write')
       initialCapture = applied.capture
     }
     // 自动化：宿主权威模型上跑反应（只对 user origin；machine 静默）

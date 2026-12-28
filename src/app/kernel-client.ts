@@ -39,6 +39,7 @@ export interface KernelClient {
   backupLibrary(label: string): Promise<{ status?: unknown; path?: unknown; error?: unknown } | null>
   tx(ops: readonly Op[], meta?: {
     origin?: TxOrigin
+    replay?: 'sync'
     undo?: unknown
     purged?: readonly string[]
     replace?: boolean

@@ -12,6 +12,7 @@ import { MemoryKb } from '../core/kb/memory.ts'
 import { applyOps, cellsOf, snapshotValue, type BlockCells, type Placement, type TouchedBlock } from '../core/kb/diff.ts'
 import { captureOf, mergeCapture, type TouchedState, type UndoCapture } from '../core/kb/scoped.ts'
 import type { Op } from '../core/kb/types.ts'
+import type { SystemPropContext } from '../core/props/system-props.ts'
 import type { Workspace } from '../core/infra/workspace.ts'
 import { rowsToWorkspace, type RawLibraryRows } from '../core/storage/db-rows.ts'
 import { WORKSPACE_VERSION } from '../core/storage/shape.ts'
@@ -176,9 +177,10 @@ export function touchedBlocksOf(
 export function applyOpsToModel(
   store: BlockStore,
   ops: readonly Op[],
+  context: SystemPropContext = 'replay',
 ): { capture: UndoCapture; before: Map<string, OpsBefore> } {
   const before = captureBefore(store, ops)
-  applyOps(store.blocks, ops, store.undoLookup())
+  applyOps(store.blocks, ops, store.undoLookup(), context)
   store.apply(ops)
   return { capture: captureAfter(store, ops, before), before }
 }

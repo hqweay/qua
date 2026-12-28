@@ -42,7 +42,7 @@ import { walkForest } from '../model/walk.ts'
 import type { Anno } from '../model/runs.ts'
 import { canCarryContent, isMathBlock, mathContentHasDisplay } from '../model/types.ts'
 import { sameValue } from '../infra/same-value.ts'
-import { systemPropViolation } from '../props/system-props.ts'
+import { systemPropViolation, type SystemPropContext } from '../props/system-props.ts'
 import type { Op, ForestLookup, BlockPatch } from './types.ts'
 import { validate } from './validate.ts'
 
@@ -422,7 +422,7 @@ export function diffTouched(touched: Iterable<TouchedBlock>): Op[] {
  *               不再摊平整库 —— 撤销一次单块编辑的 ⌘Z 靠它从 O(整库) 变成 O(动过的块)。
  *               必须是**同一份森林**的索引；批内新建的块由本地表接住，不依赖它。
  */
-export function applyOps(forest: Block[], ops: readonly Op[], lookup?: ForestLookup): void {
+export function applyOps(forest: Block[], ops: readonly Op[], lookup?: ForestLookup, context: SystemPropContext = 'replay'): void {
   /**
    * **收端门**：这批 op 先验再吃，违规抛错、森林一个字节不动（校验只读）。
    *
@@ -430,7 +430,7 @@ export function applyOps(forest: Block[], ops: readonly Op[], lookup?: ForestLoo
    * **不是本地产出的流**——撤销/回放的日志（`store.undo`）、将来的远端 op 流。
    * 同一个函数（`validate`）服务两条路：发侧拦「这次能不能写」，收端拦「这批能不能应用」。
    */
-  const violations = validate(forest, ops, lookup)
+  const violations = validate(forest, ops, lookup, context)
   if (violations.length > 0) {
     const v = violations[0]!
     throw new Error(`kb: op batch rejected at #${v.index} (${v.blockId ?? '—'}): ${v.reason}`)

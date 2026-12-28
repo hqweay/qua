@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assetGapNoticesOf } from '../src/core/sync/asset-gaps.ts'
+import { assertAssetSyncSucceeded, assetGapNoticesOf } from '../src/core/sync/asset-gaps.ts'
 
 test('只有「还不在桶里」⇒ 只提这一句', () => {
   assert.deepEqual(assetGapNoticesOf({ ok: true, uploaded: 0, downloaded: 0, missing: ['a', 'b'], unreadable: [] }), [
@@ -33,4 +33,10 @@ test('没有缺口、主进程报错、没有桥 ⇒ 一句都不提，也不抛
   assert.deepEqual(assetGapNoticesOf({ ok: true, missing: [], unreadable: [] }), [])
   assert.deepEqual(assetGapNoticesOf({ ok: false, error: 'no-library' }), [])
   assert.deepEqual(assetGapNoticesOf(undefined), [])
+})
+
+test('资产传输 IPC 失败不等于零缺口成功，保留原因并拒绝错误回执', () => {
+  assert.doesNotThrow(() => assertAssetSyncSucceeded({ ok: true, missing: ['a'] }))
+  assert.throws(() => assertAssetSyncSucceeded({ ok: false, error: 'network down' }), /network down/)
+  assert.throws(() => assertAssetSyncSucceeded(undefined), /invalid asset sync response/)
 })

@@ -607,12 +607,17 @@ export class SyncService {
      * 就永远不重试。并集让失败变成「下一轮再试」，直到成功或引用被删。
      */
     const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING))
+    const referenced = mergeAssetRefs(deps.referenced, pending)
+    // 先保存待重试缺口；若传输抛错（还来不及返回 missing/unreadable）也不忘掉引用。
+    const local = deps.assets()
+    const retry = mergeAssetRefs(pending, deps.referenced.filter((hash) => !local.has(hash)))
+    this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(pendingAssetsOf({ missing: retry, unreadable: [] })))
     const result = await syncAssets({
       deps: {
         store,
         sealer: this.sealerFor(rk),
         epoch: this.keyState()?.epoch ?? 1,
-        local: deps.assets,
+        local: () => local,
         openRead: deps.openRead,
         writeFile: deps.writeFile,
         scratchPath: deps.scratchPath,
@@ -620,7 +625,7 @@ export class SyncService {
         readManifest: (hash) => this.readAssetManifest(store, rk, hash),
         writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),
       },
-      referenced: mergeAssetRefs(deps.referenced, pending),
+      referenced,
     })
     // 只留这一轮仍然缺的（哪些算缺、为什么「读不出」也重试，见 `pendingAssetsOf`）
     this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(pendingAssetsOf(result)))

@@ -193,7 +193,7 @@ import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type Ai
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
-import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
+import { assertAssetSyncSucceeded, assetGapNoticesOf } from './core/sync/asset-gaps.ts'
 import { isTargetKind, type TargetIssue, type TargetKind } from './core/sync/target.ts'
 import { createAutoSync } from './app/sync/auto-sync.ts'
 import { setupMedia } from './app/wiring/media.ts'
@@ -214,7 +214,7 @@ import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
 import type { SyncRootRange } from './core/storage/sync-order.ts'
 import { SyncEngine, type SnapshotInfo, type SyncBlockEntry } from './core/sync/engine.ts'
-import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face.ts'
+import { pullWithAssets, pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face.ts'
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
@@ -3827,29 +3827,33 @@ async function runSyncOnce(): Promise<
      * 的收敛成 `missing`（与同步缺口提示同一份事实）。
      */
     markAssetsPending(refs)
-    const result = await bridge.syncAssets?.(refs)
-    toastAssetGaps(result)
-    const fetched = fetchedAssetMetasOf(result)
-    if (fetched.length > 0) {
+    try {
+      const result = await bridge.syncAssets?.(refs)
+      assertAssetSyncSucceeded(result)
+      toastAssetGaps(result)
+      const fetched = fetchedAssetMetasOf(result)
+      if (fetched.length > 0) {
+        /**
+         * 只登记 + 通知，**不整屏重画**：资产到达不是结构变化，订阅者已经只重画
+         * 引用了这些 hash 的那几行（所有活编辑器、查询卡、抽屉、角标）。
+         * 整屏 `renderAll` 对视图体没有增量——查询体是跨重画搬回不重建的实例——
+         * 却会打断正在输入的那一行，并多付一次全屏测量。
+         */
+        primeFetchedAssets(fetched)
+        /**
+         * **到达事件②（OCR）**：同步落地的字节。不能靠开库缺格扫描兜这条——
+         * `session.ts` 的补尺寸/重建在 session 建立时跑，而启动同步在 renderer 启动后
+         * 才跑；新设备 bootstrap 的图全在扫描之后落行，靠扫只能等下一次启动。
+         */
+        ensureOcrForMetas(fetched)
+      }
       /**
-       * 只登记 + 通知，**不整屏重画**：资产到达不是结构变化，订阅者已经只重画
-       * 引用了这些 hash 的那几行（所有活编辑器、查询卡、抽屉、角标）。
-       * 整屏 `renderAll` 对视图体没有增量——查询体是跨重画搬回不重建的实例——
-       * 却会打断正在输入的那一行，并多付一次全屏测量。
+       * 不在 `fetched` 里的引用结束了「在途」：远端没有、读不出、或这一轮没轮到。
+       * 它们要按缺失画——等下一轮 pending 并集再拉到时，会重新登记在途。
        */
-      primeFetchedAssets(fetched)
-      /**
-       * **到达事件②（OCR）**：同步落地的字节。不能靠开库缺格扫描兜这条——
-       * `session.ts` 的补尺寸/重建在 session 建立时跑，而启动同步在 renderer 启动后
-       * 才跑；新设备 bootstrap 的图全在扫描之后落行，靠扫只能等下一次启动。
-       */
-      ensureOcrForMetas(fetched)
+    } finally {
+      settlePendingAssets(refs)
     }
-    /**
-     * 不在 `fetched` 里的引用结束了「在途」：远端没有、读不出、或这一轮没轮到。
-     * 它们要按缺失画——等下一轮 pending 并集再拉到时，会重新登记在途。
-     */
-    settlePendingAssets(refs)
   }
 
   try {
@@ -4007,30 +4011,18 @@ async function runSyncOnce(): Promise<
       const ids = changes.ids ?? []
       pushedPacks = await pushDirty(readFace, tick, ids, changes.watermark ?? 0, collect)
     }
-    const pulled = await engine.pull()
-    if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
-    syncRuntime.waiting = pulled.waiting.length
-
-    /**
-     * **真并发的输家已经落成 `#conflict:*` 格**（引擎侧，`applyPack` 里做的），
-     * 这里只把「这一轮有几条冲突」报给用户。界面上的冲突卡片是另一件事
-     * （解决冲突要交互，不是一句提示）；这里只让用户知道「有东西要你看一眼」。
-     */
-    if (pulled.conflicts.size > 0) {
-      app.toast(t('ui.sync.conflictsFound', { n: String(pulled.conflicts.size) }), 'warn')
-    }
-
-    /**
-     * **资产同步**（在格之后）。
-     *
-     * 顺序有讲究：先同步格、再同步资产。反过来的话，另一台机器会先看到
-     * 「图片字节到了、但引用它的块还没到」——那一段时间里那份资产是孤儿。
-     * 反过来（块先到、字节后到）的中间态是「引用在、字节缺」，显示为
-     * 「资产缺失」，一个有名有姓的状态。
-     */
-    const referenced = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
-    // 拉不全的资产不阻塞同步，但要让用户知道（它们会显示「资产缺失」）
-    await syncAssetsNow(referenced)
+    // push 已完成。即使 pull 因历史规则或其他非法格失败，已发布的资产也要继续传；
+    // 该轮仍报告原 pull 失败，待修好后重试，不把失败伪装为成功。
+    const pulled = await pullWithAssets(async () => {
+      const result = await engine.pull()
+      if (result.packs > 0 || result.ops > 0) refreshAfterExternalWrite()
+      syncRuntime.waiting = result.waiting.length
+      if (result.conflicts.size > 0) {
+        app.toast(t('ui.sync.conflictsFound', { n: String(result.conflicts.size) }), 'warn')
+      }
+      return result
+    }, () => syncAssetsNow(assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })),
+    (error) => console.warn('[sync] assets after failed pull:', error))
 
     /**
      * **值得才拍快照**：日志涨到阈值就拍，不再和「上一份快照多大」比。
@@ -4354,10 +4346,24 @@ function buildSyncEngine(
         const l = blocks.undoLookup()
         return { block: l.get(id), parent: l.parentOf(id) }
       },
-      apply: (ops, opts) => {
+      apply: async (ops, opts) => {
         if (ops.length === 0) return
         /** purge 的旧 root 只有前态知道；普通编辑/新块也由它一并算出 */
         const snapRoots = snapshotRootsOfOps(ops, blocks.undoLookup())
+        const enqueue = () => {
+          applyingRemote = true
+          try {
+            return addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge, replay: 'sync' })
+          } finally {
+            applyingRemote = false
+          }
+        }
+        // 宿主是权威写者：先确认整个远端批次提交成功，再投影到面侧。
+        // 失败不改变面侧、引擎不推进游标，下一轮仍可原样重试。
+        if (kernelClient) {
+          const ack = await enqueue()
+          if (!ack?.ok) throw ack?.error ?? new Error('sync: inbound batch was not saved')
+        }
         applyOps(blocks.blocks, ops, blocks.undoLookup())
         blocks.apply(ops)
         /**
@@ -4378,12 +4384,7 @@ function buildSyncEngine(
           }
           if (hit.length > 0) onBlocks(hit)
         }
-        applyingRemote = true
-        try {
-          addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge })
-        } finally {
-          applyingRemote = false
-        }
+        if (!kernelClient) enqueue()
         scheduleSave()
       },
       /** 当前库编排事实（主语＝库）：引擎把它展开成 `l:` 格随同步走 */

@@ -540,23 +540,26 @@ export function setupPersistence(deps: PersistenceDeps) {
 
   function enqueueKernelTx(
     ops: readonly Op[],
-    meta: { origin?: TxOrigin; undo?: KernelUndo; purged?: readonly string[]; replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean },
+    meta: { origin?: TxOrigin; replay?: 'sync'; undo?: KernelUndo; purged?: readonly string[]; replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean },
     capture?: ScopedCapture,
-  ): void {
+  ): Promise<{ ok: true } | { ok: false; error: unknown }> | undefined {
     if (!kernelClient || ops.length === 0 && meta.replace !== true) return
     kernelPending++
     const p = kernelChain.then(async () => {
       try {
         const res = await kernelClient.tx(ops, meta)
         if (res.extraOps && res.extraOps.length > 0) deps.applyKernelOps?.(res.extraOps)
+        return { ok: true as const }
       } catch (e) {
         if (capture) rollbackProjection(capture)
         warnSaveFailed('refused', e)
+        return { ok: false as const, error: e }
       }
     }).finally(() => {
       kernelPending--
     })
-    kernelChain = p
+    kernelChain = p.then(() => undefined)
+    return p
   }
 
   async function flushKernel(): Promise<boolean> {
@@ -640,7 +643,7 @@ export function setupPersistence(deps: PersistenceDeps) {
      */
     addOps: (
       ops: readonly Op[],
-      opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean; purge?: boolean } = {},
+      opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean; purge?: boolean; replay?: 'sync' } = {},
     ) => {
       if (ops.length > 0) deps.onEdit?.()
       if (kernelClient) {
@@ -650,14 +653,14 @@ export function setupPersistence(deps: PersistenceDeps) {
             if (op.e === 'block' && op.op === 'exist' && op.state === 'purged') purged.push(op.id)
           }
         }
-        enqueueKernelTx(ops, {
+        return enqueueKernelTx(ops, {
           origin: 'machine',
+          ...(opts.replay === 'sync' ? { replay: 'sync' as const } : {}),
           undo: { mode: 'none' },
           ...(opts.snapshotRoots !== undefined ? { snapshotRoots: opts.snapshotRoots } : {}),
           ...(opts.snapshotAll === true ? { snapshotAll: true } : {}),
           ...(purged.length > 0 ? { purged } : {}),
         })
-        return
       }
       pendingOps.push(...ops)
       /**

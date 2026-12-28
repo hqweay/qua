@@ -124,3 +124,28 @@ export async function pushFullPass(
   if (tail.pushed) packs++
   return packs
 }
+
+/**
+ * 已成功 push 的格可能引用尚未传输的资产。即使随后的 pull 被拒收，仍尝试本轮资产
+ * 同步，让对端可拿到已发布引用的字节。保留原 pull 错误，不推进其游标、不伪报成功。
+ * push 未完成时调用方不进入本函数。
+ */
+export async function pullWithAssets<T>(
+  pull: () => Promise<T>,
+  assets: () => Promise<void>,
+  onAssetFailure: (error: unknown) => void,
+): Promise<T> {
+  let result: T
+  try {
+    result = await pull()
+  } catch (error) {
+    try {
+      await assets()
+    } catch (assetError) {
+      onAssetFailure(assetError)
+    }
+    throw error
+  }
+  await assets()
+  return result
+}

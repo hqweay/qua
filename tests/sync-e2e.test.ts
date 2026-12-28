@@ -25,6 +25,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Op } from '../src/core/kb/types.ts'
 import { validate } from '../src/core/kb/validate.ts'
+import { readAutomation } from '../src/core/automation/automation.ts'
 import type { CellVersion } from '../src/core/sync/cells.ts'
 import { SyncEngine, parsePackName, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
@@ -1021,4 +1022,36 @@ test('purge：没有脏块的 push 也要把墓碑发出去（空批次的判据
   const pack = decodedPack(remote, rootKey, remote.packs().at(-1)!)
   assert.deepEqual(pack.purged, ['b1'])
   assert.deepEqual(pack.cells, [])
+})
+
+test('同步历史自动化：旧定义与新版定义同包加密往返；宿主拒绝时游标不动，重试一次且不重复', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const legacy = { enabled: true, triggers: [{ kind: 'prop', prop: 'p1' }], steps: [{ cmd: 'old-command', args: { value: 'retained' } }] }
+  const modern = { enabled: false, triggers: ['manual'], branches: [{ steps: [] }] }
+  const old = mkBlock('legacy', { props: { _automation: legacy } })
+  const fresh = mkBlock('modern', { props: { _automation: modern } })
+  const forest = [old, fresh, mkBlock('other data')]
+  normalizeOrds(forest)
+  const a = device({ dev: 'dev-legacy', store: remote, rootKey, forest: new BlockStore(forest) })
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  const b = device({ dev: 'dev-new', store: remote, rootKey, forest: new BlockStore([]) })
+  const apply = b.lib.apply.bind(b.lib)
+  let fail = true
+  b.lib.apply = async (ops, opts) => {
+    await Promise.resolve()
+    if (fail) { fail = false; throw new Error('synthetic host commit failure') }
+    await apply(ops, opts)
+  }
+  await assert.rejects(b.engine.pull(), /synthetic host commit failure/)
+  assert.equal(b.store.blocks.length, 0)
+  assert.equal((await b.book.load()).cursors()['dev-legacy'] ?? 0, 0)
+  const pulled = await b.engine.pull()
+  assert.equal(pulled.packs, 1)
+  assert.deepEqual(b.store.undoLookup().get(old.id)?.props?._automation, legacy)
+  assert.equal(readAutomation(b.store.undoLookup().get(old.id)!), null)
+  assert.deepEqual(readAutomation(b.store.undoLookup().get(fresh.id)!), modern)
+  assert.equal(forestFingerprint(b.store.blocks), forestFingerprint(a.store.blocks))
+  assert.equal((await b.engine.pull()).packs, 0)
+  assert.equal((await b.book.load()).cursors()['dev-legacy'], 1)
 })
