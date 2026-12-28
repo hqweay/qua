@@ -35,7 +35,7 @@ const unit = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <
 function isMask(v: unknown): v is Mask {
   if (!v || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
-  return typeof o.id === 'string' && o.id !== '' && unit(o.x) && unit(o.y) && unit(o.w) && unit(o.h) && o.w > 0 && o.h > 0
+  return typeof o.id === 'string' && o.id !== '' && unit(o.x) && unit(o.y) && unit(o.w) && unit(o.h) && o.x < 1 && o.y < 1 && o.w > 0 && o.h > 0 && o.x + o.w <= 1 && o.y + o.h <= 1
 }
 
 export function isMaskList(v: unknown): boolean {
@@ -88,10 +88,15 @@ export function maskFrom(x0: number, y0: number, x1: number, y1: number): Omit<M
 
 /** 拖动：整个框留在图里 */
 export function moveMask(m: Mask, dx: number, dy: number): Mask {
-  return { ...m, x: Math.max(0, Math.min(1 - m.w, m.x + dx)), y: Math.max(0, Math.min(1 - m.h, m.y + dy)) }
+  // 极小尺寸下 `1 - size` 会舍入到 1，正宽高不能以 1 为起点。
+  const maxX = Math.min(1 - m.w, 1 - Number.EPSILON / 2)
+  const maxY = Math.min(1 - m.h, 1 - Number.EPSILON / 2)
+  return { ...m, x: Math.max(0, Math.min(maxX, m.x + dx)), y: Math.max(0, Math.min(maxY, m.y + dy)) }
 }
 
 /** 拖右下角 */
 export function sizeMask(m: Mask, dx: number, dy: number): Mask {
-  return { ...m, w: Math.max(MIN_MASK, Math.min(1 - m.x, m.w + dx)), h: Math.max(MIN_MASK, Math.min(1 - m.y, m.h + dy)) }
+  const size = (origin: number, current: number, delta: number): number =>
+    delta === 0 ? current : Math.min(1 - origin, Math.max(MIN_MASK, current + delta))
+  return { ...m, w: size(m.x, m.w, dx), h: size(m.y, m.h, dy) }
 }
