@@ -221,7 +221,7 @@ import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
 import type { TagNavState } from './tag-nav-core.ts'
-import { braceCloze, selectedClozes, tryCardMarker } from './card-ops.ts'
+import { braceCloze, selectedClozes, tryCardMarker, withCardTagCleanup } from './card-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -1337,7 +1337,8 @@ export class BlockEditor {
       // 「活动编辑器」兜底会把跨表面的一笔写记到别的编辑器头上，那台就跳过重画，
       // 界面停在拖拽前。
       const task = (tx: Tx) => {
-        const r = fn(this.noStructure ? lockedTx(tx) : tx)
+        const edit = withCardTagCleanup(this, tx)
+        const r = fn(this.noStructure ? lockedTx(edit) : edit)
         this.struct.keepWritableSlots(tx)
         return r
       }
@@ -4691,6 +4692,7 @@ export class BlockEditor {
      *    它记的是「改动之前」的选区与这一动作的捕获袋。
      */
     const wasReference = isEmbedBlock(block)
+    const propsRev = this.store.propsRevision
     this.beginUndoEntry()
     this.write((tx) => {
       tx.patch(id, (b) => writeBlockContent(b, next))
@@ -4705,7 +4707,7 @@ export class BlockEditor {
       this.contentRepaintPending.delete(id)
       // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
       // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
-      this.renderBlock(id, !mirrorFlipped)
+      this.renderBlock(id, !mirrorFlipped && propsRev === this.store.propsRevision)
       if (!wasReference && this.isLiveAutoMirrorRow(id)) {
         // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
         if (this.selectMirrorElement(id)) this.focusSelf({ preventScroll: true })

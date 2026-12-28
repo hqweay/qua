@@ -3,7 +3,7 @@
  *
  * 范围可以叠加：文件夹、标签、几天日记勾在一起，同一张卡只出现一次。
  */
-import { dateOfMs, dayStartMs } from '../identity/journal.ts'
+import { dateOfMs, dayStartMs, shiftISO } from '../identity/journal.ts'
 import type { DocNode } from './groups.ts'
 import type { CardRow } from './rows.ts'
 import { dueFrom } from './schedule.ts'
@@ -39,7 +39,8 @@ export function rowsIn(rows: readonly CardRow[], scopes: readonly CardScope[], e
 /** 今天还能学几张新卡（跨范围共用一个额度） */
 export function newLeft(rows: readonly CardRow[], perDay: number, now: number): number {
   const today = dayStartMs(dateOfMs(now))
-  return Math.max(0, perDay - rows.filter((r) => r.first !== undefined && r.first >= today).length)
+  const tomorrow = dayStartMs(shiftISO(dateOfMs(now), 1))
+  return Math.max(0, perDay - rows.filter((r) => r.first !== undefined && r.first >= today && r.first < tomorrow).length)
 }
 
 export interface CardCounts {

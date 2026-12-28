@@ -2097,6 +2097,7 @@ export const MSG = {
   'cmd.card.merge': '合成一张卡',
   'ui.card.chip': '{n} 张卡',
   'ui.card.noneHere': '这一行还没有卡',
+  'ui.card.unmakeArrow': '取消箭头卡',
   'ui.card.kForward': '正面',
   'ui.card.kBack': '反面',
   'ui.card.kMask': '遮挡',

@@ -1997,6 +1997,7 @@ const cardPanel = setupCardPanel({
   rowEl: (id) => ed.blockEl(id) ?? mainEd.blockEl(id),
   editMasks: (id) => void cards.editMasks(id),
   note: (id) => void registry.invoke('core.notes/create', { blockId: id }, 'view'),
+  unmakeArrow: (id) => void registry.invoke('core.card/unmake', { blockId: id }, 'view'),
 })
 setCardBadgeSource({
   panel: (id, chip) => void cardPanel.open(id, null, chip),

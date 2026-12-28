@@ -470,6 +470,7 @@ export const EN3 = {
   'cmd.card.merge': 'Merge into one card',
   'ui.card.chip': '{n} cards',
   'ui.card.noneHere': 'No cards on this line yet',
+  'ui.card.unmakeArrow': 'Remove card arrow',
   'ui.card.kForward': 'Front',
   'ui.card.kBack': 'Back',
   'ui.card.kMask': 'Occlusion',
