@@ -322,6 +322,21 @@ const CORPUS: string[] = [
   "[x](https://example.com 'single')",
   '[x](https://example.com "a (b) \\"c\\"")',
   '[x](https://example.com "line1\nline2")',
+  '**==粗高==**',
+  '==**粗高**==',
+  '==abc==、==xyz==',
+  '==a [内](https://e.test) b==',
+  '==a **b** c==',
+  '[a [nested] label](https://e.test/a_(b) "line one\nline two")',
+  '[a \\] close](https://e.test)',
+  '[left \\[ a](https://e.test)',
+  '[a [b [c]] d](https://e.test)',
+  '[a \\[b\\] d](https://e.test)',
+  '[\\[x\\] hello](https://e.test)',
+  '[a *[b]* c](https://e.test)',
+  '==a==**==b==**',
+  '[a `x]` b](https://e.test)',
+  '==😀==',
 ]
 
 for (const source of CORPUS) {

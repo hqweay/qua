@@ -19,7 +19,9 @@ function linkHandler(node: Link, _parent: Parents | undefined, state: State, inf
   // 外部链接沿用旧出口的 `<地址>` 形状；块内深链（qua://）旧出口本来就是裸地址
   const open = /^qua:\/\//.test(node.url) ? '' : '<'
   const close = open === '<' ? '>' : ''
+  const subexit = state.enter('label')
   const label = state.containerPhrasing(node, { ...info, before: '[', after: `](${open}` })
+  subexit()
   exit()
   let title = ''
   if (node.title) {

@@ -525,14 +525,15 @@ function blockHref(b: Block, ctx: WriteCtx): Link {
   return linkNode(titleOf(b, ctx.find), blockUrl(b.id, ctx))
 }
 
-/** 格式包层（wrapMarksOf 按外层→内层顺序给出：underline 最外、bold 最内；code 是叶子） */
-type WrapMark = 'underline' | 'strike' | 'italic' | 'bold'
+/** 格式包层（wrapMarksOf 按外层→内层顺序给出；code 是叶子） */
+type WrapMark = 'highlight' | 'underline' | 'strike' | 'italic' | 'bold'
 
 function wrapMarksOf(r: Run): readonly WrapMark[] {
   if (!isMarkable(r)) return []
   const m = r.marks
   if (!m) return []
   const out: WrapMark[] = []
+  if (m.bg === 'yellow') out.push('highlight')
   if (m.underline) out.push('underline')
   if (m.strike) out.push('strike')
   if (m.italic) out.push('italic')
@@ -614,7 +615,8 @@ function wrapMarkSpan(kind: WrapMark, inner: MdInline[]): MdInline[] {
   const out: MdInline[] = []
   if (lead !== '') out.push({ type: 'text', value: lead })
   if (body.length > 0) {
-    if (kind === 'underline') out.push({ type: 'html', value: '<u>' }, ...body, { type: 'html', value: '</u>' })
+    if (kind === 'highlight') out.push({ type: 'html', value: '==' }, ...body, { type: 'html', value: '==' })
+    else if (kind === 'underline') out.push({ type: 'html', value: '<u>' }, ...body, { type: 'html', value: '</u>' })
     else if (kind === 'strike') out.push({ type: 'delete', children: body })
     else if (kind === 'italic') out.push({ type: 'emphasis', children: body })
     else out.push({ type: 'strong', children: body })
