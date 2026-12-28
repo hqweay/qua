@@ -353,10 +353,10 @@
     var(--ui-blk-gutter, 0px) + var(--plate-level, var(--quote-depth, var(--depth, 0))) * var(--ui-indent) - var(--ui-gutter-shift) - 4px
   );
 }
-.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land]) {
+.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land], .page-travel) {
   z-index: var(--ui-z-plate);
 }
-.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land])::after {
+.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land], .page-travel)::after {
   content: '';
   position: absolute;
   z-index: -1;
@@ -365,6 +365,10 @@
   border-radius: var(--ui-radius-lg);
   background: var(--ui-accent-soft);
   pointer-events: none;
+}
+/* 聚焦往返时，移动的字要能遮住背后退场的文字。原有选区仍由自己的底板着色。 */
+.blk.page-travel:not([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land])::after {
+  background: var(--ui-surface);
 }
 .blk[data-textsel-block]::after {
   background: var(--ui-textsel-block-bg);

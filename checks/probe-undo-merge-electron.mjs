@@ -110,6 +110,41 @@ try {
   await press('ControlOrMeta+z')
   await page.waitForFunction((blockId) => window.__qua.__editor.blockEl(blockId), split)
   check(await page.evaluate((blockId) => window.__restored.filter((a) => a.blockId === blockId && a.id === 'qua-edit').length, split), 1, '撤回合并只让恢复的块入场一次')
+
+  // 删块后光标在下一行。恢复的行还在屏内时，不能再按光标行的位置把整屏拉走。
+  const removed = await page.evaluate((blockId) => {
+    const q = window.__qua
+    const ed = q.__editor
+    const ids = [blockId]
+    for (let i = 0; i < 40; i++) ids.push(ed.insert.insertBlockAfter(ids.at(-1), `Line ${i}`))
+    const target = ids.at(-4)
+    q.focusBlock(target, 3)
+    ed.blockEl(target).scrollIntoView({ block: 'center' })
+    return target
+  }, split)
+  await press('Escape')
+  await press('Delete')
+  await page.waitForFunction((key) => !window.__qua.__editor.blockEl(key), removed)
+  await page.evaluate(() => {
+    const scroll = document.querySelector('#scroll')
+    const top = scroll.scrollTop
+    if (top <= 0 || top >= scroll.scrollHeight - scroll.clientHeight) throw new Error('撤回前应停在可滚动页面中段')
+    let drift = 0
+    let frame
+    const sample = () => {
+      drift = Math.max(drift, Math.abs(scroll.scrollTop - top))
+      frame = requestAnimationFrame(sample)
+    }
+    sample()
+    window.__stopDrift = () => {
+      cancelAnimationFrame(frame)
+      return Math.max(drift, Math.abs(scroll.scrollTop - top))
+    }
+  })
+  await press('ControlOrMeta+z')
+  await page.waitForFunction((key) => window.__qua.__editor.blockEl(key), removed)
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.id === 'qua-edit').map((a) => a.finished)))
+  check(await page.evaluate(() => window.__stopDrift()), 0, '撤回屏内删除时，每帧视口偏移都应为零')
 } finally {
   await app.close()
   try {

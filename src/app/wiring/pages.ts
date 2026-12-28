@@ -51,6 +51,7 @@ import {
   type Block,
   type CenterBodyRef,
   type CenterPlace,
+  type CenterView,
   type ClosedTab,
   type DerivedCardId,
   type Doc,
@@ -73,7 +74,7 @@ import type { CiteLocator } from '../../core/relations/cite.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { loadFeedWindow, type FeedGeometry } from '../feed-window.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
-import { arrive, markNavigation } from '../../ui/motion.ts'
+import { preparePageMotion, tabMotion, type NavigationMotion } from '../../ui/motion.ts'
 import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
 import type { TxRun } from '../commands/types.ts'
@@ -91,7 +92,7 @@ export interface SplitPort {
   focusedTab: () => string | null
   focusMain: () => void
   /** 当前副面板换成这张页签 */
-  showTab: (tabId: string) => void
+  showTab: (tabId: string, motion?: NavigationMotion) => void
   /** 副面板里的页签换了内容（跳转／前进后退）：按新的 `activeId` 重建这一格 */
   reload: (tabId: string, motion?: NavigationMotion) => void
   /** 把副面板此刻的位置收回页签状态 */
@@ -102,8 +103,6 @@ export interface SplitPort {
   yieldToMain: () => string | null
   reset: () => void
 }
-
-export type NavigationMotion = { kind: 'focus' | 'return'; targetId: string } | { kind: 'arrive' }
 
 export type PagesDeps = {
   /** 分屏（晚于本节装配；没有就是单屏） */
@@ -612,6 +611,7 @@ export function setupPages(deps: PagesDeps) {
     invalidateWarm()
     deps.setEd(deps.getMainEd())
     tab.place = { kind: 'surface', ref: point.ref, ...(point.state !== undefined ? { state: point.state } : {}) }
+    const settleIn = prepareScreen(tab)
     if (point.state !== undefined) deps.surfacePlace.restore(point.ref, point.state)
     deps.onSurface?.(point.ref)
     deps.syncCrumbs(true)
@@ -720,7 +720,7 @@ export function setupPages(deps: PagesDeps) {
     return tab
   }
 
-  /** 同一屏重画不重播；块根 id 用来从索引路径识别聚焦与返回。 */
+  /** 记住换屏前的落点。页签可原地换内容，不能事后从页签反查。 */
   const screenOf = (tab: TabState) => {
     const place = tab.place
     return {
@@ -731,38 +731,43 @@ export function setupPages(deps: PagesDeps) {
             ? `${tab.id}/surface:${surfaceRefKey(place.ref)}`
             : `${tab.id}/${place.feed ? 'feed' : place.id}`,
       tabId: tab.id,
-      blockId: place.kind === 'block' && !place.feed ? place.id : null,
+      place,
+      forwardDepth: tab.nav.forward.length,
     }
   }
   let shown: ReturnType<typeof screenOf> | null = null
-  const navigationMotion = (fromId: string, toId: string): NavigationMotion => {
-    if (fromId === toId) return { kind: 'arrive' }
-    if (deps.kb.pathOf(toId).some((block) => block.id === fromId)) return { kind: 'focus', targetId: toId }
-    if (deps.kb.pathOf(fromId).some((block) => block.id === toId)) return { kind: 'return', targetId: fromId }
-    return { kind: 'arrive' }
+  // 日记流的 id 是今天，但屏上的每一天都是根，点其它天的子块也在这一屏内聚焦。
+  const containsBlock = (outer: CenterView, inner: CenterView): boolean =>
+    !inner.feed && kb.pathOf(inner.id).some((block) => outer.feed ? isJournal(block) : block.id === outer.id)
+
+  function zoomMotion(from: CenterPlace, to: CenterPlace): NavigationMotion | undefined {
+    if (from.kind !== 'block' || to.kind !== 'block' || sameCenterView(from, to)) return
+    if (containsBlock(from, to)) return { kind: 'focus', targetId: to.id }
+    if (containsBlock(to, from)) return { kind: 'return', targetId: from.id }
   }
 
-  /** 各入口装完一屏再比较，切视图、排序、刷新同一屏不重播。 */
-  function settleIn(): void {
-    const tab = currentTab()
-    if (!tab) return
+  /** 旧视图还在屏上时采样；调用返回的闭包必须在新视图装好后同步执行。 */
+  function prepareScreen(tab: TabState | null, motion?: NavigationMotion): () => void {
+    if (!tab) return () => {}
     const last = shown
     const next = screenOf(tab)
     shown = next
-    if (!last || last.key === next.key) return
-    if (last.tabId === next.tabId && last.blockId && next.blockId) {
-      const motion = navigationMotion(last.blockId, next.blockId)
-      if (motion.kind !== 'arrive' && markNavigation(deps.getMainEd().blockEl(motion.targetId), motion.kind)) return
+    if (!last || last.key === next.key) return () => {}
+    const mainEd = deps.getMainEd()
+    const { centerSurfaceEl } = deps.getChrome()
+    const play = preparePageMotion(mainEd.container, motion ?? zoomMotion(last.place, next.place) ?? {
+      kind: 'arrive', direction: next.forwardDepth > last.forwardDepth ? -1 : 1,
+    })
+    return () => {
+      if (next.place.kind === 'block' && centerSurfaceEl.hidden) play(mainEd.container)
     }
-    const { centerHeadEl, centerTabsEl } = deps.getChrome()
-    const title = centerTabsEl.querySelector<HTMLElement>('.center-tab[data-active="1"] .center-tab-title')
-    arrive(title && title.getClientRects().length > 0 ? title : centerHeadEl)
   }
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块落点装编辑器；面／空白交给表面宿主 */
-  function loadTab(tab: TabState): void {
+  function loadTab(tab: TabState, motion?: NavigationMotion): void {
     invalidateWarm()
     const mainEd = deps.getMainEd()
+    const settleIn = prepareScreen(tab, motion ?? tabMotion(tabs.map((t) => t.id), shown?.tabId, tab.id))
     deps.setEd(mainEd)
     const place = tab.place
     if (place.kind !== 'block') {
@@ -818,18 +823,18 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /** 主面板换成这张页签（不看分屏；调用方保证它没露在副面板里） */
-  function switchMain(tab: TabState): void {
+  function switchMain(tab: TabState, motion?: NavigationMotion): void {
     captureActive()
     activeTabId = tab.id
     syncNav()
-    loadTab(tab)
+    loadTab(tab, motion)
   }
 
   /**
    * 用户切到一张页签：已露在某一格 ⇒ 键盘过去；当前屏是副面板且它放得下 ⇒ 就地换；
    * 其余（日记流、设置、阅读面……只有主编辑器承载得了）落主面板。
    */
-  function activateTab(id: string): boolean {
+  function activateTab(id: string, motion?: NavigationMotion): boolean {
     initTabs()
     const tab = tabs.find((x) => x.id === id)
     if (!tab) return false
@@ -840,7 +845,7 @@ export function setupPages(deps: PagesDeps) {
     }
     const inPane = s !== null && s.focusedTab() !== null
     if (inPane && id !== activeTabId && paneCapable(tab)) {
-      s.showTab(id)
+      s.showTab(id, motion)
       emitTabs()
       return true
     }
@@ -853,7 +858,7 @@ export function setupPages(deps: PagesDeps) {
       emitTabs()
       return true
     }
-    switchMain(tab)
+    switchMain(tab, motion)
     return true
   }
 
@@ -923,14 +928,14 @@ export function setupPages(deps: PagesDeps) {
     const place = tab.place
     const existing = tabs.find((x) => tabShowsView(x, id, false))
     if (existing) {
-      activateTab(existing.id)
+      activateTab(existing.id, zoomMotion(place, existing.place))
       return
     }
     if (tab.pinned) {
       const made = makeTabWithRoots(id, false, rootsFor(b))
       if (!made) return
       tabs.splice(tabs.indexOf(tab) + 1, 0, made)
-      s.showTab(made.id)
+      s.showTab(made.id, zoomMotion(place, made.place))
       emitTabs()
       return
     }
@@ -942,14 +947,15 @@ export function setupPages(deps: PagesDeps) {
     retargetTab(tab, b)
     const next = ensureView(tab)
     next.state = (hasList(b, 'page') || isJournal(b) ? next.viewStates.get(viewKey(id, false, next.doc.viewRootId)) : undefined) ?? emptyViewState()
-    s.reload(tabId, navigationMotion(place.id, id))
+    s.reload(tabId, zoomMotion(place, tab.place) ?? { kind: 'arrive', direction: 1 })
     emitTabs()
   }
 
   /** 副面板里的前进／后退：跳过已删的块、只有主面板放得下的日记流，以及够不着的面落点 */
   function paneHistory(tab: TabState, dir: 'back' | 'forward'): boolean {
     if (tab.place.kind !== 'block') return false
-    const placeId = tab.place.id
+    const place = tab.place
+    const placeId = place.id
     const pinned = tab.pinned === true
     const from = tab.nav[dir]
     const to = tab.nav[dir === 'back' ? 'forward' : 'back']
@@ -997,7 +1003,7 @@ export function setupPages(deps: PagesDeps) {
         // 钉住页签的历史只读：不开改它，目标另开一张未钉住的页签（与主面板同口径）
         const existing = tabs.find((x) => x.id !== tab.id && tabShowsView(x, point.id, false))
         if (existing) {
-          activateTab(existing.id)
+          activateTab(existing.id, zoomMotion(place, point))
           emitTabs()
           return true
         }
@@ -1007,7 +1013,7 @@ export function setupPages(deps: PagesDeps) {
         const at = tabs.indexOf(tab)
         if (at < 0) return false
         tabs.splice(at + 1, 0, made)
-        split()?.showTab(made.id)
+        split()?.showTab(made.id, zoomMotion(place, point))
         emitTabs()
         return true
       }
@@ -1018,7 +1024,7 @@ export function setupPages(deps: PagesDeps) {
       to.push({ kind: 'block', id: placeId, feed: false, state: view.state })
       retargetTab(tab, b)
       ensureView(tab).state = point.state ?? emptyViewState()
-      s?.reload(tab.id, navigationMotion(placeId, point.id))
+      s?.reload(tab.id, zoomMotion(place, point) ?? { kind: 'arrive', direction: dir === 'back' ? -1 : 1 })
       emitTabs()
       return true
     }
@@ -1589,6 +1595,7 @@ export function setupPages(deps: PagesDeps) {
     const mainEd = deps.getMainEd()
     const cur = currentTab()
     const tab = cur && cur.place.kind === 'block' ? cur : undefined
+    const settleIn = prepareScreen(tab ?? null)
     const view = tab ? ensureView(tab) : null
     // 装载总是落进编辑器 ⇒ 面（若在前）让位；面不在前时这是一次幂等的空操作
     deps.onSurface?.(null)
@@ -1796,7 +1803,7 @@ export function setupPages(deps: PagesDeps) {
         const take = consumeBlankTab(active, existing, (tabId) => makePendingTab(id, feed, tabId))
         if (take.kind === 'switched') return false
       } else if (existing) {
-        activateTab(existing.id)
+        activateTab(existing.id, zoomMotion(active.place, existing.place))
         return false
       } else {
         const plan = centerNavPlan(

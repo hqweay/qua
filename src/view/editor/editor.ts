@@ -3906,6 +3906,8 @@ export class BlockEditor {
        */
       const nextSel = selResult ?? null
       this.sel = this.bsel.hasBlockSelection() ? null : nextSel
+      const sameRow = prevCaretId && this.sel?.aBlock === prevCaretId && this.sel.hBlock === prevCaretId
+      const before = sameRow ? this.blockEl(prevCaretId)?.getBoundingClientRect() : undefined
       this.reloadFromStore(false)
       const mirrorTarget =
         nextSel?.aBlock ??
@@ -3922,6 +3924,7 @@ export class BlockEditor {
           if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
           else this.restoreSel()
         } else {
+          if (before && prevCaretId) this.render.keepInputVisible(prevCaretId, before)
           this.restoreSel()
           this.landAfterHistory(prevCaretId, prevRow)
         }

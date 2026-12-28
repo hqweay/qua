@@ -1376,7 +1376,7 @@ export class RenderOps {
       this.renderAll()
       return
     }
-    const anchorTop = oldEl.getBoundingClientRect().top
+    const before = oldEl.getBoundingClientRect()
     // 重画会把旧行从树上摘下来一瞬（`textContent = ''`）：焦点若在旧行里（里层编辑岛
     // 正在输入），那一刻就被Chrome交给 body，插回去也不会自己回来 —— 正在输入的表面
     // 不能因为别人的一次结构编辑丢焦点 ⇒ 记下来，插回后原样请回去。
@@ -1425,14 +1425,21 @@ export class RenderOps {
         if (manageHost && this.ed.events.manageProps) this.ed.embeds.attachManageProps(block, manageHost)
       }
     }
-    // 清容器会把 scrollTop 夹到 0；按锚点行在视口里的纵向位置补回来（结构变化在它上方时也不漂）
-    const keptRow = this.ed.blockEl(anchorId)
-    if (keptRow) {
-      const delta = keptRow.getBoundingClientRect().top - anchorTop
-      if (delta !== 0) this.ed.port.scrollBy(delta)
-    }
+    this.keepInputVisible(anchorId, before, focusInside)
     // 旧行是原样换回的：光标标记与块选区漆层按换回后的 DOM 重打一遍
     this.repaintOverlays()
+  }
+
+  // renderAll 已保住视口。再追着光标行滚会把撤回补回的行高算两次。
+  // 只有行内控件正持有焦点，或原本可见的输入行被挤出视口，才保它的屏幕位置。
+  keepInputVisible(id: string, before: DOMRect, focusInside = false): void {
+    const after = this.ed.blockEl(id)?.getBoundingClientRect()
+    if (!after) return
+    const delta = after.top - before.top
+    if (Math.abs(delta) < 0.5) return
+    const { top, bottom } = this.ed.port.box()
+    const displaced = before.top >= top && before.bottom <= bottom && (after.top < top || after.bottom > bottom)
+    if (focusInside || displaced) this.ed.port.scrollBy(delta)
   }
 
   /**

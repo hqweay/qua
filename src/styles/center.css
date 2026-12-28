@@ -1035,6 +1035,19 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   color: var(--ui-text);
 }
 
+.page-departure {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  overflow: clip;
+  contain: strict;
+  pointer-events: none;
+  user-select: none;
+}
+.page-departure > .blk {
+  position: absolute;
+  margin: 0;
+}
 #scroll {
   flex: 1;
   overflow: auto;

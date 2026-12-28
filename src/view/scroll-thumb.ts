@@ -4,6 +4,8 @@
  * 浏览器的滚动条做不了淡入淡出：伪元素的颜色只能靠继承变量过渡，每一帧整片正文都要重算样式。
  * 这里是一颗独立元素，只动 transform 与 opacity。原生那条留着位置、涂成透明：沟宽不变，正文不左右跳。
  */
+import { FOLD_CURVE } from './editor/fold-motion.ts'
+import { rowsMoving } from './row-motion.ts'
 import { glideBy } from './wheel-glide.ts'
 
 const HIDE_MS = 600
@@ -35,6 +37,7 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
   if (!host || /Mac|iPhone|iPad/.test(navigator.platform)) return () => {}
   const el = document.createElement('div')
   el.className = 'scroll-thumb'
+  el.style.transformOrigin = 'top'
   el.setAttribute('aria-hidden', 'true')
   host.append(el)
   scroller.dataset.ownThumb = '1'
@@ -45,16 +48,38 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
   let over = false
   let view = 0
   let content = 0
+  let resizeMotion: Animation | undefined
   /** 按住时位置由指针说了算：长文档的总高边滚边修正，按内容反推会从指针底下滑走 */
   let held: { grab: number; at: number } | null = null
 
   const paint = (): void => {
     raf = 0
+    // 同一帧的 scroll 可以先于 ResizeObserver 到达。新滚动位配旧总高会先越过终点再退回来。
+    const nextView = scroller.clientHeight
+    const nextContent = scroller.scrollHeight
+    const resized = nextView === view && nextContent !== content
+    view = nextView
+    content = nextContent
     const spot = scroller.hidden ? null : thumbSpot(scroller.scrollTop, content, view, held?.at ?? null)
     el.hidden = spot === null
-    if (!spot) return
+    if (!spot) {
+      // 删到刚好一屏时，夹回顶部的 scroll 不应让下一次撤回闪出旧滑块。
+      delete el.dataset.on
+      resizeMotion?.cancel()
+      return
+    }
+    const animate = resized && el.dataset.on && !held && !over && rowsMoving() && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const before = animate ? el.getBoundingClientRect() : null
+    const top = before ? before.top - scroller.getBoundingClientRect().top : 0
+    if (resized) resizeMotion?.cancel()
     el.style.height = CSS.px(spot.height).toString()
     el.style.transform = `translateY(${CSS.px(spot.top).toString()})`
+    if (before?.height) {
+      const start = `translateY(${CSS.px(top)}) scaleY(${before.height / spot.height})`
+      resizeMotion = el.animate([{ transform: start }, { transform: el.style.transform }], {
+        duration: 192, easing: `cubic-bezier(${FOLD_CURVE.join(',')})`, id: 'qua-thumb-resize',
+      })
+    }
   }
   const queue = (): void => {
     if (raf === 0) raf = requestAnimationFrame(paint)
@@ -62,18 +87,17 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
   /** 上一次贴在哪：正文长高只改滑块，不必每回重新定位、逼浏览器当场排两次版 */
   let pinned = ''
   const measure = (): void => {
-    view = scroller.clientHeight
-    content = scroller.scrollHeight
-    if (view > 0) {
+    if (scroller.clientHeight > 0) {
       const box = scroller.getBoundingClientRect()
       const from = host.getBoundingClientRect()
       const spot = [box.right, box.top, from.left, from.top].join()
       if (spot === pinned) return paint()
+      resizeMotion?.cancel()
+      el.hidden = false
       el.style.left = '0'
       el.style.top = '0'
       el.style.transform = ''
       const at = el.getBoundingClientRect()
-      // 滑块藏着时量不到自己有多宽，这次的位置不作数
       pinned = at.width > 0 ? spot : ''
       el.style.left = CSS.px(box.right - at.left - at.width).toString()
       el.style.top = CSS.px(box.top - at.top).toString()
@@ -81,6 +105,7 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
     paint()
   }
   const show = (): void => {
+    if (el.hidden) return
     el.dataset.on = '1'
     window.clearTimeout(hideTimer)
     hideTimer = window.setTimeout(() => {
@@ -89,6 +114,7 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
   }
 
   scroller.addEventListener('scroll', () => {
+    resizeMotion?.cancel()
     show()
     queue()
   }, { passive: true, signal })
@@ -102,6 +128,7 @@ export function installScrollThumb(scroller: HTMLElement): () => void {
   }, { signal })
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
+    resizeMotion?.cancel()
     e.preventDefault()
     const now = thumbSpot(scroller.scrollTop, content, view)
     if (!now) return
