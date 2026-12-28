@@ -4716,10 +4716,21 @@ export class BlockEditor {
     this.emitChange('text', [id])
   }
 
-  /** 本编辑器自己已挂载的行元素（O(1) 行表；不落到 DOM 定向扫描） */
+  /**
+   * 本编辑器自己已挂载的行元素（O(1) 行表；未登记时按同一条岛判据定向回退）。
+   *
+   * 侧槽窗口在宿主挂上 DOM 之前就建好编辑器，窗口路径的首屏可能没把行写进行表，
+   * 而 DOM 里其实已经有一行。只认行表会让「别的视图改这一行」被静默跳过，等防抖
+   * 重载才补上——用户看到首笔编辑后整块才刷新。回退口径与 `blockEl` 同一份：
+   * 只认本编辑岛里的行，不把里层岛的行当自己的。
+   */
   ownRowEl(id: string): HTMLElement | null {
     const el = this.rowEls?.get(id)
-    return el && el.isConnected ? el : null
+    if (el && el.isConnected) return el
+    if (el) this.rowEls?.delete(id)
+    const hit = this.queryBlockEl(id)
+    if (hit && this.rowEls !== null) this.rowEls.set(id, hit)
+    return hit
   }
 
   /**
@@ -4747,7 +4758,7 @@ export class BlockEditor {
   /**
    * **显示名变更的即时传播**：只对已挂载行按 id 修补（组合期让路，不扫全库）。
    * 事务出口沿入向关系索引算出 labelTargets/labelSources；镜像/投影宿主行不换 DOM，
-   * 活动行与镜像标题/尾格行走原地补丁，其余直接重画整行。
+   * 原地补丁保留正文与身体宿主（非活动行也走这条；仅属性同变才退回完整重画）。
    */
   renderLabelSources(ids: readonly string[]): void {
     if (ids.length === 0 || this.deferWhileComposing()) return

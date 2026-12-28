@@ -206,6 +206,52 @@ try {
     htmlFocus,
   )
   check('同一 HTML 块在左槽保持完整显示', htmlFocusLeft.mode === '' && htmlFocusLeft.iframe !== null && htmlFocusLeft.iframe[1] > 0, htmlFocusLeft)
+
+  // 在正文改 HTML 块标题：左槽同一块只更新标题，不重建行/身体宿主（iframe 不刷新）
+  const leftFrame = await card('left', htmlId).locator('.blk-widget-guest').elementHandle().then((h) => h?.contentFrame())
+  await leftFrame?.evaluate(() => { window.__titleMarker = 'keep' })
+  await page.evaluate((bid) => {
+    const leftRow = document.querySelector(`#dock-left-stack > .dock-card[data-card-id="${bid}"] .dock-window-editor .blk[data-block-id="${bid}"]`)
+    window.__dockHtmlRow = leftRow
+    window.__dockHtmlHost = leftRow?.querySelector(':scope > .blk-code-host')
+    window.__qua.focusBlock(bid, 0)
+  }, htmlId)
+  const titleState = (bid) =>
+    page.evaluate((id) => {
+      const leftRow = document.querySelector(`#dock-left-stack > .dock-card[data-card-id="${id}"] .dock-window-editor .blk[data-block-id="${id}"]`)
+      const mainRow = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+      return {
+        sameRow: leftRow === window.__dockHtmlRow,
+        sameHost: leftRow?.querySelector(':scope > .blk-code-host') === window.__dockHtmlHost,
+        dockHidden: leftRow?.dataset.nameHidden ?? '',
+        dockTitle: leftRow?.querySelector(':scope > .blk-flow > .tx')?.textContent ?? '',
+        mainTitle: mainRow?.querySelector(':scope > .blk-flow > .tx')?.textContent ?? '',
+      }
+    }, bid)
+  // 首字也要同步进左槽（不能等防抖重载才补）：空标题 → 首字会让名字行显形，延迟一拍读作整块刷新
+  await page.keyboard.type('标')
+  await page.waitForTimeout(50)
+  const firstState = await titleState(htmlId)
+  const firstMarker = await leftFrame?.evaluate(() => window.__titleMarker).catch(() => null)
+  check(
+    '正文第一次编辑标题：左槽同帧更新、名字行显形、iframe 不刷新',
+    firstMarker === 'keep' &&
+      firstState.sameRow &&
+      firstState.sameHost &&
+      firstState.dockHidden === '' &&
+      firstState.dockTitle.includes('标') &&
+      firstState.mainTitle.includes('标'),
+    { firstMarker, ...firstState },
+  )
+  await page.keyboard.type('题')
+  await page.waitForTimeout(350)
+  const lastState = await titleState(htmlId)
+  const titleMarker = await leftFrame?.evaluate(() => window.__titleMarker).catch(() => null)
+  check(
+    '后续编辑同样原地更新：左槽同块、iframe 不刷新',
+    titleMarker === 'keep' && lastState.sameRow && lastState.sameHost && lastState.dockTitle.includes('标题') && lastState.mainTitle.includes('标题'),
+    { titleMarker, ...lastState },
+  )
 } finally {
   await app.close()
   rmSync(dir, { recursive: true, force: true })
