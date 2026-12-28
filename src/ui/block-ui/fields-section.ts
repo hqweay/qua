@@ -182,8 +182,6 @@ export class FieldsSection {
     const fields = document.createElement('section')
     fields.className = 'props-section prop-fields props-section--primary'
     fields.dataset.collapsed = this.collapsed ? '1' : '0'
-    const card = document.createElement('div')
-    card.className = 'props-card'
     const fieldsHead = sectionHead('lucide:chevron-down', t('ui.block.properties'), rows.length, {
       collapsible: {
         collapsed: this.collapsed,
@@ -197,7 +195,6 @@ export class FieldsSection {
         },
       },
     })
-    card.appendChild(fieldsHead)
     const body = document.createElement('div')
     body.className = 'props-section-body'
 
@@ -230,9 +227,8 @@ export class FieldsSection {
     }
     // 草稿行在行清单末尾（新行落点）与追加入口之间；收起时入口独占段尾
     if (this.deps.add && this.deps.draft.formOpen === 'own') body.appendChild(this.buildForm(target, labels))
-    card.appendChild(body)
-    fields.appendChild(card)
-    if (this.deps.add) fields.appendChild(this.deps.add)
+    if (this.deps.add) body.appendChild(this.deps.add)
+    fields.append(fieldsHead, body)
     return fields
   }
 

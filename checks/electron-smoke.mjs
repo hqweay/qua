@@ -1892,6 +1892,52 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
   } finally { await app.close() }
 })
 
+await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折叠展开后仍能添加属性', async () => {
+  const { app, page } = await launch('tag-ref-drawer')
+  const { hostId, tagId, activeId } = await page.evaluate(() => {
+    const q = window.__qua
+    const pageId = q.pages()[0].id
+    q.invoke('core.page/open', { pageId })
+    q.invoke('core.tags/add', { blockId: pageId, name: '抽屉布局测试' })
+    const tag = q.allBlocks().find((b) => b.aliases.includes('抽屉布局测试'))
+    q.invoke('core.props/create-def', { blockId: tag.id, label: '团队说明', kind: 'text', target: 'own' })
+    q.invoke('core.props/create-def', { blockId: tag.id, label: '跨团队设计评审与产品交付负责人', kind: 'text', target: 'declared' })
+    q.focusBlock(pageId, 0)
+    q.invoke('core.editor/insert-block', { text: '查看团队' })
+    const hostId = q.__editor.sel.aBlock
+    q.invoke('core.editor/insert-page-ref', { pageId: tag.id })
+    return { hostId, tagId: tag.id, activeId: q.snapshot().activeId }
+  })
+  await page.locator(`#editor .blk[data-block-id="${hostId}"] .atom-tag`).click({ modifiers: ['Alt'] })
+  const panel = page.locator(`.props-drawer[data-target-block-id="${tagId}"]`)
+  await panel.waitFor({ timeout: 4000 })
+  assert(await panel.locator('.prop-fields [data-prop-id]').isVisible(), '检视标签仍能编辑标签自身的属性')
+  assert(await panel.locator('.prop-declared [data-declared-prop-id]').isVisible(), '标签声明应单独可见')
+
+  const groups = await panel.locator('.properties-body > .props-section').evaluateAll((sections) =>
+    sections.map((section) => {
+      const head = section.querySelector(':scope > .props-section-head').getBoundingClientRect()
+      const body = section.querySelector(':scope > .props-section-body').getBoundingClientRect()
+      return { top: head.top, gap: body.top - head.bottom, left: body.left, right: body.right, bottom: body.bottom }
+    }),
+  )
+  for (const [i, group] of groups.entries()) {
+    assert(group.gap > 0 && (!i || group.top >= groups[i - 1].bottom), `组标题应在内容卡上方且不重叠：${JSON.stringify(group)}`)
+    assert(group.left === groups[0].left && group.right === groups[0].right, `各组卡片左右缘应对齐：${JSON.stringify(groups)}`)
+  }
+  const head = panel.locator('.prop-fields .props-section-head')
+  const add = panel.locator('.props-add')
+  await head.click()
+  assert(!(await add.isVisible()), '折叠属性段要同时收起添加入口')
+  await head.click()
+  await add.click()
+  await panel.locator('.props-form--own').waitFor({ timeout: 4000 })
+  assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth), '长名称与添加表单不撑宽属性抽屉')
+  assert(activeId && (await page.evaluate(() => window.__qua.snapshot().activeId)) === activeId, '检视引用不切换中心块')
+  await app.close()
+  return `Alt 点标签引用，${groups.length} 组内容卡对齐，折叠后可展开添加，中心不变、无横向溢出`
+})
+
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */
 
 await check('E10 行内资产：CSP 下真图直出（qua-asset 协议），字节落在**库目录的 assets/**（一图一行一文件）', async () => {

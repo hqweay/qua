@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设计评审 · 相 Qua</title>
+<style>
+:root {
+  color-scheme:light;
+  --ui-paper:light-dark(#fafafb,#17191d);
+  --ui-text:light-dark(#1d1f23,#e7e9ed);
+  --ui-secondary:light-dark(#525760,#bbc0cb);
+  --ui-muted:light-dark(#777d88,#9da3af);
+  --ui-line:light-dark(#ebecef,#353840);
+  --ui-border:light-dark(#e0e2e7,#393c44);
+  --ui-panel:light-dark(#fff,#22252b);
+  --ui-card:light-dark(#fff,#25282e);
+  --ui-well:light-dark(#f2f3f5,#191c21);
+  --ui-hover:light-dark(#f6f7f9,#30333b);
+  --ui-accent:light-dark(#6653c8,#b3a4ff);
+  --ui-tag:var(--ui-accent);
+  --ui-wash:color-mix(in srgb,var(--ui-accent) 10%,var(--ui-panel));
+  --ui-done:light-dark(#207655,#88d6ab);
+  --ui-shadow:0 2px 4px #17213c05,0 12px 46px #17213c0b;
+  --ui-font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+:root[data-theme="dark"]{color-scheme:dark;--ui-shadow:0 14px 54px #0003}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:flex;overflow:hidden;background:var(--ui-paper);color:var(--ui-text);font:14px/1.55 var(--ui-font);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{border:0;padding:0;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:7px}
+button:hover{background:var(--ui-hover);color:var(--ui-text)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+svg{width:16px;height:16px;flex:none;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.icon{width:30px;height:30px;flex:none;color:var(--ui-muted)}
+.icon:hover{color:var(--ui-text)}
+h1,h2,p{margin:0}
+main{flex:1;min-width:0;overflow-y:auto;scrollbar-width:thin}
+nav,.line,.meta,.group-head,.identity,.actions,.note-label{display:flex;align-items:center}
+nav{height:62px;padding:0 30px;gap:12px;color:var(--ui-muted);font-size:13px;white-space:nowrap;overflow:hidden}
+nav svg{width:14px;height:14px}
+nav .logo{width:24px;height:24px;color:var(--ui-secondary)}
+nav b{font-weight:500;color:var(--ui-secondary);overflow:hidden;text-overflow:ellipsis}
+nav .divider{width:1px;height:16px;background:var(--ui-border);margin:0 4px}
+article{width:min(674px,calc(100% - clamp(52px,11vw,188px)));margin:clamp(44px,7.6vh,96px) auto 70px;color:var(--ui-secondary);font-size:15px;line-height:1.9}
+.note-label{color:var(--ui-muted);gap:8px;font-size:13px}
+.note-label svg{width:16px;height:16px}
+h1{color:var(--ui-text);font-size:clamp(26px,2.3vw,34px);font-weight:650;letter-spacing:-.025em;line-height:1.36;margin:13px 0 16px}
+.meta{gap:13px;font-size:13px;color:var(--ui-muted);flex-wrap:wrap}
+#ref,#face,#color .status{--ui-accent:var(--ui-tag);--ui-wash:color-mix(in srgb,var(--ui-tag) 10%,var(--ui-panel))}
+#ref{padding:2px 9px 2px 7px;gap:4px;color:var(--ui-accent);background:var(--ui-wash);font-weight:550;max-width:100%;overflow-wrap:anywhere}
+#ref svg{width:14px}
+#ref:hover,#ref[aria-expanded=true]{box-shadow:0 0 0 1px color-mix(in srgb,var(--ui-accent) 22%,transparent)}
+#hint{color:var(--ui-muted);font-size:12px}
+hr{margin:30px 0;border:0;border-top:1px solid var(--ui-border)}
+article h2{margin:30px 0 10px;font-size:17px;line-height:1.6;font-weight:600;color:var(--ui-text)}
+article ul{padding-inline-start:24px;margin:8px 0}
+article li{padding-left:4px;margin:7px 0}
+article li::marker{color:var(--ui-muted);font-size:.8em}
+article label{display:flex;gap:12px;align-items:baseline;margin:8px 0;cursor:pointer}
+article label:has(:checked){color:var(--ui-muted);text-decoration:line-through;text-decoration-color:var(--ui-border)}
+article input{width:15px;height:15px;margin:0 0 0 4px;accent-color:var(--ui-accent);cursor:pointer;transform:translateY(2px)}
+blockquote{margin:30px 0 0;padding:4px 0 4px 18px;border-left:3px solid var(--ui-border);font-size:14px;color:var(--ui-muted)}
+#panel{flex:none;display:flex;flex-direction:column;width:clamp(440px,36vw,516px);height:calc(100dvh - 24px);margin:12px 12px 12px 0;background:var(--ui-panel);border:1px solid var(--ui-border);border-radius:18px;box-shadow:var(--ui-shadow);overflow:hidden}
+header{padding:24px 22px 16px;flex:none}
+.identity{gap:13px}
+#face{width:44px;height:44px;flex:none;color:var(--ui-accent);background:var(--ui-wash);border-radius:14px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 9%,transparent)}
+#face svg{width:25px;height:25px;stroke-width:2.1}
+#face:hover{box-shadow:inset 0 0 0 1px var(--ui-accent)}
+.head-text{min-width:0;flex:1}
+#name{font-size:20px;letter-spacing:-.02em;font-weight:650;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#subtitle{font-size:12px;color:var(--ui-muted);margin-top:2px}
+.actions{gap:3px}
+.actions svg{width:17px;height:17px}
+.tabs{display:flex;margin-top:20px;padding:3px;gap:3px;background:var(--ui-well);border-radius:10px}
+.tabs button{flex:1;min-height:31px;color:var(--ui-secondary);font-size:13px}
+.tabs button[aria-selected=true]{color:var(--ui-text);background:var(--ui-card);box-shadow:0 1px 3px #15192c13,0 0 0 1px #16182909;font-weight:600}
+.tabs svg{width:15px;height:15px}
+#panel-body{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--ui-border) transparent;flex:1;padding:0 22px 28px}
+section+section{margin-top:19px}
+.group-head{gap:6px;min-height:28px;margin-bottom:7px;padding:0 2px}
+.group-head h2,.fold{font-size:13px;line-height:1.5;font-weight:600;color:var(--ui-secondary)}
+.fold{padding:4px;margin-left:-4px;gap:6px}
+.fold svg{width:14px;height:14px}
+.fold[aria-expanded=false] svg{transform:rotate(-90deg)}
+.count{color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums;font-weight:400}
+.space{flex:1}
+.group-head .icon{width:26px;height:26px}
+.card{background:var(--ui-card);border:1px solid var(--ui-border);border-radius:13px;box-shadow:0 1px 2px #161d3106;padding:0 15px}
+.line{gap:10px;min-height:46px;padding-block:6px;font-size:13px}
+.line+.line,.line+.add{border-top:1px solid var(--ui-line)}
+.line>svg,.key>svg{color:var(--ui-muted)}
+.key{display:flex;align-items:center;gap:9px;color:var(--ui-secondary);flex:none}
+.value{margin-left:auto;text-align:right;max-width:62%;min-width:0;padding:5px 6px;overflow-wrap:anywhere;font-weight:500}
+.value>svg{color:var(--ui-muted);width:13px}
+.status,.avatar{display:inline-flex;align-items:center;justify-content:center}
+.status{border-radius:7px;gap:7px;padding:3px 8px;font-weight:500;font-size:12px;color:var(--ui-accent);background:var(--ui-wash)}
+.status::before,.dot{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor}
+.status[data-state="已通过"]{color:var(--ui-done);background:color-mix(in srgb,currentColor 10%,var(--ui-panel))}
+.status[data-state="待评审"]{color:var(--ui-secondary);background:var(--ui-well)}
+.avatar{background:light-dark(#f6eada,#574333);color:light-dark(#865526,#ffcf9d);font-size:11px;font-weight:600;width:21px;height:21px;border-radius:50%}
+.add{width:100%;height:39px;border-radius:0;justify-content:flex-start;color:var(--ui-muted);font-size:13px}
+.add:hover{color:var(--ui-accent);background:none}
+.field{min-height:44px}
+.field .label{flex:1;min-width:0;justify-content:flex-start;text-align:left;overflow-wrap:anywhere;padding:4px;border-radius:5px}
+.label{min-width:0;overflow-wrap:anywhere}
+.kind{flex:none;font-size:12px;color:var(--ui-muted)}
+.field .icon{width:26px;height:26px}
+.field .grip{cursor:grab;color:var(--ui-muted);width:14px}
+.field[draggable=true]:hover .grip{color:var(--ui-accent)}
+.field.moving{opacity:.45}
+.field.quiet .label{color:var(--ui-muted)}
+.segments{display:inline-flex;gap:2px;padding:3px;margin-left:auto;border-radius:8px;background:var(--ui-well)}
+.segments button,.choice{min-height:25px;padding:2px 10px;border-radius:6px;color:var(--ui-secondary);font-size:12px;white-space:nowrap}
+.segments [aria-pressed=true]{background:var(--ui-card);box-shadow:0 1px 3px #16192b16;color:var(--ui-text);font-weight:550}
+.choice{border:1px solid var(--ui-border);padding:3px 8px;gap:4px}
+.choice[aria-pressed=true]{border-color:color-mix(in srgb,var(--ui-accent) 30%,transparent);background:var(--ui-wash);color:var(--ui-accent)}
+.choice svg{width:13px;height:13px}
+#lists{display:flex;gap:6px;margin-left:auto}
+#system .line,.small{color:var(--ui-muted);font-size:12px}
+#system .line{min-height:38px}
+time{margin-left:auto;font-variant-numeric:tabular-nums}
+#views .line{padding-block:12px}
+#views p{margin:14px 2px;font-size:13px;color:var(--ui-muted)}
+#popup{position:fixed;inset:auto;margin:0;max-height:calc(100dvh - 24px);width:min(262px,calc(100vw - 28px));padding:6px;overflow:auto;border:1px solid var(--ui-border);border-radius:13px;color:var(--ui-text);background:var(--ui-panel);box-shadow:0 6px 28px #10162d22;font-size:13px}
+#popup>button{padding:8px 10px;width:100%;justify-content:flex-start}
+#popup>button svg{width:15px;margin-left:auto;color:var(--ui-accent)}
+#popup p{padding:8px;line-height:1.75;color:var(--ui-secondary)}
+form{display:grid;gap:12px;padding:9px}
+form strong{font-size:14px}
+form input,form select{border:1px solid var(--ui-border);border-radius:8px;background:var(--ui-card);min-width:0;width:100%;padding:8px 10px}
+form .actions{justify-content:flex-end;gap:8px}
+form button{min-height:30px;padding:0 10px}
+form .primary,form .primary:hover{background:var(--ui-accent);color:var(--ui-panel)}
+@media(max-width:850px){
+  #panel{position:fixed;right:0;top:0;width:min(460px,100%);height:100dvh;margin:0;border-radius:0;border-width:0 0 0 1px}
+  article{margin-top:28px;width:calc(100% - 48px)}
+  nav{padding-inline:20px}
+}
+@media(max-width:500px){
+  #panel{border:0}
+  header{padding:18px 16px 14px}
+  #panel-body{padding-inline:16px}
+  .key{gap:6px}
+  .line{gap:7px}
+  .card{padding-inline:12px}
+  .actions{gap:0}
+  .segments button{padding-inline:7px}
+  .value{max-width:55%}
+}
+</style>
+</head>
+<body>
+<!-- Lucide icons
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+- --
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="i-arrow-down-up" viewBox="0 0 24 24"><path d="m3 16 4 4 4-4" /><path d="M7 20V4" /><path d="m21 8-4-4-4 4" /><path d="M17 4v16" /></symbol>
+<symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v3" /><path d="M16 2v3" /><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /></symbol>
+<symbol id="i-calendar-days" viewBox="0 0 24 24"><path d="M8 2v3" /><path d="M16 2v3" /><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M8 13h.01" /><path d="M12 13h.01" /><path d="M16 13h.01" /><path d="M8 17h.01" /><path d="M12 17h.01" /><path d="M16 17h.01" /></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+<symbol id="i-circle-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="12" r="10" /></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" /></symbol>
+<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /></symbol>
+<symbol id="i-file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></symbol>
+<symbol id="i-folder-tree" viewBox="0 0 24 24"><path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" /><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" /><path d="M3 5a2 2 0 0 0 2 2h3" /><path d="M3 3v13a2 2 0 0 0 2 2h3" /></symbol>
+<symbol id="i-grip-vertical" viewBox="0 0 24 24"><circle cx="9" cy="12" r="1" /><circle cx="9" cy="5" r="1" /><circle cx="9" cy="19" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="15" cy="5" r="1" /><circle cx="15" cy="19" r="1" /></symbol>
+<symbol id="i-hash" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9" /><line x1="4" x2="20" y1="15" y2="15" /><line x1="10" x2="8" y1="3" y2="21" /><line x1="16" x2="14" y1="3" y2="21" /></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+<symbol id="i-layout-list" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /><path d="M14 4h7" /><path d="M14 9h7" /><path d="M14 15h7" /><path d="M14 20h7" /></symbol>
+<symbol id="i-link-2" viewBox="0 0 24 24"><path d="M9 17H7A5 5 0 0 1 7 7h2" /><path d="M15 7h2a5 5 0 1 1 0 10h-2" /><line x1="8" x2="16" y1="12" y2="12" /></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol>
+<symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+<symbol id="i-panels-top-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
+<symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /><path d="M12 19H3" /><path d="M14 3v4" /><path d="M16 17v4" /><path d="M21 12h-9" /><path d="M21 19h-5" /><path d="M21 5h-7" /><path d="M8 10v4" /><path d="M8 12H3" /></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></symbol>
+<symbol id="i-type" viewBox="0 0 24 24"><path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" /></symbol>
+<symbol id="i-user-round" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+</svg>
+<main>
+  <nav aria-label="文档位置"><svg aria-hidden="true" class="logo"><use href="#i-panels-top-left"/></svg><span class="divider"></span>工作笔记<svg aria-hidden="true"><use href="#i-chevron-right"/></svg>产品设计<svg aria-hidden="true"><use href="#i-chevron-right"/></svg><b>移动端首页改版</b></nav>
+  <article>
+    <div class="note-label"><svg aria-hidden="true"><use href="#i-calendar-days"/></svg>2026 年 12 月 28 日<span>·</span>星期一</div>
+    <h1>移动端首页改版</h1>
+    <div class="meta">
+      <button id="ref" aria-controls="panel" aria-expanded="true" title="Alt + 点击查看属性"><svg aria-hidden="true"><use href="#i-hash"/></svg><span>设计评审</span></button>
+      <span>产品设计组</span><span id="hint" hidden>按住 Alt 点击标签，查看属性</span>
+    </div>
+    <hr>
+    <p>打开应用时，第一眼就能找到上次写到一半的笔记。今天的评审主要看首页的阅读顺序，以及从首页回到编辑位置的路径。</p>
+    <h2>评审结论</h2>
+    <ul>
+      <li>把「继续编辑」放在首屏，保留最近三篇笔记。</li>
+      <li>新建笔记只留一个主入口，搜索随时可用。</li>
+      <li>没有最近记录时，直接展示当天的日记。</li>
+    </ul>
+    <h2>交付清单</h2>
+    <label><input type="checkbox" checked>确认首页信息层级</label>
+    <label><input type="checkbox">补齐空白页和深色外观</label>
+    <label><input type="checkbox">在小屏设备上走一遍完整流程</label>
+    <blockquote>下次碰面前，请把试用时最难找的那个入口记下来。</blockquote>
+  </article>
+</main>
+<aside id="panel" aria-labelledby="name">
+  <header>
+    <div class="identity">
+      <button id="face" title="更改标签颜色" aria-label="更改标签颜色"><svg aria-hidden="true"><use href="#i-hash"/></svg></button>
+      <div class="head-text"><div id="name">设计评审</div><div id="subtitle">标签 · 3 个成员</div></div>
+      <div class="actions">
+        <button class="icon" id="theme" title="切换深浅外观" aria-label="切换深浅外观"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
+        <button class="icon" id="close" title="关闭 (Esc)" aria-label="关闭"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="面板">
+      <button id="prop-tab" role="tab" aria-selected="true" aria-controls="props"><svg aria-hidden="true"><use href="#i-sliders-horizontal"/></svg>属性</button>
+      <button id="view-tab" role="tab" aria-selected="false" aria-controls="views"><svg aria-hidden="true"><use href="#i-layout-list"/></svg>视图</button>
+    </div>
+  </header>
+  <div id="panel-body">
+    <div id="props" role="tabpanel" aria-labelledby="prop-tab">
+      <section>
+        <div class="group-head">
+          <button class="fold" id="fold" aria-controls="own" aria-expanded="true"><svg aria-hidden="true"><use href="#i-chevron-down"/></svg>属性<span class="count" id="own-count">3</span></button>
+        </div>
+        <div class="card" id="own">
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-circle-dot"/></svg>状态</span><button class="value" id="status" aria-label="更改状态"><span class="status">评审中</span><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-user-round"/></svg>负责人</span><button class="value" id="person" aria-label="更改负责人"><span class="avatar">林</span><span>林知夏</span><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-calendar"/></svg>截止日期</span><button class="value" id="date" aria-label="更改截止日期"><span>2026年12月30日</span><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div>
+          <button class="add" id="add"><svg aria-hidden="true"><use href="#i-plus"/></svg>添加属性</button>
+        </div>
+      </section>
+      <section id="declared">
+        <div class="group-head">
+          <h2>标签属性</h2><span class="count" id="declared-count">3</span>
+          <button class="icon" id="info" title="标签属性说明" aria-label="标签属性说明"><svg aria-hidden="true"><use href="#i-info"/></svg></button>
+          <div class="space"></div>
+          <button class="icon" id="declare" title="添加标签属性" aria-label="添加标签属性"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="card" id="fields"></div>
+      </section>
+      <section>
+        <div class="group-head"><h2>块配置</h2></div>
+        <div class="card">
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-at-sign"/></svg>主别名</span><button class="value" id="alias"><span>设计评审</span><svg aria-hidden="true"><use href="#i-pencil"/></svg></button></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-palette"/></svg>图标与颜色</span><button class="value" id="color"><span class="status">紫罗兰</span><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-layers"/></svg>露面</span><div id="lists">
+            <button class="choice" aria-pressed="false"><svg aria-hidden="true"><use href="#i-file"/></svg>页列表</button>
+            <button class="choice" aria-pressed="true"><svg aria-hidden="true"><use href="#i-hash"/></svg>标签列表</button>
+          </div></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-eye"/></svg>这一行显示</span><div class="segments" id="display">
+            <button aria-pressed="true">别名</button><button aria-pressed="false">正文</button>
+          </div></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-link-2"/></svg>引用者继承显示</span><div class="segments" id="inherit"><button aria-pressed="true">开</button><button aria-pressed="false">关</button></div></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-folder-tree"/></svg>属于</span><button class="value" id="owner"><span>产品设计</span><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div>
+        </div>
+      </section>
+      <section id="system">
+        <div class="group-head"><button class="fold" aria-expanded="true" aria-controls="times"><svg aria-hidden="true"><use href="#i-chevron-down"/></svg>系统信息</button></div>
+        <div class="card" id="times">
+          <div class="line">创建于<time>2026年12月14日 10:26</time></div>
+          <div class="line">修改于<time id="modified">2026年12月28日 16:40</time></div>
+        </div>
+      </section>
+    </div>
+    <div id="views" role="tabpanel" aria-labelledby="view-tab" hidden>
+      <section>
+        <div class="group-head"><h2>视图设置</h2></div>
+        <div class="card">
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-layout-list"/></svg>布局</span><div class="segments" id="layout"><button aria-pressed="true">列表</button><button aria-pressed="false">分组</button></div></div>
+          <div class="line"><span class="key"><svg aria-hidden="true"><use href="#i-arrow-down-up"/></svg>排序</span><button class="value" id="sort"><span>最近修改</span><svg aria-hidden="true"><use href="#i-chevron-down"/></svg></button></div>
+        </div>
+      </section>
+      <section><div class="group-head"><h2>成员预览</h2><span class="count">3</span></div><div id="members"></div></section>
+    </div>
+  </div>
+</aside>
+<div id="popup" popover="auto"></div>
+<script>
+const $ = selector => document.querySelector(selector)
+const panel = $('#panel'), pop = $('#popup')
+const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>'
+function changed() {
+  $('#modified').textContent = '刚刚'
+}
+function openPanel(on) {
+  pop.hidePopover()
+  panel.hidden = !on
+  $('main').inert = on && innerWidth <= 850
+  $('#ref').setAttribute('aria-expanded', on)
+  $('#hint').hidden = on
+  if (!on) $('#ref').focus({preventScroll:true})
+}
+window.addEventListener('resize', () => {
+  $('main').inert = !panel.hidden && innerWidth <= 850
+  pop.hidePopover()
+})
+openPanel(true)
+$('#close').onclick = () => openPanel(false)
+$('#ref').onclick = () => {
+  openPanel(panel.hidden)
+  if (!panel.hidden) $('#prop-tab').click()
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !pop.matches(':popover-open') && !panel.hidden) openPanel(false)
+})
+$('#theme').onclick = () => {
+  const root = document.documentElement
+  const dark = root.dataset.theme === 'light'
+  root.dataset.theme = dark ? 'dark' : 'light'
+  $('#theme').innerHTML = icon(dark ? 'sun' : 'moon')
+}
+const tabs = [...document.querySelectorAll('[role=tab]')]
+for (const tab of tabs) {
+  tab.onclick = () => {
+    for (const t of tabs) {
+      t.setAttribute('aria-selected',t===tab)
+      document.getElementById(t.getAttribute('aria-controls')).hidden = t!==tab
+    }
+    $('#panel-body').scrollTop = 0
+  }
+  tab.onkeydown = e => {
+    if (!['ArrowRight','ArrowLeft'].includes(e.key)) return
+    const other = tabs.find(t => t !== tab)
+    other.click()
+    other.focus()
+  }
+}
+for (const b of document.querySelectorAll('.fold')) b.onclick = () => {
+  const body = document.getElementById(b.getAttribute('aria-controls'))
+  body.hidden = !body.hidden
+  b.setAttribute('aria-expanded', !body.hidden)
+}
+function show(anchor, ...elements) {
+  pop.replaceChildren(...elements)
+  pop.showPopover()
+  const r = anchor.getBoundingClientRect()
+  const left = Math.min(innerWidth - pop.offsetWidth - 12, r.right - pop.offsetWidth)
+  const top = r.bottom + 8 + pop.offsetHeight <= innerHeight - 12 ? r.bottom + 6 : r.top - pop.offsetHeight - 6
+  pop.style.left = CSS.px(Math.max(12,left)).toString()
+  pop.style.top = CSS.px(Math.max(12,top)).toString()
+  pop.querySelector('input,button')?.focus({preventScroll:true})
+}
+$('#panel-body').addEventListener('scroll', () => pop.hidePopover())
+function pick(anchor, labels, current, apply) {
+  const items = labels.map(label => {
+    const b = document.createElement('button')
+    b.textContent = label
+    if (label === current) b.insertAdjacentHTML('beforeend',icon('check'))
+    b.onclick = () => { apply(label); changed(); pop.hidePopover(); anchor.focus({preventScroll:true}) }
+    return b
+  })
+  show(anchor, ...items)
+}
+function edit(anchor, title, value, save, type = 'text', extra) {
+  const form = document.createElement('form')
+  form.innerHTML = '<strong></strong><input required maxlength="36"><div class="actions"><button type="button">取消</button><button class="primary" type="submit">确定</button></div>'
+  const input = form.querySelector('input')
+  form.querySelector('strong').textContent = title
+  input.type = type
+  input.setAttribute('aria-label', title)
+  input.value = value
+  if (extra) input.after(extra)
+  form.querySelector('button').onclick = () => pop.hidePopover()
+  form.onsubmit = e => {
+    e.preventDefault()
+    if (!input.value.trim()) return
+    save(input.value.trim())
+    changed()
+    pop.hidePopover()
+    anchor.focus({preventScroll:true})
+  }
+  show(anchor,form)
+  if (type === 'text') input.select()
+}
+function choose(id, choices, apply) {
+  const b = $(id)
+  b.onclick = () => {
+    const text = b.querySelector('span:last-of-type')
+    pick(b,choices,text.textContent,label => {
+      text.textContent = label
+      apply?.(label)
+    })
+  }
+}
+choose('#status',['待评审','评审中','已通过'],value => $('#status .status').dataset.state = value)
+choose('#person',['林知夏','许一帆','陈屿'],value => $('.avatar').textContent = value[0])
+choose('#owner',['产品设计','用户研究','交互规范','未归属'])
+const colors = {'紫罗兰':'','湖蓝':'light-dark(#306aa5,#82bdff)','松绿':'light-dark(#25725b,#78d6b4)','琥珀':'light-dark(#935610,#ffc077)'}
+for (const button of [$('#face'),$('#color')]) {
+  button.onclick = () => pick(button,Object.keys(colors),$('#color span').textContent,value => {
+    document.documentElement.style.setProperty('--ui-tag', colors[value])
+    $('#color span').textContent = value
+  })
+}
+let due = '2026-12-30'
+$('#date').onclick = () => edit($('#date'),'截止日期',due,value => {
+  due = value
+  const [y,m,d] = value.split('-')
+  $('#date span').textContent = y + '年' + Number(m) + '月' + Number(d) + '日'
+},'date')
+$('#alias').onclick = () => edit($('#alias'),'主别名',$('#name').textContent,value => {
+  $('#alias span').textContent = $('#name').textContent = $('#ref span').textContent = value
+})
+$('#add').onclick = () => edit($('#add'),'添加属性','',label => {
+  const row = document.createElement('div')
+  row.className = 'line'
+  row.innerHTML = icon('type') + '<span class="label"></span><button class="value">填写内容</button>'
+  row.querySelector('span').textContent = label
+  const value = row.querySelector('button')
+  value.onclick = () => edit(value,label,value.dataset.value || '',text => value.textContent = value.dataset.value = text)
+  $('#add').before(row)
+  $('#own-count').textContent = $('#own').querySelectorAll('.line').length
+})
+$('#info').onclick = () => {
+  const text = document.createElement('p')
+  text.textContent = '使用这个标签的块都会获得这些属性。拖动可排序，点击眼睛可切换属性在成员块下的显示。'
+  show($('#info'),text)
+}
+const fields = $('#fields')
+const kinds = { 文本:'type', 日期:'calendar', 单选:'circle-dot', 引用:'link-2' }
+function declare(name, kind) {
+  const row = document.createElement('div')
+  row.className = 'line field'
+  row.draggable = true
+  row.innerHTML = '<span class="grip" title="拖动排序">' + icon('grip-vertical') + '</span>' + icon(kinds[kind])
+    + '<button class="label"></button><span class="kind"></span><button class="icon" aria-pressed="true">' + icon('eye') + '</button>'
+  const label = row.querySelector('.label'), eye = row.querySelector('.icon')
+  label.textContent = name
+  label.title = '重命名属性'
+  row.querySelector('.kind').textContent = kind
+  label.onclick = () => edit(label,'重命名标签属性',label.textContent,text => label.textContent = text)
+  label.onkeydown = e => {
+    if (!e.altKey || !['ArrowUp','ArrowDown'].includes(e.key)) return
+    e.preventDefault()
+    if (e.key === 'ArrowUp') row.previousElementSibling?.before(row)
+    else row.nextElementSibling?.after(row)
+    label.focus()
+    changed()
+  }
+  eye.setAttribute('aria-label','在成员块下显示')
+  eye.title = '在成员块下显示'
+  eye.onclick = () => {
+    const show = eye.getAttribute('aria-pressed') !== 'true'
+    eye.setAttribute('aria-pressed',show)
+    row.classList.toggle('quiet',!show)
+    eye.innerHTML = icon(show ? 'eye' : 'eye-off')
+    changed()
+  }
+  row.ondragstart = e => { row.classList.add('moving'); e.dataTransfer.setData('text/plain', label.textContent) }
+  row.ondragend = () => row.classList.remove('moving')
+  row.ondragover = e => {
+    const moving = fields.querySelector('.moving')
+    if (!moving || row === moving) return
+    e.preventDefault()
+    if (e.clientY < row.getBoundingClientRect().top + row.offsetHeight/2) row.before(moving)
+    else row.after(moving)
+  }
+  fields.append(row)
+  $('#declared-count').textContent = fields.children.length
+}
+declare('评审人','引用')
+declare('评审日期','日期')
+declare('评审结论','单选')
+$('#declare').onclick = () => {
+  const type = document.createElement('select')
+  type.setAttribute('aria-label','属性类型')
+  for (const kind in kinds) type.add(new Option(kind,kind))
+  edit($('#declare'),'添加标签属性','',name => declare(name,type.value),'text',type)
+}
+const lists = [...document.querySelectorAll('#lists button')]
+for (const list of lists) list.onclick = () => {
+  list.setAttribute('aria-pressed',list.getAttribute('aria-pressed') !== 'true')
+  const [page,tag] = lists.map(b => b.getAttribute('aria-pressed') === 'true')
+  $('#subtitle').textContent = (tag ? (page ? '页面 · 标签' : '标签') + ' · 3 个成员' : page ? '页面' : '块')
+  $('#declared').hidden = !tag
+  changed()
+}
+for (const group of document.querySelectorAll('.segments')) group.onclick = e => {
+  const target = e.target.closest('button')
+  if (!target) return
+  for (const b of group.children) b.setAttribute('aria-pressed',b===target)
+  if (group.id === 'layout') renderMembers()
+  changed()
+}
+const notes = [
+  ['移动端首页改版','评审中','12月28日'],
+  ['收件箱交互细节','已通过','12月24日'],
+  ['搜索结果的层级','已通过','12月22日']
+]
+function renderMembers() {
+  const list = $('#members')
+  list.replaceChildren()
+  const rows = [...notes]
+  if ($('#sort span').textContent === '按名称') rows.sort((a,b)=>a[0].localeCompare(b[0],'zh-CN'))
+  const grouped = $('#layout [aria-pressed=true]').textContent==='分组'
+  const sets = grouped ? Object.groupBy(rows,item=>item[1]) : {'':rows}
+  for (const [state,items] of Object.entries(sets)) {
+    if (state) {
+      const p = document.createElement('p')
+      p.textContent = state
+      list.append(p)
+    }
+    const card = document.createElement('div')
+    card.className = 'card'
+    for (const [title,,date] of items) {
+      const row = document.createElement('div')
+      row.className = 'line'
+      row.innerHTML = icon('file-text')
+      row.append(document.createTextNode(title))
+      const time = document.createElement('time')
+      time.className = 'small'
+      time.textContent = date
+      row.append(time)
+      card.append(row)
+    }
+    list.append(card)
+  }
+}
+choose('#sort',['最近修改','按名称'],renderMembers)
+renderMembers()
+</script>
+</body>
+</html>

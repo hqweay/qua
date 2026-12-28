@@ -1968,29 +1968,73 @@
   display: none;
 }
 
-/* 抽屉的两页：属性 / 视图。tab 条在滚动体之外，纵长轴面板滚走时它不跟着走 */
+/* 属性与视图共用固定抬头，只有内容区滚动。 */
+.drawer:has(> .drawer-subhead) > .drawer-head {
+  padding-block: var(--ui-gap-5) var(--ui-gap-4);
+  border-bottom: 0;
+  font-size: var(--ui-fs-lg);
+  font-weight: var(--ui-fw-medium);
+}
+.drawer:has(> .drawer-subhead) > .drawer-head > .ghost {
+  width: var(--ui-row-h);
+  height: var(--ui-row-h);
+  padding: 0;
+  border-radius: var(--ui-radius-ctl-sm);
+  font-size: var(--ui-fs-sm);
+}
 .drawer-subhead[hidden] {
   display: none;
 }
-.drawer-tabs {
+.drawer-subhead {
+  padding: 0 var(--ui-gap-5) var(--ui-gap-4);
+}
+.drawer-subhead + .drawer-body {
+  padding-top: var(--ui-gap-3);
+}
+/* 「露面」可同时选中两项，保留独立按钮；只有互斥选项与页签共用分段样式。 */
+.drawer-tabs,
+.prop-config .prop-hug > :is([role='group'], .alias-display) {
   display: flex;
-  gap: var(--ui-gap-4);
-  padding: 0 var(--ui-gap-4);
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-ctl);
+  background: var(--ui-surface-sunken);
 }
 .drawer-tab {
-  padding: var(--ui-gap-3) 0 calc(var(--ui-gap-3) - var(--ui-gap-1));
+  flex: 1;
+}
+.drawer-tab,
+.prop-config :is([role='group'], .alias-display) > .ui-btn {
+  min-height: var(--ui-row-h);
+  max-width: 100%;
+  padding-inline: var(--ui-gap-4);
   border: 0;
-  border-bottom: var(--ui-gap-1) solid transparent;
+  border-radius: var(--ui-radius-ctl-sm);
   background: none;
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text-secondary);
   font: inherit;
   font-size: var(--ui-fs-sm);
-  font-weight: var(--ui-fw-medium);
   cursor: pointer;
 }
-.drawer-tab[aria-selected='true'] {
+.prop-config :is([role='group'], .alias-display) > .ui-btn {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--ui-fs-xs);
+}
+.drawer-tab:hover,
+.prop-config :is([role='group'], .alias-display) > .ui-btn:hover {
   color: var(--ui-text);
-  border-bottom-color: var(--ui-accent);
+}
+.drawer-tab[aria-selected='true'],
+.prop-config :is([role='group'], .alias-display) > .ui-btn[data-active='1'] {
+  background: var(--ui-seg-thumb);
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+  box-shadow: var(--ui-shadow-low);
 }
 .drawer-pane[hidden] {
   display: none;
