@@ -69,6 +69,27 @@ test('合并窗口：连续两笔打字是一步；撤销回到第一笔之前�
   assert.equal(plainText(a.content), '一二')
 })
 
+test('撤销合并窗口：只合并非负且不超过 1200ms 的间隔', () => {
+  const { a, store, kb } = fixture()
+  edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一'))), 2_000)
+  edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一二'))), 1_000)
+
+  assert.equal(store.undoStack.depth(), 2, '负时间差不属于连续编辑窗口')
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '一', '第一次撤销只退第二笔')
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲', '第二次撤销退第一笔')
+
+  const depthAt = (secondAt: number): number => {
+    const sample = fixture()
+    edit(sample.kb, sample.store, 'insert', (tx) => tx.patch(sample.a.id, (x) => writeBlockContent(x, textRuns('一'))), 2_000)
+    edit(sample.kb, sample.store, 'insert', (tx) => tx.patch(sample.a.id, (x) => writeBlockContent(x, textRuns('一二'))), secondAt)
+    return sample.store.undoStack.depth()
+  }
+  assert.equal(depthAt(3_200), 1, '窗口右边界包含 1200ms')
+  assert.equal(depthAt(3_201), 2, '窗口之外独占一步')
+})
+
 test('空捕获不清 redo：零写动作不切断重做，真写才切断', () => {
   const { a, store, kb } = fixture()
   edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一'))))
