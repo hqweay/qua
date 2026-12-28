@@ -19,7 +19,7 @@ import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { isAnno, isRun } from '../model/runs.ts'
 import { migrateWorkspace } from '../migrations/workspace.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
-import { isJournalDate } from '../identity/journal.ts'
+import { isJournalDateString } from '../identity/journal.ts'
 import { isConflictEntries } from '../sync/conflicts.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import {
@@ -322,7 +322,8 @@ function isBlock(x: unknown): x is Block {
   const belongsTo = b.props[BELONGS_TO_PROP]
   if (belongsTo !== undefined && !isBelongsToRefs(belongsTo)) return false
   const date = b.props['_date']
-  if (date !== undefined && !isJournalDate(date)) return false
+  // 读侧只认落盘形状：公历上不可用的旧值仍原样留在可打开库中，严格日期判据留给域写入、API 与日期流。
+  if (date !== undefined && !isJournalDateString(date)) return false
   const icon = b.props[ICON_PROP]
   if (icon !== undefined && !isIconValue(icon)) return false
   const codeText = b.props[CODE_TEXT_PROP]

@@ -15,7 +15,15 @@ import {
   stampPatternIssue,
 } from '../src/core/infra/date-pattern.ts'
 import { setLocale } from '../src/core/infra/msg.ts'
-import { journalDateLabel, journalDateLabelWith, setJournalDateFormat } from '../src/core/identity/journal.ts'
+import {
+  dateOfMs,
+  dayStartMs,
+  isJournalDate,
+  journalDateLabel,
+  journalDateLabelWith,
+  setJournalDateFormat,
+  shiftISO,
+} from '../src/core/identity/journal.ts'
 
 const day = new Date(2026, 11, 13)
 
@@ -76,7 +84,28 @@ test('日记日期：写法生效；坏写法回落默认；空串跟随语言',
     assert.match(journalDateLabel('2026-12-13'), /2026/, '坏写法不吞日期：回落默认')
 
     assert.equal(journalDateLabelWith('2026-12-13', 'yyyy'), '2026')
+    assert.equal(journalDateLabelWith('2026-02-31', 'yyyy-MM-dd'), '2026-02-31', '不存在的日期不能被静默改写成另一天')
   } finally {
     setJournalDateFormat('')
   }
+})
+
+test('四位年份：闰日、日移动、本地日往返与 yyyy-MM-dd 保留年份', () => {
+  assert.equal(isJournalDate('0000-02-29'), true)
+  for (const year of ['0001', '0099', '0100', '0999']) {
+    assert.equal(isJournalDate(`${year}-02-29`), false, `${year} 不是闰年`)
+  }
+
+  for (const date of ['0000-02-29', '0001-02-28', '0099-12-31', '0100-02-28', '0999-12-31']) {
+    assert.equal(dateOfMs(dayStartMs(date)), date, `${date} 本地零点往返不变`)
+    assert.equal(journalDateLabelWith(date, 'yyyy-MM-dd'), date, `${date} 格式化不改年份`)
+  }
+
+  assert.equal(shiftISO('0000-02-28', 1), '0000-02-29')
+  assert.equal(shiftISO('0000-02-29', 1), '0000-03-01')
+  assert.equal(shiftISO('0001-02-28', 1), '0001-03-01')
+  assert.equal(shiftISO('0099-12-31', 1), '0100-01-01')
+  assert.equal(shiftISO('0100-02-28', 1), '0100-03-01')
+  assert.equal(shiftISO('0999-12-31', 1), '1000-01-01')
+  assert.equal(shiftISO('2026-03-08', 1), '2026-03-09', 'DST 周的日移动仍按本地日历')
 })

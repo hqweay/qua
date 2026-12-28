@@ -13,28 +13,50 @@ import { formatDatePattern } from '../infra/date-pattern.ts'
 import { walkForest } from '../model/walk.ts'
 import { isEmptyContent, refRunsOf } from '../model/runs.ts'
 import type { Tx } from '../kb/types.ts'
+
+function localDateAt(year: number, month: number, day: number): Date {
+  // Date(year, ...) remaps 0..99 into 1900..1999; setFullYear keeps the literal year.
+  const at = new Date(2000, 0, 1)
+  at.setFullYear(year, month - 1, day)
+  return at
+}
+
 export function todayISO(now: Date = new Date()): string {
-  const y = now.getFullYear()
+  const y = String(now.getFullYear()).padStart(4, '0')
   const m = String(now.getMonth() + 1).padStart(2, '0')
   const d = String(now.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
 }
 
 /**
- * `_date` 的形状判据：`YYYY-MM-DD`。
+ * `_date` 必须匹配 `YYYY-MM-DD`，且对应真实公历日期。
  *
  * 这是唯一一个「格式错了会**改变身份**」的系统键——journal 的 id 由日期确定性派生，
  * 日记流/索引/落库排序全都按这一格分组。别处都能宽容，这里不能：坏日期会让
  * 「同一天」分裂成多天，而派生 id 与内容脱钩后没有路径能把它拉回来。
  */
-export function isJournalDate(v: unknown): boolean {
-  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+const JOURNAL_DATE_STRING_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/** 落盘字符串形状守卫；仅证明年月日字段写成四位-两位-两位，不证明它是可用公历日。 */
+export function isJournalDateString(v: unknown): v is string {
+  return typeof v === 'string' && JOURNAL_DATE_STRING_RE.test(v)
+}
+
+export function isJournalDate(v: unknown): v is string {
+  if (!isJournalDateString(v)) return false
+  const year = Number(v.slice(0, 4))
+  const month = Number(v.slice(5, 7))
+  const day = Number(v.slice(8, 10))
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return day <= days[month - 1]!
 }
 
 /** 日期加减天数（走本地日历：跨月/跨年/夏令时都交给 `Date`） */
 export function shiftISO(date: string, days: number): string {
   const [y, m, d] = date.split('-').map(Number)
-  return todayISO(new Date(y!, (m ?? 1) - 1, (d ?? 1) + days))
+  return todayISO(localDateAt(y!, m ?? 1, (d ?? 1) + days))
 }
 
 /**
@@ -45,7 +67,7 @@ export function shiftISO(date: string, days: number): string {
  */
 export function dayStartMs(date: string): number {
   const [y, m, d] = date.split('-').map(Number)
-  return new Date(y!, (m ?? 1) - 1, d ?? 1).getTime()
+  return localDateAt(y!, m ?? 1, d ?? 1).getTime()
 }
 
 /** 毫秒 → 本地日期（`YYYY-MM-DD`）：把绝对时刻映射回日期控件的值 */
@@ -178,7 +200,7 @@ export function journalDays(blocks: readonly Block[]): Block[] {
   const byDate = new Map<string, Block>()
   walkForest(blocks, (b) => {
     const d = isJournal(b) ? journalDate(b) : ''
-    if (d !== '' && !byDate.has(d)) byDate.set(d, b)
+    if (isJournalDate(d) && !byDate.has(d)) byDate.set(d, b)
   })
   return [...byDate.values()]
 }
@@ -269,9 +291,9 @@ function defaultJournalDateLabel(at: Date): string {
 
 /** `date` 的显示；写法不合法 ⇒ 回落到默认写法（不让坏写法把日期画成半个） */
 export function journalDateLabelWith(date: string, pattern: string): string {
+  if (!isJournalDate(date)) return date
   const [y, m, d] = date.split('-').map(Number)
-  if (!y || !m || !d) return date
-  const at = new Date(y, m - 1, d)
+  const at = localDateAt(y!, m!, d!)
   if (pattern !== '') {
     const out = formatDatePattern(at, pattern, intlLocale())
     if (out !== null) return out

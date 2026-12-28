@@ -152,7 +152,7 @@ function formatParts(parts: readonly Part[], at: Date, locale: string): string {
     }
     switch (part.field) {
       case 'year':
-        out += part.width === 2 ? pad2(at.getFullYear() % 100) : String(at.getFullYear())
+        out += part.width === 2 ? pad2(at.getFullYear() % 100) : String(at.getFullYear()).padStart(part.width, '0')
         break
       case 'month':
         out +=
