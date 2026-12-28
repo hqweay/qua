@@ -4,6 +4,7 @@
  * 块里只存网页地址（`_remote`）：它是用户贴的那个东西，导出、复制、换播放器都还用得上；
  * 播放页地址每次现算。
  */
+import { parseHttpUrl } from './url.ts'
 export type VideoSite = 'bilibili' | 'youtube'
 
 export interface VideoLink {
@@ -20,13 +21,8 @@ const YOUTUBE_ID = /^[\w-]{11}$/
 
 /** 认不出 ⇒ `null`（普通链接就还是链接） */
 export function parseVideoLink(raw: string): VideoLink | null {
-  let url: URL
-  try {
-    url = new URL(raw.trim())
-  } catch {
-    return null
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  const url = parseHttpUrl(raw)
+  if (url === null) return null
   const host = url.hostname.replace(/^(www|m)\./, '')
   const start = secondsOf(url.searchParams.get('t') ?? url.searchParams.get('start'))
   if (host === 'bilibili.com') {

@@ -6,6 +6,7 @@
  *   4. 网络请求只走主进程桥（`fetchLinkFavicon`），不把任意外链直接塞给 img，权限与 SSRF 守在主进程。
  */
 import { renderIcon } from './icons.ts'
+import { parseHttpUrl } from '../core/infra/url.ts'
 
 export interface LinkFaviconOptions {
   enabled: () => boolean
@@ -34,13 +35,8 @@ const attachedAtoms = new Set<HTMLElement>()
 let onlineBound = false
 
 function originOf(raw: string): string | null {
-  try {
-    const url = new URL(raw)
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    return url.origin
-  } catch {
-    return null
-  }
+  const url = parseHttpUrl(raw)
+  return url === null ? null : url.origin
 }
 
 function isSafeDataUrl(value: unknown): value is string {

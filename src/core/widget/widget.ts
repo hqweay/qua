@@ -7,7 +7,7 @@
  * 外观与能力靠注入的设计 token 与 `window.qua` 桥接，不再使用 `<webview>`。
  */
 import { HTML_HEIGHT_PROP, HTML_SOURCE_PROP, type Block } from '../model/model.ts'
-import { isHttpUrl } from '../infra/url.ts'
+import { isHttpUrlAddress } from '../infra/url.ts'
 import type { PanelTheme } from '../plugin/panel.ts'
 
 export { HTML_HEIGHT_PROP, HTML_SOURCE_PROP }
@@ -30,7 +30,7 @@ export function isHtmlSourceValue(v: unknown): boolean {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
   const s = v as { kind?: unknown; path?: unknown; url?: unknown }
   if (s.kind === 'file') return typeof s.path === 'string' && s.path.trim() !== '' && !s.path.includes('\0')
-  if (s.kind === 'url') return typeof s.url === 'string' && isHttpUrl(s.url.trim())
+  if (s.kind === 'url') return typeof s.url === 'string' && isHttpUrlAddress(s.url)
   return false
 }
 
@@ -67,6 +67,30 @@ export const WIDGET_METHODS = [
   'clipboard.writeText',
 ] as const
 export type WidgetMethod = (typeof WIDGET_METHODS)[number]
+
+/**
+ * `window.qua` 的完整客户端 API 面（提示词、错误文案与运行时共用这一份目录）。
+ *
+ * 不带点的项是顶层方法；`clipboard.*` 与 `storage.*` 是嵌套对象上的方法。
+ * 提示词里点名 `qua.<方法>(...)` 必须在表里；新增方法时同步 `runtimeScript` 与这份目录。
+ */
+export const WIDGET_API_METHODS = [
+  'query',
+  'open',
+  'read',
+  'run',
+  'openUrl',
+  'toast',
+  'fetch',
+  'clipboard.readText',
+  'clipboard.writeText',
+  'storage.get',
+  'storage.set',
+  'storage.remove',
+  'onChange',
+  'onTheme',
+] as const
+export type WidgetClientMethod = (typeof WIDGET_API_METHODS)[number]
 
 const METHOD_SET: ReadonlySet<string> = new Set(WIDGET_METHODS)
 

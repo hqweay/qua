@@ -9,7 +9,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol } from 'e
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, resolve, sep } from 'node:path'
 import { WIDGET_MAX_SOURCE, WIDGET_SCHEME, injectWidgetHead } from '../src/core/widget/widget.ts'
-import { isHttpUrl } from '../src/core/infra/url.ts'
+import { isHttpUrlAddress } from '../src/core/infra/url.ts'
 import { t } from '../src/core/infra/msg.ts'
 
 type WidgetEntry =
@@ -155,7 +155,9 @@ export function registerWidget(): void {
   })
 
   ipcMain.handle('qua:widget/fetch', async (_e, rawUrl: unknown, rawInit: unknown) => {
-    if (typeof rawUrl !== 'string' || !isHttpUrl(rawUrl)) throw new Error(t('ui.widget.errFetchUrl'))
+    const url = typeof rawUrl === 'string' ? rawUrl.trim() : ''
+    // 不让异常越过 IPC：Electron 会把 throw 包成「Error invoking remote method」，页面只该拿到应用错误。
+    if (!isHttpUrlAddress(url)) return { error: t('ui.widget.errFetchUrl') }
     const init = rawInit !== null && typeof rawInit === 'object' && !Array.isArray(rawInit) ? (rawInit as Record<string, unknown>) : {}
     const method = typeof init.method === 'string' && /^(GET|POST|PUT|PATCH|DELETE|HEAD)$/i.test(init.method) ? init.method.toUpperCase() : 'GET'
     const headers: Record<string, string> = {}
@@ -163,22 +165,26 @@ export function registerWidget(): void {
       for (const [k, v] of Object.entries(init.headers as Record<string, unknown>)) if (typeof v === 'string') headers[k] = v
     }
     const body = typeof init.body === 'string' ? init.body : undefined
-    const res = await net.fetch(rawUrl, {
-      method,
-      headers,
-      ...(body !== undefined && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
-      redirect: 'follow',
-      signal: AbortSignal.timeout(30_000),
-    })
-    const text = await res.text()
-    const limit = 2_000_000
-    return {
-      ok: res.ok,
-      status: res.status,
-      statusText: res.statusText,
-      headers: Object.fromEntries(res.headers.entries()),
-      text: text.length > limit ? text.slice(0, limit) : text,
-      truncated: text.length > limit,
+    try {
+      const res = await net.fetch(url, {
+        method,
+        headers,
+        ...(body !== undefined && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(30_000),
+      })
+      const text = await res.text()
+      const limit = 2_000_000
+      return {
+        ok: res.ok,
+        status: res.status,
+        statusText: res.statusText,
+        headers: Object.fromEntries(res.headers.entries()),
+        text: text.length > limit ? text.slice(0, limit) : text,
+        truncated: text.length > limit,
+      }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) }
     }
   })
 

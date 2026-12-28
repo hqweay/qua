@@ -28,12 +28,13 @@ const check = (name, ok, got) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const http = createServer((req, res) => {
-  if (req.url === '/api') {
+  const pathname = new URL(req.url ?? '/', 'http://local').pathname
+  if (pathname === '/api') {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: true, n: 42 }))
     return
   }
-  if (req.url === '/remote.html') {
+  if (pathname === '/remote.html') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end('<!doctype html><h1 id="remote">远程页</h1><script>window.remoteRan = true</script>')
     return
@@ -43,8 +44,8 @@ const http = createServer((req, res) => {
 })
 await new Promise((r) => http.listen(0, '127.0.0.1', r))
 const PORT = http.address().port
-const REMOTE = `http://127.0.0.1:${PORT}/remote.html`
-const API = `http://127.0.0.1:${PORT}/api`
+const REMOTE = `http://127.0.0.1:${PORT}/remote.html?from=source`
+const API = `http://127.0.0.1:${PORT}/api?limit=42`
 
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
@@ -106,7 +107,7 @@ async function draw() {
   window.rows = rows
 }
 qua.onChange(draw); draw()
-qua.fetch(${JSON.stringify(API)}).then(r => { window.api = JSON.parse(r.text) })
+qua.fetch(${JSON.stringify(API)}).then(r => { window.api = JSON.parse(r.text); window.fetchShape = Object.keys(r).sort() })
 qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
 </script>`)
   await page.keyboard.press('Escape')
@@ -120,7 +121,13 @@ qua.storage.set('k', { n: 7 }); window.stored = qua.storage.get('k')
   if (f1) {
     await f1.waitForFunction(() => Array.isArray(window.rows) && window.rows.length === 2)
     check('iframe 里查得到笔记，带参数', (await f1.evaluate(() => window.rows.length)) === 2)
-    check('qua.fetch 经宿主代发（跨域也不受 CORS 限制）', (await f1.waitForFunction(() => window.api?.n === 42).then(() => f1.evaluate(() => window.api.n)).catch(() => null)) === 42)
+    check('qua.fetch 经宿主代发（带查询参数、跨域也不受 CORS 限制）', (await f1.waitForFunction(() => window.api?.n === 42).then(() => f1.evaluate(() => window.api.n)).catch(() => null)) === 42)
+    const fetchShape = await f1.evaluate(() => window.fetchShape)
+    check('qua.fetch 返回形状与技能说明一致', ['headers', 'ok', 'status', 'statusText', 'text', 'truncated'].every((k) => fetchShape?.includes(k)), fetchShape)
+    const badFetch = await f1.evaluate(() => window.qua.fetch('/api').then(() => 'resolved', (e) => (e && e.message) || String(e)))
+    check('qua.fetch 拒相对路径：错误说清完整 http(s) 地址且不露 IPC 包装', badFetch.includes('完整的 http(s) 地址') && !badFetch.includes('Error invoking remote method') && !badFetch.includes('qua:widget/fetch'), badFetch)
+    const netErr = await f1.evaluate(() => window.qua.fetch('http://127.0.0.1:1/nope').then(() => 'resolved', (e) => (e && e.message) || String(e)))
+    check('qua.fetch 网络失败也不露 IPC 包装', netErr.length > 0 && !netErr.includes('Error invoking remote method') && !netErr.includes('qua:widget/fetch'), netErr)
     check('按块 JSON 存储可读回', (await f1.evaluate(() => window.stored?.n)) === 7)
     const pageColor = await page.evaluate(() => {
       const p = document.createElement('i')

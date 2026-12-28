@@ -34,6 +34,7 @@ import { fetchLinkTitle } from './link-title.ts'
 import { guardVideoGuests, registerVideo } from './video.ts'
 import { registerWidget } from './widget.ts'
 import { WIDGET_SCHEME } from '../src/core/widget/widget.ts'
+import { checkExternalUrl } from '../src/core/relations/link.ts'
 import { fetchLinkFavicon } from './link-favicon.ts'
 import { contextSelectionHasContent, textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
@@ -698,7 +699,8 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
   // —— 壳级硬化：这个 app 只有**一个**页面，任何导航/开新窗都不是它该做的事 ——
   w.webContents.setWindowOpenHandler(({ url }) => {
     // 外链交给系统浏览器，绝不在 app 里开新窗（否则就是一个没有菜单的裸 Chromium）
-    if (/^https?:/.test(url)) void shell.openExternal(url)
+    const chk = checkExternalUrl(url)
+    if (chk.ok) void shell.openExternal(chk.url)
     return { action: 'deny' }
   })
   /**
@@ -760,7 +762,8 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
     const fileOk = !DEV_URL && url.startsWith('file://')
     if (!devOk && !fileOk) {
       e.preventDefault()
-      if (/^https?:/.test(url)) void shell.openExternal(url)
+      const chk = checkExternalUrl(url)
+      if (chk.ok) void shell.openExternal(chk.url)
     }
   })
 

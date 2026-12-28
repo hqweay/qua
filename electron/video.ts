@@ -7,6 +7,8 @@
 import { BrowserWindow, ipcMain, session, shell, type Session, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { isVideoPlayerPage, parseVideoLink, videoPageUrl, type VideoSite } from '../src/core/infra/video-link.ts'
+import { parseHttpUrl } from '../src/core/infra/url.ts'
+import { checkExternalUrl } from '../src/core/relations/link.ts'
 
 const PARTITION = 'persist:qua-video'
 
@@ -48,7 +50,8 @@ export function guardVideoGuests(host: WebContents): void {
   })
   host.on('did-attach-webview', (_e, guest) => {
     const outside = (url: string): void => {
-      if (/^https?:/.test(url)) void shell.openExternal(url)
+      const chk = checkExternalUrl(url)
+      if (chk.ok) void shell.openExternal(chk.url)
     }
     guest.setWindowOpenHandler(({ url }) => {
       outside(url)
@@ -81,7 +84,8 @@ async function login(site: VideoSite, parent: BrowserWindow | null): Promise<boo
     webPreferences: { session: s, sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:/.test(url)) void w.loadURL(url).catch(() => {})
+    const u = parseHttpUrl(url)
+    if (u !== null && u.protocol === 'https:') void w.loadURL(u.toString()).catch(() => {})
     return { action: 'deny' }
   })
   const check = (): void => {

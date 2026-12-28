@@ -3,6 +3,7 @@
  * 还是别的网址/认不出的字。输入框与门面共用这一份，不各自猜。
  */
 import { remoteMediaOf } from './remote-media.ts'
+import { isHttpUrlAddress } from './url.ts'
 import { isShortVideoLink } from './video-link.ts'
 
 export type MediaInputKind =
@@ -44,7 +45,7 @@ export function classifyMediaInput(raw: string): MediaInputKind {
   if (value === '') return { kind: 'invalid' }
   const local = localPathOf(value)
   if (local !== null) return { kind: 'local', path: local }
-  if (/^https?:\/\//i.test(value)) {
+  if (isHttpUrlAddress(value)) {
     if (remoteMediaOf(value) !== null || isShortVideoLink(value)) return { kind: 'remote', url: value }
     return { kind: 'unsupported-url', url: value }
   }

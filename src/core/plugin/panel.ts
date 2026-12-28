@@ -13,9 +13,9 @@ export const PLUGIN_BRIDGE_PATH = '__qua.js'
 
 /** 面板能用的界面变量：宿主把现值送进去，换主题时再送一次 */
 export const PANEL_TOKENS: readonly string[] = [
-  '--ui-surface', '--ui-surface-raised', '--ui-surface-sunken', '--ui-text', '--ui-text-secondary', '--ui-text-tertiary',
+  '--ui-surface', '--ui-surface-raised', '--ui-surface-sunken', '--ui-canvas', '--ui-text', '--ui-text-secondary', '--ui-text-tertiary',
   '--ui-border', '--ui-border-subtle', '--ui-accent', '--ui-accent-soft', '--ui-bg-hover', '--ui-danger', '--ui-ok', '--ui-warn',
-  '--ui-font-body', '--ui-font-mono', '--ui-fs-xs', '--ui-fs-sm', '--ui-fs-md', '--ui-radius-sm', '--ui-radius-md',
+  '--ui-font-body', '--ui-font-mono', '--ui-fs-xs', '--ui-fs-sm', '--ui-fs-md', '--ui-line-h', '--ui-radius-sm', '--ui-radius-md', '--ui-radius-lg',
   '--ui-gap-1', '--ui-gap-2', '--ui-gap-3', '--ui-gap-4', '--ui-gap-5',
 ]
 

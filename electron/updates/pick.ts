@@ -5,6 +5,8 @@
  * 坏载荷），壳那一半只做编排。载荷一律当**外部输入**看待——GitHub 改字段不许让主进程抛。
  */
 
+import { isHttpUrlAddress } from '../../src/core/infra/url.ts'
+
 /** 一个可下载的安装包（GitHub release asset 的够用投影） */
 export interface UpdateAsset {
   name: string
@@ -114,7 +116,7 @@ export function pickAsset(raw: unknown, target: AssetTarget): UpdateAsset | null
     const size = typeof item.size === 'number' ? item.size : 0
     if (!name.endsWith(ext)) continue
     if (!name.includes(`-${target.arch}.`)) continue
-    if (!/^https?:\/\//.test(url)) continue
+    if (!isHttpUrlAddress(url)) continue
     if (!Number.isFinite(size) || size <= 0) continue
     // GitHub 的 sha256 摘要是可选字段：有就带上，没有就让下载器只校验字节数
     const digest = typeof item.digest === 'string' && item.digest.startsWith('sha256:') ? item.digest : null

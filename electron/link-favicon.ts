@@ -9,6 +9,7 @@
 import type { Transport } from './net/transport.ts'
 import { checkTitleUrl, decodeHtml } from './link-title.ts'
 import { isImageMime } from '../src/core/infra/assets.ts'
+import { parseHttpUrl } from '../src/core/infra/url.ts'
 
 const PAGE_MAX_BYTES = 256 * 1024
 const ICON_MAX_BYTES = 64 * 1024
@@ -39,12 +40,8 @@ interface CachedIcon {
 const iconCache = new Map<string, CachedIcon>()
 
 function cacheKeyOf(url: string): string | null {
-  try {
-    const u = new URL(url)
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null
-  } catch {
-    return null
-  }
+  const u = parseHttpUrl(url)
+  return u === null ? null : u.origin
 }
 
 function remember(key: string, dataUrl: string): void {

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkWidget, widgetCodeOf, widgetQueries, writeWidget } from '../src/core/ai/html-writer.ts'
 import { HTML_SKILL_TEXT } from '../src/core/fixtures/html-skill.ts'
+import { isHttpUrlAddress } from '../src/core/infra/url.ts'
 import { mkBlock } from '../src/core/index.ts'
 import { normalizePrefs } from '../src/core/storage/prefs.ts'
 import type { SqlReply } from '../src/core/query/sql.ts'
@@ -9,9 +10,11 @@ import {
   HTML_BLOCK_LANG,
   HTML_HEIGHT_PROP,
   HTML_SOURCE_PROP,
+  WIDGET_API_METHODS,
   WIDGET_CHANNEL,
   WIDGET_HEIGHT_STEP,
   WIDGET_MAX_H,
+  WIDGET_METHODS,
   WIDGET_MIN_H,
   htmlHeightAfterDrag,
   htmlHeightAfterKey,
@@ -100,6 +103,16 @@ test('调高度：拖拽向下拉大、键盘 ↑ 收短 ↓ 拉高，Shift 加�
   assert.equal(htmlHeightAfterKey(300, 'Enter'), null)
 })
 
+test('window.qua 的 API 目录与运行时实现一一对应', () => {
+  const theme = { scheme: 'light' as const, tokens: {} }
+  const html = widgetPage('', theme)
+  for (const name of WIDGET_API_METHODS) {
+    const leaf = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name
+    assert.match(html, new RegExp(`\\b${leaf}: function`), `${name} 没在运行时里定义`)
+  }
+  for (const method of WIDGET_METHODS) assert.ok((WIDGET_API_METHODS as readonly string[]).includes(method), method)
+})
+
 test('页面带着外观与运行时；主题的值钻不出样式表', () => {
   const theme = { scheme: 'dark' as const, tokens: { '--ui-text': '#fff', '--x': '1}</style><script>bad()</script>' } }
   const html = widgetPage('<p>hi</p>', theme)
@@ -116,6 +129,20 @@ test('页面带着外观与运行时；主题的值钻不出样式表', () => {
   const injected = injectWidgetHead(full, head)
   assert.ok(injected.indexOf(head) > injected.indexOf('<head>') && injected.indexOf(head) < injected.indexOf('<title>'))
   assert.ok(injectWidgetHead('<p>x</p>', head).startsWith(head))
+})
+
+test('请求地址允许路径与查询参数，拒绝相对路径和其他协议', () => {
+  for (const ok of ['https://example.com', 'https://api.example.com/items?limit=10', 'http://localhost:3000/a/b?x=1#frag'])
+    assert.equal(isHttpUrlAddress(ok), true, ok)
+  for (const bad of ['', '/api', 'api.example.com/items', 'https://', 'javascript:alert(1)', 'ftp://example.com/a', 'https://a b'])
+    assert.equal(isHttpUrlAddress(bad), false, bad)
+})
+
+test('HTML 技能点名真实命令，并教 qua.fetch 写完整 http(s) 地址与查询参数', () => {
+  assert.ok(HTML_SKILL_TEXT.body.includes('core.editor/insert-block'))
+  assert.equal(HTML_SKILL_TEXT.body.includes('core.block/insert-block'), false)
+  assert.ok(HTML_SKILL_TEXT.body.includes('https://api.example.com/items?limit=10'))
+  assert.ok(HTML_SKILL_TEXT.body.includes('不能写 /api'))
 })
 
 test('_html 来源只有文件与网址：缺省＝代码；坏形状当代码读', () => {

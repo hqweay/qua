@@ -30,6 +30,7 @@ import {
 } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
+import { checkExternalUrl } from '../relations/link.ts'
 import { refRunKind } from '../model/ref-flavor.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
@@ -195,7 +196,7 @@ function flattenInline(nodes: readonly DecodedInline[], marks: Marks | undefined
         break
       case 'link': {
         const text = inlineTextOf(asMdInline(node.children))
-        if (/^https?:\/\//i.test(node.url)) {
+        if (checkExternalUrl(node.url).ok) {
           const marks = marksFor()
           const title = node.title ? { title: node.title } : {}
           state.atoms.push({ k: 'link', url: node.url, text, ...title, ...(marks ? { marks } : {}) })

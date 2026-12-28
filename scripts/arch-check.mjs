@@ -3655,6 +3655,265 @@ const blankComments = (s) =>
   })
 }
 
+/* [91] AI 提示词/技能正文里点名的命令必须是命令表里注册的 */
+{
+  const commandNames = new Set()
+  const collectCommandNames = (file, varName, prop) => {
+    const { sf } = tsFile(join(ROOT, file))
+    const visit = (n) => {
+      if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.name.text === varName &&
+        n.initializer &&
+        ts.isArrayLiteralExpression(n.initializer)
+      ) {
+        for (const el of n.initializer.elements) {
+          if (!ts.isObjectLiteralExpression(el)) continue
+          for (const p of el.properties) {
+            if (!ts.isPropertyAssignment(p)) continue
+            const pn = p.name
+            const key = ts.isIdentifier(pn) || ts.isStringLiteral(pn) || ts.isNoSubstitutionTemplateLiteral(pn) ? pn.text : ''
+            if (key === prop && ts.isStringLiteral(p.initializer) && p.initializer.text.startsWith('core.')) {
+              commandNames.add(p.initializer.text)
+            }
+          }
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  collectCommandNames('src/core/commands/decls.ts', 'COMMANDS', 'name')
+  collectCommandNames('src/core/commands/decls.ts', 'DEV_COMMANDS', 'name')
+  collectCommandNames('src/core/api/contract.ts', 'API_COMMAND_OPS', 'command')
+
+  const compatFiles = new Map([
+    ['src/core/views/dock.ts', '退役命令 id 过滤清单（兼容旧布局，不是提示词）'],
+    ['src/ui/overlay/layers.ts', '动态拼命令前缀 core.anno/set- 与 core.anno/toggle-（不是完整命令名）'],
+  ])
+  const promptFiles = [
+    ...walk(join(ROOT, 'src'), ['.ts']),
+    ...walk(join(ROOT, 'electron'), ['.ts']),
+  ].filter((f) => !compatFiles.has(rel(f)))
+  const tokenRe = /\bcore\.[a-z][a-z0-9-]*\/[a-z0-9][a-z0-9-]*/g
+  const hits = []
+  let tokens = 0
+  for (const f of promptFiles) {
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      if (
+        ts.isStringLiteral(n) ||
+        ts.isNoSubstitutionTemplateLiteral(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddle(n) ||
+        ts.isTemplateTail(n)
+      ) {
+        const text = n.text
+        for (const m of text.matchAll(tokenRe)) {
+          tokens++
+          if (!commandNames.has(m[0])) {
+            const before = text.slice(0, m.index)
+            const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 + (before.match(/\n/g)?.length ?? 0)
+            hits.push(`${rel(f)}:${line} 提示词点名「${m[0]}」，但命令表里没有注册它`)
+          }
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  if (commandNames.size === 0 || promptFiles.length === 0 || tokens === 0) {
+    hits.push(`没扫到命令声明或提示词命令 token：${commandNames.size} 条命令／${promptFiles.length} 个文件／${tokens} 个 token（本条在空转）`)
+  }
+  add({
+    id: 91,
+    title: '源码中的命令字面量都必须是命令表里注册的命令（含 AI 提示词/技能正文）',
+    method: 'TS AST 扫 src/**/*.ts 与 electron/**/*.ts 的字符串与模板字面量里的 core.<命名空间>/<命令> token，对照 COMMANDS／DEV_COMMANDS／API_COMMAND_OPS 的注册名',
+    scope: `${promptFiles.length} 个源码文件（排除 ${compatFiles.size} 个兼容/动态前缀文件：${[...compatFiles.keys()].join('、')}），${commandNames.size} 条已注册命令，扫到 ${tokens} 个命令 token`,
+    whitelist: `${[...compatFiles].map(([f, why]) => `${f}：${why}`).join('；')}`,
+    hits: hits.length,
+    detail: hits,
+    note: 'HTML 技能曾把 core.editor/insert-block 写成 core.block/insert-block，模型照着写、qua.run 才在运行时报未注册。范围放到全部源码字符串（不只提示词目录）：能力表单、契约描述、内置技能、错误文案与代码里的命令字面量都认同一份命令表。反证：把示例改回 core.block/insert-block ⇒ 报该行；写成已注册的 core.block/delete ⇒ 绿；还原即绿',
+  })
+}
+
+/* [92] HTML 块的网页/请求地址只用通用 http(s) 判据，不用严格端点判据 */
+{
+  const widgetFiles = [
+    'src/core/widget/widget.ts',
+    'src/app/wiring/widget-blocks.ts',
+    'src/core/infra/media-input.ts',
+    'src/core/infra/remote-media.ts',
+    'src/core/infra/video-link.ts',
+    'src/core/markdown/map.ts',
+    'src/view/editor/clipboard-html.ts',
+    'src/view/editor/code-projections/widget.ts',
+    'src/view/link-favicons.ts',
+    'src/app/wiring/assets.ts',
+    'electron/widget.ts',
+    'electron/main.ts',
+    'electron/video.ts',
+    'electron/link-title.ts',
+    'electron/link-favicon.ts',
+    'electron/updates/pick.ts',
+  ]
+  const forbidden = new Set(['isHttpUrl', 'parseStrictHttpUrl'])
+  const allowed = new Set(['isHttpUrlAddress', 'parseHttpUrl', 'checkExternalUrl'])
+  const hits = []
+  const seenAllowed = new Set()
+  let allowedRefs = 0
+  let forbiddenRefs = 0
+  for (const file of widgetFiles) {
+    const { sf } = tsFile(join(ROOT, file))
+    const visit = (n) => {
+      if (ts.isIdentifier(n) && (allowed.has(n.text) || forbidden.has(n.text))) {
+        if (allowed.has(n.text)) {
+          allowedRefs++
+          seenAllowed.add(file)
+        } else {
+          forbiddenRefs++
+          const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+          hits.push(`${file}:${line} 用了严格端点判据 ${n.text}：网页/请求地址要允许路径、查询参数与片段，改用 isHttpUrlAddress（或 parseHttpUrl）`)
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  for (const file of widgetFiles) {
+    if (!seenAllowed.has(file)) hits.push(`${file} 没走通用 http(s) 地址判据（isHttpUrlAddress／parseHttpUrl）：不要另写宽容或严格的判断`)
+  }
+  add({
+    id: 92,
+    title: '网页/请求地址只用通用 http(s) 判据，不用严格端点判据',
+    method: 'TS AST 扫网页与请求地址消费面（HTML 块、媒体输入、链接粘贴/Markdown、外链打开、标题/图标抓取、更新包等）的 URL 判据标识符：禁止 isHttpUrl／parseStrictHttpUrl，要求出现 isHttpUrlAddress／parseHttpUrl／checkExternalUrl',
+    scope: `${widgetFiles.length} 个文件，通用判据引用 ${allowedRefs} 处，严格端点判据引用 ${forbiddenRefs} 处`,
+    whitelist: '无；严格端点判据 parseStrictHttpUrl 只留给 base URL／端点配置，不用于 fetch、网页来源或外链打开',
+    hits: hits.length,
+    detail: hits,
+    note: 'qua.fetch 与 HTML 网址来源曾误用严格端点判据：https://api.example.com/items?limit=10 被判成「url 必须是 http(s) 地址」，AI 生成的请求直接失败；同类的网页打开、媒体输入、链接粘贴、标题/图标抓取、更新包、卡片来源输入也都只许走通用判据或 checkExternalUrl。反证：把任一文件的通用判据换回 isHttpUrl ⇒ 报该处；换成 parseHttpUrl(...) !== null ⇒ 绿；还原即绿',
+  })
+}
+
+/* [93] 源码与提示词里点名的 window.qua 方法必须在客户端 API 目录里 */
+{
+  const { sf: widgetSf } = tsFile(join(ROOT, 'src/core/widget/widget.ts'))
+  const apiNames = new Set()
+  const collectApi = (n) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'WIDGET_API_METHODS' && n.initializer) {
+      let init = n.initializer
+      if (ts.isAsExpression(init) || ts.isSatisfiesExpression(init)) init = init.expression
+      if (ts.isArrayLiteralExpression(init)) {
+        for (const el of init.elements) {
+          if (ts.isStringLiteral(el) || ts.isNoSubstitutionTemplateLiteral(el)) apiNames.add(el.text)
+        }
+      }
+    }
+    ts.forEachChild(n, collectApi)
+  }
+  collectApi(widgetSf)
+  const scanFiles = [...walk(join(ROOT, 'src'), ['.ts']), ...walk(join(ROOT, 'electron'), ['.ts'])]
+  const tokenRe = /\bqua\.([a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)?)\(/g
+  const hits = []
+  let tokens = 0
+  for (const f of scanFiles) {
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      if (
+        ts.isStringLiteral(n) ||
+        ts.isNoSubstitutionTemplateLiteral(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddle(n) ||
+        ts.isTemplateTail(n)
+      ) {
+        const text = n.text
+        for (const m of text.matchAll(tokenRe)) {
+          tokens++
+          if (!apiNames.has(m[1])) {
+            const before = text.slice(0, m.index)
+            const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 + (before.match(/\n/g)?.length ?? 0)
+            hits.push(`${rel(f)}:${line} 点名的 qua.${m[1]}( 不在 WIDGET_API_METHODS 里`)
+          }
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  if (apiNames.size === 0 || tokens === 0) hits.push(`没扫到 WIDGET_API_METHODS 或 qua 调用 token：${apiNames.size} 个方法／${tokens} 个 token（本条在空转）`)
+  add({
+    id: 93,
+    title: '提示词与错误文案里点名的 window.qua 方法必须在客户端 API 目录里',
+    method: 'TS AST 读取 WIDGET_API_METHODS，再扫 src/electron 的字符串与模板字面量里的 qua.<方法>( token',
+    scope: `${scanFiles.length} 个源码文件，${apiNames.size} 个客户端 API 方法，扫到 ${tokens} 个 qua 调用 token`,
+    whitelist: '无；提示词/错误文案里写出来的方法名必须是客户端真实有的方法',
+    hits: hits.length,
+    detail: hits,
+    note: 'HTML 技能的 window.qua 说明与错误文案是 AI 与用户的接口文档；写错方法名与写错命令名同类（模型会照抄，运行时才报错）。新增客户端方法时同步 WIDGET_API_METHODS 与 runtimeScript。反证：把提示词里 qua.fetch 改成 qua.missing ⇒ 报该行；改回真实方法 qua.query ⇒ 绿；还原即绿',
+  })
+}
+
+/* [94] 隔离页面（HTML 块/插件面板）提示词与基础样式里的 --ui-* 变量必须在 PANEL_TOKENS 里 */
+{
+  const { sf: panelSf } = tsFile(join(ROOT, 'src/core/plugin/panel.ts'))
+  const panelTokens = new Set()
+  const collectTokens = (n) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'PANEL_TOKENS' && n.initializer) {
+      let init = n.initializer
+      if (ts.isAsExpression(init) || ts.isSatisfiesExpression(init)) init = init.expression
+      if (ts.isArrayLiteralExpression(init)) {
+        for (const el of init.elements) if (ts.isStringLiteral(el)) panelTokens.add(el.text)
+      }
+    }
+    ts.forEachChild(n, collectTokens)
+  }
+  collectTokens(panelSf)
+  const scanFiles = [
+    ...walk(join(ROOT, 'src/core/fixtures'), ['.ts']),
+    ...walk(join(ROOT, 'src/core/ai'), ['.ts']),
+    join(ROOT, 'src/core/widget/widget.ts'),
+  ]
+  const tokenRe = /--ui-[a-z0-9-]+/g
+  const hits = []
+  let tokens = 0
+  for (const f of scanFiles) {
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      if (
+        ts.isStringLiteral(n) ||
+        ts.isNoSubstitutionTemplateLiteral(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddle(n) ||
+        ts.isTemplateTail(n)
+      ) {
+        const text = n.text
+        for (const m of text.matchAll(tokenRe)) {
+          tokens++
+          if (!panelTokens.has(m[0])) {
+            const before = text.slice(0, m.index)
+            const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 + (before.match(/\n/g)?.length ?? 0)
+            hits.push(`${rel(f)}:${line} 提到 ${m[0]}，但 PANEL_TOKENS 没注入给隔离页面`)
+          }
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  if (panelTokens.size === 0 || tokens === 0) hits.push(`没扫到 PANEL_TOKENS 或 --ui-* token：${panelTokens.size} 个变量／${tokens} 个 token（本条在空转）`)
+  add({
+    id: 94,
+    title: '隔离页面（HTML 块/插件面板）提示词与基础样式里的 --ui-* 变量必须在 PANEL_TOKENS 里',
+    method: 'TS AST 读 PANEL_TOKENS，再扫 AI 提示词/技能与 widget.ts 基础样式字符串里的 --ui-* token',
+    scope: `${scanFiles.length} 个隔离页面相关文件，${panelTokens.size} 个注入变量，扫到 ${tokens} 个 --ui-* token`,
+    whitelist: '无；提示词承诺的变量必须真的由宿主注入，否则页面里 var(--ui-*) 是空值',
+    hits: hits.length,
+    detail: hits,
+    note: 'HTML 技能曾列了 --ui-canvas／--ui-radius-lg／--ui-line-h，但 PANEL_TOKENS 没注入；页面里 var(--ui-radius-lg) 直接失效且不报错。变量契约只有 PANEL_TOKENS 一份，提示词和基础样式都对齐它。反证：从 PANEL_TOKENS 临时删 --ui-canvas ⇒ 报 html-skill 该行；加回 ⇒ 绿；换成等价的既有变量写法不命中',
+  })
+}
+
 /* [68] 结果面的批量选择只有一套手势：整条点选走 bindRowPick，渲染器只读选中态 */
 {
   const hits = []

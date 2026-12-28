@@ -185,7 +185,7 @@ function inlineOfNodes(
     if (node.tag === 'script' || node.tag === 'style') continue
     if (node.tag === 'a') {
       const url = node.attrs.href ?? ''
-      if (/^https?:\/\//i.test(url)) out.push({ t: 'link', url, v: textOfNodes(node.kids) })
+      if (checkExternalUrl(url).ok) out.push({ t: 'link', url, v: textOfNodes(node.kids) })
       else inlineOfNodes(node.kids, marks, out, note)
       continue
     }

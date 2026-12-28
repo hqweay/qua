@@ -7,6 +7,8 @@ import { writeWidget } from '../../core/ai/html-writer.ts'
 import type { AskModel } from '../../core/ai/code-writer.ts'
 import type { Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { isHttpUrlAddress } from '../../core/infra/url.ts'
+import { checkExternalUrl } from '../../core/relations/link.ts'
 import { isSqlValues, sqlErrorMessage } from '../../core/query/sql.ts'
 import { WIDGET_MAX_SOURCE, widgetHead, widgetPage, type WidgetMethod } from '../../core/widget/widget.ts'
 import type { SqlPort } from '../../ui/query/sql-port.ts'
@@ -47,9 +49,14 @@ export function createWidgetPort(deps: WidgetBlocksDeps): WidgetPort {
   }).observe(document.body, { attributes: true, attributeFilter: ['data-theme-resolved', 'data-theme-preset'] })
 
   const fetchReply = async (url: unknown, init: unknown): Promise<unknown> => {
-    if (typeof url !== 'string') throw new Error(t('ui.widget.errFetchUrl'))
+    const target = typeof url === 'string' ? url.trim() : ''
+    if (!isHttpUrlAddress(target)) throw new Error(t('ui.widget.errFetchUrl'))
     if (!deps.bridge?.htmlFetch) throw new Error(t('ui.widget.unavailable'))
-    return deps.bridge.htmlFetch(url, init)
+    const reply = await deps.bridge.htmlFetch(target, init)
+    if (reply !== null && typeof reply === 'object' && 'error' in reply && typeof (reply as { error?: unknown }).error === 'string') {
+      throw new Error((reply as { error: string }).error)
+    }
+    return reply
   }
 
   return {
@@ -121,9 +128,10 @@ export function createWidgetPort(deps: WidgetBlocksDeps): WidgetPort {
           return r.result ?? null
         }
         case 'openUrl': {
-          const url = typeof args[0] === 'string' ? args[0] : ''
-          if (!/^https?:\/\//i.test(url)) throw new Error(t('ui.widget.errOpenUrl'))
-          deps.openUrl(url)
+          const url = typeof args[0] === 'string' ? args[0].trim() : ''
+          const chk = checkExternalUrl(url)
+          if (!chk.ok) throw new Error(t('ui.widget.errOpenUrl'))
+          deps.openUrl(chk.url)
           return null
         }
         case 'toast': {

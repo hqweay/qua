@@ -9,6 +9,7 @@ import type { WriteRequest } from '../../../core/ai/code-writer.ts'
 import { isSelfOnlyChange, type ChangeScope } from '../../../core/model/change-scope.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { t } from '../../../core/infra/msg.ts'
+import { parseHttpUrl } from '../../../core/infra/url.ts'
 import type { PanelTheme } from '../../../core/plugin/panel.ts'
 import {
   clampWidgetHeight,
@@ -211,12 +212,7 @@ export function mountWidgetProjection(
     const raw = urlInput.value.trim()
     if (raw === '') return
     const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`
-    try {
-      const u = new URL(withScheme)
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return
-    } catch {
-      return
-    }
+    if (parseHttpUrl(withScheme) === null) return
     sourceOpen = false
     opts.onSetSource?.({ kind: 'url', url: withScheme })
     syncSourcePanel()

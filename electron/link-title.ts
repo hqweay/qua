@@ -10,6 +10,7 @@
  * 这是用户显式点一枚已知链接触发的请求，不是可被远端驱动的探测器。
  */
 import type { Transport } from './net/transport.ts'
+import { parseHttpUrl } from '../src/core/infra/url.ts'
 
 const MAX_BYTES = 512 * 1024
 const MAX_REDIRECTS = 5
@@ -57,13 +58,8 @@ export function isBlockedHost(hostname: string): boolean {
 
 /** 取标题地址的唯一判据（初始 URL 与每一次重定向跳都过它） */
 export function checkTitleUrl(raw: string): { ok: true; url: string } | { ok: false; reason: 'bad-url' | 'blocked' } {
-  let u: URL
-  try {
-    u = new URL(raw.trim())
-  } catch {
-    return { ok: false, reason: 'bad-url' }
-  }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, reason: 'bad-url' }
+  const u = parseHttpUrl(raw)
+  if (u === null) return { ok: false, reason: 'bad-url' }
   if (isBlockedHost(u.hostname)) return { ok: false, reason: 'blocked' }
   return { ok: true, url: u.toString() }
 }

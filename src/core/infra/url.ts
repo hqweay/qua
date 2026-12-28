@@ -26,3 +26,29 @@ export function parseStrictHttpUrl(s: string): URL | null {
 export function isHttpUrl(s: string): boolean {
   return parseStrictHttpUrl(s) !== null
 }
+
+/**
+ * 普通网页／请求地址：完整的 `http(s)` URL，可带路径、查询串与片段。
+ *
+ * 与 `parseStrictHttpUrl` 分家：后者是「配置端点」判据（不收 query／fragment／userinfo／空白），
+ * 回答「这个端点能不能当 base URL」；这里回答「这是不是一个能打开／能 fetch 的 http(s) 地址」——
+ * `qua.fetch`、网页来源地址、媒体与链接识别都该走这一份；真正交给系统浏览器前再走
+ * `checkExternalUrl` 的协议白名单与规范化，不要把端点的严格性错用到请求地址上。
+ */
+export function parseHttpUrl(s: string): URL | null {
+  const t = s.trim()
+  if (t === '' || /[\u0000-\u001f\u007f]/.test(t)) return null
+  try {
+    const u = new URL(t)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    if (u.hostname === '') return null
+    return u
+  } catch {
+    return null
+  }
+}
+
+/** 普通 http(s) 网页／请求地址判据；相对路径与非 http(s) 协议都拒绝 */
+export function isHttpUrlAddress(s: string): boolean {
+  return parseHttpUrl(s) !== null
+}

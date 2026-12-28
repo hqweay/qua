@@ -1,6 +1,6 @@
 # ARCH-断言 · 工程底座自己的账
 
-> 本仓有 **83** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
+> 本仓有 **87** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
 > 以及「视图配置只有一条写路径」这类拥有者模型的约束）。这份文档只回答三个问题：
 > **哪几条真的在跑**、**哪几条只能靠约定＋为什么**、**哪几条等内核**。
 >
@@ -196,8 +196,12 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[88]` | **HTML 块走 iframe 文档框、自定义协议与显式信任提示，不再使用 `<webview>`** | `arch-check` `[88]`（反证已跑）＋ `checks/probe-widget-electron.mjs` | **跑** |
 | `[89]` | **行表只有 `blockEl` 一个读入口**（未登记时按本编辑岛判据回退；另写只读行表的查找会让跨视图更新静默跳过） | `arch-check` `[89]`（反证两向已跑）＋ `checks/probe-dock-focus.mjs` | **跑** |
 | `[90]` | **显示名传播只做原地补丁**（禁重建行/身体宿主；整行重建会把 iframe 搬家并重载） | `arch-check` `[90]`（反证两向已跑）＋ `checks/probe-dock-focus.mjs` | **跑** |
+| `[91]` | **源码中的命令字面量必须是命令表里注册的命令**（含 AI 提示词、能力表单、契约描述、错误文案；命令表是唯一真相） | `arch-check` `[91]`（反证两向已跑）＋ `tests/widget.test.ts` | **跑** |
+| `[92]` | **网页/请求地址只用通用 http(s) 判据**（禁止严格端点判据；覆盖 HTML 块、媒体输入、链接粘贴/Markdown、外链打开、标题/图标抓取、更新包） | `arch-check` `[92]`（反证两向已跑）＋ `checks/probe-widget-electron.mjs` | **跑** |
+| `[93]` | **提示词与错误文案里点名的 `window.qua` 方法必须在 `WIDGET_API_METHODS` 里**（API 名与运行时一致） | `arch-check` `[93]`（反证两向已跑）＋ `tests/widget.test.ts` | **跑** |
+| `[94]` | **隔离页面提示词与基础样式里的 `--ui-*` 变量必须在 `PANEL_TOKENS` 里**（宿主真注入，页面里才有值） | `arch-check` `[94]`（反证两向已跑）＋ `tests/plugin-template.test.ts` | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **81/81 过**（`[12b]` 是如实记账、不拦门的欠账；
+**当前基线**：`pnpm arch:check` 硬断言 **87/87 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 4 条「等内核」，见 §4）。
 
 ---
@@ -703,7 +707,7 @@ HEAD index.html 中文片段 9；找不到 1
 - **查**：`src/view/editor/editor.ts` 里所有 `rowEls.get`／`rowEls.has` 读调用只许出现在 `blockEl` 方法体内；并且 `blockEl` 真读到行表（防改名/删回退导致空转）。
 - **为什么**：侧槽窗口先建编辑器后把 DOM 挂进槽里，窗口首屏的行可能还没登记进行表而 DOM 里已有行。另写一个只读行表的查找（之前的 `ownRowEl`）会在跨视图改标题时判成「没挂载」静默跳过，只能等 120ms 防抖重载把标题补上——用户看到首笔编辑后整块刷新。行表 miss 必须和 `blockEl` 走同一条本编辑岛判据回退。
 - **白名单**：`blockEl` 内的读取；写侧 `resetRowEls`／`setRowEl`／`dropRowEl` 与 `scanRowEls` 不在扫描面（不读行表）。`ownRowEl` 已删除，调用方直接走 `blockEl`。
-- **反证两向**（已跑）：在 `ownRowEls()` 里临时加 `const __proof = this.rowEls?.get('x')` ⇒ `[89]` 红并报该行；等价改写成 `this.blockEl('x')` ⇒ 83/83 绿；还原即绿。
+- **反证两向**（已跑）：在 `ownRowEls()` 里临时加 `const __proof = this.rowEls?.get('x')` ⇒ `[89]` 红并报该行；等价改写成 `this.blockEl('x')` ⇒ 85/85 绿；还原即绿。
 - **配套**：`checks/probe-dock-focus.mjs` 的「正文第一次编辑标题」断言左槽同帧更新且 iframe 不刷新。
 
 ### `[90]` 显示名传播只做原地补丁
@@ -713,6 +717,38 @@ HEAD index.html 中文片段 9；找不到 1
 - **白名单**：无（`patchRowLabelsInPlace`／`patchRowText` 等原地补丁不在禁令里）。
 - **反证两向**（已跑）：`patchLabels` 里临时加 `if (false) this.renderBlock(id)` ⇒ `[90]` 红并报该行；换成等价原地补丁 `if (false) this.patchRowText(el, row)` ⇒ 83/83 绿；还原即绿。
 - **配套**：`checks/probe-dock-focus.mjs` 钉住首字 50ms 内（早于防抖）左槽更新且 `.blk-code-host`／iframe 节点不变；`checks/probe-widget-electron.mjs` 钉住正文编辑标题不重挂 iframe。
+
+### `[91]` 源码中的命令字面量必须是命令表里注册的命令
+
+- **查**：TS AST 扫 `src/**/*.ts` 与 `electron/**/*.ts` 里的字符串与模板字面量（注释不算），取出 `core.<命名空间>/<命令>` token，对照 `COMMANDS`／`DEV_COMMANDS`／`API_COMMAND_OPS` 的注册名；要求扫到命令声明与命令 token（否则报空转）。只豁免两处非命令一致性的兼容/动态前缀文件：`src/core/views/dock.ts`（退役 id 过滤清单）与 `src/ui/overlay/layers.ts`（拼 `core.anno/set-`/`toggle-` 前缀）。
+- **为什么**：提示词是 AI 的行为脚本。HTML 技能曾把 `core.editor/insert-block` 写成 `core.block/insert-block`，模型照着写，`qua.run` 到运行时才报「未注册」；错误出现在模型输出，不在代码编译。范围不局限提示词目录：能力表单（capabilities）、工具契约描述（contract）、错误文案与代码里的命令字面量都认同一份命令表。
+- **白名单**：只列上面两处兼容/动态前缀文件（不是提示词、不是完整命令名）；其余源码只能写注册名。
+- **反证两向**（已跑）：把技能示例改回 `core.block/insert-block` ⇒ `[91]` 红并报 `html-skill.ts:14`；写成另一个已注册命令 `core.block/delete` ⇒ 87/87 绿；还原即绿。
+- **配套**：`tests/widget.test.ts` 钉住 HTML 技能含真实命令名与完整 URL 示例。
+
+### `[92]` 网页/请求地址只用通用 http(s) 判据
+
+- **查**：AST 扫 16 个网页/请求地址消费面（HTML 块与来源输入、`widget-blocks`、媒体输入/远程媒体/视频链接、Markdown 与 HTML 粘贴链接、外链打开、MCP 之外的标题/图标抓取、更新包选择）的 URL 判据标识符：禁止严格端点判据 `isHttpUrl`／`parseStrictHttpUrl`，要求使用通用判据 `isHttpUrlAddress`／`parseHttpUrl`／`checkExternalUrl`，并确认每个文件在场。
+- **为什么**：`parseStrictHttpUrl` 是「配置端点」判据（不收 query／fragment／userinfo），被 `qua.fetch` 和 HTML 网址来源误用后，`https://api.example.com/items?limit=10` 被拒成「url 必须是 http(s) 地址」；AI 生成的请求直接失败。同一类错误还存在于媒体输入、链接粘贴、外链打开、标题/图标抓取、更新包等散落的 `^https?:` 正则里——这些全收敛到通用判据/`checkExternalUrl`。
+- **白名单**：无；严格端点判据继续留在 AI 配置／MCP／同步目标等真正需要它的地方；域名专属正则（如 B 站短链）不在判据面。
+- **反证两向**（已跑）：把 `widget.ts` 或 `media-input.ts` 的 `isHttpUrlAddress` 换回 `isHttpUrl` ⇒ `[92]` 红并报该处；换用 `parseHttpUrl(...) !== null` ⇒ 87/87 绿；还原即绿。
+- **配套**：`tests/widget.test.ts` 钉住带路径/查询/片段的地址可通过、相对路径与其他协议被拒；`checks/probe-widget-electron.mjs` 钉住带查询参数的 `qua.fetch`、相对路径的干净错误、网络失败不露 Electron IPC 包装，以及带查询参数的网址来源。
+
+### `[93]` 提示词与错误文案里点名的 `window.qua` 方法必须在客户端 API 目录里
+
+- **查**：TS AST 读取 `src/core/widget/widget.ts` 的 `WIDGET_API_METHODS`，再扫 `src/**/*.ts` 与 `electron/**/*.ts` 字符串/模板里的 `qua.<方法>(` token；要求 API 目录与 token 都非空。
+- **为什么**：HTML 技能与错误文案是 AI/用户的接口文档；写错方法名和写错命令名同类——模型照抄，运行时才报错。`WIDGET_API_METHODS` 与 `runtimeScript` 由 `tests/widget.test.ts` 双向核对（每个目录方法都在生成页面里有定义，`WIDGET_METHODS` ⊆ 目录）。
+- **白名单**：无；只认 `qua.<方法>(` 形态，网址里的 `qua.leay.net` 不会误收。
+- **反证两向**（已跑）：把技能里的 `qua.fetch` 改成 `qua.missing` ⇒ `[93]` 红并报 `html-skill.ts:7`；改回真实方法 `qua.query` ⇒ 87/87 绿；还原即绿。
+- **配套**：`tests/widget.test.ts` 钉住 API 目录与运行时定义一致；`checks/probe-widget-electron.mjs` 钉住 `qua.fetch` 返回键与技能说明一致。
+
+### `[94]` 隔离页面提示词与基础样式里的 `--ui-*` 变量必须在 `PANEL_TOKENS` 里
+
+- **查**：TS AST 读 `src/core/plugin/panel.ts` 的 `PANEL_TOKENS`，再扫 `src/core/fixtures`、`src/core/ai` 与 `src/core/widget/widget.ts` 字符串里的 `--ui-*` token；要求两端非空。
+- **为什么**：隔离页面（HTML 块与插件面板）没有父页面 CSS 继承，变量只由宿主按 `PANEL_TOKENS` 注入。技能曾承诺 `--ui-canvas`／`--ui-radius-lg`／`--ui-line-h`，但名单没给，`var(--ui-radius-lg)` 在卡片基础样式里静默失效。补进名单并同步 `docs/插件开发.md` 的变量表（`plugin-template.test.ts` 校验名单与文档/主题 tokens 对齐）。
+- **白名单**：无。
+- **反证两向**（已跑）：从 `PANEL_TOKENS` 临时删 `--ui-canvas` ⇒ `[94]` 红并报 `html-skill.ts:21`；加回 ⇒ 87/87 绿；把技能里的 `--ui-canvas` 换成既有变量名（等价写法）不命中。
+- **配套**：`tests/widget.test.ts` 与 `tests/plugin-template.test.ts`。
 
 
 ---
