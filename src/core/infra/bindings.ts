@@ -1054,7 +1054,7 @@ export interface KeyResolution {
 export function resolveKey(e: KeyboardEvent, ctx: CtxKeys, isMac: boolean): KeyResolution {
   const id = eventKeyId(e, isMac)
   // ：**所有键位绑定自动派生 `!composing`**（组合期一律不命中；Enter 归 IME 提交）
-  if (ctx.composing) return { hit: null, attempts: [], id: `${id} (blocked:composing)` }
+  if (e.isComposing || ctx.composing) return { hit: null, attempts: [], id: `${id} (blocked:composing)` }
   // 排成「自下而上」：core → plugin → user（同层按表序），随后**反向遍历** ⇒ 第一条匹配的胜出
   const ordered = keymapBindings()
     .map((b, i) => ({ b, i }))
