@@ -400,7 +400,7 @@ export interface LibraryBridge {
    * 这个接口只有桌面宿主会实现（web 宿主根本没有库面），所以是必有格。
    */
   getSetting(key: string): Promise<unknown>
-  setSetting(key: string, value: string): Promise<unknown>
+  setSetting(key: string, value: string, changes?: string): Promise<unknown>
 
   /**
    * 整库快照（主进程 `VACUUM INTO` 到库目录的 `backups/`）。返回快照路径。

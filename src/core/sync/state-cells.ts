@@ -8,8 +8,9 @@
  *
  * 字段表 `STATE_FIELD_KIND` 对 `LibraryState` 穷尽：新增库态字段漏分类编译失败。
  */
-import { applyElemEntries, type CellValue, type CellVersion, type ElemEntry, type ElemValue } from './cells.ts'
+import { applyElemEntries, reconcileOrds, type CellVersion, type ElemEntry, type ElemValue } from './cells.ts'
 import { ordsBetween } from '../model/order.ts'
+import { sameValue } from '../infra/same-value.ts'
 import type { LibraryState } from '../storage/state-subject.ts'
 
 export type StateFieldKind = 'scalar' | 'set' | 'string-list' | 'records' | 'map'
@@ -79,6 +80,8 @@ export function parseStateCellKey(key: string): { field: StateField; elem?: stri
 export interface StateCell {
   key: string
   value: unknown
+  /** 仅重排现存项目；基线之后已被别窗删除的项目不得复活。 */
+  existingOnly?: boolean
 }
 
 const elemKey = (field: StateField, elem: string): string => `l:${field}:${encodeURIComponent(elem)}`
@@ -135,12 +138,11 @@ export function cellsOfLibraryState(state: LibraryState): StateCell[] {
   const out: StateCell[] = []
   for (const field of Object.keys(STATE_FIELD_KIND).sort() as StateField[]) {
     const kind = STATE_FIELD_KIND[field]
-    const value = state[field]
     if (kind === 'scalar') {
-      if (value !== undefined) out.push({ key: `l:${field}`, value })
+      if (state[field] !== undefined) out.push({ key: `l:${field}`, value: state[field] })
       continue
     }
-    const items = elementList(value, kind)
+    const items = elementList(state[field], kind)
     const ords = ordsBetween(null, null, items.length)
     for (let i = 0; i < items.length; i++) {
       const { id, item } = items[i]!
@@ -150,18 +152,64 @@ export function cellsOfLibraryState(state: LibraryState): StateCell[] {
   return out
 }
 
+/** 只产出本窗基线以来变化的格；map/set 不把合成顺序键当成用户改动。 */
+export function changedLibraryStateCells(base: LibraryState, next: LibraryState): StateCell[] {
+  const changes: StateCell[] = []
+  for (const field of Object.keys(STATE_FIELD_KIND).sort() as StateField[]) {
+    const kind = STATE_FIELD_KIND[field]
+    if (sameValue(base[field], next[field])) continue
+    if (kind === 'scalar') {
+      changes.push({ key: `l:${field}`, value: next[field] })
+      continue
+    }
+    const beforeItems = elementList(base[field], kind)
+    const afterItems = elementList(next[field], kind)
+    const ordered = kind === 'string-list' || kind === 'records'
+    const beforeOrds = ordered ? ordsBetween(null, null, beforeItems.length) : []
+    const before = new Map(beforeItems.map(({ id, item }, i) => [id, { item, ord: beforeOrds[i] ?? '' }] as const))
+    const afterIds = afterItems.map(({ id }) => id)
+    const ords = ordered
+      ? reconcileOrds(beforeItems.map(({ id }) => id), afterIds, new Map([...before].map(([id, entry]) => [id, entry.ord])))
+      : new Map(afterIds.map((id) => [id, ''] as const))
+    for (const { id, item } of afterItems) {
+      const old = before.get(id)
+      const ord = ords.get(id)!
+      before.delete(id)
+      const itemChanged = old !== undefined && !sameValue(old.item, item)
+      const orderChanged = ordered && old !== undefined && old.ord !== ord
+      if (old && !itemChanged && !orderChanged) continue
+      changes.push({
+        key: elemKey(field, id),
+        value: orderChanged && !itemChanged ? { present: true, ord } : elemValue(ord, item),
+        ...(orderChanged && !itemChanged ? { existingOnly: true } : {}),
+      })
+    }
+    for (const id of before.keys()) changes.push({ key: elemKey(field, id), value: undefined })
+  }
+  return changes
+}
+
 /**
  * **把合并后的胜者格投影回 `LibraryState`**（本地当前状态为底，增量应用）。
  *
  * 与块的 `cellsToOps` 同一条边界：元素格只在合并定胜负后折回；没被这批格碰到的
  * 条目必须留着（另一台只改了一条固定，不该清掉你本地的其它固定）。
  */
-export function applyStateCells(base: LibraryState, cells: readonly CellValue[]): LibraryState {
+export function applyStateCells<C extends StateCell>(base: LibraryState, cells: readonly C[]): LibraryState {
   const next: LibraryState = { ...base }
   const groups = new Map<StateField, ElemEntry[]>()
+  const existingByField = new Map<StateField, Set<string>>()
   for (const c of cells) {
     const parsed = parseStateCellKey(c.key)
     if (!parsed) continue
+    if (parsed.elem !== undefined && c.existingOnly) {
+      let ids = existingByField.get(parsed.field)
+      if (!ids) {
+        ids = new Set(elementList(base[parsed.field], STATE_FIELD_KIND[parsed.field]).map(({ id }) => id))
+        existingByField.set(parsed.field, ids)
+      }
+      if (!ids.has(parsed.elem)) continue
+    }
     if (parsed.elem === undefined) {
       if (c.value === undefined) Reflect.deleteProperty(next, parsed.field)
       else Object.assign(next, { [parsed.field]: c.value })
@@ -186,12 +234,14 @@ export function applyStateCells(base: LibraryState, cells: readonly CellValue[])
         [field]: applyElemEntries<string>(list, entries, (s) => s, (_ev, elem) => elem),
       })
     } else if (kind === 'records') {
+      const current = Array.isArray(cur) ? cur : []
+      const byId = new Map(current.map((item) => [recordId(item), item]))
       Object.assign(next, {
         [field]: applyElemEntries<unknown>(
-          Array.isArray(cur) ? cur : [],
+          current,
           entries,
           recordId,
-          (ev) => (ev.item === undefined ? undefined : ev.item),
+          (ev, elem) => ('item' in ev ? ev.item : byId.get(elem)),
         ),
       })
     } else if (kind === 'map') {

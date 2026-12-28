@@ -1147,6 +1147,33 @@ test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存�
   assert.equal(r.ok, false, '库侧写不进去必须如实报')
 })
 
+test('库侧状态：库写失败不推进增量基线', async () => {
+  resetMemoryLocalStorage()
+  let raw = JSON.stringify({ quickNoteLast: { journal: 'note-before' } })
+  let fail = true
+  const changes: string[] = []
+  const library: LibrarySettingsPort = {
+    get: async () => raw,
+    set: async (_key, value, delta) => {
+      changes.push(delta ?? '')
+      if (fail) {
+        fail = false
+        return { ok: false as const, error: 'settings write failed' }
+      }
+      raw = value
+      return { ok: true as const }
+    },
+  }
+  const s = createDeviceStore(createLocalStorageAdapter(freshKey()), library)
+  const state = await s.load()
+  state.prefs.quickNoteLast = { journal: 'note-a' }
+  assert.equal((await s.save(state)).ok, false)
+  state.prefs.quickNoteLast = { journal: 'note-before' }
+  assert.equal((await s.save(state)).ok, true)
+  assert.ok(JSON.parse(changes[0]!).some((cell: { key: string }) => cell.key === 'l:quickNoteLast:journal'))
+  assert.deepEqual(JSON.parse(changes[1]!), [], '失败前的基线不前移，撤回原值不产生误更新')
+})
+
 test('老板键偏好：缺字段/坏形状回默认，合法值归一并保留', () => {
   assert.equal(DEFAULT_PREFS.bossKey, 'mod+alt+b')
   assert.equal(normalizePrefs(undefined).bossKey, 'mod+alt+b')

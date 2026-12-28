@@ -265,7 +265,8 @@ const qua = {
 
   /** 每库设置（窗口 bounds／槽布局／折叠态） */
   getSetting: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:settings/get', key),
-  setSetting: (key: string, value: string): Promise<unknown> => ipcRenderer.invoke('qua:settings/set', key, value),
+  setSetting: (key: string, value: string, changes?: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:settings/set', key, value, ...(changes === undefined ? [] : [changes])),
 
   /**
    * **AI 调用**（三条）：探针、对话、密钥的写/查。

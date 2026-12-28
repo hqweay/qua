@@ -9,6 +9,8 @@ import { openSession, saveContent } from '../src/kernel/library/session.ts'
 import { libraryId } from '../src/core/identity/library.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { diff } from '../src/core/kb/diff.ts'
+import { createDeviceStore, createLibrarySettingsPort, LIBRARY_STATE_KEY } from '../src/core/storage/device.ts'
+import type { StoragePort } from '../src/core/storage/port.ts'
 import { workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
 import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 
@@ -145,6 +147,76 @@ test('宿主契约：失效订阅与机器接口共用宿主；未知调用零�
   })
   assert.equal(api.ok, true)
   assert.equal(api.result.ok, true)
+})
+
+test('库 settings：双窗口只合入各自变更格，保留快速记录与无关状态', async (t) => {
+  const { ask } = await fixture(t)
+  const initial = {
+    quickNoteLast: { journal: 'note-before' },
+    folded: { 'page-a': true },
+    bodyFolded: {},
+    pageMode: 'outline',
+  }
+  const seeded = await ask('win-a', {
+    op: 'call',
+    method: 'settings/set',
+    args: [LIBRARY_STATE_KEY, JSON.stringify(initial)],
+  })
+  assert.equal(seeded.result.ok, true)
+  const bytes = (failFirst = false): StoragePort => {
+    let shouldFail = failFirst
+    return {
+      kind: 'test',
+      consumes: 'bytes',
+      load: async () => ({ status: 'empty' }),
+      commit: async (batch) => {
+        if (shouldFail) {
+          shouldFail = false
+          return { ok: false, error: 'local byte save failed' }
+        }
+        return { ok: true, savedAt: batch.savedAt }
+      },
+      clear: async () => {},
+      settle: async () => {},
+    }
+  }
+  const windowStore = (client: string, failFirst = false) => createDeviceStore(bytes(failFirst), createLibrarySettingsPort({
+    getSetting: async (key) => (await ask(client, { op: 'call', method: 'settings/get', args: [key] })).result,
+    setSetting: async (key, value, changes) => (await ask(client, {
+      op: 'call',
+      method: 'settings/set',
+      args: [key, value, ...(changes === undefined ? [] : [changes])],
+    })).result,
+  }))
+  const storeA = windowStore('win-a', true)
+  const storeB = windowStore('win-b')
+  const fromA = await storeA.load()
+  const fromB = await storeB.load()
+  assert.equal(fromA.prefs.quickNoteLast.journal, 'note-before')
+  assert.equal(fromB.prefs.quickNoteLast.journal, 'note-before', '两窗从同一库状态加载')
+
+  fromA.prefs.quickNoteLast = { journal: 'note-a' }
+  fromA.folded = {}
+  assert.equal((await storeA.save(fromA)).ok, false, '本机字节失败要如实报错')
+
+  fromB.prefs.quickNoteLast = { ...fromB.prefs.quickNoteLast, 'block-b': 'note-b' }
+  fromB.folded = { ...fromB.folded, 'page-b': true }
+  fromB.prefs.pageMode = 'document'
+  assert.equal((await storeB.save(fromB)).ok, true)
+
+  fromA.prefs.quickNoteLast = { journal: 'note-before' }
+  assert.equal((await storeA.save(fromA)).ok, true, '库写成功的前次失败后仍可重试')
+
+  const merged = await windowStore('win-a').load()
+  assert.deepEqual(merged.prefs.quickNoteLast, { journal: 'note-before', 'block-b': 'note-b' }, 'A 的回撤和 B 的新增都保留')
+  assert.deepEqual(merged.folded, { 'page-b': true }, 'A 的真实清除生效，B 的新折叠保留')
+  assert.equal(merged.prefs.pageMode, 'document', '普通标量变更合入')
+
+  const noChange = await storeB.save(fromB)
+  assert.equal(noChange.ok, true, '窗口退出时重复保存成功')
+  const afterExit = await windowStore('win-a').load()
+  assert.deepEqual(afterExit.prefs.quickNoteLast, { journal: 'note-before', 'block-b': 'note-b' }, '无关退出保存仍不能丢快速记录')
+  assert.deepEqual(afterExit.folded, { 'page-b': true })
 })
 
 test('宿主契约：整份替换把内容、模型与派生索引一起换掉', async (t) => {
