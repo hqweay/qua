@@ -11,7 +11,7 @@ import { candidateBuildOf } from '../src/core/storage/query-candidates.ts'
 import { candidatePlanSql, isCandidatePlan } from '../src/core/storage/library-reads.ts'
 import { workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
-import { openLibraryDb, readContentRows, replaceContentRows, applyRowWrites } from '../src/kernel/library/sqlite.ts'
+import { openLibraryDb, readContentRows, replaceContentRows, applyRowWrites, type Db } from '../src/kernel/library/sqlite.ts'
 import { readBlockRows, readBlockTreeRows, readCandidatePage } from '../src/kernel/library/reads.ts'
 import { Workset } from '../src/core/storage/workset.ts'
 import { CANDIDATE_PAGE, loadCandidatePage, type QueryLoadDeps } from '../src/app/boot/query-load.ts'
@@ -79,6 +79,25 @@ const expected = [
   ['secondP', 'secondT', 'viaBlock'],
   ['secondR'],
 ]
+const sampleWants = [
+  ['parent-tag-shelf', 'child-moon-kiosk', 'child-galaxy-driver'],
+  ['parent-tag-shelf', 'note-weekend', 'note-property-tag', 'record-rant-moon', 'record-watch-galaxy', 'note-deep-tag'],
+  ['parent-tag-shelf', 'note-weekend'],
+  ['note-property-tag'],
+  ['note-property-anime-note'],
+  ['record-watch-moon', 'child-moon-kiosk', 'child-moon-rules', 'record-rant-station', 'child-platform', 'child-station-announcer', 'child-galaxy-driver', 'child-galaxy-rat'],
+  ['record-watch-moon', 'child-moon-kiosk', 'child-moon-rules', 'record-rant-station', 'child-platform', 'child-station-announcer', 'child-galaxy-driver', 'child-galaxy-rat', 'record-rant-moon', 'record-watch-galaxy'],
+  ['page-guide', 'tag-night'],
+  ['tag-comfort', 'tag-night'],
+  ['child-moon-kiosk', 'child-platform', 'child-galaxy-rat'],
+  ['note-property-weekly'],
+  ['page-weekly'],
+  ['record-watch-moon', 'note-independent-backlink', 'chain-block-a', 'note-cycle', 'record-rant-station', 'note-property-named-child'],
+  ['record-watch-moon', 'note-independent-backlink', 'chain-block-a', 'note-cycle', 'record-rant-station', 'note-property-named-child', 'chain-block-b', 'chain-block-c'],
+  ['page-weekly', 'chain-named-a', 'note-property-weekly', 'chain-named-b', 'chain-named-c'],
+  ['note-property-weekly', 'chain-named-b'],
+  ['chain-block-b'],
+]
 
 function spec(to: string, path: TagPath): QuerySpec {
   return { where: { ref: { to, path } } }
@@ -127,6 +146,39 @@ function library(forest: Block[]) {
   return { db, client }
 }
 
+async function assertSqlAndColdPages(
+  db: Db,
+  client: QueryLoadDeps['client'], query: QuerySpec, want: string[], label: string,
+): Promise<void> {
+  const plan = candidateBuildOf(query, undefined, [], {}).plan
+  assert.ok(isCandidatePlan(plan), `${label} candidate plan shape`)
+  const sql = candidatePlanSql(plan, { derived: true })
+  const sqlRows = db.prepare(sql.sql).all(...sql.params).map((row) => String(row.id))
+  assert.deepEqual(ordered(sqlRows), want, `${label} raw SQLite rows`)
+  assert.equal(sqlRows.length, want.length, `${label} SQLite rows have no duplicates`)
+
+  const candidateRows: string[] = []
+  const coldRows: string[] = []
+  let after: string | null = null
+  do {
+    const store = new BlockStore([])
+    store.setWorkset([], new Set())
+    const workset = new Workset(store)
+    const kb = new MemoryKb(store)
+    const result = await loadCandidatePage({ client, workset, store }, query, {}, undefined, after, false, 1)
+    candidateRows.push(...result.ids)
+    for (const id of result.ids) {
+      const candidate = store.find(id)
+      if (candidate && kb.matchesSpec(query, candidate)) coldRows.push(id)
+    }
+    after = result.next
+  } while (after !== null)
+  assert.deepEqual(ordered(candidateRows), want, `${label} paged candidate rows`)
+  assert.equal(candidateRows.length, want.length, `${label} paged candidate rows have no duplicates`)
+  assert.deepEqual(ordered(coldRows), want, `${label} cold pages`)
+  assert.equal(coldRows.length, want.length, `${label} cold pages have no duplicates`)
+}
+
 test('all 17 paths match exact SQLite candidates and cold Workset results in one-row windows', async () => {
   const x = fixture()
   const { db, client } = library(x.forest)
@@ -134,31 +186,39 @@ test('all 17 paths match exact SQLite candidates and cold Workset results in one
     for (const [index, path] of keys.entries()) {
       const query = spec(x.root.id, path)
       const want = ordered(expected[index]!)
-      const plan = candidateBuildOf(query, undefined, [], {}).plan
-      assert.ok(isCandidatePlan(plan), `${index + 1} candidate plan shape`)
-      const sql = candidatePlanSql(plan, { derived: true })
-      const actualSql = db.prepare(sql.sql).all(...sql.params).map((row) => String(row.id))
-      assert.deepEqual(ordered(actualSql), want, `${index + 1} SQLite`)
+      await assertSqlAndColdPages(db, client, query, want, `${index + 1}`)
+    }
+  } finally {
+    db.close()
+  }
+})
 
-      const seen = new Set<string>()
-      let after: string | null = null
-      let pageCount = 0
-      do {
-        // A previous page may contain the entire chain by accident. Each cursor must work on its own.
-        const store = new BlockStore([])
-        store.setWorkset([], new Set())
-        const workset = new Workset(store)
-        const kb = new MemoryKb(store)
-        const result = await loadCandidatePage({ client, workset, store }, query, {}, undefined, after, false, 1)
-        pageCount++
-        for (const id of result.ids) {
-          const candidate = store.find(id)
-          if (candidate && kb.matchesSpec(query, candidate)) seen.add(id)
-        }
-        after = result.next
-      } while (after !== null)
-      assert.deepEqual(ordered(seen), want, `${index + 1} cold Workset`)
-      assert.ok(pageCount >= want.length, `${index + 1} should visit each candidate separately`)
+test('10 and 17 tag paths union to fixed sample endpoints, then intersect #看番记录 without duplicate cold pages', async () => {
+  const { db, client } = library(sample)
+  const memory = new MemoryKb(new BlockStore(sample))
+  const scenarios = [
+    { label: '10 paths', paths: keys.slice(0, 10), count: 18 },
+    { label: '17 paths', paths: keys, count: 29 },
+  ]
+  const watchIds = ordered(['record-watch-moon', 'record-watch-galaxy'])
+  try {
+    for (const scenario of scenarios) {
+      const fixedUnion = ordered([...new Set(scenario.paths.flatMap((_, index) => sampleWants[index]!))])
+      assert.equal(fixedUnion.length, scenario.count, `${scenario.label} fixed endpoint union`)
+      const scope: QuerySpec = { where: { any: scenario.paths.map((path) => ({ ref: { to: sampleTagId, path } })) } }
+      const combined: QuerySpec = { where: { all: [scope.where, { tag: 'tag-watch' }] } }
+      for (const [label, query, want] of [
+        [`${scenario.label} union`, scope, fixedUnion],
+        [`${scenario.label} plus #看番记录`, combined, watchIds],
+      ] as const) {
+        const forestRows = runQuery(query, { blocks: sample }).map((hit) => hit.blockId)
+        assert.deepEqual(ordered(forestRows), want, `${label} forest`)
+        assert.equal(forestRows.length, want.length, `${label} forest has no duplicates`)
+        const memoryRows = memory.query(query).map((hit) => hit.blockId)
+        assert.deepEqual(ordered(memoryRows), want, `${label} MemoryKb`)
+        assert.equal(memoryRows.length, want.length, `${label} MemoryKb has no duplicates`)
+        await assertSqlAndColdPages(db, client, query, want, label)
+      }
     }
   } finally {
     db.close()
@@ -190,29 +250,10 @@ test('筛到一条深层反链时，跨页补齐整条引用链，排除同页�
 })
 
 test('documented sample has the frozen 17 endpoint sets', () => {
-  const wants = [
-    ['parent-tag-shelf', 'child-moon-kiosk', 'child-galaxy-driver'],
-    ['parent-tag-shelf', 'note-weekend', 'note-property-tag', 'record-rant-moon', 'record-watch-galaxy', 'note-deep-tag'],
-    ['parent-tag-shelf', 'note-weekend'],
-    ['note-property-tag'],
-    ['note-property-anime-note'],
-    ['record-watch-moon', 'child-moon-kiosk', 'child-moon-rules', 'record-rant-station', 'child-platform', 'child-station-announcer', 'child-galaxy-driver', 'child-galaxy-rat'],
-    ['record-watch-moon', 'child-moon-kiosk', 'child-moon-rules', 'record-rant-station', 'child-platform', 'child-station-announcer', 'child-galaxy-driver', 'child-galaxy-rat', 'record-rant-moon', 'record-watch-galaxy'],
-    ['page-guide', 'tag-night'],
-    ['tag-comfort', 'tag-night'],
-    ['child-moon-kiosk', 'child-platform', 'child-galaxy-rat'],
-    ['note-property-weekly'],
-    ['page-weekly'],
-    ['record-watch-moon', 'note-independent-backlink', 'chain-block-a', 'note-cycle', 'record-rant-station', 'note-property-named-child'],
-    ['record-watch-moon', 'note-independent-backlink', 'chain-block-a', 'note-cycle', 'record-rant-station', 'note-property-named-child', 'chain-block-b', 'chain-block-c'],
-    ['page-weekly', 'chain-named-a', 'note-property-weekly', 'chain-named-b', 'chain-named-c'],
-    ['note-property-weekly', 'chain-named-b'],
-    ['chain-block-b'],
-  ]
-  assert.equal(wants.length, keys.length)
+  assert.equal(sampleWants.length, keys.length)
   for (const [index, path] of keys.entries()) {
     const actual = runQuery(spec(sampleTagId, path), { blocks: sample }).map((hit) => hit.blockId)
-    assert.deepEqual(ordered(actual), ordered(wants[index]!), `sample path ${index + 1} (${path})`)
+    assert.deepEqual(ordered(actual), ordered(sampleWants[index]!), `sample path ${index + 1} (${path})`)
   }
 })
 

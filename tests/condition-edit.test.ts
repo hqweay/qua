@@ -9,13 +9,20 @@ import {
   splitTreeGroup,
   specOfTree,
   tidyTree,
+  tagPathRow,
+  treeNodeOf,
   treeNodeOfRow,
   treeOfSpec,
+  runQuery,
   type QueryNode,
   type TreeDraft,
   type TreeNode,
   type ViewRecord,
 } from '../src/core/index.ts'
+import { mkBlock } from '../src/core/model/model.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { TAG_PATHS, type TagPath } from '../src/core/query/tag-paths.ts'
 import type { Block } from '../src/core/model/model.ts'
 import { shownOptions } from '../src/ui/views/arrange-panel.ts'
 import { arrangeText, sortAxisOf } from '../src/ui/views/arrange-model.ts'
@@ -198,6 +205,98 @@ test('整条是「任意一条」：收成最外层里的一组，再加一条�
   assert.deepEqual(specOfTree(d).where, any)
   d.root.items.push({ kind: 'leaf', not: false, row: { kind: 'tag', value: 'b' } })
   assert.deepEqual(specOfTree(d).where, { all: [any, { tag: 'b' }] })
+})
+
+const tagPathAtom = (target: string, path: TagPath): QueryNode => ({ ref: { to: target, path } })
+
+test('同目标的多个标签路径折成一行，原样往返为 any；单条仍用原 path 形状', () => {
+  const paths = ['pageChildren', 'pageDescendants', 'tagBacklinks'] as const satisfies readonly TagPath[]
+  const any: QueryNode = { any: paths.map(path => tagPathAtom('anime', path)) }
+  const draft = treeOfSpec({ where: any })!
+  const row = draft.root.items[0]!
+  assert.equal(row.kind, 'leaf')
+  if (row.kind !== 'leaf') return
+  assert.deepEqual(row.row, { kind: 'ref', target: 'anime', paths })
+  assert.deepEqual(specOfTree(draft).where, any)
+  assert.deepEqual(tagPathRow('anime', ['pageChildren']), { kind: 'ref', target: 'anime', path: 'pageChildren' })
+  assert.deepEqual(tagPathRow('anime', paths), { kind: 'ref', target: 'anime', paths })
+  assert.deepEqual(treeNodeOfRow({ kind: 'ref', target: 'anime', paths }), any)
+})
+
+test('多选路径行严格限制非空目标、至少一条、不重复且只允许 TagPath', () => {
+  assert.equal(tagPathRow('', ['pageChildren']), null)
+  assert.equal(tagPathRow('   ', ['pageChildren']), null)
+  assert.equal(tagPathRow('anime', []), null)
+  assert.equal(tagPathRow('anime', ['pageChildren', 'pageChildren']), null)
+  assert.equal(tagPathRow('anime', ['children' as TagPath]), null)
+})
+
+test('只有同目标、不同 TagPath 的纯 any 才折叠；其他组形状原样保留', () => {
+  const cases: QueryNode[] = [
+    { any: [tagPathAtom('anime', 'pageChildren'), tagPathAtom('other', 'pageDescendants')] },
+    { any: [tagPathAtom('anime', 'children' as TagPath), tagPathAtom('anime', 'descendants' as TagPath)] },
+    { any: [tagPathAtom('anime', 'pageChildren'), { tag: 'watch' }] },
+    { any: [tagPathAtom('anime', 'pageChildren'), tagPathAtom('anime', 'pageChildren')] },
+    { all: [tagPathAtom('anime', 'pageChildren'), tagPathAtom('anime', 'pageDescendants')] },
+  ]
+  for (const where of cases) {
+    const node = treeNodeOf(where)
+    assert.equal(node?.kind, 'group', JSON.stringify(where))
+    assert.deepEqual(specOfTree(treeOfSpec({ where })!).where, where)
+  }
+})
+
+test('十项和全部十七项保持任意组；外层 and 与整组 not / 方向往返', () => {
+  const allPaths = Object.keys(TAG_PATHS) as TagPath[]
+  assert.equal(allPaths.length, 17)
+  for (const paths of [allPaths.slice(0, 10), allPaths]) {
+    const any: QueryNode = { any: paths.map(path => tagPathAtom('anime', path)) }
+    const folded = tagPathRow('anime', paths)
+    assert.ok(folded?.kind === 'ref' && folded.paths?.length === paths.length)
+    assert.deepEqual(specOfTree(treeOfSpec({ where: any })!).where, any)
+
+    const combined: QueryNode = { all: [any, { tag: 'watch' }] }
+    const combinedDraft = treeOfSpec({ where: combined })!
+    assert.equal(combinedDraft.root.mode, 'all')
+    assert.equal(combinedDraft.root.items[0]?.kind, 'leaf')
+    assert.deepEqual(specOfTree(combinedDraft).where, combined)
+    assert.deepEqual(specOfTree(treeOfSpec({ where: { not: any } })!).where, { not: any })
+    assert.deepEqual(specOfTree(treeOfSpec({ where: { not: { up: any } } })!).where, { not: { up: any } })
+  }
+})
+
+test('折叠 any 仍由森林与内存索引求值；外层标签条件取交集且重叠路径只出一条', () => {
+  const anime = mkBlock('番剧', { props: { _lists: ['tag'], _aliases: ['番剧'] } })
+  const watch = mkBlock('看番记录', { props: { _lists: ['tag'], _aliases: ['看番记录'] } })
+  const page = mkBlock('动画页', { props: { _lists: ['page'], _aliases: ['动画页'], _tags: [anime.id] } })
+  const watched = mkBlock('看完的一话', { props: { _tags: [watch.id] } })
+  const plain = mkBlock('未标记的一话')
+  page.children.push(watched, plain)
+  const blocks = [anime, watch, page]
+  const paths: QueryNode = { any: [tagPathAtom(anime.id, 'pageChildren'), tagPathAtom(anime.id, 'pageDescendants')] }
+  const spec = { where: { all: [paths, { tag: watch.id }] } }
+  const expected = [watched.id]
+  assert.deepEqual(runQuery(spec, { blocks }).map(hit => hit.blockId), expected, '森林全量求值')
+  assert.deepEqual(new MemoryKb(new BlockStore(blocks)).query(spec).map(hit => hit.blockId), expected, '内存索引求值')
+})
+
+test('空查询的「无命中」不决定续加方式，顶部加条件取交集，行尾「或」才取并集', () => {
+  const scope = { ref: { to: 'anime', path: 'pageDescendants' } } as const
+  const watch = { tag: 'watch' }
+  for (const where of [{ any: [] }, { all: [] }]) {
+    const draft = treeOfSpec({ where, limit: 20 })!
+    boxRoot(draft)
+    assert.deepEqual(specOfTree(draft), { where: { any: [] }, limit: 20 })
+    const first: TreeNode = { kind: 'leaf', not: false, row: { kind: 'ref', target: 'anime', path: 'pageDescendants' } }
+    const next: TreeNode = { kind: 'leaf', not: false, row: { kind: 'tag', value: 'watch' } }
+    draft.root.items.push(first)
+    assert.deepEqual(specOfTree(draft).where, scope)
+    draft.root.items.push(next)
+    assert.deepEqual(specOfTree(draft), { where: { all: [scope, watch] }, limit: 20 })
+    draft.root.items.pop()
+    assert.ok(pairTreeNode(draft, first, next))
+    assert.deepEqual(specOfTree(draft).where, { any: [scope, watch] })
+  }
 })
 
 test('给一条配个伴、改这一组怎么算、再拆开', () => {

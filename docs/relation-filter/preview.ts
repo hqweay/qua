@@ -4,15 +4,17 @@ import { relationsFrom } from '../../src/core/infra/index-port.ts'
 import { hasList, type Block } from '../../src/core/model/model.ts'
 import { plainText } from '../../src/core/model/runs.ts'
 import { walkForest } from '../../src/core/model/walk.ts'
-import { candidates, edgeLabel, evaluate, rules, type Hit, type RuleScope } from './model.ts'
+import { candidates, edgeLabel, evaluate, evaluateUnion, rules, type Hit, type RuleScope } from './model.ts'
 import { sample, sampleIndex, tagId } from './sample.ts'
 
-type Group = { name: string; from: number; to: number }
+type Group = { name: string; ids: readonly number[] }
 
 const groups: Group[] = [
-  { name: '标签与内容', from: 1, to: 5 },
-  { name: '页面', from: 6, to: 10 },
-  { name: '反链', from: 11, to: 17 },
+  { name: '页面里的笔记和标签', ids: [7, 6, 3] },
+  { name: '谁提到了这个标签', ids: [2, 1, 4, 5] },
+  { name: '这些页面提到了什么', ids: [8, 10, 9] },
+  { name: '谁提到了这些页面或标签', ids: [12, 11, 16, 15] },
+  { name: '谁提到了页里的笔记', ids: [13, 17, 14] },
 ]
 const { blocks, parentOf } = sampleIndex
 
@@ -31,14 +33,26 @@ const tagChip = required<HTMLSpanElement>('tag-chip')
 const pageLabel = required<HTMLLabelElement>('page-label')
 const scopeSeparator = required<HTMLSpanElement>('scope-separator')
 const aliasNotice = required<HTMLParagraphElement>('alias-notice')
+const multiOpen = required<HTMLButtonElement>('multi-open')
+const multiAll = required<HTMLButtonElement>('multi-all')
+const multiDialog = required<HTMLDialogElement>('multi-dialog')
+const multiList = required<HTMLDivElement>('multi-list')
+const multiSearch = required<HTMLInputElement>('multi-search')
+const multiCount = required<HTMLElement>('multi-count')
+const multiSelectAll = required<HTMLButtonElement>('multi-select-all')
+const multiDone = required<HTMLButtonElement>('multi-done')
+const multiCancel = required<HTMLButtonElement>('multi-cancel')
 const drawer = required<HTMLElement>('sample-drawer')
 const shade = required<HTMLDivElement>('drawer-shade')
 const openButton = required<HTMLButtonElement>('open-sample')
 let selectedRule = 7
+let multiRuleIds: number[] | null = null
+let draftRuleIds = new Set<number>()
 let selectedButton: HTMLButtonElement | undefined
 let currentHits: Hit[] = []
 const ruleButtons = new Map<number, HTMLButtonElement>()
 const narrowLayout = window.matchMedia('(max-width: 900px)')
+const allRuleIds = rules.map((rule) => rule.id)
 
 const startTag = blocks.get(tagId)
 tagChip.textContent = `#${startTag ? nameFor(startTag) : '番剧'}`
@@ -69,7 +83,7 @@ function membersOfScope(scope: RuleScope): Block[] {
 }
 
 function renderScope(scope: RuleScope): void {
-  const hasChoices = scope !== 'tag'
+  const hasChoices = scope !== 'tag' && multiRuleIds === null
   pageSelect.hidden = pageLabel.hidden = scopeSeparator.hidden = !hasChoices
   if (!hasChoices) return
   const previous = pageSelect.value
@@ -93,16 +107,21 @@ function renderDirectory(): void {
   ruleButtons.clear()
   for (const group of groups) {
     const section = el('section', 'group')
-    section.classList.toggle('active-group', selectedRule >= group.from && selectedRule <= group.to)
+    section.classList.toggle('active-group', multiRuleIds === null
+      ? group.ids.includes(selectedRule)
+      : group.ids.some((id) => multiRuleIds!.includes(id)))
     const label = el('div', 'group-label', group.name)
     const list = el('div', 'rule-list')
     section.append(label, list)
-    for (const rule of rules.filter((item) => item.id >= group.from && item.id <= group.to)) {
+    const groupedRules = group.ids.map((id) => rules.find((item) => item.id === id))
+      .filter((rule): rule is (typeof rules)[number] => rule !== undefined)
+    for (const rule of groupedRules) {
       if (query && !`${rule.id} ${rule.name} ${rule.description}`.toLocaleLowerCase().includes(query)) continue
       const button = el('button', 'rule-button')
       button.type = 'button'
       button.dataset.rule = String(rule.id)
-      button.setAttribute('aria-current', String(selectedRule === rule.id))
+      button.setAttribute('aria-current', String(multiRuleIds === null && selectedRule === rule.id))
+      button.setAttribute('aria-pressed', String(multiRuleIds !== null && multiRuleIds.includes(rule.id)))
       ruleButtons.set(rule.id, button)
       button.setAttribute('aria-label', `${String(rule.id).padStart(2, '0')} ${rule.name}`)
       const number = el('span', 'rule-no', String(rule.id).padStart(2, '0'))
@@ -110,6 +129,7 @@ function renderDirectory(): void {
       button.append(number, name)
       button.addEventListener('click', () => {
         selectedRule = rule.id
+        multiRuleIds = null
         resultSearch.value = ''
         updateRuleSelection()
         runQuery()
@@ -123,7 +143,10 @@ function renderDirectory(): void {
 }
 
 function updateRuleSelection(): void {
-  for (const [id, button] of ruleButtons) button.setAttribute('aria-current', String(id === selectedRule))
+  for (const [id, button] of ruleButtons) {
+    button.setAttribute('aria-current', String(multiRuleIds === null && id === selectedRule))
+    button.setAttribute('aria-pressed', String(multiRuleIds !== null && multiRuleIds.includes(id)))
+  }
 }
 
 function textFor(block: Block): string {
@@ -131,7 +154,7 @@ function textFor(block: Block): string {
 }
 
 function nameFor(block: Block): string {
-  return displayNameOf(block).trim() || '未命名块'
+  return displayNameOf(block).trim() || '未命名内容'
 }
 
 function tagsFor(block: Block): string[] {
@@ -178,11 +201,24 @@ function iconFor(block: Block): SVGSVGElement {
 }
 
 function runQuery(): void {
+  if (multiRuleIds !== null) {
+    title.textContent = multiRuleIds.length === allRuleIds.length ? '全部范围' : `多选范围（${multiRuleIds.length} 项）`
+    description.textContent = '符合任一范围的内容都会出现，同一条只列一次。'
+    renderScope('tag')
+    aliasNotice.replaceChildren(el('strong', undefined, '查找范围'), document.createTextNode('　从 #番剧 的页面、标签或页内笔记找内容，重复结果只列一次。'))
+    aliasNotice.hidden = false
+    currentHits = evaluateUnion(sampleIndex, tagId, multiRuleIds)
+    selectedButton = undefined
+    hitContainer.scrollTop = 0
+    renderResults()
+    return
+  }
   const rule = selectedRuleData()
   title.textContent = rule.name
   description.textContent = rule.description
   renderScope(rule.scope)
-  aliasNotice.hidden = rule.scope !== 'aliases' && ![4, 5, 8, 10].includes(rule.id)
+  aliasNotice.replaceChildren(el('strong', undefined, '查找范围'), document.createTextNode('　按页面或标签身份筛选。普通笔记即使有名字，仍按笔记处理。'))
+  aliasNotice.hidden = rule.scope !== 'aliases' && ![4, 8, 10].includes(rule.id)
   currentHits = evaluate(sampleIndex, tagId, rule.id, pageSelect.value || undefined)
   selectedButton = undefined
   hitContainer.scrollTop = 0
@@ -207,7 +243,7 @@ function renderResults(): void {
   if (visible.length === 0) {
     const empty = el('div', 'empty')
     const mark = el('div', 'empty-mark', '∅')
-    const heading = el('strong', undefined, currentHits.length ? '没有匹配的结果' : '这条关系暂时没有命中')
+    const heading = el('strong', undefined, currentHits.length ? '没有匹配的结果' : '暂时没有找到内容')
     const hint = el('div', undefined, currentHits.length ? '试试标题、正文或标签中的其他文字。' : '换一个条件或页面范围看看。')
     empty.append(mark, heading, hint)
     hitContainer.append(empty)
@@ -262,7 +298,7 @@ function selectHit(button: HTMLButtonElement, hit: Hit): void {
 function renderPath(hit: Hit | undefined): void {
   pathPanel.replaceChildren()
   if (!hit || hit.path.length === 0) {
-    pathPanel.append(el('div', 'path-empty', '选中一条结果后，这里会显示从 #番剧 出发的真实关系路径。'))
+    pathPanel.append(el('div', 'path-empty', '选中一条结果后，这里会显示从 #番剧 开始的查找过程。'))
     return
   }
   const wrap = el('div', 'path-wrap')
@@ -283,7 +319,78 @@ function renderPath(hit: Hit | undefined): void {
   })
   wrap.append(list)
   pathPanel.append(wrap)
-  pathPanel.append(el('p', 'path-note', `这条路径共 ${hit.path.length - 1} 步，同一块只列一次。`))
+  pathPanel.append(el('p', 'path-note', multiRuleIds
+    ? `经过 ${hit.path.length - 1} 次查找。同一条只列一次。这里展示其中一条查找路径。`
+    : `经过 ${hit.path.length - 1} 次查找，同一条内容只显示一次。`))
+}
+
+function renderMultiList(): void {
+  const query = multiSearch.value.trim().toLocaleLowerCase()
+  multiList.replaceChildren()
+  for (const group of groups) {
+    const groupRules = group.ids.map((id) => rules.find((rule) => rule.id === id))
+      .filter((rule): rule is (typeof rules)[number] => rule !== undefined)
+      .filter((rule) => !query || `${rule.id} ${rule.name} ${rule.description}`.toLocaleLowerCase().includes(query))
+    if (!groupRules.length) continue
+    const section = el('section', 'multi-group')
+    section.append(el('h3', 'multi-group-title', group.name))
+    for (const rule of groupRules) {
+      const label = el('label', 'multi-option')
+      const checkbox = document.createElement('input')
+      checkbox.type = 'checkbox'
+      checkbox.value = String(rule.id)
+      checkbox.checked = draftRuleIds.has(rule.id)
+      checkbox.setAttribute('aria-label', `${String(rule.id).padStart(2, '0')} ${rule.name}`)
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) draftRuleIds.add(rule.id)
+        else draftRuleIds.delete(rule.id)
+        updateMultiCount()
+      })
+      const body = el('span', 'multi-option-body')
+      body.append(el('span', 'multi-option-name', `${String(rule.id).padStart(2, '0')}　${rule.name}`))
+      body.append(el('span', 'multi-option-description', rule.description))
+      label.append(checkbox, body)
+      section.append(label)
+    }
+    multiList.append(section)
+  }
+  if (!multiList.childElementCount) multiList.append(el('p', 'multi-empty', '没有匹配的范围'))
+}
+
+function updateMultiCount(): void {
+  multiCount.textContent = `已选 ${draftRuleIds.size} / ${allRuleIds.length} 项`
+  multiDone.disabled = draftRuleIds.size === 0
+  multiSelectAll.textContent = `全选 ${allRuleIds.length} 项`
+}
+
+function openMulti(): void {
+  draftRuleIds = new Set(multiRuleIds ?? [selectedRule])
+  multiSearch.value = ''
+  renderMultiList()
+  updateMultiCount()
+  multiDialog.showModal()
+  multiOpen.setAttribute('aria-expanded', 'true')
+  multiSearch.focus()
+}
+
+function closeMulti(): void {
+  if (multiDialog.open) multiDialog.close()
+  multiOpen.setAttribute('aria-expanded', 'false')
+  multiOpen.focus()
+}
+
+function cancelMulti(): void {
+  closeMulti()
+}
+
+function applyMulti(ids: readonly number[]): void {
+  const picked = [...new Set(ids)].filter((id) => allRuleIds.includes(id)).sort((a, b) => a - b)
+  if (picked.length === 0) return
+  selectedRule = picked[0]!
+  multiRuleIds = picked.length === 1 ? null : picked
+  resultSearch.value = ''
+  updateRuleSelection()
+  runQuery()
 }
 
 function renderTree(): void {
@@ -326,7 +433,39 @@ openButton.addEventListener('click', () => setDrawer(true))
 required<HTMLButtonElement>('close-sample').addEventListener('click', () => setDrawer(false))
 shade.addEventListener('click', () => setDrawer(false))
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && multiDialog.open) {
+    event.preventDefault()
+    cancelMulti()
+    return
+  }
   if (event.key === 'Escape' && !drawer.hidden) setDrawer(false)
+})
+multiOpen.addEventListener('click', openMulti)
+multiAll.addEventListener('click', () => applyMulti(allRuleIds))
+multiDialog.addEventListener('cancel', (event) => {
+  event.preventDefault()
+  cancelMulti()
+})
+multiDialog.addEventListener('click', (event) => {
+  if (event.target === multiDialog) cancelMulti()
+})
+multiCancel.addEventListener('click', cancelMulti)
+multiSearch.addEventListener('input', renderMultiList)
+multiSelectAll.addEventListener('click', () => {
+  draftRuleIds = new Set(allRuleIds)
+  renderMultiList()
+  updateMultiCount()
+})
+required<HTMLButtonElement>('multi-clear').addEventListener('click', () => {
+  draftRuleIds.clear()
+  renderMultiList()
+  updateMultiCount()
+})
+multiDone.addEventListener('click', () => {
+  if (!draftRuleIds.size) return
+  const ids = [...draftRuleIds]
+  closeMulti()
+  applyMulti(ids)
 })
 narrowLayout.addEventListener('change', () => renderResults())
 

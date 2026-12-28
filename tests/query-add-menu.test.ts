@@ -115,6 +115,37 @@ test('标签二级：现成排前带条数，全库补齐，任意标签压轴�
   assert.equal(m.actions.get('axis:tag:any')!.row.kind, 'tag')
 })
 
+test('输入标签名或别名时追加页面笔记快捷项，歧义不猜且普通标签默认顺序不变', () => {
+  const allTags: TagOption[] = [
+    { id: 'anime', label: '番剧', names: ['娱乐/追番', '共用别名'] },
+    { id: 'anime', label: '番剧旧名', names: ['共用别名'] },
+    { id: 'other', label: '另一个', names: ['重名'] },
+    { id: 'other2', label: '重名' },
+    { id: 'hash', label: '#番剧' },
+  ]
+  const m = addMenuModel({ ready: [], fields: [], allTags, choices: TYPE_CHOICES })
+  const ordinary = m.options.find((o) => o.id === 'axis:tag')!.children!
+  assert.equal(ordinary[0].id, 'dir/0-tags:anime', '常规标签选项仍在原位置')
+  const quick = m.compose(' 娱乐 / 追番 ')
+  assert.deepEqual(quick.map((o) => o.id), ['text', 'notes:anime'])
+  assert.equal(quick[0].label, t('ui.query.tree.addText', { q: ' 娱乐 / 追番 ' }))
+  assert.equal(quick[0].icon, 'lucide:type')
+  assert.equal(quick[1].label, t('ui.query.path.quickNotes', { tag: '番剧' }))
+  assert.deepEqual(m.actions.get('notes:anime'), {
+    row: { kind: 'ref', target: 'anime', path: 'pageDescendants' },
+  })
+  assert.deepEqual(m.compose('重名').map((o) => o.id), ['text'], '多个标签精确重名时不猜')
+  assert.deepEqual(m.compose('共用别名').map((o) => o.id), ['text', 'notes:anime'], '同一标签重复声明别名仍唯一')
+  assert.deepEqual(m.compose('#番剧').map((o) => o.id), ['text', 'notes:hash'], '真实名称带 # 时优先精确匹配')
+  assert.deepEqual(m.compose('未命中').map((o) => o.id), ['text'])
+})
+
+test('只有现成标签建议时也可按 #标签名直达', () => {
+  const ready = [sug('dir/0-tags:anime', '番剧', { kind: 'tag', value: 'anime' }, 2)]
+  const m = addMenuModel({ ready, fields: [], choices: TYPE_CHOICES })
+  assert.deepEqual(m.compose('#番剧').map((o) => o.id), ['text', 'notes:anime'])
+})
+
 test('属性二级：属性／系统两节；块类型让位给「身份 → 块类型」，不在属性里列第二遍', () => {
   const fields = [
     field('p1', '状态', { count: 2, total: 5 }),

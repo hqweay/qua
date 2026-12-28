@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
-import { evaluate, rules } from '../docs/relation-filter/model.ts'
+import { evaluate, evaluateUnion, rules } from '../docs/relation-filter/model.ts'
 import { sampleIndex, tagId } from '../docs/relation-filter/sample.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -52,6 +52,9 @@ async function main() {
     const ruleButtons = page.locator('[data-rule]')
     const domRuleIds = ids(await ruleButtons.evaluateAll((nodes) => nodes.map((node) => node.dataset.rule)))
     assert.deepEqual(domRuleIds, ids(rules.map((rule) => String(rule.id))), 'Condition buttons must match model rules')
+    const directoryOrder = await ruleButtons.evaluateAll((nodes) => nodes.map((node) => node.dataset.rule))
+    assert.deepEqual(directoryOrder, ['7', '6', '3', '2', '1', '4', '5', '8', '10', '9', '12', '11', '16', '15', '13', '17', '14'],
+      'Condition directory must follow the formal menu order')
 
     const pageSelect = page.locator('#page')
     const originalPage = await pageSelect.inputValue()
@@ -107,6 +110,93 @@ async function main() {
     for (const id of pageOptions) await verifyConditions(id)
     await pageSelect.selectOption(pageId)
 
+    async function verifyUnion(ruleIds, label) {
+      const expected = evaluateUnion(sampleIndex, tagId, ruleIds)
+      const actual = await page.locator('[data-hit]').evaluateAll((nodes) => nodes.map((node) => node.dataset.hit))
+      assert.equal(new Set(actual).size, actual.length, `${label} contains duplicate result buttons`)
+      assert.deepEqual(ids(actual), ids(expected.map((hit) => hit.id)), `${label} endpoints differ from the model union`)
+      if (expected.length) {
+        await page.locator(`[data-hit="${expected[0].id}"]`).click()
+        const path = await page.locator('#path-panel [data-node]').evaluateAll((nodes) => nodes.map((node) => ({
+          id: node.dataset.node,
+          via: node.querySelector('.path-relation')?.textContent ?? '',
+        })))
+        assert.deepEqual(path, expected[0].path.map((node) => ({ id: node.id, via: node.via })), `${label} lost its representative path`)
+      }
+      return expected.length
+    }
+
+    await page.locator('[data-rule="7"]').click()
+    await pageSelect.selectOption('')
+    await page.locator('#multi-open').click()
+    assert.deepEqual(await page.locator('#multi-list input:checked').evaluateAll((nodes) => nodes.map((node) => Number(node.value))), [7], 'Opening multi-select from a single range should check that range')
+    await page.locator('#multi-done').click()
+    assert.equal(await verifyUnion([7], 'One selected range'), evaluateUnion(sampleIndex, tagId, [7]).length)
+    assert.equal(await page.locator('#rule-title').innerText(), rules.find((rule) => rule.id === 7).name, 'A one-item selection should return to the original single-range title')
+
+    await page.locator('#multi-open').click()
+    await page.locator('#multi-list input[value="8"]').check()
+    await page.locator('#multi-cancel').click()
+    await verifyUnion([7], 'Cancelled multi-select')
+    await page.locator('#multi-open').click()
+    assert.deepEqual(await page.locator('#multi-list input:checked').evaluateAll((nodes) => nodes.map((node) => Number(node.value))), [7], 'Cancel should preserve the previously applied range')
+    await page.locator('#multi-list input[value="8"]').check()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('#multi-dialog').isVisible(), false, 'Escape did not cancel multi-select')
+    await verifyUnion([7], 'Escape-cancelled multi-select')
+
+    await page.locator('#multi-open').click()
+    await page.locator('#multi-clear').click()
+    assert.equal(await page.locator('#multi-done').isDisabled(), true, 'Zero selected ranges must disable completion')
+    for (const ruleId of Array.from({ length: 10 }, (_, index) => index + 1)) {
+      await page.locator(`#multi-list input[value="${ruleId}"]`).check()
+    }
+    assert.equal(await page.locator('#multi-count').innerText(), `已选 10 / ${rules.length} 项`)
+    await page.locator('#multi-done').click()
+    const tenCount = await verifyUnion(Array.from({ length: 10 }, (_, index) => index + 1), 'Ten selected ranges')
+    await page.locator('#search').fill('看番记录')
+    assert.equal(await page.locator('#hits [data-hit]:visible').count(), 2, 'Ten selected ranges should show exactly two 看番记录 results')
+    await page.locator('#search').fill('')
+
+    for (const ruleId of [2, 9]) {
+      const ruleName = rules.find((item) => item.id === ruleId).name
+      await page.locator('#filter').fill(ruleName)
+      const selectedRuleButton = page.locator(`[data-rule="${ruleId}"]`)
+      assert.equal(await selectedRuleButton.getAttribute('aria-pressed'), 'true', `Range ${ruleId} should remain selected after left-side search`)
+      assert.equal(await selectedRuleButton.getAttribute('aria-current'), 'false', `Range ${ruleId} should not look like the only selected range`)
+      const groupClass = await selectedRuleButton.locator('xpath=ancestor::section[contains(@class,"group")]').getAttribute('class')
+      assert.match(groupClass ?? '', /active-group/, `Range ${ruleId}'s group should remain active after left-side search`)
+    }
+    await page.locator('#filter').fill('')
+
+    await page.locator('#multi-open').click()
+    await page.locator('#multi-search').fill('属性')
+    const propertyChoices = await page.locator('#multi-list input').evaluateAll((nodes) => nodes.map((node) => Number(node.value)))
+    assert.ok([4, 5, 11, 12].every((id) => propertyChoices.includes(id)), 'Keyword search should retain property-related choices')
+    assert.equal(await page.locator('#multi-count').innerText(), `已选 10 / ${rules.length} 项`, 'Filtering must not change the draft selection')
+    await page.locator('#multi-list input[value="11"]').check()
+    assert.equal(await page.locator('#multi-count').innerText(), `已选 11 / ${rules.length} 项`, 'Checkbox changes must work while keyword-filtered')
+    await page.locator('#multi-search').fill('')
+    assert.equal(await page.locator('#multi-list input[value="11"]').isChecked(), true, 'Clearing search must preserve a newly checked range')
+    await page.locator('#multi-cancel').click()
+    await verifyUnion(Array.from({ length: 10 }, (_, index) => index + 1), 'Cancelled keyword-filtered selection')
+
+    await page.locator('#multi-open').click()
+    await page.locator('#multi-select-all').click()
+    assert.equal(await page.locator('#multi-count').innerText(), `已选 ${rules.length} / ${rules.length} 项`)
+    await page.locator('#multi-done').click()
+    const allCount = await verifyUnion(rules.map((rule) => rule.id), 'All 17 selected ranges')
+    assert.ok(allCount >= tenCount, 'Adding selected ranges must not reduce the union')
+
+    await page.locator('#multi-all').click()
+    await verifyUnion(rules.map((rule) => rule.id), 'One-click all ranges')
+
+    await page.locator('#multi-open').click()
+    assert.equal(await page.locator('#multi-list input:checked').count(), rules.length, 'Reopening the applied all-ranges choice should restore every checkbox')
+    await page.locator('#multi-list input[value="17"]').uncheck()
+    await page.keyboard.press('Escape')
+    await verifyUnion(rules.map((rule) => rule.id), 'Cancelled edit of all ranges')
+
     const conditionSearch = page.locator('#filter')
     const rule = rules[0]
     await conditionSearch.fill(rule.name)
@@ -128,6 +218,7 @@ async function main() {
 
     const resultSearch = page.locator('#search')
     await page.locator('[data-rule="7"]').click()
+    await pageSelect.selectOption(pageId)
     const searchScope = await pageSelect.isVisible() ? await pageSelect.inputValue() : ''
     const rule7 = evaluate(sampleIndex, tagId, 7, searchScope || undefined)
     const rule7Count = await page.locator('[data-hit]').count()
@@ -196,6 +287,12 @@ async function main() {
     assert.deepEqual(lastPath, last.path.map((node) => ({ id: node.id, via: node.via })), 'Last result did not switch the displayed path')
 
     await page.setViewportSize({ width: 360, height: 800 })
+    await page.locator('#multi-open').click()
+    const dialogBox = await page.locator('#multi-dialog').boundingBox()
+    assert.ok(dialogBox && dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= 360, 'Multi-select dialog must fit a narrow viewport')
+    await page.locator('#multi-search').fill('隔一层')
+    assert.ok(await page.locator('#multi-list input').count() >= 2, 'Narrow multi-select keyword search should find second-step ranges')
+    await page.keyboard.press('Escape')
     for (const rule of rules) {
       const button = page.locator(`[data-rule="${rule.id}"]`)
       await button.click()
@@ -216,7 +313,7 @@ async function main() {
     assert.deepEqual(consoleErrors, [], 'Browser console reported errors')
     assert.deepEqual(pageErrors, [], 'Browser page raised exceptions')
     writeFileSync(resolve(shots, 'qua-relation-results.json'), JSON.stringify(evidence, null, 2) + '\n')
-    console.log(`relation preview: rules=${rules.length}, endpoint comparisons=${comparisons}, paths=${pathChecks}, scoped pages=${pageOptions.length}, narrow entries=${rules.length}, overflow=0, console errors=0, network requests=0`)
+    console.log(`relation preview: rules=${rules.length}, endpoint comparisons=${comparisons}, paths=${pathChecks}, unions=1/10/17 verified, scoped pages=${pageOptions.length}, narrow entries=${rules.length}, overflow=0, console errors=0, network requests=0`)
   } finally {
     await browser.close()
   }

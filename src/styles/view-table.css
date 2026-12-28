@@ -300,6 +300,10 @@
 .surface-text {
   display: block;
 }
+/* 正文里的长引用可折行，平表的只读标题必须和固定行高同为单行。 */
+.tv-row .tv-title-text :is(.atom-label, .asset-chip-label) {
+  white-space: nowrap;
+}
 /* 编辑期：只有**正在写那一格**让高度给内容；行仍保持居中口径，邻格文字不跟着挪 */
 .tv-row[data-editing='1'] {
   height: auto;

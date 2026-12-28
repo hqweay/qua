@@ -20,7 +20,7 @@ import { matchingNameOf } from '../../core/search/name-match.ts'
 import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { markNameParts } from '../../core/search/query.ts'
 import { renderIcon } from '../../view/icons.ts'
-import type { Layers, Row } from '../overlay/layers.ts'
+import type { ChildFormOpts, Layers, Row } from '../overlay/layers.ts'
 
 /** 目录里的一项：`id` 是要写回去的东西（属性 id／分组键／选项 id…），不是显示名 */
 export interface DirOption {
@@ -45,6 +45,8 @@ export interface DirOption {
    * 静态 children 通道）。查询词非空时子项拉平参与搜索（见 `dirHitOptions`）。
    */
   children?: readonly DirOption[]
+  /** 选择后还要确认的表单。只在点击时打开，避免经过这一行就抢走搜索焦点。 */
+  form?: ChildFormOpts
 }
 
 export interface DirPickRequest {
@@ -74,7 +76,7 @@ function anchorOf(o: DirPickRequest): DOMRect {
 
 /** 打开目录菜单（搜索常驻；当前值带徽标；多词查询按 `termsMatch` 过滤） */
 export function openDirMenu(layers: Layers, o: DirPickRequest): void {
-  const rowsFor = dirRowsFor(o)
+  const rowsFor = dirRowsFor(layers, o)
   let query = ''
   layers.openMenu({
     rows: rowsFor(''),
@@ -103,7 +105,7 @@ export function openDirMenu(layers: Layers, o: DirPickRequest): void {
  * 否则每改一个轴都得重开一次菜单。子菜单归属表单那一层，选完回到表单。
  */
 export function openDirMenuAsChild(layers: Layers, o: DirPickRequest): void {
-  const rowsFor = dirRowsFor(o)
+  const rowsFor = dirRowsFor(layers, o)
   let query = ''
   layers.openChildMenu({
     rows: rowsFor(''),
@@ -161,14 +163,15 @@ export function dirHitOptions(options: readonly DirOption[], query: string): rea
 }
 
 /** 目录项 → 菜单行（子层行原样挂上；搜索名进 `search`，子层自带的搜索同样能吃别名） */
-function dirOptionRow(op: DirOption, o: DirPickRequest, query: string): Row {
+function dirOptionRow(layers: Layers, op: DirOption, o: DirPickRequest, query: string): Row {
   // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
   const matched = query === '' ? null : dirMatchedName(op, query)
   const hint =
     matched !== null && matched.trim().toLowerCase() !== op.label.trim().toLowerCase()
       ? (op.hint ? `${op.hint} · ${matched}` : matched)
       : op.hint
-  const children = op.children?.map((child) => dirOptionRow(child, o, ''))
+  const children = op.children?.map((child) => dirOptionRow(layers, child, o, ''))
+  const form = op.form
   return {
     id: op.id,
     label: op.label,
@@ -181,17 +184,18 @@ function dirOptionRow(op: DirOption, o: DirPickRequest, query: string): Row {
     ...(op.id === o.current ? { selected: true } : {}),
     ...(op.names !== undefined && op.names.length > 0 ? { search: op.names.join(' ') } : {}),
     ...(children !== undefined && children.length > 0 ? { children } : {}),
+    ...(form && { opensChild: true, keepOpen: true, onActivate: () => layers.openChildForm(form) }),
   }
 }
 
 /** 目录候选 → 行（两处共用一份：搜索词法与「当前」徽标只有一份判据） */
-function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
+function dirRowsFor(layers: Layers, o: DirPickRequest): (q: string) => Row[] {
   return (q: string): Row[] => {
     const query = q.trim()
     const made = query === '' ? [] : (o.compose?.(query) ?? [])
     const seen = new Set<string>(made.map((op) => op.id))
     const hits = dirHitOptions(o.options, query).filter((op) => !seen.has(op.id))
-    return [...made, ...hits].map((op) => dirOptionRow(op, o, query))
+    return [...made, ...hits].map((op) => dirOptionRow(layers, op, o, query))
   }
 }
 

@@ -28,6 +28,7 @@ import {
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import type { AssetKind } from '../../core/infra/assets.ts'
 import type { DraftOp } from '../../core/query/query-draft.ts'
+import { relationLabel, tagPathSummary } from './relation-menu.ts'
 
 /**
  * **身份值的人话**（`ROLE_KINDS` 的封闭值域）：条件树的身份行与 chip 共用这一份。
@@ -216,9 +217,10 @@ function rowSegs(row: TreeRow, deps: ConditionTextDeps): ChipSeg[] {
     case 'children':
       return [{ text: t('ui.query.chip.children') }]
     case 'ref': {
-      if (row.path) return [{ text: `${targetText(row.target, deps)} · ${t(`ui.query.path.${row.path}` as MsgId)}` }]
+      if (row.paths) return [{ text: `${targetText(row.target, deps)} · ${tagPathSummary(row.paths)}` }]
+      if (row.path) return [{ text: `${targetText(row.target, deps)} · ${relationLabel(row.path)}` }]
       // 不限目标是一条完整条件（「有引用」），不是没填完
-      const suffix = row.kinds ? `（${row.kinds.map((k) => t(`ui.query.refkind.${k}` as MsgId)).join('／')}）` : ''
+      const suffix = row.kinds ? `（${row.kinds.map(relationLabel).join('／')}）` : ''
       if (row.target === '') return [{ text: `${t('ui.query.chip.refAny')}${suffix}` }]
       return [{ text: `${t('ui.query.prefix.ref')} ${targetText(row.target, deps)}${suffix}` }]
     }

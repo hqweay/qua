@@ -34,7 +34,7 @@ export interface FocusSurfaceInfo {
 
 /**
  * 焦点在编辑区内的表单控件／里层可编辑宿主时，⌘A 归原生全选——
- * `editorTextFocus` 按包含关系算会把这些位置也算进来，不在这里放行就会劫持输入框。
+ * 直接调用全选命令时也要保留控件原生选区，不能只靠快捷键的焦点判据。
  */
 export function selectAllFocusTarget(info: FocusSurfaceInfo): SelectAllFocus {
   if (info.onEditorContainer) return 'editor'

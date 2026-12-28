@@ -608,7 +608,7 @@ export function setupPanels(deps: PanelsDeps) {
   /** 条件按**标签块 id**存：显示名现解析；'' ＝ 解析不到（标签删了），树那行说「已不存在，重新选」 */
   const tagLabel = (id: string): string => {
     const b = kb.get(id)
-    return b ? displayNameOf(b).trim() : ''
+    return b && hasList(b, 'tag') ? displayNameOf(b).trim() : ''
   }
 
   /**

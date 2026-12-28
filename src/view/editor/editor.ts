@@ -1885,8 +1885,7 @@ export class BlockEditor {
    * 里层编辑岛都算），这个回答「这一键该不该按编辑器导航处理」。块选区是**全局**状态
    * （点进输入框它也还在），所以它会喂两处闸，因为两条路的 `when` 精度不同：
    * · 块选区的键（⌫／Tab／Esc／↑↓…）走 ctx `blockSelectionKeys`，闸在**派发**那一步；
-   * · 文本态方向键的 `when` 只到 `editorTextFocus`（含输入框），闸只能在命令里
-   *   （`moveAdjacentBlock` 开场那道），否则输入框里的 ↑ 会动正文光标。
+   * · 文本态方向键还要在 `moveAdjacentBlock` 开场确认光标属于正文，不能从里层编辑岛抢走光标。
    * 两处读的是**同一个判据**（这个方法），不各算一份。
    */
   ownsCaretSurface(): boolean {
@@ -6712,13 +6711,15 @@ export class BlockEditor {
         })
       : {}
     const native = s && !isCollapsed(s) ? document.getSelection() : null
+    const active = document.activeElement
     return {
       ...blockKeys,
       // 键盘转换只认真正持有焦点的正文选区；表单/代码岛不能借上一次的模型选区改字。
-      editorRangeFocus: document.activeElement === this.container && Boolean(native && !native.isCollapsed &&
+      editorRangeFocus: active === this.container && Boolean(native && !native.isCollapsed &&
         this.container.contains(native.anchorNode) && this.container.contains(native.focusNode)),
       focus: 'editor',
-      editorTextFocus: document.activeElement === this.container || this.container.contains(document.activeElement),
+      // 容器里的原生控件也能持有焦点。把它们当成正文会让回车拆块、Tab 缩进。
+      editorTextFocus: this.container.contains(active) && !active?.matches('button, input, select, textarea'),
       selectionEmpty: s ? s.aBlock === s.hBlock && s.aOff === s.hOff : true,
       /** 跨块划字：Esc 把它切成同批块（与 Tab 的结构作用域同一份派生） */
       textSelectionCrossesBlocks: !this.bsel.hasBlockSelection() && Boolean(s && s.aBlock !== s.hBlock),
