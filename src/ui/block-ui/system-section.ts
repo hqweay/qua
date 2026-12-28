@@ -12,16 +12,17 @@ import { t } from '../../core/infra/msg.ts'
 import { sectionHead, wrapSectionBody } from './props-chrome.ts'
 
 export function blockStamps(target: Block): { field: 'created' | 'modified'; label: string; value: string }[] {
+  const now = new Date()
   return [
     {
       field: 'created',
       label: t('ui.props.createdAt'),
-      value: stampTimeMs(target.created) || t('ui.props.timeUnknown'),
+      value: stampTimeMs(target.created, now) || t('ui.props.timeUnknown'),
     },
     {
       field: 'modified',
       label: t('ui.props.modifiedAt'),
-      value: stampTimeMs(target.modified) || t('ui.props.timeUnknown'),
+      value: stampTimeMs(target.modified, now) || t('ui.props.timeUnknown'),
     },
   ]
 }

@@ -316,8 +316,8 @@ SOFTWARE.
       <section id="system">
         <div class="group-head"><button class="fold" aria-expanded="true" aria-controls="times"><svg aria-hidden="true"><use href="#i-chevron-down"/></svg>系统信息</button></div>
         <div class="card" id="times">
-          <div class="line">创建于<time>2026年12月14日 10:26</time></div>
-          <div class="line">修改于<time id="modified">2026年12月28日 16:40</time></div>
+          <div class="line">创建于<time datetime="2025-12-28T10:26"></time></div>
+          <div class="line">修改于<time id="modified" datetime="2026-12-28T16:40"></time></div>
         </div>
       </section>
     </div>
@@ -338,8 +338,19 @@ SOFTWARE.
 const $ = selector => document.querySelector(selector)
 const panel = $('#panel'), pop = $('#popup')
 const icon = name => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>'
+function renderTimes() {
+  const year = new Date().getFullYear()
+  for (const time of document.querySelectorAll('#times time')) {
+    const date = new Date(time.dateTime)
+    time.textContent = date.toLocaleString('zh-CN', {
+      year: date.getFullYear() === year ? undefined : 'numeric',
+      month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    })
+  }
+}
 function changed() {
-  $('#modified').textContent = '刚刚'
+  $('#modified').dateTime = new Date().toISOString()
+  renderTimes()
 }
 function setFold(button, expanded) {
   document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded
@@ -358,8 +369,10 @@ function openPanel(on, view = false) {
   $('main').inert = on && innerWidth <= 850
   $('#ref').setAttribute('aria-expanded', on)
   $('#hint').hidden = on
-  if (on) showView(view)
-  else $('#ref').focus({preventScroll:true})
+  if (on) {
+    renderTimes()
+    showView(view)
+  } else $('#ref').focus({preventScroll:true})
 }
 window.addEventListener('resize', () => {
   $('main').inert = !panel.hidden && innerWidth <= 850
@@ -383,6 +396,7 @@ for (const button of document.querySelectorAll('.fold')) {
 }
 function blockMenu(event) {
   event.preventDefault()
+  renderTimes()
   const actions = ['属性', '视图'].map((label, index) => {
     const button = document.createElement('button')
     button.className = 'block-action'

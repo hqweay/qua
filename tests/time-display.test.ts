@@ -20,9 +20,19 @@ test('stampTimeMs：同年省年、到分钟、不画秒', () => {
   assert.ok(!s.includes(':03'), `不该画秒：${s}`)
 })
 
-test('stampTimeMs：不同年带年（同年省年仍可区分）', () => {
-  const s = stampTimeMs(new Date(2025, 11, 10, 14, 5).getTime(), now)
-  assert.ok(s.includes('2025'), s)
+test('stampTimeMs：同月同日仅今年省年，其他年份在月日前显示四位年', () => {
+  const at = (year: number) => new Date(year, 11, 10, 14, 5).getTime()
+  assert.equal(stampTimeMs(at(2025), now), '2025年12月10日 14:05')
+  assert.equal(stampTimeMs(at(2026), now), '12月10日 14:05')
+  assert.equal(stampTimeMs(at(2027), now), '2027年12月10日 14:05')
+})
+
+test('stampTimeMs：本地元旦零点起，前一分钟的时间要带上去年年份', () => {
+  const midnight = new Date(2026, 0, 1)
+  const before = midnight.getTime() - 60_000
+  assert.equal(stampTimeMs(before, new Date(before)), '12月31日 23:59')
+  assert.equal(stampTimeMs(before, midnight), '2025年12月31日 23:59')
+  assert.equal(stampTimeMs(midnight.getTime(), midnight), '1月1日 00:00')
 })
 
 test('stampTimeMs：空时刻给空串（「未知」文案归调用方）', () => {

@@ -1644,8 +1644,9 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     const q = window.__qua
     q.focusBlock(q.blocks()[0].id, 0)
     const now = Date.now
+    const lastYear = new Date(new Date().getFullYear() - 1, 11, 28, 10, 26).getTime()
     try {
-      Date.now = () => now() - 3_600_000
+      Date.now = () => lastYear
       await q.invoke('core.editor/insert-block', { type: 'paragraph', text: '右键这里粘贴' })
     } finally {
       Date.now = now
@@ -1656,9 +1657,11 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     const b = q.__editor.store.find(id)
     return { id, created: b.created, modified: b.modified }
   })
-  const created = stampTimeMs(fixture.created)
+  const year = new Date(fixture.modified).getFullYear()
+  const created = `${year - 1}年12月28日 10:26`
   const modified = stampTimeMs(fixture.modified)
-  assert(created && modified && created !== modified, `右键夹具需要非空且不同的块时间：${JSON.stringify(fixture)}`)
+  assert(new Date(fixture.created).getFullYear() === year - 1 && year === new Date().getFullYear(), `右键夹具应为去年创建、今年修改：${JSON.stringify(fixture)}`)
+  assert(modified && !modified.includes('年'), `今年的修改时间只显示月日和时分：${modified}`)
   const row = page.locator(`#editor .blk[data-block-id="${fixture.id}"]`).first()
   const tx = row.locator('.tx').first()
   await tx.waitFor()
@@ -1697,7 +1700,7 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     await page.keyboard.press('Escape')
     await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 8000 })
   }
-  await app.evaluate(async ({ clipboard, ClipboardItem, Menu, BrowserWindow }) => {
+  await app.evaluate(async ({ clipboard, ClipboardItem, Menu, webContents }) => {
     const saved = await clipboard.read()
     globalThis.__saved = await Promise.all(saved.map(async (item) => {
       const data = {}
@@ -1705,10 +1708,10 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
       return new ClipboardItem(data)
     }))
     await clipboard.writeText('粘贴测试')
-    // 原生菜单在页面 DOM 之外。捕获实际模板，并执行 paste 角色对应的原生操作。
-    Menu.prototype.popup = function () {
+    // 窗口失焦时全局焦点可能为空。粘贴应发回实际触发本次菜单的 frame。
+    Menu.prototype.popup = function ({ frame }) {
       globalThis.__roles = this.items.map((item) => item.role)
-      if (globalThis.__roles.includes('paste')) BrowserWindow.getFocusedWindow().webContents.paste()
+      if (globalThis.__roles.includes('paste')) webContents.fromFrame(frame).paste()
     }
   })
   try {
