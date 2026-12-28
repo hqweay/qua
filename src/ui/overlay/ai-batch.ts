@@ -76,6 +76,7 @@ import {
 import { mountAssistantPermission, type AssistantPermissionView } from './assistant-permission.ts'
 import { createAssistantSubagentsView, type AssistantSubagentsView } from './assistant-subagents.ts'
 import type { AiQuestionAnswer, AiQuestionCard } from '../../core/ai/question.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { placeNear } from '../../view/place.ts'
 import { QuestionPanelView, formatQuestionCardPlainText, renderQuestionCards } from './assistant-questions.ts'
 import {
@@ -927,8 +928,9 @@ export class BatchCard {
       this.sessionsPanel.style.removeProperty('top')
       return
     }
-    const rootRect = this.root.getBoundingClientRect()
-    const toggleRect = this.sessionsToggleBtn.getBoundingClientRect()
+    const { rect } = fixedSpace(this.sessionsPanel)
+    const rootRect = rect(this.root.getBoundingClientRect())
+    const toggleRect = rect(this.sessionsToggleBtn.getBoundingClientRect())
     const gap = Number.parseFloat(getComputedStyle(this.root).getPropertyValue('--ui-gap-3')) || 12
     const edge = Number.parseFloat(getComputedStyle(this.root).getPropertyValue('--ui-gap-1')) || 4
     const width = Math.min(288, Math.max(0, rootRect.width - gap * 2))
@@ -1388,8 +1390,9 @@ export class BatchCard {
   }
 
   private positionTitleMenu(): void {
-    const rootRect = this.root.getBoundingClientRect()
-    const titleRect = this.titleText.getBoundingClientRect()
+    const { rect } = fixedSpace(this.titleMenu)
+    const rootRect = rect(this.root.getBoundingClientRect())
+    const titleRect = rect(this.titleText.getBoundingClientRect())
     const width = this.titleMenu.offsetWidth || 180
     const left = Math.min(
       Math.max(8, titleRect.left - rootRect.left),
@@ -1801,7 +1804,7 @@ export class BatchCard {
     this.quoteRow.setAttribute('aria-label', t('ui.ai.quotes.label'))
     this.quoteRow.hidden = true
 
-    this.question.rows = 2
+    this.question.rows = 1
     this.question.placeholder = t('ui.ai.assistant.placeholder')
     this.question.setAttribute('aria-label', t('ui.ai.batch.prompt'))
     this.questionMirror.setAttribute('aria-hidden', 'true')
@@ -3855,14 +3858,13 @@ export class BatchCard {
     box.hidden = false
     box.style.left = CSS.px(0).toString()
     box.style.top = CSS.px(0).toString()
-    const measured = box.getBoundingClientRect()
-    const rect = anchor.getBoundingClientRect()
+    const { vw, vh, rect } = fixedSpace(box)
     const placed = placeNear({
-      boxW: measured.width,
-      boxH: measured.height,
-      vw: window.innerWidth,
-      vh: window.innerHeight,
-      anchor: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      boxW: box.offsetWidth,
+      boxH: box.offsetHeight,
+      vw,
+      vh,
+      anchor: rect(anchor.getBoundingClientRect()),
       side: 'above',
       align: 'left',
       gap: 8,

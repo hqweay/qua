@@ -240,6 +240,7 @@
      会引发 mouseout 抖动（出现→消失→再出现）。
 */
 .ui-tip {
+  zoom: var(--ui-chrome-scale);
   position: fixed;
   z-index: var(--ui-z-tip);
   max-width: 280px;

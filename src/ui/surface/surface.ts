@@ -142,8 +142,9 @@ export function createSurface(spec: SurfaceSpec): Surface {
   const reflow = (): void => {
     if (dismissed || dragging) return
     syncOwner()
+    const { width: w, height: h } = el.getBoundingClientRect()
     const r = solve({
-      size: { w: el.offsetWidth, h: el.offsetHeight },
+      size: { w, h },
       bounds: spec.bounds?.() ?? viewportRect(),
       constraints: constraints(),
     })
@@ -152,8 +153,9 @@ export function createSurface(spec: SurfaceSpec): Surface {
       return
     }
     placed = r
-    el.style.left = `${r.x}px`
-    el.style.top = `${r.y}px`
+    const scale = el.currentCSSZoom || 1
+    el.style.left = CSS.px(r.x / scale).toString()
+    el.style.top = CSS.px(r.y / scale).toString()
   }
 
   function dismiss(): void {
@@ -210,6 +212,7 @@ export function createSurface(spec: SurfaceSpec): Surface {
     head.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || (e.target instanceof HTMLElement && e.target.classList.contains('no-drag'))) return
       dragging = true
+      const scale = el.currentCSSZoom || 1
       const startX = e.clientX
       const startY = e.clientY
       let dx = 0
@@ -219,7 +222,7 @@ export function createSurface(spec: SurfaceSpec): Surface {
       const onMove = (ev: PointerEvent): void => {
         dx = ev.clientX - startX
         dy = ev.clientY - startY
-        el.style.transform = `translate(${dx}px, ${dy}px)`
+        el.style.transform = `translate(${CSS.px(dx / scale)}, ${CSS.px(dy / scale)})`
       }
       const onUp = (): void => {
         head.removeEventListener('pointermove', onMove)

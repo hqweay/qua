@@ -33,7 +33,7 @@
   这里只补一处宽度，并裁掉临时预览用不上的挂载区 chrome。
 */
 .surface.ref-peek {
-  min-width: 360px;
+  min-width: min(360px, calc(100% - 16px));
   overflow: hidden;
 }
 .ref-peek .mount-tabs,
@@ -97,7 +97,7 @@
   line-height: var(--ui-lh-tight);
 }
 .block-peek-body {
-  max-height: min(60vh, 560px);
+  max-height: min(calc(60vh / var(--ui-chrome-scale)), 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }

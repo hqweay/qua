@@ -169,14 +169,17 @@ export class CalendarFitter {
     const width = grid.getBoundingClientRect().width
     if (width <= 0) return
     const prefs = this.prefs()
+    // 格子和文字用 DOMRect 量，间距来自未缩放的 computed style；两者必须在同一坐标系里比较。
+    const scale = grid.currentCSSZoom || 1
+    const lengthOf = (value: string): number => (Number.parseFloat(value) || 0) * scale
     const gridStyle = getComputedStyle(grid)
-    const gap = this.lengthOf(gridStyle.columnGap)
+    const gap = lengthOf(gridStyle.columnGap)
 
     const cells = [...grid.querySelectorAll<HTMLElement>(this.selectors.cell)]
     const firstCell = cells[0]
     const cellStyle = firstCell ? getComputedStyle(firstCell) : null
-    const padX = cellStyle ? this.lengthOf(cellStyle.paddingLeft) + this.lengthOf(cellStyle.paddingRight) : 0
-    const gapY = cellStyle ? this.lengthOf(cellStyle.rowGap) : 0
+    const padX = cellStyle ? lengthOf(cellStyle.paddingLeft) + lengthOf(cellStyle.paddingRight) : 0
+    const gapY = cellStyle ? lengthOf(cellStyle.rowGap) : 0
 
     const dayEls = [...grid.querySelectorAll<HTMLElement>(this.selectors.day)]
     let dayMaxWidth = 0
@@ -189,14 +192,14 @@ export class CalendarFitter {
     let weekWidth = 0
     for (const el of weekEls) {
       const style = getComputedStyle(el)
-      const pad = this.lengthOf(style.paddingLeft) + this.lengthOf(style.paddingRight)
+      const pad = lengthOf(style.paddingLeft) + lengthOf(style.paddingRight)
       weekWidth = Math.max(weekWidth, this.textSize(el.textContent ?? '', style).width + pad)
     }
     const weekAllowed = prefs.weekNumbers && weekEls.length > 0
     const weekNumbers = decideWeekColumn({
       width,
       gap,
-      dayMinWidth: dayMaxWidth > 0 ? dayMaxWidth + padX + 1 : 0,
+      dayMinWidth: dayMaxWidth > 0 ? dayMaxWidth + padX + scale : 0,
       weekWidth,
       allowed: weekAllowed,
       prev: this.last?.weekNumbers ?? null,
@@ -235,16 +238,16 @@ export class CalendarFitter {
       const style = getComputedStyle(cell)
       contentWidth = Math.min(
         contentWidth,
-        rect.width - this.lengthOf(style.paddingLeft) - this.lengthOf(style.paddingRight),
+        rect.width - lengthOf(style.paddingLeft) - lengthOf(style.paddingRight),
       )
       const children = [...cell.children].filter((el) => !el.matches(lineSel))
       let contentHeight = 0
       if (children.length > 0) baseHasChildren = true
       for (const child of children) contentHeight += child.getBoundingClientRect().height
-      if (children.length > 1) contentHeight += this.lengthOf(style.rowGap) * (children.length - 1)
+      if (children.length > 1) contentHeight += lengthOf(style.rowGap) * (children.length - 1)
       freeHeight = Math.min(
         freeHeight,
-        rect.height - this.lengthOf(style.paddingTop) - this.lengthOf(style.paddingBottom) - contentHeight,
+        rect.height - lengthOf(style.paddingTop) - lengthOf(style.paddingBottom) - contentHeight,
       )
     }
     if (!Number.isFinite(contentWidth)) contentWidth = 0
@@ -288,11 +291,6 @@ export class CalendarFitter {
       if (this.disposed) return
       this.fit()
     })
-  }
-
-  private lengthOf(value: string): number {
-    const n = Number.parseFloat(value)
-    return Number.isFinite(n) ? n : 0
   }
 
   private lineHeightOf(style: CSSStyleDeclaration): number {

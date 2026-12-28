@@ -113,7 +113,7 @@
 
 .ai-batch[data-view='tab']:has(.batch-sessions[data-placement='rail']:not([hidden])) {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: calc(232px * var(--ui-chrome-scale)) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 
@@ -661,6 +661,7 @@
 
 /* 空对话：一枚标记、一句话、三个能直接点的开头；窄槽竖排，宽页签排成一行卡片 */
 .ai-batch .batch-empty {
+  zoom: var(--ui-chrome-scale);
   align-items: center;
   width: 100%;
   margin-block: auto;
@@ -784,6 +785,22 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--ui-gap-4);
+}
+
+@media (max-height: 460px) {
+  .ai-batch .batch-body:has(> .batch-empty) {
+    padding-block: var(--ui-gap-2);
+  }
+  .ai-batch .batch-empty {
+    padding-block: var(--ui-gap-2);
+    gap: var(--ui-gap-2);
+  }
+  .ai-batch .batch-welcome-mark {
+    display: none;
+  }
+  .ai-batch .batch-suggestions {
+    margin-top: var(--ui-gap-2);
+  }
 }
 
 .ai-batch[data-view='tab'] .batch-suggestion {
@@ -1427,6 +1444,7 @@
 }
 
 .ai-batch .batch-scroll-end {
+  zoom: var(--ui-chrome-scale);
   position: absolute;
   inset: auto 0 var(--ui-gap-3);
   z-index: var(--ui-z-rail);
@@ -1742,12 +1760,13 @@
 /* 选中消息文字的浮动工具条：引用 / 侧聊提问（挂在 body，fixed 夹取在消息区与视口内）。 */
 .assistant-selbar {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-selbar);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-gap-1);
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   padding: var(--ui-gap-1);
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-sm);

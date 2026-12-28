@@ -58377,17 +58377,22 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
     const src = document.querySelector(`.blk[data-block-id="${a}"] > .blocksel-sheet`)
     const dt = new DataTransfer()
     window.__dt = dt
-    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 80, clientY: 90 }))
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: innerWidth - 2, clientY: innerHeight - 2 }))
     const ghost = document.querySelector('.dnd-ghost')
     const cards = ghost ? [...ghost.querySelectorAll('.dnd-ghost-card')] : []
+    const more = ghost?.querySelector('.dnd-ghost-more')
     const data = {
       cards: cards.length,
       anims: cards.map((c) => c.getAnimations().length),
-      l1: cards.find((c) => c.dataset.layer === '1')?.style.transform ?? '',
+      inside: !!more && [...cards, more].every((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+      }),
     }
     src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
     return data
   }, ids[0])
+  assert(reduced.inside, '拖到右下角时，叠卡和剩余数量都要留在视口内')
   assert(
     reduced.cards === 3 && reduced.anims.every((n) => n === 0),
     `reduced-motion 应去掉聚合动画、保留叠卡：${JSON.stringify(reduced)}`,

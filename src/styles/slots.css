@@ -190,6 +190,14 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   grid-column: 1 / -1;
   margin: 0;
 }
+.dock-empty,
+.dock-card-head,
+.dock-card-body > .cal,
+.belongs-tree,
+.library-content,
+.trash-content {
+  zoom: var(--ui-chrome-scale);
+}
 .dock-empty {
   margin: 0;
   padding: var(--ui-gap-1) 0;
@@ -1471,14 +1479,14 @@ button.ghost.wide {
  * 日期选择弹窗收紧：一屏一个任务面，宽到能滚月网格就行，窄视口下贴边夹紧不横溢。
  * 粒度段四格均分（尺度本身是决定，状态走 accent——与选项面板同一副形状）。
  */
-.datepick { width: min(16rem, calc(100vw - 32px)); }
-.cal-jump-week { width: min(15rem, calc(100vw - 32px)); }
+.datepick { width: min(16rem, calc(100vw / var(--ui-chrome-scale) - 32px)); }
+.cal-jump-week { width: min(15rem, calc(100vw / var(--ui-chrome-scale) - 32px)); }
 /*
  * 快跳弹窗外壳对齐日历卡：卡身是「 raised 底 + 小圆角 + 低影 + body 内边距 8/12」，
  * 弹窗默认壳（240px 最小宽 + 一圈 12px padding）套在同一张月网格上会显得另一副面孔。
  * 这里只收外壳三项（最小宽/内边距/窄屏上限），底色圆角仍归 .popover 与卡同一族 token。
  */
-.popover.datepick-pop { min-width: 0; max-width: calc(100vw - 16px); padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
+.popover.datepick-pop { min-width: 0; max-width: calc(100% - 16px); padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
 /* 弹窗内素按钮的边框复位在 overlays.css（紧挨通用规则写，级联顺序才站得住） */
 .datepick .vopt-seg-btn { flex: 1; }
 .datepick-sub { display: flex; flex-direction: column; gap: var(--ui-gap-2); }
@@ -1517,6 +1525,7 @@ button.ghost.wide {
   flex-direction: column;
 }
 .dock-search-body .search-face {
+  zoom: var(--ui-chrome-scale);
   padding: 0;
 }
 /* 状态件（刷新/降级说明/过期提示）在 271px 的卡里挤不下：输入框独占一行，它们折到下一行
@@ -1545,6 +1554,7 @@ button.ghost.wide {
  * `+` 留在视口外右缘，打开添加面板菜单。
  */
 .dock-tabs {
+  zoom: var(--ui-chrome-scale);
   display: flex;
   align-items: center;
   flex: 0 0 auto;

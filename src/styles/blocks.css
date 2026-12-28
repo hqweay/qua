@@ -3773,8 +3773,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--ui-gap-3);
-  row-gap: var(--ui-gap-1);
+  gap: calc(var(--ui-gap-3) * var(--ui-chrome-scale));
+  row-gap: calc(var(--ui-gap-1) * var(--ui-chrome-scale));
   min-width: 0;
   margin-bottom: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
@@ -3822,6 +3822,7 @@
 }
 /* 抬头右边的一颗图标：没有字，亮着说明此刻设了东西 */
 .qv-tool {
+  zoom: var(--ui-chrome-scale);
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -3845,6 +3846,14 @@
 }
 .qv-tool[data-active='1'] {
   color: var(--ui-accent);
+}
+/* 浮层内预览的查询已随外壳抵消放大，按钮与间距不能再缩一次。 */
+:is(.layer, .popover, .drawer) :is(.qv-tool, .vm-tools, .vm-viewall, .vm-focus-exit) {
+  zoom: 1;
+}
+:is(.layer, .popover, .drawer) .queryview-head {
+  gap: var(--ui-gap-3);
+  row-gap: var(--ui-gap-1);
 }
 .queryview-title {
   font-weight: 600;
@@ -5018,6 +5027,7 @@
  */
 .mention-tip {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-hint);
   display: inline-flex;
   align-items: center;
@@ -5759,8 +5769,9 @@
   z-index: var(--ui-z-drag);
   display: grid;
   width: max-content;
+  zoom: var(--ui-chrome-scale);
   min-width: 140px;
-  max-width: min(280px, calc(100vw - 32px));
+  max-width: min(280px, calc(100% - 32px));
   pointer-events: none;
   user-select: none;
   animation: dnd-ghost-in var(--ui-dur-1) linear both;
@@ -5770,7 +5781,7 @@
   grid-area: 1 / 1;
   min-width: 0;
   padding: var(--ui-gap-2) var(--ui-gap-4);
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   background: var(--ui-surface-raised);
   box-shadow: var(--ui-shadow-mid);

@@ -5,6 +5,7 @@
  * 这些生命周期只有一份。契约靠 `data-ai-steps-*`／`data-ai-text-*` 区分。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import type { Layers } from './layers.ts'
 
 export interface AiReviewOpenOpts {
@@ -95,16 +96,17 @@ function attachDrag(handle: HTMLElement, box: HTMLElement, layers: Layers, dataK
     const startTop = box.offsetTop
     let detached = false
     const move = (ev: PointerEvent): void => {
-      const dx = ev.clientX - startX
-      const dy = ev.clientY - startY
+      const { vw, vh, scale } = fixedSpace(box)
+      const dx = (ev.clientX - startX) / scale
+      const dy = (ev.clientY - startY) / scale
       if (!detached && Math.hypot(dx, dy) < 3) return
       if (!detached) {
         detached = true
         layers.detachPopover()
       }
       const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
-      box.style.left = `${clamp(startLeft + dx, 8, Math.max(8, window.innerWidth - 80))}px`
-      box.style.top = `${clamp(startTop + dy, 8, Math.max(8, window.innerHeight - 40))}px`
+      box.style.left = CSS.px(clamp(startLeft + dx, 8, Math.max(8, vw - 80))).toString()
+      box.style.top = CSS.px(clamp(startTop + dy, 8, Math.max(8, vh - 40))).toString()
     }
     const up = (): void => {
       window.removeEventListener('pointermove', move)

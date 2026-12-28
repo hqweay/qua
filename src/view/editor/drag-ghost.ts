@@ -5,6 +5,7 @@
  * 原生拖影换成透明像素（`hideNativeDragImage`）。ghost 只画模型摘要，不复制行 DOM。
  */
 import { HAND_SPRING } from '../../core/infra/spring.ts'
+import { fixedSpace } from '../fixed-space.ts'
 import { Follower } from '../follow.ts'
 
 const MAX_CARDS = 3
@@ -49,10 +50,7 @@ export function dragGhostModel(
 
 /** 页面内拖拽预览层：建节点、跟指针、摘掉；不保存拖拽语义 */
 export class DragGhost {
-  private el: HTMLElement | null = null
-  private readonly hand = new Follower((x, y) => {
-    if (this.el) this.el.style.transform = `translate3d(${x - GRAB_X}px, ${y - GRAB_Y}px, 0)`
-  }, HAND_SPRING)
+  private ghost: { root: HTMLElement; hand: Follower } | null = null
 
   show(model: DragGhostModel, x: number, y: number): void {
     this.remove()
@@ -78,26 +76,36 @@ export class DragGhost {
       root.appendChild(more)
     }
     document.body.appendChild(root)
-    this.el = root
-    this.hand.jump(x, y)
+    // 预览在本次拖拽中不会换内容。只在起手量一次，右下给后两张卡和计数留出伸出量。
+    const { scale, vw, vh } = fixedSpace(root)
+    const maxX = vw - root.offsetWidth - 8
+    const maxY = vh - root.offsetHeight - 12
+    const paint = (px: number, py: number): void => {
+      const left = Math.max(0, Math.min(px / scale - GRAB_X, maxX))
+      const top = Math.max(0, Math.min(py / scale - GRAB_Y, maxY))
+      root.style.transform = `translate3d(${CSS.px(left).toString()}, ${CSS.px(top).toString()}, 0)`
+    }
+    const hand = new Follower(paint, HAND_SPRING)
+    this.ghost = { root, hand }
+    hand.jump(x, y)
   }
 
   get shown(): boolean {
-    return this.el !== null
+    return this.ghost !== null
   }
 
   move(x: number, y: number): void {
-    if (this.el) this.hand.aim(x, y)
+    this.ghost?.hand.aim(x, y)
   }
 
   /** 此刻画在哪（没在画就是 null）：落手后行从这里滑进空位 */
   rect(): DOMRect | null {
-    return this.el?.getBoundingClientRect() ?? null
+    return this.ghost?.root.getBoundingClientRect() ?? null
   }
 
   remove(): void {
-    this.hand.stop()
-    this.el?.remove()
-    this.el = null
+    this.ghost?.hand.stop()
+    this.ghost?.root.remove()
+    this.ghost = null
   }
 }

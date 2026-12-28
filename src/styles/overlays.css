@@ -66,7 +66,9 @@
 
 .layer {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-menu);
+  max-width: calc(100% - 16px);
   /* 纵向三段（头/列表/脚）按内容排；高度上限由 Layers.place 写进 maxHeight，
      超出的部分由中间那层列表自己滚——头尾不跟着滚走。 */
   display: flex;
@@ -190,7 +192,7 @@
      放在 flex 行里是为了被夹高时只缩列表、不缩头尾。 */
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 44vh;
+  max-height: calc(44vh / var(--ui-chrome-scale));
   overflow: auto;
   /* 菜单体嵌在页面滚动之上：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
@@ -485,7 +487,7 @@
 .layer-retrieval .layer-group { padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-1); }
 .layer-retrieval .layer-list {
   min-width: 0;
-  max-height: 36vh;
+  max-height: calc(36vh / var(--ui-chrome-scale));
   padding: var(--ui-gap-1) var(--ui-gap-2);
   overflow-x: hidden;
 }
@@ -522,7 +524,7 @@
 .layer-retrieval .search-face-preview {
   flex: 1 1 0;
   min-width: 0;
-  max-height: 36vh;
+  max-height: calc(36vh / var(--ui-chrome-scale));
   contain: size;
   border-left: 1px solid var(--ui-border-subtle);
   border-top: 0;
@@ -544,7 +546,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
-  max-height: 50vh;
+  max-height: calc(50vh / var(--ui-chrome-scale));
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--ui-gap-4);
@@ -604,6 +606,7 @@
 */
 .selbar {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-selbar);
   padding: var(--ui-gap-2);
   background: var(--ui-surface-raised);
@@ -662,7 +665,7 @@
 /* 正文划选频繁出现：保留全部按钮和 24px 命中区，不挤占阅读面或遮字。 */
 .selbar[data-owner='editor'] {
   padding: 1px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   border-radius: var(--ui-radius-md);
 }
 .selbar[data-owner='editor'] .selbar-row { gap: 0; flex-wrap: wrap; }
@@ -749,6 +752,7 @@
 
 .popover {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-popover);
   min-width: 240px;
   max-width: 380px;
@@ -827,7 +831,7 @@
 }
 .conflict-col-body {
   /* 两版都可能有长正文：栏内滚动，不让一条冲突把浮层顶出视口 */
-  max-height: 40vh;
+  max-height: calc(40vh / var(--ui-chrome-scale));
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -922,7 +926,7 @@
   display: flex;
   flex-direction: column;
   margin-top: var(--ui-gap-2);
-  max-height: 46vh;
+  max-height: calc(46vh / var(--ui-chrome-scale));
   overflow: auto;
   /* 卡体嵌在页面滚动之上：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
@@ -1197,7 +1201,7 @@
 .popover.lenspop {
   min-width: 22rem;
   max-width: 34rem;
-  max-height: min(72vh, 40rem);
+  max-height: min(calc(72vh / var(--ui-chrome-scale)), 40rem);
   overflow: auto;
   /* 浮层整体滚、内里还有滚动件：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
@@ -1383,8 +1387,8 @@
   display: flex;
   min-width: 0;
   max-width: none;
-  width: min(960px, calc(100vw - 96px));
-  height: min(680px, 66vh);
+  width: min(960px, calc(100% - 96px));
+  height: min(680px, 66%);
   padding: 0;
   overflow: hidden;
 }
@@ -1655,7 +1659,7 @@
 }
 /* 单行名字浮层（页签重命名等）：标题、输入框与保存键同一基线，输入框占满剩余宽度。 */
 .popover.name-prompt {
-  width: min(300px, calc(100vw - 16px));
+  width: min(300px, calc(100% - 16px));
   min-width: 260px;
   padding: var(--ui-gap-4);
 }
@@ -1703,9 +1707,9 @@
 /* 资产来源弹窗：上传为主操作按钮，链接输入与应用键同行等高对齐，不露内部 hash；
    几何与字阶对齐 `.popover.name-prompt`，窄视口下允许应用键换行避免压扁输入框 */
 .popover.asset-source {
-  width: min(320px, calc(100vw - var(--ui-gap-5)));
+  width: min(320px, calc(100% - var(--ui-gap-5)));
   min-width: 0;
-  max-width: calc(100vw - var(--ui-gap-5));
+  max-width: calc(100% - var(--ui-gap-5));
   padding: var(--ui-gap-4);
 }
 .popover.asset-source h4 {
@@ -1943,6 +1947,7 @@
 
 .drawer {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   top: 0;
   right: 0;
   bottom: 0;
@@ -2151,12 +2156,13 @@
   overflow: auto;
   /* pre 嵌在 drawer-body 的滚动里：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
-  max-height: 46vh;
+  max-height: calc(46vh / var(--ui-chrome-scale));
   font-size: var(--ui-fs-xs);
 }
 
 .toasts {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   left: 50%;
   bottom: var(--ui-gap-6);
   transform: translateX(-50%);
@@ -2178,7 +2184,7 @@
   box-shadow: var(--ui-shadow-pop);
   font-size: var(--ui-fs-sm);
   /* 长文案兜底：不封顶会折成一颗胖胶囊；封顶后允许折行（省略号会吃掉结果反馈本身） */
-  max-width: min(560px, calc(100vw - var(--ui-gap-6) * 2));
+  max-width: min(560px, calc(100vw / var(--ui-chrome-scale) - var(--ui-gap-6) * 2));
   /* Toast 单独一档：400ms 从底部滑入（设计稿 06） */
   animation: toast-in var(--ui-dur-toast) var(--ui-ease-out);
   opacity: 1;
@@ -2241,6 +2247,7 @@
  */
 .dnd-hint {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-hint);
   pointer-events: none;
   max-width: 260px;
@@ -2271,7 +2278,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--ui-gap-6);
+  padding: calc(var(--ui-gap-6) * var(--ui-chrome-scale));
   background: var(--ui-scrim);
   outline: none;
   cursor: zoom-out;
@@ -2296,7 +2303,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ui-gap-3);
+  gap: calc(var(--ui-gap-3) * var(--ui-chrome-scale));
   flex: 1 1 auto;
   align-self: stretch;
   min-width: 0;
@@ -2343,6 +2350,7 @@
   cursor: grabbing;
 }
 .lightbox-toolbar {
+  zoom: var(--ui-chrome-scale);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2417,6 +2425,7 @@
   white-space: nowrap;
 }
 .lightbox-caption {
+  zoom: var(--ui-chrome-scale);
   display: flex;
   align-items: baseline;
   gap: var(--ui-gap-3);
@@ -2470,7 +2479,7 @@
   gap: var(--ui-gap-4);
   /* 已选 chips 是唯一能无限长高的区（够多时两列折行几十行）：封顶自滚，
      且／或开关留在滚动区外始终可点；已选再多也只占这一段，摘 chip 的入口仍在段内。 */
-  max-height: min(30vh, 12rem);
+  max-height: min(calc(30vh / var(--ui-chrome-scale)), 12rem);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -2785,10 +2794,10 @@
 }
 /* 中心漏斗的筛选弹层：比通用信息浮层宽一档；候选列表自己滚，列头/搜索/计数不动 */
 .popover.filterpop {
-  width: min(34rem, calc(100vw - 16px));
+  width: min(34rem, calc(100% - 16px));
   min-width: 0;
   max-width: none;
-  max-height: min(80vh, 44rem);
+  max-height: min(calc(80vh / var(--ui-chrome-scale)), 44rem);
   /* 纵向可滚兜底：固定区之和仍超过上限时（矮视口 + 预设多），脚部可达而不是被裁。
      常态下候选区自己滚、整层不动，这条只在真放不下时生效。 */
   overflow-y: auto;
@@ -2798,7 +2807,7 @@
   flex: 1 1 auto;
   /* 保底高度：固定区挤占时候选区不许被压成几px——那等于把列表藏了 */
   min-height: 5rem;
-  max-height: min(48vh, 22rem);
+  max-height: min(calc(48vh / var(--ui-chrome-scale)), 22rem);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -2813,6 +2822,7 @@
  */
 .confirm-backdrop {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   inset: 0;
   z-index: var(--ui-z-confirm);
   display: grid;
@@ -2821,8 +2831,8 @@
   animation: overlay-in var(--ui-dur-overlay) var(--ui-ease-out);
 }
 .confirm {
-  width: min(388px, calc(100vw - 32px));
-  max-height: min(calc(100dvh - 32px), 44rem);
+  width: min(388px, calc(100vw / var(--ui-chrome-scale) - 32px));
+  max-height: min(calc(100dvh / var(--ui-chrome-scale) - 32px), 44rem);
   background: var(--ui-surface-raised);
   border-radius: var(--ui-radius-dialog);
   box-shadow: var(--ui-shadow-dialog);
@@ -3063,8 +3073,8 @@
    内嵌子状态变（内容真更宽时 max-content 仍然生效，332 是地板不是天花板） */
 .popover.block-config {
   width: max-content;
-  min-width: min(332px, calc(100vw - 16px));
-  max-width: min(380px, calc(100vw - 16px));
+  min-width: min(332px, calc(100% - 16px));
+  max-width: min(380px, calc(100% - 16px));
 }
 /* 块配置弹窗里的染色范围与引用展开行：与属性面板共用 .prop-row，弹出壳只补密度 */
 .block-config .dye-scope,
@@ -3231,7 +3241,7 @@
 .ai-text-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 50vh;
+  max-height: calc(50vh / var(--ui-chrome-scale));
   overflow-x: hidden;
   overflow-y: auto;
   font-size: var(--ui-fs-sm);
@@ -3250,7 +3260,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-1);
-  max-height: 50vh;
+  max-height: calc(50vh / var(--ui-chrome-scale));
   /* 同 ai-text-body：纵滚时横向 visible 会算成 auto，长 token 不许长横条 */
   overflow-x: hidden;
   overflow-y: auto;
@@ -3397,6 +3407,7 @@
 .ai-batch [hidden] { display: none !important; }
 .ai-batch header, .batch-edit { display: flex; align-items: center; gap: var(--ui-gap-2); }
 .ai-batch .batch-head {
+  zoom: var(--ui-chrome-scale);
   flex: 0 0 auto;
   height: var(--ui-topbar-h);
   justify-content: space-between;
@@ -3453,6 +3464,7 @@
   line-height: var(--ui-lh-tight);
 }
 .ai-batch .batch-title-menu {
+  zoom: var(--ui-chrome-scale);
   position: absolute;
   z-index: var(--ui-z-popover);
   display: flex;
@@ -3978,6 +3990,7 @@
 
 /* 出处预览浮在 body 上，不能挂 .ai-batch 作用域（和 ui-tip 一样用视口坐标）。 */
 .batch-source-preview {
+  zoom: var(--ui-chrome-scale);
   position: fixed;
   z-index: var(--ui-z-tip);
   box-sizing: border-box;
@@ -3985,9 +3998,9 @@
   flex-direction: column;
   gap: var(--ui-gap-2);
   width: max-content;
-  max-width: min(320px, calc(100vw - 16px));
-  padding: var(--ui-gap-3);
-  border: var(--ui-sep) solid var(--ui-border);
+  max-width: min(320px, calc(100% - 16px));
+  padding: var(--ui-gap-4);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-float);
   background: var(--ui-surface-raised);
   color: var(--ui-text);
@@ -4070,6 +4083,7 @@
 
 /* 会话列表：浮在正文区上方，不改变输入区/正文布局（窄槽不挤压 composer）。 */
 .ai-batch .batch-sessions {
+  zoom: var(--ui-chrome-scale);
   position: absolute;
   top: calc(var(--ui-topbar-h) + var(--ui-gap-1) + var(--ui-gap-2));
   right: var(--ui-gap-3);
@@ -4286,9 +4300,11 @@
   outline-offset: 0;
 }
 .ai-batch .batch-question-wrap {
+  --question-pad: calc((var(--ui-gap-4) + var(--ui-gap-2)) * var(--ui-chrome-scale))
+    calc(var(--ui-gap-5) * var(--ui-chrome-scale))
+    calc((var(--ui-gap-3) + var(--ui-gap-1)) * var(--ui-chrome-scale));
   position: relative;
   min-width: 0;
-  min-height: 64px;
 }
 .ai-batch .batch-question-mirror {
   position: absolute;
@@ -4298,7 +4314,7 @@
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  padding: calc(var(--ui-gap-4) + var(--ui-gap-2)) var(--ui-gap-5) calc(var(--ui-gap-3) + var(--ui-gap-1));
+  padding: var(--question-pad);
   border: 0;
   background: transparent;
   color: var(--ui-text);
@@ -4340,9 +4356,9 @@
   box-sizing: border-box;
   display: block;
   width: 100%;
-  min-height: 64px;
+  min-height: calc(64px * var(--ui-chrome-scale));
   max-height: min(200px, 36vh);
-  padding: calc(var(--ui-gap-4) + var(--ui-gap-2)) var(--ui-gap-5) calc(var(--ui-gap-3) + var(--ui-gap-1));
+  padding: var(--question-pad);
   border: 0;
   outline: none;
   background: transparent;
@@ -4391,6 +4407,9 @@
   outline-offset: var(--ui-focus-offset);
 }
 .ai-batch .batch-config-btn:disabled { opacity: var(--ui-faint); cursor: default; }
+.ai-batch .batch-composer > :not(.batch-question-wrap) {
+  zoom: var(--ui-chrome-scale);
+}
 .ai-batch .batch-composer-bottom {
   display: flex;
   align-items: center;
@@ -4610,6 +4629,9 @@
   width: 100%;
   height: 100%;
 }
+body > .batch-model-menu {
+  zoom: var(--ui-chrome-scale);
+}
 .batch-model-menu {
   position: fixed;
   top: 0;
@@ -4619,7 +4641,7 @@
   display: flex;
   flex-direction: column;
   width: 460px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   padding: 0;
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-float);
@@ -5296,12 +5318,12 @@
 .batch-model-menu[data-layout='stacked'] .batch-mode-side {
   flex: none;
   width: 100%;
-  max-height: min(12rem, 34vh);
+  max-height: min(12rem, calc(34vh / var(--ui-chrome-scale)));
   border-left: 0;
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
 .batch-model-menu[data-layout='stacked'] .batch-reasoning-panel {
-  max-height: min(10rem, 30vh);
+  max-height: min(10rem, calc(30vh / var(--ui-chrome-scale)));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -5624,6 +5646,7 @@
  * ───────────────────────────────────────────────────────────── */
 .ocr-panel {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   inset: 0;
   z-index: var(--ui-z-popover);
   display: flex;
@@ -5642,8 +5665,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-4);
-  width: min(720px, 92vw);
-  max-height: 80vh;
+  width: min(720px, calc(92vw / var(--ui-chrome-scale)));
+  max-height: calc(80vh / var(--ui-chrome-scale));
   padding: var(--ui-gap-5);
   background: var(--ui-surface-raised);
   color: var(--ui-text);
@@ -5768,13 +5791,14 @@
 
 /* 页内查找的临时揭示浮注：fixed、不参与布局，只展示当前命中并把匹配段交给 Current Highlight */
 .find-reveal {
+  zoom: var(--ui-chrome-scale);
   position: fixed;
   z-index: var(--ui-z-find-reveal);
   box-sizing: border-box;
   display: flex;
   align-items: baseline;
   gap: var(--ui-gap-2);
-  max-width: min(48ch, calc(100vw - 24px));
+  max-width: min(48ch, calc(100% - 24px));
   padding: 3px 8px;
   border: 1px solid var(--ui-accent);
   border-radius: var(--ui-radius-sm);
@@ -5808,7 +5832,7 @@
   z-index: var(--ui-z-find);
   min-width: 0;
   max-width: none;
-  width: min(440px, calc(100vw - 16px));
+  width: min(440px, calc(100% - 16px));
   padding: var(--ui-gap-3) var(--ui-gap-3) var(--ui-gap-3) var(--ui-gap-4);
   animation: none;
 }
@@ -5893,8 +5917,7 @@
   color: var(--ui-accent);
 }
 .popover.find-bar-popover button.find-bar-toggle:not(.ui-btn):not(.prop-clear)[aria-pressed='true']:hover {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  background: var(--ui-bg-hover);
 }
 .find-bar-sep {
   flex: 0 0 auto;
@@ -5925,6 +5948,7 @@
 }
 .plugin-float-backdrop {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   inset: 0;
   z-index: var(--ui-z-popover);
   display: grid;
@@ -5936,8 +5960,8 @@
 .plugin-float {
   display: flex;
   flex-direction: column;
-  width: min(660px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  width: min(660px, calc(100vw / var(--ui-chrome-scale) - 32px));
+  max-height: calc(100dvh / var(--ui-chrome-scale) - 32px);
   overflow: hidden;
   background: var(--ui-surface-raised);
   border: 1px solid var(--ui-border-subtle);
@@ -6002,7 +6026,7 @@
 }
 .plugin-float-body .plugin-panel-frame {
   width: 100%;
-  height: clamp(260px, calc(var(--plugin-panel-h, 540) * 1px), calc(100dvh - 96px));
+  height: clamp(260px, calc(var(--plugin-panel-h, 540) * 1px), calc(100dvh / var(--ui-chrome-scale) - 96px));
   transition: opacity var(--ui-dur-2) var(--ui-ease-out), height var(--ui-dur-2) var(--ui-ease-out);
 }
 @media (prefers-reduced-motion: reduce) {

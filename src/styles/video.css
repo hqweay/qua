@@ -81,14 +81,16 @@
 .media-card-open {
   cursor: pointer;
 }
+/* 封面与播放器共用一块画面。留给操作条的高度必须跟随控件缩放，画面保持 16:9。 */
 .media-card-frame {
+  --media-bar-height: calc(var(--ui-topbar-btn) * var(--ui-chrome-scale));
   position: relative;
   display: grid;
   place-items: center;
   width: 100%;
   aspect-ratio: 16 / 9;
   box-sizing: content-box;
-  padding-top: var(--ui-topbar-btn);
+  padding-top: var(--media-bar-height);
   overflow: hidden;
   border-radius: var(--ui-radius-md);
   background: var(--ui-surface-sunken);
@@ -100,10 +102,10 @@
 }
 .media-card-cover {
   position: absolute;
-  inset: var(--ui-topbar-btn) 0 0;
+  inset: var(--media-bar-height) 0 0;
   display: block;
   width: 100%;
-  height: calc(100% - var(--ui-topbar-btn));
+  height: calc(100% - var(--media-bar-height));
   object-fit: cover;
 }
 .media-card-play {
@@ -172,6 +174,15 @@
   color: var(--ui-text);
 }
 
+/* 小窗整体定宽。嵌入和全屏的外框仍使用视口坐标，只固定内部控件的尺寸。 */
+.media-input-btn,
+.media-card-cover-btn,
+.media-card-play,
+.media-card-head,
+.media-stage[data-mode='mini'],
+.media-stage:not([data-mode='mini']) :is(.media-stage-bar, .media-stage-panel, .media-stage-video, .media-stage-audio, .media-stage-status) {
+  zoom: var(--ui-chrome-scale);
+}
 .media-stage {
   position: fixed;
   z-index: var(--ui-z-chrome);
@@ -185,7 +196,7 @@
 .media-stage[data-mode='mini'] {
   inset-block-end: var(--ui-gap-6);
   inset-inline-end: var(--ui-gap-6);
-  width: min(380px, 100vw - 2 * var(--ui-gap-6));
+  width: min(380px, 100% - 2 * var(--ui-gap-6));
   aspect-ratio: 16 / 9;
   box-sizing: content-box;
   padding-block-start: var(--ui-topbar-btn);

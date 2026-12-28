@@ -17,6 +17,8 @@
  *
  * 放 `view/` 的理由：碰 DOM ⇒ 不是 `core`；要被 `ui/` 用（侧槽），而 `ui → view` 是允许方向。
  */
+import { fixedSpace } from './fixed-space.ts'
+import { placeNear } from './place.ts'
 import { t } from '../core/infra/msg.ts'
 import { cloneFoldSnapshot, type FoldSnapshot } from '../core/views/fold-sync.ts'
 
@@ -430,10 +432,23 @@ function showHint(text: string, e: DragEvent): void {
     hintEl.setAttribute('role', 'presentation')
     document.body.appendChild(hintEl)
   }
-  hintEl.textContent = text
-  // 指针右下 12px：避开光标本身，也不会盖住落点的高亮线
-  hintEl.style.left = `${e.clientX + 12}px`
-  hintEl.style.top = `${e.clientY + 12}px`
+  if (hintEl.textContent !== text) hintEl.textContent = text
+  const { scale, vw, vh } = fixedSpace(hintEl)
+  const x = e.clientX / scale + 12
+  const y = e.clientY / scale
+  const at = placeNear({
+    boxW: hintEl.offsetWidth,
+    boxH: hintEl.offsetHeight,
+    vw,
+    vh,
+    anchor: { left: x, right: x, top: y, bottom: y },
+    side: 'below',
+    align: 'left',
+    gap: 12,
+    pad: 8,
+  })
+  hintEl.style.left = CSS.px(at.left).toString()
+  hintEl.style.top = CSS.px(at.top).toString()
 }
 
 function hideHint(): void {

@@ -3489,6 +3489,145 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
   return results.join('；')
 })
 
+async function setRendererZoom(win, page, factor) {
+  await win.evaluate((w, f) => w.webContents.setZoomFactor(f), factor)
+  await page.waitForFunction((f) => Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--qua-page-zoom')) - f) < 0.001, factor)
+  return win.evaluate((w) => w.webContents.getZoomFactor())
+}
+
+await check('E18e 放大正文后，块菜单和属性抽屉保持原尺寸，时间行留在菜单内', async () => {
+  const { app, page } = await launch('block-panel-zoom')
+  const win = await app.browserWindow(page)
+  const id = await page.evaluate(() => {
+    const q = window.__qua
+    // 放大后窄窗左槽会盖住块标，先收起再走真实右键。
+    if (q.snapshot().dock.left.open) q.invoke('core.dock/toggle-left')
+    q.focusBlock(q.blocks()[0].id, 0)
+    q.invoke('core.editor/insert-block', { text: '缩放检查' })
+    return q.blocks().find((b) => b.text === '缩放检查').id
+  })
+  const measure = async (factor) => {
+    const zoom = await setRendererZoom(win, page, factor)
+    await page.locator(`#editor .blk[data-block-id="${id}"] .marker`).first().click({ button: 'right' })
+    const menu = await page.locator('.layer:has(.layer-block-stamps)').evaluate((el, z) => {
+      const box = el.getBoundingClientRect()
+      const stamps = [...el.querySelectorAll('[data-block-stamp]')].map((line) => line.getBoundingClientRect())
+      const visible = stamps.length === 2 && stamps.every((r) => r.height > 0 && r.top >= box.top && r.bottom <= box.bottom)
+      return { width: box.width * z, row: el.querySelector('.layer-item').getBoundingClientRect().height * z, visible }
+    }, zoom)
+    assert(menu.visible, '创建和修改时间均应显示在块菜单内')
+    await page.keyboard.press('Escape')
+    await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), id)
+    const drawer = page.locator('.drawer:has(.drawer-pane-props)')
+    const sizes = await drawer.evaluate((el, z) => ({
+      drawer: el.getBoundingClientRect().width * z,
+      head: el.querySelector('.drawer-head').getBoundingClientRect().height * z,
+    }), zoom)
+    await page.keyboard.press('Escape')
+    await drawer.waitFor({ state: 'detached' })
+    return { menu: menu.width, row: menu.row, ...sizes }
+  }
+  const base = await measure(1)
+  const enlarged = await measure(1.5)
+  await app.close()
+  for (const key of Object.keys(base)) {
+    assert(base[key] > 0 && Math.abs(enlarged[key] - base[key]) <= 1.5, `150% 后 ${key} 物理尺寸变化：${base[key]} → ${enlarged[key]}`)
+  }
+  return JSON.stringify({ base, enlarged })
+})
+
+await check('E18f 打开后再缩放，命令面板仍居中、搜索保留宽屏双栏、助手操作栏保持尺寸', async () => {
+  const { app, page, errors } = await launch('surface-zoom')
+  try {
+    const win = await app.browserWindow(page)
+    await win.evaluate((w) => w.setSize(1280, 840))
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      for (const side of ['left', 'right']) if (q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
+    })
+    const measure = async (selector, factor) => {
+      const zoom = await setRendererZoom(win, page, factor)
+      const el = page.locator(selector)
+      await el.waitFor()
+      return el.evaluate(async (node, z) => {
+        await Promise.allSettled(node.getAnimations().map(a => a.finished))
+        const r = node.getBoundingClientRect()
+        return {
+          width: Math.round(r.width * z), height: Math.round(r.height * z),
+          drift: Math.abs((r.left + r.right - innerWidth) * z / 2),
+          outside: Math.max(0, -r.left, -r.top, r.right - innerWidth, r.bottom - innerHeight),
+        }
+      }, zoom)
+    }
+    await page.evaluate(() => window.__qua.openPalette())
+    const palette = await measure('.layer-panel', 1)
+    const enlarged = await measure('.layer-panel', 1.5)
+    assert(enlarged.drift < 2 && enlarged.outside < 1 && Math.abs(enlarged.width - palette.width) <= 1,
+      `缩放后面板应保持居中及原宽 ${JSON.stringify({ palette, enlarged })}`)
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.__qua.invoke('core.search/open'))
+    const search = await measure('.popover.search-overlay', 1.5)
+    const columns = await page.locator('.search-overlay .search-face-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
+    assert(search.outside < 1 && columns === 2, `宽窗搜索应该并排显示结果与预览 ${JSON.stringify({ search, columns })}`)
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.__qua.invoke('core.ai/batch-tab'))
+    const tools = await measure('.ai-batch .batch-composer-bottom', 1)
+    const zoomed = await measure('.ai-batch .batch-composer-bottom', 2)
+    assert(zoomed.outside < 1 && Math.abs(zoomed.height - tools.height) <= 1,
+      `助手工具条放大后越界或变高 ${JSON.stringify({ tools, zoomed })}`)
+    const dockPrefs = await page.evaluate(() => {
+      const q = window.__qua
+      for (const side of ['left', 'right']) if (!q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
+      return JSON.stringify(q.snapshot().dock)
+    })
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))
+    await page.locator('[data-settings-tab="interface"]').click({ timeout: 3000 })
+    await page.locator('[data-settings-tab="interface"][data-on="1"]').waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.body.dataset.axis)
+    assert(await page.evaluate(dock => JSON.stringify(window.__qua.snapshot().dock) === dock, dockPrefs),
+      '窄窗打开设置、退出临时宽屏后，原有侧栏及宽度偏好应保持不变')
+    assert(errors.length === 0, errors.join('\n'))
+    return JSON.stringify({ palette, enlarged, search, columns, tools, zoomed })
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E18g 放大后侧栏不能反向跳动，竖排标签栏跟手且双击能复位', async () => {
+  const { app, page } = await launch('dock-drag-zoom')
+  try {
+    const win = await app.browserWindow(page)
+    await win.evaluate(w => w.setSize(1440, 960))
+    const zoom = await setRendererZoom(win, page, 1.5)
+    const drag = async (owner, selector) => {
+      const handle = page.locator(selector)
+      const width = () => page.locator(owner).evaluate(el => el.getBoundingClientRect().width)
+      await handle.waitFor()
+      const before = await width()
+      const r = await handle.boundingBox()
+      const x = r.x + r.width / 2, y = r.y + r.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 40, y, { steps: 6 })
+      await page.mouse.up()
+      const delta = ((await width()) - before) * zoom
+      await handle.dblclick()
+      assert(Math.abs((await width()) - before) * zoom < 2, `${owner} 双击复位失败`)
+      return delta
+    }
+    const dock = await drag('#dock-left', '#dock-left > .dock-resize')
+    assert(dock >= -1 && dock <= 61, `两槽压缩后向右拖左槽不应倒退或跳动，实际位移 ${dock}`)
+    await page.evaluate(() => window.__qua.invoke('core.tab/toggle-vertical'))
+    const rail = await drag('.tab-rail', '.tab-rail-resize')
+    assert(Math.abs(rail - 60) < 2, `指针移动 60，竖排标签栏只移动 ${rail}`)
+    return JSON.stringify({ dock, rail })
+  } finally {
+    await app.close()
+  }
+})
+
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
 
 await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {
@@ -5500,6 +5639,17 @@ await check('E38 快速记录首行可删除，主窗与小窗删除/恢复/补�
     await note.evaluate(() => document.querySelector('.capture-editor').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })))
     await until(async () => (await rows(note))[0]?.id !== imeId && (await rows(note))[0]?.text === '', '组合结束后仍残留已删记录')
     assert(await text(imeId) === null, '取消输入法候选复活了已删块')
+    const capture = await app.browserWindow(note)
+    await capture.evaluate((w) => w.setSize(380, 280))
+    await setRendererZoom(capture, note, 2)
+    const visible = await note.evaluate(() => {
+      const head = document.querySelector('.capture-head')
+      const target = head.querySelector('.capture-target-value').getBoundingClientRect()
+      const actions = head.querySelector('.capture-actions').getBoundingClientRect()
+      return head.scrollWidth <= head.clientWidth + 1 && target.width > 0 && target.right <= actions.left &&
+        actions.right <= head.getBoundingClientRect().right + 1
+    })
+    assert(visible, '快速记录最小窗口放大至 200% 时，写入目标应可见且与操作按钮互不遮挡')
     await closeNote(note)
     assert(errors.length === 0, errors.join('\n'))
     return '真实双窗：首行文字/整块删除、同 ID 撤销、外部子行和根删除、空落点、中文续写、补充重开'

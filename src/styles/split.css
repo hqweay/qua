@@ -25,7 +25,7 @@
   position: absolute;
   inset: 0 0 auto;
   z-index: var(--ui-z-resize);
-  block-size: 2px;
+  block-size: calc(2px * var(--ui-chrome-scale));
   background: var(--ui-accent);
   pointer-events: none;
 }

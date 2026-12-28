@@ -736,6 +736,7 @@ body[data-axis='wide'] .blk-act[data-block-act='wide'] {
 
 /* 启动级持久告警（数据只读 / 保存失败）：固定在中上，不参与三槽布局 */
 .boot-notice {
+  zoom: var(--ui-chrome-scale);
   display: flex;
   align-items: flex-start;
   gap: var(--ui-gap-3);
@@ -745,7 +746,7 @@ body[data-axis='wide'] .blk-act[data-block-act='wide'] {
   z-index: var(--ui-z-notice);
   margin-inline: auto;
   inline-size: fit-content;
-  max-inline-size: min(680px, calc(100vw - var(--ui-gap-6)));
+  max-inline-size: min(680px, calc(100% - var(--ui-gap-6)));
   padding: var(--ui-gap-3) var(--ui-gap-4);
   border: 1px solid var(--ui-warn);
   border-radius: var(--ui-radius-md);

@@ -166,14 +166,15 @@ const resolveExpr = (expr, theme, seen = new Set()) => {
     const lifted = Math.min(Math.max(Number(rel[2]), L * Number(rel[3])), Number(rel[4]))
     return [...oklchToRgb(lifted, C, H), 1]
   }
-  /* `oklch(from <色> l c h / <alpha>)`：**角色 alpha** 的派生写法（同一个颜色，只换不透明度）。
-     色相/彩度/明度原样，所以它不会像掺白那样改色——只把 alpha 换掉。 */
-  const relAlpha = e.match(/^oklch\(\s*from\s+(.+?)\s+l\s+c\s+h\s*\/\s*([\d.]+)(%?)\s*\)$/)
+  /* 选中底只换透明度，身份色软底先对原始颜料提亮。 */
+  const relAlpha = e.match(/^oklch\(\s*from\s+(.+?)\s+(?:l|calc\(\s*l\s*\*\s*([\d.]+)\s*\))\s+c\s+h\s*\/\s*([\d.]+)(%?)\s*\)$/)
   if (relAlpha) {
     const origin = resolveExpr(relAlpha[1], theme, seen)
     if (!origin) return null
-    const a = Number(relAlpha[2]) / (relAlpha[3] === '%' ? 100 : 1)
-    return [origin[0], origin[1], origin[2], a]
+    const a = Number(relAlpha[3]) / (relAlpha[4] === '%' ? 100 : 1)
+    if (!relAlpha[2]) return [origin[0], origin[1], origin[2], a]
+    const { L, C, H } = oklchFromRgb(origin)
+    return [...oklchToRgb(L * Number(relAlpha[2]), C, H), a]
   }
   if (/^#[0-9a-fA-F]{6}$/.test(e) || /^#[0-9a-fA-F]{8}$/.test(e)) return parseHex(e)
   return null

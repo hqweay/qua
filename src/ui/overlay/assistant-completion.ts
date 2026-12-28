@@ -1,5 +1,6 @@
 import { t } from '../../core/infra/msg.ts'
 import { ASSISTANT_ADD_EVENT, type AssistantAddDetail } from '../../core/ai/assistant-material.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { placeNear } from '../../view/place.ts'
@@ -289,8 +290,7 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
   }
 
   function positionPopup(el: HTMLTextAreaElement, trigger: AssistantTrigger, box: HTMLElement): void {
-    const vw = window.innerWidth || document.documentElement.clientWidth || 0
-    const vh = window.innerHeight || document.documentElement.clientHeight || 0
+    const { vw, vh, rect } = fixedSpace(box)
     const pad = 8
     const gap = 6
     const width = Math.min(360, Math.max(0, vw - pad * 2))
@@ -305,13 +305,12 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
       right: elRect.left,
       bottom: elRect.bottom,
     }
-    const measured = box.getBoundingClientRect()
     const placed = placeNear({
-      boxW: measured.width || width || 320,
-      boxH: measured.height,
+      boxW: box.offsetWidth || width || 320,
+      boxH: box.offsetHeight,
       vw,
       vh,
-      anchor,
+      anchor: rect(anchor),
       side: 'below',
       align: 'left',
       gap,

@@ -2,7 +2,7 @@
  * 侧槽宽度手柄的拖拽接线。
  *
  * 只做一件事：把鼠标位移翻译成「这一槽的宽度」，并交给装配层落盘。
- * 范围钳制由装配层给（`min` / `max` 都是读 token 与视口算出来的），
+ * 范围钳制由装配层按起拖时的可用空间给，
  * 这里不写任何像素常量 —— 宽度是布局知识，不是手柄的知识。
  *
  * 交互口径：
@@ -37,6 +37,10 @@ export function bindDockResize(deps: DockResizeDeps): void {
 
     const startX = e.clientX
     const startW = deps.width()
+    const scale = handle.currentCSSZoom || 1
+    // 收窄本列时另一列可能随 grid 一起伸展。起拖后再量上限，会导致手柄回不到原点。
+    const min = deps.min()
+    const max = deps.max()
     let moved = false
     /** 动了才盖：按下就盖，双击复位的第二下会点在它身上 */
     let shield: HTMLElement | null = null
@@ -46,7 +50,7 @@ export function bindDockResize(deps: DockResizeDeps): void {
       if (Math.abs(delta) >= 1) moved = true
       if (!moved) return
       shield ??= raiseShield('col-resize')
-      deps.onResize(clamp(Math.round(startW + delta), deps.min(), deps.max()))
+      deps.onResize(clamp(Math.round(startW + delta / scale), min, max))
     }
     const onUp = (): void => {
       window.removeEventListener('mousemove', onMove)

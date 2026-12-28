@@ -419,6 +419,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   padding-block: var(--ui-gap-7);
 }
 .newtab-face {
+  zoom: var(--ui-chrome-scale);
   margin: auto;
   width: min(320px, 100%);
   min-width: 0;
@@ -429,12 +430,14 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   外框继续滚的话，左列表滚到一半、右预览也跟着整面走，「两列各自滚」就不成立。
 */
 #center-surface[data-face='search'] {
+  zoom: var(--ui-chrome-scale);
   overflow: hidden;
   padding: 0;
 }
 
 /* ---------------------------------------------------------- 中心日历面 */
 .cc-face {
+  zoom: var(--ui-chrome-scale);
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-4);
@@ -500,6 +503,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   （见下方 `#center-surface[data-face='search']`），否则外框整面滚动会把两列带着一起走。
 */
 .search-face {
+  container: search / inline-size;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -713,7 +717,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 }
 
 /* 窄屏：单列堆叠（列表在上、预览在下）。不把预览藏掉，否则「点了没反应」 */
-@media (max-width: 899px) {
+@container search (max-width: 780px) {
   .search-face-body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
@@ -1264,6 +1268,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   min-height: 0;
   container-type: inline-size;
   container-name: settings;
+  zoom: var(--ui-chrome-scale);
 }
 .settings-shell {
   height: 100%;

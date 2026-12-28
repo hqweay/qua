@@ -13,16 +13,17 @@
 }
 .ai-quota-popover {
   position: fixed;
+  zoom: var(--ui-chrome-scale);
   inset: 0;
   margin: auto;
-  width: min(1160px, 94vw);
+  width: min(1160px, 94%);
   height: fit-content;
-  max-height: 88dvh;
+  max-height: 88%;
   z-index: var(--ui-z-popover);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100% - 16px);
   padding: 0;
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-float);

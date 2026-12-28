@@ -75,8 +75,10 @@ test('设置页额度与助手弹窗共用展示格式化、进度条与短提�
 
 test('弹窗样式：标题固定、限高滚动、分组与当前组、窄屏避边', () => {
   const css = read('src/styles/assistant-quota.css')
-  assert.match(css, /\.ai-quota-popover\s*\{[\s\S]*?position: fixed;[\s\S]*?margin: auto;[\s\S]*?max-height: 88dvh/, '总览居中并按视口限高')
-  assert.match(css, /max-width: calc\(100vw - 16px\)/, '窄视口夹在边内')
+  const popup = /\.ai-quota-popover\s*\{([^}]+)\}/.exec(css)?.[1] ?? ''
+  assert.match(popup, /position: fixed;[^}]*inset: 0;[^}]*margin: auto;/, '总览以视口为定位容器并居中')
+  assert.match(popup, /max-height: 88(?:dvh|%);/, '总览最多占视口高度的 88%')
+  assert.match(popup, /max-width: calc\(100(?:vw|%) - 16px\);/, '窄视口左右至少各留 8px')
   assert.match(css, /\.ai-quota-popover\s*\{[\s\S]*?overflow: hidden/, '外框裁剪')
   assert.match(css, /\.ai-quota-pop-body\s*\{[\s\S]*?overflow-y: auto/, '内容区限高滚动')
   assert.match(css, /\.ai-quota-pop-group\[data-current='1'\]/, '当前组高亮')

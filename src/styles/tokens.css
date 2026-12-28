@@ -750,6 +750,8 @@
    槽内容与手柄从它下面开始；落在 body 与顶栏共享同一份继承下来的缩放变量。 */
 body {
   --ui-topbar-inset: calc(var(--ui-topbar-h) * var(--qua-page-zoom-inv, 1));
+  /* 操作控件只抵消放大。缩小时保留用户需要的显示密度，正文始终跟随页面。 */
+  --ui-chrome-scale: min(1, var(--qua-page-zoom-inv, 1));
   /*
     分段控件里抬起来的那一格。亮色就是纸面本身；暗色必须比槽**更亮**，否则读成凹下去的洞。
     必须在 body 上计算而不是 :root——内置预设对 --ui-* 的覆盖写在 body，

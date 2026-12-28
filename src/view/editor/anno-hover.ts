@@ -16,6 +16,7 @@
 import { offsetAtPoint, rangeAtSpan, spanAt, type PlainSpan } from './hit-paint.ts'
 import { rowTxEl } from './row-dom.ts'
 import { onOverlayRootOpen, topOverlayRoot } from '../overlay-roots.ts'
+import { fixedSpace } from '../fixed-space.ts'
 import { placeNear } from '../place.ts'
 
 /** 一枚命中：区间 ＋ 它是哪枚 anno（反查备注身份用） */
@@ -204,19 +205,20 @@ export class AnnoHover {
   private place(anchor: DOMRect): void {
     const tip = this.tipEl
     if (!tip) return
+    const { vw, vh, rect } = fixedSpace(tip)
     const at = placeNear({
       boxW: tip.offsetWidth,
       boxH: tip.offsetHeight,
-      vw: window.innerWidth,
-      vh: window.innerHeight,
-      anchor: { left: anchor.left, top: anchor.top, right: anchor.right, bottom: anchor.bottom },
+      vw,
+      vh,
+      anchor: rect(anchor),
       side: 'above',
       align: 'left',
       gap: 6,
       pad: 8,
     })
-    tip.style.left = `${at.left}px`
-    tip.style.top = `${at.top}px`
+    tip.style.left = CSS.px(at.left).toString()
+    tip.style.top = CSS.px(at.top).toString()
   }
 
   private scheduleHide(): void {

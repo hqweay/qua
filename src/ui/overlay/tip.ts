@@ -12,6 +12,7 @@
  * ⚠️ 不与浮层系统（layers）混用：说明是被动出现的最低交互层，Esc 归菜单管。
  */
 import { onOverlayRootOpen, topOverlayRoot } from '../../view/overlay-roots.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { placeNear } from '../../view/place.ts'
 import { systemControlZones } from '../../view/system-controls.ts'
 import { peekModifierHeld } from '../block-refs/peek-intent.ts'
@@ -65,23 +66,23 @@ function show(target: Element): void {
   el.style.top = CSS.px(0).toString()
   void el.offsetWidth
   // 先进文档再量（量必须在已挂载之后；落位只算坐标）
-  const r = target.getBoundingClientRect()
+  const { vw, vh, rect } = fixedSpace(el)
   const boxW = el.offsetWidth
   const boxH = el.offsetHeight
   const p = placeNear({
     boxW,
     boxH,
-    vw: window.innerWidth,
-    vh: window.innerHeight,
-    anchor: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+    vw,
+    vh,
+    anchor: rect(target.getBoundingClientRect()),
     side: 'above',
     align: 'center',
     gap: 6,
     pad: 8,
-    avoid: systemControlZones(),
+    avoid: systemControlZones().map(rect),
   })
-  el.style.left = `${p.left}px`
-  el.style.top = `${p.top}px`
+  el.style.left = CSS.px(p.left).toString()
+  el.style.top = CSS.px(p.top).toString()
   el.style.opacity = '1'
   state = { kind: 'shown', target }
 }

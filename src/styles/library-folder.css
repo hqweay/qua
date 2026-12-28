@@ -62,6 +62,10 @@
 }
 
 /* ------------------------------------------------ 抬头 */
+.libf-head,
+.libf-more {
+  zoom: var(--ui-chrome-scale);
+}
 .libf-head {
   display: flex;
   align-items: center;

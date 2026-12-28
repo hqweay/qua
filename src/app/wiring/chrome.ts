@@ -162,26 +162,11 @@ export function setupChrome(deps: ChromeDeps) {
   /** 槽宽下限：token `--ui-dock-min` */
   const dockMinWidth = (): number => cssLength('--ui-dock-min', 180)
 
-  /** 没拖过时的默认宽（与 CSS 的 `--ui-dock-w-*` 同源） */
-  const dockDefaultWidth = (side: 'left' | 'right'): number =>
-    cssLength(`--ui-dock-w-${side}`, side === 'left' ? 236 : 360)
-
-  /**
-   * 另一侧**当前占的宽度**：关着的槽不占列（与 CSS 的列宽归零一致）。
-   * 拖这一侧时要把它扣掉，否则两边都拖宽会把中心槽挤到 0。
-   */
-  function dockOtherWidth(side: 'left' | 'right'): number {
-    const other = side === 'left' ? 'right' : 'left'
-    const p = prefs().dock[other]
-    if (!p.open) return 0
-    return typeof p.width === 'number' ? p.width : dockDefaultWidth(other)
-  }
-
-  /** 槽宽上限：中心槽至少留 `--ui-center-min`。 */
+  /** grid 可能已经把对侧压到偏好宽度以下。只有中心列超出下限的部分还能让给当前槽。 */
   function dockMaxWidth(side: 'left' | 'right'): number {
-    const min = dockMinWidth()
-    const center = cssLength('--ui-center-min', 480)
-    return Math.max(min, window.innerWidth - dockOtherWidth(side) - center)
+    const width = deps.$(`dock-${side}`).getBoundingClientRect().width
+    const center = deps.$('dock-center').getBoundingClientRect().width
+    return width + Math.max(0, center - cssLength('--ui-center-min', 480))
   }
 
   // 视口跨过压缩区（839/840）时，inline 宽度要跟着交回 CSS / 重新写回

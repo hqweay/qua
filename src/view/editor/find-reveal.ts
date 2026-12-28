@@ -103,7 +103,8 @@ export function createFindRevealOverlay(): FindRevealOverlay {
       return null
     }
 
-    box.style.maxWidth = `${Math.max(120, Math.min(520, rightBound - leftBound))}px`
+    const scale = box.currentCSSZoom || 1
+    box.style.maxWidth = CSS.px(Math.max(120, Math.min(520, (rightBound - leftBound) / scale))).toString()
     box.style.left = '0'
     box.style.top = '0'
     box.style.visibility = 'hidden'
@@ -139,8 +140,8 @@ export function createFindRevealOverlay(): FindRevealOverlay {
       }
     }
 
-    box.style.left = `${Math.round(left)}px`
-    box.style.top = `${Math.round(top)}px`
+    box.style.left = CSS.px(Math.round(left / scale)).toString()
+    box.style.top = CSS.px(Math.round(top / scale)).toString()
     box.style.visibility = 'visible'
 
     const range = document.createRange()

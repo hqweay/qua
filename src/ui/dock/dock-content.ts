@@ -146,6 +146,7 @@ export class TrashCard {
   constructor(deps: DockContentDeps) {
     this.deps = deps
     this.bodyEl = document.createElement('div')
+    this.bodyEl.className = 'trash-content'
 
     // 工具行长在 body 里（卡头没有本卡专属动作的通道）：左边口径切换（两颗常驻），
     // 右边「清空 N」——N 是当前口径下的条数，sync 时现写。

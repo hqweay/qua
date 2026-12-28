@@ -1,5 +1,6 @@
 import type { CliAgentId } from '../../core/ai/config.ts'
 import { t } from '../../core/infra/msg.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { renderAgentMark } from '../agent-icons.ts'
@@ -1139,10 +1140,8 @@ export function mountAssistantModelPicker(input: {
   function positionNear(trigger: HTMLElement, options?: AssistantPickerPositionOptions): void {
     if (destroyed) return
     anchor = { trigger, ...(options ? { options } : {}) }
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0
-    const raw = trigger.getBoundingClientRect()
-    const triggerRect: AssistantPickerRect = { left: raw.left, top: raw.top, right: raw.right, bottom: raw.bottom }
+    const { vw: viewportWidth, vh: viewportHeight, rect } = fixedSpace(root)
+    const triggerRect = rect(trigger.getBoundingClientRect())
     const base = resolveAssistantPickerPosition({ trigger: triggerRect, viewportWidth, viewportHeight, options })
     root.dataset.layout = base.layout
     const widthPx = CSS.px(base.width).toString()

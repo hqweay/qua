@@ -91,7 +91,7 @@
    不再把计数/视图切换/刷新挤成横向滚动条。 */
 @container viewhost (max-width: 420px) {
   .queryview-head {
-    gap: var(--ui-gap-2);
+    gap: calc(var(--ui-gap-2) * var(--ui-chrome-scale));
   }
 }
 @container viewhost (max-width: 260px) {
@@ -108,7 +108,7 @@
     gap: var(--ui-gap-1);
   }
   .mount-derived-head .queryview-head {
-    gap: var(--ui-gap-2);
+    gap: calc(var(--ui-gap-2) * var(--ui-chrome-scale));
   }
 }
 @container mount (max-width: 260px) {
@@ -1673,6 +1673,11 @@ button.queryview-chip:hover {
 .vm-empty-add:focus-visible {
   border-color: var(--ui-accent);
 }
+.vm-focus-exit,
+.vm-viewall,
+.vm-tools {
+  zoom: var(--ui-chrome-scale);
+}
 .vm-focus-exit {
   position: absolute;
   left: var(--ui-gap-3);
@@ -1715,7 +1720,7 @@ button.queryview-chip:hover {
   width: max-content;
   padding: var(--ui-gap-1);
   background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   box-shadow: var(--ui-shadow-mid);
 }

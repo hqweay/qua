@@ -79,7 +79,7 @@ import { DockWindows } from './ui/dock/dock-windows.ts'
 import { LibraryCard } from './ui/cards/library-card.ts'
 import { SearchCard } from './ui/cards/search-card.ts'
 import type { DirectoryFace } from './ui/cards/belongs-tree.ts'
-import { mountDockSlot } from './ui/dock/dock.ts'
+import { DOCK_COMPACT_WIDTH, mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon, hasIconName, loadIconCatalog, searchIconNames } from './view/icons.ts'
 import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
@@ -7913,7 +7913,12 @@ const app: App = {
         keysActionId: opts.keysActionId,
       })
     }
-    return openSurfacePlace(valid)
+    const opened = openSurfacePlace(valid)
+    // 窄窗的侧槽浮在中心面上。沿用临时宽屏让出刚打开的面，Esc 可回到原来的双槽布局。
+    if (opened && window.innerWidth < DOCK_COMPACT_WIDTH && (axis.slotOpen('left') || axis.slotOpen('right'))) {
+      axis.to('wide')
+    }
+    return opened
   },
   checkUpdates: () => {
     const bridge = LIBRARY_BRIDGE
