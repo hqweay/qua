@@ -752,9 +752,13 @@ export function textFormatOk(format: string | undefined, value: string): boolean
  */
 export type AssetRefKind = 'internal' | 'external'
 
+export function isInternalAssetHash(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{16,}$/i.test(value)
+}
+
 export function assetRefKindOf(v: unknown): AssetRefKind | null {
   if (typeof v !== 'string' || v === '') return null
-  if (/^[0-9a-f]{16,}$/i.test(v)) return 'internal'
+  if (isInternalAssetHash(v)) return 'internal'
   return checkExternalUrl(v).ok ? 'external' : null
 }
 
@@ -766,10 +770,14 @@ export function isAssetRef(v: unknown): boolean {
  * 一格 `asset` 值 → 一串合法引用（**单值与多值同一条读法**）。
  *
  * 显示面与值控件都从这里读：直接用 `String(value)` 会把多值数组压成 `a,b`，
- * 下一次写入就把 List 抹成单值。坏形状不进显示面，但也不改值（写路径才管值）。
+ * 下一次写入就把 List 抹成单值。内链 hash 统一返回小写库键；外链保留原地址。
+ * 坏形状不进显示面，但也不改值（写路径才管值）。
  */
 export function assetRefsOf(value: unknown): string[] {
-  return valueListOf(value).filter((ref) => assetRefKindOf(ref) !== null)
+  return valueListOf(value).flatMap((ref) => {
+    if (isInternalAssetHash(ref)) return [ref.toLowerCase()]
+    return checkExternalUrl(ref).ok ? [ref] : []
+  })
 }
 
 /**
@@ -781,12 +789,16 @@ export function assetRefsOf(value: unknown): string[] {
  * 「图块引用的字节到了，但表格里那一行不重画」就活了下来。
  */
 export function blockRefsAsset(b: Block, hash: string): boolean {
-  if (b.props?.[ASSET_PROP] === hash) return true
-  if (b.props?.[POSTER_PROP] === hash) return true
-  if (b.content.some((r) => r.t === 'asset' && r.asset === hash)) return true
-  return Object.values(b.props ?? {}).some((v) =>
-    typeof v === 'string' ? v === hash : Array.isArray(v) && v.includes(hash),
-  )
+  const internal = isInternalAssetHash(hash)
+  const target = internal ? hash.toLowerCase() : hash
+  const same = (value: string): boolean =>
+    value === hash || (internal && isInternalAssetHash(value) && value.toLowerCase() === target)
+  const has = (value: unknown): boolean =>
+    typeof value === 'string' ? same(value) : valueListOf(value).some(same)
+  if (has(b.props?.[ASSET_PROP])) return true
+  if (has(b.props?.[POSTER_PROP])) return true
+  if (b.content.some((r) => r.t === 'asset' && has(r.asset))) return true
+  return Object.values(b.props ?? {}).some(has)
 }
 
 

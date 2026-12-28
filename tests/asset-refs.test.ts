@@ -47,6 +47,13 @@ test('asset 类属性（单值）进集合 —— 只被它引用的文件也不
   assert.deepEqual(assetRefsOfForest(forest(b), { isAssetProp }), [H3], '有定义表时收得到')
 })
 
+test('可识别的大写内部 hash 在同步引用集合中归一为库内小写地址', () => {
+  const hash = 'ab'.repeat(32)
+  const b = mkBlock('块')
+  b.props = { assetField: hash.toUpperCase() }
+  assert.deepEqual(assetRefsOfForest(forest(b), { isAssetProp }), [hash])
+})
+
 test('asset 类属性（多值）逐项进集合', () => {
   const b = mkBlock('块')
   b.props = { assetField: [H1, H2] }
@@ -103,4 +110,44 @@ test('blockRefsAsset：三种露面共用一条判据（身体槽／正文原子
   assert.equal(blockRefsAsset(prop, H3), true, '单值属性')
   assert.equal(blockRefsAsset(prop, H2), true, '多值属性里的一项')
   assert.equal(blockRefsAsset(prop, H1), false, '没引用的 hash 不算')
+
+  const canonical = 'ab'.repeat(32)
+  const upper = mkBlock('大写属性值')
+  upper.props = { assetField: canonical.toUpperCase() }
+  assert.equal(blockRefsAsset(upper, canonical), true, '可接受的大写值也要接住小写资产到达通知')
+})
+
+test('blockRefsAsset：普通属性保留精确相等且外链路径大小写敏感', () => {
+  const ordinary = mkBlock('普通值')
+  ordinary.props = { note: 'plain value' }
+  assert.equal(blockRefsAsset(ordinary, 'plain value'), true)
+  assert.equal(blockRefsAsset(ordinary, 'PLAIN VALUE'), false)
+
+  const external = mkBlock('外链')
+  const url = 'https://example.com/Case/Logo.png'
+  external.props = { attachment: url }
+  assert.equal(blockRefsAsset(external, url), true)
+  assert.equal(blockRefsAsset(external, 'https://example.com/case/Logo.png'), false)
+})
+
+test('blockRefsAsset：普通字符串匹配不尝试 URL 解析', () => {
+  const originalURL = globalThis.URL
+  let constructions = 0
+  const countedURL = new Proxy(originalURL, {
+    construct(target, args, newTarget) {
+      constructions++
+      return Reflect.construct(target, args, newTarget)
+    },
+  })
+  const note = mkBlock('普通属性')
+  note.props = { note: 'plain value' }
+  let matched = false
+  try {
+    globalThis.URL = countedURL
+    matched = blockRefsAsset(note, 'plain value')
+  } finally {
+    globalThis.URL = originalURL
+  }
+  assert.equal(constructions, 0, '普通属性不应进入外链 URL 判据')
+  assert.equal(matched, true, '原串相等仍是引用命中')
 })

@@ -43,7 +43,7 @@ export function assetRefsOfForest(forest: readonly Block[], opts: AssetRefOption
     if (typeof ref !== 'string' || ref === '') return
     // 外链不需要同步字节；与显示面共用同一条判据
     if (assetRefKindOf(ref) !== 'internal') return
-    out.add(ref)
+    out.add(ref.toLowerCase())
   }
   const walkRuns = (v: unknown): void => {
     if (Array.isArray(v)) {

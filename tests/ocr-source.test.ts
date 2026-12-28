@@ -34,6 +34,20 @@ test('正文行内原子进投影', () => {
   assert.equal(ocrSourceTextOf(b, textOf), '第二张图的字')
 })
 
+test('身体与行内的大小写变体归一去重后用规范 hash 读取 OCR', () => {
+  const b = mkBlock('混合大小写')
+  b.props = { _asset: H1.toUpperCase() }
+  b.content.push({ id: 'r1', t: 'asset', asset: `A${'a'.repeat(63)}` })
+  const requested: string[] = []
+  const text = ocrSourceTextOf(b, (hash) => {
+    requested.push(hash)
+    return textOf(hash)
+  })
+  assert.deepEqual(assetHashesOf(b), [H1])
+  assert.deepEqual(requested, [H1])
+  assert.equal(text, '第一张图的字')
+})
+
 test('asset 类属性的值进投影（单值与多值同一条读法）', () => {
   const def = mkPropDef('附件', 'asset')
   const single = mkBlock('一块')
