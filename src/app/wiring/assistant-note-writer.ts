@@ -34,7 +34,7 @@ export function assistantNoteTarget(deps: {
   const stale = (): AskOutcome => ({ ok: false, text: t('ui.ai.noteWriter.changed') })
 
   return {
-    place, current, model: deps.model, widget: true,
+    place, current, model: deps.model,
     async run(kind, need, control, previous) {
       if (!current()) return stale()
       const req = { code: previous ?? '', need, error: '' }

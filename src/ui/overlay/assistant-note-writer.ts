@@ -7,7 +7,6 @@ type NoteKind = 'sql' | 'chart' | 'widget'
 export interface AssistantNoteTarget {
   place: string
   model: string
-  widget: boolean
   current(): boolean
   release?(): void
   run(kind: NoteKind, need: string, control: AskRunControl, previous?: string): Promise<AskOutcome>
@@ -109,7 +108,6 @@ export function createAssistantNoteWriter(
     const choices = document.createElement('div')
     choices.className = 'batch-note-choices'
     for (const kind of ['sql', 'chart', 'widget'] as const) {
-      if (kind === 'widget' && !target.widget) continue
       const option = document.createElement('button')
       option.type = 'button'
       option.className = 'ui-btn'
