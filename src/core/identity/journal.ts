@@ -286,7 +286,10 @@ function defaultJournalDateLabel(at: Date): string {
     f = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
     defaultDateFormats.set(locale, f)
   }
-  return f.format(at)
+  if (at.getFullYear() >= 1000) return f.format(at)
+  return f.formatToParts(at)
+    .map((part) => part.type === 'year' && at.getFullYear() < 1000 ? part.value.padStart(4, '0') : part.value)
+    .join('')
 }
 
 /** `date` 的显示；写法不合法 ⇒ 回落到默认写法（不让坏写法把日期画成半个） */

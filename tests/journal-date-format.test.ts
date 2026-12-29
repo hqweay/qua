@@ -14,7 +14,7 @@ import {
   formatStampPattern,
   stampPatternIssue,
 } from '../src/core/infra/date-pattern.ts'
-import { setLocale } from '../src/core/infra/msg.ts'
+import { getLocale, setLocale } from '../src/core/infra/msg.ts'
 import {
   dateOfMs,
   dayStartMs,
@@ -91,6 +91,9 @@ test('日记日期：写法生效；坏写法回落默认；空串跟随语言',
 })
 
 test('四位年份：闰日、日移动、本地日往返与 yyyy-MM-dd 保留年份', () => {
+  const previousLocale = getLocale()
+  setLocale('zh')
+  setJournalDateFormat('')
   assert.equal(isJournalDate('0000-02-29'), true)
   for (const year of ['0001', '0099', '0100', '0999']) {
     assert.equal(isJournalDate(`${year}-02-29`), false, `${year} 不是闰年`)
@@ -100,6 +103,8 @@ test('四位年份：闰日、日移动、本地日往返与 yyyy-MM-dd 保留�
     assert.equal(dateOfMs(dayStartMs(date)), date, `${date} 本地零点往返不变`)
     assert.equal(journalDateLabelWith(date, 'yyyy-MM-dd'), date, `${date} 格式化不改年份`)
   }
+  assert.equal(journalDateLabel('0099-12-31'), '0099年12月31日周四', '默认中文格式为低年份保留四位年份')
+  setLocale(previousLocale)
 
   assert.equal(shiftISO('0000-02-28', 1), '0000-02-29')
   assert.equal(shiftISO('0000-02-29', 1), '0000-03-01')
