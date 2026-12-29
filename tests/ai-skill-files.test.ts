@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import {
   parseSkillFrontmatter,
   parseSkillMarkdown,
@@ -445,7 +445,8 @@ test('技能根推导不使用进程 cwd；主进程技能上下文按 sender �
     mkdirSync(home, { recursive: true })
     const roots = localSkillRoots({ home, env: {} })
     assert.ok(!roots.some((r) => r.scope === 'project'), '没有可信 cwd 时不扫任何项目级根（不用 process.cwd）')
-    assert.ok(!roots.some((r) => r.dir.startsWith(resolve(process.cwd()))), '不把进程 cwd 当项目根')
+    assert.ok(roots.length > 0)
+    assert.ok(roots.every((r) => r.dir.startsWith(resolve(home) + sep)), '空配置下每个根都必须在传入的用户主目录里')
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

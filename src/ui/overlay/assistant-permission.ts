@@ -10,6 +10,7 @@ export interface AssistantPermissionSource {
 }
 
 export interface AssistantPermissionView {
+  focus: () => void
   refresh: (disabled: boolean) => void
   close: () => void
   destroy: () => void
@@ -311,6 +312,7 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
   refresh(false)
   return {
     refresh,
+    focus: () => trigger.focus({ preventScroll: true }),
     close: () => closeMenu(false),
     destroy: () => {
       closeMenu(false)

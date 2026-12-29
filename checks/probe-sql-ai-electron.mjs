@@ -1,9 +1,9 @@
 /**
- * 「让 AI 写」的真机走查：说需求 → 第一稿写错 → 自动退回去改 → 跑通才写进块。
+ * 「让 AI 写」的真机走查：说需求 → 看生成稿 → 明确应用 → 可撤销。
  *
  * 模型是本机起的假服务，按剧本回答，不联网也不花钱；真的部分是请求、试跑、写回和界面。
  * 先 `build:test` 与 `build:electron`，再 `node checks/probe-sql-ai-electron.mjs`；
- * 给 `QUA_SHOT=目录` 会顺手存图。窗口默认不露面，想看着它跑就给 `QUA_SHOW=1`。
+ * 给 `QUA_ASSISTANT_SHOTS=目录` 会顺手存图。窗口默认不露面，想看着它跑就给 `QUA_SHOW=1`。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -54,7 +54,7 @@ try {
   await page.waitForFunction(() => Boolean(window.__qua))
   const invoke = (name, args = {}) => page.evaluate(([n, a]) => window.__qua.invoke(n, a), [name, args])
   const shot = async (name) => {
-    if (process.env.QUA_SHOT) await page.screenshot({ path: join(process.env.QUA_SHOT, `${name}.png`), animations: 'disabled' })
+    if (process.env.QUA_ASSISTANT_SHOTS) await page.screenshot({ path: join(process.env.QUA_ASSISTANT_SHOTS, `${name}.png`), animations: 'disabled' })
   }
   const face = () =>
     page.evaluate(() => {
@@ -89,6 +89,8 @@ try {
     await page.locator('#editor .blk-ask-input').fill(text)
     await page.keyboard.press('Enter')
   }
+  const preview = page.locator('#editor .blk-ask [data-ask-preview]')
+  const apply = () => page.locator('#editor .blk-ask [data-ask-apply]').click()
 
   // 先把假模型设成默认再提问：应用会自动认出本机装的 AI 命令行，不指定就可能真的去调它
   await invoke('core.settings/open', { section: 'ai' })
@@ -122,11 +124,12 @@ try {
     fence('SELECT count(*) AS "笔记总数(条)", 100 AS "完成率(%)" FROM blocks'),
   ]
   await say('有多少条笔记')
-  ;[ok, got] = await until((f) => /正在改第 1 次/.test(f.ask ?? ''))
-  check('第一稿用了不存在的标签：没写进去，自动退回去改', ok && (await source()).startsWith('SELECT id, name, modified'), got)
+  ;[ok, got] = await until(async () => await preview.isVisible().catch(() => false))
+  check('生成稿先进入预览；明确应用前查询不变', ok && (await source()).startsWith('SELECT id, name, modified'), got)
   await shot('ai-fixing')
-  ;[ok, got] = await until((f) => f.face === 'cards')
-  check('第三稿跑通，直接画出来，输入框收起', ok && got.cards.length === 1 && got.ask === null && (await source()).startsWith('SELECT count(*)'), got)
+  await apply()
+  ;[ok, got] = await until((f) => f.face === 'cards' && f.ask === null)
+  check('明确应用后才写入 SQL，输入框收起', ok && got.cards.length === 1 && (await source()).startsWith('SELECT count(*)'), got)
   await shot('ai-done')
   check('退回去时带着原因', /sql\.unknown_tag .*不存在的标签/.test(seen[1] ?? '') && /cuont/.test(seen[2] ?? ''), seen.map((s) => s.slice(-300)))
   check('发出去的有标签名，没有笔记内容', seen.every((s) => !s.includes('秘密内容不外传')) && /Tags: .*任务/.test(seen[0] ?? ''), seen[0]?.slice(-500))
@@ -140,8 +143,11 @@ try {
 
   script = [fence("SELECT tag AS 标签, count(*) AS 条数 FROM tags GROUP BY 1 ORDER BY 2 DESC")]
   await say('按标签')
-  ;[ok, got] = await until((f) => f.rows.length > 1)
-  check('接着说就改成新的', ok && got.ask === null && /GROUP BY 1/.test(await source()), got)
+  ;[ok, got] = await until(async () => await preview.isVisible().catch(() => false))
+  check('后续要求先产生新预览，原 SQL 仍留在块里', ok && /GROUP BY 1/.test(await preview.textContent() ?? '') && /count\(\*\)/.test(await source()), got)
+  await apply()
+  ;[ok, got] = await until((f) => f.rows.length > 1 && f.ask === null)
+  check('应用新稿后才切换到分组查询', ok && /GROUP BY 1/.test(await source()), got)
   check('改的时候带上了现有代码', /Current code:[\s\S]*笔记总数/.test(seen.at(-1)), seen.at(-1)?.slice(-300))
 
   await page.locator('#editor .blk-sql-act[aria-label="编辑查询"]').last().click()
@@ -183,6 +189,14 @@ try {
     '```json\n{"kind":"pie","x":"标签","y":["条数"]}\n```',
   ]
   await say('按标签画成饼图')
+  await page.locator('#editor .blk-ask [data-ask-preview]').waitFor()
+  const beforeApply = await page.evaluate(() => {
+    const b = window.__qua.allBlocks().filter((x) => x.props?._query?.kind === 'sql').at(-1)
+    const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
+    return { sql: b?.props?._query?.sql, chart: v?.chart }
+  })
+  check('图表与 SQL 先显示为生成稿，块数据未提前改变', beforeApply.chart === undefined && /GROUP BY 1/.test(beforeApply.sql ?? ''), beforeApply)
+  await apply()
   await page.waitForFunction(
     () => {
       const qs = window.__qua.allBlocks().filter((b) => b.props?._query?.kind === 'sql')
@@ -210,7 +224,7 @@ try {
     const v = b?.props?._views?.find((x) => x.id === b.props._activeView)
     return { sql: b?.props?._query?.sql, chart: v?.chart }
   })
-  check('AI 写 SQL 与图表配置是一笔撤销：一次 ⌘Z 一起回退', /^SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20$/.test(undone.sql ?? '') && undone.chart === undefined, undone)
+  check('应用 AI SQL 与图表配置是一笔撤销：一次 ⌘Z 一起回退', /^SELECT id, name, modified\nFROM blocks\nORDER BY modified DESC\nLIMIT 20$/.test(undone.sql ?? '') && undone.chart === undefined, undone)
 } finally {
   await app.close()
   server.close()

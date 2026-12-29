@@ -49,6 +49,23 @@ test('pagePickerRows：同名页已经在场 ⇒ 没有「新建页面」行，�
   assert.deepEqual(rows[0]?.pick, { kind: 'page', id: A.id, name: '项目A' })
 })
 
+test('pagePickerRows：完整长副别名命中已有页并保留独立同前缀新名', () => {
+  const longAlias = '项目边界审阅，范围（甲乙丙丁戊己庚辛壬癸）'
+  assert.equal(longAlias.length, 21)
+  const target = page('项目主名', 10)
+  target.props = { ...target.props, _aliases: ['项目主名', longAlias] }
+  const localDeps = { forest: () => [target] }
+
+  const rows = pagePickerRows(`  ${longAlias}  `, localDeps)
+  assert.equal(rows[0]?.id, `retrieval/page/${target.id}`)
+  assert.deepEqual(rows[0]?.pick, { kind: 'page', id: target.id, name: longAlias, anchor: longAlias })
+  assert.ok(!rows.some((row) => row.pick?.kind === 'newPage'), '已有完整别名时不得误建截断名')
+
+  const distinct = `${longAlias}独立`
+  const newRows = pagePickerRows(distinct, localDeps)
+  assert.deepEqual(newRows[0]?.pick, { kind: 'newPage', name: distinct }, '相同前缀的独立长名仍可新建')
+})
+
 test('pagePickerRows：部分命中时「新建页面」压在第一行，命中页按最近改过排在后面', () => {
   const rows = pagePickerRows('项目', deps)
   assert.deepEqual(

@@ -223,6 +223,7 @@
 .ai-pf-row .ui-field {
   width: 100%;
   min-width: 0;
+  min-height: var(--ui-ctl-h-sm);
 }
 /* 身份区（名字＋启用）与连接配置之间一条细线，表单不再糊成一摞 */
 .ai-config .ai-pf-row.ai-pf-switch-row {
@@ -271,32 +272,170 @@
   transform: translateX(14px);
 }
 
-.ai-pf-presets {
-  display: flex;
-  flex-wrap: wrap;
+.ai-provider-preset-toggle {
+  justify-content: flex-start;
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+}
+
+.ai-providers-layout:has(> .ai-preset-catalog:not([hidden])) .ai-provider-side {
+  grid-column: 1 / -1;
+  flex-flow: row wrap;
   align-items: center;
   gap: var(--ui-gap-2);
+  border-right: 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
 }
-.ai-pf-quick-label {
-  flex: 0 0 auto;
-  color: var(--ui-text-tertiary);
+.ai-providers-layout:has(> .ai-preset-catalog:not([hidden])) .ai-provider-list {
+  flex: 1 1 160px;
+  flex-direction: row;
+  overflow-x: auto;
 }
-.ai-config .ai-pf-preset {
+.ai-providers-layout:has(> .ai-preset-catalog:not([hidden])) .ai-provider-item {
   flex: 0 0 auto;
+  width: auto;
+  max-width: 200px;
+}
+.ai-providers-layout:has(> .ai-preset-catalog:not([hidden])) .ai-provider-add {
+  width: auto;
+  align-self: center;
+}
+.ai-provider-preset-toggle[aria-expanded='true'] {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+.ai-preset-catalog {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  min-width: 0;
+  padding: var(--ui-gap-5);
+  background: var(--ui-surface);
+}
+[hidden].ai-preset-catalog { display: none; }
+
+.ai-config .ai-preset-search {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ui-ctl-h);
+  padding-inline: var(--ui-gap-4);
+}
+
+.ai-preset-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-1);
+}
+
+.ai-config .ai-preset-category {
+  flex: 1 1 auto;
+  justify-content: center;
   height: var(--ui-btn-h);
   padding: 0 var(--ui-gap-3);
-  border-color: var(--ui-border-subtle);
-  border-radius: var(--ui-radius-pill);
+  border-color: transparent;
   background: var(--ui-surface-sunken);
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
 }
-.ai-config .ai-pf-preset:hover {
-  border-color: var(--ui-border);
+
+.ai-config .ai-preset-category[aria-pressed='true'] {
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.ai-preset-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  max-height: 360px;
+  overflow: auto;
+}
+
+.ai-preset-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+
+.ai-preset-group[hidden] {
+  display: none;
+}
+
+.ai-preset-group-title {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  color: var(--ui-text-secondary);
+}
+
+.ai-preset-group-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-gap-2);
+}
+
+.ai-preset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-preset-card[hidden] {
+  display: none;
+}
+
+.ai-preset-card:hover,
+.ai-preset-card:focus-visible {
+  border-color: var(--ui-accent);
   background: var(--ui-bg-hover);
+}
+
+.ai-preset-card-label {
+  max-width: 100%;
+  font-size: var(--ui-fs-xs);
   color: var(--ui-text);
 }
 
+.ai-preset-card-url {
+  max-width: 100%;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+
+.ai-preset-empty {
+  margin: 0;
+  padding: var(--ui-gap-3);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+
+.ai-pf-protocol-row {
+  padding-top: var(--ui-gap-1);
+}
+
+.ai-pf-protocol-row .ai-pf-protocol {
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-pf-protocol-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .ai-pf-key-head {
   display: flex;
   flex-wrap: wrap;
@@ -492,18 +631,6 @@
   margin-top: var(--ui-gap-2);
 }
 
-/* 默认模型页：配方覆盖 */
-.ai-model-overrides {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  padding-top: var(--ui-gap-4);
-  border-top: var(--ui-sep) solid var(--ui-border-subtle);
-}
-.ai-model-overrides > .settings-hint {
-  margin-bottom: var(--ui-gap-2);
-  overflow-wrap: anywhere;
-}
 .ai-config .ai-override-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(8em, 14em);
@@ -537,11 +664,81 @@
 .ai-config .ai-recipe-card-head {
   gap: var(--ui-gap-3);
 }
+.ai-config .ai-recipe-input-summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .ai-config .ai-recipe-identity {
   gap: var(--ui-gap-3);
+  flex: 1 1 11em;
+}
+.ai-config .ai-recipe-meta {
+  gap: var(--ui-gap-4);
+}
+.ai-config .ai-recipe-menu-control,
+.ai-config .ai-recipe-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.ai-config .ai-recipe-scope {
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.ai-config .ai-recipe-scope .ai-recipe-input-summary {
+  min-width: 0;
+}
+.ai-config .ai-recipe-scope .ico {
+  color: var(--ui-text-tertiary);
+}
+.ai-config .ai-recipe-meta .ai-icon-btn {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ui-text-secondary);
+}
+.ai-config .ai-recipe-meta .ai-icon-btn:hover,
+.ai-config .ai-recipe-meta [aria-expanded='true'] {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.ai-config .ai-recipe-meta [data-ai-recipe-action='delete']:hover {
+  color: var(--ui-danger);
 }
 .ai-config .ai-recipe-create {
-  margin-bottom: var(--ui-gap-2);
+  margin-inline-start: auto;
+  flex: 0 0 auto;
+}
+.ai-config .ai-recipe-name-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ui-gap-3);
+  align-items: end;
+}
+.ai-config .ai-recipe-name-row input.ui-field,
+.ai-config .ai-recipe-name-row .ui-btn,
+.ai-config .ai-recipe-field select.ui-field {
+  min-height: var(--ui-ctl-h-sm);
+}
+.ai-config .ai-recipe-field textarea.ui-field {
+  min-height: 5.5em;
+  line-height: var(--ui-lh-normal);
+}
+.ai-config .ai-recipe-editor-inner > .settings-hint {
+  margin: 0;
+}
+.ai-config .ai-recipe-actions {
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.ai-config .ai-recipe-save-row {
+  justify-content: flex-end;
+}
+.ai-config .ai-recipe-error {
+  color: var(--ui-danger);
+  overflow-wrap: anywhere;
 }
 .ai-config .ai-recipe-empty {
   font-size: var(--ui-fs-sm);
@@ -571,9 +768,66 @@
 .ai-config .ai-recipe-advanced {
   padding-top: var(--ui-gap-3);
 }
+.ai-config .ai-recipe-card[data-ai-recipe-state='draft'],
+.ai-config .ai-recipe-card[data-ai-recipe-state='editing'] {
+  border-inline-start: calc(2 * var(--ui-sep)) solid var(--ui-accent);
+}
+.ai-config .ai-recipe-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.ai-config .ai-recipe-state-badge,
+.ai-config .ai-recipe-draft-badge {
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.ai-config .ai-recipe-draft-badge {
+  background: var(--ui-accent-soft);
+  border-color: transparent;
+  color: var(--ui-accent);
+}
+.ai-config .ai-recipe-model-row {
+  grid-template-columns: minmax(0, 1fr) minmax(8em, 14em);
+  padding: var(--ui-gap-2) 0 0;
+}
+.ai-config .ai-recipe-model-row .ai-override-name {
+  flex: initial;
+  min-width: 0;
+  max-width: none;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.ai-config .ai-recipe-model-row .ui-field {
+  flex: initial;
+  width: 100%;
+  min-width: 0;
+}
 
 /* 容器 < 540px：列表改横向选择器，编辑区另起一行 */
 @container (width < 540px) {
+  .ai-config .ai-recipe-card-head {
+    align-items: flex-start;
+  }
+  .ai-config .ai-recipe-identity {
+    flex-basis: 100%;
+  }
+  .ai-config .ai-recipe-meta {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--ui-gap-2);
+  }
+  .ai-config .ai-recipe-model-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ui-gap-1);
+  }
   .ai-config-tabs {
     align-self: stretch;
     flex-wrap: wrap;
@@ -594,6 +848,17 @@
     padding: var(--ui-gap-2);
     border-right: 0;
     border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  }
+  .ai-provider-preset-toggle {
+    flex: 1 1 auto;
+    width: auto;
+  }
+  .ai-preset-catalog {
+    padding: var(--ui-gap-3);
+    gap: var(--ui-gap-3);
+  }
+  .ai-preset-cards {
+    max-height: 240px;
   }
   .ai-provider-list {
     flex: 1 1 120px;
@@ -640,7 +905,16 @@
   }
 }
 
+@container (width > 720px) {
+  .ai-preset-group-items {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @container (width < 420px) {
+  .ai-preset-group-items {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .ai-config .ai-override-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--ui-gap-2);

@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   openCodeReasoningCapability, openCodeVariantFromOptionId,
-  reasoningCapability, reasoningSession, resolveReasoningSelection, selectReasoningOption,
+  acpReasoningCapability, reasoningCapability, reasoningSession, resolveReasoningSelection, selectReasoningOption,
   type ReasoningSessionState,
 } from '../src/core/ai/reasoning.ts'
 import { buildChatBody, readChatText } from '../src/core/ai/provider.ts'
@@ -58,6 +58,19 @@ function sentBody(call: { init?: RequestInit }): Record<string, unknown> {
   assert.equal(typeof call.init?.body, 'string')
   return JSON.parse(call.init.body as string) as Record<string, unknown>
 }
+
+test('模型设置按实际协议限定可用档位，同一个中转地址不借用其他协议的参数', () => {
+  const host = 'https://gateway.test/v1'
+  for (const protocol of ['anthropic', 'gemini'] as const) {
+    assert.deepEqual(reasoningCapability(host, 'gpt-5', undefined, undefined, protocol).options, [])
+    assert.deepEqual(resolveReasoningSelection(host, 'gpt-5', 'high', protocol), { ok: false })
+    assert.equal(resolveReasoningSelection(host, 'gpt-5', '', protocol).ok, true)
+  }
+  assert.equal(resolveReasoningSelection(host, 'gpt-5', 'high', 'responses').ok, true)
+  assert.equal(resolveReasoningSelection(host, 'gpt-5-pro', 'low', 'responses').ok, false)
+  assert.deepEqual(acpReasoningCapability().options, [])
+  assert.deepEqual(acpReasoningCapability(['high', 'slow', 'off', 'high']).options.map(o => o.id), ['off', 'high'])
+})
 
 test('默认档不发送任何扩展参数：各服务商请求体与旧版一致，普通配方不受影响', () => {
   for (const [baseUrl, model] of [

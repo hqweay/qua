@@ -144,9 +144,9 @@ import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/
 import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { mountCodeEditor, type CodeEditorHandle } from '../../view/editor/code-editor.ts'
-import type { SqlPort } from './sql-port.ts'
+import { chartKindLabel, type SqlPort } from './sql-port.ts'
 import { isSqlQuerySpec } from '../../core/query/sql.ts'
-import { chartProblemsOf, readChartOptionValue, type ChartConfig, type ChartKind } from '../../core/query/sql-chart.ts'
+import { CHART_KINDS, chartProblemsOf, readChartOptionValue, type ChartConfig, type ChartKind } from '../../core/query/sql-chart.ts'
 import { chartSchemaOf, type ResultSchema } from '../../core/query/sql-schema.ts'
 import { SqlQueryBody } from './sql-query-body.ts'
 import type { WidgetPort } from '../../view/editor/code-projections/widget.ts'
@@ -1857,14 +1857,8 @@ export class ViewHost {
 
     const types = document.createElement('div')
     types.className = 'sql-chart-types'
-    const typeRows: readonly [ChartKind, string][] = [
-      ['bar', t('ui.sql.chartTypeBar')],
-      ['line', t('ui.sql.chartTypeLine')],
-      ['area', t('ui.sql.chartTypeArea')],
-      ['pie', t('ui.sql.chartTypePie')],
-      ['scatter', t('ui.sql.chartTypeScatter')],
-    ]
-    const typeButtons = typeRows.map(([kind, label]) => {
+    const typeButtons = CHART_KINDS.map(kind => {
+      const label = chartKindLabel(kind)
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'sql-chart-type'

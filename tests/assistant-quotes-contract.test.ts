@@ -81,7 +81,7 @@ test('引用 chip、批注与回复上下文契约：铅笔编辑/取消语义/�
   const extra = read('src/styles/assistant-quote-editor.css')
 
   assert.match(ui, /private quoteRow = el\('div', '', 'batch-quotes'\)[\s\S]*?private replyRow = el\('div', '', 'batch-reply'\)|private replyRow = el\('div', '', 'batch-reply'\)[\s\S]*?private quoteRow = el\('div', '', 'batch-quotes'\)/, '引用行与回复横幅行独立语义类')
-  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列/回复横幅/引用 chip 位于 composer 顶部')
+  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.noteWriter\.panel, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列/回复横幅/引用 chip 位于 composer 顶部')
   assert.match(read('src/styles/overlays.css'), /\.ai-batch \.batch-materials,\s*\n\.ai-batch \.batch-quotes \{/, '引用行与材料行共享同一行布局样式')
   assert.match(ui, /private refreshQuotes\(\): void \{[\s\S]*?splitAssistantQuotes\(quotes\)[\s\S]*?batch-reply-banner[\s\S]*?t\('ui\.ai\.quotes\.replyingTo'\)[\s\S]*?assistantQuotePreview\(reply\.text, 48\)[\s\S]*?t\('ui\.ai\.quotes\.reply\.cancel'\)[\s\S]*?this\.controls\?\.removeQuote\(reply\.id\)/, '回复上下文横幅显示图标/摘要/可移除')
   assert.match(ui, /batch-chip batch-chip-quote[\s\S]*?if \(quote\.comment\) wrap\.dataset\.hasComment = '1'[\s\S]*?batch-chip-comment ui-ellipsis[\s\S]*?iconButton\('pencil'[\s\S]*?t\('ui\.ai\.quotes\.comment\.edit'\)[\s\S]*?t\('ui\.ai\.quotes\.comment\.add'\)[\s\S]*?batch-icon-btn batch-chip-edit batch-quote-edit[\s\S]*?batch-icon-btn batch-chip-remove batch-quote-remove/, '引用 chip 带批注预览、铅笔按钮（添加/编辑）与删除按钮')
@@ -161,7 +161,9 @@ test('消息操作条契约（不做分支/fork）：助手复制/引用回答/�
   const markdown = read('src/ui/overlay/assistant-markdown.ts')
   assert.match(markdown, /export function copyWithFeedback\(btn: HTMLButtonElement, text: string\): void \{[\s\S]*?navigator\.clipboard\?\.writeText\(text\)[\s\S]*?btn\.dataset\.copied = '1'/, '复制保留原文 Markdown 与已复制反馈')
   assert.match(ui, /const reusable = snapshots\.length === 0 && \(turn\.mentions \?\? \[\]\)\.length === 0/, '带附件/提及的轮次不给「改一改再问」：材料不会跟着回来')
-  assert.match(ui, /private reuseQuestion\(text: string\): void \{\s*\n\s*if \(this\.quoteActionsLocked\(\)\) return[\s\S]*?draft === '' \? text :/, '改一改再问不覆盖正写着的草稿，也不自动发送')
+  assert.match(ui, /private reuseQuestion\(text: string\): void \{\s*if \(this\.quoteActionsLocked\(\)\) return\s*this\.appendToDraft\(text\)\s*\}/, '改一改再问只走受锁保护的追加入口，不直接发送')
+  assert.match(ui, /private draftPrefix\(\): string \{\s*const draft = this\.question\.value\.trimEnd\(\)\s*return draft === '' \? '' : draft \+ '\\n\\n'\s*\}/, '保留原稿，只有非空前缀才加两次换行')
+  assert.match(ui, /private appendToDraft\(text: string\): boolean \{\s*return this\.canAppendDraft\(\) && this\.fillDraft\(this\.draftPrefix\(\) \+ text\)\s*\}/, '追加检查输入状态并保留已有草稿，不走提交路径')
   assert.doesNotMatch(ui, /fork|branch(?:ing)?\s*(?:reply|response)|ForkIcon|GitFork/i, '不做分支/fork 回复')
 
   assert.match(extra, /\.ai-batch \.batch-msg-answer > \.batch-msg-actions\s*\{[^}]*justify-content:\s*flex-start;/, '助手操作栏左对齐（T3 meta 风格）')

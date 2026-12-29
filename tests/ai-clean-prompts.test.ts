@@ -104,7 +104,13 @@ function acpScript(script: (ctx: {
           const msg = JSON.parse(line) as Record<string, unknown>
           requests.push(msg)
           queueMicrotask(() => {
-            if (!settled) script({ msg, send, finish: resolveResult })
+        if (settled) return
+        try {
+          script({ msg, send, finish: resolveResult })
+        } catch (error) {
+          resolveResult({ ok: false, code: null, stdout: '', stderr: `ACP prompt test script failed: ${String(error)}` })
+          throw error
+        }
           })
         }
       },
@@ -477,7 +483,10 @@ test('ACP systemPrompt 能力：系统指令只进生命周期字段，无 MCP �
     if (msg.method === 'initialize') {
       send({
         jsonrpc: '2.0', id,
-        result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { systemPrompt: {} } } },
+        result: { protocolVersion: 1, agentCapabilities: {
+          sessionCapabilities: { systemPrompt: {} },
+          mcpCapabilities: { http: true },
+        } },
       })
       return
     }

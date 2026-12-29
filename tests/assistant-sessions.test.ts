@@ -354,6 +354,28 @@ test('未知权限值归一为需同意；refs 与图片附件归一保留，坏
   assert.equal(legacy.attachments[0]!.text, '')
 })
 
+test('assistant session message round-trips a normalized plan snapshot and drops invalid plans', () => {
+  const plan = { steps: [
+    { step: '找出证据', status: 'completed' },
+    { step: '核对材料', status: 'in_progress' },
+  ], explanation: '分两步完成' }
+  const normalized = normalizeAssistantSessions({
+    activeId: 's1',
+    sessions: [{
+      ...createAssistantSessionRecord({ id: 's1', materials: materials(), now: 1 }),
+      messages: [
+        { question: 'q', text: '', sources: [], runId: 'run-plan', plan },
+        { question: 'q2', text: 'answer', sources: [], plan: { steps: [{ step: '', status: 'running' }] } },
+      ],
+    }],
+  })
+  assert.deepEqual(normalized.sessions[0]?.messages[0]?.plan, plan)
+  assert.equal(normalized.sessions[0]?.messages[0]?.runId, 'run-plan')
+  assert.equal(normalized.sessions[0]?.messages[1]?.plan, undefined)
+  assert.deepEqual(normalizeAssistantSessions(normalized).sessions[0]?.messages[0]?.plan, plan,
+    'device preference normalization preserves the last valid plan snapshot')
+})
+
 test('损坏字段在合法消息里也逐个清洗，并保留上限 50 条最新会话', () => {
   const one = normalizeAssistantSessions({
     sessions: [{
@@ -459,6 +481,11 @@ test('子会话权限上限：缺省 cap 只读封顶，归一化不补写不提
   assert.equal(explicit.permissionCap, 'write')
   assert.equal(explicit.proposalCap, false)
   assert.equal(clampChildPermission('full', explicit), 'full')
+  const unreported = normalizeAssistantChildThread({
+    parentSessionId: 'p', libraryId: 'lib', source: 'native', sourceId: 'child-unreported',
+    initialStatus: 'unreported',
+  })
+  assert.equal(unreported?.initialStatus, 'unreported', 'child-thread records preserve the parent-closed unknown status')
 })
 
 test('设备态在途轮次归一：pendingRun 只留安全快照，坏项丢弃不补字段', () => {

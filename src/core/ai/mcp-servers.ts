@@ -58,11 +58,43 @@ export function isExternalMcpServerId(v: unknown): v is string {
   return typeof v === 'string' && /^[0-9a-f]{32}$/.test(v)
 }
 
+export function sameExternalMcpServer(a: ExternalMcpServer, b: ExternalMcpServer): boolean {
+  return a.id === b.id
+    && a.name === b.name
+    && a.transport === b.transport
+    && a.url === b.url
+    && a.auth === b.auth
+    && isExternalMcpEnabled(a) === isExternalMcpEnabled(b)
+    && (a.headers ?? []).length === (b.headers ?? []).length
+    && (a.headers ?? []).every((header, index) => {
+      const other = b.headers?.[index]
+      return header.name === other?.name && header.value === other.value
+    })
+}
+
 /** 严格解析外部 MCP URL：只收 http(s)、无 userinfo/query/fragment/空白/控制字符/反斜杠 */
 export function parseExternalMcpUrl(raw: string): URL | null {
   const s = raw.trim()
   if (s === '' || s.length > EXTERNAL_MCP_URL_MAX) return null
   return parseStrictHttpUrl(s)
+}
+
+function validExternalMcpToken(value: string): boolean {
+  return value.length > 0 && value.length <= 4096 && !/[\s\u0000-\u001f\u007f]/.test(value)
+}
+
+/** 已保存的令牌属于原站点，改地址时只允许同源沿用。 */
+export function externalMcpTokenAction(
+  saved: ExternalMcpServer | null,
+  url: string,
+  token: string,
+  remove: boolean,
+): 'set' | 'clear' | 'keep' | 'none' | 'invalid' | 'different-origin' {
+  if (token !== '') return validExternalMcpToken(token) ? 'set' : 'invalid'
+  if (saved?.auth !== 'bearer') return 'none'
+  if (remove) return 'clear'
+  const origin = parseExternalMcpUrl(saved.url)?.origin
+  return origin && origin === parseExternalMcpUrl(url)?.origin ? 'keep' : 'different-origin'
 }
 
 const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/
@@ -249,7 +281,7 @@ export function toAgentExternalMcpServers(
     let token: string | undefined
     if (server.auth === 'bearer') {
       const raw = tokenOf(server)
-      if (typeof raw !== 'string' || raw === '' || raw.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(raw)) continue
+      if (typeof raw !== 'string' || !validExternalMcpToken(raw)) continue
       token = raw
     }
     out.push({

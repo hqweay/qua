@@ -17,6 +17,7 @@
  */
 import { resolveReasoningSelection } from './reasoning.ts'
 import { formatPromptContext } from './prompt-context.ts'
+import type { AiHttpProtocol } from './config.ts'
 
 /** 一次对话的图片附件：data URL 必须已通过调用方校验。 */
 export interface AiChatImage {
@@ -26,6 +27,8 @@ export interface AiChatImage {
 
 /** 一次对话请求（主进程按它发一次 HTTP） */
 export interface AiChatRequest {
+  /** Omitted means OpenAI Chat Completions; protocol is never inferred from the URL. */
+  protocol?: AiHttpProtocol
   /** 端点（已归一：无尾斜杠） */
   baseUrl: string
   /** 模型 id（由场景解析得来，不由调用点写死） */
@@ -74,7 +77,7 @@ export interface AiRunStats {
  */
 export type AiFailure =
   | 'no-config' | 'no-key' | 'auth' | 'bad-model' | 'rate-limited' | 'quota' | 'network' | 'bad-response' | 'timeout'
-  | 'bad-args' | 'reasoning-rejected' | 'mode-unavailable' | 'mode-rejected' | 'connection-interrupted' | 'cancelled'
+  | 'bad-args' | 'images-unsupported' | 'reasoning-rejected' | 'mode-unavailable' | 'mode-rejected' | 'connection-interrupted' | 'cancelled'
 
 /** WebSocket 连接达到上限/响应帧超时/流瞬断：可安全换连接重试的封闭判据（不匹配慢超时） */
 const TRANSIENT_AI_CONNECTION_RE = new RegExp(

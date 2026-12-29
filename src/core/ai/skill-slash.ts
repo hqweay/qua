@@ -7,6 +7,7 @@
  * `<source>:<技能名>` 区分，避免选中一家却串到另一家。
  * 来源标签住在 `AGENT_SKILL_SOURCE_MSG_IDS`，菜单与设置页共用同一套分组名。
  */
+import { ACP_COMMAND_PREFIX } from './acp-commands.ts'
 import type { AgentSkill, AgentSkillSource, SkillBodyResult } from './skills.ts'
 
 const TOKEN_BOUNDARY_AFTER = /[\s，,。.;；:：!?！？、)）\]】}」』"'“”‘’]/
@@ -175,6 +176,7 @@ export function matchSlashSkillTokens<T extends SlashSkillInput>(
   text: string,
   skills: readonly T[],
 ): SlashSkillMatch<T>[] {
+  if (text.trimStart().startsWith(ACP_COMMAND_PREFIX)) return []
   const candidates = slashTokenCandidates(skills)
   if (candidates.length === 0) return []
   const out: SlashSkillMatch<T>[] = []

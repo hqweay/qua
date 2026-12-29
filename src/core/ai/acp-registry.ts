@@ -8,7 +8,7 @@
  */
 import type { MsgId } from '../infra/msg.ts'
 
-export const ACP_REGISTRY_MAX_INSTANCES = 16
+export const ACP_REGISTRY_MAX_INSTANCES = 64
 export const ACP_REGISTRY_MAX_ARGS = 32
 export const ACP_REGISTRY_MAX_COMMAND = 1024
 export const ACP_REGISTRY_MAX_ARG = 256
@@ -25,6 +25,9 @@ export interface AcpRegistryInstance {
   args: string[]
   /** 必须由用户明确打开；缺省/非法一律 false */
   enabled: boolean
+  /** 关闭时连同外部 MCP 一并不传，仍可发送用户选择的上下文。 */
+  tools?: 'none'
+  protocolVersion?: 1
 }
 
 /** 设置页「添加」时的起点：只填模板，仍要用户确认路径并手动启用 */
@@ -33,7 +36,10 @@ export interface AcpNativePreset {
   name: string
   command: string
   args: readonly string[]
-  desc: MsgId
+  desc?: MsgId
+  experimental?: boolean
+  tools?: AcpRegistryInstance['tools']
+  bridgeSource?: string
 }
 
 export const ACP_NATIVE_PRESETS: readonly AcpNativePreset[] = [
@@ -48,15 +54,66 @@ export const ACP_NATIVE_PRESETS: readonly AcpNativePreset[] = [
     key: 'gemini',
     name: 'Gemini CLI',
     command: 'gemini',
-    args: ['--experimental-acp'],
+    args: ['--acp'],
     desc: 'ui.ai.acp.presets.gemini',
   },
   {
     key: 'qwen',
     name: 'Qwen Code',
     command: 'qwen',
-    args: ['--experimental-acp'],
+    args: ['--acp'],
     desc: 'ui.ai.acp.presets.qwen',
+  },
+  { key: 'copilot', name: 'GitHub Copilot', command: 'copilot', args: ['--acp', '--stdio'], experimental: true },
+  { key: 'kimi', name: 'Kimi Code', command: 'kimi', args: ['acp'] },
+  {
+    key: 'kiro',
+    name: 'Kiro CLI',
+    command: 'kiro-cli',
+    args: ['acp', '--agent-engine', 'v3'],
+  },
+  { key: 'antigravity', name: 'Google Antigravity', command: 'agy', args: ['acp'] },
+  { key: 'fx', name: 'Vercel fx', command: 'fx', args: ['acp'] },
+  { key: 'cursor', name: 'Cursor Agent', command: 'cursor-agent', args: ['acp'] },
+  { key: 'goose', name: 'Goose', command: 'goose', args: ['acp'] },
+  { key: 'hermes', name: 'Hermes Agent', command: 'hermes', args: ['acp'] },
+  { key: 'augment', name: 'Augment Code', command: 'auggie', args: ['--acp'] },
+  { key: 'droid', name: 'Factory Droid', command: 'droid', args: ['exec', '--output-format', 'acp'] },
+  { key: 'kilo', name: 'Kilo Code', command: 'kilo', args: ['acp'] },
+  { key: 'mimo', name: 'MiMo Code', command: 'mimo', args: ['acp'] },
+  { key: 'minimax', name: 'MiniMax Code', command: 'mcode', args: ['acp'] },
+  { key: 'muse', name: 'Muse Code', command: 'muse', args: ['acp'], experimental: true },
+  { key: 'grok-cli', name: 'Grok Build CLI', command: 'grok', args: ['agent', 'stdio'] },
+  { key: 'prime', name: 'Prime Agent', command: 'prime-agent', args: ['--mode', 'acp'] },
+  { key: 'ante', name: 'Ante', command: 'ante', args: ['acp'] },
+  { key: 'autohand', name: 'Autohand', command: 'autohand', args: ['--acp'] },
+  { key: 'cline', name: 'Cline', command: 'cline', args: ['--acp'] },
+  { key: 'codebuddy', name: 'CodeBuddy Code', command: 'codebuddy', args: ['--acp'] },
+  { key: 'devin', name: 'Devin', command: 'devin', args: ['acp'] },
+  { key: 'mistral-vibe', name: 'Mistral Vibe', command: 'vibe-acp', args: [] },
+  { key: 'qoder', name: 'Qoder CLI', command: 'qoder', args: ['--acp'] },
+  { key: 'trae-cli', name: 'TRAE CLI', command: 'traecli', args: ['acp', 'serve'] },
+  { key: 'crush', name: 'Charm Crush', command: 'crush', args: ['acp'] },
+  { key: 'reasonix', name: 'Reasonix', command: 'reasonix', args: ['acp'] },
+  { key: 'command-code', name: 'Command Code', command: 'command-code', args: ['acp'] },
+  {
+    key: 'zcode-bridge',
+    name: 'ZCode',
+    command: 'zcode-acp-server',
+    args: [],
+    tools: 'none',
+    experimental: true,
+    bridgeSource: 'https://github.com/william0wang/zcode-acp',
+  },
+  { key: 'rovo', name: 'Rovo Dev', command: 'rovo', args: ['acp'], tools: 'none', experimental: true },
+  { key: 'openclaw', name: 'OpenClaw', command: 'openclaw', args: ['acp'], tools: 'none' },
+  {
+    key: 'amp-bridge',
+    name: 'Amp',
+    command: 'amp-acp',
+    args: [],
+    tools: 'none',
+    bridgeSource: 'https://github.com/tao12345666333/amp-acp',
   },
 ]
 
@@ -73,9 +130,9 @@ export function isAcpInstanceId(raw: unknown): raw is string {
   return typeof raw === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw)
 }
 
-/** 实例能力指纹：命令或参数一改，旧探测能力即视为失效 */
-export function acpInstanceFingerprint(instance: Pick<AcpRegistryInstance, 'command' | 'args'>): string {
-  return JSON.stringify([instance.command, ...instance.args])
+/** 切换工具权限也必须释放旧进程，避免复用上一会话的工具。 */
+export function acpInstanceFingerprint(instance: Pick<AcpRegistryInstance, 'command' | 'args' | 'tools' | 'protocolVersion'>): string {
+  return JSON.stringify([instance.command, ...instance.args, ...(instance.tools === 'none' ? [null] : []), ...(instance.protocolVersion === 1 ? [1] : [])])
 }
 
 /** 单条实例归一；非法返回 undefined（不猜半个） */
@@ -86,15 +143,20 @@ export function normalizeAcpInstance(raw: unknown): AcpRegistryInstance | undefi
   const name = cleanText(o.name, ACP_REGISTRY_MAX_NAME)
   const command = cleanText(o.command, ACP_REGISTRY_MAX_COMMAND)
   if (name === undefined || command === undefined) return undefined
+  const rawArgs = o.args === undefined ? [] : o.args
+  if (!Array.isArray(rawArgs) || rawArgs.length > ACP_REGISTRY_MAX_ARGS) return undefined
   const args: string[] = []
-  if (Array.isArray(o.args)) {
-    for (const item of o.args) {
-      if (args.length >= ACP_REGISTRY_MAX_ARGS) break
-      const arg = cleanText(item, ACP_REGISTRY_MAX_ARG)
-      if (arg !== undefined) args.push(arg)
-    }
+  for (const item of rawArgs) {
+    if (typeof item !== 'string' || cleanText(item, ACP_REGISTRY_MAX_ARG) !== item) return undefined
+    args.push(item)
   }
-  return { id: o.id, name, command, args, enabled: o.enabled === true }
+  if (o.tools !== undefined && o.tools !== 'none') return undefined
+  if (o.protocolVersion !== undefined && o.protocolVersion !== 1) return undefined
+  return {
+    id: o.id, name, command, args, enabled: o.enabled === true,
+    ...(o.tools === 'none' ? { tools: 'none' } : {}),
+    ...(o.protocolVersion === 1 ? { protocolVersion: 1 } : {}),
+  }
 }
 
 /** 多条实例归一：按 id 去重、限条数；默认全部未启用 */
@@ -128,6 +190,17 @@ export interface AcpModeInfo {
   description: string
 }
 
+export type AcpSessionModelState = {
+  mechanism: 'config'
+  available: { id: string; name: string }[]
+  currentModelId: string
+  configId: string
+} | {
+  mechanism: 'legacy'
+  available: { id: string; name: string }[]
+  currentModelId: string
+}
+
 export interface AcpCapabilities {
   protocolVersion: number
   agent: { name: string; version: string } | null
@@ -143,7 +216,7 @@ export interface AcpCapabilities {
   /** ACP 原生工具调用通道始终可用；MCP 只按实际声明的 transport */
   tools: {
     acpToolCalls: true
-    mcpStdio: true
+    mcpStdio: boolean
     mcpHttp: boolean
     mcpSse: boolean
   }
@@ -161,6 +234,7 @@ export interface AcpCapabilities {
     currentId: string
     available: { id: string; name: string }[]
   } | null
+  reasoningLevels?: string[]
 }
 
 function objectOf(raw: unknown): Record<string, unknown> | null {
@@ -193,27 +267,33 @@ export function emptyAcpCapabilities(): AcpCapabilities {
   }
 }
 
-function parseAuthMethods(raw: unknown): AcpAuthMethodInfo[] {
-  const out: AcpAuthMethodInfo[] = []
+function isEnvName(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value)
+}
+
+function parseAuthMethods(raw: unknown, version: number): AcpAuthMethodInfo[] {
+  const methods = new Map<string, AcpAuthMethodInfo | null>()
   for (const method of listed(raw)) {
-    const id = nonEmpty(method.id)
-    if (id === '') continue
-    const name = nonEmpty(method.name) || id
-    const type = nonEmpty(method.type) || 'agent'
-    const envVars: string[] = []
-    for (const v of listed(method.vars)) {
-      const envName = nonEmpty(v.name)
-      if (envName !== '' && !envVars.includes(envName)) envVars.push(envName)
+    const rawId = version === 2 ? method.methodId : method.id
+    const id = nonEmpty(rawId)
+    if (!id || id !== rawId || id.length > 120 || /[\u0000-\u001f\u007f]/.test(id)) continue
+    // 重名方法没有唯一的登录目标，不能凭顺序选中其中一个。
+    if (methods.has(id)) {
+      methods.set(id, null)
+      continue
     }
-    out.push({
-      id,
-      name,
+    const name = nonEmpty(method.name)
+    const type = version === 1 && method.type === undefined ? 'agent' : nonEmpty(method.type)
+    if (!type || (method.type !== undefined && type !== method.type) || (!name && version === 2)) continue
+    const names = listed(method.vars).map(item => nonEmpty(item.name))
+      .filter(isEnvName)
+    methods.set(id, {
+      id, name: name || id, type,
       description: nonEmpty(method.description),
-      type,
-      envVars,
+      envVars: [...new Set(names)],
     })
   }
-  return out
+  return [...methods.values()].filter((method): method is AcpAuthMethodInfo => method !== null)
 }
 
 function parseConfigOptions(raw: unknown): Record<string, unknown>[] {
@@ -229,7 +309,7 @@ function findSelectConfig(configs: Record<string, unknown>[], category: string):
   return null
 }
 
-function selectChoices(raw: unknown): { id: string; name: string; description: string }[] {
+export function acpSelectChoices(raw: unknown): { id: string; name: string; description: string }[] {
   const out: { id: string; name: string; description: string }[] = []
   const seen = new Set<string>()
   const visit = (items: unknown): void => {
@@ -249,6 +329,72 @@ function selectChoices(raw: unknown): { id: string; name: string; description: s
   return out
 }
 
+/** 菜单展示与 session/set_model / set_config_option 共用同一份可选模型集合。 */
+export function parseAcpSessionModelState(rawSession: unknown): AcpSessionModelState | null {
+  const session = objectOf(rawSession)
+  if (!session) return null
+  for (const option of listed(session.configOptions)) {
+    const category = nonEmpty(option.category).toLowerCase()
+    const type = nonEmpty(option.type)
+    if (type !== '' && type !== 'select') continue
+    const configId = nonEmpty(option.id) || nonEmpty(option.configId)
+    // OpenCode 曾只发 id=model；兼容这个确切旧形状，不把任意无 category 的 select 当模型。
+    if (category !== 'model' && !(category === '' && configId === 'model')) continue
+    if (configId === '') continue
+    const available = acpSelectChoices(option.options).map(({ id, name }) => ({ id, name }))
+    if (available.length === 0) continue
+    const current = nonEmpty(option.currentValue)
+    return {
+      mechanism: 'config',
+      available,
+      currentModelId: available.some((model) => model.id === current) ? current : '',
+      configId,
+    }
+  }
+  const models = objectOf(session.models)
+  if (!models) return null
+  const legacyOptions = listed(models.availableModels).map((item) => ({
+    ...item,
+    value: nonEmpty(item.modelId) || nonEmpty(item.id) || nonEmpty(item.value),
+  }))
+  const available = acpSelectChoices(legacyOptions).map(({ id, name }) => ({ id, name }))
+  if (available.length === 0) return null
+  const current = nonEmpty(models.currentModelId)
+  return {
+    mechanism: 'legacy',
+    available,
+    currentModelId: available.some((model) => model.id === current) ? current : '',
+  }
+}
+
+const REASONING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+const REASONING_CONFIG_KEYS = new Set(['effort', 'reasoning', 'reasoningeffort', 'thoughtlevel', 'thinking'])
+
+function reasoningConfigKey(raw: unknown): string {
+  return nonEmpty(raw).toLowerCase().replace(/[-_\s]/g, '')
+}
+
+export interface AcpReasoningConfig {
+  configId: string
+  values: string[]
+}
+
+/** Only explicit reasoning selects participate; groups and values are normalized once here. */
+export function acpReasoningConfig(configOptionsRaw: unknown): AcpReasoningConfig | null {
+  for (const config of listed(configOptionsRaw)) {
+    const type = nonEmpty(config.type).toLowerCase()
+    if (type !== '' && type !== 'select') continue
+    const configId = nonEmpty(config.id) || nonEmpty(config.configId)
+    if (configId === '') continue
+    const category = nonEmpty(config.category)
+    const key = reasoningConfigKey(category !== '' ? category : configId)
+    if (!REASONING_CONFIG_KEYS.has(key)) continue
+    const values = acpSelectChoices(config.options).map((choice) => choice.id)
+    if (values.length > 0) return { configId, values }
+  }
+  return null
+}
+
 /** 从 initialize 结果读取协议能力（不读 Agent 名字猜能力） */
 export function parseAcpInitializeCapabilities(raw: unknown): AcpCapabilities {
   const caps = emptyAcpCapabilities()
@@ -258,13 +404,33 @@ export function parseAcpInitializeCapabilities(raw: unknown): AcpCapabilities {
     ? Math.trunc(result.protocolVersion)
     : 0
   caps.protocolVersion = protocolVersion
-  const info = objectOf(result.agentInfo)
+  const info = objectOf(protocolVersion === 2 ? result.info : result.agentInfo)
   if (info) {
     const name = nonEmpty(info.name)
     const version = nonEmpty(info.version)
     if (name !== '' || version !== '') caps.agent = { name, version }
   }
-  caps.authMethods = parseAuthMethods(result.authMethods)
+  caps.authMethods = parseAuthMethods(result.authMethods, protocolVersion)
+  if (protocolVersion === 2) {
+    // v2 的 resume/list 是基线方法，MCP 传输则必须逐一声明。
+    caps.sessions.resume = true
+    caps.sessions.list = true
+    caps.tools.mcpStdio = false
+    const capabilities = objectOf(result.capabilities)
+    const session = objectOf(capabilities?.session)
+    if (session) {
+      const mcp = objectOf(session.mcp)
+      caps.tools.mcpStdio = objectOf(mcp?.stdio) !== null
+      caps.tools.mcpHttp = objectOf(mcp?.http) !== null
+      const prompt = objectOf(session.prompt)
+      if (prompt) {
+        caps.prompt.image = objectOf(prompt.image) !== null
+        caps.prompt.audio = objectOf(prompt.audio) !== null
+        caps.prompt.embeddedContext = objectOf(prompt.embeddedContext) !== null
+      }
+    }
+    return caps
+  }
   const agentCaps = objectOf(result.agentCapabilities)
   if (agentCaps) {
     caps.sessions.load = agentCaps.loadSession === true
@@ -298,10 +464,18 @@ export function applyAcpSessionCapabilities(base: AcpCapabilities, rawSession: u
     prompt: { ...base.prompt },
     modes: { ...base.modes, available: [...base.modes.available] },
     models: base.models ? { currentId: base.models.currentId, available: [...base.models.available] } : null,
+    ...(base.reasoningLevels !== undefined ? { reasoningLevels: [...base.reasoningLevels] } : {}),
   }
   const session = objectOf(rawSession)
   if (!session) return caps
+  delete caps.reasoningLevels
   const configs = parseConfigOptions(session.configOptions)
+
+  const reasoningConfig = acpReasoningConfig(configs)
+  if (reasoningConfig) {
+    const levels = reasoningConfig.values.filter((level) => REASONING_LEVELS.has(level))
+    if (levels.length > 0) caps.reasoningLevels = levels
+  }
 
   // 模式：优先旧字段 modes，其次 configOptions 里 category=mode 的 select
   const modes = objectOf(session.modes)
@@ -322,7 +496,7 @@ export function applyAcpSessionCapabilities(base: AcpCapabilities, rawSession: u
   } else {
     const modeConfig = findSelectConfig(configs, 'mode')
     if (modeConfig) {
-      const available = selectChoices(modeConfig.options)
+      const available = acpSelectChoices(modeConfig.options)
       caps.modes = {
         available,
         currentId: nonEmpty(modeConfig.currentValue),
@@ -331,12 +505,10 @@ export function applyAcpSessionCapabilities(base: AcpCapabilities, rawSession: u
     }
   }
 
-  // 模型：configOptions 里 category=model 的 select（兼容 options 分组）
-  const modelConfig = findSelectConfig(configs, 'model')
-  if (modelConfig) {
-    const available = selectChoices(modelConfig.options).map((choice) => ({ id: choice.id, name: choice.name }))
-    caps.models = { currentId: nonEmpty(modelConfig.currentValue), available }
-  }
+  const modelState = parseAcpSessionModelState(session)
+  caps.models = modelState
+    ? { currentId: modelState.currentModelId, available: modelState.available }
+    : null
   return caps
 }
 
@@ -360,15 +532,15 @@ export function sanitizeAcpCapabilities(raw: unknown): AcpCapabilities {
     if (name !== '' || version !== '') out.agent = { name, version }
   }
   for (const method of listed(o.authMethods).slice(0, 32)) {
-    const id = nonEmpty(method.id).slice(0, 120)
-    if (id === '') continue
+    const id = nonEmpty(method.id)
+    if (!id || id.length > 120 || (out.protocolVersion === 2 && !nonEmpty(method.type))) continue
     out.authMethods.push({
       id,
       name: (nonEmpty(method.name) || id).slice(0, 120),
       description: nonEmpty(method.description).slice(0, 300),
       type: (nonEmpty(method.type) || 'agent').slice(0, 40),
       envVars: Array.isArray(method.envVars)
-        ? method.envVars.filter((v): v is string => typeof v === 'string' && v !== '').slice(0, 16).map((v) => v.slice(0, 128))
+        ? method.envVars.filter(isEnvName).slice(0, 16)
         : [],
     })
   }
@@ -380,7 +552,7 @@ export function sanitizeAcpCapabilities(raw: unknown): AcpCapabilities {
   if (tools) {
     out.tools = {
       acpToolCalls: true,
-      mcpStdio: true,
+      mcpStdio: out.protocolVersion === 2 ? tools.mcpStdio === true : true,
       mcpHttp: tools.mcpHttp === true,
       mcpSse: tools.mcpSse === true,
     }
@@ -412,6 +584,11 @@ export function sanitizeAcpCapabilities(raw: unknown): AcpCapabilities {
       available.push({ id, name: (nonEmpty(item.name) || id).slice(0, 200) })
     }
     out.models = { currentId: nonEmpty(models.currentId).slice(0, 200), available }
+  }
+  if (Array.isArray(o.reasoningLevels)) {
+    const levels = [...new Set(o.reasoningLevels
+      .filter((level): level is string => typeof level === 'string' && REASONING_LEVELS.has(level)))]
+    if (levels.length > 0) out.reasoningLevels = levels.slice(0, REASONING_LEVELS.size)
   }
   return out
 }

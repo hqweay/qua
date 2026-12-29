@@ -11,6 +11,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { processMcpPayload, type McpDelegationToolkit, type McpScope, type McpWebToolkit } from './mcp.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
+import type { AiPlan } from '../src/core/ai/plan.ts'
 import { apiCommandOpForHttp, apiHttpCommandOps } from '../src/core/api/contract.ts'
 import { parseMachineLibraryQuery } from '../src/core/api/addressing.ts'
 import type { MachineGatewayPort, MachineReply } from './machine-gateway.ts'
@@ -37,6 +38,7 @@ export interface ApiServerDeps {
     action?: string
     proposal?: boolean
     turnContext?: string
+    updatePlan?: (plan: AiPlan | null) => boolean
     /** 该轮所在库：请求省略 library 时用它而不是 lastOpenedId；显式给别库 = forbidden */
     libraryId?: string
   } | null
@@ -225,6 +227,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     let mcpProposal = false
     let mcpTurnContext: string | undefined
     let mcpLibraryId: string | undefined
+    let mcpUpdatePlan: ((plan: AiPlan | null) => boolean) | undefined
     if (globalToken) {
       mcpScope = 'write'
     } else if (isMcp && bearer) {
@@ -239,6 +242,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       mcpProposal = info.proposal === true
       mcpTurnContext = typeof info.turnContext === 'string' && info.turnContext !== '' ? info.turnContext : undefined
       mcpLibraryId = typeof info.libraryId === 'string' && info.libraryId !== '' ? info.libraryId : undefined
+      mcpUpdatePlan = typeof info.updatePlan === 'function' ? info.updatePlan : undefined
     } else {
       audit({ at: Date.now(), clientId: null, libraryId: null, command: null, ok: false, error: 'unauthorized', fp: null })
       sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
@@ -365,6 +369,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
           ...(mcpAction !== undefined ? { undoAction: mcpAction } : {}),
           ...(mcpProposal ? { proposal: true } : {}),
           ...(mcpTurnContext !== undefined ? { turnContext: mcpTurnContext } : {}),
+          ...(mcpUpdatePlan !== undefined ? { updatePlan: mcpUpdatePlan } : {}),
           allowWeb: globalToken,
           ...(delegation ? { delegation } : {}),
           ...(deps.askMcpQuestion

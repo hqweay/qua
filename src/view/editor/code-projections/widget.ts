@@ -4,7 +4,7 @@
  * 允许的是「这份代码、这台电脑」：代码改一个字就要重新点。容器卡死（页面死循环）时
  * 连容器一起拆掉，不等它。
  */
-import type { WriteRequest } from '../../../core/ai/code-writer.ts'
+import type { AskModel, WriteControl, WriteRequest, WriterAccess } from '../../../core/ai/code-writer.ts'
 import { isSelfOnlyChange, type ChangeScope } from '../../../core/model/change-scope.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { t } from '../../../core/infra/msg.ts'
@@ -13,6 +13,7 @@ import { parseWidgetMessage, WIDGET_CHANNEL, WIDGET_PARTITION, widgetHeight } fr
 import { createIcon } from '../../icons.ts'
 import { createAskRow, type AskOutcome } from './ask-row.ts'
 import type { CodeProjection } from './code-text.ts'
+import { widgetDraftPreview } from './widget-preview.ts'
 
 export interface WidgetPort {
   /** 只有桌面能跑 */
@@ -26,7 +27,8 @@ export interface WidgetPort {
   onTheme(listener: () => void): () => void
   onChange(listener: (change: ChangeScope) => void): () => void
   call(method: 'query' | 'open', args: readonly unknown[], blockId: string): Promise<unknown>
-  write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
+  readonly writer?: WriterAccess
+  write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome; ask?: AskModel } & WriteControl): Promise<AskOutcome>
 }
 
 type Guest = HTMLElement & { send(channel: string, message: unknown): void }
@@ -79,29 +81,49 @@ export function mountWidgetProjection(
     onSave && port?.available
       ? createAskRow(block.id, {
           placeholder: t('ui.widget.askPlaceholder'),
-          note: t('ui.sql.askNote'),
+          note: t('ui.widget.askNote'),
+          writer: port.writer,
+          examples: [
+            { label: t('ui.ask.exampleTooltip'), need: t('ui.ask.exampleTooltipNeed') },
+            { label: t('ui.ask.exampleList'), need: t('ui.ask.exampleListNeed') },
+          ],
           toggled: () => paint(),
-          run: (need, progress) => {
-            const from = source
-            return port.write({ need, code: source, error }, {
-              progress,
+          run: (need, control, previous) => {
+            const askSource = source
+            const askBlock = block.id
+            const current = (): boolean => source === askSource && block.id === askBlock
+            return port.write({ need, code: previous ?? askSource, error: previous ? '' : error }, {
+              ...control,
               save: (code) => {
-                if (source !== from) return { ok: false, text: t('ui.ask.changed') }
-                onSave(code)
-                return { ok: true }
+                if (control.signal?.aborted || !current()) return { ok: false, text: t('ui.ask.changed') }
+                return {
+                  ok: true,
+                  draft: {
+                    code,
+                    preview: widgetDraftPreview(code, port.theme),
+                    current,
+                    apply: () => {
+                      if (!current()) return false
+                      onSave(code)
+                    },
+                  },
+                }
               },
             })
           },
         })
       : null
+  if (ask) ask.el.dataset.askKind = 'widget'
   const byHand = button('blk-ask-hand', t('ui.ask.byHand'), () => opts.onEdit?.())
+  const openAsk = button('ui-btn blk-sql-act', t('ui.ask.open'), () => ask?.open(), 'sparkles')
+  openAsk.dataset.askOpen = ''
   const fix = button('blk-sql-fix', t('ui.ask.fix'), () => ask?.start(''))
   const halt = button('ui-btn blk-sql-act', t('ui.widget.stop'), () => {
     port?.allow(digest, false)
     restart()
   }, 'square')
   foot.append(note, fix)
-  if (ask) foot.append(button('ui-btn blk-sql-act', t('ui.ask.open'), () => ask.open(), 'sparkles'))
+  if (ask) foot.append(openAsk)
   foot.append(halt)
   if (opts.onEdit) foot.append(button('ui-btn blk-sql-act', t('ui.sql.edit'), opts.onEdit, 'code'))
 
@@ -193,8 +215,8 @@ export function mountWidgetProjection(
     if (disposed) return
     if (source.trim() === '' && ask) {
       stop?.()
-      ask.show()
-      el.replaceChildren(ask.el, byHand)
+
+      el.replaceChildren(ask.el, byHand, openAsk)
       return
     }
     el.replaceChildren(...(ask ? [ask.el] : []), stage, foot)
@@ -236,6 +258,7 @@ export function mountWidgetProjection(
     if (visible && !was) restart()
   })
   watcher.observe(el)
+  if (source.trim() === '') ask?.show()
   restart()
 
   return {
@@ -244,9 +267,7 @@ export function mountWidgetProjection(
     update(next) {
       const text = codeTextOf(next)
       if (text === source) return
-      const wasEmpty = source.trim() === ''
       source = text
-      if (wasEmpty) ask?.close()
       restart()
     },
     dispose() {

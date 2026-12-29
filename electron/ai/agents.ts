@@ -13,7 +13,6 @@ import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep, 
 import { spawn } from 'node:child_process'
 import {
   agentDefinition,
-  openCodeAcpWorkerEnv,
   type AgentAcpHandle,
   type AgentErrorCode,
   type AgentHostOps,
@@ -22,8 +21,9 @@ import {
 } from '../../src/core/ai/agents.ts'
 import {
   ACP_CHILD_UPDATE_METHOD, acpChildSessionUpdateEvents, acpChildUpdateEvents, acpChildUpdateParams,
-  acpClientCapabilities, acpUpdateEvents, releaseAcpToolLinks,
+  acpUpdateEvents, releaseAcpToolLinks,
 } from '../../src/core/ai/acp.ts'
+import { acpInitializeParams, parseAcpHandshake, type AcpProtocolVersion } from '../../src/core/ai/acp-handshake.ts'
 import { applyAiSubagentEvent, type AiSubagentInfo } from '../../src/core/ai/subagents.ts'
 import type { AiStreamEvent } from '../../src/core/ai/stream.ts'
 import {
@@ -32,7 +32,7 @@ import {
 } from '../../src/core/ai/subagent-carryover.ts'
 import type { CliAgentId } from '../../src/core/ai/config.ts'
 import {
-  acpInstanceFingerprint, normalizeAcpInstance, normalizeAcpRegistry, isAcpInstanceId,
+  acpInstanceFingerprint, emptyAcpCapabilities, normalizeAcpInstance, normalizeAcpRegistry, isAcpInstanceId,
   type AcpRegistryInstance,
 } from '../../src/core/ai/acp-registry.ts'
 import { acpNativeProviderInstance } from '../../src/core/ai/acp-route.ts'
@@ -225,7 +225,7 @@ function unwrapWindowsShim(file: string): string {
     const found: string[] = []
     for (const pattern of [
       /(?:%dp0%|%~dp0)[\\/]+([^"\r\n]+?\.(?:exe|mjs|cjs|js))(?=["'\s)]|$)/gi,
-      /\$basedir[\\/]+([^"\r\n]+?\.(?:exe|mjs|cjs|js))(?=["'\s)]|$)/gi,
+      /\$(?:basedir|PSScriptRoot)[\\/]+([^"\r\n]+?\.(?:exe|mjs|cjs|js))(?=["'\s)]|$)/gi,
     ]) {
       for (const match of raw.matchAll(pattern)) {
         const rel = match[1]?.trim()
@@ -234,6 +234,8 @@ function unwrapWindowsShim(file: string): string {
         if (isFile(target) && !found.includes(target)) found.push(target)
       }
     }
+    const npxCli = found.find((candidate) => basename(candidate).toLowerCase() === 'npx-cli.js')
+    if (npxCli) return npxCli
     return found.find((candidate) => candidate.toLowerCase().endsWith('.exe')) ?? found[0] ?? file
   } catch {
     return file
@@ -366,7 +368,8 @@ function spawnProcessHandle(
   baseEnv: Record<string, string | undefined>,
   platform: string,
   interactive: boolean,
-): { write: (text: string) => void; close: () => void; result: Promise<AgentRunResult> } {
+  hardKillOnClose = false,
+): { write: (text: string) => void; close: () => void; result: Promise<AgentRunResult>; waitForClose: () => Promise<void> } {
   const cacheKey = interactive ? null : discoveryCacheKey(file, args)
   if (cacheKey !== null && opts.force !== true) {
     const cached = discoveryCache.get(cacheKey)
@@ -375,11 +378,14 @@ function spawnProcessHandle(
         write: () => {},
         close: () => {},
         result: Promise.resolve({ ...cached.result }),
+        waitForClose: () => Promise.resolve(),
       }
     }
   }
   let write = (_text: string): void => {}
   let close = (): void => {}
+  let resolveProcessExit!: () => void
+  const processExit = new Promise<void>((resolve) => { resolveProcessExit = resolve })
   const result = new Promise<AgentRunResult>((resolve) => {
     let settled = false
     let stdout = ''
@@ -415,6 +421,7 @@ function spawnProcessHandle(
     const finish = (initial: AgentRunResult): void => {
       if (settled) return
       settled = true
+      if (child === null) resolveProcessExit()
       if (exitTimer !== null) clearTimeout(exitTimer)
       exitTimer = null
       let result = initial
@@ -451,7 +458,7 @@ function spawnProcessHandle(
         }
       }
       try {
-        child.kill()
+        child.kill(hardKillOnClose ? 'SIGKILL' : undefined)
       } catch {
         /* ignore */
       }
@@ -507,6 +514,7 @@ function spawnProcessHandle(
     })
     child.once('error', () => {
       if (settled) return
+      if (child?.pid === undefined) resolveProcessExit()
       flushStdoutDecoder()
       finish({
         ok: false,
@@ -517,6 +525,7 @@ function spawnProcessHandle(
       })
     })
     child.once('exit', (code) => {
+      resolveProcessExit()
       if (settled) return
       // 进程已退出但后代仍占着 stdout 管道时不等 close 拖到超时：短暂排空后按退出码收尾
       exitTimer = setTimeout(() => {
@@ -544,6 +553,7 @@ function spawnProcessHandle(
       exitTimer.unref?.()
     })
     child.once('close', (code) => {
+      resolveProcessExit()
       if (settled) return
       if (exitTimer !== null) {
         clearTimeout(exitTimer)
@@ -570,6 +580,7 @@ function spawnProcessHandle(
     write: (text: string) => write(text),
     close: () => close(),
     result,
+    waitForClose: () => processExit,
   }
 }
 
@@ -594,8 +605,7 @@ interface AcpWorkerPendingInternal {
 interface AcpWorkerPendingChannel {
   kind: 'channel'
   channel: AcpPoolChannel
-  localId: number
-  method: string
+  localId: number | string
 }
 type AcpWorkerPending = AcpWorkerPendingInternal | AcpWorkerPendingChannel
 
@@ -606,7 +616,7 @@ interface AcpPoolChannel {
   rootSessionId: string | null
   /** 本通道已观察到的子代理（父轮正常完成时用于登记 carryover 目标） */
   subagents: AiSubagentInfo[]
-  promptOutcome: 'completed' | 'cancelled' | 'failed' | null
+  pendingPermissionIds: Map<string, number | string>
   carryover: AgentCarryoverContext | null
   deliver: (line: string) => void
   settled: boolean
@@ -627,6 +637,7 @@ interface AcpWorker {
   scopeKey: string
   providerInstance: string | null
   retention: AcpWorkerRetention
+  requestedProtocolVersion: AcpProtocolVersion
   revoked: boolean
   cwd: string
   envKey: string
@@ -643,7 +654,6 @@ interface AcpWorker {
 }
 
 const acpPool: AcpWorker[] = []
-let acpPrewarmTried = false
 const acpCarryoverRegistry = new AcpCarryoverRegistry()
 const acpLateListeners = new Set<(message: AiLateSubagentMessage) => void>()
 
@@ -666,9 +676,9 @@ function emitAcpLate(messages: readonly AiLateSubagentMessage[]): void {
   }
 }
 
-function acpWorkerKey(worker: Pick<AcpWorker, 'scopeKey' | 'file' | 'args' | 'cwd' | 'envKey'>): string {
+function acpWorkerKey(worker: Pick<AcpWorker, 'scopeKey' | 'file' | 'args' | 'cwd' | 'envKey' | 'requestedProtocolVersion'>): string {
   return createHash('sha256')
-    .update(JSON.stringify([worker.scopeKey, worker.file, worker.args, worker.cwd, worker.envKey]))
+    .update(JSON.stringify([worker.scopeKey, worker.file, worker.args, worker.cwd, worker.envKey, worker.requestedProtocolVersion]))
     .digest('hex')
 }
 
@@ -766,23 +776,49 @@ function acpSendRaw(worker: AcpWorker, msg: unknown): void {
   }
 }
 
-function acpPermissionOptionId(paramsRaw: unknown): string | null {
+export type AcpRpcId = number | string
+
+function acpRpcId(value: unknown): AcpRpcId | null {
+  return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? value : null
+}
+
+function acpRpcIdKey(id: AcpRpcId): string {
+  return `${typeof id}:${String(id)}`
+}
+
+export function acpClaimPermissionRequest(
+  paramsRaw: unknown,
+  id: AcpRpcId,
+  sessionIds: ReadonlySet<string>,
+  childSessionIds: ReadonlySet<string>,
+  subagentIds: readonly string[],
+  pending: Map<string, AcpRpcId>,
+): boolean {
   const params = acpRecord(paramsRaw)
-  const options = params && Array.isArray(params.options) ? params.options : []
-  let fallback: string | null = null
-  for (const raw of options) {
-    const option = acpRecord(raw)
-    if (!option) continue
-    const id = typeof option.optionId === 'string'
-      ? option.optionId
-      : typeof option.id === 'string' ? option.id : ''
-    if (id === '') continue
-    const kind = typeof option.kind === 'string' ? option.kind.toLowerCase() : ''
-    if (kind === 'allow_once' || kind === 'allow_always') return id
-    const name = typeof option.name === 'string' ? option.name.toLowerCase() : ''
-    if (fallback === null && (name.includes('allow') || name.includes('approve'))) fallback = id
+  const sid = params && typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
+  if (sid === '' || (!sessionIds.has(sid) && !childSessionIds.has(sid) && !subagentIds.includes(sid))) return false
+  const key = acpRpcIdKey(id)
+  if (pending.has(key)) return false
+  pending.set(key, id)
+  return true
+}
+
+export function acpTakePermissionReply(msg: Record<string, unknown>, pending: Map<string, AcpRpcId>): boolean {
+  const id = acpRpcId(msg.id)
+  if (id === null || (!Object.hasOwn(msg, 'result') && !Object.hasOwn(msg, 'error'))) return false
+  return pending.delete(acpRpcIdKey(id))
+}
+
+export function acpTakePermissionCancel(msg: Record<string, unknown>, pending: Map<string, AcpRpcId>): boolean {
+  const requestId = acpRpcId(acpRecord(msg.params)?.requestId)
+  return requestId !== null && pending.delete(acpRpcIdKey(requestId))
+}
+
+function acpCancelPermission(worker: AcpWorker, channel: AcpPoolChannel): void {
+  for (const id of channel.pendingPermissionIds.values()) {
+    acpSendRaw(worker, { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } })
   }
-  return fallback
+  channel.pendingPermissionIds.clear()
 }
 
 function acpWorkerRemove(worker: AcpWorker): void {
@@ -805,6 +841,7 @@ function acpWorkerCall(worker: AcpWorker, method: string, params?: Record<string
 function acpWorkerDispose(worker: AcpWorker): void {
   if (worker.disposed) return
   const workerKey = acpWorkerKey(worker)
+  if (worker.channel) acpCancelPermission(worker, worker.channel)
   worker.disposed = true
   if (worker.state !== 'dead') worker.state = 'dead'
   worker.channel = null
@@ -866,9 +903,9 @@ function acpWorkerLine(worker: AcpWorker, line: string): void {
   const msg = acpRecord(parsed)
   if (!msg) return
   const method = typeof msg.method === 'string' ? msg.method : ''
-  const id = typeof msg.id === 'number' ? msg.id : undefined
+  const id = acpRpcId(msg.id)
   if (method === '') {
-    if (id === undefined) return
+    if (typeof id !== 'number') return
     const entry = worker.pending.get(id)
     if (!entry) return
     worker.pending.delete(id)
@@ -883,16 +920,6 @@ function acpWorkerLine(worker: AcpWorker, line: string): void {
       if (channel.rootSessionId === null) {
         channel.rootSessionId = result.sessionId
         acpReleaseSupersededCarryover(channel, worker, result.sessionId)
-      }
-    }
-    if (entry.method === 'session/prompt') {
-      if (msg.error !== undefined) {
-        channel.promptOutcome = 'failed'
-      } else {
-        const stopReason = result && typeof result.stopReason === 'string' ? result.stopReason : ''
-        channel.promptOutcome = stopReason === 'cancelled' || stopReason === 'canceled'
-          ? 'cancelled'
-          : stopReason === 'refusal' ? 'failed' : 'completed'
       }
     }
     if (!channel.settled) channel.deliver(`${JSON.stringify({ ...msg, id: entry.localId })}\n`)
@@ -916,24 +943,32 @@ function acpWorkerLine(worker: AcpWorker, line: string): void {
     return
   }
   if (method === 'session/request_permission') {
-    if (id === undefined) return
+    if (id === null) return
     const channel = worker.channel
-    const permissionParams = acpRecord(msg.params)
-    const permissionSid = permissionParams && typeof permissionParams.sessionId === 'string'
-      ? permissionParams.sessionId.trim()
-      : ''
-    // 已结束请求/旧通道不得借新请求复活授权：只有当前在途通道的父会话/已声明子会话可获自动允许
-    const owned = channel !== null && !channel.settled && permissionSid !== ''
-      && (channel.sessionIds.has(permissionSid)
-        || channel.childSessionIds.has(permissionSid)
-        || channel.subagents.some(item => item.id === permissionSid))
-    const allow = owned ? acpPermissionOptionId(msg.params) : null
-    acpSendRaw(worker, allow === null
-      ? { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } }
-      : { jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: allow } } })
+    const claimed = channel !== null && !channel.settled
+      && acpClaimPermissionRequest(
+        msg.params,
+        id,
+        channel.sessionIds,
+        channel.childSessionIds,
+        channel.subagents.map(item => item.id),
+        channel.pendingPermissionIds,
+      )
+    if (!claimed || !channel) {
+      acpSendRaw(worker, { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } })
+      return
+    }
+    channel.deliver(`${JSON.stringify(msg)}\n`)
     return
   }
-  if (id !== undefined) {
+  if (method === '$/cancel_request') {
+    const channel = worker.channel
+    if (!channel || channel.settled || !acpTakePermissionCancel(msg, channel.pendingPermissionIds)) return
+    acpSendRaw(worker, { jsonrpc: '2.0', id: acpRecord(msg.params)?.requestId, result: { outcome: { outcome: 'cancelled' } } })
+    channel.deliver(`${JSON.stringify(msg)}\n`)
+    return
+  }
+  if (id !== null) {
     acpSendRaw(worker, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
   }
 }
@@ -954,6 +989,7 @@ function acpWorkerExit(worker: AcpWorker, exit: AgentRunResult): void {
   const workerKey = acpWorkerKey(worker)
   const channel = worker.channel
   worker.channel = null
+  channel?.pendingPermissionIds.clear()
   worker.state = 'dead'
   worker.disposed = true
   acpWorkerRemove(worker)
@@ -986,6 +1022,7 @@ function acpWorkerEnvKey(
 function spawnAcpWorker(
   file: string,
   args: readonly string[],
+  protocolVersion: AcpProtocolVersion,
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
   platform: string,
@@ -1007,6 +1044,7 @@ function spawnAcpWorker(
     scopeKey: scope.key,
     providerInstance: scope.providerInstance,
     retention: scope.retention,
+    requestedProtocolVersion: protocolVersion,
     revoked: false,
     cwd,
     envKey: acpWorkerEnvKey(scope.retention, file, cwd, envConfig, baseEnv),
@@ -1023,13 +1061,11 @@ function spawnAcpWorker(
   }
   worker = self
   self.ready = (async () => {
-    const init = await acpWorkerCall(self, 'initialize', {
-      protocolVersion: 1,
-      clientCapabilities: acpClientCapabilities(),
-      clientInfo: { name: 'Qua', version: '0.1.0' },
-    })
+    const init = await acpWorkerCall(self, 'initialize', acpInitializeParams(protocolVersion))
+    const handshake = init.error !== undefined ? null : parseAcpHandshake(init.result, protocolVersion)
+    if (!handshake?.ok) throw new Error('acp initialize failed')
     const initResult = acpRecord(init.result)
-    if (init.error !== undefined || !initResult) throw new Error('acp initialize failed')
+    if (!initResult) throw new Error('acp initialize failed')
     self.initResult = initResult
     // 不在这里预建 session/new：那会在默认原生存储里偷偷留下用户没发过的会话。
     if (!self.disposed && self.state === 'starting') self.state = 'idle'
@@ -1048,6 +1084,7 @@ function spawnAcpWorker(
 async function acquireAcpWorker(
   file: string,
   args: readonly string[],
+  protocolVersion: AcpProtocolVersion,
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
   platform: string,
@@ -1055,9 +1092,9 @@ async function acquireAcpWorker(
   scope: AcpPoolScope,
 ): Promise<AcpWorker> {
   const envKey = acpWorkerEnvKey(scope.retention, file, cwd, envConfig, baseEnv)
-  const wantedKey = acpWorkerKey({ scopeKey: scope.key, file, args, cwd, envKey })
+  const wantedKey = acpWorkerKey({ scopeKey: scope.key, file, args, cwd, envKey, requestedProtocolVersion: protocolVersion })
   for (const candidate of acpPool) {
-    if (acpWorkerKey(candidate) !== wantedKey) continue
+    if (candidate.requestedProtocolVersion !== protocolVersion || acpWorkerKey(candidate) !== wantedKey) continue
     if (candidate.disposed || candidate.revoked || candidate.channel !== null || candidate.reserved) continue
     if (candidate.state !== 'idle' && candidate.state !== 'starting') continue
     candidate.reserved = true
@@ -1071,7 +1108,7 @@ async function acquireAcpWorker(
       if (!candidate.disposed) acpWorkerDispose(candidate)
     }
   }
-  const created = spawnAcpWorker(file, args, envConfig, baseEnv, platform, cwd, scope)
+  const created = spawnAcpWorker(file, args, protocolVersion, envConfig, baseEnv, platform, cwd, scope)
   created.reserved = true
   try {
     await created.ready
@@ -1086,6 +1123,7 @@ async function acquireAcpWorker(
 }
 
 function releaseAcpWorker(worker: AcpWorker): void {
+  if (worker.channel) acpCancelPermission(worker, worker.channel)
   worker.channel = null
   worker.reserved = false
   for (const [id, entry] of [...worker.pending]) {
@@ -1135,7 +1173,7 @@ function runPooledAcp(
     childSessionIds: new Set(),
     rootSessionId: null,
     subagents: [],
-    promptOutcome: null,
+    pendingPermissionIds: new Map(),
     carryover: opts.carryover ?? null,
     deliver: (line) => {
       if (settled) return
@@ -1146,10 +1184,10 @@ function runPooledAcp(
       }
     },
     settled: false,
-    failOnExit: (exit) => finish(exit, false),
+    failOnExit: (exit) => finish(exit, 'discard'),
   }
   let budget: PausableBudgetTimer | null = null
-  const finish = (initial: AgentRunResult, reuse: boolean): void => {
+  const finish = (initial: AgentRunResult, disposition: 'discard' | 'reuse' | 'completed'): void => {
     if (settled) return
     settled = true
     channel.settled = true
@@ -1170,7 +1208,7 @@ function runPooledAcp(
     if (!current) return
     const rootSessionId = channel.rootSessionId
     if (
-      reuse && !opts.signal?.aborted && channel.promptOutcome === 'completed'
+      disposition === 'completed' && !opts.signal?.aborted
       && !current.revoked && channel.carryover !== null && rootSessionId !== null
       && channel.subagents.some(item => item.status === 'running')
     ) {
@@ -1187,7 +1225,7 @@ function runPooledAcp(
     ) {
       releaseAcpToolLinks(rootSessionId)
     }
-    if (reuse) {
+    if (disposition !== 'discard') {
       releaseAcpWorker(current)
       pruneIdleAcpWorkers()
     } else {
@@ -1195,12 +1233,18 @@ function runPooledAcp(
     }
   }
   const onAbort = (): void => {
-    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' }, false)
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' }, 'discard')
   }
   const processClientMessage = (msg: Record<string, unknown>): void => {
     const method = typeof msg.method === 'string' ? msg.method : ''
-    const id = typeof msg.id === 'number' ? msg.id : undefined
-    if (method === '' || id === undefined) return
+    const id = acpRpcId(msg.id)
+    if (method === '') {
+      const current = worker
+      if (!current || current.channel !== channel || channel.settled || !acpTakePermissionReply(msg, channel.pendingPermissionIds)) return
+      acpSendRaw(current, msg)
+      return
+    }
+    if (id === null) return
     if (method === 'initialize') {
       if (!worker) {
         queued.push(msg)
@@ -1217,7 +1261,7 @@ function runPooledAcp(
     }
     preseedSessionId(msg)
     const nextId = current.nextId++
-    current.pending.set(nextId, { kind: 'channel', channel, localId: id, method })
+    current.pending.set(nextId, { kind: 'channel', channel, localId: id })
     acpSendRaw(current, { ...msg, id: nextId })
   }
   const write = (text: string): void => {
@@ -1252,21 +1296,22 @@ function runPooledAcp(
       if (current) acpReleaseSupersededCarryover(channel, current, sid)
     }
   }
-  const close = (): void => {
+  const close = (outcome?: 'completed'): void => {
     if (settled) return
-    finish({ ok: true, code: 0, stdout: '', stderr: '' }, true)
+    finish({ ok: true, code: 0, stdout: '', stderr: '' }, outcome ?? 'reuse')
   }
   if (opts.signal?.aborted) {
-    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' }, false)
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' }, 'discard')
     return { write, close, result }
   }
   opts.signal?.addEventListener('abort', onAbort, { once: true })
   budget = createPausableBudgetTimer(processTimeoutMs(opts.timeoutMs), () => {
-    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'timeout' }, false)
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'timeout' }, 'discard')
   })
   if (budgetKey !== null) activeRunBudgets.set(budgetKey, budget)
   const workerCwd = typeof opts.cwd === 'string' && opts.cwd !== '' ? opts.cwd : tmpdir()
-  void acquireAcpWorker(file, args, opts.env, baseEnv, platform, workerCwd, scope).then((acquired) => {
+  const protocolVersion = opts.acpProtocolVersion ?? (scope.key === 'opencode' ? 1 : 2)
+  void acquireAcpWorker(file, args, protocolVersion, opts.env, baseEnv, platform, workerCwd, scope).then((acquired) => {
     if (settled) {
       if (!acquired.disposed) {
         acquired.reserved = false
@@ -1281,28 +1326,9 @@ function runPooledAcp(
     acquired.state = 'leased'
     for (const msg of queued.splice(0)) processClientMessage(msg)
   }, () => {
-    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }, false)
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }, 'discard')
   })
   return { write, close, result }
-}
-
-/** 启动一个空闲 OpenCode ACP 常驻工作进程（应用启动时预热，避免首条消息冷启动）。 */
-export function prewarmOpenCodeAcp(): void {
-  if (acpPrewarmTried) return
-  acpPrewarmTried = true
-  try {
-    const platform = process.platform
-    const env = process.env as Record<string, string | undefined>
-    const file = resolveExecutable('opencode', 'opencode', undefined, env, platform, process.arch)
-    if (!file) return
-    if (acpPool.some(item => !item.disposed && item.file === file && item.channel === null)) return
-    const configEnv = openCodeAcpWorkerEnv(env)
-    spawnAcpWorker(file, ['acp'], configEnv, env, platform, tmpdir(), {
-      key: 'opencode', providerInstance: null, retention: 'pool',
-    })
-  } catch {
-    /* 预热失败不影响正常调用 */
-  }
 }
 
 export function disposeOpenCodeAcpPool(): void {
@@ -1681,7 +1707,7 @@ export function syncAcpRegistry(raw: unknown): { ok: true; count: number } {
     const changed = current === undefined || !current.enabled
       || acpInstanceFingerprint(current) !== acpInstanceFingerprint(previous)
     if (!changed) continue
-    const providerInstance = acpNativeProviderInstance(id)
+    const providerInstance = acpNativeProviderInstance(previous)
     if (providerInstance !== null) acpRevokeProviderInstance(providerInstance)
   }
   acpRegistry.clear()
@@ -1697,24 +1723,15 @@ export function resolveRegisteredAcpInstance(id: unknown): AcpRegistryInstance |
 }
 
 /**
- * 探测用户手动启用（enabled === true）的通用 ACP 实例：只读能力，不发送 prompt。
+ * 默认只读探测已启用实例；只有用户明确传入 authMethodId 才执行 Agent 自管认证。
  * 工作目录用空临时目录，避免把 Qua 仓库暴露给被测程序。
  */
-export async function probeAcpAgent(raw: unknown): Promise<AcpProbeResult> {
+export async function probeAcpAgent(raw: unknown, authMethodId?: string): Promise<AcpProbeResult> {
   const fail = (error: string): AcpProbeResult => ({
     ok: false,
     phase: 'initialize',
     error,
-    capabilities: {
-      protocolVersion: 0,
-      agent: null,
-      authMethods: [],
-      sessions: { load: false, resume: false, list: false },
-      tools: { acpToolCalls: true, mcpStdio: true, mcpHttp: false, mcpSse: false },
-      prompt: { image: false, audio: false, embeddedContext: false },
-      modes: { available: [], currentId: '', canSelect: false },
-      models: null,
-    },
+    capabilities: emptyAcpCapabilities(),
   })
   const instance = normalizeAcpInstance(raw)
   if (!instance) return fail('bad-args')
@@ -1731,10 +1748,15 @@ export async function probeAcpAgent(raw: unknown): Promise<AcpProbeResult> {
         cwd: opts.cwd,
         onStdout: opts.onStdout,
         force: true,
-      }, env, platform, true),
+      }, env, platform, true, true),
       file,
       instance.args,
-      { cwd },
+      {
+        cwd,
+        timeoutMs: authMethodId === undefined ? 8_000 : 120_000,
+        protocolVersion: instance.protocolVersion ?? 2,
+        ...(authMethodId !== undefined ? { authMethodId } : {}),
+      },
     )
   } finally {
     removeAgentTempDir(cwd)

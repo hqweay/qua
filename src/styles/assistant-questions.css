@@ -143,6 +143,9 @@
 }
 
 .batch-question-panel-body {
+  max-height: min(34vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-1);

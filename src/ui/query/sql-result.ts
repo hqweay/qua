@@ -135,7 +135,7 @@ function cardEl(card: SqlCard): HTMLElement {
   return box
 }
 
-function tableEl(reply: SqlRows): HTMLElement {
+function tableEl(reply: SqlRows, linkRows: boolean): HTMLElement {
   const { columns, idAt } = sqlTableOf(reply)
   const table = document.createElement('table')
   const head = table.createTHead().insertRow()
@@ -151,7 +151,7 @@ function tableEl(reply: SqlRows): HTMLElement {
   for (const r of reply.rows) {
     const tr = rows.insertRow()
     const id = idAt < 0 ? null : r[idAt]
-    if (typeof id === 'string') {
+    if (linkRows && typeof id === 'string') {
       tr.dataset.open = id
       tr.tabIndex = 0
     }
@@ -174,7 +174,7 @@ function tableEl(reply: SqlRows): HTMLElement {
 }
 
 /** 画出结果；返回画成了哪一种，样式按它分 */
-export function paintSqlResult(body: HTMLElement, reply: SqlRows): 'cards' | 'table' | 'none' {
+export function paintSqlResult(body: HTMLElement, reply: SqlRows, linkRows = true): 'cards' | 'table' | 'none' {
   if (reply.rows.length === 0) {
     body.replaceChildren()
     return 'none'
@@ -186,6 +186,6 @@ export function paintSqlResult(body: HTMLElement, reply: SqlRows): 'cards' | 'ta
     body.replaceChildren(grid)
     return 'cards'
   }
-  body.replaceChildren(tableEl(reply))
+  body.replaceChildren(tableEl(reply, linkRows))
   return 'table'
 }

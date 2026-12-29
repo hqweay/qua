@@ -10,12 +10,13 @@ import {
   type AcpRegistryInstance,
 } from '../src/core/ai/acp-registry.ts'
 import { acpConfigId } from '../src/core/ai/acp-route.ts'
+import { t } from '../src/core/infra/msg.ts'
 import {
   assistantAcpAgentKey, assistantAgentModelChoices, assistantAgentOptions,
   assistantAgentRouteKey, assistantAgentRouteIsToolAgent, assistantCliAgentKey, parseAssistantAgentKey,
   resolveAssistantAgentRoute, selectAssistantAgent, selectAssistantAgentMode, withAcpCapabilities,
 } from '../src/core/ai/assistant-agent.ts'
-import { assistantModelValue } from '../src/core/ai/assistant.ts'
+import { assistantDefaultTarget, assistantModelValue, withAssistantDefaultModel } from '../src/core/ai/assistant.ts'
 import { normalizeAssistantSessions, createAssistantSessionRecord } from '../src/core/ai/assistant-sessions.ts'
 
 const CONFIG_HTTP = '0192a0b1c2d3e4f50617283940a5b6c7'
@@ -38,6 +39,7 @@ const caps = (over: Partial<AcpCapabilities> = {}): AcpCapabilities => ({
 })
 
 const withModes = (modeIds: [string, string] = ['plan', 'act'], current = 'plan'): AcpCapabilities => caps({
+  tools: { ...emptyAcpCapabilities().tools, mcpHttp: true },
   modes: {
     available: [
       { id: modeIds[0], name: modeIds[0], description: '' },
@@ -79,6 +81,55 @@ function baseAi(over: Partial<AiPrefs> = {}): AiPrefs {
   })
 }
 
+test('ACP 的当前模型、手选模型和设备默认指向同一连接，失效后须重新明确选择', () => {
+  const ai = withAcpCapabilities(baseAi({ acpSelectedId: 'acp-a' }), instance(), {
+    ...withModes(),
+    models: { currentId: 'm2', available: [{ id: 'm1', name: 'First' }, { id: 'm2', name: 'Second' }] },
+    reasoningLevels: ['low', 'high'],
+  })
+  assert.equal(assistantDefaultTarget(ai)?.model, 'm2')
+  const second = assistantAgentModelChoices(ai).find(choice => choice.value === acpConfigId('acp-a') + ':m2')
+  assert.equal(second?.modelName, 'Second')
+  assert.equal(second?.target.model, 'm2')
+  const chosen = withAssistantDefaultModel(ai, { configId: acpConfigId('acp-a'), model: 'm1' })
+  const route = resolveAssistantAgentRoute(chosen, {})
+  assert.ok(route.kind === 'config')
+  assert.equal(route.model, 'm1')
+  assert.deepEqual(route.option?.reasoningLevels, ['low', 'high'])
+  assert.deepEqual(route.option?.models, [{ id: 'm2', name: 'Second' }, { id: 'm1', name: 'First' }])
+  assert.equal(assistantDefaultTarget(withAcpCapabilities(chosen, instance(), null)), null)
+  const removed = syncAcpConfigs({ ...chosen, acpInstances: [] })
+  assert.equal(assistantDefaultTarget(removed), null)
+  const switched = withAssistantDefaultModel(removed, { configId: CONFIG_HTTP, model: 'h2' })
+  assert.equal(switched.acpSelectedId, undefined)
+  assert.equal(assistantDefaultTarget(switched)?.model, 'h2')
+  assert.equal(withAssistantDefaultModel(chosen, undefined).acpSelectedId, undefined)
+})
+
+test('ACP 关闭笔记工具或未声明 MCP HTTP 时仍可问答，不能发起工具写入或委派', () => {
+  const pick = (ai: AiPrefs) => resolveAssistantAgentRoute(ai, { agent: 'acp:acp-a' })
+  const enabled = pick(baseAi())
+  const text = pick(withAcpCapabilities(baseAi(), instance(), caps()))
+  const noMcp = instance({ tools: 'none' })
+  const disabled = pick(withAcpCapabilities(baseAi({ acpInstances: [noMcp] }), noMcp, withModes()))
+  assert.equal(assistantAgentRouteIsToolAgent(enabled), true)
+  for (const route of [text, disabled]) {
+    assert.equal(route.kind, 'config')
+    assert.equal(assistantAgentRouteIsToolAgent(route), false)
+    assert.notEqual(assistantAgentRouteKey(enabled), assistantAgentRouteKey(route))
+  }
+})
+
+test('协议变更使同地址同模型的推理设置失效，旧配置默认仍为 Chat Completions', () => {
+  const ai = baseAi()
+  const routeKey = () => assistantAgentRouteKey(resolveAssistantAgentRoute(ai, { model: assistantModelValue(CONFIG_HTTP, 'h1') }))
+  const original = routeKey()
+  ai.configs[0]!.protocol = 'chat-completions'
+  assert.equal(routeKey(), original)
+  ai.configs[0]!.protocol = 'responses'
+  assert.notEqual(routeKey(), original)
+})
+
 test('Agent 选项：内置可用 Agent 与已启用 ACP 实例；模式只来自真实声明', () => {
   const ai = baseAi({
     acpInstances: [instance(), instance({ id: 'acp-off', name: 'Off', enabled: false })],
@@ -93,7 +144,7 @@ test('Agent 选项：内置可用 Agent 与已启用 ACP 实例；模式只来�
   assert.equal(acp.currentMode, 'plan')
   assert.equal(acp.modesCanSelect, true)
   assert.equal(acp.configId, acpConfigId('acp-a'))
-  assert.deepEqual(acp.models.map(m => m.id), ['default'])
+  assert.deepEqual(acp.models, [{ id: 'default', name: t('ui.ai.defaultModel') }])
   const builtin = options.find(o => o.key === 'cli:codex')!
   assert.deepEqual(builtin.modes, [])
   assert.equal(builtin.modesCanSelect, false)
@@ -296,6 +347,21 @@ test('路由键区分提供方实例/模式/模型；切回同实例同模式稳
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(assistantAgentRouteKey(a), assistantAgentRouteKey(resolveAssistantAgentRoute(ai, { agent: 'acp:acp-a' })))
   assert.equal(assistantAgentRouteKey(aPlan), assistantAgentRouteKey(resolveAssistantAgentRoute(ai, { agent: 'acp:acp-a', mode: 'plan' })))
+})
+
+test('连接改名保留路由，换命令或参数隔离在途结果且不把启动参数写进路由键', () => {
+  const routeKey = (entry: AcpRegistryInstance) => assistantAgentRouteKey(
+    resolveAssistantAgentRoute(baseAi({ acpInstances: [entry] }), { agent: 'acp:acp-a' }),
+  )
+  const first = routeKey(instance())
+  assert.ok(first)
+  assert.equal(routeKey(instance({ name: 'Renamed' })), first)
+  for (const entry of [instance({ command: 'alternate-binary' }), instance({ args: ['private-option'] })]) {
+    const next = routeKey(entry)
+    assert.ok(next)
+    assert.notEqual(next, first)
+    assert.doesNotMatch(next, /alternate-binary|private-option/)
+  }
 })
 
 test('能力留档按实例指纹归一；会话记录记住 Agent/模式且旧数据不补字段', () => {

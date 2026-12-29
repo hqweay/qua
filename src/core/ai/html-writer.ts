@@ -6,8 +6,9 @@
 import { HTML_SKILL_TEXT } from '../fixtures/html-skill.ts'
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
 import { HTML_BLOCK_LANG } from '../widget/widget.ts'
-import { writeCode, writeProblem, type WriteProblem, type WriteRequest, type WriteResult } from './code-writer.ts'
+import { projectCodeDraft, writeCode, writeProblem, type WriteProblem, type WriteRequest, type WriteResult } from './code-writer.ts'
 import { sqlLibraryNote, sqlProblems, type SqlWriterDeps } from './sql-writer.ts'
+import { WIDGET_MAX_SOURCE } from '../widget/widget.ts'
 
 export function widgetCodeOf(answer: string): string {
   const fences = [...answer.matchAll(/^[ \t]*```([\w-]*)[^\n]*\n([\s\S]*?)^[ \t]*```/gm)].map((m) => ({ lang: m[1]!.toLowerCase(), text: m[2]!.trim() }))
@@ -35,13 +36,20 @@ export const widgetQueries = (code: string): string[] =>
 export function writeWidget(req: WriteRequest, deps: SqlWriterDeps): Promise<WriteResult> {
   return writeCode(req, {
     ask: deps.ask,
+    control: deps.control,
     system: `${HTML_SKILL_TEXT.body}\n\n# qua.query\n${SQL_SKILL_TEXT.body}\n\n${sqlLibraryNote(deps.vocab, deps.today)}\n\n# Output\n${HTML_SKILL_TEXT.output}`,
     lang: HTML_BLOCK_LANG,
     codeOf: widgetCodeOf,
+    previewOf: (answer) => projectCodeDraft(answer, HTML_BLOCK_LANG, widgetCodeOf),
     problems: async (code) => {
+      if (code.length > WIDGET_MAX_SOURCE) return [writeProblem('widget.too_large', 'ui.widget.failed')]
       const issues = checkWidget(code)
       if (issues.length > 0) return issues
-      for (const sql of widgetQueries(code)) issues.push(...(await sqlProblems(sql, deps, req.need)))
+      for (const sql of widgetQueries(code)) {
+        if (deps.control?.signal?.aborted) return []
+        issues.push(...(await sqlProblems(sql, deps, req.need)))
+        if (deps.control?.signal?.aborted) return []
+      }
       return issues
     },
     ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'sql') } : {}),

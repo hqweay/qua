@@ -6,6 +6,7 @@
  */
 import { lookup } from 'node:dns/promises'
 import type { Transport } from '../net/transport.ts'
+import { EXTERNAL_MCP_URL_MAX, parseExternalMcpUrl } from '../../src/core/ai/mcp-servers.ts'
 import {
   buildWebSearchRequest,
   checkWebFetchTarget,
@@ -69,13 +70,13 @@ interface LimitedBody {
   totalBytes?: number
 }
 
-async function readBodyLimited(res: Response, maxBytes: number): Promise<LimitedBody> {
+async function readBodyLimited(res: Response, maxBytes: number, signal?: AbortSignal): Promise<LimitedBody> {
   const declaredHeader = res.headers.get('content-length')
   const declared = declaredHeader === null || declaredHeader.trim() === '' ? Number.NaN : Number(declaredHeader)
   const totalBytes = Number.isFinite(declared) && declared >= 0 ? declared : undefined
   const body = res.body
   if (!body || typeof body.getReader !== 'function') {
-    const buf = new Uint8Array(await res.arrayBuffer())
+    const buf = new Uint8Array(await withSignal(res.arrayBuffer(), signal))
     if (buf.byteLength <= maxBytes) return { bytes: buf, truncated: false, ...(totalBytes !== undefined ? { totalBytes } : {}) }
     return { bytes: buf.slice(0, maxBytes), truncated: true, ...(totalBytes !== undefined ? { totalBytes } : {}) }
   }
@@ -85,7 +86,7 @@ async function readBodyLimited(res: Response, maxBytes: number): Promise<Limited
   let truncated = false
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await withSignal(reader.read(), signal)
       if (done) break
       if (!value || value.byteLength === 0) continue
       const remaining = maxBytes - size
@@ -103,13 +104,7 @@ async function readBodyLimited(res: Response, maxBytes: number): Promise<Limited
       size += value.byteLength
     }
   } finally {
-    if (truncated) {
-      try {
-        await reader.cancel()
-      } catch {
-        /* ignore */
-      }
-    }
+    if (truncated || signal?.aborted) void reader.cancel().catch(() => {})
   }
   const out = new Uint8Array(size)
   let offset = 0
@@ -366,38 +361,42 @@ export interface McpProbeServer {
   token?: string
 }
 
-/** 只发一条 JSON-RPC `initialize` 探测（不调用工具、不跟随重定向、超时 5s） */
-export async function probeMcpServer(deps: { http: Transport }, server: McpProbeServer): Promise<McpProbeResult> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream',
-  }
-  for (const header of server.headers ?? []) headers[header.name] = header.value
-  if (server.token !== undefined) headers.Authorization = `Bearer ${server.token}`
-  let res: Response
+type SseEvent = { event: string; data: string }
+
+// 旧版 SSE 的 endpoint 可以是相对地址并附带会话参数，凭据只给配置的源。
+function sseEndpoint(raw: string, base: URL): URL | null {
+  if (!raw || raw.length > EXTERNAL_MCP_URL_MAX || /[\s\u0000-\u001f\u007f\\#]/.test(raw)) return null
   try {
-    res = await deps.http(server.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-06-18',
-          capabilities: {},
-          clientInfo: { name: 'qua-probe', version: '1.0.0' },
-        },
-      }),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    })
-  } catch (err) {
-    const name = (err as { name?: string } | null)?.name
-    return name === 'TimeoutError' || name === 'AbortError'
-      ? { ok: false, state: 'timeout', message: 'connection timed out' }
-      : { ok: false, state: 'network', message: 'network error or unreachable endpoint' }
+    const url = new URL(raw, base)
+    return url.origin === base.origin && !url.username && !url.password ? url : null
+  } catch {
+    return null
   }
+}
+
+function probeHeaders(server: McpProbeServer, mode: 'http' | 'sse'): Headers {
+  const headers = new Headers()
+  for (const header of server.headers ?? []) headers.set(header.name, header.value)
+  headers.set('Accept', mode === 'sse' ? 'text/event-stream' : 'application/json, text/event-stream')
+  if (mode === 'http') headers.set('Content-Type', 'application/json')
+  if (server.token !== undefined) headers.set('Authorization', `Bearer ${server.token}`)
+  return headers
+}
+
+function initializeBody(): string {
+  return JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'qua-probe', version: '1.0.0' },
+    },
+  })
+}
+
+function probeStatus(res: Response): McpProbeResult | null {
   if (res.status === 401 || res.status === 403) {
     return { ok: false, state: 'auth', status: res.status, message: `authentication failed (HTTP ${res.status})` }
   }
@@ -407,40 +406,207 @@ export async function probeMcpServer(deps: { http: Transport }, server: McpProbe
   if (res.status < 200 || res.status >= 300) {
     return { ok: false, state: 'http', status: res.status, message: `endpoint returned HTTP ${res.status}` }
   }
-  let text = ''
+  return null
+}
+
+function parseInitialize(raw: string, status: number): McpProbeResult | null {
   try {
-    const body = await readBodyLimited(res, PROBE_BODY_LIMIT)
-    text = decodeUtf8(body.bytes)
+    const value = JSON.parse(raw) as {
+      jsonrpc?: unknown
+      id?: unknown
+      result?: { serverInfo?: { name?: unknown } }
+      error?: unknown
+    }
+    if (!value || typeof value !== 'object' || value.id !== 1) return null
+    if (value.error !== undefined) {
+      return { ok: false, state: 'bad-response', status, message: 'initialize returned a JSON-RPC error' }
+    }
+    const name = value.result?.serverInfo?.name
+    if (value.jsonrpc !== '2.0' || typeof name !== 'string' || !name.trim()) {
+      return { ok: false, state: 'bad-response', status, message: 'invalid initialize response' }
+    }
+    return {
+      ok: true,
+      state: 'ok',
+      status,
+      serverName: name.trim().slice(0, 80),
+    }
   } catch {
-    return { ok: false, state: 'bad-response', status: res.status, message: 'could not read probe response' }
+    return null
   }
-  const contentType = res.headers.get('content-type') ?? ''
-  let payload: string = text
-  if (contentType.includes('text/event-stream')) {
-    const dataLine = text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.startsWith('data:'))
-    if (!dataLine) return { ok: false, state: 'bad-response', status: res.status, message: 'SSE response contained no JSON-RPC data' }
-    payload = dataLine.slice('data:'.length).trim()
+}
+
+function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      signal.removeEventListener('abort', abort)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    promise.then(
+      value => { signal.removeEventListener('abort', abort); resolve(value) },
+      error => { signal.removeEventListener('abort', abort); reject(error) },
+    )
+  })
+}
+
+interface ProbeSseReader {
+  next: () => Promise<SseEvent | null>
+  cancel: () => void
+}
+
+function makeSseReader(response: Response, signal: AbortSignal): ProbeSseReader {
+  const reader = response.body?.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let bytes = 0
+  let ended = reader === undefined
+  let event = 'message'
+  let data: string[] = []
+  return {
+    async next(): Promise<SseEvent | null> {
+      if (!reader) return null
+      while (true) {
+        const lineEnd = /\r\n|\r|\n/.exec(buffer)
+        if (lineEnd && !(lineEnd[0] === '\r' && lineEnd.index === buffer.length - 1 && !ended)) {
+          const line = buffer.slice(0, lineEnd.index)
+          buffer = buffer.slice(lineEnd.index + lineEnd[0].length)
+          if (line === '') {
+            const result = data.length ? { event, data: data.join('\n') } : null
+            event = 'message'
+            data = []
+            if (result) return result
+            continue
+          }
+          if (line.startsWith(':')) continue
+          const colon = line.indexOf(':')
+          const field = colon < 0 ? line : line.slice(0, colon)
+          const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '')
+          if (field === 'event') event = value
+          else if (field === 'data') data.push(value)
+          continue
+        }
+        if (ended) return null
+        const part = await withSignal(reader.read(), signal)
+        if (part.done) {
+          buffer += decoder.decode()
+          ended = true
+          continue
+        }
+        bytes += part.value.byteLength
+        if (bytes > PROBE_BODY_LIMIT) throw new RangeError('probe response too large')
+        buffer += decoder.decode(part.value, { stream: true })
+      }
+    },
+    cancel(): void {
+      if (reader) void reader.cancel().catch(() => {})
+    },
   }
+}
+
+async function readJsonProbe(res: Response, signal: AbortSignal): Promise<McpProbeResult> {
   try {
-    const parsed = JSON.parse(payload) as { result?: { serverInfo?: { name?: unknown } }; error?: { message?: unknown } }
-    if (parsed && typeof parsed === 'object' && parsed.result && typeof parsed.result === 'object') {
-      const name = parsed.result.serverInfo?.name
-      return {
-        ok: true,
-        state: 'ok',
-        status: res.status,
-        ...(typeof name === 'string' && name !== '' ? { serverName: name.slice(0, 80) } : {}),
+    const { bytes, truncated } = await readBodyLimited(res, PROBE_BODY_LIMIT, signal)
+    if (truncated) return { ok: false, state: 'bad-response', status: res.status, message: 'probe response too large' }
+    return parseInitialize(decodeUtf8(bytes), res.status)
+      ?? { ok: false, state: 'bad-response', status: res.status, message: 'response was not an initialize result' }
+  } catch (err) {
+    if (signal.aborted) throw signal.reason
+    return {
+      ok: false,
+      state: 'bad-response',
+      status: res.status,
+      message: err instanceof RangeError ? 'probe response too large' : 'could not read probe response',
+    }
+  }
+}
+
+async function readSseProbe(res: Response, stream: ProbeSseReader): Promise<McpProbeResult> {
+  while (true) {
+    const event = await stream.next()
+    if (!event) return { ok: false, state: 'bad-response', status: res.status, message: 'event stream ended before initialize response' }
+    if (event.event !== 'message' && event.event !== '') continue
+    const result = parseInitialize(event.data, res.status)
+    if (result) return result
+  }
+}
+
+/** 只发一条 JSON-RPC `initialize` 探测；按传输协议握手，绝不调用工具。 */
+export async function probeMcpServer(deps: { http: Transport }, server: McpProbeServer): Promise<McpProbeResult> {
+  const configuredUrl = parseExternalMcpUrl(server.url)
+  if (!configuredUrl) return { ok: false, state: 'bad-response', message: 'invalid MCP endpoint' }
+  const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS)
+  const request = (url: URL, mode: 'http' | 'sse'): Promise<Response> => withSignal(
+    deps.http(url, {
+      method: mode === 'sse' ? 'GET' : 'POST',
+      headers: probeHeaders(server, mode),
+      ...(mode === 'http' ? { body: initializeBody() } : {}),
+      redirect: 'manual',
+      signal,
+    }),
+    signal,
+  )
+  try {
+    if (server.transport === 'sse') {
+      const streamResponse = await request(configuredUrl, 'sse')
+      const statusError = probeStatus(streamResponse)
+      if (statusError) {
+        void streamResponse.body?.cancel().catch(() => {})
+        return statusError
+      }
+      if (!(streamResponse.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
+        void streamResponse.body?.cancel().catch(() => {})
+        return { ok: false, state: 'bad-response', status: streamResponse.status, message: 'SSE endpoint did not return an event stream' }
+      }
+      const stream = makeSseReader(streamResponse, signal)
+      try {
+        let endpointText = ''
+        while (endpointText === '') {
+          const event = await stream.next()
+          if (!event) return { ok: false, state: 'bad-response', status: streamResponse.status, message: 'event stream ended before endpoint' }
+          if (event.event === 'endpoint') endpointText = event.data
+        }
+        const endpoint = sseEndpoint(endpointText, configuredUrl)
+        if (!endpoint) {
+          return { ok: false, state: 'bad-response', status: streamResponse.status, message: 'SSE endpoint must stay on the configured origin' }
+        }
+        const post = await request(endpoint, 'http')
+        const postError = probeStatus(post)
+        void post.body?.cancel().catch(() => {})
+        if (postError) return postError
+        return await readSseProbe(streamResponse, stream)
+      } finally {
+        stream.cancel()
       }
     }
-    if (parsed && typeof parsed === 'object' && parsed.error) {
-      const message = typeof parsed.error.message === 'string' ? parsed.error.message.slice(0, 160) : 'JSON-RPC error'
-      return { ok: false, state: 'bad-response', status: res.status, message }
+
+    const response = await request(configuredUrl, 'http')
+    const statusError = probeStatus(response)
+    if (statusError) {
+      void response.body?.cancel().catch(() => {})
+      return statusError
     }
-  } catch {
-    /* fallthrough */
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (contentType.includes('text/event-stream')) {
+      const stream = makeSseReader(response, signal)
+      try {
+        return await readSseProbe(response, stream)
+      } finally {
+        stream.cancel()
+      }
+    }
+    if (contentType.includes('application/json') || contentType.includes('+json')) return await readJsonProbe(response, signal)
+    void response.body?.cancel().catch(() => {})
+    return { ok: false, state: 'bad-response', status: response.status, message: 'unsupported initialize response type' }
+  } catch (err) {
+    const name = (err as { name?: string } | null)?.name
+    if (err instanceof RangeError) {
+      return { ok: false, state: 'bad-response', message: 'probe response too large' }
+    }
+    return signal.aborted || name === 'TimeoutError' || name === 'AbortError'
+      ? { ok: false, state: 'timeout', message: 'connection timed out' }
+      : { ok: false, state: 'network', message: 'network error or unreachable endpoint' }
   }
-  return { ok: false, state: 'bad-response', status: res.status, message: 'response was not a JSON-RPC initialize result' }
 }

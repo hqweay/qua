@@ -14,6 +14,8 @@ import { cloneAssistantQuotes, normalizeAssistantQuotes, type AssistantQuote } f
 import { BatchIssue } from './batch.ts'
 import { cloneAiQuestionCard, normalizePersistedAiQuestionCards, type AiQuestionCard } from './question.ts'
 import { sanitizeToolText, type AiToolInfo, type AiToolStatus } from './stream.ts'
+import { normalizeAiPlan, type AiPlan } from './plan.ts'
+import { normalizeAiSubagents, type AiSubagentInfo } from './subagents.ts'
 import type { DelegatedTaskTarget } from './delegation.ts'
 
 /* ------------------------------------------------------------ 发送队列状态机 */
@@ -290,6 +292,8 @@ export const ASSISTANT_STEER_TOOL_TEXT_MAX = 400
 
 export interface AssistantSteerRecord {
   text: string
+  /** 被中断尝试的运行身份，供历史子任务保持原轮归属。 */
+  runId?: string
   /** 用户发出引导的真实时刻（毫秒）；旧会话缺省 */
   askedAt?: number
   quotes?: AssistantQuote[]
@@ -297,6 +301,8 @@ export interface AssistantSteerRecord {
   partial?: string
   /** 被中断前观察到的工具真实状态 */
   tools?: AiToolInfo[]
+  plan?: AiPlan
+  subagents?: AiSubagentInfo[]
   /** 被中断时挂起的提问卡（已取消，供历史/引导前快照展示） */
   questions?: AiQuestionCard[]
 }
@@ -354,12 +360,18 @@ export function normalizeAssistantSteers(raw: unknown): AssistantSteerRecord[] {
     const partial = typeof o.partial === 'string' ? clipChars(o.partial.trim(), ASSISTANT_STEER_PARTIAL_MAX) : ''
     const tools = normalizeSteerTools(o.tools)
     const questions = normalizePersistedAiQuestionCards(o.questions)
+    const runId = typeof o.runId === 'string' ? o.runId.trim().slice(0, 200) : ''
+    const plan = normalizeAiPlan(o.plan)
+    const subagents = normalizeAiSubagents(o.subagents)
     out.push({
       text,
+      ...(runId !== '' ? { runId } : {}),
       ...(askedAt !== undefined ? { askedAt } : {}),
       ...(quotes.length ? { quotes } : {}),
       ...(partial !== '' ? { partial } : {}),
       ...(tools ? { tools } : {}),
+      ...(plan ? { plan } : {}),
+      ...(subagents.length ? { subagents } : {}),
       ...(questions.length ? { questions } : {}),
     })
     if (out.length >= ASSISTANT_STEER_MAX) break
@@ -372,10 +384,13 @@ export function cloneAssistantSteers(steers: readonly AssistantSteerRecord[] | u
     const quotes = cloneAssistantQuotes(steer.quotes)
     return {
       text: steer.text,
+      ...(steer.runId ? { runId: steer.runId } : {}),
       ...(steer.askedAt !== undefined ? { askedAt: steer.askedAt } : {}),
       ...(quotes.length ? { quotes } : {}),
       ...(steer.partial ? { partial: steer.partial } : {}),
       ...(steer.tools?.length ? { tools: steer.tools.map(tool => ({ ...tool })) } : {}),
+      ...(steer.plan ? { plan: normalizeAiPlan(steer.plan)! } : {}),
+      ...(steer.subagents?.length ? { subagents: normalizeAiSubagents(steer.subagents) } : {}),
       ...(steer.questions?.length ? { questions: steer.questions.map(cloneAiQuestionCard) } : {}),
     }
   })

@@ -92,11 +92,13 @@ test('CLI 模型选择带 provider/subProvider 元数据，收藏 toggle 保序�
 test('默认目标沿用 resolveAiTarget，会话选择失效时禁发且不静默回落，也不改 prefs', () => {
   const ai = sampleAi()
   const snapshot = JSON.stringify(ai)
-  const fallback: AiPrefs = { ...ai, recipeModels: undefined }
+  const fallback: AiPrefs = { ...ai, defaultModel: undefined, recipeModels: undefined }
   assert.deepEqual(assistantDefaultTarget(fallback), { config: fallback.configs[0], model: 'm1' })
   assert.equal(assistantSelectedValue(fallback, undefined), assistantModelValue(ID_A, 'm1'))
-  assert.deepEqual(assistantResolveTarget(ai, undefined), { config: ai.configs[0], model: 'm2' })
-  assert.equal(assistantSelectedValue(ai, undefined), assistantModelValue(ID_A, 'm2'))
+  assert.equal(assistantResolveTarget(ai, undefined), null, '选中的默认模型已停用，不能改发给配方的模型')
+  assert.equal(assistantSelectedValue(ai, undefined), '')
+  assert.deepEqual(assistantResolveTarget(ai, undefined, 'builtin/organize'), { config: ai.configs[0], model: 'm2' })
+  assert.equal(assistantSelectedValue(ai, undefined, 'builtin/organize'), assistantModelValue(ID_A, 'm2'))
 
   const picked = assistantModelValue(ID_A, 'm1')
   assert.deepEqual(assistantResolveTarget(ai, picked), { config: ai.configs[0], model: 'm1' })
@@ -113,6 +115,16 @@ test('默认目标沿用 resolveAiTarget，会话选择失效时禁发且不静�
     assert.equal(assistantSelectedValue(ai, invalid), invalid)
   }
   assert.equal(JSON.stringify(ai), snapshot)
+})
+
+test('改配方的覆盖模型不改变普通聊天与其他配方，失效覆盖也不会把内容交给别的服务', () => {
+  const ai: AiPrefs = { ...sampleAi(), defaultModel: { configId: ID_C, model: 'c2' } }
+  assert.equal(assistantDefaultTarget(ai)?.model, 'c2')
+  assert.equal(assistantDefaultTarget(ai, 'builtin/organize')?.model, 'm2')
+  assert.equal(assistantDefaultTarget(ai, 'builtin/other')?.model, 'c2')
+  for (const configId of [ID_B, 'removed']) {
+    assert.equal(assistantDefaultTarget({ ...ai, recipeModels: { test: { configId } } }, 'test'), null)
+  }
 })
 
 test('收藏/最近使用：稳定 configId:model 值去重保序；最近使用最新在前且有界', () => {
@@ -351,7 +363,7 @@ test('回答保留正文，只保留来自所发引用且短摘录确属原文�
 
 test('续问最多携带一轮，且仅同接收方与同材料（含正文）才带上一轮问答', () => {
   const ai = sampleAi()
-  const target = assistantResolveTarget(ai, undefined)!
+  const target = assistantResolveTarget(ai, assistantModelValue(ID_A, 'm2'))!
   const otherModel: AiTarget = { config: target.config, model: 'm1' }
   const otherHost: AiTarget = { config: { ...target.config, baseUrl: 'https://other.example.test' }, model: target.model }
   const material = [{ id: 'b1', text: '原文一' }, { id: 'b2', text: '原文二' }]
@@ -403,6 +415,18 @@ test('测试输入 prompt 类型闭合（占位确保类型导出可用）', () 
   assert.ok(prompt.sources.length === 1)
 })
 
+test('自由聊天和带引文问答都要求逐行输出原生表格，材料回答仍受 JSON 契约约束', () => {
+  const question = '用表格对比两项'
+  const material = assistantInput([{ ref: '1', id: 'a', text: '甲、乙' }], question)
+  const chat = assistantChatInput(question)
+  for (const { prompt } of [chat, material]) {
+    assert.match(prompt.system, /unfenced Markdown pipe tables, one row per line/)
+    assert.doesNotMatch(prompt.user, /pipe table/)
+  }
+  assert.match(material.prompt.system, /JSON only/)
+  assert.equal(chat.prompt.user, question)
+})
+
 test('自由聊天不带来源，可直接构造 prompt 并保留最近历史与字节上限', () => {
   const chat = assistantChatInput('  你好，帮我写一段 Markdown 总结  ')
   assert.equal(chat.question, '你好，帮我写一段 Markdown 总结')
@@ -410,10 +434,15 @@ test('自由聊天不带来源，可直接构造 prompt 并保留最近历史与
   assert.match(chat.prompt.system, /Qua/)
   assert.match(chat.prompt.system, /MCP/)
   assert.match(chat.prompt.system, /permission/i)
+  assert.doesNotMatch(chat.prompt.system, /qua_update_plan|native plan tool/)
   assert.match(chat.prompt.system, /Markdown/)
   assert.doesNotMatch(chat.prompt.system, /JSON only/)
   assert.equal(chat.prompt.user, '你好，帮我写一段 Markdown 总结')
   assert.equal(chat.prompt.context, undefined)
+
+  const toolChat = assistantChatInput('整理这份长笔记', [], { tools: { scope: 'read' } })
+  assert.match(toolChat.prompt.system, /use a native plan or qua_update_plan when listed, never both/)
+  assert.match(toolChat.prompt.system, /report actual progress/)
 
   const history = Array.from({ length: ASSISTANT_CHAT_HISTORY_MAX + 3 }, (_, i) => ({ question: '问' + i, text: '答' + i }))
   const withHistory = assistantChatInput('继续', history)

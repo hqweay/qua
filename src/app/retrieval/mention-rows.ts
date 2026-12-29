@@ -34,7 +34,6 @@ import {
 } from '../../core/index.ts'
 import { isLibraryDoc, isLibraryRoot, libraryTitleOf } from '../../core/library/library.ts'
 import { t } from '../../core/infra/msg.ts'
-import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
 import { identityFacetOf, type IdentityFacet } from '../../core/search/identity-name.ts'
 import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, exactNameHit, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
@@ -261,7 +260,7 @@ export interface PagePickerDeps {
 }
 
 export function pagePickerRows(query: string, deps: PagePickerDeps): Row[] {
-  const raw = query.trim().slice(0, TRIGGER_QUERY_MAX)
+  const raw = query.trim()
   const forest = deps.forest()
   const exactId = raw === '' ? undefined : findByAlias(forest, raw, (b) => hasList(b, 'page'))?.id
   const hits: { row: Row; rank: number; modified: number }[] = []
@@ -280,7 +279,7 @@ export function pagePickerRows(query: string, deps: PagePickerDeps): Row[] {
 }
 
 export function mentionRows(query: string, deps: MentionDeps): Row[] {
-  const raw = query.trim().slice(0, TRIGGER_QUERY_MAX)
+  const raw = query.trim()
   const forest = deps.forest()
   /** 块文档判定要按 id 现算名（标签/属性投影）：先收一张查找表，避免逐块扫森林 */
   const byId = new Map<string, Block>()

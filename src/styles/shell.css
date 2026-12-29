@@ -639,6 +639,10 @@ body[data-dock-right='closed'] #app {
     --dock-center-min: 0px;
     --dock-left-w: var(--ui-dock-min);
     --dock-right-w: var(--ui-dock-min);
+    --dock-overlay-head-h: calc(var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
+  }
+  body[data-center-face='assistant'] #app {
+    --dock-overlay-head-h: calc(var(--ui-topbar-h) * var(--ui-chrome-scale));
   }
   body:not([data-dock-full-left='1'], [data-dock-full-right='1']) {
     #app {
@@ -649,7 +653,7 @@ body[data-dock-right='closed'] #app {
     }
     #app > .dock:not(#dock-center) {
       z-index: var(--ui-z-sticky-head);
-      margin-block-start: calc(var(--ui-topbar-inset) + var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
+      margin-block-start: calc(var(--ui-topbar-inset) + var(--dock-overlay-head-h));
       padding-top: 0;
       box-shadow: var(--ui-shadow-mid);
       max-inline-size: 100%;

@@ -150,7 +150,13 @@ function makeAcpHarness(script: (ctx: {
             const msg = JSON.parse(line) as Record<string, unknown>
             requests.push(msg)
             queueMicrotask(() => {
-              if (!settled) script({ index: myIndex, msg, send, finish: resolveResult, opts: options })
+              if (settled) return
+              try {
+                script({ index: myIndex, msg, send, finish: resolveResult, opts: options })
+              } catch (error) {
+                resolveResult({ ok: false, code: null, stdout: '', stderr: `ACP test script failed: ${String(error)}` })
+                throw error
+              }
             })
           }
         },
@@ -306,7 +312,7 @@ test('runAgentChat OpenCode 流式：OpenCode Go 免费额度拒绝归为 quota�
   assert.deepEqual(res, { ok: false, reason: 'quota' })
 })
 
-test('runAgentChat OpenCode 流式：ACP 权限请求自动选允许项；取消 stopReason 不重试', async () => {
+test('runAgentChat OpenCode 流式：ACP 权限请求在明确确认后选本次允许；取消 stopReason 不重试', async () => {
   const events: AiStreamEvent[] = []
   const harness = makeAcpHarness(({ index, msg, send }) => {
     const id = msg.id
@@ -324,7 +330,7 @@ test('runAgentChat OpenCode 流式：ACP 权限请求自动选允许项；取消
           jsonrpc: '2.0',
           id: 77,
           method: 'session/request_permission',
-          params: { sessionId: 's', options: [{ optionId: 'no', kind: 'reject_once' }, { optionId: 'yes', kind: 'allow_once' }] },
+          params: { sessionId: 's', toolCall: { title: 'Read outline' }, options: [{ optionId: 'no', kind: 'reject_once' }, { optionId: 'yes', kind: 'allow_once' }] },
         })
         setTimeout(() => {
           send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } })
@@ -339,6 +345,7 @@ test('runAgentChat OpenCode 流式：ACP 权限请求自动选允许项；取消
     agent: 'opencode',
     model: 'default',
     user: 'hi',
+    requestPermission: async title => title === 'Read outline',
     onEvent: (event) => events.push(event),
   }, harness.ops)
   assert.deepEqual(res, { ok: false, reason: 'cancelled' })

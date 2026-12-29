@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {
   buildSubagentPanelModel,
   isSubagentToolRecord,
+  subagentElapsedMs,
   type SubagentPanelRow,
 } from '../src/core/ai/subagent-panel.ts'
-import { elapsedMs } from '../src/ui/overlay/assistant-subagents.ts'
 import type { DelegatedTaskStatusView } from '../src/core/ai/delegation.ts'
 
 function delegated(partial: Partial<DelegatedTaskStatusView> & { taskId: string }): DelegatedTaskStatusView {
@@ -63,16 +63,22 @@ test('合并当前会话：委派任务 + 原生子代理 + OpenCode subagent �
         libraryId: 'lib-B', askedAt: 10_000, answeredAt: 12_000, model: 'other',
         subagents: [{ id: 'child-other', name: '别的库', status: 'completed', text: '不该出现' }],
       },
+      {
+        libraryId: 'lib-A', askedAt: 13_000, answeredAt: 14_000, model: 'm',
+        subagents: [{ id: 'child-no-report', name: '未回报', status: 'unreported', text: '' }],
+      },
     ],
   })
 
   assert.deepEqual(model.rows.map(row => row.key).sort(), [
-    'delegated:dt-fail', 'delegated:dt-run', 'native:child-1', 'tool:oc-tool-1',
+    'delegated:dt-fail', 'delegated:dt-run', 'native:child-1', 'native:child-no-report', 'tool:oc-tool-1',
   ])
   assert.equal(model.rows.some(row => row.id === 'child-other'), false, '异库轮次不得串入')
+  assert.equal(model.rows.find(row => row.id === 'child-no-report')?.status, 'unreported')
   assert.equal(model.rows.some(row => row.source === 'tool' && row.id === 'delegate-1'), false)
   assert.equal(model.rows.some(row => row.source === 'tool' && row.id === 'status-1'), false)
-  assert.deepEqual(model.counts, { total: 4, running: 1, completed: 2, failed: 1, cancelled: 0 })
+  assert.deepEqual(model.counts, { total: 5, running: 1, completed: 2, failed: 1, cancelled: 0 },
+    'unreported is included in total without being miscounted as completed, failed, or cancelled')
 
   const running = model.rows.find(row => row.key === 'delegated:dt-run')!
   assert.equal(running.canStop, true)
@@ -202,6 +208,70 @@ test('实时快照合并：运行中的原生子代理/工具行出现并可随�
   assert.deepEqual(final.counts, { total: 3, running: 0, completed: 1, failed: 1, cancelled: 1 })
 })
 
+test('长任务和结果明确标注省略量，截断不拆开代理对', () => {
+  const model = buildSubagentPanelModel({
+    libraryId: 'lib-A', now: 1000, turns: [],
+    delegatedTasks: [delegated({
+      taskId: 'long', status: 'completed',
+      task: 'a'.repeat(19_999) + '📝', summary: 'b'.repeat(50_005),
+    })],
+  })
+  assert.equal(model.rows[0]!.task, 'a'.repeat(19_999) + '… (+2)')
+  assert.equal(model.rows[0]!.result, 'b'.repeat(50_000) + '… (+5)')
+  const history = buildSubagentPanelModel({
+    libraryId: 'lib-A', now: 1000,
+    turns: [
+      {
+        libraryId: 'lib-A', askedAt: 10, answeredAt: 90, model: 'm',
+        subagents: [{ id: 'native', status: 'completed', text: 'c'.repeat(50_005) }],
+      },
+      {
+        libraryId: 'lib-A', askedAt: 100, answeredAt: 200, model: 'm',
+        tools: [{ id: 'tool', name: 'subagent', args: 'd'.repeat(20_012), status: 'success', output: 'e'.repeat(50_023) }],
+      },
+    ],
+  })
+  assert.ok(history.rows.find(row => row.id === 'native')!.result.endsWith('… (≥50001)'))
+  const tool = history.rows.find(row => row.id === 'tool')!
+  assert.ok(tool.task.endsWith('… (+12)'))
+  assert.ok(tool.result.endsWith('… (+23)'))
+})
+
+test('取回原生子任务优先采用明确的工具 ID，只带任务正文，同名或不完整的工具参数不能顶替原任务', () => {
+  const model = buildSubagentPanelModel({
+    libraryId: 'lib-A', now: 1000,
+    turns: [{
+      libraryId: 'lib-A', askedAt: 10, answeredAt: 90, model: 'm',
+      subagents: [
+        { id: 'matched', name: '整理', status: 'failed', text: '', toolId: 'second' },
+        { id: 'ambiguous', name: '整理', status: 'failed', text: '' },
+        { id: 'no-body', status: 'failed', text: '', toolId: 'metadata' },
+        { id: 'same-a', name: '提炼', status: 'completed', text: '' },
+        { id: 'same-b', name: '提炼', status: 'completed', text: '' },
+        { id: 'only', name: '唯一任务', status: 'failed', text: '' },
+        { id: 'original', status: 'cancelled', text: '', task: '原来的要求', toolId: 'second' },
+      ],
+      tools: [
+        { id: 'first', name: 'subagent', args: '{"description":"整理","prompt":"另一项"}', status: 'failed', output: '甲' },
+        { id: 'second', name: 'subagent', args: '{"description":"整理","prompt":"提取本周待办","model":"m"}', status: 'failed', output: '乙' },
+        { id: 'metadata', name: 'subagent', args: '{"model":"m","sessionID":"other"}', status: 'failed', output: '丙' },
+        { id: 'alone', name: 'subagent', args: '{"description":"提炼","task":"仅一条回执"}', status: 'success', output: '不确定的结果' },
+        { id: 'single', name: 'subagent', args: '{"description":"唯一任务","task":"可以匹配"}', status: 'failed', output: '丁' },
+      ],
+    }],
+  })
+  const child = (id: string) => model.rows.find(row => row.id === id)!
+  assert.equal(child('matched').task, '提取本周待办')
+  assert.equal(child('matched').error, '乙')
+  assert.equal(child('ambiguous').task, '')
+  assert.equal(child('ambiguous').error, '')
+  assert.equal(child('no-body').task, '')
+  assert.equal(child('original').task, '原来的要求')
+  assert.equal(child('same-a').result, '')
+  assert.equal(child('same-b').result, '')
+  assert.equal(child('only').task, '可以匹配')
+})
+
 test('运行中耗时按子任务自己的 startedAt 实时计算，不被 linked.ms 冻结；历史缺时间不冒用父轮', () => {
   const history = buildSubagentPanelModel({
     libraryId: 'lib-A',
@@ -242,9 +312,87 @@ test('运行中耗时按子任务自己的 startedAt 实时计算，不被 linke
   assert.equal(run.completedAt, undefined)
   assert.equal(run.durationMs, undefined)
   const now = 10_000
-  assert.equal(elapsedMs({ ...run, durationMs: 999 }, now), 7_000, '运行中按 now - startedAt 实时计算')
-  assert.equal(elapsedMs({ ...run, startedAt: undefined, durationMs: 999 }, now), null, '运行中缺 startedAt 不冒用固定耗时')
+  assert.equal(subagentElapsedMs({ ...run, durationMs: 999 }, now), 7_000, '运行中按 now - startedAt 实时计算')
+  assert.equal(subagentElapsedMs({ ...run, startedAt: undefined, durationMs: 999 }, now), null, '运行中缺 startedAt 不冒用固定耗时')
   const done: SubagentPanelRow = { ...run, status: 'completed', startedAt: 3_000, completedAt: 8_000 }
-  assert.equal(elapsedMs(done, now), 5_000)
-  assert.equal(elapsedMs({ ...done, startedAt: undefined, completedAt: undefined, durationMs: 2_500 }, now), 2_500)
+  assert.equal(subagentElapsedMs(done, now), 5_000)
+  assert.equal(subagentElapsedMs({ ...done, startedAt: undefined, completedAt: undefined, durationMs: 2_500 }, now), 2_500)
+})
+
+test('runId 隔离重复 provider child id，并将同一父轮的原生结果/计划并入委派行', () => {
+  const plan = { steps: [{ step: '核对来源', status: 'completed' as const }] }
+  const model = buildSubagentPanelModel({
+    libraryId: 'lib-A', now: 9_000,
+    delegatedTasks: [delegated({
+      taskId: 'delegate-1', parentRunId: 'run-A', childSessionId: 'child-same',
+      title: '后台校对', model: 'delegate-model', status: 'running',
+    })],
+    turns: [
+      { libraryId: 'lib-A', runId: 'run-A', askedAt: 1_000, model: 'parent-model', subagents: [
+        { id: 'thread-1', childSessionId: 'child-same', status: 'completed', text: '校对完成', model: 'child-model', plan },
+      ] },
+      { libraryId: 'lib-A', runId: 'run-B', askedAt: 2_000, model: 'parent-model', subagents: [
+        { id: 'thread-1', status: 'running', text: '' },
+      ] },
+    ],
+  })
+  assert.equal(model.rows.length, 2, '跨父轮复用的 provider id 不覆盖另一条记录')
+  const delegatedRow = model.rows.find(row => row.source === 'delegated')!
+  assert.equal(delegatedRow.status, 'completed')
+  assert.equal(delegatedRow.model, 'delegate-model', '已确认的具体任务模型优先于父模型')
+  assert.equal(delegatedRow.result, '校对完成')
+  assert.deepEqual(delegatedRow.plan, plan)
+  assert.equal(delegatedRow.canStop, false)
+  assert.equal(model.rows.some(row => row.key === 'native:run-B:thread-1'), true)
+})
+
+test('只在库校验后展开 steer 快照；历史与实时旧运行保留原 run/model 并去重', () => {
+  const plan = { steps: [{ step: '收集证据', status: 'completed' as const }] }
+  const model = buildSubagentPanelModel({
+    libraryId: 'lib-A', now: 10_000,
+    turns: [
+      {
+        libraryId: 'lib-A', runId: 'current-run', model: 'new-model',
+        steers: [{ runId: 'old-run', askedAt: 5_000, plan, subagents: [
+          { id: 'same-child', status: 'cancelled', text: '', plan },
+        ] }],
+      },
+      {
+        libraryId: 'lib-B', runId: 'foreign-run', model: 'foreign-model',
+        steers: [{ runId: 'foreign-old', subagents: [
+          { id: 'must-not-leak', status: 'completed', text: 'x' },
+        ] }],
+      },
+    ],
+    live: {
+      runId: 'current-run', model: 'new-model',
+      steers: [{ runId: 'old-run', askedAt: 5_000, plan, subagents: [
+        { id: 'same-child', status: 'cancelled', text: '', plan },
+      ] }],
+    },
+  })
+  assert.equal(model.rows.length, 1, 'live and history snapshots for the same run/child map to one row')
+  assert.equal(model.rows[0]!.key, 'native:old-run:same-child')
+  assert.equal(model.rows[0]!.parentRunId, 'old-run')
+  assert.equal(model.rows[0]!.model, 'new-model')
+  assert.deepEqual(model.rows[0]!.plan, plan)
+  assert.equal(model.rows.some(row => row.id === 'must-not-leak'), false)
+  assert.deepEqual(model.counts, { total: 1, running: 0, completed: 0, failed: 0, cancelled: 1 })
+})
+
+test('interrupted steer tool fallback uses its actual run id and stays separate from the resumed run', () => {
+  const model = buildSubagentPanelModel({
+    libraryId: 'lib-A', now: 8_000,
+    turns: [{
+      libraryId: 'lib-A', runId: 'resumed-run', model: 'resumed-model',
+      steers: [{ runId: 'interrupted-run', tools: [{
+        id: 'tool-1', name: 'subagent', args: '{"description":"旧尝试"}', status: 'success', output: '旧结果',
+      }] }],
+      subagents: [{ id: 'same-id', status: 'running', text: '' }],
+    }],
+  })
+  assert.deepEqual(model.rows.map(row => row.key).sort(), ['native:resumed-run:same-id', 'tool:interrupted-run:tool-1'])
+  const interrupted = model.rows.find(row => row.parentRunId === 'interrupted-run')!
+  assert.equal(interrupted.model, 'resumed-model')
+  assert.equal(interrupted.result, '旧结果')
 })

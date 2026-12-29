@@ -8,7 +8,7 @@ test('助手工具栏额度入口：移到附件按钮紧右边并移除模型�
   const ui = read('src/ui/overlay/ai-batch.ts')
   assert.match(
     ui,
-    /toolsLeft\.append\(this\.attachmentSlot, this\.quotaBtn\)/,
+    /toolsLeft\.append\(this\.attachmentSlot, this\.quotaBtn, this\.noteWriter\.button\)/,
     '仪表盘按钮紧跟附件按钮',
   )
   assert.doesNotMatch(

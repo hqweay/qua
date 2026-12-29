@@ -81,7 +81,13 @@ async function withServer(
   opts?: {
     logArgs?: boolean
     lastOpenedId?: string | null
-    mcpTokens?: Record<string, 'read' | 'write' | { scope: 'read' | 'write'; action?: string; proposal?: boolean; libraryId?: string }>
+    mcpTokens?: Record<string, 'read' | 'write' | {
+      scope: 'read' | 'write'
+      action?: string
+      proposal?: boolean
+      libraryId?: string
+      updatePlan?: (plan: import('../src/core/ai/plan.ts').AiPlan | null) => boolean
+    }>
     askMcpQuestion?: (
       token: string | undefined,
       request: import('../src/core/ai/question.ts').AiQuestionRequest,
@@ -467,6 +473,38 @@ test('/mcp：per-run token 绑定库优先于 lastOpenedId；显式别的库 403
     },
     { lastOpenedId: OTHER, mcpTokens: { 'run-bound': { scope: 'write', libraryId: LIB } } },
   )
+})
+
+test('/mcp：qua_update_plan 只随显式活跃流令牌发现/调用；全局调用隐藏且失活回绝', async () => {
+  const plans: unknown[] = []
+  let active = true
+  await withServer(async (port) => {
+    const globalList = await call(port, { headers: AUTH, body: rpcBody('tools/list') })
+    const globalNames = (globalList.json() as { result: { tools: { name: string }[] } }).result.tools.map(t => t.name)
+    assert.equal(globalNames.includes('qua_update_plan'), false)
+    const globalCall = await call(port, { headers: AUTH, body: toolBody('qua_update_plan', { steps: [] }) })
+    assert.equal((globalCall.json() as { result: { isError: boolean; structuredContent: { error: { code: string } } } }).result.structuredContent.error.code, 'plan-unavailable')
+
+    const runAuth = { authorization: 'Bearer run-stream', 'content-type': 'application/json' }
+    const runList = await call(port, { headers: runAuth, body: rpcBody('tools/list') })
+    const runNames = (runList.json() as { result: { tools: { name: string }[] } }).result.tools.map(t => t.name)
+    assert.equal(runNames.includes('qua_update_plan'), true)
+    const runCall = await call(port, { headers: runAuth, body: toolBody('qua_update_plan', { steps: [{ step: 'private step', status: 'completed' }] }) })
+    assert.equal((runCall.json() as { result: { structuredContent: { ok: boolean } } }).result.structuredContent.ok, true)
+    assert.equal(runCall.text.includes('private step'), false)
+    assert.deepEqual(plans[0], { steps: [{ step: 'private step', status: 'completed' }] })
+    active = false
+    const staleCall = await call(port, { headers: runAuth, body: toolBody('qua_update_plan', { steps: [] }) })
+    assert.equal((staleCall.json() as { result: { structuredContent: { error: { code: string } } } }).result.structuredContent.error.code, 'plan-unavailable')
+    assert.equal(plans.length, 1)
+  }, {
+    mcpTokens: {
+      'run-stream': {
+        scope: 'write',
+        updatePlan: (plan) => { if (!active) return false; plans.push(plan); return true },
+      },
+    },
+  })
 })
 
 test('/mcp：全局 token 仍可列/调网页工具；per-run token 隐藏且拒绝 qua_web_*，webTools 不按 run token 解析', async () => {

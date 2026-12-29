@@ -75,7 +75,7 @@ export async function runDelegatedChildTask(
   if (!isAcp && !isCliAgentId(target.agent)) return { ok: false, reason: 'bad-args' }
   const acpInstance = isAcp ? deps.resolveAcpInstance(target.acpInstanceId!) : null
   if (isAcp && !acpInstance) return { ok: false, reason: 'no-config' }
-  const childToken = deps.mintChildToken?.({
+  const childToken = acpInstance?.tools === 'none' ? null : deps.mintChildToken?.({
     scope: childDelegationMcpScope(target),
     senderId,
     runId: childRunId,

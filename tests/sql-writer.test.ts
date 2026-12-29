@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { checkSqlDraft, sqlCodeOf, sqlWriterSystem, writeSqlBlock, type SqlVocab } from '../src/core/ai/sql-writer.ts'
 import { SQL_SKILL_TEXT } from '../src/core/fixtures/sql-skill.ts'
 import { SQL_TABLES, type SqlReply, type SqlValues } from '../src/core/query/sql.ts'
+import { createSqlPort } from '../src/app/wiring/sql-blocks.ts'
 
 const vocab: SqlVocab = { tags: ['读书', '任务'], fields: [{ name: '作者', kind: 'text', options: [] }, { name: '状态', kind: 'select', options: ['在读', '读完'] }] }
 const TODAY = '2026-12-27'
@@ -41,6 +42,44 @@ test('一次写对就写进去；参数按没填试跑', async () => {
   assert.equal(r.status, 'ok')
   assert.deepEqual(s.ran[0]![1], { 作者: null })
   assert.match(s.asked[0]!, /^Request: 读书笔记$/)
+})
+
+test('预览是本轮全量草稿；重试前清空，过期 SQL 校验结果不再重试', async () => {
+  const previews: string[] = []
+  const controller = new AbortController()
+  let calls = 0
+  let finishRun!: (reply: SqlReply) => void
+  const r = writeSqlBlock(req('x'), {
+    ...stage([]).deps,
+    ask: async (_system, _user, control) => {
+      calls++
+      control?.preview?.('SELECT')
+      control?.preview?.("SELECT 1 FROM tags WHERE tag = '不存在'")
+      return { ok: true, text: fence("SELECT 1 FROM tags WHERE tag = '不存在'").split('\n').slice(1, -1).join('\n'), reason: '' }
+    },
+    run: () => new Promise<SqlReply>((resolve) => { finishRun = resolve }),
+    control: { signal: controller.signal, preview: (text) => previews.push(text) },
+  })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  controller.abort()
+  finishRun(OK)
+  assert.equal((await r).status, 'cancelled')
+  assert.equal(calls, 1)
+  assert.deepEqual(previews, ['', 'SELECT', "SELECT 1 FROM tags WHERE tag = '不存在'", "SELECT 1 FROM tags WHERE tag = '不存在'"])
+})
+
+test('重试会清空上一轮草稿；配图 JSON 不进入主代码预览', async () => {
+  const previews: string[] = []
+  const schemaReply: SqlReply = { status: 'ok', columns: ['a', 'b'], rows: [], total: 0, exact: true }
+  const s = stage([fence("SELECT 1 FROM tags WHERE tag = '不存在'"), fence('SELECT 1'), fence('{"kind":"bar","x":"a","y":["b"]}', 'json')], () => schemaReply)
+  const r = await writeSqlBlock(req('画图'), {
+    ...s.deps,
+    chartView: true,
+    control: { preview: (text) => previews.push(text) },
+  })
+  assert.equal(r.status, 'ok')
+  assert.deepEqual(previews, ['', "SELECT 1 FROM tags WHERE tag = '不存在'", '', 'SELECT 1'])
+  assert.equal(previews.some((text) => text.includes('"kind":"bar"')), false)
 })
 
 test('名字不存在：不会报错只会查空，所以跑之前就退回去改', async () => {
@@ -143,6 +182,51 @@ test('AI 配图：没有图表意图或不在 chart 视图时，不额外叫模�
   assert.equal(t2.asked.length, 1)
 })
 
+test('真实 SQL port 每次 write 固定一次模型解析，重试与配图都复用它', async () => {
+  const schemaReply: SqlReply = { status: 'ok', columns: ['标签', '条数'], rows: [['读书', 3]], total: 1, exact: true }
+  let factoryCalls = 0
+  const askedBy: number[] = []
+  const port = createSqlPort({
+    bridge: { sql: async () => schemaReply },
+    store: { subscribe: () => () => undefined } as never,
+    flush: async () => true,
+    open: () => undefined,
+    layers: {} as never,
+    propDefs: () => [],
+    createAsk: () => {
+      const selectedModel = ++factoryCalls
+      let turn = 0
+      return async () => {
+        askedBy.push(selectedModel)
+        const text = [
+          fence("SELECT 1 FROM tags WHERE tag = '不存在'"),
+          fence('SELECT 1'),
+          fence('{"kind":"bar","x":"标签","y":["条数"]}', 'json'),
+        ][turn++] ?? ''
+        return { ok: true, text, reason: '' }
+      }
+    },
+    vocab: () => vocab,
+  })
+  let saved = false
+  const outcome = await port.write(req('画图'), {
+    progress: () => undefined,
+    save: (result) => ({
+      ok: true,
+      draft: {
+        code: result.sql,
+        current: () => true,
+        apply: () => { saved = result.chart?.kind === 'bar' },
+      },
+    }),
+  }, { chart: true })
+  assert.equal(outcome.ok, true)
+  if (outcome.ok) outcome.draft.apply()
+  assert.equal(factoryCalls, 1)
+  assert.deepEqual(askedBy, [1, 1, 1])
+  assert.equal(saved, true)
+})
+
 test('技能正文与实现对得上：每张表都讲到，词汇进了提示词，且不再教图表/注释文法', () => {
   for (const table of SQL_TABLES) assert.match(SQL_SKILL_TEXT.body, new RegExp(`- ${table}\\(`))
   assert.match(SQL_SKILL_TEXT.body, /```sql/)
@@ -150,4 +234,80 @@ test('技能正文与实现对得上：每张表都讲到，词汇进了提示�
   const system = sqlWriterSystem(vocab, TODAY)
   assert.match(system, /Tags: 读书, 任务/)
   assert.match(system, /状态 \[select: 在读, 读完\]/)
+})
+
+test('SQL fenced draft 只投影查询正文，闭合整稿不残留围栏和说明', async () => {
+  const previews: string[] = []
+  const r = await writeSqlBlock(req('x'), {
+    ...stage([]).deps,
+    ask: async (_system, _user, control) => {
+      control?.preview?.('Here is the query:\n```sql')
+      control?.preview?.('Here is the query:\n```sql\nSELECT')
+      control?.preview?.('Here is the query:\n```sql\nSELECT 1\n``')
+      return { ok: true, text: 'Here is the query:\n```sql\nSELECT 1\n```\n', reason: '' }
+    },
+    control: { preview: (text) => previews.push(text) },
+  })
+  assert.equal(r.status, 'ok')
+  assert.deepEqual(previews, ['', '', 'SELECT', 'SELECT 1', 'SELECT 1'])
+})
+
+test('模型失败时清空草稿；中止后忽略迟到的原始流文本', async () => {
+  const failed: string[] = []
+  const failure = await writeSqlBlock(req('x'), {
+    ...stage([]).deps,
+    ask: async (_system, _user, control) => {
+      control?.preview?.('```sql\nSELECT 1')
+      return { ok: false, text: 'late raw explanation', reason: 'offline' }
+    },
+    control: { preview: (text) => failed.push(text) },
+  })
+  assert.equal(failure.status, 'ai-failed')
+  assert.deepEqual(failed, ['', 'SELECT 1', ''])
+
+  const controller = new AbortController()
+  const previews: string[] = []
+  let finish!: (answer: { ok: boolean; text: string; reason: string }) => void
+  const pending = writeSqlBlock(req('x'), {
+    ...stage([]).deps,
+    ask: async (_system, _user, control) => {
+      assert.equal(control?.signal, controller.signal)
+      control?.preview?.('```sql\nSELECT')
+      return new Promise((resolve) => { finish = resolve })
+    },
+    control: { signal: controller.signal, preview: (text) => previews.push(text) },
+  })
+  controller.abort()
+  finish({ ok: true, text: 'explanation\n```sql\nSELECT 1\n```', reason: '' })
+  assert.equal((await pending).status, 'cancelled')
+  assert.deepEqual(previews, ['', 'SELECT'])
+})
+
+test('新建图表模式在 SQL schema 就绪后配图，无关键词；图表阶段取消仍有效', async () => {
+  const schemaReply: SqlReply = { status: 'ok', columns: ['标签', '条数'], rows: [['读书', 3]], total: 1, exact: true }
+  const created = stage([fence('SELECT 1'), fence('{"kind":"bar","x":"标签","y":["条数"]}', 'json')], () => schemaReply)
+  const result = await writeSqlBlock(req('按标签统计'), { ...created.deps, chartView: 'create' })
+  assert.equal(result.status, 'ok')
+  if (result.status === 'ok') assert.deepEqual(result.chart, { kind: 'bar', x: '标签', y: ['条数'] })
+  assert.equal(created.asked.length, 2)
+
+  const controller = new AbortController()
+  let finishChart!: (answer: { ok: boolean; text: string; reason: string }) => void
+  let askCount = 0
+  const pending = writeSqlBlock(req('summary'), {
+    ...created.deps,
+    chartView: 'create',
+    ask: async (_system, _user, control) => {
+      askCount++
+      if (askCount === 1) return { ok: true, text: fence('SELECT 1'), reason: '' }
+      assert.equal(control?.signal, controller.signal)
+      return new Promise((resolve) => { finishChart = resolve })
+    },
+    control: { signal: controller.signal },
+  })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  controller.abort()
+  finishChart({ ok: true, text: fence('{"kind":"bar","x":"标签","y":["条数"]}', 'json'), reason: '' })
+  assert.equal((await pending).status, 'cancelled')
+  assert.equal(askCount, 2)
 })

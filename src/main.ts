@@ -25,6 +25,8 @@ import './styles/assistant-attachments.css'
 import './styles/assistant-markdown.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
+import './styles/assistant-activity.css'
+import './styles/assistant-plan.css'
 import './styles/assistant-subagents.css'
 import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
@@ -156,16 +158,19 @@ import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps, type SyncTargetView } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
+import { reasonText as aiReasonText } from './ui/settings/ai-providers.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
 import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
-import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfigs, type AiConfig } from './core/ai/config.ts'
+import { isAiHttpProtocol, isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfigs, type AcpRegistryInstance, type AiConfig } from './core/ai/config.ts'
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { sanitizeAcpProbeResult } from './core/ai/acp-probe.ts'
-import { withAcpCapabilities, type AssistantAgentIntent } from './core/ai/assistant-agent.ts'
+import { assistantAgentRouteKey, resolveAssistantAgentRoute, type AssistantAgentIntent } from './core/ai/assistant-agent.ts'
 import { normalizeNativeSessionBinding, type AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
-import { noteRecentModel } from './core/ai/assistant.ts'
-import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import { assistantDefaultTarget, assistantTargetLabel, noteRecentModel, withAssistantDefaultModel } from './core/ai/assistant.ts'
+import type { AskModel, WriteControl, WriterAccess } from './core/ai/code-writer.ts'
+import { listenToAiRun, requestAiDraft } from './app/wiring/ai-draft.ts'
+import { assistantNoteTarget } from './app/wiring/assistant-note-writer.ts'
 import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
@@ -190,7 +195,7 @@ import {
   type QuotaUnavailableReason,
 } from './core/ai/quota.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
-import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
+import { openAiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -2708,7 +2713,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   // 同步配置（库态）：装配层给，面不认识存储
   createSyncPanel: () => new SyncConfigPanel(syncConfigBase()),
   // 模型配置（设备态）：密钥走主进程钥匙串，面只问「有没有」
-  createAiPanel: () => new AiConfigPanel(aiConfigBase()),
+  createAiPanel: (openMachineSettings) => new AiConfigPanel({ ...aiConfigBase(), openMachineSettings }),
 })
 
 /**
@@ -2839,6 +2844,14 @@ function syncDelegationPreference(wasEnabled: boolean, enabled: boolean): void {
   assistantHolder.current?.delegationPreferenceChanged()
 }
 
+async function checkAcpConnection(instance: AcpRegistryInstance, methodId?: string) {
+  const bridge = LIBRARY_BRIDGE
+  const pending = methodId === undefined
+    ? bridge?.aiAcpProbe?.(instance)
+    : bridge?.aiAcpAuthenticate?.(instance, methodId)
+  return sanitizeAcpProbeResult(await pending?.catch(() => null))
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
@@ -2893,7 +2906,13 @@ const aiConfigBase = (): AiConfigDeps => ({
   },
   probe: async (cfg) => {
     if (!LIBRARY_BRIDGE?.aiProbe) return { ok: false, reason: 'no-config' }
-    const r = (await LIBRARY_BRIDGE.aiProbe(cfg).catch(() => null)) as
+    if (cfg.protocol !== undefined && !isAiHttpProtocol(cfg.protocol)) return { ok: false, reason: 'bad-args' }
+    const r = (await LIBRARY_BRIDGE.aiProbe({
+      id: cfg.id,
+      baseUrl: cfg.baseUrl,
+      ...(cfg.model !== undefined ? { model: cfg.model } : {}),
+      ...(cfg.protocol !== undefined ? { protocol: cfg.protocol } : {}),
+    }).catch(() => null)) as
       | { ok?: boolean; models?: string[]; reason?: string }
       | null
     if (!r) return { ok: false, reason: 'network' }
@@ -2914,15 +2933,9 @@ const aiConfigBase = (): AiConfigDeps => ({
   },
   defaultModel: () => prefs().ai.defaultModel,
   saveDefaultModel: (pick) => {
-    prefs().ai = { ...prefs().ai, ...(pick === undefined ? {} : { defaultModel: pick }) }
-    if (pick === undefined) delete (prefs().ai as { defaultModel?: unknown }).defaultModel
-    if (pick?.model) {
-      prefs().ai = {
-        ...prefs().ai,
-        recentModels: noteRecentModel(prefs().ai.recentModels, `${pick.configId}:${pick.model}`),
-      }
-    }
+    prefs().ai = withAssistantDefaultModel(prefs().ai, pick)
     scheduleDeviceSave()
+    assistantHolder.current?.refresh()
     LIBRARY_BRIDGE?.aiWebConfig?.(prefs().ai.web)
   },
   recentModels: () => prefs().ai.recentModels ?? [],
@@ -2969,19 +2982,12 @@ const aiConfigBase = (): AiConfigDeps => ({
     const raw = await bridge.aiAgentLogin(id, command).catch(() => null)
     return sanitizeAgentLoginResult(raw)
   },
-  probeAcpInstance: async (instance) => {
-    const bridge = LIBRARY_BRIDGE
-    if (!bridge?.aiAcpProbe) return sanitizeAcpProbeResult(null)
-    const raw = await bridge.aiAcpProbe(instance).catch(() => null)
-    const result = sanitizeAcpProbeResult(raw)
-    const next = withAcpCapabilities(prefs().ai, instance, result.ok ? result.capabilities : null)
-    if (next !== prefs().ai) {
-      prefs().ai = next
-      scheduleDeviceSave()
-      assistantHolder.current?.refresh()
-    }
-    return result
+  loadAcpCatalog: async () => {
+    if (!LIBRARY_BRIDGE?.aiAcpCatalog) return { ok: false, reason: 'unsupported' }
+    return LIBRARY_BRIDGE.aiAcpCatalog().catch(() => ({ ok: false, reason: 'network' } as const))
   },
+  probeAcpInstance: instance => checkAcpConnection(instance),
+  authenticateAcpInstance: (instance, methodId) => checkAcpConnection(instance, methodId),
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
@@ -3138,6 +3144,7 @@ function makeAiChat(
       ...(stream === true ? { stream: true } : {}),
       configId: target.config.id,
       baseUrl: target.config.baseUrl,
+      protocol: target.config.protocol ?? 'chat-completions',
       model: target.model,
       system: prependGlobalSystemPrompt(ai.globalSystemPrompt, system),
       user,
@@ -3301,38 +3308,6 @@ function flushAiRecipeHits(): void {
       },
     })
     break
-  }
-}
-
-/** AI 失败码 → 一句能行动的话（设置面与批量命令共用同一份，别各翻一遍） */
-function aiReasonText(code: string | undefined): string {
-  switch (code) {
-    case 'no-config':
-      return t('ui.ai.noConfig')
-    case 'no-key':
-      return t('ui.ai.noKey')
-    case 'auth':
-      return t('ui.ai.errAuth')
-    case 'bad-model':
-      return t('ui.ai.errBadModel')
-    case 'rate-limited':
-      return t('ui.ai.errRateLimited')
-    case 'network':
-      return t('ui.ai.errNetwork')
-    case 'timeout':
-      return t('ui.ai.errTimeout')
-    case 'bad-response':
-      return t('ui.ai.errBadResponse')
-    case 'bad-args':
-      return t('ui.ai.errBadArgs')
-    case 'reasoning-rejected':
-      return t('ui.ai.errReasoningRejected')
-    case 'mode-unavailable':
-      return t('ui.ai.errModeUnavailable')
-    case 'mode-rejected':
-      return t('ui.ai.errModeRejected')
-    default:
-      return t('ui.ai.errIncomplete')
   }
 }
 
@@ -6242,9 +6217,9 @@ const media = setupMedia({
     prefs().videoDanmaku = on
     scheduleDeviceSave()
   },
-  canSummarize: () => LIBRARY_BRIDGE?.aiChat !== undefined && resolveAiTarget(prefs().ai) !== null,
+  canSummarize: () => LIBRARY_BRIDGE?.aiChat !== undefined && assistantDefaultTarget(prefs().ai) !== null,
   ask: async (system, user) => {
-    const r = await askModelOnce(system, user)
+    const r = await createBlockAsk()(system, user)
     if (!r.ok) throw new Error(r.reason)
     return r.text
   },
@@ -6283,14 +6258,41 @@ function playMedia(id: string, at?: number): boolean {
   return openPlayer(id, at)
 }
 
-/** 问一次默认模型，不带工具；失败时给一句能直接显示的话 */
-async function askModelOnce(system: string, user: string): Promise<{ ok: boolean; text: string; reason: string }> {
-  const target = resolveAiTarget(prefs().ai)
-  const aiChat = LIBRARY_BRIDGE?.aiChat
-  if (!target || !aiChat) return { ok: false, text: '', reason: t('ui.ai.noConfig') }
-  const r = await makeAiChat(aiChat, target)(system, user, false, undefined, 'none')
-  const text = typeof r?.text === 'string' ? r.text.trim() : ''
-  return r?.ok === true && text !== '' ? { ok: true, text, reason: '' } : { ok: false, text: '', reason: aiReasonText(r?.reason ?? 'bad-response') }
+function askNoteDraft(
+  target: NonNullable<ReturnType<typeof resolveAiTarget>>,
+  system: string, user: string, json: boolean, control: WriteControl, intent?: AssistantAgentIntent,
+): Promise<AiChatResult> {
+  const bridge = LIBRARY_BRIDGE
+  const aiChat = bridge?.aiChat
+  if (!bridge || !aiChat) return Promise.resolve(null)
+  return requestAiDraft(bridge, control, (runId, stream) =>
+    makeAiChat(aiChat, target, runId, intent)(system, user, json, undefined, 'none', undefined, stream),
+  )
+}
+
+function createBlockAsk(target = resolveAssistantAgentRoute(prefs().ai, {}), valid?: () => boolean): AskModel {
+  const key = assistantAgentRouteKey(target)
+  const current = valid ?? (() => assistantAgentRouteKey(resolveAssistantAgentRoute(prefs().ai, {})) === key)
+  return async (system, user, control = {}) => {
+    if (target.kind === 'invalid' || !LIBRARY_BRIDGE?.aiChat) return { ok: false, text: '', reason: t('ui.ai.noConfig') }
+    if (!current()) return { ok: false, text: '', reason: t('ui.ai.batch.changed') }
+    const r = await askNoteDraft(target, system, user, false, control, target.intent)
+    if (!current()) return { ok: false, text: '', reason: t('ui.ai.batch.changed') }
+    const text = typeof r?.text === 'string' ? r.text.trim() : ''
+    return r?.ok === true && text !== ''
+      ? { ok: true, text, reason: '' }
+      : { ok: false, text: '', reason: aiReasonText(r?.reason ?? 'bad-response') }
+  }
+}
+
+const blockWriter: WriterAccess = {
+  label: () => {
+    const ai = prefs().ai
+    const target = assistantDefaultTarget(ai)
+    return target && LIBRARY_BRIDGE?.aiChat ? assistantTargetLabel(ai, target) : ''
+  },
+  configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
+  focusEditor: () => ed.focusSelf({ preventScroll: true }),
 }
 
 const sqlPort = createSqlPort({
@@ -6301,7 +6303,8 @@ const sqlPort = createSqlPort({
   open: (blockId) => void registry.invoke('core.block/focus-block', { blockId }, 'editor'),
   layers,
   propDefs: () => kb.propDefs(),
-  ask: askModelOnce,
+  createAsk: createBlockAsk,
+  writer: blockWriter,
   vocab: () => sqlVocabOf(kb.tags(), kb.propDefs()),
 })
 
@@ -6313,7 +6316,8 @@ const widgetPort = createWidgetPort({
     prefs().widgetsAllowed = digests
     scheduleDeviceSave()
   },
-  ask: askModelOnce,
+  createAsk: createBlockAsk,
+  writer: blockWriter,
   vocab: () => sqlVocabOf(kb.tags(), kb.propDefs()),
   today: todayISO,
 })
@@ -6667,6 +6671,15 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
       scheduleDeviceSave()
     },
   },
+  openNoteWriter: (route, current) => assistantNoteTarget({
+    editor: () => ed,
+    sql: sqlPort,
+    widget: widgetPort,
+    model: assistantTargetLabel(prefs().ai, route),
+    ask: createBlockAsk(route, current),
+    current,
+    inserted: name => app.toast(t('ui.ai.assistant.inserted', { name }), 'info'),
+  }),
   insertIntoNote: (markdown) => {
     const host = ed.doc.roots[0]
     const caret = ed.sel?.aBlock
@@ -6712,15 +6725,7 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     const name = typeof r.name === 'string' && r.name !== '' ? r.name : path.split(/[\\/]/).pop() || path
     return { ok: false, error: { code: 'unreadable' as const, name } }
   },
-  onStream: (runId, listener) => {
-    const bridge = LIBRARY_BRIDGE
-    if (!bridge?.onAiStream) return () => {}
-    const off = bridge.onAiStream((payload) => {
-      const parsed = parseAiStreamEnvelope(payload)
-      if (parsed && parsed.runId === runId) listener(parsed.event)
-    })
-    return typeof off === 'function' ? off : () => {}
-  },
+  onStream: (runId, listener) => listenToAiRun(LIBRARY_BRIDGE, runId, listener),
   ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover, delegation, context) =>
     makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
@@ -7656,15 +7661,14 @@ const app: App = {
    */
   openAiRecipeText: (ids, recipeId) => {
     const anchor = (): DOMRect | null => mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
-    let cancelled = false
-    const aiChat = LIBRARY_BRIDGE?.aiChat
+    const controller = new AbortController()
     const recipe = aiRecipeFor(recipeId)
     if (!recipe || recipe.output !== 'text') {
       app.toast(t('ui.ai.recipeMissing'), 'warn')
       return
     }
-    const target = resolveAiTarget(prefs().ai, recipe.id)
-    if (!target || !aiChat) {
+    const target = assistantDefaultTarget(prefs().ai, recipe.id)
+    if (!target || !LIBRARY_BRIDGE?.aiChat) {
       app.toast(t('ui.ai.noConfig'), 'warn')
       return
     }
@@ -7683,65 +7687,61 @@ const app: App = {
       ? { ...buildAiCandidates(sent), iconCatalog: ICON_CATALOG }
       : undefined
     const parentId = sent[0]!.id
-    const chat = makeAiChat(aiChat, target)
-    const ask = (): void => {
-      void (async () => {
-        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, candidates, recipe))
-        if (!rendered) return
-        const pending = openAiTextPending({
-          layers,
-          anchor,
-          count: sent.length,
-          chars: rendered.system.length + rendered.user.length,
-          onCancel: () => {
-            cancelled = true
-          },
-        })
-        const r = await chat(rendered.system, rendered.user, false)
-        if (cancelled) return
-        if (!r || r.ok !== true || typeof r.text !== 'string') {
-          const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
-          pending.fail(aiReasonText(reason), () => app.openAiRecipeText(ids, recipeId))
-          return
-        }
-        const text = r.text.trim()
-        if (text === '') {
-          pending.fail(t('ui.ai.text.empty'), () => app.openAiRecipeText(ids, recipeId))
-          return
-        }
-        pending.fill({
-          text,
-          onCopy: () => {
-            const writing = navigator.clipboard?.writeText(text)
-            if (!writing) {
-              app.toast(t('ui.ai.text.copyFailed'), 'warn')
-              return
-            }
-            void writing
-              .then(() => app.toast(t('ui.toast.copied'), 'ok'))
-              .catch(() => app.toast(t('ui.ai.text.copyFailed'), 'warn'))
-          },
-          onInsert: () => {
-            insertAiTextAsChild(parentId, text)
-          },
-        })
-      })()
-    }
-    ask()
+    void (async () => {
+      const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, candidates, recipe))
+      if (!rendered) return
+      const pending = openAiTextPending({
+        layers,
+        anchor,
+        count: sent.length,
+        chars: rendered.system.length + rendered.user.length,
+        contextLabel: aiRecipeLabel(recipe) + ' · ' + assistantTargetLabel(prefs().ai, target),
+        onCancel: () => controller.abort(),
+      })
+      const r = await askNoteDraft(target, rendered.system, rendered.user, false, {
+        signal: controller.signal,
+        preview: text => pending.preview(text),
+      })
+      if (controller.signal.aborted) return
+      if (!r || r.ok !== true || typeof r.text !== 'string') {
+        const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
+        pending.fail(aiReasonText(reason), () => app.openAiRecipeText(ids, recipeId))
+        return
+      }
+      const text = r.text.trim()
+      if (text === '') {
+        pending.fail(t('ui.ai.text.empty'), () => app.openAiRecipeText(ids, recipeId))
+        return
+      }
+      pending.fill({
+        text,
+        onCopy: () => {
+          const writing = navigator.clipboard?.writeText(text)
+          if (!writing) {
+            app.toast(t('ui.ai.text.copyFailed'), 'warn')
+            return
+          }
+          void writing
+            .then(() => app.toast(t('ui.toast.copied'), 'ok'))
+            .catch(() => app.toast(t('ui.ai.text.copyFailed'), 'warn'))
+        },
+        onInsert: () => {
+          insertAiTextAsChild(parentId, text)
+        },
+      })
+    })()
   },
   openAiStepProposals: (ids, onApply, recipeId) => {
     const anchor = (): DOMRect | null => mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
-    let cancelled = false
-    let pending: AiStepsPending | null = null
-    const aiChat = LIBRARY_BRIDGE?.aiChat
+    const controller = new AbortController()
     const recipe = aiRecipeFor(recipeId)
     if (!recipe) {
       app.toast(t('ui.ai.recipeMissing'), 'warn')
       return
     }
     // 模型按**配方**解析：配方级覆盖 → 默认模型 → 第一条配置
-    const target = resolveAiTarget(prefs().ai, recipe.id)
-    if (!target || !aiChat) {
+    const target = assistantDefaultTarget(prefs().ai, recipe.id)
+    if (!target || !LIBRARY_BRIDGE?.aiChat) {
       app.toast(t('ui.ai.noConfig'), 'warn')
       return
     }
@@ -7754,30 +7754,28 @@ const app: App = {
     const sentIds = sent.map((i) => i.id)
     const candidates: AiStepCandidates = buildAiCandidates(sent)
     const aiCandidates: AiApplyCandidates = { ...candidates, iconCatalog: ICON_CATALOG }
-    const askModel = makeAiChat(aiChat, target)
-    const chat = (system: string, user: string) => askModel(system, user, true)
+    const chat = (system: string, user: string) => askNoteDraft(target, system, user, true, { signal: controller.signal })
     const ask = (): void => {
       void (async () => {
         const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, aiCandidates, recipe))
         if (!rendered) return
-        pending = openAiStepsPending({
+        const pending = openAiStepsPending({
           layers,
           anchor,
           count: sent.length,
           chars: rendered.system.length + rendered.user.length,
-          onCancel: () => {
-            cancelled = true
-          },
+          contextLabel: aiRecipeLabel(recipe) + ' · ' + assistantTargetLabel(prefs().ai, target),
+          onCancel: () => controller.abort(),
         })
         const r = await chat(rendered.system, rendered.user)
-        if (cancelled) return
+        if (controller.signal.aborted) return
         if (!r || r.ok !== true || typeof r.text !== 'string') {
           const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
-          pending?.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply, recipeId))
+          pending.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
         }
         await loadIconCatalog()
-        if (cancelled) return
+        if (controller.signal.aborted) return
         const proposal = parseApplySteps(r.text, sentIds, aiCandidates, recipe.allow)
         /**
          * 图标修复环：非法/缺失的图标名不判死，先按名字在本地图标目录里搜候选再问一次。
@@ -7792,7 +7790,7 @@ const app: App = {
           }))
           const retry = buildIconRetryPrompt(retryItems)
           const r2 = await chat(retry.system, retry.user)
-          if (cancelled) return
+          if (controller.signal.aborted) return
           const repaired = new Map<string, string>()
           if (r2?.ok === true && typeof r2.text === 'string') {
             for (const p of parseIconProposals(r2.text, retryItems.map((i) => i.id), ICON_CATALOG)) {
@@ -7805,7 +7803,7 @@ const app: App = {
           proposal.skipped += proposal.iconMisses.length - repaired.size
         }
         if (proposal.steps.length === 0) {
-          pending?.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply, recipeId))
+          pending.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
         }
         const rows: AiStepRow[] = proposal.steps.map((step) => {
@@ -7818,7 +7816,7 @@ const app: App = {
             conflict: view.conflict,
           }
         })
-        pending?.fill({
+        pending.fill({
           rows,
           drafts: proposal.drafts,
           skipped: proposal.skipped,
@@ -9641,6 +9639,7 @@ syncCenterHeadVisibility()
 setupAssistantDrop({ hasBlock: id => Boolean(blocks.find(id)) })
 setupAssistantCompletion({
   forest: () => ws.blocks,
+  acpCommands: input => assistant.acpCommands(input),
   recentIds: () => prefs().recentMentions ?? [],
   refCount: id => inboundRefCount(ed.store.index, id),
   skills: () => skillsSnapshotNow().skills,

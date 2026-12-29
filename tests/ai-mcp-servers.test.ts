@@ -7,9 +7,11 @@ import assert from 'node:assert/strict'
 import {
   EXTERNAL_MCP_MAX_HEADERS,
   externalMcpForScope,
+  externalMcpTokenAction,
   externalMcpSlug,
   normalizeExternalMcpServersPrefs,
   parseExternalMcpUrl,
+  sameExternalMcpServer,
   toAgentExternalMcpServers,
   validateExternalMcpServer,
   type ExternalMcpServer,
@@ -21,12 +23,37 @@ const ID_A = '0192a0b1c2d3e4f50617283940a5b701'
 const ID_B = '0192a0b1c2d3e4f50617283940a5b702'
 const URL_A = 'https://mcp.example.test/mcp'
 
+test('MCP 凭据仅在同源保存时沿用，跨站必须明确移除或重新填写', () => {
+  const saved = server({ auth: 'bearer' })
+  const action = (url: string, token = '', remove = false) => externalMcpTokenAction(saved, url, token, remove)
+  assert.equal(action('https://MCP.example.test:443/new-path'), 'keep')
+  for (const url of ['http://mcp.example.test/mcp', 'https://mcp.example.test:8443/mcp', 'https://other.example.test/mcp']) {
+    assert.equal(action(url), 'different-origin')
+    assert.equal(action(url, '', true), 'clear')
+    assert.equal(action(url, 'new-value'), 'set')
+  }
+  assert.equal(action(URL_A, 'bad value'), 'invalid')
+  assert.equal(action(URL_A, 'x'.repeat(4097)), 'invalid')
+  assert.equal(externalMcpTokenAction(null, URL_A, '', false), 'none')
+  assert.equal(externalMcpTokenAction(null, URL_A, 'new-value', false), 'set')
+})
+
 const server = (over: Partial<ExternalMcpServer> = {}): ExternalMcpServer => ({
   id: ID_A,
   name: 'My Tool',
   transport: 'http',
   url: URL_A,
   ...over,
+})
+
+test('外部 MCP 配置变化判据覆盖启停、地址、协议、令牌状态与高级请求头', () => {
+  const saved = server({ headers: [{ name: 'X-Workspace', value: 'notes' }] })
+  assert.equal(sameExternalMcpServer(saved, { ...saved, headers: [...saved.headers!] }), true)
+  assert.equal(sameExternalMcpServer(saved, { ...saved, enabled: false }), false)
+  assert.equal(sameExternalMcpServer(saved, { ...saved, url: 'https://other.example.test/mcp' }), false)
+  assert.equal(sameExternalMcpServer(saved, { ...saved, transport: 'sse' }), false)
+  assert.equal(sameExternalMcpServer(saved, { ...saved, auth: 'bearer' }), false)
+  assert.equal(sameExternalMcpServer(saved, { ...saved, headers: [{ name: 'X-Workspace', value: 'other' }] }), false)
 })
 
 test('外部 MCP 校验：URL 只收 http(s) 且无 userinfo/query/#/空白；名称必填且不重名；保留头禁用', () => {

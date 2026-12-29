@@ -77,6 +77,16 @@ test('精确命中别名：行显别名，插入写 anchor（与页行同一口�
   assert.deepEqual(rows[0]?.pick, { kind: 'page', id: 'page-alias', name: '副名', anchor: '副名' })
 })
 
+test('@ 精确命中完整长副别名：置顶已有页并用完整别名作为 anchor', () => {
+  const longAlias = '项目边界审阅，范围（甲乙丙丁戊己庚辛壬癸）'
+  assert.equal(longAlias.length, 21)
+  const forest = [b('page-long-alias', '描述', { props: { _aliases: ['项目主名', longAlias], _lists: ['page'] } })]
+  const rows = rowsOf(forest, `  ${longAlias}  `)
+  assert.equal(rows[0]?.id, 'retrieval/exact/page-long-alias')
+  assert.deepEqual(rows[0]?.pick, { kind: 'page', id: 'page-long-alias', name: longAlias, anchor: longAlias })
+  assert.equal(rows.filter((row) => row.pick?.kind === 'page').length, 1, '已有完整别名只产生一行')
+})
+
 test('逐字命中副别名：主名也含这串，仍显副别名（逐字相等优先）', () => {
   const forest = [b('page-x', '描述', { props: { _aliases: ['张三丰', '张三'], _lists: ['page'] } })]
   const rows = rowsOf(forest, '张三')

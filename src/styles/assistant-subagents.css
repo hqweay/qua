@@ -149,6 +149,54 @@
   display: none;
 }
 
+.ai-batch .batch-subagents-filters {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-2) var(--ui-gap-2) 0;
+  flex-wrap: wrap;
+}
+
+.ai-batch .batch-subagents-filter {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  cursor: pointer;
+}
+
+.ai-batch .batch-subagents-filter[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-subagents-filter:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
+}
+
+.ai-batch .batch-subagents-filter-empty {
+  margin: auto;
+  padding: var(--ui-gap-5);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  text-align: center;
+}
+
+.ai-batch .batch-subagents-filters[hidden],
+.ai-batch .batch-subagents-filter-empty[hidden] {
+  display: none;
+}
+
 .ai-batch .batch-subagents-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -184,27 +232,6 @@
   cursor: pointer;
   outline: none;
   transition: background-color var(--ui-dur-1) var(--ui-ease-out);
-}
-
-.ai-batch[data-subagents-layout='wide'] .batch-subagent-row:is(:hover, :focus-visible)::after {
-  content: attr(data-preview);
-  position: absolute;
-  right: calc(100% + var(--ui-gap-2));
-  z-index: var(--ui-z-menu);
-  width: 264px;
-  max-height: 9em;
-  overflow: hidden;
-  padding: var(--ui-gap-4);
-  border: var(--ui-sep) solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-lg);
-  box-shadow: var(--ui-shadow-pop);
-  background: var(--ui-surface-raised);
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-xs);
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  line-height: var(--ui-lh-normal);
-  pointer-events: none;
 }
 
 .ai-batch .batch-subagent-row:hover {
@@ -335,8 +362,8 @@
 }
 
 .ai-batch .batch-subagent-model {
-  flex: 0 1 auto;
-  max-width: 48%;
+  flex: none;
+  max-width: 42%;
   min-width: 0;
 }
 
@@ -483,8 +510,9 @@
 .ai-batch .batch-subagents-detail-actions {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: var(--ui-gap-2);
   padding: var(--ui-gap-2) var(--ui-gap-3);
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
@@ -527,28 +555,42 @@
   align-items: center;
 }
 
-.ai-batch .batch-subagents-open-chat {
+.ai-batch .batch-subagents-detail-actions > button:not(.batch-subagents-stop) {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--ui-gap-1);
-  height: var(--ui-btn-h);
+  min-height: var(--ui-btn-h);
   padding: 0 var(--ui-gap-3);
-  border: var(--ui-sep) solid var(--ui-accent);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
   font: inherit;
   font-size: var(--ui-fs-xs);
   line-height: var(--ui-lh-tight);
   cursor: pointer;
 }
-
-.ai-batch .batch-subagents-open-chat:hover {
-  background: var(--ui-accent);
-  color: var(--ui-surface);
+.ai-batch .batch-subagents-detail-actions > button[hidden] {
+  display: none;
 }
-
-.ai-batch .batch-subagents-open-chat:focus-visible {
+.ai-batch .batch-subagents-draft-limit {
+  flex: 1 0 100%;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+}
+.ai-batch .batch-subagents-detail-actions > .batch-subagents-draft:disabled {
+  color: var(--ui-text-secondary);
+  cursor: not-allowed;
+}
+.ai-batch .batch-subagents-detail-actions > .batch-subagents-draft:enabled,
+.ai-batch .batch-subagents-detail-actions > button:not(.batch-subagents-stop):enabled:hover {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+.ai-batch .batch-subagents-detail-actions > button:focus-visible {
   outline: 2px solid var(--ui-focus-ring-color);
   outline-offset: var(--ui-focus-offset);
 }

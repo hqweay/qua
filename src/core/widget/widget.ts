@@ -35,10 +35,13 @@ const BASE_CSS =
   ':where(button){cursor:pointer}'
 
 /** 外观跟着页面一起给，第一帧就是对的颜色 */
-export function widgetPage(code: string, theme: PanelTheme): string {
+export function widgetPage(code: string, theme: PanelTheme, mode: 'run' | 'preview' = 'run'): string {
+  const policy = mode === 'preview'
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`
+    : ''
   const safe = (s: string): string => s.replace(/[<>{};]/g, '')
   const vars = Object.entries(theme.tokens).map(([k, v]) => `${safe(k)}:${safe(v)}`).join(';')
-  return `<!doctype html><html><head><meta charset="utf-8"><style>:root{color-scheme:${safe(theme.scheme)};${vars}}${BASE_CSS}</style></head><body>${code}</body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8">${policy}<style>:root{color-scheme:${safe(theme.scheme)};${vars}}${BASE_CSS}</style></head><body>${code}</body></html>`
 }
 
 export type WidgetMessage =

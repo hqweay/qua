@@ -9,8 +9,9 @@
  * 新表另造一套类名；契约靠 `data-ai-text-*` 区分。
  */
 import { t } from '../../core/infra/msg.ts'
-import { aiReviewTitle, openAiReviewPending, type AiReviewOpenOpts, type AiReviewPending } from './ai-review.ts'
+import { openAiReviewPending, type AiReviewLivePending, type AiReviewLivePreview, type AiReviewOpenOpts } from './ai-review.ts'
 import type { Layers } from './layers.ts'
+import { createMarkdownStreamRenderer } from './assistant-markdown.ts'
 
 export interface AiTextReady {
   text: string
@@ -21,7 +22,7 @@ export interface AiTextReady {
 }
 
 export type AiTextPendingOpts = AiReviewOpenOpts
-export type AiTextPending = AiReviewPending<AiTextReady>
+export type AiTextPending = AiReviewLivePending<AiTextReady>
 
 /** 先开进度面，结果回来就在同一处换成全文——不用瞬时 toast 报一个长请求 */
 export function openAiTextPending(o: AiTextPendingOpts): AiTextPending {
@@ -30,21 +31,63 @@ export function openAiTextPending(o: AiTextPendingOpts): AiTextPending {
     dataPrefix: 'aiText',
     title: 'ui.ai.text.title',
     draggable: true,
-    render: renderText,
+    createPendingPreview: createTextPreview,
   })
 }
 
-function renderText(host: HTMLElement, ready: AiTextReady, layers: Layers): void {
-  host.classList.add('icon-proposals')
-  host.dataset.aiTextReady = ''
-  const title = aiReviewTitle(host, 'ui.ai.text.title', { layers, dataKey: 'aiTextDrag' })
+function createTextPreview(host: HTMLElement, layers: Layers): AiReviewLivePreview<AiTextReady> {
   const body = document.createElement('div')
-  body.className = 'ai-text-body'
+  body.className = 'ai-text-body batch-markdown'
   body.dataset.aiTextBody = ''
-  body.textContent = ready.text
+  const footer = host.querySelector<HTMLElement>('.icon-proposals-footer')!
+  host.insertBefore(body, footer)
+  const stream = createMarkdownStreamRenderer(body)
+  return {
+    update: (text) => stream.update(text),
+    finish(ready) {
+      const top = body.scrollTop
+      const offsets = Array.from(body.querySelectorAll<HTMLElement>('.md-table'), table => [table, table.scrollLeft] as const)
+      stream.finish(ready.text)
+      host.dataset.aiTextReady = ''
+      host.querySelector('.icon-proposals-status')?.remove()
+      showTextActions(footer, ready, layers, body)
+      body.scrollTop = top
+      for (const [table, left] of offsets) if (table.isConnected) table.scrollLeft = left
+    },
+    dispose: () => stream.reset(),
+  }
+}
 
-  const footer = document.createElement('div')
-  footer.className = 'icon-proposals-footer'
+function showTextActions(
+  footer: HTMLElement,
+  ready: AiTextReady,
+  layers: Layers,
+  body: HTMLElement,
+): void {
+  const formatted = document.createDocumentFragment()
+  let view: 'formatted' | 'source' = 'formatted'
+  const source = document.createElement('button')
+  source.type = 'button'
+  source.className = 'ui-btn'
+  source.dataset.aiTextSource = ''
+  source.setAttribute('aria-pressed', 'false')
+  source.textContent = t('ui.ai.text.source')
+  source.addEventListener('click', () => {
+    const top = body.scrollTop
+    view = view === 'formatted' ? 'source' : 'formatted'
+    if (view === 'source') {
+      while (body.firstChild) formatted.append(body.firstChild)
+      body.classList.remove('batch-markdown')
+      body.textContent = ready.text
+    } else {
+      body.classList.add('batch-markdown')
+      body.replaceChildren(formatted)
+    }
+    source.setAttribute('aria-pressed', String(view === 'source'))
+    source.textContent = t(view === 'source' ? 'ui.ai.text.formatted' : 'ui.ai.text.source')
+    body.scrollTop = top
+  })
+
   const insert = document.createElement('button')
   insert.type = 'button'
   insert.className = 'ui-btn icon-proposals-apply'
@@ -66,6 +109,5 @@ function renderText(host: HTMLElement, ready: AiTextReady, layers: Layers): void
   close.dataset.aiTextClose = ''
   close.textContent = t('ui.ai.steps.close')
   close.addEventListener('click', () => layers.closePopover())
-  footer.append(insert, copy, close)
-  host.append(title, body, footer)
+  footer.replaceChildren(source, insert, copy, close)
 }

@@ -5,11 +5,16 @@ import { outputSpeedRate, type AiOutputSpeed } from '../../core/ai/output-speed.
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { AiQuestionCard } from '../../core/ai/question.ts'
 import { aiSubagentStatusKey, type AiSubagentInfo } from '../../core/ai/subagents.ts'
+import { subagentElapsedMs } from '../../core/ai/subagent-panel.ts'
+import type { AiPlan } from '../../core/ai/plan.ts'
 
 export interface AssistantWorkSnapshot {
+  runId?: string
   text: string
   reasoning: string
   tools: readonly AiToolInfo[]
+  /** 本轮真实计划快照；渲染由上层回答视图负责。 */
+  plan?: AiPlan
   /** 提供方原生子代理（与主回答分开展示；只有状态时不伪造正文） */
   subagents?: readonly AiSubagentInfo[]
   active: boolean
@@ -66,13 +71,25 @@ function elapsedMs(snapshot: AssistantWorkSnapshot, now: number): number {
   return 0
 }
 
-export type AssistantWorkPhase = 'approval' | 'tool' | 'reconnecting' | 'answer' | 'reasoning' | 'thinking'
+export type AssistantWorkPhase = 'question' | 'approval' | 'tool' | 'reconnecting' | 'answer' | 'reasoning' | 'thinking'
 
 function subagentsOf(snapshot: AssistantWorkSnapshot): readonly AiSubagentInfo[] {
   return snapshot.subagents ?? []
 }
 
+function workCount(snapshot: AssistantWorkSnapshot): number {
+  const linkedTools = new Set(subagentsOf(snapshot).map(item => item.toolId).filter((id): id is string => Boolean(id)))
+  return snapshot.tools.filter(tool => !linkedTools.has(tool.id)).length + subagentsOf(snapshot).length
+}
+
+export function assistantAgentLabel(item: { id: string; name?: string }): string {
+  if (item.name && item.name !== item.id) return item.name
+  return /^[a-f0-9-]{24,}$/i.test(item.id)
+    ? t('ui.ai.work.agents.number', { id: item.id.slice(-6) }) : item.id
+}
+
 export function assistantWorkPhase(snapshot: AssistantWorkSnapshot): AssistantWorkPhase {
+  if (snapshot.active && snapshot.questionCards?.some(card => card.status === 'pending')) return 'question'
   if (snapshot.approvalTool) return 'approval'
   if (snapshot.tools.some(tool => tool.status === 'running' || tool.status === 'awaiting-approval')) return 'tool'
   if (subagentsOf(snapshot).some(item => item.status === 'running')) return 'tool'
@@ -85,12 +102,22 @@ export function assistantWorkPhase(snapshot: AssistantWorkSnapshot): AssistantWo
 export function assistantWorkSummary(snapshot: AssistantWorkSnapshot, now = Date.now()): string {
   const elapsed = elapsedMs(snapshot, now)
   const time = formatWorkDuration(elapsed)
-  const count = snapshot.tools.length + subagentsOf(snapshot).length
-  if (snapshot.active && snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
+  const count = workCount(snapshot)
   if (snapshot.active) {
+    const phase = assistantWorkPhase(snapshot)
+    if (phase === 'question') return t('ui.ai.question.waiting')
+    if (snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
+    if (snapshot.approvalTool) return t('ui.ai.work.waitingApproval', { tool: toolDisplayName(snapshot.approvalTool) })
+    if (phase === 'answer') {
+      return elapsed < 1000 ? t('ui.ai.work.generatingAnswer') : t('ui.ai.work.answerTime', { time })
+    }
     if (count > 0) return t('ui.ai.work.activeTools', { time, n: count })
     if (elapsed >= 1000) return t('ui.ai.work.thinkingTime', { time })
     return t('ui.ai.work.thinking')
+  }
+  if (elapsed < 1000 && (count > 0 || snapshot.reasoning.trim() !== '')) {
+    const heading = t('ui.ai.work.record')
+    return count > 0 ? heading + ' · ' + t('ui.ai.work.steps', { n: count }) : heading
   }
   if (count > 0) {
     return snapshot.reasoning.trim() !== ''
@@ -102,13 +129,15 @@ export function assistantWorkSummary(snapshot: AssistantWorkSnapshot, now = Date
 }
 
 export function assistantWorkStatusLine(snapshot: AssistantWorkSnapshot, now = Date.now()): string | null {
+  if (assistantWorkPhase(snapshot) === 'question') return t('ui.ai.question.waiting')
   if (snapshot.approvalTool) return t('ui.ai.work.waitingApproval', { tool: snapshot.approvalTool })
   if (snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
-  const running = snapshot.tools.find(tool => tool.status === 'running' || tool.status === 'awaiting-approval')
+  const linkedTools = new Set(subagentsOf(snapshot).map(item => item.toolId).filter((id): id is string => Boolean(id)))
+  const running = snapshot.tools.find(tool => !linkedTools.has(tool.id) && (tool.status === 'running' || tool.status === 'awaiting-approval'))
   if (running) return t('ui.ai.work.callingToolName', { name: toolDisplayName(running.name) })
   const runningSubagent = subagentsOf(snapshot).find(item => item.status === 'running')
   if (runningSubagent) {
-    return t('ui.ai.work.callingSubagent', { name: runningSubagent.name ?? runningSubagent.id })
+    return t('ui.ai.work.callingSubagent', { name: assistantAgentLabel(runningSubagent) })
   }
   if (snapshot.text.trim() !== '') return t('ui.ai.work.generatingAnswer')
   if (snapshot.reasoning.trim() !== '') return t('ui.ai.work.thinking')
@@ -144,7 +173,10 @@ export function toolIconName(name: string): IconName {
 }
 
 function workHeaderIcon(snapshot: AssistantWorkSnapshot): IconName {
+  const phase = assistantWorkPhase(snapshot)
+  if (phase === 'question') return 'message-circle-question'
   if (snapshot.notice === 'reconnecting') return 'wifi-off'
+  if (snapshot.active && phase === 'answer') return 'message-square'
   if (snapshot.tools.length > 0 || subagentsOf(snapshot).length > 0) return 'terminal'
   return 'brain'
 }
@@ -153,6 +185,7 @@ interface SubagentRow {
   el: HTMLDetailsElement
   summary: HTMLElement
   name: HTMLElement
+  model: HTMLElement
   status: HTMLElement
   ms: HTMLElement
   preview: HTMLElement
@@ -169,18 +202,16 @@ interface SubagentRow {
   openable: boolean
 }
 
-function subagentElapsedMs(item: AiSubagentInfo, now: number): number | null {
-  if (item.startedAt === undefined) return null
-  if (item.completedAt !== undefined && item.completedAt >= item.startedAt) {
-    return item.completedAt - item.startedAt
-  }
-  if (item.status === 'running') return Math.max(0, now - item.startedAt)
-  return null
+export function subagentDurationText(row: Parameters<typeof subagentElapsedMs>[0], now: number): string {
+  const elapsed = subagentElapsedMs(row, now)
+  return elapsed !== null && elapsed >= 1000 ? formatWorkDuration(elapsed) : ''
 }
 
 function subagentPreviewText(item: AiSubagentInfo): string {
   const error = (item.error ?? '').trim()
   if (error !== '') return error
+  const task = (item.task ?? '').replace(/\s+/g, ' ').trim()
+  if (task !== '') return task.length > 160 ? `${task.slice(0, 160)}…` : task
   const line = item.text.split(/\r?\n/).map(part => part.trim()).find(part => part !== '') ?? ''
   return line.length > 160 ? `${line.slice(0, 160)}…` : line
 }
@@ -197,8 +228,9 @@ function createSubagentRow(onOpenSubagent?: (item: AiSubagentInfo) => void): Sub
   const ms = el('span', '', 'batch-subagent-elapsed')
   ms.hidden = true
   head.append(name, status, ms)
-  const preview = el('span', '', 'batch-subagent-preview ui-ellipsis')
-  main.append(head, preview)
+  const model = el('span', '', 'batch-subagent-model ui-ellipsis')
+  const preview = el('span', '', 'batch-subagent-preview ui-ellipsis batch-subagent-task')
+  main.append(head, model, preview)
   const chev = el('span', '', 'batch-subagent-chev')
   renderIcon(chev, 'lucide:chevron-right', 'chevron-right', 'sm')
   summary.append(avatar, main, chev)
@@ -210,7 +242,7 @@ function createSubagentRow(onOpenSubagent?: (item: AiSubagentInfo) => void): Sub
   body.append(text, error)
   row.append(summary, body)
   const handle: SubagentRow = {
-    el: row, summary, name, status, ms, preview, chev, text, error, item: null,
+    el: row, summary, name, model, status, ms, preview, chev, text, error, item: null,
     nameText: '', statusKey: '', msText: '', textValue: '', errorText: '', previewText: '', openable: false,
   }
   summary.addEventListener('click', event => {
@@ -247,21 +279,26 @@ function updateSubagentRow(
   row.el.dataset.subagentId = item.id
   row.el.dataset.status = item.status
   row.el.dataset.openable = openable ? '1' : '0'
-  const name = item.name ?? item.id
+  const name = assistantAgentLabel(item)
   if (row.nameText !== name) {
     row.name.textContent = name
     row.name.title = name
     row.name.dataset.tip = name
     row.nameText = name
   }
+  const model = item.model ?? ''
+  if (row.model.textContent !== model) {
+    row.model.textContent = model
+    row.model.title = model
+  }
+  row.model.hidden = model === ''
   const label = t(aiSubagentStatusKey(item.status))
   if (row.statusKey !== item.status) {
     row.status.textContent = label
     row.status.dataset.status = item.status
     row.statusKey = item.status
   }
-  const elapsed = subagentElapsedMs(item, now)
-  const msText = elapsed !== null ? formatWorkDuration(elapsed) : ''
+  const msText = subagentDurationText(item, now)
   if (row.msText !== msText) {
     row.ms.textContent = msText
     row.ms.hidden = msText === ''
@@ -282,7 +319,7 @@ function updateSubagentRow(
   if (row.previewText !== preview) {
     row.preview.textContent = preview
     row.preview.hidden = preview === ''
-    row.preview.dataset.tone = error !== '' ? 'error' : 'text'
+    row.preview.dataset.tone = error !== '' ? 'error' : item.task?.trim() ? 'task' : 'text'
     if (preview !== '') row.preview.dataset.tip = preview
     else delete row.preview.dataset.tip
     row.previewText = preview
@@ -291,14 +328,6 @@ function updateSubagentRow(
   row.el.dataset.static = expandable ? '0' : '1'
   row.chev.hidden = !expandable
   if (!expandable && row.el.open) row.el.open = false
-}
-
-function subagentsSignatureOf(subagents: readonly AiSubagentInfo[], now: number): string {
-  return JSON.stringify(subagents.map(item => [
-    item.id, item.name ?? '', item.status, item.text, item.error ?? '',
-    item.startedAt ?? null, item.completedAt ?? null, item.toolId ?? '',
-    item.status === 'running' ? Math.floor(now / 1000) : 0,
-  ]))
 }
 
 /** 真实思考文本按空行分段；段内单换行由 CSS pre-wrap 保留，不解析 HTML/Markdown。 */
@@ -325,6 +354,8 @@ export interface AssistantWorkViewOptions {
   interactive?: boolean
   onToggle?: (open: boolean) => void
   onOpenSubagent?: (item: AiSubagentInfo) => void
+  /** Opens the shared agents panel without changing work disclosure state. */
+  onShowSubagents?: () => void
 }
 
 export interface AssistantWorkView {
@@ -441,12 +472,6 @@ function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
   if (row.el.title !== tip) row.el.title = tip
 }
 
-function toolsSignatureOf(tools: readonly AiToolInfo[]): string {
-  return JSON.stringify(tools.map(tool => [
-    tool.id, tool.name, tool.args, tool.status, tool.output, typeof tool.ms === 'number' ? tool.ms : null,
-  ]))
-}
-
 export function createAssistantWorkView(
   snapshot: AssistantWorkSnapshot,
   options: AssistantWorkViewOptions = {},
@@ -470,19 +495,33 @@ export function createAssistantWorkView(
   const tools = el('div', '', 'batch-work-tools')
   const subagents = el('div', '', 'batch-work-subagents')
   subagents.setAttribute('aria-label', t('ui.ai.work.subagents'))
+  const agentsOverview = el('button', '', 'batch-work-agents-overview')
+  agentsOverview.type = 'button'
+  const agentsIcon = el('span', '', 'batch-work-agents-icon')
+  renderIcon(agentsIcon, 'lucide:bot', 'bot', 'sm')
+  const counts = el('span', '', 'batch-work-agent-counts ui-ellipsis')
+  const task = el('span', '', 'batch-work-agent-preview ui-ellipsis')
+  const arrow = el('span', '', 'batch-work-agents-icon')
+  renderIcon(arrow, 'lucide:chevron-right', 'chevron-right', 'sm')
+  agentsOverview.append(agentsIcon, counts, task, arrow)
+  agentsOverview.setAttribute('aria-label', t('ui.ai.work.agents.open'))
+  agentsOverview.title = t('ui.ai.work.agents.open')
+  agentsOverview.hidden = true
+  agentsOverview.disabled = !interactive || typeof options.onShowSubagents !== 'function'
   reasoning.hidden = true
   tools.hidden = true
   subagents.hidden = true
   body.append(reasoning, tools, subagents)
   panel.append(body)
-  root.append(head, panel)
+  root.append(head, agentsOverview, panel)
 
   let openState = options.open ?? false
   let summaryText = assistantWorkSummary(snapshot, options.now ?? Date.now())
   let headerIconName: IconName | '' = ''
   let lastReasoning = ''
-  let lastToolsKey = ''
-  let lastSubagentsKey = ''
+  let lastTools: readonly AiToolInfo[] | undefined
+  let lastSubagents: readonly AiSubagentInfo[] | undefined
+  let lastSubagentSecond = 0
   let hadContent = false
   let hasContentNow = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0 || subagentsOf(snapshot).length > 0
   const reasoningNodes: HTMLParagraphElement[] = []
@@ -503,11 +542,13 @@ export function createAssistantWorkView(
 
   const syncOpen = (): void => {
     root.dataset.empty = hasContentNow ? '0' : '1'
+    agentsOverview.hidden = !interactive || !lastSubagents?.length || openState || !options.onShowSubagents
     if (!interactive) {
       panel.hidden = !hasContentNow
       return
     }
     const expanded = hasContentNow && openState
+    if (head instanceof HTMLButtonElement) head.disabled = !hasContentNow
     head.setAttribute('aria-expanded', String(expanded))
     panel.hidden = !expanded
     chev.hidden = !hasContentNow
@@ -603,26 +644,42 @@ export function createAssistantWorkView(
       reasoning.hidden = next.reasoning.trim() === ''
       changed = true
     }
-    const linkedToolIds = new Set<string>()
-    for (const item of subs) {
-      if (item.toolId !== undefined && item.toolId !== '') linkedToolIds.add(item.toolId)
-    }
-    const visibleTools = linkedToolIds.size > 0
-      ? next.tools.filter(tool => !linkedToolIds.has(tool.id))
-      : next.tools
-    const toolsKey = toolsSignatureOf(visibleTools)
-    if (toolsKey !== lastToolsKey) {
+    const subagentsChanged = next.subagents !== lastSubagents
+    if (next.tools !== lastTools || subagentsChanged) {
+      const linked = new Set(subs.map(item => item.toolId).filter(Boolean))
+      const visibleTools = linked.size ? next.tools.filter(tool => !linked.has(tool.id)) : next.tools
       updateTools(visibleTools)
-      lastToolsKey = toolsKey
+      lastTools = next.tools
       tools.hidden = visibleTools.length === 0
       changed = true
     }
-    const subagentsKey = subagentsSignatureOf(subs, now)
-    if (subagentsKey !== lastSubagentsKey) {
+    const second = Math.floor(now / 1000)
+    if (subagentsChanged || (second !== lastSubagentSecond && subs.some(item => item.status === 'running'))) {
       updateSubagents(subs, now)
-      lastSubagentsKey = subagentsKey
+      lastSubagents = next.subagents
+      lastSubagentSecond = second
       subagents.hidden = subs.length === 0
       changed = true
+    }
+    if (subagentsChanged && subs.length) {
+      const runningAgents = subs.filter(item => item.status === 'running').length
+      const failedAgents = subs.filter(item => item.status === 'failed').length
+      const unreported = subs.filter(item => item.status === 'unreported').length
+      const labels = [t('ui.ai.work.agents.count', { n: subs.length })]
+      if (runningAgents) labels.push(t('ui.ai.work.agents.running', { n: runningAgents }))
+      if (failedAgents) labels.push(t('ui.ai.work.agents.failed', { n: failedAgents }))
+      if (unreported) labels.push(t('ui.ai.work.agents.unreported', { n: unreported }))
+      if (subs.every(item => item.status === 'completed')) labels.push(t('ui.ai.plan.complete'))
+      counts.textContent = labels.join(' · ')
+      const preview = subs.find(item => item.status === 'failed' && item.error?.trim())
+        ?? subs.find(item => item.status === 'running' && (item.task?.trim() || item.name?.trim()))
+        ?? subs.find(item => item.task?.trim() || item.name?.trim())
+      task.textContent = preview?.error || preview?.task || preview?.name || ''
+      task.hidden = !task.textContent
+      agentsOverview.setAttribute('aria-label', t('ui.ai.work.agents.open') + ' · ' + counts.textContent)
+      agentsOverview.dataset.count = String(subs.length)
+      agentsOverview.dataset.running = String(runningAgents)
+      agentsOverview.dataset.failed = String(failedAgents)
     }
     hasContentNow = hasContent
     hadContent = hasContent
@@ -638,6 +695,11 @@ export function createAssistantWorkView(
       openState = !openState
       syncOpen()
       options.onToggle?.(openState)
+    })
+    agentsOverview.addEventListener('click', event => {
+      event.preventDefault()
+      event.stopPropagation()
+      options.onShowSubagents?.()
     })
   }
 

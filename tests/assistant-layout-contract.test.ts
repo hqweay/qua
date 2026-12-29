@@ -153,7 +153,7 @@ test('助手空态提示文案已清理，保留配置模型入口与真实错�
   assert.match(ui, /this\.modelPermissionFooter\.append\(this\.permissionSlot\)/, '权限控件固定留在模型菜单下方 footer 并复用同一视图')
   assert.doesNotMatch(ui, /permissionDock|batch-permission-dock/, '输入框外不再预留权限 dock 或把槽搬回去')
   assert.doesNotMatch(ui, /permissionChipSlot|permissionChipView|mountPermissionChip|batch-permission-slot/, '输入区底部不再挂独立权限 chip，消除多余占位与 Tab 停靠')
-  assert.match(ui, /toolsRight\.append\(this\.modelPicker, this\.modelConfigBtn, this\.reasoningSlot, this\.queueBtn, this\.stopBtn, this\.sendBtn\)/, '输入区右侧仅保留模型、无模型配置入口、隐藏推理垫片及发送控制')
+  assert.match(ui, /toolsRight\.append\(this\.modelPicker, this\.modelConfigBtn, this\.reasoningSlot, this\.queueBtn, this\.sendBtn, this\.stopBtn\)/, '输入区右侧保留模型、配置入口、推理垫片和发送控制，运行中最右侧始终是停止')
   assert.match(ui, /this\.renderUserMessageBubble\(turn/, '发送后的用户消息走内联 token/附件渲染')
   assert.match(ui, /this\.renderMessageAttachment\(snapshot\)/, '附件快照在用户消息中呈现缩略图/文件卡片')
   assert.match(ui, /this\.modelConfigBtn = textIconButton\('settings', t\('ui\.ai\.batch\.config'\)/, '未配置模型仍保留「配置模型」按钮入口')

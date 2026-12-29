@@ -16,7 +16,7 @@ import { createIcon, renderIcon } from '../../view/icons.ts'
 import { renderIconPicker } from './icon-picker.ts'
 import type { Layers } from './layers.ts'
 import { dirPickButton, openDirMenu, setDirPickLabel, type DirOption } from '../chrome/dir-pick.ts'
-import { openAiReviewPending, type AiReviewOpenOpts, type AiReviewPending } from './ai-review.ts'
+import { aiReviewContext, openAiReviewPending, type AiReviewOpenOpts, type AiReviewPending } from './ai-review.ts'
 
 /** 一条待审阅的步骤；`current` 只用在 hover 与对照，不再把正文重复一遍 */
 export interface AiStepRow {
@@ -218,9 +218,10 @@ function iconStepEditor(
   return face
 }
 
-function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
+function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers, contextLabel?: string): void {
   host.classList.add('icon-proposals')
   host.dataset.aiStepsReady = ''
+  host.replaceChildren()
   const state: RowState[] = o.rows.map((r) => ({
     step: { cmd: r.step.cmd, args: { ...r.step.args } },
     checked: !r.conflict,
@@ -228,10 +229,13 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
   const title = document.createElement('div')
   title.className = 'icon-proposals-title'
   title.textContent = t('ui.ai.steps.title')
+  const context = aiReviewContext(contextLabel)
   const hint = document.createElement('p')
   hint.className = 'icon-proposals-hint'
   hint.textContent = t('ui.ai.steps.hint')
-  host.append(title, hint)
+  host.append(title)
+  if (context) host.append(context)
+  host.append(hint)
 
   const list = document.createElement('div')
   list.className = 'icon-proposals-list'

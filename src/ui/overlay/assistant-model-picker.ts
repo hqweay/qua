@@ -615,7 +615,9 @@ export function mountAssistantModelPicker(input: {
     option.dataset.value = item.value
     option.setAttribute('role', 'option')
     option.setAttribute('aria-selected', String(selected))
-    option.setAttribute('aria-label', item.label)
+    option.setAttribute('aria-label', item.model !== item.rawModel && !item.label.includes(item.model)
+      ? item.model + ' · ' + item.label
+      : item.label)
     option.title = item.label
     option.dataset.tip = item.label
     if (selected) option.dataset.selected = '1'

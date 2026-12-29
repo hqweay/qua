@@ -16,7 +16,7 @@ import {
 } from './assistant-completion-logic.ts'
 
 export interface AssistantCompletionOptions {
-  source: (ch: AssistantTriggerChar, query: string) => Row[]
+  source: (ch: AssistantTriggerChar, query: string, input?: HTMLTextAreaElement) => Row[]
 }
 
 let activeDismiss: ((clearSuppressed: boolean) => void) | null = null
@@ -245,7 +245,9 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
           renderLabel(label, row)
           const desc = document.createElement('span')
           desc.className = 'assistant-completion-desc ui-ellipsis'
-          desc.textContent = row.description ?? ''
+          desc.textContent = [row.description, row.hint]
+            .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+            .join(' · ')
           main.append(label, desc)
           const badge = document.createElement('span')
           badge.className = 'assistant-completion-badge ui-ellipsis'
@@ -415,7 +417,8 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     }
     let nextRows: Row[]
     try {
-      nextRows = opts.source(trigger.ch, trigger.query)
+      const input = trigger.ch === '/' && trigger.from === 0 ? el : undefined
+      nextRows = opts.source(trigger.ch, trigger.query, input)
     } catch {
       nextRows = []
     }

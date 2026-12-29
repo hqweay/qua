@@ -2538,21 +2538,8 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   flex-wrap: nowrap;
   gap: var(--ui-gap-1);
 }
-/* 卡头启停：开＝accent 实心态，关＝弱化，两态都靠颜色一眼分，不靠文字 */
-.ai-recipe-enabled[data-on='0'] {
-  color: var(--ui-text-tertiary);
-  opacity: 0.55;
-}
 .ai-recipe-empty {
   margin: 0;
-}
-.ai-recipe-editor {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--ui-dur-2) var(--ui-ease-out);
-}
-.ai-recipe-editor[data-open] {
-  grid-template-rows: 1fr;
 }
 .ai-recipe-editor-inner {
   min-height: 0;
@@ -2618,7 +2605,6 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-config-body,
-  .ai-recipe-editor,
   .ai-adv-caret {
     transition: none;
   }

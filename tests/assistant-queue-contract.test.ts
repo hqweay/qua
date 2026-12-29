@@ -50,7 +50,7 @@ test('引导语义契约：中断当前 run、取消挂起提问卡、保留原�
 
   const lateChecks = wiring.match(/if \(phase !== run\) return/g) ?? []
   assert.ok(lateChecks.length >= 3, '三路 await d.ask 之后都以 phase 身份忽略迟到响应')
-  assert.match(wiring, /if \(live !== owner \|\| phase !== run\) return/, '流事件同时校验 live owner 与 phase，旧 run 事件不写入引导轮')
+  assert.match(wiring, /bindLiveEvents\(runId, d\.onStream, \(\) => live === owner && phase === run,/, '流事件同时校验 live owner 与 phase，旧 run 事件不写入引导轮')
   assert.match(wiring, /cancelGenerating = undefined\s*clearPendingRun\(meta\.runId\)\s*d\.cancel\(meta\.runId\)/, '引导中止旧 runId')
   assert.match(wiring, /if \(phase !== run\) return\n\s*cancelGenerating = undefined/, '旧 run 返回后先检查 phase 再清理')
 })
@@ -89,7 +89,7 @@ test('队列 UI 契约：composer 顶部队列、纯文本安全、编辑/移除
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
 
-  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列面板位于 composer 顶部且不遮输入')
+  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.noteWriter\.panel, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列面板位于 composer 顶部且不遮输入')
   assert.match(ui, /const QUEUE_VISIBLE_ROWS = 3/, '队列最多显示 3 条后折叠')
   assert.match(ui, /const visible = this\.queueShowAll \? view\.items : view\.items\.slice\(0, QUEUE_VISIBLE_ROWS\)/, '折叠按前三条渲染，展开显示全部')
   assert.match(ui, /t\(this\.queueShowAll \? 'ui\.ai\.queue\.collapse' : 'ui\.ai\.queue\.showAll', \{[\s\S]*?n: view\.items\.length/, '折叠/展开按钮走字典并显示条数')

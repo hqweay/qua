@@ -4,7 +4,7 @@ import { checkWidget, widgetCodeOf, widgetQueries, writeWidget } from '../src/co
 import { HTML_SKILL_TEXT } from '../src/core/fixtures/html-skill.ts'
 import { normalizePrefs } from '../src/core/storage/prefs.ts'
 import type { SqlReply } from '../src/core/query/sql.ts'
-import { HTML_BLOCK_LANG, parseWidgetMessage, WIDGET_CSP, WIDGET_MAX_H, WIDGET_MIN_H, WIDGET_PARTITION, widgetHeight, widgetPage } from '../src/core/widget/widget.ts'
+import { HTML_BLOCK_LANG, parseWidgetMessage, WIDGET_CSP, WIDGET_MAX_H, WIDGET_MAX_SOURCE, WIDGET_MIN_H, WIDGET_PARTITION, widgetHeight, widgetPage } from '../src/core/widget/widget.ts'
 
 const OK: SqlReply = { status: 'ok', columns: ['a'], rows: [[1]], total: 1, exact: true }
 const fence = (code: string, lang: string = HTML_BLOCK_LANG) => `\`\`\`${lang}\n${code}\n\`\`\``
@@ -80,10 +80,66 @@ test('页面里的 SQL 逐条检查加试跑；页面本身一行都不执行', 
   assert.equal(s.ran.length, 2)
 })
 
+test('小工具校验期间取消后，迟到的 SQL 结果不触发第二条查询或模型重试', async () => {
+  const controller = new AbortController()
+  let finishRun!: (reply: SqlReply) => void
+  let askCount = 0
+  let runCount = 0
+  const writing = writeWidget({ need: '看板', code: '', error: '' }, {
+    ask: async () => {
+      askCount++
+      return { ok: true, text: fence('<script>qua.query("select 1"); qua.query("select 2")</script>'), reason: '' }
+    },
+    run: async () => {
+      runCount++
+      return new Promise<SqlReply>((resolve) => { finishRun = resolve })
+    },
+    vocab: { tags: ['读书'], fields: [] },
+    today: '2026-12-27',
+    control: { signal: controller.signal },
+  })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  controller.abort()
+  finishRun(OK)
+  assert.equal((await writing).status, 'cancelled')
+  assert.equal(askCount, 1)
+  assert.equal(runCount, 1)
+})
+
 test('提示词里两份交付要求以小工具这份收尾', async () => {
   const s = stage([fence('<p>1</p>')])
   await writeWidget({ need: 'x', code: '', error: '' }, s.deps)
   const system = s.asked[0]!.split('\n@@\n')[0]!
   assert.ok(system.endsWith(HTML_SKILL_TEXT.output))
   assert.ok(system.lastIndexOf('```sql') < system.lastIndexOf('```qua-html'))
+})
+
+test('HTML fenced draft 只投影代码正文，闭合整稿仍按原提取器成功', async () => {
+  const previews: string[] = []
+  const r = await writeWidget({ need: 'x', code: '', error: '' }, {
+    ...stage([]).deps,
+    ask: async (_system, _user, control) => {
+      control?.preview?.('A widget:\n```qua-html')
+      control?.preview?.('A widget:\n```qua-html\n<div>')
+      control?.preview?.('A widget:\n```qua-html\n<div></div>\n``')
+      return { ok: true, text: 'A widget:\n```qua-html\n<div></div>\n```\n', reason: '' }
+    },
+    control: { preview: (text) => previews.push(text) },
+  })
+  assert.equal(r.status, 'ok')
+  assert.deepEqual(previews, ['', '', '<div>', '<div></div>', '<div></div>'])
+})
+
+test('超出 HTML 源长度的模型稿不能成功返回或进入 SQL 校验', async () => {
+  let runs = 0
+  const tooLong = `<p>${'x'.repeat(WIDGET_MAX_SOURCE)}</p>`
+  const r = await writeWidget({ need: 'x', code: '', error: '' }, {
+    ask: async () => ({ ok: true, text: fence(tooLong), reason: '' }),
+    run: async () => { runs++; return OK },
+    vocab: { tags: ['读书'], fields: [] },
+    today: '2026-12-27',
+  })
+  assert.equal(r.status, 'gave-up')
+  if (r.status === 'gave-up') assert.match(r.detail, /小工具没能装进来，代码可能太长了/)
+  assert.equal(runs, 0)
 })

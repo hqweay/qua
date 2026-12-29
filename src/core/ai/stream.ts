@@ -5,7 +5,9 @@
  * 「什么是正文、什么是思考、什么是工具事件」。思考与工具事件只来自真实上游事件，
  * 不在缺数据时补造。
  */
-import type { CliAgentId } from './config.ts'
+import type { AiHttpProtocol, CliAgentId } from './config.ts'
+import { httpChatResult, httpUsageOf, nativeHttpStop } from './http-protocol.ts'
+import { normalizeAcpCommands, type AcpCommand } from './acp-commands.ts'
 import { extractAiErrorText } from './provider.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './output-speed.ts'
 import {
@@ -14,7 +16,6 @@ import {
   normalizeClaudeUsage,
   normalizeCodexUsage,
   normalizeDshUsage,
-  normalizeHttpUsage,
   normalizeOpenCodeStepUsage,
   normalizePiUsage,
   type AiUsageExtra,
@@ -23,6 +24,7 @@ import {
   applyAiSubagentEvent, normalizeAiSubagentEvent,
   type AiSubagentEvent, type AiSubagentInfo, type AiSubagentStatus,
 } from './subagents.ts'
+import { codexTodoPlanEvent, normalizeAiPlan, sameAiPlan, type AiPlan } from './plan.ts'
 
 export type AiToolStatus = 'running' | 'awaiting-approval' | 'success' | 'failed' | 'denied'
 
@@ -37,8 +39,8 @@ export interface AiToolInfo {
 }
 
 export type AiStreamEvent =
-  | { type: 'text'; delta: string }
-  | { type: 'reasoning'; delta: string }
+  | { type: 'text'; delta: string; replace?: true }
+  | { type: 'reasoning'; delta: string; replace?: true }
   | {
     type: 'tool'
     id: string
@@ -50,6 +52,8 @@ export type AiStreamEvent =
   }
   | { type: 'reset' }
   | { type: 'status'; state: 'reconnecting' }
+  | { type: 'plan'; plan: AiPlan | null }
+  | { type: 'acp-commands'; commands: AcpCommand[] }
   | AiSubagentEvent
 
 export interface AssistantStreamState {
@@ -58,11 +62,17 @@ export interface AssistantStreamState {
   tools: AiToolInfo[]
   /** 提供方原生子代理的真实进度与回复（与主回答隔离，按 id 去重） */
   subagents: AiSubagentInfo[]
+  plan?: AiPlan
   approvalTool: string | null
   /** 最近一次真实事件种类；未收到任何事件时为 none */
   lastKind: 'none' | 'text' | 'reasoning' | 'tool'
   /** 当前尝试因连接中断重试中的真实状态（非助手内容） */
   notice: 'reconnecting' | null
+}
+
+/** Partial prose and reasoning alone cannot stand in for a completed response. */
+export function hasAssistantProgress(work: Pick<Partial<AssistantStreamState>, 'tools' | 'subagents' | 'plan'>): boolean {
+  return Boolean(work.plan || work.tools?.length || work.subagents?.length)
 }
 
 export const AI_STREAM_TEXT_MAX = 200_000
@@ -76,7 +86,10 @@ export function createAssistantStreamState(): AssistantStreamState {
 
 function clipText(text: string, max: number): string {
   if (text.length <= max) return text
-  return text.slice(0, max) + '…'
+  if (max <= 0) return ''
+  // 标记占一格；跨界的代理对要保留完整，重复裁剪也必须得到同一前缀。
+  const end = (text.codePointAt(max - 2) ?? 0) > 0xffff ? max : max - 1
+  return text.slice(0, end) + '…'
 }
 
 export function sanitizeToolText(value: unknown, max = AI_TOOL_FIELD_MAX): string {
@@ -121,12 +134,23 @@ export function normalizeAiStreamEvent(raw: unknown): AiStreamEvent | null {
   const o = raw as Record<string, unknown>
   if (o.type === 'reset') return { type: 'reset' }
   if (o.type === 'status' && o.state === 'reconnecting') return { type: 'status', state: 'reconnecting' }
+  if (o.type === 'plan') {
+    if (o.plan === null) return { type: 'plan', plan: null }
+    const plan = normalizeAiPlan(o.plan)
+    return plan ? { type: 'plan', plan } : null
+  }
+  if (o.type === 'acp-commands') {
+    const commands = normalizeAcpCommands(o.commands)
+    return commands === null ? null : { type: 'acp-commands', commands }
+  }
   if (o.type === 'subagent') return normalizeAiSubagentEvent(o)
   if (o.type === 'text' && typeof o.delta === 'string') {
-    return o.delta === '' ? null : { type: 'text', delta: clipText(o.delta, AI_STREAM_TEXT_MAX) }
+    if (o.delta === '' && o.replace !== true) return null
+    return { type: 'text', delta: clipText(o.delta, AI_STREAM_TEXT_MAX), ...(o.replace === true ? { replace: true } : {}) }
   }
   if (o.type === 'reasoning' && typeof o.delta === 'string') {
-    return o.delta === '' ? null : { type: 'reasoning', delta: clipText(o.delta, AI_STREAM_REASONING_MAX) }
+    if (o.delta === '' && o.replace !== true) return null
+    return { type: 'reasoning', delta: clipText(o.delta, AI_STREAM_REASONING_MAX), ...(o.replace === true ? { replace: true } : {}) }
   }
   if (o.type === 'tool' && typeof o.id === 'string' && o.id.trim() !== '') {
     const status = o.status
@@ -159,22 +183,47 @@ export function parseAiStreamEnvelope(raw: unknown): AiStreamEnvelope | null {
   return event ? { runId: o.runId, event } : null
 }
 
+function redactPlan(plan: AiPlan | null, redact: (text: string) => string): AiPlan | null {
+  if (plan === null) return null
+  return normalizeAiPlan({
+    steps: plan.steps.map(step => ({ step: redact(step.step), status: step.status })),
+    ...(plan.explanation !== undefined ? { explanation: redact(plan.explanation) } : {}),
+  }) ?? null
+}
+
 /** 主进程向渲染层发流前统一脱敏；身份字段（子会话/工具/提供方）必须原样保留以便去重与续接。 */
 export function sanitizeAiStreamEventForIpc(
   event: AiStreamEvent,
   redact: (text: string) => string,
 ): AiStreamEvent {
   if (event.type === 'text' || event.type === 'reasoning') {
-    return { type: event.type, delta: redact(event.delta) }
+    return { type: event.type, delta: redact(event.delta), ...(event.replace === true ? { replace: true } : {}) }
   }
   if (event.type === 'reset') return { type: 'reset' }
   if (event.type === 'status') return { type: 'status', state: event.state }
+  if (event.type === 'plan') return { type: 'plan', plan: redactPlan(event.plan, redact) }
+  if (event.type === 'acp-commands') {
+    const commands: AcpCommand[] = []
+    for (const command of event.commands) {
+      if (redact(command.name) !== command.name) continue
+      const normalized = normalizeAcpCommands([{
+        name: command.name,
+        description: redact(command.description),
+        ...(command.hint !== undefined ? { hint: redact(command.hint) } : {}),
+      }])
+      if (normalized) commands.push(...normalized)
+    }
+    return { type: 'acp-commands', commands }
+  }
   if (event.type === 'subagent') {
     return {
       type: 'subagent',
       id: redact(event.id),
       ...(event.name !== undefined ? { name: redact(event.name) } : {}),
       ...(event.status !== undefined ? { status: event.status } : {}),
+      ...(event.model !== undefined ? { model: redact(event.model) } : {}),
+      ...(event.plan !== undefined ? { plan: redactPlan(event.plan, redact) } : {}),
+      ...(event.restart !== undefined ? { restart: event.restart } : {}),
       ...(event.delta !== undefined ? { delta: redact(event.delta) } : {}),
       ...(event.text !== undefined ? { text: redact(event.text) } : {}),
       ...(event.error !== undefined ? { error: redact(event.error) } : {}),
@@ -204,15 +253,27 @@ export function applyAiStreamEvent(
   if (!event) return state
   if (event.type === 'reset') return createAssistantStreamState()
   if (event.type === 'status') return { ...state, notice: 'reconnecting' }
+  if (event.type === 'plan') {
+    if (event.plan === null) {
+      if (state.plan === undefined) return state
+      const { plan: _plan, ...rest } = state
+      return rest
+    }
+    if (sameAiPlan(state.plan, event.plan)) return state
+    return { ...state, plan: event.plan }
+  }
+  if (event.type === 'acp-commands') return state
   if (event.type === 'subagent') {
     const subagents = applyAiSubagentEvent(state.subagents, event)
     return subagents === state.subagents ? state : { ...state, subagents }
   }
   if (event.type === 'text') {
-    return { ...state, text: clipText(state.text + event.delta, AI_STREAM_TEXT_MAX), notice: null, lastKind: 'text' }
+    const text = event.replace === true ? event.delta : state.text + event.delta
+    return { ...state, text: clipText(text, AI_STREAM_TEXT_MAX), notice: null, lastKind: 'text' }
   }
   if (event.type === 'reasoning') {
-    return { ...state, reasoning: clipText(state.reasoning + event.delta, AI_STREAM_REASONING_MAX), notice: null, lastKind: 'reasoning' }
+    const reasoning = event.replace === true ? event.delta : state.reasoning + event.delta
+    return { ...state, reasoning: clipText(reasoning, AI_STREAM_REASONING_MAX), notice: null, lastKind: 'reasoning' }
   }
   const tools = [...state.tools]
   let index = tools.findIndex(tool => tool.id === event.id)
@@ -257,42 +318,81 @@ export function nextToolId(seq: number): string {
   return `cli-tool-${seq}`
 }
 
-/**
- * 从证据问答的流式 JSON 原文里提取 `answer` 字符串的已到达前缀。
- * 只用于流式预览；最终回答仍以完整 JSON 解析与引用核对为准，解析不完整时返回已解出的部分。
- */
-export function extractStreamingJsonAnswer(raw: string): string {
-  if (typeof raw !== 'string' || raw === '') return ''
-  const key = /"answer"\s*:\s*"/.exec(raw)
-  if (!key) return ''
-  let out = ''
-  for (let i = key.index + key[0].length; i < raw.length; i++) {
-    const ch = raw[i]!
-    if (ch === '"') break
-    if (ch !== '\\') {
-      out += ch
-      continue
-    }
-    const next = raw[i + 1]
-    if (next === undefined) break
-    if (next === 'u') {
-      const hex = raw.slice(i + 2, i + 6)
-      if (!/^[0-9a-fA-F]{4}$/.test(hex)) break
-      out += String.fromCharCode(parseInt(hex, 16))
-      i += 5
-      continue
-    }
-    const map: Record<string, string> = {
-      '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t',
-    }
-    if (next in map) {
-      out += map[next]!
-      i += 1
-      continue
-    }
-    break
+function previewString(value: string): string {
+  const last = value.charCodeAt(value.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? value.slice(0, -1) : value
+}
+
+// 未闭合的转义序列属于下一帧。其余部分交回 JSON.parse，预览和最终回复共用同一套转义语义。
+function jsonStringEnd(raw: string, start: number): number {
+  const boundary = /["\\]/g
+  boundary.lastIndex = start + 1
+  for (let match; (match = boundary.exec(raw));) {
+    if (match[0] === '"') return match.index
+    const next = boundary.lastIndex
+    if (next === raw.length || (next + 5 > raw.length && /^u[\da-f]{0,3}$/i.test(raw.slice(next)))) return match.index
+    boundary.lastIndex++
   }
-  return out
+  return raw.length
+}
+
+function skipJsonValue(raw: string, start: number): number {
+  let depth = 0
+  for (let i = start; i < raw.length; i++) {
+    const char = raw[i]
+    if (char === '"') {
+      i = jsonStringEnd(raw, i)
+      if (raw[i] !== '"') return raw.length
+    } else if (depth === 0 && (char === ',' || char === '}')) return i
+    else if (char === '{' || char === '[') depth++
+    else if (char === '}' || char === ']') depth--
+  }
+  return raw.length
+}
+
+/** 材料问答只预览根对象的 answer，引用与嵌套字段不应成为正文。 */
+export function extractStreamingJsonAnswer(raw: string): string {
+  if (typeof raw !== 'string') return ''
+  let index = 0
+  const whitespace = (): void => {
+    while (index < raw.length && /[ \t\r\n]/.test(raw[index]!)) index++
+  }
+  whitespace()
+  if (raw[index++] !== '{') return ''
+  let answer = ''
+  try {
+    for (;;) {
+      whitespace()
+      if (index === raw.length || raw[index] === '}') return answer
+      if (raw[index] !== '"') return ''
+      const keyEnd = jsonStringEnd(raw, index)
+      if (raw[keyEnd] !== '"') return answer
+      const key: unknown = JSON.parse(raw.slice(index, keyEnd + 1))
+      index = keyEnd + 1
+      whitespace()
+      if (index === raw.length) return answer
+      if (raw[index++] !== ':') return ''
+      whitespace()
+      if (key === 'answer') {
+        if (raw[index] !== '"') return ''
+        const end = jsonStringEnd(raw, index)
+        const value: string = JSON.parse(raw.slice(index, end) + '"')
+        if (raw[end] !== '"') return previewString(value)
+        answer = value
+        index = end + 1
+      } else {
+        const end = skipJsonValue(raw, index)
+        if (end === raw.length) return answer
+        JSON.parse(raw.slice(index, end))
+        index = end
+      }
+      whitespace()
+      if (index === raw.length || raw[index] === '}') return answer
+      if (raw[index++] !== ',') return ''
+    }
+  } catch {
+    return ''
+  }
 }
 
 /* ------------------------------------------------------------ HTTP SSE 解码 */
@@ -302,9 +402,9 @@ export interface ChatSseDecoder {
   end(): AiStreamEvent[]
   /** 收到终止 error 事件/JSON 时的错误摘要（只供内部分类，不作正文，也不直接上屏） */
   errorText(): string
-  /** 收到明确的 `[DONE]` 终止标记：外层可停止读取并释放底层响应体 */
+  /** 收到 `[DONE]` 或解码失败：外层无需继续读取 */
   done(): boolean
-  /** 协议层已完整结束（`[DONE]` 或 finish_reason）；EOF 时据此拒绝半截流 */
+  /** 有协议完结证据（`[DONE]` 或 finish_reason）；EOF 时据此拒绝半截流 */
   complete(): boolean
   result(options?: { allowTruncated?: boolean }): {
     text: string | null
@@ -431,21 +531,46 @@ export function createThinkTagSplitter(): ThinkTagSplitter {
   }
 }
 
-export function createChatSseDecoder(): ChatSseDecoder {
+export function createChatSseDecoder(protocol: AiHttpProtocol = 'chat-completions'): ChatSseDecoder {
+  // The transport budget leaves framing headroom over the 2M-character answer budget.
+  const MAX_SSE_EVENT_CHARS = 2_100_000
+  const MAX_SSE_EVENT_LINES = 16_384
+  // Preview state is capped at 200k elsewhere; valid final answers may be ten times larger.
+  const MAX_SSE_TEXT_CHARS = 2_000_000
   const think = createThinkTagSplitter()
-  let buffer = ''
   let dataLines: string[] = []
+  let dataCost = 0
+  let lineParts: string[] | null = []
+  let lineLength = 0
+  let skipLf = false
   let seenDone = false
   let sawFinish = false
-  let sawText = false
-  let sawMessage = false
+  let textSource: 'none' | 'delta' | 'whole' = 'none'
   let truncated = false
   let failed = false
   let capturedErrorText = ''
   let text = ''
-  let messageText = ''
+  let wholeReasoning = ''
   let sawReasoning = false
   let usage: AiUsageTokens | undefined
+  let responsesTextSnapshot: string | null = null
+
+  const rememberUsage = (next: AiUsageTokens | undefined): void => {
+    if (!next) return
+    const previousExtra = usage?.extra
+    const nextExtra = next.extra
+    if (!previousExtra || !nextExtra) {
+      usage = { ...usage, ...next }
+      return
+    }
+    const mergedExtra: AiUsageExtra = {
+      ...previousExtra,
+      ...nextExtra,
+      detail: { ...previousExtra.detail, ...nextExtra.detail },
+    }
+    usage = { ...aiUsageFromExtra(mergedExtra), ...next }
+    usage.extra = mergedExtra
+  }
 
   const noteError = (value: unknown): void => {
     const raw = errorTextOf(value)
@@ -455,8 +580,75 @@ export function createChatSseDecoder(): ChatSseDecoder {
     capturedErrorText = capturedErrorText === '' ? next : `${capturedErrorText} ${next}`.slice(0, 4000)
   }
 
+  const appendText = (value: string): void => {
+    if (value === '') return
+    if (text.length + value.length > MAX_SSE_TEXT_CHARS) {
+      failed = true
+      return
+    }
+    text += value
+  }
+
+  const replaceWholeText = (value: string, events: AiStreamEvent[]): boolean => {
+    if (value.length > MAX_SSE_TEXT_CHARS) {
+      failed = true
+      return false
+    }
+    if (textSource === 'delta' || value === text) return false
+    const reset = textSource === 'whole' && text !== '' && !value.startsWith(text)
+    if (reset) {
+      events.push({ type: 'reset' })
+    }
+    const delta = textSource === 'whole' && value.startsWith(text) ? value.slice(text.length) : value
+    text = value
+    textSource = 'whole'
+    if (delta !== '') events.push({ type: 'text', delta })
+    return reset
+  }
+
+  const replaceWholeReasoning = (value: string, events: AiStreamEvent[], textWasReset: boolean): void => {
+    if (sawReasoning) return
+    if (value === wholeReasoning) {
+      if (textWasReset && value !== '') events.push({ type: 'reasoning', delta: value })
+      return
+    }
+    if (!textWasReset && wholeReasoning !== '' && value.startsWith(wholeReasoning)) {
+      const delta = value.slice(wholeReasoning.length)
+      wholeReasoning = value
+      if (delta !== '') events.push({ type: 'reasoning', delta })
+      return
+    }
+    if (!textWasReset && wholeReasoning !== '') {
+      events.push({ type: 'reset' })
+      if (text !== '') events.push({ type: 'text', delta: text })
+    }
+    wholeReasoning = value
+    if (value !== '') events.push({ type: 'reasoning', delta: value })
+  }
+
+  const settleResponsesText = (value: string | null, events: AiStreamEvent[]): void => {
+    if (value === null || value === text) return
+    if (textSource !== 'delta') {
+      replaceWholeText(value, events)
+      return
+    }
+    if (value.startsWith(text)) {
+      const missing = value.slice(text.length)
+      if (missing !== '') {
+        appendText(missing)
+        events.push({ type: 'text', delta: missing })
+      }
+      return
+    }
+    events.push({ type: 'reset' })
+    text = ''
+    textSource = 'whole'
+    replaceWholeText(value, events)
+  }
+
   const handleObject = (o: Record<string, unknown>, events: AiStreamEvent[]): void => {
-    if (o.type === 'error' || o.type === 'response.failed') {
+    const type = typeof o.type === 'string' ? o.type : ''
+    if (type === 'error' || type === 'response.failed' || type === 'response.cancelled') {
       failed = true
       const response = o.response && typeof o.response === 'object' && !Array.isArray(o.response)
         ? o.response as Record<string, unknown>
@@ -464,7 +656,7 @@ export function createChatSseDecoder(): ChatSseDecoder {
       noteError(o.error ?? response?.error ?? o.message ?? o)
       return
     }
-    if (o.error !== undefined && o.choices === undefined) {
+    if (o.error !== undefined && o.error !== null && o.choices === undefined) {
       failed = true
       noteError(o.error)
       return
@@ -472,10 +664,157 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (failed) return
     const rawUsage = o.usage
     if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
-      const extra = normalizeHttpUsage(rawUsage, 'http.sse.usage')
-      const next = aiUsageFromExtra(extra) ?? normalizeAiUsage(rawUsage)
-      if (next) usage = next
+      rememberUsage(httpUsageOf(rawUsage, protocol, 'http.sse.usage') ?? normalizeAiUsage(rawUsage))
     }
+
+    if (protocol === 'responses') {
+      if (type === 'response.incomplete' || type === 'response.completed') {
+        const response = objectField(o.response)
+        const incomplete = objectField(response?.incomplete_details)
+        const reason = response?.status ?? (type === 'response.incomplete' || incomplete ? 'incomplete' : 'completed')
+        const stop = nativeHttpStop(protocol, reason, incomplete?.reason)
+        if ((response?.error !== undefined && response.error !== null) || stop === 'failed') {
+          failed = true
+          noteError(response?.error ?? incomplete?.reason ?? reason)
+          return
+        }
+        truncated = stop === 'truncated' || type === 'response.incomplete' || incomplete !== null
+        sawFinish = true
+        seenDone = true
+        rememberUsage(httpUsageOf(response?.usage, 'responses', 'http.sse.usage'))
+        const finalText = httpChatResult(response, 'responses', { allowTruncated: true }).text
+        settleResponsesText(finalText ?? responsesTextSnapshot, events)
+        return
+      }
+      if (type === 'response.output_text.delta') {
+        if (typeof o.delta === 'string') {
+          const split = think.push(o.delta)
+          if (split.reasoning !== '') {
+            sawReasoning = true
+            events.push({ type: 'reasoning', delta: split.reasoning })
+          }
+          if (split.text !== '') {
+            if (textSource === 'whole') { events.push({ type: 'reset' }); text = '' }
+            textSource = 'delta'
+            appendText(split.text)
+            events.push({ type: 'text', delta: split.text })
+          }
+        }
+        return
+      }
+      if (type === 'response.output_text.done') {
+        if (typeof o.text === 'string') responsesTextSnapshot = o.text
+        return
+      }
+      if (type === 'response.reasoning_summary_text.delta') {
+        if (typeof o.delta === 'string' && o.delta !== '') {
+          sawReasoning = true
+          events.push({ type: 'reasoning', delta: o.delta })
+        }
+        return
+      }
+      // Responses API has many non-text events. Only documented client-visible text
+      // deltas and the completed response snapshot contribute to the answer.
+      return
+    }
+
+    if (protocol === 'anthropic') {
+      if (type === 'message_delta') {
+        const delta = objectField(o.delta)
+        const stopReason = delta?.stop_reason
+        if (typeof stopReason === 'string' && stopReason !== '') {
+          const stop = nativeHttpStop(protocol, stopReason)
+          if (stop === 'failed') {
+            failed = true
+            noteError(stopReason)
+            return
+          }
+          sawFinish = true
+          truncated = stop === 'truncated'
+        }
+        return
+      }
+      if (type === 'message_stop') {
+        sawFinish = true
+        seenDone = true
+        return
+      }
+      if (type === 'content_block_start') {
+        const block = objectField(o.content_block)
+        if (block?.type === 'text' && typeof block.text === 'string' && block.text !== '') {
+          textSource = 'delta'
+          appendText(block.text)
+          events.push({ type: 'text', delta: block.text })
+        } else if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking !== '') {
+          sawReasoning = true
+          events.push({ type: 'reasoning', delta: block.thinking })
+        }
+        return
+      }
+      if (type === 'content_block_delta') {
+        const delta = objectField(o.delta)
+        if (delta?.type === 'text_delta' && typeof delta.text === 'string') {
+          textSource = 'delta'
+          appendText(delta.text)
+          if (delta.text !== '') events.push({ type: 'text', delta: delta.text })
+        } else if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string') {
+          sawReasoning = true
+          if (delta.thinking !== '') events.push({ type: 'reasoning', delta: delta.thinking })
+        }
+        return
+      }
+      // message_start carries authoritative input usage; other block data is not user text.
+      if (type === 'message_start') {
+        const message = objectField(o.message)
+        const startedUsage = objectField(message?.usage)
+        if (startedUsage) {
+          rememberUsage(httpUsageOf(startedUsage, 'anthropic', 'http.sse.usage') ?? normalizeAiUsage(startedUsage))
+        }
+      }
+      return
+    }
+
+    if (protocol === 'gemini') {
+      const blocked = objectField(o.promptFeedback)?.blockReason
+      if (blocked) {
+        failed = true
+        noteError(blocked)
+        return
+      }
+      rememberUsage(httpUsageOf(o.usageMetadata, 'gemini', 'http.sse.usage'))
+      const candidates = Array.isArray(o.candidates) ? o.candidates : []
+      const candidate = objectField(candidates[0])
+      if (candidate) {
+        const finish = candidate.finishReason
+        if (typeof finish === 'string' && finish !== '') {
+          const stop = nativeHttpStop(protocol, finish)
+          if (stop === 'failed') {
+            failed = true
+            noteError(finish)
+            return
+          }
+          sawFinish = true
+          seenDone = true
+          truncated = stop === 'truncated'
+        }
+        const content = objectField(candidate.content)
+        if (!Array.isArray(content?.parts)) return
+        for (const rawPart of content.parts) {
+          const part = objectField(rawPart)
+          if (!part || typeof part.text !== 'string' || part.text === '') continue
+          if (part.thought === true) {
+            sawReasoning = true
+            events.push({ type: 'reasoning', delta: part.text })
+          } else {
+            textSource = 'delta'
+            appendText(part.text)
+            events.push({ type: 'text', delta: part.text })
+          }
+        }
+      }
+      return
+    }
+
     const choices = o.choices
     if (!Array.isArray(choices) || choices.length === 0) return
     const first = choices[0]
@@ -496,8 +835,14 @@ export function createChatSseDecoder(): ChatSseDecoder {
         events.push({ type: 'reasoning', delta: reasoning })
       }
       if (parts !== null) {
-        sawText = true
-        text += split.text
+        if (parts.text !== '' && textSource !== 'delta') {
+          if (textSource === 'whole') {
+            events.push({ type: 'reset' })
+            text = ''
+          }
+          textSource = 'delta'
+        }
+        if (textSource === 'delta') appendText(split.text)
         if (split.text !== '') events.push({ type: 'text', delta: split.text })
       }
     }
@@ -507,18 +852,15 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (message) {
       const parts = textPartsOf(message.content)
       if (parts !== null) {
-        sawMessage = true
         const whole = createThinkTagSplitter()
         const head = whole.push(parts.text)
         const tail = whole.end()
-        messageText = head.text + tail.text
+        const textWasReset = replaceWholeText(head.text + tail.text, events)
         const thought = `${extractReasoningField(message)}${parts.reasoning}${head.reasoning}${tail.reasoning}`
-        // 流里已经给过的，收尾那份整段会再重复一次
-        if (thought !== '' && !sawReasoning) events.push({ type: 'reasoning', delta: thought })
+        replaceWholeReasoning(thought, events, textWasReset)
       }
     } else if (typeof choice.text === 'string') {
-      sawMessage = true
-      messageText = choice.text
+      replaceWholeText(choice.text, events)
     }
   }
 
@@ -526,8 +868,11 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (dataLines.length === 0) return
     const raw = dataLines.join('\n').trim()
     dataLines = []
-    if (raw === '' || raw === '[DONE]') {
-      if (raw === '[DONE]') seenDone = true
+    dataCost = 0
+    if (raw === '') return
+    if (raw === '[DONE]') {
+      if (protocol === 'chat-completions') seenDone = true
+      else failed = true
       return
     }
     if (seenDone) return
@@ -535,58 +880,95 @@ export function createChatSseDecoder(): ChatSseDecoder {
     try {
       parsed = JSON.parse(raw)
     } catch {
+      failed = true
       return
     }
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       handleObject(parsed as Record<string, unknown>, events)
-    }
+    } else failed = true
   }
 
   const processLine = (line: string, events: AiStreamEvent[]): void => {
-    const clean = line.endsWith('\r') ? line.slice(0, -1) : line
+    const clean = line
     if (clean === '') {
       dispatch(events)
       return
     }
     if (clean.startsWith(':')) return
     if (clean.startsWith('data:')) {
-      dataLines.push(clean.slice(5).replace(/^ /, ''))
+      const data = clean.slice(5).replace(/^ /, '')
+      dataCost += data.length + 1
+      if (dataCost > MAX_SSE_EVENT_CHARS || dataLines.length >= MAX_SSE_EVENT_LINES) {
+        failed = true
+        dataLines = []
+        dataCost = 0
+        return
+      }
+      dataLines.push(data)
       return
     }
     if (clean.startsWith('event:') || clean.startsWith('id:') || clean.startsWith('retry:')) return
     // 某些端点在 SSE 流里夹了普通 JSON 行；只有没有待处理 data 时才按一条响应解析。
     if (dataLines.length === 0 && clean.trimStart().startsWith('{')) {
       dataLines.push(clean.trim())
+      dataCost = clean.length + 1
       dispatch(events)
+    } else if (clean.trimStart().startsWith('{')) {
+      failed = true
     }
   }
 
   return {
     push(chunk) {
       const events: AiStreamEvent[] = []
-      if (seenDone && buffer === '' && dataLines.length === 0) return events
-      buffer += chunk
-      let start = 0
-      for (;;) {
-        const nl = buffer.indexOf('\n', start)
-        if (nl < 0) break
-        processLine(buffer.slice(start, nl), events)
-        start = nl + 1
+      if (seenDone || failed) return events
+      let segmentStart = 0
+      for (let i = 0; i < chunk.length; i += 1) {
+        const char = chunk[i]!
+        if (skipLf) {
+          skipLf = false
+          if (char === '\n') {
+            segmentStart = i + 1
+            continue
+          }
+        }
+        if (char !== '\r' && char !== '\n') continue
+        if (lineParts !== null) {
+          const segment = chunk.slice(segmentStart, i)
+          lineLength += segment.length
+          if (lineLength > MAX_SSE_EVENT_CHARS) {
+            failed = true
+            lineParts = null
+          } else if (segment !== '') lineParts.push(segment)
+        }
+        if (lineParts !== null) processLine(lineParts.join(''), events)
+        lineParts = []
+        lineLength = 0
+        segmentStart = i + 1
+        if (char === '\r') skipLf = true
+        if (seenDone || failed) return events
       }
-      buffer = buffer.slice(start)
+      if (segmentStart < chunk.length && lineParts !== null) {
+        const tail = chunk.slice(segmentStart)
+        lineLength += tail.length
+        if (lineLength > MAX_SSE_EVENT_CHARS) {
+          failed = true
+          lineParts = null
+        } else if (tail !== '') lineParts.push(tail)
+      }
       return events
     },
     end() {
       const events: AiStreamEvent[] = []
-      if (buffer !== '') {
-        processLine(buffer, events)
-        buffer = ''
-      }
+      if (lineParts !== null && lineParts.length > 0) processLine(lineParts.join(''), events)
+      lineParts = []
+      lineLength = 0
       dispatch(events)
+      if (failed) return events
       const rest = think.end()
       if (rest.reasoning !== '') events.push({ type: 'reasoning', delta: rest.reasoning })
       if (rest.text !== '') {
-        text += rest.text
+        appendText(rest.text)
         events.push({ type: 'text', delta: rest.text })
       }
       return events
@@ -595,7 +977,7 @@ export function createChatSseDecoder(): ChatSseDecoder {
       return capturedErrorText
     },
     done() {
-      return seenDone
+      return seenDone || failed
     },
     complete() {
       return seenDone || sawFinish
@@ -603,9 +985,8 @@ export function createChatSseDecoder(): ChatSseDecoder {
     result(options) {
       if (failed) return { text: null }
       if (truncated && options?.allowTruncated !== true) return { text: null }
-      const final = sawText ? text : sawMessage ? messageText : null
-      if (final === null) return { text: null }
-      return { text: final, ...(usage ? { usage } : {}) }
+      if (textSource === 'none') return { text: null }
+      return { text, ...(usage ? { usage } : {}) }
     },
   }
 }
@@ -751,13 +1132,15 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   const claudeTaskByTool = new Map<string, string>()
   const claudeToolByTask = new Map<string, string>()
   const claudeChildStreamed = new Map<string, string>()
-  /** Codex：已由 collabAgentToolCall / subAgentActivity 证实的子线程 id */
+  /** Codex：由接收者列表/活动证实，或由 root thread id 区分出的子线程 id */
   const codexSubagentIds = new Set<string>()
+  const codexFollowupCalls = new Set<string>()
+  let codexRootThreadId = ''
   const codexStatusOf = (raw: string): AiSubagentStatus | undefined => {
-    if (raw === 'pendingInit' || raw === 'running') return 'running'
+    if (raw === 'pendingInit' || raw === 'pending_init' || raw === 'running') return 'running'
     if (raw === 'completed') return 'completed'
-    if (raw === 'errored' || raw === 'notFound') return 'failed'
-    if (raw === 'interrupted' || raw === 'shutdown') return 'cancelled'
+    if (raw === 'failed' || raw === 'errored' || raw === 'notFound' || raw === 'not_found') return 'failed'
+    if (raw === 'interrupted' || raw === 'shutdown' || raw === 'cancelled' || raw === 'canceled') return 'cancelled'
     return undefined
   }
   const emitSubagent = (event: Omit<AiSubagentEvent, 'type'>): void => {
@@ -873,25 +1256,75 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   const handleCodexItem = (eventType: string, item: Record<string, unknown>, threadId = ''): void => {
     const type = typeof item.type === 'string' ? item.type : ''
     const id = typeof item.id === 'string' && item.id !== '' ? item.id : `item-${itemTexts.size + 1}`
-    if (type === 'collabAgentToolCall') {
-      const receiverIds = Array.isArray(item.receiverThreadIds)
-        ? item.receiverThreadIds.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+    if (type === 'collabAgentToolCall' || type === 'collab_tool_call') {
+      const rawReceiverIds = item.receiverThreadIds ?? item.receiver_thread_ids
+      const receiverIds = Array.isArray(rawReceiverIds)
+        ? rawReceiverIds.flatMap(value => typeof value === 'string' && value.trim() && value.trim() !== codexRootThreadId ? [value.trim()] : [])
         : []
+      const rawArgs = item.arguments ?? item.args ?? item.input
+      const args = objectField(rawArgs) ?? (typeof rawArgs === 'string' ? parseJsonLine(rawArgs) : null)
+      const task = typeof args?.message === 'string' ? args.message
+        : typeof args?.task === 'string' ? args.task
+          : typeof item.prompt === 'string' ? item.prompt : undefined
+      const name = typeof args?.task_name === 'string' ? args.task_name : undefined
+      const model = typeof args?.model === 'string' ? args.model
+        : typeof item.model === 'string' ? item.model : undefined
+      const rawToolName = typeof item.tool === 'string' ? item.tool : ''
+      const toolName = (rawToolName.split(/[.:]/).at(-1) ?? '').replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()
+      const spawn = toolName === 'spawn_agent'
+      const followup = toolName === 'followup_agent' || toolName === 'followup_task'
+      const interrupt = toolName === 'interrupt_agent' || toolName === 'close_agent'
+      const callCancelled = item.status === 'interrupted' || item.status === 'cancelled' || item.status === 'canceled'
+      const callFailed = Boolean(item.error) || item.status === 'failed' || item.status === 'errored'
+        || item.status === 'error' || callCancelled || eventType.includes('failed')
+      const callCompleted = !callFailed && (item.status === 'completed' || item.status === 'success'
+        || eventType.includes('completed'))
       for (const receiver of receiverIds) {
-        codexSubagentIds.add(receiver)
-        emitSubagent({ id: receiver, status: 'running' })
+        if (spawn) {
+          codexSubagentIds.add(receiver)
+          emitSubagent({
+            id: receiver, status: callCancelled ? 'cancelled' : callFailed ? 'failed' : 'running',
+            ...(name !== undefined ? { name } : {}),
+            ...(task !== undefined ? { task } : {}),
+            ...(model !== undefined ? { model } : {}),
+            toolId: id,
+          })
+        } else if (followup && codexSubagentIds.has(receiver) && !callFailed) {
+          const callKey = typeof item.id === 'string' && item.id !== '' ? `${toolName}:${item.id}` : ''
+          const restartKey = callKey === '' ? '' : `${callKey}:${receiver}`
+          const firstSnapshot = restartKey !== '' && !codexFollowupCalls.has(restartKey)
+          if (restartKey !== '' && (callCompleted || eventType.includes('started'))) codexFollowupCalls.add(restartKey)
+          if (firstSnapshot && (callCompleted || eventType.includes('started'))) {
+            emitSubagent({
+              id: receiver, status: 'running', restart: true,
+              ...(name !== undefined ? { name } : {}),
+              ...(task !== undefined ? { task } : {}),
+              ...(model !== undefined ? { model } : {}),
+              toolId: id,
+            })
+          } else {
+            emitSubagent({ id: receiver, ...(name !== undefined ? { name } : {}), ...(task !== undefined ? { task } : {}), ...(model !== undefined ? { model } : {}), toolId: id })
+          }
+        } else if (interrupt && codexSubagentIds.has(receiver) && callCompleted) {
+          emitSubagent({ id: receiver, status: 'cancelled', toolId: id })
+        }
       }
-      const states = objectField(item.agentsStates)
+      const states = objectField(item.agentsStates ?? item.agents_states)
       if (states) {
         for (const [childId, rawState] of Object.entries(states)) {
+          if (childId === codexRootThreadId) continue
           const state = objectField(rawState)
           if (!state) continue
-          codexSubagentIds.add(childId)
           const status = codexStatusOf(typeof state.status === 'string' ? state.status : '')
-          const message = typeof state.message === 'string' && state.message.trim() !== '' ? state.message : undefined
+          if (childId.trim() === '' || (!status && !codexSubagentIds.has(childId))) continue
+          codexSubagentIds.add(childId)
+          const rawMessage = state.message ?? state.result
+          const message = typeof rawMessage === 'string' && rawMessage.trim() !== '' ? rawMessage : undefined
           emitSubagent({
             id: childId,
             ...(status !== undefined ? { status } : {}),
+            ...(typeof state.model === 'string' ? { model: state.model } : {}),
+            ...(typeof state.task === 'string' ? { task: state.task } : {}),
             ...(message !== undefined && status !== 'failed' ? { text: message } : {}),
             ...(message !== undefined && status === 'failed' ? { error: message } : {}),
           })
@@ -899,22 +1332,37 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       }
       return
     }
-    if (type === 'subAgentActivity') {
-      const agentId = typeof item.agentThreadId === 'string' ? item.agentThreadId.trim() : ''
-      if (agentId === '') return
+    if (type === 'subAgentActivity' || type === 'sub_agent_activity') {
+      const rawAgentId = item.agentThreadId ?? item.agent_thread_id
+      const agentId = typeof rawAgentId === 'string' ? rawAgentId.trim()
+        : threadId !== '' && threadId !== codexRootThreadId && codexSubagentIds.has(threadId) ? threadId : ''
+      if (agentId === '' || agentId === codexRootThreadId) return
       const kind = typeof item.kind === 'string' ? item.kind : ''
-      const path = typeof item.agentPath === 'string' && item.agentPath.trim() !== '' ? item.agentPath.trim() : undefined
+      const rawPath = item.agentPath ?? item.agent_path
+      const path = typeof rawPath === 'string' && rawPath.trim() !== '' ? rawPath.trim() : undefined
       if (kind === 'started') {
         codexSubagentIds.add(agentId)
         emitSubagent({ id: agentId, ...(path !== undefined ? { name: path } : {}), status: 'running' })
       } else if (codexSubagentIds.has(agentId)) {
-        if (kind === 'completed') emitSubagent({ id: agentId, status: 'completed' })
-        else if (kind === 'interrupted') emitSubagent({ id: agentId, status: 'cancelled' })
+        const status = codexStatusOf(kind)
+        if (status) emitSubagent({ id: agentId, status })
       }
+      return
+    }
+    if (type === 'todo_list') {
+      const planEvent = codexTodoPlanEvent(item.items ?? item.todo_list)
+      if (!planEvent) return
+      if (threadId !== '' && codexSubagentIds.has(threadId)) emitSubagent({ id: threadId, plan: planEvent.plan })
+      else if (threadId === '' || threadId === codexRootThreadId) events.push(planEvent)
       return
     }
     if (threadId !== '' && codexSubagentIds.has(threadId)) {
       // 子线程自己的事件不得混入主回答或改写主最终正文
+      if (type === 'error') {
+        const message = sanitizeToolText(extractAiErrorText(item.message ?? item), 2000)
+        emitSubagent({ id: threadId, status: 'failed', ...(message ? { error: message } : {}) })
+        return
+      }
       if (type === 'agent_message') {
         const value = typeof item.text === 'string' ? item.text : typeof item.message === 'string' ? item.message : null
         if (value !== null) {
@@ -924,6 +1372,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       }
       return
     }
+    if (threadId !== '' && codexRootThreadId !== '' && threadId !== codexRootThreadId) return
     if (type === 'error') {
       const warning = item.severity === 'warning'
       recordCliError(item.message ?? item, warning)
@@ -1660,26 +2109,49 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       return
     }
     if (agent === 'codex') {
-      const item = objectField(o.item)
       const eventType = typeof o.type === 'string' ? o.type : ''
+      const threadId = typeof o.threadId === 'string' ? o.threadId
+        : typeof o.thread_id === 'string' ? o.thread_id : ''
+      if (eventType === 'thread.started' && codexRootThreadId === '' && threadId !== '') codexRootThreadId = threadId
+      const item = objectField(o.item) ?? (
+        eventType === 'todo_list' || eventType === 'collab_tool_call' || eventType === 'collabAgentToolCall'
+          || eventType === 'sub_agent_activity' || eventType === 'subAgentActivity'
+          ? o : null
+      )
       if (typeof o.type === 'string' || item) sawStructured = true
       if (eventType === 'error') {
         const raw = o.message ?? o.error ?? o
         const message = typeof o.message === 'string' ? o.message.trim() : ''
         const reconnecting = /^Reconnecting(?:\.\.\.|\b)/i.test(message)
-        recordCliError(raw, reconnecting)
-        if (!reconnecting) failed = true
+        if (threadId !== '' && codexSubagentIds.has(threadId)) {
+          if (!reconnecting) emitSubagent({ id: threadId, status: 'failed', error: sanitizeToolText(extractAiErrorText(raw), 2000) })
+        } else if (threadId !== '' && codexRootThreadId !== '' && threadId !== codexRootThreadId) {
+          return
+        } else {
+          recordCliError(raw, reconnecting)
+          if (!reconnecting) failed = true
+        }
         return
       }
       if (eventType === 'turn.failed') {
-        recordCliError(o.error ?? o.message ?? o)
-        failed = true
+        if (threadId !== '' && codexSubagentIds.has(threadId)) {
+          const error = sanitizeToolText(extractAiErrorText(o.error ?? o.message ?? o), 2000)
+          emitSubagent({ id: threadId, status: 'failed', ...(error ? { error } : {}) })
+        } else if (threadId !== '' && codexRootThreadId !== '' && threadId !== codexRootThreadId) {
+          return
+        } else {
+          recordCliError(o.error ?? o.message ?? o)
+          failed = true
+        }
         return
       }
-      if (eventType === 'turn.completed') recordUsage(o.usage)
-      const threadId = typeof o.threadId === 'string' ? o.threadId : ''
+      if (eventType === 'turn.completed') {
+        if (threadId !== '' && codexSubagentIds.has(threadId)) emitSubagent({ id: threadId, status: 'completed' })
+        else if (threadId === '' || codexRootThreadId === '' || threadId === codexRootThreadId) recordUsage(o.usage)
+      }
       if (item) handleCodexItem(eventType, item, threadId)
       else if (o.type === 'agent_reasoning' || o.type === 'reasoning') {
+        if (threadId !== '' && (codexSubagentIds.has(threadId) || (codexRootThreadId && threadId !== codexRootThreadId))) return
         const value = reasoningTextOf(o)
         if (value !== '') emitReasoning(value)
       }

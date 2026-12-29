@@ -28939,8 +28939,8 @@ await check('M3i AI 整理：审阅期间值变了，执行前拦住', async () 
 })
 
 /**
- * **M3j AI 配方**：设置页的卡片/提示/新增/复制保存与授权默认。
- * 说明走 info tip；提供商单选一条连接；配方卡用图标动作；新增按场景生成可用配方。
+ * **M3j AI 配方**：设置页的卡片/提示/新增草稿/复制保存与授权默认。
+ * 说明走 info tip；提供商单选一条连接；新增文本草稿需补任务说明再保存。
  */
 await check('M3j AI 配方：提示图标、提供商单选、配方新增与复制编辑', async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
@@ -28961,8 +28961,13 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
   const modelTips = await page.evaluate(() =>
     [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
   )
-  await page.locator('[data-ai-tab="recipes"]').click()
+  const recipeJump = page.locator('[data-open-ai-recipes]')
+  await recipeJump.click()
   await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  const jumpedToRecipes = await page.evaluate(() =>
+    document.querySelector('.ai-config-tab[aria-selected="true"]')?.dataset.aiTab ?? '',
+  )
+  assert(jumpedToRecipes === 'recipes', `模型页的配方覆盖入口要跳到配方子页：${jumpedToRecipes}`)
   const recipeTips = await page.evaluate(() =>
     [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
   )
@@ -29050,7 +29055,12 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
     (id) => document.querySelector(`[data-ai-recipe="${id}"] [data-ai-recipe-enabled]`)?.dataset.on ?? '',
     copiedId,
   )
-  assert(copyEnabled === '1', `副本生成即应在菜单启用（复制并编辑含「用上它」）：${copyEnabled}`)
+  assert(copyEnabled === '1', `副本草稿应预设保存后加入块菜单：${copyEnabled}`)
+  const copyState = await page.evaluate(
+    (id) => document.querySelector(`[data-ai-recipe="${id}"]`)?.dataset.aiRecipeState ?? '',
+    copiedId,
+  )
+  assert(copyState === 'draft', `复制应先成为未保存草稿：${copyState}`)
   // 提示词结构化格：整理副本的约束住约束格（不是角色格），输出开关在主面且为步骤
   const promptFields = await page.evaluate((id) => {
     const card = document.querySelector(`[data-ai-recipe="${id}"]`)
@@ -29067,6 +29077,11 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
 
   // 完整提示词（仅文本）：切模式自动落到文本产物；结构化读面收起；变量在预览里替换
   const recipeCard = page.locator(`[data-ai-recipe="${copiedId}"]`)
+  await recipeCard.locator('.ai-recipe-advanced > summary').click()
+  const promptModeAdvanced = await recipeCard.locator('[data-ai-recipe-field="promptMode"]').evaluate((el) =>
+    el.closest('.ai-recipe-advanced') !== null,
+  )
+  assert(promptModeAdvanced, '提示词模式应在高级面，操作前先展开高级面')
   await recipeCard.locator('select[data-ai-recipe-field="promptMode"]').selectOption('raw')
   await page.waitForTimeout(150)
   const rawView = await page.evaluate((id) => {
@@ -29104,20 +29119,36 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
     `完整提示词预览要替换变量：${JSON.stringify(rawPreview.text)}`,
   )
   assert(rawPreview.size.includes('字符'), `预览要给出字符数：${rawPreview.size}`)
-  // 未知变量保存被拦下：名字没写进卡头（编辑器成功保存也会保持展开，不能拿展开当判据）
+  // 未知变量保存被拦下：错误应指明变量；卡片名随草稿更新，不拿标题作为保存判据。
   await recipeCard.locator('[data-ai-recipe-field="name"] input').fill('不应保存')
   await recipeCard.locator('textarea[data-ai-recipe-field="instruction"]').fill('Blocks:\n{{nope}}')
   await recipeCard.locator('[data-ai-recipe-action="save"]').click()
   await page.waitForTimeout(150)
-  const blockedName = await page.evaluate(
-    (id) => document.querySelector(`[data-ai-recipe="${id}"] .settings-name`)?.textContent ?? '',
+  const blocked = await page.evaluate(
+    (id) => {
+      const card = document.querySelector(`[data-ai-recipe="${id}"]`)
+      const error = card?.querySelector('[data-ai-recipe-error]')
+      return {
+        state: card?.dataset.aiRecipeState ?? '',
+        visible: error?.hidden === false,
+        text: error?.textContent ?? '',
+      }
+    },
     copiedId,
   )
-  assert(blockedName !== '不应保存', '未知变量应拦下保存，而不是存成字面量')
+  assert(blocked.state === 'draft' && blocked.visible && blocked.text.includes('nope'), `未知变量应留在草稿并显示错误：${JSON.stringify(blocked)}`)
   // 收回合法模板并保存；后面的改名用例继续用这张卡
   await recipeCard.locator('textarea[data-ai-recipe-field="instruction"]').fill('Blocks:\n{{blocks}}')
   await recipeCard.locator('[data-ai-recipe-action="save"]').click()
   await page.waitForTimeout(200)
+  const copiedSaved = await page.evaluate((id) => {
+    const card = document.querySelector(`[data-ai-recipe="${id}"]`)
+    return {
+      state: card?.dataset.aiRecipeState ?? '',
+      enabled: card?.querySelector('[data-ai-recipe-enabled]')?.dataset.on ?? '',
+    }
+  }, copiedId)
+  assert(copiedSaved.state === 'saved' && copiedSaved.enabled === '1', `保存后副本仍应保留块菜单启用：${JSON.stringify(copiedSaved)}`)
 
   await page.locator('[data-ai-recipe-add]').click()
   await page.waitForTimeout(200)
@@ -29125,17 +29156,25 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
     count: document.querySelectorAll('[data-ai-recipe]:not([data-ai-recipe^="builtin/"])').length,
     open: document.querySelectorAll('[data-ai-recipe-editor][data-open]').length,
     openId: document.querySelector('[data-ai-recipe-editor][data-open]')?.dataset.aiRecipeEditor ?? '',
+    state: document.querySelector('[data-ai-recipe-editor][data-open]')?.closest('[data-ai-recipe]')?.dataset.aiRecipeState ?? '',
+    output: document.querySelector('[data-ai-recipe-editor][data-open]')?.closest('[data-ai-recipe]')?.dataset.aiRecipeOutput ?? '',
+    instruction: document.querySelector('[data-ai-recipe-editor][data-open] textarea[data-ai-recipe-field="instruction"]')?.value ?? '',
   }))
   assert(
-    afterAdd.count === 2 && afterAdd.open === 1 && afterAdd.openId !== '' && afterAdd.openId !== copiedId,
+    afterAdd.count === 2 && afterAdd.open === 1 && afterAdd.openId !== '' && afterAdd.openId !== copiedId &&
+      afterAdd.state === 'draft' && afterAdd.output === 'text' && afterAdd.instruction === '',
     `新增应按场景建卡并展开编辑：${JSON.stringify(afterAdd)}`,
   )
 
-  // 一次只开一台：新增第二张卡会收起第一张，所以保存前每张都要先点编辑展开
+  // 保存时先确保当前编辑器展开；新增草稿默认文本但无任务说明，先补有效指令。
   const saveRecipe = async (id, name) => {
     const card = page.locator(`[data-ai-recipe="${id}"]`)
-    await card.locator('[data-ai-recipe-action="edit"]').click()
+    if (await card.locator('[data-ai-recipe-editor][data-open]').count() === 0) {
+      await card.locator('[data-ai-recipe-action="edit"]').click()
+    }
     await card.locator('[data-ai-recipe-field="name"] input').fill(name)
+    const instruction = card.locator('textarea[data-ai-recipe-field="instruction"]')
+    if ((await instruction.inputValue()).trim() === '') await instruction.fill('Summarize the selected blocks.')
     await card.locator('[data-ai-recipe-action="save"]').click()
     await page.waitForTimeout(200)
   }
@@ -29416,6 +29455,7 @@ await check('M3m AI 完整提示词：raw 配方端到端替换变量且不发 J
   )
   assert(rawId !== '' && !rawId.startsWith('builtin/'), `总结内置要能复制成 raw 配方：${rawId}`)
   const rawCard = page.locator(`[data-ai-recipe="${rawId}"]`)
+  await rawCard.locator('.ai-recipe-advanced > summary').click()
   await rawCard.locator('select[data-ai-recipe-field="promptMode"]').selectOption('raw')
   await page.waitForTimeout(120)
   await rawCard.locator('textarea[data-ai-recipe-field="system"]').fill('你是摘要器。')

@@ -244,7 +244,7 @@ export function setupSurface(deps: SurfaceDeps) {
       return
     }
     if (current.kind === 'utility' && current.face === 'cards') {
-      el.dataset.face = current.face
+      setFace(current.face)
       el.hidden = false
       chrome.scrollEl.hidden = true
       deps.cards.mount(el)

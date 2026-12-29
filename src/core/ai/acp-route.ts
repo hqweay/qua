@@ -5,6 +5,7 @@
  * 身份字段与 native-sessions 的 provider / providerInstance 对齐，供续接分支直接复用。
  */
 import {
+  acpInstanceFingerprint,
   isAcpInstanceId,
   normalizeAcpInstance,
   type AcpCapabilities,
@@ -24,11 +25,15 @@ function fnv1a(text: string, seed: number): number {
   return hash >>> 0
 }
 
+function instanceDigest(text: string): string {
+  return [0x811c9dc5, 0x9e3779b1, 0x85ebca6b, 0xc2b2ae35]
+    .map((seed) => fnv1a(text, seed).toString(16).padStart(8, '0'))
+    .join('')
+}
+
 /** 生成的模型配置 id 必须满足现有 32-hex 配置形状；同实例 id 稳定、不同 id 区分 */
 export function acpConfigId(instanceId: string): string {
-  return [0x811c9dc5, 0x9e3779b1, 0x85ebca6b, 0xc2b2ae35]
-    .map((seed) => fnv1a(instanceId, seed).toString(16).padStart(8, '0'))
-    .join('')
+  return instanceDigest(instanceId)
 }
 
 export interface AcpRouteIdentity {
@@ -37,16 +42,16 @@ export interface AcpRouteIdentity {
   instanceId: string
 }
 
-export function acpNativeProviderInstance(instanceId: string): string | null {
-  if (!isAcpInstanceId(instanceId)) return null
-  const value = `${ACP_NATIVE_PROVIDER}:${instanceId}`
+export function acpNativeProviderInstance(instance: AcpRegistryInstance): string | null {
+  if (!isAcpInstanceId(instance.id)) return null
+  const value = `${ACP_NATIVE_PROVIDER}:${instance.id}:${instanceDigest(acpInstanceFingerprint(instance))}`
   return value.length <= 200 ? value : null
 }
 
-export function acpRouteIdentity(instanceId: string): AcpRouteIdentity | null {
-  const providerInstance = acpNativeProviderInstance(instanceId)
+export function acpRouteIdentity(instance: AcpRegistryInstance): AcpRouteIdentity | null {
+  const providerInstance = acpNativeProviderInstance(instance)
   if (providerInstance === null) return null
-  return { provider: ACP_NATIVE_PROVIDER, providerInstance, instanceId }
+  return { provider: ACP_NATIVE_PROVIDER, providerInstance, instanceId: instance.id }
 }
 
 export interface AcpResolvedRoute extends AcpRouteIdentity {
@@ -77,7 +82,7 @@ export function resolveAcpRoute(
   }
   if (!found) return { ok: false, reason: 'missing' }
   if (!found.enabled) return { ok: false, reason: 'disabled' }
-  const identity = acpRouteIdentity(found.id)
+  const identity = acpRouteIdentity(found)
   if (identity === null) return { ok: false, reason: 'invalid' }
   return {
     ok: true,

@@ -79,11 +79,13 @@ test('detectTrigger：**最近的触发字符**说了算（不会把后敲的符
   assert.deepEqual(detectTrigger('@a#b '), { ch: '#', from: 2, query: 'b ' }, '行尾空格不终止（`#` 与 `@` 同口径）；判的是 `#` 那一段，没有回头启用更早的 @')
 })
 
-test('detectTrigger：查询词上限 20 字（超了就当作这段已经结束）', () => {
+test('detectTrigger：`#` 与 `/` 查询词上限 20 字；`@` 长名不截断', () => {
   const twenty = '字'.repeat(20)
   assert.deepEqual(detectTrigger(`#${twenty}`), { ch: '#', from: 0, query: twenty })
   assert.equal(detectTrigger(`#${'字'.repeat(21)}`), null)
-  assert.equal(detectTrigger(`@${'a'.repeat(21)}`), null)
+  const longAlias = '项目边界审阅，范围（甲乙丙丁戊己庚辛壬癸）'
+  assert.equal(longAlias.length, 21)
+  assert.deepEqual(detectTrigger(`@${longAlias}`), { ch: '@', from: 0, query: longAlias })
   assert.equal(detectTrigger(`/${'a'.repeat(21)}`), null)
 })
 

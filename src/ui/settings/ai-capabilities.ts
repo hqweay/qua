@@ -16,7 +16,11 @@ import {
   type SkillBodyResult,
 } from '../../core/ai/skills.ts'
 import {
+  EXTERNAL_MCP_MAX_SERVERS,
+  externalMcpTokenAction,
+  isExternalMcpEnabled,
   normalizeExternalMcpServersPrefs,
+  sameExternalMcpServer,
   validateExternalMcpServer,
   type ExternalMcpIssue,
   type ExternalMcpServer,
@@ -69,9 +73,19 @@ export interface AiCapabilitiesDeps {
   /** 预览时按需读取技能正文（扫描快照不携带全文） */
   loadSkillBody?: (skill: AgentSkill) => Promise<SkillBodyResult | null> | SkillBodyResult | null
   locateBlock?: (id: string) => void
+  openMachineSettings?: () => void
   mcpProbe?: (server: ExternalMcpServer) => Promise<McpProbeView>
   webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
 }
+
+interface McpEditorState {
+  id: string | null
+  phase: 'clean' | 'dirty' | 'saving'
+  error: HTMLElement
+}
+type McpServerStatus =
+  | { kind: 'testing' | 'removing' | 'remove-failed' }
+  | { kind: 'done'; result: McpProbeView }
 
 /* ------------------------------------------------------------ 共享 DOM 小件 */
 
@@ -514,12 +528,11 @@ export class AiMcpView {
   private readonly deps: AiCapabilitiesDeps
   private listHost: HTMLElement | null = null
   private formHost: HTMLElement | null = null
-  private editingId: string | null = null
+  private editor: McpEditorState | null = null
   private secretStates = new Map<string, 'loading' | 'set' | 'missing' | 'error'>()
-  private probeStates = new Map<string, { busy: boolean; result?: McpProbeView }>()
+  private serverStatuses = new Map<string, McpServerStatus>()
   private disposed = false
   private refreshSeq = 0
-  private formSeq = 0
 
   constructor(deps: AiCapabilitiesDeps) {
     this.deps = deps
@@ -528,7 +541,8 @@ export class AiMcpView {
   dispose(): void {
     this.disposed = true
     this.refreshSeq += 1
-    this.formSeq += 1
+    this.editor = null
+    this.serverStatuses.clear()
     this.listHost = null
     this.formHost = null
   }
@@ -539,20 +553,36 @@ export class AiMcpView {
     wrap.dataset.aiMcp = ''
     const add = iconButton('ui.ai.mcp.add', 'plus', () => this.openForm(null), 'ui-btn sync-primary ai-cap-action')
     add.dataset.aiMcpAdd = ''
-    wrap.append(head('ui.ai.mcp.title', 'ui.ai.mcp.hint', add))
+    const native = el('section', 'ai-cap-card ai-mcp-native')
+    native.dataset.aiMcpNative = ''
+    const nativeCopy = el('div', 'ai-cap-intro')
+    const nativeTitle = el('h3', 'settings-sec-title')
+    nativeTitle.textContent = t('ui.ai.mcp.nativeTitle')
+    const nativeHint = el('p', 'settings-hint ai-cap-desc')
+    nativeHint.textContent = t('ui.ai.mcp.nativeHint')
+    nativeCopy.append(nativeTitle, nativeHint)
+    native.append(nativeCopy)
+    if (this.deps.openMachineSettings) {
+      const machineSettings = textButton('ui.ai.mcp.machineSettings', () => {
+        if (!this.keepEditor()) this.deps.openMachineSettings?.()
+      })
+      machineSettings.dataset.aiMcpMachineSettings = ''
+      native.append(machineSettings)
+    }
+    wrap.append(native, head('ui.ai.mcp.title', 'ui.ai.mcp.externalHint', add))
     const note = el('p', 'settings-hint ai-cap-note')
     note.textContent = t('ui.ai.mcp.scopeNote')
     wrap.append(note)
     const listHost = el('div', 'ai-cap-list')
     listHost.dataset.aiMcpList = ''
-    const formHost = el('div')
+    // 切换 AI 子页只移动同一表单。离开整个 AI 设置时 dispose 会释放未保存的输入。
+    const formHost = this.formHost ?? el('div')
     formHost.dataset.aiMcpFormHost = ''
     this.listHost = listHost
     this.formHost = formHost
-    wrap.append(listHost, formHost)
+    wrap.append(formHost, listHost)
     host.replaceChildren(wrap)
     this.paintList()
-    this.openForm(null)
     void this.refreshSecrets()
   }
 
@@ -562,11 +592,16 @@ export class AiMcpView {
 
   private saveServers(next: ExternalMcpServer[]): void {
     const ai = this.deps.ai()
+    for (const current of ai.mcpServers ?? []) {
+      const replacement = next.find(server => server.id === current.id)
+      if (!replacement || !sameExternalMcpServer(current, replacement)) this.serverStatuses.delete(current.id)
+    }
     const clean = normalizeExternalMcpServersPrefs(next)
     const nextAi: AiPrefs = { ...ai }
     if (clean) nextAi.mcpServers = clean
     else delete nextAi.mcpServers
     this.deps.saveAi(nextAi)
+    if (this.disposed) return
     this.paintList()
     void this.refreshSecrets()
   }
@@ -599,10 +634,15 @@ export class AiMcpView {
   private paintList(): void {
     if (this.disposed || !this.listHost) return
     const host = this.listHost
+    const saving = this.editor?.phase === 'saving'
+    for (const control of host.parentElement?.querySelectorAll<HTMLButtonElement>('[data-ai-mcp-machine-settings], [data-ai-mcp-add]') ?? []) {
+      control.disabled = saving
+    }
     const focus = captureListFocus(host, ['data-ai-mcp-toggle', 'data-ai-mcp-probe', 'data-ai-mcp-edit', 'data-ai-mcp-delete'])
     host.replaceChildren()
     const servers = this.servers()
     if (servers.length === 0) {
+      if (this.editor) return
       const empty = el('p', 'settings-hint ai-cap-empty')
       empty.textContent = t('ui.ai.mcp.empty')
       host.append(empty)
@@ -615,7 +655,8 @@ export class AiMcpView {
   private serverCard(server: ExternalMcpServer): HTMLElement {
     const card = el('article', 'ai-cap-card')
     card.dataset.aiMcpServer = server.id
-    card.dataset.aiMcpEnabled = server.enabled !== false ? '1' : '0'
+    const enabled = isExternalMcpEnabled(server)
+    card.dataset.aiMcpEnabled = enabled ? '1' : '0'
     const top = el('div', 'ai-cap-card-head')
     const info = el('div', 'ai-cap-card-info')
     const nameRow = el('div', 'ai-cap-name-row')
@@ -634,9 +675,12 @@ export class AiMcpView {
             ? 'ui.ai.mcp.tokenLoading'
             : 'ui.ai.mcp.tokenMissing',
     )
-    if (server.auth !== 'bearer' || secret !== 'set') tokenState.classList.add('ai-cap-badge--muted')
-    nameRow.append(name, transport, tokenState)
-    if (server.enabled === false) {
+    nameRow.append(name, transport)
+    if (server.auth === 'bearer') {
+      if (secret !== 'set') tokenState.classList.add('ai-cap-badge--muted')
+      nameRow.append(tokenState)
+    }
+    if (!enabled) {
       const off = el('span', 'ai-cap-badge ai-cap-badge--muted')
       off.textContent = t('ui.ai.skills.disabled')
       nameRow.append(off)
@@ -646,38 +690,51 @@ export class AiMcpView {
     info.append(nameRow, url)
 
     const actions = el('div', 'ai-cap-actions')
-    const probeState = this.probeStates.get(server.id)
-    const enabled = server.enabled !== false
+    const activity = this.serverStatuses.get(server.id)
+    const locked = this.editor?.id === server.id || activity?.kind === 'removing'
     const toggle = switchButton(
       `${t(enabled ? 'ui.ai.skills.toggleOff' : 'ui.ai.skills.toggleOn')} · ${server.name}`,
       enabled,
       () => {
-        const next = this.servers().map((s) => (s.id === server.id ? { ...s, ...(enabled ? { enabled: false } : { enabled: true }) } : s))
+        const next = this.servers().map(s => s.id === server.id ? { ...s, enabled: !enabled } : s)
         this.saveServers(next)
       },
     )
     toggle.dataset.aiMcpToggle = server.id
     const probe = textButton('ui.ai.mcp.probe', () => void this.probe(server), 'ui-btn')
     probe.dataset.aiMcpProbe = server.id
+    probe.disabled = !this.deps.mcpProbe || locked || activity?.kind === 'testing'
     probe.setAttribute('aria-label', `${t('ui.ai.mcp.probe')} · ${server.name}`)
-    probe.setAttribute('aria-busy', probeState?.busy ? 'true' : 'false')
-    const edit = textButton('ui.ai.mcp.edit', () => this.openForm(server), 'ui-btn')
+    probe.setAttribute('aria-busy', String(activity?.kind === 'testing'))
+    const failure = activity?.kind === 'done' && !activity.result.ok ? activity.result.state : undefined
+    const field = failure === 'auth' ? 'token' : failure ? 'url' : 'name'
+    const action = field === 'token' ? 'ui.ai.mcp.editToken' : field === 'url' ? 'ui.ai.mcp.editUrl' : 'ui.ai.mcp.edit'
+    const edit = textButton(action, () => this.openForm(server, field), 'ui-btn')
     edit.dataset.aiMcpEdit = server.id
-    edit.setAttribute('aria-label', `${t('ui.ai.mcp.edit')} · ${server.name}`)
+    edit.setAttribute('aria-label', `${t(action)} · ${server.name}`)
     const del = textButton('ui.ai.mcp.delete', () => this.deleteServer(server), 'ui-btn')
     del.dataset.aiMcpDelete = server.id
     del.setAttribute('aria-label', `${t('ui.ai.mcp.delete')} · ${server.name}`)
+    toggle.disabled = locked
+    del.disabled = locked
+    edit.disabled = locked || this.editor?.phase === 'saving'
     actions.append(toggle, probe, edit, del)
     top.append(info, actions)
 
     const status = statusLine()
-    if (probeState?.busy) status.textContent = t('ui.ai.mcp.probeBusy')
-    else if (probeState?.result) {
-      status.textContent = probeState.result.ok
-        ? t('ui.ai.mcp.probeOk', { name: probeState.result.serverName ?? 'MCP' })
-        : t('ui.ai.mcp.probeFailed', { reason: probeReasonText(probeState.result.state) })
+    status.dataset.aiMcpStatus = server.id
+    status.dataset.probeState = activity?.kind === 'done' ? activity.result.state : activity?.kind ?? 'idle'
+    if (activity?.kind === 'testing') status.textContent = t('ui.ai.mcp.probeBusy')
+    else if (activity?.kind === 'removing') status.textContent = t('ui.ai.mcp.removing')
+    else if (activity?.kind === 'remove-failed') status.textContent = t('ui.ai.mcp.tokenClearFailed')
+    else if (activity?.kind === 'done') {
+      const { ok, serverName, state, status: code } = activity.result
+      const http = code && code >= 300 ? `HTTP ${code} · ` : ''
+      status.textContent = ok
+        ? t('ui.ai.mcp.probeOk', { name: serverName ?? 'MCP' })
+        : t('ui.ai.mcp.probeFailed', { reason: http + probeReasonText(state) })
     } else {
-      status.textContent = t('ui.ai.mcp.probeUnverified')
+      status.textContent = t(this.deps.mcpProbe ? 'ui.ai.mcp.probeUnverified' : 'ui.ai.mcp.probeUnavailable')
       status.dataset.muted = '1'
     }
     status.hidden = false
@@ -686,13 +743,9 @@ export class AiMcpView {
   }
 
   private async probe(server: ExternalMcpServer): Promise<void> {
-    if (this.probeStates.get(server.id)?.busy) return
-    if (!this.deps.mcpProbe) {
-      this.probeStates.set(server.id, { busy: false, result: { ok: false, state: 'bad-response', message: 'probe unavailable' } })
-      this.paintList()
-      return
-    }
-    this.probeStates.set(server.id, { busy: true })
+    if (!this.deps.mcpProbe || this.serverStatuses.get(server.id)?.kind === 'testing') return
+    const running: McpServerStatus = { kind: 'testing' }
+    this.serverStatuses.set(server.id, running)
     this.paintList()
     let result: McpProbeView
     try {
@@ -700,19 +753,29 @@ export class AiMcpView {
     } catch {
       result = { ok: false, state: 'network' }
     }
-    if (this.disposed) return
-    this.probeStates.set(server.id, { busy: false, result })
+    if (this.disposed || this.serverStatuses.get(server.id) !== running) return
+    const current = this.servers().find(item => item.id === server.id)
+    if (!current || !sameExternalMcpServer(current, server)) this.serverStatuses.delete(server.id)
+    else this.serverStatuses.set(server.id, { kind: 'done', result })
     this.paintList()
   }
 
   private deleteServer(server: ExternalMcpServer): void {
-    const doDelete = (): void => {
-      this.saveServers(this.servers().filter((s) => s.id !== server.id))
-      void this.deps.setSecret(server.id, '').catch(() => {})
+    const remove = (): void => {
+      this.serverStatuses.delete(server.id)
       this.secretStates.delete(server.id)
-      this.probeStates.delete(server.id)
-      if (this.editingId === server.id) this.openForm(null)
+      this.saveServers(this.servers().filter(s => s.id !== server.id))
+    }
+    const doDelete = (): void => {
+      if (server.auth !== 'bearer') return remove()
+      this.serverStatuses.set(server.id, { kind: 'removing' })
       this.paintList()
+      void this.deps.setSecret(server.id, '').catch(() => ({ ok: false })).then(result => {
+        if (result.ok) return remove()
+        this.serverStatuses.set(server.id, { kind: 'remove-failed' })
+        this.paintList()
+        if (!this.listHost?.isConnected) this.deps.toast?.(t('ui.ai.mcp.tokenClearFailed'), 'warn')
+      })
     }
     if (this.deps.confirm) {
       this.deps.confirm({
@@ -725,11 +788,22 @@ export class AiMcpView {
     } else doDelete()
   }
 
-  private openForm(server: ExternalMcpServer | null): void {
-    if (!this.formHost) return
-    const seq = ++this.formSeq
-    this.editingId = server?.id ?? null
-    const existing = server ?? null
+  private keepEditor(): boolean {
+    const editor = this.editor
+    if (!editor || editor.phase === 'clean') return false
+    if (editor.phase === 'dirty') {
+      editor.error.textContent = t('ui.ai.mcp.finishDraftFirst')
+      editor.error.hidden = false
+      editor.error.scrollIntoView({ block: 'nearest' })
+    }
+    return true
+  }
+
+  private openForm(existing: ExternalMcpServer | null, focus: 'name' | 'token' | 'url' = 'name'): void {
+    if (!this.formHost || this.keepEditor()) return
+    const error = errorLine()
+    const editor: McpEditorState = { id: existing?.id ?? null, phase: 'clean', error }
+    this.editor = editor
     const card = el('section', 'ai-cap-card')
     card.dataset.aiMcpEditor = existing?.id ?? 'new'
     const title = el('h3', 'settings-sec-title')
@@ -772,31 +846,20 @@ export class AiMcpView {
     const hasSavedToken = existing?.auth === 'bearer'
     token.placeholder = t(hasSavedToken ? 'ui.ai.mcp.tokenPlaceholderSet' : 'ui.ai.mcp.tokenPlaceholderEmpty')
 
-    let saving = false
     const clearToken = textButton('ui.ai.mcp.tokenClear', () => {
-      if (!existing || saving || clearToken.disabled) return
-      clearToken.disabled = true
-      token.value = ''
-      token.placeholder = t('ui.ai.mcp.tokenPlaceholderEmpty')
-      void this.deps.setSecret(existing.id, '')
-        .catch(() => ({ ok: false }))
-        .then((r) => {
-          if (this.disposed || seq !== this.formSeq) return
-          if (!r.ok) {
-            clearToken.disabled = false
-            this.deps.toast?.(t('ui.ai.mcp.tokenClearFailed'), 'warn')
-            return
-          }
-          const { auth: _auth, ...rest } = existing
-          this.secretStates.set(existing.id, 'missing')
-          this.probeStates.delete(existing.id)
-          this.saveServers(this.servers().map((s) => (s.id === existing.id ? rest : s)))
-          this.openForm(rest)
-          this.deps.toast?.(t('ui.ai.mcp.tokenCleared'), 'info')
-        })
-    }, 'ui-btn')
+      const remove = !token.disabled
+      token.disabled = remove
+      token.placeholder = t(remove ? 'ui.ai.mcp.tokenWillClear' : 'ui.ai.mcp.tokenPlaceholderSet')
+      clearToken.textContent = t(remove ? 'ui.ai.mcp.tokenRestore' : 'ui.ai.mcp.tokenClear')
+      clearToken.setAttribute('aria-pressed', String(remove))
+      editor.phase = 'dirty'
+      url.removeAttribute('aria-invalid')
+      token.removeAttribute('aria-invalid')
+      error.hidden = true
+    })
     clearToken.hidden = !hasSavedToken
     clearToken.dataset.aiMcpTokenClear = ''
+    clearToken.setAttribute('aria-pressed', 'false')
 
     const enabled = el('input')
     enabled.type = 'checkbox'
@@ -807,89 +870,148 @@ export class AiMcpView {
     enabledText.textContent = t('ui.ai.mcp.enabled')
     enabledRow.append(enabled, enabledText)
 
-    const error = errorLine()
+    const advanced = el('details', 'ai-mcp-advanced')
+    advanced.dataset.aiMcpAdvanced = ''
+    const summary = el('summary')
+    summary.textContent = t('ui.ai.mcp.advanced')
+    advanced.append(summary, field('ui.ai.mcp.headers', headers, { key: 'headers', hintId: 'ui.ai.mcp.headersHint' }))
+    advanced.open = headers.value !== ''
     const actions = el('div', 'ai-cap-actions')
-    const save = iconButton('ui.ai.mcp.save', 'circle-check', () => {
-      if (saving) return
+    const save = textButton('ui.ai.mcp.save', () => {
+      if (editor.phase === 'saving' || this.editor !== editor) return
+      if (!existing && this.servers().length >= EXTERNAL_MCP_MAX_SERVERS) {
+        error.hidden = false
+        error.textContent = t('ui.ai.mcp.limit', { n: EXTERNAL_MCP_MAX_SERVERS })
+        return
+      }
       const parsedHeaders = parseHeadersDraft(headers.value)
       const id = existing?.id ?? this.deps.newId()
-      const tokenValue = token.value.trim()
+      const tokenValue = token.disabled ? '' : token.value.trim()
+      const auth = externalMcpTokenAction(existing, url.value, tokenValue, token.disabled)
       const candidate: ExternalMcpServer = {
         id,
         name: name.value.trim(),
         transport: transport.value === 'sse' ? 'sse' : 'http',
         url: url.value.trim(),
         ...(parsedHeaders.headers.length > 0 ? { headers: parsedHeaders.headers } : {}),
-        ...(hasSavedToken || tokenValue !== '' ? { auth: 'bearer' as const } : {}),
+        ...(auth === 'keep' || auth === 'set' ? { auth: 'bearer' as const } : {}),
         ...(enabled.checked ? {} : { enabled: false }),
       }
       const issues = validateExternalMcpServer(candidate, this.servers())
       if (parsedHeaders.bad) issues.push({ field: 'headers', code: 'badHeader' })
       if (issues.length > 0) {
+        const fields: Record<ExternalMcpIssue['field'], HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null> = {
+          id: null,
+          name,
+          transport,
+          url,
+          headers,
+        }
+        const firstInvalid = fields[issues[0]!.field]
+        if (issues.some(issue => issue.field === 'headers')) advanced.open = true
+        for (const issue of issues) {
+          const control = fields[issue.field]
+          control?.setAttribute('aria-invalid', 'true')
+        }
         error.hidden = false
         error.textContent = t('ui.ai.mcp.invalid', {
-          issues: issues.map((issue) => `${mcpIssueLabel(issue.field)}: ${mcpIssueText(issue)}`).join('; '),
+          issues: issues.map(issue => [mcpIssueLabel(issue.field), mcpIssueText(issue)].join(' · ')).join(' / '),
         })
+        firstInvalid?.focus()
         return
       }
-      const savePreferences = (authValue: boolean): void => {
-        const cleanCandidate: ExternalMcpServer = { ...candidate }
-        if (!authValue) delete cleanCandidate.auth
+      if (auth === 'different-origin' || auth === 'invalid') {
+        error.hidden = false
+        error.textContent = t(auth === 'invalid' ? 'ui.ai.mcp.tokenInvalid' : 'ui.ai.mcp.tokenChangedSite')
+        const field = auth === 'invalid' ? token : url
+        field.setAttribute('aria-invalid', 'true')
+        field.focus()
+        return
+      }
+      const commit = (): void => {
         const list = this.servers()
-        const next = existing ? list.map((s) => (s.id === existing.id ? cleanCandidate : s)) : [...list, cleanCandidate]
-        this.probeStates.delete(id)
+        const next = existing ? list.map(s => s.id === id ? candidate : s) : [...list, candidate]
+        this.serverStatuses.delete(id)
+        this.secretStates.delete(id)
         this.saveServers(next)
-        this.editingId = null
-        this.openForm(null)
-        this.deps.toast?.(t('ui.ai.mcp.saved'), 'ok')
+        if (this.editor === editor) this.closeForm(id)
       }
-      if (tokenValue !== '') {
-        saving = true
-        save.disabled = true
-        cancel.disabled = true
-        clearToken.disabled = true
-        void this.deps.setSecret(id, tokenValue)
-          .catch(() => ({ ok: false }))
-          .then((r) => {
-            if (this.disposed || seq !== this.formSeq) return
-            if (!r.ok) {
-              saving = false
-              save.disabled = false
-              cancel.disabled = false
-              clearToken.disabled = false
-              error.hidden = false
-              error.textContent = t('ui.ai.mcp.tokenSaveFailed')
-              return
-            }
-            this.probeStates.delete(id)
-            savePreferences(true)
-          })
-        return
-      }
-      savePreferences(candidate.auth === 'bearer')
+      if (auth === 'keep' || auth === 'none') return commit()
+      const controls = [save, cancel, clearToken, name, url, headers, transport, token, enabled].filter(control => !control.disabled)
+      editor.phase = 'saving'
+      for (const control of controls) control.disabled = true
+      save.setAttribute('aria-busy', 'true')
+      save.textContent = t('ui.ai.mcp.saving')
+      this.paintList()
+      void this.deps.setSecret(id, tokenValue)
+        .catch(() => ({ ok: false }))
+        .then(result => {
+          // 点击保存后，钥匙串与偏好必须一起完成，即使用户已离开设置页。
+          if (result.ok) return commit()
+          const warning = t(auth === 'clear' ? 'ui.ai.mcp.tokenClearFailed' : 'ui.ai.mcp.tokenSaveFailed')
+          if (this.disposed || this.editor !== editor) {
+            this.deps.toast?.(warning, 'warn')
+            return
+          }
+          editor.phase = 'dirty'
+          save.removeAttribute('aria-busy')
+          save.textContent = t('ui.ai.mcp.save')
+          this.paintList()
+          for (const control of controls) control.disabled = false
+          error.hidden = false
+          error.textContent = warning
+          if (!error.isConnected) this.deps.toast?.(warning, 'warn')
+        })
     }, 'ui-btn sync-primary')
     save.dataset.aiMcpSave = ''
     const cancel = textButton('ui.ai.mcp.cancel', () => {
-      if (saving) return
-      this.openForm(null)
+      if (editor.phase === 'saving') return
+      this.closeForm(existing?.id)
     }, 'ui-btn')
     cancel.dataset.aiMcpCancel = ''
-    actions.append(save, cancel)
+    actions.append(cancel, save)
 
-    card.append(
-      title,
+    const identity = el('div', 'ai-mcp-identity')
+    identity.append(
       field('ui.ai.mcp.name', name, { key: 'name' }),
       field('ui.ai.mcp.transport', transport, { key: 'transport' }),
+    )
+    card.append(
+      title,
+      identity,
       field('ui.ai.mcp.url', url, { key: 'url' }),
-      field('ui.ai.mcp.headers', headers, { key: 'headers', hintId: 'ui.ai.mcp.headersHint' }),
       field('ui.ai.mcp.token', token, { key: 'token' }),
       clearToken,
+      advanced,
       enabledRow,
       actions,
       error,
     )
+    for (const control of [name, transport, url, headers, token, enabled]) {
+      const event = control instanceof HTMLSelectElement || control === enabled ? 'change' : 'input'
+      control.addEventListener(event, () => {
+        if (editor.phase === 'saving') return
+        editor.phase = 'dirty'
+        if (control === token) url.removeAttribute('aria-invalid')
+        control.removeAttribute('aria-invalid')
+        error.hidden = true
+      })
+    }
     this.formHost.replaceChildren(card)
-    if (!existing) name.focus()
+    this.paintList()
+    card.scrollIntoView({ block: 'nearest' })
+    const input = { name, token, url }[focus]
+    input.focus({ preventScroll: true })
+    input.scrollIntoView({ block: 'nearest' })
+  }
+
+  private closeForm(id?: string): void {
+    this.editor = null
+    this.formHost?.replaceChildren()
+    this.paintList()
+    const host = this.formHost?.parentElement
+    const selector = id ? `[data-ai-mcp-edit="${id}"]` : '[data-ai-mcp-add]'
+    if (host?.isConnected) host.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
   }
 }
 

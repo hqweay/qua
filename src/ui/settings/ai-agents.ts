@@ -30,6 +30,7 @@ export type { AiAgentsBridge } from './agent-detection.ts'
 export interface AiAgentsViewDeps extends AiAgentsBridge {
   ai: () => AiPrefs
   saveAi: (next: AiPrefs) => void
+  showMoreAgents?: () => void
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
@@ -189,7 +190,20 @@ export class AiAgentsView {
     refresh.addEventListener('click', () => {
       void this.refreshAll('all')
     })
-    head.append(intro, refresh)
+    head.append(intro)
+    if (this.deps.showMoreAgents) {
+      const more = document.createElement('button')
+      more.type = 'button'
+      more.className = 'ui-btn ai-agents-refresh'
+      more.dataset.aiAgentsMore = ''
+      const icon = document.createElement('span')
+      icon.className = 'ai-agents-btn-icon'
+      renderIcon(icon, 'lucide:plus', 'plus', 'sm')
+      more.append(icon, document.createTextNode(t('ui.ai.agents.more')))
+      more.addEventListener('click', this.deps.showMoreAgents)
+      head.append(more)
+    }
+    head.append(refresh)
 
     const headStatus = document.createElement('p')
     headStatus.className = 'settings-hint ai-agents-head-status'
@@ -227,13 +241,13 @@ export class AiAgentsView {
 
   private buildCard(id: CliAgentId): HTMLElement {
     const def = CLI_AGENTS.find((d) => d.id === id) ?? CLI_AGENTS[0]
-    const card = document.createElement('article')
+    const card = document.createElement('details')
     card.className = 'ai-agent-card'
     card.dataset.aiAgent = id
     card.dataset.install = 'unknown'
     card.dataset.login = 'unknown'
 
-    const top = document.createElement('div')
+    const top = document.createElement('summary')
     top.className = 'ai-agent-card-head'
     const icon = document.createElement('span')
     icon.className = 'ai-agent-icon'
@@ -268,7 +282,11 @@ export class AiAgentsView {
     loginBadge.className = 'ai-agent-badge ai-agent-login'
     loginBadge.dataset.aiAgentLogin = ''
     badges.append(installBadge, loginBadge)
-    top.append(badges)
+    const chevron = document.createElement('span')
+    chevron.className = 'ai-agent-toggle'
+    chevron.setAttribute('aria-hidden', 'true')
+    renderIcon(chevron, 'lucide:chevron-down', 'chevron-down', 'sm')
+    top.append(badges, chevron)
 
     const hint = document.createElement('p')
     hint.className = 'settings-hint sync-hint--warn ai-agent-hint'
@@ -360,7 +378,10 @@ export class AiAgentsView {
     action.setAttribute('aria-live', 'polite')
     action.hidden = true
 
-    card.append(top, hint, meta, models, commandRow, actions, action)
+    const body = document.createElement('div')
+    body.className = 'ai-agent-details'
+    body.append(hint, meta, models, commandRow, actions, action)
+    card.append(top, body)
 
     commandInput.addEventListener('blur', () => {
       if (commandInput.value.trim() === (this.deps.ai().cliAgents?.[id]?.command ?? '')) return

@@ -17,6 +17,8 @@ import {
   type AiQuestionOutcome,
   type AiQuestionRequest,
 } from '../src/core/ai/question.ts'
+import { normalizeAiPlanUpdate, type AiPlan } from '../src/core/ai/plan.ts'
+import { validateApiArgs } from '../src/core/api/schema.ts'
 import {
   apiOpForMcpTool,
   apiOpsForMcp,
@@ -43,8 +45,9 @@ function mcpGuideFor(
   proposal = false,
   allowDelegation = false,
   allowAsk = true,
+  allowPlan = false,
 ): string {
-  const toolLines = apiOpsForMcp(scope, allowWeb, allowDelegation, allowAsk)
+  const toolLines = apiOpsForMcp(scope, allowWeb, allowDelegation, allowAsk, allowPlan)
     .map((op) => `- ${mcpToolNameOf(op)}: ${op.description}`)
     .join('\n')
   const webLine = allowWeb
@@ -130,6 +133,8 @@ export interface McpDeps {
   allowWeb?: boolean
   /** 是否暴露 App 侧交互提问（缺省 true；无窗宿主没有聊天窗口，传 false 隐藏工具） */
   allowAsk?: boolean
+  /** 仅有活跃交互流的助手父运行提供；每次调用仍须重新验证运行存活。 */
+  updatePlan?: (plan: AiPlan | null) => boolean
   /** 本轮受控低权限上下文（只读工具 qua_get_turn_context 返回；绝不进入系统提示） */
   turnContext?: string
 }
@@ -191,8 +196,9 @@ export function mcpToolsFor(
   allowDelegation = false,
   hasTurnContext = false,
   allowAsk = true,
+  allowPlan = false,
 ): readonly McpToolDefinition[] {
-  const tools = apiOpsForMcp(scope, allowWeb, allowDelegation, allowAsk).map(toolDefOf)
+  const tools = apiOpsForMcp(scope, allowWeb, allowDelegation, allowAsk, allowPlan).map(toolDefOf)
   return hasTurnContext ? [...tools, TURN_CONTEXT_TOOL_DEF] : tools
 }
 
@@ -276,6 +282,33 @@ async function callTool(id: JsonRpcId, rawParams: unknown, deps: McpDeps): Promi
   }
   if (op.kind === 'host') {
     const marker = { command: null, args, clientId: 'qua-mcp' }
+    if (op.runPlan === true) {
+      const auditPlan = (ok: boolean, error: string | null): void => {
+        deps.onToolCall?.({ tool: name, command: null, args: {}, ok, error, envelope: { command: null, clientId: 'qua-mcp' } })
+      }
+      if (!deps.updatePlan) {
+        auditPlan(false, 'plan-unavailable')
+        return rpcResult(id, toolFailure('plan-unavailable', 'plan updates are unavailable in this run'))
+      }
+      const update = validateApiArgs(op.input, args) === null ? normalizeAiPlanUpdate(args) : undefined
+      if (!update) {
+        auditPlan(false, 'bad-args')
+        return rpcResult(id, toolFailure('bad-args', 'steps must be a bounded array of {step, status} entries with an optional bounded explanation'))
+      }
+      const { plan } = update
+      let accepted = false
+      try {
+        accepted = deps.updatePlan(plan)
+      } catch {
+        accepted = false
+      }
+      if (!accepted) {
+        auditPlan(false, 'plan-unavailable')
+        return rpcResult(id, toolFailure('plan-unavailable', 'plan updates are unavailable in this run'))
+      }
+      auditPlan(true, null)
+      return rpcResult(id, toolSuccess({ status: plan === null ? 'cleared' : 'updated' }))
+    }
     if (op.tool === 'qua_ask_user') {
       if (deps.allowAsk === false) {
         report(null, false, 'unknown-tool', marker)
@@ -432,6 +465,7 @@ async function processMcpMessage(message: unknown, deps: McpDeps): Promise<JsonR
           deps.delegation !== undefined,
           hasTurnContext,
           deps.allowAsk !== false,
+          deps.updatePlan !== undefined,
         ),
       })
     }
@@ -466,6 +500,7 @@ async function processMcpMessage(message: unknown, deps: McpDeps): Promise<JsonR
             deps.proposal === true,
             deps.delegation !== undefined,
             deps.allowAsk !== false,
+            deps.updatePlan !== undefined,
           ),
         }],
       })

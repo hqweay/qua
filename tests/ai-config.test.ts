@@ -9,12 +9,14 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   GLOBAL_SYSTEM_PROMPT_MAX_CHARS,
   aiConfigLabel,
   aiEndpointChangeBlocked,
   emptyAiConfig,
   isAiConfigEnabled,
+  isAiHttpProtocol,
   isLoopbackHttpUrl,
   normalizeAiPrefs,
   normalizeBaseUrl,
@@ -48,6 +50,55 @@ test('端点归一：削尾斜杠；整段判据挡住宽容解析（空格会�
   assert.equal(isHttpUrl('https://a b'), false, '空格不许被编码成合法 URL')
   assert.equal(isHttpUrl('ftp://a.test'), false)
   assert.equal(isHttpUrl('a.test'), false)
+})
+
+test('HTTP 协议：只接受明确协议；归一保留显式值，缺省按 Chat Completions', () => {
+  const protocols = ['chat-completions', 'responses', 'anthropic', 'gemini'] as const
+  for (const protocol of protocols) assert.equal(isAiHttpProtocol(protocol), true)
+  for (const invalid of ['openai', 'unknown', '', null, 1]) assert.equal(isAiHttpProtocol(invalid), false)
+
+  const normalized = normalizeAiPrefs({
+    configs: [
+      { id: ID_A, name: 'Default', baseUrl: 'https://a.test', models: ['m1'], defaultModel: 'm1' },
+      { id: ID_B, name: 'Responses', baseUrl: 'https://b.test', models: ['m2'], defaultModel: 'm2', protocol: 'responses' },
+    ],
+    authMode: 'ask',
+  })
+  assert.equal(normalized.configs[0]?.protocol, undefined, '旧 shape 保持缺省，调用时再解释为 chat-completions')
+  assert.equal(Object.hasOwn(normalized.configs[0]!, 'protocol'), false)
+  assert.equal(normalized.configs[1]?.protocol, 'responses')
+  assert.deepEqual(normalizeAiPrefs({
+    configs: [{ id: ID_A, name: 'Unknown', baseUrl: 'https://a.test', models: ['m1'], defaultModel: 'm1', protocol: 'vendor-guess' }],
+    authMode: 'ask',
+  }).configs, [], '未知显式协议整条配置拒绝，不能静默换协议')
+
+  const legacy = normalizeAiPrefs({
+    configs: [{ id: ID_A, name: 'Legacy', baseUrl: 'https://a.test', models: ['m1'], defaultModel: 'm1' }],
+    authMode: 'ask',
+  })
+  const afterOrdinaryPreferenceChange = normalizeAiPrefs({ ...legacy, authMode: 'off' })
+  assert.deepEqual(afterOrdinaryPreferenceChange, { ...legacy, authMode: 'off' }, '普通设置变化不应给旧配置追加 protocol')
+})
+
+test('HTTP 协议沿默认/配方目标配置保存；IPC probe/chat 拒绝未知显式协议', () => {
+  const configA = cfg({ protocol: 'anthropic' })
+  const configB = cfg({ id: ID_B, protocol: 'gemini' })
+  const ai: AiPrefs = {
+    configs: [configA, configB],
+    defaultModel: { configId: ID_A },
+    recipeModels: { r1: { configId: ID_B } },
+    authMode: 'ask',
+  }
+  assert.equal(resolveAiTarget(ai)?.config.protocol, 'anthropic')
+  assert.equal(resolveAiTarget(ai, 'r1')?.config.protocol, 'gemini')
+
+  const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8')
+  const rendererMain = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /c\.protocol !== undefined && !isAiHttpProtocol\(c\.protocol\)/)
+  assert.match(main, /r\.protocol !== undefined && !isAiHttpProtocol\(r\.protocol\)/)
+  assert.match(main, /protocol: c\.protocol/)
+  assert.match(main, /protocol: r\.protocol/)
+  assert.match(rendererMain, /protocol: target\.config\.protocol \?\? 'chat-completions'/)
 })
 
 test('校验：必填逐项报；重名只判显示名，端点相同不算冲突', () => {

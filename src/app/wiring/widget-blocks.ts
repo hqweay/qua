@@ -1,7 +1,7 @@
 /** HTML 小工具的装配：授权记在本机，查询走 SQL 块那条只读通道，外观跟着主题。 */
 import { writeWidget } from '../../core/ai/html-writer.ts'
 import { sha256Hex } from '../../core/infra/assets.ts'
-import type { AskModel } from '../../core/ai/code-writer.ts'
+import { writeFailureText, type AskModel, type WriterAccess } from '../../core/ai/code-writer.ts'
 import { t } from '../../core/infra/msg.ts'
 import { isSqlValues, sqlErrorMessage } from '../../core/query/sql.ts'
 import { WIDGET_MAX_SOURCE, widgetPage } from '../../core/widget/widget.ts'
@@ -18,7 +18,8 @@ export interface WidgetBlocksDeps {
   sql: SqlPort
   allowed: () => string[]
   setAllowed: (digests: string[]) => void
-  ask: AskModel
+  createAsk: () => AskModel
+  writer?: WriterAccess
   vocab: () => SqlVocab
   today: () => string
 }
@@ -30,6 +31,7 @@ export function createWidgetPort(deps: WidgetBlocksDeps): WidgetPort {
   }).observe(document.body, { attributes: true, attributeFilter: ['data-theme-resolved', 'data-theme-preset'] })
 
   return {
+    ...(deps.writer ? { writer: deps.writer } : {}),
     available: deps.bridge?.widgetPut !== undefined,
     digest: (code) => sha256Hex(new TextEncoder().encode(code)),
     allowed: (digest) => deps.allowed().includes(digest),
@@ -64,15 +66,18 @@ export function createWidgetPort(deps: WidgetBlocksDeps): WidgetPort {
       return reply.rows.map((row) => Object.fromEntries(reply.columns.map((c, i) => [c, row[i] ?? null])))
     },
     async write(req, on) {
+      const ask = on.ask ?? deps.createAsk()
       const r = await writeWidget(req, {
-        ask: deps.ask,
+        ask,
         run: (sql, values) => deps.sql.run(sql, '', values),
         vocab: deps.vocab(),
         today: deps.today(),
+        control: on,
         onRound: (n) => on.progress(n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
       })
+      if (on.signal?.aborted) return { ok: false, text: '' }
       if (r.status === 'ok') return on.save(r.code)
-      return { ok: false, text: r.status === 'gave-up' ? t('ui.ask.gaveUp', { detail: r.detail }) : r.status === 'reply' ? r.text : r.reason }
+      return { ok: false, text: writeFailureText(r) }
     },
   }
 }

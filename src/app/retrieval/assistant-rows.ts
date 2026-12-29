@@ -4,6 +4,7 @@ import { walkForest } from '../../core/model/walk.ts'
 import { markNameParts } from '../../core/search/query.ts'
 import { AGENT_SKILL_SOURCE_MSG_IDS, agentSkillSource, type AgentSkill } from '../../core/ai/skills.ts'
 import { cleanSkillSlashName, filterSlashSkills, skillSlashEntries } from '../../core/ai/skill-slash.ts'
+import { ACP_COMMAND_PREFIX, type AcpCommand } from '../../core/ai/acp-commands.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 import { mentionRows } from './mention-rows.ts'
@@ -122,13 +123,49 @@ function slashSkillCandidates(query: string, deps: AssistantCandidateDeps): Row[
   })
 }
 
+function slashAcpCommandCandidates(query: string, commands: readonly AcpCommand[]): Row[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return commands.flatMap((command) => {
+    const name = command.name
+    const description = command.description
+    const hint = command.hint ?? ''
+    const nativeToken = `${ACP_COMMAND_PREFIX}${name}`
+    const search = `/${name} ${nativeToken} ${description} ${hint}`
+    if (!tokens.every((token) => search.toLowerCase().includes(token))) return []
+    return [{
+      id: `assistant/acp-command/${name}`,
+      label: `/${name}`,
+      slash: `${ACP_COMMAND_PREFIX.slice(1)}${name}`,
+      description,
+      ...(hint !== '' ? { hint } : {}),
+      badge: t('ui.ai.acp.commands.badge'),
+      icon: 'lucide:terminal',
+      search,
+    }]
+  })
+}
+
 /** Candidate rows for assistant composer completion (`@` blocks/pages, `#` tags, `/` enabled skills). */
 export function assistantCandidateRows(
   ch: '@' | '#' | '/',
   query: string,
   deps: AssistantCandidateDeps,
+  acpCommands: readonly AcpCommand[] = [],
 ): Row[] {
-  if (ch === '/') return slashSkillCandidates(query, deps)
+  if (ch === '/') {
+    const skills = slashSkillCandidates(query, deps)
+    const native = slashAcpCommandCandidates(query, acpCommands)
+    if (!native.length) return skills
+    const needle = query.trim().toLowerCase()
+    const rank = (row: Row): number => {
+      if (!needle) return row.id.startsWith('assistant/skill/builtin/') ? 0 : row.id.startsWith('assistant/acp-command/') ? 1 : 2
+      const alias = row.slash?.toLowerCase()
+      const name = row.label.toLowerCase().replace(/^\//, '')
+      if (name === needle || alias === needle) return 0
+      return name.startsWith(needle) || alias?.startsWith(needle) ? 1 : 2
+    }
+    return [...skills, ...native].sort((a, b) => rank(a) - rank(b))
+  }
   const forest = deps.forest()
   return ch === '@' ? mentionCandidates(query, forest, deps) : tagCandidates(query, forest)
 }

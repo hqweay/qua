@@ -86,7 +86,11 @@ import type { Doc } from '../../core/model/model.ts'
 import type { BlockEditor } from './editor.ts'
 
 export class InsertOps {
-  constructor(private readonly ed: BlockEditor) {}
+  private readonly ed: BlockEditor
+
+  constructor(ed: BlockEditor) {
+    this.ed = ed
+  }
 
   /**
    * **找到那一块**：先本视图，再退回整片森林。
@@ -717,7 +721,13 @@ export class InsertOps {
      */
     const seed: QuerySpec | SqlQuerySpec = init?.spec ?? { where: { any: [] } }
     const blank = isBlankPlaceholder(loc.block)
-    const view = init?.viewKind ? { id: uuidv7Hex(), kind: init.viewKind } : null
+    const view = init?.viewKind
+      ? {
+          id: uuidv7Hex(),
+          kind: init.viewKind,
+          ...(init.viewKind === 'chart' && isSqlQuerySpec(seed) && init.chart !== undefined ? { chart: init.chart } : {}),
+        }
+      : null
     const query = mkQueryBlock({
       name: '',
       spec: seed,

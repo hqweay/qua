@@ -304,14 +304,21 @@ export type BlockTarget = string | readonly string[]
 
 /** 命令处理器拿到的「受管门面」 */
 /** 新建查询块的初始源与初始视图（斜杠 SQL／图表入口共用） */
-export interface InsertQueryInit {
-  /** 缺省＝空条件查询块；SQL 源传 SqlQuerySpec */
-  spec?: QuerySpec | SqlQuerySpec
-  /** 建好后把某一种视图设为激活（如 /chart） */
-  viewKind?: 'table' | 'chart'
-  /** 建好后直接打开「让 AI 写」输入行 */
-  ask?: boolean
-}
+export type InsertQueryInit = { ask?: boolean } & (
+  | {
+      /** 缺省＝空条件查询块；SQL 源传 SqlQuerySpec */
+      spec?: QuerySpec | SqlQuerySpec
+      /** 建好后把某一种视图设为激活（如 /chart） */
+      viewKind?: 'table' | 'chart'
+      chart?: never
+    }
+  | {
+      /** SQL chart 可在创建时携带已经通过 `readChartConfig` 的配置 */
+      spec: SqlQuerySpec
+      viewKind: 'chart'
+      chart: ChartConfig
+    }
+)
 
 export interface App {
   ed: BlockEditor

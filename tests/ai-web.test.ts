@@ -331,7 +331,7 @@ test('主进程抓取执行：内网/解析结果拦截不发请求；大小上�
   if (!disallowedScheme.ok) assert.equal(disallowedScheme.error.code, 'bad-url')
 })
 
-test('外部 MCP 只读探测：initialize 成功/SSE/鉴权失败/超时/非 2xx 都回封闭状态', async () => {
+test('外部 MCP 只读探测：HTTP JSON / Streamable HTTP SSE、鉴权失败/超时/非 2xx 都回封闭状态', async () => {
   const ok = await probeMcpServer(
     { http: async () => jsonResponse({ jsonrpc: '2.0', id: 1, result: { serverInfo: { name: 'demo' } } }) },
     { transport: 'http', url: 'https://mcp.example.test/mcp', token: 'secret' },
@@ -339,7 +339,7 @@ test('外部 MCP 只读探测：initialize 成功/SSE/鉴权失败/超时/非 2x
   assert.deepEqual(ok, { ok: true, state: 'ok', status: 200, serverName: 'demo' })
   const sse = await probeMcpServer(
     { http: async () => new Response('event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"s"}}}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } }) },
-    { transport: 'sse', url: 'https://mcp.example.test/sse' },
+    { transport: 'http', url: 'https://mcp.example.test/mcp' },
   )
   assert.equal(sse.ok, true)
   const auth = await probeMcpServer({ http: async () => new Response('', { status: 401 }) }, { transport: 'http', url: 'https://mcp.example.test/mcp' })
@@ -353,6 +353,149 @@ test('外部 MCP 只读探测：initialize 成功/SSE/鉴权失败/超时/非 2x
   assert.equal(timeout.state, 'timeout')
   const bad = await probeMcpServer({ http: async () => new Response('not json', { status: 200 }) }, { transport: 'http', url: 'https://mcp.example.test/mcp' })
   assert.equal(bad.state, 'bad-response')
+})
+
+test('连接测试只接受匹配本次请求的 MCP 初始化结果，拒绝普通网页或过大的 JSON', async () => {
+  for (const value of [
+    { id: 1, result: { serverInfo: { name: 'not RPC' } } },
+    { jsonrpc: '2.0', id: 2, result: { serverInfo: { name: 'other' } } },
+    { jsonrpc: '2.0', id: 1, result: [] },
+    { jsonrpc: '2.0', id: 1, result: { serverInfo: { name: ' ' } } },
+    { jsonrpc: '2.0', id: 1, result: { serverInfo: { name: 'note' }, details: 'x'.repeat(70_000) } },
+  ]) {
+    const result = await probeMcpServer({ http: async () => jsonResponse(value) }, { transport: 'http', url: 'https://mcp.example.test/mcp' })
+    assert.equal(result.state, 'bad-response')
+  }
+})
+
+test('Streamable HTTP probe：分片 SSE 跳过心跳/无关 id，匹配后立即取消 reader', async () => {
+  let cancelled = false
+  const text = ': ping\r\nevent: message\r\ndata: {"jsonrpc":"2.0","method":"notifications/initialized"}\r\n\r\nevent: message\r\ndata: {"jsonrpc":"2.0","id":8,"result":{"serverInfo":{"name":"other"}}}\r\n\r\nevent: message\r\ndata: {"jsonrpc":"2.0",\r\ndata: "id":1,"result":{"serverInfo":{"name":"相"}}}\r\n\r\n'
+  const bytes = new TextEncoder().encode(text)
+  const splits = [bytes.indexOf(13) + 1, bytes.indexOf(0xe7) + 1].sort((a, b) => a - b)
+  const response = new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, splits[0]))
+      controller.enqueue(bytes.slice(splits[0], splits[1]))
+      controller.enqueue(bytes.slice(splits[1]))
+    },
+    cancel() { cancelled = true },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } })
+  let calls = 0
+  const result = await probeMcpServer({ http: async (_url, init) => { calls++; assert.equal(init?.method, 'POST'); return response } }, {
+    transport: 'http', url: 'https://mcp.example.test/mcp',
+  })
+  assert.deepEqual(result, { ok: true, state: 'ok', status: 200, serverName: '相' })
+  assert.equal(calls, 1)
+  assert.equal(cancelled, true)
+})
+
+test('传统 SSE probe：GET endpoint 后只 POST 同源地址，保留 session query 并从原流取 id=1', async () => {
+  let cancelled = false
+  const events = new TextEncoder().encode('event: endpoint\ndata: ./messages?sessionId=probe-1\n\nevent: message\nid: 1\ndata: {"jsonrpc":"2.0",\ndata: "id":1,"result":{"serverInfo":{"name":"loopback"}}}\n\n')
+  const streamResponse = new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(events) },
+    cancel() { cancelled = true },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  const calls: { url: string; init?: RequestInit }[] = []
+  const result = await probeMcpServer({
+    http: async (url, init) => {
+      calls.push({ url: String(url), init })
+      return init?.method === 'GET' ? streamResponse : new Response(null, { status: 202 })
+    },
+  }, {
+    transport: 'sse',
+    url: 'https://mcp.example.test/sse/events',
+    headers: [{ name: 'X-Workspace', value: 'fixture' }],
+    token: 'private-token',
+  })
+  assert.deepEqual(result, { ok: true, state: 'ok', status: 200, serverName: 'loopback' })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0]!.url, 'https://mcp.example.test/sse/events')
+  assert.equal(calls[0]!.init?.method, 'GET')
+  const postUrl = new URL(calls[1]!.url)
+  assert.equal(postUrl.origin, 'https://mcp.example.test')
+  assert.equal(postUrl.pathname, '/sse/messages')
+  assert.equal(postUrl.searchParams.get('sessionId'), 'probe-1')
+  assert.equal(calls[1]!.init?.method, 'POST')
+  assert.equal(new Headers(calls[0]!.init?.headers).get('authorization'), 'Bearer private-token')
+  assert.equal(new Headers(calls[1]!.init?.headers).get('x-workspace'), 'fixture')
+  assert.equal(JSON.parse(String(calls[1]!.init?.body)).method, 'initialize')
+  assert.equal(cancelled, true)
+})
+
+test('传统 SSE probe：拒绝跨源、userinfo、fragment 与重定向，不向其它 origin 带凭据', async () => {
+  for (const url of ['https://mcp.example.test/sse/events?library=book-1', 'https://user:pass@mcp.example.test/events', 'https://mcp.example.test/events#fragment']) {
+    let calls = 0
+    const result = await probeMcpServer({ http: async () => { calls++; return new Response(null) } }, { transport: 'sse', url })
+    assert.equal(result.state, 'bad-response')
+    assert.equal(calls, 0)
+  }
+  for (const endpoint of [
+    'https://other.example.test/message?token=private-token',
+    'https://user:pass@mcp.example.test/message',
+    'https://mcp.example.test/message#fragment',
+  ]) {
+    let calls = 0
+    const stream = new Response(`event: endpoint\ndata: ${endpoint}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    const result = await probeMcpServer({ http: async (_url, init) => {
+      calls++
+      assert.equal(init?.method, 'GET')
+      return stream
+    } }, { transport: 'sse', url: 'https://mcp.example.test/events', token: 'private-token' })
+    assert.equal(result.state, 'bad-response')
+    assert.equal(calls, 1)
+    assert.equal(JSON.stringify(result).includes('private-token'), false)
+    assert.equal(JSON.stringify(result).includes(endpoint), false)
+  }
+  const redirect = await probeMcpServer({ http: async () => new Response(null, { status: 302, headers: { location: 'https://other.example.test/events' } }) }, {
+    transport: 'sse', url: 'https://mcp.example.test/events', token: 'private-token',
+  })
+  assert.equal(redirect.state, 'http')
+  assert.equal(JSON.stringify(redirect).includes('other.example.test'), false)
+  let postRedirect: RequestInit | undefined
+  const redirectedPost = await probeMcpServer({ http: async (_url, init) => {
+    postRedirect = init
+    return new Response(null, { status: 307, headers: { location: 'https://other.example.test/message' } })
+  } }, { transport: 'http', url: 'https://mcp.example.test/message', token: 'private-token' })
+  assert.equal(postRedirect?.redirect, 'manual')
+  assert.equal(redirectedPost.state, 'http')
+  assert.equal(JSON.stringify(redirectedPost).includes('other.example.test'), false)
+
+  let unauthorizedCancelled = false
+  const unauthorizedStream = new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(': pending\n\n')) },
+    cancel() { unauthorizedCancelled = true },
+  }), { status: 401, headers: { 'content-type': 'text/event-stream' } })
+  const unauthorized = await probeMcpServer({ http: async () => unauthorizedStream }, { transport: 'sse', url: 'https://mcp.example.test/events' })
+  assert.equal(unauthorized.state, 'auth')
+  assert.equal(unauthorizedCancelled, true)
+})
+
+test('MCP probe：限制 SSE 大小与总期限，JSON-RPC 错误不回显 URL/token', async () => {
+  const large = new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(65_537).fill(32)) },
+  }), { headers: { 'content-type': 'text/event-stream' } })
+  const oversized = await probeMcpServer({ http: async () => large }, { transport: 'http', url: 'https://mcp.example.test/mcp' })
+  assert.equal(oversized.state, 'bad-response')
+
+  const privateUrl = 'https://mcp.example.test/private?token=private-token'
+  const error = await probeMcpServer({ http: async () => jsonResponse({
+    jsonrpc: '2.0', id: 1, error: { message: `failed ${privateUrl} private-token` },
+  }) }, { transport: 'http', url: 'https://mcp.example.test/mcp', token: 'private-token' })
+  assert.equal(error.status, 200, 'the test must reach the JSON-RPC error response')
+  assert.equal(error.state, 'bad-response')
+  assert.equal(JSON.stringify(error).includes(privateUrl), false)
+  assert.equal(JSON.stringify(error).includes('private-token'), false)
+
+  let cancelled = false
+  const hanging = new Response(new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(': heartbeat\n\n')) },
+    cancel() { cancelled = true },
+  }), { headers: { 'content-type': 'text/event-stream' } })
+  const timeout = await probeMcpServer({ http: async () => hanging }, { transport: 'http', url: 'https://mcp.example.test/mcp' })
+  assert.equal(timeout.state, 'timeout')
+  assert.equal(cancelled, true)
 })
 
 test('MCP 工具接入：qua_web_search / qua_web_fetch 走主进程执行器；只读 scope 可用；未注入时返回可操作错误', async () => {

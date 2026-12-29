@@ -22,6 +22,8 @@
  * ⇒ 这里所有方法都**不带库 id 参数**。
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { AiHttpProtocol } from '../src/core/ai/config.ts'
+import { AI_STREAM_CHANNEL, createAiStreamDelivery } from './ai/stream-delivery.ts'
 import { chromePayloadKey, pageZoomCssVars, parseChromeTheme, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 
 /** 页面侧能看到的通道面（方法都是普通函数 ⇒ `contextBridge` 能搬） */
@@ -71,6 +73,9 @@ const kernel = {
 }
 
 /* ------------------------------------------------------------ 库面 */
+
+const streamDelivery = createAiStreamDelivery()
+ipcRenderer.on(AI_STREAM_CHANNEL, (_event, payload: unknown) => streamDelivery.receive(payload))
 
 const qua = {
   /**
@@ -274,7 +279,7 @@ const qua = {
    * 为什么全在主进程：CSP 的 `connect-src 'self'` 让渲染层的 `fetch` 到不了外部端点；
    * 而密钥只从钥匙串进本进程的栈、**从不回渲染层**——这里只回「连接正常」或失败原因。
    */
-  aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
+  aiProbe: (cfg: { id: string; baseUrl: string; model?: string; protocol?: AiHttpProtocol }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/probe', cfg),
   aiCancel: (runId: string) => ipcRenderer.send('qua:ai/cancel', runId),
   aiReleaseSubagents: (req: { conversationId?: string; runId?: string; all?: boolean; reason?: string }): void => {
@@ -297,13 +302,14 @@ const qua = {
       if (typeof r.runId !== 'string' || r.runId === '') return
       cb({ runId: r.runId, event: r.event })
     }
-    ipcRenderer.on('qua:ai/stream', listener)
-    return () => ipcRenderer.removeListener('qua:ai/stream', listener)
+    ipcRenderer.on(AI_STREAM_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(AI_STREAM_CHANNEL, listener)
   },
   aiChat: (req: {
     runId?: string
     configId: string
     baseUrl: string
+    protocol?: AiHttpProtocol
     model: string
     user: string
     system?: string
@@ -332,7 +338,9 @@ const qua = {
     libraryId?: string
     assistantSessionId?: string
     delegation?: boolean
-  }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
+  }): Promise<unknown> => req?.stream === true
+    ? streamDelivery.invoke(ticket => ipcRenderer.invoke('qua:ai/chat', req, ticket))
+    : ipcRenderer.invoke('qua:ai/chat', req),
   onAiDelegation: (cb: (payload: unknown) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
@@ -413,6 +421,9 @@ const qua = {
     ipcRenderer.invoke('qua:ai/quota/read', req),
   /** 探测已启用的通用 ACP 实例能力（只发 initialize + 空 session/new，不回传凭据） */
   aiAcpProbe: (instance: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/acp/probe', instance),
+  aiAcpAuthenticate: (instance: unknown, methodId: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/acp/authenticate', instance, methodId),
+  aiAcpCatalog: (): Promise<import('../src/core/ai/acp-catalog.ts').AcpCatalogResult> => ipcRenderer.invoke('qua:ai/acp/catalog'),
   aiAcpRegistrySync: (instances: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/acp/registry', instances),
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin: (id: string, command?: string): Promise<unknown> =>

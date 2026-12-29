@@ -11,6 +11,7 @@
  * 切回同一提供方时由调用方按 `assistantAgentRouteKey` 的实例身份重新找原生绑定；本模块不存原生 id。
  */
 import { CLI_AGENTS, agentDefinition } from './agent-defs.ts'
+import { acpNativeProviderInstance } from './acp-route.ts'
 import {
   acpInstanceFingerprint,
   isAcpInstanceId,
@@ -20,6 +21,8 @@ import {
   type AcpRegistryInstance,
 } from './acp-registry.ts'
 import {
+  assistantConfigModels,
+  assistantConfigModelNames,
   assistantConfigs,
   assistantDefaultTarget,
   assistantModelChoices,
@@ -28,6 +31,7 @@ import {
   type AssistantModelChoice,
 } from './assistant.ts'
 import {
+  acpCapabilityRecord,
   isAgentBackedConfig,
   isAiConfigEnabled,
   isCliAgentId,
@@ -74,32 +78,19 @@ export interface AssistantAgentOption {
   configId: string
   agent?: CliAgentId
   acpInstanceId?: string
+  acpProviderInstance?: string
   modes: readonly AcpModeInfo[]
   modesCanSelect: boolean
   currentMode: string
   models: readonly { id: string; name: string }[]
   currentModel: string
+  reasoningLevels?: readonly string[]
   capabilityAvailable: boolean
-}
-
-function configModelsOf(config: AiConfig): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const raw of [config.defaultModel, ...config.models]) {
-    const model = raw.trim()
-    if (model && !seen.has(model)) {
-      seen.add(model)
-      out.push(model)
-    }
-  }
-  return out
+  noteTools?: boolean
 }
 
 export function assistantAcpCapabilities(ai: AiPrefs, instance: AcpRegistryInstance): AcpCapabilities | undefined {
-  const record = ai.acpCapabilities?.[instance.id]
-  if (!record) return undefined
-  if (record.fingerprint !== acpInstanceFingerprint(instance)) return undefined
-  return record.capabilities
+  return acpCapabilityRecord(ai, instance)?.capabilities
 }
 
 export function assistantAcpDeclaredModes(caps: AcpCapabilities | undefined): readonly AcpModeInfo[] {
@@ -108,7 +99,7 @@ export function assistantAcpDeclaredModes(caps: AcpCapabilities | undefined): re
 }
 
 function builtinOption(config: AiConfig, agent: CliAgentId): AssistantAgentOption {
-  const models = configModelsOf(config).map(model => ({ id: model, name: model }))
+  const models = assistantConfigModels(config).map(model => ({ id: model, name: model }))
   return {
     key: assistantCliAgentKey(agent),
     kind: 'builtin',
@@ -125,11 +116,17 @@ function builtinOption(config: AiConfig, agent: CliAgentId): AssistantAgentOptio
   }
 }
 
+/** Qua exposes note tools over MCP HTTP. A first unprobed turn can still negotiate them during initialize. */
+export function acpNoteToolsAllowed(instance: AcpRegistryInstance, caps: AcpCapabilities | undefined): boolean {
+  return instance.tools !== 'none' && (caps?.tools.mcpHttp ?? true)
+}
+
 function acpOption(ai: AiPrefs, instance: AcpRegistryInstance, config: AiConfig): AssistantAgentOption {
   const caps = assistantAcpCapabilities(ai, instance)
   const modes = assistantAcpDeclaredModes(caps)
   const currentMode = modes.some(mode => mode.id === caps?.modes.currentId) ? caps!.modes.currentId : ''
-  const models = configModelsOf(config).map(model => ({ id: model, name: model }))
+  const names = assistantConfigModelNames(ai, config)
+  const models = assistantConfigModels(config).map(id => ({ id, name: names?.get(id) || id }))
   const currentModel = models.some(model => model.id === config.defaultModel)
     ? config.defaultModel
     : (models[0]?.id ?? '')
@@ -140,12 +137,15 @@ function acpOption(ai: AiPrefs, instance: AcpRegistryInstance, config: AiConfig)
     name: instance.name || config.name,
     configId: config.id,
     acpInstanceId: instance.id,
+    acpProviderInstance: acpNativeProviderInstance(instance) ?? undefined,
     modes,
     modesCanSelect: modes.length > 0,
     currentMode,
     models,
     currentModel,
+    ...(caps?.reasoningLevels ? { reasoningLevels: caps.reasoningLevels } : {}),
     capabilityAvailable: caps !== undefined,
+    noteTools: acpNoteToolsAllowed(instance, caps),
   }
 }
 
@@ -336,7 +336,7 @@ export function resolveAssistantAgentRoute(ai: AiPrefs, pick: AssistantAgentPick
       if (!isAiConfigEnabled(config)) return invalidRoute('agent', 'agent-disabled', agentKey, name)
       option = acpOption(synced, instance, config)
     }
-    const models = configModelsOf(config)
+    const models = assistantConfigModels(config)
     let model = modelValue
     if (model === '') {
       model = config.defaultModel || models[0] || ''
@@ -369,7 +369,7 @@ export function resolveAssistantAgentRoute(ai: AiPrefs, pick: AssistantAgentPick
       if (!all) return invalidRoute('model', 'model-unavailable', `http:${parsed.configId}`, parsed.configId)
       return invalidForConfig(synced, all, 'model', 'model-unavailable')
     }
-    const models = configModelsOf(config)
+    const models = assistantConfigModels(config)
     if (!models.includes(parsed.model)) {
       return invalidForConfig(synced, config, 'model', 'model-unavailable')
     }
@@ -402,6 +402,9 @@ export function assistantAgentRouteKey(route: AssistantAgentRoute): string {
   if (route.kind === 'invalid') return ''
   return JSON.stringify([
     'config', route.providerKey, route.config.id, route.config.baseUrl, route.model, route.intent.mode ?? '',
+    ...(route.config.protocol && route.config.protocol !== 'chat-completions' ? [route.config.protocol] : []),
+    ...(route.option?.acpProviderInstance ? [route.option.acpProviderInstance] : []),
+    ...(route.option?.noteTools === false ? ['no-note-tools'] : []),
   ])
 }
 
@@ -410,7 +413,7 @@ export function assistantAgentRouteModelValue(route: AssistantAgentRoute): strin
 }
 
 export function assistantAgentRouteIsToolAgent(route: AssistantAgentRoute): boolean {
-  return route.kind === 'config' && isAgentBackedConfig(route.config)
+  return route.kind === 'config' && isAgentBackedConfig(route.config) && route.option?.noteTools !== false
 }
 
 export function assistantAgentInvalidMessageKey(route: AssistantAgentInvalidRoute): MsgId {
@@ -435,7 +438,7 @@ export function selectAssistantAgent(
   const synced = syncAcpConfigs(ai)
   const config = synced.configs.find(c => c.id === option.configId)
   if (!config) return null
-  const model = config.defaultModel || configModelsOf(config)[0] || ''
+  const model = config.defaultModel || assistantConfigModels(config)[0] || ''
   if (model === '') return null
   return { agent: key, mode: '', model: assistantModelValue(config.id, model) }
 }
@@ -465,8 +468,8 @@ export function withAcpCapabilities(
   instance: AcpRegistryInstance,
   capabilities: AcpCapabilities | null,
 ): AiPrefs {
-  const validIds = new Set((ai.acpInstances ?? []).map(item => item.id))
-  if (!validIds.has(instance.id)) return ai
+  const current = (ai.acpInstances ?? []).find(item => item.id === instance.id)
+  if (!current || !current.enabled || acpInstanceFingerprint(current) !== acpInstanceFingerprint(instance)) return ai
   const next: Record<string, { fingerprint: string; capabilities: AcpCapabilities }> = { ...(ai.acpCapabilities ?? {}) }
   if (capabilities === null) delete next[instance.id]
   else next[instance.id] = {
@@ -476,5 +479,5 @@ export function withAcpCapabilities(
   const out: AiPrefs = { ...ai }
   if (Object.keys(next).length > 0) out.acpCapabilities = next
   else delete out.acpCapabilities
-  return out
+  return syncAcpConfigs(out)
 }
