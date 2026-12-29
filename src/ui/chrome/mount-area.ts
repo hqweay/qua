@@ -128,6 +128,7 @@ import { groupedOrder, groupedPlan, outlineGroupsOf, toggleGroups } from '../vie
 import { type OptionsPart } from '../views/view-axes.ts'
 import { foldAction, renderViewGrid, VIEW_CELLS, type ViewGridAction } from '../views/view-grid.ts'
 import { repaintPanel } from './quick-filter.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { placeNear } from '../../view/place.ts'
 import { systemControlZones } from '../../view/system-controls.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
@@ -1649,20 +1650,21 @@ export class MountArea {
   private placeTip(anchor: AnchorRect): void {
     const tip = this.tipEl
     if (!tip) return
+    const { vw, vh, rect } = fixedSpace(tip)
     const at = placeNear({
       boxW: tip.offsetWidth,
       boxH: tip.offsetHeight,
-      vw: window.innerWidth,
-      vh: window.innerHeight,
-      anchor,
+      vw,
+      vh,
+      anchor: rect(anchor),
       side: 'above',
       align: 'left',
       gap: 6,
       pad: 8,
-      avoid: systemControlZones(),
+      avoid: systemControlZones().map(rect),
     })
-    tip.style.left = `${at.left}px`
-    tip.style.top = `${at.top}px`
+    tip.style.left = CSS.px(at.left).toString()
+    tip.style.top = CSS.px(at.top).toString()
   }
 
   private hideTip(): void {

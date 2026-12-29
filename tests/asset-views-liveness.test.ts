@@ -8,10 +8,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  assetClickActionOf,
+  assetMetaOf,
+  assetRefView,
   assetViewOf,
   loadAssetIndex,
+  markAssetMissing,
   markAssetsPending,
   onAssetsChange,
+  primeAsset,
   primeFetchedAssets,
   settlePendingAssets,
   useAssetStore,
@@ -112,6 +117,55 @@ test('同步在途：先 pending，落盘转 ready，回合结束仍缺才 missi
     assert.equal(assetViewOf(HASH2).state, 'missing', '回合结束仍没到才收敛成缺失')
   } finally {
     off()
+    useAssetStore(null)
+  }
+})
+
+test('大写内部 hash 共享 pending、ready、元数据、点击动作与 missing 地址', () => {
+  const upper = HASH.toUpperCase()
+  useAssetStore(fakePort())
+  try {
+    markAssetsPending([upper])
+    assert.equal(assetViewOf(HASH).state, 'pending')
+    assert.equal(assetViewOf(upper).state, 'pending')
+    assert.equal(assetRefView(upper).state, 'pending')
+
+    primeFetchedAssets([{ ...meta, hash: upper }])
+    assert.equal(assetViewOf(upper).state, 'ready')
+    assert.equal(assetViewOf(upper).url, `asset://${HASH}`)
+    assert.equal(assetRefView(upper).state, 'ready')
+    assert.equal(assetMetaOf(upper)?.hash, HASH)
+    const action = assetClickActionOf(upper)
+    assert.equal(action.t, 'lightbox')
+    if (action.t === 'lightbox') {
+      assert.equal(action.url, `asset://${HASH}`)
+      assert.equal(action.subtitle, `128 B · ${HASH.slice(0, 8)}`)
+    }
+
+    markAssetMissing(upper)
+    assert.equal(assetViewOf(HASH).state, 'missing', '大写 miss 必须锁住同一小写地址')
+    assert.equal(assetRefView(HASH).state, 'missing')
+
+    primeAsset({ ...meta, hash: upper })
+    assert.equal(assetViewOf(HASH).state, 'ready', '本地入库也要清掉同一规范键的 miss')
+    assert.equal(assetMetaOf(HASH)?.hash, HASH)
+  } finally {
+    useAssetStore(null)
+  }
+})
+
+test('外链原地址和非 hash 特殊键仍按原串访问', () => {
+  const external = 'https://example.test/Path/Logo.PNG'
+  const special = 'special/Case'
+  useAssetStore(fakePort())
+  try {
+    primeAsset({ ...meta, hash: special })
+    assert.deepEqual(assetRefView(external), { state: 'ready', url: external })
+    assert.deepEqual(assetClickActionOf(external), { t: 'external', url: external })
+    assert.equal(assetViewOf(special).state, 'ready')
+    assert.equal(assetViewOf(special).url, `asset://${special}`)
+    assert.equal(assetViewOf('special/case').state, 'missing')
+  } finally {
     useAssetStore(null)
   }
 })

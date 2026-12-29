@@ -206,7 +206,7 @@ test('多实例派生/工具面板：每次添加新实例、画廊不隐藏已�
   assert.doesNotMatch(menus, /DERIVED_CARDS\.filter\([^)]*cards\.some/, '画廊不再隐藏已在当前页签的派生卡')
 })
 
-test('助手头部精简：左上角退出接管、无设置按钮、标题无 sparkles 前缀，过长单行省略＋渐隐且保留完整名', () => {
+test('助手头部保留退出和 AI 设置，长标题单行渐隐且保留完整名', () => {
   const ui = read('src/ui/overlay/ai-batch.ts')
   const overlays = read('src/styles/overlays.css')
   const chat = read('src/styles/assistant-chat.css')
@@ -215,9 +215,10 @@ test('助手头部精简：左上角退出接管、无设置按钮、标题无 s
   assert.match(ui, /this\.exitBtn = iconButton\('arrow-left', t\('ui\.ai\.assistant\.exit'\), \(\) => this\.controls\?\.collapseSide\(\), 'batch-icon-btn batch-exit-btn'\)/, '左上角退出键只退出右槽接管')
   assert.match(ui, /this\.exitBtn\.hidden = view !== 'dock'/, '退出键只在右槽接管视图显示，中心标签页仍走返回侧栏')
   assert.doesNotMatch(ui, /panel-right-close/, '旧方框带箭头图标移除')
-  assert.doesNotMatch(ui, /this\.settingsBtn|iconButton\('settings', t\('ui\.ai\.assistant\.settings'\)/, '头部不再渲染/绑定设置齿轮')
+  assert.match(ui, /this\.settingsBtn = iconButton\('settings', t\('ui\.ai\.assistant\.openSettings'\), \(\) => this\.openConfigure\(\)/, '头部直达 AI 设置')
+  assert.match(ui, /this\.settingsBtn\.disabled = settingsBlocked/, '共用当前会话的设置可用性判据')
   assert.doesNotMatch(ui, /batch-title-ico|titleIco/, '移除标题前 sparkles 图标节点')
-  assert.match(ui, /actions\.append\(this\.sessionsToggleBtn, this\.newChatBtn, this\.subagentsToggleBtn, this\.expandBtn\)/, '头部动作顺序：会话列表、新对话、子智能体、展开')
+  assert.match(ui, /actions\.append\(this\.sessionsToggleBtn, this\.newChatBtn, this\.subagentsToggleBtn, this\.settingsBtn, this\.expandBtn\)/, '头部动作顺序：会话列表、新对话、子代理、AI 设置、展开')
   assert.doesNotMatch(ui, /private toggle:|this\.toggle\b/, '头部不再保留减号收起按钮')
   assert.doesNotMatch(ui, /detailsBtn|detailsPane|batch-details/, '中心标签页不再有工作详情按钮/面板')
   assert.match(ui, /head\.append\(this\.exitBtn, this\.titleText, actions\)/, '退出键住头部最左，标题随后，动作组靠右')

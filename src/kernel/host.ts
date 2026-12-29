@@ -21,6 +21,9 @@ import { WORKSPACE_VERSION, type Workspace } from '../core/infra/workspace.ts'
 import type { Block } from '../core/model/model.ts'
 import { createSerialQueue } from '../core/storage/queue.ts'
 import type { CommitBatch, SaveResult, StoragePort } from '../core/storage/port.ts'
+import { applyStateCells, parseStateCellKey, type StateCell } from '../core/sync/state-cells.ts'
+import { LIBRARY_STATE_KEY } from '../core/storage/device.ts'
+import type { LibraryState } from '../core/storage/state-subject.ts'
 import { indexWritesOf, type IndexReads } from '../core/storage/index-rows.ts'
 import { relationWritesOf } from '../core/storage/workset.ts'
 import { snapshotRootsOfOps } from '../core/sync/snapshot-roots.ts'
@@ -593,7 +596,8 @@ export class KernelHost {
     const before = captureBefore(this.model.store, ops)
     let initialCapture: UndoCapture = { before: [], after: [] }
     if (ops.length > 0) {
-      const applied = applyOpsToModel(this.model.store, ops)
+      const replay = meta.replay === 'sync' && meta.origin === 'machine' && meta.undo?.mode === 'none'
+      const applied = applyOpsToModel(this.model.store, ops, replay ? 'replay' : 'write')
       initialCapture = applied.capture
     }
     // 自动化：宿主权威模型上跑反应（只对 user origin；machine 静默）
@@ -1146,13 +1150,30 @@ export class KernelHost {
         const key = args[0]
         if (typeof key !== 'string') return { status: 'no-library' }
         const value = readSetting(s.db, key)
-        return value === null ? { status: 'empty' } : { status: 'ok', value }
+        return value === undefined ? { status: 'empty' } : { status: 'ok', value }
       }
       case 'settings/set': {
-        const [key, value] = args
+        const [key, value, changesJson] = args
         if (typeof key !== 'string' || typeof value !== 'string') return { ok: false, error: 'bad-args' }
         try {
-          writeSetting(s.db, key, value)
+          let nextValue = value
+          if (changesJson !== undefined) {
+            if (key !== LIBRARY_STATE_KEY || typeof changesJson !== 'string') return { ok: false, error: 'bad-args' }
+            const changes: unknown = JSON.parse(changesJson)
+            if (!Array.isArray(changes) || changes.some((change) =>
+              !change || typeof change !== 'object' || typeof change.key !== 'string' ||
+              !parseStateCellKey(change.key) ||
+              (change.existingOnly !== undefined && typeof change.existingOnly !== 'boolean')
+            )) return { ok: false, error: 'bad-args' }
+            if (changes.length === 0) return { ok: true }
+            const currentRaw = readSetting(s.db, key)
+            if (currentRaw !== undefined) {
+              const current: unknown = JSON.parse(currentRaw)
+              if (!current || typeof current !== 'object' || Array.isArray(current)) return { ok: false, error: 'bad-state' }
+              nextValue = JSON.stringify(applyStateCells(current as LibraryState, changes as StateCell[]))
+            }
+          }
+          writeSetting(s.db, key, nextValue)
           this.broadcast('invalidate', { topics: ['settings'] })
           return { ok: true }
         } catch (err) {

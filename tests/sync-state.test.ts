@@ -12,7 +12,7 @@ import { DEFAULT_DOCK } from '../src/core/infra/workspace.ts'
 import type { CellValue, CellVersion, Hlc } from '../src/core/sync/cells.ts'
 import { cellValueHash } from '../src/core/sync/cells.ts'
 import { mergeCells, type PackCtx } from '../src/core/sync/merge.ts'
-import { STATE_SNAPSHOT_ROOT, applyStateCells, cellsOfLibraryState, isStateCellKey } from '../src/core/sync/state-cells.ts'
+import { STATE_SNAPSHOT_ROOT, applyStateCells, changedLibraryStateCells, cellsOfLibraryState, isStateCellKey } from '../src/core/sync/state-cells.ts'
 import { keepStateConflict, takeStateConflict } from '../src/core/sync/state-conflicts.ts'
 import {
   SyncEngine,
@@ -81,6 +81,71 @@ test('库编排格：编码 → 投影往返保留全部字段；删一个元素
   assert.deepEqual(removed.folded, {})
   assert.deepEqual(removed.palettePins, [])
   assert.deepEqual(removed.mountGroups, state.mountGroups, '别的字段未被这批格碰到，必须留着')
+})
+
+test('库设置增量：map/set 忽略合成顺序键，记录重排不覆盖远端更新', () => {
+  const base: LibraryState = {
+    ...baseState(),
+    quickNoteLast: { journal: 'note-old', keep: 'note-keep' },
+    folded: { old: true, stable: true },
+    savedSearches: [{ id: 's0', query: 'base' }],
+  }
+  const local: LibraryState = {
+    ...base,
+    quickNoteLast: { journal: 'note-local', 'block-x': 'note-x' },
+    folded: { stable: true, added: true },
+    pageMode: 'document',
+    savedSearches: [{ id: 's0', query: 'base' }, { id: 's1', query: 'local' }],
+  }
+  assert.deepEqual(changedLibraryStateCells(base, structuredClone(base)), [], '无变化时不产生任何折叠格')
+
+  const remote: LibraryState = {
+    ...base,
+    quickNoteLast: { journal: 'note-remote', keep: 'note-remote-keep', remote: 'note-remote' },
+    folded: { old: true, stable: true, remote: true },
+    savedSearches: [{ id: 's0', query: 'remote' }, { id: 's2', query: 'remote-only' }],
+  }
+  const merged = applyStateCells(remote, changedLibraryStateCells(base, local))
+  assert.deepEqual(merged.quickNoteLast, { journal: 'note-local', 'block-x': 'note-x', remote: 'note-remote' })
+  assert.equal(Object.hasOwn(merged.quickNoteLast, 'keep'), false, '真实删除格生效')
+  assert.deepEqual(merged.folded, { stable: true, added: true, remote: true }, '未改的旧 set 元素不复活')
+  assert.equal(merged.pageMode, 'document')
+  assert.deepEqual(merged.savedSearches, [
+    { id: 's0', query: 'remote' },
+    { id: 's1', query: 'local' },
+    { id: 's2', query: 'remote-only' },
+  ])
+})
+
+test('库设置顺序增量：前插只加新项，反序保留远端负载且不复活删除项', () => {
+  const base: LibraryState = {
+    ...baseState(),
+    palettePins: ['a', 'b'],
+    savedSearches: [{ id: 's0', query: 'base' }, { id: 's1', query: 'second' }],
+  }
+  const front = changedLibraryStateCells(base, { ...base, palettePins: ['z', 'a', 'b'] })
+  assert.deepEqual(front.map((cell) => cell.key), ['l:palettePins:z'], '前插只增加新元素格')
+  assert.deepEqual(applyStateCells(base, front).palettePins, ['z', 'a', 'b'])
+
+  const reversed = changedLibraryStateCells(base, {
+    ...base,
+    palettePins: ['b', 'a'],
+    savedSearches: [{ id: 's1', query: 'second' }, { id: 's0', query: 'base' }],
+  })
+  const pinMoves = reversed.filter((cell) => cell.key.startsWith('l:palettePins:'))
+  assert.equal(pinMoves.length, 2, '反序改变两项顺序格')
+  assert.ok(pinMoves.every((cell) => cell.existingOnly && !('item' in (cell.value as object))))
+  const remote = {
+    ...base,
+    palettePins: ['b'],
+    savedSearches: [{ id: 's0', query: 'remote edit' }, { id: 's1', query: 'second' }],
+  }
+  const merged = applyStateCells(remote, reversed)
+  assert.deepEqual(merged.palettePins, ['b'], '另一窗删掉的旧项不因重排复活')
+  assert.deepEqual(merged.savedSearches, [
+    { id: 's1', query: 'second' },
+    { id: 's0', query: 'remote edit' },
+  ], '记录只改顺序时沿用当前负载')
 })
 
 test('库编排格：两台各改不同条目合并后都在（不同键各是一格）', () => {

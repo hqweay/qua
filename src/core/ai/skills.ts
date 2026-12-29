@@ -27,11 +27,15 @@ import type { MsgId } from '../infra/msg.ts'
 import { AGENT_SKILL_PROP_ALIASES, BUILTIN_AGENT_SKILL_AUTHOR_TEXT } from '../fixtures/agent-skill-builtin.ts'
 import { HTML_SKILL_TEXT } from '../fixtures/html-skill.ts'
 import { SQL_SKILL_TEXT } from '../fixtures/sql-skill.ts'
+import { PLAN_SKILL_TEXT } from '../fixtures/plan-skill.ts'
+import { RECAP_SKILL_TEXT } from '../fixtures/recap-skill.ts'
 
 export const AGENT_SKILL_TAG = 'AgentSkill'
 export const BUILTIN_SKILL_AUTHOR_ID = 'builtin/agent-skill-author'
 export const BUILTIN_SKILL_SQL_ID = 'builtin/sql-block'
 export const BUILTIN_SKILL_HTML_ID = 'builtin/html-block'
+export const BUILTIN_SKILL_PLAN_ID = 'builtin/plan'
+export const BUILTIN_SKILL_RECAP_ID = 'builtin/recap'
 
 export const MAX_SKILL_BODY_CHARS = 8000
 export const MAX_SKILL_NAME_CHARS = 120
@@ -341,6 +345,8 @@ const BUILTIN_TEXTS: ReadonlyMap<string, { name: string; description: string; bo
   [BUILTIN_SKILL_AUTHOR_ID, BUILTIN_AGENT_SKILL_AUTHOR_TEXT],
   [BUILTIN_SKILL_SQL_ID, SQL_SKILL_TEXT],
   [BUILTIN_SKILL_HTML_ID, HTML_SKILL_TEXT],
+  [BUILTIN_SKILL_PLAN_ID, PLAN_SKILL_TEXT],
+  [BUILTIN_SKILL_RECAP_ID, RECAP_SKILL_TEXT],
 ])
 
 const BUILTIN_SKILLS: readonly AgentSkill[] = [...BUILTIN_TEXTS].map(([id, text]) => ({

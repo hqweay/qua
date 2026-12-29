@@ -284,3 +284,14 @@ test('Ctrl+Tab 切页签：mac 的 ⌃Tab 与非 mac 的 Ctrl+Tab 归一到不�
   // 编辑器里光裸 Tab 仍是缩进，不串到切页签
   assert.notEqual(resolveKey(tab(), ctx(), true).hit?.command, 'core.tab/next')
 })
+
+test('任一 composing 信号为真都拦全局键位；两种信号不一致时仍不派发', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  const tab = (isComposing: boolean) =>
+    ({ key: 'Tab', code: 'Tab', metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, isComposing }) as KeyboardEvent
+
+  assert.equal(resolveKey(tab(false), ctx({ composing: true, editorTextFocus: false }), false).hit, null, '编辑器上下文仍在组合期时拦截')
+  assert.equal(resolveKey(tab(true), ctx({ composing: false, editorTextFocus: false }), false).hit, null, '事件仍在组合期时拦截')
+  assert.equal(resolveKey(tab(false), ctx({ composing: false, editorTextFocus: false }), false).hit?.command, 'core.tab/next', '组合结束后快捷键照常命中')
+})

@@ -300,6 +300,10 @@
 .surface-text {
   display: block;
 }
+/* 正文里的长引用可折行，平表的只读标题必须和固定行高同为单行。 */
+.tv-row .tv-title-text :is(.atom-label, .asset-chip-label) {
+  white-space: nowrap;
+}
 /* 编辑期：只有**正在写那一格**让高度给内容；行仍保持居中口径，邻格文字不跟着挪 */
 .tv-row[data-editing='1'] {
   height: auto;
@@ -1146,17 +1150,17 @@ button.queryview-chip:hover {
 .vcard-gallery {
   cursor: pointer;
 }
-.vcard-gallery .vcard-cover {
+.vcard .vcard-cover {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: var(--ui-surface-sunken);
   flex: none;
 }
-.vcards[data-cover-ratio='4:3'] .vcard-gallery .vcard-cover {
+.vcards[data-cover-ratio='4:3'] .vcard .vcard-cover {
   aspect-ratio: 4 / 3;
 }
-.vcards[data-cover-ratio='1:1'] .vcard-gallery .vcard-cover {
+.vcards[data-cover-ratio='1:1'] .vcard .vcard-cover {
   aspect-ratio: 1 / 1;
 }
 /*
@@ -1171,7 +1175,7 @@ button.queryview-chip:hover {
  * 改动记录。比例档只管格子形状（16:9／4:3／1:1 改盒高、native 按像素尺寸定盒高，
  * 极端比例夹值防撑爆行）；余量留在 sunken 底上，与空封面位同一副读法。
  */
-.vcard-gallery .vcard-cover-img {
+.vcard .vcard-cover-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -1711,7 +1715,7 @@ button.queryview-chip:hover {
   width: max-content;
   padding: var(--ui-gap-1);
   background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   box-shadow: var(--ui-shadow-mid);
 }

@@ -5,7 +5,13 @@
  * 都在这里加，所以历史消息、流式回答与用户气泡走的是同一套外观。
  * 装点只搬动/包裹节点，不再拼 HTML——源码里的字一个都不会被当成标记解释。
  */
-import { renderAssistantMarkdown, splitMarkdownStreamBlocks } from '../../core/ai/markdown.ts'
+import {
+  markdownStreamTableChange,
+  markdownStreamHasBlankSeparator,
+  markdownStreamTableOf,
+  renderAssistantMarkdown,
+  splitMarkdownStreamBlocks,
+} from '../../core/ai/markdown.ts'
 import { canonicalLang, codeLangLabel } from '../../core/infra/code-lang.ts'
 import { t } from '../../core/infra/msg.ts'
 import { paintHighlightedCode, shouldHighlight } from '../../view/editor/code-highlight.ts'
@@ -119,55 +125,114 @@ export function renderAssistantMarkdownElement(text: string, cls = 'batch-answer
 
 export interface MarkdownStreamRenderer {
   update(text: string): void
+  finish(text: string): void
   reset(): void
 }
 
-/**
- * T3 式流式 Markdown 容器：已闭合块只追加一次 DOM，未闭合 tail 每次只重渲染自己；
- * 不回写整段 innerHTML，避免每个 token 反复解析已完成段落与重建已完成节点。
- */
+// markdown-it 在相邻标签之间也会输出换行；逐行追加后只比较表格的实际行。
+function sameTableRows(live: HTMLTableElement, expected: HTMLTableElement): boolean {
+  const rows = Array.from(expected.rows)
+  return live.rows.length === rows.length && Array.from(live.rows).every((row, i) => row.isEqualNode(rows[i]!))
+}
+
+interface OpenBlock {
+  source: string
+  nodes: Node[]
+  table?: { head: string; element: HTMLTableElement }
+}
+
+function extendTable(open: OpenBlock, source: string, live: boolean): boolean {
+  if (!open.table) return false
+  const { head, element } = open.table
+  const change = markdownStreamTableChange(open.source, source, head)
+  if (change.kind === 'reset') return false
+  const fragment = fragmentOf(change.markdown, live)
+  const wrapper = fragment.firstElementChild
+  const patch = wrapper?.querySelector<HTMLTableElement>(':scope > table')
+  if (!patch || !wrapper) return false
+  const body = element.tBodies[0]
+  if (change.kind === 'replace-tail') body?.lastElementChild?.remove()
+  const rows = patch.tBodies[0]
+  if (rows) {
+    if (!body) element.append(rows)
+    else for (const row of Array.from(rows.rows)) body.append(row)
+  }
+  wrapper.remove()
+  open.source = source
+  if (fragment.childElementCount) {
+    open.nodes.push(...Array.from(fragment.childNodes))
+    element.parentElement!.after(fragment)
+    delete open.table
+  }
+  return true
+}
+
+/** 只有开放块会继续变化。已提交内容由原文偏移界定；更换快照时回到权威文本。 */
 export function createMarkdownStreamRenderer(box: HTMLElement): MarkdownStreamRenderer {
-  let finished: string[] = []
-  let tailNodes: Node[] = []
-  let lastTail: string | null = null
-  const clearTail = (): void => {
-    for (const node of tailNodes) node.parentNode?.removeChild(node)
-    tailNodes = []
-    lastTail = null
-  }
+  let previous = ''
+  let offset = 0
+  let open: OpenBlock | undefined
+
   const reset = (): void => {
-    while (box.firstChild) box.removeChild(box.firstChild)
-    finished = []
-    tailNodes = []
-    lastTail = null
+    box.replaceChildren()
+    renderedSource.delete(box)
+    previous = ''
+    offset = 0
+    open = undefined
   }
-  const nodesFor = (text: string, live: boolean): Node[] => Array.from(fragmentOf(text, live).childNodes)
+  const paint = (source: string, live: boolean): void => {
+    if (open?.source === source && (live || open.table)) return
+    if (open && extendTable(open, source, live)) return
+    for (const node of open?.nodes ?? []) node.parentNode?.removeChild(node)
+    open = undefined
+    if (!source) return
+    const fragment = fragmentOf(source, live)
+    if (live) {
+      open = { source, nodes: Array.from(fragment.childNodes) }
+      const element = fragment.lastElementChild?.querySelector<HTMLTableElement>(':scope > table')
+      if (element) {
+        const block = markdownStreamTableOf(source)
+        if (block) open.table = { head: block.header + '\n' + block.divider, element }
+      }
+    }
+    box.append(fragment)
+  }
   return {
     reset,
-    update(text: string): void {
-      const next = splitMarkdownStreamBlocks(text)
-      let continues = next.finished.length >= finished.length
-      if (continues) {
-        for (let index = 0; index < finished.length; index += 1) {
-          if (finished[index] !== next.finished[index]) {
-            continues = false
-            break
-          }
-        }
+    update(text) {
+      const source = text.replace(/\r\n?/g, '\n')
+      if (source === previous) return
+      const previousText = previous
+      const appended = source.startsWith(previous)
+      const addition = appended ? source.slice(previous.length) : ''
+      if (!appended) reset()
+      previous = source
+      const pending = source.slice(offset)
+      if (appended && open?.table && !markdownStreamHasBlankSeparator(previousText, addition)) {
+        paint(pending.endsWith('\n') ? pending.slice(0, -1) : pending, true)
+        return
       }
-      if (!continues) reset()
-      const tailStart = tailNodes[0] ?? null
-      for (let index = finished.length; index < next.finished.length; index += 1) {
-        for (const node of nodesFor(next.finished[index]!, false)) box.insertBefore(node, tailStart)
+      const { finished, tail } = splitMarkdownStreamBlocks(pending)
+      for (const block of finished) {
+        paint(block, false)
+        open = undefined
       }
-      finished = next.finished
-      if (next.tail === lastTail) return
-      clearTail()
-      if (next.tail !== '') {
-        tailNodes = nodesFor(next.tail, true)
-        for (const node of tailNodes) box.append(node)
+      if (finished.length) offset = tail ? source.lastIndexOf(tail) : source.length
+      paint(tail, true)
+    },
+    finish(text) {
+      const final = fragmentOf(text, false)
+      const tables = Array.from(box.querySelectorAll<HTMLTableElement>('.md-table > table'))
+      const expected = Array.from(final.querySelectorAll<HTMLTableElement>('.md-table > table'))
+      if (tables.length === expected.length) {
+        expected.forEach((table, i) => {
+          const current = tables[i]!
+          if (sameTableRows(current, table)) table.parentElement!.replaceWith(current.parentElement!)
+        })
       }
-      lastTail = next.tail
+      reset()
+      box.append(final)
+      renderedSource.set(box, text)
     },
   }
 }

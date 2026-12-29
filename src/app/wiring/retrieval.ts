@@ -25,6 +25,7 @@ import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { keyLabel, resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
 import { blockLabel, searchPathLabel, primaryAliasOf, type Block, blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
+import { blockStamps } from '../../ui/block-ui/system-section.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { mergeMenuRows } from '../retrieval/menu-rows.ts'
 import { hashTagKeyAction, type HashTagKeyMode } from '../retrieval/tag-keys.ts'
@@ -1235,8 +1236,10 @@ function showMenu(req: MenuRequest): void {
     return
   }
   if (req.kind === 'menu') {
-    const ctx = { ...menuCtxOf(req), blockInResults: req.target !== undefined && canPickAimed() }
+    const ctx: CtxKeys = { ...menuCtxOf(req), blockInResults: req.target !== undefined && canPickAimed() }
     const surface = req.target?.surface
+    const targetBlock = req.target?.blockId ? kb.get(req.target.blockId) : undefined
+    const blockMenu = req.prefix === 'block/'
     const omitted = new Set(req.omitCommands ?? [])
     const withAutomations = (r: Row): Row =>
       r.command === 'core.automation/menu' ? { ...r, children: automationRows(req.target?.blockId) } : r
@@ -1277,20 +1280,20 @@ function showMenu(req: MenuRequest): void {
     const extra = (req.extraRows ?? []).map((r) => stampTarget(r, req.target))
     const rows: Row[] = mergeMenuRows(bound, extra)
     const finalRows = (() => {
-      const targetBlock = req.target?.blockId ? kb.get(req.target.blockId) : undefined
       const marked = markDocModeRows(rows, targetBlock)
       return deps.decorateBlockMenuRows ? deps.decorateBlockMenuRows(marked) : marked
     })()
     layers.openMenu({
       rows: finalRows,
       anchor: req.anchor,
+      ...(blockMenu && targetBlock && !ctx.blockSelection ? { blockStamps: blockStamps(targetBlock) } : {}),
       ...(req.trigger ? { trigger: req.trigger } : {}),
       ...(req.triggerKey ? { triggerKey: req.triggerKey } : {}),
       width: req.width,
       title: req.title,
       // 块菜单是「这一块的全部动作」（含删除与 AI 尾组）：按可用视口定高，
       // 常见窗口整张可见；短清单仍走 44vh 口径。
-      fitViewport: req.prefix === 'block/',
+      fitViewport: blockMenu,
       // 搜索框只给点名的长清单（见 `MenuRequest.searchable`）：搜索框抢焦点，
       // 短菜单多它一次就是「弹出来先得按 Esc 才能用方向键」
       searchable: req.searchable === true,

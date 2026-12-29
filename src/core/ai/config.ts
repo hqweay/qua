@@ -34,7 +34,7 @@ export interface CliAgentPref {
 }
 
 import { CLI_AGENT_IDS, isCliAgentId, type CliAgentId } from './agent-defs.ts'
-import { isAcpInstanceId, normalizeAcpRegistry, sanitizeAcpCapabilities, type AcpCapabilities, type AcpRegistryInstance } from './acp-registry.ts'
+import { acpInstanceFingerprint, isAcpInstanceId, normalizeAcpRegistry, sanitizeAcpCapabilities, type AcpCapabilities, type AcpRegistryInstance } from './acp-registry.ts'
 import { ACP_CONFIG_MODEL, acpConfigId } from './acp-route.ts'
 import { normalizeAgentSkillsPrefs, type AgentSkillsPrefs } from './skills.ts'
 import { normalizeExternalMcpServersPrefs, type ExternalMcpServer } from './mcp-servers.ts'
@@ -56,14 +56,23 @@ export interface AcpCapabilityRecord {
   capabilities: AcpCapabilities
 }
 
+/** HTTP model protocol; omitted legacy values mean `chat-completions`. */
+export type AiHttpProtocol = 'chat-completions' | 'responses' | 'anthropic' | 'gemini'
+
+export function isAiHttpProtocol(raw: unknown): raw is AiHttpProtocol {
+  return raw === 'chat-completions' || raw === 'responses' || raw === 'anthropic' || raw === 'gemini'
+}
+
 /** 一条模型配置（设备态；钥匙不在这里，按 `id` 住系统钥匙串） */
 export interface AiConfig {
   /** 稳定 id（32 位十六进制）；钥匙串条目按它派生，改名不改 id */
   id: string
   /** 显示名（用户可改；空则回落 `baseUrl`） */
   name: string
-  /** OpenAI 兼容端点，如 `https://api.deepseek.com`（不带 `/v1` 由调用方补） */
+  /** HTTP 端点根地址；请求路径与编码由 `protocol` 决定。 */
   baseUrl: string
+  /** HTTP wire protocol; missing legacy values mean `chat-completions`. */
+  protocol?: AiHttpProtocol
   /** 这条配置下已知的模型 id（拉过 `/models` 或手填；顺序即下拉顺序） */
   models: string[]
   /** 这条配置的默认模型（配方没有覆盖时用它） */
@@ -98,20 +107,45 @@ export function isAgentBackedConfig(cfg: Pick<AiConfig, 'agent' | 'acpInstanceId
   return cfg.agent !== undefined || cfg.acpInstanceId !== undefined
 }
 
+export function acpCapabilityRecord(ai: AiPrefs, instance: AcpRegistryInstance): AcpCapabilityRecord | undefined {
+  const record = ai.acpCapabilities?.[instance.id]
+  return instance.enabled && record?.fingerprint === acpInstanceFingerprint(instance) ? record : undefined
+}
+
 /** 从已注册实例派生模型配置：禁用实例仍留一条停用配置，显式选中时 fail-closed 不回落 */
 export function syncAcpConfigs(ai: AiPrefs): AiPrefs {
   const instances = ai.acpInstances ?? []
   const nonAcp = ai.configs.filter((cfg) => cfg.acpInstanceId === undefined)
-  const acpConfigs: AiConfig[] = instances.map((instance) => ({
-    id: acpConfigId(instance.id),
-    name: instance.name,
-    baseUrl: 'acp://local',
-    models: [ACP_CONFIG_MODEL],
-    defaultModel: ACP_CONFIG_MODEL,
-    enabled: instance.enabled,
-    acpInstanceId: instance.id,
-  }))
-  return { ...ai, configs: [...nonAcp, ...acpConfigs] }
+  const acpCapabilities: Record<string, AcpCapabilityRecord> = {}
+  for (const instance of instances) {
+    const record = acpCapabilityRecord(ai, instance)
+    if (record) acpCapabilities[instance.id] = record
+  }
+  const acpConfigs: AiConfig[] = instances.map((instance) => {
+    const capabilities = acpCapabilities[instance.id]?.capabilities
+    const advertised = capabilities?.models?.available ?? []
+    const models: string[] = []
+    for (const model of advertised) {
+      const id = model.id.trim()
+      if (id !== '' && !models.includes(id)) models.push(id)
+    }
+    const current = capabilities?.models?.currentId.trim() ?? ''
+    if (current !== '' && !models.includes(current)) models.push(current)
+    const defaultModel = current !== '' && models.includes(current) ? current : models[0] ?? ACP_CONFIG_MODEL
+    return {
+      id: acpConfigId(instance.id),
+      name: instance.name,
+      baseUrl: 'acp://local',
+      models: models.length > 0 ? models : [ACP_CONFIG_MODEL],
+      defaultModel,
+      enabled: instance.enabled,
+      acpInstanceId: instance.id,
+    }
+  })
+  const out: AiPrefs = { ...ai, configs: [...nonAcp, ...acpConfigs] }
+  if (Object.keys(acpCapabilities).length > 0) out.acpCapabilities = acpCapabilities
+  else delete out.acpCapabilities
+  return out
 }
 /** 一条「配置 × 模型」的选择（设备态，与配置同层） */
 export interface AiModelPick {
@@ -284,7 +318,7 @@ export function isAiConfigEnabled(cfg: Pick<AiConfig, 'enabled'>): boolean {
 
 /** 造一条空配置（新表单的起点；id 由调用方给，便于测试） */
 export function emptyAiConfig(id: string): AiConfig {
-  return { id, name: '', baseUrl: '', models: [], defaultModel: '' }
+  return { id, name: '', baseUrl: '', protocol: 'chat-completions', models: [], defaultModel: '' }
 }
 
 /**
@@ -303,6 +337,8 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue
       const o = item as Record<string, unknown>
       if (!isAiConfigId(o.id) || seen.has(o.id)) continue
+      const protocol = o.protocol === undefined ? undefined : isAiHttpProtocol(o.protocol) ? o.protocol : null
+      if (protocol === null) continue
       // CLI Agent 与 ACP 配置只在本次会话里由实时状态/实例注册生成；旧落盘副本不信任
       if (isCliAgentId(o.agent) || typeof o.acpInstanceId === 'string') continue
       const baseUrl = normalizeBaseUrl(typeof o.baseUrl === 'string' ? o.baseUrl : '')
@@ -316,6 +352,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
         id: o.id,
         name: typeof o.name === 'string' ? o.name.trim() : '',
         baseUrl,
+        ...(protocol !== undefined ? { protocol } : {}),
         models,
         defaultModel: defaultModel !== '' ? defaultModel : (models[0] ?? ''),
         ...(typeof o.enabled === 'boolean' ? { enabled: o.enabled } : {}),

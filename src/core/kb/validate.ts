@@ -34,7 +34,7 @@
 import { walkForest } from '../model/walk.ts'
 import type { Block } from '../model/model.ts'
 import { canCarryContent, isMathBlock, mathContentHasDisplay } from '../model/types.ts'
-import { systemPropViolation } from '../props/system-props.ts'
+import { systemPropViolation, type SystemPropContext } from '../props/system-props.ts'
 import type { Op, ForestLookup } from './types.ts'
 
 /** 一条非法：给人看的一句话 ＋ 定位（哪个 op、哪一块） */
@@ -55,7 +55,7 @@ export interface Violation {
  * @param lookup 可选的按 id 读面（索引的「全部块」表）；给了就**不摊平森林**。
  *               调用方保证它与 `forest` 是同一份状态——撤销路径会传同一棵树上的索引。
  */
-export function validate(forest: readonly Block[], ops: readonly Op[], lookup?: ForestLookup): Violation[] {
+export function validate(forest: readonly Block[], ops: readonly Op[], lookup?: ForestLookup, context: SystemPropContext = 'replay'): Violation[] {
   const out: Violation[] = []
 
   /**
@@ -167,7 +167,7 @@ export function validate(forest: readonly Block[], ops: readonly Op[], lookup?: 
        * 在发看点已验过，这里拦的是远端流／历史日志里的坏值与未登记键。
        */
       if (op.op === 'set') {
-        const why = systemPropViolation(op.name, op.value)
+        const why = systemPropViolation(op.name, op.value, context)
         if (why) out.push({ index: i, blockId: op.block, reason: why })
       }
       continue

@@ -11,7 +11,7 @@ import { isCardFlagList, reviewsOf, type Review } from '../src/core/cards/record
 import { cardRowsOf, questionRunsOf, type CardRow } from '../src/core/cards/rows.ts'
 import { countsOf, dueByHome, newLeft, queueOf, rowsIn, totalByHome, type CardScope } from '../src/core/cards/queue.ts'
 import { dueFrom, gradeMemory, isDueToday, progressOf } from '../src/core/cards/schedule.ts'
-import { graded, currentCard, remaining, reveal, showMore, startSession, stepBack } from '../src/core/cards/session.ts'
+import { graded, currentCard, reconcileSession, remaining, reveal, showMore, startSession, stepBack } from '../src/core/cards/session.ts'
 import { addReview, dropReview, setCardFix, setCardFlag } from '../src/core/cards/write.ts'
 import { dayStartMs } from '../src/core/identity/journal.ts'
 import { mkNoteBlock } from '../src/core/kb/ensure-note.ts'
@@ -322,6 +322,19 @@ test('默认顺序：到期的先来，再补新卡；停用的不出；新卡�
   assert.equal(newLeft([row('x', { first: NOON - 60_000 }), row('y', { first: NOON - DAY })], 20, NOON), 19)
 })
 
+test('今天新卡额度只统计本地今天，明日零点已经属于明天', () => {
+  const today = dayStartMs('2026-03-10')
+  const tomorrow = dayStartMs('2026-03-11')
+  const rows = [
+    row('yesterday', { first: today - 1 }),
+    row('today-start', { first: today }),
+    row('today-end', { first: tomorrow - 1 }),
+    row('tomorrow-start', { first: tomorrow }),
+    row('future', { first: tomorrow + DAY }),
+  ]
+  assert.equal(newLeft(rows, 20, NOON), 18)
+})
+
 test('同一行的几张卡错开出，但今天照样全都出', () => {
   const rows = [row('a1', { block: 'a', seq: 0 }), row('a2', { block: 'a', seq: 1 }), row('b1', { block: 'b', seq: 2 })]
   assert.deepEqual(queue(rows, [{ k: 'all' }]), ['a1', 'b1', 'a2'])
@@ -385,4 +398,45 @@ test('答案逐条显示：露完最后一条就是全部露出', () => {
   s = showMore(s, 3)
   assert.deepEqual(s.face, { t: 'answer', card: 'a', shown: 2 })
   assert.deepEqual(showMore(s, 3).face, { t: 'answer', card: 'a', shown: null })
+})
+
+test('清理失效卡时不计作已复习，并优先接上已到时的等待卡', () => {
+  const historical = startSession('due', ['old'], NOON)
+  const before = {
+    ...startSession('due', ['gone', 'queued'], NOON),
+    waiting: [
+      { card: 'ready', due: NOON },
+      { card: 'later', due: NOON + 1 },
+    ],
+    passed: 7,
+    back: { session: historical },
+  }
+  const next = reconcileSession(before, (id) => id !== 'gone' && id !== 'later', NOON)
+  assert.deepEqual(next.face, { t: 'question', card: 'ready' })
+  assert.deepEqual(next.queue, ['queued'])
+  assert.deepEqual(next.waiting, [])
+  assert.equal(next.passed, 7)
+  assert.equal(next.back, before.back)
+  assert.deepEqual(before.face, { t: 'question', card: 'gone' })
+  assert.deepEqual(before.waiting, [{ card: 'ready', due: NOON }, { card: 'later', due: NOON + 1 }])
+  assert.deepEqual(before.back.session, historical)
+})
+
+test('有效当前卡不动；清理后状态等同则复用原对象', () => {
+  const active = startSession('due', ['current', 'gone'], NOON)
+  assert.equal(reconcileSession(active, (id) => id === 'current' || id === 'gone', NOON), active)
+  const filtered = reconcileSession(active, (id) => id === 'current', NOON)
+  assert.notEqual(filtered, active)
+  assert.deepEqual(filtered.face, active.face)
+  assert.deepEqual(filtered.queue, [])
+  assert.equal(filtered.passed, active.passed)
+})
+
+test('done 清理无效项但不因等待卡到时而重开', () => {
+  const done = { ...startSession('due', [], NOON), queue: ['gone'], waiting: [{ card: 'ready', due: NOON }] }
+  const next = reconcileSession(done, (id) => id === 'ready', NOON)
+  assert.deepEqual(next.face, { t: 'done' })
+  assert.deepEqual(next.queue, [])
+  assert.deepEqual(next.waiting, [{ card: 'ready', due: NOON }])
+  assert.equal(next.passed, done.passed)
 })

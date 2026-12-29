@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>找相关内容 · 相 Qua</title>
+  <style>
+    :root {
+      --ui-canvas: #f7f8fb;
+      --ui-surface: #fff;
+      --ui-surface-soft: #f3f4f8;
+      --ui-surface-tint: #fafbfc;
+      --ui-surface-input: #fcfcfd;
+      --ui-surface-hover: #f8f8fc;
+      --ui-surface-selected: #f5f2ff;
+      --ui-separator: #f0f1f5;
+      --ui-ink: #202331;
+      --ui-muted: #5e6474;
+      --ui-faint: #727889;
+      --ui-chip-ink: #555b6a;
+      --ui-amber-ink: #77521c;
+      --ui-line: #e5e7ee;
+      --ui-line-strong: #d8dbe5;
+      --ui-brand: #7257d8;
+      --ui-brand-strong: #6044c6;
+      --ui-brand-soft: #f0edff;
+      --ui-mint: #268875;
+      --ui-mint-soft: #e9f6f1;
+      --ui-amber: #a97018;
+      --ui-amber-soft: #fbf2df;
+      --ui-focus: rgb(114 87 216 / 28%);
+      --ui-shade: rgb(24 26 38 / 18%);
+      --ui-shadow: 0 10px 30px rgb(38 35 64 / 8%);
+      --ui-radius: 12px;
+      --ui-font: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; color: var(--ui-ink); background: var(--ui-canvas); font: 14px/1.55 var(--ui-font); }
+    button, input, select { font: inherit; }
+    button { color: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 2px; }
+    .topbar { height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; background: var(--ui-surface); border-bottom: 1px solid var(--ui-line); position: sticky; top: 0; z-index: 4; }
+    .crumbs, .top-actions { display: flex; align-items: center; gap: 12px; }
+    .brand { font-weight: 700; letter-spacing: -.02em; }
+    .brand-mark { color: var(--ui-brand); font-size: 17px; }
+    .slash { color: var(--ui-faint); }
+    .crumb { color: var(--ui-muted); }
+    .crumb.current { color: var(--ui-ink); font-weight: 600; }
+    .library-label { color: var(--ui-muted); font-size: 12px; }
+    .quiet-button, .icon-button { border: 0; background: transparent; cursor: pointer; border-radius: 8px; }
+    .quiet-button { padding: 7px 11px; color: var(--ui-brand-strong); background: var(--ui-brand-soft); font-weight: 600; }
+    .quiet-button:hover, .icon-button:hover { background: var(--ui-surface-soft); }
+    .layout { min-height: calc(100vh - 56px); display: grid; grid-template-columns: 264px minmax(480px, 1fr); }
+    .sidebar { height: calc(100vh - 56px); position: sticky; top: 56px; overflow: auto; border-right: 1px solid var(--ui-line); background: var(--ui-surface-tint); padding: 20px 14px 24px; }
+    .side-title { margin: 0 8px 14px; color: var(--ui-muted); font-size: 12px; font-weight: 700; letter-spacing: .06em; }
+    .search-wrap { position: relative; display: block; width: auto; margin: 0 3px 18px; }
+    .search-wrap svg { position: absolute; top: 10px; left: 10px; color: var(--ui-muted); }
+    .search-wrap input { width: 100%; height: 36px; border: 1px solid var(--ui-line); border-radius: 8px; padding: 0 10px 0 33px; color: var(--ui-ink); background: var(--ui-surface); }
+    .group { margin: 0 0 14px; }
+    .group-label { padding: 7px 8px 5px; color: var(--ui-muted); font-size: 12px; font-weight: 650; }
+    .group.active-group .group-label { color: var(--ui-brand-strong); }
+    .rule-list { display: grid; gap: 2px; }
+    .rule-button { display: grid; grid-template-columns: 28px 1fr; align-items: start; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; cursor: pointer; color: var(--ui-muted); line-height: 1.35; }
+    .rule-button:hover { background: var(--ui-surface-soft); color: var(--ui-ink); }
+    .rule-button[aria-current="true"] { color: var(--ui-brand-strong); background: var(--ui-brand-soft); font-weight: 600; }
+    .rule-button[aria-pressed="true"] { color: var(--ui-brand-strong); background: var(--ui-brand-soft); font-weight: 600; }
+    .rule-no { color: var(--ui-muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; padding-top: 1px; }
+    .rule-button[aria-current="true"] .rule-no { color: var(--ui-brand); }
+    .content { min-width: 0; padding: 30px clamp(22px, 3vw, 46px) 42px; }
+    .page-head { max-width: 1480px; margin: 0 auto 22px; }
+    .eyebrow { display: flex; align-items: center; gap: 8px; color: var(--ui-muted); font-size: 12px; margin-bottom: 8px; }
+    .eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ui-brand); box-shadow: 0 0 0 4px var(--ui-brand-soft); }
+    h1 { font-size: clamp(23px, 2vw, 29px); line-height: 1.25; letter-spacing: -.035em; margin: 0 0 7px; }
+    .description { color: var(--ui-muted); max-width: 720px; margin: 0; }
+    .scope-row { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 18px; padding: 12px 14px; background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: 10px; }
+    .scope-caption { color: var(--ui-muted); font-size: 12px; }
+    .tag-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; color: var(--ui-mint); background: var(--ui-mint-soft); border-radius: 6px; font-size: 12px; font-weight: 600; }
+    .scope-separator { color: var(--ui-line-strong); }
+    .scope-row select { min-width: 165px; border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-surface); color: var(--ui-ink); padding: 5px 27px 5px 9px; }
+    .scope-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-left: auto; }
+    .scope-action { border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-surface); color: var(--ui-brand-strong); padding: 5px 9px; cursor: pointer; font-size: 12px; font-weight: 600; }
+    .scope-action:hover { background: var(--ui-brand-soft); }
+    .assumption { margin: 13px 0 0; color: var(--ui-muted); font-size: 12px; }
+    .assumption strong { color: var(--ui-amber); font-weight: 600; }
+    .workspace { max-width: 1480px; margin: 0 auto; display: grid; grid-template-columns: minmax(300px, 1fr) 310px; gap: 17px; align-items: start; }
+    .results-panel, .inspector { min-width: 0; background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: var(--ui-radius); }
+    .results-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 16px 12px; border-bottom: 1px solid var(--ui-line); }
+    .results-title { margin: 0; font-size: 14px; font-weight: 650; }
+    .count { color: var(--ui-muted); font-size: 12px; white-space: nowrap; }
+    .count strong { color: var(--ui-ink); font-variant-numeric: tabular-nums; }
+    .result-search { position: relative; display: block; width: auto; margin: 12px 14px 4px; }
+    .result-search svg { position: absolute; top: 9px; left: 10px; color: var(--ui-faint); }
+    .result-search input { display: block; width: 100%; height: 34px; border: 1px solid var(--ui-line); background: var(--ui-surface-input); border-radius: 7px; padding: 0 10px 0 32px; font-size: 13px; }
+    .hits { padding: 4px 8px 10px; max-height: min(62vh, 700px); overflow: auto; }
+    .hit { display: grid; width: 100%; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: start; text-align: left; padding: 11px 9px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+    .hit + .hit { border-top: 1px solid var(--ui-separator); }
+    .hit:hover { background: var(--ui-surface-hover); }
+    .hit[aria-current="true"] { background: var(--ui-surface-selected); }
+    .hit-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: var(--ui-brand); background: var(--ui-brand-soft); }
+    .hit-body { min-width: 0; }
+    .hit-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+    .hit-text { display: block; color: var(--ui-muted); font-size: 13px; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .hit-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; color: var(--ui-muted); font-size: 12px; }
+    .page-chip { color: var(--ui-chip-ink); background: var(--ui-surface-soft); padding: 2px 6px; border-radius: 5px; }
+    .mini-tag { color: var(--ui-mint); background: var(--ui-mint-soft); padding: 2px 6px; border-radius: 5px; }
+    .hit-arrow { color: var(--ui-faint); margin-top: 5px; }
+    .empty { padding: 38px 20px; text-align: center; color: var(--ui-muted); }
+    .empty-mark { width: 34px; height: 34px; display: grid; place-items: center; margin: 0 auto 10px; color: var(--ui-faint); border-radius: 10px; background: var(--ui-surface-soft); }
+    .inspector { position: sticky; top: 72px; overflow: hidden; }
+    .inspector[hidden] { display: none; }
+    .inspector-head { padding: 15px 16px 13px; border-bottom: 1px solid var(--ui-line); }
+    .inspector-title { margin: 0; font-size: 14px; }
+    .path-wrap { padding: 12px 15px 8px; }
+    .path { list-style: none; padding: 0; margin: 0; }
+    .path-item { position: relative; padding: 0 0 14px 23px; }
+    .path-item:not(:last-child)::before { content: ""; position: absolute; left: 6px; top: 15px; bottom: -1px; width: 1px; background: var(--ui-line-strong); }
+    .path-node { position: absolute; left: 0; top: 4px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--ui-brand); background: var(--ui-surface); }
+    .path-item:first-child .path-node { background: var(--ui-brand); box-shadow: 0 0 0 3px var(--ui-brand-soft); }
+    .path-node-label { color: inherit; font-size: 12px; font-weight: 600; text-align: left; }
+    .path-relation { display: block; margin: 2px 0 4px; color: var(--ui-muted); font-size: 12px; }
+    .path-preview { color: var(--ui-muted); font-size: 12px; overflow-wrap: anywhere; }
+    .path-end { color: var(--ui-brand-strong); }
+    .path-empty { padding: 34px 18px; text-align: center; color: var(--ui-muted); font-size: 12px; }
+    .path-note { margin: 0 15px 14px; padding: 8px 1px; color: var(--ui-muted); font-size: 12px; line-height: 1.5; border-top: 1px solid var(--ui-line); }
+    .drawer-shade { position: fixed; inset: 56px 0 0; background: var(--ui-shade); z-index: 8; }
+    .drawer { position: fixed; right: 0; top: 56px; bottom: 0; width: min(380px, 92vw); z-index: 9; display: flex; flex-direction: column; background: var(--ui-surface); box-shadow: var(--ui-shadow); border-left: 1px solid var(--ui-line); }
+    .drawer[hidden], .drawer-shade[hidden] { display: none; }
+    .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 17px; border-bottom: 1px solid var(--ui-line); }
+    .drawer-head h2 { margin: 0; font-size: 15px; }
+    .drawer-close { width: 31px; height: 31px; display: grid; place-items: center; }
+    .drawer-tree { overflow: auto; padding: 12px 15px 28px; }
+    .tree-row { display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 6px; font-size: 12px; }
+    .tree-row.depth-1 { margin-left: 15px; }
+    .tree-row.depth-2 { margin-left: 30px; }
+    .tree-row.depth-3 { margin-left: 45px; }
+    .tree-icon { color: var(--ui-brand); flex: 0 0 auto; }
+    .tree-name { overflow-wrap: anywhere; min-width: 0; }
+    .tree-tags, .tree-edge { display: block; margin-top: 3px; color: var(--ui-mint); font-size: 12px; }
+    .tree-edge { color: var(--ui-muted); }
+    .drawer-foot { margin-top: auto; padding: 12px 17px; color: var(--ui-muted); font-size: 12px; border-top: 1px solid var(--ui-line); }
+    .multi-dialog { position: fixed; z-index: 13; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(720px, calc(100vw - 24px)); max-height: min(84vh, 760px); margin: 0; padding: 0; flex-direction: column; overflow: hidden; color: var(--ui-ink); background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: 14px; box-shadow: var(--ui-shadow); }
+    .multi-dialog[open] { display: flex; }
+    .multi-dialog::backdrop { background: var(--ui-shade); }
+    .multi-head { padding: 16px 18px 12px; border-bottom: 1px solid var(--ui-line); }
+    .multi-head-row { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .multi-head h2 { margin: 0; font-size: 17px; }
+    .multi-count { color: var(--ui-muted); font-size: 12px; white-space: nowrap; }
+    .multi-help { margin: 4px 0 10px; color: var(--ui-muted); font-size: 12px; }
+    .multi-search { display: block; width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-surface-input); }
+    .multi-tools { display: flex; gap: 7px; margin-top: 9px; }
+    .multi-tool { border: 0; background: transparent; color: var(--ui-brand-strong); padding: 4px 2px; cursor: pointer; font-size: 12px; }
+    .multi-list { overflow: auto; min-height: 0; padding: 5px 18px 14px; }
+    .multi-group { margin-top: 8px; }
+    .multi-group-title { margin: 8px 0 4px; color: var(--ui-muted); font-size: 12px; }
+    .multi-option { display: flex; align-items: start; gap: 10px; padding: 8px 7px; border-radius: 8px; cursor: pointer; }
+    .multi-option:hover { background: var(--ui-surface-soft); }
+    .multi-option input { flex: 0 0 auto; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ui-brand); }
+    .multi-option-body { display: grid; min-width: 0; gap: 2px; }
+    .multi-option-name { font-weight: 600; line-height: 1.35; }
+    .multi-option-description { color: var(--ui-muted); font-size: 12px; line-height: 1.4; }
+    .multi-empty { padding: 22px 4px; color: var(--ui-muted); text-align: center; }
+    .multi-foot { display: flex; justify-content: end; gap: 9px; padding: 12px 18px; border-top: 1px solid var(--ui-line); }
+    .multi-foot button { min-width: 82px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-surface); padding: 7px 12px; cursor: pointer; }
+    .multi-foot .multi-done { border-color: var(--ui-brand); background: var(--ui-brand); color: white; font-weight: 650; }
+    .multi-foot .multi-done:disabled { opacity: .45; cursor: not-allowed; }
+    @media (max-width: 1080px) { .workspace { grid-template-columns: minmax(280px, 1fr) 270px; } .content { padding-inline: 22px; } }
+    @media (max-width: 900px) { .workspace { display: block; } .results-panel { width: 100%; } .inspector { position: static; width: 100%; margin-top: 8px; } .hits { max-height: none; } }
+    @media (max-width: 820px) { .topbar { padding: 0 12px; height: 52px; } .top-actions { gap: 7px; } .library-label { display: none; } .layout { display: block; } .sidebar { position: static; width: auto; height: auto; border-right: 0; border-bottom: 1px solid var(--ui-line); padding: 11px 12px; } .sidebar .side-title { display: none; } .sidebar .search-wrap { margin-bottom: 8px; } .sidebar .group { margin: 0 0 5px; } .sidebar .rule-list { display: flex; overflow-x: auto; gap: 5px; padding: 1px; } .sidebar .rule-button { flex: 0 0 auto; width: auto; display: flex; gap: 6px; align-items: center; white-space: nowrap; padding: 7px 9px; } .sidebar .group-label { display: block; padding-bottom: 2px; } .content { padding: 20px 12px 28px; } .scope-row { gap: 7px; } .scope-row select { flex: 1; min-width: 140px; } .results-head { padding-inline: 12px; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="当前位置"><span class="brand"><span class="brand-mark">相</span> Qua</span><span class="slash">/</span><span class="crumb">搜索</span><span class="slash">/</span><span class="crumb current">找相关内容</span></nav>
+    <div class="top-actions"><span class="library-label">示例库</span><button class="quiet-button" id="open-sample" type="button" aria-haspopup="dialog" aria-expanded="false">查看样例</button></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="查找方式">
+      <h2 class="side-title">查找方式</h2>
+      <label class="search-wrap"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="filter" type="search" placeholder="查找条件" autocomplete="off" aria-label="查找条件"></label>
+      <div id="rule-directory"></div>
+    </aside>
+    <main class="content">
+      <section class="page-head">
+        <div class="eyebrow"><span class="eyebrow-dot"></span><span>按需要找相关内容</span></div>
+        <h1 id="rule-title">页面里的全部笔记</h1>
+        <p class="description" id="rule-description"></p>
+        <div class="scope-row"><span class="scope-caption">起点标签</span><span class="tag-chip" id="tag-chip">#番剧</span><span class="scope-separator" id="scope-separator">·</span><label class="scope-caption" id="page-label" for="page">结果范围</label><select id="page" aria-label="结果范围"><option value="">全部页面</option></select><span class="scope-actions"><button class="scope-action" id="multi-open" type="button" aria-haspopup="dialog" aria-expanded="false">多选范围</button><button class="scope-action" id="multi-all" type="button">全部</button></span></div>
+        <p class="assumption" id="alias-notice" hidden><strong>查找范围</strong>　按页面或标签身份筛选。普通笔记即使有名字，仍按笔记处理。</p>
+      </section>
+      <section class="workspace" id="results-workspace" aria-label="查找结果">
+        <section class="results-panel" aria-labelledby="results-title">
+          <div class="results-head"><h2 class="results-title" id="results-title">找到的内容</h2><span class="count" id="count" aria-live="polite"></span></div>
+          <label class="result-search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="搜索标题、正文或标签" autocomplete="off" aria-label="搜索结果"></label>
+          <div class="hits" id="hits" role="group" aria-label="找到的内容"></div>
+        </section>
+        <aside class="inspector" id="inspector" aria-labelledby="inspector-title">
+          <div class="inspector-head"><h2 class="inspector-title" id="inspector-title">怎么找到的</h2></div>
+          <div id="path-panel" aria-live="polite"></div>
+        </aside>
+      </section>
+    </main>
+  </div>
+  <dialog class="multi-dialog" id="multi-dialog" aria-modal="true" aria-labelledby="multi-title" aria-describedby="multi-help">
+    <header class="multi-head">
+      <div class="multi-head-row"><h2 id="multi-title">多选范围</h2><span class="multi-count" id="multi-count" aria-live="polite"></span></div>
+      <p class="multi-help" id="multi-help">勾选后点击完成。符合任一范围的内容都会出现，同一条只列一次。</p>
+      <input class="multi-search" id="multi-search" type="search" placeholder="搜索范围，比如「属性」「页面」「隔一层」" aria-label="搜索多选范围" autocomplete="off">
+      <div class="multi-tools"><button class="multi-tool" id="multi-select-all" type="button">全选</button><button class="multi-tool" id="multi-clear" type="button">清空已选</button></div>
+    </header>
+    <div class="multi-list" id="multi-list"></div>
+    <footer class="multi-foot"><button id="multi-cancel" type="button">取消</button><button class="multi-done" id="multi-done" type="button" disabled>完成</button></footer>
+  </dialog>
+  <div class="drawer-shade" id="drawer-shade" hidden></div>
+  <section class="drawer" id="sample-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <header class="drawer-head"><h2 id="drawer-title">示例库 · 笔记树</h2><button class="icon-button drawer-close" id="close-sample" type="button" aria-label="关闭样例抽屉">×</button></header>
+    <div class="drawer-tree" id="sample-tree"></div>
+    <footer class="drawer-foot">只读的虚构笔记 · 点击遮罩或按 Esc 关闭</footer>
+  </section>
+  <script type="module" src="./preview.ts"></script>
+</body>
+</html>

@@ -46,6 +46,8 @@ export interface ApiHostTool extends ApiOpBase {
   web?: true
   /** 只在显式允许委派的助手请求令牌下可见/可调 */
   delegation?: true
+  /** 只在绑定活跃交互式助手流的单次运行令牌下可见/可调 */
+  runPlan?: true
 }
 
 export type ApiOp = ApiCommandOp | ApiHostTool
@@ -572,6 +574,37 @@ export const API_HOST_TOOLS: readonly ApiHostTool[] = [
   },
   {
     kind: 'host',
+    tool: 'qua_update_plan',
+    capability: 'read',
+    description:
+      'Replace or clear the progress plan for this active interactive assistant run. Use only for a multi-step task and report real progress; an empty steps array clears the plan. This tool never writes notes and is unavailable outside a streamed parent assistant run.',
+    input: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'array',
+          maxItems: 100,
+          description: 'Complete ordered snapshot of the current plan; an empty array explicitly clears it.',
+          items: {
+            type: 'object',
+            properties: {
+              step: { type: 'string', minLength: 1, maxLength: 2000 },
+              status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] },
+            },
+            required: ['step', 'status'],
+            additionalProperties: false,
+          },
+        },
+        explanation: { type: 'string', minLength: 1, maxLength: 4000 },
+      },
+      required: ['steps'],
+      additionalProperties: false,
+    },
+    expose: { http: false, mcp: true },
+    runPlan: true,
+  },
+  {
+    kind: 'host',
     tool: 'qua_web_fetch',
     capability: 'read',
     description:
@@ -680,10 +713,12 @@ export function apiOpsForMcp(
   allowWeb: boolean,
   allowDelegation = false,
   allowAsk = true,
+  allowPlan = false,
 ): readonly ApiOp[] {
   return API_OPS.filter((op) => {
     if (!op.expose.mcp) return false
     if (op.kind === 'host' && op.tool === 'qua_ask_user' && !allowAsk) return false
+    if (op.kind === 'host' && op.runPlan === true && !allowPlan) return false
     if (op.kind === 'host' && op.web === true && !allowWeb) return false
     if (op.kind === 'host' && op.delegation === true && !allowDelegation) return false
     if (scope === 'read' && op.capability !== 'read') return false

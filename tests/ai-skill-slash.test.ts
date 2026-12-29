@@ -12,7 +12,9 @@ import {
 import {
   AGENT_SKILL_SOURCE_MSG_IDS,
   AGENT_SKILL_SOURCE_ORDER,
+  BUILTIN_SKILL_PLAN_ID,
   agentSkillSource,
+  resolveAgentSkills,
   type AgentSkill,
 } from '../src/core/ai/skills.ts'
 import { assistantCandidateRows } from '../src/app/retrieval/assistant-rows.ts'
@@ -133,6 +135,28 @@ test('同名跨来源保留可区分：菜单行、斜杠命令与选中结果�
   })
   assert.deepEqual(noSelectionCalls, [])
   assert.equal(unselected.every((s) => s.body === undefined), true)
+})
+
+test('新增内置技能与同名用户技能仍按原来源限定冲突规则解析', () => {
+  const builtin = resolveAgentSkills({ tagFound: false, skills: [], issues: [] }, undefined)
+    .find((skill) => skill.id === BUILTIN_SKILL_PLAN_ID)!
+  const userSkill: AgentSkill = {
+    id: 'block:plan', kind: 'block', source: 'block', name: 'plan', description: '用户自己的计划技能',
+    enabled: true, declaredEnabled: true, blockId: 'plan-block',
+  }
+  const pair = [builtin, userSkill]
+  assert.deepEqual(skillSlashEntries(pair).map((entry) => [entry.skill.id, entry.command]), [
+    [BUILTIN_SKILL_PLAN_ID, 'builtin:plan'],
+    ['block:plan', 'block:plan'],
+  ])
+  assert.deepEqual(selectedSlashSkills('/plan 看一下', pair), [], '冲突时裸命令不靠顺序选中')
+  assert.deepEqual(selectedSlashSkills('/builtin:plan 看一下', pair).map((skill) => skill.id), [BUILTIN_SKILL_PLAN_ID])
+  assert.deepEqual(selectedSlashSkills('/block:plan 看一下', pair).map((skill) => skill.id), ['block:plan'])
+  assert.deepEqual(assistantCandidateRows('/', 'plan', { forest: () => [], skills: () => pair })
+    .map((row) => [row.id, row.slash]), [
+    [`assistant/skill/${BUILTIN_SKILL_PLAN_ID}`, 'builtin:plan'],
+    ['assistant/skill/block:plan', 'block:plan'],
+  ])
 })
 
 test('插件前缀含冒号：短名撞他人限定名时用完整来源限定名，正反顺序菜单点选到加载不串源', async () => {

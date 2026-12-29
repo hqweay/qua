@@ -161,7 +161,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
    过滤前）、当前屏漏斗。它是流内的 32px 工具行，底色取正文纸面（--ui-surface）不另造色带，
    宽度取正文 measure 居中（`--center-head-w`）：右槽收放时按钮跟着正文栏右缘，不被甩到窗口右边；
    #scroll 从这一行下缘开始，字号行与按钮永不重叠；它收自己的点击与拖放落点，空白处不穿透给正文。
-   页面缩放只缩放正文：第二行抬头同顶栏一样是窗口 chrome，用反向 zoom 抵回固定 DIP
+   第二行抬头与顶栏共用窗口控件尺寸，用反向 zoom 抵回固定 DIP
    （右侧助手/漏斗按钮与图标与顶栏同类按钮同尺寸；breadcrumb 与命令条也保持物理尺寸，
    宽度按缩放后的 measure 对齐正文栏，flex 收缩只裁面包屑不压右侧按钮）。 */
 .center-head {
@@ -500,6 +500,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   （见下方 `#center-surface[data-face='search']`），否则外框整面滚动会把两列带着一起走。
 */
 .search-face {
+  container: search / inline-size;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -713,7 +714,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 }
 
 /* 窄屏：单列堆叠（列表在上、预览在下）。不把预览藏掉，否则「点了没反应」 */
-@media (max-width: 899px) {
+@container search (max-width: 780px) {
   .search-face-body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
@@ -1035,6 +1036,19 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   color: var(--ui-text);
 }
 
+.page-departure {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  overflow: clip;
+  contain: strict;
+  pointer-events: none;
+  user-select: none;
+}
+.page-departure > .blk {
+  position: absolute;
+  margin: 0;
+}
 #scroll {
   flex: 1;
   overflow: auto;
@@ -2520,21 +2534,8 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   flex-wrap: nowrap;
   gap: var(--ui-gap-1);
 }
-/* 卡头启停：开＝accent 实心态，关＝弱化，两态都靠颜色一眼分，不靠文字 */
-.ai-recipe-enabled[data-on='0'] {
-  color: var(--ui-text-tertiary);
-  opacity: 0.55;
-}
 .ai-recipe-empty {
   margin: 0;
-}
-.ai-recipe-editor {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--ui-dur-2) var(--ui-ease-out);
-}
-.ai-recipe-editor[data-open] {
-  grid-template-rows: 1fr;
 }
 .ai-recipe-editor-inner {
   min-height: 0;
@@ -2600,7 +2601,6 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-config-body,
-  .ai-recipe-editor,
   .ai-adv-caret {
     transition: none;
   }

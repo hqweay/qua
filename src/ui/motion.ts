@@ -54,17 +54,157 @@ export function armArrivedIn(el: HTMLElement, cls: string): void {
 
 const ARRIVE_ID = 'qua-arrive'
 
-/** 切页仅轻微淡入，不推移正文；辅助面保留原有淡入。选区、滚动与焦点无需等动画。 */
-export function arrive(el: HTMLElement, mode: 'page' | 'panel' = 'page'): void {
+/** 已经展开的侧栏中切换面板。 */
+export function arrive(el: HTMLElement): void {
   if (typeof el.animate !== 'function') return
   for (const a of el.getAnimations()) if (a.id === ARRIVE_ID) a.cancel()
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue(mode === 'page' ? '--ui-dur-overlay' : '--ui-dur-2'))
+  const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-2'))
   if (!Number.isFinite(duration) || duration <= 0) return
   el.animate(
-    [{ opacity: mode === 'page' ? 0.92 : 0.35 }, { opacity: 1 }],
+    [{ opacity: 0.35 }, { opacity: 1 }],
     { duration, easing: `cubic-bezier(${FOLD_CURVE.join(', ')})`, id: ARRIVE_ID },
   )
+}
+
+export type NavigationMotion = { kind: 'arrive'; direction: -1 | 1 } | { kind: 'focus' | 'return'; targetId: string }
+
+export function tabMotion(order: readonly string[], from: string | undefined, to: string): NavigationMotion {
+  const index = order.indexOf(to)
+  return { kind: 'arrive', direction: from && index >= 0 && order.indexOf(from) > index ? -1 : 1 }
+}
+
+const pageAnimations = new WeakMap<HTMLElement, Animation[]>()
+
+function visibleRows(container: HTMLElement, viewport: DOMRect) {
+  const rows = []
+  for (const el of container.querySelectorAll<HTMLElement>(':scope > .sec > :is(.blk[data-block-id], .sec-mount)')) {
+    const rect = el.getBoundingClientRect()
+    if (!rect.height || rect.bottom <= viewport.top || rect.top >= viewport.bottom || rect.right <= viewport.left || rect.left >= viewport.right) continue
+    rows.push({ el, id: el.dataset.blockId, rect })
+  }
+  return rows
+}
+
+function textAnchor(el: HTMLElement, rect: DOMRect): DOMRect {
+  // 缩进在行内，量整行左缘会让点中的字在第一帧先跳到顶层。
+  const flow = el.querySelector<HTMLElement>(':scope > .blk-flow')
+  const tx = flow?.querySelector<HTMLElement>(':scope > .tx')
+  return tx?.getClientRects().length ? tx.getBoundingClientRect() : flow?.getBoundingClientRect() ?? rect
+}
+
+/** 只借走可见的行头，不复制挂载区、编辑岛、媒体或交互控件。 */
+function departingRow(el: HTMLElement): HTMLElement {
+  const copy = el.cloneNode(false) as HTMLElement
+  copy.removeAttribute('id')
+  copy.classList.remove('page-travel')
+  delete copy.dataset.blockId
+  for (const part of el.querySelectorAll(':scope > :is(.rails,.rail-self,.left,.blk-alias,.blk-flow)')) {
+    if (part.querySelector('.blk,iframe,video,audio,img,canvas,input,textarea,select,object,embed')) continue
+    copy.append(part.cloneNode(true))
+  }
+  for (const node of copy.querySelectorAll('[id],[data-block-id],[contenteditable]')) {
+    node.removeAttribute('id')
+    node.removeAttribute('data-block-id')
+    node.removeAttribute('contenteditable')
+  }
+  return copy
+}
+
+function captureZoom(container: HTMLElement, pane: HTMLElement) {
+  const viewport = container.closest('#scroll, .split-scroll')?.getBoundingClientRect()
+  if (!viewport?.height) return null
+  const before = visibleRows(container, viewport)
+  const origin = pane.getBoundingClientRect()
+  const zoom = pane.currentCSSZoom || 1
+  const px = (n: number) => CSS.px(n / zoom).toString()
+  const old = new Map<string, { anchor: DOMRect; copy: HTMLElement | null }>()
+  const layer = document.createElement('div')
+  layer.className = 'page-departure'
+  layer.inert = true
+  layer.setAttribute('aria-hidden', 'true')
+  layer.style.top = px(viewport.top - origin.top)
+  const style = getComputedStyle(container)
+  for (const key of ['--doc-font', '--doc-code-font', '--doc-fs', '--doc-lh', '--doc-gap']) layer.style.setProperty(key, style.getPropertyValue(key))
+  for (const { el, id, rect } of before) {
+    if (!id) continue
+    const copy = old.size < MAX_MOVERS ? departingRow(el) : null
+    old.set(id, { anchor: textAnchor(el, rect), copy })
+    if (!copy) continue
+    copy.style.left = px(rect.left - origin.left)
+    copy.style.top = px(rect.top - viewport.top)
+    copy.style.width = px(rect.width)
+    layer.append(copy)
+  }
+  return { old, layer, px }
+}
+
+/** 普通导航不取旧屏快照。聚焦和返回先量当前帧，再取消尚在播放的位移。 */
+export function preparePageMotion(container: HTMLElement, motion: NavigationMotion): (next: HTMLElement) => void {
+  const pane = container.closest<HTMLElement>('.split-pane')
+  if (!pane || typeof container.animate !== 'function') return () => {}
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const zoom = !reduced && motion.kind !== 'arrive' ? captureZoom(container, pane) : null
+  for (const a of pageAnimations.get(pane) ?? []) a.cancel()
+  pane.querySelector(':scope > .page-departure')?.remove()
+  if (reduced) return () => {}
+
+  return (next) => {
+    const host = next.closest<HTMLElement>('.split-pane')
+    const view = next.closest('#scroll, .split-scroll')?.getBoundingClientRect()
+    if (!host || !view?.height) return
+    const after = visibleRows(next, view)
+    const animations: Animation[] = []
+    if (motion.kind === 'arrive') {
+      const duration = parseTime(getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-1'))
+      if (!(duration > 0)) return
+      const start = `translateX(${CSS.px(14 * motion.direction)})`
+      const timing = { id: 'qua-page-in', duration, easing: `cubic-bezier(${FOLD_CURVE.join(',')})` }
+      for (const { el } of after) animations.push(el.animate([{ transform: start }, { transform: 'none' }], timing))
+    } else {
+      if (!zoom?.old.has(motion.targetId) || !after.some((r) => r.id === motion.targetId)) return
+      const direction = motion.kind === 'return' ? -1 : 1
+      const { old, layer, px } = zoom
+      for (const { id, el, rect } of after) {
+        const prev = id && old.get(id)
+        if (!prev) {
+          animations.push(el.animate([
+            { opacity: 0, transform: `translateY(${CSS.px(4 * direction)})` },
+            { opacity: 0.04, offset: 0.46 },
+            { opacity: 0.88, offset: 0.8 },
+            { opacity: 1, transform: 'none' },
+          ], { id: 'qua-page-in', duration: 215, easing: 'ease-out' }))
+          continue
+        }
+        prev.copy?.remove()
+        const anchor = textAnchor(el, rect)
+        const dx = prev.anchor.left - anchor.left
+        const dy = prev.anchor.top - anchor.top
+        const start = `translate(${px(dx)}, ${px(dy)})`
+        el.classList.add('page-travel')
+        const move = el.animate([{ transform: start }, { transform: 'none' }], {
+          id: motion.kind === 'focus' ? 'qua-focus' : 'qua-return', duration: 260, easing: 'ease',
+        })
+        const clear = () => el.classList.remove('page-travel')
+        void move.finished.then(clear, clear)
+        animations.push(move)
+      }
+      if (layer.childElementCount) {
+        host.append(layer)
+        const leave = layer.animate([
+          { opacity: 1, transform: 'none' },
+          { opacity: 0, transform: `translateY(${CSS.px(-2 * direction)})` },
+        ], { id: 'qua-page-out', duration: 115, easing: 'ease-out', fill: 'forwards' })
+        animations.push(leave)
+        const remove = () => layer.remove()
+        void leave.finished.then(remove, remove)
+      }
+    }
+    pageAnimations.set(host, animations)
+    void Promise.allSettled(animations.map((a) => a.finished)).then(() => {
+      if (pageAnimations.get(host) === animations) pageAnimations.delete(host)
+    })
+  }
 }
 
 export interface FlipOptions {

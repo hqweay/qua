@@ -36,7 +36,7 @@ import { ASSET_TYPE } from '../core/model/types.ts'
 import type { AssetNameKind } from '../core/relations/ref.ts'
 import type { Block } from '../core/model/model.ts'
 import type { AssetStorePort } from '../core/storage/asset-port.ts'
-import { assetRefKindOf } from '../core/props/props.ts'
+import { assetRefKindOf, isInternalAssetHash } from '../core/props/props.ts'
 import { statusOf } from './source-status.ts'
 
 /** 资产库打不开：所有资产都是 `unavailable`（不是「没有这份资产」）。 */
@@ -59,6 +59,10 @@ const listeners = new Set<(hashes: readonly string[]) => void>()
 /** 与**实现**之间的那一条订阅（换库时要退掉，否则旧实现还会往新库的订阅者里打事件）。 */
 let unsubPort: (() => void) | null = null
 
+function assetKeyOf(hash: string): string {
+  return isInternalAssetHash(hash) ? hash.toLowerCase() : hash
+}
+
 function notify(hashes: readonly string[]): void {
   if (hashes.length === 0) return
   for (const fn of listeners) fn(hashes)
@@ -79,7 +83,7 @@ export function useAssetStore(port: AssetStorePort | null): void {
   gone.clear()
   goneSources.clear()
   pending.clear()
-  unsubPort = port?.onAddressChange((hash) => notify([hash])) ?? null
+  unsubPort = port?.onAddressChange((hash) => notify([assetKeyOf(hash)])) ?? null
 }
 
 /**
@@ -95,7 +99,12 @@ export async function loadAssetIndex(): Promise<void> {
   }
   try {
     const list = await store.index()
-    const next = new Map(list.map((m) => [m.hash, m] as const))
+    const next = new Map(
+      list.map((meta) => {
+        const hash = assetKeyOf(meta.hash)
+        return [hash, hash === meta.hash ? meta : { ...meta, hash }] as const
+      }),
+    )
     const changed = new Set<string>()
     if (broken) {
       broken = false
@@ -126,9 +135,10 @@ export async function loadAssetIndex(): Promise<void> {
 
 /** 入库成功后立刻登记：新插的 run 要能当场画出图，不用等下一次启动。 */
 export function primeAsset(meta: AssetMeta): void {
-  rows.set(meta.hash, meta)
-  gone.delete(meta.hash)
-  pending.delete(meta.hash)
+  const hash = assetKeyOf(meta.hash)
+  rows.set(hash, hash === meta.hash ? meta : { ...meta, hash })
+  gone.delete(hash)
+  pending.delete(hash)
 }
 
 /**
@@ -140,12 +150,12 @@ export function primeAsset(meta: AssetMeta): void {
  */
 export function primeFetchedAssets(metas: readonly AssetMeta[]): void {
   for (const meta of metas) primeAsset(meta)
-  notify(metas.map((meta) => meta.hash))
+  notify([...new Set(metas.map((meta) => assetKeyOf(meta.hash)))])
 }
 
 /** 这份 hash 的元信息（详情浮层用）；没有就是 `null`。 */
 export function assetMetaOf(hash: string): AssetMeta | null {
-  return rows.get(hash) ?? null
+  return rows.get(assetKeyOf(hash)) ?? null
 }
 
 /**
@@ -155,9 +165,10 @@ export function assetMetaOf(hash: string): AssetMeta | null {
  * 它正好会回答，而且只在这一份上回答一次（之后按 `missing` 画，不再重试）。
  */
 export function markAssetMissing(hash: string): void {
-  if (gone.has(hash)) return
-  gone.add(hash)
-  notify([hash])
+  const key = assetKeyOf(hash)
+  if (gone.has(key)) return
+  gone.add(key)
+  notify([key])
 }
 
 /** 资产库此刻可用吗（装配层判「能不能贴图」）。 */
@@ -186,10 +197,11 @@ export function assetRowCount(): number {
  */
 export function assetViewOf(hash: string): AssetView {
   if (!store || broken) return { state: 'unavailable' }
-  const meta = rows.get(hash)
-  if (!meta) return gone.has(hash) ? { state: 'missing' } : pending.has(hash) ? { state: 'pending' } : { state: 'missing' }
-  if (gone.has(hash)) return { state: 'missing' }
-  const url = store.urlOf(hash)
+  const key = assetKeyOf(hash)
+  const meta = rows.get(key)
+  if (!meta) return gone.has(key) ? { state: 'missing' } : pending.has(key) ? { state: 'pending' } : { state: 'missing' }
+  if (gone.has(key)) return { state: 'missing' }
+  const url = store.urlOf(key)
   return {
     state: 'ready',
     mime: meta.mime,
@@ -269,7 +281,7 @@ export function markSourceMissing(source: AssetSource): void {
 /** 撤掉一格「取字节失败」的上锁（不通知：调用方紧接着会重画/重探）。 */
 export function clearSourceMissing(source: AssetSource): void {
   if (source.kind === 'owned') {
-    gone.delete(source.hash)
+    gone.delete(assetKeyOf(source.hash))
     return
   }
   goneSources.delete(sourceKeyOf(source))
@@ -335,7 +347,8 @@ export function sourceMimeOf(b: Block): string | undefined {
 export function markAssetsPending(hashes: readonly string[]): void {
   let changed = false
   const hit: string[] = []
-  for (const hash of hashes) {
+  for (const raw of hashes) {
+    const hash = assetKeyOf(raw)
     if (rows.has(hash) || gone.has(hash) || pending.has(hash)) continue
     if (hash === '') continue
     pending.add(hash)
@@ -352,7 +365,8 @@ export function markAssetsPending(hashes: readonly string[]): void {
  */
 export function settlePendingAssets(hashes: readonly string[]): void {
   const hit: string[] = []
-  for (const hash of hashes) {
+  for (const raw of hashes) {
+    const hash = assetKeyOf(raw)
     if (pending.delete(hash) && !rows.has(hash)) hit.push(hash)
   }
   if (hit.length > 0) notify(hit)
@@ -410,12 +424,13 @@ export type AssetClickAction =
  */
 export function assetClickActionOf(ref: string): AssetClickAction {
   if (assetRefKindOf(ref) === 'external') return { t: 'external', url: ref }
-  const view = assetViewOf(ref)
+  const hash = assetKeyOf(ref)
+  const view = assetViewOf(hash)
   if (assetViewUsable(view) && isImageMime(view.mime)) {
-    const meta = assetMetaOf(ref)
+    const meta = assetMetaOf(hash)
     const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
     const size = meta ? formatBytesOf(meta.size) : ''
-    const subtitle = [dims, size, ref.slice(0, 8)].filter((x) => x !== '').join(' · ')
+    const subtitle = [dims, size, hash.slice(0, 8)].filter((x) => x !== '').join(' · ')
     return { t: 'lightbox', url: view.url, subtitle }
   }
   return { t: 'details' }

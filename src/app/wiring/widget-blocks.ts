@@ -4,7 +4,7 @@
  * 写路径不走这里新增的入口：`qua.run` 直接进现有命令注册表（撤销/事务/校验同一份）。
  */
 import { writeWidget } from '../../core/ai/html-writer.ts'
-import type { AskModel } from '../../core/ai/code-writer.ts'
+import { writeFailureText, type AskModel, type WriterAccess } from '../../core/ai/code-writer.ts'
 import type { Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { isHttpUrlAddress } from '../../core/infra/url.ts'
@@ -33,7 +33,8 @@ export interface WidgetBlocksDeps {
   sql: SqlPort
   trusted: () => string[]
   setTrusted: (keys: string[]) => void
-  ask: AskModel
+  createAsk: () => AskModel
+  writer?: WriterAccess
   vocab: () => SqlVocab
   today: () => string
   findBlock: (id: string) => Block | undefined
@@ -60,6 +61,7 @@ export function createWidgetPort(deps: WidgetBlocksDeps): WidgetPort {
   }
 
   return {
+    ...(deps.writer ? { writer: deps.writer } : {}),
     theme: panelTheme,
     onTheme(listener) {
       themed.add(listener)
@@ -155,15 +157,18 @@ export function createWidgetPort(deps: WidgetBlocksDeps): WidgetPort {
       }
     },
     async write(req, on) {
+      const ask = on.ask ?? deps.createAsk()
       const r = await writeWidget(req, {
-        ask: deps.ask,
+        ask,
         run: (sql, values) => deps.sql.run(sql, '', values),
         vocab: deps.vocab(),
         today: deps.today(),
+        control: on,
         onRound: (n) => on.progress(n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
       })
+      if (on.signal?.aborted) return { ok: false, text: '' }
       if (r.status === 'ok') return on.save(r.code)
-      return { ok: false, text: r.status === 'gave-up' ? t('ui.ask.gaveUp', { detail: r.detail }) : r.status === 'reply' ? r.text : r.reason }
+      return { ok: false, text: writeFailureText(r) }
     },
   }
 }

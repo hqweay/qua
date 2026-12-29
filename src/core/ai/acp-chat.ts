@@ -7,27 +7,29 @@
  */
 import {
   ACP_CHILD_UPDATE_METHOD,
-  ACP_PROTOCOL_VERSION,
   acpChildSessionUpdateEvents,
   acpChildUpdateEvents,
   acpChildUpdateParams,
-  acpClientCapabilities,
   acpErrorText,
-  acpPermissionAllowOption,
   acpReasoningConfigOption,
   acpRequest,
-  acpSessionSystemPromptSupported,
   acpUpdateEvents,
   parseAcpLine,
   parseAcpObject,
   releaseAcpToolLinks,
 } from './acp.ts'
-import { parseAcpInitializeCapabilities } from './acp-registry.ts'
+import { parseAcpSessionModelState, type AcpCapabilities } from './acp-registry.ts'
+import { acpInitializeParams, parseAcpHandshake } from './acp-handshake.ts'
+import { createAcpPermissions, type AcpPermissionRequest } from './acp-permission.ts'
+import { createAcpV2Turn } from './acp-v2-turn.ts'
+import { acpCommandInvocation, parseAcpCommands, type AcpCommand } from './acp-commands.ts'
+export { parseAcpSessionModelState } from './acp-registry.ts'
 import { acpNativeContinuation } from './acp-route.ts'
 import type { AgentNativeSessionOutcome } from './native-sessions.ts'
-import { withDegradedTurnContext } from './prompt-context.ts'
+import { withDegradedTurnContext, withTurnContextToolInstruction } from './prompt-context.ts'
 import type { AgentCarryoverContext } from './subagent-carryover.ts'
-import type { AiFailure } from './provider.ts'
+import type { AiChatImage, AiFailure } from './provider.ts'
+import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_FILES } from './assistant-attachments.ts'
 import type { AiStreamEvent } from './stream.ts'
 import {
   aiUsageFromExtra,
@@ -49,12 +51,13 @@ export interface AcpProcessResult {
 
 export interface AcpChatHandle {
   write: (text: string) => void
-  close: () => void
+  close: (outcome?: 'completed') => void
   readonly result: Promise<AcpProcessResult>
 }
 
 export interface AcpChatRunOptions {
   timeoutMs: number
+  acpProtocolVersion?: 1 | 2
   env?: Record<string, string>
   cwd?: string
   signal?: AbortSignal
@@ -160,12 +163,15 @@ export interface AcpConversationInput {
   file: string
   args: readonly string[]
   provider?: 'opencode-acp' | 'acp'
+  protocolVersion?: 1 | 2
+  requestPermission?: AcpPermissionRequest
   env?: Record<string, string>
   /** 空临时目录等隔离工作目录；缺省回落到 home */
   workDir?: string
   home: string
   /** 用户原文；系统与上下文走独立通道，不拼进这里 */
   prompt: string
+  images?: readonly AiChatImage[]
   /** 独立系统指令（按 ACP 声明能力选择 systemPrompt / embeddedContext / 回退内联） */
   system?: string
   /** 独立上下文数据（历史/引用/笔记/交接等；不拼进用户原文） */
@@ -177,6 +183,8 @@ export interface AcpConversationInput {
   /** 非 null 时按真实 configOptions 匹配 effort 档位；未声明则不发送 */
   reasoningVariant: string | null
   mcpServers: Record<string, unknown>[]
+  /** generic ACP is capability-negotiated; OpenCode retains its existing session MCP contract. */
+  mcpPolicy?: 'legacy' | 'advertised' | 'none'
   timeoutMs: number
   signal?: AbortSignal
   budgetKey?: string
@@ -187,7 +195,53 @@ export interface AcpConversationInput {
   classifyFailure: (stderr: string, stdout: string, structuredError?: string) => AiFailure
 }
 
+type AcpSessionSetupMethod = 'session/new' | 'session/resume' | 'session/load'
+type AcpCommandState =
+  | { phase: 'setup'; method: AcpSessionSetupMethod; version: 1 | 2; early: Map<string, AcpCommand[]> }
+  | { phase: 'ready'; version: 1 | 2; commands: AcpCommand[] | null }
+
+const ACP_IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/
+const ACP_IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
+
+function acpImagePayload(images: readonly AiChatImage[] | undefined): Record<string, unknown>[] | null {
+  if ((images?.length ?? 0) > ASSISTANT_ATTACHMENT_MAX_FILES) return null
+  const blocks: Record<string, unknown>[] = []
+  for (const image of images ?? []) {
+    if (!image || typeof image.mime !== 'string' || typeof image.dataUrl !== 'string'
+      || image.dataUrl.length > ACP_IMAGE_DATA_URL_MAX) return null
+    const match = ACP_IMAGE_DATA_URL.exec(image.dataUrl)
+    if (!match || `image/${match[1]}` !== image.mime) return null
+    blocks.push({ type: 'image', mimeType: image.mime, data: match[2] })
+  }
+  return blocks
+}
+
+function mcpServersForCapabilities(
+  servers: readonly Record<string, unknown>[],
+  capabilities: AcpCapabilities,
+  policy: AcpConversationInput['mcpPolicy'],
+): Record<string, unknown>[] {
+  if (policy === 'none') return []
+  if (policy !== 'advertised') return [...servers]
+  return servers.filter((server) => {
+    if (server.type === 'http') return capabilities.tools.mcpHttp
+    if (server.type === 'sse') return capabilities.tools.mcpSse
+    if (server.type === 'stdio') return capabilities.tools.mcpStdio
+    return false
+  })
+}
+
 export async function runAcpConversation(input: AcpConversationInput): Promise<AcpConversationResult> {
+  const imageBlocks = acpImagePayload(input.images)
+  if (imageBlocks === null) {
+    return {
+      result: { ok: false, code: null, stdout: '', stderr: '' },
+      text: '',
+      failureText: '',
+      toolSeen: false,
+      failure: 'bad-args',
+    }
+  }
   const emitEvent = (event: AiStreamEvent): void => {
     try {
       input.onEvent?.(event)
@@ -200,7 +254,28 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   let lineBuf = ''
   let nextId = 1
   let sessionId = ''
-  let replaying = false
+  let replaying = true
+  let commandState: AcpCommandState | undefined
+  const beginSessionSetup = (method: AcpSessionSetupMethod, version: 1 | 2): void => {
+    if (input.mcpPolicy !== 'legacy') commandState = { phase: 'setup', method, version, early: new Map() }
+  }
+  const publishCommands = (commands: AcpCommand[] | null, version: 1 | 2): void => {
+    const hadCommands = commandState?.phase === 'ready' && commandState.commands?.length
+    commandState = { phase: 'ready', version, commands }
+    if (commands && (commands.length || hadCommands)) emitEvent({ type: 'acp-commands', commands })
+  }
+  // 同一分片可紧跟新命令通知，必须在解析下一行前绑定根会话，不能等 await 返回。
+  const completeSessionSetup = (method: AcpSessionSetupMethod, result: Record<string, unknown>): void => {
+    const returnedId = typeof result.sessionId === 'string' ? result.sessionId : ''
+    if (method === 'session/new') {
+      if (!returnedId || returnedId.trim() !== returnedId) return
+      sessionId = returnedId
+    } else if (returnedId.trim() && returnedId.trim() !== sessionId) return
+    const state = commandState
+    if (state?.phase !== 'setup' || state.method !== method) return
+    if (state.version === 2) publishCommands(parseAcpCommands(result.availableCommands, 2) ?? [], 2)
+    else publishCommands(state.early.get(sessionId) ?? null, 1)
+  }
   const childSessions = new Map<string, string | undefined>()
   const noteSubagentEvents = (events: readonly AiStreamEvent[]): void => {
     for (const event of events) {
@@ -222,13 +297,16 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       /* 进程关闭中写入失败不拖垮收尾 */
     }
   }
+  const permissions = createAcpPermissions(input.requestPermission, send)
+  const requestedVersion = input.protocolVersion ?? (input.mcpPolicy === 'legacy' ? 1 : 2)
+  let v2Turn: ReturnType<typeof createAcpV2Turn> | undefined
   const processLine = (raw: string): void => {
     const msg = parseAcpLine(raw)
     if (!msg) return
     const method = typeof msg.method === 'string' ? msg.method : ''
-    const id = typeof msg.id === 'number' ? msg.id : undefined
+    const id = typeof msg.id === 'number' || typeof msg.id === 'string' ? msg.id : undefined
     if (method === '') {
-      if (id === undefined) return
+      if (typeof id !== 'number') return
       const settle = pending.get(id)
       if (!settle) return
       pending.delete(id)
@@ -236,9 +314,24 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       return
     }
     if (method === 'session/update') {
-      if (replaying) return
       const params = parseAcpObject(msg.params)
       const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
+      const updateObj = parseAcpObject(params?.update)
+      if (commandState && updateObj?.sessionUpdate === 'available_commands_update') {
+        const state = commandState
+        if (!sid) return
+        if (state.phase === 'setup') {
+          if (state.version === 2 || state.method === 'session/load') return
+          if (!state.early.has(sid) && state.early.size >= 8) return
+          const commands = parseAcpCommands(updateObj.availableCommands, 1)
+          if (commands !== null) state.early.set(sid, commands)
+        } else if (sid === sessionId) {
+          const commands = parseAcpCommands(updateObj.availableCommands, state.version)
+          if (commands !== null) publishCommands(commands, state.version)
+        }
+        return
+      }
+      if (replaying) return
       if (sessionId === '' || sid === '') return
       if (sid !== sessionId) {
         // 标准 ACP 可在根会话声明子代理后，用子会话 id 直推更新；只接受本轮流已声明的子会话。
@@ -251,16 +344,17 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
         noteSubagentEvents(events)
         return
       }
-      const updateObj = parseAcpObject(params?.update)
-      if (updateObj?.sessionUpdate === 'usage_update') {
+      if (!v2Turn && updateObj?.sessionUpdate === 'usage_update') {
         const nextContext = normalizeAcpContextUpdate(updateObj)
         if (nextContext) contextUsage = nextContext
         return
       }
-      const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`, sessionId)
+      const events = v2Turn
+        ? v2Turn.update(updateObj)
+        : acpUpdateEvents(updateObj, () => `acp-tool-${++toolSeq}`, sessionId)
       for (const event of events) {
         if (event.type === 'tool' || event.type === 'subagent') toolSeen = true
-        if (event.type === 'text') streamedText += event.delta
+        if (event.type === 'text') streamedText = event.replace ? event.delta : streamedText + event.delta
         emitEvent(event)
       }
       noteSubagentEvents(events)
@@ -278,12 +372,16 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       noteSubagentEvents(events)
       return
     }
+    if (method === '$/cancel_request') {
+      permissions.cancel(parseAcpObject(msg.params)?.requestId)
+      return
+    }
     if (method === 'session/request_permission') {
       if (id === undefined) return
-      const allow = acpPermissionAllowOption(msg.params)
-      send(allow === null
-        ? { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } }
-        : { jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: allow } } })
+      const sid = parseAcpObject(msg.params)?.sessionId
+      const owned = !closed && !replaying && !input.signal?.aborted && sessionId !== ''
+        && typeof sid === 'string' && sid === sessionId
+      permissions.request(id, msg.params, owned)
       return
     }
     if (id !== undefined) {
@@ -304,6 +402,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   try {
     handle = input.runAcp(input.file, input.args, {
       timeoutMs: input.timeoutMs,
+      acpProtocolVersion: requestedVersion,
       ...(input.env !== undefined ? { env: input.env } : {}),
       ...(input.workDir !== undefined ? { cwd: input.workDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
@@ -322,12 +421,13 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   const exited = handle.result.catch((): AcpProcessResult => ({
     ok: false, code: null, stdout: '', stderr: '', error: 'spawn',
   }))
-  const cleanup = async (): Promise<AcpProcessResult | null> => {
+  const cleanup = async (outcome?: 'completed'): Promise<AcpProcessResult | null> => {
     if (closed) return null
+    permissions.dispose()
     closed = true
     if (input.carryover === undefined && sessionId !== '') releaseAcpToolLinks(sessionId)
     try {
-      handle?.close()
+      handle?.close(outcome)
     } catch {
       /* ignore */
     }
@@ -361,6 +461,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     }
   }
   const waitExit = async (): Promise<AcpConversationResult> => {
+    permissions.dispose()
     closed = true
     const exit = await exited
     if (lineBuf.trim() !== '') {
@@ -385,7 +486,12 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     new Promise((resolve) => {
       const id = nextId
       nextId += 1
-      pending.set(id, resolve)
+      pending.set(id, (msg) => {
+        if (msg.error === undefined && (method === 'session/new' || method === 'session/resume' || method === 'session/load')) {
+          completeSessionSetup(method, parseAcpObject(msg.result) ?? {})
+        }
+        resolve(msg)
+      })
       send(acpRequest(id, method, params))
     })
   const raceExit = <T,>(wait: Promise<T>): Promise<T | 'exit'> =>
@@ -400,31 +506,53 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       failure: input.classifyFailure('', '', errorText),
     })
   }
-  const init = await raceExit(request('initialize', {
-    protocolVersion: ACP_PROTOCOL_VERSION,
-    clientCapabilities: acpClientCapabilities(),
-    clientInfo: { name: 'Qua', version: '0.1.0' },
-  }))
+  const init = await raceExit(request('initialize', acpInitializeParams(requestedVersion)))
   if (init === 'exit') return waitExit()
   if (init.error !== undefined) return protocolFail(acpErrorText(init.error))
+  const handshake = parseAcpHandshake(init.result, requestedVersion)
+  if (!handshake.ok) return protocolFail(handshake.error)
+  const negotiatedVersion = handshake.version
+  const selectOption = async (configId: string, value: string): Promise<Record<string, unknown> | 'exit'> => {
+    const response = await raceExit(request('session/set_config_option', {
+      sessionId, configId, value, ...(negotiatedVersion === 2 ? { type: 'id' } : {}),
+    }))
+    if (response === 'exit' || response.error !== undefined || negotiatedVersion === 1) return response
+    const options = parseAcpObject(response.result)?.configOptions
+    const match = Array.isArray(options) ? options.find(option => parseAcpObject(option)?.configId === configId) : null
+    return match?.currentValue === value ? response : { error: { message: 'unconfirmed configuration selection' } }
+  }
   const native = input.native
-  const initCaps = parseAcpInitializeCapabilities(init.result)
+  const initCaps = handshake.caps
+  if (imageBlocks.length > 0 && !initCaps.prompt.image) {
+    await cleanup()
+    return withSession({
+      result: { ok: false, code: null, stdout: '', stderr: '' },
+      text: '',
+      failureText: '',
+      toolSeen,
+      failure: 'images-unsupported',
+    })
+  }
+  const mcpServers = mcpServersForCapabilities(input.mcpServers, initCaps, input.mcpPolicy)
+  const turnContextMcpAvailable = mcpServers.some((server) => server.name === 'qua')
   const continuation = native
     ? native.policy === 'legacy'
       ? { canResume: true, canLoad: true, supported: true }
       : acpNativeContinuation(initCaps)
     : null
-  const sessionSystemPromptSupported = acpSessionSystemPromptSupported(init.result)
-  const lifecycleSystem = native?.expectedNativeId !== undefined && native.resumePrompt !== undefined
+  const sessionSystemPromptSupported = handshake.systemPrompt
+  const lifecycleSystemRaw = native?.expectedNativeId !== undefined && native.resumePrompt !== undefined
     ? native.resumePrompt.system
     : input.system
+  const lifecycleSystem = input.mcpPolicy === 'legacy'
+    ? lifecycleSystemRaw ?? ''
+    : withTurnContextToolInstruction(lifecycleSystemRaw ?? '', turnContextMcpAvailable)
   const lifecycleSystemPrompt = sessionSystemPromptSupported
     && typeof lifecycleSystem === 'string' && lifecycleSystem.trim() !== ''
     ? { mode: 'append' as const, content: [{ type: 'text' as const, text: lifecycleSystem }] }
     : undefined
   let resumed = false
   let sessionResult: Record<string, unknown> | null = null
-  const mcpServers = input.mcpServers
   if (native?.expectedNativeId !== undefined) {
     if (!continuation?.supported) {
       sessionOutcome = nativeOutcome('unsupported', { detail: 'continuation-unsupported', withCwd: false })
@@ -440,7 +568,6 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     }
     // 先用已验证的旧 id 预种会话：load/resume 响应可能不回 sessionId，回放 update 只认这个 id 且不进入本轮流。
     sessionId = native.expectedNativeId
-    replaying = true
     const resumeParams = {
       sessionId: native.expectedNativeId,
       cwd: input.workDir ?? input.home,
@@ -448,8 +575,10 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       ...(lifecycleSystemPrompt !== undefined ? { systemPrompt: lifecycleSystemPrompt } : {}),
     }
     const desired = continuation.canResume ? 'session/resume' : 'session/load'
+    beginSessionSetup(desired, negotiatedVersion)
     let reply = await raceExit(request(desired, resumeParams))
     if (reply !== 'exit' && reply.error !== undefined && continuation.canResume && continuation.canLoad) {
+      beginSessionSetup('session/load', negotiatedVersion)
       reply = await raceExit(request('session/load', resumeParams))
     }
     if (reply === 'exit') {
@@ -491,6 +620,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     resumed = true
     sessionOutcome = nativeOutcome('resumed', { nativeId: native.expectedNativeId })
   } else {
+    beginSessionSetup('session/new', negotiatedVersion)
     const session = await raceExit(request('session/new', {
       cwd: input.workDir ?? input.home,
       mcpServers,
@@ -499,8 +629,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     if (session === 'exit') return waitExit()
     if (session.error !== undefined) return protocolFail(acpErrorText(session.error))
     sessionResult = parseAcpObject(session.result)
-    sessionId = sessionResult && typeof sessionResult.sessionId === 'string' ? sessionResult.sessionId : ''
-    if (sessionId === '') return protocolFail('session unavailable')
+    if (!sessionId) return protocolFail('session unavailable')
     if (native) {
       sessionOutcome = continuation?.supported
         ? nativeOutcome('created', { nativeId: sessionId })
@@ -516,6 +645,16 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       failureText: detail,
       toolSeen,
       failure,
+    })
+  }
+  const failModel = async (detail: string): Promise<AcpConversationResult> => {
+    await cleanup()
+    return withSession({
+      result: { ok: false, code: null, stdout: '', stderr: '' },
+      text: '',
+      failureText: detail,
+      toolSeen,
+      failure: 'bad-model',
     })
   }
   const wantedMode = typeof input.mode === 'string' ? input.mode.trim() : ''
@@ -538,11 +677,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       }
     } else {
       const configId = modeState.configId ?? ''
-      const setMode = await raceExit(request('session/set_config_option', {
-        sessionId,
-        configId,
-        value: wantedMode,
-      }))
+      const setMode = await selectOption(configId, wantedMode)
       if (setMode === 'exit') return waitExit()
       if (setMode.error !== undefined) return failMode('mode-rejected', acpErrorText(setMode.error))
       const setResult = parseAcpObject(setMode.result)
@@ -556,47 +691,123 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     }
   }
   if (input.modelValue !== null) {
-    const setModel = await raceExit(request('session/set_config_option', {
-      sessionId,
-      configId: 'model',
-      value: input.modelValue,
-    }))
+    const wantedModel = input.modelValue.trim()
+    const modelState = parseAcpSessionModelState({
+      ...(sessionResult ?? {}),
+      ...(sessionConfigOptions !== undefined ? { configOptions: sessionConfigOptions } : {}),
+    })
+    const openCodeModelFallback = modelState === null
+      && (input.mcpPolicy === 'legacy' || input.provider === 'opencode-acp')
+    if (!openCodeModelFallback && (!modelState || !modelState.available.some((model) => model.id === wantedModel))) {
+      return failModel('selected model is not declared by this session')
+    }
+    const setModel = modelState?.mechanism === 'legacy'
+      ? await raceExit(request('session/set_model', { sessionId, modelId: wantedModel }))
+      : await selectOption(modelState?.mechanism === 'config' ? modelState.configId : 'model', wantedModel)
     if (setModel === 'exit') return waitExit()
-    if (setModel.error !== undefined) return protocolFail(acpErrorText(setModel.error))
+    if (setModel.error !== undefined) return failModel(acpErrorText(setModel.error))
     const setResult = parseAcpObject(setModel.result)
-    if (Array.isArray(setResult?.configOptions)) sessionConfigOptions = setResult.configOptions
+    if (Array.isArray(setResult?.configOptions)) {
+      sessionConfigOptions = setResult.configOptions
+      const applied = parseAcpSessionModelState({ configOptions: sessionConfigOptions })
+      if (applied && applied.currentModelId !== '' && applied.currentModelId !== wantedModel) {
+        return failModel('agent did not apply the selected model')
+      }
+    } else {
+      const echoedModels = parseAcpObject(setResult?.models)
+      const echoed = nonEmpty(echoedModels?.currentModelId) || nonEmpty(setResult?.currentModelId) || nonEmpty(setResult?.modelId)
+      if (echoed !== '' && echoed !== wantedModel) {
+        return failModel('agent did not apply the selected model')
+      }
+    }
   }
   if (input.reasoningVariant !== null) {
     const effort = acpReasoningConfigOption(sessionConfigOptions, input.reasoningVariant)
+    if (!effort && input.mcpPolicy !== 'legacy') {
+      await cleanup()
+      return withSession({
+        result: { ok: false, code: null, stdout: '', stderr: '' },
+        text: '',
+        failureText: 'selected reasoning level is not declared by this session',
+        toolSeen,
+        failure: 'reasoning-rejected',
+      })
+    }
     if (effort) {
-      const setResult = await raceExit(request('session/set_config_option', {
-        sessionId,
-        configId: effort.configId,
-        value: effort.value,
-      }))
+      const setResult = await selectOption(effort.configId, effort.value)
       if (setResult === 'exit') return waitExit()
+      if (setResult.error !== undefined && input.mcpPolicy !== 'legacy') {
+        await cleanup()
+        return withSession({
+          result: { ok: false, code: null, stdout: '', stderr: '' },
+          text: '',
+          failureText: acpErrorText(setResult.error),
+          toolSeen,
+          failure: 'reasoning-rejected',
+        })
+      }
     }
   }
   // 回放可能晚于 resume/load 响应到达；直到真正发 prompt 前都不把历史/子事件并入本轮流。
-  replaying = false
   const resumePrompt = resumed ? native?.resumePrompt : undefined
   const turnPrompt = resumePrompt !== undefined ? resumePrompt.user : input.prompt
-  const turnSystem = resumePrompt !== undefined ? resumePrompt.system : input.system
+  const turnSystemRaw = resumePrompt !== undefined ? resumePrompt.system : input.system
+  const turnSystem = input.mcpPolicy === 'legacy'
+    ? turnSystemRaw ?? ''
+    : withTurnContextToolInstruction(turnSystemRaw ?? '', turnContextMcpAvailable)
   const turnContext = resumePrompt !== undefined ? resumePrompt.context : input.context
-  let textBlock = turnPrompt
-  if (!sessionSystemPromptSupported && typeof turnSystem === 'string' && turnSystem.trim() !== '') {
-    // 不支持 sessionCapabilities.systemPrompt 的 ACP 无系统通道：受信系统指令只能回退前缀
-    textBlock = `${turnSystem}\n\n${textBlock}`
+  const commandInvocation = input.mcpPolicy === 'legacy' ? null : acpCommandInvocation(turnPrompt)
+  if (commandInvocation) {
+    const state = commandState
+    if (state?.phase !== 'ready' || (state.commands !== null && !state.commands.some(item => item.name === commandInvocation.name))) {
+      await cleanup()
+      return withSession({
+        result: { ok: false, code: null, stdout: '', stderr: '' },
+        text: '',
+        failureText: 'ACP command is not available in this session',
+        toolSeen,
+        failure: 'bad-args',
+      })
+    }
   }
-  // 上下文绝不进入系统/instructions/resource 块；未经 MCP 预处理的直接调用只能显式降级到用户文本
-  textBlock = withDegradedTurnContext(textBlock, turnContext)
+  let promptBlocks: Record<string, unknown>[]
+  if (commandInvocation) {
+    promptBlocks = [{ type: 'text', text: commandInvocation.text }]
+    if (!sessionSystemPromptSupported && turnSystem.trim() !== '') {
+      promptBlocks.push({ type: 'text', text: turnSystem })
+    }
+    const degradedContext = withDegradedTurnContext('', turnContextMcpAvailable ? undefined : turnContext).trim()
+    if (degradedContext !== '') promptBlocks.push({ type: 'text', text: degradedContext })
+    promptBlocks.push(...imageBlocks)
+  } else {
+    let textBlock = turnPrompt
+    if (!sessionSystemPromptSupported && turnSystem.trim() !== '') {
+      // 不支持 sessionCapabilities.systemPrompt 的 ACP 无系统通道：受信系统指令只能回退前缀
+      textBlock = `${turnSystem}\n\n${textBlock}`
+    }
+    // 上下文绝不进入系统/instructions/resource 块；未经 MCP 预处理的直接调用只能显式降级到用户文本
+    textBlock = withDegradedTurnContext(textBlock, turnContextMcpAvailable ? undefined : turnContext)
+    promptBlocks = [{ type: 'text', text: textBlock }, ...imageBlocks]
+  }
+  if (negotiatedVersion === 2) v2Turn = createAcpV2Turn(sessionId)
+  replaying = false
   const reply = await raceExit(request('session/prompt', {
     sessionId,
-    prompt: [{ type: 'text', text: textBlock }],
+    prompt: promptBlocks,
   }))
   if (reply === 'exit') return waitExit()
-  if (reply.error !== undefined) return protocolFail(acpErrorText(reply.error))
-  const replyResult = parseAcpObject(reply.result)
+  let replyResult = parseAcpObject(reply.result)
+  if (v2Turn && parseAcpObject(reply.error)?.code === -32800) {
+    replyResult = { stopReason: 'cancelled' }
+  } else if (reply.error !== undefined) {
+    return protocolFail(acpErrorText(reply.error))
+  } else if (v2Turn) {
+    if (!v2Turn.accepted(replyResult)) return protocolFail('missing prompt receipt')
+    const terminal = await raceExit(v2Turn.finished)
+    if (terminal === 'exit') return waitExit()
+    replyResult = terminal
+    contextUsage = v2Turn.contextUsage
+  }
   const stopReason = replyResult && typeof replyResult.stopReason === 'string' ? replyResult.stopReason : ''
   if (stopReason === 'cancelled') {
     await cleanup()
@@ -608,15 +819,16 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       failure: 'cancelled',
     })
   }
-  const exit = await cleanup()
   const unfinished = stopReason === 'error'
     ? (replyResult?.error !== undefined ? acpErrorText(replyResult.error) : '') || 'prompt error'
     : stopReason === 'refusal'
       ? 'refusal'
       : stopReason === 'max_tokens' || stopReason === 'length'
         ? 'max_tokens'
-        : stopReason === 'max_turn_requests' ? 'max_turn_requests' : undefined
+        : stopReason === 'max_turn_requests' ? 'max_turn_requests'
+          : negotiatedVersion === 2 && stopReason !== '' && stopReason !== 'end_turn' ? 'unsupported stop reason' : undefined
   if (unfinished !== undefined) {
+    await cleanup()
     return withSession({
       result: { ok: false, code: null, stdout: '', stderr: '' },
       text: '',
@@ -625,6 +837,8 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       failure: 'bad-response',
     })
   }
+  // 只有驱动能同时看见 v2 的插入回执与终态，工作池不能凭 prompt 响应判定保活。
+  const exit = await cleanup('completed')
   const promptProvider: 'opencode-acp' | 'acp' = input.provider
     ?? (input.native?.provider === 'opencode-acp' ? 'opencode-acp' : 'acp')
   const promptUsageSource = promptProvider === 'opencode-acp'

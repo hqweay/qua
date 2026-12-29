@@ -8,6 +8,8 @@
  */
 import type { AiStreamEvent, AiToolStatus } from './stream.ts'
 import type { AiSubagentStatus } from './subagents.ts'
+import { acpPlanEvent } from './plan.ts'
+import { acpReasoningConfig } from './acp-registry.ts'
 
 export const ACP_CHILD_SESSION_UPDATES_CAPABILITY = 'opencode/child-session-updates'
 export const ACP_CHILD_UPDATE_METHOD = 'opencode/session/child_update'
@@ -265,6 +267,10 @@ function acpSubagentTrafficEvents(
   const update = parseAcpObject(updateRaw)
   if (!update) return []
   const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : ''
+  if (kind === 'plan') {
+    const event = acpPlanEvent(update.entries)
+    return event ? [{ type: 'subagent', id, ...(name !== undefined && name !== '' ? { name } : {}), plan: event.plan }] : []
+  }
   const base = {
     type: 'subagent' as const,
     id,
@@ -475,6 +481,10 @@ export function acpUpdateEvents(updateRaw: unknown, nextToolId: () => string, se
   const childMeta = acpChildSessionMeta(update)
   if (childMeta) return acpSubagentTrafficEvents(childMeta.id, childMeta.title, update)
   const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : ''
+  if (kind === 'plan') {
+    const event = acpPlanEvent(update.entries)
+    return event ? [event] : []
+  }
   if (kind === 'agent_thought_chunk') {
     const delta = acpContentText(update.content)
     return delta === '' ? [] : [{ type: 'reasoning', delta }]
@@ -504,22 +514,26 @@ export function acpUpdateEvents(updateRaw: unknown, nextToolId: () => string, se
   return [event, ...acpLinkedSubagentEvents(update, event, sessionId)]
 }
 
-/** 从权限请求参数里选一个允许项（allow_once / allow_always）；没有允许项返回 null。 */
+/** 只认可本次允许项；optionId 有重复或多个允许项时不猜选哪个。 */
 export function acpPermissionAllowOption(paramsRaw: unknown): string | null {
   const params = parseAcpObject(paramsRaw)
   const options = params && Array.isArray(params.options) ? params.options : []
-  let fallback: string | null = null
+  const ids = new Set<string>()
+  let allowed: string | null = null
   for (const raw of options) {
     const option = parseAcpObject(raw)
     if (!option) continue
     const id = typeof option.optionId === 'string' ? option.optionId : typeof option.id === 'string' ? option.id : ''
     if (id === '') continue
+    if (ids.has(id)) return null
+    ids.add(id)
     const kind = typeof option.kind === 'string' ? option.kind.toLowerCase() : ''
-    if (kind === 'allow_once' || kind === 'allow_always') return id
-    const name = typeof option.name === 'string' ? option.name.toLowerCase() : ''
-    if (fallback === null && (name.includes('allow') || name.includes('approve'))) fallback = id
+    if (kind === 'allow_once') {
+      if (allowed !== null) return null
+      allowed = id
+    }
   }
-  return fallback
+  return allowed
 }
 
 /** `session/new` 的 configOptions 里找能承载模型思考档的 select 选项（优先 effort / thought_level）。 */
@@ -527,26 +541,8 @@ export function acpReasoningConfigOption(
   configOptionsRaw: unknown,
   variant: string,
 ): { configId: string; value: string } | null {
-  if (!Array.isArray(configOptionsRaw)) return null
-  let fallback: { configId: string; value: string } | null = null
-  for (const raw of configOptionsRaw) {
-    const option = parseAcpObject(raw)
-    if (!option) continue
-    if (option.type !== undefined && option.type !== 'select') continue
-    const configId = stringField(option, 'id', 'configId')
-    if (configId === '') continue
-    const choices = Array.isArray(option.options) ? option.options : []
-    const hasVariant = choices.some((choice) => {
-      const c = parseAcpObject(choice)
-      return c !== null && stringField(c, 'value') === variant
-    })
-    if (!hasVariant) continue
-    const category = typeof option.category === 'string' ? option.category.toLowerCase() : ''
-    const hit = { configId, value: variant }
-    if (configId === 'effort' || category === 'thought_level' || /effort|reason|thought/.test(configId)) return hit
-    if (fallback === null) fallback = hit
-  }
-  return fallback
+  const config = acpReasoningConfig(configOptionsRaw)
+  return config?.values.includes(variant) ? { configId: config.configId, value: variant } : null
 }
 
 /** JSON-RPC error / prompt stopReason 的纯文本摘要（供既有失败分类复用）。 */

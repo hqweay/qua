@@ -40,6 +40,23 @@ function taskWith(target: DelegatedTaskTarget): DelegatedTaskRecord {
   )
 }
 
+test('关闭笔记工具的 ACP 助手接收委派时不会取得子任务访问凭证', async () => {
+  const target = { ...TARGET, agent: undefined, acpInstanceId: 'acp-1' }
+  const result = await runDelegatedChildTask({
+    apiPort: 31415,
+    mintChildToken: () => assert.fail('disabled tools must not grant access'),
+    resolveAcpInstance: id => ({ id, name: 'Text only', command: 'test-acp', args: [], enabled: true, tools: 'none' }),
+    runAcpAgentChat: async req => {
+      assert.equal(req.mcp, undefined)
+      return { ok: true, text: '2' }
+    },
+    runAgentChat: async () => assert.fail('unexpected builtin'),
+    budgetKeyFor: () => undefined,
+    createOps: () => ({}) as AgentHostOps,
+  }, taskWith(target), { signal: new AbortController().signal, target })
+  assert.deepEqual(result, { ok: true, text: '2' })
+})
+
 test('委派子请求：OpenCode 无流订阅仍走 ACP，传递模型/模式/子 token，缺路由不回落 HTTP', async () => {
   const mig = { apiPort: 31415, minted: [] as string[], released: [] as string[] }
 

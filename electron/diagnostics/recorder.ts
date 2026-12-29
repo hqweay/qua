@@ -107,6 +107,7 @@ export const AI_RUN_OUTCOMES = [
   'no-config',
   'no-key',
   'reasoning-rejected',
+  'images-unsupported',
   'mode-unavailable',
   'mode-rejected',
   'other',

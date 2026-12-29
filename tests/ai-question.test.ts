@@ -223,6 +223,33 @@ test('提示词策略：有 MCP 工具时含 qua_ask_user 使用边界；无工�
   assert.doesNotMatch(withoutTools.prompt.system, /genuinely ambiguous/)
 })
 
+test('同一轮的多张题卡可以单独撤销，撤销后旧回复不能再次授权', async () => {
+  const sent: string[] = []
+  const ended: string[] = []
+  const broker = createQuestionBroker({
+    timeoutMs: 30_000,
+    sendQuestion: (_sender, item) => { sent.push(item.id); return true },
+    sendResolved: (_sender, item) => { ended.push(item.id) },
+  })
+  const parsed = normalizeAiQuestionRequest({ question: 'Allow once?', options: [{ label: 'Yes' }, { label: 'No' }] })
+  assert.ok(parsed.ok)
+  const owner = { senderId: 1, token: 'acp:local', runId: 'run', request: parsed.value }
+  const single = new AbortController()
+  const first = broker.ask({ ...owner, signal: single.signal })
+  const next = broker.ask(owner)
+  single.abort()
+  assert.deepEqual(await first, { status: 'cancelled', reason: 'stopped' })
+  assert.deepEqual(ended, [sent[0]])
+  assert.equal(broker.pendingCount(), 1)
+  const answer = { status: 'answered', answers: [{ index: 0, selected: ['Yes'], custom: '' }] }
+  assert.equal(broker.respond(1, sent[0]!, answer), false)
+  assert.equal(broker.respond(1, sent[1]!, answer), true)
+  assert.deepEqual(await next, answer)
+  assert.equal((await broker.ask({ ...owner, signal: single.signal })).status, 'cancelled')
+  assert.equal(sent.length, 2)
+  assert.equal(broker.pendingCount(), 0)
+})
+
 test('主进程挂起表：回答校验/错 sender/无窗口/同步回包/取消/超时', async () => {
   assert.ok(QUESTION_TIMEOUT_DEFAULT_MS < CLI_CHAT_TIMEOUT_MS, '默认提问等待必须完整落在 CLI 对话预算内')
   const sent: { senderId: number; payload: { id: string; runId: string; questions: unknown } }[] = []

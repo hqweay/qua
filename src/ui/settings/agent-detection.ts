@@ -33,6 +33,10 @@ export interface AgentDetectionDeps extends AiAgentsBridge {
 export type AgentDetectionRefreshKind = 'silent' | 'explicit'
 
 type Listener = (kind: AgentDetectionRefreshKind) => void
+interface DetectionRun {
+  task: Promise<void>
+  followup?: AgentDetectionRefreshKind
+}
 
 export function unknownDetection(id: CliAgentId, error?: AgentErrorCode): AgentDetection {
   const def = CLI_AGENTS.find((d) => d.id === id) ?? CLI_AGENTS[0]
@@ -52,7 +56,7 @@ export class AgentDetectionStore {
   private readonly detections = new Map<CliAgentId, AgentDetection>()
   private readonly listeners = new Set<Listener>()
   private loaded = false
-  private refreshing: Promise<void> | null = null
+  private refreshing: DetectionRun | undefined
   private disposed = false
 
   constructor(deps: AgentDetectionDeps) {
@@ -136,31 +140,46 @@ export class AgentDetectionStore {
       return
     }
     if (this.refreshing) {
-      if (kind === 'silent') return this.refreshing
-      await this.refreshing
-      if (this.disposed) return
+      if (kind === 'explicit') this.refreshing.followup = kind
+      else if (force) this.refreshing.followup ??= kind
+      return this.refreshing.task
     }
-    const overrides = this.overrides()
+    const run: DetectionRun = { task: Promise.resolve() }
+    this.refreshing = run
+    run.task = this.detectCurrent(run, kind, force)
+    await run.task
+  }
+
+  private async detectCurrent(run: DetectionRun, kind: AgentDetectionRefreshKind, force: boolean): Promise<void> {
     const detect = this.deps.detectAgents
-    const task = (async () => {
-      let detections: AgentDetection[]
-      try {
-        detections = detect
-          ? sanitizeAgentDetections(await detect(
-              Object.keys(overrides).length > 0 ? overrides : undefined,
-              kind !== 'silent' || force ? { force: true } : undefined,
-            ))
-          : []
-      } catch {
-        detections = CLI_AGENTS.map((def) => unknownDetection(def.id, 'spawn-failed'))
+    try {
+      while (!this.disposed) {
+        const overrides = this.overrides()
+        let detections: AgentDetection[]
+        try {
+          detections = detect
+            ? sanitizeAgentDetections(await detect(
+                Object.keys(overrides).length > 0 ? overrides : undefined,
+                kind === 'explicit' || force ? { force: true } : undefined,
+              ))
+            : []
+        } catch {
+          detections = CLI_AGENTS.map((def) => unknownDetection(def.id, 'spawn-failed'))
+        }
+        if (this.disposed) return
+        // 保存命令或完成登录后，旧检测不能回写偏好，也不能覆盖正在编辑的表单。
+        if (!run.followup && sameValue(overrides, this.overrides())) {
+          this.refreshing = undefined
+          this.applyDetections(detections, kind)
+          return
+        }
+        if (run.followup === 'explicit') kind = 'explicit'
+        delete run.followup
+        force = true
       }
-      if (this.disposed) return
-      this.applyDetections(detections, kind)
-    })().finally(() => {
-      this.refreshing = null
-    })
-    this.refreshing = task
-    await task
+    } finally {
+      if (this.refreshing === run) this.refreshing = undefined
+    }
   }
 }
 

@@ -163,6 +163,8 @@ test('引导上下文：原问题不变、引导顺序与引用保留，部分�
     quotes: [{ id: 'q1', text: '引导引用' }],
     partial: '已写了一半',
     tools: [{ id: 't1', name: 'qua_update', args: '{"id":"b1"}', status: 'success', output: 'updated' }],
+    plan: { steps: [{ step: 'PLAN_SECRET_SENTINEL', status: 'in_progress' }] },
+    subagents: [{ id: 'child', status: 'cancelled', text: 'CHILD_SECRET_SENTINEL' }],
   }, {
     text: '再简短一点',
     partial: '第二次半截',
@@ -186,6 +188,8 @@ test('引导上下文：原问题不变、引导顺序与引用保留，部分�
     { name: 'qua_update', status: 'success', args: '{"id":"b1"}', output: 'updated' },
   ])
   assert.equal(user.steer.guidance[1]?.interrupted?.toolCalls?.[0]?.status, 'running')
+  assert.doesNotMatch(chat.prompt.context ?? '', /PLAN_SECRET_SENTINEL|CHILD_SECRET_SENTINEL/,
+    'stored plan and child output stay in local history and are not forwarded into the next provider prompt')
   assert.match(chat.prompt.system, /original request remains the task/i)
   assert.match(chat.prompt.system, /never delivered as a final answer/i)
   assert.match(chat.prompt.system, /success already ran and must not be repeated/i)
@@ -313,6 +317,21 @@ test('队列与引导快照保留引用批注/回复类型：入队、出队恢�
   })
   assert.deepEqual(sessions.sessions[0]?.messages[0]?.quotes, quotes)
   assert.deepEqual(sessions.sessions[0]?.messages[0]?.steers?.[0]?.quotes, quotes)
+})
+
+test('引导中断快照克隆与归一保留原运行计划和已收口的子代理', () => {
+  const trace = {
+    text: '继续核对',
+    runId: 'run-old',
+    partial: '已有部分结论',
+    plan: { steps: [{ step: '核对材料', status: 'in_progress' as const }] },
+    subagents: [{ id: 'child-1', status: 'cancelled' as const, text: '', completedAt: 20 }],
+  }
+  const cloned = cloneAssistantSteers([trace])[0]
+  assert.equal(cloned?.runId, 'run-old')
+  assert.deepEqual(cloned?.plan, trace.plan)
+  assert.deepEqual(cloned?.subagents, trace.subagents)
+  assert.deepEqual(normalizeAssistantSteers([trace]), [trace], 'persisted interrupted trace remains visible after normalization')
 })
 
 test('会话记录向后兼容持久化引导：旧消息正常读取且缺省不写 steers，坏引导项清洗', () => {

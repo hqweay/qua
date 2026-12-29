@@ -139,10 +139,9 @@ export function installKeydown(env: DispatchEnv, opts: { editorEl: HTMLElement }
       if (e.defaultPrevented || env.layerOpen()) return
       if (!isUndoKey(e, env.isMac())) return
       const target = e.target as HTMLElement | null
-      const inTextInput = Boolean(target && (target.closest('input, textarea') || target.isContentEditable))
-      const inEditor = opts.editorEl.contains(target)
-      if (!inTextInput && !inEditor) return // 焦点在别处：不拦
-      if (!inEditor) {
+      const field = target?.closest('input, textarea')
+      if (field || !opts.editorEl.contains(target)) {
+        if (!field && !target?.isContentEditable) return
         /**
          * **表单字段里的文本不属于模型**（别名、筛选、查询草稿都在字段里）：撤销该归输入框自己。
          * 只有**真的派发到一条命令**时才吞掉这个键 —— 否则「模型没接、原生也被拦」= 死键

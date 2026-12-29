@@ -19,6 +19,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { SelectionBarOwner } from './selection-bar-owner.ts'
 import { captureFocus, type FocusReturn } from './focus-return.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { placeBeside, placeNear } from '../../view/place.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 import { firstEnabledIndex, menuKeyAction, stepEnabledIndex } from './menu-key.ts'
@@ -292,6 +293,8 @@ export interface MenuOpts {
    * （那会把可选动作读成主操作）。
    */
   footer?: string
+  /** 只读的对象元数据；列表外渲染，不参加行选择与键盘导航。 */
+  blockStamps?: readonly { field: 'created' | 'modified'; label: string; value: string }[]
   /**
    * 浮层宽度：报**档位**（见 `MENU_WIDTHS`），数字只留给这张面真有特殊几何时。
    * 缺省 wide＝搜索面板口径；纯动作的对象菜单报 compact，宽了是把面板的默认硬套到动作上。
@@ -893,7 +896,7 @@ export class Layers {
     // 新面板可能正好出现在指针底下：给悬停一个短暂的冷静期（点击/Enter 不受限）
     this.hoverSuppressedUntil = Date.now() + 150
     this.hoverSuppressedRow = null
-    const width = Math.min(resolveMenuWidth(o.width), window.innerWidth - 16)
+    const width = resolveMenuWidth(o.width)
     const tabs = o.tabs && o.tabs.length > 0 ? o.tabs : null
     const tabId = tabs ? (tabs.find((t) => t.id === o.initialTab)?.id ?? tabs[0]!.id) : null
     const rows = tabs ? tabs.find((t) => t.id === tabId)!.rows : (o.rows ?? [])
@@ -910,6 +913,7 @@ export class Layers {
       overHost,
       sub: false,
       footer: o.footer,
+      blockStamps: o.blockStamps,
       compact: o.layout === 'compact',
       retrievalPreview: o.retrievalPreview,
       fitViewport: o.fitViewport === true,
@@ -1080,6 +1084,7 @@ export class Layers {
     overHost: boolean
     sub: boolean
     footer?: string
+    blockStamps?: MenuOpts['blockStamps']
     compact?: boolean
     retrievalPreview?: MenuOpts['retrievalPreview']
     fitViewport?: boolean
@@ -1104,7 +1109,7 @@ export class Layers {
     if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
     if (o.tabs && o.tabs.length > 0) box.classList.add('layer-tabbed')
     box.setAttribute('role', 'dialog')
-    box.style.width = `${o.width}px`
+    box.style.width = CSS.px(o.width).toString()
     let headEl: HTMLElement | undefined
     if (o.title) {
       headEl = document.createElement('div')
@@ -1163,6 +1168,23 @@ export class Layers {
       footEl.className = o.compact ? 'layer-foot ui-ellipsis' : 'layer-foot'
       footEl.textContent = o.footer
       box.appendChild(footEl)
+    }
+    if (o.blockStamps?.length) {
+      const stamps = document.createElement('div')
+      stamps.className = 'layer-block-stamps'
+      for (const row of o.blockStamps) {
+        const line = document.createElement('div')
+        line.className = 'layer-block-stamp'
+        line.dataset.blockStamp = row.field
+        const label = document.createElement('span')
+        label.textContent = row.label
+        const value = document.createElement('span')
+        value.className = 'layer-block-stamp-value'
+        value.textContent = row.value
+        line.append(label, value)
+        stamps.appendChild(line)
+      }
+      box.appendChild(stamps)
     }
     const level: MenuLevel = {
       el: box,
@@ -1460,15 +1482,16 @@ export class Layers {
   private layoutRetrieval(level: MenuLevel, anchor?: DOMRect | null): void {
     if (!level.preview || !level.wrapEl) return
     const box = level.el
-    const available = Math.max(1, window.innerWidth - 18)
+    const { vw } = fixedSpace(box)
+    const available = Math.max(1, vw - 18)
     const showPreview = available >= 580
     box.toggleAttribute('data-measuring', true)
-    const natural = Math.ceil(level.listEl.getBoundingClientRect().width) + 4
+    const natural = level.listEl.offsetWidth + 4
     box.removeAttribute('data-measuring')
     const listWidth = Math.min(500, showPreview ? available - 240 : available, Math.max(180, natural))
-    const previewWidth = showPreview ? Math.min(520, available - listWidth, Math.max(240, Math.round(window.innerWidth * 0.30))) : 0
-    box.style.width = `${listWidth + previewWidth + 2}px`
-    box.style.setProperty('--retrieval-list-width', `${listWidth}px`)
+    const previewWidth = showPreview ? Math.min(520, available - listWidth, Math.max(240, Math.round(vw * 0.30))) : 0
+    box.style.width = CSS.px(listWidth + previewWidth + 2).toString()
+    box.style.setProperty('--retrieval-list-width', CSS.px(listWidth).toString())
     box.toggleAttribute('data-preview-hidden', !showPreview)
     if (this.levels[0] === level) {
       const rect = anchor === undefined ? this.menuAnchorFn?.() ?? this.menuFallback?.rect ?? null : anchor
@@ -1701,7 +1724,7 @@ export class Layers {
     parent.el.style.display = ''
     // 表单子层与菜单子层同一条宽规：不超过父层（上限 SUBMENU_WIDTH），否则同级二级面一宽一窄；
     // 需要窄宿主自适应的面板自己把 min-width 收进 100%。视口夹取与根菜单同一条（place 只夹坐标不夹宽）
-    const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH, window.innerWidth - 16)
+    const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH)
     const level = this.makeLevel({
       rows: [],
       title: o.title,
@@ -1872,17 +1895,19 @@ export class Layers {
       this.scrollActiveIntoView(root)
       return
     }
-    if (!this.menuAnchorFn) {
-      if (this.menuAnchored) this.closeMenu()
-      return
-    }
-    const anchor = this.liveAnchor(this.menuFallback, this.menuAnchorFn(), e)
-    if (!anchor) {
+    const resize = e.type === 'resize'
+    if (!this.menuAnchorFn && !this.menuAnchored && !resize) return
+    const anchor = this.menuAnchorFn && this.liveAnchor(this.menuFallback, this.menuAnchorFn(), e)
+    if (this.menuAnchored && !anchor) {
       this.closeMenu()
       return
     }
-    if (this.menuFollow) this.followBox(root.el, anchor, this.menuFollow)
-    else this.place(root.el, anchor)
+    if (!resize && anchor && this.menuFollow) this.followBox(root.el, anchor, this.menuFollow)
+    else {
+      root.el.style.maxHeight = ''
+      this.place(root.el, anchor)
+      this.menuFollow = this.offsetOf(root.el, anchor)
+    }
     for (const level of [...this.levels.slice(1)]) {
       const parent = level.parent
       if (!parent) continue
@@ -1890,7 +1915,10 @@ export class Layers {
         this.closeChild(parent.level)
         continue
       }
-      this.followSub(level.el)
+      if (resize) {
+        level.el.style.maxHeight = ''
+        this.placeSub(level.el, parent.rowEl)
+      } else this.followSub(level.el)
     }
   }
 
@@ -1906,23 +1934,24 @@ export class Layers {
 
   /** 子面板落位：贴着父行右侧；放不下就翻左（`placeBeside` 同一份判据） */
   private placeSub(box: HTMLElement, rowEl: HTMLElement): void {
+    const { vw, vh, rect } = fixedSpace(box)
     const pad = 8
-    const viewportCap = Math.max(0, window.innerHeight - pad * 2)
-    if (box.offsetHeight > viewportCap && viewportCap > 0) box.style.maxHeight = `${viewportCap}px`
-    const rowRect = rowEl.getBoundingClientRect()
+    const viewportCap = Math.max(0, vh - pad * 2)
+    if (box.offsetHeight > viewportCap && viewportCap > 0) box.style.maxHeight = CSS.px(viewportCap).toString()
+    const rowRect = rect(rowEl.getBoundingClientRect())
     const at = placeBeside({
       boxW: box.offsetWidth,
       boxH: box.offsetHeight,
-      vw: window.innerWidth,
-      vh: window.innerHeight,
+      vw,
+      vh,
       anchor: rowRect,
       side: 'right',
       align: 'start',
       gap: 6,
       pad,
     })
-    box.style.left = `${at.left}px`
-    box.style.top = `${at.top}px`
+    box.style.left = CSS.px(at.left).toString()
+    box.style.top = CSS.px(at.top).toString()
     this.subFollow.set(box, { anchor: rowEl, dx: at.left - rowRect.left, dy: at.top - rowRect.top })
     for (const l of this.levels) if (l.el === box) this.syncScrollHints(l)
     /**
@@ -1933,18 +1962,16 @@ export class Layers {
      * apex 按**实际落位**算（子菜单可能被视口夹住，不能写死 18px）。
      */
     box.dataset.subSide = at.flipped ? 'left' : 'right'
-    const mid = rowRect.top + rowRect.height / 2
+    const mid = (rowRect.top + rowRect.bottom) / 2
     const apex = Math.max(10, Math.min(box.offsetHeight - 10, mid - at.top))
-    box.style.setProperty('--layer-sub-apex', `${apex}px`)
+    box.style.setProperty('--layer-sub-apex', CSS.px(apex).toString())
   }
 
   /** 子面板随父行滚动：沿用打开那一刻的偏移，出屏由视口裁切而非夹回边缘 */
   private followSub(box: HTMLElement): void {
     const f = this.subFollow.get(box)
     if (!f || !f.anchor.isConnected) return
-    const r = f.anchor.getBoundingClientRect()
-    box.style.left = `${r.left + f.dx}px`
-    box.style.top = `${r.top + f.dy}px`
+    this.followBox(box, f.anchor.getBoundingClientRect(), f)
   }
 
   /** 浮层自己的面（菜单/信息浮层/工具层/划选条）内的滚动不移动锚点 */
@@ -2015,16 +2042,18 @@ export class Layers {
   /** 量出浮层相对锚点的固定偏移（打开那一帧记一次，之后滚动只平移不重新落位） */
   private offsetOf(box: HTMLElement, anchor: DOMRect | null): FollowOffset | null {
     if (!anchor) return null
+    const { left, top } = fixedSpace(box).rect(anchor)
     return {
-      dx: Number.parseFloat(box.style.left) - anchor.left,
-      dy: Number.parseFloat(box.style.top) - anchor.top,
+      dx: Number.parseFloat(box.style.left) - left,
+      dy: Number.parseFloat(box.style.top) - top,
     }
   }
 
   /** 按固定偏移跟随锚点：坐标允许为负或超出视口，由视口裁切，滚回自动复原 */
   private followBox(box: HTMLElement, anchor: DOMRect, f: FollowOffset): void {
-    box.style.left = `${anchor.left + f.dx}px`
-    box.style.top = `${anchor.top + f.dy}px`
+    const { left, top } = fixedSpace(box).rect(anchor)
+    box.style.left = CSS.px(left + f.dx).toString()
+    box.style.top = CSS.px(top + f.dy).toString()
   }
 
   /**
@@ -2033,38 +2062,39 @@ export class Layers {
    * ⚠️ 坐标算在 `ui/place.ts` 的 `placeNear` 里——**三处浮层共用那一份**。
    *    这里只负责「量 box 尺寸」和「写回坐标」，那两件事都要求 box 已经进文档。
    */
-  private place(box: HTMLElement, anchor: DOMRect | null): void {
+  private place(box: HTMLElement, target: DOMRect | null): void {
+    const { vw, vh, rect } = fixedSpace(box)
+    const anchor = target && rect(target)
     const pad = 8
-    const w = Math.min(Number.parseFloat(box.style.width) || resolveMenuWidth(this.opts?.width), window.innerWidth - pad * 2)
-    box.style.width = `${w}px`
+    const w = box.offsetWidth
     let boxH = box.offsetHeight
     // 菜单的高度边界是**视口**，不是某个比例：整屏装得下就全展开，装不下才滚。
     // fitViewport 的动作菜单按这个口径；紧凑菜单保持旧口径（尽量不盖住触发钮，
     // 两侧都放不下时夹到较大的一侧，内部滚动）。
     const gap = 6
-    const viewportCap = Math.max(0, window.innerHeight - pad * 2)
+    const viewportCap = Math.max(0, vh - pad * 2)
     let cap = viewportCap
     if (anchor && this.opts?.fitViewport !== true) {
-      const sideCap = Math.max(window.innerHeight - anchor.bottom - gap - pad, anchor.top - gap - pad)
+      const sideCap = Math.max(vh - anchor.bottom - gap - pad, anchor.top - gap - pad)
       cap = Math.min(viewportCap, sideCap > 0 ? sideCap : viewportCap)
     }
     if (boxH > cap && cap > 0) {
-      box.style.maxHeight = `${cap}px`
+      box.style.maxHeight = CSS.px(cap).toString()
       boxH = box.offsetHeight
     }
     const at = placeNear({
       boxW: w,
       boxH,
-      vw: window.innerWidth,
-      vh: window.innerHeight,
+      vw,
+      vh,
       anchor,
       side: 'below',
       align: this.opts?.align ?? 'left',
       gap: 6,
       pad,
     })
-    box.style.left = `${at.left}px`
-    box.style.top = `${at.top}px`
+    box.style.left = CSS.px(at.left).toString()
+    box.style.top = CSS.px(at.top).toString()
     // 夹高之后才量得出真正的溢出方向：刚 append 时还没受 maxHeight 约束
     for (const l of this.levels) this.syncScrollHints(l)
   }
@@ -2425,12 +2455,13 @@ export class Layers {
      * 二级展开时 `boxH` 变大，`above` 会把**整体**往上推：这是二级必须画在
      * 主条上方（而不是像虎鲸那样向下弹）的原因，选区始终不被盖住。
      */
+    const { vw, vh, rect } = fixedSpace(box)
     const at = placeNear({
       boxW: box.offsetWidth,
       boxH: box.offsetHeight,
-      vw: window.innerWidth,
-      vh: window.innerHeight,
-      anchor: a,
+      vw,
+      vh,
+      anchor: a && rect(a),
       side: 'above',
       align: 'center',
       gap: 10,
@@ -2525,7 +2556,7 @@ export class Layers {
     box.className = 'popover'
     // 浮层是对话框：它里面有可编辑的字段，读屏与键盘导航都该知道「这是一层」
     box.setAttribute('role', 'dialog')
-    if (opts?.width !== undefined) box.style.width = `${Math.min(resolveMenuWidth(opts.width), window.innerWidth - 16)}px`
+    if (opts?.width !== undefined) box.style.width = CSS.px(resolveMenuWidth(opts.width)).toString()
     render(box)
     document.body.appendChild(box)
     registerOverlayRoot(box)
@@ -2543,7 +2574,6 @@ export class Layers {
      */
     this.popFocus = captureFocus()
     this.placePopover()
-    this.popFollow = this.offsetOf(box, this.popAnchor?.() ?? null)
     this.popFallback = this.beginAnchorFallback(this.popAnchor?.() ?? null, trigger?.el ?? null)
     // 窗口尺寸变了要重算（拖窗口边是桌面端常态）；正文滚动同理
     window.addEventListener('resize', this.reflow)
@@ -2571,6 +2601,7 @@ export class Layers {
       return
     }
     this.placeBox(box, anchor, this.popPlacement, this.popAlign)
+    this.popFollow = this.offsetOf(box, anchor)
   }
 
   /** 浮层随锚点滚动：保持打开那一刻的相对偏移，出屏裁切、滚回复原 */
@@ -2604,20 +2635,23 @@ export class Layers {
       return
     }
     this.placeBox(box, anchor, this.toolPlacement, this.toolAlign)
+    this.toolFollow = this.offsetOf(box, anchor)
   }
 
   private placeBox(
     box: HTMLElement,
-    anchor: DOMRect | null,
+    target: DOMRect | null,
     placement: 'below' | 'left' | 'right' | 'over',
     align: 'left' | 'center' | 'right',
   ): void {
+    const { vw, vh, rect } = fixedSpace(box)
+    const anchor = target && rect(target)
     // 两侧都放不下就把浮层夹短到较大的一侧（内部滚动）：宁可短一点，也不要盖住
     // 触发它的那颗按钮（盖住 = 点它收不回，只剩 Esc；place() 那条菜单路同理）
     let boxH = box.offsetHeight
     if (anchor && placement !== 'over') {
       const gapP = 8
-      const cap = Math.max(window.innerHeight - anchor.bottom - gapP - 8, anchor.top - gapP - 8)
+      const cap = Math.max(vh - anchor.bottom - gapP - 8, anchor.top - gapP - 8)
       /**
        * 量全高用 `scrollHeight`（被夹高时它仍报内容全高），不再先清 `maxHeight` 再量：
        * 清空那一瞬若读 `offsetHeight` 强制中间布局，滚动溢出消失 → `scrollTop` 被夹回 0
@@ -2629,7 +2663,7 @@ export class Layers {
       // （ResizeObserver 再触发 placePopover ⇒ 无限振荡；弹出面板永远「不稳定」）。
       const clampSlack = 2
       if (contentH > cap + clampSlack && cap > 120) {
-        const v = `${cap}px`
+        const v = CSS.px(cap).toString()
         if (box.style.maxHeight !== v) {
           box.style.maxHeight = v
           /**
@@ -2657,8 +2691,8 @@ export class Layers {
         ? placeNear({
             boxW: box.offsetWidth,
             boxH,
-            vw: window.innerWidth,
-            vh: window.innerHeight,
+            vw,
+            vh,
             anchor,
             side: placement,
             align,
@@ -2668,20 +2702,21 @@ export class Layers {
         : placeBeside({
             boxW: box.offsetWidth,
             boxH,
-            vw: window.innerWidth,
-            vh: window.innerHeight,
+            vw,
+            vh,
             anchor,
             side: placement,
             align: 'start',
             gap: 8,
             pad: 8,
           })
-    box.style.left = `${at.left}px`
-    box.style.top = `${at.top}px`
+    box.style.left = CSS.px(at.left).toString()
+    box.style.top = CSS.px(at.top).toString()
   }
 
   /** 重算落位（`resize`／`scroll` 的监听体；箭头函数保证 `this` 与解绑是同一个引用） */
   private reflow = (e?: Event): void => {
+    if (e?.type === 'resize') return this.reflowPopover()
     if (this.popFollow) this.followPopover(e)
     else this.placePopover()
     if (this.toolFollow) this.followToolPopover(e)
@@ -2763,7 +2798,6 @@ export class Layers {
     this.toolFocusTarget = opts?.focusTarget ?? null
     this.toolFocus = captureFocus()
     this.placeToolPopover()
-    this.toolFollow = this.offsetOf(box, this.toolAnchor?.() ?? null)
     this.toolFallback = this.beginAnchorFallback(this.toolAnchor?.() ?? null, null)
     window.addEventListener('resize', this.reflow)
     window.addEventListener('scroll', this.reflow, true)
@@ -2845,7 +2879,7 @@ export class Layers {
   openDrawer(
     title: string,
     render: (host: HTMLElement) => void,
-    opts?: { subhead?: (host: HTMLElement) => void; onClose?: () => void },
+    opts?: { headAction?: HTMLElement; onClose?: () => void },
   ): void {
     // 替换不是关闭：上一张抽屉的 onClose 不触发（新抽屉的状态调用方已经写好了，
     // 触发它等于把刚写好的状态当场清掉）
@@ -2861,36 +2895,39 @@ export class Layers {
     box.className = 'drawer'
     if (overHost) box.classList.add('drawer-over-host')
     box.setAttribute('role', 'dialog')
-    // 抬头可被省略号截断：对话框的可访问名用完整标题，屏幕阅读器不打折。
-    box.setAttribute('aria-label', title)
     const head = document.createElement('div')
     head.className = 'drawer-head'
     const t = document.createElement('span')
     t.className = 'ui-ellipsis ui-ellipsis-grow'
-    t.textContent = title
-    // 抬头是一行 chrome：长名字用省略号收尾，全文仍可 hover 读回。
-    t.title = title
     const close = document.createElement('button')
     close.type = 'button'
     close.className = 'ghost'
     close.textContent = '✕'
     close.addEventListener('click', () => this.closeDrawer())
-    head.append(t, close)
-    const subhead = opts?.subhead ? document.createElement('div') : null
-    if (subhead) {
-      subhead.className = 'drawer-subhead'
-      opts?.subhead?.(subhead)
-    }
+    head.append(t)
+    if (opts?.headAction) head.append(opts.headAction)
+    head.append(close)
     const body = document.createElement('div')
     body.className = 'drawer-body'
     render(body)
-    box.append(head, ...(subhead ? [subhead] : []), body)
+    box.append(head, body)
     document.body.appendChild(box)
     registerOverlayRoot(box)
     this.drawerEl = box
+    this.setDrawerTitle(title)
     this.drawerOverHost = overHost
     this.drawerCloseCb = opts?.onClose ?? null
     this.drawerFocus = captureFocus()
+  }
+
+  setDrawerTitle(title: string): void {
+    const box = this.drawerEl
+    if (!box || box.getAttribute('aria-label') === title) return
+    const label = box.querySelector<HTMLElement>(':scope > .drawer-head > span')
+    if (!label) return
+    box.setAttribute('aria-label', title)
+    label.textContent = title
+    label.title = title
   }
 
   closeDrawer(animate = true): void {

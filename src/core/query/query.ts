@@ -34,11 +34,11 @@ import {
   type RowDerive,
 } from '../props/props.ts'
 import { evaluateRollup, parseRollup, readRollup, type RollupEvaluator } from '../rollup.ts'
-import { isRefKind, relationEdgesOfForest, REFERENCE_KINDS, type RefKind, type RelationKind } from '../relations/relations.ts'
+import { isRefKind, relationEdgesOfForest, REFERENCE_KINDS, type RefKind, type RelationEdge, type RelationKind } from '../relations/relations.ts'
 import { annotatesPairsOf } from '../relations/annotates.ts'
 import { compareRanks } from '../infra/order.ts'
 import type { KbClient } from '../kb/types.ts'
-import { isRelationPath, relationPathIds, type RelationPath } from './relation-path.ts'
+import { isRelationPath, relationPathIds, type PathIndex, type RelationPath } from './relation-path.ts'
 import { getLocale } from '../infra/msg.ts'
 
 /**
@@ -476,7 +476,7 @@ function walk(blocks: readonly Block[], fn: (b: Block, ancestors: Block[]) => vo
  * 索引路径从 `IndexPort` 的表里查表；**判定与顺序只有一份**（`evaluateQuery`），
  * 两条路只许在「环境怎么来」上不同。
  */
-export interface QueryEnv {
+export interface QueryEnv extends PathIndex {
   /**
    * **引用条件的读面：按「目标」查，不按「整份 where」并集**。
    *
@@ -609,10 +609,16 @@ export function usesRefAny(node: QueryNode): boolean {
  * 森林里的引用边 → 引用条件的两张读面（按目标 ＋ 按来源）。**整片森林只扫一趟**，
  * 与 `relationEdgesOfForest` 同一份提取口径（正文引用／属性引用／嵌入都算引用）。
  */
-function refTablesOfForest(forest: readonly Block[]): { sources: RefSources; froms: RefFroms } {
+function refTablesOfForest(forest: readonly Block[], paths = false): { sources: RefSources; froms: RefFroms } & PathIndex {
   const byTarget = new Map<string, Map<RelationKind, Set<string>>>()
   const byFrom = new Map<string, Set<RelationKind>>()
+  const outgoing = paths ? new Map<string, RelationEdge[]>() : undefined
   for (const e of relationEdgesOfForest(forest).edges) {
+    if (outgoing) {
+      const edges = outgoing.get(e.from)
+      if (edges) edges.push(e)
+      else outgoing.set(e.from, [e])
+    }
     let perKind = byTarget.get(e.to)
     if (!perKind) {
       perKind = new Map()
@@ -635,6 +641,7 @@ function refTablesOfForest(forest: readonly Block[]): { sources: RefSources; fro
   return {
     sources: (targetId) => byTarget.get(targetId),
     froms: (blockId) => byFrom.get(blockId) ?? empty,
+    ...(outgoing ? { outgoing } : {}),
   }
 }
 
@@ -672,8 +679,13 @@ export function evaluateQuery(
     hits.push({ blockId: b.id, path: ancestors.map((a) => a.id), block: b, ancestors })
   })
   applySort(hits, spec.sort, refCountNeeds(spec.sort) ? refTargetCounts(forest) : undefined, env.fields)
-  const size = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : hits.length
-  return hits.slice(0, size).map(({ blockId, path }) => ({ blockId, path }))
+  return hits.slice(0, queryLimitOf(spec.limit)).map(({ blockId, path }) => ({ blockId, path }))
+}
+
+/** `Array#slice` 截断正分数；NaN 与负值的有效结果数为 0。 */
+function queryLimitOf(limit: unknown): number {
+  if (typeof limit !== 'number') return Infinity
+  return Number.isNaN(limit) ? 0 : Math.max(0, Math.trunc(limit))
 }
 
 /** 这份排序要不要 `refCount`（全林边扫描）——两条求值路径各自决定从哪里取 */
@@ -758,8 +770,7 @@ export function evaluateQueryIds(
   }
   rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
   applySort(rows, spec.sort, undefined, env.fields)
-  const size = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : rows.length
-  return rows.slice(0, size).map((site) => ({
+  return rows.slice(0, queryLimitOf(spec.limit)).map((site) => ({
     blockId: site.block.id,
     path: site.ancestors.map((a) => a.id),
   }))
@@ -787,27 +798,24 @@ export function evaluateQueryPage(
   const matcher = createMatcher(forest, env)
   const out: QueryHit[] = []
   let started = after === null
-  let capped = false
   const max = Math.max(1, limit)
-  const totalCap = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : Infinity
+  const totalCap = queryLimitOf(spec.limit)
+  if (totalCap === 0) return { hits: [], next: null }
   let matched = 0
   walkForest(
     roots,
     (b, ctx) => {
-      if (capped) return false
-      if (b.id === after && !started) {
-        started = true
-        return
-      }
-      if (!started) return
+      const emit = started
+      if (b.id === after) started = true
+      if (!emit && totalCap === Infinity) return
       const ancestors = ctx.path.slice(0, -1)
-      if (isRecordHost(b) || ancestors.some(isPropDefBlock)) return
-      if (env.excludeIds?.has(b.id)) return
-      if (!matcher.matches(spec.where, b)) return
-      if (matched >= totalCap) return
+      if (isRecordHost(b) || ancestors.some(isPropDefBlock) || env.excludeIds?.has(b.id) || !matcher.matches(spec.where, b)) return
       matched++
-      out.push({ blockId: b.id, path: ancestors.map((a) => a.id) })
-      if (out.length > max) capped = true
+      if (emit) {
+        out.push({ blockId: b.id, path: ancestors.map((a) => a.id) })
+        if (out.length > max) return false
+      }
+      if (matched >= totalCap) return false
     },
   )
   if (out.length > max) {
@@ -834,26 +842,28 @@ export function evaluateQueryPageIds(
   const rows: QueryHit[] = []
   let started = after === null
   const max = Math.max(1, limit)
-  const totalCap = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : Infinity
+  const totalCap = queryLimitOf(spec.limit)
+  if (totalCap === 0) return { hits: [], next: null }
   let matched = 0
+  let previousId: string | undefined
   for (const id of ids) {
-    if (!started) {
-      if (id === after) started = true
-      continue
-    }
-    if (env.excludeIds?.has(id)) continue
-    const site = locate(id)
+    if (id === previousId) continue
+    previousId = id
+    const emit = started
+    if (id === after) started = true
+    if (!emit && totalCap === Infinity) continue
+    const site = env.excludeIds?.has(id) ? null : locate(id)
     if (site === undefined) return undefined
-    if (site === null) continue
-    if (isRecordHost(site.block) || site.ancestors.some(isPropDefBlock)) continue
-    if (!matcher.matches(spec.where, site.block)) continue
-    if (matched >= totalCap) continue
+    if (site === null || isRecordHost(site.block) || site.ancestors.some(isPropDefBlock) || !matcher.matches(spec.where, site.block)) continue
     matched++
-    rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
-    if (rows.length > max) {
-      rows.pop()
-      return { hits: rows, next: rows[rows.length - 1]!.blockId }
+    if (emit) {
+      rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
+      if (rows.length > max) {
+        rows.pop()
+        return { hits: rows, next: rows[rows.length - 1]!.blockId }
+      }
     }
+    if (matched >= totalCap) return { hits: rows, next: null }
   }
   return { hits: rows, next: null }
 }
@@ -1120,7 +1130,10 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
         let ids = pathMemo.get(ref)
         if (!ids) {
           const find = env.find ?? ((id: string) => visibleTree().byId.get(id))
-          ids = relationPathIds(ref.to ?? '', node.ref.path, find, env.refSources)
+          ids = relationPathIds(ref.to ?? '', node.ref.path, find, env.refSources, {
+            outgoing: env.outgoing,
+            get parentOf() { return env.parentOf ?? visibleTree().parentOf },
+          })
           pathMemo.set(ref, ids)
         }
         return ids.has(block.id)
@@ -1745,9 +1758,10 @@ export function rollupEvaluatorOf(
   for (const node of nodes) {
     for (const [key, ids] of collectTags(node, forest)) tags.set(key, ids)
   }
-  const refs = nodes.some(usesRef) ? refTablesOfForest(forest) : undefined
+  const refs = nodes.some(usesRef) ? refTablesOfForest(forest, nodes.some(usesRelationPath)) : undefined
   const env: QueryEnv = {
     refSources: refs?.sources ?? NO_REF_SOURCES,
+    ...(refs?.outgoing ? { outgoing: refs.outgoing } : {}),
     ...(refs ? { refFroms: refs.froms } : {}),
     tags,
     fields,
@@ -1795,9 +1809,10 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
   const sortUsesField = spec.sort?.some((s) => !['created', 'modified', 'refCount', 'random', '_date'].includes(s.by)) === true
   const fields = selfUsed || usesProp(spec.where) || sortUsesField ? fieldTableOf(input.blocks) : EMPTY_FIELD_TABLE
   const q = host ? resolveSelfSpec(spec, host, input.blocks, fields) : spec
-  const refTables = usesRef(q.where) ? refTablesOfForest(input.blocks) : undefined
+  const refTables = usesRef(q.where) ? refTablesOfForest(input.blocks, usesRelationPath(q.where)) : undefined
   const env: QueryEnv = {
     refSources: refTables?.sources ?? NO_REF_SOURCES,
+    ...(refTables?.outgoing ? { outgoing: refTables.outgoing } : {}),
     ...(refTables && usesRefAny(q.where) ? { refFroms: refTables.froms } : {}),
     tags: collectTags(q.where, input.blocks),
     fields,

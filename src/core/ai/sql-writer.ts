@@ -10,7 +10,7 @@ import { readChartConfig, type ChartConfig } from '../query/sql-chart.ts'
 import { resultSchemaOf, type ResultSchema } from '../query/sql-schema.ts'
 import { sqlErrorMessage, type SqlReply, type SqlValues } from '../query/sql.ts'
 import { chartIntent, writeChartConfig } from './chart-writer.ts'
-import { writeCode, writeProblem, type AskModel, type WriteProblem, type WriteRequest, type WriteResult } from './code-writer.ts'
+import { projectCodeDraft, writeCode, writeProblem, type AskModel, type WriteControl, type WriteProblem, type WriteRequest, type WriteResult } from './code-writer.ts'
 
 export interface SqlVocab {
   tags: readonly string[]
@@ -23,9 +23,10 @@ export interface SqlWriterDeps {
   vocab: SqlVocab
   today: string
   /** 当前是 chart 视图：请求里带图表意图时，SQL 跑通后再让 AI 配语义图表配置 */
-  chartView?: boolean
+  chartView?: boolean | 'create'
   /** 第几轮开始了（从 1 数）；chart 是第二阶段 */
   onRound?: (round: number, phase: 'sql' | 'chart') => void
+  control?: WriteControl
 }
 
 export type SqlWriteResult = Exclude<WriteResult, { status: 'ok' }> | { status: 'ok'; code: string; chart?: ChartConfig }
@@ -89,9 +90,11 @@ export function checkSqlDraft(code: string, vocab: SqlVocab, today: string, need
 }
 
 async function tryRun(code: string, deps: SqlWriterDeps): Promise<{ problem: WriteProblem | null; schema: ResultSchema | null }> {
+  if (deps.control?.signal?.aborted) return { problem: null, schema: null }
   // 控件的类型不影响试跑：全部按「没填」跑一遍
   const values = Object.fromEntries(sqlControlsOf(code, () => null).map((c) => [c.name, null]))
   const reply = await deps.run(code, values)
+  if (deps.control?.signal?.aborted) return { problem: null, schema: null }
   if (reply.status === 'ok') return { problem: null, schema: resultSchemaOf(reply) }
   if (reply.status === 'indexing') return { problem: writeProblem('sql.indexing', 'ui.sql.indexing'), schema: null }
   const m = sqlErrorMessage(reply)
@@ -104,7 +107,9 @@ async function tryRun(code: string, deps: SqlWriterDeps): Promise<{ problem: Wri
 
 /** 检查加试跑，一共有哪些毛病 */
 export const sqlProblems = async (code: string, deps: SqlWriterDeps, need: string): Promise<WriteProblem[]> => {
+  if (deps.control?.signal?.aborted) return []
   const run = await tryRun(code, deps)
+  if (deps.control?.signal?.aborted) return []
   return [...checkSqlDraft(code, deps.vocab, deps.today, need), ...(run.problem ? [run.problem] : [])]
 }
 
@@ -112,19 +117,24 @@ export async function writeSqlBlock(req: WriteRequest, deps: SqlWriterDeps): Pro
   let schema: ResultSchema | null = null
   const result = await writeCode(req, {
     ask: deps.ask,
+    control: deps.control,
     system: sqlWriterSystem(deps.vocab, deps.today),
     lang: 'sql',
     codeOf: sqlCodeOf,
+    previewOf: (answer) => projectCodeDraft(answer, 'sql', sqlCodeOf),
     problems: async (code) => {
       const run = await tryRun(code, deps)
+      if (deps.control?.signal?.aborted) return []
       if (run.schema !== null) schema = run.schema
       return [...checkSqlDraft(code, deps.vocab, deps.today, req.need), ...(run.problem ? [run.problem] : [])]
     },
     ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'sql') } : {}),
   })
-  if (result.status !== 'ok' || !deps.chartView || !chartIntent(req.need) || schema === null) return result
+  const shouldWriteChart = deps.chartView === 'create' || (deps.chartView === true && chartIntent(req.need))
+  if (result.status !== 'ok' || !shouldWriteChart || schema === null) return result
   const chartWrite = await writeChartConfig(req.need, schema, {
     ask: deps.ask,
+    ...(deps.control ? { control: deps.control } : {}),
     ...(deps.onRound ? { onRound: (round) => deps.onRound?.(round, 'chart') } : {}),
   })
   if (chartWrite.status !== 'ok') return chartWrite

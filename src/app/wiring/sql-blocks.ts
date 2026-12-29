@@ -4,7 +4,7 @@
  * 查询读的是盘上的库，刚打的字还在防抖窗口里；不等就会查到上一版，而且看不出来。
  */
 import { todayISO } from '../../core/identity/journal.ts'
-import type { AskModel } from '../../core/ai/code-writer.ts'
+import { writeFailureText, type AskModel, type WriterAccess } from '../../core/ai/code-writer.ts'
 import { writeSqlBlock, type SqlVocab } from '../../core/ai/sql-writer.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -19,6 +19,8 @@ import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { mergeChangeScopes, type ChangeScope } from '../../core/model/change-scope.ts'
 import type { SqlPort } from '../../ui/query/sql-port.ts'
 import type { SqlPick } from '../../ui/query/sql-filters.ts'
+import { paintSqlDraftPreview } from '../../ui/query/sql-draft-preview.ts'
+import type { SqlRows } from '../../ui/query/sql-result.ts'
 
 /** 停手这么久才重算：连续打字期间一次都不跑 */
 const SETTLE_MS = 600
@@ -31,9 +33,10 @@ export interface SqlBlocksDeps {
   open: (blockId: string) => void
   layers: Layers
   propDefs: () => readonly Block[]
-  /** 问一次用户设置的模型；`reason` 是能直接给人看的话 */
-  ask: AskModel
+  /** 每次写入选一次当前模型；该写入的重试与配图共用这个实例 */
+  createAsk: () => AskModel
   vocab: () => SqlVocab
+  writer?: WriterAccess
 }
 
 export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
@@ -135,20 +138,33 @@ export function createSqlPort(deps: SqlBlocksDeps): SqlPort {
   }
 
   const write: SqlPort['write'] = async (req, on, opts) => {
+    const ask = on.ask ?? deps.createAsk()
+    const capture: { last?: { sql: string; reply: SqlRows } } = {}
     const r = await writeSqlBlock(req, {
-      ask: deps.ask,
-      run: (sql, values) => run(sql, '', values),
+      ask,
+      run: async (sql, values) => {
+        const reply = await run(sql, '', values)
+        if (reply.status === 'ok') capture.last = { sql, reply }
+        return reply
+      },
       vocab: deps.vocab(),
       today: todayISO(),
-      chartView: opts?.chart === true,
+      chartView: opts?.chart ?? false,
+      control: on,
       onRound: (n, phase) =>
         on.progress(phase === 'chart' ? t('ui.ask.chart') : n === 1 ? t('ui.ask.writing') : t('ui.ask.retry', { n: n - 1 })),
     })
-    if (r.status === 'ok') return on.save({ sql: r.code, ...(r.chart ? { chart: r.chart } : {}) })
-    return { ok: false, text: r.status === 'gave-up' ? t('ui.ask.gaveUp', { detail: r.detail }) : r.status === 'reply' ? r.text : r.reason }
+    if (on.signal?.aborted) return { ok: false, text: '' }
+    if (r.status === 'ok') {
+      const successful = capture.last
+      const preview = successful?.sql === r.code ? (host: HTMLElement) => paintSqlDraftPreview(host, successful.reply, r.chart) : undefined
+      return on.save({ sql: r.code, ...(r.chart ? { chart: r.chart } : {}), ...(preview ? { preview } : {}) })
+    }
+    return { ok: false, text: writeFailureText(r) }
   }
 
   return {
+    ...(deps.writer ? { writer: deps.writer } : {}),
     run,
     write,
     fieldOf,

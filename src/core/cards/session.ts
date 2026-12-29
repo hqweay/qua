@@ -51,6 +51,15 @@ export function currentCard(s: Session): string | null {
   return s.face.t === 'done' ? null : s.face.card
 }
 
+/** 卡消失或暂停不算复习，也不能挤掉上一次评分的撤销。 */
+export function reconcileSession(s: Session, available: (id: string) => boolean, now: number): Session {
+  const queue = s.queue.filter(available)
+  const waiting = s.waiting.filter((w) => available(w.card))
+  const next = queue.length === s.queue.length && waiting.length === s.waiting.length ? s : { ...s, queue, waiting }
+  const current = currentCard(s)
+  return current !== null && !available(current) ? advance(next, now) : next
+}
+
 /** 还剩几张（含眼前这张与等着再出的） */
 export function remaining(s: Session): number {
   return s.queue.length + s.waiting.length + (s.face.t === 'done' ? 0 : 1)

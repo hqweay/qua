@@ -348,6 +348,8 @@ export function indexInsertedSubtrees(
   }
   flushOrder(index, orderTouched, forest)
   if (journalsDirty) rebuildJournalMap(index, forest)
+  // A reference field may arrive after its users, even in a later window. Their values now contribute edges.
+  if (touched.some((id) => index.propKinds.get(id) === 'ref')) refreshAllRelations(index)
 }
 
 /* ------------------------------------------------------------ 派生缓存 */
@@ -1553,7 +1555,7 @@ function candidateTablesOf(index: Index, forest: readonly Block[], env: QueryEnv
       return out
     },
     refSources: (targetId, kinds) => incomingIds(index, targetId, kinds),
-    relationPath: (id, path) => relationPathIds(id, path, (key) => index.blocks.get(key), env.refSources),
+    relationPath: (id, path) => relationPathIds(id, path, (key) => index.blocks.get(key), env.refSources, index),
     pages: () => lists().pages.map((b) => b.id),
     tags: () => lists().tags.map((b) => b.id),
     journals: () => lists().journals.map((b) => b.id),
@@ -1614,6 +1616,8 @@ function specContextOf(
   const q = host ? resolveSelfSpec(spec, host, forest, fields) : spec
   const env: QueryEnv = {
     refSources: usesRef(q.where) ? refSourcesByIndex(index) : () => undefined,
+    parentOf: index.parentOf,
+    outgoing: index.outgoing,
     ...(usesRefAny(q.where) ? { refFroms: refFromsByIndex(index) } : {}),
     tags: tagsByIndex(q.where, index),
     ...(opts.blockLocalTags === true ? { blockLocalTags: true as const } : {}),

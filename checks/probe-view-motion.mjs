@@ -1,6 +1,6 @@
 /**
  * 正文动效逐帧实测（真鼠标、构建产物 dist）：日记分割线跟着折叠走、收身体不叠字、镜像外层的行跟着让；
- * 拖到末行不多空一行、成为下级时整行连空位铺底、块更跟手；换页滑入、复制不连累别的行变色。
+ * 拖到末行不多空一行、成为下级时整行连空位铺底、块更跟手；页签横移/块标导航反馈、复制不连累别的行变色。
  * 运行：QUA_NO_DEV=1 QUA_CHROME=<chrome|msedge> node checks/probe-view-motion.mjs（ONLY=复制 只跑名字里带它的）
  */
 import { MOD, assert, freshPage, launch, resolveBase } from '../scripts/harness.mjs'
@@ -32,6 +32,16 @@ const record = async (page, fn, arg) => {
     const tick = () => { window.__rec.push(window.__pick(a)); window.__raf = requestAnimationFrame(tick) }
     tick()
   }, arg)
+  return () => page.evaluate(() => (cancelAnimationFrame(window.__raf), window.__rec))
+}
+const recordBodyToggle = async (page, pick, id) => {
+  await page.evaluate(`window.__pick = ${pick}`)
+  await page.evaluate((arg) => {
+    window.__rec = []
+    window.__qua.__editor.toggleBodyCollapse(arg)
+    const tick = () => { window.__rec.push(window.__pick(arg)); window.__raf = requestAnimationFrame(tick) }
+    tick()
+  }, id)
   return () => page.evaluate(() => (cancelAnimationFrame(window.__raf), window.__rec))
 }
 const row = (page, text) => page.locator('#editor .blk', { hasText: text }).first()
@@ -111,8 +121,7 @@ await Promise.all([
     }
     const notes = []
     for (const what of ['收', '展']) {
-      const stop = await record(page, pick, id)
-      await page.evaluate((x) => window.__qua.__editor.toggleBodyCollapse(x), id)
+      const stop = await recordBodyToggle(page, pick, id)
       await page.waitForTimeout(450)
       const f = await stop()
       const ys = [...new Set(f.map((x) => Math.round(x.below)))]
@@ -211,20 +220,153 @@ await Promise.all([
     assert(lag / speed < 50, `落后 ${(lag / speed).toFixed(0)}ms`)
     return `平均落后 ${lag.toFixed(1)}px，约 ${(lag / speed).toFixed(0)}ms`
   }),
-  check('换页：打开和后退都不横移；重装同一页不动', async (page) => {
-    const seen = async (act) => {
-      await page.evaluate(() => { window.__in = []; const own = Element.prototype.animate; window.__own ??= own; Element.prototype.animate = function (k, o) { if (o?.id === 'qua-arrive') window.__in.push(`${this.id}:${k.some(f => f.transform && f.transform !== 'none') ? 'moved' : 'still'}`); return window.__own.call(this, k, o) } })
+  check('换页：普通切页第一帧可读，前后方向相反；点块标仍从原位聚焦并返回', async (page) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.evaluate(() => {
+      const surface = '#doc, #editor, #center-surface, #scroll'
+      const animate = Element.prototype.animate
+      window.__feedback = []
+      Element.prototype.animate = function (...args) {
+        const a = animate.apply(this, args)
+        if (!/^qua-(arrive|page-in|page-out|focus|return)$/.test(a.id) && !this.matches(surface)) return a
+        const tx = this.querySelector(':scope > .blk-flow > .tx')
+        const layer = this.closest('.page-departure')
+        const style = getComputedStyle(this)
+        const sample = {
+          id: a.id, blockId: this.dataset.blockId, surface: this.matches(surface),
+          attached: this.isConnected, opacity: Number(style.opacity),
+          dx: style.transform === 'none' ? 0 : new DOMMatrixReadOnly(style.transform).m41,
+          copies: document.querySelectorAll('.page-departure').length,
+          first: tx?.getBoundingClientRect().toJSON(), duration: a.effect.getTiming().duration,
+          frames: a.effect.getKeyframes().map(({ transform, opacity, filter }) => ({ transform, opacity, filter })),
+          departure: layer?.inert && layer.getAttribute('aria-hidden') === 'true' && getComputedStyle(layer).pointerEvents === 'none'
+            && !layer.querySelector('[id], [data-block-id], [contenteditable]'),
+        }
+        requestAnimationFrame(() => { sample.nextFrame = this.isConnected })
+        window.__feedback.push(sample)
+        return a
+      }
+      document.addEventListener('transitionrun', (e) => {
+        if (e.target.matches(surface) && ['opacity', 'transform'].includes(e.propertyName)) window.__feedback.push({ surface: true })
+      }, true)
+    })
+    const capture = async (act) => {
+      await page.evaluate(() => { window.__feedback = [] })
       await act()
-      await page.waitForTimeout(350)
-      return (await page.evaluate(() => window.__in)).join()
+      const samples = await page.evaluate(async () => {
+        const active = document.getAnimations().filter((a) => /^qua-(arrive|page-in|page-out|focus|return)$/.test(a.id))
+        await Promise.allSettled(active.map((a) => a.finished))
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        return window.__feedback
+      })
+      assert(!samples.some((s) => s.surface), '换页时正文或滚动容器整体移动、明暗跳变')
+      assert(samples.every((s) => s.duration > 0 && s.duration <= 300 && s.frames.every((f) => f.filter === undefined)), '换页动效超过预算或引入滤镜')
+      assert(await page.locator('.page-departure, .page-travel').count() === 0, '动画结束后仍残留离场层或移动行')
+      return samples
     }
-    const go = await seen(() => page.evaluate(() => { window.__qua.invoke('core.block/focus-block', { blockId: '27bd894d4279795833664e970ce4a425' }) }))
-    const back = await seen(() => page.evaluate(() => { window.__qua.invoke('core.history/back', {}) }))
-    const again = await seen(() => page.evaluate(() => { window.__qua.invoke('core.block/focus-block', { blockId: window.__qua.snapshot().activeId, feed: true }); window.__qua.__editor.renderAll() }))
-    assert(go === 'doc:still', `打开新页：${go}`)
-    assert(back === 'doc:still', `后退：${back}`)
-    assert(again === '', `没换页也动了：${again}`)
-    return `打开 ${go}，后退 ${back}`
+    const ids = await page.evaluate(() => window.__qua.pages().slice(0, 2).map((p) => p.id))
+    assert(ids.length === 2, '前置：需要两篇假页')
+    const open = (id) => page.evaluate((pageId) => window.__qua.invoke('core.page/open', { pageId }), id)
+    const active = (id) => page.waitForFunction((pageId) => window.__qua.snapshot().activeId === pageId, id)
+    const back = () => page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+    const target = (id) => page.locator(`#editor .blk[data-block-id="${id}"]`)
+    const markerOf = (id) => target(id).locator(':scope > .left > .marker')
+    const textAt = (id) => target(id).locator(':scope > .blk-flow > .tx').evaluate((tx) => ({
+      text: tx.textContent, x: tx.getBoundingClientRect().left, y: tx.getBoundingClientRect().top,
+    }))
+    const travel = async (id, key, act, dest) => {
+      const before = await textAt(id)
+      const moving = await capture(act)
+      assert(moving.filter((s) => s.id === 'qua-page-out').every((s) => s.departure), '聚焦或返回时旧页副本可以命中或重复 ID')
+      assert(!moving.some((s) => s.frames.some((f) => f.transform?.startsWith('translateX('))), '块标聚焦或返回误用了切页横滑')
+      const sample = moving.find((s) => s.id === key && s.blockId === id)
+      await active(dest)
+      const end = await textAt(id)
+      assert(sample?.first && sample.attached && sample.nextFrame && before.text === end.text, `${key} 未保持同一个块和文字`)
+      const gap = Math.hypot(sample.first.x - before.x, sample.first.y - before.y)
+      assert(gap <= 1, `${key} 首帧偏离旧位置 ${gap}px`)
+      const dy = before.y - end.y
+      assert((key === 'qua-focus' ? dy : -dy) > 100, `${key} 缺少预期方向的明显纵向移动`)
+      assert(sample.frames[0].transform !== 'none' && sample.frames.at(-1).transform === 'none', `${key} 未从旧位置移至真实位置`)
+      return `${dy.toFixed(1)}px（首帧差 ${gap.toFixed(2)}px）`
+    }
+    const today = await page.evaluate(() => window.__qua.snapshot().activeId)
+    await page.mouse.move(620, 450)
+    for (let i = 0; i < 8; i++) { await page.mouse.wheel(0, 700); await page.waitForTimeout(100) }
+    const older = await page.evaluate((todayId) => [...document.querySelectorAll('#editor > .sec[data-journal] > .blk[data-depth="1"]')]
+      .find((el) => el.parentElement.dataset.sec !== todayId && el.getBoundingClientRect().top > 260
+        && el.getBoundingClientRect().bottom < innerHeight - 30 && el.querySelector('.tx')?.textContent.trim())?.dataset.blockId, today)
+    assert(older, '前置：日记流里需要非今日的可见子块')
+    const feedFocus = await travel(older, 'qua-focus', () => markerOf(older).click(), older)
+    const feedReturn = await travel(older, 'qua-return', back, today)
+    await capture(() => open(ids[0]))
+    const switched = await capture(() => open(ids[1]))
+    await active(ids[1])
+    const slide = (samples, direction) => {
+      assert(samples.some((s) => s.blockId && s.attached && s.nextFrame), '新页正文未参与位移')
+      assert(samples.every((s) => s.id === 'qua-page-in' && !s.copies && s.frames.every((f) => f.opacity === undefined)), '普通导航不应复印旧页、淡入正文或闪动标题')
+      assert(samples.every((s) => s.duration <= 160 && Math.abs(s.dx) <= 20 && s.dx * direction > 0 && s.frames.at(-1).transform === 'none'), '正文应从对应方向短距离归位')
+      assert(samples.some((s) => s.blockId && s.opacity === 1), '首帧没有清晰可读的正文')
+    }
+    slide(switched, 1)
+    slide(await capture(back), -1)
+    await active(ids[0])
+    slide(await capture(() => page.evaluate(() => window.__qua.invoke('core.history/forward', {}))), 1)
+    await active(ids[1])
+    await page.locator('#editor .blk[data-depth="1"] .tx').first().click()
+    assert(await page.evaluate(() => Boolean(document.activeElement?.closest('#editor'))), '普通切页后正文焦点不可用')
+
+    await capture(() => open(ids[0]))
+    const id = await page.evaluate(() => [...document.querySelectorAll('#editor .blk[data-depth="1"]')]
+      .filter((el) => el.getBoundingClientRect().bottom < innerHeight - 30 && el.querySelector('.tx')?.textContent.trim()).at(-1)?.dataset.blockId)
+    assert(id, '前置：当前页缺少可点击的子块')
+    const marker = markerOf(id)
+    const focus = await travel(id, 'qua-focus', () => marker.click(), id)
+    const returned = await travel(id, 'qua-return', back, ids[0])
+    const refresh = await capture(async () => {
+      await open(ids[0])
+      await page.evaluate(() => window.__qua.__editor.renderAll())
+    })
+    assert(!refresh.length, '重绘同一屏不应重播导航反馈')
+    const rapid = await capture(async () => { await open(ids[1]); await open(ids[0]); await open(ids[1]) })
+    await active(ids[1])
+    assert(rapid.length && rapid.every((s) => s.id === 'qua-page-in' && !s.copies && s.frames.every((f) => f.opacity === undefined)), '快速切页时出现了旧页或透明度动画')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const reduced = await capture(async () => {
+      await open(ids[0]); await marker.click(); await active(id); await back(); await active(ids[0])
+    })
+    assert(!reduced.length, '减弱动态下仍有切页、聚焦或返回动画')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    const currentTab = () => page.locator('.center-tab[data-active="1"]').first().getAttribute('data-tab-id')
+    const switchTo = (key) => page.locator(`.center-tab[data-tab-id="${key}"] .center-tab-title`).first().click()
+    const left = await currentTab()
+    await capture(() => page.evaluate(() => window.__qua.invoke('core.tab/new', {})))
+    await capture(() => open(ids[1]))
+    await active(ids[1])
+    const right = await currentTab()
+    assert(left && right && left !== right, '前置：需要两个不同页签')
+    slide(await capture(() => switchTo(left)), -1)
+    await active(ids[0])
+    slide(await capture(() => switchTo(right)), 1)
+    await active(ids[1])
+    await capture(() => switchTo(left))
+    await active(ids[0])
+    await page.evaluate((tabId) => window.__qua.invoke('core.tab/toggle-pin', { tabId }), left)
+    await travel(id, 'qua-focus', () => marker.click(), id)
+    const opened = await currentTab()
+    assert(opened !== left, '钉住页签点块标应保留原页签')
+    slide(await capture(() => switchTo(left)), -1)
+    await travel(id, 'qua-focus', () => marker.click(), id)
+    assert(await currentTab() === opened, '再次点块标应复用已经打开的目标页签')
+    slide(await capture(() => switchTo(left)), -1)
+    const at = await marker.boundingBox()
+    await marker.hover(); await page.waitForTimeout(160)
+    const hover = await marker.boundingBox()
+    await page.mouse.down(); await page.waitForTimeout(40)
+    const pressed = await marker.boundingBox()
+    await page.mouse.up()
+    assert([hover, pressed].every((b) => ['x', 'y', 'width', 'height'].every((k) => Math.abs(at[k] - b[k]) < 0.1)), '块标 hover/pressed 改变命中区')
+    return `日记流聚焦 ${feedFocus}，返回 ${feedReturn}。普通页聚焦 ${focus}，返回 ${returned}。切页 ${switched[0].dx}px / ${switched[0].duration}ms，钉住/复用页签/方向/同屏/连切/减弱动态/命中区通过`
   }),
   check('复制：只有被抄的那一行有反应，别的行一个像素都不变', async (page) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])

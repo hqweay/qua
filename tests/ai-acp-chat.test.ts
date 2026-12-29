@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  runAgentChat,
   runAcpAgentChat,
   type AgentAcpHandle,
   type AgentHostOps,
@@ -50,11 +51,15 @@ const INST_B: AcpRegistryInstance = {
   args: ['--experimental-acp'],
   enabled: true,
 }
+const INST_V1: AcpRegistryInstance = { ...INST_A, protocolVersion: 1 }
+const NATIVE_A = acpNativeProviderInstance(INST_A)!
+const NATIVE_B = acpNativeProviderInstance(INST_B)!
 
 interface ScriptCtx {
   index: number
   msg: Record<string, unknown>
   send: (obj: unknown) => void
+  sendChunk: (...objects: unknown[]) => void
   finish: (result: AgentRunResult) => void
   opts: AgentRunOptions
 }
@@ -110,6 +115,9 @@ function makeHarness(script: (ctx: ScriptCtx) => void): {
       const send = (obj: unknown): void => {
         options.onStdout?.(JSON.stringify(obj) + '\n')
       }
+      const sendChunk = (...objects: unknown[]): void => {
+        options.onStdout?.(objects.map((obj) => JSON.stringify(obj) + '\n').join(''))
+      }
       return {
         write: (text: string): void => {
           for (const line of text.split('\n')) {
@@ -117,7 +125,13 @@ function makeHarness(script: (ctx: ScriptCtx) => void): {
             const msg = JSON.parse(line) as Record<string, unknown>
             requests.push(msg)
             queueMicrotask(() => {
-              if (!settled) script({ index: myIndex, msg, send, finish: resolveResult, opts: options })
+              if (settled) return
+              try {
+                script({ index: myIndex, msg, send, sendChunk, finish: resolveResult, opts: options })
+              } catch (error) {
+                resolveResult({ ok: false, code: null, stdout: '', stderr: `ACP chat test script failed: ${String(error)}` })
+                throw error
+              }
             })
           }
         },
@@ -132,11 +146,20 @@ function makeHarness(script: (ctx: ScriptCtx) => void): {
   return { ops, spawns, requests, closed, resolved }
 }
 
-function fakeAgent(file: string, text: string, sessionId: string) {
+function fakeAgent(
+  file: string,
+  text: string,
+  sessionId: string,
+  mcpCapabilities: { http?: boolean; sse?: boolean } | null = { http: true, sse: true },
+) {
   return ({ msg, send }: ScriptCtx): void => {
     const id = msg.id
     if (msg.method === 'initialize') {
-      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentInfo: { name: file, version: '1' } } })
+      send({ jsonrpc: '2.0', id, result: {
+        protocolVersion: 1,
+        agentInfo: { name: file, version: '1' },
+        ...(mcpCapabilities !== null ? { agentCapabilities: { mcpCapabilities } } : {}),
+      } })
       return
     }
     if (msg.method === 'session/new') {
@@ -182,6 +205,217 @@ test('通用 ACP 聊天：按实例路由到独立进程，流式回显且不经
   })
   assert.deepEqual(events, [{ type: 'text', delta: 'A 答' }])
   assert.deepEqual(h.closed, [0])
+})
+
+test('v1 ACP commands: setup and live replacements are session scoped; invocation is sent as slash text', async () => {
+  const events: AiStreamEvent[] = []
+  const h = makeHarness(({ msg, send, sendChunk }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'v1-session', update: {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'plan', description: 'Plan work', input: { hint: 'Topic' } }],
+      } } })
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'v1-session', configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      sendChunk(
+        { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'foreign-session', update: {
+          sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'leak', description: 'Ignore this' }],
+        } } },
+        { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'v1-session', update: {
+          sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review work' }],
+        } } },
+        { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'v1-session', update: {
+          sessionUpdate: 'available_commands_update', availableCommands: [],
+        } } },
+        { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'v1-session', update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'classified' },
+        } } },
+        { jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } },
+      )
+    }
+  })
+  const result = await runAcpAgentChat({
+    instance: INST_V1,
+    model: 'default',
+    user: '/acp:plan 给笔记分类',
+    onEvent: event => events.push(event),
+  }, h.ops)
+  assert.deepEqual(result, { ok: true, text: 'classified' })
+  const prompt = h.requests.find(request => request.method === 'session/prompt')?.params as { prompt: { type: string; text?: string }[] }
+  assert.equal(prompt.prompt[0]?.type, 'text')
+  assert.equal(prompt.prompt[0]?.text, '/plan 给笔记分类')
+  const commandEvents = events.filter((event): event is Extract<AiStreamEvent, { type: 'acp-commands' }> => event.type === 'acp-commands')
+  assert.deepEqual(commandEvents, [
+    { type: 'acp-commands', commands: [{ name: 'plan', description: 'Plan work', hint: 'Topic' }] },
+    { type: 'acp-commands', commands: [{ name: 'review', description: 'Review work' }] },
+    { type: 'acp-commands', commands: [] },
+  ])
+})
+
+test('v1 load ignores replayed commands and accepts a fresh list immediately following a null response', async () => {
+  const events: AiStreamEvent[] = []
+  const notify = (name: string) => ({ jsonrpc: '2.0', method: 'session/update', params: {
+    sessionId: 'loaded', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name, description: name }] },
+  } })
+  const h = makeHarness(({ msg, send, sendChunk }) => {
+    const reply = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id, result })
+    if (msg.method === 'initialize') send(reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } }))
+    if (msg.method === 'session/load') sendChunk(notify('old'), reply(null), notify('current'))
+    if (msg.method === 'session/prompt') sendChunk(
+      { jsonrpc: '2.0', method: 'session/update', params: {
+        sessionId: 'loaded', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } },
+      } },
+      reply({ stopReason: 'end_turn' }),
+    )
+  })
+  const result = await runAcpAgentChat({
+    instance: INST_A, model: 'default', user: 'full',
+    nativeSession: {
+      libraryId: 'lib', previous: { libraryId: 'lib', provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_A,
+        cwd: '/tmp/stable/loaded', nativeId: 'loaded', updatedAt: 1 },
+      resumePrompt: { user: '/acp:current' },
+    },
+    onEvent: event => events.push(event),
+  }, { ...h.ops, ensureSessionDir: () => '/tmp/stable/loaded' })
+  assert.equal(result.ok && result.text, 'done')
+  assert.deepEqual(events, [
+    { type: 'acp-commands', commands: [{ name: 'current', description: 'current' }] },
+    { type: 'text', delta: 'done' },
+  ])
+})
+
+test('通用 ACP 聊天：拒绝非法初始化、无版本和缺少能力的新版响应', async () => {
+  for (const result of [null, [], {}, { protocolVersion: 2 }, { protocolVersion: 3 }, { protocolVersion: 1, agentCapabilities: null }]) {
+    const h = makeHarness(({ msg, send }) => {
+      if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result })
+    })
+    const chat = await runAcpAgentChat({
+      instance: INST_A,
+      model: 'default',
+      system: 'SYS',
+      user: 'USER',
+    }, h.ops)
+    assert.equal(chat.ok, false)
+    assert.deepEqual(h.requests.map((request) => request.method), ['initialize'])
+    assert.deepEqual(h.closed, [0])
+  }
+})
+
+test('通用 ACP 无 MCP 能力时不传服务器、不提示调用工具，并只降级附带上下文一次', async () => {
+  const h = makeHarness(fakeAgent('A', 'A 答', 'sess-a', null))
+  const res = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    system: 'SYS',
+    user: 'USER',
+    context: 'ATTACHED-CONTEXT',
+    mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'unsupported-http-secret' },
+  }, h.ops)
+  assert.equal(res.ok, true)
+  const sessionParams = h.requests.find((request) => request.method === 'session/new')?.params as Record<string, unknown>
+  assert.deepEqual(sessionParams.mcpServers, [])
+  const prompt = h.requests.find((request) => request.method === 'session/prompt')?.params as { prompt?: { text?: string }[] }
+  const text = prompt.prompt?.[0]?.text ?? ''
+  assert.match(text, /ATTACHED-CONTEXT/)
+  assert.equal(text.split('ATTACHED-CONTEXT').length - 1, 1)
+  assert.match(text, /Context delivery degraded/)
+  assert.doesNotMatch(text, /qua_get_turn_context/)
+  assert.equal(JSON.stringify(h.requests).includes('unsupported-http-secret'), false)
+})
+
+test('通用 ACP 只传 initialize 声明支持的 transport；Unsupported HTTP token 不进入请求', async () => {
+  const h = makeHarness(({ msg, send }) => fakeAgent('A', 'A 答', 'sess-a', { http: false, sse: true })({ msg, send }))
+  const res = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    user: 'USER',
+    context: 'ATTACHED-CONTEXT',
+    mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'qua-http-secret' },
+    externalMcp: [
+      { name: 'HTTP server', transport: 'http', url: 'https://mcp.example.test/http', token: 'external-http-secret' },
+      { name: 'SSE server', transport: 'sse', url: 'https://mcp.example.test/sse', token: 'external-sse-secret' },
+    ],
+  }, h.ops)
+  assert.equal(res.ok, true)
+  const sessionParams = h.requests.find((request) => request.method === 'session/new')?.params as { mcpServers?: unknown[] }
+  assert.deepEqual(sessionParams.mcpServers, [{
+    name: 'ext_sse_server',
+    type: 'sse',
+    url: 'https://mcp.example.test/sse',
+    headers: [{ name: 'Authorization', value: 'Bearer external-sse-secret' }],
+  }])
+  const serialized = JSON.stringify(h.requests)
+  assert.equal(serialized.includes('qua-http-secret'), false)
+  assert.equal(serialized.includes('external-http-secret'), false)
+  assert.equal(serialized.includes('external-sse-secret'), true)
+  const prompt = h.requests.find((request) => request.method === 'session/prompt')?.params as { prompt?: { text?: string }[] }
+  assert.match(prompt.prompt?.[0]?.text ?? '', /ATTACHED-CONTEXT/)
+  assert.doesNotMatch(prompt.prompt?.[0]?.text ?? '', /qua_get_turn_context/)
+})
+
+test('ACP tools:none 禁止所有 per-session MCP，即使 agent 声明 HTTP 和 SSE', async () => {
+  const noTools = { ...INST_A, tools: 'none' as const }
+  const h = makeHarness(fakeAgent('A', 'A 答', 'sess-a'))
+  const res = await runAcpAgentChat({
+    instance: noTools,
+    model: 'default',
+    user: 'USER',
+    context: 'ATTACHED-CONTEXT',
+    mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'disabled-http-secret' },
+    externalMcp: [{ name: 'SSE server', transport: 'sse', url: 'https://mcp.example.test/sse', token: 'disabled-sse-secret' }],
+  }, h.ops)
+  assert.equal(res.ok, true)
+  const sessionParams = h.requests.find((request) => request.method === 'session/new')?.params as { mcpServers?: unknown[] }
+  assert.deepEqual(sessionParams.mcpServers, [])
+  const serialized = JSON.stringify(h.requests)
+  assert.equal(serialized.includes('disabled-http-secret'), false)
+  assert.equal(serialized.includes('disabled-sse-secret'), false)
+})
+
+test('内置 OpenCode 的 ACP MCP 仍走既有 native policy', async () => {
+  const h = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: false, sse: false } } } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'session-open-code', configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({ jsonrpc: '2.0', method: 'session/update', params: {
+        sessionId: 'session-open-code',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
+      } })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  const ops: AgentHostOps = {
+    ...h.ops,
+    resolveExecutable: () => 'C:/bin/opencode.exe',
+    runAcp: (file, args, options) => h.ops.runAcpIsolated!(file, args, options),
+  }
+  const res = await runAgentChat({
+    agent: 'opencode',
+    configId: 'cfg-open-code',
+    model: 'default',
+    user: 'USER',
+    mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'opencode-mcp-token' },
+  }, ops)
+  assert.equal(res.ok, true)
+  const sessionParams = h.requests.find((request) => request.method === 'session/new')?.params as { mcpServers?: unknown[] }
+  assert.deepEqual(sessionParams.mcpServers, [{
+    name: 'qua', type: 'http', url: 'http://127.0.0.1:31415/mcp',
+    headers: [{ name: 'Authorization', value: 'Bearer opencode-mcp-token' }],
+  }])
 })
 
 test('通用 ACP 聊天：两个实例并发收发互不串流/串会话', async () => {
@@ -293,7 +527,7 @@ test('通用 ACP 聊天：停止信号中止进程并返回 cancelled', async ()
   assert.equal(h.spawns.length, 1)
 })
 
-test('通用 ACP 聊天：协议错误映射为现有失败原因；权限请求复用现有允许策略', async () => {
+test('通用 ACP 聊天：协议错误映射为现有失败原因；只有显式确认才允许本次操作', async () => {
   const h = makeHarness(({ msg, send }) => {
     const id = msg.id
     if (msg.method === 'initialize') {
@@ -328,7 +562,7 @@ test('通用 ACP 聊天：协议错误映射为现有失败原因；权限请求
         jsonrpc: '2.0',
         id: 77,
         method: 'session/request_permission',
-        params: { sessionId: 's', options: [{ optionId: 'no', kind: 'reject_once' }, { optionId: 'yes', kind: 'allow_once' }] },
+        params: { sessionId: 's', toolCall: { title: 'Read note' }, options: [{ optionId: 'no', kind: 'reject_once' }, { optionId: 'yes', kind: 'allow_once' }] },
       })
       setTimeout(() => {
         send({
@@ -340,7 +574,10 @@ test('通用 ACP 聊天：协议错误映射为现有失败原因；权限请求
       }, 5)
     }
   })
-  const res = await runAcpAgentChat({ instance: INST_A, model: 'default', user: 'hi' }, hp.ops)
+  const res = await runAcpAgentChat({
+    instance: INST_A, model: 'default', user: 'hi',
+    requestPermission: async title => title === 'Read note',
+  }, hp.ops)
   assert.deepEqual(res, { ok: true, text: '允许后完成' })
   assert.deepEqual(hp.requests.find((r) => r.id === 77), {
     jsonrpc: '2.0',
@@ -362,8 +599,8 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
         result: {
           protocolVersion: 1,
           agentCapabilities: isA
-            ? { loadSession: true, sessionCapabilities: { resume: {} } }
-            : { loadSession: true, sessionCapabilities: {} },
+            ? { loadSession: true, sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } }
+            : { loadSession: true, sessionCapabilities: {}, mcpCapabilities: { http: true } },
         },
       })
       return
@@ -415,7 +652,7 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
     ...h.ops,
     ensureSessionDir: (scope) => {
       scopes.push(scope)
-      return scope.includes('acp:acp-a') ? '/tmp/stable/acp-a' : '/tmp/stable/acp-b'
+      return scope.includes(NATIVE_A) ? '/tmp/stable/acp-a' : '/tmp/stable/acp-b'
     },
   }
   // 首轮：两实例各自新建，providerInstance/cwd 隔离
@@ -430,7 +667,7 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
   assert.equal(ra1.ok, true)
   assert.equal(ra1.ok && ra1.session?.status, 'created')
   assert.equal(ra1.ok && ra1.session?.provider, ACP_NATIVE_PROVIDER)
-  assert.equal(ra1.ok && ra1.session?.providerInstance, 'acp:acp-a')
+  assert.equal(ra1.ok && ra1.session?.providerInstance, NATIVE_A)
   assert.equal(ra1.ok && ra1.session?.nativeId, 'sess-a')
   assert.equal(ra1.ok && ra1.session?.cwd, '/tmp/stable/acp-a')
   const rb1 = await runAcpAgentChat({
@@ -441,10 +678,10 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
   }, ops)
   assert.equal(rb1.ok, true)
   assert.equal(rb1.ok && rb1.session?.status, 'created')
-  assert.equal(rb1.ok && rb1.session?.providerInstance, 'acp:acp-b')
+  assert.equal(rb1.ok && rb1.session?.providerInstance, NATIVE_B)
   assert.equal(rb1.ok && rb1.session?.nativeId, 'sess-b')
   assert.equal(rb1.ok && rb1.session?.cwd, '/tmp/stable/acp-b')
-  assert.deepEqual(scopes, ['acp\nacp:acp-a\nlib-1', 'acp\nacp:acp-b\nlib-1'])
+  assert.deepEqual(scopes, [`acp\n${NATIVE_A}\nlib-1`, `acp\n${NATIVE_B}\nlib-1`])
   assert.deepEqual(h.spawns.slice(0, 2).map((s) => [s.file, s.opts.cwd]), [
     ['C:/bin/fake-a.exe', '/tmp/stable/acp-a'],
     ['C:/bin/fake-b.exe', '/tmp/stable/acp-b'],
@@ -458,7 +695,7 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
     nativeSession: {
       libraryId: 'lib-1',
       previous: {
-        provider: ACP_NATIVE_PROVIDER, providerInstance: 'acp:acp-b', libraryId: 'lib-1',
+        provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_B, libraryId: 'lib-1',
         cwd: '/tmp/stable/acp-b', nativeId: 'sess-b', updatedAt: 1,
       },
     },
@@ -467,7 +704,7 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
     ok: false,
     reason: 'bad-args',
     session: {
-      status: 'resume-failed', provider: ACP_NATIVE_PROVIDER, providerInstance: 'acp:acp-a',
+      status: 'resume-failed', provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_A,
       libraryId: 'lib-1', cwd: '/tmp/stable/acp-a', detail: 'binding-mismatch',
     },
   })
@@ -487,7 +724,7 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
       nativeSession: {
         libraryId: 'lib-1',
         previous: {
-          provider: ACP_NATIVE_PROVIDER, providerInstance: 'acp:acp-a', libraryId: 'lib-1',
+          provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_A, libraryId: 'lib-1',
           cwd: '/tmp/stable/acp-a', nativeId: 'sess-a', updatedAt: 1,
         },
         resumePrompt: { system: 'SYS', user: 'A-INCREMENT-2' },
@@ -502,7 +739,7 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
       nativeSession: {
         libraryId: 'lib-1',
         previous: {
-          provider: ACP_NATIVE_PROVIDER, providerInstance: 'acp:acp-b', libraryId: 'lib-1',
+          provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_B, libraryId: 'lib-1',
           cwd: '/tmp/stable/acp-b', nativeId: 'sess-b', updatedAt: 1,
         },
         resumePrompt: { user: 'B-INCREMENT-2' },
@@ -586,7 +823,7 @@ test('自定义 ACP 按 initialize 真实能力：未声明续接不冒充，旧
     nativeSession: {
       libraryId: 'lib-1',
       previous: {
-        provider: ACP_NATIVE_PROVIDER, providerInstance: 'acp:acp-a', libraryId: 'lib-1',
+        provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_A, libraryId: 'lib-1',
         cwd: '/tmp/stable/no-cap', nativeId: 'old-1', updatedAt: 1,
       },
       resumePrompt: { user: 'INCREMENT' },
@@ -617,7 +854,7 @@ test('自定义 ACP 按 initialize 真实能力：未声明续接不冒充，旧
     nativeSession: {
       libraryId: 'lib-1',
       previous: {
-        provider: ACP_NATIVE_PROVIDER, providerInstance: 'acp:acp-a', libraryId: 'lib-1',
+        provider: ACP_NATIVE_PROVIDER, providerInstance: NATIVE_A, libraryId: 'lib-1',
         cwd: '/tmp/stable/fail', nativeId: 'old-2', updatedAt: 1,
       },
       resumePrompt: { user: 'INCREMENT' },
@@ -636,7 +873,7 @@ test('ACP 路由：稳定实例身份，按真实 resume/load 能力判断，不
   assert.equal(a.ok, true)
   if (a.ok) {
     assert.equal(a.route.provider, ACP_NATIVE_PROVIDER)
-    assert.equal(a.route.providerInstance, acpNativeProviderInstance('acp-a'))
+    assert.equal(a.route.providerInstance, NATIVE_A)
     assert.equal(a.route.configId, acpConfigId('acp-a'))
     assert.match(a.route.configId, /^[0-9a-f]{32}$/)
     assert.notEqual(a.route.configId, acpConfigId('acp-b'))
@@ -669,6 +906,74 @@ test('ACP 路由：稳定实例身份，按真实 resume/load 能力判断，不
       canLoad: false,
     })
   }
+})
+
+test('ACP native identity 按完整实例摘要分隔配置变化，改名稳定且不暴露 command/args', () => {
+  const original = acpNativeProviderInstance(INST_A)!
+  const renamed = acpNativeProviderInstance({ ...INST_A, name: 'Renamed A' })
+  assert.equal(renamed, original)
+  for (const changed of [
+    { ...INST_A, command: '/opt/fake/other' },
+    { ...INST_A, args: ['acp', '--two'] },
+    { ...INST_A, tools: 'none' as const },
+  ]) {
+    const identity = acpNativeProviderInstance(changed)
+    assert.ok(identity)
+    assert.notEqual(identity, original)
+    assert.equal(identity.includes(changed.command), false)
+    assert.equal(identity.includes(changed.args.join(' ')), false)
+    assert.match(identity, /^acp:acp-a:[0-9a-f]{32}$/)
+  }
+})
+
+test('已改变 command/args/tools 或旧 bare native identity 的 binding 不会把 opaque nativeId 发给 ACP', async () => {
+  const previous: AssistantNativeSessionBinding = {
+    provider: 'acp', providerInstance: NATIVE_A, libraryId: 'lib-1',
+    cwd: '/tmp/stable/acp-a', nativeId: 'opaque-old-session', updatedAt: 1,
+  }
+  const changedInstances: AcpRegistryInstance[] = [
+    { ...INST_A, command: '/opt/fake/replacement' },
+    { ...INST_A, args: ['acp', '--replacement'] },
+    { ...INST_A, tools: 'none' },
+  ]
+  const previousBindings = [previous, { ...previous, providerInstance: 'acp:acp-a' }]
+  for (const instance of changedInstances) {
+    for (const binding of previousBindings) {
+      const h = makeHarness(() => {})
+      const ops: AgentHostOps = {
+        ...h.ops,
+        resolveAcpExecutable: () => 'C:/bin/current.exe',
+        ensureSessionDir: () => '/tmp/stable/acp-a',
+      }
+      const result = await runAcpAgentChat({
+        instance,
+        model: 'default',
+        user: 'new turn',
+        nativeSession: { libraryId: 'lib-1', previous: binding },
+      }, ops)
+      assert.equal(result.ok, false)
+      assert.equal(!result.ok && result.session?.detail, 'binding-mismatch')
+      assert.equal(h.spawns.length, 0)
+      assert.equal(h.requests.length, 0)
+    }
+  }
+  const h = makeHarness(() => {})
+  const bareLegacy = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    user: 'new turn',
+    nativeSession: {
+      libraryId: 'lib-1',
+      previous: { ...previous, providerInstance: 'acp:acp-a' },
+    },
+  }, {
+    ...h.ops,
+    resolveAcpExecutable: () => 'C:/bin/current.exe',
+    ensureSessionDir: () => '/tmp/stable/acp-a',
+  })
+  assert.equal(bareLegacy.ok, false)
+  assert.equal(!bareLegacy.ok && bareLegacy.session?.detail, 'binding-mismatch')
+  assert.equal(h.spawns.length, 0)
 })
 
 test('通用 ACP 模型配置：选中已启用实例作为默认；禁用/删除不静默换提供方', () => {
@@ -1073,7 +1378,7 @@ test('ACP 原生续接：session/resume 成功走增量 prompt 且模式仍在 p
   }
   const previous: AssistantNativeSessionBinding = {
     provider: 'acp',
-    providerInstance: 'acp:acp-a',
+    providerInstance: NATIVE_A,
     libraryId: 'lib-1',
     cwd: '/tmp/stable/acp-a',
     nativeId: 'native-a',
@@ -1082,7 +1387,7 @@ test('ACP 原生续接：session/resume 成功走增量 prompt 且模式仍在 p
   const h = makeHarness(runtimeScript())
   const ops: AgentHostOps = {
     ...h.ops,
-    ensureSessionDir: (scope) => scope.includes('acp:acp-a') ? '/tmp/stable/acp-a' : undefined,
+    ensureSessionDir: (scope) => scope.includes(NATIVE_A) ? '/tmp/stable/acp-a' : undefined,
   }
   const res = await runAcpAgentChat({
     instance: INST_A,
@@ -1131,7 +1436,7 @@ test('ACP 原生续接：session/resume 成功走增量 prompt 且模式仍在 p
     session: {
       status: 'resume-failed',
       provider: 'acp',
-      providerInstance: 'acp:acp-a',
+      providerInstance: NATIVE_A,
       libraryId: 'lib-1',
       cwd: '/tmp/stable/acp-a',
       detail: 'resume-load-failed',
@@ -1171,6 +1476,8 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
     { id: 'acp-a', name: 'Same Command A', command: '/opt/shared', args: ['acp'], enabled: true },
     { id: 'acp-b', name: 'Same Command B', command: '/opt/shared', args: ['acp'], enabled: true },
   ]
+  const sharedNativeA = acpNativeProviderInstance(sharedInstances[0]!)!
+  const sharedNativeB = acpNativeProviderInstance(sharedInstances[1]!)!
   const sessionIds = new Map<number, string>()
   const h = makeHarness(({ index, msg, send }) => {
     const id = msg.id
@@ -1183,6 +1490,7 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
           agentCapabilities: {
             loadSession: true,
             sessionCapabilities: { resume: {}, systemPrompt: {} },
+            mcpCapabilities: { http: true },
             promptCapabilities: { embeddedContext: true },
           },
         },
@@ -1237,9 +1545,9 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
   const ops: AgentHostOps = {
     ...h.ops,
     resolveAcpExecutable: (command) => command === '/opt/shared' ? 'C:/bin/shared.exe' : undefined,
-    ensureSessionDir: (scope) => scope.includes('acp:acp-a')
+    ensureSessionDir: (scope) => scope.includes(sharedNativeA)
       ? '/tmp/stable/acp-a'
-      : scope.includes('acp:acp-b')
+      : scope.includes(sharedNativeB)
         ? '/tmp/stable/acp-b'
         : undefined,
   }
@@ -1308,10 +1616,10 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
   assert.equal(a3.result.session?.nativeId, 'native-0')
   assert.equal(b2.result.session?.nativeId, 'native-1')
   assert.equal(findNativeSessionBinding(bindings, {
-    provider: 'acp', providerInstance: 'acp:acp-a', libraryId: 'lib-1',
+    provider: 'acp', providerInstance: sharedNativeA, libraryId: 'lib-1',
   })?.nativeId, 'native-0')
   assert.equal(findNativeSessionBinding(bindings, {
-    provider: 'acp', providerInstance: 'acp:acp-b', libraryId: 'lib-1',
+    provider: 'acp', providerInstance: sharedNativeB, libraryId: 'lib-1',
   })?.nativeId, 'native-1')
   assert.equal(turns.length, 3, '本地历史完整保留')
 

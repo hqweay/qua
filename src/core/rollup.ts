@@ -67,7 +67,7 @@ export interface RollupDetail {
 }
 
 export interface RollupResult {
-  /** `ratio` 是 0..1；`count`／`sum`／`avg`／`min`／`max` 是数；空域／失败是 `undefined` */
+  /** `ratio` 是 0..1；`count`／`sum` 空域返回 0；`avg`／`min`／`max` 无数值或求值失败时返回 `undefined` */
   value: number | undefined
   detail?: RollupDetail
   /**

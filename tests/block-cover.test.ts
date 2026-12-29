@@ -24,6 +24,9 @@ import {
   COVER_PROP,
   COVER_Y_STEP,
   applyCoverPatch,
+  applyAssetCover,
+  automaticCoverPropOf,
+  assetRefsWithFirst,
   canonicalCoverConfig,
   clampCoverHeight,
   clampCoverY,
@@ -33,6 +36,8 @@ import {
   coverHeightAfterDrag,
   coverHeightAfterKey,
   coverHeightOf,
+  firstImageAssetOf,
+  imagesFirst,
   coverSourceChoices,
   coverYAfterDrag,
   coverYAfterKey,
@@ -52,6 +57,13 @@ import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { visibleRowHeight } from '../src/view/editor/block-dom.ts'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+
+test('有图优先保留两组内部次序，也不改变原始记录顺序', () => {
+  const items = Object.freeze(['A', 'B', 'C', 'D', 'E'])
+  assert.deepEqual(imagesFirst(items, (s) => s === 'B' || s === 'D'), ['B', 'D', 'A', 'C', 'E'])
+  assert.deepEqual(imagesFirst(items, () => false), items)
+  assert.deepEqual(imagesFirst(items, () => true), items)
+})
 
 const H1 = 'a'.repeat(32)
 const H2 = 'b'.repeat(32)
@@ -97,6 +109,8 @@ test('封面配置：`_cover` 形状判据、读侧归一化与越界夹取（�
     { prop: 'p', y: -1 },
     { prop: 'p', y: 101 },
     { prop: 'p', y: Number.POSITIVE_INFINITY },
+    { off: false },
+    { off: true, prop: 'p' },
     { prop: 'p', extra: 1 },
   ]) {
     assert.equal(isCoverConfig(bad), false, `坏形状必须被拒：${JSON.stringify(bad)}`)
@@ -113,6 +127,7 @@ test('封面配置：`_cover` 形状判据、读侧归一化与越界夹取（�
   assert.equal(coverYOf(defaults), COVER_DEFAULT_Y)
 
   assert.equal(coverConfigOf(blockOf('none')), undefined)
+  assert.deepEqual(coverConfigOf(blockOf('off', { [COVER_PROP]: { off: true } })), { off: true }, '显式关闭保留为配置状态')
   assert.equal(coverConfigOf(blockOf('bad', { [COVER_PROP]: { prop: '' } })), undefined)
   assert.deepEqual(canonicalCoverConfig({ prop: ' p1 ', h: 123.4, y: 88 }), { prop: 'p1', h: 123, y: 88 })
 
@@ -149,6 +164,32 @@ test('封面来源：图片 asset 属性第一枚合法图为封面；坏值跳�
   const emptyRecord = blockOf('er', { [COVER_PROP]: { prop: 'empty-pin' }, [def.id]: H1, _asset: H2 })
   assert.equal(coverAssetOf(emptyRecord, '', findOf(def)), '', '视图自动时块显式选了一栏但该栏空了：不回退自动')
   assert.equal(coverAssetOf(emptyRecord, def.id, findOf(def)), H1, '视图显式选了有值的字段时按视图取')
+
+  const firstDef = coverDef('first-image', '第一图片')
+  const secondDef = coverDef('second-image', '第二图片')
+  const withImages = blockOf('images', { [firstDef.id]: [H1, H2], [secondDef.id]: EXTERNAL_URL, _asset: 'body-image' })
+  const imageRows = fieldRows(withImages, [firstDef, secondDef, withImages])
+  assert.equal(firstImageAssetOf(imageRows), H1, '自动取属性定义顺序里首个有值图片属性的第一张')
+  assert.equal(firstImageAssetOf([{ ...imageRows[0]!, filled: false }, imageRows[1]!]), EXTERNAL_URL, '首个图片属性未填时继续取下一项')
+  assert.equal(firstImageAssetOf([{ ...imageRows[0]!, format: 'file' }, imageRows[1]!]), EXTERNAL_URL, '文件属性即使有值也不参与取图')
+  assert.equal(firstImageAssetOf([]), '')
+  assert.equal(coverAssetOf(withImages, undefined, findOf(firstDef, secondDef), H1), H1, '图片属性优先于身体槽')
+  assert.equal(automaticCoverPropOf(withImages, [firstDef, secondDef, withImages]), firstDef.id, '自动来源与首个已填图片属性判据一致')
+  const autoDisplay = coverDisplayOf(withImages, findOf(firstDef, secondDef), (ref) => ref === H1 ? readyPng('auto-first') : { state: 'missing' }, undefined, firstDef.id)
+  assert.equal(autoDisplay.state === 'ready' ? autoDisplay.ref : '', H1, '默认自动封面使用图片属性第一张')
+  assert.equal(coverAssetOf(withImages, firstDef.id, findOf(firstDef, secondDef), H2), H1, '视图显式属性优先于自动图片属性')
+  const explicitEmpty = blockOf('explicit-empty', { [COVER_PROP]: { prop: 'empty-pin' }, [secondDef.id]: H2, _asset: 'body-image' })
+  assert.equal(coverAssetOf(explicitEmpty, undefined, findOf(secondDef), H2), '', '块显式空来源不回退到自动图片属性')
+  const emptyDef = coverDef('empty-pin')
+  const emptyAuto = coverDisplayOf(explicitEmpty, findOf(emptyDef, secondDef), () => readyPng('wrong'), undefined, secondDef.id)
+  assert.equal(emptyAuto.state === 'fallback' ? emptyAuto.reason : '', 'empty', '显式空来源不回退到自动首图')
+
+  const disabled = blockOf('disabled', { [firstDef.id]: [H1], [COVER_PROP]: { off: true } })
+  assert.equal(coverDisplayOf(disabled, findOf(firstDef), () => readyPng('u'), undefined, firstDef.id).state, 'none', '显式关闭压住默认首图')
+  assert.equal(coverAssetOf(disabled, '', findOf(firstDef), H1), '', '关闭也作用于画廊自动来源')
+  assert.equal(coverAssetOf(disabled, firstDef.id, findOf(firstDef)), H1, '画廊视图显式钉栏保留独立优先级')
+  assert.equal(applyCoverPatch(disabled, { enabled: true }), true, '重新启用自动首图')
+  assert.equal(coverDisplayOf(disabled, findOf(firstDef), () => readyPng('u'), undefined, firstDef.id).state, 'ready', '重新开启后由块数据恢复自动封面')
 
   const external = blockOf('p', { [def.id]: EXTERNAL_URL, [COVER_PROP]: { prop: def.id } })
   const ext = layoutDisplay(external, [def], { [EXTERNAL_URL]: { state: 'ready', url: EXTERNAL_URL } })
@@ -223,9 +264,34 @@ test('封面来源候选：只列块上声明的图片 asset 属性（带首图�
   tag.id = 'tag'
   tag.props = { _aliases: ['番剧'], _lists: ['tag'], _fieldDefs: [def.id, text.id, fileDef.id] }
   const page = blockOf('p', { _tags: ['tag'], [def.id]: [H1, H2], [text.id]: 'x', [fileDef.id]: H1 })
+  tag.props[def.id] = H2
   const rows: readonly FieldRow[] = fieldRows(page, [tag, def, text, fileDef, page])
   const choices = coverSourceChoices(page, rows)
   assert.deepEqual(choices, [{ propId: def.id, label: '封面', count: 2, ref: H1 }], '非图片附件与文本栏不进封面来源')
+  assert.equal(automaticCoverPropOf(page, [tag, def, text, fileDef, page]), def.id, '自动来源由标签声明的成员字段决定')
+  const tagValueDisplay = coverDisplayOf(page, findOf(tag, def, text, fileDef), (ref) => readyPng(ref), undefined, automaticCoverPropOf(page, [tag, def, text, fileDef, page]))
+  assert.equal(tagValueDisplay.state === 'ready' ? tagValueDisplay.ref : '', H1, '标签自身的字段值不扩散；成员值 H1 才是封面')
+})
+
+test('设为封面：被点图片移至首位、其余顺序保留，撤销恢复值与来源', () => {
+  const def = coverDef('picked-image', '图片')
+  const page = blockOf('picked-page', { [def.id]: [H1, H2, EXTERNAL_URL] })
+  assert.deepEqual(assetRefsWithFirst(page.props?.[def.id], EXTERNAL_URL), [EXTERNAL_URL, H1, H2])
+  assert.equal(applyAssetCover(page, def.id, EXTERNAL_URL), true)
+  assert.deepEqual(page.props?.[def.id], [EXTERNAL_URL, H1, H2])
+  assert.deepEqual(coverConfigOf(page), { prop: def.id })
+  assert.equal(applyAssetCover(page, def.id, EXTERNAL_URL), false, '重复选同一首图与来源是幂等空操作')
+
+  const undoPage = blockOf('undo-page', { [def.id]: [H1, H2, EXTERNAL_URL] })
+  const store = new BlockStore([undoPage])
+  const kb = new MemoryKb(store)
+  const tx = kb.tx((write) => write.patch(undoPage.id, (live) => { applyAssetCover(live, def.id, H2) }))
+  store.record(tx.undo, null, 'other', 1)
+  assert.deepEqual(store.find(undoPage.id)?.props?.[def.id], [H2, H1, EXTERNAL_URL])
+  assert.deepEqual(coverConfigOf(store.find(undoPage.id)), { prop: def.id })
+  store.undo('test', null)
+  assert.deepEqual(store.find(undoPage.id)?.props?.[def.id], [H1, H2, EXTERNAL_URL], '撤销恢复原值顺序')
+  assert.equal(store.find(undoPage.id)?.props?.[COVER_PROP], undefined, '同一步撤销也恢复来源设置')
 })
 
 test('封面几何：高度/垂直位置夹取；拖拽只看纵向；键盘方向键与 Shift 加速', () => {
@@ -289,7 +355,10 @@ test('封面固化：applyCoverPatch 归一化/保留高度与位置/清键；�
   assert.equal(applyCoverPatch(b, { prop: null }), true)
   assert.equal(COVER_PROP in (b.props ?? {}), false)
   assert.equal(b.props?.keep, 'x', '别的属性原样保留')
-  assert.equal(applyCoverPatch(b, { height: 300 }), false, '没有封面配置时高度补丁是空操作')
+  assert.equal(applyCoverPatch(b, { height: 300 }), true, '自动封面可持久化用户调过的高度')
+  assert.deepEqual(b.props?.[COVER_PROP], { h: 300 }, '自动来源只记录几何，不钉住属性')
+  assert.equal(applyCoverPatch(b, { height: COVER_DEFAULT_HEIGHT }), true)
+  assert.equal(b.props?.[COVER_PROP], undefined, '自动来源的几何回缺省时不留空配置')
 
   // 真实事务：写入产生 `_cover` prop op，且通过系统属性判据
   const def = coverDef('p1')
@@ -322,6 +391,7 @@ test('封面只对单主体屏根行显示：渲染与虚拟化估高同源，�
   )
 
   const renderOps = read('src/view/editor/render-ops.ts')
+  const viewCards = read('src/ui/views/view-cards.ts')
   const blockDom = read('src/view/editor/block-dom.ts')
   const coverDom = read('src/view/editor/cover-dom.ts')
 
@@ -333,7 +403,7 @@ test('封面只对单主体屏根行显示：渲染与虚拟化估高同源，�
   assert.match(renderOps, /const subjectRoot = this\.isSubjectRoot\(r\)/, '渲染与估高共用同一份主体根判据')
   assert.match(
     renderOps,
-    /const display = coverDisplayForView\(r\.block, \(id\) => this\.ed\.store\.find\(id\), assetRefView\)\s*\n\s*return coverRowHeightOf\(display\)/,
+    /const autoProp = automaticCoverPropOf\(r\.block, this\.ed\.store\.blocks, this\.deriveOf\(\)\)\s*\n\s*const display = coverDisplayForView\(r\.block, \(id\) => this\.ed\.store\.find\(id\), assetRefView, autoProp\)\s*\n\s*return coverRowHeightOf\(display\)/,
     '虚拟化估高与渲染共用封面判据/coverRowHeightOf（含拖拽预览覆盖）',
   )
   assert.match(renderOps, /\/\/ 封面（含与标题行的间距）；只在单主体屏根行[\s\S]*?this\.subjectCoverHeight\(r\)/, 'rowHeight 把封面高度算进占位')
@@ -346,6 +416,7 @@ test('封面只对单主体屏根行显示：渲染与虚拟化估高同源，�
   assert.match(blockDom, /export function visibleRowHeight\([\s\S]*?coverHeight = 0,/, 'visibleRowHeight 接封面估高参数')
   assert.match(blockDom, /coverHeight \+\s*\n\s*\(aliasHead \+ extraHeads\)/, '估高把封面加进总高')
   assert.doesNotMatch(read('src/ui/block-ui/block-rows.ts'), /blk-cover|makeBlockCoverEl|coverDisplayOf/, '静态投影/卡片行不吃根行封面')
+  assert.match(viewCards, /const config = coverConfigOf\(r\.block\)[\s\S]*?if \(config\?\.off === true\) return ''\s*\n\s*return this\.firstImageProps/, '显式关闭压住普通块卡自动首图')
   assert.doesNotMatch(coverDom, /focusRootOf|doc\.roots/, '封面层不自己判断主体屏；角色由 render-ops 给')
 })
 
@@ -405,12 +476,14 @@ test('封面 DOM/交互契约：底部粗短横线手柄、纵向拖拽、键盘
   assert.doesNotMatch(blocksCss, /\.blk-cover[^{]*\{[^}]*var\(--c-/, '封面样式只用 --ui-* 语义 token')
 })
 
-test('封面接线：写回走 App.setBlockCover（事务+撤销+落盘），入口在块配置与属性面板共用', () => {
+test('封面接线：属性缩略图右键设为封面，原子设置所点图片与属性来源', () => {
   const blockProps = read('src/app/wiring/block-props.ts')
   const editorEvents = read('src/app/wiring/editor-events.ts')
   const ports = read('src/core/infra/ports.ts')
   const main = read('src/main.ts')
   const coverConfig = read('src/ui/block-ui/cover-config.ts')
+  const valueEditor = read('src/ui/block-ui/value-editor.ts')
+  const panels = read('src/app/wiring/panels.ts')
   const blockConfig = read('src/ui/block-ui/block-config.ts')
   const properties = read('src/ui/block-ui/properties.ts')
 
@@ -420,12 +493,12 @@ test('封面接线：写回走 App.setBlockCover（事务+撤销+落盘），入
   assert.match(main, /setBlockCover: \(blockId, patch\) => setBlockCover\(blockId, patch\)/, '装配层实现 App.setBlockCover')
   assert.match(editorEvents, /coverHeight: \(blockId, height\) => \{\s*\n\s*getApp\(\)\.setBlockCover\(blockId, \{ height \}\)\s*\n\s*\}/, '高度松手提交回 `_cover.h`')
   assert.match(editorEvents, /coverY: \(blockId, y\) => \{\s*\n\s*getApp\(\)\.setBlockCover\(blockId, \{ y \}\)\s*\n\s*\}/, '位置松手提交回 `_cover.y`')
-  assert.match(editorEvents, /coverClear: \(blockId\) => \{\s*\n\s*getApp\(\)\.setBlockCover\(blockId, \{ prop: null \}\)\s*\n\s*\}/, '移除封面清 `_cover`')
+  assert.match(editorEvents, /coverClear: \(blockId\) => \{\s*\n\s*getApp\(\)\.setBlockCover\(blockId, \{ enabled: false \}\)\s*\n\s*\}/, '移除封面显式关闭自动来源')
   assert.match(editorEvents, /coverConfigure: \(blockId, anchor\) => \{\s*\n\s*getApp\(\)\.openBlockConfig\(blockId, \{ anchor \}\)\s*\n\s*\}/, '设置封面开既有块配置弹窗')
 
   assert.match(coverConfig, /coverSourceChoices\(b, ctx\.kb\.fieldsOf\(b\.id\)\)/, '候选来源来自块自己的字段派生（与属性面板同一批栏）')
   assert.match(coverConfig, /if \(!b \|\| isJournalBlock\(b\)\) return \[\]/, '日记日期根不提供封面配置')
-  assert.match(coverConfig, /scopeSegment\('cover-source', t\('ui\.cover\.source'\)[\s\S]*?ctx\.write\(\(\) => \{\s*\n\s*applyCoverPatch\(live, \{ prop: next \}\)/, '选来源走既有写入+重画路径')
+  assert.match(coverConfig, /scopeSegment\('cover-source', t\('ui\.cover\.source'\)[\s\S]*?ctx\.write\(\(\) => \{\s*\n\s*applyCoverPatch\(live, picked === '__qua_cover_off__' \? \{ enabled: false \} : picked === '' \? \{ prop: null, enabled: true \} : \{ prop: picked \}\)/, '自动、关闭与手选走既有写入路径')
   assert.match(coverConfig, /t\('ui\.cover\.sourceMissing'\)/, '来源属性失效时仍显示并可选其它/清除')
   assert.match(coverConfig, /t\('ui\.cover\.multiHint', \{ count: activeChoice\.count \}\)/, '多图明确提示第一张作封面')
   assert.match(coverConfig, /t\('ui\.cover\.noImageProp'\)/, '没有图片属性时给出说明而不是空控件')
@@ -433,6 +506,9 @@ test('封面接线：写回走 App.setBlockCover（事务+撤销+落盘），入
 
   assert.match(blockConfig, /if \(!isJournalBlock\(b\)\) host\.appendChild\(section\(t\('ui\.cover\.title'\), coverConfigContent\(ctx\)\)\)/, '块配置弹窗有封面段，日记日期根不显示')
   assert.match(properties, /section\.append\(\.\.\.coverRows\(this\.cfg\(target\)\)\)/, '属性面板的块配置段共用同一份封面行')
+  assert.match(valueEditor, /ownerId && isImageAssetRow\(row\) && deps\?\.assetContextMenu/, '仅属性面板的图片属性缩略图接右键菜单')
+  assert.match(valueEditor, /assetContextMenu\?\.\(ownerId, row\.propId, ref, thumb\)/, '右键传入所属块、来源属性与被点图片')
+  assert.match(panels, /assetContextMenu: \(blockId, propId, ref, trigger\) => \{[\s\S]*?app\.setAssetCover\(blockId, propId, ref\)/, '「设为封面」原子选择被点图片并设置属性来源')
   assert.match(read('src/styles/blocks.css'), /\.prop-cover-hint\s*\{/, '封面来源行沿用 .prop-* 行契约')
   assert.match(read('src/styles/overlays.css'), /\.block-config \.dye-scope,\s*\n\.block-config \.ref-expand,\s*\n\.block-config \.cover-config\s*\{/, '弹窗里的封面段与既有配置段同一密度')
 })

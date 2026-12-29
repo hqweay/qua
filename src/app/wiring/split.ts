@@ -34,7 +34,7 @@ import { SplitView } from '../../ui/chrome/split-view.ts'
 import { DockWindows, type DockWindowsDeps } from '../../ui/dock/dock-windows.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { arrive } from '../../ui/motion.ts'
+import { preparePageMotion, tabMotion, type NavigationMotion } from '../../ui/motion.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { RowFilter } from '../../view/editor/row-projection.ts'
 import type { setupPages, SplitPort } from './pages.ts'
@@ -243,17 +243,20 @@ export function setupSplit(deps: SplitWiringDeps) {
   }
 
   /** （重新）挂载一格：先定几何再建编辑器——窗口化按滚动容器的真实高度算首屏 */
-  function mount(id: PaneId, focus: boolean): void {
+  function mount(id: PaneId, focus: boolean, motion?: NavigationMotion): void {
     const p = panes.get(id)
     const blockId = p ? tabs.blockIdOf(p.tabId) : null
     if (!p || blockId === null) return
     const state = tabs.stateOf(p.tabId) ?? { scroll: null, sel: null }
-    p.key = `${id}#${++seq}`
+    const oldEd = editorIn(id)
+    const play = motion && oldEd ? preparePageMotion(oldEd.container, motion) : undefined
+    const key = `${id}#${++seq}`
+    p.key = key
     delete p.caret
     remember()
     paint()
     const start = (): void => {
-      if (panes.get(id) !== p) return
+      if (panes.get(id) !== p || p.key !== key) return
       syncWindows()
       const ed = editorIn(id)
       if (!ed) return
@@ -262,16 +265,17 @@ export function setupSplit(deps: SplitWiringDeps) {
       ed.restoreViewState(tabs.stateOf(p.tabId) ?? state, { focus, fallbackCaret: true })
       if (focus && !ed.container.contains(document.activeElement)) ed.focusSelf({ preventScroll: true })
       syncCrumbs()
+      play?.(ed.container)
     }
     if (deps.windows.kb.needsDoc(blockId)) deps.loadDocThen([blockId], start)
     else start()
   }
 
-  function put(id: PaneId, tabId: string, focus: boolean): void {
+  function put(id: PaneId, tabId: string, focus: boolean, motion?: NavigationMotion): void {
     const old = panes.get(id)
     if (old) capture(old.tabId)
-    panes.set(id, { tabId, key: '' })
-    mount(id, focus)
+    panes.set(id, { tabId, key: old?.key ?? '' })
+    mount(id, focus, motion)
   }
 
   function drop(id: PaneId): void {
@@ -572,13 +576,9 @@ export function setupSplit(deps: SplitWiringDeps) {
     },
     focusedTab: () => (focused === MAIN_PANE ? null : (panes.get(focused)?.tabId ?? null)),
     focusMain: () => setFocused(MAIN_PANE),
-    showTab: (tabId) => {
-      put(focused, tabId, true)
-      const ed = editorIn(focused)
-      if (ed) arrive(ed.container)
-    },
-    reload: (tabId) => {
-      for (const [id, p] of panes) if (p.tabId === tabId) mount(id, true)
+    showTab: (tabId, motion) => put(focused, tabId, true, motion ?? tabMotion(tabs.ids(), panes.get(focused)?.tabId, tabId)),
+    reload: (tabId, motion) => {
+      for (const [id, p] of panes) if (p.tabId === tabId) mount(id, true, motion)
     },
     capture,
     release: (tabId) => {

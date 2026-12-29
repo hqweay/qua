@@ -84,8 +84,67 @@ try {
   await erase(6)
   await page.waitForTimeout(300)
   check(await text(), 'hello world', '连删六下')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate
+    window.__restored = []
+    Element.prototype.animate = function (frames, options) {
+      if (options?.id === 'qua-edit' || options?.id === 'qua-restore-text') {
+        window.__restored.push({ id: options.id, blockId: this.closest('.blk')?.dataset.blockId })
+      }
+      return animate.call(this, frames, options)
+    }
+  })
   await press('ControlOrMeta+z')
   check(await text(), 'hello world again', '连删应一步撤回')
+  check(await page.evaluate((blockId) => window.__restored.some((a) => a.id === 'qua-restore-text' && a.blockId === blockId), id), true, '撤回连删应只标出补回的文字')
+  await page.waitForFunction(() => !document.querySelector('.restored-text'))
+
+  // 桌面端先应用宿主返回的操作，再恢复选区。中间重绘可能把本该淡入的行提前画完。
+  await page.evaluate((blockId) => window.__qua.focusBlock(blockId, 'hello world again'.length), id)
+  await press('Enter')
+  const split = await page.evaluate(() => window.__qua.__editor.sel?.aBlock)
+  if (!split || split === id) throw new Error('回车后应落在新块')
+  await press('Backspace')
+  await page.evaluate(() => { window.__restored.length = 0 })
+  await press('ControlOrMeta+z')
+  await page.waitForFunction((blockId) => window.__qua.__editor.blockEl(blockId), split)
+  check(await page.evaluate((blockId) => window.__restored.filter((a) => a.blockId === blockId && a.id === 'qua-edit').length, split), 1, '撤回合并只让恢复的块入场一次')
+
+  // 删块后光标在下一行。恢复的行还在屏内时，不能再按光标行的位置把整屏拉走。
+  const removed = await page.evaluate((blockId) => {
+    const q = window.__qua
+    const ed = q.__editor
+    const ids = [blockId]
+    for (let i = 0; i < 40; i++) ids.push(ed.insert.insertBlockAfter(ids.at(-1), `Line ${i}`))
+    const target = ids.at(-4)
+    q.focusBlock(target, 3)
+    ed.blockEl(target).scrollIntoView({ block: 'center' })
+    return target
+  }, split)
+  await press('Escape')
+  await press('Delete')
+  await page.waitForFunction((key) => !window.__qua.__editor.blockEl(key), removed)
+  await page.evaluate(() => {
+    const scroll = document.querySelector('#scroll')
+    const top = scroll.scrollTop
+    if (top <= 0 || top >= scroll.scrollHeight - scroll.clientHeight) throw new Error('撤回前应停在可滚动页面中段')
+    let drift = 0
+    let frame
+    const sample = () => {
+      drift = Math.max(drift, Math.abs(scroll.scrollTop - top))
+      frame = requestAnimationFrame(sample)
+    }
+    sample()
+    window.__stopDrift = () => {
+      cancelAnimationFrame(frame)
+      return Math.max(drift, Math.abs(scroll.scrollTop - top))
+    }
+  })
+  await press('ControlOrMeta+z')
+  await page.waitForFunction((key) => window.__qua.__editor.blockEl(key), removed)
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.id === 'qua-edit').map((a) => a.finished)))
+  check(await page.evaluate(() => window.__stopDrift()), 0, '撤回屏内删除时，每帧视口偏移都应为零')
 } finally {
   await app.close()
   try {

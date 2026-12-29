@@ -1741,19 +1741,40 @@ export function dropInsertSiteExternal(
   return { parentId: tgt.parent.id, index: tgt.index + (pos === 'after' ? 1 : 0) }
 }
 
-/** 含软删的树里找一块当前的落点（同父同层：恢复后移动要扣掉自己摘走后的位移） */
-function placementIncludingDeleted(doc: Doc, id: string): { parentId: string | null; index: number } | null {
-  let hit: { parentId: string | null; index: number } | null = null
+/** 含软删的树里找块与祖先态（拖拽恢复和原位恢复共用这份含删定位） */
+type DeletedPlacement = {
+  parentId: string | null
+  index: number
+  block: Block
+  deletedAncestor: boolean
+}
+
+function placementIncludingDeleted(
+  forest: readonly Block[],
+  id: string,
+): DeletedPlacement | null {
+  let hit: DeletedPlacement | null = null
   walkForest(
-    doc.roots,
+    forest,
     (b, ctx) => {
       if (b.id !== id) return
-      hit = { parentId: ctx.parent?.id ?? null, index: ctx.index }
+      hit = {
+        parentId: ctx.parent?.id ?? null,
+        index: ctx.index,
+        block: b,
+        deletedAncestor: ctx.path.slice(0, -1).some(isDeleted),
+      }
       return false
     },
     { includeDeleted: true },
   )
   return hit
+}
+
+/** 原位恢复只允许目标自带删除标记且祖先都可见。 */
+export function canRestoreAtOrigin(forest: readonly Block[], id: string): boolean {
+  const placement = placementIncludingDeleted(forest, id)
+  return placement !== null && isDeleted(placement.block) && !placement.deletedAncestor
 }
 
 /**
@@ -1774,7 +1795,7 @@ export function dropRestoreMove(
   if (!isDeleted(dragged)) return null
   const plan = dropMoveExternal(doc, dragged, targetId, pos)
   if (!plan) return null
-  const from = placementIncludingDeleted(doc, dragged.id)
+  const from = placementIncludingDeleted(doc.roots, dragged.id)
   if (from && from.parentId === plan.parentId && from.index < plan.index) {
     return { parentId: plan.parentId, index: plan.index - 1 }
   }

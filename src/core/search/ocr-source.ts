@@ -15,7 +15,7 @@
  * 判定「这份 ref 是不是库内资产」用 `assetRefKindOf`：外链不需要字节，也没有文本。
  */
 import { ASSET_PROP, type Block } from '../model/model.ts'
-import { assetRefKindOf, assetRefsOf, propKindOf } from '../props/props.ts'
+import { assetRefsOf, isInternalAssetHash, propKindOf } from '../props/props.ts'
 
 /** 按 id 找块（属性名是定义块 id；与 `document.ts` 的投影同一个参数） */
 export type FindBlockById = (id: string) => Block | undefined
@@ -30,11 +30,11 @@ export function assetHashesOf(b: Block, find?: FindBlockById): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   const add = (ref: unknown): void => {
-    if (typeof ref !== 'string' || ref === '') return
-    if (assetRefKindOf(ref) !== 'internal') return
-    if (seen.has(ref)) return
-    seen.add(ref)
-    out.push(ref)
+    if (!isInternalAssetHash(ref)) return
+    const hash = ref.toLowerCase()
+    if (seen.has(hash)) return
+    seen.add(hash)
+    out.push(hash)
   }
   add(b.props?.[ASSET_PROP])
   for (const r of b.content) if (r.t === 'asset') add(r.asset)

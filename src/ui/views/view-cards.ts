@@ -21,11 +21,15 @@ import {
   clickModsOf,
   constrainBelowFields,
   coverAssetOf,
+  coverConfigOf,
   displayRowPropIds,
   dropMove,
   dropRefused,
   flatten,
+  firstImageAssetOf,
+  fieldRowsWithParent,
   groupsByStructure,
+  imagesFirst,
   gutterFieldsFor,
   hasLiveChildren,
   nextCycleValue,
@@ -188,8 +192,8 @@ export class ViewCards {
   private multi = false
   /** 这一批记录各自的块下属性行（一次算一批，逐卡只查表） */
   private below: Map<string, BelowFields> = new Map()
-  /** 结构分组的形状签名（组 id ＋ 每组的卡 id）：变了才整片重画 */
-  private structureShape = ''
+  /** 属性定义顺序中的第一张图片；只缓存当前记录块的派生读数。 */
+  private firstImageProps = new Map<string, string>()
   /**
    * 上一次整片画的「形状」：布局 ＋ 每张卡 id ＋ 它在哪一列。显示排序只改顺序、
    * 不改形状 ⇒ 命中时把已有卡片节点搬成新序，不 replaceChildren（那会让卡片闪一下）。
@@ -239,8 +243,7 @@ export class ViewCards {
       if (this.root.querySelector(`.vcard[data-block-id="${blockId}"]`)) this.repaintCard(blockId)
     })
     this.offAsset = onAssetsChange((hashes) => {
-      const ids = this.deps
-        .records()
+      const ids = this.cardRecords()
         .filter((r) => hashes.some((hash) => blockRefsAsset(r.block, hash)))
         .map((r) => r.block.id)
       if (ids.length > 0) this.sync(ids)
@@ -252,6 +255,12 @@ export class ViewCards {
     this.offMode()
   }
 
+  private cardRecords(): readonly ViewRecord[] {
+    return groupsByStructure(this.deps.view())
+      ? this.deps.structureGroups().flatMap((group) => group.records)
+      : this.deps.records()
+  }
+
   /** 一次整片画的形状签名：卡面（preset/封面）＋ 布局 ＋ 每张卡在哪一列（**不含显示排序**） */
   private shapeOf(view: ViewConfig | null): string {
     return `${this.faceKeyOf(view, true)}|${this.skeletonOf(view)}`
@@ -261,9 +270,10 @@ export class ViewCards {
   private skeletonOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
     const key = view?.groupBy ?? ''
+    if (groupsByStructure(view)) return `structure|${this.structureShapeOf()}`
     const empty = this.deps.records().length === 0 ? this.deps.empty?.() : undefined
     const emptySig = empty ? `|empty:${empty.text}|${empty.hint ?? ''}` : ''
-    if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
+    if (layout !== 'columns' || key === '') {
       return `${layout}|${this.deps.records().map((r) => r.block.id).sort().join(',')}${emptySig}`
     }
     const o = this.bucketOpts(view)
@@ -285,10 +295,10 @@ export class ViewCards {
   private faceKeyOf(view: ViewConfig | null, withDisplay: boolean): string {
     const display = withDisplay ? JSON.stringify(view?.displayProps ?? null) : ''
     const cols = view?.cards?.columns ?? 'auto'
-    if (!this.isGallery(view)) {
-      return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${display}`
-    }
     const g = view?.cards?.gallery
+    if (!this.isGallery(view)) {
+      return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${display}`
+    }
     return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${g?.title === false ? 'notitle' : 'title'}:${cols}:${display}`
   }
 
@@ -302,11 +312,33 @@ export class ViewCards {
     return view?.cards?.gallery?.coverRatio ?? '16:9'
   }
 
+  /** 手动 sort 是主序；没有配置时才把有封面的记录稳定放前。 */
+  private orderedRecords(records: readonly ViewRecord[], view: ViewConfig | null): ViewRecord[] {
+    if (view?.sort && view.sort.length > 0) return sortRecords(records, view.sort)
+    return imagesFirst(records, (r) => this.coverRefOf(r, view) !== '')
+  }
+
+  private coverRefOf(r: ViewRecord, view: ViewConfig | null): string {
+    if (view?.cards?.gallery?.cover === 'none') return ''
+    return coverAssetOf(r.block, view?.cards?.gallery?.coverProp, this.kbFind, this.firstImageProps.get(r.block.id) ?? '')
+  }
+
+  private blockCoverRefOf(r: ViewRecord, view: ViewConfig | null): string {
+    if (view?.cards?.gallery?.cover === 'none') return ''
+    const pin = view?.cards?.gallery?.coverProp
+    const config = coverConfigOf(r.block)
+    if (pin !== undefined && pin !== '' || config?.prop) {
+      return coverAssetOf(r.block, pin, this.kbFind, this.firstImageProps.get(r.block.id) ?? '')
+    }
+    if (config?.off === true) return ''
+    return this.firstImageProps.get(r.block.id) ?? ''
+  }
+
   /**
    * 显示排序只改顺序、不改这一屏的卡片集合与分组。此时把已有的卡片节点按新序
    * 搬一遍即可（DOM 节点不变 ⇒ 封面不重载、滚动与 hover 不丢），
    * 不做 `replaceChildren`——那会把整批卡拆掉重建，肉眼就是「消失又出现」。
-   * 只处理网格与值分组的列内顺序；结构分组/animated 换列等复杂形状仍走整片重画。
+   * 处理网格与分组列内顺序；组成员变化等复杂形状仍走整片重画。
    *
    * ⚠️ **同序不搬**：就算目标位置和现在一样也会摘下重挂——节点身份
    * 没变、观感却是一整片闪（图层与悬停态全失效）。一次配置写入常常触发两次
@@ -315,7 +347,7 @@ export class ViewCards {
   private reorderInPlace(view: ViewConfig | null): boolean {
     const layout = cardLayoutOf(view)
     if (layout !== 'columns') {
-      const ids = sortRecords(this.deps.records(), view?.sort).map((r) => r.block.id)
+      const ids = this.orderedRecords(this.deps.records(), view).map((r) => r.block.id)
       const byId = new Map([...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
         .map((el) => [el.dataset.blockId ?? '', el]))
       if (ids.length === 0 || ids.length !== byId.size || ids.some((id) => !byId.has(id))) return false
@@ -325,13 +357,17 @@ export class ViewCards {
       return true
     }
     const key = view?.groupBy ?? ''
-    if (key === '' || groupsByStructure(view)) return false
-    const o = this.bucketOpts(view)
-    const records = recordsForGrouping(this.deps.records(), view)
-    const { buckets } = bucketize(records, key, o)
+    const structure = groupsByStructure(view)
+    if (!structure && key === '') return false
+    const buckets = structure
+      ? this.deps.structureGroups().map((group) => ({ id: group.block.id, records: group.records }))
+      : bucketize(this.deps.records(), key, this.bucketOpts(view)).buckets
     if (buckets.length === 0) return false
     const cols = [...this.root.querySelectorAll<HTMLElement>('.vcol')]
-    const byValue = new Map(cols.map((col) => [col.dataset.unset === '1' ? UNSET : (col.dataset.value ?? ''), col]))
+    const byValue = new Map(cols.map((col) => [
+      col.dataset.groupBlockId ?? (col.dataset.unset === '1' ? UNSET : (col.dataset.value ?? '')),
+      col,
+    ]))
     const allIds = new Set(buckets.flatMap((b) => b.records.map((r) => r.block.id)))
     const existing = [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
     if (existing.length !== allIds.size || existing.some((el) => !allIds.has(el.dataset.blockId ?? ''))) return false
@@ -343,7 +379,7 @@ export class ViewCards {
       if (!col) return false
       const list = col.querySelector<HTMLElement>('.vcol-cards')
       if (!list) return false
-      const ids = b.records.map((r) => r.block.id)
+      const ids = this.orderedRecords(b.records, view).map((r) => r.block.id)
       const domIds = [...list.querySelectorAll<HTMLElement>(':scope > .vcard[data-block-id]')].map(
         (el) => el.dataset.blockId ?? '',
       )
@@ -384,7 +420,7 @@ export class ViewCards {
     const faceNoDisplay = this.faceKeyOf(view, false)
     if (this.shapeSig !== '' && skeleton === this.skeletonSig && faceNoDisplay === this.faceKeyNoDisplaySig) {
       this.shapeSig = shape
-      this.refreshRowFields(this.deps.records().map((r) => r.block))
+      this.refreshRowFields(this.cardRecords().map((r) => r.block))
       if (this.patchPropsInPlace(view)) {
         this.syncSelection()
         return
@@ -393,7 +429,7 @@ export class ViewCards {
     this.shapeSig = shape
     this.skeletonSig = skeleton
     this.faceKeyNoDisplaySig = faceNoDisplay
-    this.refreshRowFields(this.deps.records().map((r) => r.block))
+    this.refreshRowFields(this.cardRecords().map((r) => r.block))
     // 旧卡的身体先回收（缓存「延后一拍」真拆）：新画的卡重新 open 同一块的身体
     // 会取消拆卸——查询体/代码壳的冻结与滚动因此跨整片重画活下来
     for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard')]) this.discardCardBodies(el)
@@ -438,7 +474,6 @@ export class ViewCards {
       this.render()
       return
     }
-    this.reorderInPlace(view)
     const wanted = new Set(ids)
     /**
      * **子块的改动也要修到它的卡**：卡画的是记录的整棵子树，别处改了子块
@@ -446,7 +481,7 @@ export class ViewCards {
      * 改动 id 沿 parentOf 走到这一屏的某张卡为止，把它记成待修。
      */
     {
-      const recordIds = new Set(this.deps.records().map((r) => r.block.id))
+      const recordIds = new Set(this.cardRecords().map((r) => r.block.id))
       const parentOf = this.deps.store.index.parentOf
       for (const id of ids) {
         let cur = id
@@ -481,17 +516,6 @@ export class ViewCards {
       }
     }
     /**
-     * 结构分组：组块自己变了（改名）或结构变了（增删组／卡）⇒ 整片重画。
-     * 卡的**内容**变化仍走下面的局部修补（那是高频路径）。
-     */
-    if (groupsByStructure(view)) {
-      const groups = this.deps.structureGroups()
-      if (groups.some((g) => wanted.has(g.block.id)) || this.structureShapeOf(groups) !== this.structureShape) {
-        this.render()
-        return
-      }
-    }
-    /**
      * 值分组：改的那块**换了桶**（拖卡写值、面板改值）⇒ 整片重画。
      * 局部修补只会把卡**原地**换掉——列成员与计数不会跟着走，「值改了、
      * 卡还留在旧列」就是这条缝。内容变化（高频路径）仍走下面的就地修补。
@@ -519,7 +543,7 @@ export class ViewCards {
       }
     }
     this.refreshRowFields(ids.map((id) => this.deps.store.find(id)).filter((b): b is Block => b !== undefined))
-    const byId = new Map(this.deps.records().map((r) => [r.block.id, r]))
+    const byId = new Map(this.cardRecords().map((r) => [r.block.id, r]))
     let lost = false
     for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]) {
       const id = el.dataset.blockId ?? ''
@@ -536,6 +560,7 @@ export class ViewCards {
       el.replaceWith(this.card(r, this.cardOpts(view)))
     }
     if (lost) this.render()
+    else this.reorderInPlace(view)
   }
 
   /**
@@ -557,7 +582,7 @@ export class ViewCards {
   /** 只重画一张卡（折态/身体态变了）；卡已不在结果集 ⇒ 退回整片重画 */
   private repaintCard(blockId: string): void {
     const view = this.deps.view()
-    const r = this.deps.records().find((x) => x.block.id === blockId)
+    const r = this.cardRecords().find((x) => x.block.id === blockId)
     const el = this.root.querySelector<HTMLElement>(`.vcard[data-block-id="${blockId}"]`)
     if (!r || !el) {
       this.render()
@@ -567,6 +592,7 @@ export class ViewCards {
     // 这一笔与岛 teardown 同任务（onClose 同步触发），是「编辑→读」回程的时序缝
     this.discardCardBodies(el)
     el.replaceWith(this.card(r, this.cardOpts(view)))
+    if (!view?.sort?.length) this.reorderInPlace(view)
   }
 
   /**
@@ -576,7 +602,7 @@ export class ViewCards {
    * 任一张卡对不上记录就整批放弃（返回 false 由调用方整片重画）——半补半旧不算数。
    */
   private patchPropsInPlace(view: ViewConfig | null): boolean {
-    const byId = new Map(this.deps.records().map((r) => [r.block.id, r]))
+    const byId = new Map(this.cardRecords().map((r) => [r.block.id, r]))
     const cards = [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
     if (cards.length === 0 || cards.some((el) => !byId.has(el.dataset.blockId ?? ''))) return false
     if (this.isGallery(view)) {
@@ -792,9 +818,9 @@ export class ViewCards {
   private refreshRowFields(blocks: readonly Block[]): void {
     if (blocks.length === 0) return
     const scope = new Map<string, Block>()
+    const recordIds = new Set(this.cardRecords().map((r) => r.block.id))
     if (this.isGallery()) {
       // 画廊卡只画记录自己那一块（没有行、没有子树）：属性行按记录现算
-      const recordIds = new Set(this.deps.records().map((r) => r.block.id))
       for (const b of blocks) if (recordIds.has(b.id)) scope.set(b.id, b)
     } else {
       for (const b of flatten({ roots: [...blocks] })) scope.set(b.id, b)
@@ -809,9 +835,7 @@ export class ViewCards {
     const whitelist = this.deps.view?.()?.displayProps
     const wanted = displayRowPropIds(whitelist)
     const gutters = gutterFieldsFor(rows, this.deps.store.blocks, derive)
-    const below = belowFieldsFor(rows, this.deps.store.blocks, parentOf, this.deps.store.index.blocks, {
-      ...(wanted !== undefined ? { wanted } : {}),
-    })
+    const below = belowFieldsFor(rows, this.deps.store.blocks, parentOf, this.deps.store.index.blocks, { wanted }, derive)
     // 重算到的行先清掉旧答案：字段被摘掉时不能留一枚旧图标/旧属性行
     for (const id of scope.keys()) {
       this.gutters.delete(id)
@@ -819,6 +843,13 @@ export class ViewCards {
     }
     for (const [id, fields] of gutters) this.gutters.set(id, fields)
     for (const [id, data] of below) this.below.set(id, data)
+    // 属性行可被显示清单隐藏，封面仍须与目录使用同一份未裁剪的字段顺序。
+    for (const id of this.firstImageProps.keys()) if (!recordIds.has(id)) this.firstImageProps.delete(id)
+    for (const [id, block] of scope) {
+      if (!recordIds.has(id)) continue
+      const fields = fieldRowsWithParent(block, this.deps.store.blocks, parentOf(id), this.deps.store.index.blocks, derive)
+      this.firstImageProps.set(id, firstImageAssetOf(fields))
+    }
     // 掉出结果集的块不再留着（卡片重画时就不会去找它）
     for (const id of [...this.gutters.keys()]) if (!this.deps.store.find(id)) this.gutters.delete(id)
     for (const id of [...this.below.keys()]) if (!this.deps.store.find(id)) this.below.delete(id)
@@ -828,14 +859,14 @@ export class ViewCards {
   }
 
   /**
-   * 网格（画廊）：一格一张卡。
+   * 网格：一格一张卡。
    *
    * 封面是**派生的**（正文第一张图），卡片不存「我选了哪张」；没有图也给一个首字位 ——
    * 「这张卡没图」不该看起来像「这张卡坏了」。
    */
   private renderGrid(view: ViewConfig | null): void {
     this.root.dataset.size = view?.cards?.size ?? 'm'
-    const records = sortRecords(this.deps.records(), view?.sort)
+    const records = this.orderedRecords(this.deps.records(), view)
     if (records.length === 0) {
       this.root.appendChild(this.emptyNote())
       return
@@ -875,8 +906,12 @@ export class ViewCards {
     }
     this.multi = false
 
+    // 先按原有分组输入顺序建桶，避免封面顺序挪动列；有图优先只重排每个桶内部。
     const records = recordsForGrouping(this.deps.records(), view)
     const { buckets, order } = bucketize(records, key, o)
+    if (!view?.sort?.length) {
+      for (const bucket of buckets) bucket.records = this.orderedRecords(bucket.records, view)
+    }
     if (view?.cards?.showEmpty === true || buckets.length > 0) {
       for (const id of order) {
         if (buckets.some((b) => b.id === id)) continue
@@ -1002,7 +1037,6 @@ export class ViewCards {
     // 结构分组永远单值：拖拽面全开
     this.multi = false
     const groups = this.deps.structureGroups()
-    this.structureShape = this.structureShapeOf(groups)
     if (groups.length === 0) {
       this.root.appendChild(viewNote(t('ui.cards.noGroups')))
       return
@@ -1055,7 +1089,7 @@ export class ViewCards {
 
     const list = document.createElement('div')
     list.className = 'vcol-cards'
-    for (const r of g.records) list.appendChild(this.card(r, { ...card, draggable: true }))
+    for (const r of this.orderedRecords(g.records, this.deps.view())) list.appendChild(this.card(r, { ...card, draggable: true }))
     col.appendChild(list)
 
     /**
@@ -1085,8 +1119,8 @@ export class ViewCards {
   }
 
   /** 结构分组的形状签名：组 id ＋ 每组的卡 id（变了才整片重画） */
-  private structureShapeOf(groups: readonly StructureGroup[] = this.deps.structureGroups()): string {
-    return groups.map((g) => `${g.block.id}:${g.records.map((r) => r.block.id).join(',')}`).join('|')
+  private structureShapeOf(): string {
+    return JSON.stringify(this.deps.structureGroups().map((g) => [g.block.id, blockLabel(g.block, this.kbFind), g.records.map((r) => r.block.id)]))
   }
 
 
@@ -1243,11 +1277,13 @@ export class ViewCards {
    * 取哪张图是 `coverAssetOf` 的判据；比例四档：`native` 用资产索引的像素尺寸
    * 夹 [1/2, 12/5]，缺尺寸落回 16:9（空位同样按这一档占高）。
    */
-  private galleryCover(r: ViewRecord, g?: CardsGalleryConfig): HTMLElement | null {
+  private galleryCover(r: ViewRecord, g?: CardsGalleryConfig, gallery = this.isGallery()): HTMLElement | null {
     if (g?.cover === 'none') return null
     const box = document.createElement('div')
     box.className = 'vcard-cover'
-    const ref = coverAssetOf(r.block, g?.coverProp, this.kbFind)
+    const view = this.deps.view()
+    const ref = gallery ? this.coverRefOf(r, view) : this.blockCoverRefOf(r, view)
+    if (ref === '' && !gallery) return null
     if (ref === '') {
       box.classList.add('vcard-cover-empty')
       return box
@@ -1290,6 +1326,9 @@ export class ViewCards {
     const card = document.createElement('article')
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
+
+    const cover = this.galleryCover(r, this.deps.view()?.cards?.gallery, false)
+    if (cover) card.appendChild(cover)
 
     /**
      * **卡片的身体就是这一块**：行、身体、子块、块下属性行，全由正文那一份行渲染器画

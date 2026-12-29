@@ -250,7 +250,7 @@ body {
    */
   display: grid;
   /*
-   * 页面缩放只缩放正文：顶栏是窗口 chrome，用反向 zoom 抵回固定 DIP；
+   * 顶栏用反向 zoom 对齐系统窗口控件。菜单和内容跟随页面缩放。
    * 宽度与槽列乘回 zoom，才能在页面坐标系里仍与缩放后的槽列同宽。
    * 100% 时两个变量都是 1，与未补偿时逐值相同。
    */
@@ -639,6 +639,10 @@ body[data-dock-right='closed'] #app {
     --dock-center-min: 0px;
     --dock-left-w: var(--ui-dock-min);
     --dock-right-w: var(--ui-dock-min);
+    --dock-overlay-head-h: calc(var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
+  }
+  body[data-center-face='assistant'] #app {
+    --dock-overlay-head-h: var(--ui-topbar-h);
   }
   body:not([data-dock-full-left='1'], [data-dock-full-right='1']) {
     #app {
@@ -649,7 +653,7 @@ body[data-dock-right='closed'] #app {
     }
     #app > .dock:not(#dock-center) {
       z-index: var(--ui-z-sticky-head);
-      margin-block-start: calc(var(--ui-topbar-inset) + var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
+      margin-block-start: calc(var(--ui-topbar-inset) + var(--dock-overlay-head-h));
       padding-top: 0;
       box-shadow: var(--ui-shadow-mid);
       max-inline-size: 100%;
@@ -745,7 +749,7 @@ body[data-axis='wide'] .blk-act[data-block-act='wide'] {
   z-index: var(--ui-z-notice);
   margin-inline: auto;
   inline-size: fit-content;
-  max-inline-size: min(680px, calc(100vw - var(--ui-gap-6)));
+  max-inline-size: min(680px, calc(100% - var(--ui-gap-6)));
   padding: var(--ui-gap-3) var(--ui-gap-4);
   border: 1px solid var(--ui-warn);
   border-radius: var(--ui-radius-md);

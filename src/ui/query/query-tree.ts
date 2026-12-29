@@ -2,7 +2,7 @@
  * **条件编辑**：最上面是搜索，下面一行一个条件，读成一句话，就地改，改了就生效。
  *
  *   · 行与行同时满足；「或」写在行里面，不为它套框、不留一列空白；
- *   · 只有值带底色。次要的词（全部引用、智能／精准）与手柄、删除，指到那一条才出现；
+ *   · 只有值带底色。智能／精准、手柄、删除，指到那一条才出现；
  *   · 词就是控件：「是／不是」「且／或」「及下级」点一下就换，不摆复选框和下拉；
  *   · 拖一条到两条之间换位置，叠到另一条上合成「满足一条就行」（`row-drag.ts`）；
  *   · 加条件只有一处入口：直接打字，或挑标签、属性值，一步落成一条填好的条件；
@@ -24,6 +24,7 @@ import {
   treeLeafCount,
   treeOfSpec,
   treeNodeOfRow,
+  tagPathRow,
   batchSpecOfDraft,
   joinMatchWords,
   matchWords,
@@ -50,7 +51,7 @@ import {
   type DraftOp,
   type PropKind,
   type QuerySpec,
-  type RefKind,
+  isRefKind,
   type TreeDraft,
   type TreeDir,
   type TreeGroup,
@@ -67,7 +68,10 @@ import { paintTargetColor } from '../chrome/target-token.ts'
 import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
-import { isRelationPath, RELATION_PATHS } from '../../core/query/relation-path.ts'
+import { isRelationPath } from '../../core/query/relation-path.ts'
+import { isTagPath } from '../../core/query/tag-paths.ts'
+import { relationChoice, relationExample, relationLabel, relationOptions, tagPathOrder } from './relation-menu.ts'
+import { tagPathActions } from './relation-picker.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { conditionSuggestions } from '../../core/views/condition-suggest.ts'
 import { bindRowDrag } from './row-drag.ts'
@@ -704,7 +708,7 @@ export class QueryTree {
       trigger,
       ...(place ? {} : { over: true }),
       placeholder: t('ui.query.tree.addHint'),
-      compose: (q) => [{ id: 'text', label: t('ui.query.tree.addText', { q }), icon: 'lucide:type' }],
+      compose: model.compose,
       options: model.options,
       onPick: (id, q) => {
         if (id === 'text') {
@@ -755,14 +759,15 @@ export class QueryTree {
     shell.append(say)
     if (leaf.dir) say.append(this.dirWord(leaf))
     if (row.kind !== 'prop') {
+      const hasRange = row.kind === 'ref' && (row.path !== undefined || row.paths !== undefined)
       // 时间行的字段词就是主语；存量的「只比正文」照实说是正文
       if (row.kind !== 'stamp') {
         const subject = document.createElement('span')
         subject.className = 'qt-subject'
-        subject.textContent = t(row.kind === 'ref' && row.path ? 'ui.query.path.scope' : row.kind === 'text' && row.how === undefined ? 'ui.query.kind.text' : ROW_KIND_TEXT[row.kind])
+        subject.textContent = t(hasRange ? 'ui.query.path.scope' : row.kind === 'text' && row.how === undefined ? 'ui.query.kind.text' : ROW_KIND_TEXT[row.kind])
         say.append(subject)
       }
-      const [yes, no] = RELATION[row.kind === 'ref' && row.path ? 'is' : row.kind]
+      const [yes, no] = RELATION[hasRange ? 'is' : row.kind]
       const word = this.wordEl(t(leaf.not ? no : yes), 'not', leaf, () => {
         leaf.not = !leaf.not
       }, t('ui.query.tree.flip'))
@@ -771,21 +776,31 @@ export class QueryTree {
       say.append(word)
     } else if (leaf.not && row.op !== 'contains') say.append(this.notWord(leaf))
     switch (row.kind) {
-      case 'tag':
-        say.append(this.textRowControls(leaf, row))
-        say.append(...this.descControls(leaf, row))
+      case 'tag': {
+        const value = this.tagButton(row.value, (id) => {
+          row.value = id
+          this.paint()
+        }, 'value')
+        say.append(value, ...this.descControls(leaf, row))
+        if (row.value && row.value !== SELF && this.deps.tagLabel?.(row.value) !== '') {
+          say.append(this.relationButton(leaf, row))
+        }
         break
+      }
       case 'text':
-        say.append(this.textRowControls(leaf, row))
+        say.append(row.how === undefined && row.value === SELF ? this.selfChip(this.selfLabel('text')) : this.wordsEl(leaf, row))
         break
       case 'prop':
         say.append(...this.propControls(leaf))
         break
       case 'ref':
-        say.append(...this.refRowControls(row))
+        say.append(...this.refRowControls(leaf, row))
         break
       case 'is':
-        say.append(this.refControls(row))
+        say.append(this.refButton(row.target, (id) => {
+          row.target = id
+          this.paint()
+        }))
         break
       case 'asset':
         say.append(
@@ -893,40 +908,21 @@ export class QueryTree {
     return [b]
   }
 
-  private textRowControls(leaf: TreeLeaf, row: Extract<TreeRow, { kind: 'tag' | 'text' }>): HTMLElement {
-    if (row.kind === 'tag') {
-      if (row.value === SELF) return this.selfChip(this.selfLabel('tag'))
-      // 条件按**标签块 id**存：显示名现解析；解析不到（标签删了）给一句实话，别让查询静默变空集
-      const name = row.value === '' ? '' : (this.deps.tagLabel?.(row.value) ?? row.value)
-      const label =
-        row.value === ''
-          ? t('ui.query.pickTag')
-          : name === ''
-            ? t('ui.query.tagMissing')
-            : `#${name}`
-      const b = buttonEl(
-        label,
-        `qt-value qt-chip-btn qt-slot${row.value === '' ? ' qt-placeholder' : ''}${name === '' ? ' qt-missing' : ''}`,
-        'value',
-      )
-      // 已解析的标签值＝正文行内标签进值槽：token 底（配色时换 soft）＋600，
-      // 与 `#名` 在正文里的长相同一份；解析不到/占位不染，走缺省 pill。
-      if (row.value !== '' && name !== '') {
-        b.classList.add('qt-tagval')
-        paintTargetColor(b, this.deps.targetColor?.(row.value))
-      }
-      b.dataset.tip = t('ui.query.pickTagHint')
-      b.addEventListener('click', () => {
-        this.deps.pickTag?.(row.value, (next) => {
-          row.value = next
-          this.paint()
-        }, b.getBoundingClientRect(), b)
-      })
-      return b
+  private tagButton(id: string, onPick: (id: string) => void, slot: 'value' | 'ref'): HTMLElement {
+    if (id === SELF) return this.selfChip(this.selfLabel('tag'))
+    const name = id && (this.deps.tagLabel?.(id) ?? id)
+    const label = !id ? t('ui.query.pickTag') : name ? `#${name}` : t('ui.query.tagMissing')
+    const b = buttonEl(label, 'qt-value qt-chip-btn qt-slot', slot)
+    if (!id) b.classList.add('qt-placeholder')
+    else if (!name) b.classList.add('qt-missing')
+    else {
+      b.classList.add('qt-tagval')
+      paintTargetColor(b, this.deps.targetColor?.(id))
     }
-    // 只有存量形态认 `$self`；「内容含 $self」就是在找这几个字
-    if (row.how === undefined && row.value === SELF) return this.selfChip(this.selfLabel('text'))
-    return this.wordsEl(leaf, row)
+    b.dataset.tip = t(slot === 'value' ? 'ui.query.pickTagHint' : 'ui.query.pickTagTitle')
+    b.disabled = !this.deps.pickTag
+    b.addEventListener('click', () => this.deps.pickTag?.(id, onPick, b.getBoundingClientRect(), b))
+    return b
   }
 
   /**
@@ -1248,93 +1244,70 @@ export class QueryTree {
     return wrap
   }
 
-  private refControls(row: Extract<TreeRow, { kind: 'ref' | 'is' }>): HTMLElement {
-    if (row.kind === 'is') {
-      return this.refButton(row.target, (id) => {
-        row.target = id
-        this.paint()
-      })
-    }
-    return this.refButton(row.target, (id) => {
-      row.target = id
+  private relationButton(leaf: TreeLeaf, row: Extract<TreeRow, { kind: 'ref' | 'tag' }>): HTMLButtonElement {
+    const target = row.kind === 'tag' ? row.value : row.target
+    const { current, label } = relationChoice(row)
+    const selected = row.kind === 'tag' ? [] : row.paths ?? (isTagPath(row.path) ? [row.path] : [])
+    const choose = (next: TreeRow | null): void => {
+      if (!next) return
+      leaf.row = next
+      this.focusAt = { node: leaf, what: 'refkind' }
       this.paint()
+    }
+    const button = dirPickButton({
+      className: 'qt-refkind',
+      label,
+      chevron: true,
+      onOpen: (trigger) => {
+        const isTag = row.kind === 'tag' || target === SELF || this.deps.tagLabel?.(target) !== ''
+        const name = target === SELF ? this.selfLabel('block') : target && this.deps.refLabel(target)
+        const actions = tagPathActions(selected, (paths) => choose(tagPathRow(target, paths)))
+        this.deps.openDirMenu({
+          trigger,
+          title: name ? t('ui.query.path.forTarget', { target: name }) : t('ui.query.path.label'),
+          placeholder: t('ui.query.path.search'),
+          width: 352,
+          current,
+          options: relationOptions(!target ? 'any' : isTag ? 'tag' : 'block', actions),
+          onPick: (id) => {
+            if (id === 'allPaths') choose(tagPathRow(target, tagPathOrder))
+            else if (id === 'tagged') choose({ kind: 'tag', value: target })
+            else if (isRelationPath(id)) choose({ kind: 'ref', target, path: id })
+            else if (isRefKind(id)) choose({ kind: 'ref', target, kinds: [id] })
+            else if (id === 'all') choose({ kind: 'ref', target })
+          },
+        })
+      },
     })
+    button.dataset.qt = 'refkind'
+    button.value = current === 'all' ? '' : current
+    if (selected.length > 1) button.dataset.tip = selected.map(relationLabel).join('、')
+    button.setAttribute('aria-haspopup', 'menu')
+    return button
   }
 
-  /**
-   * 引用行：kind 收窄一格 ＋ 目标值位。
-   *
-   * **空目标 ＝ 不限目标**（「有引用即可」）——那是一条完整的条件，不是没填完；
-   * 点选块收窄成「只认引用它的块」。kind 缺省三类全算（与求值同一口径）。
-   */
-  private refRowControls(row: Extract<TreeRow, { kind: 'ref' }>): HTMLElement[] {
-    const out: HTMLElement[] = []
-    const kinds = row.kinds
-    const single = kinds !== undefined && kinds.length === 1 ? kinds[0]! : ''
-    const options: { value: string; label: string }[] = [
-      { value: '', label: t('ui.query.refkind.all') },
-      { value: 'inline', label: t('ui.query.refkind.inline') },
-      { value: 'property', label: t('ui.query.refkind.property') },
-      // 行内标签＝正文 `#名` 指名标签块（tagMention 边）：与归属 `{tag}` 是两问，
-      // 引用行里选它读作「正文里写了 #这个标签」
-      { value: 'tagMention', label: t('ui.query.refkind.tagMention') },
-      { value: 'cites', label: t('ui.query.refkind.cites') },
-      ...Object.keys(RELATION_PATHS).map((p) => ({ value: p, label: t(`ui.query.path.${p}` as MsgId),
-        group: t('ui.query.path.label'), disabled: row.target === '' })),
-    ]
-    // 收窄到多个 kind 的形状（手工 JSON 来的）如实显示；换到任何一格都会重写成单值
-    if (kinds !== undefined && single === '') {
-      options.push({ value: 'multi', label: kinds.map((k) => t(`ui.query.refkind.${k}` as MsgId)).join('／') })
-    }
-    const kind = selectEl(options, row.path ?? (kinds === undefined ? '' : single === '' ? 'multi' : single), (next) => {
-      if (isRelationPath(next)) { row.path = next; delete row.kinds }
-      else {
-        delete row.path
-        if (next === '' || next === 'multi') delete row.kinds
-        else row.kinds = [next as RefKind]
-      }
+  private refRowControls(leaf: TreeLeaf, row: Extract<TreeRow, { kind: 'ref' }>): HTMLElement[] {
+    const { target, path } = row
+    const byTag = (row.paths !== undefined || isTagPath(path)) && target !== SELF
+    const changeTarget = (id: string): void => {
+      row.target = id
+      this.focusAt = { node: leaf, what: 'ref' }
       this.paint()
-    }, 'qt-refkind', 'refkind')
-    if (row.target === '' && kinds === undefined && !row.path) kind.dataset.default = '1'
-    kind.setAttribute('aria-label', t('ui.query.path.label'))
-    if (row.target === '') kind.dataset.tip = t('ui.query.path.pick')
-    out.push(kind)
-    const label =
-      row.target === ''
-        ? t(row.path ? 'ui.query.path.pick' : 'ui.query.tree.refAny')
-        : row.target === SELF
-          ? this.selfLabel('block')
-          : (this.deps.refLabel?.(row.target) ?? row.target)
-    const b = buttonEl(label, `qt-value qt-ref qt-slot${row.target === '' ? ' qt-placeholder' : ''}`, 'ref')
-    // 已填块值与标签值槽同一待遇（pill 底＋身份色字）——同是「指向一块」，
-    // 不该一支有底一支透明；括号语法不借：种类词（引用/这一块）已在句首说了。
-    if (row.target !== '' && row.target !== SELF) {
-      b.classList.add('qt-chip-btn')
-      paintTargetColor(b, this.deps.targetColor?.(row.target))
     }
-    if (!this.deps.pickRef && row.target !== '') {
-      b.disabled = true
-      b.dataset.tip = t('ui.query.noBlockPicker')
-    } else {
-      if (row.target === '') b.dataset.tip = t('ui.query.tree.refAnyHint')
-      b.addEventListener('click', () => {
-        this.deps.pickRef?.(
-          this.deps.owner,
-          '',
-          row.target,
-          (id) => {
-            row.target = id
-            this.paint()
-          },
-          b.getBoundingClientRect(),
-          b,
-          { rootBlock: true },
-        )
-      })
+    const value = byTag && this.deps.pickTag
+      ? this.tagButton(target, changeTarget, 'ref')
+      : this.refButton(target, changeTarget, t('ui.query.tree.refAny'))
+    if (!target && this.deps.pickRef) value.dataset.tip = t('ui.query.tree.refAnyHint')
+    const controls = [value, this.relationButton(leaf, row)]
+    const explanation = byTag && this.deps.tagLabel?.(target) === ''
+      ? t('ui.query.path.tagTarget') : path && relationExample(path)
+    if (explanation) {
+      const note = document.createElement('span')
+      note.className = 'qt-relation-note'
+      note.textContent = explanation
+      controls.push(note)
     }
-    if (row.path) out.unshift(b)
-    else out.push(b)
-    return out
+    return controls
   }
 
   /** 格式行：词汇表组件（按钮 ＋ 色轴 ＋ 预览）；空 marks ＝ 还没选，行未完成 */
@@ -1368,16 +1341,18 @@ export class QueryTree {
    * 块值位统一走选择器：「所在块」是候选里的一块，不是一枚独立的魔法按钮。
    * 也**不退成手输 id** —— 那正是让用户去写 `$self` 的口子；没有选择器就明说不可选。
    */
-  private refButton(current: string, onPick: (id: string) => void): HTMLElement {
+  private refButton(current: string, onPick: (id: string) => void, empty = t('ui.query.tree.pickBlock')): HTMLElement {
+    const tag = current && current !== SELF && this.deps.tagLabel?.(current)
     const label =
       current === ''
-        ? t('ui.query.tree.pickBlock')
+        ? empty
         : current === SELF
           ? this.selfLabel('block')
-          : (this.deps.refLabel?.(current) ?? current)
+          : tag ? `#${tag}` : this.deps.refLabel(current)
     const b = buttonEl(label, `qt-value qt-ref qt-slot${current === '' ? ' qt-placeholder' : ''}`, 'ref')
     if (current !== '' && current !== SELF) {
       b.classList.add('qt-chip-btn')
+      if (tag) b.classList.add('qt-tagval')
       paintTargetColor(b, this.deps.targetColor?.(current))
     }
     if (!this.deps.pickRef) {

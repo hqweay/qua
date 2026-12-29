@@ -146,6 +146,11 @@ test('prepare 由契约 schema 推出：每条命令只收自己声明的 ref �
 
   const journal = collectApiPrepare('core.api/ensure-journal', { date: '2026-12-18' })
   assert.deepEqual(journal, { names: [], ids: [journalId('2026-12-18')] })
+  assert.deepEqual(collectApiPrepare('core.api/ensure-journal', { date: '2026-02-31' }), { names: [], ids: [] })
+  assert.deepEqual(collectApiPrepare('core.api/ensure-journal', { date: '2024-02-29' }), {
+    names: [],
+    ids: [journalId('2024-02-29')],
+  })
 
   const page = collectApiPrepare('core.api/create-page', { name: '新建页' })
   assert.deepEqual(page, { names: ['新建页'], ids: [] })

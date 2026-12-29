@@ -6,7 +6,7 @@
  * 不产生任何扩展字段，普通配方不受影响。
  */
 
-import type { CliAgentId } from './config.ts'
+import type { AiHttpProtocol, CliAgentId } from './config.ts'
 
 export type KnownReasoningOptionId = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 /** OpenCode 配置可以定义任意变体名；非标准档位统一编码为 `variant:<name>`。 */
@@ -247,19 +247,26 @@ function cliCapability(agent: CliAgentId, variants?: readonly string[]): Reasoni
   }
 }
 
-/**
- * 按端点与模型判定可用思考档；未知能力仍给出可显式选择的兼容参数。
- * `modelVariants` 只用于 OpenCode：按模型传入本机已发现的变体表（空数组＝不支持，缺省＝未知）。
- */
+export function acpReasoningCapability(levels?: readonly string[]): ReasoningCapability {
+  const options = THINKING_FLAG_LEVELS
+    .filter(id => levels?.includes(id))
+    .map(id => effort(id, { effort: id }))
+  return capability(options.length ? 'supported' : 'unsupported', 'acp', options)
+}
+
+/** OpenCode 的 modelVariants 空数组表示无可用变体，缺省表示尚未探明。 */
 export function reasoningCapability(
   baseUrl: string,
   model: string,
   agent?: CliAgentId,
   modelVariants?: readonly string[],
+  protocol?: AiHttpProtocol,
 ): ReasoningCapability {
   if (agent !== undefined) return cliCapability(agent, modelVariants)
-  const provider = providerOf(baseUrl)
+  if (protocol === 'anthropic' || protocol === 'gemini') return capability('unsupported', protocol, [])
   const m = model.trim().toLowerCase()
+  if (protocol === 'responses') return openAiCapability(m)
+  const provider = providerOf(baseUrl)
   switch (provider) {
     case 'openai':
       return openAiCapability(m)
@@ -286,12 +293,12 @@ export type ReasoningResolution =
  * 严格解析一次选择：空串是默认档（不发送扩展字段）；非空必须是当前能力
  * 声明的 option id，否则失败且调用方不得发出网络请求。
  */
-export function resolveReasoningSelection(baseUrl: string, model: string, selection: unknown): ReasoningResolution {
+export function resolveReasoningSelection(baseUrl: string, model: string, selection: unknown, protocol?: AiHttpProtocol): ReasoningResolution {
   if (selection === undefined || selection === '') {
     return { ok: true, option: null, fields: null }
   }
   if (typeof selection !== 'string') return { ok: false }
-  const found = reasoningCapability(baseUrl, model).options.find(option => option.id === selection)
+  const found = reasoningCapability(baseUrl, model, undefined, undefined, protocol).options.find(option => option.id === selection)
   if (!found) return { ok: false }
   return { ok: true, option: found.id, fields: { ...found.fields } }
 }

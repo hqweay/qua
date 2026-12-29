@@ -11,10 +11,13 @@ import {
   fieldsTermsMatch,
   fullNamePinyinEquals,
   fuzzyNameTermsMatch,
+  fuzzyLiteralRanges,
   fuzzyTermHit,
+  nearTermRanges,
   matchScore,
   nameTermsMatch,
   pinyinTermHit,
+  pinyinMatchRange,
   sourcesTermsMatch,
   warmPinyinForms,
 } from '../../src/core/search/pinyin-match.ts'
@@ -195,6 +198,20 @@ test('模糊子序：跳字简写命中（joined/首字母/字面三路），单
   assert.ok(!nameTermsMatch('今天天气很好', 'jth'), '严格谓词不吃子序（文档判据保 FTS 对齐）')
 })
 
+test('模糊子序：扩展汉字按码点匹配，单个码点不进模糊档', () => {
+  assert.ok(fuzzyTermHit('𠮷田中', '𠮷中'), '两个扩展汉字按 Unicode 码点做子序匹配')
+  assert.deepEqual(fuzzyLiteralRanges('𠮷田中', '𠮷中'), [[0, 2], [3, 4]], '高亮范围覆盖完整源字符')
+  assert.ok(!fuzzyTermHit('田𠮷', '𠮷'), '单个扩展汉字不因 UTF-16 长度为二而成为模糊词')
+})
+
+test('近似漏字：偏移映回原文，扩展汉字按字符数和漏字数判定', () => {
+  assert.deepEqual(nearTermRanges('İ反链面板', '反面板'), [[1, 2], [3, 4], [4, 5]], '大小写展开前缀不能挪动中文范围')
+  assert.deepEqual(nearTermRanges('𠮷田太郎', '𠮷太郎'), [[0, 2], [3, 4], [4, 5]], '一个漏字仍标完整扩展汉字')
+  assert.deepEqual(nearTermRanges('𠮷田中', '𠮷中'), [], '两个汉字不满足至少三字的近似门槛')
+  assert.deepEqual(nearTermRanges('甲丁戊乙丙', '甲乙丙'), [[0, 1], [3, 4], [4, 5]], '最多允许漏两个字')
+  assert.deepEqual(nearTermRanges('甲丁戊己乙丙', '甲乙丙'), [], '漏三个字超过上限')
+})
+
 test('matchScore：整词相等 > 字面子串 > 拼音全称 > 拼音窗 > 子序；不命中为 null', () => {
   assert.equal(matchScore('日本', '日本'), 100)
   assert.ok((matchScore('rb小馆', 'rb') ?? 0) > (matchScore('日本', 'rb') ?? 0), '字面子串(80) > 拼音全称(70)')
@@ -212,6 +229,17 @@ test('markNameParts：字面照常标，拼音命中标对应汉字，子序命�
     '今很',
   )
   assert.deepEqual(markNameParts('日本', '日本'), [{ text: '日本', mark: true }], '字面整词照旧')
+})
+
+test('拼音高亮：pinyin-pro 移除无音节汉字后仍映回正确字符并保留多音字上下文', () => {
+  assert.equal(matchScore('𠮷田中', 'tian'), 60, '全文拼音仍认整段里的田')
+  assert.deepEqual(pinyinMatchRange('𠮷田中', 'tian'), [2, 3])
+  assert.deepEqual(markNameParts('𠮷田中', 'tian'), [{ text: '𠮷' }, { text: '田', mark: true }, { text: '中' }])
+  assert.deepEqual(pinyinMatchRange('𠮷田中', 'zhong'), [3, 4])
+  assert.deepEqual(markNameParts('𠮷田中', 'zhong'), [{ text: '𠮷田' }, { text: '中', mark: true }])
+  assert.deepEqual(pinyinMatchRange('㐀中国', 'zhong'), [1, 2])
+  assert.deepEqual(markNameParts('㐀中国', 'zhong'), [{ text: '㐀' }, { text: '中', mark: true }, { text: '国' }])
+  assert.deepEqual(pinyinMatchRange('𠮷银行', 'hang'), [3, 4], '整段发音保留银行里的 hang，不按单字读成 xing')
 })
 
 test('matchedNameOf 模糊遍：严格两遍落空后子序补位，仍只认同一名字', () => {

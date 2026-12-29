@@ -7,7 +7,7 @@
   position: fixed;
   /* 浮面高于普通菜单、低于抽屉/信息浮层；浮面活着时新开的菜单由 Layers 抬到 over-host（见 token 注释） */
   z-index: var(--ui-z-surface);
-  max-width: 420px;
+  max-width: min(420px, calc(100% - 16px));
   border-radius: var(--ui-radius-float);
   background: var(--ui-surface-raised);
   font-size: var(--ui-fs-sm);

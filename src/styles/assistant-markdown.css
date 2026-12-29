@@ -162,36 +162,48 @@
   line-height: var(--ui-lh-normal);
 }
 
-/* 表格：只留横线。宽了在自己的框里滚，不把整列对话撑开 */
 .ai-batch .batch-markdown .md-table {
+  box-sizing: border-box;
   max-width: 100%;
   margin: 0.9em 0;
   overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  scrollbar-width: thin;
 }
 
 .ai-batch .batch-markdown table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
+  line-height: var(--ui-lh-normal);
 }
 
 .ai-batch .batch-markdown :is(th, td) {
-  padding: var(--ui-gap-3) var(--ui-gap-5) var(--ui-gap-3) 0;
+  max-width: min(23em, 72cqi);
+  padding: calc(var(--ui-gap-3) + var(--ui-gap-1)) var(--ui-gap-4);
   border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
   text-align: start;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
-.ai-batch .batch-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
+.ai-batch .batch-markdown tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ai-batch .batch-markdown tbody tr:hover {
+  background: var(--ui-bg-hover);
 }
 
 .ai-batch .batch-markdown th {
-  border-bottom-color: var(--ui-border);
+  background: var(--ui-surface-sunken);
   color: var(--ui-text-secondary);
   font-size: 0.92em;
   font-weight: var(--ui-fw-medium);
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .ai-batch .batch-markdown hr {

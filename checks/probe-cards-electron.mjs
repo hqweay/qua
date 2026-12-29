@@ -72,9 +72,11 @@ try {
 
   const host = await page.evaluate(() => [...document.querySelectorAll('#editor .blk')].find((r) => r.textContent.includes('光合作用'))?.dataset.blockId)
   await invoke(page, 'core.notes/create', { blockId: host })
+  await page.locator('.popover .card-note-links summary').waitFor()
   await page.keyboard.type('叶子是绿的')
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(1500)
+  await page.waitForFunction(() => window.__qua.allBlocks().some((r) => r.text === '叶子是绿的'))
+  await page.locator('.popover .card-note-links').waitFor({ state: 'detached' })
 
   await invoke(page, 'core.card/open')
   await face(page, 'question')
@@ -90,7 +92,10 @@ try {
   await page.keyboard.press('4')
   check('走到挖空那张', await until(page, () => document.querySelector('.card-front')?.textContent.startsWith('首都是') && document.querySelector('.card-front .card-slot') !== null), await front(page))
   await page.keyboard.press('z')
-  check('撤销回到上一张的答案', (await face(page, 'answer')) && (await front(page)).endsWith('叶绿体'), await front(page))
+  const restored = page.locator('.card-review[data-face="answer"] .card-body > .card-live-edit .tx').first()
+  await restored.waitFor({ state: 'visible' })
+  const answer = (await restored.innerText()).replace(/\u200b/g, '')
+  check('撤销回到上一张的答案', answer.startsWith('光合作用在哪里进行') && answer.endsWith('叶绿体'), answer)
   for (let i = 0; i < 2; i++) {
     if (i > 0) await page.keyboard.press('Space')
     await face(page, 'answer')

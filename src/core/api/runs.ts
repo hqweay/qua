@@ -8,6 +8,7 @@
  *
  * 未知 `t` 是前向兼容出口：原样透传，但必须自带非空 `id`（宿主不认识它，不能代发身份）。
  */
+import { isJournalDate } from '../identity/journal.ts'
 import { isAssetHash } from '../infra/assets.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import { isRefFlavor } from '../model/ref-flavor.ts'
@@ -34,9 +35,6 @@ const RUN_KEYS: Record<string, readonly string[]> = {
   math: ['t', 'id', 'tex', 'display', 'cloze'],
   card: ['t', 'id', 'dir'],
 }
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const isDateStr = (s: string): boolean => DATE_RE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00`))
 
 function checkKeys(raw: Record<string, unknown>, allowed: readonly string[], at: string, t: string): string | null {
   for (const key of Object.keys(raw)) {
@@ -155,7 +153,7 @@ export function parseApiContent(value: unknown): ParsedApiContent {
       for (const key of ['label', 'anchor'] as const) {
         if (raw[key] !== undefined && typeof raw[key] !== 'string') return fail(`${at}.${key} must be a string`)
       }
-      if (raw.date !== undefined && (typeof raw.date !== 'string' || !isDateStr(raw.date))) {
+      if (raw.date !== undefined && !isJournalDate(raw.date)) {
         return fail(`${at}.date must be YYYY-MM-DD`)
       }
       const marksErr = checkMarks(raw.marks, `${at}.marks`)

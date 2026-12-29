@@ -88,6 +88,7 @@ export type CellEditorDeps = Partial<
     | 'openRef'
     | 'activateAsset'
     | 'refIcon'
+    | 'assetContextMenu'
   >
 > & {
   /** ref 值 inline 岛的装配（缺省 ⇒ 该面永远画 chip）；见 `RefIslandDeps` */
@@ -516,6 +517,13 @@ function mountImageGallery(
           if (e.key !== 'Enter' && e.key !== ' ') return
           e.preventDefault()
           activate(e)
+        })
+      }
+      if (ownerId && isImageAssetRow(row) && deps?.assetContextMenu) {
+        thumb.addEventListener('contextmenu', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          deps.assetContextMenu?.(ownerId, row.propId, ref, thumb)
         })
       }
       if (reorderable) {

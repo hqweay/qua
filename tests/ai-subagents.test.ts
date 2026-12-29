@@ -1,10 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { acpInitializeParams } from '../src/core/ai/acp-handshake.ts'
 import {
   applyAiSubagentEvent,
   normalizeAiSubagentEvent,
   normalizeAiSubagents,
+  settleRunningAiSubagents,
   type AiSubagentInfo,
 } from '../src/core/ai/subagents.ts'
 import {
@@ -21,6 +23,7 @@ import {
 } from '../src/core/ai/acp.ts'
 import { routeAcpChannelNotification } from '../electron/ai/agents.ts'
 import { normalizeAssistantSessions } from '../src/core/ai/assistant-sessions.ts'
+import { hasLateSubagentResult } from '../src/core/ai/subagent-carryover.ts'
 import { assistantWorkPhase, assistantWorkStatusLine, assistantWorkSummary } from '../src/ui/overlay/assistant-work.ts'
 
 test('子代理纯合并：流式累计、最终正文替换去重、重放幂等、只有状态不伪造正文', () => {
@@ -53,6 +56,62 @@ test('子代理纯合并：流式累计、最终正文替换去重、重放幂�
   assert.deepEqual(normalizeAiSubagents([{ id: 'child-1', status: 'bogus', text: '正文' }]), [
     { id: 'child-1', status: 'running', text: '正文' },
   ])
+})
+
+test('相同终态的完整结果只补空缺，不改状态、计划、名称或已有结果', () => {
+  const done: AiSubagentInfo[] = [{ id: 'child', status: 'completed', text: '', name: '核对', completedAt: 30 }]
+  const result = applyAiSubagentEvent(done, {
+    type: 'subagent', id: 'child', status: 'completed', text: '三条出处', name: '迟到改名',
+  })
+  assert.deepEqual(result, [{ ...done[0], text: '三条出处' }])
+  assert.equal(applyAiSubagentEvent(result, { type: 'subagent', id: 'child', status: 'completed', text: '重复' }), result)
+  assert.equal(applyAiSubagentEvent(done, { type: 'subagent', id: 'child', status: 'failed', error: '无效' }), done)
+  const failed: AiSubagentInfo[] = [{ id: 'err', status: 'failed', text: '' }]
+  assert.deepEqual(applyAiSubagentEvent(failed, { type: 'subagent', id: 'err', status: 'failed', error: '缺少原文' }),
+    [{ ...failed[0], error: '缺少原文' }])
+})
+
+test('子代理计划与模型：快照规范化、显式清除、终态拒绝迟到更新，restart 才建立新生命周期', () => {
+  const plan = { steps: [{ step: '检查证据', status: 'in_progress' as const }] }
+  let list: AiSubagentInfo[] = applyAiSubagentEvent([], {
+    type: 'subagent', id: 'child-plan', status: 'running', model: '  model-x\nfast  ', plan,
+  })
+  assert.equal(list[0]!.model, 'model-x fast')
+  assert.deepEqual(list[0]!.plan, plan)
+
+  list = applyAiSubagentEvent(list, { type: 'subagent', id: 'child-plan', status: 'completed', text: '旧结果' })
+  const terminal = applyAiSubagentEvent(list, {
+    type: 'subagent', id: 'child-plan', delta: '迟到', model: 'other', plan: null,
+  })
+  assert.equal(terminal, list, '终态后普通增量/元数据不能改动结果或计划')
+  assert.equal(terminal[0]!.text, '旧结果')
+  assert.deepEqual(terminal[0]!.plan, plan)
+
+  list = applyAiSubagentEvent(list, { type: 'subagent', id: 'child-plan', restart: true, model: 'model-y' })
+  assert.equal(list[0]!.status, 'running')
+  assert.equal(list[0]!.text, '')
+  assert.equal(list[0]!.plan, undefined)
+  assert.equal(list[0]!.model, 'model-y')
+  list = applyAiSubagentEvent(list, { type: 'subagent', id: 'child-plan', plan: null })
+  assert.equal(list[0]!.plan, undefined)
+})
+
+test('父轮结束但子代理没有报告结果：记为 unreported 并保持终态，只有 restart 可重开', () => {
+  const running = applyAiSubagentEvent([], { type: 'subagent', id: 'child-open', status: 'running', text: '部分进度' })
+  const unreported = settleRunningAiSubagents(running, 'unreported', 500)
+  assert.equal(unreported[0]?.status, 'unreported')
+  assert.equal(unreported[0]?.text, '部分进度', '保留已观察的部分正文，不宣称成功')
+  assert.equal(unreported[0]?.completedAt, 500)
+  assert.equal(hasLateSubagentResult(unreported[0]!), false, 'unknown child outcome cannot wake the parent with a fabricated result')
+  assert.equal(applyAiSubagentEvent(unreported, { type: 'subagent', id: 'child-open', status: 'running' }), unreported,
+    '迟到普通进度不得复活父轮已收口的未知结果')
+  assert.equal(applyAiSubagentEvent(unreported, { type: 'subagent', id: 'child-open', restart: true })[0]?.status, 'running')
+
+  const reported = settleRunningAiSubagents([
+    { id: 'done', status: 'completed', text: 'ok' },
+    { id: 'failed', status: 'failed', text: '', error: 'explicit failure' },
+  ], 'unreported', 600)
+  assert.deepEqual(reported.map(item => item.status), ['completed', 'failed'], 'explicit provider terminal states remain unchanged')
 })
 
 test('流式状态：子代理事件不进入主回答正文', () => {
@@ -138,7 +197,9 @@ test('Codex 解码：只有状态没有 message 时不伪造子代理正文', ()
 
 test('OpenCode ACP 工作池初始化也声明子会话能力，否则常驻进程不推送 child_update', () => {
   const source = readFileSync(new URL('../electron/ai/agents.ts', import.meta.url), 'utf8')
-  assert.match(source, /acpWorkerCall\(self, 'initialize', \{[\s\S]*?clientCapabilities: acpClientCapabilities\(\)/)
+  assert.match(source, /acpWorkerCall\(self, 'initialize', acpInitializeParams\(protocolVersion\)\)/)
+  assert.deepEqual(acpInitializeParams(1).clientCapabilities, acpClientCapabilities())
+  assert.deepEqual(acpInitializeParams(1, true).clientCapabilities, {})
 })
 
 test('OpenCode ACP children：客户端声明扩展、child_update 解析与子元数据路由', () => {

@@ -9,7 +9,7 @@ export interface SqlChart {
   dispose(): void
 }
 
-export function createSqlChart(on: { open: (blockId: string) => void; failed: () => void }): SqlChart {
+export function createSqlChart(on: { open?: (blockId: string) => void; failed: () => void }): SqlChart {
   const el = document.createElement('div')
   el.className = 'blk-sql-chart'
   let engine: ReturnType<(typeof import('./sql-chart-engine.ts'))['mountEngine']> | null = null
@@ -34,7 +34,7 @@ export function createSqlChart(on: { open: (blockId: string) => void; failed: ()
     drawnWidth = el.clientWidth
     engine.on('click', (e) => {
       const id = ids[e.dataIndex]
-      if (typeof id === 'string') on.open(id)
+      if (typeof id === 'string') on.open?.(id)
     })
     watcher.observe(el)
     next?.()
@@ -50,7 +50,7 @@ export function createSqlChart(on: { open: (blockId: string) => void; failed: ()
           // 只认系统的「减少动态效果」：动效档位里的「克制」是默认档，意思是快，不是不动
           still: matchMedia('(prefers-reduced-motion: reduce)').matches,
         })
-        ids = full.ids
+        ids = on.open ? full.ids : []
         el.toggleAttribute('data-open', ids.length > 0)
         engine?.setOption(full.option, { notMerge: true })
       }

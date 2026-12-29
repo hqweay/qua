@@ -21,7 +21,7 @@ import { hashStartAt, trailingHashTag } from '../identity/tags.ts'
 
 export type TriggerChar = '/' | '#' | '@'
 
-/** 查询词上限（沿用斜杠菜单一直以来的 20 字，超了就当作「这段语法已经结束」） */
+/** `/` 与 `#` 的查询词上限；`@` 名称可更长，直到选择或 Esc 退出。 */
 export const TRIGGER_QUERY_MAX = 20
 
 export interface TriggerHit {
@@ -97,7 +97,6 @@ export const TRIGGER_RULES: readonly TriggerRule[] = [
       const rest = text.slice(at + 1)
       // 查询词允许空格：它不落进正文（选中即整段换成引用），多词收窄（`@项目 计`）
       // 是真实用法；这里没有语法要终止，退出手势是 Esc，不是空格。
-      if (rest.length > TRIGGER_QUERY_MAX) return null
       return rest
     },
   },

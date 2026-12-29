@@ -3,13 +3,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { asksOf, isAskList, putAsk } from '../src/core/cards/asks.ts'
 import { autoTagOf, cardKeyOf, cardsOf } from '../src/core/cards/card.ts'
+import { withCardTagCleanup } from '../src/view/editor/card-ops.ts'
+import { addTagId, mkTagBlock, tagIdsOf } from '../src/core/identity/tags.ts'
 import { clozeIdsOf, mergeClozes, splitCloze } from '../src/core/cards/marker.ts'
 import { isQuiz, patchQuiz } from '../src/core/cards/masks.ts'
 import { normalizeCardPrefs } from '../src/core/cards/prefs.ts'
 import { cardRowsOf } from '../src/core/cards/rows.ts'
 import { addReview } from '../src/core/cards/write.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
-import { mkBlock, type Block } from '../src/core/model/model.ts'
+import { mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
 import { cardRunOf, plainText, setCloze, textRuns } from '../src/core/model/runs.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { cloneSubtree } from '../src/core/model/tree.ts'
@@ -104,6 +106,59 @@ test('自动标签只看箭头方向和挂在谁下面', () => {
   assert.equal(autoTagOf(line(), line('both'), names), '')
   assert.equal(normalizeCardPrefs({ autoTag: 1, tagBoth: ' 甲 ', tagUnder: 3 }).autoTag, false)
   assert.deepEqual(((p) => [p.tagBoth, p.tagUnder])(normalizeCardPrefs({ tagBoth: ' 甲 ', tagUnder: 3 })), ['甲', ''])
+})
+
+test('删双向箭头只摘双向自动标签，保留另一类标签和用户标签；撤销恢复', () => {
+  const bothTag = mkTagBlock('概念')
+  const underTag = mkTagBlock('描述')
+  const userTag = mkTagBlock('手工')
+  const b = mkBlock([...textRuns('问'), cardRunOf('both'), ...textRuns('答')])
+  for (const tag of [bothTag, underTag, userTag]) addTagId(b, tag.id)
+  const store = new BlockStore([bothTag, underTag, userTag, b])
+  const kb = new MemoryKb(store)
+  const ed = { store, events: { cardTags: () => ({ both: '概念', under: '描述' }) } }
+  const changed = kb.tx((tx) => withCardTagCleanup(ed, tx).patch(b.id, (live) => {
+    writeBlockContent(live, live.content.filter((r) => r.t !== 'card'))
+  }))
+  assert.deepEqual(tagIdsOf(kb.get(b.id)!), [underTag.id, userTag.id])
+  store.record(changed.undo, null, 'other', 1)
+  assert.ok(store.undo('test', null))
+  assert.deepEqual(tagIdsOf(kb.get(b.id)!), [bothTag.id, underTag.id, userTag.id])
+  assert.ok(kb.get(b.id)!.content.some((r) => r.t === 'card' && r.dir === 'both'))
+})
+
+test('划选覆盖双向卡下的子单向卡，只摘子卡自动标签', () => {
+  const bothTag = mkTagBlock('概念')
+  const underTag = mkTagBlock('描述')
+  const userTag = mkTagBlock('手工')
+  const parent = mkBlock([...textRuns('总题'), cardRunOf('both'), ...textRuns('总答')])
+  const child = mkBlock([...textRuns('子题'), cardRunOf('forward'), ...textRuns('子答')])
+  addTagId(parent, bothTag.id)
+  for (const tag of [underTag, bothTag, userTag]) addTagId(child, tag.id)
+  parent.children = [child]
+  const store = new BlockStore([bothTag, underTag, userTag, parent])
+  const kb = new MemoryKb(store)
+  const ed = { store, events: { cardTags: () => ({ both: '概念', under: '描述' }) } }
+  kb.tx((tx) => withCardTagCleanup(ed, tx).patch(child.id, (live) => {
+    writeBlockContent(live, textRuns('被选区覆盖'))
+  }))
+  assert.deepEqual(tagIdsOf(kb.get(child.id)!), [bothTag.id, userTag.id])
+  assert.deepEqual(tagIdsOf(kb.get(parent.id)!), [bothTag.id])
+})
+
+test('自动标签关闭时正文移除箭头不动任何标签', () => {
+  const autoTag = mkTagBlock('概念')
+  const userTag = mkTagBlock('手工')
+  const b = mkBlock([...textRuns('问'), cardRunOf('both'), ...textRuns('答')])
+  addTagId(b, autoTag.id)
+  addTagId(b, userTag.id)
+  const store = new BlockStore([autoTag, userTag, b])
+  const kb = new MemoryKb(store)
+  const ed = { store, events: { cardTags: () => null } }
+  kb.tx((tx) => withCardTagCleanup(ed, tx).patch(b.id, (live) => {
+    writeBlockContent(live, live.content.filter((r) => r.t !== 'card'))
+  }))
+  assert.deepEqual(tagIdsOf(kb.get(b.id)!), [autoTag.id, userTag.id])
 })
 
 test('抽法两格各改各的；都没了整条不留', () => {

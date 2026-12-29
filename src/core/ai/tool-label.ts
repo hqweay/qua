@@ -28,6 +28,7 @@ const QUA_TOOLS: Readonly<Record<string, MsgId>> = {
   web_search: 'ui.ai.tool.webSearch',
   web_fetch: 'ui.ai.tool.webFetch',
   ask_user: 'ui.ai.tool.askUser',
+  update_plan: 'ui.ai.tool.updatePlan',
 }
 
 /** 各家 Agent 自带的工具，与不带前缀的委派工具 */
@@ -38,6 +39,7 @@ const AGENT_TOOLS: Readonly<Record<string, MsgId>> = {
   web_fetch: 'ui.ai.tool.webFetch',
   webfetch: 'ui.ai.tool.webFetch',
   delegate_task: 'ui.ai.tool.delegate',
+  update_plan: 'ui.ai.tool.updatePlan',
   task: 'ui.ai.tool.delegate',
   task_status: 'ui.ai.tool.taskStatus',
   task_cancel: 'ui.ai.tool.taskCancel',

@@ -130,6 +130,60 @@ test('tools/list：从契约生成一操作一工具（14 业务工具 + 3 宿�
   assert.deepEqual(MCP_TOOLS.map((t) => t.name), tools.map((t) => t.name))
 })
 
+test('qua_update_plan：仅显式计划能力可见；整份校验与替换、不回显内容，空步骤清空，取消/失活时拒绝', async () => {
+  const base = setup()
+  const hiddenList = await processMcpPayload(rpc(1, 'tools/list'), base.deps)
+  assert.equal((hiddenList.body as { result: { tools: { name: string }[] } }).result.tools.some(t => t.name === 'qua_update_plan'), false)
+  const hiddenGuide = await processMcpPayload(rpc(1, 'resources/read', { uri: 'qua://guide' }), base.deps)
+  assert.equal((hiddenGuide.body as { result: { contents: { text: string }[] } }).result.contents[0]!.text.includes('qua_update_plan'), false)
+  const hiddenCall = await processMcpPayload(callTool('qua_update_plan', { steps: [{ step: 'private plan', status: 'pending' }] }), base.deps)
+  assert.equal(textJson(hiddenCall.body as { result?: unknown }).error?.code, 'plan-unavailable')
+  assert.equal(JSON.stringify(hiddenCall.body).includes('private plan'), false)
+
+  const events: unknown[] = []
+  const audit: unknown[] = []
+  const planDeps: McpDeps = {
+    ...base.deps,
+    updatePlan: (plan) => { events.push(plan); return true },
+    onToolCall: (info) => audit.push(info),
+  }
+  const list = await processMcpPayload(rpc(2, 'tools/list'), planDeps)
+  const tool = (list.body as { result: { tools: { name: string; inputSchema: { required?: string[] } }[] } }).result.tools.find(t => t.name === 'qua_update_plan')
+  assert.deepEqual(tool?.inputSchema.required, ['steps'])
+  const planGuide = await processMcpPayload(rpc(2, 'resources/read', { uri: 'qua://guide' }), planDeps)
+  assert.ok((planGuide.body as { result: { contents: { text: string }[] } }).result.contents[0]!.text.includes('qua_update_plan'))
+  const supplied = { steps: [
+    { step: 'Read contract', status: 'completed' },
+    { step: 'Run tests', status: 'in_progress' },
+  ], explanation: 'Private explanation' }
+  const updated = await processMcpPayload(callTool('qua_update_plan', supplied), planDeps)
+  assert.equal(textJson(updated.body as { result?: unknown }).ok, true)
+  assert.deepEqual(events[0], supplied)
+  assert.equal(JSON.stringify(updated.body).includes('Private explanation'), false)
+
+  const cleared = await processMcpPayload(callTool('qua_update_plan', { steps: [], explanation: 'Done' }), planDeps)
+  assert.equal(textJson(cleared.body as { result?: unknown }).ok, true)
+  assert.equal(events[1], null, 'empty snapshot explicitly clears')
+  assert.deepEqual((audit.at(-1) as { args: unknown }).args, {}, 'plan content never reaches audit args')
+
+  for (const bad of [
+    { steps: [{ step: 'secret malformed', status: 'almost' }] },
+    { steps: [{ step: 'secret extra', status: 'pending', hidden: true }] },
+    { steps: [] , explanation: 'x'.repeat(4001) },
+    { steps: [{ step: 'secret extra key', status: 'pending' }], extra: true },
+  ]) {
+    const rejected = await processMcpPayload(callTool('qua_update_plan', bad), planDeps)
+    assert.equal(textJson(rejected.body as { result?: unknown }).error?.code, 'bad-args')
+    assert.equal(JSON.stringify(rejected.body).includes('secret'), false)
+  }
+  assert.equal(events.length, 2, 'invalid snapshots never publish')
+
+  const cancelled = await processMcpPayload(callTool('qua_update_plan', { steps: [] }), { ...planDeps, updatePlan: () => false })
+  assert.equal(textJson(cancelled.body as { result?: unknown }).error?.code, 'plan-unavailable')
+  const otherCallerList = await processMcpPayload(rpc(3, 'tools/list'), { ...planDeps, updatePlan: undefined })
+  assert.equal((otherCallerList.body as { result: { tools: { name: string }[] } }).result.tools.some(t => t.name === 'qua_update_plan'), false)
+})
+
 test('tools/call：直通 core.api/*（无 action 分派）；成功统一 {ok:true,...} 文本、失败 isError=true + 稳定错误码；审计', async () => {
   const { deps, calls, audits } = setup((env) => {
     if (env.args && (env.args as { fail?: string }).fail) {

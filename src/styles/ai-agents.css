@@ -74,30 +74,51 @@
 .ai-agents-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  gap: var(--ui-gap-5);
+  align-items: start;
+  gap: var(--ui-gap-3);
   min-width: 0;
 }
 
-/* 卡片：纸张 + 轻阴影 + 品牌 mark；状态色只落在徽标与主按钮上 */
 .ai-agent-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-4);
   min-width: 0;
-  padding: 20px;
   border: var(--ui-sep) solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-float);
-  background: var(--ui-surface);
-  box-shadow: var(--ui-shadow-low);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface-raised);
 }
 
 .ai-agent-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--ui-gap-4);
+  padding: var(--ui-gap-4);
+  border-radius: inherit;
+  list-style: none;
+  cursor: pointer;
   min-width: 0;
+}
+
+.ai-agent-card-head:hover { background: var(--ui-bg-hover); }
+.ai-agent-card-head:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
+}
+.ai-agent-toggle {
+  display: inline-flex;
+  margin-inline-start: auto;
+  color: var(--ui-text-tertiary);
+}
+.ai-agent-card[open] .ai-agent-toggle,
+.ai-acp-details[open] .ai-agent-toggle { transform: rotate(180deg); }
+.ai-agent-card:not([open]) :is(.ai-agent-cli-badge, .ai-agent-cmd, .ai-agent-desc),
+.ai-agent-card[data-install='missing'] .ai-agent-login { display: none; }
+
+.ai-agent-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-4);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
 
 .ai-agent-icon {
@@ -263,6 +284,9 @@
   line-height: var(--ui-lh-normal);
   overflow-wrap: anywhere;
 }
+.ai-agent-card[data-install='missing'] .ai-agent-hint {
+  border-color: var(--ui-border-subtle);
+}
 
 .ai-agent-meta {
   display: flex;
@@ -426,9 +450,10 @@
     word-break: keep-all;
     overflow-wrap: break-word;
   }
-  .ai-agent-card {
+  .ai-agent-card-head,
+  .ai-agent-details {
     gap: var(--ui-gap-3);
-    padding: var(--ui-gap-4);
+    padding: var(--ui-gap-3);
   }
   .ai-agent-icon {
     width: 38px;
@@ -540,11 +565,18 @@
 }
 .ai-acp-enabled {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ai-acp-enabled input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--ui-accent);
 }
 .ai-acp-args {
   min-height: 48px;
@@ -557,6 +589,8 @@
   gap: var(--ui-gap-2);
 }
 .ai-acp-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
@@ -582,7 +616,7 @@
   overflow-wrap: anywhere;
 }
 .ai-acp-cap-label {
-  flex: 0 0 auto;
+  flex: 0 0 6em;
   color: var(--ui-text-secondary);
 }
 .ai-acp-cap-value {

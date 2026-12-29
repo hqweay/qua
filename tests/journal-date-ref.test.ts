@@ -10,7 +10,15 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { journalDateRefsOf, journalId, mkBlock, mkJournalBlock, type Block } from '../src/core/index.ts'
+import {
+  isJournalDate,
+  journalDateRefsOf,
+  journalFeedEntriesOf,
+  journalId,
+  mkBlock,
+  mkJournalBlock,
+  type Block,
+} from '../src/core/index.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { derivedPruneWrites, derivedRowWrites, derivedRowsOf } from '../src/core/storage/derived-rows.ts'
@@ -39,6 +47,7 @@ test('日期引用判据：date 合法且 to 对齐 journalId；派生行写/清
   bad.content = [
     { t: 'ref', id: 'bad-1', to: 'somewhere-else', label: '某天', date: DATE },
     { t: 'ref', id: 'bad-2', to: journalId('not-a-date'), date: 'not-a-date' },
+    { t: 'ref', id: 'bad-3', to: journalId('2026-02-31'), date: '2026-02-31' },
   ]
   assert.deepEqual(journalDateRefsOf([host, bad]), [{ from: 'host', date: DATE }])
 
@@ -56,6 +65,16 @@ test('日期引用判据：date 合法且 to 对齐 journalId；派生行写/清
     pruned.some((w) => w.table === 'BlockDateRef' && w.op === 'delete' && w.key.from_id === 'host'),
     '源块内容/可见性变化时先清旧日期引用行',
   )
+})
+
+test('公历日期判据：接受真实闰日，拒绝不存在的月日', () => {
+  assert.equal(isJournalDate('2024-02-29'), true)
+  assert.equal(isJournalDate('2000-02-29'), true)
+  assert.equal(isJournalDate('1900-02-29'), false)
+  assert.equal(isJournalDate('2025-02-29'), false)
+  assert.equal(isJournalDate('2026-02-31'), false)
+  assert.equal(isJournalDate('2026-13-01'), false)
+  assert.deepEqual(journalFeedEntriesOf([], [{ date: '2026-02-31' }]), [], '不存在的日期不能成为 pending 日记天')
 })
 
 test('catalog 的 BlockDateRef 行可落盘并由 catalog 读回（目录口径进 feed 候选）', () => {

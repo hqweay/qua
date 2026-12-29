@@ -16,11 +16,13 @@ import {
   validateAiConfig,
   type AiConfig,
   type AiField,
+  type AiHttpProtocol,
   type AiModelPick,
   type AiPrefs,
   type AiSecretBinding,
 } from '../../core/ai/config.ts'
-import { t } from '../../core/infra/msg.ts'
+import type { AiFailure } from '../../core/ai/provider.ts'
+import { t, type MsgId } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 import { openSettingsModelPicker, type SettingsModelPickerHandle } from './model-choice-picker.ts'
@@ -31,7 +33,7 @@ export interface AiProviderDeps {
   saveAi: (next: AiPrefs) => void
   hasSecret: (configId: string) => Promise<boolean>
   setSecret: (configId: string, secret: string) => Promise<{ ok: boolean }>
-  probe: (cfg: { id: string; baseUrl: string; model?: string }) => Promise<{ ok: boolean; models?: string[]; reason?: string }>
+  probe: (cfg: { id: string; baseUrl: string; model?: string; protocol?: AiHttpProtocol }) => Promise<{ ok: boolean; models?: string[]; reason?: string }>
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   confirm?: (o: { title: string; body?: string; confirmLabel: string; danger?: boolean; onConfirm: () => void }) => void
   newId: () => string
@@ -41,22 +43,60 @@ export interface AiProviderDeps {
   recentModels: () => readonly string[]
 }
 
-type ProviderPresetId = 'openai' | 'deepseek' | 'ollama' | 'magpie'
+type ProviderPresetId = 'openai' | 'openaiResponses' | 'minimaxCn' | 'minimax' | 'zai' | 'qwenIntl' | 'ark' | 'anthropic' | 'gemini' | 'openrouter' | 'deepseek' | 'xai' | 'moonshot' | 'qwen' | 'zhipu' | 'siliconflow' | 'groq' | 'mistral' | 'ollama' | 'lmstudio' | 'magpie'
+type ProviderPresetCategory = 'international' | 'china' | 'local'
 
-interface ProviderPreset {
+export interface ProviderPreset {
   id: ProviderPresetId
   labelId: `ui.ai.preset.${ProviderPresetId}`
   nameId: `ui.ai.preset.${ProviderPresetId}Name`
   baseUrl: string
+  protocol: AiHttpProtocol
+  category: ProviderPresetCategory
 }
 
-/** 快捷填充只填地址（以及空名称）；密钥永远留给用户自己填 */
-const PRESETS: readonly ProviderPreset[] = [
-  { id: 'openai', labelId: 'ui.ai.preset.openai', nameId: 'ui.ai.preset.openaiName', baseUrl: 'https://api.openai.com/v1' },
-  { id: 'deepseek', labelId: 'ui.ai.preset.deepseek', nameId: 'ui.ai.preset.deepseekName', baseUrl: 'https://api.deepseek.com' },
-  { id: 'ollama', labelId: 'ui.ai.preset.ollama', nameId: 'ui.ai.preset.ollamaName', baseUrl: 'http://localhost:11434/v1' },
-  { id: 'magpie', labelId: 'ui.ai.preset.magpie', nameId: 'ui.ai.preset.magpieName', baseUrl: 'http://127.0.0.1:3425/v1' },
+const PRESET_CATEGORY_LABELS: Record<ProviderPresetCategory, MsgId> = {
+  international: 'ui.ai.preset.category.international',
+  china: 'ui.ai.preset.category.china',
+  local: 'ui.ai.preset.category.local',
+}
+
+const HTTP_PROTOCOLS: readonly AiHttpProtocol[] = ['chat-completions', 'responses', 'anthropic', 'gemini']
+const PROTOCOL_LABELS: Record<AiHttpProtocol, MsgId> = {
+  'chat-completions': 'ui.ai.protocol.chatCompletions',
+  responses: 'ui.ai.protocol.responses',
+  anthropic: 'ui.ai.protocol.anthropic',
+  gemini: 'ui.ai.protocol.gemini',
+}
+
+export const AI_PROVIDER_PRESETS: readonly ProviderPreset[] = [
+  { id: 'openai', labelId: 'ui.ai.preset.openai', nameId: 'ui.ai.preset.openaiName', baseUrl: 'https://api.openai.com/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'openaiResponses', labelId: 'ui.ai.preset.openaiResponses', nameId: 'ui.ai.preset.openaiResponsesName', baseUrl: 'https://api.openai.com/v1', protocol: 'responses', category: 'international' },
+  { id: 'anthropic', labelId: 'ui.ai.preset.anthropic', nameId: 'ui.ai.preset.anthropicName', baseUrl: 'https://api.anthropic.com', protocol: 'anthropic', category: 'international' },
+  { id: 'gemini', labelId: 'ui.ai.preset.gemini', nameId: 'ui.ai.preset.geminiName', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', protocol: 'gemini', category: 'international' },
+  { id: 'openrouter', labelId: 'ui.ai.preset.openrouter', nameId: 'ui.ai.preset.openrouterName', baseUrl: 'https://openrouter.ai/api/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'xai', labelId: 'ui.ai.preset.xai', nameId: 'ui.ai.preset.xaiName', baseUrl: 'https://api.x.ai/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'groq', labelId: 'ui.ai.preset.groq', nameId: 'ui.ai.preset.groqName', baseUrl: 'https://api.groq.com/openai/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'mistral', labelId: 'ui.ai.preset.mistral', nameId: 'ui.ai.preset.mistralName', baseUrl: 'https://api.mistral.ai/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'minimax', labelId: 'ui.ai.preset.minimax', nameId: 'ui.ai.preset.minimaxName', baseUrl: 'https://api.minimax.io/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'zai', labelId: 'ui.ai.preset.zai', nameId: 'ui.ai.preset.zaiName', baseUrl: 'https://api.z.ai/api/paas/v4', protocol: 'chat-completions', category: 'international' },
+  { id: 'qwenIntl', labelId: 'ui.ai.preset.qwenIntl', nameId: 'ui.ai.preset.qwenIntlName', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', protocol: 'chat-completions', category: 'international' },
+  { id: 'deepseek', labelId: 'ui.ai.preset.deepseek', nameId: 'ui.ai.preset.deepseekName', baseUrl: 'https://api.deepseek.com', protocol: 'chat-completions', category: 'china' },
+  { id: 'moonshot', labelId: 'ui.ai.preset.moonshot', nameId: 'ui.ai.preset.moonshotName', baseUrl: 'https://api.moonshot.cn/v1', protocol: 'chat-completions', category: 'china' },
+  { id: 'qwen', labelId: 'ui.ai.preset.qwen', nameId: 'ui.ai.preset.qwenName', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', protocol: 'chat-completions', category: 'china' },
+  { id: 'zhipu', labelId: 'ui.ai.preset.zhipu', nameId: 'ui.ai.preset.zhipuName', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', protocol: 'chat-completions', category: 'china' },
+  { id: 'siliconflow', labelId: 'ui.ai.preset.siliconflow', nameId: 'ui.ai.preset.siliconflowName', baseUrl: 'https://api.siliconflow.cn/v1', protocol: 'chat-completions', category: 'china' },
+  { id: 'minimaxCn', labelId: 'ui.ai.preset.minimaxCn', nameId: 'ui.ai.preset.minimaxCnName', baseUrl: 'https://api.minimax.cn/v1', protocol: 'chat-completions', category: 'china' },
+  { id: 'ark', labelId: 'ui.ai.preset.ark', nameId: 'ui.ai.preset.arkName', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', protocol: 'chat-completions', category: 'china' },
+  { id: 'ollama', labelId: 'ui.ai.preset.ollama', nameId: 'ui.ai.preset.ollamaName', baseUrl: 'http://localhost:11434/v1', protocol: 'chat-completions', category: 'local' },
+  { id: 'lmstudio', labelId: 'ui.ai.preset.lmstudio', nameId: 'ui.ai.preset.lmstudioName', baseUrl: 'http://localhost:1234/v1', protocol: 'chat-completions', category: 'local' },
+  { id: 'magpie', labelId: 'ui.ai.preset.magpie', nameId: 'ui.ai.preset.magpieName', baseUrl: 'http://127.0.0.1:3425/v1', protocol: 'chat-completions', category: 'local' },
 ]
+
+
+export function providerConfigFromPreset(id: string, preset: ProviderPreset): AiConfig {
+  return { ...emptyAiConfig(id), name: t(preset.nameId), baseUrl: preset.baseUrl, protocol: preset.protocol, enabled: false }
+}
 
 /** 显示名：起过名用名字、否则退到端点；两者都空（刚建、还没填）也要有字 */
 export function configTitle(cfg: AiConfig): string {
@@ -64,42 +104,28 @@ export function configTitle(cfg: AiConfig): string {
   return label !== '' ? label : t('ui.ai.configUntitled')
 }
 
-/** 失败码 → 一句人话 */
+const FAILURE_MESSAGES = {
+  'auth': 'ui.ai.errAuth',
+  'no-key': 'ui.ai.noKey',
+  'bad-model': 'ui.ai.errBadModel',
+  'rate-limited': 'ui.ai.errRateLimited',
+  'quota': 'ui.ai.errQuota',
+  'network': 'ui.ai.errNetwork',
+  'timeout': 'ui.ai.errTimeout',
+  'cancelled': 'ui.ai.errCancelled',
+  'bad-response': 'ui.ai.errBadResponse',
+  'no-config': 'ui.ai.noConfig',
+  'bad-args': 'ui.ai.errBadArgs',
+  'reasoning-rejected': 'ui.ai.errReasoningRejected',
+  'images-unsupported': 'ui.ai.errImagesUnsupported',
+  'mode-unavailable': 'ui.ai.errModeUnavailable',
+  'mode-rejected': 'ui.ai.errModeRejected',
+  'connection-interrupted': 'ui.ai.errConnectionInterrupted',
+} satisfies Record<AiFailure, MsgId>
+
 export function reasonText(reason: string | undefined): string {
-  switch (reason) {
-    case 'auth':
-      return t('ui.ai.errAuth')
-    case 'no-key':
-      return t('ui.ai.noKey')
-    case 'bad-model':
-      return t('ui.ai.errBadModel')
-    case 'rate-limited':
-      return t('ui.ai.errRateLimited')
-    case 'quota':
-      return t('ui.ai.errQuota')
-    case 'network':
-      return t('ui.ai.errNetwork')
-    case 'timeout':
-      return t('ui.ai.errTimeout')
-    case 'cancelled':
-      return t('ui.ai.errCancelled')
-    case 'bad-response':
-      return t('ui.ai.errBadResponse')
-    case 'no-config':
-      return t('ui.ai.noConfig')
-    case 'bad-args':
-      return t('ui.ai.errBadArgs')
-    case 'reasoning-rejected':
-      return t('ui.ai.errReasoningRejected')
-    case 'mode-unavailable':
-      return t('ui.ai.errModeUnavailable')
-    case 'mode-rejected':
-      return t('ui.ai.errModeRejected')
-    case 'connection-interrupted':
-      return t('ui.ai.errConnectionInterrupted')
-    default:
-      return t('ui.ai.errIncomplete')
-  }
+  if (reason && Object.hasOwn(FAILURE_MESSAGES, reason)) return t(FAILURE_MESSAGES[reason as AiFailure])
+  return t('ui.ai.errBadResponse')
 }
 
 /** 设备默认真实生效的提供商：显式选中停用 ⇒ 没有；缺省/悬空 ⇒ 第一条启用配置 */
@@ -316,12 +342,6 @@ export class AiProvidersView {
       this.selectedId = configs[0]?.id ?? null
     }
 
-    if (configs.length === 0) {
-      this.selectedId = null
-      host.replaceChildren(this.emptyState())
-      return
-    }
-
     const layout = document.createElement('div')
     layout.className = 'ai-providers-layout'
 
@@ -349,12 +369,27 @@ export class AiProvidersView {
     add.append(addIcon, document.createTextNode(t('ui.ai.addProvider')))
     add.addEventListener('click', () => this.addProvider())
 
-    side.append(list, add)
-
+    const presetToggle = document.createElement('button')
+    presetToggle.type = 'button'
+    presetToggle.className = 'ui-btn ai-provider-preset-toggle'
+    presetToggle.dataset.aiPresetToggle = ''
+    presetToggle.setAttribute('aria-expanded', 'false')
+    presetToggle.textContent = t('ui.ai.preset.quickAdd')
+    const catalog = this.buildPresetCatalog()
+    catalog.hidden = true
     const editorHost = document.createElement('div')
     editorHost.className = 'ai-provider-editor-host'
+    presetToggle.setAttribute('aria-controls', catalog.id)
+    presetToggle.addEventListener('click', () => {
+      const open = catalog.hidden
+      catalog.hidden = !open
+      editorHost.hidden = open
+      presetToggle.setAttribute('aria-expanded', open ? 'true' : 'false')
+      if (open) catalog.querySelector<HTMLInputElement>('[data-ai-preset-search]')?.focus()
+    })
 
-    layout.append(side, editorHost)
+    side.append(list, presetToggle, add)
+    layout.append(side, editorHost, catalog)
     host.replaceChildren(layout)
     this.editorHost = editorHost
 
@@ -368,10 +403,121 @@ export class AiProvidersView {
         this.pendingFocusName = null
         this.editor.focusName()
       }
+    } else {
+      editorHost.append(this.emptyState())
     }
     void this.refreshSecrets(true)
   }
 
+  private addPresetProvider(preset: ProviderPreset): void {
+    const id = this.deps.newId()
+    const next = this.deps.ai()
+    const cfg = providerConfigFromPreset(id, preset)
+    this.deps.saveAi({ ...next, configs: [...next.configs, cfg] })
+    this.selectedId = id
+    this.pendingFocusName = id
+    this.renderHost()
+  }
+
+  private buildPresetCatalog(): HTMLElement {
+    const catalog = document.createElement('section')
+    catalog.id = 'ai-provider-preset-catalog'
+    catalog.className = 'ai-preset-catalog'
+    catalog.setAttribute('aria-label', t('ui.ai.preset.quickAdd'))
+    const search = document.createElement('input')
+    search.type = 'search'
+    search.className = 'ui-field ai-preset-search'
+    search.placeholder = t('ui.ai.preset.search')
+    search.setAttribute('aria-label', t('ui.ai.preset.search'))
+    search.dataset.aiPresetSearch = ''
+    const categories = document.createElement('div')
+    categories.className = 'ai-preset-categories'
+    categories.setAttribute('role', 'group')
+    const cards = document.createElement('div')
+    cards.className = 'ai-preset-cards'
+    const empty = document.createElement('p')
+    empty.className = 'ai-preset-empty'
+    empty.textContent = t('ui.ai.preset.noResults')
+    empty.hidden = true
+    let activeCategory: ProviderPresetCategory | null = null
+    const categoryButtons = new Map<ProviderPresetCategory, HTMLButtonElement>()
+    const groups = new Map<ProviderPresetCategory, { root: HTMLElement; items: HTMLElement }>()
+    for (const category of ['international', 'china', 'local'] as const) {
+      const root = document.createElement('section')
+      root.className = 'ai-preset-group'
+      root.dataset.category = category
+      root.setAttribute('aria-label', t(PRESET_CATEGORY_LABELS[category]))
+      const heading = document.createElement('h4')
+      heading.className = 'ai-preset-group-title'
+      heading.textContent = t(PRESET_CATEGORY_LABELS[category])
+      const items = document.createElement('div')
+      items.className = 'ai-preset-group-items'
+      root.append(heading, items)
+      cards.append(root)
+      groups.set(category, { root, items })
+    }
+    const items: { button: HTMLButtonElement; preset: ProviderPreset; searchText: string }[] = []
+    const filter = (): void => {
+      const query = search.value.trim().toLocaleLowerCase()
+      let shown = 0
+      for (const item of items) {
+        const matches = (activeCategory === null || item.preset.category === activeCategory) && (query === '' || item.searchText.includes(query))
+        item.button.hidden = !matches
+        if (matches) shown++
+      }
+      for (const [category, group] of groups) {
+        group.root.hidden = (activeCategory !== null && activeCategory !== category) || !group.items.querySelector('button:not([hidden])')
+        group.root.querySelector('h4')!.hidden = activeCategory !== null
+      }
+      empty.hidden = shown !== 0
+    }
+    for (const category of ['international', 'china', 'local'] as const) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'ui-btn ai-preset-category'
+      button.dataset.aiPresetCategory = category
+      button.setAttribute('aria-pressed', 'false')
+      const count = AI_PROVIDER_PRESETS.filter(item => item.category === category).length
+      button.textContent = t(PRESET_CATEGORY_LABELS[category]) + ' · ' + count
+      button.addEventListener('click', () => {
+        activeCategory = activeCategory === category ? null : category
+        for (const [key, item] of categoryButtons) item.setAttribute('aria-pressed', activeCategory === key ? 'true' : 'false')
+        filter()
+      })
+      categories.append(button)
+      categoryButtons.set(category, button)
+    }
+    for (const preset of AI_PROVIDER_PRESETS) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'ai-preset-card'
+      button.dataset.aiPreset = preset.id
+      button.dataset.category = preset.category
+      const protocol = t(PROTOCOL_LABELS[preset.protocol])
+      button.title = protocol + '\n' + preset.baseUrl
+      button.setAttribute('aria-label', [t(preset.labelId), protocol, preset.baseUrl].join(' · '))
+      const label = document.createElement('span')
+      label.className = 'ai-preset-card-label ui-ellipsis'
+      label.textContent = t(preset.labelId)
+      const url = document.createElement('span')
+      url.className = 'ai-preset-card-url ui-ellipsis'
+      url.textContent = preset.baseUrl
+      button.append(label, url)
+      button.addEventListener('click', () => this.addPresetProvider(preset))
+      groups.get(preset.category)!.items.append(button)
+      const searchText = [t(preset.labelId), t(preset.nameId), preset.id, preset.baseUrl, protocol, preset.protocol].join(' ')
+      items.push({ button, preset, searchText: searchText.toLocaleLowerCase() })
+    }
+    search.addEventListener('input', () => {
+      if (search.value.trim() !== '') {
+        activeCategory = null
+        for (const button of categoryButtons.values()) button.setAttribute('aria-pressed', 'false')
+      }
+      filter()
+    })
+    catalog.append(search, categories, cards, empty)
+    return catalog
+  }
   private emptyState(): HTMLElement {
     const wrap = document.createElement('div')
     wrap.className = 'ai-empty'
@@ -389,17 +535,7 @@ export class AiProvidersView {
     hint.className = 'settings-hint'
     hint.textContent = t('ui.ai.empty')
 
-    const add = document.createElement('button')
-    add.type = 'button'
-    add.className = 'ui-btn sync-primary'
-    add.dataset.aiAdd = ''
-    const icon = document.createElement('span')
-    icon.className = 'ai-provider-add-icon'
-    renderIcon(icon, 'lucide:plus', 'plus', 'sm')
-    add.append(icon, document.createTextNode(t('ui.ai.addProvider')))
-    add.addEventListener('click', () => this.addProvider())
-
-    wrap.append(face, title, hint, add)
+    wrap.append(face, title, hint)
     return wrap
   }
 
@@ -609,7 +745,45 @@ export class AiProvidersView {
     switchBtn.append(thumb)
     switchRow.append(switchLabel, switchBtn)
 
-    /* ---- 接口地址 + 快捷填充 ---- */
+    const protocolRow = document.createElement('div')
+    protocolRow.className = 'sync-row ai-pf-row ai-pf-protocol-row'
+    const protocolLabel = document.createElement('span')
+    protocolLabel.className = 'settings-label'
+    protocolLabel.textContent = t('ui.ai.protocol.label')
+    const protocolButton = dirPickButton({
+      className: 'ai-pf-protocol',
+      label: t(PROTOCOL_LABELS[initial.protocol ?? 'chat-completions']),
+      ariaLabel: t('ui.ai.protocol.label'),
+      chevron: true,
+      onOpen: (trigger) => view.deps.openDirMenu({
+        trigger,
+        title: t('ui.ai.protocol.label'),
+        current: currentCfg().protocol ?? 'chat-completions',
+        options: HTTP_PROTOCOLS.map((value) => ({ id: value, label: t(PROTOCOL_LABELS[value]) })),
+        onPick: (value) => {
+          if (!HTTP_PROTOCOLS.includes(value as AiHttpProtocol)) return
+          const protocol = value as AiHttpProtocol
+          const updated = view.patchConfig(cfgId, (c) => ({ ...c, protocol }))
+          if (!updated) return
+          view.bumpEndpointRevision(cfgId)
+          clearTestStatus()
+          clearFetchStatus()
+          setDirPickLabel(protocolButton, t(PROTOCOL_LABELS[protocol]))
+          protocolButton.dataset.protocol = protocol
+        },
+      }),
+    })
+    protocolButton.dataset.aiHttpProtocol = ''
+    protocolButton.setAttribute('aria-haspopup', 'menu')
+    protocolButton.dataset.protocol = initial.protocol ?? 'chat-completions'
+    const protocolHint = document.createElement('p')
+    protocolHint.id = cfgId + '-protocol-hint'
+    protocolButton.setAttribute('aria-describedby', protocolHint.id)
+    protocolHint.className = 'settings-hint ai-pf-protocol-hint'
+    protocolHint.textContent = t('ui.ai.protocol.hint')
+    protocolRow.append(protocolLabel, protocolButton, protocolHint)
+
+    /* ---- API 协议 + 接口地址 ---- */
     const baseUrlInput = document.createElement('input')
     baseUrlInput.className = 'ui-field'
     baseUrlInput.type = 'text'
@@ -618,26 +792,6 @@ export class AiProvidersView {
     baseUrlInput.placeholder = t('ui.ai.baseUrlPlaceholder')
     baseUrlInput.dataset.aiField = 'baseUrl'
     baseUrlInput.setAttribute('aria-label', t('ui.ai.baseUrl'))
-
-    const presetRow = document.createElement('div')
-    presetRow.className = 'ai-pf-presets'
-    presetRow.setAttribute('aria-label', t('ui.ai.quickFill'))
-    const presetLabel = document.createElement('span')
-    presetLabel.className = 'settings-label ai-pf-quick-label'
-    presetLabel.textContent = t('ui.ai.quickFill')
-    presetRow.append(presetLabel)
-    const presetButtons: { btn: HTMLButtonElement; preset: ProviderPreset }[] = []
-    for (const preset of PRESETS) {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'ui-btn ai-pf-preset'
-      btn.dataset.aiPreset = preset.id
-      btn.dataset.tip = preset.baseUrl
-      btn.setAttribute('aria-label', `${t(preset.labelId)} · ${preset.baseUrl}`)
-      btn.textContent = t(preset.labelId)
-      presetRow.append(btn)
-      presetButtons.push({ btn, preset })
-    }
 
     const baseUrlRow = document.createElement('div')
     baseUrlRow.className = 'sync-row ai-pf-row'
@@ -650,7 +804,7 @@ export class AiProvidersView {
     guardHint.className = 'sync-hint sync-hint--warn ai-pf-base-hint'
     guardHint.dataset.aiBaseGuard = ''
     guardHint.hidden = true
-    baseUrlRow.append(baseUrlLabel, baseUrlInput, presetRow, guardHint)
+    baseUrlRow.append(baseUrlLabel, baseUrlInput, guardHint)
 
     /* ---- 密钥 ---- */
     const keyRow = document.createElement('div')
@@ -785,7 +939,7 @@ export class AiProvidersView {
     root.dataset.aiConfig = cfgId
     root.setAttribute('role', 'group')
     root.setAttribute('aria-label', configTitle(initial))
-    root.append(nameRow, switchRow, baseUrlRow, keyRow, modelRow, actionsRow, issues, footer)
+    root.append(nameRow, switchRow, protocolRow, baseUrlRow, keyRow, modelRow, actionsRow, issues, footer)
 
     /* ---- 闭包：草稿 / 校验 / 保存 ---- */
 
@@ -842,7 +996,6 @@ export class AiProvidersView {
       view.bumpEndpointRevision(cfgId)
       clearTestStatus()
       clearFetchStatus()
-      updatePresetVisibility()
       updateBaseUrlGuardUI()
     }
 
@@ -910,7 +1063,6 @@ export class AiProvidersView {
           view.updateListItem(cfgId)
           updateDefaultUI()
         }
-        updatePresetVisibility()
         updateBaseUrlGuardUI()
         return false
       }
@@ -918,7 +1070,6 @@ export class AiProvidersView {
       view.deps.saveAi({ ...next, configs: next.configs.map((c) => (c.id === cfgId ? patch : c)) })
       view.drafts.delete(cfgId)
       view.updateListItem(cfgId)
-      updatePresetVisibility()
       updateDefaultUI()
       updateBaseUrlGuardUI()
       if (before.baseUrl !== patch.baseUrl || before.defaultModel !== patch.defaultModel) clearTestStatus()
@@ -929,17 +1080,7 @@ export class AiProvidersView {
       return persist({ explain: true })
     }
 
-    /* ---- 密钥 / 预设 / 开关 / 测试 / 获取 / 默认 ---- */
-
-    function canAssignNewEndpoint(): boolean {
-      if (normalizeBaseUrl(currentCfg().baseUrl) === '') return true
-      return secretPresence() === 'missing'
-    }
-
-    function updatePresetVisibility(): void {
-      const eligible = baseUrlInput.value.trim() === '' && canAssignNewEndpoint()
-      presetRow.hidden = !eligible
-    }
+    /* ---- 密钥 / 开关 / 测试 / 获取 / 默认 ---- */
 
     function updateSecretUI(): void {
       const state = view.secretState.get(cfgId) ?? 'loading'
@@ -958,7 +1099,6 @@ export class AiProvidersView {
       keyRetryBtn.hidden = state !== 'error'
       keyInput.placeholder = has ? '••••••••' : t('ui.ai.apiKeyPlaceholder')
       clearKeyBtn.hidden = !has
-      updatePresetVisibility()
       updateBaseUrlGuardUI()
     }
 
@@ -1058,8 +1198,7 @@ export class AiProvidersView {
       clearTestStatus()
       view.updateListItem(cfgId)
       updateDefaultUI()
-      updatePresetVisibility()
-    }
+      }
 
     function paintModelControl(opts?: { focusInput?: boolean }): void {
       const cfg = currentCfg()
@@ -1204,21 +1343,7 @@ export class AiProvidersView {
     baseUrlInput.addEventListener('blur', () => {
       touched.add('baseUrl')
       persist()
-      updatePresetVisibility()
     })
-
-    for (const { btn, preset } of presetButtons) {
-      btn.addEventListener('click', () => {
-        if (baseUrlInput.value.trim() !== '' || !canAssignNewEndpoint()) return
-        baseUrlInput.value = preset.baseUrl
-        if (nameInput.value.trim() === '') nameInput.value = t(preset.nameId)
-        saveDraft()
-        markAddressEdited()
-        view.updateListItem(cfgId)
-        persist()
-        baseUrlInput.focus()
-      })
-    }
 
     keyInput.addEventListener('input', () => {
       if (view.keyFeedback.has(cfgId)) view.setKeyFeedback(cfgId, null)
@@ -1282,7 +1407,7 @@ export class AiProvidersView {
         view.fetchRun.set(cfgId, token)
         view.updateEditorIf(cfgId, (e) => e.updateFetchUI())
         const r = await view.deps
-          .probe({ id: cfgId, baseUrl: now.baseUrl, model: now.defaultModel || now.models[0] || '' })
+          .probe({ id: cfgId, baseUrl: now.baseUrl, model: now.defaultModel || now.models[0] || '', protocol: now.protocol ?? 'chat-completions' })
           .catch((): { ok: boolean; models?: string[]; reason?: string } => ({ ok: false, reason: 'network' }))
         const isLatest = view.fetchRun.get(cfgId) === token
         if (isLatest) view.fetchRun.delete(cfgId)
@@ -1337,7 +1462,7 @@ export class AiProvidersView {
         view.testState.set(cfgId, { state: 'busy', text: t('ui.ai.testing') })
         view.updateEditorIf(cfgId, (e) => e.updateTestUI())
         const r = await view.deps
-          .probe({ id: cfgId, baseUrl: now.baseUrl, model: now.defaultModel || now.models[0] || '' })
+          .probe({ id: cfgId, baseUrl: now.baseUrl, model: now.defaultModel || now.models[0] || '', protocol: now.protocol ?? 'chat-completions' })
           .catch((): { ok: boolean; models?: string[]; reason?: string } => ({ ok: false, reason: 'network' }))
         const isLatest = view.testRun.get(cfgId) === token
         if (isLatest) view.testRun.delete(cfgId)
@@ -1433,7 +1558,6 @@ export class AiProvidersView {
     updateEnabledUI()
     updateTestUI()
     updateFetchUI()
-    updatePresetVisibility()
     return editor
   }
 }

@@ -3,7 +3,8 @@
  *
  * 判据全在 `core/cards`；这里只管时机、撤销分组和光标。
  */
-import { canWriteText, isLabelLine, locate, styleOf, primaryAliasOf, tagIdsOf, type Block } from '../../core/index.ts'
+import { canWriteText, isLabelLine, locate, styleOf, primaryAliasOf, removeTagId, tagIdsOf, type Block } from '../../core/index.ts'
+import type { Tx } from '../../core/kb/types.ts'
 import { autoTagOf, cardArrowOf, cardSidesOf } from '../../core/cards/card.ts'
 import { cardMarkerAt, cardMarkerOnEnter, clozeIdsOf, mergeClozes, toggleCloze, withArrow } from '../../core/cards/marker.ts'
 import { clozeOf, isBlankContent, nextCardDir, plainLen, removeRunById, runAtCell, sliceRuns, spliceRuns, type Run } from '../../core/model/runs.ts'
@@ -20,14 +21,32 @@ function hostOf(ed: BlockEditor, id: string): Block | null {
   return b && canBeCard(b) ? b : null
 }
 
-/**
- * 改箭头，连同顺手加的标签算**一步**撤销：按一次 Ctrl+Z 就回到原样，不用先退标签再退箭头。
- *
- * 方向一换，上次加的那个就不对了，一起换掉；用户自己加的别的标签不碰。
- */
+/** 退格、划选覆盖和粘贴都能移除箭头。只摘原方向对应的标签，和正文共用一笔撤销。 */
+export function withCardTagCleanup(ed: Pick<BlockEditor, 'store' | 'events'>, tx: Tx): Tx {
+  const names = ed.events.cardTags?.()
+  if (!names) return tx
+  return {
+    ...tx,
+    patch: (id, change) => tx.patch(id, (b) => {
+      const before = b.content
+      change(b)
+      if (before === b.content || !b.props) return
+      const dir = cardArrowOf(before)?.dir
+      if (!dir || dir === cardArrowOf(b.content)?.dir) return
+      const parentId = ed.store.index.parentOf.get(id)
+      const parent = parentId ? ed.store.find(parentId) ?? null : null
+      const old = autoTagOf({ ...b, content: before }, parent, names)
+      if (!old || old === autoTagOf(b, parent, names)) return
+      const tag = tagIdsOf(b).find((key) => primaryAliasOf(ed.store.find(key)) === old)
+      if (tag) removeTagId(b, tag)
+    }),
+  }
+}
+
+/** 改箭头，连同顺手加的标签算一步撤销。 */
 function commitArrow(ed: BlockEditor, id: string, next: readonly Run[], caret?: number): void {
   const names = ed.events.cardTags?.() ?? null
-  if (!names) {
+  if (!names || !cardArrowOf(next)) {
     ed.beginUndoEntry()
     ed.commitContent(id, next, 'other', caret)
     return
@@ -38,11 +57,6 @@ function commitArrow(ed: BlockEditor, id: string, next: readonly Run[], caret?: 
   const loc = locate(ed.doc, id)
   if (loc) {
     const want = autoTagOf(loc.block, loc.parent, names)
-    for (const tagId of [...tagIdsOf(loc.block)]) {
-      const tag = ed.store.find(tagId)
-      const name = tag ? primaryAliasOf(tag) : ''
-      if (name !== want && (name === names.both || name === names.under) && name !== '') ed.removeTag(id, tagId)
-    }
     if (want !== '' && ed.addTag(id, want) && caret !== undefined) ed.placeCaret(id, caret)
   }
   ed.endUndoGroup('other')

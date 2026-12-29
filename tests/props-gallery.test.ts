@@ -65,6 +65,17 @@ test('图片属性拖拽重排：多值按目标下标搬动并保序，单值�
   assert.deepEqual(assetGalleryMove([a, b], -1, 0, 'many'), { refs: [a, b], value: [a, b] })
 })
 
+test('连续拖拽：每次从最新数组搬动，首位随顺序成为主图，反向移动可恢复', () => {
+  const firstDrop = assetGalleryMove([a, b, c], 1, 0, 'many').value
+  assert.deepEqual(firstDrop, [b, a, c], '首张换成拖到首位的图片')
+  const secondDrop = assetGalleryMove(firstDrop, 2, 1, 'many').value
+  assert.deepEqual(secondDrop, [b, c, a], '下一次拖动以最新数组位置为源')
+  const undoSecond = assetGalleryMove(secondDrop, 1, 2, 'many').value
+  assert.deepEqual(undoSecond, firstDrop, '反向移动恢复上一步顺序')
+  const undoFirst = assetGalleryMove(undoSecond, 0, 1, 'many').value
+  assert.deepEqual(undoFirst, [a, b, c], '再反向移动恢复初始顺序')
+})
+
 test('拖拽落点：按指针几何算最终下标，同行看中线、换行看上下、两端到首尾', () => {
   const row = [
     { left: 0, top: 0, right: 60, bottom: 40 },

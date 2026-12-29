@@ -67,6 +67,18 @@ test('# 的明确打标签动作只做标签名补全判据，普通 # 才走材
   assert.equal(assistantTriggerAt('#镜头 补时长', '#镜头 补时长'.length), null)
 })
 
+test('助手 @ 补全使用完整长别名，不能错选前 20 字相同的页', () => {
+  const alias = '项目边界审阅，范围（甲乙丙丁戊己庚辛壬癸）'
+  const forest = [
+    page('short', alias.slice(0, 20)),
+    block('long', '描述', { _aliases: ['项目主名', alias], _lists: ['page'] }),
+  ]
+  const trigger = triggerOf('总结 @' + alias)
+  assert.equal(trigger.query, alias)
+  const rows = assistantCandidateRows(trigger.ch, trigger.query, { forest: () => forest })
+  assert.deepEqual(rows[0]?.pick, { kind: 'page', id: 'long', name: alias, anchor: alias })
+})
+
 test('@ 候选只含块/页，重名页用完整路径区分；# 候选只含已有标签', () => {
   const forest = [
     tag('t1', '镜头'),
@@ -230,7 +242,7 @@ test('补全抑制只在同位置生效：退格保留，换位置/重新输入/
   assert.match(completion, /exactOrDeleting = sameCh\s*&&\s*trigger\.from === dismissed\.from/, '换位置首次输入不被旧 dismissed 吞掉')
   assert.match(completion, /token === dismissed\.prefix \|\| dismissed\.prefix\.startsWith\(token\)/, '同位置退格/原文保持抑制')
   assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(true\)/, '草稿切换清掉旧草稿抑制态')
-  assert.match(ui, /if \(sessionChange\) dismissAssistantCompletion\(true\)/, '会话切换清掉旧会话抑制态')
+  assert.match(ui, /if \(sessionChange\) \{\s*this\.noteWriter\.close\(\)\s*dismissAssistantCompletion\(true\)\s*\}/, '切换会话关闭创作草稿，同时清掉旧会话的补全抑制态')
 })
 
 test('补全浮层收起：选中先关闭再派发添加；外点/空格/失焦/切视图收起，已完成引用不复发', () => {
@@ -259,7 +271,7 @@ test('补全浮层收起：选中先关闭再派发添加；外点/空格/失焦
   assert.match(ui, /showPlace\(view: 'dock' \| 'tab'\) \{\s*dismissAssistantCompletion\(\)/, '切视图收起')
   assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(true\)/, '会话草稿同步收起并清掉旧草稿抑制态')
   assert.match(ui, /compose\(chips:[\s\S]*?dismissAssistantCompletion\(\)/, '会话切换/重绘收起')
-  assert.match(ui, /if \(sessionChange\) dismissAssistantCompletion\(true\)/, '会话切换清掉旧会话抑制态')
+  assert.match(ui, /if \(sessionChange\) \{\s*this\.noteWriter\.close\(\)\s*dismissAssistantCompletion\(true\)\s*\}/, '切换会话关闭创作草稿，同时清掉旧会话的补全抑制态')
   assert.match(completion, /exactOrDeleting = sameCh\s*&&\s*trigger\.from === dismissed\.from\s*&&\s*\(token === dismissed\.prefix \|\| dismissed\.prefix\.startsWith\(token\)\)/, '已完成的 token 按同位置/当前 token 保持抑制；换位与 Esc 后继续输入重新筛选')
   const main = read('src/main.ts')
   assert.match(main, /setupAssistantCompletion\(\{[\s\S]*?skills: \(\) => skillsSnapshotNow\(\)\.skills,/, '主装配把实时技能快照喂给斜杠补全（单独敲 / 也弹候选）')

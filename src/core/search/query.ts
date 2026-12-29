@@ -13,7 +13,7 @@ import { charsOf, hasHan, latinRuns } from './tokenizer.ts'
 import { isPropDefBlock, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { searchSourcesOf } from './document.ts'
-import { fuzzyLiteralRanges, pinyinMatchRange, sourcesTermsMatch, termsOf } from './pinyin-match.ts'
+import { fuzzyLiteralRanges, lowercaseWithRanges, pinyinMatchRange, sourcesTermsMatch, termsOf } from './pinyin-match.ts'
 
 /** FTS5 字符串字面量：引号内的 `"` 要翻倍，否则查询语法会当场报错 */
 function q(s: string): string {
@@ -228,14 +228,15 @@ interface Range {
 
 /** 查询词在文本里的**全部**出现位置（按起点排序；重叠的由切片时跳过） */
 function termRanges(text: string, terms: readonly string[]): Range[] {
-  const lower = text.toLowerCase()
+  const mapped = lowercaseWithRanges(text)
   const ranges: Range[] = []
   for (const term of terms) {
     let from = 0
-    while (from < lower.length) {
-      const at = lower.indexOf(term, from)
+    while (from < mapped.lower.length) {
+      const at = mapped.lower.indexOf(term, from)
       if (at < 0) break
-      ranges.push({ start: at, end: at + term.length })
+      const [start, end] = mapped.originalRange(at, at + term.length)
+      ranges.push({ start, end })
       from = at + term.length
     }
   }
@@ -257,6 +258,13 @@ function partsIn(text: string, ranges: readonly Range[], from: number, to: numbe
   }
   if (cursor < to) parts.push({ text: text.slice(cursor, to) })
   return parts
+}
+
+function splitsSurrogatePair(text: string, at: number): boolean {
+  if (at <= 0 || at >= text.length) return false
+  const before = text.charCodeAt(at - 1)
+  const after = text.charCodeAt(at)
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
 }
 
 /**
@@ -291,11 +299,16 @@ function hitRanges(text: string, input: string, fuzzy: boolean): Range[] {
 export function highlightSnippet(text: string, input: string, max = 96): TextPart[] {
   const ranges = hitRanges(text, input, false)
   const first = ranges[0]?.start ?? 0
-  const start = first > 24 ? first - 16 : 0
+  let start = first > 24 ? first - 16 : 0
+  if (splitsSurrogatePair(text, start)) start--
   let end = Math.min(text.length, start + max)
+  if (splitsSurrogatePair(text, end)) end++
   // 不让窗口正好切在命中片段中间：命中尾巴超出时把窗口往后推
   const overflowing = ranges.find((r) => r.start < end && r.end > end)
-  if (overflowing) end = Math.min(text.length, overflowing.end)
+  if (overflowing) {
+    end = Math.min(text.length, overflowing.end)
+    if (splitsSurrogatePair(text, end)) end++
+  }
 
   const parts = partsIn(text, ranges, start, end)
   if (start > 0) parts.unshift({ text: '…' })

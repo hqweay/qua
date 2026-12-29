@@ -19,7 +19,7 @@ import { MemoryKb } from '../src/core/kb/memory.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { mkBlock, isDeleted, type Block } from '../src/core/model/model.ts'
 import { dropRestoreMove, isBlankTrashEntry } from '../src/core/index.ts'
-import { trashOf } from '../src/core/model/tree.ts'
+import { canRestoreAtOrigin, trashOf } from '../src/core/model/tree.ts'
 import { type Run } from '../src/core/model/runs.ts'
 import { diff, forestFingerprint, replay } from '../src/core/kb/diff.ts'
 import type { Op } from '../src/core/kb/types.ts'
@@ -70,6 +70,29 @@ test('③ 删两次（先删子、再删父）⇒ 两条都在（两个独立的
   kb.tx((tx) => tx.remove('c1'))
   const ids = kb.trash().map((x) => x.id).sort()
   assert.deepEqual(ids, ['c1', 'g1'], `两次删除各进一条：${ids.join(',')}`)
+})
+
+test('原位恢复祖先判据：子先删、父后删时等父恢复；父恢复后子可独立恢复', () => {
+  const { kb, store } = fixture()
+  kb.tx((tx) => tx.remove('g1'))
+  kb.tx((tx) => tx.remove('c1'))
+
+  assert.equal(canRestoreAtOrigin(store.blocks, 'g1'), false, '删除祖先仍在时，子块不能原位恢复')
+  assert.ok(isDeleted(store.undoLookup().get('g1')!), '拒绝后子块自己的删除标记仍在')
+  assert.equal(kb.get('g1'), undefined, '拒绝后子块仍被祖先遮住')
+  assert.deepEqual(kb.trash().map((x) => x.id).sort(), ['c1', 'g1'], '拒绝不移除任何回收站条目')
+
+  assert.equal(canRestoreAtOrigin(store.blocks, 'c1'), true)
+  kb.tx((tx) => tx.restore('c1'))
+  assert.ok(kb.get('c1'), '先恢复父块使它可见')
+  assert.equal(kb.get('g1'), undefined, '父恢复不清除子块自己的删除标记')
+  assert.equal(canRestoreAtOrigin(store.blocks, 'g1'), true)
+  kb.tx((tx) => tx.restore('g1'))
+  assert.equal(kb.get('g1')?.id, 'g1', '父可见后恢复子块才会真正可见')
+  assert.equal(canRestoreAtOrigin(store.blocks, 'g1'), false, '已恢复的块不能再走回收站原位恢复')
+  assert.equal(canRestoreAtOrigin(store.blocks, 'c2'), false, '活动块不属于回收站原位恢复')
+  assert.equal(canRestoreAtOrigin(store.blocks, 'missing'), false, '不存在的 id 不可恢复')
+  assert.deepEqual(kb.trash(), [])
 })
 
 /* ------------------------------------------------------------ ② 能找回 */
@@ -143,6 +166,7 @@ test('拖拽恢复：源父也被删（嵌套回收站）时能移到可见目�
   kb.tx((tx) => tx.remove('g1'))
   kb.tx((tx) => tx.remove('c1'))
   assert.deepEqual(kb.trash().map((x) => x.id), ['c1', 'g1'])
+  assert.equal(canRestoreAtOrigin(store.blocks, 'g1'), false, '父块仍删除时不能原位恢复子块')
 
   const r = kb.tx((tx) => tx.restoreAt('g1', 'p2', 0))
   assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), ['g1'], '从被删祖先下拖出的块要在新位置可见')

@@ -14,7 +14,8 @@ import { CLI_AGENTS, agentDefinition, type AgentDefinition, type CliAgentId } fr
 import { normalizeAcpInstance, type AcpRegistryInstance } from './acp-registry.ts'
 import { resolveAcpRoute } from './acp-route.ts'
 import { runAcpConversation } from './acp-chat.ts'
-import { isAiQuotaText, isAiTimeoutText, isTransientAiConnectionText, type AiFailure, type AiRunStats } from './provider.ts'
+import type { AcpPermissionRequest } from './acp-permission.ts'
+import { isAiQuotaText, isAiTimeoutText, isTransientAiConnectionText, type AiChatImage, type AiFailure, type AiRunStats } from './provider.ts'
 import { isSafeOpenCodeVariant, openCodeVariantFromOptionId, reasoningCapability } from './reasoning.ts'
 import { withDegradedTurnContext, withTurnContextToolInstruction } from './prompt-context.ts'
 import {
@@ -138,6 +139,7 @@ export interface AgentRunResult {
 
 export interface AgentRunOptions {
   timeoutMs: number
+  acpProtocolVersion?: 1 | 2
   input?: string
   signal?: AbortSignal
   /** 仅追加/覆盖本次 spawn 的指定环境变量（不替换基础 PATH 等） */
@@ -157,7 +159,7 @@ export interface AgentRunOptions {
 /** 交互式 ACP 会话句柄：stdin 分行写 JSON-RPC，stdout 经 opts.onStdout 回传，进程结束 result resolve */
 export interface AgentAcpHandle {
   write: (text: string) => void
-  close: () => void
+  close: (outcome?: 'completed') => void
   readonly result: Promise<AgentRunResult>
 }
 
@@ -2238,6 +2240,7 @@ function classifyCliFailure(stderr: string, stdout: string, structuredError = ''
 
 export interface AgentChatRequest {
   agent: CliAgentId
+  requestPermission?: AcpPermissionRequest
   /** 提供方配置实例 id（主进程传入；不落盘） */
   configId?: string
   command?: string
@@ -2246,6 +2249,7 @@ export interface AgentChatRequest {
   /** 独立上下文（不拼进用户原文） */
   context?: string
   user: string
+  images?: readonly AiChatImage[]
   reasoning?: string
   mcp?: AgentMcpConfig
   externalMcp?: readonly AgentExternalMcpServer[]
@@ -2589,6 +2593,7 @@ export async function runAgentChat(
 export interface AcpChatRequest {
   /** 主进程按实例 id 从受信注册表解析后传入；核心再校验 enabled/id */
   instance: AcpRegistryInstance
+  requestPermission?: AcpPermissionRequest
   model: string
   /** 用户选中的原生模式 id；空/缺省不切换（跟随 Agent 当前模式） */
   mode?: string
@@ -2596,6 +2601,7 @@ export interface AcpChatRequest {
   /** 独立上下文（不拼进用户原文） */
   context?: string
   user: string
+  images?: readonly AiChatImage[]
   reasoning?: string
   mcp?: AgentMcpConfig
   externalMcp?: readonly AgentExternalMcpServer[]
@@ -2638,9 +2644,6 @@ export async function runAcpAgentChat(
     const effectiveUser = resumeSource?.user ?? req.user
     const effectiveSystem = resumeSource?.system ?? req.system
     const effectiveContext = resumeSource?.context ?? req.context
-    const mcpAvailable = sanitizeMcp(req.mcp) !== null
-    const systemText = withTurnContextToolInstruction(effectiveSystem ?? '', mcpAvailable)
-    const userText = withDegradedTurnContext(effectiveUser, mcpAvailable ? undefined : effectiveContext)
     let stableWorkDir: string | undefined
     let expectedNativeId: string | undefined
     if (nativeRequest !== undefined) {
@@ -2708,14 +2711,19 @@ export async function runAcpAgentChat(
       runAcp: (f, args, opts) => runAcp(f, args, opts as AgentRunOptions),
       file,
       args: route.args,
+      protocolVersion: instance.protocolVersion ?? 2,
+      ...(req.requestPermission ? { requestPermission: req.requestPermission } : {}),
       ...(workDir !== undefined ? { workDir } : {}),
       home: ops.home,
-      prompt: userText,
-      ...(systemText !== '' ? { system: systemText } : {}),
+      prompt: effectiveUser,
+      ...(req.images !== undefined ? { images: req.images } : {}),
+      ...(effectiveSystem !== undefined ? { system: effectiveSystem } : {}),
+      ...(effectiveContext !== undefined ? { context: effectiveContext } : {}),
       modelValue: acpModelConfigValue(req.model),
       ...(typeof req.mode === 'string' && req.mode.trim() !== '' ? { mode: req.mode.trim() } : {}),
       reasoningVariant,
-      mcpServers: acpMcpServers(req),
+      mcpServers: instance.tools === 'none' ? [] : acpMcpServers(req),
+      mcpPolicy: instance.tools === 'none' ? 'none' : 'advertised',
       timeoutMs: CLI_CHAT_TIMEOUT_MS,
       ...(req.signal ? { signal: req.signal } : {}),
       ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
@@ -2731,7 +2739,13 @@ export async function runAcpAgentChat(
               cwd: stableWorkDir,
               ...(expectedNativeId !== undefined ? { expectedNativeId } : {}),
               ...(nativeRequest.resumePrompt !== undefined
-                ? { resumePrompt: { user: userText, ...(systemText !== '' ? { system: systemText } : {}) } }
+                ? {
+                    resumePrompt: {
+                      user: effectiveUser,
+                      ...(effectiveSystem !== undefined ? { system: effectiveSystem } : {}),
+                      ...(effectiveContext !== undefined ? { context: effectiveContext } : {}),
+                    },
+                  }
                 : {}),
               policy: 'advertised' as const,
             },
@@ -2822,6 +2836,7 @@ async function runAgentChatBody(
   if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
   const def = agentDefinition(req.agent)
   const useAcp = req.agent === 'opencode' && typeof ops.runAcp === 'function'
+  if ((req.images?.length ?? 0) > 0 && !useAcp) return { ok: false, reason: 'images-unsupported' }
   const nativeRequest = req.nativeSession
   const nativeSupport = nativeRequest !== undefined ? nativeSessionSupport(req.agent, useAcp) : null
   const nativeProviderInstance = nativeRequest !== undefined && req.configId !== undefined
@@ -3158,13 +3173,17 @@ async function runAgentChatBody(
       file,
       args: ['acp'],
       provider: 'opencode-acp',
+      protocolVersion: 1,
+      ...(req.requestPermission ? { requestPermission: req.requestPermission } : {}),
       ...(acpEnv !== undefined ? { env: acpEnv } : {}),
       ...(workDir !== undefined ? { workDir } : {}),
       home: ops.home,
       prompt: finalUserPrompt,
+      ...(req.images !== undefined ? { images: req.images } : {}),
       modelValue: acpModelConfigValue(req.model),
       reasoningVariant: acpVariant,
       mcpServers: acpMcpServers(req),
+      mcpPolicy: 'legacy',
       timeoutMs: CLI_CHAT_TIMEOUT_MS,
       ...(req.signal ? { signal: req.signal } : {}),
       ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),

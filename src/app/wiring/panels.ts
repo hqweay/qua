@@ -133,6 +133,7 @@ import { ViewTab } from '../../ui/views/view-tab.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import { editorRun } from '../../view/editor/editor-run.ts'
+import { createIcon } from '../../view/icons.ts'
 import { whenRowsStill } from '../../view/row-motion.ts'
 import { renderAssetSource, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
@@ -608,7 +609,7 @@ export function setupPanels(deps: PanelsDeps) {
   /** 条件按**标签块 id**存：显示名现解析；'' ＝ 解析不到（标签删了），树那行说「已不存在，重新选」 */
   const tagLabel = (id: string): string => {
     const b = kb.get(id)
-    return b ? displayNameOf(b).trim() : ''
+    return b && hasList(b, 'tag') ? displayNameOf(b).trim() : ''
   }
 
   /**
@@ -961,6 +962,22 @@ export function setupPanels(deps: PanelsDeps) {
       openRef: (to, mods) => refClick({ to }, { ...mods, altKey: false }),
       /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
       activateAsset: activateAssetValue,
+      /** 图片属性缩略图右键：原子提升所点图片并记属性来源；其余图片保持原序。 */
+      assetContextMenu: (blockId, propId, ref, trigger) => {
+        layers.openMenu({
+          rows: [{
+            id: 'asset/set-cover',
+            label: t('ui.cover.setFromProperty'),
+            icon: 'lucide:image',
+            onActivate: () => { app.setAssetCover(blockId, propId, ref) },
+          }],
+          anchor: trigger.getBoundingClientRect(),
+          trigger,
+          width: MENU_WIDTHS.compact,
+          searchable: false,
+          onPick: () => undefined,
+        })
+      },
       /** 移除资产前先问一次（字节仍在资产库，可撤销） */
       confirm: (o) => layers.confirm(o),
       /** 引用值的脸：显式 `_icon` 优先，缺省回落角色图标（页/标签/定义各有自己的形） */
@@ -1338,12 +1355,8 @@ export function setupPanels(deps: PanelsDeps) {
    * （query / children）；embed 只有一个指针，铺轴会写到没人读的 `_views`。
    */
   let drawerTab: 'props' | 'view' = 'props'
-  let drawerSubheadEl: HTMLElement | null = null
-  let drawerTabsEl: HTMLElement | null = null
-  let drawerPropsBtn: HTMLButtonElement | null = null
   let drawerViewBtn: HTMLButtonElement | null = null
   let drawerBodyEl: HTMLElement | null = null
-  let drawerPropsPane: HTMLElement | null = null
   let drawerViewPane: HTMLElement | null = null
   let drawerViewTab: ViewTab | null = null
   /** 视图页钉在哪个块上；换块必须 dispose 旧轴面板（它的读闭包还指着旧 owner） */
@@ -1368,12 +1381,8 @@ export function setupPanels(deps: PanelsDeps) {
     drawerRootEl = null
     drawerFocusPropId = null
     drawerTab = 'props'
-    drawerSubheadEl = null
-    drawerTabsEl = null
-    drawerPropsBtn = null
     drawerViewBtn = null
     drawerBodyEl = null
-    drawerPropsPane = null
     drawerViewPane = null
   }
 
@@ -1414,55 +1423,31 @@ export function setupPanels(deps: PanelsDeps) {
   }
 
   function setDrawerTab(tab: 'props' | 'view'): void {
-    if (!drawerPropsPane || !drawerViewPane) return
-    if (tab === 'view' && !(drawerBlock() !== undefined && canDrawerView(drawerBlock()!))) return
+    if (!drawerRootEl || !drawerViewPane || !drawerViewBtn) return
+    const view = tab === 'view'
+    const b = view ? drawerBlock() : undefined
+    if (view && (!b || !canDrawerView(b))) return
     drawerTab = tab
-    const selected = (el: HTMLButtonElement | null, on: boolean): void => {
-      if (!el) return
-      el.setAttribute('aria-selected', on ? 'true' : 'false')
-    }
-    selected(drawerPropsBtn, tab === 'props')
-    selected(drawerViewBtn, tab === 'view')
-    drawerPropsPane.hidden = tab !== 'props'
-    drawerViewPane.hidden = tab !== 'view'
+    drawerViewBtn.replaceChildren(
+      createIcon(view ? 'arrow-left' : 'layout-list', 'sm'),
+      view ? t('ui.drawer.tabProps') : t('ui.drawer.tabView'),
+    )
+    drawerRootEl.hidden = view
+    drawerViewPane.hidden = !view
     if (drawerBodyEl) drawerBodyEl.scrollTop = 0
-    if (tab === 'view') {
-      const b = drawerBlock()
-      if (!b) return
-      if (drawerViewTab && drawerViewOwnerId !== b.id) disposeDrawerViews()
-      if (!drawerViewTab) drawerViewTab = buildViewTab({ kind: 'block', blockId: b.id })
-      drawerViewTab.sync()
+    if (!b) {
+      drawerPanel?.revealFields()
+      return
     }
+    if (drawerViewTab && drawerViewOwnerId !== b.id) disposeDrawerViews()
+    if (!drawerViewTab) drawerViewTab = buildViewTab({ kind: 'block', blockId: b.id })
+    drawerViewTab.sync()
   }
 
-  function syncDrawerTabs(): void {
-    const b = drawerBlock()
-    const can = b !== undefined && canDrawerView(b)
-    if (drawerSubheadEl) drawerSubheadEl.hidden = !can
+  function syncViewButton(b: Block): void {
+    const can = canDrawerView(b)
     if (drawerViewBtn) drawerViewBtn.hidden = !can
     if (!can && drawerTab === 'view') setDrawerTab('props')
-  }
-
-  function buildDrawerTabs(subhead: HTMLElement): void {
-    drawerSubheadEl = subhead
-    subhead.hidden = true
-    drawerTabsEl = document.createElement('div')
-    drawerTabsEl.className = 'drawer-tabs'
-    drawerTabsEl.setAttribute('role', 'tablist')
-    const mk = (tab: 'props' | 'view', label: string): HTMLButtonElement => {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'drawer-tab'
-      btn.setAttribute('role', 'tab')
-      btn.dataset.tab = tab
-      btn.textContent = label
-      btn.addEventListener('click', () => setDrawerTab(tab))
-      drawerTabsEl?.append(btn)
-      return btn
-    }
-    drawerPropsBtn = mk('props', t('ui.drawer.tabProps'))
-    drawerViewBtn = mk('view', t('ui.drawer.tabView'))
-    subhead.append(drawerTabsEl)
   }
 
   /** 库一变就跟着刷；抽屉已被关掉就顺手清状态 */
@@ -1478,7 +1463,8 @@ export function setupPanels(deps: PanelsDeps) {
       clearDrawerState()
       return
     }
-    syncDrawerTabs()
+    layers.setDrawerTitle(blockLabel(b, (id) => kb.get(id)))
+    syncViewButton(b)
     drawerPanel.render()
     if (drawerTab === 'view') drawerViewTab?.sync()
   }
@@ -1577,17 +1563,13 @@ export function setupPanels(deps: PanelsDeps) {
       clearDrawerState()
       return
     }
-    disposeDrawerViews()
-    drawerTab = 'props'
+    clearDrawerState()
     drawerBlockId = blockId
     drawerFocusPropId = focusPropId ?? null
-    drawerSubheadEl = null
-    drawerTabsEl = null
-    drawerPropsBtn = null
-    drawerViewBtn = null
-    drawerBodyEl = null
-    drawerPropsPane = null
-    drawerViewPane = null
+    drawerViewBtn = document.createElement('button')
+    drawerViewBtn.type = 'button'
+    drawerViewBtn.className = 'drawer-view-toggle'
+    drawerViewBtn.addEventListener('click', () => setDrawerTab(drawerTab === 'props' ? 'view' : 'props'))
     // 稳定管理面打开时，先撤掉瞬态的视图浮层：两份面板同时改同一个 owner 会互相盖住。
     // 宿主面（搜索浮层这类常驻工作面）不撤——抽屉是住在它上面做事，拆掉宿主等于点了没反应。
     if (!layers.popoverHostsMenus()) layers.closePopover()
@@ -1611,7 +1593,6 @@ export function setupPanels(deps: PanelsDeps) {
         viewPane.className = 'drawer-pane drawer-pane-view'
         viewPane.hidden = true
         drawerBodyEl = host
-        drawerPropsPane = propsPane
         drawerViewPane = viewPane
         const panel = new PropertiesPanel(
           { root, title: titleEl, body, add },
@@ -1626,13 +1607,13 @@ export function setupPanels(deps: PanelsDeps) {
         drawerRootEl = propsPane
         host.append(propsPane, viewPane)
         panel.render()
-        syncDrawerTabs()
+        syncViewButton(b)
         setDrawerTab('props')
       },
       {
-        subhead: buildDrawerTabs,
+        headAction: drawerViewBtn,
         // 任何一条出口关抽屉都当场清状态（✕／Esc／点外／块被删），不靠下一次 store 变更顺手带走
-        onClose: () => clearDrawerState(),
+        onClose: clearDrawerState,
       },
     )
     // 抽屉此时已挂进文档（`openDrawer` 同步 append），焦点才落得住

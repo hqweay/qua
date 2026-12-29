@@ -34,7 +34,8 @@ import {
   normalizeAssistantModelSwitchNotice,
   type AssistantContextHandoffNotice, type AssistantModelEndpoint, type AssistantModelSwitchNotice,
 } from './assistant-model-memory.ts'
-import { normalizeAiSubagents, type AiSubagentInfo } from './subagents.ts'
+import { normalizeAiSubagents, settleRunningAiSubagents, type AiSubagentInfo } from './subagents.ts'
+import { normalizeAiPlan, type AiPlan } from './plan.ts'
 
 export const ASSISTANT_SESSION_MAX = 50
 export const ASSISTANT_SESSION_DRAFT_MAX = 20000
@@ -90,6 +91,8 @@ export interface AssistantSessionMessage {
   tools?: AiToolInfo[]
   /** 本轮提供方原生子代理的真实进度与回复（只有状态时无正文） */
   subagents?: AiSubagentInfo[]
+  /** 本轮提供方结构化计划快照；未提供时缺省，不从回答正文推断 */
+  plan?: AiPlan
   /** 发送时原库 id（旧会话缺省不推断；跨库交接/子代理上下文均据此隔离） */
   libraryId?: string
   /** 本轮真实耗时（毫秒）；旧会话缺省 */
@@ -116,7 +119,7 @@ export type AssistantSessionMaterials =
 
 export type AssistantChildThreadSource = 'delegated' | 'native' | 'tool'
 export type AssistantChildThreadMode = 'native' | 'local'
-export type AssistantChildThreadStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+export type AssistantChildThreadStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'unreported'
 
 /** 子智能体独立续聊的元信息（随设备态会话持久化，不含凭据）。 */
 export interface AssistantChildThreadMeta {
@@ -417,6 +420,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const modelSwitch = contextHandoff ? undefined : normalizeAssistantModelSwitchNotice(o.modelSwitch)
     const tools = normalizeMessageTools(o.tools)
     const subagents = normalizeAiSubagents(o.subagents)
+    const plan = normalizeAiPlan(o.plan)
     const libraryId = text(o.libraryId).trim().slice(0, 200)
     const workMs = typeof o.workMs === 'number' && Number.isFinite(o.workMs) && o.workMs >= 0
       ? Math.floor(o.workMs) : undefined
@@ -438,6 +442,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(contextHandoff ? { contextHandoff } : modelSwitch ? { modelSwitch } : {}),
       ...(tools.length ? { tools } : {}),
       ...(subagents.length ? { subagents } : {}),
+      ...(plan ? { plan } : {}),
       ...(libraryId !== '' ? { libraryId } : {}),
       ...(workMs !== undefined ? { workMs } : {}),
       ...(askedAt !== null ? { askedAt } : {}),
@@ -516,7 +521,7 @@ function normalizePendingRun(raw: unknown): AssistantPendingRun | undefined {
 }
 
 const CHILD_SOURCES: readonly AssistantChildThreadSource[] = ['delegated', 'native', 'tool']
-const CHILD_STATUSES: readonly AssistantChildThreadStatus[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted']
+const CHILD_STATUSES: readonly AssistantChildThreadStatus[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'unreported']
 const SAFE_CHILD_ID = /^[A-Za-z0-9._:-]{1,200}$/
 
 function childThreadHash(input: string): string {
@@ -702,15 +707,8 @@ function closeStaleRunningSubagents(
   const next = messages.map(message => {
     if (!message.subagents?.some(item => item.status === 'running')) return message
     const at = message.answeredAt ?? message.askedAt
-    const subagents = message.subagents.map(item => {
-      if (item.status !== 'running') return item
-      changed = true
-      return {
-        ...item,
-        status: 'cancelled' as const,
-        ...(at !== undefined && item.completedAt === undefined ? { completedAt: at } : {}),
-      }
-    })
+    const subagents = settleRunningAiSubagents(message.subagents, 'unreported', at)
+    if (subagents !== message.subagents) changed = true
     return { ...message, subagents }
   })
   return { messages: changed ? next : messages as AssistantSessionMessage[], changed }

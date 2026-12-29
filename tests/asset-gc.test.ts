@@ -92,6 +92,15 @@ test('全部被引用：没有可清理项，可释放 0', () => {
   assert.equal(scan.totalBytes, 50)
 })
 
+test('可识别的大写内部 hash 不会把小写库内资产误判为未引用', () => {
+  const hash = 'ab'.repeat(32)
+  const b = mkBlock('附件属性')
+  b.props = { assetField: hash.toUpperCase() }
+  const scan = scanUnusedAssets([b], [meta(hash)])
+  assert.equal(scan.referencedCount, 1)
+  assert.equal(scan.unusedCount, 0)
+})
+
 test('索引里同一 hash 的重复行只计一次；未引用项按 hash 稳定排序', () => {
   const scan = scanUnusedAssets([], [meta(H(9), 5), meta(H(2), 7), meta(H(9), 5)])
   assert.deepEqual(scan.unused.map((a) => a.hash), [H(2), H(9)])

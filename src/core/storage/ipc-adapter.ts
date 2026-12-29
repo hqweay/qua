@@ -18,6 +18,7 @@ import type { CommitBatch, SaveResult, StoragePort } from './port.ts'
 import { createSerialQueue } from './queue.ts'
 import type { RowWrite } from './db-rows.ts'
 import type { ReviewedResult, ReviewedWrite } from './library-reads.ts'
+import type { AiHttpProtocol } from '../ai/config.ts'
 
 export function sendReviewed(
   send: NonNullable<LibraryBridge['saveReviewed']>,
@@ -167,7 +168,7 @@ export interface LibraryBridge {
    * **AI 调用**（主进程发请求；CSP 的 `connect-src 'self'` 让渲染层到不了外部端点）。
    * 密钥从钥匙串进主进程、**不回渲染层**：这里只回「连接正常」或失败原因。
    */
-  aiProbe?(cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown>
+  aiProbe?(cfg: { id: string; baseUrl: string; model?: string; protocol?: AiHttpProtocol }): Promise<unknown>
   /** 读取 CLI Agent 的实际额度（主进程读官方 CLI/凭据；只回窗口与失败码） */
   aiQuotaRead?(req: { configId: string; agent?: string; command?: string }): Promise<unknown>
   aiCancel?(runId: string): void
@@ -179,6 +180,7 @@ export interface LibraryBridge {
     runId?: string
     configId: string
     baseUrl: string
+    protocol?: AiHttpProtocol
     model: string
     user: string
     system?: string
@@ -264,6 +266,8 @@ export interface LibraryBridge {
   aiAgentsDetect?(overrides?: Record<string, string>, force?: boolean): Promise<unknown>
   /** 探测已启用的通用 ACP 实例能力（只发 initialize + 空 session/new，不回传凭据） */
   aiAcpProbe?(instance: unknown): Promise<unknown>
+  aiAcpAuthenticate?(instance: unknown, methodId: string): Promise<unknown>
+  aiAcpCatalog?(): Promise<import('../ai/acp-catalog.ts').AcpCatalogResult>
   /** 把用户手动配置的 ACP 实例表同步给主进程（聊天只按 id 解析，不信任请求里的命令） */
   aiAcpRegistrySync?(instances: unknown): Promise<unknown>
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
@@ -405,7 +409,7 @@ export interface LibraryBridge {
    * 这个接口只有桌面宿主会实现（web 宿主根本没有库面），所以是必有格。
    */
   getSetting(key: string): Promise<unknown>
-  setSetting(key: string, value: string): Promise<unknown>
+  setSetting(key: string, value: string, changes?: string): Promise<unknown>
 
   /**
    * 整库快照（主进程 `VACUUM INTO` 到库目录的 `backups/`）。返回快照路径。

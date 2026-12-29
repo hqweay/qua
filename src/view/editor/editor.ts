@@ -103,6 +103,7 @@ import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
 import { currentDraggedBlockIds, currentDraggedId } from '../dnd.ts'
 import { withFoldMotion } from './fold-motion.ts'
+import { withEditMotion, withHistoryMotion } from './edit-motion.ts'
 import { plateRows } from './row-plate.ts'
 import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
@@ -220,7 +221,7 @@ import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { TagNav } from './tag-nav.ts'
 import type { TagNavState } from './tag-nav-core.ts'
-import { braceCloze, selectedClozes, tryCardMarker } from './card-ops.ts'
+import { braceCloze, selectedClozes, tryCardMarker, withCardTagCleanup } from './card-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -1336,7 +1337,8 @@ export class BlockEditor {
       // 「活动编辑器」兜底会把跨表面的一笔写记到别的编辑器头上，那台就跳过重画，
       // 界面停在拖拽前。
       const task = (tx: Tx) => {
-        const r = fn(this.noStructure ? lockedTx(tx) : tx)
+        const edit = withCardTagCleanup(this, tx)
+        const r = fn(this.noStructure ? lockedTx(edit) : edit)
         this.struct.keepWritableSlots(tx)
         return r
       }
@@ -1883,8 +1885,7 @@ export class BlockEditor {
    * 里层编辑岛都算），这个回答「这一键该不该按编辑器导航处理」。块选区是**全局**状态
    * （点进输入框它也还在），所以它会喂两处闸，因为两条路的 `when` 精度不同：
    * · 块选区的键（⌫／Tab／Esc／↑↓…）走 ctx `blockSelectionKeys`，闸在**派发**那一步；
-   * · 文本态方向键的 `when` 只到 `editorTextFocus`（含输入框），闸只能在命令里
-   *   （`moveAdjacentBlock` 开场那道），否则输入框里的 ↑ 会动正文光标。
+   * · 文本态方向键还要在 `moveAdjacentBlock` 开场确认光标属于正文，不能从里层编辑岛抢走光标。
    * 两处读的是**同一个判据**（这个方法），不各算一份。
    */
   ownsCaretSurface(): boolean {
@@ -3905,6 +3906,8 @@ export class BlockEditor {
        */
       const nextSel = selResult ?? null
       this.sel = this.bsel.hasBlockSelection() ? null : nextSel
+      const sameRow = prevCaretId && this.sel?.aBlock === prevCaretId && this.sel.hBlock === prevCaretId
+      const before = sameRow ? this.blockEl(prevCaretId)?.getBoundingClientRect() : undefined
       this.reloadFromStore(false)
       const mirrorTarget =
         nextSel?.aBlock ??
@@ -3921,6 +3924,7 @@ export class BlockEditor {
           if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
           else this.restoreSel()
         } else {
+          if (before && prevCaretId) this.render.keepInputVisible(prevCaretId, before)
           this.restoreSel()
           this.landAfterHistory(prevCaretId, prevRow)
         }
@@ -3939,8 +3943,10 @@ export class BlockEditor {
     }
     const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
     if (!r) return
-    this.events.undoOps?.(r.ops)
-    applyResult(r.sel)
+    withHistoryMotion(this, dir, r.ops, () => {
+      this.events.undoOps?.(r.ops)
+      applyResult(r.sel)
+    })
   }
 
   /**
@@ -4338,22 +4344,24 @@ export class BlockEditor {
      * 被吃掉的块走**原位软删**（与合并同一口径），可恢复；正文先清空——
      * 末块的字已经搬进首块，留着就是库里有两份同一句话。身份块（查询/日记）不碰正文。
      */
-    this.write((tx) => {
-      tx.patch(plan.headId, (b) => writeBlockContent(b, plan.content))
-      for (const id of plan.removeIds) {
-        const b = this.store.find(id)
-        if (b && canWriteText(b)) tx.patch(id, (x) => writeBlockContent(x, []))
-        tx.remove(id)
-      }
+    withEditMotion(this, () => {
+      this.write((tx) => {
+        tx.patch(plan.headId, (b) => writeBlockContent(b, plan.content))
+        for (const id of plan.removeIds) {
+          const b = this.store.find(id)
+          if (b && canWriteText(b)) tx.patch(id, (x) => writeBlockContent(x, []))
+          tx.remove(id)
+        }
+      })
+      this.finishUndoEntry('delete', Date.now(), opts)
+      const loc = locate(this.doc, caretId)
+      this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
+      this.renderAll()
+      this.placeCaret(caretId, Math.min(r.startOff, loc ? plainLen(loc.block.content) : 0))
+      // 先写 sel 再 placeCaret 同一位置时 placeCaret 的变更判定吞通知 ⇒ 这里直接宣布
+      this.events.selChange?.()
+      this.emitChange('struct')
     })
-    this.finishUndoEntry('delete', Date.now(), opts)
-    const loc = locate(this.doc, caretId)
-    this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
-    this.renderAll()
-    this.placeCaret(caretId, Math.min(r.startOff, loc ? plainLen(loc.block.content) : 0))
-    // 先写 sel 再 placeCaret 同一位置时 placeCaret 的变更判定吞通知 ⇒ 这里直接宣布
-    this.events.selChange?.()
-    this.emitChange('struct')
     return caretId
   }
 
@@ -4686,6 +4694,7 @@ export class BlockEditor {
      *    它记的是「改动之前」的选区与这一动作的捕获袋。
      */
     const wasReference = isEmbedBlock(block)
+    const propsRev = this.store.propsRevision
     this.beginUndoEntry()
     this.write((tx) => {
       tx.patch(id, (b) => writeBlockContent(b, next))
@@ -4700,7 +4709,7 @@ export class BlockEditor {
       this.contentRepaintPending.delete(id)
       // 镜像身份翻转会改变整行的 gutter、data-embed/data-mirror 属性与身体节点，
       // 必须整行重装（keepGutter=false），否则 patchRowText 快路会直接跳过并停留在普通引用。
-      this.renderBlock(id, !mirrorFlipped)
+      this.renderBlock(id, !mirrorFlipped && propsRev === this.store.propsRevision)
       if (!wasReference && this.isLiveAutoMirrorRow(id)) {
         // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
         if (this.selectMirrorElement(id)) this.focusSelf({ preventScroll: true })
@@ -6699,13 +6708,15 @@ export class BlockEditor {
         })
       : {}
     const native = s && !isCollapsed(s) ? document.getSelection() : null
+    const active = document.activeElement
     return {
       ...blockKeys,
       // 键盘转换只认真正持有焦点的正文选区；表单/代码岛不能借上一次的模型选区改字。
-      editorRangeFocus: document.activeElement === this.container && Boolean(native && !native.isCollapsed &&
+      editorRangeFocus: active === this.container && Boolean(native && !native.isCollapsed &&
         this.container.contains(native.anchorNode) && this.container.contains(native.focusNode)),
       focus: 'editor',
-      editorTextFocus: document.activeElement === this.container || this.container.contains(document.activeElement),
+      // 容器里的原生控件也能持有焦点。把它们当成正文会让回车拆块、Tab 缩进。
+      editorTextFocus: this.container.contains(active) && !active?.matches('button, input, select, textarea'),
       selectionEmpty: s ? s.aBlock === s.hBlock && s.aOff === s.hOff : true,
       /** 跨块划字：Esc 把它切成同批块（与 Tab 的结构作用域同一份派生） */
       textSelectionCrossesBlocks: !this.bsel.hasBlockSelection() && Boolean(s && s.aBlock !== s.hBlock),

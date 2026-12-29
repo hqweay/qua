@@ -23,6 +23,7 @@ export interface PanelDeps {
   view: () => PanelView | null
   merge: (ids: readonly string[]) => void
   split: (id: string) => void
+  unmakeArrow: () => void
   ask: (id: string | null, q: string) => void
   setEach: (on: boolean) => void
   setRest: (rest: QuizRest) => void
@@ -79,6 +80,9 @@ export class CardPanel {
     for (const a of v.asks) this.host.append(this.askLine(a))
     this.host.append(this.askLine(null))
     const acts = this.el('div', 'card-panel-acts')
+    if (v.cards.some(({ card }) => card.kind === 'forward' || card.kind === 'back' || card.kind === 'item')) {
+      acts.append(this.button('card-tool', t('ui.card.unmakeArrow'), this.deps.unmakeArrow))
+    }
     if (v.image) acts.append(this.button('card-tool', t(v.masked ? 'ui.mask.edit' : 'cmd.card.masks'), this.deps.masks))
     acts.append(this.button('card-tool', t('menu.label.writeNote'), this.deps.note))
     const many = v.cards.filter((c) => c.card.kind === 'cloze' || c.card.kind === 'item' || c.card.kind === 'mask').length > 1

@@ -2,12 +2,14 @@
  * **封面**：画廊卡的脸，也用于单主体屏根行（页／标签／聚焦块）顶部的可选封面横幅。
  *
  * 两块口径合成一条：
- *   · 画廊卡自动取图（`coverAssetOf`）：身体槽 → 行内首图；钉了一栏只认那一栏；
+ *   · 画廊卡自动取图（`coverAssetOf`）：首个有值图片属性 → 身体槽 → 行内首图；
+ *     钉了一栏只认那一栏；
  *   · 根行封面（`_cover`）：来源是**某一格属性**（属性定义块 id），值里的第一枚合法
  *     asset 引用（内态 hash 或外链）＝封面；多值属性只取第一枚，不另造「第二套封面」。
  *
  * 封面配置住块自身（系统属性 `_cover`），随普通属性格落盘／同步／撤销：
- *   `{ prop, h?, y? }` —— `h` 是横幅高度 px，`y` 是 `object-position` 垂直百分比。
+ *   `{ prop?, off?, h?, y? }` —— `prop` 是钉选来源；`off` 持久关闭自动首图；
+ *   `h` 是横幅高度 px，`y` 是 `object-position` 垂直百分比。
  * 缺省值不落盘（`h: 200`、`y: 50` 读侧补）；坏形状读侧宽容（按缺省/缺席），
  * 写侧由 `SYSTEM_PROP_CHECKS` 用 `isCoverConfig` 同一份判据把守。
  *
@@ -17,7 +19,7 @@
 import { assetViewUsable, isImageMime, type AssetView } from '../infra/assets.ts'
 import { sameValue } from '../infra/same-value.ts'
 import { assetOf, isDeleted, isPropDefBlock, prop, type Block } from '../model/model.ts'
-import { assetRefsOf, formatOf, isImageAssetRow, propKindOf, propLabel, type FieldRow } from '../props/props.ts'
+import { assetRefsOf, fieldRows, formatOf, isImageAssetRow, propKindOf, propLabel, type FieldRow, type RowDerive } from '../props/props.ts'
 
 /** 一块选定的封面来源属性里第一枚合法图片引用；给了 `find` 时顺带校验它确实是图片属性。 */
 function coverRefOfProp(
@@ -36,7 +38,7 @@ function coverRefOfProp(
 /**
  * 画廊卡的封面取图：视图显式选择就是「这张视图按这个字段取图」的指令。
  *
- * 优先级：视图 `coverProp` > 块自己的 `_cover.prop` > 自动身体槽／行内首图。
+ * 优先级：视图 `coverProp` > 块自己的 `_cover.prop` > 首个有值图片属性 > 身体槽／行内首图。
  * 视图不选（`''` 或缺省）时沿用块自己的来源，块也没有才自动。
  * 两种显式来源为空／悬空／非图片属性时都不回退到下一层——那是「按选定的那一栏它
  * 没有封面」这个事实，换一张图读起来像选错了栏；`find` 把非图片属性挡在来源之外。
@@ -45,14 +47,38 @@ export function coverAssetOf(
   block: Block,
   pin?: string,
   find?: (id: string) => Block | undefined,
+  firstImageProp = '',
 ): string {
   if (pin !== undefined && pin !== '') return coverRefOfProp(block, pin, find)
+  if (coverConfigOf(block)?.off === true) return ''
   const recordProp = coverConfigOf(block)?.prop
   if (recordProp) return coverRefOfProp(block, recordProp, find)
+  if (firstImageProp !== '') return firstImageProp
   const body = assetOf(block)
   if (body !== '') return body
   for (const run of block.content) if (run.t === 'asset') return run.asset
   return ''
+}
+
+/** 首个有值图片属性里的第一张图（`FieldRow` 顺序就是属性定义顺序）。 */
+export function firstImageAssetOf(rows: readonly FieldRow[]): string {
+  const row = firstImageRowOf(rows)
+  return row ? assetRefsOf(row.value)[0] ?? '' : ''
+}
+
+function firstImageRowOf(rows: readonly FieldRow[]): FieldRow | undefined {
+  for (const row of rows) {
+    if (row.filled && isImageAssetRow(row) && assetRefsOf(row.value)[0] !== undefined) return row
+  }
+  return undefined
+}
+
+/** 稳定地把有图项放前面；组内次序保持传入顺序。 */
+export function imagesFirst<T>(items: readonly T[], hasImage: (item: T) => boolean): T[] {
+  const withImage: T[] = []
+  const withoutImage: T[] = []
+  for (const item of items) (hasImage(item) ? withImage : withoutImage).push(item)
+  return [...withImage, ...withoutImage]
 }
 
 /** 块上的封面配置（系统属性）；值域见 `isCoverConfig`／`coverConfigOf`。 */
@@ -70,8 +96,10 @@ export const COVER_Y_STEP = 5
 export const COVER_KEY_BOOST = 4
 
 export interface CoverConfig {
-  /** 来源属性定义块 id（非空；值里的第一枚合法 asset 引用＝封面） */
-  prop: string
+  /** 来源属性定义块 id（值里的第一枚合法 asset 引用＝封面）；缺省表示自动首图 */
+  prop?: string
+  /** 用户明确关闭自动封面时为 true；与来源属性互斥 */
+  off?: true
   /** 横幅高度 px（缺省 200） */
   h?: number
   /** object-position 垂直百分比 0–100（缺省 50；0 露顶，100 露底） */
@@ -79,8 +107,10 @@ export interface CoverConfig {
 }
 
 export interface CoverPatch {
-  /** `null`／空串＝清除整份封面配置（h/y 一起摘）；省略＝不动来源 */
+  /** `null`／空串＝回到自动来源；省略＝不动来源 */
   prop?: string | null
+  /** 是否显示封面；false 持久关闭，true 回到自动首图；选来源也会隐含开启 */
+  enabled?: boolean
   /** `null`＝回到缺省高度；省略＝不动 */
   height?: number | null
   /** `null`＝回到缺省位置；省略＝不动 */
@@ -92,16 +122,18 @@ export function isCoverConfig(v: unknown): v is CoverConfig {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const r = v as Record<string, unknown>
   for (const k of Object.keys(r)) {
-    if (k !== 'prop' && k !== 'h' && k !== 'y') return false
+    if (k !== 'prop' && k !== 'off' && k !== 'h' && k !== 'y') return false
   }
-  if (typeof r.prop !== 'string' || r.prop.trim() === '') return false
+  if ('prop' in r && (typeof r.prop !== 'string' || r.prop.trim() === '')) return false
+  if ('off' in r && r.off !== true) return false
+  if (r.off === true && 'prop' in r) return false
   if ('h' in r) {
     if (typeof r.h !== 'number' || !Number.isFinite(r.h) || r.h < COVER_MIN_HEIGHT || r.h > COVER_MAX_HEIGHT) return false
   }
   if ('y' in r) {
     if (typeof r.y !== 'number' || !Number.isFinite(r.y) || r.y < COVER_MIN_Y || r.y > COVER_MAX_Y) return false
   }
-  return true
+  return 'prop' in r || r.off === true || 'h' in r || 'y' in r
 }
 
 export function clampCoverHeight(n: number): number {
@@ -117,9 +149,11 @@ export function clampCoverY(n: number): number {
 /** 把配置归一化成落盘形状：缺省值不落盘，数值夹进合法区间。 */
 export function canonicalCoverConfig(cfg: CoverConfig | undefined): CoverConfig | undefined {
   if (!cfg) return undefined
-  const propId = cfg.prop.trim()
-  if (propId === '') return undefined
-  const out: CoverConfig = { prop: propId }
+  const propId = cfg.prop?.trim() ?? ''
+  if (cfg.off !== true && propId === '' && cfg.h === undefined && cfg.y === undefined) return undefined
+  const out: CoverConfig = {}
+  if (cfg.off === true) out.off = true
+  else if (propId !== '') out.prop = propId
   if (cfg.h !== undefined) {
     const h = clampCoverHeight(cfg.h)
     if (h !== COVER_DEFAULT_HEIGHT) out.h = h
@@ -128,7 +162,7 @@ export function canonicalCoverConfig(cfg: CoverConfig | undefined): CoverConfig 
     const y = clampCoverY(cfg.y)
     if (y !== COVER_DEFAULT_Y) out.y = y
   }
-  return out
+  return Object.keys(out).length === 0 ? undefined : out
 }
 
 /** 读侧宽容取法：坏值按缺席处理，数值夹进合法区间，缺省值不返回。 */
@@ -137,8 +171,11 @@ export function coverConfigOf(b: Block | null | undefined): CoverConfig | undefi
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const r = raw as Record<string, unknown>
   const propId = typeof r.prop === 'string' ? r.prop.trim() : ''
-  if (propId === '') return undefined
-  const out: CoverConfig = { prop: propId }
+  const off = r.off === true && propId === ''
+  if (!off && propId === '' && typeof r.h !== 'number' && typeof r.y !== 'number') return undefined
+  const out: CoverConfig = {}
+  if (off) out.off = true
+  else if (propId !== '') out.prop = propId
   if (typeof r.h === 'number' && Number.isFinite(r.h)) {
     const h = clampCoverHeight(r.h)
     if (h !== COVER_DEFAULT_HEIGHT) out.h = h
@@ -167,10 +204,19 @@ export function applyCoverPatch(b: Block, patch: CoverPatch): boolean {
   let next: CoverConfig | undefined = before ? { ...before } : undefined
   if ('prop' in patch) {
     const p = typeof patch.prop === 'string' ? patch.prop.trim() : ''
-    if (p === '') next = undefined
-    else if (next) next.prop = p
+    if (p === '') {
+      if (next) { delete next.prop; delete next.off }
+    }
+    else if (next) { next.prop = p; delete next.off }
     else next = { prop: p }
   }
+  if ('enabled' in patch) {
+    if (patch.enabled === false) {
+      if (next) { delete next.prop; next.off = true }
+      else next = { off: true }
+    } else if (patch.enabled === true && next) delete next.off
+  }
+  if (('height' in patch || 'y' in patch) && !next) next = {}
   if ('height' in patch) {
     if (patch.height === null) {
       if (next) delete next.h
@@ -297,40 +343,74 @@ export function coverDisplayOf(
   refView: (ref: string) => AssetView,
   /** 临时预览首图（拖拽重排途中）；省略＝按值里的首枚引用。 */
   firstRefOverride?: string,
+  /** 自动来源属性；由调用方按块的 field rows 派生。 */
+  automaticProp = '',
 ): CoverDisplay {
   const cfg = coverConfigOf(block)
-  if (!cfg) return { state: 'none' }
-  const height = cfg.h ?? COVER_DEFAULT_HEIGHT
-  const y = cfg.y ?? COVER_DEFAULT_Y
-  const def = find(cfg.prop)
+  if (cfg?.off === true) return { state: 'none' }
+  const sourceProp = cfg?.prop ?? automaticProp
+  if (!sourceProp) return { state: 'none' }
+  const height = cfg?.h ?? COVER_DEFAULT_HEIGHT
+  const y = cfg?.y ?? COVER_DEFAULT_Y
+  const def = find(sourceProp)
   if (!def || isDeleted(def) || !isPropDefBlock(def)) {
-    return { state: 'fallback', reason: 'dangling', prop: cfg.prop, label: cfg.prop, count: 0, y }
+    return { state: 'fallback', reason: 'dangling', prop: sourceProp, label: sourceProp, count: 0, y }
   }
-  const label = propLabel(def) || cfg.prop
+  const label = propLabel(def) || sourceProp
   if (propKindOf(def) !== 'asset') {
-    return { state: 'fallback', reason: 'not-asset', prop: cfg.prop, label, count: 0, y }
+    return { state: 'fallback', reason: 'not-asset', prop: sourceProp, label, count: 0, y }
   }
-  const refs = assetRefsOf(block.props?.[cfg.prop])
+  const refs = assetRefsOf(block.props?.[sourceProp])
   const ref = firstRefOverride || refs[0] || ''
   if (ref === '') {
-    return { state: 'fallback', reason: 'empty', prop: cfg.prop, label, count: 0, y }
+    return { state: 'fallback', reason: 'empty', prop: sourceProp, label, count: 0, y }
   }
   const view = refView(ref)
   if (view.state === 'pending') {
-    return { state: 'pending', prop: cfg.prop, label, ref, count: refs.length, height, y }
+    return { state: 'pending', prop: sourceProp, label, ref, count: refs.length, height, y }
   }
   if (assetViewUsable(view)) {
     if (view.mime !== undefined && !isImageMime(view.mime)) {
-      return { state: 'fallback', reason: 'not-image', prop: cfg.prop, label, count: refs.length, y }
+      return { state: 'fallback', reason: 'not-image', prop: sourceProp, label, count: refs.length, y }
     }
-    return { state: 'ready', prop: cfg.prop, label, ref, count: refs.length, url: view.url, height, y }
+    return { state: 'ready', prop: sourceProp, label, ref, count: refs.length, url: view.url, height, y }
   }
   return {
     state: 'fallback',
     reason: view.state === 'missing' ? 'missing' : 'unavailable',
-    prop: cfg.prop,
+    prop: sourceProp,
     label,
     count: refs.length,
     y,
   }
+}
+
+/** 当前块自动封面属性：按直接标签声明及块自身字段顺序，取首个已填图片属性。 */
+export function automaticCoverPropOf(block: Block, forest: readonly Block[], derive?: RowDerive): string {
+  return firstImageRowOf(fieldRows(block, forest, derive))?.propId ?? ''
+}
+
+/** 多值图片属性中将已存在的引用移到首位；其它项顺序不变；单值／缺席返回 undefined。 */
+export function assetRefsWithFirst(value: unknown, ref: string): string[] | undefined {
+  const refs = assetRefsOf(value)
+  const index = refs.indexOf(ref)
+  if (refs.length < 2 || index <= 0) return undefined
+  const next = [...refs]
+  next.splice(index, 1)
+  next.unshift(ref)
+  return next
+}
+
+/** 将已存在的图片设为封面：首图顺序与来源配置合并为同一个块补丁。 */
+export function applyAssetCover(block: Block, propId: string, ref: string): boolean {
+  if (!propId || !ref) return false
+  const refs = assetRefsOf(block.props?.[propId])
+  if (!refs.includes(ref)) return false
+  const reordered = assetRefsWithFirst(block.props?.[propId], ref)
+  const probe: Block = { ...block, ...(block.props ? { props: { ...block.props } } : {}) }
+  if (reordered) probe.props = { ...(probe.props ?? {}), [propId]: reordered }
+  const coverChanged = applyCoverPatch(probe, { prop: propId })
+  if (!reordered && !coverChanged) return false
+  block.props = probe.props
+  return true
 }

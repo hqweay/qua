@@ -66,6 +66,15 @@
   font: inherit;
 }
 
+/* 句子里的下拉词本身透明；Windows 原生选单不能把透明底与主题文字一起带进弹层。 */
+.ui-pick :is(option, optgroup) {
+  background-color: var(--ui-surface-raised);
+  color: var(--ui-text);
+}
+.ui-pick :is(option, optgroup):disabled {
+  color: var(--ui-text-tertiary);
+}
+
 /* 开放目录的单元格按钮（`ui/chrome/dir-pick.ts`）：与原生 select 同皮肤，
    差别由候选集语义定（目录会变长、要能搜），不由当前长度定。 */
 .ui-dirpick {

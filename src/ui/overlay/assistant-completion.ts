@@ -1,5 +1,6 @@
 import { t } from '../../core/infra/msg.ts'
 import { ASSISTANT_ADD_EVENT, type AssistantAddDetail } from '../../core/ai/assistant-material.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { placeNear } from '../../view/place.ts'
@@ -15,7 +16,7 @@ import {
 } from './assistant-completion-logic.ts'
 
 export interface AssistantCompletionOptions {
-  source: (ch: AssistantTriggerChar, query: string) => Row[]
+  source: (ch: AssistantTriggerChar, query: string, input?: HTMLTextAreaElement) => Row[]
 }
 
 let activeDismiss: ((clearSuppressed: boolean) => void) | null = null
@@ -244,7 +245,9 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
           renderLabel(label, row)
           const desc = document.createElement('span')
           desc.className = 'assistant-completion-desc ui-ellipsis'
-          desc.textContent = row.description ?? ''
+          desc.textContent = [row.description, row.hint]
+            .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+            .join(' · ')
           main.append(label, desc)
           const badge = document.createElement('span')
           badge.className = 'assistant-completion-badge ui-ellipsis'
@@ -289,8 +292,7 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
   }
 
   function positionPopup(el: HTMLTextAreaElement, trigger: AssistantTrigger, box: HTMLElement): void {
-    const vw = window.innerWidth || document.documentElement.clientWidth || 0
-    const vh = window.innerHeight || document.documentElement.clientHeight || 0
+    const { vw, vh, rect } = fixedSpace(box)
     const pad = 8
     const gap = 6
     const width = Math.min(360, Math.max(0, vw - pad * 2))
@@ -305,13 +307,12 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
       right: elRect.left,
       bottom: elRect.bottom,
     }
-    const measured = box.getBoundingClientRect()
     const placed = placeNear({
-      boxW: measured.width || width || 320,
-      boxH: measured.height,
+      boxW: box.offsetWidth || width || 320,
+      boxH: box.offsetHeight,
       vw,
       vh,
-      anchor,
+      anchor: rect(anchor),
       side: 'below',
       align: 'left',
       gap,
@@ -416,7 +417,8 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     }
     let nextRows: Row[]
     try {
-      nextRows = opts.source(trigger.ch, trigger.query)
+      const input = trigger.ch === '/' && trigger.from === 0 ? el : undefined
+      nextRows = opts.source(trigger.ch, trigger.query, input)
     } catch {
       nextRows = []
     }

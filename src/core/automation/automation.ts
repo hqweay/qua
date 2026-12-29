@@ -24,8 +24,8 @@ import { visitTriggerQuery, type TriggerOn } from './trigger-query.ts'
  * 触发器的调用入口与事件轴。`manual` 是用户显式调用；`click` 是块标后状态图标的左键入口
  * （有明确目标属性，一个属性最多一条启用的点击规则）；事件触发器按数据状态边沿开火。
  *
- * ⚠️ 旧的三种 kind（prop/tag/child.added）**不是合法形状**——读判给 `broken`
- * （灰态可跳转），不存在兼容分支；旧规则由用户在界面上按新形状重建。
+ * ⚠️ 旧的三种 kind（prop/tag/child.added）**不是可运行形状**——读判给 `broken`
+ * （灰态可跳转）；同步可保留已知遗留定义的原值，旧规则由用户在界面上按新形状重建。
  */
 export interface ClickTrigger {
   on: 'click'
@@ -199,6 +199,40 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   // 「能写出、永远跑不了」——在读形状这一层就拒掉，不给运行期留一个静默分支。
   const needsCaret = d.branches.some((b) => b.steps.some((s) => CARET_STEP_COMMANDS.has(s.cmd)))
   if (needsCaret && !(d.triggers.length === 1 && d.triggers[0] === 'manual')) return false
+  return true
+}
+
+/**
+ * 只认曾经落库的旧形状（扁平 steps/shortcut、kind 触发器）。复制/重放时原样保存，
+ * 绝不把它当成可执行规则：readAutomation 仍只认 isAutomationDef。
+ * 不做自动迁移：旧快捷键与事件语义已改变，猜着转会执行用户未授权的动作。
+ */
+export function isHistoricalAutomationDef(v: unknown): boolean {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const d = v as Record<string, unknown>
+  if (typeof d.enabled !== 'boolean' || !Array.isArray(d.triggers) || d.triggers.length === 0) return false
+  const legacyTrigger = (v: unknown): boolean => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+    const t = v as Record<string, unknown>
+    const nonempty = (x: unknown): boolean => typeof x === 'string' && x !== ''
+    if (t.kind === 'prop') return nonempty(t.prop) && (t.to === undefined || typeof t.to === 'string' || typeof t.to === 'boolean')
+    if (t.kind === 'tag') return nonempty(t.tag) && (t.on === 'added' || t.on === 'removed')
+    if (t.kind === 'child.added') return (t.parent === undefined || nonempty(t.parent) || isQueryNode(t.parent)) && (t.followRefs === undefined || t.followRefs === true)
+    return false
+  }
+  if (!d.triggers.every((t) => (isAutomationTrigger(t) && !isClickTrigger(t)) || legacyTrigger(t))) return false
+  if (d.branches !== undefined) {
+    // 旧 kind 尚在的分支定义也曾作为遗留值读入；不能把任意新版错误当成旧定义。
+    return d.triggers.some(legacyTrigger) && Array.isArray(d.branches) && d.branches.length > 0
+      && d.branches.every(isBranch) && d.branches.slice(0, -1).every((b) => b.when !== undefined)
+      && d.steps === undefined && d.shortcut === undefined && d.when === undefined
+  }
+  if (!Array.isArray(d.steps) || !d.steps.every(isStep) || (d.when !== undefined && !isQueryNode(d.when))) return false
+  if (d.shortcut !== undefined) {
+    if (!d.shortcut || typeof d.shortcut !== 'object' || Array.isArray(d.shortcut)) return false
+    const s = d.shortcut as Record<string, unknown>
+    if (typeof s.slot !== 'string' || s.slot.trim() === '' || typeof s.priority !== 'number' || !Number.isInteger(s.priority)) return false
+  }
   return true
 }
 

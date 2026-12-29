@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   ACP_NATIVE_PRESETS,
   ACP_REGISTRY_MAX_INSTANCES,
+  acpInstanceFingerprint,
   applyAcpSessionCapabilities,
   emptyAcpCapabilities,
   normalizeAcpInstance,
@@ -19,17 +20,27 @@ import {
 import { normalizeAiPrefs } from '../src/core/ai/config.ts'
 import { sanitizeAcpProbeResult } from '../src/core/ai/acp-probe.ts'
 
-test('ACP 注册：手动实例默认不启用，非法字段整条丢弃，按 id 去重限量', () => {
+test('实例的工具授权影响指纹，未知策略不提升为默认授权', () => {
+  const raw = { id: 'text-only', name: 'Private', command: 'acp', args: [], enabled: true }
+  const disabled = normalizeAcpInstance({ ...raw, tools: 'none' })
+  assert.ok(disabled)
+  assert.equal(disabled.tools, 'none')
+  assert.notEqual(acpInstanceFingerprint(disabled), acpInstanceFingerprint(raw))
+  assert.equal(normalizeAcpInstance({ ...raw, tools: 'unexpected' }), undefined)
+  assert.deepEqual(normalizeAiPrefs({ acpInstances: [disabled] }).acpInstances, [disabled])
+})
+
+test('ACP 注册：argv 原样保留或整条拒绝，缺省为空，名称命令 trim，按 id 去重限量', () => {
   const raw = [
-    { id: 'a', name: ' Agent A ', command: ' /opt/a ', args: ['acp', '', 3, 'x\u0001y'], enabled: true },
+    { id: 'a', name: ' Agent A ', command: ' /opt/a ', args: ['acp'], enabled: true },
     { id: 'a', name: 'dup', command: '/opt/dup', args: [], enabled: true },
-    { id: 'b', name: 'B', command: '/opt/b', args: ['acp'] },
+    { id: 'b', name: 'B', command: '/opt/b' },
     { id: 'b2', name: '', command: '/opt/b2', args: [], enabled: true },
     { id: 'bad id', name: 'X', command: '/opt/x', args: [], enabled: true },
-    { id: 'c', name: 'C', command: '/opt/c', args: Array.from({ length: 40 }, (_, i) => `--a${i}`) },
+    { id: 'c', name: 'C', command: '/opt/c', args: Array.from({ length: 33 }, (_, i) => `--a${i}`) },
   ]
   const normalized = normalizeAcpRegistry(raw)
-  assert.deepEqual(normalized.map((x) => x.id), ['a', 'b', 'c'])
+  assert.deepEqual(normalized.map((x) => x.id), ['a', 'b'])
   assert.deepEqual(normalized[0], {
     id: 'a',
     name: 'Agent A',
@@ -38,9 +49,43 @@ test('ACP 注册：手动实例默认不启用，非法字段整条丢弃，按 
     enabled: true,
   })
   assert.equal(normalized[1]!.enabled, false)
-  assert.equal(normalized[2]!.args.length, 32)
+  assert.deepEqual(normalized[1]!.args, [])
   assert.equal(normalizeAcpInstance({ id: 'x', name: 'X', command: '', args: [] }), undefined)
-  assert.equal(normalizeAcpRegistry(Array.from({ length: 40 }, (_, i) => ({
+  const maxArgs = Array.from({ length: 32 }, (_, i) => `--arg-${i}-${'x'.repeat(240)}`)
+  assert.deepEqual(
+    normalizeAcpInstance({ id: 'max', name: 'Max', command: '/opt/max', args: maxArgs }),
+    { id: 'max', name: 'Max', command: '/opt/max', args: maxArgs, enabled: false },
+  )
+  assert.deepEqual(
+    normalizeAcpInstance({
+      id: 'spaces', name: ' Agent ', command: ' C:\\Program Files\\Agent.exe ',
+      args: ['--config', 'C:\\Program Files\\Agent\\config.json'],
+    }),
+    {
+      id: 'spaces', name: 'Agent', command: 'C:\\Program Files\\Agent.exe',
+      args: ['--config', 'C:\\Program Files\\Agent\\config.json'], enabled: false,
+    },
+  )
+  for (const args of [
+    null,
+    'acp',
+    1,
+    ['acp', 1],
+    [''],
+    ['   '],
+    [' acp'],
+    ['acp '],
+    ['acp\u0001'],
+    ['x'.repeat(257)],
+    Array.from({ length: 33 }, (_, i) => `--arg-${i}`),
+  ]) {
+    assert.equal(normalizeAcpInstance({ id: 'bad-args', name: 'Bad args', command: '/opt/a', args }), undefined)
+  }
+  assert.deepEqual(
+    normalizeAcpInstance({ id: 'exact-arg-limit', name: 'Args', command: '/opt/a', args: Array(32).fill('x'.repeat(256)) })?.args,
+    Array(32).fill('x'.repeat(256)),
+  )
+  assert.equal(normalizeAcpRegistry(Array.from({ length: ACP_REGISTRY_MAX_INSTANCES + 1 }, (_, i) => ({
     id: `i${i}`, name: `N${i}`, command: '/opt/x', args: [], enabled: true,
   }))).length, ACP_REGISTRY_MAX_INSTANCES)
   assert.ok(ACP_NATIVE_PRESETS.some((p) => p.key === 'opencode'))
@@ -210,9 +255,9 @@ test('ACP 探测：发送空客户端能力/空 MCP，不发送 prompt，权限�
     {
       method: 'initialize',
       params: {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: { name: 'Qua', version: '0.1.0' },
+        protocolVersion: 2,
+        capabilities: {},
+        info: { name: 'Qua', version: '0.1.0' },
       },
     },
     { method: 'session/new', params: { cwd: '/tmp/empty', mcpServers: [] } },
@@ -256,6 +301,8 @@ test('ACP 行连接：权限请求回 cancelled，其他请求回 method not fou
   conn.feed(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/request_permission', id: 9, params: { options: [{ optionId: 'allow', kind: 'allow_once' }] } })}\n`)
   conn.feed(`${JSON.stringify({ jsonrpc: '2.0', method: 'fs/read_text_file', id: 10, params: {} })}\n`)
   conn.feed(`${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 1 } })}\n`)
+  conn.feed(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/request_permission', id: 'apply', params: {} })}\n`)
+  assert.deepEqual(written[3], { jsonrpc: '2.0', id: 'apply', result: { outcome: { outcome: 'cancelled' } } })
   const response = await pending
   assert.deepEqual(response.result, { protocolVersion: 1 })
   assert.deepEqual(written[1], {

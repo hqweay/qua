@@ -79,26 +79,17 @@ export function coverRows(ctx: ConfigSectionsCtx): HTMLElement[] {
   if (poster) return [poster]
   const cfg = coverConfigOf(b)
   const current = cfg?.prop ?? ''
+  const closed = cfg?.off === true
   const choices = coverSourceChoices(b, ctx.kb.fieldsOf(b.id))
-
-  if (choices.length === 0 && current === '') {
-    const row = labeledRow(
-      'prop-cover',
-      t('ui.cover.source'),
-      hintSpan(t('ui.cover.noImageProp'), 'prop-cover-empty'),
-      'lucide:image',
-    )
-    row.dataset.coverSource = '1'
-    return [row]
-  }
 
   const options: ScopeSegmentOption[] = [
     {
       value: '',
-      label: t('ui.cover.none'),
-      active: current === '',
-      data: { coverChoice: 'none' },
+      label: t('ui.cover.auto'),
+      active: !closed && current === '',
+      data: { coverChoice: 'auto' },
     },
+    { value: '__qua_cover_off__', label: t('ui.cover.disabled'), active: closed, data: { coverChoice: 'off' } },
     ...choices.map((c) => ({
       value: c.propId,
       label: c.label,
@@ -120,15 +111,16 @@ export function coverRows(ctx: ConfigSectionsCtx): HTMLElement[] {
   const seg = scopeSegment('cover-source', t('ui.cover.source'), options, (picked) => {
     const live = ctx.block()
     if (!live) return
-    const next = picked === '' ? null : picked
-    if ((coverConfigOf(live)?.prop ?? '') === (next ?? '')) return
+    const liveCfg = coverConfigOf(live)
+    if ((picked === '__qua_cover_off__' && liveCfg?.off === true) || (picked === '' && !liveCfg?.off && !liveCfg?.prop) || (picked !== '' && picked !== '__qua_cover_off__' && liveCfg?.prop === picked)) return
     ctx.write(() => {
-      applyCoverPatch(live, { prop: next })
+      applyCoverPatch(live, picked === '__qua_cover_off__' ? { enabled: false } : picked === '' ? { prop: null, enabled: true } : { prop: picked })
     })
   })
   const row = labeledRow('prop-cover', t('ui.cover.source'), seg, 'lucide:image')
   row.dataset.coverSource = '1'
   const out: HTMLElement[] = [row]
+  if (choices.length === 0 && !closed && current === '') out.push(hintSpan(t('ui.cover.noImageProp'), 'prop-cover-empty'))
 
   const activeChoice = choices.find((c) => c.propId === current)
   if (cfg && activeChoice && activeChoice.count > 1) {

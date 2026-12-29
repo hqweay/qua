@@ -170,6 +170,8 @@ export interface DefConfigSectionDeps {
 
 export class DefConfigSection {
   private readonly deps: DefConfigSectionDeps
+  /** 只保留当前展开定义；切换字段就退役旧编辑态。 */
+  private inlineSection: { id: string; section: DefConfigSection } | undefined
   /** select 定义的选项编辑器（全量视角；实例跨重绘保留，输入焦点与行内状态不丢） */
   private readonly choicesFull: ChoicesEditor
   /**
@@ -189,6 +191,23 @@ export class DefConfigSection {
       recentColors: deps.recentColors,
       focusTag: () => '',
     })
+  }
+
+  /** 属性行复用同一配置 UI；只保留当前定义的编辑器状态。 */
+  renderFor(def: Block): HTMLElement | null {
+    const live = this.deps.blockById(def.id)
+    if (!live) return null
+    if (this.inlineSection?.id !== live.id) {
+      this.inlineSection = {
+        id: live.id,
+        section: new DefConfigSection({ ...this.deps, def: () => this.deps.blockById(live.id) }),
+      }
+    }
+    return this.inlineSection.section.render()
+  }
+
+  resetInline(): void {
+    this.inlineSection = undefined
   }
 
   /** 主体不是属性定义块 ⇒ 不画（返回 null，宿主不挂） */
@@ -341,7 +360,8 @@ export class DefConfigSection {
     box.checked = cardinalityOf(def) === 'many'
     box.addEventListener('change', () => {
       this.deps.choices.setCardinality(def.id, box.checked ? 'many' : 'one')
-      this.deps.repaint()
+      // 拒绝切回单值时模型不变、也没有 store 订阅重画；离散开关立即按模型回显。
+      this.deps.repaintNow()
     })
     value.append(box)
     label.append(sectionInfo(t('ui.props.cardinality.hint')))
@@ -370,7 +390,10 @@ export class DefConfigSection {
       value: propKindOf(def),
     })
     sel.dataset.defKind = '1'
-    sel.addEventListener('change', () => this.deps.setKind(def.id, sel.value as PropKind))
+    sel.addEventListener('change', () => {
+      this.deps.setKind(def.id, sel.value as PropKind)
+      this.deps.repaintNow()
+    })
     row.append(label, sel)
     return row
   }
@@ -396,7 +419,10 @@ export class DefConfigSection {
       value: formatOf(def) ?? spec.formats[0] ?? '',
     })
     sel.dataset.defFormat = '1'
-    sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
+    sel.addEventListener('change', () => {
+      this.deps.setFormat(def.id, sel.value)
+      this.deps.repaintNow()
+    })
     row.append(label, sel)
     return row
   }
@@ -446,7 +472,7 @@ export class DefConfigSection {
     box.checked = uiPositionOf(def) === 'block-left'
     box.addEventListener('change', () => {
       this.deps.choices.setUiPosition(def.id, box.checked ? 'block-left' : 'panel')
-      this.deps.repaint()
+      this.deps.repaintNow()
     })
     const row = labeledRow('prop-def-ui-position', t('ui.props.choice.gutter'), box)
     row.querySelector('.prop-label')?.appendChild(sectionInfo(t('ui.props.choice.gutterTitle')))
@@ -595,7 +621,10 @@ export class DefConfigSection {
       value: fmt ?? 'plain',
     })
     sel.dataset.defStyle = '1'
-    sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
+    sel.addEventListener('change', () => {
+      this.deps.setFormat(def.id, sel.value)
+      this.deps.repaintNow()
+    })
     const row = labeledRow('prop-def-style', t('ui.props.style.label'), sel)
     return this.withLabelHint(row, t('ui.props.style.hint'))
   }

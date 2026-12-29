@@ -23,8 +23,10 @@ import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runProbe } from './run-probe.mjs'
 import { DOC_TREE_BLOCK_ID, DOC_TREE_PROP } from '../src/core/doctree/doc-tree.ts'
+import { stampTimeMs } from '../src/core/views/time-display.ts'
 import { mkPageBlock } from '../src/core/identity/pages.ts'
 import { mkBlock } from '../src/core/model/model.ts'
+import { mkPropDef } from '../src/core/props/props.ts'
 import { ordsBetween } from '../src/core/model/order.ts'
 import { LIBRARY_ROOT_ID, mkLibraryDoc } from '../src/core/library/library.ts'
 
@@ -335,9 +337,16 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
   })
   const viaApi = await app.evaluate(async ({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
-    w.minimize()
-    await new Promise((r) => setTimeout(r, 900))
-    const r = w.isMinimized()
+    // 系统可能在采样前又恢复窗口。先订阅，再验证这一次调用确实让原生窗口进入最小化状态。
+    if (w.isMinimized()) throw new Error('window did not restore before minimize')
+    const r = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 900)
+      w.once('minimize', () => {
+        clearTimeout(timer)
+        resolve(w.isMinimized())
+      })
+      w.minimize()
+    })
     w.restore()
     await new Promise((r2) => setTimeout(r2, 400))
     return r
@@ -1632,12 +1641,29 @@ await check('E9c 正文跨行划选条随滚动锚定首个可见行', async () 
 await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块标与行空白仍走块菜单', async () => {
   const { app, page } = await launch('ctx-menu')
   await page.evaluate(() => window.__qua.quiet(true))
-  const id = await page.evaluate(() => {
-    window.__qua.focusBlock(window.__qua.blocks()[0].id, 0)
-    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '右键这里粘贴' })
-    return window.__qua.blocks().find((b) => b.text === '右键这里粘贴').id
+  const fixture = await page.evaluate(async () => {
+    const q = window.__qua
+    q.focusBlock(q.blocks()[0].id, 0)
+    const now = Date.now
+    const lastYear = new Date(new Date().getFullYear() - 1, 11, 28, 10, 26).getTime()
+    try {
+      Date.now = () => lastYear
+      await q.invoke('core.editor/insert-block', { type: 'paragraph', text: '右键这里粘贴' })
+    } finally {
+      Date.now = now
+    }
+    const id = q.blocks().find((b) => b.text === '右键这里粘贴').id
+    q.focusBlock(id, '右键这里粘贴'.length)
+    await q.invoke('core.editor/insert-text', { text: '尾' })
+    const b = q.__editor.store.find(id)
+    return { id, created: b.created, modified: b.modified }
   })
-  const row = page.locator(`#editor .blk[data-block-id="${id}"]`).first()
+  const year = new Date(fixture.modified).getFullYear()
+  const created = `${year - 1}年12月28日 10:26`
+  const modified = stampTimeMs(fixture.modified)
+  assert(new Date(fixture.created).getFullYear() === year - 1 && year === new Date().getFullYear(), `右键夹具应为去年创建、今年修改：${JSON.stringify(fixture)}`)
+  assert(modified && !modified.includes('年'), `今年的修改时间只显示月日和时分：${modified}`)
+  const row = page.locator(`#editor .blk[data-block-id="${fixture.id}"]`).first()
   const tx = row.locator('.tx').first()
   await tx.waitFor()
   const isMac = process.platform === 'darwin'
@@ -1657,14 +1683,25 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
     return { selected, insertion }
   })
   assert(routing.selected && routing.insertion, `文字选区与插入点应交给系统菜单：${JSON.stringify(routing)}`)
-  for (const target of [row.locator('.marker').first(), row.locator('.blk-flow').first()]) {
+  let stampRows = null
+  for (const [index, target] of [row.locator('.marker').first(), row.locator('.blk-flow').first()].entries()) {
     const box = await target.boundingBox()
     await page.mouse.click(box.x + box.width - 3, box.y + box.height / 2, { button: 'right' })
     await page.waitForSelector('.layer-item', { timeout: 8000 })
+    if (index === 0) {
+      await page.waitForSelector('.layer-block-stamps [data-block-stamp="created"]', { timeout: 4000 })
+      stampRows = await page.locator('.layer-block-stamps [data-block-stamp]').evaluateAll((els) => els.map((el) => ({
+        field: el.dataset.blockStamp, text: el.textContent ?? '', role: el.getAttribute('role'), tabindex: el.getAttribute('tabindex'),
+        inMenuList: Boolean(el.closest('.layer-list')), interactiveChild: Boolean(el.querySelector('button,a,input,[tabindex],[role="menuitem"]')),
+      })))
+      assert(stampRows.length === 2 && stampRows[0].field === 'created' && stampRows[1].field === 'modified', `块菜单末尾应按序显示创建/修改时间：${JSON.stringify(stampRows)}`)
+      assert(stampRows[0].text === '创建于' + created && stampRows[1].text === '修改于' + modified, `块菜单时间须对应目标块：${JSON.stringify(stampRows)}`)
+      assert(stampRows.every((s) => !s.inMenuList && !s.interactiveChild && s.role === null && s.tabindex === null), `时间行只读且不参与菜单键盘选择：${JSON.stringify(stampRows)}`)
+    }
     await page.keyboard.press('Escape')
     await page.waitForSelector('.layer-item', { state: 'hidden', timeout: 8000 })
   }
-  await app.evaluate(async ({ clipboard, ClipboardItem, Menu, BrowserWindow }) => {
+  await app.evaluate(async ({ clipboard, ClipboardItem, Menu, webContents }) => {
     const saved = await clipboard.read()
     globalThis.__saved = await Promise.all(saved.map(async (item) => {
       const data = {}
@@ -1672,10 +1709,10 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
       return new ClipboardItem(data)
     }))
     await clipboard.writeText('粘贴测试')
-    // 原生菜单在页面 DOM 之外。捕获实际模板，并执行 paste 角色对应的原生操作。
-    Menu.prototype.popup = function () {
+    // 窗口失焦时全局焦点可能为空。粘贴应发回实际触发本次菜单的 frame。
+    Menu.prototype.popup = function ({ frame }) {
       globalThis.__roles = this.items.map((item) => item.role)
-      if (globalThis.__roles.includes('paste')) BrowserWindow.getFocusedWindow().webContents.paste()
+      if (globalThis.__roles.includes('paste')) webContents.fromFrame(frame).paste()
     }
   })
   try {
@@ -1692,11 +1729,11 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
         return { x: box.left, y: box.top + box.height / 2 }
       })
       await page.mouse.click(point.x, point.y, { button: 'right' })
-      await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), id, { timeout: 2000 })
+      await page.waitForFunction((key) => window.__qua.blocks().find((b) => b.id === key)?.text.includes('粘贴测试'), fixture.id, { timeout: 2000 })
       roles = await app.evaluate(() => globalThis.__roles)
       assert(roles?.join() === 'paste', `插入点应仅显示粘贴：${JSON.stringify(roles)}`)
       text = await tx.textContent()
-      assert(text === '右键粘贴测试这里粘贴', `原生粘贴应落在鼠标右键位置：${text}`)
+      assert(text === '右键粘贴测试这里粘贴尾', `原生粘贴应落在鼠标右键位置：${text}`)
     }
     const blankId = await page.evaluate(() => {
       const seen = new Set(window.__qua.blocks().map((b) => b.id))
@@ -1712,7 +1749,7 @@ await check('E9b 正文文字/插入点走系统右键菜单并可粘贴；块�
       assert(roles?.join() === 'paste', `空块插入点应仅显示粘贴：${JSON.stringify(roles)}`)
     }
     const emptyText = await blank.textContent()
-    return JSON.stringify({ routing, roles, text, emptyText })
+    return JSON.stringify({ routing, stampRows, roles, text, emptyText })
   } finally {
     await app.evaluate(async ({ clipboard }) => {
       if (await clipboard.readText() !== '粘贴测试') return
@@ -1850,8 +1887,12 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
     const a = await point(0, 2), z = await point(6, 3, true)
     await app.evaluate(({ Menu, BrowserWindow }) => {
       globalThis.__edgeMenus = []
-      BrowserWindow.getAllWindows()[0].webContents.prependListener('context-menu', () => globalThis.__edgeMenus.push([]))
-      Menu.prototype.popup = function () { globalThis.__edgeMenus[globalThis.__edgeMenus.length - 1] = this.items.map(i => i.role) }
+      // 自动化可能在两个监听器之间读到占位项。等应用处理完本次右击才发布结果，未弹菜单时仍记录空数组。
+      const contents = BrowserWindow.getAllWindows()[0].webContents
+      let roles
+      contents.prependListener('context-menu', () => { roles = [] })
+      Menu.prototype.popup = function () { roles = this.items.map(i => i.role) }
+      contents.on('context-menu', () => globalThis.__edgeMenus.push(roles))
     })
     await page.mouse.move(a.x, a.y); await page.mouse.down()
     await page.mouse.move(z.x, z.y, { steps: 8 }); await page.mouse.up()
@@ -1879,6 +1920,70 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
     assert(empty.every(r => r === 'paste'), `空光标不该伪造剪切/复制项：${empty}`)
     return '跨块首尾有界、末尾引用未被选中；中间与末行原生菜单一致，空光标保留原行为'
   } finally { await app.close() }
+})
+
+await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折叠展开后仍能添加属性', async () => {
+  const { app, page } = await launch('tag-ref-drawer')
+  const { hostId, tagId, activeId, pageId, viewAdded } = await page.evaluate(async () => {
+    const q = window.__qua
+    const pageId = q.pages()[0].id
+    q.invoke('core.page/open', { pageId })
+    q.invoke('core.tags/add', { blockId: pageId, name: '抽屉布局测试' })
+    const tag = q.allBlocks().find((b) => b.aliases.includes('抽屉布局测试'))
+    q.invoke('core.props/create-def', { blockId: tag.id, label: '团队说明', kind: 'text', target: 'own' })
+    q.invoke('core.props/create-def', { blockId: tag.id, label: '跨团队设计评审与产品交付负责人', kind: 'text', target: 'declared' })
+    const viewAdded = await q.invoke('core.view/add', { owner: { kind: 'block', blockId: tag.id }, kind: 'table' })
+    q.invoke('core.page/open', { pageId })
+    q.focusBlock(pageId, 0)
+    q.invoke('core.editor/insert-block', { text: '查看团队' })
+    const hostId = q.__editor.sel?.aBlock
+    q.invoke('core.editor/insert-page-ref', { pageId: tag.id })
+    return { hostId, tagId: tag.id, pageId, activeId: q.snapshot().activeId, viewAdded }
+  })
+  assert(hostId && activeId === pageId && viewAdded, `前置宿主/视图/中心不成立：${JSON.stringify({ hostId, pageId, activeId, viewAdded })}`)
+  await page.locator(`#editor .blk[data-block-id="${hostId}"] .atom-tag`).click({ modifiers: ['Alt'] })
+  const panel = page.locator(`.props-drawer[data-target-block-id="${tagId}"]`)
+  await panel.waitFor({ timeout: 4000 })
+  assert(await panel.locator('.prop-fields [data-prop-id]').isVisible(), '检视标签仍能编辑标签自身的属性')
+  assert(await panel.locator('.prop-declared [data-declared-prop-id]').isVisible(), '标签声明应单独可见')
+  const viewToggle = page.locator('.drawer-head .drawer-view-toggle')
+  assert(await viewToggle.isVisible() && (await viewToggle.innerText()).includes('视图'), '属性页标题按钮应指向视图')
+
+  const groups = await panel.locator('.properties-body > .props-section').evaluateAll((sections) =>
+    sections.map((section) => {
+      const head = section.querySelector(':scope > .props-section-head').getBoundingClientRect()
+      const body = section.querySelector(':scope > .props-section-body').getBoundingClientRect()
+      return { top: head.top, gap: body.top - head.bottom, left: body.left, right: body.right, bottom: body.bottom }
+    }),
+  )
+  for (const [i, group] of groups.entries()) {
+    assert(group.gap > 0 && (!i || group.top >= groups[i - 1].bottom), `组标题应在内容卡上方且不重叠：${JSON.stringify(group)}`)
+    assert(group.left === groups[0].left && group.right === groups[0].right, `各组卡片左右缘应对齐：${JSON.stringify(groups)}`)
+  }
+  const head = panel.locator('.prop-fields .props-section-head')
+  const add = panel.locator('.props-add')
+  await head.click()
+  assert(!(await add.isVisible()), '折叠属性段要同时收起添加入口')
+  await head.click()
+  assert(await add.isVisible(), '重新展开后添加入口应恢复')
+  await head.click()
+  await viewToggle.click()
+  await page.waitForFunction(() => document.querySelector('.drawer-pane-props')?.hidden && !document.querySelector('.drawer-pane-view')?.hidden)
+  assert((await viewToggle.innerText()).includes('属性'), '视图页标题按钮应指向属性')
+  await viewToggle.click()
+  await page.waitForFunction(() => !document.querySelector('.drawer-pane-props')?.hidden && document.querySelector('.drawer-pane-view')?.hidden)
+  assert(await panel.locator('.prop-fields').getAttribute('data-collapsed') === '0' && await add.isVisible(), '从视图返回属性应自动展开属性段并恢复添加入口')
+  await viewToggle.click()
+  await page.waitForFunction(() => !document.querySelector('.drawer-pane-view')?.hidden)
+  await page.locator(`#editor .blk[data-block-id="${hostId}"] .atom-tag`).click({ modifiers: ['Alt'] })
+  await page.waitForFunction(() => !document.querySelector('.drawer-pane-props')?.hidden && document.querySelector('.drawer-pane-view')?.hidden)
+  assert((await viewToggle.innerText()).includes('视图') && await add.isVisible(), 'Alt 点同一引用应回属性页并恢复添加入口')
+  await add.click()
+  await panel.locator('.props-form--own').waitFor({ timeout: 4000 })
+  assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth), '长名称与添加表单不撑宽属性抽屉')
+  assert(activeId && (await page.evaluate(() => window.__qua.snapshot().activeId)) === activeId, '检视引用不切换中心块')
+  await app.close()
+  return `Alt 点标签直达属性，从视图返回自动展开，${groups.length} 组卡对齐，可添加，中心不变`
 })
 
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */
@@ -3085,7 +3190,7 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
 
 /* ═══════════════════════════════════════════════════ E18c 顶栏不随页面缩放变化 */
 
-await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按钮·图标·左右让位不变且复位恢复', async () => {
+await check('E18c 页面缩放：100/150/50% 顶栏物理高·按钮·图标·左右让位不变且复位恢复', async () => {
   const { app, page } = await launch('topbar-zoom')
   const platform = await app.evaluate(({ BrowserWindow }) => {
     globalThis.__chromeOverlayCalls = []
@@ -3383,6 +3488,295 @@ await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保�
   }
   await app.close()
   return results.join('；')
+})
+
+async function setRendererZoom(win, page, factor) {
+  await win.evaluate((w, f) => w.webContents.setZoomFactor(f), factor)
+  await page.waitForFunction((f) => Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--qua-page-zoom')) - f) < 0.001, factor)
+  return win.evaluate((w) => w.webContents.getZoomFactor())
+}
+
+// getBoundingClientRect 已包含 CSS zoom，字号则要计入祖先的缩放。统一换算成窗口 DIP。
+async function measureZoomMenu(win, popup, zoom, shot) {
+  const metrics = await popup.evaluate(async (el, z) => {
+    await Promise.allSettled(el.getAnimations().map(a => a.finished))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const box = el.getBoundingClientRect()
+    const font = node => parseFloat(getComputedStyle(node).fontSize) * node.currentCSSZoom * z
+    const input = el.querySelector('.layer-input')
+    const stamps = [...el.querySelectorAll('[data-block-stamp]')].map(line => line.getBoundingClientRect())
+    return {
+      outside: Math.max(0, -box.left, -box.top, box.right - innerWidth, box.bottom - innerHeight),
+      stamps: stamps.filter(r => r.height > 0 && r.top >= box.top && r.bottom <= box.bottom).length,
+      sizes: {
+        menu: box.width * z, row: el.querySelector('.layer-item').getBoundingClientRect().height * z,
+        icon: el.querySelector('.layer-ico .ico').getBoundingClientRect().width * z,
+        text: font(el.querySelector('.layer-label')),
+        ...(input ? { input: font(input) } : {}),
+      },
+    }
+  }, zoom)
+  assert(metrics.outside < 1, `${shot} 菜单越界 ${JSON.stringify(metrics)}`)
+  if (process.env.QUA_ZOOM_SHOTS) {
+    // 本机另有 Qua 实例时，等临时实例的快捷键占用提示退场再截图。
+    await popup.page().locator('.toasts > *').first().waitFor({ state: 'hidden', timeout: 12000 })
+    // Playwright 按页面坐标裁切会在放大后截掉菜单。Electron 截屏使用窗口 DIP。
+    const bounds = await popup.boundingBox()
+    const rect = Object.fromEntries(Object.entries(bounds).map(([k, v]) => [k, Math.round(v * zoom)]))
+    const png = await win.evaluate(async (w, area) => (await w.capturePage(area)).toPNG().toString('base64'), rect)
+    mkdirSync(process.env.QUA_ZOOM_SHOTS, { recursive: true })
+    writeFileSync(join(process.env.QUA_ZOOM_SHOTS, `${shot}-${Math.round(zoom * 100)}.png`), Buffer.from(png, 'base64'))
+  }
+  return metrics
+}
+
+function assertScaled(base, current, factor) {
+  for (const key of Object.keys(base)) {
+    assert(base[key] > 0 && Math.abs(current[key] - base[key] * factor) <= 1.5,
+      `${factor}x 的 ${key} 应同步缩放：${base[key]} → ${current[key]}`)
+  }
+}
+
+await check('E18e 块菜单和属性抽屉随页面缩放，时间行留在菜单内', async () => {
+  const { app, page } = await launch('block-panel-zoom')
+  const win = await app.browserWindow(page)
+  const { id, viewId } = await page.evaluate(() => {
+    const q = window.__qua
+    // 放大后窄窗左槽会盖住块标，先收起再走真实右键。
+    if (q.snapshot().dock.left.open) q.invoke('core.dock/toggle-left')
+    const viewId = q.pages()[0].id
+    q.invoke('core.page/open', { pageId: viewId })
+    q.focusBlock(viewId, 0)
+    q.invoke('core.editor/insert-block', { text: '视图安全区子块' })
+    q.focusBlock(q.blocks()[0].id, 0)
+    q.invoke('core.editor/insert-block', { text: '缩放检查' })
+    return { id: q.blocks().find((b) => b.text === '缩放检查').id, viewId }
+  })
+  if (process.platform !== 'darwin') {
+    const originalBounds = await win.evaluate((w) => w.getBounds())
+    const originalZoom = await win.evaluate((w) => w.webContents.getZoomFactor())
+    await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), viewId)
+    const drawer = page.locator('.drawer:has(.drawer-pane-view)')
+    await drawer.waitFor()
+    const viewToggle = drawer.locator('.drawer-view-toggle')
+    assert(await viewToggle.isVisible(), '用于安全区测量的页面有子块，应显示视图切换键')
+    await viewToggle.click()
+    await page.waitForFunction(() => !document.querySelector('.drawer-pane-view')?.hidden)
+    for (const [factor, width] of [[1, 1200], [1, 900], [1, 720], [1.5, 1200], [1.5, 900], [1.5, 720], [2, 1200], [2, 900], [2, 720]]) {
+      await win.evaluate((w, [size, f]) => { w.setSize(size, 840); w.webContents.setZoomFactor(f) }, [width, factor])
+      await page.waitForFunction((f) => Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--qua-page-zoom')) - f) < 0.001, factor)
+      const edges = await drawer.evaluate((el) => {
+        const probe = document.createElement('div')
+        probe.className = 'system-control-probe'
+        document.body.append(probe)
+        const safeEnd = innerWidth - probe.getBoundingClientRect().width
+        probe.remove()
+        const view = el.querySelector('.drawer-view-toggle').getBoundingClientRect()
+        const close = el.querySelector('.drawer-head > .ghost').getBoundingClientRect()
+        return { safeEnd, viewRight: view.right, closeLeft: close.left, closeRight: close.right }
+      })
+      assert(edges.viewRight <= edges.closeLeft && edges.closeRight <= edges.safeEnd,
+        `视图/关闭键应避开原生窗口控件安全区：${width}px/${factor}x ${JSON.stringify(edges)}`)
+    }
+    await page.keyboard.press('Escape')
+    await drawer.waitFor({ state: 'detached' })
+    await win.evaluate((w, bounds) => w.setBounds(bounds), originalBounds)
+    await setRendererZoom(win, page, originalZoom)
+
+    await page.evaluate(() => window.__qua.openPanel('shortcuts'))
+    const shortcutsDrawer = page.locator('.drawer:has(.drawer-head)')
+    await shortcutsDrawer.waitFor()
+    assert(await shortcutsDrawer.locator('.drawer-view-toggle').count() === 0, '键盘速查抽屉不应带属性视图切换键')
+    const closeEdge = await shortcutsDrawer.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished))
+      const probe = document.createElement('div')
+      probe.className = 'system-control-probe'
+      document.body.append(probe)
+      const safeEnd = innerWidth - probe.getBoundingClientRect().width
+      probe.remove()
+      return { safeEnd, closeRight: el.querySelector('.drawer-head > .ghost').getBoundingClientRect().right }
+    })
+    assert(closeEdge.closeRight <= closeEdge.safeEnd,
+      `无视图切换键的键盘速查抽屉关闭键应避开原生窗口控件：${JSON.stringify(closeEdge)}`)
+    await page.keyboard.press('Escape')
+    await shortcutsDrawer.waitFor({ state: 'detached' })
+  }
+  const measure = async (factor) => {
+    const zoom = await setRendererZoom(win, page, factor)
+    await page.locator(`#editor .blk[data-block-id="${id}"] .marker`).first().click({ button: 'right' })
+    const popup = page.locator('.layer:has(.layer-block-stamps)')
+    const menu = await measureZoomMenu(win, popup, zoom, 'block')
+    assert(menu.stamps === 2, '创建和修改时间均应显示在块菜单内')
+    await page.keyboard.press('Escape')
+    await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), id)
+    const drawer = page.locator('.drawer:has(.drawer-pane-props)')
+    const sizes = await drawer.evaluate((el, z) => ({
+      drawer: el.getBoundingClientRect().width * z,
+      head: el.querySelector('.drawer-head').getBoundingClientRect().height * z,
+    }), zoom)
+    await page.keyboard.press('Escape')
+    await drawer.waitFor({ state: 'detached' })
+    return { ...menu.sizes, ...sizes }
+  }
+  try {
+    // 足够容纳 520px 抽屉的两倍宽度，窄屏安全区另由上面的九组尺寸覆盖。
+    await win.evaluate(w => w.setSize(1280, 900))
+    const base = await measure(1)
+    const samples = [base]
+    for (const factor of [1.5, 2, 1]) {
+      const current = await measure(factor)
+      assertScaled(base, current, factor)
+      samples.push(current)
+    }
+    return JSON.stringify(samples)
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E18f 打开后再缩放，命令面板居中放大、搜索自适应分栏、助手操作栏同步放大', async () => {
+  const { app, page, errors } = await launch('surface-zoom')
+  try {
+    const win = await app.browserWindow(page)
+    await win.evaluate((w) => w.setSize(1280, 840))
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      for (const side of ['left', 'right']) if (q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
+    })
+    const measure = async (selector, factor) => {
+      const zoom = await setRendererZoom(win, page, factor)
+      const el = page.locator(selector)
+      await el.waitFor()
+      return el.evaluate(async (node, z) => {
+        await Promise.allSettled(node.getAnimations().map(a => a.finished))
+        const r = node.getBoundingClientRect()
+        return {
+          width: Math.round(r.width * z), height: Math.round(r.height * z),
+          drift: Math.abs((r.left + r.right - innerWidth) * z / 2),
+          outside: Math.max(0, -r.left, -r.top, r.right - innerWidth, r.bottom - innerHeight),
+        }
+      }, zoom)
+    }
+    await page.evaluate(() => window.__qua.openPalette())
+    const palette = await measure('.layer-panel', 1)
+    const enlarged = await measure('.layer-panel', 1.5)
+    assert(enlarged.drift < 2 && enlarged.outside < 1 && Math.abs(enlarged.width - palette.width * 1.5) <= 2,
+      `缩放后面板应居中并同步放大 ${JSON.stringify({ palette, enlarged })}`)
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.__qua.invoke('core.search/open'))
+    const search = []
+    for (const factor of [1, 1.5, 2]) {
+      const size = await measure('.popover.search-overlay', factor)
+      const columns = await page.locator('.search-overlay .search-face-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
+      assert(size.outside < 1 && columns === (factor === 1 ? 2 : 1),
+        `搜索结果与预览应随可用宽度重排 ${JSON.stringify({ factor, size, columns })}`)
+      search.push({ ...size, columns })
+    }
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.__qua.invoke('core.ai/batch-tab'))
+    const tools = await measure('.ai-batch .batch-composer-bottom', 1)
+    const zoomed = await measure('.ai-batch .batch-composer-bottom', 2)
+    assert(zoomed.outside < 1 && Math.abs(zoomed.height - tools.height * 2) <= 2,
+      `助手工具条应同步放大并留在窗口内 ${JSON.stringify({ tools, zoomed })}`)
+    const dockPrefs = await page.evaluate(() => {
+      const q = window.__qua
+      for (const side of ['left', 'right']) if (!q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
+      return JSON.stringify(q.snapshot().dock)
+    })
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'theme' }))
+    await page.locator('[data-settings-tab="interface"]').click({ timeout: 3000 })
+    await page.locator('[data-settings-tab="interface"][data-on="1"]').waitFor()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.body.dataset.axis)
+    assert(await page.evaluate(dock => JSON.stringify(window.__qua.snapshot().dock) === dock, dockPrefs),
+      '窄窗打开设置、退出临时宽屏后，原有侧栏及宽度偏好应保持不变')
+    assert(errors.length === 0, errors.join('\n'))
+    return JSON.stringify({ palette, enlarged, search, tools, zoomed })
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E18g 放大后侧栏不能反向跳动，竖排标签栏跟手且双击能复位', async () => {
+  const { app, page } = await launch('dock-drag-zoom')
+  try {
+    const win = await app.browserWindow(page)
+    await win.evaluate(w => w.setSize(1440, 960))
+    const zoom = await setRendererZoom(win, page, 1.5)
+    const drag = async (owner, selector) => {
+      const handle = page.locator(selector)
+      const width = () => page.locator(owner).evaluate(el => el.getBoundingClientRect().width)
+      await handle.waitFor()
+      const before = await width()
+      const r = await handle.boundingBox()
+      const x = r.x + r.width / 2, y = r.y + r.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 40, y, { steps: 6 })
+      await page.mouse.up()
+      const delta = ((await width()) - before) * zoom
+      await handle.dblclick()
+      assert(Math.abs((await width()) - before) * zoom < 2, `${owner} 双击复位失败`)
+      return delta
+    }
+    const dock = await drag('#dock-left', '#dock-left > .dock-resize')
+    assert(dock >= -1 && dock <= 61, `两槽压缩后向右拖左槽不应倒退或跳动，实际位移 ${dock}`)
+    await page.evaluate(() => window.__qua.invoke('core.tab/toggle-vertical'))
+    const rail = await drag('.tab-rail', '.tab-rail-resize')
+    assert(Math.abs(rail - 60) < 2, `指针移动 60，竖排标签栏只移动 ${rail}`)
+    return JSON.stringify({ dock, rail })
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E18h 搜索条件菜单已打开时放大，窄窗里仍能选中子菜单的标签', async () => {
+  const { app, page, errors } = await launch('query-menu-zoom')
+  try {
+    const win = await app.browserWindow(page)
+    await win.evaluate(w => w.setSize(720, 780))
+    await setRendererZoom(win, page, 1)
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      for (const side of ['left', 'right']) if (q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
+      q.forceForest(forest => {
+        forest.length = 0
+        for (const [id, name] of [['box', '卡片盒'], ['game', '游戏盒'], ['study', '学习盒']]) {
+          forest.push({
+            id, children: [], created: 1, modified: 1, content: [{ t: 'text', v: name }],
+            props: { _lists: ['tag'], _aliases: [name] },
+          })
+        }
+      })
+      q.invoke('core.query/create', { name: '搜索笔记', spec: { where: { text: '笔记' } } })
+    })
+    const tree = page.locator('.queryview-tree').first()
+    await page.locator('.queryview-filter').first().waitFor()
+    if (!await tree.isVisible()) await page.locator('.queryview-filter').first().click()
+    await tree.locator('[data-qt="add"]').click()
+    const menu = page.locator('.layer:has(.layer-input)').last()
+    const samples = []
+    for (const factor of [1, 1.5, 2]) {
+      const zoom = await setRendererZoom(win, page, factor)
+      const { sizes } = await measureZoomMenu(win, menu, zoom, 'query')
+      assert(sizes.input > 0, '搜索输入框应可读')
+      if (samples.length) assertScaled(samples[0], sizes, factor)
+      samples.push(sizes)
+    }
+    await menu.locator('[data-id="axis:tag"]').click()
+    const sub = page.locator('.layer:has([data-id="dir/0-tags:box"])').last()
+    const { sizes } = await measureZoomMenu(win, sub, 2, 'tags')
+    const { row, text, icon } = samples[0]
+    assertScaled({ row, text, icon }, sizes, 2)
+    await sub.locator('[data-id="dir/0-tags:box"]').click()
+    await tree.locator('[data-qt-row="tag"]', { hasText: '卡片盒' }).waitFor({ timeout: 3000 })
+    assert(!errors.length, errors.join('\n'))
+    return JSON.stringify({ samples, submenu: sizes, picked: '卡片盒' })
+  } finally {
+    await app.close()
+  }
 })
 
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
@@ -3750,24 +4144,26 @@ await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC�
         { hostId, runId },
       )
 
-    // 成功：右键菜单行 → 点击 → IPC 取标题 → v 换标题、url 不动、一次撤销回原显示
-    const ok = await makeLink('https://example.com/page', 'https://example.com/page')
-    await fetchTitleFromMenu(ok.runId)
-    await page.waitForFunction(
-      ({ hostId, runId }) => {
+    // 撤销要等内核返回。和取标题一样，以同一枚链接的模型和显示都更新为准。
+    const waitForLinkText = ({ hostId, runId }, text) => page.waitForFunction(
+      ({ hostId, runId, text }) => {
         const r = window.__qua.__editor.store.find(hostId)?.content.find((x) => x.id === runId)
-        return r && r.t === 'link' && r.v === '示例页面标题'
+        const dom = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+        return r?.t === 'link' && r.v === text && dom?.textContent?.includes(text)
       },
-      { hostId: ok.hostId, runId: ok.runId },
+      { hostId, runId, text },
       { timeout: 5000 },
     )
+    const ok = await makeLink('https://example.com/page', 'https://example.com/page')
+    await fetchTitleFromMenu(ok.runId)
+    await waitForLinkText(ok, '示例页面标题')
     const fetched = await readRun(ok.hostId, ok.runId)
     assert(fetched.v === '示例页面标题' && fetched.url === 'https://example.com/page', `标题应写进显示文字：${JSON.stringify(fetched)}`)
     assert(fetched.dom.includes('示例页面标题'), `行内应显示新标题：${JSON.stringify(fetched)}`)
     await page.evaluate(() => window.__qua.invoke('core.history/undo'))
-    await page.waitForTimeout(150)
+    await waitForLinkText(ok, 'https://example.com/page')
     const undone = await readRun(ok.hostId, ok.runId)
-    assert(undone.v === 'https://example.com/page', `一次撤销应回到原显示：${JSON.stringify(undone)}`)
+    assert(undone.v === 'https://example.com/page' && undone.url === fetched.url, `一次撤销应回到原显示：${JSON.stringify(undone)}`)
 
     // 失败：404 不写模型、给警告文案
     const miss = await makeLink('https://example.com/missing', 'missing text')
@@ -5394,9 +5790,96 @@ await check('E38 快速记录首行可删除，主窗与小窗删除/恢复/补�
     await note.evaluate(() => document.querySelector('.capture-editor').dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })))
     await until(async () => (await rows(note))[0]?.id !== imeId && (await rows(note))[0]?.text === '', '组合结束后仍残留已删记录')
     assert(await text(imeId) === null, '取消输入法候选复活了已删块')
+    const capture = await app.browserWindow(note)
+    await capture.evaluate((w) => w.setSize(380, 280))
+    await setRendererZoom(capture, note, 2)
+    const visible = await note.evaluate(() => {
+      const head = document.querySelector('.capture-head')
+      const target = head.querySelector('.capture-target-value').getBoundingClientRect()
+      const actions = head.querySelector('.capture-actions').getBoundingClientRect()
+      return head.scrollWidth <= head.clientWidth + 1 && target.width > 0 && target.right <= actions.left &&
+        actions.right <= head.getBoundingClientRect().right + 1
+    })
+    assert(visible, '快速记录最小窗口放大至 200% 时，写入目标应可见且与操作按钮互不遮挡')
     await closeNote(note)
     assert(errors.length === 0, errors.join('\n'))
     return '真实双窗：首行文字/整块删除、同 ID 撤销、外部子行和根删除、空落点、中文续写、补充重开'
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E39 目录只用封面替换页的默认图标，重排、清空和手选图标后原位更新', async () => {
+  const { app, page, errors } = await launch('directory-cover')
+  try {
+    page.setDefaultTimeout(8000)
+    const [red, blue] = await page.evaluate(async () => {
+      const put = async (color) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 2
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = color
+        ctx.fillRect(0, 0, 2, 2)
+        const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), (c) => c.charCodeAt(0))
+        return (await window.qua.assetPut(bytes.buffer, 'image/png', { w: 2, h: 2 })).meta.hash
+      }
+      return Promise.all([put('#f00'), put('#00f')])
+    })
+    // 直接通过宿主写入的字节没走编辑器上传路径，重开渲染层取新的资产索引。
+    await page.reload()
+    await page.waitForFunction(() => Boolean(window.__qua))
+    const def = mkPropDef('目录封面', 'asset', { _format: 'image', _cardinality: 'many' })
+    const block = mkPageBlock('目录图标回归')
+    block.props._lists.push('tag')
+    block.props._ownProps = [def.id]
+    await page.evaluate(({ def, block }) => window.__qua.__editor.write((tx) => {
+      tx.insert(def, null, 0)
+      tx.insert(block, null, 0)
+    }), { def, block })
+    const directory = page.locator('#dock-left .belongs-tree')
+    const row = directory.locator(`.belongs-row[data-belongs-id="${block.id}"]`)
+    const icon = row.locator('.p-ico')
+    await row.scrollIntoViewIfNeeded()
+    const original = await row.locator('.p-title').boundingBox()
+    assert(await icon.locator('svg').isVisible(), '无图时显示默认图标')
+    const change = (key, value) => page.evaluate(({ id, key, value }) => window.__qua.__editor.write((tx) => {
+      if (value === null) tx.clearProp(id, key)
+      else tx.setProp(id, key, value)
+    }), { id: block.id, key, value })
+    const expectPhoto = async (hash) => {
+      const img = icon.locator(`img[src*="${hash}"]`)
+      await img.waitFor({ state: 'visible' })
+      assert(await img.evaluate((el) => el.naturalWidth > 0), '封面字节就绪')
+      assert(!await icon.locator('svg').isVisible(), '默认图标不与图片重叠')
+    }
+    await change(def.id, [red, blue])
+    await expectPhoto(red)
+    await change(def.id, [blue, red])
+    await expectPhoto(blue)
+    const updated = await row.locator('.p-title').boundingBox()
+    assert(original.x === updated.x && original.height === updated.height, '换图保持文字起点与行高')
+    await change('_icon', 'lucide:star')
+    await row.locator('.p-ico[data-icon="lucide:star"] svg').waitFor()
+    assert(await icon.locator('img').count() === 0, '手选图标优先')
+    await change('_icon', null)
+    await expectPhoto(blue)
+    await directory.locator('[data-face="tag"]').click()
+    await row.locator('.p-ico svg').waitFor()
+    assert(await icon.locator('img').count() === 0, '同一个块在标签面保留原图标')
+    await directory.locator('[data-face="page"]').click()
+    await row.scrollIntoViewIfNeeded()
+    await expectPhoto(blue)
+    await change(def.id, null)
+    await icon.locator('svg').waitFor({ state: 'visible' })
+    assert(await icon.locator('img').count() === 0, '清空图片后不留旧图')
+    await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), block.id)
+    await page.locator('.drawer[aria-label="目录图标回归"]').waitFor()
+    await change('_aliases', ['目录主名更新', '目录图标回归'])
+    const title = page.locator('.drawer[aria-label="目录主名更新"] > .drawer-head > span[title="目录主名更新"]')
+    await title.waitFor()
+    assert(await title.textContent() === '目录主名更新', '属性抽屉跟随主别名更新')
+    assert(!errors.length, errors.join('\n'))
+    return '页与标签兼位、首图换序、手选图标、原位回退、抽屉主名更新均通过'
   } finally {
     await app.close()
   }

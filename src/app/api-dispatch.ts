@@ -7,7 +7,7 @@
  * 同键异指纹回 `idempotency_conflict`。只存成功回执——失败不存，否则一次暂时失败
  * 会被重放成永久失败。条目落宿主库 `settings`（有界一百条）。
  */
-import { journalId } from '../core/index.ts'
+import { isJournalDate, journalId } from '../core/index.ts'
 import { apiCommandOp, type ApiCommandOp } from '../core/api/contract.ts'
 import { collectApiRefs, validateApiArgs } from '../core/api/schema.ts'
 import type { InvokeResult } from '../core/commands/registry.ts'
@@ -60,8 +60,6 @@ function fingerprint(command: string, args: Record<string, unknown>): string {
   return `${h1.toString(16)}-${h2.toString(16)}-${s.length}`
 }
 
-const IS_DATE = /^\d{4}-\d{2}-\d{2}$/
-
 /**
  * 从参数里按契约 schema 收集「进事务前要装好」的引用：别名、块 id 与日记日期块 id。
  * 多收无害（核定已知的名字是 no-op），少收就是事务里见到 `unchecked`/未装载而整单失败。
@@ -75,7 +73,7 @@ function prepareRefsFor(op: ApiCommandOp, args: Record<string, unknown>): ApiPre
   const refs = collectApiRefs(op.input, args)
   const ids = [...new Set([
     ...refs.ids,
-    ...refs.dates.filter((d) => IS_DATE.test(d)).map((d) => journalId(d)),
+    ...refs.dates.filter(isJournalDate).map((d) => journalId(d)),
   ])]
   const wantsBacklinks = op.command === 'core.api/get-block' && args.includeBacklinks === true
   const backlinkTargets = wantsBacklinks ? [...new Set([...ids, ...refs.names])] : []

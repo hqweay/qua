@@ -25,7 +25,8 @@ import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import { CANDIDATE_PAGE, loadCandidateWindow, type QueryLoadDeps } from '../src/app/boot/query-load.ts'
 import { candidateBuildOf } from '../src/core/storage/query-candidates.ts'
 import { freezeResult } from '../src/core/query/query-view.ts'
-import type { QuerySpec } from '../src/core/index.ts'
+import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds } from '../src/core/query/query.ts'
+import { mkBlock, type QuerySpec } from '../src/core/index.ts'
 
 const dirs: string[] = []
 process.on('exit', () => {
@@ -250,4 +251,126 @@ test('闭包块不进结果：页边界处不会先出现再回位（求值域�
   )
   assert.ok(windowHits.length > 0)
   close()
+})
+
+test('分页 limit 是跨页总上限（组合条件含空正文）', () => {
+  const blocks = Array.from({ length: 9 }, (_, i) => {
+    const row = mkBlock(i % 2 === 0 ? 'hit' : '', { created: i, props: { _lists: ['page'] } })
+    row.id = `limit-${i}`
+    return row
+  })
+  const spec: QuerySpec = { where: { all: [{ role: 'page' }, { text: { nonempty: true } }] }, limit: 3 }
+  const expected = evaluateQuery(spec, blocks, {}).map((hit) => hit.blockId)
+  assert.equal(expected.length, 3)
+  Object.defineProperty(blocks[8]!, 'content', { get: () => { throw new Error('tree visited after limit') } })
+  const firstOnly = evaluateQueryPage({ ...spec, limit: 1 }, blocks, {}, blocks, null, 80)
+  assert.deepEqual(firstOnly.hits.map((hit) => hit.blockId), expected.slice(0, 1))
+  assert.equal(firstOnly.next, null)
+
+  const actual: string[] = []
+  let after: string | null = null
+  for (let i = 0; i < 10; i++) {
+    const page = evaluateQueryPage(spec, blocks, {}, blocks, after, 1)
+    actual.push(...page.hits.map((hit) => hit.blockId))
+    after = page.next
+    if (after === null) break
+  }
+  assert.deepEqual(actual, expected, '逐页结果要与 QuerySpec.limit 的整库结果完全相同')
+})
+
+test('候选分页 limit 是跨页总上限', () => {
+  const blocks = Array.from({ length: 9 }, (_, i) => {
+    const row = mkBlock(`row ${i}`, { created: i, props: { _lists: ['page'] } })
+    row.id = `candidate-limit-${i}`
+    return row
+  })
+  const spec: QuerySpec = { where: { role: 'page' }, limit: 3 }
+  const expected = evaluateQuery(spec, blocks, {}).map((hit) => hit.blockId)
+  assert.equal(expected.length, 3)
+  const byId = new Map(blocks.map((block, rank) => [block.id, { block, ancestors: [], ranks: [rank] }] as const))
+  const candidateIds = [...blocks.map((block) => block.id), 'uncached-after-limit']
+  const located: string[] = []
+  const locate = (id: string) => {
+    located.push(id)
+    return byId.get(id)
+  }
+  const firstOnly = evaluateQueryPageIds({ ...spec, limit: 1 }, candidateIds, {}, locate)
+  assert.ok(firstOnly)
+  assert.deepEqual(firstOnly.hits.map((hit) => hit.blockId), expected.slice(0, 1))
+  assert.equal(firstOnly.next, null)
+  assert.deepEqual(located, ['candidate-limit-0'])
+  located.length = 0
+
+  const actual: string[] = []
+  let after: string | null = null
+  for (let i = 0; i < 10; i++) {
+    const page = evaluateQueryPageIds(spec, candidateIds, {}, locate, after, 1)
+    assert.ok(page)
+    actual.push(...page.hits.map((hit) => hit.blockId))
+    after = page.next
+    if (after === null) break
+  }
+  assert.deepEqual(actual, expected, '候选页也要遵守整份 QuerySpec.limit')
+  assert.ok(!located.includes('uncached-after-limit'), '达到总上限后不再定位候选尾项')
+})
+
+test('分数与 NaN limit 按全量 slice 截断，候选重复 id 只计一次', () => {
+  const blocks = ['a', 'b', 'c'].map((text) => {
+    const row = mkBlock(text)
+    row.id = text
+    return row
+  })
+  const byId = new Map(blocks.map((block, rank) => [block.id, { block, ancestors: [], ranks: [rank] }] as const))
+  const fractional: QuerySpec = { where: { text: { nonempty: true } }, limit: 2.5 }
+  const expected = evaluateQuery(fractional, blocks, {}).map((hit) => hit.blockId)
+  assert.deepEqual(expected, ['a', 'b'])
+  const indexed = evaluateQueryIds(fractional, ['a', 'b', 'c'], {}, (id) => byId.get(id) ?? null)
+  assert.ok(indexed)
+  assert.deepEqual(indexed.map((hit) => hit.blockId), expected)
+
+  const treePage = evaluateQueryPage(fractional, blocks, {}, blocks, null, 80)
+  assert.deepEqual(treePage.hits.map((hit) => hit.blockId), expected)
+  assert.equal(treePage.next, null)
+  const candidatePage = evaluateQueryPageIds(fractional, ['a', 'b', 'b', 'c'], {}, (id) => byId.get(id) ?? null)
+  assert.ok(candidatePage)
+  assert.deepEqual(candidatePage.hits.map((hit) => hit.blockId), expected)
+  assert.equal(candidatePage.next, null)
+
+  const nan: QuerySpec = { where: { text: { nonempty: true } }, limit: Number.NaN }
+  assert.deepEqual(evaluateQueryIds(nan, ['a', 'b', 'c'], {}, (id) => byId.get(id) ?? null), [])
+  assert.deepEqual(evaluateQueryPage(nan, blocks, {}, blocks).hits, [])
+  assert.deepEqual(evaluateQueryPageIds(nan, ['a', 'b', 'c'], {}, (id) => byId.get(id) ?? null)?.hits, [])
+})
+
+test('无总上限时翻页不判定或定位游标前项目', () => {
+  const before = mkBlock('ignored')
+  before.id = 'before-cursor'
+  Object.defineProperty(before, 'content', { get: () => { throw new Error('full-tree evaluated before cursor') } })
+  const cursor = mkBlock('ignored')
+  cursor.id = 'cursor'
+  const later = mkBlock('hit')
+  later.id = 'later'
+  const spec: QuerySpec = { where: { text: 'hit' } }
+
+  const treePage = evaluateQueryPage(spec, [before, cursor, later], {}, undefined, 'cursor', 1)
+  assert.deepEqual(treePage.hits.map((hit) => hit.blockId), ['later'])
+  assert.equal(treePage.next, null)
+
+  const candidates = [before, cursor, later]
+  const byId = new Map(candidates.map((block, rank) => [block.id, { block, ancestors: [], ranks: [rank] }] as const))
+  const located: string[] = []
+  const candidatePage = evaluateQueryPageIds(
+    spec,
+    candidates.map((block) => block.id),
+    {},
+    (id) => {
+      located.push(id)
+      return byId.get(id) ?? null
+    },
+    'cursor',
+    1,
+  )
+  assert.ok(candidatePage)
+  assert.deepEqual(candidatePage.hits.map((hit) => hit.blockId), ['later'])
+  assert.deepEqual(located, ['later'], '无全局 limit 时游标之前的候选不需要 locate')
 })

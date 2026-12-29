@@ -77,6 +77,7 @@ export class QuestionPanelView {
     this.callbacks = callbacks
     this.root = el('section', '', 'batch-question-card batch-question-panel')
     this.root.setAttribute('role', 'group')
+    this.root.setAttribute('aria-live', 'polite')
     this.root.setAttribute('aria-label', t('ui.ai.question.cardLabel'))
     this.root.dataset.status = 'pending'
   }

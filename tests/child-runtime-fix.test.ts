@@ -193,7 +193,7 @@ test('父轮后迟到 status 终态可唤醒并回写原轮；释放/断连/重�
   })
   const recovered = recoverInterruptedAssistantSessions(loaded)
   const recoveredItem = recovered.state.sessions[0]!.messages[0]!.subagents![0]!
-  assert.equal(recoveredItem.status, 'cancelled')
+  assert.equal(recoveredItem.status, 'unreported', 'restart cannot claim a still-running child was cancelled')
   assert.equal(recoveredItem.completedAt, 900)
 })
 
@@ -232,7 +232,7 @@ test('OpenCode CLI task/subagent 工具映射为子代理事件：保留原任�
   assert.match(child.task ?? '', /查目录/)
 })
 
-test('面板 nativeRow 补齐 childSessionId/provider/task，用独立起止时间并关联工具结果；工作记录点击可打开继续', () => {
+test('原生子任务从关联工具提取指令正文，保留子会话、提供方、独立起止时间和工具结果', () => {
   const panel = buildSubagentPanelModel({
     libraryId: 'lib-a',
     now: 10_000,
@@ -256,7 +256,9 @@ test('面板 nativeRow 补齐 childSessionId/provider/task，用独立起止时�
   assert.equal(row.childSessionId, 'ses_child_1')
   assert.equal(row.provider, 'opencode-acp')
   assert.equal(row.providerInstance, 'opencode:cfg-a')
-  assert.equal(row.task, '{"description":"调研","prompt":"查资料"}')
+  assert.equal(row.task, '查资料', '带回草稿的是原始指令，不包含工具参数和描述')
+  assert.equal(row.name, '调研')
+  assert.equal(row.toolId, 'call-1')
   assert.equal(row.result, '工具侧结果')
   assert.equal(row.startedAt, 3_000)
   assert.equal(row.completedAt, 5_500)
@@ -508,13 +510,18 @@ test('工作记录真实点击：子代理行显示独立耗时并回调打开�
   }
 })
 
-test('工作记录点击接线：UI 回调接到 openChildThread，父子隔离且保留权限上限', () => {
+test('工作记录先按所属轮次打开详情，明确选择继续对话后才进入隔离的子会话', () => {
   const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
   const ui = read('src/ui/overlay/ai-batch.ts')
   const work = read('src/ui/overlay/assistant-work.ts')
   const wiring = read('src/app/wiring/ai-batch.ts')
-  assert.match(ui, /onOpenSubagent: item => this\.openSubagentWorkItem\(item\)/, '流式/历史工作块都接回调')
-  assert.match(ui, /private openSubagentWorkItem\(item: AiSubagentInfo\)[\s\S]*?this\.controls\.openChildThread\(row\)/, '点击后走真实子对话打开路径')
+  for (const owner of ['snapshot', 'turn', 'steer']) {
+    assert.ok(ui.includes('this.workAgentActions(' + owner + '.runId)'), '活动入口必须传递对应轮次 ' + owner)
+  }
+  const actions = ui.slice(ui.indexOf('private workAgentActions('), ui.indexOf('private refreshSubagentPanel('))
+  assert.match(actions, /onOpenSubagent:[\s\S]*?setSubagentPanelOpen\(true\)[\s\S]*?openAgent\(item\.id, runId, item\.childSessionId\)/)
+  assert.doesNotMatch(actions, /openChildThread/, '检查工作记录不应跳离父会话')
+  assert.match(ui, /onOpenChat: row => \{[\s\S]*?openChildThread\(row\)/, '仅详情中的显式导航进入子会话')
   assert.match(work, /if \(handle\.openable && handle\.item && onOpenSubagent\)[\s\S]*?onOpenSubagent\(handle\.item\)/, '工作记录行点击回调子代理')
   assert.match(wiring, /if \(activeId !== null && activeChildThreadOf\(activeId\)\) \{[\s\S]*?t\('ui\.ai\.childThread\.noNested'\)/, '子对话内禁止嵌套打开')
   assert.match(wiring, /const permissionCap:[\s\S]*?const proposalCap[\s\S]*?permissionCap,[\s\S]*?proposalCap,/, '打开子对话保留原任务权限上限/提案标志')

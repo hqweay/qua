@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { applyOps } from '../src/core/kb/diff.ts'
+import { pullWithAssets } from '../src/app/sync/read-face.ts'
 import { ASSET_PROP, mkBlock } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { walkForest } from '../src/core/model/walk.ts'
@@ -469,4 +470,59 @@ test('新设备 snapshot bootstrap：快照里的资产引用照样进 scope 并
     libA.close()
     libC.close()
   }
+})
+
+test('已推送的附件引用不因另一方向 pull 拒绝而饿死：另一设备收到原件，原 pull 错误仍上报', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const sealer = realSealer(rootKey)
+  const libWin = tmpAssetLib()
+  const libMac = tmpAssetLib()
+  try {
+    const bytes = pngHead(80, 50, 8)
+    const meta = await libWin.store.put(bytes, 'image/png')
+    const img = mkBlock('', { props: { _type: ASSET_TYPE, [ASSET_PROP]: meta.hash } })
+    normalizeOrds([img])
+    const scope: Scope = new Map()
+    const win = device('a-win', remote, rootKey, new BlockStore([img]), scope)
+    await pushAll(win, scope)
+    // 模拟另一个设备推来真正非法、仍必须拒绝的包。
+    const malformed = mkBlock('bad', { props: { _automation: { enabled: 'invalid', triggers: ['manual'], branches: [{ steps: [] }] } } })
+    normalizeOrds([malformed])
+    const bad = device('z-invalid', remote, rootKey, new BlockStore([malformed]))
+    await pushAll(bad, new Map())
+    // Mac 在 Win 上传完格、字节还未到时收到引用。
+    const mac = device('z-invalid', remote, rootKey, new BlockStore([]))
+    // 测试设备 id 与坏包一致，故正常 pull 跳过自己的坏包；只观察 Win 发布的引用。
+    await mac.engine.pull()
+    const refs = assetRefsOfForest(mac.store.blocks)
+    const missing = await runAssetSync({ remote, sealer, lib: libMac, referenced: refs })
+    assert.deepEqual(missing.missing, [meta.hash])
+    let attempted = false
+    await assert.rejects(pullWithAssets(() => win.engine.pull(), async () => {
+      attempted = true
+      const up = await runAssetSync({ remote, sealer, lib: libWin, referenced: [meta.hash] })
+      assert.ok(up.uploaded > 0)
+    }, (e) => assert.fail(String(e))), /invalid value for system prop "_automation"/)
+    assert.equal(attempted, true)
+    const down = await runAssetSync({ remote, sealer, lib: libMac, referenced: refs })
+    assert.equal(down.downloaded, 1)
+    assert.deepEqual(down.missing, [])
+    assert.deepEqual(down.unreadable, [])
+    assert.equal(sha(libMac.store.read(meta.hash)!), sha(bytes))
+    await assert.rejects(win.engine.pull(), /invalid value for system prop "_automation"/)
+    assert.equal(win.store.undoLookup().get(malformed.id), undefined, '坏批次未改本地，仍可重试')
+  } finally {
+    libWin.close()
+    libMac.close()
+  }
+})
+
+test('两方向都失败时仍报告原 pull 错误，资产失败独立可诊断', async () => {
+  const reports: unknown[] = []
+  const p = new Error('pull failed')
+  const a = new Error('assets failed')
+  await assert.rejects(pullWithAssets(async () => { throw p }, async () => { throw a }, (e) => reports.push(e)), (e) => e === p)
+  assert.deepEqual(reports, [a])
+  await assert.rejects(pullWithAssets(async () => 1, async () => { throw a }, () => assert.fail()), (e) => e === a)
 })

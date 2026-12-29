@@ -250,7 +250,11 @@ export function injectWidgetHead(html: string, head: string): string {
 }
 
 /** 外观跟着页面一起给，第一帧就是对的颜色；运行时在用户脚本之前就位 */
-export function widgetPage(code: string, theme: PanelTheme): string {
+export function widgetPage(code: string, theme: PanelTheme, mode: 'run' | 'preview' = 'run'): string {
+  if (mode === 'preview') {
+    const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`
+    return `<!doctype html><html><head><meta charset="utf-8">${policy}${themeTag(theme)}</head><body>${code}</body></html>`
+  }
   return `<!doctype html><html><head><meta charset="utf-8">${widgetHead(theme)}</head><body>${code}</body></html>`
 }
 

@@ -116,6 +116,7 @@ export class UndoStack {
       last.standalone !== true &&
       last.kind === kind &&
       (kind === 'insert' || kind === 'delete' || kind === 'mark') &&
+      at >= last.at &&
       at - last.at <= this.mergeWindowMs
     this.future = []
     if (mergeable && last) {

@@ -48,6 +48,7 @@ export class LibraryCard {
   constructor(deps: LibraryCardDeps) {
     this.deps = deps
     this.body = document.createElement('div')
+    this.body.className = 'library-content'
     this.el = buildDockCard(
       {
         id: deps.id,

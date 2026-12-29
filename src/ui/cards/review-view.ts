@@ -637,6 +637,12 @@ export class ReviewView {
   }
 
   endEdit(): void {
+    if (this.liveFocused) {
+      this.flushLive()
+      this.root.focus({ preventScroll: true })
+      this.deps.afterEdit()
+      return
+    }
     const input = this.whyInput()
     if (input) {
       this.extra.why = false
@@ -656,13 +662,7 @@ export class ReviewView {
       this.endEdit()
       return true
     }
-    if (this.liveFocused) {
-      if (e.key !== 'Escape' || e.isComposing) return false
-      this.flushLive()
-      this.root.focus({ preventScroll: true })
-      return true
-    }
-    if (this.editing) {
+    if (this.liveFocused || this.editing) {
       if (e.key !== 'Escape' || e.isComposing) return false
       this.endEdit()
       return true

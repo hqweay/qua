@@ -6,7 +6,7 @@
 import { CHART_SKILL_TEXT } from '../fixtures/chart-skill.ts'
 import { chartProblemsOf, readChartConfig } from '../query/sql-chart.ts'
 import type { ResultSchema } from '../query/sql-schema.ts'
-import { writeCode, writeProblem, type AskModel, type WriteResult } from './code-writer.ts'
+import { writeCode, writeProblem, type AskModel, type WriteControl, type WriteResult } from './code-writer.ts'
 
 const CHART_INTENT = /(?:图|chart|plot|柱|折线|面积|饼|散点|环形|堆叠|横向|bar|line|area|pie|scatter|stack|horizontal)/i
 
@@ -35,7 +35,7 @@ export function chartWriterSystem(schema: ResultSchema): string {
 export async function writeChartConfig(
   need: string,
   schema: ResultSchema,
-  deps: { ask: AskModel; onRound?: (round: number) => void },
+  deps: { ask: AskModel; onRound?: (round: number) => void; control?: WriteControl },
 ): Promise<WriteResult> {
   return writeCode(
     { need, code: '', error: '' },
@@ -60,6 +60,7 @@ export async function writeChartConfig(
         return chartProblemsOf(read.config, schema).map((p) => writeProblem(`chart.${p.code.replaceAll('-', '_')}`, p.id, p.params))
       },
       ...(deps.onRound ? { onRound: deps.onRound } : {}),
+      ...(deps.control ? { control: { signal: deps.control.signal } } : {}),
     },
   )
 }

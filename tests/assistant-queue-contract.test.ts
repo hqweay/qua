@@ -36,6 +36,10 @@ test('生成中 composer 不冻结：键位走纯函数、草稿发送后清空�
 test('引导语义契约：中断当前 run、取消挂起提问卡、保留原问题/后半上下文、忽略迟到响应且停止不互混淆', () => {
   const wiring = read('src/app/wiring/ai-batch.ts')
 
+  assert.match(wiring, /if \(closed \|\| phase\.kind !== 'input' \|\| starting !== null\) return 'rejected'/, '启动异步准备期间重复发送被现有启动闸挡住')
+  assert.match(wiring, /const runId = uuidv7Hex\(\)[\s\S]*?const run = phase = \{ kind: 'generating', run: meta \}[\s\S]*?if \(starting === runId\) starting = null/, 'run 进入 generating 后释放启动闸，否则引导重开会被旧请求自己的 starting 锁拒绝')
+  assert.match(wiring, /\.finally\(\(\) => \{\s*\n\s*if \(starting === runId\) starting = null/, '旧请求的迟到 finally 不能清掉新请求的启动闸')
+
   assert.match(wiring, /function captureInterruptedLive\(\)[\s\S]*?const partial = \(owner\.jsonMode \? extractStreamingJsonAnswer\(rawText\) : rawText\)\.trim\(\)[\s\S]*?cancelLiveCards\(owner, 'cancelled'\)[\s\S]*?stopLive\(\)/, '引导前只取可解析部分输出并取消挂起卡（cancelled）')
   assert.match(wiring, /function startSteer\([\s\S]*?if \(attachments\.length > 0\) \{[\s\S]*?ui\.ai\.attachments\.steerBlocked[\s\S]*?const meta = phase\.run[\s\S]*?const interrupted = captureInterruptedLive\(\)[\s\S]*?const steers = \[\.\.\.meta\.steers, steer\][\s\S]*?cancelGenerating = undefined[\s\S]*?d\.cancel\(meta\.runId\)[\s\S]*?phase = \{ kind: 'input' \}[\s\S]*?dispatchQuestion\(meta\.question, \{ quotes: turnQuotes, steers \}\)/, '引导先取快照、中止旧 run、再用原问题+累积引导同步开新轮')
   assert.match(wiring, /const steer: AssistantSteerRecord = \{[\s\S]*?text,[\s\S]*?\(sourceQuotes\.length \? \{ quotes: cloneAssistantQuotes\(sourceQuotes\) \} : \{\}\)[\s\S]*?\(interrupted\.partial !== '' \? \{ partial: interrupted\.partial \} : \{\}\)[\s\S]*?\(interrupted\.tools \? \{ tools: interrupted\.tools \} : \{\}\)[\s\S]*?\(interrupted\.questions \? \{ questions: interrupted\.questions \} : \{\}\)/, '引导记录携带文本、引用、部分输出、工具真实状态与已取消提问卡')
@@ -50,7 +54,7 @@ test('引导语义契约：中断当前 run、取消挂起提问卡、保留原�
 
   const lateChecks = wiring.match(/if \(phase !== run\) return/g) ?? []
   assert.ok(lateChecks.length >= 3, '三路 await d.ask 之后都以 phase 身份忽略迟到响应')
-  assert.match(wiring, /if \(live !== owner \|\| phase !== run\) return/, '流事件同时校验 live owner 与 phase，旧 run 事件不写入引导轮')
+  assert.match(wiring, /bindLiveEvents\(runId, d\.onStream, \(\) => live === owner && phase === run,/, '流事件同时校验 live owner 与 phase，旧 run 事件不写入引导轮')
   assert.match(wiring, /cancelGenerating = undefined\s*clearPendingRun\(meta\.runId\)\s*d\.cancel\(meta\.runId\)/, '引导中止旧 runId')
   assert.match(wiring, /if \(phase !== run\) return\n\s*cancelGenerating = undefined/, '旧 run 返回后先检查 phase 再清理')
 })
@@ -89,7 +93,7 @@ test('队列 UI 契约：composer 顶部队列、纯文本安全、编辑/移除
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
 
-  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列面板位于 composer 顶部且不遮输入')
+  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.noteWriter\.panel, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列面板位于 composer 顶部且不遮输入')
   assert.match(ui, /const QUEUE_VISIBLE_ROWS = 3/, '队列最多显示 3 条后折叠')
   assert.match(ui, /const visible = this\.queueShowAll \? view\.items : view\.items\.slice\(0, QUEUE_VISIBLE_ROWS\)/, '折叠按前三条渲染，展开显示全部')
   assert.match(ui, /t\(this\.queueShowAll \? 'ui\.ai\.queue\.collapse' : 'ui\.ai\.queue\.showAll', \{[\s\S]*?n: view\.items\.length/, '折叠/展开按钮走字典并显示条数')

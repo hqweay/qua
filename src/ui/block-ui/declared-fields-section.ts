@@ -40,7 +40,7 @@ import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { PROP_KIND_ICONS, iconAction, sectionHead, wrapSectionBody } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
-import { buildAddForm, toggleDraftForm, type PropsAddFormDeps, type PropsDraftState } from './props-add-form.ts'
+import { buildAddForm, draftIsOpenFor, toggleDraftForm, type PropsAddFormDeps, type PropsDraftState } from './props-add-form.ts'
 
 export interface DeclaredFieldsSectionDeps {
   /** 主体块活引用（每次现取：撤销/换库后旧引用可能已经不在森林里） */
@@ -138,7 +138,7 @@ export class DeclaredFieldsSection {
   }
 
   /** 主体不带 tag 露面 ⇒ 不画（返回 null，宿主不挂） */
-  render(labels: ReadonlyMap<string, string>): HTMLElement | null {
+  render(labels: ReadonlyMap<string, string>, opts: { scopedOwner?: boolean } = {}): HTMLElement | null {
     const target = this.deps.owner()
     if (!target || !hasList(target, 'tag')) return null
 
@@ -148,9 +148,14 @@ export class DeclaredFieldsSection {
     // `props-declared` 是这一段自己的名字（新的断言与样式用它）
     section.className = 'prop-declared props-declared props-section'
     section.dataset.declaredSection = 'tag'
+    section.dataset.declaredOwnerId = target.id
 
     const defs = this.deps.declaredFields(target)
-    const head = sectionHead('lucide:tag', t('ui.props.tagPropsTitle'), defs.length)
+    const head = sectionHead(
+      'lucide:tag',
+      opts.scopedOwner ? t('ui.props.tagPropsFor', { tag: this.deps.tagName(target.id) }) : t('ui.props.tagPropsTitle'),
+      defs.length,
+    )
 
     /**
      * 添加入口住段头：它是这一列的「新条目」，不是清单尾部的一条数据。
@@ -160,7 +165,7 @@ export class DeclaredFieldsSection {
       'lucide:plus',
       t('ui.props.addTagPropTitle'),
       () => {
-        toggleDraftForm(this.deps.draft, 'declared')
+        toggleDraftForm(this.deps.draft, 'declared', target.id)
         this.deps.repaint()
       },
       'props-section-add',
@@ -247,7 +252,7 @@ export class DeclaredFieldsSection {
     }
 
     // 草稿行贴着清单（新声明的落点）；添加入口在段头
-    if (this.deps.draft.formOpen === 'declared') section.appendChild(this.buildDeclareForm(target, labels))
+    if (draftIsOpenFor(this.deps.draft, target.id)) section.appendChild(this.buildDeclareForm(target, labels))
     wrapSectionBody(section)
     return section
   }

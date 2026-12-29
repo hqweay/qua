@@ -22,8 +22,7 @@ import { createSqlChart, type SqlChart } from './sql-chart.ts'
 import { createSqlFilters, type SqlFilters } from './sql-filters.ts'
 import { paintSqlResult, type SqlRows } from './sql-result.ts'
 import { isSelfOnlyChange } from '../../core/model/change-scope.ts'
-import type { SqlPort } from './sql-port.ts'
-
+import { chartDraftLabel, type SqlPort } from './sql-port.ts'
 export interface SqlQueryBodyOpts {
   blockId: () => string
   spec: () => SqlQuerySpec | null
@@ -60,7 +59,6 @@ export class SqlQueryBody {
   private readonly chartRepair: HTMLButtonElement
   private chart: SqlChart | null = null
   private sourceKey = ''
-  private prevSql: string | null = null
   private stale = true
   private visible = false
   private disposed = false
@@ -108,34 +106,53 @@ export class SqlQueryBody {
         opts.saveSpec(next)
       },
     })
-
     this.ask = port
       ? createAskRow(opts.blockId(), {
-          placeholder: t('ui.sql.askPlaceholder'),
+          placeholder: t(opts.view()?.kind === 'chart' ? 'ui.ai.noteWriter.chartPlaceholder' : 'ui.sql.askPlaceholder'),
           note: t('ui.sql.askNote'),
+          writer: port.writer,
+          examples: [
+            { label: t('ui.ask.exampleCount'), need: t('ui.ask.exampleCountNeed') },
+            { label: t('ui.ask.exampleTrend'), need: t('ui.ask.exampleTrendNeed') },
+          ],
           toggled: () => this.sync('follow'),
-          run: (need, progress) => {
-            const cur = opts.spec()
-            if (!cur) return Promise.resolve({ ok: false, text: t('ui.sql.askEmpty') })
-            const from = cur.sql
-            const error = sqlModelError(this.last)
+          run: (need, control, previous) => {
+            const source = opts.spec()
+            if (!source) return Promise.resolve({ ok: false, text: t('ui.sql.askEmpty') })
+            const { view, viewKey } = this.viewSnapshot()
+            const sourceSql = source.sql
+            const blockId = opts.blockId()
+            const current = (): boolean => opts.blockId() === blockId && opts.spec()?.sql === sourceSql
+              && this.viewSnapshot().viewKey === viewKey
             return port.write(
-              { need, code: from, error },
+              { need, code: previous ?? sourceSql, error: previous ? '' : sqlModelError(this.last) },
               {
-                progress,
-                save: ({ sql, chart }) => {
-                  const now = opts.spec()
-                  if (!now || now.sql !== from) return { ok: false, text: t('ui.ask.changed') }
-                  const next: SqlQuerySpec = { ...now, sql }
-                  opts.saveSpec(next, chart)
-                  return { ok: true }
+                ...control,
+                save: ({ sql, chart, preview }) => {
+                  if (control.signal?.aborted || !current()) return { ok: false, text: t('ui.ask.changed') }
+                  return {
+                    ok: true,
+                    draft: {
+                      code: sql,
+                      ...(preview ? { preview } : {}),
+                      ...(chart ? { summary: chartDraftLabel(chart) } : {}),
+                      current,
+                      apply: () => {
+                        if (!current()) return false
+                        const now = opts.spec()
+                        if (!now) return false
+                        opts.saveSpec({ ...now, sql }, chart)
+                      },
+                    },
+                  }
                 },
               },
-              { chart: opts.view()?.kind === 'chart' },
+              { chart: view?.kind !== 'chart' ? false : sourceSql.trim() ? true : 'create' },
             )
           },
         })
       : null
+    if (this.ask) this.ask.el.dataset.askKind = opts.view()?.kind === 'chart' ? 'chart' : 'sql'
 
     const act = (icon: string, label: string, run: (b: HTMLButtonElement) => void): HTMLButtonElement => {
       const b = document.createElement('button')
@@ -199,6 +216,7 @@ export class SqlQueryBody {
       this.stale = true
       this.sync('follow')
     })
+    if (opts.spec()?.sql.trim() === '') this.ask?.show()
   }
 
   /** 宿主重画后对齐源与视图；源/参数变了才重建筛选与重跑，只换视图只重画结果 */
@@ -209,7 +227,6 @@ export class SqlQueryBody {
       this.last = null
       this.applied = null
       this.sourceKey = ''
-      this.prevSql = null
       this.pendingShown = false
       this.body.replaceChildren()
       this.note.textContent = ''
@@ -219,12 +236,9 @@ export class SqlQueryBody {
     const key = JSON.stringify([cur.sql, cur.params ?? {}])
     const changed = key !== this.sourceKey
     if (changed) {
-      const wasEmpty = this.prevSql !== null && this.prevSql.trim() === ''
-      this.prevSql = cur.sql
       this.sourceKey = key
       this.filters.update(cur.sql, new Map(Object.entries(cur.params ?? {})))
       this.stale = true
-      if (wasEmpty && cur.sql.trim() !== '') this.ask?.close()
     }
     this.sync(changed ? (this.applied ? 'explicit' : 'initial') : 'follow')
   }
@@ -260,7 +274,6 @@ export class SqlQueryBody {
       this.note.textContent = ''
       this.el.dataset.state = 'empty'
       this.deleteChart()
-      this.ask?.show()
       this.opts.onState({ count: null, pending: false })
       return
     }
@@ -272,7 +285,6 @@ export class SqlQueryBody {
       return
     }
     this.stale = false
-    if (this.ask && this.ask.el.hidden === false) this.ask.close()
     this.beginRun(reason)
     const port = this.opts.port
     if (!port) {

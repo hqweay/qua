@@ -802,6 +802,16 @@ button.ghost.wide {
 .belongs-row {
   padding-inline-start: calc(var(--ui-indent) * var(--depth, 0));
 }
+.belongs-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--ui-radius-sm);
+  pointer-events: none;
+}
+.belongs-row .p-ico:has(> .belongs-cover:not([hidden])) > svg {
+  display: none;
+}
 /* 按副别名筛中时行尾的命中名：行上画的是主名，命中的那个名字必须自己露面。
    省略几何走 `.ui-ellipsis` 原语，这里只留着色与占比。 */
 .belongs-row-alias {
@@ -1482,7 +1492,7 @@ button.ghost.wide {
  * 弹窗默认壳（240px 最小宽 + 一圈 12px padding）套在同一张月网格上会显得另一副面孔。
  * 这里只收外壳三项（最小宽/内边距/窄屏上限），底色圆角仍归 .popover 与卡同一族 token。
  */
-.popover.datepick-pop { min-width: 0; max-width: calc(100vw - 16px); padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
+.popover.datepick-pop { min-width: 0; max-width: calc(100% - 16px); padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
 /* 弹窗内素按钮的边框复位在 overlays.css（紧挨通用规则写，级联顺序才站得住） */
 .datepick .vopt-seg-btn { flex: 1; }
 .datepick-sub { display: flex; flex-direction: column; gap: var(--ui-gap-2); }

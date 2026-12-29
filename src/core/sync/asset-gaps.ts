@@ -38,3 +38,11 @@ export function assetGapNoticesOf(result: unknown): AssetGapNotice[] {
   }
   return out
 }
+
+/** IPC 拒绝并不是「零缺口」：保留原始原因，禁止把资产传输失败标成同步成功。 */
+export function assertAssetSyncSucceeded(result: unknown): void {
+  if (result !== null && typeof result === 'object' && 'ok' in result && result.ok === true) return
+  const reason = result !== null && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
+    ? result.error : 'invalid asset sync response'
+  throw new Error(`sync: assets: ${reason}`)
+}

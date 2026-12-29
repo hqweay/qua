@@ -127,10 +127,10 @@ export function normalizeAiCarryoverTarget(raw: unknown): AiCarryoverTarget | nu
 }
 
 function isTerminalStatus(status: AiSubagentStatus): boolean {
-  return status === 'completed' || status === 'failed' || status === 'cancelled'
+  return status !== 'running'
 }
 
-const TERMINAL_STATUSES: readonly AiSubagentStatus[] = ['completed', 'failed', 'cancelled']
+const TERMINAL_STATUSES: readonly AiSubagentStatus[] = ['completed', 'failed', 'cancelled', 'unreported']
 
 function baseOf(target: AiCarryoverTarget, rootSessionId: string): AiLateSubagentBase {
   return {
@@ -312,7 +312,7 @@ export class AcpCarryoverRegistry {
         let wake = false
         if (normalized.status !== undefined && isTerminalStatus(normalized.status)) {
           child.terminal = true
-          wake = normalized.status !== 'cancelled'
+          wake = normalized.status === 'completed' || normalized.status === 'failed'
         }
         const safeEvent = record.redact ? redactEvent(normalized, record.redact) : normalized
         out.push({
@@ -433,7 +433,7 @@ export function applyLateSubagentToTurns<T extends LateSubagentTurnLike>(
   let item = nextItem
   if (typeof at === 'number' && Number.isFinite(at) && at >= 0) {
     const time = Math.floor(at)
-    const terminal = item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled'
+    const terminal = item.status !== 'running'
     const startedAt = item.startedAt ?? prevItem?.startedAt ?? time
     const completedAt = terminal ? (item.completedAt ?? time) : item.completedAt
     if (startedAt !== item.startedAt || completedAt !== item.completedAt) {
@@ -505,7 +505,7 @@ export function lateSubagentWakeKey(message: Pick<AiLateSubagentUpdateMessage, '
 /** 只有提供方真实终态且带正文/错误才算有可消费结果；无正文的 completed 不伪造内容。 */
 export function hasLateSubagentResult(item: AiSubagentInfo): boolean {
   if (!TERMINAL_STATUSES.includes(item.status)) return false
-  if (item.status === 'cancelled') return false
+  if (item.status === 'cancelled' || item.status === 'unreported') return false
   return item.text.trim() !== '' || (item.error?.trim() ?? '') !== ''
 }
 

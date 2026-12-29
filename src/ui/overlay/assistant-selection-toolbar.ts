@@ -11,6 +11,7 @@ import {
 import {
   resolveAssistantSelectionToolbarMaxWidth, resolveAssistantSelectionToolbarPosition,
 } from '../../core/ai/assistant-selection.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 
@@ -190,14 +191,14 @@ export function bindAssistantSelectionToolbar(options: AssistantSelectionToolbar
     }
     el.style.left = CSS.px(0).toString()
     el.style.top = CSS.px(0).toString()
-    const bodyRect = options.body.getBoundingClientRect()
-    const bounds = { left: bodyRect.left, top: bodyRect.top, right: bodyRect.right, bottom: bodyRect.bottom }
-    const viewport = { width: win!.innerWidth, height: win!.innerHeight }
+    const { vw, vh, rect } = fixedSpace(el, win!)
+    const bounds = rect(options.body.getBoundingClientRect())
+    const viewport = { width: vw, height: vh }
     const maxWidth = resolveAssistantSelectionToolbarMaxWidth({ bounds, viewport })
     el.style.maxWidth = CSS.px(Math.max(0, Math.floor(maxWidth))).toString()
     const size = { width: el.offsetWidth, height: el.offsetHeight }
     const position = resolveAssistantSelectionToolbarPosition({
-      bounds, selection: captured.rect, viewport, size,
+      bounds, selection: rect(captured.rect), viewport, size,
     })
     el.style.left = CSS.px(Math.round(position.left)).toString()
     el.style.top = CSS.px(Math.round(position.top)).toString()

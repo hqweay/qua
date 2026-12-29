@@ -214,7 +214,7 @@ export interface SettingsFaceDeps {
   /** 造一份同步配置面板（装配层给；没有就不画同步节） */
   createSyncPanel?: () => SettingsSyncPanel
   /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
-  createAiPanel?: () => SettingsAiPanel
+  createAiPanel?: (openMachineSettings: () => void) => SettingsAiPanel
   /** 主题插件（装配层给：插件注册/启停/卸载/载入、JS 运行态；面不碰宿主机/存储/Worker） */
   themes?: ThemeApi
   /** 插件管理（桌面版才有；缺席就不显示这一页） */
@@ -658,6 +658,16 @@ export class SettingsFace {
     this.bodyEl.replaceChildren(page)
     // 行内动作（切档/录制/重画）不丢滚动位置；切页/深链由调用方在 render 后显式归零
     this.bodyEl.scrollTop = keep
+    // 录制框已经挂入 DOM，此刻交回焦点，避免下一个实际按键落到旧控件。
+    const cap = this.activeTab === 'keys' ? this.capture : null
+    const field = cap && page.querySelector<HTMLButtonElement>('[data-settings-capture="1"]')
+    if (cap && field) {
+      const focus = () => {
+        if (field.isConnected && this.capture?.seq === cap.seq) field.focus({ preventScroll: true })
+      }
+      if (field.isConnected) focus()
+      else window.setTimeout(focus)
+    }
   }
 
   /* ---------------------------------------------------------- 机器接口 */
@@ -737,6 +747,19 @@ export class SettingsFace {
     mcpAuto.dataset.apiMcpAuto = ''
     mcpAuto.textContent = t('ui.settings.api.mcpAuto')
     mcpMeta.append(mcpAuto)
+    if (this.deps.createAiPanel) {
+      const tools = document.createElement('button')
+      tools.type = 'button'
+      tools.className = 'ui-btn'
+      tools.dataset.aiTools = ''
+      tools.textContent = t('ui.settings.api.externalTools')
+      tools.addEventListener('click', () => {
+        this.aiPlace = 'mcp'
+        this.selectTab('ai')
+        this.tabButtons.get('ai')?.focus()
+      })
+      mcpMeta.append(tools)
+    }
     const mcpState = document.createElement('p')
     mcpState.className = 'settings-hint'
     mcpState.dataset.apiMcpState = ''
@@ -2030,10 +2053,7 @@ export class SettingsFace {
       this.capture = null
       this.render()
     })
-    // 渲染在游离树里 focus 不到：等进文档再要焦点
-    window.setTimeout(() => {
-      if (field.isConnected) field.focus()
-    })
+
     return field
   }
 
@@ -2187,7 +2207,10 @@ export class SettingsFace {
       return sec
     }
     if (!this.aiPanel) {
-      this.aiPanel = this.deps.createAiPanel()
+      this.aiPanel = this.deps.createAiPanel(() => {
+        this.selectTab('api')
+        this.tabButtons.get('api')?.focus()
+      })
       if (this.aiPlace !== null) this.aiPanel.goTo?.(this.aiPlace)
       this.aiPanel.render()
       // 密钥「有没有」是异步问主进程的：先画一帧，问到再重画

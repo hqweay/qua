@@ -33,7 +33,7 @@
   这里只补一处宽度，并裁掉临时预览用不上的挂载区 chrome。
 */
 .surface.ref-peek {
-  min-width: 360px;
+  min-width: min(360px, calc(100% - 16px));
   overflow: hidden;
 }
 .ref-peek .mount-tabs,

@@ -19,16 +19,11 @@
  */
 import type { KeyStoreDeps } from '../sync/key-store.ts'
 import type { Transport } from '../net/transport.ts'
-import { isLoopbackHttpUrl } from '../../src/core/ai/config.ts'
+import { isAiHttpProtocol, isLoopbackHttpUrl, type AiHttpProtocol } from '../../src/core/ai/config.ts'
 import {
-  buildChatBody,
-  chatCompletionsUrl,
   classifyAiProviderErrorText,
   extractAiErrorText,
   isTransientAiConnectionText,
-  modelsUrl,
-  readChatText,
-  readModelIds,
   type AiChatRequest,
   type AiChatResult,
   type AiFailure,
@@ -37,8 +32,7 @@ import {
   type AiTimeoutPhase,
 } from '../../src/core/ai/provider.ts'
 import { createChatSseDecoder, normalizeAiStreamEvent, type AiStreamEvent } from '../../src/core/ai/stream.ts'
-import { normalizeAiUsage } from '../../src/core/ai/output-speed.ts'
-import { aiUsageFromExtra, normalizeHttpUsage, type AiUsageTokens } from '../../src/core/ai/token-usage.ts'
+import { httpAuthHeaders, httpChatRequest, httpChatResult, httpModelIds, httpModelsUrl } from '../../src/core/ai/http-protocol.ts'
 import { resolveReasoningSelection } from '../../src/core/ai/reasoning.ts'
 
 /** 模型接口超时预算：分阶段超时，不再用单一总时限截断正常长回答 */
@@ -62,6 +56,9 @@ export const DEFAULT_CHAT_TIMEOUTS: ChatTimeoutLimits = {
 
 const MODELS_TIMEOUT_MS = 15_000
 const PROBE_CHAT_TIMEOUT_MS = 30_000
+const MODELS_MAX_PAGES = 100
+const MODELS_MAX_ITEMS = 10_000
+const MODELS_MAX_CURSOR_LENGTH = 2_048
 
 /**
  * 把一次 HTTP 失败折成封闭的失败码。
@@ -245,6 +242,7 @@ function authHeadersFor(
   deps: AiSecretDeps,
   configId: string,
   baseUrl: string,
+  protocol?: AiHttpProtocol,
 ): { ok: true; headers: Record<string, string> } | { ok: false } {
   let key: string | null
   try {
@@ -252,41 +250,99 @@ function authHeadersFor(
   } catch {
     return { ok: false }
   }
-  if (key !== null && key !== '') return { ok: true, headers: { Authorization: `Bearer ${key}` } }
-  if (isLoopbackHttpUrl(baseUrl)) return { ok: true, headers: {} }
+  if (key !== null && key !== '') return { ok: true, headers: httpAuthHeaders(key, protocol) }
+  if (isLoopbackHttpUrl(baseUrl)) return { ok: true, headers: httpAuthHeaders(null, protocol) }
   return { ok: false }
 }
 
 /** 一次探针：先打 `/models`（最便宜，且最能判「钥匙对不对」） */
 export async function probe(
   deps: AiDeps,
-  cfg: { id: string; baseUrl: string; model?: string },
+  cfg: { id: string; baseUrl: string; model?: string; protocol?: AiHttpProtocol },
 ): Promise<AiProbeResult> {
-  const auth = authHeadersFor(deps, cfg.id, cfg.baseUrl)
+  if (cfg.protocol !== undefined && !isAiHttpProtocol(cfg.protocol)) return { ok: false, reason: 'bad-args' }
+  const protocol = cfg.protocol ?? 'chat-completions'
+  const auth = authHeadersFor(deps, cfg.id, cfg.baseUrl, cfg.protocol)
   if (!auth.ok) return { ok: false, reason: 'no-key' }
-  const r = await requestJson(modelsUrl(cfg.baseUrl), { headers: auth.headers, signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) }, deps.http)
-  if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail !== undefined ? { detail: r.detail } : {}) }
-  if (r.status === 200) {
-    const models = readModelIds(r.body)
-    return { ok: true, models }
+  const endpoint = httpModelsUrl(cfg.baseUrl, protocol)
+  const signal = AbortSignal.timeout(MODELS_TIMEOUT_MS)
+  const modelIds = new Set<string>()
+  const seenCursors = new Set<string>()
+  let totalItems = 0
+  let cursor: string | undefined
+  for (let pageIndex = 0; pageIndex < MODELS_MAX_PAGES; pageIndex += 1) {
+    const url = cursor === undefined ? endpoint : modelPageUrl(endpoint, protocol, cursor)
+    const r = await requestJson(url, { headers: auth.headers, signal }, deps.http)
+    if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail !== undefined ? { detail: r.detail } : {}) }
+    if (r.status !== 200) {
+      if (pageIndex === 0 && isUnsupportedModelsStatus(r.status) && typeof cfg.model === 'string' && cfg.model.trim() !== '') {
+        const fallback = await chat(deps, { configId: cfg.id, baseUrl: cfg.baseUrl, protocol: cfg.protocol, model: cfg.model, user: 'ping' },
+          undefined, undefined, { chatMs: PROBE_CHAT_TIMEOUT_MS })
+        if (fallback.ok) return { ok: true, models: [] }
+        return { ok: false, reason: fallback.reason, ...(fallback.detail !== undefined ? { detail: fallback.detail } : {}) }
+      }
+      return { ok: false, reason: failureOf(r.status, 'models') }
+    }
+    const page = modelListPageOf(r.body, protocol)
+    if (page === null) return { ok: false, reason: 'bad-response' }
+    totalItems += page.itemCount
+    if (totalItems > MODELS_MAX_ITEMS) return { ok: false, reason: 'bad-response' }
+    for (const model of page.models) modelIds.add(model)
+    if (modelIds.size > MODELS_MAX_ITEMS) return { ok: false, reason: 'bad-response' }
+    if (page.cursor === undefined) return { ok: true, models: [...modelIds] }
+    if (seenCursors.has(page.cursor) || pageIndex + 1 >= MODELS_MAX_PAGES) return { ok: false, reason: 'bad-response' }
+    seenCursors.add(page.cursor)
+    cursor = page.cursor
   }
-  /**
-   * 有的端点不提供 `/models`：退回一次最小对话探测（要有模型名才发得出去）。
-   * 这是「测试通过、真调用失败」最常见的来源——只有一条路可试时，就试真路。
-   */
-  if (cfg.model !== undefined && cfg.model !== '') {
-    const fallback = await chat(deps, { configId: cfg.id, baseUrl: cfg.baseUrl, model: cfg.model, user: 'ping' },
-      undefined, undefined, { chatMs: PROBE_CHAT_TIMEOUT_MS })
-    if (fallback.ok) return { ok: true, models: [] }
-    return { ok: false, reason: fallback.reason, ...(fallback.detail !== undefined ? { detail: fallback.detail } : {}) }
-  }
-  return { ok: false, reason: failureOf(r.status, 'models') }
+  return { ok: false, reason: 'bad-response' }
 }
 
-function usageOf(value: unknown, source = 'http.usage'): AiUsageTokens | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const rawUsage = (value as { usage?: unknown }).usage
-  return aiUsageFromExtra(normalizeHttpUsage(rawUsage, source)) ?? normalizeAiUsage(rawUsage)
+interface ModelListPage {
+  models: string[]
+  itemCount: number
+  cursor?: string
+}
+
+function modelListPageOf(body: unknown, protocol: AiHttpProtocol): ModelListPage | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
+  const raw = body as Record<string, unknown>
+  if ((raw.error !== undefined && raw.error !== null) || raw.type === 'error' || raw.ok === false || (typeof raw.status === 'string' && raw.status.toLowerCase() === 'error')) return null
+  const key = protocol === 'gemini' ? 'models' : protocol === 'anthropic' ? 'data' : Array.isArray(raw.data) ? 'data' : 'models'
+  const list = raw[key]
+  if (!Array.isArray(list)) return null
+  const validItem = list.every((item) => {
+    if (typeof item === 'string') return item.trim() !== ''
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return false
+    const entry = item as Record<string, unknown>
+    const id = protocol === 'gemini' ? entry.name : entry.id
+    return typeof id === 'string' && id.trim() !== ''
+  })
+  if (!validItem) return null
+  let cursor: string | undefined
+  if (protocol === 'gemini') {
+    if (raw.nextPageToken !== undefined && raw.nextPageToken !== null) {
+      if (typeof raw.nextPageToken !== 'string') return null
+      if (raw.nextPageToken !== '') cursor = raw.nextPageToken
+    }
+  } else if (protocol === 'anthropic') {
+    if (raw.has_more !== undefined && typeof raw.has_more !== 'boolean') return null
+    if (raw.has_more === true) {
+      if (typeof raw.last_id !== 'string' || raw.last_id.trim() === '') return null
+      cursor = raw.last_id
+    }
+  }
+  if (cursor !== undefined && (cursor.length > MODELS_MAX_CURSOR_LENGTH || /[\u0000-\u001f\u007f]/.test(cursor))) return null
+  return { models: httpModelIds(body, protocol), itemCount: list.length, ...(cursor !== undefined ? { cursor } : {}) }
+}
+
+function modelPageUrl(endpoint: string, protocol: AiHttpProtocol, cursor: string): string {
+  const url = new URL(endpoint)
+  url.searchParams.set(protocol === 'gemini' ? 'pageToken' : 'after_id', cursor)
+  return url.toString()
+}
+
+function isUnsupportedModelsStatus(status: number): boolean {
+  return status === 404 || status === 405 || status === 501
 }
 
 function chatErrorOf(err: unknown, scope?: AbortScope): AiChatResult {
@@ -354,14 +410,16 @@ export async function chat(
     }
     return result
   }
-  const reasoning = resolveReasoningSelection(req.baseUrl, req.model, req.reasoning)
+  if (req.protocol !== undefined && !isAiHttpProtocol(req.protocol)) return finish({ ok: false, reason: 'bad-args' })
+  const protocol = req.protocol ?? 'chat-completions'
+  const reasoning = resolveReasoningSelection(req.baseUrl, req.model, req.reasoning, protocol)
   if (!reasoning.ok) return finish({ ok: false, reason: 'bad-args' })
-  const auth = authHeadersFor(deps, req.configId, req.baseUrl)
+  const auth = authHeadersFor(deps, req.configId, req.baseUrl, protocol)
   if (!auth.ok) return finish({ ok: false, reason: 'no-key' })
   const { configId: _configId, stream: _stream, onStats: _onStats, ...body } = req
   const streaming = typeof onEvent === 'function'
-  const requestBody = buildChatBody({ ...body, ...(streaming ? { stream: true } : {}) })
-  const url = chatCompletionsUrl(req.baseUrl)
+  const request = httpChatRequest({ ...body, ...(streaming ? { stream: true } : {}) })
+  const { url, body: requestBody } = request
   const headers = { 'Content-Type': 'application/json', ...auth.headers }
   const bodyJson = JSON.stringify(requestBody)
   const timeouts: ChatTimeoutLimits = {
@@ -408,7 +466,7 @@ export async function chat(
       if (r.status !== 200) {
         if (signal?.aborted) return finish({ ok: false, reason: 'cancelled' })
         const detail = typeof r.body === 'string' ? r.body.slice(0, 200) : undefined
-        if (reasoning.fields !== null && (r.status === 400 || r.status === 422)) {
+        if ((protocol === 'chat-completions' || protocol === 'responses') && reasoning.fields !== null && (r.status === 400 || r.status === 422)) {
           return finish({ ok: false, reason: 'reasoning-rejected', ...(detail !== undefined ? { detail } : {}) })
         }
         const errorText = extractAiErrorText(r.body)
@@ -423,8 +481,8 @@ export async function chat(
         }
         return finish({ ok: false, reason: failureOf(r.status, 'chat'), ...(detail !== undefined ? { detail } : {}) })
       }
-      const text = readChatText(r.body, { allowTruncated: req.json !== true })
-      if (text === null) {
+      const result = httpChatResult(r.body, protocol, { allowTruncated: req.json !== true })
+      if (result.text === null) {
         if (signal?.aborted) return finish({ ok: false, reason: 'cancelled' })
         const errorText = responseErrorText(r.body)
         if (isTransientAiConnectionText(errorText)) {
@@ -439,8 +497,7 @@ export async function chat(
         const classified = errorText !== '' ? classifyAiProviderErrorText(errorText) : 'bad-response'
         return finish({ ok: false, reason: classified === 'connection-interrupted' ? 'bad-response' : classified })
       }
-      const usage = usageOf(r.body)
-      return finish({ ok: true, text, ...(usage ? { usage } : {}) })
+      return finish({ ok: true, text: result.text, ...(result.usage ? { usage: result.usage } : {}) })
     }
   }
 
@@ -513,7 +570,7 @@ export async function chat(
         if (scope.callerAborted()) return cancelled()
         if (scope.timedOut()) return timedOut()
         const detail = raw.slice(0, 200)
-        if (reasoning.fields !== null && (res.status === 400 || res.status === 422)) {
+        if ((protocol === 'chat-completions' || protocol === 'responses') && reasoning.fields !== null && (res.status === 400 || res.status === 422)) {
           return {
             result: { ok: false, reason: 'reasoning-rejected', ...(detail !== '' ? { detail } : {}) },
             retryable: false,
@@ -535,7 +592,10 @@ export async function chat(
           const raw = await abortable(res.text(), scope.signal)
           if (scope.callerAborted()) return cancelled()
           if (scope.timedOut()) return timedOut()
-          const text = readChatText(raw, { allowTruncated: req.json !== true })
+          let parsed: unknown = raw
+          try { parsed = JSON.parse(raw) } catch { /* pure text response */ }
+          const result = httpChatResult(parsed, protocol, { allowTruncated: req.json !== true })
+          const text = result.text
           if (text === null) {
             if (isTransientAiConnectionText(raw)) {
               return { result: { ok: false, reason: 'connection-interrupted' }, retryable: true, sawText }
@@ -543,13 +603,7 @@ export async function chat(
             return { result: { ok: false, reason: 'bad-response' }, retryable: false, sawText }
           }
           if (text !== '') emitAttempt({ type: 'text', delta: text })
-          let usage: AiUsageTokens | undefined
-          try {
-            usage = usageOf(JSON.parse(raw), 'http.usage')
-          } catch {
-            usage = undefined
-          }
-          return { result: { ok: true, text, ...(usage ? { usage } : {}) }, retryable: false, sawText }
+          return { result: { ok: true, text, ...(result.usage ? { usage: result.usage } : {}) }, retryable: false, sawText }
         } catch (err) {
           if (scope.callerAborted()) return cancelled()
           if (scope.timedOut()) return timedOut()
@@ -562,8 +616,15 @@ export async function chat(
       }
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
-      const sse = createChatSseDecoder()
-      let endedByDone = false
+      const sse = createChatSseDecoder(protocol)
+      let endedByTerminal = false
+      const cancelReader = (): void => {
+        try {
+          void reader.cancel().catch(() => {})
+        } catch {
+          /* ignore */
+        }
+      }
       try {
         for (;;) {
           const { done, value } = await abortable(reader.read(), scope.signal)
@@ -572,21 +633,17 @@ export async function chat(
             scope.armPhase(timeouts.idleMs, 'idle')
             for (const event of sse.push(decoder.decode(value, { stream: true }))) emitAttempt(event)
             if (sse.done()) {
-              endedByDone = true
+              endedByTerminal = true
               break
             }
           }
         }
-        if (!endedByDone) {
+        if (!endedByTerminal) {
           for (const event of sse.push(decoder.decode())) emitAttempt(event)
-          for (const event of sse.end()) emitAttempt(event)
         }
+        for (const event of sse.end()) emitAttempt(event)
       } catch (err) {
-        try {
-          await reader.cancel()
-        } catch {
-          /* ignore */
-        }
+        cancelReader()
         if (scope.callerAborted()) return cancelled()
         if (scope.timedOut()) return timedOut()
         const mapped = chatErrorOf(err, scope)
@@ -595,15 +652,16 @@ export async function chat(
         }
         return { result: mapped, retryable: false, sawText }
       } finally {
-        // 收到 [DONE] 后主动释放连接，不再等待对端关闭响应体
-        if (endedByDone) {
-          try {
-            await reader.cancel()
-          } catch {
-            /* ignore */
-          }
+        // 协议终态后主动释放连接，不再等待对端关闭响应体
+        if (endedByTerminal) cancelReader()
+        try {
+          reader.releaseLock()
+        } catch {
+          /* 取消中的底层 read 仍 pending 时，不能释放 reader 锁 */
         }
       }
+      if (scope.callerAborted()) return cancelled()
+      if (scope.timedOut()) return timedOut()
       const errorText = sse.errorText()
       if (errorText !== '') {
         const reason = classifyAiProviderErrorText(errorText)
@@ -613,6 +671,9 @@ export async function chat(
         return { result: { ok: false, reason }, retryable: false, sawText }
       }
       if (!sse.complete()) {
+        if (sse.done()) {
+          return { result: { ok: false, reason: 'bad-response' }, retryable: false, sawText }
+        }
         // EOF 没有 [DONE] 或 finish_reason：不能把半截流静默当完整回答
         return { result: { ok: false, reason: 'connection-interrupted' }, retryable: !sawText, sawText }
       }

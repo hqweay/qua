@@ -22,7 +22,9 @@
  */
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
 import type { OpenAction } from '../../core/index.ts'
-import { blockLabel, type Block, type FindBlock } from '../../core/index.ts'
+import { blockLabel, coverAssetOf, firstImageAssetOf, type Block, type FieldRow, type FindBlock } from '../../core/index.ts'
+import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
+import { assetRefView, onAssetsChange } from '../../view/asset-views.ts'
 import type { IdentityKind } from '../../core/model/model.ts'
 import { t } from '../../core/infra/msg.ts'
 import {
@@ -72,6 +74,7 @@ export interface BelongsTreeDeps {
    * ⚠️ 每次重画都现算，不缓存：根集合随露面变，缓存会出现「补了露面位置还是旧的」。
    */
   rows: (face: DirectoryFace) => readonly BelongsRow[]
+  fieldsOf: (id: string) => readonly FieldRow[]
   activeId: () => string
   /** 点一行：打开它（页/标签都是块，落点由 `place` 说） */
   open: (id: string, place?: OpenAction) => void
@@ -119,6 +122,20 @@ export class BelongsTree {
   private readonly emptyEl: HTMLElement
   private readonly createBtn: HTMLButtonElement
   private readonly wraps = new KeyedNodes<string, BelongsWrapParts>()
+  // 长目录保留全部行以便搜索和拖放，但只为视口内的页求字段、取图片。
+  private readonly visible = new Set<BelongsWrapParts>()
+  private readonly observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      const parts = this.wraps.peek((target as HTMLElement).dataset.belongsId ?? '')
+      if (!parts || parts.wrap !== target) continue
+      if (isIntersecting) this.visible.add(parts)
+      else this.visible.delete(parts)
+      this.syncCover(parts)
+    }
+  })
+  private readonly offAssets = onAssetsChange(() => {
+    for (const parts of this.visible) this.syncCover(parts)
+  })
   private readonly ctx: BlockRenderCtx
 
   constructor(deps: BelongsTreeDeps) {
@@ -219,6 +236,38 @@ export class BelongsTree {
     return this.sync()
   }
 
+  dispose(): void {
+    this.offAssets()
+    this.observer.disconnect()
+    this.visible.clear()
+  }
+
+  private syncCover(parts: BelongsWrapParts): void {
+    const block = parts.row?.block
+    const slot = parts.rowEl?.querySelector<HTMLElement>('.p-ico[data-icon=""]')
+    if (!slot || !block) return
+    const previous = slot.querySelector<HTMLImageElement>('.belongs-cover')
+    const ref = this.face === 'page' && this.visible.has(parts)
+      ? coverAssetOf(block, undefined, this.deps.find, firstImageAssetOf(this.deps.fieldsOf(block.id)))
+      : ''
+    const asset = ref ? assetRefView(ref) : null
+    if (!asset || !assetViewUsable(asset) || (asset.mime && !isImageMime(asset.mime))) {
+      previous?.remove()
+      return
+    }
+    if (previous?.getAttribute('src') === asset.url) return
+    previous?.remove()
+    const img = document.createElement('img')
+    img.className = 'belongs-cover'
+    img.alt = ''
+    img.draggable = false
+    img.decoding = 'async'
+    img.hidden = true
+    img.addEventListener('load', () => { img.hidden = false }, { once: true })
+    img.src = asset.url
+    slot.appendChild(img)
+  }
+
   /** 把静态零件与列表写成当前这一份的形状（同序的节点一个不动） */
   sync(): DockCard {
     for (const [face, btn] of this.tabBtns) {
@@ -290,7 +339,10 @@ export class BelongsTree {
       if (creatable) desired.push(this.syncCreateBtn(name))
     }
     syncChildren(this.listEl, desired)
-    this.wraps.retain(rows.map((r) => r.block.id))
+    this.wraps.retain(rows.map((r) => r.block.id), (parts) => {
+      this.observer.unobserve(parts.wrap)
+      this.visible.delete(parts)
+    })
   }
 
   /** 「无同名项」才给新建行：它是列表的最后一行，不是第二个表单（一颗复用，字现写） */
@@ -305,6 +357,7 @@ export class BelongsTree {
     return this.wraps.take(id, () => {
       const wrap = document.createElement('div')
       wrap.className = 'belongs-row'
+      this.observer.observe(wrap)
       const parts: BelongsWrapParts = {
         wrap,
         rowEl: null,
@@ -365,11 +418,19 @@ export class BelongsTree {
     const hit = this.query.trim() === '' ? null : matchedNameOf(row.block, this.query)
     const showAlias = hit !== null && !hit.isPrimary
     const label = blockLabel(row.block, this.deps.find)
-    const sig = `${row.block.modified}|${label}|${row.block.id === this.deps.activeId() ? 1 : 0}|${showAlias && hit ? hit.text : ''}`
+    // `modified` is a timestamp, not a render version: two commits can share one millisecond.
+    // Include the value this row paints so rapid icon picks cannot keep the previous SVG.
+    const sig = belongsRowRenderSignature(
+      row.block,
+      label,
+      row.block.id === this.deps.activeId(),
+      showAlias && hit ? hit.text : '',
+    )
     if (sig !== parts.sig) {
       parts.sig = sig
       parts.rowEl = renderRow(row.block, this.ctx)
     }
+    if (this.visible.has(parts)) this.syncCover(parts)
     const desired: Node[] = []
     if (parts.rowEl) desired.push(parts.rowEl)
     if (showAlias) {
@@ -380,6 +441,11 @@ export class BelongsTree {
     syncChildren(wrap, desired)
     return wrap
   }
+}
+
+/** The row shell's painted fields participate in keyed DOM reuse. */
+export function belongsRowRenderSignature(b: Block, label: string, active: boolean, alias: string): string {
+  return JSON.stringify([b.modified, b.props?._icon ?? '', label, active, alias])
 }
 
 /** 一行导航（与槽里其它块走同一个渲染器；这里只包一个缩进壳） */

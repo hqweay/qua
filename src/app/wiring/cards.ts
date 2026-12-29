@@ -21,7 +21,7 @@ import { countsOf, dueByHome, newLeft, queueOf, rowsIn, totalByHome, type CardCo
 import { reviewsOf, type CardSwitch, type RecallGrade, type Review } from '../../core/cards/record.ts'
 import { cardRowsOf, learnStateOf, type CardRow } from '../../core/cards/rows.ts'
 import { gradeMemory, dueFrom } from '../../core/cards/schedule.ts'
-import { currentCard, graded, reveal, showMore, skip, startSession, stepBack, type Session } from '../../core/cards/session.ts'
+import { currentCard, graded, reconcileSession, reveal, showMore, skip, startSession, stepBack, type Session } from '../../core/cards/session.ts'
 import { addReview, dropReview, setCardFix, setCardFlag } from '../../core/cards/write.ts'
 import type { TxRun } from '../commands/types.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
@@ -80,7 +80,8 @@ const SETTLE_MS = 700
 export function setupCards(d: CardsWiringDeps) {
   const now = (): number => Date.now()
   let rows: CardRow[] = []
-  let byId = new Map<string, CardRow>()
+  const byId = new Map<string, CardRow>()
+  const countByBlock = new Map<string, number>()
   let tag: string | null = null
   let timer = 0
   let dueTimer = 0
@@ -128,7 +129,12 @@ export function setupCards(d: CardsWiringDeps) {
   }
   const setRows = (next: CardRow[]): void => {
     rows = next
-    byId = new Map(next.map((r) => [r.id, r]))
+    byId.clear()
+    countByBlock.clear()
+    for (const r of next) {
+      byId.set(r.id, r)
+      countByBlock.set(r.block, (countByBlock.get(r.block) ?? 0) + 1)
+    }
     armDue()
     d.onCounts()
   }
@@ -158,7 +164,17 @@ export function setupCards(d: CardsWiringDeps) {
     window.clearTimeout(timer)
     timer = window.setTimeout(() => void refresh(), SETTLE_MS)
   }
-  d.store.subscribe(() => soon())
+  const cardsChanged = (id: string): boolean => {
+    const block = d.store.find(id)
+    if (!block) return countByBlock.has(id)
+    const live = cardsOf(block, d.kb.parentOf(id)?.children ?? d.store.blocks)
+    return live.length !== (countByBlock.get(id) ?? 0) || live.some((c) => byId.get(c.id)?.block !== id)
+  }
+  d.store.subscribe((_source, ids) => {
+    // 事务通知早于宿主写入排队。等本笔入队再读，删卡后的连续输入不能推迟角标更新。
+    if (ids?.some(cardsChanged)) queueMicrotask(() => void refresh())
+    else soon()
+  })
   soon()
 
   const env = (): ScopeEnv => ({ docsUnder })
@@ -232,6 +248,10 @@ export function setupCards(d: CardsWiringDeps) {
   /** 把眼前这张装好；卡已经不在了就跳到下一张 */
   const loadShown = async (): Promise<void> => {
     const seq = ++loadSeq
+    if (session) session = reconcileSession(session, (id) => {
+      const row = byId.get(id)
+      return row !== undefined && !row.paused
+    }, now())
     for (;;) {
       const id = session ? currentCard(session) : null
       if (id === null) {
@@ -244,7 +264,7 @@ export function setupCards(d: CardsWiringDeps) {
         shown = got
         return
       }
-      session = { ...skip(session!, now()), back: session!.back }
+      session = reconcileSession(session!, (key) => key !== id, now())
     }
   }
 
@@ -305,7 +325,7 @@ export function setupCards(d: CardsWiringDeps) {
     const { card } = shown
     const before = session
     const block = d.kb.get(card.block.id)
-    if (!block) return
+    if (!block || !byId.has(card.id) || byId.get(card.id)?.paused) { await refresh(); return }
     const peers = d.kb.parentOf(block.id)?.children ?? d.store.blocks
     if (!cardsOf(block, peers).some((c) => c.id === card.id)) { await refresh(); return }
     const hasReview = (id: string): boolean => {
@@ -396,8 +416,6 @@ export function setupCards(d: CardsWiringDeps) {
     setFlag([shown.row], flag, shown.row[flag] !== true)
     if (flag === 'paused') {
       d.layers().toast(t('ui.card.pausedToast'))
-      void go(skip(session, now()))
-      return
     }
     void loadShown().then(() => face?.render())
   }
@@ -496,8 +514,9 @@ export function setupCards(d: CardsWiringDeps) {
       page: () => page,
       setPage: (p) => {
         page = p
-        if (p === 'review' && (!session || session.face.t === 'done')) void start()
-        else face?.render()
+        if (p === 'manage') face?.render()
+        else if (!session || session.face.t === 'done') void start()
+        else void loadShown().then(() => face?.render())
       },
       scopeLabel: () => scopes.map(scopeName).join(' + '),
       option: () =>

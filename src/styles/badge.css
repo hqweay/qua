@@ -66,8 +66,8 @@
   right: var(--ui-gap-4);
   bottom: 44px;
   z-index: var(--ui-z-chrome-pop);
-  width: min(460px, calc(100vw - 24px));
-  max-height: 62vh;
+  width: min(460px, calc(100% - 24px));
+  max-height: 62%;
   overflow: auto;
   background: var(--ui-surface-raised);
   /* 同上：临时面用同一套外壳 */

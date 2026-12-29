@@ -54,11 +54,17 @@ const halt = async () => { await app?.close(); app = undefined }
 const screenshot = async (name) => {
   if (process.env.QUA_QA_SHOT_DIR) await page.locator('.card-window').screenshot({ path: join(process.env.QUA_QA_SHOT_DIR, name + '.png') })
 }
-const disk = () => {
+const disk = (plainBlock) => {
   const file = readdirSync(library, { recursive: true, withFileTypes: true }).find((d) => d.isFile() && d.name === 'qua.db')
   assert.ok(file)
   const db = new DatabaseSync(join(file.parentPath, file.name), { readOnly: true })
-  try { return db.prepare("SELECT value FROM BlockProperty WHERE name='_reviews'").all().flatMap((r) => JSON.parse(r.value)) }
+  try {
+    if (plainBlock) {
+      const row = db.prepare('SELECT content FROM Block WHERE id = ?').get(plainBlock)
+      assert.deepEqual(JSON.parse(row.content), [{ t: 'text', v: '题目答案' }], '取消卡片只移除箭头，正文原样落盘')
+    }
+    return db.prepare("SELECT value FROM BlockProperty WHERE name='_reviews'").all().flatMap((r) => JSON.parse(r.value))
+  }
   finally { db.close() }
 }
 
@@ -66,7 +72,47 @@ try {
   await boot()
   await setSize(1220, 830)
   await invoke('core.page/create', { name: 'QA flash cards' })
-  await page.locator('#editor .blk[data-depth="1"] .blk-flow').last().click()
+  await wait(() => {
+    const id = window.__qua.snapshot().activeId
+    return window.__qua.allBlocks().some((b) => b.id === id && b.text === 'QA flash cards') &&
+      document.querySelector(`#editor .sec[data-sec="${id}"] .blk[data-depth="1"]`)
+  })
+  const arrowRow = page.locator('#editor .blk[data-depth="1"]').last()
+  const arrowBlock = await arrowRow.getAttribute('data-block-id')
+  assert.ok(arrowBlock)
+  const caret = (off) => page.evaluate(([id, off]) => {
+    const ed = window.__qua.__editor
+    ed.focusSelf()
+    ed.setSel({ aBlock: id, hBlock: id, aOff: off, hOff: off })
+  }, [arrowBlock, off])
+  await caret(0)
+  await page.keyboard.type('题目》》答案')
+  await wait((id) => {
+    const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+    return Boolean(row?.querySelector(':scope > .blk-cards') && document.querySelector('#editor [data-card-badge]') && document.querySelector('.pin-btn[data-count="1"]'))
+  }, arrowBlock)
+  await caret(3)
+  await page.keyboard.press('Backspace')
+  assert.equal(await arrowRow.locator('.tx').innerText(), '题目答案')
+  assert.equal(await arrowRow.locator(':scope > .blk-cards').count(), 0)
+
+  await page.keyboard.type('12345678', { delay: 100 })
+  assert.equal(await page.locator('#editor [data-card-badge], .pin-btn[data-count="1"]').count(), 0, '连续输入时不等停笔才清理角标')
+  assert.equal(await arrowRow.locator('.tx').innerText(), '题目12345678答案')
+  assert.equal(await arrowRow.locator(':scope > .blk-cards').count(), 0)
+
+  await invoke('core.history/undo')
+  await wait((id) => window.__qua.allBlocks().some((b) => b.id === id && b.text === '题目答案'), arrowBlock)
+  await invoke('core.history/undo')
+  await wait((id) => window.__qua.__editor.store.find(id)?.content.some((r) => r.t === 'card') === true, arrowBlock)
+  await wait(() => Boolean(document.querySelector('#editor [data-card-badge]') && document.querySelector('.pin-btn[data-count="1"]')))
+  await arrowRow.locator(':scope > .blk-cards').click()
+  await page.locator('.card-panel').getByRole('button', { name: /取消箭头卡|Remove card arrow/ }).click()
+  await arrowRow.locator(':scope > .blk-cards').waitFor({ state: 'detached' })
+  await wait(() => !document.querySelector('#editor [data-card-badge]') && !document.querySelector('.pin-btn[data-count="1"]'))
+
+  await caret(4)
+  await page.keyboard.press('Enter')
   for (let i = 1; i <= 4; i++) {
     await page.keyboard.type('QA' + i + '>>answer' + i)
     await page.keyboard.press('Enter')
@@ -160,7 +206,7 @@ try {
   await open()
   await face('done')
   await halt()
-  const saved = disk()
+  const saved = disk(arrowBlock)
   assert.deepEqual(saved.map((r) => r.grade).sort(), [1, 2, 3, 4])
   assert.equal(new Set(saved.map((r) => r.id)).size, 4)
   await boot()
@@ -175,9 +221,24 @@ try {
   await face('question')
   assert.ok((await page.locator('.card-front').innerText()).includes('QA1'))
   assert.equal(disk().length, 4, '到期展示不等于评分')
+  await page.locator('.card-main').click()
+  await face('answer')
+  const live = page.locator('.card-body .card-live-edit .tx').first()
+  await live.click()
+  await live.locator('[data-atom-kind="card"]').evaluate((atom) => {
+    const range = document.createRange()
+    range.selectNode(atom)
+    const sel = window.getSelection()
+    sel.removeAllRanges()
+    sel.addRange(range)
+  })
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Escape')
+  await face('done')
+  assert.equal((await reviews()).length, 4, '复习中取消当前卡时不追加评分')
   assert.deepEqual(errors, [])
   passed = true
-  console.log('PASS: source edit, note backlinks, drag/resize/restore, 4 durable grades, no early requeue, due-time wake')
+  console.log('PASS: arrow removal, counts, undo, panel, source edit, note backlinks, drag/resize/restore, 4 durable grades, no early requeue, due-time wake, live removal')
 } finally {
   await halt()
   if (passed && dirname(resolve(work)) === resolve(tmpdir()) && basename(work).startsWith('qua-card-review-')) {

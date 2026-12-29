@@ -1,5 +1,6 @@
 import { t } from '../../core/infra/msg.ts'
 import type { AssistantPermissionMode, AssistantPermissionState } from '../../core/ai/assistant-permission.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 
@@ -9,6 +10,7 @@ export interface AssistantPermissionSource {
 }
 
 export interface AssistantPermissionView {
+  focus: () => void
   refresh: (disabled: boolean) => void
   close: () => void
   destroy: () => void
@@ -176,14 +178,14 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
   }
 
   function positionPopover() {
-    const rect = trigger.getBoundingClientRect()
-    const viewportW = window.innerWidth || document.documentElement.clientWidth || 0
-    const viewportH = window.innerHeight || document.documentElement.clientHeight || 0
+    const space = fixedSpace(popover)
+    const rect = space.rect(trigger.getBoundingClientRect())
     const margin = 8
     const gap = 6
-    const composer = trigger.closest('.batch-composer')?.getBoundingClientRect()
-    const viewportWidth = viewportW || 320
-    const viewportHeight = viewportH || 320
+    const host = trigger.closest('.batch-composer')
+    const composer = host ? space.rect(host.getBoundingClientRect()) : undefined
+    const viewportWidth = space.vw || 320
+    const viewportHeight = space.vh || 320
     const composerFits = composer !== undefined && composer.width >= 220
     const width = Math.min(288, Math.max(0, (composerFits ? composer.width : viewportWidth) - margin * 2))
     popover.style.width = CSS.px(width).toString()
@@ -310,6 +312,7 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
   refresh(false)
   return {
     refresh,
+    focus: () => trigger.focus({ preventScroll: true }),
     close: () => closeMenu(false),
     destroy: () => {
       closeMenu(false)

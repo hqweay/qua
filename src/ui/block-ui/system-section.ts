@@ -11,6 +11,22 @@ import { stampTimeMs } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { sectionHead, wrapSectionBody } from './props-chrome.ts'
 
+export function blockStamps(target: Block): { field: 'created' | 'modified'; label: string; value: string }[] {
+  const now = new Date()
+  return [
+    {
+      field: 'created',
+      label: t('ui.props.createdAt'),
+      value: stampTimeMs(target.created, now) || t('ui.props.timeUnknown'),
+    },
+    {
+      field: 'modified',
+      label: t('ui.props.modifiedAt'),
+      value: stampTimeMs(target.modified, now) || t('ui.props.timeUnknown'),
+    },
+  ]
+}
+
 export function systemSection(target: Block): HTMLElement {
   const box = document.createElement('section')
   box.className = 'props-section prop-system'
@@ -19,14 +35,11 @@ export function systemSection(target: Block): HTMLElement {
 
   const value = document.createElement('div')
   value.className = 'prop-system-value'
-  for (const [key, at] of [
-    ['created', target.created],
-    ['modified', target.modified],
-  ] as const) {
+  for (const stamp of blockStamps(target)) {
     const line = document.createElement('span')
     line.className = 'prop-system-line'
-    line.dataset.systemField = key
-    line.textContent = `${t(key === 'created' ? 'ui.props.createdAt' : 'ui.props.modifiedAt')} ${stampTimeMs(at) || t('ui.props.timeUnknown')}`
+    line.dataset.systemField = stamp.field
+    line.textContent = `${stamp.label} ${stamp.value}`
     value.appendChild(line)
   }
   box.appendChild(value)

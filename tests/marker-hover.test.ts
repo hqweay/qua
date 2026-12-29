@@ -27,9 +27,14 @@ function splitSelectors(raw: string): string[] {
 }
 
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) =>
-  splitSelectors(m[1] ?? '').map((sel) => ({ sel, opacity: /(?:^|;|\s)opacity:\s*([^;]+)/.exec(m[2] ?? '')?.[1]?.trim() })),
+  splitSelectors(m[1] ?? '').map((sel) => ({ sel, body: m[2] ?? '', opacity: /(?:^|;|\s)opacity:\s*([^;]+)/.exec(m[2] ?? '')?.[1]?.trim() })),
 )
 const opacityOf = (sel: string): string | undefined => rules.findLast((r) => r.sel === sel && r.opacity !== undefined)?.opacity
+const valueOf = (sel: string, prop: string): string | undefined => {
+  const rule = rules.find((r) => r.sel === sel && new RegExp(`(?:^|;|\\s)${prop}:\\s*[^;]+`).test(r.body))
+  return rule ? new RegExp(`(?:^|;|\\s)${prop}:\\s*([^;]+)`).exec(rule.body)?.[1]?.trim() : undefined
+}
+const motionTransitionOf = (sel: string): string | undefined => rules.find((r) => r.sel === sel && /transition:[^;]*--ui-dur-tip/.test(r.body))?.body
 
 test('悬停时点、脸、文字与色环都归零，抓手显形', () => {
   assert.equal(opacityOf('.marker:hover::before'), '0')
@@ -47,6 +52,25 @@ test('状态规则不直接给圆点写非零 opacity（会盖掉悬停让位）
     [],
     '改静息强度请写 --marker-dot-rest，不要写 opacity',
   )
+})
+
+test('抓手与底盘用内部 transform 轻弹，块标本体不变形', () => {
+  assert.equal(valueOf('.marker .grip', 'transform'), 'scale(0.96)')
+  assert.match(motionTransitionOf('.marker .grip') ?? '', /opacity var\(--ui-dur-tip\).*transform var\(--ui-dur-tip\)/)
+  assert.equal(valueOf('.marker:hover .grip', 'transform'), 'scale(1.04)')
+  assert.equal(valueOf('.marker:active .grip', 'transform'), 'scale(0.94)')
+  assert.equal(valueOf('.marker::after', 'transform'), 'scale(0.96)')
+  assert.match(motionTransitionOf('.marker::after') ?? '', /opacity var\(--ui-dur-tip\).*transform var\(--ui-dur-tip\)/)
+  assert.equal(valueOf('.marker:hover::after', 'transform'), 'scale(1.04)')
+  assert.equal(valueOf('.marker:active::after', 'transform'), 'scale(0.94)')
+  assert.equal(valueOf('.marker', 'transform'), undefined)
+  const noPreference = /@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+  assert.match(noPreference, /\.marker \.grip,[\s\S]*?transform:\s*scale\(0\.96\)/)
+  assert.match(noPreference, /\.marker:hover \.grip,[\s\S]*?transform:\s*scale\(1\.04\)/)
+  assert.match(noPreference, /\.marker:active \.grip,[\s\S]*?transform:\s*scale\(0\.94\)/)
+  const outsideNoPreference = css.replace(/@media \(prefers-reduced-motion: no-preference\)\s*\{[\s\S]*?\n\}/, '')
+  assert.doesNotMatch(outsideNoPreference, /\.marker(?:\s+\.grip|::after|:hover[^,{]*|:active[^,{]*)\s*\{[^}]*transform:/s)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.marker \.grip,[\s\S]*?\.marker::after\s*\{\s*transition:\s*none;/)
 })
 
 test('窗口卡的根标题按卡宽换档，不看视口宽', () => {

@@ -598,6 +598,7 @@ export function setupDocks(deps: DocksDeps) {
     if (!inst) {
       inst = new BelongsTree({
         rows: directoryRows,
+        fieldsOf: (id) => kb.fieldsOf(id),
         activeId: () => deps.getWs().activeId,
         open: (id, place) => deps.openBlock(id, place ?? 'center', { center: 'keep' }),
         find: (id) => kb.get(id),
@@ -1099,7 +1100,11 @@ export function setupDocks(deps: DocksDeps) {
       calendarCards.delete(k)
     }
     for (const k of [...trashCards.keys()]) if (!live.has(k)) trashCards.delete(k)
-    for (const k of [...belongsTrees.keys()]) if (!live.has(k)) belongsTrees.delete(k)
+    for (const [k, inst] of belongsTrees) {
+      if (live.has(k)) continue
+      inst.dispose()
+      belongsTrees.delete(k)
+    }
   }
 
   function renderDocks(): void {

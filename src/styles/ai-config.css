@@ -1,0 +1,205 @@
+/* AI settings overview and routing navigation. All rules stay within this surface. */
+.ai-config-overview {
+  min-width: 0;
+  padding: var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface);
+}
+
+.ai-config-overview-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ui-gap-1);
+}
+
+.ai-config-overview-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  min-height: 58px;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: var(--ui-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-config-overview-card:hover {
+  background: var(--ui-bg-hover);
+}
+.ai-config-overview-jump {
+  display: inline-flex;
+  color: var(--ui-text-tertiary);
+}
+.ai-config-overview-card:hover .ai-config-overview-jump {
+  color: var(--ui-accent);
+}
+
+.ai-config-overview-card:is([data-state='neutral'], [data-state='off']) .ai-config-overview-icon {
+  color: var(--ui-text-secondary);
+  background: var(--ui-surface-sunken);
+}
+.ai-config-overview-card[data-state='missing'] .ai-config-overview-value {
+  color: var(--ui-accent);
+}
+
+.ai-config-overview-icon,
+.ai-config-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-accent);
+}
+
+.ai-config-overview-icon {
+  width: var(--ui-ctl-h-sm);
+  height: var(--ui-ctl-h-sm);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-accent-soft);
+}
+
+.ai-config-overview-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+
+.ai-config-overview-label {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+
+.ai-config-overview-value {
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-config-tabs {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-self: stretch;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-2);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface-sunken);
+  overflow: visible;
+}
+
+.ai-config-tab {
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  width: 100%;
+  min-width: 0;
+  height: var(--ui-ctl-h-sm);
+  border-radius: var(--ui-radius-lg);
+  padding-inline: var(--ui-gap-3);
+}
+
+.ai-config-tab-icon {
+  flex: 0 0 auto;
+  color: var(--ui-text-secondary);
+}
+
+.ai-config-tab[data-on='1'] .ai-config-tab-icon {
+  color: var(--ui-accent);
+}
+
+.ai-config-overview-card:focus-visible,
+.ai-config-advanced > summary:focus-visible,
+.ai-config-tab:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
+}
+
+@container (max-width: 760px) {
+  .ai-config-overview-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ai-config-overview-card {
+    min-height: 52px;
+    padding: var(--ui-gap-2) var(--ui-gap-3);
+    gap: var(--ui-gap-3);
+  }
+
+  .ai-config-tabs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--ui-gap-1);
+  }
+}
+
+@container (max-width: 460px) {
+  .ai-config-overview-card {
+    gap: var(--ui-gap-2);
+  }
+
+  .ai-config-overview-icon {
+    width: var(--ui-row-h);
+    height: var(--ui-row-h);
+  }
+
+  .ai-config-tab-icon {
+    display: none;
+  }
+
+  .ai-config-tab {
+    padding-inline: var(--ui-gap-1);
+    font-size: var(--ui-fs-xs);
+  }
+}
+
+@container (width < 350px) {
+  .ai-config-overview-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ai-config-overview-card {
+    min-height: var(--ui-ctl-h-sm);
+  }
+  .ai-config-overview-text {
+    display: grid;
+    grid-template-columns: minmax(5em, auto) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--ui-gap-3);
+  }
+  .ai-config-overview-value {
+    text-align: end;
+  }
+}
+
+.ai-config-advanced {
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  padding-block: var(--ui-gap-2);
+}
+
+.ai-config-advanced > summary {
+  padding: var(--ui-gap-3) var(--ui-gap-2);
+  border-radius: var(--ui-radius-lg);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  cursor: pointer;
+}
+
+.ai-config-advanced > summary:hover {
+  background: var(--ui-bg-hover);
+}
+.ai-config-advanced[open] > summary {
+  color: var(--ui-text);
+}
+
+.ai-config .ai-recipe-error[data-state='conflict'] {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border-left: 3px solid var(--ui-danger);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
+}

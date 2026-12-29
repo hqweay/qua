@@ -2,12 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   applyAiStreamEvent,
+  AI_STREAM_TEXT_MAX,
   createAssistantStreamState,
   createChatSseDecoder,
   createCliStreamDecoder,
   extractStreamingJsonAnswer,
   normalizeAiStreamEvent,
   parseAiStreamEnvelope,
+  sanitizeAiStreamEventForIpc,
   sanitizeToolText,
   type AiStreamEvent,
 } from '../src/core/ai/stream.ts'
@@ -78,6 +80,99 @@ test('SSE 解码：跨 chunk 拆行、正文与思考分离、结束与截断判
   assert.equal(finished.complete(), true, 'finish_reason 表示协议结束')
 })
 
+test('SSE 解码：CR/LF/CRLF 都是行边界；空 delta 不阻止整条 message 回填', () => {
+  const decoder = createChatSseDecoder()
+  const events: AiStreamEvent[] = []
+  const payload = [
+    'data: {"choices":[{"delta":{"content":""}}]}\r\r',
+    'data: {"choices":[{"message":{"content":"最终正文"},"finish_reason":"stop"}]}\r\r',
+    'data: [DONE]\r\n\r\n',
+  ].join('')
+  for (const chunk of [payload.slice(0, 42), payload.slice(42)]) events.push(...decoder.push(chunk))
+  events.push(...decoder.end())
+  assert.deepEqual(events, [{ type: 'text', delta: '最终正文' }])
+  assert.deepEqual(decoder.result(), { text: '最终正文' })
+  assert.equal(decoder.done(), true)
+
+  const completion = createChatSseDecoder()
+  const completionEvents = completion.push('data: {"choices":[{"text":"兼容正文","finish_reason":"stop"}]}\n\n')
+  assert.deepEqual(completionEvents, [{ type: 'text', delta: '兼容正文' }])
+  assert.deepEqual(completion.result(), { text: '兼容正文' })
+})
+
+test('SSE 解码：超大未终止行被封顶并拒绝作为完整回答', () => {
+  const decoder = createChatSseDecoder()
+  decoder.push('x'.repeat(2_500_000))
+  decoder.end()
+  assert.equal(decoder.result().text, null)
+  assert.equal(decoder.complete(), false)
+})
+
+test('SSE 解码：传输上限之外失败，200k 预览上限之外仍完整结算', () => {
+  const belowTransportLimit = createChatSseDecoder()
+  const largeText = 'x'.repeat(250_000)
+  belowTransportLimit.push(`data: ${JSON.stringify({ choices: [{ delta: { content: largeText } }] })}\n\n`)
+  belowTransportLimit.push('data: [DONE]\n\n')
+  assert.equal(belowTransportLimit.result()?.text?.length, largeText.length)
+  assert.equal(belowTransportLimit.result()?.text?.endsWith('…'), false)
+
+  const aboveTransportLimit = createChatSseDecoder()
+  for (let i = 0; i < 9; i += 1) {
+    aboveTransportLimit.push(`data: ${JSON.stringify({ choices: [{ delta: { content: 'x'.repeat(300_000) } }] })}\n\n`)
+  }
+  aboveTransportLimit.push('data: [DONE]\n\n')
+  assert.equal(aboveTransportLimit.done(), true)
+  assert.equal(aboveTransportLimit.complete(), false, '解码失败不是协议完结证据')
+  assert.equal(aboveTransportLimit.result().text, null, '超限正文不可用预览片段授权成功')
+
+  const wholeMessage = createChatSseDecoder()
+  wholeMessage.push(`data: ${JSON.stringify({ choices: [{ message: { content: largeText }, finish_reason: 'stop' }] })}\n\n`)
+  assert.equal(wholeMessage.result().text?.length, largeText.length, '整段回填也不能复用预览裁剪值')
+})
+
+test('SSE 解码：多行 data 事件把空 data 行计入有界预算', () => {
+  const decoder = createChatSseDecoder()
+  decoder.push(`${'data:\n'.repeat(16_385)}\n`)
+  decoder.push('data: [DONE]\n\n')
+  assert.equal(decoder.done(), true)
+  assert.equal(decoder.complete(), false)
+  assert.equal(decoder.result().text, null, '大量空 data 行不能绕过事件预算')
+})
+
+test('SSE 解码：CR 当下提交，CRLF 下一包不产生伪空行；malformed frame 阻止后续 DONE 成功', () => {
+  const cr = createChatSseDecoder()
+  cr.push('data: [DONE]\r\r')
+  assert.equal(cr.done(), true, 'CR 是完整行边界，不应等下个 chunk')
+  cr.push('\n')
+  assert.equal(cr.done(), true)
+
+  const malformed = createChatSseDecoder()
+  malformed.push('data: {not json}\n\n')
+  malformed.push('data: {"choices":[{"delta":{"content":"看似完整"}}]}\n\n')
+  malformed.push('data: [DONE]\n\n')
+  assert.equal(malformed.done(), true)
+  assert.equal(malformed.complete(), false, '解码失败虽无需再读，但不构成协议成功终态')
+  assert.equal(malformed.result().text, null, '坏帧不能夹在正文里后被 DONE 洗成成功')
+})
+
+test('SSE 解码：整段 message 快照替换时以最新权威内容结算', () => {
+  const decoder = createChatSseDecoder()
+  const events: AiStreamEvent[] = []
+  events.push(...decoder.push('data: {"choices":[{"message":{"content":"旧快照"}}]}\n\n'))
+  events.push(...decoder.push('data: {"choices":[{"message":{"content":"最新快照"},"finish_reason":"stop"}]}\n\n'))
+  assert.deepEqual(events, [
+    { type: 'text', delta: '旧快照' },
+    { type: 'reset' },
+    { type: 'text', delta: '最新快照' },
+  ])
+  assert.equal(decoder.result().text, '最新快照')
+
+  const textSnapshots = createChatSseDecoder()
+  textSnapshots.push('data: {"choices":[{"text":"之前"}]}\n\n')
+  textSnapshots.push('data: {"choices":[{"text":"当前","finish_reason":"stop"}]}\n\n')
+  assert.equal(textSnapshots.result().text, '当前')
+})
+
 test('HTTP 流式 chat：请求体带 stream，增量事件回推，非流式请求体保持旧形状', async () => {
   const calls: { url: string; init?: RequestInit }[] = []
   const http: Transport = async (input, init) => {
@@ -134,6 +229,47 @@ test('HTTP 流式 chat：端点忽略流式返回 JSON 时降级读取并补一�
   assert.deepEqual(events, [{ type: 'text', delta: 'fallback answer' }])
 })
 
+test('HTTP SSE：UTF-8 字符跨字节 chunk 与 CRLF 仍按完整事件交付', async () => {
+  const encoder = new TextEncoder()
+  const payload = 'data: {"choices":[{"delta":{"content":"你好"}}]}\r\n\r\ndata: [DONE]\r\n\r\n'
+  const bytes = encoder.encode(payload)
+  const split = encoder.encode(payload.slice(0, payload.indexOf('好'))).length + 1
+  const http: Transport = async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, split))
+      controller.enqueue(bytes.slice(split))
+      controller.close()
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  const events: AiStreamEvent[] = []
+  const result = await chat({ userDataDir: 'unused', http, secrets: memSecrets }, {
+    configId: 'cfg', baseUrl: 'https://api.example.test', model: 'm', user: 'hi',
+  }, undefined, event => events.push(event))
+  assert.deepEqual(result, { ok: true, text: '你好' })
+  assert.deepEqual(events, [{ type: 'text', delta: '你好' }])
+})
+
+test('HTTP SSE：正文超传输上限立即取消 reader，不能等 EOF 或以截断预览成功', async () => {
+  const frame = `data: ${JSON.stringify({ choices: [{ delta: { content: 'x'.repeat(300_000) } }] })}\n\n`
+  let readerCancelled = false
+  const http: Transport = async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let i = 0; i < 7; i += 1) controller.enqueue(new TextEncoder().encode(frame))
+    },
+    cancel() {
+      readerCancelled = true
+      return new Promise<void>(() => {})
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  const started = Date.now()
+  const result = await chat({ userDataDir: 'unused', http, secrets: memSecrets }, {
+    configId: 'cfg', baseUrl: 'https://api.example.test', model: 'm', user: 'hi',
+  }, undefined, () => {})
+  assert.deepEqual(result, { ok: false, reason: 'bad-response' })
+  assert.ok(Date.now() - started < 1000)
+  assert.equal(readerCancelled, true)
+})
+
 test('SSE：思考字段与 streaming 模式请求体', async () => {
   assert.equal(normalizeAiStreamEvent({ type: 'text', delta: '' }), null)
   assert.deepEqual(normalizeAiStreamEvent({ type: 'tool', id: 't1', name: 'qua_update', status: 'success' }), {
@@ -178,6 +314,72 @@ test('流式 JSON 答案预览：只取 answer 字符串并正确处理转义与
   assert.equal(extractStreamingJsonAnswer('{"foo":"bar"}'), '')
   assert.equal(extractStreamingJsonAnswer('not json'), '')
   assert.equal(extractStreamingJsonAnswer('{"answer":"\\u12'), '')
+  assert.equal(extractStreamingJsonAnswer('{"citations":[{"answer":"nested leak"}],"answer":"root answer"}'), 'root answer')
+  assert.equal(extractStreamingJsonAnswer('{"note":"literal \\"answer\\":\\"string leak\\"","answer":"safe"}'), 'safe')
+  assert.equal(extractStreamingJsonAnswer('{"answer":{"answer":"nested value"}}'), '')
+  assert.equal(extractStreamingJsonAnswer('{"error":{"answer":"error payload"}}'), '')
+  assert.equal(extractStreamingJsonAnswer('{"answers":"wrong key"}'), '')
+  assert.equal(extractStreamingJsonAnswer('{"\\u0061nswer":"escaped key"}'), 'escaped key')
+  assert.equal(extractStreamingJsonAnswer('{"answer":"first","answer":"last"}'), 'last')
+  assert.equal(extractStreamingJsonAnswer('{"answer":"\\uD83D'), '', '未配对的高代理项不能进入逐帧预览')
+  assert.equal(extractStreamingJsonAnswer('{"answer":"\\uD83D\\uDE00"}'), '😀')
+  assert.equal(extractStreamingJsonAnswer('{"answer":"\\uD83D"}').charCodeAt(0), 0xd83d, '闭合 JSON 字符串遵循 JSON.parse 的原值语义')
+
+  const fragmented = '{"meta":{"answer":"nested","note":"fake \\"answer\\":\\"field\\""},"answer":"A\\"B\\\\C\\n\\u4f60\\uD83D\\uDE00"}'
+  let prefix = ''
+  let preview = ''
+  for (const character of fragmented) {
+    prefix += character
+    preview = extractStreamingJsonAnswer(prefix)
+    assert.equal(preview.includes('nested'), false)
+    assert.equal(preview.includes('fake'), false)
+    assert.equal(/[\uD800-\uDBFF]$/.test(preview), false, '任何分片边界都不输出孤立高代理项')
+  }
+  assert.equal(preview, 'A"B\\C\n你😀')
+})
+
+test('预览截断保留完整代理对和真实省略号，短增量不能穿过已截断的前缀', () => {
+  const limit = AI_STREAM_TEXT_MAX
+  for (const [count, tail, expected] of [
+    [limit - 1, '😀', '…'],
+    [limit - 2, '😀X', '😀…'],
+    [limit - 2, '…😀', '……'],
+    [limit - 2, '…tail', '……'],
+    [limit - 1, 'xtail', '…'],
+  ] as const) {
+    const prefix = 'x'.repeat(count)
+    const once = normalizeAiStreamEvent({ type: 'text', delta: prefix + tail })
+    assert.ok(once?.type === 'text')
+    assert.equal(once.delta, prefix + expected)
+    const state = applyAiStreamEvent(createAssistantStreamState(), once)
+    assert.equal(applyAiStreamEvent(state, { type: 'text', delta: 'z' }).text, prefix + expected)
+  }
+  assert.equal(sanitizeToolText('y'.repeat(119) + '😀', 120), 'y'.repeat(119) + '…')
+  assert.equal(sanitizeToolText('y'.repeat(118) + '😀X', 120), 'y'.repeat(118) + '😀…')
+})
+
+test('SSE 整段快照的推理与回答同步处理相同、累进和回改', () => {
+  const decoder = createChatSseDecoder()
+  const stateEvents: AiStreamEvent[] = []
+  const frame = (reasoning: string, text: string) => `data: ${JSON.stringify({
+    choices: [{ message: { reasoning_content: reasoning, content: text } }],
+  })}\n\n`
+  stateEvents.push(...decoder.push(frame('先想', '答')))
+  stateEvents.push(...decoder.push(frame('先想', '答')), ...decoder.push(frame('先想清楚', '答案')))
+  stateEvents.push(...decoder.push(frame('改成这个思路', '修订答案')))
+
+  let state = createAssistantStreamState()
+  for (const event of stateEvents) state = applyAiStreamEvent(state, event)
+  assert.equal(state.reasoning, '改成这个思路')
+  assert.equal(state.text, '修订答案')
+
+  const deltaPriority = createChatSseDecoder()
+  const deltaEvents = deltaPriority.push('data: {"choices":[{"delta":{"reasoning_content":"实时思考"}}]}\n\n')
+  deltaEvents.push(...deltaPriority.push(frame('整段推理不覆盖', '回答')))
+  let deltaState = createAssistantStreamState()
+  for (const event of deltaEvents) deltaState = applyAiStreamEvent(deltaState, event)
+  assert.equal(deltaState.reasoning, '实时思考')
+  assert.equal(deltaState.text, '回答')
 })
 
 test('CLI 解码：Codex JSONL 增量正文/思考/工具，不把工具 JSON 当回答', () => {
@@ -561,6 +763,198 @@ test('Codex 解码：type:error / turn.failed / item error 不冒充正文，也
   assert.equal(parseCliChatOutput('codex', reconnectThenOk), '重连后回答')
 })
 
+test('Codex 子线程重连、推理与迟到结果不会中断或污染主回答', () => {
+  const decoder = createCliStreamDecoder('codex')
+  const lines = [
+    { type: 'thread.started', thread_id: 'notes' },
+    { type: 'item.completed', item: { type: 'collab_tool_call', tool: 'spawn_agent', id: 'spawn', status: 'completed',
+      error: null, receiver_thread_ids: [' child ', 'unavailable'] } },
+    { type: 'error', thread_id: 'child', message: 'Reconnecting... 1/5 (lost connection)' },
+    { type: 'agent_reasoning', thread_id: 'child', text: 'child-only progress' },
+    { type: 'reasoning', thread_id: 'unknown', text: 'other progress' },
+    { type: 'turn.completed', thread_id: 'child' },
+    { type: 'item.completed', item: { type: 'collab_tool_call', tool: 'wait', id: 'wait',
+      agents_states: { child: { status: 'completed', message: '已核对三个来源' },
+        unavailable: { status: 'failed', message: '未附上原文' }, unknown: { status: 'unrecognized' } } } },
+    { type: 'item.completed', thread_id: 'notes', item: { type: 'agent_message', id: 'answer', text: '正文' } },
+  ]
+  const events = decoder.push(lines.map(line => JSON.stringify(line)).join('\n') + '\n')
+  const state = events.reduce(applyAiStreamEvent, createAssistantStreamState())
+  assert.equal(state.text, '正文')
+  assert.equal(state.reasoning, '')
+  assert.equal(state.subagents.length, 2)
+  assert.deepEqual(state.subagents.map(item => [item.id, item.status, item.text, item.error]), [
+    ['child', 'completed', '已核对三个来源', undefined],
+    ['unavailable', 'failed', '', '未附上原文'],
+  ])
+})
+
+test('Codex JSONL：snake_case todo 与 child 生命周期按 thread_id 归属；wrapper 不推断完成', () => {
+  const decoder = createCliStreamDecoder('codex')
+  const events: AiStreamEvent[] = []
+  const push = (value: unknown) => events.push(...decoder.push(`${JSON.stringify(value)}\n`))
+  push({ type: 'thread.started', thread_id: 'root-main' })
+  push({
+    type: 'item.completed',
+    item: {
+      id: 'spawn-1', type: 'collab_tool_call', tool: 'multi_agent_v1.spawn_agent',
+      arguments: JSON.stringify({ task_name: 'fixture-child' }),
+      prompt: '检查测试边界', model: 'gpt-6-luna',
+      receiver_thread_ids: ['child-1'],
+      agents_states: { 'child-1': { status: 'running' } },
+    },
+  })
+  push({ type: 'item.completed', thread_id: 'child-1', item: { id: 'c1', type: 'agent_message', text: '子任务结果' } })
+  push({
+    type: 'item.updated', thread_id: 'child-1',
+    item: { id: 'todo-child', type: 'todo_list', items: [{ text: '子任务步骤', completed: false }] },
+  })
+  push({
+    type: 'item.updated', thread_id: 'root-main',
+    item: { id: 'todo-parent', type: 'todo_list', items: [{ text: '父计划', completed: true }, { text: '后续', completed: false }] },
+  })
+  push({
+    type: 'item.completed',
+    item: { id: 'spawn-1', type: 'collab_tool_call', receiver_thread_ids: ['child-1'], agents_states: { 'child-1': { status: 'running' } } },
+  })
+  const wrapperEvents = events.filter((event): event is Extract<AiStreamEvent, { type: 'subagent' }> => event.type === 'subagent')
+  assert.equal(wrapperEvents.some(event => event.id === 'child-1' && event.status === 'completed'), false, 'tool wrapper 完成不是 child 完成证据')
+  push({ type: 'turn.completed', thread_id: 'child-1', usage: { input_tokens: 1, output_tokens: 2 } })
+  push({ type: 'item.completed', thread_id: 'child-before-collab', item: { id: 'c2', type: 'agent_message', text: '先到达的 child 内容' } })
+  assert.equal(decoder.text(), '', '已识别 child thread 的正文不能进入父回答')
+  assert.equal(decoder.usage(), undefined, 'child usage 不应覆盖父线程统计')
+  const child = events.filter((event): event is Extract<AiStreamEvent, { type: 'subagent' }> => event.type === 'subagent')
+  assert.equal(child.some(event => event.id === 'child-1' && event.delta === '子任务结果'), true)
+  assert.equal(child.some(event => event.id === 'child-1' && event.name === 'fixture-child' && event.task === '检查测试边界' && event.model === 'gpt-6-luna' && event.toolId === 'spawn-1'), true)
+  assert.equal(child.some(event => event.id === 'child-1' && event.plan?.steps[0]?.step === '子任务步骤'), true)
+  assert.equal(child.some(event => event.id === 'child-before-collab'), false,
+    '有 root thread_id 时，未被 spawn/started 证实的其他线程既不能泄漏到父文，也不造 child 行')
+  assert.equal(child.some(event => event.id === 'child-1' && event.status === 'completed'), true, 'child turn.completed 是明确完成证据')
+  const plans = events.filter((event): event is Extract<AiStreamEvent, { type: 'plan' }> => event.type === 'plan')
+  assert.deepEqual(plans, [{ type: 'plan', plan: { steps: [
+    { step: '父计划', status: 'completed' }, { step: '后续', status: 'pending' },
+  ] } }], '子线程 todo 只附到对应 child，父计划保留原状态')
+
+  const root = applyAiStreamEvent(createAssistantStreamState(), plans[0]!)
+  assert.equal(root.plan?.steps[0]?.status, 'completed')
+  assert.equal(applyAiStreamEvent(root, plans[0]!), root, '相同快照不制造新状态')
+  assert.equal(applyAiStreamEvent(root, { type: 'plan', plan: null }).plan, undefined, '明确空列表清除计划')
+  const redacted = normalizeAiStreamEvent({ type: 'plan', plan: { steps: [{ step: '计划', status: 'pending' }] } })
+  assert.deepEqual(redacted, { type: 'plan', plan: { steps: [{ step: '计划', status: 'pending' }] } })
+  assert.deepEqual(sanitizeAiStreamEventForIpc({ type: 'plan', plan: { steps: [{ step: '用户 alice@example.test', status: 'pending' }] } }, text => text.replace('alice@example.test', '[email]')),
+    { type: 'plan', plan: { steps: [{ step: '用户 [email]', status: 'pending' }] } })
+  assert.deepEqual(sanitizeAiStreamEventForIpc({
+    type: 'subagent', id: 'child-1', model: 'model alice@example.test', restart: true,
+    plan: { steps: [{ step: '引用 alice@example.test', status: 'pending' }] },
+  }, text => text.replace('alice@example.test', '[email]')), {
+    type: 'subagent', id: 'child-1', model: 'model [email]', restart: true,
+    plan: { steps: [{ step: '引用 [email]', status: 'pending' }] },
+  })
+
+  push({ type: 'item.completed', item: { id: 'activity-1', type: 'sub_agent_activity', agent_thread_id: 'child-2', kind: 'started', agent_path: 'root/reviewer' } })
+  push({ type: 'turn.failed', thread_id: 'child-2', error: { message: 'child failed' } })
+  push({
+    type: 'item.completed',
+    item: {
+      id: 'followup-1', type: 'collab_tool_call', tool: 'multi_agent_v1.followup_task',
+      arguments: JSON.stringify({ message: '再检查一处', model: 'gpt-6-luna' }),
+      receiver_thread_ids: ['child-2'],
+    },
+  })
+  const restarted = events.filter((event): event is Extract<AiStreamEvent, { type: 'subagent' }> => event.type === 'subagent')
+    .find(event => event.id === 'child-2' && event.restart === true)
+  assert.ok(restarted, '只有明确 followup 生命周期重新打开同一 child id')
+  let childState = applyAiStreamEvent(createAssistantStreamState(), restarted!)
+  assert.equal(childState.subagents[0]?.status, 'running')
+  assert.equal(childState.subagents[0]?.task, '再检查一处')
+  assert.equal(childState.subagents[0]?.model, 'gpt-6-luna')
+  assert.equal(decoder.text(), '', 'child 失败与 followup 事件不污染父正文')
+})
+
+test('Codex child lifecycle：只对一次明确 followup 重开；wrapper 失败/控制事件不造成功', () => {
+  const decoder = createCliStreamDecoder('codex')
+  const events: AiStreamEvent[] = []
+  const push = (value: unknown) => events.push(...decoder.push(`${JSON.stringify(value)}\n`))
+  push({ type: 'thread.started', thread_id: 'root-life' })
+  push({ type: 'item.completed', item: {
+    id: 'bad-target', type: 'collab_tool_call', tool: 'followup_task', status: 'completed', receiver_thread_ids: ['root-life'],
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'spawn-cancelled', type: 'collab_tool_call', tool: 'spawn_agent', status: 'cancelled', receiver_thread_ids: ['child-cancelled'],
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'spawn-failed', type: 'collab_tool_call', tool: 'spawn_agent', status: 'failed', receiver_thread_ids: [],
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'spawn-real', type: 'collab_tool_call', tool: 'spawn_agent', status: 'completed', receiver_thread_ids: ['child-life'],
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'spawn-failed-with-id', type: 'collab_tool_call', tool: 'spawn_agent', status: 'errored', receiver_thread_ids: ['child-failed'],
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'start-child', type: 'sub_agent_activity', agent_thread_id: 'child-life', kind: 'started',
+  } })
+  push({ type: 'item.started', item: {
+    id: 'followup-2', type: 'collab_tool_call', tool: 'followup_task', receiver_thread_ids: ['child-life'], prompt: '新任务',
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'followup-2', type: 'collab_tool_call', tool: 'followup_task', status: 'completed', receiver_thread_ids: ['child-life'], prompt: '新任务',
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'send-input', type: 'collab_tool_call', tool: 'send_input', status: 'completed', receiver_thread_ids: ['child-life'], prompt: '补充消息',
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'interrupt-failed', type: 'collab_tool_call', tool: 'interrupt_agent', status: 'failed', receiver_thread_ids: ['child-life'],
+  } })
+  const beforeClose = events.filter((event): event is Extract<AiStreamEvent, { type: 'subagent' }> => event.type === 'subagent')
+  assert.equal(beforeClose.some(event => event.id === 'child-life' && event.status === 'cancelled'), false,
+    'failed interrupt_agent does not report cancellation')
+  for (const [id, tool] of [['send-message', 'send_message'], ['wait-child', 'wait'], ['list-child', 'list_agents']]) {
+    push({ type: 'item.completed', item: {
+      id, type: 'collab_tool_call', tool, status: 'completed', receiver_thread_ids: ['child-life'], prompt: '普通控制消息',
+    } })
+  }
+  push({ type: 'item.completed', item: {
+    id: 'close-success', type: 'collab_tool_call', tool: 'close_agent', status: 'completed', receiver_thread_ids: ['child-life'],
+  } })
+  push({ type: 'item.started', item: {
+    id: 'camel-followup', type: 'collab_tool_call', tool: 'followupTask', receiver_thread_ids: ['child-life'], prompt: '新一轮任务',
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'camel-followup', type: 'collab_tool_call', tool: 'followupTask', status: 'completed', receiver_thread_ids: ['child-life'], prompt: '新一轮任务',
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'unknown-activity-1', type: 'sub_agent_activity', agent_thread_id: 'missing-child', kind: 'completed',
+  } })
+  push({ type: 'item.completed', item: {
+    id: 'unknown-activity-2', type: 'sub_agent_activity', agent_thread_id: 'missing-child', kind: 'completed',
+  } })
+  push({ type: 'turn.completed', thread_id: 'untracked-thread', usage: { input_tokens: 90, output_tokens: 90 } })
+
+  const subagents = events.filter((event): event is Extract<AiStreamEvent, { type: 'subagent' }> => event.type === 'subagent')
+  const restartEvents = subagents.filter(event => event.id === 'child-life' && event.restart === true)
+  assert.equal(restartEvents.filter(event => event.task === '新任务').length, 1,
+    'item.started + item.completed for one followup emits one restart authorization')
+  assert.equal(restartEvents.filter(event => event.task === '新一轮任务').length, 1,
+    'camelCase followupTask also starts one explicit new task exactly once')
+  assert.equal(subagents.some(event => event.id === 'child-life' && event.task === '补充消息' && event.restart), false,
+    'send_input is communication, not a new task lifecycle')
+  assert.equal(subagents.some(event => event.id === 'child-life' && event.status === 'cancelled'), true,
+    'successful close_agent is explicit terminal control')
+  assert.equal(subagents.some(event => event.id === 'child-life' && event.status === 'completed'), false,
+    'tool wrapper completion never means child work completed')
+  assert.equal(subagents.some(event => event.id === 'child-failed' && event.status === 'failed'), true,
+    'failed spawn with a concrete receiver cannot appear successful')
+  assert.equal(subagents.some(event => event.id === 'child-cancelled' && event.status === 'cancelled'), true,
+    'cancelled spawn cannot appear successful')
+  assert.equal(subagents.some(event => event.id === 'root-life'), false, 'root thread id is never routed into child state')
+  assert.equal(subagents.some(event => event.id === 'missing-child'), false,
+    'repeated completion activity without a known/started child cannot create a row')
+  assert.equal(subagents.some(event => event.id === 'untracked-thread'), false,
+    'a non-root thread id without child evidence is isolated without a synthetic row')
+  assert.equal(decoder.usage(), undefined, 'untracked child completion cannot overwrite root usage')
+})
+
 test('SSE 解码：流内 error / response.failed 归失败并保留分类摘要，不当回答也不静默', () => {
   const transient = createChatSseDecoder()
   const events = transient.push(
@@ -808,16 +1202,20 @@ test('HTTP 非流式：网络失败完整重试一次；两次失败返回连接
 test('HTTP 流式：[DONE] 后响应体不关闭也立即成功并取消 reader；无终止标记的 EOF 不静默当完整', async () => {
   const encoder = new TextEncoder()
   let readerCancelled = false
+  let doneBody: ReadableStream<Uint8Array> | undefined
+  const doneEvents: AiStreamEvent[] = []
   const doneHttp: Transport = async () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"完成"}}]}\n\n'))
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"<th"}}]}\n\n'))
         controller.enqueue(encoder.encode('data: [DONE]\n\n'))
       },
       cancel() {
         readerCancelled = true
+        return new Promise<void>(() => {})
       },
     })
+    doneBody = body
     return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
   }
   const started = Date.now()
@@ -825,11 +1223,26 @@ test('HTTP 流式：[DONE] 后响应体不关闭也立即成功并取消 reader�
     userDataDir: 'unused', http: doneHttp, secrets: memSecrets,
   }, {
     configId: 'cfg', baseUrl: 'https://api.example.test', model: 'm', user: 'hi',
-  }, undefined, () => {}, { connectMs: 5000, idleMs: 5000, totalMs: 5000 })
-  assert.deepEqual(result, { ok: true, text: '完成' })
+  }, undefined, event => doneEvents.push(event), { connectMs: 5000, idleMs: 5000, totalMs: 5000 })
+  assert.deepEqual(result, { ok: true, text: '<th' })
+  assert.deepEqual(doneEvents, [{ type: 'text', delta: '<th' }], '[DONE] 前缓存的字面尾巴只 flush 一次')
   assert.ok(Date.now() - started < 1000, '[DONE] 后不应等待 EOF/超时')
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(readerCancelled, true, '[DONE] 后应取消 reader 释放响应体')
+  assert.equal(doneBody?.locked, false, '结束后必须释放 reader 锁')
+
+  const cancelAtTerminal = new AbortController()
+  const cancelledAfterText = await chat({
+    userDataDir: 'unused',
+    http: async () => streamResponse([
+      'data: {"choices":[{"delta":{"content":"正文"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]),
+    secrets: memSecrets,
+  }, {
+    configId: 'cfg', baseUrl: 'https://api.example.test', model: 'm', user: 'hi',
+  }, cancelAtTerminal.signal, () => cancelAtTerminal.abort(), { connectMs: 1000, idleMs: 1000, totalMs: 1000 })
+  assert.deepEqual(cancelledAfterText, { ok: false, reason: 'cancelled' }, '取消优先于同一批次中的 DONE 成功')
 
   let eofCalls = 0
   const eofHttp: Transport = async () => {
@@ -908,6 +1321,23 @@ test('HTTP 流式空闲超时：持续输出续期不超时，停滞才 timeout�
   }, cancelController.signal, () => {}, { connectMs: 1000, idleMs: 1000, totalMs: 2000 })
   setTimeout(() => cancelController.abort(), 20)
   assert.deepEqual(await pending, { ok: false, reason: 'cancelled' })
+
+  const uncooperativeBodyHttp: Transport = async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"正文"}}]}\n\n'))
+    },
+    cancel() {
+      return new Promise<void>(() => {})
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  const bodyCancelController = new AbortController()
+  const bodyCancelPending = chat({
+    userDataDir: 'unused', http: uncooperativeBodyHttp, secrets: memSecrets,
+  }, {
+    configId: 'cfg', baseUrl: 'https://api.example.test', model: 'm', user: 'hi',
+  }, bodyCancelController.signal, () => {}, { connectMs: 1000, idleMs: 1000, totalMs: 2000 })
+  setTimeout(() => bodyCancelController.abort(), 20)
+  assert.deepEqual(await bodyCancelPending, { ok: false, reason: 'cancelled' }, '不可合作的 body.cancel 不得挂住停止')
 
   const connectTimedOut = await chat({
     userDataDir: 'unused', http: neverSettles, secrets: memSecrets,

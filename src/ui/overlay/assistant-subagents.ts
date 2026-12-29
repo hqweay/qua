@@ -10,14 +10,19 @@ import type { CliAgentId } from '../../core/ai/agent-defs.ts'
 import type { DelegationAvailability, DelegationBlockReason } from '../../core/ai/delegation.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { renderMarkdownInto } from './assistant-markdown.ts'
-import { formatWorkDuration } from './assistant-work.ts'
+import { createMarkdownStreamRenderer } from './assistant-markdown.ts'
+import { sameAiPlan } from '../../core/ai/plan.ts'
+import { createAssistantPlanView } from './assistant-plan.ts'
+import { assistantAgentLabel, subagentDurationText } from './assistant-work.ts'
 
 export interface AssistantSubagentsOptions {
   agentForModel: (model: string) => CliAgentId | undefined
   onClose: () => void
   onCancel: (row: SubagentPanelRow) => void
   onOpenChat?: (row: SubagentPanelRow) => void
+  draftRoom: () => number | null
+  onDraft: (text: string) => void
+  onInsertResult?: (text: string) => void
 }
 
 export interface AssistantSubagentsUpdate {
@@ -26,12 +31,15 @@ export interface AssistantSubagentsUpdate {
   now: number
   stoppingKey: string | null
   canCancel: boolean
+  canOpenChat?: boolean
   availability?: DelegationAvailability
 }
 
 export interface AssistantSubagentsView {
   readonly element: HTMLElement
   update(model: SubagentPanelModel, options: AssistantSubagentsUpdate): void
+  openAgent(id: string, parentRunId?: string, childSessionId?: string): boolean
+  refreshDraft(): void
   detailOpen(): boolean
   closeDetail(focusRow?: boolean): boolean
   resetDetail(): void
@@ -53,6 +61,7 @@ function statusKey(status: SubagentPanelStatus): MsgId {
     case 'failed': return 'ui.ai.subagent.status.failed'
     case 'cancelled': return 'ui.ai.subagent.status.cancelled'
     case 'interrupted': return 'ui.ai.delegation.status.interrupted'
+    case 'unreported': return 'ui.ai.subagent.status.unreported'
   }
 }
 
@@ -83,20 +92,7 @@ function previewOf(row: SubagentPanelRow): { text: string; error: boolean } {
   if (error !== '') return { text: firstLine(error, 200), error: true }
   const result = row.result.trim()
   if (result !== '') return { text: firstLine(result, 160), error: false }
-  return { text: '', error: false }
-}
-
-export function elapsedMs(row: SubagentPanelRow, now: number): number | null {
-  if (row.status === 'running') {
-    return row.startedAt !== undefined ? Math.max(0, now - row.startedAt) : null
-  }
-  if (typeof row.durationMs === 'number' && Number.isFinite(row.durationMs) && row.durationMs >= 0) {
-    return row.durationMs
-  }
-  if (row.startedAt !== undefined && row.completedAt !== undefined && row.completedAt >= row.startedAt) {
-    return row.completedAt - row.startedAt
-  }
-  return null
+  return { text: firstLine(row.task, 160), error: false }
 }
 
 function footerText(counts: SubagentPanelCounts): string {
@@ -105,6 +101,41 @@ function footerText(counts: SubagentPanelCounts): string {
     failed: counts.failed,
     total: counts.total,
   })
+}
+
+type SubagentFilter = 'all' | Exclude<SubagentPanelStatus, 'interrupted'>
+
+export function subagentMatchesFilter(row: SubagentPanelRow, filter: SubagentFilter): boolean {
+  switch (filter) {
+    case 'all': return true
+    case 'running': return row.status === 'running'
+    case 'completed': return row.status === 'completed'
+    case 'failed': return row.status === 'failed' || row.status === 'interrupted'
+    case 'cancelled': return row.status === 'cancelled'
+    case 'unreported': return row.status === 'unreported'
+  }
+}
+
+export function subagentDraft(row: SubagentPanelRow) {
+  if (row.status === 'completed' && row.result.trim()) return { kind: 'result', text: row.result } as const
+  if (row.source !== 'tool' && row.task.trim() && (subagentMatchesFilter(row, 'failed') || row.status === 'cancelled')) {
+    return { kind: 'task', text: row.task } as const
+  }
+  return null
+}
+
+export function findSubagentPanelRow(
+  rows: readonly SubagentPanelRow[], id: string, parentRunId?: string, childSessionId?: string,
+): SubagentPanelRow | undefined {
+  const candidates = rows.filter(row => row.source !== 'tool'
+    && (parentRunId === undefined || row.parentRunId === parentRunId))
+  const exactIdRows = candidates.filter(row => row.id === id)
+  return (parentRunId === undefined ? exactIdRows.at(-1) : exactIdRows[0])
+    ?? (childSessionId === undefined ? undefined : candidates.find(row => row.childSessionId === childSessionId))
+}
+
+function filterCount(rows: readonly SubagentPanelRow[], filter: SubagentFilter): number {
+  return rows.reduce((count, row) => count + (subagentMatchesFilter(row, filter) ? 1 : 0), 0)
 }
 
 interface RowHandle {
@@ -182,7 +213,7 @@ function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number, agent:
   handle.el.dataset.source = row.source
   handle.button.dataset.status = row.status
   handle.button.dataset.source = row.source
-  const name = row.name || row.id
+  const name = assistantAgentLabel(row)
   if (handle.nameText !== name) {
     handle.nameText = name
     handle.name.textContent = name
@@ -195,16 +226,13 @@ function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number, agent:
     handle.status.textContent = statusText
     handle.status.dataset.status = row.status
   }
-  const elapsedValue = elapsedMs(row, now)
-  const elapsedText = elapsedValue !== null ? formatWorkDuration(elapsedValue) : ''
+  const elapsedText = subagentDurationText(row, now)
   if (handle.elapsedText !== elapsedText) {
     handle.elapsedText = elapsedText
     handle.elapsed.textContent = elapsedText
     handle.elapsed.hidden = elapsedText === ''
   }
-  const showStatus = row.status !== 'completed' || elapsedText === ''
-  handle.status.hidden = !showStatus
-  handle.sep.hidden = !(showStatus && elapsedText !== '')
+  handle.sep.hidden = elapsedText === ''
   const modelText = row.model
   if (handle.modelText !== modelText) {
     handle.modelText = modelText
@@ -227,7 +255,6 @@ function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number, agent:
   if (handle.ariaText !== ariaText) {
     handle.ariaText = ariaText
     handle.button.setAttribute('aria-label', ariaText)
-    handle.button.dataset.preview = [name, modelText, [statusText, elapsedText].filter(Boolean).join(' · '), preview.text].filter(Boolean).join('\n')
   }
 }
 
@@ -243,9 +270,10 @@ export function createAssistantSubagentsView(
     open: false, layout: 'wide', now: Date.now(), stoppingKey: null, canCancel: false,
   }
   let detailKey: string | null = null
-  let lastDetailSignature = ''
+  let lastDetailSignature: readonly unknown[] = []
   let detailRow: SubagentPanelRow | null = null
   let noticeText = ''
+  let activeFilter: SubagentFilter = 'all'
   const rows = new Map<string, RowHandle>()
 
   const root = el('aside', '', 'batch-subagents')
@@ -272,6 +300,29 @@ export function createAssistantSubagentsView(
   const notice = el('div', '', 'batch-subagents-notice')
   notice.hidden = true
   notice.setAttribute('role', 'status')
+  const filters = el('div', '', 'batch-subagents-filters')
+  filters.setAttribute('role', 'group')
+  filters.setAttribute('aria-label', t('ui.ai.subagentPanel.title'))
+  const filterButtons = new Map<SubagentFilter, HTMLButtonElement>()
+  const filterLabel: Record<SubagentFilter, MsgId> = {
+    all: 'ui.ai.subagentPanel.filter.all',
+    running: 'ui.ai.subagentPanel.filter.running',
+    completed: 'ui.ai.subagentPanel.filter.completed',
+    failed: 'ui.ai.subagentPanel.filter.failed',
+    cancelled: 'ui.ai.subagentPanel.filter.cancelled',
+    unreported: 'ui.ai.subagent.status.unreported',
+  }
+  for (const filter of ['all', 'running', 'failed', 'unreported', 'completed', 'cancelled'] as const) {
+    const button = el('button', '', 'batch-subagents-filter')
+    button.type = 'button'
+    button.dataset.filter = filter
+    button.addEventListener('click', () => {
+      activeFilter = filter
+      updateList()
+    })
+    filterButtons.set(filter, button)
+    filters.append(button)
+  }
   const list = el('ul', '', 'batch-subagents-list')
   list.setAttribute('aria-label', t('ui.ai.subagentPanel.title'))
   const empty = el('div', '', 'batch-subagents-empty')
@@ -279,7 +330,9 @@ export function createAssistantSubagentsView(
   emptyIco.setAttribute('aria-hidden', 'true')
   renderIcon(emptyIco, 'lucide:bot', 'bot', 'md')
   empty.append(emptyIco, el('p', t('ui.ai.subagentPanel.empty'), 'batch-subagents-empty-text'))
-  listView.append(notice, list, empty)
+  const filterEmpty = el('div', t('ui.ai.subagentPanel.filter.empty'), 'batch-subagents-filter-empty')
+  filterEmpty.hidden = true
+  listView.append(notice, filters, list, empty, filterEmpty)
 
   const detail = el('div', '', 'batch-subagents-detail')
   detail.hidden = true
@@ -306,7 +359,10 @@ export function createAssistantSubagentsView(
   const resultSection = el('section', '', 'batch-subagents-section')
   const resultHeading = el('h4', t('ui.ai.subagentPanel.section.result'), 'batch-subagents-section-title')
   const resultBody = el('div', '', 'batch-subagents-section-body batch-markdown')
+  const resultMarkdown = createMarkdownStreamRenderer(resultBody)
   resultSection.append(resultHeading, resultBody)
+  const planSection = el('section', '', 'batch-subagents-plan')
+  let planView: ReturnType<typeof createAssistantPlanView> | undefined
   const detailEmpty = el('div', '', 'batch-subagents-detail-empty')
   const detailActions = el('div', '', 'batch-subagents-detail-actions')
   const openChatBtn = el('button', '', 'batch-subagents-open-chat')
@@ -316,10 +372,26 @@ export function createAssistantSubagentsView(
   renderIcon(openChatIco, 'lucide:message-square', 'message-square', 'sm')
   const openChatLabel = el('span', t('ui.ai.subagentPanel.openChat'), 'batch-subagents-open-chat-label')
   openChatBtn.append(openChatIco, openChatLabel)
-  openChatBtn.hidden = typeof options.onOpenChat !== 'function'
+  openChatBtn.hidden = typeof options.onOpenChat !== 'function' || current.canOpenChat === false
   openChatBtn.addEventListener('click', () => {
     if (!detailRow || !options.onOpenChat) return
     options.onOpenChat(detailRow)
+  })
+  const insertResultBtn = el('button', '', 'batch-subagents-insert-result')
+  insertResultBtn.type = 'button'
+  insertResultBtn.textContent = t('ui.ai.subagentPanel.insertResult')
+  insertResultBtn.addEventListener('click', () => {
+    const draft = detailRow && subagentDraft(detailRow)
+    if (draft?.kind === 'result') options.onInsertResult?.(draft.text)
+  })
+  const draftBtn = el('button', '', 'batch-subagents-draft')
+  draftBtn.type = 'button'
+  const draftLimit = el('span', '', 'batch-subagents-draft-limit')
+  draftLimit.setAttribute('role', 'status')
+  draftLimit.hidden = true
+  draftBtn.addEventListener('click', () => {
+    const draft = detailRow && subagentDraft(detailRow)
+    if (draft && !draftBtn.hidden && !draftBtn.disabled) options.onDraft(draft.text)
   })
   const stopBtn = el('button', '', 'batch-subagents-stop')
   stopBtn.type = 'button'
@@ -332,8 +404,8 @@ export function createAssistantSubagentsView(
     if (!detailRow || detailRow.status !== 'running' || !detailRow.canStop || current.stoppingKey !== null) return
     options.onCancel(detailRow)
   })
-  detailActions.append(openChatBtn, stopBtn)
-  detailScroll.append(detailEmpty, taskSection, errorSection, resultSection)
+  detailActions.append(openChatBtn, draftBtn, insertResultBtn, stopBtn, draftLimit)
+  detailScroll.append(detailEmpty, taskSection, planSection, errorSection, resultSection)
   detail.append(detailHead, detailMeta, detailScroll, detailActions)
 
   body.append(listView, detail)
@@ -375,6 +447,32 @@ export function createAssistantSubagentsView(
   const rowByKey = (key: string): SubagentPanelRow | undefined =>
     model.rows.find(row => row.key === key)
 
+  function updateList(): void {
+    const visible = model.rows.filter(row => subagentMatchesFilter(row, activeFilter))
+    for (const filter of filterButtons.keys()) {
+      const button = filterButtons.get(filter)!
+      const count = filterCount(model.rows, filter)
+      button.hidden = filter !== 'all' && filter !== activeFilter && count === 0
+      button.textContent = t(filterLabel[filter]) + ' ' + count
+      button.setAttribute('aria-pressed', String(activeFilter === filter))
+    }
+    const visibleKeys = new Set(visible.map(row => row.key))
+    for (const [key, handle] of rows) {
+      if (!visibleKeys.has(key)) handle.el.remove()
+    }
+    visible.forEach((row, index) => {
+      const handle = rows.get(row.key)
+      if (!handle) return
+      handle.el.dataset.orderIndex = String(index)
+      const at = list.children[index] ?? null
+      if (at !== handle.el) list.insertBefore(handle.el, at)
+    })
+    empty.hidden = model.rows.length > 0
+    filterEmpty.hidden = model.rows.length === 0 || visible.length > 0
+    list.hidden = visible.length === 0
+    filters.hidden = model.rows.length === 0
+  }
+
   const syncVisibility = (): void => {
     root.hidden = !current.open
     const detailActive = detailKey !== null && detailRow !== null
@@ -382,14 +480,24 @@ export function createAssistantSubagentsView(
     detail.hidden = !detailActive
   }
 
+  function refreshDraft(): void {
+    const draft = detailRow && subagentDraft(detailRow)
+    const room = draft ? options.draftRoom() : null
+    const full = !!draft && room !== null && draft.text.length > room
+    if (draftBtn.hidden !== (room === null)) draftBtn.hidden = room === null
+    if (draftBtn.disabled === full) return
+    draftBtn.disabled = full
+    draftLimit.hidden = !full
+    draftLimit.textContent = full ? t('ui.ai.subagentPanel.draftLimit') : ''
+  }
+
   function renderDetailRow(row: SubagentPanelRow, now: number, focus: boolean): void {
     const statusText = t(statusKey(row.status))
-    detailTitle.textContent = row.name || row.id
-    detailTitle.title = row.name || row.id
+    detailTitle.textContent = assistantAgentLabel(row)
+    detailTitle.title = row.id
     detailStatus.textContent = statusText
     detailStatus.dataset.status = row.status
-    const elapsedValue = elapsedMs(row, now)
-    const elapsedText = elapsedValue !== null ? formatWorkDuration(elapsedValue) : ''
+    const elapsedText = subagentDurationText(row, now)
     const metaParts = [t(sourceKey(row.source))]
     if (row.model !== '') metaParts.push(row.model)
     if (elapsedText !== '') metaParts.push(elapsedText)
@@ -399,15 +507,36 @@ export function createAssistantSubagentsView(
     errorSection.hidden = row.error.trim() === ''
     errorBody.textContent = row.error
     resultSection.hidden = row.result.trim() === ''
-    if (focus || detailRow?.result !== row.result) renderMarkdownInto(resultBody, row.result)
+    const changedTask = detailRow?.key !== row.key
+    if (changedTask || (row.status === 'running' && detailRow?.status !== 'running')) resultMarkdown.reset()
+    if (row.status === 'running') resultMarkdown.update(row.result)
+    else if (changedTask || detailRow?.result !== row.result || detailRow.status === 'running') resultMarkdown.finish(row.result)
+    planSection.hidden = !row.plan
+    if (row.plan) {
+      if (!planView || detailRow?.key !== row.key) {
+        planView = createAssistantPlanView({ compact: true, onInsert: options.onInsertResult })
+        planSection.replaceChildren(planView.root)
+      }
+      planView.update(row.plan, row.status === 'running')
+    } else if (planView) {
+      planView.root.remove()
+      planView = undefined
+    }
+    const draft = subagentDraft(row)
+    insertResultBtn.hidden = !options.onInsertResult || draft?.kind !== 'result'
+    draftBtn.dataset.draft = draft?.kind ?? ''
+    draftBtn.textContent = t(draft?.kind === 'task' ? 'ui.ai.subagentPanel.retryTask' : 'ui.ai.subagentPanel.carryResult')
+    draftBtn.dataset.tip = t(draft?.kind === 'task' ? 'ui.ai.subagentPanel.retryTip' : 'ui.ai.subagentPanel.carryTip')
     detailRow = row
+    refreshDraft()
     const hasBody = row.task.trim() !== '' || row.error.trim() !== '' || row.result.trim() !== ''
-    detailEmpty.hidden = hasBody
-    detailEmpty.textContent = row.status === 'running'
-      ? t('ui.ai.subagentPanel.runningNoResult')
-      : t('ui.ai.subagentPanel.noResult')
+      || (row.plan?.steps.length ?? 0) > 0
+    detailEmpty.hidden = hasBody && (row.status !== 'unreported' || row.result.trim() !== '' || row.error.trim() !== '')
+    detailEmpty.textContent = row.status === 'running' ? t('ui.ai.subagentPanel.runningNoResult')
+      : row.status === 'unreported' ? t('ui.ai.subagentPanel.unreportedHint')
+        : t('ui.ai.subagentPanel.noResult')
     const canStop = row.canStop && current.canCancel && row.taskId !== undefined
-    openChatBtn.hidden = typeof options.onOpenChat !== 'function'
+    openChatBtn.hidden = typeof options.onOpenChat !== 'function' || current.canOpenChat === false
     const modeText = t(row.continuationMode === 'native' ? 'ui.ai.childThread.modeNative' : 'ui.ai.childThread.modeLocal')
     openChatBtn.dataset.mode = row.continuationMode
     openChatBtn.dataset.tip = t(row.continuationMode === 'native' ? 'ui.ai.childThread.modeNativeTip' : 'ui.ai.childThread.modeLocalTip')
@@ -432,18 +561,15 @@ export function createAssistantSubagentsView(
     }
     const row = rowByKey(detailKey)
     if (!row) {
-      detailKey = null
-      detailRow = null
-      lastDetailSignature = ''
-      syncVisibility()
+      closeDetail(detail.contains(document.activeElement))
       return
     }
-    const signature = JSON.stringify([
-      row.key, row.name, row.status, row.model, row.result, row.error, row.task,
-      row.startedAt ?? null, row.completedAt ?? null, row.durationMs ?? null, row.canStop,
-      current.stoppingKey, current.canCancel, elapsedMs(row, now),
-    ])
-    const changed = signature !== lastDetailSignature || detailRow?.key !== row.key
+    const signature = [
+      row.key, row.name, row.status, row.model, row.result, row.error, row.task, row.canStop,
+      row.taskId, row.continuationMode, current.stoppingKey, current.canCancel,
+      current.canOpenChat ?? true, subagentDurationText(row, now),
+    ]
+    const changed = signature.some((value, i) => value !== lastDetailSignature[i]) || !sameAiPlan(row.plan, detailRow?.plan)
     if (changed) {
       lastDetailSignature = signature
       renderDetailRow(row, now, forceFocus && row.key === detailKey)
@@ -456,20 +582,24 @@ export function createAssistantSubagentsView(
   function openDetail(key: string): void {
     if (!rowByKey(key)) return
     detailKey = key
-    lastDetailSignature = ''
+    lastDetailSignature = []
     syncDetail(current.now, true)
+  }
+
+  function openAgent(id: string, parentRunId?: string, childSessionId?: string): boolean {
+    const row = findSubagentPanelRow(model.rows, id, parentRunId, childSessionId)
+    if (!row) return false
+    openDetail(row.key)
+    return true
   }
 
   function closeDetail(focusRow = false): boolean {
     if (detailKey === null) return false
     const previousKey = detailKey
-    detailKey = null
-    detailRow = null
-    lastDetailSignature = ''
-    syncVisibility()
+    resetDetail()
     if (focusRow && current.open) {
       const handle = rows.get(previousKey)
-      if (handle) handle.button.focus({ preventScroll: true })
+      if (handle?.button.isConnected) handle.button.focus({ preventScroll: true })
       else closeBtn.focus({ preventScroll: true })
     }
     return true
@@ -478,7 +608,11 @@ export function createAssistantSubagentsView(
   function resetDetail(): void {
     detailKey = null
     detailRow = null
-    lastDetailSignature = ''
+    lastDetailSignature = []
+    planView?.root.remove()
+    planView = undefined
+    resultMarkdown.reset()
+    for (const node of [detailTitle, taskBody, errorBody, detailMeta, detailStatus]) node.replaceChildren()
     syncVisibility()
   }
 
@@ -520,7 +654,7 @@ export function createAssistantSubagentsView(
       current = { ...updateOptions }
       const availability = updateOptions.availability
       const blocked = availability !== undefined && !availability.available ? availability : null
-      if (blocked) {
+      if (blocked && nextModel.rows.length === 0) {
         const text = t(availabilityKey(blocked.reason))
         notice.dataset.reason = blocked.reason
         if (noticeText !== text) {
@@ -551,11 +685,7 @@ export function createAssistantSubagentsView(
         let handle = rows.get(row.key)
         if (!handle) {
           handle = createRowHandle(row)
-          handle.button.addEventListener('click', () => {
-            const latest = rowByKey(row.key) ?? row
-            if (options.onOpenChat) options.onOpenChat(latest)
-            else openDetail(row.key)
-          })
+          handle.button.addEventListener('click', () => openDetail(row.key))
           rows.set(row.key, handle)
         }
         updateRow(handle, row, updateOptions.now, options.agentForModel(row.model))
@@ -565,23 +695,12 @@ export function createAssistantSubagentsView(
         handle.el.remove()
         rows.delete(key)
       }
-      nextModel.rows.forEach((row, index) => {
-        const handle = rows.get(row.key)
-        if (!handle) return
-        handle.el.dataset.orderIndex = String(index)
-        const at = list.children[index] ?? null
-        if (at !== handle.el) list.insertBefore(handle.el, at)
-      })
-      empty.hidden = nextModel.rows.length > 0
-      list.hidden = nextModel.rows.length === 0
-      if (detailKey !== null && !seen.has(detailKey)) {
-        detailKey = null
-        detailRow = null
-        lastDetailSignature = ''
-      }
+      updateList()
       syncDetail(updateOptions.now)
     },
     detailOpen: () => detailKey !== null && detailRow !== null,
+    refreshDraft,
+    openAgent,
     closeDetail,
     resetDetail,
     focusClose: () => {

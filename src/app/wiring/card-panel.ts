@@ -27,6 +27,7 @@ export interface CardPanelDeps {
   rowEl: (blockId: string) => HTMLElement | null
   editMasks: (blockId: string) => void
   note: (blockId: string) => void
+  unmakeArrow: (blockId: string) => void
 }
 
 export function setupCardPanel(d: CardPanelDeps) {
@@ -83,6 +84,7 @@ export function setupCardPanel(d: CardPanelDeps) {
           },
           merge: (ids) => change((b) => setContent(id, mergeClozes(b.content, ids))),
           split: (cloze) => change((b) => setContent(id, splitCloze(b.content, cloze))),
+          unmakeArrow: then(() => d.unmakeArrow(id)),
           ask: (askId, q) =>
             change((b) => {
               const next = putAsk(asksOf(b), askId, q)

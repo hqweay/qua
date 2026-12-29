@@ -331,6 +331,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-math-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 35, layer: 'core', icon: 'lucide:sigma' },
   { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core', icon: 'lucide:link' },
   { command: 'core.editor/paste-markdown', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 50, layer: 'core', keywords: ['markdown', 'paste', t('menu.kw.richtext')], icon: 'lucide:clipboard-type' },
+  { command: 'core.editor/paste-plain', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 51, layer: 'core', icon: 'lucide:clipboard' },
   /* 新建块（子菜单）：位置与特殊种类。前四条是「在这一行旁边造一块」的四种落点 */
   { command: 'core.editor/insert-child', kind: 'menu', when: 'blockMenuTarget && blockCanTakeChildren', group: 'blockInsert/2', order: 10, layer: 'core', icon: 'lucide:corner-down-right' },
   { command: 'core.editor/insert-parent-sibling', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/2', order: 20, layer: 'core', icon: 'lucide:corner-up-left' },
@@ -1054,7 +1055,7 @@ export interface KeyResolution {
 export function resolveKey(e: KeyboardEvent, ctx: CtxKeys, isMac: boolean): KeyResolution {
   const id = eventKeyId(e, isMac)
   // ：**所有键位绑定自动派生 `!composing`**（组合期一律不命中；Enter 归 IME 提交）
-  if (ctx.composing) return { hit: null, attempts: [], id: `${id} (blocked:composing)` }
+  if (e.isComposing || ctx.composing) return { hit: null, attempts: [], id: `${id} (blocked:composing)` }
   // 排成「自下而上」：core → plugin → user（同层按表序），随后**反向遍历** ⇒ 第一条匹配的胜出
   const ordered = keymapBindings()
     .map((b, i) => ({ b, i }))

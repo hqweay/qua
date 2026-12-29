@@ -128,13 +128,64 @@ export interface MarkdownStreamBlocks {
   tail: string
 }
 
+export function markdownStreamHasBlankSeparator(previous: string, appended: string): boolean {
+  const lastLine = previous.slice(previous.lastIndexOf('\n') + 1)
+  return /(?:^|\n)[ \t]*\n/.test(lastLine + appended)
+}
+
+export interface MarkdownStreamTable {
+  header: string
+  divider: string
+}
+
+export function markdownStreamTableOf(source: string): MarkdownStreamTable | null {
+  const tokens: import('markdown-it').Token[] = []
+  try {
+    md.block.parse(source, md, {}, tokens)
+  } catch {
+    return null
+  }
+  const last = tokens.at(-1)
+  if (last?.type !== 'table_close' || last.level !== 0) return null
+  const span = tokens.reverse().find(token => token.type === 'table_open' && token.level === 0)?.map
+  if (!span) return null
+  const [start] = span
+  let lineStart = 0
+  for (let line = 0; line < start; line += 1) {
+    const newline = source.indexOf('\n', lineStart)
+    if (newline < 0) return null
+    lineStart = newline + 1
+  }
+  const headerEnd = source.indexOf('\n', lineStart)
+  if (headerEnd < 0) return null
+  const dividerEnd = source.indexOf('\n', headerEnd + 1)
+  return {
+    header: source.slice(lineStart, headerEnd),
+    divider: source.slice(headerEnd + 1, dividerEnd < 0 ? source.length : dividerEnd),
+  }
+}
+
+export function markdownStreamTableChange(previous: string, next: string, head: string):
+  | { kind: 'append' | 'replace-tail'; markdown: string }
+  | { kind: 'reset' } {
+  // 行首空格还没生成 tr；把它当成已渲染的尾行会删掉前一行。
+  const last = previous.lastIndexOf('\n')
+  if (last >= 0 && /^[ \t]*$/.test(previous.slice(last + 1))) previous = previous.slice(0, last)
+  if (!next.startsWith(previous)) return { kind: 'reset' }
+  const more = next.slice(previous.length)
+  if (!more || more.startsWith('\n')) return { kind: 'append', markdown: head + more }
+  // 分隔行还在变，列对齐或列数都可能改变。
+  if (previous.endsWith(head)) return { kind: 'reset' }
+  return { kind: 'replace-tail', markdown: head + next.slice(previous.lastIndexOf('\n')) }
+}
+
 /**
  * 流式 Markdown 分块：已闭合块可以缓存 DOM/解析结果，每次增量只重渲染未闭合的 tail；
  * 与 T3 Code 的 splitMarkdownStreamBlocks 同一思路（不跨代码围栏切块）。
  */
 export function splitMarkdownStreamBlocks(source: string): MarkdownStreamBlocks {
   const text = source.replace(/\r\n?/g, '\n')
-  if (text.trim() === '') return { finished: [], tail: '' }
+  if (text.trim() === '' && (text === '' || text.endsWith('\n'))) return { finished: [], tail: '' }
   const blocks: string[] = []
   let current: string[] = []
   let fence: { marker: string; len: number } | null = null
@@ -144,20 +195,29 @@ export function splitMarkdownStreamBlocks(source: string): MarkdownStreamBlocks 
     current = []
     if (block.trim() !== '') blocks.push(block)
   }
-  for (const line of text.split('\n')) {
+  const lines = text.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!
+    // 单个末尾换行产生的空串不代表段落已闭合。
+    if (index === lines.length - 1 && line === '' && text.endsWith('\n')) continue
     if (fence) {
       current.push(line)
-      const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
       if (close && close[1]![0] === fence.marker && close[1]!.length >= fence.len) fence = null
       continue
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    const candidate = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    const open = candidate && !(candidate[1]![0] === '`' && candidate[2]!.includes('`')) ? candidate : null
     if (open) {
       fence = { marker: open[1]![0]!, len: open[1]!.length }
       current.push(line)
       continue
     }
     if (line.trim() === '') {
+      if (index === lines.length - 1 && !text.endsWith('\n')) {
+        current.push(line)
+        continue
+      }
       flush()
       continue
     }

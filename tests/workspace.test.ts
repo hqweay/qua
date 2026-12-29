@@ -8,7 +8,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseWorkspace, WORKSPACE_VERSION, type Workspace } from '../src/core/infra/workspace.ts'
-import { mkBlock, hasList, journalId, plainText, todayISO, walkForest, type Block } from '../src/core/index.ts'
+import {
+  mkBlock,
+  hasList,
+  isJournalDate,
+  isJournalDateString,
+  journalDateLabelWith,
+  journalDays,
+  journalFeedEntriesOf,
+  journalId,
+  plainText,
+  todayISO,
+  walkForest,
+  type Block,
+} from '../src/core/index.ts'
 import { seedWorkspace } from '../src/core/infra/seed.ts'
 import { bootWorkspace } from '../src/core/infra/bootstrap.ts'
 import { blankWorkspace, degradedWorkspace, emptyWorkspace, sparseWorkspace } from '../src/core/fixtures/states.ts'
@@ -164,6 +177,32 @@ test('parseWorkspace: 系统键的值形状（v31 起与写路径同一批判据
   // `_query` 的宽容是**登记过的**：条件读不出来 ⇒ 块降级，但库照常打开
   assert.equal(parseWorkspace(withProp('_query', 'garbage')).status, 'ok', '_query 读侧维持宽容（已设计的降级态）')
   assert.equal(parseWorkspace(withProp('_type', '不认识的类型')).status, 'ok', '_type 开放值域（读侧降级是设计）')
+})
+
+test('parseWorkspace: 形状正确但公历不可用的旧日记原样打开且不进日期流', () => {
+  const date = '2026-02-31'
+  const oldId = journalId(date)
+  const journal = blk({
+    id: oldId,
+    content: [{ t: 'text', v: '旧正文' }],
+    children: [blk({ id: 'legacy-child', content: [{ t: 'text', v: '旧子块' }] })],
+    props: { _date: date },
+  })
+  const opened = parseWorkspace(valid({ blocks: [journal], activeId: oldId }))
+  assert.equal(opened.status, 'ok')
+  if (opened.status !== 'ok') return
+  const loaded = opened.ws.blocks[0]!
+  assert.equal(loaded.id, oldId)
+  assert.equal(loaded.props?._date, date)
+  assert.equal(loaded.content[0]?.t === 'text' ? loaded.content[0].v : '', '旧正文')
+  assert.equal(loaded.children[0]?.id, 'legacy-child')
+  assert.equal(loaded.children[0]?.content[0]?.t === 'text' ? loaded.children[0].content[0].v : '', '旧子块')
+  assert.equal(isJournalDateString(date), true)
+  assert.equal(isJournalDate(date), false)
+  assert.equal(journalDateLabelWith(date, 'yyyy-MM-dd'), date)
+  assert.deepEqual(journalDays(opened.ws.blocks), [])
+  assert.deepEqual(journalFeedEntriesOf([{ date }], []), [])
+  assert.equal(parseWorkspace(valid({ blocks: [blk({ props: { _date: '2026/02/31' } })] })).status, 'corrupt')
 })
 
 test('parseWorkspace: 旧键 `_roles` / `_alias` 一律判 corrupt（不静默读旧形状）', () => {

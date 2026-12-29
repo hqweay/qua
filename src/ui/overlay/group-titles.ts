@@ -100,6 +100,7 @@ const GROUP_TITLES: Record<string, string> = {
   // 条件树字段下拉／添加条件菜单：值层（现成的）、一级维度、属性与系统两节
   'dir/0-ready': t('ui.query.fieldGroup.ready'),
   'dir/0-axes': t('ui.query.fieldGroup.axes'),
+  'dir/related': t('menu.group.more'),
   'axis/content': t('ui.query.axis.content'),
   'axis/tag': t('ui.query.axis.tag'),
   'axis/relation': t('ui.query.axis.relation'),

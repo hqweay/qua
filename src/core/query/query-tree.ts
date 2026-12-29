@@ -19,6 +19,7 @@ import { literalOf, type DraftOp } from './query-draft.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { isRoleKind, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
 import type { RelationPath } from './relation-path.ts'
+import { isTagPath, type TagPath } from './tag-paths.ts'
 import type { RefKind } from '../relations/relations.ts'
 import { canonicalSpec } from './query-view.ts'
 import { isAssetKind, type AssetKind } from '../infra/assets.ts'
@@ -52,7 +53,8 @@ export type TreeRow =
    * 填了目标 ＝ 指名（字符串形态拼回，既有写法不变）。`kinds` 收窄引用种类
    * （缺省 `undefined` ＝ 三类全算）——它出现在条件里时拼回对象形态（canonical 的样子）。
    */
-  | { kind: 'ref'; target: string; kinds?: readonly RefKind[]; path?: RelationPath }
+  | { kind: 'ref'; target: string; kinds?: readonly RefKind[]; path?: RelationPath; paths?: never }
+  | { kind: 'ref'; target: string; paths: readonly [TagPath, TagPath, ...TagPath[]]; kinds?: never; path?: never }
   /** **有子级**（直接子块 ≥1；`{children:true}`）。无值位：「叶子块」＝ 挂「非」 */
   | { kind: 'children' }
   | { kind: 'is'; target: string }
@@ -92,6 +94,21 @@ export type TreeRow =
   | { kind: 'stamp'; field: 'core/created' | 'core/modified'; op: 'on' | 'after' | 'before' | 'recent'; date: string; days?: number }
 
 export type TreeRowKind = TreeRow['kind']
+
+function tagPathRowOfValid(target: string, paths: readonly TagPath[]): Extract<TreeRow, { kind: 'ref' }> {
+  if (paths.length === 1) return { kind: 'ref', target, path: paths[0]! }
+  return { kind: 'ref', target, paths: [...paths] as [TagPath, TagPath, ...TagPath[]] }
+}
+
+export function tagPathRow(target: string, paths: readonly TagPath[]): Extract<TreeRow, { kind: 'ref' }> | null {
+  if (typeof target !== 'string' || target.trim() === '' || !Array.isArray(paths) || paths.length === 0) return null
+  const seen = new Set<TagPath>()
+  for (const path of paths) {
+    if (!isTagPath(path) || seen.has(path)) return null
+    seen.add(path)
+  }
+  return tagPathRowOfValid(target, paths)
+}
 
 /** 行种类下拉的顺序（与「加一条条件」的选择器分开） */
 export const TREE_ROW_KINDS: readonly TreeRowKind[] = ['tag', 'prop', 'text', 'ref', 'children', 'is', 'role', 'asset', 'day', 'stamp', 'mark', 'link']
@@ -180,6 +197,10 @@ export function treeNodeOf(node: QueryNode): TreeNode | null {
   const stamp = stampRowOf(node)
   if (stamp) return { kind: 'leaf', not: false, row: stamp }
   if ('all' in node || 'any' in node) {
+    if ('any' in node) {
+      const row = tagPathGroupRow(node)
+      if (row) return { kind: 'leaf', not: false, row }
+    }
     const items: TreeNode[] = []
     for (const child of 'all' in node ? node.all : node.any) {
       const mapped = treeNodeOf(child)
@@ -190,6 +211,26 @@ export function treeNodeOf(node: QueryNode): TreeNode | null {
   }
   const row = treeRowOf(node)
   return row ? { kind: 'leaf', not: false, row } : null
+}
+
+function tagPathGroupRow(node: Extract<QueryNode, { any: QueryNode[] }>): Extract<TreeRow, { kind: 'ref' }> | null {
+  if (node.any.length < 2 || Reflect.ownKeys(node).length !== 1) return null
+  let target: string | undefined
+  const paths: TagPath[] = []
+  const seen = new Set<TagPath>()
+  for (const child of node.any) {
+    if (!('ref' in child) || Reflect.ownKeys(child).length !== 1 || typeof child.ref === 'string') return null
+    const ref = child.ref
+    const keys = Reflect.ownKeys(ref)
+    if (keys.length !== 2 || !keys.includes('to') || !keys.includes('path')) return null
+    if (typeof ref.to !== 'string' || ref.to.trim() === '' || !isTagPath(ref.path)) return null
+    if (target !== undefined && target !== ref.to) return null
+    if (seen.has(ref.path)) return null
+    seen.add(ref.path)
+    target = ref.to
+    paths.push(ref.path)
+  }
+  return target === undefined ? null : tagPathRowOfValid(target, paths)
 }
 
 /** 把一个条件套进方向：内层再套方向、或内层是「非」都拆不动（只读 JSON） */
@@ -436,6 +477,10 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
   if (row.kind === 'children') return { children: true }
   if (row.kind === 'ref') {
     const target = row.target.trim()
+    if (row.paths !== undefined) {
+      if (target === '') return null
+      return { any: row.paths.map(path => ({ ref: { to: target, path } })) }
+    }
     if (row.path) return target ? { ref: { to: target, path: row.path } } : null
     if (target !== '') return row.kinds ? { ref: { to: target, kind: row.kinds } } : { ref: target }
     return row.kinds ? { ref: { kind: row.kinds } } : { ref: {} }
@@ -627,8 +672,6 @@ export function tidyTree(draft: TreeDraft): void {
     })
   }
   visit(draft.root)
-  // 删光了就是从头来：根上的「非」与方向不能留给下一条
-  if (draft.root.items.length === 0) draft.root = { kind: 'group', mode: 'all', not: false, items: [] }
   if (draft.root.items.length === 1 && plain(draft.root)) draft.root.mode = 'all'
   const only = draft.root.items[0]
   if (draft.root.items.length === 1 && only?.kind === 'group' && only.mode === 'all' && plain(only)) draft.root = only
@@ -643,7 +686,13 @@ export function tidyTree(draft: TreeDraft): void {
  */
 export function boxRoot(draft: TreeDraft): void {
   const root = draft.root
-  if (root.items.length === 0 || (root.mode === 'all' && plain(root))) return
+  // 空查询的 any:[] 只表示无命中。新建和删光都不能把「或」、否定或方向留给下一条。
+  if (root.items.length === 0) {
+    draft.root = { kind: 'group', mode: 'all', not: false, items: [] }
+    draft.synthesizedRoot = true
+    return
+  }
+  if (root.mode === 'all' && plain(root)) return
   const only = root.items[0]!
   // 收拾到只剩一条：「非」与方向落到这一条自己身上，不为它单套一组
   if (draft.synthesizedRoot && root.items.length === 1 && !only.not && only.dir === undefined) {

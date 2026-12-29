@@ -5,6 +5,7 @@
  * 这些生命周期只有一份。契约靠 `data-ai-steps-*`／`data-ai-text-*` 区分。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { fixedSpace } from '../../view/fixed-space.ts'
 import type { Layers } from './layers.ts'
 
 export interface AiReviewOpenOpts {
@@ -14,6 +15,8 @@ export interface AiReviewOpenOpts {
   count: number
   /** 实际将发送的字符数（system + user）；让成本在调用那一刻可见 */
   chars: number
+  /** 配方名与模型名等本次运行上下文；作为普通文本展示。 */
+  contextLabel?: string
   onCancel: () => void
 }
 
@@ -22,7 +25,17 @@ export interface AiReviewPending<Ready> {
   fail(text: string, onRetry?: () => void): boolean
 }
 
-export interface AiReviewPendingOpts<Ready> extends AiReviewOpenOpts {
+export interface AiReviewLivePending<Ready> extends AiReviewPending<Ready> {
+  preview(text: string): void
+}
+
+export interface AiReviewLivePreview<Ready> {
+  update(text: string): void
+  finish(ready: Ready): void
+  dispose(): void
+}
+
+export type AiReviewPendingOpts<Ready> = AiReviewOpenOpts & {
   /** DOM 契约前缀：`aiSteps` / `aiText` */
   dataPrefix: 'aiSteps' | 'aiText'
   /** 标题文案 id */
@@ -31,39 +44,60 @@ export interface AiReviewPendingOpts<Ready> extends AiReviewOpenOpts {
   draggable?: boolean
   /** 参数格是开放目录（标签/字段/选项），菜单住在审阅浮层之上，不拆浮层 */
   hostsMenus?: boolean
-  render(host: HTMLElement, ready: Ready, layers: Layers): void
-}
+} & (
+  | { createPendingPreview(host: HTMLElement, layers: Layers): AiReviewLivePreview<Ready>; render?: never }
+  | { render(host: HTMLElement, ready: Ready, layers: Layers, contextLabel?: string): void; createPendingPreview?: never }
+)
 
 /** 先开进度面，结果回来就在同一处换成结果——不用瞬时 toast 报一个长请求 */
-export function openAiReviewPending<Ready>(o: AiReviewPendingOpts<Ready>): AiReviewPending<Ready> {
+export function openAiReviewPending<Ready>(o: AiReviewPendingOpts<Ready>): AiReviewLivePending<Ready> {
   let host: HTMLElement | null = null
-  let closed = false
+  let phase: 'pending' | 'finished' | 'closed' = 'pending'
+  let livePreview: AiReviewLivePreview<Ready> | null = null
+  const disposePreview = (): void => {
+    livePreview?.dispose()
+    livePreview = null
+  }
   o.layers.openPopover(
     (box) => {
       host = box
       renderPending(box, o)
+      livePreview = o.createPendingPreview?.(box, o.layers) ?? null
     },
     // 后台配方的目标不一定已经渲染；没有初始几何锚点时，审阅仍要独立显示，不能当成目标消失关闭。
     o.anchor?.() ? o.anchor : null,
     () => {
-      closed = true
-      o.onCancel()
+      const cancel = phase === 'pending'
+      phase = 'closed'
+      disposePreview()
+      if (cancel) o.onCancel()
     },
     o.trigger ? { el: o.trigger } : undefined,
     undefined,
     o.hostsMenus ? { hostsMenus: true } : undefined,
   )
   return {
+    preview: (text) => {
+      if (phase !== 'pending' || !livePreview) return
+      livePreview.update(text)
+    },
     fill: (ready) => {
-      if (closed || !host) return false
+      if (phase !== 'pending' || !host) return false
+      phase = 'finished'
       host.removeAttribute('aria-busy')
-      host.replaceChildren()
-      o.render(host, ready, o.layers)
+      delete host.dataset[`${o.dataPrefix}Pending`]
+      if (livePreview) {
+        livePreview.finish(ready)
+        livePreview = null
+      } else o.render?.(host, ready, o.layers, o.contextLabel)
       return true
     },
     fail: (text, onRetry) => {
-      if (closed || !host) return false
+      if (phase !== 'pending' || !host) return false
+      phase = 'finished'
+      disposePreview()
       host.removeAttribute('aria-busy')
+      delete host.dataset[`${o.dataPrefix}Pending`]
       host.replaceChildren()
       renderFailure(host, o, text, onRetry)
       return true
@@ -77,6 +111,17 @@ export function aiReviewTitle(host: HTMLElement, title: MsgId, drag?: { layers: 
   el.className = 'icon-proposals-title'
   el.textContent = t(title)
   if (drag) attachDrag(el, host, drag.layers, drag.dataKey)
+  return el
+}
+
+export function aiReviewContext(label: string | undefined): HTMLElement | null {
+  const text = label?.trim()
+  if (!text) return null
+  const el = document.createElement('span')
+  el.className = 'ui-ellipsis'
+  el.dataset.aiReviewContext = ''
+  el.textContent = text
+  el.title = text
   return el
 }
 
@@ -95,16 +140,17 @@ function attachDrag(handle: HTMLElement, box: HTMLElement, layers: Layers, dataK
     const startTop = box.offsetTop
     let detached = false
     const move = (ev: PointerEvent): void => {
-      const dx = ev.clientX - startX
-      const dy = ev.clientY - startY
+      const { vw, vh, scale } = fixedSpace(box)
+      const dx = (ev.clientX - startX) / scale
+      const dy = (ev.clientY - startY) / scale
       if (!detached && Math.hypot(dx, dy) < 3) return
       if (!detached) {
         detached = true
         layers.detachPopover()
       }
       const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
-      box.style.left = `${clamp(startLeft + dx, 8, Math.max(8, window.innerWidth - 80))}px`
-      box.style.top = `${clamp(startTop + dy, 8, Math.max(8, window.innerHeight - 40))}px`
+      box.style.left = CSS.px(clamp(startLeft + dx, 8, Math.max(8, vw - 80))).toString()
+      box.style.top = CSS.px(clamp(startTop + dy, 8, Math.max(8, vh - 40))).toString()
     }
     const up = (): void => {
       window.removeEventListener('pointermove', move)
@@ -129,7 +175,10 @@ function renderPending<Ready>(host: HTMLElement, o: AiReviewPendingOpts<Ready>):
   cancel.addEventListener('click', () => o.layers.closePopover())
   footer.append(cancel)
   const drag = o.draggable ? { layers: o.layers, dataKey: `${o.dataPrefix}Drag` } : undefined
-  host.append(aiReviewTitle(host, o.title, drag), pendingStatus(o), footer)
+  host.append(aiReviewTitle(host, o.title, drag))
+  const context = aiReviewContext(o.contextLabel)
+  if (context) host.append(context)
+  host.append(pendingStatus(o), footer)
 }
 
 function pendingStatus(o: AiReviewOpenOpts): HTMLElement {
@@ -172,5 +221,8 @@ function renderFailure<Ready>(
   close.addEventListener('click', () => o.layers.closePopover())
   footer.append(close)
   const drag = o.draggable ? { layers: o.layers, dataKey: `${o.dataPrefix}Drag` } : undefined
-  host.append(aiReviewTitle(host, o.title, drag), hint, footer)
+  host.append(aiReviewTitle(host, o.title, drag))
+  const context = aiReviewContext(o.contextLabel)
+  if (context) host.append(context)
+  host.append(hint, footer)
 }

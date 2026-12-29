@@ -42,6 +42,7 @@ export const COVER_DRAG_THRESHOLD = 3
 export interface CoverDomHooks {
   find: (id: string) => Block | undefined
   refView: (ref: string) => AssetView
+  automaticProp?: string
   onAssetError?: (hash: string) => void
   /** 行上的 `--cover-h`（导轨/绝对定位几何跟着封面实时走）；由 block-dom 接到行元素 */
   onOuterHeight?: (height: number) => void
@@ -57,7 +58,7 @@ export interface CoverDomHooks {
  * 解析仍走 `coverDisplayForView`，非 `ready` 态不做预览（保持原样，松手后由整行重画收口）。
  */
 export function previewCoverImageIn(root: HTMLElement, block: Block, hooks: CoverDomHooks): void {
-  const display = coverDisplayForView(block, hooks.find, hooks.refView)
+  const display = coverDisplayForView(block, hooks.find, hooks.refView, hooks.automaticProp)
   if (display.state !== 'ready') return
   const img = root.querySelector<HTMLImageElement>('.blk-cover-img')
   if (!img) return
@@ -89,7 +90,7 @@ function fallbackTextOf(reason: CoverFallbackReason): string {
 }
 
 export function makeBlockCoverEl(block: Block, hooks: CoverDomHooks): { el: HTMLElement; outerHeight: number } | null {
-  const display = coverDisplayForView(block, hooks.find, hooks.refView)
+  const display = coverDisplayForView(block, hooks.find, hooks.refView, hooks.automaticProp)
   if (display.state === 'none') return null
 
   const root = document.createElement('div')

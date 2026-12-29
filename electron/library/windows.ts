@@ -877,16 +877,19 @@ export class LibraryManager {
       const refs = Array.isArray(referenced) ? referenced.filter((x): x is string => typeof x === 'string') : []
       try {
         const idx = (await this.deps.kernel.call(id, 'assetIndex', [])) as { status?: unknown; rows?: AssetMeta[] } | null
-        const rows = idx?.status === 'ok' && Array.isArray(idx.rows) ? idx.rows : []
-        const assets = new Map(rows.map((row) => [row.hash, row] as const))
+        if (idx?.status !== 'ok' || !Array.isArray(idx.rows)) throw new Error('asset index unavailable')
+        const rows = idx.rows
         const paths = new Map<string, string>()
         for (let i = 0; i < rows.length; i += 1000) {
           const batch = rows.slice(i, i + 1000).map((row) => row.hash)
           const located = (await this.deps.kernel.call(id, 'assetLocateMany', [batch])) as { status?: unknown; paths?: Record<string, string> } | null
-          if (located?.status === 'ok' && located.paths) {
-            for (const [hash, path] of Object.entries(located.paths)) paths.set(hash, path)
+          if (located?.status !== 'ok' || !located.paths) throw new Error('asset locations unavailable')
+          for (const [hash, path] of Object.entries(located.paths)) {
+            if (existsSync(path)) paths.set(hash, path)
           }
         }
+        // 只有索引行而文件丢了，不算本地已有：可以从远端按原 hash 补回。
+        const assets = new Map(rows.filter((row) => paths.has(row.hash)).map((row) => [row.hash, row] as const))
         mkdirSync(join(dir, 'assets'), { recursive: true })
         const r = await entry.svc.syncAssets({
           assets: () => assets,
@@ -908,6 +911,8 @@ export class LibraryManager {
         await this.flushSyncEntry(entry)
         return { ok: true, ...r }
       } catch (err) {
+        // 中途断线时 service 已登记待重试引用，也必须落盘。
+        await this.flushSyncEntry(entry)
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     })

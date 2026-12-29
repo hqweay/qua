@@ -104,10 +104,15 @@ import {
 import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAcpAgentChat, runAgentChat } from '../src/core/ai/agents.ts'
 import { nativeSessionProviderInstance, normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
 import { normalizeAiLateSubagentMessage, type AgentCarryoverContext } from '../src/core/ai/subagent-carryover.ts'
-import { isAcpInstanceId } from '../src/core/ai/acp-registry.ts'
+import { acpInstanceFingerprint, emptyAcpCapabilities, isAcpInstanceId, normalizeAcpInstance } from '../src/core/ai/acp-registry.ts'
+import type { AcpProbeResult } from '../src/core/ai/acp-probe.ts'
+import { loadAcpCatalog } from './ai/acp-catalog.ts'
+import { AI_STREAM_CHANNEL, finishAiStream } from './ai/stream-delivery.ts'
 import { acpRouteIdentity } from '../src/core/ai/acp-route.ts'
-import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
-import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
+import { askAcpPermission, type AcpPermissionRequest } from '../src/core/ai/acp-permission.ts'
+import { agentDefinition } from '../src/core/ai/agent-defs.ts'
+import { isAiHttpProtocol, isCliAgentId, type AiHttpProtocol, type CliAgentId } from '../src/core/ai/config.ts'
+import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
 import { createDelegationService, type DelegatedTaskCaller, type DelegationService } from './ai/delegation.ts'
@@ -116,6 +121,7 @@ import { runDelegatedChildTask } from './ai/delegation-child.ts'
 import { createTokenUsageStore, type TokenUsageStore } from './ai/token-usage.ts'
 import { buildTokenUsageRecord, type AiUsageTokens, type TokenUsageProvider } from '../src/core/ai/token-usage.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
+import type { AiPlan } from '../src/core/ai/plan.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import { sanitizeAiStreamEventForIpc, type AiStreamEvent } from '../src/core/ai/stream.ts'
 import type { AiRunStats } from '../src/core/ai/provider.ts'
@@ -276,7 +282,7 @@ function scheduleWriteState(win: BrowserWindow): void {
 /** 本机接口服务（whenReady 里启）：token 与运行态住主进程，设置面经 IPC 看/轮换。 */
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
-let apiRunning = false
+let apiBoundPort: number | null = null
 let lanServer: LanServer | null = null
 interface AiMcpTokenEntry {
   scope: McpScope
@@ -287,6 +293,8 @@ interface AiMcpTokenEntry {
   sessionId?: string
   /** 本轮低权限数据上下文（只经只读 MCP 工具返回，不进系统提示） */
   turnContext?: string
+  controller?: AbortController
+  streamOnEvent?: (event: AiStreamEvent) => void
   /** 仅显式允许委派的助手请求持有；子运行 token 永不携带 */
   delegation?: { target: DelegatedTaskTarget }
 }
@@ -731,14 +739,12 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
         params.formControlType === 'input-url' ||
         params.formControlType === 'input-number' ||
         params.formControlType === 'text-area')
-    // Windows Chromium can leave selectionText empty over the last row's selection overlay
-    // while the live range still supports Copy. A real empty caret cannot copy. Keep the
-    // newline-only filter first so macOS empty-paragraph right-click stays a paste-only menu.
-    const hasSelection = contextSelectionHasContent(params.selectionText) ||
-      (params.selectionText.length === 0 &&
-        params.isEditable &&
-        params.mediaType === 'none' &&
-        params.editFlags.canCopy)
+    const hasSelection = contextSelectionHasContent(params.selectionText, {
+      platform: process.platform,
+      isEditable: params.isEditable,
+      mediaType: params.mediaType,
+      canCopy: params.editFlags.canCopy,
+    })
     // renderer 只有可编辑正文文字/插入点会让空选区事件到这里；其它空白在 renderer
     // 已被截住并走块菜单。空插入点无可用粘贴项时，模板为空，不开空菜单。
     const template = textMenuTemplate(
@@ -1279,8 +1285,8 @@ ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
 const apiSettingsInfo = (senderId: number, token: string | null) => {
   const libraryId = manager.libraryOfSender(senderId)
   return {
-    port: API_PORT,
-    running: apiRunning,
+    port: apiBoundPort ?? API_PORT,
+    running: apiBoundPort !== null,
     token,
     ...(libraryId !== null ? { libraryId } : {}),
   }
@@ -1344,9 +1350,9 @@ const delegationService: DelegationService = createDelegationService({
     if (record) tokenUsageStore.record(record)
   },
   runTask: (task, context) => runDelegatedChildTask({
-    apiPort: API_PORT,
+    apiPort: apiBoundPort ?? API_PORT,
     mintChildToken: (input) => {
-      if (!apiRunning || !apiTokenStore) return null
+      if (apiBoundPort === null || !apiTokenStore) return null
       const token = randomBytes(24).toString('hex')
       aiMcpTokens.set(token, {
         scope: input.scope,
@@ -1461,11 +1467,13 @@ ipcMain.handle('qua:ai/usage/clear', (e, raw: unknown) => {
 
 ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
   const c = cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : null
-  if (!c || typeof c.id !== 'string' || typeof c.baseUrl !== 'string') return { ok: false, reason: 'bad-args' }
+  if (!c || typeof c.id !== 'string' || typeof c.baseUrl !== 'string'
+    || (c.protocol !== undefined && !isAiHttpProtocol(c.protocol))) return { ok: false, reason: 'bad-args' }
   return aiProbe(aiDeps, {
     id: c.id,
     baseUrl: c.baseUrl,
     ...(typeof c.model === 'string' ? { model: c.model } : {}),
+    ...(c.protocol !== undefined ? { protocol: c.protocol } : {}),
   })
 })
 
@@ -1681,26 +1689,26 @@ ipcMain.handle('qua:ai/agents/detect', async (_e, rawOverrides: unknown, rawForc
 
 ipcMain.handle('qua:ai/acp/registry', async (_e, raw: unknown) => syncAcpRegistry(raw))
 
-ipcMain.handle('qua:ai/acp/probe', async (_e, raw: unknown) => {
-  try {
-    return await probeAcpAgent(raw)
-  } catch {
-    return {
-      ok: false,
-      phase: 'initialize',
-      error: 'probe-failed',
-      capabilities: {
-        protocolVersion: 0,
-        agent: null,
-        authMethods: [],
-        sessions: { load: false, resume: false, list: false },
-        tools: { acpToolCalls: true, mcpStdio: true, mcpHttp: false, mcpSse: false },
-        prompt: { image: false, audio: false, embeddedContext: false },
-        modes: { available: [], currentId: '', canSelect: false },
-        models: null,
-      },
-    }
+ipcMain.handle('qua:ai/acp/catalog', () => loadAcpCatalog(aiDeps.http))
+
+function failedAcpCheck(error: string): AcpProbeResult {
+  return { ok: false, phase: 'initialize', error, capabilities: emptyAcpCapabilities() }
+}
+
+async function checkRegisteredAcp(raw: unknown, methodId?: string): Promise<AcpProbeResult> {
+  const request = normalizeAcpInstance(raw)
+  if (!request?.enabled) return failedAcpCheck('disabled')
+  const current = resolveRegisteredAcpInstance(request.id)
+  if (!current || acpInstanceFingerprint(current) !== acpInstanceFingerprint(request)) {
+    return failedAcpCheck('disabled')
   }
+  return probeAcpAgent(current, methodId).catch(() => failedAcpCheck('probe-failed'))
+}
+
+ipcMain.handle('qua:ai/acp/probe', (_e, raw: unknown) => checkRegisteredAcp(raw))
+ipcMain.handle('qua:ai/acp/authenticate', (_e, raw: unknown, methodId: unknown) => {
+  if (typeof methodId !== 'string' || !methodId.trim() || methodId.length > 256) return failedAcpCheck('bad-args')
+  return checkRegisteredAcp(raw, methodId)
 })
 
 ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
@@ -1718,7 +1726,7 @@ ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
   }
 })
 
-ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
+ipcMain.handle('qua:ai/chat', (e, req: unknown, streamTicket?: unknown) => {
   const startedAt = Date.now()
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   const rawAgentField = r === null ? undefined : r.agent
@@ -1764,6 +1772,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     typeof r.baseUrl !== 'string' ||
     typeof r.model !== 'string' ||
     typeof r.user !== 'string' ||
+    (r.protocol !== undefined && !isAiHttpProtocol(r.protocol)) ||
     (r.reasoning !== undefined && typeof r.reasoning !== 'string') ||
     (r.context !== undefined && typeof r.context !== 'string') ||
     (r.stream !== undefined && typeof r.stream !== 'boolean') ||
@@ -1855,10 +1864,11 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     aiRuns.set(key, controller)
     e.sender.once('destroyed', stop)
   }
+  const apiPortForRun = apiBoundPort
   // 作用域仅显式请求时生效；缺省/未知一律不注入，避免材料问答等路径意外拿到工具
   const mcpScope: McpScope | null =
-    localAgent && (r.mcpScope === 'read' || r.mcpScope === 'write')
-      && apiRunning && apiTokenStore
+    localAgent && acpInstance?.tools !== 'none' && (r.mcpScope === 'read' || r.mcpScope === 'write')
+      && apiPortForRun !== null && apiTokenStore
       ? r.mcpScope
       : null
   const runMcpToken = mcpScope === null ? null : randomBytes(24).toString('hex')
@@ -1885,6 +1895,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       scope: mcpScope,
       senderId,
       runId: rawRunId,
+      controller,
       ...(r.proposal === true ? { proposal: true } : {}),
       ...(libraryId !== null ? { libraryId } : {}),
       ...(assistantSessionId !== null ? { sessionId: assistantSessionId } : {}),
@@ -1905,7 +1916,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     )
   }
   const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
-  const acpCarryoverIdentity = acpInstance !== null ? acpRouteIdentity(acpInstance.id) : null
+  const acpCarryoverIdentity = acpInstance !== null ? acpRouteIdentity(acpInstance) : null
   const carryoverProviderInstance = agent === 'opencode' && typeof r.configId === 'string'
     ? nativeSessionProviderInstance(agent, r.configId)
     : null
@@ -1944,11 +1955,29 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       if (sender.isDestroyed()) return
       const safe = sanitizeAiStreamEventForIpc(event, redact)
       try {
-        sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
+        sender.send(AI_STREAM_CHANNEL, { runId: rawRunId, event: safe })
       } catch {
         /* 窗口关闭中不再推流 */
       }
     }
+    : undefined
+  if (runMcpToken !== null && streamOnEvent && parentSessionId === null && parentTaskId === null) {
+    const entry = aiMcpTokens.get(runMcpToken)
+    if (entry) entry.streamOnEvent = streamOnEvent
+  }
+  const permissionAgent = acpInstance?.name ?? (agent === 'opencode' ? agentDefinition(agent).name : null)
+  const requestPermission: AcpPermissionRequest | undefined = permissionAgent && key && streamOnEvent
+    && parentSessionId === null && parentTaskId === null
+    ? async (title, signal) => {
+        const active = () => !signal.aborted && !controller.signal.aborted && aiRuns.get(key) === controller
+        if (!active()) return false
+        const approved = await askAcpPermission(permissionAgent, redact(title), request =>
+          pauseAgentRunBudgetDuring(key, () => questionBroker.ask({
+            senderId, runId: rawRunId, token: 'acp:' + key, request,
+            signal: AbortSignal.any([signal, controller.signal]),
+          })))
+        return approved && active()
+      }
     : undefined
   let task: Promise<unknown>
   try {
@@ -1956,6 +1985,8 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       ? runAcpAgentChat(
           {
             instance: acpInstance,
+            ...(requestPermission ? { requestPermission } : {}),
+            ...(images.length ? { images } : {}),
             model: r.model,
             user: r.user,
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
@@ -1963,7 +1994,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
             ...(mode !== undefined ? { mode } : {}),
             ...(nativeSession !== undefined ? { nativeSession } : {}),
-            ...(runMcpToken ? { mcp: { url: machineMcpUrl(API_PORT, libraryId), token: runMcpToken } } : {}),
+            ...(runMcpToken && apiPortForRun !== null ? { mcp: { url: machineMcpUrl(apiPortForRun, libraryId), token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
             ...(carryover !== undefined ? { carryover } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
@@ -1977,6 +2008,8 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       ? runAgentChat(
           {
             agent,
+            ...(requestPermission ? { requestPermission } : {}),
+            ...(images.length ? { images } : {}),
             configId: r.configId,
             ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
             model: r.model,
@@ -1984,7 +2017,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
             ...(typeof r.context === 'string' && r.context !== '' ? { context: r.context } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
-            ...(runMcpToken ? { mcp: { url: machineMcpUrl(API_PORT, libraryId), token: runMcpToken } } : {}),
+            ...(runMcpToken && apiPortForRun !== null ? { mcp: { url: machineMcpUrl(apiPortForRun, libraryId), token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
             ...(nativeSession !== undefined ? { nativeSession } : {}),
             ...(carryover !== undefined ? { carryover } : {}),
@@ -2000,6 +2033,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
           {
             configId: r.configId,
             baseUrl: r.baseUrl,
+            protocol: r.protocol === undefined ? 'chat-completions' : r.protocol as AiHttpProtocol,
             model: r.model,
             user: r.user,
             ...(images.length ? { images } : {}),
@@ -2055,7 +2089,9 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
           })
           if (rec) tokenUsageStore.record(rec)
         }
-        return result
+        return streamOnEvent
+          ? finishAiStream(streamTicket, result, marker => e.sender.send(AI_STREAM_CHANNEL, marker))
+          : result
       },
       (err: unknown) => {
         recordRun('other')
@@ -2578,7 +2614,6 @@ if (!app.requestSingleInstanceLock()) {
     if (lan) await lan.init()
     await bootLibraries()
     bootReady = true
-    setTimeout(() => prewarmOpenCodeAcp(), 600)
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
     const machineGateway = new MachineGateway({
@@ -2610,6 +2645,20 @@ if (!app.requestSingleInstanceLock()) {
           ...(hit.proposal === true ? { proposal: true } : {}),
           ...(typeof hit.turnContext === 'string' && hit.turnContext !== '' ? { turnContext: hit.turnContext } : {}),
           ...(hit.libraryId !== undefined ? { libraryId: hit.libraryId } : {}),
+          ...(hit.streamOnEvent
+            ? {
+                updatePlan: (plan: AiPlan | null): boolean => {
+                  const active = aiMcpTokens.get(token)
+                  const runKey = agentRunBudgetKey(hit.senderId, hit.runId)
+                  const controller = hit.controller
+                  if (active !== hit || hit.runId === '' || !controller || controller.signal.aborted
+                    || aiRuns.get(runKey) !== controller || !hit.streamOnEvent
+                    || webContents.fromId(hit.senderId)?.isDestroyed() !== false) return false
+                  hit.streamOnEvent({ type: 'plan', plan })
+                  return true
+                },
+              }
+            : {}),
         }
       },
       webTools: () => webToolkitFor(aiWebPrefs),
@@ -2634,13 +2683,14 @@ if (!app.requestSingleInstanceLock()) {
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
       logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
     })
+    const listenPort = !app.isPackaged && process.env.QUA_EPHEMERAL_API === '1' ? 0 : API_PORT
     void apiServer
-      .listen(API_PORT)
-      .then(() => {
-        apiRunning = true
+      .listen(listenPort)
+      .then((port) => {
+        apiBoundPort = port
       })
       .catch((e) => {
-        apiRunning = false
+        apiBoundPort = null
         console.warn('[main] 本机接口启动失败（设置面会显示未运行）', e)
       })
     const initial = initialBlockLink()

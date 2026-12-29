@@ -17,13 +17,34 @@ export function gridTextOf(text: string): string[][] | null {
   if (lines.length === 0) return null
   let rows: string[][]
   if (lines.every((l) => l.trim().startsWith('|'))) {
-    const cells = (l: string): string[] =>
-      l
-        .trim()
-        .replace(/^\|/, '')
-        .replace(/\|$/, '')
-        .split('|')
-        .map((s) => s.trim())
+    const cells = (l: string): string[] => {
+      const row = l.trim()
+      const out: string[] = []
+      let cell = ''
+      let i = row.startsWith('|') ? 1 : 0
+      while (i < row.length) {
+        if (row[i] === '\\') {
+          if (row[i + 1] === '\\') {
+            cell += '\\\\'
+            i += 2
+          } else if (row[i + 1] === '|') {
+            cell += '|'
+            i += 2
+          } else {
+            cell += '\\'
+            i++
+          }
+          continue
+        }
+        if (row[i] === '|') {
+          out.push(cell.trim())
+          cell = ''
+        } else cell += row[i]!
+        i++
+      }
+      if (cell.length > 0 || out.length === 0) out.push(cell.trim())
+      return out
+    }
     const head = cells(lines[0]!)
     const second = lines.length > 1 ? cells(lines[1]!) : []
     if (second.length !== head.length || !second.every((s) => /^:?-{2,}:?$/.test(s))) return null

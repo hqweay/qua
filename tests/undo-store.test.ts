@@ -69,6 +69,27 @@ test('合并窗口：连续两笔打字是一步；撤销回到第一笔之前�
   assert.equal(plainText(a.content), '一二')
 })
 
+test('撤销合并窗口：只合并非负且不超过 1200ms 的间隔', () => {
+  const { a, store, kb } = fixture()
+  edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一'))), 2_000)
+  edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一二'))), 1_000)
+
+  assert.equal(store.undoStack.depth(), 2, '负时间差不属于连续编辑窗口')
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '一', '第一次撤销只退第二笔')
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲', '第二次撤销退第一笔')
+
+  const depthAt = (secondAt: number): number => {
+    const sample = fixture()
+    edit(sample.kb, sample.store, 'insert', (tx) => tx.patch(sample.a.id, (x) => writeBlockContent(x, textRuns('一'))), 2_000)
+    edit(sample.kb, sample.store, 'insert', (tx) => tx.patch(sample.a.id, (x) => writeBlockContent(x, textRuns('一二'))), secondAt)
+    return sample.store.undoStack.depth()
+  }
+  assert.equal(depthAt(3_200), 1, '窗口右边界包含 1200ms')
+  assert.equal(depthAt(3_201), 2, '窗口之外独占一步')
+})
+
 test('空捕获不清 redo：零写动作不切断重做，真写才切断', () => {
   const { a, store, kb } = fixture()
   edit(kb, store, 'insert', (tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一'))))
@@ -119,6 +140,24 @@ test('软删：撤销摘标记回原位，重做用同一个删除时刻', () =>
   assert.equal(forestFingerprint(store.blocks), fp1)
   assert.equal(store.find(b.id), undefined, '重做后被软删的块从可见索引退场')
   assert.equal(store.undoLookup().get(b.id)?.props?._deletedAt, 5000, '删除时刻是条目里那份，不是重新取时钟')
+})
+
+test('中间块软删：撤销按原兄弟位置恢复，重做再次摘除', () => {
+  const { a, b, c, store, kb } = fixture()
+  const before = forestFingerprint(store.blocks)
+  edit(kb, store, 'structural', (tx) => tx.remove(b.id))
+  const deleted = forestFingerprint(store.blocks)
+
+  assert.equal(store.find(b.id), undefined, '删除后中间块退出可见索引')
+  assert.equal(store.find(a.id)?.id, a.id)
+  assert.equal(store.find(c.id)?.id, c.id)
+  store.undo('me', null)
+  assert.equal(forestFingerprint(store.blocks), before, '一次撤销恢复目标块及其原位置')
+  assert.equal(store.find(b.id)?.props?._deletedAt, undefined)
+
+  store.redo('me', null)
+  assert.equal(forestFingerprint(store.blocks), deleted, '重做只再次摘掉目标块')
+  assert.equal(store.find(b.id), undefined)
 })
 
 test('移动：撤销回到原父/原前兄弟，重做回到新位', () => {

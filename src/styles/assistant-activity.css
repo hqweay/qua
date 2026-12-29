@@ -1,0 +1,93 @@
+.ai-batch .batch-work-agents-overview {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--ui-row-h);
+  margin: var(--ui-gap-2) 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 0;
+  border-radius: var(--ui-radius-ctl-sm);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+  text-align: start;
+  cursor: pointer;
+}
+
+.ai-batch .batch-work-agents-overview:hover:not(:disabled) {
+  background: var(--ui-bg-current);
+  color: var(--ui-text);
+}
+
+.ai-batch .batch-work-agents-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-work-agents-overview:not([data-running='0']) .batch-work-agents-icon:first-child {
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-work-agents-overview:not([data-failed='0']) .batch-work-agents-icon:first-child {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-work-agent-counts {
+  font-weight: var(--ui-fw-medium);
+  flex-shrink: 0;
+  max-width: calc(100% - 52px);
+}
+
+.ai-batch .batch-work-agent-preview {
+  flex: 1;
+  color: var(--ui-text-tertiary);
+  margin-inline: var(--ui-gap-2);
+}
+
+.ai-batch .batch-work-agents-overview:focus-visible {
+  outline: 2px solid var(--ui-focus-ring-color);
+  outline-offset: var(--ui-focus-offset);
+}
+
+.ai-batch .batch-work-agents-overview:disabled {
+  cursor: default;
+}
+
+.ai-batch .batch-work-agents-overview[hidden] {
+  display: none;
+}
+
+.ai-batch .batch-subagent-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ai-batch .batch-subagent-model {
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagent-task[data-tone='task'] {
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-subagent-task[data-tone='error'] {
+  color: var(--ui-danger);
+}
+
+@media (max-width: 34rem) {
+  .ai-batch .batch-work-agents-overview {
+    max-width: calc(100% - var(--ui-btn-h));
+    margin-inline-start: var(--ui-btn-h);
+  }
+}

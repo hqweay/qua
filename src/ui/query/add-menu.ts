@@ -20,6 +20,7 @@
  *    （行内字段下拉仍列 `_type`——那是改已有行，不是新加条件。）
  */
 import { t } from '../../core/infra/msg.ts'
+import { normalizeAlias } from '../../core/identity/alias.ts'
 import { ASSET_KINDS } from '../../core/infra/assets.ts'
 import {
   ENGINE_CREATED,
@@ -72,6 +73,8 @@ export interface AddMenuModel {
   options: readonly DirOption[]
   /** 叶子 → 落成的行；一级维度（还有下一选）不在这里 */
   actions: ReadonlyMap<string, AddAction>
+  /** 即时输入建议：普通文本恒在前，只对精确且唯一的标签名/别名追加快捷项。 */
+  compose: (q: string) => readonly DirOption[]
 }
 
 export interface AddMenuInput {
@@ -170,9 +173,19 @@ export function addMenuModel(o: AddMenuInput): AddMenuModel {
   }
   const tagChildren: DirOption[] = []
   const seenTags = new Set<string>()
+  const tagsByName = new Map<string, TagOption | null>()
+  const registerName = (name: string, tag: TagOption): void => {
+    const key = normalizeAlias(name)
+    if (key === '') return
+    if (!tagsByName.has(key)) tagsByName.set(key, tag)
+    else if (tagsByName.get(key)?.id !== tag.id) tagsByName.set(key, null)
+  }
   /** 二级标签行的 id 与现成值的标签 id 同形（`dir/0-tags:<id>`）：搜索把两级拉平时按 id 去重，只留一条 */
   const pushTag = (tag: TagOption): void => {
-    if (tag.id === '' || seenTags.has(tag.id)) return
+    if (tag.id === '') return
+    registerName(tag.label, tag)
+    for (const name of tag.names ?? []) registerName(name, tag)
+    if (seenTags.has(tag.id)) return
     seenTags.add(tag.id)
     const id = `dir/0-tags:${tag.id}`
     actions.set(id, { row: { kind: 'tag', value: tag.id } })
@@ -308,5 +321,18 @@ export function addMenuModel(o: AddMenuInput): AddMenuModel {
   ]
 
   // 没有下一选的维度不占一级一行（空壳行点开是空菜单）；实际库里有系统槽兜底，属性不会空
-  return { options: [...readyOptions, ...axes.filter((a) => (a.children?.length ?? 0) > 0)], actions }
+  const options = [...readyOptions, ...axes.filter((a) => (a.children?.length ?? 0) > 0)]
+  const compose = (q: string): readonly DirOption[] => {
+    const text: DirOption = { id: 'text', label: t('ui.query.tree.addText', { q }), icon: 'lucide:type' }
+    const wanted = normalizeAlias(q)
+    if (wanted === '') return [text]
+    const tag = tagsByName.has(wanted)
+      ? tagsByName.get(wanted)
+      : wanted.startsWith('#') ? tagsByName.get(wanted.slice(1)) : undefined
+    if (!tag) return [text]
+    const id = `notes:${tag.id}`
+    actions.set(id, { row: { kind: 'ref', target: tag.id, path: 'pageDescendants' } })
+    return [text, { id, label: t('ui.query.path.quickNotes', { tag: tag.label }), icon: 'lucide:list-tree' }]
+  }
+  return { options, actions, compose }
 }

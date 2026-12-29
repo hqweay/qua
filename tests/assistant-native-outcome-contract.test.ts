@@ -23,7 +23,7 @@ test('原生会话缺失元数据：成功正文保留、仅警告重启，不�
   const branches = wiring.match(/if \(disposition === 'rejected'\) return failRun\(d\.failure\('bad-response'\), meta\)\s*\n\s*if \(disposition === 'missing'\) warnMissingNativeMetadata\(\)/g) ?? []
   assert.equal(branches.length, 3, '聊天/材料问答/批改预览三路成功结算同一处置')
   assert.match(wiring, /const disposition = acceptNativeOutcome\(reply\.session, nativePlan, assistantHandoffItemIds\(turns, d\.libraryId\)\)/, '以本轮回复 session 结算')
-  assert.match(wiring, /const work = finishLive\(owner[\s\S]*?const hasWorkProgress = \(work\.tools\?\.length \?\? 0\) > 0 \|\| \(work\.subagents\?\.length \?\? 0\) > 0[\s\S]*?parseAssistantChat\(reply\.text, \{ allowEmpty: hasWorkProgress \}\)/, '工具轮空正文只在有真实进度证据时允许')
+  assert.match(wiring, /const work = finishLive\(owner[\s\S]*?parseAssistantChat\(reply\.text, \{ allowEmpty: hasAssistantProgress\(work\) \}\)/, '工具轮空正文只在有真实进度证据时允许')
   assert.match(wiring, /\n\s*persist\(\)\n\s*if \(proposal\)/, '成功路径继续持久化与后续队列推进')
   assert.match(wiring, /completeRunSuccess\(\)/, '成功路径完成队列推进而非 failRun')
   assert.equal((wiring.match(/warnMissingNativeMetadata\(\)/g) ?? []).length, 4, '定义 + 三处调用')

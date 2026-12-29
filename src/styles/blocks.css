@@ -353,10 +353,10 @@
     var(--ui-blk-gutter, 0px) + var(--plate-level, var(--quote-depth, var(--depth, 0))) * var(--ui-indent) - var(--ui-gutter-shift) - 4px
   );
 }
-.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land]) {
+.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land], .page-travel) {
   z-index: var(--ui-z-plate);
 }
-.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land])::after {
+.blk:is([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land], .page-travel)::after {
   content: '';
   position: absolute;
   z-index: -1;
@@ -366,8 +366,19 @@
   background: var(--ui-accent-soft);
   pointer-events: none;
 }
+/* 聚焦往返时，移动的字要能遮住背后退场的文字。原有选区仍由自己的底板着色。 */
+.blk.page-travel:not([data-blocksel], [data-plate-body], [data-row-selected], [data-textsel-block], [data-flash], [data-land], [data-drop-land])::after {
+  background: var(--ui-surface);
+}
 .blk[data-textsel-block]::after {
   background: var(--ui-textsel-block-bg);
+}
+.blk > .restored-text {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-accent-soft);
 }
 /* 自动镜像单块选中：改由岛首行贴合内容的细蓝圆角框表达，不叠整行淡蓝底 */
 .blk[data-mirror='auto'][data-blocksel-single]:not([data-drag-lift])::after {
@@ -797,7 +808,7 @@
   justify-content: center;
   color: var(--ui-text-secondary);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--ui-dur-tip) var(--ui-ease-out), transform var(--ui-dur-tip) var(--ui-ease-spring);
   cursor: grab;
 }
 .marker:hover .grip {
@@ -928,7 +939,7 @@
   border-radius: var(--ui-radius-pill);
   background: var(--ui-marker-halo);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--ui-dur-tip) var(--ui-ease-out), transform var(--ui-dur-tip) var(--ui-ease-spring);
 }
 /* 带身份色（标签/自定义色）的折叠/悬停块标：圆盘底色跟随 --identity-c，靠伪元素自身 opacity 出半透明底盘 */
 .marker[style*='--identity-c']::after {
@@ -943,6 +954,20 @@
 .blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker[style*='--identity-c']::after,
 .marker[style*='--identity-c']:hover::after {
   opacity: 0.28;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marker .grip,
+  .marker::after {
+    transform: scale(0.96);
+  }
+  .marker:hover .grip,
+  .marker:hover::after {
+    transform: scale(1.04);
+  }
+  .marker:active .grip,
+  .marker:active::after {
+    transform: scale(0.94);
+  }
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {
@@ -1987,13 +2012,7 @@
 .properties-body {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-4);
-}
-/* 属性段现在是第一段：它上面没有别的内容，分隔线与段间距都不该出现 */
-.properties-body > .props-section:first-child {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
+  gap: var(--ui-gap-5);
 }
 .props-empty {
   margin: 0;
@@ -2001,23 +2020,30 @@
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
 }
-/* 属性区的添加入口：一行，贴着属性列表长（它不是卡头的控件） */
 .props-add {
-  display: block;
-  width: 100%;
-  margin-top: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-  border-radius: var(--ui-radius-sm);
-  text-align: left;
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-}
-.prop-fields[data-collapsed='1'] > .props-add {
-  display: none;
+  min-height: var(--ui-ctl-h);
+  padding-inline: var(--ui-gap-5);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: 0 0 var(--ui-radius-card) var(--ui-radius-card);
+  text-align: start;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-accent);
+  white-space: nowrap;
 }
 .props-add:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
+  background: var(--ui-accent-soft);
+}
+.prop-fields .props-section-body:has(> .props-empty + .props-add) {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.props-empty + .props-add {
+  min-height: var(--ui-row-h);
+  margin-inline-end: var(--ui-gap-4);
+  padding-inline: var(--ui-gap-3);
+  border-top: 0;
+  border-radius: var(--ui-radius-ctl-sm);
 }
 /* 行结构走 `.ui-row`（原语）；这里只给属性区自己的密度与字号 */
 .prop-row {
@@ -3188,10 +3214,6 @@
   gap: var(--ui-gap-3);
   min-width: 0;
 }
-/*
- * **段头是分组的锚点**：图标（形状）＋ 名字（角色）＋ 计数（规模）。
- * 卡片宿主里是一条满宽的头部行（浅底＋细分隔线）；旧宿主保留内嵌药丸式头部。
- */
 .props-section-head {
   display: flex;
   align-items: center;
@@ -3255,69 +3277,85 @@
     transition: none;
   }
 }
-/*
- * **属性区的卡片表面**：一块圆角边框容器 + 顶部一条浅底头部行。
- * 主段（属性值）自己带 `.props-card` 包裹头与行，让「＋ 添加属性」落在卡外底部。
- */
-.props-card {
-  display: flex;
-  flex-direction: column;
+/* 行下管理档整段入卡，抽屉与设置页一样只把内容放进卡片。 */
+.blk-manage > .prop-fields {
   min-width: 0;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-lg);
-  background: var(--ui-surface);
-  overflow: hidden;
-}
-.props-drawer .properties-body > .props-section {
   margin-top: 0;
   padding-top: 0;
-  border-top: 0;
   gap: 0;
-}
-.props-drawer .properties-body > .props-section:not(.prop-fields) {
-  border: 1px solid var(--ui-border-subtle);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-lg);
   background: var(--ui-surface);
   overflow: hidden;
 }
-.props-drawer .properties-body > .props-section:not(.prop-fields) > .props-section-body {
-  padding: var(--ui-gap-3) var(--ui-gap-4);
-  gap: var(--ui-gap-2);
-}
-.props-drawer .properties-body > .props-section:not(.prop-fields) > .props-section-head,
-.prop-fields > .props-card > .props-section-head {
+.blk-manage .prop-fields > .props-section-head {
   min-height: var(--ui-row-h);
   padding: var(--ui-gap-2) var(--ui-gap-4);
   border-radius: 0;
-  border-bottom: 1px solid var(--ui-border-subtle);
-  background: var(--ui-surface-sunken);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
 }
-.props-drawer .properties-body > .props-section:not(.prop-fields) > .props-section-head .props-section-title,
-.prop-fields > .props-card > .props-section-head .props-section-title {
-  font-size: var(--ui-fs-sm);
-  color: var(--ui-text);
-}
-.prop-fields[data-collapsed='1'] > .props-card > .props-section-body {
-  display: none;
-}
-.prop-fields[data-collapsed='1'] > .props-card > .props-section-head {
+.blk-manage .prop-fields[data-collapsed='1'] > .props-section-head {
   border-bottom: 0;
 }
-.prop-fields {
-  gap: var(--ui-gap-2);
+.prop-fields[data-collapsed='1'] > .props-section-body {
+  display: none;
 }
-.props-section--primary .props-section-ico {
-  color: var(--ui-text-tertiary);
+.properties-body > .props-section {
+  gap: var(--ui-gap-3);
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.properties-body .props-section-head {
+  gap: var(--ui-gap-3);
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-ctl-sm);
+  background: none;
+}
+.properties-body .props-section-head--collapsible:hover {
+  background: var(--ui-bg-hover);
+}
+.properties-body .props-section-title,
+.prop-fields .props-section-title {
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
 }
 .props-section--primary .props-section-title {
   color: var(--ui-text);
 }
-.props-section--primary .props-section-count {
-  color: var(--ui-text-tertiary);
+.properties-body :is(.props-section-ico, .props-section-title, .props-section-count) {
+  order: -1;
 }
-/* 段头面包屑式的次级文字：卡片头部用统一字重，不抢行内容 */
-.props-section-head--collapsible .props-section-title {
-  font-weight: 600;
+.properties-body .props-section-count {
+  font-size: var(--ui-fs-xs);
+}
+.properties-body .props-section-body {
+  padding: var(--ui-gap-4) var(--ui-gap-5);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-low);
+}
+.properties-body .prop-fields > .props-section-body {
+  padding: 0;
+  gap: 0;
+}
+.properties-body .prop-fields :is(.prop-row[data-prop-id], .props-empty, .props-form) {
+  padding: var(--ui-gap-4) var(--ui-gap-5);
+}
+.properties-body :is(.props-empty, .prop-system-value) {
+  font-size: var(--ui-fs-xs);
+}
+.properties-body .props-def-row {
+  min-height: var(--ui-ctl-h);
+  gap: var(--ui-gap-3);
+  border-radius: var(--ui-radius-ctl-sm);
+}
+.properties-body .props-def-row .props-tag-name {
+  color: var(--ui-text);
+}
+.properties-body .props-def-row .props-tag-name:hover {
+  color: var(--ui-accent);
 }
 /* 段头／行上的 ⓘ（共用原语 `ui-info`）：解释不占正文宽度——图标在带里、话在 tip 里（悬停/键盘聚焦出） */
 .ui-info {
@@ -3435,21 +3473,36 @@
   min-width: 0;
   max-width: 100%;
 }
-/* 块配置段同一条语言：六个字段行靠线扫，不靠留白猜 */
-.props-drawer .prop-config > .props-section-body {
+.prop-config > .props-section-body {
   gap: 0;
   padding-block: var(--ui-gap-1);
 }
 .prop-config .prop-row {
-  padding-block: var(--ui-gap-2);
+  min-height: calc(var(--ui-row-h) + var(--ui-gap-5));
+  padding-block: var(--ui-gap-3);
 }
 .prop-config .prop-row + .prop-row {
-  border-top: 1px solid var(--ui-border-subtle);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
 /* 有分隔线圈出行的边界后，轻动作行读成「一行一个字段」的表单行：
    标签居左、控件居右，中缝是行自己的呼吸位 */
 .prop-config .prop-hug {
   justify-content: space-between;
+}
+.prop-config :is(.alias-name, .alias-input),
+.properties-body .props-form .prop-input {
+  min-height: var(--ui-ctl-h-sm);
+  padding-inline: var(--ui-gap-4);
+  border-radius: var(--ui-radius-ctl-sm);
+}
+.prop-config :is(.alias-del, .alias-add-btn) {
+  flex: 0 0 var(--ui-btn-h);
+  min-height: var(--ui-btn-h);
+}
+.prop-config .alias-check {
+  height: var(--ui-row-h);
+  padding-inline: var(--ui-gap-3);
+  border-radius: var(--ui-radius-ctl-sm);
 }
 /* 字段行头的小图标：段头图标同一语言小一档——段头回答「这是哪一段」，行头回答「这是哪一行」。
    `align-self: center`：行头标签按基线对齐，SVG 没有基线（底边贴基线），跟着基线走会浮起来 */
@@ -3659,15 +3712,9 @@
   justify-content: flex-end;
   gap: var(--ui-gap-1);
 }
-/* 2. 块配置段里，轻动作行（脸／露面／显示）贴着标签；富值行（别名／标签／属于）
- *    走 `data-stack`，标签单独一行。
- *    字段标签走「小节标题」角色（fs-xs ＋ secondary，与弹窗的段标题同一份——
- *    一个角色一种样子）：标签是 chrome 不是内容，和值同字号同色时，
- *    六个字段名会和值抢同一个视觉档，「图标与颜色」「别名」读不出是字段名。
- *    属性段的行名不动——那是属性自己的名字，是内容。
- */
+.properties-body .prop-fields .prop-label,
 .prop-config .prop-name {
-  font-size: var(--ui-fs-xs);
+  font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
 /* 系统信息：记录不是待填的数据，段头与值同处三级灰（不抢属性段的注意力） */
@@ -4488,16 +4535,8 @@
 .prop-def-config > .props-section-body > .prop-row {
   padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
 }
-.props-drawer .prop-system > .props-section-body {
-  padding: var(--ui-gap-3) var(--ui-gap-4);
-  gap: var(--ui-gap-1);
-}
 .props-drawer .prop-system .prop-system-value {
   padding-inline: 0;
-}
-.props-drawer .prop-declared > .props-section-body {
-  padding: var(--ui-gap-3) var(--ui-gap-4);
-  gap: var(--ui-gap-2);
 }
 .prop-def-config input.prop-input[type='number'] {
   width: 6em;
@@ -4590,12 +4629,6 @@
   padding-block: var(--ui-gap-1);
   font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-normal);
-}
-/* 段头的分隔线是「卡内分段」的语言（上面还有别的段）；行下这一格只有它自己的一段 */
-.blk-manage > .props-section:first-child {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
 }
 /* 收在 `+N` 里的待填：一行小字，读起来是「还差几栏」而不是一颗按钮 */
 .blk-manage-pending {
@@ -5727,7 +5760,7 @@
   display: grid;
   width: max-content;
   min-width: 140px;
-  max-width: min(280px, calc(100vw - 32px));
+  max-width: min(280px, calc(100% - 32px));
   pointer-events: none;
   user-select: none;
   animation: dnd-ghost-in var(--ui-dur-1) linear both;
@@ -5737,7 +5770,7 @@
   grid-area: 1 / 1;
   min-width: 0;
   padding: var(--ui-gap-2) var(--ui-gap-4);
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   background: var(--ui-surface-raised);
   box-shadow: var(--ui-shadow-mid);
@@ -7752,43 +7785,198 @@ button.blk-auto-chip {
 .blk-ask {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
-  padding: var(--ui-gap-4) var(--ui-gap-5);
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-5);
+  min-width: 0;
+  color: var(--ui-text);
+  font: var(--ui-fs-sm)/var(--ui-lh-normal) var(--ui-font-system-stack);
+  background: var(--ui-surface-raised);
 }
-.blk-ask[hidden] {
+.blk-ask[hidden],
+.blk-ask [hidden] {
   display: none;
 }
 .blk-ask:not(:only-child, :nth-last-child(2)) {
   border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
 }
-.blk-ask-form {
+.blk-ask-writer,
+.blk-ask-form,
+.blk-ask-draft-actions,
+.blk-ask-examples {
   display: flex;
+  align-items: center;
   gap: var(--ui-gap-3);
-}
-.blk-ask-input {
-  flex: 1 1 auto;
   min-width: 0;
-  height: var(--ui-line-h);
-  padding: 0 var(--ui-gap-4);
+}
+.blk-ask-writer {
+  order: -1;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.blk-ask-writer strong {
+  flex: none;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+}
+.blk-ask-writer span {
+  flex: 1;
+  min-width: 0;
+}
+.blk-ask-form {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.blk-ask .blk-ask-input {
+  flex: 1 1 14rem;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--ui-line-h) * 2);
+  max-height: 12rem;
+  resize: vertical;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
   border: var(--ui-sep) solid var(--ui-border);
   border-radius: var(--ui-radius-lg);
   background: var(--ui-surface);
   color: var(--ui-text);
   font: inherit;
+  line-height: 1.55;
 }
 .blk-ask-input::placeholder {
   color: var(--ui-text-tertiary);
 }
 .blk-ask[data-busy] .blk-ask-input {
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text-secondary);
+}
+.blk-ask-draft-actions,
+.blk-ask-examples {
+  flex-wrap: wrap;
+}
+.blk-ask button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ui-row-h);
+  max-width: 100%;
+  padding: 0 var(--ui-gap-4);
+  border: var(--ui-sep) solid transparent;
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  box-shadow: none;
+  white-space: normal;
+  cursor: pointer;
+}
+.blk-ask button:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--ui-text);
+  background: var(--ui-bg-hover);
+}
+.blk-ask button:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.blk-ask button.blk-ask-close {
+  width: var(--ui-row-h);
+  padding: 0;
+  font-size: var(--ui-fs-lg);
+}
+.blk-ask button.blk-ask-example {
+  min-height: calc(var(--ui-row-h) - var(--ui-gap-2));
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  font-size: var(--ui-fs-xs);
+}
+.blk-ask button.blk-ask-continue {
+  border-color: var(--ui-border);
+}
+.blk-ask .blk-ask-go {
+  margin-inline-start: auto;
+}
+.blk-ask button:is(.blk-ask-go, .blk-ask-apply, .blk-ask-configure) {
+  border-color: var(--ui-accent-soft);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+.blk-ask[data-busy] button.blk-ask-go {
+  color: var(--ui-text);
+  background: var(--ui-surface-sunken);
+  border-color: var(--ui-border);
+}
+.blk-ask button[data-ask-source] {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.blk-ask-result {
+  min-width: 0;
+  max-height: min(34vh, 20rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  user-select: text;
+}
+.blk-ask-result .blk-sql-note {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.blk-ask-result .blk-sql-body {
+  max-width: 100%;
+}
+.blk-ask-result .blk-sql-body :is(th, td) {
+  max-width: 18rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+}
+.blk-ask-result .blk-sql-chart {
+  height: min(23vh, 14rem);
+  padding: var(--ui-gap-2);
+}
+.blk-ask-static {
+  display: block;
+  width: 100%;
+  height: min(24vh, 13rem);
+  border: 0;
+}
+.blk-ask-caption {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.blk-ask-preview {
+  max-height: 18rem;
+  margin: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--ui-gap-4);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
+  font: var(--ui-fs-sm)/1.55 var(--ui-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.blk-ask-summary {
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .blk-ask-status {
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.blk-ask-status[data-bad] {
+.blk-ask[data-state='ready'] .blk-ask-status {
+  color: var(--ui-ok);
+}
+.blk-ask .blk-ask-status[data-bad] {
   color: var(--ui-warn);
 }
 .blk-ask-hand,

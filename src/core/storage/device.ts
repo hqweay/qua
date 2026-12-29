@@ -22,6 +22,7 @@ import {
   type LibraryState,
 } from './state-subject.ts'
 import { normalizeStateConflicts, type StateConflict } from '../sync/state-conflicts.ts'
+import { changedLibraryStateCells } from '../sync/state-cells.ts'
 
 export type { LibraryState } from './state-subject.ts'
 
@@ -43,13 +44,13 @@ export const LIBRARY_STATE_KEY = 'view-state'
 /** 库侧设置的最小面（桌面宿主 preload 暴露的 `qua.getSetting`／`setSetting`；web 宿主没有） */
 export interface LibrarySettingsSource {
   getSetting(key: string): Promise<unknown>
-  setSetting(key: string, value: string): Promise<unknown>
+  setSetting(key: string, value: string, changes?: string): Promise<unknown>
 }
 
 /** 库侧设置的端口（`createLibrarySettingsPort` 把宿主回复的形状折成这一份） */
 export interface LibrarySettingsPort {
   get(key: string): Promise<string | null>
-  set(key: string, value: string): Promise<{ ok: true } | { ok: false; error: unknown }>
+  set(key: string, value: string, changes?: string): Promise<{ ok: true } | { ok: false; error: unknown }>
 }
 
 /**
@@ -66,9 +67,9 @@ export function createLibrarySettingsPort(src: LibrarySettingsSource): LibrarySe
         return null
       }
     },
-    async set(key, value) {
+    async set(key, value, changes) {
       try {
-        const r = (await src.setSetting(key, value)) as { ok?: unknown; error?: unknown } | null
+        const r = (await src.setSetting(key, value, changes)) as { ok?: unknown; error?: unknown } | null
         return r && typeof r === 'object' && r.ok === true ? { ok: true } : { ok: false, error: r?.error ?? r }
       } catch (e) {
         return { ok: false, error: e }
@@ -117,6 +118,11 @@ const NO_KB_CHANGE: Change[] = []
 const defaultDevice = (): DeviceState => ({ prefs: normalizePrefs(undefined), folded: {}, bodyFolded: {}, conflicts: [] })
 
 export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPort): DeviceStore {
+  let libraryBaseline: LibraryState | undefined
+  const loaded = (state: DeviceState): DeviceState => {
+    if (library) libraryBaseline = JSON.parse(JSON.stringify(libraryStateOf(state))) as LibraryState
+    return state
+  }
   /**
    * 串行队列：一次 save = 设备字节 + 库侧 settings 两段，第二段是 IPC。
    * `settle()` 必须等到整段（两段都过桥）才算数——只等 port 的队列会在
@@ -169,26 +175,32 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
       }
       const lib = parseLib()
       if (r === undefined || r.status !== 'ok' || !('raw' in r)) {
-        return mergeLibraryState(defaultDevice().prefs, lib)
+        return loaded(mergeLibraryState(defaultDevice().prefs, lib))
       }
       let value: unknown
       try {
         value = JSON.parse(r.raw)
       } catch {
-        return mergeLibraryState(defaultDevice().prefs, lib)
+        return loaded(mergeLibraryState(defaultDevice().prefs, lib))
       }
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        return mergeLibraryState(defaultDevice().prefs, lib)
+        return loaded(mergeLibraryState(defaultDevice().prefs, lib))
       }
       const { prefs } = value as { prefs?: unknown }
       // 形状兜底归 `normalizePrefs` / `normalizeFoldState`（缺字段补默认、坏键丢掉）；这里只挡住「整格不是对象」
       const prefsRaw = prefs && typeof prefs === 'object' ? (prefs as Partial<Prefs>) : undefined
       // 有库面 ⇒ 那几格**只认库侧**（缺省为空/默认；设备键里被搬走的字段是孤儿，不捡）
-      return mergeLibraryState(prefsRaw, lib)
+      return loaded(mergeLibraryState(prefsRaw, lib))
     },
 
     async save(state: DeviceState): Promise<DeviceSaveResult> {
       const run = async (): Promise<DeviceSaveResult> => {
+      const localLibrary = library ? libraryStateOf(state) : undefined
+      const libraryRaw = localLibrary === undefined ? undefined : JSON.stringify(localLibrary)
+      const libraryChanges =
+        localLibrary === undefined || libraryBaseline === undefined
+          ? undefined
+          : JSON.stringify(changedLibraryStateCells(libraryBaseline, localLibrary))
       const batch: CommitBatch = {
         // 状态不是库内容：没有 op，如实报空（适配器只看 payload）
         ops: [],
@@ -203,10 +215,14 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
       const r = await port.commit(batch)
       if (library) {
         // 库主语字段走库面；同一份主语表也保证设备字节里不再双写它们
-        const lr = await library.set(LIBRARY_STATE_KEY, JSON.stringify(libraryStateOf(state)))
+        const lr = await library.set(LIBRARY_STATE_KEY, libraryRaw!, libraryChanges)
         if (!lr.ok) return { ok: false, error: lr.error }
+        if (localLibrary !== undefined && libraryRaw !== undefined) {
+          libraryBaseline = JSON.parse(libraryRaw) as LibraryState
+        }
       }
-      return r.ok ? { ok: true } : { ok: false, error: r.error }
+      if (!r.ok) return { ok: false, error: r.error }
+      return { ok: true }
       }
       return queue.run(run)
     },

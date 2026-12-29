@@ -51,10 +51,11 @@ export function coverDisplayForView(
   block: Block,
   find: (id: string) => Block | undefined,
   refView: (ref: string) => AssetView,
+  automaticProp = '',
 ): CoverDisplay {
-  const propId = coverConfigOf(block)?.prop ?? ''
+  const propId = coverConfigOf(block)?.prop ?? automaticProp
   const preview = propId ? coverPreviewRefOf(block.id, propId) : undefined
-  return coverDisplayOf(block, find, refView, preview)
+  return coverDisplayOf(block, find, refView, preview, automaticProp)
 }
 
 function emit(blockId: string, propId: string): void {

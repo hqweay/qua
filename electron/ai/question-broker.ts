@@ -42,6 +42,7 @@ export interface QuestionBroker {
     token: string
     runId: string
     request: AiQuestionRequest
+    signal?: AbortSignal
   }) => Promise<AiQuestionOutcome>
   respond: (senderId: number, id: string, raw: unknown) => boolean
   settle: (
@@ -76,6 +77,7 @@ export function createQuestionBroker(deps: QuestionBrokerDeps): QuestionBroker {
 
   return {
     ask(input) {
+      if (input.signal?.aborted) return Promise.resolve({ status: 'cancelled', reason: 'stopped' })
       const id = `question-${Date.now().toString(36)}-${(++seq).toString(36)}`
       if (input.runId === '') {
         return Promise.resolve({ status: 'unavailable', message: 'qua_ask_user requires an active chat run' })
@@ -88,17 +90,27 @@ export function createQuestionBroker(deps: QuestionBrokerDeps): QuestionBroker {
           finish(entry, { status: 'cancelled', reason: 'timeout' })
         }, timeoutMs)
         timer.unref?.()
+        const abort = (): void => {
+          const entry = pending.get(id)
+          if (!entry) return
+          notifyResolved(entry, 'cancelled', 'stopped')
+          finish(entry, { status: 'cancelled', reason: 'stopped' })
+        }
         const entry: PendingQuestion = {
           id,
           senderId: input.senderId,
           token: input.token,
           runId: input.runId,
           request: input.request,
-          resolve,
+          resolve: outcome => {
+            input.signal?.removeEventListener('abort', abort)
+            resolve(outcome)
+          },
           timer,
         }
         // 先登记再发送：渲染层可能同步回包（单测/同进程假渲染层），不能丢回答。
         pending.set(id, entry)
+        input.signal?.addEventListener('abort', abort, { once: true })
         let delivered = false
         try {
           delivered = deps.sendQuestion(input.senderId, {
@@ -109,10 +121,8 @@ export function createQuestionBroker(deps: QuestionBrokerDeps): QuestionBroker {
         } catch {
           delivered = false
         }
-        if (!delivered) {
-          pending.delete(id)
-          clearTimeout(timer)
-          resolve({ status: 'unavailable', message: 'Qua window is not available to answer questions' })
+        if (!delivered && pending.has(id)) {
+          finish(entry, { status: 'unavailable', message: 'Qua window is not available to answer questions' })
         }
       })
     },

@@ -167,7 +167,7 @@ const SLASH_COMMON: readonly { group: string; hint?: string; match: (r: Row) => 
     hint: 'hr',
     match: (r) => r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'divider',
   },
-  { group: 'slash/1-structure', hint: 'query', match: (r) => r.command === 'core.query/insert' },
+  { group: 'slash/1-structure', hint: 'query', match: (r) => r.command === 'core.query/insert' && r.args === undefined },
 ]
 
 function slashCommonRows(all: readonly Row[], deps: TriggerDeps): Row[] {

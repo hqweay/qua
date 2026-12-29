@@ -311,7 +311,7 @@ export interface LocalLibrary {
    * `purge: true` 表示这批是**远端墓碑的级联**：落库时要同时记墓碑（只增集合），
    * 不能按「撤销一次插入」处理（那种 purged 可重做）。
    */
-  apply(ops: readonly Op[], opts?: { purge?: boolean }): void
+  apply(ops: readonly Op[], opts?: { purge?: boolean }): void | Promise<void>
   /**
    * **把已应用的 op 落盘**（pull 推进游标前调）。
    *
@@ -1009,7 +1009,7 @@ export class SyncEngine {
     for (const id of fresh) this.roundPurged.add(id)
     const at = this.opts.now()
     const ops: Op[] = fresh.map((id) => ({ e: 'block', id, op: 'exist', state: 'purged', at }))
-    this.lib.apply(ops, { purge: true })
+    await this.lib.apply(ops, { purge: true })
     this.appliedDirty = true
     /**
      * **本轮已攒的版本/哈希也要清**：那些格属于刚被终结的块；写回它们会重新长出
@@ -1238,7 +1238,7 @@ export class SyncEngine {
     const winners = incoming.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
     if (ops.length > 0) {
-      this.lib.apply(ops)
+      await this.lib.apply(ops)
       this.appliedDirty = true
     }
     // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
@@ -1288,7 +1288,7 @@ export class SyncEngine {
     if (conflictCells.length > 0) {
       const { ops: conflictOps } = cellsToOps(conflictCells, (id) => this.lib.lookup(id))
       if (conflictOps.length > 0) {
-        this.lib.apply(conflictOps)
+        await this.lib.apply(conflictOps)
         this.appliedDirty = true
       }
       for (const c of conflictCells) {

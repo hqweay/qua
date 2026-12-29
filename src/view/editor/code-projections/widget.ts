@@ -5,7 +5,7 @@
  * 文件来源由主进程映射目录根；网址直接交给 iframe。首次运行前显式告知能力并记本机信任
  * （键＝块＋来源目标；代码改动不重复问，换目标要重问）。
  */
-import type { WriteRequest } from '../../../core/ai/code-writer.ts'
+import type { AskModel, WriteControl, WriteRequest, WriterAccess } from '../../../core/ai/code-writer.ts'
 import { isSelfOnlyChange, type ChangeScope } from '../../../core/model/change-scope.ts'
 import { codeTextOf, type Block } from '../../../core/index.ts'
 import { t } from '../../../core/infra/msg.ts'
@@ -30,6 +30,7 @@ import {
 import { createIcon } from '../../icons.ts'
 import { createAskRow, type AskOutcome } from './ask-row.ts'
 import type { CodeProjection } from './code-text.ts'
+import { widgetDraftPreview } from './widget-preview.ts'
 
 export type WidgetPage =
   | { type: 'url'; url: string }
@@ -48,7 +49,8 @@ export interface WidgetPort {
   trusted(key: string): boolean
   trust(key: string, on: boolean): void
   call(method: WidgetMethod, args: readonly unknown[], blockId: string): Promise<unknown>
-  write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome }): Promise<AskOutcome>
+  readonly writer?: WriterAccess
+  write(req: WriteRequest, on: { progress: (text: string) => void; save: (code: string) => AskOutcome; ask?: AskModel } & WriteControl): Promise<AskOutcome>
 }
 
 type SourceTab = 'code' | 'file' | 'url'
@@ -123,21 +125,38 @@ export function mountWidgetProjection(
     onSave && port
       ? createAskRow(blockId, {
           placeholder: t('ui.widget.askPlaceholder'),
-          note: t('ui.sql.askNote'),
+          note: t('ui.widget.askNote'),
+          writer: port.writer,
+          examples: [
+            { label: t('ui.ask.exampleTooltip'), need: t('ui.ask.exampleTooltipNeed') },
+            { label: t('ui.ask.exampleList'), need: t('ui.ask.exampleListNeed') },
+          ],
           toggled: () => {},
-          run: (need, progress) => {
-            const from = code
-            return port.write({ need, code, error }, {
-              progress,
+          run: (need, control, previous) => {
+            const askSource = code
+            const current = (): boolean => source.kind === 'code' && code === askSource
+            return port.write({ need, code: previous ?? askSource, error: previous ? '' : error }, {
+              ...control,
               save: (next) => {
-                if (source.kind !== 'code' || code !== from) return { ok: false, text: t('ui.ask.changed') }
-                onSave(next)
-                return { ok: true }
+                if (control.signal?.aborted || !current()) return { ok: false, text: t('ui.ask.changed') }
+                return {
+                  ok: true,
+                  draft: {
+                    code: next,
+                    preview: widgetDraftPreview(next, port.theme),
+                    current,
+                    apply: () => {
+                      if (!current()) return false
+                      onSave(next)
+                    },
+                  },
+                }
               },
             })
           },
         })
       : null
+  if (ask) ask.el.dataset.askKind = 'widget'
 
   /* ---- 来源面板 ---- */
 

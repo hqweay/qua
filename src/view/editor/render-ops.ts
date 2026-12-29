@@ -59,6 +59,7 @@ import {
   DIVIDER_TYPE,
   MATH_TYPE,
   coverConfigOf,
+  automaticCoverPropOf,
   isJournalBlock,
   mountsAllowedFor,
   DEFAULT_BLOCK_TYPE,
@@ -1377,7 +1378,7 @@ export class RenderOps {
       this.renderAll()
       return
     }
-    const anchorTop = oldEl.getBoundingClientRect().top
+    const before = oldEl.getBoundingClientRect()
     // 重画会把旧行从树上摘下来一瞬（`textContent = ''`）：焦点若在旧行里（里层编辑岛
     // 正在输入），那一刻就被Chrome交给 body，插回去也不会自己回来 —— 正在输入的表面
     // 不能因为别人的一次结构编辑丢焦点 ⇒ 记下来，插回后原样请回去。
@@ -1426,14 +1427,21 @@ export class RenderOps {
         if (manageHost && this.ed.events.manageProps) this.ed.embeds.attachManageProps(block, manageHost)
       }
     }
-    // 清容器会把 scrollTop 夹到 0；按锚点行在视口里的纵向位置补回来（结构变化在它上方时也不漂）
-    const keptRow = this.ed.blockEl(anchorId)
-    if (keptRow) {
-      const delta = keptRow.getBoundingClientRect().top - anchorTop
-      if (delta !== 0) this.ed.port.scrollBy(delta)
-    }
+    this.keepInputVisible(anchorId, before, focusInside)
     // 旧行是原样换回的：光标标记与块选区漆层按换回后的 DOM 重打一遍
     this.repaintOverlays()
+  }
+
+  // renderAll 已保住视口。再追着光标行滚会把撤回补回的行高算两次。
+  // 只有行内控件正持有焦点，或原本可见的输入行被挤出视口，才保它的屏幕位置。
+  keepInputVisible(id: string, before: DOMRect, focusInside = false): void {
+    const after = this.ed.blockEl(id)?.getBoundingClientRect()
+    if (!after) return
+    const delta = after.top - before.top
+    if (Math.abs(delta) < 0.5) return
+    const { top, bottom } = this.ed.port.box()
+    const displaced = before.top >= top && before.bottom <= bottom && (after.top < top || after.bottom > bottom)
+    if (focusInside || displaced) this.ed.port.scrollBy(delta)
   }
 
   /**
@@ -3371,15 +3379,18 @@ export class RenderOps {
   /** 单主体屏根行此刻封面的估高（与渲染同一份 `coverDisplayOf` / `coverRowHeightOf`） */
   private subjectCoverHeight(r: VisibleRow): number {
     if (!this.isSubjectRoot(r)) return 0
-    const display = coverDisplayForView(r.block, (id) => this.ed.store.find(id), assetRefView)
+    const autoProp = automaticCoverPropOf(r.block, this.ed.store.blocks, this.deriveOf())
+    const display = coverDisplayForView(r.block, (id) => this.ed.store.find(id), assetRefView, autoProp)
     return coverRowHeightOf(display)
   }
 
   /** 封面层钩子（整行渲染与预览局部刷新共用一份） */
   private coverHooksOf(id: string): Omit<CoverDomHooks, 'onOuterHeight'> {
+    const block = this.ed.store.find(id)
     return {
       find: (x) => this.ed.store.find(x),
       refView: assetRefView,
+      automaticProp: block ? automaticCoverPropOf(block, this.ed.store.blocks, this.deriveOf()) : '',
       onAssetError: this.ed.events.onAssetError ?? markAssetMissing,
       ...(this.ed.events.coverHeight
         ? { commitHeight: (height: number) => this.ed.events.coverHeight?.(id, height) }
@@ -3401,7 +3412,8 @@ export class RenderOps {
     const el = this.ed.blockEl(id)
     const row = this.ed.rowOf(id)
     if (!block || !el || !row || !this.isSubjectRoot(row)) return
-    if ((coverConfigOf(block)?.prop ?? '') !== propId) return
+    const activeProp = coverConfigOf(block)?.prop ?? automaticCoverPropOf(block, this.ed.store.blocks, this.deriveOf())
+    if (activeProp !== propId) return
     const old = el.querySelector<HTMLElement>(':scope > .blk-cover')
     if (!old) return
     previewCoverImageIn(old, block, this.coverHooksOf(id))

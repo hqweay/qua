@@ -21,6 +21,8 @@ import { mkBlock } from '../src/core/model/model.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { ensureTagInTx } from '../src/core/kb/ensure-tag.ts'
 import { ensurePageInTx } from '../src/core/identity/pages.ts'
+import { applyStyle } from '../src/core/model/style.ts'
+import { DOC_MODE_PROP, styleOf } from '../src/core/model/model.ts'
 import { deferAliasGate, deferUnloadedAlias } from '../src/core/kb/alias-gate.ts'
 import { AliasUncheckedError, UnloadedAliasError } from '../src/core/kb/unsupported.ts'
 import type { Block } from '../src/core/model/model.ts'
@@ -134,6 +136,37 @@ test('③ 创建路径：未核定 ⇒ 抛；未装载 ⇒ 抛；确认没有 �
   assert.equal(inserted.length, 1)
 
   assert.throws(() => ensurePageInTx({ ...lookup, resolveAlias: () => undefined, roots: () => store.blocks }, '未核定的页', tx), AliasUncheckedError)
+})
+
+test('按名字新建文档页：插入前配置页和首子块，复用页不运行新建配置', () => {
+  const local = mkBlock('已有页')
+  local.props = { _aliases: ['已有页'], _lists: ['page'] }
+  const store = new BlockStore([local])
+  const inserted: Block[] = []
+  const tx = {
+    insert: (block: Block) => { inserted.push(block) },
+    setLists: () => undefined,
+    setProp: () => undefined,
+    patch: () => undefined,
+    setTags: () => undefined,
+    restore: () => undefined,
+  } as unknown as Tx
+  const prepareDocumentPage = (block: Block): void => {
+    block.props = { ...(block.props ?? {}), [DOC_MODE_PROP]: true }
+    const first = block.children[0]
+    if (first) applyStyle(first, 'p')
+  }
+  const lookup = { resolveAlias: (name: string) => name === '已有页' ? local : undefined, roots: () => store.blocks }
+
+  const created = ensurePageInTx(lookup, '新文档页', tx, prepareDocumentPage)
+  assert.equal(created?.props?.[DOC_MODE_PROP], true)
+  assert.equal(styleOf(created!.children[0]!), 'p')
+  assert.equal(inserted[0], created, '事务收到已配置好的整棵页树')
+
+  let preparedExisting = false
+  const reused = ensurePageInTx(lookup, '已有页', tx, () => { preparedExisting = true })
+  assert.equal(reused, local)
+  assert.equal(preparedExisting, false, '复用身份不改成新建时的文档模式')
 })
 
 test('④ 闸：未核定 ⇒ 先问再重放；问不到 ⇒ 不重放（别在原地打转）', async () => {

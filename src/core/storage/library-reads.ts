@@ -27,6 +27,7 @@ import { DB_TABLES } from '../identity/library.ts'
 import type { RawLibraryRows, RowWrite } from './db-rows.ts'
 import { PATH_SEGMENT_WIDTH } from './derived-rows.ts'
 import type { BlockIndexRow } from './derived-rows.ts'
+import { isTagPath, tagEdgeKinds, TAG_PATHS, type TagPath } from '../query/tag-paths.ts'
 
 /**
  * 行形状经这一份**再导出**给主进程：`electron/**` 的 import 白名单只认少数 core 模块，
@@ -491,6 +492,7 @@ export type CandidatePlan =
   | { k: 'note' }
   | { k: 'ref'; to?: string; kinds: string[] }
   | { k: 'path'; from: string; steps: Array<'child' | 'tree' | { incoming: string[] }> }
+  | { k: 'tagPath'; from: string; path: TagPath; witnessFor?: string[] }
   | { k: 'prop'; name: string }
   /**
    * **`{prop:{id, exists:true}}`**：与 `prop` 同一条三来源 SQL，但该形状与 matcher 的
@@ -593,6 +595,9 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
         v.steps.length >= 1 && v.steps.length <= 2 && v.steps.every((s) =>
           s === 'child' || s === 'tree' || (isRecord(s) && Array.isArray(s.incoming) &&
             s.incoming.length > 0 && s.incoming.length <= 8 && s.incoming.every((k) => typeof k === 'string' && k !== '')))
+    case 'tagPath':
+      return typeof v.from === 'string' && v.from !== '' && isTagPath(v.path) &&
+        (v.witnessFor === undefined || (Array.isArray(v.witnessFor) && v.witnessFor.every((id) => typeof id === 'string')))
     case 'ref':
       // kinds 进计划而不是留一个默认：`{ref:{kind:'inline'}}` 与 `{ref: X}` 的候选面不同，
       // 而「哪些 kind 算引用」是块语义，只能由编译器给（SQL 只绑定参数）
@@ -851,6 +856,140 @@ function pushdownOf(plan: CandidatePlan, opts: PageSqlOpts): {
   return { preds: [], rest: plan, needsBlock: false }
 }
 
+/** owner 是本次成员，seed 是反查起点。只拦回到当前链的环，不能拦其他成员作为合法终点。 */
+function tagPathPlanSql(
+  plan: Extract<CandidatePlan, { k: 'tagPath' }>,
+  derived: boolean,
+  visible: (alias: string) => string,
+): { sql: string; params: (string | number)[] } {
+  if (!derived) {
+    if (plan.witnessFor !== undefined) return { sql: 'select value as id from json_each(?)', params: [JSON.stringify(plan.witnessFor)] }
+    return candidatePlanSql({ k: 'visible' }, { derived: false })
+  }
+  const ctes = [`p0(id,owner,seed) as (
+    select b.id, null, null from ${B} b
+     where b.id = ? and ${visible('b')}
+       and exists (select 1 from ${L} l where l.block=b.id and l.list='tag')
+  )`]
+  const params: string[] = [plan.from]
+  const aliases = (alias: string) =>
+    `(exists (select 1 from ${L} al where al.block=${alias}.id and al.list in ('page','tag')))`
+  for (const [i, step] of TAG_PATHS[plan.path].entries()) {
+    const prev = `p${i}`, curr = `p${i + 1}`
+    if (step === 'refs+' || step === 'refs' || step === 'inline' || step === 'property' || step === 'aliasRefs') {
+      // The recursive key is fixed-size. Multiple paths to the same block must not multiply the next join.
+      const incoming = (table: string) => {
+        params.push(JSON.stringify(tagEdgeKinds(step)))
+        return `select r.from_id,p.owner,coalesce(p.seed,p.id)
+          from ${table} p join ${R} r on r.to_id=p.id
+          join ${B} s on s.id=r.from_id and ${visible('s')}
+         where r.kind in (select value from json_each(?))
+           ${step === 'aliasRefs' ? `and ${aliases('s')}` : ''}
+           and (p.owner is null or r.from_id<>p.owner)
+           and (p.seed is null or r.from_id<>p.seed)
+           and r.from_id<>(select id from p0) and r.from_id<>p.id`
+      }
+      ctes.push(`${curr}(id,owner,seed) as (${incoming(prev)}${step === 'refs+' ? ` union ${incoming(curr)}` : ''})`)
+    } else if (step === 'toAlias' || step === 'toBlock' || step === 'toTags') {
+      const kinds = tagEdgeKinds(step)
+      params.push(JSON.stringify(kinds))
+      const predicate = step === 'toTags' ? `exists (select 1 from ${L} x where x.block=d.id and x.list='tag')`
+        : step === 'toAlias' ? aliases('d')
+          : `not ${aliases('d')}`
+      ctes.push(`${curr}(id,owner,seed) as (
+        select r.to_id,p.owner,p.seed
+          from ${prev} p join ${R} r on r.from_id=p.id
+          join ${B} d on d.id=r.to_id and ${visible('d')}
+         where r.kind in (select value from json_each(?)) and ${predicate}
+           and r.to_id<>(select id from p0)
+           and r.to_id<>p.id
+      )`)
+    } else if (step === 'pages' || step === 'aliases') {
+      const kinds = tagEdgeKinds(step)
+      params.push(JSON.stringify(kinds))
+      const identity = step === 'pages' ? `exists (select 1 from ${L} x where x.block=s.id and x.list='page')` : aliases('s')
+      ctes.push(`${curr}(id,owner,seed) as (
+        select r.from_id,r.from_id,p.seed
+          from ${prev} p join ${R} r on r.to_id=p.id
+          join ${B} s on s.id=r.from_id and ${visible('s')}
+         where r.kind in (select value from json_each(?)) and ${identity}
+           and r.from_id<>p.id and r.from_id<>(select id from p0)
+      )`)
+    } else if (step === 'blocks') {
+      const raw = `raw${i + 1}`
+      ctes.push(`${raw}(id,owner,seed) as (
+        select p.id,p.owner,p.seed from ${prev} p
+        union
+        select c.id,p.owner,p.seed
+          from ${raw} p join ${B} parent on parent.id=p.id and parent.kind is null
+          join ${B} c on c.parent=p.id and ${visible('c')}
+         where c.id<>p.id
+      )`)
+      ctes.push(`${curr}(id,owner,seed) as (
+        select p.id,p.owner,p.id from ${raw} p join ${B} b on b.id=p.id
+         where not ${aliases('b')}
+      )`)
+    } else if (step === 'child' || step === 'tree') {
+      const recursive = step === 'tree'
+      ctes.push(`${curr}(id,owner,seed) as (
+        select c.id,case when p.owner is null then p.id else p.owner end,p.seed
+          from ${prev} p join ${B} parent on parent.id=p.id and parent.kind is null
+          join ${B} c on c.parent=p.id and ${visible('c')}
+         where c.id<>p.id and c.id<>(select id from p0)
+        ${recursive ? `union
+        select c.id,p.owner,p.seed
+          from ${curr} p join ${B} parent on parent.id=p.id and parent.kind is null
+          join ${B} c on c.parent=p.id and ${visible('c')}
+         where c.id<>p.id and c.id<>(select id from p0)` : ''}
+      )`)
+    } else if (step === 'tags') {
+      const kinds = tagEdgeKinds('tags')
+      params.push(JSON.stringify(kinds))
+      ctes.push(`${curr}(id,owner,seed) as (
+        select p.id,p.owner,p.seed from ${prev} p
+        union
+        select r.from_id,p.owner,p.seed
+          from ${curr} p join ${R} r on r.to_id=p.id
+          join ${B} b on b.id=r.from_id and ${visible('b')}
+          join ${L} l on l.block=b.id and l.list='tag'
+         where r.kind in (select value from json_each(?)) and r.from_id<>p.id
+      )`)
+    } else if (step === 'parent') {
+      ctes.push(`${curr}(id,owner,seed) as (
+        select p2.id,p.owner,p.seed
+          from ${prev} p join ${B} b on b.id=p.id join ${B} p2 on p2.id=b.parent and ${visible('p2')}
+          where p2.id<>p.id and p2.id<>(select id from p0)
+            and (p.seed is null or p2.id<>p.seed) and (p.owner is null or p2.id<>p.owner)
+      )`)
+    }
+  }
+  const last = `p${TAG_PATHS[plan.path].length}`
+  if (plan.witnessFor === undefined) return { sql: `with recursive ${ctes.join(',')} select distinct id from ${last}`, params }
+  const witnesses = [`select p0.id from p0 where exists (select 1 from matched)`,
+    ...TAG_PATHS[plan.path].slice(0, -1).map((_, i) =>
+      `select p${i + 1}.id from p${i + 1} join matched m on p${i + 1}.owner is m.owner and (p${i + 1}.seed is null or p${i + 1}.seed=m.seed)`),
+    `select p.id from ${last} p join requested q on q.id=p.id`]
+  params.push(JSON.stringify(plan.witnessFor))
+  const witnessCtes = TAG_PATHS[plan.path].at(-1) === 'refs+' ? `, witnessRef(id,owner,seed) as (
+    select p.id,p.owner,p.seed from ${last} p join requested q on q.id=p.id
+    union
+    select r.to_id,w.owner,w.seed from witnessRef w
+      join ${R} r on r.from_id=w.id and r.kind in (select value from json_each(?))
+      join ${last} reachable on reachable.id=r.to_id and reachable.owner is w.owner and reachable.seed is w.seed
+     where w.id<>w.seed and (w.owner is null or r.to_id<>w.owner) and r.to_id<>(select id from p0)
+  )` : ''
+  if (witnessCtes) {
+    params.push(JSON.stringify(tagEdgeKinds('refs+')))
+    witnesses.push('select id from witnessRef')
+  }
+  return {
+    sql: `with recursive ${ctes.join(',')}, requested(id) as (select value from json_each(?)), matched(owner,seed) as (
+      select distinct owner,seed from ${last} p join requested q on q.id=p.id
+    )${witnessCtes} ${witnesses.join(' union ')}`,
+    params,
+  }
+}
+
 /**
  * 计划 → SQL。参数一律匿名 `?`、按文本出现顺序绑定（嵌套计划的参数先深后浅拼在后面）。
  *
@@ -953,6 +1092,8 @@ export function candidatePlanSql(
       }
       return wrap(`with recursive ${ctes.join(',')} select id from p${plan.steps.length}`, params)
     }
+    case 'tagPath':
+      return tagPathPlanSql(plan, derived, visible)
     case 'ref': {
       if (!derived) return candidatePlanSql({ k: 'visible' }, opts)
       const kinds = JSON.stringify(plan.kinds)
@@ -1163,6 +1304,8 @@ export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
     case 'path':
     case 'ref':
       return derived
+    case 'tagPath':
+      return derived && plan.witnessFor === undefined
     // 「有子级」判可见子块；不可信时（软删页的后代）会多给可见块
     case 'parents':
       return derived

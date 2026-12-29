@@ -215,7 +215,7 @@ function unique(list: readonly string[]): string[] {
  * 这一条让「同一批元素在多次 flush 之间」保持键稳定——否则每次 flush 都会重算一遍，
  * 键一变就整层变脏。
  */
-function reconcileOrds(
+export function reconcileOrds(
   before: readonly string[],
   after: readonly string[],
   stored?: ReadonlyMap<string, string>,
@@ -225,7 +225,8 @@ function reconcileOrds(
   before.forEach((elem, i) => prev.set(elem, stored?.get(elem) ?? prevKeys![i]!))
 
   const common = after.filter((e) => prev.has(e))
-  const commonInBefore = before.filter((e) => after.includes(e))
+  const afterSet = new Set(after)
+  const commonInBefore = before.filter((e) => afterSet.has(e))
   const orderKept = common.length === commonInBefore.length && common.every((e, i) => e === commonInBefore[i])
   if (!orderKept) {
     const fresh = ordsBetween(null, null, after.length)

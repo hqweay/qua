@@ -1,0 +1,127 @@
+.ai-acp-picker,
+.ai-acp-draft,
+.ai-acp-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  padding: var(--ui-gap-4);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-sunken);
+}
+.ai-acp-search { width: 100%; }
+.ai-acp-picker:has(> .ai-acp-draft) {
+  padding: 0;
+  border: 0;
+}
+.ai-acp-picker [hidden] { display: none; }
+.ai-acp-picker .settings-hint { margin: 0; overflow-wrap: anywhere; }
+.ai-acp-picker .ai-acp-preview > .ui-btn { justify-self: start; }
+.ai-acp-picker .ai-acp-preview pre:empty,
+.ai-acp-draft [data-ai-acp-draft-error]:empty { display: none; }
+.ai-acp-actions [data-ai-acp-remove] { margin-left: auto; }
+.ai-acp-actions [data-ai-acp-probe]:enabled { color: var(--ui-accent); }
+.ai-acp-sources,
+.ai-acp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.ai-acp-candidate-count {
+  margin-inline-start: auto;
+  align-self: center;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ai-acp-sources [aria-pressed="true"] {
+  color: var(--ui-text);
+  border-color: var(--ui-accent);
+  background: var(--ui-surface-raised);
+}
+.ai-acp-candidates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-gap-2);
+  max-height: 230px;
+  overflow: auto;
+  min-width: 0;
+}
+.ai-acp-candidate {
+  display: grid;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text);
+  background: var(--ui-surface-raised);
+  text-align: left;
+  cursor: pointer;
+}
+.ai-acp-candidate-name { min-width: 0; overflow-wrap: anywhere; }
+.ai-acp-candidate-command {
+  color: var(--ui-text-secondary);
+  font: var(--ui-fs-xs) / var(--ui-lh-tight) var(--ui-font-mono);
+}
+.ai-acp-candidate:hover,
+.ai-acp-candidate[data-selected="true"] {
+  border-color: var(--ui-accent);
+  background: var(--ui-surface-raised);
+}
+.ai-acp-candidate:focus-visible,
+.ai-acp-picker :focus-visible,
+.ai-acp-details summary:focus-visible {
+  outline: none;
+  outline-offset: var(--ui-focus-offset);
+  box-shadow: 0 0 0 2px var(--ui-focus-ring-color);
+}
+.ai-acp-preview { background: var(--ui-surface-raised); }
+.ai-acp-preview code,
+.ai-acp-preview pre {
+  margin: 0;
+  padding: var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
+  font: var(--ui-fs-sm) / var(--ui-lh-normal) var(--ui-font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ai-acp-preview p { margin: 0; overflow-wrap: anywhere; }
+.ai-acp-draft { background: var(--ui-surface-raised); }
+.ai-acp-draft h4 { margin: 0; font-size: var(--ui-fs-md); }
+.ai-acp-draft label.settings-label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-gap-1); }
+.ai-acp-draft textarea { min-height: 90px; resize: vertical; font-family: var(--ui-font-mono); }
+.ai-acp-details { min-width: 0; }
+.ai-acp-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.ai-acp-summary strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ai-acp-summary .ai-acp-badge { margin-left: auto; }
+.ai-acp-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-gap-4);
+  padding-top: var(--ui-gap-4);
+}
+.ai-acp-head { justify-content: flex-start; column-gap: var(--ui-gap-5); }
+.ai-acp-auth { display: flex; flex-wrap: wrap; gap: var(--ui-gap-2); }
+@container (max-width: 460px) {
+  .ai-acp-candidates { grid-template-columns: minmax(0, 1fr); }
+  .ai-acp-picker,
+  .ai-acp-draft,
+  .ai-acp-preview { padding: var(--ui-gap-3); }
+  .ai-acp-summary { flex-wrap: wrap; }
+  .ai-acp-select-row { align-items: flex-start; }
+  .ai-acp-select-row select { flex: 1 1 55%; min-width: 0; max-width: 100%; }
+  .ai-acp-select-row .settings-hint { flex-basis: 100%; }
+  .ai-acp-summary .ai-acp-badge { margin-left: 0; }
+  .ai-acp-actions > .ui-btn { flex: 1 1 auto; }
+}

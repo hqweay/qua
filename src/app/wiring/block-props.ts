@@ -65,6 +65,7 @@ import {
   type ColorSlot,
   dyeConfigOf,
   applyCoverPatch,
+  applyAssetCover,
   isDyeScope,
   nextTransparentRef,
   walkForest,
@@ -481,6 +482,19 @@ function setBlockCover(target: BlockTarget, patch: CoverPatch): boolean {
       return true
     }).length > 0
   )
+}
+
+/** 将已选中的图片设为封面：多值属性首图重排与来源钉选在一笔撤销内提交。 */
+function setAssetCover(blockId: string, propId: string, ref: string): boolean {
+  if (!propId || !ref) return false
+  return commitBlockEdits([blockId], (tx, b) => {
+    const probe: Block = { ...b, ...(b.props ? { props: { ...b.props } } : {}) }
+    if (!applyAssetCover(probe, propId, ref)) return false
+    tx.patch(b.id, (x) => {
+      applyAssetCover(x, propId, ref)
+    })
+    return true
+  }).length > 0
 }
 
 /** 设脸（`_icon`）：空串/`null` ＝ 摘（回落角色默认）；值域宽松（lucide 名或字面文本） */
@@ -969,6 +983,7 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     setBlockDye,
     setBlockIcon,
     setBlockCover,
+    setAssetCover,
     setCalloutVariant,
     removeBlockRole,
     applyBlockType,

@@ -33,6 +33,7 @@ import {
   type AssistantPermissionMode, type AssistantPermissionState,
 } from '../../core/ai/assistant-permission.ts'
 import type { ProposalBookApi, ProposalReview } from '../../core/ai/proposal.ts'
+import { normalizeAiPlan, type AiPlan } from '../../core/ai/plan.ts'
 import {
   assistantQueueAfterOutcome, assistantQueueArm,
   assistantQueueCancelConfirming, assistantQueueEnqueue, assistantQueueEnqueueWake,
@@ -89,7 +90,7 @@ import {
 import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import {
-  reasoningCapability, reasoningSession, selectReasoningOption, type ReasoningSessionState,
+  acpReasoningCapability, reasoningCapability, reasoningSession, selectReasoningOption, type ReasoningSessionState,
 } from '../../core/ai/reasoning.ts'
 import {
   AI_QUESTION_CARDS_MAX, cloneAiQuestionCard, normalizeAiQuestionAnswers, normalizeAiQuestionRequest,
@@ -103,10 +104,12 @@ import {
   agentSkillsSnapshot, enabledAgentSkills,
   type AgentSkill, type AgentSkillsSnapshot, type SkillBodyResult,
 } from '../../core/ai/skills.ts'
+import { ACP_COMMAND_PREFIX, acpCommandInvocation, type AcpCommand } from '../../core/ai/acp-commands.ts'
 import { hydrateSelectedAgentSkills } from '../../core/ai/skill-slash.ts'
 import { t } from '../../core/infra/msg.ts'
 import {
   applyAiStreamEvent,
+  hasAssistantProgress,
   createAssistantStreamState,
   extractStreamingJsonAnswer,
   normalizeAiStreamEvent,
@@ -125,12 +128,13 @@ import type { AssistantUsagePanelDeps } from '../../ui/overlay/assistant-usage-p
 import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
+import type { AssistantNoteTarget, OpenNoteWriter } from '../../ui/overlay/assistant-note-writer.ts'
 import { whenDockStill } from '../../ui/dock/dock-motion.ts'
 import { arrive } from '../../ui/motion.ts'
 import type { AssistantAgentViewState } from '../../ui/overlay/assistant-model-picker.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
-import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
+import { settleRunningAiSubagents, type AiSubagentInfo } from '../../core/ai/subagents.ts'
 import type { SubagentPanelRow } from '../../core/ai/subagent-panel.ts'
 import { collectSubagentPromptResults, pendingSubagentPromptResults, subagentPromptResultKey } from '../../core/ai/subagent-context.ts'
 import {
@@ -142,6 +146,7 @@ import {
   createAssistantSideChatPanel, type AssistantSideChatPanelHandle,
 } from '../../ui/overlay/assistant-side-chat.ts'
 import { applyBatch, type BatchWriter } from './ai-batch-write.ts'
+import { bindLiveEvents, liveSnapshotText } from './ai-live.ts'
 
 /** 右槽系统面与中心助手标签页的装配接口；会话与视图状态只住本模块。 */
 export interface AssistantPlacement {
@@ -246,6 +251,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   sessionRail: { get: () => boolean; set: (open: boolean) => void }
   /** 把 Markdown 作为块插到当前笔记的光标处（一笔撤销）；落点与只读判定都归编辑器 */
   insertIntoNote: (markdown: string) => boolean
+  openNoteWriter?: (route: AssistantAgentConfigRoute, current: () => boolean) => ReturnType<OpenNoteWriter>
   confirm: (options: AssistantConfirmOptions) => void
   ask: (
     target: AiTarget,
@@ -311,6 +317,10 @@ type GeneratingKind = 'chat' | 'material' | 'batch'
 interface GeneratingRunMeta {
   runId: string
   kind: GeneratingKind
+  askedAt?: number
+  turnModel?: string
+  mentions?: AssistantSessionMention[]
+  attachments?: AssistantSessionMessageAttachment[]
   /** 内部续接（子代理迟到 wake 触发）：不占用用户草稿/引用/队列条目 */
   internal?: boolean
   /** 原问题；引导只追加 steers，不顶替它 */
@@ -406,6 +416,8 @@ interface LiveWork {
 
 interface SessionRuntime {
   readonly id: string
+  noteWriter?: AssistantNoteTarget
+  acpCommands: () => readonly AcpCommand[]
   readonly createdAt: number
   stable: () => {
     draft: string
@@ -575,6 +587,7 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
       : {}),
     ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
     ...(turn.subagents?.length ? { subagents: turn.subagents.map(item => ({ ...item })) } : {}),
+    ...(turn.plan ? { plan: normalizeAiPlan(turn.plan)! } : {}),
     ...(typeof turn.libraryId === 'string' && turn.libraryId !== '' ? { libraryId: turn.libraryId } : {}),
     ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
     ...(turn.askedAt !== undefined ? { askedAt: turn.askedAt } : {}),
@@ -614,6 +627,7 @@ export interface AssistantEntry {
   /** 槽开关/页签状态变化后重算可见状态。 */
   refresh: () => void
   state: () => AssistantViewState
+  acpCommands: (input: HTMLTextAreaElement) => readonly AcpCommand[]
   subscribe: (listener: (state: AssistantViewState) => void) => () => void
   /** AI 提问（qua_ask_user）：按 runId 归属到对应会话的 live 回合；无活动会话立即回取消避免挂死 */
   questionRequested: (request: { id: string; runId: string; questions: unknown }) => void
@@ -1682,7 +1696,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     dockCard.mountIn(hostEl, 'dock')
     // 槽本来就开着、只换成助手这一面：补一段淡入；槽自己正滑进来时它已经演了进场，不再叠一段
     const card = hostEl.querySelector<HTMLElement>(':scope > .ai-batch')
-    if (card && hostEl.closest<HTMLElement>('.dock')?.dataset.moving === undefined) arrive(card, 'panel')
+    if (card && hostEl.closest<HTMLElement>('.dock')?.dataset.moving === undefined) arrive(card)
     publish()
   }
 
@@ -1852,9 +1866,10 @@ export function batchEntry(d: Deps): AssistantEntry {
     let submitRetry: { question: string; review: BatchReview } | undefined
     let viewSnapshot: ViewSnapshot | null = null
     let live: LiveWork | null = null
+    let commandList: { target: string; revision: number; commands: readonly AcpCommand[] } | undefined
     let runtimeRef: SessionRuntime | null = null
     /** 异步准备（按需加载技能正文等）期间占住输入态，避免重复发送或把已发草稿当失败保留 */
-    let starting = false
+    let starting: string | null = null
     let pendingLate: AiLateSubagentMessage[] = []
     type PendingWake = {
       key: string
@@ -1902,15 +1917,19 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     function liveSnapshot(): AssistantWorkSnapshot | null {
       if (!live) return null
+      const stream = live.stream
+      const text = liveSnapshotText(stream, live.jsonMode, extractStreamingJsonAnswer)
       return {
-        text: live.jsonMode ? extractStreamingJsonAnswer(live.stream.text) : live.stream.text,
-        reasoning: live.stream.reasoning,
-        tools: live.stream.tools,
-        subagents: live.stream.subagents,
+        runId: live.runId,
+        get text() { return text() },
+        reasoning: stream.reasoning,
+        tools: stream.tools,
+        ...(stream.plan ? { plan: stream.plan } : {}),
+        subagents: stream.subagents,
         active: true,
         startedAt: live.startedAt,
-        approvalTool: live.stream.approvalTool,
-        ...(live.stream.notice === 'reconnecting' ? { notice: 'reconnecting' as const } : {}),
+        approvalTool: stream.approvalTool,
+        ...(stream.notice === 'reconnecting' ? { notice: 'reconnecting' as const } : {}),
         ...(live.cards.length ? { questionCards: live.cards.map(cloneAiQuestionCard) } : {}),
       }
     }
@@ -1931,8 +1950,8 @@ export function batchEntry(d: Deps): AssistantEntry {
     function stopLive(): void {
       const current = live
       if (!current) return
-      cancelLiveCards(current, 'stopped')
       live = null
+      cancelLiveCards(current, 'stopped')
       try {
         current.cleanup()
       } catch {
@@ -1988,6 +2007,14 @@ export function batchEntry(d: Deps): AssistantEntry {
       clearPendingRun(meta.runId)
       pendingLate = []
       pendingWakes = []
+      const owner = live?.runId === meta.runId ? live : undefined
+      if (owner) {
+        commandList = undefined
+        if (!turns.some(turn => turn.runId === meta.runId)) {
+          saveInterruptedTurn(meta, owner, kind === 'stopped' ? 'cancelled' : 'failed')
+        }
+        stopLive()
+      }
       if (kind === 'stopped') {
         releaseCarryovers('stopped')
         rejectDelegationWakes('stopped')
@@ -2030,18 +2057,54 @@ export function batchEntry(d: Deps): AssistantEntry {
       maybeStartPendingContinuation()
     }
 
-    /** 引导中断时先取消挂起提问卡（respond cancelled）并摘出部分输出/工具/卡片快照。 */
-    function captureInterruptedLive(): { partial: string; tools?: AiToolInfo[]; questions?: AiQuestionCard[] } {
+    function stopGeneration(meta: GeneratingRunMeta): void {
+      if (phase.kind !== 'generating' || phase.run !== meta) return
+      const cancel = cancelGenerating
+      cancelGenerating = undefined
+      cancel?.()
+      failRun('', meta, 'stopped')
+    }
+
+    function saveInterruptedTurn(meta: GeneratingRunMeta, owner: LiveWork, reason: 'cancelled' | 'failed'): void {
+      // A stopped preview stays out of history unless there is structured work the user can inspect.
+      if (!hasAssistantProgress(owner.stream) && !owner.cards.length && !meta.steers.some(hasAssistantProgress)) return
+      cancelLiveCards(owner, reason === 'failed' ? 'cancelled' : 'stopped')
+      const finishedAt = Date.now()
+      const work = finishLive(owner, undefined, undefined, finishedAt, reason)
+      const partial = owner.jsonMode ? extractStreamingJsonAnswer(owner.stream.text) : owner.stream.text
+      turns.push(createAssistantSessionTurnMessage({
+        question: meta.question,
+        text: partial.trim(),
+        sources: [],
+        runId: meta.runId,
+        ...(meta.steers.length ? { steers: cloneAssistantSteers(meta.steers) } : {}),
+        ...(meta.askedAt !== undefined ? { askedAt: meta.askedAt, answeredAt: finishedAt } : {}),
+        ...(meta.turnModel ? { model: meta.turnModel } : {}),
+        ...(meta.mentions?.length ? { mentions: meta.mentions.map(item => ({ ...item })) } : {}),
+        ...(meta.attachments?.length ? { attachments: meta.attachments.map(item => ({ ...item })) } : {}),
+        ...(meta.quotes.length ? { quotes: cloneAssistantQuotes(meta.quotes) } : {}),
+        libraryId: d.libraryId,
+        ...work,
+        interrupted: true,
+      }))
+      if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+    }
+
+    function captureInterruptedLive(): { partial: string; tools?: AiToolInfo[]; questions?: AiQuestionCard[]; plan?: AiPlan; subagents?: AiSubagentInfo[] } {
       const owner = live
       if (!owner) return { partial: '' }
       const rawText = owner.stream.text
       const partial = (owner.jsonMode ? extractStreamingJsonAnswer(rawText) : rawText).trim()
       const tools = owner.stream.tools.length ? owner.stream.tools.map(tool => ({ ...tool })) : undefined
+      const plan = normalizeAiPlan(owner.stream.plan)
+      const subagents = settleRunningAiSubagents(owner.stream.subagents.map(item => ({ ...item })), 'cancelled', Date.now())
       const cards = cancelLiveCards(owner, 'cancelled')
       stopLive()
       return {
         partial,
         ...(tools ? { tools } : {}),
+        ...(plan ? { plan } : {}),
+        ...(subagents.length ? { subagents } : {}),
         ...(cards.length ? { questions: cards } : {}),
       }
     }
@@ -2050,7 +2113,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       question: string,
       options: SendAttemptOptions = {},
     ): 'started' | 'confirm' | 'rejected' {
-      if (closed || phase.kind !== 'input' || starting) return 'rejected'
+      if (closed || phase.kind !== 'input' || starting !== null) return 'rejected'
       const text = question.trim()
       if (text === '') return 'rejected'
       if (options.delegationWake) return askQuestion(text, options)
@@ -2166,9 +2229,12 @@ export function batchEntry(d: Deps): AssistantEntry {
       const steer: AssistantSteerRecord = {
         text,
         askedAt: Date.now(),
+        ...(meta.runId ? { runId: meta.runId } : {}),
         ...(sourceQuotes.length ? { quotes: cloneAssistantQuotes(sourceQuotes) } : {}),
         ...(interrupted.partial !== '' ? { partial: interrupted.partial } : {}),
         ...(interrupted.tools ? { tools: interrupted.tools } : {}),
+        ...(interrupted.plan ? { plan: interrupted.plan } : {}),
+        ...(interrupted.subagents ? { subagents: interrupted.subagents } : {}),
         ...(interrupted.questions ? { questions: interrupted.questions } : {}),
       }
       const steers = [...meta.steers, steer]
@@ -2334,24 +2400,6 @@ export function batchEntry(d: Deps): AssistantEntry {
       return changed ? out : next as AiSubagentInfo[]
     }
 
-    function closeRunningSubagents(
-      list: readonly AiSubagentInfo[],
-      status: 'cancelled' | 'failed',
-      at: number,
-    ): AiSubagentInfo[] {
-      let changed = false
-      const out = list.map(item => {
-        if (item.status !== 'running') return item
-        changed = true
-        return {
-          ...item,
-          status,
-          ...(item.completedAt === undefined ? { completedAt: at } : {}),
-        }
-      })
-      return changed ? out : list as AiSubagentInfo[]
-    }
-
     function toolDurationApply(
       owner: LiveWork,
       state: AssistantStreamState,
@@ -2384,9 +2432,11 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     function beginLive(runId: string, jsonMode: boolean, run: Phase): LiveWork {
       stopLive()
+      const route = routeNow()
+      const routeKey = assistantAgentRouteKey(route)
+      const revision = assistantPermissionRevision(permission)
+      commandList = undefined
       if (run.kind === 'generating' && pendingRun?.runId !== run.run.runId) {
-        const route = routeNow()
-        const routeKey = route.kind === 'config' ? assistantAgentRouteKey(route) : ''
         pendingRun = {
           runId: run.run.runId,
           question: run.run.question,
@@ -2397,7 +2447,6 @@ export function batchEntry(d: Deps): AssistantEntry {
         }
         persist()
       }
-      let unsubscribe: () => void = () => {}
       const owner: LiveWork = {
         stream: createAssistantStreamState(),
         startedAt: Date.now(),
@@ -2405,15 +2454,28 @@ export function batchEntry(d: Deps): AssistantEntry {
         jsonMode,
         toolStarts: new Map(),
         toolNameStarts: new Map(),
-        nativeRoute: nativeRouteOfRoute(routeNow()),
+        nativeRoute: nativeRouteOfRoute(route),
         keepRunningSubagents: false,
         cards: [],
-        cleanup: () => unsubscribe(),
+        cleanup: () => {},
       }
-      unsubscribe = d.onStream?.(runId, raw => {
-        if (live !== owner || phase !== run) return
+      live = owner
+      cancelGenerating = () => d.cancel(runId)
+      owner.cleanup = bindLiveEvents(runId, d.onStream, () => live === owner && phase === run, raw => {
         const event = normalizeAiStreamEvent(raw)
         if (!event) return
+        if (event.type === 'acp-commands') {
+          if (route.kind === 'config' && route.providerKind === 'acp') {
+            commandList = { target: routeKey, revision, commands: event.commands }
+          }
+          return
+        }
+        if (event.type === 'reset') {
+          commandList = undefined
+          owner.firstOutputAt = undefined
+          owner.toolStarts.clear()
+          owner.toolNameStarts.clear()
+        }
         if (event.type !== 'reset' && event.type !== 'status') markPendingAccepted(owner.runId)
         const now = Date.now()
         owner.firstOutputAt = advanceFirstOutputAt(owner.firstOutputAt, event, now)
@@ -2433,20 +2495,23 @@ export function batchEntry(d: Deps): AssistantEntry {
         }
         owner.stream = next
         if (runtimeRef) sink.streamChanged(runtimeRef)
-      }) ?? (() => {})
-      live = owner
+      }, () => {
+        if (live === owner) live = null
+      })
       return owner
     }
 
     function finishLive(
       owner: LiveWork,
-      usage?: AiUsageTokens,
-      source?: string,
-      finishedAt = Date.now(),
+      usage: AiUsageTokens | undefined,
+      source: string | undefined,
+      finishedAt: number,
+      terminalSubagentStatus: 'cancelled' | 'failed' | 'unreported',
     ): {
       reasoning?: string
       tools?: AiToolInfo[]
       subagents?: AiSubagentInfo[]
+      plan?: AiPlan
       workMs: number
       outputSpeed?: AiOutputSpeed
       questions?: AiQuestionCard[]
@@ -2454,10 +2519,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       owner.finishedAt = finishedAt
       const reasoning = owner.stream.reasoning.trim()
       const tools = owner.stream.tools.map(tool => ({ ...tool }))
+      const plan = normalizeAiPlan(owner.stream.plan)
       const rawSubagents = owner.stream.subagents.map(item => ({ ...item }))
       const subagents = owner.keepRunningSubagents
         ? rawSubagents
-        : closeRunningSubagents(rawSubagents, 'cancelled', finishedAt)
+        : settleRunningAiSubagents(rawSubagents, terminalSubagentStatus, finishedAt)
       const outputSpeed = outputSpeedOf({
         ...(usage ? { usage } : {}),
         ...(owner.firstOutputAt !== undefined ? { firstOutputAt: owner.firstOutputAt } : {}),
@@ -2468,6 +2534,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(reasoning !== '' ? { reasoning } : {}),
         ...(tools.length ? { tools } : {}),
         ...(subagents.length ? { subagents } : {}),
+        ...(plan ? { plan } : {}),
         workMs: Math.max(0, finishedAt - owner.startedAt),
         ...(outputSpeed ? { outputSpeed } : {}),
         ...(owner.cards.length ? { questions: owner.cards.map(cloneAiQuestionCard) } : {}),
@@ -2529,6 +2596,9 @@ export function batchEntry(d: Deps): AssistantEntry {
       ...(lastUsed ? { lastUsed } : {}),
     })
     const routeNow = (): AssistantAgentRoute => resolveAssistantSessionRoute(aiNow(), routeInputNow())
+    const acpCommands = (): readonly AcpCommand[] =>
+      commandList && valid() && assistantPermissionRevisionCurrent(permission, commandList.revision)
+        && commandList.target === assistantAgentRouteKey(routeNow()) ? commandList.commands : []
     const routeFailure = (route: AssistantAgentRoute): string => route.kind === 'invalid'
       ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
       : ''
@@ -2582,12 +2652,15 @@ export function batchEntry(d: Deps): AssistantEntry {
         selectedReasoning = reasoningSession(selectedReasoning, '', null)
         return null
       }
-      const capability = reasoningCapability(
-        route.config.baseUrl,
-        route.model,
-        route.config.agent,
-        route.config.modelVariants?.[route.model],
-      )
+      const capability = route.providerKind === 'acp'
+        ? acpReasoningCapability(route.option?.reasoningLevels)
+        : reasoningCapability(
+            route.config.baseUrl,
+            route.model,
+            route.config.agent,
+            route.config.modelVariants?.[route.model],
+            route.config.protocol,
+          )
       selectedReasoning = reasoningSession(selectedReasoning, assistantAgentRouteKey(route), capability)
       return { capability, selected: selectedReasoning.selected }
     }
@@ -3489,20 +3562,10 @@ export function batchEntry(d: Deps): AssistantEntry {
           const stopStream = () => {
             if (live === owner) stopLive()
           }
-          cancelGenerating = () => {
-            stopStream()
-            d.cancel(runId)
-          }
           setViewSnapshot({
             kind: 'generating',
             n: included.length,
-            stop: () => {
-              if (phase !== run) return
-              cancelGenerating = undefined
-              stopStream()
-              d.cancel(runId)
-              failRun('', meta, 'stopped')
-            },
+            stop: () => stopGeneration(meta),
             attachmentCount: 0,
             quotes: cloneAssistantQuotes(sentQuotes),
             ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
@@ -3511,20 +3574,13 @@ export function batchEntry(d: Deps): AssistantEntry {
             ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
             : input
           const steeredPrompt = withNativePrompt(nativePlan, steeredInput.prompt)
-          let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
-          try {
-            reply = await askRoute(
-              route, steeredPrompt.system, steeredPrompt.user, runId,
-              frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream),
-              undefined, nativePlan?.request, undefined, undefined, steeredPrompt.context,
-            )
-          } catch (error) {
-            stopStream()
-            throw error
-          }
+          const reply = await askRoute(
+            route, steeredPrompt.system, steeredPrompt.user, runId,
+            frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream),
+            undefined, nativePlan?.request, undefined, undefined, steeredPrompt.context,
+          )
           if (phase !== run) return
           cancelGenerating = undefined
-          stopStream()
           if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
           if (!reply?.ok || typeof reply.text !== 'string') return failRun(d.failure(reply?.reason), meta)
           try {
@@ -3543,6 +3599,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             const targetChanged = settleTurnTarget(route, undefined, null)
             if (hadPending || targetChanged) persist()
           }
+          stopStream()
           if (previous) {
             const changed = new Set(changedInputs(d.kb, previous.input))
             if (!changed.has(input.tag.id) && input.defs.every(def => !changed.has(def.id))) {
@@ -3618,7 +3675,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
       const internal = options.internal === true
       const askedAt = Date.now()
-      if (phase.kind !== 'input' || starting) return 'rejected'
+      if (phase.kind !== 'input' || starting !== null) return 'rejected'
       if (childThread && childThread.libraryId !== d.libraryId) {
         compose(t('ui.ai.childThread.libraryMismatch'))
         return 'rejected'
@@ -3630,6 +3687,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       if (!valid()) {
         compose(t('ui.ai.batch.changed'))
+        return 'rejected'
+      }
+      const command = acpCommandInvocation(question)
+      if (question.startsWith(ACP_COMMAND_PREFIX) && (!command || !acpCommands().some(item => item.name === command.name))) {
+        compose(t('ui.ai.acp.commands.unavailable'))
         return 'rejected'
       }
       const model = assistantAgentRouteKey(route)
@@ -3810,6 +3872,10 @@ export function batchEntry(d: Deps): AssistantEntry {
       ) => {
         const meta: GeneratingRunMeta = {
           runId, kind: 'chat', question,
+          askedAt,
+          ...(turnModel !== '' ? { turnModel } : {}),
+          ...(sentMentions.length ? { mentions: sentMentions.map(item => ({ ...item })) } : {}),
+          ...(sentAttachments.length ? { attachments: sentAttachments.map(item => ({ ...item })) } : {}),
           ...(internal ? { internal: true } : {}),
           quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
           ...(options.queueItem && !options.delegationWake
@@ -3818,6 +3884,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(options.delegationWake ? { autoWake: true } : {}),
         }
         const run = phase = { kind: 'generating', run: meta }
+        if (starting === runId) starting = null
         if (proposal) d.proposals?.begin(runId)
         let proposalHandedOff = false
         const owner = beginLive(runId, false, run)
@@ -3870,41 +3937,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         const stopStream = () => {
           if (live === owner) stopLive()
         }
-        const stopRun = () => {
-          cancelGenerating = undefined
-          releaseCarryovers('stopped')
-          if (live === owner) {
-            cancelLiveCards(owner, 'stopped')
-            if (!closed && owner.cards.length > 0) {
-              const work = finishLive(owner)
-              turns.push(createAssistantSessionTurnMessage({
-                question, text: '', sources: [], runId,
-                askedAt, answeredAt: Date.now(),
-                ...(turnModel !== '' ? { model: turnModel } : {}),
-                ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
-                ...(sentMentions.length ? { mentions: sentMentions } : {}),
-                ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
-                ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-                libraryId: d.libraryId,
-                ...work,
-              }))
-              if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
-              clearPendingRun(runId)
-              persist()
-            }
-            stopStream()
-          }
-          d.cancel(runId)
-        }
-        cancelGenerating = stopRun
         setViewSnapshot({
           kind: 'generating',
           n: sourceCount,
-          stop: () => {
-            if (phase !== run) return
-            stopRun()
-            failRun('', meta, 'stopped')
-          },
+          stop: () => stopGeneration(meta),
           attachmentCount,
           question,
           quotes: cloneAssistantQuotes(sentQuotes),
@@ -3968,14 +4004,14 @@ export function batchEntry(d: Deps): AssistantEntry {
           if (phase !== run) return
           const completedAt = Date.now()
           cancelGenerating = undefined
-          stopStream()
           if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
           if (!reply?.ok || typeof reply.text !== 'string') return failRun(d.failure(reply?.reason), meta)
           if (included.some(source => assistantSourceIssue(d.kb, source, pageId))) {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
-          owner.keepRunningSubagents = carryover !== undefined
-          const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
+          owner.keepRunningSubagents = carryover !== undefined && owner.stream.subagents.some(item => item.status === 'running')
+          const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt, 'unreported')
+          stopStream()
           emitTokenUsage({
             runId,
             sessionId: id,
@@ -3987,8 +4023,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             ...(childParentRunId ? { parentRunId: childParentRunId } : {}),
             ...(reply.usage !== undefined ? { usage: reply.usage } : {}),
           })
-          const hasWorkProgress = (work.tools?.length ?? 0) > 0 || (work.subagents?.length ?? 0) > 0
-          const answer = parseAssistantChat(reply.text, { allowEmpty: hasWorkProgress })
+          const answer = parseAssistantChat(reply.text, { allowEmpty: hasAssistantProgress(work) })
           clearPendingRun(runId)
           round = {
             question,
@@ -4030,8 +4065,8 @@ export function batchEntry(d: Deps): AssistantEntry {
           }
           completeRunSuccess()
         } catch (e) {
-          stopStream()
           if (phase === run) failRun(assistantError(e), meta)
+          else stopStream()
         } finally {
           if (proposal && !proposalHandedOff) d.proposals?.discard(runId)
           // 一轮结束（成功/失败/停止）：把本轮的写收成一条撤销条目；没写过则无操作
@@ -4078,13 +4113,13 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
 
-      const useChat = internal || options.delegationWake !== undefined || hasImages || (!hasTextAttachments && !hasTextNotes)
+      const useChat = noContext || command !== null || hasImages || (!hasTextAttachments && !hasTextNotes)
       if (useChat) {
         if (!internal && includedIssues) return compose(t('ui.ai.batch.scope'))
         if (!internal && missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
         const snapshotScope = assistantPermissionMcpScope(permission.mode)
-        const scope: 'none' | 'read' | 'write' = internal ? 'none' : snapshotScope
+        const scope: 'none' | 'read' | 'write' = internal || !toolRoute ? 'none' : snapshotScope
         const proposal = !internal && toolRoute && assistantPermissionProposesWrites(permission.mode)
         let chat: AssistantChatPrompt
         try {
@@ -4185,28 +4220,23 @@ export function batchEntry(d: Deps): AssistantEntry {
       askPrompt = withNativePrompt(nativePlan, askPrompt)
       const meta: GeneratingRunMeta = {
         runId, kind: 'material', question,
+        askedAt,
+        ...(turnModel !== '' ? { turnModel } : {}),
+        ...(sentMentions.length ? { mentions: sentMentions.map(item => ({ ...item })) } : {}),
+        ...(sentAttachments.length ? { attachments: sentAttachments.map(item => ({ ...item })) } : {}),
         quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
         ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
       }
       const run = phase = { kind: 'generating', run: meta }
+      if (starting === runId) starting = null
       const owner = beginLive(runId, true, run)
       const stopStream = () => {
         if (live === owner) stopLive()
       }
-      cancelGenerating = () => {
-        stopStream()
-        d.cancel(runId)
-      }
       setViewSnapshot({
         kind: 'generating',
         n: input.sources.length,
-        stop: () => {
-          if (phase !== run) return
-          cancelGenerating = undefined
-          stopStream()
-          d.cancel(runId)
-          failRun('', meta, 'stopped')
-        },
+        stop: () => stopGeneration(meta),
         attachmentCount: input.sources.filter(source => source.attachment === true).length,
         question,
         quotes: cloneAssistantQuotes(sentQuotes),
@@ -4227,7 +4257,6 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (phase !== run) return
         const completedAt = Date.now()
         cancelGenerating = undefined
-        stopStream()
         if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
         if (!reply?.ok || typeof reply.text !== 'string') return failRun(d.failure(reply?.reason), meta)
         const stale = input.sources.some(source => {
@@ -4242,8 +4271,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         const parsed = parseAssistant(input, reply.text)
         clearPendingRun(runId)
         const answer = parsed.answer
-        owner.keepRunningSubagents = carryover !== undefined
-        const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
+        owner.keepRunningSubagents = carryover !== undefined && owner.stream.subagents.some(item => item.status === 'running')
+        const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt, 'unreported')
+        stopStream()
         emitTokenUsage({
           runId,
           sessionId: id,
@@ -4284,15 +4314,15 @@ export function batchEntry(d: Deps): AssistantEntry {
         persist()
         completeRunSuccess()
       } catch (e) {
-        stopStream()
         if (phase === run) failRun(assistantError(e), meta)
+        else stopStream()
       }
       }
-      starting = true
+      starting = runId
       void proceed()
         .catch((e) => failSetup(assistantError(e)))
         .finally(() => {
-          starting = false
+          if (starting === runId) starting = null
         })
       return 'started'
     }
@@ -4419,6 +4449,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     const runtime: SessionRuntime = {
       id,
       createdAt,
+      acpCommands,
       stable: () => {
         const stored = assistantSessionStoredSelection(lastUsed, committedAgentMode)
         return {
@@ -4444,11 +4475,13 @@ export function batchEntry(d: Deps): AssistantEntry {
       workSnapshot: () => {
         if (live) return liveSnapshot()
         const last = turns[turns.length - 1]
-        if (!last || (!last.reasoning && !last.tools?.length && !last.subagents?.length && last.workMs === undefined)) return null
+        if (!last || (!last.reasoning && !last.tools?.length && !last.subagents?.length && !last.plan && last.workMs === undefined)) return null
         return {
+          ...(last.runId ? { runId: last.runId } : {}),
           text: last.text,
           reasoning: last.reasoning ?? '',
           tools: last.tools ?? [],
+          ...(last.plan ? { plan: last.plan } : {}),
           ...(last.subagents?.length ? { subagents: last.subagents } : {}),
           active: false,
           ...(last.workMs !== undefined ? { workMs: last.workMs } : {}),
@@ -4598,6 +4631,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     consent: IDLE_ATTACHMENT_CONSENT,
   }
 
+  const openNoteWriter = d.openNoteWriter
   const controls: AssistantControls = {
     newSession: () => newSession(),
     configure: () => d.configure(),
@@ -4713,6 +4747,33 @@ export function batchEntry(d: Deps): AssistantEntry {
     sessionRail: () => d.sessionRail.get(),
     setSessionRail: open => d.sessionRail.set(open),
     insertIntoNote: markdown => d.insertIntoNote(markdown),
+    ...(openNoteWriter ? { openNoteWriter: (): ReturnType<OpenNoteWriter> => {
+      const runtime = activeRuntime()
+      if (!runtime || runtime.phase().kind !== 'input' || !d.writable()) return { error: t('ui.ai.noteWriter.unavailable') }
+      const routeNow = () => resolveAssistantSessionRoute(d.ai(), sessionRouteInput(runtime))
+      const route = routeNow()
+      if (route.kind === 'invalid') return { error: t('ui.ai.noteWriter.noModel'), setup: 'model' }
+      const grant = assistantPermissionGrant(runtime.permission())
+      if (grant === null) return { error: t('ui.ai.noteWriter.readOnly'), setup: 'permission' }
+      if (runtime.noteWriter?.current()) return { error: t('ui.ai.noteWriter.inUse') }
+      const key = assistantAgentRouteKey(route)
+      const generation = d.blocks.swapCount
+      // 侧栏和中心页签可同时显示同一会话。旧视图关闭时只能释放自己的落点。
+      const current = (): boolean => runtime.noteWriter === target
+        && activeRuntime() === runtime && runtime.phase().kind === 'input'
+        && d.blocks.swapCount === generation && d.writable()
+        && assistantPermissionGrantValid(runtime.permission(), grant)
+        && assistantAgentRouteKey(routeNow()) === key
+      const target = openNoteWriter(route, current)
+      if ('error' in target) return target
+      runtime.noteWriter = target
+      return {
+        ...target,
+        release() {
+          if (runtime.noteWriter === target) delete runtime.noteWriter
+        },
+      }
+    } } : {}),
     sessions: () => sessionList(),
     selectSession: sessionId => selectSession(sessionId),
     renameSession: (sessionId, title) => renameSession(sessionId, title),
@@ -4751,10 +4812,16 @@ export function batchEntry(d: Deps): AssistantEntry {
   const refresh = () => {
     if (dockCard && dockCard.placed !== 'hidden' && !d.placement.dockActive()) dockCard.parkHidden()
     activeRuntime()?.followPage()
+    for (const card of allCards()) card.refreshSkillShortcuts()
+    sideChat?.card.refreshSkillShortcuts()
     publish()
   }
 
   const blocksChanged = () => {
+    const writer = activeRuntime()?.noteWriter
+    if (writer && !writer.current()) {
+      for (const card of allCards()) card.closeInvalidNoteWriter()
+    }
     if (d.blocks.swapCount !== carryoverSwapCount) {
       carryoverSwapCount = d.blocks.swapCount
       d.releaseSubagents?.({ all: true, reason: 'library-changed' })
@@ -4772,6 +4839,10 @@ export function batchEntry(d: Deps): AssistantEntry {
     blocksChanged,
     refresh,
     state: stateOf,
+    acpCommands: (input: HTMLTextAreaElement) => {
+      if (sideChat?.card.rootEl.contains(input)) return sideChat.runtime.acpCommands()
+      return allCards().some(card => card.rootEl.contains(input)) ? activeRuntime()?.acpCommands() ?? [] : []
+    },
     subscribe: (listener: (state: AssistantViewState) => void) => {
       listeners.add(listener)
       listener(stateOf())

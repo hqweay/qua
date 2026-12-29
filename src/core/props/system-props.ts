@@ -14,7 +14,10 @@
  * 判据本体住在各领域模块（alias/model/tags/hierarchy/journal/props/query/view/mount/embed）——
  * 本文件**只做表**，不写第二份判据。
  *
- * ## 刻意不上落盘闸的两个键
+ * ## 刻意不上落盘闸的演进键
+ *
+ *   · `_automation`：旧定义需保留而不能执行；历史/同步重放仍识别已知旧形状，新写入
+ *     与执行只认当前定义。不能因一条遗留规则阻断其他数据或丢失旧规则。
  *
  *   · `_query`：条件形状会演进，旧条件读不出来是**已设计的降级态**（读侧显式提示，
  *     照 `_views` 逐项宽容的先例）；写侧照条件源／SQL 源的判据拒，读侧不判 corrupt。
@@ -109,7 +112,7 @@ import {
 } from './props.ts'
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isSqlQuerySpec } from '../query/sql.ts'
-import { isAutomationDef } from '../automation/automation.ts'
+import { isAutomationDef, isHistoricalAutomationDef } from '../automation/automation.ts'
 import { REF_DOMAIN_PROP, isRefDomainValue } from './ref-domain.ts'
 import { isRollupValue } from '../rollup.ts'
 import { FORMULA_PROP, isFormulaValue } from './formula.ts'
@@ -240,10 +243,14 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
  * 系统键判据的统一入口：`null` ＝ 合法；否则给一句英文理由（开发者日志与断言用，
  * 不是用户文案）。**未登记的 `_` 键也算非法**——保留区里没有「临时随便放一个」的格子。
  */
-export function systemPropViolation(name: string, value: unknown): string | null {
+export type SystemPropContext = 'write' | 'replay'
+
+export function systemPropViolation(name: string, value: unknown, context: SystemPropContext = 'write'): string | null {
   if (!name.startsWith('_')) return null
   const check = SYSTEM_PROP_CHECKS[name]
   if (!check) return `unregistered system prop "${name}" — add it to core/system-props.ts`
-  if (!check(value)) return `invalid value for system prop "${name}"`
-  return null
+  if (check(value)) return null
+  // 只有历史流/同步可原样接收已知旧定义；新写入与执行仍走同一份严格登记表。
+  if (context === 'replay' && name === '_automation' && isHistoricalAutomationDef(value)) return null
+  return `invalid value for system prop "${name}"`
 }

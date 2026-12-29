@@ -6,18 +6,18 @@
  * prompt；遇到权限请求一律回 cancelled，不自动放行。进程只由调用方传入的句柄启动。
  */
 import {
-  ACP_PROTOCOL_VERSION,
   acpErrorText,
   acpRequest,
+  parseAcpObject,
   parseAcpLine,
 } from './acp.ts'
 import {
   applyAcpSessionCapabilities,
   emptyAcpCapabilities,
-  parseAcpInitializeCapabilities,
   sanitizeAcpCapabilities,
   type AcpCapabilities,
 } from './acp-registry.ts'
+import { acpInitializeParams, parseAcpHandshake, type AcpProtocolVersion } from './acp-handshake.ts'
 
 export interface AcpProbeResponse {
   result?: unknown
@@ -28,6 +28,8 @@ export interface AcpProbeResponse {
 export interface AcpProbeConnection {
   request(method: string, params?: Record<string, unknown>): Promise<AcpProbeResponse>
   close(): void
+  /** Spawn-backed connections resolve after the child has actually exited. */
+  waitForClose?(): Promise<void>
 }
 
 export interface AcpProbeResult {
@@ -36,6 +38,12 @@ export interface AcpProbeResult {
   phase: 'initialize' | 'session' | 'done'
   error: string
   capabilities: AcpCapabilities
+  authStatus?: AcpAuthStatus
+}
+
+export interface AcpAuthStatus {
+  state: 'authenticated' | 'unauthenticated' | 'not_required' | 'unknown'
+  accounts: string[]
 }
 
 export interface AcpProbeOptions {
@@ -43,6 +51,77 @@ export interface AcpProbeOptions {
   cwd: string
   /** 只探 initialize 时关掉会话建立（默认建立，用于读取模式/模型） */
   sessionSetup?: boolean
+  /** 仅用户明确选择 agent 类型时提供；凭证由 Agent 自己通过 ACP 流程收集 */
+  authMethodId?: string
+  /** 默认请求 ACP v2；可为特定兼容 Agent 明确钉 v1。 */
+  protocolVersion?: AcpProtocolVersion
+}
+
+/** ACP v1 defaults an omitted auth type to Agent-managed; other types use other client flows. */
+export function isAcpAgentAuthMethod(raw: unknown): boolean {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const type = (raw as Record<string, unknown>).type
+  return type === undefined || type === 'agent'
+}
+
+function authStatusIsAdvertised(raw: unknown, version: AcpProtocolVersion): boolean {
+  const result = parseAcpObject(raw)
+  const caps = parseAcpObject(version === 1 ? result?.agentCapabilities : result?.capabilities)
+  return parseAcpObject(parseAcpObject(caps?.auth)?.status) !== null
+}
+
+function authStatusState(raw: unknown): AcpAuthStatus['state'] {
+  return raw === 'authenticated' || raw === 'unauthenticated' || raw === 'not_required' ? raw : 'unknown'
+}
+
+function validAuthLabel(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const label = raw.trim()
+  return label !== '' && label.length <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(label) ? label : null
+}
+
+function uniqueAuthLabels(values: unknown[], project: (raw: unknown) => unknown): string[] {
+  const accounts: string[] = []
+  for (const value of values) {
+    const label = validAuthLabel(project(value))
+    if (label === null || accounts.includes(label)) continue
+    accounts.push(label)
+    if (accounts.length >= 16) break
+  }
+  return accounts
+}
+
+function parseAuthStatus(raw: unknown): AcpAuthStatus {
+  const result = parseAcpObject(raw)
+  const state = authStatusState(result?.state)
+  if (!result || (result.accounts !== undefined && !Array.isArray(result.accounts))) {
+    return { state: 'unknown', accounts: [] }
+  }
+  const accounts = uniqueAuthLabels(Array.isArray(result.accounts) ? result.accounts : [], (account) => parseAcpObject(account)?.label)
+  return { state, accounts }
+}
+
+function sanitizeAuthStatus(raw: unknown): AcpAuthStatus | undefined {
+  const result = parseAcpObject(raw)
+  if (!result) return undefined
+  const state = authStatusState(result.state)
+  if (!Array.isArray(result.accounts)) return { state: 'unknown', accounts: [] }
+  const accounts = uniqueAuthLabels(result.accounts, (label) => label)
+  return { state, accounts }
+}
+
+function isAuthRequired(raw: unknown): boolean {
+  const error = parseAcpObject(raw)
+  return error?.code === -32000 && (typeof error.message !== 'string' || error.message.trim().toLowerCase() !== 'connection closed')
+}
+
+async function readAuthStatus(connection: AcpProbeConnection): Promise<AcpAuthStatus> {
+  try {
+    const response = await connection.request('auth/status', {})
+    return response.error === undefined ? parseAuthStatus(response.result) : { state: 'unknown', accounts: [] }
+  } catch {
+    return { state: 'unknown', accounts: [] }
+  }
 }
 
 /** 把一行行 stdout 喂给 JSON-RPC 客户端；由传输层调用 `feed` */
@@ -51,7 +130,11 @@ export interface AcpLineConnection extends AcpProbeConnection {
 }
 
 /** 由任意可写/可关闭句柄构造最小 JSON-RPC 客户端（复用现有 acp.ts 纯编解码） */
-export function acpLineConnection(handle: { write(text: string): void; close(): void }): AcpLineConnection {
+export function acpLineConnection(handle: {
+  write(text: string): void
+  close(): void
+  waitForClose?: () => Promise<void>
+}): AcpLineConnection {
   let closed = false
   let nextId = 1
   let lineBuf = ''
@@ -73,11 +156,14 @@ export function acpLineConnection(handle: { write(text: string): void; close(): 
 
   const processLine = (raw: string): void => {
     const msg = parseAcpLine(raw)
-    if (!msg) return
+    if (!msg || msg.jsonrpc !== '2.0') return
     const method = typeof msg.method === 'string' ? msg.method : ''
-    const id = typeof msg.id === 'number' ? msg.id : undefined
+    const id = typeof msg.id === 'number' || typeof msg.id === 'string' ? msg.id : undefined
     if (method === '') {
-      if (id === undefined) return
+      if (typeof id !== 'number') return
+      const hasResult = Object.hasOwn(msg, 'result')
+      const hasError = Object.hasOwn(msg, 'error')
+      if (hasResult === hasError) return
       const settle = pending.get(id)
       if (!settle) return
       pending.delete(id)
@@ -134,6 +220,7 @@ export function acpLineConnection(handle: { write(text: string): void; close(): 
       })
     },
     close,
+    ...(handle.waitForClose ? { waitForClose: () => handle.waitForClose?.() ?? Promise.resolve() } : {}),
   }
 }
 
@@ -142,6 +229,7 @@ export function acpHandleConnection(handle: {
   write(text: string): void
   close(): void
   readonly result?: Promise<unknown>
+  waitForClose?: () => Promise<void>
 }): AcpLineConnection {
   const connection = acpLineConnection(handle)
   if (handle.result !== undefined) {
@@ -165,29 +253,62 @@ export async function probeAcpCapabilities(
 ): Promise<AcpProbeResult> {
   let capabilities = emptyAcpCapabilities()
   try {
-    const init = await connection.request('initialize', {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: {},
-      clientInfo: { name: 'Qua', version: '0.1.0' },
-    })
+    if (options.authMethodId !== undefined && options.sessionSetup === false) {
+      return { ok: false, phase: 'session', error: 'auth-requires-session', capabilities }
+    }
+    const requestedVersion = options.protocolVersion ?? 2
+    const init = await connection.request('initialize', acpInitializeParams(requestedVersion, true))
     if (init.error !== undefined) {
       return { ok: false, phase: 'initialize', error: acpErrorText(init.error), capabilities }
     }
-    capabilities = parseAcpInitializeCapabilities(init.result)
-    if (options.sessionSetup === false) {
-      return { ok: true, phase: 'done', error: '', capabilities }
+    const handshake = parseAcpHandshake(init.result, requestedVersion)
+    if (!handshake.ok) {
+      return { ok: false, phase: 'initialize', error: handshake.error, capabilities }
+    }
+    capabilities = handshake.caps
+    const negotiatedVersion = handshake.version
+    if (options.sessionSetup === false) return { ok: true, phase: 'done', error: '', capabilities }
+    if (options.authMethodId !== undefined) {
+      const requestedId = options.authMethodId
+      const advertised = capabilities.authMethods.find(method => method.id === requestedId && isAcpAgentAuthMethod(method))
+      if (typeof requestedId !== 'string' || requestedId.trim() === '' || advertised === undefined) {
+        return { ok: false, phase: 'session', error: 'auth-method-unavailable', capabilities }
+      }
+      const auth = await connection.request(negotiatedVersion === 2 ? 'auth/login' : 'authenticate', { methodId: requestedId })
+      if (auth.error !== undefined) {
+        return { ok: false, phase: 'session', error: 'auth-failed', capabilities }
+      }
+      if (!parseAcpObject(auth.result)) {
+        return { ok: false, phase: 'session', error: 'bad-auth-response', capabilities }
+      }
+    }
+    const authStatus = authStatusIsAdvertised(init.result, negotiatedVersion)
+      ? await readAuthStatus(connection) : undefined
+    if (authStatus?.state === 'unauthenticated') {
+      return { ok: false, phase: 'session', error: 'auth_required', capabilities, authStatus }
     }
     const session = await connection.request('session/new', {
       cwd: options.cwd,
       mcpServers: [],
     })
     if (session.error !== undefined) {
-      return { ok: false, phase: 'session', error: acpErrorText(session.error), capabilities }
+      return {
+        ok: false,
+        phase: 'session',
+        error: isAuthRequired(session.error) ? 'auth_required' : acpErrorText(session.error),
+        capabilities,
+        ...(authStatus ? { authStatus } : {}),
+      }
+    }
+    const sessionResult = parseAcpObject(session.result)
+    if (!sessionResult || typeof sessionResult.sessionId !== 'string' || sessionResult.sessionId.trim() === '') {
+      return { ok: false, phase: 'session', error: 'bad-session-response', capabilities, ...(authStatus ? { authStatus } : {}) }
     }
     capabilities = applyAcpSessionCapabilities(capabilities, session.result)
-    return { ok: true, phase: 'done', error: '', capabilities }
+    return { ok: true, phase: 'done', error: '', capabilities, ...(authStatus ? { authStatus } : {}) }
   } finally {
     connection.close()
+    await connection.waitForClose?.()
   }
 }
 
@@ -197,6 +318,7 @@ export async function probeAcpHandle(
     write(text: string): void
     close(): void
     readonly result?: Promise<unknown>
+    waitForClose?: () => Promise<void>
   },
   options: AcpProbeOptions,
 ): Promise<AcpProbeResult> {
@@ -208,9 +330,7 @@ export async function probeAcpHandle(
 
 /** 渲染层收到的探针结果归一：阶段/错误文案限长，能力按已知形状重建 */
 export function sanitizeAcpProbeResult(raw: unknown): AcpProbeResult {
-  const o = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-    ? (raw as Record<string, unknown>)
-    : null
+  const o = parseAcpObject(raw)
   if (!o) {
     return { ok: false, phase: 'initialize', error: 'bad-output', capabilities: emptyAcpCapabilities() }
   }
@@ -220,11 +340,13 @@ export function sanitizeAcpProbeResult(raw: unknown): AcpProbeResult {
   const ok = o.ok === true && phase === 'done'
   const rawError = typeof o.error === 'string' ? o.error.trim() : ''
   const error = rawError.slice(0, 300)
+  const authStatus = sanitizeAuthStatus(o.authStatus)
   return {
     ok,
     phase,
     error: ok ? '' : (error || (phase === 'initialize' ? 'bad-output' : 'probe-failed')),
     capabilities: sanitizeAcpCapabilities(o.capabilities),
+    ...(authStatus ? { authStatus } : {}),
   }
 }
 

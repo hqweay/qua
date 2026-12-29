@@ -96,6 +96,17 @@ test('ratio：空域 ⇒ value undefined，detail {0,0}（不是 0%）', () => {
   assert.deepEqual(r.detail, { done: 0, total: 0 })
 })
 
+test('count／sum：空域返回 0', () => {
+  const host = mkBlock('空项目')
+  const cost = mkPropDef('费用', 'number', {}, 'cost')
+  const ctx = ctxOf(forestOf(cost, host))
+  const count = parseRollup({ domain: { kind: 'children' }, measure: { kind: 'count' } })
+  const sum = parseRollup({ domain: { kind: 'children' }, measure: { kind: 'sum', prop: 'cost' } })
+  assert.ok(count && sum)
+  assert.equal(evaluateRollup(host, count, ctx).value, 0)
+  assert.equal(evaluateRollup(host, sum, ctx).value, 0)
+})
+
 test('谓词的主语是候选块：{is: 子块} 只命中那一个，不是宿主', () => {
   const host = mkBlock('项目')
   const a = task(false)

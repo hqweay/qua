@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { assetRefKindOf, assetRefsOf, isAssetRef } from '../src/core/index.ts'
 import { assetRefView } from '../src/view/asset-views.ts'
+import { assetGalleryRemove } from '../src/ui/block-ui/asset-gallery.ts'
 
 const hash = 'a'.repeat(64)
 const url = 'https://example.com/cover.png'
@@ -18,6 +19,13 @@ test('两态：≥16 位 hex 是资产库 hash，http(s) 是外态链接，白�
   assert.equal(assetRefKindOf('http://example.com/cover.png'), 'external')
   assert.equal(isAssetRef(hash), true)
   assert.equal(isAssetRef(url), true)
+})
+
+test('可接受的大写内部 hash 读成库内小写规范地址', () => {
+  const upper = hash.toUpperCase()
+  assert.equal(assetRefKindOf(upper), 'internal')
+  assert.equal(isAssetRef(upper), true)
+  assert.deepEqual(assetRefsOf(upper), [hash])
 })
 
 test('坏形状与其它协议都不算 asset 值：写入会被挡，显示面也不画', () => {
@@ -38,4 +46,13 @@ test('一格值读成引用列表：单值、多值、坏形状都不改原值�
   assert.deepEqual(assetRefsOf([hash, 'javascript:alert(1)', '', url]), [hash, url])
   assert.deepEqual(assetRefsOf(undefined), [])
   assert.deepEqual(assetRefsOf([]), [])
+})
+
+test('资产属性删除项时保留大小写敏感外链原地址', () => {
+  const exact = 'https://example.com/Case/Sensitive.png'
+  assert.deepEqual(assetRefsOf(exact), [exact])
+  assert.deepEqual(assetGalleryRemove([hash, exact], 0, 'many'), {
+    refs: [exact],
+    value: [exact],
+  })
 })

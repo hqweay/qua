@@ -646,8 +646,13 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
 
   /** 收起复用 collapsedCards（键 tray:<id>）：点盘头空白＝开合，只藏 body */
   const collapseTray = async () => {
+    const wasCollapsed = await isCollapsed()
     await trayCard.locator('.dock-card-title').click()
-    await page.waitForTimeout(150)
+    await page.waitForFunction(({ key, previous }) => {
+      const tray = document.querySelector(`#dock-left-stack > .dock-card[data-card-id="${key}"]`)
+      return tray && (tray.dataset.collapsed === '1') !== previous
+    }, { key: trayKey, previous: wasCollapsed }, { timeout: 1500 })
+    if (!wasCollapsed) await waitOpacity('collapse', 1)
   }
   const trayHeight = () =>
     page.evaluate(() => document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"]').getBoundingClientRect().height)
@@ -663,15 +668,20 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
         ),
     )
 
+  // 无头低优先级下 compositor 可能晚一帧启动 transition；等真实终态，不放松透明度/几何断言。
+  const waitOpacity = (action, expected) => page.waitForFunction(({ key, action, expected }) => {
+    const btn = document.querySelector(`#dock-left-stack > .dock-card[data-card-id="${key}"] > .dock-card-head [data-dock-action="${action}"]`)
+    return btn && Number(getComputedStyle(btn).opacity) === expected
+  }, { key: trayKey, action, expected }, { timeout: 1500 })
   // 展开态静置只剩名字：按钮淡出但占位；悬停进场，离开淡出。折叠只留展开箭头。
   await page.mouse.click(720, 400)
-  await page.waitForTimeout(180)
+  await waitOpacity('more', 0)
   assert((await moreOpacity()) === 0, '静置时盘头按钮应淡出（名字留守，留白是标签不是死空间）')
   await trayCard.locator('.dock-card-head').hover()
-  await page.waitForTimeout(180)
+  await waitOpacity('more', 1)
   assert((await moreOpacity()) === 1, '悬停这张卡应显形盘头按钮')
   await page.mouse.move(720, 400)
-  await page.waitForTimeout(180)
+  await waitOpacity('more', 0)
   assert((await moreOpacity()) === 0, '离开应回到只剩名字')
 
   await collapseTray()

@@ -9,6 +9,8 @@ import { openSession, saveContent } from '../src/kernel/library/session.ts'
 import { libraryId } from '../src/core/identity/library.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { diff } from '../src/core/kb/diff.ts'
+import { createDeviceStore, createLibrarySettingsPort, LIBRARY_STATE_KEY } from '../src/core/storage/device.ts'
+import type { StoragePort } from '../src/core/storage/port.ts'
 import { workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
 import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 
@@ -147,6 +149,76 @@ test('宿主契约：失效订阅与机器接口共用宿主；未知调用零�
   assert.equal(api.result.ok, true)
 })
 
+test('库 settings：双窗口只合入各自变更格，保留快速记录与无关状态', async (t) => {
+  const { ask } = await fixture(t)
+  const initial = {
+    quickNoteLast: { journal: 'note-before' },
+    folded: { 'page-a': true },
+    bodyFolded: {},
+    pageMode: 'outline',
+  }
+  const seeded = await ask('win-a', {
+    op: 'call',
+    method: 'settings/set',
+    args: [LIBRARY_STATE_KEY, JSON.stringify(initial)],
+  })
+  assert.equal(seeded.result.ok, true)
+  const bytes = (failFirst = false): StoragePort => {
+    let shouldFail = failFirst
+    return {
+      kind: 'test',
+      consumes: 'bytes',
+      load: async () => ({ status: 'empty' }),
+      commit: async (batch) => {
+        if (shouldFail) {
+          shouldFail = false
+          return { ok: false, error: 'local byte save failed' }
+        }
+        return { ok: true, savedAt: batch.savedAt }
+      },
+      clear: async () => {},
+      settle: async () => {},
+    }
+  }
+  const windowStore = (client: string, failFirst = false) => createDeviceStore(bytes(failFirst), createLibrarySettingsPort({
+    getSetting: async (key) => (await ask(client, { op: 'call', method: 'settings/get', args: [key] })).result,
+    setSetting: async (key, value, changes) => (await ask(client, {
+      op: 'call',
+      method: 'settings/set',
+      args: [key, value, ...(changes === undefined ? [] : [changes])],
+    })).result,
+  }))
+  const storeA = windowStore('win-a', true)
+  const storeB = windowStore('win-b')
+  const fromA = await storeA.load()
+  const fromB = await storeB.load()
+  assert.equal(fromA.prefs.quickNoteLast.journal, 'note-before')
+  assert.equal(fromB.prefs.quickNoteLast.journal, 'note-before', '两窗从同一库状态加载')
+
+  fromA.prefs.quickNoteLast = { journal: 'note-a' }
+  fromA.folded = {}
+  assert.equal((await storeA.save(fromA)).ok, false, '本机字节失败要如实报错')
+
+  fromB.prefs.quickNoteLast = { ...fromB.prefs.quickNoteLast, 'block-b': 'note-b' }
+  fromB.folded = { ...fromB.folded, 'page-b': true }
+  fromB.prefs.pageMode = 'document'
+  assert.equal((await storeB.save(fromB)).ok, true)
+
+  fromA.prefs.quickNoteLast = { journal: 'note-before' }
+  assert.equal((await storeA.save(fromA)).ok, true, '库写成功的前次失败后仍可重试')
+
+  const merged = await windowStore('win-a').load()
+  assert.deepEqual(merged.prefs.quickNoteLast, { journal: 'note-before', 'block-b': 'note-b' }, 'A 的回撤和 B 的新增都保留')
+  assert.deepEqual(merged.folded, { 'page-b': true }, 'A 的真实清除生效，B 的新折叠保留')
+  assert.equal(merged.prefs.pageMode, 'document', '普通标量变更合入')
+
+  const noChange = await storeB.save(fromB)
+  assert.equal(noChange.ok, true, '窗口退出时重复保存成功')
+  const afterExit = await windowStore('win-a').load()
+  assert.deepEqual(afterExit.prefs.quickNoteLast, { journal: 'note-before', 'block-b': 'note-b' }, '无关退出保存仍不能丢快速记录')
+  assert.deepEqual(afterExit.folded, { 'page-b': true })
+})
+
 test('宿主契约：整份替换把内容、模型与派生索引一起换掉', async (t) => {
   const { events, seed, ask } = await fixture(t)
   const next = mkBlock('fresh')
@@ -199,4 +271,29 @@ test('面侧客户端对真宿主：整份替换与整库备份都办得成（�
   const backup = await client.backupLibrary('before-reset')
   assert.equal(backup?.status, 'ok')
   assert.match(String(backup?.path), /before-reset/)
+})
+
+test('宿主 SQLite：旧自动化只准同步机器重放，保值不执行；日常写仍拒绝且整批不落盘', async (t) => {
+  const { seed, ask } = await fixture(t)
+  const legacy = { enabled: true, triggers: ['manual'], steps: [{ cmd: 'old-command', args: { value: 'retained' } }] }
+  const ops = [
+    { e: 'prop', block: seed.id, name: 'fixture-common', op: 'set', value: 'kept', at: 2 },
+    { e: 'prop', block: seed.id, name: '_automation', op: 'set', value: legacy, at: 2 },
+  ]
+  for (const meta of [{ origin: 'user' }, { origin: 'machine' }, { origin: 'user', replay: 'sync', undo: { mode: 'none' } }]) {
+    const rejected = await ask('win-a', { op: 'tx', ops, meta })
+    assert.equal(rejected.ok, false, '不得把一般用户/机器写伪装成同步')
+    assert.match(rejected.error?.message ?? '', /invalid value for system prop "_automation"/)
+    const r = await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })
+    assert.ok(!r.result.rows.props.some((p: Record<string, unknown>) => p.name === 'fixture-common'))
+  }
+  const meta = { origin: 'machine', replay: 'sync', undo: { mode: 'none' } }
+  const accepted = await ask('win-a', { op: 'tx', ops, meta })
+  assert.equal(accepted.ok, true, JSON.stringify(accepted.error))
+  assert.equal(accepted.result.recorded, false)
+  assert.deepEqual(accepted.result.extraOps, [])
+  const r = await ask('win-b', { op: 'call', method: 'blocks', args: [[seed.id]] })
+  const rows = r.result.rows.props as Record<string, unknown>[]
+  assert.deepEqual(JSON.parse(String(rows.find((p) => p.name === '_automation')?.value)), legacy)
+  assert.equal(JSON.parse(String(rows.find((p) => p.name === 'fixture-common')?.value)), 'kept')
 })
