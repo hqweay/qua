@@ -39,7 +39,7 @@ import {
   type DerivedPlan,
 } from '../../core/storage/derived-plans.ts'
 import type { OcrCommitRow } from '../../core/ocr/gate.ts'
-import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
+import { CAND_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
 import { writeMeta } from './meta.ts'
 import { dirtyBlockIdsOfWrites, markDirty, markSnapshotDirty, resetDirty, setSnapshotAll } from './dirty.ts'
@@ -190,6 +190,8 @@ export function openLibraryDb(
         }
         // 子串索引（trigram）：与全文索引同一批重建，状态共用 `fts_state`
         if (target >= 15) db.exec(GRAM_DDL)
+        // 查询条件候选索引（字符集合／拼音集合）：与全文索引同一批铺底
+        if (target >= 40) db.exec(CAND_DDL)
         setUserVersion(db, target)
       })
     } catch (e) {
@@ -450,7 +452,7 @@ export function searchFtsPlan(
  *   · `delete` —— 只给一部分主键 ＝ 删这一组的全部行。
  */
 export interface RowWrite {
-  table: 'Block' | 'BlockProperty' | 'BlockAlias' | 'BlockList' | 'meta' | 'BlockFTS' | 'BlockFTSMap' | 'BlockGram'
+  table: 'Block' | 'BlockProperty' | 'BlockAlias' | 'BlockList' | 'meta' | 'BlockFTS' | 'BlockFTSMap' | 'BlockGram' | 'BlockCand'
     | 'BlockIndex' | 'BlockRelation' | 'BlockDateRef'
   /**
    * `upsert` 这一行可能还不存在（新块、新属性），缺的列必须有默认值或由调用方给全；
@@ -473,6 +475,7 @@ const WRITABLE = new Set<string>([
   'BlockFTS',
   'BlockFTSMap',
   'BlockGram',
+  'BlockCand',
   'BlockIndex',
   'BlockRelation',
   'BlockDateRef',
@@ -493,6 +496,7 @@ const COLUMNS: Record<string, ReadonlySet<string>> = {
   BlockFTS: new Set(['rowid', 'seg', 'chars', 'pinyin']),
   BlockFTSMap: new Set(['block_id', 'source', 'fts_rowid']),
   BlockGram: new Set(['rowid', 'body']),
+  BlockCand: new Set(['rowid', 'cand_chars', 'cand_pinyin']),
   BlockIndex: new Set(['block', 'root', 'path', 'hidden']),
   BlockRelation: new Set(['from_id', 'to_id', 'kind', 'from_root', 'count']),
   BlockDateRef: new Set(['from_id', 'date']),

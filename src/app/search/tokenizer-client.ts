@@ -18,6 +18,8 @@ interface TokenizeRow {
   chars: string
   pinyin: string
   syllables?: readonly string[]
+  cand_chars?: string
+  cand_pinyin?: string
 }
 
 export function createTokenizerClient(): TokenizerClient {
@@ -29,7 +31,14 @@ export function createTokenizerClient(): TokenizerClient {
     decode: (msg) => {
       const out = new Map<string, TokenizedText>()
       for (const r of (Array.isArray(msg.rows) ? (msg.rows as TokenizeRow[]) : [])) {
-        out.set(r.id, { seg: r.seg, chars: r.chars, pinyin: r.pinyin, ...(r.syllables ? { syllables: r.syllables } : {}) })
+        out.set(r.id, {
+          seg: r.seg,
+          chars: r.chars,
+          pinyin: r.pinyin,
+          ...(r.syllables ? { syllables: r.syllables } : {}),
+          ...(r.cand_chars !== undefined ? { cand_chars: r.cand_chars } : {}),
+          ...(r.cand_pinyin !== undefined ? { cand_pinyin: r.cand_pinyin } : {}),
+        })
       }
       return out
     },

@@ -282,7 +282,8 @@ function isIndexDriven(plan: CandidatePlan): boolean {
  * 只是走慢那条路，但状态讲错话的代价比几毫秒大。
  */
 export function planIsDense(db: DatabaseSync, plan: CandidatePlan): boolean {
-  const q = candidatePlanSql(plan, { derived: true })
+  const fts = readMeta(db, META_KEYS.ftsState) === 'ready'
+  const q = candidatePlanSql(plan, { derived: true, fts })
   const n = (
     db.prepare(`select count(*) as n from (${q.sql} limit ?)`).get(...q.params, SMALL_PLAN_CAP + 1) as { n: number }
   ).n
@@ -291,7 +292,8 @@ export function planIsDense(db: DatabaseSync, plan: CandidatePlan): boolean {
 
 /** 这条计划的**全部 id**（只在 `planIsDense` 说「装得下」之后调） */
 function planIds(db: DatabaseSync, plan: CandidatePlan): string[] {
-  const q = candidatePlanSql(plan, { derived: true })
+  const fts = readMeta(db, META_KEYS.ftsState) === 'ready'
+  const q = candidatePlanSql(plan, { derived: true, fts })
   const rows = db.prepare(`select id from (${q.sql})`).all(...q.params) as { id: unknown }[]
   return rows.map((r) => String(r.id))
 }
@@ -341,7 +343,7 @@ export function readCandidatePage(
     return v
   }
   if (derived && isIndexDriven(plan) && !dense(plan)) return planPage(db, planIds(db, plan), page)
-  const q = candidatePageSql(plan, page, { derived, ...(derived ? { dense } : {}) })
+  const q = candidatePageSql(plan, page, { derived, fts: ftsReady, ...(derived ? { dense } : {}) })
   const rows = db.prepare(q.sql).all(...q.params) as { id: unknown; path?: unknown }[]
   const ids = rows.map((r) => String(r.id)).filter((id) => id !== '' && id !== 'null')
   // 只有「取满一页」才可能还有下一页；不满 ⇒ 到底（下一问会是空页，少一次猜测）

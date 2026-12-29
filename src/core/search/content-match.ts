@@ -46,6 +46,11 @@ interface Compiled {
 
 const compiled = new WeakMap<ContentMatch, Compiled>()
 
+/** 与 `contentMatches` 同一份拆词结果（候选计划只读词，不改判定） */
+export function contentMatchTerms(m: ContentMatch): readonly string[] {
+  return compile(m).terms
+}
+
 function compile(m: ContentMatch): Compiled {
   const hit = compiled.get(m)
   if (hit) return hit
@@ -59,18 +64,37 @@ function compile(m: ContentMatch): Compiled {
 
 const loose = (text: string, term: string): boolean => pinyinTermHit(text, term) || nearTermRanges(text, term).length > 0
 
-export function contentMatches(block: Block, m: ContentMatch, find: FindBlock): boolean {
+/** 一块的检索来源文本（原字与折叠各一份）；按块缓存，避免候选逐键重搜时反复投影 */
+export interface SearchTexts {
+  readonly raw: readonly string[]
+  readonly folded: readonly string[]
+}
+
+function searchTextsOf(block: Block, find: FindBlock): SearchTexts {
+  const raw = searchSourcesOf(block, find).map((s) => s.text)
+  return { raw, folded: raw.map(fold) }
+}
+
+export function contentMatches(
+  block: Block,
+  m: ContentMatch,
+  find: FindBlock,
+  cache?: Map<string, SearchTexts>,
+): boolean {
   const { exact, terms } = compile(m)
   if (terms.length === 0) return false
   // 先只看正文原字：绝大多数命中在这里就定了，不必为它们去查标签和属性的名字
   const body = fold(authoredTextOf(block))
   let left = terms.filter((t) => !body.includes(t))
   if (left.length === 0) return true
-  const texts = searchSourcesOf(block, find).map((s) => s.text)
-  const folded = texts.map(fold)
-  left = left.filter((t) => !folded.some((x) => x.includes(t)))
+  let texts = cache?.get(block.id)
+  if (texts === undefined) {
+    texts = searchTextsOf(block, find)
+    cache?.set(block.id, texts)
+  }
+  left = left.filter((t) => !texts!.folded.some((x) => x.includes(t)))
   if (left.length === 0) return true
-  return !exact && left.every((t) => texts.some((x) => loose(x, t)))
+  return !exact && left.every((t) => texts!.raw.some((x) => loose(x, t)))
 }
 
 /** 一段显示文字里该标出来的区间（与 `contentMatches` 同一套判据，原字优先） */

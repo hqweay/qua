@@ -94,6 +94,7 @@ export interface RowWrite {
     | 'BlockFTS'
     | 'BlockFTSMap'
     | 'BlockGram'
+    | 'BlockCand'
     | 'BlockIndex'
     | 'BlockRelation'
     | 'BlockDateRef'
@@ -399,6 +400,7 @@ export function workspaceToRowWrites(ws: StoredWorkspace): RowWrite[] {
     ...out,
     { table: 'BlockFTS', op: 'clear', key: {} },
     { table: 'BlockFTSMap', op: 'clear', key: {} },
+    { table: 'BlockCand', op: 'clear', key: {} },
     { table: 'BlockIndex', op: 'clear', key: {} },
     { table: 'BlockRelation', op: 'clear', key: {} },
     { table: 'BlockDateRef', op: 'clear', key: {} },

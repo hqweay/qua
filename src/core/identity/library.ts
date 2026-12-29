@@ -111,13 +111,15 @@ export const LIBRARY_FORMAT = 1
  * v37 整块底色：属性多 `_fill`。旧内容零改写，只抬版本。
  * v38 露面统一为引用块：旧显式露面行（`_embed` 属性 ＋ `core/view-embed` 类型）搬成
  *     正文 ref run ＋ `_look`；派生/检索表打回 pending。
+ * v40 条件候选索引：新增派生表 `BlockCand`（字符集合与拼音集合，rowid 与 `BlockFTS` 同址）；
+ *     旧库没有这一表 ⇒ 清空检索派生表并打回 pending，重建后按新分词器铺底。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 38
+export const DB_SCHEMA_VERSION = 40
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
@@ -291,7 +293,8 @@ export const DB_TABLES = {
    */
   assets: 'assets',
   /**
-   * 全文索引（FTS5 contentless）：派生表，不是第二真相。
+   * 全文索引（FTS5 contentless）：派生表，不是第二真相。除全局搜索三列外，还带
+   * 两列查询条件候选 token（字符集合／拼音字母集合）。
    *
    * 内容重建得出来，索引就重建得出来。
    * `contentless_delete=1` 让删除／更新可以直接按 rowid 做（不需要回读旧 token）。
@@ -299,6 +302,8 @@ export const DB_TABLES = {
   blockFts: 'BlockFTS',
   /** 块 id ↔ 稳定 FTS rowid（不用 `Block.rowid`：隐式 rowid 在 VACUUM 下可能变） */
   blockFtsMap: 'BlockFTSMap',
+  /** 查询条件候选索引（字符集合／拼音集合；rowid 与 `BlockFTS` 同址，见 `CAND_DDL`） */
+  blockCand: 'BlockCand',
   /**
    * **子串索引**（FTS5 trigram，contentless）：正文投影的三字滑窗，回答
    * 「库里有没有这个串」。派生表，不是第二真相。

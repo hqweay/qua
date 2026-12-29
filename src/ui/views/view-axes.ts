@@ -44,7 +44,7 @@ import type { QueryNode } from '../../core/query/query.ts'
 import type { ViewRecord } from '../../core/views/records.ts'
 import type { SortKey } from '../../core/query/query.ts'
 import { t } from '../../core/infra/msg.ts'
-import { contentMatches } from '../../core/search/content-match.ts'
+import { contentMatches, type SearchTexts } from '../../core/search/content-match.ts'
 import type { FindBlock } from '../../core/search/document.ts'
 import {
   isImageAssetRow, withCoverage } from '../../core/index.ts'
@@ -306,6 +306,7 @@ export class ViewAxesPanel {
     const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
     const candidates = this.deps.candidates?.()
     let rows: readonly ViewRecord[] | null = null
+    let searchTexts: Map<string, SearchTexts> | null = null
     renderQuickFilter(body, {
       records: () => this.deps.filterCandidates(),
       ...(candidates !== undefined ? { candidates: () => candidates } : {}),
@@ -345,7 +346,8 @@ export class ViewAxesPanel {
       textCount: (q) => {
         const find = this.deps.findBlock ?? (() => undefined)
         const match = { match: q }
-        return (rows ??= this.deps.filterCandidates()).filter((r) => contentMatches(r.block, match, find)).length
+        const cache = (searchTexts ??= new Map())
+        return (rows ??= this.deps.filterCandidates()).filter((r) => contentMatches(r.block, match, find, cache)).length
       },
     })
   }

@@ -22,7 +22,7 @@
  * 它是派生数据的版本，不是库版本：重建读的是当前森林，所以不需要动 `WORKSPACE_VERSION`
  * 或表结构，下次启动发现版本不一致会自己重铺。
  */
-export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v9'
+export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v10'
 
 /**
  * 整段发音只索引前 N 个音节。
@@ -54,6 +54,16 @@ export interface TokenizedText {
    * 直接复用它预热形态缓存，避免对同一文本算第二遍拼音。
    */
   syllables?: readonly string[]
+  /**
+   * **条件候选索引**的两列（去重后的码点字符与拼音字母，格式见 `candidateTokensOf`）。
+   *
+   * 查询条件的 `{search}` 语义允许字面、拼音、漏字与跨来源；候选只需回答「源文里
+   * 集齐这些字符（或拼音字母）没有」。所以写侧把每段来源文本的**字符集合**与**拼音
+   * 字母/bigram 集合**压成两个 token 列放进 `BlockCand`，候选计划把它翻成 FTS `AND`
+   * 查询——不再需要用 `visible` 全库装载后逐块跑 JS 判定。
+   */
+  cand_chars?: string
+  cand_pinyin?: string
 }
 
 /** 音节切法固定在这里：换选项（v、去调、非中文）就是换索引口径，版本号必须一起动。
@@ -177,7 +187,55 @@ export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): Tokeni
     }
   }
 
-  return { seg, chars, pinyin: tokens.join(' '), syllables }
+  const cand = candidateTokensOf(text, HAN.test(text) ? syllablesOf(text, pinyin) : [])
+  return { seg, chars, pinyin: tokens.join(' '), syllables, ...cand }
+}
+
+/** 折叠文本里出现过的全部码点（去重）→ `c<hex>` tokens；查询侧按同一编码要求集齐 */
+export function candidateCharTokens(text: string): string {
+  const seen = new Set<string>()
+  for (const ch of text.normalize('NFKC').toLowerCase()) {
+    const cp = ch.codePointAt(0)
+    if (cp !== undefined) seen.add(`c${cp.toString(16)}`)
+  }
+  return [...seen].join(' ')
+}
+
+/** 一个 1–2 字母的拼音片段 → 候选索引 token（单字母 `p<hex>`；双字母 bigram `q<编号>`） */
+export function pinyinCandToken(part: string): string {
+  const a = part.charCodeAt(0) - 97
+  if (part.length === 1) return `p${a.toString(16)}`
+  const b = part.charCodeAt(1) - 97
+  return `q${(a * 26 + b).toString(16)}`
+}
+
+/**
+ * 整段拼音的音节串与首字母串里的字母与相邻 bigram（去重）→ 候选 token。
+ * 查询词含 >=2 字母时要求它的全部 bigram 同处一行：连续出现必然集齐 bigram，
+ * 比「只要求字母集合」显著收窄；单字母词退回单字母 token。
+ */
+export function candidatePinyinTokens(syllables: readonly string[]): string {
+  if (syllables.length === 0) return ''
+  const seen = new Set<string>()
+  const addForms = (forms: string): void => {
+    for (let i = 0; i < forms.length; i++) {
+      const ch = forms[i]!
+      if (ch < 'a' || ch > 'z') continue
+      seen.add(pinyinCandToken(ch))
+      const next = forms[i + 1]
+      if (next !== undefined && next >= 'a' && next <= 'z') seen.add(pinyinCandToken(ch + next))
+    }
+  }
+  addForms(syllables.join(''))
+  addForms(syllables.map((s) => s[0] ?? '').join(''))
+  return [...seen].join(' ')
+}
+
+function candidateTokensOf(
+  text: string,
+  syllables: readonly string[],
+): { cand_chars: string; cand_pinyin: string } {
+  return { cand_chars: candidateCharTokens(text), cand_pinyin: candidatePinyinTokens(syllables) }
 }
 
 /**

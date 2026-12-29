@@ -634,11 +634,11 @@ test('负向断言：`created` 只建空表，不写任何块行（seed 是调�
 
 /* ------------------------------------------------------------ 形状：内容四张表 ＋ 库级表 */
 
-test('当前 schema 的表形状：四张内容表 ＋ settings／meta／assets ＋ FTS 两表 ＋ 子串索引 ＋ 派生三表 ＋ 同步簿记九表（没有 op_log / blob 表）', () => {
+test('当前 schema 的表形状：四张内容表 ＋ settings／meta／assets ＋ FTS 两表 ＋ 子串索引 ＋ 候选索引 ＋ 派生三表 ＋ 同步簿记九表（没有 op_log / blob 表）', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
-  const tables = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' and name not like 'BlockFTS\\_%' escape '\\' and name not like 'BlockGram\\_%' escape '\\'").all() as {
+  const tables = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' and name not like 'BlockFTS\\_%' escape '\\' and name not like 'BlockGram\\_%' escape '\\' and name not like 'BlockCand\\_%' escape '\\'").all() as {
     name: string
   }[]).map((t) => t.name).sort()
   db.close()
@@ -650,6 +650,7 @@ test('当前 schema 的表形状：四张内容表 ＋ settings／meta／assets 
       DB_TABLES.block,
       DB_TABLES.blockFts,
       DB_TABLES.blockFtsMap,
+      DB_TABLES.blockCand,
       DB_TABLES.blockDateRef,
       DB_TABLES.blockGram,
       DB_TABLES.blockIndex,
@@ -839,9 +840,37 @@ test('撤销一次插入后重开 ⇒ 块不进回收站（purged 删行，不�
   db.close()
 })
 
-test('v32 → v33：资料库的文件夹并进文档，位置表的上级改指文档；没有文件夹的库不重建检索', () => {
+test('v39 → v40：新增 BlockCand 候选索引并打回检索 pending，内容原样保留', () => {
   const file = tmpDb()
   const made = openLibraryDb(file)
+  assert.ok('db' in made)
+  if (!('db' in made)) return
+  const db = made.db
+  db.prepare(
+    `insert into ${DB_TABLES.block} (id, content, parent, ord, created, modified) values (?, ?, null, 'a0', 1, 2)`,
+  ).run('keep', '[{"t":"text","v":"保留内容"}]')
+  writeMeta(db, META_KEYS.ftsState, 'ready')
+  writeMeta(db, META_KEYS.ftsRowidSeq, '7')
+  db.exec(`drop table if exists ${DB_TABLES.blockCand}`)
+  db.exec('pragma user_version = 39')
+  db.close()
+
+  const up = openLibraryDb(file)
+  assert.ok('db' in up && up.status === 'migrated')
+  if (!('db' in up)) return
+  const table = up.db.prepare("select 1 as ok from sqlite_master where type='table' and name = ?").get(DB_TABLES.blockCand)
+  assert.ok(table, '迁移后应建出 BlockCand')
+  const cols = up.db.prepare(`pragma table_info(${DB_TABLES.blockCand})`).all() as { name: string }[]
+  assert.ok(cols.some((c) => c.name === 'cand_chars') && cols.some((c) => c.name === 'cand_pinyin'))
+  assert.equal(readMeta(up.db, META_KEYS.ftsState), 'pending')
+  assert.equal(readMeta(up.db, META_KEYS.ftsRowidSeq), '0')
+  assert.equal((up.db.prepare(`select count(*) as n from ${DB_TABLES.block} where id = 'keep'`).get() as { n: number }).n, 1)
+  up.db.close()
+})
+
+test('v32 → v33：资料库的文件夹并进文档，位置表的上级改指文档；没有文件夹的库不重建检索', () => {
+  const file = tmpDb()
+  const made = openLibraryDb(file, { target: 33 })
   assert.ok('db' in made)
   if (!('db' in made)) return
   const db = made.db
@@ -862,7 +891,7 @@ test('v32 → v33：资料库的文件夹并进文档，位置表的上级改指
   db.exec('pragma user_version = 32')
   db.close()
 
-  const up = openLibraryDb(file)
+  const up = openLibraryDb(file, { target: 33 })
   assert.ok('db' in up, up.status)
   if (!('db' in up)) return
   const got = new Map(rowsToWorkspace(readContentRows(up.db)).blocks.map((b) => [b.id, b]))
@@ -874,7 +903,7 @@ test('v32 → v33：资料库的文件夹并进文档，位置表的上级改指
   up.db.exec('pragma user_version = 32')
   writeMeta(up.db, META_KEYS.ftsState, 'ready')
   up.db.close()
-  const again = openLibraryDb(file)
+  const again = openLibraryDb(file, { target: 33 })
   assert.ok('db' in again && readMeta(again.db, META_KEYS.ftsState) === 'ready')
   if ('db' in again) again.db.close()
 })

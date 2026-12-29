@@ -32,6 +32,7 @@ import { idCandidatesOf, searchSourcesOf } from './document.ts'
 import type { Op } from '../kb/types.ts'
 import { probeOf, type RowWrite, type StoredWorkspace } from '../storage/db-rows.ts'
 import { ftsRowKey, parseFtsRowKey, FTS_SOURCES, type FtsSource } from './sources.ts'
+import { candidateCharTokens, candidatePinyinTokens } from './tokenizer.ts'
 import { assetHashesOfBlocks, ocrSourceTextOf } from './ocr-source.ts'
 import type { TokenizedText } from './tokenizer.ts'
 
@@ -459,6 +460,7 @@ export function buildFtsWrites(
     const rowid = map.get(key)
     if (rowid === undefined) return
     writes.push({ table: 'BlockFTS', op: 'delete', key: { rowid } })
+    writes.push({ table: 'BlockCand', op: 'delete', key: { rowid } })
     // 子串行与正文行同址：正文行没了，它也必须没——留着就是「查得到、装不到」的幽灵
     if (source === 'content') writes.push({ table: 'BlockGram', op: 'delete', key: { rowid } })
     writes.push({ table: 'BlockFTSMap', op: 'delete', key: { block_id: id, source } })
@@ -478,15 +480,24 @@ export function buildFtsWrites(
       const old = map.get(key)
       if (old !== undefined) {
         writes.push({ table: 'BlockFTS', op: 'delete', key: { rowid: old } })
+        writes.push({ table: 'BlockCand', op: 'delete', key: { rowid: old } })
         if (source === 'content') writes.push({ table: 'BlockGram', op: 'delete', key: { rowid: old } })
         map.delete(key)
       }
       const rowid = ++nextRowid
+      const candChars = token.cand_chars ?? candidateCharTokens(token.chars)
+      const candPinyin = token.cand_pinyin ?? candidatePinyinTokens(token.pinyin.split(/\s+/).filter(Boolean))
       writes.push({
         table: 'BlockFTS',
         op: 'insert',
         key: { rowid },
         values: { seg: token.seg, chars: token.chars, pinyin: token.pinyin },
+      })
+      writes.push({
+        table: 'BlockCand',
+        op: 'insert',
+        key: { rowid },
+        values: { cand_chars: candChars, cand_pinyin: candPinyin },
       })
       if (source === 'content') {
         const body = bodies.get(key)

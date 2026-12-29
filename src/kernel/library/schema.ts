@@ -121,6 +121,24 @@ create virtual table if not exists ${DB_TABLES.blockGram} using fts5(
 `
 
 /**
+ * 查询条件候选索引的 DDL —— **v39 起的一张派生表**。
+ *
+ * 与 `BlockFTS` 共用同一批 `BlockFTSMap` rowid：每段来源文本一行，列存**去重字符集合**
+ * 与**去重拼音字母/bigram 集合**的 opaque token（见 `core/search/tokenizer.ts`）。
+ * 它只服务 `{search}` 条件的候选收窄：查询词的所有字符或拼音字母集齐同处一行，
+ * 即该词的任一字面/拼音/漏字命中必然落在候选里；判定仍归 matcher。
+ * 独立成表而不是塞进 `BlockFTS` 列：不改变全局搜索的 BM25 文档长度与召回口径。
+ */
+export const CAND_DDL = `
+create virtual table if not exists ${DB_TABLES.blockCand} using fts5(
+  cand_chars,
+  cand_pinyin,
+  content='',
+  contentless_delete=1
+);
+`
+
+/**
  * 派生层的 DDL —— **v12 起的两张派生表 ＋ 属性值索引**（只加表/索引，不搬内容）。
  *
  * 为什么单列一份、不并进 `CONTENT_DDL`：同 `FTS_DDL` 的理由——`CONTENT_DDL` 代表

@@ -241,6 +241,18 @@ export function openQueryTreeFor(owner: ViewOwnerRef, surface: ViewSurface): voi
 const FROZEN_CACHE_LIMIT = 32
 const frozenCache = new Map<string, FrozenResult>()
 
+function queryOptsOf(ctx: QueryContext): {
+  selfId?: string
+  excludeIds?: readonly string[]
+  today?: string
+} {
+  return {
+    ...(ctx.selfId !== undefined ? { selfId: ctx.selfId } : {}),
+    ...(ctx.excludeIds !== undefined ? { excludeIds: ctx.excludeIds } : {}),
+    ...(ctx.today !== undefined ? { today: ctx.today } : {}),
+  }
+}
+
 function frozenKey(swapCount: number, spec: QuerySpec, ctx: QueryContext, viewKey: string): string {
   return `${swapCount}\u0000${specKeyOf(spec)}\u0000${viewKey}\u0000${contextKey(ctx)}`
 }
@@ -937,6 +949,10 @@ export class ViewHost {
   private frozen: FrozenResult | null = null
   /** 查询候选的共享窗口状态机（与派生栏同一份 RowWindow；游标/加载/失败都在里面）。 */
   private queryWindow: RowWindow<string> | null = null
+  /** 当前窗口已求值到第几行候选（增量求值只判新来的一页，不重扫已装工作集） */
+  private evalRows = 0
+  /** 增量求值累积的命中；`null` ＝ 这份条件走全林回退，只能整域重算 */
+  private evalHits: QueryHit[] | null = []
   /** 上一次 sync 是否停在待定占位（→真值的边沿据此触发一次到达淡入） */
   private wasPanelPending = false
   /** 待定从哪一刻开始（只在真正露过面之后才做到达淡入） */
@@ -2295,6 +2311,51 @@ export class ViewHost {
           { pageSize: QUERY_PAGE_SIZE, keyOf: (id) => id },
         )
       : null
+    this.evalRows = 0
+    this.evalHits = []
+  }
+
+  /** 把一页新候选判进当前结果；不支持候选 id 求值的条件返回 `null` 交回整域重算 */
+  private appendPageHits(spec: QuerySpec, ctx: QueryContext, newIds: readonly string[]): FrozenResult | null {
+    const queryIds = this.deps.kb.queryIds
+    if (!queryIds || this.evalHits === null) {
+      this.evalHits = null
+      return null
+    }
+    /**
+     * 逐页只判本页的新候选，不把已装工作集重跑一遍。排序条件不走这里；
+     * `limit` 在这里收口（`queryIds` 拿无 limit 的条件，合并后才截断）。
+     */
+    const baseSpec = spec.limit !== undefined ? { ...spec, limit: undefined } : spec
+    const fresh = queryIds.call(this.deps.kb, baseSpec, newIds, queryOptsOf(ctx))
+    if (fresh === undefined) {
+      this.evalHits = null
+      return null
+    }
+    const seen = new Set(this.evalHits.map((h) => h.blockId))
+    const merged = this.evalHits.slice()
+    for (const hit of fresh) {
+      if (seen.has(hit.blockId)) continue
+      seen.add(hit.blockId)
+      merged.push(hit)
+    }
+    const hits = spec.limit !== undefined ? merged.slice(0, spec.limit) : merged
+    this.evalHits = hits
+    return {
+      specKey: specKeyOf(spec),
+      viewKey: this.viewKey,
+      contextKey: contextKey(ctx),
+      hits,
+    }
+  }
+
+  private frozenOfHits(spec: QuerySpec, ctx: QueryContext, hits: readonly QueryHit[]): FrozenResult {
+    return {
+      specKey: specKeyOf(spec),
+      viewKey: this.viewKey,
+      contextKey: contextKey(ctx),
+      hits: [...hits],
+    }
   }
 
   private ensureFrozen(): void {
@@ -2393,7 +2454,15 @@ export class ViewHost {
           const pageGrew = snap.rows.length > beforeCount
           grew = grew || pageGrew
           if (!sorted && pageGrew) {
-            this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+            const fresh = snap.rows.slice(this.evalRows)
+            this.evalRows = snap.rows.length
+            /**
+             * 逐页只判这一页的新候选：把已装工作集整份重判会让无命中/稀疏文本查询
+             * 的求值成本随页数平方涨（页数 × 已装块数）。条件不支持候选 id 求值时
+             * 才退回整域重算（`appendPageHits` 返回 `null`）。
+             */
+            const next = this.appendPageHits(spec, ctx, fresh)
+            this.frozen = next ?? freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
             // 抑制中的刷新照旧重算（早停判据 `hits` 读的是它），只是不逐页画
             if (this.pendingRefresh === null) this.sync(true)
           }
@@ -2403,7 +2472,9 @@ export class ViewHost {
         if (this.queryWindow !== win) break
         const snap = win.snapshot()
         if (snap.complete || (sorted && grew)) {
-          this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+          this.frozen = !sorted && this.evalHits !== null
+            ? this.frozenOfHits(spec, ctx, this.evalHits)
+            : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
           this.rememberFrozen(spec, ctx, this.frozen)
           if (this.pendingRefresh === null) this.sync(true)
         }
@@ -2485,6 +2556,8 @@ export class ViewHost {
     if (spec) {
       const ctx = this.evalContext(spec)
       this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+      this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
+      this.evalHits = this.frozen.hits.slice()
       this.rememberFrozen(spec, ctx, this.frozen)
     }
   }
@@ -2567,6 +2640,8 @@ export class ViewHost {
     if (!spec) return
     const ctx = this.evalContext(spec)
     this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+    this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
+    this.evalHits = this.frozen.hits.slice()
     this.rememberFrozen(spec, ctx, this.frozen)
     if (silent) {
       // 后台重验：命中未变就不重画——首帧已经把旧答案画上去了，重排只会闪一下

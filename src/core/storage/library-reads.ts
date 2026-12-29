@@ -28,6 +28,7 @@ import type { RawLibraryRows, RowWrite } from './db-rows.ts'
 import { PATH_SEGMENT_WIDTH } from './derived-rows.ts'
 import type { BlockIndexRow } from './derived-rows.ts'
 import { isTagPath, tagEdgeKinds, TAG_PATHS, type TagPath } from '../query/tag-paths.ts'
+import { pinyinCandToken } from '../search/tokenizer.ts'
 
 /**
  * 行形状经这一份**再导出**给主进程：`electron/**` 的 import 白名单只认少数 core 模块，
@@ -62,6 +63,7 @@ const I = DB_TABLES.blockIndex
 const D = DB_TABLES.blockDateRef
 /** 子串索引与正文索引行（rowid 同址；见 `BlockGram` 的表注释） */
 const G = DB_TABLES.blockGram
+const C = DB_TABLES.blockCand
 const M = DB_TABLES.blockFtsMap
 
 /** 子树查询的块列：与 `db-rows.ts` 的装载列逐字一致（编码口径只有一份） */
@@ -533,6 +535,11 @@ export type CandidatePlan =
   | { k: 'parents' }
   | { k: 'text'; needle: string; nonempty?: boolean }
   /**
+   * **检索词候选**（每个词 → 必须同处一行来源的字符集合／可选拼音字母集合）。
+   * SQL 按 `BlockCand.cand_chars`／`cand_pinyin` 的集合 token 查超集；FTS 未就绪时退 `visible`。
+   */
+  | { k: 'search'; terms: { chars: string[]; pinyin?: string[] }[] }
+  /**
    * **正文里有一段 run 的 marks 盖住 `marks`**（子集匹配，与 matcher 同一条判据）。
    *
    * `marks` 由编译器按 `normMarks` 归一过：键只有已知的格式轴，布尔轴是 `true`，
@@ -623,6 +630,28 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
       return typeof v.date === 'string' && v.date !== ''
     case 'text':
       return typeof v.needle === 'string' && (v.nonempty === undefined || v.nonempty === true)
+    case 'search': {
+      const isHex = (x: unknown): x is string => typeof x === 'string' && /^[0-9a-f]{1,8}$/.test(x)
+      return (
+        Array.isArray(v.terms) &&
+        v.terms.length > 0 &&
+        v.terms.length <= 32 &&
+        v.terms.every((term) => {
+          if (!isRecord(term)) return false
+          const keys = Object.keys(term)
+          if (keys.some((k) => k !== 'chars' && k !== 'pinyin')) return false
+          if (!Array.isArray(term.chars) || term.chars.length === 0 || term.chars.length > 64) return false
+          if (!term.chars.every(isHex)) return false
+          if (term.pinyin === undefined) return true
+          return (
+            Array.isArray(term.pinyin) &&
+            term.pinyin.length > 0 &&
+            term.pinyin.length <= 32 &&
+            term.pinyin.every((p) => typeof p === 'string' && /^[a-z]{1,2}$/.test(p))
+          )
+        })
+      )
+    }
     case 'descendantsOf':
     case 'ancestorsOf':
     case 'near':
@@ -783,6 +812,8 @@ export function necessaryTextNeedles(plan: CandidatePlan): string[] {
  */
 export interface PageSqlOpts {
   derived?: boolean
+  /** FTS 索引可不可信（`search` 计划在不可信时退可见全域） */
+  fts?: boolean
   dense?: (plan: CandidatePlan) => boolean
 }
 
@@ -834,7 +865,7 @@ function pushdownOf(plan: CandidatePlan, opts: PageSqlOpts): {
   if (plan.k === 'notIn') {
     // 不精确的子计划不能减（与 `candidatePlanSql` 同一条守卫）——那就整份退回去走 `in (plan)`
     if (!planIsExact(plan.plan, true)) return { preds: [], rest: plan, needsBlock: false }
-    const inner = candidatePlanSql(plan.plan, { derived: true })
+    const inner = candidatePlanSql(plan.plan, { derived: true, ...(opts.fts ? { fts: true } : {}) })
     return {
       preds: [{ sql: `i.block not in (${inner.sql})`, params: inner.params }],
       rest: null,
@@ -1007,7 +1038,7 @@ function tagPathPlanSql(
  */
 export function candidatePlanSql(
   plan: CandidatePlan,
-  opts: { derived?: boolean } = {},
+  opts: { derived?: boolean; fts?: boolean } = {},
 ): { sql: string; params: (string | number)[] } {
   const derived = opts.derived === true
   const wrap = (inner: string, params: (string | number)[]): { sql: string; params: (string | number)[] } => ({ sql: inner, params })
@@ -1187,6 +1218,26 @@ export function candidatePlanSql(
       const p = textPredicateOf('b', plan)
       return wrap(`select b.id as id from ${B} b where ${visible('b')} and ${p.sql}`, p.params)
     }
+    case 'search': {
+      // FTS 未就绪（空表/重建中）⇒ 索引答不了，退可见全域，绝不给空集
+      if (opts.fts !== true) return candidatePlanSql({ k: 'visible' }, opts)
+      const conds = plan.terms.map((term) => {
+        const ch = term.chars.map((h) => `cand_chars : "c${h}"`).join(' AND ')
+        const expr =
+          term.pinyin === undefined || term.pinyin.length === 0
+            ? ch
+            : `((${ch}) OR (${term.pinyin.map((part) => `cand_pinyin : "${pinyinCandToken(part)}"`).join(' AND ')}))`
+        // 用 `in (子查询)` 不用 `exists`：后者把 MATCH 绑成外层每块跑一次（实测 1083 块 50ms）
+        return {
+          sql: `b.id in (select m.block_id from ${C} join ${M} m on m.fts_rowid = ${C}.rowid where ${C} match ?)`,
+          params: [expr],
+        }
+      })
+      return wrap(
+        `select b.id as id from ${B} b where ${visible('b')} and ${conds.map((c) => c.sql).join(' and ')}`,
+        conds.flatMap((c) => c.params),
+      )
+    }
     case 'mark': {
       const p = markPredicate('b', plan.marks)
       return wrap(`select b.id as id from ${B} b where ${visible('b')} and ${p.sql}`, p.params)
@@ -1323,6 +1374,7 @@ export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
      */
     case 'prop':
     case 'text':
+    case 'search':
     case 'query':
     /**
      * **`tagged` 不能当差集的减数**：候选问「有没有 `_tags` 这一行」，matcher 问
@@ -1382,7 +1434,7 @@ export function candidatePageSql(
   opts: PageSqlOpts = {},
 ): { sql: string; params: (string | number | null)[] } {
   if (opts.derived !== true) {
-    const all = candidatePlanSql(plan, { derived: false })
+    const all = candidatePlanSql(plan, { derived: false, ...(opts.fts ? { fts: true } : {}) })
     return { sql: all.sql, params: all.params }
   }
   /**
@@ -1416,7 +1468,7 @@ export function candidatePageSql(
   }
   const push = pushdownOf(effective, opts)
   if (push.preds.length > 0) {
-    const rest = push.rest === null ? null : candidatePlanSql(push.rest, { derived: true })
+    const rest = push.rest === null ? null : candidatePlanSql(push.rest, { derived: true, ...(opts.fts ? { fts: true } : {}) })
     return {
       sql: `select i.block as id, i.path as path
         from ${I} i${push.needsBlock ? ` join ${B} b on b.id = i.block` : ''}
@@ -1434,7 +1486,7 @@ export function candidatePageSql(
       ],
     }
   }
-  const inner = candidatePlanSql(plan, { derived: true })
+  const inner = candidatePlanSql(plan, { derived: true, ...(opts.fts ? { fts: true } : {}) })
   /**
    * 游标条件按有无**分别写**，不写成 `(? is null or path > ?)`：OR 会让 SQLite 放弃
    * `idx_BlockIndex_path` 的区间扫描，退化成整表扫 + 排序 —— 那正好抵消分页的意义。

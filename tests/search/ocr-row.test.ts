@@ -71,7 +71,7 @@ test('文本变空 ⇒ 旧行被摘掉（drop 走同一套 buildFtsWrites）', (
   )
   assert.deepEqual(
     drop.writes.map((w) => `${w.table}:${w.op}`),
-    ['BlockFTS:delete', 'BlockFTSMap:delete'],
+    ['BlockFTS:delete', 'BlockCand:delete', 'BlockFTSMap:delete'],
   )
   assert.equal(drop.map.has(key), false)
 })

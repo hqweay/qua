@@ -447,6 +447,21 @@ export interface KbClient {
     },
   ): QueryHit[]
   /**
+   * **按候选 id 求值**：判定与 `query()` 同一份上下文，只判给定的 id；
+   * `undefined` ＝ 这份条件该走全林（方向原子／`refCount` 排序），调用方回退 `query()`。
+   * 供分页装载按页增量求值，不把已装工作集反复全量重判。
+   */
+  queryIds?(
+    spec: QuerySpec,
+    ids: Iterable<string>,
+    opts?: {
+      selfId?: string
+      host?: Block
+      excludeIds?: readonly string[]
+      today?: string
+    },
+  ): QueryHit[] | undefined
+  /**
    * **按页求值**（文档序）：只产出本页命中与下一页游标；内存后端不先算全量结果。
    * 可选：测试替身未实现时调用方退回 `query()`；真实 `MemoryKb` 走索引候选分页。
    */

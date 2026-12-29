@@ -21,7 +21,7 @@ import { entryParentsToDocs, folderBodyId } from '../../core/migrations/library-
 import { derivedId } from '../../core/model/ids.ts'
 import { ordBetween } from '../../core/model/order.ts'
 import { mergeLegacyRefFlavor } from '../../core/migrations/ref-flavor-legacy.ts'
-import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
+import { BASE_DDL, CAND_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { writeMeta } from './meta.ts'
 
 type Db = DatabaseSync
@@ -703,6 +703,28 @@ export const MIGRATIONS: Migration[] = [
       writeMeta(db, META_KEYS.ftsState, 'pending')
       writeMeta(db, META_KEYS.ftsRowidSeq, '0')
       db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
+    },
+  },
+  // v39 是条件原子收口的空位（未曾发布）；形状在 v40 一并落。
+  { to: 39, up: () => {} },
+  {
+    to: 40,
+    up: (db) => {
+      /**
+       * **条件候选索引**：新增 `BlockCand`（字符集合／拼音集合，rowid 与 `BlockFTS` 同址），
+       * 供查询条件 `{search}` 直接编译成 FTS 候选，不再退化成全库装载。
+       * 旧 FTS 行没有候选行 ⇒ 清空检索派生表并打回 pending，由重建按新 tokenizer 重铺。
+       * 内容不动。
+       */
+      db.exec(CAND_DDL)
+      if ((db.prepare(`select 1 as hit from sqlite_master where type = 'table' and name = ?`).get(DB_TABLES.blockCand))) {
+        db.exec(`delete from ${DB_TABLES.blockCand}`)
+      }
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
     },
   },
 ]

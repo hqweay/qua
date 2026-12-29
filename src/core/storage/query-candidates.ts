@@ -36,6 +36,7 @@ import { RELATION_PATHS, stepKinds } from '../query/relation-path.ts'
 import { isTagPath } from '../query/tag-paths.ts'
 import { shiftISO } from '../identity/journal.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
+import { contentMatchTerms } from '../search/content-match.ts'
 import { type Block } from '../model/model.ts'
 import { ENGINE_CREATED, ENGINE_MODIFIED, systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
 import type { CandidatePlan } from './library-reads.ts'
@@ -234,6 +235,34 @@ function systemPlan(op: PropCondition, env: PlanEnv): CandidatePlan {
   return { k: 'prop', name: op.id }
 }
 
+/**
+ * `{search}` 的候选计划：每个词要求「同一来源行里集齐这些码点（或拼音字母）」。
+ *
+ * `contentMatches` 的三档命中（字面／拼音／漏字，词可跨来源）都必然让该词的全部字符
+ * 落在某一来源文本里，或让拼音的全部字母落在该来源的拼音形态里；写侧 `BlockCand`
+ * 的 `cand_chars`／`cand_pinyin` 已按来源行压成去重集合 token。于是候选只需做
+ * FTS 的 `AND` 查询——不需要 `visible` 全库装载，也不依赖 token 顺序／词界。
+ * 长词只取前若干唯一字符（少要求仍是超集）；不设退 `visible` 的分支。
+ */
+function searchPlanOf(m: { match: string; exact?: true }): CandidatePlan {
+  const terms = contentMatchTerms(m)
+  const out: { chars: string[]; pinyin?: string[] }[] = []
+  for (const term of terms.slice(0, 32)) {
+    const hex = (ch: string): string => ch.codePointAt(0)!.toString(16)
+    const chars = [...new Set([...term].map(hex))].slice(0, 64)
+    let pinyin: string[] | undefined
+    if (m.exact !== true && /^[a-z]+$/.test(term)) {
+      const parts: string[] = []
+      if (term.length === 1) parts.push(term)
+      else for (let i = 0; i + 1 < term.length; i++) parts.push(term.slice(i, i + 2))
+      pinyin = [...new Set(parts)].slice(0, 32)
+    }
+    out.push(pinyin === undefined ? { chars } : { chars, pinyin })
+  }
+  if (out.length === 0) return { k: 'visible' }
+  return { k: 'search', terms: out }
+}
+
 function planOf(
   node: QueryNode,
   env: { selfId?: string; today?: string },
@@ -300,7 +329,7 @@ function planOf(
     // 候选也按并集给，否则交集条件会悄悄丢行。ids 由调用方用 seen.tags 填。
     return { k: 'tags', ids: [...seen.tags], expand: seen.tagDesc, allDesc: seen.tagAllDesc }
   }
-  if ('search' in node) return { k: 'visible' }
+  if ('search' in node) return searchPlanOf(node.search)
   if ('text' in node) {
     if (typeof node.text === 'string') {
       return node.text === '' ? { k: 'visible' } : { k: 'text', needle: node.text }

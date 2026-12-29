@@ -94,7 +94,8 @@ function withinScope(s: RepoSession, writes: RowWrite[], approved: ReadonlyMap<s
       case DB_TABLES.blockFtsMap:
         return approved.has(String(key.block_id)) && (op === 'upsert' || op === 'delete')
       case DB_TABLES.blockFts:
-      case DB_TABLES.blockGram: {
+      case DB_TABLES.blockGram:
+      case DB_TABLES.blockCand: {
         if (typeof key.rowid !== 'number') return false
         if (op === 'insert') return nextFts.has(key.rowid)
         const old = s.db.prepare('select block_id from BlockFTSMap where fts_rowid = ?').get(key.rowid)

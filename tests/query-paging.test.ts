@@ -374,3 +374,26 @@ test('无总上限时翻页不判定或定位游标前项目', () => {
   assert.deepEqual(candidatePage.hits.map((hit) => hit.blockId), ['later'])
   assert.deepEqual(located, ['later'], '无全局 limit 时游标之前的候选不需要 locate')
 })
+
+test('按候选 id 求值：逐页只判本页 ids，结果与整库查询在对应页上相同', () => {
+  const blocks = [
+    mkBlock('本周计划整理'),
+    mkBlock('没有命中的正文'),
+    mkBlock('另一条计划'),
+  ]
+  blocks.forEach((b, i) => { b.id = `inc-${i}` })
+  const kb = new MemoryKb(new BlockStore(blocks))
+  const spec: QuerySpec = { where: { search: { match: '计划' } } }
+  const all = kb.query(spec, {}).map((h) => h.blockId)
+  assert.deepEqual(all, ['inc-0', 'inc-2'])
+  assert.deepEqual(
+    kb.queryIds?.(spec, ['inc-1', 'inc-2'], {})?.map((h) => h.blockId),
+    ['inc-2'],
+    '只判传入 id，且保持文档序',
+  )
+  assert.equal(
+    kb.queryIds?.({ where: { up: { is: 'inc-0' } } }, ['inc-1'], {}),
+    undefined,
+    '需要森林方向的条件交回整库求值',
+  )
+})
