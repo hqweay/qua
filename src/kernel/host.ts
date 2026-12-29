@@ -30,6 +30,9 @@ import { snapshotRootsOfOps } from '../core/sync/snapshot-roots.ts'
 import { RESTORE_SNAPSHOT_SETTING } from '../core/sync/snapshot-v2.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 import { isCandidatePlan } from '../core/storage/library-reads.ts'
+import { candidateBuildOf } from '../core/storage/query-candidates.ts'
+import { queryByIndexCandidates } from '../core/infra/index-port.ts'
+import { isQuerySpec, type QueryContext, type QueryHit, type QuerySpec } from '../core/query/query.ts'
 import { isDerivedPath } from '../core/storage/derived-plans.ts'
 import { FTS_TOKENIZER_VERSION } from '../core/search/tokenizer.ts'
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from '../core/search/sources.ts'
@@ -149,6 +152,16 @@ function isNullableId(v: unknown): v is string | null {
   return v === null || (typeof v === 'string' && v !== '' && v.length <= 256)
 }
 
+function isQueryContext(v: unknown): v is QueryContext | undefined {
+  if (v === undefined) return true
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const c = v as Record<string, unknown>
+  if (c.selfId !== undefined && (typeof c.selfId !== 'string' || c.selfId === '')) return false
+  if (c.today !== undefined && typeof c.today !== 'string') return false
+  if (c.excludeIds !== undefined && (!Array.isArray(c.excludeIds) || !c.excludeIds.every((x) => typeof x === 'string'))) return false
+  return true
+}
+
 function errorOf(code: KernelError['code'], message: string): KernelError {
   return { code, message }
 }
@@ -209,6 +222,8 @@ export class KernelHost {
   private proposals = new Map<string, unknown>()
   private apiDispatch!: ReturnType<typeof createApiDispatcher>
   private apiApp!: App
+  /** 内核权威查询结果缓存（按条件/上下文；宿主模型修订号变即失效） */
+  private queryCache = new Map<string, { rev: number; hits: QueryHit[] }>()
 
   /* ------------------------------------------------------------ init */
 
@@ -865,7 +880,10 @@ export class KernelHost {
 
   private refreshAssetKinds(): void {
     const map = new Map(this.session.assets.rows().map((row) => [row.hash, row.mime] as const))
-    this.model.kb.setAssetKindOf((hash) => kindOfMime(map.get(hash)))
+    const assetKind = (hash: string) => kindOfMime(map.get(hash))
+    this.model.kb.setAssetKindOf(assetKind)
+    this.model.assetKindOf = assetKind
+    this.queryCache.clear()
   }
 
   /**
@@ -938,6 +956,37 @@ export class KernelHost {
       })()
     }
     await this.ftsRebuilding
+  }
+
+  /** 内核权威查询：SQL 候选计划收窄候选 → 同一份 matcher 判定 → 命中结果（渲染层只消费） */
+  private queryHitsFor(spec: QuerySpec, ctx: QueryContext): QueryHit[] {
+    const key = JSON.stringify([spec, ctx])
+    const cached = this.queryCache.get(key)
+    if (cached !== undefined && cached.rev === this.model.rev) return cached.hits
+    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
+    const build = candidateBuildOf(spec, host, this.model.store.blocks, ctx)
+    const ids = new Set<string>()
+    let after: string | null = null
+    for (let i = 0; i < 100_000; i++) {
+      const page = readCandidates(this.session, build.plan, { after, limit: 400 })
+      for (const id of page.ids) ids.add(id)
+      if (page.next === null) break
+      if (page.next === after) throw new Error('query candidates stalled')
+      after = page.next
+    }
+    const hits = queryByIndexCandidates(this.model.store.index, this.model.store.blocks, spec, ids, {
+      ...(ctx.selfId !== undefined ? { selfId: ctx.selfId } : {}),
+      ...(ctx.excludeIds !== undefined ? { excludeIds: ctx.excludeIds } : {}),
+      ...(ctx.today !== undefined ? { today: ctx.today } : {}),
+      ...(host !== undefined ? { host } : {}),
+      assetKindOf: this.model.assetKindOf,
+    })
+    if (this.queryCache.size >= 8) {
+      const oldest = this.queryCache.keys().next().value
+      if (oldest !== undefined) this.queryCache.delete(oldest)
+    }
+    this.queryCache.set(key, { rev: this.model.rev, hits })
+    return hits
   }
 
   /* ------------------------------------------------------------ call methods */
@@ -1017,6 +1066,33 @@ export class KernelHost {
         try {
           const page = readCandidates(s, plan, { after, limit })
           return { status: 'ok', ids: page.ids, next: page.next }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'query': {
+        const [spec, ctx] = args
+        if (!isQuerySpec(spec) || !isQueryContext(ctx)) return { status: 'bad-args' }
+        try {
+          return { status: 'ok', hits: this.queryHitsFor(spec, ctx ?? {}) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'queryPage': {
+        const [spec, ctx, after, limit] = args
+        if (!isQuerySpec(spec) || !isQueryContext(ctx) || !isNullableId(after) || !isPageLimit(limit)) {
+          return { status: 'bad-args' }
+        }
+        try {
+          const hits = this.queryHitsFor(spec, ctx ?? {})
+          const start = after === null ? 0 : Math.max(0, hits.findIndex((h) => h.blockId === after) + 1)
+          const end = Math.min(hits.length, start + limit)
+          return {
+            status: 'ok',
+            hits: hits.slice(start, end),
+            next: end >= hits.length ? null : hits[end - 1]!.blockId,
+          }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }

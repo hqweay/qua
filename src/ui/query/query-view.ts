@@ -327,6 +327,8 @@ export interface ViewHostDeps {
     /** 候选连**一层子级**一起装（大纲要画命中块的子树）；记录看法不需要 */
     withChildren?: boolean,
   ) => Promise<CandidateLoadStep>
+  /** 候选分页由内核给出精确命中（存在时渲染层只消费，不再跑第二套 matcher） */
+  queryEvaluated?: boolean
   surface: ViewSurface
   /**
    * **名字画到哪**（只有投影给）。
@@ -687,6 +689,8 @@ const PAGE_SCROLL_AHEAD = 400
 const QUERY_PAGE_SIZE = 400
 
 class QueryCandidateStream implements PagedRowStream<string> {
+  /** 本页内核已判定的精确命中（`undefined` ＝ 当前是候选超集 + 本地 matcher 路径） */
+  private lastHits: readonly QueryHit[] | undefined
   constructor(
     private readonly deps: ViewHostDeps,
     private readonly spec: QuerySpec,
@@ -697,9 +701,19 @@ class QueryCandidateStream implements PagedRowStream<string> {
 
   async page(after: string | null, _limit: number): Promise<RowPage<string>> {
     const load = this.deps.loadCandidateWindow
-    if (!load) return { rows: [], next: null, revision: this.deps.store.revision }
+    if (!load) {
+      this.lastHits = undefined
+      return { rows: [], next: null, revision: this.deps.store.revision }
+    }
     const step = await load(this.spec, this.ctx, this.host, { after, target: 0, hits: () => 0 }, this.withChildren)
+    this.lastHits = step.hits
     return { rows: step.ids, next: step.next, revision: this.deps.store.revision }
+  }
+
+  takeHits(): readonly QueryHit[] | undefined {
+    const hits = this.lastHits
+    this.lastHits = undefined
+    return hits
   }
 
   dispose(): void {}
@@ -950,8 +964,11 @@ export class ViewHost {
   private frozen: FrozenResult | null = null
   /** 查询候选的共享窗口状态机（与派生栏同一份 RowWindow；游标/加载/失败都在里面）。 */
   private queryWindow: RowWindow<string> | null = null
+  private queryStream: QueryCandidateStream | null = null
   /** 当前窗口已求值到第几行候选（增量求值只判新来的一页，不重扫已装工作集） */
   private evalRows = 0
+  /** 这一轮窗口是否走了内核精确命中路径（`step.hits` 非空） */
+  private remoteEvaluated = false
   /** 增量求值累积的命中；`null` ＝ 这份条件走全林回退，只能整域重算 */
   private evalHits: QueryHit[] | null = []
   /** 增量求值已收的命中 id（与 `evalHits` 同步维护，避免每页重建 Set） */
@@ -2308,15 +2325,31 @@ export class ViewHost {
   /** 换一份候选流窗口：条件 / 上下文 / 看法变化都从 RowWindow 的第一页重新开始。 */
   private resetQueryWindow(spec: QuerySpec, ctx: QueryContext): void {
     this.queryWindow?.dispose()
-    this.queryWindow = this.deps.loadCandidateWindow
-      ? new RowWindow<string>(
-          new QueryCandidateStream(this.deps, spec, ctx, this.deps.host(), this.loadsChildren()),
-          { pageSize: QUERY_PAGE_SIZE, keyOf: (id) => id },
-        )
+    const stream = this.deps.loadCandidateWindow
+      ? new QueryCandidateStream(this.deps, spec, ctx, this.deps.host(), this.loadsChildren())
+      : null
+    this.queryStream = stream
+    this.queryWindow = stream
+      ? new RowWindow<string>(stream, { pageSize: QUERY_PAGE_SIZE, keyOf: (id) => id })
       : null
     this.evalRows = 0
     this.evalHits = []
     this.evalHitIds.clear()
+    this.remoteEvaluated = false
+  }
+
+  /** 把内核本页精确命中并进当前结果（不再调本地 matcher） */
+  private appendRemoteHits(spec: QuerySpec, ctx: QueryContext, fresh: readonly QueryHit[]): FrozenResult {
+    this.remoteEvaluated = true
+    this.evalHits ??= []
+    const merged = this.evalHits.slice()
+    for (const hit of fresh) {
+      if (this.evalHitIds.has(hit.blockId)) continue
+      this.evalHitIds.add(hit.blockId)
+      merged.push(hit)
+    }
+    this.evalHits = merged
+    return this.frozenOfHits(spec, ctx, merged)
   }
 
   /** 把一页新候选判进当前结果；不能增量判定的条件返回 `null` 交回整域重算 */
@@ -2384,6 +2417,17 @@ export class ViewHost {
      */
     this.resetQueryWindow(spec, ctx)
     const before = this.frozen?.hits ?? []
+    if (this.deps.queryEvaluated && this.deps.loadCandidateWindow) {
+      // 内核负责真值：先保留旧答案/待定占位，候选页每回来一页就换成内核给出的精确命中
+      this.frozen = {
+        specKey: specKeyOf(spec),
+        viewKey: this.viewKey,
+        contextKey: contextKey(ctx),
+        hits: before,
+      }
+      void this.fillPages()
+      return
+    }
     const sorted = (spec.sort?.length ?? 0) > 0
     const fullStream = sorted || needsForestWalk(spec.where)
     if (fullStream && this.deps.loadCandidateWindow && before.length > 0) {
@@ -2461,7 +2505,12 @@ export class ViewHost {
           if (snap.failed) throw new Error(snap.error ?? 'query stream failed')
           const pageGrew = snap.rows.length > beforeCount
           grew = grew || pageGrew
-          if (!fullStream && pageGrew) {
+          const remoteHits = this.queryStream?.takeHits()
+          if (remoteHits !== undefined) {
+            this.evalRows = snap.rows.length
+            this.frozen = this.appendRemoteHits(spec, ctx, remoteHits)
+            if (!fullStream && this.pendingRefresh === null) this.sync(true)
+          } else if (!fullStream && pageGrew) {
             const fresh = snap.rows.slice(this.evalRows)
             this.evalRows = snap.rows.length
             /**
@@ -2480,9 +2529,11 @@ export class ViewHost {
         if (this.queryWindow !== win) break
         const snap = win.snapshot()
         if (snap.complete || (fullStream && grew)) {
-          this.frozen = !fullStream && this.evalHits !== null
+          this.frozen = this.remoteEvaluated && this.evalHits !== null
             ? this.frozenOfHits(spec, ctx, this.evalHits)
-            : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+            : !fullStream && this.evalHits !== null
+              ? this.frozenOfHits(spec, ctx, this.evalHits)
+              : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
           this.rememberFrozen(spec, ctx, this.frozen)
           if (this.pendingRefresh === null) this.sync(true)
         }
@@ -2564,6 +2615,10 @@ export class ViewHost {
     // 不是用户按了刷新。被覆盖的命中仍会由祖先子树渲染出来，不该说「不再满足」。
     const spec = this.effective
     if (spec) {
+      if (this.deps.queryEvaluated && this.deps.loadCandidateWindow) {
+        this.refresh({ silent: true })
+        return
+      }
       const ctx = this.evalContext(spec)
       this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
       this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
@@ -2649,7 +2704,9 @@ export class ViewHost {
     const spec = this.effective
     if (!spec) return
     const ctx = this.evalContext(spec)
-    this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+    this.frozen = this.remoteEvaluated && this.evalHits !== null
+      ? this.frozenOfHits(spec, ctx, this.evalHits)
+      : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
     this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
     this.evalHits = this.frozen.hits.slice()
     this.evalHitIds = new Set(this.evalHits.map((h) => h.blockId))
@@ -3723,6 +3780,10 @@ export class ViewHost {
             // 命令被拒（坏值等）自己已经说过一句：没有新块就到此为止，别补一句假的「没命中」
             if (created.length === 0) return
             for (const id of created) this.createdIds.add(id)
+            if (this.deps.queryEvaluated && this.deps.loadCandidateWindow) {
+              this.refresh({ silent: true })
+              return
+            }
             const fresh = freezeResult(spec, this.deps.kb, this.evalContext(spec), this.viewKey, this.domain())
             this.frozen = fresh
             this.sync(true)

@@ -336,11 +336,11 @@ import { createDerivedRowStream } from './app/boot/derived-stream.ts'
 import { countDerivedByScan } from './app/wiring/derived-count.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
-import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
+import type { CandidateLoadStep, CandidateWindowRequest, QueryPageHitReply } from './core/storage/library-client.ts'
 import { refreshLiveQueryViews } from './ui/query/query-view.ts'
 import { rebuildFtsStreaming } from './app/boot/fts-rebuild.ts'
 import { FTS_TOKENIZER_VERSION } from './core/search/tokenizer.ts'
-import type { QueryContext, QueryNode, QuerySpec } from './core/query/query.ts'
+import type { QueryContext, QueryHit, QueryNode, QuerySpec } from './core/query/query.ts'
 import type { LoadedWorkspace } from './core/storage/index.ts'
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -1454,6 +1454,29 @@ function repaintAfterGrow(): void {
  * 而整库上每页装载早退 ⇒ 域永远是空集 ⇒ 全部命中被滤掉（「刷新后 0 条」实测）。
  * 整库的求值天然完整，视图宿主没有这条反而走对（`domain()` 回 undefined）。
  */
+const kernelQueryPage = kernelClient
+  ? async (
+      querySpec: QuerySpec,
+      queryCtx: QueryContext,
+      after: string | null,
+      limit: number,
+    ): Promise<QueryPageHitReply> => {
+      const r = (await kernelClient.call('queryPage', querySpec, queryCtx, after, limit)) as {
+        status?: unknown
+        hits?: unknown
+        next?: unknown
+        error?: unknown
+      } | null
+      if (!r || r.status !== 'ok' || !Array.isArray(r.hits)) {
+        throw new Error(`kernel queryPage failed: ${String(r?.error ?? r?.status ?? 'bad reply')}`)
+      }
+      return {
+        hits: r.hits as QueryHit[],
+        next: typeof r.next === 'string' ? r.next : null,
+      }
+    }
+  : undefined
+
 const loadCandidateWindow = workset
   ? (
       spec: QuerySpec,
@@ -1462,7 +1485,19 @@ const loadCandidateWindow = workset
       req: CandidateWindowRequest,
       withChildren?: boolean,
     ): Promise<CandidateLoadStep> =>
-      loadCandidateWindowOf({ client: libraryClient, workset, store: blocks }, spec, ctx, host, req, withChildren).then(
+      loadCandidateWindowOf(
+        {
+          client: libraryClient,
+          workset,
+          store: blocks,
+          ...(kernelQueryPage ? { queryPage: kernelQueryPage } : {}),
+        },
+        spec,
+        ctx,
+        host,
+        req,
+        withChildren,
+      ).then(
         (r) => {
           // 候选窗口也会把块装进工作集：旧数学形状在渲染前归一，不留给编辑期抛闸。
           migrateLoadedMath()
@@ -8986,6 +9021,7 @@ const {
   layers,
   owners,
   loadCandidateWindow,
+  queryEvaluated: kernelClient !== null && workset !== null,
   createDerivedStream: (host, source, lens, refKind) =>
     createDerivedRowStream(
       {
@@ -8993,6 +9029,7 @@ const {
         workset,
         store: blocks,
         kb,
+        ...(kernelQueryPage ? { queryPage: kernelQueryPage } : {}),
         countFallback: (h, src, l) => countDerivedByScan(libraryClient, kb.roots(), h, src, l),
       },
       host,

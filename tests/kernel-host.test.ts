@@ -82,6 +82,37 @@ test('宿主契约：唯一写者提交成功后广播，提交方不回放；�
   assert.equal(seedRead.result.rows.blocks.length, 1)
 })
 
+test('宿主权威查询：query / queryPage 由内核统一求值，渲染层只消费命中', async (t) => {
+  const { ask } = await fixture(t)
+  const another = mkBlock('seed two')
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], [another]),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.ok(tx.ok)
+  const spec = { where: { text: 'seed' } }
+  const all = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(all.ok, true)
+  assert.equal(all.result.status, 'ok')
+  assert.equal(all.result.hits.length, 2)
+  assert.equal(new Set(all.result.hits.map((h: { blockId: string }) => h.blockId)).size, 2)
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, null, 1] })
+  assert.equal(first.ok, true)
+  assert.equal(first.result.status, 'ok')
+  assert.equal(first.result.hits.length, 1)
+  assert.equal(typeof first.result.next, 'string')
+  const second = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, {}, first.result.next, 1],
+  })
+  assert.equal(second.ok, true)
+  assert.equal(second.result.hits.length, 1)
+  assert.equal(second.result.next, null)
+  assert.notEqual(second.result.hits[0].blockId, first.result.hits[0].blockId)
+})
+
 test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
   const { events, ask } = await fixture(t)
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])

@@ -1600,6 +1600,28 @@ export function queryByIndexIds(
 }
 
 /**
+ * **同一份 matcher 判定一批候选**：候选可由 SQL 索引计划给出（内核权威查询用），
+ * 判定、排序、limit 全走同一份环境与 matcher；整树事实在完整森林上判。
+ */
+export function queryByIndexCandidates(
+  index: Index,
+  forest: readonly Block[],
+  spec: QuerySpec,
+  ids: Iterable<string>,
+  opts: {
+    selfId?: string
+    host?: Block
+    excludeIds?: readonly string[]
+    today?: string
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
+): QueryHit[] {
+  const { q, env } = specContextOf(index, forest, spec, opts)
+  const hits = evaluateQueryIds(q, ids, env, (id) => locateOf(index, id), forest)
+  return hits ?? evaluateQuery(q, forest, env, forest)
+}
+
+/**
  * **批量判定（总是回答）**：给定一批 id 只判这些块，一次建 env/matcher。
  * 需要整树事实的形状在当前 `forest` 上判；极端索引分叉（站点定位不到）也只回退这一批，
  * 不把整份查询重算成「全部命中」——调用方拿到的永远只可能是传入 id 的子集。

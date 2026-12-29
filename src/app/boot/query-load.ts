@@ -1,13 +1,14 @@
 /**
  * **候选流的分页装载**：查询与派生栏共用的**唯一**装载原语。
  *
- * ## 为什么分页的单位是「候选」而不是「结果」
+ * ## 两条装载路
  *
- * 判定（matcher）在渲染层，SQL 只给候选超集 ⇒ 「一页结果」只能由「装进一页候选、判一遍」
- * 得到。因此这里只做一件事：**取一页候选装进工作集**，游标是 `BlockIndex.path` 的 keyset
- * （上一页最后一条的 path）。调用方每取一页就重新求值，直到「命中够了」或「到底」——
- * 早停的口径在调用方：**有 `sort` 的条件必须取到底**（全局排序需要全集），
- * 文档序的条件可以按命中数早停。
+ * · **内核在线（桌面）**：`queryPage` 在宿主权威模型上用 SQL 候选 + 同一份 matcher
+ *   判出本页**精确命中**；这一层只把命中块装进工作集，渲染层不再跑第二套 matcher。
+ * · **没有内核（web／测试）**：SQL 只给候选超集，这一层取候选装进工作集，调用方用本地
+ *   matcher 判。两条路共用 `CandidateLoadStep`（`hits` 出现即已求值）。
+ * 游标在内核路径是结果页最后一条命中 id，在候选路径是 `BlockIndex.path` 的 keyset；
+ * 早停口径留在调用方（有 `sort` 的条件必须取到底）。
  *
  * ## 两条不变量
  *
@@ -18,8 +19,8 @@
  *    （＝到底），调用方据此不再问——同一形状，不是另一条分支。
  */
 import type { Block } from '../../core/model/model.ts'
-import { usesRelationPath, type QueryContext, type QuerySpec } from '../../core/query/query.ts'
-import type { CandidateLoadStep, CandidateWindowRequest, LibraryClient } from '../../core/storage/library-client.ts'
+import { usesRelationPath, type QueryContext, type QueryHit, type QuerySpec } from '../../core/query/query.ts'
+import type { CandidateLoadStep, CandidateWindowRequest, LibraryClient, QueryPageHitReply } from '../../core/storage/library-client.ts'
 import { candidateBuildOf } from '../../core/storage/query-candidates.ts'
 import { worksetClosureIds, type Workset } from '../../core/storage/workset.ts'
 
@@ -51,6 +52,8 @@ export interface QueryLoadDeps {
   workset: Workset | null
   /** 判工作集 / 判已装载 / 构条件用的森林（见 `QueryLoadStore`） */
   store: QueryLoadStore
+  /** 内核权威查询分页：返回本页精确命中（渲染层只装载、不再判）；缺席则走候选超集路径 */
+  queryPage?: (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) => Promise<QueryPageHitReply>
 }
 
 /** 一页装载的结果（形状住 core：`ui` 不许 import `app`） */
@@ -94,7 +97,11 @@ export async function loadCandidatePage(
     }
   }
 
-  const page = await client.candidates(build.plan, { after, limit })
+  const kernelPage = deps.queryPage ? await deps.queryPage(spec, ctx, after, limit) : null
+  if (!alive()) return aborted
+  const page = kernelPage
+    ? { status: 'ok' as const, value: { ids: kernelPage.hits.map((h) => h.blockId), next: kernelPage.next } }
+    : await client.candidates(build.plan, { after, limit })
   if (!alive()) return aborted
   if (page.status !== 'ok') {
     throw new Error(`library/candidates: ${page.status === 'error' ? page.error : page.status}`)
@@ -177,7 +184,12 @@ export async function loadCandidatePage(
     } else if (paths) throw new Error(`library/blocks: ${r.status === 'error' ? r.error : r.status}`)
   }
 
-  return { loaded, next: page.value.next, ids: page.value.ids }
+  return {
+    loaded,
+    next: page.value.next,
+    ids: page.value.ids,
+    ...(kernelPage ? { hits: kernelPage.hits } : {}),
+  }
 }
 
 /** 一批装载行里的块 id（标记「children 读没读全」的单位） */
@@ -212,15 +224,21 @@ export async function loadCandidateWindow(
   let after = opts.after
   let loaded = false
   const ids = new Set<string>()
+  const hits: QueryHit[] = []
+  let evaluated = false
   for (let i = 0; i < WINDOW_MAX_PAGES; i++) {
     const step = await loadCandidatePage(deps, spec, ctx, host, after, withChildren)
     loaded = loaded || step.loaded
     for (const id of step.ids) ids.add(id)
+    if (step.hits !== undefined) {
+      evaluated = true
+      hits.push(...step.hits)
+    }
     after = step.next
     opts.onPage?.(step)
     if (after === null) break
     if (!opts.hits) break
     if (opts.hits() >= opts.target) break
   }
-  return { loaded, next: after, ids: [...ids] }
+  return { loaded, next: after, ids: [...ids], ...(evaluated ? { hits } : {}) }
 }

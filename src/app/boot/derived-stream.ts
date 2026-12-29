@@ -14,7 +14,7 @@ import { resolveRows } from '../../core/views/records.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { usesRelationPath, type QueryContext, type QueryHit, type QuerySpec } from '../../core/query/query.ts'
 import { descendantTagIds } from '../../core/identity/tag-tree.ts'
-import type { LibraryClient } from '../../core/storage/library-client.ts'
+import type { LibraryClient, QueryPageHitReply } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
 import {
   derivedQuerySpecOf,
@@ -48,6 +48,8 @@ export interface DerivedStreamDeps {
   store: DerivedStreamStore
   /** 渲染层用于 matcher 的同一份读门面（与 store 共享对象；不是第二个数据源） */
   kb: KbClient
+  /** 内核权威查询分页：有值时由内核给精确命中，渲染层只装载/呈现 */
+  queryPage?: (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) => Promise<QueryPageHitReply>
   /** 没有廉价计数的来源（提及、带镜头过滤的栏）由装配层提供临时扫描计数。 */
   countFallback?: (host: Block, source: DerivedSource, lens: DerivedLens) => Promise<RowCountState>
 }
@@ -231,7 +233,12 @@ function candidateStream(
   source: DerivedSource,
   req: DerivedStreamRequest,
 ): DerivedRowStream {
-  const loadDeps: QueryLoadDeps = { client: deps.client, workset: deps.workset, store: deps.store }
+  const loadDeps: QueryLoadDeps = {
+    client: deps.client,
+    workset: deps.workset,
+    store: deps.store,
+    ...(deps.queryPage ? { queryPage: deps.queryPage } : {}),
+  }
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
   const hasSort = (derivedSortOf(source, lens)?.length ?? 0) > 0
@@ -269,14 +276,21 @@ function candidateStream(
       return allSorted
     }
     const ids: string[] = []
+    const hits: QueryHit[] = []
+    let evaluated = true
     let after: string | null = null
     for (let i = 0; i < 10000; i++) {
       const step = await loadCandidatePage(loadDeps, base, context, host, after, false, 400)
+      if (step.hits !== undefined) hits.push(...step.hits)
+      else evaluated = false
       ids.push(...step.ids)
       after = step.next
       if (after === null) break
     }
-    const rows = filteredRows(derivedRecordsForIds(host, deps.kb, source, ids, lens), source, refKind)
+    const records = evaluated
+      ? derivedRecordsFromHits(host, deps.kb, source, hits, lens)
+      : derivedRecordsForIds(host, deps.kb, source, ids, lens)
+    const rows = filteredRows(records, source, refKind)
     allSorted = rows
     knownCount = allSorted.length
     return allSorted
@@ -331,7 +345,10 @@ function candidateStream(
       candidateCursor = step.next
       if (candidateCursor === null) candidateDone = true
       if (step.ids.length > 0) {
-        const rows = filteredRows(derivedRecordsForIds(host, deps.kb, source, step.ids, lens), source, refKind)
+        const records = step.hits !== undefined
+          ? derivedRecordsFromHits(host, deps.kb, source, step.hits, lens)
+          : derivedRecordsForIds(host, deps.kb, source, step.ids, lens)
+        const rows = filteredRows(records, source, refKind)
         for (const row of rows) {
           if (emitted.has(row.block.id) || queued.has(row.block.id)) continue
           queued.add(row.block.id)

@@ -470,3 +470,24 @@ test('QuerySession：装载推进工作集后刷新标签表，同一会话看�
   )
   close()
 })
+
+test('内核 queryPage：加载器直接携带精确命中并装载对应行', async () => {
+  const { db, close } = tmp()
+  applyRowWrites(db, seed())
+  const view = blank(db)
+  const hits = [
+    { blockId: 'c000', path: [] as string[] },
+    { blockId: 'c001', path: [] as string[] },
+  ]
+  const step = await loadCandidateWindow(
+    { ...view.deps, queryPage: async () => ({ hits, next: null }) },
+    { where: { text: 'mark' } },
+    {},
+    undefined,
+    { after: null, target: 0, hits: () => 0 },
+  )
+  assert.deepEqual(step.hits?.map((h) => h.blockId), ['c000', 'c001'])
+  assert.deepEqual(step.ids, ['c000', 'c001'])
+  assert.ok(view.store.find('c000') && view.store.find('c001'), '命中行已装进工作集')
+  close()
+})
