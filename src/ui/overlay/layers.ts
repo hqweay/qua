@@ -2895,15 +2895,10 @@ export class Layers {
     box.className = 'drawer'
     if (overHost) box.classList.add('drawer-over-host')
     box.setAttribute('role', 'dialog')
-    // 抬头可被省略号截断：对话框的可访问名用完整标题，屏幕阅读器不打折。
-    box.setAttribute('aria-label', title)
     const head = document.createElement('div')
     head.className = 'drawer-head'
     const t = document.createElement('span')
     t.className = 'ui-ellipsis ui-ellipsis-grow'
-    t.textContent = title
-    // 抬头是一行 chrome：长名字用省略号收尾，全文仍可 hover 读回。
-    t.title = title
     const close = document.createElement('button')
     close.type = 'button'
     close.className = 'ghost'
@@ -2919,9 +2914,20 @@ export class Layers {
     document.body.appendChild(box)
     registerOverlayRoot(box)
     this.drawerEl = box
+    this.setDrawerTitle(title)
     this.drawerOverHost = overHost
     this.drawerCloseCb = opts?.onClose ?? null
     this.drawerFocus = captureFocus()
+  }
+
+  setDrawerTitle(title: string): void {
+    const box = this.drawerEl
+    if (!box || box.getAttribute('aria-label') === title) return
+    const label = box.querySelector<HTMLElement>(':scope > .drawer-head > span')
+    if (!label) return
+    box.setAttribute('aria-label', title)
+    label.textContent = title
+    label.title = title
   }
 
   closeDrawer(animate = true): void {

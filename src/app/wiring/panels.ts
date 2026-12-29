@@ -1447,6 +1447,7 @@ export function setupPanels(deps: PanelsDeps) {
       clearDrawerState()
       return
     }
+    layers.setDrawerTitle(blockLabel(b, (id) => kb.get(id)))
     syncViewButton(b)
     drawerPanel.render()
     if (drawerTab === 'view') drawerViewTab?.sync()

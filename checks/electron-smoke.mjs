@@ -5722,8 +5722,14 @@ await check('E39 目录只用封面替换页的默认图标，重排、清空和
     await change(def.id, null)
     await icon.locator('svg').waitFor({ state: 'visible' })
     assert(await icon.locator('img').count() === 0, '清空图片后不留旧图')
+    await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), block.id)
+    await page.locator('.drawer[aria-label="目录图标回归"]').waitFor()
+    await change('_aliases', ['目录主名更新', '目录图标回归'])
+    const title = page.locator('.drawer[aria-label="目录主名更新"] > .drawer-head > span[title="目录主名更新"]')
+    await title.waitFor()
+    assert(await title.textContent() === '目录主名更新', '属性抽屉跟随主别名更新')
     assert(!errors.length, errors.join('\n'))
-    return '页与标签兼位、首图换序、手选图标、原位回退均通过'
+    return '页与标签兼位、首图换序、手选图标、原位回退、抽屉主名更新均通过'
   } finally {
     await app.close()
   }
