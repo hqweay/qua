@@ -4447,6 +4447,53 @@ const blankComments = (s) =>
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
 
+/* [96] 批量判定不得在循环/批量回调里逐块 matchesSpec：一次建 env/matcher 走 matchIds。 */
+{
+  const hits = []
+  const isMatchesSpec = (n) =>
+    ts.isCallExpression(n) &&
+    ((ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'matchesSpec') ||
+      (ts.isIdentifier(n.expression) && n.expression.text === 'matchesSpec'))
+  const isLoop = (n) =>
+    ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n)
+  const isBatchCallback = (fn) => {
+    const call = fn.parent
+    if (!call || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false
+    return ['filter', 'map', 'forEach', 'flatMap', 'reduce'].includes(call.expression.name.text)
+  }
+  const batchFiles = srcFiles.filter((f) => {
+    const r = `/${rel(f)}`
+    return /\/(?:app|core\/views|core\/kb|core\/storage|ui\/query)\//.test(r)
+  })
+  let calls = 0
+  for (const file of batchFiles) {
+    const { sf } = tsFile(file)
+    const visit = (node, loop, callback) => {
+      const inLoop = loop || isLoop(node)
+      const inCallback = callback || ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isBatchCallback(node))
+      if (isMatchesSpec(node)) {
+        calls += 1
+        if (inLoop || inCallback) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          hits.push(`${rel(file)}:${line} 在循环/批量回调里逐块 matchesSpec（批量判定请用 matchIds）`)
+        }
+      }
+      ts.forEachChild(node, (c) => visit(c, inLoop, inCallback))
+    }
+    visit(sf, false, false)
+  }
+  add({
+    id: 96,
+    title: '批量判定收敛到 matchIds：循环内不得逐块 matchesSpec',
+    method: 'TS AST 扫批量判定面（app／core/views／core/kb／core/storage／ui/query）的 matchesSpec 调用：祖先有 for/while 循环或 filter/map/forEach/flatMap/reduce 回调即命中；事件/单候选的单块判定不在扫描面',
+    scope: `批量判定面（app／core/views／core/kb／core/storage／ui/query，${batchFiles.length} 个文件，${calls} 处 matchesSpec 调用）`,
+    whitelist: '无白名单：批量场景用 matchIds；单块判定留在事件与单候选入口',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：循环内临时加 matchesSpec ⇒ 报该行；换成 matchIds 或在循环外调一次 matchesSpec ⇒ 绿',
+  })
+}
+
 const KERNEL_TODO = [
   ['1', '不得绕过 `DbClient`；不得写 SQL', '**等内核，不在本轮**：仓里根本没有 DbClient／驱动／SQL，静态扫 SQL 关键词只能扫到 `core.editor/insert-block` 这类英文命令名 ⇒ 是假阳性工厂，不写。内核落地后这条改成「新增 import 只允许 db/client.ts」＋ SQL 关键词扫描。'],
   ['7', '三寄存器存在、无单一 `hlc` 列', '**等内核，不在本轮**：寄存器是 SQLite 表结构（migration）里的事实，现在没有库、没有 migration。'],

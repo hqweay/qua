@@ -830,6 +830,10 @@ HEAD index.html 中文片段 9；找不到 1
 
 同一栏换条件或排序走 `RowWindow.swap`，编辑器换根走 `retainHeights`。丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。
 
+### `[96]` 批量判定收敛到 `matchIds`
+
+逐块调用 `matchesSpec` 会为每个块重建一次查询环境与 matcher；大批量场景会退化成 O(N) 次环境构建。批量判定统一走 `matchIds`（一次建环境，批判给定的 id），单块判定只留在事件与单候选入口。静态断言扫批量判定面（`app`／`core/views`／`core/kb`／`core/storage`／`ui/query`）的 `matchesSpec`，禁止出现在循环或 `filter/map/forEach/flatMap/reduce` 批量回调里；反证：循环内临时放 `matchesSpec` 会报该行，换成 `matchIds` 或在循环外只调一次 `matchesSpec` 仍绿。
+
 ### `[95]` 菜单、面板与内容跟随页面缩放
 
 应用内缩放由 Chromium 统一处理。只有窗口 chrome（顶栏、主屏／分屏路径栏、快捷录入窗抬头）保留反向补偿，使窗口控件大小稳定、最小窗高倍率下写入目标仍与按钮同屏。浮层用可用视口限制宽高，空间不足时重排内容或滚动列表。Electron 测试按窗口实际缩放倍数核对菜单文字、图标、行高和边界。

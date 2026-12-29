@@ -424,3 +424,29 @@ test('按候选 id 求值：up 用候选站祖先链，不建整棵树；down/ch
   assert.equal(needsForestWalk({ down: { is: 'parent' } }), true)
   assert.equal(needsForestWalk({ children: true }), true)
 })
+
+test('matchIds 批量入口总是回答：子树/children/refCount 在已装载森林上一次建环境', () => {
+  const parent = mkBlock('父')
+  parent.id = 'parent'
+  const child = mkBlock('子')
+  child.id = 'child'
+  const grandchild = mkBlock('孙')
+  grandchild.id = 'grandchild'
+  child.children = [grandchild]
+  parent.children = [child]
+  const kb = new MemoryKb(new BlockStore([parent]))
+
+  assert.deepEqual(
+    kb.matchIds({ where: { down: { is: 'child' } } }, ['parent', 'child', 'grandchild'], {}).map((h) => h.blockId),
+    ['parent'],
+    'down 在森林上判，不需要调用方逐块回来',
+  )
+  assert.deepEqual(
+    kb.matchIds({ where: { children: true } }, ['parent', 'child', 'grandchild'], {}).map((h) => h.blockId),
+    ['parent', 'child'],
+  )
+  assert.deepEqual(
+    kb.matchIds({ where: { text: { nonempty: true } }, sort: [{ by: 'refCount', dir: 'desc' }] }, ['parent', 'child'], {}).map((h) => h.blockId),
+    ['parent', 'child'],
+  )
+})

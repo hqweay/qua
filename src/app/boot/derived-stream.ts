@@ -79,25 +79,28 @@ function memoryNotesStream(
 ): DerivedRowStream {
   const lens = req.lens ?? {}
   const ordered = (): boolean => (derivedSortOf('notes', lens)?.length ?? 0) > 0
-  const matches = (b: Block): boolean =>
-    !lens.filter || deps.kb.matchesSpec({ where: lens.filter }, b, { selfId: host.id, excludeIds: [host.id] })
   let cachedSources: { revision: number; value: { id: string; path: readonly Block[] }[] } | null = null
   const sourceIds = (): { id: string; path: readonly Block[] }[] => {
     const revision = revisionOf(deps.store)
     if (cachedSources?.revision === revision) return cachedSources.value
-    const out: { id: string; path: readonly Block[] }[] = []
+    const found: { id: string; path: readonly Block[] }[] = []
     const seen = new Set<string>()
     walkForest([deps.kb.get(host.id) ?? host], (b) => {
       for (const e of deps.kb.relationsTo(b.id)) {
         if (e.kind !== 'annotates' || e.from === host.id || seen.has(e.from)) continue
         seen.add(e.from)
-        const block = deps.kb.get(e.from)
-        if (!block || !matches(block)) continue
         const path = deps.kb.pathOf(e.from)
         if (path.length === 0) continue
-        out.push({ id: e.from, path })
+        found.push({ id: e.from, path })
       }
     })
+    let out = found
+    if (lens.filter) {
+      const matched = new Set(
+        deps.kb.matchIds({ where: lens.filter }, found.map((x) => x.id), { selfId: host.id, excludeIds: [host.id] }).map((h) => h.blockId),
+      )
+      out = found.filter((x) => matched.has(x.id))
+    }
     cachedSources = { revision, value: out }
     return out
   }

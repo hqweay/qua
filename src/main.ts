@@ -36,7 +36,7 @@ import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, embedTargetId, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isBlankPlaceholder, isJournal, journalDate, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
-import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
+import { targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
 import { allTags } from './core/identity/tags.ts'
 import { choicesOf } from './core/props/props.ts'
 import { plainText, sliceRuns } from './core/model/runs.ts'
@@ -6190,16 +6190,15 @@ const viewMenus = setupViewMenus({
 })
 
 /**
- * 自动化目标解析的依赖（与选择器/开跑共用一份）：判定走单块 matcher，
+ * 自动化目标解析的依赖（与选择器/开跑共用一份）：批量判定走 `matchIds`，
  * 整库模式走 `query`。只在装配层拼一次，两个入口不各拼一份。
  */
 const automationTargetDeps = (automationId: string) => ({
   client: libraryClient,
   workset,
   store: blocks,
-  matches: (when: QueryNode, b: Block) => matchesAutomationWhen(kb, when, b, { today: todayISO() }),
-  queryIds: (when: QueryNode, ids: readonly string[], excludeIds: readonly string[]) =>
-    kb.queryIds?.({ where: when }, ids, { excludeIds, today: todayISO() })?.map((h) => h.blockId),
+  matchIds: (when: QueryNode, ids: readonly string[], excludeIds: readonly string[]) =>
+    kb.matchIds({ where: when }, ids, { excludeIds, today: todayISO() }).map((h) => h.blockId),
   query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId], today: todayISO() }).map((h) => h.blockId),
 })
 

@@ -24,7 +24,7 @@ import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } fr
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
-import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, queryByIndex, queryByIndexIds, queryPageByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
+import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, matchByIndexIds, queryByIndex, queryByIndexIds, queryPageByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
 import {
   declaredFields,
   fieldRowsWithParent,
@@ -456,6 +456,20 @@ export class MemoryKb implements KbClient {
     opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
   ): QueryHit[] | undefined {
     return queryByIndexIds(this.store.index, this.store.blocks, spec, ids, {
+      selfId: opts.selfId,
+      host: opts.host,
+      excludeIds: opts.excludeIds,
+      ...(opts.today ? { today: opts.today } : {}),
+      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
+    })
+  }
+
+  matchIds(
+    spec: QuerySpec,
+    ids: Iterable<string>,
+    opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
+  ): QueryHit[] {
+    return matchByIndexIds(this.store.index, this.store.blocks, spec, ids, {
       selfId: opts.selfId,
       host: opts.host,
       excludeIds: opts.excludeIds,

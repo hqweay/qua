@@ -1586,6 +1586,32 @@ export function queryByIndexIds(
 }
 
 /**
+ * **批量判定（总是回答）**：给定一批 id 只判这些块，一次建 env/matcher。
+ * 需要整树事实的形状在当前 `forest` 上判；极端索引分叉（站点定位不到）也只回退这一批，
+ * 不把整份查询重算成「全部命中」——调用方拿到的永远只可能是传入 id 的子集。
+ */
+export function matchByIndexIds(
+  index: Index,
+  forest: readonly Block[],
+  spec: QuerySpec,
+  ids: Iterable<string>,
+  opts: {
+    selfId?: string
+    host?: Block
+    excludeIds?: readonly string[]
+    today?: string
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
+): QueryHit[] {
+  const input = [...ids]
+  const { q, env } = specContextOf(index, forest, spec, opts)
+  const hits = evaluateQueryIds(q, input, env, (id) => locateOf(index, id), forest)
+  if (hits !== undefined) return hits
+  const allow = new Set(input)
+  return queryByIndex(index, forest, spec, opts).filter((h) => allow.has(h.blockId))
+}
+
+/**
  * 一份条件的**求值上下文**（`$self` 解析 ＋ 环境表 ＋ 成员候选集）：
  * `queryByIndex`（整库求值）与 `blockMatchesSpec`（单块判定）共用，
  * 「环境怎么来」只有这一份，两条读路不许各漂各的。

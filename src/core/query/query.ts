@@ -741,16 +741,22 @@ export type CandidateLocator = (id: string) => CandidateSite | null | undefined
  *
  * 可见却定不了位 ⇒ 返回 `undefined`（整次回退），不返回半批结果；**确实不可见**的候选
  * （不存在／被软删）跳过——walk 也不会走到它，那不是「不知道」而是「确定不命中」。
- * `refCount` 排序与方向原子不接受（调用方先判 `needsForestWalk`／`refCountNeeds`）。
+ * `down`/`near`/`children` 与 `refCount` 排序需要整树事实：提供 `forest` 时同批判定，
+ * 不提供时返回 `undefined`（调用方走完整候选流或 `matchIds`）。
  */
 export function evaluateQueryIds(
   spec: QuerySpec,
   ids: Iterable<string>,
   env: QueryEnv,
   locate: CandidateLocator,
+  /**
+   * 可选森林：提供时 `down`/`near`/`children` 与 `refCount` 排序也可在同一批里判；
+   * 不提供时这些形状返回 `undefined`（调用方明确选择完整候选流后一次求值）。
+   */
+  forest?: readonly Block[],
 ): QueryHit[] | undefined {
-  if (needsForestWalk(spec.where) || refCountNeeds(spec.sort)) return undefined
-  const matcher = createMatcher(undefined, env)
+  if ((needsForestWalk(spec.where) || refCountNeeds(spec.sort)) && forest === undefined) return undefined
+  const matcher = createMatcher(forest, env)
   const rows: CandidateSite[] = []
   const seen = new Set<string>()
   for (const id of ids) {
@@ -766,7 +772,7 @@ export function evaluateQueryIds(
     rows.push(site)
   }
   rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
-  applySort(rows, spec.sort, undefined, env.fields)
+  applySort(rows, spec.sort, refCountNeeds(spec.sort) && forest !== undefined ? refTargetCounts(forest) : undefined, env.fields)
   return rows.slice(0, queryLimitOf(spec.limit)).map((site) => ({
     blockId: site.block.id,
     path: site.ancestors.map((a) => a.id),

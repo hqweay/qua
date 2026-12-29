@@ -447,11 +447,11 @@ export interface KbClient {
     },
   ): QueryHit[]
   /**
-   * **按候选 id 求值**：判定与 `query()` 同一份上下文，只判给定的 id；
-   * `undefined` ＝ 这份条件该走全林（方向原子／`refCount` 排序），调用方回退 `query()`。
-   * 供分页装载按页增量求值，不把已装工作集反复全量重判。
+   * **按候选 id 增量求值**：判定与 `query()` 同一份上下文，只判给定的 id；
+   * `undefined` ＝ 这份条件需要完整候选流（整树/子树事实尚未装齐，或 `refCount` 排序），
+   * 调用方走完整流后一次求值。供分页装载按页增量求值，不把已装工作集反复全量重判。
    */
-  queryIds?(
+  queryIds(
     spec: QuerySpec,
     ids: Iterable<string>,
     opts?: {
@@ -461,6 +461,21 @@ export interface KbClient {
       today?: string
     },
   ): QueryHit[] | undefined
+  /**
+   * **批量判定**（唯一批量入口）：给定一批 id，返回命中的 `QueryHit[]`。
+   * 与 `query()` 同一语义；`queryIds` 不能增量判定的形状在**当前已装载森林**上建一次
+   * matcher 后批判，不再返回 `undefined`（调用方负责让候选事实已装载）。
+   */
+  matchIds(
+    spec: QuerySpec,
+    ids: Iterable<string>,
+    opts?: {
+      selfId?: string
+      host?: Block
+      excludeIds?: readonly string[]
+      today?: string
+    },
+  ): QueryHit[]
   /**
    * **按页求值**（文档序）：只产出本页命中与下一页游标；内存后端不先算全量结果。
    * 可选：测试替身未实现时调用方退回 `query()`；真实 `MemoryKb` 走索引候选分页。

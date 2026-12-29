@@ -2319,19 +2319,15 @@ export class ViewHost {
     this.evalHitIds.clear()
   }
 
-  /** 把一页新候选判进当前结果；不支持候选 id 求值的条件返回 `null` 交回整域重算 */
+  /** 把一页新候选判进当前结果；不能增量判定的条件返回 `null` 交回整域重算 */
   private appendPageHits(spec: QuerySpec, ctx: QueryContext, newIds: readonly string[]): FrozenResult | null {
-    const queryIds = this.deps.kb.queryIds
-    if (!queryIds || this.evalHits === null) {
-      this.evalHits = null
-      return null
-    }
+    if (this.evalHits === null) return null
     /**
      * 逐页只判本页的新候选，不把已装工作集重跑一遍。排序条件不走这里；
      * `limit` 在这里收口（`queryIds` 拿无 limit 的条件，合并后才截断）。
      */
     const baseSpec = spec.limit !== undefined ? { ...spec, limit: undefined } : spec
-    const fresh = queryIds.call(this.deps.kb, baseSpec, newIds, queryOptsOf(ctx))
+    const fresh = this.deps.kb.queryIds(baseSpec, newIds, queryOptsOf(ctx))
     if (fresh === undefined) {
       this.evalHits = null
       return null
@@ -2389,11 +2385,11 @@ export class ViewHost {
     this.resetQueryWindow(spec, ctx)
     const before = this.frozen?.hits ?? []
     const sorted = (spec.sort?.length ?? 0) > 0
-    const fullStream = sorted || needsForestWalk(spec.where) || !this.deps.kb.queryIds
+    const fullStream = sorted || needsForestWalk(spec.where)
     if (fullStream && this.deps.loadCandidateWindow && before.length > 0) {
       /**
        * **需要完整候选集的查询不在中途画**（排序要全集；`down`/`near`/`children`
-       * 要等整树或子块装载齐；后端没有 `queryIds` 时也只能整域求值）。
+       * 要等整树或子块装载齐）。
        * 但 `domain()` 此刻是刚清空的空集，拿它冻结得到的 0 条不是答案、只是流水线
        * 起点——直接画出来就是整屏空白，而且 `onPage` 为排序提前返回不会纠正它；
        * 装载一旦抛错 `catch` 也不碰 `frozen`，空白就一直留到重开。
@@ -2452,7 +2448,7 @@ export class ViewHost {
          * **必须取完整候选流再判一次**：逐页判会拿未装齐的子树/祖先做判定，而且每页
          * 重判已装工作集是平方成本。`up` 已由候选站祖先链增量判定，不在此列。
          */
-        const fullStream = sorted || needsForestWalk(spec.where) || !this.deps.kb.queryIds
+        const fullStream = sorted || needsForestWalk(spec.where)
         let grew = false
         for (let pages = 0; pages < 100_000; pages++) {
           const beforeCount = win.snapshot().rows.length
@@ -2509,7 +2505,7 @@ export class ViewHost {
 
   /** 这一窗要够几条命中：有 `sort` ⇒ 全集（`Infinity`）；声明了 `limit` ⇒ 就那么多 */
   private windowTarget(spec: QuerySpec): number {
-    if ((spec.sort?.length ?? 0) > 0 || needsForestWalk(spec.where) || !this.deps.kb.queryIds) {
+    if ((spec.sort?.length ?? 0) > 0 || needsForestWalk(spec.where)) {
       return Number.POSITIVE_INFINITY
     }
     return spec.limit !== undefined ? Math.max(1, spec.limit) : HITS_PER_WINDOW
