@@ -168,7 +168,10 @@ function memoryStream(
     }
     return cachedSorted.rows
   }
-  const queryPage = deps.kb.queryPage.bind(deps.kb)
+  const queryPage = deps.queryPage
+    ? deps.queryPage
+    : async (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) =>
+        deps.kb.queryPage(spec, { ...ctx, host }, after, limit)
   const pageImpl = async (after: string | null, limit: number): Promise<DerivedRowPage> => {
     if (sorted) {
       const rows = allSorted()
@@ -184,7 +187,7 @@ function memoryStream(
     for (let i = 0; i < 100_000; i++) {
       const remaining = pageLimit - out.length
       if (remaining <= 0) break
-      const step = queryPage(spec, { selfId: host.id, host, excludeIds: [host.id] }, cursor, remaining)
+      const step = await queryPage(spec, { selfId: host.id, excludeIds: [host.id] }, cursor, remaining)
       if (step.hits.length > 0) {
         const rows = filteredRows(derivedRecordsFromHits(host, deps.kb, source, step.hits, lens), source, refKind)
         out.push(...rows)

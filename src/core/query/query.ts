@@ -680,7 +680,7 @@ export function evaluateQuery(
 }
 
 /** `Array#slice` 截断正分数；NaN 与负值的有效结果数为 0。 */
-function queryLimitOf(limit: unknown): number {
+export function queryLimitOf(limit: unknown): number {
   if (typeof limit !== 'number') return Infinity
   return Number.isNaN(limit) ? 0 : Math.max(0, Math.trunc(limit))
 }

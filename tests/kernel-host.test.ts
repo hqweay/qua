@@ -113,6 +113,36 @@ test('宿主权威查询：query / queryPage 由内核统一求值，渲染层�
   assert.notEqual(second.result.hits[0].blockId, first.result.hits[0].blockId)
 })
 
+test('内核 queryPage：沿候选流分页，不重复不跳过且与完整查询同序', async (t) => {
+  const { ask, seed, host } = await fixture(t)
+  const added = [mkBlock('seed one'), mkBlock('seed two'), mkBlock('seed three')]
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], added),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { text: 'seed' } }
+  const all = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(all.ok, true)
+  const allIds = all.result.hits.map((h: { blockId: string }) => h.blockId)
+  assert.ok(allIds.includes(seed.id), '完整查询包含种子块')
+  const paged: string[] = []
+  let after: string | null = null
+  for (let i = 0; i < 10; i++) {
+    const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 1] })
+    assert.equal(page.ok, true)
+    assert.equal(page.result.status, 'ok')
+    if (i === 0) assert.match(String(page.result.next), /^p:/, '无排序分页走内核候选流游标')
+    paged.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
+    after = page.result.next
+    if (after === null) break
+  }
+  assert.deepEqual(paged, allIds)
+  assert.equal(new Set(paged).size, paged.length)
+})
+
 test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
   const { events, ask } = await fixture(t)
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])

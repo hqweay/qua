@@ -31,8 +31,17 @@ import { RESTORE_SNAPSHOT_SETTING } from '../core/sync/snapshot-v2.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 import { isCandidatePlan } from '../core/storage/library-reads.ts'
 import { candidateBuildOf } from '../core/storage/query-candidates.ts'
-import { queryByIndexCandidates } from '../core/infra/index-port.ts'
-import { isQuerySpec, type QueryContext, type QueryHit, type QuerySpec } from '../core/query/query.ts'
+import { openQuerySession, type QuerySession } from '../core/infra/index-port.ts'
+import {
+  contextKey,
+  isQuerySpec,
+  needsForestWalk,
+  queryLimitOf,
+  refCountNeeds,
+  type QueryContext,
+  type QueryHit,
+  type QuerySpec,
+} from '../core/query/query.ts'
 import { isDerivedPath } from '../core/storage/derived-plans.ts'
 import { FTS_TOKENIZER_VERSION } from '../core/search/tokenizer.ts'
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from '../core/search/sources.ts'
@@ -66,6 +75,7 @@ import {
   readBlocks,
   readCatalog,
   readCandidates,
+  readCandidatesWithPaths,
   readDependentIds,
   readMentionIds,
   readDoc,
@@ -89,6 +99,7 @@ import {
 } from './library/session.ts'
 import { hasContent, isSearchPlan, readSetting, searchFts, searchFtsPlan, snapshotLibrary, writeSetting, type RowWrite } from './library/sqlite.ts'
 import { readAllFtsMap } from './library/reads.ts'
+import { readMeta } from './library/meta.ts'
 import { DERIVED_PATH_VERSION } from '../core/identity/library.ts'
 import { clearBookkeeping, hasBookkeeping } from './library/sync-store.ts'
 import {
@@ -196,6 +207,29 @@ interface BufferedRun {
   captures: { capture: UndoCapture; trail: KernelUndo }[]
 }
 
+/**
+ * 无排序查询的分页游标：编码「已消费命中数 + 最后一个已判定候选的 path」。
+ * 候选流按 `BlockIndex.path` 扫描；停在一页中途时下次从该候选之后继续，
+ * 不重扫前面，也不为下一页物化完整命中集。
+ */
+const STREAM_CURSOR_PREFIX = 'p:'
+
+function encodeStreamCursor(path: string, consumed: number): string {
+  return `${STREAM_CURSOR_PREFIX}${consumed}:${path}`
+}
+
+function decodeStreamCursor(cursor: string | null): { path: string | null; consumed: number } | null {
+  if (cursor === null) return { path: null, consumed: 0 }
+  if (!cursor.startsWith(STREAM_CURSOR_PREFIX)) return null
+  const body = cursor.slice(STREAM_CURSOR_PREFIX.length)
+  const at = body.indexOf(':')
+  if (at <= 0) return null
+  const consumed = Number(body.slice(0, at))
+  const path = body.slice(at + 1)
+  if (!Number.isSafeInteger(consumed) || consumed < 0 || path === '') return null
+  return { path, consumed }
+}
+
 export class KernelHost {
   private session!: RepoSession
   private model!: HostModel
@@ -222,8 +256,10 @@ export class KernelHost {
   private proposals = new Map<string, unknown>()
   private apiDispatch!: ReturnType<typeof createApiDispatcher>
   private apiApp!: App
-  /** 内核权威查询结果缓存（按条件/上下文；宿主模型修订号变即失效） */
+  /** 需要完整命中集的查询（排序／整树／索引未就绪）缓存；按条件＋上下文，模型修订号变即失效 */
   private queryCache = new Map<string, { rev: number; hits: QueryHit[] }>()
+  /** 内核查询会话：复用 q/env/matcher，分页扫描只换候选页，不重建判定环境 */
+  private querySessions = new Map<string, { rev: number; session: QuerySession }>()
 
   /* ------------------------------------------------------------ init */
 
@@ -884,6 +920,7 @@ export class KernelHost {
     this.model.kb.setAssetKindOf(assetKind)
     this.model.assetKindOf = assetKind
     this.queryCache.clear()
+    this.querySessions.clear()
   }
 
   /**
@@ -958,13 +995,52 @@ export class KernelHost {
     await this.ftsRebuilding
   }
 
-  /** 内核权威查询：SQL 候选计划收窄候选 → 同一份 matcher 判定 → 命中结果（渲染层只消费） */
-  private queryHitsFor(spec: QuerySpec, ctx: QueryContext): QueryHit[] {
-    const key = JSON.stringify([spec, ctx])
+  private queryBaseSpec(spec: QuerySpec): QuerySpec {
+    return spec.limit !== undefined ? { ...spec, limit: undefined } : spec
+  }
+
+  /** 规范 key：上下文按 `contextKey` 归一，条件对象形状相同只差 `limit` 时共享会话。 */
+  private queryKey(spec: QuerySpec, ctx: QueryContext): string {
+    return JSON.stringify([this.queryBaseSpec(spec), contextKey(ctx)])
+  }
+
+  /** 内核会话：q/env/matcher 只建一次；模型修订号变则重建，装载已完整无需 refresh。 */
+  private querySessionFor(spec: QuerySpec, ctx: QueryContext): QuerySession {
+    const key = this.queryKey(spec, ctx)
+    const cached = this.querySessions.get(key)
+    if (cached !== undefined && cached.rev === this.model.rev) return cached.session
+    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
+    const session = openQuerySession(this.model.store.index, this.model.store.blocks, this.queryBaseSpec(spec), {
+      ...(ctx.selfId !== undefined ? { selfId: ctx.selfId } : {}),
+      ...(ctx.excludeIds !== undefined ? { excludeIds: ctx.excludeIds } : {}),
+      ...(ctx.today !== undefined ? { today: ctx.today } : {}),
+      ...(host !== undefined ? { host } : {}),
+      assetKindOf: this.model.assetKindOf,
+    })
+    if (this.querySessions.size >= 8) {
+      const oldest = this.querySessions.keys().next().value
+      if (oldest !== undefined) this.querySessions.delete(oldest)
+    }
+    this.querySessions.set(key, { rev: this.model.rev, session })
+    return session
+  }
+
+  private candidatePagingReady(): boolean {
+    return (
+      readMeta(this.session.db, META_KEYS.derivedState) === 'ready' &&
+      readMeta(this.session.db, META_KEYS.derivedPathVersion) === DERIVED_PATH_VERSION
+    )
+  }
+
+  /** 只有需要整集（排序／整树／派生索引未就绪）的查询才物化完整命中集。 */
+  private queryFullHitsFor(spec: QuerySpec, ctx: QueryContext): QueryHit[] {
+    const key = this.queryKey(spec, ctx)
     const cached = this.queryCache.get(key)
     if (cached !== undefined && cached.rev === this.model.rev) return cached.hits
+    const base = this.queryBaseSpec(spec)
+    const session = this.querySessionFor(spec, ctx)
     const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
-    const build = candidateBuildOf(spec, host, this.model.store.blocks, ctx)
+    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
     const ids = new Set<string>()
     let after: string | null = null
     for (let i = 0; i < 100_000; i++) {
@@ -974,19 +1050,108 @@ export class KernelHost {
       if (page.next === after) throw new Error('query candidates stalled')
       after = page.next
     }
-    const hits = queryByIndexCandidates(this.model.store.index, this.model.store.blocks, spec, ids, {
-      ...(ctx.selfId !== undefined ? { selfId: ctx.selfId } : {}),
-      ...(ctx.excludeIds !== undefined ? { excludeIds: ctx.excludeIds } : {}),
-      ...(ctx.today !== undefined ? { today: ctx.today } : {}),
-      ...(host !== undefined ? { host } : {}),
-      assetKindOf: this.model.assetKindOf,
-    })
+    const hits = session.matchIds(ids)
     if (this.queryCache.size >= 8) {
       const oldest = this.queryCache.keys().next().value
       if (oldest !== undefined) this.queryCache.delete(oldest)
     }
     this.queryCache.set(key, { rev: this.model.rev, hits })
     return hits
+  }
+
+  /**
+   * 无排序查询的驻页求值：沿 SQL 候选流一页页判，凑够 limit 就停；游标是
+   * 「已消费命中数 + 最后一个已判定候选 path」。调用方传入旧式命中 id 或非流式形状
+   * 时返回 null，由整集路径处理；不在这里偷偷物化全量结果。
+   */
+  private queryStreamPage(
+    spec: QuerySpec,
+    ctx: QueryContext,
+    after: string | null,
+    limit: number,
+  ): { hits: QueryHit[]; next: string | null } | null {
+    const decoded = decodeStreamCursor(after)
+    if (decoded === null) return null
+    if (spec.sort && spec.sort.length > 0) return null
+    if (needsForestWalk(spec.where) || refCountNeeds(spec.sort)) return null
+    if (!this.candidatePagingReady()) return null
+    const cap = queryLimitOf(spec.limit)
+    if (decoded.consumed >= cap) return { hits: [], next: null }
+    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - decoded.consumed)
+    if (want <= 0) return { hits: [], next: null }
+
+    const base = this.queryBaseSpec(spec)
+    const session = this.querySessionFor(spec, ctx)
+    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
+    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
+    let cursorPath = decoded.path
+    let consumed = decoded.consumed
+    const out: QueryHit[] = []
+    let done = false
+
+    for (let i = 0; i < 100_000; i++) {
+      const detailed = readCandidatesWithPaths(this.session, build.plan, { after: cursorPath, limit: 400 })
+      const page = detailed.page
+      if (page.ids.length === 0) {
+        if (page.next === null) {
+          done = true
+          cursorPath = null
+          break
+        }
+        if (page.next === cursorPath) throw new Error('query candidates stalled')
+        cursorPath = page.next
+        continue
+      }
+      const hits = session.queryIds(page.ids)
+      if (hits === undefined) return null
+      const room = want - out.length
+      if (room <= 0) break
+      if (hits.length <= room) {
+        out.push(...hits)
+        consumed += hits.length
+        if (page.next === null) {
+          done = true
+          cursorPath = null
+          break
+        }
+        if (page.next === cursorPath) throw new Error('query candidates stalled')
+        cursorPath = page.next
+        if (out.length >= want) break
+        continue
+      }
+      const take = hits.slice(0, room)
+      out.push(...take)
+      consumed += take.length
+      if (consumed >= cap) return { hits: out, next: null }
+      const lastId = take[take.length - 1]!.blockId
+      const at = page.ids.indexOf(lastId)
+      const path = at >= 0 ? detailed.paths[at] : ''
+      if (!path) throw new Error('query cursor path unavailable')
+      return { hits: out, next: encodeStreamCursor(path, consumed) }
+    }
+
+    if (done || consumed >= cap || cursorPath === null) return { hits: out, next: null }
+    return { hits: out, next: encodeStreamCursor(cursorPath, consumed) }
+  }
+
+  private queryPageFromFull(spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number): { hits: QueryHit[]; next: string | null } {
+    const all = this.queryFullHitsFor(spec, ctx)
+    const cap = queryLimitOf(spec.limit)
+    const limited = cap === Infinity ? all : all.slice(0, cap)
+    const decoded = decodeStreamCursor(after)
+    let start = 0
+    if (after !== null) {
+      if (decoded !== null) start = decoded.consumed
+      else {
+        const idx = limited.findIndex((h) => h.blockId === after)
+        start = idx < 0 ? limited.length : idx + 1
+      }
+    }
+    const end = Math.min(limited.length, start + Math.max(1, limit))
+    return {
+      hits: limited.slice(start, end),
+      next: end >= limited.length ? null : limited[end - 1]!.blockId,
+    }
   }
 
   /* ------------------------------------------------------------ call methods */
@@ -1074,7 +1239,9 @@ export class KernelHost {
         const [spec, ctx] = args
         if (!isQuerySpec(spec) || !isQueryContext(ctx)) return { status: 'bad-args' }
         try {
-          return { status: 'ok', hits: this.queryHitsFor(spec, ctx ?? {}) }
+          const all = this.queryFullHitsFor(spec, ctx ?? {})
+          const cap = queryLimitOf(spec.limit)
+          return { status: 'ok', hits: cap === Infinity ? all : all.slice(0, cap) }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }
@@ -1085,14 +1252,8 @@ export class KernelHost {
           return { status: 'bad-args' }
         }
         try {
-          const hits = this.queryHitsFor(spec, ctx ?? {})
-          const start = after === null ? 0 : Math.max(0, hits.findIndex((h) => h.blockId === after) + 1)
-          const end = Math.min(hits.length, start + limit)
-          return {
-            status: 'ok',
-            hits: hits.slice(start, end),
-            next: end >= hits.length ? null : hits[end - 1]!.blockId,
-          }
+          const page = this.queryStreamPage(spec, ctx ?? {}, after, limit) ?? this.queryPageFromFull(spec, ctx ?? {}, after, limit)
+          return { status: 'ok', hits: page.hits, next: page.next }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }

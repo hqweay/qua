@@ -4498,7 +4498,7 @@ const blankComments = (s) =>
 {
   const hits = []
   let calls = 0
-  const direct = new Set(['queryByIndex', 'queryByIndexIds', 'matchByIndexIds', 'queryPageByIndex'])
+  const direct = new Set(['queryByIndex', 'queryByIndexIds', 'matchByIndexIds', 'queryPageByIndex', 'queryByIndexCandidates'])
   for (const file of srcFiles) {
     const r = rel(file)
     if (r === 'src/core/infra/index-port.ts') continue
@@ -4532,6 +4532,58 @@ const blankComments = (s) =>
     hits: hits.length,
     detail: hits,
     note: '反证：给 MemoryKb 临时加一处 queryByIndex 调用 ⇒ 报该行；恢复 openQuerySession ⇒ 绿',
+  })
+}
+
+/* [98] 内核查询分页必须沿候选流逐页判，复用 QuerySession；禁止把 queryByIndexCandidates 全量物化带回来。 */
+{
+  const hits = []
+  let hostCalls = 0
+  let hostHasSession = false
+  let hostHasCandidates = false
+  let hostHasQueryIds = false
+  for (const file of srcFiles) {
+    const r = rel(file)
+    if (!r.startsWith('src/kernel/')) continue
+    const { sf } = tsFile(file)
+    const visit = (node) => {
+      if (ts.isCallExpression(node)) {
+        const name = ts.isIdentifier(node.expression)
+          ? node.expression.text
+          : ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text
+            : ''
+        if (name === 'queryByIndexCandidates') {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          hits.push(`${r}:${line} 内核不得调用 queryByIndexCandidates（会整批物化候选/整林回退）`)
+        }
+        if (r === 'src/kernel/host.ts') {
+          hostCalls += 1
+          if (name === 'openQuerySession') hostHasSession = true
+          if (name === 'readCandidates') hostHasCandidates = true
+          if (name === 'queryIds') hostHasQueryIds = true
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  if (!hostHasSession) hits.push('src/kernel/host.ts 未调用 openQuerySession（内核查询未复用会话）')
+  if (!hostHasCandidates) hits.push('src/kernel/host.ts 未调用 readCandidates（内核查询未按候选流分页）')
+  if (!hostHasQueryIds) hits.push('src/kernel/host.ts 未调用 queryIds（内核每页未用会话判定）')
+  const derived = srcFiles.find((f) => rel(f) === 'src/app/boot/derived-stream.ts')
+  if (derived && !/deps\.queryPage/.test(readFileSync(derived, 'utf8'))) {
+    hits.push('src/app/boot/derived-stream.ts 未使用注入的 queryPage（内存派生流绕过了内核精确命中）')
+  }
+  add({
+    id: 98,
+    title: '内核查询分页走候选流与会话，不整批物化或全林回退',
+    method: 'AST 扫 src/kernel/**/*.ts：禁止调用 queryByIndexCandidates；确认 host.ts 调用 openQuerySession／readCandidates／queryIds，并确认 derived-stream.ts 使用注入 queryPage',
+    scope: `src/kernel/**/*.ts（${srcFiles.filter((f) => rel(f).startsWith('src/kernel/')).length} 个文件，${hostCalls} 个 host 调用点）与 derived-stream.ts`,
+    whitelist: '无白名单：排序/整树需要的完整结果只在 host 内部走 queryFullHitsFor；分页流不得回到 queryByIndexCandidates',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：临时在 src/kernel 放一个 queryByIndexCandidates 调用 ⇒ 报文件名＋行号；移除后恢复绿',
   })
 }
 

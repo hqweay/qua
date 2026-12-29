@@ -47,7 +47,7 @@ import {
   readMentions,
   readBlockRows,
   readBlockTreeRows,
-  readCandidatePage,
+  readCandidatePageWithPaths,
   readCatalogRows,
   readDocRows,
   readDocWindow as readDocWindowRows,
@@ -457,7 +457,24 @@ export function readCandidates(
   plan: CandidatePlan,
   page: { after: string | null; limit: number },
 ): CandidatePage {
-  const out = readCandidatePage(session.db, plan, page, {
+  return readCandidatesDetailed(session, plan, page).page
+}
+
+/** 同一次候选 SQL，额外带出每个候选的 path（内核流式分页游标用）。 */
+export function readCandidatesWithPaths(
+  session: RepoSession,
+  plan: CandidatePlan,
+  page: { after: string | null; limit: number },
+): { page: CandidatePage; paths: string[] } {
+  return readCandidatesDetailed(session, plan, page)
+}
+
+function readCandidatesDetailed(
+  session: RepoSession,
+  plan: CandidatePlan,
+  page: { after: string | null; limit: number },
+): { page: CandidatePage; paths: string[] } {
+  const out = readCandidatePageWithPaths(session.db, plan, page, {
     denseOf: (p) => {
       const key = JSON.stringify(p)
       const hit = session.candidateRoute.get(key)
@@ -468,7 +485,7 @@ export function readCandidates(
     },
   })
   session.reads.candidates += 1
-  session.reads.candidateIds += out.ids.length
+  session.reads.candidateIds += out.page.ids.length
   return out
 }
 
