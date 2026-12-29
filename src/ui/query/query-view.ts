@@ -2206,10 +2206,10 @@ export class ViewHost {
   }
 
   /**
-   * 这一次求值的上下文：`$self`／剔除名单来自装配层；`{today}`（相对日期）的基准**现算**。
+   * 这一次求值的上下文：`$self`／剔除名单来自装配层；相对日期值位的基准**现算**。
    *
    * 为什么不随装配层一次性给：基准跟墙钟走（跨天要变），装一次就冻死了；
-   * 也没有 `{today}` 的查询不该带这一格——否则冻结键天天变，全库查询白白重算。
+   * 也没有相对日期的查询不该带这一格——否则冻结键天天变，全库查询白白重算。
    */
   private evalContext(spec: QuerySpec): QueryContext {
     if (!usesToday(spec.where)) return this.deps.context
@@ -2716,7 +2716,7 @@ export class ViewHost {
   }
 
   /**
-   * 抬头上的**锚**：「今天」相对哪一天。只有条件里真有 `{today}`、且宿主是日记块时才出现
+   * 抬头上的**锚**：「今天」相对哪一天。只有条件里真有相对日期、且宿主是日记块时才出现
    * （没有相对日期的查询给这颗开关是噪声；宿主没有日期时它也无处锚）。
    *
    * 它写的是**基础条件**的 `todayFrom`（与条件树同一个 `set-spec` 路径）：
@@ -3073,6 +3073,7 @@ export class ViewHost {
   private atomLabel(atom: QuickFilterAtom): string {
     const typed = quickFilterAtomText(atom)
     if (typed !== null) return t('ui.filter.textWord', { q: typed })
+    if ('role' in atom) return t('ui.query.role.journal')
     const id = quickFilterAtomId(atom)
     const b = this.deps.kb.get(id)
     const label = b ? blockLabel(b, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')

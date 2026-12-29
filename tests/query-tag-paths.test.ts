@@ -100,7 +100,7 @@ const sampleWants = [
 ]
 
 function spec(to: string, path: TagPath): QuerySpec {
-  return { where: { ref: { to, path } } }
+  return { where: { related: { to, path } } }
 }
 
 test('TAG_PATHS keys keep the documented 1–17 order and serialize as valid query nodes', () => {
@@ -116,8 +116,9 @@ test('TAG_PATHS keys keep the documented 1–17 order and serialize as valid que
     assert.ok(isQueryNode(node), path)
     assert.deepEqual(canonicalNode(node), node, path)
   }
-  assert.equal(isQueryNode({ ref: { to: root.id, path: 'not-a-path' } }), false)
-  assert.equal(isQueryNode({ ref: { to: root.id, path: 'children' } }), true, 'legacy paths remain accepted')
+  assert.equal(isQueryNode({ related: { to: root.id, path: 'not-a-path' } }), false)
+  assert.equal(isQueryNode({ related: { to: root.id, path: 'children' } }), true, 'non-tag relation paths use the same atom')
+  assert.equal(isQueryNode({ ref: { to: root.id, path: 'tagBacklinks' } }), false, 'path belongs to related, not ref')
   assert.equal(isCandidatePlan({ k: 'tagPath', from: root.id, path: 'tagBacklinks', witnessFor: [root.id, 4] }), false)
 })
 
@@ -205,7 +206,7 @@ test('10 and 17 tag paths union to fixed sample endpoints, then intersect #看�
     for (const scenario of scenarios) {
       const fixedUnion = ordered([...new Set(scenario.paths.flatMap((_, index) => sampleWants[index]!))])
       assert.equal(fixedUnion.length, scenario.count, `${scenario.label} fixed endpoint union`)
-      const scope: QuerySpec = { where: { any: scenario.paths.map((path) => ({ ref: { to: sampleTagId, path } })) } }
+      const scope: QuerySpec = { where: { any: scenario.paths.map((path) => ({ related: { to: sampleTagId, path } })) } }
       const combined: QuerySpec = { where: { all: [scope.where, { tag: 'tag-watch' }] } }
       for (const [label, query, want] of [
         [`${scenario.label} union`, scope, fixedUnion],
@@ -263,8 +264,8 @@ test('tag paths compose with other conditions and do not change representative l
   const combined: QuerySpec = { where: { all: [backlinks.where, { is: 'mention' }] } }
   assert.deepEqual(ordered(runQuery(combined, { blocks: x.forest }).map((hit) => hit.blockId)), ['mention'])
 
-  const oldChildren: QuerySpec = { where: { ref: { to: x.page.id, path: 'children' } } }
-  const oldMembers: QuerySpec = { where: { ref: { to: x.root.id, path: 'memberBacklinks' } } }
+  const oldChildren: QuerySpec = { where: { related: { to: x.page.id, path: 'children' } } }
+  const oldMembers: QuerySpec = { where: { related: { to: x.root.id, path: 'memberBacklinks' } } }
   assert.deepEqual(ordered(runQuery(oldChildren, { blocks: x.forest }).map((hit) => hit.blockId)), ['a', 'r'])
   assert.deepEqual(ordered(runQuery(oldMembers, { blocks: x.forest }).map((hit) => hit.blockId)), ['ap', 'child-ref', 'ip', 'tp'])
 })

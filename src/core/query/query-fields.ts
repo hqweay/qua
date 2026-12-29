@@ -5,10 +5,11 @@
  * 「有哪些字段可以问」，而这三处各扫一遍 `propDefs` 就是三份判据。这里只答一次。
  *
  * ⚠️ **不是「所有能求值的 id」**：`{prop}` 的白名单（`core/props/fields.ts` 的
- *    `queryable`）比这宽——`_kind`／`_tags`／`core/created`／`core/modified` 语言层认，
+ *    `queryable`）比这宽——`_date`／`_kind`／`_tags`／`core/created`／`core/modified` 语言层认，
  *    但**没有字段级的控件能把它们问清楚**：
+ *      · `_date` 的身份问 `{role:'journal'}`、值问日期行；
  *      · `_kind` 的值是内部 id，用户没有地方学到它；
- *      · `_tags` 的 `eq` 会与 `{tag}`（按名）造出同一件事的第二种写法；
+ *      · `_tags` 只有 `exists`，直接归属问 `{tag}`；
  *      · `core/created`／`modified` 是毫秒，日期输入填进去对不上（它们走「时间」那一行）。
  *    它们仍可由 JSON 写成（条件树会如实显示），只是不进**字段**下拉。
  *

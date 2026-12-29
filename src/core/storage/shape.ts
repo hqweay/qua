@@ -222,8 +222,11 @@ import {
  * v63 → v64：**整块底色**：块上多 `_fill`。无损抬版。
  * v64 → v65：**露面统一为引用块**：旧 `props._embed = {block, view}`（含 `core/view-embed`
  *            类型）改成正文一枚普通块引用 ＋ 位置上的 `_look`；由 `migrateWorkspace` 搬。
+ * v65 → v66：**条件原子收成正交形状**（`today` 进相对日期值位、`text.match` 独立成
+ *            `search`、`ref.path` 独立成 `related`、`_type` 派生身份回到 `role`）；
+ *            由 `migrateWorkspace` 搬，其余形状零改写。
  */
-export const WORKSPACE_VERSION = 65
+export const WORKSPACE_VERSION = 66
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {

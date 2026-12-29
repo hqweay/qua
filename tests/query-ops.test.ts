@@ -41,10 +41,17 @@ test('算子按字段 kind 收窄：select 不给大小比较，布尔不给「�
   assert.ok(!opsFor('select', undefined).includes('contains'))
   // 布尔没有「未填」这一态：问「为空」与问「没有这一栏」是同一个答案 ⇒ 两个选项指向同一结果，不给
   const boolOps = opsFor('checkbox', undefined)
-  assert.ok(!boolOps.includes('empty'))
-  assert.ok(boolOps.includes('exists'))
-  // 其余 kind 不受影响
+  assert.deepEqual([...boolOps], ['eq', 'neq', 'exists'])
+  // 文本保留全部算子；数值/日期不给 contains；引用/资产不给大小比较
   assert.deepEqual([...opsFor('text', undefined)], [...DRAFT_OPS])
+  for (const kind of ['number', 'date'] as const) {
+    const ops = opsFor(kind, undefined)
+    assert.ok(!ops.includes('contains'), `${kind} 不做字符串包含`)
+    assert.ok(ops.includes('gt') && ops.includes('lte'))
+  }
+  assert.deepEqual([...opsFor('ref', undefined)], ['eq', 'neq', 'exists', 'empty'])
+  assert.ok(opsFor('asset', undefined).includes('contains'))
+  assert.ok(!opsFor('asset', undefined).includes('gt'))
 })
 
 test('字段声明上的两格再收一遍：恒声明的槽不给 exists／empty，类型拥有的槽不给 empty', () => {
@@ -60,6 +67,10 @@ test('字段声明上的两格再收一遍：恒声明的槽不给 exists／empt
   assert.equal(kept[kept.length - 1], 'empty')
   // 用户定义的普通 select 不受影响：声明了但清空是一个真实状态
   assert.deepEqual([...opsFor('select', undefined, undefined)], ['eq', 'neq', 'exists', 'empty'])
+  // 槽级 ops 是最后一道收窄：日期只做值比较；标签只答有没有
+  assert.deepEqual([...opsFor('date', undefined, systemFieldOf('_date')!)], ['eq', 'neq', 'gt', 'gte', 'lt', 'lte'])
+  assert.deepEqual([...opsFor('text', 'exists', systemFieldOf('_tags')!)], ['exists'])
+  assert.deepEqual([...opsFor('select', undefined, systemFieldOf('_kind')!)], ['eq', 'neq'])
 })
 
 test('收窄不许悄悄改掉已存下来的算子（打开一次条件就变了＝静默改写）', () => {

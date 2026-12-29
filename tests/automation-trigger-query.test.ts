@@ -80,14 +80,19 @@ test('校验器：self 层白名单——每条拒形对着它防的错', () => 
   assert.match(String(validateTriggerQuery('entered', { mark: { bg: 'red' } }, false)), /content atoms/)
   assert.match(String(validateTriggerQuery('entered', { link: {} }, false)), /content atoms/)
   assert.match(String(validateTriggerQuery('entered', { ref: 'x1' }, false)), /content atoms/)
+  assert.match(String(validateTriggerQuery('entered', { search: { match: '会议' } }, false)), /content atoms/)
+  assert.match(String(validateTriggerQuery('entered', { related: { to: 'a1', path: 'children' } }, false)), /content atoms/)
   // is：恒惰——id 在可见事件里不变
   assert.match(String(validateTriggerQuery('entered', { is: 'a1' }, false)), /inert/)
   // 结构原子：变化 touch 的是别的块，self 层观测不到
   assert.match(String(validateTriggerQuery('entered', { children: true }, false)), /structural/)
   assert.match(String(validateTriggerQuery('entered', { down: { tag: 't1' } }, false)), /structural/)
   assert.match(String(validateTriggerQuery('entered', { near: { tag: 't1' } }, false)), /structural/)
-  // today：时间依赖＝每日重算的后门
-  assert.match(String(validateTriggerQuery('entered', { today: { offset: 0 } }, false)), /time-dependent/)
+  // 相对日期：时间依赖＝每日重算的后门
+  assert.match(
+    String(validateTriggerQuery('entered', { prop: { id: '_date', eq: { rel: { days: 0 } } } }, false)),
+    /time-dependent/,
+  )
   // role：prop 的第二种拼法
   assert.match(String(validateTriggerQuery('entered', { role: 'journal' }, false)), /prop condition/)
 })
@@ -121,7 +126,8 @@ test('校验器：up 子层除嵌套 up 全开放——一次性判定，观测�
   assert.equal(up({ tag: 't1' }), null)
   assert.equal(up({ prop: { id: 'p1', eq: 'x' } }), null)
   assert.equal(up({ text: '会议' }), null, '父块正文条件：诞生时求值一次，无逐键路径')
-  assert.equal(up({ today: { offset: 0 } }), null, '「今天的日记页下新建」：诞生时求值，无每日重算问题')
+  assert.equal(up({ search: { match: '会议' } }), null, '父块检索文档条件：诞生时求值一次')
+  assert.equal(up({ prop: { id: '_date', eq: { rel: { days: 0 } } } }), null, '「今天的日记页下新建」：诞生时求值，无每日重算问题')
   assert.equal(up({ down: { tag: 't1' } }), null)
   assert.equal(up({ role: 'journal' }), null)
   assert.equal(up({ all: [{ is: 'a1' }, { text: '会议' }] }), null)
@@ -189,13 +195,14 @@ test('引擎已认统一形状：entered 对「出生即满足」开火（数据
 })
 
 test('日记时间口径 vs 父块槽空态：日记触发器不许被「如果」覆盖', () => {
-  assert.equal(journalScopeOf({ today: { offset: 0 } }), 'today')
-  assert.equal(journalScopeOf({ all: [{ today: { offset: 0 } }, { prop: { id: 'p1', exists: true } }] }), 'today')
+  const today = { prop: { id: '_date', eq: { rel: { days: 0 } } } } as const
+  assert.equal(journalScopeOf(today), 'today')
+  assert.equal(journalScopeOf({ all: [today, { prop: { id: 'p1', exists: true } }] }), 'today')
   assert.equal(journalScopeOf({ prop: { id: '_date', gte: { rel: { days: 0 } } } }), 'fromToday')
-  assert.equal(journalScopeOf({ up: { today: { offset: 0 } } }), null, 'up 子层说的是祖先，不算')
+  assert.equal(journalScopeOf({ up: today }), null, 'up 子层说的是祖先，不算')
   assert.equal(journalScopeOf({ prop: { id: 'p1', exists: true } }), null)
   assert.equal(isParentSlotTrigger({ birth: true, query: { any: [] } }), true, '任意父块的槽空态')
-  assert.equal(isParentSlotTrigger({ birth: true, query: { today: { offset: 0 } } }), false, '自己带条件的收窄')
+  assert.equal(isParentSlotTrigger({ birth: true, query: today }), false, '自己带条件的收窄')
   assert.equal(isParentSlotTrigger({ birth: true, query: { prop: { id: '_date', gte: { rel: { days: 0 } } } } }), false, '今天及以后')
   assert.equal(isParentSlotTrigger({ birth: true, query: { up: { is: 'a1' } } }), false, '点名父块')
   assert.equal(isParentSlotTrigger({ query: { any: [] } }), false, '不是诞生触发器')

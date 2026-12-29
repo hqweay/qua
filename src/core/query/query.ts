@@ -22,8 +22,9 @@ import { findPath } from '../model/tree.ts'
 import { tagIdsOf, tagMemberIds } from '../identity/tags.ts'
 import { membersOf } from '../identity/tag-tree.ts'
 import { buildAdjacency, type Adjacency } from '../relations/hierarchy.ts'
-import { dayStartMs, journalDate, journalDateInChain, journalDays, shiftISO, todayISO } from '../identity/journal.ts'
+import { dayStartMs, journalDateInChain, journalDays, shiftISO, todayISO } from '../identity/journal.ts'
 import { displayTextOf } from '../identity/alias.ts'
+import { systemFieldOf, type FieldOp } from '../props/fields.ts'
 import {
   allPropDefs,
   fieldTableOf,
@@ -80,10 +81,9 @@ export interface RefTarget {
   /** 目标块 id；**缺省＝不限目标**（「这块引用了别的东西」，`{ref}` 不指名） */
   to?: string
   kind?: RefKind | readonly RefKind[]
-  /** Opt-in relationship path, anchored to a specific block. Mutually exclusive with kind. */
-  path?: RelationPath
 }
 
+/** 从锚点块沿具名关系路径可达的块（路径是冻结的具名预设，不是引用边本身） */
 export function usesRelationPath(node: QueryNode): boolean {
   if ('all' in node) return node.all.some(usesRelationPath)
   if ('any' in node) return node.any.some(usesRelationPath)
@@ -91,7 +91,7 @@ export function usesRelationPath(node: QueryNode): boolean {
   if ('up' in node) return usesRelationPath(node.up)
   if ('down' in node) return usesRelationPath(node.down)
   if ('near' in node) return usesRelationPath(node.near)
-  return 'ref' in node && typeof node.ref !== 'string' && node.ref.path !== undefined
+  return 'related' in node
 }
 
 /** 条件里的 ref 目标 id；不限目标时为 undefined。 */
@@ -163,6 +163,13 @@ export type QueryNode =
    */
   | { ref: string | RefTarget }
   /**
+   * 从锚点块沿具名关系路径可达的块。
+   *
+   * 路径是冻结的预设词汇（`RELATION_PATHS`），不是引用边谓词本身——所以不借 `ref` 的壳，
+   * 也没有 `kind` 收窄轴（路径预设自己决定经过哪些边）。
+   */
+  | { related: { to: string; path: RelationPath } }
+  /**
    * 带某个标签的块：值是**块 id**（与 `{prop}` 同一条「键是 id」纪律——改名不影响查询语义）；
    * id 解析不到活着的块就是空集。`_tags` 存 id：目标不必带 `tag` 露面（无别名的实例
    * 被宿主按原 id 选作块标签时，归属/成员仍按 id 成立）。
@@ -174,12 +181,16 @@ export type QueryNode =
    */
   | { tag: string | { id: string; desc?: true } }
   /**
-   * 三种问法：
+   * 正文问法：
    *   · 字符串：正文逐字包含某串（**空串拒形**，contains 空串恒真）——存量条件与 `$self` 的写法；
-   *   · `{nonempty}`：有正文；
-   *   · `{match}`：正文、名字、标签、属性里找这几个词（`search/content-match.ts`），界面新加的都是它。
+   *   · `{nonempty}`：有正文。
    */
-  | { text: string | { nonempty: true } | ContentMatch }
+  | { text: string | { nonempty: true } }
+  /**
+   * 在**检索文档**（正文、名字、标签、属性、引用名）里找这几个词（`search/content-match.ts`）。
+   * 这是一条独立的派生投影谓词，不是 `{text}` 的第三种问法。
+   */
+  | { search: ContentMatch }
   /**
    * **这一块的身体是什么能力**（`image` 放大看 / `book` 阅读）。
    *
@@ -243,26 +254,11 @@ export type QueryNode =
   /** 自己／祖先／子孙 **任一处**满足这个条件 */
   | { near: QueryNode }
   /**
-   * **（基准 ± offset）那一天的日记块**。相对日期：**存表达式，不存字面量** ——
-   * 求值时现算，同一个「今天」隔天就是另一天（固化成 `'YYYY-MM-DD'` 的查询会悄悄说谎）。
-   *
-   * 判据与 `{prop:{id:'_date', eq:…}}` 同一条：块的 `_date`（journal 身份位）等于
-   * 基准日偏移 `offset` 天。所以它包装进 `{up}` 就是「那一天之下的块」，
-   * 可进 `any`／`not`，与方向原子照常正交——语言层不为「某天之下」再造第二种写法。
-   *
-   * ⚠️ 基准从哪来（系统今天／宿主那一天）不是条件的性质，进 `QueryContext.today`
-   *    由调用方注入（§`resolveTodayBase`）；条件里没有它的位置，否则「今天」
-   *    又要被固化进 `_query`。
-   * ⚠️ 值域只有 `_date`：属性类型为日期的**普通字段**仍是绝对日期
-   *    （`eq` 收表达式会把值位的字面量契约打破），先不做。
-   */
-  | { today: { offset: number } }
-  /**
-   * **是某种东西**的块本身（成员条件）。
+   * **是某种东西**的块本身（成员条件，可兼位）。
    *
    * ⚠️ 与方向原子的分工写死：`{up}`／`{down}` 问的是**位置**（谁在谁下面），
-   *    `{role:'journal'}` 问的是**身份**（这块是不是日记）。所以「某一天下面」
-   *    不再是 `{journal:日期}`，而是 `{up:{all:[{role:'journal'},{prop:{_date,eq}}]}}`：
+   *    `{role:'journal'}` 问的是**身份**（这块是不是日记）。「某一天下面」是
+   *    `{up:{prop:{id:'_date',eq}}}`（相对日期就是 `eq:{rel:{days}}`）：
    *    方向与条件正交之后，它可进 `any`／`not`，也不偷换候选集。
    * ⚠️ 逐值分发到**既有唯一判据**，不另设第二份答案：journal 的判据只有「`_date` 在不在」，
    *    page／tag／doc 的判据只有「`_lists` 里有没有对应露面」——身份由数据推出，查询问的就是这份判据。
@@ -324,6 +320,7 @@ export type QueryNode =
  *    ⇒ 对它而言 `empty:true` 只剩「这块没有这一栏」一种命中（与 `exists:false` 同义）。
  * ⚠️ `neq` 只对**有这一栏**的块成立（与 `eq` 同一条口径）。「没有这一栏」也算「不等于」
  *    的话，`neq` 会突然变成「绝大多数块」，而那不是用户想问的。
+ * ⚠️ 一条属性条件**恰好一个算子**，写两个会被 `isQueryNode` 拒形；组合走 `all`／`any`。
  */
 export type PropOp =
   | { eq: unknown }
@@ -369,7 +366,7 @@ export interface QuerySpec {
   /** 取多少条（在排序之后截断，所以「取最新的 3 天」取得到）；缺省不限 */
   limit?: number
   /**
-   * `{today}` 原子的**基准从哪来**：缺省＝系统今天；`'host'`＝宿主那一天的 `_date`。
+   * 相对日期值位（`{rel:{days:N}}`）的**基准从哪来**：缺省＝系统今天；`'host'`＝宿主那一天的 `_date`。
    *
    * 锚进 spec 而不进视图配置／设备状态：它改变的是**哪些块命中**（查询语义），
    * 与条件同一个拥有者（`_query`）——换台设备、换个看法，同一份查询的语义不该变。
@@ -388,7 +385,7 @@ export interface QuerySpec {
  * |---|---|
  * | `selfId` | 条件里的 `'$self'` 指谁 |
  * | `excludeIds` | 结果里剔除谁 |
- * | `today` | `{today}` 原子的基准日（`'YYYY-MM-DD'`） |
+ * | `today` | 相对日期值位的基准日（`'YYYY-MM-DD'`） |
  *
  * ⚠️ 为什么 `selfId` 不再顺带排除：那是两件事被塞进同一个字段的后果 ——
  *    想解析 `$self`，就不得不把它从结果里去掉；而「查询块自己不该出现在自己的结果里」
@@ -438,7 +435,7 @@ export interface QueryRunInput {
   /** `{asset}` 的读面（与 `QueryEnv.assetKindOf` 同一份）。缺省 ⇒ 该条件不命中。 */
   assetKindOf?: (hash: string) => AssetKind | null
   /**
-   * `{today}` 原子的基准日（`'YYYY-MM-DD'`，本地日历）。
+   * 相对日期值位（`{rel:{days:N}}`）的基准日（`'YYYY-MM-DD'`，本地日历）。
    *
    * 必须由调用方注入、不许在这里读时钟：求值是纯函数（同样输入同样输出），
    * 时钟进来「隔天同结果」就没法单测了（相对日期的验收第一条）。
@@ -519,10 +516,10 @@ export interface QueryEnv extends PathIndex {
    * 缺省＝没有资产索引：条件不命中（不把「不知道」当成「不是书」）。
    */
   assetKindOf?: (hash: string) => AssetKind | null
-  /** 按 id 找块：`{text:{match}}` 要读标签、属性、引用目标的名字。缺省 ⇒ 只在这一块自己的字里找 */
+  /** 按 id 找块：`{search}` 要读标签、属性、引用目标的名字。缺省 ⇒ 只在这一块自己的字里找 */
   find?: (id: string) => Block | undefined
   /**
-   * `{today}` 原子的基准日（调用方注入；缺省 ⇒ 相对日期不命中，不猜一个「今天」）。
+   * 相对日期值位的基准日（调用方注入；缺省 ⇒ 相对日期不命中，不猜一个「今天」）。
    *
    * 它住在环境而不是条件里：基准是「这一次求值相对哪天」，同一份条件
    * 隔天该有另一份答案——写进条件就是又把今天固化了一遍。
@@ -569,10 +566,10 @@ export function usesRef(node: QueryNode): boolean {
   if ('up' in node) return usesRef(node.up)
   if ('down' in node) return usesRef(node.down)
   if ('near' in node) return usesRef(node.near)
-  return 'ref' in node
+  return 'ref' in node || 'related' in node
 }
 
-/** 条件里有没有 `{text:{match}}`：只有它要读别的块的名字 */
+/** 条件里有没有 `{search}`：只有它要读别的块的名字 */
 export function usesMatch(node: QueryNode): boolean {
   if ('all' in node) return node.all.some(usesMatch)
   if ('any' in node) return node.any.some(usesMatch)
@@ -580,7 +577,7 @@ export function usesMatch(node: QueryNode): boolean {
   if ('up' in node) return usesMatch(node.up)
   if ('down' in node) return usesMatch(node.down)
   if ('near' in node) return usesMatch(node.near)
-  return 'text' in node && typeof node.text === 'object' && 'match' in node.text
+  return 'search' in node
 }
 
 function findIn(forest: readonly Block[]): (id: string) => Block | undefined {
@@ -1110,13 +1107,18 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
     }
     if ('role' in node) return roleMatches(node.role, block)
     if ('asset' in node) return assetKindMatches(node.asset, block, env)
-    /**
-     * 相对日期：与 `{prop:{id:'_date',eq}}` 同一条判据（`_date` 等于基准偏移 `offset` 天），
-     * 只是值**现算**。没有基准（调用方没注入）⇒ 不命中——猜一个「今天」
-     * 等于把时钟偷偷接回求值器，隔天同结果的验收就没法写了。
-     */
-    if ('today' in node) {
-      return env.today !== undefined && journalDate(block) !== '' && journalDate(block) === shiftISO(env.today, node.today.offset)
+    if ('related' in node) {
+      const related = node.related
+      let ids = pathMemo.get(related)
+      if (!ids) {
+        const find = env.find ?? ((id: string) => visibleTree().byId.get(id))
+        ids = relationPathIds(related.to, related.path, find, env.refSources, {
+          outgoing: env.outgoing,
+          get parentOf() { return env.parentOf ?? visibleTree().parentOf },
+        })
+        pathMemo.set(related, ids)
+      }
+      return ids.has(block.id)
     }
     /**
      * 引用条件：**按当前节点自己的目标与 kind** 查表。
@@ -1125,19 +1127,6 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
      * （`{all:[{ref:X},{not:{ref:Y}}]}` 曾静默变空）。
      */
     if ('ref' in node) {
-      if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
-        const ref = node.ref
-        let ids = pathMemo.get(ref)
-        if (!ids) {
-          const find = env.find ?? ((id: string) => visibleTree().byId.get(id))
-          ids = relationPathIds(ref.to ?? '', node.ref.path, find, env.refSources, {
-            outgoing: env.outgoing,
-            get parentOf() { return env.parentOf ?? visibleTree().parentOf },
-          })
-          pathMemo.set(ref, ids)
-        }
-        return ids.has(block.id)
-      }
       const kinds = refKindsOf(node.ref)
       const to = refTargetOf(node.ref)
       // 指名目标：按当前节点自己的目标查入向表，不读「整份 where 的并集」
@@ -1175,12 +1164,12 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
      *
      * ⚠️ 不要改成 `searchSourcesOf`：子串候选只给 content 建行，候选短路以
      *    「{text} 命中 ⊆ content」为前提；把锚文本、外链、别名并进来，会让稀疏/无命中
-     *    查询在索引路径**静默漏行**。跨来源找是 `{match}` 那一档，它的候选不走子串索引。
+     *    查询在索引路径**静默漏行**。跨来源找是 `{search}` 那一档，它的候选不走子串索引。
      */
+    if ('search' in node) {
+      return contentMatches(block, node.search, env.find ?? (() => undefined))
+    }
     if ('text' in node) {
-      if (typeof node.text === 'object' && 'match' in node.text) {
-        return contentMatches(block, node.text, env.find ?? (() => undefined))
-      }
       if (typeof node.text === 'string') return authoredTextOf(block).includes(node.text)
       return authoredTextOf(block).trim() !== ''
     }
@@ -1223,10 +1212,10 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
        * 多值字段的 `eq`/`neq` 按**包含**判（数组里有没有这一项）：
        * 一个块可以选多个值，「等于」在用户眼里就是「其中一个是我要的」。
        * 这不是新算子——同一个 `eq` 在单值上是相等、在多值上是包含，
-       * 由值形态决定，条件语言不需要为多值再分一套。
+       * 由值形态决定，条件语言不需要为多值再分一套。相对日期值 `{rel:{days}}` 现算。
        */
-      if ('eq' in op) return Array.isArray(v) ? v.some((x) => Object.is(x, op.eq)) : Object.is(v, op.eq)
-      if ('neq' in op) return Array.isArray(v) ? !v.some((x) => Object.is(x, op.neq)) : !Object.is(v, op.neq)
+      if ('eq' in op) return eqOp(v, op.eq, env.today, false)
+      if ('neq' in op) return eqOp(v, op.neq, env.today, true)
       if ('contains' in op) return valueContains(v, op.contains)
       // 比较前把相对界解析到**与被比较值同量纲**（数值→毫秒；日期串→ISO；没有基准 ⇒ 不命中）
       return compareOp(v, op, env.today)
@@ -1260,10 +1249,8 @@ const ROLE_MATCHERS: Record<RoleKind, (b: Block) => boolean> = {
 /**
  * 判据分发。
  *
- * ⚠️ 参数收 `string` 而不是 `RoleKind`：AST 声明它一定是 `RoleKind`，但**运行时不一定**——
- * 用户库里的旧 JSON、手写 JSON、别的版本写进来的值都能通过读入校验（`isQueryNode`
- * 只判「是字符串」）。不收窄读入校验是刻意的：一个坏值不该让整份条件读不出来。
- * 所以守卫**收在求值侧**：未知值一律不命中，不抛。
+ * 参数收 `string` 而不是 `RoleKind`：直接构造／绕过读入校验的调用方仍可能送来未知值；
+ * 守卫在求值侧再答一次「不命中、不抛」，不假定只有验形入口会构造条件。
  */
 function roleMatches(role: string, b: Block): boolean {
   if (!isRoleKind(role)) return false
@@ -1346,8 +1333,8 @@ function contentHasLink(content: Content, url: string | undefined): boolean {
 }
 
 /**
- * 大小比较的**相对界**：值位可以是 `{rel:{days}}`——与 `{today}` 原子同一条原则：
- * **存表达式不存字面量**，否则「最近 7 天」隔天就说谎。解析发生在 `compareOp`
+ * 大小比较的**相对界**：值位可以是 `{rel:{days}}`——**存表达式不存字面量**，
+ * 否则「最近 7 天」隔天就说谎。解析发生在 `compareOp`
  * （要看被比较值的量纲：毫秒数 vs 日期串），见那里的注释。
  */
 
@@ -1364,15 +1351,9 @@ function contentHasLink(content: Content, url: string | undefined): boolean {
 function compareOp(v: unknown, op: PropOp, today: string | undefined): boolean {
   const key = 'gt' in op ? 'gt' : 'gte' in op ? 'gte' : 'lt' in op ? 'lt' : 'lte'
   const raw = (op as Record<string, unknown>)[key]
-  let bound = raw
-  const days = relDaysOf(raw)
-  if (days !== undefined) {
-    if (today === undefined) return false
-    if (typeof v === 'number') bound = dayStartMs(shiftISO(today, days))
-    else if (typeof v === 'string' && DATE_PREFIX.test(v)) bound = shiftISO(today, days)
-    else return false
-  }
-  const cmp = compareValues(v, bound)
+  const resolved = resolveRelativeBound(v, raw, today)
+  if (resolved.relative && resolved.value === undefined) return false
+  const cmp = compareValues(v, resolved.value)
   // 比不了（类型不在同一个量纲上）⇒ **不匹配**：`true > 5` 不是一个有意义的答案，
   // 而按字符串比会给它一个（`'true' > '5'`），于是勾选框会出现在「评分大于 5」的结果里。
   if (cmp === null) return false
@@ -1385,11 +1366,49 @@ function compareOp(v: unknown, op: PropOp, today: string | undefined): boolean {
 /** 日期/日期时刻前缀（月粒度也认：`2026-12`） */
 const DATE_PREFIX = /^\d{4}-\d{2}(-\d{2})?/
 
+/** 不是相对值形状的任意值放行；带 `rel` 的对象必须是 `{rel:{days:<整数>}}` */
+function isValidRelativeValue(v: unknown): boolean {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || !('rel' in v)) return true
+  const keys = Object.keys(v)
+  if (keys.length !== 1 || keys[0] !== 'rel') return false
+  const rel = v.rel
+  if (rel === null || typeof rel !== 'object' || Array.isArray(rel)) return false
+  const relKeys = Object.keys(rel)
+  if (relKeys.length !== 1 || relKeys[0] !== 'days' || !('days' in rel)) return false
+  const days = rel.days
+  return typeof days === 'number' && Number.isInteger(days)
+}
+
 /** 相对界 `{rel:{days:N}}`；不是这个形状 ⇒ `undefined`（按字面界比） */
-function relDaysOf(x: unknown): number | undefined {
+export function relativeDaysOf(x: unknown): number | undefined {
   if (x === null || typeof x !== 'object' || !('rel' in x)) return undefined
   const days = (x as { rel?: { days?: unknown } }).rel?.days
   return typeof days === 'number' && Number.isFinite(days) ? Math.trunc(days) : undefined
+}
+
+function resolveRelativeBound(v: unknown, raw: unknown, today: string | undefined): { relative: boolean; value?: unknown } {
+  const days = relativeDaysOf(raw)
+  if (days === undefined) return { relative: false, value: raw }
+  if (today === undefined) return { relative: true }
+  if (typeof v === 'number') return { relative: true, value: dayStartMs(shiftISO(today, days)) }
+  if (typeof v === 'string' && DATE_PREFIX.test(v)) return { relative: true, value: shiftISO(today, days) }
+  return { relative: true }
+}
+
+/** `eq`/`neq`：多值按包含；相对日期值按被比较值的量纲现算 */
+function eqOp(v: unknown, raw: unknown, today: string | undefined, negate: boolean): boolean {
+  const days = relativeDaysOf(raw)
+  if (days !== undefined) {
+    if (today === undefined || Array.isArray(v)) return false
+    const merged = resolveRelativeBound(v, raw, today)
+    if (merged.value === undefined) return false
+    return negate ? !Object.is(v, merged.value) : Object.is(v, merged.value)
+  }
+  if (Array.isArray(v)) {
+    const hit = v.some((x) => Object.is(x, raw))
+    return negate ? !hit : hit
+  }
+  return negate ? !Object.is(v, raw) : Object.is(v, raw)
 }
 
 /**
@@ -1436,14 +1455,13 @@ const PROP_OP_KEYS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'exists
  * 验形之后，调用方可以把这句话说出来（`readSpec` 返回 `null` ⇒ 那一栏走空态提示），
  * 而不是让一条读不懂的条件悄悄变成空集。
  *
- * ⚠️ 只判**形状**，不判语义：未知的实参值（如 `{role:'page'}`）先放行，由 `roleMatches`
- *    给「不命中」——将来扩值域时不至于把旧条件整条作废。
- * ⚠️ `{prop}` 里有多个算子时放行（求值按 `exists` 优先，见 `PropOp` 的注释）：
- *    那是一条写歪的条件，但它是**读得懂**的，不该被当成「坏了」。
+ * ⚠️ 只判**形状**，不判语义：形状必须单一明确——顶层恰好一个键、`{prop}` 恰好一个算子、
+ *    相对日期对象只认 `{rel:{days:<整数>}}`；写歪的形状不当成「读得懂」。
  */
 export function isQueryNode(raw: unknown): raw is QueryNode {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
   const n = raw as Record<string, unknown>
+  if (Object.keys(n).length !== 1) return false
   if ('all' in n) return Array.isArray(n.all) && n.all.every(isQueryNode)
   if ('any' in n) return Array.isArray(n.any) && n.any.every(isQueryNode)
   if ('not' in n) return isQueryNode(n.not)
@@ -1451,20 +1469,24 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
   if ('up' in n) return isQueryNode(n.up)
   if ('down' in n) return isQueryNode(n.down)
   if ('near' in n) return isQueryNode(n.near)
-  if ('today' in n) {
-    const t = n.today as { offset?: unknown } | null | undefined
-    return !!t && typeof t === 'object' && !Array.isArray(t) && typeof t.offset === 'number'
-  }
   if ('ref' in n) {
-    if (typeof n.ref === 'string') return true
+    if (typeof n.ref === 'string') return n.ref !== ''
     const r = n.ref
     if (!r || typeof r !== 'object' || Array.isArray(r)) return false
-    const ref = r as Partial<RefTarget>
+    const ref = r as Record<string, unknown>
+    if (Object.keys(ref).some((k) => k !== 'to' && k !== 'kind')) return false
     if (ref.to !== undefined && (typeof ref.to !== 'string' || ref.to === '')) return false
-    if (ref.path !== undefined) return !!ref.to && ref.kind === undefined && isRelationPath(ref.path)
     if (ref.kind === undefined) return true
     if (typeof ref.kind === 'string') return isRefKind(ref.kind)
-    return Array.isArray(ref.kind) && ref.kind.every((k) => isRefKind(k))
+    return Array.isArray(ref.kind) && ref.kind.length > 0 && ref.kind.every((k) => isRefKind(k))
+  }
+  if ('related' in n) {
+    const rel = n.related
+    if (!rel || typeof rel !== 'object' || Array.isArray(rel)) return false
+    const r = rel as Record<string, unknown>
+    const rk = Object.keys(r)
+    if (rk.length !== 2 || !rk.includes('to') || !rk.includes('path')) return false
+    return typeof r.to === 'string' && r.to !== '' && isRelationPath(r.path)
   }
   /**
    * 标签条件两态：字符串＝**只算直读**（存量写法不变）；对象＝带 `desc:true` 的
@@ -1489,9 +1511,17 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
   if ('text' in n) {
     if (typeof n.text === 'string') return n.text !== ''
     if (!n.text || typeof n.text !== 'object' || Array.isArray(n.text)) return false
-    const x = n.text as { nonempty?: unknown; match?: unknown; exact?: unknown }
-    if (typeof x.match === 'string') return matchWords(x.match).length > 0 && (x.exact === undefined || x.exact === true)
-    return x.nonempty === true
+    const x = n.text as Record<string, unknown>
+    const xk = Object.keys(x)
+    return xk.length === 1 && xk[0] === 'nonempty' && x.nonempty === true
+  }
+  if ('search' in n) {
+    const s = n.search
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return false
+    const x = s as Record<string, unknown>
+    if (Object.keys(x).some((k) => k !== 'match' && k !== 'exact')) return false
+    if (typeof x.match !== 'string' || matchWords(x.match).length === 0) return false
+    return x.exact === undefined || x.exact === true
   }
   if ('children' in n) return n.children === true
   /**
@@ -1506,18 +1536,28 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
   if ('link' in n) {
     const p = n.link
     if (!p || typeof p !== 'object' || Array.isArray(p)) return false
-    const l = p as { url?: unknown }
+    const l = p as Record<string, unknown>
+    const keys = Object.keys(l)
+    if (keys.some((k) => k !== 'url')) return false
     return l.url === undefined || typeof l.url === 'string'
   }
-  if ('role' in n) return typeof n.role === 'string'
+  if ('role' in n) return isRoleKind(n.role)
   // 值域封闭：能力只有这几档；未知值拒形（与 `{mark}` 的空值同一条「写歪不许通过」）
   if ('asset' in n) return isAssetKind(n.asset)
   if ('prop' in n) {
     const p = n.prop
     if (!p || typeof p !== 'object' || Array.isArray(p)) return false
     const op = p as Record<string, unknown>
+    if (Object.keys(op).length !== 2) return false
     if (typeof op.id !== 'string' || op.id === '') return false
-    return PROP_OP_KEYS.some((k) => k in op)
+    const opKey = PROP_OP_KEYS.find((k) => k in op)
+    if (opKey === undefined) return false
+    const value = op[opKey]
+    if ((opKey === 'exists' || opKey === 'empty') && typeof value !== 'boolean') return false
+    if (opKey === 'contains' && typeof value !== 'string') return false
+    if (opKey !== 'exists' && opKey !== 'empty' && opKey !== 'contains' && !isValidRelativeValue(value)) return false
+    const allowed = systemFieldOf(op.id)?.ops as readonly FieldOp[] | undefined
+    return allowed === undefined || allowed.includes(opKey)
   }
   return false
 }
@@ -1561,14 +1601,15 @@ export function canonicalNode(n: QueryNode): QueryNode {
       n.ref.kind === undefined
         ? undefined
         : [...new Set(typeof n.ref.kind === 'string' ? [n.ref.kind] : n.ref.kind)].sort()
+    if (n.ref.to !== undefined && kinds === undefined) return { ref: n.ref.to }
     return {
       ref: {
         ...(n.ref.to === undefined ? {} : { to: n.ref.to }),
-        ...(n.ref.path === undefined ? {} : { path: n.ref.path }),
         ...(kinds === undefined ? {} : { kind: kinds }),
       },
     }
   }
+  if ('related' in n) return { related: { to: n.related.to, path: n.related.path } }
   if ('tag' in n) {
     // 对象形态只在 `desc:true` 时保留（canonical：缺省不带 `desc`），其余压回字符串——
     // 同一个语义不许两种字节，`specKey` 靠这条判「条件变了没有」
@@ -1577,10 +1618,12 @@ export function canonicalNode(n: QueryNode): QueryNode {
   }
   if ('text' in n) {
     if (typeof n.text === 'string') return { text: n.text }
-    if (!('match' in n.text)) return { text: { nonempty: true } }
+    return { text: { nonempty: true } }
+  }
+  if ('search' in n) {
     // 词间空格多少个都是同一份条件
-    const match = joinMatchWords(matchWords(n.text.match))
-    return { text: n.text.exact === true ? { match, exact: true } : { match } }
+    const match = joinMatchWords(matchWords(n.search.match))
+    return { search: n.search.exact === true ? { match, exact: true } : { match } }
   }
   if ('children' in n) return { children: true }
   if ('mark' in n) return { mark: normMarks(n.mark) ?? {} }
@@ -1608,7 +1651,6 @@ export function canonicalNode(n: QueryNode): QueryNode {
   if ('up' in n) return { up: canonicalNode(n.up) }
   if ('down' in n) return { down: canonicalNode(n.down) }
   if ('near' in n) return { near: canonicalNode(n.near) }
-  if ('today' in n) return { today: { offset: n.today.offset } }
   if ('asset' in n) return { asset: n.asset }
   return { role: n.role }
 }
@@ -1714,7 +1756,7 @@ export interface RollupFaceOverrides {
 export function displayDeriveOf(
   forest: readonly Block[],
   blocksById?: ReadonlyMap<string, Block>,
-  /** `{today}` 的基准日（查询视图按自己的“今天”注入；缺省取系统今天） */
+  /** 相对日期值位的基准日（查询视图按自己的“今天”注入；缺省取系统今天） */
   today?: string,
   /**
    * 读面覆写：宿主有**活索引**时传 `childrenOf`／`referrersOf`（子块在工作集装载后
@@ -1733,7 +1775,7 @@ export function displayDeriveOf(
  * 渲染批的汇总求值器：建一次环境，返回 `(host, raw) => RollupResult`。
  *
  * 只收集**汇总定义里用到的**标签/引用条件，不建全库成员表——渲染热路径不该为
- * 一个 `{tag}` 付全量扫描。`today` 缺省取系统今天：`{today}` 在聚合谓词里
+ * 一个 `{tag}` 付全量扫描。`today` 缺省取系统今天：相对日期在聚合谓词里
  * 与查询同一条语义（存表达式、求值现算）。
  */
 export function rollupEvaluatorOf(
@@ -1869,7 +1911,8 @@ export function usesSelf(node: QueryNode): boolean {
   if ('near' in node) return usesSelf(node.near)
   if ('is' in node) return node.is === SELF
   if ('ref' in node) return refTargetOf(node.ref) === SELF
-  if ('tag' in node) return node.tag === SELF
+  if ('related' in node) return node.related.to === SELF
+  if ('tag' in node) return (typeof node.tag === 'string' ? node.tag : node.tag.id) === SELF
   if ('text' in node) return node.text === SELF
   if ('prop' in node) return 'eq' in node.prop && node.prop.eq === SELF
   return false
@@ -1895,10 +1938,10 @@ function usesProp(node: QueryNode): boolean {
 export const SELF = '$self'
 
 /**
- * 条件里有没有 `{today}` 原子（相对日期）。
+ * 条件里有没有相对日期值位（`{rel:{days}}`）。
  *
  * 调用方用它决定两件事：要不要注入基准日、抬头要不要给「按本页日期」的锚。
- * 没有 `{today}` 的查询带一个 today 上下文只是白算，还会让冻结键天天变。
+ * 没有相对日期的查询带一个 today 上下文只是白算，还会让冻结键天天变。
  */
 export function usesToday(node: QueryNode): boolean {
   if ('all' in node) return node.all.some(usesToday)
@@ -1907,7 +1950,15 @@ export function usesToday(node: QueryNode): boolean {
   if ('up' in node) return usesToday(node.up)
   if ('down' in node) return usesToday(node.down)
   if ('near' in node) return usesToday(node.near)
-  return 'today' in node
+  if (!('prop' in node)) return false
+  const op = node.prop
+  if ('eq' in op && relativeDaysOf(op.eq) !== undefined) return true
+  if ('neq' in op && relativeDaysOf(op.neq) !== undefined) return true
+  if ('gt' in op && relativeDaysOf(op.gt) !== undefined) return true
+  if ('gte' in op && relativeDaysOf(op.gte) !== undefined) return true
+  if ('lt' in op && relativeDaysOf(op.lt) !== undefined) return true
+  if ('lte' in op && relativeDaysOf(op.lte) !== undefined) return true
+  return false
 }
 
 /**
@@ -1959,6 +2010,9 @@ export function resolveSelfSpec(spec: QuerySpec, host: Block, forest: readonly B
       // 不限目标（缺 `to`）没有 `$self` 可解析，原样带走——不给它注入 `to: undefined`
       if (n.ref.to === undefined) return n
       return { ref: { ...n.ref, to: n.ref.to === SELF ? host.id : n.ref.to } }
+    }
+    if ('related' in n) {
+      return n.related.to === SELF ? { related: { ...n.related, to: host.id } } : n
     }
     if ('prop' in n) {
       if (!('eq' in n.prop) || n.prop.eq !== SELF) return n

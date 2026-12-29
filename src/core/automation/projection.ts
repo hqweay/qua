@@ -49,7 +49,7 @@ export function projectManualAutomations(
   targetIds?: readonly string[],
   /** 调用时刻活动编辑器的光标块；文本动作只有它和目标同一块时才可跑 */
   caretBlockId?: string,
-  /** 条件语言 `{today}` 的基准日（调用方注入；缺省 ⇒ 含 today 的分支不命中，不猜） */
+  /** 条件语言相对日期值位的基准日（调用方注入；缺省 ⇒ 含相对日期的分支不命中，不猜） */
   today?: string,
 ): AutomationEntry[] {
   const out: AutomationEntry[] = []

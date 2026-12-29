@@ -16,7 +16,7 @@ export function contentMatchesIn(...nodes: readonly (QueryNode | null | undefine
   const visit = (n: QueryNode): void => {
     if ('all' in n) n.all.forEach(visit)
     else if ('any' in n) n.any.forEach(visit)
-    else if ('text' in n && typeof n.text === 'object' && 'match' in n.text) out.push(n.text)
+    else if ('search' in n) out.push(n.search)
   }
   for (const n of nodes) if (n) visit(n)
   return out

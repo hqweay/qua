@@ -20007,7 +20007,7 @@ await check('T134 日记的自定义栏跟随今天：加一栏 ⇒ 推到明天
   await page.evaluate(
     ({ label, date }) => {
       const spec = {
-        where: { up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: '$self' } }] } },
+        where: { up: { prop: { id: '_date', eq: '$self' } } },
       }
       window.__qua.invoke('core.mount/add-local', { host: { kind: 'journal' }, label, spec })
       void date
@@ -27635,7 +27635,7 @@ await check('C1 相对日期：树上存表达式；锚只在日记页里出现�
     (day) =>
       window.__qua.invoke('core.query/create', {
         name: 'C批-相对日期',
-        spec: { where: { up: { today: { offset: 0 } } } },
+        spec: { where: { up: { prop: { id: '_date', eq: { rel: { days: 0 } } } } } },
         parentId: day,
       }),
     dayId,
@@ -27709,7 +27709,7 @@ await check('C1 相对日期：树上存表达式；锚只在日记页里出现�
     qid,
   )
   assert(
-    JSON.stringify(after?.where) === JSON.stringify({ up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: iso } }] } }),
+    JSON.stringify(after?.where) === JSON.stringify({ up: { prop: { id: '_date', eq: iso } } }),
     `固定日期应用后应是绝对形状：${JSON.stringify(after?.where)}`,
   )
   assert(after?.todayFrom === undefined, `锚已摘掉 ⇒ 不该回来：${JSON.stringify(after)}`)
@@ -39090,7 +39090,7 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
       window.__qua.invoke('core.view/set-filter', {
         owner: { kind: 'block', blockId: id },
         viewId: '',
-        filter: { text: { match: '不存在的词' } },
+        filter: { search: { match: '不存在的词' } },
       }),
     bid,
   )

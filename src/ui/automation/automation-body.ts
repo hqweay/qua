@@ -487,7 +487,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const triggerBaseText = (tr: AutomationTrigger): string => {
     if (tr === 'manual') return t('ui.automation.trigger.manual')
     if (isClickTrigger(tr)) return t('ui.automation.trigger.clickIcon', { prop: labelOfProp(tr.propId) })
-    // 日记时间口径：`{today}`（指定日）／`_date ≥ 今天`（今天及以后，未来日记提前建也算）
+    // 日记时间口径：`_date = 今天`（指定日）／`_date ≥ 今天`（今天及以后，未来日记提前建也算）
     const scope = tr.birth === true ? journalScopeOf(tr.query) : null
     if (scope === 'today') return t('ui.automation.trigger.todayJournal')
     if (scope === 'fromToday') return t('ui.automation.trigger.journalSinceToday')

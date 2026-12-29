@@ -2681,6 +2681,7 @@ export class MountArea {
   private atomLabel(atom: QuickFilterAtom): string {
     const typed = quickFilterAtomText(atom)
     if (typed !== null) return t('ui.filter.textWord', { q: typed })
+    if ('role' in atom) return t('ui.query.role.journal')
     const id = quickFilterAtomId(atom)
     const block = this.deps.kb.get(id)
     const label = block ? blockLabel(block, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')

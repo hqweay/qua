@@ -241,6 +241,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   const labelOf = (atom: QuickFilterAtom): string => {
     const typed = quickFilterAtomText(atom)
     if (typed !== null) return t('ui.filter.textWord', { q: typed })
+    if ('role' in atom) return t('ui.query.role.journal')
     const id = quickFilterAtomId(atom)
     const b = deps.kb.get(id)
     const label = b ? displayTextOf(b) || id.slice(-4) : id.slice(-4)

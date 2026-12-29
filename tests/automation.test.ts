@@ -1086,7 +1086,7 @@ test('事件⑦补：今天的日记出现时，把 Markdown 模板插到它之�
     name: '每日模板',
     def: {
       enabled: true,
-      triggers: [{ on: 'entered', birth: true, query: { today: { offset: 0 } } }],
+      triggers: [{ on: 'entered', birth: true, query: { prop: { id: '_date', eq: { rel: { days: 0 } } } } }],
       branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '## {{today}} 日记\n- 三件小事' } }] }],
     },
   })

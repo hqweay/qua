@@ -34,7 +34,7 @@ for (let mask = 1; mask < 2 ** ids.length; mask++) {
   const choice = paths.length === 1 ? paths[0] : paths.length === ids.length ? 'allPaths' : 'multiPaths'
   assert.equal(relationChoice(leaf.row).current, choice)
   const saved = specOfTree(draft)
-  const refs = paths.map((path) => ({ ref: { to: tagId, path } }))
+  const refs = paths.map((path) => ({ related: { to: tagId, path } }))
   assert.deepEqual(saved.where, paths.length === 1 ? refs[0] : { any: refs })
   const actual = kb.query(saved).map((hit) => hit.blockId)
   assert.deepEqual(actual.sort(), [...expected].sort(), paths.join(', '))

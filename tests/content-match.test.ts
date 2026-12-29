@@ -64,12 +64,12 @@ test('高亮标出的就是命中的字', () => {
 
 test('进了条件语言：能求值、能否定、写歪拒形、规范写法只有一种', () => {
   const ids = (where: QueryNode): string[] => runQuery({ where }, { blocks }).map((h) => h.blockId)
-  assert.deepEqual(ids({ text: { match: 'jihua' } }), ['a'])
-  assert.deepEqual(ids({ all: [{ text: { match: '会议' } }, { not: { text: { match: '周四' } } }] }), ['t-meeting'])
+  assert.deepEqual(ids({ search: { match: 'jihua' } }), ['a'])
+  assert.deepEqual(ids({ all: [{ search: { match: '会议' } }, { not: { search: { match: '周四' } } }] }), ['t-meeting'])
   assert.deepEqual(ids({ text: '会议' }), [], '存量的正文条件语义不变：不看标签')
-  assert.equal(isQueryNode({ text: { match: '  ' } }), false, '空词恒真，不许存')
-  assert.equal(isQueryNode({ text: { match: 'a', exact: false } }), false)
-  assert.deepEqual(canonicalNode({ text: { match: ' 计划   周会 ' } }), { text: { match: '计划 周会' } })
+  assert.equal(isQueryNode({ search: { match: '  ' } }), false, '空词恒真，不许存')
+  assert.equal(isQueryNode({ search: { match: 'a', exact: false } }), false)
+  assert.deepEqual(canonicalNode({ search: { match: ' 计划   周会 ' } }), { search: { match: '计划 周会' } })
 })
 
 test('拼音缓存装得下两万条以上的库：再搜一次不会全部重转', () => {
@@ -90,7 +90,7 @@ test('空引号不吞后面的词组；词里自带引号，存下去再读回�
 })
 
 test('汇总属性的条件里问「内容含…」也读得到标签名', () => {
-  const sum = mk('p-sum', '', { _aliases: ['会议数'], _kind: 'number', _rollup: { domain: { kind: 'children' }, measure: { kind: 'count', where: { text: { match: '会议' } } } } })
+  const sum = mk('p-sum', '', { _aliases: ['会议数'], _kind: 'number', _rollup: { domain: { kind: 'children' }, measure: { kind: 'count', where: { search: { match: '会议' } } } } })
   const forest = [...blocks, sum, { ...mk('host', '父'), children: [mk('k', '周四', { _tags: ['t-meeting'] })] } as Block]
   assert.deepEqual(runQuery({ where: { prop: { id: 'p-sum', gte: 1 } } }, { blocks: forest }).map((h) => h.blockId), ['host'])
 })

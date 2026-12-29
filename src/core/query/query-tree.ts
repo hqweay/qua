@@ -17,7 +17,7 @@
 import { matchWords } from '../search/content-match.ts'
 import { literalOf, type DraftOp } from './query-draft.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
-import { isRoleKind, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
+import { isRoleKind, relativeDaysOf, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
 import type { RelationPath } from './relation-path.ts'
 import { isTagPath, type TagPath } from './tag-paths.ts'
 import type { RefKind } from '../relations/relations.ts'
@@ -43,8 +43,8 @@ export type TreeRow =
    */
   | { kind: 'tag'; value: string; desc?: true }
   /**
-   * 内容行。`how` 给了 ＝ 正文、标签、属性里找这几个词（`{text:{match}}`，`value` 是空格分开的词）；
-   * 缺省 ＝ 存量写法：`value: ''` ＝ **有正文**，填了 ＝ 正文逐字包含。
+   * 内容行。`how` 给了 ＝ 在检索文档里找这几个词（`{search}`，`value` 是空格分开的词）；
+   * 缺省 ＝ 正文写法：`value: ''` ＝ **有正文**，填了 ＝ 正文逐字包含。
    */
   | { kind: 'text'; value: string; how?: 'smart' | 'exact' }
   | { kind: 'prop'; field: string; op: DraftOp; value: string }
@@ -76,9 +76,9 @@ export type TreeRow =
   /**
    * **某一天**（日记身份）：三种值形态，拼回去各是一种既有原子。
    *
-   * · `date` 是日期串 ⇒ `{all:[{role:'journal'},{prop:{_date,eq:日期}}]}`；
-   * · `date === '$self'` ⇒ 同一条但 `eq:'$self'`（宿主那一天）；
-   * · `rel` 有值 ⇒ `{today:{offset}}`（**存表达式**，隔天求值自然换一天）。
+   * · `date` 是日期串 ⇒ `{prop:{_date,eq:日期}}`；
+   * · `date === '$self'` ⇒ `{prop:{_date,eq:'$self'}}`（宿主那一天）；
+   * · `rel` 有值 ⇒ `{prop:{_date,eq:{rel:{days}}}}`（**存表达式**，隔天求值自然换一天）。
    *
    * ⚠️ 它不是「方向行」：方向是节点上的独立一格（`TreeLeaf.dir`／`TreeGroup.dir`），
    *    「某一天之下」＝ 这一行挂上「上级」。
@@ -146,7 +146,7 @@ export interface TreeDraft {
   limit?: number
   /** 成员顺序（多键，按数组序生效）；树不再编辑它（抬头排序编辑器是唯一入口），只随往返保全 */
   sort?: SortKey[]
-  /** `{today}` 的基准锚（抬头那颗「按本页日期」）；树自己不编辑它，只随往返保全 */
+  /** 相对日期值位的基准锚（抬头那颗「按本页日期」）；树自己不编辑它，只随往返保全 */
   todayFrom?: 'host'
 }
 
@@ -219,16 +219,14 @@ function tagPathGroupRow(node: Extract<QueryNode, { any: QueryNode[] }>): Extrac
   const paths: TagPath[] = []
   const seen = new Set<TagPath>()
   for (const child of node.any) {
-    if (!('ref' in child) || Reflect.ownKeys(child).length !== 1 || typeof child.ref === 'string') return null
-    const ref = child.ref
-    const keys = Reflect.ownKeys(ref)
-    if (keys.length !== 2 || !keys.includes('to') || !keys.includes('path')) return null
-    if (typeof ref.to !== 'string' || ref.to.trim() === '' || !isTagPath(ref.path)) return null
-    if (target !== undefined && target !== ref.to) return null
-    if (seen.has(ref.path)) return null
-    seen.add(ref.path)
-    target = ref.to
-    paths.push(ref.path)
+    if (!('related' in child) || Reflect.ownKeys(child).length !== 1) return null
+    const rel = child.related
+    if (Object.keys(rel).length !== 2 || typeof rel.to !== 'string' || rel.to.trim() === '' || !isTagPath(rel.path)) return null
+    if (target !== undefined && target !== rel.to) return null
+    if (seen.has(rel.path)) return null
+    seen.add(rel.path)
+    target = rel.to
+    paths.push(rel.path)
   }
   return target === undefined ? null : tagPathRowOfValid(target, paths)
 }
@@ -248,23 +246,20 @@ function dirNode(dir: TreeDir, inner: QueryNode): QueryNode {
 }
 
 /**
- * **某一天**这一行的形状：`{all:[{role:'journal'},{prop:{_date,eq}}]}`（顺序写死）与
- * `{today:{offset}}`。
+ * **某一天**这一行的形状：`{prop:{id:'_date',eq}}`。
  *
- * ⚠️ 顺序只认 `[role, _date]`：反过来的 `all` 语义相同但字节不同，重排会改 `specKey`
- * —— 那种形状走 JSON，不在树上假装能编辑。
+ * 天是**身份**（`{role:'journal'}`），日期是它的一个属性值；「某一天之下」＝
+ * `{up:{prop:{_date,eq}}}`，不把两者合成一个原子，也不要求候选块自己带角色。
+ * 相对日期存在值位里（`eq:{rel:{days:N}}`），隔天求值自然换一天。
  */
 function dayRowOf(node: QueryNode): TreeRow | null {
-  if ('today' in node) {
-    return Number.isFinite(node.today.offset) ? { kind: 'day', date: '', rel: node.today.offset } : null
-  }
-  if (!('all' in node) || node.all.length !== 2) return null
-  const [first, second] = node.all
-  if (!first || !second) return null
-  if (!('role' in first) || first.role !== 'journal') return null
-  if (!('prop' in second) || second.prop.id !== '_date') return null
-  if (!('eq' in second.prop) || typeof second.prop.eq !== 'string') return null
-  return { kind: 'day', date: second.prop.eq }
+  if (!('prop' in node) || node.prop.id !== '_date') return null
+  const keys = Object.keys(node.prop)
+  if (keys.length !== 2 || !('eq' in node.prop)) return null
+  if (typeof node.prop.eq === 'string') return { kind: 'day', date: node.prop.eq }
+  const days = relativeDaysOf(node.prop.eq)
+  if (days !== undefined) return { kind: 'day', date: '', rel: days }
+  return null
 }
 
 /** 时间范围认哪两个引擎属性（其它 prop id 不归这一行） */
@@ -338,16 +333,18 @@ export function treeRowOf(node: QueryNode): TreeRow | null {
    * 空串是**拒形**（contains '' 恒真）：拆不动返回 null，不许把它拆成空值行——
    * 那样拼回去会变成 `{text:{nonempty:true}}`，语义被悄悄改写。
    */
+  if ('search' in node) {
+    return { kind: 'text', value: node.search.match, how: node.search.exact === true ? 'exact' : 'smart' }
+  }
   if ('text' in node) {
     if (typeof node.text === 'string') return node.text === '' ? null : { kind: 'text', value: node.text }
-    if ('match' in node.text) return { kind: 'text', value: node.text.match, how: node.text.exact === true ? 'exact' : 'smart' }
     return { kind: 'text', value: '' }
   }
   /** 只认真值档：`{children:false}` 是拒形（否定走 `not`），拆不动 */
   if ('children' in node && node.children === true) return { kind: 'children' }
+  if ('related' in node) return { kind: 'ref', target: node.related.to, path: node.related.path }
   if ('ref' in node) {
     if (typeof node.ref === 'string') return { kind: 'ref', target: node.ref }
-    if (node.ref.path !== undefined && node.ref.to) return { kind: 'ref', target: node.ref.to, path: node.ref.path }
     /**
      * 对象形态分两半：**缺 `to`**（不限目标）可编辑——值位「目标」就是空的，
      * 拼回去还是对象；**有 `kind` 收窄**的指名目标也可编辑（拼回带 kind 的对象，
@@ -471,7 +468,7 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
   }
   if (row.kind === 'text' && row.how !== undefined) {
     if (matchWords(row.value).length === 0) return null
-    return { text: row.how === 'exact' ? { match: row.value, exact: true } : { match: row.value } }
+    return { search: row.how === 'exact' ? { match: row.value, exact: true } : { match: row.value } }
   }
   if (row.kind === 'text') return row.value.trim() === '' ? { text: { nonempty: true } } : { text: row.value }
   if (row.kind === 'children') return { children: true }
@@ -479,9 +476,9 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
     const target = row.target.trim()
     if (row.paths !== undefined) {
       if (target === '') return null
-      return { any: row.paths.map(path => ({ ref: { to: target, path } })) }
+      return { any: row.paths.map(path => ({ related: { to: target, path } })) }
     }
-    if (row.path) return target ? { ref: { to: target, path: row.path } } : null
+    if (row.path) return target ? { related: { to: target, path: row.path } } : null
     if (target !== '') return row.kinds ? { ref: { to: target, kind: row.kinds } } : { ref: target }
     return row.kinds ? { ref: { kind: row.kinds } } : { ref: {} }
   }
@@ -497,12 +494,10 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
   if (row.kind === 'role') return { role: row.role }
   if (row.kind === 'asset') return { asset: row.value }
   if (row.kind === 'day') {
-    if (row.date === SELF) return { all: [{ role: 'journal' }, { prop: { id: '_date', eq: SELF } }] }
-    // 相对：存表达式（`{today:{offset}}`），不把任何一天的日期写进条件
-    if (row.rel !== undefined) return { today: { offset: row.rel } }
-    return row.date.trim() === ''
-      ? null
-      : { all: [{ role: 'journal' }, { prop: { id: '_date', eq: row.date } }] }
+    if (row.date === SELF) return { prop: { id: '_date', eq: SELF } }
+    // 相对：存表达式（`{rel:{days}}`），不把任何一天的日期写进条件
+    if (row.rel !== undefined) return { prop: { id: '_date', eq: { rel: { days: row.rel } } } }
+    return row.date.trim() === '' ? null : { prop: { id: '_date', eq: row.date } }
   }
   if (row.kind === 'stamp') {
     // 相对窗：存**表达式**（`{rel:{days}}`），求值对 env.today 现算——写死日期隔天就说谎

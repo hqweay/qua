@@ -433,7 +433,7 @@ export interface KbClient {
   annosOf(id: string): readonly Anno[]
 
   /**
-   * 求值一次。`today` 是 `{today}` 原子（相对日期）的基准日——由调用方注入，
+   * 求值一次。`today` 是相对日期值位（`{rel:{days}}`）的基准日——由调用方注入，
    * 不在这层读时钟（求值要保持「同样输入同样输出」）。
    */
   query(

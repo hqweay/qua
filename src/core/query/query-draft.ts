@@ -11,18 +11,31 @@
  *    平铺草稿退役：两套投影必然分叉，留一份就够。
  */
 import { type PropKind } from '../props/props.ts'
-import type { SystemFieldDecl } from '../props/fields.ts'
+import type { FieldOp, SystemFieldDecl } from '../props/fields.ts'
 
 /** 属性条件的算子（与 `PropOp` 一一对应；`empty` 与 `exists` 是两件事） */
-export type DraftOp = 'eq' | 'neq' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' | 'empty'
+export type DraftOp = FieldOp
 
 export const DRAFT_OPS: readonly DraftOp[] = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'exists', 'empty']
 
 /**
- * `select` 只认这四个算子：值是选项块 id，大小比较与「包含」对它没有意义
- * （`contains` 等 **multi-select** 来了再开，那时它判「数组任一元素」）。
+ * 各 kind 的算子矩阵：每一档只给有意义的比较方式。
+ * 多值字段的 `eq`/`neq` 已按包含判，不需要另开 `contains` 做伪操作。
  */
 export const SELECT_OPS: readonly DraftOp[] = ['eq', 'neq', 'exists', 'empty']
+const CHECKBOX_OPS: readonly DraftOp[] = ['eq', 'neq', 'exists']
+const REF_OPS: readonly DraftOp[] = ['eq', 'neq', 'exists', 'empty']
+const ASSET_OPS: readonly DraftOp[] = ['eq', 'neq', 'contains', 'exists', 'empty']
+const ORDER_OPS: readonly DraftOp[] = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'exists', 'empty']
+const KIND_OPS: Record<PropKind, readonly DraftOp[]> = {
+  text: DRAFT_OPS,
+  number: ORDER_OPS,
+  date: ORDER_OPS,
+  checkbox: CHECKBOX_OPS,
+  select: SELECT_OPS,
+  ref: REF_OPS,
+  asset: ASSET_OPS,
+}
 
 /**
  * 这一行**能问**哪些算子（按字段 kind 收窄，再按字段声明上的两格收一遍）。
@@ -43,11 +56,12 @@ export const SELECT_OPS: readonly DraftOp[] = ['eq', 'neq', 'exists', 'empty']
 export function opsFor(
   kind: PropKind | undefined,
   current: DraftOp | undefined,
-  decl?: Pick<SystemFieldDecl, 'mandatory' | 'ownerType'>,
+  decl?: Pick<SystemFieldDecl, 'mandatory' | 'ownerType' | 'ops'>,
 ): readonly DraftOp[] {
   const cur = current ?? 'eq'
-  let allow: readonly DraftOp[] =
-    kind === 'checkbox' ? DRAFT_OPS.filter((o) => o !== 'empty') : kind === 'select' ? SELECT_OPS : DRAFT_OPS
+  let allow: readonly DraftOp[] = kind === undefined ? DRAFT_OPS : KIND_OPS[kind]
+  const declaredOps = decl?.ops
+  if (declaredOps !== undefined) allow = allow.filter((o) => declaredOps.includes(o))
   if (decl?.mandatory === true) allow = allow.filter((o) => o !== 'exists' && o !== 'empty')
   else if (decl?.ownerType !== undefined) allow = allow.filter((o) => o !== 'empty')
   return allow.includes(cur) ? allow : [...allow, cur]

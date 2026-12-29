@@ -94,10 +94,10 @@ export interface AutomationEngineDeps {
   /** Pure notification for recipe-backed rules; no steps are run for them. */
   onAiRecipeHit?: (hit: { ruleId: string; recipeId: string; targetIds: string[] }) => void
   /**
-   * **条件语言里 `{today}` 的基准日**（`YYYY-MM-DD`）。每次 reaction 取一次，
+   * **条件语言里相对日期值位的基准日**（`YYYY-MM-DD`）。每次 reaction 取一次，
    * 同一次触发里所有求值说同一天；缺省系统今天（测试可注入固定日期）。
    *
-   * 为什么引擎必须给：`{today}` 在缺基准时恒不命中（求值器不猜一个「今天」），
+   * 为什么引擎必须给：相对日期在缺基准时恒不命中（求值器不猜一个「今天」），
    * 「今天的日记出现时」这类诞生触发器就是靠它收窄的。
    */
   today?: () => string

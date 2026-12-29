@@ -20,7 +20,7 @@
  * 分母不是「分子的一种配置」：`sum/sum`（工时进度）与 `count/count` 用同一个形状。
  */
 import { isPropDefBlock, type Block } from './model/model.ts'
-import type { QueryNode } from './query/query.ts'
+import { isQueryNode, type QueryNode } from './query/query.ts'
 import { declaredFieldIds, ownPropIds, readField, ROLLUP_PROP, type FieldTable } from './props/props.ts'
 import { tagIdsOf } from './identity/tags.ts'
 import { passThroughRefTarget } from './relations/transparent-ref.ts'
@@ -125,8 +125,8 @@ function readDomain(v: unknown): RollupDomain | undefined {
 /** 一个 part：度量 ＋ 可选条件（形状错误的 `where` 让整条 part 失效） */
 function readPart(v: unknown): RollupPart | undefined {
   if (!isRecord(v)) return undefined
-  if (v.where !== undefined && !isRecord(v.where)) return undefined
-  const where = v.where !== undefined ? { where: v.where as QueryNode } : {}
+  if (v.where !== undefined && !isQueryNode(v.where)) return undefined
+  const where: { where?: QueryNode } = v.where !== undefined ? { where: v.where } : {}
   if (v.kind === 'count') return { kind: 'count', ...where }
   if (v.kind === 'sum' || v.kind === 'avg' || v.kind === 'min' || v.kind === 'max') {
     return typeof v.prop === 'string' && v.prop !== '' ? { kind: v.kind, prop: v.prop, ...where } : undefined

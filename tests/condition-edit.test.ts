@@ -77,7 +77,7 @@ test('收拾结构不改意思：空组摘掉', () => {
 })
 
 test('内容行往返不变；空词是没填完，存量的正文条件不被改写', () => {
-  for (const node of [{ text: { match: '计划 周会' } }, { text: { match: '计划', exact: true } }, { text: '计划' }, { text: { nonempty: true } }] as QueryNode[]) {
+  for (const node of [{ search: { match: '计划 周会' } }, { search: { match: '计划', exact: true } }, { text: '计划' }, { text: { nonempty: true } }] as QueryNode[]) {
     assert.deepEqual(where(draftOf(node)), node)
   }
   assert.equal(treeNodeOfRow({ kind: 'text', value: ' ', how: 'smart' }), null)
@@ -141,7 +141,7 @@ test('排序：点一下按它排，再点换方向；时间类先看新的', ()
 
 test('高亮只取正着问的词：被排除的不标', () => {
   const m = { match: '计划' }
-  assert.deepEqual(contentMatchesIn({ all: [{ text: m }, { not: { text: { match: '周会' } } }] }, null), [m])
+  assert.deepEqual(contentMatchesIn({ all: [{ search: m }, { not: { search: { match: '周会' } } }] }, null), [m])
 })
 
 test('改过之后只剩一条：按单条存，不多包一层', () => {
@@ -207,7 +207,7 @@ test('整条是「任意一条」：收成最外层里的一组，再加一条�
   assert.deepEqual(specOfTree(d).where, { all: [any, { tag: 'b' }] })
 })
 
-const tagPathAtom = (target: string, path: TagPath): QueryNode => ({ ref: { to: target, path } })
+const tagPathAtom = (target: string, path: TagPath): QueryNode => ({ related: { to: target, path } })
 
 test('同目标的多个标签路径折成一行，原样往返为 any；单条仍用原 path 形状', () => {
   const paths = ['pageChildren', 'pageDescendants', 'tagBacklinks'] as const satisfies readonly TagPath[]
@@ -281,7 +281,7 @@ test('折叠 any 仍由森林与内存索引求值；外层标签条件取交集
 })
 
 test('空查询的「无命中」不决定续加方式，顶部加条件取交集，行尾「或」才取并集', () => {
-  const scope = { ref: { to: 'anime', path: 'pageDescendants' } } as const
+  const scope = { related: { to: 'anime', path: 'pageDescendants' } } as const
   const watch = { tag: 'watch' }
   for (const where of [{ any: [] }, { all: [] }]) {
     const draft = treeOfSpec({ where, limit: 20 })!

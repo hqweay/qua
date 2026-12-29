@@ -1063,7 +1063,7 @@ test('改默认规则：只加条件就仍跟着默认走，动了默认那几�
   const forest = [tag]
   const base = derivedRuleOf(tag, forest, 'membersRefs')
   assert.deepEqual(base, { any: [{ tag: tag.id }, { ref: '$self' }] }, '没改过：看到的就是默认规则')
-  const word: QueryNode = { text: { match: '计划' } }
+  const word: QueryNode = { search: { match: '计划' } }
   assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', { all: [base, word] }), { where: null, filter: word })
   assert.deepEqual(derivedRulePatch(tag, forest, 'membersRefs', base), { where: null, filter: null }, '改回原样＝什么都不存')
   // 默认规则删掉、只剩一个词：搜的是整个库
@@ -1075,7 +1075,7 @@ test('改默认规则：只加条件就仍跟着默认走，动了默认那几�
 test('默认规则与加的条件拼成一条再拆回来，每一栏都不走样', () => {
   const tag = { ...mkTagBlock('项目'), props: { _aliases: ['项目'], _lists: ['tag'], _tags: ['x'] } }
   const day = b('j', '', { props: { _date: '2026-10-26' } })
-  const filter: QueryNode = { all: [{ text: { match: '计划' } }, { not: { tag: 'y' } }] }
+  const filter: QueryNode = { all: [{ search: { match: '计划' } }, { not: { tag: 'y' } }] }
   for (const host of [tag, day]) {
     for (const { source } of derivedEntriesOf(host)) {
       const rule = derivedRuleOf(host, [host], source, { filter })

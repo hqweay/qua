@@ -334,7 +334,7 @@ export function mentionsContentAtoms(node: QueryNode): boolean {
   let hit = false
   visitTriggerQuery(node, (n, ctx) => {
     if (ctx.scope !== 'self') return
-    if ('text' in n || 'mark' in n || 'link' in n || 'ref' in n) {
+    if ('text' in n || 'search' in n || 'mark' in n || 'link' in n || 'ref' in n || 'related' in n) {
       hit = true
       return false
     }

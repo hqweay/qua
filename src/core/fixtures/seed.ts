@@ -1173,7 +1173,7 @@ export function seedJournalMounts(): MountEntry[] {
         where: {
           all: [
             // 「这一天下面」＝ 某个祖先既是日记块、日期又等于宿主那一天（`$self` 解析成宿主的 `_date`）
-            { up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: '$self' } }] } },
+            { up: { prop: { id: '_date', eq: '$self' } } },
             // 「还没关」＝ 不是「完成」也不是「放弃」（两者都是终态，见「本页的待办」）
             { prop: { id: TASK_STATUS_PROP_ID, neq: TASK_STATUS_DONE_ID } },
             { prop: { id: TASK_STATUS_PROP_ID, neq: TASK_STATUS_ABANDONED_ID } },

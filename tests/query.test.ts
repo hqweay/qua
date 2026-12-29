@@ -117,7 +117,7 @@ function fixture() {
  * 也不改变候选集；天自己不会入选（自己的祖先链里没有自己）。
  */
 function dayPath(date: string): QueryNode {
-  return { up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: date } }] } }
+  return { up: { prop: { id: '_date', eq: date } } }
 }
 
 test('标签按**归属**判定（不扫文本）：正文里写 #todo 不成标签', () => {
@@ -596,7 +596,7 @@ test('属性条件问得到身份位：类型／日期／定义种类都是 prop
     runQuery({ where: { prop: { id: '_kind', eq: 'date' } } }, { blocks }).map((h) => h.blockId),
     ['d'],
   )
-  assert.deepEqual(runQuery({ where: { prop: { id: '_kind', exists: true } } }, { blocks }).map((h) => h.blockId), ['d'])
+  assert.deepEqual(runQuery({ where: { role: 'schema' } }, { blocks }).map((h) => h.blockId), ['d'])
 })
 
 test('系统槽条件逐项问模型判据：`_date` 空串不算日记、`_tags` 只认活着的标签、引擎属性读块字段', () => {
@@ -627,16 +627,16 @@ test('系统槽条件逐项问模型判据：`_date` 空串不算日记、`_tags
   const blocks = [blank, day, tagged, orphan, named, plain, def, tag, dead]
   const ids = (where: QueryNode) => runQuery({ where }, { blocks }).map((h) => h.blockId)
 
-  // `_date`：存在性 == `isJournalBlock`（空串不算），值就是那一格
-  assert.deepEqual(ids({ prop: { id: '_date', exists: true } }), ['day'])
+  // `_date`：身份问 `{role:'journal'}`（空串不算），日期值问 `_date` 属性
+  assert.deepEqual(ids({ role: 'journal' }), ['day'])
   assert.deepEqual(ids({ prop: { id: '_date', eq: '2026-10-20' } }), ['day'])
 
   // `_kind`：定义块的唯一判据（`mkPropDef` 的 `_kind`），标签块不算
-  assert.deepEqual(ids({ prop: { id: '_kind', exists: true } }), [def.id])
+  assert.deepEqual(ids({ role: 'schema' }), [def.id])
 
   // `_tags`：「有标签」＝有一个**画得出来**的标签（悬空归属不画 ⇒ 也不算）
   assert.deepEqual(ids({ prop: { id: '_tags', exists: true } }), ['tagged'])
-  assert.deepEqual(ids({ prop: { id: '_tags', eq: tag.id } }), ['tagged'], '多值按包含判')
+  assert.deepEqual(ids({ tag: tag.id }), ['tagged'], '归属按标签块 id，多值按包含判')
 
   // `_aliases`：地址数组；`eq` 收名字（标签块自己也有地址）
   assert.deepEqual(ids({ prop: { id: '_aliases', exists: true } }), ['named', tag.id])
@@ -649,8 +649,8 @@ test('系统槽条件逐项问模型判据：`_date` 空串不算日记、`_tags
 
   // 两条求值路径同解（系统槽的读法住在 `readField`，索引路径共用同一份判定）
   const systemSpecs: QuerySpec[] = [
-    { where: { prop: { id: '_date', exists: true } } },
-    { where: { prop: { id: '_tags', eq: tag.id } } },
+    { where: { role: 'journal' } },
+    { where: { tag: tag.id } },
     { where: { prop: { id: ENGINE_CREATED, gt: now } } },
   ]
   for (const spec of systemSpecs) assertSameHits(spec, blocks)
@@ -767,9 +767,9 @@ test('readSpec：读不出的条件返回 null（旧库里已删的原子不许�
 })
 
 test('canonicalSpec：`exists` 要能存活下来（漏了这一支 = 存进 _query 就被丢掉）', () => {
-  const spec: QuerySpec = { where: { prop: { id: '_kind', exists: true } } }
+  const spec: QuerySpec = { where: { prop: { id: '_tags', exists: true } } }
   assert.deepEqual(canonicalSpec(spec), spec)
-  assert.equal(JSON.stringify(canonicalSpec(spec)), '{"where":{"prop":{"id":"_kind","exists":true}}}')
+  assert.equal(JSON.stringify(canonicalSpec(spec)), '{"where":{"prop":{"id":"_tags","exists":true}}}')
   // 两种形态原样带走：不补默认值（补了 `eq` 与 `exists` 的两种写法就不再等价）
   const eqSpec: QuerySpec = { where: { prop: { id: '_kind', eq: 'date' } } }
   assert.equal(JSON.stringify(canonicalSpec(eqSpec)), '{"where":{"prop":{"id":"_kind","eq":"date"}}}')
@@ -1167,43 +1167,45 @@ test('runQuery：保留键能排序——created/modified 是块字段，refCoun
   assert.deepEqual(rand, randAgain, '同一种子同一序')
 })
 
-/* ------------------------------------------------------------ C 批：相对日期（`{today}` 原子 ＋ 宿主锚） */
+/* ------------------------------------------------------------ C 批：相对日期（值位表达式 ＋ 宿主锚） */
+
+const relativeDate = (days: number): QueryNode => ({ prop: { id: '_date', eq: { rel: { days } } } })
 
 test('相对日期：同一份 spec 换一个基准日，结果就换一批（没固化成字面量）', () => {
   const { blocks } = fixture()
   // j1 的 `_date` 是 2026-10-20；「今天」由调用方注入，不在这里读时钟
-  const spec: QuerySpec = { where: { today: { offset: 0 } } }
+  const spec: QuerySpec = { where: relativeDate(0) }
   assert.deepEqual(runQuery(spec, { blocks, today: '2026-10-20' }).map((h) => h.blockId), ['j1'])
   assert.deepEqual(runQuery(spec, { blocks, today: '2026-10-21' }), [], '隔天同一个「今天」不再是那一天')
   // 偏移走本地日历：基准 10-21 往回一天就是 10-20
-  assert.deepEqual(runQuery({ where: { today: { offset: -1 } } }, { blocks, today: '2026-10-21' }).map((h) => h.blockId), ['j1'])
+  assert.deepEqual(runQuery({ where: relativeDate(-1) }, { blocks, today: '2026-10-21' }).map((h) => h.blockId), ['j1'])
   // 非日记块没有 `_date`：正文再像日期也不命中
-  assert.deepEqual(runQuery({ where: { today: { offset: 0 } } }, { blocks, today: '2026-10-20' }).map((h) => h.blockId), ['j1'])
+  assert.deepEqual(runQuery({ where: relativeDate(0) }, { blocks, today: '2026-10-20' }).map((h) => h.blockId), ['j1'])
 })
 
 test('相对日期：没有基准就不命中（不偷偷接时钟）', () => {
   const { blocks } = fixture()
-  assert.deepEqual(runQuery({ where: { today: { offset: 0 } } }, { blocks }), [])
+  assert.deepEqual(runQuery({ where: relativeDate(0) }, { blocks }), [])
 })
 
-test('相对日期包进方向原子：`{up:{today}}` ＝ 那一天之下的块', () => {
+test('相对日期包进方向原子：`{up:{prop:{_date,eq:{rel}}}}` ＝ 那一天之下的块', () => {
   const { blocks } = fixture()
-  const hits = runQuery({ where: { up: { today: { offset: 0 } } } }, { blocks, today: '2026-10-20' })
+  const hits = runQuery({ where: { up: relativeDate(0) } }, { blocks, today: '2026-10-20' })
   assert.deepEqual(hits.map((h) => h.blockId), ['j1a', 'j1b'])
   assert.equal(hits.some((h) => h.blockId === 'j1'), false, '天自己不会入选（up 不含自己）')
 })
 
 test('相对日期：两条求值路径同解', () => {
   const { blocks } = fixture()
-  const spec: QuerySpec = { where: { up: { today: { offset: 0 } } } }
+  const spec: QuerySpec = { where: { up: relativeDate(0) } }
   assert.deepEqual(queryByIndex(rebuild(blocks), blocks, spec, { today: '2026-10-20' }), runQuery(spec, { blocks, today: '2026-10-20' }))
 })
 
 test('锚：resolveTodayBase 三态（宿主那一天／宿主没日期退回系统今天／没锚）', () => {
-  const anchored: QuerySpec = { where: { today: { offset: 0 } }, todayFrom: 'host' }
+  const anchored: QuerySpec = { where: relativeDate(0), todayFrom: 'host' }
   assert.equal(resolveTodayBase(anchored, '2026-10-20', '2026-11-07'), '2026-10-20')
   assert.equal(resolveTodayBase(anchored, undefined, '2026-11-07'), '2026-11-07', '宿主没有日期 ⇒ 缺省语义（系统今天），不是空集')
-  assert.equal(resolveTodayBase({ where: { today: { offset: 0 } } }, '2026-10-20', '2026-11-07'), '2026-11-07', '没锚 ＝ 系统今天')
+  assert.equal(resolveTodayBase({ where: relativeDate(0) }, '2026-10-20', '2026-11-07'), '2026-11-07', '没锚 ＝ 系统今天')
 })
 
 test('冻结键把基准日算进去：跨天之后冻结结果算过期', () => {
@@ -1211,18 +1213,23 @@ test('冻结键把基准日算进去：跨天之后冻结结果算过期', () =>
   assert.equal(contextKey({ selfId: 'x' }), contextKey({ selfId: 'x', today: undefined }), '没有相对日期的查询不带这一格')
 })
 
-test('isQueryNode / canonical / isQuerySpec：today 原子与 todayFrom 锚', () => {
-  assert.equal(isQueryNode({ today: { offset: 0 } }), true)
-  assert.equal(isQueryNode({ today: { offset: -3 } }), true)
-  assert.equal(isQueryNode({ today: { offset: 'x' } }), false)
-  assert.equal(isQueryNode({ today: {} }), false)
-  assert.equal(isQueryNode({ today: null }), false)
-  assert.deepEqual(canonicalSpec({ where: { today: { offset: 2 } } }), { where: { today: { offset: 2 } } })
+test('isQueryNode / canonical / isQuerySpec：相对日期值位与 todayFrom 锚', () => {
+  assert.equal(isQueryNode(relativeDate(0)), true)
+  assert.equal(isQueryNode(relativeDate(-3)), true)
+  assert.equal(isQueryNode({ prop: { id: '_date', eq: { rel: { days: 'x' } } } }), false)
+  assert.equal(isQueryNode({ prop: { id: '_date', eq: { rel: {} } } }), false)
+  assert.equal(isQueryNode({ today: { offset: 0 } }), false, '时间不是独立原子')
+  assert.equal(isQueryNode({ text: { match: '计划' } }), false, '检索走 search，正文只答包含与有正文')
+  assert.equal(isQueryNode({ ref: { to: 'x', path: 'children' } }), false, '路径走 related，ref 只答引用边')
+  assert.equal(isQueryNode({ prop: { id: 'p', eq: 1, neq: 2 } }), false, '一条属性条件恰好一个算子')
+  assert.equal(isQueryNode({ role: 'page', tag: 't' }), false, '顶层恰好一个键')
+  const spec: QuerySpec = { where: relativeDate(2) }
+  assert.deepEqual(canonicalSpec(spec), spec)
   assert.deepEqual(
-    JSON.parse(JSON.stringify(canonicalSpec({ where: { today: { offset: 0 } }, todayFrom: 'host' }))),
-    { where: { today: { offset: 0 } }, todayFrom: 'host' },
+    JSON.parse(JSON.stringify(canonicalSpec({ where: relativeDate(0), todayFrom: 'host' }))),
+    { where: relativeDate(0), todayFrom: 'host' },
   )
-  assert.equal(isQuerySpec({ where: { today: { offset: 0 } }, todayFrom: 'nope' }), false, '锚只有一种取值')
+  assert.equal(isQuerySpec({ where: relativeDate(0), todayFrom: 'nope' }), false, '锚只有一种取值')
 })
 
 test('role 条件按值分发：page 问「露面里有没有 page」，未知值不命中', () => {

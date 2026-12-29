@@ -7,6 +7,15 @@ import assert from 'node:assert/strict'
 import { migratePrefs } from '../../src/core/migrations/prefs.ts'
 import { normalizePrefs } from '../../src/core/storage/prefs.ts'
 
+test('filterPresets 旧条件原子迁到当前形状', () => {
+  const out = migratePrefs({
+    filterPresets: [{ id: 'f1', name: '旧筛选', where: { today: { offset: 0 } } }],
+  }) as { filterPresets: { where: unknown }[] }
+  assert.deepEqual(out.filterPresets[0]?.where, { prop: { id: '_date', eq: { rel: { days: 0 } } } })
+  const stable = { filterPresets: [{ id: 'f2', name: '新筛选', where: { search: { match: '计划' } } }] }
+  assert.equal(migratePrefs(stable), stable, '当前形状不改写')
+})
+
 test('calendar.weekNumbers 旧 boolean 迁到当前 auto；当前 auto/off 原样；坏输入不碰', () => {
   assert.deepEqual(migratePrefs({ calendar: { weekNumbers: false, lunar: false } }), {
     calendar: { weekNumbers: 'auto', lunar: false },

@@ -36,7 +36,7 @@ test('普通叶子：标签／正文／属性按人话读', () => {
 
 test('属性：定义不在了说「属性已删除」；系统槽用它的显示名', () => {
   assert.deepEqual(chips({ prop: { id: 'gone', eq: 1 } }), ['属性已删除 ＝ 1'])
-  assert.deepEqual(chips({ prop: { id: '_date', eq: '2026-10-20' } }), ['日记日期 ＝ 2026-10-20'])
+  assert.deepEqual(chips({ prop: { id: '_date', gte: '2026-10-20' } }), ['日记日期 ≥ 2026-10-20'])
 })
 
 test('`select` 的值是选项 id：chip 要显示选项名（判据按字段 kind）', () => {
@@ -69,15 +69,12 @@ test('引用／这一块／角色：这些形状以前一律是「复合条件�
 })
 
 test('某一天：固定日期／相对／与所在块同一天', () => {
+  assert.deepEqual(chips({ prop: { id: '_date', eq: '2026-10-20' } }), ['2026-10-20 那天'])
+  assert.deepEqual(chips({ prop: { id: '_date', eq: { rel: { days: 0 } } } }), ['今天'])
+  assert.deepEqual(chips({ prop: { id: '_date', eq: { rel: { days: 2 } } } }), ['今天 +2 天'])
+  assert.deepEqual(chips({ prop: { id: '_date', eq: { rel: { days: -1 } } } }), ['今天 -1 天'])
   assert.deepEqual(
-    chips({ all: [{ role: 'journal' }, { prop: { id: '_date', eq: '2026-10-20' } }] }),
-    ['2026-10-20 那天'],
-  )
-  assert.deepEqual(chips({ today: { offset: 0 } }), ['今天'])
-  assert.deepEqual(chips({ today: { offset: 2 } }), ['今天 +2 天'])
-  assert.deepEqual(chips({ today: { offset: -1 } }), ['今天 -1 天'])
-  assert.deepEqual(
-    chips({ up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: '$self' } }] } }),
+    chips({ up: { prop: { id: '_date', eq: '$self' } } }),
     ['在…之下 · 与所在块同一天'],
   )
 })

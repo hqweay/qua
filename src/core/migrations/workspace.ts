@@ -9,6 +9,7 @@ import { derivedId } from '../model/ids.ts'
 import { LIBRARY_ROOT_ID } from '../library/library.ts'
 import { foldersToDocsInBlocks } from './library-folders.ts'
 import { mergeLegacyRefFlavor } from './ref-flavor-legacy.ts'
+import { migrateQueryProps } from './query-conditions.ts'
 
 type RawRecord = Record<string, unknown>
 
@@ -91,6 +92,25 @@ function migrateLegacyEmbeds(blocks: readonly unknown[]): { blocks: unknown[]; c
   return { blocks: blocks.map(rewrite), changed }
 }
 
+function migrateQueryBlocks(blocks: readonly unknown[]): { blocks: unknown[]; changed: boolean } {
+  let changed = false
+  const rewrite = (node: unknown): unknown => {
+    const b = asRecord(node)
+    if (!b) return node
+    const children = Array.isArray(b.children) ? b.children.map(rewrite) : b.children
+    const props = b.props === undefined ? b.props : migrateQueryProps(b.props)
+    const local = children !== b.children || props !== b.props
+    if (!local) return node
+    changed = true
+    return {
+      ...b,
+      ...(children !== b.children ? { children } : {}),
+      ...(props !== b.props ? { props } : {}),
+    }
+  }
+  return { blocks: blocks.map(rewrite), changed }
+}
+
 export function migrateWorkspace(raw: unknown, target: number): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const ws = raw as Record<string, unknown>
@@ -115,6 +135,12 @@ export function migrateWorkspace(raw: unknown, target: number): unknown {
       const migrated = migrateLegacyEmbeds(cur.blocks)
       cur = { ...cur, version: 65, ...(migrated.changed ? { blocks: migrated.blocks } : {}) }
     } else cur = { ...cur, version: 65 }
+  }
+  if (cur.version === 65 && target >= 66) {
+    if (Array.isArray(cur.blocks)) {
+      const migrated = migrateQueryBlocks(cur.blocks)
+      cur = { ...cur, version: 66, ...(migrated.changed ? { blocks: migrated.blocks } : {}) }
+    } else cur = { ...cur, version: 66 }
   }
   return cur === ws ? raw : cur
 }

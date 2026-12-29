@@ -1369,7 +1369,7 @@ export class QueryTree {
   /**
    * 「某一天」行：**一个模式词 ＋ 一个值控件**（方向已上收到 `dirEl`）。
    *
-   * 三态：固定日期（`{all:[role,_date]}`）／相对（`{today:{offset}}`，存表达式）／
+   * 三态：固定日期（`_date eq 日期`）／相对（`_date eq {rel:{days}}`，存表达式）／
    * 与所在块同一天（`eq:'$self'`）。它们是同一件事的三种问法，收进一个模式词。
    */
   private dayControls(row: Extract<TreeRow, { kind: 'day' }>): HTMLElement[] {

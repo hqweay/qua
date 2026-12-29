@@ -17,19 +17,19 @@
  *   `prop`/`tag` ＋组合器。每条禁令各有独立理由——`is` 恒惰（块 id 在可见事件里不变，
  *   永远开不了火）；正文原子逐键挥发且**没有原子索引**（＝每键全量求值所有正文规则）；
  *   `children`/`down`/`near` 的变化 touch 的是别的块（子块诞生不会 touch 父块），
- *   self 层观测不到；`today` 是时间依赖原子（等于要求每天重算，level-triggered 后门）；
+ *   self 层观测不到；相对日期值位是时间依赖（等于要求每天重算，level-triggered 后门）；
  *   `role` 可由系统槽 prop 拼出，是第二种拼法。
  * - **birth 触发器整体都是诞生那一刻的一次性判定**——self 半边与 up 子层同宽
- *   （除嵌套 up／desc 标签）：正文原子、`today`、`role` 在那一刻都观测得到，
+ *   （除嵌套 up／desc 标签）：正文原子、相对日期、`role` 在那一刻都观测得到，
  *   无逐键路径（「任意父块＋when(Q)」的映射因此成立）。
  * - **up 子层**（birth 触发器，**诞生那一刻对容纳链的一次性判定**，不是被追踪的依赖）：
  *   求值一次、不重算、无逐键路径——观测约束不适用 ⇒ 除嵌套 up 的全条件语言。
- *   `is`（「父块是块A」＝picker 核心写法）、正文原子、`today`（「今天的日记页下新建」
+ *   `is`（「父块是块A」＝picker 核心写法）、正文原子、相对日期（「今天的日记页下新建」
  *   诞生时求值一次，无每日重算问题）在这里全部合法。
  * - 未来新增叶子两边**默认禁止、显式开放**——白名单防的是「QueryNode 扩张静默扩大
  *   事件能力」，这条动机对两个作用域同样成立。
  */
-import { canonicalNode, type QueryNode } from '../query/query.ts'
+import { canonicalNode, relativeDaysOf, type PropOp, type QueryNode } from '../query/query.ts'
 
 /** 事件轴：成员迁移的三个方向（manual 与它并列，是触发器不是事件） */
 export type TriggerOn = 'entered' | 'left' | 'changed'
@@ -76,8 +76,8 @@ export function validateTriggerQuery(on: TriggerOn, query: QueryNode, birth: boo
     if (violation) return false
     // 引用原子计数：数的是「指到具体事实」的叶子；not/all/any/up/down/near 只是容器与翻转
     if (
-      'prop' in node || 'tag' in node || 'is' in node || 'text' in node ||
-      'mark' in node || 'link' in node || 'ref' in node || 'role' in node || 'today' in node
+      'prop' in node || 'tag' in node || 'is' in node || 'text' in node || 'search' in node ||
+      'mark' in node || 'link' in node || 'ref' in node || 'related' in node || 'role' in node
     ) atoms++
     if ('up' in node) {
       if (ctx.scope === 'up') { violation = 'up cannot nest inside up'; return false }
@@ -100,7 +100,7 @@ export function validateTriggerQuery(on: TriggerOn, query: QueryNode, birth: boo
       // 严格白名单只管**边沿触发**（enter/left/changed 在数据变化沿逐次求值）。
       // birth 触发器整体都是诞生那一刻的一次性判定——正文／结构／today 在那一刻
       // 都观测得到（打字新建的块多半没有正文，那层错配由界面提示管，不归校验器拦）。
-      if ('text' in node || 'mark' in node || 'link' in node || 'ref' in node) {
+      if ('text' in node || 'search' in node || 'mark' in node || 'link' in node || 'ref' in node || 'related' in node) {
         violation = 'content atoms cannot trigger events (per-keystroke transactions, no atom index)'
         return false
       }
@@ -108,12 +108,12 @@ export function validateTriggerQuery(on: TriggerOn, query: QueryNode, birth: boo
         violation = '"is" is inert on the trigger block itself (identity never changes in a visible event)'
         return false
       }
-      if ('children' in node || 'down' in node || 'near' in node) {
-        violation = 'structural atoms cannot trigger events (their changes touch other blocks, not this one)'
+      if ('prop' in node && hasRelativeDate(node.prop)) {
+        violation = 'relative date conditions are time-dependent (would require daily re-evaluation)'
         return false
       }
-      if ('today' in node) {
-        violation = '"today" is a time-dependent atom (would require daily re-evaluation)'
+      if ('children' in node || 'down' in node || 'near' in node) {
+        violation = 'structural atoms cannot trigger events (their changes touch other blocks, not this one)'
         return false
       }
       if ('role' in node) {
@@ -130,6 +130,17 @@ export function validateTriggerQuery(on: TriggerOn, query: QueryNode, birth: boo
   return null
 }
 
+function hasRelativeDate(op: PropOp): boolean {
+  return (
+    ('eq' in op && relativeDaysOf(op.eq) !== undefined) ||
+    ('neq' in op && relativeDaysOf(op.neq) !== undefined) ||
+    ('gt' in op && relativeDaysOf(op.gt) !== undefined) ||
+    ('gte' in op && relativeDaysOf(op.gte) !== undefined) ||
+    ('lt' in op && relativeDaysOf(op.lt) !== undefined) ||
+    ('lte' in op && relativeDaysOf(op.lte) !== undefined)
+  )
+}
+
 /* ------------------------------------------------------------ 形状助手（父块槽的共用读写面） */
 
 /** 诞生触发器 query 里顶层的 `{up}` 内部条件（{up:P} 或顶层 all 的直接成员位；没有给 undefined） */
@@ -144,7 +155,7 @@ export function topUpOf(query: QueryNode): QueryNode | undefined {
 
 /**
  * self 半边里的**日记时间口径**（诞生触发器专用）：
- *   · `{today:{offset}}` ⇒ 就是那一天（旧预设「今天的日记出现时」）；
+ *   · `{prop:{id:'_date', eq:{rel:{days:0}}}}` ⇒ 就是今天（「今天的日记出现时」）；
  *   · `{prop:{id:'_date', gte:{rel:{days:0}}}}` ⇒ **今天及以后**（未来日记可以提前创建）。
  * 两者都没有 ⇒ null（不是日记时间口径的触发器）。
  *
@@ -156,14 +167,12 @@ export function journalScopeOf(query: QueryNode): JournalScope | null {
   let scope: JournalScope | null = null
   visitTriggerQuery(query, (node, ctx) => {
     if (scope !== null || ctx.scope !== 'self') return
-    if ('today' in node) {
-      scope = 'today'
-      return false
-    }
-    if ('prop' in node && node.prop.id === '_date' && 'gte' in node.prop) {
-      const rel = (node.prop as { gte?: unknown }).gte
-      const days = rel !== null && typeof rel === 'object' && 'rel' in rel ? (rel as { rel?: { days?: unknown } }).rel?.days : undefined
-      if (days === 0) {
+    if ('prop' in node && node.prop.id === '_date') {
+      if ('eq' in node.prop && relativeDaysOf(node.prop.eq) === 0) {
+        scope = 'today'
+        return false
+      }
+      if ('gte' in node.prop && relativeDaysOf(node.prop.gte) === 0) {
         scope = 'fromToday'
         return false
       }

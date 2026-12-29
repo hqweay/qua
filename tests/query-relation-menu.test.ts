@@ -84,7 +84,7 @@ test('one, ten and all ranges reopen as one choice and one summary in both langu
         assert.ok(row)
         const label = locale === 'zh' ? zh : en
         assert.deepEqual(relationChoice(row), { current, label })
-        const refs = paths.map((path) => ({ ref: { to: 'anime', path } }))
+        const refs = paths.map((path) => ({ related: { to: 'anime', path } }))
         const where = count === 1 ? refs[0]! : { any: refs }
         assert.deepEqual(queryChips({ where }, [], undefined, () => '番剧'), [`番剧 · ${label}`])
         if (count > 1) assert.equal(tagPathActions(paths, () => {})[0]!.hint, label)
@@ -128,7 +128,7 @@ test('complex explanations describe weekly page and recap, and match the option 
 test('chip text uses the same relation label as the menu', () => {
   const path: RelationPath = 'secondAliasBacklinks'
   const chips = queryChips(
-    { where: { ref: { to: 'target', path } } },
+    { where: { related: { to: 'target', path } } },
     [],
     undefined,
     (id) => id === 'target' ? '番剧' : id,

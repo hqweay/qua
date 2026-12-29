@@ -58,7 +58,8 @@ import type { RefKind } from '../relations/relations.ts'
  *     `tagMention` 时是**行内标签**（正文 `#名` 指名标签块）——与归属是两问：
  *     一个块可以只提不归、只归不提，两颗 chip 各答各的；
  *   · `prop` —— 行块的这一栏有值（「所有任务」＝任务状态有值）；
- *   · `text` —— 用户直接打的字：`{match}` 在正文、标签、属性里找；字符串是存量写法，只比正文。
+ *   · `text` —— 存量写法，只比正文；
+ *   · `search` —— 用户直接打的字：在正文、标签、属性里找（检索文档）。
  */
 export type QuickFilterAtom =
   | { up: { is: string } }
@@ -66,7 +67,9 @@ export type QuickFilterAtom =
   | { tag: string }
   | { ref: { to: string; kind: readonly RefKind[] } }
   | { prop: { id: string; empty: false } }
-  | { text: string | ContentMatch }
+  | { role: 'journal' }
+  | { text: string }
+  | { search: ContentMatch }
 
 /** 包含条件之间的组合方式：`all`＝且（默认），`any`＝或 */
 export type QuickFilterMode = 'all' | 'any'
@@ -105,15 +108,15 @@ export function quickFilterAtomId(atom: QuickFilterAtom): string {
   if ('tag' in atom) return atom.tag
   if ('ref' in atom) return atom.ref.to
   if ('prop' in atom) return atom.prop.id
-  if ('text' in atom) return textOf(atom.text)
+  if ('role' in atom) return atom.role
+  if ('text' in atom) return atom.text
+  if ('search' in atom) return atom.search.match
   return 'is' in atom.up ? atom.up.is : atom.up.ref.to
 }
 
-const textOf = (v: string | ContentMatch): string => (typeof v === 'string' ? v : v.match)
-
 /** 用户直接打的那几个字；其余原子指向一块，返回 null（显示名按 id 现解析） */
 export function quickFilterAtomText(atom: QuickFilterAtom): string | null {
-  return 'text' in atom ? textOf(atom.text) : null
+  return 'text' in atom ? atom.text : 'search' in atom ? atom.search.match : null
 }
 
 /** 这颗 chip 是不是「引用目标之下」（`{up:{ref}}`）：显示名要带后缀，避免和直接引用混同 */
@@ -134,7 +137,9 @@ export function sameQuickFilterAtom(a: QuickFilterAtom, b: QuickFilterAtom): boo
   // kind 进相等：同一目标的 inline 引用与 tagMention 是两颗 chip（问法不同）
   if ('ref' in a && 'ref' in b) return a.ref.to === b.ref.to && sameKinds(a.ref.kind, b.ref.kind)
   if ('prop' in a && 'prop' in b) return a.prop.id === b.prop.id
-  if ('text' in a && 'text' in b) return JSON.stringify(canonicalNode(a)) === JSON.stringify(canonicalNode(b))
+  if ('role' in a && 'role' in b) return a.role === b.role
+  if ('text' in a && 'text' in b) return a.text === b.text
+  if ('search' in a && 'search' in b) return JSON.stringify(canonicalNode(a)) === JSON.stringify(canonicalNode(b))
   return false
 }
 
@@ -356,9 +361,10 @@ function atomOfNode(node: QueryNode): QuickFilterAtom | null {
     return null
   }
   if ('tag' in node && typeof node.tag === 'string') return { tag: node.tag }
+  if ('role' in node && node.role === 'journal') return { role: 'journal' }
   // `$self` 是「宿主的名字」，不是用户打的字：当成 chip 会把哨兵直接摆给人看
   if ('text' in node && typeof node.text === 'string' && node.text !== '' && node.text !== SELF) return { text: node.text }
-  if ('text' in node && typeof node.text === 'object' && 'match' in node.text) return { text: node.text }
+  if ('search' in node) return { search: node.search }
   if ('ref' in node) {
     const t = inlineRefTarget(node.ref)
     return t === null ? null : { ref: t }
@@ -643,7 +649,7 @@ export function quickFilterCandidates(
     tags: blockOut(tags, (b) => ({ tag: b.id })),
     inlineTags: plainOut(inlineTags, (to) => ({ ref: { to, kind: ['tagMention'] } }), opts.namesOfId),
     refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } }), opts.namesOfId),
-    fields: plainOut(fields, (id) => ({ prop: { id, empty: false } }), opts.fields?.namesOfId ?? opts.namesOfId),
+    fields: plainOut(fields, (id) => (id === '_date' ? { role: 'journal' } : { prop: { id, empty: false } }), opts.fields?.namesOfId ?? opts.namesOfId),
   }
 }
 

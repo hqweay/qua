@@ -370,9 +370,10 @@ test('视图面候选：日记日期不在定义表里，也要进属性组并�
   const dateLabel = fields.find((f) => f.id === '_date')?.label
   assert.deepEqual(c.fields.map((x) => [x.label, x.count]), [[dateLabel, 1]], '属性组要含系统日期槽')
   const atom = c.fields[0]!.atom
-  assert.deepEqual(atom, { prop: { id: '_date', empty: false } })
+  assert.deepEqual(atom, { role: 'journal' })
   const node = quickFilterNode({ include: [atom], remove: [], mode: 'all' })
   assert(isQuerySpec({ where: node! }), '日期芯片仍是合法条件')
+  assert.deepEqual(chipsOfFilter(node), { include: [atom], remove: [], mode: 'all' }, '角色芯片往返逐字节相等')
   assert.deepEqual(
     runQuery({ where: node! }, { blocks: [day.block, plain.block] }).map((h) => h.blockId),
     [day.block.id],

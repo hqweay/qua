@@ -5,6 +5,7 @@
  * 每条步骤都按「输入旧形状 → 输出当前形状」写成纯函数；旧数据淘汰后，
  * 删掉对应步骤与 `normalizePrefs` 里唯一调用点即可，不留第二套读分支。
  */
+import { migrateQueryNode } from './query-conditions.ts'
 import {
   canonicalBarEntries,
   canonicalDockEntries,
@@ -31,7 +32,25 @@ function migrateCalendarWeekNumbers(raw: unknown): unknown {
   return { ...prefs, calendar: { ...cal, weekNumbers: 'auto' } }
 }
 
-const PREF_MIGRATIONS: ReadonlyArray<(raw: unknown) => unknown> = [migrateCalendarWeekNumbers]
+/** 已保存筛选的条件迁移到当前条件形状；坏项留给 `normalizePrefs` 丢弃。 */
+function migrateFilterPresetQueries(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  const prefs = raw as { filterPresets?: unknown }
+  if (!Array.isArray(prefs.filterPresets)) return raw
+  let changed = false
+  const presets = prefs.filterPresets.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+    const rec = item as Record<string, unknown>
+    if (!('where' in rec)) return item
+    const where = migrateQueryNode(rec.where)
+    if (where === rec.where) return item
+    changed = true
+    return { ...rec, where }
+  })
+  return changed ? { ...prefs, filterPresets: presets } : raw
+}
+
+const PREF_MIGRATIONS: ReadonlyArray<(raw: unknown) => unknown> = [migrateCalendarWeekNumbers, migrateFilterPresetQueries]
 
 export function migratePrefs(raw: unknown): unknown {
   let out = raw

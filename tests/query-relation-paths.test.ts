@@ -19,7 +19,7 @@ import { loadCandidatePage } from '../src/app/boot/query-load.ts'
 import type { LibraryClient } from '../src/core/storage/library-client.ts'
 
 const ref = (b: Block, shown?: string): Run => ({ t: 'ref', to: b.id, id: mkBlock().id, ...(shown ? { anchor: shown } : {}) })
-const path = (b: Block, p: RelationPath): QueryNode => ({ ref: { to: b.id, path: p } })
+const path = (b: Block, p: RelationPath): QueryNode => ({ related: { to: b.id, path: p } })
 function fixture() {
   const anime = mkBlock('番剧', { props: { _lists: ['tag'], _aliases: ['番剧'] } })
   const watch = mkBlock('看番记录', { props: { _lists: ['tag'], _aliases: ['看番记录'] } })

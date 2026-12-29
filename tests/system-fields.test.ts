@@ -83,13 +83,13 @@ test('声明覆盖了求值白名单与下拉的全部系统槽（两张投影�
   assert.deepEqual(exposed, ['_date', '_aliases', '_type', '_callout', '_lang', '_docMode'], '下拉顺序＝声明顺序（固定殿后）')
 })
 
-test('标签、页、日期、文档各是一种类型，不算正文块；有自己形状的块仍按形状说', () => {
+test('_type 只答形状类型；页/标签/日期/文档是身份，由 role 轴回答', () => {
   const kind = (props?: Record<string, unknown>): unknown => readSystemField(b('x', props), '_type', { liveTags: EMPTY_TAGS }).value
   assert.equal(kind(), 'outline')
-  assert.equal(kind({ _lists: ['tag'] }), 'tag')
-  assert.equal(kind({ _lists: ['page'] }), 'page')
-  assert.equal(kind({ _date: '2026-12-25' }), 'journal')
-  assert.equal(kind({ _lists: ['doc'] }), 'doc')
+  assert.equal(kind({ _lists: ['tag'] }), 'outline')
+  assert.equal(kind({ _lists: ['page'] }), 'outline')
+  assert.equal(kind({ _date: '2026-12-25' }), 'outline')
+  assert.equal(kind({ _lists: ['doc'] }), 'outline')
   assert.equal(kind({ _type: 'core/code', _lists: ['page'] }), 'core/code')
 })
 

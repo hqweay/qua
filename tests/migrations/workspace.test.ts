@@ -37,6 +37,57 @@ test('parseWorkspace: 旧版本 ⇒ expired（显式作废分支；仅支持 v55
   })
 })
 
+test('parseWorkspace: v65 旧条件原子 ⇒ 正交形状（today／text.match／ref.path／_type 身份）', () => {
+  const raw = valid({
+    version: 65,
+    blocks: [
+      blk({
+        id: 'q1',
+        props: {
+          _query: {
+            where: {
+              all: [
+                { today: { offset: 0 } },
+                { text: { match: ' 计划   周会 ', exact: true } },
+                { ref: { to: 't1', path: 'pageChildren' } },
+                { prop: { id: '_type', eq: 'page' } },
+                { prop: { id: '_tags', eq: 't1' } },
+                { prop: { id: '_date', exists: true } },
+                { all: [{ role: 'journal' }, { prop: { id: '_date', eq: '2026-10-20' } }] },
+              ],
+            },
+          },
+          _defaultFilter: { prop: { id: '_kind', exists: true } },
+          _views: [{ id: 'v1', kind: 'list-table', filter: { text: { match: '会议' } } }],
+          _rollup: { domain: { kind: 'children' }, measure: { kind: 'count', where: { today: { offset: -1 } } } },
+        },
+      }),
+    ],
+  })
+  const r = parseWorkspace(raw)
+  assert.equal(r.status, 'ok')
+  if (r.status !== 'ok') return
+  const props = r.ws.blocks[0]?.props ?? {}
+  assert.deepEqual(props._query, {
+    where: {
+      all: [
+        { prop: { id: '_date', eq: { rel: { days: 0 } } } },
+        { search: { match: ' 计划   周会 ', exact: true } },
+        { related: { to: 't1', path: 'pageChildren' } },
+        { role: 'page' },
+        { tag: 't1' },
+        { role: 'journal' },
+        { prop: { id: '_date', eq: '2026-10-20' } },
+      ],
+    },
+  })
+  assert.deepEqual(props._defaultFilter, { role: 'schema' })
+  assert.deepEqual((props._views as { filter?: unknown }[])[0]?.filter, { search: { match: '会议' } })
+  assert.deepEqual((props._rollup as { measure?: { where?: unknown } }).measure?.where, {
+    prop: { id: '_date', eq: { rel: { days: -1 } } },
+  })
+})
+
 test('parseWorkspace: v64 旧显式露面 ⇒ 引用块（正文 ref ＋ `_look`，旧指针与视图配置摘掉）', () => {
   const raw = valid({
     version: 64,

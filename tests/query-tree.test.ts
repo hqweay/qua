@@ -31,10 +31,12 @@ const roundTrip = (spec: QuerySpec): void => {
 }
 
 test('条件树往返：组／非／算子／待办预设／路径与方向／引用都逐字节相等', () => {
-  const day = { up: { all: [{ role: 'journal' as const }, { prop: { id: '_date', eq: '2026-10-20' } }] } }
+  const day = { up: { prop: { id: '_date', eq: '2026-10-20' } } }
   const cases: QuerySpec[] = [
     { where: { tag: '任务' } },
     { where: { text: '提到' } },
+    { where: { search: { match: '计划 周会' } } },
+    { where: { related: { to: 'x', path: 'children' } } },
     { where: { ref: 'x' } },
     { where: { is: 'x' } },
     { where: { role: 'journal' } },
@@ -63,10 +65,10 @@ test('条件树往返：组／非／算子／待办预设／路径与方向／�
     { where: { any: [] } },
     { where: { all: [{ any: [{ tag: '甲' }] }] } },
     { where: day },
-    { where: { up: { today: { offset: 0 } } } },
-    { where: { up: { today: { offset: 2 } } } },
-    { where: { up: { today: { offset: -1 } } } },
-    { where: { up: { today: { offset: 0 } } }, todayFrom: 'host' },
+    { where: { up: { prop: { id: '_date', eq: { rel: { days: 0 } } } } } },
+    { where: { up: { prop: { id: '_date', eq: { rel: { days: 2 } } } } } },
+    { where: { up: { prop: { id: '_date', eq: { rel: { days: -1 } } } } } },
+    { where: { up: { prop: { id: '_date', eq: { rel: { days: 0 } } } } }, todayFrom: 'host' },
     { where: { up: { is: 'x' } } },
     { where: { down: { is: 'x' } } },
     { where: { near: { is: 'x' } } },
@@ -82,8 +84,8 @@ test('条件树往返：组／非／算子／待办预设／路径与方向／�
     { where: { all: [{ up: { tag: '甲' } }, { up: { tag: '乙' } }] } },
     { where: { not: { up: { ref: 'x' } } } },
     { where: { not: { down: { all: [{ tag: '甲' }, { text: '乙' }] } } } },
-    { where: { today: { offset: 1 } } },
-    { where: { up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: '$self' } }] } } },
+    { where: { prop: { id: '_date', eq: { rel: { days: 1 } } } } },
+    { where: { up: { prop: { id: '_date', eq: '$self' } } } },
     // 时间范围：三种形状各自往返（值是本地日零点上的毫秒）
     { where: { prop: { id: 'core/created', gte: dayStartMs('2026-10-20') } } },
     { where: { prop: { id: 'core/modified', lt: dayStartMs('2026-10-20') } } },
@@ -114,21 +116,20 @@ test('空组拼回去是「没有条件」：`{all:[]}` 读成 `{any:[]}`，绝�
   assert.deepEqual(specOfTree(draft).where, { any: [] })
 })
 
-test('「某一天」的预设只认一种顺序；反过来的 all 仍可编辑（当成组，字节不变）', () => {
+test('「某一天」就是 _date 属性；额外组合角色不折叠，当普通组逐字节往返', () => {
   const preset = treeOfSpec({
-    where: { up: { all: [{ role: 'journal' }, { prop: { id: '_date', eq: '2026-10-20' } }] } },
+    where: { up: { prop: { id: '_date', eq: '2026-10-20' } } },
   })
   assert.ok(preset)
-  assert.equal(preset.root.items[0]?.kind, 'leaf', '顺序对 ⇒ 一行「某一天」（预设）')
+  assert.equal(preset.root.items[0]?.kind, 'leaf', '_date eq ⇒ 一行「某一天」')
 
-  // 顺序反了：不是预设，但它是「一层组挂上级」，照样能编辑；拼回去逐字节相等
-  const reversed: QuerySpec = {
+  const combined: QuerySpec = {
     where: { up: { all: [{ prop: { id: '_date', eq: '2026-10-20' } }, { role: 'journal' }] } },
   }
-  const draft = treeOfSpec(reversed)
+  const draft = treeOfSpec(combined)
   assert.ok(draft)
-  assert.equal(draft.root.items[0]?.kind, 'group', '顺序反 ⇒ 当普通组，不假装认成预设')
-  roundTrip(reversed)
+  assert.equal(draft.root.items[0]?.kind, 'group', '带角色的组合当普通组，不假装认成预设')
+  roundTrip(combined)
 })
 
 test('条件树：拆不动的形状返回 null（调用方走只读 JSON，不猜着拆一半）', () => {
@@ -160,7 +161,7 @@ test('标签路径控件值与条件树往返：17 项顺序稳定，选择后�
   for (const [index, path] of paths.entries()) {
     assert.ok(isTagPath(path), `标签路径 ${index + 1}`)
     assert.ok(isRelationPath(path), `关系路径 ${index + 1}`)
-    const spec: QuerySpec = { where: { ref: { to: 'anime-tag', path } } }
+    const spec: QuerySpec = { where: { related: { to: 'anime-tag', path } } }
     roundTrip(spec)
     assert.deepEqual(treeNodeOfRow({ kind: 'ref', target: 'anime-tag', path }), spec.where)
   }

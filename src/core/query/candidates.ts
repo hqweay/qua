@@ -86,10 +86,8 @@ export function candidateIdsOf(node: QueryNode, tables: CandidateTables): Readon
     if (node.role === 'journal') return new Set(tables.journals())
     return undefined // note／doc：没有候选表（整林回退）
   }
+  if ('related' in node) return tables.relationPath?.(node.related.to, node.related.path)
   if ('ref' in node) {
-    if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
-      return tables.relationPath?.(node.ref.to ?? '', node.ref.path)
-    }
     const to = refTargetOf(node.ref)
     // 不限目标 = 「发过引用边」：要枚举整张出向表，收益低（第一刀回退）
     if (to === undefined) return undefined

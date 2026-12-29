@@ -127,11 +127,15 @@ export interface FieldChoice {
 }
 
 /** 一条字段声明（系统槽的元数据；用户定义的属性另走定义块，但投影面相同） */
+export type FieldOp = 'eq' | 'neq' | 'contains' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' | 'empty'
+
 export interface SystemFieldDecl {
   id: string
   label: MsgId
   kind: PropKind
   store: FieldStore
+  /** 这一槽允许的算子（缺省按 kind 的算子矩阵）；用于消掉同义的第二种问法 */
+  ops?: readonly FieldOp[]
   /**
    * **靠类型声明拥有这一栏**：只有这个类型的块答「有」，其余块答「没这一栏」；
    * 缺键读成 `default`。记录投影与候选计划都从这一格推，不再各写一条。
@@ -225,7 +229,7 @@ export function typeValueLabel(id: string): string {
  * 可查白名单只是 `queryable` 的过滤——两张清单从此不再各写一遍。
  *
  * 加一行之前先答：它有没有**值控件**（用户能不查文档填出值）？没有就只 `queryable`、
- * 不 `exposed`（`_tags` 的 `eq` 要标签块 id、`core/*` 是毫秒，塞进字段下拉只会得到
+ * 不 `exposed`（`_tags` 只答有没有、不能写值，`core/*` 是毫秒，塞进字段下拉只会得到
  * 「必然填错」的入口）；值是不是靠**类型**拥有（`ownerType`＋`default`）还是靠
  * 属性行（`store:'prop'`）——候选计划据此分派。
  */
@@ -235,6 +239,8 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     label: 'ui.query.sysField.date',
     kind: 'date',
     store: 'journal',
+    // 身份问 `{role:'journal'}`；这一槽只答日期值比较
+    ops: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte'],
     queryable: true,
     exposed: true,
     read: (block) => {
@@ -256,9 +262,8 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
   },
   {
     /**
-     * `_type` 是**必答槽**：缺键＝默认类型（`blockTypeOf` 的读法）。
-     * ⇒ `eq` 默认类型能命中没写过类型的块；`exists` 恒真（下拉不给这个死项）。
-     * 读的是 `kindOf`：标签、页、日记、文档各算一种，不算正文块。
+     * `_type` 是**必答槽**：缺键＝默认类型（`blockTypeOf` 的读法），存的是**形状类型**。
+     * 身份（页/标签/日记/文档…）是另一条轴，问 `{role}`——不在这里重复一份。
      *
      * `open:true`：未知 id 是别的版本/插件写进来的**合法数据**，值控件照原文显示，
      * 不标「已删除」——与读侧降级（画法按默认类型）是两件事。
@@ -270,10 +275,11 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     default: DEFAULT_BLOCK_TYPE,
     mandatory: true,
     open: true,
+    ops: ['eq', 'neq'],
     queryable: true,
     exposed: true,
-    choices: () => [...IDENTITY_ROLES, ...Object.keys(TYPE_DECLS)].map((id) => ({ id, label: typeValueLabel(id) })),
-    read: (block) => ({ declared: true, value: kindOf(block) }),
+    choices: () => Object.keys(TYPE_DECLS).map((id) => ({ id, label: typeValueLabel(id) })),
+    read: (block) => ({ declared: true, value: blockTypeOf(block) }),
   },
   {
     /**
@@ -334,6 +340,7 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     label: 'ui.query.sysField.kind',
     kind: 'select',
     store: 'kind',
+    ops: ['eq', 'neq'],
     queryable: true,
     read: (block) => (isPropDefBlock(block) ? { declared: true, value: block.props?._kind } : NOT_DECLARED),
   },
@@ -341,11 +348,13 @@ export const SYSTEM_FIELDS: readonly SystemFieldDecl[] = [
     /**
      * 只认**能解析到块**的标签：屏幕上画出来的标签是这些，悬空的归属（标签进了回收站）
      * 不画。查询若不看这张表，就会出现「屏幕上一个标签都没有、查询却命中它」。
+     * 这里只答「有任意标签」；直接成员归属问 `{tag:id}`，不在这里造第二种写法。
      */
     id: TAGS_PROP,
     label: 'ui.query.sysField.tags',
     kind: 'text',
     store: 'tags',
+    ops: ['exists'],
     queryable: true,
     read: (block, ctx) => {
       const ids = tagIdsOf(block).filter((id) => ctx.liveTags.has(id))

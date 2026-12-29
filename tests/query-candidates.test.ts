@@ -5,8 +5,8 @@
  * 所以「候选装载后的求值结果」必须与「整库求值」逐条相等。
  * 哪一种条件少给一行（候选漏了）、多判一行（matcher 环境缺块），这条等式都会红。
  *
- * 覆盖的形状：role／tag（含并集语义）／is／ref（指名与不限目标）／prop（系统槽与
- * 定义槽）／up／down／near／today／text（含跨 run 拼接）／children／not／all／any／
+ * 覆盖的形状：role／tag（含并集语义）／is／ref（指名与不限目标）／related／prop（系统槽与
+ * 定义槽）／up／down／near／相对日期／text 与 search／children／not／all／any／
  * `$self`（有宿主与无宿主）。
  *
  * 每条形状在**两种数据源**上各跑一遍（派生不可信 / 可信）：可见性与 `{ref}` 的取数在这两种
@@ -334,10 +334,12 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
   { name: 'is', spec: { where: { is: 'PAGE_X' } } },
   { name: 'ref 指名', spec: { where: { ref: 'PAGE_X' } } },
   { name: 'ref 不限目标', spec: { where: { ref: {} } } },
-  { name: 'prop 系统槽 _date', spec: { where: { prop: { id: '_date', exists: true } } } },
+  { name: 'role: journal（代替 _date exists）', spec: { where: { role: 'journal' } } },
+  { name: 'prop 系统槽 _date 相对今天', spec: { where: { prop: { id: '_date', eq: { rel: { days: 0 } } } } }, opts: { today: TODAY } },
   { name: 'prop 系统槽 _kind', spec: { where: { prop: { id: '_kind', eq: 'text' } } } },
   { name: 'prop 系统槽 _aliases', spec: { where: { prop: { id: '_aliases', eq: 'X页' } } } },
-  { name: 'prop 系统槽 _tags', spec: { where: { prop: { id: '_tags', eq: 'TAG_A' } } } },
+  { name: 'tag 归属（代替 _tags eq）', spec: { where: { tag: 'TAG_A' } } },
+  { name: 'prop 系统槽 _tags 有标签', spec: { where: { prop: { id: '_tags', exists: true } } } },
   { name: 'prop 系统槽 _belongsTo', spec: { where: { prop: { id: '_belongsTo', eq: 'TAG_A' } } } },
   { name: 'prop 引擎槽 core/created', spec: { where: { prop: { id: 'core/created', eq: 1 } } } },
   { name: 'prop 引擎槽 core/modified', spec: { where: { prop: { id: 'core/modified', eq: 1 } } } },
@@ -350,18 +352,10 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
    *   · `empty:true` 命中「没有这一栏」的块（行存在性的反面）。
    */
   { name: 'prop _type eq 缺省类型（缺键＝默认）', spec: { where: { prop: { id: '_type', eq: 'outline' } } } },
-  { name: 'prop _type eq 标签', spec: { where: { prop: { id: '_type', eq: 'tag' } } } },
-  { name: 'prop _type eq 页', spec: { where: { prop: { id: '_type', eq: 'page' } } } },
-  { name: 'prop _type eq 日记', spec: { where: { prop: { id: '_type', eq: 'journal' } } } },
-  { name: 'prop _type eq 文档', spec: { where: { prop: { id: '_type', eq: 'doc' } } } },
-  { name: 'prop _type eq 查询', spec: { where: { prop: { id: '_type', eq: 'query' } } } },
   { name: 'not: prop _type eq 缺省类型', spec: { where: { not: { prop: { id: '_type', eq: 'outline' } } } } },
-  { name: 'not: prop _type eq 标签', spec: { where: { not: { prop: { id: '_type', eq: 'tag' } } } } },
+  { name: 'not: role tag', spec: { where: { not: { role: 'tag' } } } },
   { name: 'prop _type eq 代码块', spec: { where: { prop: { id: '_type', eq: 'core/code' } } } },
   { name: 'prop _type neq 缺省类型', spec: { where: { prop: { id: '_type', neq: 'outline' } } } },
-  { name: 'prop _type exists:true', spec: { where: { prop: { id: '_type', exists: true } } } },
-  { name: 'prop _type exists:false（恒不命中）', spec: { where: { prop: { id: '_type', exists: false } } } },
-  { name: 'prop _type empty:true', spec: { where: { prop: { id: '_type', empty: true } } } },
   { name: 'prop _callout eq 缺省类型（缺键＝quote）', spec: { where: { prop: { id: '_callout', eq: 'quote' } } } },
   { name: 'prop _callout eq 非缺省', spec: { where: { prop: { id: '_callout', eq: 'info' } } } },
   { name: 'prop _callout neq 非缺省', spec: { where: { prop: { id: '_callout', neq: 'info' } } } },
@@ -383,7 +377,7 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
   { name: 'up 指名块之下', spec: { where: { up: { is: 'PAGE_DAY' } } } },
   { name: 'down 引用源', spec: { where: { down: { ref: 'PAGE_X' } } } },
   { name: 'near', spec: { where: { near: { role: 'journal' } } } },
-  { name: 'today 偏移', spec: { where: { today: { offset: 0 } }, sort: [] }, opts: { today: TODAY } },
+  { name: 'search', spec: { where: { search: { match: '一天的开始' } } } },
   { name: 'text 单 run', spec: { where: { text: '有子级' } } },
   { name: 'text 跨 run 拼接', spec: { where: { text: '黑体' } } },
   { name: 'text 有正文', spec: { where: { text: { nonempty: true } } } },
@@ -470,9 +464,7 @@ test('_type / _callout 的候选走列与类型，不再下推成属性行', () 
       k: 'all',
       plans: [{ k: 'type', type: 'outline', mode: 'eq', includeDefault: true }, { k: 'visible' }],
     }, '标签、页也没写类型：候选只是超集')
-    assert.deepEqual(plan({ where: { prop: { id: '_type', neq: 'outline' } } }), { k: 'visible' }, '标签、页都「不是正文块」')
-    assert.equal(plan({ where: { prop: { id: '_type', exists: true } } }).k, 'visible')
-    assert.equal(plan({ where: { prop: { id: '_type', exists: false } } }).k, 'none')
+    assert.deepEqual(plan({ where: { prop: { id: '_type', neq: 'outline' } } }), { k: 'visible' }, '非默认类型收窄不了')
     assert.equal(plan({ where: { prop: { id: '_callout', empty: true } } }).k, 'visible')
     assert.equal(plan({ where: { prop: { id: '_callout', exists: false } } }).k, 'visible')
     assert.equal(plan({ where: { prop: { id: '_callout', exists: true } } }).k, 'any')

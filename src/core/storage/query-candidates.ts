@@ -23,6 +23,7 @@
 import {
   isRoleKind,
   refKindsOf,
+  relativeDaysOf,
   resolveSelfSpec,
   usesSelf,
   type QueryNode,
@@ -36,8 +37,7 @@ import { isTagPath } from '../query/tag-paths.ts'
 import { shiftISO } from '../identity/journal.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
 import { type Block } from '../model/model.ts'
-import type { IdentityRole } from '../identity/faces.ts'
-import { ENGINE_CREATED, ENGINE_MODIFIED, isIdentityRole, systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
+import { ENGINE_CREATED, ENGINE_MODIFIED, systemFieldOf, type FieldStore, type SystemFieldDecl } from '../props/fields.ts'
 import type { CandidatePlan } from './library-reads.ts'
 
 const NONE: CandidatePlan = { k: 'none' }
@@ -61,16 +61,6 @@ const ROLE_PLANS: Record<RoleKind, () => CandidatePlan> = {
   schema: () => ({ k: 'kind' }),
   query: () => ({ k: 'query' }),
   automation: () => ({ k: 'prop', name: '_automation' }),
-}
-
-/** 块类型里的那几种身份（标签、页…）从哪找；文档没有自己的清单，只能给全域 */
-const IDENTITY_PLANS: Record<IdentityRole, () => CandidatePlan> = {
-  journal: ROLE_PLANS.journal,
-  page: ROLE_PLANS.page,
-  tag: ROLE_PLANS.tag,
-  query: ROLE_PLANS.query,
-  def: ROLE_PLANS.schema,
-  doc: () => ({ k: 'visible' }),
 }
 
 type TagPathPlan = Extract<CandidatePlan, { k: 'tagPath' }>
@@ -116,12 +106,16 @@ function collect(
     if (!id.startsWith('_') && !id.startsWith('core/')) out.fields.add(id)
     return
   }
+  if ('related' in node) {
+    const { to, path } = node.related
+    if (isTagPath(path) && !out.tagPaths.some((x) => x.from === to && x.path === path)) {
+      out.tagPaths.push({ k: 'tagPath', from: to, path })
+    }
+    if (to !== '') out.fields.add(to)
+    return
+  }
   if ('ref' in node) {
     const to = typeof node.ref === 'string' ? node.ref : node.ref.to
-    if (to && typeof node.ref !== 'string' && isTagPath(node.ref.path)) {
-      const path = node.ref.path
-      if (!out.tagPaths.some((x) => x.from === to && x.path === path)) out.tagPaths.push({ k: 'tagPath', from: to, path })
-    }
     // Pointed-to blocks need loading, but are not a tag predicate in this spec.
     if (to !== undefined && to !== '') out.fields.add(to)
     return
@@ -165,7 +159,8 @@ function complementPlan(op: PropCondition): CandidatePlan | undefined {
   return undefined
 }
 
-const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemFieldDecl) => CandidatePlan>> = {
+type PlanEnv = { selfId?: string; today?: string }
+const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemFieldDecl, env: PlanEnv) => CandidatePlan>> = {
   prop: (op, decl) => {
     /**
      * 恒声明的 props 槽（`_docMode`）：缺行＝`default`，不是「没有这一栏」。
@@ -194,13 +189,20 @@ const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemF
     // `empty` 会命中 `_type:''` 这类块（`isEmptyValue('')`），收窄不了
     if ('empty' in op) return { k: 'visible' }
     if (!('eq' in op) || typeof op.eq !== 'string') return { k: 'visible' }
-    // 身份（标签、页…）不在类型列上，而正文块要扣掉它们：两种都只能给超集。
-    // 并上 `visible` 是为了标明「不精确」——否则「不是正文块」会拿它当减数，把真命中减掉
-    if (isIdentityRole(op.eq)) return { k: 'all', plans: [IDENTITY_PLANS[op.eq](), { k: 'visible' }] }
+    // 缺键＝默认类型：候选并上 visible 标明「不精确」，否则否定会把它当减数误删真命中
     if (op.eq === decl.default) return { k: 'all', plans: [{ k: 'type', type: op.eq, mode: 'eq', includeDefault: true }, { k: 'visible' }] }
     return { k: 'type', type: op.eq, mode: 'eq' }
   },
-  journal: (op) => complementPlan(op) ?? { k: 'journal' },
+  journal: (op, _decl, env) => {
+    const complement = complementPlan(op)
+    if (complement !== undefined) return complement
+    if ('eq' in op) {
+      if (typeof op.eq === 'string' && op.eq !== '') return { k: 'journalDay', date: op.eq }
+      const days = relativeDaysOf(op.eq)
+      if (days !== undefined) return env.today === undefined ? NONE : { k: 'journalDay', date: shiftISO(env.today, days) }
+    }
+    return { k: 'journal' }
+  },
   kind: (op) => complementPlan(op) ?? { k: 'kind' },
   aliases: (op) => complementPlan(op) ?? { k: 'aliased' },
   tags: (op) => complementPlan(op) ?? { k: 'tagged' },
@@ -223,9 +225,9 @@ const STORE_PLANS: Readonly<Record<FieldStore, (op: PropCondition, decl: SystemF
 }
 
 /** 系统槽的候选计划（声明说它住在哪，计划族按那一格分派） */
-function systemPlan(op: PropCondition): CandidatePlan {
+function systemPlan(op: PropCondition, env: PlanEnv): CandidatePlan {
   const decl = systemFieldOf(op.id)
-  if (decl !== undefined) return STORE_PLANS[decl.store](op, decl)
+  if (decl !== undefined) return STORE_PLANS[decl.store](op, decl, env)
   const complement = complementPlan(op)
   if (complement !== undefined) return complement
   if ('exists' in op && op.exists === true) return { k: 'propExists', name: op.id }
@@ -280,19 +282,15 @@ function planOf(
     if (!isRoleKind(node.role)) return { k: 'visible' }
     return ROLE_PLANS[node.role]()
   }
-  if ('today' in node) {
-    // 没有基准日 ⇒ matcher 也判不命中（见 matcher 的 `{today}` 支）：这里同样给空集
-    if (env.today === undefined) return NONE
-    return { k: 'journalDay', date: shiftISO(env.today, node.today.offset) }
+  if ('related' in node) {
+    const { to, path } = node.related
+    if (to === '') return NONE
+    if (isTagPath(path)) return { k: 'tagPath', from: to, path }
+    return { k: 'path', from: to, steps: RELATION_PATHS[path].map((s) =>
+      s === 'child' || s === 'tree' ? s : { incoming: [...stepKinds(s)] }) }
   }
   if ('ref' in node) {
     const to = typeof node.ref === 'string' ? node.ref : node.ref.to
-    if (typeof node.ref !== 'string' && node.ref.path !== undefined) {
-      if (!to) return NONE
-      if (isTagPath(node.ref.path)) return { k: 'tagPath', from: to, path: node.ref.path }
-      return { k: 'path', from: to, steps: RELATION_PATHS[node.ref.path].map((s) =>
-        s === 'child' || s === 'tree' ? s : { incoming: [...stepKinds(s)] }) }
-    }
     // kinds 进计划：「哪些 kind 算引用」是块语义，只能在这里给（SQL 只绑定参数）；
     // `{ref:{kind:'inline'}}` 与 `{ref: X}` 的候选面本来就不同
     return { k: 'ref', kinds: [...refKindsOf(node.ref)], ...(to !== undefined && to !== '' ? { to } : {}) }
@@ -302,12 +300,11 @@ function planOf(
     // 候选也按并集给，否则交集条件会悄悄丢行。ids 由调用方用 seen.tags 填。
     return { k: 'tags', ids: [...seen.tags], expand: seen.tagDesc, allDesc: seen.tagAllDesc }
   }
+  if ('search' in node) return { k: 'visible' }
   if ('text' in node) {
     if (typeof node.text === 'string') {
       return node.text === '' ? { k: 'visible' } : { k: 'text', needle: node.text }
     }
-    // 标签名、属性值、拼音都可能命中：正文的子串索引答不了，收窄会漏行
-    if ('match' in node.text) return { k: 'visible' }
     return { k: 'text', needle: '', nonempty: true }
   }
   if ('children' in node) return { k: 'parents' }
@@ -322,7 +319,7 @@ function planOf(
   }
   // 属性条件：系统槽按声明上的 `store` 分派；用户定义的属性只有属性行一种落点
   // （它的补集类条件在 `systemPlan` 里退全域——有值行的反面没法用一张表答）。
-  if ('prop' in node) return systemPlan(node.prop)
+  if ('prop' in node) return systemPlan(node.prop, env)
   // 不认识的形状：收窄不了 ⇒ 全部可见块（matcher 判）
   return { k: 'visible' }
 }
