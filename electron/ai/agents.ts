@@ -221,7 +221,7 @@ function unwrapWindowsShim(file: string): string {
   try {
     if (!isFile(file) || statSync(file).size > 64 * 1024) return file
     const raw = readFileSync(file, 'utf8')
-    const dir = pathWin32.dirname(file)
+    const dir = dirname(file)
     const found: string[] = []
     for (const pattern of [
       /(?:%dp0%|%~dp0)[\\/]+([^"\r\n]+?\.(?:exe|mjs|cjs|js))(?=["'\s)]|$)/gi,
@@ -230,7 +230,8 @@ function unwrapWindowsShim(file: string): string {
       for (const match of raw.matchAll(pattern)) {
         const rel = match[1]?.trim()
         if (!rel) continue
-        const target = pathWin32.resolve(dir, rel)
+        // 启动器里的相对路径总用 Windows 分隔符写；按宿主路径规则落回文件系统，跨平台测试与 Windows 运行读的是同一份文件
+        const target = resolve(dir, rel.replace(/\\/g, '/'))
         if (isFile(target) && !found.includes(target)) found.push(target)
       }
     }
