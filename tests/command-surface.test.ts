@@ -76,6 +76,22 @@ test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V；粘
   )
 })
 
+test('块菜单并列提供两种粘贴：Markdown 与纯文本共用当前编辑目标', () => {
+  const markdown = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.editor/paste-markdown')
+  const plain = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.editor/paste-plain')
+  assert.equal(markdown?.group, 'blockInsert/1')
+  assert.equal(markdown?.order, 50)
+  assert.equal(plain?.when, 'blockMenuTarget')
+  assert.equal(plain?.group, markdown?.group, '纯文本入口与 Markdown 粘贴并列在块菜单「插入」组')
+  assert.equal(plain?.order, 51, '纯文本入口紧随 Markdown 粘贴')
+  assert.equal(COMMANDS.find((c) => c.name === plain?.command)?.title, '以纯文本粘贴')
+  assert.deepEqual(
+    BINDINGS.filter((b) => b.kind === 'keymap' && b.command === 'core.editor/paste-plain'),
+    [],
+    '纯文本粘贴只加块菜单入口，不另占默认键位',
+  )
+})
+
 test('⌘K 唯一归属全局搜索：编辑器态也不让路，插链接没有键位', () => {
   // ⌘K 必须是「任何时刻都开搜索」：一键两义（编辑器态让给插链接）会让打字路径上的
   // ⌘K 读作「有时搜索有时插链接」，肌肉记忆立不住——插链接的入口在斜杠菜单与块菜单。
