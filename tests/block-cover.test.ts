@@ -33,6 +33,8 @@ import {
   coverHeightAfterDrag,
   coverHeightAfterKey,
   coverHeightOf,
+  firstImageAssetOf,
+  imagesFirst,
   coverSourceChoices,
   coverYAfterDrag,
   coverYAfterKey,
@@ -52,6 +54,13 @@ import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { visibleRowHeight } from '../src/view/editor/block-dom.ts'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+
+test('有图优先保留两组内部次序，也不改变原始记录顺序', () => {
+  const items = Object.freeze(['A', 'B', 'C', 'D', 'E'])
+  assert.deepEqual(imagesFirst(items, (s) => s === 'B' || s === 'D'), ['B', 'D', 'A', 'C', 'E'])
+  assert.deepEqual(imagesFirst(items, () => false), items)
+  assert.deepEqual(imagesFirst(items, () => true), items)
+})
 
 const H1 = 'a'.repeat(32)
 const H2 = 'b'.repeat(32)
@@ -149,6 +158,19 @@ test('封面来源：图片 asset 属性第一枚合法图为封面；坏值跳�
   const emptyRecord = blockOf('er', { [COVER_PROP]: { prop: 'empty-pin' }, [def.id]: H1, _asset: H2 })
   assert.equal(coverAssetOf(emptyRecord, '', findOf(def)), '', '视图自动时块显式选了一栏但该栏空了：不回退自动')
   assert.equal(coverAssetOf(emptyRecord, def.id, findOf(def)), H1, '视图显式选了有值的字段时按视图取')
+
+  const firstDef = coverDef('first-image', '第一图片')
+  const secondDef = coverDef('second-image', '第二图片')
+  const withImages = blockOf('images', { [firstDef.id]: [H1, H2], [secondDef.id]: EXTERNAL_URL, _asset: 'body-image' })
+  const imageRows = fieldRows(withImages, [firstDef, secondDef, withImages])
+  assert.equal(firstImageAssetOf(imageRows), H1, '自动取属性定义顺序里首个有值图片属性的第一张')
+  assert.equal(firstImageAssetOf([{ ...imageRows[0]!, filled: false }, imageRows[1]!]), EXTERNAL_URL, '首个图片属性未填时继续取下一项')
+  assert.equal(firstImageAssetOf([{ ...imageRows[0]!, format: 'file' }, imageRows[1]!]), EXTERNAL_URL, '文件属性即使有值也不参与取图')
+  assert.equal(firstImageAssetOf([]), '')
+  assert.equal(coverAssetOf(withImages, undefined, findOf(firstDef, secondDef), H1), H1, '图片属性优先于身体槽')
+  assert.equal(coverAssetOf(withImages, firstDef.id, findOf(firstDef, secondDef), H2), H1, '视图显式属性优先于自动图片属性')
+  const explicitEmpty = blockOf('explicit-empty', { [COVER_PROP]: { prop: 'empty-pin' }, [secondDef.id]: H2, _asset: 'body-image' })
+  assert.equal(coverAssetOf(explicitEmpty, undefined, findOf(secondDef), H2), '', '块显式空来源不回退到自动图片属性')
 
   const external = blockOf('p', { [def.id]: EXTERNAL_URL, [COVER_PROP]: { prop: def.id } })
   const ext = layoutDisplay(external, [def], { [EXTERNAL_URL]: { state: 'ready', url: EXTERNAL_URL } })

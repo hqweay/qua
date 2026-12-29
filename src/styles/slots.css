@@ -806,6 +806,16 @@ button.ghost.wide {
 .belongs-row {
   padding-inline-start: calc(var(--ui-indent) * var(--depth, 0));
 }
+.belongs-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: var(--ui-radius-sm);
+  pointer-events: none;
+}
+.belongs-row .p-ico:has(> .belongs-cover:not([hidden])) > svg {
+  display: none;
+}
 /* 按副别名筛中时行尾的命中名：行上画的是主名，命中的那个名字必须自己露面。
    省略几何走 `.ui-ellipsis` 原语，这里只留着色与占比。 */
 .belongs-row-alias {

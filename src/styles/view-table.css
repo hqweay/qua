@@ -1150,17 +1150,17 @@ button.queryview-chip:hover {
 .vcard-gallery {
   cursor: pointer;
 }
-.vcard-gallery .vcard-cover {
+.vcard .vcard-cover {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: var(--ui-surface-sunken);
   flex: none;
 }
-.vcards[data-cover-ratio='4:3'] .vcard-gallery .vcard-cover {
+.vcards[data-cover-ratio='4:3'] .vcard .vcard-cover {
   aspect-ratio: 4 / 3;
 }
-.vcards[data-cover-ratio='1:1'] .vcard-gallery .vcard-cover {
+.vcards[data-cover-ratio='1:1'] .vcard .vcard-cover {
   aspect-ratio: 1 / 1;
 }
 /*
@@ -1175,7 +1175,7 @@ button.queryview-chip:hover {
  * 改动记录。比例档只管格子形状（16:9／4:3／1:1 改盒高、native 按像素尺寸定盒高，
  * 极端比例夹值防撑爆行）；余量留在 sunken 底上，与空封面位同一副读法。
  */
-.vcard-gallery .vcard-cover-img {
+.vcard .vcard-cover-img {
   width: 100%;
   height: 100%;
   object-fit: contain;

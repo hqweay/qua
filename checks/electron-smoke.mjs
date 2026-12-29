@@ -26,6 +26,7 @@ import { DOC_TREE_BLOCK_ID, DOC_TREE_PROP } from '../src/core/doctree/doc-tree.t
 import { stampTimeMs } from '../src/core/views/time-display.ts'
 import { mkPageBlock } from '../src/core/identity/pages.ts'
 import { mkBlock } from '../src/core/model/model.ts'
+import { mkPropDef } from '../src/core/props/props.ts'
 import { ordsBetween } from '../src/core/model/order.ts'
 import { LIBRARY_ROOT_ID, mkLibraryDoc } from '../src/core/library/library.ts'
 
@@ -5653,6 +5654,76 @@ await check('E38 快速记录首行可删除，主窗与小窗删除/恢复/补�
     await closeNote(note)
     assert(errors.length === 0, errors.join('\n'))
     return '真实双窗：首行文字/整块删除、同 ID 撤销、外部子行和根删除、空落点、中文续写、补充重开'
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E39 目录只用封面替换页的默认图标，重排、清空和手选图标后原位更新', async () => {
+  const { app, page, errors } = await launch('directory-cover')
+  try {
+    page.setDefaultTimeout(8000)
+    const [red, blue] = await page.evaluate(async () => {
+      const put = async (color) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 2
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = color
+        ctx.fillRect(0, 0, 2, 2)
+        const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), (c) => c.charCodeAt(0))
+        return (await window.qua.assetPut(bytes.buffer, 'image/png', { w: 2, h: 2 })).meta.hash
+      }
+      return Promise.all([put('#f00'), put('#00f')])
+    })
+    // 直接通过宿主写入的字节没走编辑器上传路径，重开渲染层取新的资产索引。
+    await page.reload()
+    await page.waitForFunction(() => Boolean(window.__qua))
+    const def = mkPropDef('目录封面', 'asset', { _format: 'image', _cardinality: 'many' })
+    const block = mkPageBlock('目录图标回归')
+    block.props._lists.push('tag')
+    block.props._ownProps = [def.id]
+    await page.evaluate(({ def, block }) => window.__qua.__editor.write((tx) => {
+      tx.insert(def, null, 0)
+      tx.insert(block, null, 0)
+    }), { def, block })
+    const directory = page.locator('#dock-left .belongs-tree')
+    const row = directory.locator(`.belongs-row[data-belongs-id="${block.id}"]`)
+    const icon = row.locator('.p-ico')
+    await row.scrollIntoViewIfNeeded()
+    const original = await row.locator('.p-title').boundingBox()
+    assert(await icon.locator('svg').isVisible(), '无图时显示默认图标')
+    const change = (key, value) => page.evaluate(({ id, key, value }) => window.__qua.__editor.write((tx) => {
+      if (value === null) tx.clearProp(id, key)
+      else tx.setProp(id, key, value)
+    }), { id: block.id, key, value })
+    const expectPhoto = async (hash) => {
+      const img = icon.locator(`img[src*="${hash}"]`)
+      await img.waitFor({ state: 'visible' })
+      assert(await img.evaluate((el) => el.naturalWidth > 0), '封面字节就绪')
+      assert(!await icon.locator('svg').isVisible(), '默认图标不与图片重叠')
+    }
+    await change(def.id, [red, blue])
+    await expectPhoto(red)
+    await change(def.id, [blue, red])
+    await expectPhoto(blue)
+    const updated = await row.locator('.p-title').boundingBox()
+    assert(original.x === updated.x && original.height === updated.height, '换图保持文字起点与行高')
+    await change('_icon', 'lucide:star')
+    await row.locator('.p-ico[data-icon="lucide:star"] svg').waitFor()
+    assert(await icon.locator('img').count() === 0, '手选图标优先')
+    await change('_icon', null)
+    await expectPhoto(blue)
+    await directory.locator('[data-face="tag"]').click()
+    await row.locator('.p-ico svg').waitFor()
+    assert(await icon.locator('img').count() === 0, '同一个块在标签面保留原图标')
+    await directory.locator('[data-face="page"]').click()
+    await row.scrollIntoViewIfNeeded()
+    await expectPhoto(blue)
+    await change(def.id, null)
+    await icon.locator('svg').waitFor({ state: 'visible' })
+    assert(await icon.locator('img').count() === 0, '清空图片后不留旧图')
+    assert(!errors.length, errors.join('\n'))
+    return '页与标签兼位、首图换序、手选图标、原位回退均通过'
   } finally {
     await app.close()
   }

@@ -2,7 +2,8 @@
  * **封面**：画廊卡的脸，也用于单主体屏根行（页／标签／聚焦块）顶部的可选封面横幅。
  *
  * 两块口径合成一条：
- *   · 画廊卡自动取图（`coverAssetOf`）：身体槽 → 行内首图；钉了一栏只认那一栏；
+ *   · 画廊卡自动取图（`coverAssetOf`）：首个有值图片属性 → 身体槽 → 行内首图；
+ *     钉了一栏只认那一栏；
  *   · 根行封面（`_cover`）：来源是**某一格属性**（属性定义块 id），值里的第一枚合法
  *     asset 引用（内态 hash 或外链）＝封面；多值属性只取第一枚，不另造「第二套封面」。
  *
@@ -36,7 +37,7 @@ function coverRefOfProp(
 /**
  * 画廊卡的封面取图：视图显式选择就是「这张视图按这个字段取图」的指令。
  *
- * 优先级：视图 `coverProp` > 块自己的 `_cover.prop` > 自动身体槽／行内首图。
+ * 优先级：视图 `coverProp` > 块自己的 `_cover.prop` > 首个有值图片属性 > 身体槽／行内首图。
  * 视图不选（`''` 或缺省）时沿用块自己的来源，块也没有才自动。
  * 两种显式来源为空／悬空／非图片属性时都不回退到下一层——那是「按选定的那一栏它
  * 没有封面」这个事实，换一张图读起来像选错了栏；`find` 把非图片属性挡在来源之外。
@@ -45,14 +46,34 @@ export function coverAssetOf(
   block: Block,
   pin?: string,
   find?: (id: string) => Block | undefined,
+  firstImageProp = '',
 ): string {
   if (pin !== undefined && pin !== '') return coverRefOfProp(block, pin, find)
   const recordProp = coverConfigOf(block)?.prop
   if (recordProp) return coverRefOfProp(block, recordProp, find)
+  if (firstImageProp !== '') return firstImageProp
   const body = assetOf(block)
   if (body !== '') return body
   for (const run of block.content) if (run.t === 'asset') return run.asset
   return ''
+}
+
+/** 首个有值图片属性里的第一张图（`FieldRow` 顺序就是属性定义顺序）。 */
+export function firstImageAssetOf(rows: readonly FieldRow[]): string {
+  for (const row of rows) {
+    if (!row.filled || !isImageAssetRow(row)) continue
+    const first = assetRefsOf(row.value)[0]
+    if (first !== undefined) return first
+  }
+  return ''
+}
+
+/** 稳定地把有图项放前面；组内次序保持传入顺序。 */
+export function imagesFirst<T>(items: readonly T[], hasImage: (item: T) => boolean): T[] {
+  const withImage: T[] = []
+  const withoutImage: T[] = []
+  for (const item of items) (hasImage(item) ? withImage : withoutImage).push(item)
+  return [...withImage, ...withoutImage]
 }
 
 /** 块上的封面配置（系统属性）；值域见 `isCoverConfig`／`coverConfigOf`。 */

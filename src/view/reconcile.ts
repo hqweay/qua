@@ -79,9 +79,13 @@ export class KeyedNodes<K extends string, V> {
   }
 
   /** 只留 `live` 里的 key，其余退场（节点留在调用方手里摘，这里只管池的账） */
-  retain(live: Iterable<K>): void {
+  retain(live: Iterable<K>, release?: (value: V) => void): void {
     const keep = live instanceof Set ? live : new Set(live)
-    for (const key of this.pool.keys()) if (!keep.has(key)) this.pool.delete(key)
+    for (const [key, value] of this.pool) {
+      if (keep.has(key)) continue
+      release?.(value)
+      this.pool.delete(key)
+    }
   }
 
   get size(): number {
