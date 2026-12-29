@@ -4417,9 +4417,9 @@ const blankComments = (s) =>
   })
 }
 
-/* [95] 页面缩放只在窗口控件所在的三条栏里反向补偿。 */
+/* [95] 页面缩放只在窗口 chrome（顶栏／路径栏／快捷录入窗抬头）里反向补偿。 */
 {
-  const headers = new Set(['#topbar', '.center-head', '.split-head'])
+  const headers = new Set(['#topbar', '.center-head', '.split-head', '.capture-head'])
   const detail = []
   for (const file of cssFiles) {
     const css = stripCssComments(readFileSync(file, 'utf8'))

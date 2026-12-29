@@ -28,6 +28,8 @@ body[data-capture='1'] #state-menu-btn {
   box-shadow: var(--ui-shadow-pop);
   overflow: hidden;
 }
+/* 快捷录入窗的抬头属于窗口 chrome（拖拽区／写入目标／模式与关闭键），与顶栏同一条规则：
+   反向 zoom 抵回固定 DIP，宽度乘回页面缩放填满纸面；正文仍跟随页面缩放。 */
 .capture-head {
   display: flex;
   align-items: center;
@@ -35,6 +37,8 @@ body[data-capture='1'] #state-menu-btn {
   gap: var(--ui-gap-2);
   min-block-size: var(--ui-topbar-btn);
   padding: var(--ui-gap-4) var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-5);
+  zoom: var(--qua-page-zoom-inv, 1);
+  inline-size: calc(100% * var(--qua-page-zoom, 1));
   -webkit-app-region: drag;
   app-region: drag;
 }
@@ -133,34 +137,6 @@ body[data-capture='1'] #state-menu-btn {
 }
 .capture-pin[aria-pressed='true'] {
   color: var(--ui-accent);
-}
-/* 小窗放大到高倍率后只剩很窄的 CSS 宽度：压缩抬头，保住写入目标与关闭键同一行可见 */
-@media (max-width: 320px) {
-  #capture {
-    padding: var(--ui-gap-2);
-  }
-  .capture-head {
-    gap: var(--ui-gap-2);
-    padding: var(--ui-gap-2);
-  }
-  .capture-target-btn {
-    gap: var(--ui-gap-1);
-    padding: var(--ui-gap-1) var(--ui-gap-2);
-  }
-  .capture-target-ico,
-  .capture-target-prefix {
-    display: none;
-  }
-  .capture-actions {
-    gap: var(--ui-gap-1);
-  }
-  .capture-mode-btn {
-    padding: 0 var(--ui-gap-1);
-  }
-  .capture-head .topbar-btn {
-    width: var(--ui-btn-h);
-    height: var(--ui-btn-h);
-  }
 }
 .capture-body {
   display: flex;
