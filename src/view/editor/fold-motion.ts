@@ -121,10 +121,13 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
   /** 所有东西共用同一组采样、同一次取整：边与行差半个像素就会露缝，停在半像素上的线会发虚、断开 */
   const play = (el: Element, frame: (p: number) => Keyframe, options: KeyframeAnimationOptions = {}): void => {
     const a = el.animate(curve.map((p) => ({ ...frame(p), easing: 'steps(1, end)' })), { duration: ms, id: MOTION_ID, ...options })
+    a.pause()
     animations.push(a)
   }
   const fade = (el: Element, frames: Keyframe[], duration = ms): void => {
-    animations.push(el.animate(frames, { duration, id: MOTION_ID }))
+    const a = el.animate(frames, { duration, id: MOTION_ID })
+    a.pause()
+    animations.push(a)
   }
   const dpr = window.devicePixelRatio || 1
   /** 还差多远没走完 */
@@ -290,6 +293,7 @@ export function withFoldMotion(ed: BlockEditor, run: () => void): void {
 
   const owner = {}
   setRowsMoving(owner, true)
+  for (const animation of animations) animation.play()
   const stop = (): void => {
     if (running.get(container) !== stop) return
     running.delete(container)

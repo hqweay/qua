@@ -54,6 +54,7 @@ try {
       const found = await calls()
       assert(found.length > 0, `${label}：没有 qua-edit 行动画`)
       assert(found.every((x) => x.duration > 0 && x.duration <= 300), `${label}：动效时长超出预算 ${JSON.stringify(found.map((x) => x.duration))}`)
+      assert(found.every((x) => x.frames.length <= 97), `${label}：关键帧数量超过 96 个采样段`)
       assert(found.every((x) => x.frames.every((f) => Object.keys(f).every((k) => k === 'transform' || k === 'opacity'))), `${label}：帧只能用 transform/opacity`)
       for (const id of restored) {
         const frames = found.find((x) => x.blockId === id)?.frames

@@ -60174,6 +60174,28 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
     assert(afterSingle.deleted && afterSingle.active, `单块删除应删块并保留焦点：${JSON.stringify(afterSingle)}`)
     assert(afterSingle.sel?.aBlock === single.s2 && afterSingle.onNext, `单块删除后应落到相邻可写块：${JSON.stringify(afterSingle)}`)
 
+    await page.keyboard.press(`${MODKEY}+Z`)
+    await page.waitForTimeout(180)
+    const restoredSingle = await page.evaluate(({ s1, s2 }) => {
+      const ed = window.__qua.__editor
+      const root = ed.doc.roots[0]
+      const at = root.children.findIndex((block) => block.id === s1)
+      const next = root.children.findIndex((block) => block.id === s2)
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      return {
+        restored: Boolean(ed.store.find(s1)),
+        order: at >= 0 && next === at + 1,
+        focused: document.activeElement === ed.container,
+        caretInRestoredRow: Boolean(el?.closest?.('.blk')?.dataset.blockId === s1),
+      }
+    }, single)
+    assert(
+      restoredSingle.restored && restoredSingle.order && restoredSingle.focused && restoredSingle.caretInRestoredRow,
+      `单块 Ctrl+Shift+D 后 Ctrl+Z 应原位恢复可编辑行：${JSON.stringify(restoredSingle)}`,
+    )
+
     // Backspace 合并：块首退格仍并进上一块，光标在合并点
     const merge = await page.evaluate(() => {
       const ed = window.__qua.__editor

@@ -34,6 +34,16 @@ const record = async (page, fn, arg) => {
   }, arg)
   return () => page.evaluate(() => (cancelAnimationFrame(window.__raf), window.__rec))
 }
+const recordBodyToggle = async (page, pick, id) => {
+  await page.evaluate(`window.__pick = ${pick}`)
+  await page.evaluate((arg) => {
+    window.__rec = []
+    window.__qua.__editor.toggleBodyCollapse(arg)
+    const tick = () => { window.__rec.push(window.__pick(arg)); window.__raf = requestAnimationFrame(tick) }
+    tick()
+  }, id)
+  return () => page.evaluate(() => (cancelAnimationFrame(window.__raf), window.__rec))
+}
 const row = (page, text) => page.locator('#editor .blk', { hasText: text }).first()
 const mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 })
 const clickFold = async (page, r) => {
@@ -111,8 +121,7 @@ await Promise.all([
     }
     const notes = []
     for (const what of ['收', '展']) {
-      const stop = await record(page, pick, id)
-      await page.evaluate((x) => window.__qua.__editor.toggleBodyCollapse(x), id)
+      const stop = await recordBodyToggle(page, pick, id)
       await page.waitForTimeout(450)
       const f = await stop()
       const ys = [...new Set(f.map((x) => Math.round(x.below)))]

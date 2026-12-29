@@ -10,9 +10,20 @@ import { rangeAtSpan, type PlainSpan } from './hit-paint.ts'
 const running = new WeakMap<HTMLElement, Animation[]>()
 const easing = `cubic-bezier(${FOLD_CURVE.join(',')})`
 // 与折叠同一条曲线。逐帧贴齐物理像素，避免深色背景上的文字在两行像素之间忽明忽暗。
-const steps = 24
-const progress = Array.from({ length: steps + 1 }, (_, i) => curveAt(i / steps))
-const opening = { duration: 192, easing: `steps(${steps}, end)`, id: 'qua-edit' }
+const MIN_STEPS = 24
+const MAX_STEPS = 96
+const progressBySteps = new Map<number, number[]>()
+const opening = { duration: 192, id: 'qua-edit' }
+
+function progressFor(distance: number, dpr: number): number[] {
+  const steps = Math.min(MAX_STEPS, Math.max(MIN_STEPS, Math.ceil(Math.abs(distance) * dpr)))
+  let progress = progressBySteps.get(steps)
+  if (!progress) {
+    progress = Array.from({ length: steps + 1 }, (_, i) => curveAt(i / steps))
+    progressBySteps.set(steps, progress)
+  }
+  return progress
+}
 
 function positions(container: HTMLElement) {
   // 以正文为原点，光标引起的滚动不算行位移。只取这一层，嵌入编辑器自己补位。
@@ -54,25 +65,30 @@ export function withEditMotion(ed: BlockEditor, run: () => void): void {
     if (!old) {
       const next = edge
       const blank = row.el.dataset.markerQuiet === '1'
+      const progress = progressFor(next?.dy ?? 0, dpr)
       const frames = progress.map((p) => {
         if (blank) return { opacity: 0.6 + 0.4 * p }
         if (!next || next.dy >= 0) return { opacity: p }
         const room = (next.y + remaining(next.dy, p) - row.y) / (row.bottom - row.top)
         return { opacity: Math.max(0, Math.min(p, 2 * room - 1)) }
       })
-      animations.push(row.el.animate(frames, opening))
+      const animation = row.el.animate(frames, { ...opening, easing: `steps(${progress.length - 1}, end)` })
+      animations.push(animation)
       continue
     }
     if (Math.abs(dy) < 0.5) continue
     if (dy < 0) {
+      const progress = progressFor(dy, dpr)
       const frames = progress.map((p) => ({ transform: `translateY(${CSS.px(remaining(dy, p))})` }))
-      animations.push(row.el.animate(frames, opening))
+      const animation = row.el.animate(frames, { ...opening, easing: `steps(${progress.length - 1}, end)` })
+      animations.push(animation)
       continue
     }
-    animations.push(row.el.animate(
+    const animation = row.el.animate(
       [{ transform: `translateY(${CSS.px(dy)})` }, { transform: 'translateY(0)' }],
       { duration: 170, easing, id: 'qua-edit' },
-    ))
+    )
+    animations.push(animation)
   }
   if (!animations.length) return
   running.set(container, animations)

@@ -142,6 +142,24 @@ test('软删：撤销摘标记回原位，重做用同一个删除时刻', () =>
   assert.equal(store.undoLookup().get(b.id)?.props?._deletedAt, 5000, '删除时刻是条目里那份，不是重新取时钟')
 })
 
+test('中间块软删：撤销按原兄弟位置恢复，重做再次摘除', () => {
+  const { a, b, c, store, kb } = fixture()
+  const before = forestFingerprint(store.blocks)
+  edit(kb, store, 'structural', (tx) => tx.remove(b.id))
+  const deleted = forestFingerprint(store.blocks)
+
+  assert.equal(store.find(b.id), undefined, '删除后中间块退出可见索引')
+  assert.equal(store.find(a.id)?.id, a.id)
+  assert.equal(store.find(c.id)?.id, c.id)
+  store.undo('me', null)
+  assert.equal(forestFingerprint(store.blocks), before, '一次撤销恢复目标块及其原位置')
+  assert.equal(store.find(b.id)?.props?._deletedAt, undefined)
+
+  store.redo('me', null)
+  assert.equal(forestFingerprint(store.blocks), deleted, '重做只再次摘掉目标块')
+  assert.equal(store.find(b.id), undefined)
+})
+
 test('移动：撤销回到原父/原前兄弟，重做回到新位', () => {
   const { a1, store, kb } = fixture()
   const fp0 = forestFingerprint(store.blocks)
