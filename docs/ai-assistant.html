@@ -1219,10 +1219,10 @@ const flows=[
     ['writer-chart','在助手下方点「创建」，选择「图表」并生成。'],
     ['insert-chart','可以先点「继续修改」，试试把柱状图改成占比图，再插入。']
   ],'按标签统计笔记数量，画成柱状图'],
-  ['widget','HTML 小工具','panels-top-left','',[
-    ['writer-widget','在助手下方点「创建」，选「HTML 小工具」并生成。'],
+  ['widget','HTML 块','panels-top-left','',[
+    ['writer-widget','在助手下方点「创建」，选「HTML 块」并生成。'],
     ['insert-widget','查看预览或源码，确认内容后插入笔记。'],
-    ['widget-run','在插入的小工具上点「允许运行」。这里仅演示授权状态。']
+    ['widget-run','在插入的 HTML 块上点「允许运行」。这里仅演示授权状态。']
   ],'做一张本周阅读进度卡，已读 3 篇，目标 5 篇'],
   ['edit','修改与撤销','undo-2','',[
     ['edit-sql','在已有 SQL 块点「让 AI 改」，选择“只显示阅读类笔记”，生成并应用。'],
@@ -1428,7 +1428,7 @@ const sampleRows=[
 ]
 const noteRows=()=>sampleRows.map(([name,tag,count,date])=>({name,tag,count,date}))
 const findBlock=(key=S.selected)=>S.blocks.find(b=>b.id===key)
-const typeNames={text:'文字',heading:'标题',sql:'SQL 查询',widget:'HTML 小工具',chart:'图表',todo:'待办',table:'表格',quote:'摘录'}
+const typeNames={text:'文字',heading:'标题',sql:'SQL 查询',widget:'HTML 块',chart:'图表',todo:'待办',table:'表格',quote:'摘录'}
 function initialNote(){
   return [
     {id:'open',type:'text',text:'周六下午两点在青石书店集合。小林负责领读《看不见的城市》，阿宁整理河岸路线，我来发招募通知。'},
@@ -1719,7 +1719,7 @@ function answerFor(prompt,attachment){
   }
   else if(/招募|文案|邀请|通知/.test(req))text='周六 14:00，青石书店见。\n\n和我们一起走到河岸，聊聊《看不见的城市》。带上一段你想读给别人听的文字就好。下雨的话，我们在书店二楼等你。'
   else if(/议题|问题|主题|书名/.test(req))text='有三个可以接着聊的问题。\n\n1. 哪条熟悉的街，曾让你产生过陌生感？\n2. 一座城市怎样留在人们的记忆里？\n3. 如果给一条街起新名字，你会选哪一个？'
-  else if(/图表|SQL|小工具|HTML/i.test(req))text='可以点击输入框下方的「创建」，新建查询、图表或 HTML 小工具。先看预览，确认后再写入笔记。'
+  else if(/图表|SQL|HTML/i.test(req))text='可以点击输入框下方的「创建」，新建查询、图表或 HTML 块。先看预览，确认后再写入笔记。'
   else if(!S.attachPage)text='当前没有附上笔记。可以点回形针选择示例摘录，或右键一段笔记，选择「引用到助手」。'
   if(/简短|精简|简洁/.test(req+S.instruction))text=attachment?.text?text.split('\n')[0]:text.match(/^[^。？\n]+[。？]?/)?.[0]||text
   return {kind:'text',text,visible:0}
@@ -1880,7 +1880,7 @@ function welcome(){
   const entry=flows.find(f=>f[0]===example)
   if(entry?.[5]){
     const writer=['sql','chart','widget'].includes(example)
-    const label=({sql:'新建 SQL 查询',chart:'生成图表',widget:'HTML 小工具',plan:'制定任务计划',children:'子代理协作'})[example]
+    const label=({sql:'新建 SQL 查询',chart:'生成图表',widget:'HTML 块',plan:'制定任务计划',children:'子代理协作'})[example]
     const summary=({sql:'先查看本地试跑结果，再决定是否插入笔记。',chart:'从柱状图开始，试试继续修改，把它变成占比图。',widget:'先预览一张进度卡。插入后可以单独体验运行授权。',plan:'发送后查看计划。中途停止可以只继续未完成的步骤。',children:'发送后打开子代理列表，查看每项进度、结果和重试选项。'})[example]
     return `<div class="welcome guided" data-zone="guide-${example}">
       <div class="welcome-icon">${icon(entry[2],22)}</div>
@@ -1922,7 +1922,7 @@ function composerHTML(t){
           <div class="row">
             ${ic('chat-attach','引用笔记或添加示例材料','paperclip')}
             ${ic('chat-quota','查看额度','gauge')}
-            ${run?ic('note-create','本轮结束后可创建笔记块','file-plus-2','','disabled'):act('note-create', '创建','flat create-block','','file-plus-2','title="在笔记中创建查询、图表或小工具"')}
+            ${run?ic('note-create','本轮结束后可创建笔记块','file-plus-2','','disabled'):act('note-create', '创建','flat create-block','','file-plus-2','title="在笔记中创建查询、图表或 HTML 块"')}
           </div>
           <div class="tool-final row">
             <button type="button" data-act="chat-model" class="model-select" title="${esc(model)} · 切换模型" ${run?'disabled':''}><span class="model-symbol">${esc(key==='codex'?'C':key==='local'?'本':name.slice(0,1))}</span><span class="truncate">${esc(name)}</span>${icon('chevron-down',12)}</button>
@@ -3125,7 +3125,7 @@ const Recipes=(()=>{
     const recipe=saved.find(x=>x.id===id),block=findBlock(blockId),key=modelKey(id)
     if(!block||!recipe)return
     if(!canModel(key))return toast('配方模型已不可用，请在配方卡中更换。')
-    if(!canRewrite(block))return toast('请选择文字块运行配方。查询、图表和小工具可用「让 AI 改」。')
+    if(!canRewrite(block))return toast('请选择文字块运行配方。查询、图表和 HTML 块可用「让 AI 改」。')
     if(!block.text.trim())return toast('所选块没有正文，请换一段笔记。')
     if(runState)close()
     const token=++serial,mode=recipe.output
@@ -3378,7 +3378,7 @@ const Writer = (() => {
   const kinds = {
     sql: { label: 'SQL 查询' },
     chart: { label: '图表' },
-    widget: { label: 'HTML 小工具' },
+    widget: { label: 'HTML 块' },
   }
   let state = { phase: 'closed' }
   let originalChat = ''

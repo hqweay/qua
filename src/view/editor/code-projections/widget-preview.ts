@@ -13,7 +13,7 @@ type SafeElement = HTMLElement & {
   setHTML?: (html: string, options: { sanitizer: { elements: string[]; attributes: string[] } }) => void
 }
 
-/** 草稿只画静态结构。禁用脚本、导航和子资源，不使用运行小工具的 webview 或桥。 */
+/** 草稿只画静态结构。禁用脚本、导航和子资源，不使用运行 HTML 块的 iframe 或桥。 */
 export function widgetDraftPreview(code: string, theme: () => PanelTheme): (host: HTMLElement) => void {
   return host => {
     const root = document.implementation.createHTMLDocument().createElement('div') as SafeElement

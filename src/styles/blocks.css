@@ -7781,7 +7781,7 @@ button.blk-auto-chip {
   background: var(--ui-surface);
   border-radius: var(--ui-radius-lg);
 }
-/* 让 AI 写：一行输入框，SQL 块与小工具块共用 */
+/* 让 AI 写：一行输入框，SQL 块与 HTML 块共用 */
 .blk-ask {
   display: flex;
   flex-direction: column;
