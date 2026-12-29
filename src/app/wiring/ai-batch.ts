@@ -1869,7 +1869,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     let commandList: { target: string; revision: number; commands: readonly AcpCommand[] } | undefined
     let runtimeRef: SessionRuntime | null = null
     /** 异步准备（按需加载技能正文等）期间占住输入态，避免重复发送或把已发草稿当失败保留 */
-    let starting = false
+    let starting: string | null = null
     let pendingLate: AiLateSubagentMessage[] = []
     type PendingWake = {
       key: string
@@ -2113,7 +2113,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       question: string,
       options: SendAttemptOptions = {},
     ): 'started' | 'confirm' | 'rejected' {
-      if (closed || phase.kind !== 'input' || starting) return 'rejected'
+      if (closed || phase.kind !== 'input' || starting !== null) return 'rejected'
       const text = question.trim()
       if (text === '') return 'rejected'
       if (options.delegationWake) return askQuestion(text, options)
@@ -3675,7 +3675,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
       const internal = options.internal === true
       const askedAt = Date.now()
-      if (phase.kind !== 'input' || starting) return 'rejected'
+      if (phase.kind !== 'input' || starting !== null) return 'rejected'
       if (childThread && childThread.libraryId !== d.libraryId) {
         compose(t('ui.ai.childThread.libraryMismatch'))
         return 'rejected'
@@ -3884,6 +3884,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(options.delegationWake ? { autoWake: true } : {}),
         }
         const run = phase = { kind: 'generating', run: meta }
+        if (starting === runId) starting = null
         if (proposal) d.proposals?.begin(runId)
         let proposalHandedOff = false
         const owner = beginLive(runId, false, run)
@@ -4227,6 +4228,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
       }
       const run = phase = { kind: 'generating', run: meta }
+      if (starting === runId) starting = null
       const owner = beginLive(runId, true, run)
       const stopStream = () => {
         if (live === owner) stopLive()
@@ -4316,11 +4318,11 @@ export function batchEntry(d: Deps): AssistantEntry {
         else stopStream()
       }
       }
-      starting = true
+      starting = runId
       void proceed()
         .catch((e) => failSetup(assistantError(e)))
         .finally(() => {
-          starting = false
+          if (starting === runId) starting = null
         })
       return 'started'
     }
