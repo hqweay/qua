@@ -13,7 +13,6 @@
 }
 .ai-quota-popover {
   position: fixed;
-  zoom: var(--ui-chrome-scale);
   inset: 0;
   margin: auto;
   width: min(1160px, 94%);

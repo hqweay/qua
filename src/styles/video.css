@@ -83,7 +83,7 @@
 }
 /* 封面与播放器共用一块画面。留给操作条的高度必须跟随控件缩放，画面保持 16:9。 */
 .media-card-frame {
-  --media-bar-height: calc(var(--ui-topbar-btn) * var(--ui-chrome-scale));
+  --media-bar-height: var(--ui-topbar-btn);
   position: relative;
   display: grid;
   place-items: center;
@@ -174,15 +174,6 @@
   color: var(--ui-text);
 }
 
-/* 小窗整体定宽。嵌入和全屏的外框仍使用视口坐标，只固定内部控件的尺寸。 */
-.media-input-btn,
-.media-card-cover-btn,
-.media-card-play,
-.media-card-head,
-.media-stage[data-mode='mini'],
-.media-stage:not([data-mode='mini']) :is(.media-stage-bar, .media-stage-panel, .media-stage-video, .media-stage-audio, .media-stage-status) {
-  zoom: var(--ui-chrome-scale);
-}
 .media-stage {
   position: fixed;
   z-index: var(--ui-z-chrome);

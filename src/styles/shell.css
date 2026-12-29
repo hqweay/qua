@@ -250,7 +250,7 @@ body {
    */
   display: grid;
   /*
-   * 页面缩放只缩放正文：顶栏是窗口 chrome，用反向 zoom 抵回固定 DIP；
+   * 顶栏用反向 zoom 对齐系统窗口控件。菜单和内容跟随页面缩放。
    * 宽度与槽列乘回 zoom，才能在页面坐标系里仍与缩放后的槽列同宽。
    * 100% 时两个变量都是 1，与未补偿时逐值相同。
    */
@@ -642,7 +642,7 @@ body[data-dock-right='closed'] #app {
     --dock-overlay-head-h: calc(var(--ui-topbar-btn) * var(--qua-page-zoom-inv, 1));
   }
   body[data-center-face='assistant'] #app {
-    --dock-overlay-head-h: calc(var(--ui-topbar-h) * var(--ui-chrome-scale));
+    --dock-overlay-head-h: var(--ui-topbar-h);
   }
   body:not([data-dock-full-left='1'], [data-dock-full-right='1']) {
     #app {
@@ -740,7 +740,6 @@ body[data-axis='wide'] .blk-act[data-block-act='wide'] {
 
 /* 启动级持久告警（数据只读 / 保存失败）：固定在中上，不参与三槽布局 */
 .boot-notice {
-  zoom: var(--ui-chrome-scale);
   display: flex;
   align-items: flex-start;
   gap: var(--ui-gap-3);

@@ -4056,6 +4056,29 @@ const blankComments = (s) =>
   })
 }
 
+/* [89] 页面缩放只在窗口控件所在的三条栏里反向补偿。 */
+{
+  const headers = new Set(['#topbar', '.center-head', '.split-head'])
+  const detail = []
+  for (const file of cssFiles) {
+    const css = stripCssComments(readFileSync(file, 'utf8'))
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (headers.has(selector.trim())) continue
+      const zoom = body.match(/(?:^|;)\s*(zoom\s*:[^;]*var\(\s*--(?:qua-page-zoom(?:-inv)?|ui-chrome-scale)\b[^;]*)/i)
+      if (zoom) detail.push(`${rel(file)}  ${selector.trim()}  ${zoom[1]}`)
+    }
+  }
+  add({
+    id: 89,
+    title: '菜单、面板与内容跟随页面缩放',
+    method: '检查 CSS zoom 声明，防止重新引入页面缩放的反向补偿',
+    scope: `src/**/*.css（${cssFiles.length} 个文件）`,
+    whitelist: [...headers].join('、'),
+    hits: detail.length,
+    detail,
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

@@ -1,6 +1,5 @@
 .assistant-completion {
   position: fixed;
-  zoom: var(--ui-chrome-scale);
   z-index: var(--ui-z-menu);
   box-sizing: border-box;
   display: flex;
@@ -20,7 +19,7 @@
 }
 .assistant-completion-list {
   min-height: 0;
-  max-height: min(260px, calc(40vh / var(--ui-chrome-scale)));
+  max-height: min(260px, 40vh);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--ui-gap-1) 0;

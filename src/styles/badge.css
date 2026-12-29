@@ -7,11 +7,6 @@
   ⚠️ 它原来在 index.html 里带 `hidden` 且没人取消 ⇒ 是死入口；现在由 `main.ts` 的
      `paintStaticCopy()` 显式打开。
 */
-#state-menu-btn,
-#badge,
-#badge-panel {
-  zoom: var(--ui-chrome-scale);
-}
 #state-menu-btn {
   position: fixed;
   right: var(--ui-gap-4);

@@ -13,7 +13,6 @@
   margin-block-start: var(--ui-topbar-inset);
 }
 .tab-rail {
-  zoom: var(--ui-chrome-scale);
   position: relative;
   display: flex;
   flex-direction: column;

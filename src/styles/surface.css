@@ -5,7 +5,6 @@
 */
 .surface {
   position: fixed;
-  zoom: var(--ui-chrome-scale);
   /* 浮面高于普通菜单、低于抽屉/信息浮层；浮面活着时新开的菜单由 Layers 抬到 over-host（见 token 注释） */
   z-index: var(--ui-z-surface);
   max-width: min(420px, calc(100% - 16px));
@@ -66,7 +65,7 @@
   color: var(--ui-text);
 }
 .surface-body {
-  max-height: calc(46vh / var(--ui-chrome-scale));
+  max-height: 46vh;
   overflow: auto;
   /* 卡体嵌在槽/页的滚动里：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;

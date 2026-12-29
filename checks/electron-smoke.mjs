@@ -3190,7 +3190,7 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
 
 /* ═══════════════════════════════════════════════════ E18c 顶栏不随页面缩放变化 */
 
-await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按钮·图标·左右让位不变且复位恢复', async () => {
+await check('E18c 页面缩放：100/150/50% 顶栏物理高·按钮·图标·左右让位不变且复位恢复', async () => {
   const { app, page } = await launch('topbar-zoom')
   const platform = await app.evaluate(({ BrowserWindow }) => {
     globalThis.__chromeOverlayCalls = []
@@ -3496,7 +3496,48 @@ async function setRendererZoom(win, page, factor) {
   return win.evaluate((w) => w.webContents.getZoomFactor())
 }
 
-await check('E18e 放大正文后，块菜单和属性抽屉保持原尺寸，时间行留在菜单内', async () => {
+// getBoundingClientRect 已包含 CSS zoom，字号则要计入祖先的缩放。统一换算成窗口 DIP。
+async function measureZoomMenu(win, popup, zoom, shot) {
+  const metrics = await popup.evaluate(async (el, z) => {
+    await Promise.allSettled(el.getAnimations().map(a => a.finished))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const box = el.getBoundingClientRect()
+    const font = node => parseFloat(getComputedStyle(node).fontSize) * node.currentCSSZoom * z
+    const input = el.querySelector('.layer-input')
+    const stamps = [...el.querySelectorAll('[data-block-stamp]')].map(line => line.getBoundingClientRect())
+    return {
+      outside: Math.max(0, -box.left, -box.top, box.right - innerWidth, box.bottom - innerHeight),
+      stamps: stamps.filter(r => r.height > 0 && r.top >= box.top && r.bottom <= box.bottom).length,
+      sizes: {
+        menu: box.width * z, row: el.querySelector('.layer-item').getBoundingClientRect().height * z,
+        icon: el.querySelector('.layer-ico .ico').getBoundingClientRect().width * z,
+        text: font(el.querySelector('.layer-label')),
+        ...(input ? { input: font(input) } : {}),
+      },
+    }
+  }, zoom)
+  assert(metrics.outside < 1, `${shot} 菜单越界 ${JSON.stringify(metrics)}`)
+  if (process.env.QUA_ZOOM_SHOTS) {
+    // 本机另有 Qua 实例时，等临时实例的快捷键占用提示退场再截图。
+    await popup.page().locator('.toasts > *').first().waitFor({ state: 'hidden', timeout: 12000 })
+    // Playwright 按页面坐标裁切会在放大后截掉菜单。Electron 截屏使用窗口 DIP。
+    const bounds = await popup.boundingBox()
+    const rect = Object.fromEntries(Object.entries(bounds).map(([k, v]) => [k, Math.round(v * zoom)]))
+    const png = await win.evaluate(async (w, area) => (await w.capturePage(area)).toPNG().toString('base64'), rect)
+    mkdirSync(process.env.QUA_ZOOM_SHOTS, { recursive: true })
+    writeFileSync(join(process.env.QUA_ZOOM_SHOTS, `${shot}-${Math.round(zoom * 100)}.png`), Buffer.from(png, 'base64'))
+  }
+  return metrics
+}
+
+function assertScaled(base, current, factor) {
+  for (const key of Object.keys(base)) {
+    assert(base[key] > 0 && Math.abs(current[key] - base[key] * factor) <= 1.5,
+      `${factor}x 的 ${key} 应同步缩放：${base[key]} → ${current[key]}`)
+  }
+}
+
+await check('E18e 块菜单和属性抽屉随页面缩放，时间行留在菜单内', async () => {
   const { app, page } = await launch('block-panel-zoom')
   const win = await app.browserWindow(page)
   const { id, viewId } = await page.evaluate(() => {
@@ -3563,13 +3604,9 @@ await check('E18e 放大正文后，块菜单和属性抽屉保持原尺寸，�
   const measure = async (factor) => {
     const zoom = await setRendererZoom(win, page, factor)
     await page.locator(`#editor .blk[data-block-id="${id}"] .marker`).first().click({ button: 'right' })
-    const menu = await page.locator('.layer:has(.layer-block-stamps)').evaluate((el, z) => {
-      const box = el.getBoundingClientRect()
-      const stamps = [...el.querySelectorAll('[data-block-stamp]')].map((line) => line.getBoundingClientRect())
-      const visible = stamps.length === 2 && stamps.every((r) => r.height > 0 && r.top >= box.top && r.bottom <= box.bottom)
-      return { width: box.width * z, row: el.querySelector('.layer-item').getBoundingClientRect().height * z, visible }
-    }, zoom)
-    assert(menu.visible, '创建和修改时间均应显示在块菜单内')
+    const popup = page.locator('.layer:has(.layer-block-stamps)')
+    const menu = await measureZoomMenu(win, popup, zoom, 'block')
+    assert(menu.stamps === 2, '创建和修改时间均应显示在块菜单内')
     await page.keyboard.press('Escape')
     await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), id)
     const drawer = page.locator('.drawer:has(.drawer-pane-props)')
@@ -3579,18 +3616,25 @@ await check('E18e 放大正文后，块菜单和属性抽屉保持原尺寸，�
     }), zoom)
     await page.keyboard.press('Escape')
     await drawer.waitFor({ state: 'detached' })
-    return { menu: menu.width, row: menu.row, ...sizes }
+    return { ...menu.sizes, ...sizes }
   }
-  const base = await measure(1)
-  const enlarged = await measure(1.5)
-  await app.close()
-  for (const key of Object.keys(base)) {
-    assert(base[key] > 0 && Math.abs(enlarged[key] - base[key]) <= 1.5, `150% 后 ${key} 物理尺寸变化：${base[key]} → ${enlarged[key]}`)
+  try {
+    // 足够容纳 520px 抽屉的两倍宽度，窄屏安全区另由上面的九组尺寸覆盖。
+    await win.evaluate(w => w.setSize(1280, 900))
+    const base = await measure(1)
+    const samples = [base]
+    for (const factor of [1.5, 2, 1]) {
+      const current = await measure(factor)
+      assertScaled(base, current, factor)
+      samples.push(current)
+    }
+    return JSON.stringify(samples)
+  } finally {
+    await app.close()
   }
-  return JSON.stringify({ base, enlarged })
 })
 
-await check('E18f 打开后再缩放，命令面板仍居中、搜索保留宽屏双栏、助手操作栏保持尺寸', async () => {
+await check('E18f 打开后再缩放，命令面板居中放大、搜索自适应分栏、助手操作栏同步放大', async () => {
   const { app, page, errors } = await launch('surface-zoom')
   try {
     const win = await app.browserWindow(page)
@@ -3617,19 +3661,24 @@ await check('E18f 打开后再缩放，命令面板仍居中、搜索保留宽�
     await page.evaluate(() => window.__qua.openPalette())
     const palette = await measure('.layer-panel', 1)
     const enlarged = await measure('.layer-panel', 1.5)
-    assert(enlarged.drift < 2 && enlarged.outside < 1 && Math.abs(enlarged.width - palette.width) <= 1,
-      `缩放后面板应保持居中及原宽 ${JSON.stringify({ palette, enlarged })}`)
+    assert(enlarged.drift < 2 && enlarged.outside < 1 && Math.abs(enlarged.width - palette.width * 1.5) <= 2,
+      `缩放后面板应居中并同步放大 ${JSON.stringify({ palette, enlarged })}`)
     await page.keyboard.press('Escape')
     await page.evaluate(() => window.__qua.invoke('core.search/open'))
-    const search = await measure('.popover.search-overlay', 1.5)
-    const columns = await page.locator('.search-overlay .search-face-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
-    assert(search.outside < 1 && columns === 2, `宽窗搜索应该并排显示结果与预览 ${JSON.stringify({ search, columns })}`)
+    const search = []
+    for (const factor of [1, 1.5, 2]) {
+      const size = await measure('.popover.search-overlay', factor)
+      const columns = await page.locator('.search-overlay .search-face-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
+      assert(size.outside < 1 && columns === (factor === 1 ? 2 : 1),
+        `搜索结果与预览应随可用宽度重排 ${JSON.stringify({ factor, size, columns })}`)
+      search.push({ ...size, columns })
+    }
     await page.keyboard.press('Escape')
     await page.evaluate(() => window.__qua.invoke('core.ai/batch-tab'))
     const tools = await measure('.ai-batch .batch-composer-bottom', 1)
     const zoomed = await measure('.ai-batch .batch-composer-bottom', 2)
-    assert(zoomed.outside < 1 && Math.abs(zoomed.height - tools.height) <= 1,
-      `助手工具条放大后越界或变高 ${JSON.stringify({ tools, zoomed })}`)
+    assert(zoomed.outside < 1 && Math.abs(zoomed.height - tools.height * 2) <= 2,
+      `助手工具条应同步放大并留在窗口内 ${JSON.stringify({ tools, zoomed })}`)
     const dockPrefs = await page.evaluate(() => {
       const q = window.__qua
       for (const side of ['left', 'right']) if (!q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
@@ -3643,7 +3692,7 @@ await check('E18f 打开后再缩放，命令面板仍居中、搜索保留宽�
     assert(await page.evaluate(dock => JSON.stringify(window.__qua.snapshot().dock) === dock, dockPrefs),
       '窄窗打开设置、退出临时宽屏后，原有侧栏及宽度偏好应保持不变')
     assert(errors.length === 0, errors.join('\n'))
-    return JSON.stringify({ palette, enlarged, search, columns, tools, zoomed })
+    return JSON.stringify({ palette, enlarged, search, tools, zoomed })
   } finally {
     await app.close()
   }
@@ -3677,6 +3726,54 @@ await check('E18g 放大后侧栏不能反向跳动，竖排标签栏跟手且�
     const rail = await drag('.tab-rail', '.tab-rail-resize')
     assert(Math.abs(rail - 60) < 2, `指针移动 60，竖排标签栏只移动 ${rail}`)
     return JSON.stringify({ dock, rail })
+  } finally {
+    await app.close()
+  }
+})
+
+await check('E18h 搜索条件菜单已打开时放大，窄窗里仍能选中子菜单的标签', async () => {
+  const { app, page, errors } = await launch('query-menu-zoom')
+  try {
+    const win = await app.browserWindow(page)
+    await win.evaluate(w => w.setSize(720, 780))
+    await setRendererZoom(win, page, 1)
+    await page.evaluate(() => {
+      const q = window.__qua
+      q.quiet(true)
+      for (const side of ['left', 'right']) if (q.snapshot().dock[side].open) q.invoke(`core.dock/toggle-${side}`)
+      q.forceForest(forest => {
+        forest.length = 0
+        for (const [id, name] of [['box', '卡片盒'], ['game', '游戏盒'], ['study', '学习盒']]) {
+          forest.push({
+            id, children: [], created: 1, modified: 1, content: [{ t: 'text', v: name }],
+            props: { _lists: ['tag'], _aliases: [name] },
+          })
+        }
+      })
+      q.invoke('core.query/create', { name: '搜索笔记', spec: { where: { text: '笔记' } } })
+    })
+    const tree = page.locator('.queryview-tree').first()
+    await page.locator('.queryview-filter').first().waitFor()
+    if (!await tree.isVisible()) await page.locator('.queryview-filter').first().click()
+    await tree.locator('[data-qt="add"]').click()
+    const menu = page.locator('.layer:has(.layer-input)').last()
+    const samples = []
+    for (const factor of [1, 1.5, 2]) {
+      const zoom = await setRendererZoom(win, page, factor)
+      const { sizes } = await measureZoomMenu(win, menu, zoom, 'query')
+      assert(sizes.input > 0, '搜索输入框应可读')
+      if (samples.length) assertScaled(samples[0], sizes, factor)
+      samples.push(sizes)
+    }
+    await menu.locator('[data-id="axis:tag"]').click()
+    const sub = page.locator('.layer:has([data-id="dir/0-tags:box"])').last()
+    const { sizes } = await measureZoomMenu(win, sub, 2, 'tags')
+    const { row, text, icon } = samples[0]
+    assertScaled({ row, text, icon }, sizes, 2)
+    await sub.locator('[data-id="dir/0-tags:box"]').click()
+    await tree.locator('[data-qt-row="tag"]', { hasText: '卡片盒' }).waitFor({ timeout: 3000 })
+    assert(!errors.length, errors.join('\n'))
+    return JSON.stringify({ samples, submenu: sizes, picked: '卡片盒' })
   } finally {
     await app.close()
   }

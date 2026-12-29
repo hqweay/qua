@@ -97,7 +97,7 @@
   line-height: var(--ui-lh-tight);
 }
 .block-peek-body {
-  max-height: min(calc(60vh / var(--ui-chrome-scale)), 560px);
+  max-height: min(60vh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }

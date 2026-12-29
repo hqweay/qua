@@ -348,7 +348,6 @@
   border-radius: inherit;
 }
 .card-head {
-  zoom: var(--ui-chrome-scale);
   display: flex;
   flex: none;
   align-items: center;
@@ -657,7 +656,6 @@
   text-align: center;
 }
 .card-tools {
-  zoom: var(--ui-chrome-scale);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -843,7 +841,6 @@
 
 /* ── 管理 ── */
 .card-chips {
-  zoom: var(--ui-chrome-scale);
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -945,7 +942,6 @@
   cursor: pointer;
 }
 .card-bar {
-  zoom: var(--ui-chrome-scale);
   display: flex;
   flex: none;
   align-items: center;

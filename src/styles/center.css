@@ -161,7 +161,7 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
    过滤前）、当前屏漏斗。它是流内的 32px 工具行，底色取正文纸面（--ui-surface）不另造色带，
    宽度取正文 measure 居中（`--center-head-w`）：右槽收放时按钮跟着正文栏右缘，不被甩到窗口右边；
    #scroll 从这一行下缘开始，字号行与按钮永不重叠；它收自己的点击与拖放落点，空白处不穿透给正文。
-   页面缩放只缩放正文：第二行抬头同顶栏一样是窗口 chrome，用反向 zoom 抵回固定 DIP
+   第二行抬头与顶栏共用窗口控件尺寸，用反向 zoom 抵回固定 DIP
    （右侧助手/漏斗按钮与图标与顶栏同类按钮同尺寸；breadcrumb 与命令条也保持物理尺寸，
    宽度按缩放后的 measure 对齐正文栏，flex 收缩只裁面包屑不压右侧按钮）。 */
 .center-head {
@@ -419,7 +419,6 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   padding-block: var(--ui-gap-7);
 }
 .newtab-face {
-  zoom: var(--ui-chrome-scale);
   margin: auto;
   width: min(320px, 100%);
   min-width: 0;
@@ -430,14 +429,12 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   外框继续滚的话，左列表滚到一半、右预览也跟着整面走，「两列各自滚」就不成立。
 */
 #center-surface[data-face='search'] {
-  zoom: var(--ui-chrome-scale);
   overflow: hidden;
   padding: 0;
 }
 
 /* ---------------------------------------------------------- 中心日历面 */
 .cc-face {
-  zoom: var(--ui-chrome-scale);
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-4);
@@ -1268,7 +1265,6 @@ body:is([data-main-layout='row'], [data-main-layout='grid']) #dock-center {
   min-height: 0;
   container-type: inline-size;
   container-name: settings;
-  zoom: var(--ui-chrome-scale);
 }
 .settings-shell {
   height: 100%;

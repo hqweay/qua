@@ -571,8 +571,8 @@ const qua = {
  * `nativeTheme` 选亮暗，主进程靠档位把菜单切到与页面同一档。
  */
 /**
- * 页面缩放（Ctrl +/-/0、菜单 role、滚轮）只应缩放正文；把当前 zoomFactor 交给
- * CSS，顶栏用反向 zoom 抵消页面缩放，保持默认物理高与按钮尺寸。
+ * 页面缩放（Ctrl +/-/0、菜单 role、滚轮）同时作用于内容和操作界面。
+ * 仅窗口顶栏和路径栏需要反向补偿，保持与系统控件一致的物理高度。
  * ⚠️ 必须用精确的 webFrame.getZoomFactor()，不能从 env(titlebar-area-height) 反推：
  * env 会按 CSS 像素取整，导致非整数缩放档（如 175%）顶栏尺寸与位置发生变化。
  */
