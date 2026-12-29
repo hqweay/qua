@@ -752,7 +752,14 @@ export function derivedRecordsForIds(
   const spec = derivedQuerySpecOf(host, kb.roots(), source, lens)
   if (!spec) return []
   const ctx = { selfId: host.id, host, excludeIds: [host.id] }
-  // Traverse the graph once per page, not once per candidate row.
+  /**
+   * 一页候选一次判定：`queryIds` 复用同一份 env/matcher，不为每行重建
+   * `specContextOf`；关系路径也不再每页跑一次全库 `kb.query`。
+   */
+  if (kb.queryIds) {
+    const hits = kb.queryIds.call(kb, spec, ids, ctx)
+    if (hits !== undefined) return derivedRecordsFromHits(host, kb, source, hits, lens)
+  }
   const endpoints = usesRelationPath(spec.where) ? new Set(kb.query(spec, ctx).map((h) => h.blockId)) : null
   const hits: QueryHit[] = []
   const seen = new Set<string>()

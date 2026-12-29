@@ -25,7 +25,7 @@ import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import { CANDIDATE_PAGE, loadCandidateWindow, type QueryLoadDeps } from '../src/app/boot/query-load.ts'
 import { candidateBuildOf } from '../src/core/storage/query-candidates.ts'
 import { freezeResult } from '../src/core/query/query-view.ts'
-import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds } from '../src/core/query/query.ts'
+import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds, needsForestWalk } from '../src/core/query/query.ts'
 import { mkBlock, type QuerySpec } from '../src/core/index.ts'
 
 const dirs: string[] = []
@@ -392,8 +392,35 @@ test('按候选 id 求值：逐页只判本页 ids，结果与整库查询在对
     '只判传入 id，且保持文档序',
   )
   assert.equal(
-    kb.queryIds?.({ where: { up: { is: 'inc-0' } } }, ['inc-1'], {}),
+    kb.queryIds?.({ where: { down: { is: 'inc-0' } } }, ['inc-1'], {}),
     undefined,
     '需要森林方向的条件交回整库求值',
   )
+})
+
+test('按候选 id 求值：up 用候选站祖先链，不建整棵树；down/children 仍需整树', () => {
+  const parent = mkBlock('父')
+  parent.id = 'parent'
+  const child = mkBlock('子')
+  child.id = 'child'
+  const grandchild = mkBlock('孙')
+  grandchild.id = 'grandchild'
+  child.children = [grandchild]
+  parent.children = [child]
+  const kb = new MemoryKb(new BlockStore([parent]))
+  const spec: QuerySpec = { where: { up: { is: 'parent' } } }
+  assert.deepEqual(
+    kb.queryIds?.(spec, ['child', 'grandchild'], {})?.map((h) => h.blockId),
+    ['child', 'grandchild'],
+    '祖先链已经带在候选站上，直接判 up',
+  )
+  assert.deepEqual(
+    kb.queryIds?.({ where: { all: [{ up: { is: 'parent' } }, { not: { up: { is: 'child' } } }] } }, ['child', 'grandchild'], {})?.map((h) => h.blockId),
+    ['child'],
+    'all/not 里的 up 共享同一条祖先链',
+  )
+  assert.equal(needsForestWalk({ up: { is: 'parent' } }), false, 'up 可由候选站祖先链判定')
+  assert.equal(needsForestWalk({ up: { children: true } }), true, 'up 里需要子块表时仍要整树')
+  assert.equal(needsForestWalk({ down: { is: 'parent' } }), true)
+  assert.equal(needsForestWalk({ children: true }), true)
 })

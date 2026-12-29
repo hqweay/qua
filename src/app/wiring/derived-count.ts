@@ -34,12 +34,17 @@ export async function countDerivedByScan(
   for (let i = 0; i < 100_000; i++) {
     const step = await loadCandidatePage(tempDeps, spec, ctx, host, after, false, 400)
     const matchCtx = { selfId: host.id, host, excludeIds: [host.id] }
-    const endpoints = usesRelationPath(spec.where) ? new Set(kb.query(spec, matchCtx).map((h) => h.blockId)) : null
-    for (const id of step.ids) {
-      if (id === host.id) continue
-      const block = store.find(id)
-      if (!block) continue
-      if (endpoints ? endpoints.has(id) : kb.matchesSpec(spec, block, matchCtx)) total++
+    const indexedHits = kb.queryIds?.call(kb, spec, step.ids, matchCtx)
+    if (indexedHits !== undefined) {
+      total += indexedHits.length
+    } else {
+      const endpoints = usesRelationPath(spec.where) ? new Set(kb.query(spec, matchCtx).map((h) => h.blockId)) : null
+      for (const id of step.ids) {
+        if (id === host.id) continue
+        const block = store.find(id)
+        if (!block) continue
+        if (endpoints ? endpoints.has(id) : kb.matchesSpec(spec, block, matchCtx)) total++
+      }
     }
     after = step.next
     if (after === null) break

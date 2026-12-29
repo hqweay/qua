@@ -700,18 +700,18 @@ function refTargetCounts(forest: readonly Block[]): ReadonlyMap<string, number> 
 /* ------------------------------------------------------------ 候选迭代 */
 
 /**
- * 这份条件**只能按森林回答**：方向原子要真实祖先/子树，`children` 要子块表。
+ * 这份条件**要按整棵树判定**：`down`/`near` 要看候选的子树，`children` 要看子块表。
  *
- * 候选迭代的契约是「求值不碰森林」——所以整份 spec 只要出现其中任何一个，就整次回退
- * 全林（`evaluateQueryIds` 返回 `undefined`）。这比「只让这个原子不产出候选」更严：
- * 后者会让候选路径在 `all:[tag, {up:…}]` 里悄悄建一棵全库可见树，而 `candidateQueries`
- * 计数还在说「没走全林」。
+ * 候选迭代的契约是「标记不足时整次回退」——但 `up` 不需要回退：候选站（`CandidateSite`）
+ * 已经带着真实祖先链，`up` 只需要沿这条链判，不建全库可见树。把 `up` 留在这条路上，
+ * 分页每页都能增量求值，不用把已装工作集反复重判。
  */
 export function needsForestWalk(node: QueryNode): boolean {
   if ('all' in node) return node.all.some(needsForestWalk)
   if ('any' in node) return node.any.some(needsForestWalk)
   if ('not' in node) return needsForestWalk(node.not)
-  if ('up' in node || 'down' in node || 'near' in node) return true
+  if ('up' in node) return needsForestWalk(node.up)
+  if ('down' in node || 'near' in node) return true
   return 'children' in node
 }
 
@@ -762,7 +762,7 @@ export function evaluateQueryIds(
     if (site === null) continue
     // 与 `walk()` 同一条：祖先链里有属性定义块 ⇒ 这行不是内容行（定义块自己仍可命中）
     if (isRecordHost(site.block) || site.ancestors.some(isPropDefBlock)) continue
-    if (!matcher.matches(spec.where, site.block)) continue
+    if (!matcher.matches(spec.where, site.block, site.ancestors)) continue
     rows.push(site)
   }
   rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
@@ -851,7 +851,7 @@ export function evaluateQueryPageIds(
     if (!emit && totalCap === Infinity) continue
     const site = env.excludeIds?.has(id) ? null : locate(id)
     if (site === undefined) return undefined
-    if (site === null || isRecordHost(site.block) || site.ancestors.some(isPropDefBlock) || !matcher.matches(spec.where, site.block)) continue
+    if (site === null || isRecordHost(site.block) || site.ancestors.some(isPropDefBlock) || !matcher.matches(spec.where, site.block, site.ancestors)) continue
     matched++
     if (emit) {
       rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
@@ -976,13 +976,13 @@ function cmpValues(a: unknown, b: unknown): number {
  *    条件树很小，这不是问题；拿结构串当键反而会把 `canonicalSpec` 的口径拖进来。
  */
 interface Matcher {
-  matches(node: QueryNode, block: Block): boolean
+  matches(node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean
 }
 
 /**
- * 判定器。`forest` 只在条件含方向原子（`up`/`down`/`near`/`children`）时才用到；
- * **候选求值不传它**（`evaluateQueryIds` 已把这类形状挡掉）——结构上防止候选路径
- * 偷偷建一棵全库可见树。
+ * 判定器。`forest` 只在条件含 `down`/`near`/`children` 时才用到；`up` 可由候选站
+ * 自带的祖先链判定（第三参），**候选求值不传 forest**——结构上防止候选路径偷偷建
+ * 一棵全库可见树。需要整树判定的形状由 `needsForestWalk` 整次挡掉。
  */
 export function createMatcher(forest: readonly Block[] | undefined, env: QueryEnv): Matcher {
   /** 位置事实（祖先／子孙）**按需**建：纯 `tag`／`text` 查询不该为方向原子付一次全树遍历 */
@@ -1051,8 +1051,17 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
     else memo.set(node, new Map([[blockId, value]]))
   }
 
-  /** 存在一个祖先满足条件（祖先链不含自己） */
-  const hasAncestor = (node: QueryNode, blockId: string): boolean => {
+  /**
+   * 存在一个祖先满足条件（祖先链不含自己）。
+   * 候选站给的真实祖先链优先：不建全库可见树，也不把森林扫描带进增量求值。
+   */
+  const hasAncestor = (node: QueryNode, blockId: string, ancestors?: readonly Block[]): boolean => {
+    if (ancestors !== undefined) {
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        if (matches(node, ancestors[i]!, ancestors.slice(0, i))) return true
+      }
+      return false
+    }
     const { byId, parentOf } = visibleTree()
     let cur = parentOf.get(blockId) ?? null
     while (cur !== null) {
@@ -1083,24 +1092,24 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
     return hit
   }
 
-  const matches = (node: QueryNode, block: Block): boolean => {
+  const matches = (node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean => {
     const memoized = readMemo(hitMemo, node, block.id)
     if (memoized !== undefined) return memoized
     const key = `m${keyOf(node, block.id)}`
     if (busy.has(key)) return false
     busy.add(key)
-    const result = compute(node, block)
+    const result = compute(node, block, ancestors)
     busy.delete(key)
     writeMemo(hitMemo, node, block.id, result)
     return result
   }
 
-  const compute = (node: QueryNode, block: Block): boolean => {
-    if ('all' in node) return node.all.every((n) => matches(n, block))
-    if ('any' in node) return node.any.some((n) => matches(n, block))
-    if ('not' in node) return !matches(node.not, block)
+  const compute = (node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean => {
+    if ('all' in node) return node.all.every((n) => matches(n, block, ancestors))
+    if ('any' in node) return node.any.some((n) => matches(n, block, ancestors))
+    if ('not' in node) return !matches(node.not, block, ancestors)
     if ('is' in node) return block.id === node.is
-    if ('up' in node) return hasAncestor(node.up, block.id)
+    if ('up' in node) return hasAncestor(node.up, block.id, ancestors)
     if ('down' in node) return hasDescendant(node.down, block.id)
     if ('near' in node) {
       return matches(node.near, block) || hasAncestor(node.near, block.id) || hasDescendant(node.near, block.id)

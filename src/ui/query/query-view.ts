@@ -50,6 +50,7 @@ import {
   unfoldForContext,
   usesSelf,
   usesToday,
+  needsForestWalk,
   resolveTodayBase,
   journalDate,
   journalDateLabel,
@@ -953,6 +954,8 @@ export class ViewHost {
   private evalRows = 0
   /** 增量求值累积的命中；`null` ＝ 这份条件走全林回退，只能整域重算 */
   private evalHits: QueryHit[] | null = []
+  /** 增量求值已收的命中 id（与 `evalHits` 同步维护，避免每页重建 Set） */
+  private evalHitIds = new Set<string>()
   /** 上一次 sync 是否停在待定占位（→真值的边沿据此触发一次到达淡入） */
   private wasPanelPending = false
   /** 待定从哪一刻开始（只在真正露过面之后才做到达淡入） */
@@ -2313,6 +2316,7 @@ export class ViewHost {
       : null
     this.evalRows = 0
     this.evalHits = []
+    this.evalHitIds.clear()
   }
 
   /** 把一页新候选判进当前结果；不支持候选 id 求值的条件返回 `null` 交回整域重算 */
@@ -2332,11 +2336,10 @@ export class ViewHost {
       this.evalHits = null
       return null
     }
-    const seen = new Set(this.evalHits.map((h) => h.blockId))
     const merged = this.evalHits.slice()
     for (const hit of fresh) {
-      if (seen.has(hit.blockId)) continue
-      seen.add(hit.blockId)
+      if (this.evalHitIds.has(hit.blockId)) continue
+      this.evalHitIds.add(hit.blockId)
       merged.push(hit)
     }
     const hits = spec.limit !== undefined ? merged.slice(0, spec.limit) : merged
@@ -2386,9 +2389,11 @@ export class ViewHost {
     this.resetQueryWindow(spec, ctx)
     const before = this.frozen?.hits ?? []
     const sorted = (spec.sort?.length ?? 0) > 0
-    if (sorted && this.deps.loadCandidateWindow && before.length > 0) {
+    const fullStream = sorted || needsForestWalk(spec.where) || !this.deps.kb.queryIds
+    if (fullStream && this.deps.loadCandidateWindow && before.length > 0) {
       /**
-       * 带排序的查询不在中途画（排序是对全集做的，逐页画会让已出行来回跳）。
+       * **需要完整候选集的查询不在中途画**（排序要全集；`down`/`near`/`children`
+       * 要等整树或子块装载齐；后端没有 `queryIds` 时也只能整域求值）。
        * 但 `domain()` 此刻是刚清空的空集，拿它冻结得到的 0 条不是答案、只是流水线
        * 起点——直接画出来就是整屏空白，而且 `onPage` 为排序提前返回不会纠正它；
        * 装载一旦抛错 `catch` 也不碰 `frozen`，空白就一直留到重开。
@@ -2418,9 +2423,10 @@ export class ViewHost {
   /**
    * **一页一页补候选**（候选流分页）：每取一页就重算一次冻结结果。
    *
-   * 早停只有一条判据：**没有 `sort` 时**按命中数够一窗就停（文档序下「先出现的排在前面」，
-   * 多取也不会改变已出行的位置）；有 `sort` 必须取到底（全局排序需要全集，提前停会让顺序
-   * 错，而且每一页都会把已出行重排一次）。
+   * 早停只有一条判据：**能增量判定且没有 `sort` 时**按命中数够一窗就停（文档序下
+   * 「先出现的排在前面」，多取也不会改变已出行的位置）；有 `sort` 或需要整树/子块
+   * 判定（`down`/`near`/`children`）必须取到底，再整域求值一次——逐页判既缺事实
+   * 又会让成本随页数平方涨。
    *
    * 滚动触发的 `loadMore()` 只是再进一次这个循环——同一口径，没有第二条路。
    */
@@ -2441,6 +2447,12 @@ export class ViewHost {
         if (!spec) return
         const ctx = this.evalContext(spec)
         const sorted = (spec.sort?.length ?? 0) > 0
+        /**
+         * 需要整棵树判定的形状（`down`/`near`/`children`）或后端没有批量判定接口时，
+         * **必须取完整候选流再判一次**：逐页判会拿未装齐的子树/祖先做判定，而且每页
+         * 重判已装工作集是平方成本。`up` 已由候选站祖先链增量判定，不在此列。
+         */
+        const fullStream = sorted || needsForestWalk(spec.where) || !this.deps.kb.queryIds
         let grew = false
         for (let pages = 0; pages < 100_000; pages++) {
           const beforeCount = win.snapshot().rows.length
@@ -2453,7 +2465,7 @@ export class ViewHost {
           if (snap.failed) throw new Error(snap.error ?? 'query stream failed')
           const pageGrew = snap.rows.length > beforeCount
           grew = grew || pageGrew
-          if (!sorted && pageGrew) {
+          if (!fullStream && pageGrew) {
             const fresh = snap.rows.slice(this.evalRows)
             this.evalRows = snap.rows.length
             /**
@@ -2467,12 +2479,12 @@ export class ViewHost {
             if (this.pendingRefresh === null) this.sync(true)
           }
           if (snap.complete) break
-          if (!sorted && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
+          if (!fullStream && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
         }
         if (this.queryWindow !== win) break
         const snap = win.snapshot()
-        if (snap.complete || (sorted && grew)) {
-          this.frozen = !sorted && this.evalHits !== null
+        if (snap.complete || (fullStream && grew)) {
+          this.frozen = !fullStream && this.evalHits !== null
             ? this.frozenOfHits(spec, ctx, this.evalHits)
             : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
           this.rememberFrozen(spec, ctx, this.frozen)
@@ -2497,7 +2509,9 @@ export class ViewHost {
 
   /** 这一窗要够几条命中：有 `sort` ⇒ 全集（`Infinity`）；声明了 `limit` ⇒ 就那么多 */
   private windowTarget(spec: QuerySpec): number {
-    if ((spec.sort?.length ?? 0) > 0) return Number.POSITIVE_INFINITY
+    if ((spec.sort?.length ?? 0) > 0 || needsForestWalk(spec.where) || !this.deps.kb.queryIds) {
+      return Number.POSITIVE_INFINITY
+    }
     return spec.limit !== undefined ? Math.max(1, spec.limit) : HITS_PER_WINDOW
   }
 
@@ -2642,6 +2656,7 @@ export class ViewHost {
     this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
     this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
     this.evalHits = this.frozen.hits.slice()
+    this.evalHitIds = new Set(this.evalHits.map((h) => h.blockId))
     this.rememberFrozen(spec, ctx, this.frozen)
     if (silent) {
       // 后台重验：命中未变就不重画——首帧已经把旧答案画上去了，重排只会闪一下

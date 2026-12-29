@@ -34,6 +34,8 @@ export interface AutomationTargetsDeps {
   store: AutomationTargetsStore
   /** 单块判定：与整库求值共用同一份 matcher（候选只是超集，命中仍由它回答） */
   matches: (when: QueryNode, block: Block) => boolean
+  /** 批量判定（与 `matches` 同一份语义；缺省退回逐块判定） */
+  queryIds?: (when: QueryNode, ids: readonly string[], excludeIds: readonly string[]) => readonly string[] | undefined
   /** 整库模式的求值面（内存即全量）：只在没有工作集时调用 */
   query: (when: QueryNode) => readonly string[]
 }
@@ -44,6 +46,7 @@ interface PartialDeps {
   workset: Workset
   store: AutomationTargetsStore
   matches: AutomationTargetsDeps['matches']
+  queryIds?: AutomationTargetsDeps['queryIds']
 }
 
 /**
@@ -100,12 +103,21 @@ async function loadFromLibrary(
       let after: string | null = null
       for (let page = 0; page < MAX_PAGES; page++) {
         const step: CandidateLoadStep = await loadCandidatePage(deps, { where: when }, { excludeIds }, undefined, after)
-        for (const id of step.ids) {
-          if (seen.has(id)) continue
-          const block = store.find(id)
-          if (!block || !deps.matches(when, block)) continue
-          seen.add(id)
-          out.push(id)
+        const indexed = deps.queryIds?.(when, step.ids, excludeIds)
+        if (indexed !== undefined) {
+          for (const id of indexed) {
+            if (seen.has(id)) continue
+            seen.add(id)
+            out.push(id)
+          }
+        } else {
+          for (const id of step.ids) {
+            if (seen.has(id)) continue
+            const block = store.find(id)
+            if (!block || !deps.matches(when, block)) continue
+            seen.add(id)
+            out.push(id)
+          }
         }
         after = step.next
         /**

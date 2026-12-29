@@ -6198,6 +6198,8 @@ const automationTargetDeps = (automationId: string) => ({
   workset,
   store: blocks,
   matches: (when: QueryNode, b: Block) => matchesAutomationWhen(kb, when, b, { today: todayISO() }),
+  queryIds: (when: QueryNode, ids: readonly string[], excludeIds: readonly string[]) =>
+    kb.queryIds?.({ where: when }, ids, { excludeIds, today: todayISO() })?.map((h) => h.blockId),
   query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId], today: todayISO() }).map((h) => h.blockId),
 })
 
