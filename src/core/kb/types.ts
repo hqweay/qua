@@ -477,10 +477,10 @@ export interface KbClient {
     },
   ): QueryHit[]
   /**
-   * **按页求值**（文档序）：只产出本页命中与下一页游标；内存后端不先算全量结果。
-   * 可选：测试替身未实现时调用方退回 `query()`；真实 `MemoryKb` 走索引候选分页。
+   * **按页求值**（文档序）：只产出本页命中与下一页游标；内存后端不先算全量结果，
+   * 不把整份结果集先摊出来。
    */
-  queryPage?(
+  queryPage(
     spec: QuerySpec,
     opts: {
       selfId?: string

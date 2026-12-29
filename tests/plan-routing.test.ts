@@ -115,9 +115,11 @@ test('不给 dense 回调 ⇒ 与这一档之前逐条相同（candidatePageSql 
 test('行本地谓词与计划同集：三来源（值／自有槽／标签声明）都不漏', () => {
   const d = seeded()
   applyRowWrites(d, [
+    block('TAG', null, 'f'),
+    index('TAG', '07'),
     // 自有槽：块上直接挂的槽（不靠任何定义）
-    { table: 'BlockProperty', op: 'upsert', key: { block: 'e', name: '_ownProps', pos: 0 }, values: { multi: 0, value: '"p2"' } },
-    { table: 'BlockProperty', op: 'upsert', key: { block: 'f', name: '_ownProps', pos: 0 }, values: { multi: 0, value: '"p2"' } },
+    { table: 'BlockProperty', op: 'upsert', key: { block: 'e', name: '_ownProps', pos: 0 }, values: { multi: 1, value: '"p2"' } },
+    { table: 'BlockProperty', op: 'upsert', key: { block: 'f', name: '_ownProps', pos: 0 }, values: { multi: 1, value: '"p2"' } },
     // 标签声明：TAG 的 `_fieldDefs` 声明了 p2 ⇒ 带这个标签的块也算「有这一栏」
     { table: 'BlockProperty', op: 'upsert', key: { block: 'TAG', name: '_fieldDefs', pos: 0 }, values: { multi: 1, value: '"p2"' } },
     { table: 'BlockProperty', op: 'upsert', key: { block: 'a', name: '_tags', pos: 0 }, values: { multi: 1, value: '"TAG"' } },

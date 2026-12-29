@@ -62,7 +62,7 @@ function seed(): RowWrite[] {
     if (i % 15 === 0) runs.push({ t: 'link', id: `lk${i}`, v: '链接', url: `https://example.com/${i}` })
     rows.push({ table: 'Block', op: 'update', key: { id }, values: { content: JSON.stringify(runs) } })
     if (i % 90 === 0) {
-      rows.push({ table: 'BlockProperty', op: 'upsert', key: { block: id, name: '_tags', pos: 0 }, values: { multi: 0, value: 'TAG' } })
+      rows.push({ table: 'BlockProperty', op: 'upsert', key: { block: id, name: '_tags', pos: 0 }, values: { multi: 1, value: JSON.stringify('TAG') } })
     }
     prev = id
   }
@@ -449,4 +449,24 @@ test('matchIds 批量入口总是回答：子树/children/refCount 在已装载�
     kb.matchIds({ where: { text: { nonempty: true } }, sort: [{ by: 'refCount', dir: 'desc' }] }, ['parent', 'child'], {}).map((h) => h.blockId),
     ['parent', 'child'],
   )
+})
+
+test('QuerySession：装载推进工作集后刷新标签表，同一会话看见新成员', () => {
+  const { db, close } = tmp()
+  applyRowWrites(db, seed())
+  const view = blank(db)
+  const spec: QuerySpec = { where: { tag: 'TAG' } }
+  assert.deepEqual(view.kb.queryIds(spec, ['c000'], {}), [], '未装载时定位不到块')
+  view.deps.workset!.loadBlocks(readContentRows(db), true)
+  assert.deepEqual(
+    view.kb.queryIds(spec, ['c000', 'c001'], {}).map((h) => h.blockId),
+    ['c000'],
+    '装载后会话应刷新标签成员表，c000 命中 TAG、c001 不命中',
+  )
+  assert.deepEqual(
+    view.kb.query(spec, {}).map((h) => h.blockId),
+    ids(view.kb, spec),
+    '同一会话的整库求值与直接求值一致',
+  )
+  close()
 })

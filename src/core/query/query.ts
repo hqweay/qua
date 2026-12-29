@@ -662,8 +662,8 @@ export function evaluateQuery(
    * 它只跳过不可能命中的块——顺序、真实祖先链、去重、`excludeIds` 仍由下面的 walk 决定。
    */
   candidates?: ReadonlySet<string>,
+  matcher: Matcher = createMatcher(forest, env),
 ): QueryHit[] {
-  const matcher = createMatcher(forest, env)
   const hits: { blockId: string; path: string[]; block: Block; ancestors: readonly Block[] }[] = []
   /** 收窄过的候选集里，同一块可能既当「后代」又当「候选根」被走到——一条结果只许出现一次 */
   const seen = new Set<string>()
@@ -754,9 +754,9 @@ export function evaluateQueryIds(
    * 不提供时这些形状返回 `undefined`（调用方明确选择完整候选流后一次求值）。
    */
   forest?: readonly Block[],
+  matcher: Matcher = createMatcher(forest, env),
 ): QueryHit[] | undefined {
   if ((needsForestWalk(spec.where) || refCountNeeds(spec.sort)) && forest === undefined) return undefined
-  const matcher = createMatcher(forest, env)
   const rows: CandidateSite[] = []
   const seen = new Set<string>()
   for (const id of ids) {
@@ -791,14 +791,14 @@ export function evaluateQueryPage(
   forest: readonly Block[] = roots,
   after: string | null = null,
   limit = 80,
+  matcher: Matcher = createMatcher(forest, env),
 ): { hits: QueryHit[]; next: string | null } {
   if (spec.sort && spec.sort.length > 0) {
-    const all = evaluateQuery(spec, roots, env, forest)
+    const all = evaluateQuery(spec, roots, env, forest, undefined, matcher)
     const start = after === null ? 0 : Math.max(0, all.findIndex((h) => h.blockId === after) + 1)
     const end = Math.min(all.length, start + Math.max(1, limit))
     return { hits: all.slice(start, end), next: end >= all.length ? null : all[end - 1]!.blockId }
   }
-  const matcher = createMatcher(forest, env)
   const out: QueryHit[] = []
   let started = after === null
   const max = Math.max(1, limit)
@@ -839,9 +839,9 @@ export function evaluateQueryPageIds(
   locate: CandidateLocator,
   after: string | null = null,
   limit = 80,
+  matcher: Matcher = createMatcher(undefined, env),
 ): { hits: QueryHit[]; next: string | null } | undefined {
   if (needsForestWalk(spec.where) || refCountNeeds(spec.sort)) return undefined
-  const matcher = createMatcher(undefined, env)
   const rows: QueryHit[] = []
   let started = after === null
   const max = Math.max(1, limit)
@@ -981,7 +981,7 @@ function cmpValues(a: unknown, b: unknown): number {
  * ⚠️ 记忆化以**条件节点对象**为键：同一份条件里两个写法相同的条件各算一次。
  *    条件树很小，这不是问题；拿结构串当键反而会把 `canonicalSpec` 的口径拖进来。
  */
-interface Matcher {
+export interface Matcher {
   matches(node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean
 }
 

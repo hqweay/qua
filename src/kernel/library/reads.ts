@@ -16,6 +16,7 @@ import {
   gramQueryOf,
   LIBRARY_READS,
   necessaryTextNeedles,
+  textCandQueryOf,
   type CandidatePlan,
   type AliasTarget,
   type BlockIndexRow,
@@ -398,8 +399,13 @@ function gramCandidates(
   let best: string[] | null = null
   for (const needle of needles) {
     const query = gramQueryOf(needle)
-    if (query === null) continue
-    const rows = db.prepare(LIBRARY_READS.gramMatch).all(query, page.limit + 1) as { block: unknown }[]
+    const cand = query === null ? textCandQueryOf(needle) : null
+    if (query === null && cand === null) continue
+    const rows = (
+      query !== null
+        ? db.prepare(LIBRARY_READS.gramMatch).all(query, page.limit + 1)
+        : db.prepare(LIBRARY_READS.candMatch).all(cand!, page.limit + 1)
+    ) as { block: unknown }[]
     if (rows.length === 0) return { ids: [], next: null }
     if (rows.length > page.limit) continue
     const ids = rows.map((r) => String(r.block))

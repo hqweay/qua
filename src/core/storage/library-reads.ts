@@ -28,7 +28,7 @@ import type { RawLibraryRows, RowWrite } from './db-rows.ts'
 import { PATH_SEGMENT_WIDTH } from './derived-rows.ts'
 import type { BlockIndexRow } from './derived-rows.ts'
 import { isTagPath, tagEdgeKinds, TAG_PATHS, type TagPath } from '../query/tag-paths.ts'
-import { pinyinCandToken } from '../search/tokenizer.ts'
+import { candidateCharTokens, pinyinCandToken } from '../search/tokenizer.ts'
 
 /**
  * 行形状经这一份**再导出**给主进程：`electron/**` 的 import 白名单只认少数 core 模块，
@@ -347,6 +347,15 @@ export const LIBRARY_READS = {
     limit ?2`,
 
   /**
+   * **条件候选索引的正文匹配**：`{text}` 的短串／无命中一档走 `BlockCand`
+   * 的字符集合；与 `gramMatch` 同一条「命中不超过一页 ⇒ 候选已齐全」口径。
+   */
+  candMatch: `select m.block_id as block from ${M} m
+    join ${C} on ${C}.rowid = m.fts_rowid
+    where m.source = 'content' and ${C} match ?1
+    limit ?2`,
+
+  /**
    * 子串命中的候选页（按文档序）：命中集不超过一页时，一页就是全部候选。
    * `?1` 是 id JSON 数组；游标条件单独一条 SQL（`OR` 会让 SQLite 放弃 path 索引）。
    */
@@ -502,6 +511,15 @@ export type CandidatePlan =
    */
   | { k: 'propExists'; name: string }
   /**
+   * **标量属性值的精确候选**（用户定义字段的 `eq`／`neq`）：
+   *
+   * 值直接住在 `BlockProperty` 行（`value` 是 JSON 文本）；声明了但没写值的块按
+   * `readField` 的缺省口径读（checkbox -> `false`，否则定义块上的 `_default`）。
+   * 定义带 `_rollup`／`_formula` 时值不可由 SQL 现算 ⇒ SQL 退回全可见集（宽但真），
+   * 否定的差集由 SQL 里的运行时守卫决定能不能减。
+   */
+  | { k: 'propValue'; name: string; op: 'eq' | 'neq'; value: string }
+  /**
    * **引擎毫秒列区间**（`core/created`／`core/modified`）：列上是精确谓词，
    * 只对有数值上下界的 `{prop}` 生成；其它算子仍退 `visible`。
    */
@@ -617,6 +635,13 @@ export function isCandidatePlan(v: unknown, depth = 0): v is CandidatePlan {
     case 'prop':
     case 'propExists':
       return typeof v.name === 'string' && v.name !== ''
+    case 'propValue':
+      return (
+        typeof v.name === 'string' &&
+        v.name !== '' &&
+        (v.op === 'eq' || v.op === 'neq') &&
+        typeof v.value === 'string'
+      )
     case 'timeRange':
       return (
         (v.column === 'created' || v.column === 'modified') &&
@@ -719,13 +744,20 @@ function linkPredicate(alias: string): string {
  * 只在计划「稠密」时才用它（见 `PageSqlOpts.dense`）：稀疏集合上沿路径序扫到凑够一页
  * 比物化一份小计划贵两个数量级（1M 实测 0.1% 密度：5.7ms → 183ms/页）。
  */
-function propExistsPredicate(name: string): { sql: string; params: (string | number)[] } {
+function propExistsPredicate(name: string, derived = false): { sql: string; params: (string | number)[] } {
+  const encoded = JSON.stringify(name)
+  const tagVisible = derived
+    ? `exists (select 1 from ${I} v where v.block = d.block and v.hidden is null)`
+    : `tb.deleted is null`
   return {
     sql: `(exists (select 1 from ${P} p where p.block = b.id and p.name = ?)
-        or exists (select 1 from ${P} p where p.block = b.id and p.name = '_ownProps' and p.value = ?)
-        or exists (select 1 from ${P} m where m.block = b.id and m.name = '_tags' and m.value in (
-             select '"' || d.block || '"' from ${P} d where d.name = '_fieldDefs' and d.value = ?)))`,
-    params: [name, `"${name}"`, `"${name}"`],
+        or exists (select 1 from ${P} p where p.block = b.id and p.name = '_ownProps' and p.multi = 1 and p.value = ?)
+        or exists (select 1 from ${P} m where m.block = b.id and m.name = '_tags' and m.multi = 1 and m.value in (
+             select '"' || d.block || '"' from ${P} d
+             join ${B} tb on tb.id = d.block
+             join ${L} l on l.block = d.block and l.list = 'tag'
+             where d.name = '_fieldDefs' and d.multi = 1 and d.value = ? and ${tagVisible})))`,
+    params: [name, encoded, encoded],
   }
 }
 
@@ -788,6 +820,17 @@ export function gramQueryOf(needle: string): string | null {
 }
 
 /**
+ * **短正文条件**的字符集合查询：`{text}` 至少有一个非空白字符才走
+ * `BlockCand`（空白-only 的正文投影不进索引，那一档仍交扫描路）。
+ */
+export function textCandQueryOf(needle: string): string | null {
+  if (needle === '' || needle.trim() === '') return null
+  const tokens = candidateCharTokens(needle).split(' ').filter((t) => t !== '')
+  if (tokens.length === 0) return null
+  return tokens.map((t) => `cand_chars : "${t}"`).join(' AND ')
+}
+
+/**
  * 计划里**必须成立**的正文串（`all` 链上的 `text` 节点）。
  *
  * 只有落在合取链上的条件才是「每条命中都得满足」：析取项的判定是「任一成立」，
@@ -846,7 +889,7 @@ function pushdownOf(plan: CandidatePlan, opts: PageSqlOpts): {
   if (plan.k === 'mark') return { preds: [markPredicate('b', plan.marks)], rest: null, needsBlock: true }
   if (plan.k === 'link') return { preds: [{ sql: linkPredicate('b'), params: [] }], rest: null, needsBlock: true }
   if (plan.k === 'prop' && opts.dense?.(plan) === true) {
-    return { preds: [propExistsPredicate(plan.name)], rest: null, needsBlock: true }
+    return { preds: [propExistsPredicate(plan.name, opts.derived === true)], rest: null, needsBlock: true }
   }
   if (plan.k === 'tagged' && opts.dense?.(plan) === true) {
     return { preds: [{ sql: taggedPredicate(), params: [] }], rest: null, needsBlock: true }
@@ -860,6 +903,20 @@ function pushdownOf(plan: CandidatePlan, opts: PageSqlOpts): {
    * 亚毫秒，**没有命中的串仍是整库扫**（那一档不变，见决策档的代价表）。
    */
   if (plan.k === 'text') {
+    if (opts.fts === true && plan.nonempty !== true) {
+      const match = textCandQueryOf(plan.needle)
+      if (match !== null) {
+        return {
+          preds: [{
+            sql: `b.id in (select m.block_id from ${C} join ${M} m on m.fts_rowid = ${C}.rowid
+              where m.source = 'content' and ${C} match ?)`,
+            params: [match],
+          }],
+          rest: null,
+          needsBlock: true,
+        }
+      }
+    }
     return { preds: [textPredicateOf('b', plan)], rest: null, needsBlock: true }
   }
   if (plan.k === 'notIn') {
@@ -1149,27 +1206,88 @@ export function candidatePlanSql(
         `select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')} where p.name = ?
         union all
         select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')}
-          where p.name = '_ownProps' and p.value = ?
+          where p.name = '_ownProps' and p.multi = 1 and p.value = ?
         union all
         select m.block as id from ${P} m join ${B} b on b.id = m.block and ${visible('b')}
-          where m.name = '_tags' and m.value in (
-            select '"' || d.block || '"' from ${P} d where d.name = '_fieldDefs' and d.value = ?
+          where m.name = '_tags' and m.multi = 1 and m.value in (
+            select '"' || d.block || '"' from ${P} d
+            join ${B} tb on tb.id = d.block
+            join ${L} l on l.block = d.block and l.list = 'tag'
+            where d.name = '_fieldDefs' and d.multi = 1 and d.value = ?
+              and ${derived
+                ? `exists (select 1 from ${I} v where v.block = d.block and v.hidden is null)`
+                : 'tb.deleted is null'}
           )`,
-        [plan.name, `"${plan.name}"`, `"${plan.name}"`],
+        [plan.name, JSON.stringify(plan.name), JSON.stringify(plan.name)],
       )
     case 'propExists':
       return wrap(
         `select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')} where p.name = ?
         union all
         select p.block as id from ${P} p join ${B} b on b.id = p.block and ${visible('b')}
-          where p.name = '_ownProps' and p.value = ?
+          where p.name = '_ownProps' and p.multi = 1 and p.value = ?
         union all
         select m.block as id from ${P} m join ${B} b on b.id = m.block and ${visible('b')}
-          where m.name = '_tags' and m.value in (
-            select '"' || d.block || '"' from ${P} d where d.name = '_fieldDefs' and d.value = ?
+          where m.name = '_tags' and m.multi = 1 and m.value in (
+            select '"' || d.block || '"' from ${P} d
+            join ${B} tb on tb.id = d.block
+            join ${L} l on l.block = d.block and l.list = 'tag'
+            where d.name = '_fieldDefs' and d.multi = 1 and d.value = ?
+              and ${derived
+                ? `exists (select 1 from ${I} v where v.block = d.block and v.hidden is null)`
+                : 'tb.deleted is null'}
           )`,
-        [plan.name, `"${plan.name}"`, `"${plan.name}"`],
+        [plan.name, JSON.stringify(plan.name), JSON.stringify(plan.name)],
       )
+    case 'propValue': {
+      const declared = propExistsPredicate(plan.name, derived)
+      const defValid = `exists (select 1 from ${B} d where d.id = ? and d.deleted is null and d.kind is not null)`
+      const derivedDef = `exists (select 1 from ${P} dr where dr.block = ? and dr.name in ('_rollup','_formula')
+        and json_valid(dr.value) and json_type(dr.value) = 'object')`
+      const actual = `exists (select 1 from ${P} p where p.block = b.id and p.name = ? and p.value = ?)`
+      const hasActual = `exists (select 1 from ${P} p where p.block = b.id and p.name = ?)`
+      const defaultMatch = `(case when (select d.kind from ${B} d where d.id = ? and d.deleted is null) = 'checkbox'
+        then ? = 'false'
+        else (select dp.value from ${P} dp where dp.block = ? and dp.name = '_default' limit 1) = ? end)`
+      const exact =
+        plan.op === 'eq'
+          ? `(${actual} or (${declared.sql} and not ${hasActual} and ${defaultMatch}))`
+          : `(${declared.sql} and not ${actual} and not (not ${hasActual} and ${defaultMatch}))`
+      const params =
+        plan.op === 'eq'
+          ? [
+              plan.name,
+              plan.name,
+              plan.name,
+              plan.value,
+              plan.name,
+              JSON.stringify(plan.name),
+              JSON.stringify(plan.name),
+              plan.name,
+              plan.name,
+              plan.value,
+              plan.name,
+              plan.value,
+            ]
+          : [
+              plan.name,
+              plan.name,
+              plan.name,
+              JSON.stringify(plan.name),
+              JSON.stringify(plan.name),
+              plan.name,
+              plan.value,
+              plan.name,
+              plan.name,
+              plan.value,
+              plan.name,
+              plan.value,
+            ]
+      return wrap(
+        `select b.id as id from ${B} b where ${visible('b')} and ${defValid} and (${derivedDef} or ${exact})`,
+        params,
+      )
+    }
     case 'timeRange': {
       const col = plan.column === 'created' ? 'b.created' : 'b.modified'
       const conds: string[] = []
@@ -1215,6 +1333,31 @@ export function candidatePlanSql(
         [],
       )
     case 'text': {
+      /**
+       * FTS 就绪时优先用 `BlockCand` 的正文来源行（字符集合是 `authoredTextOf` 的超集，
+       * 也覆盖 `_code`／公式身体；1–2 字同样有索引）；索引未就绪才退回行本地正文投影。
+       */
+      if (opts.fts === true) {
+        if (plan.nonempty === true) {
+          return wrap(
+            `select b.id as id from ${B} b where ${visible('b')} and exists (
+              select 1 from ${C} join ${M} m on m.fts_rowid = ${C}.rowid
+              where m.block_id = b.id and m.source = 'content'
+            )`,
+            [],
+          )
+        }
+        const match = textCandQueryOf(plan.needle)
+        if (match !== null) {
+          return wrap(
+            `select b.id as id from ${B} b where ${visible('b')} and b.id in (
+              select m.block_id from ${C} join ${M} m on m.fts_rowid = ${C}.rowid
+              where m.source = 'content' and ${C} match ?
+            )`,
+            [match],
+          )
+        }
+      }
       const p = textPredicateOf('b', plan)
       return wrap(`select b.id as id from ${B} b where ${visible('b')} and ${p.sql}`, p.params)
     }
@@ -1298,8 +1441,21 @@ export function candidatePlanSql(
        * 否则会从一个合法超集里挖掉命中行（那正是候选契约禁区）。
        * 不精确 ⇒ 退化成 `visible`（宽但真）。
        */
-      if (!planIsExact(plan.plan, derived)) return candidatePlanSql({ k: 'visible' }, opts)
-      const inner = candidatePlanSql(plan.plan, opts)
+      const innerPlan = plan.plan
+      if (!planIsExact(innerPlan, derived)) {
+        if (!derived || innerPlan.k !== 'propValue') return candidatePlanSql({ k: 'visible' }, opts)
+        // propValue 的精确性只在定义不带 _rollup/_formula 时成立；把守卫写进 SQL，
+        // 有派生定义时整份退回可见集（不能把 superset 当差集减数）。
+        const inner = candidatePlanSql(innerPlan, opts)
+        const all = candidatePlanSql({ k: 'visible' }, opts)
+        const derivedGuard = `exists (select 1 from ${P} dr where dr.block = ? and dr.name in ('_rollup','_formula')
+          and json_valid(dr.value) and json_type(dr.value) = 'object')`
+        return wrap(
+          `select id from (${all.sql}) where ${derivedGuard} or id not in (select id from (${inner.sql}))`,
+          [...all.params, innerPlan.name, ...inner.params],
+        )
+      }
+      const inner = candidatePlanSql(innerPlan, opts)
       const all = candidatePlanSql({ k: 'visible' }, opts)
       return wrap(`select id from (${all.sql}) except select id from (${inner.sql})`, [
         ...all.params,
@@ -1373,6 +1529,7 @@ export function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
      * `isQueryBlock`。拿它去减，会把那些块从否定查询的候选里挖掉。
      */
     case 'prop':
+    case 'propValue':
     case 'text':
     case 'search':
     case 'query':
@@ -1454,7 +1611,10 @@ export function candidatePageSql(
    * 不精确的否定在 SQL 里本来就退化成可见集（`candidatePlanSql` 的同一条守卫）——
    * 分页时也走同一条直路，否则「收窄不了」会以「每页物化一份全库」的形式付两次钱。
    */
-  const effective: CandidatePlan = plan.k === 'notIn' && !planIsExact(plan.plan, true) ? { k: 'visible' } : plan
+  const effective: CandidatePlan =
+    plan.k === 'notIn' && !planIsExact(plan.plan, true) && plan.plan.k !== 'propValue'
+      ? { k: 'visible' }
+      : plan
   if (effective.k === 'visible') {
     return {
       sql: `select i.block as id, i.path as path

@@ -58,6 +58,7 @@ import {
   type QueryHit,
   type QueryNode,
   type QuerySpec,
+  type Matcher,
   type RollupFaceOverrides,
   type RefFroms,
   type RefSources,
@@ -1489,6 +1490,19 @@ export function queryPageByIndex(
   limit = 80,
 ): { hits: QueryHit[]; next: string | null } {
   const { q, env } = specContextOf(index, forest, spec, opts)
+  if ((spec.sort && spec.sort.length > 0) && !needsForestWalk(q.where) && !refCountNeeds(q.sort)) {
+    const candidates = isExactRoleJournal(q.where)
+      ? new Set(journalDaysOfIndex(index, forest).map((day) => day.id))
+      : candidateIdsOf(q.where, candidateTablesOf(index, forest, env))
+    if (candidates !== undefined) {
+      const hits = evaluateQueryIds(q, candidates, env, (id) => locateOf(index, id))
+      if (hits !== undefined) {
+        const start = after === null ? 0 : Math.max(0, hits.findIndex((h) => h.blockId === after) + 1)
+        const end = Math.min(hits.length, start + Math.max(1, limit))
+        return { hits: hits.slice(start, end), next: end >= hits.length ? null : hits[end - 1]!.blockId }
+      }
+    }
+  }
   if ((spec.sort && spec.sort.length > 0) || needsForestWalk(q.where) || refCountNeeds(q.sort)) {
     return evaluateQueryPage(q, forest, env, forest, after, limit)
   }
@@ -1688,6 +1702,185 @@ function journalDaysOfIndex(index: Index, forest: readonly Block[]): Block[] {
 /** 「没有宿主 ⇒ 恒假」的环境：调用方直接拿空结果，不走判定 */
 function neverEnv(): QueryEnv {
   return { refSources: () => undefined, tags: new Map<string, Set<string>>(), fields: fieldTableOf([]) }
+}
+
+/** 可复用的同一份条件求值会话：跨页共享 q／env／matcher，装载变化只刷新动态表 */
+export interface QuerySession {
+  readonly index: Index
+  readonly forest: readonly Block[]
+  readonly q: QuerySpec
+  readonly env: QueryEnv
+  readonly matcher: Matcher
+  query(): QueryHit[]
+  queryIds(ids: Iterable<string>): QueryHit[] | undefined
+  matchIds(ids: Iterable<string>): QueryHit[]
+  page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null }
+  refresh(): void
+}
+
+export interface QuerySessionOpts {
+  selfId?: string
+  host?: Block
+  excludeIds?: readonly string[]
+  today?: string
+  assetKindOf?: (hash: string) => AssetKind | null
+}
+
+function sameTagMembers(
+  a: ReadonlyMap<string, ReadonlySet<string>>,
+  b: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [key, members] of a) {
+    const other = b.get(key)
+    if (other === undefined || other.size !== members.size) return false
+    for (const id of members) if (!other.has(id)) return false
+  }
+  return true
+}
+
+/**
+ * 装载后 matcher 内部缓存可能过期的形状：
+ * · 可见树（`up`/`down`/`near`/`children`）；
+ * · `search` 依赖 `env.find` 读到的外部块名，`related` 在 matcher 内缓存路径结果。
+ */
+function usesLoadSensitiveMatcher(node: QueryNode): boolean {
+  if ('all' in node) return node.all.some(usesLoadSensitiveMatcher)
+  if ('any' in node) return node.any.some(usesLoadSensitiveMatcher)
+  if ('not' in node) return usesLoadSensitiveMatcher(node.not)
+  if ('up' in node || 'down' in node || 'near' in node || 'children' in node) return true
+  return 'search' in node || 'related' in node
+}
+
+/**
+ * 打开一份**可复用会话**：查询条件、上下文、字段表、标签成员表与 matcher 只建一次；
+ * 分页调用 `queryIds` 与工作集装载共用它，装载只在字段表／标签表／森林形状需要时
+ * 刷新并重建 matcher。调用方负责在结构/属性/index 变化时丢弃会话。
+ */
+export function openQuerySession(
+  index: Index,
+  forest: readonly Block[],
+  spec: QuerySpec,
+  opts: QuerySessionOpts = {},
+): QuerySession {
+  let { q, env } = specContextOf(index, forest, spec, opts)
+  let baseFields = indexFieldTable(index, forest)
+  // 即使 `needsForestWalk` 为假，`query()` 的整树求值仍可能让 `{up}` 走 matcher 的可见树；
+  // matcher 持有森林引用，装载后由 refresh() 重建以免树缓存陈旧。
+  let matcher = createMatcher(forest, env)
+  const host = opts.host ?? (opts.selfId !== undefined ? lookupBlock(index, opts.selfId) : undefined)
+
+  const bindRollup = (fields: FieldTable): void => {
+    if (fields.rollups.size === 0) return
+    const childrenOf = childrenOfIndex(index)
+    fields.evaluateRollup = (rollupHost, raw) => {
+      const rollup = parseRollup(raw)
+      if (!rollup) return { value: undefined, error: 'unsupported' }
+      return evaluateRollup(rollupHost, rollup, {
+        matches: matcher.matches,
+        childrenOf,
+        referrersOf: inlineReferrersOf(index),
+        fields,
+      })
+    }
+  }
+  bindRollup(env.fields)
+
+  const refresh = (): void => {
+    const nextBase = indexFieldTable(index, forest)
+    const fieldsChanged = nextBase !== baseFields
+    let nextQ = q
+    if (fieldsChanged && host && usesSelf(spec.where)) {
+      const fields = nextBase.rollups.size > 0 ? { ...nextBase } : nextBase
+      nextQ = resolveSelfSpec(spec, host, forest, fields)
+    }
+    const qChanged = nextQ !== q
+    if (qChanged) q = nextQ
+    const nextTags = tagsByIndex(q.where, index)
+    const tagsChanged = !sameTagMembers(env.tags, nextTags)
+    if (tagsChanged) env.tags = nextTags
+    const fields = nextBase.rollups.size > 0 ? { ...nextBase } : nextBase
+    if (fieldsChanged || qChanged) {
+      baseFields = nextBase
+      env.fields = fields
+    }
+    if (fieldsChanged || qChanged || tagsChanged || usesLoadSensitiveMatcher(q.where) || env.fields.rollups.size > 0) {
+      matcher = createMatcher(forest, env)
+      bindRollup(env.fields)
+    }
+  }
+
+  const candidatesOf = (): { ids: ReadonlySet<string> | undefined } => {
+    if (isExactRoleJournal(q.where)) {
+      return { ids: new Set(journalDaysOfIndex(index, forest).map((day) => day.id)) }
+    }
+    return { ids: candidateIdsOf(q.where, candidateTablesOf(index, forest, env)) }
+  }
+
+  const runPage = (after: string | null, limit: number): { hits: QueryHit[]; next: string | null } => {
+    if (q.sort && q.sort.length > 0 && !needsForestWalk(q.where) && !refCountNeeds(q.sort)) {
+      const candidates = candidatesOf().ids
+      if (candidates !== undefined) {
+        const hits = evaluateQueryIds(q, candidates, env, (id) => locateOf(index, id), undefined, matcher)
+        if (hits !== undefined) {
+          const start = after === null ? 0 : Math.max(0, hits.findIndex((h) => h.blockId === after) + 1)
+          const end = Math.min(hits.length, start + Math.max(1, limit))
+          return { hits: hits.slice(start, end), next: end >= hits.length ? null : hits[end - 1]!.blockId }
+        }
+      }
+    }
+    if ((q.sort && q.sort.length > 0) || needsForestWalk(q.where) || refCountNeeds(q.sort)) {
+      return evaluateQueryPage(q, forest, env, forest, after, limit, matcher)
+    }
+    const candidates = candidatesOf().ids
+    if (candidates !== undefined) {
+      const ordered: { id: string; ranks: readonly number[] }[] = []
+      for (const id of candidates) {
+        const site = locateOf(index, id)
+        if (site === null) continue
+        if (site === undefined) return evaluateQueryPage(q, forest, env, forest, after, limit, matcher)
+        ordered.push({ id, ranks: site.ranks })
+      }
+      ordered.sort((a, b) => compareRanks(a.ranks, b.ranks))
+      const page = evaluateQueryPageIds(q, ordered.map((x) => x.id), env, (id) => locateOf(index, id), after, limit, matcher)
+      if (page !== undefined) return page
+    }
+    return evaluateQueryPage(q, forest, env, forest, after, limit, matcher)
+  }
+
+  return {
+    index,
+    forest,
+    get q() { return q },
+    env,
+    get matcher() { return matcher },
+    refresh,
+    query(): QueryHit[] {
+      const candidates = candidatesOf().ids
+      if (candidates !== undefined) {
+        const hits = evaluateQueryIds(q, candidates, env, (id) => locateOf(index, id), undefined, matcher)
+        if (hits !== undefined) {
+          index.cacheProbe.candidateQueries++
+          return hits
+        }
+      }
+      index.cacheProbe.fallbackQueries++
+      return evaluateQuery(q, forest, env, forest, undefined, matcher)
+    },
+    queryIds(ids: Iterable<string>): QueryHit[] | undefined {
+      return evaluateQueryIds(q, ids, env, (id) => locateOf(index, id), undefined, matcher)
+    },
+    matchIds(ids: Iterable<string>): QueryHit[] {
+      const input = [...ids]
+      const hits = evaluateQueryIds(q, input, env, (id) => locateOf(index, id), forest, matcher)
+      if (hits !== undefined) return hits
+      const allow = new Set(input)
+      return evaluateQuery(q, forest, env, forest, undefined, matcher).filter((h) => allow.has(h.blockId))
+    },
+    page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null } {
+      return runPage(after, limit)
+    },
+  }
 }
 
 /**

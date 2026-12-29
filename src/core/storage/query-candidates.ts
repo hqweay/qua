@@ -232,6 +232,25 @@ function systemPlan(op: PropCondition, env: PlanEnv): CandidatePlan {
   const complement = complementPlan(op)
   if (complement !== undefined) return complement
   if ('exists' in op && op.exists === true) return { k: 'propExists', name: op.id }
+  if ('eq' in op || 'neq' in op) {
+    const key: 'eq' | 'neq' = 'eq' in op ? 'eq' : 'neq'
+    const raw = 'eq' in op ? op.eq : op.neq
+    // 只把可无损 JSON 编码的标量下推：对象按 JS 引用相等恒不命中，写进 SQL 会多给候选（超集可以，
+    // 但会让运行时差集判断失真）；undefined/非有限数没有稳定的 JSON 表达。
+    const scalar =
+      raw === null ||
+      typeof raw === 'string' ||
+      typeof raw === 'boolean' ||
+      (typeof raw === 'number' && Number.isFinite(raw) && !Object.is(raw, -0))
+    if (scalar) {
+      return {
+        k: 'propValue',
+        name: op.id,
+        op: key,
+        value: JSON.stringify(raw),
+      }
+    }
+  }
   return { k: 'prop', name: op.id }
 }
 

@@ -4494,6 +4494,47 @@ const blankComments = (s) =>
   })
 }
 
+/* [97] 查询门面不得绕过会话直接重建 queryByIndex*：每页一次 env 会退化成查询会话缺失。 */
+{
+  const hits = []
+  let calls = 0
+  const direct = new Set(['queryByIndex', 'queryByIndexIds', 'matchByIndexIds', 'queryPageByIndex'])
+  for (const file of srcFiles) {
+    const r = rel(file)
+    if (r === 'src/core/infra/index-port.ts') continue
+    const { sf } = tsFile(file)
+    const visit = (node) => {
+      if (ts.isCallExpression(node)) {
+        const name = ts.isIdentifier(node.expression)
+          ? node.expression.text
+          : ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text
+            : ''
+        if (direct.has(name)) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          hits.push(`${r}:${line} 直接调用 ${name}（查询门面请走 openQuerySession/QuerySession）`)
+        }
+        calls += 1
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  const memory = srcFiles.find((f) => rel(f) === 'src/core/kb/memory.ts')
+  const memoryHasSession = memory ? /openQuerySession\s*\(/.test(blankComments(readFileSync(memory, 'utf8'))) : false
+  if (!memoryHasSession) hits.push('src/core/kb/memory.ts 未使用 openQuerySession（查询门面未走会话复用）')
+  add({
+    id: 97,
+    title: '查询门面走 QuerySession，不绕过会话直调 queryByIndex*',
+    method: 'AST 扫 src/**/*.ts 的 queryByIndex/queryByIndexIds/matchByIndexIds/queryPageByIndex 调用（低层实现文件除外），并确认 MemoryKb 接入 openQuerySession',
+    scope: `src/**/*.ts（${srcFiles.length} 个文件，${calls} 个调用点）`,
+    whitelist: 'src/core/infra/index-port.ts（低层实现自身）',
+    hits: hits.length,
+    detail: hits,
+    note: '反证：给 MemoryKb 临时加一处 queryByIndex 调用 ⇒ 报该行；恢复 openQuerySession ⇒ 绿',
+  })
+}
+
 const KERNEL_TODO = [
   ['1', '不得绕过 `DbClient`；不得写 SQL', '**等内核，不在本轮**：仓里根本没有 DbClient／驱动／SQL，静态扫 SQL 关键词只能扫到 `core.editor/insert-block` 这类英文命令名 ⇒ 是假阳性工厂，不写。内核落地后这条改成「新增 import 只允许 db/client.ts」＋ SQL 关键词扫描。'],
   ['7', '三寄存器存在、无单一 `hlc` 列', '**等内核，不在本轮**：寄存器是 SQLite 表结构（migration）里的事实，现在没有库、没有 migration。'],

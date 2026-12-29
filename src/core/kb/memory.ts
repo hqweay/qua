@@ -24,7 +24,7 @@ import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } fr
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
-import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, matchByIndexIds, queryByIndex, queryByIndexIds, queryPageByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
+import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, openQuerySession, relationsFrom, relationsTo, type QuerySession } from '../infra/index-port.ts'
 import {
   declaredFields,
   fieldRowsWithParent,
@@ -115,6 +115,18 @@ export class MemoryKb implements KbClient {
   private assetKindOf: ((hash: string) => AssetKind | null) | null = null
   /** 面板/gutter 的行派生缓存（含汇总求值器；按结构/属性修订号与索引身份失效） */
   private rowDeriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
+  /**
+   * 同一份条件/上下文的求值会话：跨页 `queryIds`/`matchIds` 复用 q／env／matcher；
+   * 结构、属性、内容或索引换了一代就丢弃，只有工作集装载变化时刷新环境。
+   * 最多留 8 份，多个查询栏/派生面板交替调用不会互相冲刷。
+   */
+  private readonly querySessions = new Map<string, {
+    stamp: DeriveStamp
+    revision: number
+    host?: Block
+    assetKindOf: MemoryKb['assetKindOf']
+    session: QuerySession
+  }>()
 
   constructor(store: BlockStore, opts: { now?: () => number } = {}) {
     this.store = store
@@ -440,14 +452,7 @@ export class MemoryKb implements KbClient {
     spec: QuerySpec,
     opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
   ): QueryHit[] {
-    // 走索引：ref/tag/journal 查表，判定与顺序与纯函数路径共用一份
-    return queryByIndex(this.store.index, this.store.blocks, spec, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
-      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    })
+    return this.sessionFor(spec, opts).query()
   }
 
   queryIds(
@@ -455,13 +460,7 @@ export class MemoryKb implements KbClient {
     ids: Iterable<string>,
     opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
   ): QueryHit[] | undefined {
-    return queryByIndexIds(this.store.index, this.store.blocks, spec, ids, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
-      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    })
+    return this.sessionFor(spec, opts).queryIds(ids)
   }
 
   matchIds(
@@ -469,13 +468,7 @@ export class MemoryKb implements KbClient {
     ids: Iterable<string>,
     opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
   ): QueryHit[] {
-    return matchByIndexIds(this.store.index, this.store.blocks, spec, ids, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
-      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    })
+    return this.sessionFor(spec, opts).matchIds(ids)
   }
 
   queryPage(
@@ -484,13 +477,48 @@ export class MemoryKb implements KbClient {
     after: string | null = null,
     limit = 80,
   ): { hits: QueryHit[]; next: string | null } {
-    return queryPageByIndex(this.store.index, this.store.blocks, spec, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
+    return this.sessionFor(spec, opts).page(after, limit)
+  }
+
+  /** 同一条件/上下文复用一份会话；只在结构/属性/索引换代时重建，装载变化时刷新 */
+  private sessionFor(
+    spec: QuerySpec,
+    opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string },
+  ): QuerySession {
+    const stamp = this.store.deriveStamp()
+    const key = JSON.stringify([
+      spec,
+      opts.selfId ?? null,
+      opts.host?.id ?? null,
+      opts.excludeIds ? [...opts.excludeIds].sort() : null,
+      opts.today ?? null,
+    ])
+    const cached = this.querySessions.get(key)
+    if (
+      cached !== undefined &&
+      cached.stamp.structureRev === stamp.structureRev &&
+      cached.stamp.propsRev === stamp.propsRev &&
+      cached.stamp.index === stamp.index &&
+      cached.revision === this.store.revision &&
+      cached.host === opts.host &&
+      cached.assetKindOf === this.assetKindOf
+    ) {
+      if (cached.stamp.loadRev !== stamp.loadRev) {
+        cached.session.refresh()
+        cached.stamp = stamp
+      }
+      return cached.session
+    }
+    const session = openQuerySession(this.store.index, this.store.blocks, spec, {
+      ...opts,
       ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    }, after, limit)
+    })
+    if (this.querySessions.size >= 8) {
+      const oldest = this.querySessions.keys().next().value
+      if (oldest !== undefined) this.querySessions.delete(oldest)
+    }
+    this.querySessions.set(key, { stamp, revision: this.store.revision, host: opts.host, assetKindOf: this.assetKindOf, session })
+    return session
   }
 
   matchesSpec(

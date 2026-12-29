@@ -166,9 +166,9 @@ function memoryStream(
     }
     return cachedSorted.rows
   }
-  const queryPage = deps.kb.queryPage?.bind(deps.kb)
+  const queryPage = deps.kb.queryPage.bind(deps.kb)
   const pageImpl = async (after: string | null, limit: number): Promise<DerivedRowPage> => {
-    if (sorted || !queryPage) {
+    if (sorted) {
       const rows = allSorted()
       const start = after === null ? 0 : Math.max(0, Number(after) || 0)
       const end = Math.min(rows.length, start + Math.max(1, limit))

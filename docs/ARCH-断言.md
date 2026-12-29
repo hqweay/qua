@@ -830,6 +830,10 @@ HEAD index.html 中文片段 9；找不到 1
 
 同一栏换条件或排序走 `RowWindow.swap`，编辑器换根走 `retainHeights`。丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。
 
+### `[97]` 查询门面走 `QuerySession`，不绕过会话直调 `queryByIndex*`
+
+`queryByIndex`／`queryByIndexIds`／`matchByIndexIds`／`queryPageByIndex` 每次调用都会重建条件环境与 matcher；查询门面若绕过会话缓存，分页与派生判定会退化成逐页重建。`MemoryKb` 唯一入口是 `openQuerySession` 拿到的会话（跨页复用 q／env／matcher，工作集装载变化只刷新动态字段表与标签成员表）。静态断言扫 `src/**/*.ts` 的调用点（低层实现 `src/core/infra/index-port.ts` 除外），并确认 `memory.ts` 接入 `openQuerySession`；反证：在门面临时加一处直调会报行号，恢复会话调用即绿。
+
 ### `[96]` 批量判定收敛到 `matchIds`
 
 逐块调用 `matchesSpec` 会为每个块重建一次查询环境与 matcher；大批量场景会退化成 O(N) 次环境构建。批量判定统一走 `matchIds`（一次建环境，批判给定的 id），单块判定只留在事件与单候选入口。静态断言扫批量判定面（`app`／`core/views`／`core/kb`／`core/storage`／`ui/query`）的 `matchesSpec`，禁止出现在循环或 `filter/map/forEach/flatMap/reduce` 批量回调里；反证：循环内临时放 `matchesSpec` 会报该行，换成 `matchIds` 或在循环外只调一次 `matchesSpec` 仍绿。
