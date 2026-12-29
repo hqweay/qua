@@ -57,6 +57,8 @@ function defCatalogLabel(def: Block): string {
 export class PropsDraftState {
   /** 哪个添加表单开着：`own`（这一块自己的值）／`declared`（标签属性／字段声明）／`null` */
   formOpen: 'own' | 'declared' | null = null
+  /** 声明表单明确写向的标签；只在 `formOpen === 'declared'` 时有意义。 */
+  declaredOwnerId: string | null = null
   /**
    * 「这一次打开草稿行才聚焦」的旗：添加入口点下时置位，草稿行构造时消费
    * （聚焦＋滚进视口），别的路径触发的重画不许抢焦点。
@@ -73,10 +75,15 @@ export class PropsDraftState {
  * 两个入口共用的开合：打开一个槽就关掉另一个（同一个槽位），
  * 只有「这一次打开」才置焦点旗（别的路径触发的重画不许抢焦点）。
  */
-export function toggleDraftForm(draft: PropsDraftState, slot: 'own' | 'declared'): void {
-  const opening = draft.formOpen !== slot
+export function toggleDraftForm(draft: PropsDraftState, slot: 'own' | 'declared', ownerTagId?: string): void {
+  const opening = draft.formOpen !== slot || (slot === 'declared' && ownerTagId !== undefined && draft.declaredOwnerId !== ownerTagId)
   draft.formOpen = opening ? slot : null
+  draft.declaredOwnerId = opening && slot === 'declared' ? (ownerTagId ?? null) : null
   draft.draftFocusPending = opening
+}
+
+export function draftIsOpenFor(draft: PropsDraftState, ownerTagId: string): boolean {
+  return draft.formOpen === 'declared' && (draft.declaredOwnerId === null || draft.declaredOwnerId === ownerTagId)
 }
 
 /** 草稿行需要的**最小能力**：复用下拉的候选与本块的现状（值行／标签／声明） */

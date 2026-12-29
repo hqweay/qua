@@ -962,6 +962,22 @@ export function setupPanels(deps: PanelsDeps) {
       openRef: (to, mods) => refClick({ to }, { ...mods, altKey: false }),
       /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
       activateAsset: activateAssetValue,
+      /** 图片属性缩略图右键：原子提升所点图片并记属性来源；其余图片保持原序。 */
+      assetContextMenu: (blockId, propId, ref, trigger) => {
+        layers.openMenu({
+          rows: [{
+            id: 'asset/set-cover',
+            label: t('ui.cover.setFromProperty'),
+            icon: 'lucide:image',
+            onActivate: () => { app.setAssetCover(blockId, propId, ref) },
+          }],
+          anchor: trigger.getBoundingClientRect(),
+          trigger,
+          width: MENU_WIDTHS.compact,
+          searchable: false,
+          onPick: () => undefined,
+        })
+      },
       /** 移除资产前先问一次（字节仍在资产库，可撤销） */
       confirm: (o) => layers.confirm(o),
       /** 引用值的脸：显式 `_icon` 优先，缺省回落角色图标（页/标签/定义各有自己的形） */

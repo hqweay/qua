@@ -942,6 +942,8 @@ export interface App {
    * `height`／`y` 只改对应一格（夹进合法区间、缺省值不落盘）；无变化不产事务。
    */
   setBlockCover(blockId: BlockTarget, patch: CoverPatch): boolean
+  /** 将已有图片设封面；多值属性首图重排与来源配置一笔提交。 */
+  setAssetCover(blockId: string, propId: string, ref: string): boolean
   /**
    * **AI 整理**：问一次模型 → 给出一组待审阅步骤 → 人点头后执行或存成规则。
    * 产物是 `AutomationStep[]`，审阅面改的也是它；执行走既有 runner，不是新写通道。

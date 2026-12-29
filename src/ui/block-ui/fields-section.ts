@@ -51,6 +51,8 @@ export type FieldRowDeps = Pick<PropertiesDeps, 'shortId' | 'setValue' | 'clearV
   openRef?: PropertiesDeps['openRef']
   /** 值里的资产点一下：lightbox／外链／一句详情（判据与块下属性行同一份，执行归装配层） */
   activateAsset?: (ref: string, label: string) => void
+  /** 图片属性缩略图右键菜单；仅面板类宿主注入，表格保持原有行为 */
+  assetContextMenu?: PropertiesDeps['assetContextMenu']
   /** 引用目标的图标（页/标签的脸）；没有就不画 */
   refIcon?: (id: string) => string | undefined
 }
@@ -74,6 +76,9 @@ export interface FieldsSectionDeps extends FieldRowDeps {
   createOwnDef: (b: Block, label: string, kind: PropKind, mode?: PropCreateMode, format?: string) => void
   /** 写完谁重画（ctx 带）：宿主接自己的重画（抽屉＝整面板重画） */
   repaint: () => void
+  /** 为某条属性行渲染现有定义配置段。 */
+  renderDefConfig?: (def: Block) => HTMLElement | null
+  resetDefConfig?: () => void
   /** 折叠态变了（行下管理档用它重测行高；抽屉原地切完即可，不需要重画） */
   onCollapsedChange?: () => void
 }
@@ -106,6 +111,7 @@ export function fieldRowDepsOf(
     ...(deps.tagName ? { tagName: deps.tagName } : {}),
     ...(deps.openRef ? { openRef: deps.openRef } : {}),
     ...(deps.activateAsset ? { activateAsset: deps.activateAsset } : {}),
+    ...(deps.assetContextMenu ? { assetContextMenu: deps.assetContextMenu } : {}),
     ...(deps.refIcon ? { refIcon: deps.refIcon } : {}),
   }
 }
@@ -130,6 +136,8 @@ export interface FieldsSectionHost {
   draft: PropsDraftState
   /** 写完重画（宿主自己的重画闸门） */
   repaint: () => void
+  renderDefConfig?: (def: Block) => HTMLElement | null
+  resetDefConfig?: () => void
   /** 折叠态变了（行下管理档用它重测行高；抽屉省略） */
   onCollapsedChange?: () => void
   /** ref inline 岛开关（宿主决定；缺省不开，值行仍画 chip） */
@@ -149,6 +157,8 @@ export function fieldsSectionDepsOf(
     addOwnProp: deps.addOwnProp,
     createOwnDef: deps.createOwnDef,
     repaint: host.repaint,
+    ...(host.renderDefConfig ? { renderDefConfig: host.renderDefConfig } : {}),
+    ...(host.resetDefConfig ? { resetDefConfig: host.resetDefConfig } : {}),
     ...(host.onCollapsedChange ? { onCollapsedChange: host.onCollapsedChange } : {}),
   }
 }
@@ -157,6 +167,8 @@ export class FieldsSection {
   private readonly deps: FieldsSectionDeps
   /** 属性段折叠态（实例存活期间保留；写回重画不把它弹回展开） */
   private collapsed = false
+  private targetId: string | undefined
+  private expandedDefId: string | undefined
 
   constructor(deps: FieldsSectionDeps) {
     this.deps = deps
@@ -185,6 +197,11 @@ export class FieldsSection {
     /** 单来源行不画来源徽章（消歧用，不是装饰）。缺省＝照画 */
     opts: { disambiguateSource?: boolean } = {},
   ): HTMLElement {
+    if (this.targetId !== target.id) {
+      this.targetId = target.id
+      this.expandedDefId = undefined
+      this.deps.resetDefConfig?.()
+    }
     const fields = document.createElement('section')
     fields.className = 'props-section prop-fields props-section--primary'
     fields.dataset.collapsed = this.collapsed ? '1' : '0'
@@ -226,10 +243,25 @@ export class FieldsSection {
         labels,
         showSource: opts.disambiguateSource ? row.sources.length > 1 : true,
         sourceLine: opts.disambiguateSource && row.sources.length > 1,
+        configureDef: this.deps.renderDefConfig
+          ? (def) => {
+              this.expandedDefId = this.expandedDefId === def.id ? undefined : def.id
+              this.deps.repaint()
+            }
+          : undefined,
+        defConfigOpen: (defId) => this.expandedDefId === defId,
       })
       // 名称列定宽（抽屉／行下管理档同一条）：长名走共用的省略原语
       rowEl.querySelector('.prop-name')?.classList.add('ui-ellipsis')
       body.appendChild(rowEl)
+      if (row.def && this.expandedDefId === row.def.id) {
+        const config = this.deps.renderDefConfig?.(row.def)
+        if (config) {
+          config.classList.add('prop-field-config-inline')
+          config.dataset.fieldConfigFor = row.def.id
+          body.appendChild(config)
+        }
+      }
     }
     // 草稿行在行清单末尾（新行落点）与追加入口之间；收起时入口独占段尾
     if (this.deps.add && this.deps.draft.formOpen === 'own') body.appendChild(this.buildForm(target, labels))
@@ -280,7 +312,14 @@ export function makeFieldRow(
   row: FieldRow,
   target: Block,
   deps: FieldRowDeps,
-  opts: { labelCount?: ReadonlyMap<string, number>; showSource?: boolean; labels?: ReadonlyMap<string, string>; sourceLine?: boolean } = {},
+  opts: {
+    labelCount?: ReadonlyMap<string, number>
+    showSource?: boolean
+    labels?: ReadonlyMap<string, string>
+    sourceLine?: boolean
+    configureDef?: (def: Block) => void
+    defConfigOpen?: (defId: string) => boolean
+  } = {},
 ): HTMLElement {
   const el = document.createElement('div')
   el.className = 'prop-row ui-row'
@@ -316,14 +355,42 @@ export function makeFieldRow(
   // 有 `labels` 就用它（同名属性带声明来源；仍重名带短 id）——只在一个地方决定「这一行叫什么」
   const shown = opts.labels?.get(row.propId) ?? disambiguated
   name.textContent = row.def ? shown : t('ui.props.unknown', { id: deps.shortId(row.propId) })
-  /**
-   * **属性名指向定义块**。普通块上只画值控件：要改选项/类型，点名字去定义页，
-   * 不在块上再开第三个编辑面（同一个东西三处可改＝三处都能不同步）。
-   */
-  if (row.def && deps.openRef) {
-    name.dataset.refTo = row.def.id
-    name.dataset.tip = t('ui.props.openDef')
-    name.addEventListener('click', (e) => deps.openRef!(row.def!.id, clickModsOf(e)))
+  /** The field's existing definition editor opens here; modified clicks still open the block. */
+  if (row.def && (opts.configureDef || deps.openRef)) {
+    const def = row.def
+    if (opts.configureDef) {
+      name.dataset.defConfigToggle = def.id
+      name.dataset.tip = t('ui.props.configureDef')
+      name.setAttribute('role', 'button')
+      name.tabIndex = 0
+      name.setAttribute('aria-expanded', String(opts.defConfigOpen?.(def.id) ?? false))
+    } else {
+      name.dataset.refTo = def.id
+      name.dataset.tip = t('ui.props.openDef')
+    }
+    name.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const mods = clickModsOf(e)
+      if (
+        !opts.configureDef ||
+        e.detail > 1 ||
+        mods.metaKey ||
+        mods.ctrlKey ||
+        mods.shiftKey ||
+        mods.altKey
+      ) {
+        deps.openRef?.(def.id, mods)
+      } else {
+        opts.configureDef(def)
+      }
+    })
+    if (opts.configureDef) {
+      name.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        opts.configureDef?.(def)
+      })
+    }
   }
   label.appendChild(name)
   let sourceEl: HTMLElement | undefined

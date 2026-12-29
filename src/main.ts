@@ -2229,18 +2229,16 @@ const openOrCreatePage = (name: string, mode?: PageMode): void => {
   if (deferAliasGate(kb, name, () => openOrCreatePage(name, mode))) return
   // 名字归一个未装载的块 ⇒ 先装它再重放（装进来后 ensure 复用它、照常打开）
   if (deferUnloadedAlias(kb, name, () => openOrCreatePage(name, mode))) return
-  /** 名字先在库里有过 ⇒ 复用现状，不把「新建文档」的意图偷偷写进它的 `_docMode` */
-  const existed = kb.resolveAlias(name) !== undefined
   let id = ''
   try {
     id = pageDeps.run((tx) => {
-      const p = ensurePageInTx(kb, name, tx)
+      const p = ensurePageInTx(kb, name, tx, (created) => {
+        if (mode !== 'document') return
+        created.props = { ...(created.props ?? {}), [DOC_MODE_PROP]: true }
+        const first = created.children.find((c) => !isDeleted(c))
+        if (first) applyStyle(first, 'p')
+      })
       if (!p) return ''
-      if (!existed && mode === 'document') {
-        tx.setProp(p.id, DOC_MODE_PROP, true)
-        const first = p.children.find((c) => !isDeleted(c))
-        if (first) tx.patch(first.id, (b) => applyStyle(b, 'p'))
-      }
       return p.id
     }).result
   } catch (e) {
@@ -5020,6 +5018,7 @@ const {
   setBlockDye,
   setBlockIcon,
   setBlockCover,
+  setAssetCover,
   setCalloutVariant,
   convertToQuote,
   removeBlockRole,
@@ -7614,6 +7613,7 @@ const app: App = {
   setBlockDye: (blockId, patch) => setBlockDye(blockId, patch),
   setBlockIcon: (blockId, icon) => setBlockIcon(blockId, icon),
   setBlockCover: (blockId, patch) => setBlockCover(blockId, patch),
+  setAssetCover: (blockId, propId, ref) => setAssetCover(blockId, propId, ref),
   blockText: (blockId) => {
     const b = kb.get(blockId)
     return b ? authoredTextOf(b) : ''

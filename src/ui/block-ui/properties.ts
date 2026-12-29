@@ -26,7 +26,7 @@
  * ⚠️ 组件不写模型：所有写入经注入的回调（由装配层转成命令）。
  */
 import type { Block, ClickMods } from '../../core/index.ts'
-import { identityColorCss } from '../../core/index.ts'
+import { hasList, identityColorCss } from '../../core/index.ts'
 import { inputSession } from '../../view/editor/input-session.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import type { FieldRow, PropKind, QueryNode, ValueExpr } from '../../core/index.ts'
@@ -120,6 +120,8 @@ export interface PropertiesDeps {
   openRef: (to: string, mods: ClickMods) => void
   /** 值里的资产点一下：默认动作按指向分派（图→lightbox／外链→浏览器／其余→详情） */
   activateAsset: (ref: string, label: string) => void
+  /** 图片属性缩略图右键菜单（面板与行下管理档共用同一处缩略图入口） */
+  assetContextMenu?: (blockId: string, propId: string, ref: string, trigger: HTMLElement) => void
   /** 引用目标的图标（页/标签的脸）；没有就不画 */
   refIcon: (id: string) => string | undefined
   /** 森林里全部定义（「添加已有属性」用） */
@@ -355,6 +357,8 @@ export class PropertiesPanel {
    * 互斥靠同一个槽位——同时开着会让「点了哪个」不可知）。
    */
   private readonly draft = new PropsDraftState()
+  /** 各标签的声明编辑器在当前面板目标内保留展开态。 */
+  private readonly declaredByTag = new Map<string, DeclaredFieldsSection>()
   /** 写回后的重画闸门：焦点在输入控件里时只欠一次画，等离开再补 */
   private readonly repaint: () => void
 
@@ -403,6 +407,8 @@ export class PropertiesPanel {
         add: this.els.add,
         draft: this.draft,
         repaint: () => this.render(),
+        renderDefConfig: (def) => this.defConfig.renderFor(def),
+        resetDefConfig: () => this.defConfig.resetInline(),
       }),
     )
     this.defConfig = new DefConfigSection({
@@ -435,27 +441,7 @@ export class PropertiesPanel {
       tagName: base.tagName,
       pickIcon: base.pickIcon,
     })
-    this.declared = new DeclaredFieldsSection({
-      owner: () => this.deps.target() ?? undefined,
-      repaint: () => this.render(),
-      declaredFields: this.deps.declaredFields,
-      danglingDeclaredFields: this.deps.danglingDeclaredFields,
-      shortId: this.deps.shortId,
-      undeclareField: this.deps.undeclareField,
-      moveDeclaredProp: this.deps.moveDeclaredProp,
-      setDeclaredPropHidden: this.deps.setDeclaredPropHidden,
-      setRepresentative: this.deps.setRepresentative,
-      promoteDef: this.deps.promoteDef,
-      copyExclusiveDef: this.deps.copyExclusiveDef,
-      openRef: this.deps.openRef,
-      draft: this.draft,
-      declareProp: this.deps.declareProp,
-      createDeclaredDef: this.deps.createDeclaredDef,
-      form: this.formDeps,
-      choices: this.deps.choices,
-      tagName: base.tagName,
-      pickIcon: base.pickIcon,
-    })
+    this.declared = this.makeDeclaredSection(() => this.deps.target() ?? undefined, this.draft)
     this.els.add.textContent = t('ui.props.addShort')
     this.els.add.dataset.tip = t('ui.props.add')
     this.els.add.addEventListener('click', () => {
@@ -526,6 +512,7 @@ export class PropertiesPanel {
      * focusout 钩子）。没有活岛时这些是一次空查询，重建路径一个字节不变。
      */
     const prevBlockId = this.els.root.dataset.targetBlockId
+    if (prevBlockId !== target.id) this.declaredByTag.clear()
     this.els.root.dataset.targetBlockId = target.id
     const islandHold = prevBlockId === target.id && this.islandHoldRows(rows)
     if (islandHold) {
@@ -560,8 +547,29 @@ export class PropertiesPanel {
      * 定义身体在场与否、被检视块是不是聚焦根都不改变这份清单的宿主。
      * 零声明的标签保留空态添加入口——「给这个标签加第一条声明」从这里走。
      */
-    const declared = this.declared.render(labels)
-    if (declared) this.els.body.appendChild(declared)
+    const renderedOwners = new Set<string>()
+    if (hasList(target, 'tag')) {
+      const declared = this.declared.render(labels)
+      if (declared) {
+        this.els.body.appendChild(declared)
+        renderedOwners.add(target.id)
+      }
+    }
+    const boundTags = this.deps.tags(target).filter((tag) => hasList(tag, 'tag') && !renderedOwners.has(tag.id))
+    const boundTagIds = new Set(boundTags.map((tag) => tag.id))
+    for (const id of this.declaredByTag.keys()) if (!boundTagIds.has(id)) this.declaredByTag.delete(id)
+    // 成员值只在上方按 propId 唯一显示；这些分组只管理各自标签的声明清单。
+    for (const tag of boundTags) {
+      if (renderedOwners.has(tag.id)) continue
+      renderedOwners.add(tag.id)
+      let section = this.declaredByTag.get(tag.id)
+      if (!section) {
+        section = this.makeDeclaredSection(() => this.deps.blockById(tag.id), this.draft)
+        this.declaredByTag.set(tag.id, section)
+      }
+      const group = section.render(labels, { scopedOwner: true })
+      if (group) this.els.body.appendChild(group)
+    }
 
     const defConfig = this.defConfig.render()
     if (defConfig) this.els.body.appendChild(defConfig)
@@ -572,6 +580,36 @@ export class PropertiesPanel {
     // 系统信息在**最后**：它是这一块的出生与改动记录，不是可编辑的数据
     this.els.body.appendChild(systemSection(target))
     this.ensureIslands()
+  }
+
+  private makeDeclaredSection(owner: () => Block | undefined, draft: PropsDraftState): DeclaredFieldsSection {
+    return new DeclaredFieldsSection({
+      owner,
+      repaint: () => this.render(),
+      declaredFields: this.deps.declaredFields,
+      danglingDeclaredFields: this.deps.danglingDeclaredFields,
+      shortId: this.deps.shortId,
+      undeclareField: this.deps.undeclareField,
+      moveDeclaredProp: this.deps.moveDeclaredProp,
+      setDeclaredPropHidden: this.deps.setDeclaredPropHidden,
+      setRepresentative: this.deps.setRepresentative,
+      promoteDef: this.deps.promoteDef,
+      copyExclusiveDef: this.deps.copyExclusiveDef,
+      openRef: this.deps.openRef,
+      draft,
+      declareProp: this.deps.declareProp,
+      createDeclaredDef: this.deps.createDeclaredDef,
+      form: this.formDeps,
+      choices: this.deps.choices,
+      tagName: (id: string) => this.deps.tagName(id),
+      pickIcon: (
+        anchor: DOMRect,
+        current: string,
+        onPick: (icon: string) => void,
+        trigger?: HTMLElement,
+        face?: { color: string; onColor: (color: string) => void; recentColors: () => readonly string[] },
+      ) => this.deps.pickIcon?.(anchor, current, onPick, trigger, face),
+    })
   }
 
   /**

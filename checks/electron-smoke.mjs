@@ -3499,14 +3499,67 @@ async function setRendererZoom(win, page, factor) {
 await check('E18e 放大正文后，块菜单和属性抽屉保持原尺寸，时间行留在菜单内', async () => {
   const { app, page } = await launch('block-panel-zoom')
   const win = await app.browserWindow(page)
-  const id = await page.evaluate(() => {
+  const { id, viewId } = await page.evaluate(() => {
     const q = window.__qua
     // 放大后窄窗左槽会盖住块标，先收起再走真实右键。
     if (q.snapshot().dock.left.open) q.invoke('core.dock/toggle-left')
+    const viewId = q.pages()[0].id
+    q.invoke('core.page/open', { pageId: viewId })
+    q.focusBlock(viewId, 0)
+    q.invoke('core.editor/insert-block', { text: '视图安全区子块' })
     q.focusBlock(q.blocks()[0].id, 0)
     q.invoke('core.editor/insert-block', { text: '缩放检查' })
-    return q.blocks().find((b) => b.text === '缩放检查').id
+    return { id: q.blocks().find((b) => b.text === '缩放检查').id, viewId }
   })
+  if (process.platform !== 'darwin') {
+    const originalBounds = await win.evaluate((w) => w.getBounds())
+    const originalZoom = await win.evaluate((w) => w.webContents.getZoomFactor())
+    await page.evaluate((blockId) => window.__qua.invoke('core.block/inspect', { blockId }), viewId)
+    const drawer = page.locator('.drawer:has(.drawer-pane-view)')
+    await drawer.waitFor()
+    const viewToggle = drawer.locator('.drawer-view-toggle')
+    assert(await viewToggle.isVisible(), '用于安全区测量的页面有子块，应显示视图切换键')
+    await viewToggle.click()
+    await page.waitForFunction(() => !document.querySelector('.drawer-pane-view')?.hidden)
+    for (const [factor, width] of [[1, 1200], [1, 900], [1, 720], [1.5, 1200], [1.5, 900], [1.5, 720], [2, 1200], [2, 900], [2, 720]]) {
+      await win.evaluate((w, [size, f]) => { w.setSize(size, 840); w.webContents.setZoomFactor(f) }, [width, factor])
+      await page.waitForFunction((f) => Math.abs(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--qua-page-zoom')) - f) < 0.001, factor)
+      const edges = await drawer.evaluate((el) => {
+        const probe = document.createElement('div')
+        probe.className = 'system-control-probe'
+        document.body.append(probe)
+        const safeEnd = innerWidth - probe.getBoundingClientRect().width
+        probe.remove()
+        const view = el.querySelector('.drawer-view-toggle').getBoundingClientRect()
+        const close = el.querySelector('.drawer-head > .ghost').getBoundingClientRect()
+        return { safeEnd, viewRight: view.right, closeLeft: close.left, closeRight: close.right }
+      })
+      assert(edges.viewRight <= edges.closeLeft && edges.closeRight <= edges.safeEnd,
+        `视图/关闭键应避开原生窗口控件安全区：${width}px/${factor}x ${JSON.stringify(edges)}`)
+    }
+    await page.keyboard.press('Escape')
+    await drawer.waitFor({ state: 'detached' })
+    await win.evaluate((w, bounds) => w.setBounds(bounds), originalBounds)
+    await setRendererZoom(win, page, originalZoom)
+
+    await page.evaluate(() => window.__qua.openPanel('shortcuts'))
+    const shortcutsDrawer = page.locator('.drawer:has(.drawer-head)')
+    await shortcutsDrawer.waitFor()
+    assert(await shortcutsDrawer.locator('.drawer-view-toggle').count() === 0, '键盘速查抽屉不应带属性视图切换键')
+    const closeEdge = await shortcutsDrawer.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished))
+      const probe = document.createElement('div')
+      probe.className = 'system-control-probe'
+      document.body.append(probe)
+      const safeEnd = innerWidth - probe.getBoundingClientRect().width
+      probe.remove()
+      return { safeEnd, closeRight: el.querySelector('.drawer-head > .ghost').getBoundingClientRect().right }
+    })
+    assert(closeEdge.closeRight <= closeEdge.safeEnd,
+      `无视图切换键的键盘速查抽屉关闭键应避开原生窗口控件：${JSON.stringify(closeEdge)}`)
+    await page.keyboard.press('Escape')
+    await shortcutsDrawer.waitFor({ state: 'detached' })
+  }
   const measure = async (factor) => {
     const zoom = await setRendererZoom(win, page, factor)
     await page.locator(`#editor .blk[data-block-id="${id}"] .marker`).first().click({ button: 'right' })

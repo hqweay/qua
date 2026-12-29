@@ -106,7 +106,12 @@ export interface PageLookup {
  * 建第二个同名块会让「它到底是谁」取决于先序扫描。
  * 名字为空 ⇒ `null`（没有名字的页没有身份；`@` 的空查询不建行）。
  */
-export function ensurePageInTx(lookup: PageLookup, name: string, tx: Tx): Block | null {
+export function ensurePageInTx(
+  lookup: PageLookup,
+  name: string,
+  tx: Tx,
+  prepareNew?: (block: Block) => void,
+): Block | null {
   const title = name.trim()
   if (title === '') return null
   const existing = lookup.resolveAlias(title)
@@ -120,6 +125,7 @@ export function ensurePageInTx(lookup: PageLookup, name: string, tx: Tx): Block 
   if (state?.kind === 'unchecked') throw new AliasUncheckedError(title)
   if (state?.kind === 'owned' && !state.loaded) throw new UnloadedAliasError(title, state.id)
   const block = mkPageBlock(title)
+  prepareNew?.(block)
   tx.insert(block, null, lookup.roots().length)
   return block
 }

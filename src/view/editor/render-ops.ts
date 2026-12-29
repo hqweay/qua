@@ -58,6 +58,7 @@ import {
   CODE_TYPE,
   MATH_TYPE,
   coverConfigOf,
+  automaticCoverPropOf,
   isJournalBlock,
   mountsAllowedFor,
   DEFAULT_BLOCK_TYPE,
@@ -3331,15 +3332,18 @@ export class RenderOps {
   /** 单主体屏根行此刻封面的估高（与渲染同一份 `coverDisplayOf` / `coverRowHeightOf`） */
   private subjectCoverHeight(r: VisibleRow): number {
     if (!this.isSubjectRoot(r)) return 0
-    const display = coverDisplayForView(r.block, (id) => this.ed.store.find(id), assetRefView)
+    const autoProp = automaticCoverPropOf(r.block, this.ed.store.blocks, this.deriveOf())
+    const display = coverDisplayForView(r.block, (id) => this.ed.store.find(id), assetRefView, autoProp)
     return coverRowHeightOf(display)
   }
 
   /** 封面层钩子（整行渲染与预览局部刷新共用一份） */
   private coverHooksOf(id: string): Omit<CoverDomHooks, 'onOuterHeight'> {
+    const block = this.ed.store.find(id)
     return {
       find: (x) => this.ed.store.find(x),
       refView: assetRefView,
+      automaticProp: block ? automaticCoverPropOf(block, this.ed.store.blocks, this.deriveOf()) : '',
       onAssetError: this.ed.events.onAssetError ?? markAssetMissing,
       ...(this.ed.events.coverHeight
         ? { commitHeight: (height: number) => this.ed.events.coverHeight?.(id, height) }
@@ -3361,7 +3365,8 @@ export class RenderOps {
     const el = this.ed.blockEl(id)
     const row = this.ed.rowOf(id)
     if (!block || !el || !row || !this.isSubjectRoot(row)) return
-    if ((coverConfigOf(block)?.prop ?? '') !== propId) return
+    const activeProp = coverConfigOf(block)?.prop ?? automaticCoverPropOf(block, this.ed.store.blocks, this.deriveOf())
+    if (activeProp !== propId) return
     const old = el.querySelector<HTMLElement>(':scope > .blk-cover')
     if (!old) return
     previewCoverImageIn(old, block, this.coverHooksOf(id))

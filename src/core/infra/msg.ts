@@ -484,6 +484,7 @@ export const MSG = {
   'ui.props.isFieldDecl': '字段声明',
   /* 标签属性（标签）／字段声明（页）：清单 ＋ 解除，入口也在这一段自己身上 */
   'ui.props.tagPropsTitle': '标签属性',
+  'ui.props.tagPropsFor': '标签属性 · #{tag}',
   'ui.props.tagPropsHint': '使用这个标签的块都会有这些属性；值仍然填在各块上。拖动手柄排序，眼睛控制成员块下是否展示',
   'ui.props.hideField': '不在成员块下展示（仍在属性面板里）',
   'ui.props.showField': '在成员块下展示',
@@ -517,6 +518,7 @@ export const MSG = {
   'ui.props.clear': '删除这个值',
   'ui.props.dropField': '删掉这一栏',
   'ui.props.openDef': '打开这条属性的定义（改类型/选项）',
+  'ui.props.configureDef': '展开属性配置（改归属、类型、基数和格式）',
   /* 勾选框属性只有两种值，而一个方框在表格列里读不出「这一格是什么」——
      两句只读说明文字跟在方框后面，值本身仍只由方框改。 */
   'ui.props.checkboxOn': '已完成',
@@ -839,6 +841,8 @@ export const MSG = {
   'ui.cover.title': '封面',
   'ui.cover.source': '封面来源',
   'ui.cover.none': '不设封面',
+  'ui.cover.auto': '自动首图',
+  'ui.cover.disabled': '关闭封面',
   'ui.cover.noImageProp': '先给这一块添加一条图片属性',
   'ui.cover.choiceTip': '共 {count} 张图，第一张用作封面',
   'ui.cover.choiceEmptyTip': '还没有图片',
@@ -846,6 +850,7 @@ export const MSG = {
   'ui.cover.sourceMissingHint': '原封面来源属性已不存在，可重新选择或清除',
   'ui.cover.multiHint': '共 {count} 张图，第一张用作封面',
   'ui.cover.configure': '设置封面',
+  'ui.cover.setFromProperty': '设为封面',
   'ui.cover.clear': '移除封面',
   'ui.poster.row': '封面图',
   'ui.poster.pick': '选择图片…',

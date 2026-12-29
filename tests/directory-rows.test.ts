@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import { mkBlock } from '../src/core/index.ts'
 import { filterDirectoryRows, sortDirectoryRows } from '../src/core/views/directory-rows.ts'
+import { belongsRowRenderSignature } from '../src/ui/cards/belongs-tree.ts'
 
 const named = (id: string, name: string, created = 0): Block =>
   mkBlock('', { id, created, props: { _aliases: [name] } })
@@ -113,4 +114,14 @@ test('目录排序：过滤后的孤儿行留在原位，不参与排', () => {
 test('目录排序：平铺面每行一段 ⇒ 全排', () => {
   const flat = [rowOf(named('1', 'beta')), rowOf(named('2', 'Alpha')), rowOf(named('3', 'mid'))]
   assert.deepEqual(ids(sortDirectoryRows(flat, 'name')), ['2', '1', '3'])
+})
+
+test('目录行复用：同毫秒改图标必须换绘制签名', () => {
+  const first = mkBlock('', { id: 'icon-row', modified: 7, props: { _icon: 'lucide:star' } })
+  const next = { ...first, props: { ...first.props, _icon: 'lucide:heart' } }
+  assert.notEqual(
+    belongsRowRenderSignature(first, '同一页', false, ''),
+    belongsRowRenderSignature(next, '同一页', false, ''),
+    '图标值变化不能被相同 modified 时间戳遮住',
+  )
 })

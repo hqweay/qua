@@ -418,7 +418,14 @@ export class BelongsTree {
     const hit = this.query.trim() === '' ? null : matchedNameOf(row.block, this.query)
     const showAlias = hit !== null && !hit.isPrimary
     const label = blockLabel(row.block, this.deps.find)
-    const sig = `${row.block.modified}|${label}|${row.block.id === this.deps.activeId() ? 1 : 0}|${showAlias && hit ? hit.text : ''}`
+    // `modified` is a timestamp, not a render version: two commits can share one millisecond.
+    // Include the value this row paints so rapid icon picks cannot keep the previous SVG.
+    const sig = belongsRowRenderSignature(
+      row.block,
+      label,
+      row.block.id === this.deps.activeId(),
+      showAlias && hit ? hit.text : '',
+    )
     if (sig !== parts.sig) {
       parts.sig = sig
       parts.rowEl = renderRow(row.block, this.ctx)
@@ -434,6 +441,11 @@ export class BelongsTree {
     syncChildren(wrap, desired)
     return wrap
   }
+}
+
+/** The row shell's painted fields participate in keyed DOM reuse. */
+export function belongsRowRenderSignature(b: Block, label: string, active: boolean, alias: string): string {
+  return JSON.stringify([b.modified, b.props?._icon ?? '', label, active, alias])
 }
 
 /** 一行导航（与槽里其它块走同一个渲染器；这里只包一个缩进壳） */

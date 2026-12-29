@@ -1997,6 +1997,9 @@
   font-size: var(--ui-fs-lg);
   font-weight: var(--ui-fw-medium);
 }
+body[data-platform]:not([data-platform='darwin']) .drawer-head {
+  padding-right: calc(var(--topbar-right-pad) + var(--ui-gap-4));
+}
 .drawer-head:has(> .drawer-view-toggle) > .ghost {
   width: var(--ui-row-h);
   height: var(--ui-row-h);

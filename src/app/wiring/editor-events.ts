@@ -1355,7 +1355,7 @@ function viewEvents(
       getApp().openBlockConfig(blockId, { anchor })
     },
     coverClear: (blockId) => {
-      getApp().setBlockCover(blockId, { prop: null })
+      getApp().setBlockCover(blockId, { enabled: false })
     },
     /**
      * **块下属性区**：值文本、密度与点击都在这一层（`view` 不 import `ui`）。

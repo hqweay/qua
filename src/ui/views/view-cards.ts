@@ -326,9 +326,11 @@ export class ViewCards {
   private blockCoverRefOf(r: ViewRecord, view: ViewConfig | null): string {
     if (view?.cards?.gallery?.cover === 'none') return ''
     const pin = view?.cards?.gallery?.coverProp
-    if (pin !== undefined && pin !== '' || coverConfigOf(r.block)?.prop) {
+    const config = coverConfigOf(r.block)
+    if (pin !== undefined && pin !== '' || config?.prop) {
       return coverAssetOf(r.block, pin, this.kbFind, this.firstImageProps.get(r.block.id) ?? '')
     }
+    if (config?.off === true) return ''
     return this.firstImageProps.get(r.block.id) ?? ''
   }
 
