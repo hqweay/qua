@@ -631,6 +631,9 @@ export class KernelHost {
 
   private async handleTx(clientId: string, opsUnknown: readonly Op[], meta: KernelTxMeta): Promise<KernelTxResult> {
     const ops = Array.isArray(opsUnknown) ? opsUnknown : []
+    if (ops.length > 0 && !this.model.store.canApplyAliases(ops)) {
+      throw new HostError('apply-failed', 'alias already in use')
+    }
     const before = captureBefore(this.model.store, ops)
     let initialCapture: UndoCapture = { before: [], after: [] }
     if (ops.length > 0) {
@@ -859,6 +862,12 @@ export class KernelHost {
       const reply = await this.apiDispatch(envelope, action)
       const batch = this.activeRun.batch
       if (batch.ops.length > 0) {
+        if (!this.model.store.canApplyAliases(batch.ops)) {
+          const merged = batch.captures.reduce<UndoCapture | null>((a, x) => (a ? mergeCapture(a, x.capture) : x.capture), null)
+          if (merged) await this.rollbackModel(merged)
+          this.pendingIdempotency = null
+          return { ok: false, error: { code: 'alias-conflict', message: 'alias already in use' } }
+        }
         const roots = snapshotRootsOfOps(batch.ops, this.model.store.undoLookup())
         const c = await this.commitModel(batch.ops, { snapshotRoots: roots.roots, snapshotAll: roots.all })
         if (!c.ok) {

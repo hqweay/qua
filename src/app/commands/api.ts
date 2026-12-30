@@ -86,7 +86,7 @@ import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
 import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
 import type { KbClient, Tx } from '../../core/kb/types.ts'
-import { AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
+import { AliasClaimError, AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type {
   ApiBacklinksResult,
@@ -1147,7 +1147,7 @@ export function apiCommands(
       throw badArgs('aliases must not be empty for a page/tag block')
     }
     for (const name of out) {
-      const state = kb.aliasState(name)
+      const state = kb.aliasClaimState?.(name) ?? kb.aliasState(name)
       if (state.kind === 'unchecked') throw new AliasUncheckedError(name)
       if (state.kind === 'owned' && state.id !== target.id) {
         throw new ApiCommandError('alias-conflict', `alias already in use: ${name}`)
@@ -1610,6 +1610,9 @@ export function apiCommands(
       if (e instanceof ApiCommandError) return { ok: false, error: { code: e.code, message: e.message } }
       if (e instanceof AliasUncheckedError) return { ok: false, error: { code: 'alias-unchecked', message: e.message } }
       if (e instanceof UnloadedAliasError) return { ok: false, error: { code: 'not-loaded', message: e.message } }
+      if (e instanceof AliasClaimError) {
+        return { ok: false, error: { code: 'alias-conflict', message: `alias already in use: ${e.aliasName}` } }
+      }
       throw e
     }
   }

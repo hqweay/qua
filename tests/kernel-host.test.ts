@@ -455,6 +455,121 @@ test('机器 API 占用旧别名时拒绝 UI undo，释放后可重试且落盘�
   ])
 })
 
+test('软删块仍占用别名：API 与直达 tx 应拒绝认领并允许恢复原块', async (t) => {
+  const a = mkBlock('A')
+  a.id = 'soft-alias-parent'
+  const owner = mkBlock('nested owner', { props: { _aliases: ['old'] } })
+  owner.id = 'soft-alias-owner'
+  a.children = [owner]
+  const b = mkBlock('B', { props: { _aliases: ['other'] } })
+  b.id = 'soft-alias-claimant'
+  const { id, dir, events, ask } = await fixture(t, [a, b])
+  const softDelete = await ask('win-a', {
+    op: 'tx',
+    ops: [{ e: 'block', op: 'exist', id: a.id, state: 'deleted', at: 42 }],
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(softDelete.ok, true)
+
+  const before = events.b!.filter((event) => event.event === 'change').length
+  const apiClaim = await ask('win-b', {
+    op: 'api/invoke',
+    envelope: { command: 'core.api/update-block', args: { block: { id: b.id }, aliases: [' OLD '] } },
+  })
+  assert.equal(apiClaim.ok, true)
+  assert.equal(apiClaim.result.ok, false)
+  assert.equal(apiClaim.result.error.code, 'alias-conflict')
+  const ensureTagClaim = await ask('win-b', {
+    op: 'api/invoke',
+    envelope: { command: 'core.api/ensure-tag', args: { name: 'old' } },
+  })
+  assert.equal(ensureTagClaim.ok, true)
+  assert.equal(ensureTagClaim.result.ok, false)
+  assert.equal(ensureTagClaim.result.error.code, 'alias-conflict')
+
+  const directClaim = await ask('win-b', {
+    op: 'tx',
+    ops: [{ e: 'prop', block: b.id, name: '_aliases', op: 'set', value: ['old'], at: 43 }],
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(directClaim.ok, false, 'Host 应向直接 tx 调用方报告落盘失败')
+  assert.equal(directClaim.error?.code, 'apply-failed')
+  assert.equal(events.b!.filter((event) => event.event === 'change').length, before)
+
+  const undoAfterRejectedTx = await ask('win-a', { op: 'undo' })
+  assert.equal(undoAfterRejectedTx.ok, true)
+  assert.ok(undoAfterRejectedTx.result.ops.some((op: any) => op.e === 'block' && op.id === a.id && op.state === 'present'), '冲突 tx 不应留下撤销历史')
+  const redoSoftDelete = await ask('win-a', { op: 'redo' })
+  assert.equal(redoSoftDelete.ok, true)
+  assert.ok(redoSoftDelete.result.ops.some((op: any) => op.e === 'block' && op.id === a.id && op.state === 'deleted'))
+
+  const restore = await ask('win-a', {
+    op: 'tx',
+    ops: [
+      { e: 'prop', block: owner.id, name: '_aliases', op: 'set', value: ['new'], at: 44 },
+      { e: 'prop', block: b.id, name: '_aliases', op: 'set', value: ['old'], at: 44 },
+    ],
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(restore.ok, true, '同一笔先让名再认领应通过预检')
+  assert.ok(restore.result.changes.length > 0)
+
+  const revived = await ask('win-a', {
+    op: 'tx',
+    ops: [{ e: 'block', op: 'exist', id: a.id, state: 'present', at: 44 }],
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(revived.ok, true)
+  const opened = openSession(dir, { expectId: id })
+  assert.equal(opened.status, 'ok')
+  try {
+    const aliases = (opened.session.db.prepare('select name, block from BlockAlias order by name').all() as {
+      name: string
+      block: string
+    }[]).map(({ name, block }) => ({ name, block }))
+    assert.deepEqual(aliases, [{ name: 'new', block: owner.id }, { name: 'old', block: b.id }])
+  } finally {
+    opened.session.close()
+  }
+})
+
+test('同批 purge 释放软删地址后允许另一个块认领', async (t) => {
+  const owner = mkBlock('A', { props: { _aliases: ['old'] } })
+  owner.id = 'purged-alias-owner'
+  const claimant = mkBlock('B', { props: { _aliases: ['other'] } })
+  claimant.id = 'purged-alias-claimant'
+  const { id, dir, ask } = await fixture(t, [owner, claimant])
+  const deleted = await ask('win-a', {
+    op: 'tx',
+    ops: [{ e: 'block', id: owner.id, op: 'exist', state: 'deleted', at: 51 }],
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(deleted.ok, true)
+  const releaseAndClaim = await ask('win-b', {
+    op: 'tx',
+    ops: [
+      { e: 'prop', block: claimant.id, name: '_aliases', op: 'set', value: ['old'], at: 52 },
+      { e: 'block', id: owner.id, op: 'exist', state: 'purged', at: 52 },
+    ],
+    meta: { origin: 'user', undo: { mode: 'none' }, purged: [owner.id] },
+  })
+  assert.equal(releaseAndClaim.ok, true)
+  const opened = openSession(dir, { expectId: id })
+  assert.equal(opened.status, 'ok')
+  try {
+    const aliases = opened.session.db.prepare('select name,block from BlockAlias order by name').all() as {
+      name: string
+      block: string
+    }[]
+    assert.deepEqual(aliases.map(({ name, block }) => ({ name, block })), [
+      { name: 'old', block: claimant.id },
+    ])
+    assert.equal(opened.session.db.prepare('select id from Block where id=?').get(owner.id), undefined)
+  } finally {
+    opened.session.close()
+  }
+})
+
 test('宿主契约：失效订阅与机器接口共用宿主；未知调用零副作用', async (t) => {
   const { events, ask } = await fixture(t)
   const settings = await ask('win-a', { op: 'call', method: 'settings/set', args: ['probe', 'v1'] })
