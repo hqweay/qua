@@ -25,6 +25,8 @@ test('生成中 composer 不冻结：键位走纯函数、草稿发送后清空�
   assert.match(ui, /const canAct = this\.canSendComposerDraft\(\)\s*\n\s*this\.sendBtn\.disabled = !canAct[\s\S]*?this\.queueBtn\.disabled = !canAct/, '有草稿才启用引导/入队按钮，空白不发不排队')
   assert.match(ui, /private canSendComposerDraft\(\): boolean \{[\s\S]*?this\.question\.value\.trim\(\) !== ''/, '空白草稿不能发送/入队')
   assert.match(ui, /this\.controls\?\.draftChanged\(this\.question\.value\)/, '生成中输入仍同步草稿到 runtime')
+  assert.match(ui, /private submitQuestion\(\)[\s\S]*?const q = this\.question\.value\.trim\(\)[\s\S]*?this\.currentSubmit\(q\)/, '发送入口先 trim，草稿仍保存 textarea 原文')
+  assert.match(wiring, /function createRuntime\([\s\S]*?function clearDraft\(\): void \{[\s\S]*?sink\.syncActiveDraft\(runtimeRef, draft\)[\s\S]*?function submitFromInput\(question: string\): void \{[\s\S]*?const text = question\.trim\(\)[\s\S]*?const draftAtSubmit = draft[\s\S]*?dispatchQuestion\(text,[\s\S]*?shouldClearAssistantDraftAfterSubmit\(question, draftAtSubmit, draft\)\) clearDraft\(\)/, '完整输入照常发送；仅当前 runtime 草稿与提交快照匹配时清除自己的会话草稿')
   assert.match(ui, /canQuote: \(\) => this\.canEditQuotes\(\) && Boolean\(this\.controls\?\.addQuote\)/, '生成中允许追加引用供队列/引导携带')
   assert.match(ui, /private canEditQuotes\(\): boolean \{\s*\n\s*return \(this\.state === 'input' \|\| this\.state === 'generating'\) && Boolean\(this\.controls\)/, '引用编辑在输入/生成中可用，其余阶段锁定')
   assert.match(wiring, /function quoteInputAllowed\(\): boolean \{[\s\S]*?if \(phase\.kind !== 'input' && phase\.kind !== 'generating'\) \{[\s\S]*?ui\.ai\.batch\.locked/, '运行时只在 input/generating 允许改引用，其它阶段保持锁定')

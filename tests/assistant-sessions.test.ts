@@ -8,7 +8,7 @@ import {
   defaultAssistantSessions, filterAssistantSessions, groupAssistantSessions,
   normalizeAssistantChildThread, normalizeAssistantSessions,
   recoverInterruptedAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession, sortAssistantSessions,
-  toggleAssistantSessionFavorite, updateAssistantSessionDraft,
+  shouldClearAssistantDraftAfterSubmit, toggleAssistantSessionFavorite, updateAssistantSessionDraft,
   type AssistantSessionRecord, type AssistantSessionsState,
 } from '../src/core/ai/assistant-sessions.ts'
 import { childPermissionLimit, clampChildPermission } from '../src/core/ai/assistant-permission.ts'
@@ -36,6 +36,22 @@ const session = (id: string, at: number, over: Partial<AssistantSessionRecord> =
 const stateOf = (sessions: AssistantSessionRecord[], activeId: string | null = sessions[0]?.id ?? null): AssistantSessionsState => ({
   activeId,
   sessions,
+})
+
+test('提交只清除仍对应原输入的受限草稿，完整上限与超长同前缀都可消费', () => {
+  const max = ASSISTANT_SESSION_DRAFT_MAX
+  const exact = 'a'.repeat(max)
+  assert.equal(shouldClearAssistantDraftAfterSubmit(exact, exact, exact), true, '刚好 20,000 字符可清除')
+  const padded = '  question  '
+  assert.equal(shouldClearAssistantDraftAfterSubmit(padded.trim(), padded, padded), true, 'UI 先 trim 提交值时仍清除原草稿')
+
+  const longer = `${exact}b`
+  assert.equal(shouldClearAssistantDraftAfterSubmit(longer, exact, exact), true, '20,001 字符发送完整输入后可清除其存储前缀')
+  const paddedLong = `${' '.repeat(2)}${'a'.repeat(max - 2)}b`
+  assert.equal(shouldClearAssistantDraftAfterSubmit(paddedLong.trim(), paddedLong.slice(0, max), paddedLong.slice(0, max)), true, '有首尾空白且超长时也识别存储前缀')
+  assert.equal(shouldClearAssistantDraftAfterSubmit(longer, exact, 'b'.repeat(max)), false, '发送后输入的新草稿不能被清除')
+  assert.equal(shouldClearAssistantDraftAfterSubmit(longer, `${'z'}${exact.slice(1)}`, `${'z'}${exact.slice(1)}`), false, '相同长度但不同前缀的另一草稿不能被清除')
+  assert.equal(shouldClearAssistantDraftAfterSubmit(longer, exact, '另一会话草稿'), false, '会话切换后的独立草稿不匹配旧 runtime 快照')
 })
 
 test('会话记录默认形状、标题/摘要回退', () => {

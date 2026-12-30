@@ -49,6 +49,7 @@ import {
   assistantSessionPreview, assistantSessionTitle, childThreadSessionId, createAssistantSessionRecord,
   createAssistantSessionTurnMessage, isChildThreadSession, normalizeAssistantSessions,
   recoverInterruptedAssistantSessions, removeAssistantSession, renameAssistantSession,
+  shouldClearAssistantDraftAfterSubmit,
   setActiveAssistantSession, sortAssistantSessions, toggleAssistantSessionFavorite,
   type AssistantChildThreadMeta, type AssistantSessionMaterials, type AssistantSessionMention,
   type AssistantSessionMessageAttachment, type AssistantPendingRun, type AssistantSessionRecord,
@@ -2150,9 +2151,10 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (closed || phase.kind !== 'input') return
       const text = question.trim()
       if (text === '') return
+      const draftAtSubmit = draft
       const outcome = dispatchQuestion(text, submitRetry?.question === text ? { previous: submitRetry.review } : {})
       if (outcome !== 'started') return
-      if (draft.trim() === text) clearDraft()
+      if (shouldClearAssistantDraftAfterSubmit(question, draftAtSubmit, draft)) clearDraft()
       persist()
     }
 

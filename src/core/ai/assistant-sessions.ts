@@ -980,6 +980,18 @@ export function updateAssistantSessionDraft(
   return { ...state, sessions: next }
 }
 
+export function shouldClearAssistantDraftAfterSubmit(
+  submittedQuestion: string,
+  draftAtSubmit: string,
+  currentDraft: string,
+): boolean {
+  const savedText = draftAtSubmit.trim()
+  const matchesSubmittedText = savedText === submittedQuestion
+    || (draftAtSubmit.length === ASSISTANT_SESSION_DRAFT_MAX && submittedQuestion.startsWith(savedText))
+  return currentDraft === draftAtSubmit
+    && matchesSubmittedText
+}
+
 export function setActiveAssistantSession(state: AssistantSessionsState, activeId: string | null): AssistantSessionsState {
   const valid = activeId !== null && state.sessions.some((s) => s.id === activeId) ? activeId : null
   return valid === state.activeId ? state : { ...state, activeId: valid }
