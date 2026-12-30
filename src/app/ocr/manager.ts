@@ -302,6 +302,7 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
       disposed = true
       if (flushTimer !== null) clearTimeout(flushTimer)
       flushTimer = null
+      for (const one of oneShots.splice(0)) one.reject(new Error('ocr manager disposed'))
       deps.port.dispose()
     },
   }
