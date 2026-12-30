@@ -5,10 +5,12 @@
  * 连不上就自己起一个静态服务托管 `dist/`（所以 `pnpm shots` 前先 `pnpm build`）。
  */
 import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { systemBrowserCandidates } from './browser-paths.mjs'
 
 /**
  * 用哪个 Chrome 跑冒烟。
@@ -19,9 +21,10 @@ import { chromium } from 'playwright-core'
  */
 function chromePath() {
   if (process.env.QUA_CHROME) return process.env.QUA_CHROME
-  return process.platform === 'darwin'
-    ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-    : process.env.CHROME_BIN ?? '/usr/bin/google-chrome'
+  if (process.platform === 'darwin') return systemBrowserCandidates('darwin')[0]
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN
+  if (process.platform === 'win32') return systemBrowserCandidates('win32').find(existsSync)
+  return '/usr/bin/google-chrome'
 }
 
 export const CHROME = chromePath()

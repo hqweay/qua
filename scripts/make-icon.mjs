@@ -6,19 +6,14 @@ import { chromium } from 'playwright-core'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { systemBrowserCandidates } from './browser-paths.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const out = (path, bytes) => writeFileSync(join(root, path), bytes)
 const light = readFileSync(join(root, 'site/assets/qua-mark.svg'), 'utf8')
 const dark = light.replace('#101010', '#F5F5F7').replace('#C8C8C8', '#3F3F41')
 const tile = dark.replace('<g ', '<rect x="28.5" y="14.5" width="100" height="100" rx="22" fill="#0B0A0F"/>\n  <g ')
-const systemBrowsers = {
-  win32: [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]
-    .filter(Boolean).flatMap((dir) => ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'].map((p) => join(dir, p))),
-  darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
-  linux: ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'],
-}
-const executablePath = process.env.QUA_CHROME || [chromium.executablePath(), ...(systemBrowsers[process.platform] ?? [])].find(existsSync)
+const executablePath = process.env.QUA_CHROME || [chromium.executablePath(), ...systemBrowserCandidates(process.platform)].find(existsSync)
 const browser = await chromium.launch({ executablePath, headless: true })
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024]
 const png = new Map()
