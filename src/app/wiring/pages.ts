@@ -1036,7 +1036,7 @@ export function setupPages(deps: PagesDeps) {
    * **最近关闭**：名单（去哪儿、怎么摆、视口锚点）落设备态、跨重启；历史与每屏位置只在本次会话里
    * 跟着名单活——不留 `doc`：它握着整棵子树的活块引用，关掉的页签不该继续占着内存。
    */
-  type ReopenPlan = { index: number; through: string; prepare: (tab: TabState) => void }
+  type ReopenPlan = { entry: ClosedTab; prepare: (tab: TabState) => void }
   type ClosedSession = {
     nav: TabNav
     /** 块视图那一半（不含 doc）：位置、每屏位置表、布局，重开接着用 */
@@ -1045,6 +1045,21 @@ export function setupPages(deps: PagesDeps) {
     surfaceState?: SurfacePlaceState
   }
   const closedSession = new Map<string, ClosedSession>()
+  const reopening = new Map<ClosedTab, ReopenPlan>()
+
+  // 同一视图可能在补读期间再次关闭。只有原请求还能接手原记录，不能按视图键认领新记录。
+  function takeReopen(plan: ReopenPlan): boolean {
+    const { entry } = plan
+    if (reopening.get(entry) !== plan) return false
+    reopening.delete(entry)
+    return deps.closedTabs.lib() === entry.lib && deps.closedTabs.read().includes(entry)
+  }
+
+  function insertReopened(tab: TabState, entry: ClosedTab): void {
+    tabs.splice(Math.min(entry.index, tabs.length), 0, tab)
+    writeClosed(dropClosedTab(deps.closedTabs.read(), closedTabKey(entry)))
+    activateTab(tab.id)
+  }
 
   function rememberClosed(closed: readonly { tab: TabState; index: number }[]): void {
     const lib = deps.closedTabs.lib()
@@ -1102,11 +1117,10 @@ export function setupPages(deps: PagesDeps) {
   function reopenClosedTab(key?: string): boolean {
     initTabs()
     const list = listClosedTabs()
-    const entry = key === undefined ? list[0] : list.find((x) => closedTabKey(x) === key)
-    if (!entry) return false
-    const entryKey = closedTabKey(entry)
-    const session = closedSession.get(entryKey)
-    writeClosed(dropClosedTab(deps.closedTabs.read(), entryKey))
+    const entry = key === undefined ? list.find((x) => !reopening.has(x)) : list.find((x) => closedTabKey(x) === key)
+    if (!entry) return key === undefined && list.length > 0
+    if (reopening.has(entry)) return true
+    const session = closedSession.get(closedTabKey(entry))
     const dress = (tab: TabState): void => {
       if (entry.pinned) tab.pinned = true
       if (entry.customTitle !== undefined) tab.customTitle = entry.customTitle
@@ -1136,29 +1150,36 @@ export function setupPages(deps: PagesDeps) {
       const made = makeSurfaceTab(entry.target.ref, session?.surfaceState)
       dress(made)
       restoreSession(made)
-      tabs.splice(Math.min(entry.index, tabs.length), 0, made)
-      activateTab(made.id)
+      insertReopened(made, entry)
       return true
     }
     const { id, feed } = entry.target
+    const plan: ReopenPlan = {
+      entry,
+      prepare: (tab) => {
+        dress(tab)
+        if (session) restoreSession(tab)
+        else if (entry.scroll && tab.view) tab.view.state = { scroll: { ...entry.scroll }, sel: null }
+      },
+    }
     const open = (): void => {
       if (blockGone(id)) {
         if (key !== undefined) deps.getApp().toast(t('ui.tabs.closedGone'), 'warn')
         else reopenClosedTab()
         return
       }
-      openInNewTab(id, feed, {
-        index: entry.index,
-        through: feed ? (entry.anchorDate ?? '') : '',
-        prepare: (tab) => {
-          dress(tab)
-          if (session) restoreSession(tab)
-          else if (entry.scroll && tab.view) tab.view.state = { scroll: { ...entry.scroll }, sel: null }
-        },
-      })
+      if (!kb.needsDoc(id)) openInNewTab(id, feed, plan)
     }
-    if (kb.get(id) || kb.isLoaded(id)) open()
-    else deps.loadDocThen([id], open)
+    const read = (then: () => void): void => {
+      reopening.set(entry, plan)
+      deps.loadDocThen([id], () => { if (takeReopen(plan)) then() })
+    }
+    if (!kb.needsDoc(id)) open()
+    else read(() => {
+      // 大文档的首窗只交付根和部分子树。再订阅同一在途读取，等余窗结束；根仍缺失时不自动重试。
+      if (kb.get(id) && kb.needsDoc(id)) read(open)
+      else open()
+    })
     return true
   }
 
@@ -1184,8 +1205,10 @@ export function setupPages(deps: PagesDeps) {
     }
     const b = kb.get(id)
     if (!b) return false
+    if (reopen) reopening.set(reopen.entry, reopen)
     const place = (roots: Block[], visible: readonly Block[], shells: readonly ShellCol[] = []): void => {
       warmThen(visible, () => {
+        if (reopen && (!takeReopen(reopen) || blockGone(id))) return
         if (!kb.get(id)) return
         // 暖装期间可能已经被另一次打开接走：重认一次，不造第二张同目标 tab
         const dup = tabs.find((tab) => tabShowsView(tab, id, feed))
@@ -1195,13 +1218,19 @@ export function setupPages(deps: PagesDeps) {
         }
         const made = makeTabWithRoots(id, feed, roots, shells)
         if (!made) return
-        if (reopen) reopen.prepare(made)
-        tabs.splice(Math.min(reopen?.index ?? tabs.length, tabs.length), 0, made)
+        if (reopen) {
+          reopen.prepare(made)
+          insertReopened(made, reopen.entry)
+          return
+        }
+        tabs.push(made)
         activateTab(made.id)
+      }, (committed) => {
+        if (!committed && reopen) takeReopen(reopen)
       })
     }
     if (feed && isJournal(b)) {
-      const through = reopen?.through ?? ''
+      const through = reopen?.entry.anchorDate ?? ''
       loadFeedWindow(feedSource(), { anchor: todayISO(), ...(through !== '' ? { through } : {}) }, (r) => {
         const roots = rootsForMany(r.blocks.length > 0 ? r.blocks : [b])
         place(roots, r.blocks.length > 0 ? rootsForMany(r.visible) : [b], r.shells)
@@ -1493,6 +1522,7 @@ export function setupPages(deps: PagesDeps) {
 
   function resetTabs(): void {
     split()?.reset()
+    reopening.clear()
     tabs.length = 0
     activeTabId = ''
     tabsReady = false

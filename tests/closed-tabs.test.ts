@@ -37,6 +37,15 @@ test('落盘归一：坏条目丢弃、好条目逐格保留（往返不变）',
   assert.deepEqual(normalizeClosedTabs('x'), [])
 })
 
+test('没有可见行时的纯像素滚动位置跨重启保留，非法锚点仍丢弃', () => {
+  const record = tab('a', { scroll: { blockId: '', delta: 0, top: 32108.5 } })
+  assert.deepEqual(normalizeClosedTabs(JSON.parse(JSON.stringify([record]))), [record])
+  for (const scroll of [
+    { blockId: '', delta: 1, top: 12 }, { blockId: '', delta: 0, top: -1 },
+    { blockId: '', delta: 0, top: Infinity }, { blockId: 'b', delta: NaN, top: 20 }, { delta: 0, top: 5 },
+  ]) assert.deepEqual(normalizeClosedTabs([{ ...record, scroll }]), [tab('a')])
+})
+
 test('页签条摆法归一：缺省顶部，宽度收进上下限', () => {
   assert.deepEqual(normalizeTabBar(undefined), DEFAULT_TAB_BAR)
   assert.equal(normalizeTabBar({ side: 'left', width: 9999 }).width, TAB_RAIL_MAX)

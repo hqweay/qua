@@ -24,7 +24,7 @@ export interface ClosedTab {
   at: number
   pinned?: true
   customTitle?: string
-  /** 视口锚点（按块 id，不按像素）；块没了就回顶部 */
+  /** 没有可见行时 blockId 为空，恢复时用 top 兜底。 */
   scroll?: { blockId: string; delta: number; top: number }
   /** 日记流关闭时视口所在的那一天：重开要先把窗口装到那天，锚点才在屏上 */
   anchorDate?: string
@@ -103,7 +103,7 @@ function scrollOf(raw: unknown): ClosedTab['scroll'] | null {
   if (!raw || typeof raw !== 'object') return null
   const o = raw as Record<string, unknown>
   const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-  return typeof o.blockId === 'string' && o.blockId !== '' && num(o.delta) && num(o.top)
-    ? { blockId: o.blockId, delta: o.delta, top: o.top }
-    : null
+  if (typeof o.blockId !== 'string' || !num(o.delta) || !num(o.top)) return null
+  if (o.blockId === '' && (o.delta !== 0 || o.top <= 0)) return null
+  return { blockId: o.blockId, delta: o.delta, top: o.top }
 }
