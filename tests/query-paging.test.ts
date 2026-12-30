@@ -25,7 +25,8 @@ import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import { CANDIDATE_PAGE, loadCandidateWindow, type QueryLoadDeps } from '../src/app/boot/query-load.ts'
 import { candidateBuildOf } from '../src/core/storage/query-candidates.ts'
 import { freezeResult } from '../src/core/query/query-view.ts'
-import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds } from '../src/core/query/query.ts'
+import { canonicalSpec } from '../src/core/query/query-view.ts'
+import { appendQueryPage, evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds, isQuerySpec } from '../src/core/query/query.ts'
 import { mkBlock, type QuerySpec } from '../src/core/index.ts'
 
 const dirs: string[] = []
@@ -396,4 +397,27 @@ test('按候选 id 求值：逐页只判本页 ids，结果与整库查询在对
     undefined,
     '需要森林方向的条件交回整库求值',
   )
+})
+
+test('ViewHost 增量页沿用整库 limit 语义（负数规格可从持久化读入）', () => {
+  const blocks = ['alpha', 'beta', 'gamma'].map((text, i) => {
+    const b = mkBlock(text, { created: i + 1, modified: i + 1 })
+    b.id = `incremental-limit-${i}`
+    return b
+  })
+  const kb = new MemoryKb(new BlockStore(blocks))
+  const base = { where: { text: { nonempty: true } } } satisfies QuerySpec
+  const limits = [-2, -1, 0, 1.5, Number.NaN, 2]
+
+  for (const limit of limits) {
+    const spec: QuerySpec = { ...base, limit }
+    assert.equal(isQuerySpec(spec), true, '持久化查询规格只要求 limit 是 number')
+    assert.ok(Number.isNaN(limit) || canonicalSpec(spec).limit === limit)
+    const baseSpec = { ...spec, limit: undefined }
+    const first = kb.queryIds(baseSpec, blocks.slice(0, 1).map((b) => b.id), {}) ?? []
+    const second = kb.queryIds(baseSpec, blocks.slice(1).map((b) => b.id), {}) ?? []
+    const actual = appendQueryPage(spec, appendQueryPage(spec, [], first), second)
+    const expected = kb.query(spec, {})
+    assert.deepEqual(actual, expected, `limit ${String(limit)} must match whole query`)
+  }
 })

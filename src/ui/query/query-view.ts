@@ -26,6 +26,7 @@ import {
   aliasesOf,
   childrenRecords,
   evaluateQuerySpec,
+  appendQueryPage,
   blockLabel,
   derivedPanelView,
   displayNameOf,
@@ -2332,14 +2333,7 @@ export class ViewHost {
       this.evalHits = null
       return null
     }
-    const seen = new Set(this.evalHits.map((h) => h.blockId))
-    const merged = this.evalHits.slice()
-    for (const hit of fresh) {
-      if (seen.has(hit.blockId)) continue
-      seen.add(hit.blockId)
-      merged.push(hit)
-    }
-    const hits = spec.limit !== undefined ? merged.slice(0, spec.limit) : merged
+    const hits = appendQueryPage(spec, this.evalHits, fresh)
     this.evalHits = hits
     return {
       specKey: specKeyOf(spec),

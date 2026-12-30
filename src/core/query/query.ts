@@ -685,6 +685,24 @@ function queryLimitOf(limit: unknown): number {
   return Number.isNaN(limit) ? 0 : Math.max(0, Math.trunc(limit))
 }
 
+/** 按文档序并入一页候选命中，并沿用整库求值的总数上限语义。 */
+export function appendQueryPage(
+  spec: QuerySpec,
+  previous: readonly QueryHit[],
+  page: readonly QueryHit[],
+): QueryHit[] {
+  const seen = new Set(previous.map((hit) => hit.blockId))
+  const merged = [...previous]
+  for (const hit of page) {
+    if (seen.has(hit.blockId)) continue
+    seen.add(hit.blockId)
+    merged.push(hit)
+  }
+  const limit = queryLimitOf(spec.limit)
+  if (merged.length > limit) merged.length = limit
+  return merged
+}
+
 /** 这份排序要不要 `refCount`（全林边扫描）——两条求值路径各自决定从哪里取 */
 export function refCountNeeds(sort: readonly SortKey[] | undefined): boolean {
   return sort?.some((s) => s.by === 'refCount') === true
