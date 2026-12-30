@@ -319,6 +319,8 @@ export interface KbClient {
   aliasTargetId(name: string): string | undefined
   /** **三态归属**：`owned`／`absent`（问过了，库里没有）／`unchecked`（还没问） */
   aliasState(name: string): AliasState
+  /** 永久地址占用（包含回收站）；缺省给旧测试替身回落到活动归属判据。 */
+  aliasClaimState?(name: string): AliasState
   /**
    * **去库里核定这批名字**（创建路径在开事务之前调一次）。
    *

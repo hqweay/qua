@@ -12,9 +12,9 @@
  *    也不该被调用，否则每敲一次同一个标签都会写一遍归属）。
  */
 import { findByAlias } from '../identity/alias.ts'
+import { refuseAliasClaim } from './alias-gate.ts'
 import { aliasesOf, hasList, listsOf, type Block } from '../model/model.ts'
 import { findTagByName, mkTagBlock, normalizeTag } from '../identity/tags.ts'
-import { AliasUncheckedError, UnloadedAliasError } from './unsupported.ts'
 import type { AliasState, KbClient, Tx } from './types.ts'
 
 /**
@@ -23,11 +23,13 @@ import type { AliasState, KbClient, Tx } from './types.ts'
  */
 export interface TagLookup extends Pick<KbClient, 'findTag' | 'resolveAlias' | 'roots'> {
   /**
-   * **名字此刻的归属（三态）**：给了它 ⇒ 未装载的目标与未核定的名字都**拒绝新建**
-   * （`UnloadedAliasError`／`AliasUncheckedError`）。调用方要么先装载再重放，要么先
+   * **地址归属（三态）**：永久占用包含 trash；未装载或被删除的 owner、未核定的名字都**拒绝新建**
+   * （`AliasClaimError`／`UnloadedAliasError`／`AliasUncheckedError`）。调用方要么先装载再重放，要么先
    * `prepareAlias` 再进事务；只给老三样的调用方（整库模式）保持原行为——那里的索引就是全库。
    */
   aliasState?: (name: string) => AliasState
+  /** 永久地址占用（含 trash）；先用活动 lookup 复用可见块，再拒绝占名新建。 */
+  aliasClaimState?: (name: string) => AliasState
 }
 
 /**
@@ -50,7 +52,7 @@ export function ensureTagInTx(lookup: TagLookup, name: string, tx: Tx): Block | 
     tx.setLists(existing.id, [...listsOf(existing), 'tag'])
     return existing
   }
-  refuseClaim(lookup, name)
+  refuseAliasClaim(lookup, name)
   // 身份块住森林顶层：位置对身份不承载信息，而树操作会把住在子树里的标签当货物搬走
   const block = mkTagBlock(name.trim())
   tx.insert(block, null, lookup.roots().length)
@@ -72,26 +74,19 @@ export function ensureTagAppearanceInTx(tx: Tx, block: Block | undefined): Block
   return block
 }
 
-/** 这个名字此刻不能拿去新建 ⇒ 抛（未装载：先装再重放；未核定：先问库） */
-function refuseClaim(lookup: { aliasState?: (name: string) => AliasState }, name: string): void {
-  const state = lookup.aliasState?.(name)
-  if (!state) return
-  if (state.kind === 'unchecked') throw new AliasUncheckedError(name)
-  if (state.kind === 'owned' && !state.loaded) throw new UnloadedAliasError(name, state.id)
-}
-
 /**
  * 供无门面调用方（编辑器持 store）现造解析器的同判据转调，判据只有 `core/alias.ts` 那一份。
  *
  * `world` 给了 store（编辑器的情形）⇒ 防重判据也接上：名字被未装载块占着、
- * 或还没核定归属时，新建会被拒绝（见 `refuseClaim`），不会造出第二个同名身份。
+ * 或还没核定归属时，新建会被拒绝（见 `refuseAliasClaim`），不会造出第二个同名身份。
  */
 export const tagLookupOf = (
   forest: readonly Block[],
-  world?: { aliasState(name: string): AliasState },
+  world?: { aliasState(name: string): AliasState; aliasClaimState?: (name: string) => AliasState },
 ): TagLookup => ({
   findTag: (name) => findTagByName(forest, name),
   resolveAlias: (name) => findByAlias(forest, name),
   roots: () => forest,
   ...(world ? { aliasState: (name: string) => world.aliasState(name) } : {}),
+  ...(world?.aliasClaimState ? { aliasClaimState: (name: string) => world.aliasClaimState!(name) } : {}),
 })

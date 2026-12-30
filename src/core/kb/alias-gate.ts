@@ -14,6 +14,7 @@
  * 每次打开过程中，每个名字只会走这一趟（问到的答案在 store 里成为定论）。
  */
 import type { AliasState } from './types.ts'
+import { AliasClaimError, AliasUncheckedError, UnloadedAliasError } from './unsupported.ts'
 
 /**
  * 闸只需要两格能力；`BlockStore` 与 `KbClient` 都天然满足（编辑器持前者、命令持后者）。
@@ -21,6 +22,35 @@ import type { AliasState } from './types.ts'
 export interface AliasGateWorld {
   aliasState(name: string): AliasState
   prepareAlias?(names: readonly string[]): Promise<void>
+}
+
+export interface AliasClaimWorld {
+  aliasState?: (name: string) => AliasState
+  aliasClaimState?: (name: string) => AliasState
+}
+
+/** Why a persisted address claim cannot be used by an active write. */
+export function aliasClaimBlockReason(
+  world: AliasClaimWorld,
+  name: string,
+): 'trash' | 'unloaded' | undefined {
+  const claim = world.aliasClaimState?.(name) ?? world.aliasState?.(name)
+  if (!claim || claim.kind !== 'owned') return undefined
+  const active = world.aliasState?.(name)
+  if (active?.kind === 'owned' && active.id === claim.id) return undefined
+  return claim.loaded ? 'trash' : 'unloaded'
+}
+
+export function refuseAliasClaim(world: AliasClaimWorld, name: string): void {
+  const state = world.aliasState?.(name)
+  if (state?.kind === 'unchecked') throw new AliasUncheckedError(name)
+  const claim = world.aliasClaimState?.(name)
+  const reason = aliasClaimBlockReason(world, name)
+  if (reason === 'trash' && claim?.kind === 'owned') {
+    throw new AliasClaimError(name, `is still claimed by deleted block ${claim.id}`)
+  }
+  if (reason === 'unloaded' && claim?.kind === 'owned') throw new UnloadedAliasError(name, claim.id)
+  if (state?.kind === 'owned' && !state.loaded) throw new UnloadedAliasError(name, state.id)
 }
 
 export function deferAliasGate(world: AliasGateWorld, name: string, replay: () => void): boolean {

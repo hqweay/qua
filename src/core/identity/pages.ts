@@ -11,8 +11,8 @@
  * ⚠️ 与 `ensureTag` 同一判据：名字解析只走 `findByAlias`，不另写一份 trim/规范化。
  */
 import { findByAlias } from './alias.ts'
+import { refuseAliasClaim } from '../kb/alias-gate.ts'
 import type { AliasState, Tx } from '../kb/types.ts'
-import { AliasUncheckedError, UnloadedAliasError } from '../kb/unsupported.ts'
 import {
   ALIASES_PROP,
   DISPLAY_PROP,
@@ -93,10 +93,10 @@ export interface PageLookup {
   resolveAlias(name: string): Block | undefined
   roots(): readonly Block[]
   /**
-   * 防重判据（三态）：命中但目标未装载 ⇒ `UnloadedAliasError`；还没核定 ⇒
-   * `AliasUncheckedError`。两种都不许新建（否则地址空间出现第二个同名身份）。
+   * 防重判据：未装载、未核定或只在回收站占名都不许新建（否则地址空间出现第二个同名身份）。
    */
   aliasState?: (name: string) => AliasState
+  aliasClaimState?: (name: string) => AliasState
 }
 
 /**
@@ -120,10 +120,7 @@ export function ensurePageInTx(
     if (prop(existing, DISPLAY_PROP) === undefined) tx.setProp(existing.id, DISPLAY_PROP, 'alias')
     return existing
   }
-  // 这个名字此刻不能拿去新建：未装载的目标先装、未核定的先问库
-  const state = lookup.aliasState?.(title)
-  if (state?.kind === 'unchecked') throw new AliasUncheckedError(title)
-  if (state?.kind === 'owned' && !state.loaded) throw new UnloadedAliasError(title, state.id)
+  refuseAliasClaim(lookup, title)
   const block = mkPageBlock(title)
   prepareNew?.(block)
   tx.insert(block, null, lookup.roots().length)

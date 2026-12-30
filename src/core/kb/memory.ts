@@ -49,6 +49,7 @@ import type { UndoCapture } from './scoped.ts'
 import type { AliasState, KbClient, Op, PathEntry, Tx, TxOpts, TxOrigin, TxResult } from './types.ts'
 import { textRuns, type Anno } from '../model/runs.ts'
 import { settleEmbedLook } from '../views/embed.ts'
+import { AliasClaimError } from './unsupported.ts'
 
 /** 按含**被删块**的遍历找块（可见遍历看不见它们；恢复路径用） */
 function findIncludingDeleted(forest: readonly Block[], id: string): Block | undefined {
@@ -246,6 +247,11 @@ export class MemoryKb implements KbClient {
   /** 三态归属：`owned`／`absent`（问过了）／`unchecked`（还没问） */
   aliasState(name: string): AliasState {
     return this.store.aliasState(name)
+  }
+
+  /** 名字的永久占用者（含软删块）；活动查找仍走 `aliasState`。 */
+  aliasClaimState(name: string): AliasState {
+    return this.store.aliasClaimState(name)
   }
 
   /** 去库里核定这批名字（创建入口在开事务之前调一次） */
@@ -592,6 +598,8 @@ export class MemoryKb implements KbClient {
    * `store.record(r.undo, …)` 再 `store.undo`——否则那条「撤销会／不会怎样」的断言恒真。
    */
   tx<R>(fn: (tx: Tx) => R, opts: TxOpts = {}): TxResult & { result: R; undo: UndoCapture } {
+    // Freeze the lazy index against the pre-tx tree; restore mutates deletion props before later index reads.
+    void this.store.index
     /** 动过的块：改前快照（新块为 `null`）＋ 改后落点。出口处一次性比出 op。 */
     const touched = new Map<string, TouchedBlock>()
     /** 回滚日志：逆序应用的「怎么退回去」 */
@@ -654,6 +662,10 @@ export class MemoryKb implements KbClient {
       settleTouchedLooks()
       const ops = diffTouched(touched.values())
       const changes = changesOf(ops)
+      // 地址唯一性按整笔目标态判：先允许同事务交换，再在 store.apply 前拒绝冲突并走同一回滚日志。
+      if (!this.store.canApplyAliases(ops, true)) {
+        throw new AliasClaimError('(transaction)', 'contains conflicting address claims')
+      }
       /**
        * **撤销捕获在出口取，且立刻深拷**（`captureOf` 里做）。
        *
