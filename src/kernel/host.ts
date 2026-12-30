@@ -751,11 +751,11 @@ export class KernelHost {
   private async handleUndo(clientId: string, dir: 'undo' | 'redo', selUnknown: unknown): Promise<KernelUndoResult> {
     const sel = (selUnknown ?? null) as Sel | null
     const stack = this.model.store.undoStack
-    const entry = dir === 'undo' ? stack.undo(sel) : stack.redo()
-    if (!entry) return { ops: [], rev: this.model.rev }
-    const returnedSel = dir === 'undo' ? entry.sel : (entry.redoSel ?? entry.sel)
-    if (dir === 'redo') delete entry.redoSel
-    if (entry.deviceToken) {
+    const pending = dir === 'undo' ? stack.peekUndo() : stack.peekRedo()
+    if (!pending) return { ops: [], rev: this.model.rev }
+    if (pending.deviceToken) {
+      const entry = dir === 'undo' ? stack.undo(sel) : stack.redo()
+      if (!entry) return { ops: [], rev: this.model.rev }
       return {
         ops: [],
         kind: entry.kind,
@@ -764,10 +764,16 @@ export class KernelHost {
         rev: this.model.rev,
       }
     }
-    const target = dir === 'undo' ? entry.before : entry.after
-    const ops = scopedOps(this.model.store.undoLookup(), target)
+    const target = dir === 'undo' ? pending.before : pending.after
+    const lookup = this.model.store.undoLookup()
+    const ops = scopedOps(lookup, target)
+    if (!this.model.store.canReplayAliases(ops)) return { ops: [], rev: this.model.rev }
+    const entry = dir === 'undo' ? stack.undo(sel) : stack.redo()
+    if (!entry) return { ops: [], rev: this.model.rev }
+    const returnedSel = dir === 'undo' ? entry.sel : (entry.redoSel ?? entry.sel)
+    if (dir === 'redo') delete entry.redoSel
     if (ops.length > 0) {
-      const roots = snapshotRootsOfOps(ops, this.model.store.undoLookup())
+      const roots = snapshotRootsOfOps(ops, lookup)
       const applied = applyOpsToModel(this.model.store, ops)
       const r = await this.commitModel(ops, {
         snapshotRoots: roots.roots,

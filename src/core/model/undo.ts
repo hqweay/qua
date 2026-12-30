@@ -81,6 +81,12 @@ export class UndoStack {
   redoDepth(): number {
     return this.future.length
   }
+  peekUndo(): UndoEntry | null {
+    return this.past.at(-1) ?? null
+  }
+  peekRedo(): UndoEntry | null {
+    return this.future.at(-1) ?? null
+  }
   clear(): void {
     this.past = []
     this.future = []
@@ -181,8 +187,9 @@ export class UndoStack {
 
   /** 撤销一步：条目搬进 `future`（不取「当前」快照——重做要的那一侧就在条目里） */
   undo(sel: Sel | null): UndoEntry | null {
-    const e = this.past.pop()
+    const e = this.peekUndo()
     if (!e) return null
+    this.past.pop()
     e.redoSel = sel
     this.future.push(e)
     return e
@@ -190,8 +197,9 @@ export class UndoStack {
 
   /** 重做一步：条目搬回 `past` */
   redo(): UndoEntry | null {
-    const e = this.future.pop()
+    const e = this.peekRedo()
     if (!e) return null
+    this.future.pop()
     this.past.push(e)
     return e
   }

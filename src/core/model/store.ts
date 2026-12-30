@@ -16,7 +16,7 @@
  */
 import { UndoStack, type DeviceUndoStep, type UndoKind } from './undo.ts'
 import type { Block, SystemPropId } from './model.ts'
-import { ALIASES_PROP, DELETED_AT_PROP, isDeleted, primaryAliasOf } from './model.ts'
+import { ALIASES_PROP, DELETED_AT_PROP, aliasesOf, isDeleted, primaryAliasOf } from './model.ts'
 import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '../relations/relations.ts'
 import type { Sel } from './selection.ts'
 import { applyOps as patchIndex, blockIdByAlias, cloneIndex, indexInsertedSubtrees, lookupBlock, rebuild, relationsTo, type Index } from '../infra/index-port.ts'
@@ -1060,6 +1060,58 @@ export class BlockStore {
     return { kind: 'unchecked' }
   }
 
+  /** A scoped undo/redo may claim only addresses whose current owner will release them. */
+  canReplayAliases(ops: readonly Op[]): boolean {
+    const targets = new Map<string, string[]>()
+    const purged = new Set<string>()
+    const claims = new Map<string, string>()
+    for (const op of ops) {
+      if (op.e === 'prop' && op.name === ALIASES_PROP) {
+        if (op.op === 'set') {
+          if (!Array.isArray(op.value)) return false
+          targets.set(op.block, op.value.filter((name): name is string => typeof name === 'string'))
+        } else targets.set(op.block, [])
+      } else if (op.e === 'block' && op.op === 'exist') {
+        if (op.state === 'purged') purged.add(op.id)
+        else if (!targets.has(op.id)) {
+          const block = this.index.all.get(op.id)
+          if (!block) return false
+          targets.set(op.id, aliasesOf(block))
+        }
+      }
+    }
+
+    for (const id of purged) targets.set(id, [])
+    for (const [id, rawNames] of targets) {
+      const names = new Set<string>()
+      for (const raw of rawNames) {
+        const name = normalizeAlias(raw)
+        if (name === '') continue
+        if (names.has(name)) return false
+        names.add(name)
+        const owner = claims.get(name)
+        if (owner !== undefined && owner !== id) return false
+        claims.set(name, id)
+      }
+    }
+
+    for (const [name, id] of claims) {
+      let owner: string | undefined
+      const fact = this.aliasFacts.get(name)
+      const factBlock = fact === undefined || fact === null ? undefined : this.index.all.get(fact)
+      if (factBlock && isDeleted(factBlock)) owner = factBlock.id
+      else {
+        const state = this.aliasState(name)
+        if (state.kind === 'owned') owner = state.id
+      }
+      if (owner === undefined || owner === id) continue
+      const ownerTarget = targets.get(owner)
+      if (!ownerTarget || ownerTarget.some((raw) => normalizeAlias(raw) === name)) return false
+      // Soft deletion keeps its BlockAlias rows: the name is released only by rename or purge.
+    }
+    return true
+  }
+
   /**
    * **去库里核定这一批名字**，把它变成这次打开期间的事实。没有解析器（整库模式）：无事可做，
    * 因为整库模式的索引就是全库。失败**不**记成「没有」——留成 `unchecked`，让调用方拒建。
@@ -1321,10 +1373,13 @@ export class BlockStore {
    * @returns `{ ops, sel }`：`ops` 交给装配层落盘；`sel` 让发起者自己恢复选区。
    */
   undo(source: unknown, sel: Sel | null): { ops: Op[]; sel: Sel | null } | null {
+    const pending = this.undoStack.peekUndo()
+    if (!pending) return null
+    const lookup = this.undoLookup()
+    const ops = scopedOps(lookup, pending.before)
+    if (!this.canReplayAliases(ops)) return null
     const entry = this.undoStack.undo(sel)
     if (!entry) return null
-    const lookup = this.undoLookup()
-    const ops = scopedOps(lookup, entry.before)
     applyOps(this.blocks, ops, lookup)
     this.apply(ops, source)
     // 设备步：块侧零 op，回滚的是装配层在记录时交给栈的那份配置
@@ -1335,12 +1390,15 @@ export class BlockStore {
   /** 重做一步；同 `undo`，目标侧换成条目的 `after` */
   redo(source: unknown, _sel: Sel | null): { ops: Op[]; sel: Sel | null } | null {
     /** 撤销那一刻的选区由栈在 `undo()` 时记下；没有就退回改动前的选区 */
+    const pending = this.undoStack.peekRedo()
+    if (!pending) return null
+    const lookup = this.undoLookup()
+    const ops = scopedOps(lookup, pending.after)
+    if (!this.canReplayAliases(ops)) return null
     const entry = this.undoStack.redo()
     if (!entry) return null
     const redoSel = entry.redoSel ?? entry.sel
     delete entry.redoSel
-    const lookup = this.undoLookup()
-    const ops = scopedOps(lookup, entry.after)
     applyOps(this.blocks, ops, lookup)
     this.apply(ops, source)
     entry.device?.redo()

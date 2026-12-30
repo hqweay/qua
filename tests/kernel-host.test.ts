@@ -22,16 +22,16 @@ interface Reply {
   error?: { code: string; message: string }
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, blocks = [mkBlock('seed')]) {
   const dir = mkdtempSync(join(tmpdir(), 'qua-kernel-host-'))
   const id = libraryId()
-  const seed = mkBlock('seed')
+  const seed = blocks[0]!
   const opened = openSession(dir, { expectId: id })
   assert.equal(opened.status, 'ok')
   const session = opened.session
   saveContent(
     session,
-    workspaceToRowWrites({ version: WORKSPACE_VERSION, blocks: [seed], savedAt: 1, activeId: seed.id }),
+    workspaceToRowWrites({ version: WORKSPACE_VERSION, blocks, savedAt: 1, activeId: seed.id }),
     { replace: true },
   )
   session.close()
@@ -55,7 +55,7 @@ async function fixture(t: TestContext) {
     await host.dispose()
     rmSync(dir, { recursive: true, force: true })
   })
-  return { host, id, seed, events, ask }
+  return { host, id, seed, events, ask, dir }
 }
 
 test('宿主契约：唯一写者提交成功后广播，提交方不回放；读面命中落盘行', async (t) => {
@@ -367,6 +367,92 @@ test('宿主契约：撤销/重做由宿主账本执行并广播 op；动作袋�
   const redo = await ask('win-a', { op: 'redo' })
   assert.equal(redo.ok, true)
   assert.ok(redo.result.ops.length > 0)
+})
+
+test('机器 API 占用旧别名时拒绝 UI undo，释放后可重试且落盘不丢 owner', async (t) => {
+  const a = mkBlock('A', { props: { _aliases: ['old'] } })
+  a.id = 'alias-owner-a'
+  const b = mkBlock('B', { props: { _aliases: ['other'] } })
+  b.id = 'alias-owner-b'
+  const { id, dir, events, ask } = await fixture(t, [a, b])
+  const dbAliases = () => {
+    const opened = openSession(dir, { expectId: id })
+    assert.equal(opened.status, 'ok')
+    try {
+      return (opened.session.db.prepare('select name, block from BlockAlias order by name').all() as {
+        name: string
+        block: string
+      }[]).map(({ name, block }) => ({ name, block }))
+    } finally {
+      opened.session.close()
+    }
+  }
+  const readAliases = async (blockId: string): Promise<string[]> => {
+    const result = await ask('win-a', {
+      op: 'api/invoke',
+      envelope: { command: 'core.api/get-block', args: { block: { id: blockId } } },
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.result.ok, true)
+    assert.equal(result.result.result.exists, true)
+    return result.result.result.block.aliases
+  }
+
+  const uiRename = await ask('win-a', {
+    op: 'tx',
+    ops: [{ e: 'prop', block: a.id, name: '_aliases', op: 'set', value: ['new'], at: 1 }],
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(uiRename.ok, true)
+  const machineRename = await ask('win-b', {
+    op: 'api/invoke',
+    envelope: { command: 'core.api/update-block', args: { block: { id: b.id }, aliases: ['old'] } },
+  })
+  assert.equal(machineRename.ok, true)
+  assert.equal(machineRename.result.ok, true)
+  assert.deepEqual(dbAliases(), [
+    { name: 'new', block: a.id },
+    { name: 'old', block: b.id },
+  ])
+
+  const changesBeforeUndo = events.b!.filter((event) => event.event === 'change')
+  const revisionBeforeUndo = changesBeforeUndo.at(-1)!.body.rev
+  const blockedUndo = await ask('win-b', { op: 'undo' })
+  assert.equal(blockedUndo.ok, true)
+  assert.deepEqual(blockedUndo.result.ops, [], '冲突 undo 应无操作返回，历史条目留在栈上')
+  assert.equal(blockedUndo.result.rev, revisionBeforeUndo)
+  assert.equal(events.b!.filter((event) => event.event === 'change').length, changesBeforeUndo.length)
+  assert.deepEqual(await readAliases(a.id), ['new'])
+  assert.deepEqual(await readAliases(b.id), ['old'])
+  assert.deepEqual(dbAliases(), [
+    { name: 'new', block: a.id },
+    { name: 'old', block: b.id },
+  ])
+
+  const releaseAlias = await ask('win-b', {
+    op: 'api/invoke',
+    envelope: { command: 'core.api/update-block', args: { block: { id: b.id }, aliases: ['other'] } },
+  })
+  assert.equal(releaseAlias.ok, true)
+  assert.equal(releaseAlias.result.ok, true)
+  const retriedUndo = await ask('win-a', { op: 'undo' })
+  assert.equal(retriedUndo.ok, true)
+  assert.ok(retriedUndo.result.ops.length > 0, '冲突解除后原 UI undo 条目可重试')
+  assert.deepEqual(await readAliases(a.id), ['old'])
+  assert.deepEqual(await readAliases(b.id), ['other'])
+  assert.deepEqual(dbAliases(), [
+    { name: 'old', block: a.id },
+    { name: 'other', block: b.id },
+  ])
+  const retriedRedo = await ask('win-b', { op: 'redo' })
+  assert.equal(retriedRedo.ok, true)
+  assert.ok(retriedRedo.result.ops.length > 0)
+  assert.deepEqual(await readAliases(a.id), ['new'])
+  assert.deepEqual(await readAliases(b.id), ['other'])
+  assert.deepEqual(dbAliases(), [
+    { name: 'new', block: a.id },
+    { name: 'other', block: b.id },
+  ])
 })
 
 test('宿主契约：失效订阅与机器接口共用宿主；未知调用零副作用', async (t) => {
