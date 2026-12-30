@@ -832,7 +832,7 @@ HEAD index.html 中文片段 9；找不到 1
 
 ### `[98]` 内核查询分页走候选流与会话，不整批物化或全林回退
 
-`KernelHost.queryPage` 对无排序查询沿 SQL 候选流逐页判定，单次调用受 `QUERY_PAGE_READ_BUDGET` 约束；整树条件在候选页上用会话 `matchIds` 判定，不整林回退；排序查询走 `querySortedPage` 分段扫描候选流、扫完再用 `sortHits` 取全局序，不再一次物化完整结果。会话 key 走 `canonicalNode` 规范化，缓存按 LRU 淘汰；`queryFullHitsFor` 的安全上限耗尽会报错而不是静默截断。`src/kernel/**/*.ts` 禁止调用 `queryByIndexCandidates`（它会整批物化候选并在定位失败时整林求值），`host.ts` 必须经由 `openQuerySession`、`readCandidates`、`queryIds`、`querySortedPage`、`sortHits` 与分页预算完成分页，`derived-stream.ts` 必须使用注入的 `queryPage` 并在内核在线缺失时显式拒绝，`main.ts` 必须注入 `derivedQueryPage` 与 `kernel` 模式。静态断言做前后反证：临时在 `src/kernel` 加一处 `queryByIndexCandidates` 调用即报文件名与行号，移除后恢复绿；去掉主入口 `queryPage` 注入同样报红。
+`KernelHost.queryPage` 对无排序查询沿 SQL 候选流逐页判定，单次调用受 `QUERY_PAGE_READ_BUDGET` 约束；整树条件在候选页上用会话 `matchIds` 判定，不整林回退；排序查询走 `querySortedPage`，候选按页判定后各自排序成有序 run，扫完用最小堆按 `compareHits` 合并取页，单次调用不再一次排序全量命中。会话 key 走 `canonicalNode` 规范化，缓存按 LRU 淘汰；`queryFullHitsFor` 的安全上限耗尽会报错而不是静默截断。`queryPage` 不落回完整命中集：候选索引尚未就绪时先等待 `ensureDerived()`，仍未就绪返回错误，非法游标返回 `bad-args`。`src/kernel/**/*.ts` 禁止调用 `queryByIndexCandidates`（它会整批物化候选并在定位失败时整林求值），`host.ts` 必须经由 `openQuerySession`、`readCandidates`、`queryIds`、`querySortedPage`、`sortHits`、`compareHits` 与分页预算完成分页，`derived-stream.ts` 必须使用注入的 `queryPage` 并在内核在线缺失时显式拒绝，`main.ts` 必须注入 `derivedQueryPage` 与 `kernel` 模式。静态断言做前后反证：临时在 `src/kernel` 加一处 `queryByIndexCandidates` 调用即报文件名与行号，移除后恢复绿；去掉主入口 `queryPage` 注入同样报红。
 
 ### `[97]` 查询门面走 `QuerySession`，不绕过会话直调 `queryByIndex*`
 

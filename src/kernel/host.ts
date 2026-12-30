@@ -267,6 +267,57 @@ function decodeSortedCursor(
   return null
 }
 
+interface SortedMergeEntry {
+  hit: QueryHit
+  run: number
+  index: number
+}
+
+interface SortedScanState {
+  queryKey: string
+  rev: number
+  cursor: string | null
+  runs: QueryHit[][]
+  seen: Set<string>
+  done: boolean
+  merge: { heap: SortedMergeEntry[]; offset: number } | null
+}
+
+function pushMinHeap<T>(heap: T[], item: T, compare: (a: T, b: T) => number): void {
+  let i = heap.length
+  heap.push(item)
+  while (i > 0) {
+    const parent = (i - 1) >> 1
+    if (compare(heap[i]!, heap[parent]!) >= 0) break
+    const tmp = heap[i]!
+    heap[i] = heap[parent]!
+    heap[parent] = tmp
+    i = parent
+  }
+}
+
+function popMinHeap<T>(heap: T[], compare: (a: T, b: T) => number): T | undefined {
+  if (heap.length === 0) return undefined
+  const first = heap[0]!
+  const last = heap.pop()!
+  if (heap.length === 0) return first
+  heap[0] = last
+  let i = 0
+  for (;;) {
+    const left = i * 2 + 1
+    if (left >= heap.length) break
+    const right = left + 1
+    let smallest = left
+    if (right < heap.length && compare(heap[right]!, heap[left]!) < 0) smallest = right
+    if (compare(heap[smallest]!, heap[i]!) >= 0) break
+    const tmp = heap[i]!
+    heap[i] = heap[smallest]!
+    heap[smallest] = tmp
+    i = smallest
+  }
+  return first
+}
+
 export class KernelHost {
   private session!: RepoSession
   private model!: HostModel
@@ -293,20 +344,12 @@ export class KernelHost {
   private proposals = new Map<string, unknown>()
   private apiDispatch!: ReturnType<typeof createApiDispatcher>
   private apiApp!: App
-  /** 需要完整命中集的查询（排序／索引未就绪）缓存；按条件＋上下文，模型修订号变即失效 */
+  /** 需要完整命中集的 `query` 接口缓存；按条件＋上下文，模型修订号变即失效（分页接口不经过这里） */
   private queryCache = new Map<string, { rev: number; hits: QueryHit[] }>()
   /** 内核查询会话：复用 q/env/matcher，分页扫描只换候选页，不重建判定环境 */
   private querySessions = new Map<string, { rev: number; session: QuerySession }>()
   /** 排序查询的渐进扫描状态：按游标 token 隔离，候选流分段推进，扫完才按全局排序切页 */
-  private queryScans = new Map<string, {
-    queryKey: string
-    rev: number
-    cursor: string | null
-    hits: QueryHit[]
-    seen: Set<string>
-    done: boolean
-    ordered: QueryHit[] | null
-  }>()
+  private queryScans = new Map<string, SortedScanState>()
   private queryScanSeq = 0
 
   /* ------------------------------------------------------------ init */
@@ -1104,7 +1147,7 @@ export class KernelHost {
     )
   }
 
-  /** 完整命中集：供无分页的 `query` 与旧式游标兼容；循环必须有界，耗尽时报错不静默截断。 */
+  /** 完整命中集：只供无分页的 `query` 接口；循环必须有界，耗尽时报错不静默截断。 */
   private queryFullHitsFor(spec: QuerySpec, ctx: QueryContext): QueryHit[] {
     const key = this.queryKey(spec, ctx)
     const cached = this.queryCache.get(key)
@@ -1209,8 +1252,8 @@ export class KernelHost {
   }
 
   /**
-   * 排序查询的渐进扫描：每次只推进固定数量的候选页，扫描中返回空页＋扫描游标，
-   * 扫完才做一次全局排序并切结果页。这样单次 IPC 的 CPU 有上界，不再先物化全部命中。
+   * 排序查询的渐进扫描：候选按页判定并各自排序成有序 run，扫完后用最小堆合并取页。
+   * 单次调用只排序一页候选（≤ 400 条）、只从合并堆弹出本页条数，不再累积全量后一次排序。
    */
   private querySortedPage(
     spec: QuerySpec,
@@ -1221,14 +1264,22 @@ export class KernelHost {
     if (!spec.sort || spec.sort.length === 0) return null
     if (!this.candidatePagingReady()) return null
     const key = this.queryKey(spec, ctx)
+    const freshState = (): SortedScanState => ({
+      queryKey: key,
+      rev: this.model.rev,
+      cursor: null,
+      runs: [],
+      seen: new Set<string>(),
+      done: false,
+      merge: null,
+    })
     let mode: 'start' | 'scan' | 'page' = 'start'
     let scanPath: string | null = null
     let pageOffset = 0
     let token: string
     if (after === null) {
       token = `q${++this.queryScanSeq}`
-      const state = { queryKey: key, rev: this.model.rev, cursor: null, hits: [] as QueryHit[], seen: new Set<string>(), done: false, ordered: null }
-      this.touchQueryEntry(this.queryScans, token, state)
+      this.touchQueryEntry(this.queryScans, token, freshState())
     } else {
       const decoded = decodeSortedCursor(after)
       if (decoded === null) return null
@@ -1245,7 +1296,7 @@ export class KernelHost {
     let state = this.queryScans.get(token)
     if (state === undefined || state.rev !== this.model.rev || state.queryKey !== key) {
       const nextToken = `q${++this.queryScanSeq}`
-      state = { queryKey: key, rev: this.model.rev, cursor: null, hits: [] as QueryHit[], seen: new Set<string>(), done: false, ordered: null }
+      state = freshState()
       token = nextToken
       this.touchQueryEntry(this.queryScans, token, state)
       mode = 'start'
@@ -1258,7 +1309,7 @@ export class KernelHost {
     if (mode === 'page' && !state.done) {
       // 游标状态丢失（或模型修订变化后旧游标）：从新扫描开始，绝不拿不完整结果切片。
       const nextToken = `q${++this.queryScanSeq}`
-      state = { queryKey: key, rev: this.model.rev, cursor: null, hits: [] as QueryHit[], seen: new Set<string>(), done: false, ordered: null }
+      state = freshState()
       token = nextToken
       this.touchQueryEntry(this.queryScans, token, state)
       mode = 'start'
@@ -1279,16 +1330,18 @@ export class KernelHost {
         })
         const page = detailed.page
         if (page.ids.length > 0) {
-          const pageHits = session.matchIdsRaw(page.ids)
-          for (const hit of pageHits) {
+          const fresh: QueryHit[] = []
+          for (const hit of session.matchIdsRaw(page.ids)) {
             if (state.seen.has(hit.blockId)) continue
             state.seen.add(hit.blockId)
-            state.hits.push(hit)
+            fresh.push(hit)
           }
+          if (fresh.length > 0) state.runs.push(session.sortHits(fresh))
         }
         if (page.next === null) {
           state.done = true
           state.cursor = null
+          state.seen.clear()
           break
         }
         if (page.next === state.cursor) throw new Error('query candidates stalled')
@@ -1302,42 +1355,53 @@ export class KernelHost {
       return { hits: [], next: encodeSortedScan(token, state.cursor) }
     }
 
-    if (state.ordered === null) {
-      state.ordered = session.sortHits(state.hits)
-      state.hits.length = 0
-      state.seen.clear()
-      this.touchQueryEntry(this.queryScans, token, state)
+    const compareEntry = (a: SortedMergeEntry, b: SortedMergeEntry): number => {
+      const bySort = session.compareHits(a.hit, b.hit)
+      if (bySort !== 0) return bySort
+      if (a.run !== b.run) return a.run - b.run
+      return a.index - b.index
     }
-    const ordered = state.ordered
-    const cap = queryLimitOf(spec.limit)
-    const offset = mode === 'page' ? Math.max(0, pageOffset) : 0
-    if (offset >= cap) return { hits: [], next: null }
-    const start = Math.min(ordered.length, offset)
-    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - start)
-    const end = Math.min(ordered.length, start + want)
-    return {
-      hits: ordered.slice(start, end),
-      next: end < ordered.length && end < cap ? encodeSortedPage(token, end) : null,
-    }
-  }
-
-  private queryPageFromFull(spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number): { hits: QueryHit[]; next: string | null } {
-    const all = this.queryFullHitsFor(spec, ctx)
-    const cap = queryLimitOf(spec.limit)
-    const limited = cap === Infinity ? all : all.slice(0, cap)
-    const decoded = decodeStreamCursor(after)
-    let start = 0
-    if (after !== null) {
-      if (decoded !== null) start = decoded.consumed
-      else {
-        const idx = limited.findIndex((h) => h.blockId === after)
-        start = idx < 0 ? limited.length : idx + 1
+    const buildHeap = (): SortedMergeEntry[] => {
+      const heap: SortedMergeEntry[] = []
+      for (let run = 0; run < state.runs.length; run++) {
+        const rows = state.runs[run]!
+        if (rows.length === 0) continue
+        pushMinHeap(heap, { hit: rows[0]!, run, index: 0 }, compareEntry)
       }
+      return heap
     }
-    const end = Math.min(limited.length, start + Math.max(1, limit))
+    const targetOffset = mode === 'page' ? Math.max(0, pageOffset) : 0
+    let merge = state.merge
+    if (merge === null || targetOffset < merge.offset) {
+      merge = { heap: buildHeap(), offset: 0 }
+      state.merge = merge
+    }
+    while (merge.offset < targetOffset) {
+      const entry = popMinHeap(merge.heap, compareEntry)
+      if (entry === undefined) break
+      const nextIndex = entry.index + 1
+      const rows = state.runs[entry.run]!
+      if (nextIndex < rows.length) pushMinHeap(merge.heap, { hit: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
+      merge.offset += 1
+    }
+
+    const cap = queryLimitOf(spec.limit)
+    if (merge.offset >= cap) return { hits: [], next: null }
+    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - merge.offset)
+    const hits: QueryHit[] = []
+    while (hits.length < want && merge.heap.length > 0) {
+      const entry = popMinHeap(merge.heap, compareEntry)
+      if (entry === undefined) break
+      hits.push(entry.hit)
+      const nextIndex = entry.index + 1
+      const rows = state.runs[entry.run]!
+      if (nextIndex < rows.length) pushMinHeap(merge.heap, { hit: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
+      merge.offset += 1
+    }
+    this.touchQueryEntry(this.queryScans, token, state)
     return {
-      hits: limited.slice(start, end),
-      next: end >= limited.length ? null : limited[end - 1]!.blockId,
+      hits,
+      next: merge.heap.length > 0 && merge.offset < cap ? encodeSortedPage(token, merge.offset) : null,
     }
   }
 
@@ -1439,11 +1503,13 @@ export class KernelHost {
           return { status: 'bad-args' }
         }
         try {
+          if (!this.candidatePagingReady()) await this.ensureDerived()
           const page =
             this.querySortedPage(spec, ctx ?? {}, after, limit) ??
-            this.queryStreamPage(spec, ctx ?? {}, after, limit) ??
-            this.queryPageFromFull(spec, ctx ?? {}, after, limit)
-          return { status: 'ok', hits: page.hits, next: page.next }
+            this.queryStreamPage(spec, ctx ?? {}, after, limit)
+          if (page !== null) return { status: 'ok', hits: page.hits, next: page.next }
+          if (this.candidatePagingReady()) return { status: 'bad-args' }
+          return { status: 'error', error: 'query candidate index unavailable' }
         } catch (err) {
           return { status: 'error', error: String(err) }
         }

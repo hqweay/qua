@@ -920,6 +920,27 @@ export function applySort(
   }
 }
 
+export function compareRowsBySort(
+  a: { block: Block; ancestors: readonly Block[] },
+  b: { block: Block; ancestors: readonly Block[] },
+  sort: readonly SortKey[] | undefined,
+  refCounts: ReadonlyMap<string, number> | undefined,
+  fields?: FieldTable,
+): number {
+  if (!sort || sort.length === 0) return 0
+  for (const { by, dir, seed } of sort) {
+    const av = sortValueOf(a, by, seed, refCounts, fields)
+    const bv = sortValueOf(b, by, seed, refCounts, fields)
+    if (av === undefined || bv === undefined) {
+      if (av === undefined && bv === undefined) continue
+      return av === undefined ? 1 : -1
+    }
+    const c = cmpValues(av, bv)
+    if (c !== 0) return dir === 'desc' ? -c : c
+  }
+  return 0
+}
+
 /** 排序键的取值：属性键读属性袋，保留键读块字段与派生量（与保留列键同名同义） */
 function sortValueOf(
   hit: { block: Block; ancestors: readonly Block[] },

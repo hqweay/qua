@@ -195,6 +195,15 @@ test('内核 queryPage：排序查询按候选预算分步扫描，扫完返回�
   assert.equal(new Set(got).size, got.length)
 })
 
+test('内核 queryPage：热态非法游标返回 bad-args，不静默落回整集求值', async (t) => {
+  const { ask, host } = await fixture(t)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } } }
+  const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, 'legacy-block-id-cursor', 10] })
+  assert.equal(page.ok, true)
+  assert.equal(page.result.status, 'bad-args')
+})
+
 test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
   const { events, ask } = await fixture(t)
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])

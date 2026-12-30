@@ -42,6 +42,7 @@ import {
 import type { Op } from '../kb/types.ts'
 import {
   applySort,
+  compareRowsBySort,
   evaluateQuery,
   evaluateQueryIds,
   evaluateQueryPage,
@@ -1723,6 +1724,8 @@ export interface QuerySession {
   matchIdsRaw(ids: Iterable<string>): QueryHit[]
   /** 给已命中的一批结果做全局排序与 limit；渐进扫描的排序查询在收尾时只做这一次排序 */
   sortHits(hits: readonly QueryHit[]): QueryHit[]
+  /** 比较两个命中的全局排序顺序（0＝按输入的候选次序稳定先后） */
+  compareHits(a: QueryHit, b: QueryHit): number
   page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null }
   refresh(): void
 }
@@ -1778,6 +1781,15 @@ export function openQuerySession(
   // matcher 持有森林引用，装载后由 refresh() 重建以免树缓存陈旧。
   let matcher = createMatcher(forest, env)
   const host = opts.host ?? (opts.selfId !== undefined ? lookupBlock(index, opts.selfId) : undefined)
+  let refCountsCache: ReadonlyMap<string, number> | undefined
+  let refCountsBuilt = false
+  const refCountsOf = (): ReadonlyMap<string, number> | undefined => {
+    if (!refCountsBuilt) {
+      refCountsCache = refCountNeeds(q.sort) ? refTargetCounts(forest) : undefined
+      refCountsBuilt = true
+    }
+    return refCountsCache
+  }
 
   const bindRollup = (fields: FieldTable): void => {
     if (fields.rollups.size === 0) return
@@ -1805,6 +1817,7 @@ export function openQuerySession(
     }
     const qChanged = nextQ !== q
     if (qChanged) q = nextQ
+    refCountsBuilt = false
     const nextTags = tagsByIndex(q.where, index)
     const tagsChanged = !sameTagMembers(env.tags, nextTags)
     if (tagsChanged) env.tags = nextTags
@@ -1898,11 +1911,17 @@ export function openQuerySession(
         rows.push(site)
       }
       rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
-      applySort(rows, q.sort, refCountNeeds(q.sort) ? refTargetCounts(forest) : undefined, env.fields)
+      applySort(rows, q.sort, refCountsOf(), env.fields)
       return rows.slice(0, queryLimitOf(q.limit)).map((site) => ({
         blockId: site.block.id,
         path: site.ancestors.map((a) => a.id),
       }))
+    },
+    compareHits(a: QueryHit, b: QueryHit): number {
+      const as = locateOf(index, a.blockId)
+      const bs = locateOf(index, b.blockId)
+      if (as === null || as === undefined || bs === null || bs === undefined) return 0
+      return compareRowsBySort(as, bs, q.sort, refCountsOf(), env.fields)
     },
     page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null } {
       return runPage(after, limit)

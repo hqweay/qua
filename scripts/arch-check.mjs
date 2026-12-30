@@ -4544,6 +4544,7 @@ const blankComments = (s) =>
   let hostHasQueryIds = false
   let hostHasSorted = false
   let hostHasSortHits = false
+  let hostHasCompareHits = false
   for (const file of srcFiles) {
     const r = rel(file)
     if (!r.startsWith('src/kernel/')) continue
@@ -4566,6 +4567,7 @@ const blankComments = (s) =>
           if (name === 'queryIds') hostHasQueryIds = true
           if (name === 'querySortedPage') hostHasSorted = true
           if (name === 'sortHits') hostHasSortHits = true
+          if (name === 'compareHits') hostHasCompareHits = true
         }
       }
       ts.forEachChild(node, visit)
@@ -4577,9 +4579,17 @@ const blankComments = (s) =>
   if (!hostHasQueryIds) hits.push('src/kernel/host.ts 未调用 queryIds（内核每页未用会话判定）')
   if (!hostHasSorted) hits.push('src/kernel/host.ts 未调用 querySortedPage（排序查询退回整集物化）')
   if (!hostHasSortHits) hits.push('src/kernel/host.ts 未调用 sortHits（排序扫描收尾未做全局序）')
+  if (!hostHasCompareHits) hits.push('src/kernel/host.ts 未调用 compareHits（排序分页未按有序 run 合并）')
   const hostText = readFileSync(srcFiles.find((f) => rel(f) === 'src/kernel/host.ts'), 'utf8')
   if (!/QUERY_PAGE_READ_BUDGET/.test(hostText)) hits.push('src/kernel/host.ts 未使用 QUERY_PAGE_READ_BUDGET（分页预算丢失）')
   if (/for \(let i = 0; i < 100_000; i\+\+\)/.test(hostText)) hits.push('src/kernel/host.ts 仍有 100_000 次无界候选循环')
+  if (/queryPageFromFull|queryPageUnindexed/.test(hostText)) hits.push('src/kernel/host.ts 仍有整集分页回退（queryPage 不得落回完整命中集）')
+  if (!/if \(!this\.candidatePagingReady\(\)\) await this\.ensureDerived\(\)/.test(hostText)) {
+    hits.push('src/kernel/host.ts 候选索引未就绪时未显式等待派生索引（不得整集求值）')
+  }
+  if (!/if \(this\.candidatePagingReady\(\)\) return \{ status: 'bad-args' \}/.test(hostText)) {
+    hits.push('src/kernel/host.ts 热态 queryPage 未拒绝非法游标/未知形状（不得静默落回整集求值）')
+  }
   const derived = srcFiles.find((f) => rel(f) === 'src/app/boot/derived-stream.ts')
   if (derived) {
     const derivedText = readFileSync(derived, 'utf8')
@@ -4597,9 +4607,9 @@ const blankComments = (s) =>
   add({
     id: 98,
     title: '内核查询分页走候选流与会话，不整批物化或全林回退',
-    method: 'AST 扫 src/kernel/**/*.ts：禁止调用 queryByIndexCandidates；确认 host.ts 调用 openQuerySession／readCandidates／queryIds／querySortedPage／sortHits 与分页预算，并确认 derived-stream.ts / main.ts 显式注入 queryPage 且内核模式缺失即拒绝',
+    method: 'AST 扫 src/kernel/**/*.ts：禁止调用 queryByIndexCandidates；确认 host.ts 调用 openQuerySession／readCandidates／queryIds／querySortedPage／sortHits／compareHits 与分页预算，禁止整集分页回退并确认显式等待派生索引，确认 derived-stream.ts / main.ts 显式注入 queryPage 且内核模式缺失即拒绝',
     scope: `src/kernel/**/*.ts（${srcFiles.filter((f) => rel(f).startsWith('src/kernel/')).length} 个文件，${hostCalls} 个 host 调用点）与 derived-stream.ts / main.ts`,
-    whitelist: '无白名单：排序/整树需要的完整结果只在 host 内部走 queryFullHitsFor；分页流不得回到 queryByIndexCandidates',
+    whitelist: '无白名单：queryFullHitsFor 只服务完整 query 接口；queryPage 必须等待派生索引后走候选流/有序 run 合并，不得回到 queryByIndexCandidates',
     hits: hits.length,
     detail: hits,
     note: '反证：临时在 src/kernel 放一个 queryByIndexCandidates 调用 ⇒ 报文件名＋行号；移除后恢复绿；缺失主入口 queryPage 注入同样报红',
