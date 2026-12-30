@@ -52323,7 +52323,7 @@ await check('T388 平表 P1：表头建列／列头改名／行把手拖动／�
         .map((b) => b.id),
     }), id)
   const before = await order()
-  assert(before.dom.length >= 2, '前置：至少两行可拖')
+  assert(before.dom.length >= 3, '前置：至少三行才能分辨交换和多跨一行')
   const grip = await page.locator('.tv-row .cell-left .marker').first().boundingBox()
   const target = await page.locator('.tv-row').nth(1).boundingBox()
   assert(grip && target, '前置：行把手与目标行可见')
@@ -52333,10 +52333,27 @@ await check('T388 平表 P1：表头建列／列头改名／行把手拖动／�
   await page.mouse.up()
   await page.waitForTimeout(500)
   const after = await order()
+  const swapped = ([first, second, ...rest]) => [second, first, ...rest]
   assert(
-    after.dom[0] === before.dom[1] && after.kids[0] === before.kids[1],
+    JSON.stringify(after.dom) === JSON.stringify(swapped(before.dom)) &&
+      JSON.stringify(after.kids) === JSON.stringify(swapped(before.kids)),
     `拖第一行到第二行后面：${JSON.stringify({ before, after })}`,
   )
+
+  const cancelled = await page.evaluate(() => {
+    const [source, row] = document.querySelectorAll('.tv-row')
+    const init = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() }
+    source.querySelector('.cell-left .marker').dispatchEvent(new DragEvent('dragstart', init))
+    row.dispatchEvent(new DragEvent('dragover', init))
+    const marked = row.hasAttribute('data-drop')
+    // 虚拟化卸载拖源后，指针层把 dragend 发到 body。
+    document.body.dispatchEvent(new DragEvent('dragend', init))
+    const external = new DataTransfer()
+    external.setData('text/plain', 'outside')
+    row.dispatchEvent(new DragEvent('dragover', { ...init, dataTransfer: external }))
+    return marked && !row.hasAttribute('data-drop')
+  })
+  assert(cancelled, '拖源已卸载时也要收掉行落点，下一次文本拖入不能沿用旧拖源')
 
   await page.locator('.tv-head [data-col="title"]').click()
   await page.waitForTimeout(400)

@@ -2446,7 +2446,6 @@ export class MountArea {
   ): HTMLElement {
     box.replaceChildren()
     const kind = this.kindOf(host, entry.source)
-    const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
     const repaint = (): HTMLElement => this.renderDerivedLens(box, host, entry)
     const editable = canEditMounts(host)
     const baseFields = queryFieldsOf(this.deps.kb.roots())
@@ -2551,7 +2550,10 @@ export class MountArea {
     }
 
     /* 类型：只在引用栏的大纲看法里——表格用「类型」列承担同一件事 */
-    if (this.lensPart === 'view' && entry.source === 'refs' && kind === 'outline' && all.length > 0) {
+    if (this.lensPart === 'view' && entry.source === 'refs' && kind === 'outline') {
+      const snap = this.derivedSnapshot(host)
+      // 空结果也要能切回全部。已按类型收窄的行、换流保留的旧行和分页前缀都不能拿来报总数。
+      const all = this.refKind === 'all' && snap?.complete && !snap.loading && !snap.failed ? snap.rows : []
       const body = this.lensSection(root, 'ui.mount.kindTitle')
       const counts = new Map<RefKind, number>()
       for (const r of all) {

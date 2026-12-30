@@ -21,7 +21,7 @@
  * 标题列钉在左侧（CSS），滚到多右都知道这一行是谁。不替用户换视图——他在选择器里点的是「表格」。
  */
 import type { Block, BlockStore, OpenAction, ViewConfig, ViewRecord } from '../../core/index.ts'
-import { clickModsOf } from '../../core/index.ts'
+import { clickModsOf, dropMove } from '../../core/index.ts'
 import {
   blockRefsAsset,
   cardinalityOf,
@@ -55,7 +55,7 @@ import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { onAssetsChange } from '../../view/asset-views.ts'
 import { trackPointerResize } from './pointer-resize.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
-import { clearDragBlock, setDragBlock } from '../../view/dnd.ts'
+import { clearDragBlock, currentDraggedId, draggedBlockId, setDragBlock } from '../../view/dnd.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
   CHILDREN_COLUMN,
@@ -79,7 +79,7 @@ import {
 
 /** 一次表格粘贴的载荷：落点、当前列键、首行表头＋数据行 */
 export interface TablePasteRequest {
-  row: number
+  rowIds: readonly string[]
   col: number
   cols: readonly string[]
   matrix: readonly (readonly string[])[]
@@ -228,8 +228,7 @@ export class ViewTable {
   /** 表头排序状态的形状（点第三次取消，所以要记住当前是升还是降） */
   private sortSig = ''
   private footSig = ''
-  /** 正被拖的行：拖完这一下才写一次结构 op */
-  private draggingRow = ''
+  private endRowDrag: (() => void) | null = null
   /**
    * `select` 列的排序键：`propId → (choiceId → 兄弟顺序下标)`。
    *
@@ -298,7 +297,9 @@ export class ViewTable {
         e.stopPropagation()
         const pos = this.navFor(cell).at()
         if (pos) {
-          this.deps.pasteCells?.({ row: pos.row, col: pos.col, cols: this.cols.map((c) => c.key), matrix })
+          // 排序、筛选和分组都只改显示序，树中同一行号可能是另一块。
+          const rowIds = this.rows.slice(pos.row, pos.row + matrix.length - 1).map((r) => r.block.id)
+          this.deps.pasteCells?.({ rowIds, col: pos.col, cols: this.cols.map((c) => c.key), matrix })
         }
       },
       true,
@@ -306,6 +307,7 @@ export class ViewTable {
   }
 
   dispose(): void {
+    this.endRowDrag?.()
     this.cancelResize?.()
     this.cancelResize = null
     this.offAssets()
@@ -943,19 +945,23 @@ export class ViewTable {
     marker.addEventListener('dragstart', (e) => {
       if (this.root.dataset.rowDrag !== '1') return
       e.stopPropagation()
-      this.draggingRow = r.block.id
+      this.endRowDrag?.()
       setDragBlock(e.dataTransfer, r.block.id)
-    })
-    marker.addEventListener('dragend', () => {
-      this.draggingRow = ''
-      clearDragBlock()
-      this.clearDropMarks()
+      // 滚动换窗会摘掉把手，取消时 dragend 可能改发到 body。
+      const end = (): void => {
+        window.removeEventListener('dragend', end, { capture: true })
+        this.endRowDrag = null
+        if (currentDraggedId() === r.block.id) clearDragBlock()
+        this.clearDropMarks()
+      }
+      this.endRowDrag = end
+      window.addEventListener('dragend', end, { capture: true, once: true })
     })
     left.appendChild(marker)
     gutter.appendChild(left)
     row.appendChild(gutter)
     row.addEventListener('dragover', (e) => {
-      if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return
+      if (!this.endRowDrag || this.root.dataset.rowDrag !== '1' || !currentDraggedId()) return
       e.preventDefault()
       e.stopPropagation()
       const rect = row.getBoundingClientRect()
@@ -966,18 +972,18 @@ export class ViewTable {
       if (row.dataset.drop) delete row.dataset.drop
     })
     row.addEventListener('drop', (e) => {
-      if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return
+      if (!this.endRowDrag || this.root.dataset.rowDrag !== '1') return
+      const from = draggedBlockId(e.dataTransfer)
+      if (!from || from !== currentDraggedId()) return
       e.preventDefault()
       e.stopPropagation()
-      const place = row.dataset.drop ?? 'after'
-      const from = this.draggingRow
-      this.draggingRow = ''
-      clearDragBlock()
-      this.clearDropMarks()
-      if (!from || from === r.block.id) return
-      const index = this.deps.host().children.findIndex((c) => c.id === r.block.id)
-      if (index < 0) return
-      this.deps.moveRow?.(from, index + (place === 'after' ? 1 : 0))
+      const place = row.dataset.drop === 'before' ? 'before' : 'after'
+      this.endRowDrag()
+      const host = this.deps.host()
+      if (this.deps.store.parentIdInTree(from) !== host.id) return
+      const plan = dropMove({ roots: [host] }, from, r.block.id, place)
+      if (plan?.parentId !== host.id || host.children[plan.index]?.id === from) return
+      this.deps.moveRow?.(from, plan.index)
     })
 
     const cells = new Map<string, HTMLElement>()

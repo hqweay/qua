@@ -57,12 +57,9 @@ import {
   journalDateLabel,
   isJournal,
   defaultDisplayPropsFor,
-  liveChildren,
   propLabel,
   TAGS_COLUMN,
   CHILDREN_COLUMN,
-  TITLE_COLUMN,
-  writeBlockContent,
   PAGE_COLUMN,
   viewsBroken,
   viewNameOf,
@@ -137,9 +134,7 @@ import {
   type PagedRowStream,
   type RowPage,
 } from '../../core/index.ts'
-import { textRuns } from '../../core/model/runs.ts'
-import { mkPropDef, declareOwnProp } from '../../core/props/props.ts'
-import { pasteColumnPlan } from './paste-columns.ts'
+import { pasteTableCells } from './paste-columns.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
@@ -2523,7 +2518,8 @@ export class ViewHost {
           if (snap.complete) break
           if (!fullStream && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
         }
-        if (this.queryWindow !== win) break
+        // 换窗时仍要经过循环尾的 fillAgain 判定，否则最新条件会一直等到滚动才首取。
+        if (this.queryWindow !== win) continue
         const snap = win.snapshot()
         if (snap.complete || (fullStream && grew)) {
           this.frozen = this.remoteEvaluated && this.evalHits !== null
@@ -2546,7 +2542,7 @@ export class ViewHost {
       this.deps.toast?.(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
     } finally {
       // 正常到底（含早停）在这里收口：抑制中的刷新补唯一的一次求值＋画
-      if (this.pendingRefresh !== null) this.finishRefresh()
+      if (this.queryWindow && this.pendingRefresh !== null) this.finishRefresh()
       this.filling = false
     }
   }
@@ -4061,64 +4057,16 @@ export class ViewHost {
    */
   private pasteCells(req: TablePasteRequest): void {
     if (req.matrix.length < 2) return
-    const header = req.matrix[0]!
-    const data = req.matrix.slice(1)
-    const defs = this.deps.kb.propDefs()
-    const defIds = new Set(defs.map((d) => d.id))
-    const columnPlan = pasteColumnPlan(header, req.col, req.cols, defs, TITLE_COLUMN)
-    const props = columnPlan.props
-    // 查询源／派生栏的命中不是「这里能长出块」的容器：只改已有行，不建行列
-    const containerId = this.deps.derived || this.source.kind !== 'children' ? '' : this.source.blockId
+    const source = this.source
+    const containerId = !this.deps.derived && source.kind === 'children' ? source.blockId : undefined
     const container = containerId ? this.deps.store.find(containerId) : undefined
-    const existing = container ? liveChildren(container) : []
-    const added: Block[] = []
-    while (container && existing.length + added.length < req.row + data.length) added.push(mkBlock(''))
-    const rows = [...existing, ...added]
-    const first = rows[req.row]
-    const made: string[] = []
-    let created = false
-
+    if (containerId && !container) return
+    const defs = this.deps.kb.propDefs()
+    let made: string[] = []
     this.deps.batch((ed) => {
-      ed.write((tx) => {
-        const apply = (b: Block, values: readonly string[]): void => {
-          for (let j = 0; j < values.length; j++) {
-            const target = req.col + j
-            const value = values[j]!
-            if (req.cols[target] === TITLE_COLUMN) {
-              if (value !== '') writeBlockContent(b, textRuns(value))
-            } else {
-              const propId = props[target - 1]
-              // 派生列（路径／标签／时间…）不是属性槽，写进去只会产出零 op
-              if (propId && defIds.has(propId)) setValue(b, propId, value)
-            }
-          }
-        }
-        // 缺列：按首行名字建定义；新块不能在同一笔 tx 里 patch ⇒ 先把定义建好
-        for (const column of columnPlan.create) {
-          const def = mkPropDef(column.label)
-          tx.insert(def, null, this.deps.store.blocks.length)
-          props[column.index] = def.id
-          made.push(def.id)
-          defIds.add(def.id)
-          created = true
-          if (first) {
-            if (added.includes(first)) declareOwnProp(first, def.id)
-            else tx.patch(first.id, (b) => void declareOwnProp(b, def.id))
-          }
-        }
-        for (let i = 0; i < data.length; i++) {
-          const row = rows[req.row + i]
-          if (!row) break
-          if (added.includes(row)) apply(row, data[i]!)
-          else tx.patch(row.id, (b) => apply(b, data[i]!))
-        }
-        if (container) {
-          const at = container.children.length
-          added.forEach((row, i) => tx.insert(row, container.id, at + i))
-        }
-      })
+      made = ed.write((tx) => pasteTableCells(tx, req, this.deps.store, defs, container)) ?? []
     })
-    if (created) {
+    if (made.length) {
       this.pastedProps.push(...made)
       this.table?.render()
       this.grouped?.render()
