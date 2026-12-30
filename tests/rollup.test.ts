@@ -336,6 +336,20 @@ test('域太大 ⇒ too-large，不静默算一半', () => {
   assert.equal(r.value, undefined)
 })
 
+test('域恰好达到 maxNodes 仍完整计算，只有多出候选时才 too-large', () => {
+  const host = mkBlock('项目')
+  host.children = [task(true)]
+  const spec = readRollup(progressDef())
+  assert.ok(spec)
+  const ctx = { ...ctxOf(forestOf(doneDef(), progressDef(), host)), maxNodes: 1 }
+  assert.equal(evaluateRollup(host, spec, ctx).value, 1, '恰好一个候选应正常汇总')
+
+  host.children.push(task(false))
+  const overflow = evaluateRollup(host, spec, { ...ctxOf(forestOf(doneDef(), progressDef(), host)), maxNodes: 1 })
+  assert.equal(overflow.error, 'too-large', '确实超过上限仍须拒绝，不能静默算一半')
+  assert.equal(overflow.value, undefined)
+})
+
 test('成环 ⇒ cycle，不无限递归', () => {
   const host = mkBlock('项目')
   const child = mkBlock('子任务', { props: { done: true } })

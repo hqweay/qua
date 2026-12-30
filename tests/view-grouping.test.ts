@@ -103,6 +103,16 @@ test('bucketize：用户字段多值（`_cardinality: many`）与 `_tags` 同一
   )
 })
 
+test('bucketize：重复的多值字段值在每个组内只出现一次', () => {
+  const { buckets } = bucketize(
+    [rec('a', { p: ['x', 'x', 'y', 'x'] }), rec('b', { p: ['x', 'y'] })],
+    'p',
+    { choices: () => [], cardinalityOf: () => 'many' },
+  )
+  assert.deepEqual(buckets.find((b) => b.raw === 'x')?.records.map((r) => r.title), ['a', 'b'], '同一记录每组只放一次，其他记录不被去重掉')
+  assert.deepEqual(buckets.find((b) => b.raw === 'y')?.records.map((r) => r.title), ['a', 'b'], '不同组仍保留正常 fan-out')
+})
+
 test('bucketLabel：块 id 值翻译成名字；解析不到原样显示；「未设置」给专名', () => {
   const { buckets } = bucketize([rec('a', { g: 'c1' }), rec('b', { g: '幽灵' }), rec('c', {})], 'g', {
     choices: () => CHOICES,

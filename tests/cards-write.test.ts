@@ -120,6 +120,16 @@ test('按标签分：行内标签也算；库里没有的标签当没有', () =>
   assert.deepEqual(names([row('a', { tags: ['t'] }), row('b', { inlineTags: ['t'] }), row('c', { tags: ['gone'] })], 'tag'), ['考试:2', '没有标签:1'])
 })
 
+test('按标签分：同一标签来自块标签和行内标签时卡片只出现一次', () => {
+  const card = row('a', { tags: ['t'], inlineTags: ['t'] })
+  const groups = groupCards([card], 'tag', {
+    docs: [],
+    tagName: (id) => (id === 't' ? '考试' : undefined),
+    now: NOW,
+  })
+  assert.deepEqual(rowsOfGroup(groups[0]!), [card])
+})
+
 test('按日期分：拖了几天的算今天；今天、明天、本月、上个月各归各的', () => {
   const memory = (due: number): CardRow['memory'] => ({ due, stability: 1, difficulty: 5, phase: 'review', step: 0, days: 3, reps: 1, lapses: 0 })
   const due = [row('late', { memory: memory(NOW - 5 * DAY) }), row('t', { memory: memory(NOW + DAY) }), row('m', { memory: memory(NOW + 9 * DAY) }), row('n', {})]

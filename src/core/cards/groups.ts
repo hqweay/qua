@@ -89,8 +89,8 @@ function tagGroups(rows: readonly CardRow[], nameOf: (id: string) => string | un
   const map = new Map<string, CardRow[]>()
   const bare: CardRow[] = []
   for (const r of rows) {
-    const ids = [...r.tags, ...r.inlineTags].filter((id) => nameOf(id) !== undefined)
-    if (ids.length === 0) bare.push(r)
+    const ids = new Set([...r.tags, ...r.inlineTags].filter((id) => nameOf(id) !== undefined))
+    if (ids.size === 0) bare.push(r)
     for (const id of ids) map.set(id, [...(map.get(id) ?? []), r])
   }
   const out = [...map]

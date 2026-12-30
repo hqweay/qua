@@ -93,7 +93,13 @@ export function bucketize(
       push(GROUP_UNSET, undefined, r)
       continue
     }
-    for (const v of values) push(keyOfValue(v), v, r)
+    const seen = new Set<string>()
+    for (const v of values) {
+      const id = keyOfValue(v)
+      if (seen.has(id)) continue
+      seen.add(id)
+      push(id, v, r)
+    }
   }
   if (!order.includes(GROUP_UNSET)) order.push(GROUP_UNSET)
   return { multi, buckets: [...buckets.values()], order }

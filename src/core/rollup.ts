@@ -181,12 +181,13 @@ function domainBlocks(
   /** 当前结构路径：结构环靠它 */
   const visiting = new Set<string>()
   let cycle = false
+  let tooLarge = false
   const limit = domain.kind === 'descendants' ? domain.depth : undefined
   const through = domain.throughRefs === true
 
   /** 展开一个结构子族：`id` 的直接子块各算一个候选（`descendants` 递归下去） */
   const family = (id: string, depth: number): void => {
-    if (out.length >= max) return
+    if (tooLarge) return
     if (visiting.has(id)) {
       cycle = true
       return
@@ -195,7 +196,7 @@ function domainBlocks(
     expanded.add(id)
     visiting.add(id)
     for (const child of ctx.childrenOf(id)) {
-      if (out.length >= max) break
+      if (tooLarge) break
       if (isPropDefBlock(child)) continue
       if (visiting.has(child.id)) {
         cycle = true
@@ -207,6 +208,10 @@ function domainBlocks(
        */
       const door = through && passThroughRefTarget(child) !== null
       if (!door && !seen.has(child.id)) {
+        if (out.length >= max) {
+          tooLarge = true
+          break
+        }
         seen.add(child.id)
         out.push(child)
       }
@@ -233,7 +238,7 @@ function domainBlocks(
   }
   for (const root of roots) family(root.id, 0)
   if (cycle) return { blocks: out, error: 'cycle' }
-  if (out.length >= max) return { blocks: out, error: 'too-large' }
+  if (tooLarge) return { blocks: out, error: 'too-large' }
   return { blocks: out }
 }
 
