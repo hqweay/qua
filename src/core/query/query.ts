@@ -691,7 +691,7 @@ export function refCountNeeds(sort: readonly SortKey[] | undefined): boolean {
 }
 
 /** 目标 → 指向它的边条数（现状口径：**全部关系边**，不只是引用；与 `inboundRefCount` 不同） */
-function refTargetCounts(forest: readonly Block[]): ReadonlyMap<string, number> {
+export function refTargetCounts(forest: readonly Block[]): ReadonlyMap<string, number> {
   const m = new Map<string, number>()
   for (const e of relationEdgesOfForest(forest).edges) m.set(e.to, (m.get(e.to) ?? 0) + 1)
   return m
@@ -755,6 +755,8 @@ export function evaluateQueryIds(
    */
   forest?: readonly Block[],
   matcher: Matcher = createMatcher(forest, env),
+  /** `false` ＝ 只返回命中，不按 rank／spec.sort 排序、也不截 limit（渐进扫描收尾统一排序用）。 */
+  order = true,
 ): QueryHit[] | undefined {
   if ((needsForestWalk(spec.where) || refCountNeeds(spec.sort)) && forest === undefined) return undefined
   const rows: CandidateSite[] = []
@@ -771,9 +773,12 @@ export function evaluateQueryIds(
     if (!matcher.matches(spec.where, site.block, site.ancestors)) continue
     rows.push(site)
   }
-  rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
-  applySort(rows, spec.sort, refCountNeeds(spec.sort) && forest !== undefined ? refTargetCounts(forest) : undefined, env.fields)
-  return rows.slice(0, queryLimitOf(spec.limit)).map((site) => ({
+  if (order) {
+    rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
+    applySort(rows, spec.sort, refCountNeeds(spec.sort) && forest !== undefined ? refTargetCounts(forest) : undefined, env.fields)
+  }
+  const out = order ? rows.slice(0, queryLimitOf(spec.limit)) : rows
+  return out.map((site) => ({
     blockId: site.block.id,
     path: site.ancestors.map((a) => a.id),
   }))
@@ -882,7 +887,7 @@ export function evaluateQueryPageIds(
  * 「按日志时间排」对日记下的块整体失效（全都取不到值 ＝ 等于没排）。
  * `path`／`matched`／`sharedTags` 仍未接：按什么比要先有语义（path 是深度还是链上名字？）。
  */
-function applySort(
+export function applySort(
   hits: { block: Block; ancestors: readonly Block[] }[],
   sort: readonly SortKey[] | undefined,
   refCounts: ReadonlyMap<string, number> | undefined,

@@ -41,10 +41,13 @@ import {
 } from '../relations/relations.ts'
 import type { Op } from '../kb/types.ts'
 import {
+  applySort,
   evaluateQuery,
   evaluateQueryIds,
   evaluateQueryPage,
   evaluateQueryPageIds,
+  queryLimitOf,
+  refTargetCounts,
   needsForestWalk,
   refCountNeeds,
   createMatcher,
@@ -1716,6 +1719,10 @@ export interface QuerySession {
   query(): QueryHit[]
   queryIds(ids: Iterable<string>): QueryHit[] | undefined
   matchIds(ids: Iterable<string>): QueryHit[]
+  /** 只判命中，不排序/不截断；渐进扫描的排序查询逐页收集候选用它，避免每页重算全局排序 */
+  matchIdsRaw(ids: Iterable<string>): QueryHit[]
+  /** 给已命中的一批结果做全局排序与 limit；渐进扫描的排序查询在收尾时只做这一次排序 */
+  sortHits(hits: readonly QueryHit[]): QueryHit[]
   page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null }
   refresh(): void
 }
@@ -1878,6 +1885,24 @@ export function openQuerySession(
       if (hits !== undefined) return hits
       const allow = new Set(input)
       return evaluateQuery(q, forest, env, forest, undefined, matcher).filter((h) => allow.has(h.blockId))
+    },
+    matchIdsRaw(ids: Iterable<string>): QueryHit[] {
+      const input = [...ids]
+      return evaluateQueryIds(q, input, env, (id) => locateOf(index, id), forest, matcher, false) ?? []
+    },
+    sortHits(hits: readonly QueryHit[]): QueryHit[] {
+      const rows: LocatedSite[] = []
+      for (const hit of hits) {
+        const site = locateOf(index, hit.blockId)
+        if (site === null || site === undefined) continue
+        rows.push(site)
+      }
+      rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
+      applySort(rows, q.sort, refCountNeeds(q.sort) ? refTargetCounts(forest) : undefined, env.fields)
+      return rows.slice(0, queryLimitOf(q.limit)).map((site) => ({
+        blockId: site.block.id,
+        path: site.ancestors.map((a) => a.id),
+      }))
     },
     page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null } {
       return runPage(after, limit)

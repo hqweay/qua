@@ -369,3 +369,14 @@ test('备注栏：超过 IPC 512 个正文块、未加载的后代、重复锚�
     assert.deepEqual(readRelationsFor(db,['wide0'],true),[])
   } finally { close() }
 })
+
+test('内核在线时派生流必须注入 queryPage，缺失时立即报错而不是静默本地求值', () => {
+  const store = new BlockStore([])
+  const kb = new MemoryKb(store)
+  const host: Block = { id: 'host', content: [], children: [], created: 1, modified: 1 }
+  store.blocks.push(host)
+  assert.throws(
+    () => createDerivedRowStream({ client: null, workset: null, store, kb, kernel: true }, host, 'refs'),
+    /queryPage/,
+  )
+})

@@ -143,6 +143,58 @@ test('内核 queryPage：沿候选流分页，不重复不跳过且与完整查�
   assert.equal(new Set(paged).size, paged.length)
 })
 
+test('内核 queryPage：无命中的稀疏候选按页有界推进，不一次扫完', async (t) => {
+  const { ask, seed, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`bulk ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const excludeIds = [seed.id, ...blocks.map((b) => b.id)]
+  const spec = { where: { not: { is: 'NOPE' } } }
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, { excludeIds }, null, 10] })
+  assert.equal(first.result.status, 'ok')
+  assert.deepEqual(first.result.hits, [], '前两页候选都被排除，本页尚无命中')
+  assert.match(String(first.result.next), /^p:/, '预算耗尽返回候选游标，不伪装成到底')
+  const second = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, { excludeIds }, first.result.next, 10] })
+  assert.equal(second.result.status, 'ok')
+  assert.deepEqual(second.result.hits, [])
+  assert.equal(second.result.next, null, '候选到尾部后由调用方收到到底')
+})
+
+test('内核 queryPage：排序查询按候选预算分步扫描，扫完返回全局排序结果', async (t) => {
+  const { ask, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`sort ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } }, sort: [{ by: 'created', dir: 'desc' }] }
+  const full = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(full.result.status, 'ok')
+  const expected = full.result.hits.map((h: { blockId: string }) => h.blockId)
+  const got: string[] = []
+  let after: string | null = null
+  let scanSteps = 0
+  for (let i = 0; i < 20; i++) {
+    const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 100] })
+    assert.equal(page.result.status, 'ok')
+    if (page.result.hits.length === 0) scanSteps += 1
+    got.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
+    after = page.result.next
+    if (after === null) break
+  }
+  assert.ok(scanSteps >= 1, '超过一次预算的候选流应先返回扫描游标')
+  assert.deepEqual(got, expected)
+  assert.equal(new Set(got).size, got.length)
+})
+
 test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
   const { events, ask } = await fixture(t)
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])

@@ -4542,6 +4542,8 @@ const blankComments = (s) =>
   let hostHasSession = false
   let hostHasCandidates = false
   let hostHasQueryIds = false
+  let hostHasSorted = false
+  let hostHasSortHits = false
   for (const file of srcFiles) {
     const r = rel(file)
     if (!r.startsWith('src/kernel/')) continue
@@ -4562,6 +4564,8 @@ const blankComments = (s) =>
           if (name === 'openQuerySession') hostHasSession = true
           if (name === 'readCandidates') hostHasCandidates = true
           if (name === 'queryIds') hostHasQueryIds = true
+          if (name === 'querySortedPage') hostHasSorted = true
+          if (name === 'sortHits') hostHasSortHits = true
         }
       }
       ts.forEachChild(node, visit)
@@ -4571,19 +4575,34 @@ const blankComments = (s) =>
   if (!hostHasSession) hits.push('src/kernel/host.ts 未调用 openQuerySession（内核查询未复用会话）')
   if (!hostHasCandidates) hits.push('src/kernel/host.ts 未调用 readCandidates（内核查询未按候选流分页）')
   if (!hostHasQueryIds) hits.push('src/kernel/host.ts 未调用 queryIds（内核每页未用会话判定）')
+  if (!hostHasSorted) hits.push('src/kernel/host.ts 未调用 querySortedPage（排序查询退回整集物化）')
+  if (!hostHasSortHits) hits.push('src/kernel/host.ts 未调用 sortHits（排序扫描收尾未做全局序）')
+  const hostText = readFileSync(srcFiles.find((f) => rel(f) === 'src/kernel/host.ts'), 'utf8')
+  if (!/QUERY_PAGE_READ_BUDGET/.test(hostText)) hits.push('src/kernel/host.ts 未使用 QUERY_PAGE_READ_BUDGET（分页预算丢失）')
+  if (/for \(let i = 0; i < 100_000; i\+\+\)/.test(hostText)) hits.push('src/kernel/host.ts 仍有 100_000 次无界候选循环')
   const derived = srcFiles.find((f) => rel(f) === 'src/app/boot/derived-stream.ts')
-  if (derived && !/deps\.queryPage/.test(readFileSync(derived, 'utf8'))) {
-    hits.push('src/app/boot/derived-stream.ts 未使用注入的 queryPage（内存派生流绕过了内核精确命中）')
+  if (derived) {
+    const derivedText = readFileSync(derived, 'utf8')
+    if (!/deps\.queryPage/.test(derivedText)) hits.push('src/app/boot/derived-stream.ts 未使用注入的 queryPage（内存派生流绕过了内核精确命中）')
+    if (!/derived row stream requires queryPage when kernel is active/.test(derivedText)) {
+      hits.push('src/app/boot/derived-stream.ts 缺少内核模式缺失 queryPage 的显式拒绝')
+    }
+  }
+  const main = srcFiles.find((f) => rel(f) === 'src/main.ts')
+  if (main) {
+    const mainText = readFileSync(main, 'utf8')
+    if (!/queryPage:\s*derivedQueryPage/.test(mainText)) hits.push('src/main.ts 未把 derivedQueryPage 注入派生流/候选装载')
+    if (!/kernel:\s*kernelClient !== null/.test(mainText)) hits.push('src/main.ts 未声明派生流的 kernel 模式')
   }
   add({
     id: 98,
     title: '内核查询分页走候选流与会话，不整批物化或全林回退',
-    method: 'AST 扫 src/kernel/**/*.ts：禁止调用 queryByIndexCandidates；确认 host.ts 调用 openQuerySession／readCandidates／queryIds，并确认 derived-stream.ts 使用注入 queryPage',
-    scope: `src/kernel/**/*.ts（${srcFiles.filter((f) => rel(f).startsWith('src/kernel/')).length} 个文件，${hostCalls} 个 host 调用点）与 derived-stream.ts`,
+    method: 'AST 扫 src/kernel/**/*.ts：禁止调用 queryByIndexCandidates；确认 host.ts 调用 openQuerySession／readCandidates／queryIds／querySortedPage／sortHits 与分页预算，并确认 derived-stream.ts / main.ts 显式注入 queryPage 且内核模式缺失即拒绝',
+    scope: `src/kernel/**/*.ts（${srcFiles.filter((f) => rel(f).startsWith('src/kernel/')).length} 个文件，${hostCalls} 个 host 调用点）与 derived-stream.ts / main.ts`,
     whitelist: '无白名单：排序/整树需要的完整结果只在 host 内部走 queryFullHitsFor；分页流不得回到 queryByIndexCandidates',
     hits: hits.length,
     detail: hits,
-    note: '反证：临时在 src/kernel 放一个 queryByIndexCandidates 调用 ⇒ 报文件名＋行号；移除后恢复绿',
+    note: '反证：临时在 src/kernel 放一个 queryByIndexCandidates 调用 ⇒ 报文件名＋行号；移除后恢复绿；缺失主入口 queryPage 注入同样报红',
   })
 }
 

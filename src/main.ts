@@ -1477,6 +1477,28 @@ const kernelQueryPage = kernelClient
     }
   : undefined
 
+/** web／无内核模式：内存 KbClient 自己就是查询引擎；桌面内核在线时永远走上面的 kernelQueryPage。 */
+const localQueryPage = async (
+  querySpec: QuerySpec,
+  queryCtx: QueryContext,
+  after: string | null,
+  limit: number,
+): Promise<QueryPageHitReply> => {
+  const host = queryCtx.selfId !== undefined ? kb.get(queryCtx.selfId) : undefined
+  return kb.queryPage(
+    querySpec,
+    {
+      ...(queryCtx.selfId !== undefined ? { selfId: queryCtx.selfId } : {}),
+      ...(queryCtx.excludeIds !== undefined ? { excludeIds: queryCtx.excludeIds } : {}),
+      ...(queryCtx.today !== undefined ? { today: queryCtx.today } : {}),
+      ...(host !== undefined ? { host } : {}),
+    },
+    after,
+    limit,
+  )
+}
+const derivedQueryPage = kernelQueryPage ?? localQueryPage
+
 const loadCandidateWindow = workset
   ? (
       spec: QuerySpec,
@@ -1490,7 +1512,7 @@ const loadCandidateWindow = workset
           client: libraryClient,
           workset,
           store: blocks,
-          ...(kernelQueryPage ? { queryPage: kernelQueryPage } : {}),
+          queryPage: derivedQueryPage,
         },
         spec,
         ctx,
@@ -9029,7 +9051,8 @@ const {
         workset,
         store: blocks,
         kb,
-        ...(kernelQueryPage ? { queryPage: kernelQueryPage } : {}),
+        queryPage: derivedQueryPage,
+        kernel: kernelClient !== null,
         countFallback: (h, src, l) => countDerivedByScan(libraryClient, kb.roots(), h, src, l),
       },
       host,

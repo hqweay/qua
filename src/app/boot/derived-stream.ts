@@ -50,6 +50,8 @@ export interface DerivedStreamDeps {
   kb: KbClient
   /** 内核权威查询分页：有值时由内核给精确命中，渲染层只装载/呈现 */
   queryPage?: (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) => Promise<QueryPageHitReply>
+  /** 内核在线标记：为真时 queryPage 必填，装配漏接必须立即报错，不许静默退回本地求值 */
+  kernel?: boolean
   /** 没有廉价计数的来源（提及、带镜头过滤的栏）由装配层提供临时扫描计数。 */
   countFallback?: (host: Block, source: DerivedSource, lens: DerivedLens) => Promise<RowCountState>
 }
@@ -625,6 +627,9 @@ export function createDerivedRowStream(
   source: DerivedSource,
   req: DerivedStreamRequest = {},
 ): DerivedRowStream {
+  if (deps.kernel === true && deps.queryPage === undefined) {
+    throw new Error('derived row stream requires queryPage when kernel is active')
+  }
   if (!deps.store.partial || !deps.client || !deps.workset) {
     return memoryStream(deps, host, source, req)
   }
