@@ -10,6 +10,7 @@
  * 不是这一块写下的内容）。按投影搜天然满足这条，不要为了「看起来也能搜到 chip」再去走 DOM。
  */
 import { fromProjection, plainText, type Content } from '../model/runs.ts'
+import { lowercaseWithRanges } from '../search/pinyin-match.ts'
 
 /** plain 偏移上的区间（文本段按字符数，原子整枚算 1 格） */
 export interface TextSpan {
@@ -29,7 +30,7 @@ export function textSpansOf(content: Content, term: string): TextSpan[] {
     .filter(Boolean)
     .map((t) => t.toLowerCase())
   if (terms.length === 0) return []
-  const low = plainText(content).toLowerCase()
+  const { lower: low, originalRange } = lowercaseWithRanges(plainText(content))
   if (low === '') return []
   const out: TextSpan[] = []
   for (const t of terms) {
@@ -38,7 +39,8 @@ export function textSpansOf(content: Content, term: string): TextSpan[] {
       const at = low.indexOf(t, from)
       if (at < 0) break
       // 两个端点各自换算：区间中间跨过几个原子，plain 偏移就会多出几格
-      out.push({ start: fromProjection(content, at), end: fromProjection(content, at + t.length) })
+      const [start, end] = originalRange(at, at + t.length)
+      out.push({ start: fromProjection(content, start), end: fromProjection(content, end) })
       from = at + t.length
     }
   }

@@ -42,6 +42,15 @@ test('大小写不敏感、同一词多处命中按出现序', () => {
   ])
 })
 
+test('小写展开先还原原文边界，再补原子和代理对的 plain 偏移', () => {
+  const c = [atom, { t: 'text', v: '😀İbc xyzİ' }] as const
+  assert.deepEqual(textSpansOf(c, 'xyz İ'), [
+    { start: 3, end: 4 },
+    { start: 7, end: 10 },
+    { start: 10, end: 11 },
+  ])
+})
+
 test('空白拆词：每个词各自找，结果按起点排序', () => {
   const c = [{ t: 'text', v: '乙在前，甲在后' }] as const
   assert.deepEqual(textSpansOf(c, '甲 乙'), [

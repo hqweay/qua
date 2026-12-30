@@ -148,6 +148,7 @@ interface RowChrome {
 }
 
 type ListEntry = { header: ListHeaderSpec } | { row: HitView; at: number }
+type SearchRequest = { term: string; enter?: OpenAction | 'preview' }
 
 export class SearchFace {
   readonly root: HTMLElement
@@ -206,8 +207,8 @@ export class SearchFace {
   private frozen = new Set<string>()
   /** 上一次查询用的词（刷新要按**它**重跑，不是输入框里可能刚改过的词） */
   private queriedTerm = ''
-  /** 异步结果的序号：慢一拍的回复不能盖掉刚打出来的新词 */
-  private seq = 0
+  /** 同词也可能先后查多次，只有当前请求能交付结果和它收到的回车。 */
+  private request: SearchRequest | null = null
   private disposed = false
   /**
    * store 订阅：冻结集里的块被外部动过 ⇒ 点亮 stale。
@@ -248,7 +249,7 @@ export class SearchFace {
     this.input.spellcheck = false
     this.input.addEventListener('input', (e) => {
       // 输入一变，任何在途结果都过期（组合期预览与上一次查询都不许晚一拍盖上来）
-      this.seq += 1
+      this.request = null
       /**
        * 组合期的 `input` 也是纯拼音时的一条来源：有的 IME 只发 input、不发 compositionupdate。
        * 预览只读文本，不写 `input.value`；真正提交仍等 compositionend。
@@ -275,14 +276,14 @@ export class SearchFace {
       // 组合开始：预览先停；提交防抖进入「组合期不推进」
       this.previewDebounce.cancel()
       // 已发出的旧查询（上一次输入的预览/提交）不许再画到这次组合上
-      this.seq += 1
+      this.request = null
       this.debounce.compositionStart()
     })
     // 组合串就是拼音时**边打边搜**：只读组合文本，不碰输入框与候选窗
     this.input.addEventListener('compositionupdate', (e) => {
       const data = e.data ?? ''
       if (isPinyinInput(data)) {
-        this.seq += 1
+        this.request = null
         this.previewDebounce.input(data)
       }
     })
@@ -301,17 +302,18 @@ export class SearchFace {
     renderIcon(this.savedBtn, 'lucide:bookmark', 'bookmark')
     this.savedBtn.addEventListener('click', () => this.saveCurrent())
 
+    this.input.addEventListener('blur', () => {
+      if (this.request) delete this.request.enter
+    })
     this.input.addEventListener('keydown', (e) => {
       // 组合期按键归输入法：↑↓ 选候选、↵ 上屏、Esc 取消，一个都不许被搜索面抢走。
       // `keyCode 229` 是部分 IME 表达「这次按键正在处理组合」的旧通道，标准字段之外也认它。
       if (e.isComposing || e.keyCode === 229) return
-      // Enter 立即查：别让「打完就按回车」看到的是旧列表
       if (e.key === 'Enter') this.debounce.flush()
-      // `⌘/Ctrl + ↵` ＝ 在主编辑器打开；`⇧ + ↵` ＝ 右槽窗口打开（两个尺寸同一口径；
-      // 输入框的裸 ↵ 由 `bareEnterOpens` 定）。修饰键的落点语言与块打开同一份（`openActionOf`）
-      if (e.key === 'Enter' && !e.altKey && (e.metaKey || e.ctrlKey || e.shiftKey)) {
+      if (e.key === 'Enter' && !e.altKey) {
         e.preventDefault()
-        this.openSelected(openActionOf(e))
+        const open = e.metaKey || e.ctrlKey || e.shiftKey || chrome.bareEnterOpens
+        this.enter(open ? openActionOf(e) : 'preview')
         return
       }
       // 其余只认**裸键**：修饰键组合归命令层的键位表——这里抢了的话，
@@ -321,21 +323,6 @@ export class SearchFace {
         e.preventDefault()
         this.move(e.key === 'ArrowDown' ? 1 : -1)
         return
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        /**
-         * 裸 ↵ 只回答**输入框**的落点：`bareEnterOpens` 为真时打开选中那条
-         * （不可编辑的紧凑面）；否则把焦点交给右列预览开始编辑。
-         * **预览里的 ↵ 不经过这里**——那是编辑器自己的结构动作（拆块/合并）。
-         * 只认**当前列表就是这个词的结果**：Enter 会先 flush 防抖，而查询是异步的——
-         * 不等它对齐就打开，会打开上一份列表里的旧首条。
-         */
-        if (chrome.bareEnterOpens) {
-          if (this.listKey === this.term()) this.openSelected()
-          return
-        }
-        this.focusPreview()
       }
     })
 
@@ -563,6 +550,7 @@ export class SearchFace {
    */
   unmount(): void {
     if (this.disposed) return
+    if (this.request) delete this.request.enter
     // 挂着的防抖会在卸载之后补发一枪（用户已经看不见这一屏了）
     this.debounce.cancel()
     this.previewDebounce.cancel()
@@ -583,21 +571,34 @@ export class SearchFace {
     this.syncPromote()
     this.setQueryError(null)
     const q = term.trim()
-    const mine = ++this.seq
     if (q === '') {
+      this.request = null
       this.renderRecents()
       return
     }
-    void this.deps
-      .query(q, 50)
-      .then((r) => {
-        if (this.disposed || mine !== this.seq) return
-        this.renderResults(r, q)
-      })
-      .catch(() => {
-        if (this.disposed || mine !== this.seq) return
-        this.failQuery(q)
-      })
+    void this.runQuery(q, (r) => this.renderResults(r, q))
+  }
+
+  private async runQuery(
+    term: string,
+    render: (result: SearchResult) => void,
+    fail = () => this.failQuery(term),
+  ): Promise<void> {
+    const request: SearchRequest = { term }
+    this.request = request
+    try {
+      const result = await this.deps.query(term, 50)
+      if (this.disposed || this.request !== request) return
+      render(result)
+    } catch {
+      if (this.disposed || this.request !== request) return
+      this.request = null
+      fail()
+      return
+    }
+    if (this.request !== request) return
+    this.request = null
+    if (request.enter) this.enter(request.enter)
   }
 
   /**
@@ -610,17 +611,7 @@ export class SearchFace {
     if (this.disposed) return
     const q = term.trim()
     if (q === '') return
-    const mine = ++this.seq
-    void this.deps
-      .query(q, 50)
-      .then((r) => {
-        if (this.disposed || mine !== this.seq) return
-        this.renderResults(r, q, true)
-      })
-      .catch(() => {
-        if (this.disposed || mine !== this.seq) return
-        this.failQuery(q)
-      })
+    void this.runQuery(q, (r) => this.renderResults(r, q, true))
   }
 
   focusInput(): void {
@@ -656,23 +647,21 @@ export class SearchFace {
       return
     }
     const before = new Set(this.rows.map((v) => v.blockId))
-    const mine = ++this.seq
-    void this.deps
-      .query(q, 50)
-      .then((r) => {
-        if (this.disposed || mine !== this.seq) return
+    void this.runQuery(
+      q,
+      (r) => {
         const views = r.hits.map((hit) => this.deps.describe(hit, q)).filter((v): v is HitView => v !== null)
         const after = new Set(views.map((v) => v.blockId))
         const dropped = [...before].filter((id) => !after.has(id)).length
         this.paint(views, q)
         this.clearStale()
         if (dropped > 0) this.deps.toast(t('ui.query.dropped', { count: dropped }), 'ok')
-      })
-      .catch(() => {
-        if (this.disposed || mine !== this.seq) return
+      },
+      () => {
         // 刷新失败保留旧结果，把原因写在搜索框下（不塞进列表，也不静默清空）
         this.setQueryError(t('ui.query.refreshFailed', { message: t('ui.search.queryFailed') }))
-      })
+      },
+    )
   }
 
   /** 「结果可能已过期」：只是提示，不改列表、不拦编辑 */
@@ -688,6 +677,7 @@ export class SearchFace {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.request = null
     this.debounce.dispose()
     this.previewDebounce.dispose()
     this.offStore?.()
@@ -1255,8 +1245,14 @@ export class SearchFace {
     return row
   }
 
-  private openSelected(place?: OpenAction): void {
-    if (this.selectedId !== '') this.deps.openBlock(this.selectedId, place)
+  private enter(action: OpenAction | 'preview'): void {
+    if (this.request) {
+      if (this.request.term === this.term()) this.request.enter = action
+      return
+    }
+    if (this.queriedTerm !== this.term() || this.selectedId === '') return
+    if (action === 'preview') this.pane.focus()
+    else this.deps.openBlock(this.selectedId, action)
   }
 
   /* ------------------------------------------------------------ 右列预览 */
@@ -1274,11 +1270,6 @@ export class SearchFace {
     this.renderSelection()
     // 只同步「右列在不在」：装载下一块由调用点（或 `PreviewPane` 自己）继续
     this.pane.setVisible(this.selectedId !== '')
-  }
-
-  /** `↵` 把焦点放进右列预览（开始编辑）：光标落在这一块的开头 */
-  private focusPreview(): void {
-    this.pane.focus()
   }
 
   /**
