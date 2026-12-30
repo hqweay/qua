@@ -30,6 +30,19 @@ test('lists become blocks and nested lists become children', () => {
   assert.equal(body(r.blocks[1]!), 'three')
 })
 
+test('list items retain nested structural content and its order', () => {
+  const r = parsed('<ul><li>before<blockquote>quoted</blockquote>between<h3>heading</h3><pre>code</pre>after</li></ul>')
+  const item = r.blocks[0]!
+  assert.equal(body(item), 'before')
+  assert.deepEqual(item.children.map((child) => ({ kind: child.kind, style: child.style, text: child.kind === 'fence' ? child.code : body(child) })), [
+    { kind: 'quote', style: undefined, text: 'quoted' },
+    { kind: undefined, style: undefined, text: 'between' },
+    { kind: undefined, style: undefined, text: 'heading' },
+    { kind: 'fence', style: undefined, text: 'code' },
+    { kind: undefined, style: undefined, text: 'after' },
+  ])
+})
+
 test('ordered lists keep their numbers in the text', () => {
   const r = parsed('<ol><li>alpha</li><li>beta</li></ol>')
   assert.deepEqual(r.blocks.map(body), ['1. alpha', '2. beta'])

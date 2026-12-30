@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, plainText, type Block, type Doc, type Sel } from '../src/core/index.ts'
 import { ClipboardOps } from '../src/view/editor/clipboard-ops.ts'
+import { buildCopyHtml } from '../src/view/editor/clipboard-flavor.ts'
 import type { BlockEditor } from '../src/view/editor/editor.ts'
 import { inlineSelectionSnapshot } from '../src/view/editor/clipboard-selection.ts'
 
@@ -26,6 +27,36 @@ function harness() {
   return { ops: new ClipboardOps(editor as unknown as BlockEditor), roots, selection, selectionFingerprint, snapshotText: snapshot?.text ?? '', calls, titleIds }
 }
 
+function blockSelectionHarness(structuralScope: 'document' | 'roots') {
+  const target = mkBlock(structuralScope === 'roots' ? 'query result' : 'document row')
+  const roots = [target]
+  const inserts = { count: 0 }
+  const editor = {
+    doc: { roots } satisfies Doc,
+    sel: null,
+    store: { blocks: roots, find: (id: string) => roots.find((block) => block.id === id) },
+    structuralScope,
+    presentation: 'outline',
+    bsel: {
+      hasBlockSelection: () => true,
+      selectedRootIds: () => [target.id],
+      paintBlockSel() {},
+    },
+    beginUndoEntry() {},
+    write(apply: (tx: { insert(block: Block, parentId: string | null, index: number): void }) => unknown) {
+      apply({
+        insert(block, parentId, index) {
+          inserts.count++
+          const parent = parentId === null ? undefined : roots.find((candidate) => candidate.id === parentId)
+          ;(parent ? parent.children : roots).splice(index, 0, block)
+        },
+      })
+    },
+    structTail() {},
+  }
+  return { ops: new ClipboardOps(editor as unknown as BlockEditor), roots, inserts }
+}
+
 test('plain cross-block paste passes replacement runs and captured selection to shared collapse', () => {
   const { ops, selection, calls } = harness()
   ops.pasteAt(selection.aBlock, selection.aOff, 'replacement')
@@ -33,6 +64,18 @@ test('plain cross-block paste passes replacement runs and captured selection to 
   assert.equal(calls[0]!.inputType, 'insertFromPaste')
   assert.deepEqual(calls[0]!.selection, selection)
   assert.equal((calls[0]!.runs![0]! as { v: string }).v, 'replacement')
+})
+
+test('plain URL cross-block paste replaces selection with a link run and keeps its label', () => {
+  const { ops, selection, snapshotText, calls, titleIds } = harness()
+  ops.pasteAt(selection.aBlock, selection.aOff, 'https://example.com/')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0]!.selection, selection)
+  assert.deepEqual(calls[0]!.runs?.map((run) => {
+    const r = run as { t: string; v?: string; url?: string }
+    return { t: r.t, v: r.v, url: r.url }
+  }), [{ t: 'link', v: snapshotText, url: 'https://example.com/' }])
+  assert.deepEqual(titleIds, [])
 })
 
 test('empty cross-block paste keeps selection untouched', () => {
@@ -57,6 +100,29 @@ test('structured paste rejected by destination scope keeps cross-block selection
   )
   assert.deepEqual(result, { applied: false, unsupported: [], refused: true })
   assert.equal(calls.length, 0)
+})
+
+test('roots-scope block selection inline and plain paste refuse sibling inserts', () => {
+  const { ops, roots, inserts } = blockSelectionHarness('roots')
+
+  const inline = buildCopyHtml('pasted inline', { kind: 'inline', lines: [[{ t: 'text', v: 'pasted inline' }]] })
+  const inlineResult = ops.pasteIntoSelection(null, 'pasted inline', inline)
+  const plainResult = ops.pasteIntoSelection(null, 'pasted sibling', '', { force: 'plain' })
+
+  assert.equal(inserts.count, 0)
+  assert.equal(inlineResult, 'refused')
+  assert.equal(plainResult, 'refused')
+  assert.deepEqual(roots.map((block) => plainText(block.content)), ['query result'])
+})
+
+test('document-scope block selection plain paste still inserts a sibling', () => {
+  const { ops, roots, inserts } = blockSelectionHarness('document')
+
+  const result = ops.pasteIntoSelection(null, 'pasted sibling', '', { force: 'plain' })
+
+  assert.equal(result, 'pasted')
+  assert.equal(inserts.count, 1)
+  assert.deepEqual(roots.map((block) => plainText(block.content)), ['document row', 'pasted sibling'])
 })
 
 test('rich inline payload passes marks and reference atom through the same replacement entry', () => {

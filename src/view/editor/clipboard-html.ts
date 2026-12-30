@@ -339,21 +339,34 @@ function tableRowsOf(node: HtmlNode, note?: (kind: string) => void): ParsedBlock
   return rows
 }
 
-function listBlocks(node: HtmlNode, note?: (kind: string) => void): ParsedBlock[] {
+function listBlocks(node: HtmlNode, note: (kind: string) => void): ParsedBlock[] {
   const out: ParsedBlock[] = []
   const items = node.kids.filter((c): c is HtmlNode => typeof c !== 'string' && c.tag === 'li')
   items.forEach((item, index) => {
-    const inline: ParsedInline[] = []
+    const inline: ParsedInline[] = node.tag === 'ol' ? [text(`${index + 1}. `)] : []
+    const children: ParsedBlock[] = []
+    let afterStructure = false
+    let segment: ParsedInline[] = []
+    const flushSegment = () => {
+      if (segment.length === 0) return
+      if (afterStructure) children.push({ inline: segment, children: [] })
+      else inline.push(...segment)
+      segment = []
+    }
     for (const child of item.kids) {
-      if (typeof child === 'string') pushInline(inline, child)
+      if (typeof child === 'string') pushInline(segment, child)
       // 表格嵌在行内位置没有容器落点：沿既有口径压成行内文本（顶层表格在 convert 里成容器）
-      else if (STRUCTURE_TAGS[child.tag] !== true || child.tag === 'table') inlineOfNodes([child], {}, inline, note)
+      else if (STRUCTURE_TAGS[child.tag] !== true || child.tag === 'table') inlineOfNodes([child], {}, segment, note)
+      else {
+        flushSegment()
+        afterStructure = true
+        if (LIST.test(child.tag)) children.push(...listBlocks(child, note))
+        else convert([child], children, [], note)
+      }
     }
-    if (node.tag === 'ol') inline.unshift(text(`${index + 1}. `))
     const block: ParsedBlock = { inline, children: [] }
-    for (const child of item.kids) {
-      if (typeof child !== 'string' && LIST.test(child.tag)) block.children.push(...listBlocks(child, note))
-    }
+    flushSegment()
+    block.children = children
     out.push(block)
   })
   return out

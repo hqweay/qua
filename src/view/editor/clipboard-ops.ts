@@ -147,6 +147,7 @@ export class ClipboardOps {
     // 区间选中＝先删后贴，插入点就是范围起点；两步在**同一笔**内容写里落
     const at = cut ? Math.min(cut.from, cut.to) : offset
     const cutTo = cut ? Math.max(cut.from, cut.to) : offset
+    const selection = this.crossSelection()
     /**
      * 纯 URL 档（在 `((id))` 记号与文本之前）：整段恰好是一条外链 ⇒ 贴成 link 原子，
      * 不落成文字。同块区间选中被替换时，选区文字成为这枚链接的显示文本（选区为空
@@ -154,6 +155,16 @@ export class ClipboardOps {
      */
     const bare = bareExternalUrl(text)
     if (bare) {
+      if (selection) {
+        const snapshot = inlineSelectionSnapshot(this.ed.doc, selection, (selectedId) => this.ed.store.find(selectedId))
+        if (!snapshot) return
+        const anchor = snapshot.text.trim()
+        const inserted = linkRunOf(bare, anchor === '' ? undefined : snapshot.text)
+        if (this.replaceCrossSelection([inserted], selection) && anchor === '') {
+          this.ed.events.onPastedLinkTitle?.(inserted.id)
+        }
+        return
+      }
       const anchor = cut ? plainText(sliceRuns(loc.block.content, at, cutTo)).trim() : ''
       const inserted = linkRunOf(bare, anchor)
       this.commitLinkReplace(loc, at, cutTo, inserted, anchor === '' ? inserted.id : null)
@@ -168,7 +179,6 @@ export class ClipboardOps {
      */
     const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
     const runs = lines.map(lineRuns)
-    const selection = this.crossSelection()
     if (selection) {
       this.pasteLinesOverCrossSelection(runs, selection)
       return
@@ -675,7 +685,8 @@ export class ClipboardOps {
   }
 
   /** 新块插到 `afterId` 后面（同级位；日记根的兄弟位按整片森林算，不是本视图的 roots） */
-  private insertBlocksAfter(afterId: string, blocks: Block[]): 'pasted' | 'gone' {
+  private insertBlocksAfter(afterId: string, blocks: Block[]): 'pasted' | 'gone' | 'refused' {
+    if (this.ed.structuralScope === 'roots') return 'refused'
     if (blocks.length === 0) return 'gone'
     const floc = locate({ roots: this.ed.store.blocks }, afterId)
     if (!floc) return 'gone'
