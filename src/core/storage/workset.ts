@@ -180,6 +180,7 @@ export class Workset {
     const keep = new Set<string>()
     for (const id of this.ids) if (this.store.isLoaded(id)) keep.add(id)
     this.ids = keep
+    for (const id of this.complete) if (!keep.has(id)) this.complete.delete(id)
     this.rows = {
       ...this.rows,
       blocks: this.rows.blocks.filter((r) => keep.has(idOf(r))),

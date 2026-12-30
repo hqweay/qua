@@ -128,25 +128,40 @@ test('① 内容/属性编辑 ⇒ 源块的 prune＋upsert 与全量重建一致
 })
 
 test('② 删除/恢复 ⇒ 整棵子树进 prune（含已不可见的块）', () => {
-  const { store, ws } = fixture()
-  ws.loadDoc(rows([row('day'), row('parent', 'day'), row('child', 'parent')]), ['day'])
-  ws.loadBlocks(rows([row('TAG_A')]), true)
+  const { store, ws, kb } = fixture()
+  const refContent = (id: string) => JSON.stringify([{ t: 'ref', id: `ref-${id}`, to: 'target' }])
+  ws.loadDoc(rows([
+    row('day'),
+    row('parent', 'day', null, { content: refContent('parent') }),
+    row('child', 'parent', null, { content: refContent('child') }),
+    row('target'),
+  ]), ['day', 'target'])
 
-  // 软删 parent：子树（parent＋child）的旧关系行都要清——child 自己没被点名
-  const removeOps = [{ e: 'block' as const, id: 'parent', op: 'exist' as const, state: 'deleted' as const, at: 3 }]
-  let writes = relationWritesOf(store, ws.completeIds(), removeOps)
-  const pruned = writes
+  // 真实事务先把整棵子树退场：parent 与 child 的旧关系行都要清。
+  const removed = kb.tx((tx) => tx.remove('parent'))
+  const removeWrites = ws.relationWritesFor(removed.ops)
+  const pruned = removeWrites
     .filter((w) => w.table === 'BlockRelation' && w.op === 'delete')
     .map((w) => String((w.key as Record<string, unknown>).from_id))
-  assert.ok(pruned.includes('parent') && pruned.includes('child'), '子块的旧关系行必须一起清')
+  assert.deepEqual(pruned.sort(), ['child', 'parent'], '子块的旧关系行必须一起清')
 
-  // 恢复：同一批形状（子树可见块重铺）
-  writes = relationWritesOf(store, ws.completeIds(), [
-    { e: 'block' as const, id: 'parent', op: 'exist' as const, state: 'present' as const, at: 4 },
-  ])
-  const upserts = writes.filter((w) => w.table === 'BlockRelation' && w.op === 'upsert')
-  assert.ok(upserts.length >= 0)
-  void store
+  // 再经真实 restore 事务：整棵可见子树的边应按恢复后的森林重铺。
+  const restored = kb.tx((tx) => tx.restore('parent'))
+  const restoreWrites = ws.relationWritesFor(restored.ops)
+  const upserts = restoreWrites.filter((w) => w.table === 'BlockRelation' && w.op === 'upsert')
+  assert.deepEqual(relationsOf(restoreWrites), baselineRelations(store.blocks, ['parent', 'child']), '恢复后的边与全量重建一致')
+  assert.deepEqual(
+    upserts.map((w) => {
+      const key = w.key as Record<string, unknown>
+      const values = w.values as Record<string, unknown>
+      return [key.from_id, key.to_id, key.kind, values.from_root, values.count]
+    }).sort(([left], [right]) => String(left).localeCompare(String(right))),
+    [
+      ['child', 'target', 'inline', 'day', 1],
+      ['parent', 'target', 'inline', 'day', 1],
+    ],
+    '恢复必须重铺父块与子块各自的引用边及 from_root/count',
+  )
 })
 
 test('③ 可见但祖先链不完整的源块：整批不动（不 prune、不 upsert）', () => {

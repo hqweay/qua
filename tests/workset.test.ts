@@ -47,6 +47,38 @@ test('装一个 Doc：store 只含该子树，别的块不存在', () => {
   assert.equal(store.isLoaded('s'), false)
 })
 
+test('淘汰只清除离开工作集的 complete 覆盖，裸重装不继承旧完整链', () => {
+  const { ws } = fixture()
+  ws.loadDoc(rows([
+    row('page-a'), row('child-a', 'page-a'),
+    row('page-b'), row('child-b', 'page-b'),
+  ]), ['page-a', 'page-b'])
+  assert.equal(ws.isComplete('child-a'), true)
+  assert.equal(ws.isComplete('child-b'), true)
+
+  ws.pin(['page-b', 'child-b'])
+  const evicted = ws.trim(2)
+  ws.unpin(['page-b', 'child-b'])
+  assert.equal(evicted, 2)
+  assert.equal(ws.isLoaded('page-a'), false)
+  assert.equal(ws.isLoaded('child-a'), false)
+  assert.equal(ws.isComplete('page-a'), false)
+  assert.equal(ws.isComplete('child-a'), false)
+  assert.equal(ws.isLoaded('page-b'), true)
+  assert.equal(ws.isLoaded('child-b'), true)
+  assert.equal(ws.isComplete('page-b'), true, '仍驻留的完整祖先覆盖必须保留')
+  assert.equal(ws.isComplete('child-b'), true, '仍驻留的完整子块覆盖必须保留')
+
+  const content = [{ id: 'r1', t: 'ref', to: 'target', label: 'Target' }]
+  ws.loadBlocks(rows([{ ...row('child-a', 'page-a'), content: JSON.stringify(content) }]))
+  assert.equal(ws.isLoaded('child-a'), true)
+  assert.equal(ws.isComplete('child-a'), false, '裸块重装不带父链，不能恢复 complete')
+  const writes = ws.relationWritesFor([{
+    e: 'block', id: 'child-a', op: 'upsert', value: { content }, at: 1,
+  }])
+  assert.equal(writes.some((w) => w.table === 'BlockRelation' && w.op === 'upsert'), false, '不能凭旧 complete 生成错误 from_root')
+})
+
 test('再装一块：已加载块的对象身份不变，新块按行接进工作集', () => {
   const { store, ws } = fixture()
   ws.loadDoc(rows([row('p'), row('a', 'p'), row('b', 'p', 'a')]), ['p'])
