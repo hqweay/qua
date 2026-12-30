@@ -1,7 +1,7 @@
 /**
  * 日记命令：翻日与「回今日」。
  */
-import { insertJournalDay, isJournal, JOURNAL_REVIEW_DEFAULT_DAYS, journalDate, journalId, shiftISO, todayISO, type Block, type OpenAction, type SecLayout, type ShellCol } from '../../core/index.ts'
+import { insertJournalDay, isJournal, isJournalDate, JOURNAL_REVIEW_DEFAULT_DAYS, journalDate, journalId, shiftISO, todayISO, type Block, type OpenAction, type SecLayout, type ShellCol } from '../../core/index.ts'
 import type { App } from '../../core/infra/ports.ts'
 import { anchorFeedShells, feedVisibleBlocks, loadFeedWindow } from '../feed-window.ts'
 import { rootsFor, rootsForMany } from './roots.ts'
@@ -24,7 +24,7 @@ export function journalCommands(
   d: PageDeps,
 ): Pick<App, 'journalToday' | 'journalShift' | 'journalReview' | 'journalShellWrite' | 'openJournal'> & {
   /** 命令层的幂等物化入口（单测钉顶层 ord 不撞车；不经 App 门面暴露） */
-  ensureJournal: (date: string) => string
+  ensureJournal: (date: string) => string | null
 } {
   /**
    * 幂等物化：库里没有这一天的**活块**才创建（一点 op）。
@@ -32,7 +32,8 @@ export function journalCommands(
    * ⚠️ 删掉的同一天会以软删块留在原位，而 id 由日期确定性派生 ⇒ 再打开必须
    *    **复活那一块**。新建会得到两个同 id 的块，之后所有按 id 的读都只看得到先序第一个。
    */
-  const ensure = (date: string): string => {
+  const ensure = (date: string): string | null => {
+    if (!isJournalDate(date)) return null
     const id = journalId(date)
     if (d.kb.get(id)) return id
     /**
@@ -62,6 +63,7 @@ export function journalCommands(
    * catalog 说这一天不存在 ⇒ 物化（同步）再继续。软删的天装载后复活。
    */
   const ensureLoaded = (date: string, then: (id: string) => void): void => {
+    if (!isJournalDate(date)) return
     const id = journalId(date)
     if (d.kb.get(id)) {
       const rec = d.kb.journalRecord(date)
@@ -70,7 +72,8 @@ export function journalCommands(
       return
     }
     if (d.kb.journalRecord(date) === undefined) {
-      then(ensure(date))
+      const ensured = ensure(date)
+      if (ensured) then(ensured)
       return
     }
     d.loadDocThen([id], () => {
@@ -138,6 +141,7 @@ export function journalCommands(
    * 已存在但未装载 ⇒ 先装载。非中心落点要的是「打开对象」，仍走幂等物化/恢复。
    */
   const openDay = (date: string, place: OpenAction = 'center'): void => {
+    if (!isJournalDate(date)) return
     const id = journalId(date)
     const loaded = d.kb.get(id)
     if (loaded) {

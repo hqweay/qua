@@ -21,6 +21,7 @@ import {
   effectiveWeekStart,
   festivalShortOf,
   getCalendarDisplayPrefs,
+  isJournalDate,
   isoWeekNumberForWeek,
   todayISO,
 } from '../../core/index.ts'
@@ -29,6 +30,13 @@ import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
 import { CalendarFitter } from './calendar-fit.ts'
+
+/** 只给翻月设边界，不能把半开日期区间的次日截回当天。 */
+export function monthGridMonthAfter(month: string, delta: number): string | null {
+  if (!isJournalDate(`${month}-01`)) return null
+  const next = shiftMonth(month, delta)
+  return isJournalDate(`${next}-01`) ? next : null
+}
 
 export interface MonthGridOpts {
   /** 初始显示的月份（`YYYY-MM-DD` 或 `YYYY-MM`）；缺省＝本月。跳转类入口从当前锚月开窗，不从今天开 */
@@ -76,6 +84,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
 
   /** 当前显示的月份（`YYYY-MM`；视图状态，不入库：翻月是本次查看的一部分，不是配置） */
   let cursor = (opts.initial ?? todayISO()).slice(0, 7)
+  if (!isJournalDate(`${cursor}-01`)) cursor = todayISO().slice(0, 7)
 
   let label: HTMLButtonElement | null = null
   let prev: HTMLButtonElement | null = null
@@ -176,15 +185,19 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       cell.addEventListener('click', (e) => opts.onPick(date, e))
       return cell
     })
-  const weekRowFor = (monday: string): HTMLButtonElement =>
+  const weekRowFor = (monday: string, canPick: boolean): HTMLButtonElement =>
     weekRows.take(monday, () => {
       const row = document.createElement('button')
       row.type = 'button'
       row.className = 'cal-cell cal-weekrow'
-      row.dataset.date = monday
-      row.dataset.tip = monday
-      row.setAttribute('aria-label', opts.dayLabel(monday))
-      row.addEventListener('click', (e) => opts.onPick(monday, e))
+      if (canPick) {
+        row.dataset.date = monday
+        row.dataset.tip = monday
+        row.setAttribute('aria-label', opts.dayLabel(monday))
+        row.addEventListener('click', (e) => opts.onPick(monday, e))
+      } else {
+        row.disabled = true
+      }
       return row
     })
   const padFor = (i: number): HTMLSpanElement => {
@@ -245,6 +258,8 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     desired.push(...headers)
 
     const today = todayISO()
+    if (prev) prev.disabled = monthGridMonthAfter(cursor, -1) === null
+    if (next) next.disabled = monthGridMonthAfter(cursor, 1) === null
     const selected = opts.selected?.(cursor) ?? null
     const cells = new Map<string, HTMLButtonElement>()
     const weeks = monthCells(cursor, weekStart)
@@ -260,28 +275,30 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     if (opts.pickWeek) {
       weeks.forEach((week, wi) => {
         pushWeekNum(wi, week)
-        const row = weekRowFor(week[0]!)
+        const monday = week[0]!
+        const canPick = isJournalDate(monday)
+        const row = weekRowFor(monday, canPick)
+        if (canPick) cells.set(monday, row)
         const spans: HTMLSpanElement[] = []
         for (const date of week) {
           const s = document.createElement('span')
           s.className = 'cal-weekdaynum'
-          s.textContent = String(Number(date.slice(8, 10)))
+          s.textContent = isJournalDate(date) ? String(Number(date.slice(8, 10))) : ''
           if (date.slice(0, 7) !== cursor) s.dataset.out = '1'
           if (date === today) s.dataset.today = '1'
           spans.push(s)
         }
         row.replaceChildren(...spans)
-        cells.set(week[0]!, row)
         desired.push(row)
       })
-      weekRows.retain(cells.keys())
+      weekRows.retain(weeks.map((week) => week[0]!))
     } else {
       let padIdx = 0
       weeks.forEach((week, wi) => {
         pushWeekNum(wi, week)
         for (const date of week) {
           const out = date.slice(0, 7) !== cursor
-          if (out && opts.outOfMonth === 'blank') {
+          if (!isJournalDate(date) || (out && opts.outOfMonth === 'blank')) {
             // 月外的空格：不可点、不画数字（它只是占位，让 1 号落在正确的星期几）
             desired.push(padFor(padIdx++))
             continue
@@ -319,7 +336,9 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   }
 
   const step = (delta: number): void => {
-    cursor = shiftMonth(cursor, delta)
+    const nextMonth = monthGridMonthAfter(cursor, delta)
+    if (!nextMonth) return
+    cursor = nextMonth
     paint()
   }
   prev?.addEventListener('click', () => step(-1))
@@ -328,7 +347,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   paint()
 
   const goTo = (month: string): void => {
-    if (month === cursor) return
+    if (!isJournalDate(`${month}-01`) || month === cursor) return
     cursor = month
     paint()
   }
