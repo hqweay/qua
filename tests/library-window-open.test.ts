@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { registerHooks } from 'node:module'
 import ts from 'typescript'
 import { MANIFEST_FILE, REGISTRY_VERSION, serializeManifest } from '../src/core/identity/library.ts'
-import { saveRegistry, type RegistryIo } from '../electron/library/registry.ts'
+import { libraryDir, loadRegistry, saveRegistry, type RegistryIo } from '../electron/library/registry.ts'
 
 const electronStub = `
 export class BrowserWindow {}
@@ -19,9 +19,10 @@ export const contextBridge = {}
 export const dialog = {}
 export const globalShortcut = {}
 globalThis.__quaIpcListeners = new Map()
+globalThis.__quaIpcHandlers = new Map()
 export const ipcMain = {
   on(channel, listener) { globalThis.__quaIpcListeners.set(channel, listener) },
-  handle() {},
+  handle(channel, listener) { globalThis.__quaIpcHandlers.set(channel, listener) },
   removeHandler() {},
 }
 export const ipcRenderer = {}
@@ -58,6 +59,11 @@ registerHooks({
 })
 const { LibraryManager } = await import('../electron/library/windows.ts')
 
+type GlobalTestState = typeof globalThis & {
+  __quaIpcHandlers: Map<string, (...args: unknown[]) => unknown>
+}
+const globalState = globalThis as GlobalTestState
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => { resolve = done })
@@ -81,9 +87,11 @@ function fixture(ids: readonly string[]) {
 
 function fakeKernel() {
   const calls: string[] = []
+  const shutdownCalls: string[] = []
   const starts: ReturnType<typeof deferred<{ ok: true; restoreErrors: [] } | { ok: false; error: string }>>[] = []
   return {
     calls,
+    shutdownCalls,
     starts,
     start(init: { id: string }) {
       calls.push(init.id)
@@ -91,6 +99,7 @@ function fakeKernel() {
       starts.push(pending)
       return pending.promise
     },
+    async shutdown(id: string) { shutdownCalls.push(id) },
   }
 }
 
@@ -197,4 +206,137 @@ test('different-library opens proceed independently', async (t) => {
   assert.equal(b.status, 'ok')
   assert.equal(created.length, 2)
   assert.notEqual(created[0]!.id, created[1]!.id)
+})
+
+test('concurrent create with the same id rejects the duplicate and registers one window', async (t) => {
+  const { root, io } = fixture([])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager, created } = makeManager(io, kernel)
+  manager.installIpc()
+
+  const createLibrary = globalState.__quaIpcHandlers.get('qua:library/create')!
+  type CreateReply = { status: 'ok' } | { status: 'failed'; failure: { reason: string } }
+  const first = createLibrary({}, ids[0], 'first name', undefined) as Promise<CreateReply>
+  const duplicate = createLibrary({}, ids[0], 'second name', undefined) as Promise<CreateReply>
+  for (const pending of kernel.starts) pending.resolve({ ok: true, restoreErrors: [] })
+  const [firstResult, duplicateResult] = await Promise.all([first, duplicate])
+
+  assert.equal(firstResult.status, 'ok')
+  assert.equal(duplicateResult.status, 'failed', 'one id cannot create a second host/window')
+  if (duplicateResult.status === 'failed') assert.equal(duplicateResult.failure.reason, 'identity-conflict')
+  assert.equal(kernel.calls.length, 1)
+  assert.equal(created.length, 1)
+  assert.deepEqual(manager.registry.registry.libraries.map(({ id, name }) => ({ id, name })), [{ id: ids[0], name: 'first name' }])
+})
+
+test('create refuses a registered id without changing its path or host', async (t) => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager, created } = makeManager(io, kernel)
+  const originalPath = libraryDir(io, manager.registry.registry.libraries[0]!)
+
+  const creating = manager.create(ids[0], 'replacement name')
+  for (const pending of kernel.starts) pending.resolve({ ok: true, restoreErrors: [] })
+  const result = await creating
+
+  assert.equal(result.status, 'failed')
+  if (result.status === 'failed') assert.equal(result.failure.reason, 'identity-conflict')
+  assert.deepEqual(kernel.calls, [], 'existing identities are rejected before KernelRegistry.start')
+  assert.equal(created.length, 0)
+  assert.equal(libraryDir(io, manager.registry.registry.libraries[0]!), originalPath, 'duplicate create leaves the registry path intact')
+})
+
+test('openAt still moves a missing registered directory under the same library id', async (t) => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const originalPath = libraryDir(io, loadRegistry(io).registry.libraries[0]!)
+  const movedPath = join(root, 'moved-library')
+  renameSync(originalPath, movedPath)
+  const kernel = fakeKernel()
+  const { manager, created } = makeManager(io, kernel)
+
+  const opening = manager.openAt(movedPath)
+  assert.deepEqual(kernel.calls, [ids[0]])
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  const result = await opening
+
+  assert.equal(result.status, 'ok')
+  assert.equal(libraryDir(io, manager.registry.registry.libraries[0]!), movedPath)
+  assert.equal(created.length, 1)
+})
+
+test('concurrent creates with different ids merge against the current registry', async (t) => {
+  const { root, io } = fixture([])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager } = makeManager(io, kernel)
+
+  const first = manager.create(ids[0], 'first')
+  const second = manager.create(ids[1], 'second')
+  kernel.starts[1]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await second).status, 'ok')
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await first).status, 'ok')
+
+  assert.deepEqual(manager.registry.registry.libraries.map((entry) => entry.id).sort(), [...ids].sort())
+})
+
+test('an open completing after another create preserves the newly registered id', async (t) => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager } = makeManager(io, kernel)
+
+  const opening = manager.open(ids[0])
+  const creating = manager.create(ids[1], 'new library')
+  kernel.starts[1]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await creating).status, 'ok')
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await opening).status, 'ok')
+
+  assert.deepEqual(manager.registry.registry.libraries.map((entry) => entry.id).sort(), [...ids].sort())
+})
+
+test('an in-flight open cannot resurrect an id removed before host start completes', async (t) => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager, created } = makeManager(io, kernel)
+
+  const opening = manager.open(ids[0])
+  assert.equal((await manager.remove(ids[0])).status, 'ok')
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  const result = await opening
+
+  assert.equal(result.status, 'failed', 'the loaded registry snapshot is stale after remove')
+  assert.deepEqual(manager.registry.registry.libraries, [])
+  assert.deepEqual(kernel.shutdownCalls, [ids[0], ids[0]], 'late-start host is shut down after remove already ran')
+  assert.equal(created.length, 0)
+})
+
+test('an in-flight open does not restore the old path after openAt migrates a missing directory', async (t) => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const originalPath = libraryDir(io, loadRegistry(io).registry.libraries[0]!)
+  const kernel = fakeKernel()
+  const { manager, created } = makeManager(io, kernel)
+
+  const opening = manager.open(ids[0])
+  const movedPath = join(root, 'moved-during-open')
+  renameSync(originalPath, movedPath)
+  const movingOpen = manager.openAt(movedPath)
+  assert.equal(kernel.starts.length, 1, 'openAt coalesces with the original in-flight open')
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await opening).status, 'failed', 'old host path is rejected after registry path changes')
+  assert.equal((await movingOpen).status, 'failed')
+  assert.equal(libraryDir(io, manager.registry.registry.libraries[0]!), movedPath)
+  assert.deepEqual(kernel.shutdownCalls, [ids[0]])
+  assert.equal(created.length, 0)
+
+  const retry = manager.openAt(movedPath)
+  kernel.starts[1]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await retry).status, 'ok', 'the moved library remains openable on retry')
+  assert.equal(libraryDir(io, manager.registry.registry.libraries[0]!), movedPath)
 })

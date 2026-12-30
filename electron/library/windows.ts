@@ -195,29 +195,43 @@ export class LibraryManager {
 
   private async openFromRegistry(id: string, blockId?: string): Promise<OpenResult> {
     const loaded = loadRegistry(this.deps.io)
-    let entry = loaded.registry.libraries.find((l) => l.id === id)
+    const entry = loaded.registry.libraries.find((l) => l.id === id)
     if (!entry) return { status: 'failed', failure: { reason: 'not-a-library', dir: id } }
 
-    let registry = loaded.registry
-    let dir = libraryDir(this.deps.io, entry)
+    const registeredDir = libraryDir(this.deps.io, entry)
+    let dir = registeredDir
     if (!hasLibraryManifest(dir)) {
       const copies = findLibraryDirsById(this.deps.io, id)
       if (copies.length !== 1) {
         return { status: 'failed', failure: { reason: 'missing', dir, copies: copies.length } }
       }
       dir = copies[0]!
-      entry = { ...entry, path: dir }
-      registry = { ...registry, libraries: registry.libraries.map((l) => (l.id === id ? entry! : l)) }
     }
 
     const started = await this.startHost(id, dir, entry.name)
     if (!started.ok) return { status: 'failed', failure: started.failure }
     if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir } }
 
-    saveRegistry(this.deps.io, markOpened(registry, id))
+    const latest = loadRegistry(this.deps.io).registry
+    const latestEntry = latest.libraries.find((item) => item.id === id)
+    if (!latestEntry) {
+      await this.deps.kernel.shutdown(id)
+      return { status: 'failed', failure: { reason: 'not-a-library', dir: registeredDir } }
+    }
+    const latestDir = libraryDir(this.deps.io, latestEntry)
+    if (latestDir !== registeredDir && latestDir !== dir) {
+      await this.deps.kernel.shutdown(id)
+      return { status: 'failed', failure: { reason: 'identity-conflict', dir: latestDir, manifestId: id } }
+    }
+    const resolvedEntry = latestDir === dir ? latestEntry : { ...latestEntry, path: dir }
+    const next = {
+      ...latest,
+      libraries: latest.libraries.map((item) => item.id === id ? resolvedEntry : item),
+    }
+    saveRegistry(this.deps.io, markOpened(next, id))
     this.deps.onRegistryChanged?.()
     this.deps.onActive?.(id)
-    const win = this.deps.createWindow(id, entry.name, blockId)
+    const win = this.deps.createWindow(id, resolvedEntry.name, blockId)
     this.windows.set(id, win)
     this.bind(win, id)
     return { status: 'ok', window: win }
@@ -229,11 +243,16 @@ export class LibraryManager {
     parentDir?: string,
     restoreName?: string,
   ): Promise<{ status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure }> {
+    const requestedDir = parentDir ?? join(this.deps.io.reposDir, libraryDirName(name, id))
     if (this.quitRequested) {
-      return { status: 'failed', failure: { reason: 'quit-in-progress', dir: parentDir ?? join(this.deps.io.reposDir, libraryDirName(name, id)) } }
+      return { status: 'failed', failure: { reason: 'quit-in-progress', dir: requestedDir } }
     }
+    if (this.opening.has(id)) return { status: 'failed', failure: { reason: 'identity-conflict', dir: requestedDir, manifestId: id } }
     const loaded = loadRegistry(this.deps.io)
-    let dir = parentDir ?? join(this.deps.io.reposDir, libraryDirName(name, id))
+    if (loaded.registry.libraries.some((entry) => entry.id === id)) {
+      return { status: 'failed', failure: { reason: 'identity-conflict', dir: requestedDir, manifestId: id } }
+    }
+    let dir = requestedDir
     if (!parentDir) {
       for (const suffixLen of [8, 12, 16, 32]) {
         if (!existsSync(dir)) break
@@ -244,13 +263,34 @@ export class LibraryManager {
     if (assessLibraryPath(dir, process.platform).zone === 'too-deep') {
       return { status: 'failed', failure: { reason: 'path-too-deep', dir } }
     }
+
+    const job = this.createFresh(id, name, dir, restoreName)
+    this.opening.set(id, job)
+    try {
+      return await job
+    } finally {
+      if (this.opening.get(id) === job) this.opening.delete(id)
+    }
+  }
+
+  private async createFresh(
+    id: string,
+    name: string,
+    dir: string,
+    restoreName: string | undefined,
+  ): Promise<OpenResult> {
     const started = await this.startHost(id, dir, name, restoreName)
     if (!started.ok) return { status: 'failed', failure: started.failure }
     if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir } }
 
+    const registry = loadRegistry(this.deps.io).registry
+    if (registry.libraries.some((entry) => entry.id === id)) {
+      await this.deps.kernel.shutdown(id)
+      return { status: 'failed', failure: { reason: 'identity-conflict', dir, manifestId: id } }
+    }
     const entry: LibraryEntry = { id, name, path: dir }
     const next = markOpened(
-      { ...loaded.registry, libraries: [...loaded.registry.libraries.filter((l) => l.id !== id), entry] },
+      { ...registry, libraries: [...registry.libraries, entry] },
       id,
     )
     saveRegistry(this.deps.io, next)

@@ -3866,7 +3866,7 @@ export const MSG = {
   'library.fail.notALibrary': '这个目录不是一个 Qua 库',
   'library.fail.missing': '这个库的目录不在了：{dir}。可以在「加入已有库…」里选它现在的位置。',
   'library.fail.badManifest': '这个目录的库标记读不懂（可能是别的版本）',
-  'library.fail.identityConflict': '这个目录是另一个库的副本',
+  'library.fail.identityConflict': '这个目录或库标识与已有库冲突',
   'library.fail.tooNew': '这个库是更新的版本写的（schema v{version}），请用新版打开',
   'library.fail.corrupt': '这个库的版本号坏了，无法判断能不能读',
   'library.fail.migrateFailed': '这个库升级失败，已保留原样：{detail}',

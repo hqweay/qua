@@ -645,7 +645,7 @@ export const EN4 = {
   'library.fail.notALibrary': 'This directory is not a Qua library',
   'library.fail.missing': 'This library folder is missing: {dir}. Use "Add existing library..." to point at its current location.',
   'library.fail.badManifest': 'The library marker in this directory cannot be read (possibly a different version)',
-  'library.fail.identityConflict': 'This directory is a copy of another library',
+  'library.fail.identityConflict': 'This directory or library ID conflicts with an existing library',
   'library.fail.tooNew': 'This library was written by a newer version (schema v{version}); please open it with a newer app',
   'library.fail.corrupt': 'The version number of this library is corrupt; cannot determine whether it can be read',
   'library.fail.migrateFailed': 'Failed to upgrade this library; it has been left unchanged: {detail}',
