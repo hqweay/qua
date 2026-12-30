@@ -272,7 +272,7 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
         // 问不到窄读面（web／桥缺方法）⇒ 没有这个能力，别开一个永远空的面板
         if (state === undefined) throw new Error('ocr state unavailable')
         if (state !== null && !needsOcr(state, deps.rev)) {
-          deps.cache.merge(new Map(), [hash])
+          deps.cache.merge(new Map([[hash, state.text ?? '']]), [hash])
           return
         }
       }

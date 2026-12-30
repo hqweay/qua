@@ -14,6 +14,42 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+test('recognizeNow 冷读只补当前图片的已存原文，空白图不重算，旧版结果重新识别', async () => {
+  const cache = createOcrTextCache()
+  const recognized: string[] = []
+  const saved: unknown[] = []
+  const manager = createOcrManager({
+    port: {
+      recognize: async (url) => {
+        recognized.push(url)
+        return [{ text: '新版', confidence: 1 }]
+      },
+      recognizeBytes: async () => assert.fail('unexpected byte recognition'),
+      dispose() {},
+    },
+    store: {
+      gap: async () => assert.fail('single image must not page through the library'),
+      state: async (hash) => ({ text: hash === 'blank' ? '' : '原文\nabc', rev: hash === 'old' ? 1 : 2 }),
+    },
+    rev: 2,
+    urlOf: (hash) => hash,
+    cache,
+    commit: async (rows) => { saved.push(...rows) },
+  })
+
+  await manager.recognizeNow('image')
+  assert.equal(cache.get('image'), '原文\nabc')
+  assert.equal(cache.get('blank'), undefined)
+  await manager.recognizeNow('blank')
+  assert.equal(cache.get('blank'), '')
+  await manager.recognizeNow('old')
+  assert.equal(cache.get('old'), '新版')
+  assert.equal(cache.get('image'), '原文\nabc')
+  assert.deepEqual(recognized, ['old'])
+  assert.deepEqual(saved, [{ hash: 'old', text: '新版', rev: 2 }])
+  manager.dispose()
+})
+
 test('dispose rejects queued one-shot OCR requests after the active request settles', async () => {
   const active = deferred<OcrLine[]>()
   const started = deferred<void>()
