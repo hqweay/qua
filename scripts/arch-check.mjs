@@ -4832,6 +4832,9 @@ const blankComments = (s) =>
         if (name === 'queryIds') {
           hits.push(`${rel(file)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} 仍调用已删除的可选 queryIds 契约（批量判定统一走 matchIds）`)
         }
+        if (name === 'evaluateQueryPage' || name === 'evaluateQueryPageIds') {
+          hits.push(`${rel(file)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} 生产路径仍调用旧页求值 ${name}（分页只走 QueryPaginator）`)
+        }
       }
       ts.forEachChild(node, visit)
     }
