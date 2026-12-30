@@ -23,7 +23,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import {
   BACKUPS_DIR,
   DB_CONTENT_TABLES,
@@ -104,10 +104,13 @@ export function snapshotLibrary(db: Db, libraryDir: string, label: string): stri
   if (!/^[a-z0-9-]{1,40}$/.test(label)) throw new Error(`bad snapshot label: ${label}`)
   const dir = join(libraryDir, BACKUPS_DIR)
   mkdirSync(dir, { recursive: true })
-  // VACUUM INTO 不吃参数绑定 ⇒ 只能拼字面量；路径里唯一要逃的字符是单引号（翻倍）
-  const target = join(dir, `${Date.now()}-${label}.db`).replace(/'/g, "''")
-  db.exec(`vacuum into '${target}'`)
-  return target
+  let at = Date.now()
+  let file = join(dir, `${at}-${label}.db`)
+  // 用户可连续备份。迁移与恢复的回退快照若撞名，必须让调用方中止。
+  while (label === 'manual' && existsSync(file)) file = join(dir, `${++at}-${label}.db`)
+  // VACUUM INTO 不吃参数绑定，路径里的单引号必须翻倍。
+  db.exec(`vacuum into '${file.replace(/'/g, "''")}'`)
+  return file
 }
 
 /**

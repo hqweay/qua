@@ -23,6 +23,7 @@ import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, META_KEYS } from '../src/core/
 import { openSession } from '../src/kernel/library/session.ts'
 import { restoreFromBackup, listBackups } from '../src/kernel/library/restore.ts'
 import { readMeta } from '../src/kernel/library/meta.ts'
+import { snapshotLibrary, type Db } from '../src/kernel/library/sqlite.ts'
 
 const dirs: string[] = []
 function tmpRoot(): string {
@@ -182,6 +183,39 @@ test('restoreFromBackup：快照文件不存在 ⇒ 失败，且主库**一个�
 })
 
 /* ------------------------------------------------------------ 快照列表 */
+
+test('same-millisecond snapshots keep both versions and remain restorable', () => {
+  const root = tmpRoot()
+  const { dir } = makeLibrary(root, 'e'.repeat(32), 'v1')
+  const live = new DatabaseSync(join(dir, DB_FILE))
+  const now = Date.now
+  let first: string
+  let second: string
+  try {
+    Date.now = () => 50_000
+    first = snapshotLibrary(live as Db, dir, 'manual')
+    live.prepare('update settings set value = ? where key = ?').run('v2', 'marker')
+    second = snapshotLibrary(live as Db, dir, 'manual')
+  } finally {
+    Date.now = now
+    live.close()
+  }
+
+  assert.notEqual(first!, second!, 'same timestamp and label must not target the same file')
+  const backups = listBackups(dir)
+  assert.equal(backups.length, 2, 'both successful snapshots remain in the recoverable list')
+  assert.deepEqual(backups.map((b) => b.label), ['manual', 'manual'])
+  assert.deepEqual(backups.map((b) => b.at), [50_001, 50_000], 'the later same-ms capture sorts after the first')
+  const firstDb = new DatabaseSync(first!)
+  const firstMarker = (firstDb.prepare('select value from settings where key = ?').all('marker') as { value: string }[])[0]?.value
+  firstDb.close()
+  assert.equal(firstMarker, 'v1', 'the first backup bytes are retained')
+
+  const restored = restoreFromBackup(dir, first!)
+  assert.equal(restored.status, 'ok', `the earlier colliding-time snapshot remains restorable: ${JSON.stringify(restored)}`)
+  assert.equal(markerOf(dir), 'v1', 'restore returns the first snapshot content')
+  assert.equal(listBackups(dir).some((b) => b.file === second), true, 'the second snapshot remains available after restore')
+})
 
 test('listBackups：按时间**倒序**（最近的在最前），且只认 .db', () => {
   const root = tmpRoot()
