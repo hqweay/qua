@@ -4930,6 +4930,10 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     page.locator('.layer-item[data-id^="core.editor/insert-image|"]').click(),
   ])
   assert(Boolean(chooser), '斜杠菜单选「图片」应打开文件选择器')
+  const assetsBefore = await page.evaluate(() => {
+    const count = (list) => list.reduce((n, b) => n + (b.props?._type === 'core/asset' ? 1 : 0) + count(b.children ?? []), 0)
+    return count(window.__qua.__editor.store.blocks)
+  })
   await chooser.setFiles({
     name: '斜杠插入.png',
     mimeType: 'image/png',
@@ -4947,10 +4951,6 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
    * 新图片不再把文件名写进正文（名字行只在作者写了字时占位），
    * 所以验收点改为「真的多出来一块带 `_asset` 的图片块」，而不是按文件名找内容。
    */
-  const assetsBefore = await page.evaluate(() => {
-    const count = (list) => list.reduce((n, b) => n + (b.props?._type === 'core/asset' ? 1 : 0) + count(b.children ?? []), 0)
-    return count(window.__qua.__editor.store.blocks)
-  })
   await page.waitForFunction(
     (before) => {
       const count = (list) => list.reduce((n, b) => n + (b.props?._type === 'core/asset' ? 1 : 0) + count(b.children ?? []), 0)
