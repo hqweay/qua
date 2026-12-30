@@ -18,7 +18,8 @@ import { join } from 'node:path'
 import { openLibraryDb, applyRowWrites, type Db, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readMeta } from '../src/kernel/library/meta.ts'
 import { readCandidatePage } from '../src/kernel/library/reads.ts'
-import { candidatePageSql, gramQueryOf, type CandidatePlan } from '../src/core/storage/library-reads.ts'
+import { candidatePageSql, gramQueryOf, textCandQueryOf, type CandidatePlan } from '../src/core/storage/library-reads.ts'
+import { candidateCharTokens } from '../src/core/search/tokenizer.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 
 function db(): Db {
@@ -41,6 +42,7 @@ const indexRow = (block: string, path: string): RowWrite => ({
 const ftsRows = (block: string, rowid: number, text: string): RowWrite[] => [
   { table: 'BlockFTS', op: 'insert', key: { rowid }, values: { seg: text, chars: text, pinyin: '' } },
   { table: 'BlockGram', op: 'insert', key: { rowid }, values: { body: text } },
+  { table: 'BlockCand', op: 'insert', key: { rowid }, values: { cand_chars: candidateCharTokens(text), cand_pinyin: '' } },
   { table: 'BlockFTSMap', op: 'upsert', key: { block_id: block, source: 'content' }, values: { fts_rowid: rowid } },
 ]
 
@@ -132,10 +134,15 @@ test('太密（超过一页）⇒ 交给扫描路，序列与改动前逐条相�
   assert.notEqual(page.next, null, '一页装不完 ⇒ 仍有下一页')
 })
 
-test('太短（两字）⇒ 索引答不了，退回扫描路且序列相同', () => {
+test('太短（两字）⇒ 走 BlockCand 字符集合，无命中与稀疏同样短路', () => {
   const d = seeded()
   const plan = text('无关')
-  assert.deepEqual(readCandidatePage(d, plan, { after: null, limit: 400 }), baseline(d, plan, null, 400))
+  const page = readCandidatePage(d, plan, { after: null, limit: 400 })
+  assert.deepEqual(page, { ids: ['c', 'd'], next: null })
+  assert.deepEqual(page, baseline(d, plan, null, 400), '与扫描路序列相同')
+  const miss = text('龘')
+  assert.notEqual(textCandQueryOf('龘'), null)
+  assert.deepEqual(readCandidatePage(d, miss, { after: null, limit: 400 }), { ids: [], next: null })
 })
 
 test('析取项不是必要条件 ⇒ 不走短路（与改动前逐条相同）', () => {

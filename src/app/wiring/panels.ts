@@ -252,6 +252,8 @@ export type PanelsDeps = {
     /** 候选连**一层子级**一起装（大纲要画命中块的子树） */
     withChildren?: boolean,
   ) => Promise<CandidateLoadStep>
+  /** 查询真值由内核给出：视图只装载和消费命中，不再跑本地 matcher */
+  queryEvaluated?: boolean
   /** 派生栏的行流工厂：计数与分页同一 predicate；装配层选内存/工作集后端。 */
   createDerivedStream: (host: Block, source: DerivedSource, lens: DerivedLens, refKind: 'all' | RefKind) => DerivedRowStream
   /** 选项使用者：整库模式同步给全量，工作集模式只有核定过的才给列表，未核定为 null */
@@ -2234,6 +2236,7 @@ export function setupPanels(deps: PanelsDeps) {
       write: editorRun(run, () => opts?.source?.() ?? edOfMount(hostId)),
       kb,
       ...(deps.loadCandidateWindow ? { loadCandidateWindow: deps.loadCandidateWindow } : {}),
+      ...(deps.queryEvaluated ? { queryEvaluated: true } : {}),
       owners,
       owner,
       ...(binding ? { binding } : {}),

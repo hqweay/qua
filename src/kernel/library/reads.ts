@@ -16,6 +16,7 @@ import {
   gramQueryOf,
   LIBRARY_READS,
   necessaryTextNeedles,
+  textCandQueryOf,
   type CandidatePlan,
   type AliasTarget,
   type BlockIndexRow,
@@ -306,12 +307,37 @@ export interface CandidateRoute {
   denseOf(plan: CandidatePlan): boolean
 }
 
+interface CandidatePageDetailed {
+  page: CandidatePage
+  /** 与 `page.ids` 对齐的 BlockIndex.path；不可分页（派生索引未就绪）时为空串 */
+  paths: string[]
+}
+
 export function readCandidatePage(
   db: DatabaseSync,
   plan: CandidatePlan,
   page: { after: string | null; limit: number },
   route?: CandidateRoute,
 ): CandidatePage {
+  return readCandidatePageDetailed(db, plan, page, route).page
+}
+
+/** 与 `readCandidatePage` 同一次 SQL，但把每个候选的 path 一起带出给游标用。 */
+export function readCandidatePageWithPaths(
+  db: DatabaseSync,
+  plan: CandidatePlan,
+  page: { after: string | null; limit: number },
+  route?: CandidateRoute,
+): CandidatePageDetailed {
+  return readCandidatePageDetailed(db, plan, page, route)
+}
+
+function readCandidatePageDetailed(
+  db: DatabaseSync,
+  plan: CandidatePlan,
+  page: { after: string | null; limit: number },
+  route?: CandidateRoute,
+): CandidatePageDetailed {
   /**
    * **path 分页的两个前提一起判**：表铺过（`derived_state`）＋ 段编码还是当前口径
    * （`derived_path_version`）。后者在存量库上是空的：那张表虽然 status=ready，
@@ -345,10 +371,11 @@ export function readCandidatePage(
   if (derived && isIndexDriven(plan) && !dense(plan)) return planPage(db, planIds(db, plan), page)
   const q = candidatePageSql(plan, page, { derived, fts: ftsReady, ...(derived ? { dense } : {}) })
   const rows = db.prepare(q.sql).all(...q.params) as { id: unknown; path?: unknown }[]
-  const ids = rows.map((r) => String(r.id)).filter((id) => id !== '' && id !== 'null')
+  const kept = rows.map((r) => ({ id: String(r.id), path: typeof r.path === 'string' ? r.path : '' })).filter((r) => r.id !== '' && r.id !== 'null')
+  const ids = kept.map((r) => r.id)
   // 只有「取满一页」才可能还有下一页；不满 ⇒ 到底（下一问会是空页，少一次猜测）
   const next = derived && rows.length === page.limit ? String(rows[rows.length - 1]!.path) : null
-  return { ids, next }
+  return { page: { ids, next }, paths: kept.map((r) => r.path) }
 }
 
 /**
@@ -357,7 +384,7 @@ export function readCandidatePage(
  * 集合是**齐全**的（调用方按 CAP 证明过）⇒ 切不完时 `next` 是这一页最后一条的 path，
  * 切完就是 `null`——与普通分页同一条游标语义，只是不必再碰计划 SQL。
  */
-function planPage(db: DatabaseSync, ids: readonly string[], page: { after: string | null; limit: number }): CandidatePage {
+function planPage(db: DatabaseSync, ids: readonly string[], page: { after: string | null; limit: number }): CandidatePageDetailed {
   const idJson = JSON.stringify([...new Set(ids)])
   const rows = (
     page.after === null
@@ -366,8 +393,11 @@ function planPage(db: DatabaseSync, ids: readonly string[], page: { after: strin
   ) as { id: unknown; path?: unknown }[]
   const slice = rows.slice(0, page.limit)
   return {
-    ids: slice.map((r) => String(r.id)),
-    next: rows.length > page.limit ? String(slice[slice.length - 1]!.path) : null,
+    page: {
+      ids: slice.map((r) => String(r.id)),
+      next: rows.length > page.limit ? String(slice[slice.length - 1]!.path) : null,
+    },
+    paths: slice.map((r) => (typeof r.path === 'string' ? r.path : '')),
   }
 }
 
@@ -392,15 +422,20 @@ function gramCandidates(
   db: DatabaseSync,
   plan: CandidatePlan,
   page: { after: string | null; limit: number },
-): CandidatePage | null {
+): CandidatePageDetailed | null {
   const needles = necessaryTextNeedles(plan)
   if (needles.length === 0) return null
   let best: string[] | null = null
   for (const needle of needles) {
     const query = gramQueryOf(needle)
-    if (query === null) continue
-    const rows = db.prepare(LIBRARY_READS.gramMatch).all(query, page.limit + 1) as { block: unknown }[]
-    if (rows.length === 0) return { ids: [], next: null }
+    const cand = query === null ? textCandQueryOf(needle) : null
+    if (query === null && cand === null) continue
+    const rows = (
+      query !== null
+        ? db.prepare(LIBRARY_READS.gramMatch).all(query, page.limit + 1)
+        : db.prepare(LIBRARY_READS.candMatch).all(cand!, page.limit + 1)
+    ) as { block: unknown }[]
+    if (rows.length === 0) return { page: { ids: [], next: null }, paths: [] }
     if (rows.length > page.limit) continue
     const ids = rows.map((r) => String(r.block))
     if (best === null || ids.length < best.length) best = ids

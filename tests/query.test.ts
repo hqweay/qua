@@ -1560,7 +1560,11 @@ test('候选求值：空候选 = 空结果；方向原子 / children / refCount 
   const idx = rebuild(blocks)
   assert.deepEqual(queryByIndexIds(idx, blocks, { where: { tag: todo.id } }, []), [])
   assert.deepEqual(queryByIndexIds(idx, blocks, { where: { any: [] } }, visibleIds(blocks)), [])
-  assert.equal(queryByIndexIds(idx, blocks, { where: { up: { is: 'p1' } } }, visibleIds(blocks)), undefined)
+  assert.deepEqual(
+    queryByIndexIds(idx, blocks, { where: { up: { is: 'p1' } } }, visibleIds(blocks)),
+    runQuery({ where: { up: { is: 'p1' } } }, { blocks }),
+    'up 用候选站祖先链判定，不再回退全林',
+  )
   assert.equal(queryByIndexIds(idx, blocks, { where: { children: true } }, visibleIds(blocks)), undefined)
   assert.equal(queryByIndexIds(idx, blocks, { where: { not: { down: { text: '丙' } } } }, visibleIds(blocks)), undefined)
   assert.equal(
@@ -1618,6 +1622,7 @@ test('候选抽取：可枚举形状走候选；不可枚举形状恰好回退�
     { where: { role: 'tag' } },
     { where: { role: 'journal' } },
     { where: { any: [] } },
+    { where: { all: [{ tag: todo.id }, { up: { is: 'p1' } }] } },
   ]
   for (const spec of supported) {
     const p = probeOf(spec, blocks)
@@ -1630,7 +1635,6 @@ test('候选抽取：可枚举形状走候选；不可枚举形状恰好回退�
     { where: { prop: { id: TASK_STATUS_PROP_ID, eq: true } } },
     { where: { children: true } },
     { where: { up: { is: 'p1' } } },
-    { where: { all: [{ tag: todo.id }, { up: { is: 'p1' } }] } },
     { where: { role: 'note' } },
     { where: { role: 'doc' } },
     { where: { ref: { kind: 'inline' } } },

@@ -15,7 +15,7 @@ import { aliasesOf, ALIASES_PROP, hasList, isAutomationBlock, isDeleted, isPropD
 import { relationPathIds } from '../query/relation-path.ts'
 import type { AssetKind } from './assets.ts'
 import type { Anno } from '../model/runs.ts'
-import { walkForest } from '../model/walk.ts'
+import { walkForest, walkForestEntries } from '../model/walk.ts'
 import { normalizeAlias } from '../identity/alias.ts'
 import { journalDate, isJournal } from '../identity/journal.ts'
 import { assignSubtreeRanks, assignTailRanks, compareRanks, ORDER_STEP, rankBetween, renumberLevel, type RankMap } from './order.ts'
@@ -41,15 +41,16 @@ import {
 } from '../relations/relations.ts'
 import type { Op } from '../kb/types.ts'
 import {
+  compareSortProjections,
   evaluateQuery,
   evaluateQueryIds,
-  evaluateQueryPage,
-  evaluateQueryPageIds,
-  needsForestWalk,
+  refTargetCounts,
   refCountNeeds,
   createMatcher,
   isExactRoleJournal,
   resolveSelfSpec,
+  sortProjectionOf,
+  QuerySiteUnavailableError,
   usesRef,
   usesRefAny,
   usesSelf,
@@ -58,10 +59,12 @@ import {
   type QueryHit,
   type QueryNode,
   type QuerySpec,
+  type Matcher,
   type RollupFaceOverrides,
   type RefFroms,
   type RefSources,
 } from '../query/query.ts'
+import { QueryCursorError, QueryPaginator, type CandidateSource } from '../query/stream.ts'
 import { evaluateRollup, parseRollup } from '../rollup.ts'
 import { candidateIdsOf, type CandidateTables } from '../query/candidates.ts'
 
@@ -1470,46 +1473,6 @@ export function blockIdByAlias(index: Index, name: string): string | undefined {
  * 与纯函数路径 `runQuery` 的等式（同一输入 ⇒ 同一输出）由测试钉住；
  * 换成 SQLite 之后，这张等式的另一边就是 SQL 查询要复刻的口径。
  */
-/**
- * **按页求值**：与 `queryByIndex` 同一份环境/候选/判定，但只产出这一页（文档序）。
- * 内存后端用它做真正的分页消费，不再先算完整 `QueryHit[]` 再切片。
- */
-export function queryPageByIndex(
-  index: Index,
-  forest: readonly Block[],
-  spec: QuerySpec,
-  opts: {
-    selfId?: string
-    host?: Block
-    excludeIds?: readonly string[]
-    today?: string
-    assetKindOf?: (hash: string) => AssetKind | null
-  } = {},
-  after: string | null = null,
-  limit = 80,
-): { hits: QueryHit[]; next: string | null } {
-  const { q, env } = specContextOf(index, forest, spec, opts)
-  if ((spec.sort && spec.sort.length > 0) || needsForestWalk(q.where) || refCountNeeds(q.sort)) {
-    return evaluateQueryPage(q, forest, env, forest, after, limit)
-  }
-  const candidates = isExactRoleJournal(q.where)
-    ? new Set(journalDaysOfIndex(index, forest).map((day) => day.id))
-    : candidateIdsOf(q.where, candidateTablesOf(index, forest, env))
-  if (candidates !== undefined) {
-    const ordered: { id: string; ranks: readonly number[] }[] = []
-    for (const id of candidates) {
-      const site = locateOf(index, id)
-      if (site === null) continue
-      if (site === undefined) return evaluateQueryPage(q, forest, env, forest, after, limit)
-      ordered.push({ id, ranks: site.ranks })
-    }
-    ordered.sort((a, b) => compareRanks(a.ranks, b.ranks))
-    const page = evaluateQueryPageIds(q, ordered.map((x) => x.id), env, (id) => locateOf(index, id), after, limit)
-    if (page !== undefined) return page
-  }
-  return evaluateQueryPage(q, forest, env, forest, after, limit)
-}
-
 export function queryByIndex(
   index: Index,
   forest: readonly Block[],
@@ -1584,6 +1547,8 @@ export function queryByIndexIds(
   const { q, env } = specContextOf(index, forest, spec, opts)
   return evaluateQueryIds(q, ids, env, (id) => locateOf(index, id))
 }
+
+
 
 /**
  * 一份条件的**求值上下文**（`$self` 解析 ＋ 环境表 ＋ 成员候选集）：
@@ -1662,6 +1627,266 @@ function journalDaysOfIndex(index: Index, forest: readonly Block[]): Block[] {
 /** 「没有宿主 ⇒ 恒假」的环境：调用方直接拿空结果，不走判定 */
 function neverEnv(): QueryEnv {
   return { refSources: () => undefined, tags: new Map<string, Set<string>>(), fields: fieldTableOf([]) }
+}
+
+/** 可复用的同一份条件求值会话：跨页共享 q／env／matcher，装载变化只刷新动态表 */
+export interface QuerySession {
+  readonly index: Index
+  readonly forest: readonly Block[]
+  readonly q: QuerySpec
+  readonly env: QueryEnv
+  readonly matcher: Matcher
+  query(): QueryHit[]
+  /**
+   * **批量判定（总是回答或显式失败）**：只判传入 id；方向/children/refCount 在当前森林上判。
+   * 可见却定位不到（索引分叉）抛 `QuerySiteUnavailableError`——绝不回退整林或静默丢行。
+   */
+  matchIds(ids: Iterable<string>): QueryHit[]
+  /** 只判命中，不排序/不截断；渐进扫描的排序查询逐页收集候选用它，避免每页重算全局排序 */
+  matchIdsRaw(ids: Iterable<string>): QueryHit[]
+  /** 一条命中的排序键投影；每页每命中只算一次，不在比较器里重复算 */
+  sortKey(hit: QueryHit): readonly unknown[]
+  compareSortKeys(a: readonly unknown[], b: readonly unknown[]): number
+  /** 排序键相同或没有排序键时的稳定兜底：文档先序 */
+  compareHits(a: QueryHit, b: QueryHit): number
+  /** 统一分页入口：共用 QueryPaginator，不在这里另写一套分页/排序策略 */
+  page(spec: QuerySpec, after: string | null, limit: number, scopeKey: string): { hits: QueryHit[]; next: string | null }
+  /** 内存后端的候选页来源（按文档序；SQL 后端另有自己的 CandidateSource） */
+  candidateSource(): CandidateSource
+  refresh(): void
+}
+
+export interface QuerySessionOpts {
+  selfId?: string
+  host?: Block
+  excludeIds?: readonly string[]
+  today?: string
+  assetKindOf?: (hash: string) => AssetKind | null
+}
+
+function sameTagMembers(
+  a: ReadonlyMap<string, ReadonlySet<string>>,
+  b: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [key, members] of a) {
+    const other = b.get(key)
+    if (other === undefined || other.size !== members.size) return false
+    for (const id of members) if (!other.has(id)) return false
+  }
+  return true
+}
+
+/**
+ * 装载后 matcher 内部缓存可能过期的形状：
+ * · 可见树（`up`/`down`/`near`/`children`）；
+ * · `search` 依赖 `env.find` 读到的外部块名，`related` 在 matcher 内缓存路径结果。
+ */
+function usesLoadSensitiveMatcher(node: QueryNode): boolean {
+  if ('all' in node) return node.all.some(usesLoadSensitiveMatcher)
+  if ('any' in node) return node.any.some(usesLoadSensitiveMatcher)
+  if ('not' in node) return usesLoadSensitiveMatcher(node.not)
+  if ('up' in node || 'down' in node || 'near' in node || 'children' in node) return true
+  return 'search' in node || 'related' in node
+}
+
+/**
+ * 打开一份**可复用会话**：查询条件、上下文、字段表、标签成员表与 matcher 只建一次；
+ * 分页调用 `matchIds` 与工作集装载共用它，装载只在字段表／标签表／森林形状需要时
+ * 刷新并重建 matcher。调用方负责在结构/属性/index 变化时丢弃会话。
+ */
+export function openQuerySession(
+  index: Index,
+  forest: readonly Block[],
+  spec: QuerySpec,
+  opts: QuerySessionOpts = {},
+): QuerySession {
+  let { q, env } = specContextOf(index, forest, spec, opts)
+  let baseFields = indexFieldTable(index, forest)
+  // 即使 `needsForestWalk` 为假，`query()` 的整树求值仍可能让 `{up}` 走 matcher 的可见树；
+  // matcher 持有森林引用，装载后由 refresh() 重建以免树缓存陈旧。
+  let matcher = createMatcher(forest, env)
+  const host = opts.host ?? (opts.selfId !== undefined ? lookupBlock(index, opts.selfId) : undefined)
+  let refCountsCache: ReadonlyMap<string, number> | undefined
+  let refCountsBuilt = false
+  const refCountsOf = (): ReadonlyMap<string, number> | undefined => {
+    if (!refCountsBuilt) {
+      refCountsCache = refCountNeeds(q.sort) ? refTargetCounts(forest) : undefined
+      refCountsBuilt = true
+    }
+    return refCountsCache
+  }
+  const paginator = new QueryPaginator()
+  const locatedOf = (id: string): LocatedSite | null | undefined => locateOf(index, id)
+  const strictLocate = (id: string): LocatedSite | null => {
+    const site = locatedOf(id)
+    if (site === undefined) throw new QuerySiteUnavailableError(id)
+    return site
+  }
+  let candidateState: {
+    ids: string[]
+    iterator: Iterator<string>
+    done: boolean
+  } | null = null
+  const clearDerivedCaches = (): void => {
+    candidateState = null
+    paginator.clear()
+  }
+
+  const bindRollup = (fields: FieldTable): void => {
+    if (fields.rollups.size === 0) return
+    const childrenOf = childrenOfIndex(index)
+    fields.evaluateRollup = (rollupHost, raw) => {
+      const rollup = parseRollup(raw)
+      if (!rollup) return { value: undefined, error: 'unsupported' }
+      return evaluateRollup(rollupHost, rollup, {
+        matches: matcher.matches,
+        childrenOf,
+        referrersOf: inlineReferrersOf(index),
+        fields,
+      })
+    }
+  }
+  bindRollup(env.fields)
+
+  const refresh = (): void => {
+    const nextBase = indexFieldTable(index, forest)
+    const fieldsChanged = nextBase !== baseFields
+    let nextQ = q
+    if (fieldsChanged && host && usesSelf(spec.where)) {
+      const fields = nextBase.rollups.size > 0 ? { ...nextBase } : nextBase
+      nextQ = resolveSelfSpec(spec, host, forest, fields)
+    }
+    const qChanged = nextQ !== q
+    if (qChanged) q = nextQ
+    refCountsBuilt = false
+    const nextTags = tagsByIndex(q.where, index)
+    const tagsChanged = !sameTagMembers(env.tags, nextTags)
+    if (tagsChanged) env.tags = nextTags
+    const fields = nextBase.rollups.size > 0 ? { ...nextBase } : nextBase
+    if (fieldsChanged || qChanged) {
+      baseFields = nextBase
+      env.fields = fields
+    }
+    if (fieldsChanged || qChanged || tagsChanged || usesLoadSensitiveMatcher(q.where) || env.fields.rollups.size > 0) {
+      matcher = createMatcher(forest, env)
+      bindRollup(env.fields)
+    }
+    clearDerivedCaches()
+  }
+
+  const candidatesOf = (): { ids: ReadonlySet<string> | undefined } => {
+    if (isExactRoleJournal(q.where)) {
+      return { ids: new Set(journalDaysOfIndex(index, forest).map((day) => day.id)) }
+    }
+    return { ids: candidateIdsOf(q.where, candidateTablesOf(index, forest, env)) }
+  }
+
+  const ensureCandidateState = (): NonNullable<typeof candidateState> => {
+    if (candidateState !== null) return candidateState
+    const set = candidatesOf().ids
+    const iterator = (function* (): Generator<string> {
+      for (const { block } of walkForestEntries(forest)) {
+        if (set !== undefined && !set.has(block.id)) continue
+        yield block.id
+      }
+    })()
+    candidateState = { ids: [], iterator, done: false }
+    return candidateState
+  }
+  const candidateSource: CandidateSource = {
+    read(after, limit) {
+      const state = ensureCandidateState()
+      let start = 0
+      if (after !== null) {
+        if (!after.startsWith('o:')) throw new QueryCursorError('invalid candidate cursor')
+        const at = Number(after.slice(2))
+        if (!Number.isSafeInteger(at) || at < 0) throw new QueryCursorError('invalid candidate cursor')
+        start = at + 1
+      }
+      const target = start + Math.max(1, limit) + 1
+      while (!state.done && state.ids.length < target) {
+        const next = state.iterator.next()
+        if (next.done) state.done = true
+        else state.ids.push(next.value)
+      }
+      const slice = state.ids.slice(start, start + limit)
+      const end = start + slice.length
+      const next = slice.length > 0 && end < state.ids.length ? `o:${end - 1}` : null
+      return {
+        ids: slice,
+        cursors: slice.map((_, i) => `o:${start + i}`),
+        next,
+      }
+    },
+  }
+  const matchStrict = (ids: Iterable<string>, order: boolean): QueryHit[] => {
+    const hits = evaluateQueryIds(q, [...ids], env, strictLocate, forest, matcher, order)
+    if (hits === undefined) throw new Error('query session matchIds requires forest facts')
+    return hits
+  }
+  const sortKeyOf = (hit: QueryHit): readonly unknown[] => {
+    const site = locatedOf(hit.blockId)
+    return site !== null && site !== undefined ? sortProjectionOf(site, q.sort, refCountsOf(), env.fields) : []
+  }
+  const ranksOfHit = (hit: QueryHit): readonly number[] | undefined => {
+    const ranks: number[] = []
+    for (const id of hit.path) {
+      const rank = index.order.get(id)
+      if (rank === undefined) return undefined
+      ranks.push(rank)
+    }
+    const self = index.order.get(hit.blockId)
+    if (self === undefined) return undefined
+    ranks.push(self)
+    return ranks
+  }
+
+  const sessionObj: QuerySession = {
+    index,
+    forest,
+    get q() { return q },
+    env,
+    get matcher() { return matcher },
+    refresh,
+    query(): QueryHit[] {
+      const candidates = candidatesOf().ids
+      if (candidates !== undefined) {
+        const hits = evaluateQueryIds(q, candidates, env, (id) => locatedOf(id), undefined, matcher)
+        if (hits !== undefined) {
+          index.cacheProbe.candidateQueries++
+          return hits
+        }
+      }
+      index.cacheProbe.fallbackQueries++
+      return evaluateQuery(q, forest, env, forest, undefined, matcher)
+    },
+    matchIds(ids: Iterable<string>): QueryHit[] {
+      return matchStrict(ids, true)
+    },
+    matchIdsRaw(ids: Iterable<string>): QueryHit[] {
+      return matchStrict(ids, false)
+    },
+    sortKey(hit: QueryHit): readonly unknown[] {
+      return sortKeyOf(hit)
+    },
+    compareSortKeys(a: readonly unknown[], b: readonly unknown[]): number {
+      return compareSortProjections(a, b, q.sort)
+    },
+    compareHits(a: QueryHit, b: QueryHit): number {
+      const ar = ranksOfHit(a)
+      const br = ranksOfHit(b)
+      if (ar === undefined || br === undefined) return 0
+      return compareRanks(ar, br)
+    },
+    page(spec: QuerySpec, after: string | null, limit: number, scopeKey: string): { hits: QueryHit[]; next: string | null } {
+      return paginator.page(sessionObj, candidateSource, spec, after, limit, scopeKey)
+    },
+    candidateSource(): CandidateSource {
+      return candidateSource
+    },
+  }
+  return sessionObj
 }
 
 /**

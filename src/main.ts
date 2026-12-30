@@ -36,7 +36,7 @@ import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, embedTargetId, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isBlankPlaceholder, isJournal, journalDate, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
-import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
+import { targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
 import { allTags } from './core/identity/tags.ts'
 import { choicesOf } from './core/props/props.ts'
 import { plainText, sliceRuns } from './core/model/runs.ts'
@@ -336,11 +336,11 @@ import { createDerivedRowStream } from './app/boot/derived-stream.ts'
 import { countDerivedByScan } from './app/wiring/derived-count.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
-import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
+import type { CandidateLoadStep, CandidateWindowRequest, QueryPageHitReply } from './core/storage/library-client.ts'
 import { refreshLiveQueryViews } from './ui/query/query-view.ts'
 import { rebuildFtsStreaming } from './app/boot/fts-rebuild.ts'
 import { FTS_TOKENIZER_VERSION } from './core/search/tokenizer.ts'
-import type { QueryContext, QueryNode, QuerySpec } from './core/query/query.ts'
+import type { QueryContext, QueryHit, QueryNode, QuerySpec } from './core/query/query.ts'
 import type { LoadedWorkspace } from './core/storage/index.ts'
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -1454,6 +1454,51 @@ function repaintAfterGrow(): void {
  * 而整库上每页装载早退 ⇒ 域永远是空集 ⇒ 全部命中被滤掉（「刷新后 0 条」实测）。
  * 整库的求值天然完整，视图宿主没有这条反而走对（`domain()` 回 undefined）。
  */
+const kernelQueryPage = kernelClient
+  ? async (
+      querySpec: QuerySpec,
+      queryCtx: QueryContext,
+      after: string | null,
+      limit: number,
+    ): Promise<QueryPageHitReply> => {
+      const r = (await kernelClient.call('queryPage', querySpec, queryCtx, after, limit)) as {
+        status?: unknown
+        hits?: unknown
+        next?: unknown
+        error?: unknown
+      } | null
+      if (!r || r.status !== 'ok' || !Array.isArray(r.hits)) {
+        throw new Error(`kernel queryPage failed: ${String(r?.error ?? r?.status ?? 'bad reply')}`)
+      }
+      return {
+        hits: r.hits as QueryHit[],
+        next: typeof r.next === 'string' ? r.next : null,
+      }
+    }
+  : undefined
+
+/** web／无内核模式：内存 KbClient 自己就是查询引擎；桌面内核在线时永远走上面的 kernelQueryPage。 */
+const localQueryPage = async (
+  querySpec: QuerySpec,
+  queryCtx: QueryContext,
+  after: string | null,
+  limit: number,
+): Promise<QueryPageHitReply> => {
+  const host = queryCtx.selfId !== undefined ? kb.get(queryCtx.selfId) : undefined
+  return kb.queryPage(
+    querySpec,
+    {
+      ...(queryCtx.selfId !== undefined ? { selfId: queryCtx.selfId } : {}),
+      ...(queryCtx.excludeIds !== undefined ? { excludeIds: queryCtx.excludeIds } : {}),
+      ...(queryCtx.today !== undefined ? { today: queryCtx.today } : {}),
+      ...(host !== undefined ? { host } : {}),
+    },
+    after,
+    limit,
+  )
+}
+const derivedQueryPage = kernelQueryPage ?? localQueryPage
+
 const loadCandidateWindow = workset
   ? (
       spec: QuerySpec,
@@ -1462,7 +1507,19 @@ const loadCandidateWindow = workset
       req: CandidateWindowRequest,
       withChildren?: boolean,
     ): Promise<CandidateLoadStep> =>
-      loadCandidateWindowOf({ client: libraryClient, workset, store: blocks }, spec, ctx, host, req, withChildren).then(
+      loadCandidateWindowOf(
+        {
+          client: libraryClient,
+          workset,
+          store: blocks,
+          queryPage: derivedQueryPage,
+        },
+        spec,
+        ctx,
+        host,
+        req,
+        withChildren,
+      ).then(
         (r) => {
           // 候选窗口也会把块装进工作集：旧数学形状在渲染前归一，不留给编辑期抛闸。
           migrateLoadedMath()
@@ -6190,14 +6247,15 @@ const viewMenus = setupViewMenus({
 })
 
 /**
- * 自动化目标解析的依赖（与选择器/开跑共用一份）：判定走单块 matcher，
+ * 自动化目标解析的依赖（与选择器/开跑共用一份）：批量判定走 `matchIds`，
  * 整库模式走 `query`。只在装配层拼一次，两个入口不各拼一份。
  */
 const automationTargetDeps = (automationId: string) => ({
   client: libraryClient,
   workset,
   store: blocks,
-  matches: (when: QueryNode, b: Block) => matchesAutomationWhen(kb, when, b, { today: todayISO() }),
+  matchIds: (when: QueryNode, ids: readonly string[], excludeIds: readonly string[]) =>
+    kb.matchIds({ where: when }, ids, { excludeIds, today: todayISO() }).map((h) => h.blockId),
   query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId], today: todayISO() }).map((h) => h.blockId),
 })
 
@@ -8985,6 +9043,7 @@ const {
   layers,
   owners,
   loadCandidateWindow,
+  queryEvaluated: kernelClient !== null && workset !== null,
   createDerivedStream: (host, source, lens, refKind) =>
     createDerivedRowStream(
       {
@@ -8992,6 +9051,8 @@ const {
         workset,
         store: blocks,
         kb,
+        queryPage: derivedQueryPage,
+        kernel: kernelClient !== null,
         countFallback: (h, src, l) => countDerivedByScan(libraryClient, kb.roots(), h, src, l),
       },
       host,

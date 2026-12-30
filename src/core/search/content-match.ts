@@ -66,13 +66,17 @@ const loose = (text: string, term: string): boolean => pinyinTermHit(text, term)
 
 /** 一块的检索来源文本（原字与折叠各一份）；按块缓存，避免候选逐键重搜时反复投影 */
 export interface SearchTexts {
+  /** 正文折叠投影；逐键计数时不必每条重新 fold(authoredTextOf(block)) */
+  readonly body: string
   readonly raw: readonly string[]
   readonly folded: readonly string[]
+  /** 来源投影是否已展开（正文已判过、需要查标签/属性时才会补） */
+  readonly resolved: boolean
 }
 
-function searchTextsOf(block: Block, find: FindBlock): SearchTexts {
+function searchTextsOf(block: Block, find: FindBlock, body: string): SearchTexts {
   const raw = searchSourcesOf(block, find).map((s) => s.text)
-  return { raw, folded: raw.map(fold) }
+  return { body, raw, folded: raw.map(fold), resolved: true }
 }
 
 export function contentMatches(
@@ -83,13 +87,17 @@ export function contentMatches(
 ): boolean {
   const { exact, terms } = compile(m)
   if (terms.length === 0) return false
-  // 先只看正文原字：绝大多数命中在这里就定了，不必为它们去查标签和属性的名字
-  const body = fold(authoredTextOf(block))
-  let left = terms.filter((t) => !body.includes(t))
-  if (left.length === 0) return true
   let texts = cache?.get(block.id)
   if (texts === undefined) {
-    texts = searchTextsOf(block, find)
+    const body = fold(authoredTextOf(block))
+    texts = { body, raw: [], folded: [], resolved: false }
+    cache?.set(block.id, texts)
+  }
+  // 先只看正文：绝大多数命中在这里就定了，不必为它们去查标签和属性的名字
+  let left = terms.filter((t) => !texts!.body.includes(t))
+  if (left.length === 0) return true
+  if (!texts!.resolved) {
+    texts = searchTextsOf(block, find, texts!.body)
     cache?.set(block.id, texts)
   }
   left = left.filter((t) => !texts!.folded.some((x) => x.includes(t)))

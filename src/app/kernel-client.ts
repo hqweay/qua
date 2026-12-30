@@ -193,7 +193,10 @@ export function createKernelClient(link: KernelLinkLike): KernelClient {
   setCall('syncOrder', 'syncOrder')
   setCall('syncRoots', 'syncRoots')
   setCall('candidates', 'candidates')
+  setCall('query', 'query')
   setCall('tree', 'tree')
+  b.queryPage = (spec: unknown, ctx: unknown, after: unknown, limit: unknown) =>
+    call('queryPage', spec, ctx, after, limit)
   setCall('catalog', 'catalog')
   setCall('aliasTargets', 'aliasTargets')
   setCall('identity', 'identity')

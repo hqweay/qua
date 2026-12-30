@@ -30,6 +30,17 @@ import { snapshotRootsOfOps } from '../core/sync/snapshot-roots.ts'
 import { RESTORE_SNAPSHOT_SETTING } from '../core/sync/snapshot-v2.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 import { isCandidatePlan } from '../core/storage/library-reads.ts'
+import { candidateBuildOf } from '../core/storage/query-candidates.ts'
+import { openQuerySession, type QuerySession } from '../core/infra/index-port.ts'
+import { QueryCursorError, QueryPaginator, type CandidateSource } from '../core/query/stream.ts'
+import {
+  isQuerySpec,
+  queryLimitOf,
+  type QueryContext,
+  type QueryHit,
+  type QuerySpec,
+} from '../core/query/query.ts'
+import { QUERY_SESSION_CACHE_LIMIT, queryBaseSpec, querySessionKey, touchQueryLru } from '../core/query/session-key.ts'
 import { isDerivedPath } from '../core/storage/derived-plans.ts'
 import { FTS_TOKENIZER_VERSION } from '../core/search/tokenizer.ts'
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from '../core/search/sources.ts'
@@ -63,6 +74,7 @@ import {
   readBlocks,
   readCatalog,
   readCandidates,
+  readCandidatesWithPaths,
   readDependentIds,
   readMentionIds,
   readDoc,
@@ -86,6 +98,7 @@ import {
 } from './library/session.ts'
 import { hasContent, isSearchPlan, readSetting, searchFts, searchFtsPlan, snapshotLibrary, writeSetting, type RowWrite } from './library/sqlite.ts'
 import { readAllFtsMap } from './library/reads.ts'
+import { readMeta } from './library/meta.ts'
 import { DERIVED_PATH_VERSION } from '../core/identity/library.ts'
 import { clearBookkeeping, hasBookkeeping } from './library/sync-store.ts'
 import {
@@ -122,6 +135,7 @@ import { kernelShape } from '../core/kernel/shape-stamp.ts'
 
 const PAGE_LIMIT_MAX = 2000
 const API_IDEMPOTENCY_KEY = 'api-idempotency'
+const QUERY_CACHE_LIMIT = QUERY_SESSION_CACHE_LIMIT
 
 function isRootList(v: unknown): v is string[] {
   return (
@@ -147,6 +161,16 @@ function isPageLimit(v: unknown): v is number {
 
 function isNullableId(v: unknown): v is string | null {
   return v === null || (typeof v === 'string' && v !== '' && v.length <= 256)
+}
+
+function isQueryContext(v: unknown): v is QueryContext | undefined {
+  if (v === undefined) return true
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const c = v as Record<string, unknown>
+  if (c.selfId !== undefined && (typeof c.selfId !== 'string' || c.selfId === '')) return false
+  if (c.today !== undefined && typeof c.today !== 'string') return false
+  if (c.excludeIds !== undefined && (!Array.isArray(c.excludeIds) || !c.excludeIds.every((x) => typeof x === 'string'))) return false
+  return true
 }
 
 function errorOf(code: KernelError['code'], message: string): KernelError {
@@ -183,6 +207,14 @@ interface BufferedRun {
   captures: { capture: UndoCapture; trail: KernelUndo }[]
 }
 
+interface PreparedQuery {
+  key: string
+  rev: number
+  base: QuerySpec
+  session: QuerySession
+  source: CandidateSource
+}
+
 export class KernelHost {
   private session!: RepoSession
   private model!: HostModel
@@ -209,6 +241,12 @@ export class KernelHost {
   private proposals = new Map<string, unknown>()
   private apiDispatch!: ReturnType<typeof createApiDispatcher>
   private apiApp!: App
+  /** 需要完整命中集的 `query` 接口缓存；按条件＋上下文，模型修订号变即失效（分页接口不经过这里） */
+  private queryCache = new Map<string, { rev: number; hits: QueryHit[] }>()
+  /** 统一查询准备：key/base/session/候选源一次建好，分页与完整求值共用；模型修订号变即失效 */
+  private queryPrepared = new Map<string, PreparedQuery>()
+  /** 分页/排序游标唯一执行引擎（候选页预算、有序 run 合并、有限 limit top-K、终页释放） */
+  private readonly queryPaginator = new QueryPaginator({ maxScans: QUERY_CACHE_LIMIT })
 
   /* ------------------------------------------------------------ init */
 
@@ -637,7 +675,7 @@ export class KernelHost {
     }
     // 撤销归属（提交成功之后才记账）
     const recorded = this.recordUndo(initialCapture, meta.undo ?? { mode: 'none' }, allOps.length > 0 || extraOps.length > 0)
-    this.model.rev++
+    this.advanceModelRevision()
     const eventChanges = allOps.length > 0 ? changes : []
     if (allOps.length > 0) {
       this.broadcast(
@@ -742,7 +780,7 @@ export class KernelHost {
         else stack.undo(sel)
         throw new HostError('apply-failed', String(r.error))
       }
-      this.model.rev++
+      this.advanceModelRevision()
       this.broadcast(
         'change',
         { rev: this.model.rev, ops, changes: changesOf(ops) },
@@ -786,7 +824,7 @@ export class KernelHost {
           if (merged) await this.rollbackModel(merged)
           throw new HostError('apply-failed', String(c.error))
         }
-        this.model.rev++
+        this.advanceModelRevision()
         this.broadcast('change', { rev: this.model.rev, ops: batch.ops, changes: changesOf(batch.ops) })
         for (const x of batch.captures) {
           if (x.trail.mode === 'entry') {
@@ -823,7 +861,7 @@ export class KernelHost {
           this.pendingIdempotency = null
           return { ok: false, error: { code: 'invoke-failed', message: String(c.error) } }
         }
-        this.model.rev++
+        this.advanceModelRevision()
         this.broadcast('change', { rev: this.model.rev, ops: batch.ops, changes: changesOf(batch.ops), origin: 'machine', ...(action ? { action } : {}) })
         for (const x of batch.captures) {
           if (x.trail.mode === 'action') this.model.store.undoStack.absorbAction(x.trail.action, x.capture, null)
@@ -865,7 +903,10 @@ export class KernelHost {
 
   private refreshAssetKinds(): void {
     const map = new Map(this.session.assets.rows().map((row) => [row.hash, row.mime] as const))
-    this.model.kb.setAssetKindOf((hash) => kindOfMime(map.get(hash)))
+    const assetKind = (hash: string) => kindOfMime(map.get(hash))
+    this.model.kb.setAssetKindOf(assetKind)
+    this.model.assetKindOf = assetKind
+    this.invalidateQueryState()
   }
 
   /**
@@ -938,6 +979,71 @@ export class KernelHost {
       })()
     }
     await this.ftsRebuilding
+  }
+
+  /** 查询缓存/会话/分页状态共用唯一失效边界：模型或资产事实换了一代就一起清。 */
+  private invalidateQueryState(): void {
+    this.queryCache.clear()
+    this.queryPrepared.clear()
+    this.queryPaginator.clear()
+  }
+
+  /** 模型修订号推进的唯一入口：写成功之后既广播新 rev，也同步释放旧查询会话与游标。 */
+  private advanceModelRevision(): void {
+    this.model.rev++
+    this.invalidateQueryState()
+  }
+
+  /**
+   * 统一查询准备：key、base spec、会话、候选源一次建好；完整查询与分页共用同一份，
+   * 模型修订号变则重建。候选源只产候选页（SQL），判定/排序/分页策略全在 QueryPaginator。
+   */
+  private prepareQuery(spec: QuerySpec, ctx: QueryContext): PreparedQuery {
+    const base = queryBaseSpec(spec)
+    const key = querySessionKey(base, ctx)
+    const cached = this.queryPrepared.get(key)
+    if (cached !== undefined && cached.rev === this.model.rev) {
+      touchQueryLru(this.queryPrepared, key, cached, QUERY_CACHE_LIMIT)
+      return cached
+    }
+    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
+    const session = openQuerySession(this.model.store.index, this.model.store.blocks, base, {
+      ...(ctx.selfId !== undefined ? { selfId: ctx.selfId } : {}),
+      ...(ctx.excludeIds !== undefined ? { excludeIds: ctx.excludeIds } : {}),
+      ...(ctx.today !== undefined ? { today: ctx.today } : {}),
+      ...(host !== undefined ? { host } : {}),
+      assetKindOf: this.model.assetKindOf,
+    })
+    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
+    const source: CandidateSource = {
+      read: (after, limit) => {
+        const detailed = readCandidatesWithPaths(this.session, build.plan, { after, limit })
+        return { ids: detailed.page.ids, cursors: detailed.paths, next: detailed.page.next }
+      },
+    }
+    const prepared: PreparedQuery = { key, rev: this.model.rev, base, session, source }
+    touchQueryLru(this.queryPrepared, key, prepared, QUERY_CACHE_LIMIT)
+    return prepared
+  }
+
+  private candidatePagingReady(): boolean {
+    return (
+      readMeta(this.session.db, META_KEYS.derivedState) === 'ready' &&
+      readMeta(this.session.db, META_KEYS.derivedPathVersion) === DERIVED_PATH_VERSION
+    )
+  }
+
+  /** 完整命中集：只供无分页的 `query` 接口；有界扫完候选流后一次批量判定。 */
+  private queryFullHitsFor(spec: QuerySpec, ctx: QueryContext): QueryHit[] {
+    const prepared = this.prepareQuery(spec, ctx)
+    const cached = this.queryCache.get(prepared.key)
+    if (cached !== undefined && cached.rev === this.model.rev) {
+      touchQueryLru(this.queryCache, prepared.key, cached, QUERY_CACHE_LIMIT)
+      return cached.hits
+    }
+    const hits = this.queryPaginator.drain(prepared.session, prepared.source)
+    touchQueryLru(this.queryCache, prepared.key, { rev: this.model.rev, hits }, QUERY_CACHE_LIMIT)
+    return hits
   }
 
   /* ------------------------------------------------------------ call methods */
@@ -1018,6 +1124,34 @@ export class KernelHost {
           const page = readCandidates(s, plan, { after, limit })
           return { status: 'ok', ids: page.ids, next: page.next }
         } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'query': {
+        const [spec, ctx] = args
+        if (!isQuerySpec(spec) || !isQueryContext(ctx)) return { status: 'bad-args' }
+        try {
+          const all = this.queryFullHitsFor(spec, ctx ?? {})
+          const cap = queryLimitOf(spec.limit)
+          return { status: 'ok', hits: cap === Infinity ? all : all.slice(0, cap) }
+        } catch (err) {
+          return { status: 'error', error: String(err) }
+        }
+      }
+      case 'queryPage': {
+        const [spec, ctx, after, limit] = args
+        if (!isQuerySpec(spec) || !isQueryContext(ctx) || !isNullableId(after) || !isPageLimit(limit)) {
+          return { status: 'bad-args' }
+        }
+        try {
+          if (!this.candidatePagingReady()) await this.ensureDerived()
+          if (!this.candidatePagingReady()) return { status: 'error', error: 'query candidate index unavailable' }
+          const prepared = this.prepareQuery(spec, ctx ?? {})
+          const scopeKey = `${prepared.key}@${this.model.rev}#${String(queryLimitOf(spec.limit))}`
+          const page = this.queryPaginator.page(prepared.session, prepared.source, spec, after, limit, scopeKey)
+          return { status: 'ok', hits: page.hits, next: page.next }
+        } catch (err) {
+          if (err instanceof QueryCursorError) return { status: 'bad-args' }
           return { status: 'error', error: String(err) }
         }
       }
@@ -1348,7 +1482,7 @@ export class KernelHost {
         const cat = readCatalog(this.session)
         this.model.kb.setCatalog({ journals: cat.journals, dateRefs: cat.dateRefs })
         this.indexer.onReplace()
-        this.model.rev++
+        this.advanceModelRevision()
         const r = await rebuildAllIndexes({
           persistent: true,
           client: this.localClient() as never,
@@ -1488,7 +1622,7 @@ export class KernelHost {
         )
         if (result.status !== 'applied') return result
         const ops = result.ops ?? []
-        this.model.rev++
+        this.advanceModelRevision()
         if (ops.length > 0) {
           this.broadcast('change', { rev: this.model.rev, ops, changes: changesOf(ops), origin: 'machine' })
         }

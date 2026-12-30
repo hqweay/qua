@@ -830,6 +830,18 @@ HEAD index.html 中文片段 9；找不到 1
 
 同一栏换条件或排序走 `RowWindow.swap`，编辑器换根走 `retainHeights`。丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。
 
+### `[98]` 查询执行收敛：共享 QueryPaginator、严格批量判定、无死分页/静默回退
+
+`core/query/stream.ts` 的 `QueryPaginator` 是唯一分页执行引擎：内核（SQL `readCandidatesWithPaths` 适配成 `CandidateSource`）与内存后端（`QuerySession.candidateSource()`）共用 `drain/page`。无排序沿候选页推进并受 `QUERY_PAGE_READ_BUDGET` 约束；排序逐页判定成有序 run，`limit` 有限时用容量为 limit 的 top-K 堆，否则收尾用最小堆合并；排序键在每页每命中只算一次并随 run 携带，不在比较器里重复定位。两种游标都绑定 `scopeKey` 与推进 epoch，终页删除状态；非法、过期、重放游标一律抛 `QueryCursorError`（宿主映射 `bad-args`），不静默重扫。内存候选源按页惰性遍历森林，不预物化全部 id／byId 表；会话只缓存查询无关派生表，不缓存逐候选定位或排序投影。`KernelHost` 通过共享 `querySessionKey`（canonical 条件＋contextKey，limit 不进键）准备一次 `PreparedQuery`，`queryFullHitsFor` 走 `drain`，`queryPage` 走 `page`；候选源只有一处 `readCandidatesWithPaths`；查询状态失效收成 `invalidateQueryState`，模型修订推进收成 `advanceModelRevision`（每次写后同时释放缓存、会话与游标）。`MemoryKb` 复用共享键／LRU／base spec，并在写事务与资产事实换代时清会话。`QuerySession.matchIds`／`matchIdsRaw` 共用严格 `matchStrict`：只走 `evaluateQueryIds`，定位不到抛 `QuerySiteUnavailableError`，不得回退整林或用 `?? []` 静默空；可选的 `queryIds` 契约已删除，渲染层逐页增量只走 `matchIds`。工作集派生流缺少 `queryPage` 时显式报错，生产装配 `derivedQueryPage` 始终注入。`queryPageByIndex`／`matchByIndexIds`／`runPage` 已删除，`index-port.ts` 不得再调用 `evaluateQueryPage(s)`。静态断言扫上述契约；反证：host 加回重复扫描或直接 `model.rev++`、index-port 加回逐候选缓存／`?? []`、stream 去掉 scope 校验或 top-K 均报具体文件与行号，恢复即绿。
+
+### `[97]` 查询门面走 `QuerySession`，不绕过会话直调 `queryByIndex*`
+
+`queryByIndex`／`queryByIndexIds`／`queryByIndexCandidates` 每次调用都会重建条件环境与 matcher；查询门面若绕过会话缓存，分页与派生判定会退化成逐页重建。`MemoryKb` 唯一入口是 `openQuerySession` 拿到的会话（跨页复用 q／env／matcher，工作集装载变化只刷新动态字段表与标签成员表）。静态断言扫 `src/**/*.ts` 的调用点（低层实现 `src/core/infra/index-port.ts` 除外），并确认 `memory.ts` 接入 `openQuerySession`；反证：在门面临时加一处直调会报行号，恢复会话调用即绿。
+
+### `[96]` 批量判定收敛到 `matchIds`
+
+逐块调用 `matchesSpec` 会为每个块重建一次查询环境与 matcher；大批量场景会退化成 O(N) 次环境构建。批量判定统一走 `matchIds`（一次建环境，批判给定的 id），单块判定只留在事件与单候选入口。静态断言扫批量判定面（`app`／`core/views`／`core/kb`／`core/storage`／`ui/query`）的 `matchesSpec`，禁止出现在循环或 `filter/map/forEach/flatMap/reduce` 批量回调里；反证：循环内临时放 `matchesSpec` 会报该行，换成 `matchIds` 或在循环外只调一次 `matchesSpec` 仍绿。
+
 ### `[95]` 菜单、面板与内容跟随页面缩放
 
 应用内缩放由 Chromium 统一处理。只有窗口 chrome（顶栏、主屏／分屏路径栏、快捷录入窗抬头）保留反向补偿，使窗口控件大小稳定、最小窗高倍率下写入目标仍与按钮同屏。浮层用可用视口限制宽高，空间不足时重排内容或滚动列表。Electron 测试按窗口实际缩放倍数核对菜单文字、图标、行高和边界。

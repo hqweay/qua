@@ -21,7 +21,6 @@ import { Workset } from '../src/core/storage/workset.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import type { QueryNode } from '../src/core/query/query.ts'
-import type { Block } from '../src/core/model/model.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from '../src/app/boot/automation-targets.ts'
 
 const dirs: string[] = []
@@ -102,7 +101,8 @@ function depsOf(db: Db, view: { store: BlockStore; workset: Workset; kb: MemoryK
     client: readClient(db),
     workset: view.workset,
     store: view.store,
-    matches: (when: QueryNode, b: Block) => view.kb.matchesSpec({ where: when }, b),
+    matchIds: (when: QueryNode, ids: readonly string[], excludeIds: readonly string[]) =>
+      view.kb.matchIds({ where: when }, ids, { excludeIds }).map((h) => h.blockId),
     query: (when: QueryNode) => view.kb.query({ where: when }).map((h) => h.blockId),
   }
 }
@@ -151,7 +151,8 @@ test('整库模式（没有工作集）：按内存求值，同一条出口', as
       client: readClient(db),
       workset: null,
       store,
-      matches: (when, b) => kb.matchesSpec({ where: when }, b),
+      matchIds: (when, ids, excludeIds) =>
+        kb.matchIds({ where: when }, ids, { excludeIds }).map((h) => h.blockId),
       query: (when) => kb.query({ where: when }).map((h) => h.blockId),
     },
     [{ tag: 'TAG' }],

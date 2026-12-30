@@ -397,7 +397,7 @@ const CASES: { name: string; spec: QuerySpec; opts?: { selfId?: string; today?: 
   { name: 'not 精确子集：tag', spec: { where: { not: { tag: 'TAG_A' } } } },
   { name: 'not 精确子集：is', spec: { where: { not: { is: 'PAGE_X' } } } },
   { name: 'not 精确子集：role page', spec: { where: { not: { role: 'page' } } } },
-  { name: 'not 不精确子集：prop 值（该退化成可见集）', spec: { where: { not: { prop: { id: 'DEF', eq: '状态值' } } } } },
+  { name: 'not 精确子集：prop 标量值', spec: { where: { not: { prop: { id: 'DEF', eq: '状态值' } } } } },
   { name: 'all: tag ∩ not(is)', spec: { where: { all: [{ tag: 'TAG_A' }, { not: { is: 'a1' } }] } } },
   { name: 'not 包 up', spec: { where: { not: { up: { is: 'PAGE_DAY' } } } } },
   { name: 'all: tag ∩ prop', spec: { where: { all: [{ tag: 'TAG_A' }, { prop: { id: 'DEF', exists: true } }] } } },
@@ -580,9 +580,12 @@ test('候选收窄：否定减去精确子集；直接标签成员不再带上�
     const desc = allCandidateIds(db, plan({ where: { tag: { id: 'TAG_A', desc: true } } }), 4000)
     assert.ok(desc.includes('b1'), 'desc:true 才连子标签成员')
 
-    // 不精确的子计划：否定必须退化成可见集（宽但真），不能拿会漏行的差集当候选
+    // 标量属性值 eq 是精确子计划（实际值／声明缺省都能证明）⇒ 否定可以真的减掉 d1
     const notProp = allCandidateIds(db, plan({ where: { not: { prop: { id: 'DEF', eq: '状态值' } } } }), 4000)
-    assert.ok(notProp.length >= visible.length, '不精确的否定不能收窄（至少是可见集）')
+    assert.ok(notProp.length < visible.length, '精确属性值否定应真的收窄')
+    assert.ok(!notProp.includes('d1'), 'd1 的 DEF=状态值，必须从否定候选中减掉')
+    const notContains = allCandidateIds(db, plan({ where: { not: { prop: { id: 'DEF', contains: '状态' } } } }), 4000)
+    assert.ok(notContains.length >= visible.length, 'contains 不是精确子计划，否定退化成可见集')
 
     // `mark` 是精确集（逐 run 同解）⇒ 否定可以真的减
     const notMark = allCandidateIds(db, plan({ where: { not: { mark: { bold: true } } } }), 4000)
@@ -745,5 +748,66 @@ test('{not:{_tags exists}} 保留「只带死标签」的块（tagged 计划不�
     assert.ok(new Set(hits).has('Z_DEADTAG'), 'matcher 说它没有活标签，它必须命中否定条件')
     assert.ok(candidates.includes('Z_DEADTAG'), '候选不许把它挖掉（差集减多一个就是漏行）')
     assert.deepEqual([...new Set(hits)].sort(), [...hitSet(kb, notTags, {})].sort(), '候选装载求值与整库求值必须一致')
+  })
+})
+
+test('propValue：声明缺省／实名值／多值／checkbox 与运行时派生守卫', () => {
+  withDb((db) => {
+    applyRowWrites(db, [
+      block('PDEF', null, null, { kind: 'text' }),
+      prop('PDEF', '_default', 0, '默'),
+      block('P_DEFAULT_NO_VALUE', null, null),
+      prop('P_DEFAULT_NO_VALUE', '_ownProps', 0, 'PDEF', 1),
+      block('P_DEFAULT_ACTUAL', null, null),
+      prop('P_DEFAULT_ACTUAL', 'PDEF', 0, '默'),
+      block('P_OTHER', null, null),
+      prop('P_OTHER', 'PDEF', 0, '他'),
+      prop('TAG_A', '_fieldDefs', 1, 'PDEF', 1),
+      block('CDEF', null, null, { kind: 'checkbox' }),
+      block('C_ABSENT', null, null),
+      prop('C_ABSENT', '_ownProps', 0, 'CDEF', 1),
+      block('C_TRUE', null, null),
+      prop('C_TRUE', 'CDEF', 0, true),
+      block('C_FALSE', null, null),
+      prop('C_FALSE', 'CDEF', 0, false),
+    ])
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const { forest, kb } = baseline(db)
+    const cands = (where: QuerySpec['where']): Set<string> =>
+      new Set(allCandidateIds(db, candidateBuildOf({ where }, undefined, forest, {}).plan, 4000))
+    const hits = (where: QuerySpec['where']): Set<string> => hitSet(kb, { where }, {})
+    for (const where of [
+      { prop: { id: 'PDEF', eq: '默' } },
+      { prop: { id: 'PDEF', neq: '默' } },
+      { prop: { id: 'PDEF', eq: '他' } },
+      { prop: { id: 'CDEF', eq: false } },
+      { prop: { id: 'CDEF', neq: false } },
+    ] as const) {
+      assert.deepEqual([...cands(where)].sort(), [...hits(where)].sort(), `候选与命中同集：${JSON.stringify(where)}`)
+    }
+    const eqDefault = cands({ prop: { id: 'PDEF', eq: '默' } })
+    for (const id of ['P_DEFAULT_NO_VALUE', 'P_DEFAULT_ACTUAL', 'a1', 'a2']) {
+      assert.ok(eqDefault.has(id), `${id} 按缺省或实名值命中 PDEF=默`)
+    }
+    assert.ok(!eqDefault.has('P_OTHER'))
+    const notDefault = cands({ not: { prop: { id: 'PDEF', eq: '默' } } })
+    for (const id of ['P_DEFAULT_NO_VALUE', 'P_DEFAULT_ACTUAL', 'a1', 'a2']) assert.ok(!notDefault.has(id))
+    assert.ok(notDefault.has('P_OTHER'))
+
+    // 派生定义：值不可由 SQL 现算 ⇒ 候选退回全可见集，否定也绝不误减
+    applyRowWrites(db, [
+      block('RDEF', null, null, { kind: 'text' }),
+      prop('RDEF', '_rollup', 0, { domain: 'children', measure: 'count' }),
+      block('R_TARGET', null, null),
+      prop('R_TARGET', '_ownProps', 0, 'RDEF', 1),
+    ])
+    applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+    const ws = rowsToWorkspace(readContentRows(db))
+    const forest2 = ws.blocks
+    const derivedPlan = candidateBuildOf({ where: { prop: { id: 'RDEF', eq: 1 } } }, undefined, forest2, {}).plan
+    const visibleIds = allCandidateIds(db, { k: 'visible' }, 4000).sort()
+    assert.deepEqual(allCandidateIds(db, derivedPlan, 4000).sort(), visibleIds, '派生字段 eq 候选安全退回全可见集')
+    const notDerivedPlan = candidateBuildOf({ where: { not: { prop: { id: 'RDEF', eq: 1 } } } }, undefined, forest2, {}).plan
+    assert.deepEqual(allCandidateIds(db, notDerivedPlan, 4000).sort(), visibleIds, '派生字段否定同样退回全可见集（不能误减）')
   })
 })

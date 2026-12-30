@@ -24,7 +24,7 @@ import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } fr
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
-import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, queryByIndex, queryByIndexIds, queryPageByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
+import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, liveRollupFace, openQuerySession, relationsFrom, relationsTo, type QuerySession } from '../infra/index-port.ts'
 import {
   declaredFields,
   fieldRowsWithParent,
@@ -37,7 +37,8 @@ import {
   setValue,
   clearValue,
 } from '../props/props.ts'
-import { displayDeriveOf, type QueryHit, type QuerySpec } from '../query/query.ts'
+import { displayDeriveOf, queryLimitOf, type QueryContext, type QueryHit, type QuerySpec } from '../query/query.ts'
+import { queryBaseSpec, querySessionKey, touchQueryLru } from '../query/session-key.ts'
 import type { AssetKind } from '../infra/assets.ts'
 import type { BlockStore, DeriveStamp } from '../model/store.ts'
 import { changesOf } from './changes.ts'
@@ -115,6 +116,18 @@ export class MemoryKb implements KbClient {
   private assetKindOf: ((hash: string) => AssetKind | null) | null = null
   /** 面板/gutter 的行派生缓存（含汇总求值器；按结构/属性修订号与索引身份失效） */
   private rowDeriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
+  /**
+   * 同一份条件/上下文的求值会话：跨页 `matchIds`/分页复用 q／env／matcher；
+   * 结构、属性、内容或索引换了一代就丢弃，只有工作集装载变化时刷新环境。
+   * 最多留 8 份，多个查询栏/派生面板交替调用不会互相冲刷。
+   */
+  private readonly querySessions = new Map<string, {
+    stamp: DeriveStamp
+    revision: number
+    host?: Block
+    assetKindOf: MemoryKb['assetKindOf']
+    session: QuerySession
+  }>()
 
   constructor(store: BlockStore, opts: { now?: () => number } = {}) {
     this.store = store
@@ -129,6 +142,7 @@ export class MemoryKb implements KbClient {
   /** 注入 `{asset}` 的读面（装配层把资产索引接进来；与 `setReactor`／`setCatalog` 同一条缝） */
   setAssetKindOf(fn: ((hash: string) => AssetKind | null) | null): void {
     this.assetKindOf = fn
+    this.querySessions.clear()
   }
 
   /**
@@ -381,6 +395,7 @@ export class MemoryKb implements KbClient {
      */
     applyOps(this.store.blocks, ops, lookup)
     this.store.apply(ops)
+    this.querySessions.clear()
     return ops
   }
 
@@ -440,28 +455,19 @@ export class MemoryKb implements KbClient {
     spec: QuerySpec,
     opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
   ): QueryHit[] {
-    // 走索引：ref/tag/journal 查表，判定与顺序与纯函数路径共用一份
-    return queryByIndex(this.store.index, this.store.blocks, spec, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
-      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    })
+    const hits = this.sessionEntry(spec, opts).session.query()
+    const cap = queryLimitOf(spec.limit)
+    return cap === Infinity ? hits : hits.slice(0, cap)
   }
 
-  queryIds(
+  matchIds(
     spec: QuerySpec,
     ids: Iterable<string>,
     opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
-  ): QueryHit[] | undefined {
-    return queryByIndexIds(this.store.index, this.store.blocks, spec, ids, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
-      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    })
+  ): QueryHit[] {
+    const hits = this.sessionEntry(spec, opts).session.matchIds(ids)
+    const cap = queryLimitOf(spec.limit)
+    return cap === Infinity ? hits : hits.slice(0, cap)
   }
 
   queryPage(
@@ -470,13 +476,53 @@ export class MemoryKb implements KbClient {
     after: string | null = null,
     limit = 80,
   ): { hits: QueryHit[]; next: string | null } {
-    return queryPageByIndex(this.store.index, this.store.blocks, spec, {
-      selfId: opts.selfId,
-      host: opts.host,
-      excludeIds: opts.excludeIds,
-      ...(opts.today ? { today: opts.today } : {}),
+    const entry = this.sessionEntry(spec, opts)
+    const scopeKey = `${entry.key}#${String(queryLimitOf(spec.limit))}`
+    return entry.session.page(spec, after, limit, scopeKey)
+  }
+
+  /** 同一条件/上下文复用一份会话；只在结构/属性/索引换代时重建，装载变化时刷新 */
+  private sessionEntry(
+    spec: QuerySpec,
+    opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string },
+  ): { session: QuerySession; key: string } {
+    const stamp = this.store.deriveStamp()
+    const base = queryBaseSpec(spec)
+    const ctx: QueryContext = {
+      ...(opts.selfId !== undefined ? { selfId: opts.selfId } : {}),
+      ...(opts.excludeIds !== undefined ? { excludeIds: opts.excludeIds } : {}),
+      ...(opts.today !== undefined ? { today: opts.today } : {}),
+    }
+    const key = querySessionKey(base, ctx, opts.host?.id)
+    const cached = this.querySessions.get(key)
+    if (
+      cached !== undefined &&
+      cached.stamp.structureRev === stamp.structureRev &&
+      cached.stamp.propsRev === stamp.propsRev &&
+      cached.stamp.index === stamp.index &&
+      cached.revision === this.store.revision &&
+      cached.host === opts.host &&
+      cached.assetKindOf === this.assetKindOf
+    ) {
+      if (cached.stamp.loadRev !== stamp.loadRev) {
+        cached.session.refresh()
+        cached.stamp = stamp
+      }
+      touchQueryLru(this.querySessions, key, cached)
+      return { session: cached.session, key }
+    }
+    const session = openQuerySession(this.store.index, this.store.blocks, base, {
+      ...opts,
       ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
-    }, after, limit)
+    })
+    touchQueryLru(this.querySessions, key, {
+      stamp,
+      revision: this.store.revision,
+      host: opts.host,
+      assetKindOf: this.assetKindOf,
+      session,
+    })
+    return { session, key }
   }
 
   matchesSpec(
@@ -629,6 +675,7 @@ export class MemoryKb implements KbClient {
        * 「这批 op 里有我没画过的格子」——否则它会按 source 跳过自己的重画。
        */
       this.store.apply(ops, opts.source, { reacted })
+      if (ops.length > 0) this.querySessions.clear()
       /**
        * **本笔新插入的子树入册**（`before === null` 就是本笔造的块）：它们已经在内存里、
        * children 就是构造时给的那份 ⇒ `needsDoc` 对它们的答案必须是「不用补」。

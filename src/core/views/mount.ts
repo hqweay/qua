@@ -38,7 +38,7 @@ import { descendantTagIds } from '../identity/tag-tree.ts'
 import { plainText } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import type { QueryHit, QueryNode, QuerySpec, SortKey } from '../query/query.ts'
-import { canonicalNode, isEmptyWhere, isQueryNode, isQuerySpec, usesRelationPath } from '../query/query.ts'
+import { canonicalNode, isEmptyWhere, isQueryNode, isQuerySpec } from '../query/query.ts'
 import { treeRowOf } from '../query/query-tree.ts'
 import { isRefKind, REFERENCE_KINDS, type RefKind } from '../relations/relations.ts'
 import { BELONGS_TO_PROP } from '../relations/hierarchy.ts'
@@ -722,9 +722,10 @@ export function derivedRecordsOf(
     let records = noteRecordsOf(host, kb)
     if (lens.filter) {
       const spec: QuerySpec = { where: lens.filter }
-      records = records.filter((r) =>
-        kb.matchesSpec(spec, r.block, { selfId: host.id, excludeIds: [host.id] }),
+      const matched = new Set(
+        kb.matchIds(spec, records.map((r) => r.block.id), { selfId: host.id, excludeIds: [host.id] }).map((h) => h.blockId),
       )
+      records = records.filter((r) => matched.has(r.block.id))
     }
     return sort(records)
   }
@@ -752,21 +753,7 @@ export function derivedRecordsForIds(
   const spec = derivedQuerySpecOf(host, kb.roots(), source, lens)
   if (!spec) return []
   const ctx = { selfId: host.id, host, excludeIds: [host.id] }
-  // Traverse the graph once per page, not once per candidate row.
-  const endpoints = usesRelationPath(spec.where) ? new Set(kb.query(spec, ctx).map((h) => h.blockId)) : null
-  const hits: QueryHit[] = []
-  const seen = new Set<string>()
-  for (const id of ids) {
-    if (seen.has(id) || id === host.id) continue
-    seen.add(id)
-    const block = kb.get(id)
-    if (!block) continue
-    if (!(endpoints ? endpoints.has(id) : kb.matchesSpec(spec, block, ctx))) continue
-    const path = kb.pathOf(id)
-    if (path.length === 0) continue
-    hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
-  }
-  return derivedRecordsFromHits(host, kb, source, hits, lens)
+  return derivedRecordsFromHits(host, kb, source, kb.matchIds(spec, ids, ctx), lens)
 }
 
 /** 只解析这一批备注的来源块；分页后的备注栏与 `derivedRecordsForIds` 共用。 */
@@ -777,13 +764,16 @@ function noteRecordsForIds(
   lens: DerivedLens = {},
 ): ViewRecord[] {
   const spec: QuerySpec | null = lens.filter ? { where: lens.filter } : null
+  const matched = spec
+    ? new Set(kb.matchIds(spec, ids, { selfId: host.id, host, excludeIds: [host.id] }).map((h) => h.blockId))
+    : null
   const hits: QueryHit[] = []
   const seen = new Set<string>()
   for (const id of ids) {
     if (id === host.id || seen.has(id)) continue
     const block = kb.get(id)
     if (!block) continue
-    if (spec && !kb.matchesSpec(spec, block, { selfId: host.id, host, excludeIds: [host.id] })) continue
+    if (matched && !matched.has(id)) continue
     const path = kb.pathOf(id)
     if (path.length === 0) continue
     seen.add(id)

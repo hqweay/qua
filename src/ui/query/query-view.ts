@@ -26,7 +26,7 @@ import {
   aliasesOf,
   childrenRecords,
   evaluateQuerySpec,
-  appendQueryPage,
+  queryLimitOf,
   blockLabel,
   derivedPanelView,
   displayNameOf,
@@ -51,6 +51,7 @@ import {
   unfoldForContext,
   usesSelf,
   usesToday,
+  needsForestWalk,
   resolveTodayBase,
   journalDate,
   journalDateLabel,
@@ -327,6 +328,8 @@ export interface ViewHostDeps {
     /** 候选连**一层子级**一起装（大纲要画命中块的子树）；记录看法不需要 */
     withChildren?: boolean,
   ) => Promise<CandidateLoadStep>
+  /** 候选分页由内核给出精确命中（存在时渲染层只消费，不再跑第二套 matcher） */
+  queryEvaluated?: boolean
   surface: ViewSurface
   /**
    * **名字画到哪**（只有投影给）。
@@ -687,6 +690,8 @@ const PAGE_SCROLL_AHEAD = 400
 const QUERY_PAGE_SIZE = 400
 
 class QueryCandidateStream implements PagedRowStream<string> {
+  /** 本页内核已判定的精确命中（`undefined` ＝ 当前是候选超集 + 本地 matcher 路径） */
+  private lastHits: readonly QueryHit[] | undefined
   constructor(
     private readonly deps: ViewHostDeps,
     private readonly spec: QuerySpec,
@@ -697,9 +702,19 @@ class QueryCandidateStream implements PagedRowStream<string> {
 
   async page(after: string | null, _limit: number): Promise<RowPage<string>> {
     const load = this.deps.loadCandidateWindow
-    if (!load) return { rows: [], next: null, revision: this.deps.store.revision }
+    if (!load) {
+      this.lastHits = undefined
+      return { rows: [], next: null, revision: this.deps.store.revision }
+    }
     const step = await load(this.spec, this.ctx, this.host, { after, target: 0, hits: () => 0 }, this.withChildren)
+    this.lastHits = step.hits
     return { rows: step.ids, next: step.next, revision: this.deps.store.revision }
+  }
+
+  takeHits(): readonly QueryHit[] | undefined {
+    const hits = this.lastHits
+    this.lastHits = undefined
+    return hits
   }
 
   dispose(): void {}
@@ -950,10 +965,15 @@ export class ViewHost {
   private frozen: FrozenResult | null = null
   /** 查询候选的共享窗口状态机（与派生栏同一份 RowWindow；游标/加载/失败都在里面）。 */
   private queryWindow: RowWindow<string> | null = null
+  private queryStream: QueryCandidateStream | null = null
   /** 当前窗口已求值到第几行候选（增量求值只判新来的一页，不重扫已装工作集） */
   private evalRows = 0
+  /** 这一轮窗口是否走了内核精确命中路径（`step.hits` 非空） */
+  private remoteEvaluated = false
   /** 增量求值累积的命中；`null` ＝ 这份条件走全林回退，只能整域重算 */
   private evalHits: QueryHit[] | null = []
+  /** 增量求值已收的命中 id（与 `evalHits` 同步维护，避免每页重建 Set） */
+  private evalHitIds = new Set<string>()
   /** 上一次 sync 是否停在待定占位（→真值的边沿据此触发一次到达淡入） */
   private wasPanelPending = false
   /** 待定从哪一刻开始（只在真正露过面之后才做到达淡入） */
@@ -2306,34 +2326,50 @@ export class ViewHost {
   /** 换一份候选流窗口：条件 / 上下文 / 看法变化都从 RowWindow 的第一页重新开始。 */
   private resetQueryWindow(spec: QuerySpec, ctx: QueryContext): void {
     this.queryWindow?.dispose()
-    this.queryWindow = this.deps.loadCandidateWindow
-      ? new RowWindow<string>(
-          new QueryCandidateStream(this.deps, spec, ctx, this.deps.host(), this.loadsChildren()),
-          { pageSize: QUERY_PAGE_SIZE, keyOf: (id) => id },
-        )
+    const stream = this.deps.loadCandidateWindow
+      ? new QueryCandidateStream(this.deps, spec, ctx, this.deps.host(), this.loadsChildren())
+      : null
+    this.queryStream = stream
+    this.queryWindow = stream
+      ? new RowWindow<string>(stream, { pageSize: QUERY_PAGE_SIZE, keyOf: (id) => id })
       : null
     this.evalRows = 0
     this.evalHits = []
+    this.evalHitIds.clear()
+    this.remoteEvaluated = false
   }
 
-  /** 把一页新候选判进当前结果；不支持候选 id 求值的条件返回 `null` 交回整域重算 */
-  private appendPageHits(spec: QuerySpec, ctx: QueryContext, newIds: readonly string[]): FrozenResult | null {
-    const queryIds = this.deps.kb.queryIds
-    if (!queryIds || this.evalHits === null) {
-      this.evalHits = null
-      return null
+  /** 把内核本页精确命中并进当前结果（不再调本地 matcher） */
+  private appendRemoteHits(spec: QuerySpec, ctx: QueryContext, fresh: readonly QueryHit[]): FrozenResult {
+    this.remoteEvaluated = true
+    this.evalHits ??= []
+    const merged = this.evalHits.slice()
+    for (const hit of fresh) {
+      if (this.evalHitIds.has(hit.blockId)) continue
+      this.evalHitIds.add(hit.blockId)
+      merged.push(hit)
     }
+    this.evalHits = merged
+    return this.frozenOfHits(spec, ctx, merged)
+  }
+
+  /** 把一页新候选判进当前结果（严格批量判定，缺失事实时直接抛错而不是退回整域重算） */
+  private appendPageHits(spec: QuerySpec, ctx: QueryContext, newIds: readonly string[]): FrozenResult {
+    if (this.evalHits === null) this.evalHits = []
     /**
      * 逐页只判本页的新候选，不把已装工作集重跑一遍。排序条件不走这里；
-     * `limit` 在这里收口（`queryIds` 拿无 limit 的条件，合并后才截断）。
+     * `limit` 在这里收口（`matchIds` 拿无 limit 的条件，合并后才截断）。
      */
     const baseSpec = spec.limit !== undefined ? { ...spec, limit: undefined } : spec
-    const fresh = queryIds.call(this.deps.kb, baseSpec, newIds, queryOptsOf(ctx))
-    if (fresh === undefined) {
-      this.evalHits = null
-      return null
+    const fresh = this.deps.kb.matchIds(baseSpec, newIds, queryOptsOf(ctx))
+    const merged = this.evalHits.slice()
+    for (const hit of fresh) {
+      if (this.evalHitIds.has(hit.blockId)) continue
+      this.evalHitIds.add(hit.blockId)
+      merged.push(hit)
     }
-    const hits = appendQueryPage(spec, this.evalHits, fresh)
+    const cap = queryLimitOf(spec.limit)
+    const hits = merged.length > cap ? merged.slice(0, cap) : merged
     this.evalHits = hits
     return {
       specKey: specKeyOf(spec),
@@ -2379,10 +2415,23 @@ export class ViewHost {
      */
     this.resetQueryWindow(spec, ctx)
     const before = this.frozen?.hits ?? []
+    if (this.deps.queryEvaluated && this.deps.loadCandidateWindow) {
+      // 内核负责真值：先保留旧答案/待定占位，候选页每回来一页就换成内核给出的精确命中
+      this.frozen = {
+        specKey: specKeyOf(spec),
+        viewKey: this.viewKey,
+        contextKey: contextKey(ctx),
+        hits: before,
+      }
+      void this.fillPages()
+      return
+    }
     const sorted = (spec.sort?.length ?? 0) > 0
-    if (sorted && this.deps.loadCandidateWindow && before.length > 0) {
+    const fullStream = sorted || needsForestWalk(spec.where)
+    if (fullStream && this.deps.loadCandidateWindow && before.length > 0) {
       /**
-       * 带排序的查询不在中途画（排序是对全集做的，逐页画会让已出行来回跳）。
+       * **需要完整候选集的查询不在中途画**（排序要全集；`down`/`near`/`children`
+       * 要等整树或子块装载齐）。
        * 但 `domain()` 此刻是刚清空的空集，拿它冻结得到的 0 条不是答案、只是流水线
        * 起点——直接画出来就是整屏空白，而且 `onPage` 为排序提前返回不会纠正它；
        * 装载一旦抛错 `catch` 也不碰 `frozen`，空白就一直留到重开。
@@ -2412,9 +2461,10 @@ export class ViewHost {
   /**
    * **一页一页补候选**（候选流分页）：每取一页就重算一次冻结结果。
    *
-   * 早停只有一条判据：**没有 `sort` 时**按命中数够一窗就停（文档序下「先出现的排在前面」，
-   * 多取也不会改变已出行的位置）；有 `sort` 必须取到底（全局排序需要全集，提前停会让顺序
-   * 错，而且每一页都会把已出行重排一次）。
+   * 早停只有一条判据：**能增量判定且没有 `sort` 时**按命中数够一窗就停（文档序下
+   * 「先出现的排在前面」，多取也不会改变已出行的位置）；有 `sort` 或需要整树/子块
+   * 判定（`down`/`near`/`children`）必须取到底，再整域求值一次——逐页判既缺事实
+   * 又会让成本随页数平方涨。
    *
    * 滚动触发的 `loadMore()` 只是再进一次这个循环——同一口径，没有第二条路。
    */
@@ -2435,6 +2485,12 @@ export class ViewHost {
         if (!spec) return
         const ctx = this.evalContext(spec)
         const sorted = (spec.sort?.length ?? 0) > 0
+        /**
+         * 需要整棵树判定的形状（`down`/`near`/`children`）或后端没有批量判定接口时，
+         * **必须取完整候选流再判一次**：逐页判会拿未装齐的子树/祖先做判定，而且每页
+         * 重判已装工作集是平方成本。`up` 已由候选站祖先链增量判定，不在此列。
+         */
+        const fullStream = sorted || needsForestWalk(spec.where)
         let grew = false
         for (let pages = 0; pages < 100_000; pages++) {
           const beforeCount = win.snapshot().rows.length
@@ -2447,28 +2503,34 @@ export class ViewHost {
           if (snap.failed) throw new Error(snap.error ?? 'query stream failed')
           const pageGrew = snap.rows.length > beforeCount
           grew = grew || pageGrew
-          if (!sorted && pageGrew) {
+          const remoteHits = this.queryStream?.takeHits()
+          if (remoteHits !== undefined) {
+            this.evalRows = snap.rows.length
+            this.frozen = this.appendRemoteHits(spec, ctx, remoteHits)
+            if (!fullStream && this.pendingRefresh === null) this.sync(true)
+          } else if (!fullStream && pageGrew) {
             const fresh = snap.rows.slice(this.evalRows)
             this.evalRows = snap.rows.length
             /**
              * 逐页只判这一页的新候选：把已装工作集整份重判会让无命中/稀疏文本查询
-             * 的求值成本随页数平方涨（页数 × 已装块数）。条件不支持候选 id 求值时
-             * 才退回整域重算（`appendPageHits` 返回 `null`）。
+             * 的求值成本随页数平方涨（页数 × 已装块数）。批量判定走严格 `matchIds`，
+             * 不退回整域重算。
              */
-            const next = this.appendPageHits(spec, ctx, fresh)
-            this.frozen = next ?? freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+            this.frozen = this.appendPageHits(spec, ctx, fresh)
             // 抑制中的刷新照旧重算（早停判据 `hits` 读的是它），只是不逐页画
             if (this.pendingRefresh === null) this.sync(true)
           }
           if (snap.complete) break
-          if (!sorted && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
+          if (!fullStream && (this.frozen?.hits.length ?? 0) >= this.windowTarget(spec)) break
         }
         if (this.queryWindow !== win) break
         const snap = win.snapshot()
-        if (snap.complete || (sorted && grew)) {
-          this.frozen = !sorted && this.evalHits !== null
+        if (snap.complete || (fullStream && grew)) {
+          this.frozen = this.remoteEvaluated && this.evalHits !== null
             ? this.frozenOfHits(spec, ctx, this.evalHits)
-            : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+            : !fullStream && this.evalHits !== null
+              ? this.frozenOfHits(spec, ctx, this.evalHits)
+              : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
           this.rememberFrozen(spec, ctx, this.frozen)
           if (this.pendingRefresh === null) this.sync(true)
         }
@@ -2491,8 +2553,10 @@ export class ViewHost {
 
   /** 这一窗要够几条命中：有 `sort` ⇒ 全集（`Infinity`）；声明了 `limit` ⇒ 就那么多 */
   private windowTarget(spec: QuerySpec): number {
-    if ((spec.sort?.length ?? 0) > 0) return Number.POSITIVE_INFINITY
-    return spec.limit !== undefined ? Math.max(1, spec.limit) : HITS_PER_WINDOW
+    if ((spec.sort?.length ?? 0) > 0 || needsForestWalk(spec.where)) {
+      return Number.POSITIVE_INFINITY
+    }
+    return spec.limit !== undefined ? queryLimitOf(spec.limit) : HITS_PER_WINDOW
   }
 
   /** 滚近底：再补一窗（与首屏同一个循环、同一条早停口径） */
@@ -2505,7 +2569,11 @@ export class ViewHost {
      * **已经够数就别再取**：文档序 + 声明了 `limit` 时，再往后全是显示之外的行
      * （显示按 `limit` 截断）——继续取页只是白读。
      */
-    if ((spec.sort?.length ?? 0) === 0 && spec.limit !== undefined && (this.frozen?.hits.length ?? 0) >= spec.limit) {
+    if (
+      (spec.sort?.length ?? 0) === 0 &&
+      spec.limit !== undefined &&
+      (this.frozen?.hits.length ?? 0) >= queryLimitOf(spec.limit)
+    ) {
       return
     }
     void this.fillPages()
@@ -2548,6 +2616,10 @@ export class ViewHost {
     // 不是用户按了刷新。被覆盖的命中仍会由祖先子树渲染出来，不该说「不再满足」。
     const spec = this.effective
     if (spec) {
+      if (this.deps.queryEvaluated && this.deps.loadCandidateWindow) {
+        this.refresh({ silent: true })
+        return
+      }
       const ctx = this.evalContext(spec)
       this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
       this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
@@ -2633,9 +2705,12 @@ export class ViewHost {
     const spec = this.effective
     if (!spec) return
     const ctx = this.evalContext(spec)
-    this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+    this.frozen = this.remoteEvaluated && this.evalHits !== null
+      ? this.frozenOfHits(spec, ctx, this.evalHits)
+      : freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
     this.evalRows = this.queryWindow?.snapshot().rows.length ?? 0
     this.evalHits = this.frozen.hits.slice()
+    this.evalHitIds = new Set(this.evalHits.map((h) => h.blockId))
     this.rememberFrozen(spec, ctx, this.frozen)
     if (silent) {
       // 后台重验：命中未变就不重画——首帧已经把旧答案画上去了，重排只会闪一下
@@ -3706,6 +3781,10 @@ export class ViewHost {
             // 命令被拒（坏值等）自己已经说过一句：没有新块就到此为止，别补一句假的「没命中」
             if (created.length === 0) return
             for (const id of created) this.createdIds.add(id)
+            if (this.deps.queryEvaluated && this.deps.loadCandidateWindow) {
+              this.refresh({ silent: true })
+              return
+            }
             const fresh = freezeResult(spec, this.deps.kb, this.evalContext(spec), this.viewKey, this.domain())
             this.frozen = fresh
             this.sync(true)

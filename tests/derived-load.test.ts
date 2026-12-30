@@ -18,10 +18,12 @@ import { join } from 'node:path'
 import { openLibraryDb, applyRowWrites, readContentRows, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows, readRelationsFor } from '../src/kernel/library/reads.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
+import { rowsToWorkspace } from '../src/core/storage/db-rows.ts'
+import type { QueryContext, QuerySpec } from '../src/core/query/query.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { Workset } from '../src/core/storage/workset.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
-import type { LibraryClient } from '../src/core/storage/library-client.ts'
+import type { LibraryClient, QueryPageHitReply } from '../src/core/storage/library-client.ts'
 import { createDerivedRowStream } from '../src/app/boot/derived-stream.ts'
 import { DerivedRowWindow } from '../src/core/views/row-stream.ts'
 import { derivedRecordsOf, type DerivedSource } from '../src/core/views/mount.ts'
@@ -117,6 +119,14 @@ function partialView(db: Db): { store: BlockStore; workset: Workset; kb: MemoryK
   return { store, workset, kb: new MemoryKb(store) }
 }
 
+function queryPageFor(db: Db, virtualHost?: Block) {
+  const blocks = rowsToWorkspace(readContentRows(db)).blocks
+  if (virtualHost && !blocks.some((b) => b.id === virtualHost.id)) blocks.push(virtualHost)
+  const fullKb = new MemoryKb(new BlockStore(blocks))
+  return async (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) =>
+    fullKb.queryPage(spec, { ...ctx }, after, limit)
+}
+
 /** 整库装载（判据的基线） */
 function fullView(db: Db): MemoryKb {
   const view = partialView(db)
@@ -138,7 +148,13 @@ function idsOfFor(kb: MemoryKb, host: Block, source: DerivedSource): string[] {
 }
 
 async function collectDerivedRows(
-  deps: { client: LibraryClient; workset: Workset; store: BlockStore; kb: MemoryKb },
+  deps: {
+    client: LibraryClient
+    workset: Workset
+    store: BlockStore
+    kb: MemoryKb
+    queryPage?: (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) => Promise<QueryPageHitReply>
+  },
   host: Block,
   source: DerivedSource,
   withChildren?: boolean,
@@ -169,13 +185,13 @@ test('部分装载：引用栏装齐后与整库逐条相同（别页的来源�
   const a = hostBlock(view.kb)
   assert.deepEqual(idsOf(view.kb, 'refs'), [], '只装了 PAGE_A 时看不到别页的引用来源')
 
-  const loaded = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'refs')
+  const loaded = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb, queryPage: queryPageFor(db) }, a, 'refs')
   assert.equal(loaded, true, '应当真的装进了新块')
   assert.deepEqual(idsOf(view.kb, 'refs'), idsOf(full, 'refs'), '装齐后与整库口径逐条相同（顺序也相同）')
   assert.deepEqual(idsOf(view.kb, 'refs'), ['b1'], '来源是 PAGE_B 里的 b1')
 
   // 再问一次：什么都不缺 ⇒ 不该报「装进了新块」（否则挂载区会空转重画）
-  const again = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'refs')
+  const again = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb, queryPage: queryPageFor(db) }, a, 'refs')
   assert.equal(again, false)
   close()
 })
@@ -194,7 +210,7 @@ test('引用栏候选连一层子级：透传块的 children 装进来（reload 
 
   const view = partialView(db)
   const a = hostBlock(view.kb)
-  await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'refs')
+  await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb, queryPage: queryPageFor(db) }, a, 'refs')
 
   const b1 = view.store.find('b1')
   assert.ok(b1, '候选来源 b1 已装载')
@@ -222,7 +238,7 @@ test('备注栏没有 QuerySpec：候选来自关系表的 annotates 边，装�
   const a = hostBlock(view.kb)
   assert.deepEqual(idsOf(view.kb, 'notes'), [], '只装了 PAGE_A 时看不到别页的备注')
 
-  const loaded = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'notes')
+  const loaded = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb, queryPage: queryPageFor(db) }, a, 'notes')
   assert.equal(loaded, true)
   assert.deepEqual(idsOf(view.kb, 'notes'), idsOf(full, 'notes'), '备注栏装齐后与整库口径相同')
   assert.deepEqual(idsOf(view.kb, 'notes'), ['n1'])
@@ -251,7 +267,7 @@ test('未创建日期的虚拟宿主:别页未装载的引用来源经 host 补�
   const host = mkJournalBlock(DATE)
   assert.deepEqual(idsOfFor(view.kb, host, 'refs'), [], '只装了 PAGE_A 时看不到 PAGE_B 里指向虚拟日期的引用')
   assert.equal(view.kb.get(host.id), undefined, '虚拟宿主尚未物化')
-  const loaded = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, host, 'refs', true)
+  const loaded = await collectDerivedRows({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb, queryPage: queryPageFor(db, host) }, host, 'refs', true)
   assert.equal(loaded, true, 'host 口径应把别天/别页的引用来源装进来')
   assert.deepEqual(idsOfFor(view.kb, host, 'refs'), ['b1'])
   assert.equal(view.kb.get(host.id), undefined, '补装反链不得把未创建日期物化')
@@ -264,7 +280,7 @@ test('派生表没建好：显式不装（返回 false），退回工作集口�
   // 不重建派生表 ⇒ derived_state 仍是 pending
   const view = partialView(db)
   const a = hostBlock(view.kb)
-  const deps = { client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }
+  const deps = { client: readClient(db), workset: view.workset, store: view.store, kb: view.kb, queryPage: queryPageFor(db) }
   assert.equal(await collectDerivedRows(deps, a, 'notes'), false, '关系表不可信 ⇒ 不装，不假装全库')
   assert.deepEqual(idsOf(view.kb, 'notes'), [])
   close()

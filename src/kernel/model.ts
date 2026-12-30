@@ -19,12 +19,14 @@ import { WORKSPACE_VERSION } from '../core/storage/shape.ts'
 import { readCatalog } from './library/session.ts'
 import { readAllRows } from './library/reads.ts'
 import type { RepoSession } from './library/session.ts'
-import { assetKindOf } from '../core/infra/assets.ts'
+import { assetKindOf, type AssetKind } from '../core/infra/assets.ts'
 
 export interface HostModel {
   store: BlockStore
   kb: MemoryKb
   ws: Workspace
+  /** `{asset}` 的读面（与 kb 注入同一份） */
+  assetKindOf: (hash: string) => AssetKind | null
   /** 版本号：每次成功提交/撤销/重做 +1（面据此判断事件新旧） */
   rev: number
 }
@@ -38,8 +40,9 @@ export function loadHostModel(session: RepoSession): HostModel {
   const catalog = readCatalog(session)
   kb.setCatalog({ journals: catalog.journals, dateRefs: catalog.dateRefs })
   const assets = new Map(session.assets.rows().map((row) => [row.hash, row.mime] as const))
-  kb.setAssetKindOf((hash) => assetKindOf(assets.get(hash)))
-  return { store, kb, ws, rev: 0 }
+  const assetKind = (hash: string) => assetKindOf(assets.get(hash))
+  kb.setAssetKindOf(assetKind)
+  return { store, kb, ws, assetKindOf: assetKind, rev: 0 }
 }
 
 export interface Snap {

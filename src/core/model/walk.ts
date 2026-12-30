@@ -57,28 +57,33 @@ export interface WalkOpts {
   childless?: ReadonlySet<string> | ((b: Block) => boolean)
 }
 
-/**
- * 先序（深度优先）走一遍；`roots` 既可以是整片森林，也可以是一个子树的孩子列表。
- */
-export function walkForest(roots: readonly Block[], visit: (b: Block, ctx: WalkCtx) => boolean | void, opts: WalkOpts = {}): void {
+/** 先序（深度优先）的惰性条目流；不预先把子树摊成数组，调用方可按页消费。 */
+export function* walkForestEntries(
+  roots: readonly Block[],
+  opts: WalkOpts = {},
+): Generator<{ block: Block; ctx: WalkCtx }> {
   const { folded, includeDeleted, childless } = opts
   const path: Block[] = []
-  const step = (list: readonly Block[], parent: Block | null, hidden: boolean): boolean => {
+  function* step(list: readonly Block[], parent: Block | null, hidden: boolean): Generator<{ block: Block; ctx: WalkCtx }> {
     for (let i = 0; i < list.length; i++) {
       const b = list[i]!
       if (!includeDeleted && isDeleted(b)) continue
       path.push(b)
-      const stop = visit(b, { parent, index: i, path, hidden }) === false
-      // `childless` 的块：这一层到此为止（它的子树由别处渲染）；命中即收工时**连子树都不进**
+      yield { block: b, ctx: { parent, index: i, path, hidden } }
+      // `childless` 的块：这一层到此为止（它的子树由别处渲染）。
       const skip = typeof childless === 'function' ? childless(b) : childless?.has(b.id) === true
-      const descend = !stop && !skip && step(b.children, b, hidden || folded?.[b.id] === true)
-      if (stop || descend) {
-        path.pop()
-        return true
-      }
+      if (!skip) yield* step(b.children, b, hidden || folded?.[b.id] === true)
       path.pop()
     }
-    return false
   }
-  step(roots, null, false)
+  yield* step(roots, null, false)
+}
+
+/**
+ * 先序（深度优先）走一遍；`roots` 既可以是整片森林，也可以是一个子树的孩子列表。
+ */
+export function walkForest(roots: readonly Block[], visit: (b: Block, ctx: WalkCtx) => boolean | void, opts: WalkOpts = {}): void {
+  for (const { block, ctx } of walkForestEntries(roots, opts)) {
+    if (visit(block, ctx) === false) break
+  }
 }

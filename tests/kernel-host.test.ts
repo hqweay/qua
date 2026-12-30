@@ -82,6 +82,249 @@ test('宿主契约：唯一写者提交成功后广播，提交方不回放；�
   assert.equal(seedRead.result.rows.blocks.length, 1)
 })
 
+test('宿主权威查询：query / queryPage 由内核统一求值，渲染层只消费命中', async (t) => {
+  const { ask } = await fixture(t)
+  const another = mkBlock('seed two')
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], [another]),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.ok(tx.ok)
+  const spec = { where: { text: 'seed' } }
+  const all = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(all.ok, true)
+  assert.equal(all.result.status, 'ok')
+  assert.equal(all.result.hits.length, 2)
+  assert.equal(new Set(all.result.hits.map((h: { blockId: string }) => h.blockId)).size, 2)
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, null, 1] })
+  assert.equal(first.ok, true)
+  assert.equal(first.result.status, 'ok')
+  assert.equal(first.result.hits.length, 1)
+  assert.equal(typeof first.result.next, 'string')
+  const second = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, {}, first.result.next, 1],
+  })
+  assert.equal(second.ok, true)
+  assert.equal(second.result.hits.length, 1)
+  assert.equal(second.result.next, null)
+  assert.notEqual(second.result.hits[0].blockId, first.result.hits[0].blockId)
+})
+
+test('内核 queryPage：沿候选流分页，不重复不跳过且与完整查询同序', async (t) => {
+  const { ask, seed, host } = await fixture(t)
+  const added = [mkBlock('seed one'), mkBlock('seed two'), mkBlock('seed three')]
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], added),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { text: 'seed' } }
+  const all = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(all.ok, true)
+  const allIds = all.result.hits.map((h: { blockId: string }) => h.blockId)
+  assert.ok(allIds.includes(seed.id), '完整查询包含种子块')
+  const paged: string[] = []
+  let after: string | null = null
+  for (let i = 0; i < 10; i++) {
+    const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 1] })
+    assert.equal(page.ok, true)
+    assert.equal(page.result.status, 'ok')
+    if (i === 0) assert.match(String(page.result.next), /^p:/, '无排序分页走内核候选流游标')
+    paged.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
+    after = page.result.next
+    if (after === null) break
+  }
+  assert.deepEqual(paged, allIds)
+  assert.equal(new Set(paged).size, paged.length)
+})
+
+test('内核 queryPage：无命中的稀疏候选按页有界推进，不一次扫完', async (t) => {
+  const { ask, seed, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`bulk ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const excludeIds = [seed.id, ...blocks.map((b) => b.id)]
+  const spec = { where: { not: { is: 'NOPE' } } }
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, { excludeIds }, null, 10] })
+  assert.equal(first.result.status, 'ok')
+  assert.deepEqual(first.result.hits, [], '前两页候选都被排除，本页尚无命中')
+  assert.match(String(first.result.next), /^p:/, '预算耗尽返回候选游标，不伪装成到底')
+  const second = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, { excludeIds }, first.result.next, 10] })
+  assert.equal(second.result.status, 'ok')
+  assert.deepEqual(second.result.hits, [])
+  assert.equal(second.result.next, null, '候选到尾部后由调用方收到到底')
+})
+
+test('内核 queryPage：排序查询按候选预算分步扫描，扫完返回全局排序结果', async (t) => {
+  const { ask, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`sort ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } }, sort: [{ by: 'created', dir: 'desc' }] }
+  const full = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(full.result.status, 'ok')
+  const expected = full.result.hits.map((h: { blockId: string }) => h.blockId)
+  const got: string[] = []
+  let after: string | null = null
+  let scanSteps = 0
+  for (let i = 0; i < 20; i++) {
+    const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 100] })
+    assert.equal(page.result.status, 'ok')
+    if (page.result.hits.length === 0) scanSteps += 1
+    got.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
+    after = page.result.next
+    if (after === null) break
+  }
+  assert.ok(scanSteps >= 1, '超过一次预算的候选流应先返回扫描游标')
+  assert.deepEqual(got, expected)
+  assert.equal(new Set(got).size, got.length)
+})
+
+test('内核 queryPage：热态非法游标返回 bad-args，不静默落回整集求值', async (t) => {
+  const { ask, host } = await fixture(t)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } } }
+  const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, 'legacy-block-id-cursor', 10] })
+  assert.equal(page.ok, true)
+  assert.equal(page.result.status, 'bad-args')
+})
+
+test('内核 queryPage：排序扫描游标过期/未完成页游标返回 bad-args，不静默重扫', async (t) => {
+  const { ask, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`stale ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } }, sort: [{ by: 'created', dir: 'desc' }] }
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, null, 100] })
+  assert.equal(first.result.status, 'ok')
+  assert.match(String(first.result.next), /^s:.*:scan:/, '首次返回扫描游标')
+  const token = String(first.result.next).split(':')[1]
+  const premature = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, {}, `s:${token}:page:0`, 100],
+  })
+  assert.equal(premature.result.status, 'bad-args', '扫描未完成时页游标无效')
+  const unknown = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, {}, 's:missing:page:0', 100],
+  })
+  assert.equal(unknown.result.status, 'bad-args', '过期/未知排序 token 不得静默重开扫描')
+})
+
+test('内核 queryPage：排序 + limit 只保留 top-K，终页后扫描状态释放', async (t) => {
+  const { ask, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`topk ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } }, sort: [{ by: 'created', dir: 'desc' }], limit: 5 }
+  const full = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(full.result.status, 'ok')
+  const expected = full.result.hits.map((h: { blockId: string }) => h.blockId)
+  assert.equal(expected.length, 5)
+  const got: string[] = []
+  let after: string | null = null
+  let terminalCursor: string | null = null
+  for (let i = 0; i < 10; i++) {
+    const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 2] })
+    assert.equal(page.result.status, 'ok')
+    got.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
+    if (page.result.next === null) {
+      terminalCursor = after
+      break
+    }
+    after = page.result.next
+  }
+  assert.deepEqual(got, expected)
+  assert.ok(terminalCursor !== null, '至少经过一次分页游标')
+  const stale = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, terminalCursor, 2] })
+  assert.equal(stale.result.status, 'bad-args', '终页已释放扫描状态，旧游标显式失效')
+})
+
+test('内核 queryPage：无排序游标绑定查询作用域，换条件/换上下文/重放均显式失效', async (t) => {
+  const { ask, host } = await fixture(t)
+  const added = [mkBlock('seed one'), mkBlock('seed two')]
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], added),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { text: 'seed' } }
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, null, 1] })
+  assert.equal(first.result.status, 'ok')
+  assert.match(String(first.result.next), /^p:/, '无排序分页返回绑定作用域的游标')
+  const otherSpec = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [{ where: { text: 'one' } }, {}, first.result.next, 1],
+  })
+  assert.equal(otherSpec.result.status, 'bad-args', '换条件后旧游标不得继续扫')
+  const otherCtx = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, { excludeIds: [added[0]!.id] }, first.result.next, 1],
+  })
+  assert.equal(otherCtx.result.status, 'bad-args', '换上下文后旧游标不得继续扫')
+  const second = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, first.result.next, 1] })
+  assert.equal(second.result.status, 'ok')
+  const replay = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, first.result.next, 1] })
+  assert.equal(replay.result.status, 'bad-args', '推进后的旧游标不得重放')
+})
+
+test('内核 queryPage：模型写入后旧分页游标显式失效（写边界统一清查询状态）', async (t) => {
+  const { ask, seed, host } = await fixture(t)
+  const added = [mkBlock('seed one'), mkBlock('seed two')]
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], added),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } } }
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, null, 1] })
+  assert.equal(first.result.status, 'ok')
+  assert.match(String(first.result.next), /^p:/)
+  const another = mkBlock('seed three')
+  const write = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], [another]),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(write.ok, true)
+  const stale = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, first.result.next, 1] })
+  assert.equal(stale.result.status, 'bad-args', '模型换代后旧游标不得静默续扫')
+  assert.ok(seed.id)
+})
+
 test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
   const { events, ask } = await fixture(t)
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])

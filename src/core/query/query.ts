@@ -662,8 +662,8 @@ export function evaluateQuery(
    * 它只跳过不可能命中的块——顺序、真实祖先链、去重、`excludeIds` 仍由下面的 walk 决定。
    */
   candidates?: ReadonlySet<string>,
+  matcher: Matcher = createMatcher(forest, env),
 ): QueryHit[] {
-  const matcher = createMatcher(forest, env)
   const hits: { blockId: string; path: string[]; block: Block; ancestors: readonly Block[] }[] = []
   /** 收窄过的候选集里，同一块可能既当「后代」又当「候选根」被走到——一条结果只许出现一次 */
   const seen = new Set<string>()
@@ -680,27 +680,9 @@ export function evaluateQuery(
 }
 
 /** `Array#slice` 截断正分数；NaN 与负值的有效结果数为 0。 */
-function queryLimitOf(limit: unknown): number {
+export function queryLimitOf(limit: unknown): number {
   if (typeof limit !== 'number') return Infinity
   return Number.isNaN(limit) ? 0 : Math.max(0, Math.trunc(limit))
-}
-
-/** 按文档序并入一页候选命中，并沿用整库求值的总数上限语义。 */
-export function appendQueryPage(
-  spec: QuerySpec,
-  previous: readonly QueryHit[],
-  page: readonly QueryHit[],
-): QueryHit[] {
-  const seen = new Set(previous.map((hit) => hit.blockId))
-  const merged = [...previous]
-  for (const hit of page) {
-    if (seen.has(hit.blockId)) continue
-    seen.add(hit.blockId)
-    merged.push(hit)
-  }
-  const limit = queryLimitOf(spec.limit)
-  if (merged.length > limit) merged.length = limit
-  return merged
 }
 
 /** 这份排序要不要 `refCount`（全林边扫描）——两条求值路径各自决定从哪里取 */
@@ -709,7 +691,7 @@ export function refCountNeeds(sort: readonly SortKey[] | undefined): boolean {
 }
 
 /** 目标 → 指向它的边条数（现状口径：**全部关系边**，不只是引用；与 `inboundRefCount` 不同） */
-function refTargetCounts(forest: readonly Block[]): ReadonlyMap<string, number> {
+export function refTargetCounts(forest: readonly Block[]): ReadonlyMap<string, number> {
   const m = new Map<string, number>()
   for (const e of relationEdgesOfForest(forest).edges) m.set(e.to, (m.get(e.to) ?? 0) + 1)
   return m
@@ -718,18 +700,18 @@ function refTargetCounts(forest: readonly Block[]): ReadonlyMap<string, number> 
 /* ------------------------------------------------------------ 候选迭代 */
 
 /**
- * 这份条件**只能按森林回答**：方向原子要真实祖先/子树，`children` 要子块表。
+ * 这份条件**要按整棵树判定**：`down`/`near` 要看候选的子树，`children` 要看子块表。
  *
- * 候选迭代的契约是「求值不碰森林」——所以整份 spec 只要出现其中任何一个，就整次回退
- * 全林（`evaluateQueryIds` 返回 `undefined`）。这比「只让这个原子不产出候选」更严：
- * 后者会让候选路径在 `all:[tag, {up:…}]` 里悄悄建一棵全库可见树，而 `candidateQueries`
- * 计数还在说「没走全林」。
+ * 候选迭代的契约是「标记不足时整次回退」——但 `up` 不需要回退：候选站（`CandidateSite`）
+ * 已经带着真实祖先链，`up` 只需要沿这条链判，不建全库可见树。把 `up` 留在这条路上，
+ * 分页每页都能增量求值，不用把已装工作集反复重判。
  */
 export function needsForestWalk(node: QueryNode): boolean {
   if ('all' in node) return node.all.some(needsForestWalk)
   if ('any' in node) return node.any.some(needsForestWalk)
   if ('not' in node) return needsForestWalk(node.not)
-  if ('up' in node || 'down' in node || 'near' in node) return true
+  if ('up' in node) return needsForestWalk(node.up)
+  if ('down' in node || 'near' in node) return true
   return 'children' in node
 }
 
@@ -748,6 +730,16 @@ export interface CandidateSite {
  */
 export type CandidateLocator = (id: string) => CandidateSite | null | undefined
 
+/** 候选 id 可见但拼不出位置：索引分叉，批量判定必须显式失败而不是静默丢行或回退全林 */
+export class QuerySiteUnavailableError extends Error {
+  readonly blockId: string
+  constructor(blockId: string) {
+    super(`query candidate site unavailable: ${blockId}`)
+    this.name = 'QuerySiteUnavailableError'
+    this.blockId = blockId
+  }
+}
+
 /**
  * **按候选 id 求值**：判定与顺序语义与 `evaluateQuery` 同一份，只是不遍历森林。
  *
@@ -759,16 +751,24 @@ export type CandidateLocator = (id: string) => CandidateSite | null | undefined
  *
  * 可见却定不了位 ⇒ 返回 `undefined`（整次回退），不返回半批结果；**确实不可见**的候选
  * （不存在／被软删）跳过——walk 也不会走到它，那不是「不知道」而是「确定不命中」。
- * `refCount` 排序与方向原子不接受（调用方先判 `needsForestWalk`／`refCountNeeds`）。
+ * `down`/`near`/`children` 与 `refCount` 排序需要整树事实：提供 `forest` 时同批判定，
+ * 不提供时返回 `undefined`（调用方走完整候选流或 `matchIds`）。
  */
 export function evaluateQueryIds(
   spec: QuerySpec,
   ids: Iterable<string>,
   env: QueryEnv,
   locate: CandidateLocator,
+  /**
+   * 可选森林：提供时 `down`/`near`/`children` 与 `refCount` 排序也可在同一批里判；
+   * 不提供时这些形状返回 `undefined`（调用方明确选择完整候选流后一次求值）。
+   */
+  forest?: readonly Block[],
+  matcher: Matcher = createMatcher(forest, env),
+  /** `false` ＝ 只返回命中，不按 rank／spec.sort 排序、也不截 limit（渐进扫描收尾统一排序用）。 */
+  order = true,
 ): QueryHit[] | undefined {
-  if (needsForestWalk(spec.where) || refCountNeeds(spec.sort)) return undefined
-  const matcher = createMatcher(undefined, env)
+  if ((needsForestWalk(spec.where) || refCountNeeds(spec.sort)) && forest === undefined) return undefined
   const rows: CandidateSite[] = []
   const seen = new Set<string>()
   for (const id of ids) {
@@ -780,12 +780,15 @@ export function evaluateQueryIds(
     if (site === null) continue
     // 与 `walk()` 同一条：祖先链里有属性定义块 ⇒ 这行不是内容行（定义块自己仍可命中）
     if (isRecordHost(site.block) || site.ancestors.some(isPropDefBlock)) continue
-    if (!matcher.matches(spec.where, site.block)) continue
+    if (!matcher.matches(spec.where, site.block, site.ancestors)) continue
     rows.push(site)
   }
-  rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
-  applySort(rows, spec.sort, undefined, env.fields)
-  return rows.slice(0, queryLimitOf(spec.limit)).map((site) => ({
+  if (order) {
+    rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
+    applySort(rows, spec.sort, refCountNeeds(spec.sort) && forest !== undefined ? refTargetCounts(forest) : undefined, env.fields)
+  }
+  const out = order ? rows.slice(0, queryLimitOf(spec.limit)) : rows
+  return out.map((site) => ({
     blockId: site.block.id,
     path: site.ancestors.map((a) => a.id),
   }))
@@ -803,14 +806,14 @@ export function evaluateQueryPage(
   forest: readonly Block[] = roots,
   after: string | null = null,
   limit = 80,
+  matcher: Matcher = createMatcher(forest, env),
 ): { hits: QueryHit[]; next: string | null } {
   if (spec.sort && spec.sort.length > 0) {
-    const all = evaluateQuery(spec, roots, env, forest)
+    const all = evaluateQuery(spec, roots, env, forest, undefined, matcher)
     const start = after === null ? 0 : Math.max(0, all.findIndex((h) => h.blockId === after) + 1)
     const end = Math.min(all.length, start + Math.max(1, limit))
     return { hits: all.slice(start, end), next: end >= all.length ? null : all[end - 1]!.blockId }
   }
-  const matcher = createMatcher(forest, env)
   const out: QueryHit[] = []
   let started = after === null
   const max = Math.max(1, limit)
@@ -851,9 +854,9 @@ export function evaluateQueryPageIds(
   locate: CandidateLocator,
   after: string | null = null,
   limit = 80,
+  matcher: Matcher = createMatcher(undefined, env),
 ): { hits: QueryHit[]; next: string | null } | undefined {
   if (needsForestWalk(spec.where) || refCountNeeds(spec.sort)) return undefined
-  const matcher = createMatcher(undefined, env)
   const rows: QueryHit[] = []
   let started = after === null
   const max = Math.max(1, limit)
@@ -869,7 +872,7 @@ export function evaluateQueryPageIds(
     if (!emit && totalCap === Infinity) continue
     const site = env.excludeIds?.has(id) ? null : locate(id)
     if (site === undefined) return undefined
-    if (site === null || isRecordHost(site.block) || site.ancestors.some(isPropDefBlock) || !matcher.matches(spec.where, site.block)) continue
+    if (site === null || isRecordHost(site.block) || site.ancestors.some(isPropDefBlock) || !matcher.matches(spec.where, site.block, site.ancestors)) continue
     matched++
     if (emit) {
       rows.push({ blockId: site.block.id, path: site.ancestors.map((a) => a.id) })
@@ -894,7 +897,7 @@ export function evaluateQueryPageIds(
  * 「按日志时间排」对日记下的块整体失效（全都取不到值 ＝ 等于没排）。
  * `path`／`matched`／`sharedTags` 仍未接：按什么比要先有语义（path 是深度还是链上名字？）。
  */
-function applySort(
+export function applySort(
   hits: { block: Block; ancestors: readonly Block[] }[],
   sort: readonly SortKey[] | undefined,
   refCounts: ReadonlyMap<string, number> | undefined,
@@ -925,6 +928,51 @@ function applySort(
       return sign * cmpValues(xv, yv)
     })
   }
+}
+
+/** 一次算齐一个命中的全部排序键值：比较器/合并堆只读这份投影，不重读属性与祖先链 */
+export function sortProjectionOf(
+  hit: { block: Block; ancestors: readonly Block[] },
+  sort: readonly SortKey[] | undefined,
+  refCounts: ReadonlyMap<string, number> | undefined,
+  fields?: FieldTable,
+): readonly unknown[] {
+  if (!sort || sort.length === 0) return []
+  return sort.map(({ by, seed }) => sortValueOf(hit, by, seed, refCounts, fields))
+}
+
+/** 与 `applySort` 同一份空值/方向口径；比较两份已算好的排序投影 */
+export function compareSortProjections(
+  a: readonly unknown[],
+  b: readonly unknown[],
+  sort: readonly SortKey[] | undefined,
+): number {
+  if (!sort || sort.length === 0) return 0
+  for (let i = 0; i < sort.length; i++) {
+    const av = a[i]
+    const bv = b[i]
+    if (av === undefined || bv === undefined) {
+      if (av === undefined && bv === undefined) continue
+      return av === undefined ? 1 : -1
+    }
+    const c = cmpValues(av, bv)
+    if (c !== 0) return sort[i]!.dir === 'desc' ? -c : c
+  }
+  return 0
+}
+
+export function compareRowsBySort(
+  a: { block: Block; ancestors: readonly Block[] },
+  b: { block: Block; ancestors: readonly Block[] },
+  sort: readonly SortKey[] | undefined,
+  refCounts: ReadonlyMap<string, number> | undefined,
+  fields?: FieldTable,
+): number {
+  return compareSortProjections(
+    sortProjectionOf(a, sort, refCounts, fields),
+    sortProjectionOf(b, sort, refCounts, fields),
+    sort,
+  )
 }
 
 /** 排序键的取值：属性键读属性袋，保留键读块字段与派生量（与保留列键同名同义） */
@@ -993,14 +1041,14 @@ function cmpValues(a: unknown, b: unknown): number {
  * ⚠️ 记忆化以**条件节点对象**为键：同一份条件里两个写法相同的条件各算一次。
  *    条件树很小，这不是问题；拿结构串当键反而会把 `canonicalSpec` 的口径拖进来。
  */
-interface Matcher {
-  matches(node: QueryNode, block: Block): boolean
+export interface Matcher {
+  matches(node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean
 }
 
 /**
- * 判定器。`forest` 只在条件含方向原子（`up`/`down`/`near`/`children`）时才用到；
- * **候选求值不传它**（`evaluateQueryIds` 已把这类形状挡掉）——结构上防止候选路径
- * 偷偷建一棵全库可见树。
+ * 判定器。`forest` 只在条件含 `down`/`near`/`children` 时才用到；`up` 可由候选站
+ * 自带的祖先链判定（第三参），**候选求值不传 forest**——结构上防止候选路径偷偷建
+ * 一棵全库可见树。需要整树判定的形状由 `needsForestWalk` 整次挡掉。
  */
 export function createMatcher(forest: readonly Block[] | undefined, env: QueryEnv): Matcher {
   /** 位置事实（祖先／子孙）**按需**建：纯 `tag`／`text` 查询不该为方向原子付一次全树遍历 */
@@ -1069,8 +1117,17 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
     else memo.set(node, new Map([[blockId, value]]))
   }
 
-  /** 存在一个祖先满足条件（祖先链不含自己） */
-  const hasAncestor = (node: QueryNode, blockId: string): boolean => {
+  /**
+   * 存在一个祖先满足条件（祖先链不含自己）。
+   * 候选站给的真实祖先链优先：不建全库可见树，也不把森林扫描带进增量求值。
+   */
+  const hasAncestor = (node: QueryNode, blockId: string, ancestors?: readonly Block[]): boolean => {
+    if (ancestors !== undefined) {
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        if (matches(node, ancestors[i]!, ancestors.slice(0, i))) return true
+      }
+      return false
+    }
     const { byId, parentOf } = visibleTree()
     let cur = parentOf.get(blockId) ?? null
     while (cur !== null) {
@@ -1101,24 +1158,24 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
     return hit
   }
 
-  const matches = (node: QueryNode, block: Block): boolean => {
+  const matches = (node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean => {
     const memoized = readMemo(hitMemo, node, block.id)
     if (memoized !== undefined) return memoized
     const key = `m${keyOf(node, block.id)}`
     if (busy.has(key)) return false
     busy.add(key)
-    const result = compute(node, block)
+    const result = compute(node, block, ancestors)
     busy.delete(key)
     writeMemo(hitMemo, node, block.id, result)
     return result
   }
 
-  const compute = (node: QueryNode, block: Block): boolean => {
-    if ('all' in node) return node.all.every((n) => matches(n, block))
-    if ('any' in node) return node.any.some((n) => matches(n, block))
-    if ('not' in node) return !matches(node.not, block)
+  const compute = (node: QueryNode, block: Block, ancestors?: readonly Block[]): boolean => {
+    if ('all' in node) return node.all.every((n) => matches(n, block, ancestors))
+    if ('any' in node) return node.any.some((n) => matches(n, block, ancestors))
+    if ('not' in node) return !matches(node.not, block, ancestors)
     if ('is' in node) return block.id === node.is
-    if ('up' in node) return hasAncestor(node.up, block.id)
+    if ('up' in node) return hasAncestor(node.up, block.id, ancestors)
     if ('down' in node) return hasDescendant(node.down, block.id)
     if ('near' in node) {
       return matches(node.near, block) || hasAncestor(node.near, block.id) || hasDescendant(node.near, block.id)

@@ -31,6 +31,7 @@ import type {
   RawLibraryRows,
 } from './library-reads.ts'
 import type { SyncRootRange } from './sync-order.ts'
+import type { QueryHit } from '../query/query.ts'
 
 /** 桥面：桌面由 preload 提供；web 宿主根本没有库面（`undefined`） */
 export interface LibraryReadBridge {
@@ -167,12 +168,23 @@ export interface CandidateLoadStep {
   loaded: boolean
   next: string | null
   /**
+   * **内核权威求值结果**（仅当查询由内核 `queryPage` 回答时出现）：本页的精确命中。
+   * 渲染层直接合并它，不再跑第二套 matcher；缺省＝走本地的候选 + matcher 路径。
+   */
+  hits?: readonly QueryHit[]
+  /**
    * 这次取到／取过的**候选 id**（窗口是各页的并集）。
    *
    * 视图拿它当「求值域」：闭包块（标签／定义／引用目标）只为显示装进来，
    * **不是候选**——让它们进结果就会在页边界处提前出现、等下一页装齐又回位。
    */
   ids: readonly string[]
+}
+
+/** 内核精确命中页（`queryPage` 的回复） */
+export interface QueryPageHitReply {
+  hits: readonly QueryHit[]
+  next: string | null
 }
 
 /** 一次「补一窗候选」的请求（视图自己存游标，滚一次推进一次） */

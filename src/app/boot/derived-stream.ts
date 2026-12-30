@@ -14,7 +14,7 @@ import { resolveRows } from '../../core/views/records.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { usesRelationPath, type QueryContext, type QueryHit, type QuerySpec } from '../../core/query/query.ts'
 import { descendantTagIds } from '../../core/identity/tag-tree.ts'
-import type { LibraryClient } from '../../core/storage/library-client.ts'
+import type { LibraryClient, QueryPageHitReply } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
 import {
   derivedQuerySpecOf,
@@ -48,6 +48,10 @@ export interface DerivedStreamDeps {
   store: DerivedStreamStore
   /** 渲染层用于 matcher 的同一份读门面（与 store 共享对象；不是第二个数据源） */
   kb: KbClient
+  /** 内核权威查询分页：有值时由内核给精确命中，渲染层只装载/呈现 */
+  queryPage?: (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) => Promise<QueryPageHitReply>
+  /** 内核在线标记：为真时 queryPage 必填，装配漏接必须立即报错，不许静默退回本地求值 */
+  kernel?: boolean
   /** 没有廉价计数的来源（提及、带镜头过滤的栏）由装配层提供临时扫描计数。 */
   countFallback?: (host: Block, source: DerivedSource, lens: DerivedLens) => Promise<RowCountState>
 }
@@ -79,25 +83,28 @@ function memoryNotesStream(
 ): DerivedRowStream {
   const lens = req.lens ?? {}
   const ordered = (): boolean => (derivedSortOf('notes', lens)?.length ?? 0) > 0
-  const matches = (b: Block): boolean =>
-    !lens.filter || deps.kb.matchesSpec({ where: lens.filter }, b, { selfId: host.id, excludeIds: [host.id] })
   let cachedSources: { revision: number; value: { id: string; path: readonly Block[] }[] } | null = null
   const sourceIds = (): { id: string; path: readonly Block[] }[] => {
     const revision = revisionOf(deps.store)
     if (cachedSources?.revision === revision) return cachedSources.value
-    const out: { id: string; path: readonly Block[] }[] = []
+    const found: { id: string; path: readonly Block[] }[] = []
     const seen = new Set<string>()
     walkForest([deps.kb.get(host.id) ?? host], (b) => {
       for (const e of deps.kb.relationsTo(b.id)) {
         if (e.kind !== 'annotates' || e.from === host.id || seen.has(e.from)) continue
         seen.add(e.from)
-        const block = deps.kb.get(e.from)
-        if (!block || !matches(block)) continue
         const path = deps.kb.pathOf(e.from)
         if (path.length === 0) continue
-        out.push({ id: e.from, path })
+        found.push({ id: e.from, path })
       }
     })
+    let out = found
+    if (lens.filter) {
+      const matched = new Set(
+        deps.kb.matchIds({ where: lens.filter }, found.map((x) => x.id), { selfId: host.id, excludeIds: [host.id] }).map((h) => h.blockId),
+      )
+      out = found.filter((x) => matched.has(x.id))
+    }
     cachedSources = { revision, value: out }
     return out
   }
@@ -163,9 +170,12 @@ function memoryStream(
     }
     return cachedSorted.rows
   }
-  const queryPage = deps.kb.queryPage?.bind(deps.kb)
+  const queryPage = deps.queryPage
+    ? deps.queryPage
+    : async (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) =>
+        deps.kb.queryPage(spec, { ...ctx, host }, after, limit)
   const pageImpl = async (after: string | null, limit: number): Promise<DerivedRowPage> => {
-    if (sorted || !queryPage) {
+    if (sorted) {
       const rows = allSorted()
       const start = after === null ? 0 : Math.max(0, Number(after) || 0)
       const end = Math.min(rows.length, start + Math.max(1, limit))
@@ -179,7 +189,7 @@ function memoryStream(
     for (let i = 0; i < 100_000; i++) {
       const remaining = pageLimit - out.length
       if (remaining <= 0) break
-      const step = queryPage(spec, { selfId: host.id, host, excludeIds: [host.id] }, cursor, remaining)
+      const step = await queryPage(spec, { selfId: host.id, excludeIds: [host.id] }, cursor, remaining)
       if (step.hits.length > 0) {
         const rows = filteredRows(derivedRecordsFromHits(host, deps.kb, source, step.hits, lens), source, refKind)
         out.push(...rows)
@@ -228,7 +238,12 @@ function candidateStream(
   source: DerivedSource,
   req: DerivedStreamRequest,
 ): DerivedRowStream {
-  const loadDeps: QueryLoadDeps = { client: deps.client, workset: deps.workset, store: deps.store }
+  const loadDeps: QueryLoadDeps = {
+    client: deps.client,
+    workset: deps.workset,
+    store: deps.store,
+    queryPage: deps.queryPage!,
+  }
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
   const hasSort = (derivedSortOf(source, lens)?.length ?? 0) > 0
@@ -266,14 +281,21 @@ function candidateStream(
       return allSorted
     }
     const ids: string[] = []
+    const hits: QueryHit[] = []
+    let evaluated = true
     let after: string | null = null
     for (let i = 0; i < 10000; i++) {
       const step = await loadCandidatePage(loadDeps, base, context, host, after, false, 400)
+      if (step.hits !== undefined) hits.push(...step.hits)
+      else evaluated = false
       ids.push(...step.ids)
       after = step.next
       if (after === null) break
     }
-    const rows = filteredRows(derivedRecordsForIds(host, deps.kb, source, ids, lens), source, refKind)
+    const records = evaluated
+      ? derivedRecordsFromHits(host, deps.kb, source, hits, lens)
+      : derivedRecordsForIds(host, deps.kb, source, ids, lens)
+    const rows = filteredRows(records, source, refKind)
     allSorted = rows
     knownCount = allSorted.length
     return allSorted
@@ -328,7 +350,10 @@ function candidateStream(
       candidateCursor = step.next
       if (candidateCursor === null) candidateDone = true
       if (step.ids.length > 0) {
-        const rows = filteredRows(derivedRecordsForIds(host, deps.kb, source, step.ids, lens), source, refKind)
+        const records = step.hits !== undefined
+          ? derivedRecordsFromHits(host, deps.kb, source, step.hits, lens)
+          : derivedRecordsForIds(host, deps.kb, source, step.ids, lens)
+        const rows = filteredRows(records, source, refKind)
         for (const row of rows) {
           if (emitted.has(row.block.id) || queued.has(row.block.id)) continue
           queued.add(row.block.id)
@@ -602,10 +627,16 @@ export function createDerivedRowStream(
   source: DerivedSource,
   req: DerivedStreamRequest = {},
 ): DerivedRowStream {
+  if (deps.kernel === true && deps.queryPage === undefined) {
+    throw new Error('derived row stream requires queryPage when kernel is active')
+  }
   if (!deps.store.partial || !deps.client || !deps.workset) {
     return memoryStream(deps, host, source, req)
   }
   if (source === 'notes') return notesStream(deps, host, req)
+  if (deps.queryPage === undefined) {
+    throw new Error('derived row stream requires queryPage for workset candidate stream')
+  }
   return candidateStream(deps, host, source, req)
 }
 
