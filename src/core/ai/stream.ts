@@ -21,7 +21,7 @@ import {
   type AiUsageExtra,
 } from './token-usage.ts'
 import {
-  applyAiSubagentEvent, normalizeAiSubagentEvent,
+  applyAiSubagentEvent, normalizeAiSubagentEvent, normalizeAiToolId,
   type AiSubagentEvent, type AiSubagentInfo, type AiSubagentStatus,
 } from './subagents.ts'
 import { codexTodoPlanEvent, normalizeAiPlan, sameAiPlan, type AiPlan } from './plan.ts'
@@ -113,7 +113,7 @@ export function sanitizeToolText(value: unknown, max = AI_TOOL_FIELD_MAX): strin
 }
 
 function sanitizeToolEvent(event: Extract<AiStreamEvent, { type: 'tool' }>): Extract<AiStreamEvent, { type: 'tool' }> {
-  const id = typeof event.id === 'string' && event.id.trim() !== '' ? clipText(event.id.trim(), 120) : 'tool'
+  const id = normalizeAiToolId(event.id) ?? 'tool'
   const name = event.name === undefined ? undefined : clipText(sanitizeToolText(event.name, 120), 120)
   const args = event.args === undefined ? undefined : sanitizeToolText(event.args)
   const output = event.output === undefined ? undefined : sanitizeToolText(event.output)
@@ -191,7 +191,7 @@ function redactPlan(plan: AiPlan | null, redact: (text: string) => string): AiPl
   }) ?? null
 }
 
-/** 主进程向渲染层发流前统一脱敏；身份字段（子会话/工具/提供方）必须原样保留以便去重与续接。 */
+/** 主进程发流前统一脱敏；工具与子代理的关联键必须一致，子会话与提供方标识用于原生续接。 */
 export function sanitizeAiStreamEventForIpc(
   event: AiStreamEvent,
   redact: (text: string) => string,
@@ -216,6 +216,7 @@ export function sanitizeAiStreamEventForIpc(
     return { type: 'acp-commands', commands }
   }
   if (event.type === 'subagent') {
+    const toolId = normalizeAiToolId(event.toolId, redact)
     return {
       type: 'subagent',
       id: redact(event.id),
@@ -229,14 +230,14 @@ export function sanitizeAiStreamEventForIpc(
       ...(event.error !== undefined ? { error: redact(event.error) } : {}),
       ...(event.task !== undefined ? { task: redact(event.task) } : {}),
       ...(event.childSessionId !== undefined ? { childSessionId: event.childSessionId } : {}),
-      ...(event.toolId !== undefined ? { toolId: event.toolId } : {}),
+      ...(toolId !== undefined ? { toolId } : {}),
       ...(event.provider !== undefined ? { provider: event.provider } : {}),
       ...(event.providerInstance !== undefined ? { providerInstance: event.providerInstance } : {}),
     }
   }
   return {
     type: 'tool',
-    id: redact(event.id),
+    id: normalizeAiToolId(event.id, redact) ?? '',
     ...(event.name !== undefined ? { name: redact(event.name) } : {}),
     ...(event.args !== undefined ? { args: redact(event.args) } : {}),
     ...(event.status !== undefined ? { status: event.status } : {}),

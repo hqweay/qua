@@ -4,6 +4,7 @@
  * 纯逻辑、零 DOM；流式状态与历史落盘共用同一份清洗与合并判据。
  */
 import type { MsgId } from '../infra/msg.ts'
+import { derivedId } from '../model/ids.ts'
 import { normalizeAiPlan, sameAiPlan, type AiPlan } from './plan.ts'
 import {
   isSafeNativeKey,
@@ -98,11 +99,13 @@ function safeChildSessionId(value: unknown): string | undefined {
   return isSafeNativeSessionId(trimmed) ? trimmed : undefined
 }
 
-function safeToolId(value: unknown): string | undefined {
+export function normalizeAiToolId(value: unknown, redact?: (text: string) => string): string | undefined {
   if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  if (trimmed === '') return undefined
-  return clipText(trimmed.replace(/[\u0000-\u001f\u007f]/g, ' '), 120)
+  const id = value.trim()
+  if (id === '') return undefined
+  if (id.length <= 120 && !/[\u0000-\u001f\u007f]/.test(id) && (!redact || redact(id) === id)) return id
+  // 截取前缀或复用脱敏占位会合并不同调用；审批占位仍需由真实工具接管。
+  return (id.startsWith('approval:') ? 'approval:' : 'tool:') + derivedId('ai-tool', id)
 }
 
 /** 正文清洗：保留换行/制表与空白（不折叠），只去 ANSI 与控制字符并封顶。 */
@@ -138,7 +141,7 @@ export function normalizeAiSubagent(raw: unknown): AiSubagentInfo | null {
   const error = sanitizeSubagentText(o.error, AI_SUBAGENT_ERROR_MAX).trim()
   const task = sanitizeSubagentText(o.task, AI_SUBAGENT_TASK_MAX).trim()
   const childSessionId = safeChildSessionId(o.childSessionId)
-  const toolId = safeToolId(o.toolId)
+  const toolId = normalizeAiToolId(o.toolId)
   const provider = safeProvider(o.provider)
   const providerInstance = safeProvider(o.providerInstance)
   const nativeSession = normalizeNativeSessionBinding(o.nativeSession) ?? undefined
@@ -212,7 +215,7 @@ export function normalizeAiSubagentEvent(raw: unknown): AiSubagentEvent | null {
   const error = sanitizeSubagentText(o.error, AI_SUBAGENT_ERROR_MAX).trim()
   const task = sanitizeSubagentText(o.task, AI_SUBAGENT_TASK_MAX).trim()
   const childSessionId = safeChildSessionId(o.childSessionId)
-  const toolId = safeToolId(o.toolId)
+  const toolId = normalizeAiToolId(o.toolId)
   const provider = safeProvider(o.provider)
   const providerInstance = safeProvider(o.providerInstance)
   if (

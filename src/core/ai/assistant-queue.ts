@@ -15,7 +15,7 @@ import { BatchIssue } from './batch.ts'
 import { cloneAiQuestionCard, normalizePersistedAiQuestionCards, type AiQuestionCard } from './question.ts'
 import { sanitizeToolText, type AiToolInfo, type AiToolStatus } from './stream.ts'
 import { normalizeAiPlan, type AiPlan } from './plan.ts'
-import { normalizeAiSubagents, type AiSubagentInfo } from './subagents.ts'
+import { normalizeAiSubagents, normalizeAiToolId, type AiSubagentInfo } from './subagents.ts'
 import type { DelegatedTaskTarget } from './delegation.ts'
 
 /* ------------------------------------------------------------ 发送队列状态机 */
@@ -322,9 +322,9 @@ function normalizeSteerTools(raw: unknown): AiToolInfo[] | undefined {
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const o = item as Record<string, unknown>
-    const id = typeof o.id === 'string' ? o.id.trim().slice(0, 120) : ''
+    const id = normalizeAiToolId(o.id)
     const name = typeof o.name === 'string' ? o.name.trim().slice(0, 120) : ''
-    if (id === '' || name === '' || seen.has(id)) continue
+    if (id === undefined || name === '' || seen.has(id)) continue
     const status = typeof o.status === 'string' && (TOOL_STATUSES as readonly string[]).includes(o.status)
       ? o.status as AiToolStatus
       : 'running'

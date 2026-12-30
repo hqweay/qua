@@ -34,7 +34,7 @@ import {
   normalizeAssistantModelSwitchNotice,
   type AssistantContextHandoffNotice, type AssistantModelEndpoint, type AssistantModelSwitchNotice,
 } from './assistant-model-memory.ts'
-import { normalizeAiSubagents, settleRunningAiSubagents, type AiSubagentInfo } from './subagents.ts'
+import { normalizeAiSubagents, normalizeAiToolId, settleRunningAiSubagents, type AiSubagentInfo } from './subagents.ts'
 import { normalizeAiPlan, type AiPlan } from './plan.ts'
 
 export const ASSISTANT_SESSION_MAX = 50
@@ -364,18 +364,18 @@ function normalizeMessageTools(raw: unknown): AiToolInfo[] {
   for (const item of raw) {
     const o = rawObject(item)
     if (!o) continue
-    const id = text(o.id).trim()
+    const id = normalizeAiToolId(o.id)
     const name = text(o.name).trim()
     const status = typeof o.status === 'string' && TOOL_STATUSES.includes(o.status as AiToolStatus)
       ? o.status as AiToolStatus
       : 'running'
-    if (id === '' || name === '' || seen.has(id)) continue
+    if (id === undefined || name === '' || seen.has(id)) continue
     seen.add(id)
     const args = sanitizeToolText(text(o.args))
     const output = sanitizeToolText(text(o.output))
     const ms = typeof o.ms === 'number' && Number.isFinite(o.ms) && o.ms >= 0 ? Math.floor(o.ms) : undefined
     out.push({
-      id: id.slice(0, 120),
+      id,
       name: name.slice(0, 120),
       args: args.slice(0, AI_TOOL_FIELD_MAX),
       status,
@@ -694,12 +694,6 @@ export interface AssistantSessionsRecovery {
   recovered: AssistantRecoveryRecord[]
 }
 
-/**
- * 重启时按真实接受态恢复在途轮次（对齐 T3 ProviderRuntimeRecoveryService）：
- * - 未收到提供方证据（未接受）：不标成功、不重发；问题放回草稿区等待用户决定；
- * - 已接受但无终态：写成 interrupted 历史（无正文、无 answeredAt，不算成功）；
- * - 已保存历史原样保留，不被清空或重排。
- */
 function closeStaleRunningSubagents(
   messages: readonly AssistantSessionMessage[],
 ): { messages: AssistantSessionMessage[]; changed: boolean } {
@@ -730,31 +724,25 @@ export function recoverInterruptedAssistantSessions(state: AssistantSessionsStat
         outcome: pending.accepted ? 'interrupted' : 'unaccepted',
       })
       const { pendingRun: _drop, ...rest } = session
-      const restoreDraft = (): AssistantSessionRecord => {
-        const question = pending.question.trim()
-        const draft = (session.draft.trim() === '' ? question : `${question}\n${session.draft}`)
-          .slice(0, ASSISTANT_SESSION_DRAFT_MAX)
-        return { ...rest, draft }
-      }
-      if (pending.accepted) {
-        // 已到消息上限时不再追加挤掉旧历史；把问题放回草稿区，既不丢历史也不假成功。
-        if (session.messages.length >= ASSISTANT_SESSION_MESSAGE_MAX) nextSession = restoreDraft()
-        else {
-          const message: AssistantSessionMessage = {
-            question: pending.question,
-            text: '',
-            sources: [],
-            askedAt: pending.askedAt,
-            interrupted: true,
-            ...(pending.libraryId !== undefined ? { libraryId: pending.libraryId } : {}),
-          }
-          nextSession = {
-            ...rest,
-            messages: [...session.messages, message],
-          }
-        }
+      const question = pending.question.trim()
+      const draft = session.draft.trim() === '' ? question : `${question}\n${session.draft}`
+      const historyFull = session.messages.length >= ASSISTANT_SESSION_MESSAGE_MAX
+      // 两份输入拼不下时，旧问题以中断记录保存，不能截掉生成期间写的新草稿。
+      if ((!pending.accepted || historyFull) && draft.length <= ASSISTANT_SESSION_DRAFT_MAX) {
+        nextSession = { ...rest, draft }
       } else {
-        nextSession = restoreDraft()
+        const message: AssistantSessionMessage = {
+          question: pending.question,
+          text: '',
+          sources: [],
+          askedAt: pending.askedAt,
+          interrupted: true,
+          ...(pending.libraryId !== undefined ? { libraryId: pending.libraryId } : {}),
+        }
+        nextSession = {
+          ...rest,
+          messages: [...session.messages, message].slice(-ASSISTANT_SESSION_MESSAGE_MAX),
+        }
       }
     }
     // 重启后没有提供方进程能再回报旧轮里仍在运行的子代理：统一收为已取消，不假运行也不假成功。

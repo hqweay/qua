@@ -281,6 +281,45 @@ test('SSE：思考字段与 streaming 模式请求体', async () => {
   assert.equal(parseAiStreamEnvelope({ runId: '', event: { type: 'text', delta: 'x' } }), null)
 })
 
+test('长工具 ID 同前缀不合并，重放、子代理、历史和打断快照共用有界键', () => {
+  const prefix = 'p'.repeat(120)
+  const first = { id: prefix + 'a', name: 'read', args: '', status: 'failed', output: 'first' } as const
+  const second = { ...first, id: prefix + 'b', status: 'success', output: 'second' } as const
+  let stream = createAssistantStreamState()
+  for (const call of [first, second, first]) stream = applyAiStreamEvent(stream, { type: 'tool', ...call })
+  assert.deepEqual(stream.tools.map(tool => tool.output), ['first', 'second'])
+  const ids = stream.tools.map(tool => tool.id)
+  assert.ok(ids.every(id => id.length <= 120))
+  assert.notEqual(ids[0], ids[1])
+  const subagent = { id: 'worker', status: 'running', toolId: second.id } as const
+  stream = applyAiStreamEvent(stream, { type: 'subagent', ...subagent })
+  assert.equal(stream.subagents[0]?.toolId, ids[1])
+  const tools = [first, second, first]
+  const message = { question: 'q', text: 'a', tools, subagents: [subagent], steers: [{ text: 'more', tools }] }
+  const normalized = normalizeAssistantSessions({ sessions: [{ id: 's', createdAt: 1, updatedAt: 2, messages: [message] }] })
+  const saved = normalized.sessions[0]!.messages[0]!
+  assert.deepEqual(saved.tools?.map(tool => tool.id), ids)
+  assert.deepEqual(saved.steers?.[0]?.tools?.map(tool => tool.id), ids)
+  assert.equal(saved.subagents?.[0]?.toolId, ids[1])
+  assert.deepEqual(normalizeAssistantSessions(normalized), normalized)
+})
+
+test('长工具 ID 保持审批占位接管，脱敏后仍区分工具并关联子代理', () => {
+  const redact = (text: string) => text.replace(/private-\w+/g, '***')
+  let stream = createAssistantStreamState()
+  const run = (event: AiStreamEvent) => {
+    const safe = sanitizeAiStreamEventForIpc(event, redact)
+    assert.doesNotMatch(JSON.stringify(safe), /private-/)
+    stream = applyAiStreamEvent(stream, safe)
+  }
+  run({ type: 'tool', id: 'approval:' + 'p'.repeat(150), name: 'read', status: 'awaiting-approval' })
+  run({ type: 'tool', id: 'private-one', name: 'read', status: 'success' })
+  run({ type: 'tool', id: 'private-two', name: 'read', status: 'failed' })
+  run({ type: 'subagent', id: 'worker', status: 'running', toolId: 'private-two' })
+  assert.deepEqual(stream.tools.map(tool => tool.status), ['success', 'failed'])
+  assert.equal(stream.subagents[0]?.toolId, stream.tools[1]?.id)
+})
+
 test('增量归并：正文/思考追加，工具状态更新与审批占位接管，拒绝不被失败覆盖', () => {
   let s = createAssistantStreamState()
   s = applyAiStreamEvent(s, { type: 'text', delta: 'A' })

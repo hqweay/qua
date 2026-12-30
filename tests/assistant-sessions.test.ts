@@ -578,6 +578,39 @@ test('重启按真实接受态恢复：未接受回草稿不重发，已接受�
 })
 
 
+test('重启恢复合并超限时保留新草稿和完整问题，满历史仍受限且不重发', () => {
+  const max = ASSISTANT_SESSION_DRAFT_MAX
+  const limit = ASSISTANT_SESSION_MESSAGE_MAX
+  const saved = Array.from({ length: limit }, (_, i) => ({ question: 'q' + i, text: 'answer', sources: [] }))
+  for (const [accepted, question, draft, messages] of [
+    [false, 'q', 'd'.repeat(max - 2) + 'XY', []],
+    [false, 'q'.repeat(max), 'next', []],
+    [true, 'q'.repeat(max), 'next', saved],
+    [false, 'q'.repeat(max), 'next', saved],
+  ] as const) {
+    const pendingRun = { runId: 'r', question, accepted, askedAt: 2, libraryId: 'original' }
+    const input = stateOf([session('s', 1, { draft, pendingRun, messages: [...messages] })])
+    const { state, recovered } = recoverInterruptedAssistantSessions(input)
+    const restored = normalizeAssistantSessions(JSON.parse(JSON.stringify(state)))
+    const record = restored.sessions[0]!
+    assert.equal(record.draft.length, draft.length)
+    assert.equal(record.draft, draft)
+    assert.equal(record.pendingRun, undefined)
+    assert.equal(recovered[0]?.outcome, accepted ? 'interrupted' : 'unaccepted')
+    assert.equal(record.messages.length, Math.min(limit, messages.length + 1))
+    assert.deepEqual(record.messages.slice(0, -1), messages.slice(1 - limit))
+    assert.deepEqual(record.messages.at(-1), {
+      question, text: '', sources: [], askedAt: 2, libraryId: 'original', interrupted: true,
+    })
+    assert.equal(recoverInterruptedAssistantSessions(restored).state, restored)
+  }
+  const draft = 'x'.repeat(max - 2)
+  const pendingRun = { runId: 'fit', question: 'q', accepted: false, askedAt: 3 }
+  const fit = recoverInterruptedAssistantSessions(stateOf([session('fit', 1, { draft, pendingRun })])).state.sessions[0]!
+  assert.equal(fit.draft, 'q\n' + draft)
+  assert.deepEqual(fit.messages, [])
+})
+
 test('中断轮次呈现：中文字典明确提示且不作为模型上下文，不显示空回答', () => {
   const zh = readFileSync(new URL('../src/core/infra/msg.ts', import.meta.url), 'utf8')
   const en = readFileSync(new URL('../src/core/infra/msg-en-4.ts', import.meta.url), 'utf8')
