@@ -125,6 +125,8 @@ export interface StoragePort {
    * 没有「一次读走整库」的口子；这个端口在桌面只负责「写」。
    */
   load?(): Promise<LoadResult>
+  /** 同一字节键跨窗口的读改写需要整段互斥，单个端口的提交队列只能串行本窗。 */
+  withWriteLock?<T>(write: () => Promise<T>): Promise<T>
   /** 提交一批改动；**失败必须返回失败**，不许假装存上了 */
   commit(batch: CommitBatch): Promise<SaveResult>
   /** 清空（演示状态切换 / 重置用） */

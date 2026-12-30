@@ -11,10 +11,12 @@
  *    只把 JSON 交给端口（`arch-check [20]` 要求 `localStorage` 只出现在 `local-storage.ts`）。
  */
 import type { FoldState } from '../model/model.ts'
-import type { Change, CommitBatch, StoragePort } from './port.ts'
+import type { Change, StoragePort } from './port.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { createSerialQueue } from './queue.ts'
 import { normalizePrefs, type Prefs } from './prefs.ts'
 import {
+  DEVICE_PREF_KEYS,
   devicePrefsOf,
   libraryStateOf,
   mergeLibraryState,
@@ -114,15 +116,62 @@ export interface DeviceStore {
  */
 const NO_KB_CHANGE: Change[] = []
 
+function readDevicePrefs(raw: string): Partial<Prefs> | undefined {
+  try {
+    const prefs: unknown = JSON.parse(raw)?.prefs
+    return prefs && typeof prefs === 'object' ? prefs as Partial<Prefs> : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** 兜底值：每次都给一份新的（`DEFAULT_PREFS` 里的 `dock` 是共享对象，直接返回会被调用方改坏） */
 const defaultDevice = (): DeviceState => ({ prefs: normalizePrefs(undefined), folded: {}, bodyFolded: {}, conflicts: [] })
 
 export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPort): DeviceStore {
   let libraryBaseline: LibraryState | undefined
+  let deviceBaseline: Partial<Prefs> | undefined
   const loaded = (state: DeviceState): DeviceState => {
-    if (library) libraryBaseline = JSON.parse(JSON.stringify(libraryStateOf(state))) as LibraryState
+    if (library) {
+      libraryBaseline = JSON.parse(JSON.stringify(libraryStateOf(state))) as LibraryState
+      deviceBaseline = structuredClone(devicePrefsOf(state.prefs))
+    }
     return state
   }
+
+  const commit = (value: DeviceState | { prefs: Partial<Prefs> }) => port.commit({
+    ops: [], changes: NO_KB_CHANGE, payload: JSON.stringify(value), savedAt: Date.now(),
+  })
+
+  async function saveBytes(state: DeviceState): Promise<DeviceSaveResult> {
+    if (!library) {
+      return commit({ prefs: state.prefs, folded: state.folded, bodyFolded: state.bodyFolded, conflicts: state.conflicts ?? [] })
+    }
+    const base = deviceBaseline
+    const next = structuredClone(devicePrefsOf(state.prefs))
+    const changed = base && new Set(DEVICE_PREF_KEYS.filter(key => !sameValue(base[key], next[key])))
+    const write = async (): Promise<DeviceSaveResult> => {
+      if (!changed) return commit({ prefs: next })
+      const current = await port.load?.()
+      if (current?.status === 'storage-error') return { ok: false, error: current.error }
+      if (!current) return commit({ prefs: next })
+      if (!changed.size && current.status === 'ok') return { ok: true }
+      const latest = current.status === 'ok' ? readDevicePrefs(current.raw) : defaultDevice().prefs
+      const prefs = Object.fromEntries(DEVICE_PREF_KEYS.map(key => [
+        key, changed.has(key) ? next[key] : latest?.[key],
+      ]))
+      return commit({ prefs })
+    }
+    try {
+      const result = await (port.withWriteLock ? port.withWriteLock(write) : write())
+      // 另一窗的值并未进入本窗内存；把合并结果当本窗基线会让下次保存反向覆盖它。
+      if (result.ok) deviceBaseline = next
+      return result
+    } catch (error) {
+      return { ok: false, error }
+    }
+  }
+
   /**
    * 串行队列：一次 save = 设备字节 + 库侧 settings 两段，第二段是 IPC。
    * `settle()` 必须等到整段（两段都过桥）才算数——只等 port 的队列会在
@@ -174,21 +223,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
         }
       }
       const lib = parseLib()
-      if (r === undefined || r.status !== 'ok' || !('raw' in r)) {
-        return loaded(mergeLibraryState(defaultDevice().prefs, lib))
-      }
-      let value: unknown
-      try {
-        value = JSON.parse(r.raw)
-      } catch {
-        return loaded(mergeLibraryState(defaultDevice().prefs, lib))
-      }
-      if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        return loaded(mergeLibraryState(defaultDevice().prefs, lib))
-      }
-      const { prefs } = value as { prefs?: unknown }
-      // 形状兜底归 `normalizePrefs` / `normalizeFoldState`（缺字段补默认、坏键丢掉）；这里只挡住「整格不是对象」
-      const prefsRaw = prefs && typeof prefs === 'object' ? (prefs as Partial<Prefs>) : undefined
+      const prefsRaw = r?.status === 'ok' ? readDevicePrefs(r.raw) : defaultDevice().prefs
       // 有库面 ⇒ 那几格**只认库侧**（缺省为空/默认；设备键里被搬走的字段是孤儿，不捡）
       return loaded(mergeLibraryState(prefsRaw, lib))
     },
@@ -201,18 +236,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
         localLibrary === undefined || libraryBaseline === undefined
           ? undefined
           : JSON.stringify(changedLibraryStateCells(libraryBaseline, localLibrary))
-      const batch: CommitBatch = {
-        // 状态不是库内容：没有 op，如实报空（适配器只看 payload）
-        ops: [],
-        changes: NO_KB_CHANGE,
-        payload: JSON.stringify(
-          library
-            ? { prefs: devicePrefsOf(state.prefs) }
-            : { prefs: state.prefs, folded: state.folded, bodyFolded: state.bodyFolded, conflicts: state.conflicts ?? [] } satisfies DeviceState,
-        ),
-        savedAt: Date.now(),
-      }
-      const r = await port.commit(batch)
+      const r = await saveBytes(state)
       if (library) {
         // 库主语字段走库面；同一份主语表也保证设备字节里不再双写它们
         const lr = await library.set(LIBRARY_STATE_KEY, libraryRaw!, libraryChanges)

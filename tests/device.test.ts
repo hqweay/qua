@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createAssistantSessionRecord, defaultAssistantSessions } from '../src/core/ai/assistant-sessions.ts'
 import {
   createDeviceStore,
   createLocalStorageAdapter,
@@ -1134,6 +1135,143 @@ test('device: AI 配方坏项与旧形状丢掉；菜单配方只收非空串', 
   assert.deepEqual(p.aiRecipes, [recipe], '旧形状（scene/kind）整条作废，不让图标配方按步骤跑')
   assert.deepEqual(p.aiMenuRecipes, ['builtin/organize', 'custom/ok'], '去重并丢掉空/非字符串')
   assert.equal(normalizePrefs({}).aiMenuRecipes, undefined, '缺省＝交给消费方用两条内置')
+})
+
+test('设备跨窗：改语言和退出不抹掉另一窗的会话或模型设置，明确清空后也不复活', async () => {
+  const key = freshKey()
+  const open = () => createDeviceStore(createLocalStorageAdapter(key), fakeLibrary().port)
+  const a = open()
+  const b = open()
+  const left = await a.load()
+  const right = await b.load()
+  const chat = createAssistantSessionRecord({ id: 'one', now: 1, materials: { kind: 'explicit', scope: [] } })
+  chat.draft = 'unsent'
+  chat.selectedModel = 'cfg:test'
+  chat.messages = [{ question: 'Q', text: 'A', sources: [] }]
+  left.prefs.assistantSessions = { activeId: chat.id, sessions: [chat] }
+  left.prefs.ai = { ...left.prefs.ai, globalSystemPrompt: 'demo' }
+  assert.equal((await a.save(left)).ok, true)
+  right.prefs.locale = 'en'
+  assert.equal((await b.save(right)).ok, true)
+  assert.equal((await b.save(right)).ok, true)
+  const stale = open()
+  const before = await stale.load()
+  assert.deepEqual(before.prefs.assistantSessions, left.prefs.assistantSessions)
+  assert.equal(before.prefs.ai.globalSystemPrompt, 'demo')
+  left.prefs.assistantSessions = defaultAssistantSessions()
+  delete left.prefs.ai.globalSystemPrompt
+  assert.equal((await a.save(left)).ok, true)
+  before.prefs.theme = 'dark'
+  assert.equal((await stale.save(before)).ok, true)
+  const after = await open().load()
+  assert.deepEqual(after.prefs.assistantSessions, defaultAssistantSessions())
+  assert.equal(after.prefs.ai.globalSystemPrompt, undefined)
+  assert.equal(after.prefs.locale, 'en')
+  assert.equal(after.prefs.theme, 'dark')
+})
+
+test('设备跨窗：并发写不同偏好互不覆盖，重复保存只比较本窗基线', async () => {
+  const key = freshKey()
+  const open = () => createDeviceStore(createLocalStorageAdapter(key), fakeLibrary().port)
+  const a = open()
+  const b = open()
+  const [left, right] = await Promise.all([a.load(), b.load()])
+  left.prefs.theme = 'dark'
+  right.prefs.locale = 'en'
+  const results = await Promise.all([a.save(left), b.save(right)])
+  assert.ok(results.every(result => result.ok))
+  const first = await open().load()
+  assert.equal(first.prefs.theme, 'dark')
+  assert.equal(first.prefs.locale, 'en')
+  left.prefs.badgeOpen = true
+  right.prefs.imageAvif = true
+  await a.save(left)
+  await b.save(right)
+  const second = await open().load()
+  assert.equal(second.prefs.theme, 'dark')
+  assert.equal(second.prefs.locale, 'en')
+  assert.equal(second.prefs.badgeOpen, true)
+  assert.equal(second.prefs.imageAvif, true)
+})
+
+test('设备跨窗：设备写失败不推进本窗基线，重试保留另一窗期间写入的值', async () => {
+  const key = freshKey()
+  const bytes = createLocalStorageAdapter(key)
+  let fail = true
+  const a = createDeviceStore({
+    ...bytes,
+    commit: async batch => fail ? { ok: false, error: 'failed' } : bytes.commit(batch),
+  }, fakeLibrary().port)
+  const b = createDeviceStore(createLocalStorageAdapter(key), fakeLibrary().port)
+  const left = await a.load()
+  const right = await b.load()
+  left.prefs.theme = 'dark'
+  assert.equal((await a.save(left)).ok, false)
+  right.prefs.locale = 'en'
+  assert.equal((await b.save(right)).ok, true)
+  fail = false
+  assert.equal((await a.save(left)).ok, true)
+  const saved = await b.load()
+  assert.equal(saved.prefs.theme, 'dark')
+  assert.equal(saved.prefs.locale, 'en')
+})
+
+test('设备跨窗：等锁也计入 settle，在途编辑跟下一批提交', async () => {
+  const key = freshKey()
+  const bytes = createLocalStorageAdapter(key)
+  const lock = Promise.withResolvers<void>()
+  const entered = Promise.withResolvers<void>()
+  const s = createDeviceStore({
+    ...bytes,
+    withWriteLock: async write => {
+      entered.resolve()
+      await lock.promise
+      return write()
+    },
+  }, fakeLibrary().port)
+  const state = await s.load()
+  state.prefs.theme = 'dark'
+  const saving = s.save(state)
+  let settled = false
+  const waiting = s.settle().then(() => { settled = true })
+  await entered.promise
+  state.prefs.locale = 'en'
+  const follow = s.save(state)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(settled, false)
+  assert.equal(peekMemoryLocalStorage(key), null)
+  lock.resolve()
+  await waiting
+  assert.equal((await saving).ok, true)
+  assert.equal((await follow).ok, true)
+  const saved = await s.load()
+  assert.equal(saved.prefs.theme, 'dark')
+  assert.equal(saved.prefs.locale, 'en')
+})
+
+test('设备跨窗：读取最新设备值失败时不能拿旧快照覆盖，重试再合并', async () => {
+  const key = freshKey()
+  const bytes = createLocalStorageAdapter(key)
+  let fail = false
+  const a = createDeviceStore({
+    ...bytes,
+    load: async () => fail ? { status: 'storage-error', error: 'unavailable' } : bytes.load!(),
+  }, fakeLibrary().port)
+  const b = createDeviceStore(createLocalStorageAdapter(key), fakeLibrary().port)
+  const left = await a.load()
+  const right = await b.load()
+  right.prefs.locale = 'en'
+  assert.equal((await b.save(right)).ok, true)
+  const before = peekMemoryLocalStorage(key)
+  left.prefs.theme = 'dark'
+  fail = true
+  assert.equal((await a.save(left)).ok, false)
+  assert.equal(peekMemoryLocalStorage(key), before)
+  fail = false
+  assert.equal((await a.save(left)).ok, true)
+  const saved = await b.load()
+  assert.equal(saved.prefs.theme, 'dark')
+  assert.equal(saved.prefs.locale, 'en')
 })
 
 test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存上了）', async () => {

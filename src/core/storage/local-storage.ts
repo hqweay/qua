@@ -24,6 +24,7 @@ import { createSerialQueue } from './queue.ts'
 
 const BACKEND = 'local-storage'
 const ENVELOPE = 1
+const fallbackWrites = createSerialQueue()
 
 interface Envelope {
   backend: typeof BACKEND
@@ -76,6 +77,11 @@ export function createLocalStorageAdapter(key: string): StoragePort {
      * 这条 `consumes` 就是「门面要不要序列化整库」的唯一判据（见 `port.ts`）。
      */
     consumes: 'bytes',
+
+    withWriteLock(write) {
+      if (typeof navigator !== 'undefined' && navigator.locks) return navigator.locks.request(key, write)
+      return fallbackWrites.run(write)
+    },
 
     async load(): Promise<LoadResult> {
       let raw: string | null
