@@ -4880,6 +4880,7 @@ const {
   syncSections,
   saveNow,
   flushSave,
+  flushForClose,
   hasPendingSave,
   scheduleSave,
   forceReplaceNow,
@@ -5367,18 +5368,15 @@ if (ocrManager) {
 /* ------------------------------------------------------------ 关闭握手（Electron 库面） */
 
 /**
- * 主进程关窗之前会发 `qua:flush`，这里把待落盘的那批**立刻发出去**再回 ack。
+ * 主进程关窗之前会发 `qua:flush`；可写库和设备队列成功后回 ack，只读库保留原始字节。
  *
- * 为什么必须有这条：落盘是 250ms 防抖，关窗那一刻可能还有一笔没发。
- * 不接这条的话主进程只能等满 1.5s 超时——「关窗变慢」是症状，真问题是那一笔可能丢。
+ * 为什么要两条队列都等：库编辑和设备布局各自防抖，任一失败都必须让主进程保留窗口。
  */
 LIBRARY_BRIDGE?.onFlush?.(async () => {
   // ⚠️ 不能走 `store.settle()`：它只等调用时刻已进队列的提交，而 `saveNow()` 刚启动的
   // 那批要到微任务里才真的进门面队列——settle 抓旧 tail 先 ack，主进程关库毁窗时
   // 批次还没出门（真库上链路慢，必现）。`flushSave` 按在途链循环等待，才是「发完」。
-  await flushSave()
-  saveDeviceNow()
-  await deviceStore.settle()
+  return await flushForClose()
 })
 
 /* ------------------------------------------------ 浮层（装配在 wiring/atom-popovers） */
@@ -8587,8 +8585,8 @@ LIBRARY_BRIDGE?.onOpenSettings?.((section, expandNotes) => {
 async function backupBeforeReplace(failMsg: MsgId): Promise<string | null | false> {
   try {
     // ⚠️ 同关窗握手：`saveNow()` 后 `store.settle()` 抓的是旧队列，刚启动的批次还没进门
-    // 就去备份，拿到的快照会少最后一笔还自称成功。等 `flushSave` 的在途循环。
-    await flushSave()
+    // 就去备份，拿到的快照会少最后一笔还自称成功。等收尾保存入口的在途循环。
+    if (!(await flushForClose())) return false
     if (kernelClient) {
       const r = await kernelClient.backupLibrary('before-reset')
       if (r?.status === 'ok' && typeof r.path === 'string') return r.path

@@ -42,6 +42,13 @@ import {
 import { isTargetKind, targetValuesFrom } from '../../src/core/sync/target.ts'
 import { syncFolderIn } from '../sync/folder-store.ts'
 import type { AssetMeta } from '../../src/core/infra/assets.ts'
+import {
+  allFlushesAllowClose,
+  closeAfterFlush,
+  flushAckStatus,
+  type CloseDecision,
+  type FlushDecision,
+} from './close-flush.ts'
 
 export type { OpenFailure }
 
@@ -80,19 +87,29 @@ interface SyncEntry {
   hasBook: boolean
 }
 
+type OpenResult = { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure }
+
 export class LibraryManager {
   private readonly ofContents = new Map<number, string>()
   private readonly deepLinkReady = new Set<number>()
   private readonly pendingDeepLinks = new Map<number, string>()
   private readonly windows = new Map<string, BrowserWindow>()
+  private readonly opening = new Map<string, Promise<OpenResult>>()
   private readonly byWindow = new Map<number, string>()
-  private readonly closing = new Set<number>()
+  private readonly flushReady = new Set<number>()
+  private readonly flushAttempts = new Map<number, Promise<FlushDecision>>()
+  private readonly closing = new Map<number, Promise<CloseDecision>>()
   private readonly skipHide = new Set<number>()
   private readonly syncEntries = new Map<string, SyncEntry>()
   private readonly sqlRunner = new SqlRunner(join(__dirname, 'sql-worker.cjs'))
   private quitRequested = false
+  private flushRequestId = 0
 
-  constructor(private readonly deps: LibraryManagerDeps) {}
+  constructor(private readonly deps: LibraryManagerDeps) {
+    ipcMain.on('qua:flush/ready', (event) => {
+      if (this.byWindow.has(event.sender.id)) this.flushReady.add(event.sender.id)
+    })
+  }
 
   get registry() {
     return loadRegistry(this.deps.io)
@@ -139,21 +156,44 @@ export class LibraryManager {
   async open(
     id: string,
     blockId?: string,
-  ): Promise<{ status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure }> {
+  ): Promise<OpenResult> {
+    if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir: id } }
+    const opening = this.opening.get(id)
+    if (opening) {
+      const result = await opening
+      if (result.status === 'ok') this.focusWindow(id, result.window, blockId)
+      return result
+    }
+
     const existing = this.windows.get(id)
     if (existing && !existing.isDestroyed()) {
-      if (existing.isMinimized()) existing.restore()
-      existing.show()
-      existing.focus()
-      this.deps.onActive?.(id)
-      if (blockId) {
-        const wcId = existing.webContents.id
-        if (this.deepLinkReady.has(wcId)) existing.webContents.send('qua:open-block', blockId)
-        else this.pendingDeepLinks.set(wcId, blockId)
-      }
+      this.focusWindow(id, existing, blockId)
       return { status: 'ok', window: existing }
     }
 
+    const job = this.openFromRegistry(id, blockId)
+    this.opening.set(id, job)
+    try {
+      return await job
+    } finally {
+      if (this.opening.get(id) === job) this.opening.delete(id)
+    }
+  }
+
+  private focusWindow(id: string, win: BrowserWindow, blockId?: string): void {
+    if (win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    this.deps.onActive?.(id)
+    if (blockId) {
+      const wcId = win.webContents.id
+      if (this.deepLinkReady.has(wcId)) win.webContents.send('qua:open-block', blockId)
+      else this.pendingDeepLinks.set(wcId, blockId)
+    }
+  }
+
+  private async openFromRegistry(id: string, blockId?: string): Promise<OpenResult> {
     const loaded = loadRegistry(this.deps.io)
     let entry = loaded.registry.libraries.find((l) => l.id === id)
     if (!entry) return { status: 'failed', failure: { reason: 'not-a-library', dir: id } }
@@ -172,6 +212,7 @@ export class LibraryManager {
 
     const started = await this.startHost(id, dir, entry.name)
     if (!started.ok) return { status: 'failed', failure: started.failure }
+    if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir } }
 
     saveRegistry(this.deps.io, markOpened(registry, id))
     this.deps.onRegistryChanged?.()
@@ -188,6 +229,9 @@ export class LibraryManager {
     parentDir?: string,
     restoreName?: string,
   ): Promise<{ status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure }> {
+    if (this.quitRequested) {
+      return { status: 'failed', failure: { reason: 'quit-in-progress', dir: parentDir ?? join(this.deps.io.reposDir, libraryDirName(name, id)) } }
+    }
     const loaded = loadRegistry(this.deps.io)
     let dir = parentDir ?? join(this.deps.io.reposDir, libraryDirName(name, id))
     if (!parentDir) {
@@ -202,6 +246,7 @@ export class LibraryManager {
     }
     const started = await this.startHost(id, dir, name, restoreName)
     if (!started.ok) return { status: 'failed', failure: started.failure }
+    if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir } }
 
     const entry: LibraryEntry = { id, name, path: dir }
     const next = markOpened(
@@ -218,6 +263,7 @@ export class LibraryManager {
   }
 
   async openAt(dir: string): Promise<{ status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure }> {
+    if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir } }
     const raw = (() => {
       try {
         return readFileSync(join(dir, MANIFEST_FILE), 'utf8')
@@ -282,24 +328,32 @@ export class LibraryManager {
   async remove(id: string): Promise<{ status: 'ok' } | { status: 'failed'; reason: string }> {
     const loaded = loadRegistry(this.deps.io)
     if (!loaded.registry.libraries.some((l) => l.id === id)) return { status: 'failed', reason: 'not-a-library' }
-    saveRegistry(this.deps.io, removeLibrary(loaded.registry, id))
-    this.deps.onRegistryChanged?.()
     const win = this.windows.get(id)
     if (win && !win.isDestroyed()) {
       this.skipHide.add(win.webContents.id)
-      await this.closeWithHandshake(win)
+      const closed = await this.closeWithHandshake(win)
+      if (closed.status === 'blocked') {
+        this.skipHide.delete(win.webContents.id)
+        return { status: 'failed', reason: closed.reason }
+      }
     }
+    const current = loadRegistry(this.deps.io)
+    if (!current.registry.libraries.some((l) => l.id === id)) return { status: 'failed', reason: 'not-a-library' }
+    saveRegistry(this.deps.io, removeLibrary(current.registry, id))
+    this.deps.onRegistryChanged?.()
     await this.deps.kernel.shutdown(id)
     this.syncEntries.delete(id)
     return { status: 'ok' }
   }
 
   async findByLogicalId(logicalId: string): Promise<string | null> {
+    if (this.quitRequested) return null
     const loaded = loadRegistry(this.deps.io)
     for (const entry of loaded.registry.libraries) {
       const dir = libraryDir(this.deps.io, entry)
       if (!hasLibraryManifest(dir)) continue
       const started = await this.deps.kernel.start(this.initOf(entry.id, dir, entry.name))
+      if (this.quitRequested) return null
       if (!started.ok) continue
       try {
         const r = (await this.deps.kernel.call(entry.id, 'libraryLogicalId', [])) as
@@ -315,6 +369,7 @@ export class LibraryManager {
 
   /** 为一个库拉起宿主（不建库窗口）：快捷录入没有主窗时也要能写 */
   async ensureHost(id: string): Promise<boolean> {
+    if (this.quitRequested) return false
     const loaded = loadRegistry(this.deps.io)
     let entry = loaded.registry.libraries.find((l) => l.id === id)
     if (!entry) return false
@@ -331,18 +386,26 @@ export class LibraryManager {
       this.deps.onRegistryChanged?.()
     }
     const started = await this.startHost(id, dir, entry.name)
-    return started.ok
+    return started.ok && !this.quitRequested
   }
 
   /** 把一个库客户端窗口（快捷录入）登记到 sender→库 的路由表，不进 `windows`（不是主库窗） */
   bindClient(win: BrowserWindow, libraryId: string): void {
     const wc = win.webContents
-    this.ofContents.set(wc.id, libraryId)
-    this.byWindow.set(wc.id, libraryId)
+    const senderId = wc.id
+    this.ofContents.set(senderId, libraryId)
+    this.byWindow.set(senderId, libraryId)
     win.on('focus', () => this.deps.onActive?.(libraryId))
+    wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) this.flushReady.delete(senderId)
+    })
+    wc.on('render-process-gone', () => this.flushReady.delete(senderId))
     wc.on('destroyed', () => {
-      this.ofContents.delete(wc.id)
-      this.byWindow.delete(wc.id)
+      this.ofContents.delete(senderId)
+      this.byWindow.delete(senderId)
+      this.flushReady.delete(senderId)
+      this.closing.delete(senderId)
+      this.skipHide.delete(senderId)
     })
   }
 
@@ -350,9 +413,10 @@ export class LibraryManager {
 
   private bind(win: BrowserWindow, libraryId: string): void {
     const wc = win.webContents
-    const previous = this.ofContents.get(wc.id)
-    this.ofContents.set(wc.id, libraryId)
-    this.byWindow.set(wc.id, libraryId)
+    const senderId = wc.id
+    const previous = this.ofContents.get(senderId)
+    this.ofContents.set(senderId, libraryId)
+    this.byWindow.set(senderId, libraryId)
     if (previous !== undefined && previous !== libraryId) {
       try {
         wc.send('qua:library/changed', { id: libraryId })
@@ -361,16 +425,25 @@ export class LibraryManager {
       }
     }
     win.on('focus', () => this.deps.onActive?.(libraryId))
+    wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) this.flushReady.delete(senderId)
+    })
+    wc.on('render-process-gone', () => this.flushReady.delete(senderId))
     wc.on('destroyed', () => {
-      this.ofContents.delete(wc.id)
-      this.byWindow.delete(wc.id)
-      this.deepLinkReady.delete(wc.id)
-      this.pendingDeepLinks.delete(wc.id)
-      this.skipHide.delete(wc.id)
+      this.ofContents.delete(senderId)
+      this.byWindow.delete(senderId)
+      this.flushReady.delete(senderId)
+      this.closing.delete(senderId)
+      this.deepLinkReady.delete(senderId)
+      this.pendingDeepLinks.delete(senderId)
+      this.skipHide.delete(senderId)
     })
     win.on('close', (e) => {
-      if (this.closing.has(wc.id)) return
-      if (!this.quitRequested && !this.skipHide.has(wc.id)) {
+      if (this.closing.has(senderId) || this.quitRequested) {
+        e.preventDefault()
+        return
+      }
+      if (!this.quitRequested && !this.skipHide.has(senderId)) {
         let hidden = false
         try {
           hidden = this.deps.hideOnClose?.(win) === true
@@ -383,71 +456,160 @@ export class LibraryManager {
         }
       }
       e.preventDefault()
-      void this.closeWithHandshake(win)
+      void this.closeWithHandshake(win).then((result) => {
+        if (result.status === 'blocked') console.warn(`[library] close kept open (${result.reason})`)
+      })
     })
     win.on('closed', () => {
       if (this.windows.get(libraryId) === win) this.windows.delete(libraryId)
     })
   }
 
-  private async closeWithHandshake(win: BrowserWindow): Promise<void> {
+  private closeWithHandshake(win: BrowserWindow): Promise<CloseDecision> {
     const wc = win.webContents
-    if (this.closing.has(wc.id)) return
-    this.closing.add(wc.id)
-    await this.askRendererToFlush(wc)
+    const senderId = wc.id
+    const existing = this.closing.get(senderId)
+    if (existing) return existing
+    const attempt = this.flushAndClose(win).finally(() => {
+      if (this.closing.get(senderId) === attempt) this.closing.delete(senderId)
+    })
+    this.closing.set(senderId, attempt)
+    return attempt
+  }
+
+  private async flushAndClose(win: BrowserWindow): Promise<CloseDecision> {
+    const wc = win.webContents
+    const senderId = wc.id
+    const flush = await this.askRendererToFlush(wc)
+    const result = closeAfterFlush(flush, () => this.destroyLibraryWindow(win, senderId))
+    if (result.status === 'blocked' && result.reason === 'close-failed') {
+      console.warn('[library] window destroy failed')
+    }
+    return result
+  }
+
+  private destroyLibraryWindow(win: BrowserWindow, senderId: number): void {
+    if (win.isDestroyed()) return
     try {
       this.deps.writeBounds(win)
     } catch (e) {
       console.warn('[library] window bounds write failed', e)
     }
-    this.ofContents.delete(wc.id)
-    this.byWindow.delete(wc.id)
-    if (!win.isDestroyed()) win.destroy()
+    win.destroy()
+    this.ofContents.delete(senderId)
+    this.byWindow.delete(senderId)
   }
 
-  private askRendererToFlush(wc: WebContents): Promise<void> {
-    if (wc.isDestroyed()) return Promise.resolve()
-    return new Promise<void>((resolve) => {
+  private askRendererToFlush(wc: WebContents): Promise<FlushDecision> {
+    const senderId = wc.id
+    const existing = this.flushAttempts.get(senderId)
+    if (existing) return existing
+    if (!this.flushReady.has(senderId)) return Promise.resolve({ status: 'not-ready' })
+    if (wc.isDestroyed() || wc.isCrashed()) return Promise.resolve({ status: 'renderer-gone' })
+    const requestId = ++this.flushRequestId
+    const attempt = new Promise<FlushDecision>((resolve) => {
       let done = false
-      const finish = (why: string): void => {
+      const finish = (result: FlushDecision): void => {
         if (done) return
         done = true
         ipcMain.removeListener('qua:flush/ack', onAck)
+        if (!wc.isDestroyed()) {
+          wc.removeListener('destroyed', onDestroyed)
+          wc.removeListener('render-process-gone', onGone)
+        }
         clearTimeout(timer)
-        if (why !== 'ack') console.warn(`[library] close handshake timed out (${why})`)
-        resolve()
+        resolve(result)
       }
-      const onAck = (e: Electron.IpcMainEvent): void => {
-        if (e.sender.id === wc.id) finish('ack')
+      const onAck = (e: Electron.IpcMainEvent, raw: unknown): void => {
+        if (e.sender.id !== senderId) return
+        const status = flushAckStatus(requestId, raw)
+        if (status === 'saved') finish({ status: 'saved' })
+        else if (status === 'failed') finish({ status: 'failed' })
       }
+      const onDestroyed = (): void => finish({ status: 'renderer-gone' })
+      const onGone = (): void => finish({ status: 'renderer-gone' })
       ipcMain.on('qua:flush/ack', onAck)
-      const timer = setTimeout(() => finish('timeout'), CLOSE_ACK_TIMEOUT_MS)
+      wc.once('destroyed', onDestroyed)
+      wc.once('render-process-gone', onGone)
+      const timer = setTimeout(() => finish({ status: 'timeout' }), CLOSE_ACK_TIMEOUT_MS)
       try {
-        wc.send('qua:flush')
+        wc.send('qua:flush', requestId)
       } catch {
-        finish('send-failed')
+        finish(wc.isDestroyed() || wc.isCrashed() ? { status: 'renderer-gone' } : { status: 'failed' })
       }
+    }).finally(() => {
+      if (this.flushAttempts.get(senderId) === attempt) this.flushAttempts.delete(senderId)
     })
+    this.flushAttempts.set(senderId, attempt)
+    return attempt
   }
 
-  async quitAll(): Promise<void> {
+  async prepareQuit(): Promise<boolean> {
+    const wins = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())
+    const results = await Promise.all(wins.map((win) => this.askRendererToFlush(win.webContents)))
+    return allFlushesAllowClose(results)
+  }
+
+  async quitAll(): Promise<boolean> {
     this.quitRequested = true
-    const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
-    await Promise.all(
-      wins.map(
-        (w) =>
-          new Promise<void>((resolve) => {
-            const wc = w.webContents
-            if (wc.isDestroyed()) return resolve()
-            const done = (): void => resolve()
-            wc.once('destroyed', done)
-            w.close()
-            setTimeout(done, CLOSE_ACK_TIMEOUT_MS + 500)
-          }),
-      ),
-    )
-    await this.deps.kernel.quitAll()
-    this.syncEntries.clear()
+    let finished = false
+    try {
+      if (this.closing.size > 0 || this.opening.size > 0 || (this.deps.kernel.pendingStarts ?? 0) > 0) return false
+      const targets = BrowserWindow.getAllWindows()
+        .filter((win) => !win.isDestroyed())
+        .map((win) => ({ win, webContents: win.webContents, senderId: win.webContents.id }))
+      const flushes = await Promise.all(targets.map((target) => this.askRendererToFlush(target.webContents)))
+      if (!allFlushesAllowClose(flushes)) return false
+
+      const targetIds = new Set(targets.map((target) => target.senderId))
+      const currentIds = BrowserWindow.getAllWindows()
+        .filter((win) => !win.isDestroyed())
+        .map((win) => win.webContents.id)
+      if (currentIds.some((id) => !targetIds.has(id))) return false
+
+      const flushById = new Map(targets.map((target, i) => [target.senderId, flushes[i]!]))
+      const libraryWindows = new Set([...this.windows.values()].filter((win) => targets.some((target) => target.win === win)))
+      for (const win of libraryWindows) {
+        const target = targets.find((candidate) => candidate.win === win)
+        if (!target || win.isDestroyed()) continue
+        const result = closeAfterFlush(flushById.get(target.senderId) ?? { status: 'not-ready' }, () =>
+          this.destroyLibraryWindow(win, target.senderId),
+        )
+        if (result.status === 'blocked') {
+          console.warn(`[library] quit destroy failed (${result.reason})`)
+          return false
+        }
+      }
+
+      const otherTargets = targets.filter((target) => !libraryWindows.has(target.win))
+      await Promise.all(otherTargets.map((target) => new Promise<void>((resolve) => {
+        const wc = target.webContents
+        if (target.win.isDestroyed() || wc.isDestroyed()) return resolve()
+        let timer: NodeJS.Timeout
+        const done = (): void => {
+          clearTimeout(timer)
+          wc.removeListener('destroyed', done)
+          resolve()
+        }
+        wc.once('destroyed', done)
+        timer = setTimeout(done, CLOSE_ACK_TIMEOUT_MS + 500)
+        try {
+          target.win.close()
+        } catch {
+          done()
+        }
+      })))
+
+      await this.deps.kernel.quitAll()
+      this.syncEntries.clear()
+      finished = true
+      return true
+    } catch (err) {
+      console.warn('[library] quit held after close failure:', err instanceof Error ? err.message : String(err))
+      return false
+    } finally {
+      if (!finished) this.quitRequested = false
+    }
   }
 
   /* ------------------------------------------------------------ 查询映射 */

@@ -62,6 +62,10 @@ export class KernelRegistry {
   private readonly starting = new Map<string, Promise<KernelStartResult>>()
   private readonly kernelPath: string
 
+  get pendingStarts(): number {
+    return this.starting.size
+  }
+
   constructor(private readonly deps: KernelRegistryDeps) {
     this.kernelPath = deps.kernelPath ?? join(__dirname, 'kernel.cjs')
   }

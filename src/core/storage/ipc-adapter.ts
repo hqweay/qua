@@ -52,7 +52,7 @@ export interface LibraryBridge {
   libraryLogicalId?(): Promise<unknown>
   /** 订阅已挂好：主进程把欠着的块 id 投过来（冷启动那几秒不丢链接） */
   deepLinkReady?(): void
-  onFlush?(cb: () => void | Promise<void>): void
+  onFlush?(cb: () => boolean | Promise<boolean>): void
   /** 更新（设置·关于）：静默拉状态 / 用户主动检查（后者弹原生框） */
   updatesStatus?: (force: boolean) => Promise<unknown>
   updatesCheck?: () => Promise<unknown>

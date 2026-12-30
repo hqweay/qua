@@ -559,10 +559,19 @@ const qua = {
    * 为什么要有这条：渲染层的落盘是 250ms 防抖，关窗那一刻可能还有一笔没发出去。
    * 不握手就是「关掉重开少最后一句」。
    */
-  onFlush: (cb: () => void | Promise<void>): void => {
-    ipcRenderer.on('qua:flush', () => {
-      Promise.resolve(cb()).finally(() => ipcRenderer.send('qua:flush/ack'))
+  onFlush: (cb: () => boolean | Promise<boolean>): void => {
+    ipcRenderer.on('qua:flush', (_event, requestId: unknown) => {
+      void (async () => {
+        let ok = false
+        try {
+          ok = (await cb()) === true
+        } catch {
+          ok = false
+        }
+        ipcRenderer.send('qua:flush/ack', { requestId, ok })
+      })()
     })
+    ipcRenderer.send('qua:flush/ready')
   },
 }
 

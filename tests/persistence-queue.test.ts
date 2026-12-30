@@ -23,7 +23,7 @@ type Call = { ops: Op[]; replace: boolean }
 /** 一个最小装配：真 `setupPersistence`，假 store／DOM／提示链路 */
 function harness(
   commit: (ops: readonly Op[], replace: boolean) => Promise<CommitResult>,
-  opts: { loadedFromDisk?: boolean; kernel?: unknown; saveDevice?: () => Promise<CommitResult> } = {},
+  opts: { loadedFromDisk?: boolean; readOnly?: boolean; kernel?: unknown; saveDevice?: () => Promise<CommitResult> } = {},
 ) {
   const calls: Call[] = []
   /** 常驻提示此刻的样子 */
@@ -52,7 +52,7 @@ function harness(
      */
     blocks: { blocks: [], swapCount: 0, undoLookup: () => ({ get: () => undefined, parentOf: () => null }) },
     kb: {},
-    bootState: { readOnly: false, notice: null as string | null },
+    bootState: { readOnly: opts.readOnly ?? false, notice: null as string | null },
     loadedFromDisk: opts.loadedFromDisk !== false,
     bootOps: [],
     errText: (e: unknown) => String(e),
@@ -132,6 +132,34 @@ test('设备保存失败仍待写；flush 重试成功后才清除待保存状�
   assert.equal(await p.flushDeviceSave(), true, '后续 flush 应重试并确认成功')
   assert.equal(attempts, 2, 'flush 不能把失败批次当成已经落盘')
   assert.equal(p.hasPendingSave(), false, '仅成功后才能清除待保存状态')
+})
+
+test('只读库收尾跳过库写但仍保存设备状态；普通 flush 仍报告只读失败', async () => {
+  let deviceWrites = 0
+  const { p, calls } = harness(async () => ({ ok: true }), {
+    readOnly: true,
+    saveDevice: async () => {
+      deviceWrites++
+      return deviceWrites === 1 ? { ok: false, error: new Error('device disk') } : { ok: true }
+    },
+  })
+
+  p.scheduleDeviceSave()
+  assert.equal(await p.flushSave(), false, '常规 workspace flush 保留只读失败语义')
+  assert.equal(await p.flushForClose(), false, '设备状态真实写失败时仍阻止收尾')
+  assert.equal(await p.flushForClose(), true, '只读收尾保留库字节并可重试设备队列')
+  assert.equal(calls.length, 0, '只读库内容不得提交')
+  assert.equal(deviceWrites, 2, '独立设备状态落盘失败后允许重试')
+})
+
+test('可写库收尾仍拒绝 workspace 提交失败', async () => {
+  const { p, calls } = harness(async () => ({ ok: false, error: new Error('workspace disk') }))
+  p.addOps([op('a')])
+
+  assert.equal(await p.flushForClose(), false, '可写库落盘失败必须阻止收尾')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0]!.ops, [op('a')], '失败批次仍在原队列')
+  p.clearPendingOps()
 })
 
 test('设备直写在途时第二次直写仍进入设备存储队列', async () => {

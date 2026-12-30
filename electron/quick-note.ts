@@ -60,11 +60,7 @@ export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void 
   let opening: Promise<void> | null = null
   let closing = false
   let closeTimer: NodeJS.Timeout | undefined
-  let quitting = false
   let theme: unknown = null
-  app.on('before-quit', () => {
-    quitting = true
-  })
 
   const open = (): Promise<void> => {
     if (win && !win.isDestroyed()) {
@@ -136,7 +132,7 @@ export function installQuickNote(deps: QuickNoteDeps): { unregister: () => void 
       w.on('move', trackPosition)
       w.on('close', (e) => {
         trackPosition()
-        if (closing || quitting) return
+        if (closing) return
         e.preventDefault()
         w.webContents.send('qua:quick-note/close-request')
         clearTimeout(closeTimer)

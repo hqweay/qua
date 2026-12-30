@@ -8,7 +8,7 @@
  *     否则是系统文档目录下的 `Qua`。
  */
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 
 export const APP_ID = 'net.leay.qua'
 
@@ -41,4 +41,16 @@ export function resolveQuaDataRoot(options: {
     return join(options.explicitUserDataDir, 'qua-data')
   }
   return join(options.documentsDir, 'Qua')
+}
+
+/** Windows path identity is case-insensitive; POSIX library paths remain case-sensitive. */
+export function restoreBackupFilesFor(dir: string, files: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
+  const paths = platform === 'win32' ? win32 : posix
+  const libraryDir = paths.normalize(dir)
+  const samePath = (a: string, b: string): boolean => {
+    const left = paths.normalize(a)
+    const right = paths.normalize(b)
+    return platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+  }
+  return files.filter((file) => samePath(paths.dirname(paths.dirname(file)), libraryDir))
 }

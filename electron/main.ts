@@ -42,7 +42,7 @@ import { API_PORT, createApiServer, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { MachineGateway } from './machine-gateway.ts'
 import { installCliCommand } from './cli-install.ts'
-import { APP_ID, resolveQuaDataRoot } from './data-paths.ts'
+import { APP_ID, resolveQuaDataRoot, restoreBackupFilesFor } from './data-paths.ts'
 import { machineMcpUrl } from '../src/core/api/addressing.ts'
 import { LanServer } from './lan-server.ts'
 import { listSystemFonts } from './fonts.ts'
@@ -930,7 +930,7 @@ const pluginMarket = createPluginMarket({
  * （renderer 一加载就会问 `qua:library/info`）。
  */
 let activeLibraryId: string | null = null
-const restoreFilesFor = (dir: string): string[] => argvRestore.filter((file) => dirname(dirname(file)) === dir)
+const restoreFilesFor = (dir: string): string[] => restoreBackupFilesFor(dir, argvRestore)
 
 const kernel = new KernelRegistry({
   userDataDir: USER_DATA,
@@ -1176,6 +1176,7 @@ ipcMain.handle('qua:library/create-new', async (_e, name: unknown) => {
  */
 const updater: Updater = createUpdater({
   userData: USER_DATA,
+  prepareToQuit: () => manager.prepareQuit(),
   http: http.net,
   /** 系统进度条：macOS 在 Dock 图标下、Windows 在任务栏按钮上 */
   onProgress: (progress) => {
@@ -2229,6 +2230,8 @@ ipcMain.handle('qua:diag/report', () => diag.report())
 /** 打开/建库失败都弹这一句：给原因，不给「什么都没发生」 */
 function failureText(f: OpenFailure): string {
   switch (f.reason) {
+    case 'quit-in-progress':
+      return ''
     case 'not-a-library':
       return t('library.fail.notALibrary')
     case 'missing':
@@ -2254,6 +2257,7 @@ function failureText(f: OpenFailure): string {
 const HELP_LIBRARY_ID = '00000000000000000000000000000001'
 
 function failBox(f: OpenFailure): void {
+  if (f.reason === 'quit-in-progress') return
   void dialog.showMessageBox({ type: 'error', title: APP_NAME, message: failureText(f) })
 }
 
@@ -2712,23 +2716,34 @@ if (!app.requestSingleInstanceLock()) {
    *
    * ⚠️ 这里是 `preventDefault` 的**第二处**（第一处是每个窗口的 `close`）：
    * 不挡的话 app 会直接退，renderer 那 250ms 防抖里最后一批就丢了。
-   * 挡了之后由 `quitAll()` 逐个走握手，走完再真退。
+   * 挡住后先让所有活跃 renderer 预检落盘，任一失败就留在 app；全部成功再关窗与内核。
    */
-  let quitting = false
+  let quitState: 'idle' | 'pending' | 'confirmed' = 'idle'
   app.on('before-quit', (e) => {
-    bossKey.unregister()
-    quickNote.unregister()
-    resident.dispose()
-    if (quitting) return
+    if (quitState === 'confirmed') return
     e.preventDefault()
-    quitting = true
-    delegationService.shutdown()
-    void apiServer?.close().catch(() => {})
-    // 正常退出：写一条 `exit` 并删 `session-active`（否则下次启动会把它误报成非正常退出）
-    diag.orderlyExit()
-    void (lanServer?.stop().catch(() => {}) ?? Promise.resolve())
-      .then(() => manager.quitAll())
-      .then(() => app.quit())
+    if (quitState === 'pending') return
+    quitState = 'pending'
+    void manager.quitAll().then((saved) => {
+      if (!saved) {
+        quitState = 'idle'
+        return
+      }
+      bossKey.unregister()
+      quickNote.unregister()
+      resident.dispose()
+      delegationService.shutdown()
+      void apiServer?.close().catch(() => {})
+      // 正常退出：写一条 `exit` 并删 `session-active`（否则下次启动会把它误报成非正常退出）
+      diag.orderlyExit()
+      void (lanServer?.stop().catch(() => {}) ?? Promise.resolve()).then(() => {
+        quitState = 'confirmed'
+        app.quit()
+      })
+    }).catch((err: unknown) => {
+      quitState = 'idle'
+      console.warn('[app] quit held after library close failed:', err instanceof Error ? err.message : String(err))
+    })
   })
 
   app.on('window-all-closed', () => {
@@ -2736,7 +2751,7 @@ if (!app.requestSingleInstanceLock()) {
     bossKey.unregister()
     quickNote.unregister()
     // macOS 惯例是留在 Dock 里（`activate` 再开回来）；其它平台直接退
-    if (process.platform !== 'darwin') app.quit()
+    if (quitState === 'idle' && process.platform !== 'darwin') app.quit()
   })
   app.on('will-quit', () => {
     disposeOpenCodeAcpPool()

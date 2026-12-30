@@ -729,6 +729,7 @@ export function judgeDbVersion(found: number, target: number = DB_SCHEMA_VERSION
 
 /** 打开一个库目录失败的结构化原因（内核宿主与壳共用；不依赖块模型） */
 export type OpenFailure =
+  | { reason: 'quit-in-progress'; dir: string }
   | { reason: 'not-a-library'; dir: string }
   | { reason: 'missing'; dir: string; copies: number }
   | { reason: 'bad-manifest'; dir: string; detail: 'parse' | 'kind' | 'format' | 'id' }

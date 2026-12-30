@@ -390,6 +390,13 @@ export function setupPersistence(deps: PersistenceDeps) {
     return ok
   }
 
+  /** 收尾边界允许只读库保留原始字节；设备偏好仍需真实落盘。 */
+  async function flushForClose(): Promise<boolean> {
+    const workspaceSaved = deps.bootState.readOnly || (await flushSave())
+    const deviceSaved = await flushDeviceSave()
+    return workspaceSaved && deviceSaved
+  }
+
   function scheduleSave(): void {
     syncSections()
     if (kernelClient) return
@@ -711,6 +718,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     },
     saveNow,
     flushSave,
+    flushForClose,
     /** 同步判据：是否还有一批没落完（防抖窗口内 / 在途 / 待发墓碑 / 首笔 genesis；设备那条同算） */
     hasPendingSave: () => workspacePending() || deviceTimer !== null || deviceInFlight !== null,
     scheduleSave,

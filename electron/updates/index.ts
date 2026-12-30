@@ -104,6 +104,8 @@ export interface Updater {
 
 export function createUpdater(opts: {
   userData: string
+  /** 只检查 renderer 是否已保存；安装器打开失败时必须让原窗口保持可用。 */
+  prepareToQuit?: () => Promise<boolean>
   /** 出站传输（组合根装 trace／夹具）；更新走 `net.fetch` 那条 */
   http: Transport
   /** 系统进度条（Dock／任务栏）；`null` ＝收掉 */
@@ -403,6 +405,7 @@ export function createUpdater(opts: {
         noLink: true,
       })
       if (r.response !== 0) return
+      if (opts.prepareToQuit && !(await opts.prepareToQuit())) return
       // 先打开安装包再退出：打开失败就留在应用里把原因说清楚，不制造「应用没了、包也没开」的死局
       const err = await shell.openPath(d.path)
       if (err) {
