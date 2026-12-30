@@ -249,6 +249,14 @@ test('装配契约：窗口按摆放读/提交折叠差量，不订阅正文、�
   assert.ok(cardMenusAt >= 0 && dockSlotAt > cardMenusAt, '定位侧栏卡菜单装配段')
   assert.doesNotMatch(main.slice(cardMenusAt, dockSlotAt), /folds\s*:/, '共享桥不传给侧栏卡菜单/窗口依赖')
   assert.match(editor, /applyExternalFoldDelta\(delta: FoldDelta\): boolean[\s\S]*?applyFoldDeltaToDoc\(this\.doc, delta\)/, '编辑器保留外部折叠差量入口')
+  const externalFoldAt = editor.indexOf('applyExternalFoldDelta(delta: FoldDelta): boolean')
+  const externalFoldEnd = editor.indexOf('\n  /**', externalFoldAt)
+  const externalFold = editor.slice(externalFoldAt, externalFoldEnd)
+  assert.match(externalFold, /caretLostByFold\(\)/, '同步折叠先识别被隐藏的当前 caret')
+  assert.match(externalFold, /this\.ownFocus\(\)[\s\S]*?settleCaretAfterFold\(/, '只有原编辑器仍聚焦才投影 caret；失焦时只清模型状态')
+  const caretLostAt = editor.indexOf('private caretLostByFold(): boolean')
+  const caretLostEnd = editor.indexOf('\n  }', caretLostAt)
+  assert.match(editor.slice(caretLostAt, caretLostEnd), /!this\.rowOf\(s\.aBlock\) \|\| !this\.rowOf\(s\.hBlock\)/, '跨行选择任一端被折叠都要收拢')
 
   assert.match(docks, /cardInstanceId\(side, tabId, blockId\)/, '摆放清理键与窗口实例身份同源')
 

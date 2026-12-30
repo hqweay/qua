@@ -25,6 +25,7 @@ import {
   flatten,
   descendants,
   locate,
+  pathTo,
   runAtCell,
   blockSpanPlan,
   hasTag,
@@ -4853,7 +4854,7 @@ export class BlockEditor {
    */
   private caretLostByFold(): boolean {
     const s = this.sel
-    return Boolean(s && !this.rowOf(s.aBlock))
+    return Boolean(s && (!this.rowOf(s.aBlock) || !this.rowOf(s.hBlock)))
   }
 
   /**
@@ -4957,9 +4958,26 @@ export class BlockEditor {
    */
   applyExternalFoldDelta(delta: FoldDelta): boolean {
     if (!applyFoldDeltaToDoc(this.doc, delta)) return false
+    const lostCaret = this.caretLostByFold()
+    const s = this.sel
+    const hiddenEndpoint = s && !this.rowOf(s.aBlock) ? s.aBlock : s && !this.rowOf(s.hBlock) ? s.hBlock : null
+    const settleAt = lostCaret && hiddenEndpoint
+      ? pathTo(this.doc, hiddenEndpoint)?.find((block) => delta.folded[block.id] && this.rowOf(block.id))?.id
+      : undefined
     // 变化落在本屏的块上才重画：另一页/另一张卡的折叠只更新本 doc 的表，别闪这一屏
     const ids = new Set([...Object.keys(delta.folded), ...Object.keys(delta.bodyFolded)])
-    if (flatten(this.doc).some((b) => ids.has(b.id))) this.renderAll()
+    if (flatten(this.doc).some((b) => ids.has(b.id))) {
+      this.renderAll()
+      this.bsel.pruneToVisible()
+      if (lostCaret) {
+        if (this.ownFocus()) this.settleCaretAfterFold(settleAt ?? '')
+        else {
+          this.sel = null
+          this.selDirection = null
+          this.events.selChange?.()
+        }
+      }
+    }
     return true
   }
 
