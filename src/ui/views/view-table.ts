@@ -53,6 +53,7 @@ import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/properties.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { onAssetsChange } from '../../view/asset-views.ts'
+import { trackPointerResize } from './pointer-resize.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
 import { clearDragBlock, setDragBlock } from '../../view/dnd.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
@@ -212,6 +213,7 @@ export class ViewTable {
   private readonly body: HTMLElement
   private readonly foot: HTMLElement
   private readonly deps: ViewTableDeps
+  private cancelResize: (() => void) | null = null
   /** 当前列（标题列恒在第一位；其余按显示白名单／计算缺省） */
   private cols: TableCol[] = []
   /** 当前行（已按视图排序） */
@@ -304,6 +306,8 @@ export class ViewTable {
   }
 
   dispose(): void {
+    this.cancelResize?.()
+    this.cancelResize = null
     this.offAssets()
     this.foot.remove()
     this.scroll.removeEventListener('scroll', this.onScroll)
@@ -808,13 +812,16 @@ export class ViewTable {
         this.applyShape()
       }
       const onUp = (ev: PointerEvent): void => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
+        this.cancelResize = null
         const next = Math.max(60, Math.min(480, startW + (ev.clientX - startX)))
         this.deps.setWidth?.(col.key, next)
       }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
+      this.cancelResize?.()
+      this.cancelResize = trackPointerResize(window, e.pointerId, onMove, onUp, () => {
+        this.cancelResize = null
+        col.width = startW
+        this.applyShape()
+      })
     })
     return handle
   }
