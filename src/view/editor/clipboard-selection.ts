@@ -17,6 +17,12 @@ export interface InlineSelectionSnapshot {
   hasAtom: boolean
 }
 
+export function sameSelection(a: Sel | null, b: Sel | null): boolean {
+  return a === null || b === null
+    ? a === b
+    : a.aBlock === b.aBlock && a.aOff === b.aOff && a.hBlock === b.hBlock && a.hOff === b.hOff
+}
+
 export function inlineSelectionSnapshot(
   doc: Doc,
   sel: Sel,

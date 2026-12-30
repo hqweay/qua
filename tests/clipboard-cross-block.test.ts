@@ -24,7 +24,7 @@ function harness() {
       return roots[0]!.id
     },
   }
-  return { ops: new ClipboardOps(editor as unknown as BlockEditor), roots, selection, selectionFingerprint, snapshotText: snapshot?.text ?? '', calls, titleIds }
+  return { ops: new ClipboardOps(editor as unknown as BlockEditor), editor, roots, selection, selectionFingerprint, snapshotText: snapshot?.text ?? '', calls, titleIds }
 }
 
 function blockSelectionHarness(structuralScope: 'document' | 'roots') {
@@ -179,6 +179,21 @@ test('async link refuses a stale selection snapshot after covered text changes',
     { url: 'https://example.com/', text: 'Example', autoTitle: true },
   )
   assert.equal(calls.length, 0)
+})
+
+test('deferred link result does not replace the captured range after selection moves', async () => {
+  const { ops, editor, roots, calls } = harness()
+  const target = ops.pasteTarget()
+  assert.ok(target)
+  let resolve!: (link: { url: string; text: string; autoTitle: boolean }) => void
+  const pending = new Promise<{ url: string; text: string; autoTitle: boolean }>((done) => {
+    resolve = done
+  })
+  const applied = pending.then((link) => ops.pasteLinkAt(target, link))
+  editor.sel = { aBlock: roots[1]!.id, aOff: 2, hBlock: roots[1]!.id, hOff: 2 }
+  resolve({ url: 'https://example.com/', text: 'Example', autoTitle: true })
+  await applied
+  assert.equal(calls.length, 0, 'late clipboard result must not overwrite the previous selection')
 })
 
 test('multiline paste moves suffix annotation to the final pasted block', () => {

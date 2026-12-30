@@ -15,6 +15,7 @@
  */
 import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, setDragBlockFolds, trashDropHint, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
+import { sameSelection } from './clipboard-selection.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { ROW_FLOW_CLASS, rowTxEl } from './row-dom.ts'
 import { buildCopyHtml, inlinePayloadFromHtml, mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
@@ -93,10 +94,6 @@ function txLineAtY(tx: HTMLElement, y: number): DOMRect | null {
  *    再往上的消费者（装配层、UI 组件）不该为了读一个 `altKey` 拿到整个原生事件。
  */
 export type RefClickMods = ClickMods
-
-function sameSelection(a: Sel, b: Sel): boolean {
-  return a.aBlock === b.aBlock && a.aOff === b.aOff && a.hBlock === b.hBlock && a.hOff === b.hOff
-}
 
 /**
  * 一次「指向某块的露面」被点：**去哪**（`to`）＋ **它自己的身份**（`run`，可无）。
@@ -652,6 +649,7 @@ function dividerHintAt(tx: HTMLElement, x: number, y: number): HTMLElement | nul
  * @returns 卸载函数（测试与热重载用；`BlockEditor` 在 demo 里不卸载）
  */
 export function bindEditorEvents(br: EditorBridge): () => void {
+  let pasteBindingActive = true
   let compositionBase:
     | { kind: 'block'; id: string; content: Content }
     | { kind: 'span'; selection: Sel; anchorContent: Content; headContent: Content }
@@ -1342,9 +1340,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       const link = cand.link
       const resolved = link.autoTitle ? (br.resolvePastedLink?.(link) ?? null) : null
       if (resolved) {
+        const pasteResolved = (next: PasteLinkCandidate): void => {
+          if (!pasteBindingActive) return
+          br.pasteLinkAt(target, next)
+        }
         void resolved.then(
-          (next) => br.pasteLinkAt(target, next),
-          () => br.pasteLinkAt(target, link),
+          pasteResolved,
+          () => pasteResolved(link),
         )
         return
       }
@@ -2421,6 +2423,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(c, 'dragend', () => br.endDrag())
 
   return () => {
+    pasteBindingActive = false
     for (const f of off) f()
     off.length = 0
   }

@@ -60,7 +60,7 @@ import { freshInlineLines, inlinePayloadFromHtml } from './clipboard-flavor.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
-import { inlineSelectionSnapshot } from './clipboard-selection.ts'
+import { inlineSelectionSnapshot, sameSelection } from './clipboard-selection.ts'
 import { shiftAnnos, splitAnnos } from '../../core/model/annos.ts'
 import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
 import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
@@ -275,6 +275,7 @@ export class ClipboardOps {
     target: PasteTarget,
     link: PasteLinkCandidate,
   ): void {
+    if (!sameSelection(target.selection, this.ed.sel)) return
     const loc = locate(this.ed.doc, target.blockId)
     if (!loc) return
     if (!canWriteText(loc.block)) return
