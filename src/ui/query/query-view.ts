@@ -139,7 +139,7 @@ import {
 } from '../../core/index.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import { mkPropDef, declareOwnProp } from '../../core/props/props.ts'
-import { normalizeAlias } from '../../core/identity/address-key.ts'
+import { pasteColumnPlan } from './paste-columns.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
@@ -4063,9 +4063,10 @@ export class ViewHost {
     if (req.matrix.length < 2) return
     const header = req.matrix[0]!
     const data = req.matrix.slice(1)
-    const props = [...req.cols.slice(1)]
     const defs = this.deps.kb.propDefs()
     const defIds = new Set(defs.map((d) => d.id))
+    const columnPlan = pasteColumnPlan(header, req.col, req.cols, defs, TITLE_COLUMN)
+    const props = columnPlan.props
     // 查询源／派生栏的命中不是「这里能长出块」的容器：只改已有行，不建行列
     const containerId = this.deps.derived || this.source.kind !== 'children' ? '' : this.source.blockId
     const container = containerId ? this.deps.store.find(containerId) : undefined
@@ -4093,23 +4094,10 @@ export class ViewHost {
           }
         }
         // 缺列：按首行名字建定义；新块不能在同一笔 tx 里 patch ⇒ 先把定义建好
-        for (let j = 0; j < header.length; j++) {
-          const target = req.col + j
-          if (req.cols[target] === TITLE_COLUMN) continue
-          while (props.length < target - 1) props.push('')
-          if (props[target - 1]) continue
-          const label = header[j]!.trim()
-          if (label === '') continue
-          const same = defs.find(
-            (d) => normalizeAlias(propLabel(d)) === normalizeAlias(label) && propKindOf(d) === 'text',
-          )
-          if (same) {
-            props[target - 1] = same.id
-            continue
-          }
-          const def = mkPropDef(label)
+        for (const column of columnPlan.create) {
+          const def = mkPropDef(column.label)
           tx.insert(def, null, this.deps.store.blocks.length)
-          props[target - 1] = def.id
+          props[column.index] = def.id
           made.push(def.id)
           defIds.add(def.id)
           created = true
