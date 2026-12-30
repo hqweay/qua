@@ -730,6 +730,16 @@ export interface CandidateSite {
  */
 export type CandidateLocator = (id: string) => CandidateSite | null | undefined
 
+/** 候选 id 可见但拼不出位置：索引分叉，批量判定必须显式失败而不是静默丢行或回退全林 */
+export class QuerySiteUnavailableError extends Error {
+  readonly blockId: string
+  constructor(blockId: string) {
+    super(`query candidate site unavailable: ${blockId}`)
+    this.name = 'QuerySiteUnavailableError'
+    this.blockId = blockId
+  }
+}
+
 /**
  * **按候选 id 求值**：判定与顺序语义与 `evaluateQuery` 同一份，只是不遍历森林。
  *
@@ -920,6 +930,37 @@ export function applySort(
   }
 }
 
+/** 一次算齐一个命中的全部排序键值：比较器/合并堆只读这份投影，不重读属性与祖先链 */
+export function sortProjectionOf(
+  hit: { block: Block; ancestors: readonly Block[] },
+  sort: readonly SortKey[] | undefined,
+  refCounts: ReadonlyMap<string, number> | undefined,
+  fields?: FieldTable,
+): readonly unknown[] {
+  if (!sort || sort.length === 0) return []
+  return sort.map(({ by, seed }) => sortValueOf(hit, by, seed, refCounts, fields))
+}
+
+/** 与 `applySort` 同一份空值/方向口径；比较两份已算好的排序投影 */
+export function compareSortProjections(
+  a: readonly unknown[],
+  b: readonly unknown[],
+  sort: readonly SortKey[] | undefined,
+): number {
+  if (!sort || sort.length === 0) return 0
+  for (let i = 0; i < sort.length; i++) {
+    const av = a[i]
+    const bv = b[i]
+    if (av === undefined || bv === undefined) {
+      if (av === undefined && bv === undefined) continue
+      return av === undefined ? 1 : -1
+    }
+    const c = cmpValues(av, bv)
+    if (c !== 0) return sort[i]!.dir === 'desc' ? -c : c
+  }
+  return 0
+}
+
 export function compareRowsBySort(
   a: { block: Block; ancestors: readonly Block[] },
   b: { block: Block; ancestors: readonly Block[] },
@@ -927,18 +968,11 @@ export function compareRowsBySort(
   refCounts: ReadonlyMap<string, number> | undefined,
   fields?: FieldTable,
 ): number {
-  if (!sort || sort.length === 0) return 0
-  for (const { by, dir, seed } of sort) {
-    const av = sortValueOf(a, by, seed, refCounts, fields)
-    const bv = sortValueOf(b, by, seed, refCounts, fields)
-    if (av === undefined || bv === undefined) {
-      if (av === undefined && bv === undefined) continue
-      return av === undefined ? 1 : -1
-    }
-    const c = cmpValues(av, bv)
-    if (c !== 0) return dir === 'desc' ? -c : c
-  }
-  return 0
+  return compareSortProjections(
+    sortProjectionOf(a, sort, refCounts, fields),
+    sortProjectionOf(b, sort, refCounts, fields),
+    sort,
+  )
 }
 
 /** 排序键的取值：属性键读属性袋，保留键读块字段与派生量（与保留列键同名同义） */

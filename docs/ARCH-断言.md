@@ -830,13 +830,13 @@ HEAD index.html 中文片段 9；找不到 1
 
 同一栏换条件或排序走 `RowWindow.swap`，编辑器换根走 `retainHeights`。丢掉重来的话，列表先塌到一页高、再一页页长回来，看着就是闪。
 
-### `[98]` 内核查询分页走候选流与会话，不整批物化或全林回退
+### `[98]` 查询执行收敛：共享 QueryPaginator、严格批量判定、无死分页/静默回退
 
-`KernelHost.queryPage` 对无排序查询沿 SQL 候选流逐页判定，单次调用受 `QUERY_PAGE_READ_BUDGET` 约束；整树条件在候选页上用会话 `matchIds` 判定，不整林回退；排序查询走 `querySortedPage`，候选按页判定后各自排序成有序 run，扫完用最小堆按 `compareHits` 合并取页，单次调用不再一次排序全量命中。会话 key 走 `canonicalNode` 规范化，缓存按 LRU 淘汰；`queryFullHitsFor` 的安全上限耗尽会报错而不是静默截断。`queryPage` 不落回完整命中集：候选索引尚未就绪时先等待 `ensureDerived()`，仍未就绪返回错误，非法游标返回 `bad-args`。`src/kernel/**/*.ts` 禁止调用 `queryByIndexCandidates`（它会整批物化候选并在定位失败时整林求值），`host.ts` 必须经由 `openQuerySession`、`readCandidates`、`queryIds`、`querySortedPage`、`sortHits`、`compareHits` 与分页预算完成分页，`derived-stream.ts` 必须使用注入的 `queryPage` 并在内核在线缺失时显式拒绝，`main.ts` 必须注入 `derivedQueryPage` 与 `kernel` 模式。静态断言做前后反证：临时在 `src/kernel` 加一处 `queryByIndexCandidates` 调用即报文件名与行号，移除后恢复绿；去掉主入口 `queryPage` 注入同样报红。
+`core/query/stream.ts` 的 `QueryPaginator` 是唯一分页执行引擎：内核（SQL `readCandidatesWithPaths` 适配成 `CandidateSource`）与内存后端（`QuerySession.candidateSource()`）共用 `drain/page`。无排序沿候选页推进并受 `QUERY_PAGE_READ_BUDGET` 约束；排序逐页判定成有序 run，`limit` 有限时用容量为 limit 的 top-K 堆，否则收尾用最小堆合并；终页删除扫描状态。游标非法、扫描未完成却取页、过期 token 一律抛 `QueryCursorError`（宿主映射 `bad-args`），不静默重扫。`KernelHost` 只通过 `PreparedQuery`（key/base/session/source）准备一次，`queryFullHitsFor` 走 `drain`，`queryPage` 走 `page`；候选源只有一处 `readCandidatesWithPaths`。`QuerySession.matchIds`／`matchIdsRaw` 共用严格 `matchStrict`：只走 `evaluateQueryIds`，定位不到抛 `QuerySiteUnavailableError`，不得回退整林或用 `?? []` 静默空。`queryPageByIndex`／`matchByIndexIds`／`runPage` 已删除，`index-port.ts` 不得再调用 `evaluateQueryPage(s)`。静态断言扫上述契约；反证：host 加回重复扫描、index-port 加回 `?? []`、stream 去掉 top-K 均报具体文件与行号，恢复即绿。
 
 ### `[97]` 查询门面走 `QuerySession`，不绕过会话直调 `queryByIndex*`
 
-`queryByIndex`／`queryByIndexIds`／`matchByIndexIds`／`queryPageByIndex`／`queryByIndexCandidates` 每次调用都会重建条件环境与 matcher；查询门面若绕过会话缓存，分页与派生判定会退化成逐页重建。`MemoryKb` 唯一入口是 `openQuerySession` 拿到的会话（跨页复用 q／env／matcher，工作集装载变化只刷新动态字段表与标签成员表）。静态断言扫 `src/**/*.ts` 的调用点（低层实现 `src/core/infra/index-port.ts` 除外），并确认 `memory.ts` 接入 `openQuerySession`；反证：在门面临时加一处直调会报行号，恢复会话调用即绿。
+`queryByIndex`／`queryByIndexIds`／`queryByIndexCandidates` 每次调用都会重建条件环境与 matcher；查询门面若绕过会话缓存，分页与派生判定会退化成逐页重建。`MemoryKb` 唯一入口是 `openQuerySession` 拿到的会话（跨页复用 q／env／matcher，工作集装载变化只刷新动态字段表与标签成员表）。静态断言扫 `src/**/*.ts` 的调用点（低层实现 `src/core/infra/index-port.ts` 除外），并确认 `memory.ts` 接入 `openQuerySession`；反证：在门面临时加一处直调会报行号，恢复会话调用即绿。
 
 ### `[96]` 批量判定收敛到 `matchIds`
 

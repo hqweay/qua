@@ -42,18 +42,17 @@ import {
 import type { Op } from '../kb/types.ts'
 import {
   applySort,
-  compareRowsBySort,
+  compareSortProjections,
   evaluateQuery,
   evaluateQueryIds,
-  evaluateQueryPage,
-  evaluateQueryPageIds,
   queryLimitOf,
   refTargetCounts,
-  needsForestWalk,
   refCountNeeds,
   createMatcher,
   isExactRoleJournal,
   resolveSelfSpec,
+  sortProjectionOf,
+  QuerySiteUnavailableError,
   usesRef,
   usesRefAny,
   usesSelf,
@@ -67,6 +66,7 @@ import {
   type RefFroms,
   type RefSources,
 } from '../query/query.ts'
+import { QueryCursorError, QueryPaginator, type CandidateSource } from '../query/stream.ts'
 import { evaluateRollup, parseRollup } from '../rollup.ts'
 import { candidateIdsOf, type CandidateTables } from '../query/candidates.ts'
 
@@ -1475,59 +1475,6 @@ export function blockIdByAlias(index: Index, name: string): string | undefined {
  * 与纯函数路径 `runQuery` 的等式（同一输入 ⇒ 同一输出）由测试钉住；
  * 换成 SQLite 之后，这张等式的另一边就是 SQL 查询要复刻的口径。
  */
-/**
- * **按页求值**：与 `queryByIndex` 同一份环境/候选/判定，但只产出这一页（文档序）。
- * 内存后端用它做真正的分页消费，不再先算完整 `QueryHit[]` 再切片。
- */
-export function queryPageByIndex(
-  index: Index,
-  forest: readonly Block[],
-  spec: QuerySpec,
-  opts: {
-    selfId?: string
-    host?: Block
-    excludeIds?: readonly string[]
-    today?: string
-    assetKindOf?: (hash: string) => AssetKind | null
-  } = {},
-  after: string | null = null,
-  limit = 80,
-): { hits: QueryHit[]; next: string | null } {
-  const { q, env } = specContextOf(index, forest, spec, opts)
-  if ((spec.sort && spec.sort.length > 0) && !needsForestWalk(q.where) && !refCountNeeds(q.sort)) {
-    const candidates = isExactRoleJournal(q.where)
-      ? new Set(journalDaysOfIndex(index, forest).map((day) => day.id))
-      : candidateIdsOf(q.where, candidateTablesOf(index, forest, env))
-    if (candidates !== undefined) {
-      const hits = evaluateQueryIds(q, candidates, env, (id) => locateOf(index, id))
-      if (hits !== undefined) {
-        const start = after === null ? 0 : Math.max(0, hits.findIndex((h) => h.blockId === after) + 1)
-        const end = Math.min(hits.length, start + Math.max(1, limit))
-        return { hits: hits.slice(start, end), next: end >= hits.length ? null : hits[end - 1]!.blockId }
-      }
-    }
-  }
-  if ((spec.sort && spec.sort.length > 0) || needsForestWalk(q.where) || refCountNeeds(q.sort)) {
-    return evaluateQueryPage(q, forest, env, forest, after, limit)
-  }
-  const candidates = isExactRoleJournal(q.where)
-    ? new Set(journalDaysOfIndex(index, forest).map((day) => day.id))
-    : candidateIdsOf(q.where, candidateTablesOf(index, forest, env))
-  if (candidates !== undefined) {
-    const ordered: { id: string; ranks: readonly number[] }[] = []
-    for (const id of candidates) {
-      const site = locateOf(index, id)
-      if (site === null) continue
-      if (site === undefined) return evaluateQueryPage(q, forest, env, forest, after, limit)
-      ordered.push({ id, ranks: site.ranks })
-    }
-    ordered.sort((a, b) => compareRanks(a.ranks, b.ranks))
-    const page = evaluateQueryPageIds(q, ordered.map((x) => x.id), env, (id) => locateOf(index, id), after, limit)
-    if (page !== undefined) return page
-  }
-  return evaluateQueryPage(q, forest, env, forest, after, limit)
-}
-
 export function queryByIndex(
   index: Index,
   forest: readonly Block[],
@@ -1604,32 +1551,6 @@ export function queryByIndexIds(
 }
 
 
-
-/**
- * **批量判定（总是回答）**：给定一批 id 只判这些块，一次建 env/matcher。
- * 需要整树事实的形状在当前 `forest` 上判；极端索引分叉（站点定位不到）也只回退这一批，
- * 不把整份查询重算成「全部命中」——调用方拿到的永远只可能是传入 id 的子集。
- */
-export function matchByIndexIds(
-  index: Index,
-  forest: readonly Block[],
-  spec: QuerySpec,
-  ids: Iterable<string>,
-  opts: {
-    selfId?: string
-    host?: Block
-    excludeIds?: readonly string[]
-    today?: string
-    assetKindOf?: (hash: string) => AssetKind | null
-  } = {},
-): QueryHit[] {
-  const input = [...ids]
-  const { q, env } = specContextOf(index, forest, spec, opts)
-  const hits = evaluateQueryIds(q, input, env, (id) => locateOf(index, id), forest)
-  if (hits !== undefined) return hits
-  const allow = new Set(input)
-  return queryByIndex(index, forest, spec, opts).filter((h) => allow.has(h.blockId))
-}
 
 /**
  * 一份条件的**求值上下文**（`$self` 解析 ＋ 环境表 ＋ 成员候选集）：
@@ -1719,14 +1640,21 @@ export interface QuerySession {
   readonly matcher: Matcher
   query(): QueryHit[]
   queryIds(ids: Iterable<string>): QueryHit[] | undefined
+  /**
+   * **批量判定（总是回答或显式失败）**：只判传入 id；方向/children/refCount 在当前森林上判。
+   * 可见却定位不到（索引分叉）抛 `QuerySiteUnavailableError`——绝不回退整林或静默丢行。
+   */
   matchIds(ids: Iterable<string>): QueryHit[]
   /** 只判命中，不排序/不截断；渐进扫描的排序查询逐页收集候选用它，避免每页重算全局排序 */
   matchIdsRaw(ids: Iterable<string>): QueryHit[]
   /** 给已命中的一批结果做全局排序与 limit；渐进扫描的排序查询在收尾时只做这一次排序 */
   sortHits(hits: readonly QueryHit[]): QueryHit[]
-  /** 比较两个命中的全局排序顺序（0＝按输入的候选次序稳定先后） */
+  /** 比较两个命中的全局排序顺序（sort 相同时按文档先序；0 只在同块时出现） */
   compareHits(a: QueryHit, b: QueryHit): number
+  /** 统一分页入口：共用 QueryPaginator，不在这里另写一套分页/排序策略 */
   page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null }
+  /** 内存后端的候选页来源（按文档序；SQL 后端另有自己的 CandidateSource） */
+  candidateSource(): CandidateSource
   refresh(): void
 }
 
@@ -1790,6 +1718,27 @@ export function openQuerySession(
     }
     return refCountsCache
   }
+  const paginator = new QueryPaginator()
+  const locatedCache = new Map<string, LocatedSite | null | undefined>()
+  const projectionCache = new Map<string, readonly unknown[]>()
+  let orderedCache: { ids: string[]; byId: Map<string, number> } | null = null
+  const locatedOf = (id: string): LocatedSite | null | undefined => {
+    if (locatedCache.has(id)) return locatedCache.get(id)
+    const site = locateOf(index, id)
+    locatedCache.set(id, site)
+    return site
+  }
+  const strictLocate = (id: string): LocatedSite | null => {
+    const site = locatedOf(id)
+    if (site === undefined) throw new QuerySiteUnavailableError(id)
+    return site
+  }
+  const clearDerivedCaches = (): void => {
+    locatedCache.clear()
+    projectionCache.clear()
+    orderedCache = null
+    paginator.clear()
+  }
 
   const bindRollup = (fields: FieldTable): void => {
     if (fields.rollups.size === 0) return
@@ -1830,6 +1779,7 @@ export function openQuerySession(
       matcher = createMatcher(forest, env)
       bindRollup(env.fields)
     }
+    clearDerivedCaches()
   }
 
   const candidatesOf = (): { ids: ReadonlySet<string> | undefined } => {
@@ -1839,38 +1789,52 @@ export function openQuerySession(
     return { ids: candidateIdsOf(q.where, candidateTablesOf(index, forest, env)) }
   }
 
-  const runPage = (after: string | null, limit: number): { hits: QueryHit[]; next: string | null } => {
-    if (q.sort && q.sort.length > 0 && !needsForestWalk(q.where) && !refCountNeeds(q.sort)) {
-      const candidates = candidatesOf().ids
-      if (candidates !== undefined) {
-        const hits = evaluateQueryIds(q, candidates, env, (id) => locateOf(index, id), undefined, matcher)
-        if (hits !== undefined) {
-          const start = after === null ? 0 : Math.max(0, hits.findIndex((h) => h.blockId === after) + 1)
-          const end = Math.min(hits.length, start + Math.max(1, limit))
-          return { hits: hits.slice(start, end), next: end >= hits.length ? null : hits[end - 1]!.blockId }
-        }
+  const orderedCandidates = (): { ids: string[]; byId: Map<string, number> } => {
+    if (orderedCache !== null) return orderedCache
+    const set = candidatesOf().ids
+    const rawIds = set !== undefined ? [...set] : [...index.blocks.keys()]
+    const rows: { id: string; ranks: readonly number[] }[] = []
+    for (const id of rawIds) {
+      const site = locatedOf(id)
+      if (site === null) continue
+      if (site === undefined) throw new QuerySiteUnavailableError(id)
+      rows.push({ id, ranks: site.ranks })
+    }
+    rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
+    const ids = rows.map((row) => row.id)
+    orderedCache = { ids, byId: new Map(ids.map((id, i) => [id, i] as const)) }
+    return orderedCache
+  }
+  const candidateSource: CandidateSource = {
+    read(after, limit) {
+      const { ids, byId } = orderedCandidates()
+      let start = 0
+      if (after !== null) {
+        const at = byId.get(after)
+        if (at === undefined) throw new QueryCursorError('candidate cursor not found')
+        start = at + 1
       }
-    }
-    if ((q.sort && q.sort.length > 0) || needsForestWalk(q.where) || refCountNeeds(q.sort)) {
-      return evaluateQueryPage(q, forest, env, forest, after, limit, matcher)
-    }
-    const candidates = candidatesOf().ids
-    if (candidates !== undefined) {
-      const ordered: { id: string; ranks: readonly number[] }[] = []
-      for (const id of candidates) {
-        const site = locateOf(index, id)
-        if (site === null) continue
-        if (site === undefined) return evaluateQueryPage(q, forest, env, forest, after, limit, matcher)
-        ordered.push({ id, ranks: site.ranks })
-      }
-      ordered.sort((a, b) => compareRanks(a.ranks, b.ranks))
-      const page = evaluateQueryPageIds(q, ordered.map((x) => x.id), env, (id) => locateOf(index, id), after, limit, matcher)
-      if (page !== undefined) return page
-    }
-    return evaluateQueryPage(q, forest, env, forest, after, limit, matcher)
+      const slice = ids.slice(start, start + limit)
+      const last = start + slice.length - 1
+      const next = last + 1 < ids.length ? ids[last]! : null
+      return { ids: slice, cursors: slice, next }
+    },
+  }
+  const matchStrict = (ids: Iterable<string>, order: boolean): QueryHit[] => {
+    const hits = evaluateQueryIds(q, [...ids], env, strictLocate, forest, matcher, order)
+    if (hits === undefined) throw new Error('query session matchIds requires forest facts')
+    return hits
+  }
+  const projectionOf = (hit: QueryHit): readonly unknown[] => {
+    const cached = projectionCache.get(hit.blockId)
+    if (cached !== undefined) return cached
+    const site = locatedOf(hit.blockId)
+    const proj = site !== null && site !== undefined ? sortProjectionOf(site, q.sort, refCountsOf(), env.fields) : []
+    projectionCache.set(hit.blockId, proj)
+    return proj
   }
 
-  return {
+  const sessionObj: QuerySession = {
     index,
     forest,
     get q() { return q },
@@ -1880,7 +1844,7 @@ export function openQuerySession(
     query(): QueryHit[] {
       const candidates = candidatesOf().ids
       if (candidates !== undefined) {
-        const hits = evaluateQueryIds(q, candidates, env, (id) => locateOf(index, id), undefined, matcher)
+        const hits = evaluateQueryIds(q, candidates, env, (id) => locatedOf(id), undefined, matcher)
         if (hits !== undefined) {
           index.cacheProbe.candidateQueries++
           return hits
@@ -1890,23 +1854,18 @@ export function openQuerySession(
       return evaluateQuery(q, forest, env, forest, undefined, matcher)
     },
     queryIds(ids: Iterable<string>): QueryHit[] | undefined {
-      return evaluateQueryIds(q, ids, env, (id) => locateOf(index, id), undefined, matcher)
+      return evaluateQueryIds(q, ids, env, (id) => locatedOf(id), undefined, matcher)
     },
     matchIds(ids: Iterable<string>): QueryHit[] {
-      const input = [...ids]
-      const hits = evaluateQueryIds(q, input, env, (id) => locateOf(index, id), forest, matcher)
-      if (hits !== undefined) return hits
-      const allow = new Set(input)
-      return evaluateQuery(q, forest, env, forest, undefined, matcher).filter((h) => allow.has(h.blockId))
+      return matchStrict(ids, true)
     },
     matchIdsRaw(ids: Iterable<string>): QueryHit[] {
-      const input = [...ids]
-      return evaluateQueryIds(q, input, env, (id) => locateOf(index, id), forest, matcher, false) ?? []
+      return matchStrict(ids, false)
     },
     sortHits(hits: readonly QueryHit[]): QueryHit[] {
       const rows: LocatedSite[] = []
       for (const hit of hits) {
-        const site = locateOf(index, hit.blockId)
+        const site = locatedOf(hit.blockId)
         if (site === null || site === undefined) continue
         rows.push(site)
       }
@@ -1918,15 +1877,21 @@ export function openQuerySession(
       }))
     },
     compareHits(a: QueryHit, b: QueryHit): number {
-      const as = locateOf(index, a.blockId)
-      const bs = locateOf(index, b.blockId)
+      const bySort = compareSortProjections(projectionOf(a), projectionOf(b), q.sort)
+      if (bySort !== 0) return bySort
+      const as = locatedOf(a.blockId)
+      const bs = locatedOf(b.blockId)
       if (as === null || as === undefined || bs === null || bs === undefined) return 0
-      return compareRowsBySort(as, bs, q.sort, refCountsOf(), env.fields)
+      return compareRanks(as.ranks, bs.ranks)
     },
     page(after: string | null, limit: number): { hits: QueryHit[]; next: string | null } {
-      return runPage(after, limit)
+      return paginator.page(sessionObj, candidateSource, q, after, limit, 'session')
+    },
+    candidateSource(): CandidateSource {
+      return candidateSource
     },
   }
+  return sessionObj
 }
 
 /**

@@ -204,6 +204,69 @@ test('内核 queryPage：热态非法游标返回 bad-args，不静默落回整�
   assert.equal(page.result.status, 'bad-args')
 })
 
+test('内核 queryPage：排序扫描游标过期/未完成页游标返回 bad-args，不静默重扫', async (t) => {
+  const { ask, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`stale ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } }, sort: [{ by: 'created', dir: 'desc' }] }
+  const first = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, null, 100] })
+  assert.equal(first.result.status, 'ok')
+  assert.match(String(first.result.next), /^s:.*:scan:/, '首次返回扫描游标')
+  const token = String(first.result.next).split(':')[1]
+  const premature = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, {}, `s:${token}:page:0`, 100],
+  })
+  assert.equal(premature.result.status, 'bad-args', '扫描未完成时页游标无效')
+  const unknown = await ask('win-b', {
+    op: 'call',
+    method: 'queryPage',
+    args: [spec, {}, 's:missing:page:0', 100],
+  })
+  assert.equal(unknown.result.status, 'bad-args', '过期/未知排序 token 不得静默重开扫描')
+})
+
+test('内核 queryPage：排序 + limit 只保留 top-K，终页后扫描状态释放', async (t) => {
+  const { ask, host } = await fixture(t)
+  const blocks = Array.from({ length: 900 }, (_, i) => mkBlock(`topk ${i}`, { created: 1000 + i }))
+  const tx = await ask('win-a', {
+    op: 'tx',
+    ops: diff([], blocks),
+    meta: { origin: 'user', undo: { mode: 'entry', kind: 'other' } },
+  })
+  assert.equal(tx.ok, true)
+  await (host as unknown as { ensureDerived(): Promise<void> }).ensureDerived()
+  const spec = { where: { not: { is: 'NOPE' } }, sort: [{ by: 'created', dir: 'desc' }], limit: 5 }
+  const full = await ask('win-b', { op: 'call', method: 'query', args: [spec, {}] })
+  assert.equal(full.result.status, 'ok')
+  const expected = full.result.hits.map((h: { blockId: string }) => h.blockId)
+  assert.equal(expected.length, 5)
+  const got: string[] = []
+  let after: string | null = null
+  let terminalCursor: string | null = null
+  for (let i = 0; i < 10; i++) {
+    const page = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, after, 2] })
+    assert.equal(page.result.status, 'ok')
+    got.push(...page.result.hits.map((h: { blockId: string }) => h.blockId))
+    if (page.result.next === null) {
+      terminalCursor = after
+      break
+    }
+    after = page.result.next
+  }
+  assert.deepEqual(got, expected)
+  assert.ok(terminalCursor !== null, '至少经过一次分页游标')
+  const stale = await ask('win-b', { op: 'call', method: 'queryPage', args: [spec, {}, terminalCursor, 2] })
+  assert.equal(stale.result.status, 'bad-args', '终页已释放扫描状态，旧游标显式失效')
+})
+
 test('宿主契约：资产入库广播 invalidate assets（别的窗口据此重取资产索引）', async (t) => {
   const { events, ask } = await fixture(t)
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])

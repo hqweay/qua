@@ -25,8 +25,10 @@ import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import { CANDIDATE_PAGE, loadCandidateWindow, type QueryLoadDeps } from '../src/app/boot/query-load.ts'
 import { candidateBuildOf } from '../src/core/storage/query-candidates.ts'
 import { freezeResult } from '../src/core/query/query-view.ts'
-import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds, needsForestWalk } from '../src/core/query/query.ts'
-import { mkBlock, type QuerySpec } from '../src/core/index.ts'
+import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds, needsForestWalk, QuerySiteUnavailableError } from '../src/core/query/query.ts'
+import { QueryCursorError } from '../src/core/query/stream.ts'
+import { openQuerySession } from '../src/core/infra/index-port.ts'
+import { mkBlock, rebuild, type QuerySpec } from '../src/core/index.ts'
 
 const dirs: string[] = []
 process.on('exit', () => {
@@ -469,6 +471,63 @@ test('QuerySession：装载推进工作集后刷新标签表，同一会话看�
     '同一会话的整库求值与直接求值一致',
   )
   close()
+})
+
+test('QuerySession.matchIds：索引分叉时显式失败，不回退整林也不静默返回空', () => {
+  const a = mkBlock('甲')
+  a.id = 'a'
+  const b = mkBlock('乙')
+  b.id = 'b'
+  const blocks = [a, b]
+  const index = rebuild(blocks)
+  index.order.delete('a')
+  const session = openQuerySession(index, blocks, { where: { text: { nonempty: true } } }, {})
+  assert.throws(() => session.matchIds(['a']), QuerySiteUnavailableError, '批量判定不得回退整林找位置')
+  assert.throws(() => session.matchIdsRaw(['a']), QuerySiteUnavailableError, '排序扫描不得把不可定位静默当成空命中')
+})
+
+test('QuerySession.page：内存后端复用共享分页引擎，非法游标显式报错', () => {
+  const a = mkBlock('甲')
+  a.id = 'a'
+  const b = mkBlock('乙')
+  b.id = 'b'
+  const kb = new MemoryKb(new BlockStore([a, b]))
+  const spec: QuerySpec = { where: { text: { nonempty: true } } }
+  const page = kb.queryPage(spec, {}, null, 1)
+  assert.equal(page.hits.length, 1)
+  assert.match(String(page.next), /^p:/, '内存后端与内核共用同一套分页游标')
+  assert.throws(() => kb.queryPage(spec, {}, 'legacy-block-id-cursor', 1), QueryCursorError)
+})
+
+test('QuerySession.page：方向与排序走同一引擎，分页 == 整库', () => {
+  const parent = mkBlock('父')
+  parent.id = 'parent'
+  parent.created = 100
+  const child = mkBlock('子')
+  child.id = 'child'
+  child.created = 200
+  const grandchild = mkBlock('孙')
+  grandchild.id = 'grandchild'
+  grandchild.created = 300
+  child.children = [grandchild]
+  parent.children = [child]
+  const kb = new MemoryKb(new BlockStore([parent]))
+  const specs: QuerySpec[] = [
+    { where: { down: { is: 'parent' } } },
+    { where: { text: { nonempty: true } }, sort: [{ by: 'created', dir: 'desc' }], limit: 2 },
+  ]
+  for (const spec of specs) {
+    const all = kb.query(spec, {}).map((hit) => hit.blockId)
+    const got: string[] = []
+    let after: string | null = null
+    for (let i = 0; i < 10; i++) {
+      const page = kb.queryPage(spec, {}, after, 1)
+      got.push(...page.hits.map((hit) => hit.blockId))
+      if (page.next === null) break
+      after = page.next
+    }
+    assert.deepEqual(got, all)
+  }
 })
 
 test('内核 queryPage：加载器直接携带精确命中并装载对应行', async () => {

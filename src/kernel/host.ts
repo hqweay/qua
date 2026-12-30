@@ -32,13 +32,12 @@ import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 import { isCandidatePlan } from '../core/storage/library-reads.ts'
 import { candidateBuildOf } from '../core/storage/query-candidates.ts'
 import { openQuerySession, type QuerySession } from '../core/infra/index-port.ts'
+import { QueryCursorError, QueryPaginator, type CandidateSource } from '../core/query/stream.ts'
 import {
   canonicalNode,
   contextKey,
   isQuerySpec,
-  needsForestWalk,
   queryLimitOf,
-  refCountNeeds,
   type QueryContext,
   type QueryHit,
   type QuerySpec,
@@ -137,12 +136,7 @@ import { kernelShape } from '../core/kernel/shape-stamp.ts'
 
 const PAGE_LIMIT_MAX = 2000
 const API_IDEMPOTENCY_KEY = 'api-idempotency'
-/** 单次 queryPage 最多推进的候选页数；稀疏/无命中查询按游标续扫，不在一次 IPC 里扫到底。 */
-const QUERY_PAGE_READ_BUDGET = 2
-const QUERY_CANDIDATE_PAGE = 400
 const QUERY_CACHE_LIMIT = 8
-const QUERY_SCAN_HARD_LIMIT = 1_000_000
-const SORTED_CURSOR_PREFIX = 's:'
 
 function isRootList(v: unknown): v is string[] {
   return (
@@ -214,108 +208,12 @@ interface BufferedRun {
   captures: { capture: UndoCapture; trail: KernelUndo }[]
 }
 
-/**
- * 无排序查询的分页游标：编码「已消费命中数 + 最后一个已判定候选的 path」。
- * 候选流按 `BlockIndex.path` 扫描；停在一页中途时下次从该候选之后继续，
- * 不重扫前面，也不为下一页物化完整命中集。
- */
-const STREAM_CURSOR_PREFIX = 'p:'
-
-function encodeStreamCursor(path: string, consumed: number): string {
-  return `${STREAM_CURSOR_PREFIX}${consumed}:${path}`
-}
-
-function decodeStreamCursor(cursor: string | null): { path: string | null; consumed: number } | null {
-  if (cursor === null) return { path: null, consumed: 0 }
-  if (!cursor.startsWith(STREAM_CURSOR_PREFIX)) return null
-  const body = cursor.slice(STREAM_CURSOR_PREFIX.length)
-  const at = body.indexOf(':')
-  if (at <= 0) return null
-  const consumed = Number(body.slice(0, at))
-  const path = body.slice(at + 1)
-  if (!Number.isSafeInteger(consumed) || consumed < 0 || path === '') return null
-  return { path, consumed }
-}
-
-/** 排序查询的游标：扫描期带 token/path，扫描完成后带 token/结果偏移；token 隔离并发扫描。 */
-function encodeSortedScan(token: string, path: string): string {
-  return `${SORTED_CURSOR_PREFIX}${token}:scan:${path}`
-}
-
-function encodeSortedPage(token: string, offset: number): string {
-  return `${SORTED_CURSOR_PREFIX}${token}:page:${offset}`
-}
-
-function decodeSortedCursor(
-  cursor: string,
-): { token: string; mode: 'scan'; path: string } | { token: string; mode: 'page'; offset: number } | null {
-  if (!cursor.startsWith(SORTED_CURSOR_PREFIX)) return null
-  const body = cursor.slice(SORTED_CURSOR_PREFIX.length)
-  const at = body.indexOf(':')
-  if (at <= 0) return null
-  const token = body.slice(0, at)
-  const rest = body.slice(at + 1)
-  if (rest.startsWith('scan:')) {
-    const path = rest.slice('scan:'.length)
-    return path === '' ? null : { token, mode: 'scan', path }
-  }
-  if (rest.startsWith('page:')) {
-    const offset = Number(rest.slice('page:'.length))
-    if (!Number.isSafeInteger(offset) || offset < 0) return null
-    return { token, mode: 'page', offset }
-  }
-  return null
-}
-
-interface SortedMergeEntry {
-  hit: QueryHit
-  run: number
-  index: number
-}
-
-interface SortedScanState {
-  queryKey: string
+interface PreparedQuery {
+  key: string
   rev: number
-  cursor: string | null
-  runs: QueryHit[][]
-  seen: Set<string>
-  done: boolean
-  merge: { heap: SortedMergeEntry[]; offset: number } | null
-}
-
-function pushMinHeap<T>(heap: T[], item: T, compare: (a: T, b: T) => number): void {
-  let i = heap.length
-  heap.push(item)
-  while (i > 0) {
-    const parent = (i - 1) >> 1
-    if (compare(heap[i]!, heap[parent]!) >= 0) break
-    const tmp = heap[i]!
-    heap[i] = heap[parent]!
-    heap[parent] = tmp
-    i = parent
-  }
-}
-
-function popMinHeap<T>(heap: T[], compare: (a: T, b: T) => number): T | undefined {
-  if (heap.length === 0) return undefined
-  const first = heap[0]!
-  const last = heap.pop()!
-  if (heap.length === 0) return first
-  heap[0] = last
-  let i = 0
-  for (;;) {
-    const left = i * 2 + 1
-    if (left >= heap.length) break
-    const right = left + 1
-    let smallest = left
-    if (right < heap.length && compare(heap[right]!, heap[left]!) < 0) smallest = right
-    if (compare(heap[smallest]!, heap[i]!) >= 0) break
-    const tmp = heap[i]!
-    heap[i] = heap[smallest]!
-    heap[smallest] = tmp
-    i = smallest
-  }
-  return first
+  base: QuerySpec
+  session: QuerySession
+  source: CandidateSource
 }
 
 export class KernelHost {
@@ -346,11 +244,10 @@ export class KernelHost {
   private apiApp!: App
   /** 需要完整命中集的 `query` 接口缓存；按条件＋上下文，模型修订号变即失效（分页接口不经过这里） */
   private queryCache = new Map<string, { rev: number; hits: QueryHit[] }>()
-  /** 内核查询会话：复用 q/env/matcher，分页扫描只换候选页，不重建判定环境 */
-  private querySessions = new Map<string, { rev: number; session: QuerySession }>()
-  /** 排序查询的渐进扫描状态：按游标 token 隔离，候选流分段推进，扫完才按全局排序切页 */
-  private queryScans = new Map<string, SortedScanState>()
-  private queryScanSeq = 0
+  /** 统一查询准备：key/base/session/候选源一次建好，分页与完整求值共用；模型修订号变即失效 */
+  private queryPrepared = new Map<string, PreparedQuery>()
+  /** 分页/排序游标唯一执行引擎（候选页预算、有序 run 合并、有限 limit top-K、终页释放） */
+  private readonly queryPaginator = new QueryPaginator({ maxScans: QUERY_CACHE_LIMIT })
 
   /* ------------------------------------------------------------ init */
 
@@ -1011,8 +908,8 @@ export class KernelHost {
     this.model.kb.setAssetKindOf(assetKind)
     this.model.assetKindOf = assetKind
     this.queryCache.clear()
-    this.querySessions.clear()
-    this.queryScans.clear()
+    this.queryPrepared.clear()
+    this.queryPaginator.clear()
   }
 
   /**
@@ -1092,8 +989,7 @@ export class KernelHost {
   }
 
   /** 规范 key：条件走 canonical 形，键序/空格不影响会话复用；上下文按 `contextKey` 归一。 */
-  private queryKey(spec: QuerySpec, ctx: QueryContext): string {
-    const base = this.queryBaseSpec(spec)
+  private queryKey(base: QuerySpec, ctx: QueryContext): string {
     const sort = base.sort?.map((k) => ({
       by: k.by,
       dir: k.dir,
@@ -1120,24 +1016,36 @@ export class KernelHost {
     }
   }
 
-  /** 内核会话：q/env/matcher 只建一次；模型修订号变则重建，装载已完整无需 refresh。 */
-  private querySessionFor(spec: QuerySpec, ctx: QueryContext): QuerySession {
-    const key = this.queryKey(spec, ctx)
-    const cached = this.querySessions.get(key)
+  /**
+   * 统一查询准备：key、base spec、会话、候选源一次建好；完整查询与分页共用同一份，
+   * 模型修订号变则重建。候选源只产候选页（SQL），判定/排序/分页策略全在 QueryPaginator。
+   */
+  private prepareQuery(spec: QuerySpec, ctx: QueryContext): PreparedQuery {
+    const base = this.queryBaseSpec(spec)
+    const key = this.queryKey(base, ctx)
+    const cached = this.queryPrepared.get(key)
     if (cached !== undefined && cached.rev === this.model.rev) {
-      this.touchQueryEntry(this.querySessions, key, cached)
-      return cached.session
+      this.touchQueryEntry(this.queryPrepared, key, cached)
+      return cached
     }
     const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
-    const session = openQuerySession(this.model.store.index, this.model.store.blocks, this.queryBaseSpec(spec), {
+    const session = openQuerySession(this.model.store.index, this.model.store.blocks, base, {
       ...(ctx.selfId !== undefined ? { selfId: ctx.selfId } : {}),
       ...(ctx.excludeIds !== undefined ? { excludeIds: ctx.excludeIds } : {}),
       ...(ctx.today !== undefined ? { today: ctx.today } : {}),
       ...(host !== undefined ? { host } : {}),
       assetKindOf: this.model.assetKindOf,
     })
-    this.touchQueryEntry(this.querySessions, key, { rev: this.model.rev, session })
-    return session
+    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
+    const source: CandidateSource = {
+      read: (after, limit) => {
+        const detailed = readCandidatesWithPaths(this.session, build.plan, { after, limit })
+        return { ids: detailed.page.ids, cursors: detailed.paths, next: detailed.page.next }
+      },
+    }
+    const prepared: PreparedQuery = { key, rev: this.model.rev, base, session, source }
+    this.touchQueryEntry(this.queryPrepared, key, prepared)
+    return prepared
   }
 
   private candidatePagingReady(): boolean {
@@ -1147,262 +1055,17 @@ export class KernelHost {
     )
   }
 
-  /** 完整命中集：只供无分页的 `query` 接口；循环必须有界，耗尽时报错不静默截断。 */
+  /** 完整命中集：只供无分页的 `query` 接口；有界扫完候选流后一次批量判定。 */
   private queryFullHitsFor(spec: QuerySpec, ctx: QueryContext): QueryHit[] {
-    const key = this.queryKey(spec, ctx)
-    const cached = this.queryCache.get(key)
+    const prepared = this.prepareQuery(spec, ctx)
+    const cached = this.queryCache.get(prepared.key)
     if (cached !== undefined && cached.rev === this.model.rev) {
-      this.touchQueryEntry(this.queryCache, key, cached)
+      this.touchQueryEntry(this.queryCache, prepared.key, cached)
       return cached.hits
     }
-    const base = this.queryBaseSpec(spec)
-    const session = this.querySessionFor(spec, ctx)
-    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
-    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
-    const ids = new Set<string>()
-    let after: string | null = null
-    for (let i = 0; i < QUERY_SCAN_HARD_LIMIT; i++) {
-      const page = readCandidates(this.session, build.plan, { after, limit: QUERY_CANDIDATE_PAGE })
-      for (const id of page.ids) ids.add(id)
-      if (page.next === null) break
-      if (page.next === after) throw new Error('query candidates stalled')
-      after = page.next
-      if (i === QUERY_SCAN_HARD_LIMIT - 1) throw new Error('query candidate scan exceeded safety limit')
-    }
-    const hits = session.matchIds(ids)
-    this.touchQueryEntry(this.queryCache, key, { rev: this.model.rev, hits })
+    const hits = this.queryPaginator.drain(prepared.session, prepared.source)
+    this.touchQueryEntry(this.queryCache, prepared.key, { rev: this.model.rev, hits })
     return hits
-  }
-
-  /**
-   * 无排序查询的驻页求值：沿 SQL 候选流一页页判，凑够 limit 或用完本次候选页预算就停；
-   * 游标是「已消费命中数 + 最后一个已判定候选 path」。需要整树条件的形状也在这条路里
-   * 按页 `matchIds` 判定，不整林回退；只有排序查询走 `querySortedPage`。
-   */
-  private queryStreamPage(
-    spec: QuerySpec,
-    ctx: QueryContext,
-    after: string | null,
-    limit: number,
-  ): { hits: QueryHit[]; next: string | null } | null {
-    const decoded = decodeStreamCursor(after)
-    if (decoded === null) return null
-    if (spec.sort && spec.sort.length > 0) return null
-    if (!this.candidatePagingReady()) return null
-    const cap = queryLimitOf(spec.limit)
-    if (decoded.consumed >= cap) return { hits: [], next: null }
-    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - decoded.consumed)
-    if (want <= 0) return { hits: [], next: null }
-
-    const base = this.queryBaseSpec(spec)
-    const session = this.querySessionFor(spec, ctx)
-    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
-    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
-    let cursorPath = decoded.path
-    let consumed = decoded.consumed
-    const out: QueryHit[] = []
-    let done = false
-
-    for (let i = 0; i < QUERY_PAGE_READ_BUDGET; i++) {
-      const detailed = readCandidatesWithPaths(this.session, build.plan, { after: cursorPath, limit: QUERY_CANDIDATE_PAGE })
-      const page = detailed.page
-      if (page.ids.length === 0) {
-        if (page.next === null) {
-          done = true
-          cursorPath = null
-          break
-        }
-        if (page.next === cursorPath) throw new Error('query candidates stalled')
-        cursorPath = page.next
-        continue
-      }
-      // 方向/children 需要整树事实；`matchIds` 用会话内同一份 matcher 在这一批判定，
-      // 不做整林回退。普通形状仍走更窄的 queryIds（不携带整树）。
-      const hits = needsForestWalk(spec.where) || refCountNeeds(spec.sort)
-        ? session.matchIds(page.ids)
-        : (session.queryIds(page.ids) ?? session.matchIds(page.ids))
-      const room = want - out.length
-      if (room <= 0) break
-      if (hits.length <= room) {
-        out.push(...hits)
-        consumed += hits.length
-        if (page.next === null) {
-          done = true
-          cursorPath = null
-          break
-        }
-        if (page.next === cursorPath) throw new Error('query candidates stalled')
-        cursorPath = page.next
-        if (out.length >= want) break
-        continue
-      }
-      const take = hits.slice(0, room)
-      out.push(...take)
-      consumed += take.length
-      if (consumed >= cap) return { hits: out, next: null }
-      const lastId = take[take.length - 1]!.blockId
-      const at = page.ids.indexOf(lastId)
-      const path = at >= 0 ? detailed.paths[at] : ''
-      if (!path) throw new Error('query cursor path unavailable')
-      return { hits: out, next: encodeStreamCursor(path, consumed) }
-    }
-
-    if (done || consumed >= cap || cursorPath === null) return { hits: out, next: null }
-    return { hits: out, next: encodeStreamCursor(cursorPath, consumed) }
-  }
-
-  /**
-   * 排序查询的渐进扫描：候选按页判定并各自排序成有序 run，扫完后用最小堆合并取页。
-   * 单次调用只排序一页候选（≤ 400 条）、只从合并堆弹出本页条数，不再累积全量后一次排序。
-   */
-  private querySortedPage(
-    spec: QuerySpec,
-    ctx: QueryContext,
-    after: string | null,
-    limit: number,
-  ): { hits: QueryHit[]; next: string | null } | null {
-    if (!spec.sort || spec.sort.length === 0) return null
-    if (!this.candidatePagingReady()) return null
-    const key = this.queryKey(spec, ctx)
-    const freshState = (): SortedScanState => ({
-      queryKey: key,
-      rev: this.model.rev,
-      cursor: null,
-      runs: [],
-      seen: new Set<string>(),
-      done: false,
-      merge: null,
-    })
-    let mode: 'start' | 'scan' | 'page' = 'start'
-    let scanPath: string | null = null
-    let pageOffset = 0
-    let token: string
-    if (after === null) {
-      token = `q${++this.queryScanSeq}`
-      this.touchQueryEntry(this.queryScans, token, freshState())
-    } else {
-      const decoded = decodeSortedCursor(after)
-      if (decoded === null) return null
-      token = decoded.token
-      if (decoded.mode === 'scan') {
-        mode = 'scan'
-        scanPath = decoded.path
-      } else {
-        mode = 'page'
-        pageOffset = decoded.offset
-      }
-    }
-
-    let state = this.queryScans.get(token)
-    if (state === undefined || state.rev !== this.model.rev || state.queryKey !== key) {
-      const nextToken = `q${++this.queryScanSeq}`
-      state = freshState()
-      token = nextToken
-      this.touchQueryEntry(this.queryScans, token, state)
-      mode = 'start'
-      scanPath = null
-      pageOffset = 0
-    } else {
-      if (mode === 'scan' && scanPath !== null) state.cursor = scanPath
-      this.touchQueryEntry(this.queryScans, token, state)
-    }
-    if (mode === 'page' && !state.done) {
-      // 游标状态丢失（或模型修订变化后旧游标）：从新扫描开始，绝不拿不完整结果切片。
-      const nextToken = `q${++this.queryScanSeq}`
-      state = freshState()
-      token = nextToken
-      this.touchQueryEntry(this.queryScans, token, state)
-      mode = 'start'
-      scanPath = null
-      pageOffset = 0
-    }
-
-    const base = this.queryBaseSpec(spec)
-    const session = this.querySessionFor(spec, ctx)
-    const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
-    const build = candidateBuildOf(base, host, this.model.store.blocks, ctx)
-
-    if (!state.done) {
-      for (let i = 0; i < QUERY_PAGE_READ_BUDGET; i++) {
-        const detailed = readCandidatesWithPaths(this.session, build.plan, {
-          after: state.cursor,
-          limit: QUERY_CANDIDATE_PAGE,
-        })
-        const page = detailed.page
-        if (page.ids.length > 0) {
-          const fresh: QueryHit[] = []
-          for (const hit of session.matchIdsRaw(page.ids)) {
-            if (state.seen.has(hit.blockId)) continue
-            state.seen.add(hit.blockId)
-            fresh.push(hit)
-          }
-          if (fresh.length > 0) state.runs.push(session.sortHits(fresh))
-        }
-        if (page.next === null) {
-          state.done = true
-          state.cursor = null
-          state.seen.clear()
-          break
-        }
-        if (page.next === state.cursor) throw new Error('query candidates stalled')
-        state.cursor = page.next
-      }
-      this.touchQueryEntry(this.queryScans, token, state)
-    }
-
-    if (!state.done) {
-      if (state.cursor === null) throw new Error('query candidates stalled')
-      return { hits: [], next: encodeSortedScan(token, state.cursor) }
-    }
-
-    const compareEntry = (a: SortedMergeEntry, b: SortedMergeEntry): number => {
-      const bySort = session.compareHits(a.hit, b.hit)
-      if (bySort !== 0) return bySort
-      if (a.run !== b.run) return a.run - b.run
-      return a.index - b.index
-    }
-    const buildHeap = (): SortedMergeEntry[] => {
-      const heap: SortedMergeEntry[] = []
-      for (let run = 0; run < state.runs.length; run++) {
-        const rows = state.runs[run]!
-        if (rows.length === 0) continue
-        pushMinHeap(heap, { hit: rows[0]!, run, index: 0 }, compareEntry)
-      }
-      return heap
-    }
-    const targetOffset = mode === 'page' ? Math.max(0, pageOffset) : 0
-    let merge = state.merge
-    if (merge === null || targetOffset < merge.offset) {
-      merge = { heap: buildHeap(), offset: 0 }
-      state.merge = merge
-    }
-    while (merge.offset < targetOffset) {
-      const entry = popMinHeap(merge.heap, compareEntry)
-      if (entry === undefined) break
-      const nextIndex = entry.index + 1
-      const rows = state.runs[entry.run]!
-      if (nextIndex < rows.length) pushMinHeap(merge.heap, { hit: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
-      merge.offset += 1
-    }
-
-    const cap = queryLimitOf(spec.limit)
-    if (merge.offset >= cap) return { hits: [], next: null }
-    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - merge.offset)
-    const hits: QueryHit[] = []
-    while (hits.length < want && merge.heap.length > 0) {
-      const entry = popMinHeap(merge.heap, compareEntry)
-      if (entry === undefined) break
-      hits.push(entry.hit)
-      const nextIndex = entry.index + 1
-      const rows = state.runs[entry.run]!
-      if (nextIndex < rows.length) pushMinHeap(merge.heap, { hit: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
-      merge.offset += 1
-    }
-    this.touchQueryEntry(this.queryScans, token, state)
-    return {
-      hits,
-      next: merge.heap.length > 0 && merge.offset < cap ? encodeSortedPage(token, merge.offset) : null,
-    }
   }
 
   /* ------------------------------------------------------------ call methods */
@@ -1504,13 +1167,13 @@ export class KernelHost {
         }
         try {
           if (!this.candidatePagingReady()) await this.ensureDerived()
-          const page =
-            this.querySortedPage(spec, ctx ?? {}, after, limit) ??
-            this.queryStreamPage(spec, ctx ?? {}, after, limit)
-          if (page !== null) return { status: 'ok', hits: page.hits, next: page.next }
-          if (this.candidatePagingReady()) return { status: 'bad-args' }
-          return { status: 'error', error: 'query candidate index unavailable' }
+          if (!this.candidatePagingReady()) return { status: 'error', error: 'query candidate index unavailable' }
+          const prepared = this.prepareQuery(spec, ctx ?? {})
+          const scopeKey = `${prepared.key}@${this.model.rev}#${String(queryLimitOf(spec.limit))}`
+          const page = this.queryPaginator.page(prepared.session, prepared.source, spec, after, limit, scopeKey)
+          return { status: 'ok', hits: page.hits, next: page.next }
         } catch (err) {
+          if (err instanceof QueryCursorError) return { status: 'bad-args' }
           return { status: 'error', error: String(err) }
         }
       }
