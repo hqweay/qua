@@ -19,7 +19,7 @@ import {
 } from '../../src/core/identity/library.ts'
 import { libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
-import type { KernelRegistry } from '../kernel-registry.ts'
+import type { KernelInit, KernelRegistry } from '../kernel-registry.ts'
 import { SqlRunner } from '../sql-runner.ts'
 import { isAssetHash } from '../../src/core/infra/assets.ts'
 import { isSqlValues } from '../../src/core/query/sql.ts'
@@ -68,9 +68,6 @@ export interface LibraryManagerDeps {
   kernel: KernelRegistry
   /** 打开/聚焦某库后更新活动落点（机器接口默认目标） */
   onActive?: (libraryId: string) => void
-  /** 某个库目录待执行的启动恢复（`--restore-backup=`） */
-  restoreFilesFor?: (dir: string) => readonly string[]
-  onRestoreErrors?: (errors: readonly string[]) => void
 }
 
 export interface OpenedLibrary {
@@ -82,6 +79,7 @@ interface SyncEntry {
   id: string
   svc: SyncService
   cache: Map<string, string>
+  pendingPuts: Map<Promise<void>, string>
   pendingSettings: Map<string, string>
   pendingReset: boolean
   hasBook: boolean
@@ -119,22 +117,13 @@ export class LibraryManager {
     saveRegistry(this.deps.io, this.registry.registry)
   }
 
-  private initOf(id: string, dir: string, name: string, restorePending?: string): {
-    id: string
-    dir: string
-    name: string
-    deviceId: string
-    restore?: readonly string[]
-    restorePending?: string
-  } {
+  private initOf(id: string, dir: string, name: string, restorePending?: string): KernelInit {
     const loaded = loadRegistry(this.deps.io)
-    const restore = this.deps.restoreFilesFor?.(dir) ?? []
     return {
       id,
       dir,
       name,
       deviceId: loaded.registry.deviceId,
-      ...(restore.length > 0 ? { restore } : {}),
       ...(restorePending !== undefined && restorePending !== '' ? { restorePending } : {}),
     }
   }
@@ -147,7 +136,6 @@ export class LibraryManager {
   ): Promise<{ ok: true } | { ok: false; failure: OpenFailure }> {
     const r = await this.deps.kernel.start(this.initOf(id, dir, name, restorePending))
     if (!r.ok) return { ok: false, failure: { reason: 'io', dir, detail: r.error } }
-    if (r.restoreErrors.length > 0) this.deps.onRestoreErrors?.(r.restoreErrors)
     return { ok: true }
   }
 
@@ -712,6 +700,7 @@ export class LibraryManager {
       id,
       svc: undefined as unknown as SyncService,
       cache,
+      pendingPuts: new Map(),
       pendingSettings: new Map(),
       pendingReset: false,
       hasBook,
@@ -982,9 +971,10 @@ export class LibraryManager {
     assetRelay('qua:assets/ocr-texts', 'assetOcrTexts')
     assetRelay('qua:assets/ref-blocks', 'assetRefBlocks')
 
-    const syncDeps = (entry: SyncEntry): SyncIpcDeps => ({
+    const syncDeps = (entry: SyncEntry): SyncIpcDeps & Pick<SyncEntry, 'pendingPuts'> => ({
       db: null as never,
       store: () => entry.svc.currentStore(),
+      pendingPuts: entry.pendingPuts,
       rootKey: () => entry.svc.rootKeyOrNull(),
       keyState: () => entry.svc.keyState(),
     })

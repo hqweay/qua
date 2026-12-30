@@ -42,7 +42,7 @@ import { API_PORT, createApiServer, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { MachineGateway } from './machine-gateway.ts'
 import { installCliCommand } from './cli-install.ts'
-import { APP_ID, resolveQuaDataRoot, restoreBackupFilesFor } from './data-paths.ts'
+import { APP_ID, resolveQuaDataRoot } from './data-paths.ts'
 import { machineMcpUrl } from '../src/core/api/addressing.ts'
 import { LanServer } from './lan-server.ts'
 import { listSystemFonts } from './fonts.ts'
@@ -930,23 +930,24 @@ const pluginMarket = createPluginMarket({
  * （renderer 一加载就会问 `qua:library/info`）。
  */
 let activeLibraryId: string | null = null
-const restoreFilesFor = (dir: string): string[] => restoreBackupFilesFor(dir, argvRestore)
 
 const kernel = new KernelRegistry({
   userDataDir: USER_DATA,
+  restoreFiles: argvRestore,
+  onRestoreErrors: (errors) => {
+    dialog.showErrorBox(t('library.restoreFailedTitle'), errors.join('\n'))
+  },
   activeLibrary: () => activeLibraryId,
   resolveInit: (libraryId) => {
     const loaded = loadRegistry(REGISTRY_IO)
     const entry = loaded.registry.libraries.find((l) => l.id === libraryId)
     if (!entry) return null
     const dir = libraryDir(REGISTRY_IO, entry)
-    const restore = restoreFilesFor(dir)
     return {
       id: libraryId,
       dir,
       name: entry.name,
       deviceId: loaded.registry.deviceId,
-      ...(restore.length > 0 ? { restore } : {}),
     }
   },
   onHostExit: (libraryId, reason) => {
@@ -993,10 +994,6 @@ const manager = new LibraryManager({
   kernel,
   onActive: (id) => {
     activeLibraryId = id
-  },
-  restoreFilesFor,
-  onRestoreErrors: (errors) => {
-    dialog.showErrorBox(t('library.restoreFailedTitle'), errors.join('\n'))
   },
 })
 

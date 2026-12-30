@@ -133,14 +133,21 @@ export async function handleOpen(
 
 /* ------------------------------------------------------------ 存储 */
 
-export async function handleStorePut(deps: SyncIpcDeps, name: unknown, bytesRaw: unknown): Promise<unknown> {
+interface StoreWriteDeps {
+  store: () => Pick<SyncTarget, 'put' | 'list'> | null
+  pendingPuts: Map<Promise<void>, string>
+}
+
+export async function handleStorePut(deps: StoreWriteDeps, name: unknown, bytesRaw: unknown): Promise<unknown> {
   if (typeof name !== 'string' || name === '') return { ok: false, error: 'bad-args' }
   const bytes = asBytes(bytesRaw)
   if (!bytes) return { ok: false, error: 'bad-bytes' }
   const store = deps.store()
   if (!store) return { ok: false, error: 'no-connector' }
   try {
-    await store.put(name, bytes)
+    const put = store.put(name, bytes)
+    deps.pendingPuts.set(put, name)
+    await put.finally(() => deps.pendingPuts.delete(put))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: targetFailureReason(err) }
@@ -160,7 +167,7 @@ export async function handleStoreGet(deps: SyncIpcDeps, name: unknown): Promise<
   }
 }
 
-export async function handleStoreList(deps: SyncIpcDeps, prefix: unknown, startAfterRaw?: unknown): Promise<unknown> {
+export async function handleStoreList(deps: StoreWriteDeps, prefix: unknown, startAfterRaw?: unknown): Promise<unknown> {
   if (typeof prefix !== 'string') return { ok: false, error: 'bad-args' }
   if (startAfterRaw !== undefined && startAfterRaw !== null && typeof startAfterRaw !== 'string') {
     return { ok: false, error: 'bad-args' }
@@ -168,6 +175,9 @@ export async function handleStoreList(deps: SyncIpcDeps, prefix: unknown, startA
   const store = deps.store()
   if (!store) return { ok: false, error: 'no-connector' }
   try {
+    // 重载不会中断主进程的旧 PUT。若提前列举，新窗口会复用旧包的日志序号。
+    const pending = [...deps.pendingPuts].flatMap(([put, name]) => name.startsWith(prefix) ? [put] : [])
+    if (pending.length > 0) await Promise.allSettled(pending)
     const startAfter = typeof startAfterRaw === 'string' && startAfterRaw !== '' ? startAfterRaw : undefined
     return { ok: true, names: await store.list(prefix, startAfter !== undefined ? { startAfter } : undefined) }
   } catch (err) {

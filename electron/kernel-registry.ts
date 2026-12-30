@@ -6,15 +6,10 @@ import { MessageChannelMain, utilityProcess, type UtilityProcess, type WebConten
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { connectKernelSocket, kernelSocketPath, type SocketKernelLink } from '../src/kernel/socket.ts'
+import type { HostInit } from '../src/kernel/host.ts'
+import { restoreBackupFilesFor } from './data-paths.ts'
 
-export interface KernelInit {
-  id: string
-  dir: string
-  name?: string
-  deviceId?: string
-  restore?: readonly string[]
-  restorePending?: string
-}
+export type KernelInit = Omit<HostInit, 'restore'>
 
 export interface KernelReadyInfo {
   protocol: number
@@ -45,6 +40,8 @@ export interface KernelClientPort {
 export interface KernelRegistryDeps {
   /** App 的 userData 目录：每库本地 socket 落在它的指纹目录下 */
   userDataDir: string
+  restoreFiles?: readonly string[]
+  onRestoreErrors?: (errors: readonly string[]) => void
   /** `dist-electron/kernel.cjs` 的绝对路径（测试可换） */
   kernelPath?: string
   /** 当前活动库（仅资产定位优先序／壳态提示；机器接口不读它） */
@@ -61,6 +58,7 @@ export class KernelRegistry {
   private readonly hosts = new Map<string, HostEntry>()
   private readonly starting = new Map<string, Promise<KernelStartResult>>()
   private readonly kernelPath: string
+  private pendingRestores: readonly string[]
 
   get pendingStarts(): number {
     return this.starting.size
@@ -68,6 +66,7 @@ export class KernelRegistry {
 
   constructor(private readonly deps: KernelRegistryDeps) {
     this.kernelPath = deps.kernelPath ?? join(__dirname, 'kernel.cjs')
+    this.pendingRestores = deps.restoreFiles ?? []
   }
 
   has(libraryId: string): boolean {
@@ -110,14 +109,14 @@ export class KernelRegistry {
   }
 
   /** 接已有宿主（CLI 无头或另一 App）；协议不符/连不上 ⇒ null。 */
-  private async attachExisting(init: KernelInit, socketPath: string): Promise<KernelStartResult | null> {
+  private async attachExisting(init: KernelInit, socketPath: string, restoring: boolean): Promise<KernelStartResult | null> {
     let link: SocketKernelLink
     try {
       link = await connectKernelSocket(socketPath, 800)
     } catch {
       return null
     }
-    if ((init.restore?.length ?? 0) > 0 || (init.restorePending ?? '') !== '') {
+    if (restoring) {
       link.close()
       return { ok: false, error: 'library is already open in another host; close it before restoring a backup' }
     }
@@ -140,11 +139,12 @@ export class KernelRegistry {
     if (inflight) return inflight
     const socketPath = kernelSocketPath(this.deps.userDataDir, init.id)
     const job = (async () => {
-      const attached = await this.attachExisting(init, socketPath)
+      const restoring = !!init.restorePending || restoreBackupFilesFor(init.dir, this.pendingRestores).length > 0
+      const attached = await this.attachExisting(init, socketPath, restoring)
       if (attached !== null) return attached
       const spawned = await this.spawnOwned(init, socketPath)
       if (!spawned.ok) {
-        const late = await this.attachExisting(init, socketPath)
+        const late = await this.attachExisting(init, socketPath, restoring)
         if (late !== null) return late
       }
       return spawned
@@ -154,6 +154,8 @@ export class KernelRegistry {
   }
 
   private async spawnOwned(init: KernelInit, socketPath: string): Promise<KernelStartResult> {
+    const restore = restoreBackupFilesFor(init.dir, this.pendingRestores)
+    const payload = restore.length > 0 ? { ...init, restore } : init
     let child: UtilityProcess
     try {
       child = utilityProcess.fork(this.kernelPath, [], {
@@ -161,13 +163,16 @@ export class KernelRegistry {
         env: {
           ...process.env,
           QUA_KERNEL_SOCKET: socketPath,
-          QUA_KERNEL_INIT: Buffer.from(JSON.stringify(init)).toString('base64'),
+          QUA_KERNEL_INIT: Buffer.from(JSON.stringify(payload)).toString('base64'),
           QUA_KERNEL_IDLE_MS: '0',
         },
       })
     } catch (e) {
       return { ok: false, error: `fork failed: ${e instanceof Error ? e.message : String(e)}` }
     }
+
+    // 宿主先恢复再监听。fork 一旦返回，即使没收到 hello 也不能向新宿主重放。
+    if (restore.length > 0) this.pendingRestores = this.pendingRestores.filter((file) => !restore.includes(file))
 
     let exited = false
     let exitCode: number | null = null
@@ -240,6 +245,7 @@ export class KernelRegistry {
     this.hosts.set(init.id, entry)
     const current = entry
     link.onClose(() => this.markGone(init.id, current, 'socket-closed'))
+    if (restore.length > 0 && hello.restoreErrors.length > 0) this.deps.onRestoreErrors?.(hello.restoreErrors)
     return { ok: true, hello: hello.hello, restoreErrors: hello.restoreErrors }
   }
 
