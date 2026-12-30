@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { localDateTimeInputValue } from '../src/core/index.ts'
+import { isJournalDate, localDateTimeInputValue } from '../src/core/index.ts'
 
 test('local datetime editor keeps a DST-gap wall time unchanged', () => {
   assert.equal(localDateTimeInputValue('2026-03-08T02:30'), '2026-03-08T02:30')
@@ -44,3 +44,17 @@ test('early years remain four digits after explicit-zone conversion', () => {
   }
 })
 
+test('explicit-zone projection preserves representable year bounds', () => {
+  const localFields = (raw: string): string => {
+    const date = new Date(Date.parse(raw))
+    const pad = (n: number): string => String(n).padStart(2, '0')
+    return `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  }
+  const lower = localFields('0001-01-01T00:30Z')
+  assert.equal(localDateTimeInputValue('0001-01-01T00:30Z'), lower)
+  assert.ok(isJournalDate(lower.slice(0, 10)), 'crossing into year 0000 remains within the model range')
+
+  const upperRaw = '9999-12-31T12:00Z'
+  const upper = localFields(upperRaw)
+  assert.equal(localDateTimeInputValue(upperRaw), isJournalDate(upper.slice(0, 10)) ? upper : upperRaw)
+})

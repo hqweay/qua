@@ -115,7 +115,8 @@ export function localDateTimeInputValue(raw: string): string {
   if (!instant) return raw
   const date = new Date(instant.at)
   const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const projectedDay = `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  return isJournalDate(projectedDay) ? `${projectedDay}T${pad(date.getHours())}:${pad(date.getMinutes())}` : raw
 }
 
 /** 视图列键 → 时刻。日志时间走祖先链，与显示排序的判据同源 */
