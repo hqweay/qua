@@ -34,7 +34,16 @@ import {
 } from '../src/core/sync/engine.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
-import { entriesOf, conflictCellKey, type ConflictEntry } from '../src/core/sync/conflicts.ts'
+import {
+  conflictCellKey,
+  conflictCellOf,
+  entriesOf,
+  entryOfCell,
+  foldConflictCells,
+  isConflictEntries,
+  type ConflictEntry,
+} from '../src/core/sync/conflicts.ts'
+import { encodeCell } from '../src/core/sync/snapshot-v2.ts'
 import { applyResolution, forkPropsOf } from '../src/core/sync/resolve.ts'
 import { blockPageOf, pushAll } from './sync-fixtures.ts'
 
@@ -401,6 +410,63 @@ test('冲突格地址是确定性哈希：不含正文，且两台设备算出�
   assert.match(keyA, /^b:b1#conflict:[0-9a-f]{32}$/, '地址是 `b:<id>#conflict:<哈希>`')
   assert.equal(keyA.includes('A 的版本'), false, '地址里不含正文')
   assert.equal(keyA.includes('B 的版本'), false)
+})
+
+test('并发清空属性落败：重载后仍可改用清空版本', async () => {
+  const remote = new MemoryStore()
+  const a = device({ dev: 'dev-a', store: remote, forest: seed(), wall: 1000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: seed(), wall: 2000 })
+  a.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await b.engine.pull()
+  a.kb.tx((tx) => tx.clearProp('b1', '_icon'))
+  b.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:heart'))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
+  await b.engine.pull()
+
+  const block = b.kb.get('b1')!
+  assert.equal(block.props?._icon, 'lucide:heart')
+  assert.equal(entriesOf(block).length, 1)
+  const reopened = new MemoryKb(new BlockStore(JSON.parse(JSON.stringify([block]))))
+  const live = reopened.get('b1')!
+  assert.ok(isConflictEntries(live.props?._conflicts))
+  const [entry] = entriesOf(live)
+  assert.ok(entry)
+  assert.equal(entry.cellKey, 'b:b1#p:_icon')
+  assert.equal(entry.value, undefined)
+  await b.engine.snapshot()
+  const c = device({ dev: 'dev-c', store: remote, forest: new BlockStore([]), wall: 3000 })
+  // 只查快照本身，重放日志可能重新生成冲突，掩盖快照漏写。
+  await c.engine.bootstrap({ tail: false })
+  assert.deepEqual(conflictsOf(c.store, 'b1'), [entry])
+  reopened.tx((tx) => applyResolution(tx, { block: live, entry, action: 'take' }))
+  assert.equal(reopened.get('b1')!.props?._icon, undefined)
+  assert.deepEqual(entriesOf(reopened.get('b1')!), [])
+})
+
+test('冲突格往返区分清空、显式 null 和解决冲突，缺值只允许标量属性格', () => {
+  const source = {
+    cellKey: 'b:b1#p:field',
+    hlc: { wall: 1000, counter: 0, dev: 'dev-a' },
+    carrier: { dev: 'dev-a', seq: 2 },
+  }
+  for (const value of [undefined, null, 'text']) {
+    const entry = { ...source, value }
+    const cell = conflictCellOf('b1', entry)
+    assert.deepEqual(entryOfCell(JSON.parse(JSON.stringify(cell))), entry)
+    assert.deepEqual(entryOfCell(JSON.parse(encodeCell(cell))), entry)
+    assert.deepEqual(foldConflictCells([entry], [{ ...cell, value: undefined }]), [])
+    assert.equal(entryOfCell({ ...cell, key: cell.key + '0' }), null)
+  }
+  for (const cellKey of ['b:b1#content', 'b:b1#exist', 'b:b1#tag:x', 'b:#p:field', 'b:b1#p:', 'x#p:field']) {
+    const invalid = { ...source, cellKey }
+    assert.equal(isConflictEntries([invalid]), false)
+    assert.deepEqual(entriesOf({ props: { _conflicts: [invalid] } }), [])
+    assert.equal(entryOfCell({ key: conflictCellKey('b1', invalid), value: invalid, v: { hlc: source.hlc, seq: 2 } }), null)
+  }
+  assert.equal(isConflictEntries([{ ...source, carrier: {} }]), false)
+  assert.equal(isConflictEntries([{ ...source, hlc: {} }]), false)
 })
 
 test('集合属性删光：折回空集删键，两端指纹一致（不留 `[]` 空壳）', async () => {

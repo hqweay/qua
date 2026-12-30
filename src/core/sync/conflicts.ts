@@ -119,7 +119,9 @@ export function entryFrom(cellKey: string, loser: CellValue): ConflictEntry {
 
 /** 一条冲突记录 → 一个格 */
 export function conflictCellOf(blockId: string, e: ConflictEntry): CellValue {
-  return { key: conflictCellKey(blockId, e), value: e, v: conflictVersionOf(e) }
+  // 清空标量属性沿用 JSON 的缺键语义；快照会把嵌套的 undefined 编成真正的 null。
+  const value = e.value === undefined ? { cellKey: e.cellKey, hlc: e.hlc, carrier: e.carrier } : e
+  return { key: conflictCellKey(blockId, e), value, v: conflictVersionOf(e) }
 }
 
 /**
@@ -131,37 +133,14 @@ export function conflictCellOf(blockId: string, e: ConflictEntry): CellValue {
 export function entryOfCell(c: CellValue): ConflictEntry | null {
   const parsed = parseConflictKey(c.key)
   if (!parsed) return null
-  const raw = c.value
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const o = raw as Record<string, unknown>
-  if (typeof o.cellKey !== 'string' || o.cellKey === '') return null
-  if (!('value' in o)) return null
-  const hlc = o.hlc as Record<string, unknown> | undefined
-  if (!hlc || typeof hlc.wall !== 'number' || typeof hlc.counter !== 'number' || typeof hlc.dev !== 'string') return null
-  const carrier = o.carrier as Record<string, unknown> | undefined
-  if (!carrier || typeof carrier.dev !== 'string' || typeof carrier.seq !== 'number') return null
-  const entry: ConflictEntry = {
-    cellKey: o.cellKey,
-    value: o.value,
-    hlc: { wall: hlc.wall, counter: hlc.counter, dev: hlc.dev },
-    carrier: { dev: carrier.dev, seq: carrier.seq },
-  }
-  return conflictTag(entry) === parsed.tag ? entry : null
+  const entry = asEntry(c.value)
+  return entry && conflictTag(entry) === parsed.tag ? entry : null
 }
 
 /** 值形状判据（写侧发看点、收端 `validate`、落盘闸三处共用） */
 export function isConflictEntries(v: unknown): boolean {
   if (!Array.isArray(v)) return false
-  for (const item of v) {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) return false
-    const o = item as Record<string, unknown>
-    if (typeof o.cellKey !== 'string' || o.cellKey === '') return false
-    if (!('value' in o)) return false
-    const hlc = o.hlc as Record<string, unknown> | undefined
-    if (!hlc || typeof hlc.wall !== 'number' || typeof hlc.counter !== 'number' || typeof hlc.dev !== 'string') return false
-    const carrier = o.carrier as Record<string, unknown> | undefined
-    if (!carrier || typeof carrier.dev !== 'string' || typeof carrier.seq !== 'number') return false
-  }
+  for (const item of v) if (!asEntry(item)) return false
   return true
 }
 
@@ -199,7 +178,7 @@ function asEntry(raw: unknown): ConflictEntry | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
   if (typeof o.cellKey !== 'string' || o.cellKey === '') return null
-  if (!('value' in o)) return null
+  if (o.value === undefined && !/^b:[^#]+#p:[^#]+$/.test(o.cellKey)) return null
   const hlc = o.hlc as Record<string, unknown> | undefined
   if (!hlc || typeof hlc.wall !== 'number' || typeof hlc.counter !== 'number' || typeof hlc.dev !== 'string') return null
   const carrier = o.carrier as Record<string, unknown> | undefined
