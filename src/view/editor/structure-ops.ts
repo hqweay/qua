@@ -57,6 +57,7 @@ import {
 import { mapAnnos, splitAnnos } from '../../core/model/annos.ts'
 import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
+import { applyMergePlanInTx } from '../../core/kb/merge.ts'
 import type { BlockEditor } from './editor.ts'
 import { cardEnter } from './card-ops.ts'
 import { tryDividerMarker, tryFenceMarker } from './input-rules.ts'
@@ -344,15 +345,7 @@ export class StructOps {
    *    被并掉的那一行由 `plan.removed` 说，落点由 `plan.kept`／`plan.at` 说。
    */
   private applyMerge(plan: MergePlan): void {
-    this.ed.write((tx) => {
-      tx.patch(plan.kept, (b) => writeBlockContent(b, plan.content))
-      // 子块跟着走：每块一条 move（各自报自己的 parent/index）
-      plan.children.forEach((kid, n) => tx.move(kid, plan.kept, plan.kidsAt + n))
-      // 被并块的内容已搬走 ⇒ 空壳**清空**：删除是原位标记，壳还留在树上，
-      // 留着内容就是库里有两份同一句话（恢复出来就是重复块）
-      tx.patch(plan.removed, (b) => writeBlockContent(b, []))
-      tx.remove(plan.removed)
-    })
+    this.ed.write((tx) => applyMergePlanInTx(tx, plan))
     this.ed.structTail({ id: plan.kept, off: plan.at })
   }
 

@@ -35,7 +35,7 @@ import {
   type Located,
 } from './model.ts'
 import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
-import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, spliceRuns, splitRuns, cloneRunsNewIds, type Run } from './runs.ts'
+import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, spliceRuns, splitRuns, cloneRunsNewIds, type Anno, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds, removeAt } from './order.ts'
@@ -1058,6 +1058,8 @@ export interface MergePlan {
   at: number
   /** 合并后的行内内容（上行的字在前） */
   content: ReturnType<typeof joinRuns>
+  /** 合并后的区间注释；与内容共用计划，事务写入时整体替换 */
+  annos: Anno[]
   /** 被并掉的块的直接子块（按原序挂到保留块上 `kidsAt` 那一头） */
   children: string[]
   /** 保留块此刻已有几个子块：被并块的孩子依次落在它们之后（0 表示落在最前） */
@@ -1101,8 +1103,7 @@ function pairMergePlan(doc: Doc, upper: Block, lower: Block): MergePlan | null {
     return {
       kept: upper.id,
       removed: lower.id,
-      at: plainLen(upper.content),
-      content: joinRuns(upper.content, lower.content),
+      ...mergedLine(upper, lower),
       // 只搬活着的：删除是原位软删，已删块按 id 找不到，搬它会让整笔抛错回滚
       children: liveChildren(lower).map((b) => b.id),
       kidsAt: upper.children.length,
@@ -1118,10 +1119,18 @@ function pairMergePlan(doc: Doc, upper: Block, lower: Block): MergePlan | null {
   return {
     kept: lower.id,
     removed: upper.id,
-    at: plainLen(upper.content),
-    content: joinRuns(upper.content, lower.content),
+    ...mergedLine(upper, lower),
     children: liveChildren(upper).map((b) => b.id),
     kidsAt: 0,
+  }
+}
+
+function mergedLine(upper: Block, lower: Block) {
+  const at = plainLen(upper.content)
+  return {
+    at,
+    content: joinRuns(upper.content, lower.content),
+    annos: [...shiftAnnos(upper.annos, 0), ...shiftAnnos(lower.annos, at)],
   }
 }
 
@@ -1157,16 +1166,10 @@ export function mergeIntoPrev(doc: Doc, id: string): { kept: string; removed: st
   if (!plan) return null
   const removedLoc = locate(doc, plan.removed)!
   const kept = locate(doc, plan.kept)!.block
-  /**
-   * 被并块的 annos 按**它在合并后那一行里的起点**平移。保留块在上时（常规），
-   * 被并块的字接在后面 ⇒ 起点是粘接点；保留块在下时（身体块），被并块的字在前面 ⇒ 起点是 0。
-   */
-  const removedAt = plan.kept === id ? 0 : plan.at
-  const movedAnnos = shiftAnnos(removedLoc.block.annos, removedAt)
   // 子块落在计划说的那一头：常规接在后面，身体块吞上一块时接在**最前**
   insertManyAt(kept.children, removedLoc.block.children, plan.kidsAt)
   writeBlockContent(kept, plan.content)
-  if (movedAnnos.length) kept.annos = [...(kept.annos ?? []), ...movedAnnos]
+  kept.annos = plan.annos.length ? plan.annos : undefined
   // 被并块**原位标记**（不摘树，与 `removeBlock` 同一条口径）：内容已搬走，壳清空——
   // 留着内容就是库里有两份同一句话。annos 已搬走，同样先摘掉再写，别让映射层白重定位一次
   // 值属性**不搬进保留块**：合并把两行捏成一行，属性袋只有一个，保留块保自己的那份，
