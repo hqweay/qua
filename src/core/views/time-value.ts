@@ -45,6 +45,33 @@ export interface TimeConfig {
 
 const WITH_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})?$/
 
+interface ParsedTime {
+  day: string
+  hour: string
+  minute: string
+  seconds: number
+  fraction: number
+  zone?: string
+}
+
+function parsedTimeOf(raw: string): ParsedTime | null {
+  const match = WITH_TIME.exec(raw)
+  if (!match) return null
+  const day = match[1]!
+  const hour = match[2]!
+  const minute = match[3]!
+  const seconds = Number(match[4] ?? '0')
+  if (!isJournalDate(day) || Number(hour) > 23 || Number(minute) > 59 || seconds > 59) return null
+  return {
+    day,
+    hour,
+    minute,
+    seconds,
+    fraction: Number((match[5] ?? '').padEnd(3, '0') || '0'),
+    zone: match[6],
+  }
+}
+
 /**
  * 一个值 → 时刻。形状按值判，不按属性定义的格式判：
  * 旧库里可能有 `_format:date` 但值带 `T12:00`，按声明读就会再截一次。
@@ -63,25 +90,32 @@ export function timeValueOf(value: unknown): TimeValue | null {
     const at = dayStartMs(s)
     return Number.isFinite(at) ? { at, dayOnly: true } : null
   }
-  const m = WITH_TIME.exec(s)
-  if (!m) return null
-  const day = m[1]!
-  if (!isJournalDate(day)) return null
-  const hh = Number(m[2])
-  const mm = Number(m[3])
-  const ss = Number(m[4] ?? '0')
-  if (hh > 23 || mm > 59 || ss > 59) return null
-  const frac = Number((m[5] ?? '').padEnd(3, '0') || '0')
-  const zone = m[6]
+  const parts = parsedTimeOf(s)
+  if (!parts) return null
+  const { day, hour, minute, seconds, fraction, zone } = parts
   if (zone) {
-    const iso = `${day}T${m[2]}:${m[3]}:${String(ss).padStart(2, '0')}.${String(frac).padStart(3, '0')}${zone === 'Z' ? 'Z' : zone}`
+    const iso = `${day}T${hour}:${minute}:${String(seconds).padStart(2, '0')}.${String(fraction).padStart(3, '0')}${zone}`
     const at = Date.parse(iso)
     return Number.isFinite(at) ? { at, dayOnly: false } : null
   }
   // 裸时刻按本地墙上时间读：日历本来就是本地日的投影，不偷偷塞进 UTC
   const [y, mo, d] = day.split('-').map(Number)
-  const at = localDateAt(y!, mo!, d!).setHours(hh, mm, ss, frac)
+  const at = localDateAt(y!, mo!, d!).setHours(Number(hour), Number(minute), seconds, fraction)
   return Number.isFinite(at) ? { at, dayOnly: false } : null
+}
+
+/** 日期编辑控件要本地墙上时间；显式时区值先按 instant 投影，非法值不经 Date.parse 归一 */
+export function localDateTimeInputValue(raw: string): string {
+  const value = raw.trim()
+  const parts = parsedTimeOf(value)
+  if (!parts) return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00` : raw
+  const { day, hour, minute, zone } = parts
+  if (!zone) return `${day}T${hour}:${minute}`
+  const instant = timeValueOf(value)
+  if (!instant) return raw
+  const date = new Date(instant.at)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 /** 视图列键 → 时刻。日志时间走祖先链，与显示排序的判据同源 */

@@ -20,6 +20,7 @@ import {
   choiceColorCss,
   clickModsOf,
   identityColorCss,
+  localDateTimeInputValue,
   refViewOf,
   valueItemsOf,
   valueListOf,
@@ -52,19 +53,6 @@ import { setAssetGalleryDragging } from './asset-drag.ts'
 import { renderComputedValue } from './progress-value.ts'
 import type { FieldRowDeps } from './properties.ts'
 
-
-/** `datetime` 的值要能往返：导入数据可能带时区，原生控件只认本地 `YYYY-MM-DDTHH:mm` */
-function localDateTimeInputValue(raw: string): string {
-  if (raw.includes('T')) {
-    const ms = Date.parse(raw)
-    if (Number.isFinite(ms)) {
-      const d = new Date(ms)
-      const pad = (n: number): string => String(n).padStart(2, '0')
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-    }
-  }
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00` : raw
-}
 
 /**
  * 值控件要的那一小撮能力：`ref` 要选择器与显示名，`select` 要标签名。
