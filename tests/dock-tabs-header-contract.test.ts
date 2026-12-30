@@ -20,6 +20,11 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   assert.match(tabs, /renderIcon\(icon, tab\.icon, 'file-text'\)/, '页签图标来自派生模型，走默认的 md 档（与菜单行同层级）')
   assert.match(
     tabs,
+    /if \(icon && icon\.dataset\.icon !== tab\.icon\) \{\s*delete icon\.dataset\.tip\s*renderIcon\(icon, tab\.icon, 'file-text'\)/,
+    '重绘复用的页签图标前先清旧 tip，未知值转已知/空不会沿用旧说明',
+  )
+  assert.match(
+    tabs,
     /tabEl\.addEventListener\('contextmenu', \(e\) => \{[\s\S]*?e\.preventDefault\(\)[\s\S]*?handlers\.openMenu\(id, tabEl\)/,
     '右键页签交给装配层开对象菜单',
   )

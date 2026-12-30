@@ -212,6 +212,7 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   if (el.dataset.tip !== tip) el.dataset.tip = tip
   const icon = el.querySelector<HTMLElement>(':scope > .dock-tab-icon')
   if (icon && icon.dataset.icon !== tab.icon) {
+    delete icon.dataset.tip
     renderIcon(icon, tab.icon, 'file-text')
   }
   const title = el.querySelector<HTMLElement>(':scope > .dock-tab-title')
