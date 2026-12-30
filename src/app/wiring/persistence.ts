@@ -23,6 +23,7 @@ import type { BlockEditor } from '../../view/editor/editor.ts'
 
 export type PersistenceDeps = {
   store: WorkspaceStore | null
+  reloadAfterSave?: () => void
   kernel?: KernelClient | null
   /** 宿主推来的 op / 规则额外 op：面把它投影到本地视口缓存（含重画） */
   applyKernelOps?: (ops: readonly Op[]) => void
@@ -366,7 +367,9 @@ export function setupPersistence(deps: PersistenceDeps) {
 
   /** 库那条还有没有没落完的（`flushSave` 早退与 `hasPendingSave` 共用同一份，免得两处漂移） */
   const workspacePending = (): boolean =>
-    kernelPending > 0 || pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null
+    kernelClient
+      ? kernelPending > 0
+      : pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null
 
   /**
    * **把待落盘的 op 立刻落完**（同步等它；返回这批成了没有）。
@@ -550,6 +553,27 @@ export function setupPersistence(deps: PersistenceDeps) {
     saveDeviceNow()
   })
 
+  const hasPendingSave = () =>
+    (!deps.bootState.readOnly && workspacePending()) || deviceTimer !== null || deviceInFlight !== null
+
+  // 桌面刷新会打断过桥写入。等候中再次刷新仍须拦截；落盘后重发刷新也要再检查期间的新编辑。
+  let reloadFlush: Promise<void> | null = null
+  window.addEventListener('beforeunload', (e) => {
+    const reload = deps.reloadAfterSave
+    if (!reload) {
+      saveNow()
+      void saveDeviceNow()
+      return
+    }
+    if (!reloadFlush && !hasPendingSave()) return
+    e.preventDefault()
+    e.returnValue = ''
+    reloadFlush ??= flushForClose()
+      .finally(() => { reloadFlush = null })
+      .then((saved) => { if (saved) reload() })
+      .catch((error) => console.warn('[save] reload failed', error))
+  })
+
   /* ------------------------------------------------------------ 内核模式：tx 发往宿主 */
 
   let kernelChain: Promise<void> = Promise.resolve()
@@ -720,7 +744,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     flushSave,
     flushForClose,
     /** 同步判据：是否还有一批没落完（防抖窗口内 / 在途 / 待发墓碑 / 首笔 genesis；设备那条同算） */
-    hasPendingSave: () => workspacePending() || deviceTimer !== null || deviceInFlight !== null,
+    hasPendingSave,
     scheduleSave,
     forceReplaceNow,
     saveDeviceNow,

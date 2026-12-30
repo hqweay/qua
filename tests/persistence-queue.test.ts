@@ -28,15 +28,27 @@ function harness(
   const calls: Call[] = []
   /** 常驻提示此刻的样子 */
   const notice: { text: string | null; close?: () => void } = { text: null }
+  let beforeUnload!: (event: BeforeUnloadEvent) => void
+  let reloads = 0
   const g = globalThis as unknown as {
-    window: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout; addEventListener: () => void }
+    window: {
+      setTimeout: typeof setTimeout
+      clearTimeout: typeof clearTimeout
+      addEventListener: (type: string, fn: typeof beforeUnload) => void
+    }
     document: { addEventListener: () => void }
   }
-  g.window = { setTimeout, clearTimeout, addEventListener: () => {} }
+  g.window = {
+    setTimeout, clearTimeout,
+    addEventListener: (type, fn) => {
+      if (type === 'beforeunload') beforeUnload = fn
+    },
+  }
   g.document = { addEventListener: () => {} }
 
   const ws = { blocks: [], activeId: '', savedAt: 0 }
   const deps = {
+    reloadAfterSave: () => { reloads++ },
     store: {
       commit: (_ws: unknown, ops: readonly Op[], o?: { replace?: boolean }) => {
         calls.push({ ops: [...ops], replace: o?.replace === true })
@@ -65,7 +77,12 @@ function harness(
   }
   // setupPersistence 的依赖面比这里列的多；测试只碰落盘路径，其余保持空实现
   const p = setupPersistence(deps as never)
-  return { p, calls, notice }
+  function requestReload(): boolean {
+    let prevented = false
+    beforeUnload({ preventDefault() { prevented = true } } as BeforeUnloadEvent)
+    return prevented
+  }
+  return { p, calls, notice, requestReload, reloads: () => reloads }
 }
 
 const op = (id: string): Op => ({ e: 'block', id, op: 'exist', state: 'deleted', at: 1 })
@@ -160,6 +177,82 @@ test('可写库收尾仍拒绝 workspace 提交失败', async () => {
   assert.equal(calls.length, 1)
   assert.deepEqual(calls[0]!.ops, [op('a')], '失败批次仍在原队列')
   p.clearPendingOps()
+})
+
+test('刷新遇库提交失败时留下待写批次，再次刷新补存成功才重载', async (t) => {
+  let fail = true
+  const { p, calls, requestReload, reloads } = harness(async () =>
+    fail ? { ok: false, error: new Error('disk') } : { ok: true },
+  )
+  t.after(p.clearPendingOps)
+  p.addOps([op('a')])
+  assert.equal(requestReload(), true)
+  await flush()
+  assert.equal(reloads(), 0)
+  assert.equal(p.hasPendingSave(), true)
+  fail = false
+  assert.equal(requestReload(), true)
+  await flush()
+  assert.equal(reloads(), 1)
+  assert.deepEqual(calls.map((c) => c.ops), [[op('a')], [op('a')]])
+  assert.equal(requestReload(), false)
+})
+
+test('切语言后设备写失败不重载，重复刷新只等待一次；只读库仍可重试设备保存', async () => {
+  let release!: (r: CommitResult) => void
+  let writes = 0
+  const { p, calls, requestReload, reloads } = harness(async () => ({ ok: true }), {
+    readOnly: true,
+    loadedFromDisk: false,
+    saveDevice: () => {
+      writes++
+      if (writes === 1) return new Promise((resolve) => { release = resolve })
+      return Promise.resolve({ ok: true })
+    },
+  })
+  void p.saveDeviceNow()
+  assert.equal(requestReload(), true)
+  assert.equal(requestReload(), true)
+  await flush()
+  assert.equal(reloads(), 0)
+  release({ ok: false, error: new Error('device') })
+  await flush()
+  assert.equal(reloads(), 0)
+  assert.equal(writes, 1)
+  assert.equal(requestReload(), true)
+  await flush()
+  assert.equal(reloads(), 1)
+  assert.equal(writes, 2)
+  assert.equal(calls.length, 0)
+  assert.equal(requestReload(), false)
+})
+
+test('内核库只拦真实待写，刷新等待设备保存期间新增的事务仍须等回执', async () => {
+  let saved!: (r: CommitResult) => void
+  let committed!: () => void
+  const kernel = {
+    request: async () => ({ shape: kernelShape() }),
+    tx: () => new Promise<void>((resolve) => { committed = resolve }).then(() => ({ extraOps: [] })),
+    flush: async () => {},
+  }
+  const { p, requestReload, reloads } = harness(async () => ({ ok: true }), {
+    kernel,
+    loadedFromDisk: false,
+    saveDevice: () => new Promise((resolve) => { saved = resolve }),
+  })
+  assert.equal(requestReload(), false, '内核库不消费本地 genesis 标志')
+  void p.saveDeviceNow()
+  assert.equal(requestReload(), true)
+  await flush()
+  p.addOps([op('late')])
+  saved({ ok: true })
+  await flush()
+  assert.equal(reloads(), 1)
+  assert.equal(requestReload(), true, '重发的刷新也应拦住新一笔事务')
+  committed()
+  await flush()
+  assert.equal(reloads(), 2)
+  assert.equal(requestReload(), false)
 })
 
 test('设备直写在途时第二次直写仍进入设备存储队列', async () => {

@@ -4886,7 +4886,6 @@ const {
   saveNow,
   flushSave,
   flushForClose,
-  hasPendingSave,
   scheduleSave,
   forceReplaceNow,
   saveDeviceNow,
@@ -4901,6 +4900,7 @@ const {
 } = setupPersistence({
   store,
   kernel: kernelClient,
+  ...(LIBRARY_BRIDGE ? { reloadAfterSave: () => window.location.reload() } : {}),
   applyKernelOps: (ops) => applyOpsToView(ops),
   onEdit: () => {
     if (!applyingRemote) autoSync.changed()
@@ -9304,34 +9304,6 @@ document.addEventListener(
   },
   true,
 )
-
-/**
- * 卸载前的最后一道门（桌面库）：落盘链是「250ms 防抖 → 派生规划读库 → FTS 规划 →
- * 过桥写入」，卸载会把它打断（实测：缩进后立刻刷新，整批 op 没出门）。关窗走
- * 主进程握手（ack 时已落完，不经这里）；网页版是同步写盘（`saveNow` 一句即落）。
- * 所以只在桌面桥在场且确有未落批次时拦下卸载，等这批落完自己再刷新一次。
- * 放行判据是「落盘已完成」而不是「已拦截过一次」：拦截等待期间没有可见反馈，
- * 用户再按一次 Cmd+R 是预期内的——那时队伍还没落完，放行等于亲手杀掉在途批次
- * （真库上链路慢，间隔 120ms 的二次刷新必丢；种子库快到测不出来）。
- * 落盘失败也照样放行（最坏与改前一致，失败已由落盘层告警并重排队）。
- */
-let reloadFlush: Promise<void> | null = null
-let reloadLanded = false
-window.addEventListener('beforeunload', (e) => {
-  // 先判「有没有未落的」再动手发：发出去本身会把在途标志点亮，先发后判会拦下每一次空刷新
-  const pending = Boolean(LIBRARY_BRIDGE) && hasPendingSave()
-  saveNow()
-  saveDeviceNow()
-  if (!pending || reloadLanded) return
-  e.preventDefault()
-  e.returnValue = ''
-  reloadFlush ??= (async () => {
-    await flushSave()
-    await deviceStore.settle()
-    reloadLanded = true
-    window.location.reload()
-  })()
-})
 
 /* ------------------------------------------------------------ 启动 */
 
