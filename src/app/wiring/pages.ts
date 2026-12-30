@@ -2080,40 +2080,49 @@ export function setupPages(deps: PagesDeps) {
     }
     const source = pinned ? [...from] : from
     const startingLength = from.length
-    while (source.length > 0) {
-      const point = source.pop()!
-      if (point.kind === 'surface') {
-        if (tab.place.kind === 'surface' && sameCenterPlace(tab.place, point)) {
-          continue
+    const scanHistory = (): boolean => {
+      while (source.length > 0) {
+        const point = source.pop()!
+        if (point.kind === 'surface') {
+          if (tab.place.kind === 'surface' && sameCenterPlace(tab.place, point)) continue
+          replaySurface(point)
+          return true
         }
-        replaySurface(point)
+        // 同 id 但形态不同（feed ↔ 单日）也是一次真实导航，不能跳过
+        if (tab.place.kind === 'block' && point.id === tab.place.id && point.feed === tab.place.feed) continue
+        const inForest = findInForest(deps.getWs().blocks, point.id) !== undefined
+        if (!inForest && deps.kb.isLoaded(point.id)) continue // 已装载还找不到 ⇒ 真被删了：跳过，别把人送到空处
+        if (!inForest) {
+          // 工作集装载下「不在森林」可能是没装：先补读，再用当前导航上下文决定是否回放。
+          const originPlace = tab.place
+          const originNavSeq = navSeq
+          if (!pinned) from.push(point)
+          deps.loadDocThen([point.id], () => {
+            if (navSeq !== originNavSeq || currentTab() !== tab || !tabs.includes(tab) || tab.place !== originPlace) return
+            const loadedInForest = findInForest(deps.getWs().blocks, point.id) !== undefined
+            if (!loadedInForest && !deps.kb.isLoaded(point.id)) {
+              console.warn('[doc] history target still missing; skip:', point.id)
+              return
+            }
+            if (!pinned) {
+              if (from.at(-1) !== point) return
+              from.pop()
+            }
+            if (!loadedInForest) {
+              scanHistory()
+              return
+            }
+            replayBlock(point)
+          })
+          return true
+        }
+        replayBlock(point)
         return true
       }
-      // 同 id 但形态不同（feed ↔ 单日）也是一次真实导航，不能跳过
-      if (tab.place.kind === 'block' && point.id === tab.place.id && point.feed === tab.place.feed) {
-        continue
-      }
-      const inForest = findInForest(deps.getWs().blocks, point.id) !== undefined
-      if (!inForest && deps.kb.isLoaded(point.id)) {
-        continue // 已装载还找不到 ⇒ 真被删了：跳过，别把人送到空处
-      }
-      if (!inForest) {
-        // 工作集装载下「不在森林」可能是没装：先装再回放（装载完它就在森林里）
-        deps.loadDocThen([point.id], () => {
-          // 补读没补上（读失败）⇒ 停在这里；无条件递归会让同一个历史点在「再装一次」上死循环
-          if (findInForest(deps.getWs().blocks, point.id) === undefined && !deps.kb.isLoaded(point.id)) {
-            console.warn('[doc] history target still missing; skip:', point.id)
-            return
-          }
-          replayBlock(point)
-        })
-        return true
-      }
-      replayBlock(point)
-      return true
+      if (from.length !== startingLength) emitTabs()
+      return false
     }
-    if (from.length !== startingLength) emitTabs()
-    return false
+    return scanHistory()
   }
 
   /**

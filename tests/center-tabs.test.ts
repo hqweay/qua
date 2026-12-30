@@ -120,3 +120,106 @@ test('后退跳过唯一已删除目标并清空历史时通知页签观察者',
   assert.equal(pages.canGoBack(), false)
   assert.equal(tabsChanged, notificationsBefore + 1, '置灰状态订阅者必须收到栈已清空的通知')
 })
+
+test('延迟历史回放遵守导航上下文，失败可重试且删除项跳过', () => {
+  const root = { ...mkBlock('root'), id: 'root' }
+  const lazy = { ...mkBlock('lazy'), id: 'lazy' }
+  let blocks = [root]
+  const loaded = new Set(['root'])
+  let finishLoad: (() => void) | null = null
+  const zoomed: string[] = []
+  const mainEd = {
+    doc: { roots: [root] },
+    shellCols: [],
+    layout: 'column',
+    container: { closest: () => null },
+    loadPage() {},
+    captureViewState: () => ({ scroll: null, sel: null }),
+    suspendMirrorVisuals() {},
+  }
+  const deps = {
+    kb: {
+      get: (id: string) => blocks.find((item) => item.id === id),
+      isLoaded: (id: string) => loaded.has(id),
+      needsDoc: (id: string) => !loaded.has(id),
+      pathOf: () => [],
+    },
+    getWs: () => ({ activeId: 'root', blocks }),
+    getMainEd: () => mainEd,
+    getEd: () => mainEd,
+    setEd() {},
+    onTabsChanged() {},
+    closedTabs: { read: () => [], write() {}, lib: () => 'probe' },
+    surfacePlace: { capture: () => undefined, restore() {} },
+    loadDocThen(_ids: readonly string[], then: () => void) { finishLoad = then },
+    warmDerived: () => null,
+    run() {},
+    commandRun() {},
+    syncSections() {},
+    saveNow() {},
+    scheduleSave() {},
+    scheduleBadge() {},
+    writeProps() {},
+    renderDocks() {},
+    editorEl: {},
+    layers: {},
+    uiCtx: () => ({}),
+    getApp: () => ({
+      toast() {},
+      zoomTo: (id: string, _feed: boolean, _options: unknown, done?: () => void) => { zoomed.push(id); done?.() },
+      nameTaken: () => false,
+    }),
+    getPanels: () => ({}),
+    getRegistry: () => ({}),
+    getChrome: () => ({}),
+    syncCrumbs() {},
+    prefs: () => ({}),
+    setDockOpen() {},
+    ensureDockCard() {},
+    openInDock() {},
+    openPropertiesDrawer() {},
+  } as unknown as Parameters<typeof setupPages>[0]
+  const pages = setupPages(deps)
+  pages.initTabs()
+  pages.nav.back.push({ kind: 'block', id: 'lazy', feed: false })
+
+  assert.equal(pages.historyGo('back'), true)
+  blocks = [root, lazy]
+  loaded.add('lazy')
+  assert.ok(finishLoad)
+  finishLoad!()
+  assert.deepEqual(zoomed, ['lazy'], '没有新导航时，迟到但仍有效的历史补读应完成回放')
+
+  const retry = { ...mkBlock('retry'), id: 'retry' }
+  pages.nav.back.push({ kind: 'block', id: 'retry', feed: false })
+  assert.equal(pages.historyGo('back'), true)
+  assert.ok(finishLoad)
+  finishLoad!()
+  assert.deepEqual(zoomed, ['lazy'], '补读失败不能回放不存在的目标')
+  assert.equal(pages.canGoBack(), true, '补读失败后历史点必须保留以便重试')
+  assert.equal(pages.historyGo('back'), true)
+  blocks = [root, lazy, retry]
+  loaded.add('retry')
+  assert.ok(finishLoad)
+  finishLoad!()
+  assert.deepEqual(zoomed, ['lazy', 'retry'], '重试成功后仍应回放目标')
+
+  pages.nav.back.push({ kind: 'block', id: 'lazy', feed: false })
+  pages.nav.back.push({ kind: 'block', id: 'deleted-after-load', feed: false })
+  assert.equal(pages.historyGo('back'), true)
+  loaded.add('deleted-after-load')
+  assert.ok(finishLoad)
+  finishLoad!()
+  assert.deepEqual(zoomed, ['lazy', 'retry', 'lazy'], '已装载但不在森林中的目标应跳过并继续到更早历史')
+  assert.equal(pages.canGoBack(), false)
+
+  pages.nav.back.push({ kind: 'block', id: 'lazy-again', feed: false })
+  assert.equal(pages.historyGo('back'), true)
+  assert.equal(pages.newTab(), true)
+  const lazyAgain = { ...mkBlock('lazy-again'), id: 'lazy-again' }
+  blocks = [root, lazy, lazyAgain]
+  loaded.add('lazy-again')
+  assert.ok(finishLoad)
+  finishLoad!()
+  assert.deepEqual(zoomed, ['lazy', 'retry', 'lazy'], '旧历史回放不能覆盖用户刚切到的新页签')
+})
