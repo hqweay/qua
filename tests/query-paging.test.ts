@@ -26,7 +26,7 @@ import { CANDIDATE_PAGE, loadCandidateWindow, type QueryLoadDeps } from '../src/
 import { candidateBuildOf } from '../src/core/storage/query-candidates.ts'
 import { freezeResult } from '../src/core/query/query-view.ts'
 import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds, needsForestWalk, QuerySiteUnavailableError } from '../src/core/query/query.ts'
-import { QueryCursorError } from '../src/core/query/stream.ts'
+import { QueryCursorError, QueryPaginator, type CandidateSource, type QueryStreamSession } from '../src/core/query/stream.ts'
 import { openQuerySession } from '../src/core/infra/index-port.ts'
 import { mkBlock, rebuild, type QuerySpec } from '../src/core/index.ts'
 
@@ -546,6 +546,42 @@ test('QuerySession.page：游标绑定查询作用域，等价键序复用会话
   const fresh = kb.queryPage(specA, {}, null, 1)
   kb.tx((tx) => tx.patch(blocks[0]!.id, (b) => (b.modified = 2)))
   assert.throws(() => kb.queryPage(specA, {}, fresh.next, 1), QueryCursorError, '写入换代后旧游标必须显式失效')
+})
+
+test('QueryPaginator：无界排序分页只扫一遍候选，终页释放扫描状态', () => {
+  const ids = Array.from({ length: 900 }, (_, i) => `b${String(i).padStart(4, '0')}`)
+  let sourceReads = 0
+  const source: CandidateSource = {
+    read(after, limit) {
+      sourceReads += 1
+      const start = after === null ? 0 : Number(after)
+      const slice = ids.slice(start, start + limit)
+      const end = start + slice.length
+      return { ids: slice, cursors: slice, next: end < ids.length ? String(end) : null }
+    },
+  }
+  const session: QueryStreamSession = {
+    matchIds: (batch) => [...batch].map((blockId) => ({ blockId, path: [] })),
+    matchIdsRaw: (batch) => [...batch].map((blockId) => ({ blockId, path: [] })),
+    sortKey: (hit) => [Number(hit.blockId.slice(1))],
+    compareSortKeys: (a, b) => Number(a[0]) - Number(b[0]),
+    compareHits: (a, b) => a.blockId.localeCompare(b.blockId),
+  }
+  const paginator = new QueryPaginator()
+  const spec: QuerySpec = { where: { not: { is: 'none' } }, sort: [{ by: 'created', dir: 'asc' }] }
+  const got: string[] = []
+  let after: string | null = null
+  for (let i = 0; i < 100; i++) {
+    const page = paginator.page(session, source, spec, after, 100, 'scope')
+    got.push(...page.hits.map((h) => h.blockId))
+    after = page.next
+    if (after === null) break
+  }
+  assert.equal(got.length, ids.length)
+  assert.equal(new Set(got).size, ids.length)
+  assert.equal(sourceReads, 3, '无界排序跨页输出不得重扫已扫候选')
+  assert.equal(paginator.stats.candidatesRead, ids.length)
+  assert.equal(paginator.activeScans(), 0, '终页释放排序扫描状态')
 })
 
 test('QuerySession 候选源按页惰性消费，不在第一页物化全量候选', () => {
