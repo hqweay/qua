@@ -18,7 +18,7 @@ import { canWriteText, typeDeclOf } from '../model/types.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { ensureTodoCheckInTx, hasChecklistBlock } from '../kb/ensure-todo-check.ts'
-import { formatOf, propKindOf, propValueShapeOk } from '../props/props.ts'
+import { formatOf, propKindOf, propValueIssueOf } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
 import { isClickTrigger, type AutomationBranch, type AutomationDef, type AutomationStep } from './automation.ts'
@@ -623,7 +623,7 @@ function stepGuard(
           throw new Error(`automation step: value does not fold into kind "${propKindOf(def!)}"`)
         }
       }
-      if (!got.skip && !propValueShapeOk(def!, got.value)) {
+      if (!got.skip && propValueIssueOf(def!, got.value)) {
         throw new Error(
           `automation step: value ${JSON.stringify(got.value)} not valid for kind "${propKindOf(def!)}"` +
             (formatOf(def!) ? ` (format "${formatOf(def!)}")` : ''),

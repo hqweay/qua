@@ -628,6 +628,17 @@ test('setPropValue 按 kind／format 校验：坏值不写并提示；合法值�
   const num = cmds.createPropDef('', '评分', 'number', 'own', 'new')
   cmds.setPropValue('host', num, '五星')
   assert.equal(kb.get('host')?.props?.[num], undefined)
+
+  const email = cmds.createPropDef('', '邮箱', 'text', 'own', 'new')
+  cmds.setPropFormat(email, 'email')
+  cmds.setPropValue('host', email, 'a@bad')
+  assert.equal(kb.get('host')?.props?.[email], undefined, 'email 格式继续由命令拒写')
+
+  const asset = cmds.createPropDef('', '附件', 'asset', 'own', 'new')
+  cmds.setPropValue('host', asset, '不是 asset ref')
+  assert.equal(kb.get('host')?.props?.[asset], undefined, 'asset 只收已有来源格式')
+  cmds.setPropValue('host', asset, '0123456789abcdef0123')
+  assert.equal(kb.get('host')?.props?.[asset], '0123456789abcdef0123', '合法 asset id 仍可写')
 })
 
 test('setPropValue 拒绝基数为 one 或 kind 不支持的数组，保留合法多值', () => {

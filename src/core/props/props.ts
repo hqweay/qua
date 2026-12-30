@@ -880,6 +880,18 @@ export function propValueShapeOk(def: Block, value: unknown): boolean {
   return !Array.isArray(value) || value.length === 0 || (cardinalityOf(def) === 'many' && allowsMany(kind))
 }
 
+export type PropValueIssue = 'shape' | 'format' | 'asset'
+
+/** 一个属性写口共享的完整值判据；文案由调用层决定。 */
+export function propValueIssueOf(def: Block, value: unknown): PropValueIssue | null {
+  if (!propValueShapeOk(def, value)) return 'shape'
+  const kind = propKindOf(def)
+  const list = Array.isArray(value) ? value : [value]
+  if (kind === 'text' && !list.every((v) => typeof v === 'string' && textFormatOk(formatOf(def), v))) return 'format'
+  if (kind === 'asset' && !list.every(isAssetRef)) return 'asset'
+  return null
+}
+
 /**
  * 把一格值读成**选项 id 列表**（多值读法的唯一入口）。
  *

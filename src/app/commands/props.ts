@@ -44,7 +44,6 @@ import {
   formatOf,
   hasList,
   hasTag,
-  isAssetRef,
   isPropDef,
   isCurrentPropKind,
   isExclusiveDef,
@@ -74,14 +73,13 @@ import {
   patchChoice,
   propKindOf,
   propLabel,
-  propValueShapeOk,
+  propValueIssueOf,
   setChoices,
   isFieldHidden,
   setFieldHidden,
   setRepresentativeField,
   setValue,
   tagMemberIds,
-  textFormatOk,
   undeclareField,
   type Block,
   type Cardinality,
@@ -113,17 +111,12 @@ function textFormatLabel(format: string | undefined): string {
 export function propValueIssue(def: Block | undefined, value: unknown): string | null {
   if (!def || value === undefined || value === null) return null
   const kind = propKindOf(def)
-  if (!propValueShapeOk(def, value)) {
+  const issue = propValueIssueOf(def, value)
+  if (issue === 'shape') {
     return t('ui.props.valueShapeInvalid', { kind: t(`ui.props.kind.${kind}`) })
   }
-  const list = Array.isArray(value) ? value : [value]
-  if (kind === 'text') {
-    const fmt = formatOf(def)
-    if (!list.every((v) => typeof v === 'string' && textFormatOk(fmt, v))) {
-      return t('ui.props.formatInvalid', { format: textFormatLabel(fmt) })
-    }
-  }
-  if (kind === 'asset' && !list.every((v) => isAssetRef(v))) return t('ui.props.assetInvalid')
+  if (issue === 'format') return t('ui.props.formatInvalid', { format: textFormatLabel(formatOf(def)) })
+  if (issue === 'asset') return t('ui.props.assetInvalid')
   return null
 }
 

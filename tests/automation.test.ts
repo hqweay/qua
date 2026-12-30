@@ -315,6 +315,43 @@ test('set-value 共用属性基数闸：拒绝单值数组，保留 many 与空�
   assert.equal(kb.get(target.id)?.props?.[date.id], undefined, '空数组仍是清值')
 })
 
+test('set-value 复用文本格式与 asset 校验，保持合法格式值可写', () => {
+  const url = mkPropDef('网址', 'text', { _format: 'url' })
+  const email = mkPropDef('邮箱', 'text', { _format: 'email' })
+  const asset = mkPropDef('附件', 'asset')
+  const manyUrls = mkPropDef('网址集合', 'text', { _format: 'url', _cardinality: 'many' })
+  const target = mkBlock('目标块')
+  const { kb } = fixture([url, email, asset, manyUrls, target])
+  const rejected: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: url.id, value: 'qua.leay.net' } },
+    { cmd: 'core.props/set-value', args: { propId: email.id, value: 'a@bad' } },
+    { cmd: 'core.props/set-value', args: { propId: asset.id, value: '不是 asset ref' } },
+    { cmd: 'core.props/set-value', args: { propId: manyUrls.id, value: ['https://ok.test', 'bad'] } },
+  ]
+  const accepted: string[] = []
+  for (const step of rejected) {
+    try {
+      runAutomationSteps(kb, target.id, [step])
+      accepted.push(String(step.args.propId))
+    } catch (error) {
+      assert.match(String(error), /not valid for kind/)
+    }
+  }
+  assert.deepEqual(accepted, [], `格式违规的字段不应写入：${accepted.join(', ')}`)
+  assert.equal(Object.keys(kb.get(target.id)?.props ?? {}).length, 0, '所有非法格式都在事务前拒绝')
+
+  runAutomationSteps(kb, target.id, [
+    { cmd: 'core.props/set-value', args: { propId: url.id, value: 'https://qua.leay.net' } },
+    { cmd: 'core.props/set-value', args: { propId: email.id, value: 'a@b.co' } },
+    { cmd: 'core.props/set-value', args: { propId: asset.id, value: '0123456789abcdef0123' } },
+    { cmd: 'core.props/set-value', args: { propId: manyUrls.id, value: ['https://one.test', 'https://two.test'] } },
+  ])
+  assert.equal(kb.get(target.id)?.props?.[url.id], 'https://qua.leay.net')
+  assert.equal(kb.get(target.id)?.props?.[email.id], 'a@b.co')
+  assert.equal(kb.get(target.id)?.props?.[asset.id], '0123456789abcdef0123')
+  assert.deepEqual(kb.get(target.id)?.props?.[manyUrls.id], ['https://one.test', 'https://two.test'])
+})
+
 test('手动全链路：设值＋打标签一步跑完，撤销捕获返回给调用方', () => {
   const def = mkPropDef('数量', 'number')
   const target = mkBlock('目标块')
