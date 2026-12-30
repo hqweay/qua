@@ -13,6 +13,7 @@ test('侧槽卡片头按钮默认隐藏（含收起态），hover/focus 才显�
   const rule = slots.match(/\.dock-card-head > button\s*\{([^}]*)\}/)
   assert.ok(rule, '卡片头按钮基础规则存在')
   assert.match(rule[1]!, /opacity:\s*0;/, '默认不可见')
+  assert.match(rule[1]!, /transition:\s*none;/, '卡头按钮显隐必须与点击命中同步，收起后的唯一展开入口不能等动画')
   assert.match(
     slots,
     /\.dock-card:hover > \.dock-card-head > button,\s*\.dock-card:focus-within > \.dock-card-head > button,\s*\.dock-card\[data-collapsed='1'\] > \.dock-card-head > \[data-dock-action='collapse'\],\s*\.dock-card-head > button:focus-visible\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/,

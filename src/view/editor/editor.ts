@@ -984,6 +984,7 @@ export type AcceptPick =
 
 /** 外层编辑器按宿主块寻址的镜像摆放控制器（ui 装配层注册，view 只读） */
 export interface MirrorPlacementController {
+  setReadOnly(on: boolean): void
   /** 当前镜像根是否收起（收起＝单元素框选态；展开＝普通块导航） */
   isCollapsed(): boolean
   /** 从外层邻行方向进入已展开镜像：1 来自上方落首行，-1 来自下方落末行；x 为原光标横坐标 */
@@ -1242,6 +1243,7 @@ export class BlockEditor {
       const active = document.activeElement
       if (active instanceof HTMLElement && this.container.contains(active)) active.blur()
     }
+    for (const placement of this.mirrorPlacements.values()) placement.setReadOnly(on)
   }
   /**
    * **正文标题的屏幕偏移**：H1 只属于聚焦根自己（根行 `_style:h` 时偏移 0，后代
@@ -4014,6 +4016,7 @@ export class BlockEditor {
   /** 登记/注销本编辑器的镜像摆放控制器（返回清理函数；清理只摘自己那一份） */
   registerMirrorPlacement(hostId: string, placement: MirrorPlacementController): () => void {
     this.mirrorPlacements.set(hostId, placement)
+    placement.setReadOnly(this.readOnly)
     return () => {
       if (this.mirrorPlacements.get(hostId) === placement) this.mirrorPlacements.delete(hostId)
     }

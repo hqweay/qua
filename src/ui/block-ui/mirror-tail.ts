@@ -83,6 +83,7 @@ export interface MirrorTailDeps {
 }
 
 export interface MirrorTailHandle {
+  refresh: () => void
   focus: () => boolean
   isFocused: () => boolean
   dispose: () => void
@@ -570,6 +571,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   })
   ensureAttached()
   return {
+    refresh: ensureAttached,
     focus: focusTail,
     isFocused: () => tailWanted,
     dispose: () => {

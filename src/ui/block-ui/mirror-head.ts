@@ -51,6 +51,7 @@ export interface MirrorHeadDeps {
 }
 
 export interface MirrorHeadHandle {
+  refresh: () => void
   focus: () => boolean
   isFocused: () => boolean
   dispose: () => void
@@ -308,6 +309,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
   ensureAttached()
 
   return {
+    refresh: ensureAttached,
     focus: focusHead,
     isFocused: () => headWanted,
     dispose: () => {

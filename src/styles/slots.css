@@ -355,7 +355,7 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
 .dock-card-head > button {
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--ui-dur-1) ease;
+  transition: none;
 }
 /* 收起态的「展开」箭头是唯一的展开暗示，继续常驻；展开/单卡等动作仍要悬停/聚焦才露。 */
 .dock-card:hover > .dock-card-head > button,
@@ -546,13 +546,13 @@ body[data-platform]:not([data-platform='darwin']) .dock-stack:not(:hover)::-webk
   padding-left: 0;
   min-height: 0;
 }
-.dock-card[data-card-mode='focus'] .dock-window-editor .blk::after {
+.dock-card[data-card-mode='focus'] .dock-window-editor > .sec > .blk::after {
   display: none;
 }
-.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :not(.blk-view-body):not(.blk-code-host):not(.blk-asset-body):not(.blk-math-body):not(.blk-embed-body) {
+.dock-card[data-card-mode='focus'] .dock-window-editor > .sec > .blk > :not(.blk-view-body):not(.blk-code-host):not(.blk-asset-body):not(.blk-math-body):not(.blk-embed-body) {
   display: none !important;
 }
-.dock-card[data-card-mode='focus'] .dock-window-editor .blk > :is(.blk-view-body, .blk-code-host, .blk-asset-body, .blk-math-body, .blk-embed-body) {
+.dock-card[data-card-mode='focus'] .dock-window-editor > .sec > .blk > :is(.blk-view-body, .blk-code-host, .blk-asset-body, .blk-math-body, .blk-embed-body) {
   flex: 1 1 auto;
   width: auto;
   max-width: none;

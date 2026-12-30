@@ -81,7 +81,6 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   const title = document.createElement('span')
   title.className = 'mirror-title'
   title.dataset.mirrorTitle = '1'
-  title.contentEditable = 'true'
   title.spellcheck = false
   title.setAttribute('role', 'textbox')
   title.setAttribute('aria-label', t('ui.mirror.titleLabel'))
@@ -472,6 +471,11 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     const row = targetRow()
     if (!row) return
     const ed = deps.getEditor()
+    const readOnly = ed?.readOnly === true
+    if (title.contentEditable !== String(!readOnly)) {
+      title.contentEditable = String(!readOnly)
+      title.setAttribute('aria-readonly', String(readOnly))
+    }
     const tagNavHere = ed?.tagNav.current()?.blockId === deps.targetId
     const hostSelected = hostSelection.isSelected()
     const atomic = row.dataset.hasChildren !== '1' || row.dataset.collapsed === '1'
@@ -554,13 +558,12 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       deps.closeTrigger?.()
     }
     const nextLeaf = (title.textContent ?? '').replace(/\r?\n/g, ' ').trim()
-    const accepted = deps.renameTarget(deps.hostId, deps.targetId, nextLeaf)
-    if (!accepted) syncTitleText(true)
-    else syncTitleText(true)
+    if (!deps.getEditor()?.readOnly) deps.renameTarget(deps.hostId, deps.targetId, nextLeaf)
+    syncTitleText(true)
   }
 
   const focusAt = (edge: 'start' | 'end', keepTagNav = false): boolean => {
-    if (!ensureAttached()) return false
+    if (deps.getEditor()?.readOnly || !ensureAttached()) return false
     if (!keepTagNav) deps.getEditor()?.tagNav.clear()
     else deps.onActivateEditor?.()
     titleWanted = true
@@ -584,7 +587,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     return lastCaretOffset ?? 0
   }
   const restoreFocus = (offset: number, opts: { keepTagNav?: boolean } = {}): boolean => {
-    if (!ensureAttached()) return false
+    if (deps.getEditor()?.readOnly || !ensureAttached()) return false
     if (opts.keepTagNav !== true) deps.getEditor()?.tagNav.clear()
     cancelling = false
     titleWanted = true
@@ -624,6 +627,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   document.addEventListener('selectionchange', onSelectionChange)
 
   title.addEventListener('mousedown', (e) => {
+    if (deps.getEditor()?.readOnly) return
     e.stopPropagation()
     deps.getEditor()?.tagNav.clear()
     deps.dismissMenus?.()

@@ -15,6 +15,8 @@ import {
   type RelationEdge,
 } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
+import { mountMirrorTitle } from '../src/ui/block-ui/mirror-title.ts'
+import type { BlockEditor } from '../src/view/editor/editor.ts'
 
 const mk = (id: string, content: Block['content'], props?: Record<string, unknown>): Block => ({
   id,
@@ -101,6 +103,69 @@ test('mirrorSyncEditCount：真实计数（含原页+引用/露面），未知�
     null,
     '自指不算同步编辑',
   )
+})
+
+test('只看主要内容时镜像标题保持可见，迟到的失焦不能改名，切回完整显示后可以改名', (t) => {
+  class El extends EventTarget {
+    className = ''
+    classList = { add() {} }
+    dataset: Record<string, string> = {}
+    contentEditable = ''
+    textContent = ''
+    isConnected = true
+    append() {}
+    appendChild() {}
+    setAttribute() {}
+    remove() {}
+    contains() { return false }
+    closest() { return null }
+    querySelector(sel: string): El | null {
+      if (sel.startsWith('.blk[')) return row
+      return sel === ':scope > .blk-flow' ? flow : null
+    }
+  }
+  const row = new El()
+  row.dataset.blockId = 's'
+  const flow = new El()
+  const elements: El[] = []
+  const doc = Object.assign(new EventTarget(), {
+    createElement: () => { const el = new El(); elements.push(el); return el },
+    createElementNS: () => new El(),
+  })
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: doc })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'document', original)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  const ed = { readOnly: false, tagNav: { active: true, current: () => null, rememberAndClear() {} } }
+  const source = mk('s', [], { _lists: ['page'], _aliases: ['原名'] })
+  const writes: string[] = []
+  const handle = mountMirrorTitle({
+    hostId: 'h', targetId: 's', islandRoot: new El() as unknown as HTMLElement,
+    getEditor: () => ed as unknown as BlockEditor, getTarget: () => source,
+    renameTarget: (_host, _target, leaf) => { writes.push(leaf); return true },
+    onEnterTail() {},
+  })
+  const title = elements.find((el) => el.className === 'mirror-title')!
+  const edit = (name: string) => {
+    title.dispatchEvent(new Event('focus'))
+    title.textContent = name
+    title.dispatchEvent(new Event('blur'))
+  }
+  ed.readOnly = true
+  handle.refreshVisual()
+  assert.equal(title.contentEditable, 'false')
+  assert.equal(title.textContent, '原名')
+  edit('禁止改名')
+  assert.deepEqual(writes, [])
+  assert.equal(title.textContent, '原名')
+  ed.readOnly = false
+  handle.refreshVisual()
+  assert.equal(title.contentEditable, 'true')
+  edit('允许改名')
+  assert.deepEqual(writes, ['允许改名'])
+  handle.dispose()
 })
 
 test('镜像原子态交互选择器放行标题槽，点击标题可进入改名', () => {

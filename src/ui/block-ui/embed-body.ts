@@ -323,7 +323,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   }
   function focusSourceEditor(edge: 'start' | 'end', x?: number): boolean {
     const ed = island?.ed
-    if (!ed) return false
+    if (!ed || ed.readOnly) return false
     hostEditor()?.clearMirrorSelection()
     if (titleHandle) {
       const focused = edge === 'start' ? titleHandle.focusStart(false) : titleHandle.focusEnd(false)
@@ -344,7 +344,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   }
   function enterMirrorFrom(dir: -1 | 1, x?: number): boolean {
     const ed = island?.ed
-    if (!ed) return false
+    if (!ed || ed.readOnly) return false
     hostEditor()?.clearMirrorSelection()
     if (dir > 0) return focusSourceEditor('start', x)
     const rows = ed.rows()
@@ -537,7 +537,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   island.root.addEventListener('dragstart', onDragAtomic, true)
   const insertChildInSource = (): boolean => {
     const ed = island?.ed
-    if (!ed) return false
+    if (!ed || ed.readOnly) return false
     // 岛里可能还留着上一次编辑的光标；这一步从宿主蓝框出发，撤销要回蓝框而不是那处旧光标
     ed.setSel(null)
     return ed.insert.insertChild(target.id) !== null
@@ -577,6 +577,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     deps.onFocus(outer)
   }
   let hugHandle: MirrorHugRingHandle | null = null
+  const edgeActive = (): boolean => !island?.ed?.readOnly && mirrorAtomic()
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorTrigger
       ? mountMirrorTail({
@@ -616,7 +617,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           onMoveAdjacent: moveMirrorBoundary,
           onToggleCollapse: toggleFold,
           ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
-          isActive: () => mirrorAtomic(),
+          isActive: edgeActive,
         })
       : null
   const headHandle =
@@ -642,7 +643,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             if (focused) claimHostForEdge()
           },
           dismissMenus: deps.dismissMenus,
-          isActive: () => mirrorAtomic(),
+          isActive: edgeActive,
         })
       : null
   if (autoPage && deps.renameMirrorTarget) {
@@ -702,7 +703,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   }
   const focusSource = (): boolean => {
     const ed = island?.ed
-    if (!ed) return false
+    if (!ed || ed.readOnly) return false
     const targetBlock = deps.store.find(target.id)
     if (!targetBlock) return false
     ed.focusSelf({ preventScroll: true })
@@ -838,6 +839,14 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     return true
   }
   const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {
+    setReadOnly: (on) => {
+      const ed = island?.ed
+      if (!ed || ed.readOnly === on) return
+      ed.setReadOnly(on)
+      headHandle?.refresh()
+      tailHandle?.refresh()
+      titleHandle?.refreshVisual()
+    },
     isCollapsed: mirrorCollapsed,
     enterFrom: enterMirrorFrom,
     captureFocus: captureMirrorFocus,
@@ -854,7 +863,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     insertChildInSource,
     focusSource: (id, offset) => {
       const ed = island?.ed
-      if (!ed || !deps.store.find(id)) return false
+      if (!ed || ed.readOnly || !deps.store.find(id)) return false
       ed.reloadFromStore(true)
       if (!locate(ed.doc, id)) return false
       hostEditor()?.clearMirrorSelection()

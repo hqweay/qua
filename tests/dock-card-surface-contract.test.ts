@@ -69,6 +69,14 @@ test('卡头/卡身：40px 左右单行头、展开态发丝线、卡头/正文�
   )
 })
 
+test('只看主要内容时只收窗口自己的行头，镜像里的源行和子行仍显示正文', () => {
+  const slots = read('src/styles/slots.css')
+  const focus = slots.split('\n').filter((line) => line.startsWith(".dock-card[data-card-mode='focus'] .dock-window-editor "))
+  assert.doesNotMatch(focus.join('\n'), /\.dock-window-editor \.blk[ :]/, '后代选择器会穿入镜像编辑器')
+  const hide = focus.find((line) => line.includes(':not(.blk-embed-body)'))
+  assert.ok(hide?.includes('.dock-window-editor > .sec > .blk > :not('), '只收宿主行的行头并保留嵌入身体')
+})
+
 test('卡头按钮：热区 28×28、圆角 8px、图标 16px；收起态只留展开箭头并贴右', () => {
   const slots = read('src/styles/slots.css')
   const btn = slots.match(/\.dock-card-btn\s*\{([^}]*)\}/)
