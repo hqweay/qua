@@ -16,11 +16,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { blockSpanPlan, coveredRootClears, flatten, type BlockSpanPlan } from '../src/core/model/tree.ts'
 import type { Block, Doc } from '../src/core/model/model.ts'
-import { writeBlockContent } from '../src/core/model/model.ts'
-import { canWriteText } from '../src/core/model/types.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
+import { applyBlockSpanPlan } from '../src/core/kb/block-span.ts'
 
 const mk = (id: string, text = '', children: Block[] = []): Block => ({ id, content: textRuns(text), children })
 
@@ -34,18 +33,13 @@ function fixture(): Doc {
 const texts = (doc: Doc): string[] => flatten(doc).map((b) => plainText(b.content))
 
 /** 用真实事务落地计划（与编辑器同一形状；删除是原位软删） */
-function applyPlan(doc: Doc, plan: BlockSpanPlan): void {
+function applyPlan(doc: Doc, plan: BlockSpanPlan): BlockStore {
   const store = new BlockStore(JSON.parse(JSON.stringify(doc.roots)) as Block[])
   const kb = new MemoryKb(store)
-  kb.tx((tx) => {
-    tx.patch(plan.headId, (b) => writeBlockContent(b, plan.content))
-    for (const id of plan.removeIds) {
-      const b = store.find(id)
-      if (b && canWriteText(b)) tx.patch(id, (x) => writeBlockContent(x, []))
-      tx.remove(id)
-    }
-  })
+  const applied = kb.tx((tx) => applyBlockSpanPlan(tx, plan))
+  store.record(applied.undo, null, 'delete', Date.now())
   doc.roots = store.blocks
+  return store
 }
 
 test('blockSpanPlan：首块前半 ＋ 末块后半拼成一块，中间的连子树一起退场', () => {
@@ -59,6 +53,60 @@ test('blockSpanPlan：首块前半 ＋ 末块后半拼成一块，中间的连�
 
   applyPlan(doc, plan)
   assert.deepEqual(texts(doc), ['AACC', 'DDDD'], '首尾拼接；b 连子树消失')
+})
+
+test('blockSpanPlan：替换多块选区时搬尾段注释并平移锚点，事务 undo/redo 原样往返', () => {
+  const head = mk('head', 'keepDROP')
+  head.annos = [{ id: 'head-note', range: { start: 0, end: 4 }, quote: { exact: 'keep', prefix: '', suffix: 'DROP' } }]
+  const middle = mk('middle', 'MIDDLE')
+  const tail = mk('tail', 'DROP')
+  tail.content.push({ t: 'ref', id: 'tail-atom', to: 'target-tail' }, ...textRuns('tail'))
+  tail.annos = [
+    { id: 'removed-tail-note', range: { start: 0, end: 4 }, quote: { exact: 'DROP', prefix: '', suffix: '' } },
+    { id: 'tail-note', range: { start: 5, end: 9 }, quote: { exact: 'tail', prefix: '', suffix: '' } },
+  ]
+  const doc: Doc = { roots: [head, middle, tail] }
+  const before = JSON.parse(JSON.stringify(doc.roots)) as Block[]
+  const stateOf = (block: Block) => ({
+    id: block.id,
+    text: plainText(block.content),
+    atomIds: block.content.filter((run) => run.t !== 'text').map((run) => run.id),
+    annos: block.annos ?? [],
+    deleted: Boolean(block.props?._deletedAt),
+  })
+  const beforeState = before.map(stateOf)
+  const plan = blockSpanPlan(doc, head.id, 4, tail.id, 4, textRuns('X'))
+  assert.ok(plan)
+  assert.equal(plainText(plan.content), 'keepXtail')
+  assert.deepEqual(plan.content.filter((run) => run.t !== 'text').map((run) => run.id), ['tail-atom'])
+  assert.deepEqual(plan.tailAnnos.map((anno) => ({ id: anno.id, range: anno.range })), [
+    { id: 'tail-note', range: { start: 6, end: 10 } },
+  ])
+
+  const store = applyPlan(doc, plan)
+  const active = store.find('head')!
+  assert.deepEqual(active.annos?.map((anno) => ({ id: anno.id, range: anno.range })), [
+    { id: 'head-note', range: { start: 0, end: 4 } },
+    { id: 'tail-note', range: { start: 6, end: 10 } },
+  ])
+  assert.deepEqual(active.content.filter((run) => run.t !== 'text').map((run) => run.id), ['tail-atom'])
+  assert.equal(store.index.all.get('middle')?.props?._deletedAt !== undefined, true)
+  assert.equal(store.index.all.get('tail')?.props?._deletedAt !== undefined, true)
+  assert.deepEqual(
+    store.index.all.get('tail')?.annos?.map((anno) => ({ id: anno.id, range: anno.range })),
+    [{ id: 'removed-tail-note', range: { start: 0, end: 4 } }],
+    'only the moved suffix annotation leaves its soft-deleted host',
+  )
+
+  store.undo('test', null)
+  assert.deepEqual(['head', 'middle', 'tail'].map((id) => stateOf(store.index.all.get(id)!)), beforeState, 'undo restores original content, atomic ids, and anno ownership')
+  store.redo('test', null)
+  assert.deepEqual(
+    store.find('head')?.annos?.map((anno) => ({ id: anno.id, range: anno.range })),
+    [{ id: 'head-note', range: { start: 0, end: 4 } }, { id: 'tail-note', range: { start: 6, end: 10 } }],
+    'redo restores the merged annotation anchor',
+  )
+  assert.deepEqual(store.index.all.get('tail')?.annos?.map((anno) => anno.id), ['removed-tail-note'], 'selected-content anno stays with its soft-deleted row')
 })
 
 test('blockSpanPlan：选到下一块开头 ⇒ 下一块整块没掉，它的文字接管首块', () => {

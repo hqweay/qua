@@ -1256,13 +1256,22 @@ export function prevPlaceholder(doc: Doc, id: string): { removed: string } | nul
 export interface BlockSpanPlan {
   /** 拼接后的落点（保首块 id，撤销与锚点都靠它） */
   headId: string
-  /** 首块前半 ＋ 末块后半 */
+  /** 首块前缀 ＋ replacement ＋ 末块后缀 */
   content: Run[]
+  /** 末块后缀保留的注释，range 已移到合并后正文 */
+  tailAnnos: Anno[]
   /** 要退场的块（**从前往后**，含末块）；子树随各自的操作根一起走 */
   removeIds: string[]
 }
 
-export function blockSpanPlan(doc: Doc, startId: string, startOff: number, endId: string, endOff: number): BlockSpanPlan | null {
+export function blockSpanPlan(
+  doc: Doc,
+  startId: string,
+  startOff: number,
+  endId: string,
+  endOff: number,
+  replacement: readonly Run[] = [],
+): BlockSpanPlan | null {
   const all = flatten(doc)
   const i = all.findIndex((b) => b.id === startId)
   const j = all.findIndex((b) => b.id === endId)
@@ -1310,9 +1319,17 @@ export function blockSpanPlan(doc: Doc, startId: string, startOff: number, endId
    * 首块前半 ＋ 末块后半：原子的归属按切点自然分家（要么整枚在前半、要么整枚在后半）。
    * 首块的子树保留（选区不含它们）；被删掉的那些块连子树一起退场。
    */
+  const headPrefix = sliceRuns(head.content, 0, startOff)
+  const tailSuffix = sliceRuns(tail.content, endOff, plainLen(tail.content))
+  const replacementRuns = [...replacement]
+  const tailAnnoStart = Math.max(0, Math.min(endOff, plainLen(tail.content)))
   return {
     headId: head.id,
-    content: joinRuns(sliceRuns(head.content, 0, startOff), sliceRuns(tail.content, endOff, plainLen(tail.content))),
+    content: joinRuns(joinRuns(headPrefix, replacementRuns), tailSuffix),
+    tailAnnos: shiftAnnos(
+      splitAnnos(tail.annos, tailAnnoStart).right,
+      plainLen(headPrefix) + plainLen(replacementRuns),
+    ),
     // 区间里早先删过的行已经不在了，再删一次找不到块
     removeIds: list.slice(from + 1, to + 1).filter((b) => !isDeleted(b)).map((b) => b.id),
   }

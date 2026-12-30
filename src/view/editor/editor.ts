@@ -137,6 +137,7 @@ import {
 } from '../../core/model/runs.ts'
 import { refRunKind, type RefFlavor } from '../../core/model/ref-flavor.ts'
 import { ensureNoteInTx } from '../../core/kb/ensure-note.ts'
+import { applyBlockSpanPlan } from '../../core/kb/block-span.ts'
 import type { NotePair } from '../../core/relations/annotates.ts'
 import { type OpenAction, type SecLayout, type ShellCol } from '../../core/index.ts'
 export type { SecLayout }
@@ -4308,21 +4309,38 @@ export class BlockEditor {
   }
 
   /**
-   * **收掉一个跨块选区**：把首块前半 ＋ 末块后半拼成一块。
+   * **处理一个跨块文本选区**：保留首块前缀与末块后缀，可在中间插入 replacement runs。
    *
-   * 为什么要单独一步：`syncFromDom` 只同步「光标所在的那一块」。
-   * 跨块选区上按删除/打字时，浏览器会把整段内容一起删掉，
-   * 但模型里那些块**一个都没少** ⇒ 重渲染后它们又全回来了（看着像删除没生效）。
+   * `syncFromDom` 只同步「光标所在的那一块」。beforeinput 还能读到完整模型范围，
+   * 所以替换内容与被选区覆盖的块必须在同一事务里写入。
    *
-   * @param inputType 触发这次收拢的 inputType（`deleteContent*`／`deleteByCut` 时走块档回落）
+   * @param inputType 触发这次收拢的 inputType（删除时允许覆盖行回落）
+   * @param replacement 选区替换内容；缺省或空数组表示删除
+   * @param selection 可选的调用时选区快照，供异步粘贴使用
    * @returns 收拢之后光标应落到的块 id；`null` ＝ 这不是一个该在模型里收的选区
    */
-  collapseSelection(inputType?: string, opts: { standalone?: boolean } = {}): string | null {
-    const s = this.sel
+  collapseSelection(
+    inputType?: string,
+    opts: { standalone?: boolean } = {},
+    replacement: readonly InlineRun[] = [],
+    selection: Sel | null = this.sel,
+  ): string | null {
+    const s = selection
     if (!s) return null
     const r = normSel(this.doc, s)
     if (r.startBlock === r.endBlock) return null
-    const plan = blockSpanPlan(this.doc, r.startBlock, r.startOff, r.endBlock, r.endOff)
+    const head = locate(this.doc, r.startBlock)?.block
+    if (!head) return null
+    const replacementRuns = inputType === 'insertText' || inputType === 'insertReplacementText' || inputType === 'insertFromComposition'
+      ? replacement.map((run) => {
+          if (run.t !== 'text' || run.marks !== undefined) return run
+          const right = r.startOff < plainLen(head.content) ? runAtCell(head.content, r.startOff) : null
+          const left = r.startOff > 0 ? runAtCell(head.content, r.startOff - 1) : null
+          const marks = right?.t === 'text' ? right.marks : left?.t === 'text' ? left.marks : undefined
+          return marks ? { ...run, marks } : run
+        })
+      : replacement
+    const plan = blockSpanPlan(this.doc, r.startBlock, r.startOff, r.endBlock, r.endOff, replacementRuns)
     if (!plan) {
       /**
        * **拼不起来也要删干净**：跨父块（比如从页名选到孙块）或不许改正文的段根
@@ -4346,18 +4364,14 @@ export class BlockEditor {
      */
     withEditMotion(this, () => {
       this.write((tx) => {
-        tx.patch(plan.headId, (b) => writeBlockContent(b, plan.content))
-        for (const id of plan.removeIds) {
-          const b = this.store.find(id)
-          if (b && canWriteText(b)) tx.patch(id, (x) => writeBlockContent(x, []))
-          tx.remove(id)
-        }
+        applyBlockSpanPlan(tx, plan)
       })
-      this.finishUndoEntry('delete', Date.now(), opts)
+      this.finishUndoEntry(inputType?.startsWith('insert') ? 'insert' : 'delete', Date.now(), opts)
       const loc = locate(this.doc, caretId)
-      this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
+      const caretOff = Math.min(r.startOff + plainLen(replacementRuns), loc ? plainLen(loc.block.content) : 0)
+      this.sel = loc ? { aBlock: caretId, aOff: caretOff, hBlock: caretId, hOff: caretOff } : null
       this.renderAll()
-      this.placeCaret(caretId, Math.min(r.startOff, loc ? plainLen(loc.block.content) : 0))
+      this.placeCaret(caretId, caretOff)
       // 先写 sel 再 placeCaret 同一位置时 placeCaret 的变更判定吞通知 ⇒ 这里直接宣布
       this.events.selChange?.()
       this.emitChange('struct')
@@ -5961,14 +5975,12 @@ export class BlockEditor {
       deleteOverCaretAnchor: () => this.deleteOverCaretAnchor(),
       insertTextAtCaret: (text) => this.insertTextAtCaret(text),
       /**
-       * 输入记号（空格边界认引述／行样式，逐字第三笔认分割线）：先同步选区再问
-       * 判据 —— `beforeinput` 这一刻模型选区通常已由 `selectionchange` 更新，
-       * 但那是旁证不是保证（Chrome 在插入前后派发顺序不稳）；同步一次是幂等的。
+       * 输入记号（空格边界认引述／行样式，逐字第三笔认分割线）：事件入口已同步选区，
+       * 这里按同一份模型判据处理，不另做一次全量选区同步。
        * 哪一笔字符问哪条判据在编辑器里分：空白走空格边界，单字符 `-`／`*`／`_`
        * 才问分割线，其余字符在这里直接放行（不碰模型）。
        */
       inputMarker: (data) => {
-        this.syncSel()
         if (data.trim() === '') return tryQuoteMarker(this) || tryStyleMarker(this) || tryCardMarker(this, data)
         if ('>》＞}｝'.includes(data)) return tryCardMarker(this, data)
         if (data === '{' || data === '｛') return braceCloze(this)
@@ -5979,7 +5991,17 @@ export class BlockEditor {
       commitEdit: (id) => {
         this.commitEdit(id)
       },
-      collapseSelection: (inputType) => this.collapseSelection(inputType),
+      collapseSelection: (inputType, opts, replacement, selection) => this.collapseSelection(inputType, opts, replacement, selection),
+      selectionSnapshot: () => this.sel,
+      restoreSelection: (selection, restoreCaret = true) => {
+        const r = normSel(this.doc, selection)
+        const rows = flatten(this.doc)
+        const from = rows.findIndex((block) => block.id === r.startBlock)
+        const to = rows.findIndex((block) => block.id === r.endBlock)
+        const ids = from >= 0 && to >= from ? rows.slice(from, to + 1).map((block) => block.id) : [r.startBlock, r.endBlock]
+        for (const id of ids) this.render.renderBlock(id, true)
+        this.setSel(restoreCaret ? selection : null)
+      },
       syncFromDom: (id, re) => this.syncFromDom(id, re),
       caretAtAtomEdge: (blockId, tx, x, y) => this.caretAtAtomEdge(blockId, tx, x, y),
       caretInsideAtom: (blockId, tx, x, y) => this.caretInsideAtom(blockId, tx, x, y),

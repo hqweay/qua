@@ -43,6 +43,7 @@ import {
   type Block,
   type Doc,
   type Located,
+  type Sel,
 } from '../../core/index.ts'
 import {
   joinRuns,
@@ -59,16 +60,31 @@ import { freshInlineLines, inlinePayloadFromHtml } from './clipboard-flavor.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
+import { inlineSelectionSnapshot } from './clipboard-selection.ts'
+import { shiftAnnos, splitAnnos } from '../../core/model/annos.ts'
 import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
 import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
 import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
 
+export interface PasteTarget {
+  blockId: string
+  offset: number
+  cut: { from: number; to: number } | null
+  selection: Sel | null
+  selectionFingerprint: string
+}
+type PasteRunTarget = Pick<PasteTarget, 'blockId' | 'offset' | 'cut' | 'selection'>
+
 export class ClipboardOps {
-  constructor(private readonly ed: BlockEditor) {}
+  private readonly ed: BlockEditor
+
+  constructor(ed: BlockEditor) {
+    this.ed = ed
+  }
 
   /** 粘贴落点：光标处；同块内有区间选中时顺带给出要**替换**的范围（与 Enter 的同块删选区同判据） */
-  pasteTarget(): { blockId: string; offset: number; cut: { from: number; to: number } | null } | null {
+  pasteTarget(): PasteTarget | null {
     const blockId = this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
     if (!blockId) return null
     /**
@@ -83,7 +99,44 @@ export class ClipboardOps {
       s && s.aBlock === blockId && s.hBlock === blockId && s.aOff !== s.hOff
         ? { from: Math.min(s.aOff, s.hOff), to: Math.max(s.aOff, s.hOff) }
         : null
-    return { blockId, offset: s?.aOff ?? 0, cut }
+    const selection = s ? { ...s } : null
+    const snapshot = s && s.aBlock !== s.hBlock
+      ? inlineSelectionSnapshot(this.ed.doc, s, (id) => this.ed.store.find(id))
+      : null
+    const selectionFingerprint = snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
+    return { blockId, offset: s?.aOff ?? 0, cut, selection, selectionFingerprint }
+  }
+
+  /** Cross-block text paste uses the model selection captured before async clipboard work. */
+  private crossSelection(selection?: Sel | null): Sel | null {
+    const s = selection === undefined ? this.ed.sel : selection
+    return s && s.aBlock !== s.hBlock ? s : null
+  }
+
+  private replaceCrossSelection(runs: readonly InlineRun[], selection?: Sel | null): boolean {
+    const s = this.crossSelection(selection)
+    return s !== null && this.ed.collapseSelection('insertFromPaste', {}, runs, s) !== null
+  }
+
+  private pasteLinesOverCrossSelection(lines: readonly (readonly InlineRun[])[], selection: Sel): boolean {
+    if (lines.every((line) => line.every((r) => r.t === 'text' && r.v === ''))) return false
+    if (lines.length === 1) return this.replaceCrossSelection(lines[0] ?? [], selection)
+    this.ed.beginUndoGroup()
+    let id: string | null = null
+    try {
+      id = this.ed.collapseSelection('insertFromPaste', {}, [], selection)
+      if (!id) {
+        return false
+      }
+      const caret = this.ed.sel
+      const loc = caret && locate(this.ed.doc, id)
+      if (!loc || !caret) throw new Error('cross-block paste head disappeared')
+      this.pasteRunLinesAt(loc, caret.aOff, caret.aOff, lines)
+      return true
+    } finally {
+      if (id) this.ed.endUndoGroup('insert')
+      else this.ed.abortUndoGroup()
+    }
   }
 
   pasteAt(id: string, offset: number, text: string, cut?: { from: number; to: number } | null, opts?: { inlineMarkdown?: boolean }): void {
@@ -114,7 +167,13 @@ export class ClipboardOps {
      * 在 `inlineRunsForLine` 里退回字面，记号不被吞。
      */
     const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
-    this.pasteRunLinesAt(loc, at, cutTo, lines.map(lineRuns))
+    const runs = lines.map(lineRuns)
+    const selection = this.crossSelection()
+    if (selection) {
+      this.pasteLinesOverCrossSelection(runs, selection)
+      return
+    }
+    this.pasteRunLinesAt(loc, at, cutTo, runs)
   }
 
   /**
@@ -123,7 +182,7 @@ export class ClipboardOps {
    * 目标身份（`to`/`flavor`/`anchor`）原样保留。
    */
   pasteInlineRuns(
-    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    target: PasteRunTarget,
     lines: readonly (readonly InlineRun[])[],
   ): 'pasted' | 'gone' | 'refused' {
     const loc = locate(this.ed.doc, target.blockId)
@@ -131,6 +190,8 @@ export class ClipboardOps {
     if (!canWriteText(loc.block)) return 'refused'
     const fresh = freshInlineLines(lines)
     if (fresh.every((line) => line.length === 0)) return 'pasted'
+    const selection = this.crossSelection(target.selection)
+    if (selection) return this.pasteLinesOverCrossSelection(fresh, selection) ? 'pasted' : 'refused'
     const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
     this.pasteRunLinesAt(loc, at, cutTo, fresh)
@@ -169,7 +230,12 @@ export class ClipboardOps {
         const last = created[created.length - 1]!
         // 这是**刚造出来、还没进树**的新块（上面 `mkBlock` 那批）⇒ 不走内容写入入口，
         // 它的内容随构造一次给定；那里管的是「改写一个已经存在的地址」
+        const tailOffset = plainLen(last.content)
         if (tail.length > 0) writeBlockContent(last, joinRuns(last.content, tail))
+        const tailAnnos = splitAnnos(loc.block.annos, cutTo).right
+        const movedAnnoIds = new Set(tailAnnos.map((anno) => anno.id))
+        const shiftedTailAnnos = shiftAnnos(tailAnnos, tailOffset)
+        if (shiftedTailAnnos.length > 0) last.annos = shiftedTailAnnos
         const list = loc.parent ? loc.parent.children : this.ed.doc.roots
         /**
          * 落点与 `insertBlockAfter` 同一条规则：section 根没有兄弟位，余下行成为它的**子块**
@@ -178,7 +244,10 @@ export class ClipboardOps {
         const parentId = loc.parent ? loc.parent.id : loc.block.id
         const baseIndex = loc.parent ? list.indexOf(loc.block) + 1 : 0
         this.ed.write((tx) => {
-          tx.patch(id, (b) => writeBlockContent(b, first))
+          tx.patch(id, (b) => {
+            writeBlockContent(b, first)
+            if (movedAnnoIds.size > 0) b.annos = (b.annos ?? []).filter((anno) => !movedAnnoIds.has(anno.id))
+          })
           created.forEach((c, i) => tx.insert(c, parentId, baseIndex + i))
         })
       }
@@ -193,12 +262,23 @@ export class ClipboardOps {
 
   /** 剪贴板本身是一枚链接（浏览器复制链接的多格式味）：落成 link 原子，地址显示才取标题。 */
   pasteLinkAt(
-    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    target: PasteTarget,
     link: PasteLinkCandidate,
   ): void {
     const loc = locate(this.ed.doc, target.blockId)
     if (!loc) return
     if (!canWriteText(loc.block)) return
+    const selection = this.crossSelection(target.selection)
+    if (selection) {
+      const snapshot = inlineSelectionSnapshot(this.ed.doc, selection, (id) => this.ed.store.find(id))
+      const fingerprint = snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
+      if (!snapshot || fingerprint !== target.selectionFingerprint) return
+      const anchor = snapshot.text.trim()
+      const replacement = linkRunOf(link.url, anchor === '' ? link.text : snapshot.text)
+      const replaced = this.replaceCrossSelection([replacement], selection)
+      if (replaced && anchor === '' && link.autoTitle) this.ed.events.onPastedLinkTitle?.(replacement.id)
+      return
+    }
     const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
     const anchor = target.cut ? plainText(sliceRuns(loc.block.content, at, cutTo)).trim() : ''
@@ -461,7 +541,7 @@ export class ClipboardOps {
    * 返回 `gone` ＝ 剪切味但源块已都不在 ⇒ 调用方按纯文本降级并给一句实话。
    */
   pasteRefsAt(
-    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    target: PasteRunTarget,
     refs: ClipboardRefs,
   ): 'moved' | 'pasted' | 'gone' | 'refused' {
     if (refs.move) return this.moveClipboardRun(refs.ids, target.blockId, 'after')
@@ -469,6 +549,11 @@ export class ClipboardOps {
     if (!loc) return 'gone'
     // 只读行不落内容（与 `pasteTarget`／`pasteAt` 同一判据）
     if (!canWriteText(loc.block)) return 'refused'
+    const selection = this.crossSelection(target.selection)
+    if (selection && !refs.move && refs.ids.length === 1) {
+      const runs = refs.ids.map((rid) => this.refRunTo(rid, refs.anchor))
+      return this.replaceCrossSelection(runs, selection) ? 'pasted' : 'refused'
+    }
     /**
      * **多块引用味保住块边界**：复制了两个块，光标态粘贴就不是「两枚引用挤一行」。
      * 单个 id 仍是行内引用（往句子里放一枚引用）；非空划选仍走「替换选区」——
@@ -577,7 +662,7 @@ export class ClipboardOps {
     }
     const structured = cand.structured ?? cand.markdown ?? cand.grid
     if (structured) {
-      const r = this.pasteParsed(structured.blocks, structured.unsupported)
+      const r = this.pasteParsed(structured.blocks, structured.unsupported, { targetId: lastId })
       return r.applied ? 'pasted' : 'refused'
     }
     // 空行不落块（与光标态 pasteAt 同口径）；全空粘贴无操作、不新起块。

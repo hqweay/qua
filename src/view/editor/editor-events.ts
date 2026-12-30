@@ -23,6 +23,9 @@ import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { Run, RunWithId } from '../../core/model/runs.ts'
+import { textRuns } from '../../core/model/runs.ts'
+import type { Sel } from '../../core/model/selection.ts'
+import type { PasteTarget } from './clipboard-ops.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
 import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
@@ -90,6 +93,10 @@ function txLineAtY(tx: HTMLElement, y: number): DOMRect | null {
  *    再往上的消费者（装配层、UI 组件）不该为了读一个 `altKey` 拿到整个原生事件。
  */
 export type RefClickMods = ClickMods
+
+function sameSelection(a: Sel, b: Sel): boolean {
+  return a.aBlock === b.aBlock && a.aOff === b.aOff && a.hBlock === b.hBlock && a.hOff === b.hOff
+}
 
 /**
  * 一次「指向某块的露面」被点：**去哪**（`to`）＋ **它自己的身份**（`run`，可无）。
@@ -241,13 +248,21 @@ export interface EditorBridge {
    */
   commitEdit: (id: string) => void
   /**
-   * 收掉跨块选区（首尾拼成一块）。
+   * 收拢跨块文本选区，可插入 replacement runs；不传 replacement 表示删除。
    *
    * 返回光标应落到的块 id；`null` ＝ 当前不是一个跨块选区。
-   * 事件层在 `input` 里先调它，否则「选中多块再打字」只会删掉 DOM 里的字，
-   * 模型里那些块一块都没少。
+   * beforeinput 在原生编辑 DOM 之前调用，粘贴也可传入预先捕获的 Sel。
    */
-  collapseSelection: (inputType?: string) => string | null
+  collapseSelection: (
+    inputType?: string,
+    opts?: { standalone?: boolean },
+    replacement?: readonly Run[],
+    selection?: Sel | null,
+  ) => string | null
+  /** `syncSel` 后的模型选区；异步粘贴调用方保留自己的快照。 */
+  selectionSnapshot: () => Sel | null
+  /** 组合候选取消或捕获选区失效时，重投影模型并恢复仍有效的模型选区。 */
+  restoreSelection: (selection: Sel, restoreCaret?: boolean) => void
   /** 把某个块的 DOM 文本同步回模型；`reRender` 为 false 时不重渲染（组合期专用）*/
   syncFromDom: (id: string, reRender: boolean) => void
   /** 光标前是不是在敲一个触发词（`/`／`#`／`@`）——由装配层决定弹不弹浮层 */
@@ -257,7 +272,7 @@ export interface EditorBridge {
   /** 插入一行纯文本（多行粘贴用）；`cut` 给出同块要替换的区间（区间选中粘贴） */
   insertPlainText: (id: string, offset: number, text: string, cut?: { from: number; to: number } | null, inlineMarkdown?: boolean) => void
   /** 剪贴板本质是一枚链接（多格式 HTML/uri-list）：落成 link 原子，地址显示才自动取标题 */
-  pasteLinkAt: (target: { blockId: string; offset: number; cut: { from: number; to: number } | null }, link: PasteLinkCandidate) => void
+  pasteLinkAt: (target: PasteTarget, link: PasteLinkCandidate) => void
   /**
    * 标准 DOM 剪贴板只给纯 URL、而系统剪贴板还有浏览器私有的带标题链接格式时，
    * 装配层先补读一次（macOS Edge `titled-hyperlink` / `link-preview`）。
@@ -272,7 +287,7 @@ export interface EditorBridge {
    */
   caretPoint: () => { blockId: string; offset: number } | null
   /** 粘贴落点：光标处 + 同块区间选中的替换范围（与 `caretPoint` 同时捕获，事件层不自己读选区） */
-  pasteTarget: () => { blockId: string; offset: number; cut: { from: number; to: number } | null } | null
+  pasteTarget: () => PasteTarget | null
   /** 路由选中的结构化候选（结构化 HTML／强信号 Markdown 共用 pasteParsed 落点）；false 表示拒绝，退回字面。 */
   pasteParsedBlocks?: (blocks: readonly ParsedBlock[], unsupported: string[], targetId: string) => boolean
   /**
@@ -312,7 +327,7 @@ export interface EditorBridge {
   deleteSelectionForCut: () => boolean
   /** 粘贴一份行内切片载荷：落光标／替换块内选区，或按块选区落成新块 */
   pasteInlineRuns: (
-    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    target: PasteTarget,
     lines: readonly (readonly Run[])[],
   ) => 'pasted' | 'gone' | 'refused'
   /**
@@ -320,7 +335,7 @@ export interface EditorBridge {
    * 引用味＝落点处插引用原子。返回 `gone` ＝ 剪切味的源块已都不在（已按文本降级）。
    */
   pasteRefsAt: (
-    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    target: PasteTarget,
     refs: ClipboardRefs,
   ) => 'moved' | 'pasted' | 'gone' | 'refused'
   /**
@@ -637,6 +652,12 @@ function dividerHintAt(tx: HTMLElement, x: number, y: number): HTMLElement | nul
  * @returns 卸载函数（测试与热重载用；`BlockEditor` 在 demo 里不卸载）
  */
 export function bindEditorEvents(br: EditorBridge): () => void {
+  let compositionBase:
+    | { kind: 'block'; id: string; content: Content }
+    | { kind: 'span'; selection: Sel; anchorContent: Content; headContent: Content }
+    | { kind: 'span-committed' }
+    | null = null
+
   const c = br.container
   const off: (() => void)[] = []
   /**
@@ -727,6 +748,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(document, 'selectionchange', () => {
     const s = document.getSelection()
     if (!c.contains(s?.anchorNode ?? null)) return
+    if (compositionBase?.kind === 'span' && br.composing()) return
     // 岛（代码块／镜像）里的选区归岛自己：外层 `syncSel` 会把插入点「收回」到 `.tx`，
     // 而代码块的 `.tx` 是隐藏的 ⇒ 点进岛里打字一个字符都落不进去。
     const anchorEl = s?.anchorNode instanceof Element ? s.anchorNode : s?.anchorNode?.parentElement
@@ -771,19 +793,26 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   // 焦点离开编辑区时也要把选区同步一次：否则"最后一次点的地方"会丢
   on(c, 'beforeinput', (e: InputEvent) => {
     br.clearTagNav()
-    /**
-     * **跨块文本选区上的删除：在原生动手之前收进模型**。
-     *
-     * 原生跨块删除先改 DOM、再派发 `input`；等 `input` 时 `selectionchange` 已经把
-     * 模型选区缩成光标，`collapseSelection` 读不到那个跨块范围（实测：屏幕删了、
-     * 模型一块没少、刷新全回来）。`beforeinput` 这一刻模型还读得到完整选区 ⇒
-     * 先 `syncSel` 再从模型收拢，`preventDefault` 挡掉原生。
-     */
-    if (!br.composing() && e.inputType.startsWith('delete')) {
-      br.syncSel()
-      if (br.collapseSelection(e.inputType)) {
-        e.preventDefault()
-        return
+    if (!(compositionBase?.kind === 'span' && br.composing())) br.syncSel()
+    const selection = br.selectionSnapshot()
+    if (!br.composing() && !e.isComposing && (e.inputType.startsWith('delete') || e.inputType.startsWith('insert'))) {
+      if (selection && selection.aBlock !== selection.hBlock) {
+        if (e.inputType.startsWith('delete')) {
+          br.collapseSelection(e.inputType, {}, [], selection)
+          e.preventDefault()
+          return
+        }
+        if (isCommittedTextInput(e) && e.data !== null) {
+          const id = br.collapseSelection(e.inputType, {}, textRuns(e.data), selection)
+          if (id) br.emitTrigger(id)
+          e.preventDefault()
+          return
+        }
+        if (e.inputType.startsWith('insert')) {
+          // Refused/protected spans must not let the browser mutate DOM ahead of the model.
+          e.preventDefault()
+          return
+        }
       }
     }
     /**
@@ -858,7 +887,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       e.preventDefault()
       return
     }
-    br.syncSel()
   })
   on(c, 'mouseup', () => {
     // mouseup 后浏览器可能恢复一个非折叠 Range。块选区态由 `syncSel` 负责清掉它
@@ -1025,6 +1053,17 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     imeUndoOpen = false
     br.finishCompositionUndo(cancelled)
   }
+  const commitSpanComposition = (span: Extract<NonNullable<typeof compositionBase>, { kind: 'span' }>, data: string | null): string | null => {
+    const current = br.selectionSnapshot()
+    const stillCurrent = current !== null && sameSelection(current, span.selection) &&
+      br.blockContent(span.selection.aBlock) === span.anchorContent &&
+      br.blockContent(span.selection.hBlock) === span.headContent
+    const id = data && stillCurrent
+      ? br.collapseSelection('insertFromComposition', {}, textRuns(data), span.selection)
+      : null
+    if (!id) br.restoreSelection(span.selection, stillCurrent)
+    return id
+  }
   /* ── 输入与组合（**不打断 IME**）────────────────────── */
   on(c, 'input', (e: InputEvent) => {
     /**
@@ -1036,12 +1075,26 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * （正文会一直停在旧形状）。所以恢复信号必须在这里。
      */
     const wasComposing = br.composing()
+    const spanComposition = compositionBase?.kind === 'span' ? compositionBase : null
     if (isCommittedTextInput(e) && wasComposing) br.noteComposition('end')
+    if (spanComposition && wasComposing && isCommittedTextInput(e)) {
+      compositionBase = { kind: 'span-committed' }
+      const id = commitSpanComposition(spanComposition, e.data)
+      finishCompositionUndo(!id)
+      if (id) {
+        br.emitTrigger(id)
+        br.composedMarker()
+      }
+      return
+    }
     /**
      * ⚠️ **先收跨块选区**：浏览器会把整段内容删掉，但模型里那些块一块都没少
      *    ⇒ 不收的话重渲染时它们又全回来了（看起来像「删除没生效」）。
      * 收拢之后光标落在拼接块里，下面照常同步这一块的文本。
      */
+    // Preedit DOM is transient. The compositionend/committed-input path replaces
+    // the captured model range once; collapsing here would delete it with no text.
+    if (spanComposition && wasComposing) return
     const collapsed = br.collapseSelection(e.inputType)
     if (collapsed) {
       if (wasComposing && isCommittedTextInput(e)) finishCompositionUndo()
@@ -1080,10 +1133,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * ⚠️ 不重渲染（`renderBlock`）——组合刚结束，换 DOM 仍可能撞上浏览器的收尾；只改模型，
    *    外观交给紧随其后的那次 `syncFromDom(id, true)`。
    */
-  let compositionBase: { id: string; content: Content } | null = null
-
   on(c, 'compositionstart', () => {
     br.clearTagNav()
+    br.syncSel()
+    const selection = br.selectionSnapshot()
     // 空内容上有的输入法会连发两次 compositionstart（实测）：分组只开一次
     if (!imeUndoOpen) {
       br.beginCompositionUndo()
@@ -1091,19 +1144,43 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     br.noteComposition('start')
     const id = br.blockOf(document.getSelection()?.anchorNode ?? null)
-    compositionBase = id ? { id, content: br.blockContent(id) } : null
+    compositionBase = selection && selection.aBlock !== selection.hBlock
+      ? {
+          kind: 'span',
+          selection,
+          anchorContent: br.blockContent(selection.aBlock),
+          headContent: br.blockContent(selection.hBlock),
+        }
+      : id ? { kind: 'block', id, content: br.blockContent(id) } : null
     br.onChange()
   })
   on(c, 'compositionupdate', () => br.noteComposition('update'))
   on(c, 'compositionend', (e: CompositionEvent) => {
     br.noteComposition('end')
+    if (compositionBase?.kind === 'span-committed') {
+      compositionBase = null
+      br.onChange()
+      return
+    }
+    const span = compositionBase?.kind === 'span' ? compositionBase : null
+    if (span) {
+      compositionBase = null
+      const id = commitSpanComposition(span, e.data)
+      br.onChange()
+      finishCompositionUndo(!id)
+      if (id) {
+        br.emitTrigger(id)
+        br.composedMarker()
+      }
+      return
+    }
     const id = br.blockOf(document.getSelection()?.anchorNode ?? null)
     /**
      * 取消候选：`data === ''` ⇒ 用户没选词，正文必须回到组合前。
      * ⚠️ 判据用 `compositionBase.id === id`：光标换过块就不能拿旧块的内容往回写。
      */
-    const cancelled = compositionBase !== null && e.data === '' && id !== null && compositionBase.id === id
-    if (cancelled && compositionBase && id) br.restoreBlockContent(id, compositionBase.content)
+    const cancelled = compositionBase?.kind === 'block' && e.data === '' && id !== null && compositionBase.id === id
+    if (cancelled && compositionBase?.kind === 'block' && id) br.restoreBlockContent(id, compositionBase.content)
     compositionBase = null
     if (id) {
       br.syncSel()
