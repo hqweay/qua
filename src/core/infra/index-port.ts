@@ -30,7 +30,6 @@ import {
   type PropKind,
 } from '../props/props.ts'
 import {
-  collectPropKinds,
   isRefKind,
   relationEdgeKey,
   relationEdgesOfBlock,
@@ -299,15 +298,9 @@ export function cloneIndex(index: Index, blocksById: ReadonlyMap<string, Block>)
 export function rebuild(forest: readonly Block[]): Index {
   const idx = emptyIndex()
 
-  /**
-   * 先收定义 kind，再收边：字段定义块可能住在后面的顶层根里，
-   * 边提取时 `propKinds` 必须已经知道哪些属性是 `ref`。
-   */
-  idx.propKinds = collectPropKinds(forest)
-
-  // 块表 / 标签表 / 日记表 / 根表 / 关系边（一次先序遍历；与增量修补同一口径）。
-  // ⚠️ 遍历默认跳过被删的子树（原位软删：被删的块对索引不可见）。
+  // 字段定义和注释宿主都可能排在引用它的根之后，收齐所有根再解析边。
   for (const b of forest) indexSubtree(idx, b, b.id, null)
+  for (const id of idx.blocks.keys()) refreshRelations(idx, id)
   // 顶层 rank：`indexSubtree` 只记子孙（根的位置取决于它父级的邻居，它没有）。
   for (let i = 0; i < forest.length; i++) idx.order.set(forest[i]!.id, (i + 1) * ORDER_STEP)
   // 日期表：先序第一个赢（与 `journalDays` 同一条）；不在 `indexSubtree` 里逐块打点
@@ -355,8 +348,14 @@ export function indexInsertedSubtrees(
   }
   flushOrder(index, orderTouched, forest)
   if (journalsDirty) rebuildJournalMap(index, forest)
-  // A reference field may arrive after its users, even in a later window. Their values now contribute edges.
-  if (touched.some((id) => index.propKinds.get(id) === 'ref')) refreshAllRelations(index)
+  // 后装载的字段定义或注释宿主可能使旧块的出向边改指。
+  if (touched.some((id) =>
+    index.propKinds.get(id) === 'ref' || index.blocks.get(id)?.annos?.some((a) => index.relations.has(a.id)),
+  )) {
+    refreshAllRelations(index)
+  } else {
+    for (const id of touched) refreshRelations(index, id)
+  }
 }
 
 /* ------------------------------------------------------------ 派生缓存 */
@@ -596,16 +595,12 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
   const orderTouched = new Map<string | null, Set<string>>()
   /** 日记归属可能变了（`_date` 写 / 含日记的子树挪动、删除、恢复）⇒ 整表重建 */
   let journalsDirty = false
-  // 边的 `to` 会按 anno 反查表归一化 ⇒ 表的**成员**一变，所有指向 anno 的边都得按最终表重算。
-  // 只改 range 的打字不改变成员（hostId 不变），所以这次重算不会落到按键路径上。
-  //
-  // ⚠️ 快照**按需取**：成员只可能被 `anno` op 或 `block.exist`（删块摘表）改。
-  //    内容/属性批不付这份 O(anno) 的全表快照——打字是最高频的那一档。
-  let annoKeysBefore: Set<string> | null = null
+  // 新块入表早于它的 anno op。须在整批开始前记住宿主，单纯改区间则不必留快照。
+  const annosBefore = ops.some((op) => {
+    if (op.e === 'anno') return op.op === 'delete' || index.annos.get(op.id)?.hostId !== op.block
+    return op.e === 'block' && op.op === 'exist'
+  }) ? new Map(index.annos) : null
   for (const op of ops) {
-    if (op.e === 'anno' || (op.e === 'block' && op.op === 'exist')) {
-      annoKeysBefore ??= new Set(index.annos.keys())
-    }
     switch (op.e) {
       case 'block':
         if (op.op === 'upsert') {
@@ -667,28 +662,25 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
         }
         break
       case 'anno':
-        // anno 不产生边（边只从引用 run 提取），但它自己是引用目标：按 id 维护这张反查表
-        if (op.op === 'delete') index.annos.delete(op.id)
-        else if (op.value) index.annos.set(op.value.id, { hostId: op.block, anno: op.value })
+        // 拆并块时新宿主可能先认领同一个 id，旧宿主只能摘自己的记录。
+        if (op.op === 'delete') {
+          if (index.annos.get(op.id)?.hostId === op.block) index.annos.delete(op.id)
+        } else if (op.value && index.blocks.has(op.block)) {
+          index.annos.set(op.value.id, { hostId: op.block, anno: op.value })
+        }
         break
     }
   }
   flushOrder(index, orderTouched, forest)
   if (journalsDirty) rebuildJournalMap(index, forest)
-  if (annoKeysBefore !== null) {
-    let annoKeysChanged = annoKeysBefore.size !== index.annos.size
-    if (!annoKeysChanged) {
-      for (const k of annoKeysBefore) {
-        if (!index.annos.has(k)) {
-          annoKeysChanged = true
-          break
-        }
-      }
-    }
-    // `applyBlockDelete` 也会摘表，同样在这里被捕获；与全量重算用同一份最终表
-    if (annoKeysChanged) refreshAllRelations(index)
-  }
+  if (annosBefore && !sameAnnoHosts(annosBefore, index.annos)) refreshAllRelations(index)
   return index
+}
+
+function sameAnnoHosts(before: Index['annos'], after: Index['annos']): boolean {
+  if (before.size !== after.size) return false
+  for (const [id, rec] of before) if (after.get(id)?.hostId !== rec.hostId) return false
+  return true
 }
 
 /**
@@ -723,7 +715,7 @@ function applyBlockUpsert(
   }
   const block = findInForest(forest, id)
   if (!block) return
-  indexSubtree(index, block, rootId, parent)
+  for (const bid of indexSubtree(index, block, rootId, parent)) refreshRelations(index, bid)
   // 新子树：子孙的 rank 由 `indexSubtree` 记；根的 rank 取决于父级邻居，批次末尾统一放
   markOrderTouched(orderTouched, parent, id)
 }
@@ -1043,7 +1035,7 @@ function refreshVisibility(index: Index, blockId: string, forest: readonly Block
    * 而全量重建会给出真实父。这条正是等式断言抓到的那种「哪一层都不报错」的分叉。
    */
   const rootId = parentId === null ? blockId : (index.rootOf.get(parentId) ?? blockId)
-  indexSubtree(index, block, rootId, parentId)
+  for (const id of indexSubtree(index, block, rootId, parentId)) refreshRelations(index, id)
   /**
    * 恢复的子树里如果带字段定义，别处使用该字段的属性值也要重新变成关系边
    * （它们退场时 `propKinds` 被摘掉了）；带标签类同理 —— 指向它的 `#名` 边
@@ -1123,14 +1115,8 @@ function walkSubtreeIncludingDeleted(root: Block): string[] {
 
 /** 把一棵子树写进索引（与 `rebuild` 同一口径：先序；`rootId` ＝ 它所在的顶层块） */
 function indexSubtree(index: Index, root: Block, rootId: string, parentId: string | null): string[] {
-  /**
-   * **两趟**：先把块/名字/定义 kind 都写进去，再收关系边。
-   * 关系边要读 `propKinds`，而字段定义块可能就在这棵子树里、甚至排在使用者后面。
-   *
-   * ⚠️ 日期表不在这里打点：它有「谁先序第一」这条全局判据，由 `applyOps` 末尾
-   *    （或 `rebuild`）整表重建；这里逐块写入反而会造出第二个答案。
-   */
-  const visited: Block[] = []
+  // 关系边由调用方在该批宿主和字段定义都入表后收取。
+  const visited: string[] = []
   walkForest([root], (b, ctx) => {
     index.blocks.set(b.id, b)
     index.rootOf.set(b.id, rootId)
@@ -1154,12 +1140,8 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
       if (hasList(b, 'tag') && !index.tags.has(name)) index.tags.set(name, b.id)
     }
     for (const a of b.annos ?? []) index.annos.set(a.id, { hostId: b.id, anno: a })
-    visited.push(b)
+    visited.push(b.id)
   })
-  for (const b of visited) {
-    removeOutgoing(index, b.id)
-    for (const e of relationEdgesOfBlock(b, index.propKinds, index.annos)) addEdge(index, e)
-  }
   /**
    * **全部块表**（含被软删的）：与可见那趟分开走。
    *
@@ -1178,7 +1160,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
   )
   // 先序 rank：只记子孙（含软删兄弟）；根的位置取决于父级邻居，批次末尾由 `flushOrder` 放
   assignSubtreeRanks(index.order, root)
-  return visited.map((b) => b.id)
+  return visited
 }
 
 /* ------------------------------------------------------------ 查询 */

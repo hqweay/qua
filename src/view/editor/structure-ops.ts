@@ -55,7 +55,7 @@ import {
   type MergePlan,
   type MovePlan,
 } from '../../core/index.ts'
-import { mapAnnos, splitAnnos } from '../../core/model/annos.ts'
+import { splitAnnos } from '../../core/model/annos.ts'
 import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import { applyMergePlanInTx } from '../../core/kb/merge.ts'
@@ -170,21 +170,15 @@ export class StructOps {
   ): { caret: { id: string; off: number } | null } | null {
     const blk = this.ed.store.find(id)
     if (!blk) return null
-    // 同块选区先删：只在**内存**里切掉，切点收回到选区起点——
-    // 删与拆最终只落**一次**内容写入（两次 patch 会把同一件事记成两段碎账）
-    let content = blk.content
-    let annos = blk.annos
-    if (cut) {
-      const from = Math.max(0, Math.min(cut.from, plainLen(content)))
-      const to = Math.max(from, Math.min(cut.to, plainLen(content)))
-      const after = spliceRuns(content, from, to, '')
-      if (annos?.length) annos = mapAnnos(content, after, annos)
-      content = after
-      offset = from
-    }
-    offset = Math.min(offset, plainLen(content))
     const loc = locate(this.ed.doc, id)
     if (!loc) return null
+    // 首尾插空、反缩进和退出清单都不拆正文。先在同笔事务里删选区，出口只比较最终值。
+    if (cut) {
+      tx.patch(id, (b) => writeBlockContent(b, spliceRuns(b.content, cut.from, cut.to, '')))
+      offset = Math.max(0, cut.from)
+    }
+    const { content, annos } = blk
+    offset = Math.min(offset, plainLen(content))
 
     // 空清单项按 Enter 退出勾选形状（删槽位与值，不造下一项）；有子块的块仍按结构 Enter 处理
     if (isChecklistBlock(loc.block) && plainLen(content) === 0 && !hasLiveChildren(loc.block)) {
