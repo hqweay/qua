@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb, applyRowWrites, readContentRows, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows } from '../src/kernel/library/reads.ts'
+import { rowsToWorkspace, workspaceToRowWrites } from '../src/core/storage/db-rows.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { Workset } from '../src/core/storage/workset.ts'
@@ -29,7 +30,7 @@ import { canonicalSpec } from '../src/core/query/query-view.ts'
 import { evaluateQuery, evaluateQueryIds, evaluateQueryPage, evaluateQueryPageIds, isQuerySpec, needsForestWalk, QuerySiteUnavailableError } from '../src/core/query/query.ts'
 import { QueryCursorError, QueryPaginator, type CandidateSource, type QueryStreamSession } from '../src/core/query/stream.ts'
 import { openQuerySession } from '../src/core/infra/index-port.ts'
-import { mkBlock, rebuild, type QuerySpec } from '../src/core/index.ts'
+import { mkBlock, mkQueryBlock, readSpec, rebuild, type QuerySpec } from '../src/core/index.ts'
 
 const dirs: string[] = []
 process.on('exit', () => {
@@ -473,6 +474,22 @@ test('QuerySession.page：非正与非有限 limit 的分页结果匹配整库',
     }
     const expected = kb.query(spec, {}).map((hit) => hit.blockId)
     assert.deepEqual(actual, expected, `paged limit ${String(limit)} must match full query`)
+  }
+})
+
+test('查询块保存重载：显式零 random seed 保持顺序契约', () => {
+  const query = mkQueryBlock({
+    name: 'seeded random',
+    spec: { where: { text: { nonempty: true } }, sort: [{ by: 'random', dir: 'asc', seed: 0 }] },
+  })
+  const { db, close } = tmp()
+  try {
+    applyRowWrites(db, workspaceToRowWrites({ blocks: [query], activeId: query.id, savedAt: 1 }))
+    const reloaded = rowsToWorkspace(readContentRows(db)).blocks.find((b) => b.id === query.id)
+    assert.ok(reloaded)
+    assert.deepEqual(readSpec(reloaded)?.sort, [{ by: 'random', dir: 'asc', seed: 0 }])
+  } finally {
+    close()
   }
 })
 

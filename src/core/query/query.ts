@@ -1441,9 +1441,20 @@ function compareOp(v: unknown, op: PropOp, today: string | undefined): boolean {
 /** 日期/日期时刻前缀（月粒度也认：`2026-12`） */
 const DATE_PREFIX = /^\d{4}-\d{2}(-\d{2})?/
 
-/** 不是相对值形状的任意值放行；带 `rel` 的对象必须是 `{rel:{days:<整数>}}` */
-function isValidRelativeValue(v: unknown): boolean {
-  if (v === null || typeof v !== 'object' || Array.isArray(v) || !('rel' in v)) return true
+function isValidComparisonValue(v: unknown): boolean {
+  if (typeof v === 'number') return Number.isFinite(v)
+  if (v === null || typeof v !== 'object') return true
+  if (Array.isArray(v) || !('rel' in v)) {
+    // JSON 会把非有限数静默写成 null。字面量可任意嵌套，迭代检查避免耗尽调用栈。
+    const pending = new Set([v])
+    for (const obj of pending) {
+      for (const value of Object.values(obj)) {
+        if (typeof value === 'number' && !Number.isFinite(value)) return false
+        if (value !== null && typeof value === 'object') pending.add(value)
+      }
+    }
+    return true
+  }
   const keys = Object.keys(v)
   if (keys.length !== 1 || keys[0] !== 'rel') return false
   const rel = v.rel
@@ -1630,7 +1641,7 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
     const value = op[opKey]
     if ((opKey === 'exists' || opKey === 'empty') && typeof value !== 'boolean') return false
     if (opKey === 'contains' && typeof value !== 'string') return false
-    if (opKey !== 'exists' && opKey !== 'empty' && opKey !== 'contains' && !isValidRelativeValue(value)) return false
+    if (opKey !== 'exists' && opKey !== 'empty' && opKey !== 'contains' && !isValidComparisonValue(value)) return false
     const allowed = systemFieldOf(op.id)?.ops as readonly FieldOp[] | undefined
     return allowed === undefined || allowed.includes(opKey)
   }

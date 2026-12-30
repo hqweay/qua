@@ -17,7 +17,7 @@
 import { matchWords } from '../search/content-match.ts'
 import { literalOf, type DraftOp } from './query-draft.ts'
 import { normMarks, type Marks } from '../model/runs.ts'
-import { isRoleKind, relativeDaysOf, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
+import { isQueryNode, isRoleKind, relativeDaysOf, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
 import type { RelationPath } from './relation-path.ts'
 import { isTagPath, type TagPath } from './tag-paths.ts'
 import type { RefKind } from '../relations/relations.ts'
@@ -524,13 +524,8 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
   // 空输入框＝还没填；「等于空串」由 `literalText` 写成 `""`，不是空输入
   if (v.trim() === '') return null
   if (op === 'contains') return { prop: { id: row.field, contains: v } }
-  const lit = literalOf(v)
-  if (op === 'eq') return { prop: { id: row.field, eq: lit } }
-  if (op === 'neq') return { prop: { id: row.field, neq: lit } }
-  if (op === 'gt') return { prop: { id: row.field, gt: lit } }
-  if (op === 'gte') return { prop: { id: row.field, gte: lit } }
-  if (op === 'lt') return { prop: { id: row.field, lt: lit } }
-  return { prop: { id: row.field, lte: lit } }
+  const node = { prop: { id: row.field, [op]: literalOf(v) } }
+  return isQueryNode(node) ? node : null
 }
 
 /** 树节点 → 条件；没填完的行返回 `null` */

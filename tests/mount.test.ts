@@ -51,6 +51,7 @@ import {
 } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import type { QueryNode, QuerySpec } from '../src/core/query/query.ts'
+import { rowsOfBlock, rowsToWorkspace } from '../src/core/storage/db-rows.ts'
 
 const b = (id: string, text: string, extra: Partial<Block> = {}): Block => ({
   id,
@@ -976,6 +977,41 @@ test('原地物化＋部分标记：没标记带位的物化栏与缺失来源�
   }
   const ids = mountEntriesOf(host, { now: NOW }).map((e) => e.id)
   assert.deepEqual(ids, ['same', 'refs', 'notes', 'mentions'], '没有标记的物化栏与「重排后才出现的来源」同一落点')
+})
+
+test('addLocalTab：拒绝不可落盘的条件和 SQL，已有栏不被替换', () => {
+  const f = renameFixture([local('t1', '已有栏')])
+  const host = { kind: 'block', blockId: 'h' } as const
+  const invalid = [
+    { ...spec, limit: Infinity },
+    { ...spec, sort: [{ by: 'random', dir: 'asc', seed: NaN }] },
+    { where: { prop: { id: 'p', eq: -Infinity } } },
+    { where: { text: '' } },
+    { kind: 'sql', sql: 'SELECT 1' },
+    { ...spec, kind: 'sql', sql: 'SELECT 1' },
+  ]
+  for (const raw of invalid) {
+    assert.equal(f.commands.addLocalTab(host, '新栏', raw as QuerySpec), '')
+  }
+  assert.equal(f.writes.length, 0)
+  assert.deepEqual(f.list().map((e) => e.id), ['t1'])
+})
+
+test('addLocalTab：合法的零值、随机种子和属性条件经块行编解码原样读回', () => {
+  const f = renameFixture([])
+  const source: QuerySpec = {
+    where: { all: [{ prop: { id: 'p', eq: 0 } }, { prop: { id: '_date', gte: { rel: { days: -1 } } } }] },
+    sort: [{ by: 'random', dir: 'asc', seed: 0 }],
+    limit: 0,
+  }
+  assert.ok(f.commands.addLocalTab({ kind: 'block', blockId: 'h' }, '新栏', source))
+  assert.equal(f.writes.length, 1)
+  const host = b('h', '宿主', { props: { [MOUNTS_PROP]: f.list() } })
+  const { block, props, aliases, lists } = rowsOfBlock(host, { parent: null, ord: 'a0' })
+  const back = rowsToWorkspace({ blocks: [block], props, aliases, lists, meta: {} })
+  const [tab] = readMounts(back.blocks[0])
+  assert.ok(tab?.kind === 'local')
+  assert.deepEqual(tab.spec, source)
 })
 
 test('U17.5 命令面：物化撞位置标记 ⇒ 顶进原位（一次写入，不与标记同 id 共存）', () => {

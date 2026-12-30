@@ -8,7 +8,7 @@
  *     命令层不自己判「是不是日记」—— 两处各判一次，「这一栏写哪」就有两个答案。
  */
 import {
-  canonicalSpec,
+  canonicalQuerySource,
   canonicalViews,
   journalDate,
   mkTabId,
@@ -79,8 +79,9 @@ export function mountCommands(
     addLocalTab: (host, label, spec, views, activeView, id) => {
       if (!editable(host)) return ''
       const name = label.trim()
-      if (name === '' || !spec || typeof spec !== 'object' || !spec.where) return ''
-      const canon = canonicalSpec(spec)
+      if (name === '') return ''
+      const canon = canonicalQuerySource(spec)
+      if (!canon || !('where' in canon)) return ''
       const source: Source = { kind: 'query', spec: canon }
       const list = canonicalViews(views ?? [], source)
       // 指定 id 撞**位置标记**（内置栏被物化时）⇒ local 顶进那条标记的原位：

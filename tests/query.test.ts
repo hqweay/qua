@@ -12,6 +12,7 @@ import { mkBlock } from '../src/core/index.ts'
 import type { Block } from '../src/core/index.ts'
 import {
   canonicalSpec,
+  canonicalQuerySource,
   contextKey,
   dayStartMs,
   mkJournalBlock,
@@ -341,6 +342,24 @@ test('canonicalSpec：role 条件与 sort 键要能存活下来（否则存进 _
     JSON.stringify(canonicalSpec(spec)),
     '{"where":{"role":"journal"},"sort":[{"by":"_date","dir":"desc"}],"limit":3}',
     '键序固定（where → sort → limit）',
+  )
+})
+
+test('canonicalQuerySource：持久化随机排序保留 seed，拒绝非有限参数', () => {
+  const seeded: QuerySpec = {
+    where: { text: { nonempty: true } },
+    sort: [{ by: 'random', dir: 'asc', seed: 0 }],
+    limit: 2,
+  }
+  assert.deepEqual(canonicalQuerySource(seeded), seeded, '显式零 seed 也是有效且稳定的种子')
+  assert.equal(canonicalQuerySource({ ...seeded, limit: 0 })?.limit, 0, '有限零 limit 保持原义')
+  for (const limit of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(canonicalQuerySource({ ...seeded, limit }), null, `${String(limit)} limit 不得进落盘形状`)
+  }
+  assert.equal(
+    canonicalQuerySource({ ...seeded, sort: [{ by: 'random', dir: 'asc', seed: Number.POSITIVE_INFINITY }] }),
+    null,
+    '非有限 seed 不得变成 JSON null',
   )
 })
 

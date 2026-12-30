@@ -183,7 +183,13 @@ export function resolveFrozen(
  */
 export function canonicalSpec(spec: QuerySpec): QuerySpec {
   const out: QuerySpec = { where: canonicalNode(spec.where) }
-  if (spec.sort && spec.sort.length > 0) out.sort = spec.sort.map((k) => ({ by: k.by, dir: k.dir }))
+  if (spec.sort && spec.sort.length > 0) {
+    out.sort = spec.sort.map((k) => ({
+      by: k.by,
+      dir: k.dir,
+      ...(k.by === 'random' && k.seed !== undefined ? { seed: k.seed } : {}),
+    }))
+  }
   if (typeof spec.limit === 'number') out.limit = spec.limit
   if (spec.todayFrom === 'host') out.todayFrom = 'host'
   return out
@@ -193,6 +199,13 @@ export function canonicalSpec(spec: QuerySpec): QuerySpec {
 export function canonicalQuerySource(spec: QuerySpec | SqlQuerySpec): QuerySpec | SqlQuerySpec | null {
   if (isSqlQuerySpec(spec)) return canonicalSqlQuerySpec(spec)
   if (!isQuerySpec(spec)) return null
+  if (typeof spec.limit === 'number' && !Number.isFinite(spec.limit)) return null
+  if (
+    spec.sort?.some(
+      (key) => key.by === 'random' && key.seed !== undefined &&
+        (typeof key.seed !== 'number' || !Number.isFinite(key.seed)),
+    )
+  ) return null
   return canonicalSpec(spec)
 }
 

@@ -7,8 +7,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  canonicalQuerySource,
   canonicalSpec,
   dayStartMs,
+  isQueryNode,
   runQuery,
   shiftISO,
   specOfTree,
@@ -29,6 +31,27 @@ const roundTrip = (spec: QuerySpec): void => {
   assert.ok(draft, `可编辑形状不该被拒：${JSON.stringify(spec)}`)
   assert.equal(JSON.stringify(specOfTree(draft)), JSON.stringify(canonicalSpec(spec)), JSON.stringify(spec))
 }
+
+test('属性比较：各算子拒绝非有限数，组合条件和 JSON 字面量中的数也须可落盘', () => {
+  for (const op of ['eq', 'neq', 'gt', 'gte', 'lt', 'lte']) {
+    for (const value of [NaN, Infinity, -Infinity, [1, { n: Infinity }]]) {
+      assert.equal(isQueryNode({ prop: { id: 'p', [op]: value } }), false, op)
+    }
+  }
+  const query = (eq: unknown): QuerySpec => ({ where: { not: { any: [{ prop: { id: 'p', eq } }] } } })
+  assert.equal(canonicalQuerySource(query(Infinity)), null)
+  for (const value of [0, -1.5, false, 'Infinity', null, [1, { n: 0 }]]) {
+    assert.deepEqual(canonicalQuerySource(query(value)), query(value))
+  }
+})
+
+test('属性比较：输入超长数字和溢出的 JSON 数字时条件行保持未完成', () => {
+  const row = (value: string) => treeNodeOfRow({ kind: 'prop', field: 'p', op: 'eq', value })
+  assert.equal(row('9'.repeat(310)), null)
+  assert.equal(row('[{"n":1e999}]'), null)
+  assert.equal(row('['.repeat(8000) + '1e999' + ']'.repeat(8000)), null, '深层 JSON 的验形不依赖调用栈')
+  assert.deepEqual(row('"Infinity"'), { prop: { id: 'p', eq: 'Infinity' } })
+})
 
 test('条件树往返：组／非／算子／待办预设／路径与方向／引用都逐字节相等', () => {
   const day = { up: { prop: { id: '_date', eq: '2026-10-20' } } }
