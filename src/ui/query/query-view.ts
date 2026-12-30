@@ -2352,19 +2352,15 @@ export class ViewHost {
     return this.frozenOfHits(spec, ctx, merged)
   }
 
-  /** 把一页新候选判进当前结果；不能增量判定的条件返回 `null` 交回整域重算 */
-  private appendPageHits(spec: QuerySpec, ctx: QueryContext, newIds: readonly string[]): FrozenResult | null {
-    if (this.evalHits === null) return null
+  /** 把一页新候选判进当前结果（严格批量判定，缺失事实时直接抛错而不是退回整域重算） */
+  private appendPageHits(spec: QuerySpec, ctx: QueryContext, newIds: readonly string[]): FrozenResult {
+    if (this.evalHits === null) this.evalHits = []
     /**
      * 逐页只判本页的新候选，不把已装工作集重跑一遍。排序条件不走这里；
-     * `limit` 在这里收口（`queryIds` 拿无 limit 的条件，合并后才截断）。
+     * `limit` 在这里收口（`matchIds` 拿无 limit 的条件，合并后才截断）。
      */
     const baseSpec = spec.limit !== undefined ? { ...spec, limit: undefined } : spec
-    const fresh = this.deps.kb.queryIds(baseSpec, newIds, queryOptsOf(ctx))
-    if (fresh === undefined) {
-      this.evalHits = null
-      return null
-    }
+    const fresh = this.deps.kb.matchIds(baseSpec, newIds, queryOptsOf(ctx))
     const merged = this.evalHits.slice()
     for (const hit of fresh) {
       if (this.evalHitIds.has(hit.blockId)) continue
@@ -2515,11 +2511,10 @@ export class ViewHost {
             this.evalRows = snap.rows.length
             /**
              * 逐页只判这一页的新候选：把已装工作集整份重判会让无命中/稀疏文本查询
-             * 的求值成本随页数平方涨（页数 × 已装块数）。条件不支持候选 id 求值时
-             * 才退回整域重算（`appendPageHits` 返回 `null`）。
+             * 的求值成本随页数平方涨（页数 × 已装块数）。批量判定走严格 `matchIds`，
+             * 不退回整域重算。
              */
-            const next = this.appendPageHits(spec, ctx, fresh)
-            this.frozen = next ?? freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+            this.frozen = this.appendPageHits(spec, ctx, fresh)
             // 抑制中的刷新照旧重算（早停判据 `hits` 读的是它），只是不逐页画
             if (this.pendingRefresh === null) this.sync(true)
           }

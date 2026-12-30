@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import { openLibraryDb, applyRowWrites, readContentRows, type RowWrite } from '../src/kernel/library/sqlite.ts'
 import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows, readRelationsFor } from '../src/kernel/library/reads.ts'
 import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
+import { rowsToWorkspace } from '../src/core/storage/db-rows.ts'
+import type { QueryContext, QuerySpec } from '../src/core/query/query.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { Workset } from '../src/core/storage/workset.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -91,6 +93,11 @@ function partialView(db: Db): { store: BlockStore; workset: Workset; kb: MemoryK
   workset.loadBlocks(readIdentityRows(db), true)
   return { store, workset, kb: new MemoryKb(store) }
 }
+function queryPageFor(db: Db) {
+  const fullKb = new MemoryKb(new BlockStore(rowsToWorkspace(readContentRows(db)).blocks))
+  return async (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) =>
+    fullKb.queryPage(spec, { ...ctx }, after, limit)
+}
 
 test('部分装载：引用栏按页装载，计数来自关系表且页拼起来等于整库', async () => {
   const { db, close } = tmpDb()
@@ -98,7 +105,7 @@ test('部分装载：引用栏按页装载，计数来自关系表且页拼起�
   applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
   const { store, workset, kb } = partialView(db)
   const host = kb.get('PAGE_A')!
-  const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb }, host, 'refs', { refKind: 'all' })
+  const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb, queryPage: queryPageFor(db) }, host, 'refs', { refKind: 'all' })
   assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 })
   const first = await stream.page(null, 1)
   assert.deepEqual(first.rows.map((r) => r.block.id), ['b1'])
@@ -301,6 +308,7 @@ test('部分装载的精确计数：成员/同类/属性使用者/当日新建�
         workset: view.workset,
         store: view.store,
         kb: view.kb,
+        queryPage: queryPageFor(db),
         countFallback: (h, src, lens) => countDerivedByScan(client, view.kb.roots(), h, src, lens),
       },
       view.kb.get(hostId)!,

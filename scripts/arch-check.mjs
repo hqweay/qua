@@ -4600,6 +4600,41 @@ const blankComments = (s) =>
     visit(sf)
   }
   if (!hostHasSession) hits.push('src/kernel/host.ts 未调用 openQuerySession（内核查询未复用会话）')
+  const hostTextForInv = readFileSync(srcFiles.find((f) => rel(f) === 'src/kernel/host.ts'), 'utf8')
+  if (!/private invalidateQueryState\(\)/.test(hostTextForInv) || !/private advanceModelRevision\(\)/.test(hostTextForInv)) {
+    hits.push('src/kernel/host.ts 查询状态失效与模型修订推进未收成唯一入口（invalidateQueryState/advanceModelRevision）')
+  }
+  {
+    const { sf } = tsFile(srcFiles.find((f) => rel(f) === 'src/kernel/host.ts'))
+    let revBumps = 0
+    const countRev = (node) => {
+      if (
+        (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+        node.operator === ts.SyntaxKind.PlusPlusToken &&
+        ts.isPropertyAccessExpression(node.operand) &&
+        node.operand.getText(sf) === 'this.model.rev'
+      ) {
+        revBumps += 1
+      }
+      ts.forEachChild(node, countRev)
+    }
+    countRev(sf)
+    if (revBumps !== 1) hits.push(`src/kernel/host.ts 存在 ${revBumps} 处 this.model.rev++（只允许在 advanceModelRevision 内）`)
+  }
+  const memoryFile = srcFiles.find((f) => rel(f) === 'src/core/kb/memory.ts')
+  if (memoryFile) {
+    const memoryText = readFileSync(memoryFile, 'utf8')
+    for (const [need, msg] of [
+      ['querySessionKey(', 'MemoryKb 未复用共享 querySessionKey（与内核键口径分叉）'],
+      ['touchQueryLru(', 'MemoryKb 未复用共享 LRU 会话淘汰（FIFO/无 touch）'],
+      ['queryBaseSpec(', 'MemoryKb 未按 base spec 复用会话（limit 进键导致重复建会话）'],
+    ]) {
+      if (!memoryText.includes(need)) hits.push(msg)
+    }
+    if (!/this\.querySessions\.clear\(\)/.test(memoryText)) hits.push('MemoryKb 写边界/资产事实换代未清查询会话（旧会话状态滞留）')
+  }
+  const sessionKeyFile = srcFiles.find((f) => rel(f) === 'src/core/query/session-key.ts')
+  if (!sessionKeyFile) hits.push('缺少 src/core/query/session-key.ts（共享会话键/LRU）')
   if (!hostHasCandidates || readCandidatesCalls !== 1) {
     hits.push('src/kernel/host.ts 应有且仅有一处 readCandidatesWithPaths 候选源适配（不得再写第二套扫描循环）')
   }
@@ -4628,20 +4663,24 @@ const blankComments = (s) =>
         const name = callName(node)
         if (name === 'matchIds') seen.add('matchIds')
         if (name === 'matchIdsRaw') seen.add('matchIdsRaw')
-        if (name === 'sortHits') seen.add('sortHits')
+        if (name === 'sortKey') seen.add('sortKey')
+        if (name === 'compareSortKeys') seen.add('compareSortKeys')
         if (name === 'compareHits') seen.add('compareHits')
         if (name === 'retainTop') seen.add('retainTop')
       }
       ts.forEachChild(node, visit)
     }
     visit(sf)
-    for (const need of ['matchIds', 'matchIdsRaw', 'sortHits', 'compareHits', 'retainTop', 'cursorError']) {
+    for (const need of ['matchIds', 'matchIdsRaw', 'sortKey', 'compareSortKeys', 'compareHits', 'retainTop', 'cursorError']) {
       if (!seen.has(need)) hits.push(`src/core/query/stream.ts 缺少 ${need}（统一执行引擎契约不完整）`)
     }
     const streamText = readFileSync(stream, 'utf8')
     if (!/this\.readBudget/.test(streamText)) hits.push('src/core/query/stream.ts 未使用候选页预算（readBudget）')
-    if (!/this\.scans\.delete\(token\)/.test(streamText)) hits.push('src/core/query/stream.ts 终页/失效扫描未释放状态')
+    if (!/this\.scans\.delete\(token\)/.test(streamText)) hits.push('src/core/query/stream.ts 终页/失效排序扫描未释放状态')
+    if (!/this\.streams\.delete\(token\)/.test(streamText)) hits.push('src/core/query/stream.ts 终页/失效文档序扫描未释放状态')
     if (!/stale sorted query cursor/.test(streamText)) hits.push('src/core/query/stream.ts 排序游标失效未显式报错')
+    if (!/stale query stream cursor/.test(streamText)) hits.push('src/core/query/stream.ts 文档序游标未绑定查询作用域（过期未显式报错）')
+    if (!/found\.scopeKey !== scopeKey/.test(streamText)) hits.push('src/core/query/stream.ts 文档序游标未校验 scopeKey')
   }
   const ipFile = srcFiles.find((f) => rel(f) === 'src/core/infra/index-port.ts')
   if (ipFile === undefined) {
@@ -4657,8 +4696,16 @@ const blankComments = (s) =>
       if (ts.isFunctionDeclaration(node) && node.name && forbidden.has(node.name.text)) {
         hits.push(`${r}:${line} 死分页/批量回退实现 ${node.name.text} 不得回来`)
       }
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && forbidden.has(node.name.text)) {
-        hits.push(`${r}:${line} 重复分页实现 ${node.name.text} 不得回来`)
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        (forbidden.has(node.name.text) || ['locatedCache', 'projectionCache', 'orderedCandidates', 'orderedCache'].includes(node.name.text))
+      ) {
+        hits.push(`${r}:${line} 逐候选无界缓存/全量预排序实现 ${node.name.text} 不得回来（会话只缓存查询无关派生表，候选按页惰性消费）`)
+      }
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'candidateState') {
+        const text = node.getText(sf)
+        if (/byId/.test(text)) hits.push(`${r}:${line} 候选源不得预建全量 byId 表`)
       }
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'matchStrict' && node.initializer) {
         matchStrictNode = node.initializer
@@ -4667,6 +4714,9 @@ const blankComments = (s) =>
         const name = callName(node)
         if (name === 'evaluateQueryPage' || name === 'evaluateQueryPageIds') {
           hits.push(`${r}:${line} 仍调用 ${name}（分页策略已收敛到 QueryPaginator）`)
+        }
+        if (name === 'orderSequenceOf' && r === 'src/core/infra/index-port.ts') {
+          hits.push(`${r}:${line} 内存候选源不得走 orderSequenceOf 全量排序（按页惰性遍历森林）`)
         }
         if (name === 'matchByIndexIds' || name === 'queryPageByIndex') {
           hits.push(`${r}:${line} 调用已删除的旧查询入口 ${name}`)
@@ -4751,22 +4801,51 @@ const blankComments = (s) =>
     if (!/derived row stream requires queryPage when kernel is active/.test(derivedText)) {
       hits.push('src/app/boot/derived-stream.ts 缺少内核模式缺失 queryPage 的显式拒绝')
     }
+    if (!/derived row stream requires queryPage for workset candidate stream/.test(derivedText)) {
+      hits.push('src/app/boot/derived-stream.ts 工作集候选流缺少 queryPage 时未显式拒绝（不得静默退回本地求值）')
+    }
+  }
+  const queryView = srcFiles.find((f) => rel(f) === 'src/ui/query/query-view.ts')
+  if (queryView) {
+    const queryViewText = readFileSync(queryView, 'utf8')
+    if (!/kb\.matchIds\(/.test(queryViewText)) hits.push('src/ui/query/query-view.ts 逐页增量判定未走严格 matchIds')
+    if (/kb\.queryIds\(/.test(queryViewText)) hits.push('src/ui/query/query-view.ts 仍使用已删除的 queryIds 可选契约')
   }
   const main = srcFiles.find((f) => rel(f) === 'src/main.ts')
   if (main) {
     const mainText = readFileSync(main, 'utf8')
     if (!/queryPage:\s*derivedQueryPage/.test(mainText)) hits.push('src/main.ts 未把 derivedQueryPage 注入派生流/候选装载')
+    if (!/const derivedQueryPage = kernelQueryPage \?\? localQueryPage/.test(mainText)) {
+      hits.push('src/main.ts 未给 derivedQueryPage 装配统一内核/内存权威查询分页')
+    }
     if (!/kernel:\s*kernelClient !== null/.test(mainText)) hits.push('src/main.ts 未声明派生流的 kernel 模式')
+  }
+  for (const file of srcFiles) {
+    const { sf } = tsFile(file)
+    const visit = (node) => {
+      if (ts.isCallExpression(node)) {
+        const name = ts.isIdentifier(node.expression)
+          ? node.expression.text
+          : ts.isPropertyAccessExpression(node.expression)
+            ? node.expression.name.text
+            : ''
+        if (name === 'queryIds') {
+          hits.push(`${rel(file)}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} 仍调用已删除的可选 queryIds 契约（批量判定统一走 matchIds）`)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
   }
   add({
     id: 98,
     title: '查询执行收敛：共享 QueryPaginator、严格批量判定、无死分页/静默回退',
-    method: 'AST 扫 src/kernel/**/*.ts 与 src/core/infra/index-port.ts / stream.ts：禁止旧分页/全林回退入口；host 必须构造 QueryPaginator 并只走 drain/page 与单处 SQL 候选源适配、显式等待派生索引、把 QueryCursorError 映射为 bad-args；stream 必须具备 matchIds/matchIdsRaw/sortHits/compareHits/retainTop/预算/终页释放/过期游标错误；index-port 禁止 evaluateQueryPage(s) 与死入口，matchIds/matchIdsRaw 必须走严格 matchStrict 且不得 filter/?? []；全仓禁止复活 queryPageByIndex/matchByIndexIds',
-    scope: `src/kernel/**/*.ts（${kernelFiles.length} 个文件，${hostCalls} 个 host 调用点）、stream.ts、index-port.ts 与 derived-stream.ts / main.ts`,
-    whitelist: '无白名单：唯一执行引擎是 core/query/stream.ts；内核与内存后端只提供 CandidateSource；完整 query 只走 drain，分页只走 page',
+    method: 'AST 扫 src/kernel/**/*.ts 与 src/core/infra/index-port.ts / stream.ts / session-key.ts：禁止旧分页/全林回退入口与可选 queryIds 契约；host 必须构造 QueryPaginator、只走 drain/page、单处 SQL 候选源适配、显式等待派生索引、QueryCursorError→bad-args、model.rev++ 只在 advanceModelRevision 且同步失效；stream 必须具备 matchIds/matchIdsRaw/sortKey/compareSortKeys/compareHits/retainTop/预算/双游标 scope 与 epoch/终页释放；index-port 禁止 evaluateQueryPage(s)、逐候选缓存、全量预排序与死入口，matchIds/matchIdsRaw 必须严格 matchStrict；MemoryKb 必须复用 querySessionKey/queryBaseSpec/touchQueryLru 并在写边界清会话；渲染层不得回退 queryIds，工作集派生流缺 queryPage 必须显式拒绝；全仓禁止复活 queryPageByIndex/matchByIndexIds',
+    scope: `src/kernel/**/*.ts（${kernelFiles.length} 个文件，${hostCalls} 个 host 调用点）、stream.ts、index-port.ts、session-key.ts、memory.ts、query-view.ts 与 derived-stream.ts / main.ts`,
+    whitelist: '无白名单：唯一执行引擎是 core/query/stream.ts；内核与内存后端只提供 CandidateSource；完整 query 只走 drain，分页只走 page；会话只缓存查询无关派生表',
     hits: hits.length,
     detail: hits,
-    note: '反证：host 加回 queryStreamPage/第二处 readCandidatesWithPaths、index-port 的 matchIdsRaw 加回 ?? [] / evaluateQuery、stream 去掉 retainTop ⇒ 均报具体文件与行号；恢复后绿',
+    note: '反证：host 加回 queryStreamPage/第二处 readCandidatesWithPaths 或直接 model.rev++、index-port 加回逐候选缓存/?? []、stream 去掉 scope 校验或 retainTop、MemoryKb 改回 JSON.stringify 键、query-view 调用 queryIds ⇒ 均报具体文件与行号；恢复后绿',
   })
 }
 

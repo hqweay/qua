@@ -242,7 +242,7 @@ function candidateStream(
     client: deps.client,
     workset: deps.workset,
     store: deps.store,
-    ...(deps.queryPage ? { queryPage: deps.queryPage } : {}),
+    queryPage: deps.queryPage!,
   }
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
@@ -634,6 +634,9 @@ export function createDerivedRowStream(
     return memoryStream(deps, host, source, req)
   }
   if (source === 'notes') return notesStream(deps, host, req)
+  if (deps.queryPage === undefined) {
+    throw new Error('derived row stream requires queryPage for workset candidate stream')
+  }
   return candidateStream(deps, host, source, req)
 }
 

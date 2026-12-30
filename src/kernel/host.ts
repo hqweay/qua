@@ -34,14 +34,13 @@ import { candidateBuildOf } from '../core/storage/query-candidates.ts'
 import { openQuerySession, type QuerySession } from '../core/infra/index-port.ts'
 import { QueryCursorError, QueryPaginator, type CandidateSource } from '../core/query/stream.ts'
 import {
-  canonicalNode,
-  contextKey,
   isQuerySpec,
   queryLimitOf,
   type QueryContext,
   type QueryHit,
   type QuerySpec,
 } from '../core/query/query.ts'
+import { QUERY_SESSION_CACHE_LIMIT, queryBaseSpec, querySessionKey, touchQueryLru } from '../core/query/session-key.ts'
 import { isDerivedPath } from '../core/storage/derived-plans.ts'
 import { FTS_TOKENIZER_VERSION } from '../core/search/tokenizer.ts'
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from '../core/search/sources.ts'
@@ -136,7 +135,7 @@ import { kernelShape } from '../core/kernel/shape-stamp.ts'
 
 const PAGE_LIMIT_MAX = 2000
 const API_IDEMPOTENCY_KEY = 'api-idempotency'
-const QUERY_CACHE_LIMIT = 8
+const QUERY_CACHE_LIMIT = QUERY_SESSION_CACHE_LIMIT
 
 function isRootList(v: unknown): v is string[] {
   return (
@@ -676,7 +675,7 @@ export class KernelHost {
     }
     // 撤销归属（提交成功之后才记账）
     const recorded = this.recordUndo(initialCapture, meta.undo ?? { mode: 'none' }, allOps.length > 0 || extraOps.length > 0)
-    this.model.rev++
+    this.advanceModelRevision()
     const eventChanges = allOps.length > 0 ? changes : []
     if (allOps.length > 0) {
       this.broadcast(
@@ -781,7 +780,7 @@ export class KernelHost {
         else stack.undo(sel)
         throw new HostError('apply-failed', String(r.error))
       }
-      this.model.rev++
+      this.advanceModelRevision()
       this.broadcast(
         'change',
         { rev: this.model.rev, ops, changes: changesOf(ops) },
@@ -825,7 +824,7 @@ export class KernelHost {
           if (merged) await this.rollbackModel(merged)
           throw new HostError('apply-failed', String(c.error))
         }
-        this.model.rev++
+        this.advanceModelRevision()
         this.broadcast('change', { rev: this.model.rev, ops: batch.ops, changes: changesOf(batch.ops) })
         for (const x of batch.captures) {
           if (x.trail.mode === 'entry') {
@@ -862,7 +861,7 @@ export class KernelHost {
           this.pendingIdempotency = null
           return { ok: false, error: { code: 'invoke-failed', message: String(c.error) } }
         }
-        this.model.rev++
+        this.advanceModelRevision()
         this.broadcast('change', { rev: this.model.rev, ops: batch.ops, changes: changesOf(batch.ops), origin: 'machine', ...(action ? { action } : {}) })
         for (const x of batch.captures) {
           if (x.trail.mode === 'action') this.model.store.undoStack.absorbAction(x.trail.action, x.capture, null)
@@ -907,9 +906,7 @@ export class KernelHost {
     const assetKind = (hash: string) => kindOfMime(map.get(hash))
     this.model.kb.setAssetKindOf(assetKind)
     this.model.assetKindOf = assetKind
-    this.queryCache.clear()
-    this.queryPrepared.clear()
-    this.queryPaginator.clear()
+    this.invalidateQueryState()
   }
 
   /**
@@ -984,36 +981,17 @@ export class KernelHost {
     await this.ftsRebuilding
   }
 
-  private queryBaseSpec(spec: QuerySpec): QuerySpec {
-    return spec.limit !== undefined ? { ...spec, limit: undefined } : spec
+  /** 查询缓存/会话/分页状态共用唯一失效边界：模型或资产事实换了一代就一起清。 */
+  private invalidateQueryState(): void {
+    this.queryCache.clear()
+    this.queryPrepared.clear()
+    this.queryPaginator.clear()
   }
 
-  /** 规范 key：条件走 canonical 形，键序/空格不影响会话复用；上下文按 `contextKey` 归一。 */
-  private queryKey(base: QuerySpec, ctx: QueryContext): string {
-    const sort = base.sort?.map((k) => ({
-      by: k.by,
-      dir: k.dir,
-      ...(k.seed !== undefined ? { seed: k.seed } : {}),
-    }))
-    return JSON.stringify([
-      {
-        where: canonicalNode(base.where),
-        ...(sort !== undefined ? { sort } : {}),
-        ...(base.todayFrom !== undefined ? { todayFrom: base.todayFrom } : {}),
-      },
-      contextKey(ctx),
-    ])
-  }
-
-  /** 会话缓存：命中时提到队尾（LRU），淘汰最久未用的一份。 */
-  private touchQueryEntry<K, V>(map: Map<K, V>, key: K, value: V): void {
-    map.delete(key)
-    map.set(key, value)
-    while (map.size > QUERY_CACHE_LIMIT) {
-      const oldest = map.keys().next().value
-      if (oldest === undefined) break
-      map.delete(oldest)
-    }
+  /** 模型修订号推进的唯一入口：写成功之后既广播新 rev，也同步释放旧查询会话与游标。 */
+  private advanceModelRevision(): void {
+    this.model.rev++
+    this.invalidateQueryState()
   }
 
   /**
@@ -1021,11 +999,11 @@ export class KernelHost {
    * 模型修订号变则重建。候选源只产候选页（SQL），判定/排序/分页策略全在 QueryPaginator。
    */
   private prepareQuery(spec: QuerySpec, ctx: QueryContext): PreparedQuery {
-    const base = this.queryBaseSpec(spec)
-    const key = this.queryKey(base, ctx)
+    const base = queryBaseSpec(spec)
+    const key = querySessionKey(base, ctx)
     const cached = this.queryPrepared.get(key)
     if (cached !== undefined && cached.rev === this.model.rev) {
-      this.touchQueryEntry(this.queryPrepared, key, cached)
+      touchQueryLru(this.queryPrepared, key, cached, QUERY_CACHE_LIMIT)
       return cached
     }
     const host = ctx.selfId !== undefined ? this.model.kb.get(ctx.selfId) : undefined
@@ -1044,7 +1022,7 @@ export class KernelHost {
       },
     }
     const prepared: PreparedQuery = { key, rev: this.model.rev, base, session, source }
-    this.touchQueryEntry(this.queryPrepared, key, prepared)
+    touchQueryLru(this.queryPrepared, key, prepared, QUERY_CACHE_LIMIT)
     return prepared
   }
 
@@ -1060,11 +1038,11 @@ export class KernelHost {
     const prepared = this.prepareQuery(spec, ctx)
     const cached = this.queryCache.get(prepared.key)
     if (cached !== undefined && cached.rev === this.model.rev) {
-      this.touchQueryEntry(this.queryCache, prepared.key, cached)
+      touchQueryLru(this.queryCache, prepared.key, cached, QUERY_CACHE_LIMIT)
       return cached.hits
     }
     const hits = this.queryPaginator.drain(prepared.session, prepared.source)
-    this.touchQueryEntry(this.queryCache, prepared.key, { rev: this.model.rev, hits })
+    touchQueryLru(this.queryCache, prepared.key, { rev: this.model.rev, hits }, QUERY_CACHE_LIMIT)
     return hits
   }
 
@@ -1504,7 +1482,7 @@ export class KernelHost {
         const cat = readCatalog(this.session)
         this.model.kb.setCatalog({ journals: cat.journals, dateRefs: cat.dateRefs })
         this.indexer.onReplace()
-        this.model.rev++
+        this.advanceModelRevision()
         const r = await rebuildAllIndexes({
           persistent: true,
           client: this.localClient() as never,
@@ -1644,7 +1622,7 @@ export class KernelHost {
         )
         if (result.status !== 'applied') return result
         const ops = result.ops ?? []
-        this.model.rev++
+        this.advanceModelRevision()
         if (ops.length > 0) {
           this.broadcast('change', { rev: this.model.rev, ops, changes: changesOf(ops), origin: 'machine' })
         }

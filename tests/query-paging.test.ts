@@ -389,14 +389,9 @@ test('按候选 id 求值：逐页只判本页 ids，结果与整库查询在对
   const all = kb.query(spec, {}).map((h) => h.blockId)
   assert.deepEqual(all, ['inc-0', 'inc-2'])
   assert.deepEqual(
-    kb.queryIds?.(spec, ['inc-1', 'inc-2'], {})?.map((h) => h.blockId),
+    kb.matchIds(spec, ['inc-1', 'inc-2'], {}).map((h) => h.blockId),
     ['inc-2'],
     '只判传入 id，且保持文档序',
-  )
-  assert.equal(
-    kb.queryIds?.({ where: { down: { is: 'inc-0' } } }, ['inc-1'], {}),
-    undefined,
-    '需要森林方向的条件交回整库求值',
   )
 })
 
@@ -412,12 +407,12 @@ test('按候选 id 求值：up 用候选站祖先链，不建整棵树；down/ch
   const kb = new MemoryKb(new BlockStore([parent]))
   const spec: QuerySpec = { where: { up: { is: 'parent' } } }
   assert.deepEqual(
-    kb.queryIds?.(spec, ['child', 'grandchild'], {})?.map((h) => h.blockId),
+    kb.matchIds(spec, ['child', 'grandchild'], {}).map((h) => h.blockId),
     ['child', 'grandchild'],
     '祖先链已经带在候选站上，直接判 up',
   )
   assert.deepEqual(
-    kb.queryIds?.({ where: { all: [{ up: { is: 'parent' } }, { not: { up: { is: 'child' } } }] } }, ['child', 'grandchild'], {})?.map((h) => h.blockId),
+    kb.matchIds({ where: { all: [{ up: { is: 'parent' } }, { not: { up: { is: 'child' } } }] } }, ['child', 'grandchild'], {}).map((h) => h.blockId),
     ['child'],
     'all/not 里的 up 共享同一条祖先链',
   )
@@ -458,10 +453,10 @@ test('QuerySession：装载推进工作集后刷新标签表，同一会话看�
   applyRowWrites(db, seed())
   const view = blank(db)
   const spec: QuerySpec = { where: { tag: 'TAG' } }
-  assert.deepEqual(view.kb.queryIds(spec, ['c000'], {}), [], '未装载时定位不到块')
+  assert.deepEqual(view.kb.matchIds(spec, ['c000'], {}), [], '未装载时定位不到块')
   view.deps.workset!.loadBlocks(readContentRows(db), true)
   assert.deepEqual(
-    view.kb.queryIds(spec, ['c000', 'c001'], {}).map((h) => h.blockId),
+    view.kb.matchIds(spec, ['c000', 'c001'], {}).map((h) => h.blockId),
     ['c000'],
     '装载后会话应刷新标签成员表，c000 命中 TAG、c001 不命中',
   )
@@ -528,6 +523,49 @@ test('QuerySession.page：方向与排序走同一引擎，分页 == 整库', ()
     }
     assert.deepEqual(got, all)
   }
+})
+
+test('QuerySession.page：游标绑定查询作用域，等价键序复用会话，写入后旧游标失效', () => {
+  const blocks = ['hit a', 'hit b', 'hit c'].map((text, i) => {
+    const b = mkBlock(text)
+    b.id = `scope-${i}`
+    return b
+  })
+  const kb = new MemoryKb(new BlockStore(blocks))
+  const specA: QuerySpec = { where: { text: 'hit' }, limit: 2 }
+  const specB: QuerySpec = { limit: 2, where: { text: 'hit' } }
+  const first = kb.queryPage(specA, {}, null, 1)
+  assert.match(String(first.next), /^p:/)
+  const second = kb.queryPage(specB, {}, first.next, 1)
+  assert.equal(second.hits.length, 1, '条件键序不同但语义等价 ⇒ 复用同一会话与游标')
+  assert.throws(
+    () => kb.queryPage({ where: { text: 'other' }, limit: 2 }, {}, first.next, 1),
+    QueryCursorError,
+    '换条件后旧游标必须显式失效',
+  )
+  const fresh = kb.queryPage(specA, {}, null, 1)
+  kb.tx((tx) => tx.patch(blocks[0]!.id, (b) => (b.modified = 2)))
+  assert.throws(() => kb.queryPage(specA, {}, fresh.next, 1), QueryCursorError, '写入换代后旧游标必须显式失效')
+})
+
+test('QuerySession 候选源按页惰性消费，不在第一页物化全量候选', () => {
+  const blocks = Array.from({ length: 1200 }, (_, i) => {
+    const b = mkBlock(`lazy ${i}`)
+    b.id = `lazy-${i}`
+    return b
+  })
+  const store = new BlockStore(blocks)
+  const kb = new MemoryKb(store)
+  void store.index
+  Object.defineProperty(blocks[1000]!, 'content', {
+    get() {
+      throw new Error('candidate source materialized beyond looked-ahead page')
+    },
+  })
+  const spec: QuerySpec = { where: { text: { nonempty: true } } }
+  const page = kb.queryPage(spec, {}, null, 1)
+  assert.equal(page.hits.length, 1)
+  assert.match(String(page.next), /^p:/, '首屏只推进候选页预算，不预摊全部候选')
 })
 
 test('内核 queryPage：加载器直接携带精确命中并装载对应行', async () => {

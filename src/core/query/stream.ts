@@ -26,7 +26,10 @@ export interface QueryStreamSession {
   matchIds(ids: Iterable<string>): QueryHit[]
   /** 只判命中、不排序/不截断（排序扫描按 run 收集） */
   matchIdsRaw(ids: Iterable<string>): QueryHit[]
-  sortHits(hits: readonly QueryHit[]): QueryHit[]
+  /** 一条命中的排序键投影；每页每命中只算一次，不在比较器里重复算 */
+  sortKey(hit: QueryHit): readonly unknown[]
+  compareSortKeys(a: readonly unknown[], b: readonly unknown[]): number
+  /** 排序键相同或没有排序键时的稳定兜底：文档先序 */
   compareHits(a: QueryHit, b: QueryHit): number
 }
 
@@ -50,19 +53,19 @@ const QUERY_SCAN_LIMIT = 8
 const STREAM_CURSOR_PREFIX = 'p:'
 const SORTED_CURSOR_PREFIX = 's:'
 
-function encodeStreamCursor(path: string, consumed: number): string {
-  return `${STREAM_CURSOR_PREFIX}${consumed}:${path}`
+function encodeStreamCursor(token: string, epoch: number): string {
+  return `${STREAM_CURSOR_PREFIX}${token}:${epoch}`
 }
 
-function decodeStreamCursor(cursor: string): { path: string | null; consumed: number } | null {
+function decodeStreamCursor(cursor: string): { token: string; epoch: number } | null {
   if (!cursor.startsWith(STREAM_CURSOR_PREFIX)) return null
   const body = cursor.slice(STREAM_CURSOR_PREFIX.length)
   const at = body.indexOf(':')
   if (at <= 0) return null
-  const consumed = Number(body.slice(0, at))
-  const path = body.slice(at + 1)
-  if (!Number.isSafeInteger(consumed) || consumed < 0 || path === '') return null
-  return { path, consumed }
+  const token = body.slice(0, at)
+  const epoch = Number(body.slice(at + 1))
+  if (token === '' || !Number.isSafeInteger(epoch) || epoch < 0) return null
+  return { token, epoch }
 }
 
 function encodeSortedScan(token: string, path: string): string {
@@ -129,8 +132,20 @@ function popMinHeap<T>(heap: T[], compare: (a: T, b: T) => number): T | undefine
   return first
 }
 
-interface SortedMergeEntry {
+interface StreamScanState {
+  scopeKey: string
+  cursor: string | null
+  consumed: number
+  epoch: number
+}
+
+interface SortedRow {
   hit: QueryHit
+  key: readonly unknown[]
+}
+
+interface SortedMergeEntry {
+  row: SortedRow
   run: number
   index: number
 }
@@ -138,11 +153,11 @@ interface SortedMergeEntry {
 interface SortedScanState {
   scopeKey: string
   cursor: string | null
-  runs: QueryHit[][]
+  runs: SortedRow[][]
   /** 有限 limit 的 top-K 最大堆（堆顶是最差的一条；根序与 `compareHits` 相反） */
-  top: QueryHit[] | null
+  top: SortedRow[] | null
   /** 扫描完成后有限 limit 的已排序结果 */
-  ordered: QueryHit[] | null
+  ordered: SortedRow[] | null
   done: boolean
   merge: { heap: SortedMergeEntry[]; offset: number } | null
 }
@@ -164,7 +179,9 @@ export interface QueryPaginatorStats {
 
 export class QueryPaginator {
   private readonly scans = new Map<string, SortedScanState>()
+  private readonly streams = new Map<string, StreamScanState>()
   private scanSeq = 0
+  private streamSeq = 0
   private readonly readBudget: number
   private readonly candidatePage: number
   private readonly hardLimit: number
@@ -187,11 +204,12 @@ export class QueryPaginator {
   /** 丢弃所有未完成扫描（模型/索引换了一代时调用）；旧游标之后会被显式拒绝 */
   clear(): void {
     this.scans.clear()
+    this.streams.clear()
   }
 
   /** 当前持有扫描状态数（验证终页释放/生命周期） */
   activeScans(): number {
-    return this.scans.size
+    return this.scans.size + this.streams.size
   }
 
   private touchScan(token: string, state: SortedScanState): void {
@@ -201,6 +219,16 @@ export class QueryPaginator {
       const oldest = this.scans.keys().next().value
       if (oldest === undefined) break
       this.scans.delete(oldest)
+    }
+  }
+
+  private touchStream(token: string, state: StreamScanState): void {
+    this.streams.delete(token)
+    this.streams.set(token, state)
+    while (this.streams.size > this.maxScans) {
+      const oldest = this.streams.keys().next().value
+      if (oldest === undefined) break
+      this.streams.delete(oldest)
     }
   }
 
@@ -243,7 +271,7 @@ export class QueryPaginator {
     if (spec.sort && spec.sort.length > 0) {
       return this.sortedPage(session, source, spec, after, limit, scopeKey)
     }
-    return this.streamPage(session, source, spec, after, limit)
+    return this.streamPage(session, source, spec, after, limit, scopeKey)
   }
 
   private streamPage(
@@ -252,21 +280,58 @@ export class QueryPaginator {
     spec: QuerySpec,
     after: string | null,
     limit: number,
+    scopeKey: string,
   ): QueryPageResult {
-    const decoded = after === null ? { path: null, consumed: 0 } : decodeStreamCursor(after)
-    if (decoded === null) throw new QueryCursorError('invalid query stream cursor')
     const cap = queryLimitOf(spec.limit)
-    if (decoded.consumed >= cap) return { hits: [], next: null }
-    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - decoded.consumed)
-    if (want <= 0) return { hits: [], next: null }
+    let token: string
+    let cursor: string | null
+    let consumed: number
+    let state: StreamScanState
+    if (after === null) {
+      token = `p${++this.streamSeq}`
+      cursor = null
+      consumed = 0
+      state = { scopeKey, cursor, consumed, epoch: 0 }
+      this.touchStream(token, state)
+    } else {
+      const decoded = decodeStreamCursor(after)
+      if (decoded === null) throw new QueryCursorError('invalid query stream cursor')
+      const found = this.streams.get(decoded.token)
+      if (found === undefined || found.scopeKey !== scopeKey || found.epoch !== decoded.epoch) {
+        throw new QueryCursorError('stale query stream cursor')
+      }
+      token = decoded.token
+      state = found
+      cursor = found.cursor
+      consumed = found.consumed
+      this.touchStream(token, state)
+    }
+    if (consumed >= cap) {
+      this.streams.delete(token)
+      return { hits: [], next: null }
+    }
+    const want = Math.min(Math.max(1, limit), cap === Infinity ? Infinity : cap - consumed)
+    if (want <= 0) {
+      this.streams.delete(token)
+      return { hits: [], next: null }
+    }
 
-    let cursor = decoded.path
-    let consumed = decoded.consumed
     const out: QueryHit[] = []
+    const finish = (nextCursor: string | null, nextConsumed: number): QueryPageResult => {
+      if (nextConsumed >= cap || nextCursor === null) {
+        this.streams.delete(token)
+        return { hits: out, next: null }
+      }
+      state.cursor = nextCursor
+      state.consumed = nextConsumed
+      state.epoch += 1
+      this.touchStream(token, state)
+      return { hits: out, next: encodeStreamCursor(token, state.epoch) }
+    }
     for (let i = 0; i < this.readBudget; i++) {
       const page = this.readPage(source, cursor, this.candidatePage)
       if (page.ids.length === 0) {
-        if (page.next === null) return { hits: out, next: null }
+        if (page.next === null) return finish(null, consumed)
         if (page.next === cursor) throw new Error('query candidates stalled')
         cursor = page.next
         continue
@@ -277,7 +342,7 @@ export class QueryPaginator {
       if (hits.length <= room) {
         out.push(...hits)
         consumed += hits.length
-        if (page.next === null) return { hits: out, next: null }
+        if (page.next === null) return finish(null, consumed)
         if (page.next === cursor) throw new Error('query candidates stalled')
         cursor = page.next
         if (out.length >= want) break
@@ -286,15 +351,14 @@ export class QueryPaginator {
       const take = hits.slice(0, room)
       out.push(...take)
       consumed += take.length
-      if (consumed >= cap) return { hits: out, next: null }
+      if (consumed >= cap) return finish(null, consumed)
       const lastId = take[take.length - 1]!.blockId
       const at = page.ids.indexOf(lastId)
       const nextCursor = at >= 0 ? page.cursors[at] : ''
       if (!nextCursor) throw new Error('query cursor path unavailable')
-      return { hits: out, next: encodeStreamCursor(nextCursor, consumed) }
+      return finish(nextCursor, consumed)
     }
-    if (consumed >= cap || cursor === null) return { hits: out, next: null }
-    return { hits: out, next: encodeStreamCursor(cursor, consumed) }
+    return finish(cursor, consumed)
   }
 
   private sortedPage(
@@ -352,16 +416,25 @@ export class QueryPaginator {
       return { hits: [], next: null }
     }
 
+    const compareRow = (a: SortedRow, b: SortedRow): number => {
+      const bySort = session.compareSortKeys(a.key, b.key)
+      if (bySort !== 0) return bySort
+      return session.compareHits(a.hit, b.hit)
+    }
+    const rowsOf = (hits: readonly QueryHit[]): SortedRow[] =>
+      hits.map((hit) => ({ hit, key: session.sortKey(hit) }))
+
     if (!state.done) {
       for (let i = 0; i < this.readBudget; i++) {
         const page = this.readPage(source, state.cursor, this.candidatePage)
         if (page.ids.length > 0) {
-          const hits = session.matchIdsRaw(page.ids)
-          if (hits.length > 0) {
+          const rows = rowsOf(session.matchIdsRaw(page.ids))
+          if (rows.length > 0) {
             if (state.top !== null) {
-              retainTop(state.top, hits, session, cap)
+              retainTop(state.top, rows, compareRow, cap)
             } else {
-              state.runs.push(session.sortHits(hits))
+              rows.sort(compareRow)
+              state.runs.push(rows)
             }
           }
         }
@@ -369,7 +442,8 @@ export class QueryPaginator {
           state.done = true
           state.cursor = null
           if (state.top !== null) {
-            state.ordered = session.sortHits(state.top)
+            state.top.sort(compareRow)
+            state.ordered = state.top
             state.top = null
           }
           break
@@ -388,7 +462,7 @@ export class QueryPaginator {
       const target = mode === 'page' ? Math.max(0, pageOffset) : 0
       const rows = state.ordered
       const end = Math.min(rows.length, target + Math.max(1, limit), Number.isFinite(cap) ? cap : rows.length)
-      const hits = rows.slice(target, end)
+      const hits = rows.slice(target, end).map((row) => row.hit)
       if (end < rows.length) {
         this.touchScan(token, state)
         return { hits, next: encodeSortedPage(token, end) }
@@ -398,8 +472,8 @@ export class QueryPaginator {
     }
 
     const compareEntry = (a: SortedMergeEntry, b: SortedMergeEntry): number => {
-      const bySort = session.compareHits(a.hit, b.hit)
-      if (bySort !== 0) return bySort
+      const byRow = compareRow(a.row, b.row)
+      if (byRow !== 0) return byRow
       if (a.run !== b.run) return a.run - b.run
       return a.index - b.index
     }
@@ -408,7 +482,7 @@ export class QueryPaginator {
       for (let run = 0; run < state.runs.length; run++) {
         const rows = state.runs[run]!
         if (rows.length === 0) continue
-        pushMinHeap(heap, { hit: rows[0]!, run, index: 0 }, compareEntry)
+        pushMinHeap(heap, { row: rows[0]!, run, index: 0 }, compareEntry)
       }
       return heap
     }
@@ -424,7 +498,7 @@ export class QueryPaginator {
       const nextIndex = entry.index + 1
       const rows = state.runs[entry.run]!
       if (nextIndex < rows.length) {
-        pushMinHeap(merge.heap, { hit: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
+        pushMinHeap(merge.heap, { row: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
       }
       merge.offset += 1
     }
@@ -434,11 +508,11 @@ export class QueryPaginator {
     while (hits.length < want && merge.heap.length > 0) {
       const entry = popMinHeap(merge.heap, compareEntry)
       if (entry === undefined) break
-      hits.push(entry.hit)
+      hits.push(entry.row.hit)
       const nextIndex = entry.index + 1
       const rows = state.runs[entry.run]!
       if (nextIndex < rows.length) {
-        pushMinHeap(merge.heap, { hit: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
+        pushMinHeap(merge.heap, { row: rows[nextIndex]!, run: entry.run, index: nextIndex }, compareEntry)
       }
       merge.offset += 1
     }
@@ -452,15 +526,20 @@ export class QueryPaginator {
 }
 
 /** 有限 limit 的 top-K：堆里只留最前的 cap 条，堆顶是最差的一条 */
-function retainTop(top: QueryHit[], hits: readonly QueryHit[], session: QueryStreamSession, cap: number): void {
-  const worstFirst = (a: QueryHit, b: QueryHit): number => session.compareHits(b, a)
-  for (const hit of hits) {
+function retainTop(
+  top: SortedRow[],
+  incoming: readonly SortedRow[],
+  compareRows: (a: SortedRow, b: SortedRow) => number,
+  cap: number,
+): void {
+  const worstFirst = (a: SortedRow, b: SortedRow): number => compareRows(b, a)
+  for (const row of incoming) {
     if (top.length < cap) {
-      pushMinHeap(top, hit, worstFirst)
+      pushMinHeap(top, row, worstFirst)
       continue
     }
-    if (session.compareHits(hit, top[0]!) >= 0) continue
+    if (compareRows(row, top[0]!) >= 0) continue
     popMinHeap(top, worstFirst)
-    pushMinHeap(top, hit, worstFirst)
+    pushMinHeap(top, row, worstFirst)
   }
 }
