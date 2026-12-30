@@ -73,13 +73,14 @@ export function setupFeed(deps: FeedDeps): Feed {
       ...roots.map((r) => r.id),
       ...mainEd.shellCols.filter((c) => c.kind === 'feed').map((c) => journalId(c.date)),
     ])
+    const viewEpoch = mainEd.viewEpoch
     const needHeight = Math.max(200, Math.ceil(gap))
     // 更早的天按目录取（全库的日期表），未装载的先装再给——不再扫内存森林
     const more = await deps.loadOlder(loaded, needHeight)
     if (more.blocks.length === 0 && more.shells.length === 0) return false
     // 追加在折叠线下：派生栏由新段的挂载区自己装，不拿预热阻塞内容上屏
-    // 等待期间可能开始组合或换了屏：不要在别的屏上追加这几天
-    if (mainEd.probe.isComposing || !deps.isFeed()) return false
+    // `viewEpoch` 在每次 loadPage 递增，涵盖离开又返回同一页签的情况
+    if (mainEd.probe.isComposing || !deps.isFeed() || mainEd.viewEpoch !== viewEpoch) return false
     const now = mainEd.doc.roots
     if (now.length === 0 || !now.every((r) => isJournal(r))) return false
     materialize(more.blocks)
