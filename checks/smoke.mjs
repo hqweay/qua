@@ -835,15 +835,17 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
   const chrome = await page.evaluate(() => {
     const primary = document.querySelector('.props-drawer .properties-body .prop-fields')
     const head = primary?.querySelector('.props-section-head')
+    const headStyle = head ? getComputedStyle(head) : null
     return {
       primary: primary?.classList.contains('props-section--primary') ?? false,
       icons: document.querySelectorAll('.props-drawer .properties-body .props-section-ico .ico').length,
-      headBg: head ? getComputedStyle(head).backgroundColor : '',
+      headingVisible: Boolean(head && head.getClientRects().length && headStyle?.visibility !== 'hidden' && Number.parseFloat(headStyle?.opacity ?? '0') > 0),
+      headingTransparent: headStyle?.backgroundColor === 'rgba(0, 0, 0, 0)',
     }
   })
   assert(chrome.primary, `属性段应是主段（props-section--primary）：${JSON.stringify(chrome)}`)
   assert(chrome.icons >= 3, `每个段头都该有图标（属性/块配置/系统信息）：${JSON.stringify(chrome)}`)
-  assert(chrome.headBg !== 'rgba(0, 0, 0, 0)', `主段段头应有一条可见的底色：${JSON.stringify(chrome)}`)
+  assert(chrome.headingVisible && chrome.headingTransparent, `主段是透明底色的可见标题，仍与其他分组清楚区分：${JSON.stringify(chrome)}`)
 
   // 抽屉**钉在打开时那块**：焦点走了，内容不跟（抽屉不跟焦点）。
   // ⚠️ 换主体走导航命令：⑤ 已 zoom 到 B，a 不在 DOM 里，点不到它的块标。
@@ -6560,25 +6562,36 @@ await check('T194w 查询视图同层切换：配置只写当前视图，选值�
     const button = page.locator(`.queryview[data-view-owner="b:${qid}"] .qv-view-current`).first()
     await button.click()
     const panel = page.locator('.popover.viewgrid-inline')
-    for (const [kind, selector] of [
-      ['outline', 'viewopt/paths'], ['cards', 'viewopt/cards/preset'],
-      ['table', 'viewopt/display/custom'], ['calendar', 'start'],
-    ]) {
-      await panel.locator(`[data-view-pick="${kind}"]`).click()
-      await panel.locator(`[data-view-settings="${kind}"] [data-view-opt="${selector}"]`).waitFor()
-      assert(await panel.locator('[data-view-act="view/options"], [data-view-opt="viewopt/display"]').count() === 0, '不能残留总入口')
-      if (kind === 'cards') {
-        await panel.locator('[data-view-opt="viewopt/cards/preset"]').click()
-        await panel.locator('[data-view-opt="viewopt/cards/preset/gallery"]').click()
-        await panel.locator('[data-view-opt="viewopt/cards/title"]').waitFor()
-      }
+    await panel.locator('[data-view-settings="outline"] [data-view-opt="viewopt/paths"]').waitFor()
+    assert(await panel.locator('[data-view-act="view/options"], [data-view-opt="viewopt/display"]').count() === 0, '不能残留总入口')
+    const reopenAndCheck = async (kind, option) => {
+      await page.waitForFunction(() => !document.querySelector('.popover.viewgrid-inline'))
+      await button.click()
+      await panel.locator(`[data-view-pick="${kind}"][aria-pressed="true"]`).waitFor()
+      await panel.locator(`.viewgrid-settings [data-view-opt="${option}"]`).waitFor()
+      assert(await panel.locator('[data-view-act="view/options"], [data-view-opt="viewopt/display"]').count() === 0, `${kind} 不应残留总入口`)
     }
+
+    // 选视图是导航动作，会关闭浮层；重开后配置页应属于当前卡片视图。
     await panel.locator('[data-view-pick="cards"]').click()
+    await reopenAndCheck('cards', 'viewopt/cards/preset')
+    await panel.locator('[data-view-opt="viewopt/cards/preset"]').click()
+    await panel.locator('[data-view-opt="viewopt/cards/preset/gallery"]').click()
     await panel.locator('[data-view-opt="viewopt/cards/title"]').waitFor()
+    assert(await page.locator('.popover.viewgrid-inline').count() === 1, '选 Gallery 只改当前卡片配置，面板保持打开')
+
+    // 切换其他看法后同样重开菜单，按实际选项核对，不把随机 view id 当 kind。
+    await panel.locator('[data-view-pick="table"]').click()
+    await reopenAndCheck('table', 'viewopt/display/custom')
+    await panel.locator('[data-view-pick="calendar"]').click()
+    await reopenAndCheck('calendar', 'start')
+    await panel.locator('[data-view-pick="cards"]').click()
+    await reopenAndCheck('cards', 'viewopt/cards/preset')
+    await panel.locator('[data-view-opt="viewopt/cards/title"]').waitFor()
+    await panel.locator('[data-view-opt="viewopt/cards/preset"]').click()
+    await panel.locator('[data-view-opt="viewopt/cards/preset/gallery"] .viewgrid-ico[data-icon="lucide:check"]').waitFor()
     await page.keyboard.press('Escape')
-    await button.click()
-    await panel.locator('[data-view-settings="cards"] [data-view-opt="viewopt/cards/title"]').waitFor()
-    return '各看法对应配置直接出现，选画廊不关窗、切回或重新打开仍保留'
+    return '切换看法收起菜单；重开后各配置跟随当前看法，返回卡片仍选 Gallery'
   } finally { await ctx.close() }
 })
 
@@ -24875,6 +24888,15 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   await page.waitForTimeout(80)
 
   await openFirstPage(page)
+  await page.waitForFunction(
+    () =>
+      document
+        .getAnimations()
+        .filter((animation) => animation.id === 'qua-page-in')
+        .every((animation) => animation.playState !== 'running'),
+    undefined,
+    { timeout: 1000 },
+  )
   const geom = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
       .filter((el) => {
@@ -27134,6 +27156,7 @@ await check('B4 行与行同时满足；「或…」给一条配备选；整组�
   assert(qid !== '', '前置：种子里应有一个查询块')
   const whereOf = () =>
     page.evaluate((id) => JSON.stringify(window.__qua.__editor.store.find(id)?.props?._query?.where), qid)
+  const whereBefore = JSON.parse(await whereOf())
 
   await ensureTree(page)
   await qtType(page, '甲')
@@ -27149,7 +27172,14 @@ await check('B4 行与行同时满足；「或…」给一条配备选；整组�
   await page.waitForTimeout(400)
   await page.keyboard.press('Escape')
   const joined = await whereOf()
-  assert(joined.includes('"any":[{"text":{"match":"甲"}},{"text":{"match":"乙"}}]'), `「或…」把两条合成任意一条：${joined}`)
+  const joinedTree = JSON.parse(joined)
+  const any = joinedTree.any ?? joinedTree.all?.find((node) => Array.isArray(node?.any))?.any
+  const searchTerm = (node) => node?.search?.match ?? ''
+  const terms = any?.map(searchTerm) ?? []
+  assert(terms.length === 2 && terms.includes('甲') && terms.includes('乙'), `「或…」只把甲、乙两条合成任意一条，保留外围条件：${joined}`)
+  const baseClauses = Array.isArray(whereBefore.all) ? whereBefore.all : [whereBefore]
+  const joinedClauses = Array.isArray(joinedTree.all) ? joinedTree.all : [joinedTree]
+  assert(JSON.stringify(joinedClauses.slice(0, -1)) === JSON.stringify(baseClauses), `原有外围条件应原样保留，OR 只新增在末尾：${joined}`)
 
   await page.locator('.queryview-tree .qt-group [data-qt="rule"]').first().click()
   await page.waitForTimeout(200)
@@ -28981,7 +29011,7 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
   const auth = await page.evaluate(() => document.querySelector('[data-ai-recipe-auth-mode]')?.value ?? '')
   assert(auth === 'ask', `事件 AI 授权缺省必须是调用前确认：${auth}`)
 
-  // 内置卡的铅笔是「复制并编辑」：派生而非就地改，内置永远是干净参照
+  // 内置卡的铅笔是「复制为自己的配方」：派生而非就地改，内置永远是干净参照
   const action = await page.evaluate(() => {
     const btn = document.querySelector('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="edit"]')
     return {
@@ -28992,8 +29022,8 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
     }
   })
   assert(
-    action.tip === '复制并编辑' && action.aria === action.tip && action.icon && action.copyBtns === 0,
-    `内置卡动作要是「复制并编辑」铅笔且无 copy 键：${JSON.stringify(action)}`,
+    action.tip === '复制为自己的配方' && action.aria === action.tip && action.icon && action.copyBtns === 0,
+    `内置卡动作要是「复制为自己的配方」铅笔且无 copy 键：${JSON.stringify(action)}`,
   )
 
   // 提供商：单选列表 + 右侧单编辑区（旧长页折叠卡退役）；切走再回来仍保留这一条与单一编辑区
@@ -29078,7 +29108,7 @@ await check('M3j AI 配方：提示图标、提供商单选、配方新增与复
   // 完整提示词（仅文本）：切模式自动落到文本产物；结构化读面收起；变量在预览里替换
   const recipeCard = page.locator(`[data-ai-recipe="${copiedId}"]`)
   await recipeCard.locator('.ai-recipe-advanced > summary').click()
-  const promptModeAdvanced = await recipeCard.locator('[data-ai-recipe-field="promptMode"]').evaluate((el) =>
+  const promptModeAdvanced = await recipeCard.locator('select[data-ai-recipe-field="promptMode"]').evaluate((el) =>
     el.closest('.ai-recipe-advanced') !== null,
   )
   assert(promptModeAdvanced, '提示词模式应在高级面，操作前先展开高级面')
@@ -34408,13 +34438,26 @@ await check('T233 面是位置：回收站在当前页签里打开（卡留在�
   await page.evaluate(() => window.__qua.quiet(true))
 
   // 前置：开一页、删它的一个子块 ⇒ 回收站有一行（右槽默认布局里就有回收站卡）
-  await page.evaluate(() => {
-    window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id })
+  const deletedId = await page.evaluate(async () => {
+    await window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id })
     const blk = document.querySelector('#editor .blk[data-depth="1"]')
-    window.__qua.focusBlock(blk.dataset.blockId, 0)
-    window.__qua.invoke('core.block/delete', {}, 'api')
+    if (!blk) return null
+    const id = blk.dataset.blockId
+    window.__qua.focusBlock(id, 0)
+    await window.__qua.invoke('core.block/delete', {}, 'api')
+    return id
   })
-  await page.waitForTimeout(150)
+  assert(deletedId, '前置：首个页面应有可删除的直接子块')
+  const waitForTrashHosts = (slotCount, surfaceCount, id, live) =>
+    page.waitForFunction(({ slotCount, surfaceCount, id, live }) => {
+      const slot = [...document.querySelectorAll('#dock-right [data-trash-row]')].map((row) => row.dataset.trashRow)
+      const surface = [...document.querySelectorAll('#center-surface [data-trash-row]')].map((row) => row.dataset.trashRow)
+      const isLive = window.__qua.allBlocks().some((block) => block.id === id)
+      return slot.length === slotCount && surface.length === surfaceCount &&
+        (id === null || (slot.includes(id) === (slotCount > 0) && surface.includes(id) === (surfaceCount > 0))) &&
+        (live === null || isLive === live)
+    }, { slotCount, surfaceCount, id, live }, { timeout: 3000 })
+  await waitForTrashHosts(1, 0, deletedId, false)
   const slotRows = await page.evaluate(() => document.querySelectorAll('#dock-right [data-trash-row]').length)
   assert(slotRows >= 1, `前置：右槽回收站卡应有一行（${slotRows}）`)
 
@@ -34429,6 +34472,8 @@ await check('T233 面是位置：回收站在当前页签里打开（卡留在�
     }))
 
   await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'derived', id: 'trash' }, 'api'))
+  await page.waitForFunction(() => document.getElementById('center-surface').hidden === false, null, { timeout: 3000 })
+  await waitForTrashHosts(1, 1, deletedId, false)
   let now = await state()
   assert(now.tabs.length === 1 && now.tabs.some((t) => t.title === '回收站' && t.active), `面在当前页签里打开（标题跟着换）：${JSON.stringify(now.tabs)}`)
   assert(now.surfaceVisible && now.surfaceRows >= 1, `中心表面应显示回收站行（${now.surfaceRows}）`)
@@ -34444,18 +34489,19 @@ await check('T233 面是位置：回收站在当前页签里打开（卡留在�
 
   // 面进历史：⌘[ 回编辑器，⌘] 再回回收站（面内位置还在）
   await page.evaluate(() => window.__qua.invoke('core.history/back', {}, 'api'))
-  await page.waitForTimeout(150)
+  await page.waitForFunction(() => document.getElementById('scroll').hidden === false && document.getElementById('center-surface').hidden, null, { timeout: 3000 })
   now = await state()
   assert(now.scrollVisible && !now.surfaceVisible, `⌘[ 从面退回编辑器：${JSON.stringify(now.tabs)}`)
   assert(now.tabs.some((t) => t.title !== '回收站' && t.active), `退回来页签标题回到文档：${JSON.stringify(now.tabs)}`)
   await page.evaluate(() => window.__qua.invoke('core.history/forward', {}, 'api'))
-  await page.waitForTimeout(150)
+  await page.waitForFunction(() => document.getElementById('center-surface').hidden === false, null, { timeout: 3000 })
+  await waitForTrashHosts(1, 1, deletedId, false)
   now = await state()
   assert(now.surfaceVisible && now.surfaceRows >= 1, '⌘] 再进回收站：面内位置还在（列表行还在）')
 
   // 中心里恢复：行当场少一条（身体重画），槽里的卡同拍跟上
   await page.evaluate(() => document.querySelector('#center-surface .trash-restore').click())
-  await page.waitForTimeout(150)
+  await waitForTrashHosts(0, 0, deletedId, true)
   now = await state()
   assert(now.surfaceRows === 0, `恢复后中心列表应清空（${now.surfaceRows}）`)
   assert(now.slotRows === 0, `槽里的回收站卡同拍跟上（${now.slotRows}）`)
@@ -34465,7 +34511,7 @@ await check('T233 面是位置：回收站在当前页签里打开（卡留在�
     const el = [...document.querySelectorAll('.center-tab')].find((t) => t.dataset.tip === '回收站')
     el.querySelector('.center-tab-close').click()
   })
-  await page.waitForTimeout(120)
+  await page.waitForFunction(() => document.getElementById('scroll').hidden === false && document.getElementById('center-surface').hidden, null, { timeout: 3000 })
   now = await state()
   assert(now.scrollVisible && !now.surfaceVisible, `关掉页签 ⇒ 回编辑器（${JSON.stringify(now.tabs)}）`)
 
@@ -34540,15 +34586,26 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   )
 
   /**
-   * 主从布局：**两列同屏**，左列只读、右列是真正的块。
+   * 主从布局：**两列同屏**，宽内容区左右分栏；左列只读，右列是真正的块。
    *
    * 左列「只读」的判据是**里面没有任何 contenteditable**（不是「没有 input」：
    * 输入框在顶栏，不在左列）；右列的判据是那颗 `.blk[data-block-id=...]` ——
    * 块行由渲染层画，不是摘要。
    */
-  const layout = await page.evaluate((id) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const measureLayout = () => page.evaluate((id) => {
+    const face = document.querySelector('#center-surface .search-face')
     const list = document.querySelector('#center-surface .search-face-list')
     const prev = document.querySelector('#center-surface .search-face-preview')
+    const body = document.querySelector('#center-surface .search-face-body')
+    const faceStyle = face ? getComputedStyle(face) : null
+    const faceContentWidth = face && faceStyle
+      ? face.clientWidth - parseFloat(faceStyle.paddingLeft) - parseFloat(faceStyle.paddingRight)
+      : -1
+    const box = (el) => {
+      const r = el?.getBoundingClientRect()
+      return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } : null
+    }
     const selected = [...document.querySelectorAll('#center-surface .search-row')]
       .filter((e) => e.dataset.selected === '1')
       .map((e) => e.dataset.searchRow)
@@ -34560,10 +34617,16 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
       previewBlock: prev?.querySelector('.blk[data-block-id]')?.dataset.blockId ?? '',
       previewText: prev?.querySelector('.blk[data-block-id] .tx')?.textContent ?? '',
       selected,
+      faceContentWidth,
+      columns: body ? getComputedStyle(body).gridTemplateColumns : '',
+      listRect: box(list),
+      previewRect: box(prev),
       previewBorderLeft: prev ? getComputedStyle(prev).borderLeftWidth : '',
+      previewBorderTop: prev ? getComputedStyle(prev).borderTopWidth : '',
       probe: id,
     }
   }, probeId)
+  const layout = await measureLayout()
   assert(layout.list && layout.preview, `两列都要在场：${JSON.stringify(layout)}`)
   assert(layout.listEditable === 0, `左列不装编辑器（可扫读、50 条不抢焦点）：${JSON.stringify(layout)}`)
   assert(
@@ -34583,16 +34646,12 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
     layout.selected[0] === now.rows[0],
     `换词之后选中的是**第一条**（不继承上一份列表的选中）：selected=${JSON.stringify(layout.selected)} rows[0]=${now.rows[0]}`,
   )
-  assert(layout.previewBorderLeft !== '0px', `右列有左边框（分隔归边框，不加第二种分隔件）：${layout.previewBorderLeft}`)
-  // 宽档（≥900）：列表在左、预览在右，同一条水平带（不是「上下堆叠」）
-  const split = await page.evaluate(() => {
-    const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-    const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-    return l && p ? { listRight: l.right, prevLeft: p.left, top: l.top, prevTop: p.top } : null
-  })
   assert(
-    split && split.prevLeft >= split.listRight - 1 && Math.abs(split.top - split.prevTop) < 2,
-    `≥900 是左右分栏：${JSON.stringify(split)}`,
+    layout.faceContentWidth > 780 && layout.listRect && layout.previewRect
+      && layout.previewRect.left >= layout.listRect.right - 1
+      && Math.abs(layout.previewRect.top - layout.listRect.top) < 2
+      && layout.previewBorderLeft !== '0px' && layout.previewBorderTop === '0px',
+    `宽内容区左右分栏且仅预览左边分隔：${JSON.stringify(layout)}`,
   )
 
   /**
@@ -34648,53 +34707,29 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   }
 
   /**
-   * 窄屏（<900px）：**单列堆叠**——列表在上、预览在下，两列都不消失。
+   * 窄内容区（≤780px）：**单列堆叠**——列表在上、预览在下，两列都不消失。
    * 判据用真实矩形（列表底 ≤ 预览顶），不按 CSS 文案判：分叉的写法（`display:none`）
    * 会让「点了没反应」，而那不报错。
    */
   await page.setViewportSize({ width: 820, height: 900 })
-  // 按几何条件等（不是固定等待）：媒体查询生效与重排都落在这一条判据里
-  await page.waitForFunction(
-    () => {
-      const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-      const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-      return Boolean(l && p && l.bottom <= p.top + 1 && Math.abs(p.width - l.width) < 2)
-    },
-    null,
-    { timeout: 3000 },
-  )
-  const stacked = await page.evaluate(() => {
-    const list = document.querySelector('#center-surface .search-face-list')
-    const prev = document.querySelector('#center-surface .search-face-preview')
-    const l = list?.getBoundingClientRect()
-    const p = prev?.getBoundingClientRect()
-    return {
-      list: l ? { w: l.width, h: l.height, bottom: l.bottom } : null,
-      prev: p ? { w: p.width, h: p.height, top: p.top } : null,
-      prevVisible: Boolean(prev && p && p.height > 0),
-      borderLeft: prev ? getComputedStyle(prev).borderLeftWidth : '',
-      borderTop: prev ? getComputedStyle(prev).borderTopWidth : '',
-    }
-  })
+  const stacked = await measureLayout()
   assert(
-    stacked.list && stacked.prev && stacked.prevVisible,
+    stacked.faceContentWidth <= 780 && stacked.listRect && stacked.previewRect && stacked.previewRect.height > 0,
     `窄屏下两列都要在场（预览不许被藏掉）：${JSON.stringify(stacked)}`,
   )
   assert(
-    stacked.list.bottom <= stacked.prev.top + 1 && Math.abs(stacked.prev.w - stacked.list.w) < 2,
-    `窄屏下是单列堆叠（列表在上、预览在下、同宽）：${JSON.stringify(stacked)}`,
+    stacked.previewRect.top >= stacked.listRect.bottom - 1 && Math.abs(stacked.previewRect.width - stacked.listRect.width) < 2,
+    `窄内容区是单列堆叠（列表在上、预览在下、同宽）：${JSON.stringify(stacked)}`,
   )
-  assert(stacked.borderTop !== '0px', `堆叠时分隔改到上边：${JSON.stringify(stacked)}`)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  // 切回宽档也按同一条判据等（不是「resize 之后就回不去了」）
-  await page.waitForFunction(
-    () => {
-      const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-      const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-      return Boolean(l && p && p.left >= l.right - 1)
-    },
-    null,
-    { timeout: 3000 },
+  assert(stacked.previewBorderTop !== '0px' && stacked.previewBorderLeft === '0px', `堆叠时仅预览顶边有分隔：${JSON.stringify(stacked)}`)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const wideAgain = await measureLayout()
+  assert(
+    wideAgain.faceContentWidth > 780 && wideAgain.listRect && wideAgain.previewRect
+      && wideAgain.previewRect.left >= wideAgain.listRect.right - 1
+      && Math.abs(wideAgain.previewRect.top - wideAgain.listRect.top) < 2
+      && wideAgain.previewBorderLeft !== '0px' && wideAgain.previewBorderTop === '0px',
+    `resize 回宽内容区后恢复左右分栏与左边分隔：${JSON.stringify(wideAgain)}`,
   )
 
   // 切换左行 ⇒ 预览跟着换（同一台编辑器，换的是 roots）
@@ -36159,12 +36194,11 @@ await check('T248 浮层右列可编辑：宿主可编辑、真键盘打字进�
 })
 
 /**
- * **T249：两档布局（≥900 分栏 / <900 堆叠）。**
+ * **T249：两档布局（内容区 >780 分栏 / ≤780 堆叠）。**
  *
- * 用真实矩形判两档，并要求**切回去**也能恢复分栏——「resize 一次就回不去」的写法
- * 通常只在单向上被验过。等待全部走几何判据，不用固定等待。
+ * 用一次统一采样判容器宽度、真实矩形与分隔边，并要求**切回去**也恢复分栏。
  */
-await check('T249 搜索面两档布局：≥900 左右分栏、<900 上下堆叠、切回分栏', async () => {
+await check('T249 搜索面两档布局：内容区跨过 780px 切换、切回分栏', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await plantProbe(page, '布局探针GHI')
@@ -36172,65 +36206,43 @@ await check('T249 搜索面两档布局：≥900 左右分栏、<900 上下堆�
   await page.fill('#center-surface .search-face-input', '布局探针GHI')
   await page.waitForFunction(() => Boolean(document.querySelector('#center-surface .search-face-preview .blk')), null, { timeout: 3000 })
 
-  const rects = () =>
-    page.evaluate(() => {
-      const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-      const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-      const prev = document.querySelector('#center-surface .search-face-preview')
-      return l && p
-        ? {
-            list: { left: l.left, right: l.right, top: l.top, bottom: l.bottom, w: l.width },
-            prev: { left: p.left, right: p.right, top: p.top, bottom: p.bottom, w: p.width },
-            borderLeft: prev ? getComputedStyle(prev).borderLeftWidth : '',
-            borderTop: prev ? getComputedStyle(prev).borderTopWidth : '',
-          }
-        : null
+  const resizeAndMeasure = async (width) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    return page.evaluate(() => {
+      const face = document.querySelector('#center-surface .search-face')
+      const style = face ? getComputedStyle(face) : null
+      const listEl = document.querySelector('#center-surface .search-face-list')
+      const previewEl = document.querySelector('#center-surface .search-face-preview')
+      const box = (el) => {
+        const r = el?.getBoundingClientRect()
+        return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } : null
+      }
+      return {
+        contentWidth: face && style ? face.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) : -1,
+        list: box(listEl),
+        preview: box(previewEl),
+        borderLeft: previewEl ? getComputedStyle(previewEl).borderLeftWidth : '',
+        borderTop: previewEl ? getComputedStyle(previewEl).borderTopWidth : '',
+      }
     })
+  }
 
-  // ≥900：左右分栏
-  await page.setViewportSize({ width: 960, height: 900 })
-  await page.waitForFunction(
-    () => {
-      const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-      const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-      return Boolean(l && p && p.left >= l.right - 1)
-    },
-    null,
-    { timeout: 3000 },
-  )
-  const wide = await rects()
-  assert(wide?.borderLeft !== '0px' && wide?.borderTop === '0px', `宽档用左边框分隔：${JSON.stringify(wide)}`)
+  const wide = await resizeAndMeasure(1800)
+  assert(wide.contentWidth > 780 && wide.preview?.left >= wide.list?.right - 1 && Math.abs(wide.preview?.top - wide.list?.top) < 2
+    && wide.borderLeft !== '0px' && wide.borderTop === '0px', `宽内容区左右分栏且仅预览左边分隔：${JSON.stringify(wide)}`)
 
-  // <900：上下堆叠
-  await page.setViewportSize({ width: 880, height: 900 })
-  await page.waitForFunction(
-    () => {
-      const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-      const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-      return Boolean(l && p && l.bottom <= p.top + 1 && Math.abs(p.width - l.width) < 2)
-    },
-    null,
-    { timeout: 3000 },
-  )
-  const narrow = await rects()
-  assert(narrow?.borderTop !== '0px' && narrow?.borderLeft === '0px', `窄档改成上边框：${JSON.stringify(narrow)}`)
+  const narrow = await resizeAndMeasure(1440)
+  assert(narrow.contentWidth <= 780 && narrow.list?.bottom <= narrow.preview?.top + 1 && Math.abs(narrow.preview?.width - narrow.list?.width) < 2
+    && narrow.borderTop !== '0px' && narrow.borderLeft === '0px', `窄内容区上下堆叠且仅预览顶边分隔：${JSON.stringify(narrow)}`)
 
-  // 切回宽档：同一条判据反向成立
-  await page.setViewportSize({ width: 960, height: 900 })
-  await page.waitForFunction(
-    () => {
-      const l = document.querySelector('#center-surface .search-face-list')?.getBoundingClientRect()
-      const p = document.querySelector('#center-surface .search-face-preview')?.getBoundingClientRect()
-      return Boolean(l && p && p.left >= l.right - 1)
-    },
-    null,
-    { timeout: 3000 },
-  )
-  const back = await rects()
-  assert(back?.borderLeft !== '0px' && back?.borderTop === '0px', `切回宽档仍分栏：${JSON.stringify(back)}`)
+  // 切回宽档：同一个采样器核对跨过断点、几何和分隔边全部恢复。
+  const back = await resizeAndMeasure(1800)
+  assert(back.contentWidth > 780 && back.preview?.left >= back.list?.right - 1 && Math.abs(back.preview?.top - back.list?.top) < 2
+    && back.borderLeft !== '0px' && back.borderTop === '0px', `切回宽内容区仍分栏且仅预览左边分隔：${JSON.stringify(back)}`)
 
   await ctx.close()
-  return '960 分栏、880 堆叠、再切回 960 分栏'
+  return '1800 分栏、1440 堆叠、再切回 1800 分栏'
 })
 
 
@@ -40282,7 +40294,7 @@ await check('T282k 页签重命名：右键/双击开输入浮层；自定义名
   return `右键菜单/双击都能开改名浮层（预填并全选）；自定义名覆盖标签/提示/读屏名/全部页签且可按原地址搜到；不改底层页名与别的页签；Esc 取消、清空恢复默认`
 })
 
-await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
+await check('T282e 换 tab 按导航方向移动正文行：滚动照旧恢复，画布不靠平滑滚动', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 420 } })
   await page.evaluate(() => window.__qua.quiet(true))
   const ids = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
@@ -40303,13 +40315,17 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   }
   const read = () =>
     page.evaluate(() => {
-      const s = getComputedStyle(document.getElementById('scroll'))
+      const scroll = document.getElementById('scroll')
+      const animation = scroll.getAnimations({ subtree: true }).find((a) => a.id === 'qua-page-in')
+      const target = animation?.effect?.target
       return {
-        animation: document.querySelector('#scroll > :first-child')?.getAnimations().find((a) => a.id === 'qua-arrive')?.id ?? '',
-        duration: document.querySelector('#scroll > :first-child')?.getAnimations().find((a) => a.id === 'qua-arrive')?.effect?.getTiming().duration ?? null,
-        transform: getComputedStyle(document.querySelector('#scroll > :first-child')).transform,
-        scrollBehavior: s.scrollBehavior,
-        top: Math.round(document.getElementById('scroll').scrollTop),
+        animation: animation?.id ?? '',
+        onRow: Boolean(target?.matches('.blk[data-block-id]')),
+        fromTransform: animation?.effect?.getKeyframes()[0]?.transform ?? '',
+        duration: animation?.effect?.getTiming().duration ?? null,
+        scrollTransform: getComputedStyle(scroll.firstElementChild).transform,
+        scrollBehavior: getComputedStyle(scroll).scrollBehavior,
+        top: Math.round(scroll.scrollTop),
       }
     })
   await clickTab(tabs[0])
@@ -40318,16 +40334,18 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   assert((await page.evaluate(() => document.getElementById('scroll').scrollTop)) > 100, '前置：这一页应能滚到 160')
   await clickTab(tabs[1], 0)
   const a = await read()
-  assert(a.animation === 'qua-arrive' && a.scrollBehavior === 'auto', `换 tab 应走表面入场，而不是动滚动：${JSON.stringify(a)}`)
+  assert(a.animation === 'qua-page-in' && a.onRow && a.scrollBehavior === 'auto', `切到后一个 tab 应给正文行一次入场位移，不动画滚动容器：${JSON.stringify(a)}`)
   assert(a.top === 0, `新屏仍要从自己的顶部开始：${JSON.stringify(a)}`)
-  assert(a.transform === 'none' && a.duration === await page.evaluate(() => { const v = getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-overlay').trim(); return parseFloat(v) * (v.endsWith('ms') ? 1 : 1000) }), `淡入不位移、时长走 --ui-dur-overlay：${JSON.stringify(a)}`)
+  assert(a.fromTransform === 'translateX(14px)', `向后一个 tab 时正文从右侧 14px 入场：${JSON.stringify(a)}`)
+  assert(a.scrollTransform === 'none' && a.duration === await page.evaluate(() => { const v = getComputedStyle(document.documentElement).getPropertyValue('--ui-dur-1').trim(); return parseFloat(v) * (v.endsWith('ms') ? 1 : 1000) }), `只移动正文行、时长走状态切换 token：${JSON.stringify(a)}`)
   await page.waitForTimeout(180)
 
   await clickTab(tabs[0], 0)
   const b = await read()
-  assert(b.animation === 'qua-arrive' && b.transform === 'none' && b.scrollBehavior === 'auto' && b.top === 160, `切回来入场重放且位置恢复：${JSON.stringify(b)}`)
+  assert(b.top === 160 && b.scrollTransform === 'none' && b.scrollBehavior === 'auto', `切回 tab 立即恢复滚动位置、不移动滚动容器：${JSON.stringify(b)}`)
+  assert(b.animation === 'qua-page-in' && b.onRow && b.fromTransform === 'translateX(-14px)', `返回前一个 tab 时正文从左侧 14px 入场：${JSON.stringify(b)}`)
   await ctx.close()
-  return `换 tab 走统一 WAAPI arrive 入场；位置仍按 tab 恢复（0↔160），几何不动`
+  return `换 tab 正文行按前后方向各移动 14px 并在 token 时长内归位；位置仍按 tab 恢复（0↔160），滚动容器不动`
 })
 
 await check('T282f 两本日记互切不淡入：没有滚动断层就不该制造闪', async () => {
@@ -57593,6 +57611,35 @@ await check('T522 跨块划字/多选块：转换与自动化作用于全部目�
       }),
       ids,
     )
+  const waitForUndoLayout = () =>
+    page.evaluate(({ startId, endId }) => new Promise((resolve, reject) => {
+      let previousStart = null
+      let previousEnd = null
+      let stableFrames = 0
+      let frames = 0
+      const rect = (id) => {
+        const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+        if (!row) return null
+        const { left, top, right, bottom } = row.getBoundingClientRect()
+        return [left, top, right, bottom]
+      }
+      const same = (a, b) => a && b && a.every((value, index) => value === b[index])
+      const tick = () => {
+        const start = rect(startId)
+        const end = rect(endId)
+        if (!start || !end) return reject(new Error('T522 undo layout lost its start or end row'))
+        const hit = document.elementFromPoint(start[0] + 4, (start[1] + start[3]) / 2)
+        const hitId = hit?.closest('.blk')?.dataset.blockId ?? null
+        stableFrames = same(start, previousStart) && same(end, previousEnd) ? stableFrames + 1 : 0
+        if (stableFrames >= 2 && hitId === startId) return resolve()
+        previousStart = start
+        previousEnd = end
+        frames++
+        if (frames >= 180) return reject(new Error(`T522 undo layout timed out after 180 RAF frames (stable=${stableFrames}, start hit=${hitId ?? 'none'})`))
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }), { startId: ids.a, endId: ids.c })
 
   // ① 跨块划字 → 转为代码块：覆盖的三块全转，不是只动第一块
   await drag(await rect(ids.a), await rect(ids.c))
@@ -57621,6 +57668,7 @@ await check('T522 跨块划字/多选块：转换与自动化作用于全部目�
     rowsOf(ids),
     { timeout: 3000 },
   )
+  await waitForUndoLayout()
 
   // ③ 多选块 + 块菜单灌入的 blockId（命中的是选区）→ 转换整组
   await page.evaluate(() => window.__qua.invoke('core.selection/clear'))

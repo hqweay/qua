@@ -129,6 +129,12 @@ const assertBlue = (label, st, hostId) => {
   check(st.badgeVisible === 0, `${label}：不应残留黄色同步胶囊：${st.badgeVisible}`)
 }
 
+const assertTitleEditing = (label, st) => {
+  check(st.mirrorSel === null, `${label}：标题编辑时不应残留宿主蓝框：${JSON.stringify(st)}`)
+  check(st.mirrorState === 'editing' && st.activeTitle && st.activeInIsland, `${label}：焦点应在原位标题编辑器：${JSON.stringify(st)}`)
+  check(!st.blockSelection && st.blockSelectedDom === 0, `${label}：不应产生整行块选区：${JSON.stringify(st)}`)
+}
+
 try {
   await page.evaluate(() => window.__qua.quiet(true))
 
@@ -291,12 +297,16 @@ try {
 
   await clickMirror(alias.host, 'title')
   st = await readState(alias.host)
-  check(st.mirrorSel === alias.host, `标题镜像单击应蓝框选中：${JSON.stringify(st)}`)
+  assertTitleEditing('标题原生单击直接进入原位编辑', st)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  st = await readState(alias.host)
+  assertBlue('标题直点后 Esc 回蓝框', st, alias.host)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(150)
   st = await readState(alias.host)
   out.titleEnter = st
-  check(st.mirrorSel === null && st.activeTitle && st.activeInIsland, `标题 Enter 应进原位标题编辑：${JSON.stringify(st)}`)
+  assertTitleEditing('蓝框 Enter 进入标题编辑', st)
   await page.keyboard.type('改')
   await page.waitForTimeout(100)
   await page.keyboard.press('Enter')
@@ -324,8 +334,8 @@ try {
 
   // Esc 仍取消标题，不提交
   await clickMirror(alias.host, 'title')
-  await page.keyboard.press('Enter')
-  await page.waitForTimeout(140)
+  st = await readState(alias.host)
+  assertTitleEditing('标题单击进入取消测试', st)
   await page.keyboard.type('错')
   await page.waitForTimeout(80)
   await page.keyboard.press('Escape')
@@ -337,7 +347,6 @@ try {
   check(info.picked[alias.target].aliases.includes(alias.alias) && !info.picked[alias.target].aliases.some((a) => a.endsWith('错')), `Esc 应取消标题不写别名：${JSON.stringify(info.picked[alias.target].aliases)}`)
 
   // 标题编辑中的组合键不拦截（Shift+Enter 不提交、不退出、不回蓝框）
-  await clickMirror(alias.host, 'title')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(140)
   await page.keyboard.type('组')
@@ -345,7 +354,7 @@ try {
   await page.waitForTimeout(140)
   st = await readState(alias.host)
   out.titleShiftEnter = st
-  check(st.activeTitle && st.mirrorSel === null, `标题 Shift+Enter 不应被新逻辑拦截提交/退出：${JSON.stringify(st)}`)
+  check(st.activeTitle && st.mirrorSel === null && st.mirrorState === 'editing', `标题 Shift+Enter 不应被新逻辑拦截提交/退出：${JSON.stringify(st)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(160)
   st = await readState(alias.host)
@@ -415,8 +424,16 @@ try {
   await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), alias.pageId)
   await page.waitForTimeout(240)
   await clickMirror(alias.host, 'title')
+  st = await readState(alias.host)
+  assertTitleEditing('保存前标题单击直接进入编辑', st)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  st = await readState(alias.host)
+  assertBlue('保存前标题 Esc 回蓝框', st, alias.host)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(140)
+  st = await readState(alias.host)
+  assertTitleEditing('保存前蓝框 Enter 进入标题编辑', st)
   await page.keyboard.type('存')
   await page.waitForTimeout(80)
   await page.keyboard.press('Enter')

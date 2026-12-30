@@ -54,75 +54,62 @@ if (emptyRows.count.includes('/') && Number(emptyRows.count.match(/\d+/)?.[0] ??
   fail(`① 抬头不应报全库条数：${emptyRows.count}`)
 }
 
-/* ② 查询块的漏斗：写这一张视图的切片（默认看法 ⇒ _defaultFilter） */
+/* ② 查询块的条件树：写默认看法切片（_defaultFilter），不改基础查询 */
 const prep = await page.evaluate((bid) => {
   const q = window.__qua
-  q.invoke('core.query/set-spec', { owner: { kind: 'block', blockId: bid }, spec: { where: { tag: '任务' } } })
-  return true
+  const tag = q.allBlocks().find((b) => b.lists.includes('tag') && b.aliases.includes('任务'))
+  if (!tag) return { ok: false, reason: 'missing task tag block' }
+  const marker = 'quick-filter probe task hit'
+  if (!q.invoke('core.editor/insert-block', { blockId: bid, text: marker, reuseBlank: false })) {
+    return { ok: false, reason: 'could not insert tagged query fixture' }
+  }
+  const hit = q.allBlocks().find((b) => b.text === marker)
+  if (!hit || !q.invoke('core.tags/add', { blockId: hit.id, tagId: tag.id })) {
+    return { ok: false, reason: 'could not tag query fixture' }
+  }
+  q.invoke('core.query/set-spec', { owner: { kind: 'block', blockId: bid }, spec: { where: { tag: tag.id } } })
+  return { ok: true, tagId: tag.id, hitId: hit.id }
 }, born.bid)
 await page.waitForTimeout(500)
 const before = await page.evaluate(() => ({
   rows: document.querySelectorAll('.queryview-outline .blk').length,
+  ids: [...document.querySelectorAll('.queryview-outline .blk[data-block-id]')].map((e) => e.dataset.blockId),
   hasFunnel: !document.querySelector('.queryview-filter')?.hidden,
   undo: window.__qua.snapshot().undoDepth,
 }))
-if (!prep || !before.hasFunnel) fail('② 查询块的漏斗应可见')
+if (!prep.ok || !before.hasFunnel) fail(`② 查询块的漏斗应可见（fixture: ${prep.reason ?? 'ok'}）`)
 else ok('② 查询块的漏斗可见')
-if (before.rows < 1) fail(`② 前置：{tag:'任务'} 至少要有一行，实际 ${before.rows}`)
-else ok(`② 前置：条件查询 ${before.rows} 行`)
+if (before.rows < 1) fail(`② 前置：{tag:${JSON.stringify(prep.tagId)}} 至少要有一行，实际 ${before.rows}`)
+else ok(`② 前置：显式创建并标记的任务块 ${prep.hitId} 命中，条件查询 ${before.rows} 行`)
+if (!before.ids.includes(prep.hitId)) fail(`② 查询结果 DOM 应含显式构造的命中块 ${prep.hitId}`)
+else ok('② 查询结果 DOM 含显式构造的任务块')
 
+const queryOf = () => page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._query ?? null, born.bid)
+const baseQuery = await queryOf()
+await page.evaluate(({ id, match }) => window.__qua.invoke('core.view/set-filter', {
+  owner: { kind: 'block', blockId: id }, viewId: '', filter: { search: { match } },
+}), { id: born.bid, match: 'quick-filter probe task hit' })
+await page.waitForTimeout(400)
+const narrowed = await page.evaluate(() => document.querySelectorAll('.queryview-outline .blk').length)
+if (narrowed !== 1) fail(`② 默认看法切片应只命中显式构造的行，实际 ${narrowed}`)
+else ok('② 默认看法切片只命中显式构造的任务行')
+
+// 实际查询块筛选入口展开条件树；反转切片后应留下其余基础命中。
 await page.locator('.queryview-filter').first().click()
 await page.waitForTimeout(250)
-const panel = await page.evaluate(() => ({
-  open: !document.querySelector('.queryview-filterpanel')?.hidden,
-  tags: [...document.querySelectorAll('.queryview-filterpanel .quick-filter-tags .quick-filter-chip')].map((e) => e.textContent),
-}))
-if (!panel.open) fail('② 漏斗点开之后面板应展开')
-else ok(`② 面板候选：标签 ${JSON.stringify(panel.tags)}`)
-
-// 包含 '任务'（所有结果都带）⇒ 行数不变，但切片要写进 _defaultFilter
-const tagChip = page.locator('.queryview-filterpanel .quick-filter-tags .quick-filter-chip').filter({ hasText: '任务' }).first()
-await tagChip.click()
+const slice = page.locator('.queryview-tree .qt').last()
+if ((await page.locator('.queryview-tree .qt').count()) !== 2) fail('② 查询条件与默认看法切片应各有一块')
+await slice.locator('[data-qt="not"]').first().click()
 await page.waitForTimeout(400)
-const afterInclude = await page.evaluate((bid) => {
-  const find = (list) => {
-    for (const b of list) {
-      if (b.id === bid) return b
-      const hit = find(b.children ?? [])
-      if (hit) return hit
-    }
-    return null
-  }
-  const blk = find(window.__qua.__editor.store.blocks)
-  return {
-    filter: blk?.props?._defaultFilter ?? null,
-    base: blk?.props?._query?.where ?? null,
-    rows: document.querySelectorAll('.queryview-outline .blk').length,
-    active: document.querySelector('.queryview-filter')?.dataset.active ?? '',
-    undo: window.__qua.snapshot().undoDepth,
-  }
-}, born.bid)
-if (!afterInclude.filter) fail('② 包含一颗 chip 之后应写 `_defaultFilter`')
-else ok('② 写入 _defaultFilter: ' + JSON.stringify(afterInclude.filter))
-if (JSON.stringify(afterInclude.base) !== '{"tag":"任务"}') fail(`② 基础条件不许被 chip 改：${JSON.stringify(afterInclude.base)}`)
-else ok('② 基础条件未被 chip 改动（只写切片）')
-if (afterInclude.active !== '1') fail('② 漏斗应显示「已筛」态')
-else ok('② 漏斗显示已筛态')
-if (afterInclude.undo <= before.undo) fail(`② 写切片应是一条可撤销的写（undo ${before.undo}→${afterInclude.undo}）`)
-else ok(`② 写切片进了撤销栈（${before.undo}→${afterInclude.undo}）`)
+const inverted = await page.evaluate(() => ({ rows: document.querySelectorAll('.queryview-outline .blk').length }))
+if (inverted.rows !== before.rows - 1) fail(`② 反转切片应留下其余基础命中：${before.rows}→${inverted.rows}`)
+else ok(`② 反转切片留下其余 ${inverted.rows} 行`)
+if (JSON.stringify(await queryOf()) !== JSON.stringify(baseQuery)) fail('② 切片编辑不许改基础查询')
+else ok('② 切片编辑未改基础查询')
+if ((await page.evaluate(() => window.__qua.snapshot().undoDepth)) <= before.undo) fail('② 写切片应进入撤销栈')
 
-// Shift+点同一颗 ⇒ 挪到排除：'任务' 全排掉 ⇒ 0 行
-await tagChip.click({ modifiers: ['Shift'] })
-await page.waitForTimeout(450)
-const afterRemove = await page.evaluate(() => ({
-  rows: document.querySelectorAll('.queryview-outline .blk').length,
-  filter: JSON.stringify(document.querySelector('.queryview-filter')?.dataset.active ?? ''),
-}))
-if (afterRemove.rows !== 0) fail(`② 排除之后应 0 行，实际 ${afterRemove.rows}`)
-else ok('② 排除命中 ⇒ 结果清空（判定生效）')
-
-// 清除筛选：回原样、_defaultFilter 删掉
-await page.locator('.queryview-filterpanel .quick-filter-clear').click()
+// 条件树删除切片：恢复原始命中集，并从 _defaultFilter 删除那一格。
+await page.locator('.queryview-tree .qt').last().locator('[data-qt="del"]').first().click()
 await page.waitForTimeout(450)
 const cleared = await page.evaluate((bid) => {
   const find = (list) => {
@@ -137,14 +124,12 @@ const cleared = await page.evaluate((bid) => {
   return {
     filter: blk?.props?._defaultFilter ?? null,
     rows: document.querySelectorAll('.queryview-outline .blk').length,
-    active: document.querySelector('.queryview-filter')?.dataset.active ?? '',
   }
 }, born.bid)
 if (cleared.filter !== null) fail(`② 清除筛选应删掉那一格：${JSON.stringify(cleared.filter)}`)
 else ok('② 清除筛选删掉了 `_defaultFilter`')
 if (cleared.rows !== before.rows) fail(`② 清除之后行数应回到 ${before.rows}，实际 ${cleared.rows}`)
 else ok(`② 清除之后回到 ${cleared.rows} 行`)
-if (cleared.active === '1') fail('② 清除之后漏斗应回到未筛态')
 
 /* ③ 中心槽顶栏的漏斗：筛当前这一屏的大纲 */
 const pageOpen = await page.evaluate(() => {
@@ -182,16 +167,17 @@ await page.evaluate(() => {
 await page.locator('#center-filter').click()
 await page.waitForTimeout(250)
 const centerPanel = await page.evaluate(() => ({
-  open: !document.querySelector('#center-filter-panel')?.hidden,
-  tags: [...document.querySelectorAll('#center-filter-panel .quick-filter-tags .quick-filter-chip')].map((e) => e.textContent),
+  open: Boolean(document.querySelector('.popover.filterpop')),
+  tags: [...document.querySelectorAll('.popover.filterpop .quick-filter-tags .quick-filter-chip')].map((e) => e.textContent),
 }))
 if (!centerPanel.open) fail('③ 中心漏斗点开之后面板应展开')
 else ok(`③ 中心面板候选：标签 ${JSON.stringify(centerPanel.tags)}`)
 
-const chipCount = await page.locator('#center-filter-panel .quick-filter-tags .quick-filter-chip').count()
+const centerChips = page.locator('.popover.filterpop .quick-filter-tags .quick-filter-chip')
+const chipCount = await centerChips.count()
 if (chipCount === 0) fail('③ 中心面板应有标签候选')
 else {
-  await page.locator('#center-filter-panel .quick-filter-tags .quick-filter-chip').first().click()
+  await centerChips.first().click()
   await page.waitForTimeout(450)
   const filtered = await page.evaluate(() => {
     const ed = window.__qua.__editor
@@ -210,12 +196,11 @@ else {
   if (filtered.active !== '1') fail('③ 中心漏斗应显示已筛态')
   else ok('③ 中心漏斗显示已筛态')
 
-  await page.locator('#center-filter-panel .quick-filter-clear').click()
+  await page.locator('.popover.filterpop .quick-filter-clear').click()
   await page.waitForTimeout(450)
   const restored = await page.evaluate(() => ({
     rows: document.querySelectorAll('#editor .blk').length,
     active: document.querySelector('#center-filter')?.dataset.active ?? '',
-    panel: !document.querySelector('#center-filter-panel')?.hidden,
   }))
   if (restored.rows !== center.rows) fail(`③ 清除之后应回到 ${center.rows} 行，实际 ${restored.rows}`)
   else ok(`③ 清除之后回到 ${restored.rows} 行`)

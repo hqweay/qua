@@ -95,6 +95,12 @@ try {
     check(st.badgeVisible === 0, `${label}：不应残留黄色同步胶囊：${st.badgeVisible}`)
   }
 
+  const assertTitleEditing = (label, st) => {
+    check(st.mirrorSel === null, `${label}：标题编辑时不应残留宿主蓝框：${JSON.stringify(st)}`)
+    check(st.mirrorState === 'editing' && st.activeTitle && st.activeInIsland, `${label}：焦点应在原位标题编辑器：${JSON.stringify(st)}`)
+    check(!st.blockSelection && st.blockSelectedDom === 0, `${label}：不应产生整行块选区：${JSON.stringify(st)}`)
+  }
+
   /* ── ① 普通块镜像：Enter 进源块正文 → Esc 回蓝框 ── */
   const plain = await page.evaluate(() => {
     const q = window.__qua
@@ -221,15 +227,19 @@ try {
   await page.mouse.click(p2.x, p2.y)
   await page.waitForTimeout(140)
   st = await readState(alias.host)
-  out.aliasSelected = st
-  check(st.mirrorSel === alias.host, `别名镜像单击应蓝框选中宿主：${JSON.stringify(st)}`)
+  out.aliasClick = st
+  assertTitleEditing('别名标题原生单击进入编辑', st)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  st = await readState(alias.host)
+  assertBlue('未改标题 Esc 回蓝框', st, alias.host)
 
   await page.keyboard.press('Enter')
   await page.waitForTimeout(140)
   st = await readState(alias.host)
   out.aliasEnter = st
-  check(st.mirrorSel === null, `别名镜像 Enter 应退出蓝框进标题编辑：${JSON.stringify(st)}`)
-  check(st.activeTitle && st.activeInIsland, `别名镜像 Enter 应聚焦原位标题：${JSON.stringify(st)}`)
+  assertTitleEditing('蓝框 Enter 进入别名标题编辑', st)
 
   await page.keyboard.type('改')
   await page.waitForTimeout(100)
@@ -275,7 +285,11 @@ try {
   await page.mouse.click(p3.x, p3.y)
   await page.waitForTimeout(140)
   st = await readState(alias.host)
-  assertBlue('清框后可再点回蓝框', st, alias.host)
+  assertTitleEditing('清框后标题单击重新进入编辑', st)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  st = await readState(alias.host)
+  assertBlue('标题 Esc 后蓝框可继续操作', st, alias.host)
   await page.keyboard.press(key('mod+.'))
   await page.waitForTimeout(240)
   const expanded = await page.evaluate((hid) => {
