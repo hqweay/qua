@@ -1135,6 +1135,60 @@ test('事件保存点：多目标保存点只快照各自触及块，不重拷�
   t.diagnostic(`序列化探针 ${serializedProps} 次 / ${targets.length} 目标；线性上限 ${targets.length * 8}`)
 })
 
+test('事件保存点：同块重复写后失败只回滚规则；一次撤销重做往返不重触发', () => {
+  const trigger = mkPropDef('触发', 'number')
+  const amount = mkPropDef('金额', 'number')
+  const target = mkBlock('B', { props: { [amount.id]: 7 } })
+  const a = mkBlock('A')
+  const broken = mkAutomationBlock({
+    name: '同块重复写后自环失败',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: trigger.id, exists: true } } }],
+      branches: [{ steps: [
+        { cmd: 'core.props/set-value', args: { blockId: target.id, propId: amount.id, value: 10 } },
+        { cmd: 'core.props/set-value', args: { blockId: target.id, propId: amount.id, value: 20 } },
+        { cmd: 'core.tree/move', args: { blockId: a.id, parentId: target.id } },
+        { cmd: 'core.tree/move', args: { blockId: target.id, parentId: a.id } },
+      ] }],
+    },
+  })
+  const healthy = mkAutomationBlock({
+    name: '失败后续规则插入一次',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: trigger.id, exists: true } } }],
+      branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '后续规则' } }] }],
+    },
+  })
+  const { kb, store, events } = engineFixture([trigger, amount, target, a, broken, healthy])
+
+  const r = kb.tx((tx) => tx.setProp(target.id, trigger.id, 1))
+  assert.equal(kb.get(target.id)?.props?.[trigger.id], 1, '唯一用户事务的触发写保留')
+  assert.equal(kb.get(target.id)?.props?.[amount.id], 7, '同块两次中间写均随失败规则回滚')
+  assert.equal(target.children.length, 1, '后续健康规则只插入一次')
+  const childId = target.children[0]!.id
+  assert.equal(plainText(target.children[0]!.content), '后续规则')
+  assert.ok(store.blocks.includes(a), '失败规则未留下 A→B')
+  assert.equal(events.length, 1, '坏规则只报告一次')
+  assert.equal(r.ops.filter((op) => op.e === 'prop' && op.block === target.id && op.name === amount.id).length, 0)
+  assert.equal(r.ops.some((op) => op.e === 'block' && op.id === a.id), false)
+  assert.equal(r.ops.filter((op) => op.e === 'prop' && op.block === target.id && op.name === trigger.id).length, 1)
+
+  store.record(r.undo, null, 'command', 2000)
+  assert.ok(store.undo('test', null))
+  assert.equal(kb.get(target.id)?.props?.[trigger.id], undefined)
+  assert.equal(target.children.length, 0)
+  assert.ok(store.redo('test', null))
+  assert.equal(kb.get(target.id)?.props?.[trigger.id], 1)
+  assert.equal(target.children.length, 1)
+  assert.equal(target.children[0]!.id, childId, 'redo 重放原子账，不再运行插入规则')
+  assert.ok(store.undo('test', null))
+  assert.equal(kb.get(target.id)?.props?.[trigger.id], undefined)
+  assert.equal(target.children.length, 0)
+  assert.equal(events.length, 1, 'undo→redo→undo 不再次运行事件规则')
+})
+
 test('事件④：停用的规则不跑；条件不满足不跑；条件按刚写完的状态算', () => {
   const flag = mkPropDef('开关', 'checkbox')
   const tag = mkBlock('有标记')
