@@ -68,13 +68,14 @@ import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
 
 export interface PasteTarget {
+  viewEpoch: number
   blockId: string
   offset: number
   cut: { from: number; to: number } | null
   selection: Sel | null
   selectionFingerprint: string
 }
-type PasteRunTarget = Pick<PasteTarget, 'blockId' | 'offset' | 'cut' | 'selection'>
+type PasteRunTarget = Pick<PasteTarget, 'viewEpoch' | 'blockId' | 'offset' | 'cut' | 'selection'>
 
 export class ClipboardOps {
   private readonly ed: BlockEditor
@@ -100,17 +101,26 @@ export class ClipboardOps {
         ? { from: Math.min(s.aOff, s.hOff), to: Math.max(s.aOff, s.hOff) }
         : null
     const selection = s ? { ...s } : null
-    const snapshot = s && s.aBlock !== s.hBlock
+    const snapshot = s && (s.aBlock !== s.hBlock || s.aOff !== s.hOff)
       ? inlineSelectionSnapshot(this.ed.doc, s, (id) => this.ed.store.find(id))
       : null
     const selectionFingerprint = snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
-    return { blockId, offset: s?.aOff ?? 0, cut, selection, selectionFingerprint }
+    return { viewEpoch: this.ed.viewEpoch, blockId, offset: s?.aOff ?? 0, cut, selection, selectionFingerprint }
   }
 
   /** Cross-block text paste uses the model selection captured before async clipboard work. */
   private crossSelection(selection?: Sel | null): Sel | null {
     const s = selection === undefined ? this.ed.sel : selection
     return s && s.aBlock !== s.hBlock ? s : null
+  }
+
+  private pasteTargetMatches(target: PasteTarget): boolean {
+    if (target.viewEpoch !== this.ed.viewEpoch) return false
+    if (!sameSelection(target.selection, this.ed.sel)) return false
+    if (target.selectionFingerprint === '') return true
+    if (!target.selection) return false
+    const snapshot = inlineSelectionSnapshot(this.ed.doc, target.selection, (id) => this.ed.store.find(id))
+    return snapshot !== null && target.selectionFingerprint === JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines })
   }
 
   private replaceCrossSelection(runs: readonly InlineRun[], selection?: Sel | null): boolean {
@@ -139,7 +149,20 @@ export class ClipboardOps {
     }
   }
 
-  pasteAt(id: string, offset: number, text: string, cut?: { from: number; to: number } | null, opts?: { inlineMarkdown?: boolean }): void {
+  pasteAt(
+    id: string,
+    offset: number,
+    text: string,
+    cut?: { from: number; to: number } | null,
+    opts?: { inlineMarkdown?: boolean; expectedTarget?: PasteTarget },
+  ): void {
+    const expected = opts?.expectedTarget
+    if (
+      expected &&
+      (expected.blockId !== id || expected.offset !== offset ||
+        expected.cut?.from !== cut?.from || expected.cut?.to !== cut?.to ||
+        !this.pasteTargetMatches(expected))
+    ) return
     const loc = locate(this.ed.doc, id)
     if (!loc) return
     // 只读行不落内容：调用方可能绕过 `pasteTarget` 直接调这里（命令／测试），判据同一份
@@ -275,15 +298,14 @@ export class ClipboardOps {
     target: PasteTarget,
     link: PasteLinkCandidate,
   ): void {
-    if (!sameSelection(target.selection, this.ed.sel)) return
+    if (!this.pasteTargetMatches(target)) return
     const loc = locate(this.ed.doc, target.blockId)
     if (!loc) return
     if (!canWriteText(loc.block)) return
     const selection = this.crossSelection(target.selection)
     if (selection) {
       const snapshot = inlineSelectionSnapshot(this.ed.doc, selection, (id) => this.ed.store.find(id))
-      const fingerprint = snapshot ? JSON.stringify({ ids: snapshot.ids, lines: snapshot.lines }) : ''
-      if (!snapshot || fingerprint !== target.selectionFingerprint) return
+      if (!snapshot) return
       const anchor = snapshot.text.trim()
       const replacement = linkRunOf(link.url, anchor === '' ? link.text : snapshot.text)
       const replaced = this.replaceCrossSelection([replacement], selection)

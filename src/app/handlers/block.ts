@@ -558,26 +558,38 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 智能档的对偶出口，不是日常动作；需要时在设置里自配键。
    */
   'core.editor/paste-plain': (_a, app) => {
+    const ed = app.ed
+    const viewEpoch = ed.viewEpoch
+    const destination = ed.bsel.hasBlockSelection()
+      ? { kind: 'blocks' as const, ids: [...ed.bsel.selectedRootIds()] }
+      : { kind: 'text' as const, target: ed.clip.pasteTarget() }
     void app
       .readText()
       .then((text) => {
+        if (app.ed !== ed || ed.viewEpoch !== viewEpoch) return
         if (text.trim() === '') {
           app.toast(t('err.markdownEmpty'), 'warn')
           return
         }
         // 块选区态与 ⌘V 同落点（选区后逐行字面块），不走光标拼接——两态共用同一条「字面」语义。
-        if (app.ed.bsel.hasBlockSelection()) {
-          if (app.ed.clip.pasteIntoSelection(null, text, '', { force: 'plain' }) === 'gone') {
+        if (destination.kind === 'blocks') {
+          const currentIds = ed.bsel.hasBlockSelection() ? ed.bsel.selectedRootIds() : []
+          if (
+            currentIds.length !== destination.ids.length ||
+            currentIds.some((id, i) => id !== destination.ids[i])
+          ) return
+          if (ed.clip.pasteIntoSelection(null, text, '', { force: 'plain' }) === 'gone') {
             app.toast(t('ui.toast.moveSourceGone'), 'warn')
           }
           return
         }
-        const target = app.ed.clip.pasteTarget()
-        if (!target) {
+        if (ed.bsel.hasBlockSelection()) return
+        if (!destination.target) {
           app.toast(t('err.markdownRefused'), 'warn')
           return
         }
-        app.ed.clip.pasteAt(target.blockId, target.offset, text, target.cut)
+        const { target } = destination
+        ed.clip.pasteAt(target.blockId, target.offset, text, target.cut, { expectedTarget: target })
       })
       .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
     return true

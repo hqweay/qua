@@ -46,6 +46,7 @@ import {
   docModeOf,
   DOC_MODE_PROP,
   trashOf,
+  canRestoreAtOrigin,
   normSel,
   isCollapsed,
   tagIdsOf,
@@ -1497,6 +1498,7 @@ export class BlockEditor {
 
   /** 从文档里摘掉这个视图：退订 store、卸掉事件（否则游离容器还会继续被重画） */
   dispose(): void {
+    this.viewEpoch++
     liveEditors.delete(this)
     this.clearMirrorSelection()
     this.tagNav.dispose()
@@ -4551,7 +4553,7 @@ export class BlockEditor {
       // 名字被一个未装载的块占着 ⇒ 不新建（否则地址空间出现第二个同名身份）；留成纯文本
       this.abortUndoEntry()
       if (e instanceof AliasClaimError) {
-        console.warn(`[editor] tag "${e.aliasName}" exists on an unloaded block; left as text`)
+        console.warn(`[editor] tag "${e.aliasName}" has a reserved alias; left as text`)
         return false
       }
       throw e
@@ -5624,8 +5626,9 @@ export class BlockEditor {
    * **修一枚 dangling 引用**（块菜单/原子菜单的「恢复／重建」都走这里）。
    *
    * 引用按 **id** 指人，所以「修」有两条路，顺序不能反：
-   *   · 目标还在**回收站** ⇒ 恢复那一块（同一 id 回来 ⇒ **所有**指向它的引用一起复原，
-   *     内容也回来）；这时另建一个同名块是没有用的：新块 id 不同，这一枚仍然指不到。
+   *   · 目标还在**回收站且祖先可见** ⇒ 恢复那一块（同一 id 回来 ⇒ **所有**指向它的引用一起复原，
+   *     内容也回来）；祖先也在回收站时不单独恢复目标，等祖先先恢复。
+   *     这两种情况都不能改指同名新块：新块 id 不同，这一枚仍然指不到。
    *   · 目标真的没了（或被永久清除、或种子里的假地址）⇒ 按**可见名**找到或新建一块
    *     （`#` 建标签，其余建页），再把**这一枚**的 `to` 指过去。别的引用若也指着旧 id，
    *     下次修到它时会按同名收敛到同一块。
@@ -5647,6 +5650,7 @@ export class BlockEditor {
     let mode: 'restored' | 'repointed' | 'none' = 'none'
     const ok = this.write((tx) => {
       if (to !== '' && trashOf(this.store.blocks).some((b) => b.id === to)) {
+        if (!canRestoreAtOrigin(this.store.blocks, to)) return false
         tx.restore(to)
         mode = 'restored'
         return true
@@ -5662,7 +5666,7 @@ export class BlockEditor {
       } catch (e) {
         // 名字被一个未装载的块占着 ⇒ 不按名字新建（新 id 指不到原来的目标）；留作 dangling
         if (e instanceof AliasClaimError) {
-          console.warn(`[editor] repair target "${e.aliasName}" exists on an unloaded block; not repointed`)
+          console.warn(`[editor] repair target "${e.aliasName}" has a reserved alias; not repointed`)
           return false
         }
         throw e

@@ -14,6 +14,7 @@ function harness() {
   const calls: Array<{ inputType: string | undefined; runs: readonly unknown[] | undefined; selection: Sel | undefined }> = []
   const titleIds: string[] = []
   const editor = {
+    viewEpoch: 0,
     doc: { roots } satisfies Doc,
     sel: selection,
     store: { blocks: roots, find: (id: string) => roots.find((block) => block.id === id) },
@@ -59,11 +60,38 @@ function blockSelectionHarness(structuralScope: 'document' | 'roots') {
 
 test('plain cross-block paste passes replacement runs and captured selection to shared collapse', () => {
   const { ops, selection, calls } = harness()
-  ops.pasteAt(selection.aBlock, selection.aOff, 'replacement')
+  const target = ops.pasteTarget()
+  assert.ok(target)
+  ops.pasteAt(target.blockId, target.offset, 'replacement', target.cut, { expectedTarget: target })
   assert.equal(calls.length, 1)
   assert.equal(calls[0]!.inputType, 'insertFromPaste')
   assert.deepEqual(calls[0]!.selection, selection)
   assert.equal((calls[0]!.runs![0]! as { v: string }).v, 'replacement')
+})
+
+test('captured paste target refuses after its selection moves', () => {
+  const { ops, roots, calls, editor } = harness()
+  const target = ops.pasteTarget()
+  assert.ok(target)
+  editor.sel = { aBlock: roots[1]!.id, aOff: 1, hBlock: roots[1]!.id, hOff: 1 }
+  ops.pasteAt(target.blockId, target.offset, 'late text', target.cut, { expectedTarget: target })
+  assert.equal(calls.length, 0)
+})
+
+test('captured paste target refuses after selected text changes at the same offsets', () => {
+  const block = mkBlock('beforeXXafter')
+  const selection: Sel = { aBlock: block.id, aOff: 6, hBlock: block.id, hOff: 8 }
+  const editor = {
+    doc: { roots: [block] } satisfies Doc,
+    sel: selection,
+    store: { blocks: [block], find: (id: string) => id === block.id ? block : undefined },
+  }
+  const ops = new ClipboardOps(editor as unknown as BlockEditor)
+  const target = ops.pasteTarget()
+  assert.ok(target)
+  block.content = [{ t: 'text', v: 'beforeYYafter' }]
+  ops.pasteAt(target.blockId, target.offset, 'late text', target.cut, { expectedTarget: target })
+  assert.equal(plainText(block.content), 'beforeYYafter')
 })
 
 test('plain URL cross-block paste replaces selection with a link run and keeps its label', () => {
@@ -159,7 +187,7 @@ test('single internal reference paste replaces cross-block text with a reference
 test('async link uses current captured selection text and does not request an auto title', () => {
   const { ops, selection, selectionFingerprint, snapshotText, calls, titleIds } = harness()
   ops.pasteLinkAt(
-    { blockId: selection.aBlock, offset: selection.aOff, cut: null, selection, selectionFingerprint },
+    { viewEpoch: 0, blockId: selection.aBlock, offset: selection.aOff, cut: null, selection, selectionFingerprint },
     { url: 'https://example.com/', text: 'Example', autoTitle: true },
   )
   assert.equal(calls.length, 1)
@@ -175,10 +203,20 @@ test('async link refuses a stale selection snapshot after covered text changes',
   const { ops, roots, selection, selectionFingerprint, calls } = harness()
   roots[0]!.content = [{ t: 'text', v: 'changed' }]
   ops.pasteLinkAt(
-    { blockId: selection.aBlock, offset: selection.aOff, cut: null, selection, selectionFingerprint },
+    { viewEpoch: 0, blockId: selection.aBlock, offset: selection.aOff, cut: null, selection, selectionFingerprint },
     { url: 'https://example.com/', text: 'Example', autoTitle: true },
   )
   assert.equal(calls.length, 0)
+})
+
+test('async link refuses the same selection after the editor loads another view', () => {
+  const { ops, editor, calls, titleIds } = harness()
+  const target = ops.pasteTarget()
+  assert.ok(target)
+  editor.viewEpoch++
+  ops.pasteLinkAt(target, { url: 'https://example.com/', text: 'Example', autoTitle: true })
+  assert.equal(calls.length, 0)
+  assert.deepEqual(titleIds, [])
 })
 
 test('deferred link result does not replace the captured range after selection moves', async () => {

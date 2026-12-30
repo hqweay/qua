@@ -66,3 +66,27 @@ test('正文落点契约：已删块走独立 kind，落手恢复移动；普通
   )
   assert.match(struct, /tx\.restore\(id\)\n\s*\}\)\n\s*this\.ed\.structTail\(\)/, '原「恢复」按钮路径保持原位恢复')
 })
+
+test('引用修复沿用原位恢复守卫：被软删祖先遮挡时不宣称恢复或改指', () => {
+  const editor = read('src/view/editor/editor.ts')
+  const start = editor.indexOf('repairRef(runId: string):')
+  const end = editor.indexOf('\n  /**', start)
+  const repair = editor.slice(start, end)
+
+  assert.ok(start >= 0 && end > start, 'repairRef method is present')
+  assert.match(
+    repair,
+    /if \(to !== '' && trashOf\(this\.store\.blocks\)\.some\(\(b\) => b\.id === to\)\) \{\s*if \(!canRestoreAtOrigin\(this\.store\.blocks, to\)\) return false\s*tx\.restore\(to\)\s*mode = 'restored'/,
+    'a trashed target with a deleted ancestor aborts before restore and cannot fall through to name-based repointing',
+  )
+})
+
+test('AliasClaimError 仅记中性日志：回收站地址不误报为未装载', () => {
+  const editor = read('src/view/editor/editor.ts')
+  const triggerOps = read('src/view/editor/trigger-ops.ts')
+
+  assert.doesNotMatch(editor, /exists on an unloaded block/, 'editor handles trash, unloaded, and unchecked claims')
+  assert.doesNotMatch(triggerOps, /exists on an unloaded block/, 'trigger picks handle the same claim family')
+  assert.match(editor, /has a reserved alias/, 'editor log states the shared blocking condition')
+  assert.match(triggerOps, /has a reserved alias/, 'trigger log states the shared blocking condition')
+})

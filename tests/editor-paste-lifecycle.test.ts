@@ -34,7 +34,7 @@ function fakePasteBinding() {
   const container = new TestElement()
   const selection: Sel = { aBlock: 'a', aOff: 1, hBlock: 'a', hOff: 1 }
   const target: PasteTarget = {
-    blockId: 'a', offset: 1, cut: null, selection, selectionFingerprint: '',
+    viewEpoch: 0, blockId: 'a', offset: 1, cut: null, selection, selectionFingerprint: '',
   }
   const pasted: PasteLinkCandidate[] = []
   let resolve!: (link: PasteLinkCandidate) => void

@@ -241,7 +241,7 @@ export class TriggerOps {
       this.ed.finishUndoEntry('other')
       // 名字被一个未装载的块占着 ⇒ 不新建（否则地址空间出现第二个同名身份）；这次落点取消
       if (e instanceof AliasClaimError) {
-        console.warn(`[trigger] "${e.aliasName}" exists on an unloaded block; pick cancelled`)
+        console.warn(`[trigger] "${e.aliasName}" has a reserved alias; pick cancelled`)
         return false
       }
       throw e
@@ -326,7 +326,7 @@ export class TriggerOps {
     } catch (e) {
       this.ed.finishUndoEntry('other')
       if (e instanceof AliasClaimError) {
-        console.warn(`[trigger] "${e.aliasName}" exists on an unloaded block; pick cancelled`)
+        console.warn(`[trigger] "${e.aliasName}" has a reserved alias; pick cancelled`)
         return false
       }
       throw e
