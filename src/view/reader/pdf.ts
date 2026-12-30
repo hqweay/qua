@@ -108,6 +108,7 @@ class PdfReader implements ReaderEngine {
   async mount(host: HTMLElement): Promise<void> {
     this.host = host
     const total = await this.fileSize()
+    if (this.destroyed) return
     const params: Record<string, unknown> = {
       cMapUrl: `${assetsBase()}cmaps/`,
       cMapPacked: true,
