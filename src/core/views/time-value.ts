@@ -12,6 +12,7 @@ import {
   dateOfMs,
   isJournalDate,
   journalDateInChain,
+  localDateAt,
   shiftISO,
 } from '../identity/journal.ts'
 import type { ViewRecord } from './records.ts'
@@ -79,7 +80,7 @@ export function timeValueOf(value: unknown): TimeValue | null {
   }
   // 裸时刻按本地墙上时间读：日历本来就是本地日的投影，不偷偷塞进 UTC
   const [y, mo, d] = day.split('-').map(Number)
-  const at = new Date(y!, mo! - 1, d!, hh, mm, ss, frac).getTime()
+  const at = localDateAt(y!, mo!, d!).setHours(hh, mm, ss, frac)
   return Number.isFinite(at) ? { at, dayOnly: false } : null
 }
 

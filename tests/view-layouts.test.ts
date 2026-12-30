@@ -23,7 +23,7 @@ import {
   type Block,
   type ViewRecord,
 } from '../src/core/index.ts'
-import { barLabelMode, dateOf, durationLabel, monthCellTimeLabel, monthCells, packAllDayLanes, shiftAnchor, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
+import { barLabelMode, dateOf, dayInMonth, durationLabel, monthCellTimeLabel, monthCells, packAllDayLanes, shiftAnchor, shiftMonth, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
 
 const rec = (b: Block, values: Record<string, unknown> = {}): ViewRecord => ({
   block: b,
@@ -52,6 +52,17 @@ test('monthCells：跨年也对（12 月 → 次年 1 月的补白）', () => {
   assert.ok(flat.some((d) => d.startsWith('2027-01')), '12 月的网格尾部会伸进次年 1 月')
 })
 
+test('低年份月/年网格与月跳转保留字面公历年份', () => {
+  assert.equal(monthCells('0001-02', 1)[0]![0], '0001-01-29')
+  assert.ok(monthCells('0099-12', 1).flat().includes('0100-01-01'))
+  assert.equal(yearDays('0001')[0], '0001-01-01')
+  assert.equal(yearDays('0000').length, 366, '公元 0 年按 400 年规则是闰年')
+  assert.equal(shiftMonth('0099-12', 1), '0100-01')
+  assert.equal(shiftAnchor('0099-12-31', 'year', 1), '0100-01-01')
+  assert.equal(dayInMonth('0000-02', '0000-02-29'), '0000-02-29')
+  assert.equal(dayInMonth('0100-02', '0100-02-29'), '0100-02-28')
+})
+
 test('dateOf：按值形状读时刻，本地日投影；坏值落「没有日期的」一列', () => {
   const b = mkBlock('x')
   const ms = Date.parse('2026-10-05T12:00:00Z')
@@ -76,6 +87,24 @@ test('timeValueOf：日粒度与时刻分开，带时区的串按绝对毫秒', 
   assert.equal(timeValueOf('2026-10-05T12:00:00Z')?.at, Date.parse('2026-10-05T12:00:00Z'))
   assert.equal(timeValueOf('不是日期'), null)
   assert.equal(timeValueOf(20261005), null)
+})
+
+test('timeValueOf：低年份本地时刻不被 Date 构造器映射到 1900 年代', () => {
+  for (const value of [
+    '0000-02-29T12:34',
+    '0001-02-28T12:34',
+    '0099-12-31T23:59',
+    '0100-02-28T12:34',
+    '2000-02-29T12:34',
+    '2026-10-05T14:30',
+  ]) {
+    const parsed = timeValueOf(value)
+    assert.ok(parsed, `${value} 应解析`)
+    const at = new Date(parsed.at)
+    const [date, time] = value.split('T')
+    assert.equal(`${String(at.getFullYear()).padStart(4, '0')}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`, date)
+    assert.equal(`${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`, time)
+  }
 })
 
 test('timeOfKey：创建/修改走引擎毫秒，不往属性袋里找', () => {

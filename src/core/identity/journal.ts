@@ -14,7 +14,7 @@ import { walkForest } from '../model/walk.ts'
 import { isEmptyContent, refRunsOf } from '../model/runs.ts'
 import type { Tx } from '../kb/types.ts'
 
-function localDateAt(year: number, month: number, day: number): Date {
+export function localDateAt(year: number, month: number, day: number): Date {
   // Date(year, ...) remaps 0..99 into 1900..1999; setFullYear keeps the literal year.
   const at = new Date(2000, 0, 1)
   at.setFullYear(year, month - 1, day)

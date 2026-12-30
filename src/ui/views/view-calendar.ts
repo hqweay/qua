@@ -24,6 +24,8 @@ import {
   effectiveWeekStart,
   getCalendarDisplayPrefs,
   isoWeekNumberForWeek,
+  isJournalDate,
+  localDateAt,
   minuteOfDay,
   openActionOf,
   shiftISO,
@@ -807,16 +809,16 @@ export function dateOf(r: ViewRecord, key: string): string {
 
 /** 一个月的格子（含前后补白，六行封顶）：`YYYY-MM` → 周 × 7 个 `YYYY-MM-DD` */
 export function monthCells(month: string, weekStart: 0 | 1 = effectiveWeekStart()): string[][] {
+  if (!isJournalDate(`${month}-01`)) return []
   const [y, m] = month.split('-').map(Number)
-  if (!y || !m) return []
-  const first = new Date(y, m - 1, 1)
+  const first = localDateAt(y, m, 1)
   const lead = (first.getDay() - weekStart + WEEK) % WEEK
-  const start = new Date(y, m - 1, 1 - lead)
+  const start = localDateAt(y, m, 1 - lead)
   const out: string[][] = []
   for (let w = 0; w < 6; w++) {
     const row: string[] = []
     for (let d = 0; d < WEEK; d++) {
-      const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * WEEK + d)
+      const cur = localDateAt(start.getFullYear(), start.getMonth() + 1, start.getDate() + w * WEEK + d)
       row.push(todayISO(cur))
     }
     out.push(row)
@@ -827,8 +829,7 @@ export function monthCells(month: string, weekStart: 0 | 1 = effectiveWeekStart(
 /** `YYYY-MM` ± delta 个月（月网格的游标移动只有这一份） */
 export function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number)
-  const d = new Date(y!, (m ?? 1) - 1 + delta, 1)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  return todayISO(localDateAt(y, (m ?? 1) + delta, 1)).slice(0, 7)
 }
 
 /** 某天所在的季度（1..4） */
@@ -839,9 +840,9 @@ export function quarterOf(day: string): number {
 
 /** 保留日号落进目标月（翻月时选中日跟着走；31 号到小月夹到月末） */
 export function dayInMonth(month: string, day: string): string {
+  if (!isJournalDate(`${month}-01`)) return day
   const [y, m] = month.split('-').map(Number)
-  if (!y || !m) return day
-  const last = new Date(y, m, 0).getDate()
+  const last = localDateAt(y, m + 1, 0).getDate()
   const d = Math.min(Math.max(Number(day.slice(8, 10)) || 1, 1), last)
   return `${month}-${String(d).padStart(2, '0')}`
 }
@@ -935,7 +936,7 @@ function isAllDay(span: TimeSpan): boolean {
 /** 这一周的第一天：周起始跟日历显示偏好（中文默认周一、英文默认周日） */
 export function weekStartOf(day: string, weekStart: 0 | 1 = effectiveWeekStart()): string {
   const [y, m, d] = day.split('-').map(Number)
-  const date = new Date(y!, m! - 1, d!)
+  const date = localDateAt(y!, m!, d!)
   return shiftISO(day, -((date.getDay() - weekStart + WEEK) % WEEK))
 }
 
@@ -948,7 +949,7 @@ export function yearDays(year: string): string[] {
   const out: string[] = []
   for (let m = 1; m <= 12; m++) {
     for (let d = 1; d <= 31; d++) {
-      const date = new Date(Number(year), m - 1, d)
+      const date = localDateAt(Number(year), m, d)
       if (date.getMonth() !== m - 1) break
       out.push(todayISO(date))
     }
@@ -959,7 +960,7 @@ export function yearDays(year: string): string[] {
 export function shiftAnchor(day: string, mode: CalendarMode, delta: number): string {
   if (mode === 'day') return shiftISO(day, delta)
   if (mode === 'week') return shiftISO(day, delta * WEEK)
-  if (mode === 'year') return `${Number(day.slice(0, 4)) + delta}-01-01`
+  if (mode === 'year') return `${String(Number(day.slice(0, 4)) + delta).padStart(4, '0')}-01-01`
   return `${shiftMonth(day.slice(0, 7), delta)}-01`
 }
 
