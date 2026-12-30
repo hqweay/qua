@@ -85,11 +85,15 @@ function fakeClient(
   }
 }
 
-function fakeStore(): WorkspaceStoreStub {
+function fakeStore(failCommitAt = -1): WorkspaceStoreStub {
   const writes: RowWrite[] = []
+  const commits: RowWrite[][] = []
   return {
     writes,
+    commits,
     commitRaw: async (w) => {
+      commits.push([...w])
+      if (commits.length === failCommitAt) return { ok: false as const, error: 'commit failed' }
       writes.push(...w)
       return { ok: true as const }
     },
@@ -98,6 +102,7 @@ function fakeStore(): WorkspaceStoreStub {
 
 interface WorkspaceStoreStub {
   writes: RowWrite[]
+  commits: RowWrite[][]
   commitRaw: (w: readonly RowWrite[]) => Promise<{ ok: true } | { ok: false; error: unknown }>
 }
 
@@ -105,7 +110,7 @@ function deps(client: LibraryClient, store: WorkspaceStoreStub, opts: Partial<De
   return { client, store: store as never, ...opts }
 }
 
-test('全部根成功 ⇒ 逐根落盘并置 ready，顶层段唯一且按根序递增', async () => {
+test('全部根成功 ⇒ 合批落盘并置 ready，顶层段唯一且按根序递增', async () => {
   const client = fakeClient(['r1', 'r2'], new Map([
     ['r1', rows([blockRow('r1'), blockRow('c1', 'r1')])],
     ['r2', rows([blockRow('r2')])],
@@ -139,6 +144,65 @@ test('全部根成功 ⇒ 逐根落盘并置 ready，顶层段唯一且按根序
   assert.ok(paths[0]! < paths[1]!, '段序 == roots 的文档序')
   const child = pathOf(store.writes, 'c1')
   assert.ok(child.startsWith(paths[0]!), '子块的路径必须挂在它自己那根的前缀下')
+})
+
+test('许多小根按累计派生行合批，输出顺序与逐根结果相同', async () => {
+  const rootIds = Array.from({ length: 300 }, (_, i) => `r${i}`)
+  const subtrees = new Map(rootIds.map((id) => [id, rows([blockRow(id)])]))
+  const client = fakeClient(rootIds, subtrees)
+  const store = fakeStore()
+  const progress: number[] = []
+  const r = await rebuildDerivedTables(deps(client, store, { onProgress: (done) => progress.push(done) }))
+  assert.equal(r.ok, true)
+  assert.equal(r.done, 300)
+  assert.equal(client.calls.filter((call) => call.startsWith('doc:')).length, 300, '仍逐根读取')
+  const dataCommits = store.commits.filter((batch) => batch.some((w) => w.table === 'BlockIndex' && w.op === 'upsert'))
+  assert.equal(dataCommits.length, 2, `300 个单行根应落成 2 批，实际 ${dataCommits.length} 次派生提交`)
+  assert.ok(dataCommits.every((batch) => batch.length <= 256), '派生行预算应限制每批大小')
+  assert.equal(progress.length, 300)
+  assert.deepEqual(progress.slice(-2), [299, 300])
+  assert.equal(store.commits.flat().length, store.writes.length, '合批不改变成功提交输出')
+  assert.deepEqual(store.commits.flat(), store.writes)
+})
+
+test('合批提交失败按批计失败且不推进未落盘进度', async () => {
+  const rootIds = Array.from({ length: 300 }, (_, i) => `r${i}`)
+  const subtrees = new Map(rootIds.map((id) => [id, rows([blockRow(id)])]))
+  const store = fakeStore(3) // reset succeeds; second data batch fails
+  const progress: number[] = []
+  const r = await rebuildDerivedTables(deps(fakeClient(rootIds, subtrees), store, { onProgress: (done) => progress.push(done) }))
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'write')
+  assert.equal(r.done, 256)
+  assert.equal(r.failed, 44)
+  assert.deepEqual(progress, Array.from({ length: 256 }, (_, i) => i + 1))
+  assert.equal(store.writes.some((w) => w.table === 'meta' && (w.key as Row).key === 'derived_state' && w.values?.value === 'ready'), false)
+})
+
+test('单个大根立即单独提交，不与后续根一起累积', async () => {
+  const large = [blockRow('large'), ...Array.from({ length: 299 }, (_, i) => blockRow(`c${i}`, 'large'))]
+  const client = fakeClient(['large', 'small'], new Map([
+    ['large', rows(large)],
+    ['small', rows([blockRow('small')])],
+  ]))
+  const store = fakeStore()
+  const r = await rebuildDerivedTables(deps(client, store))
+  assert.equal(r.ok, true)
+  const data = store.commits.filter((batch) => batch.some((w) => w.table === 'BlockIndex' && w.op === 'upsert'))
+  assert.equal(data.length, 2)
+  assert.equal(data[0]!.filter((w) => w.table === 'BlockIndex' && w.op === 'upsert').length, 300)
+  assert.equal(data[1]!.filter((w) => w.table === 'BlockIndex' && w.op === 'upsert').length, 1)
+})
+
+test('单根返回了错误 id 时不把其派生行写入请求根的 rank', async () => {
+  const client = fakeClient(['r1'], new Map([['r1', rows([blockRow('other')])]]))
+  const store = fakeStore()
+  const r = await rebuildDerivedTables(deps(client, store))
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'read')
+  assert.equal(r.failed, 1)
+  assert.equal(indexUpserts(store.writes).length, 0)
+  assert.equal(store.writes.some((w) => w.table === 'meta' && (w.key as Row).key === 'derived_state' && w.values?.value === 'ready'), false)
 })
 
 test('存量段值可用时保留（不因重建改写已铺好的顶层段）', async () => {
@@ -211,17 +275,15 @@ test('取消 ⇒ 立刻返回且不置 ready', async () => {
     ['r2', rows([blockRow('r2')])],
   ]))
   const store = fakeStore()
-  let seenFirst = false
+  let checks = 0
   const r = await rebuildDerivedTables(deps(client, store, {
-    shouldCancel: () => {
-      if (seenFirst) return true
-      seenFirst = true
-      return false
-    },
+    shouldCancel: () => ++checks >= 4,
   }))
   assert.equal(r.ok, false)
   assert.equal(r.reason, 'cancel')
   assert.equal(client.calls.includes('doc:r2'), false, '取消后不再读下一根')
+  assert.equal(r.done, 1, '取消前已读根的缓冲行先成功提交')
+  assert.equal(indexUpserts(store.writes).some((w) => (w.key as Row).block === 'r1'), true)
   assert.equal(
     store.writes.some((w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state' && w.values?.value === 'ready'),
     false,
@@ -230,4 +292,41 @@ test('取消 ⇒ 立刻返回且不置 ready', async () => {
     store.writes.some((w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state' && w.values?.value === 'pending'),
     '取消也保留 pending 降级态',
   )
+})
+
+test('派生写入期间修订变化会丢弃首轮并以新修订重建', async () => {
+  const client = fakeClient(['r1'], new Map([['r1', rows([blockRow('r1')])]]))
+  const store = fakeStore()
+  let revision = 0
+  let changed = false
+  const r = await rebuildDerivedTables(deps(client, store, {
+    revision: () => revision,
+    onProgress: () => {
+      if (!changed) {
+        revision++
+        changed = true
+      }
+    },
+  }))
+  assert.equal(r.ok, true)
+  assert.equal(client.calls.filter((call) => call === 'doc:r1').length, 2)
+  assert.equal(store.commits.filter((batch) => batch.some((w) => w.table === 'BlockIndex' && w.op === 'clear')).length, 2)
+  assert.equal(indexUpserts(store.writes).length, 2, '每轮旧修订都可能落盘，但 ready 仅在稳定重跑后出现')
+})
+
+test('最后一批进度回调触发取消时不置 ready', async () => {
+  const client = fakeClient(['r1'], new Map([['r1', rows([blockRow('r1')])]]))
+  const store = fakeStore()
+  let cancelled = false
+  const r = await rebuildDerivedTables(deps(client, store, {
+    shouldCancel: () => cancelled,
+    onProgress: () => {
+      cancelled = true
+    },
+  }))
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'cancel')
+  assert.equal(r.done, 1)
+  assert.equal(store.writes.some((w) => w.table === 'meta' && (w.key as Row).key === 'derived_state' && w.values?.value === 'ready'), false)
+  assert.equal(store.writes.some((w) => w.table === 'meta' && (w.key as Row).key === 'derived_state' && w.values?.value === 'pending'), true)
 })

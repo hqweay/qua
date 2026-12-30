@@ -1,11 +1,11 @@
 /**
- * **派生表的流式重建**（层 5 bulk 的第一片）：按顶层根逐批「读子树 → 算派生行 →
- * 同队列落盘」，跑完置 `derived_state='ready'`。
+ * **派生表的流式重建**（层 5 bulk 的第一片）：按顶层根逐个「读子树 → 算派生行」，
+ * 累计到写入预算后同队列落盘，跑完置 `derived_state='ready'`。
  *
  * ## 为什么按根逐批，而不是一次全量
  *
  * 一次全量要把整库行读进渲染层（那是层 1 消灭掉的形状）；逐根批的内存是
- * O(单棵子树)，落盘是每根一个小事务——与用户输入的写入在同一队列里交错，
+ * O(单棵子树 + 写入预算)，落盘是有界的小批事务——与用户输入的写入在同一队列里交错，
  * 不抢锁也不阻塞首帧。失败按根记账：**有失败就不置 ready**（半表比空表更危险，
  * ready 是「可以信」的承诺）。
  *
@@ -49,6 +49,7 @@ export interface DerivedRebuildResult {
 }
 
 const MAX_ATTEMPTS = 4
+const DERIVED_WRITE_BATCH_LIMIT = 256
 
 function meta(key: string, value: string): RowWrite {
   return { table: 'meta', op: 'upsert', key: { key }, values: { value } }
@@ -136,15 +137,40 @@ async function rebuildPass(
   let failed = 0
   let readFailed = false
   let writeFailed = false
-  for (const [i, rootId] of roots.entries()) {
-    if (deps.shouldCancel?.()) {
-      await markPending(deps.store)
-      return {
-        ok: false,
-        cancelled: true,
-        result: { ok: false, done, total: roots.length, failed, reason: 'cancel' },
-      }
+  let pendingWrites: RowWrite[] = []
+  let pendingRoots = 0
+
+  const flush = async (): Promise<void> => {
+    if (pendingRoots === 0) return
+    const rootsInBatch = pendingRoots
+    const writes = pendingWrites
+    pendingWrites = []
+    pendingRoots = 0
+    const saved = await deps.store.commitRaw(writes)
+    if (!saved.ok) {
+      console.warn('[derived] root batch write failed:', String(saved.error))
+      writeFailed = true
+      failed += rootsInBatch
+      return
     }
+    for (let i = 0; i < rootsInBatch; i++) {
+      done++
+      deps.onProgress?.(done, roots.length)
+    }
+  }
+
+  const cancel = async (): Promise<{ ok: false; cancelled: true; result: DerivedRebuildResult }> => {
+    await flush()
+    await markPending(deps.store)
+    return {
+      ok: false,
+      cancelled: true,
+      result: { ok: false, done, total: roots.length, failed, reason: 'cancel' },
+    }
+  }
+
+  for (const [i, rootId] of roots.entries()) {
+    if (deps.shouldCancel?.()) return cancel()
     const doc = await deps.client.doc([rootId])
     if (doc.status !== 'ok') {
       console.warn('[derived] root read failed:', rootId, doc.status === 'error' ? doc.error : doc.status)
@@ -152,34 +178,25 @@ async function rebuildPass(
       failed++
       continue
     }
-    if (deps.shouldCancel?.()) {
-      await markPending(deps.store)
-      return {
-        ok: false,
-        cancelled: true,
-        result: { ok: false, done, total: roots.length, failed, reason: 'cancel' },
-      }
-    }
+    if (deps.shouldCancel?.()) return cancel()
     const forest = rowsToWorkspace(doc.value.rows).blocks
     // `doc(root)` 的契约是一棵子树；根数不对说明读面坏了——不把一格 rank 乱铺到别处
-    if (forest.length !== 1) {
-      console.warn('[derived] root read is not a single subtree:', rootId, `top=${forest.length}`)
+    if (forest.length !== 1 || forest[0]!.id !== rootId) {
+      console.warn('[derived] root read does not match requested root:', rootId, `top=${forest.length}`)
       readFailed = true
       failed++
       continue
     }
-    const saved = await deps.store.commitRaw(
-      derivedRowWrites(derivedRowsOf(forest, { topRanks: [ranks[i]!] })),
-    )
-    if (!saved.ok) {
-      console.warn('[derived] root write failed:', rootId, String(saved.error))
-      writeFailed = true
-      failed++
-      continue
-    }
-    done++
-    deps.onProgress?.(done, roots.length)
+    const rootWrites = derivedRowWrites(derivedRowsOf(forest, { topRanks: [ranks[i]!] }))
+    if (pendingRoots > 0 && pendingWrites.length + rootWrites.length > DERIVED_WRITE_BATCH_LIMIT) await flush()
+    if (pendingWrites.length === 0) pendingWrites = rootWrites
+    else for (const write of rootWrites) pendingWrites.push(write)
+    pendingRoots++
+    if (pendingWrites.length >= DERIVED_WRITE_BATCH_LIMIT) await flush()
   }
+
+  await flush()
+  if (deps.shouldCancel?.()) return cancel()
 
   // 全部成功才置 ready：半表比空表更危险（ready 是「可以信」的承诺）
   if (failed > 0 || done < roots.length) {
