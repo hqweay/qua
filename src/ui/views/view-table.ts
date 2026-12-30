@@ -802,25 +802,17 @@ export class ViewTable {
     const handle = document.createElement('span')
     handle.className = 'tv-resize'
     handle.addEventListener('pointerdown', (e) => {
+      if (this.cancelResize) return
       e.preventDefault()
       e.stopPropagation()
       const startX = e.clientX
       const startW = col.width
-      const onMove = (ev: PointerEvent): void => {
-        const next = Math.max(60, Math.min(480, startW + (ev.clientX - startX)))
-        col.width = next
+      this.cancelResize = trackPointerResize(window, e.pointerId, startX, startW, (width) => {
+        col.width = width
         this.applyShape()
-      }
-      const onUp = (ev: PointerEvent): void => {
+      }, (width) => {
         this.cancelResize = null
-        const next = Math.max(60, Math.min(480, startW + (ev.clientX - startX)))
-        this.deps.setWidth?.(col.key, next)
-      }
-      this.cancelResize?.()
-      this.cancelResize = trackPointerResize(window, e.pointerId, onMove, onUp, () => {
-        this.cancelResize = null
-        col.width = startW
-        this.applyShape()
+        if (width !== null) this.deps.setWidth?.(col.key, width)
       })
     })
     return handle
