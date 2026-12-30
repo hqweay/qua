@@ -216,6 +216,42 @@ test('手动运行：AI 分支出提案，不跑残留步骤、不落到「已�
   assert.ok(!toasts.some((t) => t.text.includes('已运行')), '不能报一个没发生的步骤运行')
 })
 
+test('保存闸：步骤缺参数袋或分支、步骤为空值时拒绝，原规则不动', () => {
+  const auto = branchRule({ name: '规则', branches: [{ steps: [insertNote()] }] })
+  const { kb, cmd } = harness([auto])
+  const before = structuredClone(auto.props?._automation)
+  for (const branches of [
+    [{ steps: [{ cmd: 'core.editor/insert-text' }] }],
+    [{ steps: [{ cmd: 'core.props/set-value' }] }],
+    [null],
+    [{ steps: [null] }],
+  ]) {
+    const invalid: unknown = { enabled: true, triggers: ['manual'], branches }
+    assert.equal(cmd.setAutomationDef(auto.id, invalid as AutomationDef), false)
+    assert.deepEqual(kb.get(auto.id)?.props?._automation, before)
+  }
+  assert.equal(cmd.setAutomationDef(auto.id, {
+    enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'core.editor/insert-text', args: {} }] }],
+  }), true, '新步骤尚未填写的空参数袋合法')
+})
+
+test('保存闸：逐个校验事件触发器，保留点击、诞生触发器和分支条件的语义', () => {
+  const auto = branchRule({ name: '规则', branches: [{ steps: [] }] })
+  const { kb, cmd, toasts } = harness([auto])
+  const before = structuredClone(auto.props?._automation)
+  const save = (event: AutomationDef['triggers'][number]) => cmd.setAutomationDef(auto.id, {
+    enabled: true,
+    triggers: ['manual', { on: 'click', propId: 'p' }, event],
+    branches: [{ when: { text: 'x' }, steps: [insertNote()] }],
+  })
+  assert.equal(save({ on: 'changed', query: { text: 'x' } }), false)
+  assert.equal(save({ on: 'left', query: { tag: 't' }, birth: true }), false)
+  assert.deepEqual(kb.get(auto.id)?.props?._automation, before)
+  assert.equal(toasts.filter((t) => t.kind === 'warn').length, 2)
+  assert.equal(save({ on: 'changed', query: { prop: { id: 'p', exists: true } } }), true)
+  assert.equal(save({ on: 'entered', query: { text: 'x' }, birth: true }), true)
+})
+
 test('保存闸：分支里的循环步骤指向多值属性 ⇒ 拒绝写回并提示', () => {
   const many = mkPropDef('状态', 'select')
   many.props = {

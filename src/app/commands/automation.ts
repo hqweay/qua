@@ -16,12 +16,14 @@ import {
   automationName,
   canonicalAutomation,
   firstMatchingBranch,
+  isClickTrigger,
   mkAutomationBlock,
   readAutomation,
   type AutomationBranch,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
 import { clickRuleConflict, clickRuleFor } from '../../core/automation/click.ts'
+import { validateTriggerQuery } from '../../core/automation/trigger-query.ts'
 import {
   batchRunGuards,
   clickRunGuards,
@@ -544,12 +546,20 @@ export function automationCommands(d: AutomationDeps) {
     if (!d.kb.get(automationId)) return false
     // 文本动作要光标 ⇒ 只能手动触发。形状校验也会拒，但先把「为什么」说出来。
     const textStep = Array.isArray(def.branches) &&
-      def.branches.some((b) => Array.isArray(b.steps) && b.steps.some((s) => s.cmd === 'core.editor/insert-text'))
+      def.branches.some((b) => Array.isArray(b?.steps) && b.steps.some((s) => s?.cmd === 'core.editor/insert-text'))
     if (textStep && Array.isArray(def.triggers) && def.triggers.some((tr) => tr !== 'manual')) {
       d.toast(t('ui.automation.insertTextNeedManual'), 'warn')
       return false
     }
     if (!isAutomationDef(def)) return false
+    for (const tr of def.triggers) {
+      if (tr === 'manual' || isClickTrigger(tr)) continue
+      const reason = validateTriggerQuery(tr.on, tr.query, tr.birth === true)
+      if (reason) {
+        d.toast(t('ui.automation.triggerQueryRejected', { reason }), 'warn')
+        return false
+      }
+    }
     const conflict = clickRuleConflict(d.kb.automations(), automationId, def)
     if (conflict !== null) {
       const other = d.kb.get(conflict)
@@ -562,6 +572,8 @@ export function automationCommands(d: AutomationDeps) {
      *   · 插入文本：模板语法在保存时先验一遍，不让一条注定跑不起来的规则落库。
      */
     for (const step of def.branches.flatMap((b) => b.steps)) {
+      // 读侧允许省略参数袋，写入时 canonicalAutomation 需要枚举它；未填的步骤用空对象。
+      if (step.args === undefined) return false
       if (step.cmd === 'core.editor/insert-text' || step.cmd === 'core.tree/insert-template') {
         const text = step.args.text
         // 刚加进来的步骤参数还没填：放行（与其它步骤的「空格显示待选」同一条口径）；
