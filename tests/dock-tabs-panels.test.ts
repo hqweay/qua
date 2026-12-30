@@ -5,12 +5,41 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dockTabIcon, type DockEntry } from '../src/core/views/dock.ts'
+import { dockTabIcon, moveDockTabCollapsedState, uniqueDockTabId, type DockEntry } from '../src/core/views/dock.ts'
 import { dockPanelItems } from '../src/core/views/dock-panels.ts'
 import { DEFAULT_PREFS, normalizePrefs } from '../src/core/infra/workspace.ts'
 import { slotTabsModel } from '../src/core/views/slot-tabs.ts'
 
 const tab = (id: string, cards: DockEntry[], title = '') => ({ id, title, cards })
+
+test('侧槽 tab ID 只在目标槽内避碰，保留第一个可用后缀', () => {
+  assert.equal(uniqueDockTabId('home', new Set()), 'home', '无冲突的跨槽移动保留原 ID')
+  assert.equal(uniqueDockTabId('home', new Set(['home'])), 'home-2', '冲突时取最短可用后缀')
+  assert.equal(uniqueDockTabId('home', new Set(['home', 'home-2'])), 'home-3', '跳过已占用后缀')
+  assert.equal(uniqueDockTabId('left-only', new Set(['right-only'])), 'left-only', '不同槽 ID 不构成冲突')
+
+  const sharedCard: DockEntry = { kind: 'derived', card: 'library' }
+  const moved = { id: 'home-2', title: '', cards: [sharedCard], solo: null }
+  const oldHome = { id: 'home', title: '', cards: [sharedCard], solo: null }
+  const state: Record<string, true> = { library: true }
+  moveDockTabCollapsedState(state, 'home', 'home-2', [sharedCard], [oldHome, moved])
+  assert.deepEqual(state, { library: true, 'home-2:library': true }, '复制共享旧键状态并保留仍在使用的旧键')
+
+  const alone: Record<string, true> = { library: true }
+  moveDockTabCollapsedState(alone, 'home', 'home-2', [sharedCard], [moved])
+  assert.deepEqual(alone, { 'home-2:library': true }, '无其他使用者时旧键随搬家迁移')
+
+  const persistedTab = (id: string) => ({ id, title: '', cards: [], solo: null })
+  const normalized = normalizePrefs({
+    dock: {
+      ...DEFAULT_PREFS.dock,
+      left: { ...DEFAULT_PREFS.dock.left, tabs: [persistedTab('home'), persistedTab('home-2'), persistedTab('home')] },
+      right: { ...DEFAULT_PREFS.dock.right, tabs: [persistedTab('home')] },
+    },
+  } as unknown as Parameters<typeof normalizePrefs>[0])
+  assert.deepEqual(normalized.dock.left.tabs.map((item) => item.id), ['home', 'home-2', 'home-3'], '单槽去重并跳过占用后缀')
+  assert.deepEqual(normalized.dock.right.tabs.map((item) => item.id), ['home'], '另一槽可保留自己的 home 身份')
+})
 
 test('页签前置图标由内容派生：空页签给添加、多卡给分层、单卡用卡自身图标', () => {
   assert.equal(dockTabIcon([]), 'lucide:square-plus', '空页签给添加入口图标')

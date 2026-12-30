@@ -169,6 +169,37 @@ export interface DockTab {
   full?: true
 }
 
+/** 给单个槽分配空闲页签 ID；不同槽可以各自保有同名 ID。 */
+export function uniqueDockTabId(id: string, used: ReadonlySet<string>): string {
+  if (!used.has(id)) return id
+  let suffix = 2
+  while (used.has(`${id}-${suffix}`)) suffix++
+  return `${id}-${suffix}`
+}
+
+/** 搬页签收起状态；旧键仍被其他页签使用时保留它。 */
+export function moveDockTabCollapsedState(
+  collapsedCards: Record<string, true>,
+  fromTabId: string,
+  toTabId: string,
+  movedEntries: readonly DockEntry[],
+  remainingTabs: readonly DockTab[],
+): void {
+  if (fromTabId === toTabId) return
+  const moves = movedEntries
+    .map((entry) => ({ from: cardStateKey(fromTabId, entry), to: cardStateKey(toTabId, entry) }))
+    .filter((move) => move.from !== move.to)
+  for (const move of moves) {
+    if (collapsedCards[move.from]) collapsedCards[move.to] = true
+    else delete collapsedCards[move.to]
+  }
+  const nextKeys = new Set(moves.map((move) => move.to))
+  const liveKeys = new Set(remainingTabs.flatMap((tab) => tab.cards.map((entry) => cardStateKey(tab.id, entry))))
+  for (const from of new Set(moves.map((move) => move.from))) {
+    if (!nextKeys.has(from) && !liveKeys.has(from)) delete collapsedCards[from]
+  }
+}
+
 /** 旧落盘（没有 tabs 那一层）折出来的那一张；保留扁平收起键的形状 */
 export const DEFAULT_DOCK_TAB_ID = 'home'
 

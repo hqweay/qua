@@ -7,6 +7,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { centerNavPlan, sameCenterPlace, sameCenterView } from '../src/core/views/tabs.ts'
+import { mkBlock } from '../src/core/model/model.ts'
+import { setupPages } from '../src/app/wiring/pages.ts'
 
 const block = (activeId: string, feed: boolean, pinned: boolean) => ({ kind: 'block' as const, activeId, feed, pinned })
 
@@ -59,4 +61,62 @@ test('同一视图身份只看（块 id，日记流形态）：id 相同但 feed
   assert.equal(sameCenterView({ id: 'a', feed: true }, { id: 'a' }), false)
   assert.equal(sameCenterView({ id: 'a', feed: true }, { id: 'a', feed: true }), true)
   assert.equal(sameCenterView({ id: 'a' }, { id: 'b' }), false)
+})
+
+test('后退跳过唯一已删除目标并清空历史时通知页签观察者', () => {
+  const root = { ...mkBlock('root'), id: 'root' }
+  const mainEd = {
+    doc: { roots: [root] },
+    shellCols: [],
+    layout: 'column',
+    captureViewState: () => ({ scroll: null, sel: null }),
+    suspendMirrorVisuals() {},
+  }
+  let tabsChanged = 0
+  const deps = {
+    kb: {
+      get: (id: string) => id === 'root' ? root : undefined,
+      isLoaded: (id: string) => id === 'root' || id === 'deleted',
+      pathOf: () => [],
+    },
+    getWs: () => ({ activeId: 'root', blocks: [root] }),
+    getMainEd: () => mainEd,
+    getEd: () => mainEd,
+    setEd() {},
+    onTabsChanged: () => { tabsChanged++ },
+    closedTabs: { read: () => [], write() {}, lib: () => 'probe' },
+    surfacePlace: { capture: () => undefined, restore() {} },
+    loadDocThen() {},
+    warmDerived: () => null,
+    run() {},
+    commandRun() {},
+    syncSections() {},
+    saveNow() {},
+    scheduleSave() {},
+    scheduleBadge() {},
+    writeProps() {},
+    renderDocks() {},
+    editorEl: {},
+    layers: {},
+    uiCtx: () => ({}),
+    getApp: () => ({ toast() {}, zoomTo() {}, nameTaken: () => false }),
+    getPanels: () => ({}),
+    getRegistry: () => ({}),
+    getChrome: () => ({}),
+    syncCrumbs() {},
+    prefs: () => ({}),
+    setDockOpen() {},
+    ensureDockCard() {},
+    openInDock() {},
+    openPropertiesDrawer() {},
+  } as unknown as Parameters<typeof setupPages>[0]
+  const pages = setupPages(deps)
+  pages.initTabs()
+  pages.nav.back.push({ kind: 'block', id: 'deleted', feed: false })
+
+  const notificationsBefore = tabsChanged
+  assert.equal(pages.canGoBack(), true)
+  assert.equal(pages.historyGo('back'), false)
+  assert.equal(pages.canGoBack(), false)
+  assert.equal(tabsChanged, notificationsBefore + 1, '置灰状态订阅者必须收到栈已清空的通知')
 })

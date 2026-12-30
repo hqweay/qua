@@ -25,7 +25,7 @@ import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
 import type { EnterStyle } from '../model/tree.ts'
-import { canFillTab, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, isRetiredDocTreeCommand, isRetiredDocTreeEntry, settleFullTabs, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canFillTab, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, isRetiredDocTreeCommand, isRetiredDocTreeEntry, settleFullTabs, uniqueDockTabId, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
@@ -792,11 +792,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // tab id 是落盘身份：撞了就地加后缀，不能让两张 tab 共用一份状态
     const used = new Set<string>()
     for (const tab of tabs) {
-      if (used.has(tab.id)) {
-        let n = 2
-        while (used.has(`${tab.id}-${n}`)) n++
-        tab.id = `${tab.id}-${n}`
-      }
+      tab.id = uniqueDockTabId(tab.id, used)
       used.add(tab.id)
     }
     const activeRaw = slot?.activeTab

@@ -505,7 +505,9 @@ function collapseButton(): HTMLButtonElement {
   btn.className = 'dock-btn dock-card-btn'
   btn.dataset.dockAction = 'collapse'
   btn.setAttribute('aria-expanded', 'true')
-  btn.dataset.tip = t('ui.dock.collapseCard')
+  const label = t('ui.dock.collapseCard')
+  btn.dataset.tip = label
+  btn.setAttribute('aria-label', label)
   btn.addEventListener('click', (e) => {
     e.stopPropagation()
     const card = btn.closest<HTMLElement>('.dock-card')
@@ -520,7 +522,9 @@ function soloButton(): HTMLButtonElement {
   btn.className = 'dock-btn dock-card-btn'
   btn.dataset.dockAction = 'solo'
   btn.setAttribute('aria-pressed', 'false')
-  btn.dataset.tip = t('ui.dock.soloCard')
+  const label = t('ui.dock.soloCard')
+  btn.dataset.tip = label
+  btn.setAttribute('aria-label', label)
   btn.addEventListener('click', (e) => {
     e.stopPropagation()
     const card = btn.closest<HTMLElement>('.dock-card')
@@ -562,14 +566,18 @@ export function applyDockCardState(el: HTMLElement, state: DockCardState): void 
   const collapse = el.querySelector<HTMLButtonElement>(`:scope > .dock-card-head [${ACTION_ATTR}="collapse"]`)
   if (collapse) {
     collapse.setAttribute('aria-expanded', state.collapsed ? 'false' : 'true')
-    collapse.dataset.tip = state.collapsed ? t('ui.dock.expandCard') : t('ui.dock.collapseCard')
+    const label = state.collapsed ? t('ui.dock.expandCard') : t('ui.dock.collapseCard')
+    collapse.dataset.tip = label
+    collapse.setAttribute('aria-label', label)
     const icon = state.collapsed ? 'lucide:chevron-right' : 'lucide:chevron-down'
     if (collapse.dataset.icon !== icon) renderIcon(collapse, icon, 'chevron-down')
   }
   const solo = el.querySelector<HTMLButtonElement>(`:scope > .dock-card-head [${ACTION_ATTR}="solo"]`)
   if (solo) {
     solo.setAttribute('aria-pressed', state.solo ? 'true' : 'false')
-    solo.dataset.tip = state.solo ? t('ui.dock.unsoloCard') : t('ui.dock.soloCard')
+    const label = state.solo ? t('ui.dock.unsoloCard') : t('ui.dock.soloCard')
+    solo.dataset.tip = label
+    solo.setAttribute('aria-label', label)
     const icon = state.solo ? 'lucide:minimize-2' : 'lucide:maximize-2'
     if (solo.dataset.icon !== icon) renderIcon(solo, icon, 'maximize-2')
   }

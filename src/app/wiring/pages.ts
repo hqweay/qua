@@ -2079,17 +2079,24 @@ export function setupPages(deps: PagesDeps) {
       scheduleBadge()
     }
     const source = pinned ? [...from] : from
+    const startingLength = from.length
     while (source.length > 0) {
       const point = source.pop()!
       if (point.kind === 'surface') {
-        if (tab.place.kind === 'surface' && sameCenterPlace(tab.place, point)) continue
+        if (tab.place.kind === 'surface' && sameCenterPlace(tab.place, point)) {
+          continue
+        }
         replaySurface(point)
         return true
       }
       // 同 id 但形态不同（feed ↔ 单日）也是一次真实导航，不能跳过
-      if (tab.place.kind === 'block' && point.id === tab.place.id && point.feed === tab.place.feed) continue
+      if (tab.place.kind === 'block' && point.id === tab.place.id && point.feed === tab.place.feed) {
+        continue
+      }
       const inForest = findInForest(deps.getWs().blocks, point.id) !== undefined
-      if (!inForest && deps.kb.isLoaded(point.id)) continue // 已装载还找不到 ⇒ 真被删了：跳过，别把人送到空处
+      if (!inForest && deps.kb.isLoaded(point.id)) {
+        continue // 已装载还找不到 ⇒ 真被删了：跳过，别把人送到空处
+      }
       if (!inForest) {
         // 工作集装载下「不在森林」可能是没装：先装再回放（装载完它就在森林里）
         deps.loadDocThen([point.id], () => {
@@ -2105,6 +2112,7 @@ export function setupPages(deps: PagesDeps) {
       replayBlock(point)
       return true
     }
+    if (from.length !== startingLength) emitTabs()
     return false
   }
 

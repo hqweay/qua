@@ -16,6 +16,7 @@ import {
   DERIVED_CARDS,
   settleFullTabs,
   UTILITY_FACES,
+  uniqueDockTabId,
   belongsToTree,
   blockLabel,
   buildAdjacency,
@@ -37,6 +38,7 @@ import {
   isLeafEntry,
   locateBarEntry,
   moveBarEntryInBar,
+  moveDockTabCollapsedState,
   openActionOf,
   parseCardInstanceId,
   pinDefaultFor,
@@ -316,6 +318,7 @@ export function setupDocks(deps: DocksDeps) {
     if (fromSide === toSide && fromTabId === toTabId) return
     putCardFocus(toSide, toTabId, entry, takeCardFocus(fromSide, fromTabId, entry))
   }
+
   const copyCardFocus = (
     fromSide: 'left' | 'right',
     fromTabId: string,
@@ -1333,10 +1336,10 @@ export function setupDocks(deps: DocksDeps) {
     targetTabId: string,
     place: 'before' | 'after',
   ): void {
-    if (sourceTabId === targetTabId) return
     const sourceSide: 'left' | 'right' = sourceSideRaw === 'left' || sourceSideRaw === 'right' ? sourceSideRaw : side
     const slot = slotOf(side)
     if (sourceSide === side) {
+      if (sourceTabId === targetTabId) return
       const i = slot.tabs.findIndex((t) => t.id === sourceTabId)
       if (i < 0) return
       const [tab] = slot.tabs.splice(i, 1)
@@ -1361,13 +1364,23 @@ export function setupDocks(deps: DocksDeps) {
       srcSlot.activeTab = srcSlot.tabs[Math.min(srcIndex, srcSlot.tabs.length - 1)]!.id
     }
     const ti = slot.tabs.findIndex((t) => t.id === targetTabId)
-    slot.tabs.splice(place === 'before' ? ti : ti + 1, 0, tab)
+    const occupiedTabIds = new Set((['left', 'right'] as const).flatMap((candidateSide) => slotOf(candidateSide).tabs.map((candidate) => candidate.id)))
+    const destinationTabId = uniqueDockTabId(tab.id, occupiedTabIds)
+    const movedTab = destinationTabId === tab.id ? tab : { ...tab, id: destinationTabId }
+    slot.tabs.splice(place === 'before' ? ti : ti + 1, 0, movedTab)
+    moveDockTabCollapsedState(
+      deps.prefs().dock.collapsedCards,
+      tab.id,
+      destinationTabId,
+      tab.cards,
+      (['left', 'right'] as const).flatMap((candidateSide) => slotOf(candidateSide).tabs),
+    )
     for (const e of tab.cards) {
-      moveWindowFold(sourceSide, tab.id, side, tab.id, e)
-      moveCardFocus(sourceSide, tab.id, side, tab.id, e)
-      moveCardPin(sourceSide, tab.id, side, tab.id, e)
+      moveWindowFold(sourceSide, tab.id, side, destinationTabId, e)
+      moveCardFocus(sourceSide, tab.id, side, destinationTabId, e)
+      moveCardPin(sourceSide, tab.id, side, destinationTabId, e)
     }
-    slot.activeTab = tab.id
+    slot.activeTab = destinationTabId
     saveTabState()
   }
   /** 拖到别的 tab：同侧＝复制一份摆放，跨侧＝搬家（唯一实例 key 随条目走） */
