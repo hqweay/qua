@@ -58,6 +58,20 @@ function blockSelectionHarness(structuralScope: 'document' | 'roots') {
   return { ops: new ClipboardOps(editor as unknown as BlockEditor), roots, inserts }
 }
 
+test('block selection reports missing cut sources only after inserting the text fallback', () => {
+  const { ops, roots, inserts } = blockSelectionHarness('document')
+  const refs = { ids: ['gone'], move: true }
+  assert.equal(ops.pasteIntoSelection(refs, 'one\r\n**two**'), 'gone')
+  assert.deepEqual(roots.slice(1).map((b) => plainText(b.content)), ['one', '**two**'])
+  assert.equal(ops.pasteIntoSelection(refs, '\n '), 'refused')
+  roots.shift()
+  assert.equal(ops.pasteIntoSelection(refs, 'stale target'), 'refused')
+  assert.equal(inserts.count, 2)
+  const query = blockSelectionHarness('roots')
+  assert.equal(query.ops.pasteIntoSelection(refs, 'one'), 'refused')
+  assert.equal(query.inserts.count, 0)
+})
+
 test('plain cross-block paste passes replacement runs and captured selection to shared collapse', () => {
   const { ops, selection, calls } = harness()
   const target = ops.pasteTarget()

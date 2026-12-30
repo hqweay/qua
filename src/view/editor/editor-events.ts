@@ -26,7 +26,7 @@ import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { Run, RunWithId } from '../../core/model/runs.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Sel } from '../../core/model/selection.ts'
-import type { PasteTarget } from './clipboard-ops.ts'
+import { moveFallbackLines, type PasteTarget } from './clipboard-ops.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
 import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
@@ -329,7 +329,7 @@ export interface EditorBridge {
   ) => 'pasted' | 'gone' | 'refused'
   /**
    * 粘贴一份带引用味的载荷（`text/html` 注释里解析出来的）：剪切味＝移动到落点后，
-   * 引用味＝落点处插引用原子。返回 `gone` ＝ 剪切味的源块已都不在（已按文本降级）。
+   * 引用味＝落点处插引用原子。剪切味返回 `gone` 时由调用方用剪贴板正文降级。
    */
   pasteRefsAt: (
     target: PasteTarget,
@@ -667,7 +667,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    */
   const inForeignIsland = (ev: Event): boolean => foreignIsland(ev, c)
   const on = <K extends keyof HTMLElementEventMap>(
-    target: HTMLElement | Document,
+    target: HTMLElement | Document | Window,
     type: K | string,
     fn: (e: never) => void,
     opts?: AddEventListenerOptions & { /** 岛内事件也照常接（语义本来就是「岛里发生的事，离开时收尾」） */ foreignOk?: boolean },
@@ -961,10 +961,22 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       return
     }
   })
-  on(document, 'mousemove', (e: MouseEvent) => {
+  const endMouseSelect = (): void => {
+    document.removeEventListener('mousemove', moveMouseSelect)
+    br.endMouseSelect()
+  }
+  const moveMouseSelect = (e: MouseEvent): void => {
+    if ((e.buttons & 1) === 0) return endMouseSelect()
     if (br.updateMouseSelect(e.clientX, e.clientY)) e.preventDefault()
-  })
-  on(document, 'mouseup', () => br.endMouseSelect())
+  }
+  // Shift 续选薄片会吞掉 mousedown 冒泡。只在按下期间监听，避免空闲移动逐编辑器执行收尾。
+  on(document, 'mousedown', (e: MouseEvent) => {
+    if (e.button === 0) document.addEventListener('mousemove', moveMouseSelect)
+  }, { capture: true })
+  off.push(() => document.removeEventListener('mousemove', moveMouseSelect))
+  on(document, 'mouseup', endMouseSelect)
+  on(window, 'pointercancel', endMouseSelect, { capture: true })
+  on(window, 'dragend', endMouseSelect, { capture: true })
   on(c, 'keyup', (e: KeyboardEvent) => {
     br.syncSel()
     void e // 按键命中追踪在 dispatch 层，这里只需要"松手后同步"
@@ -984,6 +996,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   onWindow('blur', () => {
     br.stashMirrorForWindow()
     br.stashTagNavForWindow()
+    endMouseSelect()
   })
   onWindow('focus', () => {
     br.restoreMirrorForWindow()
@@ -1313,7 +1326,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       }
       const target = br.pasteTarget()
       if (!target) return
-      if (br.pasteRefsAt(target, refs) === 'gone') br.clipboardNotice?.('move-source-gone')
+      if (br.pasteRefsAt(target, refs) === 'gone' && refs.move) {
+        const lines = moveFallbackLines(text)
+        if (lines.length && br.pasteInlineRuns(target, lines) === 'pasted') br.clipboardNotice?.('move-source-gone')
+      }
       return
     }
     br.syncSel()

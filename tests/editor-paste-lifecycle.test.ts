@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Sel } from '../src/core/index.ts'
+import { mkBlock, plainText, type Block, type Sel } from '../src/core/index.ts'
+import { buildCopyHtml } from '../src/view/editor/clipboard-flavor.ts'
+import type { BlockEditor } from '../src/view/editor/editor.ts'
 import { bindEditorEvents, type EditorBridge } from '../src/view/editor/editor-events.ts'
 import type { PasteLinkCandidate } from '../src/view/editor/clipboard-link.ts'
-import type { PasteTarget } from '../src/view/editor/clipboard-ops.ts'
+import { ClipboardOps, type PasteTarget } from '../src/view/editor/clipboard-ops.ts'
 
 class TestElement extends EventTarget {
   dataset: Record<string, string> = {}
@@ -19,7 +21,7 @@ class TestMutationObserver {
   disconnect(): void {}
 }
 
-function fakePasteBinding() {
+function fakePasteBinding(overrides: Partial<EditorBridge> = {}) {
   const oldElement = Object.getOwnPropertyDescriptor(globalThis, 'Element')
   const oldDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -49,12 +51,13 @@ function fakePasteBinding() {
     clearDropTarget() {},
     resolvePastedLink: () => new Promise<PasteLinkCandidate>((yes, no) => { resolve = yes; reject = no }),
     pasteLinkAt: (_target: PasteTarget, link: PasteLinkCandidate) => pasted.push(link),
+    ...overrides,
   } as unknown as EditorBridge
   const unbind = bindEditorEvents(bridge)
-  const dispatchPaste = (): void => {
+  const dispatchPaste = (text = 'https://example.com/', html = ''): void => {
     const event = new Event('paste', { cancelable: true })
     Object.defineProperties(event, {
-      clipboardData: { value: { items: [], getData: (kind: string) => kind === 'text/plain' ? 'https://example.com/' : '' } },
+      clipboardData: { value: { items: [], getData: (kind: string) => kind === 'text/plain' ? text : kind === 'text/html' ? html : '' } },
       composedPath: { value: () => [container] },
     })
     container.dispatchEvent(event)
@@ -78,6 +81,55 @@ function fakePasteBinding() {
     restore,
   }
 }
+
+test('cut with all sources gone replaces the selected text once before reporting the fallback', () => {
+  const row = mkBlock('aXXb')
+  const roots = [row]
+  const calls: string[] = []
+  const editor = {
+    doc: { roots },
+    sel: { aBlock: row.id, aOff: 1, hBlock: row.id, hOff: 3 },
+    store: { blocks: roots, find: (id: string) => roots.find((b) => b.id === id) },
+    structuralScope: 'document',
+    beginUndoEntry() { calls.push('begin') },
+    finishUndoEntry() { calls.push('finish') },
+    write(fn: (tx: { patch(id: string, change: (b: Block) => void): void }) => void) {
+      fn({
+        patch(id, change) {
+          assert.equal(id, row.id)
+          change(row)
+        },
+      })
+    },
+    renderAll() {},
+    placeCaret() {},
+    emitChange() {},
+  }
+  const ops = new ClipboardOps(editor as unknown as BlockEditor)
+  const h = fakePasteBinding({
+    pasteTarget: () => ops.pasteTarget(),
+    pasteRefsAt: (target, refs) => ops.pasteRefsAt(target, refs),
+    pasteInlineRuns: (target, lines) => ops.pasteInlineRuns(target, lines),
+    clipboardNotice: (kind) => calls.push(`${kind}:${plainText(row.content)}`),
+  })
+  try {
+    const html = buildCopyHtml('**saved**', { ids: ['gone'], move: true })
+    h.dispatchPaste('**saved**', html)
+    assert.equal(plainText(row.content), 'a**saved**b')
+    assert.deepEqual(calls, ['begin', 'finish', 'move-source-gone:a**saved**b'])
+    calls.length = 0
+    h.dispatchPaste('  ', html)
+    editor.structuralScope = 'roots'
+    h.dispatchPaste('refused', html)
+    editor.structuralScope = 'document'
+    row.props = { _date: '2026-12-30' }
+    h.dispatchPaste('read-only', html)
+    assert.deepEqual(calls, [])
+    assert.equal(plainText(row.content), 'a**saved**b')
+  } finally {
+    h.restore()
+  }
+})
 
 test('delayed link resolution pastes once while binding remains active', async () => {
   const h = fakePasteBinding()

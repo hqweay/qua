@@ -77,6 +77,10 @@ export interface PasteTarget {
 }
 type PasteRunTarget = Pick<PasteTarget, 'viewEpoch' | 'blockId' | 'offset' | 'cut' | 'selection'>
 
+export function moveFallbackLines(text: string): InlineRun[][] {
+  return text.split(/\r\n?|\n/).filter((line) => line.trim() !== '').map((line) => textRuns(line))
+}
+
 export class ClipboardOps {
   private readonly ed: BlockEditor
 
@@ -666,7 +670,7 @@ export class ClipboardOps {
   ): 'moved' | 'pasted' | 'gone' | 'refused' {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
-    if (!lastId) return 'gone'
+    if (!lastId) return 'refused'
     if (!opts?.force && html) {
       const inline = inlinePayloadFromHtml(html)
       if (inline) {
@@ -682,7 +686,8 @@ export class ClipboardOps {
     if (cand.refs?.move) {
       const r = this.moveClipboardRun(cand.refs.ids, lastId, 'after')
       if (r !== 'gone') return r
-      // 源已都不在 ⇒ 落到下面的文本分支按正文降级（调用方给实话）
+      const blocks = moveFallbackLines(text).map((line) => mkBlock(line))
+      return this.insertBlocksAfter(lastId, blocks) === 'pasted' ? 'gone' : 'refused'
     } else if (cand.refs) {
       return this.insertBlocksAfter(lastId, cand.refs.ids.map((rid) => mkBlock([this.refRunTo(rid, cand.refs!.anchor)])))
     }
@@ -708,11 +713,10 @@ export class ClipboardOps {
   }
 
   /** 新块插到 `afterId` 后面（同级位；日记根的兄弟位按整片森林算，不是本视图的 roots） */
-  private insertBlocksAfter(afterId: string, blocks: Block[]): 'pasted' | 'gone' | 'refused' {
-    if (this.ed.structuralScope === 'roots') return 'refused'
-    if (blocks.length === 0) return 'gone'
+  private insertBlocksAfter(afterId: string, blocks: Block[]): 'pasted' | 'refused' {
+    if (this.ed.structuralScope === 'roots' || blocks.length === 0) return 'refused'
     const floc = locate({ roots: this.ed.store.blocks }, afterId)
-    if (!floc) return 'gone'
+    if (!floc) return 'refused'
     // 纯文本粘贴 / 引用块：只补没有显式样式的；显式 `_style` 是作者写下的语义，不覆盖
     for (const b of blocks) if (b.props?._style === undefined) applyDefaultStyle(b, { op: 'paste', document: this.ed.presentation === 'document' })
     this.ed.beginUndoEntry()
