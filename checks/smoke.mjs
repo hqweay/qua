@@ -54512,20 +54512,6 @@ await check('T429 `@` 候选同档内最近选中优先，且存档为设备态'
   return `选过的块记入设备态并在下次 @ 时排本组第一（空查询也生效）；档位边界不变`
 })
 
-// 护栏②：名单里的残留条目（改名或已修复）丢弃并提示；全成残留 ⇒ 无用例可跑，按红处理
-if (failedMatched) {
-  const stale = [...failedMatched.entries()].filter(([, hit]) => !hit).map(([n]) => n)
-  const kept = [...failedMatched.entries()].filter(([, hit]) => hit).map(([n]) => n)
-  if (stale.length) {
-    console.log(`\n名单里 ${stale.length} 条匹配不到用例（改名或已修复），已丢弃：${stale.join('、')}`)
-    if (kept.length === 0) {
-      console.log('名单清空 ⇒ 无用例可跑 —— 只重跑失败名单的模式不许静默退回全跑，按红处理')
-      process.exit(1)
-    }
-    await writeFile(ONLY_FAILED_FILE, JSON.stringify({ savedAt: new Date().toISOString(), names: kept }, null, 2))
-  }
-}
-
 await check('T430 折叠的空标题占位随焦点恢复：点进标题再让编辑器失焦，代码首行/图片未命名不被鬼影藏掉', async () => {
   const { page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -62437,6 +62423,171 @@ await check('T594 露面投影（页签看法）折身体后刷新仍折：bodyF
   }
 })
 
+await check('T595 跨块键入／IME 组合提交／反向纯文字粘贴／删除：保留头尾与原子，一笔撤销重做', async () => {
+  const makeSpan = async (tag) => {
+    const opened = await freshPage(browser, base)
+    const { ctx, page, errors } = opened
+    await page.evaluate(() => window.__qua.quiet(true))
+    const pageId = await page.evaluate(() => window.__qua.pages()[0]?.id ?? '')
+    assert(pageId, '前置：假库里有一页')
+    await openFirstPage(page)
+    await page.waitForFunction((id) => window.__qua.snapshot().activeId === id && Boolean(document.querySelector('#editor .blk')), pageId, { timeout: 3000 })
+    const ids = await page.evaluate((tag) => {
+      const q = window.__qua
+      const ed = q.__editor
+      const host = q.blocks().find((b) => !b.roles?.length && b.text.length > 2)
+      if (!host) throw new Error('前置：当前页有普通正文块')
+      const a = ed.insert.insertBlockAfter(host.id, `HEAD-cutA-${tag}`)
+      const b = ed.insert.insertBlockAfter(a, `MID-${tag}`)
+      const c = ed.insert.insertBlockAfter(b, `cutC-TAIL-${tag}`)
+      const headAtom = `span-head-${tag}`
+      const tailAtom = `span-tail-${tag}`
+      ed.write((tx) => {
+        tx.patch(a, (x) => (x.content = [
+          { t: 'text', v: 'HEAD-' },
+          { id: headAtom, t: 'ref', to: host.id, label: 'head target' },
+          { t: 'text', v: 'cutA' },
+        ]))
+        tx.patch(c, (x) => (x.content = [
+          { t: 'text', v: 'cutC' },
+          { id: tailAtom, t: 'ref', to: host.id, label: 'tail target' },
+          { t: 'text', v: '-TAIL' },
+        ]))
+      })
+      ed.renderAll()
+      return { a, b, c, host: host.id, headAtom, tailAtom }
+    }, tag)
+    await page.waitForFunction((x) => [x.a, x.b, x.c].every((id) => document.querySelector(`#editor .blk[data-block-id="${id}"]`)), ids, { timeout: 3000 })
+    const read = () => page.evaluate((x) => {
+      const ed = window.__qua.__editor
+      const head = ed.store.find(x.a)
+      const tail = ed.store.find(x.c)
+      const plainText = (id) => {
+        const tx = document.querySelector(`#editor .blk[data-block-id="${id}"] .tx`)
+        const clone = tx?.cloneNode(true)
+        clone?.querySelectorAll('.atom').forEach((atom) => atom.remove())
+        return (clone?.textContent ?? '').replaceAll('\u200B', '')
+      }
+      return {
+        text: head?.content.filter((r) => r.t === 'text').map((r) => r.v).join('') ?? '',
+        refs: head?.content.filter((r) => r.t === 'ref').map((r) => [r.id, r.to]) ?? [],
+        tailHasAtom: Boolean(tail?.content.some((r) => r.id === x.tailAtom)),
+        domText: plainText(x.a),
+        domAtoms: [...(document.querySelector(`#editor .blk[data-block-id="${x.a}"] .tx`)?.querySelectorAll('.atom') ?? [])].map((atom) => atom.dataset.atomId ?? ''),
+        tailDomText: plainText(x.c),
+        tailDomAtoms: [...(document.querySelector(`#editor .blk[data-block-id="${x.c}"] .tx`)?.querySelectorAll('.atom') ?? [])].map((atom) => atom.dataset.atomId ?? ''),
+        visible: window.__qua.blocks().map((b) => b.id),
+        sel: window.__qua.snapshot().selection ?? null,
+      }
+    }, ids)
+    const select = async (backward = false) => {
+      await page.evaluate(({ x, backward }) => window.__qua.__editor.setSel(backward
+        ? { aBlock: x.c, aOff: 1, hBlock: x.a, hOff: 6 }
+        : { aBlock: x.a, aOff: 6, hBlock: x.c, hOff: 1 }), { x: ids, backward })
+      await page.waitForFunction(({ a, c, backward }) => {
+        const s = window.__qua.snapshot().selection
+        const dom = document.getSelection()
+        const blockOf = (node) => (node instanceof Element ? node : node?.parentElement)?.closest('.blk')?.dataset.blockId
+        return s?.aBlock === a && s?.aOff === 6 && s?.hBlock === c && s?.hOff === 1 && !dom?.isCollapsed &&
+          (!backward || (blockOf(dom?.anchorNode) === c && blockOf(dom?.focusNode) === a))
+      }, { a: ids.a, c: ids.c, backward }, { timeout: 3000 })
+    }
+    return { ctx, page, errors, ids, read, select }
+  }
+  const expectReplace = (state, ids, value) => {
+    const expected = `HEAD-${value}utC-TAIL`
+    assert(state.text === expected, `模型前缀／替换／后缀不符：${JSON.stringify(state)}`)
+    assert(state.domText === expected, `DOM 可见文字与模型不符：${JSON.stringify(state)}`)
+    assert(JSON.stringify(state.refs) === JSON.stringify([[ids.headAtom, ids.host], [ids.tailAtom, ids.host]]), `引用原子身份丢失或换序：${JSON.stringify(state.refs)}`)
+    assert(JSON.stringify(state.domAtoms) === JSON.stringify([ids.headAtom, ids.tailAtom]), `DOM 引用原子身份丢失或换序：${JSON.stringify(state.domAtoms)}`)
+    assert(!state.visible.includes(ids.b) && !state.visible.includes(ids.c), `覆盖块仍可见：${JSON.stringify(state.visible)}`)
+  }
+
+  const replaceUndoRedo = async (tag, value, enter) => {
+    const edited = await makeSpan(tag)
+    try {
+      await edited.select()
+      await enter(edited)
+      const caret = 6 + value.length
+      await edited.page.waitForFunction(({ a, caret }) => {
+        const s = window.__qua.snapshot().selection
+        return !window.__qua.snapshot().composing && s?.aBlock === a && s?.hBlock === a && s?.aOff === caret && s?.hOff === caret
+      }, { a: edited.ids.a, caret }, { timeout: 2500 })
+      const after = await edited.read()
+      expectReplace(after, edited.ids, value)
+      assert(after.sel?.aOff === caret && after.sel?.hOff === caret, `${tag} 后光标应在提交文字后：${JSON.stringify(after.sel)}`)
+
+      await edited.page.keyboard.press(kbd('mod+z'))
+      await edited.page.waitForFunction(({ a, b, c }) => {
+        const rows = window.__qua.blocks().map((x) => x.id)
+        return rows.includes(a) && rows.includes(b) && rows.includes(c)
+      }, edited.ids, { timeout: 2500 })
+      const undone = await edited.read()
+      assert(undone.text === 'HEAD-cutA' && undone.domText === 'HEAD-cutA', `${tag} 一次撤销应还原模型和 DOM 文字：${JSON.stringify(undone)}`)
+      assert(JSON.stringify(undone.refs) === JSON.stringify([[edited.ids.headAtom, edited.ids.host]]), `${tag} 撤销应保留头 atom：${JSON.stringify(undone.refs)}`)
+      assert(undone.tailHasAtom, `${tag} 撤销应将原 tail atom id 还回尾块 ${edited.ids.tailAtom}`)
+      assert(JSON.stringify(undone.tailDomAtoms) === JSON.stringify([edited.ids.tailAtom]), `${tag} 撤销后 DOM 尾 atom id 不符：${JSON.stringify(undone.tailDomAtoms)}`)
+      assert(undone.sel?.aBlock === edited.ids.a && undone.sel?.aOff === 6 && undone.sel?.hBlock === edited.ids.c && undone.sel?.hOff === 1, `${tag} 撤销应恢复原跨块选区：${JSON.stringify(undone.sel)}`)
+
+      await edited.page.keyboard.press(kbd('mod+shift+z'))
+      await edited.page.waitForFunction(({ a, value }) => window.__qua.__editor.store.find(a)?.content.filter((r) => r.t === 'text').map((r) => r.v).join('') === `HEAD-${value}utC-TAIL`, { a: edited.ids.a, value }, { timeout: 2500 })
+      const redone = await edited.read()
+      expectReplace(redone, edited.ids, value)
+      assert(redone.sel?.aOff === caret && redone.sel?.hOff === caret, `${tag} 重做后光标应在提交文字后：${JSON.stringify(redone.sel)}`)
+    } finally {
+      assert(edited.errors.length === 0, `${tag} 路径 pageerror：${edited.errors.join(' | ')}`)
+      await edited.ctx.close()
+    }
+  }
+
+  await replaceUndoRedo('typing', 'X', async ({ page }) => page.keyboard.type('X'))
+  await replaceUndoRedo('composition', '中文', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page)
+    try {
+      await cdp.send('Input.imeSetComposition', { text: 'zhongwen', selectionStart: 8, selectionEnd: 8 })
+      await page.waitForFunction(() => window.__qua.snapshot().composing === true, null, { timeout: 2500 })
+      await cdp.send('Input.insertText', { text: '中文' })
+    } finally {
+      await cdp.detach()
+    }
+  })
+
+  const pasted = await makeSpan('paste')
+  try {
+    await pasted.select(true)
+    await pasted.page.evaluate((x) => {
+      const dt = new DataTransfer()
+      dt.setData('text/plain', 'PASTE')
+      document.querySelector(`#editor .blk[data-block-id="${x.a}"] .tx`).dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+      )
+    }, pasted.ids)
+    await pasted.page.waitForFunction((a) => {
+      const s = window.__qua.snapshot().selection
+      return s?.aBlock === a && s?.hBlock === a && s?.aOff === s?.hOff
+    }, pasted.ids.a, { timeout: 2500 })
+    expectReplace(await pasted.read(), pasted.ids, 'PASTE')
+  } finally {
+    assert(pasted.errors.length === 0, `粘贴路径 pageerror：${pasted.errors.join(' | ')}`)
+    await pasted.ctx.close()
+  }
+
+  const deleted = await makeSpan('delete')
+  try {
+    await deleted.select()
+    await deleted.page.keyboard.press('Backspace')
+    await deleted.page.waitForFunction((a) => {
+      const s = window.__qua.snapshot().selection
+      return s?.aBlock === a && s?.hBlock === a && s?.aOff === s?.hOff
+    }, deleted.ids.a, { timeout: 2500 })
+    expectReplace(await deleted.read(), deleted.ids, '')
+  } finally {
+    assert(deleted.errors.length === 0, `删除路径 pageerror：${deleted.errors.join(' | ')}`)
+    await deleted.ctx.close()
+  }
+  return '键入一次撤销／重做且光标正确；反向 text/plain 粘贴与 Backspace 删除；仅覆盖范围消失，前缀、后缀、引用原子身份保留'
+})
+
 await check('T572 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -64499,6 +64650,20 @@ await check('T590 面是位置：设置/搜索在页签时间线里（⌘[ 回�
   await ctx.close()
   return '设置/搜索与文档同一条时间线；⌘[/⌘] 回来且面内位置是快照；关闭重开回到同一张面'
 })
+
+// 失败名单必须等本文件的所有用例都走过 check() 后，才判定哪些条目是真残留。
+if (failedMatched) {
+  const stale = [...failedMatched.entries()].filter(([, hit]) => !hit).map(([n]) => n)
+  const kept = [...failedMatched.entries()].filter(([, hit]) => hit).map(([n]) => n)
+  if (stale.length) {
+    console.log(`\n名单里 ${stale.length} 条匹配不到用例（改名或已修复），已丢弃：${stale.join('、')}`)
+    if (kept.length === 0) {
+      console.log('名单清空 ⇒ 无用例可跑 —— 只重跑失败名单的模式不许静默退回全跑，按红处理')
+      process.exit(1)
+    }
+    await writeFile(ONLY_FAILED_FILE, JSON.stringify({ savedAt: new Date().toISOString(), names: kept }, null, 2))
+  }
+}
 
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
