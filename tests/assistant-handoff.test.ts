@@ -65,10 +65,56 @@ test('交接预算：整项选取新消息，省略项写明数量且仍列入�
   ]
   const plan = buildAssistantHandoff({ turns: bigTurns, binding: null, maxBytes: 1000 })
   assert.ok(plan.omittedTurns > 0)
+  assert.match(plan.context, /2 conversation turns omitted due to context budget/)
   assert.match(plan.context, /omitted due to context budget/)
   assert.match(plan.context, /NEW-Q/)
   assert.ok(new TextEncoder().encode(plan.context).length <= 1000)
   assert.deepEqual(plan.coveredItemIds, assistantHandoffItemIds(bigTurns))
+})
+
+test('交接预算：跳过较新的长轮次后可纳入较旧短轮次，省略提示不猜顺序', () => {
+  const turns = [
+    { question: 'OLD-Q', text: 'OLD-A', askedAt: 1, answeredAt: 2 },
+    { question: 'NEW-' + 'x'.repeat(500), text: 'NEW-A', askedAt: 3, answeredAt: 4 },
+  ]
+  const plan = buildAssistantHandoff({ turns, binding: null, maxBytes: 512 })
+  assert.deepEqual(plan.selectedTurnIndexes, [0], '新长轮次超预算时仍可纳入旧短轮次')
+  assert.equal(plan.omittedTurns, 1)
+  assert.match(plan.context, /1 conversation turn omitted due to context budget/)
+  assert.doesNotMatch(plan.context, /earlier|later/)
+  assert.match(plan.context, /OLD-Q/)
+  assert.doesNotMatch(plan.context, /NEW-/)
+  assert.ok(new TextEncoder().encode(plan.context).length <= 512)
+  assert.deepEqual(plan.coveredItemIds, assistantHandoffItemIds(turns))
+})
+
+test('交接预算：最终说明挤满预算时不报告未输出的历史轮次', () => {
+  const turns = [
+    { question: 'OLD-' + 'o'.repeat(260), text: 'OLD-A', askedAt: 1, answeredAt: 2 },
+    { question: 'NEW-' + 'n'.repeat(500), text: 'NEW-A', askedAt: 3, answeredAt: 4 },
+  ]
+  const plan = buildAssistantHandoff({ turns, binding: null, maxBytes: 512 })
+  assert.deepEqual(plan.selectedTurnIndexes, [], '最终文案也占预算，超限时不保留虚假的选择')
+  assert.equal(plan.omittedTurns, 2)
+  assert.match(plan.context, /2 conversation turns omitted due to context budget/)
+  assert.doesNotMatch(plan.context, /OLD-|NEW-/)
+  assert.ok(new TextEncoder().encode(plan.context).length <= 512)
+  assert.deepEqual(plan.coveredItemIds, assistantHandoffItemIds(turns), '覆盖水位继续包含整份候选快照')
+})
+
+test('交接预算：小预算按 UTF-8 字节保留可容纳的多字节轮次', () => {
+  const turns = [
+    { question: '旧'.repeat(25), text: '答', askedAt: 1, answeredAt: 2 },
+    { question: '新'.repeat(200), text: '答', askedAt: 3, answeredAt: 4 },
+  ]
+  const plan = buildAssistantHandoff({ turns, binding: null, maxBytes: 512 })
+  assert.deepEqual(plan.selectedTurnIndexes, [0])
+  assert.equal(plan.omittedTurns, 1)
+  assert.match(plan.context, /1 conversation turn omitted due to context budget/)
+  assert.match(plan.context, /旧/)
+  assert.doesNotMatch(plan.context, /新/)
+  assert.ok(new TextEncoder().encode(plan.context).length <= 512)
+  assert.deepEqual(plan.coveredItemIds, assistantHandoffItemIds(turns))
 })
 
 test('独立上下文交接：上下文不拼进用户原文，空上下文不改写', () => {
