@@ -5,6 +5,7 @@
  * 装配层读完设备偏好后定档，设置面改动时同步模块级投影并重画日历面。
  * 日历卡、日期选择器、查询日历共用这份判据，不在组件里各自读偏好。
  */
+import { isJournalDate } from '../identity/journal.ts'
 import { getLocale, type Locale } from './msg.ts'
 
 export type CalendarWeekStart = 'auto' | 'mon' | 'sun'
@@ -63,20 +64,26 @@ export function effectiveWeekStart(
 }
 
 function parseIsoDate(date: string): { y: number; m: number; d: number } | null {
-  const [y, m, d] = date.split('-').map(Number)
-  if (!y || !m || !d) return null
-  const check = new Date(Date.UTC(y, m - 1, d))
-  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null
-  return { y, m, d }
+  if (!isJournalDate(date)) return null
+  return { y: Number(date.slice(0, 4)), m: Number(date.slice(5, 7)), d: Number(date.slice(8, 10)) }
 }
 
+function utcDateAt(year: number, month: number, day: number): Date {
+  // Date.UTC 把 0..99 年映射到 1900..1999，跨 0099/0100 时连整年的周数都会算成负数。
+  const at = new Date(0)
+  at.setUTCFullYear(year, month - 1, day)
+  return at
+}
+
+const firstDay = utcDateAt(0, 1, 1).getTime()
+const lastDay = utcDateAt(9999, 12, 31).getTime()
+
 function formatUtcIsoDate(ms: number): string {
-  const dt = new Date(ms)
-  return `${String(dt.getUTCFullYear()).padStart(4, '0')}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`
+  return new Date(Math.max(firstDay, Math.min(lastDay, ms))).toISOString().slice(0, 10)
 }
 
 function isoWeek1MondayMs(isoYear: number): number {
-  const jan4 = new Date(Date.UTC(isoYear, 0, 4))
+  const jan4 = utcDateAt(isoYear, 1, 4)
   const dow = jan4.getUTCDay() || 7
   return jan4.getTime() - (dow - 1) * 86_400_000
 }
@@ -99,10 +106,10 @@ export interface IsoWeekSpan {
 export function isoWeekNumber(date: string): number {
   const p = parseIsoDate(date)
   if (!p) return 0
-  const dt = new Date(Date.UTC(p.y, p.m - 1, p.d))
+  const dt = utcDateAt(p.y, p.m, p.d)
   const day = dt.getUTCDay() || 7
   dt.setUTCDate(dt.getUTCDate() + 4 - day)
-  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1))
+  const yearStart = utcDateAt(dt.getUTCFullYear(), 1, 1)
   return Math.ceil(((dt.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
 }
 
@@ -110,7 +117,7 @@ export function isoWeekNumber(date: string): number {
 export function isoWeekInfo(date: string): IsoWeekInfo | null {
   const p = parseIsoDate(date)
   if (!p) return null
-  const ms = Date.UTC(p.y, p.m - 1, p.d)
+  const ms = utcDateAt(p.y, p.m, p.d).getTime()
   const weekday = new Date(ms).getUTCDay() || 7
   const thu = new Date(ms + (4 - weekday) * 86_400_000)
   return {
@@ -130,6 +137,7 @@ export function isoWeeksInYear(isoYear: number): IsoWeekSpan[] {
   const out: IsoWeekSpan[] = []
   for (let w = 1; w <= count; w++) {
     const s = startMs + (w - 1) * 7 * 86_400_000
+    if (s > lastDay || s + 6 * 86_400_000 < firstDay) continue
     out.push({
       week: w,
       start: formatUtcIsoDate(s),
@@ -142,7 +150,7 @@ export function isoWeeksInYear(isoYear: number): IsoWeekSpan[] {
 /** 保留日号落进目标年月；小月或平年二月夹到月末（如 2/29 → 2/28，31 → 30） */
 export function clampDayToMonth(year: number, month: number, day: number): string {
   const m = Math.min(Math.max(month, 1), 12)
-  const last = new Date(Date.UTC(year, m, 0)).getUTCDate()
+  const last = utcDateAt(year, m + 1, 0).getUTCDate()
   const d = Math.min(Math.max(day, 1), last)
   return `${String(year).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
@@ -170,12 +178,11 @@ export function dateWithQuarter(currentDate: string, targetYear: number, targetQ
 /** 换 ISO 年与 ISO 周：保留当前星期（周一..周日），第 53 周切到 52 周平年时夹到末周 */
 export function dateWithIsoWeek(currentDate: string, targetIsoYear: number, targetWeek: number): string {
   const weeks = isoWeeksInYear(targetIsoYear)
+  if (weeks.length === 0) return currentDate
   const info = isoWeekInfo(currentDate)
   const weekday = info?.weekday ?? 1
-  const w = Math.min(Math.max(targetWeek, 1), weeks.length)
-  const span = weeks[w - 1]!
-  const p = parseIsoDate(span.start)!
-  return formatUtcIsoDate(Date.UTC(p.y, p.m - 1, p.d) + (weekday - 1) * 86_400_000)
+  const w = Math.min(Math.max(targetWeek, weeks[0]!.week), weeks[weeks.length - 1]!.week)
+  return formatUtcIsoDate(isoWeek1MondayMs(targetIsoYear) + ((w - 1) * 7 + weekday - 1) * 86_400_000)
 }
 
 /**
@@ -186,7 +193,7 @@ export function isoWeekNumberForWeek(days: readonly string[]): number {
   for (const date of days) {
     const p = parseIsoDate(date)
     if (!p) continue
-    if (new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay() === 4) return isoWeekNumber(date)
+    if (utcDateAt(p.y, p.m, p.d).getUTCDay() === 4) return isoWeekNumber(date)
   }
-  return isoWeekNumber(days[0] ?? '')
+  return isoWeekNumber(days.find(isJournalDate) ?? '')
 }

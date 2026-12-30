@@ -16,21 +16,23 @@
  * 粒度只是跳转语义（落到哪个尺度看），选择器不替调用方决定跳法。
  */
 import {
+  clampDayToMonth,
   dateWithIsoWeek,
   dateWithMonth,
   dateWithQuarter,
   dateWithYear,
   isoWeekInfo,
   isoWeeksInYear,
-  shiftISO,
+  isJournalDate,
+  shiftJournalDate,
   todayISO,
   type CalendarMode,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
-import { monthGrid, type MonthGrid } from '../chrome/month-grid.ts'
+import { monthGrid, monthGridMonthAfter, type MonthGrid } from '../chrome/month-grid.ts'
 import { CALENDAR_MODES } from '../views/calendar-time.ts'
-import { dayInMonth, quarterOf, shiftMonth } from '../views/view-calendar.ts'
+import { dayInMonth, quarterOf } from '../views/view-calendar.ts'
 
 export interface DatePickerOpts {
   /** 初始显示的日期（`YYYY-MM-DD`）；缺省本月。快跳从当前锚月/年开窗，不从今天开 */
@@ -46,6 +48,11 @@ export interface DatePickerOpts {
   mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void
 }
 
+function moveYear(year: number, delta: number): number {
+  const next = year + delta
+  return next < 0 || next > 9999 ? year : next
+}
+
 function monthUnits(
   year: number,
   currentMonth: string,
@@ -57,7 +64,7 @@ function monthUnits(
   const units = document.createElement('div')
   units.className = 'datepick-units'
   for (let m = 1; m <= 12; m++) {
-    const date = `${year}-${String(m).padStart(2, '0')}-01`
+    const date = clampDayToMonth(year, m, 1)
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'cal-cell datepick-unit'
@@ -86,7 +93,7 @@ function yearUnits(
   const units = document.createElement('div')
   units.className = 'datepick-units datepick-units-years'
   for (let y = start; y <= start + 9; y++) {
-    const date = `${y}-01-01`
+    const date = clampDayToMonth(y, 1, 1)
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'cal-cell datepick-unit'
@@ -108,14 +115,14 @@ function yearUnits(
 export function datePicker(opts: DatePickerOpts): HTMLElement {
   const root = document.createElement('div')
   root.className = 'cal datepick'
-  const anchorDate = opts.initial ?? todayISO()
+  const anchorDate = isJournalDate(opts.initial) ? opts.initial : todayISO()
   /** 选日期（无 scale）不给周档：它要的是某一天，周档返回周一是语义错位 */
   const modes: readonly CalendarMode[] = opts.scale === undefined ? ['day', 'month', 'year'] : CALENDAR_MODES
   let view: CalendarMode = opts.scale ?? 'day'
   let picked = anchorDate
   /** 日/周共用的浏览游标月：切粒度不丢浏览位置（月/年各有年游标，互不干扰） */
   let cursorMonth = anchorDate.slice(0, 7)
-  let cursorYear = Number(anchorDate.slice(0, 4)) || Number(todayISO().slice(0, 4))
+  let cursorYear = Number(anchorDate.slice(0, 4))
 
   const seg = document.createElement('div')
   seg.className = 'vopt-seg'
@@ -137,7 +144,9 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
   body.className = 'datepick-body'
   root.appendChild(body)
 
-  const pick = (date: string): void => opts.onPick(date, view)
+  const pick = (date: string): void => {
+    if (isJournalDate(date)) opts.onPick(date, view)
+  }
 
   /** 与月网格同一副头（‹ label ›）：月份/年份网格翻页共用，标签本身是上一层的入口 */
   const navHead = (label: string, onPrev: () => void, onNext: () => void, onLabel?: () => void): HTMLElement => {
@@ -170,11 +179,11 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
       navHead(
         String(cursorYear),
         () => {
-          cursorYear--
+          cursorYear = moveYear(cursorYear, -1)
           render()
         },
         () => {
-          cursorYear++
+          cursorYear = moveYear(cursorYear, 1)
           render()
         },
         () => {
@@ -189,18 +198,18 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
 
   /** 年选择面：十年一页（对齐整十年界），点格选该年（回调给该年 1 月 1 日） */
   const yearBody = (): HTMLElement => {
-    const start = cursorYear - (cursorYear % 10)
+    const start = decadeStartOf(cursorYear)
     const el = document.createElement('div')
     el.className = 'datepick-sub'
     el.appendChild(
       navHead(
         `${start}–${start + 9}`,
         () => {
-          cursorYear -= 10
+          cursorYear = moveYear(cursorYear, -10)
           render()
         },
         () => {
-          cursorYear += 10
+          cursorYear = moveYear(cursorYear, 10)
           render()
         },
         () => {
@@ -264,7 +273,8 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
     b.className = 'datepick-today datepick-preset'
     b.textContent = label
     b.addEventListener('click', () => {
-      const date = shiftISO(todayISO(), days)
+      const date = shiftJournalDate(todayISO(), days)
+      if (!date) return
       picked = date
       pick(date)
     })
@@ -277,17 +287,20 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
     const step = steps[e.key]
     if (step !== undefined && (view === 'day' || view === 'week')) {
       e.preventDefault()
-      const date = shiftISO(picked, step)
+      const date = shiftJournalDate(picked, step)
+      if (!date) return
       picked = date
       cursorMonth = date.slice(0, 7)
-      cursorYear = Number(date.slice(0, 4)) || cursorYear
+      cursorYear = Number(date.slice(0, 4))
       render()
       return
     }
     if (e.key === 'PageUp' || e.key === 'PageDown') {
       e.preventDefault()
-      cursorMonth = shiftMonth(cursorMonth, e.key === 'PageUp' ? -1 : 1)
-      cursorYear = Number(cursorMonth.slice(0, 4)) || cursorYear
+      const next = monthGridMonthAfter(cursorMonth, e.key === 'PageUp' ? -1 : 1)
+      if (!next) return
+      cursorMonth = next
+      cursorYear = Number(next.slice(0, 4))
       render()
       return
     }
@@ -324,7 +337,7 @@ export interface CalendarNavPickerHandle {
 }
 
 function decadeStartOf(year: number): number {
-  return year - (((year % 10) + 10) % 10)
+  return Math.max(0, year - (year % 10))
 }
 
 function navChevronBtn(icon: 'lucide:chevron-left' | 'lucide:chevron-right', fallback: 'chevron-left' | 'chevron-right', tip: string, onClick: () => void): HTMLButtonElement {
@@ -368,8 +381,8 @@ function focusActiveInside(root: HTMLElement, fallback?: HTMLElement | null): vo
 
 export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPickerHandle {
   const today = todayISO()
-  const anchorDate = opts.selected || today
-  const selectedYear = Number(anchorDate.slice(0, 4)) || Number(today.slice(0, 4))
+  const anchorDate = isJournalDate(opts.selected) ? opts.selected : today
+  const selectedYear = Number(anchorDate.slice(0, 4))
   const selectedMonthStr = anchorDate.slice(0, 7)
   const selectedQuarter = quarterOf(anchorDate)
   const selectedWeek = isoWeekInfo(anchorDate)
@@ -385,6 +398,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
 
   let dayGrid: MonthGrid | null = null
   let pageStepHandler: ((delta: -1 | 1) => void) | null = null
+  const previousPage = () => pageStepHandler?.(-1)
+  const nextPage = () => pageStepHandler?.(1)
 
   root.addEventListener('keydown', (e) => {
     if (e.key === 'Tab') {
@@ -466,14 +481,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
     head.className = 'cal-head'
     const mid = document.createElement('span')
     mid.className = 'cal-label'
-    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevDecade'), () => {
-      decadeYear -= 10
-      paint(true)
-    })
-    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextDecade'), () => {
-      decadeYear += 10
-      paint(true)
-    })
+    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevDecade'), previousPage)
+    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextDecade'), nextPage)
     head.append(prev, mid, next)
     sub.appendChild(head)
     root.appendChild(sub)
@@ -495,7 +504,7 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
       if (refocus) focusActiveInside(root)
     }
     pageStepHandler = (delta) => {
-      decadeYear += delta * 10
+      decadeYear = moveYear(decadeYear, delta * 10)
       paint(true)
     }
     paint()
@@ -508,16 +517,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
     const head = document.createElement('div')
     head.className = 'cal-head'
     const { btn: mid, textEl: midText, caretEl: caret } = toggleChipBtn('cal-label cal-jump-year')
-    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevYear'), () => {
-      if (mode === 'year') decadeYear -= 10
-      else browsingYear -= 1
-      paint(true)
-    })
-    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextYear'), () => {
-      if (mode === 'year') decadeYear += 10
-      else browsingYear += 1
-      paint(true)
-    })
+    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevYear'), previousPage)
+    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextYear'), nextPage)
     mid.addEventListener('click', () => {
       if (mode === 'quarter') {
         decadeYear = browsingYear
@@ -601,8 +602,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
       if (refocus) focusActiveInside(root, mid)
     }
     pageStepHandler = (delta) => {
-      if (mode === 'year') decadeYear += delta * 10
-      else browsingYear += delta
+      if (mode === 'year') decadeYear = moveYear(decadeYear, delta * 10)
+      else browsingYear = moveYear(browsingYear, delta)
       paint(true)
     }
     paint()
@@ -615,16 +616,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
     const head = document.createElement('div')
     head.className = 'cal-head'
     const { btn: mid, textEl: midText, caretEl: caret } = toggleChipBtn('cal-label cal-jump-year')
-    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevYear'), () => {
-      if (mode === 'year') decadeYear -= 10
-      else browsingYear -= 1
-      paint(true)
-    })
-    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextYear'), () => {
-      if (mode === 'year') decadeYear += 10
-      else browsingYear += 1
-      paint(true)
-    })
+    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevYear'), previousPage)
+    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextYear'), nextPage)
     mid.addEventListener('click', () => {
       if (mode === 'month') {
         decadeYear = browsingYear
@@ -687,8 +680,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
       if (refocus) focusActiveInside(root, mid)
     }
     pageStepHandler = (delta) => {
-      if (mode === 'year') decadeYear += delta * 10
-      else browsingYear += delta
+      if (mode === 'year') decadeYear = moveYear(decadeYear, delta * 10)
+      else browsingYear = moveYear(browsingYear, delta)
       paint(true)
     }
     paint()
@@ -713,16 +706,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
     const head = document.createElement('div')
     head.className = 'cal-head'
     const { btn: mid, textEl: midText, caretEl: caret } = toggleChipBtn('cal-label cal-jump-year')
-    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevYear'), () => {
-      if (mode === 'year') decadeYear -= 10
-      else browsingIsoYear -= 1
-      paint(true)
-    })
-    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextYear'), () => {
-      if (mode === 'year') decadeYear += 10
-      else browsingIsoYear += 1
-      paint(true)
-    })
+    const prev = navChevronBtn('lucide:chevron-left', 'chevron-left', t('ui.cal.prevYear'), previousPage)
+    const next = navChevronBtn('lucide:chevron-right', 'chevron-right', t('ui.cal.nextYear'), nextPage)
     mid.addEventListener('click', () => {
       if (mode === 'week') {
         decadeYear = browsingIsoYear
@@ -814,8 +799,8 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
       if (refocus) focusActiveInside(root, mid)
     }
     pageStepHandler = (delta) => {
-      if (mode === 'year') decadeYear += delta * 10
-      else browsingIsoYear += delta
+      if (mode === 'year') decadeYear = moveYear(decadeYear, delta * 10)
+      else browsingIsoYear = moveYear(browsingIsoYear, delta)
       paint(true)
     }
     paint()
@@ -911,21 +896,13 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
         'lucide:chevron-left',
         'chevron-left',
         mode === 'year' ? t('ui.cal.prevDecade') : t('ui.cal.prevYear'),
-        () => {
-          if (mode === 'year') decadeYear -= 10
-          else previewDate = dateWithYear(previewDate, previewYear - 1)
-          paint(true)
-        },
+        previousPage,
       )
       const next = navChevronBtn(
         'lucide:chevron-right',
         'chevron-right',
         mode === 'year' ? t('ui.cal.nextDecade') : t('ui.cal.nextYear'),
-        () => {
-          if (mode === 'year') decadeYear += 10
-          else previewDate = dateWithYear(previewDate, previewYear + 1)
-          paint(true)
-        },
+        nextPage,
       )
       if (mode === 'year') {
         const start = decadeStartOf(decadeYear)
@@ -954,7 +931,7 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
           ),
         )
         pageStepHandler = (delta) => {
-          decadeYear += delta * 10
+          decadeYear = moveYear(decadeYear, delta * 10)
           paint(true)
         }
       } else {
@@ -985,7 +962,7 @@ export function calendarNavPicker(opts: CalendarNavPickerOpts): CalendarNavPicke
           ),
         )
         pageStepHandler = (delta) => {
-          previewDate = dateWithYear(previewDate, previewYear + delta)
+          previewDate = dateWithYear(previewDate, moveYear(previewYear, delta))
           paint(true)
         }
       }

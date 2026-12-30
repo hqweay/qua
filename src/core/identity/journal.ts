@@ -59,6 +59,13 @@ export function shiftISO(date: string, days: number): string {
   return todayISO(localDateAt(y!, m ?? 1, (d ?? 1) + days))
 }
 
+/** 日期选择移动：仅返回仍在日记模型 YYYY-MM-DD 范围内的公历日。 */
+export function shiftJournalDate(date: string, days: number): string | null {
+  if (!isJournalDate(date) || !Number.isInteger(days)) return null
+  const shifted = shiftISO(date, days)
+  return isJournalDate(shifted) ? shifted : null
+}
+
 /**
  * `(本地日) → 那一天的零点毫秒`（本地时区；夏令时交给 `Date`）。
  *

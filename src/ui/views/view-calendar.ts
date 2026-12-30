@@ -29,6 +29,7 @@ import {
   minuteOfDay,
   openActionOf,
   shiftISO,
+  shiftJournalDate,
   sortRecords,
   spanOf,
   timeOfKey,
@@ -138,6 +139,7 @@ export class ViewCalendar {
     if (this.anchor === '') this.anchor = today
     const mode: CalendarMode = cfg.mode ?? 'month'
     const days = daysFor(mode, this.anchor)
+    const visibleDays = mode === 'month' ? days.filter(isJournalDate) : days
     const records = sortRecords(this.deps.records(), view?.sort)
     const below = this.propsOf(view, records)
 
@@ -152,7 +154,7 @@ export class ViewCalendar {
       }
       const { from, to } = spanDayRange(span)
       this.markSpans.push({ from, to })
-      for (const day of days) {
+      for (const day of visibleDays) {
         if (day < from || day > to) continue
         const list = byDay.get(day)
         if (list) list.push({ record: r, span })
@@ -217,7 +219,7 @@ export class ViewCalendar {
     title.textContent =
       mode === 'year' ? this.anchor.slice(0, 4)
         : mode === 'month' ? this.anchor.slice(0, 7)
-          : mode === 'week' ? `${weekStartOf(this.anchor)} ~ ${shiftISO(weekStartOf(this.anchor), 6)}`
+          : mode === 'week' ? weekLabel(this.anchor)
             : this.anchor
     title.dataset.tip = t('ui.calendar.jumpTip')
     title.setAttribute('aria-label', t('ui.calendar.jumpTip'))
@@ -281,6 +283,11 @@ export class ViewCalendar {
       for (const day of row) {
         const box = document.createElement('div')
         box.className = 'vc-day'
+        if (!isJournalDate(day)) {
+          box.setAttribute('aria-hidden', 'true')
+          grid.appendChild(box)
+          continue
+        }
         box.dataset.date = day
         if (!day.startsWith(month)) box.dataset.other = '1'
         if (day === this.deps.today()) box.dataset.today = '1'
@@ -609,11 +616,7 @@ export class ViewCalendar {
 
   /** 一条时刻记录在某一日车道上的点或条（跨日的段按天裁切） */
   private timeMark(day: string, item: DayItem, stack = 0, lane?: { lane: number; lanes: number }): HTMLElement {
-    const from = Math.max(item.span.start.at, dayStartMs(day))
-    const to = Math.min(item.span.end?.at ?? item.span.start.at + 60_000, dayStartMs(shiftISO(day, 1)))
-    const top = (minuteOfDay(from) / 1440) * 100
-    // to/from 是毫秒：除以一天的毫秒数。曾除以秒数（86_400），% 高度恒被 100-top 钳住 ⇒ 条画满当天剩余
-    const height = Math.min(100 - top, ((to - from) / 86_400_000) * 100)
+    const { top, height, labelMode } = timeMarkLayout(day, item.span)
     const el = document.createElement('button')
     el.type = 'button'
     el.className = item.span.end ? 'vc-bar' : 'vc-dot'
@@ -623,7 +626,7 @@ export class ViewCalendar {
       el.style.setProperty('--vc-lanes', String(lane.lanes))
     }
     el.style.top = `${top}%`
-    if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
+    if (item.span.end) el.style.height = `${height}%`
     el.dataset.tip = this.tipOf(item)
     el.dataset.refTo = item.record.block.id
     const title = this.labelOf(item.record)
@@ -633,13 +636,12 @@ export class ViewCalendar {
     if (item.span.end) {
       // 条面两行：时刻段在上、标题在下。高度不够两行时只留时刻段（标题还在提示里），
       // 再短连时刻段也画不下——不画总比画半行截断的数字好读
-      const mode = barLabelMode((to - from) / 60_000)
-      if (mode !== 'none') {
+      if (labelMode !== 'none') {
         const timeEl = document.createElement('span')
         timeEl.className = 'vc-time-label ui-ellipsis'
         timeEl.textContent = label
         el.appendChild(timeEl)
-        if (mode === 'full') {
+        if (labelMode === 'full') {
           const titleEl = document.createElement('span')
           titleEl.className = 'vc-bar-title ui-ellipsis'
           titleEl.textContent = title
@@ -929,20 +931,28 @@ export function barLabelMode(segmentMinutes: number): BarLabelMode {
   return 'none'
 }
 
+export function timeMarkLayout(day: string, span: TimeSpan): { top: number; height: number; labelMode: BarLabelMode } {
+  // 轴固定为 24 个本地钟点；夏令时切换日的实际经过时间只用于时长文案。
+  const from = minuteOfDay(Math.max(span.start.at, dayStartMs(day)))
+  const to = !span.end ? from : span.end.at >= dayStartMs(shiftISO(day, 1)) ? 1440 : minuteOfDay(span.end.at)
+  const minutes = Math.max(0, to - from)
+  return { top: (from / 1440) * 100, height: Math.max((minutes / 1440) * 100, 0.5), labelMode: barLabelMode(minutes) }
+}
+
 function isAllDay(span: TimeSpan): boolean {
   return span.start.dayOnly || span.end?.dayOnly === true
 }
 
-/** 这一周的第一天：周起始跟日历显示偏好（中文默认周一、英文默认周日） */
-export function weekStartOf(day: string, weekStart: 0 | 1 = effectiveWeekStart()): string {
-  const [y, m, d] = day.split('-').map(Number)
-  const date = localDateAt(y!, m!, d!)
-  return shiftISO(day, -((date.getDay() - weekStart + WEEK) % WEEK))
+export function weekDays(anchor: string, weekStart: 0 | 1 = effectiveWeekStart()): string[] {
+  const [y, m, d] = anchor.split('-').map(Number)
+  const offset = (localDateAt(y!, m!, d!).getDay() - weekStart + WEEK) % WEEK
+  // 首周可能从负年份开始，不能把域外周首再当作 YYYY-MM-DD 解析。
+  return Array.from({ length: WEEK }, (_, i) => shiftISO(anchor, i - offset)).filter(isJournalDate)
 }
 
-export function weekDays(anchor: string, weekStart: 0 | 1 = effectiveWeekStart()): string[] {
-  const first = weekStartOf(anchor, weekStart)
-  return Array.from({ length: WEEK }, (_, i) => shiftISO(first, i))
+export function weekLabel(anchor: string): string {
+  const days = weekDays(anchor)
+  return `${days[0]} ~ ${days.at(-1)}`
 }
 
 export function yearDays(year: string): string[] {
@@ -958,10 +968,16 @@ export function yearDays(year: string): string[] {
 }
 
 export function shiftAnchor(day: string, mode: CalendarMode, delta: number): string {
-  if (mode === 'day') return shiftISO(day, delta)
-  if (mode === 'week') return shiftISO(day, delta * WEEK)
-  if (mode === 'year') return `${String(Number(day.slice(0, 4)) + delta).padStart(4, '0')}-01-01`
-  return `${shiftMonth(day.slice(0, 7), delta)}-01`
+  if (mode === 'day') return shiftJournalDate(day, delta) ?? day
+  if (mode === 'week') {
+    const next = shiftJournalDate(day, delta * WEEK)
+    if (next) return next
+    const edge = delta < 0 ? '0000-01-01' : '9999-12-31'
+    return weekDays(day).includes(edge) ? day : edge
+  }
+  const month = mode === 'year' ? `${day.slice(0, 4)}-01` : day.slice(0, 7)
+  const next = `${shiftMonth(month, mode === 'year' ? 12 * delta : delta)}-01`
+  return isJournalDate(next) ? next : day
 }
 
 function daysFor(mode: CalendarMode, anchor: string): string[] {

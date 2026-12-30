@@ -11,7 +11,6 @@ import {
   isJournal,
   journalDate,
   journalDateLabel,
-  shiftISO,
   systemCalendarRecords,
   type BlockStore,
   type CalendarMode,
@@ -23,7 +22,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { CALENDAR_MODES } from './calendar-time.ts'
-import { ViewCalendar, dateOf, shiftAnchor, weekStartOf } from './view-calendar.ts'
+import { ViewCalendar, dateOf, shiftAnchor, weekLabel } from './view-calendar.ts'
 
 export interface CenterCalendarDeps {
   kb: KbClient
@@ -175,10 +174,7 @@ export class CenterCalendarFace {
   private periodLabel(): string {
     const anchor = this.anchorRef.date || this.deps.today()
     if (this.mode === 'year') return anchor.slice(0, 4)
-    if (this.mode === 'week') {
-      const start = weekStartOf(anchor)
-      return `${start} ~ ${shiftISO(start, 6)}`
-    }
+    if (this.mode === 'week') return weekLabel(anchor)
     if (this.mode === 'day') return journalDateLabel(anchor)
     const [y, m] = anchor.split('-')
     return t('ui.cal.monthLabel', { y: y ?? '', m: m ?? '' })

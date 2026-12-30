@@ -7,8 +7,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { monthGridMonthAfter } from '../src/ui/chrome/month-grid.ts'
-import { isJournalDate } from '../src/core/identity/journal.ts'
-import { monthCells } from '../src/ui/views/view-calendar.ts'
+import { isJournalDate, shiftISO, shiftJournalDate } from '../src/core/identity/journal.ts'
+import { monthCells, shiftAnchor, weekDays } from '../src/ui/views/view-calendar.ts'
 import { isoWeekNumber } from '../src/core/infra/calendar-display.ts'
 import { dayInMonth, quarterOf } from '../src/ui/views/view-calendar.ts'
 
@@ -58,4 +58,25 @@ test('共享月格：端点外补白为空位，边界月份不能翻出可表�
   assert.equal(monthGridMonthAfter('0000-01', 1), '0000-02')
   assert.equal(monthGridMonthAfter('9999-12', 1), null)
   assert.equal(monthGridMonthAfter('9999-12', -1), '9999-11')
+})
+
+test('日期选择器的日移不能越过模型支持的年份端点', () => {
+  assert.equal(shiftISO('0000-01-01', -1), '00-1-12-31')
+  assert.equal(shiftJournalDate('0000-01-01', -1), null)
+  assert.equal(shiftJournalDate('0000-01-01', 1), '0000-01-02')
+  assert.equal(shiftISO('9999-12-31', 1), '10000-01-01')
+  assert.equal(shiftJournalDate('9999-12-31', 1), null)
+  assert.equal(shiftJournalDate('9999-12-31', -1), '9999-12-30')
+})
+
+test('日历视图只展示边界周内可支持的日期，越界翻页保留原锚点', () => {
+  assert.deepEqual(weekDays('0000-01-01', 1), ['0000-01-01', '0000-01-02'])
+  assert.deepEqual(weekDays('0000-01-01', 0), ['0000-01-01'])
+  assert.deepEqual(weekDays('9999-12-31', 1), [
+    '9999-12-27', '9999-12-28', '9999-12-29', '9999-12-30', '9999-12-31',
+  ])
+  for (const mode of ['day', 'week', 'month', 'year'] as const) {
+    assert.equal(shiftAnchor('0000-01-01', mode, -1), '0000-01-01')
+    assert.equal(shiftAnchor('9999-12-31', mode, 1), '9999-12-31')
+  }
 })
