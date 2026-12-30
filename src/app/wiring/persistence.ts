@@ -471,19 +471,38 @@ export function setupPersistence(deps: PersistenceDeps) {
   /** 在途的设备保存（`hasPendingSave` 的同步判据要看得见它，不能只看防抖计时器） */
   let deviceInFlight: Promise<boolean> | null = null
 
+  function scheduleDeviceTimer(delay: number): void {
+    if (deviceTimer !== null) window.clearTimeout(deviceTimer)
+    deviceTimer = window.setTimeout(() => {
+      deviceTimer = null
+      void saveDeviceNow()
+    }, delay)
+  }
+
   function saveDeviceNow(): Promise<boolean> {
     if (deviceTimer !== null) {
       window.clearTimeout(deviceTimer)
       deviceTimer = null
     }
-    const p: Promise<boolean> = deviceStore.save(device).then((saved) => {
-      if (!saved.ok) {
-        warnSaveFailed('device', saved.error)
-        return false
+    let p: Promise<boolean>
+    const failed = (error: unknown): false => {
+      if (deviceInFlight === p) {
+        warnSaveFailed('device', error)
+        if (deviceTimer === null) scheduleDeviceTimer(SAVE_RETRY_MS)
       }
-      saveRecovered('device')
+      return false
+    }
+    let request: ReturnType<typeof deviceStore.save>
+    try {
+      request = deviceStore.save(device)
+    } catch (error) {
+      request = Promise.resolve({ ok: false, error })
+    }
+    p = request.then((saved) => {
+      if (!saved.ok) return failed(saved.error)
+      if (deviceInFlight === p) saveRecovered('device')
       return true
-    })
+    }, failed)
     deviceInFlight = p
     void p.finally(() => {
       if (deviceInFlight === p) deviceInFlight = null
@@ -493,13 +512,16 @@ export function setupPersistence(deps: PersistenceDeps) {
 
   /** 等设备状态这批真的落盘（同步游标推进前要它；无待写 ⇒ 直接成功） */
   async function flushDeviceSave(): Promise<boolean> {
-    if (deviceTimer === null && deviceInFlight === null) return true
-    return await saveDeviceNow()
+    while (true) {
+      const pending = deviceTimer !== null ? saveDeviceNow() : deviceInFlight
+      if (!pending) return true
+      const saved = await pending
+      if (!saved && deviceInFlight === null) return false
+    }
   }
 
   function scheduleDeviceSave(): void {
-    if (deviceTimer !== null) window.clearTimeout(deviceTimer)
-    deviceTimer = window.setTimeout(saveDeviceNow, SAVE_DEBOUNCE_MS)
+    scheduleDeviceTimer(SAVE_DEBOUNCE_MS)
   }
 
   /**

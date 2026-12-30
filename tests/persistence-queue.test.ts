@@ -23,7 +23,7 @@ type Call = { ops: Op[]; replace: boolean }
 /** 一个最小装配：真 `setupPersistence`，假 store／DOM／提示链路 */
 function harness(
   commit: (ops: readonly Op[], replace: boolean) => Promise<CommitResult>,
-  opts: { loadedFromDisk?: boolean; kernel?: unknown } = {},
+  opts: { loadedFromDisk?: boolean; kernel?: unknown; saveDevice?: () => Promise<CommitResult> } = {},
 ) {
   const calls: Call[] = []
   /** 常驻提示此刻的样子 */
@@ -43,7 +43,7 @@ function harness(
         return commit(ops, o?.replace === true)
       },
     },
-    deviceStore: { save: async () => ({ ok: true as const }), settle: async () => {} },
+    deviceStore: { save: opts.saveDevice ?? (async () => ({ ok: true as const })), settle: async () => {} },
     device: { folded: {} },
     /**
      * 落盘路径要按 op 算「脏的顶层 root」（`snapshotRootsOfOps`），它需要一个
@@ -114,6 +114,127 @@ test('genesis 失败后仍按 genesis 重发；成功后才转增量', async () 
   await flush()
   assert.equal(calls[2]!.replace, false, 'genesis 成功后下一笔才是增量')
   p.clearPendingOps()
+})
+
+test('设备保存失败仍待写；flush 重试成功后才清除待保存状态', async () => {
+  let attempts = 0
+  const { p } = harness(async () => ({ ok: true }), {
+    saveDevice: async () => {
+      attempts += 1
+      return attempts === 1 ? { ok: false, error: new Error('device disk') } : { ok: true }
+    },
+  })
+
+  p.scheduleDeviceSave()
+  assert.equal(await p.flushDeviceSave(), false, '第一次设备写失败必须如实返回')
+  assert.equal(p.hasPendingSave(), true, '失败的设备状态仍待保存')
+
+  assert.equal(await p.flushDeviceSave(), true, '后续 flush 应重试并确认成功')
+  assert.equal(attempts, 2, 'flush 不能把失败批次当成已经落盘')
+  assert.equal(p.hasPendingSave(), false, '仅成功后才能清除待保存状态')
+})
+
+test('设备直写在途时第二次直写仍进入设备存储队列', async () => {
+  let releaseFirst!: (result: CommitResult) => void
+  let attempts = 0
+  const { p } = harness(async () => ({ ok: true }), {
+    saveDevice: () => {
+      attempts += 1
+      if (attempts === 1) return new Promise((resolve) => { releaseFirst = resolve })
+      return Promise.resolve({ ok: true })
+    },
+  })
+
+  const first = p.saveDeviceNow()
+  const second = p.saveDeviceNow()
+  assert.equal(attempts, 2, '直写调用必须各自进入 deviceStore 的串行队列')
+  releaseFirst({ ok: true })
+  assert.equal(await first, true)
+  assert.equal(await second, true)
+})
+
+test('直写已在途时 flush 等待失败并保留重试计时器', async () => {
+  let rejectFirst!: (result: CommitResult) => void
+  let attempts = 0
+  const { p } = harness(async () => ({ ok: true }), {
+    saveDevice: () => {
+      attempts += 1
+      if (attempts === 1) return new Promise((resolve) => { rejectFirst = resolve })
+      return Promise.resolve({ ok: true })
+    },
+  })
+
+  const direct = p.saveDeviceNow()
+  const flushed = p.flushDeviceSave()
+  rejectFirst({ ok: false, error: new Error('device disk') })
+  assert.equal(await direct, false)
+  assert.equal(await flushed, false, 'flush 不得吞掉它正在等待的失败并立即重试')
+  assert.equal(attempts, 1, '失败之后应保留退避重试，不在同次 flush 里重复写')
+  assert.equal(p.hasPendingSave(), true, '重试计时器仍应算待保存')
+  assert.equal(await p.flushDeviceSave(), true, '显式的后续 flush 可以取消退避并重试')
+  assert.equal(attempts, 2)
+})
+
+test('设备保存期间的新编辑由单次后续写覆盖；并发 flush 共用在途写', async () => {
+  let release!: (result: CommitResult) => void
+  let attempts = 0
+  const { p } = harness(async () => ({ ok: true }), {
+    saveDevice: () => {
+      attempts += 1
+      if (attempts === 1) return new Promise((resolve) => { release = resolve })
+      return Promise.resolve({ ok: true })
+    },
+  })
+
+  p.scheduleDeviceSave()
+  const firstFlush = p.flushDeviceSave()
+  await Promise.resolve()
+  assert.equal(attempts, 1, '第一笔已经在途')
+
+  p.scheduleDeviceSave()
+  const secondFlush = p.flushDeviceSave()
+  release({ ok: true })
+  assert.equal(await firstFlush, true)
+  assert.equal(await secondFlush, true)
+  assert.equal(attempts, 2, '新代数只补一笔，第二个 flush 不得重复落盘')
+  assert.equal(p.hasPendingSave(), false)
+})
+
+test('旧设备写超过防抖窗口时，新编辑的计时触发后仍会补写', async () => {
+  let release!: (result: CommitResult) => void
+  let markSecond!: () => void
+  let requests = 0
+  let writes = 0
+  let tail = Promise.resolve()
+  const secondStarted = new Promise<void>((resolve) => { markSecond = resolve })
+  const { p } = harness(async () => ({ ok: true }), {
+    saveDevice: () => {
+      requests += 1
+      const write = tail.then(() => {
+        writes += 1
+        if (writes === 1) return new Promise<CommitResult>((resolve) => { release = resolve })
+        markSecond()
+        return { ok: true as const }
+      })
+      tail = write.then(() => undefined, () => undefined)
+      return write
+    },
+  })
+
+  p.scheduleDeviceSave()
+  const oldWrite = p.flushDeviceSave()
+  await Promise.resolve()
+  assert.equal(writes, 1, '旧写已经开始')
+
+  p.scheduleDeviceSave()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(requests, 2, '防抖 timer 把新写交给存储串行队列')
+  assert.equal(writes, 1, '新写等待旧写落定，不得与之并发')
+  release({ ok: true })
+  await secondStarted
+  assert.equal(await oldWrite, true)
+  assert.equal(writes, 2, '旧写成功后必须再写期间的新编辑')
+  assert.equal(p.hasPendingSave(), false)
 })
 
 test('在途期间的 saveNow 只记一次跟随批次：不许两批并发', async () => {
