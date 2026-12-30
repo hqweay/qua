@@ -51,6 +51,7 @@ import {
   writeBlockContent,
   type Block,
   type EnterStyle,
+  type Located,
   type MergePlan,
   type MovePlan,
 } from '../../core/index.ts'
@@ -64,8 +65,20 @@ import { tryDividerMarker, tryFenceMarker } from './input-rules.ts'
 import { captureIndentMotion, type IndentMotion } from './indent-motion.ts'
 import { withEditMotion } from './edit-motion.ts'
 
+const moveRunIsAt = (
+  locations: readonly (Located | undefined)[],
+  parentId: string | null,
+  index: number,
+): boolean =>
+  locations.length > 0 &&
+  locations.every((loc, i) => loc !== undefined && (loc.parent?.id ?? null) === parentId && loc.index === index + i)
+
 export class StructOps {
-  constructor(private readonly ed: BlockEditor) {}
+  private readonly ed: BlockEditor
+
+  constructor(ed: BlockEditor) {
+    this.ed = ed
+  }
 
 
   split(id: string, offset: number, style: EnterStyle = 'roam'): void {
@@ -584,6 +597,8 @@ export class StructOps {
   ): void {
     if (!plan) return
     if (!this.scopeAllowsMove(id, plan)) return
+    const loc = locate(this.ed.doc, id)
+    if (loc && moveRunIsAt([loc], plan.parentId, plan.index)) return
     this.ed.beginUndoEntry()
     this.ed.write((tx) => {
       tx.move(id, plan.parentId, plan.index)
@@ -679,6 +694,7 @@ export class StructOps {
     for (const id of roots) if (id === parentId || isDescendantOf(parentId, id, byId)) return false
     // 派生面：根不搬、落点必须在本文档里（与单块 `moveStaysInside` 同一条门）
     if (this.ed.structuralScope === 'roots' && !byId.has(parentId)) return false
+    if (outside.length === 0 && moveRunIsAt(roots.map((id) => locOf.get(id)), parentId, index)) return false
 
     const savedSel = this.ed.sel
     this.ed.beginUndoEntry()
