@@ -54,6 +54,8 @@ export interface QueryLoadDeps {
   store: QueryLoadStore
   /** 内核权威查询分页：返回本页精确命中（渲染层只装载、不再判）；缺席则走候选超集路径 */
   queryPage?: (spec: QuerySpec, ctx: QueryContext, after: string | null, limit: number) => Promise<QueryPageHitReply>
+  /** 收到这一页真正新并入工作集的 id；调用方可按装载归属做临时清理。 */
+  onMaterialized?: (ids: readonly string[]) => void
 }
 
 /** 一页装载的结果（形状住 core：`ui` 不许 import `app`） */
@@ -84,13 +86,18 @@ export async function loadCandidatePage(
   const build = candidateBuildOf(spec, host, store.blocks, ctx)
   const children = withChildren ?? build.children
   let loaded = false
+  const absorb = (rows: Parameters<Workset['loadBlocks']>[0], complete = false): readonly string[] => {
+    const introduced = workset.loadBlocks(rows, complete)
+    if (introduced.length > 0) deps.onMaterialized?.(introduced)
+    return introduced
+  }
 
   const named = build.loadIds.filter((id) => !store.isLoaded(id))
   if (named.length > 0) {
     const r = await client.blocks(named)
     if (!alive()) return aborted
     if (r.status === 'ok') {
-      workset.loadBlocks(r.value)
+      absorb(r.value)
       // 按 id 的预取不带子树：这些块的 children 还没读
       workset.markChildrenUnknown(idsOfRows(r.value))
       loaded = true
@@ -120,8 +127,8 @@ export async function loadCandidatePage(
     if (!alive()) return aborted
     if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
     if (paths) for (const id of idsOfRows(rows.value)) witnesses.add(id)
-    const fresh = paths ? idsOfRows(rows.value).filter((id) => !store.isLoaded(id)) : undefined
-    workset.loadBlocks(rows.value, true)
+    const introduced = absorb(rows.value, true)
+    const fresh = paths ? introduced : undefined
     /**
      * `tree(missing, children=true)` 读的是**候选根的一层子级** ⇒ 这些根的 children 齐了；
      * 子级自己被装进来时没有自己的子级（仍按裸块记）。`children=false` 则全是裸块。
@@ -163,7 +170,7 @@ export async function loadCandidatePage(
       if (!alive()) return aborted
       if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
       const ids = idsOfRows(rows.value), fresh = ids.filter((id) => !store.isLoaded(id))
-      workset.loadBlocks(rows.value, true)
+      absorb(rows.value, true)
       workset.markChildrenUnknown(fresh)
       for (const id of ids) witnesses.add(id)
       loaded ||= fresh.length > 0
@@ -178,7 +185,7 @@ export async function loadCandidatePage(
     const r = await client.blocks(closure.slice(at, at + CANDIDATE_PAGE))
     if (!alive()) return aborted
     if (r.status === 'ok') {
-      workset.loadBlocks(r.value)
+      absorb(r.value)
       workset.markChildrenUnknown(idsOfRows(r.value))
       loaded = true
     } else if (paths) throw new Error(`library/blocks: ${r.status === 'error' ? r.error : r.status}`)

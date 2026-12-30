@@ -843,26 +843,54 @@ export class BlockStore {
    * 淘汰单位是**整棵子树**：摘一个父块却不摘子块，会留下「父不在、子还在顶层」的
    * 半截树；留下一个到处都在按 id 读的孤儿比少几块更糟。
    *
-   * 顺序按 LRU（`order`）：最久没被 `find`/装载碰过的先走。钉住的块即使最旧也不走。
+   * 顺序按 LRU（`order`）：最久没被 `find`/装载碰过的先走。候选页给出新装 id 收据时，
+   * 只摘整棵都在收据里的子树，并保留任何钉住节点上下的整段链。
    */
-  trimWorkset(budget: number): number {
+  trimWorkset(budget: number, introduced?: ReadonlySet<string>): number {
     const loaded = this.workset.loaded
     if (loaded === null || loaded.size <= budget) return 0
+    if (introduced?.size === 0) return 0
     /**
      * 收集候选：子树里**没有**被钉住的块。父块被摘时子块一起走，所以候选表里
      * 只需要「可以整棵摘掉」的那些；按 LRU 排，逐个摘到预算内。
      */
     const parentOf = new Map<string, Block | null>()
     const listOf = new Map<string, Block[]>()
+    const order: string[] = []
     walkForest(
       this.blocks,
       (b, ctx) => {
         parentOf.set(b.id, ctx.parent)
         listOf.set(b.id, ctx.parent ? ctx.parent.children : this.blocks)
+        if (introduced) order.push(b.id)
       },
       { includeDeleted: true },
     )
-    const candidates = [...loaded].filter((id) => this.workset.pinned.size === 0 || !this.hasPinnedInSubtree(id))
+    let candidates: string[]
+    if (introduced) {
+      // Compute protected and wholly introduced subtrees in one reverse/forward pass.
+      const pinnedBelow = new Set<string>()
+      const protectedByAncestor = new Set<string>()
+      const mixedSubtree = new Set<string>()
+      for (const id of [...order].reverse()) {
+        const parent = parentOf.get(id)
+        if (this.workset.pinned.has(id) || pinnedBelow.has(id)) {
+          pinnedBelow.add(id)
+          if (parent) pinnedBelow.add(parent.id)
+        }
+        if (!introduced.has(id) || mixedSubtree.has(id)) {
+          mixedSubtree.add(id)
+          if (parent) mixedSubtree.add(parent.id)
+        }
+      }
+      for (const id of order) {
+        const parent = parentOf.get(id)
+        if (this.workset.pinned.has(id) || (parent && protectedByAncestor.has(parent.id))) protectedByAncestor.add(id)
+      }
+      candidates = [...loaded].filter((id) => introduced.has(id) && !mixedSubtree.has(id) && !pinnedBelow.has(id) && !protectedByAncestor.has(id))
+    } else {
+      candidates = [...loaded].filter((id) => this.workset.pinned.size === 0 || !this.hasPinnedInSubtree(id))
+    }
     candidates.sort((a, b) => (this.workset.order.get(a) ?? 0) - (this.workset.order.get(b) ?? 0))
     let evicted = 0
     for (const id of candidates) {

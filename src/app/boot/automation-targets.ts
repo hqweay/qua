@@ -12,7 +12,7 @@
  */
 import type { Block } from '../../core/model/model.ts'
 import type { QueryNode } from '../../core/query/query.ts'
-import type { CandidateLoadStep, LibraryClient } from '../../core/storage/library-client.ts'
+import type { LibraryClient } from '../../core/storage/library-client.ts'
 import type { Workset } from '../../core/storage/workset.ts'
 import { CANDIDATE_PAGE, loadCandidatePage } from './query-load.ts'
 
@@ -20,6 +20,8 @@ import { CANDIDATE_PAGE, loadCandidatePage } from './query-load.ts'
 export interface AutomationTargetsStore {
   readonly partial: boolean
   readonly loadedCount: number
+  /** 用户事务修订号；候选页期间有写入时整页保守留在工作集。 */
+  readonly revision?: number
   isLoaded(id: string): boolean
   childrenKnown(id: string): boolean
   readonly blocks: readonly Block[]
@@ -88,39 +90,35 @@ async function loadFromLibrary(
   const { workset, store } = deps
   /** 出发前装了多少：候选流判完就退回这一档 */
   const budget = store.loadedCount
-  /**
-   * 候选页只用来判命中，判完就该被淘汰——出发前已装的块却是用户正在看的，
-   * 不能被这一趟挤掉。临时钉住它们（算完放回），LRU 只会淘汰新装进来的候选。
-   */
-  const resident = [...workset.loadedIds()].filter((id) => !workset.isPinned(id))
-  workset.pin(resident)
-  try {
-    const out: string[] = []
-    for (const when of whens) {
-      let after: string | null = null
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const step: CandidateLoadStep = await loadCandidatePage(deps, { where: when }, { excludeIds }, undefined, after)
+  const out: string[] = []
+  for (const when of whens) {
+    let after: string | null = null
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const revision = store.revision
+      const introduced = new Set<string>()
+      try {
+        const step = await loadCandidatePage(
+          { ...deps, onMaterialized: (ids) => { for (const id of ids) introduced.add(id) } },
+          { where: when },
+          { excludeIds },
+          undefined,
+          after,
+        )
         for (const id of deps.matchIds(when, step.ids, excludeIds)) {
           if (seen.has(id)) continue
           seen.add(id)
           out.push(id)
         }
         after = step.next
-        /**
-         * 候选流只是判据的中转：**每页判完就退回出发前的预算**，不把「判过的候选」
-         * 留下来（文本条件的候选就是全库，留下来的后果是内存按库长走）。
-         * 命中块要不要装回来由调用方定（列表只看前几行，开跑才装全部）。
-         */
-        workset.trim(budget)
-        if (after === null) break
+      } finally {
+        if (revision !== store.revision) introduced.clear()
+        // Dispose only rows introduced by this page; concurrent edits and active pinned trees are not candidates.
+        workset.trim(budget, introduced)
       }
+      if (after === null) break
     }
-
-    return out
-  } finally {
-    // 读失败也要把临时钉住放回去：漏掉一次，这些块就再也不能被淘汰（预算永远爆）
-    workset.unpin(resident)
   }
+  return out
 }
 
 /**

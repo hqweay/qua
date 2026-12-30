@@ -120,12 +120,15 @@ export class Workset {
    * 装一批不带子树的块（引用目标、标签、字段定义……）。
    *
    * `complete` ＝ 这批行**自带完整祖先链**（`tree` 读、全局身份块）⇒ 装完即可算
-   * from_root/hidden。普通按 id 预取不给：父链还在库里，派生格先不算。
+   * from_root/hidden。普通按 id 预取不给：父链还在库里，派生格先不算。返回本次新并入
+   * 的 id，调用方清理时只能处理这份收据。
    */
-  loadBlocks(rows: RawLibraryRows, complete = false): void {
-    if (rows.blocks.length === 0) return
+  loadBlocks(rows: RawLibraryRows, complete = false): readonly string[] {
+    if (rows.blocks.length === 0) return []
+    const introduced = [...new Set(rows.blocks.map(idOf).filter((id) => id !== '' && !this.store.isLoaded(id)))]
     this.absorb(rows)
     if (complete) for (const r of rows.blocks) this.complete.add(idOf(r))
+    return introduced
   }
 
   /**
@@ -174,8 +177,8 @@ export class Workset {
   }
 
   /** 按预算淘汰，并把被淘汰块的行从缓存里裁掉 */
-  trim(budget: number): number {
-    const evicted = this.store.trimWorkset(budget)
+  trim(budget: number, introduced?: ReadonlySet<string>): number {
+    const evicted = this.store.trimWorkset(budget, introduced)
     if (evicted === 0) return 0
     const keep = new Set<string>()
     for (const id of this.ids) if (this.store.isLoaded(id)) keep.add(id)
