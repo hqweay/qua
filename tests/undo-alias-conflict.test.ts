@@ -110,6 +110,7 @@ test('partial workset rejects a prepared remote owner but permits its own histor
   store.setWorkset([a], new Set([a.id]))
   store.setAliasResolver(async () => new Map())
   const kb = new MemoryKb(store)
+  await store.prepareAlias(['old'])
   const before = kb.tx((tx) => tx.setAliases(a.id, ['old']))
   store.record(before.undo, null, 'other', Date.now(), { standalone: true })
   await store.prepareAlias(['new'])
@@ -124,6 +125,7 @@ test('partial workset rejects a prepared remote owner but permits its own histor
     for (const name of names) if (name === 'new') facts.set(name, 'remote-owner')
     return facts
   })
+  await gated.prepareAlias(['old'])
   const gatedKb = new MemoryKb(gated)
   const change = gatedKb.tx((tx) => tx.setAliases(other.id, ['old']))
   gated.record(change.undo, null, 'other', Date.now(), { standalone: true })

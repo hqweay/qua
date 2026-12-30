@@ -119,6 +119,8 @@ export interface Index {
    * （先序第一个赢），所以读侧换表不改语义。
    */
   aliases: Map<string, string>
+  /** Normalized addresses owned by any stored block, including soft-deleted blocks. */
+  aliasClaims: Map<string, string | string[]>
   /** 日期（`YYYY-MM-DD`）→ journal 块 id */
   journals: Map<string, string>
   /** 块 id → 它所在的**顶层块** id（含自己）—— 反链按来源根聚合要用 */
@@ -217,6 +219,7 @@ function emptyIndex(): Index {
     propKinds: new Map(),
     tags: new Map(),
     aliases: new Map(),
+    aliasClaims: new Map(),
     journals: new Map(),
     rootOf: new Map(),
     parentOf: new Map(),
@@ -266,6 +269,7 @@ export function cloneIndex(index: Index, blocksById: ReadonlyMap<string, Block>)
     propKinds: new Map(index.propKinds),
     tags: new Map(index.tags),
     aliases: new Map(index.aliases),
+    aliasClaims: new Map([...index.aliasClaims].map(([name, claim]) => [name, Array.isArray(claim) ? claim.slice() : claim])),
     journals: new Map(index.journals),
     rootOf: new Map(index.rootOf),
     parentOf: new Map(index.parentOf),
@@ -646,6 +650,7 @@ export function applyOps(index: Index, ops: readonly Op[], forest: readonly Bloc
         if (fresh.has(op.block) && (op.name === ALIASES_PROP || op.name === LISTS_PROP || op.name === '_tags' || op.name === '_date' || op.name === '_kind')) break
         if (op.name === ALIASES_PROP || op.name === LISTS_PROP) {
           refreshTagsClaim(index, op.block, forest)
+          if (op.name === ALIASES_PROP) refreshAliasClaims(index, op.block)
           refreshRelations(index, op.block)
         } else if (op.name === '_date') {
           refreshRelations(index, op.block)
@@ -837,6 +842,15 @@ function applyBlockDelete(index: Index, id: string, forest: readonly Block[], pu
     const heir = firstAddressClaimant(forest, name)
     if (heir !== undefined) index.aliases.set(name, heir)
   }
+  if (purge) {
+    for (const name of names) {
+      const claim = index.aliasClaims.get(name)
+      if (claim === undefined) continue
+      const remaining = (Array.isArray(claim) ? claim : [claim]).filter((id) => !goneSet.has(id))
+      if (remaining.length === 0) index.aliasClaims.delete(name)
+      else index.aliasClaims.set(name, remaining.length === 1 ? remaining[0]! : remaining)
+    }
+  }
   // 日期表：先序第一个赢 ⇒ 「谁接手」只有整片森林知道，整表在 `applyOps` 末尾重建
   // 关系边：源在退场子树里的边一起摘（恢复时随子树重建）。
   // 字段定义退场 ⇒ 所有使用它的属性值都不再算关系，走一次全量重算（低频）。
@@ -915,6 +929,35 @@ function refreshTagsClaim(index: Index, blockId: string, forest: readonly Block[
      */
     if (isTag && own.includes(name) && !index.tags.has(name)) index.tags.set(name, blockId)
   }
+}
+
+function recordAliasClaims(index: Index, block: Block): void {
+  for (const alias of aliasesOf(block)) {
+    const name = normalizeAlias(alias)
+    if (name === '') continue
+    const claim = index.aliasClaims.get(name)
+    if (claim === undefined) index.aliasClaims.set(name, block.id)
+    else if (Array.isArray(claim)) {
+      if (!claim.includes(block.id)) claim.push(block.id)
+    } else if (claim !== block.id) index.aliasClaims.set(name, [claim, block.id])
+  }
+}
+
+/** Update permanent address ownership after `_aliases` changes, independent of visible lookup. */
+function refreshAliasClaims(index: Index, blockId: string): void {
+  const previous: string[] = []
+  for (const [name, claim] of index.aliasClaims) {
+    if (Array.isArray(claim) ? claim.includes(blockId) : claim === blockId) previous.push(name)
+  }
+  const current = index.all.get(blockId)
+  for (const name of previous) {
+    if (current && aliasesOf(current).some((alias) => normalizeAlias(alias) === name)) continue
+    const claim = index.aliasClaims.get(name)
+    const remaining = (Array.isArray(claim) ? claim : claim === undefined ? [] : [claim]).filter((id) => id !== blockId)
+    if (remaining.length === 0) index.aliasClaims.delete(name)
+    else index.aliasClaims.set(name, remaining.length === 1 ? remaining[0]! : remaining)
+  }
+  if (current) recordAliasClaims(index, current)
 }
 
 /** 森林里先序第一个以这个名字为地址的**可见**块（与 `rebuild` 同一条口径） */
@@ -1129,6 +1172,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
     (b, ctx) => {
       index.all.set(b.id, b)
       index.parentOfAll.set(b.id, ctx.parent?.id ?? parentId)
+      recordAliasClaims(index, b)
     },
     { includeDeleted: true },
   )
@@ -1147,7 +1191,7 @@ function indexSubtree(index: Index, root: Block, rootId: string, parentId: strin
  */
 export function fingerprint(index: Index): string {
   const sortedKeys = (m: Map<string, unknown>): string[] => [...m.keys()].sort()
-  const flat = (m: Map<string, string | null>): unknown => [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  const flat = <V,>(m: Map<string, V>): unknown => [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   const edgeMap = (m: Map<string, RelationEdge[]>): unknown =>
     [...m.entries()]
       .map(([k, edges]) => [k, edges.map(relationEdgeKey).sort()] as const)
@@ -1159,6 +1203,7 @@ export function fingerprint(index: Index): string {
     propKinds: [...index.propKinds.entries()].sort((a, b) => a[0].localeCompare(b[0])),
     tags: flat(index.tags),
     aliases: flat(index.aliases),
+    aliasClaims: flat(index.aliasClaims),
     journals: flat(index.journals),
     rootOf: flat(index.rootOf),
     parentOf: flat(index.parentOf),

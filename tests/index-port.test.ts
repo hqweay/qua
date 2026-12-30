@@ -188,16 +188,49 @@ test('等式：删子树走 tx ⇒ 块/归属/名字/根表一起退场', () => 
 })
 
 test('等式：删掉先序认领者后，同名词块接手（heir 规则）', () => {
-  const { store, kb, idx } = kbFixture()
-  let idx2 = txStep(kb, store, idx, (tx) => {
-    tx.insert(b('t3', 'todo', { props: { _aliases: ['todo'], _lists: ['tag'] } }), null, store.blocks.length)
-  })
-  assert.equal(tagIdByName(idx2, 'todo'), 't1', '先序第一个认领者赢')
+  const { forest } = fixture()
+  forest.push(b('t3', 'todo', { props: { _aliases: ['todo'], _lists: ['tag'] } }))
+  const store = new BlockStore(JSON.parse(JSON.stringify(forest)))
+  const kb = new MemoryKb(store)
+  let idx2 = store.index
+  assert.equal(tagIdByName(idx2, 'todo'), 't1', '既有重复数据仍按先序第一个活动 owner 解析')
   idx2 = txStep(kb, store, idx2, (tx) => {
     tx.remove('t1')
   })
-  assert.equal(tagIdByName(idx2, 'todo'), 't3', '认领者退场后名字要有人接手')
+  assert.equal(tagIdByName(idx2, 'todo'), 't3', '认领者退场后活动名字要有人接手')
   assert.equal(lookupBlock(idx2, 't1'), undefined)
+})
+
+test('别名占用表保留回收站名，活动查找不变；恢复复用，purge 才移除', () => {
+  const root = b('trash-root', '根', {
+    props: { _aliases: ['root-address'] },
+    children: [b('trash-child', '子', { props: { _aliases: ['child-address'] } })],
+  })
+  const store = new BlockStore([root])
+  const kb = new MemoryKb(store)
+  let idx = store.index
+  assert.equal(idx.aliases.get('root-address'), root.id)
+  assert.equal(idx.aliasClaims.get('root-address'), root.id)
+  assert.equal(idx.aliasClaims.get('child-address'), 'trash-child')
+
+  idx = txStep(kb, store, idx, (tx) => tx.remove(root.id))
+  assert.equal(idx.aliases.has('root-address'), false, 'trash is not a live lookup hit')
+  assert.equal(idx.aliases.has('child-address'), false, 'inherited-hidden child is not a live lookup hit')
+  assert.equal(idx.aliasClaims.get('root-address'), root.id, 'soft delete keeps root address occupied')
+  assert.equal(idx.aliasClaims.get('child-address'), 'trash-child', 'soft delete keeps descendant address occupied')
+
+  idx = txStep(kb, store, idx, (tx) => tx.restore(root.id))
+  assert.equal(idx.aliases.get('root-address'), root.id)
+  assert.equal(idx.aliases.get('child-address'), 'trash-child')
+  assert.equal(idx.aliasClaims.get('root-address'), root.id)
+
+  idx = txStep(kb, store, idx, (tx) => tx.remove(root.id))
+  const purgeOps = kb.purgeTrash([root.id])
+  assert.ok(purgeOps.length > 0)
+  idx = store.index
+  assert.equal(idx.aliasClaims.has('root-address'), false, 'permanent purge releases the address')
+  assert.equal(idx.aliasClaims.has('child-address'), false, 'purge cascades address release through subtree')
+  assert.equal(fingerprint(idx), fingerprint(rebuild(store.blocks)))
 })
 
 test('等式：移动子树走 tx ⇒ rootOf 全子树重打', () => {

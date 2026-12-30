@@ -1060,28 +1060,80 @@ export class BlockStore {
     return { kind: 'unchecked' }
   }
 
-  /** A scoped undo/redo may claim only addresses whose current owner will release them. */
+  /** Permanent address claim, including blocks hidden in the recycle bin. */
+  aliasClaimState(name: string): AliasState {
+    const norm = normalizeAlias(name)
+    if (norm === '') return { kind: 'absent' }
+    const local = this.index.aliasClaims.get(norm)
+    if (local !== undefined) {
+      const owner = Array.isArray(local) ? local[0] : local
+      return { kind: 'owned', id: owner, loaded: this.isLoaded(owner) }
+    }
+    const fact = this.aliasFacts.get(norm)
+    if (fact === null) return { kind: 'absent' }
+    if (fact !== undefined) {
+      if (!this.isLoaded(fact)) return { kind: 'owned', id: fact, loaded: false }
+      const block = this.index.all.get(fact)
+      if (block && aliasesOf(block).some((alias) => normalizeAlias(alias) === norm)) {
+        return { kind: 'owned', id: fact, loaded: true }
+      }
+      this.aliasFacts.delete(norm)
+    }
+    return this.partial ? { kind: 'unchecked' } : { kind: 'absent' }
+  }
+
+  /** Check complete target claims before the index and storage commit are advanced. */
+  canApplyAliases(ops: readonly Op[], allowUnchecked = false): boolean {
+    return this.canApplyAliasesCore(ops, allowUnchecked)
+  }
+
+  /** A scoped undo/redo may replay a historical claim when no known competing owner exists. */
   canReplayAliases(ops: readonly Op[]): boolean {
+    return this.canApplyAliases(ops, true)
+  }
+
+  private canApplyAliasesCore(ops: readonly Op[], allowUncheckedHistory: boolean): boolean {
     const targets = new Map<string, string[]>()
-    const purged = new Set<string>()
+    const existence = new Map<string, 'present' | 'deleted' | 'purged'>()
     const claims = new Map<string, string>()
     for (const op of ops) {
       if (op.e === 'prop' && op.name === ALIASES_PROP) {
         if (op.op === 'set') {
-          if (!Array.isArray(op.value)) return false
-          targets.set(op.block, op.value.filter((name): name is string => typeof name === 'string'))
+          if (!Array.isArray(op.value) || !op.value.every((name) => typeof name === 'string')) return false
+          targets.set(op.block, op.value)
         } else targets.set(op.block, [])
       } else if (op.e === 'block' && op.op === 'exist') {
-        if (op.state === 'purged') purged.add(op.id)
-        else if (!targets.has(op.id)) {
-          const block = this.index.all.get(op.id)
-          if (!block) return false
-          targets.set(op.id, aliasesOf(block))
-        }
+        existence.set(op.id, op.state)
       }
     }
 
-    for (const id of purged) targets.set(id, [])
+    const visibility = new Map<string, boolean>()
+    const visibleAfter = (id: string): boolean => {
+      const known = visibility.get(id)
+      if (known !== undefined) return known
+      const block = this.index.all.get(id)
+      if (!block) return false
+      const state = existence.get(id)
+      if (state === 'purged') return false
+      const parent = this.index.parentOfAll.get(id)
+      const visibleParent = parent == null || visibleAfter(parent)
+      const visible = visibleParent && (state === 'present' || (state !== 'deleted' && !isDeleted(block)))
+      visibility.set(id, visible)
+      return visible
+    }
+    for (const [id, state] of existence) {
+      if (state === 'deleted') continue
+      const root = this.index.all.get(id)
+      if (!root) return false
+      if (state === 'purged') {
+        walkForest([root], (block) => { targets.set(block.id, []) }, { includeDeleted: true })
+      } else if (state === 'present') {
+        walkForest([root], (block) => {
+          if (!visibleAfter(block.id) || targets.has(block.id)) return
+          targets.set(block.id, aliasesOf(block))
+        }, { includeDeleted: true })
+      }
+    }
     for (const [id, rawNames] of targets) {
       const names = new Set<string>()
       for (const raw of rawNames) {
@@ -1096,18 +1148,17 @@ export class BlockStore {
     }
 
     for (const [name, id] of claims) {
-      let owner: string | undefined
-      const fact = this.aliasFacts.get(name)
-      const factBlock = fact === undefined || fact === null ? undefined : this.index.all.get(fact)
-      if (factBlock && isDeleted(factBlock)) owner = factBlock.id
-      else {
-        const state = this.aliasState(name)
-        if (state.kind === 'owned') owner = state.id
+      const state = this.aliasClaimState(name)
+      if (state.kind === 'unchecked' && allowUncheckedHistory) continue
+      if (state.kind === 'unchecked') return false
+      if (state.kind !== 'owned') continue
+      const knownOwners = this.index.aliasClaims.get(name)
+      const ownerIds = Array.isArray(knownOwners) ? knownOwners : [state.id]
+      for (const ownerId of ownerIds) {
+        if (ownerId === id) continue
+        const ownerTarget = targets.get(ownerId)
+        if (!ownerTarget || ownerTarget.some((raw) => normalizeAlias(raw) === name)) return false
       }
-      if (owner === undefined || owner === id) continue
-      const ownerTarget = targets.get(owner)
-      if (!ownerTarget || ownerTarget.some((raw) => normalizeAlias(raw) === name)) return false
-      // Soft deletion keeps its BlockAlias rows: the name is released only by rename or purge.
     }
     return true
   }
