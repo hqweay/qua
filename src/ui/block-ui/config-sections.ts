@@ -38,7 +38,7 @@ import {
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import { deferAliasGate } from '../../core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { wireTagChipDrag, wireTagReorderSlot } from '../../view/editor/field-affordance.ts'
 import { applyTagChipColor } from '../../view/editor/run-dom.ts'
@@ -176,6 +176,12 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
       }
       // 与「加别名」同一道闸：归属未核定 ⇒ 先问库，回来重放这次提交
       if (deferAliasGate(ctx.kb, next, () => commit())) return
+      const blocked = aliasClaimBlockReason(ctx.kb, next)
+      if (blocked) {
+        toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+        input.value = name
+        return
+      }
       const state = ctx.kb.aliasState(next)
       if (state.kind === 'owned' && state.id !== b.id) {
         const holder = state.loaded ? ctx.kb.get(state.id) : undefined
@@ -266,6 +272,11 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
       return
     }
     if (deferAliasGate(ctx.kb, name, () => submitAlias(name))) return
+    const blocked = aliasClaimBlockReason(ctx.kb, name)
+    if (blocked) {
+      toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+      return
+    }
     const state = ctx.kb.aliasState(name)
     if (state.kind === 'owned' && state.id !== b.id) {
       const holder = state.loaded ? ctx.kb.get(state.id) : undefined

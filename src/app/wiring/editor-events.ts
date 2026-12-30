@@ -69,7 +69,7 @@ import {
   type CtxKeys,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { deferAliasGate } from '../../core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
 import { codeWrapsOf, readingFractionOf } from '../../core/storage/prefs.ts'
 import { openChoicePicker } from '../../app/choice-picker.ts'
@@ -997,6 +997,13 @@ function viewEvents(
               return false
             }
             const curPrimary = primaryAliasOf(liveTarget)
+            const blocked = aliasClaimBlockReason(blocks, nextFull)
+            if (
+              blocked !== undefined
+            ) {
+              getApp().toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+              return false
+            }
             const state = blocks.aliasState(nextFull)
             if (state.kind === 'owned' && state.id !== liveTarget.id) {
               const holder = state.loaded ? blocks.find(state.id) : undefined

@@ -342,6 +342,23 @@ test('createPropRefTarget：建页落顶层 ＋ 写值同一笔；同名地址�
   assert.equal(kb.roots().filter((b) => b.id === made).length, 1)
 })
 
+test('createPropRefTarget：回收站地址拒绝新建，值格保持不变', () => {
+  const { cmds, kb, toasts } = commandHarness()
+  const defId = cmds.createPropDef('', '作者', 'ref', 'own')
+  const host = plain('host', '一块')
+  const deleted = page('deleted', 'same-name')
+  kb.tx((tx) => {
+    tx.insert(host, null, 0)
+    tx.insert(deleted, null, 1)
+  })
+  kb.tx((tx) => tx.remove(deleted.id))
+
+  assert.equal(cmds.createPropRefTarget(host.id, defId, 'same-name'), '')
+  assert.equal(valueOf(kb.get(host.id)!, defId), undefined)
+  assert.equal(kb.resolveAlias('same-name'), undefined)
+  assert.match(toasts.at(-1)!, /回收站中已有这个名字/)
+})
+
 test('createPropRefTarget：many 追加不覆盖，重复引用同一目标不堆两条', () => {
   const { cmds, kb } = commandHarness()
   const defId = cmds.createPropDef('', '作者', 'ref', 'own')

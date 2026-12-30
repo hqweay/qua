@@ -27,7 +27,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
-import { deferAliasGate } from '../../core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate } from '../../core/kb/alias-gate.ts'
 import type { App, SelectionToRefRequest } from '../../core/infra/ports.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import type { MentionDeps } from './types.ts'
@@ -91,6 +91,11 @@ export function mentionCommands(d: MentionDeps): Pick<App, 'convertMention' | 'c
       }
       // 按名字建目标那两条（默认建页／⌥↵ 建块也走同一句话）要先核定归属：未核定 ⇒ 问一次再重放
       if (!req.to && deferAliasGate(d.kb, spot.text, () => cmds.convertSelectionToRef(req))) return true
+      const blocked = !req.to && req.create !== 'block' ? aliasClaimBlockReason(d.kb, spot.text) : undefined
+      if (blocked) {
+        d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+        return false
+      }
       /**
        * 写前复核与提及那条同口径：区间里必须仍是那串**纯文本**。选区从渲染到点击
        * 之间正文可能已经变了（或选区里夹着原子），复核不过就一个字节不写。
@@ -156,7 +161,8 @@ export function mentionCommands(d: MentionDeps): Pick<App, 'convertMention' | 'c
       } catch (e) {
         // 名字被一个未装载的块占着 ⇒ 不新建（否则地址空间出现第二个同名身份）；说一句实话
         if (e instanceof AliasClaimError) {
-          d.toast(t('ui.toast.aliasUnloaded'), 'warn')
+          const reason = aliasClaimBlockReason(d.kb, spot.text)
+          d.toast(t(reason === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
           return false
         }
         throw e

@@ -29,7 +29,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
-import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { BelongsToDeps } from './types.ts'
 
@@ -50,6 +50,11 @@ export function belongsToCommands(
   const addByName = (childId: string, title: string): boolean => {
     const child = d.kb.get(childId)
     if (!child) return false
+    const blocked = aliasClaimBlockReason(d.kb, title)
+    if (blocked) {
+      d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+      return false
+    }
     const faces = belongCreateFacesOf(child)
     // 已存在的同名块（普通块没露面时进不了候选，但地址在）⇒ 先按同一套边检查判它：
     // 自环／重复／成环在给它补露面之前就拒掉，不留「块改了、边没写」的半截状态。
@@ -78,7 +83,8 @@ export function belongsToCommands(
     } catch (e) {
       // 名字被一个未装载的块占着 ⇒ 不新建、不写边；说一句实话
       if (e instanceof AliasClaimError) {
-        d.toast(t('ui.toast.aliasUnloaded'), 'warn')
+        const reason = aliasClaimBlockReason(d.kb, title)
+        d.toast(t(reason === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
         return false
       }
       throw e

@@ -34,7 +34,7 @@ import {
   type ShellCol,
 } from '../../core/index.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
-import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App, RefPickerTarget } from '../../core/infra/ports.ts'
@@ -150,6 +150,11 @@ export function pageCommands(d: PageDeps): Pick<
     if (deferAliasGate(d.kb, tag, () => insertTagIn(tag, hostIds))) return
     // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身；只装块一行）
     if (deferUnloadedAlias(d.kb, tag, () => insertTagIn(tag, hostIds), { light: true })) return
+    const blocked = aliasClaimBlockReason(d.kb, tag)
+    if (blocked) {
+      d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+      return
+    }
     // 这名字此刻有没有主：决定 toast 是「新建」还是「复用」（判据与 ensureTag 同一份）
     const wasTag = d.kb.findTag(tag) !== undefined
     const wasAddress = wasTag || d.kb.aliasState(tag).kind === 'owned'
@@ -283,6 +288,11 @@ export function pageCommands(d: PageDeps): Pick<
       if (deferAliasGate(d.kb, trimmed, () => cmds.createTag(trimmed))) return
       // 名字归一个未装载的块 ⇒ 先装它再重放（给它补标签露面要见着那块本身；只装块一行）
       if (deferUnloadedAlias(d.kb, trimmed, () => cmds.createTag(trimmed), { light: true })) return
+      const blocked = aliasClaimBlockReason(d.kb, trimmed)
+      if (blocked) {
+        d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+        return
+      }
       const wasTag = d.kb.findTag(trimmed) !== undefined
       const wasAddress = wasTag || d.kb.aliasState(trimmed).kind === 'owned'
       try {
@@ -319,6 +329,12 @@ export function pageCommands(d: PageDeps): Pick<
       // 名字可能属于一个还没装载的块，把「未加载」当「没有」就是把它抢走。
       // 归属还没核定 ⇒ 先问一次库再重放这次改名。
       if (deferAliasGate(d.kb, title, () => cmds.renamePage(id, title))) return
+      const blocked = aliasClaimBlockReason(d.kb, title)
+      if (blocked) {
+        d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+        if (p.id === d.activeId()) d.refreshTitle()
+        return
+      }
       const state = d.kb.aliasState(title)
       if (state.kind === 'owned' && state.id !== p.id) {
         const holder = state.loaded ? d.kb.get(state.id) : undefined
@@ -382,6 +398,11 @@ export function pageCommands(d: PageDeps): Pick<
       const name = current || text || untitledAliasOf(b)
       // 提取会**认领这个名字**（写进 `_aliases`）⇒ 判据是三态归属，不是「已装载的名字表」
       if (deferAliasGate(d.kb, name, () => cmds.extractToPage(id))) return false
+      const blocked = aliasClaimBlockReason(d.kb, name)
+      if (blocked) {
+        d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+        return false
+      }
       const state = d.kb.aliasState(name)
       if (state.kind === 'owned' && state.id !== b.id) {
         const holder = state.loaded ? d.kb.get(state.id) : undefined

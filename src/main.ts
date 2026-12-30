@@ -324,7 +324,7 @@ import { Workset, worksetClosureIds } from './core/storage/workset.ts'
 import { rowsToWorkspace, type RawLibraryRows } from './core/storage/db-rows.ts'
 import { indexReadsOf, indexWritesOf, type IndexReads } from './core/storage/index-rows.ts'
 import { AliasClaimError } from './core/kb/unsupported.ts'
-import { deferAliasGate, deferUnloadedAlias } from './core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate, deferUnloadedAlias } from './core/kb/alias-gate.ts'
 import type { RelationEdge, RelationKind } from './core/relations/relations.ts'
 import { loadWorksetBoot, type WorksetBootResult } from './app/boot/workset-boot.ts'
 import { loadFeedWindow, pickFeedEntriesWindow, type FeedGeometry } from './app/feed-window.ts'
@@ -2286,6 +2286,11 @@ const openOrCreatePage = (name: string, mode?: PageMode): void => {
   if (deferAliasGate(kb, name, () => openOrCreatePage(name, mode))) return
   // 名字归一个未装载的块 ⇒ 先装它再重放（装进来后 ensure 复用它、照常打开）
   if (deferUnloadedAlias(kb, name, () => openOrCreatePage(name, mode))) return
+  const blocked = aliasClaimBlockReason(kb, name)
+  if (blocked) {
+    app.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+    return
+  }
   let id = ''
   try {
     id = pageDeps.run((tx) => {

@@ -88,7 +88,7 @@ import {
 import { ensureTaskStatusInTx } from '../../core/kb/ensure-task.ts'
 import { t } from '../../core/infra/msg.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
-import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
+import { aliasClaimBlockReason, deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import type { App, RefDisplayFollowMode, PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
 import type { PropsDeps } from './types.ts'
 import { choiceConsumerIds } from '../choice-usage.ts'
@@ -253,6 +253,11 @@ export function propsCommands(
     if (deferAliasGate(d.kb, title, () => createPropRefTargetIn(blockId, propId, name))) return ''
     // 名字归一个未装载的块 ⇒ 先装它再重放（ensure 会给目标补页露面，要见着那块本身；只装块一行）
     if (deferUnloadedAlias(d.kb, title, () => createPropRefTargetIn(blockId, propId, name), { light: true })) return ''
+    const blocked = aliasClaimBlockReason(d.kb, title)
+    if (blocked) {
+      d.toast(t(blocked === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
+      return ''
+    }
     const made: { id: string } = { id: '' }
     try {
       d.run((tx) => {
@@ -277,7 +282,8 @@ export function propsCommands(
     } catch (e) {
       // 名字被一个未装载的块占着 ⇒ 不新建；说一句实话，值格一个字节不动
       if (e instanceof AliasClaimError) {
-        d.toast(t('ui.toast.aliasUnloaded'), 'warn')
+        const reason = aliasClaimBlockReason(d.kb, title)
+        d.toast(t(reason === 'trash' ? 'ui.toast.aliasInTrash' : 'ui.toast.aliasUnloaded'), 'warn')
         return ''
       }
       throw e

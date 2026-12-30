@@ -100,6 +100,19 @@ test('同名普通块已存在：复用它补露面，不建第二个同名的',
   assert.deepEqual(parentIdsOf(kb.get('c1')!), ['e1'])
 })
 
+test('按名加归属遇到回收站名字：不建父块、不写边', () => {
+  const child = plain('c1', '笔记甲')
+  const deleted = page('deleted', 'same-name')
+  const { cmds, kb, toasts } = harness([child, deleted])
+  kb.tx((tx) => tx.remove(deleted.id))
+  const rootsBefore = kb.roots().map((block) => block.id)
+
+  assert.equal(cmds.addBelongsToByName(child.id, 'same-name'), false)
+  assert.deepEqual(kb.roots().map((block) => block.id), rootsBefore)
+  assert.deepEqual(parentIdsOf(kb.get(child.id)!), [])
+  assert.match(toasts.at(-1)!, /回收站中已有这个名字/)
+})
+
 test('自环／成环／重复：写之前就拒，不补露面、不写边', () => {
   const self = plain('s1', '自己')
   const a = page('a1', '甲页')

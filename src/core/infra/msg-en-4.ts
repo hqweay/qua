@@ -772,6 +772,7 @@ export const EN4 = {
   'ui.mount.mention.hoverHint': 'Convert to reference',
   'ui.toast.mentionStale': 'The content at that spot has changed; not converted',
   'ui.toast.aliasUnloaded': 'This name already exists but is not loaded yet; try again shortly',
+  'ui.toast.aliasInTrash': 'This name already exists in the recycle bin. Restore the original block first, or use another name.',
   'ui.boot.largeDoc': 'This page is very large; content will keep loading in the background (you can read what is already shown)',
   'ui.toast.mentionReadonly': 'The content of this line is a name or read-only content and cannot be rewritten',
   'ui.toast.selectionToRefCreated': 'Created page "{name}" and converted to a reference',
