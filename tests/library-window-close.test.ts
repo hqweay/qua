@@ -230,6 +230,55 @@ test('close false ack leaves the same window retryable and a repeated close does
   assert.deepEqual(f.boundsWrites, [win.webContents.id])
 })
 
+test('opening the same library during close waits for the decision and never returns a window that is about to die', async (t) => {
+  const f = fixture([ids[0]])
+  t.after(() => rmSync(f.root, { recursive: true, force: true }))
+  const existing = await f.open(ids[0])
+  f.ready(existing)
+
+  existing.close()
+  const [requestId] = flushRequests(existing)
+  assert.equal(typeof requestId, 'number')
+  let settled = false
+  const reopening = f.manager.open(ids[0]).then((result) => {
+    settled = true
+    return result
+  })
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(settled, false, 'open must wait for the in-flight flush decision')
+  const secondReopening = f.manager.open(ids[0])
+  ack(existing, requestId!, true)
+
+  const [opened, secondOpened] = await Promise.all([reopening, secondReopening])
+  assert.equal(existing.isDestroyed(), true, 'the acknowledged close destroys the old window')
+  assert.equal(opened.status, 'ok')
+  if (opened.status !== 'ok') return
+  assert.notEqual(opened.window, existing, 'open waits for close, then returns a replacement window')
+  assert.equal(secondOpened.status, 'ok')
+  if (secondOpened.status !== 'ok') return
+  assert.equal(secondOpened.window, opened.window, 'concurrent opens share the single replacement window')
+  assert.equal((opened.window as unknown as FakeWindow).isDestroyed(), false)
+})
+
+test('opening the same library during a failed close focuses the still-live window', async (t) => {
+  const f = fixture([ids[0]])
+  t.after(() => rmSync(f.root, { recursive: true, force: true }))
+  const existing = await f.open(ids[0])
+  f.ready(existing)
+
+  existing.close()
+  const [requestId] = flushRequests(existing)
+  assert.equal(typeof requestId, 'number')
+  const reopening = f.manager.open(ids[0])
+  ack(existing, requestId!, false)
+
+  const opened = await reopening
+  assert.equal(opened.status, 'ok')
+  if (opened.status !== 'ok') return
+  assert.equal(opened.window, existing, 'failed flush leaves the original window as the open result')
+  assert.equal(existing.isDestroyed(), false)
+})
+
 test('timeout and late ack do not close the window or satisfy a later retry', async (t) => {
   const f = fixture([ids[0]])
   t.after(() => rmSync(f.root, { recursive: true, force: true }))

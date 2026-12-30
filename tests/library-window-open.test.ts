@@ -248,6 +248,53 @@ test('create refuses a registered id without changing its path or host', async (
   assert.equal(libraryDir(io, manager.registry.registry.libraries[0]!), originalPath, 'duplicate create leaves the registry path intact')
 })
 
+test('a create whose registry write fails shuts down the unregistered host before retry', async (t) => {
+  const { root, io } = fixture([])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const starts: Array<{ id: string; dir: string; resolve: (value: { ok: true; restoreErrors: [] } | { ok: false; error: string }) => void }> = []
+  const hostDirs = new Map<string, string>()
+  const shutdownCalls: string[] = []
+  const kernel = {
+    start(init: { id: string; dir: string }) {
+      const existing = hostDirs.get(init.id)
+      if (existing) return Promise.resolve({ ok: true as const, restoreErrors: [] as [] })
+      const pending = deferred<{ ok: true; restoreErrors: [] } | { ok: false; error: string }>()
+      starts.push({ id: init.id, dir: init.dir, resolve: (value) => {
+        if (value.ok) {
+          mkdirSync(init.dir, { recursive: true })
+          writeFileSync(join(init.dir, MANIFEST_FILE), serializeManifest(init.id))
+          hostDirs.set(init.id, init.dir)
+        }
+        pending.resolve(value)
+      } })
+      return pending.promise
+    },
+    async shutdown(id: string) {
+      shutdownCalls.push(id)
+      hostDirs.delete(id)
+      rmSync(`${io.file}.tmp-${process.pid}`, { recursive: true, force: true })
+    },
+  }
+  const { manager } = makeManager(io, kernel as never)
+  const temporaryPath = `${io.file}.tmp-${process.pid}`
+
+  const creating = manager.create(ids[0], 'recoverable')
+  assert.equal(starts.length, 1)
+  mkdirSync(temporaryPath)
+  starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  const first = await creating
+
+  assert.equal(first.status, 'failed', 'registry persistence failure is reported as a create failure')
+  assert.deepEqual(shutdownCalls, [ids[0]], 'the host is released when its identity was not persisted')
+  assert.deepEqual(loadRegistry(io).registry.libraries, [])
+  const retry = manager.create(ids[0], 'recoverable')
+  assert.equal(starts.length, 2, 'retry starts a host for the retry path instead of reusing the failed attempt')
+  starts[1]!.resolve({ ok: true, restoreErrors: [] })
+  const retried = await retry
+  assert.equal(retried.status, 'ok', retried.status === 'failed' ? JSON.stringify(retried.failure) : '')
+  assert.equal(hostDirs.get(ids[0]), libraryDir(io, manager.registry.registry.libraries[0]!))
+})
+
 test('openAt still moves a missing registered directory under the same library id', async (t) => {
   const { root, io } = fixture([ids[0]])
   t.after(() => rmSync(root, { recursive: true, force: true }))

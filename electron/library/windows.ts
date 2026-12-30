@@ -167,6 +167,16 @@ export class LibraryManager {
 
     const existing = this.windows.get(id)
     if (existing && !existing.isDestroyed()) {
+      const closing = this.closing.get(existing.webContents.id)
+      if (closing) {
+        const decision = await closing
+        if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir: id } }
+        if (decision.status === 'blocked' && !existing.isDestroyed()) {
+          this.focusWindow(id, existing, blockId)
+          return { status: 'ok', window: existing }
+        }
+        return this.open(id, blockId)
+      }
       this.focusWindow(id, existing, blockId)
       return { status: 'ok', window: existing }
     }
@@ -293,7 +303,12 @@ export class LibraryManager {
       { ...registry, libraries: [...registry.libraries, entry] },
       id,
     )
-    saveRegistry(this.deps.io, next)
+    try {
+      saveRegistry(this.deps.io, next)
+    } catch (e) {
+      await this.deps.kernel.shutdown(id)
+      return { status: 'failed', failure: { reason: 'io', dir, detail: String(e) } }
+    }
     this.deps.onRegistryChanged?.()
     this.deps.onActive?.(id)
     const win = this.deps.createWindow(id, name)
