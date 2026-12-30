@@ -304,7 +304,75 @@ test('增量归并：正文/思考追加，工具状态更新与审批占位接�
   s = applyAiStreamEvent(s, { type: 'tool', id: 'd1', status: 'failed', error: 'approval-denied' })
   assert.equal(s.tools[1]!.status, 'denied')
   assert.match(s.tools[1]!.output, /approval-denied/)
+  s = applyAiStreamEvent(s, { type: 'tool', id: 'd1', status: 'failed', error: 'approval-denied' })
+  assert.equal(s.tools[1]!.status, 'denied')
+  assert.equal(s.tools[1]!.output, 'approval-denied', '拒绝后的同一失败事件重放不重复拼接')
   assert.equal(sanitizeToolText({ secret: '\x1b[31mred\u0000' }).includes('\x1b'), false)
+})
+
+test('失败工具事件按调用和错误文本幂等；保留不同失败与普通重复文本', () => {
+  const failure = { type: 'tool', id: 'tool-a', name: 'read', status: 'failed', error: 'E' } as const
+  const once = applyAiStreamEvent(createAssistantStreamState(), failure)
+  assert.equal(once.tools[0]!.output, 'E')
+  assert.deepEqual(applyAiStreamEvent(once, failure), once, '连续同一失败重放不重复拼接文本')
+
+  const otherError = applyAiStreamEvent(once, { ...failure, error: 'F' })
+  assert.equal(otherError.tools[0]!.output, 'E · F', '同一调用的不同错误均保留')
+  assert.deepEqual(applyAiStreamEvent(otherError, { ...failure, error: 'F' }), otherError)
+
+  const otherTool = applyAiStreamEvent(otherError, { ...failure, id: 'tool-b' })
+  assert.deepEqual(otherTool.tools.map(tool => tool.output), ['E · F', 'E'], '不同工具的相同错误分别显示')
+
+  const sameVisibleText = applyAiStreamEvent(createAssistantStreamState(), {
+    type: 'tool', id: 'tool-c', status: 'running', output: 'E',
+  })
+  const repeatedAsFailure = applyAiStreamEvent(sameVisibleText, {
+    type: 'tool', id: 'tool-c', status: 'failed', error: 'E',
+  })
+  assert.equal(repeatedAsFailure.tools[0]!.output, 'E · E', '普通 output 与 failure error 相同仍分别保留')
+
+  const failureWithFields = applyAiStreamEvent(once, {
+    type: 'tool', id: 'tool-a', name: 'read-again', args: '{"retry":true}', status: 'running', output: 'fresh', error: 'E',
+  })
+  assert.equal(failureWithFields.tools[0]!.name, 'read-again')
+  assert.equal(failureWithFields.tools[0]!.args, '{"retry":true}')
+  assert.equal(failureWithFields.tools[0]!.output, 'fresh · E', '同报错事件仍更新新 output，错误各保留一次')
+  assert.equal(failureWithFields.tools[0]!.status, 'running', '同报错事件仍更新 status')
+
+  const pairedFailure = { type: 'tool', id: 'tool-pair', status: 'failed', output: 'O', error: 'E' } as const
+  let paired = applyAiStreamEvent(createAssistantStreamState(), pairedFailure)
+  assert.equal(paired.tools[0]!.output, 'O · E', '同一事件的普通 output 与 error 都保留')
+  paired = applyAiStreamEvent(paired, pairedFailure)
+  assert.equal(paired.tools[0]!.output, 'O · E', '第二次完全重放保持同一显示')
+  paired = applyAiStreamEvent(paired, pairedFailure)
+  assert.equal(paired.tools[0]!.output, 'O · E', '第三次完全重放仍保持同一显示')
+
+  let retried = applyAiStreamEvent(once, { type: 'tool', id: 'tool-a', status: 'running', output: 'retrying' })
+  retried = applyAiStreamEvent(retried, { type: 'tool', id: 'tool-a', status: 'failed', error: 'E' })
+  assert.equal(retried.tools[0]!.output, 'retrying · E', '失败→运行→相同失败仍记录新失败')
+
+  const afterReplay = applyAiStreamEvent(once, { type: 'tool', id: 'tool-a', status: 'running', output: 'later output' })
+  assert.equal(afterReplay.tools[0]!.output, 'later output', '重放后续普通 output 可更新')
+
+  let normal = applyAiStreamEvent(createAssistantStreamState(), { type: 'tool', id: 'tool-d', status: 'running', output: 'partial' })
+  normal = applyAiStreamEvent(normal, { type: 'tool', id: 'tool-d', status: 'success', output: 'done' })
+  assert.equal(normal.tools[0]!.output, 'done')
+  assert.equal(normal.tools[0]!.status, 'success')
+})
+
+test('Codex item.updated/item.completed 同一失败调用只呈现一次错误', () => {
+  const decoder = createCliStreamDecoder('codex')
+  const item = { id: 'tool-replay', type: 'function_call', name: 'qua_read', arguments: '{}', status: 'failed', error: 'E' }
+  const events: AiStreamEvent[] = [
+    ...decoder.push(`${JSON.stringify({ type: 'item.updated', item })}\n`),
+    ...decoder.push(`${JSON.stringify({ type: 'item.completed', item })}\n`),
+    ...decoder.end(),
+  ]
+  const toolEvents = events.filter((event): event is Extract<AiStreamEvent, { type: 'tool' }> => event.type === 'tool')
+  assert.equal(toolEvents.length, 2, 'adapter 的两种终态事件都到达 reducer')
+  const state = toolEvents.reduce(applyAiStreamEvent, createAssistantStreamState())
+  assert.equal(state.tools[0]!.output, 'E')
+  assert.equal(state.tools.length, 1)
 })
 
 test('流式 JSON 答案预览：只取 answer 字符串并正确处理转义与残缺 unicode', () => {

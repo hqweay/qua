@@ -298,7 +298,14 @@ export function applyAiStreamEvent(
       status: nextStatus,
       ...(event.output !== undefined ? { output: event.output } : {}),
     }
-    if (event.error) next.output = next.output ? `${next.output} · ${event.error}` : event.error
+    const failureStatus = prev.status === 'failed' || prev.status === 'denied'
+    const sameFailure = event.error !== undefined
+      && failureStatus
+      && (prev.output === event.error || prev.output.endsWith(` · ${event.error}`))
+    if (event.error) {
+      if (event.output !== undefined) next.output = event.output ? `${event.output} · ${event.error}` : event.error
+      else if (!sameFailure) next.output = next.output ? `${next.output} · ${event.error}` : event.error
+    }
     tools[index] = next
   } else {
     if (tools.length >= AI_STREAM_TOOLS_MAX) return { ...state, tools, lastKind: 'tool', notice: null }
@@ -307,7 +314,9 @@ export function applyAiStreamEvent(
       name: event.name ?? 'tool',
       args: event.args ?? '',
       status: event.status ?? 'running',
-      output: event.error ?? event.output ?? '',
+      output: event.error
+        ? event.output ? `${event.output} · ${event.error}` : event.error
+        : event.output ?? '',
     })
   }
   const activeApproval = tools.find(tool => tool.status === 'awaiting-approval')?.name ?? null
