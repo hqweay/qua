@@ -10,11 +10,11 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { DB_FILE, LIBRARY_KIND, MANIFEST_FILE, META_KEYS, serializeManifest, libraryId } from '../src/core/identity/library.ts'
+import { DB_FILE, LIBRARY_KIND, MANIFEST_FILE, META_KEYS, serializeManifest, libraryDirName, libraryId } from '../src/core/identity/library.ts'
 import {
   findLibrary,
   findLibraryDirsById,
@@ -84,6 +84,78 @@ test('loadRegistry：坏 JSON ⇒ 备份 + 从 repos 重建默认库（**不静�
   assert.ok(existsSync(loaded.backup!), `备份文件应当真的在：${loaded.backup}`)
   assert.equal(loaded.recovered, 1, '默认库必须被扫回来')
   assert.deepEqual(loaded.registry.libraries.map((l) => l.id), [id], '扫回来的库要进列表')
+})
+
+test('loadRegistry：坏注册表按出生目录找回同名库，所有避碰后缀和真实路径重启后仍可用', () => {
+  const io = tmpRoot()
+  const entries = [6, 8, 12, 16, 32].map((len, i) => {
+    const id = String(i).padEnd(32, 'a')
+    const path = join(io.reposDir, libraryDirName('读 书-记录', id, len))
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, MANIFEST_FILE), serializeManifest(id))
+    return { id, name: '读-书-记录', path }
+  })
+  writeFileSync(io.file, '{bad')
+  const loaded = loadRegistry(io)
+  assert.equal(loaded.recovered, entries.length)
+  const again = loadRegistry(io)
+  for (const entry of entries) {
+    const found = findLibrary(again.registry, entry.id)
+    assert.deepEqual(found, entry)
+    assert.equal(libraryDir(io, found), entry.path)
+  }
+})
+
+test('loadRegistry：坏注册表不替同 id 副本挑目录，不接管任意改名、错误尾缀或坏清单', () => {
+  const io = tmpRoot()
+  const put = (name: string, raw: string) => {
+    const path = join(io.reposDir, name)
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, MANIFEST_FILE), raw)
+  }
+  const dup = libraryId()
+  for (const name of ['甲', '乙', '丙']) put(libraryDirName(name, dup), serializeManifest(dup))
+  const copied = libraryId()
+  put(copied, serializeManifest(copied))
+  put('手工副本', serializeManifest(copied))
+  put('任意改名', serializeManifest(libraryId()))
+  put('错配-ffffff', serializeManifest('0'.repeat(32)))
+  const id = libraryId()
+  put(libraryDirName('非标准', id, 7), serializeManifest(id))
+  put(libraryDirName('坏清单', libraryId()), '{')
+  writeFileSync(io.file, '{bad')
+  assert.deepEqual(loadRegistry(io).registry.libraries, [])
+})
+
+test('loadRegistry：坏注册表不沿目录联接登记外部库', () => {
+  const io = tmpRoot()
+  const outside = join(io.reposDir, '..', 'outside')
+  mkdirSync(outside)
+  mkdirSync(io.reposDir)
+  const id = libraryId()
+  const manifest = join(outside, MANIFEST_FILE)
+  writeFileSync(manifest, serializeManifest(id))
+  symlinkSync(outside, join(io.reposDir, id), 'junction')
+  writeFileSync(io.file, '{bad')
+  assert.equal(loadRegistry(io).recovered, 0)
+})
+
+test('loadRegistry：坏注册表不沿清单软链接登记外部库', (t) => {
+  const io = tmpRoot()
+  const id = libraryId()
+  const manifest = join(io.reposDir, '..', MANIFEST_FILE)
+  writeFileSync(manifest, serializeManifest(id))
+  const link = join(io.reposDir, libraryDirName('链接', id))
+  mkdirSync(link, { recursive: true })
+  try {
+    symlinkSync(manifest, join(link, MANIFEST_FILE))
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+    t.skip('当前 Windows 不允许创建文件软链接')
+    return
+  }
+  writeFileSync(io.file, '{bad')
+  assert.equal(loadRegistry(io).recovered, 0)
 })
 
 test('loadRegistry：坏 JSON 且 repos 是空 ⇒ 空列表（不是崩）', () => {

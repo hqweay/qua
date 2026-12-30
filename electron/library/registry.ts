@@ -14,10 +14,11 @@
  *    （外部库救不回来，但默认库能全救回来），并把这件事如实报给调用方。
  * ③ **`device_id` 只在缺失时生成**，生成后立刻写回（否则下次启动又生成一个，历史断成两条设备线）。
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, copyFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, copyFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   MANIFEST_FILE,
+  libraryDirName,
   parseManifest,
   parseRegistry,
   serializeRegistry,
@@ -70,22 +71,37 @@ export function writeFileAtomic(file: string, content: string): void {
 
 /** 扫 `repos/` 下每个子目录的 `library.json` 重建默认库列表（坏注册表时的救援路径） */
 function recoverFromRepos(reposDir: string): LibraryEntry[] {
-  if (!existsSync(reposDir)) return []
-  const out: LibraryEntry[] = []
-  for (const name of readdirSync(reposDir)) {
-    const manifestPath = join(reposDir, name, MANIFEST_FILE)
-    if (!existsSync(manifestPath)) continue
-    let raw: string | null = null
+  if (!lstatSync(reposDir, { throwIfNoEntry: false })?.isDirectory()) return []
+  const names = new Map<string, string | null>()
+  for (const entry of readdirSync(reposDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const manifestPath = join(reposDir, entry.name, MANIFEST_FILE)
+    let raw: string
     try {
+      if (!lstatSync(manifestPath).isFile()) continue
       raw = readFileSync(manifestPath, 'utf8')
     } catch {
       continue
     }
     const m = parseManifest(raw)
     if (m.status !== 'ok') continue
-    // 目录名与 manifest 的 id 不一致的条目**不猜**：宁可少一条，也不要绑错库
-    if (m.manifest.id !== name) continue
-    out.push({ id: m.manifest.id, name: m.manifest.id })
+    // 注册表已坏，哪怕同 id 的另一份被改过名，也无法判断用户原来打开的是哪份。
+    const { id } = m.manifest
+    names.set(id, names.has(id) ? null : entry.name)
+  }
+  const out: LibraryEntry[] = []
+  for (const [id, name] of names) {
+    if (name === null) continue
+    if (name === id) {
+      out.push({ id, name })
+      continue
+    }
+    const split = name.lastIndexOf('-')
+    if (split < 1) continue
+    const slug = name.slice(0, split)
+    const len = name.length - split - 1
+    if (![6, 8, 12, 16, 32].includes(len) || libraryDirName(slug, id, len) !== name) continue
+    out.push({ id, name: slug, path: join(reposDir, name) })
   }
   return out
 }
