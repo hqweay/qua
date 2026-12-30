@@ -23,10 +23,9 @@
  *     死目标——reactor 跑在索引修补之前，这条守卫是修复不是装饰）；
  *   · 纯删除／纯恢复：原子没变 ⇒ 天然静默；恢复＋同笔修改按真实原子判定。
  *
- * 失败语义（与手动链的差异，代价已登记）：事件链与用户写共用同一笔事务，
- * 不能「只回滚规则那一半」——所以**能预先判定的失败在写之前拦住**（`checkStepsInTx`
- * 干跑，与执行同一份判据）；预检不过 ⇒ 跳过这条反应，用户的写照常提交；
- * 写中异常（理论上只剩真 bug）捕获落日志，不向上抛——reactor 抛出会回滚用户的输入。
+ * 失败语义：事件链与用户写共用同一笔事务；`checkStepsInTx` 先拦截可静态判定的失败，
+ * 执行再包在 Tx savepoint 中。预检或执行失败都只回滚当前规则，捕获落日志并继续后续规则，
+ * 用户的写照常提交；reactor 不向外抛。
  *
  * 成本纪律：每次 tx 出口先做 O(1) 的「有没有规则」检查；候选按**静态依赖倒排**收
  * （原子变化 ∩ 规则依赖；诞生边沿没有「变化的原子」⇒ 全量进 entered 候选——含 up 的
@@ -376,7 +375,7 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
             // 属性快照与 now 同一刻定格：预检与执行共用同一份 ctx，判定不会分叉
             const stepCtx = stepContextOf(kb, targetId, nowMs)
             checkStepsInTx(kb, targetId, branch.steps, stepCtx, deps.lookup)
-            runStepsInTx(kb, ctx.tx, targetId, branch.steps, stepCtx, deps.lookup)
+            ctx.tx.savepoint(() => runStepsInTx(kb, ctx.tx, targetId, branch.steps, stepCtx, deps.lookup))
             ran++
           } catch (error) {
             failed++

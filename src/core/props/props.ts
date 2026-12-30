@@ -873,6 +873,13 @@ export function cardinalityOf(def: Block | undefined): Cardinality {
   return def && prop<string>(def, CARDINALITY_PROP) === 'many' ? 'many' : 'one'
 }
 
+/** 单格的可写形状；空数组仍是清值，many 读写保留旧单值兼容。 */
+export function propValueShapeOk(def: Block, value: unknown): boolean {
+  const kind = propKindOf(def)
+  if (!valuesOk(kind, value)) return false
+  return !Array.isArray(value) || value.length === 0 || (cardinalityOf(def) === 'many' && allowsMany(kind))
+}
+
 /**
  * 把一格值读成**选项 id 列表**（多值读法的唯一入口）。
  *

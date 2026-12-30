@@ -296,6 +296,25 @@ test('真原子：第二步失败 ⇒ 森林逐字节等于进门时（第一步
   assert.equal(forestFingerprint(store.blocks), before, '整批回滚：第一步的 42 也不许留下')
 })
 
+test('set-value 共用属性基数闸：拒绝单值数组，保留 many 与空数组清除', () => {
+  const date = mkPropDef('日期', 'date')
+  const many = mkPropDef('备注', 'text', { _cardinality: 'many' })
+  const target = mkBlock('目标块', { props: { [date.id]: '2026-12-29' } })
+  const { kb } = fixture([date, many, target])
+
+  assert.throws(
+    () => runAutomationSteps(kb, target.id, [{ cmd: 'core.props/set-value', args: { propId: date.id, value: ['2026-12-30'] } }]),
+    /not valid for kind "date"/,
+  )
+  assert.equal(kb.get(target.id)?.props?.[date.id], '2026-12-29', '拒写不改原值')
+
+  runAutomationSteps(kb, target.id, [{ cmd: 'core.props/set-value', args: { propId: many.id, value: ['甲', '乙'] } }])
+  assert.deepEqual(kb.get(target.id)?.props?.[many.id], ['甲', '乙'], '合法 many 保持数组写入')
+
+  runAutomationSteps(kb, target.id, [{ cmd: 'core.props/set-value', args: { propId: date.id, value: [] } }])
+  assert.equal(kb.get(target.id)?.props?.[date.id], undefined, '空数组仍是清值')
+})
+
 test('手动全链路：设值＋打标签一步跑完，撤销捕获返回给调用方', () => {
   const def = mkPropDef('数量', 'number')
   const target = mkBlock('目标块')
@@ -766,8 +785,8 @@ test('批量运行：显式 targetIds（选择器算好的全库目标集）只�
 import { createAutomationEngine } from '../src/core/automation/engine.ts'
 import { mentionsContentAtoms } from '../src/core/automation/automation.ts'
 
-function engineFixture(blocks: Block[], today = '2026-12-13'): { kb: MemoryKb; engine: ReturnType<typeof createAutomationEngine>; events: { ruleId: string; targetId: string; error: unknown }[] } {
-  const { kb } = fixture(blocks)
+function engineFixture(blocks: Block[], today = '2026-12-13'): { kb: MemoryKb; store: BlockStore; engine: ReturnType<typeof createAutomationEngine>; events: { ruleId: string; targetId: string; error: unknown }[] } {
+  const { kb, store } = fixture(blocks)
   const events: { ruleId: string; targetId: string; error: unknown }[] = []
   const engine = createAutomationEngine({
     kb,
@@ -778,7 +797,7 @@ function engineFixture(blocks: Block[], today = '2026-12-13'): { kb: MemoryKb; e
     onError: (info) => events.push(info),
   })
   kb.setReactor((ctx) => engine.react(ctx))
-  return { kb, engine, events }
+  return { kb, store, engine, events }
 }
 
 test('事件①：属性触发器——值真变才跑，规则写入并入同一笔事务（一次撤销）', () => {
@@ -983,6 +1002,100 @@ test('事件③：规则失败不牵连用户的写（reactor 不许抛）', () 
   assert.equal(kb.get(target.id)?.props?.[numDef.id], 7, '用户的写提交了')
   assert.ok(r.ops.length > 0, '事务成功出口')
   assert.equal(events.length, 1, '失败落到 onError（落日志）')
+})
+
+test('事件保存点：失败规则整条回滚，后续规则仍运行且正常移动可撤销', () => {
+  const trigger = mkPropDef('触发', 'number')
+  const amount = mkPropDef('金额', 'number')
+  const target = mkBlock('触发目标')
+  const a = mkBlock('A')
+  const b = mkBlock('B')
+  b.content = textRuns('B 原文')
+  b.props = { [amount.id]: 7 }
+  const stableChild = mkBlock('B 原有子块')
+  b.children.push(stableChild)
+  const moved = mkBlock('正常移动块')
+  const parent = mkBlock('正常目标父块')
+  const broken = mkAutomationBlock({
+    name: '两步移动后失败',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: trigger.id, exists: true } } }],
+      branches: [{ steps: [
+        { cmd: 'core.tree/move', args: { blockId: a.id, parentId: b.id } },
+        { cmd: 'core.props/set-value', args: { blockId: b.id, propId: amount.id, value: 42 } },
+        { cmd: 'core.tree/move', args: { blockId: b.id, parentId: a.id } },
+      ] }],
+    },
+  })
+  const healthy = mkAutomationBlock({
+    name: '后续正常移动',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: trigger.id, exists: true } } }],
+      branches: [{ steps: [{ cmd: 'core.tree/move', args: { blockId: moved.id, parentId: parent.id } }] }],
+    },
+  })
+  const { kb, store, events } = engineFixture([trigger, amount, target, a, b, moved, parent, broken, healthy])
+  const oldOrd = new Map([a, b, stableChild].map((block) => [block.id, block.ord]))
+
+  const r = kb.tx((tx) => tx.setProp(target.id, trigger.id, 1))
+  assert.equal(kb.get(target.id)?.props?.[trigger.id], 1, '用户属性写入照常提交')
+  assert.ok(store.blocks.includes(a) && store.blocks.includes(b), '失败规则的首步移动回滚，A/B 都仍为根')
+  assert.equal(b.children.length, 1)
+  assert.equal(b.children[0], stableChild, '失败规则不会把已脱离的 A 复挂进 B，原有子块身份不变')
+  assert.equal(b.props?.[amount.id], 7, '失败规则恢复父块属性')
+  assert.equal(plainText(b.content), 'B 原文', '失败规则恢复父块正文')
+  for (const block of [a, b, stableChild]) assert.equal(block.ord, oldOrd.get(block.id), `${block.content} 的 ord 恢复`)
+  assert.ok(parent.children.includes(moved), '失败规则之后的独立规则仍执行成功')
+  assert.equal(store.index.parentOfAll.get(a.id) ?? null, null, '索引不保留失败规则的 A 落点')
+  assert.equal(store.index.parentOfAll.get(b.id) ?? null, null, '索引不保留失败规则的 B 落点')
+  assert.equal(store.index.parentOfAll.get(moved.id), parent.id, '后续规则的有效落点进入索引')
+  assert.equal(events.length, 1, '坏规则只记录一次失败')
+  assert.equal(events[0]?.ruleId, broken.id)
+  assert.equal(r.ops.some((op) => op.e === 'block' && op.id === a.id), false, '失败规则不产生 A 的位置 op')
+  assert.equal(r.ops.some((op) => op.e === 'block' && op.id === b.id), false, '失败规则不产生 B 的位置 op')
+  assert.equal(r.ops.some((op) => op.e === 'block' && op.id === moved.id), true, '健康规则的移动进入同一批 op')
+
+  store.record(r.undo, null, 'command', 2000)
+  assert.ok(store.undo('test', null))
+  assert.equal(kb.get(target.id)?.props?.[trigger.id], undefined, '一次撤销退回用户属性写')
+  assert.ok(store.blocks.includes(moved), '一次撤销退回健康规则的移动')
+  assert.equal(parent.children.includes(moved), false)
+  assert.ok(store.blocks.includes(a) && store.blocks.includes(b), '撤销期间失败规则仍没有留下移动')
+  assert.equal(b.children.length, 1)
+  assert.equal(b.children[0], stableChild, '撤销保留 B 原有子块对象身份')
+  assert.equal(b.props?.[amount.id], 7)
+  assert.equal(plainText(b.content), 'B 原文')
+  for (const block of [a, b, stableChild]) assert.equal(block.ord, oldOrd.get(block.id))
+  assert.equal(store.index.parentOfAll.get(moved.id) ?? null, null, '撤销同步恢复健康规则移动的索引')
+})
+
+test('事件保存点：多目标保存点只快照各自触及块，不重拷累计 touched 集', (t) => {
+  const trigger = mkPropDef('批量触发', 'number')
+  const parent = mkBlock('批量目标父块')
+  let serializedProps = 0
+  const targets = Array.from({ length: 48 }, (_, i) => {
+    return mkBlock(`批量目标${i}`)
+  })
+  const values = targets.map(() => ({ toJSON: () => { serializedProps++; return 1 } }))
+  const rule = mkAutomationBlock({
+    name: '每个命中目标移入父块',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: trigger.id, exists: true } } }],
+      branches: [{ steps: [{ cmd: 'core.tree/move', args: { blockId: { ref: 'target' }, parentId: parent.id } }] }],
+    },
+  })
+  const { kb } = engineFixture([trigger, parent, ...targets, rule])
+
+  kb.tx((tx) => {
+    targets.forEach((target, i) => tx.setProp(target.id, trigger.id, values[i]))
+  })
+
+  assert.equal(parent.children.length, targets.length, '每个命中目标都由它自己的规则步骤移动')
+  assert.ok(serializedProps <= targets.length * 8, `按修改块线性快照（实际 ${serializedProps} 次，目标 ${targets.length}）`)
+  t.diagnostic(`序列化探针 ${serializedProps} 次 / ${targets.length} 目标；线性上限 ${targets.length * 8}`)
 })
 
 test('事件④：停用的规则不跑；条件不满足不跑；条件按刚写完的状态算', () => {

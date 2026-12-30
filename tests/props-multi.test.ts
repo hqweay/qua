@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
-import { allowsMany, fieldRows, mkPropDef, setChoices, setValue, valueItemsOf, valueListOf } from '../src/core/index.ts'
+import { allowsMany, fieldRows, mkPropDef, propValueShapeOk, setChoices, setValue, valueItemsOf, valueListOf } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { propRows } from '../src/core/storage/db-rows.ts'
 
@@ -22,6 +22,20 @@ test('基数轴的允许集按 kind 收：date 先 one、checkbox 永不 many', 
   assert.equal(allowsMany('asset'), true)
   assert.equal(allowsMany('date'), false)
   assert.equal(allowsMany('checkbox'), false)
+})
+
+test('共享写形状判据：many 和 kind 共同允许数组，空数组仍表示清值', () => {
+  const date = mkPropDef('日期', 'date')
+  const one = mkPropDef('单值文本', 'text')
+  const many = mkPropDef('多值文本', 'text', { _cardinality: 'many' })
+  const invalidMany = mkPropDef('坏多值日期', 'date', { _cardinality: 'many' })
+
+  assert.equal(propValueShapeOk(date, ['2026-12-30']), false, 'date one 不接受数组')
+  assert.equal(propValueShapeOk(one, ['一项']), false, '缺省基数是 one')
+  assert.equal(propValueShapeOk(many, ['甲', '乙']), true, '合法 many 数组可写')
+  assert.equal(propValueShapeOk(many, '旧单值'), true, '切换到 many 后兼容未归一的旧单值')
+  assert.equal(propValueShapeOk(invalidMany, ['2026-12-30']), false, 'kind 不允许 many 时仍拒绝数组')
+  assert.equal(propValueShapeOk(date, []), true, '空数组沿用清值约定')
 })
 
 test('多值读法：valueItemsOf 不滤类型（number 多值不走只认字符串的那一条）', () => {

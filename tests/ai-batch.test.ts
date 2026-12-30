@@ -10,7 +10,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { mkTagBlock, tagIdsOf } from '../src/core/identity/tags.ts'
 import { declareField, mkPropDef } from '../src/core/props/props.ts'
-import { batchInput, batchScope, batchPlan, parseBatch, changedInputs, refreshBatch } from '../src/core/ai/batch.ts'
+import { batchInput, batchScope, batchPlan, parseBatch, changedInputs, refreshBatch, validBatchValue } from '../src/core/ai/batch.ts'
 import { readChatText } from '../src/core/ai/provider.ts'
 import { applyBatch, type BatchWriter } from '../src/app/wiring/ai-batch-write.ts'
 import { workspaceToRowWrites, rowWritesFor, rowsToWorkspace } from '../src/core/storage/db-rows.ts'
@@ -19,6 +19,13 @@ import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import type { ReviewedWrite } from '../src/core/storage/library-reads.ts'
 import { openSession, saveContent, readBlocks } from '../src/kernel/library/session.ts'
 import { commitReviewed, reviewedReceipt, REVIEWED_RECEIPT_KEEP } from '../src/kernel/library/reviewed.ts'
+
+test('reviewed batch shares kind/cardinality shape gate', () => {
+  const invalidDateMany = mkPropDef('错误多值日期', 'date', { _cardinality: 'many' })
+  const manyText = mkPropDef('多值备注', 'text', { _cardinality: 'many' })
+  assert.equal(validBatchValue(invalidDateMany, ['2026-12-30']), false)
+  assert.equal(validBatchValue(manyText, ['有效']), true)
+})
 
 function sample(n = 30) {
   const tag = mkTagBlock('镜头')

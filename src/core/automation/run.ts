@@ -18,7 +18,7 @@ import { canWriteText, typeDeclOf } from '../model/types.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { ensureTodoCheckInTx, hasChecklistBlock } from '../kb/ensure-todo-check.ts'
-import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
+import { formatOf, propKindOf, propValueShapeOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
 import { isClickTrigger, type AutomationBranch, type AutomationDef, type AutomationStep } from './automation.ts'
@@ -455,8 +455,8 @@ export function runStepsInTx(
 
 /**
  * 全部步骤的**干跑校验**（事件引擎的预检）：逐条过一遍每个步骤会抛的前置检查、
- * 一个字节不写。事件链与用户写入共用同一笔事务 ⇒ 不能靠回滚只退规则那一半，
- * 所以「能预先判定的失败」必须在写之前拦住（残余风险只剩写中的真 bug，落日志）。
+ * 一个字节不写。它提前拦截可静态判定的失败；依赖前序步骤的运行时失败由事件引擎的
+ * Tx savepoint 局部回滚，手动链仍沿用整笔事务的失败回滚。
  */
 export function checkStepsInTx(
   kb: AutomationKb,
@@ -623,7 +623,7 @@ function stepGuard(
           throw new Error(`automation step: value does not fold into kind "${propKindOf(def!)}"`)
         }
       }
-      if (!got.skip && !valuesOk(propKindOf(def!), got.value)) {
+      if (!got.skip && !propValueShapeOk(def!, got.value)) {
         throw new Error(
           `automation step: value ${JSON.stringify(got.value)} not valid for kind "${propKindOf(def!)}"` +
             (formatOf(def!) ? ` (format "${formatOf(def!)}")` : ''),

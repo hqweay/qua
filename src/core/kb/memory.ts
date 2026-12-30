@@ -642,7 +642,7 @@ export class MemoryKb implements KbClient {
           initial,
           origin: opts.origin ?? 'user',
         })
-        // 失败的那条规则也可能已经写了前几步 ⇒ 同样按「有反应写」重画，不赌零写入。
+        // 失败计数也标记为已处理反应，让写入口按 reactor 路径重画。
         reacted = r !== undefined && ((r.ran ?? 0) > 0 || (r.failed ?? 0) > 0)
       }
       /**
@@ -699,6 +699,90 @@ export class MemoryKb implements KbClient {
     parentOverride: Map<string, string | null>,
   ): Tx {
     const at = (): number => this.now()
+    type SavepointFrame = {
+      rollbackAt: number
+      blocks: Set<string>
+      touched: Set<string>
+      parents: Set<string>
+      childBaselines: Set<string>
+      lists: Set<Block[]>
+    }
+    // 保存点快照按 rollback 队列的实际顺序入队；每个目标只付自己首次触及的块。
+    let activeSavepoint: SavepointFrame | null = null
+    const snapshotBefore = (block: Block): BeforeBlock => ({
+      cells: {
+        ...cellsOf(block),
+        ...(block.props ? { props: clone(block.props) } : {}),
+        ...(block.annos ? { annos: clone(block.annos) } : {}),
+      },
+      children: block.children.slice(),
+    })
+    const restoreBefore = (block: Block, before: BeforeBlock): void => {
+      block.content = before.cells.content
+      block.created = before.cells.created
+      block.modified = before.cells.modified
+      if (before.cells.props === undefined) delete block.props
+      else block.props = before.cells.props
+      if (before.cells.annos === undefined) delete block.annos
+      else block.annos = before.cells.annos
+      block.children.splice(0, block.children.length, ...before.children)
+    }
+    const rememberTouched = (id: string): void => {
+      const frame = activeSavepoint
+      if (!frame || frame.touched.has(id)) return
+      frame.touched.add(id)
+      const current = touched.get(id)
+      const before = current
+        ? {
+            ...current,
+            ...(current.beforePlacement ? { beforePlacement: { ...current.beforePlacement } } : {}),
+            ...(current.afterPlacement ? { afterPlacement: { ...current.afterPlacement } } : {}),
+          }
+        : null
+      rollback.push(() => {
+        if (before === null) touched.delete(id)
+        else touched.set(id, before)
+      })
+    }
+    const rememberBlock = (block: Block): void => {
+      const frame = activeSavepoint
+      if (!frame || frame.blocks.has(block.id)) return
+      frame.blocks.add(block.id)
+      const before = snapshotBefore(block)
+      rollback.push(() => restoreBefore(block, before))
+    }
+    const rememberParent = (id: string): void => {
+      const frame = activeSavepoint
+      if (!frame || frame.parents.has(id)) return
+      frame.parents.add(id)
+      const had = parentOverride.has(id)
+      const before = parentOverride.get(id)
+      rollback.push(() => {
+        if (had) parentOverride.set(id, before!)
+        else parentOverride.delete(id)
+      })
+    }
+    const setParent = (id: string, parent: string | null): void => {
+      rememberParent(id)
+      parentOverride.set(id, parent)
+    }
+    const rememberChildBaseline = (id: string): void => {
+      const frame = activeSavepoint
+      if (!frame || frame.childBaselines.has(id)) return
+      frame.childBaselines.add(id)
+      const had = childBaseline.has(id)
+      const before = childBaseline.get(id)?.slice()
+      rollback.push(() => {
+        if (had) childBaseline.set(id, before!)
+        else childBaseline.delete(id)
+      })
+    }
+    const rememberListSnapshot = (list: Block[]): void => {
+      const frame = activeSavepoint
+      if (!frame || frame.lists.has(list)) return
+      frame.lists.add(list)
+      rollback.push(() => listSnapshots.delete(list))
+    }
     const require = (id: string): Block => {
       const b = this.get(id)
       if (!b) throw new Error(`kb: no such block "${id}"`)
@@ -716,7 +800,9 @@ export class MemoryKb implements KbClient {
      *    （要等 `fn` 跑完才知道有没有动）⇒ 抛错时子树已经被改过，必须退回去。
      *    只记引用是不够的：`children` 是同一个数组被就地 `push`。
      */
-    const touch = (b: Block): TouchedBlock => {
+    const touch = (b: Block, captureState = true): TouchedBlock => {
+      rememberTouched(b.id)
+      if (captureState) rememberBlock(b)
       const old = touched.get(b.id)
       if (old) return old
       /**
@@ -724,32 +810,22 @@ export class MemoryKb implements KbClient {
        * 只记引用会让「改前」跟着一起变 ⇒ 出口的 diff 看不见这次改动（真踩过）。
        * 正文不深拷：写正文的路径一律替换数组（`writeBlockContent`），没有就地改的入口。
        */
-      const before: BeforeBlock = {
-        cells: {
-          ...cellsOf(b),
-          ...(b.props ? { props: clone(b.props) } : {}),
-          ...(b.annos ? { annos: clone(b.annos) } : {}),
-        },
-        children: b.children.slice(),
-      }
+      const before = snapshotBefore(b)
       const t: TouchedBlock = { block: b, before }
       touched.set(b.id, t)
-      if (!childBaseline.has(b.id)) childBaseline.set(b.id, b.children.map((k) => k.id))
+      if (!childBaseline.has(b.id)) {
+        rememberChildBaseline(b.id)
+        childBaseline.set(b.id, b.children.map((k) => k.id))
+      }
       rollback.push(() => {
-        b.content = before.cells.content
-        b.created = before.cells.created
-        b.modified = before.cells.modified
-        if (before.cells.props === undefined) delete b.props
-        else b.props = before.cells.props
-        if (before.cells.annos === undefined) delete b.annos
-        else b.annos = before.cells.annos
-        b.children.splice(0, b.children.length, ...before.children)
+        restoreBefore(b, before)
       })
       return t
     }
 
     /** 新块：`before: null`，落点由调用方给（`insert` 按子树先序、`move` 改最终落点） */
     const touchNew = (b: Block, placement: Placement): void => {
+      rememberTouched(b.id)
       if (touched.has(b.id)) throw new Error(`kb: block "${b.id}" already exists`)
       touched.set(b.id, { block: b, before: null, afterPlacement: placement })
     }
@@ -774,6 +850,7 @@ export class MemoryKb implements KbClient {
       let ids = listSnapshots.get(list)
       if (!ids) {
         ids = list.map((b) => b.id)
+        rememberListSnapshot(list)
         listSnapshots.set(list, ids)
       }
       return ids
@@ -789,7 +866,9 @@ export class MemoryKb implements KbClient {
      */
     const childBaseline = new Map<string, string[]>()
     const setChildBaseline = (parentId: string | null, list: readonly Block[]): void => {
-      if (parentId !== null) childBaseline.set(parentId, list.map((b) => b.id))
+      if (parentId === null) return
+      rememberChildBaseline(parentId)
+      childBaseline.set(parentId, list.map((b) => b.id))
     }
 
     // 事务句柄要同步改内存（`siblings`／`parentOf` 都在外层），所依赖的只有 store
@@ -816,7 +895,7 @@ export class MemoryKb implements KbClient {
     ): void => {
       if (rewritten.length === 0) return
       for (const { block: s, beforeOrd } of rewritten) {
-        const t = touch(s)
+        const t = touch(s, false)
         if (t.before === null) {
           if (t.afterPlacement) t.afterPlacement.ord = s.ord
           continue
@@ -856,6 +935,7 @@ export class MemoryKb implements KbClient {
       const beforeOrd = b.ord
       touchLookParent(parentId)
       touchLookParent(parentBefore)
+      const t = touch(b)
       // 改前落点取**本事务开始前**的邻居：同笔里先前那几次移动可能已经把它挤动了
       const fromAtStart = snapshotOf(from)
       const listAtStart = snapshotOf(list)
@@ -886,14 +966,36 @@ export class MemoryKb implements KbClient {
         b.ord = beforeOrd
         from.splice(fromIndex, 0, b)
       })
-      const t = touch(b)
       // 同一块被移动两次：改前落点取第一次，改后落点取最后一次 ⇒ 净变化由 diff 判
       t.beforePlacement ??= beforePlacement
       t.afterPlacement = { parent: parentId, prev: at_ === 0 ? null : (list[at_ - 1]?.id ?? null), ord: b.ord }
-      parentOverride.set(id, parentId)
+      setParent(id, parentId)
       recordNormalized(list, listAtStart, parentId, rewritten)
     }
     return {
+      savepoint<T>(fn: () => T): T {
+        if (activeSavepoint) throw new Error('kb: tx savepoints cannot nest')
+        const frame: SavepointFrame = {
+          rollbackAt: rollback.length,
+          blocks: new Set(),
+          touched: new Set(),
+          parents: new Set(),
+          childBaselines: new Set(),
+          lists: new Set(),
+        }
+        activeSavepoint = frame
+        try {
+          return fn()
+        } catch (error) {
+          // 保存点快照和结构 rollback 共用逆序队列，避免结构已退后再复原中间 children。
+          for (let i = rollback.length - 1; i >= frame.rollbackAt; i--) rollback[i]!()
+          rollback.length = frame.rollbackAt
+          throw error
+        } finally {
+          activeSavepoint = null
+        }
+      },
+
       patch(id, fn) {
         const b = require(id)
         const t = touch(b)
@@ -970,7 +1072,7 @@ export class MemoryKb implements KbClient {
             }
             touchNew(node, placement)
             // 新块还不在索引里：本事务内若紧接着搬它，`parentOf` 要能答出真父
-            parentOverride.set(node.id, parent)
+            setParent(node.id, parent)
           },
           // 新子树里没有软删的块，但显式写出来：这条路径不该被「看不见的块」影响
           { includeDeleted: true },

@@ -193,6 +193,9 @@ export interface TxResult {
  * （先是内存 ``＋ op 累积，之后是 SQLite）。这也让「失败整批回滚」只有一个落点。
  */
 export interface Tx {
+  /** 当前 Tx 内的非嵌套局部保存点：回调抛错时仅退本段写及其跟踪状态，外层事务可继续。 */
+  savepoint<T>(fn: () => T): T
+
   /** 单块 patch（迁移期覆盖现有的 `write(id, mutate)`）：只允许动正文与属性 */
   patch(id: string, fn: (b: Block) => void): void
 

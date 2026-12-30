@@ -74,6 +74,7 @@ import {
   patchChoice,
   propKindOf,
   propLabel,
+  propValueShapeOk,
   setChoices,
   isFieldHidden,
   setFieldHidden,
@@ -82,7 +83,6 @@ import {
   tagMemberIds,
   textFormatOk,
   undeclareField,
-  valuesOk,
   type Block,
   type Cardinality,
   type UiPosition,
@@ -113,7 +113,7 @@ function textFormatLabel(format: string | undefined): string {
 export function propValueIssue(def: Block | undefined, value: unknown): string | null {
   if (!def || value === undefined || value === null) return null
   const kind = propKindOf(def)
-  if (!valuesOk(kind, value)) {
+  if (!propValueShapeOk(def, value)) {
     return t('ui.props.valueShapeInvalid', { kind: t(`ui.props.kind.${kind}`) })
   }
   const list = Array.isArray(value) ? value : [value]

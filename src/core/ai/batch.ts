@@ -7,7 +7,7 @@ import type { KbClient } from '../kb/types.ts'
 import type { AutomationStep } from '../automation/automation.ts'
 import {
   canTagUseDef, cardinalityOf, choicesForDef, declaredFieldIds, formatOf, isFieldHidden, isPropDef,
-  propKindOf, propLabel, ROLLUP_PROP, UNIT_PROP, textFormatOk, valuesOk,
+  propKindOf, propLabel, propValueShapeOk, ROLLUP_PROP, UNIT_PROP, textFormatOk,
 } from '../props/props.ts'
 import { FORMULA_PROP } from '../props/formula.ts'
 import { rowsOfBlock } from '../storage/db-rows.ts'
@@ -185,7 +185,7 @@ function dateOk(v: unknown): boolean {
 export function validBatchValue(def: Block, value: unknown): value is string | number | boolean | string[] {
   const kind = propKindOf(def)
   if (kind === 'number' && Array.isArray(value)) return false
-  if (Array.isArray(value) !== (cardinalityOf(def) === 'many') || !valuesOk(kind, value)) return false
+  if (Array.isArray(value) !== (cardinalityOf(def) === 'many') || !propValueShapeOk(def, value)) return false
   const list = Array.isArray(value) ? value : [value]
   if (!list.length || new Set(list).size !== list.length) return false
   return list.every(v => {

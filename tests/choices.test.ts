@@ -630,6 +630,28 @@ test('setPropValue 按 kind／format 校验：坏值不写并提示；合法值�
   assert.equal(kb.get('host')?.props?.[num], undefined)
 })
 
+test('setPropValue 拒绝基数为 one 或 kind 不支持的数组，保留合法多值', () => {
+  const { cmds, kb, toasts } = commandHarness()
+  const host = blk('host', '一块')
+  kb.tx((tx) => tx.insert(host, null, 0))
+  const date = cmds.createPropDef('', '日期', 'date', 'own', 'new')
+  const checkbox = cmds.createPropDef('', '完成', 'checkbox', 'own', 'new')
+  const text = cmds.createPropDef('', '备注', 'text', 'own', 'new')
+  const initialToasts = toasts.length
+
+  cmds.setPropValue(host.id, date, ['2026-12-30'])
+  cmds.setPropValue(host.id, checkbox, [true])
+  cmds.setPropValue(host.id, text, ['尚未声明 many'])
+  assert.equal(kb.get(host.id)?.props?.[date], undefined, 'date 是 one，即使数组项形状合法也拒写')
+  assert.equal(kb.get(host.id)?.props?.[checkbox], undefined, 'checkbox 不支持 many')
+  assert.equal(kb.get(host.id)?.props?.[text], undefined, 'text 缺省也是 one')
+  assert.equal(toasts.length - initialToasts, 3, '每次非法数组写入都给出拒写提示')
+
+  cmds.setChoiceCardinality(text, 'many')
+  cmds.setPropValue(host.id, text, ['甲', '乙'])
+  assert.deepEqual(kb.get(host.id)?.props?.[text], ['甲', '乙'], '合法 many 数组照常写入')
+})
+
 test('setPropFormat：写槽／plain 摘键／无格式轴的 kind 拒绝', () => {
   const { cmds, kb, toasts } = commandHarness()
   const text = cmds.createPropDef('', '备注', 'text', 'own')
