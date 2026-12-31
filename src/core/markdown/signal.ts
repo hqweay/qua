@@ -1,5 +1,5 @@
 /**
- * 纯文本是不是 Markdown 文档：只定默认粘贴的路由，成形归 `parseMarkdown`。
+ * 默认粘贴的块信号。仅靠缩进的提纲不能交给 Markdown，段落软换行会吞掉行界。
  * 判据看整篇占比（信号行 ≥15%、散文行 ≥70%、代码行 ≤40%），不看记号出现过没有——
  * 存在性计数在代码语料上误报四分之三；围栏成对单独成立。
  * 已知误判类：讲 Markdown 的文本，靠「以纯文本粘贴」逃生。
@@ -154,25 +154,22 @@ export function hasMathInline(text: string): boolean {
 }
 const MATH_BLOCK = /^\s*\$\$[\s\S]*?\$\$\s*$/
 
-/** 块判据：围栏成对即成立；其余看信号／散文／代码三组占比（见文件头）。 */
-export function markdownDocumentSignal(text: string): boolean {
-  if (!text.trim()) return false
+/** Markdown 看语法与散文占比。纯缩进只交出候选，层级能否还原由大纲粘贴判定。 */
+export function pasteDocumentSignal(text: string): 'markdown' | 'indent' | null {
+  if (!text.trim()) return null
   // 一整段就是一块 `$$…$$`：这是块级公式，不是普通散文；交给 parseMarkdown 落数学块。
-  if (MATH_BLOCK.test(text)) return true
+  if (MATH_BLOCK.test(text)) return 'markdown'
   const scan = scanSignalLines(text)
-  if (scan.fencePair) return true
+  if (scan.fencePair) return 'markdown'
   const n = scan.totalLines
   // 首行标题例外：标题位在全文开头是文档的声明（单行整段即标题位），代码载荷靠代码占比挡住。
   const first = scan.outsideLines[0]
-  if (first && HEADING_LINE.test(first) && scan.codeLines / n <= 0.4 && (n === 1 || scan.proseLines >= 1)) return true
-  if (n < 3) return false
-  const signalLines = scan.headings + scan.quotes + scan.lists + scan.indentedPhrases
-  return (
-    signalLines >= 3 &&
-    signalLines / n >= 0.15 &&
-    scan.proseLines / n >= 0.7 &&
-    scan.codeLines / n <= 0.4
-  )
+  if (first && HEADING_LINE.test(first) && scan.codeLines / n <= 0.4 && (n === 1 || scan.proseLines >= 1)) return 'markdown'
+  const marked = scan.headings + scan.quotes + scan.lists
+  if (!marked) return scan.indentedPhrases >= 2 && !scan.codeLines ? 'indent' : null
+  const signalLines = marked + scan.indentedPhrases
+  if (signalLines < 3 || signalLines / n < 0.15 || scan.proseLines / n < 0.7 || scan.codeLines / n > 0.4) return null
+  return 'markdown'
 }
 
 /**

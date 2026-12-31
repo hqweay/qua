@@ -12,6 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseInline, seedWorkspace } from '../src/core/infra/seed.ts'
+import { getLocale, setLocale } from '../src/core/infra/msg.ts'
 import {
   FEATURE_DATE_PROP_ID,
   FEATURE_STATUS_EXPLORING_ID,
@@ -31,6 +32,22 @@ import {
   type Block,
   type Run,
 } from '../src/core/index.ts'
+
+test('中英文示例按动作引导到新页签，不把平台键帽或可改绑的组合键写进笔记', (t) => {
+  const locale = getLocale()
+  t.after(() => setLocale(locale))
+  for (const lang of ['zh', 'en'] as const) {
+    setLocale(lang)
+    const lines: string[] = []
+    walkForest(seedWorkspace().blocks, (block) => {
+      const text = plainText(block.content)
+      assert.doesNotMatch(text, /[⌘⌥⇧⌃]|\b(?:ctrl|cmd|mod|alt|shift)\s*[+＋]/i)
+      lines.push(text)
+    })
+    const guide = lang === 'zh' ? /命令面板.*搜索.*新页签/ : /Command palette.*Search.*new tab/
+    assert.ok(lines.some((line) => guide.test(line)), lang)
+  }
+})
 
 const CANONICAL = [
   'https://github.com/hqweay/qua/releases',

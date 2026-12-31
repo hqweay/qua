@@ -121,8 +121,9 @@ class FakeWindow extends EventEmitter {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
-    this.webContents.destroy()
+    // Windows can synchronously request app quit before webContents emits destroyed.
     this.emit('closed')
+    this.webContents.destroy()
   }
 
   close(): void {
@@ -201,6 +202,25 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done })
   return { promise, resolve }
 }
+
+test('last-window quit is blocked before the flush ack but succeeds synchronously on closed before webContents destruction', async (t) => {
+  const f = fixture([ids[0]])
+  t.after(() => rmSync(f.root, { recursive: true, force: true }))
+  const win = await f.open(ids[0])
+  f.ready(win)
+  let quit: Promise<boolean> | undefined
+  win.once('closed', () => {
+    assert.equal(win.webContents.isDestroyed(), false)
+    quit = f.manager.quitAll()
+  })
+  win.close()
+  assert.equal(await f.manager.quitAll(), false)
+  assert.equal(f.kernel.quitCalls, 0)
+  ack(win, flushRequests(win)[0]!, true)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(await quit, true)
+  assert.equal(f.kernel.quitCalls, 1)
+})
 
 test('close false ack leaves the same window retryable and a repeated close does not bypass the pending ack', async (t) => {
   const f = fixture([ids[0]])

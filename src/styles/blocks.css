@@ -1149,6 +1149,7 @@
      必须能盖过它；否则高特异性的 `content: attr(data-hint)` 会把组字隐藏规则压回去。
 */
 .blk[data-doc-root='1'] .tx[data-ph]:not([data-ph-readonly])::before,
+.tx.first-write[data-hint]::before,
 :where(.blk[data-doc-root='1'] + .blk[data-style='p'][data-tail-row='1']) .tx[data-hint]::before {
   float: left;
   width: 0;
@@ -1156,6 +1157,7 @@
   white-space: nowrap;
   pointer-events: none;
 }
+.tx.first-write[data-hint]::before,
 :where(.blk[data-doc-root='1'] + .blk[data-style='p'][data-tail-row='1']) .tx[data-hint]::before {
   content: attr(data-hint);
   color: var(--ui-text-tertiary);

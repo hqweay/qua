@@ -809,6 +809,10 @@ export function renderMathComposer(host: HTMLElement, deps: MathComposerDeps): v
   })
 }
 
+export function removeInlineTagLabel(name: string): string {
+  return t('ui.atom.removeInlineTag', { name: name.startsWith('#') ? name.slice(1) : name })
+}
+
 export function showAtomPopover(
   deps: PanelDeps,
   a: RunWithId,
@@ -920,7 +924,7 @@ export function showAtomPopover(
       }
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = kind === 'tag' ? t('ui.atom.removeInlineTag') : kind === 'obj' ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeRef')
+      del.textContent = kind === 'tag' ? removeInlineTagLabel(view.label) : kind === 'obj' ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeRef')
       del.addEventListener('click', () => {
         deps.closePopover()
         deps.removeAtom(a.id)

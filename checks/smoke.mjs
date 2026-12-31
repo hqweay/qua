@@ -4867,9 +4867,11 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
       `斜杠首屏应有「${label}」行：${JSON.stringify(compactLabels)}`,
     )
   }
-  // 键帽右对齐显示（等宽键帽，不是灰字）：行内引用 ⌘⇧K / 待办项 ⌘⏎
+  // 切换任务状态的键位不能标在「插入待办项」上。
   const keys = await page.locator('.layer .layer-item .layer-key').allInnerTexts()
-  const wantKeys = process.platform === 'win32' ? ['Ctrl+Shift+K', 'Ctrl+↵'] : ['⌘⇧K', '⌘⏎']
+  const wantKeys = process.platform === 'win32' ? ['Ctrl+Shift+K'] : ['⌘⇧K']
+  const todoRow = page.locator('.layer .layer-item').filter({ hasText: '待办项' })
+  assert((await todoRow.locator('.layer-key').count()) === 0, '插入待办项不应标注任务状态快捷键')
   assert(wantKeys.every((k) => keys.includes(k)), `常用项应显示清晰键帽 ${JSON.stringify(wantKeys)}：${JSON.stringify(keys)}`)
   const keyStyle = await page.evaluate(() => {
     const k = document.querySelector('.layer .layer-item .layer-key')
@@ -20999,7 +21001,7 @@ await check('T145b 右键行内原子：引用顶层改名，变换仍收在「�
   assert(cleared.hasKey === false, `清除应删键（不是留空串）：${JSON.stringify(cleared)}`)
   assert(cleared.label.length > 0, `清除后回到现算名：${JSON.stringify(cleared)}`)
 
-  // ④ 标签 chip ＝ **归属**：菜单给的是「摘除标签」，点了归属消失、chip 消失
+  // ④ 标签 chip ＝ **归属**：点了归属消失、chip 消失
   const tagged = await page.evaluate((blockId) => {
     window.__qua.invoke('core.tags/add', { blockId, name: '右键测试标签' })
     return blockId
@@ -21008,9 +21010,9 @@ await check('T145b 右键行内原子：引用顶层改名，变换仍收在「�
   const chipMenu = await openMenuAt(`.blk[data-block-id="${tagged}"] .blk-tags .tag-chip:not(.ref-badge)`)
   assert(!chipMenu.missing, '前置：加了标签后应画出 chip')
   assert(chipMenu.title === '行内原子', `右键 chip 也应开自己的菜单：${JSON.stringify(chipMenu)}`)
-  assert(chipMenu.rows.includes('摘除标签'), `chip 菜单应能摘归属：${JSON.stringify(chipMenu.rows)}`)
+  assert(chipMenu.rows.includes('取消本行的「右键测试标签」标签'), `chip 菜单应能摘归属：${JSON.stringify(chipMenu.rows)}`)
   assert(!chipMenu.rows.includes('删除引用'), `chip 没有 run，不该出现删引用：${JSON.stringify(chipMenu.rows)}`)
-  await pickMenuRow('摘除标签')
+  await pickMenuRow('取消本行的「右键测试标签」标签')
   const tagGone = await page.evaluate(
     (blockId) => ({
       tags: window.__qua.__editor.store.find(blockId)?.props?._tags ?? [],
@@ -21105,14 +21107,14 @@ await check('T145b 右键行内原子：引用顶层改名，变换仍收在「�
   assert(jChip, '前置：日志块行上应画出块标签 chip')
   const jMenu = await openMenuAt(jChipSel)
   assert(!jMenu.missing && jMenu.title === '行内原子', `右键日志块 chip 应开原子菜单：${JSON.stringify(jMenu)}`)
-  assert(jMenu.rows.includes('摘除标签'), `日志块 chip 菜单应有「摘除标签」：${JSON.stringify(jMenu.rows)}`)
+  assert(jMenu.rows.includes('取消本行的「日志口径测试标签」标签'), `日志块 chip 菜单应能摘归属：${JSON.stringify(jMenu.rows)}`)
   assert(
     jMenu.rows.some((r) => r.includes('摘除标签并清空')),
     `有可清值时第二档「摘除标签并清空…」也应在：${JSON.stringify(jMenu.rows)}`,
   )
   await page.evaluate(() => {
     ;[...document.querySelectorAll('.layer-item')]
-      .find((el) => el.querySelector('.layer-label')?.textContent === '摘除标签')
+      .find((el) => el.querySelector('.layer-label')?.textContent === '取消本行的「日志口径测试标签」标签')
       ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(300)

@@ -23,7 +23,13 @@ const check = (cond, msg) => {
 }
 const app = await _electron.launch({ args: [ROOT, `--user-data-dir=${dir}`, '--no-sandbox', '--disable-gpu', '--lang=zh-CN'], env })
 try {
-  const page = await app.firstWindow()
+  // 查询栏和足够触发虚拟化的长日记只在示例库中，个人库只有今天的空行。
+  const personal = await app.firstWindow()
+  await personal.waitForFunction(() => Boolean(window.__qua))
+  const [page] = await Promise.all([
+    app.waitForEvent('window', { timeout: 10000 }),
+    personal.evaluate(() => window.qua.openExampleLibrary()),
+  ])
   page.setDefaultTimeout(8000)
   await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 30000 })
   await page.evaluate(() => window.__qua.quiet(true))

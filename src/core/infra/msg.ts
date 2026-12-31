@@ -419,6 +419,8 @@ export const MSG = {
   'ui.library.openFolder': '打开文件夹',
   'ui.library.addExisting': '加入已有库…',
   'ui.library.new': '新建库…',
+  'ui.library.example': '看示例',
+  'ui.editor.firstWrite': '写点什么…',
   'ui.library.newTitle': '新建库',
   'ui.library.newPlaceholder': '库名',
   'ui.library.newApply': '创建',
@@ -437,6 +439,7 @@ export const MSG = {
   'ui.library.pathTooDeepHint': '位置太深，图片和书可能放不下',
   'ui.library.pathTightHint': '位置有点深，将来备份时可能放不下',
   'library.helpName': '帮助库',
+  'library.personalName': '个人库',
   /* ---------------------------------------------------------------- 属性区 */
   /*
    * 三个词分工，别混：
@@ -2369,6 +2372,8 @@ export const MSG = {
   'menu.label.toggleCollapse': '折叠 / 展开',
   'menu.label.divider': '分割线',
   'menu.label.todo': '待办项',
+  'menu.label.todoHere': '将本行设为待办项',
+  'menu.label.todoBelow': '在下方插入待办项',
   'menu.label.quote': '引文',
   'menu.label.codeBlock': '代码块',
   'menu.label.turnInto': '转为…',
@@ -3732,11 +3737,12 @@ export const MSG = {
   'ui.atomMenu.clearAnchor': '恢复默认显示名',
   'ui.atomMenu.restoreTagName': '恢复显示「{name}」',
   'ui.atom.removeRef': '删除引用',
-  'ui.atom.removeInlineTag': '删除标签',
+  'ui.atom.removeInlineTag': '移除正文中的 #{name}',
   'ui.atom.removeInlineInstance': '删除实例',
   'ui.atom.removeLink': '删除链接',
   'ui.atom.removeImage': '删除图片',
-  'ui.atomMenu.removeTag': '摘除标签',
+  'ui.atomMenu.removeTag': '取消本行的「{name}」标签',
+  'ui.atomMenu.removeMissingTag': '取消本行的这个标签',
   'ui.atomMenu.copyTag': '复制标签',
   'ui.atomMenu.copyTagWithValues': '复制标签和值',
   'ui.atomMenu.bindTag': '绑定自动化',
@@ -3814,6 +3820,7 @@ export const MSG = {
   'ui.toast.openIncomplete': '打不开这一块（装载没有完成），再点一次可重试',
   'ui.toast.blockDuplicated': '已复制块（含子树，**新 id**）',
   'ui.toast.deleted': '已删除',
+  'ui.toast.deletedTree': '已删除这行及 {count} 个子块',
   'ui.toast.refRestored': '已恢复引用目标',
   'ui.toast.refRebuilt': '已新建同名块，并把这处引用指向它',
   'ui.move.moved': '已移动到 {name}',
@@ -5718,6 +5725,11 @@ export type MsgParams = Record<string, string | number>
 export type Locale = 'zh' | 'en'
 
 let currentLocale: Locale = 'zh'
+
+/** 从语言标签判断档位：只有 zh 系走中文，其余（含 en、未知）走英文 */
+export function localeFromTag(tag: string | undefined): Locale {
+  return tag && /^zh\b/i.test(tag) ? 'zh' : 'en'
+}
 
 /** 当前档位（设置面显示用；切换走装配层的整页重载） */
 export function getLocale(): Locale {

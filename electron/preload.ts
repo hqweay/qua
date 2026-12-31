@@ -156,6 +156,7 @@ const qua = {
   },
   libraryList: (): Promise<unknown> => ipcRenderer.invoke('qua:library/list'),
   openLibrary: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:library/open', id),
+  openExampleLibrary: (): Promise<unknown> => ipcRenderer.invoke('qua:library/open-example'),
   renameLibrary: (id: string, name: string): Promise<unknown> => ipcRenderer.invoke('qua:library/rename', id, name),
   openLibraryFolder: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:library/reveal', id),
   removeLibrary: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:library/remove', id),

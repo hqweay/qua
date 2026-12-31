@@ -3,7 +3,7 @@
  * 优先级（执行器按此顺序尝试）：引用味 ＞ 结构化 HTML ＞ 强信号 Markdown ＞ 行内记号 ＞ 字面。
  * 显式命令以 `force` 参与同一张表，不另走一套判据。
  */
-import { markdownDocumentSignal, markdownInlineSignal, parseMarkdown, type ParsedBlock } from '../../core/index.ts'
+import { looksLikeCode, markdownInlineSignal, parseMarkdown, pasteDocumentSignal, type ParsedBlock } from '../../core/index.ts'
 import { gridTextOf, isMarkGridText, tableBlockOf } from '../../core/markdown/grid.ts'
 import { parseStructuredHtml } from './clipboard-html.ts'
 import { clipboardLinkCandidate, type PasteLinkCandidate } from './clipboard-link.ts'
@@ -15,6 +15,8 @@ export interface PasteCandidates {
   /** 剪贴板本质是一枚链接（浏览器复制链接的多格式味）：落成 link 原子并判断是否自动取标题 */
   link?: PasteLinkCandidate
   markdown?: { blocks: ParsedBlock[]; unsupported: string[] }
+  /** 缩进从纯文本推断。文字选区收拢后若剩正文，仍要按原文逐行替换。 */
+  outline?: { blocks: ParsedBlock[]; unsupported: string[] }
   /** 整段恰好一张表（TSV 味）：落成大纲表格容器，与结构化路同一份 `pasteParsed` 落点 */
   grid?: { blocks: ParsedBlock[]; unsupported: string[] }
   inline: boolean
@@ -30,6 +32,30 @@ function gridCandidate(text: string): PasteCandidates['grid'] {
   )
   const { block, truncated } = tableBlockOf(rows)
   return { blocks: [block], unsupported: truncated > 0 ? ['table-truncated'] : [] }
+}
+
+/** 单段悬挂缩进也可能只是折行。至少两处父子关系、同一种步长，才能把行首空白当作结构。 */
+function outlineCandidate(text: string): PasteCandidates['outline'] {
+  const roots: ParsedBlock[] = []
+  const levels = [roots]
+  let unit = ''
+  let parents = 0
+  for (const line of text.replace(/\r?\n$/, '').split(/\r\n?|\n/)) {
+    const value = line.trimStart()
+    const prefix = line.slice(0, line.length - value.length)
+    if (!value || value.includes('\t') || looksLikeCode(value) || /[，。！？；、]|[,.!?;]\s*$/.test(value)) return
+    if (prefix && !unit) unit = prefix.startsWith('\t') ? '\t' : '  '
+    const depth = prefix ? prefix.length / unit.length : 0
+    if (!Number.isInteger(depth) || prefix !== unit.repeat(depth)) return
+    const siblings = levels[depth]
+    if (!siblings) return
+    if (depth && !siblings.length) parents++
+    const block: ParsedBlock = { inline: [{ t: 'text', v: value }], children: [] }
+    siblings.push(block)
+    levels.length = depth + 1
+    levels.push(block.children)
+  }
+  return parents >= 2 ? { blocks: roots, unsupported: [] } : undefined
 }
 
 export function clipboardCandidates(
@@ -56,18 +82,21 @@ export function clipboardCandidates(
   // 整段恰好一张 Markdown 表也是结构化成立：表行没有标题/列表信号，占比判据认不出它，
   // 而纯表整段不可能是散文。混排文档仍归强信号判据（表在 parse 时由映射表落表格）。
   const wholeMarkTable = !!input.text && isMarkGridText(input.text) && gridTextOf(input.text) !== null
-  if (!refs && input.text && (markdownDocumentSignal(input.text) || wholeMarkTable)) {
+  const signal = refs ? null : pasteDocumentSignal(input.text)
+  if (!refs && (signal === 'markdown' || wholeMarkTable)) {
     const p = parseMarkdown(input.text)
     if (p.blocks.length > 0) markdown = p
   }
-  const grid = !refs && input.text && !structured && !markdown && !isMarkGridText(input.text) ? gridCandidate(input.text) : undefined
+  const outline = signal === 'indent' && !structured && !markdown ? outlineCandidate(input.text) : undefined
+  const grid = !refs && input.text && !structured && !markdown && !outline && !isMarkGridText(input.text) ? gridCandidate(input.text) : undefined
   const link = !refs && !structured ? (clipboardLinkCandidate({ text: input.text, html: input.html, uriList: input.uriList }) ?? undefined) : undefined
   return {
     refs,
     structured,
     ...(link ? { link } : {}),
     markdown,
+    outline,
     grid,
-    inline: !link && !refs && !!input.text && markdownInlineSignal(input.text),
+    inline: !link && !refs && signal !== 'indent' && !!input.text && markdownInlineSignal(input.text),
   }
 }

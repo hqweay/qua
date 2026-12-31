@@ -82,6 +82,16 @@ async function clearInitialSource(card) {
   await initial.waitFor({ state: 'detached' })
 }
 
+const HELP_ID = '00000000000000000000000000000001'
+const LIBRARY_CARD = '#dock-left .dock-card[data-card-id="library"]'
+
+function observeErrors(page, errors) {
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`console: ${m.text()}`)
+  })
+}
+
 let seq = 0
 async function launch(label, { userData, env } = {}) {
   seq += 1
@@ -96,10 +106,7 @@ async function launch(label, { userData, env } = {}) {
   })
   const page = await app.firstWindow()
   const errors = []
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console: ${m.text()}`)
-  })
+  observeErrors(page, errors)
   await page.waitForFunction(() => Boolean(window.__qua))
   // ⚠️ 当前环境里 `ready-to-show` 不触发、窗口靠 2s 兜底才 show；不等到可见，
   // 后面测 `role=minimize` 会失败（**不可见的窗口在 macOS 上最小化是空操作**）。
@@ -110,6 +117,52 @@ async function launch(label, { userData, env } = {}) {
     return { visible: w.isVisible(), waitedMs: Date.now() - t0 }
   })
   return { app, page, errors, dir, vis }
+}
+
+async function openExample({ app, page, errors }) {
+  const button = page.locator(`${LIBRARY_CARD} [data-library-action="example"]`)
+  await button.waitFor({ timeout: 8000 })
+  assert((await button.innerText()).includes('看示例'), '库卡应给出「看示例」入口')
+  const [example] = await Promise.all([app.waitForEvent('window', { timeout: 10000 }), button.click()])
+  observeErrors(example, errors)
+  await example.waitForFunction(() => Boolean(window.__qua))
+  const info = await example.evaluate(() => window.qua.libraryInfo())
+  assert(info?.status === 'ok' && info.id === HELP_ID && info.name === '帮助库', `示例应开独立的固定库：${JSON.stringify(info)}`)
+  return example
+}
+
+async function launchExample(label) {
+  const run = await launch(label)
+  try {
+    const page = await openExample(run)
+    // 关窗重开类用例只应有被测库，保留个人窗会把最后焦点库改回去。
+    const personal = await run.app.browserWindow(run.page)
+    await Promise.all([run.page.waitForEvent('close', { timeout: 15000 }), personal.evaluate(w => w.close())])
+    return { ...run, page }
+  } catch (err) {
+    await run.app.close()
+    throw err
+  }
+}
+
+async function blankJournal(page) {
+  const state = await page.evaluate(() => {
+    const q = window.__qua
+    const [root] = q.__editor.doc.roots
+    const all = q.allBlocks()
+    return {
+      day: root?.props?._date, today: new Date().toLocaleDateString('sv-SE'),
+      roots: q.__editor.doc.roots.length, children: root?.children?.length,
+      line: root?.children?.[0]?.id, empty: root?.children?.[0]?.content?.length === 0,
+      pages: q.pages().length, total: all.length, rules: all.filter(b => b.props?._automation).length,
+      right: document.body.dataset.dockRight,
+    }
+  })
+  assert(state.roots === 1 && state.day === state.today && state.children === 1 && state.line && state.empty,
+    `新库应只有今天一行可写空正文：${JSON.stringify(state)}`)
+  assert(state.pages === 0 && state.total === 3 && state.rules === 1, `普通库只含日记、空行和任务规则：${JSON.stringify(state)}`)
+  assert(state.right === 'closed', `新库空回收站应收起：${state.right}`)
+  return state.line
 }
 
 const dumpMenu = ({ Menu }) => {
@@ -913,7 +966,7 @@ await check('E4 窗口尺寸/位置记忆：改了尺寸 → 关窗 → 重开�
 /* ═══════════════════════════════════════════════════ E5 真按键：⌘A / ⌘P / ⌘K */
 
 await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现状）', async () => {
-  const { app, page } = await launch('hotkeys')
+  const { app, page } = await launchExample('hotkeys')
   await page.evaluate(() => window.__qua.quiet(true))
   const snapBefore = await page.evaluate(() => ({
     ...window.__qua.snapshot(),
@@ -983,30 +1036,35 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   log(`      起始状态：块数=${snapBefore.blocks}、虚拟化=${snapBefore.virtualize}、已挂 DOM=${snapBefore.domNodes} 节点`)
 
   // 在**独立的干净实例**里看「⌘A 之后直接打字」会发生什么（这是真正要回答的问题）
-  const { app: app2, page: page2 } = await launch('select-all-type')
+  const { app: app2, page: page2 } = await launchExample('select-all-type')
   await page2.evaluate(() => window.__qua.quiet(true))
-  const n0 = await page2.evaluate(() => window.__qua.blocks().length)
-  await page2.evaluate(() => window.__qua.focus())
+  const { n0, line } = await page2.evaluate(() => {
+    const rows = window.__qua.blocks()
+    const b = rows.find(x => x.text !== '' && x.roles.length === 0)
+    window.__qua.focusBlock(b.id, 0)
+    return { n0: rows.length, line: b.id }
+  })
   await page2.keyboard.press('ControlOrMeta+a')
   await page2.keyboard.type('X')
   await new Promise((r) => setTimeout(r, 300))
-  const destroyed = await page2.evaluate(() => ({
+  const destroyed = await page2.evaluate(id => ({
+    text: window.__qua.blocks().find(b => b.id === id)?.text,
     blocks: window.__qua.blocks().length,
     firstTexts: window.__qua.text().slice(0, 3),
     hasStorage: window.__qua.snapshot().hasLocalStorage,
-  }))
+  }), line)
   // 再来一次：⌘A 之后直接按 **Backspace**（第一档＝清当前块正文，不是整篇）
-  await page2.evaluate(() => window.__qua.loadState('seed'))
   const n1 = await page2.evaluate(() => window.__qua.blocks().length)
-  await page2.evaluate(() => window.__qua.focus())
+  await page2.evaluate(id => window.__qua.focusBlock(id, 0), line)
   await page2.keyboard.press('ControlOrMeta+a')
   await page2.keyboard.press('Backspace')
   await new Promise((r) => setTimeout(r, 300))
-  const deleted = await page2.evaluate(() => ({
+  const deleted = await page2.evaluate(id => ({
+    text: window.__qua.blocks().find(b => b.id === id)?.text,
     blocks: window.__qua.blocks().length,
     texts: window.__qua.text(),
     domBlocks: document.querySelectorAll('.blk').length,
-  }))
+  }), line)
   await app2.close()
   await app.close()
   log(`      ⌘A → 直接打字「X」：块数 ${n0} → ${destroyed.blocks}；前 3 块文本=${JSON.stringify(destroyed.firstTexts)}`)
@@ -1026,6 +1084,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   assert(afterA.modelStillOneBlock && afterA.modelSel.aOff === 0, `⌘A 模型选区应是当前块 0 位起：${JSON.stringify(afterA.modelSel)}`)
   assert(destroyed.blocks === n0, '⌘A 后打字只替换当前块正文，块数不变')
   assert(deleted.blocks === n1, '⌘A 后退格只清当前块正文，块数不变')
+  assert(destroyed.text === 'X' && deleted.text === '', '同一个块应先被替换成 X，再被清空')
   return `⌘P＝命令面板；⌘K＝core.search/open（搜索浮层打开、无系统查找 UI）；⌘A＝渐进全选的第一档（当前块正文，DOM 跨 ${afterA.domBlocksSpanned} 块 / ${afterA.domTextLen} 字，走命令层）；紧接打字${
     destroyed.blocks === n0 ? '只替换当前块（块数不变）' : `块数 ${n0} → ${destroyed.blocks}`
   }`
@@ -1034,7 +1093,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
 /* ═══════════════════════════════════════════════════ E6 中文 IME（composition 通道） */
 
 await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提交后原子只漂 1 格不丢', async () => {
-  const { app, page } = await launch('ime')
+  const { app, page } = await launchExample('ime')
   const cdp = await page.context().newCDPSession(page)
   await page.evaluate(() => window.__qua.quiet(true))
 
@@ -1923,7 +1982,7 @@ await check('E9e 跨块划选的末行紧邻引用：右击已选文字与中间
 })
 
 await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折叠展开后仍能添加属性', async () => {
-  const { app, page } = await launch('tag-ref-drawer')
+  const { app, page } = await launchExample('tag-ref-drawer')
   const { hostId, tagId, activeId, pageId, viewAdded } = await page.evaluate(async () => {
     const q = window.__qua
     const pageId = q.pages()[0].id
@@ -1989,7 +2048,7 @@ await check('E9f Alt 点行内标签引用：属性与声明分组对齐，折�
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */
 
 await check('E10 行内资产：CSP 下真图直出（qua-asset 协议），字节落在**库目录的 assets/**（一图一行一文件）', async () => {
-  const { app, page, errors } = await launch('asset-csp')
+  const { app, page, errors } = await launchExample('asset-csp')
   /**
    * 这条在**真 Electron**里验，不在浏览器里：CSP 的两种落法（meta 与响应头）
    * 在 `file://` 加载下只有 meta 生效，而 meta 是被 Vite 原样搬进产物的。
@@ -2202,11 +2261,7 @@ await check('E11 多库：两库两窗、各自编辑、关掉重开内容都在
  *      在 CI 上稳定，而且正是「写成本」本身。
  */
 await check('E12 落库：块拆成行（没有整份 blob 表），打一个字只写常数行', async () => {
-  const dir = join(CACHE, '12-rows')
-  rmSync(dir, { recursive: true, force: true })
-  mkdirSync(dir, { recursive: true })
-
-  const { app, page } = await launch('rows', { userData: dir })
+  const { app, page } = await launchExample('rows')
   // 先写一句，确保这个库有内容（新建的库第一次落盘走整份写）
   await page.evaluate(() => {
     const id = window.__qua.blocks()[0].id
@@ -2244,6 +2299,7 @@ await check('E12 落库：块拆成行（没有整份 blob 表），打一个字
   const uiCount = await page.evaluate(() => window.__qua.blocks().length)
   const rows = db.prepare('select count(*) as n from Block').all()[0].n
   assert(uiCount > 0, `界面上应当有块，实际 ${uiCount}`)
+  assert(rows > 12, '写入上界是 12 行，库必须足够大才能排除整库重写')
   assert(rows >= uiCount, `Block 表里应当至少有界面上的块数（${uiCount}），实际 ${rows}`)
   log(`      Block 行数 = ${rows}（界面上 ${uiCount} 块）；表 = ${tables.sort().join(',')}`)
 
@@ -2308,17 +2364,81 @@ await check('E12 落库：块拆成行（没有整份 blob 表），打一个字
 })
 
 
-/* ═══════════════════════════════════════════════════ E13 库卡：首启帮助库、列库、切库 */
+await check('E13a 新个人库首行免点击直写，重开原文保留；看示例单独开帮助库', async () => {
+  const first = await launch('first-line')
+  const note = '湖边散步'
+  let personalId, line
+  try {
+    const info = await first.page.evaluate(() => window.qua.libraryInfo())
+    personalId = info.id
+    assert(info.status === 'ok' && personalId !== HELP_ID && info.name === '个人库', `首启应在个人库：${JSON.stringify(info)}`)
+    line = await blankJournal(first.page)
+    const caret = await first.page.evaluate(() => {
+      const sel = getSelection()
+      const node = sel?.anchorNode
+      const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement
+      return {
+        editor: document.activeElement === document.querySelector('#editor'),
+        id: el?.closest('.tx')?.closest('[data-block-id]')?.dataset.blockId,
+        collapsed: sel?.isCollapsed, offset: sel?.anchorOffset,
+      }
+    })
+    assert(caret.editor && caret.id === line && caret.collapsed && caret.offset === 0,
+      `不点正文、不调用 focus，光标应已在空子块开头：${JSON.stringify(caret)}`)
+    const input = first.page.locator(`#editor .blk[data-block-id="${line}"] .tx`)
+    const hint = () => input.evaluate(el => getComputedStyle(el, '::before').content)
+    assert((await hint()).includes('写点什么…'), '新库首行应显示「写点什么…」')
+    await first.page.keyboard.insertText(note)
+    await first.page.waitForFunction(({ id, text }) => window.__qua.blocks().some(b => b.id === id && b.text === text),
+      { id: line, text: note }, { timeout: 3000 })
+    assert(!(await hint()).includes('写点什么…'), '输入后首行提示应消失')
+    await first.page.keyboard.type('x')
+    assert(await input.innerText() === note + 'x', '首行应能继续接收逐键输入')
+    await first.page.keyboard.press('Backspace')
+    const win = await first.app.browserWindow(first.page)
+    await Promise.all([first.page.waitForEvent('close', { timeout: 15000 }), win.evaluate(w => w.close())])
+    assert(!first.errors.length, first.errors.join(' | '))
+  } finally {
+    await first.app.close().catch(() => {})
+  }
+  const second = await launch('first-line-reopen', { userData: first.dir })
+  try {
+    const personal = second.page
+    const list = await personal.evaluate(() => window.qua.libraryList())
+    assert(list.libraries.length === 1 && list.libraries[0].id === personalId, '未点示例前注册表应只有原个人库')
+    const row = personal.locator(`#editor .blk[data-block-id="${line}"] .tx`)
+    await row.waitFor({ state: 'visible', timeout: 8000 })
+    assert(await row.innerText() === note, '重开后原空子块应保留「湖边散步」')
+    const example = await openExample(second)
+    const demo = await example.evaluate(text => ({
+      welcome: window.__qua.pages().some(p => p.title === '欢迎使用相'),
+      leaked: window.__qua.allBlocks().some(b => b.text === text),
+    }), note)
+    assert(demo.welcome && !demo.leaked, '示例应有欢迎页且没有个人笔记')
+    await example.locator(`${LIBRARY_CARD} .library-row[data-library-id="${HELP_ID}"]`).waitFor({ timeout: 8000 })
+    assert(await example.locator(`${LIBRARY_CARD} [data-library-action="example"]`).count() === 0, '帮助库已注册时不应重复提供建库入口')
+    await personal.bringToFront()
+    await personal.locator(`${LIBRARY_CARD} .library-row[data-library-id="${HELP_ID}"]`).waitFor({ timeout: 8000 })
+    assert(await row.innerText() === note && await personal.evaluate(() => window.__qua.pages().length === 0),
+      '看示例后个人窗必须仍在原行，且无演示页')
+    assert(!second.errors.length, second.errors.join(' | '))
+    return '首行免点击输入 → 关窗重开同一块；按需另开帮助库，原窗个人内容不变'
+  } finally {
+    await second.app.close()
+  }
+})
 
-await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打勾；点条目只聚焦/开窗，原生库菜单已退役', async () => {
+/* ═══════════════════════════════════════════════════ E13 库卡：首启个人库、列库、切库 */
+
+await check('E13 库卡：首启进个人库；左槽列出本机库、当前打勾；点条目只聚焦/开窗，原生库菜单已退役', async () => {
   const dir = join(CACHE, '13-menu-library')
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   const first = await launch('menu-library', { userData: dir })
   const app = first.app
   const libA = await first.page.evaluate(() => window.qua.libraryInfo())
-  assert(libA?.status === 'ok' && libA.id === '00000000000000000000000000000001', `首次启动应进固定 id 的帮助库：${JSON.stringify(libA)}`)
-  assert(libA.name !== libA.id, `帮助库应有显示名，不是裸 id：${JSON.stringify(libA)}`)
+  assert(libA?.status === 'ok' && /^[0-9a-f]{32}$/.test(libA.id) && libA.id !== HELP_ID, `首启应进独立个人库：${JSON.stringify(libA)}`)
+  assert(libA.name === '个人库', `个人库应有显示名：${JSON.stringify(libA)}`)
 
   const menu = await app.evaluate(dumpMenu)
   assert(!menu.some((m) => m.label === '库'), `原生「库」菜单应已退役：${flatMenu(menu)}`)
@@ -2342,7 +2462,7 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   assert(headerName === libA.name, `卡头标题应显示当前库名：${JSON.stringify({ headerName, name: libA.name })}`)
 
   // 每行右侧的 ⋯：菜单只操作这一行；改名只动注册表，卡头立即跟着变
-  const currentRow = first.page.locator('#dock-left .library-row[data-library-id="00000000000000000000000000000001"]')
+  const currentRow = first.page.locator(`#dock-left .library-row[data-library-id="${libA.id}"]`)
   await currentRow.hover()
   await currentRow.locator('.library-more').click()
   await first.page.waitForSelector('.layer .layer-item[data-id="rename"]')
@@ -2353,15 +2473,15 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   )
   await first.page.locator('.layer .layer-item[data-id="rename"]').click()
   await first.page.waitForSelector('input[data-name-prompt]')
-  await first.page.fill('input[data-name-prompt]', '帮助库重命名')
+  await first.page.fill('input[data-name-prompt]', '个人库重命名')
   await first.page.press('input[data-name-prompt]', 'Enter')
   await first.page.waitForFunction(
-    () => document.querySelector('#dock-left .dock-card[data-card-id="library"] > .dock-card-head > .dock-card-title')?.textContent === '帮助库重命名',
+    () => document.querySelector('#dock-left .dock-card[data-card-id="library"] > .dock-card-head > .dock-card-title')?.textContent === '个人库重命名',
     null,
     { timeout: 8000 },
   )
   const renamed = await first.page.evaluate(() => window.qua.libraryList())
-  assert(renamed?.libraries?.find((l) => l.id === '00000000000000000000000000000001')?.name === '帮助库重命名',
+  assert(renamed?.libraries?.find((l) => l.id === libA.id)?.name === '个人库重命名',
     `改名应落注册表：${JSON.stringify(renamed?.libraries)}`)
 
   // 列表末尾「新建库…」：只问名字，主进程建在固定数据根下；新窗与注册表都跟上
@@ -2385,6 +2505,8 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   const libB = await pageB.evaluate(() => window.qua.libraryInfo())
   assert(libB?.status === 'ok' && libB.name === '库 B', `新窗应是刚建的库 B：${JSON.stringify(libB)}`)
   const LIB_B_ID = libB.id
+  assert(LIB_B_ID !== libA.id && LIB_B_ID !== HELP_ID, '新建普通库应有自己的 ID')
+  await blankJournal(pageB)
   const listedB = await first.page.evaluate(() => window.qua.libraryList())
   assert(listedB?.libraries?.some((l) => l.id === LIB_B_ID && l.name === '库 B'),
     `新建库应落注册表：${JSON.stringify(listedB?.libraries)}`)
@@ -2430,11 +2552,12 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
     throw new Error('移除库之后窗口没有关掉')
   })()
   const afterRemove = await first.page.evaluate(() => window.qua.libraryList())
-  assert(afterRemove?.libraries?.length === 1 && !afterRemove.libraries.some((l) => l.id === LIB_B_ID),
+  assert(afterRemove?.libraries?.length === 1 && afterRemove.libraries[0].id === libA.id,
     `移除应只摘注册表：${JSON.stringify(afterRemove?.libraries)}`)
 
   await app.close()
-  return `首启帮助库；卡头=当前库名；行菜单三动作；改名落注册表；点库聚焦已有窗；移除 B 后注册表剩 1`
+  assert(existsSync(LIB_B_PATH), '移除库只摘注册表，不应删除原库目录')
+  return `首启个人库；卡头=当前库名；行菜单三动作；改名落注册表；点库聚焦已有窗；移除 B 后注册表剩 1`
 })
 
 
@@ -2566,13 +2689,19 @@ await check('E14 每库状态：折叠/槽开关跟着库走；切库与重启�
   assert(libA?.status === 'ok', `启动后应当有一个库：${JSON.stringify(libA)}`)
 
   // A：折一块（走生产命令路径）＋ 关左槽（同样是生产命令）
+  await first.page.keyboard.insertText('折叠父块')
+  await first.page.keyboard.press('Enter')
+  await first.page.keyboard.insertText('折叠子块')
+  await first.page.keyboard.press('Tab')
   const foldId = await first.page.evaluate(() => {
-    const b = window.__qua.blocks()[0]
+    const b = window.__qua.blocks().find(x => x.text === '折叠父块' && x.children === 1)
+    if (!b) throw new Error('前置：个人库应写入一对真实父子块')
     window.__qua.focusBlock(b.id, 0)
     window.__qua.invoke('core.editor/toggle-collapse', {})
     return b.id
   })
   await first.page.evaluate(() => window.__qua.invoke('core.dock/toggle-left', {}))
+  await first.page.locator('#dock-right-collapse').click()
   // 等设备侧防抖落盘（250ms 防抖 + 余量）
   await new Promise((r) => setTimeout(r, 700))
   const stA = await first.page.evaluate(() => ({
@@ -2636,7 +2765,9 @@ await check('E14 每库状态：折叠/槽开关跟着库走；切库与重启�
   const stA2 = await pageA2.evaluate(() => ({
     folded: window.__qua.__editor.doc.folded,
     dock: document.body.dataset.dockLeft,
+    right: document.body.dataset.dockRight,
   }))
+  assert(stA2.right === 'open', '手动展开的右槽应跨重启保留，不能因回收站为空而强制收起')
   assert(stA2.dock === 'closed', `重启后 A：左槽仍是关的（跟着 A 库走），实际 ${stA2.dock}`)
   assert(stA2.folded[foldId] === true, `重启后 A：折叠恢复：${JSON.stringify(stA2.folded)}`)
 
@@ -2646,7 +2777,7 @@ await check('E14 每库状态：折叠/槽开关跟着库走；切库与重启�
 
 
 await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编辑后增量进索引', async () => {
-  const { app, page } = await launch('fts')
+  const { app, page } = await launchExample('fts')
   /** 等索引**稳定** ready：启动期的 seed 落盘可能把刚建好的索引再作废一次 */
   const stableReady = async (timeout = 30000) => {
     const t0 = Date.now()
@@ -3395,13 +3526,12 @@ await check('E18c 页面缩放：100/150/50% 顶栏物理高·按钮·图标·�
 /* ═══════════════════════════════════════════════════ E18d 第二行抬头不随页面缩放变大 */
 
 await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保持自身档位不缩放、宽度跟随正文 measure、面包屑不被遮挡', async () => {
-  const { app, page } = await launch('center-head-zoom')
+  const { app, page } = await launchExample('center-head-zoom')
   const setZoom = (factor) =>
     app.evaluate(({ BrowserWindow }, f) => {
       BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f)
     }, factor)
   await page.evaluate(() => window.__qua.quiet(true))
-  await page.evaluate(() => window.__qua.loadState('seed'))
   await page.waitForSelector('#editor .blk[data-depth="1"]', { timeout: 8000 })
   await page.waitForFunction(() => !document.getElementById('center-head')?.hidden, null, { timeout: 5000 })
   // 收起两侧槽腾出中心宽度，保证缩到 175% 时路径也放得下（测的是缩放不放大/不遮挡，不是窄屏让位）
@@ -3558,7 +3688,7 @@ function assertScaled(base, current, factor) {
 }
 
 await check('E18e 块菜单和属性抽屉随页面缩放，时间行留在菜单内', async () => {
-  const { app, page } = await launch('block-panel-zoom')
+  const { app, page } = await launchExample('block-panel-zoom')
   const win = await app.browserWindow(page)
   const { id, viewId } = await page.evaluate(() => {
     const q = window.__qua
@@ -3721,6 +3851,7 @@ await check('E18f 打开后再缩放，命令面板居中放大、搜索自适�
 await check('E18g 放大后侧栏不能反向跳动，竖排标签栏跟手且双击能复位', async () => {
   const { app, page } = await launch('dock-drag-zoom')
   try {
+    await page.locator('#dock-right-collapse').click()
     const win = await app.browserWindow(page)
     await win.evaluate(w => w.setSize(1440, 960))
     const zoom = await setRendererZoom(win, page, 1.5)
@@ -3802,7 +3933,7 @@ await check('E18h 搜索条件菜单已打开时放大，窄窗里仍能选中�
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
 
 await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {
-  const { app, page } = await launch('ref-badge-undo')
+  const { app, page } = await launchExample('ref-badge-undo')
   await page.evaluate(() => window.__qua.quiet(true))
   // 角标的全库口径住派生表；启动后的错峰重建跑完之前，它退回工作集口径，测不到这条竞态
   await new Promise((r) => setTimeout(r, 4500))
@@ -3864,7 +3995,7 @@ await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不
 /* ═══════════════════════════════════════════════════ E20 移动后立刻刷新不丢 */
 
 await check('E20 移动后立刻刷新不丢：Tab 缩进后不等防抖直接 reload，块应留在新位置', async () => {
-  const { app, page } = await launch('move-then-reload')
+  const { app, page } = await launchExample('move-then-reload')
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(500)
@@ -3927,7 +4058,7 @@ await check('E20 移动后立刻刷新不丢：Tab 缩进后不等防抖直接 r
 /* ═══════════════════════════════════════════════════ E21 折叠后立刻刷新不丢 */
 
 await check('E21 折叠后立刻刷新不丢：只有设备态未落（折叠表在库 settings 里）时 beforeunload 也应被拦下', async () => {
-  const { app, page } = await launch('fold-then-reload')
+  const { app, page } = await launchExample('fold-then-reload')
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(500)
@@ -3983,7 +4114,7 @@ await check('E21 折叠后立刻刷新不丢：只有设备态未落（折叠表
 /* ═══ E22 拦截等待期内二次刷新不丢（真导航，不是合成事件） ═══ */
 
 await check('E22 二次立刻刷新不丢：被拦下等落盘期间再按一次刷新，移动应留在新位置', async () => {
-  const { app, page } = await launch('move-then-reload-twice')
+  const { app, page } = await launchExample('move-then-reload-twice')
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(500)
@@ -4041,7 +4172,7 @@ await check('E22 二次立刻刷新不丢：被拦下等落盘期间再按一次
 /* ═══ E23 关窗握手落完才关（防抖窗口内关窗不丢） ═══ */
 
 await check('E23 关窗不丢：Tab 后不等防抖立刻关窗（走握手），重开块应留在新位置', async () => {
-  const first = await launch('move-then-close')
+  const first = await launchExample('move-then-close')
   const { app, page, dir } = first
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
@@ -4065,7 +4196,7 @@ await check('E23 关窗不丢：Tab 后不等防抖立刻关窗（走握手）�
   // 防抖窗口内立刻关窗：走真握手（close → qua:flush → ack）。握手若在刚启动的批次进门面
   // 队列之前就回 ack，主进程关库毁窗时这批还没出门（真库上链路慢时必现）。
   const closed = page.waitForEvent('close', { timeout: 15000 }).then(() => true, () => false)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await (await app.browserWindow(page)).evaluate(w => w.close())
   assert(await closed, '关窗握手 15s 内没关完')
   await app.close().catch(() => {})
   const second = await launch('move-then-close-reopen', { userData: dir })
@@ -4108,6 +4239,7 @@ await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC�
   )
   const { app, page, errors } = await launch('link-title', { env: { QUA_HTTP_FIXTURES: fixture } })
   try {
+    await page.evaluate(() => window.__qua.invoke('core.page/create', { name: '外链验收' }))
     assert(
       (await page.evaluate(() => typeof window.qua?.fetchLinkTitle)) === 'function',
       'preload 没暴露 fetchLinkTitle',
@@ -4204,7 +4336,7 @@ await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC�
 
 /* ═══════════════════════════════════════════════════ E25 清理未使用资源 */
 await check('E25 清理未使用资源：取消释放忙碌且不删；确认后删字节与索引，已引用资产保留', async () => {
-  const { app, page, errors } = await launch('asset-gc')
+  const { app, page, errors } = await launchExample('asset-gc')
   const libDir = (await page.evaluate(() => window.qua.libraryInfo()))?.dir ?? ''
   assert(libDir !== '', '前置：应能读到当前库目录')
   const put = await page.evaluate(async () => {
@@ -4225,7 +4357,8 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
   const beforeRows =
     (await page.evaluate(() => window.qua.assetIndex()))?.rows ?? []
   assert(beforeRows.some((r) => r.hash === hash), '前置：新资产应出现在资产索引里')
-  const keepHash = beforeRows.find((r) => r.hash !== hash)?.hash ?? ''
+  const keepHash = beforeRows.find((r) => r.hash !== hash)?.hash
+  assert(keepHash, '帮助库应有正在使用的图片资产')
 
   // 取消：确认框关闭，资产不动，忙碌释放（还能再次触发）
   await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
@@ -4251,7 +4384,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
   }
   assert(!afterRows.some((r) => r.hash === hash), '确认清理后该资产应从索引消失')
   assert(filesOf().length === 0, `确认清理后该资产字节应删除：${JSON.stringify(filesOf())}`)
-  if (keepHash !== '') assert(afterRows.some((r) => r.hash === keepHash), `仍在用的资产应保留：${keepHash}`)
+  assert(afterRows.some((r) => r.hash === keepHash), `仍在用的资产应保留：${keepHash}`)
   assert(!errors.length, `页面报错：${errors.join(' | ')}`)
   await app.close()
   return `取消不删且可再次触发；确认后删除 ${hash.slice(0, 8)}… 的字节与索引行（保留 ${keepHash ? keepHash.slice(0, 8) + '…' : '无'}）`
@@ -4261,6 +4394,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还原、引用与草稿保留、原槽开关不写、340 窄窗', async () => {
   const { app, page, errors } = await launch('assistant-flow')
   try {
+    await page.locator('#dock-right-collapse').click()
     page.setDefaultTimeout(8000)
     const url = page.url()
     assert(url.startsWith('file://') && url.endsWith('/dist/index.html'), `E26 必须加载 dist 构建产物而不是 dev：${url}`)
@@ -4392,7 +4526,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     assert(layoutBefore.rightState !== 'closed' && layoutBefore.columnCount === 3
       && layoutBefore.rightTabs.length > 0 && layoutBefore.rightCards.length > 0 && layoutBefore.tabsVisible
       && layoutBefore.stackVisible && layoutBefore.rightToggleVisible && layoutBefore.rightToggleExpanded === 'true',
-      `前置：默认右槽应打开、三槽网格且页签条/卡片/右槽开关在位：${JSON.stringify({ state: layoutBefore.rightState, cols: layoutBefore.columnCount, tabs: layoutBefore.rightTabs, cards: layoutBefore.rightCards, tabsVisible: layoutBefore.tabsVisible, stackVisible: layoutBefore.stackVisible, toggle: layoutBefore.rightToggleExpanded })}`)
+      `前置：手动展开后右槽应打开、三槽网格且页签条/卡片/右槽开关在位：${JSON.stringify({ state: layoutBefore.rightState, cols: layoutBefore.columnCount, tabs: layoutBefore.rightTabs, cards: layoutBefore.rightCards, tabsVisible: layoutBefore.tabsVisible, stackVisible: layoutBefore.stackVisible, toggle: layoutBefore.rightToggleExpanded })}`)
 
     // 先在设置里添加本地示例模型；机器若自动探测到 CLI Agent，打开助手后再在模型菜单里选它
     await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
@@ -5700,7 +5834,17 @@ await check('E33 资料库：一万条文档入口只挂载可见行，滚到底
     const bottom = await rowCount('entry9999')
     await scroll.evaluate(el => { el.scrollTop = 0 })
     await rowCount('entry0')
-    return '10000 个入口，首屏和末屏分别挂载 ' + top + ' 和 ' + bottom + ' 行'
+    // 一万条夹具的首笔写入可能超过正常退出握手的上限，先等真实落盘。立即关窗另有覆盖。
+    const started = Date.now()
+    const saved = await app.evaluate(({ BrowserWindow, ipcMain }) => {
+      const wc = BrowserWindow.getAllWindows()[0].webContents
+      return new Promise(resolve => {
+        ipcMain.once('qua:flush/ack', (event, ack) => resolve(event.sender === wc && ack?.requestId === 'large-tree' && ack.ok === true))
+        wc.send('qua:flush', 'large-tree')
+      })
+    })
+    assert(saved, '万行目录应在退出前完成写入')
+    return `10000 个入口，首屏和末屏分别挂载 ${top} 和 ${bottom} 行，写入确认 ${Date.now() - started} ms`
   } finally {
     await app.close()
   }

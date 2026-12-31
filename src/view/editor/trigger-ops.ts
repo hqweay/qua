@@ -13,6 +13,7 @@ import {
   ensurePageInTx,
   canWriteText,
   hasList,
+  isBlankPlaceholder,
   locate,
   mkBlock,
   tagIdsOf,
@@ -57,6 +58,15 @@ export class TriggerOps {
       to: off,
       ...(hit.instanceOnly ? { instanceOnly: true } : {}),
     }
+  }
+
+  /** 选命令先 dropTrigger，落点须按抹词后的整行判断，光标右侧也可能有正文。 */
+  blankAfterTrigger(): boolean {
+    const id = this.ed.caretBlock()
+    const block = id && this.ed.store.find(id)
+    if (!block) return false
+    const hit = this.triggerAt(block.id)
+    return isBlankPlaceholder(hit ? { ...block, content: spliceRuns(block.content, hit.from, hit.to, '') } : block)
   }
 
   /** 上报「在敲什么」（`null` ＝ 这一段已经结束，浮层该关） */

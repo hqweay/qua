@@ -114,6 +114,7 @@ export interface LibraryBridge {
   libraryList?(): Promise<unknown>
   /** 切库：聚焦已开的库窗口或开新窗（一库一窗） */
   openLibrary?(id: string): Promise<unknown>
+  openExampleLibrary?(): Promise<unknown>
   /** 库卡管理：改名（只改注册表显示名，不动库内容） */
   renameLibrary?(id: string, name: string): Promise<unknown>
   /** 在文件管理器里打开这个库的目录 */

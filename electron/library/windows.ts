@@ -10,6 +10,7 @@ import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import {
   DB_FILE,
+  HELP_LIBRARY_ID,
   MANIFEST_FILE,
   assessLibraryPath,
   libraryDirName,
@@ -240,6 +241,17 @@ export class LibraryManager {
     return { status: 'ok', window: win }
   }
 
+  async openExample(name: string): Promise<OpenResult> {
+    const id = HELP_LIBRARY_ID
+    if (this.opening.has(id) || this.registry.registry.libraries.some((entry) => entry.id === id)) return this.open(id)
+    // 移除只注销注册表，原库可能已有用户笔记。只按清单身份重开，不凭目录名挑副本。
+    const copies = findLibraryDirsById(this.deps.io, id)
+    if (copies.length > 1) {
+      return { status: 'failed', failure: { reason: 'missing', dir: this.deps.io.reposDir, copies: copies.length } }
+    }
+    return copies.length === 1 ? this.openAt(copies[0]!, name) : this.create(id, name)
+  }
+
   async create(
     id: string,
     name: string,
@@ -310,7 +322,7 @@ export class LibraryManager {
     return { status: 'ok', window: win }
   }
 
-  async openAt(dir: string): Promise<{ status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure }> {
+  async openAt(dir: string, defaultName?: string): Promise<OpenResult> {
     if (this.quitRequested) return { status: 'failed', failure: { reason: 'quit-in-progress', dir } }
     const raw = (() => {
       try {
@@ -343,7 +355,7 @@ export class LibraryManager {
         this.deps.onRegistryChanged?.()
       }
     } else {
-      const entry: LibraryEntry = { id, name: dir.split('/').pop() ?? id, path: dir }
+      const entry: LibraryEntry = { id, name: defaultName ?? dir.split('/').pop() ?? id, path: dir }
       saveRegistry(this.deps.io, { ...loaded.registry, libraries: [...loaded.registry.libraries, entry] })
       this.deps.onRegistryChanged?.()
     }
@@ -543,6 +555,9 @@ export class LibraryManager {
     } catch (e) {
       console.warn('[library] window bounds write failed', e)
     }
+    // Windows 的 destroy() 会在 webContents 销毁前同步触发最后关窗退出。
+    // 此窗已通过保存判据，继续计作待决会让 quitAll 拒绝唯一一次退出请求。
+    this.closing.delete(senderId)
     win.destroy()
     this.ofContents.delete(senderId)
     this.byWindow.delete(senderId)

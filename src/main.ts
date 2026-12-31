@@ -259,6 +259,8 @@ import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, type AssetRef,
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
+import { HELP_LIBRARY_ID } from './core/identity/library.ts'
+import { emptyLibraryStart } from './app/boot/empty-library.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
@@ -746,7 +748,7 @@ let boot: LoadedWorkspace
       console.error('[boot] workset load failed:', r.error)
       boot = { status: 'storage-error', error: new Error(`workset boot failed: ${r.error}`) }
     }
-  } else if (info?.status === 'ok') {
+  } else if (info?.status === 'ok' && info.hasContent === false) {
     // 有库面但还没有内容（新库）：走 seed（整份 genesis），下次启动就是工作集装载
     boot = { status: 'empty' }
   } else if (info && info.status !== 'ok') {
@@ -879,8 +881,14 @@ const bootState = {
 }
 /** 种子造规则那一刻交出的 id；装配层等落盘端口就位后走同一条写路径配库态 ⌘↵ */
 let seededTaskRuleId: string | undefined
+const libraryStart = restoreAtBoot ? 'sync'
+  : boot.status === 'ok' ? 'loaded'
+  : boot.status === 'empty' && QUA_BRIDGE && LIBRARY_BRIDGE && desktopLibraryId
+    ? await emptyLibraryStart(desktopLibraryId, LIBRARY_BRIDGE)
+    : 'example'
 if (!worksetBoot) {
-  ws = boot.status === 'ok' ? boot.ws : restoreAtBoot ? { ...ws, blocks: [] } : seedWorkspace((id) => { seededTaskRuleId = id })
+  const template = libraryStart === 'example' ? seedWorkspace : blankWorkspace
+  ws = boot.status === 'ok' ? boot.ws : libraryStart === 'sync' ? { ...ws, blocks: [] } : template((id) => { seededTaskRuleId = id })
   // 整库路：这份模型就是库本身（换库语义清掉可能残留的工作集状态）
   blocks.reset(ws.blocks)
   // web 单库的读面：内存全量实现（代价登记见 `memory-client.ts`）。
@@ -938,14 +946,9 @@ blocks.setDocLoader(ensureDocsLoaded)
   })
 }
 
-/**
- * 种子库的**设备侧**演示配置：日记面板的演示栏 ＋ 左槽的演示收纳盘（`seedDock`）。
- * 它们住在设备状态里（日记面板是系统视图；槽布局「跟库走」但不属于任何一块）。
- *
- * 只在「这一份库是刚种出来的」时给：旧库作废重 seed 也算一次全新开始，
- * 而两个仓都空着的时候（第一次打开）更该看到那一栏与那只盘。
- */
-if (boot.status !== 'ok' && !restoreAtBoot) {
+// 内容和布局分开落盘。已有布局的空库仍要保留用户上次的槽开关。
+if (libraryStart === 'personal') device.prefs.dock.right.open = false
+if (libraryStart === 'example' && !bootState.readOnly) {
   device.prefs.journalMounts = seedJournalMounts()
   device.prefs.dock = { ...seedDock(), topbar: device.prefs.dock.topbar }
   device.prefs.savedSearches = seedSavedSearches()
@@ -1186,7 +1189,9 @@ const libraryDependents: LibraryDependents = async (id) => {
  *
  * 失败不拦启动：入库失败只影响那一张图（`missing`），取索引失败才整库 `unavailable`。
  */
-if (!IS_CAPTURE && !bootState.readOnly) await ensureSeedAssets(assetStore)
+if (!IS_CAPTURE && !bootState.readOnly && libraryStart !== 'sync' && (!QUA_BRIDGE || desktopLibraryId === HELP_LIBRARY_ID)) {
+  await ensureSeedAssets(assetStore)
+}
 await loadAssetIndex()
 
 /**
@@ -2146,6 +2151,7 @@ const { renderDocks, relabelDocks, openWindow, closeCard, addDerived, addUtility
       list: () => LIBRARY_BRIDGE?.libraryList?.() ?? Promise.resolve(null),
       info: () => LIBRARY_BRIDGE?.libraryInfo() ?? Promise.resolve(null),
       open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
+      openExample: LIBRARY_BRIDGE?.openExampleLibrary,
       showMenu: (lib, anchor, trigger, done) => showLibraryMenu(lib, anchor, trigger, done),
       addExisting: (done) => addExistingLibrary(done),
       createNew: (anchor, done) => createNewLibrary(anchor, done),
@@ -10279,4 +10285,15 @@ if (IS_CAPTURE) {
 } else {
   const linkedBlock = PAGE_QUERY.get('block')
   if (linkedBlock) openLinkedBlock(linkedBlock)
+  else if (libraryStart === 'personal' && !savedSplit && !mainEd.sel && !mainEd.composingNow() && document.activeElement === document.body) {
+    const first = blocks.find(todayId)?.children[0]
+    if (first && isBlankPlaceholder(first) && mainEd.blockEl(first.id)) {
+      mainEd.placeCaretAndFocus(first.id, 0)
+      const tx = mainEd.txEl(first.id)
+      if (tx) {
+        tx.dataset.hint = t('ui.editor.firstWrite')
+        tx.classList.add('first-write')
+      }
+    }
+  }
 }

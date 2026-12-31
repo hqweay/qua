@@ -1653,9 +1653,9 @@ export class BlockEditor {
   }
 
   /** 收一个命令分组；最后一步落入组条目（与 `finishUndoEntry` 同语义） */
-  endUndoGroup(kind: UndoKind): void {
+  endUndoGroup(kind: UndoKind, opts: { standalone?: boolean } = {}): void {
     if (this.entryGroupDepth > 0) this.entryGroupDepth--
-    this.finishUndoEntry(kind)
+    this.finishUndoEntry(kind, Date.now(), opts)
   }
 
   /**
@@ -6069,7 +6069,7 @@ export class BlockEditor {
       onGroupActivate: (key, all) => this.onGroupToggle?.(key, all),
       emitTrigger: (id) => this.triggers.emitTrigger(id),
       dropTrigger: (id) => this.triggers.dropTrigger(id),
-      insertPlainText: (id, _off, text, cut, inlineMarkdown) => this.clip.pasteAt(id, _off, text, cut, inlineMarkdown ? { inlineMarkdown: true } : undefined),
+      insertPlainText: (...args) => this.clip.pasteAt(...args),
       pasteLinkAt: (target, link) => this.clip.pasteLinkAt(target, link),
       resolvePastedLink: (link) => this.events.resolvePastedLink?.(link) ?? null,
       pasteRefsAt: (target, refs) => this.clip.pasteRefsAt(target, refs),

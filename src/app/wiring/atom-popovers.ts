@@ -29,6 +29,7 @@ import {
   type ClickMods,
 } from '../../core/index.ts'
 import { remoteMediaOf } from '../../core/infra/remote-media.ts'
+import { resolveRef } from '../../core/relations/ref.ts'
 import { tagActionChoices } from '../../core/automation/tag-actions.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Prefs } from '../../core/storage/prefs.ts'
@@ -44,6 +45,7 @@ import { openImageLightbox, type LightboxOptions } from '../../ui/overlay/lightb
 import {
   openDrawerFor as panelDrawer,
   showAtomPopover as panelPopover,
+  removeInlineTagLabel,
   showTagFieldsPopover as panelTagFields,
   renderMathForm,
   type ObjFieldDeps,
@@ -435,6 +437,11 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     // 的两条摘除行整段藏掉——归属可摘，正文不可写，两条轴不合成一条门禁。
     const canRemoveTag = (tagId: string | undefined): boolean =>
       host !== undefined && tagId !== undefined && hasTag(host, tagId)
+    const find = (id: string) => byId.get(id)
+    const removeTagLabel = (id: string): string => {
+      const tag = find(id)
+      return tag ? t('ui.atomMenu.removeTag', { name: blockLabel(tag, find) }) : t('ui.atomMenu.removeMissingTag')
+    }
     const run = hit.runId ? findRunOrNull(hit.runId) : null
     const target = hit.to && byId.has(hit.to) ? hit.to : undefined
     const rows: Row[] = []
@@ -488,7 +495,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         })
       }
       if (canRemoveTag(tagId)) {
-        add('atom/remove-tag', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId }, 'lucide:x')
+        add('atom/remove-tag', removeTagLabel(tagId), 'core.tags/remove', { blockId: hit.blockId, tagId }, 'lucide:x')
         rows.push({ id: ATOM_ROW_REMOVE_TAG_FIELDS, label: t('ui.atomMenu.removeTagFields'), icon: 'lucide:eraser' })
       }
     } else if (run?.t === 'ref') {
@@ -539,7 +546,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       // 行内 # 是**提及**：只有当这块本来就有这份归属时，才多给一条「摘归属」
       // （同上：摘的是 props 归属，不借正文可写门禁）
       if (isMention && target && canRemoveTag(target)) {
-        add('atom/remove-tag-inline', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: target }, 'lucide:tag')
+        add('atom/remove-tag-inline', removeTagLabel(target), 'core.tags/remove', { blockId: hit.blockId, tagId: target }, 'lucide:tag')
       }
       /**
        * 行内标签的锚文本只可能来自「插入时点名的别名」——它属于这一处散文。
@@ -678,7 +685,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       if (writable) {
         // 行内标签/实例没有「替换为…」：文本转换留在顶层；页引用已收进子菜单
         if (!isPageRef) add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
-        const label = isMention ? (isObj ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeInlineTag')) : t('ui.atom.removeRef')
+        const label = isPageRef ? t('ui.atom.removeRef') : isObj ? t('ui.atom.removeInlineInstance')
+          : removeInlineTagLabel(resolveRef(find, run).label)
         add('atom/remove', label, 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
       }
     } else if (run?.t === 'link') {

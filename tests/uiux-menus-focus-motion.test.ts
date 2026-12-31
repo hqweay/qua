@@ -9,9 +9,26 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createTriggers, type TriggerDeps } from '../src/app/retrieval/triggers.ts'
-import type { CtxKeys } from '../src/core/index.ts'
+import { mkBlock, type CtxKeys } from '../src/core/index.ts'
+import { getLocale, setLocale } from '../src/core/infra/msg.ts'
+import { registerHooks } from 'node:module'
+import { transformSync } from 'esbuild'
+import type { BlockEditor } from '../src/view/editor/editor.ts'
+import type { AtomPopoverDeps } from '../src/app/wiring/atom-popovers.ts'
 import type { Row } from '../src/ui/overlay/layers.ts'
 import { GROUP_TITLE_KEYS, groupTitle } from '../src/ui/overlay/group-titles.ts'
+
+// Node 的 strip-only 不支持编辑器使用的构造器参数属性。
+const hooks = registerHooks({
+  load(url, context, next) {
+    const loaded = next(url, context)
+    if (!url.endsWith('.ts') || loaded.source === undefined) return loaded
+    return { format: 'module', shortCircuit: true, source: transformSync(String(loaded.source), { loader: 'ts' }).code }
+  },
+})
+const { TriggerOps } = await import('../src/view/editor/trigger-ops.ts')
+const { setupAtomPopovers } = await import('../src/app/wiring/atom-popovers.ts')
+hooks.deregister()
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const zhAll = read('src/core/infra/msg.ts')
@@ -38,13 +55,69 @@ function slashSource(extra: Partial<TriggerDeps> = {}): (q: string, opts?: { ful
     refCount: () => 0,
     recentIds: () => [],
     slashAutomations: () => [],
-    todoKeyHint: '⌘⏎',
     ...extra,
   }
   const trigger = createTriggers(deps).get('/')
   assert.ok(trigger, '触发表有 /')
   return trigger.source
 }
+
+test('斜杠待办按抹掉触发词后的占位判定，常用、完整与搜索菜单同一落点且不改命令', () => {
+  for (const [text, offset, child, label] of [
+    ['/', 1, false, '将本行设为待办项'],
+    ['/待办', 3, false, '将本行设为待办项'],
+    ['正文 /待办', 6, false, '在下方插入待办项'],
+    ['/待办后文', 3, false, '在下方插入待办项'],
+    ['/', 1, true, '在下方插入待办项'],
+  ] as const) {
+    const b = mkBlock(text)
+    if (child) b.children.push(mkBlock('子'))
+    const ops = new TriggerOps({
+      caretBlock: () => b.id, store: { find: () => b }, doc: { roots: [b] },
+      sel: { aBlock: b.id, aOff: offset }, probe: { isComposing: false },
+    } as unknown as BlockEditor)
+    const source = slashSource({ blankAfterTrigger: () => ops.blankAfterTrigger() })
+    for (const rows of [source(''), source('', { full: true }), source('待办')]) {
+      const todo = rows.find((r) => (r.args as { type?: string } | undefined)?.type === 'todo')
+      assert.equal(todo?.label, label, text)
+      assert.equal(todo?.keyHint, undefined, '插入勾选项不借用任务状态自动化的键帽')
+      assert.deepEqual(todo?.pick, { kind: 'command', command: 'core.editor/insert-block', args: { type: 'todo' } })
+      if (todo?.parts) assert.equal(todo.parts.map((p) => p.text).join(''), label)
+    }
+  }
+})
+
+test('标签提及用本处别名，取消归属用主名，两条命令分别只指向原子或本行标签', () => {
+  const tag = mkBlock('', { props: { _aliases: ['项目', '简称'], _lists: ['tag'] } })
+  const host = mkBlock('', { props: { _tags: [tag.id] } })
+  const run = { id: 'mention', t: 'ref', to: tag.id, flavor: 'tag', anchor: '简称' } as const
+  host.content = [run]
+  const blocks = new Map([[host.id, host], [tag.id, tag]])
+  let rows: Row[] = []
+  const menu = setupAtomPopovers({
+    getEd: () => ({ findRun: () => ({ run }) }),
+    getMainEd: () => ({ store: { index: { blocks } } }),
+    getWs: () => ({ blocks: [host, tag] }),
+    showMenu: (req: { extraRows: Row[] }) => { rows = req.extraRows },
+  } as unknown as AtomPopoverDeps)
+  menu.handleAtomMenu({ blockId: host.id, runId: run.id, to: tag.id }, {} as HTMLElement, {} as DOMRect)
+  const inline = rows.find((r) => r.command === 'core.editor/remove-atom')
+  const membership = rows.find((r) => r.command === 'core.tags/remove')
+  assert.equal(inline?.label, '移除正文中的 #简称')
+  assert.deepEqual(inline?.args, { atomId: run.id })
+  assert.equal(membership?.label, '取消本行的「项目」标签')
+  assert.deepEqual(membership?.args, { blockId: host.id, tagId: tag.id })
+  const locale = getLocale()
+  try {
+    setLocale('en')
+    Object.assign(run, { anchor: '#Project' })
+    menu.handleAtomMenu({ blockId: host.id, runId: run.id, to: tag.id }, {} as HTMLElement, {} as DOMRect)
+    assert.equal(rows.find((r) => r.command === 'core.editor/remove-atom')?.label, 'Remove #Project from the text')
+    assert.equal(rows.find((r) => r.command === 'core.tags/remove')?.label, 'Remove the “项目” tag from this line')
+  } finally {
+    setLocale(locale)
+  }
+})
 
 test('03 菜单：首屏常用六项 + 清晰键帽，分组「常用 / 结构」，末尾保留完整旧菜单入口', () => {
   const src = slashSource()
@@ -66,7 +139,7 @@ test('03 菜单：首屏常用六项 + 清晰键帽，分组「常用 / 结构�
   const ref = common.find((r) => r.command === 'core.editor/insert-page-ref')
   assert.equal(ref?.keyHint, '⌘⇧K', '行内引用显示键位键帽')
   const todo = common.find((r) => (r.args as { type?: string } | undefined)?.type === 'todo')
-  assert.equal(todo?.keyHint, '⌘⏎', '待办显示 ⌘⏎ 键帽')
+  assert.equal(todo?.keyHint, undefined, '插入待办没有默认键位')
   assert.equal(todo?.hint, undefined, '常用项不堆关键词灰字')
   const code = common.find((r) => (r.args as { type?: string } | undefined)?.type === 'code')
   assert.equal(code?.hint, 'code', '结构项只留短别名')
@@ -127,7 +200,7 @@ test('03 菜单：「完整菜单（旧版）」原地切换全量；关菜单�
   assert.match(retrieval, /if \(ch === '\/'\) slashFull = false/, '每次开新斜杠菜单回到常用首屏')
   assert.match(retrieval, /triggerCh = null\s+slashFull = false/, '关菜单复位')
   assert.match(retrieval, /trigger\.source\(query, ch === '\/' \? \{ full: slashFull \} : undefined\)/, '刷新沿用当前口径')
-  assert.match(retrieval, /todoKeyHint: keyLabel\('mod\+enter', isMac\(\)\)/)
+  assert.doesNotMatch(retrieval, /todoKeyHint:/)
 })
 
 test('05 焦点：统一为向外扩 2px 的灰色空心环（贴边的窄条里往内画），只在 :focus-visible 出现，不涂底', () => {

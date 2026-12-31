@@ -22,7 +22,7 @@ import { createHashLoader, type HashLoader } from '../../app/boot/hash-load.ts'
 import type { QueryLoadDeps } from '../../app/boot/query-load.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
-import { keyLabel, resolveBindings, type Binding } from '../../core/infra/bindings.ts'
+import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
 import { blockLabel, searchPathLabel, primaryAliasOf, type Block, blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { blockStamps } from '../../ui/block-ui/system-section.ts'
@@ -466,8 +466,7 @@ const triggerDeps: TriggerDeps = {
   recentIds: () => prefs().recentMentions ?? [],
   // 斜杠尾部的显式自动化行（名单与投影现算：换库/增删规则后这里必须看到新库）
   slashAutomations: (q) => slashAutomationEntries(q),
-  // 待办快捷键：默认库的切换待办自动化绑在 mod+enter；键帽走同一份键位字形
-  todoKeyHint: keyLabel('mod+enter', isMac()),
+  blankAfterTrigger: () => getEd().triggers.blankAfterTrigger(),
   // 首屏「完整菜单（旧版）」入口：原地换成全量旧列表
   slashFull: showSlashFull,
 }

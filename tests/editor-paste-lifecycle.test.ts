@@ -82,6 +82,26 @@ function fakePasteBinding(overrides: Partial<EditorBridge> = {}) {
   }
 }
 
+test('跨块文字选区同时把原文和提纲交给同一次替换，不在选区后另插树', () => {
+  const text = '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地'
+  const selection = { aBlock: 'a', aOff: 1, hBlock: 'b', hOff: 2 }
+  const calls: string[] = []
+  const h = fakePasteBinding({
+    pasteTarget: () => ({ viewEpoch: 0, blockId: 'a', offset: 1, cut: null, selection, selectionFingerprint: '' }),
+    pasteParsedBlocks: () => { calls.push('tree'); return true },
+    insertPlainText: (_id, _offset, value, _cut, opts) => {
+      calls.push(value)
+      assert.equal(opts?.outline?.blocks.length, 2)
+    },
+  })
+  try {
+    h.dispatchPaste(text)
+    assert.deepEqual(calls, [text])
+  } finally {
+    h.restore()
+  }
+})
+
 test('cut with all sources gone replaces the selected text once before reporting the fallback', () => {
   const row = mkBlock('aXXb')
   const roots = [row]

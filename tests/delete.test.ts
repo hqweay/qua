@@ -366,6 +366,18 @@ test('isBlankWritableSlot：只有真空可写槽算删除空转，行样式不�
   assert.equal(isBlankWritableSlot(page('页')), false, '带身份')
 })
 
+test('单删普通父行不加确认，成功提示含活着的孙块、不含已在回收站的子块，叶子保留短提示', () => {
+  const parent = mkBlock('父')
+  const leaf = mkBlock('叶')
+  parent.children.push(withKids(mkBlock('子'), 2), mkBlock('旧', { props: { _deletedAt: 1 } }))
+  const s = stub([parent, leaf])
+  const cmds = deleteCommands(s.deps, landing(s))
+  assert.equal(cmds.deleteBlock(parent.id), true)
+  assert.equal(cmds.deleteBlock(leaf.id), true)
+  assert.equal(s.log.includes('confirm'), false)
+  assert.deepEqual(s.log.filter((x) => x.startsWith('toast:')), ['toast:已删除这行及 3 个子块', 'toast:已删除'])
+})
+
 test('批量删除：祖先去重、一笔事务、一次确认', () => {
   const p = withKids(page('大页'), 2)
   const leaf = mkBlock('叶子')

@@ -68,6 +68,6 @@ Work even when another app has focus; change them in Settings → Shortcuts → 
 | Action | Default |
 | --- | --- |
 | Boss key: hide / restore all windows | `Ctrl+Alt+B` |
-| Open the quick-note window | `Ctrl+Alt+N` |
+| Open the quick-note window | Find “Quick note” in the command palette. The global shortcut is unassigned by default. Set it in Settings → Shortcuts. |
 
 ![Slash menu: type / at the start of a line to insert a to-do, callout, code block, query, or image](../shots/overlay-斜杠菜单.png)

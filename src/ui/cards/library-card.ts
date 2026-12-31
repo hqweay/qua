@@ -8,7 +8,7 @@
  *   · **持久卡壳**：重画槽只刷状态，不重建正在悬停／焦点里的 DOM；
  *   · 刷新点只有挂载／窗口回焦／管理动作回调，不轮询；异步回复带序号，卸载后不往旧 body 写。
  */
-import { currentLibraryIdOf, libraryEntriesOf, type LibraryEntry } from '../../core/identity/library.ts'
+import { currentLibraryIdOf, HELP_LIBRARY_ID, libraryEntriesOf, type LibraryEntry } from '../../core/identity/library.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
 import { cardList, cardNote } from '../chrome/card-parts.ts'
@@ -22,6 +22,7 @@ export interface LibraryCardDeps {
   list(): Promise<unknown>
   info(): Promise<unknown>
   open(id: string): Promise<unknown>
+  openExample: (() => Promise<unknown>) | undefined
   toast: (msg: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 某一行的 `⋯`：动作与菜单归装配层（它有 Layers 与主进程桥） */
   showMenu: (lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElement, done: () => void) => void
@@ -97,6 +98,13 @@ export class LibraryCard {
     this.setTitle(current)
 
     const list = cardList()
+    const open = (request: Promise<unknown>, onOpened?: () => void) => {
+      const fail = () => this.deps.toast(t('ui.library.openFailed'), 'warn')
+      void request.then((r) => {
+        if (statusOf(r) === 'ok') onOpened?.()
+        else fail()
+      }).catch(fail)
+    }
     for (const lib of libraries) {
       const row = document.createElement('div')
       row.className = 'library-row'
@@ -123,9 +131,7 @@ export class LibraryCard {
       main.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        void this.deps.open(lib.id).then((r) => {
-          if (statusOf(r) === 'failed') this.deps.toast(t('ui.library.openFailed'), 'warn')
-        }).catch(() => this.deps.toast(t('ui.library.openFailed'), 'warn'))
+        open(this.deps.open(lib.id))
       })
 
       const more = document.createElement('button')
@@ -144,35 +150,30 @@ export class LibraryCard {
       list.appendChild(row)
     }
 
-    const create = document.createElement('button')
-    create.type = 'button'
-    create.className = 'library-add'
-    create.dataset.libraryAction = 'new'
-    create.appendChild(createIcon('plus', 'sm'))
-    const createText = document.createElement('span')
-    createText.textContent = t('ui.library.new')
-    create.appendChild(createText)
-    create.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      this.deps.createNew(() => (create.isConnected ? create.getBoundingClientRect() : null), () => { void this.refresh() })
+    const action = (id: string, label: string, run: (button: HTMLButtonElement) => void) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'library-add'
+      button.dataset.libraryAction = id
+      const text = document.createElement('span')
+      text.textContent = label
+      button.append(createIcon(id === 'example' ? 'book-open' : 'plus', 'sm'), text)
+      button.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        run(button)
+      })
+      list.appendChild(button)
+    }
+    const refresh = () => { void this.refresh() }
+    const { openExample } = this.deps
+    if (openExample && !libraries.some((lib) => lib.id === HELP_LIBRARY_ID)) {
+      action('example', t('ui.library.example'), () => open(openExample(), refresh))
+    }
+    action('new', t('ui.library.new'), (button) => {
+      this.deps.createNew(() => (button.isConnected ? button.getBoundingClientRect() : null), refresh)
     })
-    list.appendChild(create)
-
-    const add = document.createElement('button')
-    add.type = 'button'
-    add.className = 'library-add'
-    add.dataset.libraryAction = 'add-existing'
-    add.appendChild(createIcon('plus', 'sm'))
-    const addText = document.createElement('span')
-    addText.textContent = t('ui.library.addExisting')
-    add.appendChild(addText)
-    add.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      this.deps.addExisting(() => { void this.refresh() })
-    })
-    list.appendChild(add)
+    action('add-existing', t('ui.library.addExisting'), () => this.deps.addExisting(refresh))
     this.body.replaceChildren(list)
   }
 

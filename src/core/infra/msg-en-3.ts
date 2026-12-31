@@ -709,6 +709,8 @@ export const EN3 = {
   'menu.label.toggleCollapse': 'Collapse / expand',
   'menu.label.divider': 'Divider',
   'menu.label.todo': 'Todo item',
+  'menu.label.todoHere': 'Make this line a todo item',
+  'menu.label.todoBelow': 'Insert a todo item below',
   'menu.label.quote': 'Quote',
   'menu.label.codeBlock': 'Code block',
   'menu.label.turnInto': 'Change type...',

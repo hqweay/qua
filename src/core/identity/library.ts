@@ -29,6 +29,9 @@ export const LIBRARY_KIND = 'qua-library'
 /** `library.json.format` 的当前值。它偏大＝这个库比我们新。 */
 export const LIBRARY_FORMAT = 1
 
+/** 帮助库可改名，示例内容的身份只认这个本地库 id。 */
+export const HELP_LIBRARY_ID = '00000000000000000000000000000001'
+
 /**
  * `qua.db` 的 schema 版本（`PRAGMA user_version`）。
  *

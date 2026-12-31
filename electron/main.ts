@@ -52,7 +52,7 @@ import { stat as statAsync } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
-import { setLocale, t } from '../src/core/infra/msg'
+import { localeFromTag, setLocale, t } from '../src/core/infra/msg'
 import { BLOCK_LINK_SCHEME, parseBlockLink } from '../src/core/identity/block-link.ts'
 import {
   APP_SCHEME,
@@ -173,9 +173,6 @@ const DEV_URL = process.env.KB_DEV_SERVER_URL ?? null
 
 /* ------------------------------------------------------------ 名字与数据目录 */
 
-/** 显示名（菜单、设置·关于）——走字典，不硬编码；菜单档位先按系统语言定，renderer 之后可用 IPC 改 */
-setLocale(/^zh\b/i.test(app.getLocale()) ? 'zh' : 'en')
-const APP_NAME = t('app.name')
 /** 英文名：`app.setName()` 用这个（**不进任何文件路径**） */
 const APP_SLUG = 'qua'
 
@@ -357,7 +354,7 @@ ipcMain.on('qua:ai/question-result', (e, id: unknown, raw: unknown) => {
 /* ------------------------------------------------------------ 壳信息（不是业务：只是版本/平台/路径） */
 
 ipcMain.handle('kb:shell/info', () => ({
-  name: APP_NAME,
+  name: t('app.name'),
   slug: APP_SLUG,
   appId: APP_ID,
   appVersion: app.getVersion(),
@@ -484,7 +481,7 @@ const resident = createBackgroundResident({
       const icon = await loadTrayIcon()
       if (icon.isEmpty()) return null
       tray = new Tray(icon)
-      tray.setToolTip(APP_NAME)
+      tray.setToolTip(t('app.name'))
       tray.setContextMenu(
         Menu.buildFromTemplate(
           residentTrayMenuTemplate({ show: t('tray.show'), quit: t('tray.quit') }, actions),
@@ -578,7 +575,7 @@ const diag = createRecorder({ dir: join(USER_DATA, 'diagnostics') })
 /**
  * **隔离模式**：命令行显式给了数据目录（`--user-data-dir`／`--qua-data-dir`）。
  * 自检脚本全靠它把测试库关在与用户数据隔离的地方——这类运行必须无人值守。
- * 现在真实用户与自检走同一条首启路径：无库就建帮助库，不再弹原生选库对话框。
+ * 真实用户与自检走同一条首启路径：无库就建个人库。
  */
 const ISOLATED = argvUserDataDir !== undefined || argvDataDir !== undefined
 /**
@@ -634,7 +631,7 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
     height: st.height,
     minWidth: 720,
     minHeight: 480,
-    title: title ?? APP_NAME,
+    title: title ?? t('app.name'),
     show: false,
     // 首帧底色由 shell 给（与 token 的 surface 同色）；控件条颜色随后由渲染层回送。
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1d22' : '#ffffff',
@@ -1138,14 +1135,20 @@ ipcMain.handle('qua:library/reveal', async (_e, id: unknown) => {
   return manager.reveal(id)
 })
 
+async function createPersonalLibrary(): Promise<void> {
+  const created = await manager.create(libraryId(), t('library.personalName'))
+  if (created.status === 'failed') failBox(created.failure)
+}
+
+ipcMain.handle('qua:library/open-example', async () => {
+  const r = await manager.openExample(t('library.helpName'))
+  return r.status === 'ok' ? { status: 'ok' } : { status: 'failed', failure: r.failure }
+})
+
 ipcMain.handle('qua:library/remove', async (_e, id: unknown) => {
   if (typeof id !== 'string') return { status: 'failed', reason: 'bad-args' }
   const r = await manager.remove(id)
-  // 移除最后一个库后不能只剩空桌面：按首启口径再建一个帮助库
-  if (r.status === 'ok' && manager.registry.registry.libraries.length === 0) {
-    const created = await manager.create(HELP_LIBRARY_ID, t('library.helpName'))
-    if (created.status === 'failed') failBox(created.failure)
-  }
+  if (r.status === 'ok' && manager.registry.registry.libraries.length === 0) await createPersonalLibrary()
   return r
 })
 
@@ -2263,12 +2266,9 @@ function failureText(f: OpenFailure): string {
   }
 }
 
-/** 第一次启动自动建的演示库：固定 id 让自检能核对目录，不靠随机回读 */
-const HELP_LIBRARY_ID = '00000000000000000000000000000001'
-
 function failBox(f: OpenFailure): void {
   if (f.reason === 'quit-in-progress') return
-  void dialog.showMessageBox({ type: 'error', title: APP_NAME, message: failureText(f) })
+  void dialog.showMessageBox({ type: 'error', title: t('app.name'), message: failureText(f) })
 }
 
 /**
@@ -2491,11 +2491,7 @@ async function serveApp(request: Request): Promise<Response> {
 
 /**
  * 启动落点：`lastOpenedId` 能开就开它；否则开列表里第一个库；
- * 一个库都没有时自动建**帮助库**（固定 id）——第一次启动就有一个可编辑的演示库，
- * 随后靠左槽的库卡切库，不再弹原生选库对话框。
- *
- * 固定 id：自检能对着注册表里该条目的 `path` 核对，不靠随机回读；
- * 老用户在 `app.json` 里已有库时完全不走这里。
+ * 只有空注册表才自动建个人库，已有库打开失败必须报错。
  */
 let bootLibrariesInFlight: Promise<void> | null = null
 
@@ -2532,11 +2528,7 @@ async function bootLibrariesOnce(): Promise<void> {
     failBox(lastFailure)
     return
   }
-  const r = await manager.create(HELP_LIBRARY_ID, t('library.helpName'))
-  if (r.status === 'failed') {
-    console.error('[library] failed to create help library', r.failure)
-    failBox(r.failure)
-  }
+  await createPersonalLibrary()
 }
 
 /**
@@ -2599,6 +2591,8 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(async () => {
+    // ready 前系统语言可能尚未生效；首库名称会在 renderer 回送偏好前落盘。
+    setLocale(localeFromTag(app.commandLine.getSwitchValue('lang') || app.getLocale()))
     /**
      * **同步加密是主进程级前置**：libsodium 的 WASM 在任何 seal/open 之前必须就绪。
      *

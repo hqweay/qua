@@ -26,7 +26,7 @@ import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { Run, RunWithId } from '../../core/model/runs.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Sel } from '../../core/model/selection.ts'
-import { moveFallbackLines, type PasteTarget } from './clipboard-ops.ts'
+import { moveFallbackLines, type ClipboardOps, type PasteTarget } from './clipboard-ops.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
 import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
@@ -267,7 +267,7 @@ export interface EditorBridge {
   /** 触发词被消费掉之后从正文里抹掉（`#查询词`／`@查询词`／`/查询词`） */
   dropTrigger: (id: string) => void
   /** 插入一行纯文本（多行粘贴用）；`cut` 给出同块要替换的区间（区间选中粘贴） */
-  insertPlainText: (id: string, offset: number, text: string, cut?: { from: number; to: number } | null, inlineMarkdown?: boolean) => void
+  insertPlainText: ClipboardOps['pasteAt']
   /** 剪贴板本质是一枚链接（多格式 HTML/uri-list）：落成 link 原子，地址显示才自动取标题 */
   pasteLinkAt: (target: PasteTarget, link: PasteLinkCandidate) => void
   /**
@@ -1372,7 +1372,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (cand.markdown && br.pasteParsedBlocks?.(cand.markdown.blocks, cand.markdown.unsupported, target.blockId)) return
     if (cand.grid && br.pasteParsedBlocks?.(cand.grid.blocks, cand.grid.unsupported, target.blockId)) return
     if (!plainText) return
-    br.insertPlainText(target.blockId, target.offset, plainText, target.cut, cand.inline)
+    br.insertPlainText(target.blockId, target.offset, plainText, target.cut, { inlineMarkdown: cand.inline, outline: cand.outline })
   })
 
   /* ── 拖入文件：与粘贴同一条入库路；**必须拦住原生注入** ── */

@@ -9,16 +9,16 @@ export const SEED_EN: Record<string, string> = {
   /* ------------------------------------------------------------ 今日：欢迎与上手 */
   '欢迎来到相 —— 这一屏就是真的编辑面：下面每一行都能改、能拖、能撤销。':
     'Welcome to Qua — this screen is the real editor: every line below can be edited, dragged, and undone.',
-  '行尾按 Enter 建下一块，Tab / ⇧Tab 缩进与反缩进；拖行左侧的把手，整段跟着走。':
-    'Press Enter at the end of a line to create the next block; Tab / ⇧Tab indent and outdent. Drag the handle to the left of a row and the whole subtree comes along.',
-  '选中一段字试试 ⌘B 加粗、⌘I 斜体、⌘E 高亮、⌘＋反引号行内代码；划选气泡里还能写备注。':
-    'Select some text and try ⌘B for bold, ⌘I for italic, ⌘E for highlight, ⌘ + backtick for inline code; the selection bubble can also add a note.',
-  '行首敲 / 呼出插入菜单；⌘P 搜全部命令，⌘K 按关键词找块，记不住快捷键也没关系。':
-    'Type / at the start of a line to open the insert menu; ⌘P searches all commands and ⌘K finds blocks by keyword — no need to memorize shortcuts.',
-  '想把常去的块钉在手边：Shift+点击在侧槽开一扇窗，⌘⌥2 收放右槽。':
-    'Keep the blocks you visit often close by: Shift-click to open one in a side panel, ⌘⌥2 to toggle the right panel.',
-  '界面有中文与英文：⌘, 打开设置就能切，命令、菜单和这份导览会跟着变。':
-    'The interface comes in Chinese and English: open Settings (⌘,) to switch, and commands, menus, and this tour all follow.',
+  '在行尾用「拆分块」新建下一块。用「缩进」和「取消缩进」调整层级，拖动左侧把手可以移动整段。':
+    'Use “Split block” at the end of a line to add the next block. Use “Indent” and “Outdent” to change its level, or drag the handle on the left to move the whole section.',
+  '选中一段字试试加粗、斜体、高亮或行内代码。选中后还可以在浮动工具栏里写备注。':
+    'Select some text to try bold, italic, highlight or inline code. You can also add a note from the floating toolbar.',
+  '行首敲 / 呼出插入菜单。找操作用「命令面板」，找笔记用「搜索」。新页签会显示这两个操作当前绑定的快捷键。':
+    'Type / at the start of a line to open the insert menu. Use “Command palette” to find an action or “Search” to find a note. A new tab shows the current shortcuts for both actions.',
+  '把常用的块在右槽打开，就能边看边写。用「收起 / 展开右槽」腾出空间或再看一眼。':
+    'Open a block in the right dock to keep it in view while you write. Use “Collapse / expand right dock” to hide or show it.',
+  '界面有中文与英文，可以在设置里切换。切换后，命令和菜单会跟着变，已有笔记保持原文。':
+    'Switch between English and Chinese in Settings. Commands and menus follow your choice. Existing notes keep their original text.',
   '感兴趣、有疑问，或想找人聊聊？欢迎加入 QQ 群「qua 双链笔记」（群号 1044063116），用 QQ 搜群号就能找到。':
     'Curious, stuck, or just want to chat? Join the QQ group "Qua Linked Notes" (group ID 1044063116) — search the ID in QQ to find it.',
   '几个值得先存下的地址：': 'A few links worth bookmarking:',
@@ -29,8 +29,8 @@ export const SEED_EN: Record<string, string> = {
     'Live demo: [](https://qua.leay.net/) (your data stays in your own browser)',
   '架构与数据结构　[](https://qua.leay.net/arch.html) （写给想深入了解的人）':
     'Architecture and data model: [](https://qua.leay.net/arch.html) (for the curious)',
-  '正文里可以直接放图：![[欢迎-示例图.png]] 点图看大图，⌥ 点看图片详情。':
-    'You can put images right in the text: ![[欢迎-示例图.png]] click to enlarge, ⌥-click for image details.',
+  '正文里可以直接放图：![[欢迎-示例图.png]] 点图看大图。':
+    'Put images directly in the text: ![[欢迎-示例图.png]] Click the image to enlarge it.',
   '同一张图贴两次也只存一份（内容寻址）：正文里只记图片的指纹，字节放在图库里。':
     'Paste the same image twice and it is stored once (content addressing): the text keeps only a fingerprint; the bytes live in the asset library.',
   '图丢了也不炸：![[丢失的截图.png]] 显示成占位，是状态，不是错误。':
@@ -38,8 +38,8 @@ export const SEED_EN: Record<string, string> = {
   '正文里的几件东西，形状就是关系：': 'In the text, shape carries meaning:',
   '页引用写成 [[写作示范]]：粗体＋双方括号，点开就过去，不看正文也知道它指向别处。':
     'A page reference looks like [[Writing Samples]]: bold with double brackets; click to go there, and you can tell it points elsewhere without reading the text.',
-  '正文里用 Alt+Enter 插入 #功能 是一次提及：占正文一格，但**不会**替你打上标签。':
-    'Inserting #Feature with Alt+Enter in the text is a mention: it takes a slot in the line but **will not** tag the block for you.',
+  '正文里的 #功能 是一次提及：占正文一格，但**不会**替你打上标签。':
+    'The #Feature mention takes one slot in the text. It **does not** tag the block.',
   '行尾那枚 chip 才是归属：删掉正文里的提及，chip 还在；要摘标签得在抽屉或块菜单里显式摘。':
     'The chip at the end of the line is the real membership: delete the mention in the text and the chip stays; remove the tag explicitly in the drawer or the block menu.',
   '带字段的标签，chip 左侧有一枚三角——点开就地填值，不用绕去属性面板。':
@@ -81,8 +81,8 @@ export const SEED_EN: Record<string, string> = {
     'Tones are yours to invent: click the badge on a callout header, and "New type…" at the end of the menu lets you name it, pick an icon, and choose a color.',
   '光标在正文开头再按 ↑、结尾再按 ↓，就选中上／下一块；对象一个个选中，普通正文行落回光标接着打字。':
     'Press ↑ again at the start of the text, or ↓ at the end, and the neighbouring block is selected; objects are selected one at a time, while a plain text row hands the caret back so you can keep typing.',
-  '选中几块后整组一起动：拖薄片换位置、一次 ⌘Z 全回；⌘A 按包含关系一层层扩大选区。':
-    'Select a few blocks and they move as one: drag the sheet to reorder, one ⌘Z undoes it all; ⌘A widens the selection by containment, level by level.',
+  '选中几块后整组拖动，一次撤销就能全部还原。用「渐进全选」逐层扩大选区。':
+    'Drag several selected blocks together and undo the move in one step. Use “Progressive select all” to expand the selection one level at a time.',
   '代码块默认是只读的：滚动、复制随便来；点进去才是编辑，Mermaid 图表在斜杠菜单里也能造。':
     'Code blocks read by default: scroll and copy freely; clicking in starts the edit, and Mermaid diagrams are in the slash menu too.',
   '图片可以独占一块：空行贴图（或斜杠「文件块」），行是说明、身体是图，行头能折、边缘能拖宽。':
@@ -91,8 +91,8 @@ export const SEED_EN: Record<string, string> = {
     'A card shows the block itself: the row, the body, and the subtree all live in the card; a gallery card takes its cover from the block\'s own image, and the grid can pin how many cards sit per row.',
   '日历有了时间轴：功能看板的「日历」看法里切粒度（年／月／周／日），创建时间这种日期时间值落进小时轴。':
     'The calendar grew a time axis: switch scales (year/month/week/day) in the feature board\'s calendar view, and date-time values like created-at land on the hour grid.',
-  '表格的格子直接点开就写：↵ 提交下移、Tab 右移，块标点开这一块。':
-    'Table cells open straight into editing: ↵ commits and moves down, Tab moves right, and the block marker opens the block itself.',
+  '点击表格的格子就能编辑，点击块标可以打开这一块。':
+    'Click a table cell to edit it or click the block marker to open the block.',
   '拖动落点按层级说清自己：同层一条「移到此处」，降层会说「和上一行／下一行同层」。':
     'Drop slots name their level: same-level gaps say "Move here", de-indent gaps say "same level as the row above/below".',
   '聚焦一块时，它下面立起属性栏：有值的字段全显，没填的收成「N 项待填」一行，点开就地填。':
@@ -115,8 +115,8 @@ export const SEED_EN: Record<string, string> = {
     'The "Favorites" slot in the left panel is a tray: shortcuts grouped into one card, with the header as its handle; drag one out to restore it.',
   '左槽「目录」把页、标签、属性、自动化摊成四面：前两面拖块进去就是加一条归属，后两面只读。':
     'The "Directory" card in the left panel spreads the library into four faces — pages, tags, properties, automations. Drag a block onto the first two to add a membership; the last two are read-only.',
-  '反链栏和成员栏的抬头都有「改指向…」：引用指错了目标，选一次整片改过去，⌘Z 一步回。':
-    'Both the backlinks bar and the members bar have "Retarget…" in the header: if references point at the wrong target, pick a new one and they all move together — one ⌘Z to undo.',
+  '反链栏和成员栏的抬头都有「改指向…」。引用指错了目标，可以整批改过去，也可以一步撤销。':
+    'Use “Retarget…” in the backlinks or members header to change a group of references at once. One undo restores the original targets.',
   '「自动化」是一块「如果…就…」，左槽「目录 · 自动化」里那条「收尾」就是样本。':
     '"Automation" is a block that reads "if … then …"; the "Wrap up" rule under Directory · Automations in the left panel is the sample.',
   '任何一块都能配看法：右键一块「视图…」，或点它身体抬头那颗「大纲」——「每周复盘」里的「候选功能」现在就读成表格。':
@@ -131,12 +131,12 @@ export const SEED_EN: Record<string, string> = {
     'Fields, sorting, and grouping — the lists that grow — are now searchable pickers: type a few letters in the box to narrow to the one you want. Closed vocabularies still use native dropdowns.',
   '标签多了也不挤正文：全部标签紧跟正文末尾、随文本折行，点一枚就是打开标签块（能配属性、能摘归属）。':
     'Many tags still stay out of the text: every tag follows the text end and wraps across lines; click one to open its tag block (fields editable, membership removable).',
-  '⌘Z 一步回：拆块、合并、格式、拖动都能撤销。':
-    '⌘Z steps back: splitting, merging, formatting, and dragging are all undoable.',
-  '⌘T 回到今日日记；在日记里 ⌘⌥← / ⌘⌥→ 翻日。':
-    '⌘T returns to today\'s journal; in a journal, ⌘⌥← / ⌘⌥→ flip through days.',
-  '⌘⇧/ 查看全部键位——每条命令的键位与生效条件都列在里面。':
-    '⌘⇧/ shows all keybindings — every command lists its shortcut and when it applies.',
+  '拆块、合并、格式和拖动都能撤销。':
+    'You can undo splits, merges, formatting and moves.',
+  '用「回到今日」打开今日日记，用「前一天」和「后一天」翻日。':
+    'Use “Go to today” to open today’s journal. Choose “Previous day” or “Next day” to browse other dates.',
+  '在「设置 → 快捷键」里搜索命令名，可以查看或更改当前键位。':
+    'Search for a command in Settings → Shortcuts to see or change its current shortcut.',
 
   /* ---------------------------------------------------- 过去几天：像一份真实的日记 */
   '读《卡片盒笔记法》摘了两段：': 'Two passages from How to Take Smart Notes:',
@@ -209,8 +209,8 @@ export const SEED_EN: Record<string, string> = {
     'Paste a bare URL and it becomes a link automatically: https://github.com/hqweay/qua',
   '从网页复制一段带结构的富文本，粘贴时会按标题、列表、引述落成块，而不是一坨纯文本。':
     'Copy structured rich text from a web page and paste it: headings, lists, and quotes become blocks instead of one blob of text.',
-  '一张行内图片：![[写作-示例图.png]] 行高不变，点图放大，⌥ 点看详情。':
-    'An inline image: ![[写作-示例图.png]] keeps the line height; click to enlarge, ⌥-click for details.',
+  '一张行内图片：![[写作-示例图.png]] 行高不变，点图放大。':
+    'An inline image: ![[写作-示例图.png]] The line height stays the same. Click the image to enlarge it.',
   '缺字节的图是「占位」不是错误：![[丢失的截图.png]] 它后面的字照样能编辑。':
     'An image with missing bytes is a "placeholder", not an error: ![[丢失的截图.png]] — the text after it is still editable.',
   '一段带四种格式的句子：**加粗的结论**、*斜体的限定*、==高亮的关键词==、`行内代码`。':
@@ -408,12 +408,12 @@ export const SEED_EN: Record<string, string> = {
   '完成': 'Done',
   '放弃': 'Abandoned',
   /* ------------------------- beta.24 之后：行样式 / 文档模式 / 悬浮预览 / 书与标签搬运 */
-  '粘一段 Markdown（标题、列表、引述、代码围栏）会直接变成一组块，而不是一坨纯文本；普通 ⌘V 只在整段反复演示语法时才智能导入，⌘⌥V 强制按 Markdown 粘，只想留原文就用「以纯文本粘贴」。':
-    'Paste a chunk of Markdown (headings, lists, quotes, code fences) and it becomes a set of blocks instead of one blob of text. Plain ⌘V smart-imports only when the payload repeatedly demonstrates grammar; ⌘⌥V forces Markdown; use "Paste as Plain Text" to keep the literal text.',
+  '想把标题、列表和引述拆成块，可以用「粘贴 Markdown」。想保留原文，就用「以纯文本粘贴」。':
+    'Use “Paste Markdown” to turn headings, lists and quotes into blocks. Use “Paste as Plain Text” to keep the original text.',
   '行样式就在行上：`# ` 变标题、`1. ` 变编号、`- ` 变列表；斜杠菜单里也能把当前行改成段落、编号或标题。':
     'Row style lives on the row: `# ` makes a heading, `1. ` a numbered item, `- ` a list item; the slash menu can also turn the current row into a paragraph, numbered item, or heading.',
-  '长文有专门的读法：「写作示范」页尾有一块「文档模式示例」——聚焦它时按可读宽度排，块标悬停才出现，⌘⇧O 在文档与大纲之间切换。':
-    'Long-form writing has its own reading mode: near the end of "Writing Samples" there is a "Document Mode Sample" block — while focused it lays out at a readable width and reveals block markers on hover; ⌘⇧O toggles document mode for the focused root.',
+  '打开「写作示范」页尾的「文档模式示例」，试试「切换文档模式」。文档模式下行宽适合长文阅读，鼠标移近才显示块标。':
+    'Open “Document Mode Sample” near the end of “Writing Samples” and try “Toggle document mode”. The narrower lines make long passages easier to read, and block markers appear on hover.',
   '引用不用先跳：把鼠标停在 [[写作示范]] 上就能预览那一块，点进去才能编辑；按住 Shift，同一块浮面原地换成反链。':
     'A reference no longer needs a jump first: hover [[Writing Samples]] to preview that block, then click in to edit; hold Shift and the same floating surface swaps to its backlinks in place.',
   '图片的右上角有工具条：折身体、加说明、图内文字——只在悬停或聚焦时出现，不遮正文。':
@@ -422,8 +422,8 @@ export const SEED_EN: Record<string, string> = {
     'Book blocks get a title automatically: EPUB reads its metadata, PDF falls back to the file name; an image is an image and a book is a document, and their context menus split by kind.',
   'PDF 阅读时框一块区域：可以连图摘出来，也可以只摘识别出的文字；复制的文字保留原始换行。':
     'Marquee a region while reading a PDF: excerpt it with the image, or excerpt only the recognized text; copied text keeps its original line breaks.',
-  '标签不只能在正文里：⌘C 复制一枚块标签（可选带上它的值），⌘V 挂到选中的块上；也能直接把标签拖到别的行，原块保留。':
-    'Tags are not confined to the text: ⌘C copies a block tag (optionally with its values), ⌘V attaches it to the selected blocks; you can also drag a tag onto another row and the source block stays put.',
+  '复制一枚块标签时可以带上它的值，再粘贴到选中的块上。也可以把标签拖到别的行，原块保留。':
+    'Copy a block tag with or without its values, then paste it onto selected blocks. You can also drag the tag to another row and keep it on the original block.',
   '画廊卡可以关掉标题、封面永远整张不裁——选项在「卡片」段。':
     'Gallery cards can hide their title, and the cover is never cropped — the option lives in the "Cards" section.',
   '刷新不再丢最后几笔：有未落盘内容时页面会等保存完成再刷新。':
@@ -449,8 +449,8 @@ export const SEED_EN: Record<string, string> = {
   '编号列表按层级现算': 'Numbered lists derive their numbers from the hierarchy',
   '第二节：切换不改数据':
     'Section two: switching changes no data',
-  '⌘⇧O 只在文档与大纲之间切换呈现；这一块的 `_style` 与子块一个字节都不动。':
-    '⌘⇧O only switches presentation between document and outline; the `_style` of this block and its children does not change by a single byte.',
+  '「切换文档模式」只改变文档与大纲的显示方式。这一块的 `_style` 和子块都保持原样。':
+    '“Toggle document mode” changes how the document or outline looks. The `_style` of this block and its children stay the same.',
   '把鼠标停在这条引用 [[每周复盘]] 上，先看一眼再决定去不去。':
     'Hover this reference to [[Weekly Review]] and decide whether to go before jumping.',
   '任何块聚焦成单根都能这样读；页只是最常见的那一个。':

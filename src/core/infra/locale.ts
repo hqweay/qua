@@ -13,12 +13,7 @@
  *
  */
 import type { Locale } from './msg.ts'
-import { getLocale, setLocale } from './msg.ts'
-
-/** 从语言标签判断档位：只有 zh 系走中文，其余（含 en、未知）走英文 */
-export function localeFromTag(tag: string | undefined): Locale {
-  return tag && /^zh\b/i.test(tag) ? 'zh' : 'en'
-}
+import { getLocale, localeFromTag, setLocale } from './msg.ts'
 
 /** 读取设备偏好里显式选过的档位；没有就 null（⇒ 走系统语言） */
 export function readStoredLocale(raw: unknown): Locale | null {

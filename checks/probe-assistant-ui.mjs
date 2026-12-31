@@ -16,6 +16,7 @@ const dir = mkdtempSync(join(tmpdir(), 'qua-assistant-ui-'))
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 let failed = 0
+let widths = ''
 const check = (cond, msg) => {
   if (cond) return
   failed++
@@ -151,10 +152,24 @@ try {
   await page.locator(`${tab} .batch-session`, { hasText: '旅行计划' }).locator('.batch-session-pick').click()
   await page.waitForTimeout(200)
   check(await count(rail) === 1 && (await page.locator(`${tab} .batch-title-text`).innerText()).includes('旅行计划'), '切换会话不收栏')
-  await page.locator(`${tab} .batch-subagents-toggle`).click()
+  // 新个人库右槽收起，1440 窗口能同时容纳三栏。展开右槽后才进入两栏区间。
+  const width = () => page.locator(tab).evaluate(el => el.clientWidth)
+  const wide = await width()
+  const tasks = page.locator(`${tab} .batch-subagents-toggle`)
+  await tasks.click()
+  check(wide >= 1060 && await tasks.getAttribute('aria-expanded') === 'true' && await count(rail) === 1,
+    `宽页签应能同时容纳三栏，实际宽度 ${wide}`)
+  await tasks.click()
+  await page.locator('#dock-right-collapse[aria-expanded="false"]').click()
+  await page.waitForFunction(sel => document.querySelector(sel)?.clientWidth < 1060, tab)
+  const narrow = await width()
+  check(narrow >= 820 && narrow < 1060, `展开右槽后应仅能容纳两栏，实际宽度 ${narrow}`)
+  widths = `助手页签宽度 ${wide} → ${narrow}`
+  check(await count(rail) === 1, '两栏宽度下，打开子任务面板前会话栏仍应在场')
+  await tasks.click()
   await page.waitForTimeout(150)
-  check(await count(rail) === 0, '子任务面板打开、宽度不够三栏时会话栏让位')
-  await page.locator(`${tab} .batch-subagents-toggle`).click()
+  check(await tasks.getAttribute('aria-expanded') === 'true' && await count(rail) === 0, '子任务面板打开、宽度不够三栏时会话栏让位')
+  await tasks.click()
   await page.waitForTimeout(150)
   check(await count(rail) === 1, '子任务面板关掉后会话栏应回来')
 
@@ -174,5 +189,5 @@ try {
   await app.close()
   rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 }
-console.log(failed ? `${failed} 条失败` : '助手界面通过')
+console.log(failed ? `${failed} 条失败` : `助手界面通过，${widths}`)
 process.exitCode = failed ? 1 : 0

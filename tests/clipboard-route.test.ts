@@ -4,6 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { blocksOfParsed, mkBlock, plainOutlineOfRoots, walkForest } from '../src/core/index.ts'
 import { clipboardCandidates } from '../src/view/editor/clipboard-route.ts'
 import type { ClipboardRefs } from '../src/view/editor/clipboard-flavor.ts'
 
@@ -12,6 +13,72 @@ const structuredHtml = '<ul><li>one</li><li>two</li></ul>'
 const strongMd = '# 标题\n正文在这里说明。\n- 甲项在这里\n- 乙项在这里\n- 丙项在这里'
 const inlineText = '这是**加粗**的文字说明。'
 const plainText = '普通散文第一段在这里。\n普通散文第二段在这里。'
+
+const project = mkBlock('项目调研')
+const notes = mkBlock('整理纪要')
+notes.children = [mkBlock('归纳结论')]
+project.children = [mkBlock('访谈用户'), notes]
+const outline = plainOutlineOfRoots([project, mkBlock('执行落地')])
+
+test('复制的纯文本大纲经外部中转后保留五行原文与深度，Tab 和 CRLF 同义', () => {
+  assert.equal(outline, '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地')
+  for (const text of [outline, outline.replaceAll('  ', '\t').replaceAll('\n', '\r\n') + '\r\n']) {
+    const { outline: tree, grid } = clipboardCandidates({ refs: null, text })
+    assert.ok(tree)
+    assert.equal(grid, undefined)
+    const roots = blocksOfParsed(tree.blocks, { find: () => undefined })
+    const depths: number[] = []
+    walkForest(roots, (_, { path }) => { depths.push(path.length - 1) })
+    assert.deepEqual(depths, [0, 1, 1, 2, 0])
+    assert.equal(plainOutlineOfRoots(roots), outline)
+  }
+})
+
+test('仅缩进信号有歧义时逐行字面粘贴，不能交给 Markdown 合段', () => {
+  for (const text of [
+    '父项\n  子项',
+    outline.replace('  访谈', '   访谈'),
+    outline.replace('  访谈', '\t访谈'),
+    outline.replace('    归纳', '      归纳'),
+    outline.replace('  整理', ' \t整理'),
+    outline.replace('项目调研', 'if ready:'),
+    '这是一段话，\n  中间有软换行，\n  后面继续说明，\n    还没结束。\n下一段。',
+    '开始记录\n  第一行正文\n  第二行正文\n  第三行正文\n回到正文',
+    'def collect():\n    if ready:\n        run()\n    return result',
+  ]) {
+    const c = clipboardCandidates({ refs: null, text })
+    assert.equal(c.outline ?? c.markdown ?? c.grid ?? c.link, undefined, text)
+    assert.equal(c.inline, false, text)
+  }
+})
+
+test('三行两层父子关系也能还原，英文短标题无需凑成散文句子', () => {
+  for (const text of ['计划\n  调研\n    准备访谈', 'Plan\n  Research\n    Interviews', 'Plan\n  Research\n  Draft\n    Review\nShip']) {
+    const { outline: tree } = clipboardCandidates({ refs: null, text })
+    assert.ok(tree, text)
+    assert.equal(plainOutlineOfRoots(blocksOfParsed(tree.blocks, { find: () => undefined })), text)
+  }
+})
+
+test('数字和 URL 保留字面，制表符分栏仍走表格', () => {
+  const text = outline.replace('归纳结论', '结论 2026 https://example.org/report')
+  const c = clipboardCandidates({ refs: null, text })
+  assert.ok(c.outline)
+  assert.equal(plainOutlineOfRoots(blocksOfParsed(c.outline.blocks, { find: () => undefined })), text)
+  const tsv = clipboardCandidates({ refs: null, text: '阶段\t负责人\n  访谈用户\t小王\n  整理纪要\t小李\n    归纳结论\t小周' })
+  assert.equal(tsv.grid?.blocks[0]?.view, 'list-table')
+  assert.equal(tsv.markdown, undefined)
+})
+
+test('缩进大纲不越过内部引用、结构 HTML 和显式命令', () => {
+  assert.equal(clipboardCandidates({ refs, text: outline }).outline, undefined)
+  const html = clipboardCandidates({ refs: null, text: outline, html: structuredHtml })
+  assert.ok(html.structured)
+  assert.equal(html.outline, undefined)
+  assert.deepEqual(clipboardCandidates({ refs: null, text: outline }, 'plain'), { refs: null, inline: false })
+  assert.equal(clipboardCandidates({ refs: null, text: outline }, 'markdown').markdown?.blocks.length, 1)
+  assert.equal(clipboardCandidates({ refs: null, text: outline }).markdown, undefined)
+})
 
 test('引用味在场 ⇒ 只出 refs（其余档不算）', () => {
   const c = clipboardCandidates({ refs, text: strongMd, html: structuredHtml })

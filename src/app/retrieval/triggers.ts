@@ -104,8 +104,7 @@ export interface TriggerDeps {
    * 未注入（测试夹具）时该入口仍显示，只是点击不做任何事。
    */
   slashFull?: () => void
-  /** 「待办」行的键位徽标（默认库的切换待办自动化绑在 mod+enter） */
-  todoKeyHint?: string
+  blankAfterTrigger?: () => boolean
 }
 
 /** 斜杠里一条显式加入的手动自动化（提供方已滤过加入名单与查询词，源只管挂 pick） */
@@ -132,6 +131,9 @@ export interface Trigger {
 
 /* ------------------------------------------------------------ 斜杠（命令源）*/
 
+const isTodoInsert = (r: Pick<Row, 'command' | 'args'>): boolean =>
+  r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'todo'
+
 /**
  * 斜杠候选 ＝ 静态绑定行 ＋ 显式加入的手动自动化行（尾部一组）。
  *
@@ -146,10 +148,7 @@ export interface Trigger {
  */
 const SLASH_COMMON: readonly { group: string; hint?: string; match: (r: Row) => boolean }[] = [
   { group: 'slash/0-common', match: (r) => r.command === 'core.editor/insert-page-ref' },
-  {
-    group: 'slash/0-common',
-    match: (r) => r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'todo',
-  },
+  { group: 'slash/0-common', match: isTodoInsert },
   {
     group: 'slash/0-common',
     match: (r) => r.command === 'core.editor/insert-block' && (r.args as { type?: string } | undefined)?.type === 'quote',
@@ -175,14 +174,10 @@ function slashCommonRows(all: readonly Row[], deps: TriggerDeps): Row[] {
   for (const spec of SLASH_COMMON) {
     const found = all.find(spec.match)
     if (!found) continue
-    const isTodo =
-      found.command === 'core.editor/insert-block' && (found.args as { type?: string } | undefined)?.type === 'todo'
     out.push({
       ...found,
       group: spec.group,
       hint: spec.hint,
-      // 「待办」的 ⌘⏎ 来自默认库的切换待办自动化键位；其它行沿用绑定表 keyHints 现算的键帽
-      ...(isTodo && deps.todoKeyHint ? { keyHint: deps.todoKeyHint } : {}),
     })
   }
   out.push({
@@ -198,7 +193,12 @@ function slashCommonRows(all: readonly Row[], deps: TriggerDeps): Row[] {
 }
 
 function slashRows(query: string, deps: TriggerDeps, full = false): Row[] {
-  const bound = rowsFromBindings(resolveBindings('slash', deps.ctx(), { query }), deps.keyHints(), {
+  const bindings = resolveBindings('slash', deps.ctx(), { query }).map((b) =>
+    isTodoInsert(b) && deps.blankAfterTrigger
+      ? { ...b, label: deps.blankAfterTrigger() ? t('menu.label.todoHere') : t('menu.label.todoBelow') }
+      : b,
+  )
+  const bound = rowsFromBindings(bindings, deps.keyHints(), {
     showKeywords: true,
     query,
   }).map((row) => ({

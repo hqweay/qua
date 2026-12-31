@@ -163,7 +163,9 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
 
     const cost = deletionCostOf(target, d.kb.roots())
     const go = (): void => {
-      if (deleteOne(target)) d.toast(t('ui.toast.deleted'))
+      if (deleteOne(target)) {
+        d.toast(cost.blocks > 1 ? t('ui.toast.deletedTree', { count: String(cost.blocks - 1) }) : t('ui.toast.deleted'))
+      }
     }
     // 没有看不见的连带就问都不问：删一块能撤销、也在回收站，多问一句只是拦人
     if (!needsConfirm(target, cost)) {

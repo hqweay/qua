@@ -57,7 +57,7 @@ import {
 } from '../../core/model/runs.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 import { freshInlineLines, inlinePayloadFromHtml } from './clipboard-flavor.ts'
-import { clipboardCandidates } from './clipboard-route.ts'
+import { clipboardCandidates, type PasteCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
 import { inlineSelectionSnapshot, sameSelection } from './clipboard-selection.ts'
@@ -129,10 +129,10 @@ export class ClipboardOps {
 
   private replaceCrossSelection(runs: readonly InlineRun[], selection?: Sel | null): boolean {
     const s = this.crossSelection(selection)
-    return s !== null && this.ed.collapseSelection('insertFromPaste', {}, runs, s) !== null
+    return s !== null && this.ed.collapseSelection('insertFromPaste', { standalone: true }, runs, s) !== null
   }
 
-  private pasteLinesOverCrossSelection(lines: readonly (readonly InlineRun[])[], selection: Sel): boolean {
+  private pasteLinesOverCrossSelection(lines: readonly (readonly InlineRun[])[], selection: Sel, outline?: PasteCandidates['outline']): boolean {
     if (lines.every((line) => line.every((r) => r.t === 'text' && r.v === ''))) return false
     if (lines.length === 1) return this.replaceCrossSelection(lines[0] ?? [], selection)
     this.ed.beginUndoGroup()
@@ -145,10 +145,12 @@ export class ClipboardOps {
       const caret = this.ed.sel
       const loc = caret && locate(this.ed.doc, id)
       if (!loc || !caret) throw new Error('cross-block paste head disappeared')
+      if (outline && isBlankPlaceholder(loc.block) && this.pasteParsed(outline.blocks, outline.unsupported, { targetId: id }).applied) return true
       this.pasteRunLinesAt(loc, caret.aOff, caret.aOff, lines)
       return true
     } finally {
-      if (id) this.ed.endUndoGroup('insert')
+      // 内层 finish 只退嵌套深度，只有收组时才能阻止这次粘贴与紧邻的键入合并。
+      if (id) this.ed.endUndoGroup('insert', { standalone: true })
       else this.ed.abortUndoGroup()
     }
   }
@@ -158,7 +160,7 @@ export class ClipboardOps {
     offset: number,
     text: string,
     cut?: { from: number; to: number } | null,
-    opts?: { inlineMarkdown?: boolean; expectedTarget?: PasteTarget },
+    opts?: { inlineMarkdown?: boolean; outline?: PasteCandidates['outline']; expectedTarget?: PasteTarget },
   ): void {
     const expected = opts?.expectedTarget
     if (
@@ -175,6 +177,8 @@ export class ClipboardOps {
     const at = cut ? Math.min(cut.from, cut.to) : offset
     const cutTo = cut ? Math.max(cut.from, cut.to) : offset
     const selection = this.crossSelection()
+    const outline = opts?.outline
+    if (outline && !selection && !cut && this.pasteParsed(outline.blocks, outline.unsupported, { targetId: id }).applied) return
     /**
      * 纯 URL 档（在 `((id))` 记号与文本之前）：整段恰好是一条外链 ⇒ 贴成 link 原子，
      * 不落成文字。同块区间选中被替换时，选区文字成为这枚链接的显示文本（选区为空
@@ -197,7 +201,7 @@ export class ClipboardOps {
       this.commitLinkReplace(loc, at, cutTo, inserted, anchor === '' ? inserted.id : null)
       return
     }
-    const lines = text.split('\n')
+    const lines = text.split(/\r\n?|\n/)
     /**
      * 首行要落进去的那组 run：**光标落点按它的 plain 宽度算**（原子只占 1 格），
      * 不能拿原始文本长度——`((id))` 记号进来会变成一枚 1 格宽的引用原子。
@@ -207,7 +211,7 @@ export class ClipboardOps {
     const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
     const runs = lines.map(lineRuns)
     if (selection) {
-      this.pasteLinesOverCrossSelection(runs, selection)
+      this.pasteLinesOverCrossSelection(runs, selection, outline)
       return
     }
     this.pasteRunLinesAt(loc, at, cutTo, runs)
@@ -377,7 +381,7 @@ export class ClipboardOps {
     const hasChecklist = parsedHasChecklist(blocks)
     if (hasChecklist && todoCheckTrashed(this.ed.store.blocks)) return { applied: false, unsupported, refused: true }
     // 空块且没有子树才让位：否则接管会把已有子块和粘来的节树混成一段
-    const takeover = !append && selIds.length === 0 && isBlankPlaceholder(target) && !target.children.some((c) => !isDeleted(c))
+    const takeover = !append && selIds.length === 0 && isBlankPlaceholder(target)
 
     this.ed.beginUndoEntry()
     const inserted: string[] = []
@@ -698,13 +702,13 @@ export class ClipboardOps {
       if (r === 'pasted' && autoTitleRunId) this.ed.events.onPastedLinkTitle?.(autoTitleRunId)
       return r
     }
-    const structured = cand.structured ?? cand.markdown ?? cand.grid
+    const structured = cand.structured ?? cand.markdown ?? cand.outline ?? cand.grid
     if (structured) {
       const r = this.pasteParsed(structured.blocks, structured.unsupported, { targetId: lastId })
       return r.applied ? 'pasted' : 'refused'
     }
     // 空行不落块（与光标态 pasteAt 同口径）；全空粘贴无操作、不新起块。
-    const contentLines = plainText.split('\n').filter((l) => l.trim() !== '')
+    const contentLines = plainText.split(/\r\n?|\n/).filter((l) => l.trim() !== '')
     if (contentLines.length === 0) return 'pasted'
     if (cand.inline) {
       return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.inlineRunsForLine(l))))

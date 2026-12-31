@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkBlock, plainText, type Block, type Doc, type Sel } from '../src/core/index.ts'
+import { BlockStore, blockSpanPlan, flatten, mkBlock, plainOutlineOfRoots, plainText, textRuns, walkForest, writeBlockContent, type Block, type Doc, type Sel, type UndoKind } from '../src/core/index.ts'
+import { applyBlockSpanPlan } from '../src/core/kb/block-span.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { mergeCapture, type UndoCapture } from '../src/core/kb/scoped.ts'
 import { ClipboardOps } from '../src/view/editor/clipboard-ops.ts'
+import { clipboardCandidates } from '../src/view/editor/clipboard-route.ts'
 import { buildCopyHtml } from '../src/view/editor/clipboard-flavor.ts'
 import type { BlockEditor } from '../src/view/editor/editor.ts'
 import { inlineSelectionSnapshot } from '../src/view/editor/clipboard-selection.ts'
@@ -44,6 +48,8 @@ function blockSelectionHarness(structuralScope: 'document' | 'roots') {
       paintBlockSel() {},
     },
     beginUndoEntry() {},
+    finishUndoEntry() {},
+    emitChange() {},
     write(apply: (tx: { insert(block: Block, parentId: string | null, index: number): void }) => unknown) {
       apply({
         insert(block, parentId, index) {
@@ -71,6 +77,90 @@ test('block selection reports missing cut sources only after inserting the text 
   assert.equal(query.ops.pasteIntoSelection(refs, 'one'), 'refused')
   assert.equal(query.inserts.count, 0)
 })
+
+test('块选区后插入缩进树，混用 Tab 时逐行保留空白而不携带 CR', () => {
+  const outline = '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地'
+  for (const text of [outline, outline.replace('  访谈', '\t访谈')]) {
+    const { ops, roots } = blockSelectionHarness('document')
+    assert.equal(ops.pasteIntoSelection(null, text.replaceAll('\n', '\r\n')), 'pasted')
+    assert.equal(plainText(roots[0]!.content), 'document row')
+    assert.equal(roots.length, text === outline ? 3 : 6)
+    assert.equal(plainOutlineOfRoots(roots.slice(1)), text)
+  }
+})
+
+const fiveLines = '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地'
+for (const mode of ['完整提纲', '保留首尾', '只许字面', '不可接管', '单行替换']) {
+  test('旧首行、回车、旧末行后立即跨块粘贴，撤销和重做保住文字、层级与身份：' + mode, () => {
+    const text = mode === '单行替换' ? mode : fiveLines
+    const head = mkBlock('')
+    const tail = mkBlock('')
+    const parent = mkBlock('根')
+    parent.children = [head]
+    if (mode === '不可接管') head.children = [mkBlock('原有子树')]
+    const store = new BlockStore([parent])
+    const kb = new MemoryKb(store)
+    const doc = { roots: store.blocks }
+    const rows = () => flatten(doc).slice(1).map((b) => [b.id, plainText(b.content)])
+    const type = (b: Block, value: string, at: number) => {
+      const edit = kb.tx((tx) => tx.patch(b.id, (row) => writeBlockContent(row, textRuns(value))))
+      store.record(edit.undo, null, 'insert', at)
+    }
+    type(head, '旧首行', 1000)
+    store.record(kb.tx((tx) => tx.insert(tail, parent.id, 1)).undo, null, 'structural', 1010)
+    type(tail, '旧末', 1020)
+    type(tail, '旧末行', 1030)
+    assert.equal(store.undoStack.depth(), 3)
+    const before = rows()
+    const partial = mode === '保留首尾'
+    const sel = { aBlock: head.id, aOff: partial ? 1 : 0, hBlock: tail.id, hOff: partial ? 2 : 3 }
+    let capture: UndoCapture | null = null
+    const editor = {
+      doc, store, sel,
+      grouped: false,
+      beginUndoGroup() { this.grouped = true },
+      beginUndoEntry() {},
+      finishUndoEntry() {},
+      renderAll() {},
+      placeCaret() {},
+      structTail() {},
+      emitChange() {},
+      write(fn: Parameters<MemoryKb['tx']>[0]) {
+        const { undo } = kb.tx(fn)
+        capture = capture ? mergeCapture(capture, undo) : undo
+      },
+      endUndoGroup(kind: UndoKind, opts?: { standalone?: boolean }) {
+        store.record(capture, sel, kind, 1040, opts)
+      },
+      collapseSelection(_type: string, opts: { standalone?: boolean }, runs: ReturnType<typeof textRuns>) {
+        const plan = blockSpanPlan(doc, head.id, sel.aOff, tail.id, sel.hOff, runs)
+        assert.ok(plan)
+        this.write((tx) => applyBlockSpanPlan(tx, plan))
+        this.sel = { ...sel, hBlock: head.id, hOff: sel.aOff }
+        if (!this.grouped) store.record(capture, sel, 'insert', 1040, opts)
+        return head.id
+      },
+    }
+    const cand = clipboardCandidates({ refs: null, text }, mode === '只许字面' ? 'plain' : undefined)
+    new ClipboardOps(editor as unknown as BlockEditor).pasteAt(head.id, sel.aOff, text, null, { outline: cand.outline })
+    const after = rows()
+    const expected = partial ? '旧' + text + '行' : mode === '不可接管' ? text.replace('项目调研', '项目调研\n  原有子树') : text
+    assert.equal(plainOutlineOfRoots(parent.children), expected)
+    const depths = () => {
+      const out: number[] = []
+      walkForest(parent.children, (_, { path }) => { out.push(path.length - 1) })
+      return out
+    }
+    const expectedDepths = mode === '完整提纲' ? [0, 1, 1, 2, 0] : mode === '不可接管' ? [0, 1, 0, 0, 0, 0] : text.split('\n').map(() => 0)
+    assert.deepEqual(depths(), expectedDepths)
+    const undone = store.undo('me', null)
+    assert.deepEqual(rows(), before)
+    assert.deepEqual(undone?.sel, sel)
+    store.redo('me', null)
+    assert.deepEqual(rows(), after)
+    assert.deepEqual(depths(), expectedDepths)
+  })
+}
 
 test('plain cross-block paste passes replacement runs and captured selection to shared collapse', () => {
   const { ops, selection, calls } = harness()

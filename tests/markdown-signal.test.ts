@@ -2,21 +2,23 @@
  * **纯文本是不是 Markdown 文档**（默认粘贴路由判据）的矩阵：
  * 正例是「同一语法被多行反复演示」的文档，反例是行形撞形但不是文档的载荷
  * （代码、脚本、diff）与刻意收窄的弱信号形状（单家族散文）。
- * 判据错只走错既有分支（字面／结构化），成形仍归 parseMarkdown 一份。
+ * 无标记的缩进短语单独判定，不能按 Markdown 段落解析。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { markdownDocumentSignal, markdownInlineSignal } from '../src/core/markdown/signal.ts'
+import { pasteDocumentSignal, markdownInlineSignal } from '../src/core/markdown/signal.ts'
 
 const yes = (name: string, text: string) =>
-  test(`正例：${name}`, () => assert.equal(markdownDocumentSignal(text), true, name))
+  test(`正例：${name}`, () => assert.equal(pasteDocumentSignal(text), 'markdown', name))
 const no = (name: string, text: string) =>
-  test(`反例：${name}`, () => assert.equal(markdownDocumentSignal(text), false, name))
+  test(`反例：${name}`, () => assert.equal(pasteDocumentSignal(text), null, name))
 
 yes('AI 纯文本答案（标题＋列表＋围栏）', '## 结论\n\n先说要点如下，细节在后面展开。\n\n- 第一点说明\n- 第二点说明\n\n```ts\nconst x = 1\n```')
 yes('标题＋平铺列表成串', '# 计划\n这里是正文说明文字，交代背景情况。\n- 买菜\n- 做饭\n- 写代码')
 yes('缩进列表成树', '- 一级事项\n  - 二级事项\n    - 三级事项\n  - 第二个二级')
-yes('纯缩进大纲（无标记短语成树）', '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地')
+test('纯缩进大纲单独路由', () => {
+  assert.equal(pasteDocumentSignal('项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地'), 'indent')
+})
 yes('引文行成串', '> 第一句引文在这里\n> 第二句引文在这里\n> 第三句引文在这里')
 yes('多家族小样本（标题＋引文＋列表各一，信号行满三）', '# 标题\n> 有一段引文在这里说明\n- 一个列表项在这里')
 yes('CRLF 换行', '# 计划\r\n- 买菜\r\n- 做饭\r\n- 写代码\r\n')

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { registerHooks } from 'node:module'
 import ts from 'typescript'
-import { MANIFEST_FILE, REGISTRY_VERSION, serializeManifest } from '../src/core/identity/library.ts'
+import { HELP_LIBRARY_ID, MANIFEST_FILE, REGISTRY_VERSION, serializeManifest } from '../src/core/identity/library.ts'
 import { libraryDir, loadRegistry, saveRegistry, type RegistryIo } from '../electron/library/registry.ts'
 
 const electronStub = `
@@ -138,6 +138,61 @@ function makeManager(io: RegistryIo, kernel: ReturnType<typeof fakeKernel>) {
 }
 
 const ids = ['a'.repeat(32), 'b'.repeat(32)] as const
+
+test('only an explicit example request creates the help id, even with a namesake and concurrent clicks', async (t) => {
+  const { root, io } = fixture([ids[0]])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager, created } = makeManager(io, kernel)
+  manager.rename(ids[0], 'Help')
+  assert.equal((await manager.open(HELP_LIBRARY_ID, 'linked-block')).status, 'failed')
+  assert.deepEqual(kernel.calls, [])
+  const first = manager.openExample('Help')
+  const second = manager.openExample('Help')
+  assert.deepEqual(kernel.calls, [HELP_LIBRARY_ID])
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await first).status, 'ok')
+  assert.equal((await second).status, 'ok')
+  assert.equal(created.length, 1)
+  assert.deepEqual(manager.registry.registry.libraries.map((l) => l.id), [ids[0], HELP_LIBRARY_ID])
+})
+
+test('examples reuse the renamed library and reopen its unique manifest after removal', async (t) => {
+  const { root, io } = fixture([HELP_LIBRARY_ID])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const kernel = fakeKernel()
+  const { manager } = makeManager(io, kernel)
+  manager.rename(HELP_LIBRARY_ID, 'My notes')
+  const first = manager.openExample('Help')
+  kernel.starts[0]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await first).status, 'ok')
+  assert.equal(manager.registry.registry.libraries[0]!.name, 'My notes')
+
+  const next = makeManager(io, kernel).manager
+  assert.equal((await next.remove(HELP_LIBRARY_ID)).status, 'ok')
+  const original = join(io.reposDir, 'moved')
+  renameSync(join(io.reposDir, HELP_LIBRARY_ID), original)
+  const reopened = next.openExample('Help')
+  kernel.starts[1]!.resolve({ ok: true, restoreErrors: [] })
+  assert.equal((await reopened).status, 'ok')
+  assert.equal(next.registry.registry.libraries[0]!.path, original)
+  assert.equal(next.registry.registry.libraries[0]!.name, 'Help')
+})
+
+test('ambiguous unregistered example copies neither launch nor create a library', async (t) => {
+  const { root, io } = fixture([])
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const name of ['one', 'two']) {
+    const dir = join(io.reposDir, name)
+    mkdirSync(dir)
+    writeFileSync(join(dir, MANIFEST_FILE), serializeManifest(HELP_LIBRARY_ID))
+  }
+  const kernel = fakeKernel()
+  const { manager } = makeManager(io, kernel)
+  assert.equal((await manager.openExample('Help')).status, 'failed')
+  assert.deepEqual(kernel.calls, [])
+  assert.deepEqual(manager.registry.registry.libraries, [])
+})
 
 test('same-library overlapping opens share one window and route each block request', async (t) => {
   const { root, io } = fixture([ids[0]])

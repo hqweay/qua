@@ -27,8 +27,7 @@ export function emptyWorkspace(): Workspace {
  * 验收样张，落在页上；这一份回答的是「刚装好、还没写过东西时打开看到什么」——
  * 落在今天，且必须有一个可写的子块（日记行本身只读，没有子块就没有落点可打字）。
  *
- * 它只被「恢复空库」这条显式动作使用，不进 `FixtureName`：演示状态是换一份样张，
- * 而这一份是把库真的清空（落盘走整份替换，旧 id 全部作废）。
+ * 新个人库和「恢复空库」共用。同步加入不能带上本地的任务规则，走 `joinWorkspace`。
  */
 export function blankWorkspace(onStatusRule?: (automationId: string) => void): Workspace {
   const today = mkJournal(todayISO(), [{ text: '' }])
